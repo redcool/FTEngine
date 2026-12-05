@@ -1,0 +1,30 @@
+# FTEngine
+
+宽基组件化 Three.js 轻 3A 引擎构件库（L3 装配层，WebGL2 保底 + WebGPU 增强双轨）。
+
+## 与 `FTCommonTools` 的分层边界
+
+- **`../FTCommonTools`（L1 / L2 零件库）**：零互相 `import`、零渲染引擎强绑定的纯逻辑零件（`core-math`、`world-streaming`、`data-memory`、`anim-texture` 数学编解码、`input-actions`、`audio-mixer`、`csv-binary-table` 等）。
+- **`FTEngine`（L3 引擎构件库）**：按引擎设计哲学将 `FTCommonTools` 零件与 Three.js（WebGL2 / WebGPU）组合为开箱即用的宽基构件，供全部废土宇宙游戏项目按需装配，杜绝各项目重复编写渲染与编排胶水代码。
+
+## 核心架构约束
+
+1. **WebGL2 / WebGPU 双轨兼容（SteamDeck 硬约束）**：WebGL2 为长期保底基线，WebGPU（TSL / WGSL Compute）为高配增强通道。
+2. **宽基按需装配**：拒绝深层继承树与封闭巨石框架，按功能目录独立拆分 ES Module 构件，游戏项目按需引用。
+3. **纯逻辑可单测**：每个构件将纯数学/配置契约与 Three.js 适配层分离，保证 Node 端可独立运行 `node --test`，并配备零构建浏览器实机验证页（`examples/`）。
+4. **工程纪律**：遵循 `../SimpleFileBrain/docsRules/Agent工作纪律.md` 与 `Agent代码工程纪律.md`；临时文件放 `tmp/`，删除一律移入 `.trash/`，严禁提交任何商业素材。
+
+## 规划构件清单
+
+| 构件目录 | 职责定位 | 状态 |
+| --- | --- | --- |
+| `box-render/` | 移植自 PowerXXX `Box` 系列的轻 3A 屏幕空间渲染构件：场景 `Color + Depth` RT 捕获、`BoxLighting`（3D 盒局部/全屏延迟体积光 + 改良深度法线重建）与 `BoxPostEffects`（单 Pass 五合一后效盒） | `T-20261205-006` 已派发 |
+| `world-host/` | 组合 `world-streaming` + `data-memory` 的大世界流式宿主与显存防泄漏编排器 | 规划中 |
+| `character-rig/` | 组合 `anim-texture` + GPU 双轨挂点 + 骨骼弹簧的角色渲染装配构件 | 规划中 |
+| `camera-rig/` | 越肩 / 俯视 / 锁定相机混合栈、防穿墙碰撞与零漂移创伤微震 | 规划中 |
+| `vfx-runtime/` | 池化 3D 粒子、斩击弧光、冲击波环与物理破碎 VAT 播放器 | 规划中 |
+
+## 维护归属
+
+- 主责角色：`FTEngineMaster`（FT 引擎开发大师）
+- 仓库基线：本地 `main` 分支（预配远程 `https://github.com/redcool/FTEngine.git`，待人类建立远程库后首次推送）

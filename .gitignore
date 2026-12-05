@@ -1,0 +1,16 @@
+# 工程临时目录与回收站
+tmp/
+.trash/
+
+# 依赖与构建缓存
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+
+# 严禁提交商业资产
+assets/synty/
+assets/models/synty/
+assets/textures/synty/
+*.unitypackage
