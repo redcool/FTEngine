@@ -1,0 +1,797 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine box-render 实机验证页 — BoxLight + 改良 5-tap 深度法线 + BoxPostEffects</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080c12;
+      --panel: rgba(13, 19, 29, 0.92);
+      --border: #283850;
+      --accent: #38bdf8;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      overflow: hidden;
+    }
+    #viewportCanvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+    .hud-panel {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      width: 392px;
+      max-height: calc(100vh - 24px);
+      overflow-y: auto;
+      padding: 14px 16px;
+      border-radius: 10px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(8px);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .hud-panel h1 {
+      margin: 0 0 4px;
+      font-size: 15px;
+      color: var(--accent);
+    }
+    .subtitle {
+      margin: 0 0 10px;
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    button {
+      cursor: pointer;
+      padding: 5px 9px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #1b283b;
+      color: var(--text);
+      font-size: 11px;
+    }
+    button:hover { border-color: var(--accent); }
+    button.active {
+      border-color: var(--accent);
+      background: #155e75;
+      color: #ecfeff;
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 4px 10px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+    }
+    .metrics span.label { color: var(--muted); }
+    .metrics span.value { color: var(--ok); text-align: right; }
+    .legend {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="viewportCanvas"></canvas>
+  <aside class="hud-panel">
+    <h1>FTEngine / box-render 轻 3A 验证页</h1>
+    <p class="subtitle">WebGL2 Color + DepthTexture 离屏采集 → 3 盏动态 BoxLight（点光 + 聚光体积雾 + Cookie）→ 单 Pass 五合一 BoxPostEffects 盒</p>
+
+    <div class="controls">
+      <button id="normalImprovedButton" class="active">改良 5-tap 深度法线</button>
+      <button id="normalDfdxButton">基础 dFdx/dFdy 法线</button>
+      <button id="toggleNormalDebugButton">法线调试视图：关</button>
+      <button id="toggleVolumeButton" class="active">盒内 3D 体积雾：开</button>
+      <button id="postLocalButton" class="active">BoxPost：3D 局部辐射盒</button>
+      <button id="postFullButton">BoxPost：全屏辐射</button>
+      <button id="postOffButton">BoxPost：关</button>
+      <button id="toggleCameraInsideButton">相机：环绕巡视</button>
+    </div>
+
+    <div class="metrics">
+      <span class="label">渲染后端</span><span class="value" id="metricBackend">-</span>
+      <span class="label">WebGPU 探测</span><span class="value" id="metricWebGpu">-</span>
+      <span class="label">深度法线算法</span><span class="value" id="metricNormalMode">Improved 5-tap</span>
+      <span class="label">法线调试模式</span><span class="value" id="metricNormalDebug">关闭（光照合成）</span>
+      <span class="label">活跃 BoxLights</span><span class="value" id="metricLightCount">2 Point + 1 Spot (体积雾)</span>
+      <span class="label">BoxPostEffects</span><span class="value" id="metricPostMode">3D 局部辐射盒</span>
+      <span class="label">相机位置状态</span><span class="value" id="metricCameraState">外部环绕</span>
+      <span class="label">RT 采集格式</span><span class="value" id="metricRtFormat">RGBA8 + DEPTH24</span>
+    </div>
+
+    <div class="legend">
+      对比技巧：开启「法线调试视图」并交替点击「改良 5-tap 深度法线」与「基础 dFdx/dFdy 法线」，可清晰观察球体与掩体轮廓边缘的 2×2 块化黑边被彻底消除；点击「相机：步入盒内」验证 BackSide 背面光栅化不熄灯。
+    </div>
+  </aside>
+
+  <script type="module">
+    import {
+      BOX_LIGHT_TYPES,
+      BOX_POST_PRESETS,
+      NORMAL_RECONSTRUCTION_MODES,
+      buildBoxLightingFragmentShaderGlsl300,
+      buildBoxLightingVertexShaderGlsl300,
+      buildBoxPostEffectsFragmentShaderGlsl300,
+      buildBoxPostEffectsVertexShaderGlsl300,
+      createBoxPostEffectsConfig,
+      detectBoxRenderBackend,
+    } from '../box-render/index.js';
+
+    const canvas = document.getElementById('viewportCanvas');
+    const webgl = canvas.getContext('webgl2', { antialias: false });
+    if (!webgl) {
+      throw new Error('当前环境不支持 WebGL2，无法运行 FTEngine/box-render 验证页');
+    }
+
+    const backendProbe = detectBoxRenderBackend();
+    document.getElementById('metricBackend').textContent = `WebGL2 GLSL300 (${backendProbe.activeBackend})`;
+    document.getElementById('metricWebGpu').textContent = backendProbe.isWebGpuAvailable
+      ? '支持 navigator.gpu'
+      : '未启用（WebGL2 保底）';
+
+    // === 轻量矩阵数学工具 ===
+    function multiplyMat4(a, b) {
+      const out = new Float32Array(16);
+      for (let c = 0; c < 4; c += 1) {
+        const base = c * 4;
+        const b0 = b[base], b1 = b[base + 1], b2 = b[base + 2], b3 = b[base + 3];
+        out[base]     = a[0]*b0 + a[4]*b1 + a[8]*b2  + a[12]*b3;
+        out[base + 1] = a[1]*b0 + a[5]*b1 + a[9]*b2  + a[13]*b3;
+        out[base + 2] = a[2]*b0 + a[6]*b1 + a[10]*b2 + a[14]*b3;
+        out[base + 3] = a[3]*b0 + a[7]*b1 + a[11]*b2 + a[15]*b3;
+      }
+      return out;
+    }
+
+    function invertMat4(m) {
+      const out = new Float32Array(16);
+      const a00=m[0],a01=m[1],a02=m[2],a03=m[3], a10=m[4],a11=m[5],a12=m[6],a13=m[7];
+      const a20=m[8],a21=m[9],a22=m[10],a23=m[11], a30=m[12],a31=m[13],a32=m[14],a33=m[15];
+      const b00=a00*a11-a01*a10, b01=a00*a12-a02*a10, b02=a00*a13-a03*a10;
+      const b03=a01*a12-a02*a11, b04=a01*a13-a03*a11, b05=a02*a13-a03*a12;
+      const b06=a20*a31-a21*a30, b07=a20*a32-a22*a30, b08=a20*a33-a23*a30;
+      const b09=a21*a32-a22*a31, b10=a21*a33-a23*a31, b11=a22*a33-a23*a32;
+      let det = b00*b11 - b01*b10 + b02*b09 + b03*b08 - b04*b07 + b05*b06;
+      det = Math.abs(det) > 1e-12 ? 1.0 / det : 1.0;
+      out[0]=(a11*b11-a12*b10+a13*b09)*det; out[1]=(a02*b10-a01*b11-a03*b09)*det;
+      out[2]=(a31*b05-a32*b04+a33*b03)*det; out[3]=(a22*b04-a21*b05-a23*b03)*det;
+      out[4]=(a12*b08-a10*b11-a13*b07)*det; out[5]=(a00*b11-a02*b08+a03*b07)*det;
+      out[6]=(a32*b02-a30*b05-a33*b01)*det; out[7]=(a20*b05-a22*b02+a23*b01)*det;
+      out[8]=(a10*b10-a11*b08+a13*b06)*det; out[9]=(a01*b08-a00*b10-a03*b06)*det;
+      out[10]=(a30*b04-a31*b02+a33*b00)*det; out[11]=(a21*b02-a20*b04-a23*b00)*det;
+      out[12]=(a11*b07-a10*b09-a12*b06)*det; out[13]=(a00*b09-a01*b07+a02*b06)*det;
+      out[14]=(a31*b01-a30*b03-a32*b00)*det; out[15]=(a20*b03-a21*b01+a22*b00)*det;
+      return out;
+    }
+
+    function createPerspectiveMat4(fovDeg, aspect, near, far) {
+      const f = 1 / Math.tan((fovDeg * Math.PI) / 360);
+      const nf = 1 / (near - far);
+      return new Float32Array([
+        f / aspect, 0, 0, 0,
+        0, f, 0, 0,
+        0, 0, (far + near) * nf, -1,
+        0, 0, 2 * far * near * nf, 0,
+      ]);
+    }
+
+    function createLookAtMat4(eye, target) {
+      let fx = eye[0] - target[0], fy = eye[1] - target[1], fz = eye[2] - target[2];
+      const fl = Math.hypot(fx, fy, fz) || 1; fx /= fl; fy /= fl; fz /= fl;
+      let rx = fz, ry = 0, rz = -fx;
+      const rl = Math.hypot(rx, ry, rz) || 1; rx /= rl; ry /= rl; rz /= rl;
+      const ux = fy * rz - fz * ry, uy = fz * rx - fx * rz, uz = fx * ry - fy * rx;
+      return new Float32Array([
+        rx, ux, fx, 0,
+        ry, uy, fy, 0,
+        rz, uz, fz, 0,
+        -(rx*eye[0] + ry*eye[1] + rz*eye[2]),
+        -(ux*eye[0] + uy*eye[1] + uz*eye[2]),
+        -(fx*eye[0] + fy*eye[1] + fz*eye[2]),
+        1,
+      ]);
+    }
+
+    function createTrsMat4(tx, ty, tz, sx, sy, sz, rotY = 0) {
+      const c = Math.cos(rotY), s = Math.sin(rotY);
+      return new Float32Array([
+        c * sx, 0, -s * sx, 0,
+        0, sy, 0, 0,
+        s * sz, 0, c * sz, 0,
+        tx, ty, tz, 1,
+      ]);
+    }
+
+    function compileProgram(vsSource, fsSource) {
+      const compile = (type, src) => {
+        const shader = webgl.createShader(type);
+        webgl.shaderSource(shader, src);
+        webgl.compileShader(shader);
+        if (!webgl.getShaderParameter(shader, webgl.COMPILE_STATUS)) {
+          throw new Error(`着色器编译失败: ${webgl.getShaderInfoLog(shader)}`);
+        }
+        return shader;
+      };
+      const program = webgl.createProgram();
+      webgl.attachShader(program, compile(webgl.VERTEX_SHADER, vsSource));
+      webgl.attachShader(program, compile(webgl.FRAGMENT_SHADER, fsSource));
+      webgl.linkProgram(program);
+      if (!webgl.getProgramParameter(program, webgl.LINK_STATUS)) {
+        throw new Error(`着色器链接失败: ${webgl.getProgramInfoLog(program)}`);
+      }
+      return program;
+    }
+
+    // === 1. 着色器程序：场景底图 + 复制底图 + 真实 FTEngine BoxLighting + 真实 BoxPostEffects ===
+    const sceneProgram = compileProgram(
+      `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec3 position;
+      layout(location = 1) in vec3 normal;
+      uniform mat4 uModelMatrix;
+      uniform mat4 uViewProjectionMatrix;
+      out vec3 vWorldNormal;
+      out vec3 vWorldPos;
+      void main() {
+        vec4 worldPos = uModelMatrix * vec4(position, 1.0);
+        vWorldPos = worldPos.xyz;
+        vWorldNormal = normalize(mat3(uModelMatrix) * normal);
+        gl_Position = uViewProjectionMatrix * worldPos;
+      }`,
+      `#version 300 es
+      precision highp float;
+      in vec3 vWorldNormal;
+      in vec3 vWorldPos;
+      uniform vec3 uAlbedo;
+      uniform float uCheckerOn;
+      out vec4 outColor;
+      void main() {
+        vec3 albedo = uAlbedo;
+        if (uCheckerOn > 0.5) {
+          float checker = mod(floor(vWorldPos.x * 0.5) + floor(vWorldPos.z * 0.5), 2.0);
+          albedo *= mix(0.75, 1.05, checker);
+        }
+        // 低照度废土夜色环境底光，保留清晰反照率供 BoxLighting 延迟着色叠加
+        float ambient = 0.22 + max(dot(normalize(vWorldNormal), normalize(vec3(0.2, 0.9, 0.3))), 0.0) * 0.14;
+        outColor = vec4(albedo * ambient, 1.0);
+      }`
+    );
+
+    const blitProgram = compileProgram(
+      `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec3 position;
+      layout(location = 1) in vec2 uv;
+      out vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = vec4(position.xy * 2.0, 0.0, 1.0);
+      }`,
+      `#version 300 es
+      precision highp float;
+      in vec2 vUv;
+      uniform sampler2D uTexture;
+      out vec4 outColor;
+      void main() {
+        outColor = texture(uTexture, vUv);
+      }`
+    );
+
+    const boxLightingProgram = compileProgram(
+      buildBoxLightingVertexShaderGlsl300(),
+      buildBoxLightingFragmentShaderGlsl300()
+    );
+    const boxPostProgram = compileProgram(
+      buildBoxPostEffectsVertexShaderGlsl300(),
+      buildBoxPostEffectsFragmentShaderGlsl300()
+    );
+
+    // === 2. 几何体（带法线立方体、平滑球体用于显露 dFdx vs 5-tap 曲面法线差异、单位 Box 网格） ===
+    function buildUnitCubeLitVao() {
+      const data = new Float32Array([
+        -0.5,-0.5, 0.5, 0,0,1,  0.5,-0.5, 0.5, 0,0,1,  0.5, 0.5, 0.5, 0,0,1,
+        -0.5,-0.5, 0.5, 0,0,1,  0.5, 0.5, 0.5, 0,0,1, -0.5, 0.5, 0.5, 0,0,1,
+        -0.5,-0.5,-0.5, 0,0,-1, -0.5, 0.5,-0.5, 0,0,-1,  0.5, 0.5,-0.5, 0,0,-1,
+        -0.5,-0.5,-0.5, 0,0,-1,  0.5, 0.5,-0.5, 0,0,-1,  0.5,-0.5,-0.5, 0,0,-1,
+        -0.5, 0.5,-0.5, 0,1,0, -0.5, 0.5, 0.5, 0,1,0,  0.5, 0.5, 0.5, 0,1,0,
+        -0.5, 0.5,-0.5, 0,1,0,  0.5, 0.5, 0.5, 0,1,0,  0.5, 0.5,-0.5, 0,1,0,
+        -0.5,-0.5,-0.5, 0,-1,0,  0.5,-0.5,-0.5, 0,-1,0,  0.5,-0.5, 0.5, 0,-1,0,
+        -0.5,-0.5,-0.5, 0,-1,0,  0.5,-0.5, 0.5, 0,-1,0, -0.5,-0.5, 0.5, 0,-1,0,
+         0.5,-0.5,-0.5, 1,0,0,  0.5, 0.5,-0.5, 1,0,0,  0.5, 0.5, 0.5, 1,0,0,
+         0.5,-0.5,-0.5, 1,0,0,  0.5, 0.5, 0.5, 1,0,0,  0.5,-0.5, 0.5, 1,0,0,
+        -0.5,-0.5,-0.5,-1,0,0, -0.5,-0.5, 0.5,-1,0,0, -0.5, 0.5, 0.5,-1,0,0,
+        -0.5,-0.5,-0.5,-1,0,0, -0.5, 0.5, 0.5,-1,0,0, -0.5, 0.5,-0.5,-1,0,0,
+      ]);
+      const vao = webgl.createVertexArray();
+      webgl.bindVertexArray(vao);
+      const vbo = webgl.createBuffer();
+      webgl.bindBuffer(webgl.ARRAY_BUFFER, vbo);
+      webgl.bufferData(webgl.ARRAY_BUFFER, data, webgl.STATIC_DRAW);
+      webgl.enableVertexAttribArray(0);
+      webgl.vertexAttribPointer(0, 3, webgl.FLOAT, false, 24, 0);
+      webgl.enableVertexAttribArray(1);
+      webgl.vertexAttribPointer(1, 3, webgl.FLOAT, false, 24, 12);
+      return { vao, count: 36 };
+    }
+
+    function buildSphereVao(stacks = 20, slices = 28) {
+      const verts = [];
+      for (let i = 0; i < stacks; i += 1) {
+        const v0 = (i / stacks) * Math.PI;
+        const v1 = ((i + 1) / stacks) * Math.PI;
+        for (let j = 0; j < slices; j += 1) {
+          const u0 = (j / slices) * Math.PI * 2;
+          const u1 = ((j + 1) / slices) * Math.PI * 2;
+          const pt = (v, u) => [Math.sin(v) * Math.cos(u), Math.cos(v), Math.sin(v) * Math.sin(u)];
+          const p00 = pt(v0, u0), p10 = pt(v1, u0), p11 = pt(v1, u1), p01 = pt(v0, u1);
+          for (const p of [p00, p10, p11, p00, p11, p01]) {
+            verts.push(p[0] * 0.5, p[1] * 0.5, p[2] * 0.5, p[0], p[1], p[2]);
+          }
+        }
+      }
+      const vao = webgl.createVertexArray();
+      webgl.bindVertexArray(vao);
+      const vbo = webgl.createBuffer();
+      webgl.bindBuffer(webgl.ARRAY_BUFFER, vbo);
+      webgl.bufferData(webgl.ARRAY_BUFFER, new Float32Array(verts), webgl.STATIC_DRAW);
+      webgl.enableVertexAttribArray(0);
+      webgl.vertexAttribPointer(0, 3, webgl.FLOAT, false, 24, 0);
+      webgl.enableVertexAttribArray(1);
+      webgl.vertexAttribPointer(1, 3, webgl.FLOAT, false, 24, 12);
+      return { vao, count: verts.length / 6 };
+    }
+
+    function buildBoxUvVao() {
+      const data = new Float32Array([
+        -0.5,-0.5, 0.5, 0,0,  0.5,-0.5, 0.5, 1,0,  0.5, 0.5, 0.5, 1,1,
+        -0.5,-0.5, 0.5, 0,0,  0.5, 0.5, 0.5, 1,1, -0.5, 0.5, 0.5, 0,1,
+        -0.5,-0.5,-0.5, 0,0, -0.5, 0.5,-0.5, 0,1,  0.5, 0.5,-0.5, 1,1,
+        -0.5,-0.5,-0.5, 0,0,  0.5, 0.5,-0.5, 1,1,  0.5,-0.5,-0.5, 1,0,
+        -0.5, 0.5,-0.5, 0,0, -0.5, 0.5, 0.5, 0,1,  0.5, 0.5, 0.5, 1,1,
+        -0.5, 0.5,-0.5, 0,0,  0.5, 0.5, 0.5, 1,1,  0.5, 0.5,-0.5, 1,0,
+        -0.5,-0.5,-0.5, 0,0,  0.5,-0.5,-0.5, 1,0,  0.5,-0.5, 0.5, 1,1,
+        -0.5,-0.5,-0.5, 0,0,  0.5,-0.5, 0.5, 1,1, -0.5,-0.5, 0.5, 0,1,
+         0.5,-0.5,-0.5, 0,0,  0.5, 0.5,-0.5, 0,1,  0.5, 0.5, 0.5, 1,1,
+         0.5,-0.5,-0.5, 0,0,  0.5, 0.5, 0.5, 1,1,  0.5,-0.5, 0.5, 1,0,
+        -0.5,-0.5,-0.5, 0,0, -0.5,-0.5, 0.5, 1,0, -0.5, 0.5, 0.5, 1,1,
+        -0.5,-0.5,-0.5, 0,0, -0.5, 0.5, 0.5, 1,1, -0.5, 0.5,-0.5, 0,1,
+      ]);
+      const vao = webgl.createVertexArray();
+      webgl.bindVertexArray(vao);
+      const vbo = webgl.createBuffer();
+      webgl.bindBuffer(webgl.ARRAY_BUFFER, vbo);
+      webgl.bufferData(webgl.ARRAY_BUFFER, data, webgl.STATIC_DRAW);
+      webgl.enableVertexAttribArray(0);
+      webgl.vertexAttribPointer(0, 3, webgl.FLOAT, false, 20, 0);
+      webgl.enableVertexAttribArray(1);
+      webgl.vertexAttribPointer(1, 2, webgl.FLOAT, false, 20, 12);
+      return { vao, count: 36 };
+    }
+
+    function buildQuadUvVao() {
+      const data = new Float32Array([
+        -0.5,-0.5,0, 0,0,  0.5,-0.5,0, 1,0,  0.5, 0.5,0, 1,1,
+        -0.5,-0.5,0, 0,0,  0.5, 0.5,0, 1,1, -0.5, 0.5,0, 0,1,
+      ]);
+      const vao = webgl.createVertexArray();
+      webgl.bindVertexArray(vao);
+      const vbo = webgl.createBuffer();
+      webgl.bindBuffer(webgl.ARRAY_BUFFER, vbo);
+      webgl.bufferData(webgl.ARRAY_BUFFER, data, webgl.STATIC_DRAW);
+      webgl.enableVertexAttribArray(0);
+      webgl.vertexAttribPointer(0, 3, webgl.FLOAT, false, 20, 0);
+      webgl.enableVertexAttribArray(1);
+      webgl.vertexAttribPointer(1, 2, webgl.FLOAT, false, 20, 12);
+      return { vao, count: 6 };
+    }
+
+    const cubeLit = buildUnitCubeLitVao();
+    const sphereLit = buildSphereVao(22, 32);
+    const boxUv = buildBoxUvVao();
+    const quadUv = buildQuadUvVao();
+
+    // 生成程序化 64x64 环形栅格 Light Cookie 纹理
+    function createCookieTexture() {
+      const size = 64;
+      const pixels = new Uint8Array(size * size * 4);
+      for (let y = 0; y < size; y += 1) {
+        for (let x = 0; x < size; x += 1) {
+          const dx = (x / (size - 1)) * 2 - 1;
+          const dy = (y / (size - 1)) * 2 - 1;
+          const r = Math.hypot(dx, dy);
+          const ring = Math.max(0.25, 1.0 - Math.min(1, r) * 0.7) * (0.85 + 0.15 * Math.cos(r * 18));
+          const val = Math.round(Math.min(1, ring) * 255);
+          const idx = (y * size + x) * 4;
+          pixels[idx] = val; pixels[idx + 1] = val; pixels[idx + 2] = val; pixels[idx + 3] = 255;
+        }
+      }
+      const tex = webgl.createTexture();
+      webgl.bindTexture(webgl.TEXTURE_2D, tex);
+      webgl.texImage2D(webgl.TEXTURE_2D, 0, webgl.RGBA, size, size, 0, webgl.RGBA, webgl.UNSIGNED_BYTE, pixels);
+      webgl.texParameteri(webgl.TEXTURE_2D, webgl.TEXTURE_MIN_FILTER, webgl.LINEAR);
+      webgl.texParameteri(webgl.TEXTURE_2D, webgl.TEXTURE_MAG_FILTER, webgl.LINEAR);
+      return tex;
+    }
+    const cookieTexture = createCookieTexture();
+
+    // === 3. 离屏 Color + DepthTexture FBO 与 Lit 合成 FBO ===
+    let rtWidth = 0, rtHeight = 0;
+    let sceneFbo = null, sceneColorTex = null, sceneDepthTex = null;
+    let litFbo = null, litColorTex = null;
+
+    function ensureRenderTargets(width, height) {
+      if (rtWidth === width && rtHeight === height && sceneFbo) return;
+      rtWidth = width; rtHeight = height;
+
+      if (sceneFbo) {
+        webgl.deleteFramebuffer(sceneFbo);
+        webgl.deleteTexture(sceneColorTex);
+        webgl.deleteTexture(sceneDepthTex);
+        webgl.deleteFramebuffer(litFbo);
+        webgl.deleteTexture(litColorTex);
+      }
+
+      sceneFbo = webgl.createFramebuffer();
+      webgl.bindFramebuffer(webgl.FRAMEBUFFER, sceneFbo);
+
+      sceneColorTex = webgl.createTexture();
+      webgl.bindTexture(webgl.TEXTURE_2D, sceneColorTex);
+      webgl.texImage2D(webgl.TEXTURE_2D, 0, webgl.RGBA8, width, height, 0, webgl.RGBA, webgl.UNSIGNED_BYTE, null);
+      webgl.texParameteri(webgl.TEXTURE_2D, webgl.TEXTURE_MIN_FILTER, webgl.LINEAR);
+      webgl.texParameteri(webgl.TEXTURE_2D, webgl.TEXTURE_MAG_FILTER, webgl.LINEAR);
+      webgl.texParameteri(webgl.TEXTURE_2D, webgl.TEXTURE_WRAP_S, webgl.CLAMP_TO_EDGE);
+      webgl.texParameteri(webgl.TEXTURE_2D, webgl.TEXTURE_WRAP_T, webgl.CLAMP_TO_EDGE);
+      webgl.framebufferTexture2D(webgl.FRAMEBUFFER, webgl.COLOR_ATTACHMENT0, webgl.TEXTURE_2D, sceneColorTex, 0);
+
+      sceneDepthTex = webgl.createTexture();
+      webgl.bindTexture(webgl.TEXTURE_2D, sceneDepthTex);
+      webgl.texImage2D(webgl.TEXTURE_2D, 0, webgl.DEPTH_COMPONENT24, width, height, 0, webgl.DEPTH_COMPONENT, webgl.UNSIGNED_INT, null);
+      webgl.texParameteri(webgl.TEXTURE_2D, webgl.TEXTURE_MIN_FILTER, webgl.NEAREST);
+      webgl.texParameteri(webgl.TEXTURE_2D, webgl.TEXTURE_MAG_FILTER, webgl.NEAREST);
+      webgl.texParameteri(webgl.TEXTURE_2D, webgl.TEXTURE_WRAP_S, webgl.CLAMP_TO_EDGE);
+      webgl.texParameteri(webgl.TEXTURE_2D, webgl.TEXTURE_WRAP_T, webgl.CLAMP_TO_EDGE);
+      webgl.framebufferTexture2D(webgl.FRAMEBUFFER, webgl.DEPTH_ATTACHMENT, webgl.TEXTURE_2D, sceneDepthTex, 0);
+
+      litFbo = webgl.createFramebuffer();
+      webgl.bindFramebuffer(webgl.FRAMEBUFFER, litFbo);
+      litColorTex = webgl.createTexture();
+      webgl.bindTexture(webgl.TEXTURE_2D, litColorTex);
+      webgl.texImage2D(webgl.TEXTURE_2D, 0, webgl.RGBA8, width, height, 0, webgl.RGBA, webgl.UNSIGNED_BYTE, null);
+      webgl.texParameteri(webgl.TEXTURE_2D, webgl.TEXTURE_MIN_FILTER, webgl.LINEAR);
+      webgl.texParameteri(webgl.TEXTURE_2D, webgl.TEXTURE_MAG_FILTER, webgl.LINEAR);
+      webgl.texParameteri(webgl.TEXTURE_2D, webgl.TEXTURE_WRAP_S, webgl.CLAMP_TO_EDGE);
+      webgl.texParameteri(webgl.TEXTURE_2D, webgl.TEXTURE_WRAP_T, webgl.CLAMP_TO_EDGE);
+      webgl.framebufferTexture2D(webgl.FRAMEBUFFER, webgl.COLOR_ATTACHMENT0, webgl.TEXTURE_2D, litColorTex, 0);
+
+      webgl.bindFramebuffer(webgl.FRAMEBUFFER, null);
+    }
+
+    // === 4. 交互控制状态 ===
+    let normalMode = NORMAL_RECONSTRUCTION_MODES.IMPROVED_DEPTH_5TAP;
+    let debugNormalView = false;
+    let volumeFogEnabled = true;
+    let postMode = 'local'; // 'local' | 'full' | 'off'
+    let cameraInsideLightBox = false;
+
+    const postPreset = createBoxPostEffectsConfig({ preset: 'RADIATION_ZONE', fullScreenOn: false });
+
+    function refreshUiState() {
+      document.getElementById('normalImprovedButton').classList.toggle('active', normalMode === 1);
+      document.getElementById('normalDfdxButton').classList.toggle('active', normalMode === 0);
+      document.getElementById('toggleNormalDebugButton').classList.toggle('active', debugNormalView);
+      document.getElementById('toggleNormalDebugButton').textContent = debugNormalView ? '法线调试视图：开' : '法线调试视图：关';
+      document.getElementById('toggleVolumeButton').classList.toggle('active', volumeFogEnabled);
+      document.getElementById('toggleVolumeButton').textContent = volumeFogEnabled ? '盒内 3D 体积雾：开' : '盒内 3D 体积雾：关';
+      document.getElementById('postLocalButton').classList.toggle('active', postMode === 'local');
+      document.getElementById('postFullButton').classList.toggle('active', postMode === 'full');
+      document.getElementById('postOffButton').classList.toggle('active', postMode === 'off');
+      document.getElementById('toggleCameraInsideButton').classList.toggle('active', cameraInsideLightBox);
+      document.getElementById('toggleCameraInsideButton').textContent = cameraInsideLightBox ? '相机：步入盒内' : '相机：环绕巡视';
+
+      document.getElementById('metricNormalMode').textContent = normalMode === 1 ? 'Improved 5-tap' : 'Basic dFdx/dFdy';
+      document.getElementById('metricNormalDebug').textContent = debugNormalView ? '开启（世界法线直出）' : '关闭（光照合成）';
+      document.getElementById('metricLightCount').textContent = volumeFogEnabled ? '2 Point + 1 Spot (体积雾)' : '2 Point + 1 Spot (无雾)';
+      document.getElementById('metricPostMode').textContent = postMode === 'local' ? '3D 局部辐射盒' : postMode === 'full' ? '全屏五合一辐射' : '关闭';
+      document.getElementById('metricCameraState').textContent = cameraInsideLightBox ? '光照盒内部 (BackSide 保活)' : '外部环绕';
+    }
+
+    document.getElementById('normalImprovedButton').addEventListener('click', () => { normalMode = 1; refreshUiState(); });
+    document.getElementById('normalDfdxButton').addEventListener('click', () => { normalMode = 0; refreshUiState(); });
+    document.getElementById('toggleNormalDebugButton').addEventListener('click', () => { debugNormalView = !debugNormalView; refreshUiState(); });
+    document.getElementById('toggleVolumeButton').addEventListener('click', () => { volumeFogEnabled = !volumeFogEnabled; refreshUiState(); });
+    document.getElementById('postLocalButton').addEventListener('click', () => { postMode = 'local'; refreshUiState(); });
+    document.getElementById('postFullButton').addEventListener('click', () => { postMode = 'full'; refreshUiState(); });
+    document.getElementById('postOffButton').addEventListener('click', () => { postMode = 'off'; refreshUiState(); });
+    document.getElementById('toggleCameraInsideButton').addEventListener('click', () => { cameraInsideLightBox = !cameraInsideLightBox; refreshUiState(); });
+    refreshUiState();
+
+    // === 5. 场景物体表（含球体、掩体墙与错落方墩，专门凸显深度剪影边缘） ===
+    const sceneObjects = [
+      { mesh: cubeLit, model: createTrsMat4(0, -0.25, 0, 22, 0.5, 22), color: [0.62, 0.66, 0.72], checker: 1 },
+      { mesh: sphereLit, model: createTrsMat4(0, 1.5, 0, 2.4, 2.4, 2.4), color: [0.85, 0.87, 0.9], checker: 0 },
+      { mesh: cubeLit, model: createTrsMat4(-3.6, 1.4, -1.6, 1.8, 2.8, 1.8, 0.35), color: [0.74, 0.72, 0.68], checker: 0 },
+      { mesh: cubeLit, model: createTrsMat4(3.8, 1.2, -0.8, 2.2, 2.4, 1.5, -0.4), color: [0.68, 0.76, 0.72], checker: 0 },
+      { mesh: cubeLit, model: createTrsMat4(0.4, 0.8, 3.6, 4.4, 1.6, 0.9, 0.12), color: [0.7, 0.68, 0.65], checker: 0 },
+      { mesh: cubeLit, model: createTrsMat4(-1.8, 2.4, -4.6, 5.6, 4.8, 0.8, 0.08), color: [0.58, 0.62, 0.68], checker: 0 },
+      { mesh: sphereLit, model: createTrsMat4(3.2, 1.1, 2.6, 1.7, 1.7, 1.7), color: [0.82, 0.88, 0.82], checker: 0 },
+    ];
+
+    function renderFrame(timestampMs) {
+      const timeSeconds = timestampMs * 0.001;
+      const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+      const width = Math.max(1, Math.floor(window.innerWidth * pixelRatio));
+      const height = Math.max(1, Math.floor(window.innerHeight * pixelRatio));
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width; canvas.height = height;
+      }
+      ensureRenderTargets(width, height);
+
+      const angle = timeSeconds * 0.28;
+      const cameraPos = cameraInsideLightBox
+        ? [1.2, 1.6, 2.2]
+        : [Math.sin(angle) * 11.5, 5.4, Math.cos(angle) * 11.5];
+      const cameraTarget = [0.4, 1.2, 0.0];
+
+      const projection = createPerspectiveMat4(50, width / height, 0.2, 80);
+      const view = createLookAtMat4(cameraPos, cameraTarget);
+      const viewProjection = multiplyMat4(projection, view);
+      const invViewProjection = invertMat4(viewProjection);
+
+      // --- Pass 1：主场景写入 Color + DepthTexture FBO ---
+      webgl.bindFramebuffer(webgl.FRAMEBUFFER, sceneFbo);
+      webgl.viewport(0, 0, width, height);
+      webgl.enable(webgl.DEPTH_TEST);
+      webgl.depthMask(true);
+      webgl.disable(webgl.BLEND);
+      webgl.enable(webgl.CULL_FACE);
+      webgl.cullFace(webgl.BACK);
+      webgl.clearColor(0.035, 0.05, 0.075, 1.0);
+      webgl.clear(webgl.COLOR_BUFFER_BIT | webgl.DEPTH_BUFFER_BIT);
+
+      webgl.useProgram(sceneProgram);
+      webgl.uniformMatrix4fv(webgl.getUniformLocation(sceneProgram, 'uViewProjectionMatrix'), false, viewProjection);
+      for (const obj of sceneObjects) {
+        webgl.bindVertexArray(obj.mesh.vao);
+        webgl.uniformMatrix4fv(webgl.getUniformLocation(sceneProgram, 'uModelMatrix'), false, obj.model);
+        webgl.uniform3fv(webgl.getUniformLocation(sceneProgram, 'uAlbedo'), obj.color);
+        webgl.uniform1f(webgl.getUniformLocation(sceneProgram, 'uCheckerOn'), obj.checker);
+        webgl.drawArrays(webgl.TRIANGLES, 0, obj.mesh.count);
+      }
+
+      // --- Pass 2：复制底图到 litFbo，并用真实 FTEngine BoxLighting 叠加 3 盏动态光源 ---
+      webgl.bindFramebuffer(webgl.FRAMEBUFFER, litFbo);
+      webgl.viewport(0, 0, width, height);
+      webgl.disable(webgl.DEPTH_TEST);
+      webgl.depthMask(false);
+      webgl.disable(webgl.CULL_FACE);
+      webgl.disable(webgl.BLEND);
+
+      webgl.useProgram(blitProgram);
+      webgl.bindVertexArray(quadUv.vao);
+      webgl.activeTexture(webgl.TEXTURE0);
+      webgl.bindTexture(webgl.TEXTURE_2D, sceneColorTex);
+      webgl.uniform1i(webgl.getUniformLocation(blitProgram, 'uTexture'), 0);
+      webgl.drawArrays(webgl.TRIANGLES, 0, 6);
+
+      // 绑定真实 BoxLighting 着色器
+      webgl.useProgram(boxLightingProgram);
+      webgl.activeTexture(webgl.TEXTURE0); webgl.bindTexture(webgl.TEXTURE_2D, sceneColorTex);
+      webgl.activeTexture(webgl.TEXTURE1); webgl.bindTexture(webgl.TEXTURE_2D, sceneDepthTex);
+      webgl.activeTexture(webgl.TEXTURE2); webgl.bindTexture(webgl.TEXTURE_2D, cookieTexture);
+      webgl.uniform1i(webgl.getUniformLocation(boxLightingProgram, 'uSceneColorTexture'), 0);
+      webgl.uniform1i(webgl.getUniformLocation(boxLightingProgram, 'uSceneDepthTexture'), 1);
+      webgl.uniform1i(webgl.getUniformLocation(boxLightingProgram, 'uLightCookieTexture'), 2);
+      webgl.uniform2f(webgl.getUniformLocation(boxLightingProgram, 'uScreenSize'), width, height);
+      webgl.uniformMatrix4fv(webgl.getUniformLocation(boxLightingProgram, 'uInverseViewProjectionMatrix'), false, invViewProjection);
+      webgl.uniform3fv(webgl.getUniformLocation(boxLightingProgram, 'uCameraWorldPosition'), cameraPos);
+      webgl.uniform1f(webgl.getUniformLocation(boxLightingProgram, 'uTimeSeconds'), timeSeconds);
+      webgl.uniform1i(webgl.getUniformLocation(boxLightingProgram, 'uNormalReconstructionMode'), normalMode);
+      webgl.uniform1f(webgl.getUniformLocation(boxLightingProgram, 'uDebugVisualizeNormal'), debugNormalView ? 1.0 : 0.0);
+      webgl.uniformMatrix4fv(webgl.getUniformLocation(boxLightingProgram, 'projectionMatrix'), false, projection);
+
+      if (debugNormalView) {
+        // 全屏直出深度法线对比图（不叠加混合，最纯净展示 dFdx/dFdy vs 5-tap 边缘细节）
+        webgl.disable(webgl.BLEND);
+        webgl.disable(webgl.CULL_FACE);
+        webgl.bindVertexArray(quadUv.vao);
+        const identity = createTrsMat4(0, 0, 0, 1, 1, 1);
+        webgl.uniformMatrix4fv(webgl.getUniformLocation(boxLightingProgram, 'modelMatrix'), false, identity);
+        webgl.uniformMatrix4fv(webgl.getUniformLocation(boxLightingProgram, 'modelViewMatrix'), false, identity);
+        webgl.uniform1f(webgl.getUniformLocation(boxLightingProgram, 'uFullScreenOn'), 1.0);
+        webgl.uniform4f(webgl.getUniformLocation(boxLightingProgram, 'uScreenRange'), 0, 0, 1, 1);
+        webgl.drawArrays(webgl.TRIANGLES, 0, 6);
+      } else {
+        // 3D 光照盒模式：开启背面光栅化（cullFace FRONT），确保相机走入盒内光照依然完整有效！
+        webgl.enable(webgl.BLEND);
+        webgl.blendFunc(webgl.ONE, webgl.ONE);
+        webgl.enable(webgl.CULL_FACE);
+        webgl.cullFace(webgl.FRONT);
+        webgl.bindVertexArray(boxUv.vao);
+
+        const amberPos = [Math.cos(timeSeconds * 0.9) * 3.8, 2.5, Math.sin(timeSeconds * 0.9) * 3.8];
+        const cyanPos = [-Math.cos(timeSeconds * 0.7) * 4.2, 2.8, Math.sin(timeSeconds * 1.1) * 3.2];
+        const spotPos = [0.2, 7.2, 0.2];
+
+        const activeLights = [
+          {
+            type: BOX_LIGHT_TYPES.POINT,
+            pos: amberPos,
+            dir: [0, -1, 0],
+            boxScale: [13, 10, 13],
+            color: [1.35, 0.68, 0.22],
+            radius: 7.5,
+            intensity: 2.2,
+            falloff: 3.0,
+            volume: false,
+            cookie: false,
+          },
+          {
+            type: BOX_LIGHT_TYPES.POINT,
+            pos: cyanPos,
+            dir: [0, -1, 0],
+            boxScale: [13, 10, 13],
+            color: [0.24, 0.92, 1.3],
+            radius: 7.5,
+            intensity: 2.1,
+            falloff: 3.0,
+            volume: false,
+            cookie: false,
+          },
+          {
+            type: BOX_LIGHT_TYPES.SPOT,
+            pos: spotPos,
+            dir: [0, -1, 0],
+            boxScale: [10, 10, 10],
+            color: [0.82, 0.92, 1.1],
+            radius: 13.0,
+            intensity: 2.6,
+            falloff: 2.2,
+            volume: volumeFogEnabled,
+            cookie: true,
+          },
+        ];
+
+        const outerCos = Math.cos((54 * Math.PI) / 360);
+        const innerCos = Math.cos((24 * Math.PI) / 360);
+
+        for (const light of activeLights) {
+          const boxCenterY = light.type === BOX_LIGHT_TYPES.SPOT ? 3.2 : light.pos[1];
+          const model = createTrsMat4(light.pos[0], boxCenterY, light.pos[2], light.boxScale[0], light.boxScale[1], light.boxScale[2]);
+          const modelView = multiplyMat4(view, model);
+          webgl.uniformMatrix4fv(webgl.getUniformLocation(boxLightingProgram, 'modelMatrix'), false, model);
+          webgl.uniformMatrix4fv(webgl.getUniformLocation(boxLightingProgram, 'modelViewMatrix'), false, modelView);
+          webgl.uniform1f(webgl.getUniformLocation(boxLightingProgram, 'uFullScreenOn'), 0.0);
+          webgl.uniform4f(webgl.getUniformLocation(boxLightingProgram, 'uScreenRange'), 0, 0, 1, 1);
+          webgl.uniform1i(webgl.getUniformLocation(boxLightingProgram, 'uLightType'), light.type);
+          webgl.uniform3fv(webgl.getUniformLocation(boxLightingProgram, 'uLightWorldPosition'), light.pos);
+          webgl.uniform3fv(webgl.getUniformLocation(boxLightingProgram, 'uLightWorldDirection'), light.dir);
+          webgl.uniform3fv(webgl.getUniformLocation(boxLightingProgram, 'uLightColor'), light.color);
+          webgl.uniform1f(webgl.getUniformLocation(boxLightingProgram, 'uLightRadius'), light.radius);
+          webgl.uniform1f(webgl.getUniformLocation(boxLightingProgram, 'uLightIntensity'), light.intensity);
+          webgl.uniform1f(webgl.getUniformLocation(boxLightingProgram, 'uLightFalloff'), light.falloff);
+          webgl.uniform2f(webgl.getUniformLocation(boxLightingProgram, 'uSpotLightCosAngles'), outerCos, innerCos);
+          webgl.uniform1f(webgl.getUniformLocation(boxLightingProgram, 'uUseLightCookie'), light.cookie ? 1.0 : 0.0);
+          webgl.uniform1f(webgl.getUniformLocation(boxLightingProgram, 'uVolumeEnabled'), light.volume ? 1.0 : 0.0);
+          webgl.uniform3f(webgl.getUniformLocation(boxLightingProgram, 'uVolumeColor'), 0.14, 0.24, 0.34);
+          webgl.uniform1f(webgl.getUniformLocation(boxLightingProgram, 'uVolumeDensity'), 0.14);
+          webgl.uniform1f(webgl.getUniformLocation(boxLightingProgram, 'uWholeVolumeAttenuation'), 0.26);
+          webgl.uniform1f(webgl.getUniformLocation(boxLightingProgram, 'uVolumeExtinction'), 0.65);
+          webgl.uniform1f(webgl.getUniformLocation(boxLightingProgram, 'uVolumeTexScale'), 0.55);
+          webgl.uniform1f(webgl.getUniformLocation(boxLightingProgram, 'uVolumeTexSpeed'), 0.32);
+          webgl.drawArrays(webgl.TRIANGLES, 0, 36);
+        }
+      }
+
+      // --- Pass 3：输出到主屏幕帧缓冲，按模式叠加单 Pass 五合一 BoxPostEffects ---
+      webgl.bindFramebuffer(webgl.FRAMEBUFFER, null);
+      webgl.viewport(0, 0, width, height);
+      webgl.disable(webgl.DEPTH_TEST);
+      webgl.disable(webgl.BLEND);
+      webgl.disable(webgl.CULL_FACE);
+
+      // 先将 litColorTex 作为屏幕基图输出
+      webgl.useProgram(blitProgram);
+      webgl.bindVertexArray(quadUv.vao);
+      webgl.activeTexture(webgl.TEXTURE0);
+      webgl.bindTexture(webgl.TEXTURE_2D, litColorTex);
+      webgl.uniform1i(webgl.getUniformLocation(blitProgram, 'uTexture'), 0);
+      webgl.drawArrays(webgl.TRIANGLES, 0, 6);
+
+      if (!debugNormalView && postMode !== 'off') {
+        const isFullPost = postMode === 'full';
+        webgl.useProgram(boxPostProgram);
+        webgl.activeTexture(webgl.TEXTURE0); webgl.bindTexture(webgl.TEXTURE_2D, litColorTex);
+        webgl.activeTexture(webgl.TEXTURE1); webgl.bindTexture(webgl.TEXTURE_2D, sceneDepthTex);
+        webgl.uniform1i(webgl.getUniformLocation(boxPostProgram, 'uSceneColorTexture'), 0);
+        webgl.uniform1i(webgl.getUniformLocation(boxPostProgram, 'uSceneDepthTexture'), 1);
+        webgl.uniform2f(webgl.getUniformLocation(boxPostProgram, 'uScreenSize'), width, height);
+        webgl.uniformMatrix4fv(webgl.getUniformLocation(boxPostProgram, 'uInverseViewProjectionMatrix'), false, invViewProjection);
+        webgl.uniform3fv(webgl.getUniformLocation(boxPostProgram, 'uCameraWorldPosition'), cameraPos);
+        webgl.uniform1f(webgl.getUniformLocation(boxPostProgram, 'uTimeSeconds'), timeSeconds);
+        webgl.uniformMatrix4fv(webgl.getUniformLocation(boxPostProgram, 'projectionMatrix'), false, projection);
+
+        webgl.uniform1f(webgl.getUniformLocation(boxPostProgram, 'uFullScreenOn'), isFullPost ? 1.0 : 0.0);
+        webgl.uniform4f(webgl.getUniformLocation(boxPostProgram, 'uScreenRange'), 0, 0, 1, 1);
+        webgl.uniform1f(webgl.getUniformLocation(boxPostProgram, 'uBoxWorldMaskEnabled'), isFullPost ? 0.0 : 1.0);
+        webgl.uniform1f(webgl.getUniformLocation(boxPostProgram, 'uBoxEdgeSoftness'), 0.22);
+
+        webgl.uniform1f(webgl.getUniformLocation(boxPostProgram, 'uNoiseEnabled'), 1.0);
+        webgl.uniform1f(webgl.getUniformLocation(boxPostProgram, 'uNoiseTexelScale'), postPreset.noiseTexelScale);
+        webgl.uniform2fv(webgl.getUniformLocation(boxPostProgram, 'uNoiseDirection'), postPreset.noiseDirection);
+        webgl.uniform1f(webgl.getUniformLocation(boxPostProgram, 'uNoiseSpeed'), postPreset.noiseSpeed);
+        webgl.uniform1f(webgl.getUniformLocation(boxPostProgram, 'uNoiseScale'), postPreset.noiseScale);
+
+        webgl.uniform1f(webgl.getUniformLocation(boxPostProgram, 'uLensDistortionEnabled'), 1.0);
+        webgl.uniform1f(webgl.getUniformLocation(boxPostProgram, 'uLensDistortionIntensity'), postPreset.lensDistortionIntensity);
+        webgl.uniform1f(webgl.getUniformLocation(boxPostProgram, 'uLensDistortionAmplitude'), postPreset.lensDistortionAmplitude);
+        webgl.uniform2fv(webgl.getUniformLocation(boxPostProgram, 'uLensDistortionCenter'), postPreset.lensDistortionCenter);
+        webgl.uniform1f(webgl.getUniformLocation(boxPostProgram, 'uLensDistortionScale'), postPreset.lensDistortionScale);
+
+        webgl.uniform1f(webgl.getUniformLocation(boxPostProgram, 'uBlurEnabled'), 1.0);
+        webgl.uniform1f(webgl.getUniformLocation(boxPostProgram, 'uBlurSize'), postPreset.blurSize);
+        webgl.uniform1i(webgl.getUniformLocation(boxPostProgram, 'uBlurStepCount'), postPreset.blurStepCount);
+
+        webgl.uniform1f(webgl.getUniformLocation(boxPostProgram, 'uChromaticEnabled'), 1.0);
+        webgl.uniform2fv(webgl.getUniformLocation(boxPostProgram, 'uChromaticCenter'), postPreset.chromaticCenter);
+        webgl.uniform1f(webgl.getUniformLocation(boxPostProgram, 'uChromaticScale'), postPreset.chromaticScale);
+
+        webgl.uniform1f(webgl.getUniformLocation(boxPostProgram, 'uVignetteEnabled'), 1.0);
+        webgl.uniform1f(webgl.getUniformLocation(boxPostProgram, 'uVignetteRoundOn'), 1.0);
+        webgl.uniform1f(webgl.getUniformLocation(boxPostProgram, 'uVignetteIntensity'), postPreset.vignetteIntensity);
+        webgl.uniform2fv(webgl.getUniformLocation(boxPostProgram, 'uVignetteCenter'), postPreset.vignetteCenter);
+        webgl.uniform2fv(webgl.getUniformLocation(boxPostProgram, 'uVignetteRange'), postPreset.vignetteRange);
+        webgl.uniform2fv(webgl.getUniformLocation(boxPostProgram, 'uVignetteOval'), postPreset.vignetteOval);
+        webgl.uniform4fv(webgl.getUniformLocation(boxPostProgram, 'uVignetteColorInner'), postPreset.vignetteColorInner);
+        webgl.uniform4fv(webgl.getUniformLocation(boxPostProgram, 'uVignetteColorOuter'), postPreset.vignetteColorOuter);
+
+        if (isFullPost) {
+          const id = createTrsMat4(0, 0, 0, 1, 1, 1);
+          webgl.uniformMatrix4fv(webgl.getUniformLocation(boxPostProgram, 'modelMatrix'), false, id);
+          webgl.uniformMatrix4fv(webgl.getUniformLocation(boxPostProgram, 'modelViewMatrix'), false, id);
+          webgl.bindVertexArray(quadUv.vao);
+          webgl.drawArrays(webgl.TRIANGLES, 0, 6);
+        } else {
+          // 3D 局部辐射盒位于右侧区域 (3.5, 1.5, 1.0)，大小 4.6 x 3.6 x 5.2，背面剔除保活
+          webgl.enable(webgl.CULL_FACE);
+          webgl.cullFace(webgl.FRONT);
+          const boxModel = createTrsMat4(3.4, 1.6, 1.0, 4.8, 3.8, 5.4);
+          const boxModelView = multiplyMat4(view, boxModel);
+          webgl.uniformMatrix4fv(webgl.getUniformLocation(boxPostProgram, 'modelMatrix'), false, boxModel);
+          webgl.uniformMatrix4fv(webgl.getUniformLocation(boxPostProgram, 'modelViewMatrix'), false, boxModelView);
+          webgl.bindVertexArray(boxUv.vao);
+          webgl.drawArrays(webgl.TRIANGLES, 0, 36);
+        }
+      }
+
+      requestAnimationFrame(renderFrame);
+    }
+
+    requestAnimationFrame(renderFrame);
+  </script>
+</body>
+</html>

@@ -18,13 +18,23 @@
 
 | 构件目录 | 职责定位 | 状态 |
 | --- | --- | --- |
-| `box-render/` | 移植自 PowerXXX `Box` 系列的轻 3A 屏幕空间渲染构件：场景 `Color + Depth` RT 捕获、`BoxLighting`（3D 盒局部/全屏延迟体积光 + 改良深度法线重建）与 `BoxPostEffects`（单 Pass 五合一后效盒） | `T-20261205-006` 已派发 |
+| `box-render/` | 移植自 PowerXXX `Box` 系列的轻 3A 屏幕空间渲染构件：场景 `Color + Depth` RT 捕获、`BoxLighting`（3D 盒局部/全屏延迟体积光 + 改良 5-tap 深度法线重建）与 `BoxPostEffects`（单 Pass 五合一后效盒） | 已交付自测通过（`v0.0.1.1` / `T-20261205-006`） |
 | `world-host/` | 组合 `world-streaming` + `data-memory` 的大世界流式宿主与显存防泄漏编排器 | 规划中 |
 | `character-rig/` | 组合 `anim-texture` + GPU 双轨挂点 + 骨骼弹簧的角色渲染装配构件 | 规划中 |
 | `camera-rig/` | 越肩 / 俯视 / 锁定相机混合栈、防穿墙碰撞与零漂移创伤微震 | 规划中 |
 | `vfx-runtime/` | 池化 3D 粒子、斩击弧光、冲击波环与物理破碎 VAT 播放器 | 规划中 |
 
+## 验证
+
+```powershell
+# 运行全部纯逻辑与契约 Node 单元测试
+node --test .\box-render\BoxRender.test.mjs
+
+# 启动零构建 WebGL2 浏览器实机验证页（默认端口 4181）
+node .\examples\dev-server.mjs
+```
+
 ## 维护归属
 
 - 主责角色：`FTEngineMaster`（FT 引擎开发大师）
-- 仓库基线：本地 `main` 分支（预配远程 `https://github.com/redcool/FTEngine.git`，待人类建立远程库后首次推送）
+- 仓库基线：`main` 分支（远程 `https://github.com/redcool/FTEngine.git`）
