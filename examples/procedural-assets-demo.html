@@ -1,0 +1,624 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine procedural-assets 实机验证页 — 程序化废土 PBR 纹理与低 DrawCall 蓝图拼装</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0a0f16;
+      --panel: rgba(12, 18, 28, 0.9);
+      --border: #2a3c52;
+      --accent: #38bdf8;
+      --amber: #f59e0b;
+      --ok: #34d399;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      overflow: hidden;
+      user-select: none;
+    }
+    #viewportCanvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+    .hud-panel {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      z-index: 20;
+      width: 416px;
+      max-height: calc(100vh - 24px);
+      overflow-y: auto;
+      padding: 14px 16px;
+      border-radius: 10px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(8px);
+      font-size: 12px;
+      line-height: 1.45;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+    }
+    .hud-panel h1 {
+      margin: 0 0 4px;
+      font-size: 15px;
+      color: var(--accent);
+    }
+    .subtitle {
+      margin: 0 0 10px;
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .section-label {
+      margin: 8px 0 5px;
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 6px;
+    }
+    button {
+      cursor: pointer;
+      padding: 5px 9px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #1a2739;
+      color: var(--text);
+      font-size: 11px;
+    }
+    button:hover { border-color: var(--accent); }
+    button.active {
+      border-color: var(--accent);
+      background: #155e75;
+      color: #ecfeff;
+    }
+    button.warn-btn {
+      border-color: #92400e;
+      background: #451a03;
+      color: #fde68a;
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: 1.05fr 1fr;
+      gap: 4px 10px;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+    }
+    .metrics span.label { color: var(--muted); }
+    .metrics span.value { color: var(--ok); text-align: right; }
+    .metrics span.value.amber { color: var(--amber); }
+    .legend {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="viewportCanvas"></canvas>
+
+  <aside class="hud-panel">
+    <h1>FTEngine / procedural-assets</h1>
+    <p class="subtitle">
+      纯程序化废土道路/Jersey 路障/围墙/断柱 · 无缝 PBR 磨损法线贴图 · 低 DrawCall 蓝图合批与显存全回收
+    </p>
+
+    <div class="section-label">废土村外 POI 参数化蓝图切换</div>
+    <div class="controls">
+      <button id="btnBpCheckpoint" class="active">公路废弃检查站</button>
+      <button id="btnBpSubstation">变电站废墟台墩</button>
+      <button id="btnBpOverpass">白河断桥高架墩</button>
+    </div>
+
+    <div class="section-label">显存回收 & 整格漂移实测</div>
+    <div class="controls">
+      <button id="btnReseed">切换随机种子</button>
+      <button id="btnDisposeCycle" class="warn-btn">显存 dispose() & 重建</button>
+      <button id="btnOriginShift">触发 100m 原点漂移</button>
+    </div>
+
+    <div class="metrics">
+      <span class="label">当前蓝图 ID / 种子</span>
+      <span class="value" id="metricBlueprint">-</span>
+
+      <span class="label">部件数 → DrawCall 合批</span>
+      <span class="value" id="metricDrawCalls">-</span>
+
+      <span class="label">顶点数 / 三角面数</span>
+      <span class="value" id="metricMeshStats">-</span>
+
+      <span class="label">生成碰撞盒 AABB 数量</span>
+      <span class="value" id="metricColliders">-</span>
+
+      <span class="label">程序化 PBR 纹理集</span>
+      <span class="value" id="metricTextures">-</span>
+
+      <span class="label">GPU 显存回收检测</span>
+      <span class="value" id="metricGpuMemory">-</span>
+
+      <span class="label">原点漂移累计 / 首箱 X</span>
+      <span class="value amber" id="metricOriginShift">-</span>
+    </div>
+
+    <div class="legend">
+      零外网 CDN、零商业资产依赖：全部道路、路障、波纹钢围墙、露筋断柱及 Albedo/ORM/Normal PBR 贴图均由纯 JS 实时生成。
+    </div>
+  </aside>
+
+  <script type="module">
+    import {
+      assembleProceduralBlueprint,
+      createBrokenOverpassPierBlueprint,
+      createHighwayCheckpointBlueprint,
+      createManagedProceduralTextureCache,
+      createRuinedSubstationBlueprint,
+    } from '../procedural-assets/index.js';
+
+    const canvas = document.getElementById('viewportCanvas');
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
+    if (!gl) {
+      throw new Error('当前浏览器环境不支持 WebGL2');
+    }
+
+    // =========================================================================
+    // 1. WebGL2 程序化 PBR 着色器（使用屏幕空间切线框架直接采样 Sobel 法线 + ORM）
+    // =========================================================================
+    const VERT_SRC = `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec3 aPosition;
+      layout(location = 1) in vec3 aNormal;
+      layout(location = 2) in vec2 aUv;
+      uniform mat4 uViewProj;
+      uniform vec3 uWorldOffset;
+      out vec3 vWorldPos;
+      out vec3 vWorldNormal;
+      out vec2 vUv;
+      void main() {
+        vec3 wp = aPosition + uWorldOffset;
+        vWorldPos = wp;
+        vWorldNormal = aNormal;
+        vUv = aUv;
+        gl_Position = uViewProj * vec4(wp, 1.0);
+      }
+    `;
+
+    const FRAG_SRC = `#version 300 es
+      precision highp float;
+      in vec3 vWorldPos;
+      in vec3 vWorldNormal;
+      in vec2 vUv;
+      uniform sampler2D uAlbedoMap;
+      uniform sampler2D uOrmMap;
+      uniform sampler2D uNormalMap;
+      uniform vec3 uCameraPos;
+      out vec4 fragColor;
+
+      vec3 perturbNormal(vec3 N, vec3 pos, vec2 uv, vec3 mapN) {
+        vec3 dp1 = dFdx(pos);
+        vec3 dp2 = dFdy(pos);
+        vec2 duv1 = dFdx(uv);
+        vec2 duv2 = dFdy(uv);
+        vec3 dp2perp = cross(dp2, N);
+        vec3 dp1perp = cross(N, dp1);
+        vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+        vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+        float invmax = inversesqrt(max(dot(T, T), dot(B, B)) + 1e-6);
+        mat3 TBN = mat3(T * invmax, B * invmax, N);
+        return normalize(TBN * (mapN * 2.0 - 1.0));
+      }
+
+      void main() {
+        vec3 albedo = pow(texture(uAlbedoMap, vUv).rgb, vec3(2.2));
+        vec3 orm = texture(uOrmMap, vUv).rgb;
+        float ao = orm.r;
+        float roughness = clamp(orm.g, 0.08, 0.98);
+        float metalness = orm.b;
+        vec3 mapN = texture(uNormalMap, vUv).rgb;
+
+        vec3 baseN = normalize(vWorldNormal);
+        vec3 N = perturbNormal(baseN, vWorldPos, vUv, mapN);
+        vec3 V = normalize(uCameraPos - vWorldPos);
+        vec3 sunDir = normalize(vec3(0.58, 0.76, 0.42));
+        vec3 fillDir = normalize(vec3(-0.65, 0.35, -0.45));
+        vec3 H = normalize(sunDir + V);
+
+        float ndl = max(dot(N, sunDir), 0.0);
+        float fill = max(dot(N, fillDir), 0.0) * 0.25;
+        float ndh = max(dot(N, H), 0.0);
+        float specPower = mix(84.0, 6.0, roughness);
+        float specStrength = mix(0.06, 0.65, metalness) * (1.0 - roughness * 0.7);
+        vec3 specColor = mix(vec3(1.0), albedo, metalness) * pow(ndh, specPower) * specStrength;
+
+        vec3 ambient = mix(vec3(0.09, 0.1, 0.13), vec3(0.24, 0.26, 0.3), N.y * 0.5 + 0.5) * ao;
+        vec3 diffuse = albedo * (1.0 - metalness * 0.65) * (ambient + ndl * vec3(1.12, 1.0, 0.85) + fill * vec3(0.42, 0.56, 0.74));
+        vec3 color = diffuse + specColor;
+
+        float dist = length(uCameraPos - vWorldPos);
+        float fog = clamp((dist - 28.0) / 85.0, 0.0, 0.84);
+        color = mix(color, vec3(0.1, 0.12, 0.16), fog);
+        color = color / (color + vec3(1.0));
+        color = pow(color, vec3(1.0 / 2.2));
+        fragColor = vec4(color, 1.0);
+      }
+    `;
+
+    function compileShader(type, src) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+        throw new Error(gl.getShaderInfoLog(s) || 'Shader error');
+      }
+      return s;
+    }
+
+    const program = gl.createProgram();
+    gl.attachShader(program, compileShader(gl.VERTEX_SHADER, VERT_SRC));
+    gl.attachShader(program, compileShader(gl.FRAGMENT_SHADER, FRAG_SRC));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      throw new Error(gl.getProgramInfoLog(program) || 'Program link error');
+    }
+
+    const uLoc = {
+      uViewProj: gl.getUniformLocation(program, 'uViewProj'),
+      uWorldOffset: gl.getUniformLocation(program, 'uWorldOffset'),
+      uCameraPos: gl.getUniformLocation(program, 'uCameraPos'),
+      uAlbedoMap: gl.getUniformLocation(program, 'uAlbedoMap'),
+      uOrmMap: gl.getUniformLocation(program, 'uOrmMap'),
+      uNormalMap: gl.getUniformLocation(program, 'uNormalMap'),
+    };
+
+    function makePerspective(fovDeg, aspect, near, far) {
+      const f = 1 / Math.tan((fovDeg * Math.PI) / 360);
+      const nf = 1 / (near - far);
+      const m = new Float32Array(16);
+      m[0] = f / aspect;
+      m[5] = f;
+      m[10] = (far + near) * nf;
+      m[11] = -1;
+      m[14] = 2 * far * near * nf;
+      return m;
+    }
+
+    function makeLookAt(eye, target) {
+      let zx = eye.x - target.x, zy = eye.y - target.y, zz = eye.z - target.z;
+      const zLen = Math.hypot(zx, zy, zz) || 1;
+      zx /= zLen; zy /= zLen; zz /= zLen;
+      let xx = zz, xz = -zx;
+      const xLen = Math.hypot(xx, xz) || 1;
+      xx /= xLen; xz /= xLen;
+      const yx = zy * xz, yy = zz * xx - zx * xz, yz = -zy * xx;
+      return new Float32Array([
+        xx, yx, zx, 0,
+        0,  yy, zy, 0,
+        xz, yz, zz, 0,
+        -(xx * eye.x + xz * eye.z),
+        -(yx * eye.x + yy * eye.y + yz * eye.z),
+        -(zx * eye.x + zy * eye.y + zz * eye.z),
+        1,
+      ]);
+    }
+
+    function multiplyMat4(a, b) {
+      const out = new Float32Array(16);
+      for (let col = 0; col < 4; col += 1) {
+        const b0 = b[col * 4], b1 = b[col * 4 + 1], b2 = b[col * 4 + 2], b3 = b[col * 4 + 3];
+        out[col * 4] = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
+        out[col * 4 + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
+        out[col * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
+        out[col * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
+      }
+      return out;
+    }
+
+    // =========================================================================
+    // 2. GPU 资源追踪与程序化 PBR 纹理上传（确保 dispose 周期 0 泄漏）
+    // =========================================================================
+    const gpuTracker = {
+      liveBuffers: 0,
+      liveVaos: 0,
+      liveTextures: 0,
+      disposeCycles: 0,
+    };
+
+    function createGlTexture(rgbaData, size) {
+      const tex = gl.createTexture();
+      gpuTracker.liveTextures += 1;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgbaData);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      return tex;
+    }
+
+    function createGlBatch(batch, textureCache, seed) {
+      const geom = batch.geometry;
+      const vao = gl.createVertexArray();
+      gpuTracker.liveVaos += 1;
+      gl.bindVertexArray(vao);
+
+      const posBuf = gl.createBuffer();
+      const normBuf = gl.createBuffer();
+      const uvBuf = gl.createBuffer();
+      const idxBuf = gl.createBuffer();
+      gpuTracker.liveBuffers += 4;
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, geom.positions, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, normBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, geom.normals, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, uvBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, geom.uvs, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(2);
+      gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0);
+
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, geom.indices, gl.STATIC_DRAW);
+      gl.bindVertexArray(null);
+
+      const texHandle = textureCache.acquire(batch.materialPresetId, { size: 128, seed });
+      const albedoTex = createGlTexture(texHandle.textureSet.albedoData, texHandle.textureSet.size);
+      const ormTex = createGlTexture(texHandle.textureSet.ormData, texHandle.textureSet.size);
+      const normalTex = createGlTexture(texHandle.textureSet.normalData, texHandle.textureSet.size);
+
+      return {
+        batch,
+        vao,
+        indexCount: geom.indices.length,
+        indexType: geom.indices instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT,
+        albedoTex,
+        ormTex,
+        normalTex,
+        dispose() {
+          gl.deleteBuffer(posBuf);
+          gl.deleteBuffer(normBuf);
+          gl.deleteBuffer(uvBuf);
+          gl.deleteBuffer(idxBuf);
+          gl.deleteVertexArray(vao);
+          gl.deleteTexture(albedoTex);
+          gl.deleteTexture(ormTex);
+          gl.deleteTexture(normalTex);
+          textureCache.release(texHandle.key);
+          gpuTracker.liveBuffers -= 4;
+          gpuTracker.liveVaos -= 1;
+          gpuTracker.liveTextures -= 3;
+        },
+      };
+    }
+
+    // =========================================================================
+    // 3. 蓝图装配、地面与交互控制
+    // =========================================================================
+    const textureCache = createManagedProceduralTextureCache({ defaultSize: 128 });
+    const groundTexHandle = textureCache.acquire('wasteland_gravel_dirt', { size: 128, seed: 999 });
+    const groundBatch = (() => {
+      const s = 90;
+      const positions = new Float32Array([-s, -0.02, s, s, -0.02, s, s, -0.02, -s, -s, -0.02, -s]);
+      const normals = new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]);
+      const uvs = new Float32Array([0, 0, 26, 0, 26, 26, 0, 26]);
+      const indices = new Uint16Array([0, 1, 2, 0, 2, 3]);
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const pBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, pBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, positions, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+      const nBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, nBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, normals, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+      const uBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, uBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, uvs, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(2);
+      gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0);
+      const iBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, iBuf);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+      gl.bindVertexArray(null);
+      return {
+        vao,
+        albedoTex: createGlTexture(groundTexHandle.textureSet.albedoData, 128),
+        ormTex: createGlTexture(groundTexHandle.textureSet.ormData, 128),
+        normalTex: createGlTexture(groundTexHandle.textureSet.normalData, 128),
+      };
+    })();
+    // 地面常驻纹理独立于蓝图资源池，基准扣回便于清晰展示蓝图级 0 泄漏
+    gpuTracker.liveTextures -= 3;
+
+    const BLUEPRINT_FACTORIES = {
+      checkpoint: createHighwayCheckpointBlueprint,
+      substation: createRuinedSubstationBlueprint,
+      overpass: createBrokenOverpassPierBlueprint,
+    };
+
+    const state = {
+      activeKey: 'checkpoint',
+      seed: 2026,
+      shiftCount: 0,
+      originOffsetX: 0,
+      originOffsetZ: 0,
+      assembled: null,
+      glBatches: [],
+    };
+
+    function disposeActiveBlueprint() {
+      for (const item of state.glBatches) {
+        item.dispose();
+      }
+      state.glBatches = [];
+      gpuTracker.disposeCycles += 1;
+    }
+
+    function loadBlueprint(key = state.activeKey, seed = state.seed) {
+      if (state.glBatches.length > 0) {
+        disposeActiveBlueprint();
+      }
+      state.activeKey = key;
+      state.seed = seed;
+      state.originOffsetX = 0;
+      state.originOffsetZ = 0;
+      state.shiftCount = 0;
+
+      const factory = BLUEPRINT_FACTORIES[key] || createHighwayCheckpointBlueprint;
+      const blueprint = factory(seed);
+      state.assembled = assembleProceduralBlueprint(blueprint, { batchMode: 'merged' });
+      state.glBatches = state.assembled.drawCallBatches.map((batch) =>
+        createGlBatch(batch, textureCache, seed)
+      );
+
+      document.getElementById('btnBpCheckpoint').classList.toggle('active', key === 'checkpoint');
+      document.getElementById('btnBpSubstation').classList.toggle('active', key === 'substation');
+      document.getElementById('btnBpOverpass').classList.toggle('active', key === 'overpass');
+      refreshMetrics();
+    }
+
+    function triggerDisposeAndRebuild() {
+      disposeActiveBlueprint();
+      const leakedAfterDispose =
+        gpuTracker.liveBuffers + gpuTracker.liveVaos + gpuTracker.liveTextures;
+      loadBlueprint(state.activeKey, state.seed);
+      return leakedAfterDispose;
+    }
+
+    function triggerOriginShift100m() {
+      state.originOffsetX -= 100;
+      state.shiftCount += 1;
+      state.assembled.applyOriginShift(-100, 0);
+      refreshMetrics();
+    }
+
+    function refreshMetrics() {
+      const s = state.assembled.stats;
+      document.getElementById('metricBlueprint').textContent = `${state.assembled.blueprintId} (#${state.seed})`;
+      document.getElementById('metricDrawCalls').textContent =
+        `${s.partCount} 部件 → ${s.drawCallCount} DC (降 ${(s.drawCallReductionRatio * 100).toFixed(0)}%)`;
+      document.getElementById('metricMeshStats').textContent = `${s.totalVertices} V / ${s.totalTriangles} Tris`;
+      document.getElementById('metricColliders').textContent = `${s.colliderCount} 个世界 AABB`;
+      document.getElementById('metricTextures').textContent =
+        `${textureCache.getStats().activeEntries} 套 128² Albedo+ORM+Normal`;
+      document.getElementById('metricGpuMemory').textContent =
+        `Buf:${gpuTracker.liveBuffers} Tex:${gpuTracker.liveTextures} (回收 ${gpuTracker.disposeCycles} 次)`;
+      const firstMinX = state.assembled.colliders[0]?.minX ?? 0;
+      document.getElementById('metricOriginShift').textContent =
+        `漂移 ${state.shiftCount} 次 | minX=${firstMinX.toFixed(1)}m`;
+    }
+
+    document.getElementById('btnBpCheckpoint').addEventListener('click', () => loadBlueprint('checkpoint', state.seed));
+    document.getElementById('btnBpSubstation').addEventListener('click', () => loadBlueprint('substation', state.seed));
+    document.getElementById('btnBpOverpass').addEventListener('click', () => loadBlueprint('overpass', state.seed));
+    document.getElementById('btnReseed').addEventListener('click', () => loadBlueprint(state.activeKey, state.seed + 13));
+    document.getElementById('btnDisposeCycle').addEventListener('click', triggerDisposeAndRebuild);
+    document.getElementById('btnOriginShift').addEventListener('click', triggerOriginShift100m);
+
+    window.__proceduralDemo = {
+      loadBlueprint,
+      triggerDisposeAndRebuild,
+      triggerOriginShift100m,
+      getState: () => ({
+        blueprintId: state.assembled.blueprintId,
+        stats: state.assembled.stats,
+        gpuTracker: { ...gpuTracker },
+        shiftCount: state.shiftCount,
+        firstColliderMinX: state.assembled.colliders[0]?.minX ?? 0,
+        activeTextureCacheEntries: textureCache.getStats().activeEntries,
+      }),
+    };
+
+    loadBlueprint('checkpoint', 2026);
+
+    let orbitAngle = 0.72;
+    let prevMs = performance.now();
+    function renderFrame(nowMs) {
+      const dt = Math.min(Math.max((nowMs - prevMs) / 1000, 0.001), 0.05);
+      prevMs = nowMs;
+      orbitAngle += dt * 0.22;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.max(1, Math.floor(canvas.clientWidth * dpr));
+      const h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      gl.viewport(0, 0, canvas.width, canvas.height);
+
+      const target = { x: state.originOffsetX + 2.0, y: 2.0, z: state.originOffsetZ };
+      const radius = 19.5;
+      const eye = {
+        x: target.x + Math.sin(orbitAngle) * radius,
+        y: 8.6,
+        z: target.z + Math.cos(orbitAngle) * radius,
+      };
+
+      gl.enable(gl.DEPTH_TEST);
+      gl.clearColor(0.09, 0.11, 0.15, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.useProgram(program);
+
+      const proj = makePerspective(52, canvas.width / Math.max(1, canvas.height), 0.2, 220);
+      const view = makeLookAt(eye, target);
+      gl.uniformMatrix4fv(uLoc.uViewProj, false, multiplyMat4(proj, view));
+      gl.uniform3f(uLoc.uCameraPos, eye.x, eye.y, eye.z);
+      gl.uniform1i(uLoc.uAlbedoMap, 0);
+      gl.uniform1i(uLoc.uOrmMap, 1);
+      gl.uniform1i(uLoc.uNormalMap, 2);
+
+      // 荒原地面
+      gl.uniform3f(uLoc.uWorldOffset, state.originOffsetX, 0, state.originOffsetZ);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, groundBatch.albedoTex);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, groundBatch.ormTex);
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, groundBatch.normalTex);
+      gl.bindVertexArray(groundBatch.vao);
+      gl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0);
+
+      // 合批渲染当前蓝图（每材质仅 1 次 DrawCall）
+      for (const glItem of state.glBatches) {
+        const off = glItem.batch.worldOffset || { x: 0, y: 0, z: 0 };
+        gl.uniform3f(uLoc.uWorldOffset, off.x, off.y, off.z);
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, glItem.albedoTex);
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, glItem.ormTex);
+        gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, glItem.normalTex);
+        gl.bindVertexArray(glItem.vao);
+        gl.drawElements(gl.TRIANGLES, glItem.indexCount, glItem.indexType, 0);
+      }
+
+      requestAnimationFrame(renderFrame);
+    }
+
+    requestAnimationFrame(renderFrame);
+  </script>
+</body>
+</html>

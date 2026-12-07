@@ -20,7 +20,8 @@
 | --- | --- | --- |
 | `box-render/` | 移植自 PowerXXX `Box` 系列的轻 3A 屏幕空间渲染构件：场景 `Color + Depth` RT 捕获、`BoxLighting`（3D 盒局部/全屏延迟体积光 + 改良 5-tap 深度法线重建）与 `BoxPostEffects`（单 Pass 五合一后效盒） | 已验收基线（`v0.0.1.1` / `T-20261205-006`） |
 | `character-camera-rig/` | 跨项目复用的 Xeno 第三人称背后相机（`exploration` 徒步 1.55m / 机甲 3.35m 平滑切换 ↔ `tactical_orbit` ↔ `part_aim_closeup` + 防穿墙拉近 + 零漂移微震）、零依赖 `SkinnedMesh` 安全深拷贝与骨架诊断（`cloneSkinnedHierarchy` / `diagnoseSkinnedRig`）以及 71 骨双足机甲 / 50 骨人形程序化骨骼驱动器（`BipedalMechAnimator`，原生兼容 `synty-mech-71bone-rig-map.json`） | 已验收基线（`v0.0.1.2` / `ba37988` / `T-20261207-004`） |
-| `traversal-optics-kit/` | 跨项目复用的梯子攀爬/速降/矮台翻越与精准翻滚无敌帧状态机（`LadderClimbAndRollController`）、`1×/2.5×/5×` 哨塔望远镜测距标定与 `MIL-05` 落弹估算（`OpticsSpotterRig`）及四源统一输入解耦路由器（`InputSourceAdapter`，含 16B 二进制编解码与 100m 整格漂移免疫） | 已交付待 `PM_Ops` 验收（`v0.0.1.3` / `T-20261207-021 W1`） |
+| `traversal-optics-kit/` | 跨项目复用的梯子攀爬/速降/矮台翻越与精准翻滚无敌帧状态机（`LadderClimbAndRollController`）、`1×/2.5×/5×` 哨塔望远镜测距标定与 `MIL-05` 落弹估算（`OpticsSpotterRig`）及四源统一输入解耦路由器（`InputSourceAdapter`，含 16B 二进制编解码与 100m 整格漂移免疫） | 已验收基线（`v0.0.1.3` / `9556d44` / `T-20261207-021 W1`） |
+| `procedural-assets/` | 纯程序化废土硬表面几何体（道路/Jersey 路障/围墙/露筋断柱/观察台架）、确定性无缝可平铺 PBR 磨损法线贴图（5 套废土材质 + 引用计数缓存）与 JSON 参数化低 DrawCall 蓝图拼装器（支持 `merged`/`instanced`、100m 整格漂移与 `dispose()` 显存零泄漏） | 已交付待 `PM_Ops` 验收（`v0.0.1.4` / `T-20261207-021 W2`） |
 | `world-host/` | 组合 `world-streaming` + `data-memory` 的大世界流式宿主与显存防泄漏编排器 | 规划中 |
 | `character-rig/` | 组合 `anim-texture` + GPU 双轨挂点 + 骨骼弹簧的角色渲染装配构件 | 规划中 |
 | `vfx-runtime/` | 池化 3D 粒子、斩击弧光、冲击波环与物理破碎 VAT 播放器 | 规划中 |
@@ -28,14 +29,15 @@
 ## 验证
 
 ```powershell
-# 运行全部纯逻辑与契约 Node 单元测试（box-render + character-camera-rig + traversal-optics-kit）
-node --test .\box-render\BoxRender.test.mjs .\character-camera-rig\tests\CharacterCameraRig.test.mjs .\traversal-optics-kit\tests\TraversalOpticsKit.test.mjs
+# 运行全部纯逻辑与契约 Node 单元测试（box-render + character-camera-rig + traversal-optics-kit + procedural-assets）
+node --test .\box-render\BoxRender.test.mjs .\character-camera-rig\tests\CharacterCameraRig.test.mjs .\traversal-optics-kit\tests\TraversalOpticsKit.test.mjs .\procedural-assets\tests\ProceduralAssets.test.mjs
 
 # 启动零构建 WebGL2 浏览器实机验证页（默认端口 4181；支持 --no-commercial 干净降级验收）
 node .\examples\dev-server.mjs
 # BoxRender 验证页：http://127.0.0.1:4181/examples/box-render-demo.html
 # Xeno 相机与 71 骨机甲验证页：http://127.0.0.1:4181/examples/character-camera-rig-demo.html
 # 攀爬/翻滚/哨塔望远镜验证页：http://127.0.0.1:4181/examples/traversal-optics-demo.html
+# 程序化废土 PBR 与蓝图拼装验证页：http://127.0.0.1:4181/examples/procedural-assets-demo.html
 ```
 
 ## 维护归属
