@@ -129,24 +129,26 @@
   <aside class="hud-panel">
     <h1>FTEngine / character-camera-rig</h1>
     <p class="subtitle">
-      Switch《重装机兵 Xeno》第三人称背后相机 · SkinnedMesh 安全克隆自检 · 71 骨机甲程序化步态/炮塔/后坐力
+      零眩晕 3rd 相机（damping=0 中心直随）· 50 骨非 A 姿势自然摆臂 · 71 骨机甲驱动 · 坡道与可进建筑门洞碰撞
     </p>
 
     <div class="section-label">相机模式 & 载具高度平滑切换</div>
     <div class="controls">
       <button id="btnExploreMech" class="active">探索·机甲 (3.35m)</button>
-      <button id="btnExploreFoot">探索·徒步 (1.55m)</button>
+      <button id="btnExploreFoot">探索·徒步 50 骨 (1.55m)</button>
       <button id="btnTactical">战术环绕 (Tactical)</button>
       <button id="btnPartAim">部位特写 (Part Aim)</button>
     </div>
 
-    <div class="section-label">机甲骨骼驱动 & 防穿墙测试</div>
+    <div class="section-label">骨骼驱动 · 坡道登顶 & 可进建筑演练</div>
     <div class="controls">
       <button id="btnToggleWalk" class="active">步态: 行走</button>
       <button id="btnToggleAim" class="active">上身瞄准: 开</button>
       <button id="btnFireLeft" class="fire">左炮开火后坐</button>
       <button id="btnFireRight" class="fire">右炮开火后坐</button>
       <button id="btnWallTest">防穿墙拉近测试</button>
+      <button id="btnRampClimb">坡道登顶演练</button>
+      <button id="btnEnterBuilding">穿门进屋演练</button>
     </div>
 
     <div class="metrics">
@@ -159,7 +161,7 @@
       <span class="label">71 骨 RigMap 来源</span>
       <span class="value" id="metricRigMapSource">-</span>
 
-      <span class="label">相机模式 / 载具态</span>
+      <span class="label">相机模式 / 偏心偏移</span>
       <span class="value" id="metricCameraMode">-</span>
 
       <span class="label">Pivot 高度 / 距离 / FOV</span>
@@ -168,18 +170,21 @@
       <span class="label">防穿墙拉近 (Wall Pullback)</span>
       <span class="value" id="metricWallPullback">-</span>
 
+      <span class="label">50 骨手腕贴身 |X| / Z 摆动</span>
+      <span class="value" id="metricPilotArms">-</span>
+
       <span class="label">双腿步态 / 膝盖弯曲</span>
       <span class="value" id="metricLegAngles">-</span>
 
-      <span class="label">上身偏航 / 炮臂后坐</span>
-      <span class="value" id="metricTorsoRecoil">-</span>
+      <span class="label">坡道/建筑区域判定</span>
+      <span class="value" id="metricSurfaceZone">-</span>
 
       <span class="label">外挂武器世界同步</span>
       <span class="value" id="metricWeaponSync">-</span>
     </div>
 
     <div class="legend">
-      操作：左键/右键拖拽旋转镜头 · 滚轮缩放距离 · 背后混凝土掩体墙用于实测 Wall Pullback（绝不穿墙）。
+      操作：左键/右键拖拽旋转镜头 · 滚轮缩放距离 · 右侧带外挂坡道与开放南门洞的可进建筑用于实测 WalkableSurfaceResolver 与阻挡侧相机停靠。
     </div>
   </aside>
 
@@ -189,6 +194,7 @@
       cloneSkinnedHierarchy,
       createBipedalMechAnimator,
       createThirdPersonFollowCamera,
+      createWalkableSurfaceResolver,
       attachCameraOrbitInput,
       diagnoseSkinnedRig,
     } from '../character-camera-rig/index.js';
@@ -549,10 +555,12 @@
       const lowerLegR = addBone(upperLegR, 'LowerLeg_R', [0, -44, 0]);
       addBone(lowerLegR, 'Ankle_R', [0, -42, 0]);
 
-      const shoulderL = addBone(spine3, 'Shoulder_L', [22, 12, 0]);
-      addBone(shoulderL, 'Elbow_L', [26, 0, 0]);
-      const shoulderR = addBone(spine3, 'Shoulder_R', [-22, 12, 0]);
-      addBone(shoulderR, 'Elbow_R', [-26, 0, 0]);
+      const shoulderL = addBone(spine3, 'Shoulder_L', [19, 10, -4]);
+      const elbowL = addBone(shoulderL, 'Elbow_L', [32, -2, 0]);
+      addBone(elbowL, 'Hand_L', [26, 0, 0]);
+      const shoulderR = addBone(spine3, 'Shoulder_R', [-19, 10, -4]);
+      const elbowR = addBone(shoulderR, 'Elbow_R', [-32, -2, 0]);
+      addBone(elbowR, 'Hand_R', [-26, 0, 0]);
 
       const mesh = new DemoNode('Pilot_BodyMesh');
       mesh.isSkinnedMesh = true;
@@ -774,58 +782,57 @@
     }
 
     // =========================================================================
-    // 4. 障碍掩体 AABB 与相机防穿墙射线检测器（注入 ThirdPersonFollowCamera）
+    // 4. WalkableSurfaceResolver：带外挂坡道与开放门洞的可进建筑 + 掩体墙（直连相机防穿墙）
     // =========================================================================
-    const OBSTACLE_BOXES = [
-      {
-        name: 'RearConcreteBastion',
-        min: { x: -1.6, y: 0, z: -5.4 },
-        max: { x: 1.6, y: 4.8, z: -4.5 },
-        color: [0.38, 0.35, 0.32],
-      },
-      {
-        name: 'SideBunkerPillar',
-        min: { x: 6.2, y: 0, z: -2.5 },
-        max: { x: 8.0, y: 4.6, z: 3.2 },
-        color: [0.33, 0.35, 0.38],
-      },
-    ];
+    const surfaceResolver = createWalkableSurfaceResolver({
+      baseGroundY: 0,
+      characterHeightMeters: 1.75,
+    });
 
-    function intersectRayAABB(origin, dir, maxDistance, box) {
-      let tMin = 0;
-      let tMax = maxDistance;
-      for (const axis of ['x', 'y', 'z']) {
-        const d = dir[axis];
-        const o = origin[axis];
-        if (Math.abs(d) < 1e-6) {
-          if (o < box.min[axis] || o > box.max[axis]) return null;
-        } else {
-          let t1 = (box.min[axis] - o) / d;
-          let t2 = (box.max[axis] - o) / d;
-          if (t1 > t2) [t1, t2] = [t2, t1];
-          tMin = Math.max(tMin, t1);
-          tMax = Math.min(tMax, t2);
-          if (tMin > tMax) return null;
-        }
-      }
-      return tMin >= 0 && tMin <= maxDistance ? tMin : null;
-    }
+    surfaceResolver.registerWallSegment({
+      id: 'RearConcreteBastion',
+      minX: -1.6,
+      maxX: 1.6,
+      minY: 0,
+      maxY: 4.8,
+      minZ: -5.4,
+      maxZ: -4.5,
+    });
 
-    function resolveObstacleWallHit(pivot, desiredCameraPos, desiredDistance) {
-      const dx = desiredCameraPos.x - pivot.x;
-      const dy = desiredCameraPos.y - pivot.y;
-      const dz = desiredCameraPos.z - pivot.z;
-      const len = Math.hypot(dx, dy, dz);
-      if (len < 1e-4) return null;
-      const dir = { x: dx / len, y: dy / len, z: dz / len };
-      let closestHit = null;
-      for (const box of OBSTACLE_BOXES) {
-        const hitDist = intersectRayAABB(pivot, dir, desiredDistance, box);
-        if (hitDist !== null && (closestHit === null || hitDist < closestHit)) {
-          closestHit = hitDist;
-        }
-      }
-      return closestHit;
+    surfaceResolver.registerEnterableBuilding({
+      id: 'outpost_house',
+      zoneId: 'zone_outpost_interior',
+      minX: 4.5,
+      maxX: 11.5,
+      minZ: -3.5,
+      maxZ: 3.5,
+      floorY: 0,
+      wallHeight: 3.0,
+      wallThickness: 0.35,
+      roofTopY: 3.0,
+      hasRoof: true,
+      doorways: [{ wall: 'south', offsetMeters: 0, widthMeters: 2.4, heightMeters: 2.4 }],
+      ramp: {
+        id: 'outpost_west_ramp',
+        start: { x: 3.3, y: 0, z: 4.2 },
+        end: { x: 3.3, y: 3.0, z: -1.8 },
+        widthMeters: 2.2,
+      },
+    });
+    surfaceResolver.registerPlatform({
+      id: 'outpost_ramp_bridge',
+      minX: 2.2,
+      maxX: 4.7,
+      minZ: -3.0,
+      maxZ: -0.6,
+      bottomY: 2.75,
+      topY: 3.0,
+    });
+
+    const surfaceGeometryDebug = surfaceResolver.getDebugGeometrySnapshot();
+
+    function resolveObstacleWallHit(pivot, desiredCameraPos) {
+      return surfaceResolver.raycastCameraObstacle(pivot, desiredCameraPos);
     }
 
     // =========================================================================
@@ -900,6 +907,9 @@
       mountPreset: 'mech',
       mode: CAMERA_RIG_MODES.EXPLORATION,
       wallTestActive: false,
+      pilotRouteMode: 'stand',
+      pilotSurfaceState: { surfaceType: 'ground', insideZoneId: null, isInsideBuilding: false },
+      pilotHandSample: { absX: 0, zOffset: 0 },
       elapsedSeconds: 0,
       lastMechFrame: null,
       lastCameraSnapshot: null,
@@ -915,6 +925,8 @@
     const btnFireLeft = document.getElementById('btnFireLeft');
     const btnFireRight = document.getElementById('btnFireRight');
     const btnWallTest = document.getElementById('btnWallTest');
+    const btnRampClimb = document.getElementById('btnRampClimb');
+    const btnEnterBuilding = document.getElementById('btnEnterBuilding');
 
     function syncModeButtons() {
       btnExploreMech.classList.toggle(
@@ -998,9 +1010,54 @@
       `DETACHED (${naiveDiagnosis.detachedBoneCount}/${naiveDiagnosis.totalBoneCount} 悬空)`;
     document.getElementById('metricRigMapSource').textContent = rigMapSourceLabel;
 
+    function runPilotRampDemo() {
+      uiState.wallTestActive = false;
+      uiState.pilotRouteMode = 'ramp';
+      uiState.walkEnabled = true;
+      setCameraViewPreset(CAMERA_RIG_MODES.EXPLORATION, 'on_foot');
+      followCamera.setOrbitAngles(0.58, 0.25, true);
+      let pos = { x: 3.3, y: 0, z: 4.4 };
+      for (let i = 1; i <= 22; i += 1) {
+        const nextZ = 4.4 - (6.2 * i) / 22;
+        const step = surfaceResolver.resolveCharacterMove(pos, { x: 3.3, y: pos.y, z: nextZ }, 0.42);
+        pos = step.position;
+      }
+      const roofStep = surfaceResolver.resolveCharacterMove(pos, { x: 7.2, y: pos.y, z: -1.8 }, 0.42);
+      safePilotClone.position.set(roofStep.position.x, roofStep.position.y, roofStep.position.z);
+      uiState.pilotSurfaceState = roofStep;
+      syncModeButtons();
+      return roofStep;
+    }
+
+    function runPilotEnterBuildingDemo() {
+      uiState.wallTestActive = false;
+      uiState.pilotRouteMode = 'enter_building';
+      uiState.walkEnabled = true;
+      setCameraViewPreset(CAMERA_RIG_MODES.EXPLORATION, 'on_foot');
+      followCamera.setOrbitAngles(0.25, 0.2, true);
+      const entered = surfaceResolver.resolveCharacterMove(
+        { x: 8.0, y: 0, z: 4.8 },
+        { x: 8.0, y: 0, z: 0.4 },
+        0.42
+      );
+      safePilotClone.position.set(entered.position.x, entered.position.y, entered.position.z);
+      uiState.pilotSurfaceState = entered;
+      syncModeButtons();
+      return entered;
+    }
+
+    btnRampClimb.addEventListener('click', runPilotRampDemo);
+    btnEnterBuilding.addEventListener('click', runPilotEnterBuildingDemo);
+
     // 暴露给自动化实机回归脚本的状态与操作入口
     window.__rigDemo = {
       setCameraViewPreset,
+      setWalkEnabled: (enabled) => {
+        uiState.walkEnabled = Boolean(enabled);
+        syncModeButtons();
+      },
+      runPilotRampDemo,
+      runPilotEnterBuildingDemo,
       triggerRecoil: (side) => {
         mechAnimator.triggerRecoil(side, 0.92);
         followCamera.addTraumaShake(0.3);
@@ -1011,7 +1068,7 @@
           setCameraViewPreset(CAMERA_RIG_MODES.EXPLORATION, 'mech');
           followCamera.setOrbitAngles(0.0, 0.16);
         } else {
-          followCamera.setOrbitAngles(-0.68, 0.22);
+          followCamera.setOrbitAngles(0.72, 0.22);
         }
         syncModeButtons();
       },
@@ -1023,6 +1080,8 @@
         boundMechSlots: mechAnimator.getBoundSlotNames().length,
         camera: uiState.lastCameraSnapshot,
         mechFrame: uiState.lastMechFrame,
+        pilotSurfaceState: uiState.pilotSurfaceState,
+        pilotHandSample: uiState.pilotHandSample,
         weaponSynced: uiState.lastWeaponSynced,
         externalWeaponPos: {
           x: Number(externalWeaponMount.position.x.toFixed(3)),
@@ -1081,18 +1140,26 @@
         drawLocalBonePart(getBone('leftHand'), [-18, 0, 0], [48, 24, 24], armorAccent, [0.25, 0.08, 0.02]);
         drawLocalBonePart(getBone('rightHand'), [18, 0, 0], [48, 24, 24], armorAccent, [0.25, 0.08, 0.02]);
       } else {
-        // 50 骨徒步驾驶员伴随体（米色宇航/废土夹克 + 蓝灰裤装）
+        // 50 骨徒步驾驶员伴随体（含完整上臂/前臂/手部，实机验证非 A 姿势自然贴身摆臂！）
         const suit = [0.64, 0.56, 0.42];
+        const sleeve = [0.54, 0.47, 0.36];
+        const gloves = [0.22, 0.24, 0.28];
         const pants = [0.24, 0.3, 0.38];
         const visor = [0.22, 0.68, 0.88];
         drawLocalBonePart(getBone('hips'), [0, 0, 0], [30, 16, 20], pants);
-        drawLocalBonePart(getBone('chest'), [0, 12, 0], [38, 42, 24], suit);
+        drawLocalBonePart(getBone('chest'), [0, 12, 0], [36, 42, 22], suit);
         drawLocalBonePart(getBone('head'), [0, 10, 0], [22, 24, 22], [0.78, 0.72, 0.64]);
         drawLocalBonePart(getBone('head'), [0, 12, 11], [16, 8, 4], [0.1, 0.15, 0.2], visor);
         drawLocalBonePart(getBone('leftUpperLeg'), [0, -20, 0], [14, 42, 14], pants);
         drawLocalBonePart(getBone('rightUpperLeg'), [0, -20, 0], [14, 42, 14], pants);
         drawLocalBonePart(getBone('leftLowerLeg'), [0, -20, 0], [12, 42, 12], [0.2, 0.2, 0.22]);
         drawLocalBonePart(getBone('rightLowerLeg'), [0, -20, 0], [12, 42, 12], [0.2, 0.2, 0.22]);
+        drawLocalBonePart(getBone('leftUpperArm'), [16, 0, 0], [32, 11, 11], sleeve);
+        drawLocalBonePart(getBone('rightUpperArm'), [-16, 0, 0], [32, 11, 11], sleeve);
+        drawLocalBonePart(getBone('leftLowerArm'), [13, 0, 0], [26, 9, 9], suit);
+        drawLocalBonePart(getBone('rightLowerArm'), [-13, 0, 0], [26, 9, 9], suit);
+        drawLocalBonePart(getBone('leftHand'), [4, 0, 0], [10, 8, 8], gloves);
+        drawLocalBonePart(getBone('rightHand'), [-4, 0, 0], [10, 8, 8], gloves);
       }
     }
 
@@ -1118,15 +1185,23 @@
           : 0,
       });
       pilotAnimator.update(deltaSeconds, {
-        moveSpeed: uiState.walkEnabled ? 1.8 : 0,
-        maxSpeed: 3.5,
-        torsoAimYawRadians: torsoAimYaw * 0.4,
+        moveSpeed: uiState.walkEnabled ? 4.2 : 0,
+        maxSpeed: 5.5,
+        torsoAimYawRadians: torsoAimYaw * 0.25,
       });
 
       safeMechClone.updateMatrixWorld(true);
       safePilotClone.updateMatrixWorld(true);
 
-      // 演示外挂武器世界空间同步（免疫 Armature 0.01 厘米空间）
+      const pilotHandL = pilotAnimator.getBoneForSlot('leftHand');
+      if (pilotHandL) {
+        const hw = pilotHandL.getWorldPosition(new DemoVector3());
+        uiState.pilotHandSample = {
+          absX: Number(Math.abs(hw.x - safePilotClone.position.x).toFixed(3)),
+          zOffset: Number((hw.z - safePilotClone.position.z).toFixed(3)),
+        };
+      }
+
       const synced = mechAnimator.syncExternalWeaponMount(
         'rightHand',
         externalWeaponMount,
@@ -1137,8 +1212,12 @@
 
       const cameraTargetPosition =
         uiState.mountPreset === 'on_foot'
-          ? { x: safePilotClone.position.x, y: 0, z: safePilotClone.position.z }
-          : { x: safeMechClone.position.x, y: 0, z: safeMechClone.position.z };
+          ? {
+              x: safePilotClone.position.x,
+              y: safePilotClone.position.y,
+              z: safePilotClone.position.z,
+            }
+          : { x: safeMechClone.position.x, y: safeMechClone.position.y, z: safeMechClone.position.z };
 
       const cameraSnapshot = followCamera.update(deltaSeconds, {
         position: cameraTargetPosition,
@@ -1146,7 +1225,6 @@
       });
       uiState.lastCameraSnapshot = cameraSnapshot;
 
-      // 渲染场景
       gl.enable(gl.DEPTH_TEST);
       gl.clearColor(0.08, 0.11, 0.16, 1.0);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -1174,25 +1252,56 @@
         1
       );
 
-      // 混凝土防穿墙障碍掩体
-      for (const box of OBSTACLE_BOXES) {
-        const cx = (box.min.x + box.max.x) * 0.5;
-        const cy = (box.min.y + box.max.y) * 0.5;
-        const cz = (box.min.z + box.max.z) * 0.5;
-        const sx = box.max.x - box.min.x;
-        const sy = box.max.y - box.min.y;
-        const sz = box.max.z - box.min.z;
+      // 渲染 WalkableSurfaceResolver 全部实墙、楼顶平台（进屋自动隐藏屋顶）与外挂坡道
+      for (const wall of surfaceGeometryDebug.walls) {
+        const cx = (wall.minX + wall.maxX) * 0.5;
+        const cy = (wall.minY + wall.maxY) * 0.5;
+        const cz = (wall.minZ + wall.maxZ) * 0.5;
         drawBox(
-          composeMatrix4(new DemoVector3(cx, cy, cz), new DemoQuaternion(), new DemoVector3(sx, sy, sz)),
-          box.color
+          composeMatrix4(
+            new DemoVector3(cx, cy, cz),
+            new DemoQuaternion(),
+            new DemoVector3(wall.maxX - wall.minX, wall.maxY - wall.minY, wall.maxZ - wall.minZ)
+          ),
+          wall.id === 'RearConcreteBastion' ? [0.38, 0.35, 0.32] : [0.34, 0.37, 0.4]
+        );
+      }
+      for (const plat of surfaceGeometryDebug.platforms) {
+        if (uiState.pilotSurfaceState?.isInsideBuilding && plat.id === 'outpost_house_roof') {
+          continue;
+        }
+        const cx = (plat.minX + plat.maxX) * 0.5;
+        const cy = (plat.bottomY + plat.topY) * 0.5;
+        const cz = (plat.minZ + plat.maxZ) * 0.5;
+        drawBox(
+          composeMatrix4(
+            new DemoVector3(cx, cy, cz),
+            new DemoQuaternion(),
+            new DemoVector3(plat.maxX - plat.minX, plat.topY - plat.bottomY, plat.maxZ - plat.minZ)
+          ),
+          [0.44, 0.39, 0.33]
+        );
+      }
+      for (const ramp of surfaceGeometryDebug.ramps) {
+        const cx = (ramp.start.x + ramp.end.x) * 0.5;
+        const cy = (ramp.start.y + ramp.end.y) * 0.5 - 0.12;
+        const cz = (ramp.start.z + ramp.end.z) * 0.5;
+        const dy = ramp.end.y - ramp.start.y;
+        const slopeLen = Math.hypot(ramp.horizontalLength, dy);
+        const slopePitch = Math.atan2(dy, ramp.horizontalLength);
+        drawBox(
+          composeMatrix4(
+            new DemoVector3(cx, cy, cz),
+            DemoQuaternion.fromAxisAngle(1, 0, 0, slopePitch),
+            new DemoVector3(ramp.widthMeters, 0.22, slopeLen)
+          ),
+          [0.52, 0.42, 0.3]
         );
       }
 
-      // 渲染 71 骨机甲 & 50 骨徒步驾驶员
       renderMechRig(mechAnimator, false);
       renderMechRig(pilotAnimator, true);
 
-      // 渲染世界空间外挂主炮（1.0x 米制实体，不受 Armature 0.01 缩小污染）
       if (synced) {
         const weaponModel = composeMatrix4(
           externalWeaponMount.position,
@@ -1202,21 +1311,22 @@
         drawBox(weaponModel, [0.18, 0.22, 0.28], [0.06, 0.32, 0.45]);
       }
 
-      // 刷新 HUD 实时数值
       document.getElementById('metricCameraMode').textContent =
-        `${cameraSnapshot.mode} / ${cameraSnapshot.mountPreset}`;
+        `${cameraSnapshot.mode} / shoulder=${cameraSnapshot.currentShoulderOffset.toFixed(2)}m`;
       document.getElementById('metricCameraMetrics').textContent =
         `${cameraSnapshot.currentPivotHeight.toFixed(2)}m / ${cameraSnapshot.currentDistance.toFixed(2)}m / ${cameraSnapshot.currentFovDegrees.toFixed(1)}°`;
       const wallEl = document.getElementById('metricWallPullback');
       wallEl.textContent = cameraSnapshot.isWallPullbackActive
-        ? `ACTIVE (拉近至 ${cameraSnapshot.currentDistance.toFixed(2)}m)`
+        ? `ACTIVE (阻挡侧 ${cameraSnapshot.currentDistance.toFixed(2)}m)`
         : 'CLEAR';
       wallEl.classList.toggle('warn', cameraSnapshot.isWallPullbackActive);
 
+      document.getElementById('metricPilotArms').textContent =
+        `|X|=${uiState.pilotHandSample.absX.toFixed(2)}m / Z=${uiState.pilotHandSample.zOffset >= 0 ? '+' : ''}${uiState.pilotHandSample.zOffset.toFixed(2)}m`;
       document.getElementById('metricLegAngles').textContent =
         `L:${(mechFrame.leftThighAngle * 57.3).toFixed(1)}° R:${(mechFrame.rightThighAngle * 57.3).toFixed(1)}° K:${(mechFrame.leftKneeBend * 57.3).toFixed(1)}°`;
-      document.getElementById('metricTorsoRecoil').textContent =
-        `${(mechFrame.currentTorsoYawRadians * 57.3).toFixed(1)}° / L:${mechFrame.leftRecoilValue.toFixed(2)} R:${mechFrame.rightRecoilValue.toFixed(2)}`;
+      document.getElementById('metricSurfaceZone').textContent =
+        `${uiState.pilotSurfaceState?.surfaceType || 'ground'} / ${uiState.pilotSurfaceState?.insideZoneId || 'outdoor'}`;
       document.getElementById('metricWeaponSync').textContent = synced
         ? `SYNCED (${externalWeaponMount.position.x.toFixed(2)}, ${externalWeaponMount.position.y.toFixed(2)}, ${externalWeaponMount.position.z.toFixed(2)})`
         : 'UNBOUND';

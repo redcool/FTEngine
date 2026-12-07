@@ -80,9 +80,14 @@ export const DEFAULT_SYNTY_MECH_71_RIG_PROFILE = Object.freeze({
 export const DEFAULT_SYNTY_HUMANOID_50_RIG_PROFILE = Object.freeze({
   profileId: 'synty_humanoid_50',
   metersToBonePositionScale: 100,
-  armLowerAngleRadians: 1.08,
-  armElbowGuardAngleRadians: 0.22,
-  slots: DEFAULT_SYNTY_MECH_71_RIG_PROFILE.slots,
+  // 实测 SM_Chr_* 原始 T-Pose 约 86.6°，下拉 1.36 rad（~78°）使双臂自然贴近体侧（夹角 ≤ 12°），根治 A 姿势
+  armLowerAngleRadians: 1.36,
+  armElbowGuardAngleRadians: 0.26,
+  slots: Object.freeze({
+    ...DEFAULT_SYNTY_MECH_71_RIG_PROFILE.slots,
+    leftClavicle: 'Clavicle_L',
+    rightClavicle: 'Clavicle_R',
+  }),
   axes: Object.freeze({
     hips: Object.freeze({
       yawLeft: { localAxis: 'y', sign: 1 },
@@ -111,16 +116,17 @@ export const DEFAULT_SYNTY_HUMANOID_50_RIG_PROFILE = Object.freeze({
     rightLowerLeg: Object.freeze({ bendBackward: { localAxis: 'z', sign: -1 } }),
     leftFoot: Object.freeze({ pitchToeUp: { localAxis: 'x', sign: 1 } }),
     rightFoot: Object.freeze({ pitchToeUp: { localAxis: 'x', sign: 1 } }),
+    // SM_Chr_* 实测：localY 为手臂骨长轴（严禁绕 Y 摆臂），垂放后 localX 对齐世界左右轴，绕 X 才做前后自然摆臂
     leftUpperArm: Object.freeze({
       lowerFromTPose: { localAxis: 'z', sign: 1 },
-      pitchAfterLowered: { localAxis: 'y', sign: -1 },
+      pitchAfterLowered: { localAxis: 'x', sign: -1 },
     }),
     rightUpperArm: Object.freeze({
       lowerFromTPose: { localAxis: 'z', sign: -1 },
-      pitchAfterLowered: { localAxis: 'y', sign: 1 },
+      pitchAfterLowered: { localAxis: 'x', sign: 1 },
     }),
-    leftLowerArm: Object.freeze({ flexForward: { localAxis: 'x', sign: 1 } }),
-    rightLowerArm: Object.freeze({ flexForward: { localAxis: 'x', sign: 1 } }),
+    leftLowerArm: Object.freeze({ flexForward: { localAxis: 'x', sign: -1 } }),
+    rightLowerArm: Object.freeze({ flexForward: { localAxis: 'x', sign: -1 } }),
   }),
 });
 
@@ -256,6 +262,123 @@ function multiplyQuaternions(firstQuat, secondQuat) {
   };
 }
 
+function createVecAxisAngleQuaternion(axisX, axisY, axisZ, angleRadians) {
+  const len = Math.hypot(axisX, axisY, axisZ) || 1;
+  const halfAngle = angleRadians * 0.5;
+  const sinHalf = Math.sin(halfAngle);
+  return {
+    x: (axisX / len) * sinHalf,
+    y: (axisY / len) * sinHalf,
+    z: (axisZ / len) * sinHalf,
+    w: Math.cos(halfAngle),
+  };
+}
+
+function invertUnitQuaternion(q) {
+  return { x: -q.x, y: -q.y, z: -q.z, w: q.w };
+}
+
+function rotateVectorByQuaternion(q, v) {
+  const ix = q.w * v.x + q.y * v.z - q.z * v.y;
+  const iy = q.w * v.y + q.z * v.x - q.x * v.z;
+  const iz = q.w * v.z + q.x * v.y - q.y * v.x;
+  const iw = -q.x * v.x - q.y * v.y - q.z * v.z;
+  return {
+    x: ix * q.w + iw * -q.x + iy * -q.z - iz * -q.y,
+    y: iy * q.w + iw * -q.y + iz * -q.x - ix * -q.z,
+    z: iz * q.w + iw * -q.z + ix * -q.y - iy * -q.x,
+  };
+}
+
+function writeQuaternionToBone(bone, q) {
+  if (!bone || !bone.quaternion) return;
+  const length = Math.hypot(q.x, q.y, q.z, q.w) || 1;
+  const qx = q.x / length;
+  const qy = q.y / length;
+  const qz = q.z / length;
+  const qw = q.w / length;
+  if (typeof bone.quaternion.set === 'function') {
+    bone.quaternion.set(qx, qy, qz, qw);
+  } else {
+    bone.quaternion.x = qx;
+    bone.quaternion.y = qy;
+    bone.quaternion.z = qz;
+    bone.quaternion.w = qw;
+  }
+}
+
+/**
+ * 沿父链累积计算节点在模型根空间（不含 rootObject 自身世界旋转）下的绑定世界位置与世界四元数。
+ */
+function computeModelRestTransform(node, rootObject) {
+  const chain = [];
+  let cursor = node;
+  while (cursor && cursor !== rootObject) {
+    chain.push(cursor);
+    cursor = cursor.parent || null;
+  }
+  let quat = { x: 0, y: 0, z: 0, w: 1 };
+  let pos = { x: 0, y: 0, z: 0 };
+  let scale = { x: 1, y: 1, z: 1 };
+  for (let i = chain.length - 1; i >= 0; i -= 1) {
+    const cur = chain[i];
+    const lp = cur.position || { x: 0, y: 0, z: 0 };
+    const lq = cur.quaternion || { x: 0, y: 0, z: 0, w: 1 };
+    const ls = cur.scale || { x: 1, y: 1, z: 1 };
+    const scaled = {
+      x: sanitizeFinite(lp.x, 0) * scale.x,
+      y: sanitizeFinite(lp.y, 0) * scale.y,
+      z: sanitizeFinite(lp.z, 0) * scale.z,
+    };
+    const rotated = rotateVectorByQuaternion(quat, scaled);
+    pos = { x: pos.x + rotated.x, y: pos.y + rotated.y, z: pos.z + rotated.z };
+    const rawQ = {
+      x: sanitizeFinite(lq.x, 0),
+      y: sanitizeFinite(lq.y, 0),
+      z: sanitizeFinite(lq.z, 0),
+      w: sanitizeFinite(lq.w, 1),
+    };
+    const qLen = Math.hypot(rawQ.x, rawQ.y, rawQ.z, rawQ.w) || 1;
+    quat = multiplyQuaternions(quat, {
+      x: rawQ.x / qLen,
+      y: rawQ.y / qLen,
+      z: rawQ.z / qLen,
+      w: rawQ.w / qLen,
+    });
+    scale = {
+      x: scale.x * sanitizeFinite(ls.x, 1),
+      y: scale.y * sanitizeFinite(ls.y, 1),
+      z: scale.z * sanitizeFinite(ls.z, 1),
+    };
+  }
+  const finalLen = Math.hypot(quat.x, quat.y, quat.z, quat.w) || 1;
+  return {
+    modelRestPosition: pos,
+    modelRestQuaternion: {
+      x: quat.x / finalLen,
+      y: quat.y / finalLen,
+      z: quat.z / finalLen,
+      w: quat.w / finalLen,
+    },
+  };
+}
+
+/**
+ * 将模型空间增量旋转 Q_model_delta 通过骨骼 modelRestQuaternion 逆变换精确映射到骨骼局部空间：
+ *   Q_local = restQuaternion * (inv(modelRestQuaternion) * Q_model_delta * modelRestQuaternion)
+ * 彻底免疫各模型不同的 FBX 骨骼局部轴向（根治 Synty 50 骨 A 姿势与原地拧臂缺陷）。
+ */
+function applyBoneModelSpaceDelta(boneBinding, modelSpaceDeltaQuat) {
+  if (!boneBinding || !boneBinding.bone || !boneBinding.bone.quaternion) return;
+  const invRestWorld = invertUnitQuaternion(boneBinding.modelRestQuaternion);
+  const localDelta = multiplyQuaternions(
+    multiplyQuaternions(invRestWorld, modelSpaceDeltaQuat),
+    boneBinding.modelRestQuaternion
+  );
+  const finalQuat = multiplyQuaternions(boneBinding.restQuaternion, localDelta);
+  writeQuaternionToBone(boneBinding.bone, finalQuat);
+}
+
 /**
  * 将增量旋转列表按右乘叠加到骨骼的 restQuaternion 上并写回 bone.quaternion。
  * @param {object} boneBinding - 含 bone 与 restQuaternion 的绑定记录。
@@ -274,20 +397,7 @@ function applyBoneLocalRotations(boneBinding, rotationSteps) {
     );
     resultQuat = multiplyQuaternions(resultQuat, deltaQuat);
   }
-  const length = Math.hypot(resultQuat.x, resultQuat.y, resultQuat.z, resultQuat.w) || 1;
-  const qx = resultQuat.x / length;
-  const qy = resultQuat.y / length;
-  const qz = resultQuat.z / length;
-  const qw = resultQuat.w / length;
-
-  if (typeof boneBinding.bone.quaternion.set === 'function') {
-    boneBinding.bone.quaternion.set(qx, qy, qz, qw);
-  } else {
-    boneBinding.bone.quaternion.x = qx;
-    boneBinding.bone.quaternion.y = qy;
-    boneBinding.bone.quaternion.z = qz;
-    boneBinding.bone.quaternion.w = qw;
-  }
+  writeQuaternionToBone(boneBinding.bone, resultQuat);
 }
 
 function collectAllNodes(rootNode) {
@@ -346,11 +456,12 @@ export function buildRigProfileFromRigMapJson(rigMapJson, archetype = 'mech') {
         rightLowerLeg: { bendBackward: pick('rightLowerLeg', base.axes.rightLowerLeg.bendBackward) },
         leftUpperArm: {
           lowerFromTPose: pick('leftUpperArm', base.axes.leftUpperArm.lowerFromTPose),
-          pitchAfterLowered: pick('leftUpperArmSwing', base.axes.leftUpperArm.pitchAfterLowered),
+          // 强制保留修正后的前后摆臂局部轴（避免旧 JSON 中指向骨长轴的 y 覆盖导致只拧臂不摆臂）
+          pitchAfterLowered: base.axes.leftUpperArm.pitchAfterLowered,
         },
         rightUpperArm: {
           lowerFromTPose: pick('rightUpperArm', base.axes.rightUpperArm.lowerFromTPose),
-          pitchAfterLowered: pick('rightUpperArmSwing', base.axes.rightUpperArm.pitchAfterLowered),
+          pitchAfterLowered: base.axes.rightUpperArm.pitchAfterLowered,
         },
       },
     };
@@ -525,6 +636,10 @@ export function createBipedalMechAnimator(rootObject, options = {}) {
     if (matchedNode) {
       const rawQuat = matchedNode.quaternion || { x: 0, y: 0, z: 0, w: 1 };
       const rawPos = matchedNode.position || { x: 0, y: 0, z: 0 };
+      const { modelRestPosition, modelRestQuaternion } = computeModelRestTransform(
+        matchedNode,
+        rootObject
+      );
       boundSlots[slotKey] = {
         slotKey,
         bone: matchedNode,
@@ -540,9 +655,78 @@ export function createBipedalMechAnimator(rootObject, options = {}) {
           y: sanitizeFinite(rawPos.y, 0),
           z: sanitizeFinite(rawPos.z, 0),
         },
+        modelRestPosition,
+        modelRestQuaternion,
       };
     }
   }
+
+  // 额外绑定锁骨槽位（可选，用于 50 骨人形松弛垂肩，进一步消除僵硬 A 姿势）
+  for (const [clavicleSlot, regex] of [
+    ['leftClavicle', /^(Clavicle_L|LeftShoulder|mixamorig:?LeftShoulder)$/i],
+    ['rightClavicle', /^(Clavicle_R|RightShoulder|mixamorig:?RightShoulder)$/i],
+  ]) {
+    const clavNode =
+      nodeByLowerName.get(String(profile.slots?.[clavicleSlot] || '').toLowerCase()) ||
+      allNodes.find((n) => regex.test(String(n?.name || '')));
+    if (clavNode && !boundSlots[clavicleSlot]) {
+      const rawQuat = clavNode.quaternion || { x: 0, y: 0, z: 0, w: 1 };
+      const rawPos = clavNode.position || { x: 0, y: 0, z: 0 };
+      const { modelRestPosition, modelRestQuaternion } = computeModelRestTransform(
+        clavNode,
+        rootObject
+      );
+      boundSlots[clavicleSlot] = {
+        slotKey: clavicleSlot,
+        bone: clavNode,
+        boneName: clavNode.name || clavicleSlot,
+        restQuaternion: {
+          x: sanitizeFinite(rawQuat.x, 0),
+          y: sanitizeFinite(rawQuat.y, 0),
+          z: sanitizeFinite(rawQuat.z, 0),
+          w: sanitizeFinite(rawQuat.w, 1),
+        },
+        restPosition: {
+          x: sanitizeFinite(rawPos.x, 0),
+          y: sanitizeFinite(rawPos.y, 0),
+          z: sanitizeFinite(rawPos.z, 0),
+        },
+        modelRestPosition,
+        modelRestQuaternion,
+      };
+    }
+  }
+
+  // 自动测量左右上肢绑定姿态（T-Pose / A-Pose / 垂臂），为世界空间投影摆臂计算精准垂放角（夹角 <= 12°）
+  function measureArmRestGeometry(upperSlot, lowerSlot, handSlot) {
+    const upper = boundSlots[upperSlot];
+    const distal = boundSlots[handSlot] || boundSlots[lowerSlot];
+    if (!upper || !distal) {
+      return { hasSpatialGeometry: false, isTPoseLike: true, autoLowerAngle: armLowerAngle };
+    }
+    const dx = distal.modelRestPosition.x - upper.modelRestPosition.x;
+    const dy = distal.modelRestPosition.y - upper.modelRestPosition.y;
+    const dz = distal.modelRestPosition.z - upper.modelRestPosition.z;
+    const span = Math.hypot(dx, dy, dz);
+    if (span < 0.05) {
+      return { hasSpatialGeometry: false, isTPoseLike: true, autoLowerAngle: armLowerAngle };
+    }
+    // 测量当前臂向量相对垂直向下 (-Y) 的张角：T-Pose ≈ 90°(1.57rad)，A-Pose ≈ 45°(0.79rad)
+    const restSpreadFromDown = Math.atan2(Math.abs(dx), Math.max(0.001, -dy));
+    const targetSideClearance = isHumanoidArchetype ? 0.16 : 0.34; // 人形自然贴身 ~9°，重装机甲留 ~19° 护甲间隙
+    const autoLowerAngle = Math.max(0, restSpreadFromDown - targetSideClearance);
+    return {
+      hasSpatialGeometry: true,
+      isTPoseLike: Math.abs(dx) > Math.abs(dy) * 0.65,
+      autoLowerAngle,
+    };
+  }
+
+  const leftArmGeo = measureArmRestGeometry('leftUpperArm', 'leftLowerArm', 'leftHand');
+  const rightArmGeo = measureArmRestGeometry('rightUpperArm', 'rightLowerArm', 'rightHand');
+  const useModelSpaceArmProjection =
+    options.useModelSpaceArmProjection !== false &&
+    (isHumanoidArchetype || (leftArmGeo.hasSpatialGeometry && rightArmGeo.hasSpatialGeometry));
 
   // 运行期动画状态
   let idleTimeSeconds = 0;
@@ -698,31 +882,33 @@ export function createBipedalMechAnimator(rootObject, options = {}) {
       { axisSpec: axes.hips?.rollRight, angleRadians: hipRollRadians },
     ]);
 
-    // 2. 脊柱与胸甲炮塔（Spine_01 / Spine_02 / Spine_03 / Head）：独立上身追踪 + 开火微仰后坐
+    // 2. 脊柱与胸甲炮塔（Spine_01 / Spine_02 / Spine_03 / Head）：独立上身追踪 + 行走反相自然微扭 + 开火微仰后坐
     const chestRecoilPitch = -clampScalar(recoilState.chestKick.value, -0.35, 0.35) * 0.42;
+    const walkCounterTwist = isHumanoidArchetype ? strideSin * 0.12 * currentMoveBlend : 0;
+    const effectiveSpineYaw = currentTorsoYawRadians + walkCounterTwist;
     applyBoneLocalRotations(boundSlots.spine1, [
-      { axisSpec: axes.spine1?.yawLeft, angleRadians: currentTorsoYawRadians * 0.25 },
+      { axisSpec: axes.spine1?.yawLeft, angleRadians: effectiveSpineYaw * 0.25 },
       {
         axisSpec: axes.spine1?.pitchForward,
         angleRadians: currentTorsoPitchRadians * 0.25 + chestRecoilPitch * 0.35 + breathWave * 0.015,
       },
     ]);
     applyBoneLocalRotations(boundSlots.spine2, [
-      { axisSpec: axes.spine2?.yawLeft, angleRadians: currentTorsoYawRadians * 0.35 },
+      { axisSpec: axes.spine2?.yawLeft, angleRadians: effectiveSpineYaw * 0.35 },
       {
         axisSpec: axes.spine2?.pitchForward,
         angleRadians: currentTorsoPitchRadians * 0.35 + chestRecoilPitch * 0.45,
       },
     ]);
     applyBoneLocalRotations(boundSlots.chest, [
-      { axisSpec: axes.chest?.yawLeft, angleRadians: currentTorsoYawRadians * 0.4 },
+      { axisSpec: axes.chest?.yawLeft, angleRadians: effectiveSpineYaw * 0.4 },
       {
         axisSpec: axes.chest?.pitchForward,
         angleRadians: currentTorsoPitchRadians * 0.4 + chestRecoilPitch * 0.55,
       },
     ]);
     applyBoneLocalRotations(boundSlots.head, [
-      { axisSpec: axes.head?.yawLeft, angleRadians: currentTorsoYawRadians * 0.22 },
+      { axisSpec: axes.head?.yawLeft, angleRadians: currentTorsoYawRadians * 0.22 - walkCounterTwist * 0.35 },
       { axisSpec: axes.head?.pitchForward, angleRadians: currentTorsoPitchRadians * 0.2 },
     ]);
 
@@ -753,32 +939,90 @@ export function createBipedalMechAnimator(rootObject, options = {}) {
       { axisSpec: axes.rightFoot?.pitchToeUp, angleRadians: rightFootPitch },
     ]);
 
-    // 4. 双臂脱离 T-Pose 垂放 + 与对侧腿反相摆动 + 炮臂开火后坐力上扬/后退
+    // 4. 双臂脱离 T/A-Pose 自然垂放 + 世界前后轴反相大幅摆臂 + 肘部动态屈伸 + 炮臂后坐力
     const leftArmRecoil = clampScalar(recoilState.left.value, -0.45, 0.75);
     const rightArmRecoil = clampScalar(recoilState.right.value, -0.45, 0.75);
-    const leftArmSwing = -strideSin * maxStrideRadians * 0.62 * currentMoveBlend - leftArmRecoil * 0.55;
-    const rightArmSwing = strideSin * maxStrideRadians * 0.62 * currentMoveBlend - rightArmRecoil * 0.55;
+    const armSwingGain = isHumanoidArchetype ? 0.92 : 0.62;
+    const leftArmSwing = -strideSin * maxStrideRadians * armSwingGain * currentMoveBlend - leftArmRecoil * 0.55;
+    const rightArmSwing = strideSin * maxStrideRadians * armSwingGain * currentMoveBlend - rightArmRecoil * 0.55;
 
-    applyBoneLocalRotations(boundSlots.leftUpperArm, [
-      { axisSpec: axes.leftUpperArm?.lowerFromTPose, angleRadians: armLowerAngle },
-      { axisSpec: axes.leftUpperArm?.pitchAfterLowered, angleRadians: leftArmSwing },
-    ]);
-    applyBoneLocalRotations(boundSlots.rightUpperArm, [
-      { axisSpec: axes.rightUpperArm?.lowerFromTPose, angleRadians: armLowerAngle },
-      { axisSpec: axes.rightUpperArm?.pitchAfterLowered, angleRadians: rightArmSwing },
-    ]);
-    applyBoneLocalRotations(boundSlots.leftLowerArm, [
-      {
-        axisSpec: axes.leftLowerArm?.flexForward,
-        angleRadians: armElbowGuardAngle + Math.max(0, leftArmRecoil) * 0.35,
-      },
-    ]);
-    applyBoneLocalRotations(boundSlots.rightLowerArm, [
-      {
-        axisSpec: axes.rightLowerArm?.flexForward,
-        angleRadians: armElbowGuardAngle + Math.max(0, rightArmRecoil) * 0.35,
-      },
-    ]);
+    if (useModelSpaceArmProjection && (leftArmGeo.hasSpatialGeometry || rightArmGeo.hasSpatialGeometry)) {
+      // 锁骨轻微下沉松弛（消除僵硬端肩）
+      if (isHumanoidArchetype && boundSlots.leftClavicle) {
+        applyBoneModelSpaceDelta(
+          boundSlots.leftClavicle,
+          createVecAxisAngleQuaternion(0, 0, -1, 0.07)
+        );
+      }
+      if (isHumanoidArchetype && boundSlots.rightClavicle) {
+        applyBoneModelSpaceDelta(
+          boundSlots.rightClavicle,
+          createVecAxisAngleQuaternion(0, 0, 1, 0.07)
+        );
+      }
+
+      // 模型空间复合旋转：先绕 ±Z 将双臂从 T/A-Pose 下放贴近体侧，再绕世界左右轴 (-X) 沿世界 +Z/-Z 前后自然摆臂！
+      const leftDrop =
+        options.armLowerAngleRadians !== undefined ? armLowerAngle : leftArmGeo.autoLowerAngle;
+      const rightDrop =
+        options.armLowerAngleRadians !== undefined ? armLowerAngle : rightArmGeo.autoLowerAngle;
+
+      const leftLowerQuat = createVecAxisAngleQuaternion(0, 0, -1, leftDrop);
+      const leftSwingQuat = createVecAxisAngleQuaternion(-1, 0, 0, leftArmSwing);
+      applyBoneModelSpaceDelta(
+        boundSlots.leftUpperArm,
+        multiplyQuaternions(leftSwingQuat, leftLowerQuat)
+      );
+
+      const rightLowerQuat = createVecAxisAngleQuaternion(0, 0, 1, rightDrop);
+      const rightSwingQuat = createVecAxisAngleQuaternion(-1, 0, 0, rightArmSwing);
+      applyBoneModelSpaceDelta(
+        boundSlots.rightUpperArm,
+        multiplyQuaternions(rightSwingQuat, rightLowerQuat)
+      );
+
+      // 肘部自然微弯（待机 14°~16°；前摆时自然加大屈肘，后摆舒展）
+      const leftElbowFlex =
+        armElbowGuardAngle +
+        Math.max(0, leftArmSwing) * 0.55 +
+        Math.max(0, leftArmRecoil) * 0.35;
+      const rightElbowFlex =
+        armElbowGuardAngle +
+        Math.max(0, rightArmSwing) * 0.55 +
+        Math.max(0, rightArmRecoil) * 0.35;
+
+      // 绑定态为 T-Pose 时，垂放后的向前屈肘轴对应垂放前模型空间的 -Y（左）与 +Y（右）；已垂臂模型则直接绕 -X
+      const leftElbowDelta = leftArmGeo.isTPoseLike
+        ? createVecAxisAngleQuaternion(0, -1, 0, leftElbowFlex)
+        : createVecAxisAngleQuaternion(-1, 0, 0, leftElbowFlex);
+      const rightElbowDelta = rightArmGeo.isTPoseLike
+        ? createVecAxisAngleQuaternion(0, 1, 0, rightElbowFlex)
+        : createVecAxisAngleQuaternion(-1, 0, 0, rightElbowFlex);
+
+      applyBoneModelSpaceDelta(boundSlots.leftLowerArm, leftElbowDelta);
+      applyBoneModelSpaceDelta(boundSlots.rightLowerArm, rightElbowDelta);
+    } else {
+      applyBoneLocalRotations(boundSlots.leftUpperArm, [
+        { axisSpec: axes.leftUpperArm?.lowerFromTPose, angleRadians: armLowerAngle },
+        { axisSpec: axes.leftUpperArm?.pitchAfterLowered, angleRadians: leftArmSwing },
+      ]);
+      applyBoneLocalRotations(boundSlots.rightUpperArm, [
+        { axisSpec: axes.rightUpperArm?.lowerFromTPose, angleRadians: armLowerAngle },
+        { axisSpec: axes.rightUpperArm?.pitchAfterLowered, angleRadians: rightArmSwing },
+      ]);
+      applyBoneLocalRotations(boundSlots.leftLowerArm, [
+        {
+          axisSpec: axes.leftLowerArm?.flexForward,
+          angleRadians: armElbowGuardAngle + Math.max(0, leftArmRecoil) * 0.35,
+        },
+      ]);
+      applyBoneLocalRotations(boundSlots.rightLowerArm, [
+        {
+          axisSpec: axes.rightLowerArm?.flexForward,
+          angleRadians: armElbowGuardAngle + Math.max(0, rightArmRecoil) * 0.35,
+        },
+      ]);
+    }
 
     return {
       profileId: profile.profileId,

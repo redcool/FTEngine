@@ -13,6 +13,7 @@ import {
   cloneSkinnedHierarchy,
   createBipedalMechAnimator,
   createThirdPersonFollowCamera,
+  createWalkableSurfaceResolver,
   diagnoseSkinnedRig,
 } from '../index.js';
 
@@ -353,4 +354,284 @@ test('BipedalMechAnimator 兼容 71 骨真源 JSON 与 50 骨人形，实现厘�
   const humanStep = humanoidAnimator.update(1 / 60, { moveSpeed: 4.0 });
   assert.equal(humanStep.profileId, 'synty_humanoid_50');
   assert.throws(() => createBipedalMechAnimator(null), /有效的角色或机甲根节点/);
+});
+
+test('ThirdPersonFollowCamera v0.0.1.5 修复 damping=0 零眩晕直随、主角中心锁定与阻挡物角色侧停靠', () => {
+  const surfaceResolver = createWalkableSurfaceResolver({ baseGroundY: 0 });
+  // 在角色背后 z = -2.2 处立一堵实心墙
+  surfaceResolver.registerWallSegment({
+    id: 'rear_blocker_wall',
+    minX: -4,
+    maxX: 4,
+    minY: 0,
+    maxY: 4,
+    minZ: -2.6,
+    maxZ: -2.2,
+  });
+
+  const cameraRig = createThirdPersonFollowCamera({
+    mountPreset: 'on_foot',
+    initialMode: CAMERA_RIG_MODES.EXPLORATION,
+    initialYawRadians: 0,
+    wallCollisionResolver: (pivot, desired) => surfaceResolver.raycastCameraObstacle(pivot, desired),
+  });
+
+  // 1. 默认 exploration 必须 followDamping=0 / orbitDamping=0 / shoulderOffset=0，单帧零滞后直随主角中心
+  let snap = cameraRig.update(1 / 60, { position: { x: 0, y: 0, z: 0 } });
+  assert.equal(snap.currentShoulderOffset, 0);
+  assert.ok(Math.abs(snap.lookAtPosition.x - 0) < 1e-5);
+  assert.ok(Math.abs(snap.lookAtPosition.y - 1.55) < 1e-5);
+  assert.ok(Math.abs(snap.lookAtPosition.z - 0) < 1e-5);
+
+  // 障碍墙在 z = -2.2，单帧即应停在阻挡物靠近主角的一侧（z > -2.2，零穿墙！）
+  assert.equal(snap.isWallPullbackActive, true);
+  assert.ok(
+    snap.cameraPosition.z > -2.2 && snap.cameraPosition.z < 0,
+    `遇墙必须立即停在阻挡物靠近主角一侧，实测 camZ=${snap.cameraPosition.z}`
+  );
+
+  // 2. 主角瞬移至 (10, 0, 12) 并立刻水平旋转 90°：单帧（1/60s）零滞后完全贴合，绝不因 damping=0 冻结！
+  cameraRig.rotateByDelta(Math.PI * 0.5, 0.1);
+  snap = cameraRig.update(1 / 60, { position: { x: 10, y: 0, z: 12 } });
+  assert.ok(Math.abs(snap.lookAtPosition.x - 10) < 1e-5, 'damping=0 必须单帧直随主角 X 中心');
+  assert.ok(Math.abs(snap.lookAtPosition.z - 12) < 1e-5, 'damping=0 必须单帧直随主角 Z 中心');
+  assert.ok(Math.abs(snap.yawRadians - Math.PI * 0.5) < 1e-5, 'orbitDamping=0 必须单帧贴合目标偏航角');
+  assert.equal(snap.isWallPullbackActive, false);
+});
+
+test('BipedalMechAnimator v0.0.1.5 根治 50 骨 Synty 人形 A 姿势：待机贴身垂臂且行走手腕世界 Z 摆幅 >= 0.25m', () => {
+  // 真实前向运动学工具（含四元数旋转与 0.01 厘米缩放），优先直接读取本机 SM_Chr_Biker_Male_01.glb 验证
+  function mulQ(a, b) {
+    return {
+      x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+      y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+      z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+      w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+    };
+  }
+  function rotV(q, v) {
+    const ix = q.w * v.x + q.y * v.z - q.z * v.y;
+    const iy = q.w * v.y + q.z * v.x - q.x * v.z;
+    const iz = q.w * v.z + q.x * v.y - q.y * v.x;
+    const iw = -q.x * v.x - q.y * v.y - q.z * v.z;
+    return {
+      x: ix * q.w + iw * -q.x + iy * -q.z - iz * -q.y,
+      y: iy * q.w + iw * -q.y + iz * -q.x - ix * -q.z,
+      z: iz * q.w + iw * -q.z + ix * -q.y - iy * -q.x,
+    };
+  }
+  function computeFkWorldPos(node, rootNode) {
+    const chain = [];
+    let cur = node;
+    while (cur && cur !== rootNode) {
+      chain.push(cur);
+      cur = cur.parent;
+    }
+    let pos = { x: 0, y: 0, z: 0 };
+    let quat = { x: 0, y: 0, z: 0, w: 1 };
+    let scale = { x: 1, y: 1, z: 1 };
+    for (let i = chain.length - 1; i >= 0; i -= 1) {
+      const n = chain[i];
+      const scaled = { x: n.position.x * scale.x, y: n.position.y * scale.y, z: n.position.z * scale.z };
+      const r = rotV(quat, scaled);
+      pos = { x: pos.x + r.x, y: pos.y + r.y, z: pos.z + r.z };
+      quat = mulQ(quat, n.quaternion);
+      scale = { x: scale.x * n.scale.x, y: scale.y * n.scale.y, z: scale.z * n.scale.z };
+    }
+    return pos;
+  }
+
+  const realChrGlbPath = path.resolve(
+    testDir,
+    '..',
+    '..',
+    '..',
+    'SharedAssets',
+    'glb',
+    'characters',
+    'SM_Chr_Biker_Male_01.glb'
+  );
+
+  let rootNode;
+  if (existsSync(realChrGlbPath)) {
+    const buf = readFileSync(realChrGlbPath);
+    const gltf = JSON.parse(buf.subarray(20, 20 + buf.readUInt32LE(12)).toString('utf8'));
+    const nodes = gltf.nodes.map((n, idx) => {
+      const obj = new MockObject3D(n.name || `node_${idx}`);
+      if (n.translation) obj.position.set(n.translation[0], n.translation[1], n.translation[2]);
+      if (n.rotation) obj.quaternion.set(n.rotation[0], n.rotation[1], n.rotation[2], n.rotation[3]);
+      if (n.scale) obj.scale = { x: n.scale[0], y: n.scale[1], z: n.scale[2] };
+      return obj;
+    });
+    const childSet = new Set();
+    gltf.nodes.forEach((n, idx) => {
+      (n.children || []).forEach((ci) => {
+        nodes[idx].add(nodes[ci]);
+        childSet.add(ci);
+      });
+    });
+    rootNode = new MockObject3D('SM_Chr_Biker_Male_01_Root');
+    nodes.forEach((obj, idx) => {
+      if (!childSet.has(idx)) rootNode.add(obj);
+    });
+  } else {
+    // 无商业资产时的同构 Synty 50 骨 T-Pose 兜底测试骨架（与 SM_Chr_* 坐标轴完全一致）
+    rootNode = new MockObject3D('Synty50FallbackRoot');
+    const arm = new MockObject3D('Armature');
+    arm.scale = { x: 0.01, y: 0.01, z: 0.01 };
+    rootNode.add(arm);
+    const hips = new MockObject3D('Hips');
+    hips.position.set(0, 88, 0);
+    arm.add(hips);
+    const s3 = new MockObject3D('Spine_03');
+    s3.position.set(0, 46, 0);
+    hips.add(s3);
+    const shL = new MockObject3D('Shoulder_L');
+    shL.position.set(19, 5, -4);
+    const elL = new MockObject3D('Elbow_L');
+    elL.position.set(34, -3, 0);
+    const haL = new MockObject3D('Hand_L');
+    haL.position.set(27, 0, 0);
+    s3.add(shL); shL.add(elL); elL.add(haL);
+
+    const shR = new MockObject3D('Shoulder_R');
+    shR.position.set(-19, 5, -4);
+    const elR = new MockObject3D('Elbow_R');
+    elR.position.set(-34, -3, 0);
+    const haR = new MockObject3D('Hand_R');
+    haR.position.set(-27, 0, 0);
+    s3.add(shR); shR.add(elR); elR.add(haR);
+  }
+
+  const animator = createBipedalMechAnimator(rootNode, { archetype: 'humanoid' });
+  const handL = animator.getBoneForSlot('leftHand');
+  const handR = animator.getBoneForSlot('rightHand');
+  const shoulderL = animator.getBoneForSlot('leftUpperArm');
+  assert.ok(handL && handR && shoulderL);
+
+  // 1. 待机态断言：双臂自然贴近体侧（|X| < 0.36m，脱离体侧夹角 <= 15°，彻底告别 A 姿势！）
+  animator.update(1 / 60, { moveSpeed: 0 });
+  const idleHandL = computeFkWorldPos(handL, rootNode);
+  const idleHandR = computeFkWorldPos(handR, rootNode);
+  const idleShoulderL = computeFkWorldPos(shoulderL, rootNode);
+  const armDropAngleDeg =
+    (Math.atan2(Math.abs(idleHandL.x - idleShoulderL.x), Math.max(0.01, idleShoulderL.y - idleHandL.y)) *
+      180) /
+    Math.PI;
+
+  assert.ok(
+    Math.abs(idleHandL.x) < 0.36 && Math.abs(idleHandR.x) < 0.36,
+    `待机双臂必须自然贴近体侧 (|X| < 0.36m)，实测 L=${idleHandL.x.toFixed(3)}m R=${idleHandR.x.toFixed(3)}m`
+  );
+  assert.ok(
+    armDropAngleDeg <= 15.0,
+    `待机手臂离体夹角必须 <= 15°（非 A 姿势），实测 ${armDropAngleDeg.toFixed(1)}°`
+  );
+
+  // 2. 行走态断言：采样完整步态周期，手腕世界坐标 Z 前后摆幅 >= 0.25m，且全程贴身 |X| < 0.36m
+  let minZL = Infinity, maxZL = -Infinity;
+  let minZR = Infinity, maxZR = -Infinity;
+  let maxAbsX = 0;
+  let counterPhaseSamples = 0;
+  for (let i = 0; i < 90; i += 1) {
+    animator.update(1 / 60, { moveSpeed: 4.5 });
+    const posL = computeFkWorldPos(handL, rootNode);
+    const posR = computeFkWorldPos(handR, rootNode);
+    minZL = Math.min(minZL, posL.z);
+    maxZL = Math.max(maxZL, posL.z);
+    minZR = Math.min(minZR, posR.z);
+    maxZR = Math.max(maxZR, posR.z);
+    maxAbsX = Math.max(maxAbsX, Math.abs(posL.x), Math.abs(posR.x));
+    if ((posL.z - idleHandL.z) * (posR.z - idleHandR.z) < -0.005) {
+      counterPhaseSamples += 1;
+    }
+  }
+
+  const swingAmpL = maxZL - minZL;
+  const swingAmpR = maxZR - minZR;
+  assert.ok(
+    swingAmpL >= 0.25 && swingAmpR >= 0.25,
+    `行走时左右手腕世界 Z 摆幅必须 >= 0.25m，实测 L=${swingAmpL.toFixed(3)}m R=${swingAmpR.toFixed(3)}m`
+  );
+  assert.ok(maxAbsX < 0.36, `行走全程双臂必须贴近体侧 (|X| < 0.36m)，实测最大 ${maxAbsX.toFixed(3)}m`);
+  assert.ok(counterPhaseSamples > 15, '行走时左右臂必须沿世界前后轴反相摆动');
+});
+
+test('WalkableSurfaceResolver 支持坡道 y(x,z) 平滑登顶、可进建筑门洞进屋、实墙阻挡与 100m 原点漂移', () => {
+  const resolver = createWalkableSurfaceResolver({ baseGroundY: 0, characterHeightMeters: 1.75 });
+
+  // 注册一座带南门洞 + 可登顶楼顶（y=3.2m）+ 西侧外挂坡道（0m -> 3.2m）的小建筑
+  resolver.registerEnterableBuilding({
+    id: 'outpost_house',
+    zoneId: 'zone_outpost_interior',
+    minX: -4,
+    maxX: 4,
+    minZ: -4,
+    maxZ: 4,
+    floorY: 0,
+    wallHeight: 3.2,
+    wallThickness: 0.35,
+    roofTopY: 3.2,
+    hasRoof: true,
+    doorways: [{ wall: 'south', offsetMeters: 0, widthMeters: 2.2, heightMeters: 2.5 }],
+    ramp: {
+      id: 'west_roof_ramp',
+      start: { x: -5.2, y: 0, z: 4.5 },
+      end: { x: -5.2, y: 3.2, z: -2.0 },
+      widthMeters: 2.4,
+    },
+  });
+  // 衔接坡道顶部 (-5.2, 3.2, -2.0) 到楼顶 (-4, 3.2, -2.0) 的过渡小平台
+  resolver.registerPlatform({
+    id: 'ramp_landing_bridge',
+    minX: -6.4,
+    maxX: -3.8,
+    minZ: -3.2,
+    maxZ: -0.8,
+    bottomY: 2.9,
+    topY: 3.2,
+  });
+
+  // 1. 撞击东侧实心墙被精准阻挡（无法穿入 x < 4）
+  const hitWall = resolver.resolveCharacterMove({ x: 5.0, y: 0, z: 0 }, { x: 2.0, y: 0, z: 0 }, 0.42);
+  assert.ok(hitWall.position.x >= 4.4, `东侧实心墙应阻挡角色穿墙，实测 x=${hitWall.position.x}`);
+  assert.ok(hitWall.collidedWallIds.length > 0);
+  assert.equal(hitWall.isInsideBuilding, false);
+
+  // 2. 从南侧开放门洞 (x=0, z=5.0 -> z=0.0) 顺畅走入室内
+  const entered = resolver.resolveCharacterMove({ x: 0, y: 0, z: 5.0 }, { x: 0, y: 0, z: 0 }, 0.42);
+  assert.equal(entered.isInsideBuilding, true);
+  assert.equal(entered.insideZoneId, 'zone_outpost_interior');
+  assert.ok(Math.abs(entered.position.z - 0) < 1e-3);
+
+  // 3. 沿西侧坡道从 z=4.5 (y=0) 走到 z=-2.0 (y=3.2)，再踏上楼顶平台 (x=0, z=-2.0)
+  let pos = { x: -5.2, y: 0, z: 4.8 };
+  let midHeight = 0;
+  for (let i = 1; i <= 20; i += 1) {
+    const nextZ = 4.8 - (6.8 * i) / 20;
+    const step = resolver.resolveCharacterMove(pos, { x: -5.2, y: pos.y, z: nextZ }, 0.42);
+    pos = step.position;
+    if (i === 10) midHeight = pos.y;
+  }
+  assert.ok(midHeight > 1.2 && midHeight < 2.2, `坡道中段高度应平滑插值，实测 ${midHeight}`);
+  assert.ok(Math.abs(pos.y - 3.2) < 0.05, `坡道顶端必须抵达楼顶高度 3.2m，实测 ${pos.y}`);
+
+  const onRoof = resolver.resolveCharacterMove(pos, { x: 0, y: pos.y, z: -2.0 }, 0.42);
+  assert.equal(onRoof.surfaceType, 'platform');
+  assert.ok(Math.abs(onRoof.position.y - 3.2) < 1e-3);
+  assert.equal(onRoof.isInsideBuilding, false, '站在楼顶平台时不应误判为室内');
+
+  // 4. 相机射线检测命中北侧实墙与屋顶楼板
+  const wallRayHit = resolver.raycastCameraObstacle({ x: 0, y: 1.5, z: 0 }, { x: 0, y: 1.5, z: -8 });
+  assert.ok(wallRayHit && wallRayHit.hit && wallRayHit.hitDistance < 4.1);
+
+  // 5. 100m 整格原点漂移后门洞与坡道同样精确工作
+  resolver.applyOriginShift(-100, 100);
+  const shiftedEnter = resolver.resolveCharacterMove(
+    { x: -100, y: 0, z: 105 },
+    { x: -100, y: 0, z: 100 },
+    0.42
+  );
+  assert.equal(shiftedEnter.isInsideBuilding, true);
+  assert.equal(shiftedEnter.insideZoneId, 'zone_outpost_interior');
 });
