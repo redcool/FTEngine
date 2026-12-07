@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine traversal-optics-kit 实机验证页 — 攀爬/翻滚 + 哨塔望远镜测距 + 输入解耦</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0a0f16;
+      --panel: rgba(12, 18, 28, 0.9);
+      --border: #2a3c52;
+      --accent: #38bdf8;
+      --amber: #f59e0b;
+      --ok: #34d399;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      overflow: hidden;
+      user-select: none;
+    }
+    #viewportCanvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+    #opticsOverlay {
+      position: fixed;
+      pointer-events: none;
+      display: none;
+      overflow: hidden;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      background: radial-gradient(circle at center, rgba(14, 24, 34, 0.04) 44%, rgba(6, 10, 15, 0.86) 80%);
+    }
+    #opticsOverlay.active {
+      display: block;
+    }
+    #opticsSvg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .optics-readout {
+      position: absolute;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 6px 12px;
+      border-radius: 6px;
+      background: rgba(8, 13, 20, 0.84);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+      color: #bae6fd;
+      white-space: nowrap;
+    }
+    .hud-panel {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      z-index: 20;
+      width: 416px;
+      max-height: calc(100vh - 24px);
+      overflow-y: auto;
+      padding: 14px 16px;
+      border-radius: 10px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(8px);
+      font-size: 12px;
+      line-height: 1.45;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+    }
+    .hud-panel h1 {
+      margin: 0 0 4px;
+      font-size: 15px;
+      color: var(--accent);
+    }
+    .subtitle {
+      margin: 0 0 10px;
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .section-label {
+      margin: 8px 0 5px;
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 6px;
+    }
+    button {
+      cursor: pointer;
+      padding: 5px 9px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #1a2739;
+      color: var(--text);
+      font-size: 11px;
+    }
+    button:hover { border-color: var(--accent); }
+    button.active {
+      border-color: var(--accent);
+      background: #155e75;
+      color: #ecfeff;
+    }
+    button.warn-btn {
+      border-color: #92400e;
+      background: #451a03;
+      color: #fde68a;
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: 1.05fr 1fr;
+      gap: 4px 10px;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+    }
+    .metrics span.label { color: var(--muted); }
+    .metrics span.value { color: var(--ok); text-align: right; }
+    .metrics span.value.amber { color: var(--amber); }
+    .legend {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="viewportCanvas"></canvas>
+
+  <div id="opticsOverlay">
+    <svg id="opticsSvg" viewBox="0 0 1000 600" preserveAspectRatio="xMidYMid meet">
+      <line x1="180" y1="300" x2="465" y2="300" stroke="#38bdf8" stroke-opacity="0.7" stroke-width="1.5" />
+      <line x1="535" y1="300" x2="820" y2="300" stroke="#38bdf8" stroke-opacity="0.7" stroke-width="1.5" />
+      <line x1="500" y1="90" x2="500" y2="265" stroke="#38bdf8" stroke-opacity="0.7" stroke-width="1.5" />
+      <line x1="500" y1="335" x2="500" y2="510" stroke="#38bdf8" stroke-opacity="0.7" stroke-width="1.5" />
+      <circle cx="500" cy="300" r="34" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-dasharray="6 4" />
+      <circle cx="500" cy="300" r="3" fill="#f59e0b" />
+      <!-- 密位测距刻线 -->
+      <line x1="340" y1="292" x2="340" y2="308" stroke="#38bdf8" stroke-width="1.5" />
+      <line x1="420" y1="294" x2="420" y2="306" stroke="#38bdf8" stroke-width="1.5" />
+      <line x1="580" y1="294" x2="580" y2="306" stroke="#38bdf8" stroke-width="1.5" />
+      <line x1="660" y1="292" x2="660" y2="308" stroke="#38bdf8" stroke-width="1.5" />
+      <line x1="492" y1="180" x2="508" y2="180" stroke="#38bdf8" stroke-width="1.5" />
+      <line x1="494" y1="225" x2="506" y2="225" stroke="#38bdf8" stroke-width="1.5" />
+      <line x1="494" y1="375" x2="506" y2="375" stroke="#38bdf8" stroke-width="1.5" />
+      <line x1="492" y1="420" x2="508" y2="420" stroke="#38bdf8" stroke-width="1.5" />
+      <rect x="442" y="54" width="116" height="24" rx="4" fill="rgba(8,14,22,0.78)" stroke="#38bdf8" stroke-opacity="0.6" />
+      <text id="svgHeadingText" x="500" y="70" text-anchor="middle" fill="#e0f2fe" font-family="monospace" font-size="14">HDG 090.0°</text>
+    </svg>
+    <div class="optics-readout" id="opticsReadout">1.0x | 扫描东侧废墟目标中...</div>
+  </div>
+
+  <aside class="hud-panel">
+    <h1>FTEngine / traversal-optics-kit</h1>
+    <p class="subtitle">
+      钢骨村 B05 哨塔攀爬/速降 · 矮台翻越 · 精准翻滚无敌帧 · 1×/2.5×/5× 望远镜测距（MIL-05）· 输入源解耦
+    </p>
+
+    <div class="section-label">立体移动与动作状态机</div>
+    <div class="controls">
+      <button id="btnClimbUp">攀爬 B05 哨塔 (3.56m)</button>
+      <button id="btnFastSlide">速降下塔</button>
+      <button id="btnMantle">矮台翻越 (Mantle)</button>
+      <button id="btnRollDodge" class="warn-btn">精准翻滚 (模拟扑咬)</button>
+    </div>
+
+    <div class="section-label">哨塔光学变焦标定 & 抗漂移 / 输入解耦</div>
+    <div class="controls">
+      <button id="btnOpticsToggle">望远镜开关 (V)</button>
+      <button id="btnOpticsZoom">倍率: 1.0x</button>
+      <button id="btnSpotTarget">标定东侧目标 (F)</button>
+      <button id="btnSplitScope">2P 半屏裁剪: 关</button>
+      <button id="btnCycleInput">输入源: 键鼠</button>
+      <button id="btnOriginShift" class="warn-btn">触发 100m 原点漂移</button>
+    </div>
+
+    <div class="metrics">
+      <span class="label">角色状态 / 高度</span>
+      <span class="value" id="metricTraversal">-</span>
+
+      <span class="label">梯子进度 / 无敌帧</span>
+      <span class="value" id="metricClimbIFrame">-</span>
+
+      <span class="label">精力 / 精准闪避次数</span>
+      <span class="value" id="metricStaminaDodge">-</span>
+
+      <span class="label">望远镜倍率 / FOV</span>
+      <span class="value" id="metricOpticsFov">-</span>
+
+      <span class="label">最新标定目标 & 测距</span>
+      <span class="value" id="metricSpotTarget">-</span>
+
+      <span class="label">MIL-05 落弹估算</span>
+      <span class="value amber" id="metricBallistic">-</span>
+
+      <span class="label">原点区块 / 全局坐标不变</span>
+      <span class="value" id="metricOriginShift">-</span>
+
+      <span class="label">当前控制槽 / 活跃输入源</span>
+      <span class="value" id="metricInputRouter">-</span>
+    </div>
+
+    <div class="legend">
+      快捷键：WASD 移动 · E 抓梯 · Shift 速降 · Space 翻滚 · V 望远镜 · Z 切倍率 · F 标定目标。
+    </div>
+  </aside>
+
+  <script type="module">
+    import {
+      ACTION_BITS,
+      SPOT_THREAT_TAGS,
+      TRAVERSAL_STATES,
+      attachDomKeyboardInput,
+      createEntityControlRouter,
+      createInputCommand,
+      createLadderClimbAndRollController,
+      createManualInputSource,
+      createNetworkInputSource,
+      createOpticsSpotterRig,
+      createScriptedAiInputSource,
+      packInputCommandToBytes,
+    } from '../traversal-optics-kit/index.js';
+
+    // =========================================================================
+    // 1. 原生 WebGL2 渲染器（零外部 CDN/npm 依赖）
+    // =========================================================================
+    const canvas = document.getElementById('viewportCanvas');
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
+    if (!gl) {
+      throw new Error('当前浏览器环境不支持 WebGL2');
+    }
+
+    const VERT_SRC = `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec3 aPosition;
+      layout(location = 1) in vec3 aNormal;
+      uniform mat4 uViewProj;
+      uniform mat4 uModel;
+      out vec3 vWorldPos;
+      out vec3 vWorldNormal;
+      void main() {
+        vec4 worldPos = uModel * vec4(aPosition, 1.0);
+        vWorldPos = worldPos.xyz;
+        vWorldNormal = mat3(uModel) * aNormal;
+        gl_Position = uViewProj * worldPos;
+      }
+    `;
+
+    const FRAG_SRC = `#version 300 es
+      precision highp float;
+      in vec3 vWorldPos;
+      in vec3 vWorldNormal;
+      uniform vec3 uBaseColor;
+      uniform vec3 uEmissive;
+      uniform vec3 uCameraPos;
+      uniform float uIsFloor;
+      uniform vec2 uGridOffsetXZ;
+      out vec4 fragColor;
+
+      void main() {
+        vec3 N = normalize(vWorldNormal);
+        vec3 sunDir = normalize(vec3(0.65, 0.72, -0.35));
+        vec3 albedo = uBaseColor;
+        if (uIsFloor > 0.5) {
+          vec2 gCoord = (vWorldPos.xz - uGridOffsetXZ) * 0.25;
+          vec2 grid = abs(fract(gCoord - 0.5) - 0.5) / max(fwidth(gCoord), vec2(0.001));
+          float minor = 1.0 - min(min(grid.x, grid.y), 1.0);
+          albedo = mix(albedo, vec3(0.35, 0.29, 0.23), minor * 0.32);
+        }
+        float ndl = max(dot(N, sunDir), 0.0);
+        vec3 ambient = mix(vec3(0.12, 0.13, 0.17), vec3(0.26, 0.29, 0.34), N.y * 0.5 + 0.5);
+        vec3 color = albedo * (ambient + ndl * vec3(1.05, 0.94, 0.8)) + uEmissive;
+        float dist = length(uCameraPos - vWorldPos);
+        float fog = clamp((dist - 55.0) / 380.0, 0.0, 0.82);
+        color = mix(color, vec3(0.14, 0.16, 0.2), fog);
+        color = color / (color + vec3(1.0));
+        color = pow(color, vec3(1.0 / 2.2));
+        fragColor = vec4(color, 1.0);
+      }
+    `;
+
+    function compileShader(type, src) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+        throw new Error(gl.getShaderInfoLog(s) || 'Shader compile error');
+      }
+      return s;
+    }
+
+    const program = gl.createProgram();
+    gl.attachShader(program, compileShader(gl.VERTEX_SHADER, VERT_SRC));
+    gl.attachShader(program, compileShader(gl.FRAGMENT_SHADER, FRAG_SRC));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      throw new Error(gl.getProgramInfoLog(program) || 'Program link error');
+    }
+
+    const uLoc = {
+      uViewProj: gl.getUniformLocation(program, 'uViewProj'),
+      uModel: gl.getUniformLocation(program, 'uModel'),
+      uBaseColor: gl.getUniformLocation(program, 'uBaseColor'),
+      uEmissive: gl.getUniformLocation(program, 'uEmissive'),
+      uCameraPos: gl.getUniformLocation(program, 'uCameraPos'),
+      uIsFloor: gl.getUniformLocation(program, 'uIsFloor'),
+      uGridOffsetXZ: gl.getUniformLocation(program, 'uGridOffsetXZ'),
+    };
+
+    function createCubeVao() {
+      const verts = new Float32Array([
+        -0.5,-0.5, 0.5, 0, 0, 1,  0.5,-0.5, 0.5, 0, 0, 1,  0.5, 0.5, 0.5, 0, 0, 1,
+        -0.5,-0.5, 0.5, 0, 0, 1,  0.5, 0.5, 0.5, 0, 0, 1, -0.5, 0.5, 0.5, 0, 0, 1,
+         0.5,-0.5,-0.5, 0, 0,-1, -0.5,-0.5,-0.5, 0, 0,-1, -0.5, 0.5,-0.5, 0, 0,-1,
+         0.5,-0.5,-0.5, 0, 0,-1, -0.5, 0.5,-0.5, 0, 0,-1,  0.5, 0.5,-0.5, 0, 0,-1,
+         0.5,-0.5, 0.5, 1, 0, 0,  0.5,-0.5,-0.5, 1, 0, 0,  0.5, 0.5,-0.5, 1, 0, 0,
+         0.5,-0.5, 0.5, 1, 0, 0,  0.5, 0.5,-0.5, 1, 0, 0,  0.5, 0.5, 0.5, 1, 0, 0,
+        -0.5,-0.5,-0.5,-1, 0, 0, -0.5,-0.5, 0.5,-1, 0, 0, -0.5, 0.5, 0.5,-1, 0, 0,
+        -0.5,-0.5,-0.5,-1, 0, 0, -0.5, 0.5, 0.5,-1, 0, 0, -0.5, 0.5,-0.5,-1, 0, 0,
+        -0.5, 0.5, 0.5, 0, 1, 0,  0.5, 0.5, 0.5, 0, 1, 0,  0.5, 0.5,-0.5, 0, 1, 0,
+        -0.5, 0.5, 0.5, 0, 1, 0,  0.5, 0.5,-0.5, 0, 1, 0, -0.5, 0.5,-0.5, 0, 1, 0,
+        -0.5,-0.5,-0.5, 0,-1, 0,  0.5,-0.5,-0.5, 0,-1, 0,  0.5,-0.5, 0.5, 0,-1, 0,
+        -0.5,-0.5,-0.5, 0,-1, 0,  0.5,-0.5, 0.5, 0,-1, 0, -0.5,-0.5, 0.5, 0,-1, 0,
+      ]);
+      const vao = gl.createVertexArray();
+      const vbo = gl.createBuffer();
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+      gl.bindVertexArray(null);
+      return vao;
+    }
+
+    const cubeVao = createCubeVao();
+
+    function makePerspective(fovDeg, aspect, near, far) {
+      const f = 1 / Math.tan((fovDeg * Math.PI) / 360);
+      const nf = 1 / (near - far);
+      const m = new Float32Array(16);
+      m[0] = f / aspect;
+      m[5] = f;
+      m[10] = (far + near) * nf;
+      m[11] = -1;
+      m[14] = 2 * far * near * nf;
+      return m;
+    }
+
+    function makeLookAt(eye, target) {
+      let zx = eye.x - target.x;
+      let zy = eye.y - target.y;
+      let zz = eye.z - target.z;
+      const zLen = Math.hypot(zx, zy, zz) || 1;
+      zx /= zLen; zy /= zLen; zz /= zLen;
+      let xx = zz;
+      let xz = -zx;
+      const xLen = Math.hypot(xx, xz) || 1;
+      xx /= xLen; xz /= xLen;
+      const yx = zy * xz;
+      const yy = zz * xx - zx * xz;
+      const yz = -zy * xx;
+      const m = new Float32Array(16);
+      m[0] = xx; m[1] = yx; m[2] = zx;
+      m[4] = 0;  m[5] = yy; m[6] = zy;
+      m[8] = xz; m[9] = yz; m[10] = zz;
+      m[12] = -(xx * eye.x + xz * eye.z);
+      m[13] = -(yx * eye.x + yy * eye.y + yz * eye.z);
+      m[14] = -(zx * eye.x + zy * eye.y + zz * eye.z);
+      m[15] = 1;
+      return m;
+    }
+
+    function multiplyMat4(a, b) {
+      const out = new Float32Array(16);
+      for (let col = 0; col < 4; col += 1) {
+        const b0 = b[col * 4], b1 = b[col * 4 + 1], b2 = b[col * 4 + 2], b3 = b[col * 4 + 3];
+        out[col * 4] = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
+        out[col * 4 + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
+        out[col * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
+        out[col * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
+      }
+      return out;
+    }
+
+    function makeTRS(x, y, z, sx, sy, sz) {
+      return new Float32Array([
+        sx, 0, 0, 0,
+        0, sy, 0, 0,
+        0, 0, sz, 0,
+        x, y, z, 1,
+      ]);
+    }
+
+    function drawBox(x, y, z, sx, sy, sz, color, emissive = [0, 0, 0], isFloor = 0) {
+      gl.uniformMatrix4fv(uLoc.uModel, false, makeTRS(x, y, z, sx, sy, sz));
+      gl.uniform3fv(uLoc.uBaseColor, color);
+      gl.uniform3fv(uLoc.uEmissive, emissive);
+      gl.uniform1f(uLoc.uIsFloor, isFloor);
+      gl.drawArrays(gl.TRIANGLES, 0, 36);
+    }
+
+    // =========================================================================
+    // 2. 初始化 traversal-optics-kit 三大子模块
+    // =========================================================================
+    const demoState = {
+      originOffsetX: 0,
+      originOffsetZ: 0,
+      shiftCount: 0,
+      stamina: 100,
+      perfectDodgeCount: 0,
+      perfectDodgeFlashTimer: 0,
+      autoClimbMode: null, // 'up' | 'slide' | null
+      splitScopePreview: false,
+      inputModeIndex: 0, // 0=键鼠, 1=协战AI, 2=16B网络帧
+      aimTargetIndex: 1, // 默认瞄准东侧张远一行
+      tick: 0,
+      lastTraversalSnap: null,
+      lastOpticsSnap: null,
+      lastSpotRecord: null,
+      lastCommand: null,
+    };
+
+    const traversal = createLadderClimbAndRollController({
+      onPerfectDodge: ({ staminaRefund }) => {
+        demoState.perfectDodgeCount += 1;
+        demoState.stamina = Math.min(100, demoState.stamina + staminaRefund);
+        demoState.perfectDodgeFlashTimer = 0.7;
+      },
+    });
+
+    // B05 钢骨村 3.56m 哨塔铁梯
+    traversal.registerLadder({
+      id: 'b05_watchtower_ladder',
+      basePos: { x: 0, y: 0, z: 0 },
+      topPos: { x: 0, y: 3.56, z: 0 },
+      topExitPos: { x: 1.4, y: 3.56, z: 0 },
+      bottomExitPos: { x: -1.1, y: 0, z: 0 },
+      facingYawRadians: Math.PI * 0.5,
+      entryRadiusMeters: 1.6,
+    });
+
+    const optics = createOpticsSpotterRig({
+      baseFovDegrees: 58,
+      zoomLevels: [1, 2.5, 5],
+      chunkSizeMeters: 100,
+      initialWorldOriginChunk: { x: 0, z: 0 },
+      onTargetSpotted: (record) => {
+        demoState.lastSpotRecord = record;
+      },
+    });
+
+    const DEMO_TARGETS = [
+      {
+        targetId: 'east_trap_zone',
+        label: '村东陷阱区（近景测距）',
+        position: { x: 65, y: 0.8, z: 6 },
+        threatTag: SPOT_THREAT_TAGS.LANDMARK,
+        radiusMeters: 2.5,
+        color: [0.68, 0.45, 0.18],
+      },
+      {
+        targetId: 'zhang_yuan_party',
+        label: '东侧废墟 · 张远一行（三人）',
+        position: { x: 120, y: 1.2, z: -4 },
+        threatTag: SPOT_THREAT_TAGS.TRAVELER,
+        radiusMeters: 3.0,
+        color: [0.22, 0.72, 0.88],
+      },
+      {
+        targetId: 'mil05_horizon_plume',
+        label: '东北天际烟柱（MIL-05 巨炮演练）',
+        position: { x: 340, y: 18, z: -180 },
+        threatTag: SPOT_THREAT_TAGS.ARTILLERY_BATTERY,
+        radiusMeters: 9.0,
+        color: [0.85, 0.36, 0.2],
+      },
+    ];
+    for (const target of DEMO_TARGETS) {
+      optics.registerSpottableTarget(target);
+    }
+
+    const router = createEntityControlRouter({ switchCooldownSeconds: 0.35 });
+    const manualSource = createManualInputSource({ id: 'p1_kbm', slotId: 'player_0' });
+    const aiSource = createScriptedAiInputSource(
+      ({ tick }) => ({
+        moveX: Math.sin(tick * 0.04) * 0.35,
+        moveZ: Math.cos(tick * 0.04) * 0.35,
+      }),
+      { id: 'squad_ai_linchuan', slotId: 'ai_squad' }
+    );
+    const netSource = createNetworkInputSource({ id: 'net_peer_0', slotId: 'net_peer_0' });
+
+    router.registerEntity('lin_chuan', { fallbackAiSource: aiSource });
+    router.bindSlotToSource('player_0', manualSource);
+    router.bindSlotToSource('net_peer_0', netSource);
+    router.assignSlotToEntity('player_0', 'lin_chuan', { nowSeconds: 0, force: true });
+    attachDomKeyboardInput(window, manualSource);
+
+    // 初始角色位置置于 B05 铁梯底座旁
+    const actorPos = { x: -1.1, y: 0, z: 0 };
+
+    // =========================================================================
+    // 3. 交互按钮与自动化验证钩子
+    // =========================================================================
+    const btnClimbUp = document.getElementById('btnClimbUp');
+    const btnFastSlide = document.getElementById('btnFastSlide');
+    const btnMantle = document.getElementById('btnMantle');
+    const btnRollDodge = document.getElementById('btnRollDodge');
+    const btnOpticsToggle = document.getElementById('btnOpticsToggle');
+    const btnOpticsZoom = document.getElementById('btnOpticsZoom');
+    const btnSpotTarget = document.getElementById('btnSpotTarget');
+    const btnSplitScope = document.getElementById('btnSplitScope');
+    const btnCycleInput = document.getElementById('btnCycleInput');
+    const btnOriginShift = document.getElementById('btnOriginShift');
+    const opticsOverlay = document.getElementById('opticsOverlay');
+    const opticsReadout = document.getElementById('opticsReadout');
+    const svgHeadingText = document.getElementById('svgHeadingText');
+
+    function startClimbToTop() {
+      optics.setActive(false);
+      actorPos.x = demoState.originOffsetX - 0.8;
+      actorPos.y = 0;
+      actorPos.z = demoState.originOffsetZ;
+      traversal.tryEnterLadder(actorPos, 'b05_watchtower_ladder');
+      demoState.autoClimbMode = 'up';
+    }
+
+    function startFastSlideDown() {
+      optics.setActive(false);
+      actorPos.x = demoState.originOffsetX + 1.1;
+      actorPos.y = 3.56;
+      actorPos.z = demoState.originOffsetZ;
+      traversal.tryEnterLadder(actorPos, 'b05_watchtower_ladder');
+      demoState.autoClimbMode = 'slide';
+    }
+
+    function startMantleTest() {
+      optics.setActive(false);
+      demoState.autoClimbMode = null;
+      const ox = demoState.originOffsetX;
+      const oz = demoState.originOffsetZ;
+      traversal.tryStartMantle({
+        startPos: { x: ox - 1.2, y: 0, z: oz + 3.2 },
+        targetPos: { x: ox - 1.2, y: 1.35, z: oz + 4.4 },
+        durationSeconds: 0.45,
+      });
+    }
+
+    function triggerPerfectRollTest() {
+      optics.setActive(false);
+      demoState.autoClimbMode = null;
+      const res = traversal.tryStartRoll({
+        directionXZ: { x: 0, z: -1 },
+        staminaBalance: demoState.stamina,
+      });
+      if (res.started) {
+        demoState.stamina = Math.max(0, demoState.stamina - res.staminaConsumed);
+        // 推进 0.08s 进入精准无敌帧窗并模拟钢牙猎犬扑咬
+        traversal.update(0.04, {}, {});
+        traversal.update(0.04, {}, {});
+        traversal.evaluateIncomingAttack({
+          attackId: `hound_lunge_${demoState.tick}`,
+          damage: 32,
+        });
+      }
+    }
+
+    function toggleOptics(forceState) {
+      const next = forceState === undefined ? !optics.getSnapshot().isActive : Boolean(forceState);
+      optics.setActive(next);
+      if (next) {
+        // 登高望远镜默认位于 B05 哨塔顶台
+        demoState.autoClimbMode = null;
+        actorPos.x = demoState.originOffsetX + 1.4;
+        actorPos.y = 3.56;
+        actorPos.z = demoState.originOffsetZ;
+      }
+      btnOpticsToggle.classList.toggle('active', next);
+    }
+
+    function cycleOpticsZoom() {
+      const zoom = optics.cycleZoom();
+      btnOpticsZoom.textContent = `倍率: ${zoom.toFixed(1)}x`;
+      return zoom;
+    }
+
+    function spotCurrentTarget() {
+      if (!optics.getSnapshot().isActive) {
+        toggleOptics(true);
+      }
+      const target = DEMO_TARGETS[demoState.aimTargetIndex];
+      const obs = { x: actorPos.x, y: actorPos.y + 1.45, z: actorPos.z };
+      const record = optics.spotTargetById(target.targetId, obs);
+      demoState.aimTargetIndex = (demoState.aimTargetIndex + 1) % DEMO_TARGETS.length;
+      return record;
+    }
+
+    function toggleSplitScopePreview(forceState) {
+      demoState.splitScopePreview =
+        forceState === undefined ? !demoState.splitScopePreview : Boolean(forceState);
+      optics.setViewportBounds(
+        demoState.splitScopePreview
+          ? { x: 0, y: 0, width: 0.5, height: 1 }
+          : { x: 0, y: 0, width: 1, height: 1 }
+      );
+      btnSplitScope.classList.toggle('active', demoState.splitScopePreview);
+      btnSplitScope.textContent = demoState.splitScopePreview ? '2P 半屏裁剪: 左半屏' : '2P 半屏裁剪: 关';
+    }
+
+    function cycleInputSource(targetModeIndex) {
+      demoState.inputModeIndex =
+        targetModeIndex === undefined ? (demoState.inputModeIndex + 1) % 3 : targetModeIndex % 3;
+      const nowSec = performance.now() / 1000 + 10;
+      if (demoState.inputModeIndex === 0) {
+        router.releaseSlot('net_peer_0');
+        router.assignSlotToEntity('player_0', 'lin_chuan', { nowSeconds: nowSec, force: true });
+        btnCycleInput.textContent = '输入源: 键鼠';
+      } else if (demoState.inputModeIndex === 1) {
+        router.releaseSlot('player_0');
+        router.releaseSlot('net_peer_0');
+        btnCycleInput.textContent = '输入源: 协战 AI';
+      } else {
+        router.releaseSlot('player_0');
+        router.assignSlotToEntity('net_peer_0', 'lin_chuan', { nowSeconds: nowSec, force: true });
+        const packed = packInputCommandToBytes(
+          createInputCommand({
+            seq: demoState.tick + 1,
+            tick: demoState.tick + 1,
+            moveX: 0.5,
+            moveZ: 0.25,
+            actionBits: ACTION_BITS.SPRINT,
+          })
+        );
+        netSource.pushRemoteCommand(packed);
+        btnCycleInput.textContent = '输入源: 16B 网络帧';
+      }
+    }
+
+    function triggerOriginShift100m() {
+      const dx = -100;
+      const dz = 0;
+      demoState.originOffsetX += dx;
+      demoState.originOffsetZ += dz;
+      demoState.shiftCount += 1;
+      actorPos.x += dx;
+      actorPos.z += dz;
+      traversal.applyOriginShift(dx, dz);
+      optics.applyOriginShift(dx, dz);
+      for (const target of DEMO_TARGETS) {
+        target.position.x += dx;
+        target.position.z += dz;
+      }
+    }
+
+    btnClimbUp.addEventListener('click', startClimbToTop);
+    btnFastSlide.addEventListener('click', startFastSlideDown);
+    btnMantle.addEventListener('click', startMantleTest);
+    btnRollDodge.addEventListener('click', triggerPerfectRollTest);
+    btnOpticsToggle.addEventListener('click', () => toggleOptics());
+    btnOpticsZoom.addEventListener('click', cycleOpticsZoom);
+    btnSpotTarget.addEventListener('click', spotCurrentTarget);
+    btnSplitScope.addEventListener('click', () => toggleSplitScopePreview());
+    btnCycleInput.addEventListener('click', () => cycleInputSource());
+    btnOriginShift.addEventListener('click', triggerOriginShift100m);
+
+    window.__traversalDemo = {
+      startClimbToTop,
+      startFastSlideDown,
+      startMantleTest,
+      triggerPerfectRollTest,
+      toggleOptics,
+      cycleOpticsZoom,
+      spotCurrentTarget,
+      toggleSplitScopePreview,
+      cycleInputSource,
+      triggerOriginShift100m,
+      getState: () => ({
+        traversal: demoState.lastTraversalSnap,
+        optics: demoState.lastOpticsSnap,
+        lastSpotRecord: demoState.lastSpotRecord,
+        stamina: Number(demoState.stamina.toFixed(1)),
+        perfectDodgeCount: demoState.perfectDodgeCount,
+        shiftCount: demoState.shiftCount,
+        bindings: router.getControlBindingsSnapshot(),
+        lastCommandSource: demoState.lastCommand?.sourceType || 'none',
+      }),
+    };
+
+    // =========================================================================
+    // 4. 主循环渲染与实时遥测
+    // =========================================================================
+    let prevMs = performance.now();
+    function renderFrame(nowMs) {
+      const dt = Math.min(Math.max((nowMs - prevMs) / 1000, 0.001), 0.05);
+      prevMs = nowMs;
+      demoState.tick += 1;
+
+      if (demoState.perfectDodgeFlashTimer > 0) {
+        demoState.perfectDodgeFlashTimer = Math.max(0, demoState.perfectDodgeFlashTimer - dt);
+      }
+      if (demoState.stamina < 100 && demoState.lastTraversalSnap?.state === TRAVERSAL_STATES.GROUNDED) {
+        demoState.stamina = Math.min(100, demoState.stamina + 14 * dt);
+      }
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.max(1, Math.floor(canvas.clientWidth * dpr));
+      const h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      gl.viewport(0, 0, canvas.width, canvas.height);
+
+      // 采样当前活跃输入源
+      const sampledCmd = router.sampleEntityCommand('lin_chuan', { tick: demoState.tick });
+      demoState.lastCommand = sampledCmd;
+
+      // 推进攀爬/翻越/翻滚状态机
+      const traversalInput =
+        demoState.autoClimbMode === 'up'
+          ? { climbAxis: 1 }
+          : demoState.autoClimbMode === 'slide'
+          ? { climbAxis: -1, fastSlide: true }
+          : sampledCmd;
+
+      const tSnap = traversal.update(
+        dt,
+        { position: actorPos, staminaBalance: demoState.stamina },
+        traversalInput
+      );
+      demoState.lastTraversalSnap = tSnap;
+
+      if (tSnap.state !== TRAVERSAL_STATES.GROUNDED) {
+        actorPos.x = tSnap.position.x;
+        actorPos.y = tSnap.position.y;
+        actorPos.z = tSnap.position.z;
+      } else {
+        if (demoState.autoClimbMode) {
+          actorPos.x = tSnap.position.x;
+          actorPos.y = tSnap.position.y;
+          actorPos.z = tSnap.position.z;
+          demoState.autoClimbMode = null;
+        } else if (!optics.getSnapshot().isActive) {
+          actorPos.x += sampledCmd.moveX * 3.8 * dt;
+          actorPos.z += sampledCmd.moveZ * 3.8 * dt;
+        }
+      }
+
+      // 观测方向（指向当前瞄准的东侧目标）
+      const activeAimTarget = DEMO_TARGETS[demoState.aimTargetIndex];
+      const obsPos = { x: actorPos.x, y: actorPos.y + 1.45, z: actorPos.z };
+      const aimDx = activeAimTarget.position.x - obsPos.x;
+      const aimDy = activeAimTarget.position.y - obsPos.y;
+      const aimDz = activeAimTarget.position.z - obsPos.z;
+      const aimLen = Math.hypot(aimDx, aimDy, aimDz) || 1;
+      const obsForward = { x: aimDx / aimLen, y: aimDy / aimLen, z: aimDz / aimLen };
+
+      const oSnap = optics.update(dt, {
+        observerPos: obsPos,
+        observerForwardDir: obsForward,
+        spotTriggered: Boolean(sampledCmd.actionBits & ACTION_BITS.SPOT_MARK),
+      });
+      demoState.lastOpticsSnap = oSnap;
+
+      // 同步望远镜 SVG 覆盖层（严格按 viewportBounds 裁剪，支持 2P 分屏）
+      opticsOverlay.classList.toggle('active', oSnap.isActive);
+      if (oSnap.isActive) {
+        const vb = oSnap.viewportBounds;
+        opticsOverlay.style.left = `${vb.x * 100}%`;
+        opticsOverlay.style.top = `${vb.y * 100}%`;
+        opticsOverlay.style.width = `${vb.width * 100}%`;
+        opticsOverlay.style.height = `${vb.height * 100}%`;
+        svgHeadingText.textContent = `HDG ${oSnap.reticleMetrics.headingDeg.toFixed(1)}°`;
+        const cand = oSnap.reticleCandidate?.preview;
+        opticsReadout.textContent = cand
+          ? `${oSnap.reticleMetrics.zoomLabel} | 锁定: ${cand.label} | ${cand.distanceMeters}m | 方位 ${cand.azimuthDeg}° | MIL-05 落弹 ${cand.estimatedBallisticFlightSeconds}s`
+          : `${oSnap.reticleMetrics.zoomLabel} | 视野角 ${oSnap.currentFovDegrees.toFixed(1)}° | 灵敏度 ${(oSnap.lookSensitivityScale * 100).toFixed(0)}%`;
+      }
+
+      // 相机矩阵（开镜时第一人称望远镜视角，否则第三人称背后俯瞰 B05 哨塔）
+      const eyePos = oSnap.isActive
+        ? obsPos
+        : {
+            x: actorPos.x - 8.2,
+            y: actorPos.y + 5.2,
+            z: actorPos.z + 9.2,
+          };
+      const lookPos = oSnap.isActive
+        ? activeAimTarget.position
+        : {
+            x: demoState.originOffsetX + 1.2,
+            y: Math.max(1.8, actorPos.y + 1.2),
+            z: demoState.originOffsetZ + 0.6,
+          };
+
+      gl.enable(gl.DEPTH_TEST);
+      gl.clearColor(0.09, 0.12, 0.16, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.useProgram(program);
+      gl.bindVertexArray(cubeVao);
+
+      const proj = makePerspective(oSnap.currentFovDegrees, canvas.width / Math.max(1, canvas.height), 0.1, 600);
+      const view = makeLookAt(eyePos, lookPos);
+      gl.uniformMatrix4fv(uLoc.uViewProj, false, multiplyMat4(proj, view));
+      gl.uniform3f(uLoc.uCameraPos, eyePos.x, eyePos.y, eyePos.z);
+      gl.uniform2f(uLoc.uGridOffsetXZ, demoState.originOffsetX, demoState.originOffsetZ);
+
+      const ox = demoState.originOffsetX;
+      const oz = demoState.originOffsetZ;
+
+      // 废土地面
+      drawBox(ox + 120, -0.1, oz, 900, 0.2, 900, [0.22, 0.19, 0.16], [0, 0, 0], 1);
+
+      // B05 钢骨村 3.56m 哨塔（四柱 + 平台 + 护栏 + 锈蚀铁梯）
+      const pillarPositions = [
+        [0.4, -1.6], [3.2, -1.6], [0.4, 1.6], [3.2, 1.6],
+      ];
+      for (const [px, pz] of pillarPositions) {
+        drawBox(ox + px, 1.78, oz + pz, 0.34, 3.56, 0.34, [0.34, 0.35, 0.36]);
+      }
+      drawBox(ox + 1.8, 3.44, oz, 3.6, 0.24, 3.8, [0.42, 0.36, 0.3]);
+      drawBox(ox + 3.5, 4.1, oz, 0.16, 1.05, 3.8, [0.32, 0.34, 0.36]);
+      drawBox(ox + 1.8, 4.1, oz - 1.82, 3.6, 1.05, 0.16, [0.32, 0.34, 0.36]);
+      drawBox(ox + 1.8, 4.1, oz + 1.82, 3.6, 1.05, 0.16, [0.32, 0.34, 0.36]);
+
+      // 锈蚀铁梯（西侧立柱 + 10 根横档）
+      drawBox(ox, 1.85, oz - 0.32, 0.08, 3.7, 0.08, [0.58, 0.31, 0.16]);
+      drawBox(ox, 1.85, oz + 0.32, 0.08, 3.7, 0.08, [0.58, 0.31, 0.16]);
+      for (let rung = 0; rung < 10; rung += 1) {
+        drawBox(ox, 0.3 + rung * 0.35, oz, 0.07, 0.06, 0.68, [0.7, 0.4, 0.2]);
+      }
+
+      // 矮台翻越掩体箱（1.35m 高）
+      drawBox(ox - 1.2, 0.675, oz + 4.4, 2.2, 1.35, 1.8, [0.38, 0.4, 0.36]);
+
+      // 三个东侧废土可标定目标
+      for (const target of DEMO_TARGETS) {
+        const isSpotted = oSnap.activeSpots.some((s) => s.targetId === target.targetId);
+        const emissive = isSpotted ? [0.22, 0.68, 0.85] : [0.06, 0.06, 0.06];
+        const scale = target.threatTag === SPOT_THREAT_TAGS.ARTILLERY_BATTERY ? 10 : 2.2;
+        drawBox(
+          target.position.x,
+          target.position.y + scale * 0.5,
+          target.position.z,
+          scale * 0.65,
+          scale * 1.4,
+          scale * 0.65,
+          target.color,
+          emissive
+        );
+      }
+
+      // 主角徒步模型（精准闪避时呈现金闪光环）
+      const actorEmissive =
+        demoState.perfectDodgeFlashTimer > 0
+          ? [0.85, 0.62, 0.12]
+          : tSnap.isInvulnerable
+          ? [0.18, 0.55, 0.8]
+          : [0, 0, 0];
+      drawBox(actorPos.x, actorPos.y + 0.9, actorPos.z, 0.58, 1.75, 0.45, [0.34, 0.52, 0.62], actorEmissive);
+      drawBox(actorPos.x, actorPos.y + 1.92, actorPos.z, 0.36, 0.36, 0.36, [0.78, 0.72, 0.64], actorEmissive);
+
+      // 刷新 HUD 遥测
+      document.getElementById('metricTraversal').textContent = `${tSnap.state} / Y=${actorPos.y.toFixed(2)}m`;
+      document.getElementById('metricClimbIFrame').textContent =
+        `${tSnap.climbByte}/255 | iFrame=${tSnap.isInvulnerable ? 'ON' : 'OFF'}`;
+      document.getElementById('metricStaminaDodge').textContent =
+        `${demoState.stamina.toFixed(0)} / 精准闪避 ${demoState.perfectDodgeCount} 次`;
+      document.getElementById('metricOpticsFov').textContent =
+        `${oSnap.isActive ? oSnap.reticleMetrics.zoomLabel : 'OFF'} / ${oSnap.currentFovDegrees.toFixed(1)}°`;
+      document.getElementById('metricSpotTarget').textContent = demoState.lastSpotRecord
+        ? `${demoState.lastSpotRecord.targetId} (${demoState.lastSpotRecord.distanceMeters}m · ${demoState.lastSpotRecord.azimuthDeg}°)`
+        : '未标定';
+      document.getElementById('metricBallistic').textContent = demoState.lastSpotRecord
+        ? `飞行 ${demoState.lastSpotRecord.estimatedBallisticFlightSeconds}s / 预警 ${demoState.lastSpotRecord.impactWarningSeconds}s`
+        : '-';
+      document.getElementById('metricOriginShift').textContent =
+        `Chunk(${oSnap.worldOriginChunk.x},${oSnap.worldOriginChunk.z}) | 漂移 ${demoState.shiftCount} 次`;
+      const binding = router.getControlBindingsSnapshot()[0];
+      document.getElementById('metricInputRouter').textContent =
+        `${binding?.controlledBySlot || 'AI'} (${binding?.activeSourceType || 'none'})`;
+
+      requestAnimationFrame(renderFrame);
+    }
+
+    requestAnimationFrame(renderFrame);
+  </script>
+</body>
+</html>
