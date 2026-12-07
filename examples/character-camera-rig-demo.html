@@ -1,0 +1,1230 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine character-camera-rig 实机验证页 — Xeno 第三人称相机 + 71 骨机甲驱动</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0a0f16;
+      --panel: rgba(12, 18, 28, 0.9);
+      --border: #2b3c54;
+      --accent: #38bdf8;
+      --accent-warm: #f59e0b;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --danger: #f87171;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      overflow: hidden;
+      user-select: none;
+    }
+    #viewportCanvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      cursor: grab;
+    }
+    #viewportCanvas:active {
+      cursor: grabbing;
+    }
+    .hud-panel {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      width: 404px;
+      max-height: calc(100vh - 24px);
+      overflow-y: auto;
+      padding: 14px 16px;
+      border-radius: 10px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(8px);
+      font-size: 12px;
+      line-height: 1.45;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+    .hud-panel h1 {
+      margin: 0 0 4px;
+      font-size: 15px;
+      color: var(--accent);
+    }
+    .subtitle {
+      margin: 0 0 10px;
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .section-label {
+      margin: 8px 0 5px;
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 6px;
+    }
+    button {
+      cursor: pointer;
+      padding: 5px 9px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #1a2739;
+      color: var(--text);
+      font-size: 11px;
+      transition: border-color 0.12s ease, background 0.12s ease;
+    }
+    button:hover { border-color: var(--accent); }
+    button.active {
+      border-color: var(--accent);
+      background: #155e75;
+      color: #ecfeff;
+    }
+    button.fire {
+      border-color: #92400e;
+      background: #451a03;
+      color: #fde68a;
+    }
+    button.fire:hover {
+      border-color: var(--accent-warm);
+      background: #78350f;
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: 1.1fr 1fr;
+      gap: 4px 10px;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+    }
+    .metrics span.label { color: var(--muted); }
+    .metrics span.value { color: var(--ok); text-align: right; }
+    .metrics span.value.warn { color: var(--warn); }
+    .legend {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="viewportCanvas"></canvas>
+
+  <aside class="hud-panel">
+    <h1>FTEngine / character-camera-rig</h1>
+    <p class="subtitle">
+      Switch《重装机兵 Xeno》第三人称背后相机 · SkinnedMesh 安全克隆自检 · 71 骨机甲程序化步态/炮塔/后坐力
+    </p>
+
+    <div class="section-label">相机模式 & 载具高度平滑切换</div>
+    <div class="controls">
+      <button id="btnExploreMech" class="active">探索·机甲 (3.35m)</button>
+      <button id="btnExploreFoot">探索·徒步 (1.55m)</button>
+      <button id="btnTactical">战术环绕 (Tactical)</button>
+      <button id="btnPartAim">部位特写 (Part Aim)</button>
+    </div>
+
+    <div class="section-label">机甲骨骼驱动 & 防穿墙测试</div>
+    <div class="controls">
+      <button id="btnToggleWalk" class="active">步态: 行走</button>
+      <button id="btnToggleAim" class="active">上身瞄准: 开</button>
+      <button id="btnFireLeft" class="fire">左炮开火后坐</button>
+      <button id="btnFireRight" class="fire">右炮开火后坐</button>
+      <button id="btnWallTest">防穿墙拉近测试</button>
+    </div>
+
+    <div class="metrics">
+      <span class="label">SkinnedRig 克隆诊断</span>
+      <span class="value" id="metricRigDiag">-</span>
+
+      <span class="label">普通 clone(true) 对照</span>
+      <span class="value warn" id="metricNaiveDiag">-</span>
+
+      <span class="label">71 骨 RigMap 来源</span>
+      <span class="value" id="metricRigMapSource">-</span>
+
+      <span class="label">相机模式 / 载具态</span>
+      <span class="value" id="metricCameraMode">-</span>
+
+      <span class="label">Pivot 高度 / 距离 / FOV</span>
+      <span class="value" id="metricCameraMetrics">-</span>
+
+      <span class="label">防穿墙拉近 (Wall Pullback)</span>
+      <span class="value" id="metricWallPullback">-</span>
+
+      <span class="label">双腿步态 / 膝盖弯曲</span>
+      <span class="value" id="metricLegAngles">-</span>
+
+      <span class="label">上身偏航 / 炮臂后坐</span>
+      <span class="value" id="metricTorsoRecoil">-</span>
+
+      <span class="label">外挂武器世界同步</span>
+      <span class="value" id="metricWeaponSync">-</span>
+    </div>
+
+    <div class="legend">
+      操作：左键/右键拖拽旋转镜头 · 滚轮缩放距离 · 背后混凝土掩体墙用于实测 Wall Pullback（绝不穿墙）。
+    </div>
+  </aside>
+
+  <script type="module">
+    import {
+      CAMERA_RIG_MODES,
+      cloneSkinnedHierarchy,
+      createBipedalMechAnimator,
+      createThirdPersonFollowCamera,
+      attachCameraOrbitInput,
+      diagnoseSkinnedRig,
+    } from '../character-camera-rig/index.js';
+
+    // =========================================================================
+    // 1. 轻量级 Three.js 兼容数学与场景节点（零外部 CDN/npm 依赖，100% 离线实机运行）
+    // =========================================================================
+    class DemoVector3 {
+      constructor(x = 0, y = 0, z = 0) {
+        this.x = x;
+        this.y = y;
+        this.z = z;
+      }
+      set(x, y, z) {
+        this.x = x;
+        this.y = y;
+        this.z = z;
+        return this;
+      }
+      copy(other) {
+        this.x = other.x;
+        this.y = other.y;
+        this.z = other.z;
+        return this;
+      }
+      clone() {
+        return new DemoVector3(this.x, this.y, this.z);
+      }
+    }
+
+    class DemoQuaternion {
+      constructor(x = 0, y = 0, z = 0, w = 1) {
+        this.x = x;
+        this.y = y;
+        this.z = z;
+        this.w = w;
+      }
+      set(x, y, z, w) {
+        this.x = x;
+        this.y = y;
+        this.z = z;
+        this.w = w;
+        return this;
+      }
+      copy(other) {
+        this.x = other.x;
+        this.y = other.y;
+        this.z = other.z;
+        this.w = other.w;
+        return this;
+      }
+      clone() {
+        return new DemoQuaternion(this.x, this.y, this.z, this.w);
+      }
+      static fromAxisAngle(axisX, axisY, axisZ, angleRadians) {
+        const half = angleRadians * 0.5;
+        const sinHalf = Math.sin(half);
+        return new DemoQuaternion(axisX * sinHalf, axisY * sinHalf, axisZ * sinHalf, Math.cos(half));
+      }
+    }
+
+    function multiplyQuat(a, b) {
+      return new DemoQuaternion(
+        a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+        a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
+      );
+    }
+
+    function composeMatrix4(position, quaternion, scale) {
+      const x = quaternion.x;
+      const y = quaternion.y;
+      const z = quaternion.z;
+      const w = quaternion.w;
+      const x2 = x + x;
+      const y2 = y + y;
+      const z2 = z + z;
+      const xx = x * x2;
+      const xy = x * y2;
+      const xz = x * z2;
+      const yy = y * y2;
+      const yz = y * z2;
+      const zz = z * z2;
+      const wx = w * x2;
+      const wy = w * y2;
+      const wz = w * z2;
+
+      const sx = scale.x;
+      const sy = scale.y;
+      const sz = scale.z;
+
+      const m = new Float32Array(16);
+      m[0] = (1 - (yy + zz)) * sx;
+      m[1] = (xy + wz) * sx;
+      m[2] = (xz - wy) * sx;
+      m[3] = 0;
+
+      m[4] = (xy - wz) * sy;
+      m[5] = (1 - (xx + zz)) * sy;
+      m[6] = (yz + wx) * sy;
+      m[7] = 0;
+
+      m[8] = (xz + wy) * sz;
+      m[9] = (yz - wx) * sz;
+      m[10] = (1 - (xx + yy)) * sz;
+      m[11] = 0;
+
+      m[12] = position.x;
+      m[13] = position.y;
+      m[14] = position.z;
+      m[15] = 1;
+      return m;
+    }
+
+    function multiplyMat4(a, b) {
+      const out = new Float32Array(16);
+      for (let col = 0; col < 4; col += 1) {
+        const b0 = b[col * 4];
+        const b1 = b[col * 4 + 1];
+        const b2 = b[col * 4 + 2];
+        const b3 = b[col * 4 + 3];
+        out[col * 4] = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
+        out[col * 4 + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
+        out[col * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
+        out[col * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
+      }
+      return out;
+    }
+
+    class DemoMatrix4 {
+      constructor(elements) {
+        this.elements = elements ? new Float32Array(elements) : new Float32Array([
+          1, 0, 0, 0,
+          0, 1, 0, 0,
+          0, 0, 1, 0,
+          0, 0, 0, 1,
+        ]);
+      }
+      clone() {
+        return new DemoMatrix4(this.elements);
+      }
+      copy(other) {
+        this.elements.set(other.elements);
+        return this;
+      }
+    }
+
+    class DemoSkeleton {
+      constructor(bones, boneInverses) {
+        this.bones = bones;
+        this.boneInverses = boneInverses;
+      }
+    }
+
+    class DemoNode {
+      constructor(name) {
+        this.name = name;
+        this.parent = null;
+        this.children = [];
+        this.position = new DemoVector3();
+        this.quaternion = new DemoQuaternion();
+        this.scale = new DemoVector3(1, 1, 1);
+        this.matrixWorld = new DemoMatrix4();
+        this._worldQuaternion = new DemoQuaternion();
+        this.userData = {};
+      }
+      add(child) {
+        child.parent = this;
+        this.children.push(child);
+        return child;
+      }
+      clone(recursive = true) {
+        const cloned = new DemoNode(this.name);
+        cloned.position.copy(this.position);
+        cloned.quaternion.copy(this.quaternion);
+        cloned.scale.copy(this.scale);
+        cloned.isBone = this.isBone;
+        cloned.isSkinnedMesh = this.isSkinnedMesh;
+        cloned.skeleton = this.skeleton; // 故意复现 Three.js 原生 clone(true) 共享原型骨架的缺陷
+        cloned.bindMatrix = this.bindMatrix ? this.bindMatrix.clone() : undefined;
+        cloned.bindMode = this.bindMode;
+        cloned.userData = { ...this.userData };
+        if (recursive) {
+          for (const child of this.children) {
+            cloned.add(child.clone(true));
+          }
+        }
+        return cloned;
+      }
+      bind(newSkeleton, bindMatrix) {
+        this.skeleton = newSkeleton;
+        if (bindMatrix) {
+          this.bindMatrix = bindMatrix.clone();
+        }
+      }
+      updateMatrixWorld(force = true) {
+        const localMat = composeMatrix4(this.position, this.quaternion, this.scale);
+        if (this.parent) {
+          this.matrixWorld.elements = multiplyMat4(this.parent.matrixWorld.elements, localMat);
+          this._worldQuaternion = multiplyQuat(this.parent._worldQuaternion, this.quaternion);
+        } else {
+          this.matrixWorld.elements = localMat;
+          this._worldQuaternion = this.quaternion.clone();
+        }
+        if (force) {
+          for (const child of this.children) {
+            child.updateMatrixWorld(true);
+          }
+        }
+      }
+      getWorldPosition(target) {
+        const m = this.matrixWorld.elements;
+        target.set(m[12], m[13], m[14]);
+        return target;
+      }
+      getWorldQuaternion(target) {
+        target.copy(this._worldQuaternion);
+        return target;
+      }
+      worldToLocal(vec) {
+        const m = this.matrixWorld.elements;
+        vec.set(vec.x - m[12], vec.y - m[13], vec.z - m[14]);
+        return vec;
+      }
+    }
+
+    const demoThreeNamespace = {
+      Vector3: DemoVector3,
+      Quaternion: DemoQuaternion,
+      Matrix4: DemoMatrix4,
+      Skeleton: DemoSkeleton,
+    };
+
+    // =========================================================================
+    // 2. 构建 71 骨 Synty 机甲兼容骨架原型（含 Armature 0.01 厘米空间）+ 50 骨徒步人形伴随体
+    // =========================================================================
+    function createSyntyMech71Prototype() {
+      const rootScene = new DemoNode('SM_Veh_Mech_01_Prototype');
+      const armature = new DemoNode('Armature');
+      armature.scale.set(0.01, 0.01, 0.01);
+      armature.quaternion.copy(DemoQuaternion.fromAxisAngle(1, 0, 0, Math.PI * 0.5));
+      rootScene.add(armature);
+
+      const bones = [];
+      function addBone(parent, name, pos, quat = null) {
+        const bone = new DemoNode(name);
+        bone.isBone = true;
+        bone.position.set(pos[0], pos[1], pos[2]);
+        if (quat) bone.quaternion.copy(quat);
+        parent.add(bone);
+        bones.push(bone);
+        return bone;
+      }
+
+      const root = addBone(armature, 'Root', [0, 0, 0], DemoQuaternion.fromAxisAngle(1, 0, 0, -Math.PI * 0.5));
+      const hips = addBone(root, 'Hips', [0, 264.6, 0]);
+
+      const spine1 = addBone(hips, 'Spine_01', [0, 42, 0]);
+      const spine2 = addBone(spine1, 'Spine_02', [0, 44, 0]);
+      const spine3 = addBone(
+        spine2,
+        'Spine_03',
+        [0, 52, 0],
+        DemoQuaternion.fromAxisAngle(0, 0, 1, Math.PI * 0.5)
+      );
+      addBone(spine3, 'Head', [44, 0, 0]);
+
+      const cancelSpine3 = DemoQuaternion.fromAxisAngle(0, 0, 1, -Math.PI * 0.5);
+      const shoulderL = addBone(spine3, 'Shoulder_L', [14, -95, 0], cancelSpine3);
+      const elbowL = addBone(
+        shoulderL,
+        'Elbow_L',
+        [92, 0, 0],
+        DemoQuaternion.fromAxisAngle(0, 1, 0, Math.PI)
+      );
+      addBone(elbowL, 'Hand_L', [-88, 0, 0]);
+
+      const shoulderR = addBone(spine3, 'Shoulder_R', [14, 95, 0], cancelSpine3);
+      const elbowR = addBone(
+        shoulderR,
+        'Elbow_R',
+        [-92, 0, 0],
+        DemoQuaternion.fromAxisAngle(0, 1, 0, Math.PI)
+      );
+      addBone(elbowR, 'Hand_R', [88, 0, 0]);
+
+      const upperLegL = addBone(
+        hips,
+        'UpperLeg_L',
+        [62, -16, 0],
+        DemoQuaternion.fromAxisAngle(0, 1, 0, Math.PI * 0.5)
+      );
+      const lowerLegL = addBone(
+        upperLegL,
+        'LowerLeg_L',
+        [0, -118, 0],
+        DemoQuaternion.fromAxisAngle(0, 1, 0, Math.PI * 0.5)
+      );
+      addBone(lowerLegL, 'Ankle_L', [0, -115, 0]);
+
+      const upperLegR = addBone(
+        hips,
+        'UpperLeg_R',
+        [-62, -16, 0],
+        DemoQuaternion.fromAxisAngle(0, 1, 0, -Math.PI * 0.5)
+      );
+      const lowerLegR = addBone(
+        upperLegR,
+        'LowerLeg_R',
+        [0, -118, 0],
+        DemoQuaternion.fromAxisAngle(0, 1, 0, -Math.PI * 0.5)
+      );
+      addBone(lowerLegR, 'Ankle_R', [0, -115, 0]);
+
+      const skinnedMesh = new DemoNode('SM_Veh_Mech_01_BodyMesh');
+      skinnedMesh.isSkinnedMesh = true;
+      skinnedMesh.bindMatrix = new DemoMatrix4();
+      skinnedMesh.bindMode = 'attached';
+      skinnedMesh.skeleton = new DemoSkeleton(
+        bones,
+        bones.map(() => new DemoMatrix4())
+      );
+      rootScene.add(skinnedMesh);
+      rootScene.updateMatrixWorld(true);
+      return rootScene;
+    }
+
+    function createPilotHumanoidPrototype() {
+      const rootScene = new DemoNode('Pilot_Humanoid_50_Prototype');
+      const armature = new DemoNode('Armature');
+      armature.scale.set(0.01, 0.01, 0.01);
+      rootScene.add(armature);
+
+      const bones = [];
+      function addBone(parent, name, pos, quat = null) {
+        const bone = new DemoNode(name);
+        bone.isBone = true;
+        bone.position.set(pos[0], pos[1], pos[2]);
+        if (quat) bone.quaternion.copy(quat);
+        parent.add(bone);
+        bones.push(bone);
+        return bone;
+      }
+
+      const root = addBone(armature, 'Root', [0, 0, 0]);
+      const hips = addBone(root, 'Hips', [0, 94, 0]);
+      const spine1 = addBone(hips, 'Spine_01', [0, 18, 0]);
+      const spine2 = addBone(spine1, 'Spine_02', [0, 18, 0]);
+      const spine3 = addBone(spine2, 'Spine_03', [0, 20, 0]);
+      addBone(spine3, 'Head', [0, 22, 0]);
+
+      const upperLegL = addBone(hips, 'UpperLeg_L', [14, -4, 0]);
+      const lowerLegL = addBone(upperLegL, 'LowerLeg_L', [0, -44, 0]);
+      addBone(lowerLegL, 'Ankle_L', [0, -42, 0]);
+
+      const upperLegR = addBone(hips, 'UpperLeg_R', [-14, -4, 0]);
+      const lowerLegR = addBone(upperLegR, 'LowerLeg_R', [0, -44, 0]);
+      addBone(lowerLegR, 'Ankle_R', [0, -42, 0]);
+
+      const shoulderL = addBone(spine3, 'Shoulder_L', [22, 12, 0]);
+      addBone(shoulderL, 'Elbow_L', [26, 0, 0]);
+      const shoulderR = addBone(spine3, 'Shoulder_R', [-22, 12, 0]);
+      addBone(shoulderR, 'Elbow_R', [-26, 0, 0]);
+
+      const mesh = new DemoNode('Pilot_BodyMesh');
+      mesh.isSkinnedMesh = true;
+      mesh.bindMatrix = new DemoMatrix4();
+      mesh.skeleton = new DemoSkeleton(
+        bones,
+        bones.map(() => new DemoMatrix4())
+      );
+      rootScene.add(mesh);
+      rootScene.updateMatrixWorld(true);
+      return rootScene;
+    }
+
+    // =========================================================================
+    // 3. 原生 WebGL2 渲染器（程序化金属光照 + 阴影地网格 + 实体防穿墙掩体）
+    // =========================================================================
+    const canvas = document.getElementById('viewportCanvas');
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
+    if (!gl) {
+      throw new Error('当前环境不支持 WebGL2');
+    }
+
+    const VERTEX_SHADER_SRC = `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec3 aPosition;
+      layout(location = 1) in vec3 aNormal;
+      uniform mat4 uViewProj;
+      uniform mat4 uModel;
+      out vec3 vWorldPos;
+      out vec3 vWorldNormal;
+      void main() {
+        vec4 worldPos = uModel * vec4(aPosition, 1.0);
+        vWorldPos = worldPos.xyz;
+        vWorldNormal = mat3(uModel) * aNormal;
+        gl_Position = uViewProj * worldPos;
+      }
+    `;
+
+    const FRAGMENT_SHADER_SRC = `#version 300 es
+      precision highp float;
+      in vec3 vWorldPos;
+      in vec3 vWorldNormal;
+      uniform vec3 uBaseColor;
+      uniform vec3 uEmissive;
+      uniform vec3 uCameraPos;
+      uniform float uIsFloor;
+      out vec4 fragColor;
+
+      void main() {
+        vec3 N = normalize(vWorldNormal);
+        vec3 V = normalize(uCameraPos - vWorldPos);
+        vec3 sunDir = normalize(vec3(0.55, 0.82, 0.45));
+        vec3 fillDir = normalize(vec3(-0.6, 0.35, -0.5));
+
+        vec3 albedo = uBaseColor;
+        if (uIsFloor > 0.5) {
+          vec2 grid = abs(fract(vWorldPos.xz * 0.5 - 0.5) - 0.5) / max(fwidth(vWorldPos.xz * 0.5), vec2(0.001));
+          float line = 1.0 - min(min(grid.x, grid.y), 1.0);
+          float majorGrid = 1.0 - min(
+            min(
+              abs(fract(vWorldPos.xz * 0.1 - 0.5).x - 0.5) / max(fwidth(vWorldPos.xz * 0.1).x, 0.001),
+              abs(fract(vWorldPos.xz * 0.1 - 0.5).y - 0.5) / max(fwidth(vWorldPos.xz * 0.1).y, 0.001)
+            ),
+            1.0
+          );
+          albedo = mix(albedo, vec3(0.32, 0.27, 0.22), line * 0.35);
+          albedo = mix(albedo, vec3(0.22, 0.58, 0.72), majorGrid * 0.45);
+        }
+
+        float ndl = max(dot(N, sunDir), 0.0);
+        float fill = max(dot(N, fillDir), 0.0) * 0.28;
+        float hemi = N.y * 0.5 + 0.5;
+        vec3 ambient = mix(vec3(0.11, 0.12, 0.16), vec3(0.24, 0.28, 0.34), hemi);
+
+        vec3 H = normalize(sunDir + V);
+        float spec = pow(max(dot(N, H), 0.0), 28.0) * 0.35;
+
+        vec3 color = albedo * (ambient + ndl * vec3(1.05, 0.96, 0.84) + fill * vec3(0.45, 0.65, 0.9))
+          + vec3(spec)
+          + uEmissive;
+
+        float dist = length(uCameraPos - vWorldPos);
+        float fog = clamp((dist - 22.0) / 52.0, 0.0, 0.88);
+        vec3 fogColor = vec3(0.11, 0.14, 0.19);
+        color = mix(color, fogColor, fog);
+
+        color = color / (color + vec3(1.0));
+        color = pow(color, vec3(1.0 / 2.2));
+        fragColor = vec4(color, 1.0);
+      }
+    `;
+
+    function compileShader(type, source) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+        throw new Error(gl.getShaderInfoLog(shader) || 'Shader compile error');
+      }
+      return shader;
+    }
+
+    const program = gl.createProgram();
+    gl.attachShader(program, compileShader(gl.VERTEX_SHADER, VERTEX_SHADER_SRC));
+    gl.attachShader(program, compileShader(gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SRC));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      throw new Error(gl.getProgramInfoLog(program) || 'Program link error');
+    }
+
+    const uniforms = {
+      uViewProj: gl.getUniformLocation(program, 'uViewProj'),
+      uModel: gl.getUniformLocation(program, 'uModel'),
+      uBaseColor: gl.getUniformLocation(program, 'uBaseColor'),
+      uEmissive: gl.getUniformLocation(program, 'uEmissive'),
+      uCameraPos: gl.getUniformLocation(program, 'uCameraPos'),
+      uIsFloor: gl.getUniformLocation(program, 'uIsFloor'),
+    };
+
+    // 单位立方体网格（位置 + 法线）
+    function createUnitCubeVao() {
+      const vertices = new Float32Array([
+        // +Z
+        -0.5, -0.5,  0.5,  0,  0,  1,   0.5, -0.5,  0.5,  0,  0,  1,   0.5,  0.5,  0.5,  0,  0,  1,
+        -0.5, -0.5,  0.5,  0,  0,  1,   0.5,  0.5,  0.5,  0,  0,  1,  -0.5,  0.5,  0.5,  0,  0,  1,
+        // -Z
+         0.5, -0.5, -0.5,  0,  0, -1,  -0.5, -0.5, -0.5,  0,  0, -1,  -0.5,  0.5, -0.5,  0,  0, -1,
+         0.5, -0.5, -0.5,  0,  0, -1,  -0.5,  0.5, -0.5,  0,  0, -1,   0.5,  0.5, -0.5,  0,  0, -1,
+        // +X
+         0.5, -0.5,  0.5,  1,  0,  0,   0.5, -0.5, -0.5,  1,  0,  0,   0.5,  0.5, -0.5,  1,  0,  0,
+         0.5, -0.5,  0.5,  1,  0,  0,   0.5,  0.5, -0.5,  1,  0,  0,   0.5,  0.5,  0.5,  1,  0,  0,
+        // -X
+        -0.5, -0.5, -0.5, -1,  0,  0,  -0.5, -0.5,  0.5, -1,  0,  0,  -0.5,  0.5,  0.5, -1,  0,  0,
+        -0.5, -0.5, -0.5, -1,  0,  0,  -0.5,  0.5,  0.5, -1,  0,  0,  -0.5,  0.5, -0.5, -1,  0,  0,
+        // +Y
+        -0.5,  0.5,  0.5,  0,  1,  0,   0.5,  0.5,  0.5,  0,  1,  0,   0.5,  0.5, -0.5,  0,  1,  0,
+        -0.5,  0.5,  0.5,  0,  1,  0,   0.5,  0.5, -0.5,  0,  1,  0,  -0.5,  0.5, -0.5,  0,  1,  0,
+        // -Y
+        -0.5, -0.5, -0.5,  0, -1,  0,   0.5, -0.5, -0.5,  0, -1,  0,   0.5, -0.5,  0.5,  0, -1,  0,
+        -0.5, -0.5, -0.5,  0, -1,  0,   0.5, -0.5,  0.5,  0, -1,  0,  -0.5, -0.5,  0.5,  0, -1,  0,
+      ]);
+      const vao = gl.createVertexArray();
+      const vbo = gl.createBuffer();
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+      gl.bindVertexArray(null);
+      return vao;
+    }
+
+    const cubeVao = createUnitCubeVao();
+
+    function makePerspective(fovDegrees, aspect, near, far) {
+      const f = 1.0 / Math.tan((fovDegrees * Math.PI) / 360);
+      const nf = 1 / (near - far);
+      const out = new Float32Array(16);
+      out[0] = f / aspect;
+      out[5] = f;
+      out[10] = (far + near) * nf;
+      out[11] = -1;
+      out[14] = 2 * far * near * nf;
+      return out;
+    }
+
+    function makeLookAt(eye, target) {
+      let zx = eye.x - target.x;
+      let zy = eye.y - target.y;
+      let zz = eye.z - target.z;
+      const zLen = Math.hypot(zx, zy, zz) || 1;
+      zx /= zLen;
+      zy /= zLen;
+      zz /= zLen;
+
+      let xx = 1 * zz - 0 * zy; // cross(up(0,1,0), z)
+      let xy = 0;
+      let xz = 0 * zx - 1 * zx;
+      xx = zz;
+      xz = -zx;
+      const xLen = Math.hypot(xx, xy, xz) || 1;
+      xx /= xLen;
+      xz /= xLen;
+
+      const yx = zy * xz - zz * xy;
+      const yy = zz * xx - zx * xz;
+      const yz = zx * xy - zy * xx;
+
+      const out = new Float32Array(16);
+      out[0] = xx;  out[1] = yx;  out[2] = zx;  out[3] = 0;
+      out[4] = xy;  out[5] = yy;  out[6] = zy;  out[7] = 0;
+      out[8] = xz;  out[9] = yz;  out[10] = zz; out[11] = 0;
+      out[12] = -(xx * eye.x + xy * eye.y + xz * eye.z);
+      out[13] = -(yx * eye.x + yy * eye.y + yz * eye.z);
+      out[14] = -(zx * eye.x + zy * eye.y + zz * eye.z);
+      out[15] = 1;
+      return out;
+    }
+
+    function drawBox(modelMatrix, color, emissive = [0, 0, 0], isFloor = 0) {
+      gl.uniformMatrix4fv(uniforms.uModel, false, modelMatrix);
+      gl.uniform3fv(uniforms.uBaseColor, color);
+      gl.uniform3fv(uniforms.uEmissive, emissive);
+      gl.uniform1f(uniforms.uIsFloor, isFloor);
+      gl.drawArrays(gl.TRIANGLES, 0, 36);
+    }
+
+    function drawLocalBonePart(boneNode, offsetCm, sizeCm, color, emissive = [0, 0, 0]) {
+      if (!boneNode) return;
+      const localPart = composeMatrix4(
+        new DemoVector3(offsetCm[0], offsetCm[1], offsetCm[2]),
+        new DemoQuaternion(0, 0, 0, 1),
+        new DemoVector3(sizeCm[0], sizeCm[1], sizeCm[2])
+      );
+      const modelMatrix = multiplyMat4(boneNode.matrixWorld.elements, localPart);
+      drawBox(modelMatrix, color, emissive, 0);
+    }
+
+    // =========================================================================
+    // 4. 障碍掩体 AABB 与相机防穿墙射线检测器（注入 ThirdPersonFollowCamera）
+    // =========================================================================
+    const OBSTACLE_BOXES = [
+      {
+        name: 'RearConcreteBastion',
+        min: { x: -1.6, y: 0, z: -5.4 },
+        max: { x: 1.6, y: 4.8, z: -4.5 },
+        color: [0.38, 0.35, 0.32],
+      },
+      {
+        name: 'SideBunkerPillar',
+        min: { x: 6.2, y: 0, z: -2.5 },
+        max: { x: 8.0, y: 4.6, z: 3.2 },
+        color: [0.33, 0.35, 0.38],
+      },
+    ];
+
+    function intersectRayAABB(origin, dir, maxDistance, box) {
+      let tMin = 0;
+      let tMax = maxDistance;
+      for (const axis of ['x', 'y', 'z']) {
+        const d = dir[axis];
+        const o = origin[axis];
+        if (Math.abs(d) < 1e-6) {
+          if (o < box.min[axis] || o > box.max[axis]) return null;
+        } else {
+          let t1 = (box.min[axis] - o) / d;
+          let t2 = (box.max[axis] - o) / d;
+          if (t1 > t2) [t1, t2] = [t2, t1];
+          tMin = Math.max(tMin, t1);
+          tMax = Math.min(tMax, t2);
+          if (tMin > tMax) return null;
+        }
+      }
+      return tMin >= 0 && tMin <= maxDistance ? tMin : null;
+    }
+
+    function resolveObstacleWallHit(pivot, desiredCameraPos, desiredDistance) {
+      const dx = desiredCameraPos.x - pivot.x;
+      const dy = desiredCameraPos.y - pivot.y;
+      const dz = desiredCameraPos.z - pivot.z;
+      const len = Math.hypot(dx, dy, dz);
+      if (len < 1e-4) return null;
+      const dir = { x: dx / len, y: dy / len, z: dz / len };
+      let closestHit = null;
+      for (const box of OBSTACLE_BOXES) {
+        const hitDist = intersectRayAABB(pivot, dir, desiredDistance, box);
+        if (hitDist !== null && (closestHit === null || hitDist < closestHit)) {
+          closestHit = hitDist;
+        }
+      }
+      return closestHit;
+    }
+
+    // =========================================================================
+    // 5. 初始化构件实例（含可选 SharedAssets 71 骨 rig-map 探测与干净降级）
+    // =========================================================================
+    async function loadOptionalRigMap71() {
+      try {
+        const capResponse = await fetch('/__demo-capabilities.json', { cache: 'no-store' });
+        if (!capResponse.ok) {
+          return { rigMap: null, sourceLabel: '内置 71-bone Profile（降级）' };
+        }
+        const capabilities = await capResponse.json();
+        if (!capabilities.rigMap71Path) {
+          return { rigMap: null, sourceLabel: '内置 71-bone Profile（--no-commercial）' };
+        }
+        const mapResponse = await fetch(capabilities.rigMap71Path, { cache: 'no-store' });
+        if (!mapResponse.ok) {
+          return { rigMap: null, sourceLabel: '内置 71-bone Profile（回退）' };
+        }
+        const rigMap = await mapResponse.json();
+        return { rigMap, sourceLabel: `SharedAssets 71-bone JSON (${rigMap.schemaVersion || '1.0'})` };
+      } catch {
+        return { rigMap: null, sourceLabel: '内置 71-bone Profile（离线）' };
+      }
+    }
+
+    const mechPrototype = createSyntyMech71Prototype();
+    const naiveBuggyMechClone = mechPrototype.clone(true);
+    const naiveDiagnosis = diagnoseSkinnedRig(naiveBuggyMechClone);
+
+    const safeMechClone = cloneSkinnedHierarchy(mechPrototype, {
+      threeNamespace: demoThreeNamespace,
+    });
+    const safeMechDiagnosis = diagnoseSkinnedRig(safeMechClone);
+
+    const pilotPrototype = createPilotHumanoidPrototype();
+    const safePilotClone = cloneSkinnedHierarchy(pilotPrototype, {
+      threeNamespace: demoThreeNamespace,
+    });
+    safePilotClone.position.set(-2.35, 0, 0.35);
+
+    const externalWeaponMount = new DemoNode('External_HeavyRailCannon_WorldSpace');
+
+    const { rigMap: loadedRigMap71, sourceLabel: rigMapSourceLabel } = await loadOptionalRigMap71();
+
+    const mechAnimator = createBipedalMechAnimator(safeMechClone, {
+      rigMap: loadedRigMap71 || undefined,
+      rigPreset: loadedRigMap71 ? 'auto' : 'mech71',
+      archetype: 'mech',
+    });
+    const pilotAnimator = createBipedalMechAnimator(safePilotClone, {
+      rigPreset: 'humanoid50',
+      archetype: 'humanoid',
+    });
+
+    const followCamera = createThirdPersonFollowCamera({
+      mountPreset: 'mech',
+      initialMode: CAMERA_RIG_MODES.EXPLORATION,
+      initialYawRadians: 0.72,
+      initialPitchRadians: 0.22,
+      wallCollisionResolver: resolveObstacleWallHit,
+    });
+
+    attachCameraOrbitInput(canvas, followCamera, { requireRightButton: false });
+
+    // =========================================================================
+    // 6. UI 交互状态与实时指标绑定
+    // =========================================================================
+    const uiState = {
+      walkEnabled: true,
+      torsoAimEnabled: true,
+      mountPreset: 'mech',
+      mode: CAMERA_RIG_MODES.EXPLORATION,
+      wallTestActive: false,
+      elapsedSeconds: 0,
+      lastMechFrame: null,
+      lastCameraSnapshot: null,
+      lastWeaponSynced: false,
+    };
+
+    const btnExploreMech = document.getElementById('btnExploreMech');
+    const btnExploreFoot = document.getElementById('btnExploreFoot');
+    const btnTactical = document.getElementById('btnTactical');
+    const btnPartAim = document.getElementById('btnPartAim');
+    const btnToggleWalk = document.getElementById('btnToggleWalk');
+    const btnToggleAim = document.getElementById('btnToggleAim');
+    const btnFireLeft = document.getElementById('btnFireLeft');
+    const btnFireRight = document.getElementById('btnFireRight');
+    const btnWallTest = document.getElementById('btnWallTest');
+
+    function syncModeButtons() {
+      btnExploreMech.classList.toggle(
+        'active',
+        uiState.mode === CAMERA_RIG_MODES.EXPLORATION && uiState.mountPreset === 'mech'
+      );
+      btnExploreFoot.classList.toggle(
+        'active',
+        uiState.mode === CAMERA_RIG_MODES.EXPLORATION && uiState.mountPreset === 'on_foot'
+      );
+      btnTactical.classList.toggle('active', uiState.mode === CAMERA_RIG_MODES.TACTICAL_ORBIT);
+      btnPartAim.classList.toggle('active', uiState.mode === CAMERA_RIG_MODES.PART_AIM_CLOSEUP);
+      btnToggleWalk.classList.toggle('active', uiState.walkEnabled);
+      btnToggleWalk.textContent = uiState.walkEnabled ? '步态: 行走' : '步态: 待机';
+      btnToggleAim.classList.toggle('active', uiState.torsoAimEnabled);
+      btnToggleAim.textContent = uiState.torsoAimEnabled ? '上身瞄准: 开' : '上身瞄准: 关';
+      btnWallTest.classList.toggle('active', uiState.wallTestActive);
+    }
+
+    function setCameraViewPreset(mode, mountPreset) {
+      uiState.mode = mode;
+      if (mountPreset) {
+        uiState.mountPreset = mountPreset;
+        followCamera.setMountState(mountPreset);
+      }
+      followCamera.setMode(mode, {
+        focusOffset: mode === CAMERA_RIG_MODES.PART_AIM_CLOSEUP ? { x: 0.45, y: 0.35, z: 0.2 } : null,
+      });
+      syncModeButtons();
+    }
+
+    btnExploreMech.addEventListener('click', () => {
+      uiState.wallTestActive = false;
+      setCameraViewPreset(CAMERA_RIG_MODES.EXPLORATION, 'mech');
+      followCamera.setOrbitAngles(0.72, 0.22);
+    });
+    btnExploreFoot.addEventListener('click', () => {
+      uiState.wallTestActive = false;
+      setCameraViewPreset(CAMERA_RIG_MODES.EXPLORATION, 'on_foot');
+      followCamera.setOrbitAngles(0.62, 0.2);
+    });
+    btnTactical.addEventListener('click', () => {
+      uiState.wallTestActive = false;
+      setCameraViewPreset(CAMERA_RIG_MODES.TACTICAL_ORBIT);
+    });
+    btnPartAim.addEventListener('click', () => {
+      uiState.wallTestActive = false;
+      setCameraViewPreset(CAMERA_RIG_MODES.PART_AIM_CLOSEUP);
+    });
+    btnToggleWalk.addEventListener('click', () => {
+      uiState.walkEnabled = !uiState.walkEnabled;
+      syncModeButtons();
+    });
+    btnToggleAim.addEventListener('click', () => {
+      uiState.torsoAimEnabled = !uiState.torsoAimEnabled;
+      syncModeButtons();
+    });
+    btnFireLeft.addEventListener('click', () => {
+      mechAnimator.triggerRecoil('left', 0.92);
+      followCamera.addTraumaShake(0.32);
+    });
+    btnFireRight.addEventListener('click', () => {
+      mechAnimator.triggerRecoil('right', 0.92);
+      followCamera.addTraumaShake(0.32);
+    });
+    btnWallTest.addEventListener('click', () => {
+      uiState.wallTestActive = !uiState.wallTestActive;
+      if (uiState.wallTestActive) {
+        setCameraViewPreset(CAMERA_RIG_MODES.EXPLORATION, 'mech');
+        followCamera.setOrbitAngles(0.0, 0.16);
+      } else {
+        followCamera.setOrbitAngles(0.72, 0.22);
+      }
+      syncModeButtons();
+    });
+
+    document.getElementById('metricRigDiag').textContent = safeMechDiagnosis.healthy
+      ? `HEALTHY (${safeMechDiagnosis.totalBoneCount} 骨 · 0 悬空)`
+      : `ERROR (${safeMechDiagnosis.detachedBoneCount} 悬空)`;
+    document.getElementById('metricNaiveDiag').textContent =
+      `DETACHED (${naiveDiagnosis.detachedBoneCount}/${naiveDiagnosis.totalBoneCount} 悬空)`;
+    document.getElementById('metricRigMapSource').textContent = rigMapSourceLabel;
+
+    // 暴露给自动化实机回归脚本的状态与操作入口
+    window.__rigDemo = {
+      setCameraViewPreset,
+      triggerRecoil: (side) => {
+        mechAnimator.triggerRecoil(side, 0.92);
+        followCamera.addTraumaShake(0.3);
+      },
+      toggleWallTest: (enable) => {
+        uiState.wallTestActive = Boolean(enable);
+        if (uiState.wallTestActive) {
+          setCameraViewPreset(CAMERA_RIG_MODES.EXPLORATION, 'mech');
+          followCamera.setOrbitAngles(0.0, 0.16);
+        } else {
+          followCamera.setOrbitAngles(-0.68, 0.22);
+        }
+        syncModeButtons();
+      },
+      getState: () => ({
+        safeMechDiagnosis,
+        naiveDiagnosis,
+        rigMapSourceLabel,
+        mechProfileId: mechAnimator.profile.profileId,
+        boundMechSlots: mechAnimator.getBoundSlotNames().length,
+        camera: uiState.lastCameraSnapshot,
+        mechFrame: uiState.lastMechFrame,
+        weaponSynced: uiState.lastWeaponSynced,
+        externalWeaponPos: {
+          x: Number(externalWeaponMount.position.x.toFixed(3)),
+          y: Number(externalWeaponMount.position.y.toFixed(3)),
+          z: Number(externalWeaponMount.position.z.toFixed(3)),
+        },
+      }),
+    };
+
+    // =========================================================================
+    // 7. 渲染与每帧驱动主循环
+    // =========================================================================
+    function resizeCanvasIfNeeded() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const width = Math.max(1, Math.floor(canvas.clientWidth * dpr));
+      const height = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+      gl.viewport(0, 0, canvas.width, canvas.height);
+    }
+
+    function renderMechRig(animator, isPilot) {
+      const getBone = (slot) => animator.getBoneForSlot(slot);
+      if (!isPilot) {
+        // 71 骨重装机甲着色（军绿主甲 + 橙色警示纹 + 亮青目镜与炮口光）
+        const armorMain = [0.28, 0.36, 0.33];
+        const armorDark = [0.16, 0.19, 0.23];
+        const armorAccent = [0.76, 0.44, 0.14];
+        const glowCyan = [0.12, 0.72, 0.92];
+
+        drawLocalBonePart(getBone('hips'), [0, 0, 0], [116, 46, 84], armorDark);
+        drawLocalBonePart(getBone('spine1'), [0, 22, 0], [92, 46, 76], armorDark);
+        drawLocalBonePart(getBone('spine2'), [0, 24, 0], [124, 54, 96], armorMain);
+        // Spine_03 绕 Z 旋转了 +90°，所以 local +X 是世界 +Y
+        drawLocalBonePart(getBone('chest'), [24, 0, 8], [84, 152, 128], armorMain);
+        drawLocalBonePart(getBone('chest'), [64, 52, -26], [42, 42, 74], armorAccent);
+        drawLocalBonePart(getBone('chest'), [64, -52, -26], [42, 42, 74], armorAccent);
+        drawLocalBonePart(getBone('head'), [14, 0, 12], [44, 62, 68], armorMain);
+        drawLocalBonePart(getBone('head'), [18, 0, 44], [18, 48, 12], [0.1, 0.2, 0.25], glowCyan);
+
+        // 双腿（UpperLeg -> LowerLeg -> Ankle）
+        drawLocalBonePart(getBone('leftUpperLeg'), [0, -56, 0], [44, 114, 48], armorMain);
+        drawLocalBonePart(getBone('rightUpperLeg'), [0, -56, 0], [44, 114, 48], armorMain);
+        drawLocalBonePart(getBone('leftLowerLeg'), [0, -56, 0], [52, 118, 56], armorDark);
+        drawLocalBonePart(getBone('rightLowerLeg'), [0, -56, 0], [52, 118, 56], armorDark);
+        drawLocalBonePart(getBone('leftFoot'), [0, -14, -22], [58, 28, 96], armorAccent);
+        drawLocalBonePart(getBone('rightFoot'), [0, -14, -22], [58, 28, 96], armorAccent);
+
+        // 双臂与机炮（Shoulder -> Elbow -> Hand）
+        drawLocalBonePart(getBone('leftUpperArm'), [46, 0, 0], [92, 42, 42], armorMain);
+        drawLocalBonePart(getBone('rightUpperArm'), [-46, 0, 0], [92, 42, 42], armorMain);
+        drawLocalBonePart(getBone('leftLowerArm'), [-44, 0, 0], [96, 36, 36], armorDark);
+        drawLocalBonePart(getBone('rightLowerArm'), [44, 0, 0], [96, 36, 36], armorDark);
+        drawLocalBonePart(getBone('leftHand'), [-18, 0, 0], [48, 24, 24], armorAccent, [0.25, 0.08, 0.02]);
+        drawLocalBonePart(getBone('rightHand'), [18, 0, 0], [48, 24, 24], armorAccent, [0.25, 0.08, 0.02]);
+      } else {
+        // 50 骨徒步驾驶员伴随体（米色宇航/废土夹克 + 蓝灰裤装）
+        const suit = [0.64, 0.56, 0.42];
+        const pants = [0.24, 0.3, 0.38];
+        const visor = [0.22, 0.68, 0.88];
+        drawLocalBonePart(getBone('hips'), [0, 0, 0], [30, 16, 20], pants);
+        drawLocalBonePart(getBone('chest'), [0, 12, 0], [38, 42, 24], suit);
+        drawLocalBonePart(getBone('head'), [0, 10, 0], [22, 24, 22], [0.78, 0.72, 0.64]);
+        drawLocalBonePart(getBone('head'), [0, 12, 11], [16, 8, 4], [0.1, 0.15, 0.2], visor);
+        drawLocalBonePart(getBone('leftUpperLeg'), [0, -20, 0], [14, 42, 14], pants);
+        drawLocalBonePart(getBone('rightUpperLeg'), [0, -20, 0], [14, 42, 14], pants);
+        drawLocalBonePart(getBone('leftLowerLeg'), [0, -20, 0], [12, 42, 12], [0.2, 0.2, 0.22]);
+        drawLocalBonePart(getBone('rightLowerLeg'), [0, -20, 0], [12, 42, 12], [0.2, 0.2, 0.22]);
+      }
+    }
+
+    let previousTimestampMs = performance.now();
+    function renderFrame(nowMs) {
+      const deltaSeconds = Math.min(Math.max((nowMs - previousTimestampMs) / 1000, 0.001), 0.05);
+      previousTimestampMs = nowMs;
+      uiState.elapsedSeconds += deltaSeconds;
+
+      resizeCanvasIfNeeded();
+
+      const torsoAimYaw = uiState.torsoAimEnabled
+        ? Math.sin(uiState.elapsedSeconds * 1.15) * 0.58
+        : 0;
+      const moveSpeed = uiState.walkEnabled ? 4.4 : 0;
+
+      const mechFrame = mechAnimator.update(deltaSeconds, {
+        moveSpeed,
+        maxSpeed: 5.5,
+        torsoAimYawRadians: torsoAimYaw,
+        torsoAimPitchRadians: uiState.torsoAimEnabled
+          ? Math.sin(uiState.elapsedSeconds * 0.7) * 0.14
+          : 0,
+      });
+      pilotAnimator.update(deltaSeconds, {
+        moveSpeed: uiState.walkEnabled ? 1.8 : 0,
+        maxSpeed: 3.5,
+        torsoAimYawRadians: torsoAimYaw * 0.4,
+      });
+
+      safeMechClone.updateMatrixWorld(true);
+      safePilotClone.updateMatrixWorld(true);
+
+      // 演示外挂武器世界空间同步（免疫 Armature 0.01 厘米空间）
+      const synced = mechAnimator.syncExternalWeaponMount(
+        'rightHand',
+        externalWeaponMount,
+        demoThreeNamespace
+      );
+      uiState.lastWeaponSynced = synced;
+      uiState.lastMechFrame = mechFrame;
+
+      const cameraTargetPosition =
+        uiState.mountPreset === 'on_foot'
+          ? { x: safePilotClone.position.x, y: 0, z: safePilotClone.position.z }
+          : { x: safeMechClone.position.x, y: 0, z: safeMechClone.position.z };
+
+      const cameraSnapshot = followCamera.update(deltaSeconds, {
+        position: cameraTargetPosition,
+        headingRadians: 0,
+      });
+      uiState.lastCameraSnapshot = cameraSnapshot;
+
+      // 渲染场景
+      gl.enable(gl.DEPTH_TEST);
+      gl.clearColor(0.08, 0.11, 0.16, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.useProgram(program);
+      gl.bindVertexArray(cubeVao);
+
+      const aspect = canvas.width / Math.max(1, canvas.height);
+      const projMat = makePerspective(cameraSnapshot.currentFovDegrees, aspect, 0.1, 140);
+      const viewMat = makeLookAt(cameraSnapshot.cameraPosition, cameraSnapshot.lookAtPosition);
+      const viewProj = multiplyMat4(projMat, viewMat);
+
+      gl.uniformMatrix4fv(uniforms.uViewProj, false, viewProj);
+      gl.uniform3f(
+        uniforms.uCameraPos,
+        cameraSnapshot.cameraPosition.x,
+        cameraSnapshot.cameraPosition.y,
+        cameraSnapshot.cameraPosition.z
+      );
+
+      // 废土地面
+      drawBox(
+        composeMatrix4(new DemoVector3(0, -0.05, 0), new DemoQuaternion(), new DemoVector3(90, 0.1, 90)),
+        [0.2, 0.18, 0.16],
+        [0, 0, 0],
+        1
+      );
+
+      // 混凝土防穿墙障碍掩体
+      for (const box of OBSTACLE_BOXES) {
+        const cx = (box.min.x + box.max.x) * 0.5;
+        const cy = (box.min.y + box.max.y) * 0.5;
+        const cz = (box.min.z + box.max.z) * 0.5;
+        const sx = box.max.x - box.min.x;
+        const sy = box.max.y - box.min.y;
+        const sz = box.max.z - box.min.z;
+        drawBox(
+          composeMatrix4(new DemoVector3(cx, cy, cz), new DemoQuaternion(), new DemoVector3(sx, sy, sz)),
+          box.color
+        );
+      }
+
+      // 渲染 71 骨机甲 & 50 骨徒步驾驶员
+      renderMechRig(mechAnimator, false);
+      renderMechRig(pilotAnimator, true);
+
+      // 渲染世界空间外挂主炮（1.0x 米制实体，不受 Armature 0.01 缩小污染）
+      if (synced) {
+        const weaponModel = composeMatrix4(
+          externalWeaponMount.position,
+          externalWeaponMount.quaternion,
+          new DemoVector3(0.24, 0.24, 1.35)
+        );
+        drawBox(weaponModel, [0.18, 0.22, 0.28], [0.06, 0.32, 0.45]);
+      }
+
+      // 刷新 HUD 实时数值
+      document.getElementById('metricCameraMode').textContent =
+        `${cameraSnapshot.mode} / ${cameraSnapshot.mountPreset}`;
+      document.getElementById('metricCameraMetrics').textContent =
+        `${cameraSnapshot.currentPivotHeight.toFixed(2)}m / ${cameraSnapshot.currentDistance.toFixed(2)}m / ${cameraSnapshot.currentFovDegrees.toFixed(1)}°`;
+      const wallEl = document.getElementById('metricWallPullback');
+      wallEl.textContent = cameraSnapshot.isWallPullbackActive
+        ? `ACTIVE (拉近至 ${cameraSnapshot.currentDistance.toFixed(2)}m)`
+        : 'CLEAR';
+      wallEl.classList.toggle('warn', cameraSnapshot.isWallPullbackActive);
+
+      document.getElementById('metricLegAngles').textContent =
+        `L:${(mechFrame.leftThighAngle * 57.3).toFixed(1)}° R:${(mechFrame.rightThighAngle * 57.3).toFixed(1)}° K:${(mechFrame.leftKneeBend * 57.3).toFixed(1)}°`;
+      document.getElementById('metricTorsoRecoil').textContent =
+        `${(mechFrame.currentTorsoYawRadians * 57.3).toFixed(1)}° / L:${mechFrame.leftRecoilValue.toFixed(2)} R:${mechFrame.rightRecoilValue.toFixed(2)}`;
+      document.getElementById('metricWeaponSync').textContent = synced
+        ? `SYNCED (${externalWeaponMount.position.x.toFixed(2)}, ${externalWeaponMount.position.y.toFixed(2)}, ${externalWeaponMount.position.z.toFixed(2)})`
+        : 'UNBOUND';
+
+      requestAnimationFrame(renderFrame);
+    }
+
+    requestAnimationFrame(renderFrame);
+  </script>
+</body>
+</html>

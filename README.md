@@ -18,20 +18,22 @@
 
 | 构件目录 | 职责定位 | 状态 |
 | --- | --- | --- |
-| `box-render/` | 移植自 PowerXXX `Box` 系列的轻 3A 屏幕空间渲染构件：场景 `Color + Depth` RT 捕获、`BoxLighting`（3D 盒局部/全屏延迟体积光 + 改良 5-tap 深度法线重建）与 `BoxPostEffects`（单 Pass 五合一后效盒） | 已交付自测通过（`v0.0.1.1` / `T-20261205-006`） |
+| `box-render/` | 移植自 PowerXXX `Box` 系列的轻 3A 屏幕空间渲染构件：场景 `Color + Depth` RT 捕获、`BoxLighting`（3D 盒局部/全屏延迟体积光 + 改良 5-tap 深度法线重建）与 `BoxPostEffects`（单 Pass 五合一后效盒） | 已验收基线（`v0.0.1.1` / `T-20261205-006`） |
+| `character-camera-rig/` | 跨项目复用的 Xeno 第三人称背后相机（`exploration` 徒步 1.55m / 机甲 3.35m 平滑切换 ↔ `tactical_orbit` ↔ `part_aim_closeup` + 防穿墙拉近 + 零漂移微震）、零依赖 `SkinnedMesh` 安全深拷贝与骨架诊断（`cloneSkinnedHierarchy` / `diagnoseSkinnedRig`）以及 71 骨双足机甲 / 50 骨人形程序化骨骼驱动器（`BipedalMechAnimator`，原生兼容 `synty-mech-71bone-rig-map.json`） | 已交付自测通过（`v0.0.1.2` / `T-20261207-004`） |
 | `world-host/` | 组合 `world-streaming` + `data-memory` 的大世界流式宿主与显存防泄漏编排器 | 规划中 |
 | `character-rig/` | 组合 `anim-texture` + GPU 双轨挂点 + 骨骼弹簧的角色渲染装配构件 | 规划中 |
-| `camera-rig/` | 越肩 / 俯视 / 锁定相机混合栈、防穿墙碰撞与零漂移创伤微震 | 规划中 |
 | `vfx-runtime/` | 池化 3D 粒子、斩击弧光、冲击波环与物理破碎 VAT 播放器 | 规划中 |
 
 ## 验证
 
 ```powershell
-# 运行全部纯逻辑与契约 Node 单元测试
-node --test .\box-render\BoxRender.test.mjs
+# 运行全部纯逻辑与契约 Node 单元测试（box-render + character-camera-rig）
+node --test .\box-render\BoxRender.test.mjs .\character-camera-rig\tests\CharacterCameraRig.test.mjs
 
-# 启动零构建 WebGL2 浏览器实机验证页（默认端口 4181）
+# 启动零构建 WebGL2 浏览器实机验证页（默认端口 4181；支持 --no-commercial 干净降级验收）
 node .\examples\dev-server.mjs
+# BoxRender 验证页：http://127.0.0.1:4181/examples/box-render-demo.html
+# Xeno 相机与 71 骨机甲验证页：http://127.0.0.1:4181/examples/character-camera-rig-demo.html
 ```
 
 ## 维护归属

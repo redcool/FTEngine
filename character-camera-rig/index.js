@@ -1,0 +1,5 @@
+// index.js — FTEngine/character-camera-rig 统一聚合导出入口。
+
+export * from './ThirdPersonFollowCamera.js';
+export * from './SkinnedModelCloner.js';
+export * from './BipedalMechAnimator.js';
