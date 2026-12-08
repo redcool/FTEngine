@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.0.1.12 W6 splitscreen-ui-timeline — 本地 2P 双视口 + 分层 UI 焦点栈 + 动作时间轴实机验证页</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0f16;
+      --panel: rgba(16, 21, 29, 0.94);
+      --border: #4a5568;
+      --accent: #f2ae4b;
+      --cyan: #38bdf8;
+      --ok: #34d399;
+      --danger: #f87171;
+      --text: #f2ede2;
+      --muted: #9ca3af;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Microsoft YaHei UI", system-ui, sans-serif;
+      overflow: hidden;
+      user-select: none;
+    }
+    #viewportCanvas { display: block; width: 100vw; height: 100vh; }
+    .hud-panel {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      z-index: 20;
+      width: 452px;
+      padding: 13px 15px;
+      border-radius: 8px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-top: 3px solid var(--cyan);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .hud-panel h1 { margin: 0 0 4px; font-size: 15px; color: var(--cyan); }
+    .subtitle { margin: 0 0 9px; color: var(--muted); font-size: 12px; }
+    .controls { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+    button {
+      cursor: pointer;
+      padding: 6px 10px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: #1d2530;
+      color: var(--text);
+      font-size: 12px;
+      min-height: 32px;
+    }
+    button:hover { border-color: var(--cyan); }
+    .metrics {
+      display: grid;
+      grid-template-columns: 180px 1fr;
+      gap: 4px 10px;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(156, 163, 175, 0.22);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .metrics .label { color: var(--muted); }
+    .metrics .value { color: var(--ok); text-align: right; }
+    .metrics .value.amber { color: var(--accent); }
+
+    .vp-badge {
+      position: fixed;
+      z-index: 15;
+      padding: 4px 9px;
+      border-radius: 4px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      font-weight: 700;
+      pointer-events: none;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid var(--border);
+    }
+    #badgeP1 { color: #facc15; border-color: #facc15; }
+    #badgeP2 { color: #38bdf8; border-color: #38bdf8; }
+
+    .timeline-bar {
+      position: fixed;
+      left: 12px;
+      right: 12px;
+      bottom: 12px;
+      z-index: 20;
+      padding: 10px 14px;
+      border-radius: 8px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+    }
+    .timeline-header {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      margin-bottom: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .track-lane {
+      position: relative;
+      height: 22px;
+      border-radius: 4px;
+      background: #111827;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      overflow: hidden;
+    }
+    .seg {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 700;
+      color: #0b0f16;
+    }
+    .playhead {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 3px;
+      background: #ffffff;
+      box-shadow: 0 0 8px #ffffff;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="viewportCanvas"></canvas>
+
+  <div id="badgeP1" class="vp-badge">1P VIEWPORT</div>
+  <div id="badgeP2" class="vp-badge">2P VIEWPORT</div>
+
+  <aside class="hud-panel">
+    <h1>FTEngine v0.0.1.12 · W6 双视口 / UI 焦点栈 / 时间轴</h1>
+    <p class="subtitle">本地 2P 像素对齐零缝隙 Scissor 双视口 + 1P/2P 焦点隔离栈 + 魂系判定窗与顿帧 Hitstop</p>
+
+    <div class="controls">
+      <button id="btnToggle2P" type="button">切换 1P / 2P</button>
+      <button id="btnSplitAxis" type="button">左右 / 上下分屏</button>
+      <button id="btnFocusDemo" type="button">1P 模态 + 2P 制作台</button>
+      <button id="btnSlash" type="button">触发重斩 + 顿帧</button>
+    </div>
+
+    <div class="metrics">
+      <span class="label">当前分屏模式 / 视口数</span>
+      <span class="value" id="metricLayout">-</span>
+
+      <span class="label">1P / 2P 视口尺寸</span>
+      <span class="value amber" id="metricRects">-</span>
+
+      <span class="label">1P 活跃面板 / 焦点</span>
+      <span class="value" id="metricFocusP1">-</span>
+
+      <span class="label">2P 活跃面板 / 焦点</span>
+      <span class="value" id="metricFocusP2">-</span>
+
+      <span class="label">动作状态 / 顿帧 / 判定</span>
+      <span class="value amber" id="metricTimeline">-</span>
+    </div>
+  </aside>
+
+  <section class="timeline-bar">
+    <div class="timeline-header">
+      <span id="tlTitle">ActionTimeline: souls_heavy_slash (0.80s · 60fps)</span>
+      <span id="tlStatus">t=0.000s · hitstop=0.000s</span>
+    </div>
+    <div class="track-lane">
+      <div class="seg" style="left:0%;width:25%;background:#60a5fa;">STARTUP 0-0.20s</div>
+      <div class="seg" style="left:25%;width:20%;background:#f87171;">HITBOX 0.20-0.36s</div>
+      <div class="seg" style="left:45%;width:20%;background:#fbbf24;">RECOVERY</div>
+      <div class="seg" style="left:65%;width:35%;background:#34d399;">CANCEL WINDOW 0.52-0.80s</div>
+      <div class="playhead" id="tlPlayhead" style="left:0%;"></div>
+    </div>
+  </section>
+
+  <script type="module">
+    import {
+      SPLIT_SCREEN_MODES,
+      TIMELINE_TRACK_TYPES,
+      UI_LAYERS,
+      UI_NAV_ACTIONS,
+      createActionTimeline,
+      createLayeredUiFocusStack,
+      createSplitScreenViewportManager,
+    } from '../splitscreen-ui-timeline/index.js';
+
+    const canvas = document.getElementById('viewportCanvas');
+    const gl = canvas.getContext('webgl2', { antialias: true, preserveDrawingBuffer: true });
+    if (!gl) throw new Error('WebGL2 初始化失败');
+
+    const vsSrc = `#version 300 es
+      in vec3 aPos;
+      in vec3 aColor;
+      uniform mat4 uMvp;
+      out vec3 vColor;
+      void main() {
+        gl_Position = uMvp * vec4(aPos, 1.0);
+        vColor = aColor;
+      }
+    `;
+    const fsSrc = `#version 300 es
+      precision mediump float;
+      in vec3 vColor;
+      out vec4 fragColor;
+      void main() {
+        fragColor = vec4(vColor, 1.0);
+      }
+    `;
+
+    function compile(type, src) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh) || 'shader err');
+      return sh;
+    }
+
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsSrc));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsSrc));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) || 'link err');
+
+    const aPosLoc = gl.getAttribLocation(prog, 'aPos');
+    const aColorLoc = gl.getAttribLocation(prog, 'aColor');
+    const uMvpLoc = gl.getUniformLocation(prog, 'uMvp');
+
+    // 轻量 3D 矩阵工具（零外部依赖）
+    function mat4Perspective(fovRad, aspect, near, far) {
+      const f = 1.0 / Math.tan(fovRad * 0.5);
+      const nf = 1 / (near - far);
+      return new Float32Array([
+        f / aspect, 0, 0, 0,
+        0, f, 0, 0,
+        0, 0, (far + near) * nf, -1,
+        0, 0, 2 * far * near * nf, 0,
+      ]);
+    }
+    function mat4LookAt(eye, target) {
+      const zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+      const zl = Math.hypot(zx, zy, zz) || 1;
+      const fz = [zx / zl, zy / zl, zz / zl];
+      const rx = fz[2], ry = 0, rz = -fz[0];
+      const rl = Math.hypot(rx, ry, rz) || 1;
+      const fx = [rx / rl, 0, rz / rl];
+      const fy = [
+        fz[1] * fx[2] - fz[2] * fx[1],
+        fz[2] * fx[0] - fz[0] * fx[2],
+        fz[0] * fx[1] - fz[1] * fx[0],
+      ];
+      return new Float32Array([
+        fx[0], fy[0], fz[0], 0,
+        fx[1], fy[1], fz[1], 0,
+        fx[2], fy[2], fz[2], 0,
+        -(fx[0] * eye[0] + fx[1] * eye[1] + fx[2] * eye[2]),
+        -(fy[0] * eye[0] + fy[1] * eye[1] + fy[2] * eye[2]),
+        -(fz[0] * eye[0] + fz[1] * eye[1] + fz[2] * eye[2]),
+        1,
+      ]);
+    }
+    function mat4Mul(a, b) {
+      const out = new Float32Array(16);
+      for (let c = 0; c < 4; c += 1) {
+        for (let r = 0; r < 4; r += 1) {
+          out[c * 4 + r] =
+            a[r] * b[c * 4] +
+            a[4 + r] * b[c * 4 + 1] +
+            a[8 + r] * b[c * 4 + 2] +
+            a[12 + r] * b[c * 4 + 3];
+        }
+      }
+      return out;
+    }
+
+    // 构造 3D 静态场景缓冲区辅助
+    const dynVerts = new Float32Array(120000);
+    let dynCount = 0;
+    function pushTri(p0, p1, p2, col) {
+      let o = dynCount * 6;
+      const pts = [p0, p1, p2];
+      for (let i = 0; i < 3; i += 1) {
+        dynVerts[o] = pts[i][0];
+        dynVerts[o + 1] = pts[i][1];
+        dynVerts[o + 2] = pts[i][2];
+        dynVerts[o + 3] = col[0];
+        dynVerts[o + 4] = col[1];
+        dynVerts[o + 5] = col[2];
+        o += 6;
+      }
+      dynCount += 3;
+    }
+    function pushBox(cx, cy, cz, sx, sy, sz, col) {
+      const hx = sx * 0.5, hy = sy * 0.5, hz = sz * 0.5;
+      const v = [
+        [cx - hx, cy - hy, cz - hz], [cx + hx, cy - hy, cz - hz],
+        [cx + hx, cy + hy, cz - hz], [cx - hx, cy + hy, cz - hz],
+        [cx - hx, cy - hy, cz + hz], [cx + hx, cy - hy, cz + hz],
+        [cx + hx, cy + hy, cz + hz], [cx - hx, cy + hy, cz + hz],
+      ];
+      const top = [Math.min(1, col[0] * 1.15), Math.min(1, col[1] * 1.15), Math.min(1, col[2] * 1.15)];
+      const side = [col[0] * 0.78, col[1] * 0.78, col[2] * 0.78];
+      const faces = [
+        [4, 5, 6, 7, col], [1, 0, 3, 2, side], [0, 4, 7, 3, side],
+        [5, 1, 2, 6, col], [3, 7, 6, 2, top], [0, 1, 5, 4, side],
+      ];
+      for (const [a, b, c, d, fc] of faces) {
+        pushTri(v[a], v[b], v[c], fc);
+        pushTri(v[a], v[c], v[d], fc);
+      }
+    }
+
+    const vao = gl.createVertexArray();
+    const vbo = gl.createBuffer();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.enableVertexAttribArray(aPosLoc);
+    gl.vertexAttribPointer(aPosLoc, 3, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(aColorLoc);
+    gl.vertexAttribPointer(aColorLoc, 3, gl.FLOAT, false, 24, 12);
+    gl.bindVertexArray(null);
+
+    // 1. 初始化双视口管理器（默认 2P 左右 50% 分屏）
+    const viewportMgr = createSplitScreenViewportManager({
+      canvasWidth: window.innerWidth,
+      canvasHeight: window.innerHeight,
+      mode: SPLIT_SCREEN_MODES.HORIZONTAL,
+      playerCount: 2,
+      dividerGapPx: 2,
+    });
+
+    // 2. 初始化分层 UI 焦点栈（含底层 HUD + P1/P2 独立演示槽位）
+    const focusStack = createLayeredUiFocusStack();
+    focusStack.pushPanel({
+      id: 'hud_wasteland',
+      layer: UI_LAYERS.HUD,
+      slotId: 'global',
+      focusableIds: ['quick_heal'],
+    });
+    let focusModalOpen = false;
+    function toggleFocusDemo() {
+      if (!focusModalOpen) {
+        focusStack.pushPanel({
+          id: 'p1_equip_modal',
+          layer: UI_LAYERS.MODAL,
+          slotId: 'p1',
+          focusableIds: ['blade_steel', 'shield_scrap', 'medkit'],
+        });
+        focusStack.routeNavigationInput({ slotId: 'p1', action: UI_NAV_ACTIONS.DOWN });
+        focusStack.pushPanel({
+          id: 'p2_craft_panel',
+          layer: UI_LAYERS.DIALOGUE,
+          slotId: 'p2',
+          focusableIds: ['ammo_ap', 'grenade_he'],
+        });
+        focusStack.routeNavigationInput({ slotId: 'p2', action: UI_NAV_ACTIONS.DOWN });
+        focusModalOpen = true;
+      } else {
+        focusStack.popPanel('p1_equip_modal');
+        focusStack.popPanel('p2_craft_panel');
+        focusModalOpen = false;
+      }
+    }
+
+    // 3. 初始化确定性动作时间轴（循环演示魂系重斩判定窗与顿帧）
+    let hitstopEventsCount = 0;
+    const timeline = createActionTimeline(
+      {
+        id: 'souls_heavy_slash',
+        fps: 60,
+        durationSeconds: 0.8,
+        loop: true,
+        tracks: [
+          { id: 'startup', type: TIMELINE_TRACK_TYPES.STARTUP, startTime: 0.0, endTime: 0.2 },
+          { id: 'hitbox', type: TIMELINE_TRACK_TYPES.ACTIVE_HITBOX, startTime: 0.2, endTime: 0.36 },
+          { id: 'vfx_arc', type: TIMELINE_TRACK_TYPES.VFX_EVENT, startTime: 0.22 },
+          { id: 'recovery', type: TIMELINE_TRACK_TYPES.RECOVERY, startTime: 0.36, endTime: 0.52 },
+          { id: 'cancel', type: TIMELINE_TRACK_TYPES.CANCEL_WINDOW, startTime: 0.52, endTime: 0.8 },
+        ],
+      },
+      {
+        onEvent: () => {
+          hitstopEventsCount += 1;
+        },
+      }
+    );
+    let lastTimelineSnap = timeline.play();
+
+    let simTime = 0;
+    function stepAll(dt) {
+      simTime += dt;
+      lastTimelineSnap = timeline.step(dt);
+    }
+
+    function buildSceneGeometry() {
+      dynCount = 0;
+      // 废土棋盘格地面
+      for (let gx = -6; gx <= 6; gx += 1) {
+        for (let gz = -6; gz <= 6; gz += 1) {
+          const even = (gx + gz) % 2 === 0;
+          const c = even ? [0.11, 0.14, 0.19] : [0.08, 0.10, 0.14];
+          pushBox(gx * 2.0, -0.1, gz * 2.0, 1.94, 0.2, 1.94, c);
+        }
+      }
+      // 废土掩体方块
+      pushBox(-4.0, 0.7, -3.0, 2.2, 1.4, 0.9, [0.32, 0.36, 0.42]);
+      pushBox(4.5, 0.8, 2.5, 1.4, 1.6, 2.6, [0.35, 0.33, 0.30]);
+
+      // 1P 角色（金黄）+ 重斩活跃 Hitbox 红弧
+      const p1x = -2.2 + Math.cos(simTime * 0.9) * 1.1;
+      const p1z = 0.6 + Math.sin(simTime * 0.9) * 0.9;
+      pushBox(p1x, 0.9, p1z, 0.85, 1.8, 0.85, [0.98, 0.80, 0.18]);
+      if (lastTimelineSnap.isHitboxActive) {
+        pushBox(p1x + 1.35, 1.05, p1z, 1.9, 0.28, 1.5, [0.97, 0.28, 0.32]);
+      } else if (lastTimelineSnap.isCancelable) {
+        pushBox(p1x, 0.15, p1z, 1.5, 0.1, 1.5, [0.20, 0.84, 0.60]);
+      }
+
+      // 2P 角色（青蓝）
+      const p2x = 2.4 + Math.sin(simTime * 0.75) * 1.2;
+      const p2z = -1.2 + Math.cos(simTime * 0.75) * 1.2;
+      pushBox(p2x, 0.9, p2z, 0.85, 1.8, 0.85, [0.22, 0.74, 0.97]);
+
+      // 靶标机甲桩（暗红）
+      pushBox(0.2, 1.2, -0.4, 1.2, 2.4, 1.2, [0.78, 0.25, 0.34]);
+    }
+
+    function render() {
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const cw = Math.floor(window.innerWidth * dpr);
+      const ch = Math.floor(window.innerHeight * dpr);
+      if (canvas.width !== cw || canvas.height !== ch) {
+        canvas.width = cw;
+        canvas.height = ch;
+      }
+      const layout = viewportMgr.setCanvasSize(canvas.width, canvas.height);
+
+      buildSceneGeometry();
+
+      gl.enable(gl.DEPTH_TEST);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.clearColor(0.22, 0.28, 0.36, 1.0); // 分屏中线分割色
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      gl.useProgram(prog);
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, dynVerts.subarray(0, dynCount * 6), gl.DYNAMIC_DRAW);
+
+      gl.enable(gl.SCISSOR_TEST);
+      for (let i = 0; i < layout.viewports.length; i += 1) {
+        const vp = layout.viewports[i];
+        gl.viewport(vp.x, vp.y, vp.width, vp.height);
+        gl.scissor(vp.x, vp.y, vp.width, vp.height);
+
+        if (vp.slotId === 'p1') {
+          gl.clearColor(0.05, 0.07, 0.11, 1.0);
+        } else {
+          gl.clearColor(0.04, 0.09, 0.12, 1.0);
+        }
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+        const proj = mat4Perspective((56 * Math.PI) / 180, vp.aspect, 0.1, 100);
+        const eye =
+          vp.slotId === 'p1'
+            ? [-7.5 + Math.sin(simTime * 0.3) * 1.2, 6.2, 8.2]
+            : [8.5, 5.4, -7.2 + Math.cos(simTime * 0.35) * 1.5];
+        const view = mat4LookAt(eye, [0, 0.8, 0]);
+        const mvp = mat4Mul(proj, view);
+        gl.uniformMatrix4fv(uMvpLoc, false, mvp);
+        gl.drawArrays(gl.TRIANGLES, 0, dynCount);
+      }
+      gl.disable(gl.SCISSOR_TEST);
+      gl.bindVertexArray(null);
+
+      // 更新 1P/2P 角标与 HUD
+      const invDpr = 1 / dpr;
+      const badgeP1 = document.getElementById('badgeP1');
+      const badgeP2 = document.getElementById('badgeP2');
+      const vp1 = viewportMgr.getViewport('p1');
+      const vp2 = viewportMgr.getViewport('p2');
+      if (vp1) {
+        badgeP1.style.display = 'block';
+        badgeP1.style.left = `${Math.round((vp1.cssLeft + vp1.width) * invDpr) - 118}px`;
+        badgeP1.style.top = `${Math.round(vp1.cssTop * invDpr) + 12}px`;
+        badgeP1.textContent = `1P · ${vp1.width}×${vp1.height}`;
+      }
+      if (vp2) {
+        badgeP2.style.display = 'block';
+        badgeP2.style.left = `${Math.round((vp2.cssLeft + vp2.width) * invDpr) - 118}px`;
+        badgeP2.style.top = `${Math.round(vp2.cssTop * invDpr) + 12}px`;
+        badgeP2.textContent = `2P · ${vp2.width}×${vp2.height}`;
+      } else {
+        badgeP2.style.display = 'none';
+      }
+
+      document.getElementById('metricLayout').textContent = `${layout.effectiveMode} · ${layout.viewports.length} 视口`;
+      document.getElementById('metricRects').textContent = vp2
+        ? `${vp1.width}×${vp1.height} | ${vp2.width}×${vp2.height}`
+        : `${vp1.width}×${vp1.height}`;
+
+      const p1Panel = focusStack.getActivePanel('p1');
+      const p2Panel = focusStack.getActivePanel('p2');
+      document.getElementById('metricFocusP1').textContent = `${p1Panel?.id || '-'} (${p1Panel?.focusedId || '-'})`;
+      document.getElementById('metricFocusP2').textContent = `${p2Panel?.id || '-'} (${p2Panel?.focusedId || '-'})`;
+      document.getElementById('metricTimeline').textContent = `${lastTimelineSnap.activeTrackTypes.join('+') || 'idle'} · hs=${lastTimelineSnap.hitstopRemainingSeconds.toFixed(2)}s`;
+
+      document.getElementById('tlStatus').textContent =
+        `t=${lastTimelineSnap.timeSeconds.toFixed(3)}s · frame=${lastTimelineSnap.frameIndex} · hitstop=${lastTimelineSnap.hitstopRemainingSeconds.toFixed(3)}s · events=${hitstopEventsCount}`;
+      document.getElementById('tlPlayhead').style.left = `${(lastTimelineSnap.normalizedTime * 100).toFixed(2)}%`;
+    }
+
+    document.getElementById('btnToggle2P').addEventListener('click', () => {
+      viewportMgr.toggleTwoPlayer();
+    });
+    document.getElementById('btnSplitAxis').addEventListener('click', () => {
+      const cur = viewportMgr.getLayout().effectiveMode;
+      viewportMgr.setMode(
+        cur === SPLIT_SCREEN_MODES.HORIZONTAL ? SPLIT_SCREEN_MODES.VERTICAL : SPLIT_SCREEN_MODES.HORIZONTAL
+      );
+    });
+    document.getElementById('btnFocusDemo').addEventListener('click', () => {
+      toggleFocusDemo();
+    });
+    document.getElementById('btnSlash').addEventListener('click', () => {
+      timeline.play({ fromSeconds: 0.16 });
+      timeline.triggerHitstop(0.14);
+    });
+
+    window.__SPLIT_DEMO__ = {
+      setMode(mode) {
+        viewportMgr.setMode(mode);
+        render();
+        return viewportMgr.getLayout();
+      },
+      toggleTwoPlayer() {
+        viewportMgr.toggleTwoPlayer();
+        render();
+        return viewportMgr.getLayout();
+      },
+      testFocusStack() {
+        if (!focusModalOpen) toggleFocusDemo();
+        render();
+        return {
+          p1Panel: focusStack.getActivePanel('p1'),
+          p2Panel: focusStack.getActivePanel('p2'),
+          p1Blocked: focusStack.isGameplayInputBlocked('p1'),
+          p2Blocked: focusStack.isGameplayInputBlocked('p2'),
+        };
+      },
+      triggerSlashWithHitstop() {
+        timeline.play({ fromSeconds: 0.24 });
+        timeline.triggerHitstop(0.12);
+        const snapDuring = timeline.step(0.05);
+        render();
+        return snapDuring;
+      },
+      getStats() {
+        const layout = viewportMgr.getLayout();
+        return {
+          effectiveMode: layout.effectiveMode,
+          viewportCount: layout.viewports.length,
+          viewports: layout.viewports.map((v) => ({
+            slotId: v.slotId,
+            x: v.x,
+            y: v.y,
+            width: v.width,
+            height: v.height,
+            aspect: Number(v.aspect.toFixed(4)),
+          })),
+          p1Focus: focusStack.getFocusedItem('p1'),
+          p2Focus: focusStack.getFocusedItem('p2'),
+          timelineState: lastTimelineSnap.state,
+          hitstopEventsCount,
+        };
+      },
+    };
+
+    let lastTs = performance.now();
+    function loop(now) {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      stepAll(dt);
+      render();
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
