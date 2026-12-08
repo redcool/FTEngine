@@ -9,3 +9,4 @@ export * from './HiZOcclusionPyramid.js';
 export * from './MeshletWorkerBridge.js';
 export * from './SkinnedMeshletCrowdPass.js';
 export * from './GpuDrivenSceneRenderer.js';
+export * from './PrefabGpuDrivenBridge.js';

@@ -370,8 +370,19 @@ export function createPrefabRegistry() {
   function register(definition) {
     assertValidPrefabDefinition(definition);
     const id = definition.id.trim();
-    const clonedDef = JSON.parse(JSON.stringify(definition));
+    // 保留可能存在的二进制/TypedArray meshletData 引用，其余元数据深拷贝隔离外部修改
+    const rawMeshletData = definition.meshletData ?? definition.visual?.meshletData ?? null;
+    const rawWithoutBinary = { ...definition };
+    delete rawWithoutBinary.meshletData;
+    if (rawWithoutBinary.visual && rawWithoutBinary.visual.meshletData !== undefined) {
+      rawWithoutBinary.visual = { ...rawWithoutBinary.visual };
+      delete rawWithoutBinary.visual.meshletData;
+    }
+    const clonedDef = JSON.parse(JSON.stringify(rawWithoutBinary));
     clonedDef.id = id;
+    if (rawMeshletData !== null) {
+      clonedDef.meshletData = rawMeshletData;
+    }
     definitionsById.set(id, Object.freeze(clonedDef));
     return clonedDef;
   }
@@ -494,6 +505,12 @@ export function createPrefabRegistry() {
       }
     }
 
+    const gpuDrivenMeta = {
+      meshletBinUrl: def.meshletBinUrl || def.visual?.meshletBinUrl || null,
+      meshletData: def.meshletData || null,
+      gpuDrivenBucket: def.gpuDrivenBucket ?? def.visual?.gpuDrivenBucket ?? null,
+    };
+
     const instance = {
       instanceId,
       prefabId: def.id,
@@ -505,9 +522,16 @@ export function createPrefabRegistry() {
       worldWalkableSurfaces,
       sockets,
       interactPoint,
+      gpuDrivenMeta,
       upgradePromise,
       attachToSurfaceResolver(walkableSurfaceResolver) {
         return attachPrefabInstanceToSurfaceResolver(instance, walkableSurfaceResolver);
+      },
+      attachToGpuDrivenBridge(gpuDrivenBridge, bridgeOptions = {}) {
+        if (!gpuDrivenBridge || typeof gpuDrivenBridge.registerPrefabInstance !== 'function') {
+          throw new Error('attachToGpuDrivenBridge 需要有效的 PrefabGpuDrivenBridge 实例');
+        }
+        return gpuDrivenBridge.registerPrefabInstance(instance, bridgeOptions);
       },
       dispose() {
         if (disposed) return;

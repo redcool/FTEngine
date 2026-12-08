@@ -29,6 +29,25 @@ const SOLID_COLLIDER_REQUIRED_CATEGORIES = new Set([
   PREFAB_CATEGORIES.BUILDING,
 ]);
 
+const VALID_GPU_DRIVEN_BUCKETS = new Set([
+  0,
+  1,
+  2,
+  3,
+  4,
+  'opaque_pbr',
+  'alpha_test',
+  'alphatest',
+  'transparent',
+  'wboit',
+  'transparent_wboit',
+  'alpha_blend',
+  'sorted_alpha_blend',
+  'transparent_alpha_sorted',
+  'additive',
+  'transparent_additive',
+]);
+
 function isFiniteNumber(value) {
   return typeof value === 'number' && Number.isFinite(value);
 }
@@ -137,6 +156,24 @@ export function validatePrefabDefinition(definition) {
     }
     if (definition.visual.glbUrl && definition.visual.preserveDoubleSide === false) {
       warnings.push(`Prefab "${prefabId}" 显式关闭了 preserveDoubleSide，请确认模型不含双面薄片`);
+    }
+  }
+
+  // GPU-Driven 可选扩展字段校验（不填时 100% 兼容既有 Prefab 定义）
+  const meshletBinUrl = definition.meshletBinUrl ?? definition.visual?.meshletBinUrl;
+  if (meshletBinUrl !== undefined && meshletBinUrl !== null) {
+    if (typeof meshletBinUrl !== 'string' || !meshletBinUrl.trim()) {
+      errors.push(`Prefab "${prefabId || '<unnamed>'}" 的 meshletBinUrl 必须是非空字符串`);
+    }
+  }
+  const gpuDrivenBucket = definition.gpuDrivenBucket ?? definition.visual?.gpuDrivenBucket;
+  if (gpuDrivenBucket !== undefined && gpuDrivenBucket !== null) {
+    const normalizedBucket =
+      typeof gpuDrivenBucket === 'string' ? gpuDrivenBucket.toLowerCase().trim() : gpuDrivenBucket;
+    if (!VALID_GPU_DRIVEN_BUCKETS.has(normalizedBucket)) {
+      errors.push(
+        `Prefab "${prefabId || '<unnamed>'}" 的 gpuDrivenBucket "${String(gpuDrivenBucket)}" 非法`
+      );
     }
   }
 
