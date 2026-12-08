@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.0.1.11 W5 ai-kit — 四主角 3 队友协战 AI + A* 与 180 群怪 FlowField 实机验证页</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0a0e14;
+      --panel: rgba(16, 20, 27, 0.94);
+      --border: #4a5462;
+      --accent: #f2ae4b;
+      --cyan: #38bdf8;
+      --ok: #34d399;
+      --danger: #f87171;
+      --text: #f2ede2;
+      --muted: #9ca3af;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Microsoft YaHei UI", system-ui, sans-serif;
+      overflow: hidden;
+      user-select: none;
+    }
+    #viewportCanvas { display: block; width: 100vw; height: 100vh; }
+    .hud-panel {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      z-index: 20;
+      width: 454px;
+      padding: 14px 16px;
+      border-radius: 8px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-top: 3px solid var(--cyan);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .hud-panel h1 { margin: 0 0 4px; font-size: 15px; color: var(--cyan); }
+    .subtitle { margin: 0 0 10px; color: var(--muted); font-size: 12px; }
+    .controls { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+    button {
+      cursor: pointer;
+      padding: 6px 10px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: #1d242e;
+      color: var(--text);
+      font-size: 12px;
+      min-height: 32px;
+    }
+    button:hover { border-color: var(--cyan); }
+    .metrics {
+      display: grid;
+      grid-template-columns: 185px 1fr;
+      gap: 4px 10px;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(156, 163, 175, 0.22);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .metrics .label { color: var(--muted); }
+    .metrics .value { color: var(--ok); text-align: right; }
+    .metrics .value.amber { color: var(--accent); }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(156, 163, 175, 0.18);
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .dot { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+  </style>
+</head>
+<body>
+  <canvas id="viewportCanvas"></canvas>
+
+  <aside class="hud-panel">
+    <h1>FTEngine v0.0.1.11 · W5 ai-kit 协战 AI 与流场寻路</h1>
+    <p class="subtitle">四主角换队长 3 队友协战（IControlInput）+ A* 拐点平滑避火区 + 180 群怪 FlowField 绕障收敛</p>
+
+    <div class="controls">
+      <button id="btnTactic" type="button">切换战术: 集火标定</button>
+      <button id="btnLeader" type="button">切换队长 (4 主角)</button>
+      <button id="btnLowHp" type="button">低血撤离演练</button>
+      <button id="btnOriginShift" type="button">验证 100m 漂移</button>
+    </div>
+
+    <div class="metrics">
+      <span class="label">当前队长 / 活跃协战</span>
+      <span class="value" id="metricSquad">-</span>
+
+      <span class="label">战术模式 / 队友主行为</span>
+      <span class="value amber" id="metricBehavior">-</span>
+
+      <span class="label">A* 平滑航点数 / 代价</span>
+      <span class="value" id="metricAStar">-</span>
+
+      <span class="label">FlowField 群怪数 / 收敛距</span>
+      <span class="value amber" id="metricCrowd">-</span>
+
+      <span class="label">100m 漂移流场误差</span>
+      <span class="value" id="metricDrift">-</span>
+    </div>
+
+    <div class="legend">
+      <span><i class="dot" style="background:#facc15"></i>当前队长</span>
+      <span><i class="dot" style="background:#38bdf8"></i>3 协战队友</span>
+      <span><i class="dot" style="background:#f87171"></i>180 流场群怪</span>
+      <span><i class="dot" style="background:#34d399"></i>A* 平滑路径</span>
+      <span><i class="dot" style="background:#d97706"></i>高代价火区</span>
+    </div>
+  </aside>
+
+  <script type="module">
+    import {
+      NAV_CELL_BLOCKED,
+      SQUAD_TACTICS,
+      createFlowFieldSolver,
+      createNavigationGrid,
+      createSquadCompanionDirector,
+      findGridAStarPath,
+    } from '../ai-kit/index.js';
+
+    const canvas = document.getElementById('viewportCanvas');
+    const gl = canvas.getContext('webgl2', { antialias: true, preserveDrawingBuffer: true });
+    if (!gl) {
+      throw new Error('WebGL2 上下文初始化失败');
+    }
+
+    const vsSource = `#version 300 es
+      in vec2 aPos;
+      in vec4 aColor;
+      uniform vec2 uScale;
+      uniform vec2 uOffset;
+      out vec4 vColor;
+      void main() {
+        vec2 ndc = (aPos + uOffset) * uScale;
+        gl_Position = vec4(ndc.x, ndc.y, 0.0, 1.0);
+        gl_PointSize = 6.0;
+        vColor = aColor;
+      }
+    `;
+    const fsSource = `#version 300 es
+      precision mediump float;
+      in vec4 vColor;
+      out vec4 fragColor;
+      void main() {
+        fragColor = vColor;
+      }
+    `;
+
+    function compileShader(type, src) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        throw new Error(gl.getShaderInfoLog(sh) || 'shader compile error');
+      }
+      return sh;
+    }
+
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compileShader(gl.VERTEX_SHADER, vsSource));
+    gl.attachShader(prog, compileShader(gl.FRAGMENT_SHADER, fsSource));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      throw new Error(gl.getProgramInfoLog(prog) || 'program link error');
+    }
+
+    const aPosLoc = gl.getAttribLocation(prog, 'aPos');
+    const aColorLoc = gl.getAttribLocation(prog, 'aColor');
+    const uScaleLoc = gl.getUniformLocation(prog, 'uScale');
+    const uOffsetLoc = gl.getUniformLocation(prog, 'uOffset');
+
+    const vbo = gl.createBuffer();
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.enableVertexAttribArray(aPosLoc);
+    gl.vertexAttribPointer(aPosLoc, 2, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(aColorLoc);
+    gl.vertexAttribPointer(aColorLoc, 4, gl.FLOAT, false, 24, 8);
+    gl.bindVertexArray(null);
+
+    // 1. 构造 44x32 废土战术导航网格（1m/格）
+    const GRID_W = 44;
+    const GRID_H = 32;
+    const nav = createNavigationGrid({
+      width: GRID_W,
+      height: GRID_H,
+      cellSizeMeters: 1.0,
+      originX: -22,
+      originZ: -16,
+    });
+
+    // 筑起 2 道掩体实墙 + 1 片高代价焦油火区
+    nav.setRectCostWorld(-3.0, -1.1, -11.0, 7.9, NAV_CELL_BLOCKED);
+    nav.setRectCostWorld(7.0, 8.9, -4.0, 11.9, NAV_CELL_BLOCKED);
+    nav.setRectCostWorld(1.0, 4.9, -11.0, -5.1, 35);
+
+    const staticObstacles = [
+      { x: -2.0, z: -2.0, radius: 1.4 },
+      { x: 8.0, z: 4.0, radius: 1.4 },
+    ];
+
+    const flowSolver = createFlowFieldSolver(nav);
+    const flowTargets = [
+      { x: 15.5, z: -6.5 },
+      { x: 15.5, z: 6.5 },
+    ];
+    flowSolver.computeForTargets(flowTargets);
+
+    // 2. 初始化 180 名 FlowField 群怪（分布于左侧集结区）
+    const crowdAgents = [];
+    for (let i = 0; i < 180; i += 1) {
+      const col = i % 10;
+      const row = Math.floor(i / 10);
+      crowdAgents.push({
+        id: i,
+        x: -19.5 + col * 1.15 + ((i % 3) - 1) * 0.14,
+        z: -12.5 + row * 1.45,
+        speed: 4.6 + (i % 5) * 0.25,
+      });
+    }
+
+    const computeCrowdAvgDist = () => {
+      let sum = 0;
+      for (let i = 0; i < crowdAgents.length; i += 1) {
+        const a = crowdAgents[i];
+        const d0 = Math.hypot(a.x - flowTargets[0].x, a.z - flowTargets[0].z);
+        const d1 = Math.hypot(a.x - flowTargets[1].x, a.z - flowTargets[1].z);
+        sum += Math.min(d0, d1);
+      }
+      return sum / crowdAgents.length;
+    };
+    const initialCrowdDist = computeCrowdAvgDist();
+
+    // 3. 初始化四主角协战小队编排器
+    const heroOrder = ['lin_chuan', 'osen', 'shen_yuan', 'wang_meng'];
+    let leaderIdx = 0;
+    const tacticOrder = [
+      SQUAD_TACTICS.FOCUS_FIRE,
+      SQUAD_TACTICS.FLANK_COVER,
+      SQUAD_TACTICS.FOLLOW_FORMATION,
+    ];
+    let tacticIdx = 0;
+    let lowHpDrill = false;
+
+    const squadDirector = createSquadCompanionDirector([
+      { companionId: 'lin_chuan', profileId: 'lin_chuan', slotIndex: 0 },
+      { companionId: 'osen', profileId: 'osen', slotIndex: 0 },
+      { companionId: 'shen_yuan', profileId: 'shen_yuan', slotIndex: 1 },
+      { companionId: 'wang_meng', profileId: 'wang_meng', slotIndex: 2 },
+    ]);
+    squadDirector.setLeader(heroOrder[leaderIdx]);
+    squadDirector.setSquadTactic(tacticOrder[tacticIdx]);
+
+    const membersById = {
+      lin_chuan: { id: 'lin_chuan', position: { x: 11.5, y: 0, z: -2.0 }, yawRadians: -Math.PI * 0.5, hpRatio: 1.0 },
+      osen: { id: 'osen', position: { x: 14.0, y: 0, z: -5.5 }, yawRadians: -Math.PI * 0.5, hpRatio: 1.0 },
+      shen_yuan: { id: 'shen_yuan', position: { x: 14.5, y: 0, z: 2.5 }, yawRadians: -Math.PI * 0.5, hpRatio: 1.0 },
+      wang_meng: { id: 'wang_meng', position: { x: 12.2, y: 0, z: -7.5 }, yawRadians: -Math.PI * 0.5, hpRatio: 1.0 },
+    };
+
+    const bossEnemy = { id: 'raider_boss', position: { x: 2.5, y: 0, z: 2.5 }, hp: 1000 };
+
+    // A* 实机验证路径：从左上方绕过障碍墙与高代价火区直达右下方信标
+    let aStarStart = { x: -16.5, z: -9.5 };
+    let aStarGoal = { x: 15.5, z: -6.5 };
+    let aStarResult = findGridAStarPath(nav, aStarStart, aStarGoal, { smoothPath: true });
+
+    let originShiftCount = 0;
+    let lastDriftDelta = 0;
+    let simTime = 0;
+    let tickCounter = 0;
+    let lastDecisions = {};
+
+    function applyOriginShiftTest() {
+      const originBefore = nav.getOrigin();
+      const probeX = originBefore.x + 12.25;
+      const probeZ = originBefore.z + 14.75;
+      const before = flowSolver.sampleFlowAtWorld(probeX, probeZ);
+
+      const dx = -100;
+      const dz = 100;
+      flowSolver.applyOriginShift(dx, 0, dz, crowdAgents);
+      flowTargets[0].x += dx;
+      flowTargets[0].z += dz;
+      flowTargets[1].x += dx;
+      flowTargets[1].z += dz;
+      for (const m of Object.values(membersById)) {
+        m.position.x += dx;
+        m.position.z += dz;
+      }
+      bossEnemy.position.x += dx;
+      bossEnemy.position.z += dz;
+      for (const obs of staticObstacles) {
+        obs.x += dx;
+        obs.z += dz;
+      }
+      aStarStart.x += dx;
+      aStarStart.z += dz;
+      aStarGoal.x += dx;
+      aStarGoal.z += dz;
+      aStarResult = findGridAStarPath(nav, aStarStart, aStarGoal, { smoothPath: true });
+
+      const after = flowSolver.sampleFlowAtWorld(probeX + dx, probeZ + dz);
+      lastDriftDelta = Math.max(
+        Math.abs(after.x - before.x),
+        Math.abs(after.z - before.z),
+        Math.abs(after.integrationCost - before.integrationCost)
+      );
+      originShiftCount += 1;
+      return lastDriftDelta;
+    }
+
+    function stepSimulation(dt) {
+      simTime += dt;
+      tickCounter += 1;
+
+      // 让当前队长小幅巡逻并更新其余 3 队友协战 AI
+      const origin = nav.getOrigin();
+      const leaderId = squadDirector.getLeaderId();
+      const leader = membersById[leaderId];
+      const baseCenterX = origin.x + 34.5;
+      const baseCenterZ = origin.z + 15.0;
+      leader.position.x = baseCenterX + Math.cos(simTime * 0.45) * 2.2;
+      leader.position.z = baseCenterZ + Math.sin(simTime * 0.45) * 3.0;
+      leader.yawRadians = Math.atan2(-1, Math.cos(simTime * 0.45) * 0.4);
+
+      membersById.shen_yuan.hpRatio = lowHpDrill ? 0.18 : 1.0;
+
+      const enemies = tacticOrder[tacticIdx] === SQUAD_TACTICS.FOLLOW_FORMATION ? [] : [bossEnemy];
+      const squadOut = squadDirector.updateAll(dt, {
+        membersById,
+        enemies,
+        obstacles: staticObstacles,
+        markedTargetId: tacticOrder[tacticIdx] === SQUAD_TACTICS.FOCUS_FIRE ? bossEnemy.id : null,
+        tick: tickCounter,
+      });
+      lastDecisions = squadOut.companionDecisions;
+
+      // 依据协战产出的标准 IControlInput 推动 3 队友坐标
+      for (const [id, dec] of Object.entries(lastDecisions)) {
+        const m = membersById[id];
+        const cmd = dec.command;
+        const speed = 3.8;
+        const nx = m.position.x + cmd.moveX * speed * dt;
+        const nz = m.position.z + cmd.moveZ * speed * dt;
+        const g = nav.worldToGrid(nx, nz);
+        if (nav.isWalkable(g.gx, g.gz)) {
+          m.position.x = nx;
+          m.position.z = nz;
+        }
+        m.yawRadians = cmd.aimYawRadians;
+      }
+
+      // 推进 180 群怪沿 FlowField 绕障收敛
+      flowSolver.stepCrowdAgents(crowdAgents, dt, {
+        defaultSpeedMetersPerSec: 4.8,
+        separationRadiusMeters: 0.85,
+        separationStrength: 0.72,
+      });
+    }
+
+    // 渲染批处理辅助（将所有矩形与线条收集为 Float32Array，零 GC 抖动）
+    const triVerts = new Float32Array(260000);
+    const lineVerts = new Float32Array(120000);
+    let triCount = 0;
+    let lineCount = 0;
+
+    function pushQuad(x0, z0, x1, z1, r, g, b, a) {
+      let o = triCount * 6;
+      const pts = [
+        [x0, z0], [x1, z0], [x1, z1],
+        [x0, z0], [x1, z1], [x0, z1],
+      ];
+      for (let i = 0; i < 6; i += 1) {
+        triVerts[o] = pts[i][0];
+        triVerts[o + 1] = pts[i][1];
+        triVerts[o + 2] = r;
+        triVerts[o + 3] = g;
+        triVerts[o + 4] = b;
+        triVerts[o + 5] = a;
+        o += 6;
+      }
+      triCount += 6;
+    }
+
+    function pushLine(x0, z0, x1, z1, r, g, b, a) {
+      let o = lineCount * 6;
+      lineVerts[o] = x0;
+      lineVerts[o + 1] = z0;
+      lineVerts[o + 2] = r;
+      lineVerts[o + 3] = g;
+      lineVerts[o + 4] = b;
+      lineVerts[o + 5] = a;
+      lineVerts[o + 6] = x1;
+      lineVerts[o + 7] = z1;
+      lineVerts[o + 8] = r;
+      lineVerts[o + 9] = g;
+      lineVerts[o + 10] = b;
+      lineVerts[o + 11] = a;
+      lineCount += 2;
+    }
+
+    function renderFrame() {
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const w = Math.floor(window.innerWidth * dpr);
+      const h = Math.floor(window.innerHeight * dpr);
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.clearColor(0.04, 0.055, 0.08, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+      triCount = 0;
+      lineCount = 0;
+
+      const origin = nav.getOrigin();
+      const centerX = origin.x + GRID_W * 0.5;
+      const centerZ = origin.z + GRID_H * 0.5;
+
+      // 1. 导航网格底板 + 障碍墙 + 高代价火区 + 流场方向箭头
+      for (let gz = 0; gz < GRID_H; gz += 1) {
+        for (let gx = 0; gx < GRID_W; gx += 1) {
+          const cost = nav.getCellCost(gx, gz);
+          const wx0 = origin.x + gx + 0.04;
+          const wz0 = origin.z + gz + 0.04;
+          const wx1 = origin.x + gx + 0.96;
+          const wz1 = origin.z + gz + 0.96;
+          if (cost >= NAV_CELL_BLOCKED) {
+            pushQuad(wx0, wz0, wx1, wz1, 0.25, 0.30, 0.38, 1.0);
+          } else if (cost > 1) {
+            pushQuad(wx0, wz0, wx1, wz1, 0.78, 0.42, 0.08, 0.72);
+          } else {
+            pushQuad(wx0, wz0, wx1, wz1, 0.075, 0.10, 0.145, 1.0);
+            if ((gx + gz) % 2 === 0) {
+              const cx = origin.x + gx + 0.5;
+              const cz = origin.z + gz + 0.5;
+              const flow = flowSolver.sampleFlowAtWorld(cx, cz);
+              if (flow.reachable && (flow.x !== 0 || flow.z !== 0)) {
+                pushLine(cx, cz, cx + flow.x * 0.38, cz + flow.z * 0.38, 0.22, 0.72, 0.96, 0.35);
+              }
+            }
+          }
+        }
+      }
+
+      // 2. 流场双目标信标
+      for (const t of flowTargets) {
+        pushQuad(t.x - 0.6, t.z - 0.6, t.x + 0.6, t.z + 0.6, 0.15, 0.85, 0.55, 0.55);
+      }
+
+      // 3. A* 平滑路径折线
+      if (aStarResult.found && aStarResult.path.length > 1) {
+        for (let i = 0; i < aStarResult.path.length - 1; i += 1) {
+          const p0 = aStarResult.path[i];
+          const p1 = aStarResult.path[i + 1];
+          pushLine(p0.x, p0.z, p1.x, p1.z, 0.2, 0.92, 0.58, 0.95);
+          pushQuad(p0.x - 0.22, p0.z - 0.22, p0.x + 0.22, p0.z + 0.22, 0.2, 0.92, 0.58, 1.0);
+        }
+      }
+
+      // 4. 180 名 FlowField 群怪
+      for (let i = 0; i < crowdAgents.length; i += 1) {
+        const a = crowdAgents[i];
+        pushQuad(a.x - 0.24, a.z - 0.24, a.x + 0.24, a.z + 0.24, 0.97, 0.44, 0.44, 0.92);
+      }
+
+      // 5. Boss 标定目标
+      pushQuad(
+        bossEnemy.position.x - 0.58,
+        bossEnemy.position.z - 0.58,
+        bossEnemy.position.x + 0.58,
+        bossEnemy.position.z + 0.58,
+        0.95, 0.22, 0.45, 1.0
+      );
+
+      // 6. 四主角小队（队长金黄，3 协战队友青/绿/橙）
+      const leaderId = squadDirector.getLeaderId();
+      const memberColors = {
+        lin_chuan: [0.98, 0.80, 0.15, 1.0],
+        osen: [0.22, 0.74, 0.97, 1.0],
+        shen_yuan: [0.20, 0.83, 0.60, 1.0],
+        wang_meng: [0.98, 0.57, 0.24, 1.0],
+      };
+      for (const [id, m] of Object.entries(membersById)) {
+        const isLeader = id === leaderId;
+        const half = isLeader ? 0.58 : 0.44;
+        const col = isLeader ? [0.98, 0.82, 0.16, 1.0] : memberColors[id];
+        pushQuad(
+          m.position.x - half,
+          m.position.z - half,
+          m.position.x + half,
+          m.position.z + half,
+          col[0], col[1], col[2], col[3]
+        );
+        // 朝向线
+        pushLine(
+          m.position.x,
+          m.position.z,
+          m.position.x + Math.sin(m.yawRadians) * 1.1,
+          m.position.z + Math.cos(m.yawRadians) * 1.1,
+          1.0, 1.0, 1.0, 0.9
+        );
+      }
+
+      // 计算自适应正交视口缩放（向右侧偏移避开左上角 HUD）
+      const aspect = canvas.width / Math.max(1, canvas.height);
+      const viewHalfH = GRID_H * 0.58;
+      const viewHalfW = viewHalfH * aspect;
+      const scaleX = 1.0 / viewHalfW;
+      const scaleY = 1.0 / viewHalfH;
+      const offsetX = -centerX + 5.5;
+      const offsetZ = -centerZ;
+
+      gl.useProgram(prog);
+      gl.uniform2f(uScaleLoc, scaleX, scaleY);
+      gl.uniform2f(uOffsetLoc, offsetX, offsetZ);
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+
+      gl.bufferData(gl.ARRAY_BUFFER, triVerts.subarray(0, triCount * 6), gl.DYNAMIC_DRAW);
+      gl.drawArrays(gl.TRIANGLES, 0, triCount);
+
+      gl.bufferData(gl.ARRAY_BUFFER, lineVerts.subarray(0, lineCount * 6), gl.DYNAMIC_DRAW);
+      gl.drawArrays(gl.LINES, 0, lineCount);
+
+      gl.bindVertexArray(null);
+      updateHud();
+    }
+
+    function updateHud() {
+      const leaderId = squadDirector.getLeaderId();
+      const decList = Object.values(lastDecisions);
+      const behaviors = decList.map((d) => d.activeBehavior);
+      const uniqueBehaviors = [...new Set(behaviors)].join(' / ') || 'init';
+      const curCrowdDist = computeCrowdAvgDist();
+
+      document.getElementById('metricSquad').textContent = `${leaderId} / ${decList.length} AI`;
+      document.getElementById('metricBehavior').textContent = `${tacticOrder[tacticIdx]} · ${uniqueBehaviors}`;
+      document.getElementById('metricAStar').textContent = `${aStarResult.path.length} 拐点 / cost ${aStarResult.totalCost}`;
+      document.getElementById('metricCrowd').textContent = `${crowdAgents.length} 怪 · ${initialCrowdDist.toFixed(1)}m → ${curCrowdDist.toFixed(1)}m`;
+      document.getElementById('metricDrift').textContent =
+        originShiftCount > 0 ? `第 ${originShiftCount} 次 · 误差 ${lastDriftDelta.toFixed(6)}` : '待验证 (0.000000)';
+    }
+
+    document.getElementById('btnTactic').addEventListener('click', () => {
+      tacticIdx = (tacticIdx + 1) % tacticOrder.length;
+      squadDirector.setSquadTactic(tacticOrder[tacticIdx]);
+      document.getElementById('btnTactic').textContent = `切换战术: ${tacticOrder[tacticIdx]}`;
+    });
+
+    document.getElementById('btnLeader').addEventListener('click', () => {
+      leaderIdx = (leaderIdx + 1) % heroOrder.length;
+      squadDirector.setLeader(heroOrder[leaderIdx]);
+    });
+
+    document.getElementById('btnLowHp').addEventListener('click', () => {
+      lowHpDrill = !lowHpDrill;
+      document.getElementById('btnLowHp').textContent = lowHpDrill ? '恢复满血状态' : '低血撤离演练';
+    });
+
+    document.getElementById('btnOriginShift').addEventListener('click', () => {
+      applyOriginShiftTest();
+    });
+
+    // 预推进 40 帧使首屏即可见清晰分流绕障态势
+    for (let i = 0; i < 40; i += 1) {
+      stepSimulation(1 / 30);
+    }
+
+    window.__AI_DEMO__ = {
+      stepFrames(n = 60) {
+        for (let i = 0; i < n; i += 1) stepSimulation(1 / 30);
+        renderFrame();
+      },
+      switchLeader() {
+        leaderIdx = (leaderIdx + 1) % heroOrder.length;
+        squadDirector.setLeader(heroOrder[leaderIdx]);
+        stepSimulation(1 / 30);
+        renderFrame();
+        return squadDirector.getLeaderId();
+      },
+      triggerOriginShiftCheck() {
+        const delta = applyOriginShiftTest();
+        renderFrame();
+        return delta;
+      },
+      getStats() {
+        return {
+          leaderId: squadDirector.getLeaderId(),
+          companionCount: Object.keys(lastDecisions).length,
+          companionBehaviors: Object.fromEntries(
+            Object.entries(lastDecisions).map(([k, v]) => [k, v.activeBehavior])
+          ),
+          aStarFound: aStarResult.found,
+          aStarWaypoints: aStarResult.path.length,
+          crowdCount: crowdAgents.length,
+          initialCrowdDist: Number(initialCrowdDist.toFixed(3)),
+          currentCrowdDist: Number(computeCrowdAvgDist().toFixed(3)),
+          originShiftCount,
+          lastDriftDelta,
+        };
+      },
+    };
+
+    let lastTs = performance.now();
+    function loop(now) {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      stepSimulation(dt);
+      renderFrame();
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
