@@ -1,0 +1,1032 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine gpu-driven-render (Phase 1+2+3) — WebGPU Compute+drawIndirect / Hi-Z / 群怪蒙皮双轨实机验证页</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #070b12;
+      --panel: rgba(11, 17, 27, 0.92);
+      --border: #25384d;
+      --accent: #38bdf8;
+      --ok: #34d399;
+      --amber: #f59e0b;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      overflow: hidden;
+      user-select: none;
+    }
+    #viewportCanvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      cursor: grab;
+    }
+    .hud-panel {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      z-index: 20;
+      width: 446px;
+      max-height: calc(100vh - 24px);
+      overflow-y: auto;
+      padding: 14px 16px;
+      border-radius: 10px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(8px);
+      font-size: 12px;
+      line-height: 1.45;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+    }
+    .hud-panel h1 {
+      margin: 0 0 4px;
+      font-size: 15px;
+      color: var(--accent);
+    }
+    .subtitle {
+      margin: 0 0 10px;
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    button {
+      cursor: pointer;
+      padding: 5px 9px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #172436;
+      color: var(--text);
+      font-size: 11px;
+    }
+    button:hover { border-color: var(--accent); }
+    button.active {
+      border-color: var(--accent);
+      background: #155e75;
+      color: #ecfeff;
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: 175px 1fr;
+      gap: 4px 10px;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(148, 163, 184, 0.16);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+    }
+    .metrics .label { color: var(--muted); }
+    .metrics .value { color: var(--ok); text-align: right; }
+    .metrics .value.amber { color: var(--amber); }
+    .legend {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(148, 163, 184, 0.16);
+      font-size: 11px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="viewportCanvas"></canvas>
+
+  <aside class="hud-panel">
+    <h1>FTEngine gpu-driven-render (Phase 1+2+3)</h1>
+    <p class="subtitle">64-Tri 莫顿 Meshlet + Compute 视锥/背面锥/Hi-Z 遮挡 + 500 活体群怪蒙皮 + 阴影 Pass 复用</p>
+
+    <div class="controls">
+      <button id="btnMeshletColors" class="active" type="button">Meshlet 分块染色: 开</button>
+      <button id="btnCellFilter" class="active" type="button">田字 2×2 粗剔: 开</button>
+      <button id="btnFrustum" class="active" type="button">视锥 6 面剔除: 开</button>
+      <button id="btnBackfaceCone" class="active" type="button">背面法线锥剔除: 开</button>
+      <button id="btnHiZ" class="active" type="button">Hi-Z 遮挡剔除: 开</button>
+      <button id="btnFreezeCull" type="button">上帝视角检视剔除</button>
+    </div>
+
+    <div class="metrics">
+      <span class="label">当前运行轨道</span>
+      <span class="value amber" id="metricBackend">-</span>
+
+      <span class="label">资产去重 / 场景+群怪实例</span>
+      <span class="value" id="metricAssets">-</span>
+
+      <span class="label">场景总三角面 / 可见三角面</span>
+      <span class="value" id="metricTris">-</span>
+
+      <span class="label">总 Meshlet / 可见 Meshlet</span>
+      <span class="value" id="metricMeshlets">-</span>
+
+      <span class="label">田字 / 视锥 / 背面 / Hi-Z</span>
+      <span class="value" id="metricBreakdown">-</span>
+
+      <span class="label">500 群怪可见 / 阴影 Pass</span>
+      <span class="value amber" id="metricCrowdShadow">-</span>
+
+      <span class="label">总剔除率</span>
+      <span class="value amber" id="metricCullRatio">-</span>
+
+      <span class="label">DrawCall (GPU-Driven vs 常规)</span>
+      <span class="value" id="metricDrawCalls">-</span>
+
+      <span class="label">默认透明策略 / .mlet.bin</span>
+      <span class="value" id="metricMeta">-</span>
+    </div>
+
+    <div class="legend">
+      操作：左键拖拽旋转观察视角，滚轮拉近/拉远；开启「上帝视角检视剔除」可冻结主相机视锥并拉高俯视，直观看到视锥外与背面 Meshlet 实时消失！
+    </div>
+  </aside>
+
+  <script type="module">
+    import {
+      MATERIAL_BUCKETS,
+      MESHLET_FIXED_INDEX_COUNT,
+      WGSL_MESHLET_CULL_COMPUTE,
+      WGSL_MESHLET_VERTEX_PULLING_RENDER,
+      WGSL_RESET_INDIRECT_COMPUTE,
+      buildMeshletsFromGeometry,
+      composeTrsMat4,
+      createGpuDrivenSceneRenderer,
+      createHiZOcclusionPyramid,
+      createSkinnedMeshletCrowdController,
+      createTwoPhaseOcclusionTracker,
+      decodeMeshletAssetBinary,
+      encodeMeshletAssetBinary,
+      projectSphereToScreenBounds,
+    } from '../gpu-driven-render/index.js';
+
+    const canvas = document.getElementById('viewportCanvas');
+
+    // =========================================================================
+    // 1. 生成确定性废土高模测试资产（Opaque PBR 穹顶堡垒 + AlphaTest 铁丝网栏栅）
+    //    并现场演练 .mlet.bin 离线二进制编码/解码无损往返
+    // =========================================================================
+    function createUvSphereGeo(radius, wSeg, hSeg) {
+      const positions = [];
+      const normals = [];
+      const uvs = [];
+      const indices = [];
+      for (let y = 0; y <= hSeg; y += 1) {
+        const v = y / hSeg;
+        const phi = v * Math.PI;
+        for (let x = 0; x <= wSeg; x += 1) {
+          const u = x / wSeg;
+          const theta = u * Math.PI * 2;
+          const nx = -Math.cos(theta) * Math.sin(phi);
+          const ny = Math.cos(phi);
+          const nz = Math.sin(theta) * Math.sin(phi);
+          positions.push(nx * radius, ny * radius + radius, nz * radius);
+          normals.push(nx, ny, nz);
+          uvs.push(u, v);
+        }
+      }
+      const row = wSeg + 1;
+      for (let y = 0; y < hSeg; y += 1) {
+        for (let x = 0; x < wSeg; x += 1) {
+          const a = y * row + x;
+          const b = a + row;
+          const c = b + 1;
+          const d = a + 1;
+          if (y !== 0) indices.push(a, b, d);
+          if (y !== hSeg - 1) indices.push(b, c, d);
+        }
+      }
+      return {
+        positions: new Float32Array(positions),
+        normals: new Float32Array(normals),
+        uvs: new Float32Array(uvs),
+        indices: new Uint32Array(indices),
+      };
+    }
+
+    function createFencePanelGeo(width = 4.0, height = 2.6, segX = 8, segY = 6) {
+      const positions = [];
+      const normals = [];
+      const uvs = [];
+      const indices = [];
+      for (let y = 0; y <= segY; y += 1) {
+        const v = y / segY;
+        for (let x = 0; x <= segX; x += 1) {
+          const u = x / segX;
+          positions.push((u - 0.5) * width, v * height, 0);
+          normals.push(0, 0, 1);
+          uvs.push(u, v);
+        }
+      }
+      const row = segX + 1;
+      for (let y = 0; y < segY; y += 1) {
+        for (let x = 0; x < segX; x += 1) {
+          const a = y * row + x;
+          const b = a + row;
+          const c = b + 1;
+          const d = a + 1;
+          indices.push(a, d, b, b, d, c);
+        }
+      }
+      return {
+        positions: new Float32Array(positions),
+        normals: new Float32Array(normals),
+        uvs: new Float32Array(uvs),
+        indices: new Uint32Array(indices),
+      };
+    }
+
+    const domeMeshletAsset = buildMeshletsFromGeometry(createUvSphereGeo(2.4, 24, 16), {
+      materialBucket: MATERIAL_BUCKETS.OPAQUE_PBR,
+    });
+    const domeBinaryBytes = encodeMeshletAssetBinary(domeMeshletAsset);
+    const decodedDomeAsset = decodeMeshletAssetBinary(domeBinaryBytes);
+
+    const fenceMeshletAsset = buildMeshletsFromGeometry(createFencePanelGeo(4.2, 2.5, 8, 6), {
+      materialBucket: MATERIAL_BUCKETS.ALPHA_TEST,
+      alphaCutoff: 0.5,
+      doubleSided: true,
+    });
+
+    const gpuScene = createGpuDrivenSceneRenderer();
+    gpuScene.registerAsset('wasteland_dome', decodedDomeAsset);
+    gpuScene.registerAsset('chainlink_fence', fenceMeshletAsset);
+
+    // 在 4x4 田字格内铺设 160 座废土穹顶堡垒 + 32 段镂空铁丝网（总三角面 > 118,000，仅 2 份去重资产）
+    let instSeq = 0;
+    for (let gx = -2; gx < 2; gx += 1) {
+      for (let gz = -2; gz < 2; gz += 1) {
+        const cellKey = `${gx},${gz}`;
+        for (let k = 0; k < 10; k += 1) {
+          instSeq += 1;
+          const x = gx * 48 + (k % 5) * 9.0 + 4.5;
+          const z = gz * 48 + Math.floor(k / 5) * 20.0 + 8.0;
+          const scale = 0.8 + ((instSeq * 17) % 10) * 0.04;
+          gpuScene.addInstance({
+            instanceId: `dome_${instSeq}`,
+            assetId: 'wasteland_dome',
+            cellKey,
+            worldMatrix: composeTrsMat4({ x, y: 0, z }, (instSeq * 0.53) % (Math.PI * 2), scale),
+            colorRgb: [0.46 + (k % 3) * 0.08, 0.50, 0.56],
+          });
+        }
+        // 每个田字格 2 段 AlphaTest 铁丝网
+        for (let f = 0; f < 2; f += 1) {
+          instSeq += 1;
+          const x = gx * 48 + 14 + f * 16;
+          const z = gz * 48 + 16;
+          gpuScene.addInstance({
+            instanceId: `fence_${instSeq}`,
+            assetId: 'chainlink_fence',
+            cellKey,
+            worldMatrix: composeTrsMat4({ x, y: 0, z }, f * 0.6, 1),
+            colorRgb: [0.74, 0.68, 0.52],
+          });
+        }
+      }
+    }
+
+    const ACTIVE_TIANZI_CELLS = ['0,0', '1,0', '0,1', '1,1'];
+    gpuScene.setActiveCells(ACTIVE_TIANZI_CELLS);
+
+    // Phase 2: 构建 Hi-Z 深度金字塔与两阶段防闪帧追踪器
+    const hiZPyramid = createHiZOcclusionPyramid(128, 64);
+    const twoPhaseTracker = createTwoPhaseOcclusionTracker();
+
+    // Phase 3: 部署 500 只活体废土群怪（SkinnedMeshletCrowdPass，对齐 anim-texture 50 骨纹理布局）
+    const crowdController = createSkinnedMeshletCrowdController({
+      boneCount: 50,
+      totalFrames: 120,
+      defaultAnimPadMeters: 0.45,
+    });
+    crowdController.registerCharacterArchetype('wasteland_raider', createUvSphereGeo(0.75, 10, 8));
+    let raiderSeq = 0;
+    for (let gx = -2; gx < 2; gx += 1) {
+      for (let gz = -2; gz < 2; gz += 1) {
+        const cellKey = `${gx},${gz}`;
+        for (let k = 0; k < 32; k += 1) {
+          if (raiderSeq >= 500) break;
+          raiderSeq += 1;
+          crowdController.addAgent({
+            agentId: `raider_${raiderSeq}`,
+            archetypeId: 'wasteland_raider',
+            cellKey,
+            position: {
+              x: gx * 48 + (k % 8) * 5.2 + 3.0,
+              y: 0,
+              z: gz * 48 + Math.floor(k / 8) * 9.0 + 4.0,
+            },
+            phaseSeconds: (raiderSeq * 0.17) % 2.0,
+          });
+        }
+      }
+    }
+    crowdController.setActiveCells(ACTIVE_TIANZI_CELLS);
+
+    // =========================================================================
+    // 2. 相机与数学工具（兼容 WebGPU [0,1] 与 WebGL [-1,1] 投影）
+    // =========================================================================
+    function mat4Mul(a, b) {
+      const out = new Float32Array(16);
+      for (let c = 0; c < 4; c += 1) {
+        for (let r = 0; r < 4; r += 1) {
+          out[c * 4 + r] =
+            a[0 * 4 + r] * b[c * 4 + 0] +
+            a[1 * 4 + r] * b[c * 4 + 1] +
+            a[2 * 4 + r] * b[c * 4 + 2] +
+            a[3 * 4 + r] * b[c * 4 + 3];
+        }
+      }
+      return out;
+    }
+
+    function mat4Perspective(fovRad, aspect, near, far, zeroToOne = false) {
+      const f = 1 / Math.tan(fovRad * 0.5);
+      const nf = 1 / (near - far);
+      const m = new Float32Array(16);
+      m[0] = f / aspect;
+      m[5] = f;
+      m[11] = -1;
+      if (zeroToOne) {
+        m[10] = far * nf;
+        m[14] = far * near * nf;
+      } else {
+        m[10] = (far + near) * nf;
+        m[14] = 2 * far * near * nf;
+      }
+      return m;
+    }
+
+    function mat4LookAt(eye, target) {
+      let zx = eye.x - target.x;
+      let zy = eye.y - target.y;
+      let zz = eye.z - target.z;
+      const zLen = Math.hypot(zx, zy, zz) || 1;
+      zx /= zLen; zy /= zLen; zz /= zLen;
+
+      let xx = zz;
+      let xy = 0;
+      let xz = -zx;
+      const xLen = Math.hypot(xx, xy, xz) || 1;
+      xx /= xLen; xz /= xLen;
+
+      const yx = zy * xz - zz * xy;
+      const yy = zz * xx - zx * xz;
+      const yz = zx * xy - zy * xx;
+
+      const m = new Float32Array(16);
+      m[0] = xx; m[4] = xy; m[8]  = xz; m[12] = -(xx * eye.x + xy * eye.y + xz * eye.z);
+      m[1] = yx; m[5] = yy; m[9]  = yz; m[13] = -(yx * eye.x + yy * eye.y + yz * eye.z);
+      m[2] = zx; m[6] = zy; m[10] = zz; m[14] = -(zx * eye.x + zy * eye.y + zz * eye.z);
+      m[15] = 1;
+      return m;
+    }
+
+    // 交互控制状态
+    const uiState = {
+      meshletColorDebug: true,
+      enableCellFilter: true,
+      enableFrustum: true,
+      enableBackfaceCone: true,
+      enableHiZ: true,
+      freezeCullCamera: false,
+      orbitYaw: 0.45,
+      orbitPitch: 0.34,
+      orbitDistance: 36,
+      target: { x: 24, y: 2.5, z: 24 },
+      frozenCullCam: null,
+    };
+
+    let dragging = false;
+    let lastPtrX = 0;
+    let lastPtrY = 0;
+    canvas.addEventListener('pointerdown', (e) => {
+      dragging = true;
+      lastPtrX = e.clientX;
+      lastPtrY = e.clientY;
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      uiState.orbitYaw -= (e.clientX - lastPtrX) * 0.006;
+      uiState.orbitPitch = Math.max(0.1, Math.min(1.35, uiState.orbitPitch + (e.clientY - lastPtrY) * 0.005));
+      lastPtrX = e.clientX;
+      lastPtrY = e.clientY;
+    });
+    window.addEventListener('pointerup', () => { dragging = false; });
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      uiState.orbitDistance = Math.max(10, Math.min(110, uiState.orbitDistance + e.deltaY * 0.04));
+    }, { passive: false });
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    function bindToggleButton(id, labelPrefix, propKey, onChange) {
+      const btn = document.getElementById(id);
+      btn.addEventListener('click', () => {
+        uiState[propKey] = !uiState[propKey];
+        btn.classList.toggle('active', uiState[propKey]);
+        if (labelPrefix) {
+          btn.textContent = `${labelPrefix}: ${uiState[propKey] ? '开' : '关'}`;
+        }
+        if (onChange) onChange(uiState[propKey]);
+      });
+    }
+    bindToggleButton('btnMeshletColors', 'Meshlet 分块染色', 'meshletColorDebug');
+    bindToggleButton('btnCellFilter', '田字 2×2 粗剔', 'enableCellFilter', (on) => {
+      gpuScene.setActiveCells(on ? ACTIVE_TIANZI_CELLS : null);
+      crowdController.setActiveCells(on ? ACTIVE_TIANZI_CELLS : null);
+    });
+    bindToggleButton('btnFrustum', '视锥 6 面剔除', 'enableFrustum');
+    bindToggleButton('btnBackfaceCone', '背面法线锥剔除', 'enableBackfaceCone');
+    bindToggleButton('btnHiZ', 'Hi-Z 遮挡剔除', 'enableHiZ');
+    bindToggleButton('btnFreezeCull', null, 'freezeCullCamera', (frozen) => {
+      const btn = document.getElementById('btnFreezeCull');
+      btn.textContent = frozen ? '恢复实时剔除相机' : '上帝视角检视剔除';
+      if (frozen) {
+        uiState.frozenCullCam = computeOrbitCamera(false);
+        uiState.orbitPitch = 1.05;
+        uiState.orbitDistance = 76;
+      } else {
+        uiState.frozenCullCam = null;
+        uiState.orbitPitch = 0.34;
+        uiState.orbitDistance = 36;
+      }
+    });
+
+    function computeOrbitCamera(zeroToOne) {
+      const aspect = canvas.width / Math.max(1, canvas.height);
+      const cp = Math.cos(uiState.orbitPitch);
+      const sp = Math.sin(uiState.orbitPitch);
+      const eye = {
+        x: uiState.target.x + Math.sin(uiState.orbitYaw) * cp * uiState.orbitDistance,
+        y: uiState.target.y + sp * uiState.orbitDistance,
+        z: uiState.target.z + Math.cos(uiState.orbitYaw) * cp * uiState.orbitDistance,
+      };
+      const view = mat4LookAt(eye, uiState.target);
+      const proj = mat4Perspective((56 * Math.PI) / 180, aspect, 0.25, 180, zeroToOne);
+      return {
+        position: eye,
+        viewProjectionMatrix: mat4Mul(proj, view),
+        isZeroToOneDepth: zeroToOne,
+      };
+    }
+
+    // =========================================================================
+    // 3. 双轨渲染后端初始化：优先尝试原生 WebGPU (Compute + drawIndirect)，失败自动降级 WebGL2
+    // =========================================================================
+    let activeRenderTrack = 'webgl2';
+    let webgpuCtx = null;
+    let glCtx = null;
+
+    async function tryInitWebGpuBackend() {
+      if (!('gpu' in navigator) || !navigator.gpu) return null;
+      try {
+        const adapter = await navigator.gpu.requestAdapter();
+        if (!adapter) return null;
+        const device = await adapter.requestDevice();
+        const context = canvas.getContext('webgpu');
+        if (!context) return null;
+        const format = navigator.gpu.getPreferredCanvasFormat();
+        context.configure({ device, format, alphaMode: 'opaque' });
+
+        const resetModule = device.createShaderModule({ code: WGSL_RESET_INDIRECT_COMPUTE });
+        const cullModule = device.createShaderModule({ code: WGSL_MESHLET_CULL_COMPUTE });
+        const renderModule = device.createShaderModule({ code: WGSL_MESHLET_VERTEX_PULLING_RENDER });
+
+        const resetPipeline = device.createComputePipeline({
+          layout: 'auto',
+          compute: { module: resetModule, entryPoint: 'main' },
+        });
+        const cullPipeline = device.createComputePipeline({
+          layout: 'auto',
+          compute: { module: cullModule, entryPoint: 'main' },
+        });
+        const opaquePipeline = device.createRenderPipeline({
+          layout: 'auto',
+          vertex: { module: renderModule, entryPoint: 'vsMain' },
+          fragment: {
+            module: renderModule,
+            entryPoint: 'fsOpaqueAndAlphaTest',
+            targets: [{ format }],
+          },
+          primitive: { topology: 'triangle-list', cullMode: 'back' },
+          depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+        });
+        const alphaTestPipeline = device.createRenderPipeline({
+          layout: 'auto',
+          vertex: { module: renderModule, entryPoint: 'vsMain' },
+          fragment: {
+            module: renderModule,
+            entryPoint: 'fsOpaqueAndAlphaTest',
+            targets: [{ format }],
+          },
+          primitive: { topology: 'triangle-list', cullMode: 'none' },
+          depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+        });
+
+        const frameUniformBuf = device.createBuffer({
+          size: 96,
+          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+        });
+        const cullUniformBuf = device.createBuffer({
+          size: 128,
+          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+        });
+
+        return {
+          device,
+          context,
+          format,
+          resetPipeline,
+          cullPipeline,
+          opaquePipeline,
+          alphaTestPipeline,
+          frameUniformBuf,
+          cullUniformBuf,
+          depthTex: null,
+          depthW: 0,
+          depthH: 0,
+          uploadedPackVersion: -1,
+          gpuBuffers: null,
+        };
+      } catch {
+        return null;
+      }
+    }
+
+    function syncWebGpuBuffers(ctx, packed) {
+      if (ctx.uploadedPackVersion === packed.version && ctx.gpuBuffers) return;
+      const { device } = ctx;
+      if (ctx.gpuBuffers) {
+        ctx.gpuBuffers.vertexBuf.destroy();
+        ctx.gpuBuffers.indexBuf.destroy();
+        ctx.gpuBuffers.meshletBuf.destroy();
+        ctx.gpuBuffers.instanceBuf.destroy();
+        for (const b of Object.values(ctx.gpuBuffers.buckets)) {
+          b.activeWorkBuf.destroy();
+          b.visibleWorkBuf.destroy();
+          b.indirectBuf.destroy();
+        }
+      }
+
+      const makeStorage = (typedArr, extraUsage = 0) => {
+        const size = Math.max(16, (typedArr.byteLength + 15) & ~15);
+        const buf = device.createBuffer({
+          size,
+          usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | extraUsage,
+        });
+        device.queue.writeBuffer(buf, 0, typedArr);
+        return buf;
+      };
+
+      const vertexBuf = makeStorage(packed.globalVertices);
+      const indexBuf = makeStorage(packed.globalIndices);
+      const meshletBuf = makeStorage(packed.meshletDescriptorWords);
+      const instanceBuf = makeStorage(packed.instanceDescriptorFloats);
+
+      const buckets = {};
+      for (const bucketId of [MATERIAL_BUCKETS.OPAQUE_PBR, MATERIAL_BUCKETS.ALPHA_TEST]) {
+        const workEntry = packed.workListsByBucket[bucketId];
+        const workCount = workEntry.workCount;
+        const activeWorkBuf = makeStorage(workEntry.data);
+        const visibleWorkBuf = device.createBuffer({
+          size: Math.max(16, workCount * 8),
+          usage: GPUBufferUsage.STORAGE,
+        });
+        const indirectBuf = device.createBuffer({
+          size: 16,
+          usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST,
+        });
+        device.queue.writeBuffer(indirectBuf, 0, new Uint32Array([MESHLET_FIXED_INDEX_COUNT, 0, 0, 0]));
+
+        const resetBindGroup = device.createBindGroup({
+          layout: ctx.resetPipeline.getBindGroupLayout(0),
+          entries: [{ binding: 0, resource: { buffer: indirectBuf } }],
+        });
+        const cullBindGroup = device.createBindGroup({
+          layout: ctx.cullPipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: ctx.cullUniformBuf } },
+            { binding: 1, resource: { buffer: meshletBuf } },
+            { binding: 2, resource: { buffer: instanceBuf } },
+            { binding: 3, resource: { buffer: activeWorkBuf } },
+            { binding: 4, resource: { buffer: visibleWorkBuf } },
+            { binding: 5, resource: { buffer: indirectBuf } },
+          ],
+        });
+        const pipeline = bucketId === MATERIAL_BUCKETS.ALPHA_TEST ? ctx.alphaTestPipeline : ctx.opaquePipeline;
+        const renderBindGroup = device.createBindGroup({
+          layout: pipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: ctx.frameUniformBuf } },
+            { binding: 1, resource: { buffer: vertexBuf } },
+            { binding: 2, resource: { buffer: indexBuf } },
+            { binding: 3, resource: { buffer: meshletBuf } },
+            { binding: 4, resource: { buffer: instanceBuf } },
+            { binding: 5, resource: { buffer: visibleWorkBuf } },
+          ],
+        });
+
+        buckets[bucketId] = {
+          bucketId,
+          workCount,
+          activeWorkBuf,
+          visibleWorkBuf,
+          indirectBuf,
+          resetBindGroup,
+          cullBindGroup,
+          renderBindGroup,
+          pipeline,
+        };
+      }
+
+      ctx.gpuBuffers = { vertexBuf, indexBuf, meshletBuf, instanceBuf, buckets };
+      ctx.uploadedPackVersion = packed.version;
+    }
+
+    function renderFrameWebGpu(ctx, viewCam, cullCam, framePlan) {
+      syncWebGpuBuffers(ctx, framePlan.packedPool);
+      const { device } = ctx;
+      if (!ctx.depthTex || ctx.depthW !== canvas.width || ctx.depthH !== canvas.height) {
+        if (ctx.depthTex) ctx.depthTex.destroy();
+        ctx.depthTex = device.createTexture({
+          size: [canvas.width, canvas.height],
+          format: 'depth24plus',
+          usage: GPUTextureUsage.RENDER_ATTACHMENT,
+        });
+        ctx.depthW = canvas.width;
+        ctx.depthH = canvas.height;
+      }
+
+      // 上传渲染帧 Uniform (96B)
+      const frameData = new Float32Array(24);
+      frameData.set(viewCam.viewProjectionMatrix, 0);
+      frameData.set([0.55, 0.85, 0.45, uiState.meshletColorDebug ? 0.72 : 0.0], 16);
+      frameData.set([viewCam.position.x, viewCam.position.y, viewCam.position.z, 0.0], 20);
+      device.queue.writeBuffer(ctx.frameUniformBuf, 0, frameData);
+
+      const encoder = device.createCommandEncoder();
+
+      // 逐材质桶执行 Reset -> Cull Compute（零 CPU 回读填充 IndirectBuffer）
+      for (const b of Object.values(ctx.gpuBuffers.buckets)) {
+        if (b.workCount <= 0) continue;
+        const cullBuf = new ArrayBuffer(128);
+        const f32 = new Float32Array(cullBuf);
+        const u32 = new Uint32Array(cullBuf);
+        f32.set(framePlan.frustumPlanes, 0);
+        f32[24] = cullCam.position.x;
+        f32[25] = cullCam.position.y;
+        f32[26] = cullCam.position.z;
+        f32[27] = b.workCount;
+        u32[28] = uiState.enableFrustum ? 1 : 0;
+        u32[29] = uiState.enableBackfaceCone ? 1 : 0;
+        u32[30] = 0;
+        u32[31] = 0;
+        device.queue.writeBuffer(ctx.cullUniformBuf, 0, cullBuf);
+
+        const cPass = encoder.beginComputePass();
+        cPass.setPipeline(ctx.resetPipeline);
+        cPass.setBindGroup(0, b.resetBindGroup);
+        cPass.dispatchWorkgroups(1);
+        cPass.setPipeline(ctx.cullPipeline);
+        cPass.setBindGroup(0, b.cullBindGroup);
+        cPass.dispatchWorkgroups(Math.ceil(b.workCount / 64));
+        cPass.end();
+      }
+
+      // Render Pass：直接 drawIndirect！
+      const rPass = encoder.beginRenderPass({
+        colorAttachments: [
+          {
+            view: ctx.context.getCurrentTexture().createView(),
+            clearValue: { r: 0.045, g: 0.068, b: 0.105, a: 1.0 },
+            loadOp: 'clear',
+            storeOp: 'store',
+          },
+        ],
+        depthStencilAttachment: {
+          view: ctx.depthTex.createView(),
+          depthClearValue: 1.0,
+          depthLoadOp: 'clear',
+          depthStoreOp: 'store',
+        },
+      });
+
+      for (const b of Object.values(ctx.gpuBuffers.buckets)) {
+        if (b.workCount <= 0) continue;
+        rPass.setPipeline(b.pipeline);
+        rPass.setBindGroup(0, b.renderBindGroup);
+        rPass.drawIndirect(b.indirectBuf, 0);
+      }
+      rPass.end();
+      device.queue.submit([encoder.finish()]);
+    }
+
+    // =========================================================================
+    // 4. WebGL2 保底降级渲染器（与 WebGPU 共享同一份 Meshlet 池与同源剔除列表）
+    // =========================================================================
+    function initWebGl2FallbackBackend() {
+      const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
+      if (!gl) throw new Error('WebGPU 与 WebGL2 均不可用');
+
+      const vs = `#version 300 es
+        precision highp float;
+        layout(location = 0) in vec3 aPos;
+        layout(location = 1) in vec3 aNrm;
+        layout(location = 2) in vec2 aUv;
+        uniform mat4 uViewProj;
+        uniform mat4 uModel;
+        out vec3 vNrm;
+        out vec2 vUv;
+        void main() {
+          vNrm = normalize(mat3(uModel) * aNrm);
+          vUv = aUv;
+          gl_Position = uViewProj * (uModel * vec4(aPos, 1.0));
+        }
+      `;
+      const fs = `#version 300 es
+        precision highp float;
+        in vec3 vNrm;
+        in vec2 vUv;
+        uniform vec3 uColor;
+        uniform float uAlphaCutoff;
+        out vec4 fragColor;
+        void main() {
+          if (uAlphaCutoff > 0.01) {
+            vec2 cell = fract(vUv * 8.0) - vec2(0.5);
+            if (length(cell) < 0.24) discard;
+          }
+          vec3 n = normalize(vNrm);
+          float ndl = max(dot(n, normalize(vec3(0.55, 0.85, 0.45))), 0.0);
+          float hemi = n.y * 0.5 + 0.5;
+          fragColor = vec4(uColor * (0.30 + 0.70 * ndl + 0.16 * hemi), 1.0);
+        }
+      `;
+      const compile = (type, src) => {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+        return s;
+      };
+      const prog = gl.createProgram();
+      gl.attachShader(prog, compile(gl.VERTEX_SHADER, vs));
+      gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fs));
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+
+      const vao = gl.createVertexArray();
+      const vbo = gl.createBuffer();
+      const ibo = gl.createBuffer();
+
+      return {
+        gl,
+        prog,
+        vao,
+        vbo,
+        ibo,
+        uViewProj: gl.getUniformLocation(prog, 'uViewProj'),
+        uModel: gl.getUniformLocation(prog, 'uModel'),
+        uColor: gl.getUniformLocation(prog, 'uColor'),
+        uAlphaCutoff: gl.getUniformLocation(prog, 'uAlphaCutoff'),
+        uploadedPackVersion: -1,
+      };
+    }
+
+    function hashMeshletColorRgb(id) {
+      const h = (Math.imul(id, 747796405) + 2891336453) >>> 0;
+      const r = 0.25 + (((h >>> 16) & 255) / 255) * 0.72;
+      const g = 0.25 + (((h >>> 8) & 255) / 255) * 0.72;
+      const b = 0.25 + ((h & 255) / 255) * 0.72;
+      return [r, g, b];
+    }
+
+    function renderFrameWebGl2(ctx, viewCam, framePlan) {
+      const { gl } = ctx;
+      const packed = framePlan.packedPool;
+      if (ctx.uploadedPackVersion !== packed.version) {
+        gl.bindVertexArray(ctx.vao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, ctx.vbo);
+        gl.bufferData(gl.ARRAY_BUFFER, packed.globalVertices, gl.STATIC_DRAW);
+        const stride = 12 * 4;
+        gl.enableVertexAttribArray(0);
+        gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
+        gl.enableVertexAttribArray(1);
+        gl.vertexAttribPointer(1, 3, gl.FLOAT, false, stride, 4 * 4);
+        gl.enableVertexAttribArray(2);
+        gl.vertexAttribPointer(2, 2, gl.FLOAT, false, stride, 8 * 4);
+
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ctx.ibo);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, packed.globalIndices, gl.STATIC_DRAW);
+        ctx.uploadedPackVersion = packed.version;
+      }
+
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.enable(gl.DEPTH_TEST);
+      gl.clearColor(0.045, 0.068, 0.105, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.useProgram(ctx.prog);
+      gl.bindVertexArray(ctx.vao);
+      gl.uniformMatrix4fv(ctx.uViewProj, false, viewCam.viewProjectionMatrix);
+
+      const mletW = packed.meshletDescriptorWords;
+      const instF = packed.instanceDescriptorFloats;
+      const instW = packed.instanceDescriptorWords;
+
+      for (const bucketId of [MATERIAL_BUCKETS.OPAQUE_PBR, MATERIAL_BUCKETS.ALPHA_TEST]) {
+        const vis = framePlan.visibleByBucket[bucketId];
+        if (!vis || vis.visibleCount === 0) continue;
+        if (bucketId === MATERIAL_BUCKETS.ALPHA_TEST) {
+          gl.disable(gl.CULL_FACE);
+          gl.uniform1f(ctx.uAlphaCutoff, 0.5);
+        } else {
+          gl.enable(gl.CULL_FACE);
+          gl.uniform1f(ctx.uAlphaCutoff, 0.0);
+        }
+
+        for (let i = 0; i < vis.visibleCount; i += 1) {
+          const instIdx = vis.data[i * 2];
+          const mletIdx = vis.data[i * 2 + 1];
+          const iBase = instIdx * 24;
+          const mBase = mletIdx * 12;
+          const indexOffset = mletW[mBase + 9];
+          const triCount = mletW[mBase + 10];
+          const packedRgb = instW[iBase + 22];
+          const baseColor = [
+            ((packedRgb >>> 16) & 255) / 255,
+            ((packedRgb >>> 8) & 255) / 255,
+            (packedRgb & 255) / 255,
+          ];
+          const mc = hashMeshletColorRgb(mletIdx);
+          const mix = uiState.meshletColorDebug ? 0.72 : 0.0;
+          gl.uniform3f(
+            ctx.uColor,
+            baseColor[0] * (1 - mix) + mc[0] * mix,
+            baseColor[1] * (1 - mix) + mc[1] * mix,
+            baseColor[2] * (1 - mix) + mc[2] * mix
+          );
+          gl.uniformMatrix4fv(ctx.uModel, false, instF.subarray(iBase, iBase + 16));
+          gl.drawElements(gl.TRIANGLES, triCount * 3, gl.UNSIGNED_INT, indexOffset * 4);
+        }
+      }
+    }
+
+    // =========================================================================
+    // 5. 启动双轨主循环与 HUD / 自动化探针
+    // =========================================================================
+    const elBackend = document.getElementById('metricBackend');
+    const elAssets = document.getElementById('metricAssets');
+    const elTris = document.getElementById('metricTris');
+    const elMeshlets = document.getElementById('metricMeshlets');
+    const elBreakdown = document.getElementById('metricBreakdown');
+    const elCrowdShadow = document.getElementById('metricCrowdShadow');
+    const elCullRatio = document.getElementById('metricCullRatio');
+    const elDrawCalls = document.getElementById('metricDrawCalls');
+    const elMeta = document.getElementById('metricMeta');
+
+    function resizeCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.max(1, Math.floor(window.innerWidth * dpr));
+      const h = Math.max(1, Math.floor(window.innerHeight * dpr));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+    }
+    resizeCanvas();
+
+    webgpuCtx = await tryInitWebGpuBackend();
+    if (webgpuCtx) {
+      activeRenderTrack = 'webgpu';
+    } else {
+      activeRenderTrack = 'webgl2';
+      glCtx = initWebGl2FallbackBackend();
+    }
+
+    let latestFramePlan = null;
+    let latestCrowdPlan = null;
+    let frameCount = 0;
+
+    function rebuildFrameHiZFromFrontOccluders(cullCam) {
+      hiZPyramid.clear(1.0);
+      // 将视野前排最近的大型废土穹顶投影写入保守 Hi-Z 深度，模拟上帧主不透明深度图用于墙后剔除
+      const packed = gpuScene.bufferPool.packGpuBuffers();
+      const instF = packed.instanceDescriptorFloats;
+      for (let i = 0; i < packed.instances.length; i += 1) {
+        const inst = packed.instances[i];
+        if (inst.assetId !== 'wasteland_dome') continue;
+        if (uiState.enableCellFilter && !ACTIVE_TIANZI_CELLS.includes(inst.cellKey)) continue;
+        const base = i * 24;
+        const cx = instF[base + 12];
+        const cy = instF[base + 13] + 2.2;
+        const cz = instF[base + 14];
+        const dist = Math.hypot(cx - cullCam.position.x, cy - cullCam.position.y, cz - cullCam.position.z);
+        if (dist < 42) {
+          const proj = projectSphereToScreenBounds({ x: cx, y: cy, z: cz }, 1.65, cullCam.viewProjectionMatrix, cullCam.isZeroToOneDepth);
+          if (proj.valid && !proj.intersectsNearPlane) {
+            hiZPyramid.stampOccluderRectUv(proj.minU, proj.maxU, proj.minV, proj.maxV, Math.min(0.999, proj.minDepth01 + 0.008));
+          }
+        }
+      }
+      hiZPyramid.buildMipChain();
+    }
+
+    function tick() {
+      resizeCanvas();
+      const zeroToOne = activeRenderTrack === 'webgpu';
+      const viewCam = computeOrbitCamera(zeroToOne);
+      const cullCam = uiState.freezeCullCamera && uiState.frozenCullCam
+        ? { ...uiState.frozenCullCam, isZeroToOneDepth: zeroToOne }
+        : viewCam;
+
+      // 构造太阳光正交/广角阴影视锥复用剔除
+      const sunView = mat4LookAt({ x: 60, y: 95, z: 60 }, { x: 24, y: 0, z: 24 });
+      const sunProj = mat4Perspective((72 * Math.PI) / 180, 1.0, 2.0, 220, zeroToOne);
+      const sunCam = {
+        position: { x: 60, y: 95, z: 60 },
+        viewProjectionMatrix: mat4Mul(sunProj, sunView),
+        isZeroToOneDepth: zeroToOne,
+      };
+
+      if (uiState.enableHiZ) {
+        rebuildFrameHiZFromFrontOccluders(cullCam);
+      } else {
+        hiZPyramid.clear(1.0);
+      }
+
+      latestFramePlan = gpuScene.cullAndPrepareFrame(cullCam, {
+        enableFrustumCulling: uiState.enableFrustum,
+        enableBackfaceConeCulling: uiState.enableBackfaceCone,
+        hiZPyramid: uiState.enableHiZ ? hiZPyramid : null,
+        twoPhaseTracker,
+        sunShadowCameraState: sunCam,
+      });
+
+      crowdController.updateAnimations(1 / 60);
+      latestCrowdPlan = crowdController.cullMainAndShadowPasses(cullCam, {
+        hiZPyramid: uiState.enableHiZ ? hiZPyramid : null,
+        sunShadowCameraState: sunCam,
+      });
+
+      if (activeRenderTrack === 'webgpu' && webgpuCtx) {
+        renderFrameWebGpu(webgpuCtx, viewCam, cullCam, latestFramePlan);
+      } else if (glCtx) {
+        renderFrameWebGl2(glCtx, viewCam, latestFramePlan);
+      }
+
+      const s = latestFramePlan.stats;
+      const p = latestFramePlan.packedPool;
+      const cs = latestCrowdPlan.stats;
+      elBackend.textContent =
+        activeRenderTrack === 'webgpu'
+          ? 'WebGPU Compute + drawIndirect'
+          : 'WebGL2 自动降级 (同源 Meshlet+Hi-Z)';
+      elAssets.textContent = `${p.assetCount + 1} 资产 / ${p.instanceCount} 景 + ${cs.totalAgents} 怪`;
+      const totalSceneTris = 160 * decodedDomeAsset.triangleCount + 32 * fenceMeshletAsset.triangleCount;
+      elTris.textContent = `${totalSceneTris.toLocaleString()} / ${s.totalVisibleTriangles.toLocaleString()}`;
+      elMeshlets.textContent = `${s.totalRegisteredWorkItems} / ${s.totalVisibleMeshlets}`;
+      elBreakdown.textContent = `${s.cellCulledWorkItems} / ${s.frustumCulledCount} / ${s.backfaceConeCulledCount} / ${s.hiZOccludedCount}`;
+      elCrowdShadow.textContent = `${cs.mainVisibleMeshlets} 块 (1 DC) | 影 ${latestFramePlan.shadowPass.stats.totalVisibleMeshlets + cs.shadowVisibleMeshlets} 块`;
+      elCullRatio.textContent = `${(s.cullRatio * 100).toFixed(1)}%`;
+      const totalIndirectDcs = s.indirectDrawCalls + latestCrowdPlan.mainPass.drawCalls;
+      elDrawCalls.textContent = `${totalIndirectDcs} Indirect vs ${p.instanceCount + cs.totalAgents} 传统`;
+      elMeta.textContent = `${gpuScene.config.transparencyMode.toUpperCase()} | ${(domeBinaryBytes.byteLength / 1024).toFixed(1)}KB`;
+
+      frameCount += 1;
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+
+    window.__GPU_DRIVEN_DEMO__ = {
+      getState: () => ({
+        frameCount,
+        activeRenderTrack,
+        binaryAssetBytes: domeBinaryBytes.byteLength,
+        stats: latestFramePlan ? { ...latestFramePlan.stats } : null,
+        crowdStats: latestCrowdPlan ? { ...latestCrowdPlan.stats } : null,
+        shadowStats: latestFramePlan?.shadowPass ? { ...latestFramePlan.shadowPass.stats } : null,
+        poolStats: gpuScene.bufferPool.getStats(),
+      }),
+      setDebugFlags: (flags = {}) => {
+        if (flags.enableCellFilter !== undefined) {
+          uiState.enableCellFilter = Boolean(flags.enableCellFilter);
+          gpuScene.setActiveCells(uiState.enableCellFilter ? ACTIVE_TIANZI_CELLS : null);
+          crowdController.setActiveCells(uiState.enableCellFilter ? ACTIVE_TIANZI_CELLS : null);
+        }
+        if (flags.enableFrustum !== undefined) uiState.enableFrustum = Boolean(flags.enableFrustum);
+        if (flags.enableBackfaceCone !== undefined) uiState.enableBackfaceCone = Boolean(flags.enableBackfaceCone);
+        if (flags.enableHiZ !== undefined) uiState.enableHiZ = Boolean(flags.enableHiZ);
+      },
+    };
+  </script>
+</body>
+</html>

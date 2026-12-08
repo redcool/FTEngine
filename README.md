@@ -19,6 +19,7 @@
 | 构件目录 | 职责定位 | 状态 |
 | --- | --- | --- |
 | `box-render/` | 移植自 PowerXXX `Box` 系列的轻 3A 屏幕空间渲染构件：场景 `Color + Depth` RT 捕获、`BoxLighting`（3D 盒局部/全屏延迟体积光 + 改良 5-tap 深度法线重建）与 `BoxPostEffects`（单 Pass 五合一后效盒） | 已验收基线（`v0.0.1.1` / `T-20261205-006`） |
+| `gpu-driven-render/` | WebGPU GPU-Driven 软件 Meshlet 完整三期管线（Phase 1+2+3）：3D 莫顿 64-Tri 切分器与 `.mlet.bin` 资产级预切 + 异步缓存桥接、田字 2×2/100m 漂移、WGSL Compute（视锥/背面锥/Hi-Z 两阶段零闪帧遮挡 + `atomicAdd` `drawIndirect`）、`BoxRender` 深度/WBOIT 合成协同（默认 WBOIT + 预留排序 AlphaBlend）、`SkinnedMeshletCrowdPass` 千人群怪 `anim-texture` GPU 蒙皮 + 太阳光阴影 Pass 复用与 WebGL2 无缝降级 | 已完成全三期并推送基线（`v0.0.1.8`） |
 | `character-camera-rig/` | 跨项目复用的魂系零眩晕标准 3rd 背后相机（`damping=0` 中心直随 + 5 射线球体近似防穿墙 1 帧角色侧切入 + 滚轮缩放记忆 `desiredDistance` + 近距主角淡出提示 + 右键菜单默认拦截）、零依赖 `SkinnedMesh` 安全深拷贝与 `applySharedMaterialPreservingDoubleSide` 防破面、`HumanoidAnimationClipPlayer` 真实骨骼动画混合器（支持直连 `animationIntent` 含梯子停帧/倒播与程序化回退）、71/50 骨非 A 姿势驱动及高度感知 `WalkableSurfaceResolver`（坡道/楼顶/门洞/实体家具） | 已升级待 `PM_Ops` 验收（`v0.0.1.7` / `T-20261208-008`） |
 | `character-controller/` | 魂系（《艾尔登法环》/《黑暗之魂》级）通用角色控制器底座：`RollVelocityCurve` 分段防滑步翻滚速度曲线（前 52% 爆发覆无敌帧、后 `t>=0.75` 降至 `<15%` 并在 `t>=0.86` 归零）、`SoulsCharacterController`（10 状态机 + `0.18s` 输入缓冲 + 梯子正播/倒播/停帧动画同步 + 重力/离地 `>0.35m` 自动 `FALL`/分级 `LAND` 与跌落伤害 + `100m` 原点漂移）及 `CharacterGroundingAndSockets`（`groundObjectToFloorY` 幂等贴地 + `HandSocket` 武器手心校准） | 已交付待 `PM_Ops` 验收（`v0.0.1.7` / `T-20261208-008`） |
 | `prefab-assembly/` | 全工作室通用 Unity 风格 Prefab 构件系统（`PrefabValidator` 强制拦截无碰撞体实体与缺回退定义 + `PrefabRegistry` 一体化同步实例化、旋转碰撞体/可行走面/挂点变换、异步 GLB 热升级保留 `DoubleSide` 与 1 行挂载 `WalkableSurfaceResolver`） | 已验收基线（`v0.0.1.6` / `623d620` / `T-20261208-006`） |
@@ -31,12 +32,13 @@
 ## 验证
 
 ```powershell
-# 运行全部纯逻辑与契约 Node 单元测试（box-render + character-camera-rig + character-controller + traversal-optics-kit + procedural-assets + prefab-assembly）
-node --test .\box-render\BoxRender.test.mjs .\character-camera-rig\tests\CharacterCameraRig.test.mjs .\character-controller\CharacterController.test.mjs .\traversal-optics-kit\tests\TraversalOpticsKit.test.mjs .\procedural-assets\tests\ProceduralAssets.test.mjs .\prefab-assembly\PrefabAssembly.test.mjs
+# 运行全部纯逻辑与契约 Node 单元测试（box-render + gpu-driven-render + character-camera-rig + character-controller + traversal-optics-kit + procedural-assets + prefab-assembly）
+node --test .\box-render\BoxRender.test.mjs .\gpu-driven-render\GpuDrivenRender.test.mjs .\character-camera-rig\tests\CharacterCameraRig.test.mjs .\character-controller\CharacterController.test.mjs .\traversal-optics-kit\tests\TraversalOpticsKit.test.mjs .\procedural-assets\tests\ProceduralAssets.test.mjs .\prefab-assembly\PrefabAssembly.test.mjs
 
-# 启动零构建 WebGL2 浏览器实机验证页（默认端口 4181；支持 --no-commercial 干净降级验收）
+# 启动零构建 WebGL2 / WebGPU 浏览器实机验证页（默认端口 4181；支持 --no-commercial 干净降级验收）
 node .\examples\dev-server.mjs
 # BoxRender 验证页：http://127.0.0.1:4181/examples/box-render-demo.html
+# GPU-Driven Meshlet 双轨验证页：http://127.0.0.1:4181/examples/gpu-driven-meshlet-demo.html
 # Xeno 相机与 71 骨机甲验证页：http://127.0.0.1:4181/examples/character-camera-rig-demo.html
 # 魂系 3rd 相机与角色控制器验证页：http://127.0.0.1:4181/examples/souls-controller-demo.html
 # 攀爬/翻滚/哨塔望远镜验证页：http://127.0.0.1:4181/examples/traversal-optics-demo.html
