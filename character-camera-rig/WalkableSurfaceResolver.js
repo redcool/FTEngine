@@ -90,8 +90,55 @@ function intersectSegmentAabb(origin, dir, maxDistance, box) {
 }
 
 /**
- * 创建共用可行走坡道、楼顶平台与可进建筑门洞碰撞解析器。
- * @param {{ baseGroundY?: number, characterHeightMeters?: number, defaultStepHeightMeters?: number }} [options] - 基础配置。
+ * 2D 圆（角色半径）与圆柱体障碍的水平切向推离。
+ */
+function resolveCircleVsCylinderXZ(pos, radius, cyl) {
+  const dx = pos.x - cyl.x;
+  const dz = pos.z - cyl.z;
+  const minDist = radius + cyl.radius;
+  const distSq = dx * dx + dz * dz;
+  if (distSq >= minDist * minDist) return false;
+  if (distSq > 1e-8) {
+    const dist = Math.sqrt(distSq);
+    const push = minDist - dist;
+    pos.x += (dx / dist) * push;
+    pos.z += (dz / dist) * push;
+    return true;
+  }
+  pos.x += minDist;
+  return true;
+}
+
+/**
+ * 2D 圆（角色半径）与水平旋转 OBB（centerX, centerZ, halfX, halfZ, rotationY）的精确局部空间推离。
+ */
+function resolveCircleVsObbXZ(pos, radius, obb) {
+  const cosY = Math.cos(obb.rotationY);
+  const sinY = Math.sin(obb.rotationY);
+  const relX = pos.x - obb.centerX;
+  const relZ = pos.z - obb.centerZ;
+  // 转入 OBB 局部坐标（与绕 Y 旋转的逆变换一致）
+  const localPos = {
+    x: relX * cosY - relZ * sinY,
+    z: relX * sinY + relZ * cosY,
+  };
+  const localBox = {
+    minX: -obb.halfX,
+    maxX: obb.halfX,
+    minZ: -obb.halfZ,
+    maxZ: obb.halfZ,
+  };
+  const hit = resolveCircleVsAabbXZ(localPos, radius, localBox);
+  if (!hit) return false;
+  // 转回世界坐标
+  pos.x = obb.centerX + localPos.x * cosY + localPos.z * sinY;
+  pos.z = obb.centerZ - localPos.x * sinY + localPos.z * cosY;
+  return true;
+}
+
+/**
+ * 创建共用可行走坡道、楼顶平台、可进建筑门洞与高度感知实体家具碰撞解析器。
+ * @param {{ baseGroundY?: number, characterHeightMeters?: number, defaultStepHeightMeters?: number, solidObstacles?: object[] }} [options] - 基础配置。
  */
 export function createWalkableSurfaceResolver(options = {}) {
   const baseGroundY = sanitizeNumber(options.baseGroundY, 0);
@@ -102,6 +149,134 @@ export function createWalkableSurfaceResolver(options = {}) {
   const ramps = new Map();
   const walls = new Map();
   const interiorZones = new Map();
+  const solidObstacles = new Map();
+  let autoObstacleSeq = 0;
+
+  /**
+   * ④ 注册高度感知实体障碍物（家具/道具/箱柜，支持 AABB、旋转 OBB 与圆柱体）：
+   *   仅在角色垂直区间 [playerY, playerY + characterHeight] 与障碍物 [minY, maxY] 重叠时推离，
+   *   1 楼室内家具精准挡人、绝不误挡 2 楼/楼顶行走！
+   */
+  function addSolidObstacle(spec) {
+    if (!spec || typeof spec !== 'object') {
+      throw new Error('addSolidObstacle 需要传入合法障碍物对象');
+    }
+    autoObstacleSeq += 1;
+    const id =
+      typeof spec.id === 'string' && spec.id.trim()
+        ? spec.id.trim()
+        : `solid_obstacle_${autoObstacleSeq}`;
+    const minY = sanitizeNumber(spec.minY, baseGroundY);
+    const maxY = Math.max(minY + 0.05, sanitizeNumber(spec.maxY, minY + 1.2));
+    const blocksCamera = spec.blocksCamera !== false;
+
+    let record;
+    if (spec.type === 'cylinder' || (Number.isFinite(spec.radius) && !Number.isFinite(spec.minX))) {
+      const cx = sanitizeNumber(spec.x ?? spec.centerX, 0);
+      const cz = sanitizeNumber(spec.z ?? spec.centerZ, 0);
+      const radius = Math.max(0.05, sanitizeNumber(spec.radius, 0.5));
+      record = {
+        id,
+        type: 'cylinder',
+        x: cx,
+        z: cz,
+        radius,
+        minX: cx - radius,
+        maxX: cx + radius,
+        minZ: cz - radius,
+        maxZ: cz + radius,
+        minY,
+        maxY,
+        blocksCamera,
+      };
+    } else if (
+      Number.isFinite(spec.centerX) &&
+      Number.isFinite(spec.centerZ) &&
+      Number.isFinite(spec.halfX) &&
+      Number.isFinite(spec.halfZ) &&
+      Math.abs(sanitizeNumber(spec.rotationY, 0)) > 1e-4
+    ) {
+      const rotY = sanitizeNumber(spec.rotationY, 0);
+      const absCos = Math.abs(Math.cos(rotY));
+      const absSin = Math.abs(Math.sin(rotY));
+      const extX = spec.halfX * absCos + spec.halfZ * absSin;
+      const extZ = spec.halfX * absSin + spec.halfZ * absCos;
+      record = {
+        id,
+        type: 'obb',
+        centerX: sanitizeNumber(spec.centerX, 0),
+        centerZ: sanitizeNumber(spec.centerZ, 0),
+        halfX: Math.max(0.05, sanitizeNumber(spec.halfX, 0.5)),
+        halfZ: Math.max(0.05, sanitizeNumber(spec.halfZ, 0.5)),
+        rotationY: rotY,
+        minX: sanitizeNumber(spec.minX, spec.centerX - extX),
+        maxX: sanitizeNumber(spec.maxX, spec.centerX + extX),
+        minZ: sanitizeNumber(spec.minZ, spec.centerZ - extZ),
+        maxZ: sanitizeNumber(spec.maxZ, spec.centerZ + extZ),
+        minY,
+        maxY,
+        blocksCamera,
+      };
+    } else {
+      record = {
+        id,
+        type: 'box',
+        minX: Math.min(sanitizeNumber(spec.minX, 0), sanitizeNumber(spec.maxX, 0)),
+        maxX: Math.max(sanitizeNumber(spec.minX, 0), sanitizeNumber(spec.maxX, 0)),
+        minZ: Math.min(sanitizeNumber(spec.minZ, 0), sanitizeNumber(spec.maxZ, 0)),
+        maxZ: Math.max(sanitizeNumber(spec.minZ, 0), sanitizeNumber(spec.maxZ, 0)),
+        minY,
+        maxY,
+        blocksCamera,
+      };
+    }
+
+    solidObstacles.set(record.id, record);
+    return { ...record };
+  }
+
+  function addSolidObstacles(list) {
+    if (!Array.isArray(list)) return [];
+    return list.map((item) => addSolidObstacle(item));
+  }
+
+  function removeSolidObstacle(obstacleId) {
+    return solidObstacles.delete(obstacleId);
+  }
+
+  /**
+   * 一键将 PrefabRegistry.instantiate(...) 的产物全部物理体注册到当前解析器，确保视觉与碰撞 1:1 零脱节。
+   */
+  function registerPrefabInstance(prefabInstance) {
+    if (!prefabInstance || typeof prefabInstance !== 'object') {
+      throw new Error('registerPrefabInstance 需要有效的 Prefab 实例对象');
+    }
+    const registeredObstacleIds = [];
+    const registeredSurfaceIds = [];
+
+    if (Array.isArray(prefabInstance.worldColliders)) {
+      for (const collider of prefabInstance.worldColliders) {
+        const added = addSolidObstacle(collider);
+        registeredObstacleIds.push(added.id);
+      }
+    }
+    if (Array.isArray(prefabInstance.worldWalkableSurfaces)) {
+      for (const surf of prefabInstance.worldWalkableSurfaces) {
+        if (surf.type === 'ramp') {
+          const added = registerRamp(surf);
+          registeredSurfaceIds.push(added.id);
+        } else if (surf.type === 'walkablePlatform') {
+          const added = registerPlatform(surf);
+          registeredSurfaceIds.push(added.id);
+        }
+      }
+    }
+    return { registeredObstacleIds, registeredSurfaceIds };
+  }
+
+  if (Array.isArray(options.solidObstacles)) {
+    addSolidObstacles(options.solidObstacles);
+  }
 
   /**
    * ① 注册水平平台 / 楼顶（支持站在顶面，亦支持从楼板下方进入室内）。
@@ -476,6 +651,23 @@ export function createWalkableSurfaceResolver(options = {}) {
             collidedWallIds.add(platform.id);
           }
         }
+
+        // 高度感知实体障碍物（室内家具/箱柜/柱子）：仅当 [effectiveFootY, charHeadMaxY] 与障碍 [minY, maxY] 重叠时阻挡
+        const obstacleFootY = effectiveFootY + 0.02;
+        for (const obstacle of solidObstacles.values()) {
+          if (obstacle.maxY <= obstacleFootY || obstacle.minY >= charHeadMaxY) continue;
+          let hit = false;
+          if (obstacle.type === 'cylinder') {
+            hit = resolveCircleVsCylinderXZ(cursor, safeRadius, obstacle);
+          } else if (obstacle.type === 'obb') {
+            hit = resolveCircleVsObbXZ(cursor, safeRadius, obstacle);
+          } else {
+            hit = resolveCircleVsAabbXZ(cursor, safeRadius, obstacle);
+          }
+          if (hit) {
+            collidedWallIds.add(obstacle.id);
+          }
+        }
       }
 
       // 更新当前步脚下坡道/楼顶/地面高度
@@ -544,6 +736,15 @@ export function createWalkableSurfaceResolver(options = {}) {
       }
     }
 
+    for (const obstacle of solidObstacles.values()) {
+      if (!obstacle.blocksCamera) continue;
+      const hitDist = intersectSegmentAabb(origin, dir, maxDistance, obstacle);
+      if (hitDist !== null && (closestHitDist === null || hitDist < closestHitDist)) {
+        closestHitDist = hitDist;
+        closestObstacleId = obstacle.id;
+      }
+    }
+
     if (closestHitDist === null) return null;
 
     return {
@@ -590,6 +791,19 @@ export function createWalkableSurfaceResolver(options = {}) {
       zone.minZ += dz;
       zone.maxZ += dz;
     }
+    for (const obstacle of solidObstacles.values()) {
+      obstacle.minX += dx;
+      obstacle.maxX += dx;
+      obstacle.minZ += dz;
+      obstacle.maxZ += dz;
+      if (obstacle.type === 'cylinder') {
+        obstacle.x += dx;
+        obstacle.z += dz;
+      } else if (obstacle.type === 'obb') {
+        obstacle.centerX += dx;
+        obstacle.centerZ += dz;
+      }
+    }
   }
 
   function getDebugGeometrySnapshot() {
@@ -598,6 +812,7 @@ export function createWalkableSurfaceResolver(options = {}) {
       ramps: Array.from(ramps.values()).map((r) => ({ ...r, start: { ...r.start }, end: { ...r.end } })),
       walls: Array.from(walls.values()).map((w) => ({ ...w })),
       interiorZones: Array.from(interiorZones.values()).map((z) => ({ ...z })),
+      solidObstacles: Array.from(solidObstacles.values()).map((o) => ({ ...o })),
     };
   }
 
@@ -606,6 +821,10 @@ export function createWalkableSurfaceResolver(options = {}) {
     registerRamp,
     registerWallSegment,
     registerEnterableBuilding,
+    addSolidObstacle,
+    addSolidObstacles,
+    removeSolidObstacle,
+    registerPrefabInstance,
     resolveWalkableFloorAt,
     resolveCharacterMove,
     raycastCameraObstacle,

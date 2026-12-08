@@ -239,3 +239,95 @@ export function cloneSkinnedHierarchy(sourceRoot, options = {}) {
 
   return clonedRoot;
 }
+
+const doubleSidedMaterialCache = new WeakMap();
+
+/**
+ * 为角色/模型子树统一替换共享图集材质时，自动检测并保留原网格的 doubleSided / THREE.DoubleSide 特性：
+ *   - 原材质为 DoubleSide 的网格改用缓存派生双面材质（同一 baseMaterial 全局最多仅派生 1 份，零显存暴涨），
+ *     彻底根治 Synty 衣服/衣领/披风薄片背面镂空破面；
+ *   - 原材质为 FrontSide 的网格保持原单面共享材质不变，不额外增加光栅化开销。
+ * @param {object} rootNode - 目标模型根节点。
+ * @param {object} baseMaterial - 基础共享材质（需支持 clone() 或浅拷贝）。
+ * @param {object} [threeNamespace] - 可选 Three.js 命名空间（用于读取 THREE.DoubleSide，默认 2）。
+ * @returns {{ totalMeshCount: number, doubleSidedMeshCount: number, frontSidedMeshCount: number, doubleSidedMaterial: object | null }} 统计结果。
+ */
+export function applySharedMaterialPreservingDoubleSide(
+  rootNode,
+  baseMaterial,
+  threeNamespace = null
+) {
+  if (!rootNode || !baseMaterial) {
+    return {
+      totalMeshCount: 0,
+      doubleSidedMeshCount: 0,
+      frontSidedMeshCount: 0,
+      doubleSidedMaterial: null,
+    };
+  }
+
+  const doubleSideValue =
+    threeNamespace && typeof threeNamespace.DoubleSide === 'number'
+      ? threeNamespace.DoubleSide
+      : 2;
+
+  function getOrCreateDoubleSidedMaterial() {
+    if (doubleSidedMaterialCache.has(baseMaterial)) {
+      return doubleSidedMaterialCache.get(baseMaterial);
+    }
+    const derived =
+      typeof baseMaterial.clone === 'function'
+        ? baseMaterial.clone()
+        : { ...baseMaterial };
+    derived.side = doubleSideValue;
+    if ('needsUpdate' in derived) {
+      derived.needsUpdate = true;
+    }
+    doubleSidedMaterialCache.set(baseMaterial, derived);
+    return derived;
+  }
+
+  function isMaterialDoubleSided(mat) {
+    if (!mat || typeof mat !== 'object') return false;
+    return mat.side === doubleSideValue || mat.doubleSided === true || mat.userData?.doubleSided === true;
+  }
+
+  const nodes = collectNodesPreOrder(rootNode);
+  let totalMeshCount = 0;
+  let doubleSidedMeshCount = 0;
+  let frontSidedMeshCount = 0;
+  let cachedDoubleSided = null;
+
+  for (const node of nodes) {
+    if (!node || (!node.isMesh && !node.isSkinnedMesh)) continue;
+    totalMeshCount += 1;
+
+    if (Array.isArray(node.material)) {
+      let hasDouble = false;
+      node.material = node.material.map((origMat) => {
+        if (isMaterialDoubleSided(origMat)) {
+          hasDouble = true;
+          cachedDoubleSided = getOrCreateDoubleSidedMaterial();
+          return cachedDoubleSided;
+        }
+        return baseMaterial;
+      });
+      if (hasDouble) doubleSidedMeshCount += 1;
+      else frontSidedMeshCount += 1;
+    } else if (isMaterialDoubleSided(node.material)) {
+      cachedDoubleSided = getOrCreateDoubleSidedMaterial();
+      node.material = cachedDoubleSided;
+      doubleSidedMeshCount += 1;
+    } else {
+      node.material = baseMaterial;
+      frontSidedMeshCount += 1;
+    }
+  }
+
+  return {
+    totalMeshCount,
+    doubleSidedMeshCount,
+    frontSidedMeshCount,
+    doubleSidedMaterial: cachedDoubleSided,
+  };
+}

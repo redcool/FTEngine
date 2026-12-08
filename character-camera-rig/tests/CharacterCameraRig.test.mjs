@@ -10,11 +10,16 @@ import { fileURLToPath } from 'node:url';
 import {
   CAMERA_RIG_MODES,
   DEFAULT_SYNTY_MECH_71_RIG_PROFILE,
+  LOCOMOTION_STATES,
+  applySharedMaterialPreservingDoubleSide,
+  attachCameraOrbitInput,
   cloneSkinnedHierarchy,
   createBipedalMechAnimator,
+  createHumanoidAnimationClipPlayer,
   createThirdPersonFollowCamera,
   createWalkableSurfaceResolver,
   diagnoseSkinnedRig,
+  sanitizeAnimationClipForSkeleton,
 } from '../index.js';
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
@@ -634,4 +639,179 @@ test('WalkableSurfaceResolver 支持坡道 y(x,z) 平滑登顶、可进建筑门
   );
   assert.equal(shiftedEnter.isInsideBuilding, true);
   assert.equal(shiftedEnter.insideZoneId, 'zone_outpost_interior');
+});
+
+test('attachCameraOrbitInput v0.0.1.6 修复右键弹窗：requireRightButton=false 默认拦截 contextmenu', () => {
+  const listeners = new Map();
+  const mockDom = {
+    addEventListener(type, fn) { listeners.set(type, fn); },
+    removeEventListener(type) { listeners.delete(type); },
+  };
+  const mockCamera = { rotateByDelta() {}, zoomByDelta() {} };
+
+  // 默认 requireRightButton: false -> 必须阻止浏览器原生右键菜单弹出
+  const handle = attachCameraOrbitInput(mockDom, mockCamera, { requireRightButton: false });
+  let prevented = false;
+  listeners.get('contextmenu')({ preventDefault() { prevented = true; } });
+  assert.equal(prevented, true, 'requireRightButton=false 时 contextmenu 必须调用 preventDefault()');
+  handle.dispose();
+
+  // 仅当显式传入 allowContextMenu: true 时才放行
+  const allowHandle = attachCameraOrbitInput(mockDom, mockCamera, {
+    requireRightButton: false,
+    allowContextMenu: true,
+  });
+  let preventedWhenAllowed = false;
+  listeners.get('contextmenu')({ preventDefault() { preventedWhenAllowed = true; } });
+  assert.equal(preventedWhenAllowed, false);
+  allowHandle.dispose();
+});
+
+test('HumanoidAnimationClipPlayer 骨名规范化、Root/Hips 水平根位移剥离、状态跨淡融合与无 Clip 优雅回退', () => {
+  const root = new MockObject3D('HeroRoot');
+  const arm = new MockObject3D('Armature');
+  arm.scale = { x: 0.01, y: 0.01, z: 0.01 };
+  root.add(arm);
+  for (const name of ['Root', 'Hips', 'Spine_01', 'Spine_03', 'Thumb_01.001', 'UpperLeg_L', 'UpperLeg_R']) {
+    const b = new MockObject3D(name);
+    if (name === 'Hips') b.position.set(0, 87.6, 0);
+    arm.add(b);
+  }
+
+  // 1. 验证骨名前缀剥离、Blender .001 别名重映射与 Hips 水平 X/Z 根位移剥离（保留 Y 轴自然起伏）
+  const rawWalkClip = {
+    name: 'walk_forward',
+    duration: 1.1,
+    tracks: [
+      {
+        name: 'mixamorig:Hips.position',
+        times: new Float32Array([0, 0.5, 1.0]),
+        values: new Float32Array([0, 85, 0, 12, 82, 48, 25, 85, 96]),
+      },
+      {
+        name: 'Armature/Thumb_01_1.quaternion',
+        times: new Float32Array([0, 1]),
+        values: new Float32Array([0, 0, 0, 1, 0, 0.1, 0, 0.99]),
+      },
+    ],
+  };
+  const sanitized = sanitizeAnimationClipForSkeleton(rawWalkClip, root);
+  assert.equal(sanitized.matchedTrackCount, 2);
+  assert.equal(sanitized.strippedRootMotionTracks, 1);
+  assert.equal(sanitized.clip.tracks[0].name, 'Hips.position');
+  assert.equal(sanitized.clip.tracks[1].name, 'Thumb_01.001.quaternion');
+  // 水平 X/Z 锁定在 0，垂直 Y 起伏 85 -> 82 -> 85 完整保留！
+  assert.equal(sanitized.clip.tracks[0].values[3], 0);
+  assert.equal(sanitized.clip.tracks[0].values[4], 82);
+  assert.equal(sanitized.clip.tracks[0].values[5], 0);
+  assert.equal(sanitized.clip.tracks[0].values[8], 0);
+
+  // 2. Mock Three.js AnimationMixer 验证 idle -> walk -> run 平滑 crossFadeTo 与自适应 timeScale
+  const fadeLog = [];
+  let mixerStopped = false;
+  let mixerUncached = false;
+  class MockAction {
+    constructor(clip) { this.clip = clip; this.timeScale = 1; this.weight = 1; this.playing = false; }
+    reset() { return this; }
+    setEffectiveWeight(w) { this.weight = w; return this; }
+    setEffectiveTimeScale(s) { this.timeScale = s; return this; }
+    play() { this.playing = true; return this; }
+    crossFadeTo(target, duration) { fadeLog.push({ from: this.clip.name, to: target.clip.name, duration }); }
+  }
+  class MockAnimationMixer {
+    constructor() { this.elapsed = 0; }
+    clipAction(clip) { return new MockAction(clip); }
+    update(dt) { this.elapsed += dt; }
+    stopAllAction() { mixerStopped = true; }
+    uncacheRoot() { mixerUncached = true; }
+  }
+
+  const manifestPath = path.resolve(
+    testDir,
+    '..',
+    '..',
+    '..',
+    'SharedAssets',
+    'animations',
+    'synty-locomotion',
+    'manifest.json'
+  );
+  const loadedManifest = existsSync(manifestPath)
+    ? JSON.parse(readFileSync(manifestPath, 'utf8'))
+    : null;
+
+  const idleClip = { name: 'idle_standing', duration: 1.83, tracks: [{ name: 'Hips.quaternion', times: new Float32Array([0]), values: new Float32Array([0, 0, 0, 1]) }] };
+  const runClip = { name: 'run_forward', duration: 0.76, tracks: [{ name: 'Hips.quaternion', times: new Float32Array([0]), values: new Float32Array([0, 0, 0, 1]) }] };
+
+  const clipPlayer = createHumanoidAnimationClipPlayer(root, {
+    clips: [idleClip, rawWalkClip, runClip],
+    manifest: loadedManifest,
+    threeNamespace: { AnimationMixer: MockAnimationMixer },
+    crossFadeSeconds: 0.22,
+  });
+
+  assert.equal(clipPlayer.getMode(), 'clip');
+  let snap = clipPlayer.update(0.016, { moveSpeed: 0 });
+  assert.equal(snap.currentState, LOCOMOTION_STATES.IDLE);
+
+  snap = clipPlayer.update(0.016, { moveSpeed: 2.6 });
+  assert.equal(snap.currentState, LOCOMOTION_STATES.WALK);
+  assert.ok(snap.timeScale > 1.0);
+
+  snap = clipPlayer.update(0.016, { moveSpeed: 4.9 });
+  assert.equal(snap.currentState, LOCOMOTION_STATES.RUN);
+  assert.equal(fadeLog.length, 2);
+  assert.equal(fadeLog[0].from, 'idle_standing');
+  assert.equal(fadeLog[0].to, 'walk_forward');
+  assert.equal(fadeLog[1].to, 'run_forward');
+
+  clipPlayer.dispose();
+  assert.equal(mixerStopped, true);
+  assert.equal(mixerUncached, true);
+
+  // 3. 无商业动画包（--no-commercial）无缝降级为 procedural_fallback
+  const fallbackPlayer = createHumanoidAnimationClipPlayer(root, { clips: [] });
+  assert.equal(fallbackPlayer.getMode(), 'procedural_fallback');
+  const fbSnap = fallbackPlayer.update(0.016, { moveSpeed: 3.0 });
+  assert.equal(fbSnap.mode, 'procedural_fallback');
+  assert.equal(fbSnap.currentState, LOCOMOTION_STATES.WALK);
+  fallbackPlayer.dispose();
+});
+
+test('applySharedMaterialPreservingDoubleSide 保留 DoubleSide 防破面且不破坏 FrontSide 网格并缓存复用', () => {
+  const mockThree = { FrontSide: 0, DoubleSide: 2 };
+  let baseCloneCount = 0;
+  const sharedAtlasMaterial = {
+    name: 'SharedAtlasMat',
+    side: mockThree.FrontSide,
+    clone() {
+      baseCloneCount += 1;
+      return { ...this, name: `${this.name}_DoubleSide`, needsUpdate: false };
+    },
+  };
+
+  const charRoot = new MockObject3D('CharacterWithCape');
+  const bodyMesh = new MockSkinnedMesh('BodyMesh');
+  bodyMesh.material = { side: mockThree.FrontSide };
+  const capeMesh = new MockSkinnedMesh('CapeMesh');
+  capeMesh.material = { side: mockThree.DoubleSide };
+  const collarMesh = new MockSkinnedMesh('CollarMesh');
+  collarMesh.material = { side: mockThree.DoubleSide };
+  charRoot.add(bodyMesh);
+  charRoot.add(capeMesh);
+  charRoot.add(collarMesh);
+
+  const report = applySharedMaterialPreservingDoubleSide(charRoot, sharedAtlasMaterial, mockThree);
+  assert.equal(report.totalMeshCount, 3);
+  assert.equal(report.frontSidedMeshCount, 1);
+  assert.equal(report.doubleSidedMeshCount, 2);
+
+  // FrontSide 网格保持原共享材质不被污染
+  assert.equal(bodyMesh.material, sharedAtlasMaterial);
+  assert.equal(bodyMesh.material.side, mockThree.FrontSide);
+  // 两个 DoubleSide 网格均保留 DoubleSide，且共享同一份缓存派生材质（baseMaterial 仅 clone 1 次，零显存暴涨）
+  assert.equal(capeMesh.material.side, mockThree.DoubleSide);
+  assert.equal(collarMesh.material.side, mockThree.DoubleSide);
+  assert.equal(capeMesh.material, collarMesh.material);
+  assert.equal(baseCloneCount, 1);
 });

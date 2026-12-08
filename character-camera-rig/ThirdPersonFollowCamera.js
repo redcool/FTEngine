@@ -689,6 +689,8 @@ export function attachCameraOrbitInput(domElement, cameraController, options = {
   const pitchSensitivity = sanitizeNumber(options.pitchSensitivity, 0.0042);
   const zoomSensitivity = sanitizeNumber(options.zoomSensitivity, 0.006);
   const requireRightButton = Boolean(options.requireRightButton ?? false);
+  // 默认一律屏蔽画布原生右键菜单（避免左/右键自由拖拽旋转时误弹浏览器菜单），仅在显式 allowContextMenu: true 时放行
+  const allowContextMenu = Boolean(options.allowContextMenu ?? false);
 
   const activePointers = new Map();
   let previousPinchDistance = 0;
@@ -740,7 +742,7 @@ export function attachCameraOrbitInput(domElement, cameraController, options = {
   }
 
   function onContextMenu(event) {
-    if (requireRightButton) {
+    if (!allowContextMenu) {
       event.preventDefault();
     }
   }
