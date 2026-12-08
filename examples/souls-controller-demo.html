@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.0.1.7 魂系第三人称摄影机与角色控制器实机验证页</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080d14;
+      --panel: rgba(11, 17, 27, 0.92);
+      --border: #26394f;
+      --accent: #38bdf8;
+      --amber: #f59e0b;
+      --ok: #34d399;
+      --danger: #f87171;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      overflow: hidden;
+      user-select: none;
+    }
+    #viewportCanvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      cursor: grab;
+    }
+    .hud-panel {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      z-index: 20;
+      width: 432px;
+      max-height: calc(100vh - 24px);
+      overflow-y: auto;
+      padding: 14px 16px;
+      border-radius: 10px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(8px);
+      font-size: 12px;
+      line-height: 1.45;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+    }
+    .hud-panel h1 {
+      margin: 0 0 4px;
+      font-size: 15px;
+      color: var(--accent);
+    }
+    .subtitle {
+      margin: 0 0 10px;
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .section-label {
+      margin: 8px 0 5px;
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 6px;
+    }
+    button {
+      cursor: pointer;
+      padding: 5px 9px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #182536;
+      color: var(--text);
+      font-size: 11px;
+    }
+    button:hover { border-color: var(--accent); }
+    button.active {
+      border-color: var(--accent);
+      background: #155e75;
+      color: #ecfeff;
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: 162px 1fr;
+      gap: 4px 10px;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(148, 163, 184, 0.16);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+    }
+    .metrics .label { color: var(--muted); }
+    .metrics .value { color: var(--ok); text-align: right; }
+    .metrics .value.amber { color: var(--amber); }
+    .metrics .value.danger { color: var(--danger); }
+    .curve-bar-wrap {
+      margin-top: 8px;
+      padding: 8px;
+      border-radius: 6px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(56, 189, 248, 0.2);
+    }
+    .curve-bar-track {
+      height: 10px;
+      width: 100%;
+      border-radius: 99px;
+      background: #0f172a;
+      overflow: hidden;
+      margin-top: 4px;
+    }
+    .curve-bar-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #38bdf8, #34d399);
+      transition: width 40ms linear;
+    }
+    .legend {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(148, 163, 184, 0.16);
+      font-size: 11px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="viewportCanvas"></canvas>
+
+  <aside class="hud-panel">
+    <h1>FTEngine v0.0.1.7 魂系相机 &amp; 角色控制器</h1>
+    <p class="subtitle">零眩晕 5 射线防穿墙 + 滚轮缩放记忆 + 翻滚防滑步曲线 + 梯子同步 + 离地 FALL/LAND 物理</p>
+
+    <div class="section-label">场景一键验收动作</div>
+    <div class="controls">
+      <button id="btnRollTest" type="button">触发防滑步翻滚</button>
+      <button id="btnLadderTest" type="button">上梯攀爬/停梯</button>
+      <button id="btnFallTest" type="button">3.2m 高台下落</button>
+      <button id="btnWallCamTest" type="button">室内墙体防穿墙</button>
+      <button id="btnZoomIn" type="button">滚轮拉近 (-1.5m)</button>
+      <button id="btnZoomOut" type="button">滚轮拉远 (+1.5m)</button>
+      <button id="btnReset" type="button">复位至门口</button>
+    </div>
+
+    <div class="curve-bar-wrap">
+      <div style="display:flex;justify-content:space-between;font-size:11px;">
+        <span>翻滚速度曲线实时倍率 C(t)</span>
+        <span id="metricRollCurve" style="color:#38bdf8;">0.00 / 8.20 m/s</span>
+      </div>
+      <div class="curve-bar-track">
+        <div class="curve-bar-fill" id="rollCurveFill"></div>
+      </div>
+    </div>
+
+    <div class="metrics">
+      <span class="label">角色状态 / 归一化进度</span>
+      <span class="value" id="metricState">-</span>
+
+      <span class="label">位置 (x, y, z) / 速度</span>
+      <span class="value" id="metricPos">-</span>
+
+      <span class="label">animIntent (state / rate)</span>
+      <span class="value amber" id="metricIntent">-</span>
+
+      <span class="label">梯子状态 / 进度</span>
+      <span class="value" id="metricLadder">-</span>
+
+      <span class="label">最近跌落 (高度 / 等级)</span>
+      <span class="value" id="metricFall">-</span>
+
+      <span class="label">相机距离 (当前 / 期望)</span>
+      <span class="value" id="metricCamDist">-</span>
+
+      <span class="label">5射线遮挡 / 主角淡出</span>
+      <span class="value" id="metricWallPull">-</span>
+
+      <span class="label">NPC 贴地校验 / 武器挂点</span>
+      <span class="value" id="metricGrounding">-</span>
+    </div>
+
+    <div class="legend">
+      操作：WASD 移动 / Shift 疾跑 / Space 翻滚 / J 攻击（0.18s 输入缓冲） / E 爬梯 / 鼠标拖拽旋转镜头（右键已禁用弹窗）/ 滚轮拉近拉远。
+    </div>
+  </aside>
+
+  <script type="module">
+    import {
+      attachThirdPersonCameraInput,
+      createThirdPersonFollowCamera,
+      createWalkableSurfaceResolver,
+    } from '../character-camera-rig/index.js';
+    import {
+      SOULS_CHARACTER_STATES,
+      attachWeaponToHandSocket,
+      createSoulsCharacterController,
+      groundObjectToFloorY,
+    } from '../character-controller/index.js';
+
+    const canvas = document.getElementById('viewportCanvas');
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
+    if (!gl) {
+      throw new Error('当前环境不支持 WebGL2');
+    }
+
+    // =========================================================================
+    // 1. 轻量原生 WebGL2 渲染管线（零外网 CDN / 零构建）
+    // =========================================================================
+    const VERT_SRC = `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec3 aPosition;
+      layout(location = 1) in vec3 aNormal;
+      uniform mat4 uViewProj;
+      uniform mat4 uModel;
+      out vec3 vWorldPos;
+      out vec3 vWorldNormal;
+      void main() {
+        vec4 wp = uModel * vec4(aPosition, 1.0);
+        vWorldPos = wp.xyz;
+        vWorldNormal = mat3(uModel) * aNormal;
+        gl_Position = uViewProj * wp;
+      }
+    `;
+
+    const FRAG_SRC = `#version 300 es
+      precision highp float;
+      in vec3 vWorldPos;
+      in vec3 vWorldNormal;
+      uniform vec3 uBaseColor;
+      uniform vec3 uEmissive;
+      uniform float uIsFloor;
+      uniform float uOpacity;
+      out vec4 fragColor;
+      void main() {
+        vec3 N = normalize(vWorldNormal);
+        vec3 sun = normalize(vec3(0.55, 0.85, 0.45));
+        float ndl = max(dot(N, sun), 0.0);
+        float hemi = N.y * 0.5 + 0.5;
+        vec3 base = uBaseColor;
+        if (uIsFloor > 0.5) {
+          vec2 cell = abs(fract(vWorldPos.xz * 0.5) - 0.5);
+          float grid = smoothstep(0.46, 0.49, max(cell.x, cell.y));
+          base = mix(base, base + vec3(0.11, 0.14, 0.17), grid);
+        }
+        vec3 lit = base * (0.34 + 0.66 * ndl + 0.18 * hemi) + uEmissive;
+        fragColor = vec4(lit, uOpacity);
+      }
+    `;
+
+    function compileShader(type, src) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+        throw new Error(gl.getShaderInfoLog(s) || 'shader compile failed');
+      }
+      return s;
+    }
+
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compileShader(gl.VERTEX_SHADER, VERT_SRC));
+    gl.attachShader(prog, compileShader(gl.FRAGMENT_SHADER, FRAG_SRC));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      throw new Error(gl.getProgramInfoLog(prog) || 'program link failed');
+    }
+
+    const uViewProj = gl.getUniformLocation(prog, 'uViewProj');
+    const uModel = gl.getUniformLocation(prog, 'uModel');
+    const uBaseColor = gl.getUniformLocation(prog, 'uBaseColor');
+    const uEmissive = gl.getUniformLocation(prog, 'uEmissive');
+    const uIsFloor = gl.getUniformLocation(prog, 'uIsFloor');
+    const uOpacity = gl.getUniformLocation(prog, 'uOpacity');
+
+    // 单位立方体 VAO
+    const cubePositions = new Float32Array([
+      -0.5,-0.5, 0.5,  0.5,-0.5, 0.5,  0.5, 0.5, 0.5, -0.5, 0.5, 0.5,
+      -0.5,-0.5,-0.5, -0.5, 0.5,-0.5,  0.5, 0.5,-0.5,  0.5,-0.5,-0.5,
+      -0.5, 0.5,-0.5, -0.5, 0.5, 0.5,  0.5, 0.5, 0.5,  0.5, 0.5,-0.5,
+      -0.5,-0.5,-0.5,  0.5,-0.5,-0.5,  0.5,-0.5, 0.5, -0.5,-0.5, 0.5,
+       0.5,-0.5,-0.5,  0.5, 0.5,-0.5,  0.5, 0.5, 0.5,  0.5,-0.5, 0.5,
+      -0.5,-0.5,-0.5, -0.5,-0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5,-0.5,
+    ]);
+    const cubeNormals = new Float32Array([
+       0, 0, 1,  0, 0, 1,  0, 0, 1,  0, 0, 1,
+       0, 0,-1,  0, 0,-1,  0, 0,-1,  0, 0,-1,
+       0, 1, 0,  0, 1, 0,  0, 1, 0,  0, 1, 0,
+       0,-1, 0,  0,-1, 0,  0,-1, 0,  0,-1, 0,
+       1, 0, 0,  1, 0, 0,  1, 0, 0,  1, 0, 0,
+      -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0,
+    ]);
+    const cubeIndices = new Uint16Array([
+       0, 1, 2,  0, 2, 3,   4, 5, 6,  4, 6, 7,
+       8, 9,10,  8,10,11,  12,13,14, 12,14,15,
+      16,17,18, 16,18,19,  20,21,22, 20,22,23,
+    ]);
+
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const posBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, cubePositions, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+
+    const nrmBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, nrmBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, cubeNormals, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+
+    const idxBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, cubeIndices, gl.STATIC_DRAW);
+
+    function mat4Mul(a, b) {
+      const out = new Float32Array(16);
+      for (let c = 0; c < 4; c += 1) {
+        for (let r = 0; r < 4; r += 1) {
+          out[c * 4 + r] =
+            a[0 * 4 + r] * b[c * 4 + 0] +
+            a[1 * 4 + r] * b[c * 4 + 1] +
+            a[2 * 4 + r] * b[c * 4 + 2] +
+            a[3 * 4 + r] * b[c * 4 + 3];
+        }
+      }
+      return out;
+    }
+
+    function mat4Perspective(fovRad, aspect, near, far) {
+      const f = 1 / Math.tan(fovRad * 0.5);
+      const nf = 1 / (near - far);
+      const m = new Float32Array(16);
+      m[0] = f / aspect;
+      m[5] = f;
+      m[10] = (far + near) * nf;
+      m[11] = -1;
+      m[14] = 2 * far * near * nf;
+      return m;
+    }
+
+    function mat4LookAt(eye, target) {
+      let zx = eye.x - target.x;
+      let zy = eye.y - target.y;
+      let zz = eye.z - target.z;
+      const zLen = Math.hypot(zx, zy, zz) || 1;
+      zx /= zLen; zy /= zLen; zz /= zLen;
+
+      let xx = zz;
+      let xy = 0;
+      let xz = -zx;
+      const xLen = Math.hypot(xx, xy, xz) || 1;
+      xx /= xLen; xz /= xLen;
+
+      const yx = zy * xz - zz * xy;
+      const yy = zz * xx - zx * xz;
+      const yz = zx * xy - zy * xx;
+
+      const m = new Float32Array(16);
+      m[0] = xx; m[4] = xy; m[8]  = xz; m[12] = -(xx * eye.x + xy * eye.y + xz * eye.z);
+      m[1] = yx; m[5] = yy; m[9]  = yz; m[13] = -(yx * eye.x + yy * eye.y + yz * eye.z);
+      m[2] = zx; m[6] = zy; m[10] = zz; m[14] = -(zx * eye.x + zy * eye.y + zz * eye.z);
+      m[15] = 1;
+      return m;
+    }
+
+    function mat4Box(cx, cy, cz, sx, sy, sz, rotY = 0, rotX = 0) {
+      const cyr = Math.cos(rotY);
+      const syr = Math.sin(rotY);
+      const cxr = Math.cos(rotX);
+      const sxr = Math.sin(rotX);
+
+      // R = Ry * Rx
+      const r00 = cyr;
+      const r01 = syr * sxr;
+      const r02 = syr * cxr;
+      const r10 = 0;
+      const r11 = cxr;
+      const r12 = -sxr;
+      const r20 = -syr;
+      const r21 = cyr * sxr;
+      const r22 = cyr * cxr;
+
+      const m = new Float32Array(16);
+      m[0] = r00 * sx; m[1] = r10 * sx; m[2]  = r20 * sx;
+      m[4] = r01 * sy; m[5] = r11 * sy; m[6]  = r21 * sy;
+      m[8] = r02 * sz; m[9] = r12 * sz; m[10] = r22 * sz;
+      m[12] = cx; m[13] = cy; m[14] = cz; m[15] = 1;
+      return m;
+    }
+
+    function drawBox(cx, cy, cz, sx, sy, sz, color, emissive = [0, 0, 0], isFloor = false, rotY = 0, rotX = 0, opacity = 1) {
+      gl.uniformMatrix4fv(uModel, false, mat4Box(cx, cy, cz, sx, sy, sz, rotY, rotX));
+      gl.uniform3fv(uBaseColor, color);
+      gl.uniform3fv(uEmissive, emissive);
+      gl.uniform1f(uIsFloor, isFloor ? 1.0 : 0.0);
+      gl.uniform1f(uOpacity, opacity);
+      gl.drawElements(gl.TRIANGLES, cubeIndices.length, gl.UNSIGNED_SHORT, 0);
+    }
+
+    // =========================================================================
+    // 2. 装配 FTEngine v0.0.1.7 场景碰撞器 + 魂系摄影机 + 角色控制器
+    // =========================================================================
+    const surfaceResolver = createWalkableSurfaceResolver({ baseGroundY: 0 });
+    surfaceResolver.registerEnterableBuilding({
+      id: 'souls_keep',
+      minX: -4.2,
+      maxX: 4.2,
+      minZ: -5.0,
+      maxZ: 2.2,
+      floorY: 0,
+      wallHeight: 3.2,
+      wallThickness: 0.34,
+      roofTopY: 3.2,
+      doorways: [{ wall: 'south', offsetMeters: 0, widthMeters: 2.2, heightMeters: 2.5 }],
+      ramp: {
+        id: 'keep_ramp',
+        start: { x: -5.6, y: 0, z: 4.0 },
+        end: { x: -5.6, y: 3.2, z: -2.0 },
+        widthMeters: 2.2,
+      },
+    });
+    // 衔接坡道顶部与楼顶的过渡平台
+    surfaceResolver.registerPlatform({
+      id: 'ramp_bridge',
+      minX: -6.8,
+      maxX: -4.1,
+      minZ: -3.2,
+      maxZ: -1.4,
+      bottomY: 2.9,
+      topY: 3.2,
+    });
+
+    const cameraRig = createThirdPersonFollowCamera({
+      mountPreset: 'on_foot',
+      initialYawRadians: Math.PI, // 面朝 -Z 看向堡垒
+      initialPitchRadians: 0.24,
+      wallCollisionResolver: (origin, target) => surfaceResolver.raycastCameraObstacle(origin, target),
+    });
+    const camInput = attachThirdPersonCameraInput(canvas, cameraRig, {
+      requireRightButton: false,
+      allowContextMenu: false,
+    });
+
+    const fallEvents = [];
+    const controller = createSoulsCharacterController({
+      surfaceResolver,
+      initialPosition: { x: 0, y: 0, z: 5.5 },
+      initialYawRadians: Math.PI,
+      rollWeightClass: 'medium',
+      onFallImpact: (evt) => fallEvents.push(evt),
+    });
+
+    // 在堡垒东侧外墙挂载 3.2m 铁梯
+    controller.registerLadder({
+      id: 'keep_east_ladder',
+      basePos: { x: 4.65, y: 0, z: -1.4 },
+      topPos: { x: 4.65, y: 3.2, z: -1.4 },
+      topExitPos: { x: 3.2, y: 3.2, z: -1.4 },
+      bottomExitPos: { x: 5.3, y: 0, z: -1.4 },
+      facingYawRadians: -Math.PI * 0.5,
+    });
+
+    // 验证 NPC 贴地助手与手心武器挂点校准
+    const npcSentinel = {
+      name: 'NPC_CampGuard',
+      position: { x: -2.8, y: 0.9, z: 4.2 },
+      scale: { x: 1, y: 1, z: 1 },
+      children: [{ name: 'Mesh', position: { x: 0, y: 0.22, z: 0 }, localMinY: 0, children: [] }],
+    };
+    const groundInfo = groundObjectToFloorY(npcSentinel, 0);
+
+    const mockHeroSkeleton = {
+      name: 'HeroRoot',
+      children: [{ name: 'Hand_R', children: [], add(c) { this.children.push(c); } }],
+    };
+    const mockBlade = { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } };
+    const socketAttach = attachWeaponToHandSocket(mockHeroSkeleton, mockBlade, {
+      handSide: 'right',
+      weaponCategory: 'melee_one_hand',
+    });
+
+    // =========================================================================
+    // 3. 键盘输入与自动化演示指令
+    // =========================================================================
+    const keys = new Set();
+    let queuedRoll = false;
+    let queuedAttack = false;
+    let queuedInteract = false;
+    let autoScript = null;
+
+    window.addEventListener('keydown', (e) => {
+      if (['Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyJ', 'ShiftLeft'].includes(e.code)) {
+        keys.add(e.code);
+      }
+      if (e.code === 'Space') { e.preventDefault(); queuedRoll = true; }
+      if (e.code === 'KeyJ') queuedAttack = true;
+      if (e.code === 'KeyE') queuedInteract = true;
+    });
+    window.addEventListener('keyup', (e) => keys.delete(e.code));
+    window.addEventListener('blur', () => keys.clear());
+
+    document.getElementById('btnRollTest').addEventListener('click', () => {
+      autoScript = null;
+      queuedRoll = true;
+    });
+    document.getElementById('btnLadderTest').addEventListener('click', () => {
+      controller.setPosition({ x: 4.8, y: 0, z: -1.4 }, -Math.PI * 0.5);
+      cameraRig.setOrbitAngles(-Math.PI * 0.65, 0.22, true);
+      queuedInteract = true;
+      autoScript = { kind: 'ladder_demo', elapsed: 0 };
+    });
+    document.getElementById('btnFallTest').addEventListener('click', () => {
+      controller.setPosition({ x: 3.4, y: 3.2, z: 1.6 }, 0);
+      cameraRig.setOrbitAngles(0.35, 0.3, true);
+      autoScript = { kind: 'fall_demo', elapsed: 0 };
+    });
+    document.getElementById('btnWallCamTest').addEventListener('click', () => {
+      autoScript = null;
+      controller.setPosition({ x: 0, y: 0, z: -1.4 }, 0);
+      cameraRig.setOrbitAngles(0, 0.16, true);
+    });
+    document.getElementById('btnZoomIn').addEventListener('click', () => cameraRig.zoomByDelta(-1.5));
+    document.getElementById('btnZoomOut').addEventListener('click', () => cameraRig.zoomByDelta(1.5));
+    document.getElementById('btnReset').addEventListener('click', () => {
+      autoScript = null;
+      controller.revive({ x: 0, y: 0, z: 5.5 });
+      cameraRig.setDesiredDistance(5.2);
+      cameraRig.setOrbitAngles(Math.PI, 0.24, true);
+    });
+
+    // =========================================================================
+    // 4. 主循环渲染与实时 HUD
+    // =========================================================================
+    const elState = document.getElementById('metricState');
+    const elPos = document.getElementById('metricPos');
+    const elIntent = document.getElementById('metricIntent');
+    const elLadder = document.getElementById('metricLadder');
+    const elFall = document.getElementById('metricFall');
+    const elCamDist = document.getElementById('metricCamDist');
+    const elWallPull = document.getElementById('metricWallPull');
+    const elGrounding = document.getElementById('metricGrounding');
+    const elRollCurve = document.getElementById('metricRollCurve');
+    const elRollFill = document.getElementById('rollCurveFill');
+
+    let latestCtrlSnap = controller.getSnapshot();
+    let latestCamSnap = cameraRig.getSnapshot();
+    let frameCount = 0;
+
+    function resizeCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.max(1, Math.floor(window.innerWidth * dpr));
+      const h = Math.max(1, Math.floor(window.innerHeight * dpr));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      gl.viewport(0, 0, canvas.width, canvas.height);
+    }
+
+    function stepSimulation(dt) {
+      let moveX = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
+      let moveZ = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
+      let climbAxis = moveZ;
+      let sprintHeld = keys.has('ShiftLeft');
+      let worldMoveDirXZ = null;
+
+      if (autoScript) {
+        autoScript.elapsed += dt;
+        if (autoScript.kind === 'ladder_demo') {
+          if (autoScript.elapsed < 0.75) climbAxis = 1;
+          else if (autoScript.elapsed < 1.35) climbAxis = 0;
+          else if (autoScript.elapsed < 1.85) climbAxis = -1;
+          else autoScript = null;
+        } else if (autoScript.kind === 'fall_demo') {
+          worldMoveDirXZ = { x: 0, z: 1 };
+          sprintHeld = true;
+          if (autoScript.elapsed > 0.7) autoScript = null;
+        }
+      }
+
+      const camSnapPrev = cameraRig.getSnapshot();
+      latestCtrlSnap = controller.update(dt, {
+        moveX,
+        moveZ,
+        climbAxis,
+        worldMoveDirXZ,
+        sprintHeld,
+        rollPressed: queuedRoll,
+        attackPressed: queuedAttack,
+        interactPressed: queuedInteract,
+        cameraForwardXZ: camSnapPrev.forwardDirectionXZ,
+        cameraRightXZ: camSnapPrev.rightDirectionXZ,
+        staminaBalance: 100,
+      });
+      queuedRoll = false;
+      queuedAttack = false;
+      queuedInteract = false;
+
+      latestCamSnap = cameraRig.update(dt, { position: latestCtrlSnap.position });
+    }
+
+    function renderScene() {
+      resizeCanvas();
+      gl.enable(gl.DEPTH_TEST);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.clearColor(0.055, 0.082, 0.125, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      gl.useProgram(prog);
+      gl.bindVertexArray(vao);
+
+      const aspect = canvas.width / Math.max(1, canvas.height);
+      const proj = mat4Perspective((latestCamSnap.currentFovDegrees * Math.PI) / 180, aspect, 0.1, 140);
+      const view = mat4LookAt(latestCamSnap.cameraPosition, latestCamSnap.lookAtPosition);
+      gl.uniformMatrix4fv(uViewProj, false, mat4Mul(proj, view));
+
+      // 地面
+      drawBox(0, -0.05, 0, 48, 0.1, 48, [0.16, 0.2, 0.24], [0, 0, 0], true);
+
+      // 建筑几何体（由 WalkableSurfaceResolver 真源渲染，1:1 零脱节）
+      const geo = surfaceResolver.getDebugGeometrySnapshot();
+      for (const wall of geo.walls) {
+        drawBox(
+          (wall.minX + wall.maxX) * 0.5,
+          (wall.minY + wall.maxY) * 0.5,
+          (wall.minZ + wall.maxZ) * 0.5,
+          wall.maxX - wall.minX,
+          wall.maxY - wall.minY,
+          wall.maxZ - wall.minZ,
+          [0.36, 0.42, 0.49]
+        );
+      }
+      for (const plat of geo.platforms) {
+        drawBox(
+          (plat.minX + plat.maxX) * 0.5,
+          (plat.bottomY + plat.topY) * 0.5,
+          (plat.minZ + plat.maxZ) * 0.5,
+          plat.maxX - plat.minX,
+          plat.topY - plat.bottomY,
+          plat.maxZ - plat.minZ,
+          [0.29, 0.38, 0.46]
+        );
+      }
+      // 坡道可视化（近似台阶块）
+      for (const ramp of geo.ramps) {
+        const steps = 10;
+        for (let i = 0; i < steps; i += 1) {
+          const t = (i + 0.5) / steps;
+          const rx = ramp.start.x + (ramp.end.x - ramp.start.x) * t;
+          const ry = ramp.start.y + (ramp.end.y - ramp.start.y) * t;
+          const rz = ramp.start.z + (ramp.end.z - ramp.start.z) * t;
+          drawBox(rx, ry * 0.5, rz, ramp.widthMeters, Math.max(0.15, ry), ramp.horizontalLength / steps + 0.08, [0.46, 0.36, 0.24]);
+        }
+      }
+
+      // 东侧铁梯可视化（双立杆 + 9 根横档）
+      drawBox(4.65, 1.6, -1.7, 0.08, 3.25, 0.08, [0.85, 0.58, 0.18]);
+      drawBox(4.65, 1.6, -1.1, 0.08, 3.25, 0.08, [0.85, 0.58, 0.18]);
+      for (let r = 0; r < 9; r += 1) {
+        drawBox(4.65, 0.25 + r * 0.35, -1.4, 0.06, 0.06, 0.62, [0.95, 0.72, 0.24]);
+      }
+
+      // 贴地 NPC（已由 groundObjectToFloorY 精准贴合 floorY=0）
+      drawBox(npcSentinel.position.x, npcSentinel.position.y + 0.22 + 0.85, npcSentinel.position.z, 0.56, 1.7, 0.42, [0.22, 0.68, 0.52]);
+
+      // 主角模型（响应姿态、翻滚前倾与近距淡出防穿模）
+      if (!latestCamSnap.shouldHideCharacter) {
+        const p = latestCtrlSnap.position;
+        const opacity = latestCamSnap.characterOpacityHint;
+        const st = latestCtrlSnap.state;
+        const intent = latestCtrlSnap.animationIntent;
+        const bodyTiltX =
+          st === SOULS_CHARACTER_STATES.ROLL
+            ? intent.normalizedTime * Math.PI * 2
+            : st === SOULS_CHARACTER_STATES.FALL
+            ? 0.28
+            : st === SOULS_CHARACTER_STATES.LAND
+            ? 0.36
+            : 0;
+        const bodyHeight = st === SOULS_CHARACTER_STATES.ROLL ? 1.05 : st === SOULS_CHARACTER_STATES.LAND ? 1.35 : 1.72;
+        const bodyColor =
+          st === SOULS_CHARACTER_STATES.ROLL
+            ? [0.22, 0.78, 0.96]
+            : st === SOULS_CHARACTER_STATES.FALL
+            ? [0.96, 0.52, 0.22]
+            : st === SOULS_CHARACTER_STATES.LADDER_CLIMB
+            ? [0.95, 0.76, 0.22]
+            : [0.32, 0.62, 0.96];
+        drawBox(
+          p.x,
+          p.y + bodyHeight * 0.5,
+          p.z,
+          0.56,
+          bodyHeight,
+          0.42,
+          bodyColor,
+          [0.04, 0.08, 0.14],
+          false,
+          latestCtrlSnap.yawRadians,
+          bodyTiltX,
+          opacity
+        );
+        // 武器手心挂点示意刀刃
+        const fx = Math.sin(latestCtrlSnap.yawRadians);
+        const fz = Math.cos(latestCtrlSnap.yawRadians);
+        const rx = -fz;
+        const rz = fx;
+        drawBox(
+          p.x + rx * 0.38 + fx * 0.32,
+          p.y + 1.02,
+          p.z + rz * 0.38 + fz * 0.32,
+          0.08,
+          0.1,
+          0.95,
+          [0.82, 0.88, 0.95],
+          [0.08, 0.1, 0.14],
+          false,
+          latestCtrlSnap.yawRadians,
+          0,
+          opacity
+        );
+      }
+    }
+
+    function updateHud() {
+      const s = latestCtrlSnap;
+      const c = latestCamSnap;
+      elState.textContent = `${s.state.toUpperCase()} (${(s.stateNormalizedTime * 100).toFixed(0)}%)`;
+      elPos.textContent = `(${s.position.x.toFixed(2)}, ${s.position.y.toFixed(2)}, ${s.position.z.toFixed(2)}) | ${s.horizontalSpeedMetersPerSec.toFixed(2)}m/s`;
+      elIntent.textContent = `${s.animationIntent.state} | rate=${s.animationIntent.playbackRate.toFixed(2)}`;
+      elLadder.textContent = s.isClimbingLadder ? `${s.activeLadderId} ${(s.climbProgress * 100).toFixed(0)}%` : '未上梯';
+      const lastFall = fallEvents[fallEvents.length - 1];
+      elFall.textContent = lastFall
+        ? `${lastFall.fallHeightMeters.toFixed(2)}m / ${lastFall.severity} (dmg ${(lastFall.damageRatio * 100).toFixed(0)}%)`
+        : '尚无跌落';
+      elCamDist.textContent = `${c.currentDistance.toFixed(2)}m / ${c.desiredDistance.toFixed(2)}m`;
+      elWallPull.textContent = `${c.isWallPullbackActive ? '遮挡1帧切入' : '畅通'} | opacity=${c.characterOpacityHint.toFixed(2)}`;
+      elGrounding.textContent = `NPC y=${groundInfo.groundedMinY.toFixed(2)} | ${socketAttach.boneName}`;
+      elRollCurve.textContent = `${s.rollSpeedMultiplier.toFixed(2)} (${(s.rollSpeedMultiplier * controller.config.rollPeakSpeedMetersPerSec).toFixed(2)} m/s)`;
+      elRollFill.style.width = `${Math.round(s.rollSpeedMultiplier * 100)}%`;
+    }
+
+    let lastTs = performance.now();
+    function tick(now) {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      stepSimulation(dt);
+      renderScene();
+      updateHud();
+      frameCount += 1;
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+
+    // 暴露无头 Chromium 自动化验收探针
+    window.__SOULS_DEMO__ = {
+      getState: () => ({
+        frameCount,
+        controller: controller.getSnapshot(),
+        camera: cameraRig.getSnapshot(),
+        fallEvents: [...fallEvents],
+        groundInfo,
+        socketAttach,
+      }),
+      step: (dt, input) => {
+        latestCtrlSnap = controller.update(dt, input);
+        latestCamSnap = cameraRig.update(dt, { position: latestCtrlSnap.position });
+        renderScene();
+        updateHud();
+        return { controller: latestCtrlSnap, camera: latestCamSnap };
+      },
+      cameraRig,
+      controller,
+      dispose: () => camInput.dispose(),
+    };
+  </script>
+</body>
+</html>

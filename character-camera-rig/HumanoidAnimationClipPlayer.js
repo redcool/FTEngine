@@ -389,14 +389,33 @@ export function createHumanoidAnimationClipPlayer(rootObject, options = {}) {
       return getSnapshot();
     }
     const dt = clampScalar(sanitizeFinite(deltaSeconds, 1 / 60), 0, 0.05);
-    const moveSpeed = Math.max(0, sanitizeFinite(input.moveSpeed, 0));
-    const desiredState = selectDesiredState(input);
+    const intent = input.animationIntent && typeof input.animationIntent === 'object'
+      ? input.animationIntent
+      : null;
+    const moveSpeed = Math.max(
+      0,
+      sanitizeFinite(input.moveSpeed, intent ? intent.moveSpeed : 0)
+    );
+    const effectiveStateOverride =
+      input.stateOverride ||
+      (intent ? (actionsByState.has(intent.state) ? intent.state : intent.locomotionState) : null);
+    const desiredState = selectDesiredState({
+      moveSpeed,
+      isMoving: input.isMoving,
+      stateOverride: effectiveStateOverride,
+    });
     const resolvedState = resolveAvailableState(desiredState);
+    const effectiveFade = intent && Number.isFinite(intent.blendSeconds)
+      ? clampScalar(intent.blendSeconds, 0.04, 0.6)
+      : crossFadeSeconds;
 
     if (canUseClipMixer && mixer) {
-      switchClipState(resolvedState);
+      switchClipState(resolvedState, effectiveFade);
 
-      if (resolvedState === LOCOMOTION_STATES.WALK || resolvedState === LOCOMOTION_STATES.WALK_FEMALE) {
+      if (intent && Number.isFinite(intent.playbackRate)) {
+        // 支持魂系控制器标准化速率直驱（如梯子向上 +1 / 向下 -1 倒播 / 停梯 0 冻结在当前帧）
+        currentTimeScale = clampScalar(intent.playbackRate, -2.5, 2.5);
+      } else if (resolvedState === LOCOMOTION_STATES.WALK || resolvedState === LOCOMOTION_STATES.WALK_FEMALE) {
         currentTimeScale = clampScalar(moveSpeed / baseWalkSpeed, 0.65, 1.55);
       } else if (resolvedState === LOCOMOTION_STATES.RUN || resolvedState === LOCOMOTION_STATES.SPRINT) {
         currentTimeScale = clampScalar(moveSpeed / baseRunSpeed, 0.75, 1.65);
@@ -413,10 +432,10 @@ export function createHumanoidAnimationClipPlayer(rootObject, options = {}) {
       mixer.update(dt);
     } else if (fallbackAnimator) {
       currentState = resolvedState;
-      currentTimeScale = 1.0;
+      currentTimeScale = intent && Number.isFinite(intent.playbackRate) ? intent.playbackRate : 1.0;
       fallbackAnimator.update(dt, {
         moveSpeed,
-        isMoving: input.isMoving,
+        isMoving: input.isMoving ?? moveSpeed >= walkSpeedThreshold,
         torsoAimYawRadians: input.torsoAimYawRadians,
         torsoAimPitchRadians: input.torsoAimPitchRadians,
       });

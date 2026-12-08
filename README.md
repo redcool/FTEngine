@@ -19,8 +19,9 @@
 | 构件目录 | 职责定位 | 状态 |
 | --- | --- | --- |
 | `box-render/` | 移植自 PowerXXX `Box` 系列的轻 3A 屏幕空间渲染构件：场景 `Color + Depth` RT 捕获、`BoxLighting`（3D 盒局部/全屏延迟体积光 + 改良 5-tap 深度法线重建）与 `BoxPostEffects`（单 Pass 五合一后效盒） | 已验收基线（`v0.0.1.1` / `T-20261205-006`） |
-| `character-camera-rig/` | 跨项目复用的零眩晕标准 3rd 背后相机（`damping=0` 中心直随 + 右键菜单默认拦截 + 阻挡物主角侧停靠）、零依赖 `SkinnedMesh` 安全深拷贝与 `applySharedMaterialPreservingDoubleSide` 防破面、`HumanoidAnimationClipPlayer` 真实骨骼动画混合器（+ 程序化回退）、71/50 骨非 A 姿势驱动及高度感知 `WalkableSurfaceResolver`（坡道/楼顶/门洞/实体家具） | 已升级待 `PM_Ops` 验收（`v0.0.1.6` / `T-20261208-006`） |
-| `prefab-assembly/` | 全工作室通用 Unity 风格 Prefab 构件系统（`PrefabValidator` 强制拦截无碰撞体实体与缺回退定义 + `PrefabRegistry` 一体化同步实例化、旋转碰撞体/可行走面/挂点变换、异步 GLB 热升级保留 `DoubleSide` 与 1 行挂载 `WalkableSurfaceResolver`） | 已交付待 `PM_Ops` 验收（`v0.0.1.6` / `T-20261208-006`） |
+| `character-camera-rig/` | 跨项目复用的魂系零眩晕标准 3rd 背后相机（`damping=0` 中心直随 + 5 射线球体近似防穿墙 1 帧角色侧切入 + 滚轮缩放记忆 `desiredDistance` + 近距主角淡出提示 + 右键菜单默认拦截）、零依赖 `SkinnedMesh` 安全深拷贝与 `applySharedMaterialPreservingDoubleSide` 防破面、`HumanoidAnimationClipPlayer` 真实骨骼动画混合器（支持直连 `animationIntent` 含梯子停帧/倒播与程序化回退）、71/50 骨非 A 姿势驱动及高度感知 `WalkableSurfaceResolver`（坡道/楼顶/门洞/实体家具） | 已升级待 `PM_Ops` 验收（`v0.0.1.7` / `T-20261208-008`） |
+| `character-controller/` | 魂系（《艾尔登法环》/《黑暗之魂》级）通用角色控制器底座：`RollVelocityCurve` 分段防滑步翻滚速度曲线（前 52% 爆发覆无敌帧、后 `t>=0.75` 降至 `<15%` 并在 `t>=0.86` 归零）、`SoulsCharacterController`（10 状态机 + `0.18s` 输入缓冲 + 梯子正播/倒播/停帧动画同步 + 重力/离地 `>0.35m` 自动 `FALL`/分级 `LAND` 与跌落伤害 + `100m` 原点漂移）及 `CharacterGroundingAndSockets`（`groundObjectToFloorY` 幂等贴地 + `HandSocket` 武器手心校准） | 已交付待 `PM_Ops` 验收（`v0.0.1.7` / `T-20261208-008`） |
+| `prefab-assembly/` | 全工作室通用 Unity 风格 Prefab 构件系统（`PrefabValidator` 强制拦截无碰撞体实体与缺回退定义 + `PrefabRegistry` 一体化同步实例化、旋转碰撞体/可行走面/挂点变换、异步 GLB 热升级保留 `DoubleSide` 与 1 行挂载 `WalkableSurfaceResolver`） | 已验收基线（`v0.0.1.6` / `623d620` / `T-20261208-006`） |
 | `traversal-optics-kit/` | 跨项目复用的梯子攀爬/速降/矮台翻越与精准翻滚无敌帧状态机（`LadderClimbAndRollController`）、`1×/2.5×/5×` 哨塔望远镜测距标定与 `MIL-05` 落弹估算（`OpticsSpotterRig`）及四源统一输入解耦路由器（`InputSourceAdapter`，含 16B 二进制编解码与 100m 整格漂移免疫） | 已验收基线（`v0.0.1.3` / `9556d44` / `T-20261207-021 W1`） |
 | `procedural-assets/` | 纯程序化废土硬表面几何体（道路/Jersey 路障/围墙/露筋断柱/观察台架）、确定性无缝可平铺 PBR 磨损法线贴图（5 套废土材质 + 引用计数缓存）与 JSON 参数化低 DrawCall 蓝图拼装器（支持 `merged`/`instanced`、100m 整格漂移与 `dispose()` 显存零泄漏） | 已验收基线（`v0.0.1.4` / `f5bf020` / `T-20261207-021 W2`） |
 | `world-host/` | 组合 `world-streaming` + `data-memory` 的大世界流式宿主与显存防泄漏编排器 | 规划中 |
@@ -30,13 +31,14 @@
 ## 验证
 
 ```powershell
-# 运行全部纯逻辑与契约 Node 单元测试（box-render + character-camera-rig + traversal-optics-kit + procedural-assets + prefab-assembly）
-node --test .\box-render\BoxRender.test.mjs .\character-camera-rig\tests\CharacterCameraRig.test.mjs .\traversal-optics-kit\tests\TraversalOpticsKit.test.mjs .\procedural-assets\tests\ProceduralAssets.test.mjs .\prefab-assembly\PrefabAssembly.test.mjs
+# 运行全部纯逻辑与契约 Node 单元测试（box-render + character-camera-rig + character-controller + traversal-optics-kit + procedural-assets + prefab-assembly）
+node --test .\box-render\BoxRender.test.mjs .\character-camera-rig\tests\CharacterCameraRig.test.mjs .\character-controller\CharacterController.test.mjs .\traversal-optics-kit\tests\TraversalOpticsKit.test.mjs .\procedural-assets\tests\ProceduralAssets.test.mjs .\prefab-assembly\PrefabAssembly.test.mjs
 
 # 启动零构建 WebGL2 浏览器实机验证页（默认端口 4181；支持 --no-commercial 干净降级验收）
 node .\examples\dev-server.mjs
 # BoxRender 验证页：http://127.0.0.1:4181/examples/box-render-demo.html
 # Xeno 相机与 71 骨机甲验证页：http://127.0.0.1:4181/examples/character-camera-rig-demo.html
+# 魂系 3rd 相机与角色控制器验证页：http://127.0.0.1:4181/examples/souls-controller-demo.html
 # 攀爬/翻滚/哨塔望远镜验证页：http://127.0.0.1:4181/examples/traversal-optics-demo.html
 # 程序化废土 PBR 与蓝图拼装验证页：http://127.0.0.1:4181/examples/procedural-assets-demo.html
 # Unity 风格 Prefab 构件与高度感知碰撞验证页：http://127.0.0.1:4181/examples/prefab-assembly-demo.html
