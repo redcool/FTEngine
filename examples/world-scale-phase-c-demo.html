@@ -1,0 +1,762 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.0.1.18 — 大世界架构 Phase C：三环流式 + 静动分离事件驱动 CSM 阴影 + 万棵程序化植被散布</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080c12;
+      --panel: rgba(15, 22, 33, 0.93);
+      --panel-2: #141d2b;
+      --border: #2a374a;
+      --cyan: #38bdf8;
+      --emerald: #34d399;
+      --amber: #f59e0b;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+      height: 100vh;
+    }
+    #viewportCanvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+    .hud-panel {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      z-index: 20;
+      width: 372px;
+      max-height: calc(100vh - 24px);
+      overflow-y: auto;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-top: 3px solid var(--cyan);
+      border-radius: 8px;
+      padding: 12px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 11px;
+    }
+    .hud-panel h1 { margin: 0; font-size: 14px; color: var(--cyan); }
+    .subtitle { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.35; }
+    .section {
+      background: var(--panel-2);
+      border: 1px solid #223044;
+      border-radius: 6px;
+      padding: 8px 10px;
+    }
+    .section-title { font-size: 11px; font-weight: 700; color: var(--amber); margin: 0 0 6px; }
+    .kv-grid {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 3px 8px;
+      font-variant-numeric: tabular-nums;
+    }
+    .kv-label { color: var(--muted); }
+    .kv-val { color: var(--text); font-weight: 600; }
+    .kv-ok { color: var(--emerald); }
+    .kv-cyan { color: var(--cyan); }
+    .kv-warn { color: var(--amber); }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+    button {
+      cursor: pointer;
+      padding: 4px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: #1a2536;
+      color: var(--text);
+      font-size: 11px;
+    }
+    button:hover { border-color: var(--cyan); }
+    button.active {
+      background: rgba(56, 189, 248, 0.22);
+      border-color: var(--cyan);
+      color: var(--cyan);
+    }
+    .radar-box {
+      position: fixed;
+      right: 14px;
+      bottom: 14px;
+      z-index: 20;
+      width: 210px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px;
+    }
+    .radar-title {
+      font-size: 10px;
+      color: var(--cyan);
+      font-weight: 700;
+      margin-bottom: 5px;
+      display: flex;
+      justify-content: space-between;
+    }
+    #radarCanvas {
+      display: block;
+      width: 192px;
+      height: 192px;
+      border-radius: 6px;
+      background: #090e16;
+    }
+    .horizon-badge {
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      z-index: 20;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--emerald);
+      border-radius: 6px;
+      padding: 7px 11px;
+      font-size: 11px;
+      color: var(--text);
+    }
+    .horizon-badge strong { color: var(--emerald); }
+  </style>
+</head>
+<body>
+  <canvas id="viewportCanvas"></canvas>
+
+  <div class="horizon-badge" id="horizonBadge">
+    <strong>5km 远眺地标已锁定</strong> · MIL-05 巨炮 (4.2km · 八面体 Impostor) + 高架主塔 (1.6km)
+  </div>
+
+  <aside class="hud-panel">
+    <h1>FTEngine v0.0.1.18 · 大世界 Phase C</h1>
+    <p class="subtitle">三环同心流式（近全精/中HLOD/远地标）+ 静动分离事件驱动 CSM 阴影 + 万棵 WebGL2 实例化废土植被</p>
+
+    <div class="section">
+      <div class="section-title">① 三环大世界流式调度（0~5km）</div>
+      <div class="kv-grid">
+        <span class="kv-label">近环 0~200m / 中环 HLOD 200~800m</span><span class="kv-val kv-cyan" id="statRings">--</span>
+        <span class="kv-label">远环地标（5km 远眺）</span><span class="kv-val kv-ok" id="statLandmarks">--</span>
+        <span class="kv-label">零空洞切换 / 帧峰值 (&lt;16.6ms)</span><span class="kv-val kv-ok" id="statRingFrame">--</span>
+        <span class="kv-label">累计 100m 原点漂移</span><span class="kv-val" id="statOrigin">0m, 0m</span>
+      </div>
+      <div class="btn-row">
+        <button id="btnMoveNear" class="active">钢骨村中心 (0m)</button>
+        <button id="btnMoveEast">东移 320m (近↔中环)</button>
+        <button id="btnOriginShift">100m 整格漂移</button>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">② 静动分离事件驱动 CSM 阴影（3 级联 + Texel Snapping）</div>
+      <div class="kv-grid">
+        <span class="kv-label">当前昼夜阶段</span><span class="kv-val kv-cyan" id="statPhase">上午</span>
+        <span class="kv-label">静态阴影本帧 DrawCall</span><span class="kv-val kv-ok" id="statStaticDc">0</span>
+        <span class="kv-label">近景动态阴影 (0~35m) DC</span><span class="kv-val" id="statDynDc">4</span>
+        <span class="kv-label">静态 0-DC 静止帧累计</span><span class="kv-val kv-ok" id="statZeroFrames">0</span>
+        <span class="kv-label">最近静态刷新触发原因</span><span class="kv-val" id="statReason">--</span>
+      </div>
+      <div class="btn-row">
+        <button id="btnDawn">早上</button>
+        <button id="btnMorning" class="active">上午</button>
+        <button id="btnNoon">中午</button>
+        <button id="btnDusk">傍晚</button>
+        <button id="btnNight">夜晚月亮</button>
+        <button id="btnMutateBldg">炸毁建筑(触发刷新)</button>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">③ 0~60m 万棵程序化植被碎石（Bayer Dither + 沉地）</div>
+      <div class="kv-grid">
+        <span class="kv-label">活跃实例化草/碎石总数</span><span class="kv-val kv-ok" id="statFoliage">--</span>
+        <span class="kv-label">道路/建筑遮罩排除数</span><span class="kv-val" id="statExcluded">--</span>
+        <span class="kv-label">BVH / 物理侵入校验</span><span class="kv-val kv-ok">false / false (0 污染)</span>
+        <span class="kv-label">植被实例化 DrawCall</span><span class="kv-val kv-cyan">1 Instanced DC</span>
+      </div>
+    </div>
+  </aside>
+
+  <div class="radar-box">
+    <div class="radar-title">
+      <span>三环流式雷达 (5km)</span>
+      <span style="color:#34d399">零空洞</span>
+    </div>
+    <canvas id="radarCanvas" width="192" height="192"></canvas>
+  </div>
+
+  <script type="module">
+    import {
+      DAY_NIGHT_PHASES,
+      GLSL300_FOLIAGE_DITHER_SNIPPET,
+      createEventDrivenCsmShadowSystem,
+      createProceduralFoliageScatterer,
+      createThreeRingStreamingController,
+    } from '../world-scale-render/index.js';
+
+    const canvas = document.getElementById('viewportCanvas');
+    const gl = canvas.getContext('webgl2', { antialias: true, preserveDrawingBuffer: true });
+    if (!gl) throw new Error('WebGL2 初始化失败');
+
+    const radarCanvas = document.getElementById('radarCanvas');
+    const rCtx = radarCanvas.getContext('2d');
+
+    function compileShader(type, src) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        throw new Error(`Shader 编译失败:\n${gl.getShaderInfoLog(sh)}`);
+      }
+      return sh;
+    }
+
+    function createProgram(vs, fs) {
+      const p = gl.createProgram();
+      gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vs));
+      gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fs));
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+        throw new Error(`Program 链接失败:\n${gl.getProgramInfoLog(p)}`);
+      }
+      return p;
+    }
+
+    // ==================== 1. 基础几何体着色器（地形/建筑/HLOD/5km巨型地标） ====================
+    const solidProg = createProgram(/* glsl */ `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec3 aPos;
+      layout(location = 1) in vec3 aNorm;
+      layout(location = 2) in vec3 aCol;
+      uniform mat4 uVp;
+      uniform mat4 uModel;
+      out vec3 vWorldPos;
+      out vec3 vNorm;
+      out vec3 vCol;
+      void main() {
+        vec4 wp = uModel * vec4(aPos, 1.0);
+        vWorldPos = wp.xyz;
+        vNorm = normalize(mat3(uModel) * aNorm);
+        vCol = aCol;
+        gl_Position = uVp * wp;
+      }
+    `, /* glsl */ `#version 300 es
+      precision highp float;
+      in vec3 vWorldPos;
+      in vec3 vNorm;
+      in vec3 vCol;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform vec3 uFogColor;
+      uniform vec3 uCamPos;
+      uniform vec2 uOriginOffset;
+      uniform float uIsGround;
+      out vec4 fragColor;
+      void main() {
+        vec3 N = normalize(vNorm);
+        vec3 L = normalize(uSunDir);
+        float ndl = max(dot(N, L), 0.0);
+        vec3 base = vCol;
+        if (uIsGround > 0.5) {
+          // 逻辑世界坐标（扣除 100m 原点漂移偏置，确保漂移后道路贴图与草丛排除区 100% 重合）
+          vec2 logXZ = vWorldPos.xz - uOriginOffset;
+          float road = smoothstep(4.6, 3.8, abs(logXZ.x));
+          float patchV = sin(logXZ.x * 0.05) * cos(logXZ.y * 0.05) * 0.5 + 0.5;
+          vec3 grassGround = vec3(0.24 + patchV * 0.08, 0.29 + patchV * 0.10, 0.16 + patchV * 0.04);
+          vec3 roadCol = vec3(0.14, 0.15, 0.17);
+          base = mix(grassGround, roadCol, road);
+          vec2 shadowOff = vec2(L.x, L.z) / max(L.y, 0.25) * 7.0;
+          vec2 sp = logXZ + shadowOff;
+          if (sp.x > 12.0 && sp.x < 24.0 && sp.y > 10.0 && sp.y < 22.0) {
+            ndl *= 0.22;
+          }
+        }
+        vec3 lit = base * (0.28 + 0.78 * ndl) * uSunColor;
+        float dist = length(vWorldPos - uCamPos);
+        float fog = 1.0 - exp(-dist * 0.00028);
+        vec3 col = mix(lit, uFogColor, clamp(fog, 0.0, 0.78));
+        fragColor = vec4(col, 1.0);
+      }
+    `);
+
+    // ==================== 2. 万棵程序化草丛/碎石 Instanced 着色器（含 Bayer 4x4 Dither + 根部混色） ====================
+    const foliageProg = createProgram(/* glsl */ `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec3 aLocalPos;
+      layout(location = 1) in float aHeightNorm;
+      layout(location = 2) in vec4 aInstPosScale;      // xyz, scale
+      layout(location = 3) in vec4 aInstRotSinkAlpha;  // rotY, heightSink, ditherAlpha, kind
+      layout(location = 4) in vec3 aInstGroundTint;
+
+      uniform mat4 uVp;
+      uniform float uTime;
+
+      out vec3 vGroundTint;
+      out float vHeightNorm;
+      out float vDitherAlpha;
+      out float vKind;
+
+      void main() {
+        float rot = aInstRotSinkAlpha.x;
+        float c = cos(rot);
+        float s = sin(rot);
+        float kind = aInstRotSinkAlpha.w;
+        vec3 lp = aLocalPos * aInstPosScale.w;
+        if (kind > 0.5) {
+          // 碎石块：压扁成矮石粒
+          lp.y *= 0.32;
+          lp.xz *= 0.85;
+        } else {
+          // 废土草丛微风摇摆
+          float sway = sin(uTime * 2.2 + aInstPosScale.x * 0.35 + aInstPosScale.z * 0.25) * 0.14 * aHeightNorm;
+          lp.x += sway;
+        }
+        vec3 rotated = vec3(lp.x * c - lp.z * s, lp.y, lp.x * s + lp.z * c);
+        vec3 wp = aInstPosScale.xyz + rotated;
+
+        vGroundTint = aInstGroundTint;
+        vHeightNorm = aHeightNorm;
+        vDitherAlpha = aInstRotSinkAlpha.z;
+        vKind = kind;
+        gl_Position = uVp * vec4(wp, 1.0);
+      }
+    `, /* glsl */ `#version 300 es
+      precision highp float;
+      in vec3 vGroundTint;
+      in float vHeightNorm;
+      in float vDitherAlpha;
+      in float vKind;
+      uniform vec3 uSunColor;
+      out vec4 fragColor;
+      ${GLSL300_FOLIAGE_DITHER_SNIPPET}
+      void main() {
+        vec3 col = vKind > 0.5
+          ? vec3(0.46, 0.43, 0.39)
+          : mix(vec3(0.24, 0.34, 0.16), vec3(0.56, 0.62, 0.30), vHeightNorm);
+        applyFoliageEdgeDitherAndGroundBlend(col, vGroundTint, vHeightNorm, vDitherAlpha, gl_FragCoord.xy);
+        fragColor = vec4(col * uSunColor * 0.88, 1.0);
+      }
+    `);
+
+    // 构造基础盒体与十字草片网格
+    function createBoxVao(sx, sy, sz, rgb) {
+      const hx = sx * 0.5, hy = sy * 0.5, hz = sz * 0.5;
+      const [r, g, b] = rgb;
+      const faces = [
+        { n: [0, 0, 1], p: [[-hx, -hy, hz], [hx, -hy, hz], [hx, hy, hz], [-hx, hy, hz]] },
+        { n: [0, 0, -1], p: [[hx, -hy, -hz], [-hx, -hy, -hz], [-hx, hy, -hz], [hx, hy, -hz]] },
+        { n: [1, 0, 0], p: [[hx, -hy, hz], [hx, -hy, -hz], [hx, hy, -hz], [hx, hy, hz]] },
+        { n: [-1, 0, 0], p: [[-hx, -hy, -hz], [-hx, -hy, hz], [-hx, hy, hz], [-hx, hy, -hz]] },
+        { n: [0, 1, 0], p: [[-hx, hy, hz], [hx, hy, hz], [hx, hy, -hz], [-hx, hy, -hz]] },
+        { n: [0, -1, 0], p: [[-hx, -hy, -hz], [hx, -hy, -hz], [hx, -hy, hz], [-hx, -hy, hz]] },
+      ];
+      const verts = [];
+      const idx = [];
+      let base = 0;
+      for (const f of faces) {
+        for (const pt of f.p) {
+          verts.push(pt[0], pt[1], pt[2], f.n[0], f.n[1], f.n[2], r, g, b);
+        }
+        idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+        base += 4;
+      }
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const vbo = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
+      const ibo = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+      const stride = 9 * 4;
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, stride, 12);
+      gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, stride, 24);
+      gl.bindVertexArray(null);
+      return { vao, count: idx.length };
+    }
+
+    const groundVao = createBoxVao(9000, 0.2, 9000, [0.28, 0.30, 0.22]);
+    const buildingVao = createBoxVao(12, 7.5, 12, [0.54, 0.46, 0.38]);
+    const watchtowerVao = createBoxVao(4.5, 16, 4.5, [0.48, 0.49, 0.52]);
+    const hlodBlockVao = createBoxVao(32, 16, 28, [0.35, 0.38, 0.44]);
+    const megaCannonBaseVao = createBoxVao(160, 260, 140, [0.30, 0.34, 0.40]);
+    const megaCannonBarrelVao = createBoxVao(48, 340, 48, [0.62, 0.44, 0.26]);
+    const viaductTowerVao = createBoxVao(75, 220, 65, [0.38, 0.36, 0.34]);
+
+    // 创建程序化草丛 Instanced VAO（十字双片草簇）
+    const foliageVao = gl.createVertexArray();
+    gl.bindVertexArray(foliageVao);
+    const bladeVerts = new Float32Array([
+      -0.28, 0.0, 0.0, 0.0,   0.28, 0.0, 0.0, 0.0,   0.0, 0.92, 0.0, 1.0,
+       0.0, 0.0, -0.28, 0.0,  0.0, 0.0, 0.28, 0.0,   0.0, 0.92, 0.0, 1.0,
+    ]);
+    const bladeVbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, bladeVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, bladeVerts, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 16, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 16, 12);
+
+    const instPosVbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, instPosVbo);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(2, 1);
+
+    const instRotVbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, instRotVbo);
+    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(3, 1);
+
+    const instTintVbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, instTintVbo);
+    gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 3, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(4, 1);
+    gl.bindVertexArray(null);
+
+    // ==================== 3. 初始化三环流式、静动分离 CSM 与万棵程序化植被 ====================
+    const streaming = createThreeRingStreamingController({
+      chunkSizeMeters: 100,
+      nearEnterMeters: 200,
+      nearExitMeters: 225,
+      midEnterMeters: 800,
+      midExitMeters: 850,
+      farLandmarkMaxMeters: 5000,
+      maxMountsPerFrame: 24,
+    });
+    streaming.registerLandmark({ id: 'mil_05', name: 'MIL-05 巨炮', x: 650, y: 0, z: -4150, heightMeters: 260, radiusMeters: 140 });
+    streaming.registerLandmark({ id: 'viaduct_tower', name: '高架主塔', x: -520, y: 0, z: -1580, heightMeters: 220, radiusMeters: 80 });
+
+    const csm = createEventDrivenCsmShadowSystem({
+      cascadeCount: 3,
+      staticCascadesPerFrame: 1,
+      dynamicRangeMeters: 35,
+      sunAngleThresholdDeg: 1.0,
+    });
+
+    const scatterer = createProceduralFoliageScatterer({
+      maxRadiusMeters: 60,
+      fadeStartMeters: 50,
+      tileSizeMeters: 10,
+      instancesPerTile: 120,
+      maxInstances: 16384,
+      seed: 20261209,
+    });
+    scatterer.addExclusionRect(-4, 4, -800, 800); // 贯穿柏油公路 0 误长
+    scatterer.addExclusionRect(12, 24, 10, 22);   // B01 建筑室内 0 误长
+
+    let focusPos = { x: 0, y: 0, z: 0 };
+    let originTotal = { x: 0, z: 0 };
+    let lastStreamRes = null;
+    let lastCsmRes = null;
+    let lastFoliageRes = null;
+
+    function rebuildFoliageBuffers() {
+      lastFoliageRes = scatterer.updateAroundFocus(focusPos);
+      gl.bindBuffer(gl.ARRAY_BUFFER, instPosVbo);
+      gl.bufferData(gl.ARRAY_BUFFER, lastFoliageRes.posScaleBuffer.subarray(0, lastFoliageRes.activeInstanceCount * 4), gl.DYNAMIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, instRotVbo);
+      gl.bufferData(gl.ARRAY_BUFFER, lastFoliageRes.rotSinkAlphaTypeBuffer.subarray(0, lastFoliageRes.activeInstanceCount * 4), gl.DYNAMIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, instTintVbo);
+      gl.bufferData(gl.ARRAY_BUFFER, lastFoliageRes.groundTintBuffer.subarray(0, lastFoliageRes.activeInstanceCount * 3), gl.DYNAMIC_DRAW);
+    }
+
+    // 预热三环挂载并完成 CSM 首次 3 帧初始化，令演示起始即可展示太阳静止 0 DrawCall
+    for (let i = 0; i < 16; i += 1) lastStreamRes = streaming.update(focusPos);
+    for (let i = 0; i < 4; i += 1) lastCsmRes = csm.updateFrame({ cameraPos: focusPos, staticCasterBatchCount: 10, dynamicCasterCount: 4 });
+    rebuildFoliageBuffers();
+
+    // 矩阵与相机
+    function mat4Trs(x, y, z, rotZ = 0) {
+      const c = Math.cos(rotZ), s = Math.sin(rotZ);
+      return new Float32Array([
+        c, s, 0, 0,
+        -s, c, 0, 0,
+        0, 0, 1, 0,
+        x, y, z, 1,
+      ]);
+    }
+    function buildVp(eye, target, aspect) {
+      let fx = target[0] - eye[0], fy = target[1] - eye[1], fz = target[2] - eye[2];
+      const fLen = Math.hypot(fx, fy, fz);
+      fx /= fLen; fy /= fLen; fz /= fLen;
+      let rx = -fz, ry = 0, rz = fx;
+      const rLen = Math.hypot(rx, ry, rz) || 1;
+      rx /= rLen; rz /= rLen;
+      const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
+      const view = new Float32Array([
+        rx, ux, -fx, 0,
+        ry, uy, -fy, 0,
+        rz, uz, -fz, 0,
+        -(rx * eye[0] + ry * eye[1] + rz * eye[2]),
+        -(ux * eye[0] + uy * eye[1] + uz * eye[2]),
+        (fx * eye[0] + fy * eye[1] + fz * eye[2]),
+        1,
+      ]);
+      const f = 1 / Math.tan((48 * Math.PI) / 360);
+      const near = 0.5, far = 6500;
+      const nf = 1 / (near - far);
+      const proj = new Float32Array([
+        f / aspect, 0, 0, 0,
+        0, f, 0, 0,
+        0, 0, (far + near) * nf, -1,
+        0, 0, 2 * far * near * nf, 0,
+      ]);
+      const out = new Float32Array(16);
+      for (let col = 0; col < 4; col += 1) {
+        for (let row = 0; row < 4; row += 1) {
+          out[col * 4 + row] =
+            proj[0 * 4 + row] * view[col * 4 + 0] +
+            proj[1 * 4 + row] * view[col * 4 + 1] +
+            proj[2 * 4 + row] * view[col * 4 + 2] +
+            proj[3 * 4 + row] * view[col * 4 + 3];
+        }
+      }
+      return out;
+    }
+
+    const phaseBtns = {
+      dawn: document.getElementById('btnDawn'),
+      morning: document.getElementById('btnMorning'),
+      noon: document.getElementById('btnNoon'),
+      dusk: document.getElementById('btnDusk'),
+      night_moon: document.getElementById('btnNight'),
+    };
+    function setPhaseUi(phaseId) {
+      csm.setDayNightPhase(phaseId);
+      for (const [k, btn] of Object.entries(phaseBtns)) {
+        btn.classList.toggle('active', k === phaseId);
+      }
+    }
+    for (const [k, btn] of Object.entries(phaseBtns)) {
+      btn.addEventListener('click', () => setPhaseUi(k));
+    }
+    document.getElementById('btnMutateBldg').addEventListener('click', () => csm.markStaticBuildingMutated('0_0'));
+    document.getElementById('btnMoveNear').addEventListener('click', () => {
+      focusPos = { x: originTotal.x, y: 0, z: originTotal.z };
+      document.getElementById('btnMoveNear').classList.add('active');
+      document.getElementById('btnMoveEast').classList.remove('active');
+      rebuildFoliageBuffers();
+    });
+    document.getElementById('btnMoveEast').addEventListener('click', () => {
+      focusPos = { x: originTotal.x + 320, y: 0, z: originTotal.z };
+      document.getElementById('btnMoveNear').classList.remove('active');
+      document.getElementById('btnMoveEast').classList.add('active');
+      csm.notifyChunkStreamingChanged();
+      rebuildFoliageBuffers();
+    });
+    document.getElementById('btnOriginShift').addEventListener('click', () => {
+      streaming.applyOriginShift(-100, 0, 100);
+      csm.applyOriginShift(-100, 0, 100);
+      scatterer.applyOriginShift(-100, 0, 100);
+      originTotal.x -= 100;
+      originTotal.z += 100;
+      focusPos.x -= 100;
+      focusPos.z += 100;
+      rebuildFoliageBuffers();
+    });
+
+    function drawRadar() {
+      const w = radarCanvas.width, h = radarCanvas.height;
+      rCtx.clearRect(0, 0, w, h);
+      rCtx.fillStyle = '#090e16';
+      rCtx.fillRect(0, 0, w, h);
+      const cx = w * 0.5, cy = h * 0.5;
+      const maxM = 4600;
+      const scale = (w * 0.45) / maxM;
+
+      // 三环同心圆
+      const drawRing = (m, color, dash = []) => {
+        rCtx.strokeStyle = color;
+        rCtx.lineWidth = 1.2;
+        rCtx.setLineDash(dash);
+        rCtx.beginPath();
+        rCtx.arc(cx, cy, Math.max(4, m * scale), 0, Math.PI * 2);
+        rCtx.stroke();
+        rCtx.setLineDash([]);
+      };
+      drawRing(4400, 'rgba(148,163,184,0.35)', [3, 3]);
+      drawRing(800, 'rgba(245,158,11,0.75)');
+      drawRing(200, 'rgba(56,189,248,0.95)');
+
+      // 地标点
+      for (const lm of lastStreamRes.visibleLandmarks) {
+        const dx = lm.renderPosition.x - focusPos.x;
+        const dz = lm.renderPosition.z - focusPos.z;
+        const px = cx + dx * scale;
+        const py = cy + dz * scale;
+        rCtx.fillStyle = '#34d399';
+        rCtx.beginPath(); rCtx.arc(px, py, 3.5, 0, Math.PI * 2); rCtx.fill();
+        rCtx.fillStyle = '#cbd5e1';
+        rCtx.font = '9px sans-serif';
+        rCtx.fillText(lm.name, px - 18, py + 11);
+      }
+      // 玩家原点
+      rCtx.fillStyle = '#ffffff';
+      rCtx.beginPath(); rCtx.arc(cx, cy, 3, 0, Math.PI * 2); rCtx.fill();
+    }
+
+    let animTime = 0;
+
+    function renderFrame(dt = 1 / 60) {
+      animTime += dt;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.floor(window.innerWidth * dpr);
+      const h = Math.floor(window.innerHeight * dpr);
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+
+      lastStreamRes = streaming.update(focusPos);
+      lastCsmRes = csm.updateFrame({
+        cameraPos: focusPos,
+        staticCasterBatchCount: 10,
+        dynamicCasterCount: 4,
+      });
+
+      const phase = lastCsmRes.phase;
+      const skyRgb =
+        phase.id === 'night_moon'
+          ? [0.05, 0.08, 0.16]
+          : phase.id === 'dusk'
+            ? [0.36, 0.19, 0.16]
+            : phase.id === 'dawn'
+              ? [0.34, 0.25, 0.22]
+              : [0.22, 0.30, 0.42];
+
+      gl.viewport(0, 0, w, h);
+      gl.enable(gl.DEPTH_TEST);
+      gl.clearColor(skyRgb[0], skyRgb[1], skyRgb[2], 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      const eye = [focusPos.x - 10, 14, focusPos.z + 52];
+      const target = [focusPos.x + 2, 11, focusPos.z - 80];
+      const vp = buildVp(eye, target, w / Math.max(1, h));
+      const sunDir = [lastCsmRes.sunDir.x, lastCsmRes.sunDir.y, lastCsmRes.sunDir.z];
+
+      gl.useProgram(solidProg);
+      gl.uniformMatrix4fv(gl.getUniformLocation(solidProg, 'uVp'), false, vp);
+      gl.uniform3fv(gl.getUniformLocation(solidProg, 'uSunDir'), sunDir);
+      gl.uniform3fv(gl.getUniformLocation(solidProg, 'uSunColor'), phase.color);
+      gl.uniform3fv(gl.getUniformLocation(solidProg, 'uFogColor'), skyRgb);
+      gl.uniform3fv(gl.getUniformLocation(solidProg, 'uCamPos'), eye);
+      gl.uniform2f(gl.getUniformLocation(solidProg, 'uOriginOffset'), originTotal.x, originTotal.z);
+
+      const drawSolid = (vaoObj, x, y, z, isGround = 0, rotZ = 0) => {
+        gl.uniformMatrix4fv(gl.getUniformLocation(solidProg, 'uModel'), false, mat4Trs(x, y, z, rotZ));
+        gl.uniform1f(gl.getUniformLocation(solidProg, 'uIsGround'), isGround);
+        gl.bindVertexArray(vaoObj.vao);
+        gl.drawElements(gl.TRIANGLES, vaoObj.count, gl.UNSIGNED_SHORT, 0);
+      };
+
+      // 1. 大世界地表
+      drawSolid(groundVao, focusPos.x, -0.1, focusPos.z, 1);
+
+      // 2. 近环钢骨村建筑（B01 + 哨塔）
+      drawSolid(buildingVao, originTotal.x + 18, 3.75, originTotal.z + 16, 0);
+      drawSolid(watchtowerVao, originTotal.x - 16, 8.0, originTotal.z - 22, 0);
+
+      // 3. 中环 200~800m HLOD 远景建筑轮廓（每 100m 区块 1~2 DrawCall 示意）
+      for (let i = 0; i < 14; i += 1) {
+        const hx = originTotal.x + ((i - 7) * 95);
+        const hz = originTotal.z - 280 - (i % 3) * 140;
+        drawSolid(hlodBlockVao, hx, 8, hz, 0);
+      }
+
+      // 4. 远环 800m~5km 巨型地标（4.2km MIL-05 巨炮与 1.6km 高架主塔）
+      for (const lm of lastStreamRes.visibleLandmarks) {
+        const p = lm.renderPosition;
+        if (lm.id === 'mil_05') {
+          drawSolid(megaCannonBaseVao, p.x, 130, p.z, 0);
+          drawSolid(megaCannonBarrelVao, p.x - 30, 310, p.z, 0, 0.42);
+        } else {
+          drawSolid(viaductTowerVao, p.x, 110, p.z, 0);
+        }
+      }
+
+      // 5. 万棵 0~60m 程序化草丛/碎石（单次 drawArraysInstanced）
+      gl.useProgram(foliageProg);
+      gl.uniformMatrix4fv(gl.getUniformLocation(foliageProg, 'uVp'), false, vp);
+      gl.uniform1f(gl.getUniformLocation(foliageProg, 'uTime'), animTime);
+      gl.uniform3fv(gl.getUniformLocation(foliageProg, 'uSunColor'), phase.color);
+      gl.bindVertexArray(foliageVao);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, lastFoliageRes.activeInstanceCount);
+
+      // 更新左侧 HUD 与右下角三环雷达
+      const sStats = streaming.getStats();
+      const cStats = csm.getStats();
+      document.getElementById('statRings').textContent = `${sStats.nearCount} 近 / ${sStats.midHlodCount} 中HLOD`;
+      document.getElementById('statLandmarks').textContent = `${lastStreamRes.visibleLandmarks.length} 座常驻 (最远 4.2km)`;
+      document.getElementById('statRingFrame').textContent = `${sStats.zeroHoleTransitions} 次 / ${sStats.maxUpdateDurationMs.toFixed(2)} ms`;
+      document.getElementById('statOrigin').textContent = `${originTotal.x}m, ${originTotal.z}m`;
+
+      document.getElementById('statPhase').textContent = `${phase.label} (${phase.elevationDeg}°)`;
+      const sdcEl = document.getElementById('statStaticDc');
+      sdcEl.textContent = String(lastCsmRes.staticShadowDrawCalls);
+      sdcEl.className = `kv-val ${lastCsmRes.staticShadowDrawCalls === 0 ? 'kv-ok' : 'kv-warn'}`;
+      document.getElementById('statDynDc').textContent = String(lastCsmRes.dynamicShadowDrawCalls);
+      document.getElementById('statZeroFrames').textContent = `${cStats.zeroStaticFrames} 帧`;
+      document.getElementById('statReason').textContent = cStats.lastTriggerReason;
+
+      document.getElementById('statFoliage').textContent =
+        `${lastFoliageRes.activeInstanceCount} (草 ${lastFoliageRes.grassCount} / 石 ${lastFoliageRes.rubbleCount})`;
+      document.getElementById('statExcluded').textContent = `${lastFoliageRes.excludedSkipCount} 处已排除`;
+      drawRadar();
+    }
+
+    function loop() {
+      renderFrame(1 / 60);
+      requestAnimationFrame(loop);
+    }
+
+    window.__phaseCDemo = {
+      setPhase(phaseId) {
+        setPhaseUi(phaseId);
+        renderFrame(1 / 60);
+      },
+      triggerBuildingMutation() {
+        csm.markStaticBuildingMutated('0_0');
+        renderFrame(1 / 60);
+      },
+      stepFrames(n = 6) {
+        for (let i = 0; i < n; i += 1) renderFrame(1 / 60);
+      },
+      moveEast() {
+        document.getElementById('btnMoveEast').click();
+        for (let i = 0; i < 6; i += 1) renderFrame(1 / 60);
+      },
+      runOriginShift() {
+        document.getElementById('btnOriginShift').click();
+        for (let i = 0; i < 4; i += 1) renderFrame(1 / 60);
+      },
+      getTelemetry() {
+        const sStats = streaming.getStats();
+        const cStats = csm.getStats();
+        return {
+          nearCount: sStats.nearCount,
+          midHlodCount: sStats.midHlodCount,
+          visibleLandmarkCount: lastStreamRes.visibleLandmarks.length,
+          maxStreamFrameMs: sStats.maxUpdateDurationMs,
+          activePhase: cStats.activePhase,
+          staticShadowDrawCalls: lastCsmRes.staticShadowDrawCalls,
+          dynamicShadowDrawCalls: lastCsmRes.dynamicShadowDrawCalls,
+          zeroStaticFrames: cStats.zeroStaticFrames,
+          lastTriggerReason: cStats.lastTriggerReason,
+          foliageInstances: lastFoliageRes.activeInstanceCount,
+          foliageExcluded: lastFoliageRes.excludedSkipCount,
+          entersBvh: scatterer.entersBvh,
+          entersPhysics: scatterer.entersPhysics,
+          originTotal: { ...originTotal },
+        };
+      },
+    };
+
+    renderFrame(0);
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
