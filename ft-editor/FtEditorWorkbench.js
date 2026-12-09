@@ -2,11 +2,14 @@
 // 仅在开发态由 mountFtEditorIfDev 按需动态 import 加载；挂载后同步暴露 window.__ftEditor QA 诊断探针。
 
 import { COLLIDER_TYPES, PREFAB_CATEGORIES } from '../prefab-assembly/PrefabValidator.js';
+import { STORY_RUNNER_STATES, STORY_STEP_TYPES, createStoryRunner, createStoryWorldAdapter } from '../story-runtime/index.js';
 import { GIZMO_MODES, GIZMO_SPACES } from './EditorCameraMath.js';
 import { createEditorCommandStack, createTransformChangeCommand } from './EditorCommandStack.js';
 import { createEditorSaveBridge } from './EditorSaveBridge.js';
 import { createFtEditorViewportController } from './FtEditorViewportController.js';
 import { RIGHT_HAND_PREVIEW_POSES, createPrefabStageState } from './PrefabStageState.js';
+import { renderStoryCardStream, renderStoryInspector, renderStoryLeftPane } from './StoryEditorPanel.js';
+import { createDefaultStoryDemoStage, createStoryStageState } from './StoryStageState.js';
 
 const STYLE_ELEMENT_ID = 'ft-editor-workbench-styles';
 
@@ -137,10 +140,86 @@ const WORKBENCH_CSS = `
     font-size: 10px;
   }
   .ft-ed-icon-btn.on { color: #38bdf8; border-color: #38bdf8; }
+  .ft-ed-center-col {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    background: #0d1117;
+  }
   .ft-ed-viewport-wrap {
     position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
     background: #0d1117;
     overflow: hidden;
+  }
+  .ft-ed-subtitle-banner {
+    position: absolute;
+    left: 50%;
+    bottom: 12px;
+    transform: translateX(-50%);
+    max-width: 84%;
+    padding: 7px 14px;
+    border-radius: 6px;
+    background: rgba(12, 18, 28, 0.92);
+    border: 1px solid #38bdf8;
+    color: #f8fafc;
+    font-size: 13px;
+    line-height: 1.4;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    pointer-events: none;
+    display: none;
+  }
+  .ft-ed-subtitle-banner.show { display: block; }
+  .ft-ed-story-stream {
+    display: none;
+    flex: 0 0 46%;
+    min-height: 0;
+    flex-direction: column;
+    border-top: 1px solid #2e3745;
+    background: #121720;
+    overflow: hidden;
+  }
+  .ft-ed-story-stream.show { display: flex; }
+  .ft-ed-story-stream-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 6px 10px;
+    background: #1a2029;
+    border-bottom: 1px solid #2e3745;
+    font-size: 11px;
+  }
+  .ft-ed-story-cards {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 6px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .ft-ed-story-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 5px;
+    background: #18202c;
+    border: 1px solid #2c3849;
+    cursor: pointer;
+  }
+  .ft-ed-story-card:hover { border-color: #4b617e; }
+  .ft-ed-story-card.selected {
+    background: #163046;
+    border-color: #38bdf8;
+  }
+  .ft-ed-story-card.running {
+    border-color: #34d399;
+    box-shadow: inset 3px 0 0 #34d399;
   }
   .ft-ed-canvas {
     display: block;
@@ -418,7 +497,8 @@ export function createFtEditorWorkbench(options = {}) {
     );
   }
 
-  let activeTab = options.initialTab === 'prefab' ? 'prefab' : 'scene';
+  let activeTab =
+    options.initialTab === 'prefab' || options.initialTab === 'story' ? options.initialTab : 'scene';
   let selectedObjectId = sceneObjects[1]?.id || sceneObjects[0]?.id || null;
   let activePrefabId = prefabDefinitions[0]?.id || null;
   let searchQuery = '';
@@ -434,6 +514,74 @@ export function createFtEditorWorkbench(options = {}) {
 
   const commandStack = createEditorCommandStack({ maxHistory: 120, mergeWindowMs: 300 });
   const saveBridge = createEditorSaveBridge(options.saveBridgeOptions || {});
+  const storyStage = createStoryStageState({
+    stories: Array.isArray(options.stories) ? options.stories : undefined,
+    commandStack,
+  });
+  const storyDemoStage = createDefaultStoryDemoStage();
+  let storyActors = structuredClone(storyDemoStage.initialActors);
+  let storyPickModeActive = false;
+  let lastStoryRunnerSnapshot = null;
+
+  const storyWorldAdapter = createStoryWorldAdapter({
+    navGrid: storyDemoStage.navGrid,
+    resolveAnchor: (name) => storyDemoStage.anchors[name] || null,
+    getActor: (id) => storyActors[id] || null,
+  });
+  const storyRunner = createStoryRunner({
+    worldAdapter: storyWorldAdapter,
+    validateOnRegister: false,
+    onStepChange: () => {
+      if (activeTab === 'story') renderStoryStreamAndSubtitle();
+    },
+    onStoryComplete: ({ storyId, skipped }) => {
+      setToast(skipped ? `已跳过剧情 ${storyId}（剩余 state 已保底提交）` : `剧情试演完结：${storyId}`);
+      renderPanels();
+    },
+  });
+
+  function resetStoryActors() {
+    storyActors = structuredClone(storyDemoStage.initialActors);
+  }
+
+  function startStoryRehearsal(fromStepIndex = null) {
+    const story = storyStage.getActiveStory();
+    if (!story) return null;
+    resetStoryActors();
+    const sel = storyStage.getSelection();
+    const startIdx = fromStepIndex !== null && fromStepIndex !== undefined ? fromStepIndex : sel.selectedStepIndex;
+    lastStoryRunnerSnapshot = storyRunner.playFromStep(story, startIdx);
+    setToast(`▶ 正在从 #${startIdx} 试演：${story.title}`);
+    renderPanels();
+    return lastStoryRunnerSnapshot;
+  }
+
+  function stopStoryRehearsal() {
+    storyRunner.stop();
+    resetStoryActors();
+    lastStoryRunnerSnapshot = storyRunner.getSnapshot();
+    setToast('⏹ 已停止剧情试演并复位角色站位');
+    renderPanels();
+  }
+
+  function getHighlightedStoryTargetPoint() {
+    const story = storyStage.getActiveStory();
+    const sel = storyStage.getSelection();
+    const st = story?.steps?.[sel.selectedStepIndex];
+    if (!st) return null;
+    let target = st;
+    if (st.type === STORY_STEP_TYPES.PARALLEL && Array.isArray(st.tracks)) {
+      target = st.tracks[sel.selectedSubTrackIndex] || st.tracks.find((t) => t.type === STORY_STEP_TYPES.ACTOR_MOVE);
+    }
+    if (target?.type === STORY_STEP_TYPES.ACTOR_MOVE) {
+      if (Array.isArray(target.to)) return target.to;
+      if (typeof target.to === 'string' && storyDemoStage.anchors[target.to]) {
+        return storyDemoStage.anchors[target.to];
+      }
+    }
+    return null;
+  }
+
   let statusToast = '就绪 · Three.js 标准右手 Y-up 坐标系（自由朝向零锁定）';
 
   // 若外部注入了 Three.js 对象映射，可在每次修改时同步写回真实 Three.js 节点
@@ -451,16 +599,20 @@ export function createFtEditorWorkbench(options = {}) {
     return activePrefabId ? prefabStagesById.get(activePrefabId) || null : null;
   }
 
-  // 构建三栏 DOM 骨架
+  // 构建三栏 DOM 骨架（中栏支持 Story 模式上 3D 视口 + 下竖向卡片流）
   const root = document.createElement('div');
   root.className = 'ft-ed-root';
   root.innerHTML = `
     <header class="ft-ed-topbar" id="ftEdTopbar"></header>
     <aside class="ft-ed-panel ft-ed-left" id="ftEdLeft"></aside>
-    <main class="ft-ed-viewport-wrap">
-      <canvas class="ft-ed-canvas" id="ftEdCanvas"></canvas>
-      <div class="ft-ed-vp-badge" id="ftEdVpBadge">Three.js Y-Up · +X红 / +Y绿 / -Z蓝前</div>
-    </main>
+    <div class="ft-ed-center-col">
+      <main class="ft-ed-viewport-wrap">
+        <canvas class="ft-ed-canvas" id="ftEdCanvas"></canvas>
+        <div class="ft-ed-vp-badge" id="ftEdVpBadge">Three.js Y-Up · +X红 / +Y绿 / -Z蓝前</div>
+        <div class="ft-ed-subtitle-banner" id="ftEdSubtitle"></div>
+      </main>
+      <section class="ft-ed-story-stream" id="ftEdStoryStream"></section>
+    </div>
     <aside class="ft-ed-panel ft-ed-right" id="ftEdRight"></aside>
     <footer class="ft-ed-footer">
       <span>快捷键：左键循环选 | F 聚焦 | 右键+WASD/QE 漫游 | Alt+左键 轨道 | 中键平移 | Q/W/E/R Gizmo | Ctrl+Z/Y | Ctrl+S</span>
@@ -474,6 +626,8 @@ export function createFtEditorWorkbench(options = {}) {
   const rightEl = root.querySelector('#ftEdRight');
   const canvasEl = root.querySelector('#ftEdCanvas');
   const vpBadgeEl = root.querySelector('#ftEdVpBadge');
+  const subtitleEl = root.querySelector('#ftEdSubtitle');
+  const storyStreamEl = root.querySelector('#ftEdStoryStream');
   const toastEl = root.querySelector('#ftEdToast');
 
   function setToast(msg) {
@@ -490,9 +644,25 @@ export function createFtEditorWorkbench(options = {}) {
     getSceneObjects: () => sceneObjects,
     getSelectedObject,
     getPrefabStageState: getActivePrefabStage,
+    getStoryRenderContext: () => ({
+      pickModeActive: storyPickModeActive,
+      obstacles: storyDemoStage.obstacles,
+      anchors: storyDemoStage.anchors,
+      actors: storyActors,
+      activePaths: storyWorldAdapter.getActivePaths(),
+      highlightedTargetPoint: getHighlightedStoryTargetPoint(),
+      speakingActorIds: (lastStoryRunnerSnapshot?.activeDialogues || []).map((d) => d.actor).filter(Boolean),
+    }),
     getEditorFlags: () => flags,
     onSelectObject(id) {
       selectedObjectId = id;
+      renderPanels();
+    },
+    onStoryGroundPicked(xyz) {
+      const sel = storyStage.getSelection();
+      const ok = storyStage.setActorMoveTargetPoint(sel.selectedStepIndex, xyz, sel.selectedSubTrackIndex);
+      storyPickModeActive = false;
+      setToast(ok ? `📍 已拾取地面坐标 [${xyz.join(', ')}] 并写入 Undo 栈` : '当前选中步骤不含 actor_move');
       renderPanels();
     },
     onBeginGizmoDrag(id, mode) {
@@ -548,6 +718,20 @@ export function createFtEditorWorkbench(options = {}) {
   }
 
   async function triggerSaveCurrent() {
+    if (activeTab === 'story') {
+      const story = storyStage.getActiveStory();
+      if (!story) return null;
+      const targetPath = `content/data/stories/${story.id}.story.json`;
+      const jsonText = storyStage.serializeActiveStoryJson(true);
+      const res = await saveBridge.saveDocument({ targetPath, content: jsonText, kind: 'story' });
+      setToast(
+        res.saved
+          ? `剧情已写回磁盘：${targetPath}`
+          : `离线模式：已生成 ${story.id}.story.json（可点右侧复制/导出）`
+      );
+      return res;
+    }
+
     if (activeTab === 'prefab') {
       const stage = getActivePrefabStage();
       if (!stage) return null;
@@ -580,26 +764,39 @@ export function createFtEditorWorkbench(options = {}) {
 
   function renderTopbar() {
     const hist = commandStack.getHistorySummary();
+    const isStoryPlaying = lastStoryRunnerSnapshot?.state === STORY_RUNNER_STATES.RUNNING;
     topbarEl.innerHTML = `
-      <span class="ft-ed-brand">FTEditor v0.0.1.13</span>
-      <button class="ft-ed-btn ${activeTab === 'scene' ? 'active' : ''}" data-act="tab-scene">Scene 场景编辑器</button>
-      <button class="ft-ed-btn ${activeTab === 'prefab' ? 'active' : ''}" data-act="tab-prefab">Prefab 独立舞台</button>
+      <span class="ft-ed-brand">FTEditor v0.0.1.14</span>
+      <button class="ft-ed-btn ${activeTab === 'scene' ? 'active' : ''}" data-act="tab-scene">Scene</button>
+      <button class="ft-ed-btn ${activeTab === 'prefab' ? 'active' : ''}" data-act="tab-prefab">Prefab</button>
+      <button class="ft-ed-btn ${activeTab === 'story' ? 'active' : ''}" data-act="tab-story">Story 剧情</button>
       <span class="ft-ed-sep"></span>
-      <button class="ft-ed-btn ${flags.gizmoMode === GIZMO_MODES.VIEW ? 'active' : ''}" data-act="gizmo-view">Q 浏览</button>
-      <button class="ft-ed-btn ${flags.gizmoMode === GIZMO_MODES.TRANSLATE ? 'active' : ''}" data-act="gizmo-translate">W 移动</button>
-      <button class="ft-ed-btn ${flags.gizmoMode === GIZMO_MODES.ROTATE ? 'active' : ''}" data-act="gizmo-rotate">E 旋转</button>
-      <button class="ft-ed-btn ${flags.gizmoMode === GIZMO_MODES.SCALE ? 'active' : ''}" data-act="gizmo-scale">R 缩放</button>
-      <button class="ft-ed-btn" data-act="toggle-space">${flags.gizmoSpace === GIZMO_SPACES.WORLD ? 'World' : 'Local'}</button>
-      <button class="ft-ed-btn ${flags.snapEnabled ? 'active' : ''}" data-act="toggle-snap">Ctrl 吸附</button>
+      ${
+        activeTab === 'story'
+          ? `
+        <button class="ft-ed-btn green ${isStoryPlaying ? 'active' : ''}" data-act="story-play">▶ 从当前节点试演</button>
+        <button class="ft-ed-btn" data-act="story-stop">⏹ 停止试演</button>
+        <button class="ft-ed-btn" data-act="story-skip">⏭ 跳过保底提交</button>
+        <button class="ft-ed-btn" data-act="focus">F 聚焦舞台</button>
+      `
+          : `
+        <button class="ft-ed-btn ${flags.gizmoMode === GIZMO_MODES.VIEW ? 'active' : ''}" data-act="gizmo-view">Q</button>
+        <button class="ft-ed-btn ${flags.gizmoMode === GIZMO_MODES.TRANSLATE ? 'active' : ''}" data-act="gizmo-translate">W 移</button>
+        <button class="ft-ed-btn ${flags.gizmoMode === GIZMO_MODES.ROTATE ? 'active' : ''}" data-act="gizmo-rotate">E 旋</button>
+        <button class="ft-ed-btn ${flags.gizmoMode === GIZMO_MODES.SCALE ? 'active' : ''}" data-act="gizmo-scale">R 缩</button>
+        <button class="ft-ed-btn" data-act="toggle-space">${flags.gizmoSpace === GIZMO_SPACES.WORLD ? 'World' : 'Local'}</button>
+        <button class="ft-ed-btn ${flags.snapEnabled ? 'active' : ''}" data-act="toggle-snap">Ctrl吸附</button>
+        <span class="ft-ed-sep"></span>
+        <button class="ft-ed-btn green ${flags.showColliderOverlay ? 'active' : ''}" data-act="toggle-collider">绿框Collider</button>
+        <button class="ft-ed-btn ${flags.showWalkableOverlay ? 'active' : ''}" data-act="toggle-walkable">蓝面Walkable</button>
+        <button class="ft-ed-btn" data-act="focus">F 聚焦</button>
+      `
+      }
       <span class="ft-ed-sep"></span>
-      <button class="ft-ed-btn green ${flags.showColliderOverlay ? 'active' : ''}" data-act="toggle-collider">绿框 Collider</button>
-      <button class="ft-ed-btn ${flags.showWalkableOverlay ? 'active' : ''}" data-act="toggle-walkable">蓝面 Walkable</button>
-      <button class="ft-ed-btn" data-act="focus">F 聚焦</button>
-      <span class="ft-ed-sep"></span>
-      <button class="ft-ed-btn" data-act="undo" ${hist.canUndo ? '' : 'disabled'}>撤销 (${hist.undoCount})</button>
-      <button class="ft-ed-btn" data-act="redo" ${hist.canRedo ? '' : 'disabled'}>重做 (${hist.redoCount})</button>
-      <button class="ft-ed-btn amber" data-act="save">Ctrl+S 保存 JSON</button>
-      <button class="ft-ed-btn" data-act="hide" style="margin-left:auto;">隐藏 (F1)</button>
+      <button class="ft-ed-btn" data-act="undo" ${hist.canUndo ? '' : 'disabled'}>撤销(${hist.undoCount})</button>
+      <button class="ft-ed-btn" data-act="redo" ${hist.canRedo ? '' : 'disabled'}>重做(${hist.redoCount})</button>
+      <button class="ft-ed-btn amber" data-act="save">Ctrl+S 保存</button>
+      <button class="ft-ed-btn" data-act="hide" style="margin-left:auto;">隐藏(F1)</button>
     `;
 
     topbarEl.querySelectorAll('button[data-act]').forEach((btn) => {
@@ -607,6 +804,14 @@ export function createFtEditorWorkbench(options = {}) {
         const act = btn.dataset.act;
         if (act === 'tab-scene') setTab('scene');
         else if (act === 'tab-prefab') setTab('prefab');
+        else if (act === 'tab-story') setTab('story');
+        else if (act === 'story-play') startStoryRehearsal();
+        else if (act === 'story-stop') stopStoryRehearsal();
+        else if (act === 'story-skip') {
+          storyRunner.skip();
+          lastStoryRunnerSnapshot = storyRunner.getSnapshot();
+          renderPanels();
+        }
         else if (act === 'gizmo-view') setGizmoMode(GIZMO_MODES.VIEW);
         else if (act === 'gizmo-translate') setGizmoMode(GIZMO_MODES.TRANSLATE);
         else if (act === 'gizmo-rotate') setGizmoMode(GIZMO_MODES.ROTATE);
@@ -644,6 +849,18 @@ export function createFtEditorWorkbench(options = {}) {
   }
 
   function renderLeftPane() {
+    if (activeTab === 'story') {
+      renderStoryLeftPane({
+        container: leftEl,
+        storyStage,
+        onChanged(msg) {
+          if (msg) setToast(msg);
+          renderPanels();
+        },
+      });
+      return;
+    }
+
     if (activeTab === 'prefab') {
       leftEl.innerHTML = `
         <div class="ft-ed-panel-header"><span>Prefab 独立库</span><span>${prefabDefinitions.length} 项</span></div>
@@ -737,6 +954,34 @@ export function createFtEditorWorkbench(options = {}) {
   }
 
   function renderInspector() {
+    if (activeTab === 'story') {
+      renderStoryInspector({
+        container: rightEl,
+        storyStage,
+        pickModeActive: storyPickModeActive,
+        onTogglePickMode() {
+          storyPickModeActive = !storyPickModeActive;
+          setToast(storyPickModeActive ? '📍 场景拾点已激活：请在 3D 视口地面点击目标坐标' : '已取消场景拾点');
+          renderPanels();
+        },
+        onSaveStory: () => triggerSaveCurrent(),
+        onCopyJson: async () => {
+          const res = await saveBridge.copyJsonToClipboard(storyStage.serializeActiveStoryJson(true));
+          setToast(res.copied ? 'Story JSON 已复制到剪贴板' : '剪贴板受限，请点导出文件');
+        },
+        onExportJson: () => {
+          const st = storyStage.getActiveStory();
+          saveBridge.downloadJsonFile(`${st?.id || 'story'}.story.json`, storyStage.serializeActiveStoryJson(true));
+          setToast(`已导出 ${st?.id || 'story'}.story.json`);
+        },
+        onChanged(msg) {
+          if (msg) setToast(msg);
+          renderPanels();
+        },
+      });
+      return;
+    }
+
     if (activeTab === 'prefab') {
       const stage = getActivePrefabStage();
       if (!stage) {
@@ -1026,20 +1271,54 @@ export function createFtEditorWorkbench(options = {}) {
     });
   }
 
+  function renderStoryStreamAndSubtitle() {
+    const isStoryTab = activeTab === 'story';
+    storyStreamEl.classList.toggle('show', isStoryTab);
+    if (isStoryTab) {
+      renderStoryCardStream({
+        container: storyStreamEl,
+        storyStage,
+        runnerSnapshot: lastStoryRunnerSnapshot,
+        onChanged(msg) {
+          if (msg) setToast(msg);
+          renderPanels();
+        },
+        onPlayFromStep(idx) {
+          startStoryRehearsal(idx);
+        },
+      });
+    }
+
+    const activeDlgs = isStoryTab ? lastStoryRunnerSnapshot?.activeDialogues || [] : [];
+    if (activeDlgs.length > 0) {
+      const dlg = activeDlgs[activeDlgs.length - 1];
+      subtitleEl.innerHTML = `<strong style="color:#facc15;">${dlg.speaker || dlg.actor || '旁白'}：</strong>${dlg.text}`;
+      subtitleEl.classList.add('show');
+    } else {
+      subtitleEl.classList.remove('show');
+    }
+  }
+
   function renderPanels() {
     vpBadgeEl.textContent =
       activeTab === 'prefab'
         ? 'Prefab 舞台 · 1m 网格 · Three.js +X红/+Y绿/-Z蓝前（自由朝向零锁定）'
-        : `Scene 视图 · ${flags.gizmoMode.toUpperCase()} (${flags.gizmoSpace}) · 绿框=${flags.showColliderOverlay ? '开' : '关'}`;
+        : activeTab === 'story'
+          ? storyPickModeActive
+            ? '📍 场景拾点模式：点击 3D 地面自动填入 [x, 0, z]'
+            : 'Story 试演舞台 · B04 诊所 / 东村口障碍墙 · 绿线=ai-kit A* 绕墙路径'
+          : `Scene 视图 · ${flags.gizmoMode.toUpperCase()} (${flags.gizmoSpace}) · 绿框=${flags.showColliderOverlay ? '开' : '关'}`;
     renderTopbar();
     renderLeftPane();
     renderInspector();
+    renderStoryStreamAndSubtitle();
     toastEl.textContent = statusToast;
   }
 
   function setTab(nextTab) {
-    activeTab = nextTab === 'prefab' ? 'prefab' : 'scene';
-    if (activeTab === 'prefab') {
+    activeTab = nextTab === 'prefab' || nextTab === 'story' ? nextTab : 'scene';
+    if (activeTab !== 'story') storyPickModeActive = false;
+    if (activeTab === 'prefab' || activeTab === 'story') {
       viewport.focusSelected(true);
     }
     renderPanels();
@@ -1101,6 +1380,19 @@ export function createFtEditorWorkbench(options = {}) {
     const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
     lastTs = now;
     if (visible) {
+      if (activeTab === 'story' && lastStoryRunnerSnapshot?.state === STORY_RUNNER_STATES.RUNNING) {
+        const prevStep = lastStoryRunnerSnapshot.currentStepIndex;
+        const prevDlgCount = lastStoryRunnerSnapshot.activeDialogues.length;
+        lastStoryRunnerSnapshot = storyRunner.step(dt);
+        if (
+          lastStoryRunnerSnapshot.currentStepIndex !== prevStep ||
+          lastStoryRunnerSnapshot.activeDialogues.length !== prevDlgCount ||
+          lastStoryRunnerSnapshot.state !== STORY_RUNNER_STATES.RUNNING
+        ) {
+          renderStoryStreamAndSubtitle();
+          renderTopbar();
+        }
+      }
       viewport.stepAndRender(dt);
     }
     rafId = requestAnimationFrame(frameLoop);
@@ -1187,6 +1479,62 @@ export function createFtEditorWorkbench(options = {}) {
       return lbl;
     },
     exportPrefabJson: () => getActivePrefabStage()?.serializeToJson(true) || null,
+    // Story 轻量剧情编辑器探针扩展
+    getStoryState: () => ({
+      selection: storyStage.getSelection(),
+      activeStory: storyStage.getActiveStory(),
+      validation: storyStage.validateActiveStory(),
+      pickModeActive: storyPickModeActive,
+    }),
+    selectStory(storyId) {
+      const ok = storyStage.selectStory(storyId);
+      renderPanels();
+      return ok;
+    },
+    selectStoryStep(stepIndex, subTrackIndex = 0) {
+      const sel = storyStage.selectStep(stepIndex, subTrackIndex);
+      renderPanels();
+      viewport.stepAndRender(1 / 60);
+      return sel;
+    },
+    insertStoryStep(stepTypeOrObj, idx = null) {
+      const insertedIdx = storyStage.insertStep(stepTypeOrObj, idx);
+      renderPanels();
+      return insertedIdx;
+    },
+    simulateStoryGroundPick(xyz, subTrackIndex = null) {
+      const sel = storyStage.getSelection();
+      const ok = storyStage.setActorMoveTargetPoint(sel.selectedStepIndex, xyz, subTrackIndex);
+      storyPickModeActive = false;
+      renderPanels();
+      viewport.stepAndRender(1 / 60);
+      return ok;
+    },
+    playStoryFromCurrentStep(stepIndex = null) {
+      const snap = startStoryRehearsal(stepIndex);
+      viewport.stepAndRender(1 / 60);
+      return snap;
+    },
+    stopStoryRehearsal() {
+      stopStoryRehearsal();
+      viewport.stepAndRender(1 / 60);
+    },
+    stepStoryRehearsal(totalSeconds = 1.0, stepDt = 0.05) {
+      const steps = Math.max(1, Math.round(totalSeconds / stepDt));
+      for (let i = 0; i < steps; i += 1) {
+        lastStoryRunnerSnapshot = storyRunner.step(stepDt);
+      }
+      renderStoryStreamAndSubtitle();
+      renderTopbar();
+      viewport.stepAndRender(1 / 60);
+      return {
+        runner: lastStoryRunnerSnapshot,
+        actors: structuredClone(storyActors),
+        activePaths: storyWorldAdapter.getActivePaths(),
+      };
+    },
+    getStoryRunnerSnapshot: () => storyRunner.getSnapshot(),
+    exportStoryJson: () => storyStage.serializeActiveStoryJson(true),
     getDiagnostics: () => ({
       activeTab,
       visible,
@@ -1196,6 +1544,9 @@ export function createFtEditorWorkbench(options = {}) {
       history: commandStack.getHistorySummary(),
       prefabValidation: getActivePrefabStage()?.validate() || null,
       prefabPreview: getActivePrefabStage()?.getPreviewOptions() || null,
+      storyValidation: storyStage.validateActiveStory(),
+      storySelection: storyStage.getSelection(),
+      storyRunner: storyRunner.getSnapshot(),
     }),
   };
 

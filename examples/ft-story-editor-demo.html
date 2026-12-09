@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.0.1.14 — FTStoryRuntime + FTEditor Story 轻量剧情编辑器实机验证页（张远 3 人与陈姐接应）</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #0d1117;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <script type="module">
+    import { mountFtEditorIfDev } from '../ft-editor/mountFtEditorIfDev.js';
+
+    // 示范页直接展开第 4 标签页 Story（内置钢骨村东村口：张远 3 人抵达 + 陈姐绕墙接应完整 .story.json，打开即试演）
+    mountFtEditorIfDev({
+      isDev: true,
+      autoOpen: true,
+      workbenchOptions: {
+        initialTab: 'story',
+      },
+    });
+  </script>
+</body>
+</html>

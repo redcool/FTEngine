@@ -3,6 +3,7 @@
 
 const SAFE_PREFAB_PATH_REGEX = /^content\/data\/prefabs\/[a-zA-Z0-9._/-]+\.prefab\.json$/;
 const SAFE_SCENE_PATH_REGEX = /^content\/data\/scenes\/[a-zA-Z0-9._/-]+\.scene\.json$/;
+const SAFE_STORY_PATH_REGEX = /^content\/data\/stories\/[a-zA-Z0-9._/-]+\.story\.json$/;
 
 /**
  * 校验编辑器写回相对路径是否严格处于允许白名单内。
@@ -16,14 +17,20 @@ export function validateEditorSavePath(targetPath, kind = 'prefab') {
     return { valid: false, reason: 'path_traversal_or_absolute_forbidden' };
   }
   const ok =
-    kind === 'scene' ? SAFE_SCENE_PATH_REGEX.test(normalized) : SAFE_PREFAB_PATH_REGEX.test(normalized);
+    kind === 'scene'
+      ? SAFE_SCENE_PATH_REGEX.test(normalized)
+      : kind === 'story'
+        ? SAFE_STORY_PATH_REGEX.test(normalized)
+        : SAFE_PREFAB_PATH_REGEX.test(normalized);
   if (!ok) {
     return {
       valid: false,
       reason:
         kind === 'scene'
           ? 'scene 路径必须匹配 content/data/scenes/<name>.scene.json'
-          : 'prefab 路径必须匹配 content/data/prefabs/<name>.prefab.json',
+          : kind === 'story'
+            ? 'story 路径必须匹配 content/data/stories/<name>.story.json'
+            : 'prefab 路径必须匹配 content/data/prefabs/<name>.prefab.json',
     };
   }
   return { valid: true, normalizedPath: normalized };

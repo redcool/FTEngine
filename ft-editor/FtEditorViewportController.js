@@ -172,8 +172,10 @@ export function createFtEditorViewportController({
   getSceneObjects,
   getSelectedObject,
   getPrefabStageState,
+  getStoryRenderContext,
   getEditorFlags,
   onSelectObject,
+  onStoryGroundPicked,
   onBeginGizmoDrag,
   onUpdateGizmoTransform,
   onCommitGizmoDrag,
@@ -252,7 +254,7 @@ export function createFtEditorViewportController({
   gl.vertexAttribPointer(aColLoc, 4, gl.FLOAT, false, stride, 24);
   gl.bindVertexArray(null);
 
-  // 独立 Scene 相机与 Prefab 舞台相机
+  // 独立 Scene、Prefab 与 Story 舞台相机
   const sceneCamera = createEditorCameraController({
     target: { x: 0, y: 1.0, z: 0 },
     yawRadians: -0.62,
@@ -265,9 +267,18 @@ export function createFtEditorViewportController({
     pitchRadians: -0.32,
     distance: 2.35,
   });
+  const storyCamera = createEditorCameraController({
+    target: { x: -1.0, y: 0.5, z: -0.5 },
+    yawRadians: 0.08,
+    pitchRadians: -0.62,
+    distance: 22.5,
+  });
 
   function getActiveCamera() {
-    return getActiveTab?.() === 'prefab' ? prefabCamera : sceneCamera;
+    const tab = getActiveTab?.();
+    if (tab === 'prefab') return prefabCamera;
+    if (tab === 'story') return storyCamera;
+    return sceneCamera;
   }
 
   // 预分配顶点批处理数组（10 floats/vertex: pos3 + norm3 + col4）
@@ -581,7 +592,23 @@ export function createFtEditorViewportController({
   }
 
   function handleLeftClickPick(clientX, clientY) {
-    if (getActiveTab?.() !== 'scene') return;
+    const tab = getActiveTab?.();
+    if (tab === 'story') {
+      const ctx = getStoryRenderContext?.();
+      if (ctx?.pickModeActive) {
+        const ray = computePickRay(clientX, clientY);
+        if (Math.abs(ray.dir.y) > 1e-4) {
+          const t = -ray.origin.y / ray.dir.y;
+          if (t > 0 && t < 300) {
+            const hitX = Number((ray.origin.x + ray.dir.x * t).toFixed(2));
+            const hitZ = Number((ray.origin.z + ray.dir.z * t).toFixed(2));
+            onStoryGroundPicked?.([hitX, 0, hitZ]);
+          }
+        }
+      }
+      return;
+    }
+    if (tab !== 'scene') return;
     const ray = computePickRay(clientX, clientY);
     const objects = (getSceneObjects?.() || []).filter((o) => o.visible !== false && !o.locked);
     const hits = [];
@@ -757,6 +784,12 @@ export function createFtEditorViewportController({
         immediate,
       });
     }
+    if (tab === 'story') {
+      return storyCamera.focusOnBounds({ x: -10.5, y: 0, z: -4.5 }, { x: 8.5, y: 2.6, z: 4.5 }, {
+        aspect,
+        immediate,
+      });
+    }
     const sel = getSelectedObject?.();
     if (!sel) {
       return sceneCamera.focusOnBounds({ x: -5, y: 0, z: -4.5 }, { x: 4.5, y: 3.2, z: 4.5 }, { aspect, immediate });
@@ -835,6 +868,61 @@ export function createFtEditorViewportController({
           preview.showColliderWireframes,
           true
         );
+      }
+    } else if (tab === 'story') {
+      // Story 3D 实时试演舞台：网格 + 东村口障碍墙 + B04 诊所 + 命名锚点 + 实时 A* 绿色轨迹 + 4 角色走位
+      drawGridFloor(14, 1, 5);
+      drawStandardThreeAxesGuide([0, 0.015, 0], 1.6);
+      const storyCtx = getStoryRenderContext?.();
+      if (storyCtx) {
+        const obstacles = storyCtx.obstacles || [];
+        for (let i = 0; i < obstacles.length; i += 1) {
+          const obs = obstacles[i];
+          const mat = mat4FromTRS(obs.center, [0, 0, 0], [1, 1, 1]);
+          const rgb = hexToRgb01(obs.colorHex, [0.35, 0.4, 0.48]);
+          pushTransformedBox(mat, obs.size, [rgb[0], rgb[1], rgb[2], 1.0]);
+          pushWireBox(mat, obs.size, [0.22, 0.94, 0.52, 0.85]);
+        }
+
+        const anchors = storyCtx.anchors || {};
+        for (const pos of Object.values(anchors)) {
+          if (!Array.isArray(pos) || pos.length < 3) continue;
+          const m = mat4FromTRS([pos[0], 0.06, pos[2]], [0, 0, 0], [1, 1, 1]);
+          pushTransformedBox(m, [0.42, 0.12, 0.42], [0.22, 0.74, 0.97, 0.88]);
+          pushLine([pos[0], 0.12, pos[2]], [pos[0], 1.15, pos[2]], [0.22, 0.82, 0.98, 0.95]);
+        }
+
+        if (Array.isArray(storyCtx.highlightedTargetPoint) && storyCtx.highlightedTargetPoint.length >= 3) {
+          const tp = storyCtx.highlightedTargetPoint;
+          pushWireCylinder(mat4Identity(), 0.55, 0.18, [0.98, 0.72, 0.16, 1.0], [tp[0], 0.12, tp[2]]);
+          pushLine([tp[0], 0.05, tp[2]], [tp[0], 1.45, tp[2]], [0.98, 0.78, 0.18, 1.0]);
+        }
+
+        const paths = storyCtx.activePaths || [];
+        for (let p = 0; p < paths.length; p += 1) {
+          const pts = paths[p].points || [];
+          const col = paths[p].isFollow ? [0.38, 0.82, 0.98, 0.95] : [0.20, 0.96, 0.56, 1.0];
+          for (let k = 0; k < pts.length - 1; k += 1) {
+            pushLine([pts[k].x, 0.18, pts[k].z], [pts[k + 1].x, 0.18, pts[k + 1].z], col);
+          }
+        }
+
+        const actors = storyCtx.actors || {};
+        const speakingActorIds = new Set(storyCtx.speakingActorIds || []);
+        for (const actor of Object.values(actors)) {
+          if (!actor?.position) continue;
+          const pos = actor.position;
+          const yawDeg = ((actor.yawRadians || 0) * 180) / Math.PI;
+          const rgb = hexToRgb01(actor.colorHex, [0.85, 0.85, 0.85]);
+          const mat = mat4FromTRS([pos.x, pos.y, pos.z], [0, yawDeg, 0], [1, 1, 1]);
+          pushTransformedBox(mat, [0.58, 1.68, 0.44], [rgb[0], rgb[1], rgb[2], 1.0], 'solid', true);
+          const fx = pos.x + Math.sin(actor.yawRadians || 0) * 0.95;
+          const fz = pos.z + Math.cos(actor.yawRadians || 0) * 0.95;
+          pushLine([pos.x, 1.1, pos.z], [fx, 1.1, fz], [1.0, 1.0, 1.0, 0.92]);
+          if (speakingActorIds.has(actor.id)) {
+            pushWireCylinder(mat4Identity(), 0.72, 0.12, [0.99, 0.86, 0.22, 1.0], [pos.x, 0.12, pos.z]);
+          }
+        }
       }
     } else {
       // Scene 场景编辑器视图
@@ -920,6 +1008,7 @@ export function createFtEditorViewportController({
   return {
     sceneCamera,
     prefabCamera,
+    storyCamera,
     focusSelected,
     stepAndRender,
     dispose,
