@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.0.1.17 — 大世界架构 Phase B：FT_PBR 双轨材质核心 + 本地 KTX2 转码与 Mip 流式实机验证页</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080c12;
+      --panel: rgba(15, 22, 33, 0.94);
+      --panel-2: #141d2b;
+      --border: #2a374a;
+      --cyan: #38bdf8;
+      --emerald: #34d399;
+      --amber: #f59e0b;
+      --magenta: #f472b6;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+      height: 100vh;
+    }
+    #viewportCanvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+    .hud-panel {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      z-index: 20;
+      width: 372px;
+      max-height: calc(100vh - 24px);
+      overflow-y: auto;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-top: 3px solid var(--cyan);
+      border-radius: 8px;
+      padding: 12px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 11px;
+    }
+    .hud-panel h1 { margin: 0; font-size: 14px; color: var(--cyan); }
+    .subtitle { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.35; }
+    .section {
+      background: var(--panel-2);
+      border: 1px solid #223044;
+      border-radius: 6px;
+      padding: 8px 10px;
+    }
+    .section-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--amber);
+      margin: 0 0 6px;
+    }
+    .kv-grid {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 3px 8px;
+      font-variant-numeric: tabular-nums;
+    }
+    .kv-label { color: var(--muted); }
+    .kv-val { color: var(--text); font-weight: 600; }
+    .kv-ok { color: var(--emerald); }
+    .kv-cyan { color: var(--cyan); }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+    button {
+      cursor: pointer;
+      padding: 4px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: #1a2536;
+      color: var(--text);
+      font-size: 11px;
+    }
+    button:hover { border-color: var(--cyan); }
+    button.active {
+      background: rgba(56, 189, 248, 0.2);
+      border-color: var(--cyan);
+      color: var(--cyan);
+    }
+    .bar-wrap {
+      margin-top: 5px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .bar-row {
+      display: grid;
+      grid-template-columns: 92px 1fr 56px;
+      align-items: center;
+      gap: 6px;
+      font-size: 10px;
+    }
+    .bar-track {
+      height: 8px;
+      background: #0b111b;
+      border-radius: 4px;
+      overflow: hidden;
+      border: 1px solid #223044;
+    }
+    .bar-fill { height: 100%; border-radius: 3px; }
+    input[type="range"] { width: 100%; margin: 4px 0; accent-color: var(--cyan); }
+    .specimen-labels {
+      position: fixed;
+      bottom: 18px;
+      left: 396px;
+      right: 16px;
+      z-index: 15;
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 8px;
+      pointer-events: none;
+    }
+    .specimen-tag {
+      background: rgba(15, 22, 33, 0.88);
+      border: 1px solid #2b3a4f;
+      border-top: 2px solid var(--cyan);
+      border-radius: 6px;
+      padding: 6px 8px;
+      text-align: center;
+      font-size: 11px;
+    }
+    .specimen-tag strong { display: block; color: #f8fafc; font-size: 11px; margin-bottom: 2px; }
+    .specimen-tag span { color: var(--muted); font-size: 10px; }
+  </style>
+</head>
+<body>
+  <canvas id="viewportCanvas"></canvas>
+
+  <aside class="hud-panel">
+    <h1>FTEngine v0.0.1.17 · FT_PBR + KTX2</h1>
+    <p class="subtitle">WebGL2 实编译 GLSL 300 es + 64B MaterialTable RGBA32F + 线性法线 XY 重建 + 三轨显存与 Mip 流式</p>
+
+    <div class="section">
+      <div class="section-title">① 高光 BRDF 双档切换（6 套 Uber-Shader 锁死）</div>
+      <div class="kv-grid">
+        <span class="kv-label">当前高光 BRDF</span><span class="kv-val kv-cyan" id="statBrdf">Minimalist Cook-Torrance</span>
+        <span class="kv-label">材质表对齐 / 活跃材质</span><span class="kv-val kv-ok" id="statMatTable">64B/材质 · 6 材质</span>
+        <span class="kv-label">法线 XY→Z 重建误差</span><span class="kv-val kv-ok" id="statNormErr">--</span>
+        <span class="kv-label">独立受击闪白（#5 球）</span><span class="kv-val" id="statFlash">0.00</span>
+      </div>
+      <div class="btn-row">
+        <button id="btnBrdfMin" class="active">Minimalist (省ALU)</button>
+        <button id="btnBrdfGgx">GGX + Smith (高画质)</button>
+        <button id="btnHitFlash">触发 #5 独立闪白</button>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">② KTX2 三轨硬件转码与 2K PBR 显存对比</div>
+      <div class="kv-grid">
+        <span class="kv-label">模拟目标平台</span><span class="kv-val kv-cyan" id="statPlat">PC / SteamDeck</span>
+        <span class="kv-label">Albedo / Normal XY 格式</span><span class="kv-val kv-ok" id="statFormats">bc7-srgb / bc5-rg</span>
+        <span class="kv-label">2K PBR 3图套显存降幅</span><span class="kv-val kv-ok" id="statSaving">75.0% (16MB vs 64MB)</span>
+      </div>
+      <div class="bar-wrap">
+        <div class="bar-row">
+          <span>RGBA8 原图</span>
+          <div class="bar-track"><div class="bar-fill" style="width:100%;background:#64748b"></div></div>
+          <span>64.0 MB</span>
+        </div>
+        <div class="bar-row">
+          <span>PC BC7+BC5</span>
+          <div class="bar-track"><div class="bar-fill" style="width:25%;background:#38bdf8"></div></div>
+          <span>16.0 MB</span>
+        </div>
+        <div class="bar-row">
+          <span>移动 ASTC 4×4</span>
+          <div class="bar-track"><div class="bar-fill" style="width:25%;background:#34d399"></div></div>
+          <span>16.0 MB</span>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button id="btnPlatPc" class="active">PC (BC7/BC5)</button>
+        <button id="btnPlatMobile">移动 (ASTC 4×4)</button>
+        <button id="btnPlatLegacy">无扩展 (RGBA8兜底)</button>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">③ 距离 Mip 流式与 40MB 显存硬预算 LRU 池</div>
+      <div class="kv-grid">
+        <span class="kv-label">废墟建筑距相机</span><span class="kv-val" id="statDist">8 m</span>
+        <span class="kv-label">公共 2K 驻留 Mip / 分辨率</span><span class="kv-val kv-cyan" id="statMip">Mip 0 (2048px)</span>
+        <span class="kv-label">主角独立 2K 槽位</span><span class="kv-val kv-ok" id="statHeroMip">Pinned · Mip 0</span>
+        <span class="kv-label">当前显存 / 硬上限</span><span class="kv-val kv-ok" id="statVram">--</span>
+        <span class="kv-label">三档阵列 (512/1024/2048)</span><span class="kv-val" id="statTiers">--</span>
+      </div>
+      <input type="range" id="distSlider" min="4" max="150" value="8" />
+    </div>
+  </aside>
+
+  <div class="specimen-labels">
+    <div class="specimen-tag">
+      <strong>#1 标准 PBR 废土钢</strong>
+      <span>Metallic 0.88 · Rough 0.24</span>
+    </div>
+    <div class="specimen-tag">
+      <strong>#2 Aniso 拉丝装甲</strong>
+      <span>D_GGXAnisoNoPI · 轴向高光</span>
+    </div>
+    <div class="specimen-tag">
+      <strong>#3 Charlie 绒面风衣</strong>
+      <span>CharlieD(rough, nh) · 掠射绒边</span>
+    </div>
+    <div class="specimen-tag">
+      <strong>#4 改良 ThinFilm 炮管</strong>
+      <span>能量守恒 HSV 蓝紫钛灼烧</span>
+    </div>
+    <div class="specimen-tag">
+      <strong>#5 四参做旧 + 独立闪白</strong>
+      <span>去饱和/足底焦土/冷轮廓/闪白</span>
+    </div>
+  </div>
+
+  <script type="module">
+    import {
+      FT_PBR_BRDF_TIERS,
+      FT_PBR_SURFACE_MODES,
+      FT_PBR_UBER_FAMILIES,
+      GPU_TEXTURE_FORMATS,
+      buildFtPbrGlsl300Shader,
+      buildRuntimeTestKtx2Buffer,
+      calculatePbrSetVramComparison,
+      createKtx2RuntimeTranscoder,
+      createMaterialTableBuffer,
+      createTextureArrayAndMipStreamer,
+      reconstructNormalFromXy,
+    } from '../ft-pbr/index.js';
+
+    const canvas = document.getElementById('viewportCanvas');
+    const gl = canvas.getContext('webgl2', { antialias: true, preserveDrawingBuffer: true });
+    if (!gl) throw new Error('WebGL2 初始化失败');
+
+    // 检查 RGBA32F 纹理采样能力（WebGL2 核心支持 NEAREST 采样 RGBA32F DataTexture）
+    function compileShader(type, source) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, source);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        throw new Error(`Shader 编译失败:\n${gl.getShaderInfoLog(sh)}`);
+      }
+      return sh;
+    }
+
+    function createProgramFromFtPbr(family, enableWeathering) {
+      const bundle = buildFtPbrGlsl300Shader({
+        family,
+        enableWeathering,
+        enableAlphaTest: false,
+        enableWboit: false,
+      });
+      const prog = gl.createProgram();
+      gl.attachShader(prog, compileShader(gl.VERTEX_SHADER, bundle.vertexSource));
+      gl.attachShader(prog, compileShader(gl.FRAGMENT_SHADER, bundle.fragmentSource));
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+        throw new Error(`Program 链接失败:\n${gl.getProgramInfoLog(prog)}`);
+      }
+      return {
+        program: prog,
+        cacheKey: bundle.customProgramCacheKey,
+        uModel: gl.getUniformLocation(prog, 'uModel'),
+        uViewProjection: gl.getUniformLocation(prog, 'uViewProjection'),
+        uMaterialId: gl.getUniformLocation(prog, 'uMaterialId'),
+        uAnimTime: gl.getUniformLocation(prog, 'uAnimTime'),
+        uCameraPos: gl.getUniformLocation(prog, 'uCameraPos'),
+        uSunDir: gl.getUniformLocation(prog, 'uSunDir'),
+        uSunColor: gl.getUniformLocation(prog, 'uSunColor'),
+        uSkyColor: gl.getUniformLocation(prog, 'uSkyColor'),
+        uGroundColor: gl.getUniformLocation(prog, 'uGroundColor'),
+        uBrdfTierOverride: gl.getUniformLocation(prog, 'uBrdfTierOverride'),
+        uMaterialTableTex: gl.getUniformLocation(prog, 'uMaterialTableTex'),
+        uNormalXyTex: gl.getUniformLocation(prog, 'uNormalXyTex'),
+        uNormalStrength: gl.getUniformLocation(prog, 'uNormalStrength'),
+        uWeatheringParams: gl.getUniformLocation(prog, 'uWeatheringParams'),
+        uGrimeColor: gl.getUniformLocation(prog, 'uGrimeColor'),
+        uRimColor: gl.getUniformLocation(prog, 'uRimColor'),
+        uHitFlashColor: gl.getUniformLocation(prog, 'uHitFlashColor'),
+      };
+    }
+
+    const progStatic = createProgramFromFtPbr(FT_PBR_UBER_FAMILIES.STATIC_PBR, false);
+    const progWeathering = createProgramFromFtPbr(FT_PBR_UBER_FAMILIES.SKINNED_PBR_WEATHERING, true);
+
+    // 构建 64B 对齐全局 MaterialTableBuffer（6 材质：5 展品 + 1 展台地板）
+    const matTable = createMaterialTableBuffer({ maxMaterials: 16 });
+    const matIds = {
+      stdSteel: matTable.registerMaterial('std_steel', {
+        family: FT_PBR_UBER_FAMILIES.STATIC_PBR,
+        baseColor: [0.76, 0.80, 0.86],
+        roughness: 0.24,
+        metallic: 0.88,
+        aoStrength: 1.0,
+        surfaceMode: FT_PBR_SURFACE_MODES.STANDARD,
+      }),
+      anisoArmor: matTable.registerMaterial('aniso_armor', {
+        family: FT_PBR_UBER_FAMILIES.STATIC_PBR,
+        baseColor: [0.82, 0.72, 0.56],
+        roughness: 0.34,
+        metallic: 0.92,
+        aoStrength: 1.0,
+        surfaceMode: FT_PBR_SURFACE_MODES.ANISO,
+        anisoRough: -0.38,
+      }),
+      charlieCloak: matTable.registerMaterial('charlie_cloak', {
+        family: FT_PBR_UBER_FAMILIES.STATIC_PBR,
+        baseColor: [0.46, 0.26, 0.18],
+        roughness: 0.62,
+        metallic: 0.0,
+        aoStrength: 1.0,
+        surfaceMode: FT_PBR_SURFACE_MODES.CHARLIE,
+      }),
+      thinFilmBarrel: matTable.registerMaterial('thinfilm_barrel', {
+        family: FT_PBR_UBER_FAMILIES.STATIC_PBR,
+        baseColor: [0.85, 0.88, 0.94],
+        roughness: 0.20,
+        metallic: 0.95,
+        aoStrength: 1.0,
+        surfaceMode: FT_PBR_SURFACE_MODES.STANDARD,
+        thinFilmStrength: 0.92,
+        thinFilmScale: 1.75,
+        thinFilmOffset: 0.52,
+      }),
+      weatheredMech: matTable.registerMaterial('weathered_mech', {
+        family: FT_PBR_UBER_FAMILIES.SKINNED_PBR_WEATHERING,
+        baseColor: [0.68, 0.62, 0.44],
+        roughness: 0.44,
+        metallic: 0.65,
+        aoStrength: 1.0,
+        surfaceMode: FT_PBR_SURFACE_MODES.STANDARD,
+      }),
+      floorPlate: matTable.registerMaterial('floor_plate', {
+        family: FT_PBR_UBER_FAMILIES.STATIC_PBR,
+        baseColor: [0.16, 0.19, 0.24],
+        roughness: 0.72,
+        metallic: 0.18,
+        aoStrength: 1.0,
+        surfaceMode: FT_PBR_SURFACE_MODES.STANDARD,
+      }),
+    };
+
+    // 上传 MaterialTableBuffer 到 WebGL2 RGBA32F DataTexture（width=4, height=16）
+    const matTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, matTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const gpuViews = matTable.getGpuViews();
+    gl.texImage2D(
+      gl.TEXTURE_2D, 0, gl.RGBA32F,
+      gpuViews.dataTextureWidth, gpuViews.dataTextureHeight, 0,
+      gl.RGBA, gl.FLOAT, gpuViews.float32Array
+    );
+
+    // 构造运行期线性双通道法线 XY KTX2 测试容器 -> 纯 JS RGBA8 解码上纹理并校验 Z 重建误差
+    const ktxNormalBuf = buildRuntimeTestKtx2Buffer({
+      width: 64,
+      height: 64,
+      mipLevels: 4,
+      profile: 'uastc',
+      channelLayout: 'normal_xy_linear',
+    });
+    const ktxAlbedoBuf = buildRuntimeTestKtx2Buffer({
+      width: 64,
+      height: 64,
+      mipLevels: 4,
+      profile: 'uastc',
+      channelLayout: 'rgba_srgb',
+    });
+    const transcoderFallback = createKtx2RuntimeTranscoder({ capabilities: { bc7: false, bc5: false, astc: false, etc2: false } });
+    const decodedNorm = await transcoderFallback.transcodeKtx2(ktxNormalBuf);
+    const lv0 = decodedNorm.levels[0];
+
+    // 校验线性法线重建误差
+    let maxNormErr = 0;
+    for (let y = 0; y < lv0.height; y += 2) {
+      for (let x = 0; x < lv0.width; x += 2) {
+        const u = (x / (lv0.width - 1)) * 2 - 1;
+        const v = (y / (lv0.height - 1)) * 2 - 1;
+        const exp = reconstructNormalFromXy(Math.sin(u * Math.PI) * 0.45, Math.cos(v * Math.PI) * 0.45);
+        const act = transcoderFallback.sampleReconstructedNormal(lv0.data, lv0.width, x, y);
+        const err = Math.hypot(act.x - exp.x, act.y - exp.y, act.z - exp.z);
+        if (err > maxNormErr) maxNormErr = err;
+      }
+    }
+    document.getElementById('statNormErr').textContent = `${maxNormErr.toFixed(5)} (<0.01)`;
+
+    const normalTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, normalTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, lv0.width, lv0.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, lv0.data);
+    gl.generateMipmap(gl.TEXTURE_2D);
+
+    // 创建高细分球体与圆柱/平面网格（带精确切线 T）
+    function createSphereMesh(latSeg = 32, lonSeg = 48, radius = 0.92) {
+      const verts = [];
+      const indices = [];
+      for (let lat = 0; lat <= latSeg; lat += 1) {
+        const v = lat / latSeg;
+        const theta = v * Math.PI;
+        const sinT = Math.sin(theta);
+        const cosT = Math.cos(theta);
+        for (let lon = 0; lon <= lonSeg; lon += 1) {
+          const u = lon / lonSeg;
+          const phi = u * Math.PI * 2;
+          const sinP = Math.sin(phi);
+          const cosP = Math.cos(phi);
+          const nx = cosP * sinT;
+          const ny = cosT;
+          const nz = sinP * sinT;
+          // 沿纬线切线 T = (-sinP, 0, cosP)
+          const tx = -sinP;
+          const ty = 0;
+          const tz = cosP;
+          verts.push(
+            nx * radius, ny * radius, nz * radius,
+            nx, ny, nz,
+            tx, ty, tz, 1.0,
+            u * 3.0, v * 2.0
+          );
+        }
+      }
+      for (let lat = 0; lat < latSeg; lat += 1) {
+        for (let lon = 0; lon < lonSeg; lon += 1) {
+          const a = lat * (lonSeg + 1) + lon;
+          const b = a + lonSeg + 1;
+          indices.push(a, b, a + 1, b, b + 1, a + 1);
+        }
+      }
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const vbo = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
+      const ibo = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
+
+      const stride = 12 * 4;
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, stride, 3 * 4);
+      gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, stride, 6 * 4);
+      gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 2, gl.FLOAT, false, stride, 10 * 4);
+      gl.bindVertexArray(null);
+      return { vao, indexCount: indices.length };
+    }
+
+    function createPlaneMesh(sizeX = 18, sizeZ = 10) {
+      const hx = sizeX * 0.5;
+      const hz = sizeZ * 0.5;
+      const verts = new Float32Array([
+        -hx, 0, -hz,  0, 1, 0,  1, 0, 0, 1,  0, 0,
+         hx, 0, -hz,  0, 1, 0,  1, 0, 0, 1,  6, 0,
+         hx, 0,  hz,  0, 1, 0,  1, 0, 0, 1,  6, 4,
+        -hx, 0,  hz,  0, 1, 0,  1, 0, 0, 1,  0, 4,
+      ]);
+      const indices = new Uint16Array([0, 2, 1, 0, 3, 2]);
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const vbo = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+      const ibo = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+      const stride = 12 * 4;
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, stride, 3 * 4);
+      gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, stride, 6 * 4);
+      gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 2, gl.FLOAT, false, stride, 10 * 4);
+      gl.bindVertexArray(null);
+      return { vao, indexCount: indices.length };
+    }
+
+    const sphereMesh = createSphereMesh();
+    const planeMesh = createPlaneMesh();
+
+    // 矩阵工具
+    function mat4Multiply(a, b) {
+      const out = new Float32Array(16);
+      for (let c = 0; c < 4; c += 1) {
+        for (let r = 0; r < 4; r += 1) {
+          out[c * 4 + r] =
+            a[0 * 4 + r] * b[c * 4 + 0] +
+            a[1 * 4 + r] * b[c * 4 + 1] +
+            a[2 * 4 + r] * b[c * 4 + 2] +
+            a[3 * 4 + r] * b[c * 4 + 3];
+        }
+      }
+      return out;
+    }
+
+    function mat4Trs(x, y, z, rotY) {
+      const c = Math.cos(rotY);
+      const s = Math.sin(rotY);
+      return new Float32Array([
+        c, 0, -s, 0,
+        0, 1,  0, 0,
+        s, 0,  c, 0,
+        x, y,  z, 1,
+      ]);
+    }
+
+    function buildVp(eye, target, aspect) {
+      let fx = target[0] - eye[0], fy = target[1] - eye[1], fz = target[2] - eye[2];
+      const fLen = Math.hypot(fx, fy, fz);
+      fx /= fLen; fy /= fLen; fz /= fLen;
+      let rx = -fz, ry = 0, rz = fx;
+      const rLen = Math.hypot(rx, ry, rz) || 1;
+      rx /= rLen; rz /= rLen;
+      const ux = ry * fz - rz * fy;
+      const uy = rz * fx - rx * fz;
+      const uz = rx * fy - ry * fx;
+      const view = new Float32Array([
+        rx, ux, -fx, 0,
+        ry, uy, -fy, 0,
+        rz, uz, -fz, 0,
+        -(rx * eye[0] + ry * eye[1] + rz * eye[2]),
+        -(ux * eye[0] + uy * eye[1] + uz * eye[2]),
+        (fx * eye[0] + fy * eye[1] + fz * eye[2]),
+        1,
+      ]);
+      const f = 1 / Math.tan((44 * Math.PI) / 360);
+      const near = 0.2, far = 80;
+      const nf = 1 / (near - far);
+      const proj = new Float32Array([
+        f / aspect, 0, 0, 0,
+        0, f, 0, 0,
+        0, 0, (far + near) * nf, -1,
+        0, 0, 2 * far * near * nf, 0,
+      ]);
+      return mat4Multiply(proj, view);
+    }
+
+    // ==================== KTX2 三轨平台模拟 & Mip 流式管理器 ====================
+    const streamer = createTextureArrayAndMipStreamer({
+      softBudgetBytes: 32 * 1024 * 1024,
+      hardBudgetBytes: 40 * 1024 * 1024,
+      mipDistanceThresholds: [20, 50, 100],
+    });
+    streamer.registerTextureAsset({ id: 'crate_512', width: 512, height: 512, format: GPU_TEXTURE_FORMATS.BC7_SRGB });
+    streamer.registerTextureAsset({ id: 'wall_1024', width: 1024, height: 1024, format: GPU_TEXTURE_FORMATS.BC7_SRGB });
+    streamer.registerTextureAsset({ id: 'ruin_2k', width: 2048, height: 2048, format: GPU_TEXTURE_FORMATS.BC7_SRGB });
+    streamer.registerTextureAsset({
+      id: 'hero_2k',
+      width: 2048,
+      height: 2048,
+      format: GPU_TEXTURE_FORMATS.BC7_SRGB,
+      dedicated: true,
+      pinned: true,
+    });
+
+    let activeBrdfTier = FT_PBR_BRDF_TIERS.MINIMALIST_COOK_TORRANCE;
+    let activePlatform = 'pc';
+    let lastTranscodeSummary = { albedoFormat: 'bc7-srgb', normalFormat: 'bc5-rg', savingRatio: 0.75 };
+    let sampleDistance = 8;
+    let hitFlashVal = 0;
+
+    async function setPlatform(plat) {
+      activePlatform = plat;
+      const caps =
+        plat === 'pc'
+          ? { bc7: true, bc5: true, astc: false, etc2: false }
+          : plat === 'mobile'
+            ? { bc7: false, bc5: false, astc: true, etc2: true }
+            : { bc7: false, bc5: false, astc: false, etc2: false };
+      const tr = createKtx2RuntimeTranscoder({ capabilities: caps });
+      const resA = await tr.transcodeKtx2(ktxAlbedoBuf);
+      const resN = await tr.transcodeKtx2(ktxNormalBuf);
+      const cmp2k = calculatePbrSetVramComparison(2048, 2048);
+      const saving = plat === 'pc' ? cmp2k.bcSavingRatio : plat === 'mobile' ? cmp2k.astcSavingRatio : 0;
+      lastTranscodeSummary = {
+        albedoFormat: resA.targetFormat,
+        normalFormat: resN.targetFormat,
+        savingRatio: saving,
+      };
+
+      document.getElementById('btnPlatPc').classList.toggle('active', plat === 'pc');
+      document.getElementById('btnPlatMobile').classList.toggle('active', plat === 'mobile');
+      document.getElementById('btnPlatLegacy').classList.toggle('active', plat === 'legacy');
+      document.getElementById('statPlat').textContent =
+        plat === 'pc' ? 'PC / SteamDeck' : plat === 'mobile' ? 'iOS / Android / Mac' : '老设备无扩展兜底';
+      document.getElementById('statFormats').textContent = `${resA.targetFormat} / ${resN.targetFormat}`;
+      const usedMb = plat === 'legacy' ? 64.0 : 16.0;
+      document.getElementById('statSaving').textContent = `${(saving * 100).toFixed(1)}% (${usedMb.toFixed(1)}MB vs 64MB)`;
+    }
+
+    function setBrdfTier(tier) {
+      activeBrdfTier = tier === 1 ? FT_PBR_BRDF_TIERS.GGX_SMITH : FT_PBR_BRDF_TIERS.MINIMALIST_COOK_TORRANCE;
+      document.getElementById('btnBrdfMin').classList.toggle('active', activeBrdfTier === 0);
+      document.getElementById('btnBrdfGgx').classList.toggle('active', activeBrdfTier === 1);
+      document.getElementById('statBrdf').textContent =
+        activeBrdfTier === 0 ? 'Minimalist Cook-Torrance' : 'GGX + Smith (PC 高画质)';
+    }
+
+    function updateMipDistance(dist) {
+      sampleDistance = Number(dist);
+      document.getElementById('distSlider').value = String(sampleDistance);
+      document.getElementById('statDist').textContent = `${sampleDistance} m`;
+      streamer.updateStreaming({ x: 0, y: 1.7, z: 0 }, [
+        { id: 'hero_2k', distance: 3 },
+        { id: 'ruin_2k', distance: sampleDistance },
+        { id: 'wall_1024', distance: sampleDistance * 0.8 },
+        { id: 'crate_512', distance: sampleDistance * 0.5 },
+      ]);
+      const ruin = streamer.getAsset('ruin_2k');
+      const st = streamer.getStats();
+      const px = 2048 >> ruin.currentMipLevel;
+      document.getElementById('statMip').textContent = `Mip ${ruin.currentMipLevel} (${px}px)`;
+      document.getElementById('statVram').textContent =
+        `${(st.currentVramBytes / 1048576).toFixed(2)} MB / ${(st.hardBudgetBytes / 1048576).toFixed(0)} MB`;
+      document.getElementById('statTiers').textContent =
+        `${st.tierOccupancy[512].used} / ${st.tierOccupancy[1024].used} / ${st.tierOccupancy[2048].used} (+1 独立2K)`;
+    }
+
+    document.getElementById('btnBrdfMin').addEventListener('click', () => setBrdfTier(0));
+    document.getElementById('btnBrdfGgx').addEventListener('click', () => setBrdfTier(1));
+    document.getElementById('btnHitFlash').addEventListener('click', () => { hitFlashVal = 0.92; });
+    document.getElementById('btnPlatPc').addEventListener('click', () => setPlatform('pc'));
+    document.getElementById('btnPlatMobile').addEventListener('click', () => setPlatform('mobile'));
+    document.getElementById('btnPlatLegacy').addEventListener('click', () => setPlatform('legacy'));
+    document.getElementById('distSlider').addEventListener('input', (e) => updateMipDistance(e.target.value));
+
+    await setPlatform('pc');
+    updateMipDistance(8);
+
+    // 5 个展品置于画布右侧安全开阔区，避免与左侧 372px HUD 任何重叠
+    const specimens = [
+      { x: -4.2, y: 1.05, z: 0, matId: matIds.stdSteel, prog: progStatic, normStrength: 0.45 },
+      { x: -2.1, y: 1.05, z: 0, matId: matIds.anisoArmor, prog: progStatic, normStrength: 0.25 },
+      { x:  0.0, y: 1.05, z: 0, matId: matIds.charlieCloak, prog: progStatic, normStrength: 0.35 },
+      { x:  2.1, y: 1.05, z: 0, matId: matIds.thinFilmBarrel, prog: progStatic, normStrength: 0.30 },
+      { x:  4.2, y: 1.05, z: 0, matId: matIds.weatheredMech, prog: progWeathering, normStrength: 0.50 },
+    ];
+
+    let animTime = 0;
+
+    function drawOne(p, mesh, modelMat, vpMat, matId, eye, sunDir, normStrength, flash) {
+      gl.useProgram(p.program);
+      gl.uniformMatrix4fv(p.uModel, false, modelMat);
+      gl.uniformMatrix4fv(p.uViewProjection, false, vpMat);
+      gl.uniform1f(p.uMaterialId, matId);
+      if (p.uAnimTime) gl.uniform1f(p.uAnimTime, animTime);
+      gl.uniform3fv(p.uCameraPos, eye);
+      gl.uniform3fv(p.uSunDir, sunDir);
+      gl.uniform3f(p.uSunColor, 1.45, 1.32, 1.12);
+      gl.uniform3f(p.uSkyColor, 0.32, 0.46, 0.64);
+      gl.uniform3f(p.uGroundColor, 0.16, 0.13, 0.10);
+      gl.uniform1i(p.uBrdfTierOverride, activeBrdfTier);
+      gl.uniform1f(p.uNormalStrength, normStrength);
+
+      if (p.uWeatheringParams) {
+        gl.uniform4f(p.uWeatheringParams, 0.42, 0.25, 0.48, flash);
+        gl.uniform3f(p.uGrimeColor, 0.22, 0.17, 0.12);
+        gl.uniform3f(p.uRimColor, 0.48, 0.76, 0.96);
+        gl.uniform3f(p.uHitFlashColor, 0.96, 0.98, 1.0);
+      }
+
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, matTex);
+      gl.uniform1i(p.uMaterialTableTex, 0);
+
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, normalTex);
+      gl.uniform1i(p.uNormalXyTex, 1);
+
+      gl.bindVertexArray(mesh.vao);
+      gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_SHORT, 0);
+    }
+
+    function renderFrame(dt = 1 / 60) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.floor(window.innerWidth * dpr);
+      const h = Math.floor(window.innerHeight * dpr);
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+
+      animTime += dt;
+      if (hitFlashVal > 0.001) {
+        hitFlashVal = Math.max(0, hitFlashVal - dt * 1.4);
+      }
+      document.getElementById('statFlash').textContent = hitFlashVal.toFixed(2);
+
+      gl.viewport(0, 0, w, h);
+      gl.enable(gl.DEPTH_TEST);
+      gl.clearColor(0.055, 0.075, 0.11, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      // 相机微调向右退后，使全部 5 个展品在右侧开阔视口完整居中且左右均留足安全边距
+      const eye = [-1.95, 2.95, 11.6];
+      const target = [-1.95, 0.85, 0.0];
+      const vpMat = buildVp(eye, target, w / Math.max(1, h));
+      const sunDir = [Math.cos(animTime * 0.4) * 0.55 + 0.35, 0.78, 0.65];
+
+      drawOne(progStatic, planeMesh, mat4Trs(0, 0, 0, 0), vpMat, matIds.floorPlate, eye, sunDir, 0.15, 0);
+
+      for (let i = 0; i < specimens.length; i += 1) {
+        const s = specimens[i];
+        drawOne(
+          s.prog,
+          sphereMesh,
+          mat4Trs(s.x, s.y, s.z, animTime * 0.45 + i * 0.6),
+          vpMat,
+          s.matId,
+          eye,
+          sunDir,
+          s.normStrength,
+          i === 4 ? hitFlashVal : 0
+        );
+      }
+    }
+
+    function loop() {
+      renderFrame(1 / 60);
+      requestAnimationFrame(loop);
+    }
+
+    window.__ftPbrDemo = {
+      setBrdfTier(tier) {
+        setBrdfTier(tier);
+        renderFrame(0);
+      },
+      async setPlatform(plat) {
+        await setPlatform(plat);
+        renderFrame(0);
+      },
+      setCameraDistance(dist) {
+        updateMipDistance(dist);
+        renderFrame(0);
+      },
+      triggerHitFlash(val = 0.85) {
+        hitFlashVal = val;
+        renderFrame(0);
+      },
+      getTelemetry() {
+        const ruin = streamer.getAsset('ruin_2k');
+        const st = streamer.getStats();
+        return {
+          activeBrdfTier,
+          activePlatform,
+          transcode: { ...lastTranscodeSummary },
+          maxNormalReconstructError: maxNormErr,
+          materialRecordBytes: matTable.recordBytes,
+          sampleDistance,
+          ruinMipLevel: ruin.currentMipLevel,
+          heroMipLevel: streamer.getAsset('hero_2k').currentMipLevel,
+          currentVramBytes: st.currentVramBytes,
+          withinHardBudget: st.currentVramBytes <= st.hardBudgetBytes,
+          hitFlashVal,
+        };
+      },
+    };
+
+    renderFrame(0);
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

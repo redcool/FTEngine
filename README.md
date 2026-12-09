@@ -22,8 +22,9 @@
 | `gpu-driven-render/` | WebGPU GPU-Driven 软件 Meshlet 完整三期管线（Phase 1+2+3）+ `PrefabGpuDrivenBridge` 实战桥接与真机边界防护（`adapter.limits` / 零实例防空 Compute / `.mlet.bin` Sidecar → Worker 切片缓存 → WebGL2 无感回退）、Hi-Z 两阶段零闪帧遮挡、`BoxRender`/WBOIT 桥接与千人群怪 `anim-texture` 蒙皮 | 已升级待 `PM_Ops` 验收（`v0.0.1.9` / `T-20261208-012`） |
 | `vfx-runtime/` | 引擎路线 `W3` 共享池化 VFX 与废土做旧材质（`SharedVfxPool` 5 大预分配池 + 5 弹种/0 伤冷铁跳弹/机甲光柱/部位黑烟限流/100m 漂移/减动效限幅 + 显存 `+0/+0`；`WastelandMechWeathering` 四参去赛博色偏/足底泥灰/冷轮廓光/共享图集单单位独立受击闪白不串闪） | 已验收基线（`v0.0.1.9` / `f242f54` / `T-20261208-012`） |
 | `physics-kit/` | 引擎路线 `W4` 轻量纯 JS 物理与高速连续碰撞检测（`CollisionShapes` 胶囊/旋转 OBB 15 轴 SAT/射线与宽相 `SpatialHashGrid`、`ContinuousCollisionSweeper` 120 km/h 越野撞 `0.25m` 薄墙零隧穿子步 CCD + 穿甲弹扫掠与跳弹反射角/等效斜甲、`PhysicsWorldAdapter` 100m 原点漂移不变性与可选 Rapier WASM 插件口） | 已验收基线（`v0.0.1.10` / `be65ed1` / `T-20261208-013`） |
-| `scene-spatial/` | 决策 #41 大世界架构 Phase A 统一空间底盘（`StaticFlatBvh` 32B/节点离线 SAH 线性 BVH + `MultiScaleSpatialGrid` 4m/16m/64m 三尺度动态网格防 Teapot 退化 + `ZonePortalGraph` 室内外门洞开关与零配置回退 + `UnifiedSceneSpatialIndex` 六方复用：渲染/物理宽相/AI 感知/联机 AOI/射线拾取/3D 音频 Top-K 裁切，全链路 100m 漂移 0 误差） | 已交付待 `PM_Ops` 验收（`v0.0.1.16` / `T-20261209-014`） |
-| `ai-kit/` | 引擎路线 `W5` + 大世界架构 Phase A 层次化群体寻路升级（`BehaviorTreeAndFsm`、`SquadCompanionAi`、`GridAStarAndFlowField` 零破坏保留；新增 `HierarchicalFlowField` 宏观扇区 Portal 图 A* + 活跃扇区按需局部 FlowField LRU 零 GC 缓冲池 + 动态障碍局部刷新 + 100m 原点漂移 0 误差与 Worker Transferable 序列化） | 已升级待 `PM_Ops` 验收（`v0.0.1.16` / `T-20261209-014`） |
+| `scene-spatial/` | 决策 #41 大世界架构 Phase A 统一空间底盘（`StaticFlatBvh` 32B/节点离线 SAH 线性 BVH + `MultiScaleSpatialGrid` 4m/16m/64m 三尺度动态网格防 Teapot 退化 + `ZonePortalGraph` 室内外门洞开关与零配置回退 + `UnifiedSceneSpatialIndex` 六方复用：渲染/物理宽相/AI 感知/联机 AOI/射线拾取/3D 音频 Top-K 裁切，全链路 100m 漂移 0 误差） | 已验收基线（`v0.0.1.16` / `ffc10e5` / `T-20261209-014`） |
+| `ft-pbr/` | 决策 #41 大世界架构 Phase B 运行期双轨材质与重纹理管线（`FtPbrShaderCore` 锁死 6 套 Uber-Shader 族、Minimalist/GGX 双档高光、3 态 PBR 含 `D_GGXAnisoNoPI` 与修正参数 `CharlieD(roughness, nh)`、能量守恒改良 `ThinFilm`、线性法线 XY 重建 Z；`MaterialTableBuffer` 64B 对齐脏区上传；`Ktx2RuntimeTranscoder` 标准 KTX2 解析 + PC BC7/BC5 · 移动 ASTC/ETC2 · 无扩展 RGBA8 兜底；`TextureArrayAndMipStreamer` 512/1024/2048 三档阵列 + 主角独立 2K 槽位 + 距离 Mip 流式与显存硬预算 LRU 池） | 已交付待 `PM_Ops` 验收（`v0.0.1.17` / `T-20261209-015`） |
+| `ai-kit/` | 引擎路线 `W5` + 大世界架构 Phase A 层次化群体寻路升级（`BehaviorTreeAndFsm`、`SquadCompanionAi`、`GridAStarAndFlowField` 零破坏保留；新增 `HierarchicalFlowField` 宏观扇区 Portal 图 A* + 活跃扇区按需局部 FlowField LRU 零 GC 缓冲池 + 动态障碍局部刷新 + 100m 原点漂移 0 误差与 Worker Transferable 序列化） | 已验收基线（`v0.0.1.16` / `ffc10e5` / `T-20261209-014`） |
 | `splitscreen-ui-timeline/` | 引擎路线 `W6` 本地 2P 同屏双视口管理器、分层 UI 焦点栈与确定性动作时间轴（`SplitScreenViewportManager` 1P↔2P 左右/上下像素零缝隙 Scissor 双视口与 `OpticsSpotterRig` 视口同步、`LayeredUiFocusStack` 五级模态拦截复焦与 1P/2P 焦点隔离、`ActionTimeline` 判定窗/顿帧 hitstop/回溯 seek 与 `cancelWindow` 连招取消） | 已验收基线（`v0.0.1.12` / `c4ec4bc` / `T-20261209-003`） |
 | `ft-editor/` | 决策 #37/#38 `FTEditor` Unity 风格场景编辑器、`FTInspector`、Prefab 独立舞台与第 4 标签页 `Story` 轻量剧情编辑器（`EditorCommandStack`、`EditorCameraMath`、`PrefabStageState` 自由朝向零锁定与右手试握、`StoryStageState` & `StoryEditorPanel` 竖向指令卡片流 + 📍场景拾点 + 任意节点试演、`EditorSaveBridge`、`mountFtEditorIfDev` 非开发态 0 加载与正式发包 0 KB 剥离） | 已升级待 `PM_Ops` 验收（`v0.0.1.14` / `T-20261209-011`） |
 | `story-runtime/` | 决策 #38 通用配置化剧情运行时（双项目共用，零 DOM / 零 CDN：`StorySchemaValidator` `.story.json` Schema v1.0 静态校验、`StoryRunner` 确定性状态机支持 6 类原子指令 + `parallel` + `playFromStep` + `skip()` 保底提交 `state` + `serializeState/restoreState`、`StoryWorldAdapter` 直连 `ai-kit` A* 绕墙寻路与 `follow` 防卡死收敛） | 已验收基线（`v0.0.1.14` / `76b5272` / `T-20261209-011`） |
@@ -39,8 +40,8 @@
 ## 验证
 
 ```powershell
-# 运行全部纯逻辑与契约 Node 单元测试（16 份测试文件：含大世界架构 Phase A 统一空间底盘与层次化群体寻路基准）
-node --test .\box-render\BoxRender.test.mjs .\gpu-driven-render\GpuDrivenRender.test.mjs .\gpu-driven-render\PrefabGpuDrivenBridge.test.mjs .\vfx-runtime\VfxRuntime.test.mjs .\physics-kit\tests\PhysicsKit.test.mjs .\ai-kit\tests\AiKit.test.mjs .\splitscreen-ui-timeline\tests\SplitScreenUiTimeline.test.mjs .\tests\FtEditor.test.mjs .\tests\StoryRuntimeAndEditor.test.mjs .\tests\CombatActionsAndOverheadUi.test.mjs .\tests\SceneSpatialAndHierarchicalAi.test.mjs .\character-camera-rig\tests\CharacterCameraRig.test.mjs .\character-controller\CharacterController.test.mjs .\traversal-optics-kit\tests\TraversalOpticsKit.test.mjs .\procedural-assets\tests\ProceduralAssets.test.mjs .\prefab-assembly\PrefabAssembly.test.mjs
+# 运行全部纯逻辑与契约 Node 单元测试（17 份测试文件：含大世界架构 Phase B FT_PBR 双轨材质与本地 KTX2/Mip 流式）
+node --test .\box-render\BoxRender.test.mjs .\gpu-driven-render\GpuDrivenRender.test.mjs .\gpu-driven-render\PrefabGpuDrivenBridge.test.mjs .\vfx-runtime\VfxRuntime.test.mjs .\physics-kit\tests\PhysicsKit.test.mjs .\ai-kit\tests\AiKit.test.mjs .\splitscreen-ui-timeline\tests\SplitScreenUiTimeline.test.mjs .\tests\FtEditor.test.mjs .\tests\StoryRuntimeAndEditor.test.mjs .\tests\CombatActionsAndOverheadUi.test.mjs .\tests\SceneSpatialAndHierarchicalAi.test.mjs .\tests\FtPbrAndKtx2Runtime.test.mjs .\character-camera-rig\tests\CharacterCameraRig.test.mjs .\character-controller\CharacterController.test.mjs .\traversal-optics-kit\tests\TraversalOpticsKit.test.mjs .\procedural-assets\tests\ProceduralAssets.test.mjs .\prefab-assembly\PrefabAssembly.test.mjs
 
 # 启动零构建 WebGL2 / WebGPU 浏览器实机验证页（默认端口 4181；支持 --no-commercial 干净降级验收）
 node .\examples\dev-server.mjs
@@ -54,6 +55,7 @@ node .\examples\dev-server.mjs
 # FTStoryRuntime + FTEditor Story 轻量剧情编辑器实机试演页（张远 3 人与陈姐接应）：http://127.0.0.1:4181/examples/ft-story-editor-demo.html?ftEditor=1
 # 跑步无卡顿 + 71 骨机甲战斗动作 + 世界空间头顶标牌验证页：http://127.0.0.1:4181/examples/rpg-combat-actions-demo.html
 # 大世界架构 Phase A 统一空间底盘 + 1km 层次化 FlowField 验证页：http://127.0.0.1:4181/examples/scene-spatial-hff-demo.html
+# 大世界架构 Phase B FT_PBR 双轨材质 + KTX2/Mip 流式验证页：http://127.0.0.1:4181/examples/ft-pbr-ktx2-demo.html
 # Xeno 相机与 71 骨机甲验证页：http://127.0.0.1:4181/examples/character-camera-rig-demo.html
 # 魂系 3rd 相机与角色控制器验证页：http://127.0.0.1:4181/examples/souls-controller-demo.html
 # 攀爬/翻滚/哨塔望远镜验证页：http://127.0.0.1:4181/examples/traversal-optics-demo.html
