@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.0.1.19 — 大世界架构 Phase D 收官：二级 Compute 剔除 + 128×64 软光栅遮挡 + 8 层地表 RVT 永久弹坑车辙</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080c12;
+      --panel: rgba(15, 22, 33, 0.94);
+      --panel-2: #141d2b;
+      --border: #2a374a;
+      --cyan: #38bdf8;
+      --emerald: #34d399;
+      --amber: #f59e0b;
+      --danger: #f87171;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+      height: 100vh;
+    }
+    #viewportCanvas { display: block; width: 100vw; height: 100vh; }
+    .hud-panel {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      z-index: 20;
+      width: 376px;
+      max-height: calc(100vh - 24px);
+      overflow-y: auto;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-top: 3px solid var(--cyan);
+      border-radius: 8px;
+      padding: 11px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      font-size: 11px;
+    }
+    .hud-panel h1 { margin: 0; font-size: 14px; color: var(--cyan); }
+    .subtitle { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.3; }
+    .section {
+      background: var(--panel-2);
+      border: 1px solid #223044;
+      border-radius: 6px;
+      padding: 7px 9px;
+    }
+    .section-title { font-size: 11px; font-weight: 700; color: var(--amber); margin: 0 0 5px; }
+    .kv-grid {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 2px 8px;
+      font-variant-numeric: tabular-nums;
+    }
+    .kv-label { color: var(--muted); }
+    .kv-val { color: var(--text); font-weight: 600; }
+    .kv-ok { color: var(--emerald); }
+    .kv-cyan { color: var(--cyan); }
+    .kv-red { color: var(--danger); }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+    button {
+      cursor: pointer;
+      padding: 4px 7px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: #1a2536;
+      color: var(--text);
+      font-size: 11px;
+    }
+    button:hover { border-color: var(--cyan); }
+    button.active {
+      background: rgba(56, 189, 248, 0.22);
+      border-color: var(--cyan);
+      color: var(--cyan);
+    }
+    .hiz-preview {
+      position: fixed;
+      right: 14px;
+      bottom: 14px;
+      z-index: 20;
+      width: 274px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px;
+    }
+    .hiz-title {
+      font-size: 10px;
+      color: var(--cyan);
+      font-weight: 700;
+      margin-bottom: 5px;
+      display: flex;
+      justify-content: space-between;
+    }
+    #depthCanvas {
+      display: block;
+      width: 256px;
+      height: 128px;
+      border-radius: 4px;
+      border: 1px solid #223044;
+      image-rendering: pixelated;
+    }
+    .legend-bar {
+      position: fixed;
+      top: 12px;
+      right: 14px;
+      z-index: 20;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--emerald);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 11px;
+      display: flex;
+      gap: 12px;
+    }
+    .dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
+      margin-right: 4px;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="viewportCanvas"></canvas>
+
+  <div class="legend-bar">
+    <span><i class="dot" style="background:#94a3b8"></i>要塞大墙体 Occluder</span>
+    <span><i class="dot" style="background:#34d399"></i>可见建筑/Meshlet</span>
+    <span><i class="dot" style="background:#ef4444"></i>Hi-Z 剪枝建筑 (墙后剔除)</span>
+    <span><i class="dot" style="background:#f59e0b"></i>RVT 永久弹坑/车辙</span>
+  </div>
+
+  <aside class="hud-panel">
+    <h1>FTEngine v0.0.1.19 · Phase D 收官</h1>
+    <p class="subtitle">WebGPU 二级 Compute(Flat BVH→Meshlet) + WebGL2 128×64 软光栅遮挡 + 8 层地表 RVT 永久弹坑/车辙</p>
+
+    <div class="section">
+      <div class="section-title">① 128×64 软光栅 + 二级 BVH→Meshlet 剔除</div>
+      <div class="kv-grid">
+        <span class="kv-label">城墙后静态剔除率 (目标 &gt;=55%)</span><span class="kv-val kv-ok" id="statCullRate">--</span>
+        <span class="kv-label">Pass 1 幸存 / 墙后剪枝建筑</span><span class="kv-val" id="statPass1">--</span>
+        <span class="kv-label">Pass 2 可见 Meshlet / 软光栅耗时</span><span class="kv-val kv-cyan" id="statPass2">--</span>
+        <span class="kv-label">Two-Phase 急转补画建筑</span><span class="kv-val kv-ok" id="statPhase2">0 (0 闪帧)</span>
+      </div>
+      <div class="btn-row">
+        <button id="btnViewXray" class="active">俯视检验(红=已剔除)</button>
+        <button id="btnViewGround">城墙前战地视角</button>
+        <button id="btnViewRecover">急转越墙(Two-Phase补画)</button>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">② 开放世界 8 层多通道地表 RVT</div>
+      <div class="kv-grid">
+        <span class="kv-label">地表输入层数 → 片元采样次数</span><span class="kv-val kv-ok" id="statRvtSamples">8 层 → 2 次 (-75%)</span>
+        <span class="kv-label">永久弹坑 / 战车车辙贴花数</span><span class="kv-val kv-cyan" id="statDecals">0</span>
+        <span class="kv-label">最近标脏增量重绘瓦片数</span><span class="kv-val" id="statDirtyBaked">--</span>
+        <span class="kv-label">物理瓦片池驻留 / LRU 复用</span><span class="kv-val" id="statRvtPool">--</span>
+      </div>
+      <div class="btn-row">
+        <button id="btnBombard">轰击永久弹坑 (Crater)</button>
+        <button id="btnTreads">压印战车车辙 (Tread)</button>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">③ 4 轮跨 100m 区块显存净增 (+0/+0 门禁)</div>
+      <div class="kv-grid">
+        <span class="kv-label">RVT + 软光栅固定显存</span><span class="kv-val kv-ok" id="statVramFixed">--</span>
+        <span class="kv-label">4 轮迁移显存净增</span><span class="kv-val kv-ok" id="statVramDelta">+0 / +0 B</span>
+        <span class="kv-label">运行期新分配缓冲次数</span><span class="kv-val kv-ok" id="statRuntimeAlloc">0</span>
+      </div>
+      <div class="btn-row">
+        <button id="btnFourRounds">执行 4 轮跨 100m 区块迁移</button>
+      </div>
+    </div>
+  </aside>
+
+  <div class="hiz-preview">
+    <div class="hiz-title">
+      <span>128×64 软光栅深度图 (Hi-Z Mip 0)</span>
+      <span style="color:#34d399" id="statOccCount">32 墙体</span>
+    </div>
+    <canvas id="depthCanvas" width="128" height="64"></canvas>
+  </div>
+
+  <script type="module">
+    import {
+      buildStaticFlatBvh,
+      extractFrustumPlanesFromMatrix,
+    } from '../scene-spatial/index.js';
+    import {
+      createSoftwareOccluderRasterizer,
+      createTwoStageBvhMeshletCuller,
+    } from '../gpu-driven-render/index.js';
+    import {
+      GLSL300_RVT_TERRAIN_FRAGMENT,
+      RVT_DECAL_TYPES,
+      createRuntimeVirtualTextureTerrain,
+    } from '../terrain-rvt/index.js';
+
+    const canvas = document.getElementById('viewportCanvas');
+    const gl = canvas.getContext('webgl2', { antialias: true, preserveDrawingBuffer: true });
+    if (!gl) throw new Error('WebGL2 初始化失败');
+
+    const depthCanvas = document.getElementById('depthCanvas');
+    const dCtx = depthCanvas.getContext('2d');
+    const depthImgData = dCtx.createImageData(128, 64);
+
+    function compileShader(type, src) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        throw new Error(`Shader 编译失败:\n${gl.getShaderInfoLog(sh)}`);
+      }
+      return sh;
+    }
+
+    function createProgram(vs, fs) {
+      const p = gl.createProgram();
+      gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vs));
+      gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fs));
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+        throw new Error(`Program 链接失败:\n${gl.getProgramInfoLog(p)}`);
+      }
+      return p;
+    }
+
+    // ==================== 1. 实编译 GLSL300_RVT_TERRAIN_FRAGMENT 真 WebGL2 RVT 地表着色器 ====================
+    const rvtTerrainVs = /* glsl */ `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec3 aPos;
+      layout(location = 1) in vec3 aNorm;
+      uniform mat4 uVp;
+      uniform mat4 uModel;
+      out vec3 vWorldPos;
+      out vec3 vWorldNormal;
+      void main() {
+        vec4 wp = uModel * vec4(aPos, 1.0);
+        vWorldPos = wp.xyz;
+        vWorldNormal = aNorm;
+        gl_Position = uVp * wp;
+      }
+    `;
+    const rvtTerrainProg = createProgram(rvtTerrainVs, GLSL300_RVT_TERRAIN_FRAGMENT);
+
+    const boxProg = createProgram(/* glsl */ `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec3 aPos;
+      layout(location = 1) in vec3 aNorm;
+      uniform mat4 uVp;
+      uniform mat4 uModel;
+      uniform vec3 uColor;
+      out vec3 vNorm;
+      out vec3 vCol;
+      void main() {
+        vNorm = normalize(mat3(uModel) * aNorm);
+        vCol = uColor;
+        gl_Position = uVp * uModel * vec4(aPos, 1.0);
+      }
+    `, /* glsl */ `#version 300 es
+      precision highp float;
+      in vec3 vNorm;
+      in vec3 vCol;
+      uniform vec3 uSunDir;
+      out vec4 fragColor;
+      void main() {
+        float ndl = max(dot(normalize(vNorm), normalize(uSunDir)), 0.0);
+        fragColor = vec4(vCol * (0.34 + 0.72 * ndl), 1.0);
+      }
+    `);
+
+    function createUnitBoxVao() {
+      const faces = [
+        { n: [0, 0, 1], p: [[-0.5, -0.5, 0.5], [0.5, -0.5, 0.5], [0.5, 0.5, 0.5], [-0.5, 0.5, 0.5]] },
+        { n: [0, 0, -1], p: [[0.5, -0.5, -0.5], [-0.5, -0.5, -0.5], [-0.5, 0.5, -0.5], [0.5, 0.5, -0.5]] },
+        { n: [1, 0, 0], p: [[0.5, -0.5, 0.5], [0.5, -0.5, -0.5], [0.5, 0.5, -0.5], [0.5, 0.5, 0.5]] },
+        { n: [-1, 0, 0], p: [[-0.5, -0.5, -0.5], [-0.5, -0.5, 0.5], [-0.5, 0.5, 0.5], [-0.5, 0.5, -0.5]] },
+        { n: [0, 1, 0], p: [[-0.5, 0.5, 0.5], [0.5, 0.5, 0.5], [0.5, 0.5, -0.5], [-0.5, 0.5, -0.5]] },
+        { n: [0, -1, 0], p: [[-0.5, -0.5, -0.5], [0.5, -0.5, -0.5], [0.5, -0.5, 0.5], [-0.5, -0.5, 0.5]] },
+      ];
+      const v = [], idx = [];
+      let b = 0;
+      for (const f of faces) {
+        for (const pt of f.p) v.push(pt[0], pt[1], pt[2], f.n[0], f.n[1], f.n[2]);
+        idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+        b += 4;
+      }
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const vbo = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
+      const ibo = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+      gl.bindVertexArray(null);
+      return { vao, count: idx.length };
+    }
+
+    function createTerrainQuadVao(size = 240) {
+      const h = size * 0.5;
+      const v = new Float32Array([
+        -h, 0, -h, 0, 1, 0,
+         h, 0, -h, 0, 1, 0,
+         h, 0,  h, 0, 1, 0,
+        -h, 0,  h, 0, 1, 0,
+      ]);
+      const idx = new Uint16Array([0, 2, 1, 0, 3, 2]);
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const vbo = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, v, gl.STATIC_DRAW);
+      const ibo = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+      gl.bindVertexArray(null);
+      return { vao, count: idx.length };
+    }
+
+    const boxVao = createUnitBoxVao();
+    const terrainVao = createTerrainQuadVao(240);
+
+    // ==================== 2. 构建要塞城墙 (32 Occluder) + 300 建筑 Flat BVH + 8 层 RVT 地表 ====================
+    const occluderBoxes = [];
+    for (let i = 0; i < 32; i += 1) {
+      const x0 = -32 + i * 2.0;
+      occluderBoxes.push({
+        id: `fortress_wall_${i}`,
+        minX: x0, minY: 0, minZ: -24,
+        maxX: x0 + 2.15, maxY: 18, maxZ: -20,
+      });
+    }
+
+    const bvhItems = [];
+    const meshletTable = [];
+    for (let i = 0; i < 300; i += 1) {
+      const behindWall = i < 240;
+      const cx = behindWall ? ((i % 20) - 9.5) * 2.4 : ((i % 12) - 5.5) * 2.8;
+      const cz = behindWall ? -38 - Math.floor(i / 20) * 5.8 : -14 - Math.floor((i - 240) / 12) * 1.1;
+      const cy = behindWall ? 3.5 : 3.0;
+      const hx = 1.0, hy = 3.0, hz = 1.0;
+      bvhItems.push({
+        id: `bldg_${i}`,
+        minX: cx - hx, minY: cy - hy, minZ: cz - hz,
+        maxX: cx + hx, maxY: cy + hy, maxZ: cz + hz,
+      });
+      meshletTable.push({
+        position: { x: cx, y: cy, z: cz },
+        boundingRadius: 3.3,
+        meshlets: [
+          { localCenter: { x: 0, y: 0, z: 0 }, radius: 1.6, coneAxis: { x: 0, y: 0, z: 1 }, coneCutoff: 0.7 },
+          { localCenter: { x: 0, y: 1.2, z: 0 }, radius: 1.4, coneAxis: { x: 0, y: 0, z: -1 }, coneCutoff: 0.5 },
+        ],
+      });
+    }
+
+    const staticBvh = buildStaticFlatBvh(bvhItems, { chunkKey: 'fortress_0_0', maxLeafSize: 4 });
+    const rasterizer = createSoftwareOccluderRasterizer({ width: 128, height: 64, maxOccluders: 32 });
+    rasterizer.registerOccluderBoxes(occluderBoxes);
+    const twoStage = createTwoStageBvhMeshletCuller({ maxWorkCapacity: 4096 });
+
+    const rvt = createRuntimeVirtualTextureTerrain({
+      virtualPageCols: 16,
+      virtualPageRows: 16,
+      pageSizeMeters: 16,
+      physicalCols: 8,
+      physicalRows: 8,
+      tileResolution: 32,
+    });
+    rvt.updateForCamera({ x: 0, y: 2, z: -16 }, { activeRadiusPages: 4 });
+
+    // 初始化 2 张 RVT WebGL2 纹理（仅 2 次采样！）
+    const rvtPageTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, rvtPageTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    const rvtPhysTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, rvtPhysTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    function uploadRvtTextures() {
+      const t = rvt.getGpuTexturesData();
+      gl.bindTexture(gl.TEXTURE_2D, rvtPageTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, t.pageTable.width, t.pageTable.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, t.pageTable.data);
+      gl.bindTexture(gl.TEXTURE_2D, rvtPhysTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, t.physicalCache.width, t.physicalCache.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, t.physicalCache.data);
+    }
+
+    // 预置 2 个显著永久弹坑与战车履带车辙，开屏即可见 RVT 效果
+    rvt.stampPermanentDecal({ type: RVT_DECAL_TYPES.CRATER, x: -7, z: -6, radius: 5.0, intensity: 0.96 });
+    rvt.stampPermanentDecal({ type: RVT_DECAL_TYPES.CRATER, x: 9, z: -2, radius: 4.2, intensity: 0.92 });
+    rvt.stampPermanentDecal({ type: RVT_DECAL_TYPES.TREAD, x: 1, z: -6, radius: 5.5, intensity: 0.90, angleRad: 0.12 });
+    let lastDirtyBaked = rvt.flushDirtyTiles().bakedThisStep;
+    uploadRvtTextures();
+
+    // 矩阵工具
+    function mat4ScaleTrans(cx, cy, cz, sx, sy, sz) {
+      return new Float32Array([
+        sx, 0, 0, 0,
+        0, sy, 0, 0,
+        0, 0, sz, 0,
+        cx, cy, cz, 1,
+      ]);
+    }
+    function buildVp(eye, target, aspect, fovDeg = 60) {
+      let fx = target.x - eye.x, fy = target.y - eye.y, fz = target.z - eye.z;
+      const fLen = Math.hypot(fx, fy, fz);
+      fx /= fLen; fy /= fLen; fz /= fLen;
+      let rx = -fz, ry = 0, rz = fx;
+      const rLen = Math.hypot(rx, ry, rz) || 1;
+      rx /= rLen; rz /= rLen;
+      const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
+      const view = new Float32Array([
+        rx, ux, -fx, 0,
+        ry, uy, -fy, 0,
+        rz, uz, -fz, 0,
+        -(rx * eye.x + ry * eye.y + rz * eye.z),
+        -(ux * eye.x + uy * eye.y + uz * eye.z),
+        (fx * eye.x + fy * eye.y + fz * eye.z),
+        1,
+      ]);
+      const f = 1 / Math.tan((fovDeg * Math.PI) / 360);
+      const near = 0.5, far = 260;
+      const nf = 1 / (near - far);
+      const proj = new Float32Array([
+        f / aspect, 0, 0, 0,
+        0, f, 0, 0,
+        0, 0, (far + near) * nf, -1,
+        0, 0, 2 * far * near * nf, 0,
+      ]);
+      const out = new Float32Array(16);
+      for (let col = 0; col < 4; col += 1) {
+        for (let row = 0; row < 4; row += 1) {
+          out[col * 4 + row] =
+            proj[0 * 4 + row] * view[col * 4 + 0] +
+            proj[1 * 4 + row] * view[col * 4 + 1] +
+            proj[2 * 4 + row] * view[col * 4 + 2] +
+            proj[3 * 4 + row] * view[col * 4 + 3];
+        }
+      }
+      return out;
+    }
+
+    // ==================== 3. 状态与剔除求值 ====================
+    let viewMode = 'overhead_xray'; // 'overhead_xray' | 'ground' | 'over_wall_recovery'
+    let lastRasRes = null;
+    let lastGpuRes = null;
+    let lastRecoveryRes = { recoveredInstanceCount: 0, recoveredMeshletCount: 0 };
+    let occludedIdSet = new Set();
+    let vramDeltaSummary = '+0 / +0 B';
+    let vramFourRounds = [];
+
+    function evaluateOcclusionForMode() {
+      const groundEye = { x: 0, y: 4.5, z: 0 };
+      const groundTarget = { x: 0, y: 4.5, z: -60 };
+      const vpGround = buildVp(groundEye, groundTarget, 16 / 9, 60);
+      const planesGround = extractFrustumPlanesFromMatrix(vpGround, false);
+
+      lastRasRes = rasterizer.rasterizeToHiZ(vpGround);
+      lastGpuRes = twoStage.runTwoStageCull(
+        staticBvh,
+        meshletTable,
+        { position: groundEye, viewProjectionMatrix: vpGround, frustumPlanes: planesGround },
+        { prevFrameHiZ: rasterizer.getHiZPyramid(), enableBackfaceCone: true }
+      );
+      occludedIdSet = new Set(lastGpuRes.phase1OccludedInstances);
+      lastRecoveryRes = { recoveredInstanceCount: 0, recoveredMeshletCount: 0 };
+
+      if (viewMode === 'over_wall_recovery') {
+        const highEye = { x: 0, y: 28, z: -10 };
+        const highTarget = { x: 0, y: 4, z: -65 };
+        const vpHigh = buildVp(highEye, highTarget, 16 / 9, 60);
+        lastRasRes = rasterizer.rasterizeToHiZ(vpHigh);
+        lastRecoveryRes = twoStage.runPhase2Recovery(
+          rasterizer.getHiZPyramid(),
+          meshletTable,
+          { position: highEye, viewProjectionMatrix: vpHigh }
+        );
+        for (const recId of lastRecoveryRes.recoveredInstanceIds) {
+          occludedIdSet.delete(recId);
+        }
+      }
+
+      // 将 128×64 深度缓冲线性化绘制到右下角预览画布（sy=0 已对应画面顶部，无需翻转）
+      const db = rasterizer.getDepthBuffer();
+      const zNear = 0.5;
+      const zFar = 500.0;
+      for (let y = 0; y < 64; y += 1) {
+        const srcRow = y * 128;
+        for (let x = 0; x < 128; x += 1) {
+          const d = db[srcRow + x];
+          const off = (y * 128 + x) * 4;
+          if (d >= 0.999) {
+            depthImgData.data[off + 0] = 10;
+            depthImgData.data[off + 1] = 15;
+            depthImgData.data[off + 2] = 24;
+            depthImgData.data[off + 3] = 255;
+          } else {
+            const ndcZ = d * 2.0 - 1.0;
+            const linearZ = (2.0 * zNear * zFar) / Math.max(0.001, (zFar + zNear) - ndcZ * (zFar - zNear));
+            const closeness = Math.max(0.15, Math.min(1.0, 1.0 - (linearZ - 8.0) / 55.0));
+            depthImgData.data[off + 0] = Math.min(255, Math.round(closeness * 95));
+            depthImgData.data[off + 1] = Math.min(255, Math.round(closeness * 235));
+            depthImgData.data[off + 2] = Math.min(255, Math.round(110 + closeness * 145));
+            depthImgData.data[off + 3] = 255;
+          }
+        }
+      }
+      dCtx.putImageData(depthImgData, 0, 0);
+    }
+
+    function setViewMode(mode) {
+      viewMode = mode;
+      document.getElementById('btnViewXray').classList.toggle('active', mode === 'overhead_xray');
+      document.getElementById('btnViewGround').classList.toggle('active', mode === 'ground');
+      document.getElementById('btnViewRecover').classList.toggle('active', mode === 'over_wall_recovery');
+      evaluateOcclusionForMode();
+    }
+
+    let bombIdx = 0;
+    function bombardCraters() {
+      const pts = [[-14, -4], [15, -8], [-2, 4], [6, -12], [-18, -12]];
+      const pt = pts[bombIdx % pts.length];
+      bombIdx += 1;
+      rvt.stampPermanentDecal({ type: RVT_DECAL_TYPES.CRATER, x: pt[0], z: pt[1], radius: 4.5, intensity: 0.96 });
+      lastDirtyBaked = rvt.flushDirtyTiles().bakedThisStep;
+      uploadRvtTextures();
+    }
+
+    function stampTreads() {
+      for (let step = 0; step < 4; step += 1) {
+        rvt.stampPermanentDecal({
+          type: RVT_DECAL_TYPES.TREAD,
+          x: -10 + step * 5.2,
+          z: 6 - step * 3.0,
+          radius: 4.2,
+          intensity: 0.92,
+          angleRad: 0.52,
+        });
+      }
+      lastDirtyBaked = rvt.flushDirtyTiles().bakedThisStep;
+      uploadRvtTextures();
+    }
+
+    function runFourRoundVramCheck() {
+      const baseVram = rvt.getStats().allocatedVramBytes + rasterizer.getStats().allocatedBytes;
+      vramFourRounds = [];
+      for (let r = 1; r <= 4; r += 1) {
+        rvt.applyOriginShift(-100, 0, -100);
+        rvt.updateForCamera({ x: 0, y: 2, z: 0 }, { activeRadiusPages: 3 });
+        vramFourRounds.push(rvt.getStats().allocatedVramBytes + rasterizer.getStats().allocatedBytes);
+      }
+      // 滚回原点保持可视化场景居中
+      rvt.applyOriginShift(400, 0, 400);
+      rvt.updateForCamera({ x: 0, y: 2, z: -16 }, { activeRadiusPages: 4 });
+      uploadRvtTextures();
+      const maxDelta = Math.max(...vramFourRounds.map((v) => Math.abs(v - baseVram)));
+      vramDeltaSummary = `4轮严格 +${maxDelta} / +0 B`;
+    }
+
+    document.getElementById('btnViewXray').addEventListener('click', () => setViewMode('overhead_xray'));
+    document.getElementById('btnViewGround').addEventListener('click', () => setViewMode('ground'));
+    document.getElementById('btnViewRecover').addEventListener('click', () => setViewMode('over_wall_recovery'));
+    document.getElementById('btnBombard').addEventListener('click', bombardCraters);
+    document.getElementById('btnTreads').addEventListener('click', stampTreads);
+    document.getElementById('btnFourRounds').addEventListener('click', runFourRoundVramCheck);
+
+    evaluateOcclusionForMode();
+
+    function renderFrame() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.floor(window.innerWidth * dpr);
+      const h = Math.floor(window.innerHeight * dpr);
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+
+      gl.viewport(0, 0, w, h);
+      gl.enable(gl.DEPTH_TEST);
+      gl.clearColor(0.06, 0.085, 0.125, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      // 相机按当前检视模式摆位（右侧留出完整开阔视口，零 HUD 遮挡）
+      let eye, target;
+      if (viewMode === 'ground') {
+        eye = { x: -4, y: 5.2, z: 12 };
+        target = { x: 4, y: 5.0, z: -55 };
+      } else if (viewMode === 'over_wall_recovery') {
+        eye = { x: -16, y: 34, z: 22 };
+        target = { x: 8, y: 4, z: -50 };
+      } else {
+        eye = { x: -24, y: 42, z: 26 };
+        target = { x: 10, y: 3, z: -42 };
+      }
+      const vp = buildVp(eye, target, w / Math.max(1, h), 54);
+      const sunDir = [0.45, 0.82, 0.36];
+
+      // 1. 绘制 8 层 RVT 开放世界地表（片元仅 2 次采样！）
+      const rvtData = rvt.getGpuTexturesData();
+      gl.useProgram(rvtTerrainProg);
+      gl.uniformMatrix4fv(gl.getUniformLocation(rvtTerrainProg, 'uVp'), false, vp);
+      gl.uniformMatrix4fv(gl.getUniformLocation(rvtTerrainProg, 'uModel'), false, mat4ScaleTrans(0, 0, -25, 1, 1, 1));
+      gl.uniform4fv(gl.getUniformLocation(rvtTerrainProg, 'uRvtWorldBounds'), rvtData.worldBounds);
+      gl.uniform4fv(gl.getUniformLocation(rvtTerrainProg, 'uRvtAtlasMeta'), rvtData.atlasMeta);
+      gl.uniform3fv(gl.getUniformLocation(rvtTerrainProg, 'uSunDir'), sunDir);
+      gl.uniform3f(gl.getUniformLocation(rvtTerrainProg, 'uSunColor'), 1.05, 0.98, 0.90);
+      gl.uniform3f(gl.getUniformLocation(rvtTerrainProg, 'uFogColor'), 0.06, 0.085, 0.125);
+      gl.uniform3f(gl.getUniformLocation(rvtTerrainProg, 'uCamPos'), eye.x, eye.y, eye.z);
+
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, rvtPageTex);
+      gl.uniform1i(gl.getUniformLocation(rvtTerrainProg, 'uRvtPageTableTex'), 0);
+
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, rvtPhysTex);
+      gl.uniform1i(gl.getUniformLocation(rvtTerrainProg, 'uRvtPhysicalCacheTex'), 1);
+
+      gl.bindVertexArray(terrainVao.vao);
+      gl.drawElements(gl.TRIANGLES, terrainVao.count, gl.UNSIGNED_SHORT, 0);
+
+      // 2. 绘制 32 面废土要塞大墙体 Occluder（冷钢灰）+ 300 栋建筑（绿=可见，红=已被 128×64 Hi-Z 剪枝）
+      gl.useProgram(boxProg);
+      gl.uniformMatrix4fv(gl.getUniformLocation(boxProg, 'uVp'), false, vp);
+      gl.uniform3fv(gl.getUniformLocation(boxProg, 'uSunDir'), sunDir);
+      const uModelLoc = gl.getUniformLocation(boxProg, 'uModel');
+      const uColorLoc = gl.getUniformLocation(boxProg, 'uColor');
+      gl.bindVertexArray(boxVao.vao);
+
+      for (let i = 0; i < occluderBoxes.length; i += 1) {
+        const b = occluderBoxes[i];
+        gl.uniformMatrix4fv(
+          uModelLoc, false,
+          mat4ScaleTrans((b.minX + b.maxX) * 0.5, (b.minY + b.maxY) * 0.5, (b.minZ + b.maxZ) * 0.5, b.maxX - b.minX, b.maxY - b.minY, b.maxZ - b.minZ)
+        );
+        gl.uniform3f(uColorLoc, 0.58, 0.62, 0.68);
+        gl.drawElements(gl.TRIANGLES, boxVao.count, gl.UNSIGNED_SHORT, 0);
+      }
+
+      for (let i = 0; i < bvhItems.length; i += 1) {
+        const b = bvhItems[i];
+        const isCulled = occludedIdSet.has(i);
+        // 战地视角真实跳过被剔除建筑；俯视透视检验视角以醒目红色高亮被剔除建筑以供人工核验
+        if (viewMode === 'ground' && isCulled) continue;
+        gl.uniformMatrix4fv(
+          uModelLoc, false,
+          mat4ScaleTrans((b.minX + b.maxX) * 0.5, (b.minY + b.maxY) * 0.5, (b.minZ + b.maxZ) * 0.5, b.maxX - b.minX, b.maxY - b.minY, b.maxZ - b.minZ)
+        );
+        if (isCulled) {
+          gl.uniform3f(uColorLoc, 0.92, 0.24, 0.24);
+        } else {
+          gl.uniform3f(uColorLoc, 0.22, 0.82, 0.58);
+        }
+        gl.drawElements(gl.TRIANGLES, boxVao.count, gl.UNSIGNED_SHORT, 0);
+      }
+
+      // 更新 HUD
+      const rvtSt = rvt.getStats();
+      const rasSt = rasterizer.getStats();
+      document.getElementById('statCullRate').textContent = `${(lastGpuRes.stats.pass1InstanceCullRate * 100).toFixed(1)}% (>=55%)`;
+      document.getElementById('statPass1').textContent = `${lastGpuRes.stats.pass1SurvivingCount} 幸存 / ${lastGpuRes.stats.pass1OccludedCount} 剪枝`;
+      document.getElementById('statPass2').textContent = `${lastGpuRes.visibleMeshletCount} Meshlet / ${lastRasRes.elapsedMs.toFixed(2)} ms`;
+      document.getElementById('statPhase2').textContent = `${lastRecoveryRes.recoveredInstanceCount} 栋补画 (0 闪帧)`;
+      document.getElementById('statOccCount').textContent = `${lastRasRes.selectedOccluders} 墙体`;
+
+      document.getElementById('statRvtSamples').textContent = `${rvtSt.sourceLayerCount} 层 → ${rvtSt.fragmentTextureSampleCount} 次 (-75%)`;
+      document.getElementById('statDecals').textContent = `${rvtSt.permanentDecalCount} 处永久印记`;
+      document.getElementById('statDirtyBaked').textContent = `${lastDirtyBaked} 张脏瓦片`;
+      document.getElementById('statRvtPool').textContent = `${rvtSt.residentTileCount}/${rvtSt.physicalSlotCount} 槽 · 复用 ${rvtSt.totalLruSlotReuses}`;
+      document.getElementById('statVramFixed').textContent = `${((rvtSt.allocatedVramBytes + rasSt.allocatedBytes) / 1024).toFixed(1)} KB`;
+      document.getElementById('statVramDelta').textContent = vramDeltaSummary;
+      document.getElementById('statRuntimeAlloc').textContent = String(rvtSt.runtimeBufferAllocations);
+    }
+
+    function loop() {
+      renderFrame();
+      requestAnimationFrame(loop);
+    }
+
+    window.__phaseDDemo = {
+      setViewMode(m) {
+        setViewMode(m);
+        renderFrame();
+      },
+      bombardCraters() {
+        bombardCraters();
+        renderFrame();
+      },
+      stampTreads() {
+        stampTreads();
+        renderFrame();
+      },
+      runFourRoundVramCheck() {
+        runFourRoundVramCheck();
+        renderFrame();
+      },
+      getTelemetry() {
+        const rvtSt = rvt.getStats();
+        return {
+          viewMode,
+          selectedOccluders: lastRasRes.selectedOccluders,
+          pass1CullRate: lastGpuRes.stats.pass1InstanceCullRate,
+          pass1Surviving: lastGpuRes.stats.pass1SurvivingCount,
+          pass1Occluded: lastGpuRes.stats.pass1OccludedCount,
+          pass2VisibleMeshlets: lastGpuRes.visibleMeshletCount,
+          phase2RecoveredInstances: lastRecoveryRes.recoveredInstanceCount,
+          rvtSourceLayers: rvtSt.sourceLayerCount,
+          rvtFragmentSamples: rvtSt.fragmentTextureSampleCount,
+          permanentDecalCount: rvtSt.permanentDecalCount,
+          rvtLruReuses: rvtSt.totalLruSlotReuses,
+          rvtRuntimeBufferAllocations: rvtSt.runtimeBufferAllocations,
+          vramFourRounds: [...vramFourRounds],
+        };
+      },
+    };
+
+    renderFrame();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

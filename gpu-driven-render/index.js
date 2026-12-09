@@ -10,3 +10,5 @@ export * from './MeshletWorkerBridge.js';
 export * from './SkinnedMeshletCrowdPass.js';
 export * from './GpuDrivenSceneRenderer.js';
 export * from './PrefabGpuDrivenBridge.js';
+export * from './SoftwareOccluderRasterizer.js';
+export * from './TwoStageBvhMeshletCuller.js';
