@@ -1,0 +1,975 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.0.1.16 — 大世界架构 Phase A：统一空间底盘（Flat BVH + 三尺度网格 + Zone/Portal）与 1km 层次化 FlowField 实机验证页</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080c12;
+      --panel: #0f1621;
+      --panel-2: #141d2b;
+      --border: #2a374a;
+      --cyan: #38bdf8;
+      --emerald: #34d399;
+      --amber: #f59e0b;
+      --magenta: #f472b6;
+      --danger: #f87171;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+      height: 100vh;
+      display: grid;
+      grid-template-columns: 368px 1fr;
+      gap: 10px;
+      padding: 10px;
+    }
+    .sidebar {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-top: 3px solid var(--cyan);
+      border-radius: 8px;
+      padding: 12px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      overflow-y: auto;
+    }
+    .sidebar h1 {
+      margin: 0;
+      font-size: 14px;
+      color: var(--cyan);
+      line-height: 1.3;
+    }
+    .subtitle {
+      margin: 0;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .section {
+      background: var(--panel-2);
+      border: 1px solid #223044;
+      border-radius: 6px;
+      padding: 8px 10px;
+    }
+    .section-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--amber);
+      margin: 0 0 6px;
+      letter-spacing: 0.04em;
+    }
+    .kv-grid {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 3px 8px;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+    }
+    .kv-label { color: var(--muted); }
+    .kv-val { color: var(--text); font-weight: 600; }
+    .kv-ok { color: var(--emerald); }
+    .kv-warn { color: var(--amber); }
+    .kv-bad { color: var(--danger); }
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 6px;
+    }
+    button {
+      cursor: pointer;
+      padding: 4px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: #1a2536;
+      color: var(--text);
+      font-size: 11px;
+    }
+    button:hover { border-color: var(--cyan); color: #fff; }
+    button.active {
+      background: rgba(56, 189, 248, 0.2);
+      border-color: var(--cyan);
+      color: var(--cyan);
+    }
+    .stage-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      min-width: 0;
+      min-height: 0;
+    }
+    .canvas-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      min-width: 0;
+      min-height: 0;
+    }
+    .canvas-header {
+      padding: 8px 12px;
+      border-bottom: 1px solid #223044;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .badge {
+      font-size: 10px;
+      padding: 2px 6px;
+      border-radius: 10px;
+      background: rgba(52, 211, 153, 0.16);
+      color: var(--emerald);
+      border: 1px solid rgba(52, 211, 153, 0.35);
+    }
+    .canvas-wrap {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .legend {
+      padding: 6px 12px;
+      border-top: 1px solid #223044;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 10px;
+      color: var(--muted);
+    }
+    .dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
+      margin-right: 4px;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body>
+  <aside class="sidebar">
+    <h1>FTEngine v0.0.1.16 · 大世界 Phase A</h1>
+    <p class="subtitle">统一空间底盘（32B Flat BVH + 4m/16m/64m 网格 + Zone/Portal）&amp; 1km 层次化 FlowField</p>
+
+    <div class="section">
+      <div class="section-title">① StaticFlatBvh（10,000 静态体 · 32B/节点）</div>
+      <div class="kv-grid">
+        <span class="kv-label">视锥剪枝耗时（目标 &lt;0.8ms）</span><span class="kv-val kv-ok" id="statBvhMs">--</span>
+        <span class="kv-label">可见 / 总静态体</span><span class="kv-val" id="statBvhVis">--</span>
+        <span class="kv-label">BVH 剪枝子树 / 总节点</span><span class="kv-val" id="statBvhNodes">--</span>
+        <span class="kv-label">32B 紧凑缓冲大小</span><span class="kv-val" id="statBvhBytes">--</span>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">② MultiScaleSpatialGrid（1,000 动态体）</div>
+      <div class="kv-grid">
+        <span class="kv-label">每帧移动更新（目标 &lt;0.4ms）</span><span class="kv-val kv-ok" id="statDynMs">--</span>
+        <span class="kv-label">三层分布 (4m / 16m / 64m)</span><span class="kv-val" id="statDynTiers">--</span>
+        <span class="kv-label">均摊格子数（防 Teapot 退化）</span><span class="kv-val kv-ok" id="statDynAvgCells">--</span>
+        <span class="kv-label">3D 音频 Top-K 裁切 (50 声源)</span><span class="kv-val" id="statAudio">--</span>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">③ Zone &amp; Portal 室内外门洞开关</div>
+      <div class="kv-grid">
+        <span class="kv-label">当前所在区域</span><span class="kv-val" id="statZone">--</span>
+        <span class="kv-label">室外大世界地表渲染</span><span class="kv-val" id="statExterior">--</span>
+        <span class="kv-label">可见室内区 / 门洞状态</span><span class="kv-val" id="statPortal">--</span>
+      </div>
+      <div class="btn-row">
+        <button id="btnCamOutClosed" class="active">室外(B01关门)</button>
+        <button id="btnCamOutOpen">室外(B01开门)</button>
+        <button id="btnCamBunker">地下掩体(关室外)</button>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">④ 1km×1km 层次化 FlowField（500 群怪）</div>
+      <div class="kv-grid">
+        <span class="kv-label">500 群怪单步耗时（目标 &lt;1.0ms）</span><span class="kv-val kv-ok" id="statHffMs">--</span>
+        <span class="kv-label">宏观 Portal A* 耗时</span><span class="kv-val kv-ok" id="statMacroMs">--</span>
+        <span class="kv-label">活跃扇区 / 总计 1,024 扇区</span><span class="kv-val" id="statHffSectors">--</span>
+        <span class="kv-label">LRU 缓存 / 局部刷新次数</span><span class="kv-val" id="statHffLru">--</span>
+        <span class="kv-label">群怪穿墙违规数</span><span class="kv-val kv-ok" id="statWallErr">0</span>
+      </div>
+      <div class="btn-row">
+        <button id="btnToggleNorthGate">封死/重开北门(动态障碍)</button>
+        <button id="btnMoveTargetSouth">目标移至东南部</button>
+        <button id="btnResetSwarm">重置 500 群怪</button>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">⑤ 100m 整格原点漂移验证</div>
+      <div class="kv-grid">
+        <span class="kv-label">累计原点漂移偏移</span><span class="kv-val" id="statShift">0, 0</span>
+        <span class="kv-label">射线 &amp; 流场漂移误差</span><span class="kv-val kv-ok" id="statShiftErr">0.000000 m</span>
+      </div>
+      <div class="btn-row">
+        <button id="btnOriginShift">执行 100m 整格漂移</button>
+      </div>
+    </div>
+  </aside>
+
+  <main class="stage-grid">
+    <section class="canvas-card">
+      <div class="canvas-header">
+        <span>统一空间底盘 · Flat BVH (10k) + 4/16/64m 网格 (1k) + Zone/Portal</span>
+        <span class="badge" id="badgeSpatial">32B/Node · Zero-GC</span>
+      </div>
+      <div class="canvas-wrap">
+        <canvas id="spatialCanvas"></canvas>
+      </div>
+      <div class="legend">
+        <span><i class="dot" style="background:#38bdf8"></i>BVH 可见静态体</span>
+        <span><i class="dot" style="background:#334155"></i>BVH 剪枝静态体</span>
+        <span><i class="dot" style="background:#34d399"></i>Small 4m</span>
+        <span><i class="dot" style="background:#f59e0b"></i>Medium 16m</span>
+        <span><i class="dot" style="background:#f472b6"></i>Large 64m</span>
+        <span><i class="dot" style="background:#a78bfa"></i>B01/掩体 Zone</span>
+      </div>
+    </section>
+
+    <section class="canvas-card">
+      <div class="canvas-header">
+        <span>层次化群体 FlowField · 1km×1km (32×32 扇区 · 500 群怪穿门洞)</span>
+        <span class="badge" id="badgeHff">非活跃扇区 0 计算</span>
+      </div>
+      <div class="canvas-wrap">
+        <canvas id="hffCanvas"></canvas>
+      </div>
+      <div class="legend">
+        <span><i class="dot" style="background:#1e3a5f"></i>已缓存活跃扇区热图</span>
+        <span><i class="dot" style="background:#ef4444"></i>废土断墙障碍</span>
+        <span><i class="dot" style="background:#f59e0b"></i>宏观 Portal A* 路径</span>
+        <span><i class="dot" style="background:#34d399"></i>500 活体群怪</span>
+        <span><i class="dot" style="background:#38bdf8"></i>点击画布移动目标点</span>
+      </div>
+    </section>
+  </main>
+
+  <script type="module">
+    import {
+      SPATIAL_ENTITY_CATEGORIES,
+      ZONE_TYPES,
+      createUnifiedSceneSpatialIndex,
+      extractFrustumPlanesFromMatrix,
+    } from '../scene-spatial/index.js';
+    import {
+      HFF_CELL_BLOCKED,
+      HFF_CELL_WALKABLE_DEFAULT,
+      createHierarchicalFlowField,
+    } from '../ai-kit/index.js';
+
+    function createRng(seed) {
+      let s = seed >>> 0;
+      return () => {
+        s = (s * 1664525 + 1013904223) >>> 0;
+        return s / 4294967296;
+      };
+    }
+
+    function buildLookAtPerspectiveMat16(eye, target, fovDeg = 60, aspect = 1.25, near = 0.5, far = 260) {
+      let fx = target.x - eye.x, fy = target.y - eye.y, fz = target.z - eye.z;
+      const fLen = Math.hypot(fx, fy, fz);
+      fx /= fLen; fy /= fLen; fz /= fLen;
+      let rx = -fz, ry = 0, rz = fx;
+      const rLen = Math.hypot(rx, ry, rz) || 1;
+      rx /= rLen; rz /= rLen;
+      const ux = ry * fz - rz * fy;
+      const uy = rz * fx - rx * fz;
+      const uz = rx * fy - ry * fx;
+
+      const view = new Float32Array([
+        rx, ux, -fx, 0,
+        ry, uy, -fy, 0,
+        rz, uz, -fz, 0,
+        -(rx * eye.x + ry * eye.y + rz * eye.z),
+        -(ux * eye.x + uy * eye.y + uz * eye.z),
+        (fx * eye.x + fy * eye.y + fz * eye.z),
+        1,
+      ]);
+      const f = 1 / Math.tan((fovDeg * Math.PI) / 360);
+      const nf = 1 / (near - far);
+      const proj = new Float32Array([
+        f / aspect, 0, 0, 0,
+        0, f, 0, 0,
+        0, 0, (far + near) * nf, -1,
+        0, 0, 2 * far * near * nf, 0,
+      ]);
+      const out = new Float32Array(16);
+      for (let col = 0; col < 4; col += 1) {
+        for (let row = 0; row < 4; row += 1) {
+          out[col * 4 + row] =
+            proj[0 * 4 + row] * view[col * 4 + 0] +
+            proj[1 * 4 + row] * view[col * 4 + 1] +
+            proj[2 * 4 + row] * view[col * 4 + 2] +
+            proj[3 * 4 + row] * view[col * 4 + 3];
+        }
+      }
+      return out;
+    }
+
+    // ==================== 1. 初始化统一空间底盘（10,000 静态体 + 1,000 动态体 + Zone/Portal） ====================
+    const rng = createRng(20261209);
+    const spatial = createUnifiedSceneSpatialIndex();
+
+    spatial.zoneGraph.addZone({
+      id: 'ext_world',
+      type: ZONE_TYPES.EXTERIOR,
+      bounds: { minX: -520, minY: -50, minZ: -520, maxX: 520, maxY: 200, maxZ: 520 },
+    });
+    spatial.zoneGraph.addZone({
+      id: 'zone_b01',
+      type: ZONE_TYPES.INTERIOR,
+      bounds: { minX: 40, minY: 0, minZ: -35, maxX: 115, maxY: 16, maxZ: 35 },
+      occludesExterior: false,
+    });
+    spatial.zoneGraph.addZone({
+      id: 'zone_bunker',
+      type: ZONE_TYPES.UNDERGROUND,
+      bounds: { minX: -200, minY: -20, minZ: -160, maxX: -110, maxY: -2, maxZ: -80 },
+      occludesExterior: true,
+    });
+    spatial.zoneGraph.addPortal({
+      id: 'door_b01',
+      zoneA: 'ext_world',
+      zoneB: 'zone_b01',
+      bounds: { minX: 38, minY: 0, minZ: -10, maxX: 42, maxY: 8, maxZ: 10 },
+      open: false,
+      maxViewDistance: 220,
+    });
+    spatial.zoneGraph.addPortal({
+      id: 'blast_bunker',
+      zoneA: 'ext_world',
+      zoneB: 'zone_bunker',
+      bounds: { minX: -112, minY: -8, minZ: -128, maxX: -108, maxY: -2, maxZ: -112 },
+      open: false,
+      maxViewDistance: 80,
+    });
+
+    const staticItems = [];
+    for (let i = 0; i < 10000; i += 1) {
+      const cx = (rng() - 0.5) * 960;
+      const cz = (rng() - 0.5) * 960;
+      const hx = 1.0 + rng() * 5.0;
+      const hz = 1.0 + rng() * 5.0;
+      staticItems.push({
+        id: `st_${i}`,
+        minX: cx - hx, minY: 0, minZ: cz - hz,
+        maxX: cx + hx, maxY: 4 + rng() * 14, maxZ: cz + hz,
+      });
+    }
+    const extBvh = spatial.registerStaticChunk('ext_main', staticItems, { isExteriorChunk: true });
+
+    const b01Items = [];
+    for (let i = 0; i < 24; i += 1) {
+      const cx = 50 + (i % 6) * 10;
+      const cz = -24 + Math.floor(i / 6) * 15;
+      b01Items.push({
+        id: `b01_prop_${i}`,
+        minX: cx - 2, minY: 0, minZ: cz - 2,
+        maxX: cx + 2, maxY: 2.5, maxZ: cz + 2,
+        zoneId: 'zone_b01',
+      });
+    }
+    spatial.registerStaticChunk('b01_props', b01Items, { isExteriorChunk: false, zoneId: 'zone_b01' });
+
+    const bunkerItems = [
+      { id: 'bunker_core', minX: -165, minY: -12, minZ: -130, maxX: -145, maxY: -6, maxZ: -110, zoneId: 'zone_bunker' },
+    ];
+    spatial.registerStaticChunk('bunker_props', bunkerItems, { isExteriorChunk: false, zoneId: 'zone_bunker' });
+
+    // 1,000 动态体（4m Small / 16m Medium / 64m Large）
+    const dynCount = 1000;
+    const dynHandles = new Int32Array(dynCount);
+    const dynX = new Float64Array(dynCount);
+    const dynZ = new Float64Array(dynCount);
+    const dynVx = new Float32Array(dynCount);
+    const dynVz = new Float32Array(dynCount);
+    const dynTier = new Uint8Array(dynCount);
+
+    for (let i = 0; i < dynCount; i += 1) {
+      const x = (rng() - 0.5) * 860;
+      const z = (rng() - 0.5) * 860;
+      let half = 0.7;
+      let t = 0;
+      if (i % 10 === 0) { half = 22.0; t = 2; }
+      else if (i % 3 === 0) { half = 3.8; t = 1; }
+      dynX[i] = x;
+      dynZ[i] = z;
+      dynVx[i] = (rng() - 0.5) * 26;
+      dynVz[i] = (rng() - 0.5) * 26;
+      dynTier[i] = t;
+      dynHandles[i] = spatial.upsertDynamicEntity({
+        id: `dyn_${i}`,
+        x, y: 1.5, z,
+        halfExtents: { x: half, y: Math.min(half, 6), z: half },
+        categoryMask:
+          SPATIAL_ENTITY_CATEGORIES.RENDERABLE |
+          SPATIAL_ENTITY_CATEGORIES.PHYSICS |
+          SPATIAL_ENTITY_CATEGORIES.AI_AGENT |
+          SPATIAL_ENTITY_CATEGORIES.NETWORK_ACTOR |
+          SPATIAL_ENTITY_CATEGORIES.PICKABLE,
+        zoneId: 'ext_world',
+      });
+    }
+
+    // 50 个 3D 音频源测试 Top-12 声道裁切
+    for (let i = 0; i < 50; i += 1) {
+      spatial.upsertDynamicEntity({
+        id: `sfx_${i}`,
+        x: (i - 25) * 5,
+        y: 1.5,
+        z: ((i % 7) - 3) * 14,
+        radius: 0.6,
+        categoryMask: SPATIAL_ENTITY_CATEGORIES.AUDIO_SOURCE,
+        userData: { priority: i % 10 === 0 ? 2.5 : 1.0, maxDistance: 120 },
+      });
+    }
+
+    // ==================== 2. 初始化 1km×1km 层次化群体 FlowField（32×32 扇区 · 500 群怪） ====================
+    const hff = createHierarchicalFlowField({
+      sectorCols: 32,
+      sectorRows: 32,
+      sectorCells: 16,
+      cellSizeMeters: 2.0,
+      maxCachedSectors: 48,
+    });
+
+    // 修筑多道废土高墙，留出北门与南门供群怪绕墙穿门洞
+    hff.setRectCostWorld(506, 518, 220, 444, HFF_CELL_BLOCKED); // 上段墙
+    hff.setRectCostWorld(506, 518, 466, 560, HFF_CELL_BLOCKED); // 中段墙
+    hff.setRectCostWorld(506, 518, 582, 820, HFF_CELL_BLOCKED); // 下段墙
+    // 西侧额外掩体墙测试二次绕行
+    hff.setRectCostWorld(360, 372, 340, 520, HFF_CELL_BLOCKED);
+    hff.buildPortalGraph();
+
+    let northGateBlocked = false;
+    let hffTarget = { x: 650, z: 456 };
+    const swarm = [];
+
+    function resetSwarm() {
+      swarm.length = 0;
+      const srng = createRng(9981);
+      const off = hff.getOrigin();
+      for (let i = 0; i < 500; i += 1) {
+        const x = off.x + 280 + srng() * 72;
+        const z = off.z + 390 + srng() * 190;
+        swarm.push({ id: i, x, z, vx: 0, vz: 0, speed: 24.0 });
+      }
+    }
+    resetSwarm();
+
+    // ==================== 3. 交互状态与主循环 ====================
+    let cameraPreset = 'out_closed';
+    let camYaw = 0.12;
+    let bvhVisibleSet = new Uint8Array(staticItems.length);
+    let lastSpatialResult = null;
+    let lastBvhMs = 0;
+    let lastDynMs = 0;
+    let lastHffMs = 0;
+    let lastMacroPath = null;
+    let lastHffStep = null;
+    let originShiftTotal = { x: 0, z: 0 };
+    let lastShiftError = 0;
+    let wallViolations = 0;
+
+    function getCameraConfig() {
+      const ox = originShiftTotal.x;
+      const oz = originShiftTotal.z;
+      if (cameraPreset === 'bunker') {
+        return {
+          eye: { x: -140 + ox, y: -9, z: -120 + oz },
+          target: { x: -160 + ox, y: -9, z: -120 + oz },
+        };
+      }
+      const eye = { x: -55 + ox, y: 12, z: 0 + oz };
+      const dist = 220;
+      const yaw = cameraPreset === 'out_open' ? 0.0 : camYaw;
+      return {
+        eye,
+        target: { x: eye.x + Math.cos(yaw) * dist, y: 8, z: eye.z + Math.sin(yaw) * dist },
+      };
+    }
+
+    function setCameraPreset(preset) {
+      cameraPreset = preset;
+      spatial.zoneGraph.setPortalOpen('door_b01', preset === 'out_open');
+      spatial.zoneGraph.setPortalOpen('blast_bunker', false);
+      document.getElementById('btnCamOutClosed').classList.toggle('active', preset === 'out_closed');
+      document.getElementById('btnCamOutOpen').classList.toggle('active', preset === 'out_open');
+      document.getElementById('btnCamBunker').classList.toggle('active', preset === 'bunker');
+    }
+
+    function toggleNorthGate() {
+      northGateBlocked = !northGateBlocked;
+      const off = hff.getOrigin();
+      hff.setRectCostWorld(
+        off.x + 506, off.x + 518,
+        off.z + 444, off.z + 466,
+        northGateBlocked ? HFF_CELL_BLOCKED : HFF_CELL_WALKABLE_DEFAULT
+      );
+      hff.flushDirtySectors();
+      document.getElementById('btnToggleNorthGate').classList.toggle('active', northGateBlocked);
+    }
+
+    function runOriginShift() {
+      const dx = -100;
+      const dz = 100;
+      const probeOrig = { x: -50 + originShiftTotal.x, y: 8, z: 0 + originShiftTotal.z };
+      const probeDir = { x: 1, y: 0, z: 0.1 };
+      const hitBefore = spatial.raycastPick(probeOrig, probeDir, 600);
+      const hffSamplePt = { x: swarm[0].x, z: swarm[0].z };
+      const dirBefore = hff.sampleDirection(hffSamplePt, hffTarget);
+
+      spatial.applyOriginShift(dx, 0, dz);
+      hff.applyOriginShift(dx, 0, dz);
+      originShiftTotal.x += dx;
+      originShiftTotal.z += dz;
+
+      // 同步移动动态体与群怪坐标以匹配新原点
+      for (let i = 0; i < dynCount; i += 1) {
+        dynX[i] += dx;
+        dynZ[i] += dz;
+      }
+      for (let i = 0; i < swarm.length; i += 1) {
+        swarm[i].x += dx;
+        swarm[i].z += dz;
+      }
+      hffTarget.x += dx;
+      hffTarget.z += dz;
+
+      const hitAfter = spatial.raycastPick(
+        { x: probeOrig.x + dx, y: probeOrig.y, z: probeOrig.z + dz },
+        probeDir,
+        600
+      );
+      const dirAfter = hff.sampleDirection(
+        { x: hffSamplePt.x + dx, z: hffSamplePt.z + dz },
+        hffTarget
+      );
+      const rayErr = hitBefore.hit && hitAfter.hit ? Math.abs(hitAfter.distance - hitBefore.distance) : 0;
+      const flowErr = Math.hypot(dirAfter.x - dirBefore.x, dirAfter.z - dirBefore.z);
+      lastShiftError = Math.max(rayErr, flowErr);
+    }
+
+    document.getElementById('btnCamOutClosed').addEventListener('click', () => setCameraPreset('out_closed'));
+    document.getElementById('btnCamOutOpen').addEventListener('click', () => setCameraPreset('out_open'));
+    document.getElementById('btnCamBunker').addEventListener('click', () => setCameraPreset('bunker'));
+    document.getElementById('btnToggleNorthGate').addEventListener('click', toggleNorthGate);
+    document.getElementById('btnMoveTargetSouth').addEventListener('click', () => {
+      const off = hff.getOrigin();
+      hffTarget = { x: off.x + 670, z: off.z + 620 };
+    });
+    document.getElementById('btnResetSwarm').addEventListener('click', resetSwarm);
+    document.getElementById('btnOriginShift').addEventListener('click', runOriginShift);
+
+    const spatialCanvas = document.getElementById('spatialCanvas');
+    const hffCanvas = document.getElementById('hffCanvas');
+    const sCtx = spatialCanvas.getContext('2d');
+    const hCtx = hffCanvas.getContext('2d');
+
+    hffCanvas.addEventListener('click', (ev) => {
+      const rect = hffCanvas.getBoundingClientRect();
+      const nx = (ev.clientX - rect.left) / rect.width;
+      const nz = (ev.clientY - rect.top) / rect.height;
+      const off = hff.getOrigin();
+      const wx = off.x + 180 + nx * 640;
+      const wz = off.z + 200 + nz * 640;
+      const g = hff.worldToGrid(wx, wz);
+      if (hff.isWalkable(g.gx, g.gz)) {
+        hffTarget = { x: wx, z: wz };
+      }
+    });
+
+    function resizeCanvases() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      for (const c of [spatialCanvas, hffCanvas]) {
+        const r = c.parentElement.getBoundingClientRect();
+        const w = Math.max(100, Math.floor(r.width * dpr));
+        const h = Math.max(100, Math.floor(r.height * dpr));
+        if (c.width !== w || c.height !== h) {
+          c.width = w;
+          c.height = h;
+        }
+      }
+    }
+
+    function stepSimulation(dt = 1 / 60) {
+      if (cameraPreset === 'out_closed') {
+        camYaw = Math.sin(performance.now() * 0.00045) * 0.55;
+      }
+
+      // 1. 1,000 动态体移动更新计时
+      const ox = originShiftTotal.x;
+      const oz = originShiftTotal.z;
+      const tDyn0 = performance.now();
+      for (let i = 0; i < dynCount; i += 1) {
+        let nx = dynX[i] + dynVx[i] * dt;
+        let nz = dynZ[i] + dynVz[i] * dt;
+        if (nx - ox < -450 || nx - ox > 450) { dynVx[i] = -dynVx[i]; nx = dynX[i]; }
+        if (nz - oz < -450 || nz - oz > 450) { dynVz[i] = -dynVz[i]; nz = dynZ[i]; }
+        dynX[i] = nx;
+        dynZ[i] = nz;
+        spatial.updateDynamicEntityPosition(dynHandles[i], nx, 1.5, nz);
+      }
+      lastDynMs = performance.now() - tDyn0;
+
+      // 2. Flat BVH + Zone/Portal 视锥可见性查询计时
+      const cam = getCameraConfig();
+      const vpMat = buildLookAtPerspectiveMat16(cam.eye, cam.target, 60, 1.25, 0.5, 250);
+      const planes = extractFrustumPlanesFromMatrix(vpMat, false);
+      const tBvh0 = performance.now();
+      lastSpatialResult = spatial.queryRenderVisible(planes, cam.eye);
+      lastBvhMs = performance.now() - tBvh0;
+
+      bvhVisibleSet.fill(0);
+      for (const ch of lastSpatialResult.staticChunks) {
+        if (ch.chunkKey === 'ext_main') {
+          for (let i = 0; i < ch.indices.length; i += 1) {
+            bvhVisibleSet[ch.indices[i]] = 1;
+          }
+        }
+      }
+
+      // 3. 500 群怪层次化 FlowField 推进计时
+      const tHff0 = performance.now();
+      lastHffStep = hff.stepCrowd(swarm, hffTarget, dt);
+      lastHffMs = performance.now() - tHff0;
+      lastMacroPath = hff.findMacroPortalPath(swarm[0], hffTarget);
+
+      wallViolations = 0;
+      for (let i = 0; i < swarm.length; i += 1) {
+        const g = hff.worldToGrid(swarm[i].x, swarm[i].z);
+        if (!hff.isWalkable(g.gx, g.gz)) wallViolations += 1;
+      }
+    }
+
+    function renderSpatialCanvas() {
+      const w = spatialCanvas.width;
+      const h = spatialCanvas.height;
+      sCtx.clearRect(0, 0, w, h);
+      sCtx.fillStyle = '#090e16';
+      sCtx.fillRect(0, 0, w, h);
+
+      const ox = originShiftTotal.x;
+      const oz = originShiftTotal.z;
+      const pad = 24;
+      const span = 1000;
+      const scale = Math.min(w - pad * 2, h - pad * 2) / span;
+      const cx0 = w * 0.5;
+      const cy0 = h * 0.5;
+      const toSx = (wx) => cx0 + (wx - ox) * scale;
+      const toSy = (wz) => cy0 + (wz - oz) * scale;
+
+      // 背景 100m 区块网格
+      sCtx.strokeStyle = 'rgba(51, 65, 85, 0.35)';
+      sCtx.lineWidth = 1;
+      for (let m = -500; m <= 500; m += 100) {
+        const x = toSx(ox + m);
+        const y = toSy(oz + m);
+        sCtx.beginPath(); sCtx.moveTo(x, toSy(oz - 500)); sCtx.lineTo(x, toSy(oz + 500)); sCtx.stroke();
+        sCtx.beginPath(); sCtx.moveTo(toSx(ox - 500), y); sCtx.lineTo(toSx(ox + 500), y); sCtx.stroke();
+      }
+
+      const extRendered = lastSpatialResult?.zoneVisibility?.renderExterior !== false;
+
+      // 渲染 10,000 静态体（剪枝为深灰，视锥可见为亮青；地下掩体关室外时暗化室外）
+      for (let i = 0; i < staticItems.length; i += 2) {
+        const it = staticItems[i];
+        const sx = toSx(ox + (it.minX + it.maxX) * 0.5);
+        const sy = toSy(oz + (it.minZ + it.maxZ) * 0.5);
+        if (extRendered && bvhVisibleSet[i]) {
+          sCtx.fillStyle = '#38bdf8';
+          sCtx.fillRect(sx - 1.5, sy - 1.5, 3, 3);
+        } else {
+          sCtx.fillStyle = extRendered ? '#273449' : '#151c27';
+          sCtx.fillRect(sx - 1, sy - 1, 2, 2);
+        }
+      }
+
+      // 绘制 Zone 区域（B01 内室与地下掩体）
+      const visZones = lastSpatialResult?.zoneVisibility?.visibleZoneIds;
+      const drawZoneBox = (x0, z0, x1, z1, label, active) => {
+        const rx = toSx(ox + x0);
+        const ry = toSy(oz + z0);
+        const rw = (x1 - x0) * scale;
+        const rh = (z1 - z0) * scale;
+        sCtx.fillStyle = active ? 'rgba(167, 139, 250, 0.25)' : 'rgba(100, 116, 139, 0.14)';
+        sCtx.strokeStyle = active ? '#a78bfa' : '#475569';
+        sCtx.lineWidth = 2;
+        sCtx.fillRect(rx, ry, rw, rh);
+        sCtx.strokeRect(rx, ry, rw, rh);
+        sCtx.fillStyle = active ? '#e9d5ff' : '#94a3b8';
+        sCtx.font = 'bold 12px "Microsoft YaHei UI", sans-serif';
+        sCtx.fillText(label, rx + 4, ry + 14);
+      };
+      drawZoneBox(40, -35, 115, 35, 'B01 室内', Boolean(visZones?.has('zone_b01')));
+      drawZoneBox(-200, -160, -110, -80, '地下掩体', Boolean(visZones?.has('zone_bunker')));
+
+      // 绘制 1,000 动态体（抽样清晰展现三尺度）
+      for (let i = 0; i < dynCount; i += 2) {
+        const sx = toSx(dynX[i]);
+        const sy = toSy(dynZ[i]);
+        const t = dynTier[i];
+        if (t === 2) {
+          sCtx.strokeStyle = '#f472b6';
+          sCtx.lineWidth = 1.5;
+          sCtx.beginPath(); sCtx.arc(sx, sy, 5.5, 0, Math.PI * 2); sCtx.stroke();
+        } else if (t === 1) {
+          sCtx.fillStyle = '#f59e0b';
+          sCtx.beginPath(); sCtx.arc(sx, sy, 2.5, 0, Math.PI * 2); sCtx.fill();
+        } else {
+          sCtx.fillStyle = '#34d399';
+          sCtx.fillRect(sx - 1, sy - 1, 2, 2);
+        }
+      }
+
+      // 绘制相机与视锥扇形
+      const cam = getCameraConfig();
+      const camSx = toSx(cam.eye.x);
+      const camSy = toSy(cam.eye.z);
+      const ang = Math.atan2(cam.target.z - cam.eye.z, cam.target.x - cam.eye.x);
+      const halfFov = 0.62;
+      const farPx = 250 * scale;
+      sCtx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+      sCtx.strokeStyle = '#38bdf8';
+      sCtx.lineWidth = 1.8;
+      sCtx.beginPath();
+      sCtx.moveTo(camSx, camSy);
+      sCtx.lineTo(camSx + Math.cos(ang - halfFov) * farPx, camSy + Math.sin(ang - halfFov) * farPx);
+      sCtx.lineTo(camSx + Math.cos(ang + halfFov) * farPx, camSy + Math.sin(ang + halfFov) * farPx);
+      sCtx.closePath();
+      sCtx.fill();
+      sCtx.stroke();
+
+      sCtx.fillStyle = '#ffffff';
+      sCtx.beginPath(); sCtx.arc(camSx, camSy, 4.5, 0, Math.PI * 2); sCtx.fill();
+    }
+
+    function renderHffCanvas() {
+      const w = hffCanvas.width;
+      const h = hffCanvas.height;
+      hCtx.clearRect(0, 0, w, h);
+      hCtx.fillStyle = '#090e16';
+      hCtx.fillRect(0, 0, w, h);
+
+      // 聚焦展示 1km×1km 中央战区 [180..820] × [200..840]（含 20×20 扇区），全图统计按 32×32=1024 扇区
+      const off = hff.getOrigin();
+      const viewMinX = off.x + 180;
+      const viewMinZ = off.z + 200;
+      const viewSpan = 640;
+      const sxOf = (wx) => ((wx - viewMinX) / viewSpan) * w;
+      const syOf = (wz) => ((wz - viewMinZ) / viewSpan) * h;
+
+      const sectorSizeM = hff.sectorCells * hff.cellSizeMeters; // 32m
+      const cachedSet = new Set(hff.getCachedSectorIds());
+
+      // 绘制活跃/已缓存扇区热图（未计算扇区全暗）
+      for (let sz = 0; sz < hff.sectorRows; sz += 1) {
+        for (let sx = 0; sx < hff.sectorCols; sx += 1) {
+          const wx0 = off.x + sx * sectorSizeM;
+          const wz0 = off.z + sz * sectorSizeM;
+          if (wx0 + sectorSizeM < viewMinX || wx0 > viewMinX + viewSpan) continue;
+          if (wz0 + sectorSizeM < viewMinZ || wz0 > viewMinZ + viewSpan) continue;
+
+          const sId = sz * hff.sectorCols + sx;
+          const x = sxOf(wx0);
+          const y = syOf(wz0);
+          const sw = (sectorSizeM / viewSpan) * w;
+          const sh = (sectorSizeM / viewSpan) * h;
+
+          if (cachedSet.has(sId)) {
+            hCtx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+            hCtx.fillRect(x + 1, y + 1, sw - 2, sh - 2);
+          }
+          hCtx.strokeStyle = 'rgba(51, 65, 85, 0.42)';
+          hCtx.lineWidth = 1;
+          hCtx.strokeRect(x, y, sw, sh);
+        }
+      }
+
+      // 绘制废土障碍墙
+      const drawWall = (x0, z0, x1, z1, color = '#ef4444') => {
+        hCtx.fillStyle = color;
+        hCtx.fillRect(sxOf(off.x + x0), syOf(off.z + z0), ((x1 - x0) / viewSpan) * w, ((z1 - z0) / viewSpan) * h);
+      };
+      drawWall(506, 220, 518, 444);
+      drawWall(506, 466, 518, 560);
+      drawWall(506, 582, 518, 820);
+      drawWall(360, 340, 372, 520);
+      if (northGateBlocked) {
+        drawWall(506, 444, 518, 466, '#f97316');
+      }
+
+      // 标注北门/南门
+      hCtx.font = 'bold 12px "Microsoft YaHei UI", sans-serif';
+      hCtx.fillStyle = northGateBlocked ? '#fb923c' : '#34d399';
+      hCtx.fillText(northGateBlocked ? '北门[已封锁]' : '北门[通行]', sxOf(off.x + 524), syOf(off.z + 458));
+      hCtx.fillStyle = '#34d399';
+      hCtx.fillText('南门[通行]', sxOf(off.x + 524), syOf(off.z + 575));
+
+      // 绘制宏观 Portal A* 路径线
+      if (lastMacroPath && lastMacroPath.found && lastMacroPath.sectorIds.length > 0) {
+        hCtx.strokeStyle = '#f59e0b';
+        hCtx.lineWidth = 2.4;
+        hCtx.setLineDash([6, 4]);
+        hCtx.beginPath();
+        hCtx.moveTo(sxOf(swarm[0].x), syOf(swarm[0].z));
+        for (const sId of lastMacroPath.sectorIds) {
+          const sx = sId % hff.sectorCols;
+          const sz = Math.floor(sId / hff.sectorCols);
+          hCtx.lineTo(
+            sxOf(off.x + (sx + 0.5) * sectorSizeM),
+            syOf(off.z + (sz + 0.5) * sectorSizeM)
+          );
+        }
+        hCtx.lineTo(sxOf(hffTarget.x), syOf(hffTarget.z));
+        hCtx.stroke();
+        hCtx.setLineDash([]);
+      }
+
+      // 绘制 500 只活体群怪
+      hCtx.fillStyle = '#34d399';
+      for (let i = 0; i < swarm.length; i += 1) {
+        const a = swarm[i];
+        hCtx.fillRect(sxOf(a.x) - 2, syOf(a.z) - 2, 4, 4);
+      }
+
+      // 绘制目标信标
+      const tx = sxOf(hffTarget.x);
+      const ty = syOf(hffTarget.z);
+      hCtx.strokeStyle = '#38bdf8';
+      hCtx.lineWidth = 2.5;
+      hCtx.beginPath(); hCtx.arc(tx, ty, 10, 0, Math.PI * 2); hCtx.stroke();
+      hCtx.fillStyle = '#38bdf8';
+      hCtx.beginPath(); hCtx.arc(tx, ty, 4, 0, Math.PI * 2); hCtx.fill();
+    }
+
+    function updateHud() {
+      const bvhStats = extBvh.getStats();
+      const dynStats = spatial.dynamicGrid.getStats();
+      const hffStats = hff.getStats();
+      const audio = spatial.queryAudioSources({ x: originShiftTotal.x, y: 1.5, z: originShiftTotal.z }, { maxVoices: 12, maxDistance: 120 });
+
+      document.getElementById('statBvhMs').textContent = `${lastBvhMs.toFixed(3)} ms`;
+      document.getElementById('statBvhVis').textContent = `${lastSpatialResult?.stats.totalStaticVisible ?? 0} / ${staticItems.length}`;
+      document.getElementById('statBvhNodes').textContent = `${lastSpatialResult?.stats.totalPrunedBvhNodes ?? 0} / ${bvhStats.nodeCount}`;
+      document.getElementById('statBvhBytes').textContent = `${(bvhStats.nodeBufferBytes / 1024).toFixed(1)} KB (${bvhStats.nodeByteStride}B/节点)`;
+
+      document.getElementById('statDynMs').textContent = `${lastDynMs.toFixed(3)} ms`;
+      document.getElementById('statDynTiers').textContent = `${dynStats.countsByTier.small} / ${dynStats.countsByTier.medium} / ${dynStats.countsByTier.large}`;
+      document.getElementById('statDynAvgCells').textContent = `${dynStats.avgCellsPerEntity.toFixed(2)} 格/体`;
+      document.getElementById('statAudio').textContent = `激活 ${audio.activeVoices.length} / 裁切 ${audio.culledCount}`;
+
+      const zv = lastSpatialResult?.zoneVisibility;
+      document.getElementById('statZone').textContent = zv?.activeZoneId || '--';
+      const extEl = document.getElementById('statExterior');
+      extEl.textContent = zv?.renderExterior ? '开启 (ON)' : '已自动关停 (OFF)';
+      extEl.className = `kv-val ${zv?.renderExterior ? 'kv-ok' : 'kv-warn'}`;
+      document.getElementById('statPortal').textContent =
+        zv?.visibleZoneIds?.has('zone_b01') ? 'B01 可见 (门开)' : 'B01 已裁剪跳过';
+
+      document.getElementById('statHffMs').textContent = `${lastHffMs.toFixed(3)} ms`;
+      document.getElementById('statMacroMs').textContent = `${hffStats.lastMacroAStarMs.toFixed(3)} ms`;
+      document.getElementById('statHffSectors').textContent = `${lastHffStep?.activeSectorsCount ?? 0} 活跃 / 累计 ${hffStats.totalLocalFieldsComputed} / 1,024`;
+      document.getElementById('statHffLru').textContent = `${hffStats.cachedSectorCount}/${hffStats.maxCachedSectors} · 刷新 ${hffStats.dynamicInvalidations}`;
+      document.getElementById('statWallErr').textContent = String(wallViolations);
+      document.getElementById('statShift').textContent = `${originShiftTotal.x}m, ${originShiftTotal.z}m`;
+      document.getElementById('statShiftErr').textContent = `${lastShiftError.toFixed(6)} m`;
+    }
+
+    function frame() {
+      resizeCanvases();
+      stepSimulation(1 / 60);
+      renderSpatialCanvas();
+      renderHffCanvas();
+      updateHud();
+      requestAnimationFrame(frame);
+    }
+
+    // 暴露自动化测试与目检探针
+    window.__phaseADemo = {
+      setCameraPreset(p) {
+        setCameraPreset(p);
+        stepSimulation(1 / 60);
+        renderSpatialCanvas();
+        renderHffCanvas();
+        updateHud();
+      },
+      toggleNorthGate() {
+        toggleNorthGate();
+        for (let i = 0; i < 45; i += 1) stepSimulation(1 / 60);
+        renderSpatialCanvas();
+        renderHffCanvas();
+        updateHud();
+      },
+      stepFrames(n = 30) {
+        for (let i = 0; i < n; i += 1) stepSimulation(1 / 60);
+        renderSpatialCanvas();
+        renderHffCanvas();
+        updateHud();
+      },
+      runOriginShift() {
+        runOriginShift();
+        stepSimulation(1 / 60);
+        renderSpatialCanvas();
+        renderHffCanvas();
+        updateHud();
+      },
+      getTelemetry() {
+        const bvhStats = extBvh.getStats();
+        const dynStats = spatial.dynamicGrid.getStats();
+        const hffStats = hff.getStats();
+        return {
+          bvhNodeBytes: bvhStats.nodeByteStride,
+          bvhVisibleCount: lastSpatialResult?.stats.totalStaticVisible ?? 0,
+          bvhPrunedNodes: lastSpatialResult?.stats.totalPrunedBvhNodes ?? 0,
+          bvhMs: lastBvhMs,
+          dynMs: lastDynMs,
+          dynAvgCells: dynStats.avgCellsPerEntity,
+          zoneVisibility: {
+            activeZoneId: lastSpatialResult?.zoneVisibility?.activeZoneId,
+            renderExterior: lastSpatialResult?.zoneVisibility?.renderExterior,
+            b01Visible: Boolean(lastSpatialResult?.zoneVisibility?.visibleZoneIds?.has('zone_b01')),
+          },
+          hffMs: lastHffMs,
+          hffActiveSectors: lastHffStep?.activeSectorsCount ?? 0,
+          hffTotalComputedSectors: hffStats.totalLocalFieldsComputed,
+          hffTotalSectors: hffStats.totalSectors,
+          hffDynamicInvalidations: hffStats.dynamicInvalidations,
+          northGateBlocked,
+          wallViolations,
+          originShiftTotal: { ...originShiftTotal },
+          lastShiftError,
+        };
+      },
+    };
+
+    resizeCanvases();
+    for (let i = 0; i < 40; i += 1) stepSimulation(1 / 60);
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>

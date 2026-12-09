@@ -3,3 +3,4 @@
 export * from './BehaviorTreeAndFsm.js';
 export * from './SquadCompanionAi.js';
 export * from './GridAStarAndFlowField.js';
+export * from './HierarchicalFlowField.js';
