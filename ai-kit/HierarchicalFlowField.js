@@ -13,14 +13,15 @@ export const HFF_CELL_WALKABLE_DEFAULT = 1;
 
 const INF_COST = 0x3fffffff;
 
-// 边界方向常量（0=东 +X, 1=西 -X, 2=南 +Z, 3=北 -Z）
+// 边界方向常量（0=东 +X, 1=西 -X, 2=南 +Z, 3=北 -Z, 4=跨层垂直门洞 Stairs/Ramp/Ladder/Drop）
 const EDGE_EAST = 0;
 const EDGE_WEST = 1;
 const EDGE_SOUTH = 2;
 const EDGE_NORTH = 3;
+const EDGE_VERTICAL = 4;
 
-const EDGE_DX = [1, -1, 0, 0];
-const EDGE_DZ = [0, 0, 1, -1];
+const EDGE_DX = [1, -1, 0, 0, 0];
+const EDGE_DZ = [0, 0, 1, -1, 0];
 
 // 8 邻域偏移（前 4 正交，后 4 对角）
 const DIR8_X = [1, -1, 0, 0, 1, 1, -1, -1];
@@ -105,29 +106,49 @@ export function createHierarchicalFlowField(options = {}) {
   const sectorRows = Math.max(1, Math.floor(sanitizeFinite(options.sectorRows, 32)));
   const sectorCells = Math.max(4, Math.floor(sanitizeFinite(options.sectorCells, 16)));
   const cellSizeMeters = Math.max(0.25, sanitizeFinite(options.cellSizeMeters, 2.0));
+  const floorCount = Math.max(1, Math.min(16, Math.floor(sanitizeFinite(options.floorCount, 1))));
+  const floorHeightMeters = Math.max(1.5, sanitizeFinite(options.floorHeightMeters, 4.0));
   const maxCachedSectors = Math.max(4, Math.floor(sanitizeFinite(options.maxCachedSectors, 64)));
   const maxPortalRunLength = Math.max(2, Math.floor(sanitizeFinite(options.maxPortalRunLength, sectorCells)));
 
   const totalCols = sectorCols * sectorCells;
   const totalRows = sectorRows * sectorCells;
-  const totalSectors = sectorCols * sectorRows;
+  const cellsPerFloor = totalCols * totalRows;
+  const sectorsPerFloor = sectorCols * sectorRows;
+  const totalSectors = sectorsPerFloor * floorCount;
   const cellsPerSector = sectorCells * sectorCells;
   const invCellSize = 1 / cellSizeMeters;
 
   let worldOriginX = sanitizeFinite(options.originX, 0);
+  let worldOriginY = sanitizeFinite(options.originY, 0);
   let worldOriginZ = sanitizeFinite(options.originZ, 0);
 
+  const floorElevations = new Float64Array(floorCount);
+  for (let f = 0; f < floorCount; f += 1) {
+    const customElev =
+      Array.isArray(options.floorElevations) && Number.isFinite(Number(options.floorElevations[f]))
+        ? Number(options.floorElevations[f])
+        : worldOriginY + f * floorHeightMeters;
+    floorElevations[f] = customElev;
+  }
+
+  const totalCellsAllFloors = cellsPerFloor * floorCount;
   const costField =
-    options.costField instanceof Uint8Array && options.costField.length === totalCols * totalRows
+    options.costField instanceof Uint8Array && options.costField.length === totalCellsAllFloors
       ? options.costField
-      : new Uint8Array(totalCols * totalRows).fill(HFF_CELL_WALKABLE_DEFAULT);
+      : new Uint8Array(totalCellsAllFloors).fill(HFF_CELL_WALKABLE_DEFAULT);
+
+  // 2.5D 跨层垂直门洞注册表（楼梯/斜坡/梯子/塌陷跃落口）与镂空楼板井道集合
+  const verticalPortalSpecs = new Map();
+  let autoVerticalPortalSeq = 0;
+  const openShaftCells = new Set(); // key = floorId * cellsPerFloor + gz * totalCols + gx
 
   // 宏观门洞图数据结构
-  // PortalNode: { id, sectorId, subRegionId, sx, sz, edgeDir, peerPortalId, startOffset, endOffset, midLocalX, midLocalZ, midGlobalX, midGlobalZ, intraEdges: Array<{to, cost}> }
+  // PortalNode: { id, sectorId, floorId, subRegionId, sx, sz, edgeDir, isVertical, verticalSpecId, verticalType, traversalCost, peerPortalId, startOffset, endOffset, midLocalX, midLocalZ, midGlobalX, midGlobalZ, intraEdges: Array<{to, cost}> }
   let portalNodes = [];
   let freePortalIds = [];
   const sectorPortals = Array.from({ length: totalSectors }, () => []);
-  const sectorSubRegionIds = new Uint8Array(totalCols * totalRows);
+  const sectorSubRegionIds = new Uint8Array(totalCellsAllFloors);
   const localQueue = new Int16Array(cellsPerSector);
   const dirtySectors = new Set();
   let graphBuilt = false;
@@ -177,70 +198,141 @@ export function createHierarchicalFlowField(options = {}) {
     return macroStamp;
   }
 
-  function inGridBounds(gx, gz) {
-    return gx >= 0 && gx < totalCols && gz >= 0 && gz < totalRows;
+  function clampFloorId(floorId) {
+    if (floorCount <= 1) return 0;
+    const f = Math.floor(sanitizeFinite(floorId, 0));
+    if (f < 0) return 0;
+    if (f >= floorCount) return floorCount - 1;
+    return f;
   }
 
-  function sectorIdOf(sx, sz) {
-    return sz * sectorCols + sx;
+  function resolveFloorId(posOrFloor) {
+    if (floorCount <= 1) return 0;
+    if (typeof posOrFloor === 'number') return clampFloorId(posOrFloor);
+    if (posOrFloor && typeof posOrFloor === 'object') {
+      if (Number.isFinite(Number(posOrFloor.floorId))) {
+        return clampFloorId(posOrFloor.floorId);
+      }
+      if (Number.isFinite(Number(posOrFloor.y))) {
+        const y = Number(posOrFloor.y);
+        let bestF = 0;
+        let bestDist = Math.abs(y - floorElevations[0]);
+        for (let f = 1; f < floorCount; f += 1) {
+          const d = Math.abs(y - floorElevations[f]);
+          if (d < bestDist) {
+            bestDist = d;
+            bestF = f;
+          }
+        }
+        return bestF;
+      }
+    }
+    return 0;
   }
 
-  function cellIndex(gx, gz) {
-    return gz * totalCols + gx;
+  function inGridBounds(gx, gz, floorId = 0) {
+    return (
+      floorId >= 0 &&
+      floorId < floorCount &&
+      gx >= 0 &&
+      gx < totalCols &&
+      gz >= 0 &&
+      gz < totalRows
+    );
   }
 
-  function worldToGrid(wx, wz) {
+  function sectorIdOf(sx, sz, floorId = 0) {
+    return clampFloorId(floorId) * sectorsPerFloor + sz * sectorCols + sx;
+  }
+
+  function decodeSectorId(sectorId) {
+    const floorId = Math.floor(sectorId / sectorsPerFloor);
+    const rem = sectorId - floorId * sectorsPerFloor;
+    const sz = Math.floor(rem / sectorCols);
+    const sx = rem - sz * sectorCols;
+    return { sx, sz, floorId };
+  }
+
+  function cellIndex(gx, gz, floorId = 0) {
+    return clampFloorId(floorId) * cellsPerFloor + gz * totalCols + gx;
+  }
+
+  function worldToGrid(wx, wz, floorId = 0) {
     return {
       gx: Math.floor((wx - worldOriginX) * invCellSize),
       gz: Math.floor((wz - worldOriginZ) * invCellSize),
+      floorId: clampFloorId(floorId),
     };
   }
 
-  function gridToWorldCenter(gx, gz) {
+  function gridToWorldCenter(gx, gz, floorId = 0) {
+    const f = clampFloorId(floorId);
     return {
       x: worldOriginX + (gx + 0.5) * cellSizeMeters,
+      y: floorElevations[f],
       z: worldOriginZ + (gz + 0.5) * cellSizeMeters,
+      floorId: f,
     };
   }
 
-  function markSectorAndBorderNeighborsDirty(gx, gz) {
+  function markSectorAndBorderNeighborsDirty(gx, gz, floorId = 0) {
+    const f = clampFloorId(floorId);
     const sx = Math.floor(gx / sectorCells);
     const sz = Math.floor(gz / sectorCells);
     const lx = gx - sx * sectorCells;
     const lz = gz - sz * sectorCells;
     if (sx < 0 || sx >= sectorCols || sz < 0 || sz >= sectorRows) return;
 
-    dirtySectors.add(sectorIdOf(sx, sz));
-    if (lx === 0 && sx > 0) dirtySectors.add(sectorIdOf(sx - 1, sz));
-    if (lx === sectorCells - 1 && sx + 1 < sectorCols) dirtySectors.add(sectorIdOf(sx + 1, sz));
-    if (lz === 0 && sz > 0) dirtySectors.add(sectorIdOf(sx, sz - 1));
-    if (lz === sectorCells - 1 && sz + 1 < sectorRows) dirtySectors.add(sectorIdOf(sx, sz + 1));
+    dirtySectors.add(sectorIdOf(sx, sz, f));
+    if (lx === 0 && sx > 0) dirtySectors.add(sectorIdOf(sx - 1, sz, f));
+    if (lx === sectorCells - 1 && sx + 1 < sectorCols) dirtySectors.add(sectorIdOf(sx + 1, sz, f));
+    if (lz === 0 && sz > 0) dirtySectors.add(sectorIdOf(sx, sz - 1, f));
+    if (lz === sectorCells - 1 && sz + 1 < sectorRows) dirtySectors.add(sectorIdOf(sx, sz + 1, f));
   }
 
-  function setCellCost(gx, gz, cost) {
-    if (!inGridBounds(gx, gz)) return false;
+  function setCellCost(gx, gz, cost, floorId = 0) {
+    const f = clampFloorId(floorId);
+    if (!inGridBounds(gx, gz, f)) return false;
     const clamped = Math.min(255, Math.max(1, Math.round(cost)));
-    const idx = cellIndex(gx, gz);
+    const idx = cellIndex(gx, gz, f);
     if (costField[idx] === clamped) return true;
     costField[idx] = clamped;
     if (graphBuilt) {
-      markSectorAndBorderNeighborsDirty(gx, gz);
+      markSectorAndBorderNeighborsDirty(gx, gz, f);
     }
     return true;
   }
 
-  function getCellCost(gx, gz) {
-    if (!inGridBounds(gx, gz)) return HFF_CELL_BLOCKED;
-    return costField[cellIndex(gx, gz)];
+  function getCellCost(gx, gz, floorId = 0) {
+    const f = clampFloorId(floorId);
+    if (!inGridBounds(gx, gz, f)) return HFF_CELL_BLOCKED;
+    return costField[cellIndex(gx, gz, f)];
   }
 
-  function isWalkable(gx, gz) {
-    return inGridBounds(gx, gz) && costField[cellIndex(gx, gz)] < HFF_CELL_BLOCKED;
+  function isWalkable(gx, gz, floorId = 0) {
+    const f = clampFloorId(floorId);
+    return inGridBounds(gx, gz, f) && costField[cellIndex(gx, gz, f)] < HFF_CELL_BLOCKED;
   }
 
-  function setRectCostWorld(minX, maxX, minZ, maxZ, cost = HFF_CELL_BLOCKED) {
-    const g0 = worldToGrid(Math.min(minX, maxX), Math.min(minZ, maxZ));
-    const g1 = worldToGrid(Math.max(minX, maxX), Math.max(minZ, maxZ));
+  function fillFloorCost(floorId, cost = HFF_CELL_BLOCKED) {
+    const f = clampFloorId(floorId);
+    const clamped = Math.min(255, Math.max(1, Math.round(cost)));
+    const start = f * cellsPerFloor;
+    costField.fill(clamped, start, start + cellsPerFloor);
+    if (graphBuilt) {
+      for (let sz = 0; sz < sectorRows; sz += 1) {
+        for (let sx = 0; sx < sectorCols; sx += 1) {
+          dirtySectors.add(sectorIdOf(sx, sz, f));
+        }
+      }
+    }
+    return cellsPerFloor;
+  }
+
+  function setRectCostWorld(minX, maxX, minZ, maxZ, cost = HFF_CELL_BLOCKED, floorId = 0) {
+    const f = clampFloorId(floorId);
+    const g0 = worldToGrid(Math.min(minX, maxX), Math.min(minZ, maxZ), f);
+    const g1 = worldToGrid(Math.max(minX, maxX), Math.max(minZ, maxZ), f);
     const x0 = Math.max(0, g0.gx);
     const x1 = Math.min(totalCols - 1, g1.gx);
     const z0 = Math.max(0, g0.gz);
@@ -248,11 +340,110 @@ export function createHierarchicalFlowField(options = {}) {
     let count = 0;
     for (let z = z0; z <= z1; z += 1) {
       for (let x = x0; x <= x1; x += 1) {
-        setCellCost(x, z, cost);
+        setCellCost(x, z, cost, f);
         count += 1;
       }
     }
     return count;
+  }
+
+  function setFloorWalkableRectWorld(floorId, minX, maxX, minZ, maxZ, cost = HFF_CELL_WALKABLE_DEFAULT) {
+    return setRectCostWorld(minX, maxX, minZ, maxZ, cost, floorId);
+  }
+
+  function setFloorOpeningWorld(floorId, minX, maxX, minZ, maxZ, isOpen = true) {
+    const f = clampFloorId(floorId);
+    const g0 = worldToGrid(Math.min(minX, maxX), Math.min(minZ, maxZ), f);
+    const g1 = worldToGrid(Math.max(minX, maxX), Math.max(minZ, maxZ), f);
+    const x0 = Math.max(0, g0.gx);
+    const x1 = Math.min(totalCols - 1, g1.gx);
+    const z0 = Math.max(0, g0.gz);
+    const z1 = Math.min(totalRows - 1, g1.gz);
+    let count = 0;
+    for (let z = z0; z <= z1; z += 1) {
+      for (let x = x0; x <= x1; x += 1) {
+        const key = cellIndex(x, z, f);
+        if (isOpen) openShaftCells.add(key);
+        else openShaftCells.delete(key);
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  /**
+   * 注册跨层 VerticalPortal（楼梯 / 斜坡 / 梯子 / 塌陷跃落口），以格坐标存储天然抗 100m 原点漂移 0 误差。
+   */
+  function registerVerticalPortal(spec) {
+    if (!spec || !spec.from || !spec.to) {
+      throw new Error('registerVerticalPortal 需要提供有效的 from 与 to 坐标及 floorId');
+    }
+    const id = spec.id ? String(spec.id) : `vp_${++autoVerticalPortalSeq}`;
+    const fromFloor = clampFloorId(spec.from.floorId);
+    const toFloor = clampFloorId(spec.to.floorId);
+    const gFrom = worldToGrid(sanitizeFinite(spec.from.x, 0), sanitizeFinite(spec.from.z, 0), fromFloor);
+    const gTo = worldToGrid(sanitizeFinite(spec.to.x, 0), sanitizeFinite(spec.to.z, 0), toFloor);
+    const fromGx = Math.max(0, Math.min(totalCols - 1, gFrom.gx));
+    const fromGz = Math.max(0, Math.min(totalRows - 1, gFrom.gz));
+    const toGx = Math.max(0, Math.min(totalCols - 1, gTo.gx));
+    const toGz = Math.max(0, Math.min(totalRows - 1, gTo.gz));
+
+    const entry = {
+      id,
+      type: spec.type || 'stairs',
+      fromGx,
+      fromGz,
+      fromFloor,
+      toGx,
+      toGz,
+      toFloor,
+      bidirectional: spec.bidirectional !== false,
+      traversalCost: Math.max(2.0, sanitizeFinite(spec.traversalCost, 6.0)),
+      openShaft: Boolean(spec.openShaft),
+    };
+    verticalPortalSpecs.set(id, entry);
+
+    if (entry.openShaft) {
+      const lowF = Math.min(fromFloor, toFloor);
+      const highF = Math.max(fromFloor, toFloor);
+      for (let f = lowF + 1; f <= highF; f += 1) {
+        openShaftCells.add(cellIndex(fromGx, fromGz, f));
+        openShaftCells.add(cellIndex(toGx, toGz, f));
+      }
+    }
+
+    if (graphBuilt) {
+      dirtySectors.add(
+        sectorIdOf(Math.floor(fromGx / sectorCells), Math.floor(fromGz / sectorCells), fromFloor)
+      );
+      dirtySectors.add(
+        sectorIdOf(Math.floor(toGx / sectorCells), Math.floor(toGz / sectorCells), toFloor)
+      );
+    }
+    return entry;
+  }
+
+  function removeVerticalPortal(id) {
+    const existing = verticalPortalSpecs.get(String(id));
+    if (!existing) return false;
+    verticalPortalSpecs.delete(String(id));
+    if (graphBuilt) {
+      dirtySectors.add(
+        sectorIdOf(
+          Math.floor(existing.fromGx / sectorCells),
+          Math.floor(existing.fromGz / sectorCells),
+          existing.fromFloor
+        )
+      );
+      dirtySectors.add(
+        sectorIdOf(
+          Math.floor(existing.toGx / sectorCells),
+          Math.floor(existing.toGz / sectorCells),
+          existing.toFloor
+        )
+      );
+    }
+    return true;
   }
 
   function allocPortalNode(data) {
@@ -291,16 +482,16 @@ export function createHierarchicalFlowField(options = {}) {
   }
 
   /**
-   * 扫描一对相邻扇区之间的共享边（横向 East-West 或纵向 South-North），提取连续可通行门洞对。
+   * 扫描同层一对相邻扇区之间的共享边（横向 East-West 或纵向 South-North），提取连续可通行门洞对。
    */
-  function buildSharedBorderPortals(sxA, szA, edgeDir) {
+  function buildSharedBorderPortals(sxA, szA, edgeDir, floorId = 0) {
     const isEast = edgeDir === EDGE_EAST;
     const sxB = isEast ? sxA + 1 : sxA;
     const szB = isEast ? szA : szA + 1;
     if (sxB >= sectorCols || szB >= sectorRows) return;
 
-    const sIdA = sectorIdOf(sxA, szA);
-    const sIdB = sectorIdOf(sxB, szB);
+    const sIdA = sectorIdOf(sxA, szA, floorId);
+    const sIdB = sectorIdOf(sxB, szB, floorId);
     const oppEdge = isEast ? EDGE_WEST : EDGE_NORTH;
 
     removeBorderPortalsBetween(sIdA, edgeDir, sIdB, oppEdge);
@@ -319,9 +510,12 @@ export function createHierarchicalFlowField(options = {}) {
 
         const nodeA = allocPortalNode({
           sectorId: sIdA,
+          floorId,
           sx: sxA,
           sz: szA,
           edgeDir,
+          isVertical: false,
+          traversalCost: 1.0,
           peerPortalId: -1,
           startOffset: segStart,
           endOffset: segEnd,
@@ -333,9 +527,12 @@ export function createHierarchicalFlowField(options = {}) {
 
         const nodeB = allocPortalNode({
           sectorId: sIdB,
+          floorId,
           sx: sxB,
           sz: szB,
           edgeDir: oppEdge,
+          isVertical: false,
+          traversalCost: 1.0,
           peerPortalId: nodeA.id,
           startOffset: segStart,
           endOffset: segEnd,
@@ -358,8 +555,8 @@ export function createHierarchicalFlowField(options = {}) {
       const gzB = szB * sectorCells + (isEast ? off : 0);
 
       const passable =
-        costField[cellIndex(gxA, gzA)] < HFF_CELL_BLOCKED &&
-        costField[cellIndex(gxB, gzB)] < HFF_CELL_BLOCKED;
+        costField[cellIndex(gxA, gzA, floorId)] < HFF_CELL_BLOCKED &&
+        costField[cellIndex(gxB, gzB, floorId)] < HFF_CELL_BLOCKED;
 
       if (passable) {
         if (runStart < 0) runStart = off;
@@ -374,18 +571,96 @@ export function createHierarchicalFlowField(options = {}) {
   }
 
   /**
-   * 仅在单个扇区内部（sectorCells × sectorCells）标注连通子区（解决墙体贯穿扇区导致的隔断问题）
-   * 并运行轻量局部 Dijkstra 计算扇区内各门洞之间的真实可达代价。
+   * 同步物化全部跨层 VerticalPortal 节点（双向或单向跳落），并在两端所属 (sx, floorId, sz) 扇区挂载。
+   */
+  function rebuildVerticalPortalNodes() {
+    for (let s = 0; s < totalSectors; s += 1) {
+      const list = sectorPortals[s];
+      for (let i = list.length - 1; i >= 0; i -= 1) {
+        const pid = list[i];
+        const p = portalNodes[pid];
+        if (p && p.isVertical) {
+          list.splice(i, 1);
+          releasePortalNode(pid);
+        }
+      }
+    }
+
+    const touchedSectors = new Set();
+    for (const spec of verticalPortalSpecs.values()) {
+      if (
+        !isWalkable(spec.fromGx, spec.fromGz, spec.fromFloor) ||
+        !isWalkable(spec.toGx, spec.toGz, spec.toFloor)
+      ) {
+        continue;
+      }
+      const fromSx = Math.floor(spec.fromGx / sectorCells);
+      const fromSz = Math.floor(spec.fromGz / sectorCells);
+      const toSx = Math.floor(spec.toGx / sectorCells);
+      const toSz = Math.floor(spec.toGz / sectorCells);
+      const fromSectorId = sectorIdOf(fromSx, fromSz, spec.fromFloor);
+      const toSectorId = sectorIdOf(toSx, toSz, spec.toFloor);
+
+      const nodeFrom = allocPortalNode({
+        sectorId: fromSectorId,
+        floorId: spec.fromFloor,
+        sx: fromSx,
+        sz: fromSz,
+        edgeDir: EDGE_VERTICAL,
+        isVertical: true,
+        verticalSpecId: spec.id,
+        verticalType: spec.type,
+        traversalCost: spec.traversalCost,
+        peerPortalId: -1,
+        startOffset: 0,
+        endOffset: 0,
+        midLocalX: spec.fromGx - fromSx * sectorCells,
+        midLocalZ: spec.fromGz - fromSz * sectorCells,
+        midGlobalX: spec.fromGx,
+        midGlobalZ: spec.fromGz,
+      });
+
+      const nodeTo = allocPortalNode({
+        sectorId: toSectorId,
+        floorId: spec.toFloor,
+        sx: toSx,
+        sz: toSz,
+        edgeDir: EDGE_VERTICAL,
+        isVertical: true,
+        verticalSpecId: spec.id,
+        verticalType: spec.type,
+        traversalCost: spec.traversalCost,
+        peerPortalId: spec.bidirectional ? nodeFrom.id : -1,
+        startOffset: 0,
+        endOffset: 0,
+        midLocalX: spec.toGx - toSx * sectorCells,
+        midLocalZ: spec.toGz - toSz * sectorCells,
+        midGlobalX: spec.toGx,
+        midGlobalZ: spec.toGz,
+      });
+      nodeFrom.peerPortalId = nodeTo.id;
+
+      sectorPortals[fromSectorId].push(nodeFrom.id);
+      sectorPortals[toSectorId].push(nodeTo.id);
+      touchedSectors.add(fromSectorId);
+      touchedSectors.add(toSectorId);
+    }
+    return touchedSectors;
+  }
+
+  /**
+   * 仅在单个 (sx, floorId, sz) 扇区内部（sectorCells × sectorCells）标注连通子区
+   * 并运行轻量局部 Dijkstra 计算扇区内各门洞（含跨层楼梯口）之间的真实可达代价。
    */
   function rebuildIntraSectorEdges(sectorId) {
-    const sx = sectorId % sectorCols;
-    const sz = Math.floor(sectorId / sectorCols);
+    const { sx, sz, floorId } = decodeSectorId(sectorId);
     const baseGx = sx * sectorCells;
     const baseGz = sz * sectorCells;
+    const floorCellOffset = floorId * cellsPerFloor;
 
     // 1. 4 邻域洪泛标注本扇区连通子区 ID（0 = 阻挡，1..255 = 独立可通行连通块）
     for (let lz = 0; lz < sectorCells; lz += 1) {
-      const rowOff = (baseGz + lz) * totalCols + baseGx;
+      const rowOff = floorCellOffset + (baseGz + lz) * totalCols + baseGx;
       for (let lx = 0; lx < sectorCells; lx += 1) {
         sectorSubRegionIds[rowOff + lx] = 0;
       }
@@ -393,7 +668,7 @@ export function createHierarchicalFlowField(options = {}) {
     let nextSubRegion = 1;
     for (let lz = 0; lz < sectorCells; lz += 1) {
       for (let lx = 0; lx < sectorCells; lx += 1) {
-        const gIdx = (baseGz + lz) * totalCols + (baseGx + lx);
+        const gIdx = floorCellOffset + (baseGz + lz) * totalCols + (baseGx + lx);
         if (costField[gIdx] >= HFF_CELL_BLOCKED || sectorSubRegionIds[gIdx] !== 0) continue;
         const regId = Math.min(255, nextSubRegion);
         nextSubRegion += 1;
@@ -409,7 +684,7 @@ export function createHierarchicalFlowField(options = {}) {
             const nx = cx + DIR8_X[d];
             const nz = cz + DIR8_Z[d];
             if (nx < 0 || nx >= sectorCells || nz < 0 || nz >= sectorCells) continue;
-            const ngIdx = (baseGz + nz) * totalCols + (baseGx + nx);
+            const ngIdx = floorCellOffset + (baseGz + nz) * totalCols + (baseGx + nx);
             if (costField[ngIdx] >= HFF_CELL_BLOCKED || sectorSubRegionIds[ngIdx] !== 0) continue;
             sectorSubRegionIds[ngIdx] = regId;
             localQueue[qTail++] = nz * sectorCells + nx;
@@ -424,7 +699,7 @@ export function createHierarchicalFlowField(options = {}) {
       const node = portalNodes[pIds[i]];
       if (node) {
         node.intraEdges.length = 0;
-        node.subRegionId = sectorSubRegionIds[cellIndex(node.midGlobalX, node.midGlobalZ)];
+        node.subRegionId = sectorSubRegionIds[cellIndex(node.midGlobalX, node.midGlobalZ, floorId)];
       }
     }
     if (pCount <= 1) return;
@@ -449,7 +724,7 @@ export function createHierarchicalFlowField(options = {}) {
           const nx = lx + DIR8_X[d];
           const nz = lz + DIR8_Z[d];
           if (nx < 0 || nx >= sectorCells || nz < 0 || nz >= sectorCells) continue;
-          const c = costField[cellIndex(baseGx + nx, baseGz + nz)];
+          const c = costField[cellIndex(baseGx + nx, baseGz + nz, floorId)];
           if (c >= HFF_CELL_BLOCKED) continue;
           const nIdx = nz * sectorCells + nx;
           const nextD = curD + c;
@@ -482,7 +757,7 @@ export function createHierarchicalFlowField(options = {}) {
   }
 
   /**
-   * 首次全量构建宏观扇区门洞图（离线或地图加载期执行一次）。
+   * 首次全量构建宏观扇区门洞图（支持多层 (sx, floorId, sz) 与跨层 VerticalPortal）。
    */
   function buildPortalGraph() {
     portalNodes = [];
@@ -491,11 +766,17 @@ export function createHierarchicalFlowField(options = {}) {
       sectorPortals[s].length = 0;
     }
 
-    for (let sz = 0; sz < sectorRows; sz += 1) {
-      for (let sx = 0; sx < sectorCols; sx += 1) {
-        if (sx + 1 < sectorCols) buildSharedBorderPortals(sx, sz, EDGE_EAST);
-        if (sz + 1 < sectorRows) buildSharedBorderPortals(sx, sz, EDGE_SOUTH);
+    for (let f = 0; f < floorCount; f += 1) {
+      for (let sz = 0; sz < sectorRows; sz += 1) {
+        for (let sx = 0; sx < sectorCols; sx += 1) {
+          if (sx + 1 < sectorCols) buildSharedBorderPortals(sx, sz, EDGE_EAST, f);
+          if (sz + 1 < sectorRows) buildSharedBorderPortals(sx, sz, EDGE_SOUTH, f);
+        }
       }
+    }
+
+    if (verticalPortalSpecs.size > 0) {
+      rebuildVerticalPortalNodes();
     }
 
     for (let s = 0; s < totalSectors; s += 1) {
@@ -516,7 +797,7 @@ export function createHierarchicalFlowField(options = {}) {
   }
 
   /**
-   * 增量刷新因动态障碍受影响的极少数脏扇区（绝不重算整张大地图）。
+   * 增量刷新因动态障碍或跨层门洞变更受影响的极少数脏扇区（绝不重算整张大地图）。
    */
   function flushDirtySectors() {
     if (!graphBuilt) {
@@ -530,46 +811,49 @@ export function createHierarchicalFlowField(options = {}) {
     const borderDone = new Set();
 
     for (const sId of affected) {
-      const sx = sId % sectorCols;
-      const sz = Math.floor(sId / sectorCols);
+      const { sx, sz, floorId } = decodeSectorId(sId);
       if (sx + 1 < sectorCols) {
-        const k = `E:${sx},${sz}`;
+        const k = `E:${floorId}:${sx},${sz}`;
         if (!borderDone.has(k)) {
           borderDone.add(k);
-          buildSharedBorderPortals(sx, sz, EDGE_EAST);
+          buildSharedBorderPortals(sx, sz, EDGE_EAST, floorId);
         }
       }
       if (sx > 0) {
-        const k = `E:${sx - 1},${sz}`;
+        const k = `E:${floorId}:${sx - 1},${sz}`;
         if (!borderDone.has(k)) {
           borderDone.add(k);
-          buildSharedBorderPortals(sx - 1, sz, EDGE_EAST);
+          buildSharedBorderPortals(sx - 1, sz, EDGE_EAST, floorId);
         }
       }
       if (sz + 1 < sectorRows) {
-        const k = `S:${sx},${sz}`;
+        const k = `S:${floorId}:${sx},${sz}`;
         if (!borderDone.has(k)) {
           borderDone.add(k);
-          buildSharedBorderPortals(sx, sz, EDGE_SOUTH);
+          buildSharedBorderPortals(sx, sz, EDGE_SOUTH, floorId);
         }
       }
       if (sz > 0) {
-        const k = `S:${sx},${sz - 1}`;
+        const k = `S:${floorId}:${sx},${sz - 1}`;
         if (!borderDone.has(k)) {
           borderDone.add(k);
-          buildSharedBorderPortals(sx, sz - 1, EDGE_SOUTH);
+          buildSharedBorderPortals(sx, sz - 1, EDGE_SOUTH, floorId);
         }
       }
     }
 
     const rebuildSet = new Set(affected);
     for (const sId of affected) {
-      const sx = sId % sectorCols;
-      const sz = Math.floor(sId / sectorCols);
-      if (sx + 1 < sectorCols) rebuildSet.add(sectorIdOf(sx + 1, sz));
-      if (sx > 0) rebuildSet.add(sectorIdOf(sx - 1, sz));
-      if (sz + 1 < sectorRows) rebuildSet.add(sectorIdOf(sx, sz + 1));
-      if (sz > 0) rebuildSet.add(sectorIdOf(sx, sz - 1));
+      const { sx, sz, floorId } = decodeSectorId(sId);
+      if (sx + 1 < sectorCols) rebuildSet.add(sectorIdOf(sx + 1, sz, floorId));
+      if (sx > 0) rebuildSet.add(sectorIdOf(sx - 1, sz, floorId));
+      if (sz + 1 < sectorRows) rebuildSet.add(sectorIdOf(sx, sz + 1, floorId));
+      if (sz > 0) rebuildSet.add(sectorIdOf(sx, sz - 1, floorId));
+    }
+
+    if (verticalPortalSpecs.size > 0) {
+      const vTouched = rebuildVerticalPortalNodes();
+      for (const vsId of vTouched) rebuildSet.add(vsId);
     }
 
     for (const sId of rebuildSet) {
@@ -584,38 +868,56 @@ export function createHierarchicalFlowField(options = {}) {
   }
 
   /**
-   * 宏观层：在轻量 SectorPortalGraph 上执行极速 A*（目标：单次查询 < 0.1ms）。
+   * 宏观层：在轻量 2.5D SectorPortalGraph 上执行极速 A*（支持多层 (sx, floorId, sz) 与跨楼梯 VerticalPortal）。
    */
   function findMacroPortalPath(startWorldPos, goalWorldPos) {
     flushDirtySectors();
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
-    const gStart = worldToGrid(startWorldPos.x, startWorldPos.z);
-    const gGoal = worldToGrid(goalWorldPos.x, goalWorldPos.z);
+    const startFloor = resolveFloorId(startWorldPos);
+    const goalFloor = resolveFloorId(goalWorldPos);
+    const gStart = worldToGrid(startWorldPos.x, startWorldPos.z, startFloor);
+    const gGoal = worldToGrid(goalWorldPos.x, goalWorldPos.z, goalFloor);
     const sx0 = Math.max(0, Math.min(sectorCols - 1, Math.floor(gStart.gx / sectorCells)));
     const sz0 = Math.max(0, Math.min(sectorRows - 1, Math.floor(gStart.gz / sectorCells)));
     const sx1 = Math.max(0, Math.min(sectorCols - 1, Math.floor(gGoal.gx / sectorCells)));
     const sz1 = Math.max(0, Math.min(sectorRows - 1, Math.floor(gGoal.gz / sectorCells)));
-    const startSector = sectorIdOf(sx0, sz0);
-    const goalSector = sectorIdOf(sx1, sz1);
+    const startSector = sectorIdOf(sx0, sz0, startFloor);
+    const goalSector = sectorIdOf(sx1, sz1, goalFloor);
 
     const goalGx = Math.max(0, Math.min(totalCols - 1, gGoal.gx));
     const goalGz = Math.max(0, Math.min(totalRows - 1, gGoal.gz));
     const startGx = Math.max(0, Math.min(totalCols - 1, gStart.gx));
     const startGz = Math.max(0, Math.min(totalRows - 1, gStart.gz));
-    const startSubRegion = sectorSubRegionIds[cellIndex(startGx, startGz)];
-    const goalSubRegion = sectorSubRegionIds[cellIndex(goalGx, goalGz)];
+    const startSubRegion = sectorSubRegionIds[cellIndex(startGx, startGz, startFloor)];
+    const goalSubRegion = sectorSubRegionIds[cellIndex(goalGx, goalGz, goalFloor)];
 
     if (startSector === goalSector && startSubRegion > 0 && startSubRegion === goalSubRegion) {
       lastMacroAStarMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
-      return { found: true, sameSector: true, portalIds: [], sectorIds: [startSector], elapsedMs: lastMacroAStarMs };
+      return {
+        found: true,
+        sameSector: true,
+        portalIds: [],
+        sectorIds: [startSector],
+        floorIds: [startFloor],
+        usedVerticalPortals: [],
+        elapsedMs: lastMacroAStarMs,
+      };
     }
 
     const startPortals = sectorPortals[startSector];
     const goalPortals = sectorPortals[goalSector];
     if (startPortals.length === 0 || goalPortals.length === 0) {
       lastMacroAStarMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
-      return { found: false, sameSector: false, portalIds: [], sectorIds: [], elapsedMs: lastMacroAStarMs };
+      return {
+        found: false,
+        sameSector: false,
+        portalIds: [],
+        sectorIds: [],
+        floorIds: [],
+        usedVerticalPortals: [],
+        elapsedMs: lastMacroAStarMs,
+      };
     }
 
     ensureMacroScratch(portalNodes.length + 2);
@@ -628,7 +930,9 @@ export function createHierarchicalFlowField(options = {}) {
       if (!p) continue;
       if (startSubRegion > 0 && p.subRegionId !== startSubRegion) continue;
       const gCost = Math.hypot(p.midGlobalX - startGx, p.midGlobalZ - startGz);
-      const hCost = Math.hypot(p.midGlobalX - goalGx, p.midGlobalZ - goalGz);
+      const hCost =
+        Math.hypot(p.midGlobalX - goalGx, p.midGlobalZ - goalGz) +
+        Math.abs(p.floorId - goalFloor) * 2.0;
       macroVisitedStamp[pid] = stamp;
       macroGScore[pid] = gCost;
       macroParent[pid] = -1;
@@ -647,17 +951,20 @@ export function createHierarchicalFlowField(options = {}) {
 
       const curG = macroGScore[curId];
 
-      // 1. 跨扇区门洞边
+      // 1. 跨扇区 / 跨层 VerticalPortal 门洞边
       const peerId = cur.peerPortalId;
       if (peerId >= 0) {
         const peer = portalNodes[peerId];
         if (peer) {
-          const nextG = curG + 1.0;
+          const stepCost = cur.isVertical ? cur.traversalCost : 1.0;
+          const nextG = curG + stepCost;
           if (macroVisitedStamp[peerId] !== stamp || nextG < macroGScore[peerId]) {
             macroVisitedStamp[peerId] = stamp;
             macroGScore[peerId] = nextG;
             macroParent[peerId] = curId;
-            const h = Math.hypot(peer.midGlobalX - goalGx, peer.midGlobalZ - goalGz);
+            const h =
+              Math.hypot(peer.midGlobalX - goalGx, peer.midGlobalZ - goalGz) +
+              Math.abs(peer.floorId - goalFloor) * 2.0;
             macroHeap.push(peerId, nextG + h);
           }
         }
@@ -675,7 +982,9 @@ export function createHierarchicalFlowField(options = {}) {
           macroVisitedStamp[nextId] = stamp;
           macroGScore[nextId] = nextG;
           macroParent[nextId] = curId;
-          const h = Math.hypot(nextNode.midGlobalX - goalGx, nextNode.midGlobalZ - goalGz);
+          const h =
+            Math.hypot(nextNode.midGlobalX - goalGx, nextNode.midGlobalZ - goalGz) +
+            Math.abs(nextNode.floorId - goalFloor) * 2.0;
           macroHeap.push(nextId, nextG + h);
         }
       }
@@ -684,28 +993,58 @@ export function createHierarchicalFlowField(options = {}) {
     lastMacroAStarMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
 
     if (bestGoalPid < 0) {
-      return { found: false, sameSector: false, portalIds: [], sectorIds: [], elapsedMs: lastMacroAStarMs };
+      return {
+        found: false,
+        sameSector: false,
+        portalIds: [],
+        sectorIds: [],
+        floorIds: [],
+        usedVerticalPortals: [],
+        elapsedMs: lastMacroAStarMs,
+      };
     }
 
     const portalIds = [];
     const sectorIds = [];
+    const floorIds = [];
+    const usedVerticalPortals = [];
     let cur = bestGoalPid;
     while (cur >= 0) {
       portalIds.push(cur);
-      const sId = portalNodes[cur].sectorId;
+      const node = portalNodes[cur];
+      const sId = node.sectorId;
       if (sectorIds.length === 0 || sectorIds[sectorIds.length - 1] !== sId) {
         sectorIds.push(sId);
+      }
+      if (floorIds.length === 0 || floorIds[floorIds.length - 1] !== node.floorId) {
+        floorIds.push(node.floorId);
       }
       cur = macroParent[cur];
     }
     portalIds.reverse();
     sectorIds.reverse();
+    floorIds.reverse();
+
+    for (let i = 0; i + 1 < portalIds.length; i += 1) {
+      const a = portalNodes[portalIds[i]];
+      const b = portalNodes[portalIds[i + 1]];
+      if (a && b && a.isVertical && a.peerPortalId === b.id) {
+        usedVerticalPortals.push({
+          specId: a.verticalSpecId,
+          type: a.verticalType,
+          fromFloor: a.floorId,
+          toFloor: b.floorId,
+        });
+      }
+    }
 
     return {
       found: true,
       sameSector: false,
       portalIds,
       sectorIds,
+      floorIds,
+      usedVerticalPortals,
       elapsedMs: lastMacroAStarMs,
     };
   }
@@ -814,9 +1153,9 @@ export function createHierarchicalFlowField(options = {}) {
     entry.key = cacheKey;
     entry.sectorId = sectorId;
     entry.exitKey = exitKey;
+    entry.exitVerticalPortalId = -1;
 
-    const sx = sectorId % sectorCols;
-    const sz = Math.floor(sectorId / sectorCols);
+    const { sx, sz, floorId } = decodeSectorId(sectorId);
     const baseGx = sx * sectorCells;
     const baseGz = sz * sectorCells;
 
@@ -828,12 +1167,12 @@ export function createHierarchicalFlowField(options = {}) {
     dirZ.fill(0);
     localHeap.clear();
 
-    // 1. 播撒局部目标种子（若为目标扇区则播撒目标格；否则播撒出口 Portal 边界可通行格）
+    // 1. 播撒局部目标种子（目标格 / 水平边界 Portal / 跨层 VerticalPortal 楼梯口）
     let portalEdgeDir = -1;
     if (isGoalSector) {
       const gx = baseGx + goalLocalX;
       const gz = baseGz + goalLocalZ;
-      if (costField[cellIndex(gx, gz)] < HFF_CELL_BLOCKED) {
+      if (costField[cellIndex(gx, gz, floorId)] < HFF_CELL_BLOCKED) {
         const gIdx = goalLocalZ * sectorCells + goalLocalX;
         integration[gIdx] = 0;
         localHeap.push(gIdx, 0);
@@ -842,15 +1181,26 @@ export function createHierarchicalFlowField(options = {}) {
       const portal = portalNodes[exitPortalId];
       if (portal) {
         portalEdgeDir = portal.edgeDir;
-        const isVerticalBorder = portalEdgeDir === EDGE_EAST || portalEdgeDir === EDGE_WEST;
-        const fixedCoord = portalEdgeDir === EDGE_EAST || portalEdgeDir === EDGE_SOUTH ? sectorCells - 1 : 0;
-        for (let off = portal.startOffset; off <= portal.endOffset; off += 1) {
-          const lx = isVerticalBorder ? fixedCoord : off;
-          const lz = isVerticalBorder ? off : fixedCoord;
-          if (costField[cellIndex(baseGx + lx, baseGz + lz)] < HFF_CELL_BLOCKED) {
+        if (portal.isVertical || portalEdgeDir === EDGE_VERTICAL) {
+          entry.exitVerticalPortalId = exitPortalId;
+          const lx = portal.midLocalX;
+          const lz = portal.midLocalZ;
+          if (costField[cellIndex(baseGx + lx, baseGz + lz, floorId)] < HFF_CELL_BLOCKED) {
             const pIdx = lz * sectorCells + lx;
             integration[pIdx] = 0;
             localHeap.push(pIdx, 0);
+          }
+        } else {
+          const isVerticalBorder = portalEdgeDir === EDGE_EAST || portalEdgeDir === EDGE_WEST;
+          const fixedCoord = portalEdgeDir === EDGE_EAST || portalEdgeDir === EDGE_SOUTH ? sectorCells - 1 : 0;
+          for (let off = portal.startOffset; off <= portal.endOffset; off += 1) {
+            const lx = isVerticalBorder ? fixedCoord : off;
+            const lz = isVerticalBorder ? off : fixedCoord;
+            if (costField[cellIndex(baseGx + lx, baseGz + lz, floorId)] < HFF_CELL_BLOCKED) {
+              const pIdx = lz * sectorCells + lx;
+              integration[pIdx] = 0;
+              localHeap.push(pIdx, 0);
+            }
           }
         }
       }
@@ -867,14 +1217,14 @@ export function createHierarchicalFlowField(options = {}) {
         const nx = lx + DIR8_X[d];
         const nz = lz + DIR8_Z[d];
         if (nx < 0 || nx >= sectorCells || nz < 0 || nz >= sectorCells) continue;
-        const nCost = costField[cellIndex(baseGx + nx, baseGz + nz)];
+        const nCost = costField[cellIndex(baseGx + nx, baseGz + nz, floorId)];
         if (nCost >= HFF_CELL_BLOCKED) continue;
 
         if (d >= 4) {
           // 防斜穿墙角
           if (
-            costField[cellIndex(baseGx + lx + DIR8_X[d], baseGz + lz)] >= HFF_CELL_BLOCKED ||
-            costField[cellIndex(baseGx + lx, baseGz + lz + DIR8_Z[d])] >= HFF_CELL_BLOCKED
+            costField[cellIndex(baseGx + lx + DIR8_X[d], baseGz + lz, floorId)] >= HFF_CELL_BLOCKED ||
+            costField[cellIndex(baseGx + lx, baseGz + lz + DIR8_Z[d], floorId)] >= HFF_CELL_BLOCKED
           ) {
             continue;
           }
@@ -889,16 +1239,21 @@ export function createHierarchicalFlowField(options = {}) {
       }
     }
 
-    // 3. 局部梯度向量场生成（出口 Portal 边界格直指相邻扇区方向，实现跨扇区丝滑衔接）
+    // 3. 局部梯度向量场生成（出口 Portal 边界格直指相邻扇区方向，跨层楼梯口保持 0 以触发跃层）
     for (let lz = 0; lz < sectorCells; lz += 1) {
       for (let lx = 0; lx < sectorCells; lx += 1) {
         const idx = lz * sectorCells + lx;
         const myVal = integration[idx];
         if (myVal >= INF_COST) continue;
 
-        if (myVal === 0 && portalEdgeDir >= 0) {
+        if (myVal === 0 && portalEdgeDir >= 0 && portalEdgeDir < EDGE_VERTICAL) {
           dirX[idx] = EDGE_DX[portalEdgeDir];
           dirZ[idx] = EDGE_DZ[portalEdgeDir];
+          continue;
+        }
+        if (myVal === 0 && portalEdgeDir === EDGE_VERTICAL) {
+          dirX[idx] = 0;
+          dirZ[idx] = 0;
           continue;
         }
 
@@ -912,8 +1267,8 @@ export function createHierarchicalFlowField(options = {}) {
           if (nx < 0 || nx >= sectorCells || nz < 0 || nz >= sectorCells) continue;
           if (d >= 4) {
             if (
-              costField[cellIndex(baseGx + lx + DIR8_X[d], baseGz + lz)] >= HFF_CELL_BLOCKED ||
-              costField[cellIndex(baseGx + lx, baseGz + lz + DIR8_Z[d])] >= HFF_CELL_BLOCKED
+              costField[cellIndex(baseGx + lx + DIR8_X[d], baseGz + lz, floorId)] >= HFF_CELL_BLOCKED ||
+              costField[cellIndex(baseGx + lx, baseGz + lz + DIR8_Z[d], floorId)] >= HFF_CELL_BLOCKED
             ) {
               continue;
             }
@@ -939,14 +1294,18 @@ export function createHierarchicalFlowField(options = {}) {
   }
 
   /**
-   * 采样单个智能体当前位置的层次化流向向量（O(1) 命中 LRU，仅对活跃扇区懒计算）。
+   * 采样单个智能体当前位置的层次化流向向量（支持 2.5D 多层 floorId 与跨层 VerticalPortal 指引）。
    */
   function sampleDirection(worldPos, targetWorldPos) {
     flushDirtySectors();
-    const gAgent = worldToGrid(worldPos.x, worldPos.z);
-    if (!inGridBounds(gAgent.gx, gAgent.gz)) return { x: 0, z: 0, sectorId: -1, reachable: false };
+    const agentFloor = resolveFloorId(worldPos);
+    const goalFloor = resolveFloorId(targetWorldPos);
+    const gAgent = worldToGrid(worldPos.x, worldPos.z, agentFloor);
+    if (!inGridBounds(gAgent.gx, gAgent.gz, agentFloor)) {
+      return { x: 0, z: 0, sectorId: -1, floorId: agentFloor, reachable: false, nextVerticalPortal: null };
+    }
 
-    const gGoal = worldToGrid(targetWorldPos.x, targetWorldPos.z);
+    const gGoal = worldToGrid(targetWorldPos.x, targetWorldPos.z, goalFloor);
     const clampedGoalX = Math.max(0, Math.min(totalCols - 1, gGoal.gx));
     const clampedGoalZ = Math.max(0, Math.min(totalRows - 1, gGoal.gz));
 
@@ -954,16 +1313,16 @@ export function createHierarchicalFlowField(options = {}) {
     const sz = Math.floor(gAgent.gz / sectorCells);
     const lx = gAgent.gx - sx * sectorCells;
     const lz = gAgent.gz - sz * sectorCells;
-    const agentSectorId = sectorIdOf(sx, sz);
+    const agentSectorId = sectorIdOf(sx, sz, agentFloor);
 
     const gsx = Math.floor(clampedGoalX / sectorCells);
     const gsz = Math.floor(clampedGoalZ / sectorCells);
     const glx = clampedGoalX - gsx * sectorCells;
     const glz = clampedGoalZ - gsz * sectorCells;
-    const goalSectorId = sectorIdOf(gsx, gsz);
+    const goalSectorId = sectorIdOf(gsx, gsz, goalFloor);
 
-    const agentSubRegion = sectorSubRegionIds[cellIndex(gAgent.gx, gAgent.gz)];
-    const goalSubRegion = sectorSubRegionIds[cellIndex(clampedGoalX, clampedGoalZ)];
+    const agentSubRegion = sectorSubRegionIds[cellIndex(gAgent.gx, gAgent.gz, agentFloor)];
+    const goalSubRegion = sectorSubRegionIds[cellIndex(clampedGoalX, clampedGoalZ, goalFloor)];
     const exitPortalId = resolveExitPortalForSector(
       agentSectorId,
       agentSubRegion,
@@ -975,18 +1334,44 @@ export function createHierarchicalFlowField(options = {}) {
       glz
     );
     if (exitPortalId === -2) {
-      return { x: 0, z: 0, sectorId: agentSectorId, reachable: false };
+      return { x: 0, z: 0, sectorId: agentSectorId, floorId: agentFloor, reachable: false, nextVerticalPortal: null };
     }
 
     const localField = getOrComputeLocalSectorFlowField(agentSectorId, exitPortalId, glx, glz);
     const lIdx = lz * sectorCells + lx;
     if (localField.integration[lIdx] >= INF_COST) {
-      return { x: 0, z: 0, sectorId: agentSectorId, reachable: false };
+      return { x: 0, z: 0, sectorId: agentSectorId, floorId: agentFloor, reachable: false, nextVerticalPortal: null };
     }
 
     let dx = localField.dirX[lIdx];
     let dz = localField.dirZ[lIdx];
-    if (dx === 0 && dz === 0 && agentSectorId === goalSectorId) {
+    let nextVerticalPortal = null;
+
+    if (localField.exitVerticalPortalId >= 0) {
+      const vp = portalNodes[localField.exitVerticalPortalId];
+      const peer = vp && vp.peerPortalId >= 0 ? portalNodes[vp.peerPortalId] : null;
+      if (vp && peer) {
+        const entryWorld = gridToWorldCenter(vp.midGlobalX, vp.midGlobalZ, vp.floorId);
+        const exitWorld = gridToWorldCenter(peer.midGlobalX, peer.midGlobalZ, peer.floorId);
+        nextVerticalPortal = {
+          specId: vp.verticalSpecId,
+          type: vp.verticalType,
+          fromFloor: vp.floorId,
+          toFloor: peer.floorId,
+          entryWorld,
+          exitWorld,
+        };
+        if (dx === 0 && dz === 0) {
+          const tx = entryWorld.x - worldPos.x;
+          const tz = entryWorld.z - worldPos.z;
+          const tLen = Math.hypot(tx, tz);
+          if (tLen > 0.05) {
+            dx = tx / tLen;
+            dz = tz / tLen;
+          }
+        }
+      }
+    } else if (dx === 0 && dz === 0 && agentSectorId === goalSectorId) {
       // 已到达目标格子，微调指向精确目标点
       const tx = targetWorldPos.x - worldPos.x;
       const tz = targetWorldPos.z - worldPos.z;
@@ -996,11 +1381,18 @@ export function createHierarchicalFlowField(options = {}) {
         dz = tz / tLen;
       }
     }
-    return { x: dx, z: dz, sectorId: agentSectorId, reachable: true };
+    return {
+      x: dx,
+      z: dz,
+      sectorId: agentSectorId,
+      floorId: agentFloor,
+      reachable: true,
+      nextVerticalPortal,
+    };
   }
 
   /**
-   * 批量推进数百群怪（只对当前真有怪物所处的活跃扇区按需计算局部 FlowField，防穿墙滑墙）。
+   * 批量推进数百群怪（支持多层废楼/洞穴 2.5D 跨楼梯 VerticalPortal 追踪，仅计算活跃扇区）。
    */
   function stepCrowd(agents, targetWorldPos, dt, options = {}) {
     flushDirtySectors();
@@ -1012,26 +1404,29 @@ export function createHierarchicalFlowField(options = {}) {
     lastStepComputedSectors = 0;
     const activeSectorsThisStep = new Set();
 
-    const gGoal = worldToGrid(targetWorldPos.x, targetWorldPos.z);
+    const goalFloor = resolveFloorId(targetWorldPos);
+    const gGoal = worldToGrid(targetWorldPos.x, targetWorldPos.z, goalFloor);
     const clampedGoalX = Math.max(0, Math.min(totalCols - 1, gGoal.gx));
     const clampedGoalZ = Math.max(0, Math.min(totalRows - 1, gGoal.gz));
     const gsx = Math.floor(clampedGoalX / sectorCells);
     const gsz = Math.floor(clampedGoalZ / sectorCells);
     const glx = clampedGoalX - gsx * sectorCells;
     const glz = clampedGoalZ - gsz * sectorCells;
-    const goalSectorId = sectorIdOf(gsx, gsz);
-    const goalSubRegion = sectorSubRegionIds[cellIndex(clampedGoalX, clampedGoalZ)];
+    const goalSectorId = sectorIdOf(gsx, gsz, goalFloor);
+    const goalSubRegion = sectorSubRegionIds[cellIndex(clampedGoalX, clampedGoalZ, goalFloor)];
 
     // 缓存本帧活跃 (扇区, 连通子区) 对应的局部 FlowField 引用，避免 500 只怪重复走 LRU Map 查找
     const frameSectorFieldMap = new Map();
     let movedCount = 0;
     let wallBlockedCount = 0;
+    let verticalTransitions = 0;
 
     for (let i = 0; i < agents.length; i += 1) {
       const a = agents[i];
+      const agentFloor = resolveFloorId(a);
       const toGoalX = targetWorldPos.x - a.x;
       const toGoalZ = targetWorldPos.z - a.z;
-      if (toGoalX * toGoalX + toGoalZ * toGoalZ <= stopRadiusSq) {
+      if (agentFloor === goalFloor && toGoalX * toGoalX + toGoalZ * toGoalZ <= stopRadiusSq) {
         a.vx = 0;
         a.vz = 0;
         continue;
@@ -1043,8 +1438,8 @@ export function createHierarchicalFlowField(options = {}) {
 
       const sx = Math.floor(gx / sectorCells);
       const sz = Math.floor(gz / sectorCells);
-      const agentSectorId = sectorIdOf(sx, sz);
-      const agentSubRegion = sectorSubRegionIds[cellIndex(gx, gz)];
+      const agentSectorId = sectorIdOf(sx, sz, agentFloor);
+      const agentSubRegion = sectorSubRegionIds[cellIndex(gx, gz, agentFloor)];
       const frameRegionKey = agentSectorId * 256 + agentSubRegion;
       activeSectorsThisStep.add(agentSectorId);
 
@@ -1074,37 +1469,76 @@ export function createHierarchicalFlowField(options = {}) {
       const lIdx = lz * sectorCells + lx;
       if (localField.integration[lIdx] >= INF_COST) continue;
 
+      const spd = a.speed > 0 ? a.speed : defaultSpeed;
+      const stepDist = spd * safeDt;
+
+      // 跨层 VerticalPortal 楼梯/斜坡/梯子/跳落口触发
+      if (localField.exitVerticalPortalId >= 0) {
+        const vp = portalNodes[localField.exitVerticalPortalId];
+        const peer = vp && vp.peerPortalId >= 0 ? portalNodes[vp.peerPortalId] : null;
+        if (vp && peer) {
+          const entryCenter = gridToWorldCenter(vp.midGlobalX, vp.midGlobalZ, vp.floorId);
+          const distToEntry = Math.hypot(entryCenter.x - a.x, entryCenter.z - a.z);
+          if (distToEntry <= Math.max(cellSizeMeters * 0.75, stepDist * 1.25)) {
+            const exitCenter = gridToWorldCenter(peer.midGlobalX, peer.midGlobalZ, peer.floorId);
+            a.x = exitCenter.x;
+            a.z = exitCenter.z;
+            a.floorId = peer.floorId;
+            if ('y' in a || floorCount > 1) {
+              a.y = floorElevations[peer.floorId];
+            }
+            a.vx = 0;
+            a.vz = 0;
+            movedCount += 1;
+            verticalTransitions += 1;
+            continue;
+          }
+        }
+      }
+
       let dirX = localField.dirX[lIdx];
       let dirZ = localField.dirZ[lIdx];
-      if (dirX === 0 && dirZ === 0 && agentSectorId === goalSectorId) {
-        const len = Math.hypot(toGoalX, toGoalZ);
-        if (len > 1e-4) {
-          dirX = toGoalX / len;
-          dirZ = toGoalZ / len;
+      if (dirX === 0 && dirZ === 0) {
+        if (localField.exitVerticalPortalId >= 0) {
+          const vp = portalNodes[localField.exitVerticalPortalId];
+          if (vp) {
+            const entryCenter = gridToWorldCenter(vp.midGlobalX, vp.midGlobalZ, vp.floorId);
+            const tx = entryCenter.x - a.x;
+            const tz = entryCenter.z - a.z;
+            const len = Math.hypot(tx, tz);
+            if (len > 1e-4) {
+              dirX = tx / len;
+              dirZ = tz / len;
+            }
+          }
+        } else if (agentSectorId === goalSectorId) {
+          const len = Math.hypot(toGoalX, toGoalZ);
+          if (len > 1e-4) {
+            dirX = toGoalX / len;
+            dirZ = toGoalZ / len;
+          }
         }
       }
       if (dirX === 0 && dirZ === 0) continue;
 
-      const spd = a.speed > 0 ? a.speed : defaultSpeed;
-      const stepDist = spd * safeDt;
       const nextX = a.x + dirX * stepDist;
       const nextZ = a.z + dirZ * stepDist;
 
       // 防穿墙检查 + 轴向滑墙回退
       const nGx = Math.floor((nextX - worldOriginX) * invCellSize);
       const nGz = Math.floor((nextZ - worldOriginZ) * invCellSize);
-      if (isWalkable(nGx, nGz)) {
+      if (isWalkable(nGx, nGz, agentFloor)) {
         a.x = nextX;
         a.z = nextZ;
         a.vx = dirX * spd;
         a.vz = dirZ * spd;
         movedCount += 1;
-      } else if (isWalkable(nGx, gz)) {
+      } else if (isWalkable(nGx, gz, agentFloor)) {
         a.x = nextX;
         a.vx = dirX * spd;
         a.vz = 0;
         movedCount += 1;
-      } else if (isWalkable(gx, nGz)) {
+      } else if (isWalkable(gx, nGz, agentFloor)) {
         a.z = nextZ;
         a.vx = 0;
         a.vz = dirZ * spd;
@@ -1120,6 +1554,7 @@ export function createHierarchicalFlowField(options = {}) {
     return {
       movedCount,
       wallBlockedCount,
+      verticalTransitions,
       activeSectorsCount: lastActiveSectorsCount,
       computedSectorsThisStep: lastStepComputedSectors,
       inactiveSectorsSkipped: totalSectors - lastActiveSectorsCount,
@@ -1127,11 +1562,83 @@ export function createHierarchicalFlowField(options = {}) {
   }
 
   /**
-   * 100m 整格原点漂移（O(1) FP64 原点平移，0.000000m 误差，零重建）。
+   * 2.5D 分层楼板视线隔离检测（防止 1 楼怪穿 2 楼地板隔板攻击/索敌）。
+   * - 同层：沿 2D 栅格 DDA 检测墙体阻挡；
+   * - 跨层：检测视线穿透的每一个中间楼层是否存在实体楼板（除非该格被标记为 openShaft 开放楼梯井/天井），遇实板即返回 false。
    */
-  function applyOriginShift(dx = 0, _dy = 0, dz = 0) {
-    worldOriginX += sanitizeFinite(dx, 0);
-    worldOriginZ += sanitizeFinite(dz, 0);
+  function hasMultiFloorLineOfSight(fromPos, toPos, options = {}) {
+    if (!fromPos || !toPos) return false;
+    const fromFloor = resolveFloorId(fromPos);
+    const toFloor = resolveFloorId(toPos);
+
+    const trace2D = (x0, z0, x1, z1, floorId) => {
+      const g0 = worldToGrid(x0, z0, floorId);
+      const g1 = worldToGrid(x1, z1, floorId);
+      const steps = Math.max(1, Math.ceil(Math.hypot(g1.gx - g0.gx, g1.gz - g0.gz) * 2));
+      for (let s = 1; s < steps; s += 1) {
+        const t = s / steps;
+        const gx = Math.floor((x0 + (x1 - x0) * t - worldOriginX) * invCellSize);
+        const gz = Math.floor((z0 + (z1 - z0) * t - worldOriginZ) * invCellSize);
+        if (!inGridBounds(gx, gz, floorId)) return false;
+        if (costField[cellIndex(gx, gz, floorId)] >= HFF_CELL_BLOCKED) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    if (fromFloor === toFloor) {
+      return trace2D(fromPos.x, fromPos.z, toPos.x, toPos.z, fromFloor);
+    }
+
+    const lowFloor = Math.min(fromFloor, toFloor);
+    const highFloor = Math.max(fromFloor, toFloor);
+    const floorSpan = toFloor - fromFloor;
+    const requireOpenShaft = options.requireOpenShaft !== false;
+
+    for (let slabFloor = lowFloor + 1; slabFloor <= highFloor; slabFloor += 1) {
+      const t = (slabFloor - fromFloor) / floorSpan;
+      const px = fromPos.x + (toPos.x - fromPos.x) * t;
+      const pz = fromPos.z + (toPos.z - fromPos.z) * t;
+      const gPierce = worldToGrid(px, pz, slabFloor);
+      if (!inGridBounds(gPierce.gx, gPierce.gz, slabFloor)) {
+        return false;
+      }
+      const key = cellIndex(gPierce.gx, gPierce.gz, slabFloor);
+      const isShaftOpen = openShaftCells.has(key);
+      if (!isShaftOpen) {
+        // 中间楼层只要该位置存在可行走楼板，或 requireOpenShaft=true 时存在楼板分隔，均严禁穿板视线
+        if (requireOpenShaft || costField[key] < HFF_CELL_BLOCKED) {
+          return false;
+        }
+      }
+    }
+
+    // 穿透开放井道后再检查起点与终点各自所在楼层到达井道前的水平墙体遮挡
+    const midT = 0.5;
+    const mx = fromPos.x + (toPos.x - fromPos.x) * midT;
+    const mz = fromPos.z + (toPos.z - fromPos.z) * midT;
+    return (
+      trace2D(fromPos.x, fromPos.z, mx, mz, fromFloor) &&
+      trace2D(mx, mz, toPos.x, toPos.z, toFloor)
+    );
+  }
+
+  /**
+   * 100m 整格原点漂移（O(1) FP64 原点平移，0.000000m 误差，零重建；同步平移楼层标高与垂直门洞）。
+   */
+  function applyOriginShift(dx = 0, dy = 0, dz = 0) {
+    const sx = sanitizeFinite(dx, 0);
+    const sy = sanitizeFinite(dy, 0);
+    const sz = sanitizeFinite(dz, 0);
+    worldOriginX += sx;
+    worldOriginY += sy;
+    worldOriginZ += sz;
+    if (sy !== 0) {
+      for (let f = 0; f < floorCount; f += 1) {
+        floorElevations[f] += sy;
+      }
+    }
   }
 
   /**
@@ -1146,10 +1653,16 @@ export function createHierarchicalFlowField(options = {}) {
       sectorRows,
       sectorCells,
       cellSizeMeters,
+      floorCount,
+      floorHeightMeters,
+      floorElevations: Array.from(floorElevations),
       maxCachedSectors,
       maxPortalRunLength,
       originX: worldOriginX,
+      originY: worldOriginY,
       originZ: worldOriginZ,
+      verticalPortals: Array.from(verticalPortalSpecs.values()).map((spec) => ({ ...spec })),
+      openShaftCells: Array.from(openShaftCells),
       costFieldBuffer: outCostBuf,
       transferables: [outCostBuf],
     };
@@ -1157,18 +1670,26 @@ export function createHierarchicalFlowField(options = {}) {
 
   function getStats() {
     let activePortalCount = 0;
+    let verticalPortalNodeCount = 0;
     for (let i = 0; i < portalNodes.length; i += 1) {
-      if (portalNodes[i]) activePortalCount += 1;
+      if (portalNodes[i]) {
+        activePortalCount += 1;
+        if (portalNodes[i].isVertical) verticalPortalNodeCount += 1;
+      }
     }
     return {
       sectorCols,
       sectorRows,
       sectorCells,
       cellSizeMeters,
+      floorCount,
+      floorElevations: Array.from(floorElevations),
       worldWidthMeters: totalCols * cellSizeMeters,
       worldDepthMeters: totalRows * cellSizeMeters,
       totalSectors,
       activePortalCount,
+      verticalPortalCount: verticalPortalSpecs.size,
+      verticalPortalNodeCount,
       graphVersion,
       maxCachedSectors,
       cachedSectorCount: lruCache.size,
@@ -1179,7 +1700,7 @@ export function createHierarchicalFlowField(options = {}) {
       dynamicInvalidations,
       lastMacroAStarMs,
       lastActiveSectorsCount,
-      origin: { x: worldOriginX, z: worldOriginZ },
+      origin: { x: worldOriginX, y: worldOriginY, z: worldOriginZ },
     };
   }
 
@@ -1189,13 +1710,17 @@ export function createHierarchicalFlowField(options = {}) {
     for (let i = 0; i < portalNodes.length; i += 1) {
       const p = portalNodes[i];
       if (!p) continue;
-      if (p.edgeDir === EDGE_EAST || p.edgeDir === EDGE_SOUTH) {
-        const w = gridToWorldCenter(p.midGlobalX, p.midGlobalZ);
+      if (p.edgeDir === EDGE_EAST || p.edgeDir === EDGE_SOUTH || p.isVertical) {
+        const w = gridToWorldCenter(p.midGlobalX, p.midGlobalZ, p.floorId);
         list.push({
           id: p.id,
           sectorId: p.sectorId,
+          floorId: p.floorId,
           edgeDir: p.edgeDir,
+          isVertical: Boolean(p.isVertical),
+          verticalType: p.verticalType || null,
           worldX: w.x,
+          worldY: w.y,
           worldZ: w.z,
           widthCells: p.endOffset - p.startOffset + 1,
         });
@@ -1217,23 +1742,34 @@ export function createHierarchicalFlowField(options = {}) {
     sectorRows,
     sectorCells,
     cellSizeMeters,
+    floorCount,
+    floorElevations,
     totalCols,
     totalRows,
     totalSectors,
     costField,
-    getOrigin: () => ({ x: worldOriginX, z: worldOriginZ }),
+    getOrigin: () => ({ x: worldOriginX, y: worldOriginY, z: worldOriginZ }),
+    sectorIdOf,
+    decodeSectorId,
+    resolveFloorId,
     worldToGrid,
     gridToWorldCenter,
     inGridBounds,
     setCellCost,
     getCellCost,
     isWalkable,
+    fillFloorCost,
     setRectCostWorld,
+    setFloorWalkableRectWorld,
+    setFloorOpeningWorld,
+    registerVerticalPortal,
+    removeVerticalPortal,
     buildPortalGraph,
     flushDirtySectors,
     findMacroPortalPath,
     sampleDirection,
     stepCrowd,
+    hasMultiFloorLineOfSight,
     applyOriginShift,
     serialize,
     getStats,
@@ -1243,7 +1779,7 @@ export function createHierarchicalFlowField(options = {}) {
 }
 
 /**
- * 从 serialize() 纯数据契约零拷贝还原 HierarchicalFlowField 实例（供 Worker 线程重建）。
+ * 从 serialize() 纯数据契约零拷贝还原 HierarchicalFlowField 实例（供 Worker 线程重建，兼容单层与 2.5D 多层）。
  */
 export function deserializeHierarchicalFlowField(payload) {
   if (!payload || payload.magic !== HFF_MAGIC) {
@@ -1257,12 +1793,31 @@ export function deserializeHierarchicalFlowField(payload) {
     sectorRows: payload.sectorRows,
     sectorCells: payload.sectorCells,
     cellSizeMeters: payload.cellSizeMeters,
+    floorCount: payload.floorCount || 1,
+    floorHeightMeters: payload.floorHeightMeters || 4.0,
+    floorElevations: payload.floorElevations,
     maxCachedSectors: payload.maxCachedSectors,
     maxPortalRunLength: payload.maxPortalRunLength,
     originX: payload.originX,
+    originY: payload.originY || 0,
     originZ: payload.originZ,
     costField: new Uint8Array(payload.costFieldBuffer),
   });
+  if (Array.isArray(payload.verticalPortals)) {
+    for (const vp of payload.verticalPortals) {
+      const fromW = hff.gridToWorldCenter(vp.fromGx, vp.fromGz, vp.fromFloor);
+      const toW = hff.gridToWorldCenter(vp.toGx, vp.toGz, vp.toFloor);
+      hff.registerVerticalPortal({
+        id: vp.id,
+        type: vp.type,
+        from: { x: fromW.x, z: fromW.z, floorId: vp.fromFloor },
+        to: { x: toW.x, z: toW.z, floorId: vp.toFloor },
+        bidirectional: vp.bidirectional,
+        traversalCost: vp.traversalCost,
+        openShaft: vp.openShaft,
+      });
+    }
+  }
   hff.buildPortalGraph();
   return hff;
 }

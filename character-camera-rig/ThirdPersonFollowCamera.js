@@ -2,10 +2,196 @@
 // 职责：
 //   1. 紧盯角色躯干中心、默认 followDamping=0 / orbitDamping=0 / shoulderOffset=0 根治 3D 眩晕。
 //   2. 鼠标滚轮平滑拉近拉远并记忆玩家 desiredDistance，支持徒步/机甲高度过渡及三态无缝切换。
-//   3. 进建筑/障碍物遮挡采用 5 射线球体近似（[角色 → 碰撞物 → 摄影机]）：遇阻 1 帧即时切入角色侧碰撞点（pullInDamping=0），离开遮挡后平滑恢复防抖动，近距极限输出主角淡出提示防穿模。
-//   4. 输出与相机朝向对齐的平面前后/左右单位向量，并原生支持 world-streaming 100m 原点漂移（applyOriginShift）。
+//   3. 进建筑/洞穴/多层废楼狭小空间三件套（决策 #42 Phase E）：
+//      - < 1.8m 狭小空间平滑引入轻过肩偏置（indoorShoulderBias），防主角后脑勺堵死视野，离开后归零；
+//      - < 0.9m 极近距单调输出角色渐变半透明（playerFadeOpacity [0.08..1.0]）并附 applyCharacterFadeOpacity 辅助复原；
+//      - 5 射线球体防穿墙遇阻 1 帧瞬切墙内碰撞点 + 离阻短滞回（0.12s）平滑回弹，杜绝门框/立柱抽搐。
+//   4. 导出全工作室统一室内空间尺度硬标准 INTERIOR_SCALE_METRICS 及校验函数，原生支持 100m 原点漂移（applyOriginShift）。
 
 const TWO_PI = Math.PI * 2;
+
+/**
+ * 全工作室老头环模式（保留实体屋顶 + 摄影机直接进墙内）室内/洞穴/多层废楼空间尺度硬标准。
+ * 按主角身高 ~1.75m 定标，供 FTEditor、关卡校验器与各游戏项目统一引用。
+ */
+export const INTERIOR_SCALE_METRICS = Object.freeze({
+  heroHeightMeters: 1.75,
+  // 普通室内 / 洞穴净层高（米）
+  standardRoomClearHeightMin: 3.6,
+  standardRoomClearHeightRecommended: 4.0,
+  standardRoomClearHeightMax: 4.2,
+  // 机甲整备库 / 大型废楼大厅净层高（米）
+  mechHallClearHeightMin: 5.5,
+  mechHallClearHeightRecommended: 6.0,
+  mechHallClearHeightMax: 6.5,
+  // 走廊与楼梯间净宽（米）
+  corridorWidthMin: 2.8,
+  corridorWidthRecommended: 3.2,
+  corridorWidthMax: 3.5,
+  stairWidthMin: 2.8,
+  stairWidthRecommended: 3.0,
+  stairWidthMax: 3.5,
+  // 门洞与楼梯净空（米）
+  doorWidthMin: 1.8,
+  doorHeightMin: 2.6,
+  stairHeadroomMin: 3.2,
+  // 狭小空间摄影机触发阈值与近距半透明区间（米）
+  narrowSpaceCameraThresholdMeters: 1.8,
+  playerFadeStartDistanceMeters: 0.9,
+  playerFadeMinDistanceMeters: 0.35,
+  playerFadeMinOpacity: 0.08,
+});
+
+/**
+ * 校验单个室内空间/洞穴/走廊/门洞/楼梯是否符合 INTERIOR_SCALE_METRICS 硬标准。
+ * @param {{ clearHeight?: number, corridorWidth?: number, doorWidth?: number, doorHeight?: number, stairWidth?: number, stairHeadroom?: number }} dimensions - 待检尺寸（米）。
+ * @param {'standard_room' | 'mech_hall' | 'corridor' | 'stairwell'} [roomType='standard_room'] - 空间类型。
+ * @returns {{ valid: boolean, roomType: string, violations: string[], metrics: typeof INTERIOR_SCALE_METRICS }}
+ */
+export function validateInteriorScaleMetrics(dimensions = {}, roomType = 'standard_room') {
+  const violations = [];
+  const minClearHeight =
+    roomType === 'mech_hall'
+      ? INTERIOR_SCALE_METRICS.mechHallClearHeightMin
+      : INTERIOR_SCALE_METRICS.standardRoomClearHeightMin;
+
+  if (dimensions.clearHeight !== undefined && Number(dimensions.clearHeight) < minClearHeight) {
+    violations.push(
+      `clearHeight=${dimensions.clearHeight}m < ${minClearHeight}m (${roomType} 最低净高)`
+    );
+  }
+  if (
+    dimensions.corridorWidth !== undefined &&
+    Number(dimensions.corridorWidth) < INTERIOR_SCALE_METRICS.corridorWidthMin
+  ) {
+    violations.push(
+      `corridorWidth=${dimensions.corridorWidth}m < ${INTERIOR_SCALE_METRICS.corridorWidthMin}m (走廊最低净宽)`
+    );
+  }
+  if (
+    dimensions.stairWidth !== undefined &&
+    Number(dimensions.stairWidth) < INTERIOR_SCALE_METRICS.stairWidthMin
+  ) {
+    violations.push(
+      `stairWidth=${dimensions.stairWidth}m < ${INTERIOR_SCALE_METRICS.stairWidthMin}m (楼梯最低净宽)`
+    );
+  }
+  if (
+    dimensions.stairHeadroom !== undefined &&
+    Number(dimensions.stairHeadroom) < INTERIOR_SCALE_METRICS.stairHeadroomMin
+  ) {
+    violations.push(
+      `stairHeadroom=${dimensions.stairHeadroom}m < ${INTERIOR_SCALE_METRICS.stairHeadroomMin}m (楼梯最低净空)`
+    );
+  }
+  if (
+    dimensions.doorWidth !== undefined &&
+    Number(dimensions.doorWidth) < INTERIOR_SCALE_METRICS.doorWidthMin
+  ) {
+    violations.push(
+      `doorWidth=${dimensions.doorWidth}m < ${INTERIOR_SCALE_METRICS.doorWidthMin}m (门洞最低净宽)`
+    );
+  }
+  if (
+    dimensions.doorHeight !== undefined &&
+    Number(dimensions.doorHeight) < INTERIOR_SCALE_METRICS.doorHeightMin
+  ) {
+    violations.push(
+      `doorHeight=${dimensions.doorHeight}m < ${INTERIOR_SCALE_METRICS.doorHeightMin}m (门洞最低净高)`
+    );
+  }
+
+  return {
+    valid: violations.length === 0,
+    roomType,
+    violations,
+    metrics: INTERIOR_SCALE_METRICS,
+  };
+}
+
+/**
+ * 将极近距渐变半透明因子安全应用至主角层级（支持 Three.js Object3D 或任意鸭子类型节点树）。
+ * 当 opacity >= 0.999 时自动还原每个材质原始 transparent/opacity/depthWrite，零永久污染。
+ * @param {object} rootObject - 主角根节点（支持 traverse 或 children 遍历）。
+ * @param {number} opacity - 目标不透明度（[0.08..1.0]）。
+ * @returns {{ appliedOpacity: number, affectedMaterials: number, restoredOpaque: boolean }}
+ */
+export function applyCharacterFadeOpacity(rootObject, opacity) {
+  const clampedOpacity = clampNumber(sanitizeNumber(opacity, 1), 0, 1);
+  if (!rootObject || typeof rootObject !== 'object') {
+    return { appliedOpacity: clampedOpacity, affectedMaterials: 0, restoredOpaque: clampedOpacity >= 0.999 };
+  }
+
+  const restoreOpaque = clampedOpacity >= 0.999;
+  const visitedMaterials = new Set();
+
+  const applyToMaterial = (mat) => {
+    if (!mat || typeof mat !== 'object' || visitedMaterials.has(mat)) return;
+    visitedMaterials.add(mat);
+    if (!mat.userData || typeof mat.userData !== 'object') {
+      mat.userData = {};
+    }
+    if (!mat.userData.__ftOrigFadeState) {
+      mat.userData.__ftOrigFadeState = {
+        transparent: Boolean(mat.transparent),
+        opacity: Number.isFinite(mat.opacity) ? mat.opacity : 1.0,
+        depthWrite: mat.depthWrite !== undefined ? Boolean(mat.depthWrite) : true,
+      };
+    }
+
+    if (restoreOpaque) {
+      const orig = mat.userData.__ftOrigFadeState;
+      mat.transparent = orig.transparent;
+      mat.opacity = orig.opacity;
+      if (mat.depthWrite !== undefined) {
+        mat.depthWrite = orig.depthWrite;
+      }
+      delete mat.userData.__ftOrigFadeState;
+    } else {
+      const orig = mat.userData.__ftOrigFadeState;
+      mat.transparent = true;
+      mat.opacity = Number((orig.opacity * clampedOpacity).toFixed(4));
+      if (mat.depthWrite !== undefined) {
+        mat.depthWrite = clampedOpacity >= 0.45 ? orig.depthWrite : false;
+      }
+    }
+    if ('needsUpdate' in mat) {
+      mat.needsUpdate = true;
+    }
+  };
+
+  const visitNode = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node.material)) {
+      for (let i = 0; i < node.material.length; i += 1) {
+        applyToMaterial(node.material[i]);
+      }
+    } else if (node.material) {
+      applyToMaterial(node.material);
+    }
+  };
+
+  if (typeof rootObject.traverse === 'function') {
+    rootObject.traverse(visitNode);
+  } else {
+    const stack = [rootObject];
+    while (stack.length > 0) {
+      const cur = stack.pop();
+      visitNode(cur);
+      if (Array.isArray(cur.children)) {
+        for (let i = 0; i < cur.children.length; i += 1) {
+          stack.push(cur.children[i]);
+        }
+      }
+    }
+  }
+
+  return {
+    appliedOpacity: clampedOpacity,
+    affectedMaterials: visitedMaterials.size,
+    restoredOpaque: restoreOpaque,
+  };
+}
 
 export const CAMERA_RIG_MODES = Object.freeze({
   EXPLORATION: 'exploration',
@@ -139,6 +325,36 @@ export function createThirdPersonCameraConfig(options = {}) {
     3.5
   );
 
+  const rawPullOutDelay =
+    options.pullOutDelaySec !== undefined
+      ? options.pullOutDelaySec
+      : options.wallRecoveryDelaySeconds;
+  const pullOutDelaySec = clampNumber(sanitizeNumber(rawPullOutDelay, 0.12), 0, 1.0);
+  const pullOutRecoverSpeed = Math.max(
+    0.5,
+    sanitizeNumber(options.pullOutRecoverSpeed, 10.0)
+  );
+  const narrowSpaceThreshold = clampNumber(
+    sanitizeNumber(options.narrowSpaceThreshold, INTERIOR_SCALE_METRICS.narrowSpaceCameraThresholdMeters),
+    0.6,
+    4.0
+  );
+  const fadeStartDist = clampNumber(
+    sanitizeNumber(options.fadeStartDist, INTERIOR_SCALE_METRICS.playerFadeStartDistanceMeters),
+    0.4,
+    2.5
+  );
+  const fadeMinDist = clampNumber(
+    sanitizeNumber(options.fadeMinDist, INTERIOR_SCALE_METRICS.playerFadeMinDistanceMeters),
+    0.15,
+    Math.max(0.2, fadeStartDist - 0.1)
+  );
+  const minOpacity = clampNumber(
+    sanitizeNumber(options.minOpacity, INTERIOR_SCALE_METRICS.playerFadeMinOpacity),
+    0.0,
+    0.5
+  );
+
   return Object.freeze({
     initialMode: Object.values(CAMERA_RIG_MODES).includes(options.initialMode)
       ? options.initialMode
@@ -155,19 +371,25 @@ export function createThirdPersonCameraConfig(options = {}) {
     ),
     enableMultiRaySphereApprox: options.enableMultiRaySphereApprox !== false,
     minPullbackDistanceMeters: clampNumber(
-      sanitizeNumber(options.minPullbackDistanceMeters, 0.6),
-      0.25,
+      sanitizeNumber(options.minPullbackDistanceMeters, fadeMinDist),
+      0.2,
       3.0
     ),
     pullbackInDamping: pullInDamping,
     pullInDamping,
     pullbackOutDamping: pullOutDamping,
     pullOutDamping,
-    wallRecoveryDelaySeconds: clampNumber(
-      sanitizeNumber(options.wallRecoveryDelaySeconds, 0.05),
-      0,
-      0.5
-    ),
+    wallRecoveryDelaySeconds: pullOutDelaySec,
+    pullOutDelaySec,
+    pullOutRecoverSpeed,
+    enableIndoorShoulderBias: options.enableIndoorShoulderBias !== false,
+    narrowSpaceThreshold,
+    indoorShoulderBiasX: clampNumber(sanitizeNumber(options.indoorShoulderBiasX, 0.32), -0.8, 0.8),
+    indoorShoulderBiasY: clampNumber(sanitizeNumber(options.indoorShoulderBiasY, 0.12), -0.4, 0.5),
+    indoorShoulderBiasDamping: Math.max(0, sanitizeNumber(options.indoorShoulderBiasDamping, 10.0)),
+    fadeStartDist,
+    fadeMinDist,
+    minOpacity,
     zoomDamping: Math.max(0, sanitizeNumber(options.zoomDamping, 0)),
     nearFadeStartDistanceMeters,
     nearHideDistanceMeters,
@@ -241,7 +463,9 @@ export function createThirdPersonFollowCamera(options = {}) {
   let currentDistance = desiredBaseDistance;
   let isWallPullbackActive = false;
   let lastWallBlockedDistance = null;
-  let wallClearElapsedSeconds = config.wallRecoveryDelaySeconds;
+  let wallClearElapsedSeconds = config.pullOutDelaySec;
+  let currentIndoorBiasX = 0;
+  let currentIndoorBiasY = 0;
 
   const currentPivotPosition = { x: 0, y: currentPivotHeight, z: 0 };
   const currentLookAtPosition = { x: 0, y: currentPivotHeight, z: 0 };
@@ -679,7 +903,7 @@ export function createThirdPersonFollowCamera(options = {}) {
     isWallPullbackActive = wallResult.blocked;
     lastWallBlockedDistance = wallResult.hitDistance;
 
-    // 遇墙立即钳制到阻挡物靠近主角的一侧（绝不允许残留穿墙帧）；离开墙体后经短暂防抖再按 pullOutDamping 平滑恢复视距
+    // 遇墙 1 帧瞬切到阻挡物靠近主角的一侧（绝不允许残留穿墙帧）；离开墙体后经 pullOutDelaySec 短滞回，再按 pullOutRecoverSpeed 限速平滑回弹
     if (wallResult.blocked) {
       wallClearElapsedSeconds = 0;
       const clampedTarget = Math.min(desiredDistance, wallResult.allowedDistance);
@@ -692,7 +916,7 @@ export function createThirdPersonFollowCamera(options = {}) {
             );
     } else if (desiredDistance < currentDistance) {
       // 玩家滚轮主动拉近或切换特写时立即响应，不受遮挡恢复延迟阻滞
-      wallClearElapsedSeconds = config.wallRecoveryDelaySeconds;
+      wallClearElapsedSeconds = config.pullOutDelaySec;
       currentDistance = dampValue(
         currentDistance,
         desiredDistance,
@@ -701,15 +925,42 @@ export function createThirdPersonFollowCamera(options = {}) {
       );
     } else {
       wallClearElapsedSeconds += safeDelta;
-      if (wallClearElapsedSeconds >= config.wallRecoveryDelaySeconds) {
-        currentDistance = dampValue(
+      if (wallClearElapsedSeconds >= config.pullOutDelaySec) {
+        const dampedDist = dampValue(
           currentDistance,
           desiredDistance,
           config.pullOutDamping,
           safeDelta
         );
+        const maxAllowedStep = config.pullOutRecoverSpeed * safeDelta;
+        currentDistance = Math.min(desiredDistance, currentDistance + Math.min(maxAllowedStep, Math.max(0, dampedDist - currentDistance)));
       }
     }
+
+    // 狭小空间（< narrowSpaceThreshold）平滑引入轻度右肩上方偏置（在 1.8m→fadeStartDist 区间快速过渡到位，防止主角后脑勺堵死全部视野；离开后平滑归零）
+    let targetIndoorBiasX = 0;
+    let targetIndoorBiasY = 0;
+    if (config.enableIndoorShoulderBias && currentDistance < config.narrowSpaceThreshold) {
+      const denom = Math.max(0.25, config.narrowSpaceThreshold - config.fadeStartDist);
+      const t = clampNumber((config.narrowSpaceThreshold - currentDistance) / denom, 0, 1);
+      const smoothW = t * t * (3 - 2 * t);
+      targetIndoorBiasX = config.indoorShoulderBiasX * smoothW;
+      targetIndoorBiasY = config.indoorShoulderBiasY * smoothW;
+    }
+    currentIndoorBiasX = dampValue(
+      currentIndoorBiasX,
+      targetIndoorBiasX,
+      config.indoorShoulderBiasDamping,
+      safeDelta
+    );
+    currentIndoorBiasY = dampValue(
+      currentIndoorBiasY,
+      targetIndoorBiasY,
+      config.indoorShoulderBiasDamping,
+      safeDelta
+    );
+    if (Math.abs(currentIndoorBiasX) < 1e-4 && targetIndoorBiasX === 0) currentIndoorBiasX = 0;
+    if (Math.abs(currentIndoorBiasY) < 1e-4 && targetIndoorBiasY === 0) currentIndoorBiasY = 0;
 
     // 计算零漂移创伤微震偏移
     let shakeOffsetX = 0;
@@ -722,13 +973,17 @@ export function createThirdPersonFollowCamera(options = {}) {
       traumaLevel = Math.max(0, traumaLevel - config.traumaDecayRate * safeDelta);
     }
 
-    currentCameraPosition.x =
-      shoulderPivot.x + offsetUnitX * currentDistance + rightX * shakeOffsetX;
-    currentCameraPosition.y = shoulderPivot.y + offsetUnitY * currentDistance + shakeOffsetY;
-    currentCameraPosition.z =
-      shoulderPivot.z + offsetUnitZ * currentDistance + rightZ * shakeOffsetX;
+    const effectivePivotX = shoulderPivot.x + rightX * currentIndoorBiasX;
+    const effectivePivotY = shoulderPivot.y + currentIndoorBiasY;
+    const effectivePivotZ = shoulderPivot.z + rightZ * currentIndoorBiasX;
 
-    // 计算注视点：默认严格盯紧主角躯干中心（零偏心旋转眩晕），战术/部位特写模式支持覆盖焦点或前眺
+    currentCameraPosition.x =
+      effectivePivotX + offsetUnitX * currentDistance + rightX * shakeOffsetX;
+    currentCameraPosition.y = effectivePivotY + offsetUnitY * currentDistance + shakeOffsetY;
+    currentCameraPosition.z =
+      effectivePivotZ + offsetUnitZ * currentDistance + rightZ * shakeOffsetX;
+
+    // 计算注视点：默认严格盯紧主角躯干中心（狭小空间叠加轻过肩偏移避免堵死视野）
     const activeFocus = targetState?.aimTarget || modeFocusOverride;
     const effectiveLookAhead =
       config.lookAheadMetersOverride !== null
@@ -736,11 +991,11 @@ export function createThirdPersonFollowCamera(options = {}) {
         : modeSpec.lookAheadMeters || 0;
     const desiredLookAtX = activeFocus
       ? activeFocus.x
-      : shoulderPivot.x + forwardX * effectiveLookAhead;
-    const desiredLookAtY = activeFocus ? activeFocus.y : shoulderPivot.y;
+      : effectivePivotX + forwardX * effectiveLookAhead;
+    const desiredLookAtY = activeFocus ? activeFocus.y : effectivePivotY;
     const desiredLookAtZ = activeFocus
       ? activeFocus.z
-      : shoulderPivot.z + forwardZ * effectiveLookAhead;
+      : effectivePivotZ + forwardZ * effectiveLookAhead;
 
     const lookAtDamping = effectiveFollowDamping <= 0 ? 0 : effectiveFollowDamping * 1.25;
     currentLookAtPosition.x = dampValue(
@@ -774,6 +1029,14 @@ export function createThirdPersonFollowCamera(options = {}) {
     );
   }
 
+  function computePlayerFadeOpacity() {
+    if (currentDistance >= config.fadeStartDist) return 1.0;
+    if (currentDistance <= config.fadeMinDist) return config.minOpacity;
+    const span = Math.max(1e-4, config.fadeStartDist - config.fadeMinDist);
+    const t = clampNumber((currentDistance - config.fadeMinDist) / span, 0, 1);
+    return Number((config.minOpacity + (1.0 - config.minOpacity) * t).toFixed(4));
+  }
+
   function getSnapshot(
     forwardX = Math.sin(currentYawRadians),
     forwardZ = Math.cos(currentYawRadians),
@@ -781,6 +1044,7 @@ export function createThirdPersonFollowCamera(options = {}) {
     rightZ = Math.sin(currentYawRadians)
   ) {
     const characterOpacityHint = computeCharacterOpacityHint();
+    const playerFadeOpacity = computePlayerFadeOpacity();
     return {
       mode: currentMode,
       mountPreset: activeMountPresetName,
@@ -791,10 +1055,16 @@ export function createThirdPersonFollowCamera(options = {}) {
       desiredBaseDistance,
       currentPivotHeight,
       currentShoulderOffset,
+      indoorShoulderBias: {
+        x: Number(currentIndoorBiasX.toFixed(4)),
+        y: Number(currentIndoorBiasY.toFixed(4)),
+        active: currentIndoorBiasX > 1e-3 || currentIndoorBiasY > 1e-3,
+      },
       currentFovDegrees,
       isWallPullbackActive,
       wallBlockedDistance: lastWallBlockedDistance,
       characterOpacityHint,
+      playerFadeOpacity,
       shouldHideCharacter: currentDistance < config.nearHideDistanceMeters,
       traumaLevel,
       cameraPosition: { ...currentCameraPosition },

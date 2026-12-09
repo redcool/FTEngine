@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine 全模块实机演示大厅（Demo Hub · 18 Demos）</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080d14;
+      --panel: #101826;
+      --border: #24364d;
+      --accent: #38bdf8;
+      --ok: #34d399;
+      --amber: #f59e0b;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(circle at top right, #112238 0%, var(--bg) 52%);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+      padding: 28px 24px 48px;
+    }
+    .wrap {
+      max-width: 1220px;
+      margin: 0 auto;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 24px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 24px;
+      color: var(--accent);
+      letter-spacing: 0.02em;
+    }
+    .badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      background: rgba(52, 211, 153, 0.14);
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      color: var(--ok);
+    }
+    .sub {
+      color: var(--muted);
+      font-size: 13px;
+      margin: 6px 0 0;
+    }
+    h2 {
+      margin: 26px 0 12px;
+      font-size: 15px;
+      color: var(--amber);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+      gap: 14px;
+    }
+    a.card {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 15px 16px;
+      border-radius: 10px;
+      background: rgba(16, 24, 38, 0.9);
+      border: 1px solid var(--border);
+      color: inherit;
+      text-decoration: none;
+      transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+    }
+    a.card:hover {
+      transform: translateY(-2px);
+      border-color: var(--accent);
+      background: rgba(20, 34, 54, 0.96);
+    }
+    .card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .card-title {
+      font-size: 15px;
+      font-weight: 600;
+      color: #f8fafc;
+    }
+    .ver {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+      color: var(--accent);
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      padding: 2px 7px;
+      border-radius: 6px;
+      white-space: nowrap;
+    }
+    .desc {
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--muted);
+      margin: 0;
+    }
+    .path {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+      color: #64748b;
+    }
+    footer {
+      margin-top: 34px;
+      padding-top: 16px;
+      border-top: 1px solid rgba(148, 163, 184, 0.16);
+      font-size: 12px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
+        <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
+      </div>
+      <span class="badge">v0.0.1.20 · 19 个实机 Demo · 80/80 单测全绿</span>
+    </header>
+
+    <h2>一、大世界渲染与寻路架构（决策 #41~42 · Phase A → E）</h2>
+    <div class="grid">
+      <a class="card" href="./scene-spatial-hff-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">Phase A · 统一空间底盘与层次流场</span><span class="ver">v0.0.1.16</span></div>
+        <p class="desc">32B 线性 Flat BVH + 4m/16m/64m 三尺度网格 + Zone/Portal 门洞 + 1km 500 群怪层次化 FlowField。</p>
+        <div class="path">examples/scene-spatial-hff-demo.html</div>
+      </a>
+      <a class="card" href="./ft-pbr-ktx2-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">Phase B · FT_PBR 双轨与 KTX2 Mip 流式</span><span class="ver">v0.0.1.17</span></div>
+        <p class="desc">6 套 Uber-Shader 族、修正 Charlie 布料、能量守恒 ThinFilm、64B MaterialTable 与 KTX2 三轨转码（-75% 显存）。</p>
+        <div class="path">examples/ft-pbr-ktx2-demo.html</div>
+      </a>
+      <a class="card" href="./world-scale-phase-c-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">Phase C · 三环流式 + 0-DC CSM + 万棵植被</span><span class="ver">v0.0.1.18</span></div>
+        <p class="desc">近全精/中 HLOD/远 5km 地标、太阳静止 0 DrawCall 静态 CSM 阴影、0~60m 万棵程序化草石散布。</p>
+        <div class="path">examples/world-scale-phase-c-demo.html</div>
+      </a>
+      <a class="card" href="./world-scale-phase-d-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">Phase D · 二级剔除 + 128×64 软光栅 + 地表 RVT</span><span class="ver">v0.0.1.19</span></div>
+        <p class="desc">Flat BVH→Meshlet 剔除、城墙后 73.3% 剪枝与 Two-Phase 0 闪帧、8 层地表 RVT 永久弹坑车辙与 4 轮显存 +0/+0。</p>
+        <div class="path">examples/world-scale-phase-d-demo.html</div>
+      </a>
+      <a class="card" href="./interior-exploration-phase-e-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">Phase E · 老头环模式真室内 + 3 层废楼 2.5D 寻路</span><span class="ver">v0.0.1.20</span></div>
+        <p class="desc">保留实体屋顶、狭小空间轻过肩/近距渐隐/瞬切滞回三件套、3 层废楼跨楼梯 Portal 寻路与随身提灯补光。</p>
+        <div class="path">examples/interior-exploration-phase-e-demo.html</div>
+      </a>
+    </div>
+
+    <h2>二、角色控制、相机、骨骼动画与攀爬</h2>
+    <div class="grid">
+      <a class="card" href="./souls-controller-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">魂系第三人称摄影机与角色控制器</span><span class="ver">v0.0.1.7</span></div>
+        <p class="desc">5 射线防穿墙 1 帧切入、滚轮缩放记忆、翻滚曲线根治滑步、梯子正倒冻三态、贴地与武器手心挂点。</p>
+        <div class="path">examples/souls-controller-demo.html</div>
+      </a>
+      <a class="card" href="./character-camera-rig-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">Xeno 第三人称相机 + 71 骨机甲驱动</span><span class="ver">v0.0.1.2</span></div>
+        <p class="desc">徒步/机甲高度切换、战术轨道/部位瞄准三态镜头、SkinnedModelCloner 与 71 骨机甲/50 骨人形驱动。</p>
+        <div class="path">examples/character-camera-rig-demo.html</div>
+      </a>
+      <a class="card" href="./rpg-combat-actions-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">跑步无卡顿 + 16 战斗动作 + 头顶状态条</span><span class="ver">v0.0.1.15</span></div>
+        <p class="desc">根治跑步循环顿挫、71 骨机甲全套 16 战斗动作通道与通用世界空间头顶名牌/迷你 HP-EN-HT 过热条。</p>
+        <div class="path">examples/rpg-combat-actions-demo.html</div>
+      </a>
+      <a class="card" href="./traversal-optics-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">攀爬翻越 + 哨塔光学变焦测距</span><span class="ver">v0.0.1.3</span></div>
+        <p class="desc">梯子攀爬/速降、矮台翻越、1×/2.5×/5× 光学变焦 MIL-05 标定与四源 IControlInput 16B 输入解耦。</p>
+        <div class="path">examples/traversal-optics-demo.html</div>
+      </a>
+    </div>
+
+    <h2>三、可视化编辑器、剧情引擎与 Prefab 装配</h2>
+    <div class="grid">
+      <a class="card" href="./ft-editor-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">FTEditor Phase 1 可视化编辑器</span><span class="ver">v0.0.1.13</span></div>
+        <p class="desc">Unity 风格 Scene / FTInspector / Prefab 独立舞台、右手试握预览与 Undo/Redo。</p>
+        <div class="path">examples/ft-editor-demo.html</div>
+      </a>
+      <a class="card" href="./ft-story-editor-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">FTStoryRuntime + Story 轻量剧情编辑器</span><span class="ver">v0.0.1.14</span></div>
+        <p class="desc">配置化剧情驱动引擎 + FTEditor 第 4 标签页 Story 卡片流编排与张远 3 人/陈姐接应实演。</p>
+        <div class="path">examples/ft-story-editor-demo.html</div>
+      </a>
+      <a class="card" href="./prefab-assembly-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">Unity 风格通用 Prefab 装配系统</span><span class="ver">v0.0.1.6</span></div>
+        <p class="desc">Prefab 强门禁校验、高度感知家具碰撞、骨骼动画播放、DoubleSide 防破面与右键弹窗拦截。</p>
+        <div class="path">examples/prefab-assembly-demo.html</div>
+      </a>
+    </div>
+
+    <h2>四、渲染管线、特效与程序化资产</h2>
+    <div class="grid">
+      <a class="card" href="./gpu-driven-meshlet-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">GPU-Driven Meshlet 三期完整管线</span><span class="ver">v0.0.1.8</span></div>
+        <p class="desc">64-Tri Meshlet 切片、WGSL Compute + drawIndirect、Hi-Z、WBOIT 透明与千人群怪 GPU 蒙皮。</p>
+        <div class="path">examples/gpu-driven-meshlet-demo.html</div>
+      </a>
+      <a class="card" href="./box-render-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">BoxRender（BoxLight + 5-tap 深度法线）</span><span class="ver">v0.0.1.1</span></div>
+        <p class="desc">全屏/局部体积光照、改良 5-tap 深度法线抗剪影伪影与单 Pass 五合一 BoxPostEffects 后效盒。</p>
+        <div class="path">examples/box-render-demo.html</div>
+      </a>
+      <a class="card" href="./vfx-runtime-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">共享池化 VFX 与四参废土做旧材质</span><span class="ver">v0.0.1.9</span></div>
+        <p class="desc">SharedVfxPool 5 池 10 轮连发显存 +0/+0、冷铁跳弹隔离与共享图集单单位独立受击闪白。</p>
+        <div class="path">examples/vfx-runtime-demo.html</div>
+      </a>
+      <a class="card" href="./procedural-assets-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">程序化废土几何与 PBR 纹理蓝图</span><span class="ver">v0.0.1.4</span></div>
+        <p class="desc">确定性无缝 PBR 磨损法线纹理、5 类废土几何与 JSON 参数化低 DrawCall 蓝图拼装。</p>
+        <div class="path">examples/procedural-assets-demo.html</div>
+      </a>
+    </div>
+
+    <h2>五、物理、AI 寻路与本地 2P 分屏时间轴</h2>
+    <div class="grid">
+      <a class="card" href="./physics-kit-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">120km/h 高速 CCD 与穿甲跳弹物理</span><span class="ver">v0.0.1.10</span></div>
+        <p class="desc">胶囊/15 轴 SAT 旋转 OBB/射线、120km/h 撞 0.25m 薄墙零隧穿子步 CCD 与等效斜甲跳弹。</p>
+        <div class="path">examples/physics-kit-demo.html</div>
+      </a>
+      <a class="card" href="./ai-kit-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">四主角 3 队友协战 AI + A* + FlowField</span><span class="ver">v0.0.1.11</span></div>
+        <p class="desc">确定性 FSM/BT、换队长 3 队友协战模板、8 方向防穿角 A* 避火区与 180+ 群怪流场寻路。</p>
+        <div class="path">examples/ai-kit-demo.html</div>
+      </a>
+      <a class="card" href="./splitscreen-ui-timeline-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">本地 2P 双视口 + UI 焦点栈 + 动作时间轴</span><span class="ver">v0.0.1.12</span></div>
+        <p class="desc">1P↔2P 零缝隙 Scissor 双视口、五级模态 UI 焦点栈与确定性判定窗/顿帧/取消窗动作时间轴。</p>
+        <div class="path">examples/splitscreen-ui-timeline-demo.html</div>
+      </a>
+    </div>
+
+    <footer>
+      提示：如需关闭本地静态验证服务，直接关闭启动脚本的黑色命令行窗口（或按 <code>Ctrl+C</code>）即可。
+    </footer>
+  </div>
+</body>
+</html>

@@ -16,6 +16,7 @@ const MIME_TYPE_BY_EXTENSION = Object.freeze({
   '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
   '.glb': 'model/gltf-binary',
+  '.ktx2': 'image/ktx2',
   '.bin': 'application/octet-stream',
 });
 
@@ -96,7 +97,7 @@ const server = http.createServer(async (request, response) => {
 
     const relativePath =
       requestUrl.pathname === '/'
-        ? 'examples/box-render-demo.html'
+        ? 'examples/index.html'
         : decodeURIComponent(requestUrl.pathname).replace(/^\/+/, '');
     const resolvedPath = path.resolve(engineRootDirectory, relativePath);
 
@@ -122,6 +123,6 @@ const server = http.createServer(async (request, response) => {
 
 server.listen(listenPort, '127.0.0.1', () => {
   process.stdout.write(
-    `FTEngine examples server ready at http://127.0.0.1:${listenPort}/examples/character-camera-rig-demo.html (noCommercial=${noCommercialMode})\n`
+    `FTEngine examples server ready at http://127.0.0.1:${listenPort}/ (Demo Hub, noCommercial=${noCommercialMode})\n`
   );
 });

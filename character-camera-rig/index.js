@@ -5,3 +5,4 @@ export * from './SkinnedModelCloner.js';
 export * from './BipedalMechAnimator.js';
 export * from './WalkableSurfaceResolver.js';
 export * from './HumanoidAnimationClipPlayer.js';
+export * from './ExplorerLanternLightRig.js';
