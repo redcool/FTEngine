@@ -6,6 +6,46 @@
 //   4. 内置 4 套核心程序化骨骼态：idle（呼吸/液压重心）、walk/run（真双足交替迈步+骨盆颠簸侧倾+反相摆臂）、torsoAim（上身独立炮塔追踪）、recoil（开火炮臂后坐力回弹）。
 
 /**
+ * 71 骨双足机甲与人形通用战斗动作通道常量（决策 #39）。
+ */
+export const MECH_COMBAT_ACTIONS = Object.freeze({
+  ATTACK_LEFT_1: 'attack_left_1',
+  ATTACK_LEFT_2: 'attack_left_2',
+  ATTACK_LEFT_3: 'attack_left_3',
+  ATTACK_RIGHT_1: 'attack_right_1',
+  ATTACK_RIGHT_2: 'attack_right_2',
+  ATTACK_RIGHT_3: 'attack_right_3',
+  ATTACK_SHOULDER_CANNON: 'attack_shoulder_cannon',
+  HIT_LIGHT: 'hit_light',
+  HIT_HEAVY: 'hit_heavy',
+  KNOCKDOWN_DEATH: 'knockdown_death',
+  REVIVE_STANDUP: 'revive_standup',
+  COMBAT_IDLE_STRESSED: 'combat_idle_stressed',
+  USE_ITEM: 'use_item',
+  GUARD_BRACE: 'guard_brace',
+  EVADE_STEP: 'evade_step',
+  VICTORY_POSE: 'victory_pose',
+});
+
+const MECH_COMBAT_DURATIONS = Object.freeze({
+  attack_left_1: 0.56,
+  attack_left_2: 0.66,
+  attack_left_3: 0.84,
+  attack_right_1: 0.56,
+  attack_right_2: 0.7,
+  attack_right_3: 0.9,
+  attack_shoulder_cannon: 1.05,
+  hit_light: 0.36,
+  hit_heavy: 0.65,
+  knockdown_death: 0.9,
+  revive_standup: 0.95,
+  use_item: 0.85,
+  guard_brace: 0.65,
+  evade_step: 0.48,
+  victory_pose: 1.2,
+});
+
+/**
  * 71 骨 Synty 双足机甲（SM_Veh_Mech_01~06）实测骨骼轴向预设（对齐 synty-mech-71bone-rig-map.json）。
  */
 export const DEFAULT_SYNTY_MECH_71_RIG_PROFILE = Object.freeze({
@@ -744,6 +784,254 @@ export function createBipedalMechAnimator(rootObject, options = {}) {
     chestKick: { value: 0, velocity: 0 },
   };
 
+  // 全套战斗动作通道与持续战斗架势状态（零破坏既有待机/行走驱动）
+  const combatStance = {
+    stressed: false,
+    guarding: false,
+    downed: false,
+  };
+  let activeCombatAction = null;
+
+  function triggerCombatAction(actionType, actionOptions = {}) {
+    const type = String(actionType || '');
+    if (!Object.values(MECH_COMBAT_ACTIONS).includes(type)) return false;
+
+    if (type === MECH_COMBAT_ACTIONS.COMBAT_IDLE_STRESSED) {
+      combatStance.stressed = true;
+      return true;
+    }
+
+    const isKnockdown = type === MECH_COMBAT_ACTIONS.KNOCKDOWN_DEATH;
+    const isRevive = type === MECH_COMBAT_ACTIONS.REVIVE_STANDUP;
+    const durationSec = Math.max(
+      0.1,
+      sanitizeFinite(actionOptions.durationSec, MECH_COMBAT_DURATIONS[type] || 0.65)
+    );
+
+    if (isKnockdown) combatStance.downed = true;
+    if (isRevive) combatStance.downed = false;
+
+    activeCombatAction = {
+      type,
+      elapsed: 0,
+      durationSec,
+      clampWhenFinished:
+        actionOptions.clampWhenFinished !== undefined ? Boolean(actionOptions.clampWhenFinished) : isKnockdown,
+      intensity: clampScalar(sanitizeFinite(actionOptions.intensity, 1.0), 0.3, 1.6),
+      onComplete: typeof actionOptions.onComplete === 'function' ? actionOptions.onComplete : null,
+      completedNotified: false,
+    };
+
+    if (type === MECH_COMBAT_ACTIONS.ATTACK_SHOULDER_CANNON) {
+      triggerRecoil('both', 1.35 * activeCombatAction.intensity);
+    } else if (type === MECH_COMBAT_ACTIONS.ATTACK_LEFT_2) {
+      triggerRecoil('left', 1.0 * activeCombatAction.intensity);
+    } else if (type === MECH_COMBAT_ACTIONS.ATTACK_RIGHT_2) {
+      triggerRecoil('right', 1.15 * activeCombatAction.intensity);
+    }
+    return true;
+  }
+
+  function setCombatStance(patch = {}) {
+    if (patch.stressed !== undefined) combatStance.stressed = Boolean(patch.stressed);
+    if (patch.guarding !== undefined) combatStance.guarding = Boolean(patch.guarding);
+    if (patch.downed !== undefined) {
+      combatStance.downed = Boolean(patch.downed);
+      if (!combatStance.downed && activeCombatAction?.type === MECH_COMBAT_ACTIONS.KNOCKDOWN_DEATH) {
+        activeCombatAction = null;
+      }
+    }
+    return { ...combatStance };
+  }
+
+  function evaluateCombatOverlay(deltaSeconds) {
+    const out = {
+      hipY: 0,
+      hipX: 0,
+      hipZ: 0,
+      hipPitch: 0,
+      hipRoll: 0,
+      spineYaw: 0,
+      spinePitch: 0,
+      headPitch: 0,
+      leftThigh: 0,
+      rightThigh: 0,
+      leftKnee: 0,
+      rightKnee: 0,
+      leftArmPitch: 0,
+      rightArmPitch: 0,
+      leftElbow: 0,
+      rightElbow: 0,
+    };
+
+    // 1. 持续战斗架势叠加（残血/高热 HT>=80% 轻度颤抖、架盾防姿、持续倒机定格）
+    if (combatStance.stressed) {
+      const tremor = Math.sin(idleTimeSeconds * 16.0) * 0.035;
+      out.hipY -= isHumanoidArchetype ? 0.04 : 0.09;
+      out.spinePitch += 0.14 + tremor * 0.6;
+      out.hipRoll += tremor;
+      out.leftElbow += 0.22;
+      out.rightElbow += 0.22;
+    }
+    if (combatStance.guarding) {
+      out.hipY -= isHumanoidArchetype ? 0.08 : 0.16;
+      out.spinePitch += 0.16;
+      out.spineYaw -= 0.26;
+      out.leftArmPitch += 0.92;
+      out.leftElbow += 0.85;
+      out.leftKnee += 0.28;
+      out.rightKnee += 0.24;
+    }
+
+    if (!activeCombatAction) {
+      if (combatStance.downed) {
+        out.hipY -= isHumanoidArchetype ? 0.48 : 0.82;
+        out.hipPitch += 0.68;
+        out.spinePitch += 0.42;
+        out.headPitch += 0.35;
+        out.leftThigh += 0.72;
+        out.rightThigh += 0.72;
+        out.leftKnee += 1.38;
+        out.rightKnee += 1.38;
+        out.leftArmPitch -= 0.28;
+        out.rightArmPitch -= 0.28;
+      }
+      return out;
+    }
+
+    activeCombatAction.elapsed += deltaSeconds;
+    const rawT = activeCombatAction.elapsed / activeCombatAction.durationSec;
+    const t = clampScalar(rawT, 0, 1);
+    const k = activeCombatAction.intensity;
+    const bell = Math.sin(t * Math.PI);
+    const strike = t < 0.38 ? Math.sin((t / 0.38) * Math.PI * 0.5) : Math.cos(((t - 0.38) / 0.62) * Math.PI * 0.5);
+    const smoothIn = t * t * (3 - 2 * t);
+    const type = activeCombatAction.type;
+
+    if (type === MECH_COMBAT_ACTIONS.ATTACK_LEFT_1) {
+      // 左臂横扫
+      out.spineYaw -= (0.45 * Math.sin(t * Math.PI * 2)) * k;
+      out.leftArmPitch += (0.95 * bell) * k;
+      out.leftElbow += (0.52 * bell) * k;
+    } else if (type === MECH_COMBAT_ACTIONS.ATTACK_LEFT_2) {
+      // 左臂抬炮点射
+      out.leftArmPitch += (1.28 * strike) * k;
+      out.leftElbow += (0.28 * strike) * k;
+      out.spineYaw -= 0.22 * strike * k;
+    } else if (type === MECH_COMBAT_ACTIONS.ATTACK_LEFT_3) {
+      // 左臂重砸
+      const slam = t < 0.45 ? 1.55 * (t / 0.45) : 1.55 - 1.9 * ((t - 0.45) / 0.55);
+      out.leftArmPitch += slam * k;
+      out.spinePitch += (t > 0.45 ? 0.34 * Math.sin(((t - 0.45) / 0.55) * Math.PI) : -0.18 * (t / 0.45)) * k;
+      out.hipY -= (t > 0.45 ? 0.16 * Math.sin(((t - 0.45) / 0.55) * Math.PI) : 0) * k;
+    } else if (type === MECH_COMBAT_ACTIONS.ATTACK_RIGHT_1) {
+      // 右臂平劈
+      out.spineYaw += (0.48 * Math.sin(t * Math.PI * 2)) * k;
+      out.rightArmPitch += (1.02 * bell) * k;
+      out.rightElbow += (0.48 * bell) * k;
+    } else if (type === MECH_COMBAT_ACTIONS.ATTACK_RIGHT_2) {
+      // 右臂主炮后坐
+      out.rightArmPitch += (1.32 * strike) * k;
+      out.rightElbow += (0.26 * strike) * k;
+      out.spineYaw += 0.24 * strike * k;
+      out.spinePitch -= 0.16 * bell * k;
+    } else if (type === MECH_COMBAT_ACTIONS.ATTACK_RIGHT_3) {
+      // 右臂蓄力重击
+      const heavy = t < 0.48 ? 1.65 * (t / 0.48) : 1.65 - 2.05 * ((t - 0.48) / 0.52);
+      out.rightArmPitch += heavy * k;
+      out.spineYaw += (t < 0.48 ? -0.35 : 0.42) * bell * k;
+      out.spinePitch += (t > 0.48 ? 0.36 * Math.sin(((t - 0.48) / 0.52) * Math.PI) : -0.2) * k;
+    } else if (type === MECH_COMBAT_ACTIONS.ATTACK_SHOULDER_CANNON) {
+      // 全身微蹲扎马 + 双肩火炮齐射全身向后顿挫缓冲后坐力冲击
+      const brace = Math.sin(t * Math.PI);
+      const kick = t > 0.28 && t < 0.72 ? Math.sin(((t - 0.28) / 0.44) * Math.PI) : 0;
+      out.hipY -= (isHumanoidArchetype ? 0.18 : 0.34) * brace * k;
+      out.hipZ -= (isHumanoidArchetype ? 0.12 : 0.24) * kick * k;
+      out.leftKnee += 0.56 * brace * k;
+      out.rightKnee += 0.56 * brace * k;
+      out.leftThigh += 0.34 * brace * k;
+      out.rightThigh += 0.34 * brace * k;
+      out.spinePitch += (0.18 * brace - 0.42 * kick) * k;
+      out.leftArmPitch += (0.72 * brace - 0.36 * kick) * k;
+      out.rightArmPitch += (0.72 * brace - 0.36 * kick) * k;
+      out.leftElbow += 0.65 * brace * k;
+      out.rightElbow += 0.65 * brace * k;
+    } else if (type === MECH_COMBAT_ACTIONS.HIT_LIGHT) {
+      // 0 伤/跳弹小幅缩肩硬抗
+      out.spinePitch -= 0.16 * bell * k;
+      out.hipRoll += 0.12 * bell * k;
+      out.leftElbow += 0.3 * bell * k;
+      out.rightElbow += 0.3 * bell * k;
+    } else if (type === MECH_COMBAT_ACTIONS.HIT_HEAVY) {
+      // 重创/破部位大幅后仰踉跄
+      out.hipY -= (isHumanoidArchetype ? 0.14 : 0.26) * bell * k;
+      out.hipZ -= (isHumanoidArchetype ? 0.16 : 0.3) * bell * k;
+      out.spinePitch -= 0.48 * bell * k;
+      out.spineYaw += 0.38 * bell * k;
+      out.headPitch -= 0.35 * bell * k;
+      out.leftArmPitch += 0.45 * bell * k;
+      out.rightArmPitch -= 0.35 * bell * k;
+    } else if (type === MECH_COMBAT_ACTIONS.KNOCKDOWN_DEATH) {
+      // 双膝跪地 + 机身前倾 + 垂臂定格倒机
+      out.hipY -= (isHumanoidArchetype ? 0.48 : 0.82) * smoothIn;
+      out.hipPitch += 0.68 * smoothIn;
+      out.spinePitch += 0.42 * smoothIn;
+      out.headPitch += 0.35 * smoothIn;
+      out.leftThigh += 0.72 * smoothIn;
+      out.rightThigh += 0.72 * smoothIn;
+      out.leftKnee += 1.38 * smoothIn;
+      out.rightKnee += 1.38 * smoothIn;
+      out.leftArmPitch -= 0.28 * smoothIn;
+      out.rightArmPitch -= 0.28 * smoothIn;
+    } else if (type === MECH_COMBAT_ACTIONS.REVIVE_STANDUP) {
+      // 液压抬身从倒机态平滑重启归位
+      const remain = 1 - smoothIn;
+      out.hipY -= (isHumanoidArchetype ? 0.48 : 0.82) * remain;
+      out.hipPitch += 0.68 * remain;
+      out.spinePitch += 0.42 * remain;
+      out.leftThigh += 0.72 * remain;
+      out.rightThigh += 0.72 * remain;
+      out.leftKnee += 1.38 * remain;
+      out.rightKnee += 1.38 * remain;
+    } else if (type === MECH_COMBAT_ACTIONS.USE_ITEM) {
+      out.leftArmPitch += 0.86 * bell * k;
+      out.leftElbow += 1.05 * bell * k;
+      out.headPitch += 0.24 * bell * k;
+    } else if (type === MECH_COMBAT_ACTIONS.GUARD_BRACE) {
+      out.hipY -= (isHumanoidArchetype ? 0.1 : 0.2) * bell * k;
+      out.spinePitch += 0.2 * bell * k;
+      out.spineYaw -= 0.32 * bell * k;
+      out.leftArmPitch += 1.05 * bell * k;
+      out.leftElbow += 0.92 * bell * k;
+      out.leftKnee += 0.32 * bell * k;
+      out.rightKnee += 0.28 * bell * k;
+    } else if (type === MECH_COMBAT_ACTIONS.EVADE_STEP) {
+      out.hipX += (isHumanoidArchetype ? 0.38 : 0.55) * bell * k;
+      out.hipRoll -= 0.22 * bell * k;
+      out.leftKnee += 0.42 * bell * k;
+      out.rightThigh -= 0.35 * bell * k;
+    } else if (type === MECH_COMBAT_ACTIONS.VICTORY_POSE) {
+      out.rightArmPitch += 1.65 * bell * k;
+      out.rightElbow += 0.35 * bell * k;
+      out.spinePitch -= 0.16 * bell * k;
+      out.headPitch -= 0.18 * bell * k;
+    }
+
+    if (rawT >= 1) {
+      if (activeCombatAction.clampWhenFinished) {
+        if (!activeCombatAction.completedNotified) {
+          activeCombatAction.completedNotified = true;
+          activeCombatAction.onComplete?.({ action: activeCombatAction.type, clamped: true });
+        }
+      } else {
+        const doneAction = activeCombatAction;
+        activeCombatAction = null;
+        doneAction.onComplete?.({ action: doneAction.type, clamped: false });
+      }
+    }
+    return out;
+  }
+
   function stepSpring(state, stiffness, dampingRatio, deltaSeconds) {
     if (Math.abs(state.value) < 1e-4 && Math.abs(state.velocity) < 1e-4) {
       state.value = 0;
@@ -798,6 +1086,10 @@ export function createBipedalMechAnimator(rootObject, options = {}) {
     recoilState.right.velocity = 0;
     recoilState.chestKick.value = 0;
     recoilState.chestKick.velocity = 0;
+    activeCombatAction = null;
+    combatStance.stressed = false;
+    combatStance.guarding = false;
+    combatStance.downed = false;
 
     for (const binding of Object.values(boundSlots)) {
       applyBoneLocalRotations(binding, []);
@@ -846,77 +1138,83 @@ export function createBipedalMechAnimator(rootObject, options = {}) {
       walkPhaseRadians = (walkPhaseRadians + safeDelta * effectiveFrequency * Math.PI * 2) % (Math.PI * 2);
     }
 
-    // 推进炮臂与胸甲后坐力阻尼弹簧
+    // 推进炮臂与胸甲后坐力阻尼弹簧 + 全套战斗动作通道
     stepSpring(recoilState.left, 165, 0.68, safeDelta);
     stepSpring(recoilState.right, 165, 0.68, safeDelta);
     stepSpring(recoilState.chestKick, 130, 0.72, safeDelta);
+    const combat = evaluateCombatOverlay(safeDelta);
 
     const axes = profile.axes;
     const strideSin = Math.sin(walkPhaseRadians);
     const strideCos = Math.cos(walkPhaseRadians);
     const breathWave = Math.sin(idleTimeSeconds * (isHumanoidArchetype ? 2.4 : 1.7));
 
-    // 1. 骨盆（Hips）：待机液压呼吸 + 行走双频上下颠簸 + 左右侧倾与微微扭转
+    // 1. 骨盆（Hips）：待机液压呼吸 + 行走双频上下颠簸 + 战斗动作重心沉降/侧滑/后坐
     const idleBobMeters = breathWave * (isHumanoidArchetype ? 0.012 : 0.032) * (1 - currentMoveBlend * 0.5);
     const walkBobMeters = Math.abs(strideSin) * hipBobMeters * currentMoveBlend;
-    const totalHipDeltaY = (idleBobMeters + walkBobMeters) * metersToBonePositionScale;
+    const totalHipDeltaY = (idleBobMeters + walkBobMeters + combat.hipY) * metersToBonePositionScale;
+    const totalHipDeltaX = combat.hipX * metersToBonePositionScale;
+    const totalHipDeltaZ = combat.hipZ * metersToBonePositionScale;
 
     if (boundSlots.hips && boundSlots.hips.bone.position) {
       const restPos = boundSlots.hips.restPosition;
+      const nextX = restPos.x + totalHipDeltaX;
       const nextY = restPos.y + totalHipDeltaY;
+      const nextZ = restPos.z + totalHipDeltaZ;
       if (typeof boundSlots.hips.bone.position.set === 'function') {
-        boundSlots.hips.bone.position.set(restPos.x, nextY, restPos.z);
+        boundSlots.hips.bone.position.set(nextX, nextY, nextZ);
       } else {
-        boundSlots.hips.bone.position.x = restPos.x;
+        boundSlots.hips.bone.position.x = nextX;
         boundSlots.hips.bone.position.y = nextY;
-        boundSlots.hips.bone.position.z = restPos.z;
+        boundSlots.hips.bone.position.z = nextZ;
       }
     }
 
-    const hipRollRadians = strideSin * 0.055 * currentMoveBlend;
+    const hipRollRadians = strideSin * 0.055 * currentMoveBlend + combat.hipRoll;
     const hipYawRadians = -strideSin * 0.08 * currentMoveBlend;
-    const hipPitchRadians = 0.04 * currentMoveBlend + breathWave * 0.012;
+    const hipPitchRadians = 0.04 * currentMoveBlend + breathWave * 0.012 + combat.hipPitch;
     applyBoneLocalRotations(boundSlots.hips, [
       { axisSpec: axes.hips?.yawLeft, angleRadians: hipYawRadians },
       { axisSpec: axes.hips?.pitchForward, angleRadians: hipPitchRadians },
       { axisSpec: axes.hips?.rollRight, angleRadians: hipRollRadians },
     ]);
 
-    // 2. 脊柱与胸甲炮塔（Spine_01 / Spine_02 / Spine_03 / Head）：独立上身追踪 + 行走反相自然微扭 + 开火微仰后坐
+    // 2. 脊柱与胸甲炮塔（Spine_01 / Spine_02 / Spine_03 / Head）：独立上身追踪 + 行走反相自然微扭 + 开火/战斗叠加
     const chestRecoilPitch = -clampScalar(recoilState.chestKick.value, -0.35, 0.35) * 0.42;
     const walkCounterTwist = isHumanoidArchetype ? strideSin * 0.12 * currentMoveBlend : 0;
-    const effectiveSpineYaw = currentTorsoYawRadians + walkCounterTwist;
+    const effectiveSpineYaw = currentTorsoYawRadians + walkCounterTwist + combat.spineYaw;
+    const effectiveSpinePitch = currentTorsoPitchRadians + combat.spinePitch;
     applyBoneLocalRotations(boundSlots.spine1, [
       { axisSpec: axes.spine1?.yawLeft, angleRadians: effectiveSpineYaw * 0.25 },
       {
         axisSpec: axes.spine1?.pitchForward,
-        angleRadians: currentTorsoPitchRadians * 0.25 + chestRecoilPitch * 0.35 + breathWave * 0.015,
+        angleRadians: effectiveSpinePitch * 0.25 + chestRecoilPitch * 0.35 + breathWave * 0.015,
       },
     ]);
     applyBoneLocalRotations(boundSlots.spine2, [
       { axisSpec: axes.spine2?.yawLeft, angleRadians: effectiveSpineYaw * 0.35 },
       {
         axisSpec: axes.spine2?.pitchForward,
-        angleRadians: currentTorsoPitchRadians * 0.35 + chestRecoilPitch * 0.45,
+        angleRadians: effectiveSpinePitch * 0.35 + chestRecoilPitch * 0.45,
       },
     ]);
     applyBoneLocalRotations(boundSlots.chest, [
       { axisSpec: axes.chest?.yawLeft, angleRadians: effectiveSpineYaw * 0.4 },
       {
         axisSpec: axes.chest?.pitchForward,
-        angleRadians: currentTorsoPitchRadians * 0.4 + chestRecoilPitch * 0.55,
+        angleRadians: effectiveSpinePitch * 0.4 + chestRecoilPitch * 0.55,
       },
     ]);
     applyBoneLocalRotations(boundSlots.head, [
       { axisSpec: axes.head?.yawLeft, angleRadians: currentTorsoYawRadians * 0.22 - walkCounterTwist * 0.35 },
-      { axisSpec: axes.head?.pitchForward, angleRadians: currentTorsoPitchRadians * 0.2 },
+      { axisSpec: axes.head?.pitchForward, angleRadians: currentTorsoPitchRadians * 0.2 + combat.headPitch },
     ]);
 
-    // 3. 双腿交替真迈步（左腿 phase，右腿 phase + PI；膝盖仅在迈步抬腿相向后弯曲，严禁反折）
-    const leftThighAngle = strideSin * maxStrideRadians * currentMoveBlend;
-    const rightThighAngle = -strideSin * maxStrideRadians * currentMoveBlend;
-    const leftKneeBend = Math.max(0, strideCos * 0.72 + 0.14) * maxStrideRadians * 1.15 * currentMoveBlend;
-    const rightKneeBend = Math.max(0, -strideCos * 0.72 + 0.14) * maxStrideRadians * 1.15 * currentMoveBlend;
+    // 3. 双腿交替真迈步 + 战斗扎马/跪地膝屈
+    const leftThighAngle = strideSin * maxStrideRadians * currentMoveBlend + combat.leftThigh;
+    const rightThighAngle = -strideSin * maxStrideRadians * currentMoveBlend + combat.rightThigh;
+    const leftKneeBend = Math.max(0, strideCos * 0.72 + 0.14) * maxStrideRadians * 1.15 * currentMoveBlend + combat.leftKnee;
+    const rightKneeBend = Math.max(0, -strideCos * 0.72 + 0.14) * maxStrideRadians * 1.15 * currentMoveBlend + combat.rightKnee;
     const leftFootPitch = (-leftThighAngle * 0.35 + leftKneeBend * 0.45) * currentMoveBlend;
     const rightFootPitch = (-rightThighAngle * 0.35 + rightKneeBend * 0.45) * currentMoveBlend;
 
@@ -939,12 +1237,14 @@ export function createBipedalMechAnimator(rootObject, options = {}) {
       { axisSpec: axes.rightFoot?.pitchToeUp, angleRadians: rightFootPitch },
     ]);
 
-    // 4. 双臂脱离 T/A-Pose 自然垂放 + 世界前后轴反相大幅摆臂 + 肘部动态屈伸 + 炮臂后坐力
+    // 4. 双臂脱离 T/A-Pose 自然垂放 + 世界前后轴反相大幅摆臂 + 肘部动态屈伸 + 炮臂后坐力 + 战斗动作叠加
     const leftArmRecoil = clampScalar(recoilState.left.value, -0.45, 0.75);
     const rightArmRecoil = clampScalar(recoilState.right.value, -0.45, 0.75);
     const armSwingGain = isHumanoidArchetype ? 0.92 : 0.62;
-    const leftArmSwing = -strideSin * maxStrideRadians * armSwingGain * currentMoveBlend - leftArmRecoil * 0.55;
-    const rightArmSwing = strideSin * maxStrideRadians * armSwingGain * currentMoveBlend - rightArmRecoil * 0.55;
+    const leftArmSwing =
+      -strideSin * maxStrideRadians * armSwingGain * currentMoveBlend - leftArmRecoil * 0.55 + combat.leftArmPitch;
+    const rightArmSwing =
+      strideSin * maxStrideRadians * armSwingGain * currentMoveBlend - rightArmRecoil * 0.55 + combat.rightArmPitch;
 
     if (useModelSpaceArmProjection && (leftArmGeo.hasSpatialGeometry || rightArmGeo.hasSpatialGeometry)) {
       // 锁骨轻微下沉松弛（消除僵硬端肩）
@@ -985,11 +1285,13 @@ export function createBipedalMechAnimator(rootObject, options = {}) {
       const leftElbowFlex =
         armElbowGuardAngle +
         Math.max(0, leftArmSwing) * 0.55 +
-        Math.max(0, leftArmRecoil) * 0.35;
+        Math.max(0, leftArmRecoil) * 0.35 +
+        combat.leftElbow;
       const rightElbowFlex =
         armElbowGuardAngle +
         Math.max(0, rightArmSwing) * 0.55 +
-        Math.max(0, rightArmRecoil) * 0.35;
+        Math.max(0, rightArmRecoil) * 0.35 +
+        combat.rightElbow;
 
       // 绑定态为 T-Pose 时，垂放后的向前屈肘轴对应垂放前模型空间的 -Y（左）与 +Y（右）；已垂臂模型则直接绕 -X
       const leftElbowDelta = leftArmGeo.isTPoseLike
@@ -1013,13 +1315,13 @@ export function createBipedalMechAnimator(rootObject, options = {}) {
       applyBoneLocalRotations(boundSlots.leftLowerArm, [
         {
           axisSpec: axes.leftLowerArm?.flexForward,
-          angleRadians: armElbowGuardAngle + Math.max(0, leftArmRecoil) * 0.35,
+          angleRadians: armElbowGuardAngle + Math.max(0, leftArmRecoil) * 0.35 + combat.leftElbow,
         },
       ]);
       applyBoneLocalRotations(boundSlots.rightLowerArm, [
         {
           axisSpec: axes.rightLowerArm?.flexForward,
-          angleRadians: armElbowGuardAngle + Math.max(0, rightArmRecoil) * 0.35,
+          angleRadians: armElbowGuardAngle + Math.max(0, rightArmRecoil) * 0.35 + combat.rightElbow,
         },
       ]);
     }
@@ -1038,6 +1340,8 @@ export function createBipedalMechAnimator(rootObject, options = {}) {
       currentTorsoYawRadians,
       leftRecoilValue: leftArmRecoil,
       rightRecoilValue: rightArmRecoil,
+      activeCombatAction: activeCombatAction ? activeCombatAction.type : null,
+      combatStance: { ...combatStance },
     };
   }
 
@@ -1076,6 +1380,12 @@ export function createBipedalMechAnimator(rootObject, options = {}) {
     getBoneForSlot: (slotKey) => boundSlots[slotKey]?.bone || null,
     setTorsoAim,
     triggerRecoil,
+    triggerCombatAction,
+    setCombatStance,
+    getCombatState: () => ({
+      activeCombatAction: activeCombatAction ? activeCombatAction.type : null,
+      combatStance: { ...combatStance },
+    }),
     resetToRestPose,
     update,
     syncExternalWeaponMount,

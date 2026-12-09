@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.0.1.15 — 跑步无卡顿 + 71 骨机甲全套战斗动作 + 通用世界空间头顶标牌/迷你 HP-EN-HT 条实机验证页</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0a0e15;
+      --panel: rgba(15, 20, 29, 0.94);
+      --border: #3d4859;
+      --cyan: #38bdf8;
+      --amber: #f2ae4b;
+      --ok: #34d399;
+      --text: #eef2f7;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Microsoft YaHei UI", system-ui, sans-serif;
+      overflow: hidden;
+      user-select: none;
+    }
+    #viewportCanvas { display: block; width: 100vw; height: 100vh; }
+    .hud-panel {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      z-index: 30;
+      width: 416px;
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-top: 3px solid var(--cyan);
+      font-size: 12px;
+      line-height: 1.4;
+    }
+    .hud-panel h1 { margin: 0 0 3px; font-size: 14px; color: var(--cyan); }
+    .subtitle { margin: 0 0 8px; color: var(--muted); font-size: 11px; }
+    .group-label {
+      margin: 7px 0 4px;
+      font-size: 10px;
+      color: var(--amber);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    .controls { display: flex; flex-wrap: wrap; gap: 5px; }
+    button {
+      cursor: pointer;
+      padding: 4px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: #1b2432;
+      color: var(--text);
+      font-size: 11px;
+    }
+    button:hover { border-color: var(--cyan); }
+    button.active { background: #0f3a52; border-color: var(--cyan); }
+    .metrics {
+      display: grid;
+      grid-template-columns: 155px 1fr;
+      gap: 3px 8px;
+      margin-top: 8px;
+      padding-top: 7px;
+      border-top: 1px solid rgba(148, 163, 184, 0.22);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+    }
+    .metrics .label { color: var(--muted); }
+    .metrics .value { color: var(--ok); text-align: right; }
+  </style>
+</head>
+<body>
+  <canvas id="viewportCanvas"></canvas>
+
+  <aside class="hud-panel">
+    <h1>FTEngine v0.0.1.15 · 71 骨战斗动作与头顶状态条</h1>
+    <p class="subtitle">跑步无顿挫循环 + 人型/71 骨机甲全 16 战斗动作通道 + 零 GC 池化 NPC ?/! 与战斗 ▼/HP-EN-HT</p>
+
+    <div class="group-label">攻击通道（左手 1~3 / 右手 1~3 / 肩炮齐射）</div>
+    <div class="controls">
+      <button data-act="attack_left_1">左1 横扫</button>
+      <button data-act="attack_left_2">左2 点射</button>
+      <button data-act="attack_left_3">左3 重砸</button>
+      <button data-act="attack_right_1">右1 平劈</button>
+      <button data-act="attack_right_2">右2 主炮</button>
+      <button data-act="attack_right_3">右3 重击</button>
+      <button data-act="attack_shoulder_cannon">双肩炮齐射</button>
+    </div>
+
+    <div class="group-label">受击 / 倒地 / 复活与战场微动作</div>
+    <div class="controls">
+      <button data-act="hit_light">轻受击</button>
+      <button data-act="hit_heavy">重受击</button>
+      <button data-act="knockdown_death">倒地定格</button>
+      <button data-act="revive_standup">复活起身</button>
+      <button data-act="guard_brace">架盾稳姿</button>
+      <button data-act="evade_step">侧滑闪避</button>
+      <button data-act="use_item">使用道具</button>
+      <button data-act="victory_pose">胜利致意</button>
+      <button id="btnToggleRun">切换跑步循环</button>
+      <button id="btnToggleStress">高热 HT≥80%</button>
+    </div>
+
+    <div class="metrics">
+      <span class="label">机甲当前动作 / 架势</span>
+      <span class="value" id="mMechAction">-</span>
+      <span class="label">人形当前状态 / 循环</span>
+      <span class="value" id="mHumanState">-</span>
+      <span class="label">头顶 DOM 池 / 运行期分配</span>
+      <span class="value" id="mPoolStats">-</span>
+    </div>
+  </aside>
+
+  <script type="module">
+    import {
+      MECH_COMBAT_ACTIONS,
+      createBipedalMechAnimator,
+      createHumanoidAnimationClipPlayer,
+    } from '../character-camera-rig/index.js';
+    import {
+      OVERHEAD_MODES,
+      QUEST_MARKER_STATES,
+      createWorldOverheadHudOverlay,
+    } from '../world-overhead-ui/index.js';
+
+    const canvas = document.getElementById('viewportCanvas');
+    const gl = canvas.getContext('webgl2', { antialias: true, preserveDrawingBuffer: true });
+    if (!gl) throw new Error('WebGL2 初始化失败');
+
+    const vsSrc = `#version 300 es
+      in vec3 aPos;
+      in vec3 aNorm;
+      in vec3 aCol;
+      uniform mat4 uVp;
+      out vec3 vNorm;
+      out vec3 vCol;
+      void main() {
+        gl_Position = uVp * vec4(aPos, 1.0);
+        vNorm = aNorm;
+        vCol = aCol;
+      }
+    `;
+    const fsSrc = `#version 300 es
+      precision mediump float;
+      in vec3 vNorm;
+      in vec3 vCol;
+      out vec4 fragColor;
+      void main() {
+        vec3 N = normalize(vNorm);
+        float ndl = max(dot(N, normalize(vec3(0.45, 0.85, 0.4))), 0.0);
+        fragColor = vec4(vCol * (0.28 + 0.72 * ndl), 1.0);
+      }
+    `;
+
+    function compile(t, s) {
+      const sh = gl.createShader(t);
+      gl.shaderSource(sh, s);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+      return sh;
+    }
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsSrc));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsSrc));
+    gl.linkProgram(prog);
+    const aPosLoc = gl.getAttribLocation(prog, 'aPos');
+    const aNormLoc = gl.getAttribLocation(prog, 'aNorm');
+    const aColLoc = gl.getAttribLocation(prog, 'aCol');
+    const uVpLoc = gl.getUniformLocation(prog, 'uVp');
+
+    const vao = gl.createVertexArray();
+    const vbo = gl.createBuffer();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.enableVertexAttribArray(aPosLoc);
+    gl.vertexAttribPointer(aPosLoc, 3, gl.FLOAT, false, 36, 0);
+    gl.enableVertexAttribArray(aNormLoc);
+    gl.vertexAttribPointer(aNormLoc, 3, gl.FLOAT, false, 36, 12);
+    gl.enableVertexAttribArray(aColLoc);
+    gl.vertexAttribPointer(aColLoc, 3, gl.FLOAT, false, 36, 24);
+    gl.bindVertexArray(null);
+
+    // 轻量 3D 矩阵 & 四元数工具
+    function mat4Perspective(fovRad, aspect, near, far) {
+      const f = 1 / Math.tan(fovRad * 0.5);
+      const nf = 1 / (near - far);
+      return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+    }
+    function mat4LookAt(eye, target) {
+      const zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+      const zl = Math.hypot(zx, zy, zz) || 1;
+      const fz = [zx / zl, zy / zl, zz / zl];
+      const rx = fz[2], rz = -fz[0];
+      const rl = Math.hypot(rx, rz) || 1;
+      const fx = [rx / rl, 0, rz / rl];
+      const fy = [fz[1] * fx[2] - fz[2] * fx[1], fz[2] * fx[0] - fz[0] * fx[2], fz[0] * fx[1] - fz[1] * fx[0]];
+      return new Float32Array([
+        fx[0], fy[0], fz[0], 0,
+        fx[1], fy[1], fz[1], 0,
+        fx[2], fy[2], fz[2], 0,
+        -(fx[0] * eye[0] + fx[1] * eye[1] + fx[2] * eye[2]),
+        -(fy[0] * eye[0] + fy[1] * eye[1] + fy[2] * eye[2]),
+        -(fz[0] * eye[0] + fz[1] * eye[1] + fz[2] * eye[2]),
+        1,
+      ]);
+    }
+    function mat4Mul(a, b) {
+      const out = new Float32Array(16);
+      for (let c = 0; c < 4; c += 1) {
+        for (let r = 0; r < 4; r += 1) {
+          out[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+        }
+      }
+      return out;
+    }
+    function mat4FromPosQuat(pos, q) {
+      const x = q.x, y = q.y, z = q.z, w = q.w;
+      const x2 = x + x, y2 = y + y, z2 = z + z;
+      const xx = x * x2, xy = x * y2, xz = x * z2;
+      const yy = y * y2, yz = y * z2, zz = z * z2;
+      const wx = w * x2, wy = w * y2, wz = w * z2;
+      return new Float32Array([
+        1 - (yy + zz), xy + wz, xz - wy, 0,
+        xy - wz, 1 - (xx + zz), yz + wx, 0,
+        xz + wy, yz - wx, 1 - (xx + yy), 0,
+        pos.x, pos.y, pos.z, 1,
+      ]);
+    }
+    function transformPt(m, p) {
+      return [
+        m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12],
+        m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13],
+        m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14],
+      ];
+    }
+
+    const verts = new Float32Array(160000);
+    let vertCount = 0;
+    function pushBoxMat(mat, offset, size, col) {
+      const hx = size[0] * 0.5, hy = size[1] * 0.5, hz = size[2] * 0.5;
+      const ox = offset[0], oy = offset[1], oz = offset[2];
+      const raw = [
+        [ox - hx, oy - hy, oz - hz], [ox + hx, oy - hy, oz - hz], [ox + hx, oy + hy, oz - hz], [ox - hx, oy + hy, oz - hz],
+        [ox - hx, oy - hy, oz + hz], [ox + hx, oy - hy, oz + hz], [ox + hx, oy + hy, oz + hz], [ox - hx, oy + hy, oz + hz],
+      ];
+      const v = raw.map((p) => transformPt(mat, p));
+      const faces = [
+        [4, 5, 6, 7, [0, 0, 1]], [1, 0, 3, 2, [0, 0, -1]], [0, 4, 7, 3, [-1, 0, 0]],
+        [5, 1, 2, 6, [1, 0, 0]], [3, 7, 6, 2, [0, 1, 0]], [0, 1, 5, 4, [0, -1, 0]],
+      ];
+      for (const [a, b, c, d, n] of faces) {
+        const pts = [v[a], v[b], v[c], v[a], v[c], v[d]];
+        for (let i = 0; i < 6; i += 1) {
+          const o = vertCount * 9;
+          verts[o] = pts[i][0]; verts[o + 1] = pts[i][1]; verts[o + 2] = pts[i][2];
+          verts[o + 3] = n[0]; verts[o + 4] = n[1]; verts[o + 5] = n[2];
+          verts[o + 6] = col[0]; verts[o + 7] = col[1]; verts[o + 8] = col[2];
+          vertCount += 1;
+        }
+      }
+    }
+
+    // 构造米制可渲染骨骼树（同时驱动左侧人形与右侧 71 骨重装机甲）
+    function makeBone(name, pos, visual, children = []) {
+      const b = {
+        name,
+        parent: null,
+        position: { x: pos[0], y: pos[1], z: pos[2] },
+        quaternion: { x: 0, y: 0, z: 0, w: 1 },
+        scale: { x: 1, y: 1, z: 1 },
+        visual,
+        children,
+      };
+      children.forEach((c) => { c.parent = b; });
+      return b;
+    }
+
+    function buildArticulatedCharacter(scaleFactor, primaryCol, accentCol, isMech) {
+      const s = scaleFactor;
+      const handL = makeBone('Hand_L', [0, -0.32 * s, 0], { off: [0, -0.06 * s, 0.08 * s], sz: [0.14 * s, 0.14 * s, 0.34 * s], col: accentCol });
+      const handR = makeBone('Hand_R', [0, -0.32 * s, 0], { off: [0, -0.06 * s, 0.18 * s], sz: [0.15 * s, 0.15 * s, 0.56 * s], col: accentCol });
+      const elbowL = makeBone('Elbow_L', [0, -0.34 * s, 0], { off: [0, -0.16 * s, 0], sz: [0.16 * s, 0.32 * s, 0.16 * s], col: primaryCol }, [handL]);
+      const elbowR = makeBone('Elbow_R', [0, -0.34 * s, 0], { off: [0, -0.16 * s, 0], sz: [0.16 * s, 0.32 * s, 0.16 * s], col: primaryCol }, [handR]);
+      const shoulderL = makeBone('Shoulder_L', [0.42 * s, 0.24 * s, 0], { off: [0, -0.16 * s, 0], sz: [0.22 * s, 0.34 * s, 0.22 * s], col: accentCol }, [elbowL]);
+      const shoulderR = makeBone('Shoulder_R', [-0.42 * s, 0.24 * s, 0], { off: [0, -0.16 * s, 0], sz: [0.22 * s, 0.34 * s, 0.22 * s], col: accentCol }, [elbowR]);
+      const head = makeBone('Head', [0, 0.34 * s, 0], { off: [0, 0.12 * s, 0], sz: [0.28 * s, 0.24 * s, 0.28 * s], col: [0.88, 0.9, 0.94] });
+      const chestChildren = [head, shoulderL, shoulderR];
+      if (isMech) {
+        chestChildren.push(makeBone('Cannon_L', [0.34 * s, 0.34 * s, 0.12 * s], { off: [0, 0.08 * s, 0.22 * s], sz: [0.16 * s, 0.16 * s, 0.65 * s], col: [0.85, 0.45, 0.22] }));
+        chestChildren.push(makeBone('Cannon_R', [-0.34 * s, 0.34 * s, 0.12 * s], { off: [0, 0.08 * s, 0.22 * s], sz: [0.16 * s, 0.16 * s, 0.65 * s], col: [0.85, 0.45, 0.22] }));
+      }
+      const chest = makeBone('Spine_03', [0, 0.22 * s, 0], { off: [0, 0.12 * s, 0], sz: [0.64 * s, 0.38 * s, 0.42 * s], col: primaryCol }, chestChildren);
+      const spine2 = makeBone('Spine_02', [0, 0.18 * s, 0], { off: [0, 0.08 * s, 0], sz: [0.46 * s, 0.22 * s, 0.32 * s], col: primaryCol }, [chest]);
+      const spine1 = makeBone('Spine_01', [0, 0.14 * s, 0], { off: [0, 0.06 * s, 0], sz: [0.44 * s, 0.18 * s, 0.30 * s], col: primaryCol }, [spine2]);
+
+      const ankleL = makeBone('Ankle_L', [0, -0.44 * s, 0], { off: [0, -0.05 * s, 0.08 * s], sz: [0.22 * s, 0.12 * s, 0.36 * s], col: accentCol });
+      const ankleR = makeBone('Ankle_R', [0, -0.44 * s, 0], { off: [0, -0.05 * s, 0.08 * s], sz: [0.22 * s, 0.12 * s, 0.36 * s], col: accentCol });
+      const lowerLegL = makeBone('LowerLeg_L', [0, -0.46 * s, 0], { off: [0, -0.22 * s, 0], sz: [0.20 * s, 0.44 * s, 0.22 * s], col: primaryCol }, [ankleL]);
+      const lowerLegR = makeBone('LowerLeg_R', [0, -0.46 * s, 0], { off: [0, -0.22 * s, 0], sz: [0.20 * s, 0.44 * s, 0.22 * s], col: primaryCol }, [ankleR]);
+      const upperLegL = makeBone('UpperLeg_L', [0.20 * s, -0.08 * s, 0], { off: [0, -0.22 * s, 0], sz: [0.23 * s, 0.44 * s, 0.24 * s], col: accentCol }, [lowerLegL]);
+      const upperLegR = makeBone('UpperLeg_R', [-0.20 * s, -0.08 * s, 0], { off: [0, -0.22 * s, 0], sz: [0.23 * s, 0.44 * s, 0.24 * s], col: accentCol }, [lowerLegR]);
+      const hips = makeBone('Hips', [0, 1.02 * s, 0], { off: [0, 0, 0], sz: [0.54 * s, 0.22 * s, 0.34 * s], col: accentCol }, [spine1, upperLegL, upperLegR]);
+      return makeBone('Root', [0, 0, 0], null, [hips]);
+    }
+
+    function drawBoneTree(bone, parentMat) {
+      const local = mat4FromPosQuat(bone.position, bone.quaternion);
+      const world = mat4Mul(parentMat, local);
+      if (bone.visual) {
+        pushBoxMat(world, bone.visual.off, bone.visual.sz, bone.visual.col);
+      }
+      for (const c of bone.children) drawBoneTree(c, world);
+    }
+
+    // 初始化人型（林川）+ 71 骨重装机甲（猛号）+ 2 名村口 NPC
+    const humanRoot = buildArticulatedCharacter(0.95, [0.24, 0.56, 0.78], [0.76, 0.32, 0.26], false);
+    const mechRoot = buildArticulatedCharacter(1.38, [0.46, 0.52, 0.44], [0.68, 0.48, 0.24], true);
+    const humanPlayer = createHumanoidAnimationClipPlayer(humanRoot, { fallbackRigPreset: 'procedural' });
+    const mechAnimator = createBipedalMechAnimator(mechRoot, { rigPreset: 'procedural', archetype: 'mech' });
+
+    const overheadOverlay = createWorldOverheadHudOverlay({ poolSize: 16 });
+    let runningLoop = false;
+    let highHeatStressed = true;
+    mechAnimator.setCombatStance({ stressed: true });
+
+    let lastMechSnap = null;
+    let lastHumanSnap = null;
+
+    function triggerBoth(actionName) {
+      runningLoop = false;
+      mechAnimator.triggerCombatAction(actionName);
+      humanPlayer.playOneShotAction(actionName);
+    }
+
+    document.querySelectorAll('button[data-act]').forEach((b) => {
+      b.addEventListener('click', () => triggerBoth(b.dataset.act));
+    });
+    document.getElementById('btnToggleRun').addEventListener('click', () => {
+      runningLoop = !runningLoop;
+    });
+    document.getElementById('btnToggleStress').addEventListener('click', () => {
+      highHeatStressed = !highHeatStressed;
+      mechAnimator.setCombatStance({ stressed: highHeatStressed });
+      humanPlayer.setCombatStance({ stressed: highHeatStressed });
+    });
+
+    function stepSimulation(dt) {
+      lastMechSnap = mechAnimator.update(dt, { moveSpeed: runningLoop ? 4.8 : 0, isMoving: runningLoop });
+      lastHumanSnap = humanPlayer.update(dt, { moveSpeed: runningLoop ? 4.8 : 0, isMoving: runningLoop });
+    }
+
+    function renderFrame() {
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const cw = Math.floor(window.innerWidth * dpr);
+      const ch = Math.floor(window.innerHeight * dpr);
+      if (canvas.width !== cw || canvas.height !== ch) {
+        canvas.width = cw;
+        canvas.height = ch;
+      }
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.enable(gl.DEPTH_TEST);
+      gl.clearColor(0.05, 0.07, 0.10, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      const eye = [-1.4, 3.7, 9.8];
+      const target = [-1.4, 1.35, 0];
+      const view = mat4LookAt(eye, target);
+      const proj = mat4Perspective((48 * Math.PI) / 180, canvas.width / Math.max(1, canvas.height), 0.1, 100);
+      const vp = mat4Mul(proj, view);
+
+      vertCount = 0;
+      const ident = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+      // 地面
+      for (let x = -5; x <= 5; x += 1) {
+        for (let z = -4; z <= 3; z += 1) {
+          const c = (x + z) % 2 === 0 ? [0.11, 0.14, 0.18] : [0.08, 0.10, 0.13];
+          pushBoxMat(ident, [x * 1.4, -0.06, z * 1.4], [1.36, 0.12, 1.36], c);
+        }
+      }
+
+      // 左侧人形林川 (-1.4, 0, 0.4) & 右侧 71 骨机甲猛号 (+1.6, 0, 0.2)
+      const humanWorld = mat4FromPosQuat({ x: -1.3, y: 0, z: 0.4 }, { x: 0, y: 0, z: 0, w: 1 });
+      const mechWorld = mat4FromPosQuat({ x: 1.7, y: 0, z: 0.2 }, { x: 0, y: 0, z: 0, w: 1 });
+      drawBoneTree(humanRoot, humanWorld);
+      drawBoneTree(mechRoot, mechWorld);
+
+      // 后排两位 NPC（周村长 ? / 陈姐 !）
+      pushBoxMat(ident, [-3.4, 0.85, -2.2], [0.55, 1.7, 0.42], [0.62, 0.56, 0.44]);
+      pushBoxMat(ident, [4.2, 0.85, -2.0], [0.55, 1.7, 0.42], [0.24, 0.68, 0.52]);
+
+      gl.useProgram(prog);
+      gl.uniformMatrix4fv(uVpLoc, false, vp);
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, verts.subarray(0, vertCount * 9), gl.DYNAMIC_DRAW);
+      gl.drawArrays(gl.TRIANGLES, 0, vertCount);
+      gl.bindVertexArray(null);
+
+      // 同步零 GC 池化头顶标牌（NPC ?/! + 战斗 ▼ 箭头与迷你 HP/EN/HT）
+      const camFwd = [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]];
+      const fl = Math.hypot(...camFwd) || 1;
+      overheadOverlay.syncFrame(
+        [
+          {
+            id: 'unit_linchuan',
+            mode: OVERHEAD_MODES.COMBAT,
+            name: '林川 (人形)',
+            worldPos: { x: -1.3, y: 0, z: 0.4 },
+            headHeightMeters: 2.15,
+            isActiveTurn: false,
+            hpRatio: 0.82,
+            enRatio: 0.74,
+            htRatio: 0.38,
+          },
+          {
+            id: 'unit_mech71',
+            mode: OVERHEAD_MODES.COMBAT,
+            name: '猛号 (71骨机甲)',
+            worldPos: { x: 1.7, y: 0, z: 0.2 },
+            headHeightMeters: 3.05,
+            isActiveTurn: true,
+            hpRatio: 0.64,
+            enRatio: 0.48,
+            htRatio: highHeatStressed ? 0.88 : 0.42,
+          },
+          {
+            id: 'npc_chief_zhou',
+            mode: OVERHEAD_MODES.NPC,
+            name: '周村长',
+            worldPos: { x: -3.4, y: 0, z: -2.2 },
+            headHeightMeters: 1.95,
+            questState: QUEST_MARKER_STATES.AVAILABLE,
+          },
+          {
+            id: 'npc_chenjie',
+            mode: OVERHEAD_MODES.NPC,
+            name: '陈姐',
+            worldPos: { x: 4.2, y: 0, z: -2.0 },
+            headHeightMeters: 1.95,
+            questState: QUEST_MARKER_STATES.TURNIN,
+          },
+        ],
+        {
+          viewProjMatrix: vp,
+          cameraPos: { x: eye[0], y: eye[1], z: eye[2] },
+          cameraForward: { x: camFwd[0] / fl, y: camFwd[1] / fl, z: camFwd[2] / fl },
+          viewportWidth: window.innerWidth,
+          viewportHeight: window.innerHeight,
+        }
+      );
+
+      const pool = overheadOverlay.getPoolStats();
+      document.getElementById('mMechAction').textContent = `${lastMechSnap?.activeCombatAction || (runningLoop ? 'run_loop' : 'combat_idle')} ${lastMechSnap?.combatStance?.stressed ? '(HT≥80%)' : ''}`;
+      document.getElementById('mHumanState').textContent = `${lastHumanSnap?.currentState || '-'} · reset=${lastHumanSnap?.loopResetCount ?? 0}`;
+      document.getElementById('mPoolStats').textContent = `${pool.activeCount}/${pool.poolSize} 池槽 · alloc=${pool.runtimeDomAllocations}`;
+    }
+
+    window.__RPG_COMBAT_DEMO__ = {
+      triggerAction(actionName, advanceSec = 0.42) {
+        triggerBoth(actionName);
+        const steps = Math.max(1, Math.round(advanceSec / 0.03));
+        for (let i = 0; i < steps; i += 1) stepSimulation(0.03);
+        renderFrame();
+        return this.getStats();
+      },
+      getStats() {
+        return {
+          mechAction: lastMechSnap?.activeCombatAction,
+          mechStance: lastMechSnap?.combatStance,
+          mechHipDeltaY: lastMechSnap?.hipDeltaYLocal,
+          humanState: lastHumanSnap?.currentState,
+          humanClampedDowned: lastHumanSnap?.isClampedDowned,
+          poolStats: overheadOverlay.getPoolStats(),
+        };
+      },
+    };
+
+    stepSimulation(0.016);
+    renderFrame();
+    let lastTs = performance.now();
+    function loop(now) {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      stepSimulation(dt);
+      renderFrame();
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

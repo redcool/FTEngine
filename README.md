@@ -25,7 +25,8 @@
 | `ai-kit/` | 引擎路线 `W5` 零依赖确定性 AI 与群体流场寻路构件（`BehaviorTreeAndFsm` FSM 优先级/冷却 + 行为树高优打断 reset；`SquadCompanionAi` 四主角换队长 3 队友协战模板直出标准 `IControlInput`；`GridAStarAndFlowField` 8 方向防穿角 A* 拐点平滑 + 200+ 群怪多目标零 GC `FlowFieldSolver` 与 100m 原点漂移 0 误差） | 已验收基线（`v0.0.1.11` / `e2ab47d` / `T-20261209-001`） |
 | `splitscreen-ui-timeline/` | 引擎路线 `W6` 本地 2P 同屏双视口管理器、分层 UI 焦点栈与确定性动作时间轴（`SplitScreenViewportManager` 1P↔2P 左右/上下像素零缝隙 Scissor 双视口与 `OpticsSpotterRig` 视口同步、`LayeredUiFocusStack` 五级模态拦截复焦与 1P/2P 焦点隔离、`ActionTimeline` 判定窗/顿帧 hitstop/回溯 seek 与 `cancelWindow` 连招取消） | 已验收基线（`v0.0.1.12` / `c4ec4bc` / `T-20261209-003`） |
 | `ft-editor/` | 决策 #37/#38 `FTEditor` Unity 风格场景编辑器、`FTInspector`、Prefab 独立舞台与第 4 标签页 `Story` 轻量剧情编辑器（`EditorCommandStack`、`EditorCameraMath`、`PrefabStageState` 自由朝向零锁定与右手试握、`StoryStageState` & `StoryEditorPanel` 竖向指令卡片流 + 📍场景拾点 + 任意节点试演、`EditorSaveBridge`、`mountFtEditorIfDev` 非开发态 0 加载与正式发包 0 KB 剥离） | 已升级待 `PM_Ops` 验收（`v0.0.1.14` / `T-20261209-011`） |
-| `story-runtime/` | 决策 #38 通用配置化剧情运行时（双项目共用，零 DOM / 零 CDN：`StorySchemaValidator` `.story.json` Schema v1.0 静态校验、`StoryRunner` 确定性状态机支持 6 类原子指令 + `parallel` + `playFromStep` + `skip()` 保底提交 `state` + `serializeState/restoreState`、`StoryWorldAdapter` 直连 `ai-kit` A* 绕墙寻路与 `follow` 防卡死收敛） | 已交付待 `PM_Ops` 验收（`v0.0.1.14` / `T-20261209-011`） |
+| `story-runtime/` | 决策 #38 通用配置化剧情运行时（双项目共用，零 DOM / 零 CDN：`StorySchemaValidator` `.story.json` Schema v1.0 静态校验、`StoryRunner` 确定性状态机支持 6 类原子指令 + `parallel` + `playFromStep` + `skip()` 保底提交 `state` + `serializeState/restoreState`、`StoryWorldAdapter` 直连 `ai-kit` A* 绕墙寻路与 `follow` 防卡死收敛） | 已验收基线（`v0.0.1.14` / `76b5272` / `T-20261209-011`） |
+| `world-overhead-ui/` | 决策 #39 通用世界空间头顶标牌与迷你三槽状态条（`WorldOverheadAnchorProjector` 零 DOM 3D→2D 投影/背面剔除/距离淡隐/防重叠/`?` 与 `!` 映射/`HT≥80%` 过热判定 + `WorldOverheadHudOverlay` 零每帧 DOM 分配固定池化覆层） | 已交付待 `PM_Ops` 验收（`v0.0.1.15` / `T-20261209-013`） |
 | `character-camera-rig/` | 跨项目复用的魂系零眩晕标准 3rd 背后相机（`damping=0` 中心直随 + 5 射线球体近似防穿墙 1 帧角色侧切入 + 滚轮缩放记忆 `desiredDistance` + 近距主角淡出提示 + 右键菜单默认拦截）、零依赖 `SkinnedMesh` 安全深拷贝与 `applySharedMaterialPreservingDoubleSide` 防破面、`HumanoidAnimationClipPlayer` 真实骨骼动画混合器（支持直连 `animationIntent` 含梯子停帧/倒播与程序化回退）、71/50 骨非 A 姿势驱动及高度感知 `WalkableSurfaceResolver`（坡道/楼顶/门洞/实体家具） | 已升级待 `PM_Ops` 验收（`v0.0.1.7` / `T-20261208-008`） |
 | `character-controller/` | 魂系（《艾尔登法环》/《黑暗之魂》级）通用角色控制器底座：`RollVelocityCurve` 分段防滑步翻滚速度曲线（前 52% 爆发覆无敌帧、后 `t>=0.75` 降至 `<15%` 并在 `t>=0.86` 归零）、`SoulsCharacterController`（10 状态机 + `0.18s` 输入缓冲 + 梯子正播/倒播/停帧动画同步 + 重力/离地 `>0.35m` 自动 `FALL`/分级 `LAND` 与跌落伤害 + `100m` 原点漂移）及 `CharacterGroundingAndSockets`（`groundObjectToFloorY` 幂等贴地 + `HandSocket` 武器手心校准） | 已交付待 `PM_Ops` 验收（`v0.0.1.7` / `T-20261208-008`） |
 | `prefab-assembly/` | 全工作室通用 Unity 风格 Prefab 构件系统（`PrefabValidator` 强制拦截无碰撞体实体与缺回退定义 + `PrefabRegistry` 一体化同步实例化、旋转碰撞体/可行走面/挂点变换、异步 GLB 热升级保留 `DoubleSide` 与 1 行挂载 `WalkableSurfaceResolver`） | 已验收基线（`v0.0.1.6` / `623d620` / `T-20261208-006`） |
@@ -37,8 +38,8 @@
 ## 验证
 
 ```powershell
-# 运行全部纯逻辑与契约 Node 单元测试（14 份测试文件：含 story-runtime 与 ft-editor）
-node --test .\box-render\BoxRender.test.mjs .\gpu-driven-render\GpuDrivenRender.test.mjs .\gpu-driven-render\PrefabGpuDrivenBridge.test.mjs .\vfx-runtime\VfxRuntime.test.mjs .\physics-kit\tests\PhysicsKit.test.mjs .\ai-kit\tests\AiKit.test.mjs .\splitscreen-ui-timeline\tests\SplitScreenUiTimeline.test.mjs .\tests\FtEditor.test.mjs .\tests\StoryRuntimeAndEditor.test.mjs .\character-camera-rig\tests\CharacterCameraRig.test.mjs .\character-controller\CharacterController.test.mjs .\traversal-optics-kit\tests\TraversalOpticsKit.test.mjs .\procedural-assets\tests\ProceduralAssets.test.mjs .\prefab-assembly\PrefabAssembly.test.mjs
+# 运行全部纯逻辑与契约 Node 单元测试（15 份测试文件：含战斗动作通道与头顶状态条）
+node --test .\box-render\BoxRender.test.mjs .\gpu-driven-render\GpuDrivenRender.test.mjs .\gpu-driven-render\PrefabGpuDrivenBridge.test.mjs .\vfx-runtime\VfxRuntime.test.mjs .\physics-kit\tests\PhysicsKit.test.mjs .\ai-kit\tests\AiKit.test.mjs .\splitscreen-ui-timeline\tests\SplitScreenUiTimeline.test.mjs .\tests\FtEditor.test.mjs .\tests\StoryRuntimeAndEditor.test.mjs .\tests\CombatActionsAndOverheadUi.test.mjs .\character-camera-rig\tests\CharacterCameraRig.test.mjs .\character-controller\CharacterController.test.mjs .\traversal-optics-kit\tests\TraversalOpticsKit.test.mjs .\procedural-assets\tests\ProceduralAssets.test.mjs .\prefab-assembly\PrefabAssembly.test.mjs
 
 # 启动零构建 WebGL2 / WebGPU 浏览器实机验证页（默认端口 4181；支持 --no-commercial 干净降级验收）
 node .\examples\dev-server.mjs
@@ -50,6 +51,7 @@ node .\examples\dev-server.mjs
 # W6 本地 2P 双视口、分层 UI 焦点栈与动作时间轴验证页：http://127.0.0.1:4181/examples/splitscreen-ui-timeline-demo.html
 # FTEditor Phase 1 Unity 风格 Scene / FTInspector / Prefab 独立舞台验证页：http://127.0.0.1:4181/examples/ft-editor-demo.html?editor=1
 # FTStoryRuntime + FTEditor Story 轻量剧情编辑器实机试演页（张远 3 人与陈姐接应）：http://127.0.0.1:4181/examples/ft-story-editor-demo.html?ftEditor=1
+# 跑步无卡顿 + 71 骨机甲战斗动作 + 世界空间头顶标牌验证页：http://127.0.0.1:4181/examples/rpg-combat-actions-demo.html
 # Xeno 相机与 71 骨机甲验证页：http://127.0.0.1:4181/examples/character-camera-rig-demo.html
 # 魂系 3rd 相机与角色控制器验证页：http://127.0.0.1:4181/examples/souls-controller-demo.html
 # 攀爬/翻滚/哨塔望远镜验证页：http://127.0.0.1:4181/examples/traversal-optics-demo.html

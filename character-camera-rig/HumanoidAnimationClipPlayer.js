@@ -15,8 +15,46 @@ export const LOCOMOTION_STATES = Object.freeze({
   RUN: 'run',
   SPRINT: 'sprint',
   COMBAT_IDLE: 'combatIdle',
+  COMBAT_IDLE_STRESSED: 'combat_idle_stressed',
   TURN_LEFT: 'turnLeft',
   TURN_RIGHT: 'turnRight',
+});
+
+export const COMBAT_ACTION_STATES = Object.freeze({
+  ATTACK_LEFT_1: 'attack_left_1',
+  ATTACK_LEFT_2: 'attack_left_2',
+  ATTACK_LEFT_3: 'attack_left_3',
+  ATTACK_RIGHT_1: 'attack_right_1',
+  ATTACK_RIGHT_2: 'attack_right_2',
+  ATTACK_RIGHT_3: 'attack_right_3',
+  ATTACK_SHOULDER_CANNON: 'attack_shoulder_cannon',
+  HIT_LIGHT: 'hit_light',
+  HIT_HEAVY: 'hit_heavy',
+  KNOCKDOWN_DEATH: 'knockdown_death',
+  REVIVE_STANDUP: 'revive_standup',
+  COMBAT_IDLE_STRESSED: 'combat_idle_stressed',
+  USE_ITEM: 'use_item',
+  GUARD_BRACE: 'guard_brace',
+  EVADE_STEP: 'evade_step',
+  VICTORY_POSE: 'victory_pose',
+});
+
+const DEFAULT_COMBAT_ACTION_DURATIONS = Object.freeze({
+  attack_left_1: 0.58,
+  attack_left_2: 0.68,
+  attack_left_3: 0.86,
+  attack_right_1: 0.58,
+  attack_right_2: 0.72,
+  attack_right_3: 0.92,
+  attack_shoulder_cannon: 1.05,
+  hit_light: 0.36,
+  hit_heavy: 0.66,
+  knockdown_death: 0.95,
+  revive_standup: 0.95,
+  use_item: 0.85,
+  guard_brace: 0.65,
+  evade_step: 0.48,
+  victory_pose: 1.25,
 });
 
 export const DEFAULT_LOCOMOTION_BONE_ALIASES = Object.freeze({
@@ -156,9 +194,80 @@ export function normalizeBoneTrackName(trackName, boneLookup, aliases = DEFAULT_
 }
 
 /**
+ * 按 trimStart / trimEnd（或 loopWindow）精确截断 AnimationClip 首尾死帧并归零时间轴，
+ * 从根源杜绝跑步/行走循环末端的 0.5s 停顿顿挫。
+ */
+export function trimAnimationClipLoopWindow(clip, { trimStart = 0, trimEnd = null, loopWindow = null } = {}) {
+  if (!clip || !Array.isArray(clip.tracks)) return { trimmed: false, duration: clip?.duration || 0 };
+  const origDuration = Math.max(0.01, sanitizeFinite(clip.duration, 1));
+  const rawStart = Array.isArray(loopWindow) ? sanitizeFinite(loopWindow[0], 0) : sanitizeFinite(trimStart, 0);
+  const rawEnd = Array.isArray(loopWindow)
+    ? sanitizeFinite(loopWindow[1], origDuration)
+    : trimEnd !== null && trimEnd !== undefined
+      ? sanitizeFinite(trimEnd, origDuration)
+      : origDuration;
+
+  const startTime = clampScalar(rawStart, 0, Math.max(0, origDuration - 0.02));
+  const endTime = clampScalar(rawEnd, startTime + 0.02, origDuration);
+  if (startTime <= 1e-5 && endTime >= origDuration - 1e-5) {
+    return { trimmed: false, duration: origDuration };
+  }
+
+  for (const track of clip.tracks) {
+    const times = track.times;
+    const values = track.values;
+    if (!times || !values || times.length === 0) continue;
+    const valueSize = Math.max(1, Math.round(values.length / times.length));
+    const sampleAt = (t) => {
+      const out = new Array(valueSize);
+      if (t <= times[0]) {
+        for (let k = 0; k < valueSize; k += 1) out[k] = values[k];
+        return out;
+      }
+      const last = times.length - 1;
+      if (t >= times[last]) {
+        for (let k = 0; k < valueSize; k += 1) out[k] = values[last * valueSize + k];
+        return out;
+      }
+      let idx = 0;
+      while (idx < last - 1 && times[idx + 1] < t) idx += 1;
+      const t0 = times[idx];
+      const t1 = times[idx + 1];
+      const alpha = t1 > t0 + 1e-6 ? (t - t0) / (t1 - t0) : 0;
+      for (let k = 0; k < valueSize; k += 1) {
+        const v0 = values[idx * valueSize + k];
+        const v1 = values[(idx + 1) * valueSize + k];
+        out[k] = v0 + (v1 - v0) * alpha;
+      }
+      return out;
+    };
+
+    const nextTimes = [0];
+    const nextValues = [...sampleAt(startTime)];
+    for (let i = 0; i < times.length; i += 1) {
+      if (times[i] > startTime + 1e-5 && times[i] < endTime - 1e-5) {
+        nextTimes.push(times[i] - startTime);
+        for (let k = 0; k < valueSize; k += 1) {
+          nextValues.push(values[i * valueSize + k]);
+        }
+      }
+    }
+    nextTimes.push(endTime - startTime);
+    nextValues.push(...sampleAt(endTime));
+
+    track.times = new Float32Array(nextTimes);
+    track.values = new Float32Array(nextValues);
+  }
+
+  clip.duration = Number((endTime - startTime).toFixed(6));
+  return { trimmed: true, duration: clip.duration, startTime, endTime };
+}
+
+/**
  * 克隆并清洗单条 AnimationClip：
  *   1. 将轨道骨名规范化对齐到目标骨架；
- *   2. 自动剥离 Root / Hips 的水平 X/Z 位移（锁定到第 0 帧值、保留 Y 轴自然起伏），杜绝原地循环动画漂移出碰撞体。
+ *   2. 自动剥离 Root / Hips 的水平 X/Z 位移（锁定到第 0 帧值、保留 Y 轴自然起伏），杜绝原地循环动画漂移出碰撞体；
+ *   3. 若提供 trimStart / trimEnd / loopWindow 元数据，自动截断首尾死帧保证无缝循环。
  */
 export function sanitizeAnimationClipForSkeleton(clip, rootObject, options = {}) {
   if (!clip || !Array.isArray(clip.tracks)) {
@@ -167,6 +276,7 @@ export function sanitizeAnimationClipForSkeleton(clip, rootObject, options = {})
       matchedTrackCount: 0,
       totalTrackCount: 0,
       strippedRootMotionTracks: 0,
+      trimmedLoopWindow: false,
     };
   }
 
@@ -222,11 +332,19 @@ export function sanitizeAnimationClipForSkeleton(clip, rootObject, options = {})
     }
   }
 
+  const trimSpec = {
+    trimStart: options.trimStart ?? clip.trimStart ?? clip.userData?.trimStart ?? 0,
+    trimEnd: options.trimEnd ?? clip.trimEnd ?? clip.userData?.trimEnd ?? null,
+    loopWindow: options.loopWindow ?? clip.loopWindow ?? clip.userData?.loopWindow ?? null,
+  };
+  const trimRes = trimAnimationClipLoopWindow(clonedClip, trimSpec);
+
   return {
     clip: clonedClip,
     matchedTrackCount,
     totalTrackCount,
     strippedRootMotionTracks,
+    trimmedLoopWindow: trimRes.trimmed,
   };
 }
 
@@ -275,6 +393,7 @@ export function createHumanoidAnimationClipPlayer(rootObject, options = {}) {
   const baseWalkSpeed = Math.max(0.5, sanitizeFinite(options.baseWalkSpeed, 2.2));
   const baseRunSpeed = Math.max(1.0, sanitizeFinite(options.baseRunSpeed, 4.6));
   const defaultIdleState = String(options.defaultIdleState || LOCOMOTION_STATES.IDLE);
+  let activeIdleState = defaultIdleState;
 
   const sanitizedClipsByState = new Map();
   let totalMatchedTracks = 0;
@@ -290,9 +409,17 @@ export function createHumanoidAnimationClipPlayer(rootObject, options = {}) {
   for (const [explicitKey, rawClip] of clipEntries) {
     if (!rawClip) continue;
     const stateKey = resolveStateKeyForClip(rawClip.name, explicitKey, manifest);
+    const manifestClipEntry = Array.isArray(manifest?.clips)
+      ? manifest.clips.find(
+          (e) => e.state === stateKey || e.id === rawClip.name || e.clipName === rawClip.name
+        )
+      : null;
     const sanitized = sanitizeAnimationClipForSkeleton(rawClip, rootObject, {
       boneAliases: manifest?.fallbackBoneAliases || options.boneAliases,
       stripHorizontalRootMotion: options.stripHorizontalRootMotion,
+      trimStart: manifestClipEntry?.trimStart ?? options.trimByState?.[stateKey]?.trimStart,
+      trimEnd: manifestClipEntry?.trimEnd ?? options.trimByState?.[stateKey]?.trimEnd,
+      loopWindow: manifestClipEntry?.loopWindow ?? options.trimByState?.[stateKey]?.loopWindow,
     });
     if (sanitized.clip) {
       sanitizedClipsByState.set(stateKey, sanitized.clip);
@@ -313,12 +440,24 @@ export function createHumanoidAnimationClipPlayer(rootObject, options = {}) {
   let activeAction = null;
   let currentTimeScale = 1.0;
   let crossFadeCount = 0;
+  let loopResetCount = 0;
+  let oneShotRuntime = null;
+  let combatStance = { stressed: false, guarding: false, downed: false };
   let disposed = false;
+
+  const LOOP_REPEAT_MODE = threeNamespace?.LoopRepeat ?? 2201;
+  const LOOP_ONCE_MODE = threeNamespace?.LoopOnce ?? 2200;
 
   if (canUseClipMixer) {
     mixer = new threeNamespace.AnimationMixer(rootObject);
     for (const [stateKey, clip] of sanitizedClipsByState.entries()) {
       const action = mixer.clipAction(clip);
+      if (typeof action.setLoop === 'function') {
+        action.setLoop(LOOP_REPEAT_MODE, Infinity);
+      }
+      if ('clampWhenFinished' in action) {
+        action.clampWhenFinished = false;
+      }
       actionsByState.set(stateKey, action);
     }
   } else {
@@ -351,25 +490,39 @@ export function createHumanoidAnimationClipPlayer(rootObject, options = {}) {
     if (stateOverride) return String(stateOverride);
     const speed = Math.max(0, sanitizeFinite(moveSpeed, 0));
     if (isMoving === false || speed < walkSpeedThreshold) {
-      return defaultIdleState;
+      if (combatStance.stressed && actionsByState.has(COMBAT_ACTION_STATES.COMBAT_IDLE_STRESSED)) {
+        return COMBAT_ACTION_STATES.COMBAT_IDLE_STRESSED;
+      }
+      return activeIdleState;
     }
     if (speed >= sprintSpeedThreshold) return LOCOMOTION_STATES.SPRINT;
     if (speed >= runSpeedThreshold) return LOCOMOTION_STATES.RUN;
     return LOCOMOTION_STATES.WALK;
   }
 
-  function switchClipState(nextState, fadeSeconds = crossFadeSeconds) {
+  function switchClipState(nextState, fadeSeconds = crossFadeSeconds, { isOneShot = false, clampWhenFinished = false } = {}) {
     if (!canUseClipMixer || !actionsByState.has(nextState)) return false;
     const nextAction = actionsByState.get(nextState);
-    if (activeAction === nextAction && currentState === nextState) return false;
+    // 根治循环卡顿铁律：同名循环动作持续激活时严禁重复 reset()/fadeIn()，保持原生 THREE.LoopRepeat 零顿挫连续播放！
+    if (!isOneShot && activeAction === nextAction && currentState === nextState) {
+      return false;
+    }
+
+    if (typeof nextAction.setLoop === 'function') {
+      nextAction.setLoop(isOneShot ? LOOP_ONCE_MODE : LOOP_REPEAT_MODE, isOneShot ? 1 : Infinity);
+    }
+    if ('clampWhenFinished' in nextAction) {
+      nextAction.clampWhenFinished = Boolean(isOneShot && clampWhenFinished);
+    }
 
     if (typeof nextAction.reset === 'function') nextAction.reset();
+    if (!isOneShot) loopResetCount += 1;
     if (typeof nextAction.setEffectiveWeight === 'function') nextAction.setEffectiveWeight(1);
     if (typeof nextAction.play === 'function') nextAction.play();
 
     if (activeAction && activeAction !== nextAction) {
       if (typeof activeAction.crossFadeTo === 'function') {
-        activeAction.crossFadeTo(nextAction, fadeSeconds, true);
+        activeAction.crossFadeTo(nextAction, fadeSeconds, !isOneShot);
       } else if (typeof activeAction.stop === 'function') {
         activeAction.stop();
       }
@@ -381,6 +534,64 @@ export function createHumanoidAnimationClipPlayer(rootObject, options = {}) {
     return true;
   }
 
+  function setCombatStance(patch = {}) {
+    if (patch.stressed !== undefined) combatStance.stressed = Boolean(patch.stressed);
+    if (patch.guarding !== undefined) combatStance.guarding = Boolean(patch.guarding);
+    if (patch.downed !== undefined) combatStance.downed = Boolean(patch.downed);
+    fallbackAnimator?.setCombatStance?.(combatStance);
+    return { ...combatStance };
+  }
+
+  /**
+   * 播放一次性/定格战斗演出动作（attack_left_1..3 / attack_right_1..3 / attack_shoulder_cannon /
+   * hit_light / hit_heavy / knockdown_death / revive_standup / use_item / guard_brace / evade_step / victory_pose）。
+   */
+  function playOneShotAction(actionName, opts = {}) {
+    if (disposed || !actionName) return false;
+    const name = String(actionName);
+    const isKnockdown = name === COMBAT_ACTION_STATES.KNOCKDOWN_DEATH;
+    const isRevive = name === COMBAT_ACTION_STATES.REVIVE_STANDUP;
+    const clampWhenFinished = opts.clampWhenFinished !== undefined ? Boolean(opts.clampWhenFinished) : isKnockdown;
+    const defaultReturn = combatStance.stressed
+      ? COMBAT_ACTION_STATES.COMBAT_IDLE_STRESSED
+      : actionsByState.has(LOCOMOTION_STATES.COMBAT_IDLE)
+        ? LOCOMOTION_STATES.COMBAT_IDLE
+        : defaultIdleState;
+    const returnTo = String(opts.returnTo || defaultReturn);
+    const fadeInSec = clampScalar(sanitizeFinite(opts.fadeInSec, 0.08), 0.02, 0.4);
+    const fadeOutSec = clampScalar(sanitizeFinite(opts.fadeOutSec, 0.16), 0.04, 0.5);
+    const clipDuration = sanitizedClipsByState.get(name)?.duration;
+    const durationSec = Math.max(
+      0.08,
+      sanitizeFinite(opts.durationSec, clipDuration ?? DEFAULT_COMBAT_ACTION_DURATIONS[name] ?? 0.65)
+    );
+
+    if (isKnockdown) combatStance.downed = true;
+    if (isRevive) combatStance.downed = false;
+
+    oneShotRuntime = {
+      name,
+      clampWhenFinished,
+      clampedFinished: false,
+      returnTo,
+      fadeOutSec,
+      elapsed: 0,
+      durationSec,
+      onComplete: typeof opts.onComplete === 'function' ? opts.onComplete : null,
+    };
+
+    if (canUseClipMixer && actionsByState.has(name)) {
+      switchClipState(name, fadeInSec, { isOneShot: true, clampWhenFinished });
+    } else {
+      currentState = name;
+      fallbackAnimator?.triggerCombatAction?.(name, {
+        durationSec,
+        clampWhenFinished,
+      });
+    }
+    return true;
+  }
+
   /**
    * 每帧驱动动画混合器（或无商业动画时的自然程序化回退驱动）。
    */
@@ -389,6 +600,42 @@ export function createHumanoidAnimationClipPlayer(rootObject, options = {}) {
       return getSnapshot();
     }
     const dt = clampScalar(sanitizeFinite(deltaSeconds, 1 / 60), 0, 0.05);
+
+    // 优先推进活跃的一次性/定格战斗演出态
+    if (oneShotRuntime) {
+      oneShotRuntime.elapsed += dt;
+      if (canUseClipMixer && mixer) {
+        currentTimeScale = 1.0;
+        if (activeAction && typeof activeAction.setEffectiveTimeScale === 'function') {
+          activeAction.setEffectiveTimeScale(1.0);
+        }
+        mixer.update(dt);
+      } else if (fallbackAnimator) {
+        fallbackAnimator.update(dt, { moveSpeed: 0, isMoving: false });
+      }
+
+      if (oneShotRuntime.elapsed >= oneShotRuntime.durationSec) {
+        if (oneShotRuntime.clampWhenFinished) {
+          if (!oneShotRuntime.clampedFinished) {
+            oneShotRuntime.clampedFinished = true;
+            oneShotRuntime.onComplete?.({ action: oneShotRuntime.name, clamped: true });
+          }
+          return getSnapshot();
+        }
+        const finished = oneShotRuntime;
+        oneShotRuntime = null;
+        const targetBack = resolveAvailableState(finished.returnTo);
+        activeIdleState = targetBack;
+        if (canUseClipMixer) {
+          switchClipState(targetBack, finished.fadeOutSec, { isOneShot: false, clampWhenFinished: false });
+        } else {
+          currentState = targetBack;
+        }
+        finished.onComplete?.({ action: finished.name, clamped: false, returnedTo: targetBack });
+      }
+      return getSnapshot();
+    }
+
     const intent = input.animationIntent && typeof input.animationIntent === 'object'
       ? input.animationIntent
       : null;
@@ -455,6 +702,10 @@ export function createHumanoidAnimationClipPlayer(rootObject, options = {}) {
       matchedTrackCount: totalMatchedTracks,
       strippedRootMotionTracks: totalStrippedRootTracks,
       crossFadeCount,
+      loopResetCount,
+      oneShotAction: oneShotRuntime ? oneShotRuntime.name : null,
+      isClampedDowned: Boolean(oneShotRuntime?.clampedFinished && oneShotRuntime?.clampWhenFinished),
+      combatStance: { ...combatStance },
       disposed,
     };
   }
@@ -477,7 +728,12 @@ export function createHumanoidAnimationClipPlayer(rootObject, options = {}) {
   return {
     getMode: () => (canUseClipMixer ? 'clip' : 'procedural_fallback'),
     getAvailableStates: () => Array.from(sanitizedClipsByState.keys()),
-    playState: (stateKey, fadeSeconds) => switchClipState(resolveAvailableState(stateKey), fadeSeconds),
+    playState: (stateKey, fadeSeconds) => {
+      oneShotRuntime = null;
+      return switchClipState(resolveAvailableState(stateKey), fadeSeconds);
+    },
+    playOneShotAction,
+    setCombatStance,
     update,
     getSnapshot,
     dispose,
