@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.0.1.13 — FTEditor Phase 1（Unity 风格 Scene / FTInspector / Prefab 独立舞台与右手试握）</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #0d1117;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <script type="module">
+    import { mountFtEditorIfDev } from '../ft-editor/mountFtEditorIfDev.js';
+
+    // 示范页默认在开发态自动挂载 FTEditor 工作台（游戏接入时默认仅在 ?editor=1 或按 F1 时才动态 import）
+    mountFtEditorIfDev({
+      isDev: true,
+      autoOpen: true,
+      workbenchOptions: {
+        initialTab: 'scene',
+      },
+    });
+  </script>
+</body>
+</html>

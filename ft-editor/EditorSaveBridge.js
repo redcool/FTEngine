@@ -1,0 +1,138 @@
+// EditorSaveBridge.js — FTEditor 声明式 JSON 写回桥接（对接 POST /__ft-editor/save + 离线一键复制/导出 JSON 兜底）。
+// 严守路径白名单：仅允许 content/data/prefabs/*.prefab.json 与 content/data/scenes/*.scene.json，绝不接受绝对盘符与路径穿越。
+
+const SAFE_PREFAB_PATH_REGEX = /^content\/data\/prefabs\/[a-zA-Z0-9._/-]+\.prefab\.json$/;
+const SAFE_SCENE_PATH_REGEX = /^content\/data\/scenes\/[a-zA-Z0-9._/-]+\.scene\.json$/;
+
+/**
+ * 校验编辑器写回相对路径是否严格处于允许白名单内。
+ */
+export function validateEditorSavePath(targetPath, kind = 'prefab') {
+  if (typeof targetPath !== 'string' || !targetPath.trim()) {
+    return { valid: false, reason: 'empty_path' };
+  }
+  const normalized = targetPath.trim().replace(/\\/g, '/');
+  if (normalized.includes('..') || /^[a-zA-Z]:/.test(normalized) || normalized.startsWith('/')) {
+    return { valid: false, reason: 'path_traversal_or_absolute_forbidden' };
+  }
+  const ok =
+    kind === 'scene' ? SAFE_SCENE_PATH_REGEX.test(normalized) : SAFE_PREFAB_PATH_REGEX.test(normalized);
+  if (!ok) {
+    return {
+      valid: false,
+      reason:
+        kind === 'scene'
+          ? 'scene 路径必须匹配 content/data/scenes/<name>.scene.json'
+          : 'prefab 路径必须匹配 content/data/prefabs/<name>.prefab.json',
+    };
+  }
+  return { valid: true, normalizedPath: normalized };
+}
+
+/**
+ * 创建编辑器保存桥接器。
+ */
+export function createEditorSaveBridge({
+  endpoint = '/__ft-editor/save',
+  fetchImpl = typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null,
+  clipboardImpl = null,
+  downloadImpl = null,
+} = {}) {
+  async function saveDocument({ targetPath, content, kind = 'prefab' }) {
+    const pathCheck = validateEditorSavePath(targetPath, kind);
+    if (!pathCheck.valid) {
+      throw new Error(`非法保存路径 "${String(targetPath)}": ${pathCheck.reason}`);
+    }
+
+    const jsonText = typeof content === 'string' ? content : JSON.stringify(content, null, 2);
+
+    if (typeof fetchImpl === 'function') {
+      try {
+        const res = await fetchImpl(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json; charset=utf-8' },
+          body: JSON.stringify({
+            path: pathCheck.normalizedPath,
+            kind,
+            content: jsonText,
+          }),
+        });
+        if (res && res.ok) {
+          let serverBody = null;
+          try {
+            serverBody = await res.json();
+          } catch {}
+          return {
+            saved: true,
+            mode: 'dev_server',
+            path: pathCheck.normalizedPath,
+            jsonText,
+            serverBody,
+          };
+        }
+        return {
+          saved: false,
+          mode: 'offline_fallback',
+          status: res?.status || 0,
+          path: pathCheck.normalizedPath,
+          jsonText,
+        };
+      } catch (err) {
+        return {
+          saved: false,
+          mode: 'offline_fallback',
+          error: err?.message || String(err),
+          path: pathCheck.normalizedPath,
+          jsonText,
+        };
+      }
+    }
+
+    return {
+      saved: false,
+      mode: 'offline_fallback',
+      path: pathCheck.normalizedPath,
+      jsonText,
+    };
+  }
+
+  async function copyJsonToClipboard(jsonText) {
+    const text = typeof jsonText === 'string' ? jsonText : JSON.stringify(jsonText, null, 2);
+    if (clipboardImpl && typeof clipboardImpl.writeText === 'function') {
+      await clipboardImpl.writeText(text);
+      return { copied: true };
+    }
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return { copied: true };
+    }
+    return { copied: false, reason: 'clipboard_unavailable' };
+  }
+
+  function downloadJsonFile(filename, jsonText) {
+    const text = typeof jsonText === 'string' ? jsonText : JSON.stringify(jsonText, null, 2);
+    if (typeof downloadImpl === 'function') {
+      downloadImpl(filename, text);
+      return { downloaded: true };
+    }
+    if (typeof document !== 'undefined' && typeof Blob !== 'undefined' && typeof URL !== 'undefined') {
+      const blob = new Blob([text], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = filename || 'ft-editor-export.json';
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      return { downloaded: true };
+    }
+    return { downloaded: false, reason: 'dom_unavailable' };
+  }
+
+  return {
+    saveDocument,
+    copyJsonToClipboard,
+    downloadJsonFile,
+  };
+}
