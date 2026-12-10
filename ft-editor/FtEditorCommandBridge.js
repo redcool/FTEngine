@@ -16,6 +16,10 @@ export function createFtEditorCommandBridge({
   dayTimeSystem = null,
   weatherSystem = null,
   audioInspectorState = null,
+  vfxEditorState = null,
+  aiNavState = null,
+  charAnimState = null,
+  worldToolsState = null,
   commandStack = null,
   saveBridge = null,
   contextRegistry = null,
@@ -182,6 +186,60 @@ export function createFtEditorCommandBridge({
     return { inlineOnly: true, cue: audioInspectorState.getCue(), gizmo };
   }
 
+  function loadVfxRecipe(recipeOrId) {
+    if (!vfxEditorState) return null;
+    const rec = vfxEditorState.loadRecipe(recipeOrId);
+    if (typeof viewportCallbacks.onVfxChanged === 'function') viewportCallbacks.onVfxChanged(rec);
+    return rec;
+  }
+
+  function burstVfx(count = null) {
+    if (!vfxEditorState) return null;
+    const spawned = vfxEditorState.triggerBurst(count);
+    const diag = vfxEditorState.vfxSystem.getDiagnostics();
+    if (typeof viewportCallbacks.onVfxChanged === 'function') viewportCallbacks.onVfxChanged(diag);
+    return { spawned, diagnostics: diag };
+  }
+
+  function setNavFloorOverlay(floorId, opts = {}) {
+    if (!aiNavState) return null;
+    const snap = aiNavState.setFloorOverlay(floorId, opts);
+    if (typeof viewportCallbacks.onNavOverlayChanged === 'function') viewportCallbacks.onNavOverlayChanged(snap);
+    return snap;
+  }
+
+  function testAStarPath(start, end) {
+    if (!aiNavState) return null;
+    const res = aiNavState.testAStarPath(start, end);
+    if (typeof viewportCallbacks.onNavOverlayChanged === 'function') viewportCallbacks.onNavOverlayChanged(aiNavState.getOverlaySnapshot());
+    return res;
+  }
+
+  function trimCharacterAnim(trimStartSec, trimEndSec, opts = {}) {
+    if (!charAnimState) return null;
+    const st = charAnimState.setTrimRange(trimStartSec, trimEndSec, opts);
+    if (typeof viewportCallbacks.onCharAnimChanged === 'function') viewportCallbacks.onCharAnimChanged(st);
+    return st;
+  }
+
+  function selectAssetPalette(assetId, opts = {}) {
+    if (!worldToolsState) return null;
+    if (opts.noCommercialMode !== undefined) {
+      worldToolsState.setNoCommercialMode(opts.noCommercialMode);
+    }
+    const asset = worldToolsState.selectAsset(assetId);
+    const instantiated = opts.instantiate ? worldToolsState.instantiateSelectedAsset({ position: opts.position, assetId }) : null;
+    if (typeof viewportCallbacks.onAssetPaletteChanged === 'function') viewportCallbacks.onAssetPaletteChanged({ asset, instantiated });
+    return { asset, instantiated };
+  }
+
+  function inspectMaterial(patch = {}) {
+    if (!worldToolsState) return null;
+    const res = worldToolsState.inspectMaterial(patch);
+    if (typeof viewportCallbacks.onMaterialInspected === 'function') viewportCallbacks.onMaterialInspected(res);
+    return res;
+  }
+
   async function save(kind = 'scene', relPath = null) {
     if (!saveBridge) return { saved: false, reason: 'no_save_bridge' };
     let targetPath = relPath;
@@ -202,6 +260,14 @@ export function createFtEditorCommandBridge({
       const cue = audioInspectorState.getCue();
       targetPath = targetPath || `content/data/audio/${cue.cueId}.audio.json`;
       content = JSON.stringify(cue, null, 2);
+    } else if (kind === 'vfx' && vfxEditorState) {
+      const rec = vfxEditorState.getActiveRecipe();
+      targetPath = targetPath || `content/data/vfx/${rec.recipeId}.vfx.json`;
+      content = vfxEditorState.exportJson();
+    } else if (kind === 'material' && worldToolsState) {
+      const mat = worldToolsState.getWorldToolsSnapshot().material;
+      targetPath = targetPath || `content/data/materials/${mat.materialId}.mat.json`;
+      content = worldToolsState.exportMaterialJson();
     } else if (kind === 'layout' && layoutManager) {
       targetPath = targetPath || `content/data/editor-layouts/${layoutManager.getState().preset}.layout.json`;
       content = layoutManager.exportLayoutJson();
@@ -267,6 +333,20 @@ export function createFtEditorCommandBridge({
         return triggerThunder();
       case 'inspectAudioCue':
         return inspectAudioCue(cmd.entityId ?? cmd.cue);
+      case 'loadVfxRecipe':
+        return loadVfxRecipe(cmd.recipe ?? cmd.recipeId);
+      case 'burstVfx':
+        return burstVfx(cmd.count ?? null);
+      case 'setNavFloorOverlay':
+        return setNavFloorOverlay(cmd.floorId, { showAll: Boolean(cmd.showAll) });
+      case 'testAStarPath':
+        return testAStarPath(cmd.start, cmd.end);
+      case 'trimCharacterAnim':
+        return trimCharacterAnim(cmd.trimStartSec, cmd.trimEndSec, cmd);
+      case 'selectAssetPalette':
+        return selectAssetPalette(cmd.assetId, cmd);
+      case 'inspectMaterial':
+        return inspectMaterial(cmd.patch ?? cmd);
       case 'undo':
         return commandStack ? commandStack.undo() : { undone: false };
       case 'redo':
@@ -291,6 +371,10 @@ export function createFtEditorCommandBridge({
       dayTime: dayTimeSystem ? dayTimeSystem.getDiagnostics() : null,
       weather: weatherSystem ? weatherSystem.getDiagnostics() : null,
       audioCue: audioInspectorState ? audioInspectorState.getCue() : null,
+      vfx: vfxEditorState ? vfxEditorState.vfxSystem.getDiagnostics() : null,
+      aiNav: aiNavState ? { activeFloorId: aiNavState.getOverlaySnapshot().activeFloorId, lastAStarResult: aiNavState.getOverlaySnapshot().lastAStarResult } : null,
+      charAnim: charAnimState ? charAnimState.getState().clip : null,
+      worldTools: worldToolsState ? worldToolsState.getWorldToolsSnapshot() : null,
       undoSummary: commandStack ? commandStack.getHistorySummary() : null,
       dispatchCount: dispatchHistory.length,
       lastSavedPath: lastSavedResult?.path || null,
@@ -316,6 +400,13 @@ export function createFtEditorCommandBridge({
     setWeather,
     triggerThunder,
     inspectAudioCue,
+    loadVfxRecipe,
+    burstVfx,
+    setNavFloorOverlay,
+    testAStarPath,
+    trimCharacterAnim,
+    selectAssetPalette,
+    inspectMaterial,
   };
 
   if (attachToWindow && typeof globalThis.window !== 'undefined') {

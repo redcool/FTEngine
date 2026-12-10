@@ -106,6 +106,46 @@ export function createInspectorContextRegistry({ includeDefaultStage1Actions = t
       stageTag: 'stage2',
       matches: (ent) => Boolean(ent.audioCueId || ent.components?.audio || ent.type === 'audio'),
     });
+    registerContextAction({
+      id: 'open_vfx_editor',
+      label: '🔥 Open in 5-Stage VFX Editor ↗',
+      targetEditor: 'vfx',
+      priority: 55,
+      stageTag: 'stage3',
+      matches: (ent) => Boolean(ent.vfxRecipeId || ent.components?.vfx || ent.type === 'vfx'),
+    });
+    registerContextAction({
+      id: 'open_ai_nav_overlay',
+      label: '🧭 Open AI 2.5D Nav & FlowField ↗',
+      targetEditor: 'ai_nav',
+      priority: 60,
+      stageTag: 'stage3',
+      matches: (ent) => Boolean(ent.components?.aiNav || ent.components?.patrolSpline || ent.components?.spawnVolume || ent.type === 'ai'),
+    });
+    registerContextAction({
+      id: 'open_char_anim_clip',
+      label: '🎬 Open Character Clip Trimmer ↗',
+      targetEditor: 'char_anim',
+      priority: 65,
+      stageTag: 'stage3',
+      matches: (ent) => Boolean(ent.components?.characterAnim || ent.type === 'character' || ent.type === 'mech'),
+    });
+    registerContextAction({
+      id: 'open_world_spline_tools',
+      label: '🛣️ Open World Spline & Fog Brush ↗',
+      targetEditor: 'world_tools',
+      priority: 70,
+      stageTag: 'stage3',
+      matches: (ent) => Boolean(ent.components?.spline || ent.components?.fogVolume || ent.components?.noDeformZone),
+    });
+    registerContextAction({
+      id: 'inline_material_inspector',
+      label: '🎨 Inline FT_PBR Material Inspector',
+      targetEditor: 'material_inline',
+      priority: 75,
+      stageTag: 'stage3',
+      matches: (ent) => Boolean(ent.components?.material || ent.materialId),
+    });
   }
 
   return {

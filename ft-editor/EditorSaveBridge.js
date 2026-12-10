@@ -10,9 +10,11 @@ const SAFE_LAYOUT_PATH_REGEX = /^content\/data\/editor-layouts\/[a-zA-Z0-9._/-]+
 const SAFE_DAYTIME_PATH_REGEX = /^content\/data\/daytime\/[a-zA-Z0-9._/-]+\.daytime\.json$/;
 const SAFE_WEATHER_PATH_REGEX = /^content\/data\/weather\/[a-zA-Z0-9._/-]+\.weather\.json$/;
 const SAFE_AUDIO_PATH_REGEX = /^content\/data\/audio\/[a-zA-Z0-9._/-]+\.audio\.json$/;
+const SAFE_VFX_PATH_REGEX = /^content\/data\/vfx\/[a-zA-Z0-9._/-]+\.vfx\.json$/;
+const SAFE_MATERIAL_PATH_REGEX = /^content\/data\/materials\/[a-zA-Z0-9._/-]+\.mat\.json$/;
 
 /**
- * 校验编辑器写回相对路径是否严格处于允许白名单内（对齐九目录安全白名单）。
+ * 校验编辑器写回相对路径是否严格处于允许白名单内（对齐 9 类运行期 JSON + editor-layouts 安全白名单）。
  */
 export function validateEditorSavePath(targetPath, kind = 'prefab') {
   if (typeof targetPath !== 'string' || !targetPath.trim()) {
@@ -32,6 +34,8 @@ export function validateEditorSavePath(targetPath, kind = 'prefab') {
     daytime: SAFE_DAYTIME_PATH_REGEX,
     weather: SAFE_WEATHER_PATH_REGEX,
     audio: SAFE_AUDIO_PATH_REGEX,
+    vfx: SAFE_VFX_PATH_REGEX,
+    material: SAFE_MATERIAL_PATH_REGEX,
   };
   const reasonByKind = {
     prefab: 'prefab 路径必须匹配 content/data/prefabs/<name>.prefab.json',
@@ -43,6 +47,8 @@ export function validateEditorSavePath(targetPath, kind = 'prefab') {
     daytime: 'daytime 路径必须匹配 content/data/daytime/<name>.daytime.json',
     weather: 'weather 路径必须匹配 content/data/weather/<name>.weather.json',
     audio: 'audio 路径必须匹配 content/data/audio/<name>.audio.json',
+    vfx: 'vfx 路径必须匹配 content/data/vfx/<name>.vfx.json',
+    material: 'material 路径必须匹配 content/data/materials/<name>.mat.json',
   };
   const pattern = regexByKind[kind] || SAFE_PREFAB_PATH_REGEX;
   if (!pattern.test(normalized)) {

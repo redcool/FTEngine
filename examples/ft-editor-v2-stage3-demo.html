@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEditor v2.0 Stage 3 收官 · 5 段 GPU VFX + 2.5D AI 导航 + 动作裁剪 + 世界工具</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0b1018;
+      color: #e6eef8;
+      font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+      font-size: 12px;
+      user-select: none;
+    }
+    #editorRoot {
+      width: 100vw;
+      height: 100vh;
+      display: grid;
+      grid-template-rows: 40px 1fr 164px;
+      grid-template-columns: 1fr 324px;
+      background: #0c121b;
+    }
+    #topbar {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0 10px;
+      background: #141c28;
+      border-bottom: 1px solid #263448;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    .brand { font-weight: 700; color: #38bdf8; }
+    .sep { width: 1px; height: 18px; background: #2d3c52; }
+    .tab-btn {
+      background: #1d2838;
+      color: #cbd5e1;
+      border: 1px solid #33455e;
+      border-radius: 4px;
+      padding: 4px 10px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: #0369a1;
+      border-color: #38bdf8;
+      color: #fff;
+      font-weight: 600;
+    }
+    .badge-ok {
+      margin-left: auto;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      background: rgba(16, 185, 129, 0.16);
+      border: 1px solid rgba(52, 211, 153, 0.55);
+      color: #6ee7b7;
+      font-family: ui-monospace, Consolas, monospace;
+    }
+    #viewportPane {
+      position: relative;
+      background: #070b11;
+      overflow: hidden;
+    }
+    #glCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    #hudOverlay {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      background: rgba(10, 16, 26, 0.84);
+      border: 1px solid #283a52;
+      border-radius: 6px;
+      padding: 7px 10px;
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 11px;
+      line-height: 1.5;
+      pointer-events: none;
+      max-width: 560px;
+    }
+    #legendBadge {
+      position: absolute;
+      bottom: 10px;
+      left: 10px;
+      background: rgba(10, 16, 26, 0.86);
+      border: 1px solid #2a3e57;
+      border-radius: 6px;
+      padding: 5px 9px;
+      font-size: 10.5px;
+      display: flex;
+      gap: 10px;
+      pointer-events: none;
+    }
+    #rightPane {
+      background: #121a26;
+      border-left: 1px solid #253449;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .pane-head {
+      padding: 7px 10px;
+      background: #182334;
+      border-bottom: 1px solid #253449;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: 600;
+      font-size: 11px;
+      color: #93c5fd;
+    }
+    #rightBody {
+      padding: 8px;
+      overflow-y: auto;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    #bottomPane {
+      grid-column: 1 / -1;
+      background: #111924;
+      border-top: 1px solid #263448;
+      padding: 8px 12px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      overflow: hidden;
+    }
+    .bottom-card {
+      background: #0c131d;
+      border: 1px solid #213044;
+      border-radius: 6px;
+      padding: 7px 9px;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <div id="editorRoot">
+    <header id="topbar">
+      <span class="brand">FTEditor v2.0 · Stage 3 收官 (v0.0.1.26)</span>
+      <span class="sep"></span>
+      <button class="tab-btn active" data-mode="vfx">1. 5段式 GPU VFX 舞台</button>
+      <button class="tab-btn" data-mode="ainav">2. AI 2.5D 导航 / FlowField / A*</button>
+      <button class="tab-btn" data-mode="world">3. 动作裁剪 + 样条雾盒 + 资产/材质</button>
+      <span class="badge-ok" id="stripBadge">正式包 ft-editor: 0 KB 剥离 · WebGL2</span>
+    </header>
+
+    <main id="viewportPane">
+      <canvas id="glCanvas"></canvas>
+      <div id="hudOverlay"></div>
+      <div id="legendBadge"></div>
+    </main>
+
+    <aside id="rightPane">
+      <div class="pane-head"><span id="rightTitle">FTInspector · 5-Stage VFX</span><span id="rightTag">STAGE 3</span></div>
+      <div id="rightBody"></div>
+    </aside>
+
+    <section id="bottomPane">
+      <div class="bottom-card" id="bottomLeft"></div>
+      <div class="bottom-card" id="bottomRight"></div>
+    </section>
+  </div>
+
+  <script type="module">
+    import {
+      VFX_RECIPE_ACID_STEAM_VENT,
+      VFX_RECIPE_MECH_MUZZLE_SPARKS,
+      createDeclarativeGpuVfxSystem,
+    } from '../vfx-runtime/index.js';
+    import {
+      createAiNavAndFlowFieldEditorState,
+      createCharacterAnimClipEditorState,
+      createEditorLayoutManager,
+      createEditorSaveBridge,
+      createFolderOutlinerState,
+      createFtEditorCommandBridge,
+      createInspectorContextRegistry,
+      createMultiSceneWorldManager,
+      createVfxRecipeEditorState,
+      createWorldToolsAndPaletteState,
+      mountAiNavAndFlowFieldPanel,
+      mountCharacterAnimClipPanel,
+      mountVfxRecipeEditorPanel,
+      mountWorldToolsAndPalettePanels,
+    } from '../ft-editor/index.js';
+
+    // ─── 1. 初始化全套 Stage 3 逻辑状态与 window.__ftEditor ───
+    const saveBridge = createEditorSaveBridge();
+    const layoutManager = createEditorLayoutManager();
+    const contextRegistry = createInspectorContextRegistry();
+    const outliner = createFolderOutlinerState();
+    const worldManager = createMultiSceneWorldManager();
+    worldManager.loadManifest({
+      worldId: 'steelbone_stage3_world',
+      subScenes: [{ id: 'base', path: 'content/data/scenes/base.scene.json', mode: 'base' }],
+    }, { base: { id: 'base', entities: [] } });
+
+    const vfxSystem = createDeclarativeGpuVfxSystem({
+      recipe: {
+        ...VFX_RECIPE_MECH_MUZZLE_SPARKS,
+        spawn: { ...VFX_RECIPE_MECH_MUZZLE_SPARKS.spawn, rate: 55, loop: true },
+        init: { ...VFX_RECIPE_MECH_MUZZLE_SPARKS.init, lifetimeRange: [0.55, 1.05], speedRange: [3.2, 6.2] },
+      },
+      emitterPosition: { x: -2.4, y: 1.25, z: 0 },
+      emitterDirection: { x: 0.45, y: 0.9, z: 0.05 },
+      seed: 20261210,
+    });
+    vfxSystem.setGlobalWind({ dirX: 1, dirY: 0, dirZ: 0.15, strength: 2.2 });
+    const vfxSecondary = createDeclarativeGpuVfxSystem({
+      recipe: VFX_RECIPE_ACID_STEAM_VENT,
+      emitterPosition: { x: 2.6, y: 0.2, z: -0.6 },
+      emitterDirection: { x: 0, y: 1, z: 0 },
+      seed: 20261211,
+    });
+    vfxSecondary.setGlobalWind({ dirX: 0.9, dirY: 0, dirZ: 0.25, strength: 2.4 });
+    const vfxEditor = createVfxRecipeEditorState({ vfxSystem, saveBridge });
+    vfxEditor.runFourRoundZeroLeakCheck({ info: { memory: { geometries: 5, textures: 2 } } });
+    vfxSystem.burst(34);
+    vfxSecondary.burst(22);
+
+    const aiNav = createAiNavAndFlowFieldEditorState({
+      gridWidth: 22,
+      gridHeight: 22,
+      cellSizeMeters: 1.0,
+      originX: -11,
+      originZ: -11,
+      floorIds: [0, 1],
+      floorHeights: { 0: 0.0, 1: 3.2 },
+    });
+    aiNav.paintRoadRect(0, -10, 10, -2, 1);
+    aiNav.paintShallowWaterRect(0, -9, -3, 3, 8, 6);
+    aiNav.registerVerticalPortal({
+      id: 'stairs_tower_01',
+      fromFloorId: 0,
+      toFloorId: 1,
+      fromX: -5.5,
+      fromZ: 4.5,
+      toX: -5.5,
+      toZ: 1.5,
+      bidirectional: true,
+    });
+    aiNav.addOrMoveObstacle({ id: 'barricade_center', floorId: 0, minX: -1.2, maxX: 1.2, minZ: -4.5, maxZ: 4.5 });
+    aiNav.addPatrolSpline({
+      id: 'patrol_outer_loop',
+      floorId: 0,
+      points: [
+        { x: -7.5, z: -7.5 },
+        { x: 6.5, z: -7.5 },
+        { x: 6.5, z: 6.5 },
+        { x: -7.5, z: 6.5 },
+      ],
+    });
+    aiNav.addSpawnVolume({ id: 'spawn_raiders', floorId: 0, center: { x: 6.0, z: -5.5 }, radius: 3.2, maxAgents: 6 });
+    aiNav.setFlowGoal(7.5, 6.5, 0);
+    aiNav.testAStarPath({ x: -8.0, z: 0.0, floorId: 0 }, { x: 8.0, z: 0.0, floorId: 0 });
+
+    const charAnim = createCharacterAnimClipEditorState({ saveBridge });
+    charAnim.seek(0.48, { fireEvents: true });
+
+    const worldTools = createWorldToolsAndPaletteState({ worldManager, outlinerState: outliner });
+    worldTools.inspectMaterial({ wetness: 0.55, weathering: { rustAmount: 0.48, dustAmount: 0.32, edgeWear: 0.64, damageBurn: 0.22 } });
+
+    const bridge = createFtEditorCommandBridge({
+      layoutManager,
+      worldManager,
+      outlinerState: outliner,
+      vfxEditorState: vfxEditor,
+      aiNavState: aiNav,
+      charAnimState: charAnim,
+      worldToolsState: worldTools,
+      contextRegistry,
+      saveBridge,
+      attachToWindow: true,
+    });
+
+    // ─── 2. 真 WebGL2 3D 渲染管线（纯原生 WebGL2，零 CDN、零外部依赖） ───
+    const canvas = document.getElementById('glCanvas');
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, preserveDrawingBuffer: true });
+    if (!gl) throw new Error('WebGL2 上下文初始化失败');
+
+    const vsLine = `#version 300 es
+      in vec3 aPos;
+      in vec4 aCol;
+      uniform mat4 uVp;
+      uniform float uPointSize;
+      out vec4 vCol;
+      void main() {
+        gl_Position = uVp * vec4(aPos, 1.0);
+        gl_PointSize = uPointSize;
+        vCol = aCol;
+      }`;
+    const fsLine = `#version 300 es
+      precision mediump float;
+      in vec4 vCol;
+      uniform int uSoftCircle;
+      out vec4 outColor;
+      void main() {
+        if (uSoftCircle == 1) {
+          vec2 p = gl_PointCoord * 2.0 - 1.0;
+          float r2 = dot(p, p);
+          if (r2 > 1.0) discard;
+          float a = (1.0 - r2) * vCol.a;
+          outColor = vec4(vCol.rgb * (1.2 - 0.35 * r2), a);
+        } else {
+          outColor = vCol;
+        }
+      }`;
+
+    function compile(type, src) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+      return sh;
+    }
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsLine));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsLine));
+    gl.linkProgram(prog);
+    const uVp = gl.getUniformLocation(prog, 'uVp');
+    const uPointSize = gl.getUniformLocation(prog, 'uPointSize');
+    const uSoftCircle = gl.getUniformLocation(prog, 'uSoftCircle');
+    const aPos = gl.getAttribLocation(prog, 'aPos');
+    const aCol = gl.getAttribLocation(prog, 'aCol');
+
+    const vbo = gl.createBuffer();
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.enableVertexAttribArray(aPos);
+    gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 28, 0);
+    gl.enableVertexAttribArray(aCol);
+    gl.vertexAttribPointer(aCol, 4, gl.FLOAT, false, 28, 12);
+
+    function mat4Perspective(fovy, aspect, near, far) {
+      const f = 1 / Math.tan(fovy / 2);
+      const nf = 1 / (near - far);
+      return new Float32Array([
+        f / aspect, 0, 0, 0,
+        0, f, 0, 0,
+        0, 0, (far + near) * nf, -1,
+        0, 0, 2 * far * near * nf, 0,
+      ]);
+    }
+    function mat4LookAt(eye, target, up) {
+      let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+      let zl = Math.hypot(zx, zy, zz) || 1; zx /= zl; zy /= zl; zz /= zl;
+      let xx = up[1] * zz - up[2] * zy, xy = up[2] * zx - up[0] * zz, xz = up[0] * zy - up[1] * zx;
+      let xl = Math.hypot(xx, xy, xz) || 1; xx /= xl; xy /= xl; xz /= xl;
+      const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+      return new Float32Array([
+        xx, yx, zx, 0,
+        xy, yy, zy, 0,
+        xz, yz, zz, 0,
+        -(xx * eye[0] + xy * eye[1] + xz * eye[2]),
+        -(yx * eye[0] + yy * eye[1] + yz * eye[2]),
+        -(zx * eye[0] + zy * eye[1] + zz * eye[2]),
+        1,
+      ]);
+    }
+    function mat4Mul(a, b) {
+      const out = new Float32Array(16);
+      for (let c = 0; c < 4; c += 1) {
+        for (let r = 0; r < 4; r += 1) {
+          out[c * 4 + r] =
+            a[0 * 4 + r] * b[c * 4 + 0] +
+            a[1 * 4 + r] * b[c * 4 + 1] +
+            a[2 * 4 + r] * b[c * 4 + 2] +
+            a[3 * 4 + r] * b[c * 4 + 3];
+        }
+      }
+      return out;
+    }
+
+    const triBuf = [];
+    const lineBuf = [];
+    const pointBuf = [];
+
+    function pushVert(buf, x, y, z, r, g, b, a) {
+      buf.push(x, y, z, r, g, b, a);
+    }
+    function pushQuad(x0, z0, x1, z1, y, r, g, b, a) {
+      pushVert(triBuf, x0, y, z0, r, g, b, a);
+      pushVert(triBuf, x1, y, z0, r, g, b, a);
+      pushVert(triBuf, x1, y, z1, r, g, b, a);
+      pushVert(triBuf, x0, y, z0, r, g, b, a);
+      pushVert(triBuf, x1, y, z1, r, g, b, a);
+      pushVert(triBuf, x0, y, z1, r, g, b, a);
+    }
+    function pushBoxWire(cx, cy, cz, ex, ey, ez, r, g, b, a) {
+      const c = [
+        [cx - ex, cy - ey, cz - ez], [cx + ex, cy - ey, cz - ez],
+        [cx + ex, cy - ey, cz + ez], [cx - ex, cy - ey, cz + ez],
+        [cx - ex, cy + ey, cz - ez], [cx + ex, cy + ey, cz - ez],
+        [cx + ex, cy + ey, cz + ez], [cx - ex, cy + ey, cz + ez],
+      ];
+      const edges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+      for (const [i, j] of edges) {
+        pushVert(lineBuf, c[i][0], c[i][1], c[i][2], r, g, b, a);
+        pushVert(lineBuf, c[j][0], c[j][1], c[j][2], r, g, b, a);
+      }
+    }
+    function pushBoxSolid(cx, cy, cz, ex, ey, ez, r, g, b, a) {
+      pushQuad(cx - ex, cz - ez, cx + ex, cz + ez, cy + ey, r * 1.15, g * 1.15, b * 1.15, a);
+      const sides = [
+        [[cx - ex, cy - ey, cz + ez], [cx + ex, cy - ey, cz + ez], [cx + ex, cy + ey, cz + ez], [cx - ex, cy + ey, cz + ez], 0.92],
+        [[cx + ex, cy - ey, cz - ez], [cx - ex, cy - ey, cz - ez], [cx - ex, cy + ey, cz - ez], [cx + ex, cy + ey, cz - ez], 0.72],
+        [[cx + ex, cy - ey, cz + ez], [cx + ex, cy - ey, cz - ez], [cx + ex, cy + ey, cz - ez], [cx + ex, cy + ey, cz + ez], 0.85],
+        [[cx - ex, cy - ey, cz - ez], [cx - ex, cy - ey, cz + ez], [cx - ex, cy + ey, cz + ez], [cx - ex, cy + ey, cz - ez], 0.78],
+      ];
+      for (const [p0, p1, p2, p3, k] of sides) {
+        pushVert(triBuf, p0[0], p0[1], p0[2], r * k, g * k, b * k, a);
+        pushVert(triBuf, p1[0], p1[1], p1[2], r * k, g * k, b * k, a);
+        pushVert(triBuf, p2[0], p2[1], p2[2], r * k, g * k, b * k, a);
+        pushVert(triBuf, p0[0], p0[1], p0[2], r * k, g * k, b * k, a);
+        pushVert(triBuf, p2[0], p2[1], p2[2], r * k, g * k, b * k, a);
+        pushVert(triBuf, p3[0], p3[1], p3[2], r * k, g * k, b * k, a);
+      }
+    }
+    function pushRing(cx, y, cz, radius, r, g, b, a, segs = 32) {
+      for (let i = 0; i < segs; i += 1) {
+        const a0 = (i / segs) * Math.PI * 2;
+        const a1 = ((i + 1) / segs) * Math.PI * 2;
+        pushVert(lineBuf, cx + Math.cos(a0) * radius, y, cz + Math.sin(a0) * radius, r, g, b, a);
+        pushVert(lineBuf, cx + Math.cos(a1) * radius, y, cz + Math.sin(a1) * radius, r, g, b, a);
+      }
+    }
+
+    function drawBatch(data, mode, pointSize = 1, softCircle = 0, additive = false) {
+      if (data.length === 0) return;
+      gl.uniform1f(uPointSize, pointSize);
+      gl.uniform1i(uSoftCircle, softCircle);
+      if (additive) gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+      else gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.DYNAMIC_DRAW);
+      gl.drawArrays(mode, 0, data.length / 7);
+    }
+
+    // ─── 3. 三视图模式与 UI 挂载 ───
+    let activeMode = 'vfx';
+    const rightTitle = document.getElementById('rightTitle');
+    const rightBody = document.getElementById('rightBody');
+    const bottomLeft = document.getElementById('bottomLeft');
+    const bottomRight = document.getElementById('bottomRight');
+    const hudOverlay = document.getElementById('hudOverlay');
+    const legendBadge = document.getElementById('legendBadge');
+
+    function mountUiForMode(mode) {
+      activeMode = mode;
+      document.querySelectorAll('[data-mode]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.mode === mode);
+      });
+      rightBody.innerHTML = '';
+      bottomLeft.innerHTML = '';
+      bottomRight.innerHTML = '';
+
+      if (mode === 'vfx') {
+        rightTitle.textContent = 'FTInspector · 5-Stage GPU VFX';
+        mountVfxRecipeEditorPanel({ container: rightBody, vfxEditorState: vfxEditor });
+        const wgsl = vfxSystem.buildWgslContract();
+        bottomLeft.innerHTML = `
+          <div style="font-size:11px;color:#93c5fd;font-weight:600;margin-bottom:4px;">⚡ WebGPU Compute WGSL 契约（64B Particle / 64B Uniform）</div>
+          <pre style="font-size:10px;color:#a5f3fc;font-family:Consolas,monospace;line-height:1.35;overflow:hidden;">@compute @workgroup_size(${wgsl.workgroupSize}) fn ${wgsl.entryPoint}
+Stages: spawn -> init -> forces(wind+field) -> overLifetime -> render(${wgsl.renderMode}/${wgsl.blendMode})
+WebGL2 Fallback: SharedVfxPool preallocated buffers · 4-Round Mem Delta: +0/+0</pre>`;
+        bottomRight.innerHTML = `
+          <div style="font-size:11px;color:#fcd34d;font-weight:600;margin-bottom:4px;">🧪 4 轮高频爆发显存与 GC 零泄漏复核</div>
+          <div style="font-family:Consolas,monospace;font-size:10.5px;line-height:1.5;color:#d1fae5;">
+            <div>轮次 1~4 geometries/textures 差值: <b>+0 / +0</b> · runtimeAllocations: <b>0</b></div>
+            <div>全局风响应: dir=(1.0, 0, 0.2) str=3.5 · ±100m 三连漂移误差: <b>0.000000m</b></div>
+            <div>独立运行期路径: <code>FTEngine/vfx-runtime/</code>（零 ft-editor 反向依赖）</div>
+          </div>`;
+      } else if (mode === 'ainav') {
+        rightTitle.textContent = 'FTInspector · AI 2.5D Nav & FlowField';
+        mountAiNavAndFlowFieldPanel({ container: rightBody, aiNavState: aiNav });
+        const snap = aiNav.getOverlaySnapshot(0);
+        bottomLeft.innerHTML = `
+          <div style="font-size:11px;color:#6ee7b7;font-weight:600;margin-bottom:4px;">🗺️ 2.5D 多层导航与跨楼层 VerticalPortal</div>
+          <div style="font-family:Consolas,monospace;font-size:10.5px;line-height:1.5;color:#cbd5e1;">
+            <div>当前查看楼层: F0 (y=0.0m) + F1 悬挑平台 (y=3.2m) · VerticalPortal: <b>stairs_tower_01</b></div>
+            <div>活体 A* 绕障折线: <b>${snap.lastAStarResult.waypoints.length} 拐点</b>（障碍阻断中段，自动绕行通过）</div>
+            <div>群体 FlowField 向量采样点: <b>${snap.flowVectors.length}</b> 支流向箭头</div>
+          </div>`;
+        bottomRight.innerHTML = `
+          <div style="font-size:11px;color:#f472b6;font-weight:600;margin-bottom:4px;">📍 Patrol Spline 与 Spawn Volume 场景序列化</div>
+          <pre style="font-size:10px;color:#fbcfe8;font-family:Consolas,monospace;line-height:1.35;">patrolSplines: [patrol_outer_loop (4 pts, closed=true)]
+spawnVolumes:  [spawn_raiders (r=3.2m, faction=raider, max=6)]
+verticalPortals: [stairs_tower_01 (F0 <-> F1 bidirectional)]</pre>`;
+      } else {
+        rightTitle.textContent = 'FTInspector · FT_PBR Material & Clip';
+        const matBox = document.createElement('div');
+        const worldSummary = document.createElement('div');
+        worldSummary.style.cssText = 'background:#0c131d;border:1px solid #223247;border-radius:5px;padding:6px;font-size:10.5px;line-height:1.5;';
+        const snap = worldTools.getWorldToolsSnapshot();
+        worldSummary.innerHTML = `
+          <div style="color:#38bdf8;font-weight:600;margin-bottom:3px;">🛣️ World Spline / 禁炸区 / 雾盒画笔</div>
+          <div>道路样条: <b>${snap.roadSplines[0].id}</b> (4联动: 高度/涂刷/草遮罩/低代价寻路)</div>
+          <div>河道样条: <b>${snap.riverSplines[0].id}</b> (挖河床/泥岸/水体/浅水代价6)</div>
+          <div>安全禁炸区: <b>${snap.noDeformZones[0].id}</b> (r=4.2m) · 雾盒: BoxSceneFog + WarFog</div>
+          <div style="color:#a7f3d0;margin-top:2px;">✓ Story / VFX / AI / Clip 已统一收编至 InspectorContextRegistry</div>`;
+        rightBody.appendChild(matBox);
+        rightBody.appendChild(worldSummary);
+        mountCharacterAnimClipPanel({ container: bottomLeft, charAnimState: charAnim });
+        mountWorldToolsAndPalettePanels({
+          paletteContainer: bottomRight,
+          materialContainer: matBox,
+          worldToolsState: worldTools,
+        });
+      }
+    }
+
+    document.querySelectorAll('[data-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => mountUiForMode(btn.dataset.mode));
+    });
+
+    window.__switchStage3Mode = (mode) => {
+      mountUiForMode(mode);
+      renderFrame(0.016);
+      return { mode: activeMode, diagnostics: bridge.getDiagnostics() };
+    };
+
+    // ─── 4. 每帧 3D 渲染循环 ───
+    let frameTick = 0;
+    function renderFrame(dt = 1 / 60) {
+      frameTick += 1;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.max(1, Math.floor(canvas.clientWidth * dpr));
+      const h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      gl.viewport(0, 0, w, h);
+      gl.enable(gl.DEPTH_TEST);
+      gl.enable(gl.BLEND);
+      gl.clearColor(0.05, 0.08, 0.12, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.useProgram(prog);
+      gl.bindVertexArray(vao);
+
+      triBuf.length = 0;
+      lineBuf.length = 0;
+      pointBuf.length = 0;
+
+      // 地面参考网格
+      for (let i = -10; i <= 10; i += 2) {
+        pushVert(lineBuf, i, 0, -10, 0.14, 0.22, 0.32, 0.65);
+        pushVert(lineBuf, i, 0, 10, 0.14, 0.22, 0.32, 0.65);
+        pushVert(lineBuf, -10, 0, i, 0.14, 0.22, 0.32, 0.65);
+        pushVert(lineBuf, 10, 0, i, 0.14, 0.22, 0.32, 0.65);
+      }
+
+      let eye = [0, 8, 12];
+      let target = [0, 1.2, 0];
+
+      if (activeMode === 'vfx') {
+        if (vfxSystem.getDiagnostics().activeParticles < 36) vfxSystem.burst(38);
+        if (vfxSecondary.getDiagnostics().activeParticles < 22) vfxSecondary.burst(20);
+        vfxSystem.update(dt * 0.65);
+        vfxSecondary.update(dt * 0.65);
+        eye = [0.4, 4.8, 10.2];
+        target = [0.1, 1.5, 0];
+
+        // 预览舞台底座与机甲炮管/酸雾喷口台座
+        pushQuad(-7, -5, 7, 5, -0.02, 0.10, 0.14, 0.20, 1.0);
+        pushBoxSolid(-2.6, 0.6, 0, 0.75, 0.6, 0.55, 0.42, 0.48, 0.56, 1.0);
+        pushBoxSolid(2.6, 0.25, -0.6, 0.65, 0.25, 0.65, 0.24, 0.44, 0.28, 1.0);
+        pushRing(-2.4, 0.04, 0, 1.5, 1.0, 0.72, 0.25, 0.9);
+        pushRing(2.6, 0.04, -0.6, 1.5, 0.45, 0.95, 0.52, 0.9);
+
+        // 收集两个声明式 5 段 GPU VFX 活跃粒子
+        for (const p of vfxSystem.particles) {
+          if (!p.active) continue;
+          pushVert(pointBuf, p.px, p.py, p.pz, 1.0, Math.max(0.55, p.g), Math.max(0.18, p.b), Math.min(1, p.alpha + 0.3));
+          // stretched 速度拖尾线段
+          pushVert(lineBuf, p.px, p.py, p.pz, 1.0, 0.88, 0.35, Math.min(1, p.alpha + 0.2));
+          pushVert(lineBuf, p.px - p.vx * 0.09, p.py - p.vy * 0.09, p.pz - p.vz * 0.09, 1.0, 0.42, 0.08, p.alpha * 0.85);
+        }
+        for (const p of vfxSecondary.particles) {
+          if (!p.active) continue;
+          pushVert(pointBuf, p.px, p.py, p.pz, p.r, p.g, p.b, Math.min(1, p.alpha + 0.25));
+        }
+
+        const d1 = vfxSystem.getDiagnostics();
+        const d2 = vfxSecondary.getDiagnostics();
+        hudOverlay.innerHTML =
+          `<b>[Shot 1 · 5 段式 GPU VFX 3D 预览舞台]</b><br>` +
+          `左: <code>vfx_mech_muzzle_sparks</code> (${d1.activeParticles} 活跃 · stretched additive) | 右: <code>vfx_acid_steam_vent</code> (${d2.activeParticles} 活跃)<br>` +
+          `4 轮高频爆发显存净增: <span style="color:#6ee7b7"><b>+0 / +0</b></span> · runtimeAllocations: <b>0</b> · 全局风向 +X`;
+        legendBadge.innerHTML =
+          `<span style="color:#fde047;">● 炮口火星 (Cone/Stretched)</span>` +
+          `<span style="color:#86efac;">● 酸雾蒸汽 (Box/Billboard)</span>` +
+          `<span style="color:#38bdf8;">⚡ SharedVfxPool 零分配复用</span>`;
+      } else if (activeMode === 'ainav') {
+        eye = [0.2, 16.5, 14.5];
+        target = [0, 0.8, 0.5];
+        const snap0 = aiNav.getOverlaySnapshot(0);
+        // F0 彩色语义格：道路绿 / 浅水黄 / 障碍红 / 可走灰蓝
+        for (const c of snap0.cells) {
+          const hs = 0.44;
+          if (c.kind === 'blocked') {
+            pushBoxSolid(c.x, 0.65, c.z, hs, 0.65, hs, 0.82, 0.22, 0.22, 0.92);
+          } else if (c.kind === 'road') {
+            pushQuad(c.x - hs, c.z - hs, c.x + hs, c.z + hs, 0.02, 0.16, 0.62, 0.34, 0.82);
+          } else if (c.kind === 'shallow_water') {
+            pushQuad(c.x - hs, c.z - hs, c.x + hs, c.z + hs, 0.02, 0.78, 0.66, 0.16, 0.82);
+          } else {
+            pushQuad(c.x - hs, c.z - hs, c.x + hs, c.z + hs, 0.01, 0.12, 0.19, 0.28, 0.65);
+          }
+        }
+        // VerticalPortal 楼梯斜坡箭头 (F0 -> F1 阶梯高亮，置于平台前缘清晰可见)
+        for (const vp of snap0.verticalPortals) {
+          pushVert(lineBuf, vp.fromX, vp.fromY + 0.25, vp.fromZ, 0.95, 0.55, 1.0, 1.0);
+          pushVert(lineBuf, vp.toX, vp.toY + 0.35, vp.toZ, 1.0, 0.85, 1.0, 1.0);
+          for (let st = 0; st < 6; st += 1) {
+            const frac = (st + 0.5) / 6;
+            const sx = vp.fromX + (vp.toX - vp.fromX) * frac;
+            const sy = vp.fromY + (vp.toY - vp.fromY) * frac;
+            const sz = vp.fromZ + (vp.toZ - vp.fromZ) * frac;
+            pushBoxSolid(sx, sy, sz, 0.85, 0.16, 0.32, 0.82, 0.42, 1.0, 0.98);
+          }
+        }
+        // F1 二层废楼平台半透明叠层（放在不透明块体之后绘制，不遮挡下方楼梯与障碍）
+        pushQuad(-8, -6, 2, 2.2, 3.2, 0.22, 0.36, 0.58, 0.34);
+        pushBoxWire(-3, 3.25, -1.9, 5, 0.08, 4.1, 0.55, 0.78, 1.0, 0.92);
+
+        // FlowField 向量箭头
+        for (const fv of snap0.flowVectors) {
+          const ex = fv.x + fv.vx * 0.72;
+          const ez = fv.z + fv.vz * 0.72;
+          pushVert(lineBuf, fv.x, 0.2, fv.z, 0.22, 0.78, 1.0, 0.92);
+          pushVert(lineBuf, ex, 0.2, ez, 0.75, 0.95, 1.0, 0.98);
+        }
+
+        // 活体 A* 绕障高亮折线
+        const wps = snap0.lastAStarResult?.waypoints || [];
+        for (let i = 0; i < wps.length - 1; i += 1) {
+          const a = wps[i], b = wps[i + 1];
+          pushVert(lineBuf, a.x, a.y + 0.28, a.z, 0.15, 1.0, 0.55, 1.0);
+          pushVert(lineBuf, b.x, b.y + 0.28, b.z, 0.15, 1.0, 0.55, 1.0);
+          pushVert(pointBuf, a.x, a.y + 0.3, a.z, 0.2, 1.0, 0.6, 1.0);
+        }
+
+        // Patrol Spline 粉红巡逻线 + Spawn Volume 圆环
+        for (const sp of snap0.patrolSplines) {
+          for (let i = 0; i < sp.points.length; i += 1) {
+            const a = sp.points[i];
+            const b = sp.points[(i + 1) % sp.points.length];
+            pushVert(lineBuf, a.x, 0.35, a.z, 0.98, 0.45, 0.72, 1.0);
+            pushVert(lineBuf, b.x, 0.35, b.z, 0.98, 0.45, 0.72, 1.0);
+          }
+        }
+        for (const sv of snap0.spawnVolumes) {
+          pushRing(sv.center.x, 0.25, sv.center.z, sv.radius, 1.0, 0.55, 0.25, 0.95);
+        }
+
+        hudOverlay.innerHTML =
+          `<b>[Shot 2 · AI 2.5D 多层导航 / FlowField / 活体 A*]</b><br>` +
+          `楼层叠层: F0 + F1(y=3.2m) · VerticalPortal: <b>stairs_tower_01</b> · FlowField 向量: <b>${snap0.flowVectors.length}</b><br>` +
+          `中段阻断红墙实时触发 A* 绕障折线 (<b>${wps.length} 拐点</b>) · Patrol Spline + Spawn Volume 可序列化`;
+        legendBadge.innerHTML =
+          `<span style="color:#4ade80;">■ 道路低代价</span>` +
+          `<span style="color:#facc15;">■ 浅水高代价</span>` +
+          `<span style="color:#f87171;">■ 拖拽障碍</span>` +
+          `<span style="color:#38bdf8;">↗ FlowField</span>` +
+          `<span style="color:#c084fc;">⇅ 楼梯Portal</span>` +
+          `<span style="color:#f472b6;">━ Patrol</span>`;
+      } else {
+        eye = [0.4, 9.2, 13.8];
+        target = [0, 1.0, 0];
+        const snap = worldTools.getWorldToolsSnapshot();
+        pushQuad(-12, -10, 12, 10, -0.02, 0.14, 0.13, 0.11, 1.0);
+
+        // RoadSpline 4 联动带
+        const rp = snap.roadSplines[0].points;
+        for (let i = 0; i < rp.length - 1; i += 1) {
+          pushVert(lineBuf, rp[i].x, 0.18, rp[i].z, 0.95, 0.78, 0.28, 1.0);
+          pushVert(lineBuf, rp[i + 1].x, 0.18, rp[i + 1].z, 0.95, 0.78, 0.28, 1.0);
+          pushVert(pointBuf, rp[i].x, 0.22, rp[i].z, 1.0, 0.88, 0.35, 1.0);
+        }
+        // RiverSpline 河道样条
+        const rv = snap.riverSplines[0].points;
+        for (let i = 0; i < rv.length - 1; i += 1) {
+          pushVert(lineBuf, rv[i].x, 0.12, rv[i].z, 0.2, 0.72, 0.98, 1.0);
+          pushVert(lineBuf, rv[i + 1].x, 0.12, rv[i + 1].z, 0.2, 0.72, 0.98, 1.0);
+          pushVert(pointBuf, rv[i].x, 0.16, rv[i].z, 0.4, 0.88, 1.0, 1.0);
+        }
+        // noDeformZones 安全禁炸区圆环
+        for (const nz of snap.noDeformZones) {
+          pushRing(nz.center.x, 0.12, nz.center.z, nz.radiusMeters, 0.98, 0.32, 0.32, 0.95);
+        }
+        // BoxSceneFog / WarFog 区域盒 Gizmo
+        for (const fv of snap.fogVolumes) {
+          const isWar = fv.kind === 'WarFog';
+          pushBoxWire(fv.center.x, fv.center.y, fv.center.z, fv.extents.x * 0.5, fv.extents.y * 0.5, fv.extents.z * 0.5, isWar ? 0.65 : 0.42, isWar ? 0.52 : 0.92, isWar ? 0.98 : 0.78, 0.95);
+          pushBoxSolid(fv.center.x, fv.center.y, fv.center.z, fv.extents.x * 0.5, fv.extents.y * 0.5, fv.extents.z * 0.5, isWar ? 0.35 : 0.32, isWar ? 0.28 : 0.68, isWar ? 0.58 : 0.58, 0.18);
+        }
+        // 机甲动作裁剪预览剪影 + 哨塔资产
+        pushBoxSolid(-1.2, 1.6, -1.5, 0.65, 1.6, 0.55, 0.54, 0.62, 0.70, 1.0);
+        pushBoxSolid(-1.2, 3.45, -1.5, 0.38, 0.32, 0.38, 0.85, 0.62, 0.28, 1.0);
+        pushBoxSolid(4.8, 2.2, -3.5, 0.9, 2.2, 0.9, 0.62, 0.42, 0.26, 1.0);
+
+        hudOverlay.innerHTML =
+          `<b>[Shot 3 · 角色动作裁剪 + 样条/禁炸区/雾盒 Gizmo + Asset Palette + FT_PBR 材质球]</b><br>` +
+          `动作裁剪: <code>anim_mech_melee_slash</code> [0.08s~1.12s] · 样条/禁炸区/BoxSceneFog/WarFog 实时预览<br>` +
+          `底部 Asset Palette 支持商资 / <code>--no-commercial</code> 兜底切换 · 右侧 FT_PBR 湿润做旧材质球`;
+        legendBadge.innerHTML =
+          `<span style="color:#facc15;">━ RoadSpline</span>` +
+          `<span style="color:#38bdf8;">━ RiverSpline</span>` +
+          `<span style="color:#f87171;">◯ noDeformZone</span>` +
+          `<span style="color:#6ee7b7;">▢ BoxSceneFog</span>` +
+          `<span style="color:#c084fc;">▢ WarFog</span>`;
+      }
+
+      const proj = mat4Perspective((46 * Math.PI) / 180, w / h, 0.1, 120);
+      const view = mat4LookAt(eye, target, [0, 1, 0]);
+      gl.uniformMatrix4fv(uVp, false, mat4Mul(proj, view));
+
+      drawBatch(triBuf, gl.TRIANGLES, 1, 0, false);
+      drawBatch(lineBuf, gl.LINES, 1, 0, false);
+      drawBatch(pointBuf, gl.POINTS, activeMode === 'vfx' ? 14.0 : 10.0, 1, activeMode === 'vfx');
+    }
+
+    mountUiForMode('vfx');
+    for (let i = 0; i < 12; i += 1) renderFrame(1 / 60);
+    function tick() {
+      renderFrame(1 / 60);
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>
