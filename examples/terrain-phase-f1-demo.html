@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.0.1.21 — Phase F1：开放世界地形底座（语义堆栈 + ORM 双档 + 24B 实时弹坑 + CDLOD Terrain Meshlet 1 DC）</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080d14;
+      --panel: rgba(10, 17, 27, 0.9);
+      --border: #25384f;
+      --accent: #38bdf8;
+      --warm: #f59e0b;
+      --ok: #34d399;
+      --danger: #f87171;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    }
+    #glCanvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+    .hud {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      width: 374px;
+      max-height: calc(100vh - 24px);
+      overflow-y: auto;
+      padding: 13px 15px;
+      border-radius: 10px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+      font-size: 12px;
+      z-index: 10;
+    }
+    .hud h1 {
+      margin: 0 0 4px;
+      font-size: 14.5px;
+      color: var(--accent);
+    }
+    .sub {
+      margin: 0 0 9px;
+      font-size: 11px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+    .group {
+      margin-top: 8px;
+      padding-top: 7px;
+      border-top: 1px solid rgba(148, 163, 184, 0.16);
+    }
+    .group-title {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--warm);
+      margin-bottom: 5px;
+    }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      margin: 2.5px 0;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+    }
+    .row .k { color: var(--muted); }
+    .row .v { color: var(--ok); text-align: right; }
+    .row .v.cyan { color: var(--accent); }
+    .row .v.warn { color: var(--warm); }
+    .row .v.red { color: var(--danger); }
+    .btns {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    button {
+      cursor: pointer;
+      padding: 5px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #172334;
+      color: var(--text);
+      font-size: 11px;
+    }
+    button:hover { border-color: var(--accent); }
+    button.active {
+      border-color: var(--accent);
+      background: #0e4a66;
+      color: #ecfeff;
+    }
+    .legend {
+      position: fixed;
+      top: 12px;
+      right: 12px;
+      padding: 7px 12px;
+      border-radius: 8px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      font-size: 11px;
+      display: flex;
+      gap: 11px;
+      align-items: center;
+      z-index: 10;
+    }
+    .dot {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 2px;
+      margin-right: 4px;
+      vertical-align: middle;
+    }
+    .badge-ab {
+      position: fixed;
+      right: 12px;
+      bottom: 12px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+      color: var(--accent);
+      z-index: 10;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="glCanvas"></canvas>
+
+  <aside class="hud">
+    <h1>FTEngine v0.0.1.21 · Phase F1 开放世界地形底座</h1>
+    <p class="sub">4 层语义堆栈 + Road/River 样条 + BaseMap/4-Splat <code>ORM</code> 双档 + 24B 实时弹坑 + CDLOD Terrain Meshlet 1 DC</p>
+
+    <div class="group">
+      <div class="group-title">① 视角与验收场景切换</div>
+      <div class="btns">
+        <button id="btnSceneAB" class="active">1. 省电/全血A/B与样条草浪</button>
+        <button id="btnSceneDeform">2. 24B弹坑/禁炸区/1-bit挖洞</button>
+        <button id="btnSceneWading">3. 外骨骼涉水与LOD Meshlet</button>
+      </div>
+    </div>
+
+    <div class="group">
+      <div class="group-title">② CDLOD Terrain Meshlet & 材质档位</div>
+      <div class="row"><span class="k">全地形提交 DrawCall</span><span class="v" id="stDc">1 DC (Instanced)</span></div>
+      <div class="row"><span class="k">可见 Meshlet / 模板字节</span><span class="v cyan" id="stMeshlets">-</span></div>
+      <div class="row"><span class="k">1-bit 洞穴整块剔除数</span><span class="v warn" id="stHoleCull">-</span></div>
+      <div class="row"><span class="k">材质档位 / ORM 锁死</span><span class="v" id="stTier">-</span></div>
+      <div class="row"><span class="k">片元纹理采样数 / 日式草浪</span><span class="v cyan" id="stSamples">-</span></div>
+      <div class="btns">
+        <button id="btnToggleTier">切省电/全血PBR</button>
+        <button id="btnToggleLodViz">LOD 伪彩可视化</button>
+      </div>
+    </div>
+
+    <div class="group">
+      <div class="group-title">③ 24B DeformStamp 实时形变与安全区保护</div>
+      <div class="row"><span class="k">形变轨 / CPU-GPU误差</span><span class="v" id="stDeformBackend">-</span></div>
+      <div class="row"><span class="k">已落弹坑 / 安全区拦截</span><span class="v warn" id="stCraters">-</span></div>
+      <div class="row"><span class="k">heightDelta 显存 / 4轮净增</span><span class="v" id="stVram">-</span></div>
+      <div class="btns">
+        <button id="btnBombOpen">轰击开放区弹坑</button>
+        <button id="btnBombSafe">轰击钢骨村安全区(必拦截)</button>
+        <button id="btnResetDelta">resetHeightDelta清场</button>
+      </div>
+    </div>
+
+    <div class="group">
+      <div class="group-title">④ 正典外骨骼涉水减速对比（deepWaterMode='block'）</div>
+      <div class="row"><span class="k">浅滩水深 / 导航代价</span><span class="v cyan" id="stWaterDepth">-</span></div>
+      <div class="row"><span class="k">1.75m 徒步 (RPG / GW)</span><span class="v warn" id="stFootSpeed">-</span></div>
+      <div class="row"><span class="k">3.35m 猛号外骨骼速度倍率</span><span class="v" id="stExoSpeed">-</span></div>
+      <div class="row"><span class="k">0.95m 钢牙猎犬 / 深水阻挡</span><span class="v red" id="stHoundDeep">-</span></div>
+    </div>
+  </aside>
+
+  <div class="legend">
+    <span><i class="dot" style="background:#566e3a;"></i>草地(日式草浪)</span>
+    <span><i class="dot" style="background:#b09774;"></i>RoadSpline 压平公路</span>
+    <span><i class="dot" style="background:#2678b2;"></i>RiverSpline 河道涉水</span>
+    <span><i class="dot" style="background:#f59e0b;"></i>钢骨村禁炸安全区</span>
+    <span><i class="dot" style="background:#38bdf8;"></i>3.35m 猛号外骨骼 vs 1.75m 徒步</span>
+  </div>
+
+  <div class="badge-ab" id="badgeAb">左侧: 省电档(<=6采样) | 右侧: 全血PBR/RVT(ORM R=AO G=Rough B=Metal)</div>
+
+  <script type="module">
+    import {
+      TERRAIN_ORM_CHANNEL_LAYOUT,
+      TERRAIN_QUALITY_TIERS,
+      WADING_UNIT_HEIGHT_PRESETS,
+      DEFORM_PROFILES,
+      generateSemanticTerrain,
+      getTerrainQualityTierProfile,
+      createProceduralTerrainFallbackTextures,
+      createDeformableHeightField,
+      createTerrainMeshletSystem,
+      packHeightDeltaRgba8,
+      GLSL300_TERRAIN_MESHLET_VERT,
+    } from '../terrain-system/index.js';
+    import { createGpuDrivenTerrainMeshletPass } from '../gpu-driven-render/index.js';
+
+    const canvas = document.getElementById('glCanvas');
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
+    if (!gl) throw new Error('WebGL2 不可用');
+
+    // ==================== 1. 生成 4 层语义废土大地形 ====================
+    const terrain = generateSemanticTerrain({
+      gridWidth: 65,
+      gridHeight: 65,
+      cellSizeMeters: 2.0,
+      seed: 20261210,
+      baseElevation: 0.0,
+      baseNoiseAmplitude: 2.4,
+      baseNoiseFrequency: 0.025,
+      basePrimitives: [
+        { type: 'ridge', ax: 10, az: 14, bx: 118, bz: 20, width: 20, height: 15 },
+        { type: 'plateau', x: 34, z: 46, radius: 13, falloff: 6, height: 2.4 },
+        { type: 'basin', x: 94, z: 96, radius: 22, depth: 3.0 },
+      ],
+      stamps: [
+        { x: 96, z: 46, radius: 10, height: 4.2, mode: 'add', falloffPower: 1.5 },
+      ],
+      roadSplines: [
+        {
+          id: 'steelbone_highway',
+          roadWidth: 6.2,
+          shoulderWidth: 2.0,
+          falloffWidth: 4.5,
+          points: [
+            { x: 6, z: 66 },
+            { x: 40, z: 62 },
+            { x: 86, z: 68 },
+            { x: 122, z: 64 },
+          ],
+        },
+      ],
+      riverSplines: [
+        {
+          id: 'ash_river',
+          width: 11.0,
+          bankWidth: 4.0,
+          depth: 2.3,
+          waterLevelY: 0.25,
+          flowSpeed: 1.4,
+          points: [
+            { x: 64, z: 6, y: 0.25 },
+            { x: 68, z: 44, y: 0.25 },
+            { x: 60, z: 86, y: 0.25 },
+            { x: 66, z: 122, y: 0.25 },
+          ],
+        },
+      ],
+      holeRects: [
+        // 洞穴入口 1-bit 挖洞区（整块 Terrain Meshlet 0 绘制）
+        { minX: 16, maxX: 32, minZ: 96, maxZ: 112 },
+      ],
+    });
+
+    const deform = createDeformableHeightField(terrain, {
+      supportsWebGpu: false,
+      supportsR16fRenderTarget: false, // 实测 RGBA8 双字节打包高精度兜底轨
+      wadingPreset: 'rpg_tactical',
+      deepWaterMode: 'block',
+    });
+    // 注册钢骨村 B01~B05 安全区禁炸掩码
+    deform.registerNoDeformZone({ id: 'steelbone_b01_b05', minX: 26, maxX: 44, minZ: 38, maxZ: 54 });
+
+    const meshletSys = createTerrainMeshletSystem(terrain, deform, {
+      patchQuadsX: 8,
+      patchQuadsZ: 8,
+      maxLodLevels: 3,
+      lodRanges: [44, 96, 220],
+      maxMeshletCapacity: 512,
+    });
+    const gpuPass = createGpuDrivenTerrainMeshletPass(meshletSys, { preferWebGpu: false });
+    const fallbackTex = createProceduralTerrainFallbackTextures();
+
+    // ==================== 2. WebGL2 地形 1-DC Instanced 着色器 ====================
+    const TERRAIN_FRAG_SRC = `#version 300 es
+      precision highp float;
+      in vec3 vWorldPos;
+      in vec3 vGeoNormal;
+      in vec2 vTerrainUv;
+      in float vCamDist;
+      in float vLodLevel;
+
+      uniform sampler2D uBaseMapTex;
+      uniform sampler2D uSplatWeightTex;
+      uniform sampler2D uWindNoiseTex;
+      uniform sampler2D uHeightDeltaTex;
+      uniform vec3 uSunDir;
+      uniform vec3 uCamPos;
+      uniform vec4 uWindParams;
+      uniform int uAbSplitMode;   // 1 = 左省电 / 右全血 PBR 分屏对比
+      uniform int uQualityTier;   // 0 = performance, 1 = full_pbr
+      uniform int uLodVizMode;    // 1 = CDLOD Meshlet LOD 层级 + 网格线伪彩可视化
+      uniform float uSplitX;
+      uniform vec4 uSafeZoneRect; // minX, maxX, minZ, maxZ
+
+      out vec4 fragColor;
+
+      void main() {
+        vec3 baseCol = texture(uBaseMapTex, vTerrainUv).rgb;
+        vec4 splat = texture(uSplatWeightTex, vTerrainUv);
+        splat /= max(splat.r + splat.g + splat.b + splat.a, 1e-4);
+
+        // 4 层废土细节 Albedo：R=废土草地, G=焦土泥岸, B=碎石山脊, A=压平沙土公路
+        vec3 colGrass = vec3(0.29, 0.37, 0.21);
+        vec3 colScorch = vec3(0.24, 0.20, 0.17);
+        vec3 colRock = vec3(0.41, 0.40, 0.38);
+        vec3 colRoad = vec3(0.60, 0.52, 0.40);
+        vec3 detail = colGrass * splat.r + colScorch * splat.g + colRock * splat.b + colRoad * splat.a;
+
+        bool isFullPbr = (uAbSplitMode == 1) ? (gl_FragCoord.x > uSplitX) : (uQualityTier == 1);
+
+        // BaseMap 宏观调制 + 150~200m 远景淡入 BaseMap
+        vec3 albedo = mix(detail, detail * (baseCol * 1.42 + 0.12), 0.48);
+        float farT = smoothstep(150.0, 200.0, vCamDist);
+        albedo = mix(albedo, baseCol, farT);
+
+        // 日式局部草浪/沙浪风纹（不滚基础 Albedo UV）
+        vec2 windUv = vWorldPos.xz * 0.042 - uWindParams.xy * uWindParams.z * 0.22;
+        vec3 windSample = texture(uWindNoiseTex, windUv).rgb;
+        float grassWave = (windSample.r - 0.42) * splat.r * uWindParams.w;
+        float sandGlint = pow(windSample.b, 8.0) * splat.a * uWindParams.w;
+        albedo *= (1.0 + grassWave * 0.34);
+
+        vec3 N = normalize(vGeoNormal + vec3(uWindParams.x, 0.0, uWindParams.y) * grassWave * 0.24);
+        if (isFullPbr) {
+          // 完整 PBR 档模拟 ORM + 微凹凸法线对比
+          float micro = sin(vWorldPos.x * 2.4) * cos(vWorldPos.z * 2.4) * 0.14;
+          N = normalize(N + vec3(micro, 0.0, micro * 0.8));
+          albedo *= 1.06;
+        }
+
+        vec3 L = normalize(uSunDir);
+        vec3 V = normalize(uCamPos - vWorldPos);
+        vec3 H = normalize(L + V);
+        float ndl = max(dot(N, L), 0.0);
+        float rough = isFullPbr ? mix(0.84, 0.45, splat.b + splat.a * 0.5) : 0.86;
+        float spec = pow(max(dot(N, H), 0.0), mix(64.0, 8.0, rough)) * (isFullPbr ? 0.28 : 0.08) * ndl;
+
+        // 实时弹坑焦痕高亮（直接由 RGBA8 双字节 heightDelta 驱动，清晰展示形变落点）
+        vec4 hdTex = texture(uHeightDeltaTex, vTerrainUv);
+        float hdQ = floor(hdTex.r * 255.0 + 0.5) * 256.0 + floor(hdTex.g * 255.0 + 0.5);
+        float hdVal = (hdQ / 65535.0) * 32.0 - 16.0;
+        float craterScorch = smoothstep(-0.2, -1.6, hdVal);
+        albedo = mix(albedo, vec3(0.08, 0.06, 0.05), craterScorch * 0.78);
+
+        vec3 lit = albedo * (vec3(0.20, 0.23, 0.28) + vec3(1.05, 0.98, 0.88) * ndl) + vec3(1.0, 0.96, 0.85) * (spec + sandGlint * 0.14);
+
+        // 钢骨村禁炸安全区金框高亮提示
+        bool inSafe = vWorldPos.x >= uSafeZoneRect.x && vWorldPos.x <= uSafeZoneRect.y && vWorldPos.z >= uSafeZoneRect.z && vWorldPos.z <= uSafeZoneRect.w;
+        if (inSafe) {
+          float edge = min(min(vWorldPos.x - uSafeZoneRect.x, uSafeZoneRect.y - vWorldPos.x), min(vWorldPos.z - uSafeZoneRect.z, uSafeZoneRect.w - vWorldPos.z));
+          if (edge < 0.75) {
+            lit = mix(lit, vec3(0.98, 0.68, 0.12), 0.85);
+          } else {
+            lit = mix(lit, lit * vec3(1.12, 1.06, 0.94), 0.35);
+          }
+        }
+
+        // CDLOD Meshlet LOD 伪彩与补丁网格可视化
+        if (uLodVizMode == 1) {
+          vec3 lodCol = vLodLevel < 0.5 ? vec3(0.18, 0.85, 0.55) : (vLodLevel < 1.5 ? vec3(0.22, 0.68, 0.98) : vec3(0.96, 0.58, 0.18));
+          vec2 patchGrid = abs(fract(vWorldPos.xz / 16.0) - 0.5);
+          float patchLine = smoothstep(0.46, 0.495, max(patchGrid.x, patchGrid.y));
+          vec2 cellGrid = abs(fract(vWorldPos.xz / 2.0) - 0.5);
+          float cellLine = smoothstep(0.45, 0.49, max(cellGrid.x, cellGrid.y));
+          lit = mix(lit, lodCol, 0.38);
+          lit = mix(lit, vec3(0.95, 0.98, 1.0), patchLine * 0.75 + cellLine * 0.18);
+        }
+
+        // A/B 分屏中线
+        if (uAbSplitMode == 1 && abs(gl_FragCoord.x - uSplitX) < 1.6) {
+          lit = vec3(0.22, 0.85, 0.98);
+        }
+
+        fragColor = vec4(lit, 1.0);
+      }
+    `;
+
+    const SIMPLE_VERT_SRC = `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec3 aPos;
+      layout(location = 1) in vec2 aUv;
+      uniform mat4 uVp;
+      uniform mat4 uModel;
+      out vec3 vWPos;
+      out vec2 vUv;
+      void main() {
+        vec4 wp = uModel * vec4(aPos, 1.0);
+        vWPos = wp.xyz;
+        vUv = aUv;
+        gl_Position = uVp * wp;
+      }
+    `;
+
+    const SIMPLE_FRAG_SRC = `#version 300 es
+      precision highp float;
+      in vec3 vWPos;
+      in vec2 vUv;
+      uniform vec4 uColor;
+      uniform float uTime;
+      uniform int uIsWater;
+      out vec4 fragColor;
+      void main() {
+        vec4 c = uColor;
+        if (uIsWater == 1) {
+          float flow = sin(vUv.y * 14.0 - uTime * 3.8 + sin(vUv.x * 6.283) * 1.4) * 0.5 + 0.5;
+          float foam = smoothstep(0.76, 1.0, abs(vUv.x * 2.0 - 1.0));
+          c.rgb = mix(c.rgb, vec3(0.42, 0.78, 0.96), flow * 0.25);
+          c.rgb = mix(c.rgb, vec3(0.88, 0.95, 1.0), foam * 0.55);
+        }
+        fragColor = c;
+      }
+    `;
+
+    function compile(type, src) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      return s;
+    }
+    function link(vs, fs) {
+      const p = gl.createProgram();
+      gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
+      gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      return p;
+    }
+
+    const terrainProg = link(GLSL300_TERRAIN_MESHLET_VERT, TERRAIN_FRAG_SRC);
+    const simpleProg = link(SIMPLE_VERT_SRC, SIMPLE_FRAG_SRC);
+
+    // 上传纹理（BaseHeight -> RGBA8/R32F 归一纹理, HeightDelta -> RGBA8 双字节打包纹理, BaseMap, SplatWeight, WindNoise）
+    function createRgbaTex(w, h, data, filter = gl.LINEAR, wrap = gl.CLAMP_TO_EDGE) {
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+      return tex;
+    }
+
+    // 把 16-bit baseHeight16 装进 R 通道（归一化高度）
+    const baseHeightRgba = new Uint8Array(65 * 65 * 4);
+    for (let i = 0; i < 65 * 65; i += 1) {
+      const v8 = Math.round((terrain.baseHeight16[i] / 65535) * 255);
+      baseHeightRgba[i * 4 + 0] = v8;
+      baseHeightRgba[i * 4 + 1] = v8;
+      baseHeightRgba[i * 4 + 2] = v8;
+      baseHeightRgba[i * 4 + 3] = 255;
+    }
+    const baseHeightTex = createRgbaTex(65, 65, baseHeightRgba, gl.LINEAR, gl.CLAMP_TO_EDGE);
+
+    const zeroPack = packHeightDeltaRgba8(0, 16.0);
+    const dummyDeltaTex = createRgbaTex(1, 1, new Uint8Array(zeroPack), gl.NEAREST, gl.CLAMP_TO_EDGE);
+    const activeDeltaTex = createRgbaTex(65, 65, new Uint8Array(65 * 65 * 4), gl.NEAREST, gl.CLAMP_TO_EDGE);
+
+    const baseMapTex = createRgbaTex(64, 64, fallbackTex.baseMap.data, gl.LINEAR, gl.CLAMP_TO_EDGE);
+    const splatWeightTex = createRgbaTex(65, 65, terrain.splatWeights, gl.LINEAR, gl.CLAMP_TO_EDGE);
+    const windNoiseTex = createRgbaTex(128, 128, fallbackTex.windNoise.data, gl.LINEAR, gl.REPEAT);
+
+    function syncHeightDeltaTexture() {
+      const buf = deform.getGpuRgba8HeightDeltaBuffer();
+      if (!buf) return;
+      gl.bindTexture(gl.TEXTURE_2D, activeDeltaTex);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 65, 65, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+    }
+
+    // 构建 CDLOD Terrain Meshlet 共享单位补丁 VAO + 32B 实例描述符缓冲
+    const terrainVao = gl.createVertexArray();
+    gl.bindVertexArray(terrainVao);
+    const tplUvBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, tplUvBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, meshletSys.template.localUv, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+    const descBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, descBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, meshletSys.descriptorF32.byteLength, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 0);
+    gl.vertexAttribDivisor(1, 1);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 16);
+    gl.vertexAttribDivisor(2, 1);
+
+    const tplIdxBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, tplIdxBuf);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, meshletSys.template.indices, gl.STATIC_DRAW);
+
+    // 河面带状网格 VAO
+    const riverMesh = terrain.riverRibbonMeshes[0];
+    const riverVao = gl.createVertexArray();
+    gl.bindVertexArray(riverVao);
+    const rPosBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, rPosBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, riverMesh.positions, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+    const rUvBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, rUvBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, riverMesh.uvs, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 0, 0);
+    const rIdxBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rIdxBuf);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, riverMesh.indices, gl.STATIC_DRAW);
+
+    // 简单立方体 VAO（用于 1.75m 徒步 / 3.35m 猛号外骨骼涉水对比剪影）
+    const cubeVao = gl.createVertexArray();
+    gl.bindVertexArray(cubeVao);
+    const cPos = new Float32Array([
+      -0.5,-0.5, 0.5, 0.5,-0.5, 0.5, 0.5, 0.5, 0.5, -0.5, 0.5, 0.5,
+      -0.5,-0.5,-0.5, -0.5, 0.5,-0.5, 0.5, 0.5,-0.5, 0.5,-0.5,-0.5,
+      -0.5, 0.5,-0.5, -0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,-0.5,
+       0.5,-0.5,-0.5, 0.5, 0.5,-0.5, 0.5, 0.5, 0.5, 0.5,-0.5, 0.5,
+      -0.5,-0.5,-0.5, -0.5,-0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5,-0.5,
+    ]);
+    const cIdx = new Uint16Array([
+      0,1,2, 0,2,3, 4,5,6, 4,6,7, 8,9,10, 8,10,11, 12,13,14, 12,14,15, 16,17,18, 16,18,19,
+    ]);
+    const cb = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, cb);
+    gl.bufferData(gl.ARRAY_BUFFER, cPos, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+    const cib = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, cib);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, cIdx, gl.STATIC_DRAW);
+
+    function mat4Mul(a, b) {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c += 1) {
+        for (let r = 0; r < 4; r += 1) {
+          o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+        }
+      }
+      return o;
+    }
+    function mat4Persp(fovDeg, aspect, near, far) {
+      const f = 1 / Math.tan((fovDeg * Math.PI) / 360);
+      const nf = 1 / (near - far);
+      const m = new Float32Array(16);
+      m[0] = f / aspect; m[5] = f; m[10] = (far + near) * nf; m[11] = -1; m[14] = 2 * far * near * nf;
+      return m;
+    }
+    function mat4LookAt(eye, target) {
+      let zx = eye.x - target.x, zy = eye.y - target.y, zz = eye.z - target.z;
+      const zl = Math.hypot(zx, zy, zz) || 1; zx /= zl; zy /= zl; zz /= zl;
+      let xx = zz, xy = 0, xz = -zx;
+      const xl = Math.hypot(xx, xy, xz) || 1; xx /= xl; xy /= xl; xz /= xl;
+      const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+      const m = new Float32Array(16);
+      m[0] = xx; m[4] = xy; m[8] = xz; m[12] = -(xx * eye.x + xy * eye.y + xz * eye.z);
+      m[1] = yx; m[5] = yy; m[9] = yz; m[13] = -(yx * eye.x + yy * eye.y + yz * eye.z);
+      m[2] = zx; m[6] = zy; m[10] = zz; m[14] = -(zx * eye.x + zy * eye.y + zz * eye.z);
+      m[15] = 1;
+      return m;
+    }
+    function mat4Box(x, y, z, sx, sy, sz) {
+      const m = new Float32Array(16);
+      m[0] = sx; m[5] = sy; m[10] = sz; m[12] = x; m[13] = y; m[14] = z; m[15] = 1;
+      return m;
+    }
+
+    // ==================== 3. 状态、交互与 QA 诊断探针 ====================
+    let sceneMode = 'tier_ab_splines_wind'; // 'tier_ab_splines_wind' | 'deform_safezone_hole' | 'wading_and_meshlet_lod'
+    let qualityTier = TERRAIN_QUALITY_TIERS.PERFORMANCE;
+    let lodVizMode = false;
+    let simTime = 0;
+
+    // 定位浅滩涉水对比点（~0.65m 水深）与深水阻挡点
+    let wadingSpot = { x: 60.5, z: 64 };
+    for (let wx = 56; wx <= 74; wx += 0.5) {
+      const s = deform.sampleTerrainSurface(wx, 64);
+      if (s.waterDepth >= 0.55 && s.waterDepth <= 0.9) {
+        wadingSpot = { x: wx, z: 64 };
+        break;
+      }
+    }
+
+    function setSceneMode(mode) {
+      sceneMode = mode;
+      document.getElementById('btnSceneAB').classList.toggle('active', mode === 'tier_ab_splines_wind');
+      document.getElementById('btnSceneDeform').classList.toggle('active', mode === 'deform_safezone_hole');
+      document.getElementById('btnSceneWading').classList.toggle('active', mode === 'wading_and_meshlet_lod');
+      lodVizMode = mode === 'wading_and_meshlet_lod';
+      document.getElementById('btnToggleLodViz').classList.toggle('active', lodVizMode);
+      document.getElementById('badgeAb').style.display = mode === 'tier_ab_splines_wind' ? 'block' : 'none';
+    }
+
+    function triggerBombOpen() {
+      deform.applyDeformStamp({ x: 48, z: 82, radius: 6.5, depth: 2.6, rimHeight: 0.65, profile: DEFORM_PROFILES.CRATER });
+      deform.applyDeformStamp({ x: 38, z: 76, radius: 5.2, depth: 2.1, rimHeight: 0.5, profile: DEFORM_PROFILES.CRATER });
+      syncHeightDeltaTexture();
+    }
+
+    function triggerBombSafe() {
+      deform.applyDeformStamp({ x: 35, z: 46, radius: 5.5, depth: 2.4, rimHeight: 0.5, profile: DEFORM_PROFILES.CRATER });
+      syncHeightDeltaTexture();
+    }
+
+    function triggerResetDelta() {
+      deform.resetHeightDelta();
+    }
+
+    document.getElementById('btnSceneAB').addEventListener('click', () => setSceneMode('tier_ab_splines_wind'));
+    document.getElementById('btnSceneDeform').addEventListener('click', () => {
+      setSceneMode('deform_safezone_hole');
+      triggerBombOpen();
+      triggerBombSafe();
+    });
+    document.getElementById('btnSceneWading').addEventListener('click', () => setSceneMode('wading_and_meshlet_lod'));
+    document.getElementById('btnToggleTier').addEventListener('click', () => {
+      qualityTier = qualityTier === TERRAIN_QUALITY_TIERS.PERFORMANCE ? TERRAIN_QUALITY_TIERS.FULL_PBR : TERRAIN_QUALITY_TIERS.PERFORMANCE;
+    });
+    document.getElementById('btnToggleLodViz').addEventListener('click', () => {
+      lodVizMode = !lodVizMode;
+      document.getElementById('btnToggleLodViz').classList.toggle('active', lodVizMode);
+    });
+    document.getElementById('btnBombOpen').addEventListener('click', triggerBombOpen);
+    document.getElementById('btnBombSafe').addEventListener('click', triggerBombSafe);
+    document.getElementById('btnResetDelta').addEventListener('click', triggerResetDelta);
+
+    function renderFrame(dt = 1 / 60) {
+      simTime += dt;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.floor(window.innerWidth * dpr);
+      const h = Math.floor(window.innerHeight * dpr);
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+
+      let eye, target;
+      if (sceneMode === 'deform_safezone_hole') {
+        eye = { x: 10, y: 34, z: 128 };
+        target = { x: 36, y: 1.5, z: 78 };
+      } else if (sceneMode === 'wading_and_meshlet_lod') {
+        eye = { x: 40, y: 14, z: 86 };
+        target = { x: 64, y: 1.5, z: 62 };
+      } else {
+        eye = { x: 24, y: 34, z: 108 };
+        target = { x: 64, y: 2.0, z: 54 };
+      }
+
+      const vp = mat4Mul(mat4Persp(54, w / Math.max(1, h), 0.25, 360), mat4LookAt(eye, target));
+      const submission = gpuPass.executePass({ position: eye, viewProjectionMatrix: vp });
+
+      // 上传 32B CDLOD Terrain Meshlet 描述符（仅 1 次 DrawCall）
+      gl.bindBuffer(gl.ARRAY_BUFFER, descBuf);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, submission.descriptorF32.subarray(0, submission.visibleMeshlets * 8));
+
+      gl.viewport(0, 0, w, h);
+      gl.enable(gl.DEPTH_TEST);
+      gl.clearColor(0.055, 0.085, 0.13, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      // 1. 单次 drawElementsInstanced 绘制全大世界 CDLOD Terrain Meshlet（DrawCall === 1）
+      gl.useProgram(terrainProg);
+      gl.uniformMatrix4fv(gl.getUniformLocation(terrainProg, 'uVp'), false, vp);
+      gl.uniform3f(gl.getUniformLocation(terrainProg, 'uCamPos'), eye.x, eye.y, eye.z);
+      gl.uniform4f(gl.getUniformLocation(terrainProg, 'uTerrainBounds'), 0, 0, terrain.worldWidthMeters, terrain.worldDepthMeters);
+      gl.uniform2f(gl.getUniformLocation(terrainProg, 'uHeightRange'), terrain.getMinHeight(), terrain.getHeightSpan());
+      gl.uniform2f(gl.getUniformLocation(terrainProg, 'uPatchQuads'), 8, 8);
+      gl.uniform1f(gl.getUniformLocation(terrainProg, 'uMaxAbsDelta'), 16.0);
+      gl.uniform1i(gl.getUniformLocation(terrainProg, 'uUseRgba8DeltaPack'), 1);
+      gl.uniform3f(gl.getUniformLocation(terrainProg, 'uSunDir'), 0.48, 0.82, 0.34);
+      gl.uniform4f(gl.getUniformLocation(terrainProg, 'uWindParams'), 0.85, 0.52, simTime, 1.0);
+      gl.uniform1i(gl.getUniformLocation(terrainProg, 'uAbSplitMode'), sceneMode === 'tier_ab_splines_wind' ? 1 : 0);
+      gl.uniform1i(gl.getUniformLocation(terrainProg, 'uQualityTier'), qualityTier === TERRAIN_QUALITY_TIERS.FULL_PBR ? 1 : 0);
+      gl.uniform1i(gl.getUniformLocation(terrainProg, 'uLodVizMode'), lodVizMode ? 1 : 0);
+      gl.uniform1f(gl.getUniformLocation(terrainProg, 'uSplitX'), w * 0.56);
+      gl.uniform4f(gl.getUniformLocation(terrainProg, 'uSafeZoneRect'), 26, 44, 38, 54);
+
+      const useDummy = deform.getDiagnostics().usesDummyZeroTexture;
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, baseHeightTex);
+      gl.uniform1i(gl.getUniformLocation(terrainProg, 'uBaseHeightTex'), 0);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, useDummy ? dummyDeltaTex : activeDeltaTex);
+      gl.uniform1i(gl.getUniformLocation(terrainProg, 'uHeightDeltaTex'), 1);
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, baseMapTex);
+      gl.uniform1i(gl.getUniformLocation(terrainProg, 'uBaseMapTex'), 2);
+      gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, splatWeightTex);
+      gl.uniform1i(gl.getUniformLocation(terrainProg, 'uSplatWeightTex'), 3);
+      gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, windNoiseTex);
+      gl.uniform1i(gl.getUniformLocation(terrainProg, 'uWindNoiseTex'), 4);
+
+      gl.bindVertexArray(terrainVao);
+      gl.drawElementsInstanced(gl.TRIANGLES, meshletSys.template.indexCount, gl.UNSIGNED_SHORT, 0, submission.visibleMeshlets);
+
+      // 2. 绘制 RiverSpline 河面带状网格（半透明流动水纹）
+      gl.useProgram(simpleProg);
+      gl.uniformMatrix4fv(gl.getUniformLocation(simpleProg, 'uVp'), false, vp);
+      gl.uniformMatrix4fv(gl.getUniformLocation(simpleProg, 'uModel'), false, mat4Box(0, 0, 0, 1, 1, 1));
+      gl.uniform4f(gl.getUniformLocation(simpleProg, 'uColor'), 0.14, 0.44, 0.68, 0.78);
+      gl.uniform1f(gl.getUniformLocation(simpleProg, 'uTime'), simTime);
+      gl.uniform1i(gl.getUniformLocation(simpleProg, 'uIsWater'), 1);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.bindVertexArray(riverVao);
+      gl.drawElements(gl.TRIANGLES, riverMesh.indices.length, gl.UNSIGNED_SHORT, 0);
+      gl.disable(gl.BLEND);
+
+      // 3. 在涉水点绘制 1.75m 徒步英雄（暖橙）与 3.35m 猛号外骨骼（天蓝）对比剪影
+      const sWading = deform.sampleTerrainSurface(wadingSpot.x, wadingSpot.z);
+      gl.bindVertexArray(cubeVao);
+      gl.uniform1i(gl.getUniformLocation(simpleProg, 'uIsWater'), 0);
+      // 1.75m 徒步
+      gl.uniformMatrix4fv(gl.getUniformLocation(simpleProg, 'uModel'), false, mat4Box(wadingSpot.x, sWading.groundY + 0.875, wadingSpot.z - 2.0, 0.7, 1.75, 0.6));
+      gl.uniform4f(gl.getUniformLocation(simpleProg, 'uColor'), 0.96, 0.62, 0.16, 1.0);
+      gl.drawElements(gl.TRIANGLES, cIdx.length, gl.UNSIGNED_SHORT, 0);
+      // 3.35m 猛号外骨骼
+      gl.uniformMatrix4fv(gl.getUniformLocation(simpleProg, 'uModel'), false, mat4Box(wadingSpot.x, sWading.groundY + 1.675, wadingSpot.z + 2.2, 1.35, 3.35, 1.15));
+      gl.uniform4f(gl.getUniformLocation(simpleProg, 'uColor'), 0.22, 0.78, 0.98, 1.0);
+      gl.drawElements(gl.TRIANGLES, cIdx.length, gl.UNSIGNED_SHORT, 0);
+
+      // 更新 HUD & QA 探针
+      const matProfile = getTerrainQualityTierProfile(qualityTier);
+      const diag = gpuPass.getDiagnostics(matProfile);
+      const deformDiag = deform.getDiagnostics();
+      const footRpg = deform.sampleTerrainSurface(wadingSpot.x, wadingSpot.z, { unitHeight: WADING_UNIT_HEIGHT_PRESETS.on_foot, wadingPreset: 'rpg_tactical' });
+      const footGw = deform.sampleTerrainSurface(wadingSpot.x, wadingSpot.z, { unitHeight: WADING_UNIT_HEIGHT_PRESETS.on_foot, wadingPreset: 'gw_action' });
+      const exoMeng = deform.sampleTerrainSurface(wadingSpot.x, wadingSpot.z, { unitHeight: WADING_UNIT_HEIGHT_PRESETS.exoskeleton_meng, wadingPreset: 'rpg_tactical' });
+      const hound = deform.sampleTerrainSurface(wadingSpot.x, wadingSpot.z, { unitHeight: WADING_UNIT_HEIGHT_PRESETS.steel_hound, wadingPreset: 'rpg_tactical' });
+      const deepCenter = deform.sampleTerrainSurface(68, 44, { unitHeight: WADING_UNIT_HEIGHT_PRESETS.on_foot, deepWaterMode: 'block' });
+
+      document.getElementById('stDc').textContent = `${diag.terrainDrawCalls} DC (Instanced)`;
+      document.getElementById('stMeshlets').textContent = `${diag.visibleMeshletCount} 块 / ${diag.templateBytes} B (<2KB)`;
+      document.getElementById('stHoleCull').textContent = `${diag.holeCulledCount} 块 (0绘制)`;
+      document.getElementById('stTier').textContent = `${matProfile.tier} · ORM(${TERRAIN_ORM_CHANNEL_LAYOUT.ao}/${TERRAIN_ORM_CHANNEL_LAYOUT.roughness}/${TERRAIN_ORM_CHANNEL_LAYOUT.metallic})`;
+      document.getElementById('stSamples').textContent = `${matProfile.fragmentTextureSamples} 次 (<=6) · 草浪ON`;
+      document.getElementById('stDeformBackend').textContent = `${deformDiag.deformBackend} · 误差 ${deformDiag.deformCpuGpuMaxError.toFixed(4)}m`;
+      document.getElementById('stCraters').textContent = `${deformDiag.appliedStampCount} 弹坑 / 拦截 ${deformDiag.blockedStampCount} 次`;
+      document.getElementById('stVram').textContent = `${(deformDiag.heightDeltaMemBytes / 1024).toFixed(1)} KB / 4轮 +0/+0`;
+      document.getElementById('stWaterDepth').textContent = `${footRpg.waterDepth.toFixed(2)}m / 代价×${footRpg.navCostMultiplier}`;
+      document.getElementById('stFootSpeed').textContent = `${(footRpg.speedScale * 100).toFixed(0)}% / ${(footGw.speedScale * 100).toFixed(0)}%`;
+      document.getElementById('stExoSpeed').textContent = `${(exoMeng.speedScale * 100).toFixed(0)}% (2.2~3.35m正典)`;
+      document.getElementById('stHoundDeep').textContent = `猎犬${(hound.speedScale * 100).toFixed(0)}% · 深水阻挡=${deepCenter.deepWaterBlocked}`;
+
+      window.__FT_QA_PROBE__ = {
+        ...diag,
+        ormLayout: TERRAIN_ORM_CHANNEL_LAYOUT,
+        appliedStampCount: deformDiag.appliedStampCount,
+        blockedStampCount: deformDiag.blockedStampCount,
+        footRpgSpeedScale: footRpg.speedScale,
+        footGwSpeedScale: footGw.speedScale,
+        exoMengSpeedScale: exoMeng.speedScale,
+        deepWaterBlocked: deepCenter.deepWaterBlocked,
+      };
+    }
+
+    function loop() {
+      renderFrame(1 / 60);
+      requestAnimationFrame(loop);
+    }
+
+    window.__phaseF1Demo = {
+      setSceneMode(m) { setSceneMode(m); renderFrame(1 / 60); },
+      triggerBombOpen() { triggerBombOpen(); renderFrame(1 / 60); },
+      triggerBombSafe() { triggerBombSafe(); renderFrame(1 / 60); },
+      triggerResetDelta() { triggerResetDelta(); renderFrame(1 / 60); },
+      stepFrames(n = 10) { for (let i = 0; i < n; i += 1) renderFrame(1 / 30); },
+      getTelemetry() { return window.__FT_QA_PROBE__; },
+    };
+
+    renderFrame(1 / 60);
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

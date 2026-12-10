@@ -1,0 +1,20 @@
+// index.js — FTEngine 根级命名空间聚合导出入口（按需解耦导入，避免跨模块符号冲突）。
+
+export * as terrainSystem from './terrain-system/index.js';
+export * as terrainRvt from './terrain-rvt/index.js';
+export * as gpuDrivenRender from './gpu-driven-render/index.js';
+export * as sceneSpatial from './scene-spatial/index.js';
+export * as ftPbr from './ft-pbr/index.js';
+export * as worldScaleRender from './world-scale-render/index.js';
+export * as boxRender from './box-render/index.js';
+export * as aiKit from './ai-kit/index.js';
+export * as characterCameraRig from './character-camera-rig/index.js';
+export * as characterController from './character-controller/index.js';
+export * as vfxRuntime from './vfx-runtime/index.js';
+export * as physicsKit from './physics-kit/index.js';
+export * as prefabAssembly from './prefab-assembly/index.js';
+export * as proceduralAssets from './procedural-assets/index.js';
+export * as splitscreenUiTimeline from './splitscreen-ui-timeline/index.js';
+export * as storyRuntime from './story-runtime/index.js';
+export * as traversalOpticsKit from './traversal-optics-kit/index.js';
+export * as worldOverheadUi from './world-overhead-ui/index.js';

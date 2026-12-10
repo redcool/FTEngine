@@ -20,6 +20,7 @@
 | --- | --- | --- |
 | `box-render/` | 移植自 PowerXXX `Box` 系列的轻 3A 屏幕空间渲染构件：场景 `Color + Depth` RT 捕获、`BoxLighting`（3D 盒局部/全屏延迟体积光 + 改良 5-tap 深度法线重建）与 `BoxPostEffects`（单 Pass 五合一后效盒） | 已验收基线（`v0.0.1.1` / `T-20261205-006`） |
 | `gpu-driven-render/` | WebGPU GPU-Driven 软件 Meshlet 完整管线 + Phase D 二级 Compute 剔除（`TwoStageBvhMeshletCuller` 消费 32B `StaticFlatBvh` → 幸存实例展开 Meshlet + Two-Phase 零闪帧补画）与 WebGL2 保底轨（`SoftwareOccluderRasterizer` Top 20~50 大墙体 `128×64` 软光栅直喂 `HiZOcclusionPyramid`，城墙后剔除率 `>= 55%`）+ `PrefabGpuDrivenBridge`、`BoxRender`/WBOIT 与千人群怪 `anim-texture` 蒙皮 | 已验收基线（`v0.0.1.19` / `8fc194e` / `T-20261209-019`） |
+| `terrain-system/` | 决策 #44 大世界架构 Phase F1 运行期开放世界地形底座（`SemanticTerrainGenerator` 4 层语义堆栈 + Road/River 样条 4 联动 + `1-bit` 挖洞；`TerrainMaterialSystem` 锁死 `ORM` 的 `BaseMap+4-Splat` 双档与日式风浪；`DeformableHeightField` 24B `DeformStamp` 零回读形变 + `noDeformZones` + `resetHeightDelta` + `RGBA8` 兜底 + 参数化正典外骨骼 `2.2~3.35m` 涉水减速；`TerrainMeshletBuilder` CDLOD Terrain Meshlet 1 DC + `StaticFlatBvh` 统一管理与诊断探针） | 已交付待 `PM_Ops` 验收（`v0.0.1.21` / `T-20261210-003`） |
 | `terrain-rvt/` | 决策 #41 大世界架构 Phase D 收官开放世界多通道地表 RVT（`RuntimeVirtualTextureTerrain` 固定预算页表 + 物理瓦片缓存 LRU 原地复用、6~8 层地表混合降至严格 `2` 次片元纹理采样、永久弹坑/战车车辙/机甲脚印增量标脏不重绘干净瓦片、4 轮跨 100m 区块迁移显存净增严格 `+0/+0` 与 `dispose()` 归零） | 已验收基线（`v0.0.1.19` / `8fc194e` / `T-20261209-019`） |
 | `vfx-runtime/` | 引擎路线 `W3` 共享池化 VFX 与废土做旧材质（`SharedVfxPool` 5 大预分配池 + 5 弹种/0 伤冷铁跳弹/机甲光柱/部位黑烟限流/100m 漂移/减动效限幅 + 显存 `+0/+0`；`WastelandMechWeathering` 四参去赛博色偏/足底泥灰/冷轮廓光/共享图集单单位独立受击闪白不串闪） | 已验收基线（`v0.0.1.9` / `f242f54` / `T-20261208-012`） |
 | `physics-kit/` | 引擎路线 `W4` 轻量纯 JS 物理与高速连续碰撞检测（`CollisionShapes` 胶囊/旋转 OBB 15 轴 SAT/射线与宽相 `SpatialHashGrid`、`ContinuousCollisionSweeper` 120 km/h 越野撞 `0.25m` 薄墙零隧穿子步 CCD + 穿甲弹扫掠与跳弹反射角/等效斜甲、`PhysicsWorldAdapter` 100m 原点漂移不变性与可选 Rapier WASM 插件口） | 已验收基线（`v0.0.1.10` / `be65ed1` / `T-20261208-013`） |
@@ -42,12 +43,13 @@
 ## 验证
 
 ```powershell
-# 运行全部纯逻辑与契约 Node 单元测试（20 份测试文件：含大世界架构 Phase A~E 全套验收）
-node --test .\box-render\BoxRender.test.mjs .\gpu-driven-render\GpuDrivenRender.test.mjs .\gpu-driven-render\PrefabGpuDrivenBridge.test.mjs .\vfx-runtime\VfxRuntime.test.mjs .\physics-kit\tests\PhysicsKit.test.mjs .\ai-kit\tests\AiKit.test.mjs .\splitscreen-ui-timeline\tests\SplitScreenUiTimeline.test.mjs .\tests\FtEditor.test.mjs .\tests\StoryRuntimeAndEditor.test.mjs .\tests\CombatActionsAndOverheadUi.test.mjs .\tests\SceneSpatialAndHierarchicalAi.test.mjs .\tests\FtPbrAndKtx2Runtime.test.mjs .\tests\WorldScalePhaseC.test.mjs .\tests\GrandFinalePhaseD.test.mjs .\tests\InteriorExplorationPhaseE.test.mjs .\character-camera-rig\tests\CharacterCameraRig.test.mjs .\character-controller\CharacterController.test.mjs .\traversal-optics-kit\tests\TraversalOpticsKit.test.mjs .\procedural-assets\tests\ProceduralAssets.test.mjs .\prefab-assembly\PrefabAssembly.test.mjs
+# 运行全部纯逻辑与契约 Node 单元测试（21 份测试文件：含大世界架构 Phase A~F1 全套验收）
+node --test .\box-render\BoxRender.test.mjs .\gpu-driven-render\GpuDrivenRender.test.mjs .\gpu-driven-render\PrefabGpuDrivenBridge.test.mjs .\vfx-runtime\VfxRuntime.test.mjs .\physics-kit\tests\PhysicsKit.test.mjs .\ai-kit\tests\AiKit.test.mjs .\splitscreen-ui-timeline\tests\SplitScreenUiTimeline.test.mjs .\tests\FtEditor.test.mjs .\tests\StoryRuntimeAndEditor.test.mjs .\tests\CombatActionsAndOverheadUi.test.mjs .\tests\SceneSpatialAndHierarchicalAi.test.mjs .\tests\FtPbrAndKtx2Runtime.test.mjs .\tests\WorldScalePhaseC.test.mjs .\tests\GrandFinalePhaseD.test.mjs .\tests\InteriorExplorationPhaseE.test.mjs .\tests\TerrainSystemPhaseF1.test.mjs .\character-camera-rig\tests\CharacterCameraRig.test.mjs .\character-controller\CharacterController.test.mjs .\traversal-optics-kit\tests\TraversalOpticsKit.test.mjs .\procedural-assets\tests\ProceduralAssets.test.mjs .\prefab-assembly\PrefabAssembly.test.mjs
 
 # 启动零构建 WebGL2 / WebGPU 浏览器实机验证页（默认端口 4181；访问 / 进入演示大厅）
 node .\examples\dev-server.mjs
-# 演示导航大厅（全 19 个 Demo 一键直达）：http://127.0.0.1:4181/
+# 演示导航大厅（全 20 个 Demo 一键直达）：http://127.0.0.1:4181/
+# 大世界架构 Phase F1 开放世界地形底座（语义堆栈 + ORM 双档 + 24B 实时弹坑 + CDLOD Meshlet 1 DC）：http://127.0.0.1:4181/examples/terrain-phase-f1-demo.html
 # 大世界架构 Phase E 老头环模式真室内/3层废楼相机三件套 + 2.5D多层寻路 + 随身补光验证页：http://127.0.0.1:4181/examples/interior-exploration-phase-e-demo.html
 # BoxRender 验证页：http://127.0.0.1:4181/examples/box-render-demo.html
 # GPU-Driven Meshlet 双轨验证页：http://127.0.0.1:4181/examples/gpu-driven-meshlet-demo.html
