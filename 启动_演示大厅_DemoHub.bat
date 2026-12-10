@@ -4,7 +4,7 @@ title FTEngine 本地演示服务与大厅 (127.0.0.1:4181)
 cd /d "%~dp0"
 
 set "PORT=4181"
-set "TARGET_URL=http://127.0.0.1:%PORT%/"
+set "TARGET_URL=http://127.0.0.1:%PORT%/examples/index.html"
 
 where node >nul 2>nul
 if errorlevel 1 (

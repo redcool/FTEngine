@@ -12,19 +12,42 @@ const MIME_TYPE_BY_EXTENSION = Object.freeze({
   '.mjs': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.wgsl': 'text/plain; charset=utf-8',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
   '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json',
   '.ktx2': 'image/ktx2',
+  '.wasm': 'application/wasm',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
+  '.wav': 'audio/wav',
   '.bin': 'application/octet-stream',
 });
 
 const engineRootDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const examplesDirectory = path.resolve(engineRootDirectory, 'examples');
 const sharedAssetsDirectory = path.resolve(engineRootDirectory, '../SharedAssets');
 const noCommercialMode =
   process.argv.includes('--no-commercial') || process.env.NO_COMMERCIAL === '1';
-const listenPort = Number(process.env.PORT || 4181);
+
+function resolveListenPort() {
+  const portFlagIndex = process.argv.indexOf('--port');
+  if (portFlagIndex >= 0 && process.argv[portFlagIndex + 1] != null) {
+    const cliPort = Number(process.argv[portFlagIndex + 1]);
+    if (Number.isFinite(cliPort) && cliPort >= 0) return cliPort;
+  }
+  if (process.env.PORT !== undefined && process.env.PORT !== '') {
+    const envPort = Number(process.env.PORT);
+    if (Number.isFinite(envPort) && envPort >= 0) return envPort;
+  }
+  return 4181;
+}
+
+const listenPort = resolveListenPort();
 
 async function fileExists(filePath) {
   try {
@@ -95,10 +118,40 @@ const server = http.createServer(async (request, response) => {
       return;
     }
 
-    const relativePath =
-      requestUrl.pathname === '/'
-        ? 'examples/index.html'
-        : decodeURIComponent(requestUrl.pathname).replace(/^\/+/, '');
+    // 根路径与 /index.html / /examples[/] 统一 302 重定向至规范大厅路径 /examples/index.html，保留查询参数
+    if (
+      requestUrl.pathname === '/' ||
+      requestUrl.pathname === '/index.html' ||
+      requestUrl.pathname === '/examples' ||
+      requestUrl.pathname === '/examples/'
+    ) {
+      response.writeHead(302, {
+        Location: `/examples/index.html${requestUrl.search}`,
+        'Cache-Control': 'no-store',
+      });
+      response.end();
+      return;
+    }
+
+    const decodedPathname = decodeURIComponent(requestUrl.pathname);
+    // 兼容兜底：直接访问 /xxx-demo.html（遗漏 /examples/ 前缀）且 examples/xxx-demo.html 存在时，302 跳转规范路径
+    if (/^\/[^/]+\.html$/i.test(decodedPathname)) {
+      const candidateExampleName = decodedPathname.slice(1);
+      const candidateExampleFull = path.resolve(examplesDirectory, candidateExampleName);
+      if (
+        isPathWithinDirectory(candidateExampleFull, examplesDirectory) &&
+        (await fileExists(candidateExampleFull))
+      ) {
+        response.writeHead(302, {
+          Location: `/examples/${encodeURIComponent(candidateExampleName)}${requestUrl.search}`,
+          'Cache-Control': 'no-store',
+        });
+        response.end();
+        return;
+      }
+    }
+
+    const relativePath = decodedPathname.replace(/^\/+/, '');
     const resolvedPath = path.resolve(engineRootDirectory, relativePath);
 
     if (!isPathWithinDirectory(resolvedPath, engineRootDirectory)) {
@@ -122,7 +175,9 @@ const server = http.createServer(async (request, response) => {
 });
 
 server.listen(listenPort, '127.0.0.1', () => {
+  const address = server.address();
+  const actualPort = typeof address === 'object' && address ? address.port : listenPort;
   process.stdout.write(
-    `FTEngine examples server ready at http://127.0.0.1:${listenPort}/ (Demo Hub, noCommercial=${noCommercialMode})\n`
+    `FTEngine examples server ready at http://127.0.0.1:${actualPort}/examples/index.html (Demo Hub, noCommercial=${noCommercialMode})\n`
   );
 });

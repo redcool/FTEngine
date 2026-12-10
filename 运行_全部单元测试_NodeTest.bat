@@ -14,7 +14,7 @@ echo ========================================================
 echo   FTEngine 全库 Node 单元测试开始执行...
 echo ========================================================
 echo.
-powershell -NoProfile -Command "$files = Get-ChildItem -Recurse -File -Include *.test.mjs | Where-Object { $_.FullName -notmatch '\\tmp\\|\\node_modules\\|\\.git\\' } | Sort-Object FullName | ForEach-Object { $_.FullName }; Write-Host ('共发现测试套件: ' + $files.Count + ' 套'); node --test $files; exit $LASTEXITCODE"
+powershell -NoProfile -Command "$files = Get-ChildItem -Recurse -File -Include *.test.mjs | Where-Object { $_.FullName -notmatch '\\tmp\\|\\\.trash\\|\\node_modules\\|\\.git\\' } | Sort-Object FullName | ForEach-Object { $_.FullName }; Write-Host ('共发现测试套件: ' + $files.Count + ' 套'); node --test $files; exit $LASTEXITCODE"
 set "TEST_EXIT=%errorlevel%"
 echo.
 echo ========================================================

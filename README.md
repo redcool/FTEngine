@@ -50,9 +50,13 @@
 # 运行全部纯逻辑与契约 Node 单元测试（28 份测试文件：含大世界架构 Phase A~G2 与 FTEditor v2.0 Stage 1~3）
 node --test .\box-render\BoxRender.test.mjs .\gpu-driven-render\GpuDrivenRender.test.mjs .\gpu-driven-render\PrefabGpuDrivenBridge.test.mjs .\vfx-runtime\VfxRuntime.test.mjs .\physics-kit\tests\PhysicsKit.test.mjs .\ai-kit\tests\AiKit.test.mjs .\splitscreen-ui-timeline\tests\SplitScreenUiTimeline.test.mjs .\tests\FtEditor.test.mjs .\tests\FtEditorV2Stage1.test.mjs .\tests\FtEditorV2Stage2.test.mjs .\tests\FtEditorV2Stage3.test.mjs .\tests\SkyCloudsAndDualBoxFogPhaseG1.test.mjs .\tests\EnvironmentProbeAndShPhaseG2.test.mjs .\tests\StoryRuntimeAndEditor.test.mjs .\tests\CombatActionsAndOverheadUi.test.mjs .\tests\SceneSpatialAndHierarchicalAi.test.mjs .\tests\FtPbrAndKtx2Runtime.test.mjs .\tests\WorldScalePhaseC.test.mjs .\tests\GrandFinalePhaseD.test.mjs .\tests\InteriorExplorationPhaseE.test.mjs .\tests\TerrainSystemPhaseF1.test.mjs .\tests\InteractiveFieldAndWaterPhaseF2.test.mjs .\tests\FogAndProxyVolumePhaseF3.test.mjs .\character-camera-rig\tests\CharacterCameraRig.test.mjs .\character-controller\CharacterController.test.mjs .\traversal-optics-kit\tests\TraversalOpticsKit.test.mjs .\procedural-assets\tests\ProceduralAssets.test.mjs .\prefab-assembly\PrefabAssembly.test.mjs
 
-# 启动零构建 WebGL2 / WebGPU 浏览器实机验证页（默认端口 4181；访问 / 进入演示大厅）
+# 启动零构建 WebGL2 / WebGPU 浏览器实机验证页（默认端口 4181；访问 / 自动 302 跳转至 /examples/index.html）
 node .\examples\dev-server.mjs
-# 演示导航大厅（全 27 个 Demo 一键直达）：http://127.0.0.1:4181/
+# 演示导航大厅（全 27 个 Demo 一键直达）：http://127.0.0.1:4181/examples/index.html
+
+# 全量 Demo 链接可达性与无头 Chromium 0 报错巡检（ToolsDev 长期承接维护 · 决策 #50）
+node .\tools\audit-demos.mjs
+node .\tools\audit-demos.mjs --chromium --all
 # 大世界渲染增强 Phase G2 收官（统一 IBL 双探针 + Box Projection + SH9/SH16 对比 + FTEditor 探针盒 Gizmo）：http://127.0.0.1:4181/examples/env-probe-sh-phase-g2-demo.html
 # 大世界渲染增强 Phase G1（Sky1 顶点散射 + 0.032/0.06 1-Tap 远景云 + BoxSceneFog 三档双算法对比）：http://127.0.0.1:4181/examples/sky-clouds-dual-fog-phase-g1-demo.html
 # FTEditor v2.0 Stage 3 收官（5 段 GPU VFX 舞台 + 2.5D AI 导航/FlowField/A* + 动作裁剪 + 样条雾盒/资产/材质球）：http://127.0.0.1:4181/examples/ft-editor-v2-stage3-demo.html
@@ -84,5 +88,6 @@ node .\examples\dev-server.mjs
 
 ## 维护归属
 
-- 主责角色：`FTEngineMaster`（FT 引擎开发大师）
+- 引擎核心构件与算法底座：`FTEngineMaster`（FT 引擎开发大师）
+- 演示大厅与全量 Demo 巡检体系（`examples/dev-server.mjs`、`*.bat`、`tools/audit-demos.mjs`）：`ToolsDev` 长期承接维护（决策 #50，验收统一运行 `node tools/audit-demos.mjs [--chromium --all]`）
 - 仓库基线：`main` 分支（远程 `https://github.com/redcool/FTEngine.git`）
