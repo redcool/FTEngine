@@ -28,6 +28,116 @@ export const BOX_SCENE_FOG_QUALITY = Object.freeze({
   LOW_SLICES: 'low_slices',       // 低配/竖屏 2~3 层软深度雾片
 });
 
+/**
+ * Phase G1 BoxSceneFog 三档统一雾效算法：
+ * - DualTiling:      2 层 Tiling 纹理域扭曲（COUNT=1，约 4 次 2D 采样、0 循环，省 70%+ 开销，移动/大范围默认）
+ * - HybridRaymarch:  3~4 步 Raymarch + BlueNoise + 步内采样 2 层 Tiling 纹理 + 提灯体积散射（PC 局部浓雾默认）
+ * - ClassicRaymarch: Phase F3 原版 6~8 步程序 Raymarch（100% 向后兼容）
+ */
+export const BOX_SCENE_FOG_ALGORITHMS = Object.freeze({
+  DUAL_TILING: 'DualTiling',
+  HYBRID_RAYMARCH: 'HybridRaymarch',
+  CLASSIC_RAYMARCH: 'ClassicRaymarch',
+});
+
+const DUAL_FOG_NOISE_CACHE = new Map();
+
+function hash2Periodic(ix, iy, period, seed = 0) {
+  const wx = ((ix % period) + period) % period;
+  const wy = ((iy % period) + period) % period;
+  let n = Math.imul(wx, 374761393) + Math.imul(wy, 668265263) + Math.imul(seed, 1442695041);
+  n = (n ^ (n >>> 13)) >>> 0;
+  n = Math.imul(n, 1274126177) >>> 0;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+function periodicNoise2D(x, y, period, seed = 0) {
+  const fx = Math.floor(x);
+  const fy = Math.floor(y);
+  const tx = x - fx;
+  const ty = y - fy;
+  const ux = tx * tx * (3 - 2 * tx);
+  const uy = ty * ty * (3 - 2 * ty);
+  const a = hash2Periodic(fx, fy, period, seed);
+  const b = hash2Periodic(fx + 1, fy, period, seed);
+  const c = hash2Periodic(fx, fy + 1, period, seed);
+  const d = hash2Periodic(fx + 1, fy + 1, period, seed);
+  return a + (b - a) * ux + ((c + (d - c) * ux) - (a + (b - a) * ux)) * uy;
+}
+
+function buildSeamlessNoise128(kind = 'main') {
+  if (DUAL_FOG_NOISE_CACHE.has(kind)) return DUAL_FOG_NOISE_CACHE.get(kind);
+  const size = 128;
+  const data = new Uint8Array(size * size * 4);
+  const inv = 1 / size;
+  const seed = kind === 'detail' ? 7919 : 1337;
+  let off = 0;
+  for (let y = 0; y < size; y += 1) {
+    const fy = y * inv;
+    for (let x = 0; x < size; x += 1) {
+      const fx = x * inv;
+      let v1;
+      let v2;
+      if (kind === 'detail') {
+        v1 = 0.55 * periodicNoise2D(fx * 8, fy * 8, 8, seed) + 0.45 * periodicNoise2D(fx * 16, fy * 16, 16, seed + 11);
+        v2 = 0.55 * periodicNoise2D(fx * 8 + 0.37, fy * 8 + 0.61, 8, seed + 29) + 0.45 * periodicNoise2D(fx * 16, fy * 16, 16, seed + 47);
+      } else {
+        const n4 = periodicNoise2D(fx * 4, fy * 4, 4, seed);
+        const n8 = periodicNoise2D(fx * 8, fy * 8, 8, seed + 17);
+        const n16 = periodicNoise2D(fx * 16, fy * 16, 16, seed + 37);
+        v1 = clamp(0.55 * n4 + 0.30 * n8 + 0.15 * n16, 0, 1);
+        v2 = clamp(0.45 * n4 + 0.35 * n8 + 0.20 * n16, 0, 1);
+      }
+      const b1 = Math.round(v1 * 255);
+      const b2 = Math.round(v2 * 255);
+      data[off] = b1;
+      data[off + 1] = b2;
+      data[off + 2] = Math.round((b1 + b2) * 0.5);
+      data[off + 3] = 255;
+      off += 4;
+    }
+  }
+  const tex = { width: size, height: size, format: 'RGBA8', byteLength: data.byteLength, data };
+  DUAL_FOG_NOISE_CACHE.set(kind, tex);
+  return tex;
+}
+
+/**
+ * 确定性生成无缝可平铺 128×128 主雾噪声图（零商业贴图依赖）。
+ */
+export function buildSeamlessFogMainNoise128x128() {
+  return buildSeamlessNoise128('main');
+}
+
+/**
+ * 确定性生成无缝可平铺 128×128 细节域扭曲噪声图（零商业贴图依赖）。
+ */
+export function buildSeamlessFogDetailNoise128x128() {
+  return buildSeamlessNoise128('detail');
+}
+
+function sampleSeamlessTex2D(tex, u, v) {
+  const s = tex.width;
+  const fx = (((u % 1) + 1) % 1) * s;
+  const fy = (((v % 1) + 1) % 1) * s;
+  const x0 = Math.floor(fx) % s;
+  const y0 = Math.floor(fy) % s;
+  const x1 = (x0 + 1) % s;
+  const y1 = (y0 + 1) % s;
+  const tx = fx - Math.floor(fx);
+  const ty = fy - Math.floor(fy);
+  const d = tex.data;
+  const i00 = (y0 * s + x0) * 4;
+  const i10 = (y0 * s + x1) * 4;
+  const i01 = (y1 * s + x0) * 4;
+  const i11 = (y1 * s + x1) * 4;
+  const r0 = d[i00] + (d[i10] - d[i00]) * tx;
+  const r1 = d[i01] + (d[i11] - d[i01]) * tx;
+  const g0 = d[i00 + 1] + (d[i10 + 1] - d[i00 + 1]) * tx;
+  const g1 = d[i01 + 1] + (d[i11 + 1] - d[i01 + 1]) * tx;
+  return [(r0 + (r1 - r0) * ty) / 255, (g0 + (g1 - g0) * ty) / 255];
+}
+
 export const BOX_SCENE_FOG_HAZARDS = Object.freeze({
   NONE: 'none',
   TOXIC: 'toxic',
@@ -76,8 +186,10 @@ in vec2 vScreenUv;
 in vec3 vWorldPos;
 
 uniform sampler2D uDepthTex;
-uniform sampler2D uFogFieldTex;   // interactive_fog: R=clearance(0..1); war_fog: R=explored(0..1)
-uniform sampler2D uBlueNoiseTex;  // 64x64 BlueNoise
+uniform sampler2D uFogFieldTex;       // interactive_fog: R=clearance(0..1); war_fog: R=explored(0..1)
+uniform sampler2D uBlueNoiseTex;      // 64x64 BlueNoise
+uniform sampler2D uFogMainNoiseTex;   // Phase G1: 128x128 无缝主雾噪声图
+uniform sampler2D uFogDetailNoiseTex; // Phase G1: 128x128 无缝细节域扭曲图
 uniform mat4 uInvViewProj;
 uniform mat4 uWorldToBoxLocal;    // 将世界坐标变换至 OBB 局部 [-0.5..+0.5]^3
 uniform vec3 uCameraPos;
@@ -85,7 +197,8 @@ uniform vec4 uFieldBounds;        // xy=minXZ, zw=sizeXZ
 uniform vec4 uFogColorDensity;    // rgb=fogColor, a=baseDensity
 uniform vec4 uLanternPosRadius;   // xyz=lanternWorldPos, w=lanternRadius
 uniform vec4 uLanternColorInt;    // rgb=warmLightColor, a=lanternIntensity
-uniform vec4 uFogParams;          // x=steps(6..8 or 2..3), y=timeSec, z=edgeSoftness, w=isWarFog(0 or 1)
+uniform vec4 uFogParams;          // x=steps(1/3..4/6..8), y=timeSec, z=edgeSoftness, w=algorithmMode(0=DualTiling,1=HybridRaymarch,2=ClassicRaymarch)
+uniform vec4 uDualTilingParams;   // xy=mainTiling, zw=detailTiling
 
 out vec4 fragColor;
 
@@ -96,6 +209,17 @@ float hashNoise(vec2 p) {
 float fbmBillow(vec2 p, float t) {
   vec2 q = p * 0.12 + vec2(t * 0.09, -t * 0.06);
   return 0.5 + 0.32 * sin(q.x * 2.1 + cos(q.y * 1.9)) + 0.18 * cos(q.y * 3.7 - q.x * 1.6);
+}
+
+// Phase G1: 双层 Tiling 纹理域扭曲采样（双方向细节图滚动均值 * 0.05 扰动主噪声 UV）
+vec2 sampleDualTilingFog(vec3 wp, float timeSec) {
+  vec2 uvBase = wp.xz * 0.035;
+  vec2 dUv1 = uvBase * uDualTilingParams.zw + vec2(timeSec * 0.045, timeSec * 0.025);
+  vec2 dUv2 = uvBase.yx * (uDualTilingParams.zw * 1.15) - vec2(timeSec * 0.032, -timeSec * 0.04);
+  vec2 detailNoise = (texture(uFogDetailNoiseTex, dUv1).rg + texture(uFogDetailNoiseTex, dUv2).rg) * 0.5;
+  vec2 mainUv = uvBase * uDualTilingParams.xy + vec2(timeSec * 0.02, -timeSec * 0.015) + detailNoise * 0.05;
+  float mainVal = texture(uFogMainNoiseTex, mainUv).r;
+  return vec2(mainVal, detailNoise.r);
 }
 
 void main() {
@@ -123,9 +247,29 @@ void main() {
     return;
   }
 
+  int algoMode = int(uFogParams.w + 0.5);
+  float segLen = tExit - tEnter;
+
+  // 档位 0：DualTiling（COUNT=1，0 循环，~4 次 2D 采样，移动/SteamDeck/大范围 WarFog 默认）
+  if (algoMode == 0) {
+    vec3 wp = uCameraPos + rayDirW * (tEnter + segLen * 0.55);
+    vec3 lp = (uWorldToBoxLocal * vec4(wp, 1.0)).xyz;
+    vec3 edgeF = clamp((vec3(0.5) - abs(lp)) / max(0.02, uFogParams.z), 0.0, 1.0);
+    float boxMask = edgeF.x * edgeF.y * edgeF.z;
+    float heightFalloff = pow(clamp(1.0 - (lp.y + 0.5), 0.0, 1.0), 1.1);
+    vec2 fieldUv = (wp.xz - uFieldBounds.xy) / max(vec2(1e-4), uFieldBounds.zw);
+    float inField = step(0.0, fieldUv.x) * step(fieldUv.x, 1.0) * step(0.0, fieldUv.y) * step(fieldUv.y, 1.0);
+    float clearVal = texture(uFogFieldTex, clamp(fieldUv, 0.0, 1.0)).r * inField;
+    vec2 dualSample = sampleDualTilingFog(wp, uFogParams.y);
+    float distExp = 1.0 - exp(-segLen * uFogColorDensity.a * 0.36);
+    float alpha = clamp(boxMask * heightFalloff * clamp(1.0 - clearVal, 0.0, 1.0) * distExp * (0.58 + 0.62 * dualSample.x), 0.0, 0.95);
+    vec3 fogCol = uFogColorDensity.rgb * (0.78 + 0.38 * dualSample.x);
+    fragColor = vec4(fogCol, alpha);
+    return;
+  }
+
   int stepCount = clamp(int(uFogParams.x + 0.5), 2, 8);
   float blueJitter = texture(uBlueNoiseTex, fract(gl_FragCoord.xy / 64.0)).r;
-  float segLen = tExit - tEnter;
   float dt = segLen / float(stepCount);
 
   vec3 accumLight = vec3(0.0);
@@ -147,7 +291,7 @@ void main() {
     float clearVal = texture(uFogFieldTex, clamp(fieldUv, 0.0, 1.0)).r * inField;
     float densityFactor = clamp(1.0 - clearVal, 0.0, 1.0);
 
-    float billow = fbmBillow(wp.xz, uFogParams.y);
+    float billow = algoMode == 1 ? sampleDualTilingFog(wp, uFogParams.y).x : fbmBillow(wp.xz, uFogParams.y);
     float localSigma = uFogColorDensity.a * boxMask * heightFalloff * densityFactor * (0.65 + 0.55 * billow);
 
     // 随身提灯 ExplorerLanternLightRig 暖光散射
@@ -178,12 +322,23 @@ struct BoxSceneFogUniforms {
   fogColorDensity: vec4<f32>,  // rgb=color, a=baseDensity
   lanternPosRadius: vec4<f32>, // xyz=pos, w=radius
   lanternColorInt: vec4<f32>,  // rgb=color, a=intensity
-  fogParams: vec4<f32>,        // x=timeSec, y=edgeSoftness, z=isWarFog, w=0
+  fogParams: vec4<f32>,        // x=timeSec, y=edgeSoftness, z=algorithmMode(0/1/2), w=hybridSteps
 };
 
 @group(0) @binding(0) var<uniform> uFog: BoxSceneFogUniforms;
 @group(0) @binding(1) var uFogFieldTex: texture_2d<f32>;
 @group(0) @binding(2) var uFogSampler: sampler;
+@group(0) @binding(3) var uFogMainNoiseTex: texture_2d<f32>;
+@group(0) @binding(4) var uFogDetailNoiseTex: texture_2d<f32>;
+
+fn sampleDualTilingWgsl(worldPos: vec3<f32>, timeSec: f32) -> f32 {
+  let uvBase = worldPos.xz * 0.035;
+  let d1 = textureSample(uFogDetailNoiseTex, uFogSampler, uvBase * 3.0 + vec2<f32>(timeSec * 0.045, timeSec * 0.025)).rg;
+  let d2 = textureSample(uFogDetailNoiseTex, uFogSampler, uvBase.yx * 3.45 - vec2<f32>(timeSec * 0.032, -timeSec * 0.04)).rg;
+  let detail = (d1 + d2) * 0.5;
+  let mainUv = uvBase * 1.6 + vec2<f32>(timeSec * 0.02, -timeSec * 0.015) + detail * 0.05;
+  return textureSample(uFogMainNoiseTex, uFogSampler, mainUv).r;
+}
 
 fn evaluateFogBoxSlice(worldPos: vec3<f32>) -> vec2<f32> {
   let lp = (uFog.worldToBoxLocal * vec4<f32>(worldPos, 1.0)).xyz;
@@ -208,6 +363,10 @@ export function createBoxSceneFog(options = {}) {
   let qualityTier = options.qualityTier === BOX_SCENE_FOG_QUALITY.LOW_SLICES
     ? BOX_SCENE_FOG_QUALITY.LOW_SLICES
     : BOX_SCENE_FOG_QUALITY.HIGH_RAYMARCH;
+  let algorithm = Object.values(BOX_SCENE_FOG_ALGORITHMS).includes(options.algorithm)
+    ? options.algorithm
+    : BOX_SCENE_FOG_ALGORITHMS.CLASSIC_RAYMARCH;
+  const hybridRaymarchSteps = clamp(Math.round(sanitizeFinite(options.hybridRaymarchSteps, 4)), 3, 4);
   let hazardType = Object.values(BOX_SCENE_FOG_HAZARDS).includes(options.hazardType)
     ? options.hazardType
     : BOX_SCENE_FOG_HAZARDS.NONE;
@@ -247,8 +406,10 @@ export function createBoxSceneFog(options = {}) {
   let warFogOriginZ = center.z - warFogWorldSize * 0.5;
   let warFogRevealedCells = 0;
 
-  // 预分配 64×64 BlueNoise 表（4 KB）
+  // 预分配 64×64 BlueNoise 表（4 KB）与 Phase G1 无缝 128×128 双层 Tiling 雾噪声图（缓存复用，0 商业贴图）
   const blueNoiseTable = buildBlueNoise64x64Table();
+  let mainNoiseTex = buildSeamlessFogMainNoise128x128();
+  let detailNoiseTex = buildSeamlessFogDetailNoise128x128();
 
   // 可选代理体注册表绑定
   const proxyRegistry = options.proxyRegistry || null;
@@ -300,8 +461,46 @@ export function createBoxSceneFog(options = {}) {
       : BOX_SCENE_FOG_HAZARDS.NONE;
   }
 
+  function setAlgorithm(nextAlgorithm) {
+    if (Object.values(BOX_SCENE_FOG_ALGORITHMS).includes(nextAlgorithm)) {
+      algorithm = nextAlgorithm;
+    }
+    return algorithm;
+  }
+
   function getRaymarchSteps() {
+    if (algorithm === BOX_SCENE_FOG_ALGORITHMS.DUAL_TILING) return 1;
+    if (algorithm === BOX_SCENE_FOG_ALGORITHMS.HYBRID_RAYMARCH) return hybridRaymarchSteps;
     return qualityTier === BOX_SCENE_FOG_QUALITY.LOW_SLICES ? 3 : 8;
+  }
+
+  function getEstimatedTextureTapsPerPixel() {
+    if (algorithm === BOX_SCENE_FOG_ALGORITHMS.DUAL_TILING) return 4; // 2 detail + 1 main warped + 1 field (0 loop)
+    if (algorithm === BOX_SCENE_FOG_ALGORITHMS.HYBRID_RAYMARCH) return hybridRaymarchSteps * 3 + 1; // 3~4 steps * (detail/main/field) + BlueNoise
+    return getRaymarchSteps() * 2 + 2; // ClassicRaymarch: steps * (field + procedural/depth) + BlueNoise
+  }
+
+  /**
+   * Phase G1 CPU 同源 2 层 Tiling 域扭曲采样（双方向细节噪声均值 * 0.05 扰动主噪声 UV）。
+   */
+  function evaluateDualTilingNoiseAt(worldX, worldZ, timeSec = elapsedTime) {
+    if (disposed || !mainNoiseTex || !detailNoiseTex) return { mainVal: 0.5, detailVal: 0.5, densityScale: 1.0 };
+    const u = (worldX - originShiftX) * 0.035;
+    const v = (worldZ - originShiftZ) * 0.035;
+    const d1 = sampleSeamlessTex2D(detailNoiseTex, u * 3.0 + timeSec * 0.045, v * 3.0 + timeSec * 0.025);
+    const d2 = sampleSeamlessTex2D(detailNoiseTex, v * 3.45 - timeSec * 0.032, u * 3.45 + timeSec * 0.04);
+    const detailX = (d1[0] + d2[0]) * 0.5;
+    const detailY = (d1[1] + d2[1]) * 0.5;
+    const m = sampleSeamlessTex2D(
+      mainNoiseTex,
+      u * 1.6 + timeSec * 0.02 + detailX * 0.05,
+      v * 1.6 - timeSec * 0.015 + detailY * 0.05
+    );
+    return {
+      mainVal: Number(m[0].toFixed(5)),
+      detailVal: Number(detailX.toFixed(5)),
+      densityScale: Number((0.58 + 0.62 * m[0]).toFixed(5)),
+    };
   }
 
   /**
@@ -566,7 +765,8 @@ export function createBoxSceneFog(options = {}) {
   function getMemBytes() {
     if (disposed) return 0;
     const fieldBytes = advectField.getDiagnostics().interactiveFieldMemBytes;
-    return fieldBytes + warFogMap.byteLength + blueNoiseTable.byteLength;
+    const dualNoiseBytes = (mainNoiseTex ? mainNoiseTex.byteLength : 0) + (detailNoiseTex ? detailNoiseTex.byteLength : 0);
+    return fieldBytes + warFogMap.byteLength + blueNoiseTable.byteLength + dualNoiseBytes;
   }
 
   function getDiagnostics() {
@@ -576,12 +776,14 @@ export function createBoxSceneFog(options = {}) {
     return {
       id,
       mode,
+      algorithm,
       qualityTier,
       hazardType,
       shape: PROXY_VOLUME_SHAPES.BOX,
       side: PROXY_CULL_MODES.BACK,
       depthWrite: false,
       raymarchSteps: getRaymarchSteps(),
+      estimatedTextureTapsPerPixel: getEstimatedTextureTapsPerPixel(),
       fogClearanceRatio: Number(lastFogClearanceRatio.toFixed(4)),
       suppressedOverheadInFogCount,
       sharedCaptureCountPerFrame: regDiag ? regDiag.sharedCaptureCountPerFrame : 1,
@@ -599,6 +801,8 @@ export function createBoxSceneFog(options = {}) {
     if (disposed) return;
     disposed = true;
     warFogMap.fill(0);
+    mainNoiseTex = null;
+    detailNoiseTex = null;
     if (ownsField) advectField.dispose();
     if (proxyRegistry && typeof proxyRegistry.unregisterVolume === 'function') {
       proxyRegistry.unregisterVolume(id);
@@ -613,9 +817,15 @@ export function createBoxSceneFog(options = {}) {
     warFogMap,
     warFogResolution,
     blueNoiseTable,
+    getMainNoiseTexture: () => mainNoiseTex,
+    getDetailNoiseTexture: () => detailNoiseTex,
     lanternState,
     getMode: () => mode,
     setMode,
+    getAlgorithm: () => algorithm,
+    setAlgorithm,
+    getEstimatedTextureTapsPerPixel,
+    evaluateDualTilingNoiseAt,
     getQualityTier: () => qualityTier,
     setQualityTier,
     getHazardType: () => hazardType,

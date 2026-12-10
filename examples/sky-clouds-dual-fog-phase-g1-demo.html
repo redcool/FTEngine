@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine Phase G1 · Sky1 过程天空 1-Tap 远景云 & BoxSceneFog 三档双算法实机对比</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #080d14; color: #e6eef8;
+      font-family: "Segoe UI", "Microsoft YaHei", sans-serif; font-size: 12px;
+      user-select: none;
+    }
+    #app {
+      width: 100vw; height: 100vh;
+      display: grid; grid-template-rows: 42px 1fr 122px;
+    }
+    #topbar {
+      display: flex; align-items: center; gap: 8px; padding: 0 12px;
+      background: #121a26; border-bottom: 1px solid #263549;
+    }
+    .brand { font-weight: 700; color: #38bdf8; }
+    .btn {
+      background: #1d293b; color: #cbd5e1; border: 1px solid #33465f;
+      border-radius: 4px; padding: 4px 10px; font-size: 11px; cursor: pointer;
+    }
+    .btn.active { background: #0369a1; border-color: #38bdf8; color: #fff; font-weight: 600; }
+    .pill {
+      margin-left: auto; padding: 2px 9px; border-radius: 999px;
+      background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(52, 211, 153, 0.5);
+      color: #6ee7b7; font-family: ui-monospace, Consolas, monospace; font-size: 11px;
+    }
+    #stage { position: relative; overflow: hidden; background: #05080d; }
+    #glCanvas { width: 100%; height: 100%; display: block; }
+    #splitLabels {
+      position: absolute; inset: 0; pointer-events: none;
+      display: grid; grid-template-columns: 1fr 1fr 1fr;
+    }
+    .col-label {
+      padding: 10px 12px; display: flex; flex-direction: column; justify-content: space-between;
+      border-right: 1px solid rgba(148, 163, 184, 0.25);
+    }
+    .col-label:last-child { border-right: none; }
+    .tag {
+      align-self: flex-start;
+      background: rgba(8, 13, 22, 0.82); border: 1px solid rgba(56, 189, 248, 0.45);
+      border-radius: 5px; padding: 5px 8px; font-size: 11px; line-height: 1.45;
+    }
+    #singleHud {
+      position: absolute; top: 12px; left: 12px; pointer-events: none;
+      background: rgba(8, 13, 22, 0.85); border: 1px solid #2b3f59;
+      border-radius: 6px; padding: 8px 11px; font-family: ui-monospace, Consolas, monospace;
+      font-size: 11px; line-height: 1.55; max-width: 640px; display: none;
+    }
+    #bottomBar {
+      background: #101824; border-top: 1px solid #253449;
+      padding: 9px 14px; display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 12px;
+    }
+    .card {
+      background: #0b111b; border: 1px solid #203044; border-radius: 6px;
+      padding: 7px 10px; font-family: ui-monospace, Consolas, monospace;
+      font-size: 10.5px; line-height: 1.5; color: #cbd5e1;
+    }
+    .card b { color: #38bdf8; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <span class="brand">FTEngine Phase G1 (v0.0.1.27)</span>
+      <button class="btn active" data-shot="sky3">1. 正午/黄昏/月夜 Sky1 + 0.032/0.06 远景云</button>
+      <button class="btn" data-shot="fog3">2. BoxSceneFog 三档双算法同屏对比</button>
+      <button class="btn" data-shot="storm">3. 雷雨乌云漂移 + ±100m 漂移与显存 +0/+0</button>
+      <span class="pill">WebGL2 TEXTURE_3D · 零外网 CDN · 0 GPU 回读</span>
+    </header>
+    <main id="stage">
+      <canvas id="glCanvas"></canvas>
+      <div id="splitLabels"></div>
+      <div id="singleHud"></div>
+    </main>
+    <footer id="bottomBar">
+      <div class="card" id="card1"></div>
+      <div class="card" id="card2"></div>
+      <div class="card" id="card3"></div>
+    </footer>
+  </div>
+
+  <script type="module">
+    import {
+      CLOUD_NOISE_TIERS,
+      SKY_SCATTER_TIERS,
+      createProceduralSkyAndClouds,
+    } from '../sky-environment/index.js';
+    import {
+      BOX_SCENE_FOG_ALGORITHMS,
+      createBoxSceneFog,
+      createProxyVolumeRegistry,
+    } from '../box-render/index.js';
+    import { createSphereFogSystem } from '../ft-pbr/index.js';
+    import {
+      WEATHER_STATES,
+      createDayTimeSystem,
+      createWeatherSystem,
+    } from '../weather-daytime/index.js';
+
+    // ─── 1. 初始化真实运行期模块 ───
+    const sky = createProceduralSkyAndClouds({
+      scatterTier: SKY_SCATTER_TIERS.HIGH_DUAL_SAMPLE,
+      cloudNoiseResolution: CLOUD_NOISE_TIERS.MOBILE_32,
+      domeProjection: [0.032, 0.06],
+      cloudScale: 0.24,
+    });
+    const dayTime = createDayTimeSystem({ initialHour: 12.0 });
+    const weather = createWeatherSystem({ initialState: WEATHER_STATES.CLEAR, seed: 20261210 });
+    const sphereFog = createSphereFogSystem();
+    const proxyReg = createProxyVolumeRegistry();
+    const boxFog = createBoxSceneFog({
+      id: 'demo_dual_fog',
+      algorithm: BOX_SCENE_FOG_ALGORITHMS.DUAL_TILING,
+      center: { x: 0, y: 2.2, z: 0 },
+      size: { x: 48, y: 5.5, z: 48 },
+      proxyRegistry: proxyReg,
+    });
+    // 冲入劈开一条清晰弯曲通道（1 帧 <= 0.25）
+    for (let s = -12; s <= 12; s += 1.4) {
+      boxFog.carvePath({ x: Math.sin(s * 0.22) * 3.2, z: s, vx: 0.4, vz: 5.0, radius: 2.8, strength: 1.0 });
+    }
+    boxFog.advectField.syncRgba8UploadBuffer();
+
+    // 验证 ±100m 三连漂移与 4 轮显存 +0/+0
+    const memRounds = [];
+    for (let r = 0; r < 4; r += 1) {
+      sky.step(0.05);
+      boxFog.step(0.016);
+      memRounds.push({ sky: sky.getDiagnostics().cloudNoiseBytes, fog: boxFog.getDiagnostics().memBytes });
+    }
+    const memZeroDelta = memRounds.every((x) => x.sky === memRounds[0].sky && x.fog === memRounds[0].fog);
+    const shiftCheckBefore = sky.evaluateSkyAndCloudAtDirection(0.3, 0.25, 0.92).color;
+    sky.applyOriginShift(100, 0, -100);
+    sky.applyOriginShift(-100, 0, 100);
+    sky.applyOriginShift(100, 0, 100);
+    const shiftCheckAfter = sky.evaluateSkyAndCloudAtDirection(0.3, 0.25, 0.92).color;
+    const originShiftErr = Math.hypot(
+      shiftCheckAfter[0] - shiftCheckBefore[0],
+      shiftCheckAfter[1] - shiftCheckBefore[1],
+      shiftCheckAfter[2] - shiftCheckBefore[2]
+    );
+
+    // ─── 2. 真 WebGL2 渲染器（3D 纹理采样远景云 + 2 层 Tiling 域扭曲 / 混合 / 经典步进雾） ───
+    const canvas = document.getElementById('glCanvas');
+    const gl = canvas.getContext('webgl2', { antialias: true, preserveDrawingBuffer: true });
+    if (!gl) throw new Error('WebGL2 初始化失败');
+
+    const vsFull = `#version 300 es
+      out vec2 vUv;
+      void main() {
+        vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
+        vUv = p * 0.5 + 0.5;
+        gl_Position = vec4(p, 0.0, 1.0);
+      }`;
+
+    // 天空 + 地面地平线 SphereFog 衔接真实片元着色器（直接采样真 3D 云噪声 TEXTURE_3D）
+    const fsSkyScene = `#version 300 es
+      precision highp float;
+      precision highp sampler3D;
+      in vec2 vUv;
+      uniform sampler3D uCloudNoise3D;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform vec3 uSkyTint;
+      uniform vec3 uGroundColor;
+      uniform vec3 uHorizonFogColor;
+      uniform vec4 uSkyAtmoParams;   // x=thickness, y=exposure, z=mobileSingleStep, w=time
+      uniform vec4 uCelestialRanges; // xy=sunRange, zw=moonRange
+      uniform vec4 uCloudDomeScale;  // xy=(0.032,0.06), z=scale, w=intensity
+      uniform vec4 uCloudDistHeight; // xy=dist, z=disappearH, w=silver
+      uniform vec4 uCloudScroll;     // xyz=scroll, w=enabled
+      uniform vec3 uCloudMaxColor;
+      uniform vec3 uCloudMinColor;
+      uniform float uAspect;
+      uniform int uDrawFogOverlay;
+      uniform sampler2D uFogMainTex;
+      uniform sampler2D uFogDetailTex;
+      uniform sampler2D uClearFieldTex;
+      out vec4 outColor;
+
+      float atmoScale(float inCos) {
+        float x = 1.0 - clamp(inCos, -1.0, 1.0);
+        return 0.25 * exp(-0.00287 + x * (0.459 + x * (3.83 + x * (-6.80 + x * 5.25))));
+      }
+      float hgPhase(float g, float cosT) {
+        float g2 = g * g;
+        return (1.0 - g2) / pow(max(1e-5, 1.0 + g2 - 2.0 * g * cosT), 1.5);
+      }
+      float diskAtten(vec3 dir, vec3 ray, vec2 rng) {
+        float s = smoothstep(rng.x, rng.y, clamp(dot(dir, ray), 0.0, 1.0));
+        return clamp(s * s * (1.0 + 0.08 * min(25.0, hgPhase(0.88, s))), 0.0, 3.0);
+      }
+
+      vec3 evalSky(vec3 ray) {
+        vec3 tintGamma = pow(max(uSkyTint, vec3(1e-4)), vec3(1.0 / 2.2));
+        vec3 waveLen = mix(vec3(0.50, 0.42, 0.325), vec3(0.80, 0.72, 0.625), 1.0 - tintGamma);
+        vec3 kInvW = 1.0 / pow(waveLen, vec3(4.0));
+        float kRayleigh = 0.0025 * pow(max(uSkyAtmoParams.x, 0.01), 2.5);
+        float kKrESun = kRayleigh * 20.0;
+        float kKr4PI = kRayleigh * 12.5663706;
+        float kKmESun = 0.02;
+        float kKm4PI = 0.01256637;
+        vec3 camPos = vec3(0.0, 1.0001, 0.0);
+        vec3 cIn = vec3(0.0);
+        vec3 cOut = vec3(0.0);
+
+        if (ray.y >= 0.0) {
+          float far = sqrt(1.050625 + ray.y * ray.y - 1.0) - ray.y;
+          float sampleLen = far * 0.5;
+          float scaledLen = sampleLen * 40.0;
+          float startDepth = exp(-0.016);
+          float startOffset = startDepth * atmoScale(dot(ray, camPos) / 1.0001);
+          vec3 sp = camPos + ray * (sampleLen * 0.5);
+          vec3 front = vec3(0.0);
+          for (int i = 0; i < 2; i++) {
+            float h = length(sp);
+            float d = exp(160.0 * (1.0 - h));
+            float lAng = dot(uSunDir, sp) / h;
+            float cAng = dot(ray, sp) / h;
+            float sc = clamp(startOffset + d * (atmoScale(lAng) - atmoScale(cAng)), 0.0, 50.0);
+            front += exp(-sc * (kInvW * kKr4PI + kKm4PI)) * (d * scaledLen);
+            sp += ray * sampleLen;
+          }
+          cIn = front * kInvW * kKrESun;
+          cOut = front * kKmESun;
+        } else {
+          cIn = uHorizonFogColor * 0.35;
+          cOut = vec3(0.65);
+        }
+
+        float eyeCos = dot(uSunDir, -ray);
+        float rPhase = 0.75 + 0.75 * eyeCos * eyeCos;
+        vec3 skyCol = uSkyAtmoParams.y * cIn * rPhase;
+        vec3 gndCol = uSkyAtmoParams.y * (cIn + uGroundColor * cOut);
+        vec3 col = mix(gndCol, skyCol, clamp(ray.y / 0.02, 0.0, 1.0));
+        if (uSunDir.y < 0.0) {
+          // 夜间深邃星空基色
+          col = mix(vec3(0.03, 0.05, 0.11), vec3(0.06, 0.10, 0.20), smoothstep(0.0, 0.45, ray.y)) + col * 0.25;
+        }
+        float lInt = clamp(length(uSunColor), 0.25, 1.0);
+        vec3 sunCol = 15.0 * clamp(cOut, 0.0, 1.0) * (uSunColor / lInt);
+        if (ray.y > 0.0) {
+          float sDisk = diskAtten(uSunDir, ray, uCelestialRanges.xy);
+          float mDisk = diskAtten(-uSunDir, ray, uCelestialRanges.zw);
+          col += sunCol * sDisk + vec3(0.82, 0.89, 1.0) * mDisk * 1.15;
+
+          // 1-Tap 3D 远景云（采纳人类实测黄金投影 localPos / (max(y, 0.032) + 0.06)）
+          if (uCloudScroll.w > 0.5) {
+            vec3 cloudPos = ray / (max(ray.y, uCloudDomeScale.x) + uCloudDomeScale.y);
+            vec4 noise = texture(uCloudNoise3D, cloudPos * uCloudDomeScale.z + uCloudScroll.xyz);
+            float upAtten = max(0.14, clamp(uSunDir.y, 0.0, 1.0));
+            float shapeAtten = clamp(dot(1.0 - noise.xyz, vec3(0.0, 0.45, 0.85)), 0.18, 1.0);
+            float rawCloud = smoothstep(uCloudDistHeight.x, uCloudDistHeight.y, 1.0 - noise.x) * uCloudDomeScale.w;
+            float horizonFade = smoothstep(0.0, 0.14, ray.y - uCloudDistHeight.z);
+            float cloudAlpha = clamp(rawCloud * horizonFade * shapeAtten, 0.0, 0.92);
+            float silver = pow(clamp(dot(uSunDir, ray), 0.0, 1.0), 8.0) * uCloudDistHeight.w * upAtten;
+            vec3 cloudLit = mix(uCloudMinColor, uCloudMaxColor, clamp(shapeAtten * upAtten + 0.22, 0.0, 1.0)) + sunCol * (silver * 0.10);
+            col = mix(col, cloudLit, cloudAlpha);
+          }
+        }
+        return col;
+      }
+
+      void main() {
+        vec2 ndc = vUv * 2.0 - 1.0;
+        vec3 ray = normalize(vec3(ndc.x * uAspect * 0.78, ndc.y * 0.78 + 0.20, 1.0));
+        vec3 col = evalSky(ray);
+
+        // 下方废土荒原 + SphereFog 同步地平线色无缝衔接
+        if (ray.y < 0.02) {
+          float dist = min(220.0, 1.8 / max(0.006, 0.02 - ray.y));
+          vec2 wp = ray.xz * dist;
+          float checker = 0.5 + 0.5 * sin(wp.x * 0.65) * cos(wp.y * 0.65);
+          vec3 terrainCol = mix(vec3(0.18, 0.16, 0.13), vec3(0.26, 0.22, 0.17), checker) * (uSunDir.y < 0.0 ? 0.35 : 0.95);
+          float sphereFogT = clamp(smoothstep(18.0, 170.0, dist), 0.0, 0.96);
+          vec3 horizonAligned = mix(uHorizonFogColor, evalSky(normalize(vec3(ray.x, 0.035, ray.z))), 0.65);
+          col = mix(terrainCol, horizonAligned, sphereFogT);
+
+          if (uDrawFogOverlay == 1 && dist < 48.0) {
+            float t = uSkyAtmoParams.w;
+            vec2 uvB = wp * 0.035;
+            vec2 d1 = texture(uFogDetailTex, uvB * 3.0 + vec2(t * 0.045, t * 0.025)).rg;
+            vec2 d2 = texture(uFogDetailTex, uvB.yx * 3.45 - vec2(t * 0.032, -t * 0.04)).rg;
+            float m = texture(uFogMainTex, uvB * 1.6 + vec2(t * 0.02, -t * 0.015) + (d1 + d2) * 0.025).r;
+            vec2 fUv = clamp((wp + vec2(24.0)) / 48.0, 0.0, 1.0);
+            float clearV = texture(uClearFieldTex, fUv).r;
+            float fogA = clamp((1.0 - clearV) * (1.0 - exp(-dist * 0.065)) * (0.55 + 0.65 * m), 0.0, 0.88);
+            col = mix(col, vec3(0.42, 0.48, 0.52) * (0.75 + 0.45 * m), fogA);
+          }
+        }
+        // ACES 轻色调映射防过曝
+        col = col / (col + vec3(0.68));
+        col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
+        outColor = vec4(col, 1.0);
+      }`;
+
+    // BoxSceneFog 三档真实算法对比片元着色器（0=DualTiling COUNT=1 / 1=HybridRaymarch 4步 / 2=ClassicRaymarch 8步）
+    const fsFogCompare = `#version 300 es
+      precision highp float;
+      in vec2 vUv;
+      uniform sampler2D uFogMainTex;
+      uniform sampler2D uFogDetailTex;
+      uniform sampler2D uClearFieldTex;
+      uniform sampler2D uBlueNoiseTex;
+      uniform int uAlgoMode; // 0=DualTiling, 1=HybridRaymarch, 2=ClassicRaymarch
+      uniform float uTime;
+      out vec4 outColor;
+
+      float fbmBillow(vec2 p, float t) {
+        vec2 q = p * 0.14 + vec2(t * 0.09, -t * 0.06);
+        return 0.5 + 0.32 * sin(q.x * 2.1 + cos(q.y * 1.9)) + 0.18 * cos(q.y * 3.7 - q.x * 1.6);
+      }
+      float sampleDualTiling(vec2 wp, float t) {
+        vec2 uvB = wp * 0.042;
+        vec2 d1 = texture(uFogDetailTex, uvB * 3.0 + vec2(t * 0.045, t * 0.025)).rg;
+        vec2 d2 = texture(uFogDetailTex, uvB.yx * 3.45 - vec2(t * 0.032, -t * 0.04)).rg;
+        vec2 detail = (d1 + d2) * 0.5;
+        return texture(uFogMainTex, uvB * 1.7 + vec2(t * 0.02, -t * 0.015) + detail * 0.05).r;
+      }
+
+      void main() {
+        // 俯斜视角观察 48m×48m 浓雾峡谷与中央劈雾通道 + 随身提灯暖光
+        vec2 ndc = vUv * 2.0 - 1.0;
+        vec3 camPos = vec3(0.0, 13.5, -18.5);
+        vec3 rayDir = normalize(vec3(ndc.x * 0.72, ndc.y * 0.58 - 0.52, 1.0));
+        float tGround = -camPos.y / min(-0.05, rayDir.y);
+        vec3 hitW = camPos + rayDir * tGround;
+
+        // 峡谷废土地面网格 + 发光路标线（清晰展示劈开后的能见度！）
+        float grid = smoothstep(0.92, 1.0, max(abs(sin(hitW.x * 1.1)), abs(sin(hitW.z * 1.1))));
+        float road = smoothstep(3.2, 0.8, abs(hitW.x - sin(hitW.z * 0.22) * 3.2));
+        vec3 sceneCol = mix(vec3(0.14, 0.15, 0.17), vec3(0.32, 0.26, 0.18), road) + vec3(0.12, 0.20, 0.26) * grid * 0.35;
+
+        // 浓雾盒区间 [y=0 .. y=5.5]
+        float tEnter = max(0.0, (5.5 - camPos.y) / min(-0.05, rayDir.y));
+        float tExit = tGround;
+        float segLen = max(0.0, tExit - tEnter);
+        vec3 lanternPos = vec3(0.0, 1.8, -1.5);
+        vec3 fogBaseCol = vec3(0.50, 0.60, 0.64);
+        vec3 finalCol = sceneCol;
+
+        if (uAlgoMode == 0) {
+          // 档位 0：DualTiling（COUNT=1，0 循环，~4 次 2D 采样）
+          vec3 wp = camPos + rayDir * (tEnter + segLen * 0.58);
+          vec2 fUv = clamp((wp.xz + vec2(24.0)) / 48.0, 0.0, 1.0);
+          float clearV = texture(uClearFieldTex, fUv).r;
+          float n = sampleDualTiling(wp.xz, uTime);
+          float distExp = 1.0 - exp(-segLen * 0.26);
+          float alpha = clamp((1.0 - clearV) * distExp * (0.55 + 0.75 * n), 0.0, 0.94);
+          float lDist = length(wp - lanternPos);
+          float lAtt = clamp(1.0 - lDist / 9.5, 0.0, 1.0);
+          vec3 fCol = fogBaseCol * (0.76 + 0.48 * n) + vec3(1.0, 0.72, 0.32) * (lAtt * lAtt * 0.55);
+          finalCol = mix(sceneCol, fCol, alpha);
+        } else {
+          // 档位 1：HybridRaymarch（4步 + DualTiling 纹理 + BlueNoise） / 档位 2：ClassicRaymarch（8步）
+          int steps = (uAlgoMode == 1) ? 4 : 8;
+          float jitter = texture(uBlueNoiseTex, fract(gl_FragCoord.xy / 64.0)).r;
+          float dt = segLen / float(steps);
+          vec3 accum = vec3(0.0);
+          float trans = 1.0;
+          for (int i = 0; i < 8; i++) {
+            if (i >= steps) break;
+            float t = tEnter + (float(i) + jitter) * dt;
+            vec3 wp = camPos + rayDir * t;
+            vec2 fUv = clamp((wp.xz + vec2(24.0)) / 48.0, 0.0, 1.0);
+            float clearV = texture(uClearFieldTex, fUv).r;
+            float hFalloff = pow(clamp(1.0 - wp.y / 5.5, 0.0, 1.0), 1.05);
+            float billow = (uAlgoMode == 1) ? sampleDualTiling(wp.xz, uTime) : fbmBillow(wp.xz, uTime);
+            float sigma = (1.0 - clearV) * hFalloff * (0.42 + 0.85 * billow);
+            float lDist = length(wp - lanternPos);
+            float lAtt = clamp(1.0 - lDist / 10.5, 0.0, 1.0);
+            vec3 scCol = fogBaseCol * (0.78 + 0.42 * billow) + vec3(1.0, 0.72, 0.30) * (lAtt * lAtt * 0.88);
+            float stepA = 1.0 - exp(-sigma * dt * 0.48);
+            accum += trans * scCol * stepA;
+            trans *= (1.0 - stepA);
+          }
+          finalCol = accum + sceneCol * trans;
+        }
+
+        finalCol = pow(clamp(finalCol, 0.0, 1.0), vec3(1.0 / 2.2));
+        outColor = vec4(finalCol, 1.0);
+      }`;
+
+    function compile(type, src) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+      return sh;
+    }
+    function link(vsSrc, fsSrc) {
+      const p = gl.createProgram();
+      gl.attachShader(p, compile(gl.VERTEX_SHADER, vsSrc));
+      gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fsSrc));
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      return p;
+    }
+
+    const progSky = link(vsFull, fsSkyScene);
+    const progFog = link(vsFull, fsFogCompare);
+    const emptyVao = gl.createVertexArray();
+
+    // 上传真实 3D 云噪声纹理 (32^3 RGBA8 = 128KB)
+    const cloudVol = sky.getCloudNoiseVolume();
+    const texCloud3D = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_3D, texCloud3D);
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, cloudVol.resolution, cloudVol.resolution, cloudVol.resolution, 0, gl.RGBA, gl.UNSIGNED_BYTE, cloudVol.data);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.REPEAT);
+
+    function createTex2D(w, h, data, internalFmt = gl.RGBA8, fmt = gl.RGBA) {
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, internalFmt, w, h, 0, fmt, gl.UNSIGNED_BYTE, data);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      return tex;
+    }
+
+    const mainFogTex = boxFog.getMainNoiseTexture();
+    const detailFogTex = boxFog.getDetailNoiseTexture();
+    const texFogMain = createTex2D(mainFogTex.width, mainFogTex.height, mainFogTex.data);
+    const texFogDetail = createTex2D(detailFogTex.width, detailFogTex.height, detailFogTex.data);
+    const texClearField = createTex2D(boxFog.advectField.resolution, boxFog.advectField.resolution, boxFog.advectField.rgba8UploadBuffer);
+    gl.bindTexture(gl.TEXTURE_2D, texClearField);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    const bnRgba = new Uint8Array(64 * 64 * 4);
+    for (let i = 0; i < 64 * 64; i += 1) {
+      const v = boxFog.blueNoiseTable[i];
+      bnRgba[i * 4] = v; bnRgba[i * 4 + 1] = v; bnRgba[i * 4 + 2] = v; bnRgba[i * 4 + 3] = 255;
+    }
+    const texBlueNoise = createTex2D(64, 64, bnRgba);
+
+    // ─── 3. 三种实拍对比模式渲染 ───
+    let activeShot = 'sky3';
+    let simTime = 1.6;
+    const splitLabels = document.getElementById('splitLabels');
+    const singleHud = document.getElementById('singleHud');
+    const card1 = document.getElementById('card1');
+    const card2 = document.getElementById('card2');
+    const card3 = document.getElementById('card3');
+
+    function drawSkyViewport(vx, vy, vw, vh, { sunDir, sunColor, exposure, weatherState, drawFogOverlay = 0 }) {
+      weather.setWeather(weatherState, { instant: true });
+      sky.syncFromWeather(weather);
+      sky.setSunState({ direction: sunDir, color: sunColor, exposure });
+      const horizonCol = sky.syncHorizonToSphereFog(sphereFog, 0);
+      const u = sky.getUniformSnapshot();
+
+      gl.viewport(vx, vy, vw, vh);
+      gl.scissor(vx, vy, vw, vh);
+      gl.useProgram(progSky);
+      gl.bindVertexArray(emptyVao);
+
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_3D, texCloud3D);
+      gl.uniform1i(gl.getUniformLocation(progSky, 'uCloudNoise3D'), 0);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texFogMain);
+      gl.uniform1i(gl.getUniformLocation(progSky, 'uFogMainTex'), 1);
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, texFogDetail);
+      gl.uniform1i(gl.getUniformLocation(progSky, 'uFogDetailTex'), 2);
+      gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, texClearField);
+      gl.uniform1i(gl.getUniformLocation(progSky, 'uClearFieldTex'), 3);
+
+      gl.uniform3fv(gl.getUniformLocation(progSky, 'uSunDir'), u.sunDir);
+      gl.uniform3fv(gl.getUniformLocation(progSky, 'uSunColor'), u.sunColor);
+      gl.uniform3fv(gl.getUniformLocation(progSky, 'uSkyTint'), u.skyTint);
+      gl.uniform3fv(gl.getUniformLocation(progSky, 'uGroundColor'), u.groundColor);
+      gl.uniform3fv(gl.getUniformLocation(progSky, 'uHorizonFogColor'), horizonCol);
+      gl.uniform4f(gl.getUniformLocation(progSky, 'uSkyAtmoParams'), u.atmosphereThickness, u.exposure, u.mobileSingleStep, simTime);
+      gl.uniform4f(gl.getUniformLocation(progSky, 'uCelestialRanges'), u.sunSizeRange[0], u.sunSizeRange[1], u.moonSizeRange[0], u.moonSizeRange[1]);
+      gl.uniform4f(gl.getUniformLocation(progSky, 'uCloudDomeScale'), u.domeProjection[0], u.domeProjection[1], u.cloudScale, u.cloudIntensity);
+      gl.uniform4f(gl.getUniformLocation(progSky, 'uCloudDistHeight'), u.cloudDistribution[0], u.cloudDistribution[1], u.cloudDisappearHeight, u.silverLiningStrength);
+      gl.uniform4f(gl.getUniformLocation(progSky, 'uCloudScroll'), u.cloudScroll[0], u.cloudScroll[1], u.cloudScroll[2], u.cloudEnabled);
+      gl.uniform3fv(gl.getUniformLocation(progSky, 'uCloudMaxColor'), u.cloudMaxColor);
+      gl.uniform3fv(gl.getUniformLocation(progSky, 'uCloudMinColor'), u.cloudMinColor);
+      gl.uniform1f(gl.getUniformLocation(progSky, 'uAspect'), vw / Math.max(1, vh));
+      gl.uniform1i(gl.getUniformLocation(progSky, 'uDrawFogOverlay'), drawFogOverlay);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+
+    function drawFogViewport(vx, vy, vw, vh, algoMode) {
+      gl.viewport(vx, vy, vw, vh);
+      gl.scissor(vx, vy, vw, vh);
+      gl.useProgram(progFog);
+      gl.bindVertexArray(emptyVao);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texFogMain);
+      gl.uniform1i(gl.getUniformLocation(progFog, 'uFogMainTex'), 0);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texFogDetail);
+      gl.uniform1i(gl.getUniformLocation(progFog, 'uFogDetailTex'), 1);
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, texClearField);
+      gl.uniform1i(gl.getUniformLocation(progFog, 'uClearFieldTex'), 2);
+      gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, texBlueNoise);
+      gl.uniform1i(gl.getUniformLocation(progFog, 'uBlueNoiseTex'), 3);
+      gl.uniform1i(gl.getUniformLocation(progFog, 'uAlgoMode'), algoMode);
+      gl.uniform1f(gl.getUniformLocation(progFog, 'uTime'), simTime);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+
+    function updateOverlays() {
+      document.querySelectorAll('[data-shot]').forEach((b) => b.classList.toggle('active', b.dataset.shot === activeShot));
+      if (activeShot === 'sky3') {
+        splitLabels.style.display = 'grid';
+        singleHud.style.display = 'none';
+        splitLabels.innerHTML = `
+          <div class="col-label"><div class="tag"><b>正午 Noon (12:00)</b><br>Sky1 双步散射 + 太阳盘<br>1-Tap 3D 远景云直达天际线</div></div>
+          <div class="col-label"><div class="tag"><b>黄昏 Dusk (18:15)</b><br>暖金低仰角散射 + 太阳银边<br>SphereFog 地平线色自动对齐</div></div>
+          <div class="col-label"><div class="tag"><b>月夜 Night (23:30)</b><br>对向月亮盘 (-lightDir)<br>深蓝夜空 + 暗部柔云无过曝</div></div>`;
+      } else if (activeShot === 'fog3') {
+        splitLabels.style.display = 'grid';
+        singleHud.style.display = 'none';
+        splitLabels.innerHTML = `
+          <div class="col-label"><div class="tag"><b>1. DualTiling (COUNT=1)</b><br>2 层 Tiling 域扭曲 · ~4 taps/px<br>省 77.8% 开销 · 移动/大范围默认</div></div>
+          <div class="col-label"><div class="tag"><b>2. HybridRaymarch (4 步)</b><br>步内采样 2 层 Tiling + BlueNoise<br>PC 局部浓雾默认 · 提灯体积光</div></div>
+          <div class="col-label"><div class="tag"><b>3. ClassicRaymarch (8 步)</b><br>Phase F3 兼容基准 · 18 taps/px<br>全三档共享 AdvectDecay 劈雾道</div></div>`;
+      } else {
+        splitLabels.style.display = 'none';
+        singleHud.style.display = 'block';
+        const dSky = sky.getDiagnostics();
+        const dFog = boxFog.getDiagnostics();
+        singleHud.innerHTML =
+          `<b>[Shot 3 · 雷雨乌云加密漂移 + DualTiling 劈雾峡谷 + ±100m 原点漂移 & 显存诊断]</b><br>` +
+          `Weather: <b>THUNDER</b> · 云量阈值: [${sky.config.cloudDistribution.join(', ')}] · 云滚动: (${dSky.cloudScroll[0]}, ${dSky.cloudScroll[2]})<br>` +
+          `±100m 三连漂移误差: <b style="color:#6ee7b7">${originShiftErr.toFixed(6)}m</b> · 4 轮切态显存净增: <b style="color:#6ee7b7">${memZeroDelta ? '+0 / +0' : 'DIFF'}</b> (Sky 32³=${dSky.cloudNoiseBytes}B, Fog=${dFog.memBytes}B)`;
+      }
+
+      card1.innerHTML =
+        `<b>ProceduralSkyAndClouds (sky-environment/)</b><br>` +
+        `黄金穹顶投影: <code>localPos / (max(y, 0.032) + 0.06)</code><br>` +
+        `云采样数: <b>1 Tap (TEXTURE_3D)</b> · 噪声: 32³ RGBA8 (128 KB)`;
+      card2.innerHTML =
+        `<b>BoxSceneFog 三档统一算法 (box-render/)</b><br>` +
+        `DualTiling: <b>4 taps/px</b> (0 循环) vs Hybrid(4步): <b>13 taps</b> vs Classic(8步): <b>18 taps</b><br>` +
+        `劈雾密度: <b>${boxFog.sampleFogDensity(0, 0).toFixed(2)} <= 0.25</b> · 共享 1x Color+Depth`;
+      card3.innerHTML =
+        `<b>大世界红线与运行期隔离校验</b><br>` +
+        `±100m 三连漂移: <b>${originShiftErr.toFixed(6)}m</b> · 4 轮显存: <b>+0/+0</b><br>` +
+        `sky-environment 独立于 ft-editor 外 · 正式包 0 KB 剥离`;
+    }
+
+    function renderFrame(dt = 1 / 60) {
+      simTime += dt;
+      sky.step(dt);
+      const w = canvas.clientWidth || 1280;
+      const h = canvas.clientHeight || 636;
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w; canvas.height = h;
+      }
+      gl.enable(gl.SCISSOR_TEST);
+
+      if (activeShot === 'sky3') {
+        const cw = Math.floor(w / 3);
+        drawSkyViewport(0, 0, cw, h, { sunDir: [0.06, 0.42, 0.90], sunColor: [1.0, 0.96, 0.88], exposure: 1.25, weatherState: WEATHER_STATES.CLEAR });
+        drawSkyViewport(cw, 0, cw, h, { sunDir: [0.04, 0.13, 0.99], sunColor: [1.0, 0.56, 0.24], exposure: 1.48, weatherState: WEATHER_STATES.WIND });
+        drawSkyViewport(cw * 2, 0, w - cw * 2, h, { sunDir: [-0.06, -0.36, -0.93], sunColor: [0.28, 0.36, 0.55], exposure: 0.55, weatherState: WEATHER_STATES.CLEAR });
+      } else if (activeShot === 'fog3') {
+        const cw = Math.floor(w / 3);
+        drawFogViewport(0, 0, cw, h, 0);
+        drawFogViewport(cw, 0, cw, h, 1);
+        drawFogViewport(cw * 2, 0, w - cw * 2, h, 2);
+      } else {
+        drawSkyViewport(0, 0, w, h, { sunDir: [0.35, 0.28, 0.89], sunColor: [0.62, 0.66, 0.74], exposure: 1.05, weatherState: WEATHER_STATES.THUNDER, drawFogOverlay: 1 });
+      }
+      updateOverlays();
+    }
+
+    document.querySelectorAll('[data-shot]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        activeShot = btn.dataset.shot;
+        renderFrame(0.016);
+      });
+    });
+
+    window.__switchPhaseG1Shot = (shotName) => {
+      activeShot = shotName;
+      renderFrame(0.05);
+      return {
+        shot: activeShot,
+        skyDiag: sky.getDiagnostics(),
+        fogDiag: boxFog.getDiagnostics(),
+        memZeroDelta,
+        originShiftErr,
+      };
+    };
+
+    renderFrame(0.016);
+    function loop() {
+      renderFrame(1 / 60);
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

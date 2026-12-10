@@ -1,11 +1,12 @@
 {
   "name": "ft-engine",
-  "version": "0.0.1.26",
+  "version": "0.0.1.27",
   "description": "宽基组件化 Three.js 轻 3A 引擎构件库（WebGL2 保底 + WebGPU 增强双轨，运行期与开发期严格物理隔离）",
   "type": "module",
   "main": "./index.js",
   "exports": {
     ".": "./index.js",
+    "./sky-environment": "./sky-environment/index.js",
     "./ft-animation": "./ft-animation/index.js",
     "./weather-daytime": "./weather-daytime/index.js",
     "./vfx-runtime": "./vfx-runtime/index.js",
