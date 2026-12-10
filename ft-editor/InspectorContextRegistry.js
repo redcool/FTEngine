@@ -82,6 +82,30 @@ export function createInspectorContextRegistry({ includeDefaultStage1Actions = t
       stageTag: 'stage1',
       matches: (ent) => Boolean(ent.storyId || ent.components?.story || ent.components?.storyTrigger),
     });
+    registerContextAction({
+      id: 'open_daytime_editor',
+      label: 'Open in DayTime Editor ↗',
+      targetEditor: 'daytime',
+      priority: 40,
+      stageTag: 'stage2',
+      matches: (ent) => Boolean(ent.components?.daytime || ent.type === 'light'),
+    });
+    registerContextAction({
+      id: 'open_weather_editor',
+      label: 'Open in Weather Editor ↗',
+      targetEditor: 'weather',
+      priority: 45,
+      stageTag: 'stage2',
+      matches: (ent) => Boolean(ent.components?.weather || ent.components?.weatherVolume),
+    });
+    registerContextAction({
+      id: 'inline_audio_inspector',
+      label: '🔊 Inline Audio Inspector（右侧就地展开）',
+      targetEditor: 'audio_inline',
+      priority: 50,
+      stageTag: 'stage2',
+      matches: (ent) => Boolean(ent.audioCueId || ent.components?.audio || ent.type === 'audio'),
+    });
   }
 
   return {

@@ -1,0 +1,724 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FTEditor v2.0 Stage 2 · 独立运行期昼夜/天气 + 内联音频衰减球 Gizmo</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0e1319;
+      color: #e6ebf2;
+      font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+      font-size: 12px;
+      user-select: none;
+    }
+    #editorRoot {
+      width: 100vw;
+      height: 100vh;
+      display: grid;
+      grid-template-rows: 40px 1fr 206px;
+      grid-template-columns: 1fr 312px;
+      background: #0f141c;
+    }
+    #topbar {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0 10px;
+      background: #171e29;
+      border-bottom: 1px solid #2a3545;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    .brand { font-weight: 700; color: #38bdf8; margin-right: 4px; }
+    .sep { width: 1px; height: 18px; background: #2e3b4e; }
+    .ft-ed-btn {
+      background: #202a38;
+      color: #dce4f0;
+      border: 1px solid #36455a;
+      border-radius: 4px;
+      padding: 3px 8px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .ft-ed-btn:hover { border-color: #38bdf8; }
+    .ft-ed-btn.active { background: #0369a1; border-color: #38bdf8; color: #ffffff; }
+    .ft-ed-btn.amber { background: #451a03; border-color: #f59e0b; color: #fde68a; }
+    .ft-ed-btn.green { background: #064e3b; border-color: #34d399; color: #d1fae5; }
+    .status-strip {
+      margin-left: auto;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+      color: #93c5fd;
+    }
+    #viewportWrap {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0c121a;
+    }
+    #glCanvas { width: 100%; height: 100%; display: block; }
+    #vpHud {
+      position: absolute;
+      left: 10px;
+      top: 10px;
+      background: rgba(11, 17, 25, 0.86);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+      line-height: 1.48;
+      color: #dbeafe;
+      pointer-events: none;
+    }
+    #vpSplitHint {
+      position: absolute;
+      bottom: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(10, 16, 24, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.34);
+      border-radius: 999px;
+      padding: 5px 14px;
+      font-size: 11.5px;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+    #rightPane {
+      background: #141a23;
+      border-left: 1px solid #2a3545;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+    }
+    .pane-head {
+      padding: 6px 10px;
+      background: #1a2230;
+      border-bottom: 1px solid #2a3545;
+      font-weight: 700;
+      font-size: 11.5px;
+      color: #7dd3fc;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .insp-box {
+      padding: 9px 10px;
+      border-bottom: 1px solid #253041;
+    }
+    .insp-kv {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin: 4px 0;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+    }
+    #bottomPane {
+      grid-column: 1 / -1;
+      background: #131922;
+      border-top: 1px solid #2a3545;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+    }
+    .ft-s2-head {
+      padding: 6px 10px;
+      background: #1a2230;
+      border-bottom: 1px solid #2a3545;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: 700;
+      color: #7dd3fc;
+      font-size: 11.5px;
+    }
+    .ft-s2-badge {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+    .ft-s2-badge.ok { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; border: 1px solid #10b981; }
+    .ft-s2-badge.warn { background: rgba(245, 158, 11, 0.2); color: #fde68a; border: 1px solid #f59e0b; }
+    .ft-s2-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      border-bottom: 1px solid #1f2937;
+      font-size: 11.5px;
+    }
+    .ft-s2-select {
+      background: #0d131c;
+      color: #e2e8f0;
+      border: 1px solid #334155;
+      border-radius: 4px;
+      padding: 2px 6px;
+      font-size: 11px;
+    }
+    .ft-s2-grid {
+      display: grid;
+      grid-template-columns: 1fr 290px;
+      flex: 1;
+    }
+    .ft-wx-mod-box {
+      border-left: 1px solid #2a3545;
+      padding: 7px 10px;
+      background: #0f151e;
+    }
+    .ft-wx-chip { font-family: monospace; font-size: 11px; color: #cbd5e1; }
+  </style>
+</head>
+<body>
+  <div id="editorRoot">
+    <div id="topbar">
+      <span class="brand">FTEditor v2.0 Stage 2</span>
+      <div class="sep"></div>
+      <button class="ft-ed-btn active" id="tabDayTime">1. 昼夜 DayTime + CSM 0-DC</button>
+      <button class="ft-ed-btn" id="tabWeather">2. 天气 雨雪风雷 + Modifiers</button>
+      <button class="ft-ed-btn" id="tabAudio">3. 右侧内联音频 + 3D 衰减球 Gizmo</button>
+      <span class="status-strip" id="topStatus">Initializing Stage 2...</span>
+    </div>
+
+    <main id="viewportWrap">
+      <canvas id="glCanvas"></canvas>
+      <div id="vpHud">WebGL2 Stage 2 Viewport</div>
+      <div id="vpSplitHint">左屏：正午 12:30 明亮日光 | 右屏：黄昏 18:15 暖金晚霞 + SphereFog Mie</div>
+    </main>
+
+    <aside id="rightPane">
+      <div class="pane-head"><span>FTInspector</span><span id="inspTag">ENVIRONMENT</span></div>
+      <div id="inspectorBody"></div>
+    </aside>
+
+    <section id="bottomPane">
+      <div id="bottomMount" style="display:flex;flex-direction:column;flex:1;"></div>
+    </section>
+  </div>
+
+  <script type="module">
+    import {
+      WEATHER_STATES,
+      createDayTimeSystem,
+      createWeatherSystem,
+    } from '../weather-daytime/index.js';
+    import {
+      createEditorSaveBridge,
+      createEditorLayoutManager,
+      createFolderOutlinerState,
+      createMultiSceneWorldManager,
+      createPlayModeSessionManager,
+      createInspectorContextRegistry,
+      createDayTimeEditorState,
+      renderDayTimeEditorPanel,
+      createWeatherEditorState,
+      renderWeatherEditorPanel,
+      createAudioInlineInspectorState,
+      renderAudioInlineInspectorPanel,
+      createFtEditorCommandBridge,
+    } from '../ft-editor/index.js';
+
+    // ─── 1. 初始化独立运行期 weather-daytime 与 Stage 2 编辑器 ───
+    const saveBridge = createEditorSaveBridge();
+    const layoutManager = createEditorLayoutManager();
+    const contextRegistry = createInspectorContextRegistry();
+    const outliner = createFolderOutlinerState();
+    const worldManager = createMultiSceneWorldManager({
+      manifest: {
+        worldId: 'steelbone_stage2',
+        subScenes: [{ id: 'main', path: 'content/data/scenes/main.scene.json' }],
+      },
+    });
+    const audioEntity = worldManager.addEntityToActiveScene({
+      id: 'diesel_generator_audio',
+      name: '柴油发电机 3D 音源',
+      type: 'audio',
+      folderId: 'folder_audio',
+      transform: { position: [0, 0.8, 0], rotation: [0, 0, 0], scale: [1.6, 1.6, 1.6] },
+      components: {
+        audio: {
+          cueId: 'sfx_diesel_generator',
+          bus: 'Ambient',
+          volume: 0.88,
+          pitchJitter: [0.95, 1.05],
+          spatial3d: { enabled: true, refDist: 4.5, maxDist: 11.5 },
+        },
+      },
+    });
+    outliner.registerEntity(audioEntity);
+
+    const dayTimeSystem = createDayTimeSystem({ initialHour: 18.25 });
+    const weatherSystem = createWeatherSystem({ initialState: WEATHER_STATES.THUNDER, seed: 20261210 });
+    const dayTimeEditor = createDayTimeEditorState({ dayTimeSystem, saveBridge });
+    const weatherEditor = createWeatherEditorState({ weatherSystem, saveBridge });
+    const audioEditor = createAudioInlineInspectorState({
+      initialCue: audioEntity.components.audio,
+      saveBridge,
+    });
+    const playSession = createPlayModeSessionManager({
+      captureWorldSnapshot: () => ({ entities: worldManager.getAllEntities() }),
+      restoreWorldSnapshot: () => {},
+    });
+
+    let activeView = 'daytime';
+    const bridge = createFtEditorCommandBridge({
+      layoutManager,
+      worldManager,
+      outlinerState: outliner,
+      playSessionManager: playSession,
+      dayTimeSystem,
+      weatherSystem,
+      audioInspectorState: audioEditor,
+      contextRegistry,
+      attachToWindow: true,
+      viewportCallbacks: {
+        onDayTimeChanged: () => syncAll(),
+        onWeatherChanged: () => syncAll(),
+        onAudioCueInspected: () => syncAll(),
+      },
+    });
+
+    // ─── 2. WebGL2 真实 3D 渲染管线（支持双态昼夜分屏、雨雪雷电材质/粒子与 3D 音频衰减球线框 Gizmo） ───
+    const canvas = document.getElementById('glCanvas');
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, depth: true });
+    if (!gl) throw new Error('WebGL2 required');
+
+    function compileShader(type, src) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh) || 'shader err');
+      return sh;
+    }
+    function createProgram(vs, fs) {
+      const p = gl.createProgram();
+      gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vs));
+      gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fs));
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || 'link err');
+      return p;
+    }
+
+    const solidProg = createProgram(
+      `#version 300 es
+      precision highp float;
+      layout(location=0) in vec3 aPos;
+      layout(location=1) in vec3 aNormal;
+      uniform mat4 uViewProj;
+      uniform vec3 uOffset;
+      uniform vec3 uScale;
+      out vec3 vNormal;
+      out vec3 vWorldPos;
+      void main() {
+        vec3 wp = aPos * uScale + uOffset;
+        vWorldPos = wp;
+        vNormal = normalize(aNormal);
+        gl_Position = uViewProj * vec4(wp, 1.0);
+      }`,
+      `#version 300 es
+      precision highp float;
+      in vec3 vNormal;
+      in vec3 vWorldPos;
+      uniform vec3 uAlbedo;
+      uniform vec3 uCameraPos;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform float uSunIntensity;
+      uniform vec3 uAmbientColor;
+      uniform vec3 uFogFarColor;
+      uniform vec3 uFogMieColor;
+      uniform float uWetness;
+      uniform float uSnowCoverage;
+      uniform float uSnowThreshold;
+      uniform float uExposure;
+      out vec4 fragColor;
+      void main() {
+        vec3 albedo = uAlbedo;
+        float rough = 0.78;
+        // Stage 2 天气表面效果：雨天湿润压暗降糙 + 雪天 dot(N, up) 积雪
+        float wet = clamp(uWetness, 0.0, 1.0);
+        albedo *= mix(1.0, 0.66, wet);
+        rough = mix(rough, 0.20, wet);
+
+        float snowUp = smoothstep(uSnowThreshold, min(0.99, uSnowThreshold + 0.16), vNormal.y);
+        float snowMask = clamp(snowUp * uSnowCoverage, 0.0, 1.0);
+        albedo = mix(albedo, vec3(0.91, 0.94, 0.98), snowMask);
+        rough = mix(rough, 0.88, snowMask);
+
+        vec3 n = normalize(vNormal);
+        vec3 l = normalize(uSunDir);
+        vec3 v = normalize(uCameraPos - vWorldPos);
+        vec3 h = normalize(l + v);
+        float ndl = max(dot(n, l), 0.0);
+        float specPow = mix(96.0, 12.0, rough);
+        float spec = pow(max(dot(n, h), 0.0), specPow) * mix(1.25, 0.08, rough);
+
+        vec3 col = albedo * (uAmbientColor * 0.65 + uSunColor * (uSunIntensity * ndl)) + uSunColor * spec;
+
+        // SphereFog + 太阳前向 Mie 散射
+        vec3 toFrag = vWorldPos - uCameraPos;
+        float dist = length(toFrag);
+        float fogT = smoothstep(14.0, 62.0, dist);
+        float mie = pow(max(dot(toFrag / max(1e-4, dist), l), 0.0), 4.0) * 0.55;
+        vec3 fogCol = mix(uFogFarColor, uFogMieColor, clamp(mie, 0.0, 0.8));
+        col = mix(col, fogCol, fogT * 0.72);
+        col *= uExposure;
+        fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+      }`
+    );
+
+    const lineProg = createProgram(
+      `#version 300 es
+      precision highp float;
+      layout(location=0) in vec3 aPos;
+      uniform mat4 uViewProj;
+      uniform vec3 uCenter;
+      uniform float uRadius;
+      void main() {
+        gl_Position = uViewProj * vec4(aPos * uRadius + uCenter, 1.0);
+      }`,
+      `#version 300 es
+      precision highp float;
+      uniform vec4 uLineColor;
+      out vec4 fragColor;
+      void main() { fragColor = uLineColor; }`
+    );
+
+    const boxVerts = new Float32Array([
+      -0.5,-0.5, 0.5, 0,0,1,  0.5,-0.5, 0.5, 0,0,1,  0.5, 0.5, 0.5, 0,0,1,
+      -0.5,-0.5, 0.5, 0,0,1,  0.5, 0.5, 0.5, 0,0,1, -0.5, 0.5, 0.5, 0,0,1,
+       0.5,-0.5,-0.5, 0,0,-1, -0.5,-0.5,-0.5, 0,0,-1, -0.5, 0.5,-0.5, 0,0,-1,
+       0.5,-0.5,-0.5, 0,0,-1, -0.5, 0.5,-0.5, 0,0,-1,  0.5, 0.5,-0.5, 0,0,-1,
+       0.5,-0.5, 0.5, 1,0,0,  0.5,-0.5,-0.5, 1,0,0,  0.5, 0.5,-0.5, 1,0,0,
+       0.5,-0.5, 0.5, 1,0,0,  0.5, 0.5,-0.5, 1,0,0,  0.5, 0.5, 0.5, 1,0,0,
+      -0.5,-0.5,-0.5,-1,0,0, -0.5,-0.5, 0.5,-1,0,0, -0.5, 0.5, 0.5,-1,0,0,
+      -0.5,-0.5,-0.5,-1,0,0, -0.5, 0.5, 0.5,-1,0,0, -0.5, 0.5,-0.5,-1,0,0,
+      -0.5, 0.5, 0.5, 0,1,0,  0.5, 0.5, 0.5, 0,1,0,  0.5, 0.5,-0.5, 0,1,0,
+      -0.5, 0.5, 0.5, 0,1,0,  0.5, 0.5,-0.5, 0,1,0, -0.5, 0.5,-0.5, 0,1,0,
+      -0.5,-0.5,-0.5, 0,-1,0,  0.5,-0.5,-0.5, 0,-1,0,  0.5,-0.5, 0.5, 0,-1,0,
+      -0.5,-0.5,-0.5, 0,-1,0,  0.5,-0.5, 0.5, 0,-1,0, -0.5,-0.5, 0.5, 0,-1,0,
+    ]);
+    const boxVao = gl.createVertexArray();
+    gl.bindVertexArray(boxVao);
+    const boxVbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, boxVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, boxVerts, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+    gl.bindVertexArray(null);
+
+    // 3 个正交经纬圆组成清晰 3D 球体线框（用于音频 refDist/maxDist 衰减球 Gizmo）
+    function createWireSphereVao() {
+      const segs = 48;
+      const pts = [];
+      for (let i = 0; i < segs; i += 1) {
+        const a0 = (i / segs) * Math.PI * 2;
+        const a1 = ((i + 1) / segs) * Math.PI * 2;
+        // XZ 赤道圆
+        pts.push(Math.cos(a0), 0, Math.sin(a0), Math.cos(a1), 0, Math.sin(a1));
+        // XY 子午圆
+        pts.push(Math.cos(a0), Math.sin(a0), 0, Math.cos(a1), Math.sin(a1), 0);
+        // YZ 子午圆
+        pts.push(0, Math.cos(a0), Math.sin(a0), 0, Math.cos(a1), Math.sin(a1));
+      }
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const vbo = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pts), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+      gl.bindVertexArray(null);
+      return { vao, count: pts.length / 3 };
+    }
+    const sphereGizmoMesh = createWireSphereVao();
+
+    // 雨/雪/闪电粒子线段
+    function createPrecipVao(isSnow = false) {
+      const pts = [];
+      for (let i = 0; i < 160; i += 1) {
+        const x = (((i * 73) % 100) / 100 - 0.5) * 26;
+        const y = (((i * 41) % 100) / 100) * 12 + 0.5;
+        const z = (((i * 97) % 100) / 100 - 0.5) * 24;
+        if (isSnow) {
+          pts.push(x - 0.08, y, z, x + 0.08, y + 0.12, z);
+        } else {
+          pts.push(x, y, z, x + 0.22, y - 0.95, z + 0.08);
+        }
+      }
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const vbo = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pts), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+      gl.bindVertexArray(null);
+      return { vao, count: pts.length / 3 };
+    }
+    const rainMesh = createPrecipVao(false);
+    const snowMesh = createPrecipVao(true);
+
+    function mat4Perspective(fovRad, aspect, near, far) {
+      const f = 1 / Math.tan(fovRad * 0.5);
+      const nf = 1 / (near - far);
+      return new Float32Array([f/aspect,0,0,0, 0,f,0,0, 0,0,(far+near)*nf,-1, 0,0,2*far*near*nf,0]);
+    }
+    function mat4LookAt(eye, target, up) {
+      let zx=eye[0]-target[0], zy=eye[1]-target[1], zz=eye[2]-target[2];
+      const zl=Math.hypot(zx,zy,zz)||1; zx/=zl; zy/=zl; zz/=zl;
+      let xx=up[1]*zz-up[2]*zy, xy=up[2]*zx-up[0]*zz, xz=up[0]*zy-up[1]*zx;
+      const xl=Math.hypot(xx,xy,xz)||1; xx/=xl; xy/=xl; xz/=xl;
+      const yx=zy*xz-zz*xy, yy=zz*xx-zx*xz, yz=zx*xy-zy*xx;
+      return new Float32Array([
+        xx,yx,zx,0, xy,yy,zy,0, xz,yz,zz,0,
+        -(xx*eye[0]+xy*eye[1]+xz*eye[2]), -(yx*eye[0]+yy*eye[1]+yz*eye[2]), -(zx*eye[0]+zy*eye[1]+zz*eye[2]), 1
+      ]);
+    }
+    function mat4Mul(a, b) {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c += 1) {
+        for (let r = 0; r < 4; r += 1) {
+          o[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
+        }
+      }
+      return o;
+    }
+
+    function drawCourtyardScene(vp, camPos, lightFrame, weatherParams) {
+      const drawBox = (offset, scale, albedo) => {
+        gl.useProgram(solidProg);
+        gl.bindVertexArray(boxVao);
+        gl.uniformMatrix4fv(gl.getUniformLocation(solidProg, 'uViewProj'), false, vp);
+        gl.uniform3fv(gl.getUniformLocation(solidProg, 'uOffset'), offset);
+        gl.uniform3fv(gl.getUniformLocation(solidProg, 'uScale'), scale);
+        gl.uniform3fv(gl.getUniformLocation(solidProg, 'uAlbedo'), albedo);
+        gl.uniform3fv(gl.getUniformLocation(solidProg, 'uCameraPos'), camPos);
+        gl.uniform3fv(gl.getUniformLocation(solidProg, 'uSunDir'), lightFrame.sunDir);
+        gl.uniform3fv(gl.getUniformLocation(solidProg, 'uSunColor'), lightFrame.sunColor);
+        gl.uniform1f(gl.getUniformLocation(solidProg, 'uSunIntensity'), lightFrame.sunIntensity);
+        gl.uniform3fv(gl.getUniformLocation(solidProg, 'uAmbientColor'), lightFrame.ambientColor);
+        gl.uniform3fv(gl.getUniformLocation(solidProg, 'uFogFarColor'), lightFrame.fogFarColor);
+        gl.uniform3fv(gl.getUniformLocation(solidProg, 'uFogMieColor'), lightFrame.fogMieColor);
+        gl.uniform1f(gl.getUniformLocation(solidProg, 'uWetness'), weatherParams.wetness);
+        gl.uniform1f(gl.getUniformLocation(solidProg, 'uSnowCoverage'), weatherParams.snowCoverage);
+        gl.uniform1f(gl.getUniformLocation(solidProg, 'uSnowThreshold'), weatherParams.snowNormalYThreshold);
+        gl.uniform1f(gl.getUniformLocation(solidProg, 'uExposure'), lightFrame.exposure + weatherParams.thunderExposureBoost * 0.42);
+        gl.drawArrays(gl.TRIANGLES, 0, 36);
+      };
+
+      drawBox([0, -0.35, -4], [46, 0.7, 46], [0.35, 0.32, 0.27]);
+      // 柴油发电机（音源主体）
+      drawBox([0, 0.8, 0], [1.8, 1.6, 1.5], [0.24, 0.48, 0.62]);
+      // 周围废土哨塔、建筑与掩体
+      drawBox([-6.5, 2.4, -7.5], [3.2, 4.8, 3.2], [0.48, 0.44, 0.38]);
+      drawBox([7.2, 1.9, -6.0], [4.0, 3.8, 2.8], [0.45, 0.42, 0.37]);
+      drawBox([0, 1.4, -13.0], [12.0, 2.8, 2.0], [0.42, 0.38, 0.34]);
+      drawBox([-4.5, 0.7, 3.5], [1.6, 1.4, 1.6], [0.64, 0.40, 0.22]);
+
+      // 闪电光柱
+      if (weatherParams.thunderBoltAlpha > 0.1) {
+        drawBox([4.5, 6.2, -11.0], [0.32, 12.0, 0.32], [1.0, 0.98, 0.88]);
+      }
+    }
+
+    function drawLines(vp, mesh, center, radius, colorRgba) {
+      gl.useProgram(lineProg);
+      gl.bindVertexArray(mesh.vao);
+      gl.uniformMatrix4fv(gl.getUniformLocation(lineProg, 'uViewProj'), false, vp);
+      gl.uniform3fv(gl.getUniformLocation(lineProg, 'uCenter'), center);
+      gl.uniform1f(gl.getUniformLocation(lineProg, 'uRadius'), radius);
+      gl.uniform4fv(gl.getUniformLocation(lineProg, 'uLineColor'), colorRgba);
+      gl.drawArrays(gl.LINES, 0, mesh.count);
+    }
+
+    function renderViewport() {
+      const rect = document.getElementById('viewportWrap').getBoundingClientRect();
+      const w = canvas.width = Math.max(2, Math.round(rect.width));
+      const h = canvas.height = Math.max(2, Math.round(rect.height));
+      gl.enable(gl.DEPTH_TEST);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+      const dtFrame = dayTimeSystem.getFrameState();
+      const wxFrame = weatherSystem.getFrameState();
+      const splitHint = document.getElementById('vpSplitHint');
+
+      if (activeView === 'daytime') {
+        // 左半屏：正午基准对照；右半屏：当前 DayTimeSystem 实时时间（如黄昏/深夜）
+        const halfW = Math.floor(w * 0.5);
+        const noonSample = createDayTimeSystem({ initialHour: 12.5 }).getFrameState();
+
+        gl.enable(gl.SCISSOR_TEST);
+        gl.viewport(0, 0, halfW, h);
+        gl.scissor(0, 0, halfW, h);
+        gl.clearColor(noonSample.fogFarColor[0] * 0.7, noonSample.fogFarColor[1] * 0.78, noonSample.fogFarColor[2] * 0.92, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        const cam = [10, 7.5, 14];
+        const vpHalf = mat4Mul(mat4Perspective((46 * Math.PI) / 180, halfW / h, 0.2, 140), mat4LookAt(cam, [0, 1.2, -3], [0, 1, 0]));
+        drawCourtyardScene(vpHalf, cam, noonSample, { wetness: 0, snowCoverage: 0, snowNormalYThreshold: 0.72, thunderExposureBoost: 0, thunderBoltAlpha: 0 });
+
+        gl.viewport(halfW, 0, w - halfW, h);
+        gl.scissor(halfW, 0, w - halfW, h);
+        gl.clearColor(dtFrame.fogFarColor[0] * 0.75, dtFrame.fogFarColor[1] * 0.75, dtFrame.fogFarColor[2] * 0.82, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        drawCourtyardScene(vpHalf, cam, dtFrame, { wetness: 0, snowCoverage: 0, snowNormalYThreshold: 0.72, thunderExposureBoost: 0, thunderBoltAlpha: 0 });
+        gl.disable(gl.SCISSOR_TEST);
+        gl.viewport(0, 0, w, h);
+
+        splitHint.textContent = `左屏：正午 12:30 明亮基准 | 右屏：${dtFrame.anchorLabel} ${dtFrame.hour.toFixed(2)}h (${dtFrame.activePresetName}) · 静态 CSM=${dtFrame.staticShadowDrawCalls} DC`;
+      } else if (activeView === 'weather') {
+        // 左半屏：当前天气（雷暴阵雨+湿润+闪电）；右半屏：核冬降雪（dot(N,up) 顶面积雪+飘雪）
+        const halfW = Math.floor(w * 0.5);
+        const snowRef = createWeatherSystem({ initialState: WEATHER_STATES.SNOW }).getFrameState();
+
+        gl.enable(gl.SCISSOR_TEST);
+        gl.viewport(0, 0, halfW, h);
+        gl.scissor(0, 0, halfW, h);
+        gl.clearColor(0.10 + wxFrame.thunderExposureBoost * 0.14, 0.14 + wxFrame.thunderExposureBoost * 0.15, 0.20 + wxFrame.thunderExposureBoost * 0.18, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        const cam = [10, 7.5, 14];
+        const vpHalf = mat4Mul(mat4Perspective((46 * Math.PI) / 180, halfW / h, 0.2, 140), mat4LookAt(cam, [0, 1.2, -3], [0, 1, 0]));
+        drawCourtyardScene(vpHalf, cam, dtFrame, wxFrame);
+        if (wxFrame.precipRate > 0.1) {
+          drawLines(vpHalf, wxFrame.snowCoverage > 0.4 ? snowMesh : rainMesh, [0, 0, -2], 1.0, [0.75, 0.88, 1.0, 0.72]);
+        }
+
+        gl.viewport(halfW, 0, w - halfW, h);
+        gl.scissor(halfW, 0, w - halfW, h);
+        gl.clearColor(0.28, 0.34, 0.42, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        drawCourtyardScene(vpHalf, cam, createDayTimeSystem({ initialHour: 10.5 }).getFrameState(), snowRef);
+        drawLines(vpHalf, snowMesh, [0, 0, -2], 1.0, [0.95, 0.98, 1.0, 0.88]);
+        gl.disable(gl.SCISSOR_TEST);
+        gl.viewport(0, 0, w, h);
+
+        splitHint.textContent = `左屏：${wxFrame.currentState.toUpperCase()}（湿润=${wxFrame.wetness.toFixed(2)} · 闪电+${wxFrame.thunderExposureBoost.toFixed(2)}） | 右屏：SNOW 核冬降雪（dot(N,up) 顶面积雪=${snowRef.snowCoverage.toFixed(2)}）`;
+      } else {
+        // 视图 3：内联音频小编辑器 + 3D 视口音源 refDist(青色内球) / maxDist(琥珀外球) 衰减球线框 Gizmo
+        gl.viewport(0, 0, w, h);
+        gl.clearColor(0.11, 0.15, 0.21, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        const cam = [13.5, 9.5, 16.5];
+        const vp = mat4Mul(mat4Perspective((46 * Math.PI) / 180, w / h, 0.2, 160), mat4LookAt(cam, [0, 0.8, 0], [0, 1, 0]));
+        drawCourtyardScene(vp, cam, createDayTimeSystem({ initialHour: 14.0 }).getFrameState(), { wetness: 0, snowCoverage: 0, snowNormalYThreshold: 0.72, thunderExposureBoost: 0, thunderBoltAlpha: 0 });
+
+        const gizmo = audioEditor.buildGizmoForEntity(audioEntity);
+        if (gizmo.enabled) {
+          drawLines(vp, sphereGizmoMesh, gizmo.center, gizmo.innerSphere.radius, [0.22, 0.78, 0.98, 0.95]);
+          drawLines(vp, sphereGizmoMesh, gizmo.center, gizmo.outerSphere.radius, [0.96, 0.62, 0.12, 0.88]);
+        }
+        splitHint.textContent = `内联音频 Gizmo：青色内球 refDist=${gizmo.innerSphere.radius}m | 琥珀外球 maxDist=${gizmo.outerSphere.radius}m（右侧 FTInspector 内联编辑，0 独立大窗）`;
+      }
+
+      document.getElementById('topStatus').textContent =
+        `DayTime:${dtFrame.hour.toFixed(2)}h(${dtFrame.anchorId}) CSM-DC:${dtFrame.staticShadowDrawCalls} | Weather:${wxFrame.currentState} | Audio:${audioEditor.getCue().cueId}`;
+      document.getElementById('vpHud').textContent =
+        `View: ${activeView} | DayTime: ${dtFrame.hour.toFixed(2)}h (${dtFrame.anchorLabel}) | StaticCSM: ${dtFrame.staticShadowDrawCalls} DC (Δ${dtFrame.sunAngleDeltaSinceBakeDeg.toFixed(2)}°/${dtFrame.csmStaticUpdateAngleDeg}°)\n` +
+        `Weather: ${wxFrame.currentState} | wet=${wxFrame.wetness.toFixed(2)} snow=${wxFrame.snowCoverage.toFixed(2)} wind=${wxFrame.windStrength.toFixed(2)} thunder=+${wxFrame.thunderExposureBoost.toFixed(2)}\n` +
+        `Modifiers: patrol×${wxFrame.gameplayModifiers.enemyPatrolRateScale} sense×${wxFrame.gameplayModifiers.playerExploreSenseScale} cool×${wxFrame.gameplayModifiers.wetCoolingMultiplier}`;
+    }
+
+    function syncAll() {
+      document.getElementById('tabDayTime').classList.toggle('active', activeView === 'daytime');
+      document.getElementById('tabWeather').classList.toggle('active', activeView === 'weather');
+      document.getElementById('tabAudio').classList.toggle('active', activeView === 'audio');
+
+      const inspBody = document.getElementById('inspectorBody');
+      const bottomMount = document.getElementById('bottomMount');
+      const dtF = dayTimeSystem.getFrameState();
+      const wxF = weatherSystem.getFrameState();
+
+      if (activeView === 'audio') {
+        document.getElementById('inspTag').textContent = 'AUDIO (INLINE)';
+        inspBody.innerHTML = `
+          <div class="insp-box">
+            <div style="font-weight:700;color:#f8fafc;">${audioEntity.name}</div>
+            <div class="insp-kv"><span>ID / Folder</span><span>${audioEntity.id} / Audio</span></div>
+            <div class="insp-kv"><span>Pos</span><span>[0.0, 0.8, 0.0]</span></div>
+          </div>
+          <div class="insp-box" id="inlineAudioSlot"></div>
+        `;
+        renderAudioInlineInspectorPanel(document.getElementById('inlineAudioSlot'), audioEditor, { onChange: () => syncAll() });
+        renderDayTimeEditorPanel(bottomMount, dayTimeEditor, { onChange: () => syncAll() });
+      } else if (activeView === 'weather') {
+        document.getElementById('inspTag').textContent = 'WEATHER';
+        inspBody.innerHTML = `
+          <div class="insp-box">
+            <div style="font-weight:700;color:#f8fafc;margin-bottom:4px;">全局环境联控（weather-daytime/）</div>
+            <div class="insp-kv"><span>当前天气态</span><span style="color:#fbbf24;">${wxF.currentState.toUpperCase()}</span></div>
+            <div class="insp-kv"><span>FT_PBR 湿润度</span><span>${wxF.wetness.toFixed(2)}</span></div>
+            <div class="insp-kv"><span>顶面积雪 dot(N,up)</span><span>${wxF.snowCoverage.toFixed(2)} (th ${wxF.snowNormalYThreshold.toFixed(2)})</span></div>
+            <div class="insp-kv"><span>全局风速 wind</span><span>${wxF.windStrength.toFixed(2)}</span></div>
+            <div class="insp-kv"><span>闪电曝光脉冲</span><span>+${wxF.thunderExposureBoost.toFixed(2)}</span></div>
+            <div class="insp-kv"><span>环境音频 Cue</span><span>${wxF.audioCueId}</span></div>
+          </div>
+        `;
+        renderWeatherEditorPanel(bottomMount, weatherEditor, { onChange: () => syncAll() });
+      } else {
+        document.getElementById('inspTag').textContent = 'DAYTIME';
+        inspBody.innerHTML = `
+          <div class="insp-box">
+            <div style="font-weight:700;color:#f8fafc;margin-bottom:4px;">昼夜预设状态（单套激活）</div>
+            <div class="insp-kv"><span>激活预设</span><span style="color:#7dd3fc;">${dtF.activePresetId}</span></div>
+            <div class="insp-kv"><span>时间 / 锚点</span><span>${dtF.hour.toFixed(2)}h (${dtF.anchorLabel})</span></div>
+            <div class="insp-kv"><span>太阳仰角/方位</span><span>${dtF.elevationDeg.toFixed(1)}° / ${dtF.azimuthDeg.toFixed(1)}°</span></div>
+            <div class="insp-kv"><span>CSM 角度阈值</span><span>${dtF.csmStaticUpdateAngleDeg}° (Δ${dtF.sunAngleDeltaSinceBakeDeg.toFixed(2)}°)</span></div>
+            <div class="insp-kv"><span>本帧静态阴影 DC</span><span style="color:${dtF.staticShadowDrawCalls === 0 ? '#34d399' : '#fbbf24'};">${dtF.staticShadowDrawCalls} DC</span></div>
+            <div class="insp-kv"><span>夜间切月亮</span><span>${dtF.isNightMoon}</span></div>
+          </div>
+        `;
+        renderDayTimeEditorPanel(bottomMount, dayTimeEditor, { onChange: () => syncAll() });
+      }
+
+      renderViewport();
+    }
+
+    document.getElementById('tabDayTime').addEventListener('click', () => { activeView = 'daytime'; syncAll(); });
+    document.getElementById('tabWeather').addEventListener('click', () => { activeView = 'weather'; syncAll(); });
+    document.getElementById('tabAudio').addEventListener('click', () => { activeView = 'audio'; syncAll(); });
+
+    window.__stage2Demo = {
+      showDayTimeCsmZeroDc() {
+        activeView = 'daytime';
+        bridge.jumpDayTimeAnchor('dusk');
+        // 微调 0.04h（角度变化 < 3°）验证静态 CSM 严格 0-DC 静止状态显示
+        bridge.setTimeOfDay(18.29);
+        syncAll();
+      },
+      showWeatherThunderAndSnow() {
+        activeView = 'weather';
+        bridge.setWeather('thunder', { instant: true });
+        bridge.triggerThunder();
+        syncAll();
+      },
+      showAudioInlineAndGizmo() {
+        activeView = 'audio';
+        bridge.inspectAudioCue('diesel_generator_audio');
+        audioEditor.audition();
+        syncAll();
+      },
+      getTelemetry() {
+        return {
+          activeView,
+          inlineAudioFound: Boolean(document.querySelector('[data-inline-audio="true"]')),
+          diagnostics: bridge.getDiagnostics(window.innerWidth, window.innerHeight),
+        };
+      },
+    };
+
+    syncAll();
+    window.addEventListener('resize', () => renderViewport());
+  </script>
+</body>
+</html>

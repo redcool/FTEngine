@@ -15,4 +15,7 @@ export * from './MultiSceneWorldManager.js';
 export * from './PlayModeSessionManager.js';
 export * from './InspectorContextRegistry.js';
 export * from './AnimationTimelinePanel.js';
+export * from './DayTimeEditorPanel.js';
+export * from './WeatherEditorPanel.js';
+export * from './AudioInlineInspectorPanel.js';
 export * from './FtEditorCommandBridge.js';

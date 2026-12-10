@@ -13,6 +13,9 @@ export function createFtEditorCommandBridge({
   outlinerState,
   playSessionManager,
   timelineState = null,
+  dayTimeSystem = null,
+  weatherSystem = null,
+  audioInspectorState = null,
   commandStack = null,
   saveBridge = null,
   contextRegistry = null,
@@ -132,6 +135,53 @@ export function createFtEditorCommandBridge({
     return res;
   }
 
+  function setTimeOfDay(hours0to24) {
+    if (!dayTimeSystem) return null;
+    const frame = dayTimeSystem.setTimeOfDay(hours0to24);
+    if (typeof viewportCallbacks.onDayTimeChanged === 'function') viewportCallbacks.onDayTimeChanged(frame);
+    return frame;
+  }
+
+  function jumpDayTimeAnchor(anchorId) {
+    if (!dayTimeSystem) return null;
+    const frame = dayTimeSystem.jumpToAnchor(anchorId);
+    if (typeof viewportCallbacks.onDayTimeChanged === 'function') viewportCallbacks.onDayTimeChanged(frame);
+    return frame;
+  }
+
+  function setWeather(stateName, opts = { instant: true }) {
+    if (!weatherSystem) return null;
+    const frame = weatherSystem.setWeather(stateName, opts);
+    if (typeof viewportCallbacks.onWeatherChanged === 'function') viewportCallbacks.onWeatherChanged(frame);
+    return frame;
+  }
+
+  function triggerThunder() {
+    if (!weatherSystem) return null;
+    const pulse = weatherSystem.triggerThunder();
+    if (typeof viewportCallbacks.onWeatherChanged === 'function') {
+      viewportCallbacks.onWeatherChanged(weatherSystem.getFrameState());
+    }
+    return pulse;
+  }
+
+  function inspectAudioCue(entityIdOrCue) {
+    if (!audioInspectorState) return null;
+    let entity = null;
+    if (typeof entityIdOrCue === 'string') {
+      select(entityIdOrCue);
+      entity = worldManager?.findEntity(entityIdOrCue)?.entity || outlinerState?.entities.get(entityIdOrCue) || null;
+      if (entity?.components?.audio) audioInspectorState.setCue(entity.components.audio);
+    } else if (entityIdOrCue && typeof entityIdOrCue === 'object') {
+      audioInspectorState.setCue(entityIdOrCue);
+    }
+    const gizmo = audioInspectorState.buildGizmoForEntity(entity || { id: selectedEntityId || 'audio_preview' });
+    if (typeof viewportCallbacks.onAudioCueInspected === 'function') {
+      viewportCallbacks.onAudioCueInspected(audioInspectorState.getCue(), gizmo);
+    }
+    return { inlineOnly: true, cue: audioInspectorState.getCue(), gizmo };
+  }
+
   async function save(kind = 'scene', relPath = null) {
     if (!saveBridge) return { saved: false, reason: 'no_save_bridge' };
     let targetPath = relPath;
@@ -140,6 +190,18 @@ export function createFtEditorCommandBridge({
     if (kind === 'animation' && timelineState) {
       targetPath = targetPath || 'content/data/animations/active.anim.json';
       content = timelineState.exportJson();
+    } else if (kind === 'daytime' && dayTimeSystem) {
+      const id = dayTimeSystem.getFrameState().activePresetId;
+      targetPath = targetPath || `content/data/daytime/${id}.daytime.json`;
+      content = dayTimeSystem.exportActivePresetJson();
+    } else if (kind === 'weather' && weatherSystem) {
+      const id = weatherSystem.config.weatherSetId || 'wasteland_weather';
+      targetPath = targetPath || `content/data/weather/${id}.weather.json`;
+      content = weatherSystem.exportPresetJson();
+    } else if (kind === 'audio' && audioInspectorState) {
+      const cue = audioInspectorState.getCue();
+      targetPath = targetPath || `content/data/audio/${cue.cueId}.audio.json`;
+      content = JSON.stringify(cue, null, 2);
     } else if (kind === 'layout' && layoutManager) {
       targetPath = targetPath || `content/data/editor-layouts/${layoutManager.getState().preset}.layout.json`;
       content = layoutManager.exportLayoutJson();
@@ -195,6 +257,16 @@ export function createFtEditorCommandBridge({
         return stop();
       case 'applyPlayObjectToEdit':
         return applyPlayObjectToEdit(cmd.id, cmd.state ?? null);
+      case 'setTimeOfDay':
+        return setTimeOfDay(cmd.hour ?? cmd.hours);
+      case 'jumpDayTimeAnchor':
+        return jumpDayTimeAnchor(cmd.anchor ?? cmd.anchorId);
+      case 'setWeather':
+        return setWeather(cmd.state ?? cmd.weatherState, { instant: cmd.instant !== false });
+      case 'triggerThunder':
+        return triggerThunder();
+      case 'inspectAudioCue':
+        return inspectAudioCue(cmd.entityId ?? cmd.cue);
       case 'undo':
         return commandStack ? commandStack.undo() : { undone: false };
       case 'redo':
@@ -216,6 +288,9 @@ export function createFtEditorCommandBridge({
       world: worldManager ? worldManager.getWorldSummary() : null,
       playSession: playSessionManager ? playSessionManager.getState() : null,
       animation: timelineState?.player ? timelineState.player.getDiagnostics() : null,
+      dayTime: dayTimeSystem ? dayTimeSystem.getDiagnostics() : null,
+      weather: weatherSystem ? weatherSystem.getDiagnostics() : null,
+      audioCue: audioInspectorState ? audioInspectorState.getCue() : null,
       undoSummary: commandStack ? commandStack.getHistorySummary() : null,
       dispatchCount: dispatchHistory.length,
       lastSavedPath: lastSavedResult?.path || null,
@@ -236,6 +311,11 @@ export function createFtEditorCommandBridge({
     play,
     stop,
     applyPlayObjectToEdit,
+    setTimeOfDay,
+    jumpDayTimeAnchor,
+    setWeather,
+    triggerThunder,
+    inspectAudioCue,
   };
 
   if (attachToWindow && typeof globalThis.window !== 'undefined') {
