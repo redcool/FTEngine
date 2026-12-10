@@ -11,16 +11,49 @@ export const QUICK_DAYTIME_ANCHORS = Object.freeze(['noon', 'dusk', 'night']);
  */
 export function createDayTimeEditorState({
   dayTimeSystem,
+  skySystem = null,
   saveBridge = null,
   targetPath = 'content/data/daytime/wasteland_default.daytime.json',
 } = {}) {
   if (!dayTimeSystem) throw new Error('createDayTimeEditorState 需要传入 dayTimeSystem');
   let savePath = String(targetPath || 'content/data/daytime/wasteland_default.daytime.json');
 
+  const skyAndClouds = {
+    domeProjection: [0.032, 0.06],
+    cloudDistribution: [0.28, 0.62],
+    atmosphereThickness: 1.0,
+    sunSizeRange: [0.9, 1.0],
+    moonSizeRange: [0.996, 1.0],
+  };
+
+  function setSkyCloudParams(patch = {}) {
+    if (Array.isArray(patch.domeProjection) && patch.domeProjection.length >= 2) {
+      skyAndClouds.domeProjection = [Number(patch.domeProjection[0]) || 0.032, Number(patch.domeProjection[1]) || 0.06];
+    }
+    if (Array.isArray(patch.cloudDistribution) && patch.cloudDistribution.length >= 2) {
+      skyAndClouds.cloudDistribution = [Number(patch.cloudDistribution[0]) || 0.28, Number(patch.cloudDistribution[1]) || 0.62];
+    }
+    if (patch.atmosphereThickness !== undefined) {
+      skyAndClouds.atmosphereThickness = Math.max(0.05, Math.min(5.0, Number(patch.atmosphereThickness) || 1.0));
+    }
+    if (Array.isArray(patch.sunSizeRange) && patch.sunSizeRange.length >= 2) {
+      skyAndClouds.sunSizeRange = [Number(patch.sunSizeRange[0]) || 0.9, Number(patch.sunSizeRange[1]) || 1.0];
+    }
+    if (Array.isArray(patch.moonSizeRange) && patch.moonSizeRange.length >= 2) {
+      skyAndClouds.moonSizeRange = [Number(patch.moonSizeRange[0]) || 0.996, Number(patch.moonSizeRange[1]) || 1.0];
+    }
+    if (skySystem && typeof skySystem.applySkyAndCloudsPreset === 'function') {
+      skySystem.applySkyAndCloudsPreset(skyAndClouds);
+    }
+    return { ...skyAndClouds };
+  }
+
   async function saveActivePreset(relPath = savePath) {
     const id = dayTimeSystem.getFrameState().activePresetId;
     savePath = String(relPath || `content/data/daytime/${id}.daytime.json`);
-    const jsonText = dayTimeSystem.exportActivePresetJson();
+    const parsed = JSON.parse(dayTimeSystem.exportActivePresetJson());
+    parsed.skyAndClouds = JSON.parse(JSON.stringify(skyAndClouds));
+    const jsonText = JSON.stringify(parsed, null, 2);
     if (saveBridge && typeof saveBridge.saveDocument === 'function') {
       return saveBridge.saveDocument({
         targetPath: savePath,
@@ -33,15 +66,19 @@ export function createDayTimeEditorState({
 
   return {
     dayTimeSystem,
+    skySystem,
     setTimeOfDay: (h) => dayTimeSystem.setTimeOfDay(h),
     jumpToAnchor: (a) => dayTimeSystem.jumpToAnchor(a),
     setActivePreset: (id) => dayTimeSystem.setActivePreset(id, { transitionSec: 0 }),
     setCsmThresholdDeg: (deg) => dayTimeSystem.setCsmStaticUpdateAngleDeg(deg),
+    setSkyCloudParams,
+    getSkyCloudParams: () => JSON.parse(JSON.stringify(skyAndClouds)),
     saveActivePreset,
     getSnapshot: () => ({
       frame: dayTimeSystem.getFrameState(),
       presets: dayTimeSystem.listPresets(),
       diagnostics: dayTimeSystem.getDiagnostics(),
+      skyAndClouds: JSON.parse(JSON.stringify(skyAndClouds)),
       savePath,
     }),
   };
@@ -90,6 +127,12 @@ export function renderDayTimeEditorPanel(container, editorState, { onChange = nu
       <span style="color:#94a3b8;font-size:11px;">6 锚点：</span>
       ${anchorChips}
     </div>
+    <div class="ft-s2-row" style="gap:8px;margin-top:4px;font-size:11px;flex-wrap:wrap;">
+      <span style="color:#38bdf8;font-weight:600;">☁ 天空与 1-Tap 远景云：</span>
+      <label>大气厚度 (${snap.skyAndClouds.atmosphereThickness.toFixed(2)}) <input type="range" min="0.2" max="3.0" step="0.05" value="${snap.skyAndClouds.atmosphereThickness}" data-sky-atmo style="width:72px;" /></label>
+      <label>穹顶投影 (${snap.skyAndClouds.domeProjection[0].toFixed(3)} / ${snap.skyAndClouds.domeProjection[1].toFixed(3)}) <input type="range" min="0.01" max="0.08" step="0.002" value="${snap.skyAndClouds.domeProjection[0]}" data-sky-dome0 style="width:70px;" /></label>
+      <label>云量阈值 (${snap.skyAndClouds.cloudDistribution[0].toFixed(2)}) <input type="range" min="0.05" max="0.55" step="0.02" value="${snap.skyAndClouds.cloudDistribution[0]}" data-sky-cloud-min style="width:70px;" /></label>
+    </div>
   `;
 
   const emit = () => {
@@ -114,5 +157,19 @@ export function renderDayTimeEditorPanel(container, editorState, { onChange = nu
   });
   container.querySelector('[data-dt-save]')?.addEventListener('click', () => {
     editorState.saveActivePreset();
+  });
+  container.querySelector('[data-sky-atmo]')?.addEventListener('input', (ev) => {
+    editorState.setSkyCloudParams({ atmosphereThickness: Number(ev.target.value) });
+    emit();
+  });
+  container.querySelector('[data-sky-dome0]')?.addEventListener('input', (ev) => {
+    const cur = editorState.getSkyCloudParams();
+    editorState.setSkyCloudParams({ domeProjection: [Number(ev.target.value), cur.domeProjection[1]] });
+    emit();
+  });
+  container.querySelector('[data-sky-cloud-min]')?.addEventListener('input', (ev) => {
+    const cur = editorState.getSkyCloudParams();
+    editorState.setSkyCloudParams({ cloudDistribution: [Number(ev.target.value), cur.cloudDistribution[1]] });
+    emit();
   });
 }

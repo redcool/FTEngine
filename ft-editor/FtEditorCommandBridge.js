@@ -14,6 +14,8 @@ export function createFtEditorCommandBridge({
   playSessionManager,
   timelineState = null,
   dayTimeSystem = null,
+  dayTimeEditorState = null,
+  skySystem = null,
   weatherSystem = null,
   audioInspectorState = null,
   vfxEditorState = null,
@@ -240,6 +242,46 @@ export function createFtEditorCommandBridge({
     return res;
   }
 
+  function setSkyCloudParams(patch = {}) {
+    let updated = null;
+    if (dayTimeEditorState && typeof dayTimeEditorState.setSkyCloudParams === 'function') {
+      updated = dayTimeEditorState.setSkyCloudParams(patch);
+    } else if (skySystem && typeof skySystem.applySkyAndCloudsPreset === 'function') {
+      skySystem.applySkyAndCloudsPreset(patch);
+      updated = skySystem.getUniformSnapshot();
+    }
+    if (typeof viewportCallbacks.onSkyCloudChanged === 'function') viewportCallbacks.onSkyCloudChanged(updated);
+    return updated;
+  }
+
+  function placeEnvironmentProbe(spec = {}) {
+    if (!worldToolsState || typeof worldToolsState.placeEnvironmentProbe !== 'function') return null;
+    const gizmo = worldToolsState.placeEnvironmentProbe(spec);
+    if (typeof viewportCallbacks.onEnvironmentProbeChanged === 'function') viewportCallbacks.onEnvironmentProbeChanged(gizmo);
+    return gizmo;
+  }
+
+  function bakeEnvironmentProbe(probeId = null) {
+    if (!worldToolsState || typeof worldToolsState.bakeEnvironmentProbe !== 'function') return null;
+    const report = worldToolsState.bakeEnvironmentProbe(probeId);
+    if (typeof viewportCallbacks.onEnvironmentProbeBaked === 'function') viewportCallbacks.onEnvironmentProbeBaked(report);
+    return report;
+  }
+
+  function setShMode(mode) {
+    if (!worldToolsState || typeof worldToolsState.setShMode !== 'function') return null;
+    const next = worldToolsState.setShMode(mode);
+    if (typeof viewportCallbacks.onShModeChanged === 'function') viewportCallbacks.onShModeChanged(next);
+    return next;
+  }
+
+  function setFogAlgorithm(algorithm) {
+    if (!worldToolsState || typeof worldToolsState.setFogAlgorithm !== 'function') return null;
+    const next = worldToolsState.setFogAlgorithm(algorithm);
+    if (typeof viewportCallbacks.onFogAlgorithmChanged === 'function') viewportCallbacks.onFogAlgorithmChanged(next);
+    return next;
+  }
+
   async function save(kind = 'scene', relPath = null) {
     if (!saveBridge) return { saved: false, reason: 'no_save_bridge' };
     let targetPath = relPath;
@@ -347,6 +389,16 @@ export function createFtEditorCommandBridge({
         return selectAssetPalette(cmd.assetId, cmd);
       case 'inspectMaterial':
         return inspectMaterial(cmd.patch ?? cmd);
+      case 'setSkyCloudParams':
+        return setSkyCloudParams(cmd.patch ?? cmd);
+      case 'placeEnvironmentProbe':
+        return placeEnvironmentProbe(cmd.spec ?? cmd);
+      case 'bakeEnvironmentProbe':
+        return bakeEnvironmentProbe(cmd.probeId ?? null);
+      case 'setShMode':
+        return setShMode(cmd.mode ?? cmd.shMode);
+      case 'setFogAlgorithm':
+        return setFogAlgorithm(cmd.algorithm ?? cmd.fogAlgorithm);
       case 'undo':
         return commandStack ? commandStack.undo() : { undone: false };
       case 'redo':
@@ -407,6 +459,11 @@ export function createFtEditorCommandBridge({
     trimCharacterAnim,
     selectAssetPalette,
     inspectMaterial,
+    setSkyCloudParams,
+    placeEnvironmentProbe,
+    bakeEnvironmentProbe,
+    setShMode,
+    setFogAlgorithm,
   };
 
   if (attachToWindow && typeof globalThis.window !== 'undefined') {

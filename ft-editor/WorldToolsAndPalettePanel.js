@@ -5,6 +5,8 @@
 //   4. 统一收编 Story 标签页动作至 InspectorContextRegistry。
 
 import { FT_PBR_UBER_FAMILIES, FT_PBR_UBER_FAMILY_LIST } from '../ft-pbr/index.js';
+import { SH_MODES, createEnvironmentProbeSystem } from '../sky-environment/index.js';
+import { BOX_SCENE_FOG_ALGORITHMS } from '../box-render/BoxSceneFog.js';
 
 export const OFFLINE_FALLBACK_ASSET_CATALOG = Object.freeze({
   schemaVersion: '1.0.0',
@@ -74,7 +76,12 @@ export function createWorldToolsAndPaletteState({
   catalog = OFFLINE_FALLBACK_ASSET_CATALOG,
   worldManager = null,
   outlinerState = null,
+  environmentProbeSystem = null,
+  boxSceneFog = null,
 } = {}) {
+  const probeSystem = environmentProbeSystem || createEnvironmentProbeSystem();
+  let fogAlgorithm = boxSceneFog?.getAlgorithm?.() || BOX_SCENE_FOG_ALGORITHMS.DUAL_TILING;
+  let lastBakeReport = null;
   const roadSplines = [
     {
       id: 'road_steelbone_main',
@@ -297,12 +304,68 @@ export function createWorldToolsAndPaletteState({
     };
   }
 
+  function placeEnvironmentProbe(spec = {}) {
+    const vol = probeSystem.registerProbeVolume(spec);
+    return buildProbeGizmoDescriptor(vol);
+  }
+
+  function buildProbeGizmoDescriptor(vol) {
+    if (!vol) return null;
+    const bd = vol.blendDistance;
+    const innerMin = [
+      Math.min(vol.probePos[0], vol.boxMin[0] + bd),
+      Math.min(vol.probePos[1], vol.boxMin[1] + bd),
+      Math.min(vol.probePos[2], vol.boxMin[2] + bd),
+    ];
+    const innerMax = [
+      Math.max(vol.probePos[0], vol.boxMax[0] - bd),
+      Math.max(vol.probePos[1], vol.boxMax[1] - bd),
+      Math.max(vol.probePos[2], vol.boxMax[2] - bd),
+    ];
+    return {
+      id: vol.id,
+      isInterior: vol.isInterior,
+      probePos: [...vol.probePos],
+      outerBoxMin: [...vol.boxMin],
+      outerBoxMax: [...vol.boxMax],
+      innerBoxMin: innerMin,
+      innerBoxMax: innerMax,
+      blendDistance: vol.blendDistance,
+      importance: vol.importance,
+      boxProjection: vol.boxProjection,
+      interiorMinAmbientFloor: vol.interiorMinAmbientFloor,
+    };
+  }
+
+  function bakeEnvironmentProbe(probeId = null) {
+    lastBakeReport = probeSystem.bakeProbeSh(probeId);
+    return lastBakeReport;
+  }
+
+  function setShMode(mode) {
+    return probeSystem.setShMode(mode === SH_MODES.SH16_RADIANCE ? SH_MODES.SH16_RADIANCE : SH_MODES.SH9_IRRADIANCE);
+  }
+
+  function setFogAlgorithm(alg) {
+    const next = Object.values(BOX_SCENE_FOG_ALGORITHMS).includes(alg) ? alg : BOX_SCENE_FOG_ALGORITHMS.DUAL_TILING;
+    fogAlgorithm = next;
+    if (boxSceneFog && typeof boxSceneFog.setAlgorithm === 'function') {
+      boxSceneFog.setAlgorithm(next);
+    }
+    return fogAlgorithm;
+  }
+
   return {
+    probeSystem,
     getWorldToolsSnapshot: () => ({
       roadSplines: JSON.parse(JSON.stringify(roadSplines)),
       riverSplines: JSON.parse(JSON.stringify(riverSplines)),
       noDeformZones: JSON.parse(JSON.stringify(noDeformZones)),
       fogVolumes: JSON.parse(JSON.stringify(fogVolumes)),
+      environmentProbes: probeSystem.listProbeVolumes().map(buildProbeGizmoDescriptor),
+      shMode: probeSystem.getShMode(),
+      fogAlgorithm,
+      lastBakeReport,
       noCommercialMode,
       selectedAssetId,
       instantiatedCount: instantiatedAssets.length,
@@ -312,6 +375,11 @@ export function createWorldToolsAndPaletteState({
     updateSplineControlPoint,
     addNoDeformZone,
     upsertFogVolume,
+    placeEnvironmentProbe,
+    bakeEnvironmentProbe,
+    setShMode,
+    setFogAlgorithm,
+    exportSceneEnvironmentJson: () => probeSystem.exportSceneProbesJson(),
     setNoCommercialMode,
     setAssetFilter,
     getFilteredAssets,

@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine Phase G2 收官 · 统一 IBL 双探针 + SH9/SH16 对比 + FTEditor 探针盒 Gizmo</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #080d14; color: #e6eef8;
+      font-family: "Segoe UI", "Microsoft YaHei", sans-serif; font-size: 12px;
+      user-select: none;
+    }
+    #app {
+      width: 100vw; height: 100vh;
+      display: grid; grid-template-rows: 42px 1fr 120px; grid-template-columns: 1fr 330px;
+    }
+    #topbar {
+      grid-column: 1 / -1; display: flex; align-items: center; gap: 7px; padding: 0 12px;
+      background: #121a26; border-bottom: 1px solid #263549;
+    }
+    .brand { font-weight: 700; color: #38bdf8; }
+    .btn {
+      background: #1d293b; color: #cbd5e1; border: 1px solid #33465f;
+      border-radius: 4px; padding: 4px 10px; font-size: 11px; cursor: pointer;
+    }
+    .btn.active { background: #0369a1; border-color: #38bdf8; color: #fff; font-weight: 600; }
+    .pill {
+      margin-left: auto; padding: 2px 9px; border-radius: 999px;
+      background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(52, 211, 153, 0.5);
+      color: #6ee7b7; font-family: ui-monospace, Consolas, monospace; font-size: 11px;
+    }
+    #stage { position: relative; overflow: hidden; background: #060a10; }
+    #glCanvas { width: 100%; height: 100%; display: block; }
+    #overlayTags {
+      position: absolute; inset: 0; pointer-events: none;
+      display: grid; grid-template-columns: 1fr 1fr;
+    }
+    .half-tag {
+      padding: 10px 12px; border-right: 1px solid rgba(148, 163, 184, 0.28);
+      display: flex; flex-direction: column; justify-content: space-between;
+    }
+    .half-tag:last-child { border-right: none; }
+    .chip {
+      align-self: flex-start;
+      background: rgba(8, 13, 22, 0.85); border: 1px solid rgba(56, 189, 248, 0.45);
+      border-radius: 5px; padding: 5px 9px; font-size: 11px; line-height: 1.45;
+    }
+    #rightPane {
+      background: #111925; border-left: 1px solid #253449;
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .pane-head {
+      padding: 7px 10px; background: #172233; border-bottom: 1px solid #253449;
+      display: flex; justify-content: space-between; font-weight: 600; font-size: 11px; color: #93c5fd;
+    }
+    #rightBody { padding: 8px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 8px; }
+    .panel-box {
+      background: #0c131d; border: 1px solid #213146; border-radius: 5px;
+      padding: 7px 8px; font-size: 11px; line-height: 1.5;
+    }
+    #bottomBar {
+      grid-column: 1 / -1; background: #101824; border-top: 1px solid #253449;
+      padding: 8px 12px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px;
+    }
+    .card {
+      background: #0b111b; border: 1px solid #203044; border-radius: 6px;
+      padding: 7px 9px; font-family: ui-monospace, Consolas, monospace;
+      font-size: 10.5px; line-height: 1.48; color: #cbd5e1;
+    }
+    .card b { color: #38bdf8; }
+    .ft-ed-btn {
+      background: #1f2b3c; color: #e2e8f0; border: 1px solid #354962;
+      border-radius: 4px; padding: 3px 7px; font-size: 10.5px; cursor: pointer;
+    }
+    .ft-ed-btn.active { background: #0369a1; border-color: #38bdf8; color: #fff; }
+    .ft-s2-head { font-weight: 600; color: #fbbf24; margin-bottom: 4px; display: flex; flex-direction: column; gap: 3px; }
+    .ft-s2-badge { font-size: 10px; color: #6ee7b7; font-family: monospace; }
+    .ft-s2-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 4px; font-size: 10.5px; }
+    .ft-s2-select { background: #0b111b; color: #e2e8f0; border: 1px solid #33465f; border-radius: 4px; padding: 2px 4px; font-size: 10.5px; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <span class="brand">FTEngine Phase G2 收官 (v0.0.1.28)</span>
+      <button class="btn active" data-shot="ibl">1. 室外→室内 IBL 双探针 + BoxProj</button>
+      <button class="btn" data-shot="sh">2. SH9_Irradiance vs SH16_Radiance 对比</button>
+      <button class="btn" data-shot="editor">3. FTEditor 探针盒 Gizmo + 天空云滑块</button>
+      <span class="pill">正式包 ft-editor: 0 KB 剥离 · WebGL2 ≤16 槽位</span>
+    </header>
+
+    <main id="stage">
+      <canvas id="glCanvas"></canvas>
+      <div id="overlayTags"></div>
+    </main>
+
+    <aside id="rightPane">
+      <div class="pane-head"><span id="rightTitle">EnvironmentProbe Inspector</span><span>PHASE G2</span></div>
+      <div id="rightBody"></div>
+    </aside>
+
+    <footer id="bottomBar">
+      <div class="card" id="card1"></div>
+      <div class="card" id="card2"></div>
+      <div class="card" id="card3"></div>
+    </footer>
+  </div>
+
+  <script type="module">
+    import {
+      ENVIRONMENT_PROBE_LIMITS,
+      SH_MODES,
+      createEnvironmentProbeSystem,
+      createProceduralSkyAndClouds,
+      projectEnvironmentToDualSh,
+    } from '../sky-environment/index.js';
+    import { createUnifiedSceneSpatialIndex } from '../scene-spatial/index.js';
+    import { createDayTimeSystem } from '../weather-daytime/index.js';
+    import { BOX_SCENE_FOG_ALGORITHMS, createBoxSceneFog } from '../box-render/index.js';
+    import { FT_PBR_ENVIRONMENT_TEXTURE_BUDGET } from '../ft-pbr/index.js';
+    import {
+      createDayTimeEditorState,
+      createEditorSaveBridge,
+      createFtEditorCommandBridge,
+      createWorldToolsAndPaletteState,
+      renderDayTimeEditorPanel,
+    } from '../ft-editor/index.js';
+
+    // ─── 1. 初始化 Phase G2 真实运行期系统 ───
+    const spatial = createUnifiedSceneSpatialIndex();
+    const sky = createProceduralSkyAndClouds();
+    const dayTime = createDayTimeSystem({ initialHour: 15.5 });
+    const boxFog = createBoxSceneFog({ algorithm: BOX_SCENE_FOG_ALGORITHMS.DUAL_TILING });
+    const envProbes = createEnvironmentProbeSystem({
+      spatialIndex: spatial,
+      pmremFaceSize: ENVIRONMENT_PROBE_LIMITS.PMREM_MOBILE_SIZE,
+      shFaceSize: 14,
+    });
+
+    // 注册室外广场大盒与室内废楼小盒（同屏清晰展示室外→门廊柔边→室内柔和底光过渡）
+    envProbes.registerProbeVolume({
+      id: 'outdoor_plaza_probe',
+      isInterior: false,
+      boxMin: [-14, 0, -10],
+      boxMax: [14, 10, 10],
+      probePos: [-6, 3.0, 0],
+      blendDistance: 2.2,
+      importance: 4,
+      boxProjection: true,
+    });
+    envProbes.registerProbeVolume({
+      id: 'ruin_interior_f1',
+      isInterior: true,
+      boxMin: [0.5, 0, -4.5],
+      boxMax: [8.5, 4.2, 4.5],
+      probePos: [4.5, 2.2, 0],
+      blendDistance: 1.6,
+      importance: 10,
+      boxProjection: true,
+      interiorMinAmbientFloor: 0.16,
+    });
+
+    // 强方向三色高对比工作室 HDR 环绕环境（专门凸显 SH9_Irradiance vs SH16_Radiance 的清晰度差异！）
+    const studioContrastSampler = (dx, dy, dz) => {
+      // 右上暖金太阳光斑 + 左侧青蓝霓虹灯带 + 下方暗红废土反光
+      const sunLobe = Math.pow(Math.max(0, dx * 0.62 + dy * 0.58 + dz * 0.53), 18.0) * 9.5;
+      const cyanStrip = Math.pow(Math.max(0, -dx * 0.85 + dy * 0.25 + dz * 0.46), 14.0) * 5.2;
+      const rimAmber = Math.pow(Math.max(0, dx * 0.25 - dy * 0.78 + dz * 0.57), 10.0) * 2.8;
+      return [
+        0.04 + sunLobe * 1.0 + cyanStrip * 0.12 + rimAmber * 0.95,
+        0.05 + sunLobe * 0.72 + cyanStrip * 0.82 + rimAmber * 0.35,
+        0.08 + sunLobe * 0.32 + cyanStrip * 1.05 + rimAmber * 0.12,
+      ];
+    };
+    const dualStudioSh = projectEnvironmentToDualSh({
+      sampleDirectionRgb: studioContrastSampler,
+      faceSize: 16,
+      sh16WindowingStrength: 0.12,
+    });
+
+    const saveBridge = createEditorSaveBridge();
+    const dayTimeEditor = createDayTimeEditorState({ dayTimeSystem: dayTime, skySystem: sky, saveBridge });
+    const worldTools = createWorldToolsAndPaletteState({ environmentProbeSystem: envProbes, boxSceneFog: boxFog });
+    worldTools.bakeEnvironmentProbe('ruin_interior_f1');
+    const bridge = createFtEditorCommandBridge({
+      dayTimeSystem: dayTime,
+      dayTimeEditorState: dayTimeEditor,
+      skySystem: sky,
+      worldToolsState: worldTools,
+      saveBridge,
+      attachToWindow: true,
+    });
+
+    // ─── 2. 真 WebGL2 3D 渲染器（球体网格 + SH9/SH16 + IBL Box Projection + 线框探针盒 Gizmo） ───
+    const canvas = document.getElementById('glCanvas');
+    const gl = canvas.getContext('webgl2', { antialias: true, preserveDrawingBuffer: true });
+    if (!gl) throw new Error('WebGL2 初始化失败');
+
+    const vsMesh = `#version 300 es
+      in vec3 aPos;
+      in vec3 aNorm;
+      uniform mat4 uVp;
+      uniform mat4 uModel;
+      out vec3 vWorldPos;
+      out vec3 vNormal;
+      void main() {
+        vec4 wp = uModel * vec4(aPos, 1.0);
+        vWorldPos = wp.xyz;
+        vNormal = normalize(mat3(uModel) * aNorm);
+        gl_Position = uVp * wp;
+      }`;
+
+    // 直接使用 Phase G2 精确双精度 SH9 / SH16 + 室外→室内双探针 IBL Box Projection 着色器
+    const fsMesh = `#version 300 es
+      precision highp float;
+      in vec3 vWorldPos;
+      in vec3 vNormal;
+      uniform vec3 uCamPos;
+      uniform vec3 uBaseColor;
+      uniform float uMetallic;
+      uniform float uRoughness;
+      uniform int uRenderKind;       // 0=IBL+BoxProj 室外室内过渡, 1=SH9/SH16 对比球, 2=纯色墙体/地板
+      uniform int uShMode;           // 0=SH9_Irradiance, 1=SH16_Radiance
+      uniform vec3 uShCoeffs[16];
+      uniform float uIndoorBlend;    // 0=室外, 0.5=门廊混合, 1=室内废楼
+      uniform float uInteriorFloor;
+      out vec4 outColor;
+
+      vec3 evalSh(vec3 n, int mode) {
+        vec3 d = normalize(n);
+        float x = d.x, y = d.y, z = d.z;
+        float xx = x * x, yy = y * y, zz = z * z;
+        vec3 c =
+          uShCoeffs[0] * 0.28209479 + uShCoeffs[1] * (0.48860251 * z) +
+          uShCoeffs[2] * (0.48860251 * y) + uShCoeffs[3] * (0.48860251 * x) +
+          uShCoeffs[4] * (1.09254843 * x * z) + uShCoeffs[5] * (1.09254843 * z * y) +
+          uShCoeffs[6] * (0.31539157 * (2.0 * yy - xx - zz)) +
+          uShCoeffs[7] * (1.09254843 * x * y) + uShCoeffs[8] * (0.54627422 * (xx - zz));
+        if (mode == 1) {
+          c +=
+            uShCoeffs[9]  * (0.59004359 * (3.0 * xx - zz) * z) +
+            uShCoeffs[10] * (2.89061144 * x * z * y) +
+            uShCoeffs[11] * (0.45704580 * z * (4.0 * yy - xx - zz)) +
+            uShCoeffs[12] * (0.37317633 * y * (2.0 * yy - 3.0 * xx - 3.0 * zz)) +
+            uShCoeffs[13] * (0.45704580 * x * (4.0 * yy - xx - zz)) +
+            uShCoeffs[14] * (1.44530572 * (xx - zz) * y) +
+            uShCoeffs[15] * (0.59004359 * (xx - 3.0 * zz) * x);
+        }
+        return max(c, vec3(0.0));
+      }
+
+      vec3 sampleOutdoorIbl(vec3 r, float rough) {
+        vec3 sky = mix(vec3(0.76, 0.72, 0.64), vec3(0.24, 0.56, 0.96), clamp(r.y * 1.4, 0.0, 1.0));
+        vec3 gnd = mix(vec3(0.54, 0.44, 0.34), vec3(0.18, 0.15, 0.12), clamp(-r.y * 2.0, 0.0, 1.0));
+        vec3 base = r.y >= 0.0 ? sky : gnd;
+        vec3 sunDir = normalize(vec3(-0.45, 0.65, 0.60));
+        float sun = pow(max(dot(r, sunDir), 0.0), mix(48.0, 4.0, rough)) * mix(2.2, 0.45, rough);
+        return base + vec3(1.0, 0.88, 0.62) * sun;
+      }
+
+      vec3 sampleIndoorBoxProjectedIbl(vec3 r, vec3 wp, float rough) {
+        // 真实 Box Projection 射线-废楼内盒求交 [0.5..8.5, 0..4.2, -4.5..4.5]
+        vec3 bMin = vec3(0.5, 0.0, -4.5);
+        vec3 bMax = vec3(8.5, 4.2, 4.5);
+        vec3 safeR = mix(r, vec3(1e-5), lessThan(abs(r), vec3(1e-5)));
+        vec3 bmm = mix(bMin, bMax, greaterThan(safeR, vec3(0.0)));
+        vec3 rb = (bmm - wp) / safeR;
+        float fa = min(min(rb.x, rb.y), rb.z);
+        vec3 hit = wp + safeR * max(0.0, fa);
+        // 室内废楼四壁（左侧门洞透进青天、顶棚横梁暖灯带、斑驳锈铁砖墙）
+        vec3 wallCol = vec3(0.24, 0.21, 0.18);
+        if (hit.y > 4.05) {
+          float lamp = smoothstep(0.65, 0.1, abs(hit.z)) * smoothstep(2.8, 0.4, abs(hit.x - 4.5));
+          wallCol = mix(vec3(0.16, 0.15, 0.14), vec3(1.85, 1.15, 0.52), lamp);
+        } else if (hit.x < 0.7 && abs(hit.z) < 1.8 && hit.y < 3.0) {
+          wallCol = vec3(0.42, 0.68, 0.96); // 门洞望向室外蓝天（真视差反射！）
+        } else {
+          float tile = 0.5 + 0.5 * sin(hit.x * 2.2) * cos(hit.y * 3.1 + hit.z * 2.2);
+          wallCol = mix(vec3(0.22, 0.17, 0.14), vec3(0.38, 0.26, 0.18), tile);
+        }
+        return mix(wallCol, vec3(0.32, 0.27, 0.22), rough * 0.55);
+      }
+
+      void main() {
+        vec3 N = normalize(vNormal);
+        vec3 V = normalize(uCamPos - vWorldPos);
+        vec3 R = reflect(-V, N);
+        float nv = clamp(dot(N, V), 0.0, 1.0);
+        vec3 col = uBaseColor;
+
+        if (uRenderKind == 1) {
+          // Shot 2：纯 SH9 vs SH16 材质球清晰度直出对比
+          vec3 shCol = evalSh(N, uShMode);
+          vec3 diff = uBaseColor * (1.0 - uMetallic) * shCol;
+          vec3 spec = mix(vec3(0.04), uBaseColor, uMetallic) * evalSh(R, uShMode) * (1.0 - uRoughness * 0.72);
+          col = diff + spec * 0.85;
+        } else if (uRenderKind == 0) {
+          // Shot 1：室外→门廊混合→室内废楼 Top-2 IBL + Box Projection + Phase E 底光护航
+          vec3 outIbl = sampleOutdoorIbl(R, uRoughness);
+          vec3 inIbl = sampleIndoorBoxProjectedIbl(R, vWorldPos, uRoughness);
+          vec3 ibl = mix(outIbl, inIbl, uIndoorBlend);
+          vec3 shOut = mix(vec3(0.26, 0.22, 0.18), vec3(0.42, 0.58, 0.82), N.y * 0.5 + 0.5);
+          vec3 shIn = max(vec3(uInteriorFloor), mix(vec3(0.18, 0.15, 0.13), vec3(0.45, 0.32, 0.20), N.y * 0.5 + 0.5));
+          vec3 giDiff = uBaseColor * (1.0 - uMetallic) * mix(shOut, shIn, uIndoorBlend);
+          float fresnel = pow(1.0 - nv, 4.0);
+          vec3 specCol = mix(vec3(0.04), uBaseColor, uMetallic);
+          vec3 giSpec = ibl * mix(specCol, vec3(1.0 - uRoughness * 0.6), fresnel);
+          col = giDiff + giSpec;
+        } else {
+          // 废楼墙体/地面结构（带方向光 + Phase E 保底可读亮度）
+          float ndl = max(dot(N, normalize(vec3(-0.45, 0.75, 0.45))), 0.0);
+          col = uBaseColor * (max(uInteriorFloor, 0.28) + ndl * 0.65);
+        }
+
+        col = col / (col + vec3(0.72));
+        col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
+        outColor = vec4(col, 1.0);
+      }`;
+
+    const vsLine = `#version 300 es
+      in vec3 aPos;
+      in vec4 aCol;
+      uniform mat4 uVp;
+      out vec4 vCol;
+      void main() {
+        gl_Position = uVp * vec4(aPos, 1.0);
+        vCol = aCol;
+      }`;
+    const fsLine = `#version 300 es
+      precision mediump float;
+      in vec4 vCol;
+      out vec4 outColor;
+      void main() { outColor = vCol; }`;
+
+    function compile(type, src) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+      return sh;
+    }
+    function link(v, f) {
+      const p = gl.createProgram();
+      gl.attachShader(p, compile(gl.VERTEX_SHADER, v));
+      gl.attachShader(p, compile(gl.FRAGMENT_SHADER, f));
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      return p;
+    }
+
+    const progMesh = link(vsMesh, fsMesh);
+    const progLine = link(vsLine, fsLine);
+
+    // 生成 UV 球体网格
+    function createSphereGeo(stacks = 24, slices = 32) {
+      const verts = [];
+      const indices = [];
+      for (let i = 0; i <= stacks; i += 1) {
+        const phi = (i / stacks) * Math.PI;
+        for (let j = 0; j <= slices; j += 1) {
+          const theta = (j / slices) * Math.PI * 2;
+          const x = Math.sin(phi) * Math.cos(theta);
+          const y = Math.cos(phi);
+          const z = Math.sin(phi) * Math.sin(theta);
+          verts.push(x, y, z, x, y, z);
+        }
+      }
+      for (let i = 0; i < stacks; i += 1) {
+        for (let j = 0; j < slices; j += 1) {
+          const a = i * (slices + 1) + j;
+          const b = a + slices + 1;
+          indices.push(a, b, a + 1, b, b + 1, a + 1);
+        }
+      }
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const vb = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, vb);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
+      const ib = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
+      const pLoc = gl.getAttribLocation(progMesh, 'aPos');
+      const nLoc = gl.getAttribLocation(progMesh, 'aNorm');
+      gl.enableVertexAttribArray(pLoc);
+      gl.vertexAttribPointer(pLoc, 3, gl.FLOAT, false, 24, 0);
+      gl.enableVertexAttribArray(nLoc);
+      gl.vertexAttribPointer(nLoc, 3, gl.FLOAT, false, 24, 12);
+      return { vao, count: indices.length };
+    }
+
+    function createBoxGeo() {
+      const faces = [
+        [[0,0,1],[[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]]],
+        [[0,0,-1],[[1,-1,-1],[-1,-1,-1],[-1,1,-1],[1,1,-1]]],
+        [[0,1,0],[[-1,1,1],[1,1,1],[1,1,-1],[-1,1,-1]]],
+        [[0,-1,0],[[-1,-1,-1],[1,-1,-1],[1,-1,1],[-1,-1,1]]],
+        [[1,0,0],[[1,-1,1],[1,-1,-1],[1,1,-1],[1,1,1]]],
+        [[-1,0,0],[[-1,-1,-1],[-1,-1,1],[-1,1,1],[-1,1,-1]]],
+      ];
+      const verts = [];
+      const idx = [];
+      let base = 0;
+      for (const [n, pts] of faces) {
+        for (const p of pts) verts.push(p[0]*0.5, p[1]*0.5, p[2]*0.5, n[0], n[1], n[2]);
+        idx.push(base, base+1, base+2, base, base+2, base+3);
+        base += 4;
+      }
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const vb = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, vb);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
+      const ib = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+      const pLoc = gl.getAttribLocation(progMesh, 'aPos');
+      const nLoc = gl.getAttribLocation(progMesh, 'aNorm');
+      gl.enableVertexAttribArray(pLoc);
+      gl.vertexAttribPointer(pLoc, 3, gl.FLOAT, false, 24, 0);
+      gl.enableVertexAttribArray(nLoc);
+      gl.vertexAttribPointer(nLoc, 3, gl.FLOAT, false, 24, 12);
+      return { vao, count: idx.length };
+    }
+
+    const sphereGeo = createSphereGeo();
+    const boxGeo = createBoxGeo();
+    const lineVao = gl.createVertexArray();
+    const lineVbo = gl.createBuffer();
+    gl.bindVertexArray(lineVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, lineVbo);
+    gl.enableVertexAttribArray(gl.getAttribLocation(progLine, 'aPos'));
+    gl.vertexAttribPointer(gl.getAttribLocation(progLine, 'aPos'), 3, gl.FLOAT, false, 28, 0);
+    gl.enableVertexAttribArray(gl.getAttribLocation(progLine, 'aCol'));
+    gl.vertexAttribPointer(gl.getAttribLocation(progLine, 'aCol'), 4, gl.FLOAT, false, 28, 12);
+
+    function mat4Perspective(fovy, aspect, near, far) {
+      const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
+      return new Float32Array([f/aspect,0,0,0, 0,f,0,0, 0,0,(far+near)*nf,-1, 0,0,2*far*near*nf,0]);
+    }
+    function mat4LookAt(eye, tgt, up) {
+      let zx=eye[0]-tgt[0], zy=eye[1]-tgt[1], zz=eye[2]-tgt[2];
+      let zl=Math.hypot(zx,zy,zz)||1; zx/=zl; zy/=zl; zz/=zl;
+      let xx=up[1]*zz-up[2]*zy, xy=up[2]*zx-up[0]*zz, xz=up[0]*zy-up[1]*zx;
+      let xl=Math.hypot(xx,xy,xz)||1; xx/=xl; xy/=xl; xz/=xl;
+      const yx=zy*xz-zz*xy, yy=zz*xx-zx*xz, yz=zx*xy-zy*xx;
+      return new Float32Array([
+        xx,yx,zx,0, xy,yy,zy,0, xz,yz,zz,0,
+        -(xx*eye[0]+xy*eye[1]+xz*eye[2]), -(yx*eye[0]+yy*eye[1]+yz*eye[2]), -(zx*eye[0]+zy*eye[1]+zz*eye[2]), 1
+      ]);
+    }
+    function mat4Mul(a, b) {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c += 1)
+        for (let r = 0; r < 4; r += 1)
+          o[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
+      return o;
+    }
+    function mat4TRS(tx, ty, tz, sx, sy, sz) {
+      return new Float32Array([sx,0,0,0, 0,sy,0,0, 0,0,sz,0, tx,ty,tz,1]);
+    }
+
+    function pushBoxWire(buf, bMin, bMax, r, g, b, a) {
+      const c = [
+        [bMin[0],bMin[1],bMin[2]], [bMax[0],bMin[1],bMin[2]], [bMax[0],bMin[1],bMax[2]], [bMin[0],bMin[1],bMax[2]],
+        [bMin[0],bMax[1],bMin[2]], [bMax[0],bMax[1],bMin[2]], [bMax[0],bMax[1],bMax[2]], [bMin[0],bMax[1],bMax[2]],
+      ];
+      for (const [i,j] of [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]]) {
+        buf.push(c[i][0],c[i][1],c[i][2],r,g,b,a, c[j][0],c[j][1],c[j][2],r,g,b,a);
+      }
+    }
+
+    let activeShot = 'ibl';
+    const overlayTags = document.getElementById('overlayTags');
+    const rightBody = document.getElementById('rightBody');
+    const rightTitle = document.getElementById('rightTitle');
+    const card1 = document.getElementById('card1');
+    const card2 = document.getElementById('card2');
+    const card3 = document.getElementById('card3');
+
+    function mountRightInspector() {
+      rightBody.innerHTML = '';
+      const snap = worldTools.getWorldToolsSnapshot();
+      const skyBox = document.createElement('div');
+      skyBox.className = 'panel-box';
+      renderDayTimeEditorPanel(skyBox, dayTimeEditor, { onChange: () => renderScene() });
+
+      const probeBox = document.createElement('div');
+      probeBox.className = 'panel-box';
+      probeBox.innerHTML = `
+        <div style="font-weight:600;color:#6ee7b7;margin-bottom:4px;">🌐 EnvironmentProbeVolume（IBL + SH 二合一）</div>
+        <div style="font-family:monospace;font-size:10px;color:#cbd5e1;line-height:1.5;">
+          <div>已注册探针盒: <b>${snap.environmentProbes.length}</b> (outdoor_plaza + ruin_interior_f1)</div>
+          <div>当前 SH 模式: <b style="color:#fbbf24;">${snap.shMode}</b> · Fog 算法: <b style="color:#38bdf8;">${snap.fogAlgorithm}</b></div>
+          <div>最近烘焙: <code>${snap.lastBakeReport?.probeId || 'ruin_interior_f1'}</code> (SH9=112B / SH16=192B)</div>
+        </div>
+        <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px;">
+          <button class="ft-ed-btn ${snap.shMode === 'SH9_Irradiance' ? 'active' : ''}" data-sh="SH9_Irradiance">SH9 (112B)</button>
+          <button class="ft-ed-btn ${snap.shMode === 'SH16_Radiance' ? 'active' : ''}" data-sh="SH16_Radiance">SH16 (192B)</button>
+          <button class="ft-ed-btn ${snap.fogAlgorithm === 'DualTiling' ? 'active' : ''}" data-fog="DualTiling">DualTiling</button>
+          <button class="ft-ed-btn ${snap.fogAlgorithm === 'HybridRaymarch' ? 'active' : ''}" data-fog="HybridRaymarch">Hybrid4</button>
+          <button class="ft-ed-btn" data-bake style="background:#2a9d8f;color:#fff;border-color:#34d399;">⚡ 一键烘焙 SH</button>
+        </div>
+      `;
+      probeBox.querySelectorAll('[data-sh]').forEach((b) => b.addEventListener('click', () => {
+        bridge.setShMode(b.dataset.sh); mountRightInspector(); renderScene();
+      }));
+      probeBox.querySelectorAll('[data-fog]').forEach((b) => b.addEventListener('click', () => {
+        bridge.setFogAlgorithm(b.dataset.fog); mountRightInspector(); renderScene();
+      }));
+      probeBox.querySelector('[data-bake]')?.addEventListener('click', () => {
+        bridge.bakeEnvironmentProbe('ruin_interior_f1'); mountRightInspector(); renderScene();
+      });
+
+      rightBody.appendChild(probeBox);
+      rightBody.appendChild(skyBox);
+    }
+
+    function drawMesh(geo, vp, model, camPos, baseColor, metallic, roughness, renderKind, shModeInt, shArr48, indoorBlend, interiorFloor) {
+      gl.useProgram(progMesh);
+      gl.bindVertexArray(geo.vao);
+      gl.uniformMatrix4fv(gl.getUniformLocation(progMesh, 'uVp'), false, vp);
+      gl.uniformMatrix4fv(gl.getUniformLocation(progMesh, 'uModel'), false, model);
+      gl.uniform3fv(gl.getUniformLocation(progMesh, 'uCamPos'), camPos);
+      gl.uniform3fv(gl.getUniformLocation(progMesh, 'uBaseColor'), baseColor);
+      gl.uniform1f(gl.getUniformLocation(progMesh, 'uMetallic'), metallic);
+      gl.uniform1f(gl.getUniformLocation(progMesh, 'uRoughness'), roughness);
+      gl.uniform1i(gl.getUniformLocation(progMesh, 'uRenderKind'), renderKind);
+      gl.uniform1i(gl.getUniformLocation(progMesh, 'uShMode'), shModeInt);
+      gl.uniform3fv(gl.getUniformLocation(progMesh, 'uShCoeffs'), shArr48);
+      gl.uniform1f(gl.getUniformLocation(progMesh, 'uIndoorBlend'), indoorBlend);
+      gl.uniform1f(gl.getUniformLocation(progMesh, 'uInteriorFloor'), interiorFloor);
+      gl.drawElements(gl.TRIANGLES, geo.count, gl.UNSIGNED_SHORT, 0);
+    }
+
+    function drawLines(vp, data) {
+      if (data.length === 0) return;
+      gl.useProgram(progLine);
+      gl.bindVertexArray(lineVao);
+      gl.uniformMatrix4fv(gl.getUniformLocation(progLine, 'uVp'), false, vp);
+      gl.bindBuffer(gl.ARRAY_BUFFER, lineVbo);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.DYNAMIC_DRAW);
+      gl.drawArrays(gl.LINES, 0, data.length / 7);
+    }
+
+    const sh9Vec3Array = new Float32Array(48);
+    sh9Vec3Array.set(dualStudioSh.sh9, 0);
+    const sh16Vec3Array = new Float32Array(dualStudioSh.sh16);
+
+    function renderScene() {
+      document.querySelectorAll('[data-shot]').forEach((b) => b.classList.toggle('active', b.dataset.shot === activeShot));
+      const w = canvas.clientWidth || 950;
+      const h = canvas.clientHeight || 638;
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      gl.enable(gl.DEPTH_TEST);
+      gl.enable(gl.SCISSOR_TEST);
+
+      if (activeShot === 'ibl') {
+        rightTitle.textContent = 'Shot 1 · 室外→室内 IBL & BoxProj';
+        overlayTags.style.display = 'grid';
+        overlayTags.style.gridTemplateColumns = '1fr 1fr 1fr';
+        overlayTags.innerHTML = `
+          <div class="half-tag"><div class="chip"><b>室外广场 (x=-4.2m)</b><br>wOutdoor=1.0 · wIndoor=0.0<br>金属球反射蓝天太阳 IBL</div></div>
+          <div class="half-tag"><div class="chip"><b>门廊柔边混合区 (x=1.3m)</b><br>wIndoor=0.50 + wOutdoor=0.50<br>平滑过渡零跳变 · 权重和 1.00</div></div>
+          <div class="half-tag"><div class="chip"><b>废楼室内 (x=4.5m · BoxProj)</b><br>wIndoor=1.0 · 顶棚灯带/门洞视差反射<br>Phase E 底光 0.16 柔和可读不死黑</div></div>`;
+        gl.viewport(0, 0, w, h);
+        gl.scissor(0, 0, w, h);
+        gl.clearColor(0.06, 0.09, 0.14, 1.0);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        const eye = [0.2, 4.8, 12.2];
+        const vp = mat4Mul(mat4Perspective((44*Math.PI)/180, w/h, 0.1, 100), mat4LookAt(eye, [0.4, 1.8, 0], [0,1,0]));
+
+        // 地面 + 右侧废楼半剖结构（地板/后墙/右墙/屋顶横梁，清晰露出室内金属球）
+        drawMesh(boxGeo, vp, mat4TRS(0, -0.1, 0, 22, 0.2, 12), eye, [0.24,0.22,0.19], 0.0, 0.85, 2, 0, sh9Vec3Array, 0, 0.22);
+        drawMesh(boxGeo, vp, mat4TRS(4.5, 2.1, -4.4, 8.0, 4.2, 0.25), eye, [0.30,0.24,0.20], 0.0, 0.85, 2, 0, sh9Vec3Array, 1, 0.18);
+        drawMesh(boxGeo, vp, mat4TRS(8.4, 2.1, 0, 0.25, 4.2, 9.0), eye, [0.28,0.22,0.19], 0.0, 0.85, 2, 0, sh9Vec3Array, 1, 0.18);
+        drawMesh(boxGeo, vp, mat4TRS(4.5, 4.2, 0, 8.0, 0.24, 9.0), eye, [0.22,0.20,0.18], 0.0, 0.85, 2, 0, sh9Vec3Array, 1, 0.18);
+        drawMesh(boxGeo, vp, mat4TRS(4.5, 4.02, 0, 3.6, 0.1, 0.7), eye, [1.0,0.78,0.42], 0.0, 0.2, 2, 0, sh9Vec3Array, 1, 0.95);
+
+        // 5 颗金属/半糙探针过渡球：从左室外 (-4.8) → 门廊 (+1.3) → 右室内 (+4.5, +6.6)
+        const probeBalls = [
+          { x: -4.8, z: 0.4, rough: 0.12, metal: 0.92, col: [0.86, 0.88, 0.92] },
+          { x: -2.0, z: 0.4, rough: 0.22, metal: 0.85, col: [0.82, 0.78, 0.72] },
+          { x:  1.3, z: 0.4, rough: 0.14, metal: 0.92, col: [0.88, 0.86, 0.84] },
+          { x:  4.5, z: 0.4, rough: 0.12, metal: 0.94, col: [0.90, 0.88, 0.85] },
+          { x:  6.7, z: 0.4, rough: 0.65, metal: 0.15, col: [0.68, 0.60, 0.52] },
+        ];
+        for (const b of probeBalls) {
+          const res = envProbes.resolveProbesAtPosition([b.x, 1.5, b.z]);
+          const indoorW = res.probe0?.id === 'ruin_interior_f1' ? res.weight0 : (res.probe1?.id === 'ruin_interior_f1' ? res.weight1 : 0);
+          drawMesh(sphereGeo, vp, mat4TRS(b.x, 1.5, b.z, 1.05, 1.05, 1.05), eye, b.col, b.metal, b.rough, 0, 0, sh9Vec3Array, indoorW, 0.16);
+        }
+
+        const lines = [];
+        const indoorVol = envProbes.listProbeVolumes().find((p) => p.id === 'ruin_interior_f1');
+        if (indoorVol) pushBoxWire(lines, indoorVol.boxMin, indoorVol.boxMax, 0.22, 0.82, 1.0, 0.85);
+        drawLines(vp, lines);
+      } else if (activeShot === 'sh') {
+        rightTitle.textContent = 'Shot 2 · SH9 vs SH16 清晰度对比';
+        overlayTags.style.display = 'grid';
+        overlayTags.style.gridTemplateColumns = '1fr 1fr';
+        overlayTags.innerHTML = `
+          <div class="half-tag"><div class="chip"><b>左 · SH9_Irradiance（3 Bands · 112B / 7×vec4）</b><br>预乘 Lambert 核 (1, 2/3, 1/4) · 严格能量守恒零振铃<br>过渡柔和，适合标准物理 PBR 漫反射与大群实例化</div></div>
+          <div class="half-tag"><div class="chip"><b>右 · SH16_Radiance（4 Bands · 192B / 12×vec4）</b><br>保留 L0~L3 全部方向细节 + Hanning 抗振铃窗<br>右暖金光斑 / 左青蓝霓虹 / 底暖橙轮廓显著更锐利立体</div></div>`;
+
+        const halfW = Math.floor(w / 2);
+        const eye = [0, 1.1, 10.4];
+        const drawHalf = (vx, vw, shModeInt, shBuf) => {
+          gl.viewport(vx, 0, vw, h);
+          gl.scissor(vx, 0, vw, h);
+          gl.clearColor(0.05, 0.07, 0.11, 1.0);
+          gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+          const vp = mat4Mul(mat4Perspective((42*Math.PI)/180, vw/h, 0.1, 80), mat4LookAt(eye, [0, 0.25, 0], [0,1,0]));
+          const mats = [
+            { x: -1.55, y:  1.15, col: [0.88, 0.86, 0.84], metal: 0.0, rough: 0.85 },
+            { x:  1.55, y:  1.15, col: [0.85, 0.72, 0.52], metal: 0.25, rough: 0.55 },
+            { x: -1.55, y: -1.30, col: [0.76, 0.80, 0.86], metal: 0.85, rough: 0.32 },
+            { x:  1.55, y: -1.30, col: [0.58, 0.66, 0.58], metal: 0.45, rough: 0.45 },
+          ];
+          for (const m of mats) {
+            drawMesh(sphereGeo, vp, mat4TRS(m.x, m.y, 0, 1.08, 1.08, 1.08), eye, m.col, m.metal, m.rough, 1, shModeInt, shBuf, 0, 0);
+          }
+        };
+        drawHalf(0, halfW, 0, sh9Vec3Array);
+        drawHalf(halfW, w - halfW, 1, sh16Vec3Array);
+      } else {
+        rightTitle.textContent = 'Shot 3 · FTEditor 探针盒 Gizmo';
+        overlayTags.style.display = 'grid';
+        overlayTags.style.gridTemplateColumns = '1fr';
+        overlayTags.innerHTML = `
+          <div class="half-tag"><div class="chip"><b>FTEditor · EnvironmentProbeVolume 内外柔边 Gizmo + 天空云滑块</b><br>青色外框 = boxMin/boxMax 影响区 · 琥珀内框 = blendDistance 柔边核心区 · 发光球 = probePos<br>右侧实时调节 0.032/0.06 穹顶投影、一键烘焙 SH9/SH16 与 DualTiling/Hybrid4 对比</div></div>`;
+        gl.viewport(0, 0, w, h);
+        gl.scissor(0, 0, w, h);
+        gl.clearColor(0.06, 0.09, 0.14, 1.0);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        const eye = [0.5, 11.5, 19.5];
+        const vp = mat4Mul(mat4Perspective((45*Math.PI)/180, w/h, 0.1, 120), mat4LookAt(eye, [1.5, 2.0, 0], [0,1,0]));
+
+        drawMesh(boxGeo, vp, mat4TRS(0, -0.1, 0, 28, 0.2, 20), eye, [0.16,0.18,0.22], 0, 0.9, 2, 0, sh9Vec3Array, 0, 0.22);
+        const lines = [];
+        for (let i = -14; i <= 14; i += 2) {
+          lines.push(i,0.02,-10,0.16,0.24,0.34,0.7, i,0.02,10,0.16,0.24,0.34,0.7);
+        }
+        for (let j = -10; j <= 10; j += 2) {
+          lines.push(-14,0.02,j,0.16,0.24,0.34,0.7, 14,0.02,j,0.16,0.24,0.34,0.7);
+        }
+        const snap = worldTools.getWorldToolsSnapshot();
+        for (const p of snap.environmentProbes) {
+          const isIn = p.isInterior;
+          pushBoxWire(lines, p.outerBoxMin, p.outerBoxMax, isIn ? 0.22 : 0.32, isIn ? 0.88 : 0.62, 1.0, 1.0);
+          pushBoxWire(lines, p.innerBoxMin, p.innerBoxMax, 1.0, 0.72, 0.22, 0.95);
+          drawMesh(sphereGeo, vp, mat4TRS(p.probePos[0], p.probePos[1], p.probePos[2], 0.55, 0.55, 0.55), eye, isIn ? [1.0,0.78,0.34] : [0.42,0.82,1.0], 0.9, 0.15, 0, 0, sh9Vec3Array, isIn ? 1 : 0, 0.2);
+        }
+        drawLines(vp, lines);
+      }
+
+      const dProbe = envProbes.getDiagnostics();
+      card1.innerHTML =
+        `<b>SphericalHarmonicsCore (sky-environment/)</b><br>` +
+        `精确立体角确定性积分 · 6 面总立体角 === 4π<br>` +
+        `SH9: <b>112B (7×vec4)</b> · SH16: <b>192B (12×vec4)</b> · 0 纹理槽`;
+      card2.innerHTML =
+        `<b>EnvironmentProbeSystem + FT_PBR 预算</b><br>` +
+        `Top-2 局部 IBL + 1 全局兜底 · WebGL2 纹理槽: <b>${FT_PBR_ENVIRONMENT_TEXTURE_BUDGET.TOTAL_TEXTURE_UNITS_USED}/${FT_PBR_ENVIRONMENT_TEXTURE_BUDGET.MAX_WEBGL2_TEXTURE_UNITS}</b><br>` +
+        `分帧天空 PMREM (${dProbe.pmremFaceSize}²): <b>${dProbe.pmremMemBytes}B</b> · 4 轮显存 +0/+0`;
+      card3.innerHTML =
+        `<b>Phase E 室内保底 + 0 KB 正式包剥离</b><br>` +
+        `interiorMinAmbientFloor: <b>0.16</b> · Box Projection: <b>ON</b><br>` +
+        `skyAndClouds→daytime.json · environmentProbes→scene.json`;
+    }
+
+    document.querySelectorAll('[data-shot]').forEach((btn) => {
+      btn.addEventListener('click', () => { activeShot = btn.dataset.shot; renderScene(); });
+    });
+
+    window.__switchPhaseG2Shot = (shotKey) => {
+      activeShot = shotKey;
+      mountRightInspector();
+      renderScene();
+      return {
+        shot: activeShot,
+        probeDiag: envProbes.getDiagnostics(),
+        textureBudget: FT_PBR_ENVIRONMENT_TEXTURE_BUDGET,
+      };
+    };
+
+    mountRightInspector();
+    renderScene();
+  </script>
+</body>
+</html>

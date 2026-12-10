@@ -682,3 +682,151 @@ fn shadeFtPbrSurface(
       : { vertex: 'vsMain', fragment: 'fsOpaqueMain' },
   };
 }
+
+// ─── Phase G2: FT_PBR 统一环境光照接入（Top-2 局部 IBL + 1 全局兜底 + SH9/SH16 零额外纹理槽） ───
+export const FT_PBR_ENVIRONMENT_TEXTURE_BUDGET = Object.freeze({
+  MAX_WEBGL2_TEXTURE_UNITS: 16,
+  PBR_SURFACE_SLOTS: 4,      // Albedo, NormalXY, ORM, Weathering/Mask
+  CSM_AND_FOG_SLOTS: 3,      // StaticCSM, DynamicCSM, InteractiveField/Fog
+  MAX_LOCAL_IBL_SLOTS: 2,    // Top-2 局部反射探针 Cubemap
+  GLOBAL_IBL_SLOTS: 1,       // 场景默认全局 IBL Cubemap
+  SH_TEXTURE_SLOTS: 0,       // SH 永远 CPU 预混后经 Uniform 传递，0 纹理槽！
+  TOTAL_TEXTURE_UNITS_USED: 10,
+});
+
+/**
+ * WebGL2 GLSL 300 es FT_PBR 统一环境光片段（严格标准 .rgb 顺序、Top-2 局部 + 1 全局 IBL + Box Projection + 1 次 SH9/SH16）。
+ */
+export const GLSL300_FT_PBR_ENV_IBL_SH_SNIPPET = /* glsl */ `
+uniform samplerCube uIblProbe0;
+uniform samplerCube uIblProbe1;
+uniform samplerCube uIblGlobal;
+uniform vec4 uIblWeightsAndMip;    // x=w0, y=w1, z=wGlobal, w=maxMip
+uniform vec4 uProbe0PosBoxProj;    // xyz=probe0Pos, w=boxProjEnabled(0/1)
+uniform vec3 uProbe0BoxMin;
+uniform vec3 uProbe0BoxMax;
+uniform vec4 uProbe1PosBoxProj;    // xyz=probe1Pos, w=boxProjEnabled(0/1)
+uniform vec3 uProbe1BoxMin;
+uniform vec3 uProbe1BoxMax;
+uniform vec3 uShBlendedCoeffs[16]; // CPU 预混完成，片元严格仅 1 次求值
+uniform int uShMode;               // 0=SH9_Irradiance, 1=SH16_Radiance
+uniform float uInteriorMinAmbient; // Phase E 室内保底可读亮度
+
+vec3 boxProjectDir(vec3 rDir, vec3 wPos, vec4 pPosFlag, vec3 bMin, vec3 bMax) {
+  if (pPosFlag.w < 0.5) return rDir;
+  vec3 safeR = mix(rDir, vec3(1e-5), lessThan(abs(rDir), vec3(1e-5)));
+  vec3 bMaxMin = mix(bMin, bMax, greaterThan(safeR, vec3(0.0)));
+  vec3 rb = (bMaxMin - wPos) / safeR;
+  float fa = min(min(rb.x, rb.y), rb.z);
+  return normalize((wPos - pPosFlag.xyz) + safeR * fa);
+}
+
+vec3 sampleUnifiedFtPbrEnvironment(vec3 worldPos, vec3 N, vec3 V, vec3 diffColor, vec3 specColor, float roughness, float ao) {
+  vec3 R = reflect(-V, N);
+  float mip = roughness * (1.7 - 0.7 * roughness) * uIblWeightsAndMip.w;
+  vec3 ibl = vec3(0.0);
+  if (uIblWeightsAndMip.x > 0.01) {
+    vec3 r0 = boxProjectDir(R, worldPos, uProbe0PosBoxProj, uProbe0BoxMin, uProbe0BoxMax);
+    ibl += uIblWeightsAndMip.x * textureLod(uIblProbe0, r0, mip).rgb;
+  }
+  if (uIblWeightsAndMip.y > 0.01) {
+    vec3 r1 = boxProjectDir(R, worldPos, uProbe1PosBoxProj, uProbe1BoxMin, uProbe1BoxMax);
+    ibl += uIblWeightsAndMip.y * textureLod(uIblProbe1, r1, mip).rgb;
+  }
+  if (uIblWeightsAndMip.z > 0.01) {
+    ibl += uIblWeightsAndMip.z * textureLod(uIblGlobal, R, mip).rgb;
+  }
+  float nv = clamp(dot(N, V), 0.0, 1.0);
+  float fresnel = pow(1.0 - nv, 4.0);
+  float a = max(0.045, roughness);
+  float surfRed = 1.0 / (a * a * a * a + 1.0);
+  vec3 giSpec = ibl * surfRed * mix(specColor, vec3(clamp(1.0 - roughness + max(specColor.r, max(specColor.g, specColor.b)), 0.0, 1.0)), fresnel);
+
+  vec3 d = normalize(N);
+  float x = d.x, y = d.y, z = d.z, xx = x * x, yy = y * y, zz = z * z;
+  vec3 sh =
+    uShBlendedCoeffs[0] * 0.28209479 + uShBlendedCoeffs[1] * (0.48860251 * z) +
+    uShBlendedCoeffs[2] * (0.48860251 * y) + uShBlendedCoeffs[3] * (0.48860251 * x) +
+    uShBlendedCoeffs[4] * (1.09254843 * x * z) + uShBlendedCoeffs[5] * (1.09254843 * z * y) +
+    uShBlendedCoeffs[6] * (0.31539157 * (2.0 * yy - xx - zz)) +
+    uShBlendedCoeffs[7] * (1.09254843 * x * y) + uShBlendedCoeffs[8] * (0.54627422 * (xx - zz));
+  if (uShMode == 1) {
+    sh +=
+      uShBlendedCoeffs[9]  * (0.59004359 * (3.0 * xx - zz) * z) +
+      uShBlendedCoeffs[10] * (2.89061144 * x * z * y) +
+      uShBlendedCoeffs[11] * (0.45704580 * z * (4.0 * yy - xx - zz)) +
+      uShBlendedCoeffs[12] * (0.37317633 * y * (2.0 * yy - 3.0 * xx - 3.0 * zz)) +
+      uShBlendedCoeffs[13] * (0.45704580 * x * (4.0 * yy - xx - zz)) +
+      uShBlendedCoeffs[14] * (1.44530572 * (xx - zz) * y) +
+      uShBlendedCoeffs[15] * (0.59004359 * (xx - 3.0 * zz) * x);
+  }
+  vec3 giDiff = max(max(sh, vec3(0.0)), vec3(uInteriorMinAmbient)) * diffColor;
+  return (giDiff + giSpec) * ao;
+}
+`;
+
+export const WGSL_FT_PBR_ENV_IBL_SH_SNIPPET = /* wgsl */ `
+struct FtPbrEnvProbeUniforms {
+  iblWeightsAndMip: vec4<f32>,
+  probe0PosBoxProj: vec4<f32>,
+  probe0BoxMin: vec4<f32>,
+  probe0BoxMax: vec4<f32>,
+  probe1PosBoxProj: vec4<f32>,
+  probe1BoxMin: vec4<f32>,
+  probe1BoxMax: vec4<f32>,
+  shCoeffs: array<vec4<f32>, 16>, // shCoeffs[0].w = shMode (0/1), shCoeffs[1].w = interiorMinAmbient
+};
+`;
+
+/**
+ * CPU 同源 FT_PBR 直接光照 + 统一 IBL(Top-2+Global) + SH9/SH16 环境光照求值。
+ */
+export function evaluateFtPbrWithEnvironmentCpu(params = {}) {
+  const direct = evaluateFtPbrDirectCpu(params);
+  const ao = clamp01(params.ao ?? 1.0);
+  const roughness = Math.max(0.045, clamp01(params.roughness ?? 0.5));
+  const nv = clamp01(params.nv ?? 0.7);
+
+  let env = params.envResult || null;
+  if (!env && params.environmentProbeSystem && typeof params.environmentProbeSystem.evaluateEnvironmentAt === 'function') {
+    env = params.environmentProbeSystem.evaluateEnvironmentAt({
+      worldPos: params.worldPos || [0, 1, 0],
+      normal: params.normal || [0, 1, 0],
+      viewDir: params.viewDir || [0, 0.3, 1],
+      roughness,
+      mode: params.shMode,
+      lanternBoost: params.lanternBoost ?? 0,
+    });
+  }
+
+  const shRgb = env?.shRgb || [0.22, 0.22, 0.22];
+  const iblRgb = env?.iblRgb || [0.18, 0.18, 0.18];
+  const fresnel = Math.pow(1.0 - nv, 4.0);
+  const a2 = roughness * roughness * roughness * roughness;
+  const surfRed = 1.0 / (a2 + 1.0);
+  const grazing = clamp01(1.0 - roughness + Math.max(direct.specColor[0], direct.specColor[1], direct.specColor[2]));
+
+  const giDiff = [
+    direct.diffColor[0] * shRgb[0] * ao,
+    direct.diffColor[1] * shRgb[1] * ao,
+    direct.diffColor[2] * shRgb[2] * ao,
+  ];
+  const giSpec = [
+    iblRgb[0] * surfRed * (direct.specColor[0] + (grazing - direct.specColor[0]) * fresnel) * ao,
+    iblRgb[1] * surfRed * (direct.specColor[1] + (grazing - direct.specColor[1]) * fresnel) * ao,
+    iblRgb[2] * surfRed * (direct.specColor[2] + (grazing - direct.specColor[2]) * fresnel) * ao,
+  ];
+  const totalRgb = [
+    direct.rgb[0] - direct.diffColor[0] * 0.22 * ao + giDiff[0] + giSpec[0],
+    direct.rgb[1] - direct.diffColor[1] * 0.22 * ao + giDiff[1] + giSpec[1],
+    direct.rgb[2] - direct.diffColor[2] * 0.22 * ao + giDiff[2] + giSpec[2],
+  ];
+
+  return {
+    ...direct,
+    giDiff,
+    giSpec,
+    totalRgb,
+    textureBudget: FT_PBR_ENVIRONMENT_TEXTURE_BUDGET,
+  };
+}
