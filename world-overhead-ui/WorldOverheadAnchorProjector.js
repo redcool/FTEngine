@@ -220,17 +220,44 @@ export function projectWorldAnchorToScreen({
   };
 }
 
+let lastSuppressedOverheadInFogCount = 0;
+
+/**
+ * 获取最近一次 resolveOverheadLayouts 因处于高密浓雾/未驱散战雾被自动抑制隐藏的头顶标牌数量。
+ */
+export function getLastSuppressedOverheadInFogCount() {
+  return lastSuppressedOverheadInFogCount;
+}
+
 /**
  * 批量投影全部头顶标牌并执行由近及远防重叠垂直轻偏移，返回稳定有序的渲染布局列表。
+ * Phase F3 零破坏扩展：支持传入 projectionOptions.fogVisibilityResolver((worldPos, anchor) => boolean | { hidden, fogDensity })，
+ * 自动隐藏处于高密浓雾/未驱散 WarFog 中的敌怪/地标名牌与血条（杜绝血条漂在雾面穿帮）。
  */
 export function resolveOverheadLayouts(anchors = [], projectionOptions = {}) {
   const minSepX = Math.max(24, sanitizeFinite(projectionOptions.overlapThresholdXPx, 76));
   const minSepY = Math.max(16, sanitizeFinite(projectionOptions.overlapThresholdYPx, 34));
+  const fogResolver =
+    typeof projectionOptions.fogVisibilityResolver === 'function'
+      ? projectionOptions.fogVisibilityResolver
+      : null;
   const items = [];
+  let suppressedInFog = 0;
 
   for (let i = 0; i < anchors.length; i += 1) {
     const anchor = anchors[i];
     if (!anchor || anchor.enabled === false) continue;
+
+    // 雾内遮蔽防穿帮检查（支持玩家自身/友方显式配置 ignoreFogSuppression: true 保留名牌）
+    if (fogResolver && !anchor.ignoreFogSuppression) {
+      const fogCheck = fogResolver(anchor.worldPos, anchor);
+      const isHidden = typeof fogCheck === 'boolean' ? fogCheck : Boolean(fogCheck?.hidden);
+      if (isHidden) {
+        suppressedInFog += 1;
+        continue;
+      }
+    }
+
     const proj = projectWorldAnchorToScreen({
       ...projectionOptions,
       worldPos: anchor.worldPos,
@@ -262,6 +289,11 @@ export function resolveOverheadLayouts(anchors = [], projectionOptions = {}) {
             })
           : null,
     });
+  }
+
+  lastSuppressedOverheadInFogCount = suppressedInFog;
+  if (typeof projectionOptions.onSuppressedInFogCount === 'function') {
+    projectionOptions.onSuppressedInFogCount(suppressedInFog);
   }
 
   // 由近及远排序，前排单位优先级更高，后排若重叠则向屏幕上方轻轻避让

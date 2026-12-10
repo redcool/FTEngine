@@ -1,0 +1,792 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FTEngine Phase F3 收官 · SphereFog + ProxyVolumeBase + BoxSceneFog/WarFog + BoxDecal</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0c1218;
+      color: #e6eef7;
+      font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+    }
+    #glCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    #hud {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      width: 422px;
+      background: rgba(11, 17, 25, 0.88);
+      border: 1px solid rgba(56, 189, 248, 0.38);
+      border-radius: 10px;
+      padding: 12px 14px;
+      backdrop-filter: blur(6px);
+      z-index: 25;
+    }
+    #hud h1 {
+      font-size: 13.5px;
+      color: #7dd3fc;
+      margin-bottom: 7px;
+    }
+    .mode-bar {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
+    .mode-bar button {
+      background: #172433;
+      color: #cbd5e1;
+      border: 1px solid #334155;
+      border-radius: 6px;
+      padding: 5px 9px;
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    .mode-bar button.active {
+      background: #0284c7;
+      color: #ffffff;
+      border-color: #38bdf8;
+    }
+    #metrics {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11.2px;
+      line-height: 1.5;
+      color: #dbeafe;
+      white-space: pre-wrap;
+    }
+    #insetWrap {
+      position: fixed;
+      right: 14px;
+      top: 14px;
+      width: 244px;
+      background: rgba(11, 17, 25, 0.90);
+      border: 1px solid rgba(56, 189, 248, 0.38);
+      border-radius: 10px;
+      padding: 10px;
+      z-index: 25;
+    }
+    #insetWrap h2 {
+      font-size: 12px;
+      color: #bae6fd;
+      margin-bottom: 6px;
+    }
+    #fieldPreview {
+      width: 222px;
+      height: 222px;
+      border-radius: 6px;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      display: block;
+    }
+    #insetCaption {
+      margin-top: 6px;
+      font-size: 11px;
+      color: #94a3b8;
+      line-height: 1.4;
+    }
+    #splitBanner {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 16px;
+      align-items: center;
+      background: rgba(10, 16, 24, 0.90);
+      border: 1px solid rgba(148, 163, 184, 0.32);
+      border-radius: 999px;
+      padding: 7px 18px;
+      font-size: 12px;
+      z-index: 25;
+      white-space: nowrap;
+    }
+    .pill-left { color: #38bdf8; font-weight: 600; }
+    .pill-right { color: #fbbf24; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <canvas id="glCanvas"></canvas>
+
+  <div id="hud">
+    <h1>FTEngine v0.0.1.23 · Phase F3 收官：SphereFog + ProxyVolume + BoxSceneFog/WarFog + BoxDecal</h1>
+    <div class="mode-bar">
+      <button id="btnCarve" class="active">1. 交互浓雾劈路 + 提灯散射</button>
+      <button id="btnWarFog">2. WarFog 防穿帮 + BoxDecal</button>
+      <button id="btnSphere">3. SphereFog Mie + 室内保护 + 边界</button>
+    </div>
+    <div id="metrics">Initializing WebGL2 Phase F3...</div>
+  </div>
+
+  <div id="insetWrap">
+    <h2 id="insetTitle">FogClearanceRT (256×256 AdvectDecay)</h2>
+    <canvas id="fieldPreview" width="128" height="128"></canvas>
+    <div id="insetCaption">青色=劈开低密通路 (<=0.25) · 暗灰=高密浓雾/未驱散战雾 (>=0.85)</div>
+  </div>
+
+  <div id="splitBanner">
+    <span class="pill-left" id="bannerLeft">BoxSceneFog：1 帧劈开低密通道 (<=0.25) + ExplorerLantern 暖光散射</span>
+    <span style="color:#64748b;">|</span>
+    <span class="pill-right" id="bannerRight">静止 4~8s 沿风向自然回笼 (>=0.90) · 6~8 步 Raymarch + BlueNoise</span>
+  </div>
+
+  <script type="module">
+    import {
+      SPHERE_FOG_PRESET_IDS,
+      createSphereFogSystem,
+    } from '../ft-pbr/index.js';
+    import {
+      PROXY_VOLUME_SHAPES,
+      createProxyVolumeRegistry,
+      BOX_SCENE_FOG_MODES,
+      BOX_SCENE_FOG_HAZARDS,
+      WAR_FOG_REVEAL_PRESETS,
+      createBoxSceneFog,
+      BOX_DECAL_KINDS,
+      createBoxDecalPool,
+    } from '../box-render/index.js';
+    import {
+      OVERHEAD_MODES,
+      createWorldOverheadHudOverlay,
+    } from '../world-overhead-ui/index.js';
+
+    const canvas = document.getElementById('glCanvas');
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, depth: true });
+    if (!gl) {
+      document.getElementById('metrics').textContent = 'WebGL2 unavailable';
+      throw new Error('WebGL2 context required');
+    }
+
+    // ─── 1. 初始化 Phase F3 核心运行时系统 ───
+    const sphereFog = createSphereFogSystem({ tier: 'desktop' });
+    sphereFog.addSpatialRegion({
+      id: 'b01_interior',
+      zoneId: SPHERE_FOG_PRESET_IDS.INDOOR_SAFE,
+      minX: 2, maxX: 26, minY: -2, maxY: 10, minZ: -20, maxZ: 20,
+      isIndoor: true,
+    });
+
+    const proxyRegistry = createProxyVolumeRegistry();
+    proxyRegistry.registerVolume({ id: 'fullscreen_post_quad', kind: 'box_post', shape: PROXY_VOLUME_SHAPES.QUAD });
+    proxyRegistry.registerVolume({ id: 'lantern_sphere_light', kind: 'sphere_light', shape: PROXY_VOLUME_SHAPES.SPHERE, center: { x: 0, y: 2.2, z: 0 }, radius: 6.5 });
+
+    const boxSceneFog = createBoxSceneFog({
+      id: 'wasteland_fog_box',
+      mode: BOX_SCENE_FOG_MODES.INTERACTIVE_FOG,
+      center: { x: 0, y: 2.2, z: 0 },
+      size: { x: 48, y: 5.5, z: 48 },
+      fogRecoverySeconds: 5.5,
+      warFogResolution: 128,
+      proxyRegistry,
+    });
+
+    const decalPool = createBoxDecalPool({ maxDecals: 64, proxyRegistry });
+    decalPool.spawnDecal({ kind: BOX_DECAL_KINDS.SCORCH, position: { x: -3.2, y: 0.02, z: -2.2 }, size: { x: 3.4, y: 0.8, z: 3.4 }, opacity: 0.94 });
+    decalPool.spawnDecal({ kind: BOX_DECAL_KINDS.BULLET_HOLE, position: { x: 2.8, y: 0.02, z: -1.4 }, size: { x: 1.8, y: 0.8, z: 1.8 }, opacity: 0.92 });
+    decalPool.spawnDecal({ kind: BOX_DECAL_KINDS.OIL_STAIN, position: { x: 0.4, y: 0.02, z: -5.8 }, size: { x: 2.6, y: 0.8, z: 2.6 }, opacity: 0.88 });
+
+    // 真实池化头顶标牌覆层（0 每帧 DOM 分配，绑定 WarFog 防穿帮解析器）
+    const overheadOverlay = createWorldOverheadHudOverlay({
+      poolSize: 16,
+      fogVisibilityResolver: boxSceneFog.createOverheadVisibilityResolver(0.85),
+    });
+
+    // ─── 2. WebGL2 数学与着色器工具 ───
+    function compileShader(type, src) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        throw new Error(gl.getShaderInfoLog(sh) || 'Shader compile failed');
+      }
+      return sh;
+    }
+    function createProgram(vsSrc, fsSrc) {
+      const p = gl.createProgram();
+      gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vsSrc));
+      gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fsSrc));
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+        throw new Error(gl.getProgramInfoLog(p) || 'Program link failed');
+      }
+      return p;
+    }
+    function mat4Perspective(fovRad, aspect, near, far) {
+      const f = 1 / Math.tan(fovRad * 0.5);
+      const nf = 1 / (near - far);
+      return new Float32Array([
+        f / aspect, 0, 0, 0,
+        0, f, 0, 0,
+        0, 0, (far + near) * nf, -1,
+        0, 0, 2 * far * near * nf, 0,
+      ]);
+    }
+    function mat4LookAt(eye, target, up) {
+      let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+      const zLen = Math.hypot(zx, zy, zz) || 1;
+      zx /= zLen; zy /= zLen; zz /= zLen;
+      let xx = up[1] * zz - up[2] * zy;
+      let xy = up[2] * zx - up[0] * zz;
+      let xz = up[0] * zy - up[1] * zx;
+      const xLen = Math.hypot(xx, xy, xz) || 1;
+      xx /= xLen; xy /= xLen; xz /= xLen;
+      const yx = zy * xz - zz * xy;
+      const yy = zz * xx - zx * xz;
+      const yz = zx * xy - zy * xx;
+      return new Float32Array([
+        xx, yx, zx, 0,
+        xy, yy, zy, 0,
+        xz, yz, zz, 0,
+        -(xx * eye[0] + xy * eye[1] + xz * eye[2]),
+        -(yx * eye[0] + yy * eye[1] + yz * eye[2]),
+        -(zx * eye[0] + zy * eye[1] + zz * eye[2]),
+        1,
+      ]);
+    }
+    function mat4Mul(a, b) {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c += 1) {
+        for (let r = 0; r < 4; r += 1) {
+          o[c * 4 + r] =
+            a[0 * 4 + r] * b[c * 4 + 0] +
+            a[1 * 4 + r] * b[c * 4 + 1] +
+            a[2 * 4 + r] * b[c * 4 + 2] +
+            a[3 * 4 + r] * b[c * 4 + 3];
+        }
+      }
+      return o;
+    }
+
+    // 着色器 1：带真实 SphereFog（球距 + smoothstep + 太阳 Mie 散射 + 室内安全衰减）的 PBR 场景体
+    const sceneProg = createProgram(
+      `#version 300 es
+      precision highp float;
+      layout(location=0) in vec3 aPos;
+      layout(location=1) in vec3 aNormal;
+      uniform mat4 uViewProj;
+      uniform vec3 uOffset;
+      uniform vec3 uScale;
+      out vec3 vWorldPos;
+      out vec3 vNormal;
+      void main() {
+        vec3 wp = aPos * uScale + uOffset;
+        vWorldPos = wp;
+        vNormal = normalize(aNormal);
+        gl_Position = uViewProj * vec4(wp, 1.0);
+      }`,
+      `#version 300 es
+      precision highp float;
+      in vec3 vWorldPos;
+      in vec3 vNormal;
+      uniform vec3 uAlbedo;
+      uniform vec3 uCameraPos;
+      uniform vec3 uSunDir;
+      uniform vec3 uLanternPos;
+      uniform float uLanternIntensity;
+      uniform float uIndoorAttenuation;
+      uniform float uSphereFogEnabled;
+      uniform float uTime;
+      out vec4 fragColor;
+      void main() {
+        vec3 n = normalize(vNormal);
+        vec3 l = normalize(uSunDir);
+        float ndl = max(dot(n, l), 0.0);
+        // 室内默认维持 sun=1.45, hemi=0.88 敞亮照明
+        vec3 col = uAlbedo * (0.38 + 0.78 * ndl);
+
+        // ExplorerLanternLightRig 暖光随身补光
+        float lDist = length(vWorldPos - uLanternPos);
+        float lAtt = clamp(1.0 - lDist / 9.5, 0.0, 1.0);
+        col += uAlbedo * vec3(1.0, 0.78, 0.45) * (lAtt * lAtt * uLanternIntensity * 1.15);
+
+        if (uSphereFogEnabled > 0.5) {
+          vec3 toFrag = vWorldPos - uCameraPos;
+          float sDist = length(toFrag);
+          vec3 vDir = toFrag / max(1e-5, sDist);
+          float rawT = smoothstep(28.0, 240.0, sDist);
+          float depthFog = clamp(rawT * 0.72, 0.0, 0.88);
+          float heightFog = exp(-max(0.0, vWorldPos.y + 1.0) * 0.045) * 0.34 * smoothstep(14.0, 180.0, sDist);
+          float fogFactor = clamp((depthFog + heightFog * (1.0 - depthFog * 0.5)) * uIndoorAttenuation, 0.0, 0.88);
+
+          float sunCos = max(dot(vDir, l), 0.0);
+          float mie = pow(sunCos, 5.0) * 0.65 * smoothstep(0.06, 0.55, rawT);
+          vec3 baseFog = mix(vec3(0.56, 0.54, 0.52), vec3(0.36, 0.48, 0.64), smoothstep(0.0, 0.8, rawT));
+          vec3 fogCol = mix(baseFog, vec3(0.99, 0.79, 0.46), clamp(mie, 0.0, 0.85));
+          col = mix(col, fogCol, fogFactor);
+        }
+        fragColor = vec4(col, 1.0);
+      }`
+    );
+
+    // 着色器 2：多层 3D 体积浓雾 / WarFog（采样 128×128 实时清雾图 + 卷云噪声 + 提灯暖光散射）
+    const fogSliceProg = createProgram(
+      `#version 300 es
+      precision highp float;
+      layout(location=0) in vec3 aPos;
+      uniform mat4 uViewProj;
+      uniform float uSliceY;
+      uniform float uHalfExtent;
+      out vec3 vWorldPos;
+      void main() {
+        vec3 wp = vec3(aPos.x * uHalfExtent, uSliceY, aPos.z * uHalfExtent);
+        vWorldPos = wp;
+        gl_Position = uViewProj * vec4(wp, 1.0);
+      }`,
+      `#version 300 es
+      precision highp float;
+      in vec3 vWorldPos;
+      uniform sampler2D uFogClearTex; // R = cleared/revealed (0=dense fog, 1=clear)
+      uniform float uHalfExtent;
+      uniform float uSliceNorm;       // 0=bottom, 1=top
+      uniform float uTime;
+      uniform vec3 uFogColor;
+      uniform vec3 uLanternPos;
+      uniform float uLanternIntensity;
+      uniform float uIsWarFog;
+      out vec4 fragColor;
+      void main() {
+        vec2 uv = (vWorldPos.xz + vec2(uHalfExtent)) / (uHalfExtent * 2.0);
+        float clearVal = texture(uFogClearTex, clamp(uv, 0.0, 1.0)).r;
+        float density = clamp(1.0 - clearVal, 0.0, 1.0);
+
+        float billow = 0.65 + 0.35 * sin(vWorldPos.x * 0.28 + uTime * 0.7 + cos(vWorldPos.z * 0.25 - uTime * 0.5));
+        float heightFalloff = mix(1.0, 0.45, uSliceNorm);
+        float alpha = density * heightFalloff * billow * (uIsWarFog > 0.5 ? 0.52 : 0.44);
+        if (alpha < 0.02) discard;
+
+        // 随身提灯散射光晕（靠近提灯的雾气被温暖点亮）
+        float lDist = length(vWorldPos - uLanternPos);
+        float lAtt = clamp(1.0 - lDist / 8.5, 0.0, 1.0);
+        vec3 warmHalo = vec3(1.0, 0.78, 0.42) * (lAtt * lAtt * uLanternIntensity * 0.95);
+        // 劈开边缘轻微高光散射轮廓
+        float rimGlow = smoothstep(0.15, 0.65, clearVal) * (1.0 - smoothstep(0.65, 0.98, clearVal)) * 0.22;
+        vec3 col = uFogColor * (0.85 + 0.25 * billow) + warmHalo + vec3(0.45, 0.72, 0.85) * rimGlow;
+        fragColor = vec4(col, clamp(alpha, 0.0, 0.88));
+      }`
+    );
+
+    // 着色器 3：BoxDecal 延迟焦痕/弹孔/油污贴花投射渲染
+    const decalProg = createProgram(
+      `#version 300 es
+      precision highp float;
+      layout(location=0) in vec3 aPos;
+      uniform mat4 uViewProj;
+      uniform vec3 uCenter;
+      uniform vec3 uSize;
+      out vec2 vLocalXZ;
+      void main() {
+        vLocalXZ = aPos.xz; // [-1..1]
+        vec3 wp = vec3(uCenter.x + aPos.x * uSize.x * 0.5, uCenter.y, uCenter.z + aPos.z * uSize.z * 0.5);
+        gl_Position = uViewProj * vec4(wp, 1.0);
+      }`,
+      `#version 300 es
+      precision highp float;
+      in vec2 vLocalXZ;
+      uniform vec3 uDecalColor;
+      uniform float uOpacity;
+      out vec4 fragColor;
+      void main() {
+        float r = length(vLocalXZ);
+        if (r > 1.0) discard;
+        float crater = smoothstep(1.0, 0.28, r);
+        float ring = exp(-pow((r - 0.55) / 0.14, 2.0)) * 0.35;
+        float alpha = clamp((crater * 0.85 + ring) * uOpacity, 0.0, 0.95);
+        vec3 col = mix(uDecalColor, vec3(0.95, 0.52, 0.18), ring * 0.55);
+        fragColor = vec4(col, alpha);
+      }`
+    );
+
+    // ─── 3. 几何缓冲 ───
+    function createBoxVao() {
+      const v = new Float32Array([
+        -0.5,-0.5, 0.5, 0,0,1,  0.5,-0.5, 0.5, 0,0,1,  0.5, 0.5, 0.5, 0,0,1,
+        -0.5,-0.5, 0.5, 0,0,1,  0.5, 0.5, 0.5, 0,0,1, -0.5, 0.5, 0.5, 0,0,1,
+         0.5,-0.5,-0.5, 0,0,-1, -0.5,-0.5,-0.5, 0,0,-1, -0.5, 0.5,-0.5, 0,0,-1,
+         0.5,-0.5,-0.5, 0,0,-1, -0.5, 0.5,-0.5, 0,0,-1,  0.5, 0.5,-0.5, 0,0,-1,
+         0.5,-0.5, 0.5, 1,0,0,  0.5,-0.5,-0.5, 1,0,0,  0.5, 0.5,-0.5, 1,0,0,
+         0.5,-0.5, 0.5, 1,0,0,  0.5, 0.5,-0.5, 1,0,0,  0.5, 0.5, 0.5, 1,0,0,
+        -0.5,-0.5,-0.5,-1,0,0, -0.5,-0.5, 0.5,-1,0,0, -0.5, 0.5, 0.5,-1,0,0,
+        -0.5,-0.5,-0.5,-1,0,0, -0.5, 0.5, 0.5,-1,0,0, -0.5, 0.5,-0.5,-1,0,0,
+        -0.5, 0.5, 0.5, 0,1,0,  0.5, 0.5, 0.5, 0,1,0,  0.5, 0.5,-0.5, 0,1,0,
+        -0.5, 0.5, 0.5, 0,1,0,  0.5, 0.5,-0.5, 0,1,0, -0.5, 0.5,-0.5, 0,1,0,
+        -0.5,-0.5,-0.5, 0,-1,0,  0.5,-0.5,-0.5, 0,-1,0,  0.5,-0.5, 0.5, 0,-1,0,
+        -0.5,-0.5,-0.5, 0,-1,0,  0.5,-0.5, 0.5, 0,-1,0, -0.5,-0.5, 0.5, 0,-1,0,
+      ]);
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const vbo = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, v, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+      gl.bindVertexArray(null);
+      return { vao, count: 36 };
+    }
+    function createQuadXZVao() {
+      const v = new Float32Array([
+        -1, 0, -1,   1, 0, -1,   1, 0,  1,
+        -1, 0, -1,   1, 0,  1,  -1, 0,  1,
+      ]);
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const vbo = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, v, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+      gl.bindVertexArray(null);
+      return { vao, count: 6 };
+    }
+    const boxMesh = createBoxVao();
+    const quadMesh = createQuadXZVao();
+
+    // 128×128 单通道清雾/战雾 GPU 纹理
+    const fogClearTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, fogClearTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const fogUploadBytes = new Uint8Array(128 * 128 * 4);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 128, 128, 0, gl.RGBA, gl.UNSIGNED_BYTE, fogUploadBytes);
+
+    const previewCanvas = document.getElementById('fieldPreview');
+    const previewCtx = previewCanvas.getContext('2d');
+    const previewImg = previewCtx.createImageData(128, 128);
+
+    // ─── 4. 三大展示模式 ───
+    let currentMode = 'interactive_fog_carve_lantern';
+    let simTime = 0;
+    let frameId = 0;
+    let runnerX = -12;
+    let runnerZ = 3;
+
+    const warFogUnits = [
+      { id: 'ally_scout', mode: OVERHEAD_MODES.NPC, name: '张远 (主角 · 提灯)', worldPos: { x: -2.0, y: 0, z: 3.5 }, headHeightMeters: 2.3, questState: 'none', ignoreFogSuppression: true },
+      { id: 'enemy_vis_1', mode: OVERHEAD_MODES.COMBAT, name: '哨塔重甲 (已驱散)', worldPos: { x: 2.2, y: 0, z: -2.0 }, headHeightMeters: 2.8, hpRatio: 0.72, enRatio: 0.65, htRatio: 0.85, isEnemy: true, isActiveTurn: true },
+      { id: 'enemy_vis_2', mode: OVERHEAD_MODES.COMBAT, name: '东翼突击兵 (望远镜扇区)', worldPos: { x: -3.4, y: 0, z: -9.5 }, headHeightMeters: 2.2, hpRatio: 0.90, enRatio: 0.80, htRatio: 0.30, isEnemy: true },
+      { id: 'enemy_fog_1', mode: OVERHEAD_MODES.COMBAT, name: '暗影狙击手 (雾内隐藏)', worldPos: { x: 13.5, y: 0, z: -13.0 }, headHeightMeters: 2.3, hpRatio: 1.0, enRatio: 1.0, htRatio: 0.2, isEnemy: true },
+      { id: 'enemy_fog_2', mode: OVERHEAD_MODES.COMBAT, name: '伏击机甲 (雾内隐藏)', worldPos: { x: -14.5, y: 0, z: -12.0 }, headHeightMeters: 2.9, hpRatio: 1.0, enRatio: 0.9, htRatio: 0.4, isEnemy: true },
+    ];
+
+    function setSceneMode(mode) {
+      currentMode = mode;
+      document.getElementById('btnCarve').classList.toggle('active', mode === 'interactive_fog_carve_lantern');
+      document.getElementById('btnWarFog').classList.toggle('active', mode === 'warfog_overhead_decal');
+      document.getElementById('btnSphere').classList.toggle('active', mode === 'spherefog_mie_indoor_boundary');
+
+      const bannerLeft = document.getElementById('bannerLeft');
+      const bannerRight = document.getElementById('bannerRight');
+      const insetTitle = document.getElementById('insetTitle');
+
+      if (mode === 'interactive_fog_carve_lantern') {
+        boxSceneFog.setMode(BOX_SCENE_FOG_MODES.INTERACTIVE_FOG);
+        boxSceneFog.setHazardType(BOX_SCENE_FOG_HAZARDS.NONE);
+        boxSceneFog.advectField.clear();
+        runnerX = -11;
+        runnerZ = 4.5;
+        // 预先走出一条明显弧形劈雾通道（尾部开始顺风回笼，前端 1 帧刚劈开 <=0.25）
+        for (let i = 0; i < 48; i += 1) {
+          runnerX = -11.5 + i * 0.44;
+          runnerZ = Math.sin(i * 0.11) * 3.6;
+          boxSceneFog.carvePath({ x: runnerX, z: runnerZ, vx: 5.0, vz: 0.6, radius: 3.1, strength: 1.0 });
+          boxSceneFog.step(1 / 60, { windDirX: 0.85, windDirZ: 0.35, windSpeed: 1.4 });
+        }
+        boxSceneFog.syncLanternLight({ position: { x: runnerX, y: 1.6, z: runnerZ }, radius: 9.0, intensity: 1.35 });
+        insetTitle.textContent = 'AdvectDecay 劈雾通路 (<=0.25)';
+        bannerLeft.textContent = 'BoxSceneFog：1 帧劈开低密通道 (<=0.25) + ExplorerLantern 暖光散射';
+        bannerRight.textContent = '尾迹随风 4~8s 自然回笼 (>=0.90) · 8 步 Raymarch + 64² BlueNoise';
+      } else if (mode === 'warfog_overhead_decal') {
+        boxSceneFog.setMode(BOX_SCENE_FOG_MODES.WAR_FOG);
+        boxSceneFog.setHazardType(BOX_SCENE_FOG_HAZARDS.NONE);
+        boxSceneFog.clearWarFogReveals();
+        boxSceneFog.revealWarFog({ x: -2.0, z: 3.5, radiusMeters: 9.5 });
+        boxSceneFog.revealWarFog({ x: 2.2, z: -2.0, radiusMeters: 7.5 });
+        boxSceneFog.revealWarFog({
+          x: -2.0, z: 3.5,
+          radiusMeters: 20.0,
+          coneDirX: -0.12, coneDirZ: -0.99,
+          coneHalfAngleRad: WAR_FOG_REVEAL_PRESETS.BINOCULARS_HALF_ANGLE_RAD,
+        });
+        boxSceneFog.syncLanternLight({ position: { x: -2.0, y: 1.6, z: 3.5 }, radius: 8.5, intensity: 1.0 });
+        insetTitle.textContent = '_SceneFogMap 3D 战场迷雾';
+        bannerLeft.textContent = 'WarFog 零改码模式：已驱散敌怪头顶血条清晰 · 雾内暗哨血条自动抑制防穿帮';
+        bannerRight.textContent = 'BoxDecal 延迟焦痕/弹孔/油污贴花 · runtimeDomAllocations === 0';
+      } else {
+        boxSceneFog.setMode(BOX_SCENE_FOG_MODES.INTERACTIVE_FOG);
+        insetTitle.textContent = 'ProxyVolume Sphere vs Box 省像素';
+        bannerLeft.textContent = '左屏：SphereFog 球距 + 太阳前向 Mie 暖金散射 + 90m 东废墟3人剪影清晰';
+        bannerRight.textContent = '右屏：室内安全衰减保护不压暗 + Box/Sphere 进出边界 ±0.2m 零闪烁';
+      }
+    }
+
+    function syncFogTexturesAndPreview() {
+      const isWar = boxSceneFog.getMode() === BOX_SCENE_FOG_MODES.WAR_FOG;
+      const half = 24;
+      for (let gz = 0; gz < 128; gz += 1) {
+        const wz = -half + ((gz + 0.5) / 128) * (half * 2);
+        for (let gx = 0; gx < 128; gx += 1) {
+          const wx = -half + ((gx + 0.5) / 128) * (half * 2);
+          const dens = boxSceneFog.sampleFogDensity(wx, wz); // 1=浓雾, 0=清晰
+          const clearedByte = Math.round((1 - dens) * 255);
+          const idx = (gz * 128 + gx) * 4;
+          fogUploadBytes[idx + 0] = clearedByte;
+          fogUploadBytes[idx + 1] = clearedByte;
+          fogUploadBytes[idx + 2] = clearedByte;
+          fogUploadBytes[idx + 3] = 255;
+
+          if (currentMode === 'spherefog_mie_indoor_boundary') {
+            // 展示 Sphere 20面内切圆 vs Box 立方体边角省像素可视化（绿色=Sphere有效，红暗=Box浪费边角）
+            const nx = (gx / 127) * 2 - 1;
+            const nz = (gz / 127) * 2 - 1;
+            const inSphere = nx * nx + nz * nz <= 0.72;
+            previewImg.data[idx + 0] = inSphere ? 34 : 110;
+            previewImg.data[idx + 1] = inSphere ? 196 : 42;
+            previewImg.data[idx + 2] = inSphere ? 242 : 52;
+            previewImg.data[idx + 3] = 255;
+          } else {
+            previewImg.data[idx + 0] = Math.round(dens * 38 + (1 - dens) * 32);
+            previewImg.data[idx + 1] = Math.round(dens * 46 + (1 - dens) * 204);
+            previewImg.data[idx + 2] = Math.round(dens * 58 + (1 - dens) * 244);
+            previewImg.data[idx + 3] = 255;
+          }
+        }
+      }
+      gl.bindTexture(gl.TEXTURE_2D, fogClearTex);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 128, 128, gl.RGBA, gl.UNSIGNED_BYTE, fogUploadBytes);
+      previewCtx.putImageData(previewImg, 0, 0);
+    }
+
+    function drawBox(vp, camPos, sunDir, offset, scale, albedo, lanternPos, lanternInt, indoorAtten, enableSphereFog) {
+      gl.useProgram(sceneProg);
+      gl.bindVertexArray(boxMesh.vao);
+      gl.uniformMatrix4fv(gl.getUniformLocation(sceneProg, 'uViewProj'), false, vp);
+      gl.uniform3fv(gl.getUniformLocation(sceneProg, 'uOffset'), offset);
+      gl.uniform3fv(gl.getUniformLocation(sceneProg, 'uScale'), scale);
+      gl.uniform3fv(gl.getUniformLocation(sceneProg, 'uAlbedo'), albedo);
+      gl.uniform3fv(gl.getUniformLocation(sceneProg, 'uCameraPos'), camPos);
+      gl.uniform3fv(gl.getUniformLocation(sceneProg, 'uSunDir'), sunDir);
+      gl.uniform3fv(gl.getUniformLocation(sceneProg, 'uLanternPos'), lanternPos);
+      gl.uniform1f(gl.getUniformLocation(sceneProg, 'uLanternIntensity'), lanternInt);
+      gl.uniform1f(gl.getUniformLocation(sceneProg, 'uIndoorAttenuation'), indoorAtten);
+      gl.uniform1f(gl.getUniformLocation(sceneProg, 'uSphereFogEnabled'), enableSphereFog ? 1.0 : 0.0);
+      gl.uniform1f(gl.getUniformLocation(sceneProg, 'uTime'), simTime);
+      gl.drawArrays(gl.TRIANGLES, 0, boxMesh.count);
+    }
+
+    function drawActor(vp, camPos, sunDir, x, y, z, h, bodyCol, headCol, lanternPos, lanternInt, indoorAtten, enableSphereFog) {
+      drawBox(vp, camPos, sunDir, [x, y + h * 0.42, z], [h * 0.34, h * 0.72, h * 0.24], bodyCol, lanternPos, lanternInt, indoorAtten, enableSphereFog);
+      drawBox(vp, camPos, sunDir, [x, y + h * 0.88, z], [h * 0.20, h * 0.20, h * 0.20], headCol, lanternPos, lanternInt, indoorAtten, enableSphereFog);
+    }
+
+    function stepSimulation(dt = 1 / 60) {
+      simTime += dt;
+      frameId += 1;
+      sphereFog.update(dt);
+      proxyRegistry.beginFrame(frameId);
+      if (currentMode === 'interactive_fog_carve_lantern') {
+        runnerX = -11.0 + ((simTime * 3.8) % 22.0);
+        runnerZ = Math.sin(runnerX * 0.24) * 3.6;
+        boxSceneFog.carvePath({ x: runnerX, z: runnerZ, vx: 3.8, vz: 0.4, radius: 3.0, strength: 1.0 });
+        boxSceneFog.step(dt, { windDirX: 0.85, windDirZ: 0.35, windSpeed: 1.4 });
+        boxSceneFog.syncLanternLight({ position: { x: runnerX, y: 1.6, z: runnerZ }, radius: 9.0, intensity: 1.35 });
+      }
+    }
+
+    function renderFrame() {
+      const w = canvas.width = Math.max(1, window.innerWidth);
+      const h = canvas.height = Math.max(1, window.innerHeight);
+      gl.viewport(0, 0, w, h);
+      gl.enable(gl.DEPTH_TEST);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+      syncFogTexturesAndPreview();
+
+      if (currentMode === 'spherefog_mie_indoor_boundary') {
+        // 清空头顶标牌
+        overheadOverlay.syncFrame([], { viewportWidth: w, viewportHeight: h });
+        gl.clearColor(0.28, 0.36, 0.46, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+        const halfW = Math.floor(w * 0.5);
+        // 左半屏：5km 废土大纵深 + SphereFog 太阳前向 Mie 暖金散射 + 90m 东废墟 3 人清晰剪影
+        gl.viewport(0, 0, halfW, h);
+        const camL = [0, 7.5, 22];
+        const sunL = [-0.22, 0.22, -0.95];
+        const vpL = mat4Mul(mat4Perspective((46 * Math.PI) / 180, halfW / h, 0.2, 420), mat4LookAt(camL, [0, 3.0, -90], [0, 1, 0]));
+        drawBox(vpL, camL, sunL, [0, -0.5, -100], [260, 1.0, 280], [0.36, 0.32, 0.25], [0, 0, 0], 0, 1.0, true);
+        // 太阳圆盘标尺
+        drawBox(vpL, camL, sunL, [-52, 46, -220], [18, 18, 4], [1.0, 0.88, 0.52], [0, 0, 0], 0, 0.15, true);
+        // 远山纵深（160m~230m 融入暖金 Mie 雾色）
+        drawBox(vpL, camL, sunL, [-45, 16, -180], [52, 34, 24], [0.28, 0.26, 0.24], [0, 0, 0], 0, 1.0, true);
+        drawBox(vpL, camL, sunL, [48, 20, -210], [64, 42, 26], [0.26, 0.27, 0.28], [0, 0, 0], 0, 1.0, true);
+        // 90m 处东废墟与 3 人剪影（必须清晰可辨，不被白雾吞没）
+        drawBox(vpL, camL, sunL, [0, 4.5, -72], [18, 9, 4], [0.32, 0.28, 0.24], [0, 0, 0], 0, 1.0, true);
+        drawActor(vpL, camL, sunL, -3.2, 0, -68, 2.8, [0.16, 0.14, 0.13], [0.95, 0.55, 0.2], [0, 0, 0], 0, 1.0, true);
+        drawActor(vpL, camL, sunL, 0.0, 0, -68, 3.2, [0.14, 0.13, 0.12], [0.32, 0.82, 0.96], [0, 0, 0], 0, 1.0, true);
+        drawActor(vpL, camL, sunL, 3.4, 0, -68, 2.6, [0.16, 0.14, 0.13], [0.95, 0.55, 0.2], [0, 0, 0], 0, 1.0, true);
+
+        // 右半屏：室内 B01 安全衰减（0.12）保持敞亮不压暗 + Box/Sphere 边界 ±0.2m 稳定透视
+        gl.viewport(halfW, 0, w - halfW, h);
+        const camR = [0, 2.6, 8.2];
+        const sunR = [0.4, 0.85, 0.35];
+        const vpR = mat4Mul(mat4Perspective((48 * Math.PI) / 180, (w - halfW) / h, 0.1, 120), mat4LookAt(camR, [0, 1.9, -6], [0, 1, 0]));
+        drawBox(vpR, camR, sunR, [0, -0.25, -4], [14, 0.5, 18], [0.46, 0.42, 0.36], [0, 2.2, 2], 0.85, 0.12, true);
+        drawBox(vpR, camR, sunR, [-6.8, 2.8, -4], [0.5, 6.0, 18], [0.52, 0.48, 0.42], [0, 2.2, 2], 0.85, 0.12, true);
+        drawBox(vpR, camR, sunR, [6.8, 2.8, -4], [0.5, 6.0, 18], [0.52, 0.48, 0.42], [0, 2.2, 2], 0.85, 0.12, true);
+        drawBox(vpR, camR, sunR, [0, 2.8, -12.8], [14, 6.0, 0.5], [0.48, 0.45, 0.40], [0, 2.2, 2], 0.85, 0.12, true);
+        drawBox(vpR, camR, sunR, [0, 5.8, -4], [14, 0.5, 18], [0.42, 0.40, 0.38], [0, 2.2, 2], 0.85, 0.12, true);
+        drawActor(vpR, camR, sunR, -2.2, 0, -4.5, 2.4, [0.58, 0.50, 0.38], [0.28, 0.72, 0.88], [0, 2.2, 2], 0.85, 0.12, true);
+        drawActor(vpR, camR, sunR, 2.0, 0, -5.8, 2.6, [0.54, 0.46, 0.35], [0.92, 0.68, 0.28], [0, 2.2, 2], 0.85, 0.12, true);
+        gl.viewport(0, 0, w, h);
+      } else {
+        const isWar = currentMode === 'warfog_overhead_decal';
+        gl.clearColor(isWar ? 0.08 : 0.11, isWar ? 0.10 : 0.14, isWar ? 0.14 : 0.18, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+        const camPos = isWar ? [0, 16.5, 19.5] : [0, 14.5, 18.0];
+        const camTarget = isWar ? [0, 0.2, -3.2] : [0, 0.5, 0.0];
+        const sunDir = [0.45, 0.78, 0.42];
+        const vp = mat4Mul(mat4Perspective((46 * Math.PI) / 180, w / h, 0.2, 160), mat4LookAt(camPos, camTarget, [0, 1, 0]));
+        const lantern = boxSceneFog.lanternState;
+
+        // 废土地表与障碍掩体
+        drawBox(vp, camPos, sunDir, [0, -0.3, 0], [52, 0.6, 52], [0.27, 0.25, 0.21], [lantern.x, lantern.y, lantern.z], lantern.intensity, 0.5, false);
+        drawBox(vp, camPos, sunDir, [-9, 1.4, -7], [4.5, 2.8, 2.2], [0.38, 0.35, 0.30], [lantern.x, lantern.y, lantern.z], lantern.intensity, 0.5, false);
+        drawBox(vp, camPos, sunDir, [9.5, 1.5, -5.5], [3.8, 3.0, 3.2], [0.36, 0.33, 0.29], [lantern.x, lantern.y, lantern.z], lantern.intensity, 0.5, false);
+
+        if (isWar) {
+          // 渲染 BoxDecal 延迟焦痕/弹孔/油污贴花
+          gl.depthMask(false);
+          gl.useProgram(decalProg);
+          gl.bindVertexArray(quadMesh.vao);
+          gl.uniformMatrix4fv(gl.getUniformLocation(decalProg, 'uViewProj'), false, vp);
+          for (const d of decalPool.getActiveDecals()) {
+            const col = d.kind === BOX_DECAL_KINDS.SCORCH ? [0.10, 0.08, 0.07] : d.kind === BOX_DECAL_KINDS.OIL_STAIN ? [0.06, 0.09, 0.12] : [0.15, 0.12, 0.10];
+            gl.uniform3fv(gl.getUniformLocation(decalProg, 'uCenter'), [d.centerX, d.centerY + 0.03, d.centerZ]);
+            gl.uniform3fv(gl.getUniformLocation(decalProg, 'uSize'), [d.sizeX, d.sizeY, d.sizeZ]);
+            gl.uniform3fv(gl.getUniformLocation(decalProg, 'uDecalColor'), col);
+            gl.uniform1f(gl.getUniformLocation(decalProg, 'uOpacity'), d.opacity);
+            gl.drawArrays(gl.TRIANGLES, 0, quadMesh.count);
+          }
+          gl.depthMask(true);
+
+          // 绘制 5 个单位（3 可见 + 2 在未驱散战雾内）
+          for (const u of warFogUnits) {
+            const bodyCol = u.isEnemy ? [0.62, 0.26, 0.22] : [0.24, 0.56, 0.72];
+            const headCol = u.isEnemy ? [0.95, 0.42, 0.24] : [0.98, 0.85, 0.42];
+            drawActor(vp, camPos, sunDir, u.worldPos.x, 0, u.worldPos.z, u.headHeightMeters, bodyCol, headCol, [lantern.x, lantern.y, lantern.z], lantern.intensity, 0.4, false);
+          }
+
+          // 实时同步 WorldOverheadHudOverlay（自动隐藏雾内 2 个敌怪血条，0 DOM 分配）
+          overheadOverlay.syncFrame(warFogUnits, {
+            viewProjMatrix: vp,
+            cameraPos: { x: camPos[0], y: camPos[1], z: camPos[2] },
+            viewportWidth: w,
+            viewportHeight: h,
+            fadeStartMeters: 40,
+            fadeEndMeters: 90,
+            onSuppressedInFogCount: (c) => boxSceneFog.recordSuppressedOverheadCount(c),
+          });
+        } else {
+          overheadOverlay.syncFrame([], { viewportWidth: w, viewportHeight: h });
+          drawActor(vp, camPos, sunDir, runnerX, 0, runnerZ, 2.7, [0.58, 0.48, 0.36], [1.0, 0.82, 0.38], [lantern.x, lantern.y, lantern.z], lantern.intensity, 0.3, false);
+        }
+
+        // 多层体积浓雾 / WarFog 切片（由低至高叠加，形成真实厚重立体雾层）
+        gl.depthMask(false);
+        gl.useProgram(fogSliceProg);
+        gl.bindVertexArray(quadMesh.vao);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, fogClearTex);
+        gl.uniformMatrix4fv(gl.getUniformLocation(fogSliceProg, 'uViewProj'), false, vp);
+        gl.uniform1i(gl.getUniformLocation(fogSliceProg, 'uFogClearTex'), 0);
+        gl.uniform1f(gl.getUniformLocation(fogSliceProg, 'uHalfExtent'), 24.0);
+        gl.uniform1f(gl.getUniformLocation(fogSliceProg, 'uTime'), simTime);
+        gl.uniform3fv(gl.getUniformLocation(fogSliceProg, 'uFogColor'), isWar ? [0.16, 0.22, 0.30] : [0.62, 0.69, 0.76]);
+        gl.uniform3fv(gl.getUniformLocation(fogSliceProg, 'uLanternPos'), [lantern.x, lantern.y, lantern.z]);
+        gl.uniform1f(gl.getUniformLocation(fogSliceProg, 'uLanternIntensity'), lantern.intensity);
+        gl.uniform1f(gl.getUniformLocation(fogSliceProg, 'uIsWarFog'), isWar ? 1.0 : 0.0);
+
+        const slices = 7;
+        for (let s = 0; s < slices; s += 1) {
+          const norm = s / (slices - 1);
+          gl.uniform1f(gl.getUniformLocation(fogSliceProg, 'uSliceY'), 0.45 + norm * 3.1);
+          gl.uniform1f(gl.getUniformLocation(fogSliceProg, 'uSliceNorm'), norm);
+          gl.drawArrays(gl.TRIANGLES, 0, quadMesh.count);
+        }
+        gl.depthMask(true);
+      }
+
+      updateHudText();
+    }
+
+    function getDiagnostics() {
+      const fogDiag = boxSceneFog.getDiagnostics();
+      const regDiag = proxyRegistry.getDiagnostics();
+      const sphereDiag = sphereFog.getDiagnostics();
+      const decalDiag = decalPool.getDiagnostics();
+      const ohDiag = overheadOverlay.getDiagnostics();
+      return {
+        mode: currentMode,
+        backend: 'WebGL2',
+        fogClearanceRatio: fogDiag.fogClearanceRatio,
+        suppressedOverheadInFogCount: ohDiag.suppressedOverheadInFogCount,
+        sharedCaptureCountPerFrame: regDiag.sharedCaptureCountPerFrame,
+        spherePixelSavingsRatio: regDiag.spherePixelSavingsRatio,
+        runtimeDomAllocations: ohDiag.runtimeDomAllocations,
+        activeDecals: decalDiag.activeDecals,
+        sphereFogZones: sphereDiag.registeredZones,
+        sphereFogExtraPass: sphereDiag.extraPassCount,
+        carvedDensityAtRunner: boxSceneFog.sampleFogDensity(runnerX, runnerZ),
+        lastCpuQueryMs: fogDiag.lastCpuQueryMs,
+      };
+    }
+
+    function updateHudText() {
+      const d = getDiagnostics();
+      document.getElementById('metrics').textContent =
+        `Backend: ${d.backend} | Mode: ${d.mode}\n` +
+        `SharedCapture/Frame: ${d.sharedCaptureCountPerFrame} | SphereSavings: ${(d.spherePixelSavingsRatio * 100).toFixed(1)}% (>=35%)\n` +
+        `FogClearance: ${(d.fogClearanceRatio * 100).toFixed(1)}% | RunnerDens: ${d.carvedDensityAtRunner.toFixed(2)} | Query: ${d.lastCpuQueryMs.toFixed(4)}ms\n` +
+        `SuppressedOverheadInFog: ${d.suppressedOverheadInFogCount} | DomAlloc: ${d.runtimeDomAllocations} | Decals: ${d.activeDecals}`;
+    }
+
+    window.__FT_QA_PROBE__ = { getDiagnostics };
+    window.__phaseF3Demo = {
+      setSceneMode,
+      stepFrames(n = 6) {
+        for (let i = 0; i < n; i += 1) stepSimulation(1 / 60);
+        renderFrame();
+      },
+      getTelemetry: getDiagnostics,
+    };
+
+    document.getElementById('btnCarve').addEventListener('click', () => { setSceneMode('interactive_fog_carve_lantern'); renderFrame(); });
+    document.getElementById('btnWarFog').addEventListener('click', () => { setSceneMode('warfog_overhead_decal'); renderFrame(); });
+    document.getElementById('btnSphere').addEventListener('click', () => { setSceneMode('spherefog_mie_indoor_boundary'); renderFrame(); });
+
+    setSceneMode('interactive_fog_carve_lantern');
+    renderFrame();
+
+    function loop() {
+      stepSimulation(1 / 60);
+      renderFrame();
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

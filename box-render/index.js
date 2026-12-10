@@ -1,5 +1,8 @@
-// index.js — FTEngine/box-render 统一聚合导出入口。
+// index.js — FTEngine/box-render 统一聚合导出入口（含 Phase F3 ProxyVolumeBase / BoxSceneFog / BoxDecal）。
 
 export * from './BoxRenderContracts.js';
 export * from './BoxRenderShaders.js';
 export * from './ThreeBoxRenderAdapter.js';
+export * from './ProxyVolumeBase.js';
+export * from './BoxSceneFog.js';
+export * from './BoxDecal.js';

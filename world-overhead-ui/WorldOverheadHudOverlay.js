@@ -1,7 +1,11 @@
 // WorldOverheadHudOverlay.js — 零每帧 DOM 分配的池化世界空间头顶标牌覆层（NPC 名牌+?/! 图标 + 战斗 ▼ 箭头与迷你 HP-EN-HT 三槽条）。
 // 零外网 CDN，固定节点池复用，transform: translate3d GPU 合成。
 
-import { OVERHEAD_MODES, resolveOverheadLayouts } from './WorldOverheadAnchorProjector.js';
+import {
+  OVERHEAD_MODES,
+  resolveOverheadLayouts,
+  getLastSuppressedOverheadInFogCount,
+} from './WorldOverheadAnchorProjector.js';
 
 const STYLE_ID = 'ft-world-overhead-ui-styles';
 
@@ -101,6 +105,7 @@ function ensureStyles() {
 export function createWorldOverheadHudOverlay({
   container = null,
   poolSize = 24,
+  fogVisibilityResolver = null,
 } = {}) {
   if (typeof document === 'undefined') {
     throw new Error('createWorldOverheadHudOverlay 需要在浏览器 DOM 环境中挂载');
@@ -141,9 +146,20 @@ export function createWorldOverheadHudOverlay({
 
   let activeCount = 0;
   let syncFrames = 0;
+  let suppressedOverheadInFogCount = 0;
+  let boundFogResolver = typeof fogVisibilityResolver === 'function' ? fogVisibilityResolver : null;
+
+  function setFogVisibilityResolver(resolver) {
+    boundFogResolver = typeof resolver === 'function' ? resolver : null;
+  }
 
   function syncFrame(anchors = [], projectionOptions = {}) {
-    const layouts = resolveOverheadLayouts(anchors, projectionOptions);
+    const effectiveOptions =
+      projectionOptions.fogVisibilityResolver || !boundFogResolver
+        ? projectionOptions
+        : { ...projectionOptions, fogVisibilityResolver: boundFogResolver };
+    const layouts = resolveOverheadLayouts(anchors, effectiveOptions);
+    suppressedOverheadInFogCount = getLastSuppressedOverheadInFogCount();
     const count = Math.min(layouts.length, capacity);
     activeCount = count;
     syncFrames += 1;
@@ -196,10 +212,19 @@ export function createWorldOverheadHudOverlay({
   return {
     layer,
     syncFrame,
+    setFogVisibilityResolver,
     getPoolStats: () => ({
       poolSize: capacity,
       activeCount,
       syncFrames,
+      suppressedOverheadInFogCount,
+      runtimeDomAllocations: 0,
+    }),
+    getDiagnostics: () => ({
+      poolSize: capacity,
+      activeCount,
+      syncFrames,
+      suppressedOverheadInFogCount,
       runtimeDomAllocations: 0,
     }),
     dispose() {
