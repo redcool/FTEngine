@@ -1,0 +1,989 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FTEngine Phase F2 · 一场三用局部滚动场 + 深度水体3层水花 + 踩草回弹</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0c1218;
+      color: #e6eef7;
+      font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+    }
+    #glCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    #hud {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      width: 396px;
+      background: rgba(11, 17, 25, 0.86);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 10px;
+      padding: 12px 14px;
+      backdrop-filter: blur(6px);
+      z-index: 10;
+    }
+    #hud h1 {
+      font-size: 14px;
+      color: #7dd3fc;
+      margin-bottom: 6px;
+      letter-spacing: 0.2px;
+    }
+    .mode-bar {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 8px;
+      flex-wrap: wrap;
+    }
+    .mode-bar button {
+      background: #172433;
+      color: #cbd5e1;
+      border: 1px solid #334155;
+      border-radius: 6px;
+      padding: 5px 9px;
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    .mode-bar button.active {
+      background: #0284c7;
+      color: #ffffff;
+      border-color: #38bdf8;
+    }
+    #metrics {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11.5px;
+      line-height: 1.52;
+      color: #dbeafe;
+      white-space: pre-wrap;
+    }
+    #splitBanner {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 18px;
+      align-items: center;
+      background: rgba(10, 16, 24, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.32);
+      border-radius: 999px;
+      padding: 7px 18px;
+      font-size: 12px;
+      z-index: 10;
+      white-space: nowrap;
+    }
+    .pill-left { color: #38bdf8; font-weight: 600; }
+    .pill-right { color: #fbbf24; font-weight: 600; }
+    #fogInsetWrap {
+      position: fixed;
+      right: 14px;
+      top: 14px;
+      width: 244px;
+      background: rgba(11, 17, 25, 0.90);
+      border: 1px solid rgba(56, 189, 248, 0.38);
+      border-radius: 10px;
+      padding: 10px;
+      z-index: 10;
+    }
+    #fogInsetWrap h2 {
+      font-size: 12px;
+      color: #bae6fd;
+      margin-bottom: 6px;
+    }
+    #fogPreview {
+      width: 222px;
+      height: 222px;
+      border-radius: 6px;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      display: block;
+      image-rendering: pixelated;
+    }
+    #fogCaption {
+      margin-top: 6px;
+      font-size: 11px;
+      color: #94a3b8;
+      line-height: 1.4;
+    }
+    #wetBars {
+      position: fixed;
+      right: 14px;
+      bottom: 58px;
+      width: 310px;
+      background: rgba(11, 17, 25, 0.88);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 11.5px;
+      display: none;
+      z-index: 10;
+    }
+    .bar-row { margin-top: 6px; }
+    .bar-track {
+      height: 8px;
+      border-radius: 4px;
+      background: #1e293b;
+      overflow: hidden;
+      margin-top: 3px;
+    }
+    .bar-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #0284c7, #38bdf8);
+    }
+    .bar-fill.dry { background: linear-gradient(90deg, #b45309, #f59e0b); }
+  </style>
+</head>
+<body>
+  <canvas id="glCanvas"></canvas>
+
+  <div id="hud">
+    <h1>FTEngine v0.0.1.22 · Phase F2 一场三用滚动场 & 水体水花 & 踩草</h1>
+    <div class="mode-bar">
+      <button id="btnWater" class="active">1. 水体 A/B + V字白沫</button>
+      <button id="btnWet">2. 上岸湿润 +0.5s vs +10s</button>
+      <button id="btnGrass">3. 踩草倒伏回弹 + 劈雾场</button>
+    </div>
+    <div id="metrics">Initializing WebGL2 Phase F2...</div>
+  </div>
+
+  <div id="fogInsetWrap">
+    <h2 id="insetTitle">LocalInteractiveField2D (256×256)</h2>
+    <canvas id="fogPreview" width="256" height="256"></canvas>
+    <div id="fogCaption">蓝/白=Wave V字尾迹 | 灰/青=AdvectDecay 劈雾通路 | 绿/黄=SpringDecay 踩草倒伏</div>
+  </div>
+
+  <div id="wetBars">
+    <div style="color:#7dd3fc;font-weight:600;margin-bottom:4px;">FT_PBR 第3层 0开销湿润细节对照</div>
+    <div class="bar-row">
+      <div id="wetLeftLabel">左侧：刚上岸 (+0.5s) 湿润反光 Roughness=0.20</div>
+      <div class="bar-track"><div id="wetLeftFill" class="bar-fill" style="width:90%"></div></div>
+    </div>
+    <div class="bar-row">
+      <div id="wetRightLabel">右侧：已变干 (+10.0s) 哑光常态 Roughness=0.78</div>
+      <div class="bar-track"><div id="wetRightFill" class="bar-fill dry" style="width:2%"></div></div>
+    </div>
+    <div id="wetHookLabel" style="margin-top:7px;color:#cbd5e1;"></div>
+  </div>
+
+  <div id="splitBanner">
+    <span class="pill-left" id="bannerLeft">左屏：全血水体（双层滚动法线 + 折射碎波 + 3D抛物线水珠）</span>
+    <span style="color:#64748b;">|</span>
+    <span class="pill-right" id="bannerRight">右屏：省电无Normal轨（0法线采样 · Wave梯度动态V字白沫）</span>
+  </div>
+
+  <script type="module">
+    import {
+      INTERACTIVE_FIELD_KERNELS,
+      createLocalInteractiveField2D,
+    } from '../interactive-field/index.js';
+    import {
+      generateSemanticTerrain,
+      WATER_QUALITY_TIERS,
+      createSplineWaterRenderer,
+      createWaterSplashSystem,
+      evaluateWetnessPbrOverride,
+    } from '../terrain-system/index.js';
+    import { createSharedVfxPool } from '../vfx-runtime/SharedVfxPool.js';
+    import { createProceduralFoliageScatterer } from '../world-scale-render/ProceduralFoliageScatterer.js';
+
+    const canvas = document.getElementById('glCanvas');
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, depth: true });
+    if (!gl) {
+      document.getElementById('metrics').textContent = 'WebGL2 unavailable';
+      throw new Error('WebGL2 context required');
+    }
+
+    // ─── 1. 初始化 Phase F2 真实运行时模块 ───
+    const terrain = generateSemanticTerrain({
+      gridWidth: 65,
+      gridHeight: 65,
+      cellSizeMeters: 1,
+      origin: { x: -32, y: 0, z: -32 },
+      riverSplines: [
+        {
+          id: 'main_river',
+          widthMeters: 16,
+          depthMeters: 1.5,
+          points: [
+            { x: -28, z: -2 },
+            { x: -8, z: 0 },
+            { x: 10, z: 1 },
+            { x: 28, z: -1 },
+          ],
+        },
+      ],
+    });
+
+    const waveField = createLocalInteractiveField2D({
+      kernel: INTERACTIVE_FIELD_KERNELS.WAVE,
+      resolution: 256,
+      worldSizeMeters: 32,
+      waveDamping: 0.986,
+      waveSpeed: 0.36,
+    });
+    const fogField = createLocalInteractiveField2D({
+      kernel: INTERACTIVE_FIELD_KERNELS.ADVECT_DECAY,
+      resolution: 256,
+      worldSizeMeters: 32,
+      fogRecoverySeconds: 6.0,
+      windDir: [0.88, 0.47],
+      windSpeedMetersPerSec: 1.6,
+    });
+    const grassField = createLocalInteractiveField2D({
+      kernel: INTERACTIVE_FIELD_KERNELS.SPRING_DECAY,
+      resolution: 256,
+      worldSizeMeters: 32,
+      grassStiffness: 6.5,
+      grassDamping: 3.1,
+    });
+
+    const vfxPool = createSharedVfxPool({ maxSparks: 128, maxSmokePuffs: 32 });
+    const waterRendererFull = createSplineWaterRenderer({
+      qualityTier: WATER_QUALITY_TIERS.FULL,
+      interactiveField: waveField,
+      riverRibbonMeshes: terrain.riverRibbonMeshes,
+    });
+    const waterRendererPowerSave = createSplineWaterRenderer({
+      qualityTier: WATER_QUALITY_TIERS.POWER_SAVE_NO_NORMAL,
+      interactiveField: waveField,
+      riverRibbonMeshes: terrain.riverRibbonMeshes,
+    });
+    const splashSys = createWaterSplashSystem({
+      waveField,
+      sharedVfxPool: vfxPool,
+    });
+
+    const foliageScatterer = createProceduralFoliageScatterer({
+      maxRadiusMeters: 22,
+      fadeStartMeters: 18,
+      tileSizeMeters: 4,
+      instancesPerTile: 38,
+      maxInstances: 4096,
+      rubbleRatio: 0.08,
+      interactiveField: grassField,
+      windDir: [0.85, 0.52],
+      windStrength: 0.42,
+    });
+    foliageScatterer.updateAroundFocus({ x: 0, y: 0, z: 0 });
+
+    // ─── 2. 轻量 WebGL2 数学与着色器工具 ───
+    function compileShader(type, src) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        throw new Error(gl.getShaderInfoLog(sh) || 'Shader compile failed');
+      }
+      return sh;
+    }
+    function createProgram(vsSrc, fsSrc) {
+      const prog = gl.createProgram();
+      gl.attachShader(prog, compileShader(gl.VERTEX_SHADER, vsSrc));
+      gl.attachShader(prog, compileShader(gl.FRAGMENT_SHADER, fsSrc));
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+        throw new Error(gl.getProgramInfoLog(prog) || 'Program link failed');
+      }
+      return prog;
+    }
+
+    function mat4Perspective(fovRad, aspect, near, far) {
+      const f = 1 / Math.tan(fovRad * 0.5);
+      const nf = 1 / (near - far);
+      return new Float32Array([
+        f / aspect, 0, 0, 0,
+        0, f, 0, 0,
+        0, 0, (far + near) * nf, -1,
+        0, 0, 2 * far * near * nf, 0,
+      ]);
+    }
+    function mat4LookAt(eye, target, up) {
+      let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+      let zLen = Math.hypot(zx, zy, zz) || 1;
+      zx /= zLen; zy /= zLen; zz /= zLen;
+      let xx = up[1] * zz - up[2] * zy;
+      let xy = up[2] * zx - up[0] * zz;
+      let xz = up[0] * zy - up[1] * zx;
+      let xLen = Math.hypot(xx, xy, xz) || 1;
+      xx /= xLen; xy /= xLen; xz /= xLen;
+      const yx = zy * xz - zz * xy;
+      const yy = zz * xx - zx * xz;
+      const yz = zx * xy - zy * xx;
+      return new Float32Array([
+        xx, yx, zx, 0,
+        xy, yy, zy, 0,
+        xz, yz, zz, 0,
+        -(xx * eye[0] + xy * eye[1] + xz * eye[2]),
+        -(yx * eye[0] + yy * eye[1] + yz * eye[2]),
+        -(zx * eye[0] + zy * eye[1] + zz * eye[2]),
+        1,
+      ]);
+    }
+    function mat4Mul(a, b) {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c += 1) {
+        for (let r = 0; r < 4; r += 1) {
+          o[c * 4 + r] =
+            a[0 * 4 + r] * b[c * 4 + 0] +
+            a[1 * 4 + r] * b[c * 4 + 1] +
+            a[2 * 4 + r] * b[c * 4 + 2] +
+            a[3 * 4 + r] * b[c * 4 + 3];
+        }
+      }
+      return o;
+    }
+
+    // ─── 3. 三套真 WebGL2 着色器（水体 A/B、湿润 FT_PBR 角色/地形、踩草倒伏实例化草地） ───
+    const solidProg = createProgram(
+      `#version 300 es
+      precision highp float;
+      layout(location=0) in vec3 aPos;
+      layout(location=1) in vec3 aNormal;
+      uniform mat4 uViewProj;
+      uniform vec3 uOffset;
+      uniform vec3 uScale;
+      uniform float uModelHeight;
+      out vec3 vNormal;
+      out vec3 vWorldPos;
+      out float vLocalHeightNorm;
+      void main() {
+        vec3 lp = aPos * uScale;
+        vec3 wp = lp + uOffset;
+        vWorldPos = wp;
+        vNormal = normalize(aNormal);
+        vLocalHeightNorm = clamp((lp.y + uScale.y * 0.5) / max(0.01, uModelHeight), 0.0, 1.0);
+        gl_Position = uViewProj * vec4(wp, 1.0);
+      }`,
+      `#version 300 es
+      precision highp float;
+      in vec3 vNormal;
+      in vec3 vWorldPos;
+      in float vLocalHeightNorm;
+      uniform vec3 uAlbedo;
+      uniform float uRoughness;
+      uniform float uWetHeight;
+      uniform vec3 uCameraPos;
+      uniform vec3 uSunDir;
+      out vec4 fragColor;
+      void main() {
+        vec3 albedo = uAlbedo;
+        float rough = uRoughness;
+        // Phase F2 第3层 FT_PBR 0 开销湿润覆写：浸水线以下压暗 + Roughness=0.20 湿润反光
+        float wetMask = clamp(1.0 - smoothstep(uWetHeight - 0.06, uWetHeight + 0.02, vLocalHeightNorm), 0.0, 1.0);
+        wetMask *= smoothstep(0.0, 0.04, uWetHeight);
+        albedo *= mix(1.0, 0.62, wetMask);
+        rough = mix(rough, min(rough, 0.20), wetMask);
+
+        vec3 n = normalize(vNormal);
+        vec3 l = normalize(uSunDir);
+        vec3 v = normalize(uCameraPos - vWorldPos);
+        vec3 h = normalize(l + v);
+        float ndl = max(dot(n, l), 0.0);
+        float specPow = mix(120.0, 14.0, rough);
+        float specStrength = mix(1.35, 0.10, rough);
+        float spec = pow(max(dot(n, h), 0.0), specPow) * specStrength;
+        float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0) * (0.14 + wetMask * 0.45);
+        // 湿润水线亮边反馈
+        float wetLine = exp(-pow((vLocalHeightNorm - uWetHeight) / 0.022, 2.0)) * step(0.05, uWetHeight) * 0.22;
+        vec3 col = albedo * (0.28 + 0.85 * ndl) + vec3(0.95, 0.98, 1.0) * (spec + rim + wetLine);
+        fragColor = vec4(col, 1.0);
+      }`
+    );
+
+    const waterProg = createProgram(
+      `#version 300 es
+      precision highp float;
+      layout(location=0) in vec3 aPos;
+      uniform mat4 uViewProj;
+      out vec3 vWorldPos;
+      void main() {
+        vWorldPos = aPos;
+        gl_Position = uViewProj * vec4(aPos, 1.0);
+      }`,
+      `#version 300 es
+      precision highp float;
+      in vec3 vWorldPos;
+      uniform sampler2D uWaveTex;
+      uniform vec3 uCameraPos;
+      uniform vec3 uSunDir;
+      uniform float uTime;
+      uniform float uSplitX;
+      uniform float uResolutionX;
+      uniform float uFieldHalfSize;
+      out vec4 fragColor;
+      void main() {
+        bool isPowerSave = gl_FragCoord.x > uResolutionX * uSplitX;
+        vec2 uv = (vWorldPos.xz + vec2(uFieldHalfSize)) / (uFieldHalfSize * 2.0);
+        vec4 ws = texture(uWaveTex, clamp(uv, 0.0, 1.0));
+        float waveH = ws.r * 2.0 - 1.0;
+        vec2 waveGrad = ws.gb * 2.0 - 1.0;
+        float wakeFoam = ws.a;
+
+        // 河道对称深度曲线：中心 1.8m，两岸平滑归零
+        float bankDist = max(0.0, 8.2 - abs(vWorldPos.z));
+        float waterDepth = clamp(bankDist * 0.34, 0.0, 2.2);
+        float shoreAlpha = smoothstep(0.0, 0.24, waterDepth);
+        vec3 trans = exp(-vec3(0.68, 0.34, 0.24) * waterDepth);
+        vec3 body = mix(vec3(0.04, 0.14, 0.21), vec3(0.18, 0.49, 0.54), clamp(trans, 0.0, 1.0));
+        float shoreWave = 0.5 + 0.5 * sin(vWorldPos.x * 1.4 - uTime * 3.0 + sin(vWorldPos.z * 2.2));
+        float shoreFoam = (1.0 - smoothstep(0.02, 0.42, waterDepth)) * (0.55 + 0.45 * shoreWave);
+
+        vec3 viewDir = normalize(uCameraPos - vWorldPos);
+        vec3 sunDir = normalize(uSunDir);
+        vec3 col;
+
+        if (!isPowerSave) {
+          // 左屏：全血高配轨（双层错向滚动法线 + Wave 梯度法线折射与高光碎波 + 菲涅尔）
+          float n1x = sin(vWorldPos.x * 2.1 + uTime * 2.4) * cos(vWorldPos.z * 1.9 + uTime * 1.7);
+          float n1z = cos(vWorldPos.x * 1.8 - uTime * 1.9) * sin(vWorldPos.z * 2.3 + uTime * 2.1);
+          float n2x = sin(vWorldPos.x * 4.2 - uTime * 3.1) * 0.45;
+          float n2z = cos(vWorldPos.z * 3.9 + uTime * 2.7) * 0.45;
+          vec3 n = normalize(vec3((n1x + n2x) * 0.14 - waveGrad.x * 1.85, 1.0, (n1z + n2z) * 0.14 - waveGrad.y * 1.85));
+          float fresnel = 0.03 + 0.97 * pow(1.0 - clamp(dot(n, viewDir), 0.0, 1.0), 4.2);
+          vec3 halfV = normalize(sunDir + viewDir);
+          float spec = pow(max(dot(n, halfV), 0.0), 72.0) * (1.2 + length(waveGrad) * 2.4);
+          // 折射波纹亮带
+          float refractCaustic = max(0.0, waveH) * 0.45 + length(waveGrad) * 0.28;
+          vec3 lit = mix(body + vec3(0.08, 0.22, 0.24) * refractCaustic, vec3(0.54, 0.72, 0.85), fresnel * 0.72)
+                     + vec3(1.0, 0.96, 0.88) * spec * 1.25;
+          float foam = clamp(shoreFoam + wakeFoam * 0.95 + max(0.0, waveH) * 0.35, 0.0, 1.0);
+          col = mix(lit, vec3(0.92, 0.97, 1.0), foam);
+        } else {
+          // 右屏：省电无 normal 轨（0 次法线，Wave 梯度直接驱动连贯动态 V 字白沫与亮边）
+          float gMag = length(waveGrad);
+          float fresnelFlat = 0.03 + 0.97 * pow(1.0 - clamp(viewDir.y, 0.0, 1.0), 4.0);
+          float crest = clamp(max(0.0, waveH) * 0.75 + gMag * 0.7, 0.0, 0.65);
+          float wakeFoamPS = clamp(shoreFoam + wakeFoam * 1.45 + gMag * 0.95, 0.0, 1.0);
+          vec3 base = mix(body, vec3(0.50, 0.66, 0.78), fresnelFlat * 0.5) + vec3(0.32, 0.52, 0.60) * crest;
+          col = mix(base, vec3(0.94, 0.98, 1.0), wakeFoamPS);
+        }
+
+        // 中线分割标尺
+        if (abs(gl_FragCoord.x - uResolutionX * uSplitX) < 1.5) {
+          col = vec3(0.22, 0.75, 0.98);
+        }
+        fragColor = vec4(col, clamp(shoreAlpha * 0.92, 0.0, 0.96));
+      }`
+    );
+
+    const grassProg = createProgram(
+      `#version 300 es
+      precision highp float;
+      layout(location=0) in vec3 aBladePos;
+      layout(location=1) in vec4 aInstPosScale;
+      layout(location=2) in vec2 aInstBend;
+      uniform mat4 uViewProj;
+      uniform float uWindTime;
+      uniform vec2 uWindDir;
+      out float vHeight;
+      out float vBendMag;
+      void main() {
+        float h = clamp(aBladePos.y, 0.0, 1.0);
+        float flex = h * h;
+        vec3 base = aInstPosScale.xyz;
+        float sc = aInstPosScale.w;
+
+        float phase = dot(base.xz, uWindDir) * 0.34 - uWindTime * 2.4;
+        float gust = (sin(phase) * 0.65 + sin(phase * 1.8 + base.x * 0.2) * 0.35) * 0.32;
+        vec2 bend = aInstBend;
+        float bMag = clamp(length(bend), 0.0, 1.0);
+        vec2 dispXZ = bend * (0.95 * flex) + uWindDir * (gust * flex * (1.0 - bMag * 0.7));
+        float ySquash = 1.0 - (1.0 - sqrt(max(0.16, 1.0 - bMag * bMag * 0.84))) * flex;
+
+        vec3 wp = base + vec3(aBladePos.x * sc * 0.35 + dispXZ.x * sc, aBladePos.y * sc * 1.15 * ySquash, aBladePos.z * sc * 0.35 + dispXZ.y * sc);
+        vHeight = h;
+        vBendMag = bMag;
+        gl_Position = uViewProj * vec4(wp, 1.0);
+      }`,
+      `#version 300 es
+      precision highp float;
+      in float vHeight;
+      in float vBendMag;
+      out vec4 fragColor;
+      void main() {
+        vec3 rootCol = vec3(0.15, 0.22, 0.10);
+        vec3 tipCol = vec3(0.46, 0.62, 0.23);
+        vec3 trampledCol = vec3(0.58, 0.56, 0.22);
+        vec3 col = mix(rootCol, tipCol, vHeight);
+        col = mix(col, trampledCol, vBendMag * 0.58);
+        fragColor = vec4(col, 1.0);
+      }`
+    );
+
+    const splashProg = createProgram(
+      `#version 300 es
+      precision highp float;
+      layout(location=0) in vec4 aPosSize;
+      uniform mat4 uViewProj;
+      void main() {
+        gl_Position = uViewProj * vec4(aPosSize.xyz, 1.0);
+        gl_PointSize = clamp(aPosSize.w * 115.0 / max(1.0, gl_Position.w), 4.0, 26.0);
+      }`,
+      `#version 300 es
+      precision highp float;
+      out vec4 fragColor;
+      void main() {
+        vec2 c = gl_PointCoord * 2.0 - 1.0;
+        float r2 = dot(c, c);
+        if (r2 > 1.0) discard;
+        float alpha = (1.0 - r2) * 0.92;
+        fragColor = vec4(0.86, 0.96, 1.0, alpha);
+      }`
+    );
+
+    // ─── 4. 几何体缓冲（单位立方体、水面网格、草叶三角形、水珠粒子动态缓冲） ───
+    function createBoxVao() {
+      const verts = new Float32Array([
+        // +Z
+        -0.5,-0.5, 0.5, 0,0,1,  0.5,-0.5, 0.5, 0,0,1,  0.5, 0.5, 0.5, 0,0,1,
+        -0.5,-0.5, 0.5, 0,0,1,  0.5, 0.5, 0.5, 0,0,1, -0.5, 0.5, 0.5, 0,0,1,
+        // -Z
+         0.5,-0.5,-0.5, 0,0,-1, -0.5,-0.5,-0.5, 0,0,-1, -0.5, 0.5,-0.5, 0,0,-1,
+         0.5,-0.5,-0.5, 0,0,-1, -0.5, 0.5,-0.5, 0,0,-1,  0.5, 0.5,-0.5, 0,0,-1,
+        // +X
+         0.5,-0.5, 0.5, 1,0,0,  0.5,-0.5,-0.5, 1,0,0,  0.5, 0.5,-0.5, 1,0,0,
+         0.5,-0.5, 0.5, 1,0,0,  0.5, 0.5,-0.5, 1,0,0,  0.5, 0.5, 0.5, 1,0,0,
+        // -X
+        -0.5,-0.5,-0.5,-1,0,0, -0.5,-0.5, 0.5,-1,0,0, -0.5, 0.5, 0.5,-1,0,0,
+        -0.5,-0.5,-0.5,-1,0,0, -0.5, 0.5, 0.5,-1,0,0, -0.5, 0.5,-0.5,-1,0,0,
+        // +Y
+        -0.5, 0.5, 0.5, 0,1,0,  0.5, 0.5, 0.5, 0,1,0,  0.5, 0.5,-0.5, 0,1,0,
+        -0.5, 0.5, 0.5, 0,1,0,  0.5, 0.5,-0.5, 0,1,0, -0.5, 0.5,-0.5, 0,1,0,
+        // -Y
+        -0.5,-0.5,-0.5, 0,-1,0,  0.5,-0.5,-0.5, 0,-1,0,  0.5,-0.5, 0.5, 0,-1,0,
+        -0.5,-0.5,-0.5, 0,-1,0,  0.5,-0.5, 0.5, 0,-1,0, -0.5,-0.5, 0.5, 0,-1,0,
+      ]);
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const vbo = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+      gl.bindVertexArray(null);
+      return { vao, count: 36 };
+    }
+    const boxMesh = createBoxVao();
+
+    function createWaterPlaneVao() {
+      const segX = 48, segZ = 32;
+      const w = 32, d = 17.4;
+      const positions = [];
+      const indices = [];
+      for (let z = 0; z <= segZ; z += 1) {
+        for (let x = 0; x <= segX; x += 1) {
+          positions.push((x / segX - 0.5) * w, 0.0, (z / segZ - 0.5) * d);
+        }
+      }
+      for (let z = 0; z < segZ; z += 1) {
+        for (let x = 0; x < segX; x += 1) {
+          const i = z * (segX + 1) + x;
+          indices.push(i, i + segX + 1, i + 1, i + 1, i + segX + 1, i + segX + 2);
+        }
+      }
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const vbo = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(positions), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+      const ibo = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
+      gl.bindVertexArray(null);
+      return { vao, indexCount: indices.length };
+    }
+    const waterMesh = createWaterPlaneVao();
+
+    // 实例化草叶 VAO
+    const bladeVerts = new Float32Array([
+      -0.18, 0.0, 0.0,   0.18, 0.0, 0.0,   0.0, 1.0, 0.0,
+       0.0, 0.0, -0.18,  0.0, 0.0, 0.18,   0.0, 1.0, 0.0,
+    ]);
+    const grassVao = gl.createVertexArray();
+    gl.bindVertexArray(grassVao);
+    const bladeVbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, bladeVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, bladeVerts, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+
+    const grassPosVbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, grassPosVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, foliageScatterer.posScaleBuffer, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 16, 0);
+    gl.vertexAttribDivisor(1, 1);
+
+    const grassBendVbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, grassBendVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, foliageScatterer.bendVectorBuffer, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 8, 0);
+    gl.vertexAttribDivisor(2, 1);
+    gl.bindVertexArray(null);
+
+    // 水珠粒子缓冲
+    const splashData = new Float32Array(256 * 4);
+    const splashVao = gl.createVertexArray();
+    gl.bindVertexArray(splashVao);
+    const splashVbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, splashVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, splashData, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0);
+    gl.bindVertexArray(null);
+
+    // Wave 256×256 RGBA8 GPU 纹理
+    const waveTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, waveTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, waveField.syncRgba8UploadBuffer());
+
+    // 右上角 2D 预览 Canvas（实时展示 256×256 Wave / AdvectDecay / SpringDecay 滚动场）
+    const previewCanvas = document.getElementById('fogPreview');
+    const previewCtx = previewCanvas.getContext('2d');
+    const previewImg = previewCtx.createImageData(256, 256);
+
+    // ─── 5. 场景模式与驱动逻辑 ───
+    let currentMode = 'water_ab_wake_splash';
+    let simTime = 0;
+    let runnerT = 0;
+    let wetStateLeft = { wetHeight: 0.90, coolingBonusEligible: true };
+    let wetStateRight = { wetHeight: 0.0, coolingBonusEligible: false };
+
+    function setSceneMode(mode) {
+      currentMode = mode;
+      document.getElementById('btnWater').classList.toggle('active', mode === 'water_ab_wake_splash');
+      document.getElementById('btnWet').classList.toggle('active', mode === 'wetness_fade_compare');
+      document.getElementById('btnGrass').classList.toggle('active', mode === 'grass_bend_and_fog_field');
+
+      const bannerLeft = document.getElementById('bannerLeft');
+      const bannerRight = document.getElementById('bannerRight');
+      const wetBars = document.getElementById('wetBars');
+      const insetTitle = document.getElementById('insetTitle');
+
+      if (mode === 'water_ab_wake_splash') {
+        wetBars.style.display = 'none';
+        bannerLeft.textContent = '左屏：全血水体（双层滚动法线 + 折射碎波 + 3D抛物线水珠）';
+        bannerRight.textContent = '右屏：省电无Normal轨（0法线采样 · Wave梯度动态V字白沫）';
+        insetTitle.textContent = 'Wave 滚动场 (256×256 · <1MB)';
+        waveField.clear();
+        vfxPool.clearAll();
+        runnerT = 0;
+        for (let i = 0; i < 42; i += 1) stepSimulation(1 / 60);
+      } else if (mode === 'wetness_fade_compare') {
+        wetBars.style.display = 'block';
+        bannerLeft.textContent = '左侧：刚上岸 +0.5s（wetHeight=0.88 · Albedo压暗 + Roughness=0.20）';
+        bannerRight.textContent = '右侧：变干后 +10.0s（wetHeight=0.00 · 哑光常态 Roughness=0.78）';
+        insetTitle.textContent = 'Wave 岸线波动场 (256×256)';
+        // 用真实 WaterSplashSystem 计算 +0.5s vs +10s 湿润衰减
+        splashSys.updateActor({ id: 'demo_exo_wet', x: -3, z: 0, vx: 3.5, vz: 0, speed: 3.5, waterDepth: 0.9, unitHeight: 2.65, isExoskeleton: true, action: 'roll' }, 1 / 60);
+        for (let i = 0; i < 30; i += 1) {
+          wetStateLeft = splashSys.updateActor({ id: 'demo_exo_wet', x: -3, z: 4, waterDepth: 0, unitHeight: 2.65, isExoskeleton: true }, 1 / 60);
+        }
+        splashSys.updateActor({ id: 'demo_exo_dry', x: 3, z: 0, vx: 3.5, vz: 0, speed: 3.5, waterDepth: 0.9, unitHeight: 2.65, isExoskeleton: true, action: 'roll' }, 1 / 60);
+        for (let i = 0; i < 620; i += 1) {
+          wetStateRight = splashSys.updateActor({ id: 'demo_exo_dry', x: 3, z: 4, waterDepth: 0, unitHeight: 2.65, isExoskeleton: true }, 1 / 60);
+        }
+        document.getElementById('wetLeftFill').style.width = `${Math.round(wetStateLeft.wetHeight * 100)}%`;
+        document.getElementById('wetRightFill').style.width = `${Math.max(2, Math.round(wetStateRight.wetHeight * 100))}%`;
+        const pbrWet = evaluateWetnessPbrOverride({ baseAlbedo: [0.58, 0.52, 0.44], baseRoughness: 0.78, localHeightNorm: 0.25, wetHeight: wetStateLeft.wetHeight });
+        document.getElementById('wetLeftLabel').textContent = `左侧 (+0.5s) wetHeight=${wetStateLeft.wetHeight.toFixed(2)} | Rough=${pbrWet.roughness.toFixed(2)} (机甲10s/布衣6s)`;
+        document.getElementById('wetRightLabel').textContent = `右侧 (+10.0s) wetHeight=${wetStateRight.wetHeight.toFixed(2)} | Rough=0.78 (已变干)`;
+        document.getElementById('wetHookLabel').textContent = `RPG钩子：左侧 coolingBonusEligible=${wetStateLeft.coolingBonusEligible} | 右侧=${wetStateRight.coolingBonusEligible}`;
+      } else {
+        wetBars.style.display = 'none';
+        bannerLeft.textContent = '3D草海：SpringDecay 踩草顺向倒伏通道 + 弹性回弹（共享日式风浪）';
+        bannerRight.textContent = '右上实时预览：AdvectDecay 浓雾劈路 + 顺风 6s 自然回笼场';
+        insetTitle.textContent = 'AdvectDecay 浓雾劈路场 (256×256)';
+        grassField.clear();
+        fogField.clear();
+        runnerT = 0;
+        for (let i = 0; i < 68; i += 1) stepSimulation(1 / 60);
+      }
+    }
+
+    function stepSimulation(dt = 1 / 60) {
+      simTime += dt;
+      runnerT += dt;
+      waterRendererFull.update(dt);
+      waterRendererPowerSave.update(dt);
+
+      if (currentMode === 'water_ab_wake_splash') {
+        // 两侧各有一台外骨骼沿河疾跑，对称制造清晰 V 字尾迹与 4~12 颗飞溅水珠，方便左右屏直接 A/B 对比
+        const xL = -11.5 + ((runnerT * 5.2) % 10.5);
+        const zL = -1.6 + Math.sin(runnerT * 2.1) * 1.1;
+        const xR = 1.5 + ((runnerT * 5.2) % 10.5);
+        const zR = -1.6 + Math.sin(runnerT * 2.1) * 1.1;
+        splashSys.updateActor({ id: 'exo_left_ab', x: xL, z: zL, vx: 5.2, vz: 0.4, speed: 5.2, waterDepth: 0.82, waterY: 0, unitHeight: 2.65, isExoskeleton: true, action: 'stomp' }, dt);
+        splashSys.updateActor({ id: 'exo_right_ab', x: xR, z: zR, vx: 5.2, vz: 0.4, speed: 5.2, waterDepth: 0.82, waterY: 0, unitHeight: 2.65, isExoskeleton: true, action: 'stomp' }, dt);
+        waveField.step(dt);
+        vfxPool.update(dt);
+      } else if (currentMode === 'grass_bend_and_fog_field') {
+        const angle = runnerT * 1.15;
+        const gx = -9.0 + ((runnerT * 4.8) % 18.0);
+        const gz = Math.sin(angle) * 3.8;
+        const vx = 4.8;
+        const vz = Math.cos(angle) * 3.8 * 1.15;
+        grassField.injectImpulse({ worldX: gx, worldZ: gz, vx, vz, radiusMeters: 2.4, strength: 1.0 });
+        grassField.step(dt);
+        fogField.injectImpulse({ worldX: gx, worldZ: gz, vx, vz, radiusMeters: 2.9, strength: 1.0 });
+        fogField.step(dt);
+        foliageScatterer.setWindState({ windTime: simTime });
+        foliageScatterer.refreshGrassBendBuffer();
+      } else {
+        waveField.injectImpulse({ worldX: Math.sin(simTime) * 4, worldZ: 0, vx: 2.5, vz: 0, radiusMeters: 0.9, strength: 0.55 });
+        waveField.step(dt);
+      }
+    }
+
+    function updatePreviewCanvas() {
+      const targetField = currentMode === 'grass_bend_and_fog_field' ? fogField : waveField;
+      const rgba = targetField.syncRgba8UploadBuffer();
+      const dst = previewImg.data;
+      if (targetField.kernel === INTERACTIVE_FIELD_KERNELS.ADVECT_DECAY) {
+        for (let i = 0; i < 256 * 256; i += 1) {
+          // rgba[0] = clearance (0=浓雾, 255=劈开低密度通路), rgba[1] = 两侧推挤浓雾堆积
+          const carved = rgba[i * 4 + 0];
+          const rimPush = rgba[i * 4 + 1];
+          const density = 255 - carved;
+          dst[i * 4 + 0] = Math.min(255, Math.round(density * 0.24 + rimPush * 0.45 + carved * 0.10));
+          dst[i * 4 + 1] = Math.min(255, Math.round(density * 0.29 + rimPush * 0.42 + carved * 0.78));
+          dst[i * 4 + 2] = Math.min(255, Math.round(density * 0.35 + rimPush * 0.36 + carved * 0.96));
+          dst[i * 4 + 3] = 255;
+        }
+      } else {
+        for (let i = 0; i < 256 * 256; i += 1) {
+          // Wave: R=height(128=0), G=gradX(128=0), B=gradZ(128=0), A=foam(0=平静, 255=白沫)
+          const hDiff = Math.abs(rgba[i * 4 + 0] - 128) * 2;
+          const foam = rgba[i * 4 + 3];
+          dst[i * 4 + 0] = Math.min(255, Math.round(14 + foam * 0.88 + hDiff * 0.25));
+          dst[i * 4 + 1] = Math.min(255, Math.round(42 + hDiff * 0.55 + foam * 0.85));
+          dst[i * 4 + 2] = Math.min(255, Math.round(68 + hDiff * 0.75 + foam * 0.82));
+          dst[i * 4 + 3] = 255;
+        }
+      }
+      previewCtx.putImageData(previewImg, 0, 0);
+    }
+
+    function drawBox(vp, camPos, sunDir, offset, scale, albedo, roughness, wetHeight, modelHeight) {
+      gl.useProgram(solidProg);
+      gl.bindVertexArray(boxMesh.vao);
+      gl.uniformMatrix4fv(gl.getUniformLocation(solidProg, 'uViewProj'), false, vp);
+      gl.uniform3fv(gl.getUniformLocation(solidProg, 'uOffset'), offset);
+      gl.uniform3fv(gl.getUniformLocation(solidProg, 'uScale'), scale);
+      gl.uniform1f(gl.getUniformLocation(solidProg, 'uModelHeight'), modelHeight || scale[1]);
+      gl.uniform3fv(gl.getUniformLocation(solidProg, 'uAlbedo'), albedo);
+      gl.uniform1f(gl.getUniformLocation(solidProg, 'uRoughness'), roughness);
+      gl.uniform1f(gl.getUniformLocation(solidProg, 'uWetHeight'), wetHeight);
+      gl.uniform3fv(gl.getUniformLocation(solidProg, 'uCameraPos'), camPos);
+      gl.uniform3fv(gl.getUniformLocation(solidProg, 'uSunDir'), sunDir);
+      gl.drawArrays(gl.TRIANGLES, 0, boxMesh.count);
+    }
+
+    function drawExoskeletonFigure(vp, camPos, sunDir, cx, cy, cz, wetHeight, armorColor) {
+      // 2.65m 正典重装外骨骼（腿/胸甲/肩甲/头部），统一按 2.65m 高度评估湿润线
+      const mh = 2.65;
+      drawBox(vp, camPos, sunDir, [cx - 0.32, cy + 0.65, cz], [0.34, 1.3, 0.36], armorColor, 0.78, wetHeight, mh);
+      drawBox(vp, camPos, sunDir, [cx + 0.32, cy + 0.65, cz], [0.34, 1.3, 0.36], armorColor, 0.78, wetHeight, mh);
+      drawBox(vp, camPos, sunDir, [cx, cy + 1.72, cz], [1.05, 0.96, 0.62], [armorColor[0] * 1.08, armorColor[1] * 1.05, armorColor[2] * 0.98], 0.74, Math.max(0, (wetHeight - 0.45) / 0.55), 1.0);
+      drawBox(vp, camPos, sunDir, [cx - 0.74, cy + 1.85, cz], [0.42, 0.52, 0.48], [0.46, 0.42, 0.36], 0.76, Math.max(0, (wetHeight - 0.55) / 0.45), 1.0);
+      drawBox(vp, camPos, sunDir, [cx + 0.74, cy + 1.85, cz], [0.42, 0.52, 0.48], [0.46, 0.42, 0.36], 0.76, Math.max(0, (wetHeight - 0.55) / 0.45), 1.0);
+      drawBox(vp, camPos, sunDir, [cx, cy + 2.40, cz], [0.44, 0.42, 0.42], [0.22, 0.62, 0.78], 0.45, Math.max(0, (wetHeight - 0.80) / 0.20), 1.0);
+    }
+
+    function renderFrame() {
+      const w = canvas.width = Math.max(1, window.innerWidth);
+      const h = canvas.height = Math.max(1, window.innerHeight);
+      gl.viewport(0, 0, w, h);
+      gl.enable(gl.DEPTH_TEST);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+      const sunDir = [0.48, 0.76, 0.44];
+      let camPos = [0, 12.5, 16.5];
+      let camTarget = [0, 0.3, -0.5];
+
+      if (currentMode === 'wetness_fade_compare') {
+        gl.clearColor(0.11, 0.14, 0.18, 1);
+        camPos = [0, 3.1, 8.6];
+        camTarget = [0, 1.35, 0];
+      } else if (currentMode === 'grass_bend_and_fog_field') {
+        gl.clearColor(0.14, 0.19, 0.16, 1);
+        camPos = [0, 10.2, 14.5];
+        camTarget = [0, 0.2, 0];
+      } else {
+        gl.clearColor(0.08, 0.13, 0.19, 1);
+        camPos = [0, 11.8, 15.2];
+        camTarget = [0, 0.0, -0.8];
+      }
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      const proj = mat4Perspective((46 * Math.PI) / 180, w / h, 0.1, 140);
+      const view = mat4LookAt(camPos, camTarget, [0, 1, 0]);
+      const vp = mat4Mul(proj, view);
+
+      if (currentMode === 'water_ab_wake_splash') {
+        // 河床与南北废土河岸
+        drawBox(vp, camPos, sunDir, [0, -1.2, 0], [34, 0.8, 22], [0.22, 0.20, 0.16], 0.9, 0, 1);
+        drawBox(vp, camPos, sunDir, [0, 0.15, -10.8], [34, 1.8, 6.2], [0.36, 0.32, 0.24], 0.88, 0.25, 1.8);
+        drawBox(vp, camPos, sunDir, [0, 0.15, 10.8], [34, 1.8, 6.2], [0.36, 0.32, 0.24], 0.88, 0.25, 1.8);
+
+        // 左右两侧疾跑涉水外骨骼
+        const stL = splashSys.getActorState('exo_left_ab');
+        const stR = splashSys.getActorState('exo_right_ab');
+        const xL = -11.5 + ((runnerT * 5.2) % 10.5);
+        const zL = -1.6 + Math.sin(runnerT * 2.1) * 1.1;
+        const xR = 1.5 + ((runnerT * 5.2) % 10.5);
+        const zR = -1.6 + Math.sin(runnerT * 2.1) * 1.1;
+        drawExoskeletonFigure(vp, camPos, sunDir, xL, -0.5, zL, stL ? stL.wetHeight : 0.65, [0.58, 0.50, 0.39]);
+        drawExoskeletonFigure(vp, camPos, sunDir, xR, -0.5, zR, stR ? stR.wetHeight : 0.65, [0.58, 0.50, 0.39]);
+
+        // 上传 256×256 Wave 纹理并绘制 A/B 分屏深度水体
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, waveTex);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 256, gl.RGBA, gl.UNSIGNED_BYTE, waveField.syncRgba8UploadBuffer());
+
+        gl.useProgram(waterProg);
+        gl.bindVertexArray(waterMesh.vao);
+        gl.uniformMatrix4fv(gl.getUniformLocation(waterProg, 'uViewProj'), false, vp);
+        gl.uniform1i(gl.getUniformLocation(waterProg, 'uWaveTex'), 0);
+        gl.uniform3fv(gl.getUniformLocation(waterProg, 'uCameraPos'), camPos);
+        gl.uniform3fv(gl.getUniformLocation(waterProg, 'uSunDir'), sunDir);
+        gl.uniform1f(gl.getUniformLocation(waterProg, 'uTime'), simTime);
+        gl.uniform1f(gl.getUniformLocation(waterProg, 'uSplitX'), 0.5);
+        gl.uniform1f(gl.getUniformLocation(waterProg, 'uResolutionX'), w);
+        gl.uniform1f(gl.getUniformLocation(waterProg, 'uFieldHalfSize'), 16.0);
+        gl.drawElements(gl.TRIANGLES, waterMesh.indexCount, gl.UNSIGNED_SHORT, 0);
+
+        // 第 2 层：SharedVfxPool 3D 抛物线水珠飞溅软粒子
+        let pCount = 0;
+        const sparks = vfxPool.pools.additiveSparkPool;
+        for (let i = 0; i < sparks.length && pCount < 256; i += 1) {
+          const s = sparks[i];
+          if (!s.active) continue;
+          splashData[pCount * 4 + 0] = s.px;
+          splashData[pCount * 4 + 1] = s.py;
+          splashData[pCount * 4 + 2] = s.pz;
+          splashData[pCount * 4 + 3] = Math.max(0.12, s.scale * 1.4);
+          pCount += 1;
+        }
+        if (pCount > 0) {
+          gl.useProgram(splashProg);
+          gl.bindVertexArray(splashVao);
+          gl.bindBuffer(gl.ARRAY_BUFFER, splashVbo);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, splashData.subarray(0, pCount * 4));
+          gl.uniformMatrix4fv(gl.getUniformLocation(splashProg, 'uViewProj'), false, vp);
+          gl.drawArrays(gl.POINTS, 0, pCount);
+        }
+      } else if (currentMode === 'wetness_fade_compare') {
+        // 河岸石台背景与两台同源材质正典外骨骼：左=+0.5s湿润反光压暗，右=+10s哑光干燥
+        drawBox(vp, camPos, sunDir, [0, -0.25, 0], [18, 0.5, 10], [0.31, 0.28, 0.23], 0.86, 0.15, 1.0);
+        drawBox(vp, camPos, sunDir, [-2.2, 0.02, 0], [2.4, 0.08, 2.4], [0.16, 0.25, 0.30], 0.24, 0.95, 0.2);
+        drawBox(vp, camPos, sunDir, [2.2, 0.02, 0], [2.4, 0.08, 2.4], [0.36, 0.31, 0.25], 0.88, 0.0, 0.2);
+
+        drawExoskeletonFigure(vp, camPos, sunDir, -2.2, 0.05, 0, wetStateLeft.wetHeight, [0.64, 0.56, 0.45]);
+        drawExoskeletonFigure(vp, camPos, sunDir, 2.2, 0.05, 0, wetStateRight.wetHeight, [0.64, 0.56, 0.45]);
+      } else {
+        // 废土草海 + SpringDecay 踩草倒伏回弹通道
+        drawBox(vp, camPos, sunDir, [0, -0.25, 0], [42, 0.5, 42], [0.21, 0.24, 0.14], 0.92, 0, 1.0);
+
+        const angle = runnerT * 1.15;
+        const gx = -9.0 + ((runnerT * 4.8) % 18.0);
+        const gz = Math.sin(angle) * 3.8;
+        drawExoskeletonFigure(vp, camPos, sunDir, gx, 0.0, gz, 0.0, [0.62, 0.52, 0.38]);
+
+        const st = foliageScatterer.getStats();
+        gl.useProgram(grassProg);
+        gl.bindVertexArray(grassVao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, grassBendVbo);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, foliageScatterer.bendVectorBuffer.subarray(0, st.activeInstanceCount * 2));
+        gl.uniformMatrix4fv(gl.getUniformLocation(grassProg, 'uViewProj'), false, vp);
+        gl.uniform1f(gl.getUniformLocation(grassProg, 'uWindTime'), simTime);
+        gl.uniform2fv(gl.getUniformLocation(grassProg, 'uWindDir'), [0.85, 0.52]);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, st.activeInstanceCount);
+      }
+
+      updatePreviewCanvas();
+      updateHudText();
+    }
+
+    function getDiagnostics() {
+      const waveDiag = waveField.getDiagnostics();
+      const fogDiag = fogField.getDiagnostics();
+      const grassDiag = grassField.getDiagnostics();
+      const splashDiag = splashSys.getDiagnostics();
+      const foliageDiag = foliageScatterer.getDiagnostics();
+      return {
+        mode: currentMode,
+        backend: 'WebGL2',
+        interactiveFieldMemBytes: waveDiag.interactiveFieldMemBytes,
+        waveStepMs: waveDiag.waveStepMs,
+        fogStepMs: fogDiag.waveStepMs,
+        grassStepMs: grassDiag.waveStepMs,
+        waterSplashActiveParticles: splashDiag.waterSplashActiveParticles,
+        totalSplashParticlesEmitted: splashDiag.totalSplashParticlesEmitted,
+        grassBendActiveCells: foliageDiag.grassBendActiveCells,
+        bentGrassInstanceCount: foliageDiag.bentGrassInstanceCount,
+        activeFoliageInstances: foliageDiag.activeInstanceCount,
+        wetLeftHeight: wetStateLeft.wetHeight,
+        wetRightHeight: wetStateRight.wetHeight,
+        fullWaterDiag: waterRendererFull.getDiagnostics(),
+        powerSaveWaterDiag: waterRendererPowerSave.getDiagnostics(),
+      };
+    }
+
+    function updateHudText() {
+      const d = getDiagnostics();
+      document.getElementById('metrics').textContent =
+        `Backend: ${d.backend} | Mode: ${d.mode}\n` +
+        `Field2D(256×256): ${(d.interactiveFieldMemBytes / 1024).toFixed(1)} KB (<1MB) | step: ${d.waveStepMs.toFixed(3)} ms\n` +
+        `WaterSplash Pool: active=${d.waterSplashActiveParticles} | emitted=${d.totalSplashParticlesEmitted} (+0/+0 VRAM)\n` +
+        `GrassBend: activeCells=${d.grassBendActiveCells} | bentBlades=${d.bentGrassInstanceCount}/${d.activeFoliageInstances}`;
+    }
+
+    // 统一挂接 QA 诊断探针
+    window.__FT_QA_PROBE__ = {
+      getDiagnostics,
+    };
+    window.__phaseF2Demo = {
+      setSceneMode,
+      stepFrames(n = 8) {
+        for (let i = 0; i < n; i += 1) stepSimulation(1 / 60);
+        renderFrame();
+      },
+      getTelemetry: getDiagnostics,
+    };
+
+    document.getElementById('btnWater').addEventListener('click', () => { setSceneMode('water_ab_wake_splash'); renderFrame(); });
+    document.getElementById('btnWet').addEventListener('click', () => { setSceneMode('wetness_fade_compare'); renderFrame(); });
+    document.getElementById('btnGrass').addEventListener('click', () => { setSceneMode('grass_bend_and_fog_field'); renderFrame(); });
+
+    setSceneMode('water_ab_wake_splash');
+    renderFrame();
+
+    function loop() {
+      stepSimulation(1 / 60);
+      renderFrame();
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

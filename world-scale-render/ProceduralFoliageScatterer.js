@@ -100,6 +100,61 @@ fn evaluateEdgeFade(dist: f32, fadeStart: f32, maxRadius: f32) -> vec2<f32> {
 `;
 
 /**
+ * WebGL2 GLSL 300 es 踩草顺向倒伏回弹（LocalInteractiveField2D SpringDecay）+ Phase F1 共享风场（windDir + windTime）顶点偏移片段。
+ */
+export const GLSL300_FOLIAGE_BEND_AND_WIND_VERT_SNIPPET = /* glsl */ `
+vec3 applyFoliageBendAndWind(
+  vec3 localBladePos,
+  float bladeHeightNorm,
+  vec3 instanceWorldPos,
+  vec2 trampleBendXZ,
+  vec2 windDir,
+  float windTime,
+  float windStrength
+) {
+  float h = clamp(bladeHeightNorm, 0.0, 1.0);
+  float flex = h * h;
+  // 1. 共享 Phase F1 日式风浪相位（与地表草皮滚动风浪同源同向）
+  float wavePhase = dot(instanceWorldPos.xz, windDir) * 0.28 - windTime * 2.1;
+  float gust = (sin(wavePhase) * 0.65 + sin(wavePhase * 1.9 + instanceWorldPos.x * 0.13) * 0.35) * windStrength;
+  vec2 windOffset = windDir * (gust * 0.24 * flex);
+
+  // 2. LocalInteractiveField2D('SpringDecay') 角色/外骨骼/载具碾压顺向倒伏矢量
+  float bendMag = clamp(length(trampleBendXZ), 0.0, 1.0);
+  vec2 totalXZ = trampleBendXZ * (0.78 * flex) + windOffset * (1.0 - bendMag * 0.65);
+
+  // 3. 近似保持草叶弧长：倒伏越大，草尖高度按 sqrt(1 - bend^2) 压低贴地
+  float ySquash = 1.0 - (1.0 - sqrt(max(0.18, 1.0 - bendMag * bendMag * 0.82))) * flex;
+  return vec3(localBladePos.x + totalXZ.x, localBladePos.y * ySquash, localBladePos.z + totalXZ.y);
+}
+`;
+
+/**
+ * WebGPU WGSL 同源踩草倒伏回弹 + 共享风场顶点偏移片段。
+ */
+export const WGSL_FOLIAGE_BEND_AND_WIND_VERT_SNIPPET = /* wgsl */ `
+fn applyFoliageBendAndWind(
+  localBladePos: vec3<f32>,
+  bladeHeightNorm: f32,
+  instanceWorldPos: vec3<f32>,
+  trampleBendXZ: vec2<f32>,
+  windDir: vec2<f32>,
+  windTime: f32,
+  windStrength: f32
+) -> vec3<f32> {
+  let h = clamp(bladeHeightNorm, 0.0, 1.0);
+  let flex = h * h;
+  let wavePhase = dot(instanceWorldPos.xz, windDir) * 0.28 - windTime * 2.1;
+  let gust = (sin(wavePhase) * 0.65 + sin(wavePhase * 1.9 + instanceWorldPos.x * 0.13) * 0.35) * windStrength;
+  let windOffset = windDir * (gust * 0.24 * flex);
+  let bendMag = clamp(length(trampleBendXZ), 0.0, 1.0);
+  let totalXZ = trampleBendXZ * (0.78 * flex) + windOffset * (1.0 - bendMag * 0.65);
+  let ySquash = 1.0 - (1.0 - sqrt(max(0.18, 1.0 - bendMag * bendMag * 0.82))) * flex;
+  return vec3<f32>(localBladePos.x + totalXZ.x, localBladePos.y * ySquash, localBladePos.z + totalXZ.y);
+}
+`;
+
+/**
  * 创建 0~60m 零 GC 程序化植被与碎石散布器（支持 10,000+ 实例与 100m 原点漂移零跳跃）。
  */
 export function createProceduralFoliageScatterer(options = {}) {
@@ -134,12 +189,51 @@ export function createProceduralFoliageScatterer(options = {}) {
   const posScaleBuffer = new Float32Array(maxInstances * 4);       // [x, y, z, scale]
   const rotSinkAlphaTypeBuffer = new Float32Array(maxInstances * 4); // [rotY, heightSink, ditherAlpha, kind]
   const groundTintBuffer = new Float32Array(maxInstances * 3);     // [r, g, b]
+  const bendVectorBuffer = new Float32Array(maxInstances * 2);     // [bendX, bendZ]（Phase F2 SpringDecay 踩草倒伏回弹）
+
+  // Phase F2 可选踩草交互场绑定（零破坏向后兼容）与 Phase F1 共享风场参数
+  let interactiveField = options.interactiveField || null;
+  let windDirX = sanitizeFinite(options.windDir?.[0], 0.85);
+  let windDirZ = sanitizeFinite(options.windDir?.[1], 0.52);
+  const wLen = Math.hypot(windDirX, windDirZ);
+  if (wLen > 1e-5) {
+    windDirX /= wLen;
+    windDirZ /= wLen;
+  } else {
+    windDirX = 0.85;
+    windDirZ = 0.52;
+  }
+  let windTime = sanitizeFinite(options.windTime, 0);
+  let windStrength = Math.max(0, Math.min(2.0, sanitizeFinite(options.windStrength, 0.42)));
 
   let activeInstanceCount = 0;
   let grassCount = 0;
   let rubbleCount = 0;
   let excludedSkipCount = 0;
+  let bentGrassInstanceCount = 0;
   let lastBuildMs = 0;
+
+  function setInteractiveField(field) {
+    interactiveField = field || null;
+  }
+
+  function setWindState({ windDir, windTime: nextWindTime, windStrength: nextWindStrength } = {}) {
+    if (Array.isArray(windDir) && windDir.length >= 2) {
+      const dx = sanitizeFinite(windDir[0], windDirX);
+      const dz = sanitizeFinite(windDir[1], windDirZ);
+      const len = Math.hypot(dx, dz);
+      if (len > 1e-5) {
+        windDirX = dx / len;
+        windDirZ = dz / len;
+      }
+    }
+    if (nextWindTime !== undefined) {
+      windTime = sanitizeFinite(nextWindTime, windTime);
+    }
+    if (nextWindStrength !== undefined) {
+      windStrength = Math.max(0, Math.min(2.0, sanitizeFinite(nextWindStrength, windStrength)));
+    }
+  }
 
   function addExclusionRect(minX, maxX, minZ, maxZ) {
     // 转为当前逻辑坐标，后续漂移自动跟随
@@ -184,6 +278,8 @@ export function createProceduralFoliageScatterer(options = {}) {
     let gCnt = 0;
     let rCnt = 0;
     let skipped = 0;
+    let bentCnt = 0;
+    const hasGrassBendSampler = Boolean(interactiveField && typeof interactiveField.sampleGrassBend === 'function');
     const rngState = { s: 0 };
 
     for (let tz = minTz; tz <= maxTz && count < maxInstances; tz += 1) {
@@ -248,6 +344,17 @@ export function createProceduralFoliageScatterer(options = {}) {
           groundTintBuffer[tOff + 1] = tint[1];
           groundTintBuffer[tOff + 2] = tint[2];
 
+          const bOff = count * 2;
+          if (!isRubble && hasGrassBendSampler) {
+            const bend = interactiveField.sampleGrassBend(wx, wz);
+            bendVectorBuffer[bOff + 0] = bend.bendX;
+            bendVectorBuffer[bOff + 1] = bend.bendZ;
+            if (bend.bendMagnitude > 0.02) bentCnt += 1;
+          } else {
+            bendVectorBuffer[bOff + 0] = 0;
+            bendVectorBuffer[bOff + 1] = 0;
+          }
+
           count += 1;
           if (isRubble) rCnt += 1;
           else gCnt += 1;
@@ -259,6 +366,7 @@ export function createProceduralFoliageScatterer(options = {}) {
     grassCount = gCnt;
     rubbleCount = rCnt;
     excludedSkipCount = skipped;
+    bentGrassInstanceCount = bentCnt;
     lastBuildMs = nowFn() - t0;
 
     return {
@@ -266,10 +374,12 @@ export function createProceduralFoliageScatterer(options = {}) {
       grassCount,
       rubbleCount,
       excludedSkipCount,
+      bentGrassInstanceCount,
       elapsedMs: lastBuildMs,
       posScaleBuffer,
       rotSinkAlphaTypeBuffer,
       groundTintBuffer,
+      bendVectorBuffer,
     };
   }
 
@@ -291,7 +401,35 @@ export function createProceduralFoliageScatterer(options = {}) {
     }
   }
 
+  /**
+   * 仅原地刷新所有活跃草叶实例的倒伏矢量缓冲（不重建位置，零 GC，适配每帧与 SpringDecay 联动）。
+   */
+  function refreshGrassBendBuffer() {
+    let bentCnt = 0;
+    const hasGrassBendSampler = Boolean(interactiveField && typeof interactiveField.sampleGrassBend === 'function');
+    for (let i = 0; i < activeInstanceCount; i += 1) {
+      const pOff = i * 4;
+      const bOff = i * 2;
+      const isRubble = rotSinkAlphaTypeBuffer[pOff + 3] > 0.5;
+      if (!isRubble && hasGrassBendSampler) {
+        const bend = interactiveField.sampleGrassBend(posScaleBuffer[pOff + 0], posScaleBuffer[pOff + 2]);
+        bendVectorBuffer[bOff + 0] = bend.bendX;
+        bendVectorBuffer[bOff + 1] = bend.bendZ;
+        if (bend.bendMagnitude > 0.02) bentCnt += 1;
+      } else {
+        bendVectorBuffer[bOff + 0] = 0;
+        bendVectorBuffer[bOff + 1] = 0;
+      }
+    }
+    bentGrassInstanceCount = bentCnt;
+    return bentCnt;
+  }
+
   function getStats() {
+    const fieldDiag =
+      interactiveField && typeof interactiveField.getDiagnostics === 'function'
+        ? interactiveField.getDiagnostics()
+        : null;
     return {
       ...FOLIAGE_SCATTER_CONTRACT,
       maxRadiusMeters,
@@ -300,9 +438,17 @@ export function createProceduralFoliageScatterer(options = {}) {
       grassCount,
       rubbleCount,
       excludedSkipCount,
+      bentGrassInstanceCount,
+      grassBendActiveCells: fieldDiag ? fieldDiag.grassBendActiveCells : 0,
+      interactiveFieldConnected: Boolean(interactiveField),
+      windState: { windDir: [windDirX, windDirZ], windTime, windStrength },
       lastBuildMs,
       originOffset: { x: originShiftX, y: originShiftY, z: originShiftZ },
     };
+  }
+
+  function getDiagnostics() {
+    return getStats();
   }
 
   return {
@@ -315,14 +461,21 @@ export function createProceduralFoliageScatterer(options = {}) {
     posScaleBuffer,
     rotSinkAlphaTypeBuffer,
     groundTintBuffer,
+    bendVectorBuffer,
+    setInteractiveField,
+    setWindState,
+    refreshGrassBendBuffer,
     addExclusionRect,
     clearExclusionRects,
     updateAroundFocus,
     applyOriginShift,
     getStats,
+    getDiagnostics,
     shaders: {
       glsl300: GLSL300_FOLIAGE_DITHER_SNIPPET,
       wgsl: WGSL_FOLIAGE_SCATTER_SNIPPET,
+      glsl300BendAndWind: GLSL300_FOLIAGE_BEND_AND_WIND_VERT_SNIPPET,
+      wgslBendAndWind: WGSL_FOLIAGE_BEND_AND_WIND_VERT_SNIPPET,
     },
   };
 }

@@ -1,5 +1,6 @@
 // index.js — FTEngine 根级命名空间聚合导出入口（按需解耦导入，避免跨模块符号冲突）。
 
+export * as interactiveField from './interactive-field/index.js';
 export * as terrainSystem from './terrain-system/index.js';
 export * as terrainRvt from './terrain-rvt/index.js';
 export * as gpuDrivenRender from './gpu-driven-render/index.js';

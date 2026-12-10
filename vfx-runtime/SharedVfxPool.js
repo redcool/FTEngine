@@ -657,6 +657,80 @@ export function createSharedVfxPool(options = {}) {
   }
 
   /**
+   * Phase F2 第 2 层轻量化水花飞溅：复用既有预分配粒子池（0 运行期 GC，4 轮显存 +0/+0）。
+   * 严格节流：仅在疾跑 / 翻滚 / 正典 2.2~3.35m 外骨骼重踏 / 落弹时发射 4~12 颗抛物线柔边水珠软粒子。
+   */
+  function emitWaterSplash({
+    position = { x: 0, y: 0, z: 0 },
+    velocity = { x: 0, y: 0, z: 0 },
+    dropletCount = 6,
+    intensity = 1.0,
+    includeMist = false,
+    dropletColorHex = 0xdff4ff,
+    mistColorHex = 0xe8f6ff,
+    anchorKey = 'water_splash',
+  } = {}) {
+    const px = sanitizeFinite(position.x, 0);
+    const py = sanitizeFinite(position.y, 0);
+    const pz = sanitizeFinite(position.z, 0);
+    const vxBase = sanitizeFinite(velocity.x, 0);
+    const vzBase = sanitizeFinite(velocity.z, 0);
+    const clampedIntensity = clampScalar(sanitizeFinite(intensity, 1.0), 0.25, 2.5);
+
+    const rawCount = Math.max(0, Math.floor(sanitizeFinite(dropletCount, 6)));
+    if (rawCount <= 0) {
+      return { dropletsEmitted: 0, mistEmitted: 0, totalEmitted: 0 };
+    }
+    const targetDroplets = prefersReducedMotion
+      ? clampScalar(rawCount, 4, 6)
+      : clampScalar(rawCount, 4, 12);
+
+    let dropletsEmitted = 0;
+    for (let i = 0; i < targetDroplets; i += 1) {
+      const angle = (i / targetDroplets) * Math.PI * 2 + (rng() - 0.5) * 0.55;
+      const radialSpeed = (1.1 + rng() * 1.9) * clampedIntensity;
+      const upSpeed = (2.1 + rng() * 2.2) * Math.sqrt(clampedIntensity);
+      const slot = spawnSpark({
+        x: px + Math.cos(angle) * 0.16,
+        y: py + 0.04,
+        z: pz + Math.sin(angle) * 0.16,
+        vx: vxBase * 0.28 + Math.cos(angle) * radialSpeed,
+        vy: upSpeed,
+        vz: vzBase * 0.28 + Math.sin(angle) * radialSpeed,
+        gravity: 11.8,
+        lifetime: 0.34 + rng() * 0.22,
+        scale: 0.09 + rng() * 0.08,
+        colorHex: dropletColorHex,
+      });
+      if (slot) dropletsEmitted += 1;
+    }
+
+    let mistEmitted = 0;
+    if (includeMist && !prefersReducedMotion) {
+      const mistSlot = spawnSmokePuff({
+        x: px,
+        y: py + 0.08,
+        z: pz,
+        vx: vxBase * 0.15 + (rng() - 0.5) * 0.35,
+        vy: 0.75 * clampedIntensity,
+        vz: vzBase * 0.15 + (rng() - 0.5) * 0.35,
+        lifetime: 0.45,
+        scaleStart: 0.28,
+        scaleEnd: 0.92,
+        colorHex: mistColorHex,
+        anchorKey,
+      });
+      if (mistSlot) mistEmitted += 1;
+    }
+
+    return {
+      dropletsEmitted,
+      mistEmitted,
+      totalEmitted: dropletsEmitted + mistEmitted,
+    };
+  }
+
+  /**
    * 单入口帧推进：更新全部 5 池粒子、光束、光环与光柱，寿命到期自动回收到空闲槽（0 new/delete）。
    */
   function update(deltaSeconds) {
@@ -810,6 +884,7 @@ export function createSharedVfxPool(options = {}) {
     emitDamageSmoke,
     emitOverworldPreemptiveShot,
     emitSlashArc,
+    emitWaterSplash,
     update,
     applyOriginShift,
     clearAll,
