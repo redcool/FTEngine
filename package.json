@@ -1,0 +1,18 @@
+{
+  "name": "ft-engine",
+  "version": "0.0.1.24",
+  "description": "宽基组件化 Three.js 轻 3A 引擎构件库（WebGL2 保底 + WebGPU 增强双轨，运行期与开发期严格物理隔离）",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./ft-animation": "./ft-animation/index.js",
+    "./ft-editor": "./ft-editor/index.js",
+    "./box-render": "./box-render/index.js",
+    "./ft-pbr": "./ft-pbr/index.js",
+    "./terrain-system": "./terrain-system/index.js",
+    "./interactive-field": "./interactive-field/index.js",
+    "./world-overhead-ui": "./world-overhead-ui/index.js"
+  },
+  "private": true
+}

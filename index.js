@@ -1,5 +1,6 @@
-// index.js — FTEngine 根级命名空间聚合导出入口（按需解耦导入，避免跨模块符号冲突）。
+// index.js — FTEngine 根级运行期命名空间聚合导出入口（按需解耦导入，严禁静态引入开发态 ft-editor/ 以确保正式包 0 KB 物理剥离）。
 
+export * as ftAnimation from './ft-animation/index.js';
 export * as interactiveField from './interactive-field/index.js';
 export * as terrainSystem from './terrain-system/index.js';
 export * as terrainRvt from './terrain-rvt/index.js';

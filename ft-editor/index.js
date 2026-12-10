@@ -1,4 +1,4 @@
-// index.js — FTEngine/ft-editor 统一聚合导出入口（决策 #37 FTEditor Phase 1）。
+// index.js — FTEngine/ft-editor 统一聚合导出入口（决策 #37/#38/#46 FTEditor Phase 1 + v2.0 Stage 1）。
 
 export * from './EditorCommandStack.js';
 export * from './EditorCameraMath.js';
@@ -9,3 +9,10 @@ export * from './mountFtEditorIfDev.js';
 export * from './FtEditorViewportController.js';
 export * from './StoryEditorPanel.js';
 export * from './FtEditorWorkbench.js';
+export * from './EditorLayoutManager.js';
+export * from './FolderOutlinerState.js';
+export * from './MultiSceneWorldManager.js';
+export * from './PlayModeSessionManager.js';
+export * from './InspectorContextRegistry.js';
+export * from './AnimationTimelinePanel.js';
+export * from './FtEditorCommandBridge.js';

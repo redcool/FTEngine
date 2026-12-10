@@ -1,0 +1,937 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FTEditor v2.0 Stage 1 · 双布局 + UE 虚拟文件夹 + 混合多场景 + Play 单物 Apply + FTAnimation</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0e1319;
+      color: #e6ebf2;
+      font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+      font-size: 12px;
+      user-select: none;
+    }
+    #editorRoot {
+      width: 100vw;
+      height: 100vh;
+      display: grid;
+      grid-template-rows: 40px 1fr 196px;
+      grid-template-columns: 252px 1fr 296px;
+      background: #0f141c;
+    }
+    #editorRoot.agent-mode {
+      grid-template-rows: 34px 1fr;
+      grid-template-columns: 1fr;
+    }
+    #topbar {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0 10px;
+      background: #171e29;
+      border-bottom: 1px solid #2a3545;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+    #topbar.playing {
+      background: #3a2307;
+      border-bottom: 2px solid #f59e0b;
+    }
+    .brand {
+      font-weight: 700;
+      color: #38bdf8;
+      margin-right: 4px;
+    }
+    .sep {
+      width: 1px;
+      height: 18px;
+      background: #2e3b4e;
+      flex-shrink: 0;
+    }
+    .ft-ed-btn {
+      background: #202a38;
+      color: #dce4f0;
+      border: 1px solid #36455a;
+      border-radius: 4px;
+      padding: 3px 8px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .ft-ed-btn:hover { border-color: #38bdf8; }
+    .ft-ed-btn.active {
+      background: #0369a1;
+      border-color: #38bdf8;
+      color: #ffffff;
+    }
+    .ft-ed-btn.amber {
+      background: #451a03;
+      border-color: #f59e0b;
+      color: #fde68a;
+    }
+    .ft-ed-btn.green {
+      background: #064e3b;
+      border-color: #34d399;
+      color: #d1fae5;
+    }
+    .play-banner {
+      display: none;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: #f59e0b;
+      color: #111827;
+      font-weight: 700;
+      font-size: 11px;
+    }
+    #topbar.playing .play-banner { display: inline-block; }
+    .status-strip {
+      margin-left: auto;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+      color: #93c5fd;
+    }
+
+    #leftPane, #rightPane {
+      background: #141a23;
+      overflow-y: auto;
+      overflow-x: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    #leftPane { border-right: 1px solid #2a3545; }
+    #rightPane { border-left: 1px solid #2a3545; }
+    #editorRoot.agent-mode #leftPane,
+    #editorRoot.agent-mode #rightPane,
+    #editorRoot.agent-mode #bottomPane {
+      display: none;
+    }
+    .pane-head {
+      padding: 6px 10px;
+      background: #1a2230;
+      border-bottom: 1px solid #2a3545;
+      font-weight: 700;
+      font-size: 11.5px;
+      color: #7dd3fc;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .sec-title {
+      padding: 6px 10px 4px;
+      font-size: 10.5px;
+      color: #8ba0b8;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .scene-row, .tree-row {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 8px;
+      cursor: pointer;
+      border-left: 2px solid transparent;
+      font-size: 11.5px;
+    }
+    .scene-row:hover, .tree-row:hover { background: #1e2836; }
+    .scene-row.active-scene {
+      background: rgba(56, 189, 248, 0.14);
+      border-left-color: #38bdf8;
+    }
+    .tree-row.selected {
+      background: rgba(14, 165, 233, 0.24);
+      border-left-color: #38bdf8;
+      color: #ffffff;
+    }
+    .tree-row.folder { color: #fde68a; font-weight: 600; }
+    .tag {
+      margin-left: auto;
+      font-size: 10px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: #233042;
+      color: #93c5fd;
+    }
+    .mini-icon {
+      cursor: pointer;
+      opacity: 0.85;
+      font-size: 11px;
+      padding: 0 2px;
+    }
+    #viewportWrap {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0d131b;
+    }
+    #glCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    #viewportOverlay {
+      position: absolute;
+      left: 10px;
+      top: 10px;
+      background: rgba(12, 18, 26, 0.82);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+      line-height: 1.48;
+      color: #dbeafe;
+      pointer-events: none;
+    }
+    .insp-box {
+      padding: 8px 10px;
+      border-bottom: 1px solid #253041;
+    }
+    .insp-kv {
+      display: flex;
+      justify-content: space-between;
+      margin: 3px 0;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+    }
+    .ctx-btn-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin-top: 6px;
+    }
+    .ctx-btn {
+      text-align: left;
+      padding: 5px 8px;
+      border-radius: 5px;
+      background: #172a3d;
+      border: 1px solid #0ea5e9;
+      color: #bae6fd;
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    #bottomPane {
+      grid-column: 1 / -1;
+      background: #131922;
+      border-top: 1px solid #2a3545;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .ft-tl-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      background: #19212e;
+      border-bottom: 1px solid #2a3545;
+    }
+    .ft-tl-time {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+      color: #7dd3fc;
+    }
+    .ft-tl-select {
+      background: #101620;
+      color: #e2e8f0;
+      border: 1px solid #334155;
+      border-radius: 4px;
+      padding: 2px 6px;
+      font-size: 11px;
+    }
+    .ft-tl-body {
+      display: grid;
+      grid-template-columns: 1fr 232px;
+      flex: 1;
+      overflow: hidden;
+    }
+    .ft-tl-tracks {
+      overflow-y: auto;
+      padding: 6px 10px;
+    }
+    .ft-tl-row {
+      display: grid;
+      grid-template-columns: 196px 1fr;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 6px;
+      border-radius: 4px;
+      margin-bottom: 4px;
+      background: #18202c;
+      cursor: pointer;
+    }
+    .ft-tl-row.selected {
+      background: #1e2d40;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+    }
+    .ft-tl-label {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+      color: #e2e8f0;
+      display: flex;
+      justify-content: space-between;
+    }
+    .ft-tl-interp { color: #94a3b8; font-size: 10px; }
+    .ft-tl-lane {
+      position: relative;
+      height: 16px;
+      background: #0f151e;
+      border-radius: 3px;
+      border: 1px solid #263244;
+    }
+    .ft-tl-kf {
+      position: absolute;
+      top: 3px;
+      width: 9px;
+      height: 9px;
+      background: #f59e0b;
+      transform: translateX(-50%) rotate(45deg);
+      border: 1px solid #fef3c7;
+    }
+    .ft-tl-playhead {
+      position: absolute;
+      top: -2px;
+      bottom: -2px;
+      width: 2px;
+      background: #38bdf8;
+    }
+    .ft-tl-curve {
+      border-left: 1px solid #2a3545;
+      padding: 8px 10px;
+      background: #101620;
+    }
+    .ft-tl-curve-title {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 10.5px;
+      color: #93c5fd;
+      margin-bottom: 6px;
+    }
+    #searchInput {
+      margin: 6px 8px;
+      padding: 4px 7px;
+      background: #0d121a;
+      color: #e2e8f0;
+      border: 1px solid #334155;
+      border-radius: 4px;
+      font-size: 11px;
+    }
+  </style>
+</head>
+<body>
+  <div id="editorRoot">
+    <div id="topbar">
+      <span class="brand">FTEditor v2.0 Stage 1</span>
+      <div class="sep"></div>
+      <button class="ft-ed-btn active" id="btnHuman">Human 布局</button>
+      <button class="ft-ed-btn" id="btnAgent">Agent 布局 (&gt;=80%)</button>
+      <div class="sep"></div>
+      <button class="ft-ed-btn green" id="btnPlay">▶ Play</button>
+      <button class="ft-ed-btn" id="btnStop">⏹ Stop</button>
+      <span class="play-banner" id="playBanner">PLAYING（运行态改动默认不保存）</span>
+      <div class="sep"></div>
+      <button class="ft-ed-btn" id="btnUndo">↶ Undo</button>
+      <button class="ft-ed-btn" id="btnRedo">↷ Redo</button>
+      <span class="status-strip" id="topStatus">Initializing...</span>
+    </div>
+
+    <aside id="leftPane">
+      <div class="pane-head"><span>多场景 world.manifest</span><span id="activeSceneTag">village_core</span></div>
+      <div id="sceneList"></div>
+      <div class="pane-head" style="margin-top:4px;"><span>UE 虚拟文件夹大纲</span><span style="font-size:10px;color:#94a3b8;">零Transform</span></div>
+      <input id="searchInput" type="text" placeholder="过滤实体或文件夹..." />
+      <div id="outlinerList"></div>
+    </aside>
+
+    <main id="viewportWrap">
+      <canvas id="glCanvas"></canvas>
+      <div id="viewportOverlay">FTEditor WebGL2 Viewport</div>
+    </main>
+
+    <aside id="rightPane">
+      <div class="pane-head"><span>FTInspector</span><span id="inspModeTag">EDIT</span></div>
+      <div id="inspectorBody"></div>
+    </aside>
+
+    <section id="bottomPane">
+      <div class="pane-head"><span>FTAnimation 通用属性时间轴（独立运行期 ft-animation/）</span><span style="font-size:10.5px;color:#34d399;">0 KB 剥离后正式包照常播放</span></div>
+      <div id="timelineMount" style="display:flex;flex-direction:column;flex:1;overflow:hidden;"></div>
+    </section>
+  </div>
+
+  <script type="module">
+    import {
+      FT_ANIMATION_INTERPOLATIONS,
+      FT_ANIMATION_LOOP_MODES,
+      FT_ANIMATION_VALUE_TYPES,
+      createFtAnimationTargetBinder,
+    } from '../ft-animation/index.js';
+    import {
+      EDITOR_LAYOUT_PRESETS,
+      SUB_SCENE_KINDS,
+      createEditorCommandStack,
+      createEditorSaveBridge,
+      createEditorLayoutManager,
+      createFolderOutlinerState,
+      createMultiSceneWorldManager,
+      createPlayModeSessionManager,
+      createInspectorContextRegistry,
+      createAnimationTimelineState,
+      renderAnimationTimelinePanel,
+      createFtEditorCommandBridge,
+    } from '../ft-editor/index.js';
+
+    // ─── 1. 初始化 Stage 1 全部模块 ───
+    const commandStack = createEditorCommandStack();
+    const saveBridge = createEditorSaveBridge();
+    const layoutManager = createEditorLayoutManager({ locationSearch: window.location.search });
+    const contextRegistry = createInspectorContextRegistry();
+    contextRegistry.registerContextAction({
+      id: 'open_daytime_stage2',
+      label: 'DayTime / Weather 曲线预留口 (Stage 2) ↗',
+      targetEditor: 'daytime',
+      stageTag: 'stage2',
+      matches: (ent) => ent.type === 'light',
+    });
+
+    const outliner = createFolderOutlinerState();
+    const worldManager = createMultiSceneWorldManager();
+
+    const demoManifest = {
+      version: 1,
+      worldId: 'steelbone_valley',
+      chunkSizeMeters: 200,
+      subScenes: [
+        { id: 'base_terrain', name: '共享地形与光照', kind: SUB_SCENE_KINDS.BASE, path: 'content/data/scenes/base_terrain.scene.json' },
+        { id: 'village_core', name: '钢骨村核心区', kind: SUB_SCENE_KINDS.SEMANTIC, path: 'content/data/scenes/village_core.scene.json' },
+        { id: 'chunk_1_0', name: '东翼废墟 Chunk(1,0)', kind: SUB_SCENE_KINDS.CHUNK, path: 'content/data/scenes/chunk_1_0.scene.json', chunkCoord: [1, 0] },
+      ],
+    };
+
+    const initialSceneData = {
+      base_terrain: {
+        entities: [
+          {
+            id: 'sun_rig',
+            name: '主太阳光 (DayTime 曲线)',
+            type: 'light',
+            folderId: 'folder_lights',
+            animationClipId: 'anim_courtyard_cycle',
+            transform: { position: [125410.0, 14.0, -98780.0], rotation: [0, 0, 0], scale: [1, 1, 1] },
+            components: { light: { intensity: 1.15, color: [1.0, 0.92, 0.78] } },
+          },
+        ],
+      },
+      village_core: {
+        entities: [
+          {
+            id: 'lift_platform',
+            name: '货运升降台 (FTAnimation)',
+            type: 'building',
+            folderId: 'folder_buildings',
+            prefabId: 'pf_cargo_lift',
+            animationClipId: 'anim_courtyard_cycle',
+            transform: { position: [125400.0, 0.6, -98800.0], rotation: [0, 0, 0], scale: [3.2, 0.6, 3.2] },
+            components: { prefab: 'pf_cargo_lift', ftAnimation: 'anim_courtyard_cycle' },
+          },
+          {
+            id: 'watchtower_b05',
+            name: 'B05 瞭望哨塔',
+            type: 'building',
+            folderId: 'folder_buildings',
+            prefabId: 'pf_watchtower',
+            storyId: 'story_ch1_b05',
+            transform: { position: [125394.0, 2.2, -98805.0], rotation: [0, 0, 0], scale: [2.6, 4.4, 2.6] },
+            components: { prefab: 'pf_watchtower', storyTrigger: 'story_ch1_b05' },
+          },
+          {
+            id: 'crate_fuel',
+            name: '补给燃料箱 (可 Play Apply)',
+            type: 'prop',
+            folderId: 'folder_props',
+            prefabId: 'pf_fuel_crate',
+            transform: { position: [125404.5, 0.65, -98797.5], rotation: [0, 0, 0], scale: [1.3, 1.3, 1.3] },
+            components: { prefab: 'pf_fuel_crate', physics: 'dynamic_box' },
+          },
+        ],
+      },
+      chunk_1_0: {
+        entities: [
+          {
+            id: 'ruin_arch_east',
+            name: '东翼废墟钢架',
+            type: 'building',
+            folderId: 'folder_buildings',
+            prefabId: 'pf_ruin_arch',
+            transform: { position: [125406.5, 1.8, -98806.5], rotation: [0, 0, 0], scale: [2.4, 3.6, 1.6] },
+            components: { prefab: 'pf_ruin_arch' },
+          },
+        ],
+      },
+    };
+
+    worldManager.loadManifest(demoManifest, initialSceneData);
+    worldManager.setFloatingOrigin(125400.0, 0.0, -98800.0);
+    worldManager.setActiveScene('village_core');
+    for (const ent of worldManager.getAllEntities()) outliner.registerEntity(ent);
+
+    // 独立运行期 FTAnimation 绑定目标（与场景实体和光照实时联动）
+    const animatedRuntime = {
+      liftY: 0.6,
+      sunColor: [0.98, 0.92, 0.80],
+      sunElevation: 0.72,
+      beaconGlow: 0.35,
+    };
+    const animBinder = createFtAnimationTargetBinder(animatedRuntime, {
+      'lift.position.y': (val) => {
+        animatedRuntime.liftY = val;
+        const found = worldManager.findEntity('lift_platform');
+        if (found) found.entity.transform.position[1] = val;
+      },
+      'sun.color': (r, g, b) => {
+        animatedRuntime.sunColor[0] = r;
+        animatedRuntime.sunColor[1] = g;
+        animatedRuntime.sunColor[2] = b;
+      },
+      'sun.elevation': (val) => {
+        animatedRuntime.sunElevation = val;
+      },
+      'beacon.emissive': (val) => {
+        animatedRuntime.beaconGlow = val;
+      },
+    });
+
+    const demoClip = {
+      version: 1,
+      animId: 'anim_courtyard_cycle',
+      name: '钢骨村升降台 + 暮光光影轨道',
+      duration: 4.0,
+      loopMode: FT_ANIMATION_LOOP_MODES.LOOP,
+      tracks: [
+        {
+          id: 'tr_lift_y',
+          targetPath: 'lift.position.y',
+          valueType: FT_ANIMATION_VALUE_TYPES.NUMBER,
+          interpolation: FT_ANIMATION_INTERPOLATIONS.CUBIC_BEZIER,
+          keyframes: [
+            { time: 0.0, value: 0.6, bezier: [0.42, 0, 0.58, 1] },
+            { time: 2.0, value: 3.4, bezier: [0.42, 0, 0.58, 1] },
+            { time: 4.0, value: 0.6, bezier: [0.42, 0, 0.58, 1] },
+          ],
+        },
+        {
+          id: 'tr_sun_color',
+          targetPath: 'sun.color',
+          valueType: FT_ANIMATION_VALUE_TYPES.COLOR,
+          interpolation: FT_ANIMATION_INTERPOLATIONS.LINEAR,
+          keyframes: [
+            { time: 0.0, value: '#e8f1ff' },
+            { time: 2.0, value: '#ff9e4a' },
+            { time: 4.0, value: '#e8f1ff' },
+          ],
+        },
+        {
+          id: 'tr_beacon_emissive',
+          targetPath: 'beacon.emissive',
+          valueType: FT_ANIMATION_VALUE_TYPES.NUMBER,
+          interpolation: FT_ANIMATION_INTERPOLATIONS.HERMITE,
+          keyframes: [
+            { time: 0.0, value: 0.25, outTangent: 1.0 },
+            { time: 2.0, value: 1.0, inTangent: 0.0, outTangent: 0.0 },
+            { time: 4.0, value: 0.25, inTangent: -1.0 },
+          ],
+        },
+      ],
+      events: [{ time: 2.0, name: 'lift_top_lock', payload: { floor: 2 } }],
+    };
+
+    const timelineState = createAnimationTimelineState({
+      initialClip: demoClip,
+      binder: animBinder,
+      commandStack,
+      saveBridge,
+      targetPath: 'content/data/animations/courtyard_cycle.anim.json',
+    });
+
+    const playSession = createPlayModeSessionManager({
+      captureWorldSnapshot: () => ({
+        entities: worldManager.getAllEntities().map((e) => JSON.parse(JSON.stringify(e))),
+      }),
+      restoreWorldSnapshot: (snap) => {
+        for (const e of snap.entities) {
+          worldManager.updateEntity(e.id, e);
+        }
+      },
+      captureEntityState: (id) => {
+        const found = worldManager.findEntity(id);
+        return found ? JSON.parse(JSON.stringify(found.entity)) : null;
+      },
+      applyEntityState: (id, st) => {
+        worldManager.updateEntity(id, st);
+      },
+      commandStack,
+    });
+
+    let activeCameraPreset = 'perspective';
+    let lastContextNotice = '';
+    const bridge = createFtEditorCommandBridge({
+      layoutManager,
+      worldManager,
+      outlinerState: outliner,
+      playSessionManager: playSession,
+      timelineState,
+      commandStack,
+      saveBridge,
+      contextRegistry,
+      attachToWindow: true,
+      viewportCallbacks: {
+        onLayoutChanged: () => syncUi(),
+        onScenesChanged: () => syncUi(),
+        onSelectionChanged: () => syncUi(),
+        onAnimationSeek: () => syncUi(),
+        onCameraPreset: (p) => { activeCameraPreset = p; syncUi(); },
+        onPlayStateChanged: () => syncUi(),
+        onApplyMarked: () => syncUi(),
+      },
+    });
+
+    // ─── 2. 真 WebGL2 3D 视口渲染器 ───
+    const canvas = document.getElementById('glCanvas');
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, depth: true });
+    if (!gl) throw new Error('WebGL2 context required');
+
+    function compileShader(type, src) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh) || 'shader err');
+      return sh;
+    }
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compileShader(gl.VERTEX_SHADER, `#version 300 es
+      precision highp float;
+      layout(location=0) in vec3 aPos;
+      layout(location=1) in vec3 aNormal;
+      uniform mat4 uViewProj;
+      uniform vec3 uOffset;
+      uniform vec3 uScale;
+      out vec3 vNormal;
+      out vec3 vWorldPos;
+      void main() {
+        vec3 wp = aPos * uScale + uOffset;
+        vWorldPos = wp;
+        vNormal = normalize(aNormal);
+        gl_Position = uViewProj * vec4(wp, 1.0);
+      }`));
+    gl.attachShader(prog, compileShader(gl.FRAGMENT_SHADER, `#version 300 es
+      precision highp float;
+      in vec3 vNormal;
+      in vec3 vWorldPos;
+      uniform vec3 uAlbedo;
+      uniform vec3 uEmissive;
+      uniform vec3 uSunColor;
+      uniform vec3 uSunDir;
+      uniform float uGridOn;
+      out vec4 fragColor;
+      void main() {
+        vec3 n = normalize(vNormal);
+        float ndl = max(dot(n, normalize(uSunDir)), 0.0);
+        vec3 base = uAlbedo;
+        if (uGridOn > 0.5) {
+          vec2 g = abs(fract(vWorldPos.xz * 0.5 - 0.5) - 0.5) / 0.04;
+          float line = 1.0 - min(min(g.x, g.y), 1.0);
+          base = mix(base, vec3(0.24, 0.42, 0.58), clamp(line * 0.45, 0.0, 0.45));
+        }
+        vec3 col = base * (vec3(0.24, 0.28, 0.34) + uSunColor * (0.85 * ndl)) + uEmissive;
+        fragColor = vec4(col, 1.0);
+      }`));
+    gl.linkProgram(prog);
+
+    const boxVerts = new Float32Array([
+      -0.5,-0.5, 0.5, 0,0,1,  0.5,-0.5, 0.5, 0,0,1,  0.5, 0.5, 0.5, 0,0,1,
+      -0.5,-0.5, 0.5, 0,0,1,  0.5, 0.5, 0.5, 0,0,1, -0.5, 0.5, 0.5, 0,0,1,
+       0.5,-0.5,-0.5, 0,0,-1, -0.5,-0.5,-0.5, 0,0,-1, -0.5, 0.5,-0.5, 0,0,-1,
+       0.5,-0.5,-0.5, 0,0,-1, -0.5, 0.5,-0.5, 0,0,-1,  0.5, 0.5,-0.5, 0,0,-1,
+       0.5,-0.5, 0.5, 1,0,0,  0.5,-0.5,-0.5, 1,0,0,  0.5, 0.5,-0.5, 1,0,0,
+       0.5,-0.5, 0.5, 1,0,0,  0.5, 0.5,-0.5, 1,0,0,  0.5, 0.5, 0.5, 1,0,0,
+      -0.5,-0.5,-0.5,-1,0,0, -0.5,-0.5, 0.5,-1,0,0, -0.5, 0.5, 0.5,-1,0,0,
+      -0.5,-0.5,-0.5,-1,0,0, -0.5, 0.5, 0.5,-1,0,0, -0.5, 0.5,-0.5,-1,0,0,
+      -0.5, 0.5, 0.5, 0,1,0,  0.5, 0.5, 0.5, 0,1,0,  0.5, 0.5,-0.5, 0,1,0,
+      -0.5, 0.5, 0.5, 0,1,0,  0.5, 0.5,-0.5, 0,1,0, -0.5, 0.5,-0.5, 0,1,0,
+      -0.5,-0.5,-0.5, 0,-1,0,  0.5,-0.5,-0.5, 0,-1,0,  0.5,-0.5, 0.5, 0,-1,0,
+      -0.5,-0.5,-0.5, 0,-1,0,  0.5,-0.5, 0.5, 0,-1,0, -0.5,-0.5, 0.5, 0,-1,0,
+    ]);
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const vbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, boxVerts, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+    gl.bindVertexArray(null);
+
+    function mat4Perspective(fovRad, aspect, near, far) {
+      const f = 1 / Math.tan(fovRad * 0.5);
+      const nf = 1 / (near - far);
+      return new Float32Array([f / aspect,0,0,0, 0,f,0,0, 0,0,(far+near)*nf,-1, 0,0,2*far*near*nf,0]);
+    }
+    function mat4LookAt(eye, target, up) {
+      let zx = eye[0]-target[0], zy = eye[1]-target[1], zz = eye[2]-target[2];
+      const zl = Math.hypot(zx,zy,zz)||1; zx/=zl; zy/=zl; zz/=zl;
+      let xx = up[1]*zz - up[2]*zy, xy = up[2]*zx - up[0]*zz, xz = up[0]*zy - up[1]*zx;
+      const xl = Math.hypot(xx,xy,xz)||1; xx/=xl; xy/=xl; xz/=xl;
+      const yx = zy*xz - zz*xy, yy = zz*xx - zx*xz, yz = zx*xy - zy*xx;
+      return new Float32Array([
+        xx,yx,zx,0, xy,yy,zy,0, xz,yz,zz,0,
+        -(xx*eye[0]+xy*eye[1]+xz*eye[2]), -(yx*eye[0]+yy*eye[1]+yz*eye[2]), -(zx*eye[0]+zy*eye[1]+zz*eye[2]), 1
+      ]);
+    }
+    function mat4Mul(a, b) {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c += 1) {
+        for (let r = 0; r < 4; r += 1) {
+          o[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
+        }
+      }
+      return o;
+    }
+
+    let lastDrawCalls = 0;
+    function renderViewport() {
+      const rect = document.getElementById('viewportWrap').getBoundingClientRect();
+      const w = canvas.width = Math.max(2, Math.round(rect.width));
+      const h = canvas.height = Math.max(2, Math.round(rect.height));
+      gl.viewport(0, 0, w, h);
+      gl.enable(gl.DEPTH_TEST);
+
+      const sunCol = animatedRuntime.sunColor;
+      gl.clearColor(sunCol[0] * 0.14, sunCol[1] * 0.16, sunCol[2] * 0.22, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      const eye = activeCameraPreset === 'top' ? [0, 22, 0.1] : [11.5, 9.2, 13.5];
+      const vp = mat4Mul(mat4Perspective((46 * Math.PI) / 180, w / h, 0.2, 160), mat4LookAt(eye, [0, 1.4, -1.5], [0, 1, 0]));
+      const sunDir = [0.45, 0.72, 0.48];
+      let draws = 0;
+
+      const draw = (offset, scale, albedo, emissive = [0, 0, 0], gridOn = 0) => {
+        gl.useProgram(prog);
+        gl.bindVertexArray(vao);
+        gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'uViewProj'), false, vp);
+        gl.uniform3fv(gl.getUniformLocation(prog, 'uOffset'), offset);
+        gl.uniform3fv(gl.getUniformLocation(prog, 'uScale'), scale);
+        gl.uniform3fv(gl.getUniformLocation(prog, 'uAlbedo'), albedo);
+        gl.uniform3fv(gl.getUniformLocation(prog, 'uEmissive'), emissive);
+        gl.uniform3fv(gl.getUniformLocation(prog, 'uSunColor'), sunCol);
+        gl.uniform3fv(gl.getUniformLocation(prog, 'uSunDir'), sunDir);
+        gl.uniform1f(gl.getUniformLocation(prog, 'uGridOn'), gridOn);
+        gl.drawArrays(gl.TRIANGLES, 0, 36);
+        draws += 1;
+      };
+
+      // 废土网格地面
+      draw([0, -0.25, -2], [30, 0.5, 30], [0.20, 0.23, 0.26], [0, 0, 0], 1);
+
+      // 按多场景可见性 + UE 文件夹可见性渲染实体
+      const diag = bridge.getDiagnostics(window.innerWidth, window.innerHeight);
+      const pendingApplies = new Set(playSession.getState().pendingApplyIds);
+      for (const ent of worldManager.getAllEntities({ onlyVisibleScenes: true })) {
+        if (!outliner.isEntityEffectivelyVisible(ent.id)) continue;
+        const rPos = worldManager.getEntityRenderPosition(ent.id);
+        const isSel = ent.id === diag.selectedEntityId;
+        const isMarked = pendingApplies.has(ent.id);
+
+        if (ent.id === 'sun_rig') {
+          draw([rPos[0] * 0.4, 7.8, rPos[2] * 0.4], [1.1, 1.1, 1.1], sunCol, [sunCol[0] * 0.7, sunCol[1] * 0.55, sunCol[2] * 0.3]);
+          continue;
+        }
+        let col = ent.id === 'lift_platform' ? [0.28, 0.54, 0.68] : ent.id === 'crate_fuel' ? [0.76, 0.46, 0.22] : [0.46, 0.43, 0.38];
+        let em = isMarked
+          ? [0.18, 0.48, 0.22]
+          : isSel
+            ? [0.10, 0.28, 0.40]
+            : ent.id === 'lift_platform'
+              ? [0.06, 0.22 * animatedRuntime.beaconGlow, 0.34 * animatedRuntime.beaconGlow]
+              : [0, 0, 0];
+        draw(rPos, ent.transform.scale, col, em);
+        if (ent.id === 'lift_platform') {
+          // 升降台中心能源柱（随 beacon.emissive 轨道脉冲发光）
+          draw([rPos[0], rPos[1] + 0.85, rPos[2]], [0.65, 1.1, 0.65], [0.22, 0.72, 0.88], [0.15 * animatedRuntime.beaconGlow, 0.55 * animatedRuntime.beaconGlow, 0.75 * animatedRuntime.beaconGlow]);
+        }
+      }
+      lastDrawCalls = draws;
+
+      const metrics = layoutManager.getMetrics(window.innerWidth, window.innerHeight);
+      const domViewportRatio = (w * h) / Math.max(1, window.innerWidth * window.innerHeight);
+      const pSt = timelineState.player.getState();
+      document.getElementById('topStatus').textContent =
+        `Scene:${worldManager.activeSceneId} | Layout:${layoutManager.getState().preset.toUpperCase()} (${(domViewportRatio * 100).toFixed(1)}%) | DC:${lastDrawCalls} | t=${pSt.currentTime.toFixed(2)}s | ${playSession.isPlaying() ? 'PLAY' : 'EDIT'}`;
+      document.getElementById('viewportOverlay').textContent =
+        `Layout: ${layoutManager.getState().preset} | Viewport: ${w}×${h} (${(domViewportRatio * 100).toFixed(1)}% >= 80%)\n` +
+        `FloatingOrigin(FP64): [125400, 0, -98800] | LiftY: ${animatedRuntime.liftY.toFixed(2)}m | Play: ${playSession.isPlaying() ? 'ON' : 'OFF'}\n` +
+        `Pending Apply-to-Edit: [${playSession.getState().pendingApplyIds.join(', ') || 'none'}]`;
+    }
+
+    // ─── 3. UI 同步 ───
+    function syncUi() {
+      const root = document.getElementById('editorRoot');
+      const preset = layoutManager.getState().preset;
+      root.classList.toggle('agent-mode', preset === EDITOR_LAYOUT_PRESETS.AGENT);
+      document.getElementById('btnHuman').classList.toggle('active', preset === EDITOR_LAYOUT_PRESETS.HUMAN);
+      document.getElementById('btnAgent').classList.toggle('active', preset === EDITOR_LAYOUT_PRESETS.AGENT);
+
+      const isPlaying = playSession.isPlaying();
+      document.getElementById('topbar').classList.toggle('playing', isPlaying);
+      document.getElementById('inspModeTag').textContent = isPlaying ? 'PLAY (TMP)' : 'EDIT';
+      document.getElementById('activeSceneTag').textContent = worldManager.activeSceneId || '-';
+
+      // 多场景列表
+      const worldSum = worldManager.getWorldSummary();
+      const sceneListEl = document.getElementById('sceneList');
+      sceneListEl.innerHTML = worldSum.scenes
+        .map(
+          (s) => `
+          <div class="scene-row ${s.isActive ? 'active-scene' : ''}" data-scene-id="${s.id}">
+            <span class="mini-icon" data-scene-eye="${s.id}">${s.visible ? '👁' : '🚫'}</span>
+            <span>${s.name}</span>
+            <span class="tag">${s.kind}</span>
+          </div>`
+        )
+        .join('');
+      sceneListEl.querySelectorAll('[data-scene-id]').forEach((row) => {
+        row.addEventListener('click', (ev) => {
+          if (ev.target.hasAttribute('data-scene-eye')) {
+            const id = ev.target.getAttribute('data-scene-eye');
+            const cur = worldManager.loadedScenes.get(id)?.visible;
+            worldManager.setSceneVisible(id, !cur);
+          } else {
+            worldManager.setActiveScene(row.getAttribute('data-scene-id'));
+          }
+          syncUi();
+        });
+      });
+
+      // UE 虚拟文件夹大纲
+      const selId = bridge.getDiagnostics().selectedEntityId;
+      const rows = outliner.getFlattenedRows();
+      const outEl = document.getElementById('outlinerList');
+      outEl.innerHTML = rows
+        .map((r) => {
+          const pad = 8 + r.depth * 14;
+          if (r.rowKind === 'folder') {
+            return `<div class="tree-row folder" style="padding-left:${pad}px" data-folder-id="${r.id}">
+              <span>${r.expanded ? '📂' : '📁'} ${r.name}</span>
+              <span class="tag">${r.childCount}</span>
+              <span class="mini-icon" data-folder-eye="${r.id}">${r.visible ? '👁' : '🚫'}</span>
+              <span class="mini-icon" data-folder-lock="${r.id}">${r.locked ? '🔒' : '🔓'}</span>
+            </div>`;
+          }
+          return `<div class="tree-row ${r.id === selId ? 'selected' : ''}" style="padding-left:${pad}px" data-ent-id="${r.id}">
+            <span>▪ ${r.name}</span>
+            <span class="tag">${r.type}</span>
+          </div>`;
+        })
+        .join('');
+      outEl.querySelectorAll('[data-ent-id]').forEach((el) => {
+        el.addEventListener('click', () => bridge.select(el.getAttribute('data-ent-id')));
+      });
+
+      // Inspector + 上下文直达 + Play Apply to Edit
+      const found = selId ? worldManager.findEntity(selId) : null;
+      const inspEl = document.getElementById('inspectorBody');
+      if (found) {
+        const ent = found.entity;
+        const actions = contextRegistry.resolveActionsForEntity(ent);
+        const isMarked = playSession.getState().pendingApplyIds.includes(ent.id);
+        inspEl.innerHTML = `
+          <div class="insp-box">
+            <div style="font-weight:700;color:#f8fafc;margin-bottom:4px;">${ent.name}</div>
+            <div class="insp-kv"><span>ID / Scene</span><span>${ent.id} @ ${ent.sceneId}</span></div>
+            <div class="insp-kv"><span>Folder (零矩阵)</span><span>${ent.folderId || 'Root'}</span></div>
+            <div class="insp-kv"><span>FP64 Pos X</span><span>${ent.transform.position[0].toFixed(3)}</span></div>
+            <div class="insp-kv"><span>FP64 Pos Y</span><span>${ent.transform.position[1].toFixed(3)}</span></div>
+            <div class="insp-kv"><span>FP64 Pos Z</span><span>${ent.transform.position[2].toFixed(3)}</span></div>
+          </div>
+          <div class="insp-box">
+            <div class="sec-title" style="padding:0 0 4px;">上下文直达编辑器</div>
+            <div class="ctx-btn-list">
+              ${actions.map((a) => `<button class="ctx-btn" data-ctx-target="${a.targetEditor}">${a.label}</button>`).join('') || '<span style="color:#64748b;">无挂载专用编辑器</span>'}
+            </div>
+            ${lastContextNotice ? `<div style="margin-top:6px;color:#34d399;font-size:11px;">${lastContextNotice}</div>` : ''}
+          </div>
+          <div class="insp-box">
+            <div class="sec-title" style="padding:0 0 4px;">Play 运行态控制（UE 风格）</div>
+            <button class="ft-ed-btn ${isMarked ? 'green' : 'amber'}" id="btnApplyToEdit" style="width:100%;padding:6px;">
+              ${isMarked ? '✓ 已标记 Apply to Edit（退出 Play 后保留）' : '📸 Apply to Edit（仅保留此物体改动回编辑态）'}
+            </button>
+          </div>
+        `;
+        inspEl.querySelectorAll('[data-ctx-target]').forEach((b) => {
+          b.addEventListener('click', () => {
+            lastContextNotice = `已直达 -> ${b.getAttribute('data-ctx-target')} 编辑器`;
+            syncUi();
+          });
+        });
+        document.getElementById('btnApplyToEdit')?.addEventListener('click', () => {
+          bridge.applyPlayObjectToEdit(ent.id);
+          syncUi();
+        });
+      } else {
+        inspEl.innerHTML = `<div class="insp-box" style="color:#64748b;">未选中物体</div>`;
+      }
+
+      // 底部 FTAnimation 时间轴
+      renderAnimationTimelinePanel(document.getElementById('timelineMount'), timelineState, {
+        onChange: () => {
+          renderViewport();
+          syncUi();
+        },
+      });
+      renderViewport();
+    }
+
+    document.getElementById('btnHuman').addEventListener('click', () => bridge.setLayout('human'));
+    document.getElementById('btnAgent').addEventListener('click', () => bridge.setLayout('agent'));
+    document.getElementById('btnPlay').addEventListener('click', () => bridge.play());
+    document.getElementById('btnStop').addEventListener('click', () => bridge.stop());
+    document.getElementById('btnUndo').addEventListener('click', () => { commandStack.undo(); syncUi(); });
+    document.getElementById('btnRedo').addEventListener('click', () => { commandStack.redo(); syncUi(); });
+    document.getElementById('searchInput').addEventListener('input', (ev) => {
+      outliner.setFilter({ search: ev.target.value });
+      syncUi();
+    });
+
+    // 便捷无头脚本辅助（Play 演习场景移动 + 实测 DOM 视口面积占比）
+    window.__stage1Demo = {
+      simulatePlayMoveAndApply() {
+        bridge.setLayout('human');
+        bridge.play();
+        bridge.seek(2.0);
+        // Play 中移动燃料箱并标记 Apply to Edit
+        worldManager.updateEntity('crate_fuel', { transform: { position: [125402.8, 1.85, -98796.2] } });
+        bridge.select('crate_fuel');
+        bridge.applyPlayObjectToEdit('crate_fuel');
+        syncUi();
+      },
+      getDomViewportMetrics() {
+        const rect = document.getElementById('viewportWrap').getBoundingClientRect();
+        return {
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+          areaRatio: Number(((rect.width * rect.height) / Math.max(1, window.innerWidth * window.innerHeight)).toFixed(4)),
+          diagnostics: bridge.getDiagnostics(window.innerWidth, window.innerHeight),
+        };
+      },
+    };
+
+    bridge.select('lift_platform');
+    syncUi();
+    window.addEventListener('resize', () => renderViewport());
+  </script>
+</body>
+</html>

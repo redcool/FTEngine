@@ -19,6 +19,17 @@ function hasEditorQueryFlag(locationObj) {
   }
 }
 
+function getLayoutQueryPreset(locationObj) {
+  if (!locationObj || typeof locationObj.search !== 'string') return null;
+  try {
+    const params = new URLSearchParams(locationObj.search);
+    const val = (params.get('layout') || params.get('ftLayout') || '').trim().toLowerCase();
+    return val === 'agent' || val === 'human' ? val : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * 在开发态按需挂载 FTEditor 工作台；生产态静默短路零加载。
  */
@@ -27,6 +38,7 @@ export function mountFtEditorIfDev(options = {}) {
   const windowObj = options.windowObj ?? (typeof globalThis.window !== 'undefined' ? globalThis.window : null);
   const isDev =
     typeof options.isDev === 'boolean' ? options.isDev : detectDefaultDevEnvironment(locationObj);
+  const initialLayoutPreset = options.initialLayoutPreset || getLayoutQueryPreset(locationObj) || 'human';
 
   if (!isDev) {
     return {
@@ -66,6 +78,7 @@ export function mountFtEditorIfDev(options = {}) {
             throw new Error('FtEditorWorkbench 模块缺少 createFtEditorWorkbench 导出');
           }
           workbenchInstance = createFn({
+            initialLayoutPreset,
             ...getContext(),
             ...(options.workbenchOptions || {}),
           });
