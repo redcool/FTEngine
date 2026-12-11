@@ -1,4 +1,4 @@
-# FTEngine（`v0.1.4.0` · 13-Domain + `Plugins/` 架构）
+# FTEngine（`v0.1.5.0` · 13-Domain + `Plugins/` 全 6 阶段收官封版）
 
 宽基组件化 Three.js 轻 3A 引擎构件库（**WebGL2 保底 + WebGPU 增强双轨**，运行期与开发期严格物理隔离）。
 
@@ -11,7 +11,7 @@
 - **L4 开发期专用域（`editor/` + 过渡薄壳 `ft-editor/`）**：正式发包经 `FTCommonTools` `WebBundlePackager` / `ReleaseBundleAuditor` 强制双路径 **`0 KB` 物理剥离**。
 - **按需扩展插件（`Plugins/rapier3d/`）**：严禁被 `FTEngine/index.js` 或任意 L1~L3 域静态 `import`，未启用项目正式包增量严格 **`0 KB`**。
 
-## 13+1 标准 Domain 域清单（`v0.1.4.0` Stage R3C 全 12 运行期域合龙基线）
+## 13+1 标准 Domain 域清单（`v0.1.5.0` 决策 #54 Stage R1→R4 完整收官基线）
 
 | 域编号 | 标准目录 | 层级 | 核心职责与已交付子域 | 兼容过渡旧路径 | 状态 |
 | --- | --- | --- | --- | --- | --- |
@@ -38,7 +38,7 @@ Get-ChildItem -Recurse -Filter "*.test.mjs" | Where-Object { $_.FullName -notmat
 
 # 2. 启动零构建 WebGL2 / WebGPU 浏览器实机验证页（默认端口 4181；访问 / 自动 302 跳转至 /examples/index.html）
 node .\examples\dev-server.mjs
-# 演示导航大厅（全 35 个 Demo 一键直达）：http://127.0.0.1:4181/examples/index.html
+# 演示导航大厅（全 36 个 Demo 一键直达）：http://127.0.0.1:4181/examples/index.html
 
 # 3. 全量 Demo 链接可达性与无头 Chromium 0 报错巡检（ToolsDev 长期承接维护 · 决策 #50）
 node .\tools\audit-demos.mjs
@@ -46,6 +46,7 @@ node .\tools\audit-demos.mjs --chromium --all
 ```
 
 ### 重点实机验证页速览
+- **Stage R4 最终收官 · 真实 Three.js 重载大场景合体压测（9 块 HLOD + 71 骨机甲 + 双模式 × 双视口 + `?ftEditor=1&layout=agent` + 4 轮显存 `+0/+0`）**：`http://127.0.0.1:4181/examples/stage-r4-real-world-stress-demo.html`
 - **Stage R3C 四大交互与联机域（`audio` 3D/多普勒/混响 Ducking + `network` 快照/AOI/平行世界 + `input` 多手柄热切/死区/失焦清键 + `ui` `390×844` 安全区 `>=50%` 与 DRS `0.75x` 头顶双模零偏移）**：`http://127.0.0.1:4181/examples/stage-r3c-interactive-domains-demo.html`
 - **Stage R3B AI 深化 6 件套（感知纯枚举+安全区 / 8 怪站圈双池令牌 / 确定性 Utility / 1.8m 窄门 RVO-lite / 队长编队+共享 FlowField / AI LOD 直连 Profiler）**：`http://127.0.0.1:4181/examples/stage-r3b-ai-deepening-demo.html`
 - **Stage R3A 渲染增强与后处理（`GTTone` + `EdgeLumaAA` + `DRS 0.75x` 满屏上采样 + `Dual-Paraboloid` 篝火 + IGN Dither + `FtWorldRenderPipeline` 15/16 槽）**：`http://127.0.0.1:4181/examples/stage-r3a-rendering-postprocess-demo.html`

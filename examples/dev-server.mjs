@@ -31,6 +31,11 @@ const MIME_TYPE_BY_EXTENSION = Object.freeze({
 const engineRootDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const examplesDirectory = path.resolve(engineRootDirectory, 'examples');
 const sharedAssetsDirectory = path.resolve(engineRootDirectory, '../SharedAssets');
+const vendorSearchRoots = [
+  path.resolve(engineRootDirectory, 'vendor'),
+  path.resolve(engineRootDirectory, '../FeiTuGameWorld/vendor'),
+  path.resolve(engineRootDirectory, '../FeiTuGamePrj_rpg/vendor'),
+];
 const noCommercialMode =
   process.argv.includes('--no-commercial') || process.env.NO_COMMERCIAL === '1';
 
@@ -79,17 +84,48 @@ const server = http.createServer(async (request, response) => {
         sharedAssetsDirectory,
         'reports/synty-mech-71bone-rig-map.json'
       );
+      const hlodGridFullPath = path.resolve(
+        sharedAssetsDirectory,
+        'hlod/wasteland-grid-3x3/hlod-grid-manifest.json'
+      );
       const hasRigMap = !noCommercialMode && (await fileExists(rigMapFullPath));
+      const hasHlodGrid = !noCommercialMode && (await fileExists(hlodGridFullPath));
       const payload = JSON.stringify({
         noCommercialMode,
-        sharedAssetsAvailable: hasRigMap,
+        sharedAssetsAvailable: hasRigMap || hasHlodGrid,
         rigMap71Path: hasRigMap ? '/shared-assets/reports/synty-mech-71bone-rig-map.json' : null,
+        hlodGridAvailable: hasHlodGrid,
+        hlodGridManifestPath: hasHlodGrid
+          ? '/shared-assets/hlod/wasteland-grid-3x3/hlod-grid-manifest.json'
+          : null,
       });
       response.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
       });
       response.end(payload);
+      return;
+    }
+
+    // 只读本地挂载开源 Three.js / JSM 依赖（/vendor/three/* 与 /vendor/jsm/*），零复制二进制入 FTEngine 仓
+    if (requestUrl.pathname.startsWith('/vendor/three/') || requestUrl.pathname.startsWith('/vendor/jsm/')) {
+      const vendorRelPath = decodeURIComponent(requestUrl.pathname.slice('/vendor/'.length)).replace(/^\/+/, '');
+      for (const root of vendorSearchRoots) {
+        const resolvedVendorPath = path.resolve(root, vendorRelPath);
+        if (!isPathWithinDirectory(resolvedVendorPath, root)) continue;
+        if (await fileExists(resolvedVendorPath)) {
+          const fileBytes = await readFile(resolvedVendorPath);
+          const extension = path.extname(resolvedVendorPath).toLowerCase();
+          response.writeHead(200, {
+            'Content-Type': MIME_TYPE_BY_EXTENSION[extension] || 'application/octet-stream',
+            'Cache-Control': 'no-store',
+          });
+          response.end(fileBytes);
+          return;
+        }
+      }
+      response.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      response.end('Vendor asset not found');
       return;
     }
 

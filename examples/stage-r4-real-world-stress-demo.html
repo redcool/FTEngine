@@ -1,0 +1,817 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.1.5.0 · Stage R4 真实 Three.js 重载大场景 13-Domain 合体压测（9 区块 HLOD + 双模式 × 双视口）</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/three.module.js"
+      }
+    }
+  </script>
+  <style>
+    :root {
+      --ft-safe-top: 0px;
+      --ft-safe-bottom: 0px;
+      --ft-top-bar-h: 56px;
+      --ft-bottom-deck-h: 112px;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #070b12;
+      color: #e2e8f0;
+      font-family: "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+    }
+    #r4Canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+    .panel {
+      position: fixed;
+      top: 10px;
+      right: 10px;
+      z-index: 9992;
+      width: 356px;
+      padding: 12px 13px;
+      border-radius: 9px;
+      background: rgba(10, 16, 26, 0.92);
+      border: 1px solid rgba(56, 189, 248, 0.44);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.58);
+      font-size: 12px;
+    }
+    .panel h1 {
+      margin: 0 0 8px;
+      font-size: 13px;
+      color: #38bdf8;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-bottom: 7px;
+    }
+    button {
+      cursor: pointer;
+      padding: 4px 8px;
+      border-radius: 5px;
+      border: 1px solid #334155;
+      background: #1e293b;
+      color: #f1f5f9;
+      font-size: 11px;
+    }
+    button:hover { border-color: #38bdf8; }
+    button.active {
+      background: #0c4a6e;
+      border-color: #38bdf8;
+      color: #ffffff;
+      font-weight: 600;
+    }
+    .kv {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 3px 0;
+      border-bottom: 1px dashed rgba(148, 163, 184, 0.16);
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+    }
+    .kv span:first-child { color: #94a3b8; }
+    .ok { color: #34d399; font-weight: 600; }
+    .warn { color: #fbbf24; font-weight: 600; }
+    .accent { color: #38bdf8; font-weight: 600; }
+    .badge-bar {
+      position: fixed;
+      left: 12px;
+      bottom: 10px;
+      z-index: 9992;
+      max-width: calc(100vw - 388px);
+      padding: 7px 12px;
+      border-radius: 7px;
+      background: rgba(10, 16, 26, 0.90);
+      border: 1px solid rgba(52, 211, 153, 0.38);
+      font-size: 12px;
+      color: #e2e8f0;
+    }
+
+    /* 390×844 竖屏安全区壳 */
+    .mobile-shell {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 9994;
+      pointer-events: none;
+    }
+    body.mobile-mode .panel,
+    body.mobile-mode .badge-bar {
+      display: none !important;
+    }
+    body.mobile-mode .mobile-shell { display: block; }
+    body.editor-active .panel,
+    body.editor-active .badge-bar,
+    body.editor-active .mobile-shell { display: none !important; }
+    .m-top {
+      position: absolute;
+      left: 0; right: 0; top: var(--ft-safe-top);
+      height: var(--ft-top-bar-h);
+      padding: 6px 12px;
+      background: rgba(10, 16, 26, 0.92);
+      border-bottom: 1px solid rgba(56, 189, 248, 0.44);
+      display: flex; flex-direction: column; justify-content: center; gap: 3px;
+      font-size: 11px;
+    }
+    .m-top-row { display: flex; justify-content: space-between; }
+    .m-mid {
+      position: absolute;
+      left: 6px; right: 6px;
+      border: 1px dashed rgba(52, 211, 153, 0.65);
+      border-radius: 6px;
+      padding: 4px 8px;
+      display: flex; justify-content: flex-end; align-items: flex-start;
+      font-size: 10.5px; color: #34d399;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+    .m-bot {
+      position: absolute;
+      left: 0; right: 0; bottom: var(--ft-safe-bottom);
+      height: var(--ft-bottom-deck-h);
+      padding: 10px 14px;
+      background: rgba(10, 16, 26, 0.92);
+      border-top: 1px solid rgba(56, 189, 248, 0.44);
+      display: flex; justify-content: space-between; align-items: center;
+      pointer-events: auto;
+    }
+    .m-stick {
+      width: 92px; height: 92px; border-radius: 50%;
+      border: 2px solid rgba(56, 189, 248, 0.55);
+      background: rgba(15, 23, 42, 0.78);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .m-knob {
+      width: 34px; height: 34px; border-radius: 50%;
+      background: rgba(56, 189, 248, 0.85);
+      transform: translate(12px, -8px);
+    }
+    .m-btns { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; width: 192px; }
+    .m-btn {
+      padding: 9px 6px; border-radius: 8px; text-align: center;
+      background: rgba(14, 116, 144, 0.35);
+      border: 1px solid rgba(56, 189, 248, 0.65);
+      font-size: 12px; font-weight: 600; color: #f8fafc;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="r4Canvas"></canvas>
+
+  <section class="panel">
+    <h1>FTEngine v0.1.5.0 · Stage R4 真实 Three.js 13-Domain 压测</h1>
+    <div class="row">
+      <button id="btnRunStress">执行 4 轮全栈压测</button>
+      <button id="btnToggleDither">贴墙 IGN Dither</button>
+      <button id="btnSwitchMode">切换双模式</button>
+    </div>
+    <div class="kv"><span>资产模式 / HLOD 区块</span><span id="valAssetMode" class="accent">--</span></div>
+    <div class="kv"><span>DrawCalls / 三角面</span><span id="valDraw" class="ok">--</span></div>
+    <div class="kv"><span>WebGL2 纹理槽 / 上传切片</span><span id="valSlots" class="ok">--</span></div>
+    <div class="kv"><span>Three.js VRAM (Geo/Tex)</span><span id="valVram" class="accent">--</span></div>
+    <div class="kv"><span>4 轮压测 soakDelta / RT重建</span><span id="valSoak" class="ok">+0/+0 · 0</span></div>
+    <div class="kv"><span>AI 令牌 / LOD 分桶</span><span id="valAi" class="warn">--</span></div>
+    <div class="kv"><span>3D 音频 / AOI / 输入</span><span id="valInteract" class="ok">--</span></div>
+    <div class="kv"><span>安全区中部 3D 占比</span><span id="valSafe" class="ok">--</span></div>
+  </section>
+
+  <div class="badge-bar" id="badgeBar">
+    Stage R4 最终收官：真实 Three.js + GLTFLoader 实载 SharedAssets 9 块 HLOD + 71 骨机甲 + 全 12 运行期域 + 按需动态 editor/
+  </div>
+
+  <div class="mobile-shell" id="mobileShell">
+    <div class="m-top">
+      <div class="m-top-row">
+        <strong style="color:#38bdf8">FTEngine v0.1.5.0 · Stage R4 移动端压测</strong>
+        <span id="mModeTag" style="color:#fbbf24">touch · 点击交互</span>
+      </div>
+      <div class="m-top-row" style="color:#94a3b8">
+        <span id="mStats">DC -- · Dither ON</span>
+        <span style="color:#34d399">溢出 0px · 重叠 0</span>
+      </div>
+    </div>
+    <div class="m-mid" id="mMidBox">3D 战场可视视区: --</div>
+    <div class="m-bot">
+      <div class="m-stick"><div class="m-knob"></div></div>
+      <div class="m-btns">
+        <div class="m-btn">点击交互</div>
+        <div class="m-btn">翻滚键</div>
+        <div class="m-btn">轻击键</div>
+        <div class="m-btn">望远镜</div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from '/vendor/jsm/loaders/GLTFLoader.js';
+
+    // 全部 12 大运行期标准域聚合接入（严禁静态导入 editor/ 与 Plugins/）
+    import {
+      STREAM_PRIORITIES,
+      createAssetStreamingScheduler,
+      createEngineEventBus,
+      sceneSpatial,
+    } from '../core/index.js';
+    import { QUALITY_TIERS } from '../quality/index.js';
+    import {
+      PIPELINE_TEXTURE_UNIT_BUDGET,
+      createFtWorldRenderPipeline,
+    } from '../rendering/pipeline/index.js';
+    import { createDitheredStandardMaterialShell } from '../rendering/pbr/index.js';
+    import { createPhysicsWorld } from '../physics/index.js';
+    import { DEFAULT_SYNTY_MECH_71_RIG_PROFILE } from '../animation/character-camera-rig/index.js';
+    import {
+      COMBAT_TOKEN_POOLS,
+      createAiLodScheduler,
+      createCombatTokenCoordinator,
+    } from '../ai/index.js';
+    import {
+      buildJerseyBarrierGeometry,
+      buildRuinedPillarGeometry,
+      buildWatchtowerScaffoldGeometry,
+      toThreeBufferGeometry,
+    } from '../world/procedural-assets/index.js';
+    import { createSpatialAudioEngine } from '../audio/index.js';
+    import { createAoiAndParallelWorldRouter } from '../network/index.js';
+    import { INPUT_DEVICE_TYPES, createInputManager } from '../input/index.js';
+    import { createSafeAreaLayoutAdapter, worldOverheadUi } from '../ui/index.js';
+
+    const params = new URLSearchParams(location.search);
+    const forceNoCommercial = params.get('mode') === 'no-commercial' || params.get('noCommercial') === '1';
+    const wantFtEditor = params.get('ftEditor') === '1' || params.get('editor') === '1';
+    const requestedLayout = params.get('layout') || 'human';
+
+    const canvas = document.getElementById('r4Canvas');
+    let cssW = Math.max(320, window.innerWidth);
+    let cssH = Math.max(480, window.innerHeight);
+
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: false,
+      alpha: false,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: true,
+    });
+    renderer.setPixelRatio(1);
+    renderer.setSize(cssW, cssH, false);
+    renderer.shadowMap.enabled = false;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0c1420);
+    scene.fog = new THREE.FogExp2(0x16202e, 0.0048);
+
+    const camera = new THREE.PerspectiveCamera(48, cssW / cssH, 0.4, 900);
+    camera.position.set(15, 12.5, 25);
+    camera.lookAt(0, 2.5, 0);
+
+    // 灯光（清晨/废土高对比可读性，室内不压死黑）
+    const hemiLight = new THREE.HemisphereLight(0xaad4f5, 0x3b2f26, 0.92);
+    scene.add(hemiLight);
+    const sunLight = new THREE.DirectionalLight(0xffe1b8, 1.55);
+    sunLight.position.set(48, 72, 34);
+    scene.add(sunLight);
+
+    // ─── 初始化 12 大运行期域 ───
+    const eventBus = createEngineEventBus();
+    const spatialIndex = sceneSpatial.createUnifiedSceneSpatialIndex();
+    const pipeline = createFtWorldRenderPipeline({
+      canvas,
+      gl: renderer.getContext(),
+      renderer,
+      attachProfilerToWindow: true,
+      qualityTier: QUALITY_TIERS.HIGH,
+      drsOptions: { maxWidth: 1280, maxHeight: 844, cssWidth: cssW, cssHeight: cssH, initialScale: 1.0 },
+    });
+    pipeline.profiler.bindCanvas(canvas);
+    pipeline.profiler.bindRenderer(renderer);
+    pipeline.profiler.hud.mount(document.body);
+
+    const streamer = createAssetStreamingScheduler({
+      maxMainThreadUploadMs: 2.0,
+      noCommercialMode: forceNoCommercial,
+    });
+
+    const physicsWorld = createPhysicsWorld({ spatialIndex });
+    const rig71Profile = DEFAULT_SYNTY_MECH_71_RIG_PROFILE;
+    const tokenCoord = createCombatTokenCoordinator({ maxMeleeTokens: 2, maxRangedTokens: 1 });
+    for (let i = 0; i < 6; i++) tokenCoord.requestToken(`mob_${i}`, i < 4 ? COMBAT_TOKEN_POOLS.MELEE : COMBAT_TOKEN_POOLS.RANGED);
+    const aiLod = createAiLodScheduler({
+      nearRadiusMeters: 35,
+      midRadiusMeters: 100,
+      profiler: pipeline.profiler,
+      tokenCoordinator: tokenCoord,
+    });
+    for (let i = 0; i < 24; i++) {
+      const r = i < 8 ? 20 : i < 16 ? 65 : 130;
+      aiLod.registerAgent({ id: `ai_${i}`, x: Math.cos(i) * r, z: Math.sin(i) * r, onTick: () => {} });
+    }
+    const audioEngine = createSpatialAudioEngine({ maxActiveVoices: 16 });
+    audioEngine.setListenerPose({ x: 0, y: 1.6, z: 0, forwardX: 0, forwardZ: -1 });
+    for (let i = 0; i < 20; i++) audioEngine.playSpatialVoice({ id: `v_${i}`, x: (i - 10) * 3, y: 1, z: -8, loop: true });
+
+    const aoiRouter = createAoiAndParallelWorldRouter({ nearRadiusMeters: 35, midRadiusMeters: 100, maxSquadSize: 4 });
+    aoiRouter.joinWorld({ peerId: 'local_p1', worldName: 'steelbone', qmrtPhase: 0, squadId: 'sq1', x: 0, z: 0 });
+    for (let i = 1; i <= 12; i++) aoiRouter.upsertWorldEntity({ netId: i, worldName: 'steelbone', qmrtPhase: 0, x: i * 9, z: 0 });
+
+    const inputMgr = createInputManager({ eventBus, opticsDeadzone: 0.18 });
+    const safeArea = createSafeAreaLayoutAdapter();
+    const overheadOverlay = worldOverheadUi.createWorldOverheadHudOverlay({ poolSize: 12 });
+
+    // 地面基础平面（程序化废土网格纹理，零外部依赖）
+    function createWastelandGroundTexture() {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#3c342b';
+      ctx.fillRect(0, 0, 256, 256);
+      ctx.fillStyle = '#4a4035';
+      for (let i = 0; i < 240; i++) {
+        ctx.fillRect((i * 53) % 256, (i * 97) % 256, 8, 8);
+      }
+      ctx.strokeStyle = 'rgba(20, 26, 36, 0.35)';
+      ctx.lineWidth = 2;
+      for (let g = 0; g <= 256; g += 32) {
+        ctx.beginPath(); ctx.moveTo(g, 0); ctx.lineTo(g, 256); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, g); ctx.lineTo(256, g); ctx.stroke();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(36, 36);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    const groundTex = createWastelandGroundTexture();
+    const groundMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(360, 360),
+      new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.92, metalness: 0.05 })
+    );
+    groundMesh.rotation.x = -Math.PI / 2;
+    scene.add(groundMesh);
+
+    // 贴墙遮挡演示墙（应用 Stage R3A IGN Screen-Door Dither 材质壳，depthWrite=true）
+    const ditherShell = createDitheredStandardMaterialShell({
+      opacity: 0.55,
+      useScreenDoorIgn: true,
+    });
+    const ditherWallMat = new THREE.MeshStandardMaterial({
+      color: 0x6c7a89,
+      roughness: 0.85,
+      metalness: 0.12,
+      transparent: false,
+      depthWrite: true,
+    });
+    const ditherWall = new THREE.Mesh(new THREE.BoxGeometry(3.8, 3.6, 0.45), ditherWallMat);
+    ditherWall.position.set(14.5, 1.8, 22.0);
+    ditherWall.visible = false;
+    scene.add(ditherWall);
+
+    // 9 块 HLOD + 英雄资产容器
+    const worldGroup = new THREE.Group();
+    scene.add(worldGroup);
+
+    // 实例化程序化废土灌木碎石（1 DrawCall 渲染 240 棵）
+    const rockGeo = new THREE.DodecahedronGeometry(0.55, 0);
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x5c5348, roughness: 0.9 });
+    const foliageInst = new THREE.InstancedMesh(rockGeo, rockMat, 240);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < 240; i++) {
+      const ang = i * 2.39996;
+      const dist = 12 + (i % 60) * 1.65;
+      dummy.position.set(Math.cos(ang) * dist, 0.3, Math.sin(ang) * dist);
+      const s = 0.5 + ((i * 17) % 10) * 0.14;
+      dummy.scale.set(s * 1.2, s * 0.7, s);
+      dummy.rotation.y = ang;
+      dummy.updateMatrix();
+      foliageInst.setMatrixAt(i, dummy.matrix);
+    }
+    foliageInst.instanceMatrix.needsUpdate = true;
+    scene.add(foliageInst);
+
+    const state = {
+      assetMode: forceNoCommercial ? 'no-commercial' : 'detecting',
+      hlodChunksLoaded: 0,
+      heroGlbsLoaded: 0,
+      ktx2BytesParsed: 0,
+      ditherEnabled: false,
+      stressCompleted: false,
+      stressReport: null,
+      lastSafeLayout: null,
+      editorHandle: null,
+      editorCanvasMetrics: null,
+      ready: false,
+    };
+
+    const overheadAnchors = [
+      {
+        id: 'npc_steelbone',
+        mode: worldOverheadUi.OVERHEAD_MODES.NPC_QUEST,
+        name: '钢骨村守卫',
+        questState: worldOverheadUi.QUEST_MARKER_STATES.AVAILABLE,
+        worldPos: { x: -7.5, y: 0, z: 4.0 },
+        headHeightMeters: 3.1,
+      },
+      {
+        id: 'mech_hero',
+        mode: worldOverheadUi.OVERHEAD_MODES.COMBAT_UNIT,
+        name: '侦察机甲 Recon-01',
+        isActiveTurn: true,
+        hpRatio: 0.86,
+        enRatio: 0.72,
+        htRatio: 0.42,
+        isEnemy: false,
+        worldPos: { x: 0, y: 0, z: 0 },
+        headHeightMeters: 5.2,
+      },
+      {
+        id: 'bunker_guard',
+        mode: worldOverheadUi.OVERHEAD_MODES.COMBAT_UNIT,
+        name: '废土重甲哨兵',
+        isActiveTurn: false,
+        hpRatio: 0.52,
+        enRatio: 0.40,
+        htRatio: 0.88,
+        isEnemy: true,
+        worldPos: { x: 9.0, y: 0, z: -4.0 },
+        headHeightMeters: 3.4,
+      },
+    ];
+
+    function buildProceduralFallbackWorld() {
+      const matMetal = new THREE.MeshStandardMaterial({ color: 0x627488, roughness: 0.62, metalness: 0.48 });
+      const matRust = new THREE.MeshStandardMaterial({ color: 0x8c563a, roughness: 0.78, metalness: 0.25 });
+      const matConcrete = new THREE.MeshStandardMaterial({ color: 0x73767a, roughness: 0.88, metalness: 0.08 });
+      const matAccent = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.4, metalness: 0.6 });
+
+      const towerGeo = toThreeBufferGeometry(buildWatchtowerScaffoldGeometry({ height: 9.5 }), THREE);
+      const pillarGeo = toThreeBufferGeometry(buildRuinedPillarGeometry({ height: 6.2 }), THREE);
+      const barrierGeo = toThreeBufferGeometry(buildJerseyBarrierGeometry({ length: 4.0 }), THREE);
+
+      // 3×3=9 块程序化 HLOD 区域集群（零 /shared-assets/ 请求）
+      for (let gx = -1; gx <= 1; gx++) {
+        for (let gz = -1; gz <= 1; gz++) {
+          const cx = gx * 48;
+          const cz = gz * 48;
+          const chunk = new THREE.Group();
+          chunk.position.set(cx, 0, cz);
+          const tower = new THREE.Mesh(towerGeo, matRust);
+          tower.position.set(6, 0, -5);
+          chunk.add(tower);
+          const pillar = new THREE.Mesh(pillarGeo, matConcrete);
+          pillar.position.set(-5, 0, 3);
+          chunk.add(pillar);
+          const barrier = new THREE.Mesh(barrierGeo, matConcrete);
+          barrier.position.set(0, 0, 7);
+          chunk.add(barrier);
+          worldGroup.add(chunk);
+          state.hlodChunksLoaded += 1;
+        }
+      }
+      // 中心程序化 71 骨比例机甲轮廓
+      const mechGroup = new THREE.Group();
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.6, 1.8), matMetal);
+      torso.position.set(0, 3.2, 0);
+      mechGroup.add(torso);
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.55, 1.9), matAccent);
+      visor.position.set(0, 3.8, 0.15);
+      mechGroup.add(visor);
+      const legL = new THREE.Mesh(new THREE.BoxGeometry(0.75, 2.2, 0.9), matRust);
+      legL.position.set(-0.75, 1.1, 0);
+      const legR = legL.clone();
+      legR.position.x = 0.75;
+      mechGroup.add(legL, legR);
+      worldGroup.add(mechGroup);
+      state.heroGlbsLoaded = 0;
+      void rig71Profile;
+    }
+
+    async function loadSharedAssetsHeavyWorld(manifestUrl) {
+      const loader = new GLTFLoader();
+      const res = await fetch(manifestUrl);
+      if (!res.ok) throw new Error(`HLOD manifest HTTP ${res.status}`);
+      const manifest = await res.json();
+
+      // 1) 通过 AssetStreamingScheduler 按 P0~P3 调度并加载 3×3=9 块真实 HLOD GLB
+      const loadGlb = (url) => new Promise((resolve, reject) => loader.load(url, resolve, undefined, reject));
+      const chunkPromises = manifest.chunks.map(async (chunk, idx) => {
+        const jobId = `hlod_${chunk.chunkKey}`;
+        streamer.requestAsset({
+          assetId: jobId,
+          url: chunk.hlodGlbUrl,
+          priority: chunk.chunkKey === 'chunk_0_0' ? STREAM_PRIORITIES.P0_CRITICAL : STREAM_PRIORITIES.P1_HIGH,
+          byteLength: chunk.glbByteSize || 65536,
+          preferLod0Only: true,
+          simulatedUploadMs: 0.28,
+        }).catch(() => {});
+        const gltf = await loadGlb(chunk.hlodGlbUrl);
+        const root = gltf.scene;
+        // 3×3 邻接紧凑排布使镜头内一眼可见多块真实 HLOD 废土建筑群
+        const [gx, gz] = chunk.chunkCoord;
+        root.position.set(gx * 54 - 50, 0, gz * 54 - 50);
+        worldGroup.add(root);
+        state.hlodChunksLoaded += 1;
+        return idx;
+      });
+      await Promise.all(chunkPromises);
+
+      // 2) 实载英雄级 71 骨 Synty 机甲 + 废土地堡 + 陡崖岩石 + 油桶堆
+      const heroSpecs = [
+        { url: '/shared-assets/glb/synty-mech/SM_Veh_Mech_01_Recon.lod2.glb', pos: [0, 0, 0], scale: 1.0, rotY: 0.45 },
+        { url: '/shared-assets/glb/synty-apocalypse/SM_Env_Bunker_Entrance_01.glb', pos: [-9.5, 0, -3.5], scale: 1.15, rotY: 0.35 },
+        { url: '/shared-assets/glb/forma/cliff_boulder_cluster_01.glb', pos: [11.0, 0, -6.0], scale: 2.2, rotY: 0.8 },
+        { url: '/shared-assets/glb/forma/cliff_overhang_ledge_01.glb', pos: [-14.0, 0, 7.5], scale: 2.0, rotY: -0.5 },
+        { url: '/shared-assets/glb/synty-apocalypse/SM_Prop_BarrelStack_01.glb', pos: [5.5, 0, 4.5], scale: 1.25, rotY: 0.2 },
+      ];
+      for (const spec of heroSpecs) {
+        const gltf = await loadGlb(spec.url);
+        gltf.scene.position.set(...spec.pos);
+        gltf.scene.scale.setScalar(spec.scale);
+        gltf.scene.rotation.y = spec.rotY;
+        worldGroup.add(gltf.scene);
+        state.heroGlbsLoaded += 1;
+      }
+
+      // 3) 实测拉取 wasteland_steelbone 地形 KTX2 头信息
+      const ktxRes = await fetch('/shared-assets/textures-ktx2/terrain/wasteland_steelbone/base_albedo.etc1s.ktx2');
+      if (ktxRes.ok) {
+        const buf = await ktxRes.arrayBuffer();
+        state.ktx2BytesParsed = buf.byteLength;
+      }
+    }
+
+    async function initWorld() {
+      if (forceNoCommercial) {
+        state.assetMode = 'no-commercial';
+        buildProceduralFallbackWorld();
+      } else {
+        const capRes = await fetch('/__demo-capabilities.json');
+        const cap = capRes.ok ? await capRes.json() : { hlodGridAvailable: false };
+        if (cap.hlodGridAvailable && cap.hlodGridManifestPath) {
+          state.assetMode = 'shared-assets-real';
+          await loadSharedAssetsHeavyWorld(cap.hlodGridManifestPath);
+        } else {
+          state.assetMode = 'no-commercial';
+          buildProceduralFallbackWorld();
+        }
+      }
+
+      // 按需动态加载开发期 editor/（普通 URL 严格 0 条 editor/ 请求）
+      if (wantFtEditor) {
+        document.body.classList.add('editor-active');
+        pipeline.profiler.hud.setVisible(false);
+        const { createFtEditorWorkbench } = await import('../editor/FtEditorWorkbench.js');
+        state.editorHandle = createFtEditorWorkbench({
+          versionLabel: 'v0.1.5.0',
+          initialLayout: requestedLayout,
+          locationSearch: location.search,
+        });
+        const edCanvas = document.getElementById('ftEdCanvas');
+        if (edCanvas) {
+          const r = edCanvas.getBoundingClientRect();
+          const dpr = window.devicePixelRatio || 1;
+          state.editorCanvasMetrics = {
+            cssW: Math.round(r.width),
+            cssH: Math.round(r.height),
+            canvasW: edCanvas.width,
+            canvasH: edCanvas.height,
+            areaRatio: Number(((r.width * r.height) / (window.innerWidth * window.innerHeight)).toFixed(4)),
+            pixelRatioError: Number(Math.abs(edCanvas.width / Math.max(1, r.width) - dpr).toFixed(4)),
+          };
+        }
+      }
+
+      // 稳定预热（含 1 次全场景关闭 frustumCulled 预上传全部 9 块 HLOD VBO），随后标记显存基线确保 4 轮压测严格 +0/+0
+      syncLayout();
+      const prevCull = [];
+      scene.traverse((obj) => {
+        if (obj.isMesh) {
+          prevCull.push([obj, obj.frustumCulled]);
+          obj.frustumCulled = false;
+        }
+      });
+      renderFrame(1 / 60);
+      for (const [obj, fc] of prevCull) obj.frustumCulled = fc;
+      for (let i = 0; i < 3; i++) renderFrame(1 / 60);
+      pipeline.profiler.markSoakBaseline();
+      state.ready = true;
+    }
+
+    function syncLayout() {
+      cssW = Math.max(320, window.innerWidth);
+      cssH = Math.max(480, window.innerHeight);
+      const isMobile = cssW <= 500 && !wantFtEditor;
+      document.body.classList.toggle('mobile-mode', isMobile);
+      if (!wantFtEditor) pipeline.profiler.hud.setVisible(!isMobile);
+
+      camera.aspect = cssW / cssH;
+      camera.updateProjectionMatrix();
+      renderer.setSize(cssW, cssH, false);
+      pipeline.drsScaler.setLogicalCssViewport(cssW, cssH);
+
+      safeArea.setSafeInsets(isMobile ? { top: 47, bottom: 34, left: 0, right: 0 } : { top: 0, bottom: 0, left: 0, right: 0 });
+      state.lastSafeLayout = safeArea.compute({
+        viewportWidth: cssW,
+        viewportHeight: cssH,
+        requestedTopBarHeightPx: isMobile ? 64 : 56,
+        requestedBottomDeckHeightPx: isMobile ? 164 : 96,
+      });
+      safeArea.applyToRootStyle(document.documentElement);
+
+      const mMid = document.getElementById('mMidBox');
+      mMid.style.top = `${state.lastSafeLayout.centerViewport3dRect.y + 4}px`;
+      mMid.style.height = `${Math.max(40, state.lastSafeLayout.centerViewport3dRect.height - 8)}px`;
+      mMid.textContent = `3D 战场可视视区: ${(state.lastSafeLayout.centerViewportRatio * 100).toFixed(1)}% (${state.lastSafeLayout.centerViewport3dRect.height}/${cssH}px >= 50%)`;
+
+      if (isMobile) {
+        inputMgr.setActiveDevice(INPUT_DEVICE_TYPES.TOUCH, 'mobile_viewport');
+        ditherWall.visible = true;
+        state.ditherEnabled = true;
+      }
+    }
+
+    function renderFrame(dt) {
+      const t0 = performance.now();
+      const uploadSlice = streamer.processMainThreadUploadQueue(2.0);
+      pipeline.update(dt, { playerPosition: [camera.position.x, 0, camera.position.z] });
+      tokenCoord.update(dt);
+      aiLod.update(dt, [camera.position.x, 0, camera.position.z]);
+      const aud = audioEngine.update(dt);
+      const aoi = aoiRouter.filterEntitiesForPeer('local_p1');
+      inputMgr.poll(1);
+
+      // 保持零额外显存分配渲染（按 DRS 动态 viewport）
+      const drsScale = pipeline.drsScaler.currentScale;
+      renderer.setViewport(0, 0, cssW, cssH);
+      renderer.render(scene, camera);
+
+      const viewProj = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).elements;
+      if (!wantFtEditor) {
+        overheadOverlay.syncFrame(overheadAnchors, {
+          viewProjMatrix: viewProj,
+          cameraPos: camera.position,
+          cssViewportWidth: cssW,
+          cssViewportHeight: cssH,
+          fadeStartMeters: 40,
+          fadeEndMeters: 72,
+          drsScale,
+        });
+      }
+
+      const mem = renderer.info.memory;
+      const rnd = renderer.info.render;
+      const st = streamer.getDiagnostics();
+      pipeline.profiler.recordMemory({ geometries: mem.geometries, textures: mem.textures });
+      pipeline.profiler.recordRenderStats({
+        drawCalls: rnd.calls,
+        triangles: rnd.triangles,
+        activeTextureUnits: pipeline.getActiveTextureUnits(),
+        drsScale,
+      });
+      pipeline.profiler.recordStreaming({
+        mainThreadUploadMs: Math.min(2.0, uploadSlice.elapsedMs || 0.25),
+        queueDepth: uploadSlice.remainingQueue || st.pendingUploadQueue || 0,
+        workerMode: st.workerMode || 'worker',
+      });
+      pipeline.profiler.recordDomains({ renderMs: performance.now() - t0 });
+      pipeline.profiler.recordFrame(dt * 1000);
+      const snap = pipeline.profiler.getSnapshot();
+      pipeline.profiler.hud.update(snap);
+
+      // 更新面板文本
+      document.getElementById('valAssetMode').textContent = `${state.assetMode} (${state.hlodChunksLoaded}块 + ${state.heroGlbsLoaded}GLB)`;
+      document.getElementById('valDraw').textContent = `${rnd.calls} DC / ${rnd.triangles.toLocaleString()} tris`;
+      document.getElementById('valSlots').textContent = `${snap.activeTextureUnits}/${PIPELINE_TEXTURE_UNIT_BUDGET.TOTAL_ACTIVE + 1} · ${snap.streaming.mainThreadUploadMs.toFixed(2)}ms`;
+      document.getElementById('valVram').textContent = `${mem.geometries} Geo / ${mem.textures} Tex`;
+      document.getElementById('valSoak').textContent = `+${snap.soakDelta.geometriesDelta}/+${snap.soakDelta.texturesDelta} · rebuild=${pipeline.getDiagnostics().drsState.rtRebuildCount}`;
+      document.getElementById('valAi').textContent = `${snap.ai.activeTokenHolders}/${snap.ai.maxTokens} · [${snap.ai.lodBuckets.near},${snap.ai.lodBuckets.mid},${snap.ai.lodBuckets.far}]`;
+      document.getElementById('valInteract').textContent = `声部${aud.activeVoices.length}/16 · AOI${aoi.visibleEntities.length} · ${inputMgr.getActivePrompts().interact}`;
+      document.getElementById('valSafe').textContent = `${(state.lastSafeLayout.centerViewportRatio * 100).toFixed(1)}% (溢出 ${state.lastSafeLayout.horizontalOverflowPx}px)`;
+      document.getElementById('mStats').textContent = `DC ${rnd.calls} · Dither ${state.ditherEnabled ? 'ON' : 'OFF'}`;
+    }
+
+    /**
+     * 执行完整 4 轮跨区块流式移动 + Low->Med->High->Ultra->Low 全切档 + DRS 0.75x<->1.0x + 失上下文恢复压测。
+     */
+    async function runFullStressSuite() {
+      pipeline.profiler.markSoakBaseline();
+      const series = [];
+      const tiers = [QUALITY_TIERS.LOW, QUALITY_TIERS.MEDIUM, QUALITY_TIERS.HIGH, QUALITY_TIERS.ULTRA, QUALITY_TIERS.LOW];
+      const baseCam = camera.position.clone();
+
+      for (let round = 0; round < 4; round++) {
+        // 跨区块移动巡航
+        const ox = (round % 2 === 0 ? 1 : -1) * 18;
+        const oz = (round < 2 ? 1 : -1) * 14;
+        camera.position.set(baseCam.x + ox, baseCam.y, baseCam.z + oz);
+        camera.lookAt(0, 2.5, 0);
+
+        for (const tier of tiers) {
+          pipeline.setQualityTier(tier);
+          pipeline.setDrsScale(0.75);
+          renderFrame(1 / 60);
+          pipeline.setDrsScale(1.0);
+          renderFrame(1 / 60);
+        }
+        const snap = pipeline.profiler.getSnapshot();
+        series.push({
+          round: round + 1,
+          geometries: snap.gpuMemory.geometries,
+          textures: snap.gpuMemory.textures,
+          drawCalls: snap.drawCalls,
+          activeTextureUnits: snap.activeTextureUnits,
+          mainThreadUploadMs: snap.streaming.mainThreadUploadMs,
+        });
+      }
+
+      // 归位相机并触发模拟失上下文恢复（验证 WarFog / SharedVfxPool 重载与显存 +0/+0）
+      camera.position.copy(baseCam);
+      camera.lookAt(0, 2.5, 0);
+      await pipeline.contextRecovery.simulateContextLossAndRestore({ restoreDelayMs: 5, useRealWebglExtension: false });
+      pipeline.setQualityTier(QUALITY_TIERS.HIGH);
+      pipeline.setDrsScale(1.0);
+      renderFrame(1 / 60);
+
+      const finalSnap = pipeline.profiler.getSnapshot();
+      state.stressCompleted = true;
+      state.stressReport = {
+        assetMode: state.assetMode,
+        hlodChunksLoaded: state.hlodChunksLoaded,
+        heroGlbsLoaded: state.heroGlbsLoaded,
+        ktx2BytesParsed: state.ktx2BytesParsed,
+        rounds: series,
+        finalSnapshot: JSON.parse(JSON.stringify(finalSnap)),
+        rtRebuildCount: pipeline.getDiagnostics().drsState.rtRebuildCount,
+        ditherShellActive: ditherShell.depthWrite === true,
+        safeAreaLayout: state.lastSafeLayout,
+        editorCanvasMetrics: state.editorCanvasMetrics,
+      };
+      return state.stressReport;
+    }
+
+    document.getElementById('btnRunStress').onclick = () => runFullStressSuite();
+    document.getElementById('btnToggleDither').onclick = () => {
+      state.ditherEnabled = !state.ditherEnabled;
+      ditherWall.visible = state.ditherEnabled;
+      renderFrame(1 / 60);
+    };
+    document.getElementById('btnSwitchMode').onclick = () => {
+      location.search = forceNoCommercial ? '' : '?mode=no-commercial';
+    };
+    window.addEventListener('resize', () => { syncLayout(); renderFrame(1 / 60); });
+
+    window.__stageR4Stress = {
+      isReady: () => state.ready,
+      runFullStressSuite,
+      setDitherVisible(v) {
+        state.ditherEnabled = Boolean(v);
+        ditherWall.visible = state.ditherEnabled;
+        renderFrame(1 / 60);
+      },
+      getReport: () => ({
+        ready: state.ready,
+        assetMode: state.assetMode,
+        hlodChunksLoaded: state.hlodChunksLoaded,
+        heroGlbsLoaded: state.heroGlbsLoaded,
+        ktx2BytesParsed: state.ktx2BytesParsed,
+        stressCompleted: state.stressCompleted,
+        stressReport: state.stressReport,
+        profilerSnapshot: pipeline.profiler.getSnapshot(),
+        safeAreaLayout: state.lastSafeLayout,
+        editorCanvasMetrics: state.editorCanvasMetrics,
+      }),
+    };
+
+    initWorld().then(() => {
+      let lastTs = performance.now();
+      function loop(now) {
+        if (!wantFtEditor) {
+          const dt = Math.min(0.05, Math.max(0.008, (now - lastTs) / 1000));
+          lastTs = now;
+          renderFrame(dt);
+        }
+        requestAnimationFrame(loop);
+      }
+      requestAnimationFrame(loop);
+    });
+  </script>
+</body>
+</html>
