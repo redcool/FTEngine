@@ -10,6 +10,16 @@ import {
   createEditorCameraController,
   snapTransformValues,
 } from './EditorCameraMath.js';
+import {
+  GIZMO_HANDLES,
+  applyGizmoAxisDragDelta,
+  computeGizmoAxesWorld,
+  computeGizmoScreenScale,
+  computeSignedAngleDegreesOnPlane,
+  pickGizmoHandle,
+  projectRayOntoGizmoAxis,
+  projectRayOntoGizmoPlane,
+} from './GizmoAxisPicker.js';
 import { computeRightHandPreviewPose } from './PrefabStageState.js';
 
 const DEG_TO_RAD = Math.PI / 180;
@@ -289,6 +299,14 @@ export function createFtEditorViewportController({
   let alphaVerts = 0;
   let lineVerts = 0;
 
+  // 专用置顶 Gizmo 批处理缓冲（主 Pass 之后 gl.clear(DEPTH_BUFFER_BIT) 置顶绘制，永不被建筑遮挡）
+  const gizmoSolidBuf = new Float32Array(24000);
+  const gizmoAlphaBuf = new Float32Array(12000);
+  const gizmoLineBuf = new Float32Array(24000);
+  let gizmoSolidVerts = 0;
+  let gizmoAlphaVerts = 0;
+  let gizmoLineVerts = 0;
+
   function pushVertex(buf, index, p, n, c) {
     const o = index * 10;
     buf[o] = p[0]; buf[o + 1] = p[1]; buf[o + 2] = p[2];
@@ -301,6 +319,94 @@ export function createFtEditorViewportController({
     pushVertex(lineBuf, lineVerts, p0, [0, 1, 0], col);
     pushVertex(lineBuf, lineVerts + 1, p1, [0, 1, 0], col);
     lineVerts += 2;
+  }
+
+  function pushGizmoLine(p0, p1, col) {
+    if ((gizmoLineVerts + 2) * 10 >= gizmoLineBuf.length) return;
+    pushVertex(gizmoLineBuf, gizmoLineVerts, p0, [0, 1, 0], col);
+    pushVertex(gizmoLineBuf, gizmoLineVerts + 1, p1, [0, 1, 0], col);
+    gizmoLineVerts += 2;
+  }
+
+  function pushGizmoTri(p0, p1, p2, n, col, isAlpha = false) {
+    if (isAlpha) {
+      if ((gizmoAlphaVerts + 3) * 10 >= gizmoAlphaBuf.length) return;
+      pushVertex(gizmoAlphaBuf, gizmoAlphaVerts++, p0, n, col);
+      pushVertex(gizmoAlphaBuf, gizmoAlphaVerts++, p1, n, col);
+      pushVertex(gizmoAlphaBuf, gizmoAlphaVerts++, p2, n, col);
+    } else {
+      if ((gizmoSolidVerts + 3) * 10 >= gizmoSolidBuf.length) return;
+      pushVertex(gizmoSolidBuf, gizmoSolidVerts++, p0, n, col);
+      pushVertex(gizmoSolidBuf, gizmoSolidVerts++, p1, n, col);
+      pushVertex(gizmoSolidBuf, gizmoSolidVerts++, p2, n, col);
+    }
+  }
+
+  function pushGizmoQuad(p0, p1, p2, p3, n, col, isAlpha = true) {
+    pushGizmoTri(p0, p1, p2, n, col, isAlpha);
+    pushGizmoTri(p0, p2, p3, n, col, isAlpha);
+  }
+
+  function pushGizmoBox(centerArr, axes, halfSize, col) {
+    const [cx, cy, cz] = centerArr;
+    const ax = axes.x, ay = axes.y, az = axes.z;
+    const h = halfSize;
+    const pt = (sx, sy, sz) => [
+      cx + ax.x * sx * h + ay.x * sy * h + az.x * sz * h,
+      cy + ax.y * sx * h + ay.y * sy * h + az.y * sz * h,
+      cz + ax.z * sx * h + ay.z * sy * h + az.z * sz * h,
+    ];
+    const v = [
+      pt(-1, -1, -1), pt(1, -1, -1), pt(1, 1, -1), pt(-1, 1, -1),
+      pt(-1, -1, 1), pt(1, -1, 1), pt(1, 1, 1), pt(-1, 1, 1),
+    ];
+    const faces = [
+      [4, 5, 6, 7, [az.x, az.y, az.z]],
+      [1, 0, 3, 2, [-az.x, -az.y, -az.z]],
+      [0, 4, 7, 3, [-ax.x, -ax.y, -ax.z]],
+      [5, 1, 2, 6, [ax.x, ax.y, ax.z]],
+      [3, 7, 6, 2, [ay.x, ay.y, ay.z]],
+      [0, 1, 5, 4, [-ay.x, -ay.y, -ay.z]],
+    ];
+    for (let i = 0; i < faces.length; i += 1) {
+      const [a, b, c, d, n] = faces[i];
+      pushGizmoQuad(v[a], v[b], v[c], v[d], n, col, false);
+    }
+  }
+
+  /**
+   * 12 边 3D 实心圆锥箭头（Translate Gizmo 三轴箭头，带侧面与底盖法线光照）。
+   */
+  function pushGizmoSolidCone(baseCenterArr, axisDir, orthoU, orthoV, radius, height, segs, col) {
+    const [bx, by, bz] = baseCenterArr;
+    const tip = [bx + axisDir.x * height, by + axisDir.y * height, bz + axisDir.z * height];
+    const ring = [];
+    for (let i = 0; i < segs; i += 1) {
+      const a = (i / segs) * Math.PI * 2;
+      const ca = Math.cos(a) * radius;
+      const sa = Math.sin(a) * radius;
+      ring.push([
+        bx + orthoU.x * ca + orthoV.x * sa,
+        by + orthoU.y * ca + orthoV.y * sa,
+        bz + orthoU.z * ca + orthoV.z * sa,
+      ]);
+    }
+    const baseNegNormal = [-axisDir.x, -axisDir.y, -axisDir.z];
+    for (let i = 0; i < segs; i += 1) {
+      const next = (i + 1) % segs;
+      const a = ((i + 0.5) / segs) * Math.PI * 2;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const sideN = [
+        orthoU.x * ca + orthoV.x * sa + axisDir.x * 0.35,
+        orthoU.y * ca + orthoV.y * sa + axisDir.y * 0.35,
+        orthoU.z * ca + orthoV.z * sa + axisDir.z * 0.35,
+      ];
+      const nLen = Math.hypot(sideN[0], sideN[1], sideN[2]) || 1;
+      sideN[0] /= nLen; sideN[1] /= nLen; sideN[2] /= nLen;
+      pushGizmoTri(ring[i], ring[next], tip, sideN, col, false);
+      pushGizmoTri(baseCenterArr, ring[next], ring[i], baseNegNormal, col, false);
+    }
   }
 
   function pushTransformedBox(mat, size, col, target = 'solid', pivotBottom = false) {
@@ -420,49 +526,128 @@ export function createFtEditorViewportController({
     }
   }
 
-  function drawGizmo(center, mode, rotDeg = [0, 0, 0], space = GIZMO_SPACES.WORLD) {
+  function drawGizmo(center, mode, rotDeg = [0, 0, 0], space = GIZMO_SPACES.WORLD, cameraPose = null) {
     if (mode === GIZMO_MODES.VIEW) return;
-    const mat =
-      space === GIZMO_SPACES.LOCAL
-        ? mat4FromTRS(center, rotDeg, [1, 1, 1])
-        : mat4FromTRS(center, [0, 0, 0], [1, 1, 1]);
-    const len = 1.45;
-    const xEnd = transformPoint(mat, [len, 0, 0]);
-    const yEnd = transformPoint(mat, [0, len, 0]);
-    const zEnd = transformPoint(mat, [0, 0, len]);
+    const axes = computeGizmoAxesWorld(rotDeg, space);
+    const gScale = cameraPose ? computeGizmoScreenScale(cameraPose.position, center) : 1.35;
+    const highlightCol = [1.0, 0.94, 0.25, 1.0];
+    const activeHandle = activeGizmoDrag ? activeGizmoDrag.handle : hoveredGizmoHandle;
 
-    pushLine(center, xEnd, [1.0, 0.25, 0.25, 1.0]);
-    pushLine(center, yEnd, [0.25, 0.95, 0.42, 1.0]);
-    pushLine(center, zEnd, [0.25, 0.65, 1.0, 1.0]);
+    const colX = activeHandle === GIZMO_HANDLES.X ? highlightCol : [0.98, 0.25, 0.25, 1.0];
+    const colY = activeHandle === GIZMO_HANDLES.Y ? highlightCol : [0.22, 0.94, 0.42, 1.0];
+    const colZ = activeHandle === GIZMO_HANDLES.Z ? highlightCol : [0.24, 0.64, 1.0, 1.0];
+
+    const addScaled = (axis, s) => [
+      center[0] + axis.x * s,
+      center[1] + axis.y * s,
+      center[2] + axis.z * s,
+    ];
+
+    if (mode === GIZMO_MODES.TRANSLATE) {
+      // Translate：三色细杆 + 12 边 3D 实心圆锥箭头 + XY/XZ/YZ 半透明双轴平移片
+      const shaftLen = 1.02 * gScale;
+      const coneHeight = 0.32 * gScale;
+      const coneRadius = 0.095 * gScale;
+
+      const xBase = addScaled(axes.x, shaftLen);
+      const yBase = addScaled(axes.y, shaftLen);
+      const zBase = addScaled(axes.z, shaftLen);
+
+      pushGizmoLine(center, xBase, colX);
+      pushGizmoLine(center, yBase, colY);
+      pushGizmoLine(center, zBase, colZ);
+
+      pushGizmoSolidCone(xBase, axes.x, axes.y, axes.z, coneRadius, coneHeight, 12, colX);
+      pushGizmoSolidCone(yBase, axes.y, axes.z, axes.x, coneRadius, coneHeight, 12, colY);
+      pushGizmoSolidCone(zBase, axes.z, axes.x, axes.y, coneRadius, coneHeight, 12, colZ);
+
+      const p0 = 0.24 * gScale;
+      const p1 = 0.54 * gScale;
+      const planes = [
+        { handle: GIZMO_HANDLES.XY, u: axes.x, v: axes.y, n: [axes.z.x, axes.z.y, axes.z.z], col: [0.28, 0.68, 1.0, 0.34] },
+        { handle: GIZMO_HANDLES.XZ, u: axes.x, v: axes.z, n: [axes.y.x, axes.y.y, axes.y.z], col: [0.24, 0.94, 0.45, 0.34] },
+        { handle: GIZMO_HANDLES.YZ, u: axes.y, v: axes.z, n: [axes.x.x, axes.x.y, axes.x.z], col: [0.98, 0.28, 0.28, 0.34] },
+      ];
+      for (let i = 0; i < planes.length; i += 1) {
+        const pl = planes[i];
+        const isHi = activeHandle === pl.handle;
+        const fillCol = isHi ? [1.0, 0.94, 0.25, 0.56] : pl.col;
+        const edgeCol = isHi ? highlightCol : [pl.col[0], pl.col[1], pl.col[2], 0.95];
+        const q = (su, sv) => [
+          center[0] + pl.u.x * su + pl.v.x * sv,
+          center[1] + pl.u.y * su + pl.v.y * sv,
+          center[2] + pl.u.z * su + pl.v.z * sv,
+        ];
+        const q0 = q(p0, p0), q1 = q(p1, p0), q2 = q(p1, p1), q3 = q(p0, p1);
+        pushGizmoQuad(q0, q1, q2, q3, pl.n, fillCol, true);
+        pushGizmoLine(q0, q1, edgeCol);
+        pushGizmoLine(q1, q2, edgeCol);
+        pushGizmoLine(q2, q3, edgeCol);
+        pushGizmoLine(q3, q0, edgeCol);
+      }
+      return;
+    }
 
     if (mode === GIZMO_MODES.ROTATE) {
-      const segs = 28;
-      const rad = 1.15;
-      for (let i = 0; i < segs; i += 1) {
-        const a0 = (i / segs) * Math.PI * 2;
-        const a1 = ((i + 1) / segs) * Math.PI * 2;
-        pushLine(
-          transformPoint(mat, [0, Math.cos(a0) * rad, Math.sin(a0) * rad]),
-          transformPoint(mat, [0, Math.cos(a1) * rad, Math.sin(a1) * rad]),
-          [1.0, 0.3, 0.3, 0.9]
-        );
-        pushLine(
-          transformPoint(mat, [Math.cos(a0) * rad, 0, Math.sin(a0) * rad]),
-          transformPoint(mat, [Math.cos(a1) * rad, 0, Math.sin(a1) * rad]),
-          [0.3, 0.95, 0.45, 0.9]
-        );
-        pushLine(
-          transformPoint(mat, [Math.cos(a0) * rad, Math.sin(a0) * rad, 0]),
-          transformPoint(mat, [Math.cos(a1) * rad, Math.sin(a1) * rad, 0]),
-          [0.3, 0.68, 1.0, 0.9]
-        );
+      // Rotate：三色 32 段正交 3D 圆环 + 激活扇形角度指示
+      const segs = 32;
+      const rad = 1.05 * gScale;
+      const rings = [
+        { handle: GIZMO_HANDLES.X, u: axes.y, v: axes.z, n: [axes.x.x, axes.x.y, axes.x.z], col: colX },
+        { handle: GIZMO_HANDLES.Y, u: axes.x, v: axes.z, n: [axes.y.x, axes.y.y, axes.y.z], col: colY },
+        { handle: GIZMO_HANDLES.Z, u: axes.x, v: axes.y, n: [axes.z.x, axes.z.y, axes.z.z], col: colZ },
+      ];
+      for (let r = 0; r < rings.length; r += 1) {
+        const ring = rings[r];
+        for (let i = 0; i < segs; i += 1) {
+          const a0 = (i / segs) * Math.PI * 2;
+          const a1 = ((i + 1) / segs) * Math.PI * 2;
+          const pt = (a) => [
+            center[0] + (ring.u.x * Math.cos(a) + ring.v.x * Math.sin(a)) * rad,
+            center[1] + (ring.u.y * Math.cos(a) + ring.v.y * Math.sin(a)) * rad,
+            center[2] + (ring.u.z * Math.cos(a) + ring.v.z * Math.sin(a)) * rad,
+          ];
+          pushGizmoLine(pt(a0), pt(a1), ring.col);
+        }
+        // 拖拽旋转时绘制半透明扇形角度指示
+        if (activeGizmoDrag && activeGizmoDrag.handle === ring.handle && Math.abs(activeGizmoDrag.currentAngleDeg || 0) > 0.5) {
+          const steps = Math.max(4, Math.min(24, Math.ceil(Math.abs(activeGizmoDrag.currentAngleDeg) / 8)));
+          const totalRad = (activeGizmoDrag.currentAngleDeg * Math.PI) / 180;
+          const startAng = activeGizmoDrag.startRingAngleRad || 0;
+          for (let s = 0; s < steps; s += 1) {
+            const a0 = startAng + (s / steps) * totalRad;
+            const a1 = startAng + ((s + 1) / steps) * totalRad;
+            const p0 = [
+              center[0] + (ring.u.x * Math.cos(a0) + ring.v.x * Math.sin(a0)) * rad,
+              center[1] + (ring.u.y * Math.cos(a0) + ring.v.y * Math.sin(a0)) * rad,
+              center[2] + (ring.u.z * Math.cos(a0) + ring.v.z * Math.sin(a0)) * rad,
+            ];
+            const p1 = [
+              center[0] + (ring.u.x * Math.cos(a1) + ring.v.x * Math.sin(a1)) * rad,
+              center[1] + (ring.u.y * Math.cos(a1) + ring.v.y * Math.sin(a1)) * rad,
+              center[2] + (ring.u.z * Math.cos(a1) + ring.v.z * Math.sin(a1)) * rad,
+            ];
+            pushGizmoTri(center, p0, p1, ring.n, [1.0, 0.94, 0.25, 0.38], true);
+          }
+        }
       }
-    } else {
-      const handleSize = mode === GIZMO_MODES.SCALE ? [0.18, 0.18, 0.18] : [0.13, 0.13, 0.13];
-      pushTransformedBox(mat4FromTRS(xEnd, [0, 0, 0], [1, 1, 1]), handleSize, [1.0, 0.25, 0.25, 1.0]);
-      pushTransformedBox(mat4FromTRS(yEnd, [0, 0, 0], [1, 1, 1]), handleSize, [0.25, 0.95, 0.42, 1.0]);
-      pushTransformedBox(mat4FromTRS(zEnd, [0, 0, 0], [1, 1, 1]), handleSize, [0.25, 0.65, 1.0, 1.0]);
+      return;
     }
+
+    // Scale：三色细杆 + 末端 3D 实心立方体 + 中心等比白盒
+    const len = 1.08 * gScale;
+    const tipHalf = 0.085 * gScale;
+    const xEnd = addScaled(axes.x, len);
+    const yEnd = addScaled(axes.y, len);
+    const zEnd = addScaled(axes.z, len);
+    pushGizmoLine(center, xEnd, colX);
+    pushGizmoLine(center, yEnd, colY);
+    pushGizmoLine(center, zEnd, colZ);
+    pushGizmoBox(xEnd, axes, tipHalf, colX);
+    pushGizmoBox(yEnd, axes, tipHalf, colY);
+    pushGizmoBox(zEnd, axes, tipHalf, colZ);
+    const centerCol = activeHandle === GIZMO_HANDLES.UNIFORM ? highlightCol : [0.94, 0.96, 1.0, 1.0];
+    pushGizmoBox(center, axes, 0.11 * gScale, centerCol);
   }
 
   /**
@@ -570,8 +755,46 @@ export function createFtEditorViewportController({
   let lastPickHits = [];
   let lastPickCycleIndex = 0;
   let gizmoStartTransform = null;
-  let gizmoAccumDelta = [0, 0, 0];
+  let hoveredGizmoHandle = GIZMO_HANDLES.NONE;
+  let activeGizmoDrag = null;
   let simTimeSeconds = 0;
+
+  function getSelectedGizmoCenter(selected) {
+    const bounds = computeObjectWorldBounds(selected);
+    return [
+      (bounds.min.x + bounds.max.x) * 0.5,
+      (bounds.min.y + bounds.max.y) * 0.5,
+      (bounds.min.z + bounds.max.z) * 0.5,
+    ];
+  }
+
+  function pickCurrentGizmoAtClient(clientX, clientY) {
+    const selected = getSelectedObject?.();
+    const flags = getEditorFlags?.() || {};
+    if (
+      getActiveTab?.() !== 'scene' ||
+      !selected ||
+      selected.locked ||
+      !flags.gizmoMode ||
+      flags.gizmoMode === GIZMO_MODES.VIEW
+    ) {
+      return { hit: false, handle: GIZMO_HANDLES.NONE, label: '' };
+    }
+    const rect = canvas.getBoundingClientRect();
+    const pose = getActiveCamera().getCameraPose();
+    const center = getSelectedGizmoCenter(selected);
+    return pickGizmoHandle({
+      pointerPx: { x: clientX - rect.left, y: clientY - rect.top },
+      viewportWidth: Math.max(1, rect.width),
+      viewportHeight: Math.max(1, rect.height),
+      cameraPose: pose,
+      gizmoCenter: center,
+      gizmoRotationDeg: selected.transform?.rotationDeg || [0, 0, 0],
+      mode: flags.gizmoMode || GIZMO_MODES.TRANSLATE,
+      space: flags.gizmoSpace || GIZMO_SPACES.WORLD,
+      hitThresholdPx: 10,
+    });
+  }
 
   function computePickRay(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
@@ -670,22 +893,74 @@ export function createFtEditorViewportController({
         selected &&
         !selected.locked &&
         flags.gizmoMode &&
-        flags.gizmoMode !== GIZMO_MODES.VIEW &&
-        e.shiftKey
+        flags.gizmoMode !== GIZMO_MODES.VIEW
       ) {
-        // Shift + 左键拖拽直接沿 Gizmo 变换当前选中物体（单次事务合并）
-        pointerMode = 'gizmo';
-        gizmoStartTransform = structuredClone(selected.transform);
-        gizmoAccumDelta = [0, 0, 0];
-        onBeginGizmoDrag?.(selected.id, flags.gizmoMode);
-        return;
+        // Phase H1：左键直接命中 Gizmo 轴柄/双轴片/圆环即启动 1:1 真实 3D 拖拽（无需按住 Shift！）
+        const pick = pickCurrentGizmoAtClient(e.clientX, e.clientY);
+        if (pick.hit) {
+          const mode = flags.gizmoMode || GIZMO_MODES.TRANSLATE;
+          const space = flags.gizmoSpace || GIZMO_SPACES.WORLD;
+          const gizmoOrigin = getSelectedGizmoCenter(selected);
+          const pose = getActiveCamera().getCameraPose();
+          const ray = computePickRay(e.clientX, e.clientY);
+          const axes = computeGizmoAxesWorld(selected.transform?.rotationDeg || [0, 0, 0], space);
+
+          pointerMode = 'gizmo';
+          gizmoStartTransform = structuredClone(selected.transform);
+          hoveredGizmoHandle = pick.handle;
+          activeGizmoDrag = {
+            handle: pick.handle,
+            label: pick.label,
+            mode,
+            space,
+            gizmoOrigin,
+            axisVec: pick.axisVec,
+            planeNormal: pick.planeNormal,
+            startScalar: 0,
+            startPlaneOffset: { x: 0, y: 0, z: 0 },
+            startClientX: e.clientX,
+            currentAngleDeg: 0,
+            startRingAngleRad: 0,
+          };
+
+          if (mode === GIZMO_MODES.TRANSLATE || mode === GIZMO_MODES.SCALE) {
+            if (pick.planeNormal && (pick.handle === GIZMO_HANDLES.XY || pick.handle === GIZMO_HANDLES.XZ || pick.handle === GIZMO_HANDLES.YZ)) {
+              const pHit = projectRayOntoGizmoPlane({ ray, gizmoOrigin, planeNormal: pick.planeNormal });
+              if (pHit.hit) activeGizmoDrag.startPlaneOffset = pHit.offset;
+            } else if (pick.axisVec) {
+              const aHit = projectRayOntoGizmoAxis({ ray, gizmoOrigin, axisDir: pick.axisVec, cameraForward: pose.forward });
+              if (aHit.hit) activeGizmoDrag.startScalar = aHit.scalarDistance;
+            }
+          } else if (mode === GIZMO_MODES.ROTATE && pick.planeNormal) {
+            const pHit = projectRayOntoGizmoPlane({ ray, gizmoOrigin, planeNormal: pick.planeNormal });
+            if (pHit.hit) {
+              activeGizmoDrag.startPlaneOffset = pHit.offset;
+              const u = pick.handle === GIZMO_HANDLES.X ? axes.y : axes.x;
+              const v = pick.handle === GIZMO_HANDLES.Z ? axes.y : axes.z;
+              const pu = pHit.offset.x * u.x + pHit.offset.y * u.y + pHit.offset.z * u.z;
+              const pv = pHit.offset.x * v.x + pHit.offset.y * v.y + pHit.offset.z * v.z;
+              activeGizmoDrag.startRingAngleRad = Math.atan2(pv, pu);
+            }
+          }
+
+          canvas.style.cursor = 'grabbing';
+          onBeginGizmoDrag?.(selected.id, mode, pick.handle);
+          e.preventDefault();
+          return;
+        }
       }
       handleLeftClickPick(e.clientX, e.clientY);
     }
   }
 
   function onPointerMove(e) {
-    if (!pointerMode) return;
+    if (!pointerMode) {
+      // 悬停轴柄自动亮黄高亮并切换指针样式
+      const pick = pickCurrentGizmoAtClient(e.clientX, e.clientY);
+      hoveredGizmoHandle = pick.hit ? pick.handle : GIZMO_HANDLES.NONE;
+      canvas.style.cursor = pick.hit ? 'pointer' : '';
+      return;
+    }
     const dx = e.clientX - lastPointerX;
     const dy = e.clientY - lastPointerY;
     lastPointerX = e.clientX;
@@ -698,46 +973,78 @@ export function createFtEditorViewportController({
       cam.panByDelta(dx, dy);
     } else if (pointerMode === 'look') {
       cam.lookAroundByDelta(dx, dy);
-    } else if (pointerMode === 'gizmo' && gizmoStartTransform) {
+    } else if (pointerMode === 'gizmo' && gizmoStartTransform && activeGizmoDrag) {
       const flags = getEditorFlags?.() || {};
       const snap = Boolean(e.ctrlKey || flags.snapEnabled);
-      if (flags.gizmoMode === GIZMO_MODES.TRANSLATE) {
-        gizmoAccumDelta[0] += dx * 0.025;
-        gizmoAccumDelta[1] += -dy * 0.025;
-        const nextPos = snapTransformValues({
-          mode: GIZMO_MODES.TRANSLATE,
-          values: [
-            gizmoStartTransform.position[0] + gizmoAccumDelta[0],
-            gizmoStartTransform.position[1] + gizmoAccumDelta[1],
-            gizmoStartTransform.position[2],
-          ],
-          snapEnabled: snap,
-        });
-        onUpdateGizmoTransform?.({ ...gizmoStartTransform, position: nextPos });
-      } else if (flags.gizmoMode === GIZMO_MODES.ROTATE) {
-        gizmoAccumDelta[1] += dx * 0.6;
-        const nextRot = snapTransformValues({
-          mode: GIZMO_MODES.ROTATE,
-          values: [
-            gizmoStartTransform.rotationDeg[0],
-            gizmoStartTransform.rotationDeg[1] + gizmoAccumDelta[1],
-            gizmoStartTransform.rotationDeg[2],
-          ],
-          snapEnabled: snap,
-        });
-        onUpdateGizmoTransform?.({ ...gizmoStartTransform, rotationDeg: nextRot });
-      } else if (flags.gizmoMode === GIZMO_MODES.SCALE) {
-        const factor = Math.max(0.1, 1 + dx * 0.01);
-        const nextScale = snapTransformValues({
+      const pose = cam.getCameraPose();
+      const ray = computePickRay(e.clientX, e.clientY);
+      const drag = activeGizmoDrag;
+
+      let nextTransform = null;
+      if (drag.mode === GIZMO_MODES.TRANSLATE) {
+        if (drag.planeNormal && (drag.handle === GIZMO_HANDLES.XY || drag.handle === GIZMO_HANDLES.XZ || drag.handle === GIZMO_HANDLES.YZ)) {
+          const pHit = projectRayOntoGizmoPlane({ ray, gizmoOrigin: drag.gizmoOrigin, planeNormal: drag.planeNormal });
+          if (pHit.hit) {
+            const planeOffset = {
+              x: pHit.offset.x - drag.startPlaneOffset.x,
+              y: pHit.offset.y - drag.startPlaneOffset.y,
+              z: pHit.offset.z - drag.startPlaneOffset.z,
+            };
+            nextTransform = applyGizmoAxisDragDelta({
+              startTransform: gizmoStartTransform,
+              mode: GIZMO_MODES.TRANSLATE,
+              handle: drag.handle,
+              planeOffset,
+              space: drag.space,
+              snapEnabled: snap,
+            });
+          }
+        } else if (drag.axisVec) {
+          const aHit = projectRayOntoGizmoAxis({ ray, gizmoOrigin: drag.gizmoOrigin, axisDir: drag.axisVec, cameraForward: pose.forward });
+          if (aHit.hit) {
+            const deltaMeters = aHit.scalarDistance - drag.startScalar;
+            nextTransform = applyGizmoAxisDragDelta({
+              startTransform: gizmoStartTransform,
+              mode: GIZMO_MODES.TRANSLATE,
+              handle: drag.handle,
+              delta: deltaMeters,
+              space: drag.space,
+              snapEnabled: snap,
+            });
+          }
+        }
+      } else if (drag.mode === GIZMO_MODES.ROTATE && drag.planeNormal) {
+        const pHit = projectRayOntoGizmoPlane({ ray, gizmoOrigin: drag.gizmoOrigin, planeNormal: drag.planeNormal });
+        if (pHit.hit) {
+          const angleDeg = computeSignedAngleDegreesOnPlane(drag.startPlaneOffset, pHit.offset, drag.planeNormal);
+          drag.currentAngleDeg = angleDeg;
+          nextTransform = applyGizmoAxisDragDelta({
+            startTransform: gizmoStartTransform,
+            mode: GIZMO_MODES.ROTATE,
+            handle: drag.handle,
+            delta: angleDeg,
+            space: drag.space,
+            snapEnabled: snap,
+          });
+        }
+      } else if (drag.mode === GIZMO_MODES.SCALE) {
+        let deltaScale = (e.clientX - drag.startClientX) * 0.01;
+        if (drag.axisVec) {
+          const aHit = projectRayOntoGizmoAxis({ ray, gizmoOrigin: drag.gizmoOrigin, axisDir: drag.axisVec, cameraForward: pose.forward });
+          if (aHit.hit) deltaScale = aHit.scalarDistance - drag.startScalar;
+        }
+        nextTransform = applyGizmoAxisDragDelta({
+          startTransform: gizmoStartTransform,
           mode: GIZMO_MODES.SCALE,
-          values: [
-            gizmoStartTransform.scale[0] * factor,
-            gizmoStartTransform.scale[1] * factor,
-            gizmoStartTransform.scale[2] * factor,
-          ],
+          handle: drag.handle,
+          delta: deltaScale,
+          space: drag.space,
           snapEnabled: snap,
         });
-        onUpdateGizmoTransform?.({ ...gizmoStartTransform, scale: nextScale });
+      }
+
+      if (nextTransform) {
+        onUpdateGizmoTransform?.(nextTransform);
       }
     }
   }
@@ -746,6 +1053,8 @@ export function createFtEditorViewportController({
     if (pointerMode === 'gizmo') {
       onCommitGizmoDrag?.();
       gizmoStartTransform = null;
+      activeGizmoDrag = null;
+      canvas.style.cursor = hoveredGizmoHandle !== GIZMO_HANDLES.NONE ? 'pointer' : '';
     }
     pointerMode = null;
   }
@@ -837,6 +1146,9 @@ export function createFtEditorViewportController({
     solidVerts = 0;
     alphaVerts = 0;
     lineVerts = 0;
+    gizmoSolidVerts = 0;
+    gizmoAlphaVerts = 0;
+    gizmoLineVerts = 0;
 
     if (tab === 'prefab') {
       // Prefab 独立隔离网格舞台（1m 标尺 + Three.js 三轴导轨 + 主角右手试握 + 商资/回退叠层）
@@ -949,7 +1261,7 @@ export function createFtEditorViewportController({
             (bounds.min.y + bounds.max.y) * 0.5,
             (bounds.min.z + bounds.max.z) * 0.5,
           ];
-          drawGizmo(center, flags.gizmoMode || GIZMO_MODES.TRANSLATE, t.rotationDeg, flags.gizmoSpace || GIZMO_SPACES.WORLD);
+          drawGizmo(center, flags.gizmoMode || GIZMO_MODES.TRANSLATE, t.rotationDeg, flags.gizmoSpace || GIZMO_SPACES.WORLD, pose);
         }
 
         renderCollidersForObject(mat, obj.colliders, flags.showColliderOverlay !== false, flags.showWalkableOverlay !== false);
@@ -982,11 +1294,35 @@ export function createFtEditorViewportController({
       gl.depthMask(true);
     }
 
-    // 3. 网格/三轴导轨/Gizmo/Collider 线框
+    // 3. 网格/三轴导轨/Collider 线框
     if (lineVerts > 0) {
       gl.uniform1f(uUnlitLoc, 1.0);
       gl.bufferData(gl.ARRAY_BUFFER, lineBuf.subarray(0, lineVerts * 10), gl.DYNAMIC_DRAW);
       gl.drawArrays(gl.LINES, 0, lineVerts);
+    }
+
+    // 4. Phase H1 置顶 Gizmo Pass：清深度缓冲确保 3D 圆锥箭头/圆环/方块永不被建筑遮挡
+    if (gizmoSolidVerts > 0 || gizmoAlphaVerts > 0 || gizmoLineVerts > 0) {
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      if (gizmoLineVerts > 0) {
+        gl.uniform1f(uUnlitLoc, 1.0);
+        gl.depthMask(true);
+        gl.bufferData(gl.ARRAY_BUFFER, gizmoLineBuf.subarray(0, gizmoLineVerts * 10), gl.DYNAMIC_DRAW);
+        gl.drawArrays(gl.LINES, 0, gizmoLineVerts);
+      }
+      if (gizmoSolidVerts > 0) {
+        gl.uniform1f(uUnlitLoc, 0.0);
+        gl.depthMask(true);
+        gl.bufferData(gl.ARRAY_BUFFER, gizmoSolidBuf.subarray(0, gizmoSolidVerts * 10), gl.DYNAMIC_DRAW);
+        gl.drawArrays(gl.TRIANGLES, 0, gizmoSolidVerts);
+      }
+      if (gizmoAlphaVerts > 0) {
+        gl.uniform1f(uUnlitLoc, 1.0);
+        gl.depthMask(false);
+        gl.bufferData(gl.ARRAY_BUFFER, gizmoAlphaBuf.subarray(0, gizmoAlphaVerts * 10), gl.DYNAMIC_DRAW);
+        gl.drawArrays(gl.TRIANGLES, 0, gizmoAlphaVerts);
+        gl.depthMask(true);
+      }
     }
 
     gl.bindVertexArray(null);
@@ -1011,6 +1347,8 @@ export function createFtEditorViewportController({
     storyCamera,
     focusSelected,
     stepAndRender,
+    getHoveredGizmoHandle: () => hoveredGizmoHandle,
+    getActiveGizmoDrag: () => activeGizmoDrag,
     dispose,
   };
 }

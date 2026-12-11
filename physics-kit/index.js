@@ -1,5 +1,3 @@
-// index.js — FTEngine/physics-kit 统一聚合导出入口（W4 轻量胶囊/OBB/射线与 120km/h 高速 CCD）。
+// index.js — FTEngine/physics-kit 向后兼容薄重导出层（Phase H1 起核心实现已正规化收口至 FTEngine/physics/）。
 
-export * from './CollisionShapes.js';
-export * from './ContinuousCollisionSweeper.js';
-export * from './PhysicsWorldAdapter.js';
+export * from '../physics/index.js';

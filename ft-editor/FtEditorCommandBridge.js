@@ -4,6 +4,9 @@
 //   seek(t) / setCameraPreset(name) / setGizmos(visible) / getDiagnostics() / save(kind, relPath) /
 //   play() / stop() / applyPlayObjectToEdit(id)
 
+import { GIZMO_MODES, GIZMO_SPACES } from './EditorCameraMath.js';
+import { applyGizmoAxisDragDelta } from './GizmoAxisPicker.js';
+
 /**
  * 创建并可挂载至 window.__ftEditor 的统一命令桥（人类与 Agent 共用同一套 Undo/Redo 命令流）。
  */
@@ -282,6 +285,73 @@ export function createFtEditorCommandBridge({
     return next;
   }
 
+  /**
+   * Phase H1：编程式沿 Gizmo 轴拖拽选中物体（自动合并进 commandStack 支持 Undo/Redo）。
+   */
+  function dragGizmoAxis(axis, delta, options = {}) {
+    const targetId = options.entityId || selectedEntityId;
+    const mode = options.mode || GIZMO_MODES.TRANSLATE;
+    const space = options.space || GIZMO_SPACES.WORLD;
+    const snapEnabled = Boolean(options.snapEnabled);
+
+    let entity = null;
+    if (worldManager && targetId) {
+      const all = worldManager.getAllEntities();
+      entity = all.find((e) => e.id === targetId) || null;
+    }
+    if (!entity && typeof viewportCallbacks.getSelectedEntity === 'function') {
+      entity = viewportCallbacks.getSelectedEntity(targetId);
+    }
+    if (!entity) {
+      return { applied: false, reason: 'no_selected_entity', axis, delta };
+    }
+
+    const beforeTransform = structuredClone(entity.transform || {
+      position: [0, 0, 0],
+      rotationDeg: [0, 0, 0],
+      scale: [1, 1, 1],
+    });
+    const afterTransform = applyGizmoAxisDragDelta({
+      startTransform: beforeTransform,
+      mode,
+      handle: axis,
+      delta,
+      planeOffset: options.planeOffset || null,
+      space,
+      snapEnabled,
+      gridStepMeters: options.gridStepMeters,
+      angleStepDegrees: options.angleStepDegrees,
+      scaleStep: options.scaleStep,
+    });
+
+    const applyTransform = (nextT) => {
+      entity.transform = structuredClone(nextT);
+      if (typeof viewportCallbacks.onEntityTransformChanged === 'function') {
+        viewportCallbacks.onEntityTransformChanged(entity.id, entity.transform, { axis, mode, space });
+      }
+    };
+
+    if (commandStack && typeof commandStack.execute === 'function') {
+      commandStack.execute({
+        label: `Gizmo ${mode}(${axis}) ${entity.id}`,
+        do: () => applyTransform(afterTransform),
+        undo: () => applyTransform(beforeTransform),
+      });
+    } else {
+      applyTransform(afterTransform);
+    }
+
+    return {
+      applied: true,
+      entityId: entity.id,
+      axis,
+      mode,
+      space,
+      beforeTransform,
+      afterTransform: structuredClone(entity.transform),
+    };
+  }
+
   async function save(kind = 'scene', relPath = null) {
     if (!saveBridge) return { saved: false, reason: 'no_save_bridge' };
     let targetPath = relPath;
@@ -399,6 +469,8 @@ export function createFtEditorCommandBridge({
         return setShMode(cmd.mode ?? cmd.shMode);
       case 'setFogAlgorithm':
         return setFogAlgorithm(cmd.algorithm ?? cmd.fogAlgorithm);
+      case 'dragGizmoAxis':
+        return dragGizmoAxis(cmd.axis ?? cmd.handle, cmd.delta, cmd);
       case 'undo':
         return commandStack ? commandStack.undo() : { undone: false };
       case 'redo':
@@ -464,6 +536,7 @@ export function createFtEditorCommandBridge({
     bakeEnvironmentProbe,
     setShMode,
     setFogAlgorithm,
+    dragGizmoAxis,
   };
 
   if (attachToWindow && typeof globalThis.window !== 'undefined') {

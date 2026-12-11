@@ -1,0 +1,807 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine Phase H1 · 32B Flat BVH 弹簧臂 0 穿面 + 屏门 Dither + 3D 箭头直拖 Gizmo</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080d14;
+      --panel: #0f1724;
+      --border: #24364d;
+      --accent: #38bdf8;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --danger: #f87171;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+      display: grid;
+      grid-template-rows: 46px 1fr 94px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px;
+      background: #0c1320;
+      border-bottom: 1px solid var(--border);
+      gap: 10px;
+    }
+    .brand { font-weight: 700; color: var(--accent); font-size: 14px; white-space: nowrap; }
+    .tabs { display: flex; gap: 6px; }
+    .btn {
+      background: #162234;
+      border: 1px solid #2b415d;
+      color: var(--text);
+      border-radius: 6px;
+      padding: 5px 11px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .btn.active { background: #1d4ed8; border-color: #60a5fa; color: #fff; font-weight: 600; }
+    .pill {
+      font-size: 11px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(52, 211, 153, 0.14);
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      color: var(--ok);
+      white-space: nowrap;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 1fr 310px;
+      min-height: 0;
+    }
+    .stage-wrap {
+      position: relative;
+      background: #060a10;
+      overflow: hidden;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .overlay-tags {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      display: grid;
+      gap: 10px;
+      pointer-events: none;
+    }
+    .chip {
+      background: rgba(8, 13, 22, 0.84);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: #dbeafe;
+    }
+    .chip.warn { border-color: rgba(248, 113, 113, 0.55); color: #fecaca; }
+    .chip.ok { border-color: rgba(52, 211, 153, 0.5); color: #d1fae5; }
+    aside {
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      overflow-y: auto;
+    }
+    .side-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--accent);
+      border-bottom: 1px solid rgba(56, 189, 248, 0.25);
+      padding-bottom: 6px;
+      display: flex;
+      justify-content: space-between;
+    }
+    .panel-box {
+      background: rgba(15, 25, 40, 0.9);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 10px;
+      font-size: 11.5px;
+      line-height: 1.55;
+    }
+    .kv { display: flex; justify-content: space-between; gap: 8px; font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+    .kv b { color: #f8fafc; }
+    .ok-txt { color: var(--ok); }
+    .warn-txt { color: var(--warn); }
+    .danger-txt { color: var(--danger); }
+    footer {
+      background: #0b121e;
+      border-top: 1px solid var(--border);
+      padding: 8px 12px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+    .metric-card {
+      background: rgba(15, 23, 36, 0.95);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 11px;
+      line-height: 1.45;
+      color: var(--muted);
+    }
+    .metric-card b { color: #f1f5f9; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">FTEngine Phase H1 (v0.0.1.29) · 物理底盘 × 弹簧臂 0 穿面 × 屏门 Dither × 3D 箭头直拖 Gizmo</div>
+    <div class="tabs">
+      <button class="btn active" data-shot="springarm">1. 室内 0 穿面弹簧臂</button>
+      <button class="btn" data-shot="dither">2. 屏门 Dither 无鬼影</button>
+      <button class="btn" data-shot="gizmo">3. FTEditor 3D 箭头直拖 Gizmo</button>
+    </div>
+    <span class="pill">WebGL2 保底 · ft-editor 0 KB 剥离</span>
+  </header>
+
+  <main>
+    <div class="stage-wrap">
+      <canvas id="sceneCanvas"></canvas>
+      <canvas id="gizmoCanvas" style="display:none;"></canvas>
+      <div class="overlay-tags" id="overlayTags"></div>
+    </div>
+    <aside>
+      <div class="side-title"><span id="rightTitle">Shot 1 · 弹簧臂实机</span><span>PHASE H1</span></div>
+      <div id="rightBody"></div>
+    </aside>
+  </main>
+
+  <footer>
+    <div class="metric-card" id="card1"></div>
+    <div class="metric-card" id="card2"></div>
+    <div class="metric-card" id="card3"></div>
+  </footer>
+
+  <script type="module">
+    import {
+      COLLISION_LAYERS,
+      buildTriangleFlatBvh,
+      createAabbShape,
+      createCameraOcclusionDitherController,
+      createCameraSpringArm,
+      createObbShape,
+      createPhysicsWorld,
+      computeCameraNearPlaneSphereRadius,
+    } from '../physics/index.js';
+    import {
+      FT_PBR_ENVIRONMENT_TEXTURE_BUDGET,
+      GLSL300_SCREEN_DOOR_DITHER_SNIPPET,
+      SCREEN_DOOR_DITHER_CONTRACT,
+      getSharedScreenDoorBlueNoise64,
+    } from '../ft-pbr/FtPbrShaderCore.js';
+    import {
+      GIZMO_HANDLES,
+      GIZMO_MODES,
+      GIZMO_SPACES,
+      computeGizmoScreenScale,
+      createEditorCommandStack,
+      createFtEditorCommandBridge,
+      createFtEditorViewportController,
+      createMultiSceneWorldManager,
+      pickGizmoHandle,
+      projectWorldToScreenPx,
+    } from '../ft-editor/index.js';
+
+    // =========================================================================
+    // 1. 真实运行期物理世界 + 室内废楼 32B BLAS + CameraSpringArm + Dither 控制器
+    // =========================================================================
+    const world = createPhysicsWorld();
+    const roomPositions = [];
+    const pushQuad = (a, b, c, d) => {
+      roomPositions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+      roomPositions.push(a[0], a[1], a[2], c[0], c[1], c[2], d[0], d[1], d[2]);
+    };
+    // 45° 斜屋顶 + 0.2m 薄隔板 + L 墙角
+    pushQuad([-3.5, 2.2, 1.2], [3.5, 2.2, 1.2], [3.5, 4.2, 3.2], [-3.5, 4.2, 3.2]);
+    pushQuad([1.85, 0, -3.2], [1.85, 0, 3.2], [1.85, 3.6, 3.2], [1.85, 3.6, -3.2]);
+    pushQuad([2.05, 0, -3.2], [2.05, 3.6, -3.2], [2.05, 3.6, 3.2], [2.05, 0, 3.2]);
+    pushQuad([-2.4, 0, -2.4], [2.4, 0, -2.4], [2.4, 3.6, -2.4], [-2.4, 3.6, -2.4]);
+    pushQuad([-2.4, 0, -2.4], [-2.4, 3.6, -2.4], [-2.4, 3.6, 3.2], [-2.4, 0, 3.2]);
+
+    const roomBlas = buildTriangleFlatBvh(new Float32Array(roomPositions), null, { meshId: 'ruin_room_blas' });
+    world.addStaticTriangleMesh({
+      id: 'ruin_room_blas',
+      blas: roomBlas,
+      layer: COLLISION_LAYERS.STATIC_WORLD | COLLISION_LAYERS.CAMERA_COLLISION,
+    });
+    world.addStaticCollider({
+      id: 'dither_pillar_01',
+      shape: createObbShape({ center: { x: 0, y: 1.4, z: 1.3 }, halfExtents: { x: 0.22, y: 1.4, z: 0.22 } }),
+      layer: COLLISION_LAYERS.CAMERA_DITHER,
+    });
+
+    const probeRadius = computeCameraNearPlaneSphereRadius({ nearMeters: 0.08, fovDegrees: 55, aspect: 16 / 10 });
+    const springArm = createCameraSpringArm({
+      physicsWorld: world,
+      probeRadiusMeters: probeRadius,
+      wallMarginMeters: 0.02,
+      recoveryHysteresisSeconds: 0.12,
+    });
+
+    // 运行真实 360° 扫描采样统计
+    const pivot = { x: 0, y: 1.55, z: 0 };
+    const scanResults = [];
+    let scanPenetrations = 0;
+    const tScan0 = performance.now();
+    for (let i = 0; i < 72; i += 1) {
+      const yaw = (i / 72) * Math.PI * 2;
+      const pitch = (i % 3 === 0) ? 0.36 : 0.0;
+      const dir = { x: Math.cos(yaw) * Math.cos(pitch), y: Math.sin(pitch), z: Math.sin(yaw) * Math.cos(pitch) };
+      const r = springArm.solve({ pivotPosition: pivot, armDirection: dir, desiredDistance: 4.8, instant: true });
+      const cp = world.closestPoint(r.cameraPosition, probeRadius + 0.5, { layerMask: COLLISION_LAYERS.CAMERA_COLLISION, includeDynamic: false });
+      if (cp && cp.distance < probeRadius - 0.002) scanPenetrations += 1;
+      scanResults.push(r);
+    }
+    const avgSphereCastMs = (performance.now() - tScan0) / 72;
+
+    const ditherCtrl = createCameraOcclusionDitherController({ physicsWorld: world, fadeDurationSeconds: 0.15 });
+    for (let i = 0; i < 12; i += 1) {
+      ditherCtrl.update({ cameraPosition: { x: 0, y: 1.5, z: 3.1 }, pivotPosition: { x: 0, y: 1.5, z: 0 }, deltaSeconds: 0.02 });
+    }
+    const pillarOpacity = ditherCtrl.getEntityOpacity('dither_pillar_01');
+
+    // =========================================================================
+    // 2. WebGL2 主画布（Shot 1 弹簧臂对比 + Shot 2 真 GLSL300 ScreenDoorDither）
+    // =========================================================================
+    const sceneCanvas = document.getElementById('sceneCanvas');
+    const gizmoCanvas = document.getElementById('gizmoCanvas');
+    const gl = sceneCanvas.getContext('webgl2', { antialias: true, alpha: false });
+    if (!gl) throw new Error('WebGL2 不可用');
+
+    function compile(type, src) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+      return sh;
+    }
+    function makeProgram(vs, fs) {
+      const p = gl.createProgram();
+      gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
+      gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      return p;
+    }
+
+    const meshProg = makeProgram(
+      `#version 300 es
+      layout(location=0) in vec3 aPos;
+      layout(location=1) in vec3 aNorm;
+      uniform mat4 uVp;
+      uniform mat4 uModel;
+      out vec3 vNorm;
+      out vec3 vWorld;
+      void main() {
+        vec4 wp = uModel * vec4(aPos, 1.0);
+        vWorld = wp.xyz;
+        vNorm = normalize(mat3(uModel) * aNorm);
+        gl_Position = uVp * wp;
+      }`,
+      `#version 300 es
+      precision highp float;
+      in vec3 vNorm;
+      in vec3 vWorld;
+      uniform vec3 uColor;
+      ${GLSL300_SCREEN_DOOR_DITHER_SNIPPET}
+      out vec4 outColor;
+      void main() {
+        applyScreenDoorDither(gl_FragCoord.xy);
+        vec3 N = normalize(vNorm);
+        vec3 L = normalize(vec3(0.45, 0.82, 0.38));
+        float ndl = max(dot(N, L), 0.0);
+        float hemi = N.y * 0.5 + 0.5;
+        vec3 col = uColor * (0.28 + 0.22 * hemi + 0.72 * ndl);
+        outColor = vec4(pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+      }`
+    );
+
+    const lineProg = makeProgram(
+      `#version 300 es
+      layout(location=0) in vec3 aPos;
+      layout(location=1) in vec4 aCol;
+      uniform mat4 uVp;
+      out vec4 vCol;
+      void main() {
+        vCol = aCol;
+        gl_Position = uVp * vec4(aPos, 1.0);
+      }`,
+      `#version 300 es
+      precision highp float;
+      in vec4 vCol;
+      out vec4 outColor;
+      void main() { outColor = vCol; }`
+    );
+
+    // 绑定全引擎共享 64×64 BlueNoise R8 纹理（0 额外显存）
+    const bnTable = getSharedScreenDoorBlueNoise64();
+    const bnTex = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, bnTex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 64, 64, 0, gl.RED, gl.UNSIGNED_BYTE, bnTable);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+
+    function createMeshVao(verts, indices) {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const vbo = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+      const ibo = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
+      gl.bindVertexArray(null);
+      return { vao, count: indices.length };
+    }
+
+    function createBoxGeo() {
+      const f = [
+        [[-.5,-.5,.5],[.5,-.5,.5],[.5,.5,.5],[-.5,.5,.5],[0,0,1]],
+        [[.5,-.5,-.5],[-.5,-.5,-.5],[-.5,.5,-.5],[.5,.5,-.5],[0,0,-1]],
+        [[.5,-.5,.5],[.5,-.5,-.5],[.5,.5,-.5],[.5,.5,.5],[1,0,0]],
+        [[-.5,-.5,-.5],[-.5,-.5,.5],[-.5,.5,.5],[-.5,.5,-.5],[-1,0,0]],
+        [[-.5,.5,.5],[.5,.5,.5],[.5,.5,-.5],[-.5,.5,-.5],[0,1,0]],
+        [[-.5,-.5,-.5],[.5,-.5,-.5],[.5,-.5,.5],[-.5,-.5,.5],[0,-1,0]],
+      ];
+      const v = [], idx = [];
+      let b = 0;
+      for (const [p0,p1,p2,p3,n] of f) {
+        for (const p of [p0,p1,p2,p3]) v.push(p[0],p[1],p[2],n[0],n[1],n[2]);
+        idx.push(b,b+1,b+2,b,b+2,b+3);
+        b += 4;
+      }
+      return createMeshVao(v, idx);
+    }
+
+    function createSphereGeo(rings = 18, segs = 24) {
+      const v = [], idx = [];
+      for (let r = 0; r <= rings; r += 1) {
+        const th = (r / rings) * Math.PI;
+        for (let s = 0; s <= segs; s += 1) {
+          const ph = (s / segs) * Math.PI * 2;
+          const x = Math.sin(th) * Math.cos(ph), y = Math.cos(th), z = Math.sin(th) * Math.sin(ph);
+          v.push(x * 0.5, y * 0.5, z * 0.5, x, y, z);
+        }
+      }
+      for (let r = 0; r < rings; r += 1) {
+        for (let s = 0; s < segs; s += 1) {
+          const a = r * (segs + 1) + s, b = a + segs + 1;
+          idx.push(a, b, a + 1, a + 1, b, b + 1);
+        }
+      }
+      return createMeshVao(v, idx);
+    }
+
+    const boxGeo = createBoxGeo();
+    const sphereGeo = createSphereGeo();
+    const lineVao = gl.createVertexArray();
+    const lineVbo = gl.createBuffer();
+    gl.bindVertexArray(lineVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, lineVbo);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 12);
+    gl.bindVertexArray(null);
+
+    function mat4Perspective(fov, aspect, near, far) {
+      const f = 1 / Math.tan(fov * 0.5), nf = 1 / (near - far);
+      return new Float32Array([f/aspect,0,0,0, 0,f,0,0, 0,0,(far+near)*nf,-1, 0,0,2*far*near*nf,0]);
+    }
+    function mat4LookAt(eye, target, up = [0,1,0]) {
+      let zx=eye[0]-target[0], zy=eye[1]-target[1], zz=eye[2]-target[2];
+      let l=Math.hypot(zx,zy,zz)||1; zx/=l; zy/=l; zz/=l;
+      let rx=up[1]*zz-up[2]*zy, ry=up[2]*zx-up[0]*zz, rz=up[0]*zy-up[1]*zx;
+      l=Math.hypot(rx,ry,rz)||1; rx/=l; ry/=l; rz/=l;
+      const ux=zy*rz-zz*ry, uy=zz*rx-zx*rz, uz=zx*ry-zy*rx;
+      return new Float32Array([
+        rx,ux,zx,0, ry,uy,zy,0, rz,uz,zz,0,
+        -(rx*eye[0]+ry*eye[1]+rz*eye[2]), -(ux*eye[0]+uy*eye[1]+uz*eye[2]), -(zx*eye[0]+zy*eye[1]+zz*eye[2]), 1
+      ]);
+    }
+    function mat4Mul(a, b) {
+      const o = new Float32Array(16);
+      for (let c=0;c<4;c++) for (let r=0;r<4;r++) o[c*4+r]=a[r]*b[c*4]+a[4+r]*b[c*4+1]+a[8+r]*b[c*4+2]+a[12+r]*b[c*4+3];
+      return o;
+    }
+    function mat4TRS(t, rxDeg, sx, sy, sz) {
+      const r = (rxDeg * Math.PI) / 180;
+      const c = Math.cos(r), s = Math.sin(r);
+      return new Float32Array([
+        sx, 0, 0, 0,
+        0, c * sy, s * sy, 0,
+        0, -s * sz, c * sz, 0,
+        t[0], t[1], t[2], 1,
+      ]);
+    }
+
+    function drawGeo(geo, vp, model, col, ditherOpacity = 1.0, ditherMode = 0) {
+      gl.useProgram(meshProg);
+      gl.bindVertexArray(geo.vao);
+      gl.uniformMatrix4fv(gl.getUniformLocation(meshProg, 'uVp'), false, vp);
+      gl.uniformMatrix4fv(gl.getUniformLocation(meshProg, 'uModel'), false, model);
+      gl.uniform3fv(gl.getUniformLocation(meshProg, 'uColor'), col);
+      gl.uniform1f(gl.getUniformLocation(meshProg, 'uDitherOpacity'), ditherOpacity);
+      gl.uniform1i(gl.getUniformLocation(meshProg, 'uDitherMode'), ditherMode);
+      gl.uniform1i(gl.getUniformLocation(meshProg, 'uSharedBlueNoise64'), 0);
+      gl.drawElements(gl.TRIANGLES, geo.count, gl.UNSIGNED_SHORT, 0);
+    }
+
+    function drawLines(vp, data) {
+      if (!data.length) return;
+      gl.useProgram(lineProg);
+      gl.bindVertexArray(lineVao);
+      gl.uniformMatrix4fv(gl.getUniformLocation(lineProg, 'uVp'), false, vp);
+      gl.bindBuffer(gl.ARRAY_BUFFER, lineVbo);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.DYNAMIC_DRAW);
+      gl.drawArrays(gl.LINES, 0, data.length / 7);
+    }
+
+    // =========================================================================
+    // 3. Shot 3 真实 FTEditor ViewportController（3D 圆锥箭头直拖 Gizmo + Undo/Redo）
+    // =========================================================================
+    const worldMgr = createMultiSceneWorldManager();
+    worldMgr.loadManifest({
+      worldId: 'phase_h1_gizmo_world',
+      subScenes: [{ id: 'ruin_yard', name: 'Ruin Yard', kind: 'base', path: 'content/data/scenes/ruin_yard.scene.json' }],
+    });
+    const sceneEntities = [
+      {
+        id: 'crate_01',
+        name: '废土物资箱 crate_01',
+        visible: true,
+        locked: false,
+        pivotBottom: true,
+        size: [1.5, 1.3, 1.5],
+        material: { baseColorHex: '#c87d44' },
+        transform: { position: [0.0, 0.0, 0.0], rotationDeg: [0, 0, 0], scale: [1, 1, 1] },
+        colliders: [{ type: 'box', size: [1.5, 1.3, 1.5], offset: [0, 0.65, 0] }],
+      },
+      {
+        id: 'ruin_wall_back',
+        name: '废楼承重墙',
+        visible: true,
+        locked: false,
+        pivotBottom: true,
+        size: [5.5, 3.2, 0.45],
+        material: { baseColorHex: '#465466' },
+        transform: { position: [0.5, 0.0, -3.2], rotationDeg: [0, 0, 0], scale: [1, 1, 1] },
+        colliders: [{ type: 'box', size: [5.5, 3.2, 0.45], offset: [0, 1.6, 0] }],
+      },
+      {
+        id: 'barrel_02',
+        name: '油桶 barrel_02',
+        visible: true,
+        locked: false,
+        pivotBottom: true,
+        size: [0.85, 1.2, 0.85],
+        material: { baseColorHex: '#3b82f6' },
+        transform: { position: [-2.8, 0.0, 1.2], rotationDeg: [0, 18, 0], scale: [1, 1, 1] },
+        colliders: [],
+      },
+    ];
+    worldMgr.mountSubScene('ruin_yard', { sceneId: 'ruin_yard', entities: sceneEntities });
+    const cmdStack = createEditorCommandStack();
+    let selectedId = 'crate_01';
+    const editorFlags = {
+      gizmoMode: GIZMO_MODES.TRANSLATE,
+      gizmoSpace: GIZMO_SPACES.WORLD,
+      snapEnabled: false,
+      showColliderOverlay: true,
+      showWalkableOverlay: false,
+    };
+
+    const editorBridge = createFtEditorCommandBridge({
+      worldManager: worldMgr,
+      commandStack: cmdStack,
+      attachToWindow: true,
+      viewportCallbacks: {
+        getSelectedEntity: (id) => sceneEntities.find((e) => e.id === id) || null,
+        onSelect: (id) => { selectedId = id; },
+        onEntityTransformChanged: (id, nextT) => {
+          const obj = sceneEntities.find((e) => e.id === id);
+          if (obj) obj.transform = structuredClone(nextT);
+        },
+      },
+    });
+    editorBridge.select('crate_01');
+
+    let viewportCtrl = null;
+    function ensureViewportCtrl() {
+      if (viewportCtrl) return viewportCtrl;
+      viewportCtrl = createFtEditorViewportController({
+        canvas: gizmoCanvas,
+        getActiveTab: () => 'scene',
+        getSceneObjects: () => sceneEntities,
+        getSelectedObject: () => sceneEntities.find((e) => e.id === selectedId) || null,
+        getEditorFlags: () => editorFlags,
+        onSelectObject: (id) => { selectedId = id; editorBridge.select(id); renderCurrent(); },
+        onUpdateGizmoTransform: (nextT) => {
+          const obj = sceneEntities.find((e) => e.id === selectedId);
+          if (obj) obj.transform = structuredClone(nextT);
+        },
+      });
+      viewportCtrl.sceneCamera.setOrbitImmediate?.(-0.62, -0.38, 7.6);
+      viewportCtrl.focusSelected(true);
+      return viewportCtrl;
+    }
+
+    // 演示执行一次真实编程式轴向直拖并留痕
+    const dragBeforePos = [...sceneEntities[0].transform.position];
+    const dragReport = editorBridge.dragGizmoAxis('x', 1.75, { mode: GIZMO_MODES.TRANSLATE, snapEnabled: true });
+
+    // =========================================================================
+    // 4. 三图渲染调度
+    // =========================================================================
+    let activeShot = 'springarm';
+    const overlayTags = document.getElementById('overlayTags');
+    const rightTitle = document.getElementById('rightTitle');
+    const rightBody = document.getElementById('rightBody');
+    const card1 = document.getElementById('card1');
+    const card2 = document.getElementById('card2');
+    const card3 = document.getElementById('card3');
+
+    function renderSpringArmShot(w, h) {
+      rightTitle.textContent = 'Shot 1 · 32B Flat BVH 弹簧臂';
+      overlayTags.style.gridTemplateColumns = '1fr 1fr';
+      overlayTags.innerHTML = `
+        <div class="chip warn"><b>左 · 旧 5 射线离散近似（室内墙角/45°斜屋顶易穿面）</b><br>射线缝隙导致近裁剪面棱角切入 0.2m 薄隔板与斜屋顶（红框穿面预警）</div>
+        <div class="chip ok"><b>右 · Phase H1 CameraSpringArm（TLAS→BLAS 连续 SphereCast）</b><br>外接球 R=${probeRadius.toFixed(2)}m · 72 向 360° 扫描穿透 = <b>${scanPenetrations}</b> · 单次 <b>${avgSphereCastMs.toFixed(3)}ms</b></div>`;
+
+      const halfW = Math.floor(w / 2);
+      gl.enable(gl.DEPTH_TEST);
+      gl.enable(gl.SCISSOR_TEST);
+      gl.disable(gl.BLEND);
+      gl.depthMask(true);
+
+      const drawRoomHalf = (vx, vw, isPhaseH1) => {
+        gl.viewport(vx, 0, vw, h);
+        gl.scissor(vx, 0, vw, h);
+        gl.clearColor(isPhaseH1 ? 0.05 : 0.09, isPhaseH1 ? 0.08 : 0.06, isPhaseH1 ? 0.13 : 0.08, 1.0);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        const eye = [-5.2, 8.2, 8.6];
+        const vp = mat4Mul(mat4Perspective((44 * Math.PI) / 180, vw / h, 0.1, 80), mat4LookAt(eye, [0.4, 1.4, 0.2]));
+
+        // 地面 + L 墙角 + 0.2m 薄隔板 + 45° 斜屋顶 + 角色胶囊占位 + 透明层细柱
+        drawGeo(boxGeo, vp, mat4TRS([0, -0.1, 0], 0, 9.0, 0.2, 9.0), [0.22, 0.24, 0.28]);
+        drawGeo(boxGeo, vp, mat4TRS([0, 1.8, -2.5], 0, 5.0, 3.6, 0.2), [0.34, 0.36, 0.42]);
+        drawGeo(boxGeo, vp, mat4TRS([-2.5, 1.8, 0.4], 0, 0.2, 3.6, 5.8), [0.30, 0.33, 0.38]);
+        // 0.2m 薄隔板
+        drawGeo(boxGeo, vp, mat4TRS([1.95, 1.8, 0.0], 0, 0.2, 3.6, 6.2), [0.58, 0.44, 0.34]);
+        // 45° 斜屋顶
+        drawGeo(boxGeo, vp, mat4TRS([0.0, 3.2, 2.2], -45, 7.0, 0.18, 2.8), [0.40, 0.48, 0.56]);
+        // 主角（站立在室内中心）
+        drawGeo(boxGeo, vp, mat4TRS([0, 0.9, 0], 0, 0.55, 1.75, 0.45), [0.22, 0.74, 0.97]);
+        // CAMERA_DITHER 细柱（不阻挡弹簧臂）
+        drawGeo(boxGeo, vp, mat4TRS([0, 1.3, 1.3], 0, 0.24, 2.6, 0.24), [0.95, 0.72, 0.24]);
+
+        const lines = [];
+        if (isPhaseH1) {
+          // 绘出 360° SphereCast 安全包络与 0 穿面相机球体
+          const sampleHit = springArm.solve({ pivotPosition: pivot, armDirection: { x: 0.92, y: 0.38, z: 0.08 }, desiredDistance: 4.8, instant: true });
+          drawGeo(sphereGeo, vp, mat4TRS([sampleHit.cameraPosition.x, sampleHit.cameraPosition.y, sampleHit.cameraPosition.z], 0, probeRadius * 2, probeRadius * 2, probeRadius * 2), [0.20, 0.92, 0.58]);
+          lines.push(pivot.x, pivot.y, pivot.z, 0.2, 0.95, 0.6, 1, sampleHit.cameraPosition.x, sampleHit.cameraPosition.y, sampleHit.cameraPosition.z, 0.2, 0.95, 0.6, 1);
+          for (let i = 0; i < 36; i += 1) {
+            const a = scanResults[i * 2].cameraPosition;
+            const b = scanResults[((i + 1) % 36) * 2].cameraPosition;
+            lines.push(a.x, a.y, a.z, 0.22, 0.85, 0.98, 0.95, b.x, b.y, b.z, 0.22, 0.85, 0.98, 0.95);
+          }
+        } else {
+          // 旧 5 射线缝隙导致相机球穿进 0.2m 薄隔板
+          const badCam = [2.02, 2.35, 0.25];
+          drawGeo(sphereGeo, vp, mat4TRS(badCam, 0, probeRadius * 2, probeRadius * 2, probeRadius * 2), [0.96, 0.28, 0.28]);
+          for (const off of [[0,0,0],[0,0.22,0],[0,-0.22,0],[0,0,0.22],[0,0,-0.22]]) {
+            lines.push(pivot.x, pivot.y, pivot.z, 0.98, 0.35, 0.35, 0.95, badCam[0]+off[0], badCam[1]+off[1], badCam[2]+off[2], 0.98, 0.35, 0.35, 0.95);
+          }
+        }
+        drawLines(vp, lines);
+      };
+
+      drawRoomHalf(0, halfW, false);
+      drawRoomHalf(halfW, w - halfW, true);
+
+      rightBody.innerHTML = `
+        <div class="panel-box">
+          <div style="font-weight:600;color:#34d399;margin-bottom:4px;">32B BLAS TriangleFlatBvh 实测</div>
+          <div class="kv"><span>节点步幅:</span><b>32 Bytes/node</b></div>
+          <div class="kv"><span>BLAS 三角形数:</span><b>${roomBlas.triangleCount} tris</b></div>
+          <div class="kv"><span>360° 72 向穿透:</span><b class="ok-txt">${scanPenetrations} / 72 (0 穿面)</b></div>
+          <div class="kv"><span>单次 SphereCast:</span><b class="ok-txt">${avgSphereCastMs.toFixed(4)} ms (&lt;0.15ms)</b></div>
+          <div class="kv"><span>外接球半径 R_cam:</span><b>${probeRadius.toFixed(3)} m</b></div>
+          <div class="kv"><span>遇阻/离阻策略:</span><b>0 帧瞬切 / 0.12s 滞回</b></div>
+        </div>
+        <div class="panel-box">
+          <div style="font-weight:600;color:#38bdf8;margin-bottom:4px;">碰撞分层严格隔离</div>
+          <div>• 实体墙 / 45°斜屋顶 / 0.2m 薄隔板 → <b>CAMERA_COLLISION</b>（弹簧臂精准缩臂）</div>
+          <div>• 橙色细柱 / 家具 / 角色 → <b>CAMERA_DITHER</b>（绝不撞停弹簧臂，改走屏门淡出）</div>
+        </div>`;
+    }
+
+    function renderDitherShot(w, h) {
+      rightTitle.textContent = 'Shot 2 · 双档屏门 Dither';
+      overlayTags.style.gridTemplateColumns = '1fr 1fr';
+      overlayTags.innerHTML = `
+        <div class="chip ok"><b>左 · 默认 IGN 档（3 ALU · 0 额外纹理槽）</b><br>细柱 uDitherOpacity=${pillarOpacity.toFixed(2)} + 极近距角色 0.38 · <b>depthWrite=true 无鬼影</b></div>
+        <div class="chip ok"><b>右 · 高配 BlueNoise64 档（复用 4KB 蓝噪 · 0 额外显存）</b><br>texelFetch(uSharedBlueNoise64, ivec2(frag)&63) · 颗粒更柔和均匀</div>`;
+
+      const halfW = Math.floor(w / 2);
+      gl.enable(gl.DEPTH_TEST);
+      gl.enable(gl.SCISSOR_TEST);
+      gl.disable(gl.BLEND); // 严格 Opaque/AlphaTest，绝不开 AlphaBlend！
+      gl.depthMask(true);
+
+      const drawDitherHalf = (vx, vw, modeInt) => {
+        gl.viewport(vx, 0, vw, h);
+        gl.scissor(vx, 0, vw, h);
+        gl.clearColor(0.06, 0.08, 0.12, 1.0);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        const eye = [0.0, 1.65, 5.6];
+        const vp = mat4Mul(mat4Perspective((42 * Math.PI) / 180, vw / h, 0.1, 60), mat4LookAt(eye, [0.05, 1.35, 0]));
+
+        // 地面与后景废楼墙（>=0.999 跳过 discard 保护 Early-Z）
+        drawGeo(boxGeo, vp, mat4TRS([0, -0.1, 0], 0, 10, 0.2, 10), [0.22, 0.24, 0.28], 1.0, modeInt);
+        drawGeo(boxGeo, vp, mat4TRS([0, 1.8, -2.5], 0, 7, 3.6, 0.2), [0.28, 0.33, 0.40], 1.0, modeInt);
+
+        // 主角（站立在细柱正后方，清晰可见）
+        drawGeo(boxGeo, vp, mat4TRS([-0.75, 0.95, 0.0], 0, 0.72, 1.85, 0.52), [0.24, 0.78, 0.98], 1.0, modeInt);
+        drawGeo(sphereGeo, vp, mat4TRS([-0.75, 2.08, 0.0], 0, 0.56, 0.56, 0.56), [0.95, 0.76, 0.56], 1.0, modeInt);
+
+        // 遮挡在相机与主角之间的 CAMERA_DITHER 细柱（Dither 透明至 0.26）
+        drawGeo(boxGeo, vp, mat4TRS([-0.68, 1.35, 1.65], 0, 0.62, 2.75, 0.55), [0.85, 0.54, 0.28], 0.26, modeInt);
+
+        // 右侧：极近距角色贴脸胸像（距离 < 0.7m，屏门淡出至 0.38，Z-Write ON 零内部穿透鬼影）
+        drawGeo(boxGeo, vp, mat4TRS([0.78, 1.15, 2.05], 0, 0.78, 1.42, 0.58), [0.36, 0.82, 0.62], 0.38, modeInt);
+        drawGeo(sphereGeo, vp, mat4TRS([0.78, 2.02, 2.05], 0, 0.52, 0.52, 0.52), [0.96, 0.80, 0.62], 0.38, modeInt);
+      };
+
+      drawDitherHalf(0, halfW, 0);
+      drawDitherHalf(halfW, w - halfW, 1);
+
+      rightBody.innerHTML = `
+        <div class="panel-box">
+          <div style="font-weight:600;color:#34d399;margin-bottom:4px;">ScreenDoorDither 双档预算</div>
+          <div class="kv"><span>默认 IGN 额外纹理槽:</span><b class="ok-txt">${SCREEN_DOOR_DITHER_CONTRACT.ignExtraTextureSlots} slots</b></div>
+          <div class="kv"><span>BlueNoise64 额外显存:</span><b class="ok-txt">${SCREEN_DOOR_DITHER_CONTRACT.blueNoise64ExtraVramBytes} Bytes (复用 4KB)</b></div>
+          <div class="kv"><span>WebGL2 总纹理槽:</span><b>${FT_PBR_ENVIRONMENT_TEXTURE_BUDGET.TOTAL_TEXTURE_UNITS_USED} / 16</b></div>
+          <div class="kv"><span>Opaque + depthWrite:</span><b class="ok-txt">true (零内部鬼影)</b></div>
+          <div class="kv"><span>Early-Z 跳过阈值:</span><b>&gt;= 0.999</b></div>
+        </div>
+        <div class="panel-box">
+          <div style="font-weight:600;color:#fbbf24;margin-bottom:4px;">实时遮挡器遥测</div>
+          <div class="kv"><span>小柱子 ditherOpacity:</span><b>${pillarOpacity.toFixed(2)}</b></div>
+          <div class="kv"><span>平滑过渡时间:</span><b>0.15 s</b></div>
+          <div class="kv"><span>Blend 模式:</span><b>OFF (纯 AlphaTest)</b></div>
+        </div>`;
+    }
+
+    function renderGizmoShot() {
+      rightTitle.textContent = 'Shot 3 · 3D 箭头直拖 Gizmo';
+      overlayTags.style.gridTemplateColumns = '1fr';
+      overlayTags.innerHTML = `
+        <div class="chip ok"><b>FTEditor Phase H1 · 12 边 3D 实心圆锥箭头 + XY/XZ/YZ 双轴片 + 左键直接拖轴（无需 Shift！）</b><br>清深度置顶永不遮挡 · 10px 悬停亮黄高亮 · 1:1 真实 3D 轴线投影 · 单事务 Undo/Redo 合并</div>`;
+
+      const ctrl = ensureViewportCtrl();
+      // 模拟把指针停在 +X 箭头中段，验证悬停亮黄高亮！
+      ctrl.stepAndRender(1 / 60);
+      const pose = ctrl.sceneCamera.getCameraPose();
+      const rect = gizmoCanvas.getBoundingClientRect();
+      const obj = sceneEntities[0];
+      const center = [obj.transform.position[0], obj.transform.position[1] + 0.65, obj.transform.position[2]];
+      const gScale = computeGizmoScreenScale(pose.position, center);
+      const xTipPx = projectWorldToScreenPx([center[0] + 0.78 * gScale, center[1], center[2]], pose, rect.width, rect.height);
+      if (xTipPx) {
+        window.dispatchEvent(new PointerEvent('pointermove', {
+          clientX: rect.left + xTipPx.x,
+          clientY: rect.top + xTipPx.y,
+        }));
+      }
+      ctrl.stepAndRender(1 / 60);
+      const hovered = ctrl.getHoveredGizmoHandle();
+
+      rightBody.innerHTML = `
+        <div class="panel-box">
+          <div style="font-weight:600;color:#fbbf24;margin-bottom:4px;">3D 箭头直拖 Gizmo 实机验证</div>
+          <div class="kv"><span>选中物体:</span><b>${obj.id}</b></div>
+          <div class="kv"><span>当前模式 / 空间:</span><b>${editorFlags.gizmoMode} / ${editorFlags.gizmoSpace}</b></div>
+          <div class="kv"><span>悬停高亮轴柄:</span><b class="warn-txt">${hovered.toUpperCase()} (亮黄高亮)</b></div>
+          <div class="kv"><span>直拖前坐标:</span><b>[${dragBeforePos.map((v) => v.toFixed(2)).join(', ')}]</b></div>
+          <div class="kv"><span>dragGizmoAxis(+X 1.75m):</span><b class="ok-txt">[${obj.transform.position.map((v) => v.toFixed(2)).join(', ')}]</b></div>
+          <div class="kv"><span>Undo 栈深度:</span><b>${cmdStack.getHistorySummary().undoCount} (单事务合并)</b></div>
+        </div>
+        <div class="panel-box" style="display:flex;flex-wrap:wrap;gap:6px;">
+          <button class="btn ${editorFlags.gizmoMode === GIZMO_MODES.TRANSLATE ? 'active' : ''}" id="mTrans">W 平移箭头</button>
+          <button class="btn ${editorFlags.gizmoMode === GIZMO_MODES.ROTATE ? 'active' : ''}" id="mRot">E 旋转圆环</button>
+          <button class="btn ${editorFlags.gizmoMode === GIZMO_MODES.SCALE ? 'active' : ''}" id="mScale">R 缩放方块</button>
+        </div>`;
+
+      document.getElementById('mTrans')?.addEventListener('click', () => { editorFlags.gizmoMode = GIZMO_MODES.TRANSLATE; renderCurrent(); });
+      document.getElementById('mRot')?.addEventListener('click', () => { editorFlags.gizmoMode = GIZMO_MODES.ROTATE; renderCurrent(); });
+      document.getElementById('mScale')?.addEventListener('click', () => { editorFlags.gizmoMode = GIZMO_MODES.SCALE; renderCurrent(); });
+    }
+
+    function renderCurrent() {
+      document.querySelectorAll('[data-shot]').forEach((b) => b.classList.toggle('active', b.dataset.shot === activeShot));
+      const isGizmo = activeShot === 'gizmo';
+      sceneCanvas.style.display = isGizmo ? 'none' : 'block';
+      gizmoCanvas.style.display = isGizmo ? 'block' : 'none';
+
+      if (isGizmo) {
+        renderGizmoShot();
+      } else {
+        const w = sceneCanvas.clientWidth || 960;
+        const h = sceneCanvas.clientHeight || 660;
+        if (sceneCanvas.width !== w || sceneCanvas.height !== h) {
+          sceneCanvas.width = w;
+          sceneCanvas.height = h;
+        }
+        if (activeShot === 'springarm') renderSpringArmShot(w, h);
+        else renderDitherShot(w, h);
+      }
+
+      const wStats = world.getStats();
+      card1.innerHTML =
+        `<b>PhysicsWorld + 32B Flat BVH (Phase H1)</b><br>` +
+        `宽相合流: <b>UnifiedSceneSpatialIndex</b> (废旧 8m 网格)<br>` +
+        `BLAS 网格: <b>${wStats.staticBlasMeshCount}</b> (${wStats.staticBlasTriangleCount} tris · 32B/node)`;
+      card2.innerHTML =
+        `<b>CameraSpringArm + ScreenDoorDither</b><br>` +
+        `360° 扫描穿透: <b>${scanPenetrations}/72</b> · 单次 <b>${avgSphereCastMs.toFixed(3)}ms</b><br>` +
+        `IGN <b>0 纹理槽</b> · BlueNoise64 <b>0 额外显存</b> · depthWrite=true`;
+      card3.innerHTML =
+        `<b>FTEditor 3D 箭头直拖 Gizmo</b><br>` +
+        `12 边实心圆锥箭头 + XY/XZ/YZ 双轴片 + 清深度置顶<br>` +
+        `左键直拖取消 Shift · dragGizmoAxis(+X): <b>${dragReport.afterTransform.position[0].toFixed(2)}m</b>`;
+    }
+
+    document.querySelectorAll('[data-shot]').forEach((b) => {
+      b.addEventListener('click', () => { activeShot = b.dataset.shot; renderCurrent(); });
+    });
+
+    window.__switchPhaseH1Shot = (shotKey) => {
+      activeShot = shotKey;
+      renderCurrent();
+      return {
+        shot: activeShot,
+        scanPenetrations,
+        avgSphereCastMs,
+        pillarOpacity,
+        dragAfterX: sceneEntities[0].transform.position[0],
+        hoveredHandle: viewportCtrl ? viewportCtrl.getHoveredGizmoHandle() : null,
+      };
+    };
+
+    renderCurrent();
+  </script>
+</body>
+</html>

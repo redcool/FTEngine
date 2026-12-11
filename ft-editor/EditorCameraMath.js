@@ -20,6 +20,19 @@ export const GIZMO_SPACES = Object.freeze({
   LOCAL: 'local',
 });
 
+/**
+ * 计算 3D Gizmo 的屏幕恒定缩放因子：clamp(dist * 0.14, 0.35, 25.0)。
+ */
+export function computeConstantGizmoScale(cameraPos, gizmoCenter) {
+  const cx = sanitizeFinite(Array.isArray(cameraPos) ? cameraPos[0] : cameraPos?.x, 0);
+  const cy = sanitizeFinite(Array.isArray(cameraPos) ? cameraPos[1] : cameraPos?.y, 0);
+  const cz = sanitizeFinite(Array.isArray(cameraPos) ? cameraPos[2] : cameraPos?.z, 0);
+  const gx = sanitizeFinite(Array.isArray(gizmoCenter) ? gizmoCenter[0] : gizmoCenter?.x, 0);
+  const gy = sanitizeFinite(Array.isArray(gizmoCenter) ? gizmoCenter[1] : gizmoCenter?.y, 0);
+  const gz = sanitizeFinite(Array.isArray(gizmoCenter) ? gizmoCenter[2] : gizmoCenter?.z, 0);
+  return clamp(Math.hypot(cx - gx, cy - gy, cz - gz) * 0.14, 0.35, 25.0);
+}
+
 const DEG_TO_RAD = Math.PI / 180;
 const MIN_PITCH_RAD = (-86 * Math.PI) / 180;
 const MAX_PITCH_RAD = (86 * Math.PI) / 180;

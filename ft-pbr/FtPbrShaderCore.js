@@ -9,6 +9,7 @@
 
 import { DEFAULT_WEATHERING_PARAMS } from '../vfx-runtime/WastelandMechWeathering.js';
 import { BOX_RENDER_BACKENDS } from '../box-render/BoxRenderContracts.js';
+import { buildBlueNoise64x64Table } from '../box-render/BoxSceneFog.js';
 
 const PI = Math.PI;
 
@@ -830,3 +831,118 @@ export function evaluateFtPbrWithEnvironmentCpu(params = {}) {
     textureBudget: FT_PBR_ENVIRONMENT_TEXTURE_BUDGET,
   };
 }
+
+// =============================================================================
+// Phase H1：双档屏门透明化（ScreenDoorDither · IGN 零纹理槽 + 复用 64×64 BlueNoise）
+// 保持 Opaque/AlphaTest 队列 + depthWrite=true，零透明排序与内部鬼影，>=0.999 保护 Early-Z
+// =============================================================================
+
+export const SCREEN_DOOR_DITHER_MODES = Object.freeze({
+  IGN: 'ign',                 // 默认零纹理槽：3 条 ALU，严守 WebGL2 <= 16 纹理槽
+  BLUE_NOISE_64: 'bluenoise64', // 高配细腻档：复用 Phase F3 64×64 R8 蓝噪图，0 额外显存
+});
+
+let cachedSharedBlueNoise64 = null;
+
+/**
+ * 获取全引擎共享的 64×64 BlueNoise 单例表（4 KB，与 BoxSceneFog 共享 0 额外显存）。
+ */
+export function getSharedScreenDoorBlueNoise64() {
+  if (!cachedSharedBlueNoise64) {
+    cachedSharedBlueNoise64 = buildBlueNoise64x64Table();
+  }
+  return cachedSharedBlueNoise64;
+}
+
+export const SCREEN_DOOR_DITHER_CONTRACT = Object.freeze({
+  defaultMode: SCREEN_DOOR_DITHER_MODES.IGN,
+  ignExtraTextureSlots: 0,
+  blueNoise64ExtraVramBytes: 0,
+  blueNoise64SharedBytes: 64 * 64,
+  depthWriteRequired: true,
+  earlyZSkipThreshold: 0.999,
+  fadeSmoothSeconds: 0.15,
+});
+
+/**
+ * CPU 同源屏门 Dither 判定（供单测与覆盖率精度验证）：
+ * 返回 { keep: boolean, threshold: number, earlyZSkipped: boolean }。
+ */
+export function evaluateScreenDoorDitherCpu({
+  fragX = 0,
+  fragY = 0,
+  opacity = 1.0,
+  mode = SCREEN_DOOR_DITHER_MODES.IGN,
+  blockPixels = 1,
+} = {}) {
+  const alpha = clamp01(sanitizeFinite(opacity, 1.0));
+  if (alpha >= SCREEN_DOOR_DITHER_CONTRACT.earlyZSkipThreshold) {
+    return { keep: true, threshold: 0, earlyZSkipped: true };
+  }
+  if (alpha <= 0.001) {
+    return { keep: false, threshold: 1, earlyZSkipped: false };
+  }
+
+  const px = Math.floor(sanitizeFinite(fragX, 0) / Math.max(1, sanitizeFinite(blockPixels, 1)));
+  const py = Math.floor(sanitizeFinite(fragY, 0) / Math.max(1, sanitizeFinite(blockPixels, 1)));
+
+  let threshold;
+  if (mode === SCREEN_DOOR_DITHER_MODES.BLUE_NOISE_64) {
+    const tbl = getSharedScreenDoorBlueNoise64();
+    const ix = ((px % 64) + 64) % 64;
+    const iy = ((py % 64) + 64) % 64;
+    threshold = tbl[iy * 64 + ix] / 255;
+  } else {
+    const dotVal = px * 0.06711056 + py * 0.00583715;
+    const inner = dotVal - Math.floor(dotVal);
+    const outer = 52.9829189 * inner;
+    threshold = outer - Math.floor(outer);
+  }
+
+  return {
+    keep: alpha >= threshold,
+    threshold,
+    earlyZSkipped: false,
+  };
+}
+
+/**
+ * WebGL2 GLSL 300 es 双档屏门 Dither 片段（Opaque 队列 + depthWrite=true，零鬼影）。
+ */
+export const GLSL300_SCREEN_DOOR_DITHER_SNIPPET = /* glsl */ `
+uniform float uDitherOpacity;     // [0..1]，>=0.999 跳过 discard 保护 Early-Z
+uniform int uDitherMode;          // 0=IGN(0 纹理槽), 1=BlueNoise64(复用 4KB 蓝噪图)
+uniform sampler2D uSharedBlueNoise64;
+
+float evalInterleavedGradientNoise(vec2 pixelCoord) {
+  return fract(52.9829189 * fract(dot(floor(pixelCoord), vec2(0.06711056, 0.00583715))));
+}
+
+void applyScreenDoorDither(vec2 fragCoord) {
+  if (uDitherOpacity >= 0.999) return;
+  float threshold = (uDitherMode == 1)
+    ? texelFetch(uSharedBlueNoise64, ivec2(fragCoord) & 63, 0).r
+    : evalInterleavedGradientNoise(fragCoord);
+  if (uDitherOpacity < threshold) {
+    discard;
+  }
+}
+`;
+
+/**
+ * WebGPU WGSL 同源双档屏门 Dither 片段。
+ */
+export const WGSL_SCREEN_DOOR_DITHER_SNIPPET = /* wgsl */ `
+fn evalInterleavedGradientNoise(pixelCoord: vec2<f32>) -> f32 {
+  let p = floor(pixelCoord);
+  return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
+}
+
+fn shouldDiscardScreenDoorDither(fragCoord: vec2<f32>, opacity: f32, mode: u32, blueNoiseSample: f32) -> bool {
+  if (opacity >= 0.999) {
+    return false;
+  }
+  let threshold = select(evalInterleavedGradientNoise(fragCoord), blueNoiseSample, mode == 1u);
+  return opacity < threshold;
+}
+`;

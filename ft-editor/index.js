@@ -2,6 +2,7 @@
 
 export * from './EditorCommandStack.js';
 export * from './EditorCameraMath.js';
+export * from './GizmoAxisPicker.js';
 export * from './PrefabStageState.js';
 export * from './StoryStageState.js';
 export * from './EditorSaveBridge.js';

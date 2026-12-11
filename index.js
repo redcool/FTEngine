@@ -15,6 +15,7 @@ export * as aiKit from './ai-kit/index.js';
 export * as characterCameraRig from './character-camera-rig/index.js';
 export * as characterController from './character-controller/index.js';
 export * as vfxRuntime from './vfx-runtime/index.js';
+export * as physics from './physics/index.js';
 export * as physicsKit from './physics-kit/index.js';
 export * as prefabAssembly from './prefab-assembly/index.js';
 export * as proceduralAssets from './procedural-assets/index.js';
