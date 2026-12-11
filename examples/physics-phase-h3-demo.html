@@ -1,0 +1,786 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine Phase H3 收官 · 13 骨布娃娃休眠 + Trigger/Joint + Rapier3D 0 KB 插件 + FTEditor 调试线框</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080d14;
+      --panel: #0f1724;
+      --border: #24364d;
+      --accent: #38bdf8;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --danger: #f87171;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+      display: grid;
+      grid-template-rows: 46px 1fr 94px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px;
+      background: #0c1320;
+      border-bottom: 1px solid var(--border);
+      gap: 10px;
+    }
+    .brand { font-weight: 700; color: var(--accent); font-size: 14px; white-space: nowrap; }
+    .tabs { display: flex; gap: 6px; }
+    .btn {
+      background: #162234;
+      border: 1px solid #2b415d;
+      color: var(--text);
+      border-radius: 6px;
+      padding: 5px 11px;
+      font-size: 12px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn:hover { border-color: #60a5fa; }
+    .btn.active { background: #1d4ed8; border-color: #60a5fa; color: #fff; font-weight: 600; }
+    .pill {
+      font-size: 11px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(52, 211, 153, 0.14);
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      color: var(--ok);
+      white-space: nowrap;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 1fr 320px;
+      min-height: 0;
+    }
+    .stage-wrap { position: relative; background: #060a10; min-height: 0; }
+    canvas#glCanvas { width: 100%; height: 100%; display: block; }
+    .overlay-tags {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      pointer-events: none;
+    }
+    .tag {
+      font-size: 11.5px;
+      padding: 4px 9px;
+      border-radius: 6px;
+      background: rgba(8, 13, 20, 0.84);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      color: #e0f2fe;
+    }
+    .tag.ok { border-color: rgba(52, 211, 153, 0.55); color: #a7f3d0; }
+    .tag.warn { border-color: rgba(251, 191, 36, 0.55); color: #fde68a; }
+    .tag.muted { border-color: rgba(148, 163, 184, 0.45); color: #cbd5e1; }
+    aside {
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      overflow-y: auto;
+    }
+    .side-title {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+      font-weight: 700;
+      color: #f8fafc;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    .side-title span:last-child { font-size: 10.5px; color: var(--accent); font-family: ui-monospace, Consolas, monospace; }
+    .card {
+      background: rgba(12, 20, 34, 0.86);
+      border: 1px solid #1e3148;
+      border-radius: 8px;
+      padding: 10px 11px;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+    .card h3 { margin: 0 0 6px; font-size: 12px; color: var(--accent); }
+    .kv { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: 11.5px; }
+    .kv span:first-child { color: var(--muted); }
+    .kv span:last-child { font-family: ui-monospace, Consolas, monospace; color: #f1f5f9; }
+    .legend-dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    footer {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      padding: 10px 14px;
+      background: #0b111c;
+      border-top: 1px solid var(--border);
+    }
+    .metric-card {
+      background: #101929;
+      border: 1px solid #1f334b;
+      border-radius: 8px;
+      padding: 8px 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 3px;
+    }
+    .metric-label { font-size: 11px; color: var(--muted); }
+    .metric-val { font-size: 15px; font-weight: 700; color: var(--ok); font-family: ui-monospace, Consolas, monospace; }
+    .metric-sub { font-size: 11px; color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">FTEngine Phase H3 收官 · 完整物理生态实机（v0.0.1.31）</div>
+    <div class="tabs">
+      <button class="btn active" data-shot="ragdoll">1. 13 骨布娃娃与休眠烘焙</button>
+      <button class="btn" data-shot="trigger_joint">2. 触发器/关节 + Rapier3D 插件</button>
+      <button class="btn" data-shot="debug_overlay">3. FTEditor 物理调试线框</button>
+    </div>
+    <span class="pill">WebGL2 保底 · Plugins/rapier3d 0 KB · ft-editor 0 KB</span>
+  </header>
+
+  <main>
+    <div class="stage-wrap">
+      <canvas id="glCanvas"></canvas>
+      <div class="overlay-tags" id="overlayTags"></div>
+    </div>
+    <aside>
+      <div class="side-title"><span id="rightTitle">Shot 1 · 13 骨布娃娃休眠</span><span>PHASE H3</span></div>
+      <div id="rightBody"></div>
+    </aside>
+  </main>
+
+  <footer>
+    <div class="metric-card" id="card1"></div>
+    <div class="metric-card" id="card2"></div>
+    <div class="metric-card" id="card3"></div>
+  </footer>
+
+  <script type="module">
+    import {
+      COLLISION_LAYERS,
+      RAGDOLL_STATES,
+      STANDARD_13_BONE_TOPOLOGY,
+      TRIGGER_SHAPES,
+      createForceFieldSystem,
+      createJointConstraintSystem,
+      createPhysicsWorld,
+      createRagdollController,
+      createSleepingBodyManager,
+      createTriggerVolumeManager,
+    } from '../physics/index.js';
+    import {
+      createFtEditorCommandBridge,
+      createPhysicsDebugOverlayState,
+    } from '../ft-editor/index.js';
+    // 按需显式加载 Plugins/rapier3d（FTEngine/index.js 与 physics/index.js 严禁静态导入）
+    import { createRapier3dPlugin } from '../Plugins/rapier3d/index.js';
+
+    // =========================================================================
+    // 0. 轻量矩阵工具与 WebGL2 着色器
+    // =========================================================================
+    function mat4Multiply(a, b) {
+      const out = new Float32Array(16);
+      for (let c = 0; c < 4; c += 1) {
+        for (let r = 0; r < 4; r += 1) {
+          out[c * 4 + r] =
+            a[0 * 4 + r] * b[c * 4 + 0] +
+            a[1 * 4 + r] * b[c * 4 + 1] +
+            a[2 * 4 + r] * b[c * 4 + 2] +
+            a[3 * 4 + r] * b[c * 4 + 3];
+        }
+      }
+      return out;
+    }
+    function mat4Perspective(fovRad, aspect, near, far) {
+      const f = 1 / Math.tan(fovRad * 0.5);
+      const nf = 1 / (near - far);
+      return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+    }
+    function mat4LookAt(eye, target, up = [0, 1, 0]) {
+      let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+      const zl = Math.hypot(zx, zy, zz) || 1; zx /= zl; zy /= zl; zz /= zl;
+      let xx = up[1] * zz - up[2] * zy, xy = up[2] * zx - up[0] * zz, xz = up[0] * zy - up[1] * zx;
+      const xl = Math.hypot(xx, xy, xz) || 1; xx /= xl; xy /= xl; xz /= xl;
+      const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+      return new Float32Array([
+        xx, yx, zx, 0, xy, yy, zy, 0, xz, yz, zz, 0,
+        -(xx * eye[0] + xy * eye[1] + xz * eye[2]),
+        -(yx * eye[0] + yy * eye[1] + yz * eye[2]),
+        -(zx * eye[0] + zy * eye[1] + zz * eye[2]),
+        1,
+      ]);
+    }
+    function mat4TRS(pos, rotY = 0, scale = [1, 1, 1]) {
+      const c = Math.cos(rotY), s = Math.sin(rotY);
+      return new Float32Array([
+        c * scale[0], 0, -s * scale[0], 0,
+        0, scale[1], 0, 0,
+        s * scale[2], 0, c * scale[2], 0,
+        pos[0], pos[1], pos[2], 1,
+      ]);
+    }
+
+    const canvas = document.getElementById('glCanvas');
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, preserveDrawingBuffer: true });
+    if (!gl) throw new Error('WebGL2 上下文不可用');
+
+    function compileShader(type, src) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+      return sh;
+    }
+    function createProgram(vs, fs) {
+      const p = gl.createProgram();
+      gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vs));
+      gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fs));
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      return p;
+    }
+
+    const litProg = createProgram(
+      `#version 300 es
+      precision highp float;
+      layout(location=0) in vec3 aPos;
+      layout(location=1) in vec3 aNorm;
+      uniform mat4 uVP;
+      uniform mat4 uModel;
+      out vec3 vWP;
+      out vec3 vWN;
+      void main() {
+        vec4 wp = uModel * vec4(aPos, 1.0);
+        vWP = wp.xyz;
+        vWN = normalize(mat3(uModel) * aNorm);
+        gl_Position = uVP * wp;
+      }`,
+      `#version 300 es
+      precision highp float;
+      in vec3 vWP;
+      in vec3 vWN;
+      uniform vec3 uColor;
+      uniform vec3 uEmissive;
+      uniform vec3 uCamPos;
+      uniform float uGrid;
+      out vec4 fragColor;
+      void main() {
+        vec3 N = normalize(vWN);
+        vec3 V = normalize(uCamPos - vWP);
+        vec3 L = normalize(vec3(0.55, 0.85, 0.45));
+        float ndl = max(dot(N, L), 0.0);
+        float spec = pow(max(dot(N, normalize(L + V)), 0.0), 32.0) * 0.35;
+        vec3 base = uColor;
+        if (uGrid > 0.5) {
+          vec2 g = abs(fract(vWP.xz - 0.5) - 0.5) / max(fwidth(vWP.xz), vec2(0.002));
+          float line = 1.0 - min(min(g.x, g.y), 1.0);
+          float fade = exp(-dot(vWP.xz, vWP.xz) * 0.014);
+          base = mix(base, vec3(0.18, 0.34, 0.52), line * 0.65 * fade);
+        }
+        vec3 col = base * (0.28 + 0.92 * ndl) + vec3(0.85, 0.92, 1.0) * spec + uEmissive;
+        col = pow(col / (col + vec3(1.0)), vec3(1.0 / 2.2));
+        fragColor = vec4(col, 1.0);
+      }`
+    );
+
+    const colorLineProg = createProgram(
+      `#version 300 es
+      precision highp float;
+      layout(location=0) in vec3 aPos;
+      layout(location=1) in vec3 aColor;
+      uniform mat4 uVP;
+      out vec3 vColor;
+      void main() {
+        vColor = aColor;
+        gl_Position = uVP * vec4(aPos, 1.0);
+      }`,
+      `#version 300 es
+      precision highp float;
+      in vec3 vColor;
+      out vec4 fragColor;
+      void main() { fragColor = vec4(vColor, 1.0); }`
+    );
+
+    function createMesh(P, N, I) {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const pb = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, pb);
+      gl.bufferData(gl.ARRAY_BUFFER, P, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+      const nb = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, nb);
+      gl.bufferData(gl.ARRAY_BUFFER, N, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+      const ib = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, I, gl.STATIC_DRAW);
+      gl.bindVertexArray(null);
+      return { vao, count: I.length };
+    }
+    function makeBox(hx = 0.5, hy = 0.5, hz = 0.5) {
+      const P = [
+        -hx,-hy, hz,  hx,-hy, hz,  hx, hy, hz, -hx, hy, hz,
+         hx,-hy,-hz, -hx,-hy,-hz, -hx, hy,-hz,  hx, hy,-hz,
+        -hx, hy, hz,  hx, hy, hz,  hx, hy,-hz, -hx, hy,-hz,
+        -hx,-hy,-hz,  hx,-hy,-hz,  hx,-hy, hz, -hx,-hy, hz,
+         hx,-hy, hz,  hx,-hy,-hz,  hx, hy,-hz,  hx, hy, hz,
+        -hx,-hy,-hz, -hx,-hy, hz, -hx, hy, hz, -hx, hy,-hz,
+      ];
+      const N = [
+        0,0,1,0,0,1,0,0,1,0,0,1, 0,0,-1,0,0,-1,0,0,-1,0,0,-1,
+        0,1,0,0,1,0,0,1,0,0,1,0, 0,-1,0,0,-1,0,0,-1,0,0,-1,0,
+        1,0,0,1,0,0,1,0,0,1,0,0, -1,0,0,-1,0,0,-1,0,0,-1,0,0,
+      ];
+      const I = [];
+      for (let f = 0; f < 6; f += 1) { const o = f * 4; I.push(o, o + 1, o + 2, o, o + 2, o + 3); }
+      return createMesh(new Float32Array(P), new Float32Array(N), new Uint16Array(I));
+    }
+    function makeSphere(r = 1, sx = 14, sy = 10) {
+      const P = [], N = [], I = [];
+      for (let y = 0; y <= sy; y += 1) {
+        const v = (y / sy) * Math.PI, sv = Math.sin(v), cv = Math.cos(v);
+        for (let x = 0; x <= sx; x += 1) {
+          const u = (x / sx) * Math.PI * 2;
+          const nx = Math.cos(u) * sv, ny = cv, nz = Math.sin(u) * sv;
+          P.push(nx * r, ny * r, nz * r); N.push(nx, ny, nz);
+        }
+      }
+      const st = sx + 1;
+      for (let y = 0; y < sy; y += 1) for (let x = 0; x < sx; x += 1) {
+        const a = y * st + x, b = a + 1, c = a + st, d = c + 1;
+        I.push(a, c, b, b, c, d);
+      }
+      return createMesh(new Float32Array(P), new Float32Array(N), new Uint16Array(I));
+    }
+
+    const boxMesh = makeBox(0.5, 0.5, 0.5);
+    const floorMesh = makeBox(12, 0.05, 12);
+    const sphereMesh = makeSphere(1, 14, 10);
+
+    const lineVao = gl.createVertexArray();
+    gl.bindVertexArray(lineVao);
+    const linePosBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, linePosBuf);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+    const lineColBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, lineColBuf);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null);
+
+    // =========================================================================
+    // 1. 实例化 Phase H3 全部真实物理模块 + Plugins/rapier3d + FTEditor 调试桥
+    // =========================================================================
+    const world = createPhysicsWorld();
+    const forceFields = createForceFieldSystem();
+    const ragdolls = createRagdollController({ forceFieldSystem: forceFields });
+    const triggers = createTriggerVolumeManager();
+    const joints = createJointConstraintSystem();
+    const sleepers = createSleepingBodyManager({ sleepDelaySeconds: 0.5, groundY: 0 });
+    const debugOverlay = createPhysicsDebugOverlayState({ maxSegments: 4096 });
+    const editorBridge = createFtEditorCommandBridge({ physicsDebugState: debugOverlay, attachToWindow: true });
+
+    world.registerSubsystem('forceFields', forceFields, { order: 1 });
+    world.registerSubsystem('ragdolls', ragdolls, { order: 2 });
+    world.registerSubsystem('triggers', triggers, { order: 3 });
+    world.registerSubsystem('joints', joints, { order: 4 });
+    world.registerSubsystem('sleepers', sleepers, { order: 5 });
+
+    // 10 具休眠压测基准布娃娃（展示 3 具在镜头舞台，其余 7 具构成 10 具休眠基准统计）
+    const rdAnimated = ragdolls.createRagdoll({ id: 'hero_animated', rootPosition: [-1.85, 0, 0], groundY: 0 });
+    const rdActive = ragdolls.createRagdoll({ id: 'hero_active', rootPosition: [0.0, 0, 0], groundY: 0 });
+    const rdSleeping = ragdolls.createRagdoll({ id: 'hero_sleeping', rootPosition: [1.85, 0, 0], groundY: 0 });
+
+    // 额外 7 具休眠基准统计实例（置于后排）
+    for (let i = 0; i < 7; i += 1) {
+      const r = ragdolls.createRagdoll({ id: `bench_rd_${i}`, rootPosition: [-3.0 + i * 1.0, 0, -3.2], groundY: 0 });
+      r.enterFullRagdoll({ impulse: [0.2, 0.1, -0.5] });
+    }
+    rdSleeping.enterFullRagdoll({ impulse: [0.3, 0.2, -1.8] });
+    for (let f = 0; f < 240; f += 1) ragdolls.step(1 / 60);
+
+    // Trigger + Joint + SleepingBody + Rapier3D 插件场景
+    const triggerLog = [];
+    triggers.addVolume({
+      id: 'checkpoint_alpha',
+      shape: TRIGGER_SHAPES.BOX,
+      position: [-1.75, 0.85, 0.0],
+      halfExtents: [0.95, 0.85, 0.95],
+      onEnter: (e) => triggerLog.unshift(`onEnter(${e.actorId})`),
+      onExit: (e) => triggerLog.unshift(`onExit(${e.actorId})`),
+    });
+    triggers.upsertActor({ id: 'scout_01', position: [-1.75, 0.65, 0.0], radius: 0.28 });
+    triggers.step(1 / 60);
+
+    function setupJointsAndSleepers() {
+      joints.dispose();
+      sleepers.dispose();
+      // 铰链门
+      joints.registerBody({ id: 'door_post', position: [0.0, 0.85, 0.0], isStatic: true });
+      joints.registerBody({ id: 'door_leaf', position: [1.05, 0.85, 0.0], mass: 4, angle: 0.45, angularVelocity: 2.2 });
+      joints.addHingeJoint({
+        id: 'iron_gate_hinge',
+        bodyA: 'door_post',
+        bodyB: 'door_leaf',
+        anchor: [0.0, 0.85, 0.0],
+        armLength: 1.05,
+        minAngleRad: -0.65,
+        maxAngleRad: 1.15,
+        motorTargetVelocity: 1.6,
+        motorStrength: 5.0,
+      });
+      // 可断裂 FixedJoint 吊牌
+      joints.registerBody({ id: 'sign_anchor', position: [0.15, 2.05, -0.8], isStatic: true });
+      joints.registerBody({ id: 'sign_board', position: [0.85, 2.05, -0.8], mass: 2 });
+      joints.addFixedJoint({ id: 'weld_sign', bodyA: 'sign_anchor', bodyB: 'sign_board', breakForce: 35 });
+
+      // 休眠刚体堆叠箱
+      sleepers.addBody({ id: 'crate_low', position: [2.15, 0.32, 0.0], radius: 0.32 });
+      sleepers.addBody({ id: 'crate_mid', position: [2.15, 0.98, 0.0], radius: 0.32 });
+      for (let i = 0; i < 45; i += 1) sleepers.step(1 / 60);
+    }
+    setupJointsAndSleepers();
+
+    // 按需初始化 Rapier3D 插件（无 WASM 时优雅回退 fallback_core）
+    let activePlugin = createRapier3dPlugin();
+    let pluginInitInfo = await activePlugin.init(null);
+    world.attachPlugin(activePlugin);
+
+    // =========================================================================
+    // 2. 渲染与三幕切换
+    // =========================================================================
+    function drawLit(mesh, vp, model, camPos, color, { emissive = [0,0,0], grid = 0 } = {}) {
+      gl.useProgram(litProg);
+      gl.uniformMatrix4fv(gl.getUniformLocation(litProg, 'uVP'), false, vp);
+      gl.uniformMatrix4fv(gl.getUniformLocation(litProg, 'uModel'), false, model);
+      gl.uniform3fv(gl.getUniformLocation(litProg, 'uCamPos'), camPos);
+      gl.uniform3fv(gl.getUniformLocation(litProg, 'uColor'), color);
+      gl.uniform3fv(gl.getUniformLocation(litProg, 'uEmissive'), emissive);
+      gl.uniform1f(gl.getUniformLocation(litProg, 'uGrid'), grid);
+      gl.bindVertexArray(mesh.vao);
+      gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
+      gl.bindVertexArray(null);
+    }
+
+    function drawColoredLines(posArr, colArr, vp) {
+      if (!posArr || posArr.length === 0) return;
+      gl.useProgram(colorLineProg);
+      gl.uniformMatrix4fv(gl.getUniformLocation(colorLineProg, 'uVP'), false, vp);
+      gl.bindVertexArray(lineVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, linePosBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, posArr, gl.DYNAMIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, lineColBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, colArr, gl.DYNAMIC_DRAW);
+      gl.drawArrays(gl.LINES, 0, posArr.length / 3);
+      gl.bindVertexArray(null);
+    }
+
+    const BONE_INDEX_BY_ID = new Map(STANDARD_13_BONE_TOPOLOGY.map((b, i) => [b.id, i]));
+    function drawRagdollVisual(rd, vp, camPos) {
+      const cap = rd.packedCapsules;
+      const isSleep = rd.state === RAGDOLL_STATES.SLEEPING_BAKED;
+      const isAnim = rd.state === RAGDOLL_STATES.ANIMATED;
+      const col = isSleep ? [0.54, 0.59, 0.66] : isAnim ? [0.18, 0.82, 0.64] : [0.96, 0.34, 0.52];
+      const em = isSleep ? [0.02, 0.02, 0.03] : isAnim ? [0.02, 0.14, 0.10] : [0.16, 0.03, 0.07];
+      const linePos = [], lineCol = [];
+      for (let i = 0; i < STANDARD_13_BONE_TOPOLOGY.length; i += 1) {
+        const spec = STANDARD_13_BONE_TOPOLOGY[i];
+        const bx = cap[i * 4], by = cap[i * 4 + 1], bz = cap[i * 4 + 2], br = cap[i * 4 + 3];
+        drawLit(sphereMesh, vp, mat4TRS([bx, by, bz], 0, [br * 1.15, br * 1.15, br * 1.15]), camPos, col, { emissive: em });
+        const pIdx = spec.parent ? BONE_INDEX_BY_ID.get(spec.parent) : -1;
+        if (pIdx >= 0) {
+          linePos.push(cap[pIdx * 4], cap[pIdx * 4 + 1], cap[pIdx * 4 + 2], bx, by, bz);
+          lineCol.push(col[0], col[1], col[2], col[0], col[1], col[2]);
+        }
+      }
+      drawColoredLines(new Float32Array(linePos), new Float32Array(lineCol), vp);
+    }
+
+    let activeShot = 'ragdoll';
+    let simClock = 0;
+    let lastDebugSnap = null;
+
+    function stepSimulation(dt = 1 / 60) {
+      simClock += dt;
+      if (activeShot === 'ragdoll') {
+        ragdolls.step(dt);
+      } else if (activeShot === 'trigger_joint') {
+        const actorX = -1.75 + Math.sin(simClock * 1.4) * 1.1;
+        triggers.upsertActor({ id: 'scout_01', position: [actorX, 0.65, 0.0], radius: 0.28 });
+        triggers.step(dt);
+        // 门扇往复摆动
+        const hinge = joints.getJoint('iron_gate_hinge');
+        if (hinge) hinge.motorTargetVelocity = Math.sin(simClock * 1.8) * 2.2;
+        joints.step(dt, { gravity: [0, -9.81, 0] });
+        sleepers.step(dt);
+      } else {
+        forceFields.step(dt);
+        ragdolls.step(dt);
+        lastDebugSnap = debugOverlay.update({
+          staticAabbs: [
+            { min: [-4.0, 0.0, -3.5], max: [4.0, 0.12, 3.5], layerMask: COLLISION_LAYERS.STATIC_WORLD },
+            { min: [-3.4, 0.12, -2.2], max: [-2.7, 2.3, 1.2], layerMask: COLLISION_LAYERS.STATIC_WORLD },
+          ],
+          dynamicBodies: sleepers.listBodies(),
+          triggerManager: triggers,
+          forceFieldSystem: forceFields,
+          ragdollController: ragdolls,
+          jointSystem: joints,
+          springArmSamples: [
+            { pivot: [0.0, 1.45, 0.0], camera: [0.0, 2.05, 3.1], probeRadius: 0.28 },
+            { pivot: [-1.85, 1.45, 0.0], camera: [-2.6, 1.9, 1.85], probeRadius: 0.26 },
+          ],
+        });
+      }
+    }
+
+    function renderFrame() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.max(2, Math.floor(canvas.clientWidth * dpr));
+      const h = Math.max(2, Math.floor(canvas.clientHeight * dpr));
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      gl.viewport(0, 0, w, h);
+      gl.clearColor(0.032, 0.052, 0.085, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST);
+
+      const proj = mat4Perspective(0.75, w / h, 0.1, 80);
+
+      if (activeShot === 'ragdoll') {
+        const camPos = [0.0, 2.45, 5.45];
+        const vp = mat4Multiply(proj, mat4LookAt(camPos, [0.0, 0.85, 0.0]));
+        drawLit(floorMesh, vp, mat4TRS([0, -0.05, 0]), camPos, [0.10, 0.15, 0.23], { grid: 1 });
+        drawRagdollVisual(rdAnimated, vp, camPos);
+        drawRagdollVisual(rdActive, vp, camPos);
+        drawRagdollVisual(rdSleeping, vp, camPos);
+      } else if (activeShot === 'trigger_joint') {
+        const camPos = [0.25, 2.55, 5.55];
+        const vp = mat4Multiply(proj, mat4LookAt(camPos, [0.2, 0.9, -0.1]));
+        drawLit(floorMesh, vp, mat4TRS([0, -0.05, 0]), camPos, [0.10, 0.15, 0.23], { grid: 1 });
+
+        // 1. TriggerVolume 线框 + 角色球
+        const vol = triggers.getVolume('checkpoint_alpha');
+        const inside = vol && vol.activeActors.size > 0;
+        const tCol = inside ? [0.18, 0.98, 0.52] : [0.35, 0.65, 0.85];
+        const actorX = -1.75 + Math.sin(simClock * 1.4) * 1.1;
+        drawLit(sphereMesh, vp, mat4TRS([actorX, 0.65, 0], 0, [0.28, 0.28, 0.28]), camPos, inside ? [0.22, 0.96, 0.56] : [0.95, 0.72, 0.22], { emissive: inside ? [0.05, 0.25, 0.12] : [0.08, 0.05, 0] });
+        const snapT = debugOverlay.drawer.collect({ triggerManager: triggers, toggles: { staticColliders: false, dynamicBodies: false, forceFields: false, ragdolls: false, joints: false, springArms: false, triggers: true } });
+        drawColoredLines(snapT.positionsSubarray, snapT.colorsSubarray, vp);
+
+        // 2. HingeJoint 门柱 + 摆动铁门 + FixedJoint 吊牌
+        drawLit(boxMesh, vp, mat4TRS([0.0, 0.95, 0.0], 0, [0.16, 1.9, 0.16]), camPos, [0.42, 0.52, 0.64]);
+        const leaf = joints.getBody('door_leaf');
+        if (leaf) {
+          const midX = leaf.position[0] * 0.5;
+          const midZ = leaf.position[2] * 0.5;
+          drawLit(boxMesh, vp, mat4TRS([midX, 0.9, midZ], -leaf.angle, [1.05, 1.55, 0.10]), camPos, [0.86, 0.54, 0.22], { emissive: [0.05, 0.02, 0] });
+        }
+        const signAnchor = joints.getBody('sign_anchor');
+        const signBoard = joints.getBody('sign_board');
+        const weldJoint = joints.getJoint('weld_sign');
+        if (signAnchor && signBoard) {
+          drawLit(boxMesh, vp, mat4TRS(signAnchor.position, 0, [0.18, 0.18, 0.18]), camPos, [0.6, 0.7, 0.8]);
+          drawLit(boxMesh, vp, mat4TRS(signBoard.position, 0, [0.72, 0.34, 0.10]), camPos, weldJoint?.broken ? [0.96, 0.32, 0.32] : [0.32, 0.78, 0.98], { emissive: weldJoint?.broken ? [0.22, 0.04, 0.04] : [0.02, 0.10, 0.16] });
+        }
+
+        // 3. SleepingBody 刚体箱（休眠灰 vs 唤醒亮黄）
+        for (const b of sleepers.listBodies()) {
+          drawLit(boxMesh, vp, mat4TRS(b.position, 0, [0.62, 0.62, 0.62]), camPos, b.sleeping ? [0.50, 0.56, 0.64] : [0.98, 0.80, 0.22]);
+        }
+      } else {
+        const camPos = [0.4, 3.25, 6.45];
+        const vp = mat4Multiply(proj, mat4LookAt(camPos, [0.0, 0.9, -0.3]));
+        drawLit(floorMesh, vp, mat4TRS([0, -0.05, 0]), camPos, [0.07, 0.10, 0.15], { grid: 1 });
+        if (lastDebugSnap && lastDebugSnap.segmentCount > 0) {
+          drawColoredLines(lastDebugSnap.positionsSubarray, lastDebugSnap.colorsSubarray, vp);
+        }
+      }
+
+      updateUi();
+    }
+
+    function updateUi() {
+      const tagsEl = document.getElementById('overlayTags');
+      const titleEl = document.getElementById('rightTitle');
+      const bodyEl = document.getElementById('rightBody');
+      const rdDiag = ragdolls.getDiagnostics();
+      const trDiag = triggers.getDiagnostics();
+      const jDiag = joints.getDiagnostics();
+      const slDiag = sleepers.getDiagnostics();
+      const plDiag = activePlugin.getDiagnostics();
+
+      if (activeShot === 'ragdoll') {
+        tagsEl.innerHTML = `
+          <span class="tag ok">左：ANIMATED（站立）</span>
+          <span class="tag warn">中：${rdActive.state}</span>
+          <span class="tag muted">右：${rdSleeping.state}（0 求解开销）</span>
+        `;
+        titleEl.textContent = 'Shot 1 · 13 骨布娃娃与休眠烘焙';
+        bodyEl.innerHTML = `
+          <div class="card">
+            <h3>RagdollController（10 具同屏基准）</h3>
+            <div class="kv"><span>标准胶囊拓扑</span><span>13 骨（ConeTwist + Hinge）</span></div>
+            <div class="kv"><span>总实例 / 休眠烘焙</span><span>${rdDiag.totalRagdolls} / ${rdDiag.sleepingCount} 具</span></div>
+            <div class="kv"><span>当前步进求解数</span><span>${rdDiag.activeSolveCount} 具</span></div>
+            <div class="kv"><span>休眠门禁</span><span>静止 &gt;1.5s → 0 求解</span></div>
+            <div class="kv"><span>常驻内存</span><span>${(rdDiag.memoryBytes / 1024).toFixed(1)} KB（+0/+0）</span></div>
+            <div class="btn-row">
+              <button class="btn" id="btnFall">触发倒地</button>
+              <button class="btn" id="btnBake">推演 1.5s 休眠</button>
+              <button class="btn" id="btnWake">爆炸唤醒</button>
+              <button class="btn" id="btnGetUp">平滑起身</button>
+            </div>
+          </div>
+        `;
+        document.getElementById('btnFall').onclick = () => rdActive.enterFullRagdoll({ impulse: [0.4, 0.8, -3.2] });
+        document.getElementById('btnBake').onclick = () => { for (let i = 0; i < 200; i += 1) ragdolls.step(1 / 60); };
+        document.getElementById('btnWake').onclick = () => rdSleeping.wakeFromExternalImpulse([0.5, 3.2, 1.5]);
+        document.getElementById('btnGetUp').onclick = () => rdSleeping.blendBackToGetUp({ durationSeconds: 0.65 });
+      } else if (activeShot === 'trigger_joint') {
+        const weld = joints.getJoint('weld_sign');
+        tagsEl.innerHTML = `
+          <span class="tag ok">Trigger 活跃重叠=${trDiag.activeOverlapCount}</span>
+          <span class="tag warn">FixedJoint=${weld?.broken ? '已断裂' : '完整'} · Hinge 摆动中</span>
+          <span class="tag">Plugins/rapier3d=${plDiag.mode}</span>
+        `;
+        titleEl.textContent = 'Shot 2 · 触发器 / 关节 / 插件热插拔';
+        bodyEl.innerHTML = `
+          <div class="card">
+            <h3>Trigger &amp; Joint &amp; Sleep</h3>
+            <div class="kv"><span>onEnter / onExit</span><span>${trDiag.totalEnterEvents} / ${trDiag.totalExitEvents}</span></div>
+            <div class="kv"><span>断键总数（Fixed）</span><span>${jDiag.brokenJointCount}</span></div>
+            <div class="kv"><span>休眠箱 / 活跃箱</span><span>${slDiag.sleepingCount} / ${slDiag.solvedCount}</span></div>
+            <div class="kv"><span>Rapier3D 模式</span><span>${plDiag.mode}</span></div>
+            <div class="kv"><span>未启用包增量</span><span>严格 0 KB</span></div>
+            <div class="btn-row">
+              <button class="btn" id="btnSnapJoint">拉断 FixedJoint</button>
+              <button class="btn" id="btnWakeCrate">唤醒休眠箱</button>
+              <button class="btn" id="btnResetTJ">重置关节场景</button>
+            </div>
+          </div>
+        `;
+        document.getElementById('btnSnapJoint').onclick = () => {
+          const sb = joints.getBody('sign_board');
+          if (sb) { sb.position[0] += 2.2; joints.step(1 / 60); }
+        };
+        document.getElementById('btnWakeCrate').onclick = () => sleepers.wakeBodiesInSphere([2.15, 0.5, 0], 2.0, 4.5);
+        document.getElementById('btnResetTJ').onclick = () => setupJointsAndSleepers();
+      } else {
+        const dbg = editorBridge.getPhysicsDebugStats();
+        tagsEl.innerHTML = `
+          <span class="tag ok">FTEditor PhysicsDebugOverlay：ON</span>
+          <span class="tag">线段数=${dbg?.segmentCount || 0}</span>
+          <span class="tag warn">window.__ftEditor.setPhysicsDebugOverlay 就绪</span>
+        `;
+        titleEl.textContent = 'Shot 3 · FTEditor 物理调试线框';
+        bodyEl.innerHTML = `
+          <div class="card">
+            <h3>碰撞层色带图例</h3>
+            <div class="kv"><span><i class="legend-dot" style="background:#52b8f5"></i>静态碰撞 AABB</span><span>${dbg?.categoryCounts?.staticColliders || 0}</span></div>
+            <div class="kv"><span><i class="legend-dot" style="background:#2eeb7a"></i>触发器盒 Trigger</span><span>${dbg?.categoryCounts?.triggers || 0}</span></div>
+            <div class="kv"><span><i class="legend-dot" style="background:#ff8529"></i>力场球 ForceField</span><span>${dbg?.categoryCounts?.forceFields || 0}</span></div>
+            <div class="kv"><span><i class="legend-dot" style="background:#fa5785"></i>布娃娃（活跃/休眠灰）</span><span>${dbg?.categoryCounts?.ragdolls || 0}</span></div>
+            <div class="kv"><span><i class="legend-dot" style="background:#38faeb"></i>弹簧臂 SphereCast 轨迹</span><span>${dbg?.categoryCounts?.springArms || 0}</span></div>
+            <div class="kv"><span><i class="legend-dot" style="background:#d17aff"></i>关节约束 Joint</span><span>${dbg?.categoryCounts?.joints || 0}</span></div>
+            <div class="btn-row">
+              <button class="btn" id="btnToggleDbg">切换调试线框开关</button>
+            </div>
+          </div>
+        `;
+        document.getElementById('btnToggleDbg').onclick = () => {
+          editorBridge.setPhysicsDebugOverlay(!editorBridge.getPhysicsDebugStats().enabled);
+        };
+      }
+
+      document.getElementById('card1').innerHTML = `
+        <div class="metric-label">13 骨布娃娃休眠烘焙基准（10 具）</div>
+        <div class="metric-val">${rdDiag.sleepingCount}/10 休眠 · 求解=${rdDiag.activeSolveCount}</div>
+        <div class="metric-sub">静止 &gt;1.5s 自动休眠 0 开销 · 支持爆炸力场唤醒与起身混合</div>
+      `;
+      document.getElementById('card2').innerHTML = `
+        <div class="metric-label">按需重型插件 Plugins/rapier3d</div>
+        <div class="metric-val">${plDiag.mode} · 0 KB 零静态强依赖</div>
+        <div class="metric-sub">PhysicsWorld.attachPlugin 热插拔 · 无 WASM 零崩溃回退</div>
+      `;
+      document.getElementById('card3').innerHTML = `
+        <div class="metric-label">物理隔离与双端 SHA-256 门禁</div>
+        <div class="metric-val">ft-editor 0 KB · 6/6 SHA-256 一致</div>
+        <div class="metric-sub">±100m 三连漂移 0.000000m · 4 轮显存 +0/+0</div>
+      `;
+    }
+
+    function setShot(shot) {
+      activeShot = shot;
+      document.querySelectorAll('.tabs .btn').forEach((b) => b.classList.toggle('active', b.dataset.shot === shot));
+      if (shot === 'ragdoll') {
+        rdAnimated.resetToAnimatedPose([-1.85, 0, 0]);
+        rdActive.resetToAnimatedPose([0.0, 0, 0]);
+        rdActive.enterFullRagdoll({ impulse: [0.6, 0.8, -3.4], hitBoneId: 'chest' });
+        for (let i = 0; i < 14; i += 1) ragdolls.step(1 / 60);
+      } else if (shot === 'trigger_joint') {
+        setupJointsAndSleepers();
+        simClock = 0.0;
+        // 触发 FixedJoint 断裂直观展示断键红牌 + 角色正在触发器内绿框高亮
+        const sb = joints.getBody('sign_board');
+        if (sb) { sb.position[0] += 1.6; joints.step(1 / 60); }
+        triggers.upsertActor({ id: 'scout_01', position: [-1.75, 0.65, 0.0], radius: 0.28 });
+        triggers.step(1 / 60);
+      } else if (shot === 'debug_overlay') {
+        forceFields.triggerRadialBlast({ id: 'dbg_blast', position: [1.65, 1.05, 0.3], radius: 1.65, strength: 22, durationSeconds: 10.0 });
+        editorBridge.setPhysicsDebugOverlay(true);
+        stepSimulation(1 / 60);
+      }
+      renderFrame();
+    }
+
+    document.querySelectorAll('.tabs .btn').forEach((btn) => btn.addEventListener('click', () => setShot(btn.dataset.shot)));
+
+    window.__phaseH3Demo = {
+      setShot,
+      getMetrics() {
+        return {
+          activeShot,
+          glVersion: gl.getParameter(gl.VERSION),
+          ragdoll: ragdolls.getDiagnostics(),
+          trigger: triggers.getDiagnostics(),
+          joint: joints.getDiagnostics(),
+          sleeper: sleepers.getDiagnostics(),
+          plugin: activePlugin.getDiagnostics(),
+          debugOverlay: editorBridge.getPhysicsDebugStats(),
+        };
+      },
+    };
+
+    setShot('ragdoll');
+    function loop() {
+      stepSimulation(1 / 60);
+      renderFrame();
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

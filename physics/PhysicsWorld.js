@@ -1,4 +1,4 @@
-// PhysicsWorld.js — FTEngine 正式统一物理世界门面（Phase H1~H2 · v0.0.1.30）。
+// PhysicsWorld.js — FTEngine 正式统一物理世界门面（Phase H1~H3 · v0.0.1.31）。
 // 核心架构：
 //   1. 合流 Phase A 统一空间底盘 scene-spatial/UnifiedSceneSpatialIndex：
 //      - 静态世界（解析碰撞体 + 32B BLAS TriangleFlatBvh）走 TLAS Flat BVH 剪枝；
@@ -6,9 +6,11 @@
 //   2. 提供全套 Scene Queries（raycast / sphereCast / capsuleCast / overlapSphere / overlapBox / closestPoint）
 //      与 120km/h 高速 CCD（moveAndSlideCapsuleCcd / moveAndSlideObbCcd / sweepProjectile）；
 //   3. 10 组 CollisionLayerMatrix + PhysicsMaterialRegistry + 60Hz FixedTimestepClock + ±100m 三连漂移 0 误差；
-//   4. Phase H2 子系统编排口（registerSubsystem / stepAll）：统一驱动 ForceFieldVolume / ClothSimulator /
-//      SoftBodyMetaballSystem / PhysicalAnimationBlender 与全局原点漂移联动；
-//   5. 独立于 ft-editor/ 外（零 DOM、零 Three.js、零反向依赖），预留 Plugins/rapier3d 按需插件挂载口。
+//   4. Phase H2~H3 子系统编排口（registerSubsystem / stepAll）：统一驱动 ForceFieldVolume / ClothSimulator /
+//      SoftBodyMetaballSystem / PhysicalAnimationBlender / RagdollController / TriggerVolumeManager /
+//      JointConstraints / SleepingBodyManager 与全局原点漂移联动；
+//   5. 独立于 ft-editor/ 外（零 DOM、零 Three.js、零反向依赖），通过 attachPlugin/detachPlugin 支持
+//      Plugins/rapier3d 按需 0 KB 热插拔（严禁静态导入 Plugins/）。
 
 import {
   SPATIAL_ENTITY_CATEGORIES,
@@ -186,6 +188,19 @@ export function createPhysicsWorld(options = {}) {
       rapierPlugin.dispose();
     }
     rapierPlugin = null;
+    return { detached: true, backend: 'pure-js-unified-spatial' };
+  }
+
+  function attachPlugin(plugin) {
+    return attachRapierPlugin(plugin);
+  }
+
+  function detachPlugin() {
+    return detachRapierPlugin();
+  }
+
+  function getAttachedPlugin() {
+    return rapierPlugin;
   }
 
   function addStaticCollider({
@@ -637,6 +652,9 @@ export function createPhysicsWorld(options = {}) {
           lastSubsystemResult[name] = instance.update(fixedDt, stepContext);
         }
       }
+      if (rapierPlugin && typeof rapierPlugin.step === 'function') {
+        lastSubsystemResult.__plugin = rapierPlugin.step(fixedDt);
+      }
       if (typeof stepOptions.onFixedStep === 'function') {
         stepOptions.onFixedStep(fixedDt, stepIndex, lastSubsystemResult);
       }
@@ -745,6 +763,9 @@ export function createPhysicsWorld(options = {}) {
     clock,
     attachRapierPlugin,
     detachRapierPlugin,
+    attachPlugin,
+    detachPlugin,
+    getAttachedPlugin,
     registerSubsystem,
     unregisterSubsystem,
     getSubsystem,

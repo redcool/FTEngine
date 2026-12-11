@@ -25,6 +25,7 @@ export function createFtEditorCommandBridge({
   aiNavState = null,
   charAnimState = null,
   worldToolsState = null,
+  physicsDebugState = null,
   commandStack = null,
   saveBridge = null,
   contextRegistry = null,
@@ -471,6 +472,10 @@ export function createFtEditorCommandBridge({
         return setFogAlgorithm(cmd.algorithm ?? cmd.fogAlgorithm);
       case 'dragGizmoAxis':
         return dragGizmoAxis(cmd.axis ?? cmd.handle, cmd.delta, cmd);
+      case 'setPhysicsDebugOverlay':
+        return setPhysicsDebugOverlay(cmd.toggles ?? cmd.enabled ?? cmd);
+      case 'getPhysicsDebugStats':
+        return getPhysicsDebugStats();
       case 'undo':
         return commandStack ? commandStack.undo() : { undone: false };
       case 'redo':
@@ -480,6 +485,20 @@ export function createFtEditorCommandBridge({
       default:
         throw new Error(`未知 FTEditor 命令类型: ${cmd.type}`);
     }
+  }
+
+  function setPhysicsDebugOverlay(togglesOrBool) {
+    if (!physicsDebugState) return { enabled: false, reason: 'physicsDebugState_not_attached' };
+    const next = physicsDebugState.setToggles(togglesOrBool);
+    if (typeof viewportCallbacks.onPhysicsDebugChanged === 'function') {
+      viewportCallbacks.onPhysicsDebugChanged(next);
+    }
+    return next;
+  }
+
+  function getPhysicsDebugStats() {
+    if (!physicsDebugState) return null;
+    return physicsDebugState.getStats();
   }
 
   function getDiagnostics(viewportWidthPx = 1280, viewportHeightPx = 800) {
@@ -499,6 +518,7 @@ export function createFtEditorCommandBridge({
       aiNav: aiNavState ? { activeFloorId: aiNavState.getOverlaySnapshot().activeFloorId, lastAStarResult: aiNavState.getOverlaySnapshot().lastAStarResult } : null,
       charAnim: charAnimState ? charAnimState.getState().clip : null,
       worldTools: worldToolsState ? worldToolsState.getWorldToolsSnapshot() : null,
+      physicsDebug: physicsDebugState ? physicsDebugState.getStats() : null,
       undoSummary: commandStack ? commandStack.getHistorySummary() : null,
       dispatchCount: dispatchHistory.length,
       lastSavedPath: lastSavedResult?.path || null,
@@ -537,6 +557,8 @@ export function createFtEditorCommandBridge({
     setShMode,
     setFogAlgorithm,
     dragGizmoAxis,
+    setPhysicsDebugOverlay,
+    getPhysicsDebugStats,
   };
 
   if (attachToWindow && typeof globalThis.window !== 'undefined') {

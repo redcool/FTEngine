@@ -349,6 +349,65 @@ export function createSoftBodyMetaballSystem({
     packMetaballUbo();
   }
 
+  /**
+   * 从 8 粒子 Shape-Matched 碎块直接导出世界质心与标准单位四元数 quaternion: [x,y,z,w]（清偿 H2 W2）。
+   */
+  function getDebrisTransform(clusterIndex = 0) {
+    const rec = debrisClusters[clusterIndex];
+    if (!rec || rec.indices.length < 8) return null;
+    const pts = rec.indices.map((idx) => solver.getParticlePosition(idx));
+    let cx = 0, cy = 0, cz = 0;
+    for (let i = 0; i < 8; i += 1) { cx += pts[i][0]; cy += pts[i][1]; cz += pts[i][2]; }
+    cx *= 0.125; cy *= 0.125; cz *= 0.125;
+
+    // 0:(-,-,-) 1:(+,-,-) 2:(-,+,-) 4:(-,-,+)
+    let rx = pts[1][0] - pts[0][0], ry = pts[1][1] - pts[0][1], rz = pts[1][2] - pts[0][2];
+    const rl = Math.hypot(rx, ry, rz) || 1; rx /= rl; ry /= rl; rz /= rl;
+    let ux = pts[2][0] - pts[0][0], uy = pts[2][1] - pts[0][1], uz = pts[2][2] - pts[0][2];
+    // Gram-Schmidt 正交化
+    const ru = rx * ux + ry * uy + rz * uz;
+    ux -= rx * ru; uy -= ry * ru; uz -= rz * ru;
+    const ul = Math.hypot(ux, uy, uz) || 1; ux /= ul; uy /= ul; uz /= ul;
+    const fx = ry * uz - rz * uy;
+    const fy = rz * ux - rx * uz;
+    const fz = rx * uy - ry * ux;
+
+    // 3×3 旋转矩阵 [R, U, F] 转单位四元数 [x, y, z, w]
+    const trace = rx + uy + fz;
+    let qx = 0, qy = 0, qz = 0, qw = 1;
+    if (trace > 0) {
+      const s = Math.sqrt(trace + 1.0) * 2;
+      qw = 0.25 * s;
+      qx = (uz - fy) / s;
+      qy = (fx - rz) / s;
+      qz = (ry - ux) / s;
+    } else if (rx > uy && rx > fz) {
+      const s = Math.sqrt(1.0 + rx - uy - fz) * 2;
+      qw = (uz - fy) / s;
+      qx = 0.25 * s;
+      qy = (ux + ry) / s;
+      qz = (fx + rz) / s;
+    } else if (uy > fz) {
+      const s = Math.sqrt(1.0 + uy - rx - fz) * 2;
+      qw = (fx - rz) / s;
+      qx = (ux + ry) / s;
+      qy = 0.25 * s;
+      qz = (fy + uz) / s;
+    } else {
+      const s = Math.sqrt(1.0 + fz - rx - uy) * 2;
+      qw = (ry - ux) / s;
+      qx = (fx + rz) / s;
+      qy = (fy + uz) / s;
+      qz = 0.25 * s;
+    }
+    const ql = Math.hypot(qx, qy, qz, qw) || 1;
+    return {
+      id: rec.id,
+      position: [cx, cy, cz],
+      quaternion: [qx / ql, qy / ql, qz / ql, qw / ql],
+    };
+  }
+
   function reset() {
     solver.clearParticles();
     stickyCellIndices.length = 0;
@@ -376,6 +435,7 @@ export function createSoftBodyMetaballSystem({
     applyCellImpactTear,
     spawnFluidDroplets,
     spawnShapeMatchedDebris,
+    getDebrisTransform,
     packMetaballUbo,
     evaluateMetaballSdfCpu,
     step,
