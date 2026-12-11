@@ -1,0 +1,831 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.1.3.0 · Stage R3B AI 深化 6 件套实机验证（感知纯枚举 / 双池令牌 / Utility / 窄门 RVO-lite / 编队流场 / AI LOD）</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #070b12;
+      color: #e2e8f0;
+      font-family: "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+    }
+    #r3bCanvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+    .panel {
+      position: fixed;
+      top: 10px;
+      right: 10px;
+      z-index: 9992;
+      width: 356px;
+      padding: 12px 13px;
+      border-radius: 9px;
+      background: rgba(10, 16, 26, 0.92);
+      border: 1px solid rgba(56, 189, 248, 0.40);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.58);
+      font-size: 12px;
+    }
+    .panel h1 {
+      margin: 0 0 8px;
+      font-size: 13px;
+      color: #38bdf8;
+      letter-spacing: 0.02em;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-bottom: 8px;
+    }
+    button {
+      cursor: pointer;
+      padding: 5px 8px;
+      border-radius: 5px;
+      border: 1px solid #334155;
+      background: #1e293b;
+      color: #f1f5f9;
+      font-size: 11px;
+    }
+    button:hover { border-color: #38bdf8; }
+    button.active {
+      background: #0c4a6e;
+      border-color: #38bdf8;
+      color: #ffffff;
+      font-weight: 600;
+    }
+    .kv {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 3px 0;
+      border-bottom: 1px dashed rgba(148, 163, 184, 0.16);
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+    }
+    .kv span:first-child { color: #94a3b8; }
+    .ok { color: #34d399; font-weight: 600; }
+    .warn { color: #fbbf24; font-weight: 600; }
+    .accent { color: #38bdf8; font-weight: 600; }
+    .legend {
+      margin-top: 8px;
+      padding-top: 7px;
+      border-top: 1px solid rgba(148, 163, 184, 0.22);
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px 8px;
+      font-size: 11px;
+      color: #cbd5e1;
+    }
+    .dot {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      margin-right: 5px;
+      vertical-align: middle;
+    }
+    .badge-bar {
+      position: fixed;
+      left: 12px;
+      bottom: 10px;
+      z-index: 9992;
+      max-width: calc(100vw - 388px);
+      padding: 7px 12px;
+      border-radius: 7px;
+      background: rgba(10, 16, 26, 0.90);
+      border: 1px solid rgba(52, 211, 153, 0.36);
+      font-size: 12px;
+      color: #e2e8f0;
+      line-height: 1.45;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="r3bCanvas"></canvas>
+
+  <section class="panel">
+    <h1>FTEngine v0.1.3.0 · Stage R3B AI 深化 6 件套</h1>
+    <div class="row">
+      <button id="btnCombatRing" class="active">1. 8怪站圈+双池令牌</button>
+      <button id="btnNarrowDoor">2. 1.8m窄门+浓雾LKP</button>
+      <button id="btnSquadSafe">3. 编队+安全区+LOD</button>
+    </div>
+    <div class="row">
+      <button id="btnPostHit">翻滚受击保护(0.65s)</button>
+      <button id="btnEmpRout">EMP 瘫痪队长</button>
+      <button id="btnOriginShift">±100m 原点漂移</button>
+    </div>
+    <div class="kv"><span>当前演示工况</span><span id="valScenario" class="accent">combat_ring</span></div>
+    <div class="kv"><span>近战/远程令牌占用</span><span id="valTokens" class="ok">0/2 · 0/1</span></div>
+    <div class="kv"><span>受击保护 / Boss 预告</span><span id="valUtility" class="warn">--</span></div>
+    <div class="kv"><span>感知枚举(零黄色?)</span><span id="valPercept" class="ok">unaware</span></div>
+    <div class="kv"><span>窄门礼让 / 卡死自愈 / 穿墙</span><span id="valRvo" class="ok">0 / 0 / 0</span></div>
+    <div class="kv"><span>小队模式 / 安全区拦截</span><span id="valSquad" class="ok">patrol / blocked</span></div>
+    <div class="kv"><span>AI LOD 分桶 [近/中/远]</span><span id="valLod" class="accent">[0, 0, 0]</span></div>
+    <div class="kv"><span>±100m 三连漂移误差</span><span id="valDrift" class="ok">0.000000m</span></div>
+
+    <div class="legend">
+      <div><span class="dot" style="background:#38bdf8"></span>主角 / 护送高优</div>
+      <div><span class="dot" style="background:#f59e0b"></span>近战令牌(≤2) / 队长</div>
+      <div><span class="dot" style="background:#a855f7"></span>外环威慑 / 远程礼让</div>
+      <div><span class="dot" style="background:#22d3ee"></span>远程火力令牌(≤1)</div>
+      <div><span class="dot" style="background:#ef4444"></span>近战突进 / 警报 / 溃散</div>
+      <div><span class="dot" style="background:#34d399"></span>r=42m 安全区 / 声波 LKP</div>
+    </div>
+  </section>
+
+  <div class="badge-bar" id="badgeBar">
+    Stage R3B 真 WebGL2 战术沙盘：6 大 AI 运行期构件 + window.__ftProfiler 零 GC AI 遥测（零裸 Math.random · 零静态 physics/rendering 耦合）
+  </div>
+
+  <script type="module">
+    import {
+      AI_PERCEPTION_STATES,
+      AI_SOUND_CATEGORIES,
+      COMBAT_RING_ROLES,
+      COMBAT_TOKEN_POOLS,
+      FORMATION_PATTERNS,
+      PASSAGE_PRIORITIES,
+      SQUAD_REGIMES,
+      createAiLodScheduler,
+      createAiPerceptionSystem,
+      createCombatTokenCoordinator,
+      createDeterministicPrng,
+      createLocalAvoidanceRvoLite,
+      createNavigationGrid,
+      createSquadPatrolAndFlowCoordinator,
+      createUtilitySelector,
+    } from '../ai/index.js';
+    import { createFtProfiler } from '../profiler/index.js';
+
+    const canvas = document.getElementById('r3bCanvas');
+    const W = Math.max(800, window.innerWidth);
+    const H = Math.max(500, window.innerHeight);
+    canvas.width = W;
+    canvas.height = H;
+
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, preserveDrawingBuffer: true });
+    if (!gl) throw new Error('WebGL2 unavailable');
+
+    const profiler = createFtProfiler({ attachToWindow: true, enableHud: true });
+    profiler.bindCanvas(canvas);
+    profiler.hud.mount(document.body);
+
+    // ─── WebGL2 3D 战术沙盘着色器 ───
+    const VERT_SRC = `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec3 aPos;
+      layout(location = 1) in vec3 aNormal;
+      layout(location = 2) in vec3 aColor;
+      uniform mat4 uMvp;
+      out vec3 vNormal;
+      out vec3 vColor;
+      out vec3 vWorldPos;
+      void main() {
+        vNormal = aNormal;
+        vColor = aColor;
+        vWorldPos = aPos;
+        gl_Position = uMvp * vec4(aPos, 1.0);
+      }
+    `;
+    const FRAG_SRC = `#version 300 es
+      precision highp float;
+      in vec3 vNormal;
+      in vec3 vColor;
+      in vec3 vWorldPos;
+      uniform float uUnlit;
+      out vec4 outColor;
+      void main() {
+        if (uUnlit > 0.5) {
+          outColor = vec4(vColor, 1.0);
+          return;
+        }
+        vec3 n = normalize(vNormal);
+        vec3 sunDir = normalize(vec3(0.45, 0.84, 0.31));
+        float ndl = max(dot(n, sunDir), 0.0);
+        float hemi = 0.44 + 0.56 * (n.y * 0.5 + 0.5);
+        vec3 lit = vColor * (0.30 * hemi + 0.82 * ndl);
+        float distFade = exp(-length(vWorldPos.xz) * 0.0032);
+        vec3 fogCol = vec3(0.035, 0.055, 0.095);
+        outColor = vec4(mix(fogCol, lit, clamp(distFade, 0.30, 1.0)), 1.0);
+      }
+    `;
+
+    function compileShader(type, src) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+        throw new Error(gl.getShaderInfoLog(s) || 'shader compile failed');
+      }
+      return s;
+    }
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compileShader(gl.VERTEX_SHADER, VERT_SRC));
+    gl.attachShader(prog, compileShader(gl.FRAGMENT_SHADER, FRAG_SRC));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      throw new Error(gl.getProgramInfoLog(prog) || 'program link failed');
+    }
+    const uMvpLoc = gl.getUniformLocation(prog, 'uMvp');
+    const uUnlitLoc = gl.getUniformLocation(prog, 'uUnlit');
+
+    const triVao = gl.createVertexArray();
+    const triBuf = gl.createBuffer();
+    gl.bindVertexArray(triVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, triBuf);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 36, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 36, 12);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 36, 24);
+
+    const lineVao = gl.createVertexArray();
+    const lineBuf = gl.createBuffer();
+    gl.bindVertexArray(lineVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 36, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 36, 12);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 36, 24);
+    gl.bindVertexArray(null);
+
+    function mat4Multiply(a, b) {
+      const out = new Float32Array(16);
+      for (let c = 0; c < 4; c++) {
+        for (let r = 0; r < 4; r++) {
+          out[c * 4 + r] =
+            a[0 * 4 + r] * b[c * 4 + 0] +
+            a[1 * 4 + r] * b[c * 4 + 1] +
+            a[2 * 4 + r] * b[c * 4 + 2] +
+            a[3 * 4 + r] * b[c * 4 + 3];
+        }
+      }
+      return out;
+    }
+    function mat4Perspective(fovRad, aspect, near, far) {
+      const f = 1 / Math.tan(fovRad * 0.5);
+      const nf = 1 / (near - far);
+      return new Float32Array([
+        f / aspect, 0, 0, 0,
+        0, f, 0, 0,
+        0, 0, (far + near) * nf, -1,
+        0, 0, 2 * far * near * nf, 0,
+      ]);
+    }
+    function mat4LookAt(eye, target, up) {
+      let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+      let len = Math.hypot(zx, zy, zz) || 1;
+      zx /= len; zy /= len; zz /= len;
+      let xx = up[1] * zz - up[2] * zy;
+      let xy = up[2] * zx - up[0] * zz;
+      let xz = up[0] * zy - up[1] * zx;
+      len = Math.hypot(xx, xy, xz) || 1;
+      xx /= len; xy /= len; xz /= len;
+      const yx = zy * xz - zz * xy;
+      const yy = zz * xx - zx * xz;
+      const yz = zx * xy - zy * xx;
+      return new Float32Array([
+        xx, yx, zx, 0,
+        xy, yy, zy, 0,
+        xz, yz, zz, 0,
+        -(xx * eye[0] + xy * eye[1] + xz * eye[2]),
+        -(yx * eye[0] + yy * eye[1] + yz * eye[2]),
+        -(zx * eye[0] + zy * eye[1] + zz * eye[2]),
+        1,
+      ]);
+    }
+
+    const triVerts = [];
+    const lineVerts = [];
+    function pushTri(a, b, c, n, col) {
+      triVerts.push(
+        a[0], a[1], a[2], n[0], n[1], n[2], col[0], col[1], col[2],
+        b[0], b[1], b[2], n[0], n[1], n[2], col[0], col[1], col[2],
+        c[0], c[1], c[2], n[0], n[1], n[2], col[0], col[1], col[2]
+      );
+    }
+    function pushBox(cx, cy, cz, sx, sy, sz, col) {
+      const hx = sx * 0.5, hy = sy * 0.5, hz = sz * 0.5;
+      const p000 = [cx - hx, cy - hy, cz - hz];
+      const p100 = [cx + hx, cy - hy, cz - hz];
+      const p110 = [cx + hx, cy + hy, cz - hz];
+      const p010 = [cx - hx, cy + hy, cz - hz];
+      const p001 = [cx - hx, cy - hy, cz + hz];
+      const p101 = [cx + hx, cy - hy, cz + hz];
+      const p111 = [cx + hx, cy + hy, cz + hz];
+      const p011 = [cx - hx, cy + hy, cz + hz];
+      pushTri(p010, p011, p111, [0, 1, 0], col);
+      pushTri(p010, p111, p110, [0, 1, 0], col);
+      pushTri(p001, p101, p111, [0, 0, 1], col);
+      pushTri(p001, p111, p011, [0, 0, 1], col);
+      pushTri(p100, p000, p010, [0, 0, -1], col);
+      pushTri(p100, p010, p110, [0, 0, -1], col);
+      pushTri(p000, p001, p011, [-1, 0, 0], col);
+      pushTri(p000, p011, p010, [-1, 0, 0], col);
+      pushTri(p101, p100, p110, [1, 0, 0], col);
+      pushTri(p101, p110, p111, [1, 0, 0], col);
+    }
+    function pushLine(a, b, col) {
+      lineVerts.push(
+        a[0], a[1], a[2], 0, 1, 0, col[0], col[1], col[2],
+        b[0], b[1], b[2], 0, 1, 0, col[0], col[1], col[2]
+      );
+    }
+    function pushRing(cx, y, cz, radius, segments, col) {
+      for (let i = 0; i < segments; i++) {
+        const a0 = (i / segments) * Math.PI * 2;
+        const a1 = ((i + 1) / segments) * Math.PI * 2;
+        pushLine(
+          [cx + Math.cos(a0) * radius, y, cz + Math.sin(a0) * radius],
+          [cx + Math.cos(a1) * radius, y, cz + Math.sin(a1) * radius],
+          col
+        );
+      }
+    }
+    function pushUnitPawn(x, z, radius, height, bodyCol, crownCol = null) {
+      pushBox(x, height * 0.5, z, radius * 1.45, height, radius * 1.45, bodyCol);
+      pushBox(x, height + radius * 0.45, z, radius * 0.95, radius * 0.9, radius * 0.95, crownCol || bodyCol);
+    }
+
+    // ─── 初始化 6 大真实 Stage R3B AI 构件 ───
+    const demoState = {
+      scenario: 'combat_ring',
+      simTime: 0,
+      originOffset: { x: 0, z: 0 },
+      driftError: 0,
+      wallPenetrations: 0,
+      lastBossIntent: '肩炮重击齐射',
+      lastSquadOut: null,
+      safeZoneBlocked: false,
+      lastSlots: new Map(),
+    };
+
+    // 1) CombatTokenCoordinator（8 怪站圈 + 双池令牌 + postHitCooldownSeconds）
+    const tokenCoord = createCombatTokenCoordinator({
+      maxMeleeTokens: 2,
+      maxRangedTokens: 1,
+      innerRingRadiusMeters: 3.1,
+      outerRingRadiusMeters: 6.8,
+      rangedRingRadiusMeters: 11.2,
+      postHitCooldownSeconds: 0.65,
+      maxTokenHoldSeconds: 3.2,
+    });
+    const combatMobs = Array.from({ length: 8 }, (_, i) => {
+      const pool = i < 6 ? COMBAT_TOKEN_POOLS.MELEE : COMBAT_TOKEN_POOLS.RANGED;
+      const angle = (i / 8) * Math.PI * 2;
+      const r = pool === COMBAT_TOKEN_POOLS.MELEE ? 6.8 : 11.2;
+      return {
+        id: `mob_${i + 1}`,
+        pool,
+        x: Math.cos(angle) * r,
+        z: Math.sin(angle) * r,
+      };
+    });
+
+    // 2) UtilitySelector（确定性 PRNG + 回合 Boss 意图预告）
+    const bossSelector = createUtilitySelector({
+      seed: 20261212,
+      hysteresisBonus: 0.16,
+      tieBreakNoise: 0.03,
+      hardTriggers: [
+        {
+          id: 'ht_overheat',
+          actionId: 'emergency_coolant_vent',
+          telegraphLabel: '【过热警告】紧急排热散热',
+          condition: (ctx) => Number(ctx.heatPercent || 0) >= 85,
+        },
+      ],
+      actions: [
+        {
+          id: 'heavy_cannon_salvo',
+          telegraphLabel: '肩炮重击齐射',
+          minCommitSeconds: 0.5,
+          score: (ctx) => (ctx.playerMounted ? 0.92 : 0.45),
+        },
+        {
+          id: 'anti_infantry_sweep',
+          telegraphLabel: '近身反步兵横扫',
+          minCommitSeconds: 0.4,
+          score: (ctx) => (!ctx.playerMounted ? 0.88 : 0.35),
+        },
+      ],
+    });
+
+    // 3) LocalAvoidanceRvoLite + AiPerceptionSystem（1.8m 窄门 + 浓雾 + 跳弹听觉 LKP + r=42m 安全区）
+    const doorHalfWidth = 0.9;
+    const wallHalfThick = 0.25;
+    function clipDisplacementByWalls(agent, dx, dz) {
+      const r = agent.radius || 0.32;
+      let nx = agent.x + dx;
+      let nz = agent.z + dz;
+      if (Math.abs(nz) < wallHalfThick + r) {
+        if (Math.abs(agent.x) > doorHalfWidth - r) {
+          nz = agent.z >= 0 ? Math.max(nz, wallHalfThick + r) : Math.min(nz, -(wallHalfThick + r));
+        } else {
+          nx = Math.max(-(doorHalfWidth - r), Math.min(doorHalfWidth - r, nx));
+        }
+      }
+      return { dx: nx - agent.x, dz: nz - agent.z };
+    }
+    const doorRvo = createLocalAvoidanceRvoLite({
+      clipDisplacementByWalls,
+      stuckWindowSeconds: 0.45,
+    });
+    let doorUnits = [];
+    function resetDoorScenario() {
+      demoState.wallPenetrations = 0;
+      doorUnits = [
+        { id: 'escort_lead', x: -0.22, z: -2.4, radius: 0.32, maxSpeed: 3.8, passagePriority: PASSAGE_PRIORITIES.ESCORT, isEscort: true, role: 'escort' },
+        { id: 'melee_1', x: 0.36, z: -2.7, radius: 0.32, maxSpeed: 3.5, passagePriority: PASSAGE_PRIORITIES.MELEE, role: 'melee' },
+        { id: 'melee_2', x: -0.68, z: -3.0, radius: 0.32, maxSpeed: 3.5, passagePriority: PASSAGE_PRIORITIES.MELEE, role: 'melee' },
+        { id: 'ranged_1', x: 0.72, z: -3.3, radius: 0.32, maxSpeed: 3.2, passagePriority: PASSAGE_PRIORITIES.RANGED, role: 'ranged' },
+      ];
+    }
+    resetDoorScenario();
+
+    const safeZoneRadius = 42.0;
+    const perception = createAiPerceptionSystem({
+      physicsQuery: { hasLineOfSight: () => true },
+      safeZoneGuard: (x, z) => demoState.scenario === 'squad_safezone_lod'
+        && Math.hypot(x - demoState.originOffset.x, z - demoState.originOffset.z) <= safeZoneRadius,
+      defaultSightRangeMeters: 22.0,
+      searchDurationSeconds: 8.0,
+    });
+    // 哨兵 1（窄门右侧浓雾带内）+ 哨兵 2（安全区外监测）
+    perception.registerAgent({ id: 'sentry_fog', x: 8.0, z: -2.0, facingX: 0, facingZ: 1 });
+    perception.registerAgent({ id: 'sentry_safe', x: 48.0, z: 0.0, facingX: -1, facingZ: 0 });
+    perception.emitSoundEvent({
+      x: 9.0,
+      z: 3.6,
+      radiusMeters: 22,
+      loudness: 1.25,
+      category: AI_SOUND_CATEGORIES.RICOCHET_ZERO_DMG,
+    });
+    perception.update(0.15, { targets: [{ x: 35.0, y: 1.2, z: 0.0 }], fogVisibilityScale: 0.32 });
+
+    // 4) SquadPatrolAndFlowCoordinator + AiLodScheduler（安全区 r=42m + 队长 A* 阵型 + 42 怪三环 LOD）
+    const navGrid = createNavigationGrid({ width: 96, height: 96, cellSizeMeters: 2.0, originX: -96, originZ: -96 });
+    const squadCoord = createSquadPatrolAndFlowCoordinator({ navGrid });
+    squadCoord.registerSquad({
+      squadId: 'patrol_east',
+      leaderId: 'leader_01',
+      followerIds: ['guard_1', 'guard_2', 'guard_3', 'guard_4'],
+      formation: FORMATION_PATTERNS.WEDGE,
+      patrolWaypoints: [
+        { x: -46, z: 22 },
+        { x: -34, z: 38 },
+        { x: -56, z: 6 },
+        { x: -48, z: -14 },
+      ],
+      leaderPos: { x: -46, z: 22 },
+    });
+    squadCoord.updateSharedHordeGoal(-46, 22, 0);
+
+    const lodScheduler = createAiLodScheduler({
+      nearRadiusMeters: 35,
+      midRadiusMeters: 100,
+      profiler,
+      tokenCoordinator: tokenCoord,
+      rvoAvoidance: doorRvo,
+      squadCoordinator: squadCoord,
+    });
+    const hordeAgents = [];
+    const rng = createDeterministicPrng(778899);
+    for (let i = 0; i < 42; i++) {
+      const ring = i < 12 ? 22 : (i < 28 ? 64 : 118);
+      const ang = (i / 42) * Math.PI * 2 + rng() * 0.22;
+      const a = {
+        id: `horde_${i}`,
+        x: Math.cos(ang) * ring,
+        z: Math.sin(ang) * ring,
+        onTick: () => {},
+      };
+      hordeAgents.push(a);
+      lodScheduler.registerAgent(a);
+    }
+
+    function stepSimulation(dt) {
+      demoState.simTime += dt;
+      const t0 = performance.now();
+
+      // 保持令牌系统更新
+      tokenCoord.update(dt);
+      for (const m of combatMobs) {
+        tokenCoord.requestToken(m.id, m.pool);
+      }
+      demoState.lastSlots = tokenCoord.assignRingSlots([0, 0, 0], combatMobs);
+
+      const bossTurn = bossSelector.evaluateTurnAction({
+        playerMounted: Math.floor(demoState.simTime / 4) % 2 === 0,
+        heatPercent: 45 + 42 * (0.5 + 0.5 * Math.sin(demoState.simTime * 0.5)),
+      });
+      demoState.lastBossIntent = bossTurn.telegraphLabel;
+
+      if (demoState.scenario === 'combat_ring') {
+        for (const m of combatMobs) {
+          const slot = demoState.lastSlots.get(m.id);
+          if (!slot) continue;
+          const dx = slot.slotX - m.x;
+          const dz = slot.slotZ - m.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 0.04) {
+            const step = Math.min(dist, (slot.hasToken ? 5.6 : 3.4) * dt);
+            m.x += (dx / dist) * step;
+            m.z += (dz / dist) * step;
+          }
+        }
+      } else if (demoState.scenario === 'narrow_door_lkp') {
+        for (const a of doorUnits) {
+          const tx = a.z < 0.35 ? 0 : (a.id === 'ranged_1' ? 0.8 : (a.id === 'melee_1' ? -0.9 : 0.2));
+          const tz = a.z < 0.35 ? 0.65 : 4.6;
+          const dx = tx - a.x;
+          const dz = tz - a.z;
+          const d = Math.hypot(dx, dz) || 1;
+          a.prefVx = d > 0.25 ? (dx / d) * a.maxSpeed : 0;
+          a.prefVz = d > 0.25 ? (dz / d) * a.maxSpeed : 0;
+        }
+        const res = doorRvo.stepAgents(doorUnits, dt);
+        for (let i = 0; i < doorUnits.length; i++) {
+          doorUnits[i].x = res[i].nextX;
+          doorUnits[i].z = res[i].nextZ;
+          if (Math.abs(doorUnits[i].z) < wallHalfThick + 0.05 && Math.abs(doorUnits[i].x) > doorHalfWidth + 0.02) {
+            demoState.wallPenetrations++;
+          }
+        }
+        perception.update(dt, { targets: [{ x: 35.0, y: 1.2, z: 0.0 }], fogVisibilityScale: 0.32 });
+      } else {
+        demoState.lastSquadOut = squadCoord.stepSquad('patrol_east', dt);
+        const safeCheck = perception.update(dt, {
+          targets: [{ x: demoState.originOffset.x + 34, y: 1.2, z: demoState.originOffset.z }],
+          fogVisibilityScale: 1.0,
+        });
+        const safeSentry = safeCheck.find((x) => x.id === 'sentry_safe');
+        demoState.safeZoneBlocked = Boolean(safeSentry?.blockedBySafeZone);
+      }
+
+      lodScheduler.update(dt, [demoState.originOffset.x, 0, demoState.originOffset.z]);
+      profiler.recordDomains({ aiMs: performance.now() - t0 });
+      profiler.recordRenderStats({ drawCalls: 2, triangles: Math.round(triVerts.length / 27) });
+      profiler.recordFrame(dt * 1000);
+      profiler.hud.update(profiler.getSnapshot());
+    }
+
+    function renderScene() {
+      triVerts.length = 0;
+      lineVerts.length = 0;
+
+      let camEye = [0, 19.5, 21.0];
+      let camTarget = [0, 0.4, 0];
+      const ox = demoState.originOffset.x;
+      const oz = demoState.originOffset.z;
+
+      const gridStep = demoState.scenario === 'squad_safezone_lod' ? 8 : 2;
+      const gridHalf = demoState.scenario === 'squad_safezone_lod' ? 112 : 24;
+      const cx = demoState.scenario === 'squad_safezone_lod' ? ox + 22 : 0;
+      const cz = demoState.scenario === 'squad_safezone_lod' ? oz : 0;
+      for (let g = -gridHalf; g <= gridHalf; g += gridStep) {
+        pushLine([cx + g, 0.01, cz - gridHalf], [cx + g, 0.01, cz + gridHalf], [0.10, 0.17, 0.27]);
+        pushLine([cx - gridHalf, 0.01, cz + g], [cx + gridHalf, 0.01, cz + g], [0.10, 0.17, 0.27]);
+      }
+
+      if (demoState.scenario === 'combat_ring') {
+        camEye = [0, 19.0, 20.5];
+        camTarget = [0, 0.4, 0];
+        pushBox(0, -0.1, 0, 42, 0.2, 42, [0.07, 0.10, 0.15]);
+        pushRing(0, 0.06, 0, 3.1, 64, [0.96, 0.62, 0.04]);
+        pushRing(0, 0.06, 0, 6.8, 72, [0.66, 0.33, 0.97]);
+        pushRing(0, 0.06, 0, 11.2, 84, [0.13, 0.83, 0.93]);
+        pushUnitPawn(0, 0, 0.58, 1.9, [0.22, 0.74, 0.97], [0.85, 0.96, 1.0]);
+
+        for (const m of combatMobs) {
+          const slot = demoState.lastSlots.get(m.id);
+          let col = [0.66, 0.33, 0.97];
+          let crown = [0.84, 0.70, 0.99];
+          if (slot?.role === COMBAT_RING_ROLES.INNER_ATTACK) {
+            col = [0.96, 0.62, 0.04];
+            crown = [1.0, 0.93, 0.45];
+            pushLine([m.x, 1.1, m.z], [0, 1.1, 0], [0.98, 0.72, 0.15]);
+          } else if (slot?.role === COMBAT_RING_ROLES.RANGED_COVER && slot.hasToken) {
+            col = [0.13, 0.83, 0.93];
+            crown = [0.76, 0.97, 1.0];
+            pushLine([m.x, 1.2, m.z], [0, 1.2, 0], [0.22, 0.88, 0.96]);
+          } else if (m.pool === COMBAT_TOKEN_POOLS.RANGED) {
+            col = [0.22, 0.48, 0.68];
+            crown = [0.55, 0.78, 0.92];
+          }
+          pushUnitPawn(m.x, m.z, 0.46, 1.65, col, crown);
+          if (slot) pushLine([m.x, 0.14, m.z], [slot.slotX, 0.14, slot.slotZ], col);
+        }
+      } else if (demoState.scenario === 'narrow_door_lkp') {
+        camEye = [3.5, 16.5, 14.5];
+        camTarget = [3.5, 0.4, 0.4];
+        pushBox(3.5, -0.1, 0, 34, 0.2, 24, [0.07, 0.10, 0.15]);
+        // 1.8m 窄门两侧实墙（门洞 [-0.9, +0.9]）
+        pushBox(-5.9, 1.6, 0, 10.0, 3.2, 0.5, [0.35, 0.41, 0.49]);
+        pushBox(5.9, 1.6, 0, 10.0, 3.2, 0.5, [0.35, 0.41, 0.49]);
+        pushLine([-0.9, 0.08, -0.8], [-0.9, 0.08, 0.8], [0.20, 0.83, 0.60]);
+        pushLine([0.9, 0.08, -0.8], [0.9, 0.08, 0.8], [0.20, 0.83, 0.60]);
+        // 右侧浓雾与跳弹声波 LKP 环
+        pushBox(8.2, 0.08, 0.8, 9.6, 0.14, 13.0, [0.16, 0.25, 0.36]);
+        pushRing(9.0, 0.18, 3.6, 1.5, 36, [0.20, 0.83, 0.60]);
+        pushRing(9.0, 0.18, 3.6, 3.8, 48, [0.20, 0.83, 0.60]);
+        const sentry = perception.getAgentPerception('sentry_fog');
+        pushUnitPawn(8.0, -2.0, 0.48, 1.7, [0.94, 0.27, 0.27], [0.99, 0.72, 0.32]);
+        if (sentry?.lastKnownPosition) {
+          pushRing(sentry.lastKnownPosition.x, 0.22, sentry.lastKnownPosition.z, 0.9, 28, [0.98, 0.75, 0.14]);
+          pushLine([8.0, 1.2, -2.0], [sentry.lastKnownPosition.x, 0.45, sentry.lastKnownPosition.z], [0.98, 0.75, 0.14]);
+        }
+        // 4 怪按 passagePriority 错峰通过 1.8m 窄门
+        for (const u of doorUnits) {
+          const col = u.role === 'escort'
+            ? [0.22, 0.74, 0.97]
+            : u.role === 'melee'
+              ? [0.94, 0.27, 0.27]
+              : [0.66, 0.33, 0.97];
+          pushUnitPawn(u.x, u.z, u.radius * 1.15, 1.6, col, [0.95, 0.98, 1.0]);
+          pushLine([u.x, 0.18, u.z], [0, 0.18, 4.6], col);
+        }
+      } else {
+        camEye = [ox - 16, 84, oz + 96];
+        camTarget = [ox - 12, 0, oz + 6];
+        pushBox(ox, -0.2, oz, 240, 0.25, 240, [0.06, 0.09, 0.14]);
+        // r=42m 安全区绿环 + 35m 近环 + 100m 中环
+        pushRing(ox, 0.35, oz, safeZoneRadius, 96, [0.20, 0.83, 0.60]);
+        pushRing(ox, 0.35, oz, 35.0, 72, [0.22, 0.74, 0.97]);
+        pushRing(ox, 0.35, oz, 100.0, 96, [0.58, 0.64, 0.72]);
+        pushBox(ox, 2.6, oz, 4.8, 5.2, 4.8, [0.18, 0.62, 0.46]);
+        // 安全区外巡逻小队（队长 A* + 楔形阵 / EMP 溃散）
+        const sq = demoState.lastSquadOut || squadCoord.stepSquad('patrol_east', 0);
+        const lp = sq.leaderTarget;
+        const isRouted = sq.regime === SQUAD_REGIMES.ROUTED;
+        pushUnitPawn(lp.x, lp.z, 2.0, 5.4, isRouted ? [0.95, 0.25, 0.25] : [0.96, 0.62, 0.04], [1.0, 0.95, 0.65]);
+        for (const f of sq.followerTargets) {
+          pushUnitPawn(f.targetX, f.targetZ, 1.5, 4.0, isRouted ? [0.98, 0.45, 0.16] : [0.38, 0.68, 0.98], [0.85, 0.96, 1.0]);
+          pushLine([lp.x, 2.0, lp.z], [f.targetX, 2.0, f.targetZ], isRouted ? [0.98, 0.35, 0.20] : [0.96, 0.62, 0.04]);
+        }
+        // 42 怪 LOD 三环分布
+        for (const a of hordeAgents) {
+          const dist = Math.hypot(a.x - ox, a.z - oz);
+          const col = dist <= 35 ? [0.22, 0.74, 0.97] : dist <= 100 ? [0.96, 0.62, 0.04] : [0.48, 0.56, 0.68];
+          pushUnitPawn(a.x, a.z, 0.95, 2.6, col);
+        }
+      }
+
+      const proj = mat4Perspective((46 * Math.PI) / 180, W / H, 0.5, 480);
+      const view = mat4LookAt(camEye, camTarget, [0, 1, 0]);
+      const mvp = mat4Multiply(proj, view);
+
+      gl.viewport(0, 0, W, H);
+      gl.clearColor(0.032, 0.052, 0.088, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST);
+
+      gl.useProgram(prog);
+      gl.uniformMatrix4fv(uMvpLoc, false, mvp);
+
+      gl.uniform1f(uUnlitLoc, 0.0);
+      gl.bindVertexArray(triVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, triBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(triVerts), gl.DYNAMIC_DRAW);
+      gl.drawArrays(gl.TRIANGLES, 0, triVerts.length / 9);
+
+      gl.uniform1f(uUnlitLoc, 1.0);
+      gl.bindVertexArray(lineVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(lineVerts), gl.DYNAMIC_DRAW);
+      gl.drawArrays(gl.LINES, 0, lineVerts.length / 9);
+      gl.bindVertexArray(null);
+    }
+
+    function updateUi() {
+      const tok = tokenCoord.getDiagnostics();
+      const sen = perception.getAgentPerception('sentry_fog');
+      const rvo = doorRvo.getDiagnostics();
+      const sq = demoState.lastSquadOut || squadCoord.stepSquad('patrol_east', 0);
+      const snap = profiler.getSnapshot();
+      const b = snap.ai.lodBuckets;
+
+      document.getElementById('valScenario').textContent = demoState.scenario;
+      document.getElementById('valTokens').textContent = `${tok.activeMeleeHolders}/${tok.maxMeleeTokens} · ${tok.activeRangedHolders}/${tok.maxRangedTokens}`;
+      document.getElementById('valUtility').textContent = `${tok.postHitCooldownRemaining.toFixed(2)}s / ${demoState.lastBossIntent}`;
+      document.getElementById('valPercept').textContent = sen ? sen.state : AI_PERCEPTION_STATES.UNAWARE;
+      document.getElementById('valRvo').textContent = `${rvo.yieldEventsCount} / ${rvo.stuckRecoveries} / ${demoState.wallPenetrations}`;
+      document.getElementById('valSquad').textContent = `${sq.regime} / ${demoState.safeZoneBlocked ? '安全区已拦截' : '外围巡逻'}`;
+      document.getElementById('valLod').textContent = `[${b.near}, ${b.mid}, ${b.far}] (总 ${snap.ai.activeCount})`;
+      document.getElementById('valDrift').textContent = `${demoState.driftError.toFixed(6)}m`;
+    }
+
+    function setScenario(name) {
+      demoState.scenario = name;
+      document.getElementById('btnCombatRing').classList.toggle('active', name === 'combat_ring');
+      document.getElementById('btnNarrowDoor').classList.toggle('active', name === 'narrow_door_lkp');
+      document.getElementById('btnSquadSafe').classList.toggle('active', name === 'squad_safezone_lod');
+      if (name === 'narrow_door_lkp') {
+        resetDoorScenario();
+        perception.emitSoundEvent({
+          x: 9.0,
+          z: 3.6,
+          radiusMeters: 22,
+          loudness: 1.25,
+          category: AI_SOUND_CATEGORIES.RICOCHET_ZERO_DMG,
+        });
+        for (let i = 0; i < 36; i++) stepSimulation(1 / 30);
+      } else if (name === 'combat_ring') {
+        for (let i = 0; i < 30; i++) stepSimulation(1 / 30);
+      } else {
+        for (let i = 0; i < 20; i++) stepSimulation(1 / 30);
+      }
+      renderScene();
+      updateUi();
+    }
+
+    document.getElementById('btnCombatRing').onclick = () => setScenario('combat_ring');
+    document.getElementById('btnNarrowDoor').onclick = () => setScenario('narrow_door_lkp');
+    document.getElementById('btnSquadSafe').onclick = () => setScenario('squad_safezone_lod');
+    document.getElementById('btnPostHit').onclick = () => {
+      for (const m of combatMobs) tokenCoord.releaseToken(m.id);
+      tokenCoord.notifyPlayerHitOrRollEnd(0.65);
+      stepSimulation(1 / 60);
+      renderScene();
+      updateUi();
+    };
+    document.getElementById('btnEmpRout').onclick = () => {
+      squadCoord.inflictLeaderEmp('patrol_east', 4.0, { x: 52, z: -10 });
+      stepSimulation(0.05);
+      renderScene();
+      updateUi();
+    };
+    document.getElementById('btnOriginShift').onclick = () => {
+      const before = { ...squadCoord.stepSquad('patrol_east', 0).leaderTarget };
+      const shifts = [[100, 0, -100], [-100, 0, 100], [100, 0, 100], [-100, 0, -100]];
+      for (const [dx, dy, dz] of shifts) {
+        demoState.originOffset.x += dx;
+        demoState.originOffset.z += dz;
+        tokenCoord.applyOriginShift(dx, dy, dz);
+        perception.applyOriginShift(dx, dy, dz);
+        doorRvo.applyOriginShift(dx, dy, dz);
+        squadCoord.applyOriginShift(dx, dy, dz);
+        for (const a of hordeAgents) { a.x += dx; a.z += dz; }
+      }
+      const after = { ...squadCoord.stepSquad('patrol_east', 0).leaderTarget };
+      demoState.driftError = Math.hypot(after.x - before.x, after.z - before.z);
+      renderScene();
+      updateUi();
+    };
+
+    window.__stageR3BDemo = {
+      setScenario,
+      triggerEmpRout() {
+        squadCoord.inflictLeaderEmp('patrol_east', 4.0, { x: 52, z: -10 });
+        stepSimulation(0.05);
+        renderScene();
+        updateUi();
+      },
+      triggerPostHit() {
+        for (const m of combatMobs) tokenCoord.releaseToken(m.id);
+        tokenCoord.notifyPlayerHitOrRollEnd(0.65);
+        stepSimulation(1 / 60);
+        renderScene();
+        updateUi();
+      },
+      getReport() {
+        return {
+          scenario: demoState.scenario,
+          tokens: tokenCoord.getDiagnostics(),
+          perception: perception.getAgentPerception('sentry_fog'),
+          rvo: doorRvo.getDiagnostics(),
+          squad: demoState.lastSquadOut?.regime,
+          safeZoneBlocked: demoState.safeZoneBlocked,
+          profilerAi: profiler.getSnapshot().ai,
+          driftError: demoState.driftError,
+        };
+      },
+    };
+
+    setScenario('combat_ring');
+    let lastTs = performance.now();
+    function loop(now) {
+      const dt = Math.min(0.05, Math.max(0.008, (now - lastTs) / 1000));
+      lastTs = now;
+      stepSimulation(dt);
+      renderScene();
+      updateUi();
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

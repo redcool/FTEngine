@@ -56,7 +56,8 @@ const ENGINE_ROOT = path.resolve(__dirname, '..');
 
 test('StageR3A-1: HybridForwardNormalPass（RG8 八面体法线 + Dither 防污染双边上采样 + ORM 锁定 + splat_weight UASTC 归一化）', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.1.2.0');
+  const vp = String(pkg.version || '').split('.').map(Number);
+  assert.ok(vp.length === 4 && (vp[0] > 0 || vp[1] > 1 || (vp[1] === 1 && vp[2] >= 2)), `package.json 版本应 >= 0.1.2.0，当前为 ${pkg.version}`);
 
   // 1) 八面体 RG8 往返误差校验（覆盖 6 轴 + 斜向）
   const dirs = [
