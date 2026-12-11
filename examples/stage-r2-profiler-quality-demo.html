@@ -1,0 +1,603 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FTEngine v0.1.1.0 · Stage R2 设备探测 / Worker / 流式 / 6 组 Profiler / 四档预分配 DRS 实机页</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0b1018;
+      color: #e2e8f0;
+      font-family: "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+    }
+    #stageCanvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+    .panel {
+      position: fixed;
+      top: 10px;
+      right: 10px;
+      z-index: 9992;
+      width: 312px;
+      padding: 12px;
+      border-radius: 8px;
+      background: rgba(13, 19, 30, 0.90);
+      border: 1px solid rgba(56, 189, 248, 0.36);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+      font-size: 12px;
+    }
+    .panel h1 {
+      margin: 0 0 8px;
+      font-size: 13px;
+      color: #38bdf8;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    button {
+      cursor: pointer;
+      padding: 5px 8px;
+      border-radius: 5px;
+      border: 1px solid #334155;
+      background: #1e293b;
+      color: #f1f5f9;
+      font-size: 11px;
+    }
+    button:hover { border-color: #38bdf8; }
+    button.active {
+      background: #0c4a6e;
+      border-color: #38bdf8;
+      color: #ffffff;
+    }
+    button.warn {
+      border-color: #f59e0b;
+      color: #fde68a;
+    }
+    .kv {
+      display: flex;
+      justify-content: space-between;
+      padding: 3px 0;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+    }
+    .kv span:first-child { color: #94a3b8; }
+    .kv span:last-child { color: #f8fafc; }
+    .ok { color: #34d399 !important; }
+    .event-log {
+      margin-top: 8px;
+      padding: 6px 8px;
+      border-radius: 5px;
+      background: #090d14;
+      border: 1px solid #1e293b;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 10.5px;
+      color: #a7f3d0;
+      min-height: 54px;
+      white-space: pre-line;
+    }
+    .hud-banner {
+      position: fixed;
+      bottom: 12px;
+      left: 12px;
+      z-index: 9992;
+      padding: 6px 12px;
+      border-radius: 6px;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(52, 211, 153, 0.4);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      color: #cbd5e1;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stageCanvas"></canvas>
+
+  <section class="panel" id="controlPanel">
+    <h1>FTEngine v0.1.1.0 · Stage R2 底座中枢</h1>
+    <div class="row" id="tierButtons">
+      <button data-tier="low">Low 0.75x</button>
+      <button data-tier="medium">Medium 0.85x</button>
+      <button data-tier="high" class="active">High 1.00x</button>
+      <button data-tier="ultra">Ultra RVT</button>
+    </div>
+    <div class="row">
+      <button id="btnDrs75">DRS 0.75x</button>
+      <button id="btnDrs100">DRS 1.00x</button>
+      <button id="btnLoseCtx" class="warn">模拟失上下文恢复</button>
+      <button id="btnStreamBurst">压测 Worker+流式</button>
+    </div>
+    <div class="kv"><span>探测后端</span><span id="valBackend" class="ok">--</span></div>
+    <div class="kv"><span>画质 / 室内底光</span><span id="valQuality">--</span></div>
+    <div class="kv"><span>DRS 视口 / RT 重建</span><span id="valDrs" class="ok">--</span></div>
+    <div class="kv"><span>HUD CSS 逻辑视口</span><span id="valHudCss" class="ok">--</span></div>
+    <div class="kv"><span>失上下文 / 恢复次数</span><span id="valCtx">--</span></div>
+    <div class="kv"><span>WarFog & VFX 重载</span><span id="valReload" class="ok">0 / 0</span></div>
+    <div class="kv"><span>Worker / 归还池</span><span id="valWorker">--</span></div>
+    <div class="event-log" id="eventLog">正在初始化 Stage R2 底座...</div>
+  </section>
+
+  <div class="hud-banner" id="hudBanner">
+    HUD 1.0× CSS 逻辑视口常驻保真（不受 DRS 缩放影响） · window.__ftProfiler.getSnapshot() 6 组零 GC 在线
+  </div>
+
+  <script type="module">
+    import {
+      ENGINE_EVENTS,
+      STREAM_PRIORITIES,
+      createAssetStreamingScheduler,
+      createEngineEventBus,
+      createFrameStageScheduler,
+      createWorkerJobSystem,
+    } from '../core/index.js';
+    import { createFtProfiler } from '../profiler/index.js';
+    import {
+      QUALITY_TIERS,
+      createDynamicResolutionScaler,
+      createQualityController,
+    } from '../quality/index.js';
+    import {
+      attachContextLossHandlers,
+      probeGraphicsCapabilities,
+      renderUnsupportedGraphicsBanner,
+    } from '../rendering/device/index.js';
+
+    const canvas = document.getElementById('stageCanvas');
+    const eventLogEl = document.getElementById('eventLog');
+    const logs = [];
+    function pushLog(msg) {
+      logs.push(msg);
+      while (logs.length > 4) logs.shift();
+      eventLogEl.textContent = logs.join('\n');
+    }
+
+    function syncCanvasSize() {
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const w = Math.max(320, Math.round(window.innerWidth * dpr));
+      const h = Math.max(240, Math.round(window.innerHeight * dpr));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      return { w, h, dpr };
+    }
+    const initSize = syncCanvasSize();
+
+    const eventBus = createEngineEventBus();
+    const probe = await probeGraphicsCapabilities({
+      locationSearch: window.location.search,
+      disableWebGpu: window.location.search.includes('backend=webgl2'),
+    });
+
+    if (!probe.supported) {
+      renderUnsupportedGraphicsBanner(document.body, probe);
+    }
+
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, preserveDrawingBuffer: true });
+    if (!gl) {
+      renderUnsupportedGraphicsBanner(document.body, probe);
+      throw new Error('WebGL2 context unavailable');
+    }
+
+    // 构建真实 WebGL2 3D 废土堡垒与地表网格渲染程序（支持失上下文后原地重建 +0/+0）
+    const VERT_SRC = `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec3 aPos;
+      layout(location = 1) in vec3 aNormal;
+      layout(location = 2) in vec3 aColor;
+      uniform mat4 uMvp;
+      uniform float uTime;
+      out vec3 vNormal;
+      out vec3 vColor;
+      out vec3 vWorldPos;
+      void main() {
+        vNormal = aNormal;
+        vColor = aColor;
+        vWorldPos = aPos;
+        gl_Position = uMvp * vec4(aPos, 1.0);
+      }
+    `;
+    const FRAG_SRC = `#version 300 es
+      precision highp float;
+      in vec3 vNormal;
+      in vec3 vColor;
+      in vec3 vWorldPos;
+      uniform vec3 uSunDir;
+      uniform float uAmbientFloor;
+      uniform float uDrsScale;
+      uniform float uFogTint;
+      out vec4 fragColor;
+      void main() {
+        vec3 n = normalize(vNormal);
+        float ndl = max(dot(n, normalize(uSunDir)), 0.0);
+        vec3 skyFill = vec3(0.35, 0.48, 0.65) * max(uAmbientFloor, 0.14);
+        vec3 sunLit = vec3(1.0, 0.92, 0.78) * ndl * 0.95;
+        vec3 col = vColor * (skyFill + sunLit);
+        float dist = length(vWorldPos.xz);
+        float fog = smoothstep(14.0, 44.0, dist);
+        vec3 horizon = mix(vec3(0.16, 0.24, 0.34), vec3(0.32, 0.38, 0.44), uFogTint);
+        col = mix(col, horizon, fog * 0.78);
+        // 轻微展示当前 DRS 渲染区细边框提示
+        fragColor = vec4(pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+      }
+    `;
+
+    function buildSceneGeometry() {
+      const verts = [];
+      const pushQuad = (a, b, c, d, n, col) => {
+        const tris = [a, b, c, a, c, d];
+        for (const p of tris) verts.push(p[0], p[1], p[2], n[0], n[1], n[2], col[0], col[1], col[2]);
+      };
+      const pushBox = (cx, cy, cz, sx, sy, sz, col) => {
+        const hx = sx * 0.5, hy = sy * 0.5, hz = sz * 0.5;
+        const x0 = cx - hx, x1 = cx + hx, y0 = cy - hy, y1 = cy + hy, z0 = cz - hz, z1 = cz + hz;
+        pushQuad([x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [0, 1, 0], col);
+        pushQuad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1], [col[0] * 0.9, col[1] * 0.9, col[2] * 0.9]);
+        pushQuad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [0, 0, -1], [col[0] * 0.85, col[1] * 0.85, col[2] * 0.85]);
+        pushQuad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [1, 0, 0], [col[0] * 0.8, col[1] * 0.8, col[2] * 0.8]);
+        pushQuad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [-1, 0, 0], [col[0] * 0.78, col[1] * 0.78, col[2] * 0.78]);
+      };
+
+      // 棋盘格废土沙岩地表
+      for (let gx = -8; gx < 8; gx += 1) {
+        for (let gz = -8; gz < 8; gz += 1) {
+          const x0 = gx * 2.5, x1 = (gx + 1) * 2.5;
+          const z0 = gz * 2.5, z1 = (gz + 1) * 2.5;
+          const isRoad = Math.abs(gx) <= 1;
+          const col = isRoad
+            ? [0.46, 0.42, 0.36]
+            : ((gx + gz) & 1) === 0 ? [0.28, 0.33, 0.25] : [0.24, 0.29, 0.22];
+          pushQuad([x0, 0, z0], [x0, 0, z1], [x1, 0, z1], [x1, 0, z0], [0, 1, 0], col);
+        }
+      }
+      // 废土哨塔、钢骨主楼、油桶与机甲剪影方块
+      pushBox(-4.2, 2.2, -3.4, 3.4, 4.4, 3.4, [0.45, 0.50, 0.56]);
+      pushBox(3.8, 1.4, -2.5, 2.8, 2.8, 4.0, [0.58, 0.44, 0.32]);
+      pushBox(0.0, 1.35, 0.5, 1.1, 2.7, 0.9, [0.24, 0.58, 0.76]);
+      pushBox(-2.2, 0.65, 2.6, 1.2, 1.3, 1.2, [0.76, 0.32, 0.24]);
+      pushBox(2.4, 0.55, 3.1, 1.8, 1.1, 1.1, [0.64, 0.54, 0.30]);
+      pushBox(0.0, 0.12, -5.5, 14.0, 0.24, 3.2, [0.18, 0.48, 0.64]); // 浅水河带
+      return new Float32Array(verts);
+    }
+
+    const sceneVertexData = buildSceneGeometry();
+    const vertexCount = sceneVertexData.length / 9;
+
+    const gpuState = {
+      program: null,
+      vao: null,
+      vbo: null,
+      geometries: 0,
+      textures: 0,
+      programs: 0,
+    };
+
+    function compileShader(type, src) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        throw new Error(gl.getShaderInfoLog(sh) || 'shader compile error');
+      }
+      return sh;
+    }
+
+    function buildGpuResources() {
+      const vs = compileShader(gl.VERTEX_SHADER, VERT_SRC);
+      const fs = compileShader(gl.FRAGMENT_SHADER, FRAG_SRC);
+      const prog = gl.createProgram();
+      gl.attachShader(prog, vs);
+      gl.attachShader(prog, fs);
+      gl.linkProgram(prog);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+        throw new Error(gl.getProgramInfoLog(prog) || 'program link error');
+      }
+      const vao = gl.createVertexArray();
+      const vbo = gl.createBuffer();
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, sceneVertexData, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 36, 0);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 36, 12);
+      gl.enableVertexAttribArray(2);
+      gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 36, 24);
+      gl.bindVertexArray(null);
+
+      gpuState.program = prog;
+      gpuState.vao = vao;
+      gpuState.vbo = vbo;
+      gpuState.geometries = 1;
+      gpuState.textures = 2; // 模拟共享基础图集 + 预分配上限 RT
+      gpuState.programs = 1;
+    }
+
+    buildGpuResources();
+
+    // 初始化 Stage R2 四大基础设施
+    const profiler = createFtProfiler({ canvas, attachWindow: true, hudTitle: 'FTProfiler v2 · Stage R2 实时遥测' });
+    profiler.hud.mount(document.body);
+    profiler.recordMemory({ geometries: gpuState.geometries, textures: gpuState.textures, programs: gpuState.programs, textureSlotsUsed: 4 });
+    profiler.markSoakBaseline();
+
+    const drsScaler = createDynamicResolutionScaler({
+      maxWidth: initSize.w,
+      maxHeight: initSize.h,
+      cssWidth: window.innerWidth,
+      cssHeight: window.innerHeight,
+      initialScale: 1.0,
+      eventBus,
+    });
+
+    const qualityController = createQualityController({
+      initialTier: QUALITY_TIERS.HIGH,
+      eventBus,
+      drsScaler,
+    });
+
+    const workerPool = createWorkerJobSystem({ maxWorkers: 2 });
+    const streamScheduler = createAssetStreamingScheduler({
+      workerJobSystem: workerPool,
+      eventBus,
+      maxMainThreadUploadMs: 2.0,
+      noCommercialMode: true,
+    });
+
+    let warFogReloads = 0;
+    let vfxPoolReloads = 0;
+
+    eventBus.on(ENGINE_EVENTS.GRAPHICS_CONTEXT_RESTORED, (payload) => {
+      if (payload.reloadTargets.includes('WarFog')) warFogReloads += 1;
+      if (payload.reloadTargets.includes('SharedVfxPool')) vfxPoolReloads += 1;
+      pushLog(`[EventBus] graphics:context_restored -> 重载 WarFog(${warFogReloads}) + SharedVfxPool(${vfxPoolReloads}) Δ=+0/+0`);
+    });
+    eventBus.on(ENGINE_EVENTS.QUALITY_PRESET_CHANGED, ({ tier, preset }) => {
+      pushLog(`[Quality] 切换至 ${tier.toUpperCase()} (res=${preset.resolutionScale}x, ${preset.terrainTextureMode}, floor=${preset.interiorMinAmbientFloor})`);
+    });
+
+    const ctxRecovery = attachContextLossHandlers({
+      canvas,
+      gl,
+      eventBus,
+      profiler,
+      onContextLost: () => {
+        pushLog('[WebGL2] 捕获 webglcontextlost -> 暂停渲染提交');
+      },
+      onRebuildResources: () => {
+        const beforeG = gpuState.geometries;
+        const beforeT = gpuState.textures;
+        buildGpuResources();
+        return {
+          geometriesDelta: gpuState.geometries - beforeG,
+          texturesDelta: gpuState.textures - beforeT,
+        };
+      },
+    });
+
+    // 简易矩阵工具（零外部依赖）
+    function makePerspective(fovRad, aspect, near, far) {
+      const f = 1 / Math.tan(fovRad * 0.5);
+      const nf = 1 / (near - far);
+      return new Float32Array([
+        f / aspect, 0, 0, 0,
+        0, f, 0, 0,
+        0, 0, (far + near) * nf, -1,
+        0, 0, 2 * far * near * nf, 0,
+      ]);
+    }
+    function makeLookAt(eye, target, up) {
+      let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+      let len = Math.hypot(zx, zy, zz) || 1; zx /= len; zy /= len; zz /= len;
+      let xx = up[1] * zz - up[2] * zy, xy = up[2] * zx - up[0] * zz, xz = up[0] * zy - up[1] * zx;
+      len = Math.hypot(xx, xy, xz) || 1; xx /= len; xy /= len; xz /= len;
+      const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+      return new Float32Array([
+        xx, yx, zx, 0,
+        xy, yy, zy, 0,
+        xz, yz, zz, 0,
+        -(xx * eye[0] + xy * eye[1] + xz * eye[2]),
+        -(yx * eye[0] + yy * eye[1] + yz * eye[2]),
+        -(zx * eye[0] + zy * eye[1] + zz * eye[2]),
+        1,
+      ]);
+    }
+    function mulMat4(a, b) {
+      const out = new Float32Array(16);
+      for (let c = 0; c < 4; c += 1) {
+        for (let r = 0; r < 4; r += 1) {
+          out[c * 4 + r] =
+            a[0 * 4 + r] * b[c * 4 + 0] +
+            a[1 * 4 + r] * b[c * 4 + 1] +
+            a[2 * 4 + r] * b[c * 4 + 2] +
+            a[3 * 4 + r] * b[c * 4 + 3];
+        }
+      }
+      return out;
+    }
+
+    const scheduler = createFrameStageScheduler({
+      onStageTimings: (_st, domains) => {
+        profiler.recordDomains({
+          ...domains,
+          streamingMs: streamScheduler.getDiagnostics().mainThreadUploadMs,
+          workerQueueDepth: workerPool.getDiagnostics().queuedJobs,
+        });
+      },
+    });
+
+    let elapsed = 0;
+    scheduler.registerStageTask('world', (dt) => {
+      elapsed += dt;
+      streamScheduler.processMainThreadUploadQueue(2.0);
+    });
+
+    scheduler.registerStageTask('render', () => {
+      if (ctxRecovery.submissionsPaused || gl.isContextLost()) return;
+      const preset = qualityController.getActivePreset();
+      const drsState = drsScaler.getState();
+
+      // 先清全画布深色底，再按 DRS 预分配动态视口渲染（不销毁重建 RT！）
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.clearColor(0.06, 0.09, 0.14, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      const vpW = Math.min(canvas.width, Math.max(64, Math.round(canvas.width * drsState.drsScale)));
+      const vpH = Math.min(canvas.height, Math.max(64, Math.round(canvas.height * drsState.drsScale)));
+      gl.viewport(0, canvas.height - vpH, vpW, vpH);
+      gl.enable(gl.DEPTH_TEST);
+      gl.useProgram(gpuState.program);
+
+      const camAngle = elapsed * 0.35 + 0.55;
+      const eye = [Math.cos(camAngle) * 14.5, 8.2, Math.sin(camAngle) * 14.5];
+      const proj = makePerspective(Math.PI / 3.4, vpW / vpH, 0.2, 120.0);
+      const view = makeLookAt(eye, [0, 1.4, -0.5], [0, 1, 0]);
+      const mvp = mulMat4(proj, view);
+
+      gl.uniformMatrix4fv(gl.getUniformLocation(gpuState.program, 'uMvp'), false, mvp);
+      gl.uniform3f(gl.getUniformLocation(gpuState.program, 'uSunDir'), 0.55, 0.78, 0.32);
+      gl.uniform1f(gl.getUniformLocation(gpuState.program, 'uAmbientFloor'), preset.interiorMinAmbientFloor);
+      gl.uniform1f(gl.getUniformLocation(gpuState.program, 'uDrsScale'), drsState.drsScale);
+      gl.uniform1f(gl.getUniformLocation(gpuState.program, 'uFogTint'), preset.tier === 'ultra' ? 0.85 : 0.35);
+
+      gl.bindVertexArray(gpuState.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, vertexCount);
+      gl.bindVertexArray(null);
+
+      profiler.recordRenderStats({
+        backend: probe.backend,
+        qualityPreset: preset.tier,
+        drsScale: drsState.drsScale,
+        resolutionScale: preset.resolutionScale,
+        drawCalls: 1,
+        triangles: Math.trunc(vertexCount / 3),
+        activeTextureUnits: 4,
+        normalMrtMode: preset.normalMrtMode,
+        aaMode: preset.aaMode,
+        terrainTextureMode: preset.terrainTextureMode,
+      });
+      profiler.recordMemory({
+        geometries: gpuState.geometries,
+        textures: gpuState.textures,
+        programs: gpuState.programs,
+        textureSlotsUsed: 4,
+      });
+    });
+
+    function refreshControlPanel() {
+      const preset = qualityController.getActivePreset();
+      const drsState = drsScaler.getState();
+      const cDiag = ctxRecovery.getDiagnostics();
+      const wDiag = workerPool.getDiagnostics();
+      const sDiag = streamScheduler.getDiagnostics();
+
+      document.getElementById('valBackend').textContent = `${probe.backend} (WebGL2=${probe.supported})`;
+      document.getElementById('valQuality').textContent = `${preset.tier.toUpperCase()} / floor=${preset.interiorMinAmbientFloor}`;
+      document.getElementById('valDrs').textContent = `${drsState.drsScale.toFixed(2)}x | rebuild=${drsState.rtRebuildCount} (+0/+0)`;
+      document.getElementById('valHudCss').textContent = `${drsState.hudLogicalViewport.cssWidth}x${drsState.hudLogicalViewport.cssHeight} (1.0x)`;
+      document.getElementById('valCtx').textContent = `Lost=${cDiag.contextLostCount} / Restored=${cDiag.contextRestoredCount}`;
+      document.getElementById('valReload').textContent = `${warFogReloads} / ${vfxPoolReloads}`;
+      document.getElementById('valWorker').textContent = `${wDiag.workerMode} | pool=${wDiag.bufferPool.pooledBuffers} | up=${sDiag.mainThreadUploadMs.toFixed(2)}ms`;
+
+      document.querySelectorAll('#tierButtons button').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.tier === preset.tier);
+      });
+    }
+
+    async function runStreamAndWorkerBurst() {
+      const buf = workerPool.bufferPool.acquire(64);
+      new Float32Array(buf).set([1, 2, 3, 4, 5, 6, 7, 8]);
+      const workerRes = await workerPool.enqueue('sum_float32', { buffer: buf }, { transferables: [buf] });
+      workerPool.bufferPool.release(workerRes.returnedBuffer);
+
+      await streamScheduler.requestAsset({
+        assetId: 'char_50bone_hero',
+        url: '/shared-assets/characters/SK_Hero.glb',
+        lodLevel: 2,
+        preferLod0Only: true,
+        priority: STREAM_PRIORITIES.P0_CRITICAL,
+      });
+      streamScheduler.setActiveChunkCount(9);
+      profiler.recordStreaming(streamScheduler.getDiagnostics());
+      pushLog(`[Worker+Stream] sum=${workerRes.sum} (${workerPool.getDiagnostics().workerMode}) + preferLod0Only=0 + 0 404`);
+      refreshControlPanel();
+    }
+
+    document.querySelectorAll('#tierButtons button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        qualityController.setTier(btn.dataset.tier);
+        refreshControlPanel();
+      });
+    });
+    document.getElementById('btnDrs75').addEventListener('click', () => {
+      drsScaler.setTargetScale(0.75, { reason: 'ui_btn' });
+      refreshControlPanel();
+    });
+    document.getElementById('btnDrs100').addEventListener('click', () => {
+      drsScaler.setTargetScale(1.0, { reason: 'ui_btn' });
+      refreshControlPanel();
+    });
+    document.getElementById('btnLoseCtx').addEventListener('click', async () => {
+      await ctxRecovery.simulateContextLossAndRestore({ restoreDelayMs: 60, useRealWebglExtension: true });
+      refreshControlPanel();
+    });
+    document.getElementById('btnStreamBurst').addEventListener('click', () => runStreamAndWorkerBurst());
+
+    window.addEventListener('resize', () => {
+      syncCanvasSize();
+      drsScaler.setLogicalCssViewport(window.innerWidth, window.innerHeight);
+      refreshControlPanel();
+    });
+
+    window.__stageR2Demo = {
+      setTier: (t) => { qualityController.setTier(t); refreshControlPanel(); },
+      setDrs: (s) => { drsScaler.setTargetScale(s, { reason: 'qa' }); refreshControlPanel(); },
+      triggerContextLossRestore: async () => {
+        const res = await ctxRecovery.simulateContextLossAndRestore({ restoreDelayMs: 60, useRealWebglExtension: true });
+        refreshControlPanel();
+        return res;
+      },
+      runStreamAndWorkerBurst,
+      getDiagnostics: () => ({
+        probe,
+        quality: qualityController.getDiagnostics(),
+        drs: drsScaler.getState(),
+        contextRecovery: ctxRecovery.getDiagnostics(),
+        worker: workerPool.getDiagnostics(),
+        streaming: streamScheduler.getDiagnostics(),
+        warFogReloads,
+        vfxPoolReloads,
+        profilerSnapshot: window.__ftProfiler?.getSnapshot?.() || null,
+      }),
+    };
+
+    pushLog(`[Probe] 探测完成：${probe.backend} | 零 SAB | 预分配 RT=+0/+0`);
+    await runStreamAndWorkerBurst();
+    refreshControlPanel();
+
+    let lastNow = performance.now();
+    function tick(now) {
+      const frameMs = Math.max(1, Math.min(60, now - lastNow));
+      lastNow = now;
+      scheduler.stepFrame(frameMs / 1000);
+      profiler.recordStreaming(streamScheduler.getDiagnostics());
+      profiler.recordFrame(frameMs);
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

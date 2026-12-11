@@ -1,4 +1,5 @@
 // index.js — FTEngine L2 顶级域 rendering/ 聚合导出入口（仅导出 L2 渲染子域；唯一 L3 组合层 rendering/pipeline/ 独立导出）。
+export * as device from './device/index.js';
 export * as pbr from './pbr/index.js';
 export * as meshlet from './meshlet/index.js';
 export * as boxRender from './box-render/index.js';

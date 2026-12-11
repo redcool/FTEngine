@@ -139,11 +139,16 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.0.1.32 · 31 个实机 Demo · 142/142 单测全绿</span>
+      <span class="badge">v0.1.1.0 · 32 个实机 Demo · 154/154 单测全绿</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~50 · Phase A → H 全栈收官）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~54 · 13-Domain 架构与 Phase A → H 全栈）</h2>
     <div class="grid">
+      <a class="card" href="./stage-r2-profiler-quality-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">Stage R2 · 设备探测失上下文重建 + Worker/流式 + 6 组 Profiler + 四档预分配 DRS</span><span class="ver">v0.1.1.0</span></div>
+        <p class="desc">GraphicsCapabilityProbe 三级探测与 WEBGL_lose_context 零泄漏恢复（派发 graphics:context_restored 重载 WarFog/SharedVfxPool）、纯 Transferable WorkerJobSystem、&lt;=2.0ms AssetStreamingScheduler、6 组零 GC window.__ftProfiler 与四档/预分配零重建 DRS。</p>
+        <div class="path">examples/stage-r2-profiler-quality-demo.html</div>
+      </a>
       <a class="card" href="./full-world-vertical-slice-demo.html" target="_blank">
         <div class="card-top"><span class="card-title">终极收官 · Phase A~H 全栈合体 Vertical Slice（FtWorldRenderPipeline）</span><span class="ver">v0.0.1.32</span></div>
         <p class="desc">同一 WebGL2 渲染器同帧合体：天空远景云 + 昼夜雷雨 + 地形河道水花 + 浓雾 + 室内提灯/弹簧臂 0 穿面/屏门 Dither + 13 骨布娃娃 + FTEditor v2.0 3D 箭头 Gizmo 与物理调试线框（<=16 纹理槽）。</p>

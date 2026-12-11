@@ -63,7 +63,8 @@ function extractRelativeImportSpecifiers(sourceText) {
 
 test('R1-1: package.json 升版 0.1.0.0、13 Domain + Plugins 结构完整且根入口零静态导入 editor/Plugins', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.1.0.0');
+  const vp = String(pkg.version || '').split('.').map(Number);
+  assert.ok(vp.length === 4 && (vp[0] > 0 || vp[1] >= 1), `package.json 版本应 >= 0.1.0.0，当前为 ${pkg.version}`);
 
   for (const dom of ALL_13_DOMAINS) {
     const entry = path.join(ENGINE_ROOT, dom, 'index.js');

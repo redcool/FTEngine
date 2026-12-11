@@ -1,0 +1,201 @@
+// QualityPresetMatrix.js — L1 全引擎四档画质协同矩阵与动态控制器（FTEngine v0.1.1.0 Stage R2）。
+// 统一协同下发：阴影精度、CSM 级数、SH9/SH16、splat4_orm vs rvt、半分辨率开关、雾效算法与 interiorMinAmbientFloor 室内保底亮度。
+
+import { ENGINE_EVENTS } from '../core/EngineEventBus.js';
+import { QUALITY_TIERS } from './QualityContracts.js';
+
+export const QUALITY_PRESET_MATRIX = Object.freeze({
+  [QUALITY_TIERS.LOW]: Object.freeze({
+    tier: QUALITY_TIERS.LOW,
+    resolutionScale: 0.75,
+    shadowResolution: 1024,
+    csmCascades: 2,
+    pointShadowMode: 'wide_spot',
+    shMode: 'sh9_irradiance',
+    terrainTextureMode: 'splat4_orm',
+    normalMrtMode: 'half',
+    halfResBoxLight: true,
+    boxFogAlgorithm: 'dual_tiling',
+    aaMode: 'edge_luma',
+    interiorMinAmbientFloor: 0.16,
+    maxActiveVoices: 16,
+    assetStreamBudgetMb: 48,
+  }),
+  [QUALITY_TIERS.MEDIUM]: Object.freeze({
+    tier: QUALITY_TIERS.MEDIUM,
+    resolutionScale: 0.85,
+    shadowResolution: 1536,
+    csmCascades: 2,
+    pointShadowMode: 'wide_spot',
+    shMode: 'sh9_irradiance',
+    terrainTextureMode: 'splat4_orm',
+    normalMrtMode: 'half',
+    halfResBoxLight: true,
+    boxFogAlgorithm: 'dual_tiling',
+    aaMode: 'edge_luma',
+    interiorMinAmbientFloor: 0.15,
+    maxActiveVoices: 20,
+    assetStreamBudgetMb: 64,
+  }),
+  [QUALITY_TIERS.HIGH]: Object.freeze({
+    tier: QUALITY_TIERS.HIGH,
+    resolutionScale: 1.0,
+    shadowResolution: 2048,
+    csmCascades: 3,
+    pointShadowMode: 'dual_paraboloid',
+    shMode: 'sh16_radiance',
+    terrainTextureMode: 'splat4_orm',
+    normalMrtMode: 'full',
+    halfResBoxLight: false,
+    boxFogAlgorithm: 'hybrid_raymarch',
+    aaMode: 'taa',
+    interiorMinAmbientFloor: 0.14,
+    maxActiveVoices: 24,
+    assetStreamBudgetMb: 96,
+  }),
+  [QUALITY_TIERS.ULTRA]: Object.freeze({
+    tier: QUALITY_TIERS.ULTRA,
+    resolutionScale: 1.0,
+    shadowResolution: 2048,
+    csmCascades: 3,
+    pointShadowMode: 'dual_paraboloid',
+    shMode: 'sh16_radiance',
+    terrainTextureMode: 'rvt',
+    normalMrtMode: 'full',
+    halfResBoxLight: false,
+    boxFogAlgorithm: 'hybrid_raymarch',
+    aaMode: 'taa',
+    interiorMinAmbientFloor: 0.14,
+    maxActiveVoices: 24,
+    assetStreamBudgetMb: 128,
+  }),
+});
+
+export const QUALITY_TIER_ORDER = Object.freeze([
+  QUALITY_TIERS.LOW,
+  QUALITY_TIERS.MEDIUM,
+  QUALITY_TIERS.HIGH,
+  QUALITY_TIERS.ULTRA,
+]);
+
+/**
+ * 根据硬件能力自动推荐默认画质档位。
+ */
+export function recommendQualityTier({
+  isMobile = false,
+  isSteamDeck = false,
+  backend = 'webgl2',
+  hardwareConcurrency = 4,
+  maxTextureSize = 4096,
+} = {}) {
+  if (isMobile) {
+    return maxTextureSize >= 4096 && hardwareConcurrency >= 6 ? QUALITY_TIERS.MEDIUM : QUALITY_TIERS.LOW;
+  }
+  if (isSteamDeck) {
+    return QUALITY_TIERS.MEDIUM;
+  }
+  if (backend === 'webgpu' && hardwareConcurrency >= 8 && maxTextureSize >= 8192) {
+    return QUALITY_TIERS.ULTRA;
+  }
+  return QUALITY_TIERS.HIGH;
+}
+
+/**
+ * 创建全引擎画质控制器（切档不重建 GPU RenderTarget，仅下发参数矩阵并通过 core/EngineEventBus 广播）。
+ */
+export function createQualityController({
+  initialTier = QUALITY_TIERS.HIGH,
+  eventBus = null,
+  drsScaler = null,
+  onPresetApplied = null,
+} = {}) {
+  const resolveBase = (tier) => QUALITY_PRESET_MATRIX[tier] || QUALITY_PRESET_MATRIX[QUALITY_TIERS.HIGH];
+
+  let activeTier = QUALITY_PRESET_MATRIX[initialTier] ? initialTier : QUALITY_TIERS.HIGH;
+  let activePreset = { ...resolveBase(activeTier) };
+  let switchCount = 0;
+  const listeners = new Set();
+
+  function applyAndNotify(reason = 'set_tier') {
+    // 严格保护 Phase E 室内保底可读亮度下限 >= 0.10
+    activePreset.interiorMinAmbientFloor = Math.max(0.1, Number(activePreset.interiorMinAmbientFloor) || 0.14);
+    if (drsScaler && typeof drsScaler.setTargetScale === 'function') {
+      drsScaler.setTargetScale(activePreset.resolutionScale, { reason: `quality_${activeTier}` });
+    }
+    const snap = getActivePreset();
+    if (typeof onPresetApplied === 'function') onPresetApplied(snap, reason);
+    for (const fn of listeners) fn(snap, reason);
+    if (eventBus && typeof eventBus.emit === 'function') {
+      eventBus.emit(ENGINE_EVENTS.QUALITY_PRESET_CHANGED, {
+        tier: activeTier,
+        preset: snap,
+        reason,
+        switchCount,
+      });
+    }
+    return snap;
+  }
+
+  function setTier(nextTier) {
+    const base = resolveBase(nextTier);
+    activeTier = base.tier;
+    activePreset = { ...base };
+    switchCount += 1;
+    return applyAndNotify('set_tier');
+  }
+
+  function applyCustomOverrides(patch = {}) {
+    if (!patch || typeof patch !== 'object') return getActivePreset();
+    activeTier = QUALITY_TIERS.CUSTOM;
+    activePreset = {
+      ...activePreset,
+      ...patch,
+      tier: QUALITY_TIERS.CUSTOM,
+    };
+    switchCount += 1;
+    return applyAndNotify('custom_override');
+  }
+
+  function cycleTier() {
+    const idx = QUALITY_TIER_ORDER.indexOf(activeTier);
+    const next = QUALITY_TIER_ORDER[(idx + 1) % QUALITY_TIER_ORDER.length];
+    return setTier(next);
+  }
+
+  function getActivePreset() {
+    return { ...activePreset };
+  }
+
+  function subscribe(fn) {
+    if (typeof fn !== 'function') return () => {};
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  }
+
+  function getDiagnostics() {
+    return {
+      activeTier,
+      switchCount,
+      preset: getActivePreset(),
+    };
+  }
+
+  function dispose() {
+    listeners.clear();
+  }
+
+  // 初始化同步一次 DRS 缩放系数（不触发 RT 重建）
+  if (drsScaler && typeof drsScaler.setTargetScale === 'function') {
+    drsScaler.setTargetScale(activePreset.resolutionScale, { reason: 'init' });
+  }
+
+  return {
+    setTier,
+    applyCustomOverrides,
+    cycleTier,
+    getActivePreset,
+    subscribe,
+    getDiagnostics,
+    dispose,
+  };
+}
