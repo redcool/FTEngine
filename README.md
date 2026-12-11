@@ -1,4 +1,4 @@
-# FTEngine（`v0.1.3.0` · 13-Domain + `Plugins/` 架构）
+# FTEngine（`v0.1.4.0` · 13-Domain + `Plugins/` 架构）
 
 宽基组件化 Three.js 轻 3A 引擎构件库（**WebGL2 保底 + WebGPU 增强双轨**，运行期与开发期严格物理隔离）。
 
@@ -11,7 +11,7 @@
 - **L4 开发期专用域（`editor/` + 过渡薄壳 `ft-editor/`）**：正式发包经 `FTCommonTools` `WebBundlePackager` / `ReleaseBundleAuditor` 强制双路径 **`0 KB` 物理剥离**。
 - **按需扩展插件（`Plugins/rapier3d/`）**：严禁被 `FTEngine/index.js` 或任意 L1~L3 域静态 `import`，未启用项目正式包增量严格 **`0 KB`**。
 
-## 13+1 标准 Domain 域清单（`v0.1.3.0` Stage R3B 基线）
+## 13+1 标准 Domain 域清单（`v0.1.4.0` Stage R3C 全 12 运行期域合龙基线）
 
 | 域编号 | 标准目录 | 层级 | 核心职责与已交付子域 | 兼容过渡旧路径 | 状态 |
 | --- | --- | --- | --- | --- | --- |
@@ -23,10 +23,10 @@
 | 06 | `animation/` | L2 | `ft-animation/`（独立运行期通用时间轴）、`character-camera-rig/`（第三人称背后相机 + `SkinnedModelCloner` + 71/50 骨驱动 + `HumanoidAnimationClipPlayer` + `WalkableSurfaceResolver` + `ExplorerLanternLightRig`）、`character-controller/`（魂系 10 态控制器 + `RollVelocityCurve`）、`traversal-optics-kit/`（攀爬翻越 + 望远镜测距） | `ft-animation/`、`character-camera-rig/`、`character-controller/`、`traversal-optics-kit/` | 已验收基线并完成 Domain 同构重构（`v0.1.0.0`） |
 | 07 | `ai/` | L2 | `BehaviorTreeAndFsm`、`SquadCompanionAi`、`GridAStarAndFlowField`、`HierarchicalFlowField` + **Stage R3B 深化 6 件套（`AiPerceptionSystem` 纯枚举+浓雾/听觉LKP+安全区、`CombatTokenCoordinator` 双池站圈+防零间隔补刀、`UtilitySelector` 确定性 PRNG 实时/回合双模、`LocalAvoidanceRvoLite` 窄门通行优先级+墙体裁切、`SquadPatrolAndFlowCoordinator` 队长 A* 阵型+EMP溃散+共享 2.5D FlowField、`AiLodScheduler` 三环降频直连 `FtProfiler`）** | `ai-kit/` | Stage R3B 完整交付（`v0.1.3.0`） |
 | 08 | `world/` | L3 | `weather-daytime/`（多预设昼夜 + 雨雪风雷天气与玩法钩子 + `ThreeDayTimeWeatherAdapter`）、`prefab-assembly/`（Unity 风格 `PrefabValidator` / `PrefabRegistry`）、`procedural-assets/`（程序化废土硬表面与材质蓝图）、`story-runtime/`（配置化剧情运行时） | `weather-daytime/`、`prefab-assembly/`、`procedural-assets/`、`story-runtime/` | 已验收基线并完成 Domain 同构重构（`v0.1.0.0`） |
-| 09 | `audio/` | L2 | 空间音频多总线、Top-K 声部裁切与多普勒契约骨架 | — | Stage R1 契约骨架（Stage R3C 完整落地） |
-| 10 | `network/` | L2 | 权威状态同步、预测回滚与空间 AOI 契约骨架 | — | Stage R1 契约骨架（Stage R3C 完整落地） |
-| 11 | `input/` | L2 | `InputSourceAdapter`（16B 二进制 `IControlInput` 键鼠/手柄/AI/网络统一输入路由器） | `traversal-optics-kit/InputSourceAdapter.js` | 已迁入标准域（Stage R3C 扩展 SteamDeck 多手柄与触屏） |
-| 12 | `ui/` | L2 | `splitscreen-ui-timeline/`（2P 零缝隙双视口 + 五级模态焦点栈 + `ActionTimeline`）、`world-overhead-ui/`（世界空间头顶标牌与迷你三槽状态条） | `splitscreen-ui-timeline/`、`world-overhead-ui/` | 已验收基线并完成 Domain 同构重构（`v0.1.0.0`） |
+| 09 | `audio/` | L2 | **`SpatialAudioEngine`（3D 衰减 + Top-K `<=16` 声部裁切 + `±100m` 原点漂移 + 零音频无头程序化回退）+ `DopplerAndReverbBus`（多普勒频移 + `ZonePortalGraph` 室内外混响 + 切场/菜单 Ducking 总线快照栈）** | — | Stage R3C 完整交付（`v0.1.4.0`） |
+| 10 | `network/` | L2 | **`NetSnapshotInterpolator`（零 GC 二进制增量快照 + `renderDelayMs` 延迟插值 + 客户端预测回滚对账）+ `AoiAndParallelWorldRouter`（空间 AOI 裁切 + `±100m` 漂移 + 4 人小队与命名平行世界 `worldName + QMRT` 路由）** | — | Stage R3C 完整交付（`v0.1.4.0`） |
+| 11 | `input/` | L2 | `InputSourceAdapter`（16B 二进制 `IControlInput`）+ **`InputManager`（键鼠/SteamDeck 多手柄热插拔/移动端触屏虚拟摇杆 + `last-input-wins` `[E]`/`(A)`/触屏广播 + 望远镜径向死区曲线 + `blur/visibilitychange/pointercancel` 全键归零防卡键 + Action Map 重映射）** | `traversal-optics-kit/InputSourceAdapter.js` | Stage R3C 完整交付（`v0.1.4.0`） |
+| 12 | `ui/` | L2 | `splitscreen-ui-timeline/`（2P 零缝隙双视口 + 五级模态焦点栈 + `ActionTimeline`）、`world-overhead-ui/`（**升级 `npc_quest`/`combat_unit` 互斥双模 + 近距尺寸钳制 + 严绑 CSS 逻辑视口无视 DRS 0.75x + `POST_RENDER_PASS_10`**）、**`SafeAreaLayoutAdapter`（刘海安全区 + `prefers-reduced-motion` + `390×844` 竖屏中部 `>=50%` 3D 视区硬保底）** | `splitscreen-ui-timeline/`、`world-overhead-ui/` | Stage R3C 完整交付（`v0.1.4.0`） |
 | 13 | `editor/` | L4 (`0 KB` 剥离) | `FTEditor v2.0` 全功能双布局工作台（原生 `Human`/`Agent >= 80%` 网格折叠 + `window.__ftEditor` 双向合并 + 3D 实心圆锥箭头直拖 Gizmo + UE 虚拟文件夹 + 混合多场景 + 动画/昼夜/天气/内联音频/VFX/AI/剧情/物理调试全套面板） | `ft-editor/`（双路径 `0 KB` 剥离） | 已升级至 `v0.1.0.0` |
 | — | `Plugins/rapier3d/` | 按需插件 (`0 KB`) | `createRapier3dPlugin` + `PhysicsWorld.attachPlugin/detachPlugin` 热插拔 + 无 WASM 优雅回退原生核心 | — | 已验收基线（未启用严格 `0 KB`） |
 
@@ -38,7 +38,7 @@ Get-ChildItem -Recurse -Filter "*.test.mjs" | Where-Object { $_.FullName -notmat
 
 # 2. 启动零构建 WebGL2 / WebGPU 浏览器实机验证页（默认端口 4181；访问 / 自动 302 跳转至 /examples/index.html）
 node .\examples\dev-server.mjs
-# 演示导航大厅（全 34 个 Demo 一键直达）：http://127.0.0.1:4181/examples/index.html
+# 演示导航大厅（全 35 个 Demo 一键直达）：http://127.0.0.1:4181/examples/index.html
 
 # 3. 全量 Demo 链接可达性与无头 Chromium 0 报错巡检（ToolsDev 长期承接维护 · 决策 #50）
 node .\tools\audit-demos.mjs
@@ -46,6 +46,7 @@ node .\tools\audit-demos.mjs --chromium --all
 ```
 
 ### 重点实机验证页速览
+- **Stage R3C 四大交互与联机域（`audio` 3D/多普勒/混响 Ducking + `network` 快照/AOI/平行世界 + `input` 多手柄热切/死区/失焦清键 + `ui` `390×844` 安全区 `>=50%` 与 DRS `0.75x` 头顶双模零偏移）**：`http://127.0.0.1:4181/examples/stage-r3c-interactive-domains-demo.html`
 - **Stage R3B AI 深化 6 件套（感知纯枚举+安全区 / 8 怪站圈双池令牌 / 确定性 Utility / 1.8m 窄门 RVO-lite / 队长编队+共享 FlowField / AI LOD 直连 Profiler）**：`http://127.0.0.1:4181/examples/stage-r3b-ai-deepening-demo.html`
 - **Stage R3A 渲染增强与后处理（`GTTone` + `EdgeLumaAA` + `DRS 0.75x` 满屏上采样 + `Dual-Paraboloid` 篝火 + IGN Dither + `FtWorldRenderPipeline` 15/16 槽）**：`http://127.0.0.1:4181/examples/stage-r3a-rendering-postprocess-demo.html`
 - **Stage R2 基础设施中枢（设备探测失上下文重建 + Worker/流式 + 6 组零 GC `PerfOverlayHud` + 四档/预分配 DRS）**：`http://127.0.0.1:4181/examples/stage-r2-profiler-quality-demo.html`

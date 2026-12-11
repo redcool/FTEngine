@@ -1,0 +1,763 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.1.4.0 · Stage R3C 四大交互与联机域（audio / network / input / ui）实机验证</title>
+  <style>
+    :root {
+      --ft-safe-top: 0px;
+      --ft-safe-bottom: 0px;
+      --ft-top-bar-h: 56px;
+      --ft-bottom-deck-h: 112px;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #070b12;
+      color: #e2e8f0;
+      font-family: "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+    }
+    #r3cCanvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+    /* 桌面侧边控制面板 */
+    .desktop-panel {
+      position: fixed;
+      top: 10px;
+      right: 10px;
+      z-index: 9992;
+      width: 348px;
+      padding: 12px 13px;
+      border-radius: 9px;
+      background: rgba(10, 16, 26, 0.92);
+      border: 1px solid rgba(56, 189, 248, 0.42);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.58);
+      font-size: 12px;
+    }
+    .desktop-panel h1 {
+      margin: 0 0 8px;
+      font-size: 13px;
+      color: #38bdf8;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-bottom: 7px;
+    }
+    button {
+      cursor: pointer;
+      padding: 4px 8px;
+      border-radius: 5px;
+      border: 1px solid #334155;
+      background: #1e293b;
+      color: #f1f5f9;
+      font-size: 11px;
+    }
+    button:hover { border-color: #38bdf8; }
+    button.active {
+      background: #0c4a6e;
+      border-color: #38bdf8;
+      color: #ffffff;
+      font-weight: 600;
+    }
+    .kv {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 3px 0;
+      border-bottom: 1px dashed rgba(148, 163, 184, 0.16);
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+    }
+    .kv span:first-child { color: #94a3b8; }
+    .ok { color: #34d399; font-weight: 600; }
+    .warn { color: #fbbf24; font-weight: 600; }
+    .accent { color: #38bdf8; font-weight: 600; }
+    .badge-bar {
+      position: fixed;
+      left: 12px;
+      bottom: 10px;
+      z-index: 9992;
+      max-width: calc(100vw - 380px);
+      padding: 7px 12px;
+      border-radius: 7px;
+      background: rgba(10, 16, 26, 0.90);
+      border: 1px solid rgba(52, 211, 153, 0.38);
+      font-size: 12px;
+      color: #e2e8f0;
+    }
+
+    /* 移动端 390×844 安全区专属三段式壳（仅在竖屏模式显现） */
+    .mobile-shell {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 9994;
+      pointer-events: none;
+    }
+    body.mobile-mode .desktop-panel,
+    body.mobile-mode .badge-bar {
+      display: none !important;
+    }
+    body.mobile-mode .mobile-shell {
+      display: block;
+    }
+    .m-top-bar {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: var(--ft-safe-top);
+      height: var(--ft-top-bar-h);
+      padding: 6px 12px;
+      background: rgba(10, 16, 26, 0.92);
+      border-bottom: 1px solid rgba(56, 189, 248, 0.42);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 3px;
+      font-size: 11px;
+    }
+    .m-top-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .m-center-frame {
+      position: absolute;
+      left: 6px;
+      right: 6px;
+      border: 1px dashed rgba(52, 211, 153, 0.65);
+      border-radius: 6px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: flex-end;
+      padding: 5px 8px;
+      font-size: 11px;
+      color: #34d399;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+    .m-bottom-deck {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: var(--ft-safe-bottom);
+      height: var(--ft-bottom-deck-h);
+      padding: 10px 14px;
+      background: rgba(10, 16, 26, 0.92);
+      border-top: 1px solid rgba(56, 189, 248, 0.42);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: auto;
+    }
+    .m-stick {
+      width: 96px;
+      height: 96px;
+      border-radius: 50%;
+      border: 2px solid rgba(56, 189, 248, 0.55);
+      background: rgba(15, 23, 42, 0.75);
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      color: #94a3b8;
+    }
+    .m-stick-knob {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: rgba(56, 189, 248, 0.85);
+      transform: translate(14px, -10px);
+    }
+    .m-actions {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+      width: 196px;
+    }
+    .m-act-btn {
+      padding: 10px 6px;
+      border-radius: 8px;
+      background: rgba(14, 116, 144, 0.35);
+      border: 1px solid rgba(56, 189, 248, 0.65);
+      color: #f8fafc;
+      font-size: 12px;
+      font-weight: 600;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="r3cCanvas"></canvas>
+
+  <section class="desktop-panel">
+    <h1>FTEngine v0.1.4.0 · Stage R3C 四大交互与联机域</h1>
+    <div class="row">
+      <button id="btnDesktop" class="active">1. 四域联控(1.0x)</button>
+      <button id="btnDrs075">2. DRS 0.75x 头顶对齐</button>
+      <button id="btnDuck">Ducking 快照</button>
+    </div>
+    <div class="row">
+      <button id="btnDevKb" class="active">键鼠 [E]</button>
+      <button id="btnDevGp">手柄 (A)</button>
+      <button id="btnDevTouch">触屏</button>
+      <button id="btnBlurGuard">失焦清键</button>
+    </div>
+    <div class="kv"><span>3D 音频 Top-K / 多普勒</span><span id="valAudio" class="ok">16/16 · 1.32x</span></div>
+    <div class="kv"><span>混响区 / Ducking 音乐增益</span><span id="valReverb" class="accent">--</span></div>
+    <div class="kv"><span>网络快照 / AOI 可见实体</span><span id="valNet" class="ok">--</span></div>
+    <div class="kv"><span>活跃设备 / 交互提示图标</span><span id="valInput" class="warn">keyboard · [E]</span></div>
+    <div class="kv"><span>DRS 缩放 / 内部 RT</span><span id="valDrs" class="accent">1.00x · 1280×800</span></div>
+    <div class="kv"><span>头顶标牌 CSS 偏移Δ / DOM 分配</span><span id="valOverhead" class="ok">0.00px · 0</span></div>
+    <div class="kv"><span>安全区中部 3D 视区占比</span><span id="valSafe" class="ok">--</span></div>
+  </section>
+
+  <div class="badge-bar" id="badgeBar">
+    Stage R3C 真 WebGL2 两 Pass + 池化头顶双模（NPC ? 与 战斗 ▼/HP-EN-HT 互斥）· 严绑 CSS 逻辑视口无视 DRS 0.75x 缩放
+  </div>
+
+  <div class="mobile-shell" id="mobileShell">
+    <div class="m-top-bar" id="mTopBar">
+      <div class="m-top-row">
+        <strong style="color:#38bdf8">FTEngine v0.1.4.0 · 390×844 安全区</strong>
+        <span id="mPromptBadge" style="color:#fbbf24">触屏 · 点击交互</span>
+      </div>
+      <div class="m-top-row" style="color:#94a3b8">
+        <span id="mAudioNet">音频 16/16 · AOI 4实体</span>
+        <span id="mOverflow" style="color:#34d399">溢出 0px · 重叠 0</span>
+      </div>
+    </div>
+    <div class="m-center-frame" id="mCenterFrame">3D 战场可视视区: 60.0% (>=50%)</div>
+    <div class="m-bottom-deck" id="mBottomDeck">
+      <div class="m-stick"><div class="m-stick-knob"></div></div>
+      <div class="m-actions">
+        <div class="m-act-btn" id="mBtnInteract">点击交互</div>
+        <div class="m-act-btn" id="mBtnRoll">翻滚键</div>
+        <div class="m-act-btn" id="mBtnLight">轻击键</div>
+        <div class="m-act-btn" id="mBtnOptics">望远镜</div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import {
+      AUDIO_BUS_IDS,
+      createAmbientReverbZoneAdapter,
+      createAudioBusMixer,
+      createDopplerEffect,
+      createSpatialAudioEngine,
+    } from '../audio/index.js';
+    import {
+      createAoiAndParallelWorldRouter,
+      createBinarySnapshotCodec,
+      createNetSnapshotInterpolator,
+    } from '../network/index.js';
+    import {
+      INPUT_DEVICE_CHANGED_EVENT,
+      INPUT_DEVICE_TYPES,
+      createInputManager,
+    } from '../input/index.js';
+    import {
+      createSafeAreaLayoutAdapter,
+      worldOverheadUi,
+    } from '../ui/index.js';
+    import { createEngineEventBus } from '../core/index.js';
+    import { ZONE_TYPES, createZonePortalGraph } from '../core/scene-spatial/index.js';
+    import { createFtProfiler } from '../profiler/index.js';
+    import { createDynamicResolutionScaler } from '../quality/index.js';
+
+    const canvas = document.getElementById('r3cCanvas');
+    let cssW = Math.max(320, window.innerWidth);
+    let cssH = Math.max(480, window.innerHeight);
+    canvas.width = cssW;
+    canvas.height = cssH;
+
+    const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: true });
+    if (!gl) throw new Error('WebGL2 unavailable');
+
+    const eventBus = createEngineEventBus();
+    const profiler = createFtProfiler({ attachToWindow: true, enableHud: true });
+    profiler.bindCanvas(canvas);
+    profiler.hud.mount(document.body);
+
+    const drs = createDynamicResolutionScaler({
+      maxWidth: 1280,
+      maxHeight: 844,
+      cssWidth: cssW,
+      cssHeight: cssH,
+      initialScale: 1.0,
+    });
+
+    // ─── 两 Pass WebGL2：预分配上限 FBO（DRS 子矩形渲染）+ 满屏 UV 上采样 ───
+    const MAX_FBO_W = 1280;
+    const MAX_FBO_H = 844;
+    const fboTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, fboTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, MAX_FBO_W, MAX_FBO_H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    const depthRb = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, depthRb);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, MAX_FBO_W, MAX_FBO_H);
+
+    const sceneFbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, fboTex, 0);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depthRb);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    function compile(type, src) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) || 'shader err');
+      return s;
+    }
+    function link(vs, fs) {
+      const p = gl.createProgram();
+      gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
+      gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || 'link err');
+      return p;
+    }
+
+    const sceneProg = link(
+      `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec3 aPos;
+      layout(location = 1) in vec3 aNormal;
+      layout(location = 2) in vec3 aColor;
+      uniform mat4 uMvp;
+      out vec3 vNormal;
+      out vec3 vColor;
+      void main() {
+        vNormal = aNormal;
+        vColor = aColor;
+        gl_Position = uMvp * vec4(aPos, 1.0);
+      }`,
+      `#version 300 es
+      precision highp float;
+      in vec3 vNormal;
+      in vec3 vColor;
+      uniform float uUnlit;
+      out vec4 outColor;
+      void main() {
+        if (uUnlit > 0.5) { outColor = vec4(vColor, 1.0); return; }
+        vec3 n = normalize(vNormal);
+        float ndl = max(dot(n, normalize(vec3(0.42, 0.85, 0.32))), 0.0);
+        float hemi = 0.45 + 0.55 * (n.y * 0.5 + 0.5);
+        outColor = vec4(vColor * (0.28 * hemi + 0.82 * ndl), 1.0);
+      }`
+    );
+    const uMvpLoc = gl.getUniformLocation(sceneProg, 'uMvp');
+    const uUnlitLoc = gl.getUniformLocation(sceneProg, 'uUnlit');
+
+    const blitProg = link(
+      `#version 300 es
+      precision highp float;
+      out vec2 vUv;
+      void main() {
+        vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
+        vUv = p * 0.5 + 0.5;
+        gl_Position = vec4(p, 0.0, 1.0);
+      }`,
+      `#version 300 es
+      precision highp float;
+      in vec2 vUv;
+      uniform sampler2D uTex;
+      uniform vec2 uUvScale;
+      out vec4 outColor;
+      void main() {
+        vec2 uv = clamp(vUv * uUvScale, vec2(0.0005), uUvScale - vec2(0.0005));
+        outColor = texture(uTex, uv);
+      }`
+    );
+    const uUvScaleLoc = gl.getUniformLocation(blitProg, 'uUvScale');
+
+    const triVao = gl.createVertexArray();
+    const triBuf = gl.createBuffer();
+    gl.bindVertexArray(triVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, triBuf);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 36, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 36, 12);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 36, 24);
+
+    const lineVao = gl.createVertexArray();
+    const lineBuf = gl.createBuffer();
+    gl.bindVertexArray(lineVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 36, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 36, 12);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 36, 24);
+    const emptyVao = gl.createVertexArray();
+    gl.bindVertexArray(null);
+
+    function mat4Mul(a, b) {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c++) {
+        for (let r = 0; r < 4; r++) {
+          o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+        }
+      }
+      return o;
+    }
+    function mat4Persp(fovRad, aspect, near, far) {
+      const f = 1 / Math.tan(fovRad * 0.5);
+      const nf = 1 / (near - far);
+      return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+    }
+    function mat4LookAt(eye, target, up) {
+      let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+      let l = Math.hypot(zx, zy, zz) || 1; zx /= l; zy /= l; zz /= l;
+      let xx = up[1] * zz - up[2] * zy, xy = up[2] * zx - up[0] * zz, xz = up[0] * zy - up[1] * zx;
+      l = Math.hypot(xx, xy, xz) || 1; xx /= l; xy /= l; xz /= l;
+      const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+      return new Float32Array([
+        xx, yx, zx, 0,
+        xy, yy, zy, 0,
+        xz, yz, zz, 0,
+        -(xx * eye[0] + xy * eye[1] + xz * eye[2]),
+        -(yx * eye[0] + yy * eye[1] + yz * eye[2]),
+        -(zx * eye[0] + zy * eye[1] + zz * eye[2]),
+        1,
+      ]);
+    }
+
+    const triVerts = [];
+    const lineVerts = [];
+    function pushTri(a, b, c, n, col) {
+      triVerts.push(...a, ...n, ...col, ...b, ...n, ...col, ...c, ...n, ...col);
+    }
+    function pushBox(cx, cy, cz, sx, sy, sz, col) {
+      const hx = sx * 0.5, hy = sy * 0.5, hz = sz * 0.5;
+      const p000 = [cx - hx, cy - hy, cz - hz], p100 = [cx + hx, cy - hy, cz - hz], p110 = [cx + hx, cy + hy, cz - hz], p010 = [cx - hx, cy + hy, cz - hz];
+      const p001 = [cx - hx, cy - hy, cz + hz], p101 = [cx + hx, cy - hy, cz + hz], p111 = [cx + hx, cy + hy, cz + hz], p011 = [cx - hx, cy + hy, cz + hz];
+      pushTri(p010, p011, p111, [0, 1, 0], col); pushTri(p010, p111, p110, [0, 1, 0], col);
+      pushTri(p001, p101, p111, [0, 0, 1], col); pushTri(p001, p111, p011, [0, 0, 1], col);
+      pushTri(p100, p000, p010, [0, 0, -1], col); pushTri(p100, p010, p110, [0, 0, -1], col);
+      pushTri(p000, p001, p011, [-1, 0, 0], col); pushTri(p000, p011, p010, [-1, 0, 0], col);
+      pushTri(p101, p100, p110, [1, 0, 0], col); pushTri(p101, p110, p111, [1, 0, 0], col);
+    }
+    function pushLine(a, b, col) {
+      lineVerts.push(...a, 0, 1, 0, ...col, ...b, 0, 1, 0, ...col);
+    }
+    function pushRing(cx, y, cz, r, seg, col) {
+      for (let i = 0; i < seg; i++) {
+        const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2;
+        pushLine([cx + Math.cos(a0) * r, y, cz + Math.sin(a0) * r], [cx + Math.cos(a1) * r, y, cz + Math.sin(a1) * r], col);
+      }
+    }
+
+    // ─── 初始化 Stage R3C 四大真实运行期域 ───
+    const mixer = createAudioBusMixer({ initialGains: { master: 1.0, music: 0.85, ambient: 0.8, sfx: 1.0 } });
+    const audioEngine = createSpatialAudioEngine({ maxActiveVoices: 16, busGainProvider: (b) => mixer.getBusGain(b) });
+    audioEngine.setListenerPose({ x: 0, y: 1.6, z: 0, forwardX: 0, forwardZ: -1 });
+    for (let i = 0; i < 24; i++) {
+      audioEngine.playSpatialVoice({ id: `v_${i}`, x: (i - 12) * 1.4, y: 1.0, z: -5 - (i % 4) * 2, priority: i < 4 ? 4 : 1, loop: true });
+    }
+    const doppler = createDopplerEffect({ dopplerScale: 1.0 });
+    const zpg = createZonePortalGraph();
+    zpg.addZone({ id: 'outdoor', type: ZONE_TYPES.EXTERIOR });
+    zpg.addZone({ id: 'indoor_workshop', type: ZONE_TYPES.INTERIOR, bounds: { minX: -9, minY: 0, minZ: -7, maxX: -2, maxY: 5, maxZ: 1 }, priority: 10 });
+    const reverb = createAmbientReverbZoneAdapter({ zonePortalGraph: zpg, blendSpeedPerSec: 6.0 });
+
+    const codec = createBinarySnapshotCodec({ maxEntities: 32 });
+    const interp = createNetSnapshotInterpolator({ renderDelayMs: 100 });
+    const aoiRouter = createAoiAndParallelWorldRouter({ nearRadiusMeters: 10, midRadiusMeters: 22, maxSquadSize: 4 });
+    aoiRouter.joinWorld({ peerId: 'local_p1', worldName: 'steelbone', qmrtPhase: 0.0, squadId: 'sq_alpha', x: 0, z: 0 });
+    aoiRouter.joinWorld({ peerId: 'teammate_p2', worldName: 'steelbone', qmrtPhase: 0.05, squadId: 'sq_alpha', x: 4, z: -3 });
+    aoiRouter.upsertWorldEntity({ netId: 101, worldName: 'steelbone', qmrtPhase: 0.0, x: -5.2, z: -2.0 });
+    aoiRouter.upsertWorldEntity({ netId: 102, worldName: 'steelbone', qmrtPhase: 0.0, x: 4.8, z: -2.2 });
+    aoiRouter.upsertWorldEntity({ netId: 103, worldName: 'steelbone', qmrtPhase: 0.0, x: 1.2, z: -6.2 });
+    aoiRouter.upsertWorldEntity({ netId: 104, worldName: 'steelbone', qmrtPhase: 0.0, x: 16.0, z: -4.0 });
+    aoiRouter.upsertWorldEntity({ netId: 105, worldName: 'steelbone', qmrtPhase: 0.0, x: 45.0, z: 0.0 }); // AOI 外裁切
+
+    const inputMgr = createInputManager({ eventBus, opticsDeadzone: 0.18 });
+    const safeArea = createSafeAreaLayoutAdapter({ safeInsetsOverride: { top: 47, bottom: 34, left: 0, right: 0 } });
+    const overheadOverlay = worldOverheadUi.createWorldOverheadHudOverlay({ poolSize: 16 });
+
+    const state = {
+      mode: 'desktop_quad',
+      drsScale: 1.0,
+      ducked: false,
+      simTime: 0,
+      shellX: -9,
+      dopplerPitch: 1.0,
+      lastOverheadDeltaPx: 0,
+      lastSafeLayout: null,
+      baselineOverheadCoords: null,
+    };
+
+    const overheadAnchors = [
+      {
+        id: 'npc_chen',
+        mode: worldOverheadUi.OVERHEAD_MODES.NPC_QUEST,
+        name: '陈姐（钢骨村接应）',
+        questState: worldOverheadUi.QUEST_MARKER_STATES.AVAILABLE,
+        isActiveTurn: true, // 互斥校验：NPC 模式绝不显现 ▼
+        hpRatio: 0.5,
+        worldPos: { x: -5.2, y: 0, z: -2.0 },
+        headHeightMeters: 2.35,
+      },
+      {
+        id: 'mech_raider',
+        mode: worldOverheadUi.OVERHEAD_MODES.COMBAT_UNIT,
+        name: '重装掠夺者（过热）',
+        questState: worldOverheadUi.QUEST_MARKER_STATES.TURNIN, // 互斥校验：战斗模式绝不显现 !
+        isActiveTurn: true,
+        hpRatio: 0.58,
+        enRatio: 0.42,
+        htRatio: 0.89,
+        isEnemy: true,
+        worldPos: { x: 4.8, y: 0, z: -2.2 },
+        headHeightMeters: 2.65,
+      },
+      {
+        id: 'ally_mech',
+        mode: worldOverheadUi.OVERHEAD_MODES.COMBAT_UNIT,
+        name: '铁卫 Mk-II',
+        isActiveTurn: false,
+        hpRatio: 0.84,
+        enRatio: 0.76,
+        htRatio: 0.34,
+        isEnemy: false,
+        worldPos: { x: 1.2, y: 0, z: -6.2 },
+        headHeightMeters: 2.5,
+      },
+    ];
+
+    function syncViewportAndSafeArea() {
+      cssW = Math.max(320, window.innerWidth);
+      cssH = Math.max(480, window.innerHeight);
+      canvas.width = cssW;
+      canvas.height = cssH;
+      const isMobile = cssW <= 500 || state.mode === 'mobile_safe_area';
+      document.body.classList.toggle('mobile-mode', isMobile);
+      profiler.hud.setVisible(!isMobile);
+
+      const insets = isMobile ? { top: 47, bottom: 34, left: 0, right: 0 } : { top: 0, bottom: 0, left: 0, right: 0 };
+      safeArea.setSafeInsets(insets);
+      const layout = safeArea.compute({
+        viewportWidth: cssW,
+        viewportHeight: cssH,
+        requestedTopBarHeightPx: isMobile ? 64 : 56,
+        requestedBottomDeckHeightPx: isMobile ? 168 : 96,
+      });
+      safeArea.applyToRootStyle(document.documentElement);
+      state.lastSafeLayout = layout;
+
+      const cf = document.getElementById('mCenterFrame');
+      cf.style.top = `${layout.centerViewport3dRect.y + 4}px`;
+      cf.style.height = `${Math.max(40, layout.centerViewport3dRect.height - 8)}px`;
+      cf.textContent = `3D 战场可视视区: ${(layout.centerViewportRatio * 100).toFixed(1)}% (${layout.centerViewport3dRect.height}/${cssH}px >= 50%)`;
+
+      drs.setLogicalCssViewport(cssW, cssH);
+      drs.setTargetScale(state.drsScale);
+    }
+
+    function stepAndRender(dt) {
+      state.simTime += dt;
+      state.shellX = -9 + ((state.simTime * 7.5) % 18);
+      state.dopplerPitch = doppler.evaluate([0, 1.6, 0], [0, 0, 0], [state.shellX, 2.2, -3.5], [82, 0, 0]);
+      const aud = audioEngine.update(dt);
+      const rev = reverb.update([state.shellX < -2 ? -5 : 4, 1.5, -2], dt);
+      mixer.update(dt);
+
+      const rawSnap = codec.encodeSnapshot({
+        seq: Math.floor(state.simTime * 20) + 1,
+        serverTimeMs: Math.floor(state.simTime * 1000),
+        entities: [{ netId: 103, x: 1.2 + Math.sin(state.simTime) * 0.4, y: 0, z: -6.2, vx: 0.4, vz: 0, yaw: 0.2, hp: 84, flags: 1 }],
+      });
+      interp.pushServerSnapshot(codec.decodeSnapshot(rawSnap));
+      const aoi = aoiRouter.filterEntitiesForPeer('local_p1');
+      inputMgr.poll(Math.floor(state.simTime * 60));
+
+      // 构建 3D 场景几何
+      triVerts.length = 0;
+      lineVerts.length = 0;
+      for (let g = -16; g <= 16; g += 2) {
+        pushLine([g, 0.01, -16], [g, 0.01, 12], [0.10, 0.17, 0.28]);
+        pushLine([-16, 0.01, g], [16, 0.01, g], [0.10, 0.17, 0.28]);
+      }
+      pushBox(0, -0.1, -2, 36, 0.2, 32, [0.07, 0.10, 0.16]);
+      // AOI 近环 10m + 音频声波环
+      pushRing(0, 0.05, 0, 10.0, 72, [0.20, 0.83, 0.60]);
+      pushRing(0, 0.05, 0, 5.2, 56, [0.22, 0.74, 0.97]);
+      // 室内暖灯工坊混响区线框底座
+      pushBox(-5.5, 0.08, -3.0, 6.8, 0.16, 7.6, [0.18, 0.14, 0.10]);
+      // 三个核心实机单位（与头顶双模锚点严格对齐）
+      // 1) NPC 陈姐
+      pushBox(-5.2, 0.95, -2.0, 0.85, 1.9, 0.85, [0.22, 0.74, 0.97]);
+      pushBox(-5.2, 2.1, -2.0, 0.55, 0.45, 0.55, [0.98, 0.80, 0.08]);
+      // 2) 重装掠夺者（战斗过热）
+      pushBox(4.8, 1.15, -2.2, 1.15, 2.3, 1.15, [0.92, 0.26, 0.26]);
+      pushBox(4.8, 2.45, -2.2, 0.7, 0.5, 0.7, [0.98, 0.55, 0.16]);
+      // 3) 友军铁卫 Mk-II
+      pushBox(1.2, 1.05, -6.2, 1.05, 2.1, 1.05, [0.20, 0.82, 0.60]);
+      // 4) 多普勒飞越炮弹与尾迹
+      pushBox(state.shellX, 2.2, -3.5, 0.7, 0.35, 0.35, [0.98, 0.75, 0.14]);
+      pushLine([state.shellX - 2.4, 2.2, -3.5], [state.shellX, 2.2, -3.5], [0.98, 0.75, 0.14]);
+      pushRing(state.shellX, 2.2, -3.5, 1.1, 24, [0.98, 0.75, 0.14]);
+
+      const isMobile = cssW <= 500 || state.mode === 'mobile_safe_area';
+      const camEye = isMobile ? [0, 12.0, 16.5] : [0, 9.8, 13.8];
+      const camTarget = [0, 0.8, -2.8];
+      const proj = mat4Persp((46 * Math.PI) / 180, cssW / cssH, 0.4, 180);
+      const view = mat4LookAt(camEye, camTarget, [0, 1, 0]);
+      const viewProj = mat4Mul(proj, view);
+
+      // Pass 1：按 DRS 比例渲染至预分配 FBO 子矩形（零 RT 重建）
+      const rtW = Math.max(160, Math.min(MAX_FBO_W, Math.round(cssW * state.drsScale)));
+      const rtH = Math.max(160, Math.min(MAX_FBO_H, Math.round(cssH * state.drsScale)));
+      gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
+      gl.viewport(0, 0, rtW, rtH);
+      gl.clearColor(0.032, 0.052, 0.090, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST);
+
+      gl.useProgram(sceneProg);
+      gl.uniformMatrix4fv(uMvpLoc, false, viewProj);
+
+      gl.uniform1f(uUnlitLoc, 0.0);
+      gl.bindVertexArray(triVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, triBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(triVerts), gl.DYNAMIC_DRAW);
+      gl.drawArrays(gl.TRIANGLES, 0, triVerts.length / 9);
+
+      gl.uniform1f(uUnlitLoc, 1.0);
+      gl.bindVertexArray(lineVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(lineVerts), gl.DYNAMIC_DRAW);
+      gl.drawArrays(gl.LINES, 0, lineVerts.length / 9);
+
+      // Pass 2：满屏 UV Scale 上采样至默认画布（0 黑边）
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, cssW, cssH);
+      gl.disable(gl.DEPTH_TEST);
+      gl.useProgram(blitProg);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, fboTex);
+      gl.uniform2f(uUvScaleLoc, rtW / MAX_FBO_W, rtH / MAX_FBO_H);
+      gl.bindVertexArray(emptyVao);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindVertexArray(null);
+
+      // Post-RenderPass #10：头顶双模标牌永远强绑 CSS 逻辑视口（无视 rtW/rtH DRS 缩放）
+      const layouts = overheadOverlay.syncFrame(overheadAnchors, {
+        viewProjMatrix: viewProj,
+        cameraPos: { x: camEye[0], y: camEye[1], z: camEye[2] },
+        viewportWidth: rtW,
+        viewportHeight: rtH,
+        cssViewportWidth: cssW,
+        cssViewportHeight: cssH,
+        drsScale: state.drsScale,
+      });
+
+      if (state.drsScale === 1.0 && !isMobile) {
+        state.baselineOverheadCoords = layouts.map((l) => ({ id: l.id, x: l.screenX, y: l.screenY }));
+        state.lastOverheadDeltaPx = 0;
+      } else if (state.baselineOverheadCoords && !isMobile) {
+        let maxDelta = 0;
+        for (const base of state.baselineOverheadCoords) {
+          const cur = layouts.find((l) => l.id === base.id);
+          if (cur) maxDelta = Math.max(maxDelta, Math.hypot(cur.screenX - base.x, cur.screenY - base.y));
+        }
+        state.lastOverheadDeltaPx = Number(maxDelta.toFixed(4));
+      }
+
+      // 刷新 Profiler & HUD
+      const prompts = inputMgr.getActivePrompts();
+      const ohDiag = overheadOverlay.getDiagnostics();
+      profiler.recordRenderStats({ drawCalls: 3, triangles: Math.round(triVerts.length / 27), drsScale: state.drsScale });
+      profiler.recordFrame(dt * 1000);
+      profiler.hud.update(profiler.getSnapshot());
+
+      document.getElementById('valAudio').textContent = `${aud.activeVoices.length}/${audioEngine.getDiagnostics().maxActiveVoices} · ${state.dopplerPitch.toFixed(2)}x`;
+      document.getElementById('valReverb').textContent = `${rev.targetPresetId} · ${mixer.getBusGain(AUDIO_BUS_IDS.MUSIC).toFixed(2)}`;
+      document.getElementById('valNet').textContent = `AOI ${aoi.visibleEntities.length} (裁切 ${aoi.culledCount})`;
+      document.getElementById('valInput').textContent = `${inputMgr.getActiveDevice()} · ${prompts.interact}`;
+      document.getElementById('valDrs').textContent = `${state.drsScale.toFixed(2)}x · RT ${rtW}×${rtH}`;
+      document.getElementById('valOverhead').textContent = `${state.lastOverheadDeltaPx.toFixed(2)}px · DOM ${ohDiag.runtimeDomAllocations}`;
+      document.getElementById('valSafe').textContent = `${(state.lastSafeLayout.centerViewportRatio * 100).toFixed(1)}% (溢出 ${state.lastSafeLayout.horizontalOverflowPx}px)`;
+
+      document.getElementById('mPromptBadge').textContent = `${inputMgr.getActiveDevice()} · ${prompts.interact}`;
+      document.getElementById('mBtnInteract').textContent = prompts.interact;
+      document.getElementById('mBtnRoll').textContent = prompts.roll;
+      document.getElementById('mBtnLight').textContent = prompts.attackLight;
+      document.getElementById('mBtnOptics').textContent = prompts.opticsToggle;
+    }
+
+    function setMode(mode) {
+      state.mode = mode;
+      state.drsScale = mode === 'drs_075' ? 0.75 : 1.0;
+      if (mode === 'mobile_safe_area') {
+        inputMgr.setActiveDevice(INPUT_DEVICE_TYPES.TOUCH, 'demo_mobile');
+      } else if (mode === 'desktop_quad') {
+        inputMgr.setActiveDevice(INPUT_DEVICE_TYPES.GAMEPAD, 'demo_gamepad');
+      }
+      document.getElementById('btnDesktop').classList.toggle('active', mode === 'desktop_quad');
+      document.getElementById('btnDrs075').classList.toggle('active', mode === 'drs_075');
+      syncViewportAndSafeArea();
+      stepAndRender(1 / 60);
+    }
+
+    document.getElementById('btnDesktop').onclick = () => setMode('desktop_quad');
+    document.getElementById('btnDrs075').onclick = () => setMode('drs_075');
+    document.getElementById('btnDuck').onclick = () => {
+      state.ducked = !state.ducked;
+      if (state.ducked) mixer.pushBusSnapshot('combat_cutin', { music: 0.25, ambient: 0.35 }, 0);
+      else mixer.popBusSnapshot('combat_cutin', 0);
+      stepAndRender(1 / 60);
+    };
+    document.getElementById('btnDevKb').onclick = () => { inputMgr.setActiveDevice(INPUT_DEVICE_TYPES.KEYBOARD, 'btn'); stepAndRender(1 / 60); };
+    document.getElementById('btnDevGp').onclick = () => { inputMgr.setActiveDevice(INPUT_DEVICE_TYPES.GAMEPAD, 'btn'); stepAndRender(1 / 60); };
+    document.getElementById('btnDevTouch').onclick = () => { inputMgr.setActiveDevice(INPUT_DEVICE_TYPES.TOUCH, 'btn'); stepAndRender(1 / 60); };
+    document.getElementById('btnBlurGuard').onclick = () => { inputMgr.resetAllInputs('blur'); stepAndRender(1 / 60); };
+
+    window.addEventListener('resize', () => { syncViewportAndSafeArea(); stepAndRender(1 / 60); });
+
+    window.__stageR3CDemo = {
+      setMode,
+      getReport() {
+        return {
+          mode: state.mode,
+          cssViewport: { width: cssW, height: cssH },
+          drsScale: state.drsScale,
+          overheadDeltaPx: state.lastOverheadDeltaPx,
+          overheadDiag: overheadOverlay.getDiagnostics(),
+          audioDiag: audioEngine.getDiagnostics(),
+          dopplerPitch: state.dopplerPitch,
+          aoiVisible: aoiRouter.filterEntitiesForPeer('local_p1').visibleEntities.length,
+          inputDiag: inputMgr.getDiagnostics(),
+          safeAreaLayout: state.lastSafeLayout,
+        };
+      },
+    };
+
+    syncViewportAndSafeArea();
+    setMode('desktop_quad');
+    let lastTs = performance.now();
+    function loop(now) {
+      const dt = Math.min(0.05, Math.max(0.008, (now - lastTs) / 1000));
+      lastTs = now;
+      stepAndRender(dt);
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

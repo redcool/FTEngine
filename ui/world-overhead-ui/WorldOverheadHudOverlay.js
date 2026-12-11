@@ -3,6 +3,9 @@
 
 import {
   OVERHEAD_MODES,
+  OVERHEAD_RENDER_PASS_ORDER,
+  OVERHEAD_VIEWPORT_SPACE,
+  isNpcOverheadMode,
   resolveOverheadLayouts,
   getLastSuppressedOverheadInFogCount,
 } from './WorldOverheadAnchorProjector.js';
@@ -168,11 +171,12 @@ export function createWorldOverheadHudOverlay({
       const item = layouts[i];
       const slot = slots[i];
       slot.root.classList.add('active');
-      slot.root.style.transform = `translate3d(${item.screenX}px, ${item.screenY}px, 0) translate(-50%, -100%)`;
+      const scale = item.projectedScale ?? 1;
+      slot.root.style.transform = `translate3d(${item.screenX}px, ${item.screenY}px, 0) translate(-50%, -100%) scale(${scale})`;
       slot.root.style.opacity = String(item.opacity);
       slot.root.style.zIndex = String(1000 - i);
 
-      if (item.mode === OVERHEAD_MODES.NPC) {
+      if (isNpcOverheadMode(item.mode)) {
         slot.arrowEl.style.display = 'none';
         slot.barsEl.style.display = 'none';
         slot.nameEl.style.display = item.name ? 'block' : 'none';
@@ -226,6 +230,8 @@ export function createWorldOverheadHudOverlay({
       syncFrames,
       suppressedOverheadInFogCount,
       runtimeDomAllocations: 0,
+      viewportSpace: OVERHEAD_VIEWPORT_SPACE,
+      renderPassOrder: OVERHEAD_RENDER_PASS_ORDER,
     }),
     dispose() {
       layer.remove();

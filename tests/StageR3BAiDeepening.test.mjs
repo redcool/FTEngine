@@ -46,9 +46,10 @@ const STAGE_R3B_AI_FILES = [
   'AiLodScheduler.js',
 ];
 
-test('StageR3B-1: 静态防腐审计（0.1.3.0 / 0 裸 Math.random / 0 静态 physics/rendering/editor 耦合 / 感知系统零硬编码 ?）', () => {
+test('StageR3B-1: 静态防腐审计（>=0.1.3.0 / 0 裸 Math.random / 0 静态 physics/rendering/editor 耦合 / 感知系统零硬编码 ?）', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.1.3.0');
+  const parts = String(pkg.version || '').split('.').map(Number);
+  assert.ok(parts.length === 4 && (parts[0] > 0 || parts[1] > 1 || (parts[1] === 1 && parts[2] >= 3)), `版本号应 >= 0.1.3.0，实际 ${pkg.version}`);
 
   for (const fname of STAGE_R3B_AI_FILES) {
     const src = fs.readFileSync(path.join(ENGINE_ROOT, 'ai', fname), 'utf8');

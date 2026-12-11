@@ -13,7 +13,22 @@ export const QUEST_MARKER_STATES = Object.freeze({
 export const OVERHEAD_MODES = Object.freeze({
   NPC: 'npc',
   COMBAT: 'combat',
+  NPC_QUEST: 'npc_quest',
+  COMBAT_UNIT: 'combat_unit',
 });
+
+// 明文锁定：头顶标牌覆层固定位于 RenderPass #10 后处理之后，且永远绑定 CSS 逻辑视口宽高（严禁读取 DRS 缩小 RT 尺寸）。
+export const OVERHEAD_RENDER_PASS_ORDER = 'POST_RENDER_PASS_10';
+export const OVERHEAD_VIEWPORT_SPACE = 'css_logical';
+export const DEFAULT_MAX_NEAR_PROJECTION_SCALE = 1.15;
+
+export function isNpcOverheadMode(mode) {
+  return mode === OVERHEAD_MODES.NPC || mode === OVERHEAD_MODES.NPC_QUEST;
+}
+
+export function isCombatOverheadMode(mode) {
+  return mode === OVERHEAD_MODES.COMBAT || mode === OVERHEAD_MODES.COMBAT_UNIT;
+}
 
 export const OVERHEAT_THRESHOLD_RATIO = 0.8;
 
@@ -84,9 +99,14 @@ export function projectWorldAnchorToScreen({
   cameraForward = null,
   viewportWidth = 1280,
   viewportHeight = 800,
+  cssViewportWidth = null,
+  cssViewportHeight = null,
   fadeStartMeters = 24,
   fadeEndMeters = 42,
   nearClampMarginPx = 28,
+  maxNearScale = DEFAULT_MAX_NEAR_PROJECTION_SCALE,
+  minFarScale = 0.72,
+  referenceScaleDistanceMeters = 10,
 } = {}) {
   const wx = sanitizeFinite(worldPos?.x ?? worldPos?.[0], 0);
   const wy = sanitizeFinite(worldPos?.y ?? worldPos?.[1], 0) + sanitizeFinite(headHeightMeters, 1.9);
@@ -187,10 +207,20 @@ export function projectWorldAnchorToScreen({
     opacity = clamp(1 - (distanceMeters - fadeStart) / (fadeEnd - fadeStart), 0, 1);
   }
 
-  const vw = Math.max(1, sanitizeFinite(viewportWidth, 1280));
-  const vh = Math.max(1, sanitizeFinite(viewportHeight, 800));
+  // 永远优先绑定 CSS 逻辑视口宽高（严禁受 DRS 内部渲染目标缩放影响）
+  const vw = Math.max(1, sanitizeFinite(cssViewportWidth ?? viewportWidth, 1280));
+  const vh = Math.max(1, sanitizeFinite(cssViewportHeight ?? viewportHeight, 800));
   const rawX = (ndcX * 0.5 + 0.5) * vw;
   const rawY = (1 - (ndcY * 0.5 + 0.5)) * vh;
+
+  // 近距最大投影尺寸钳制（防止贴脸时头顶血条无限放大遮挡画面）
+  const refDist = Math.max(1, sanitizeFinite(referenceScaleDistanceMeters, 10));
+  const hiScale = clamp(sanitizeFinite(maxNearScale, DEFAULT_MAX_NEAR_PROJECTION_SCALE), 0.8, 1.5);
+  const loScale = clamp(sanitizeFinite(minFarScale, 0.72), 0.4, hiScale);
+  const projectedScale =
+    distanceMeters > 0.01
+      ? Number(clamp(refDist / Math.max(0.5, distanceMeters), loScale, hiScale).toFixed(4))
+      : 1.0;
 
   // 离屏过远则隐藏，屏幕边缘附近执行轻量近距夹持防标牌截断
   if (rawX < -80 || rawX > vw + 80 || rawY < -80 || rawY > vh + 80) {
@@ -217,6 +247,9 @@ export function projectWorldAnchorToScreen({
     ndcZ: Number(ndcZ.toFixed(4)),
     distanceMeters: Number(distanceMeters.toFixed(3)),
     opacity: Number(opacity.toFixed(4)),
+    projectedScale,
+    viewportSpace: OVERHEAD_VIEWPORT_SPACE,
+    renderPassOrder: OVERHEAD_RENDER_PASS_ORDER,
   };
 }
 
@@ -267,27 +300,35 @@ export function resolveOverheadLayouts(anchors = [], projectionOptions = {}) {
     });
     if (!proj.visible) continue;
 
-    const mode = anchor.mode === OVERHEAD_MODES.COMBAT ? OVERHEAD_MODES.COMBAT : OVERHEAD_MODES.NPC;
+    const isCombat = isCombatOverheadMode(anchor.mode);
+    const mode = isCombat
+      ? (anchor.mode === OVERHEAD_MODES.COMBAT_UNIT ? OVERHEAD_MODES.COMBAT_UNIT : OVERHEAD_MODES.COMBAT)
+      : (anchor.mode === OVERHEAD_MODES.NPC_QUEST ? OVERHEAD_MODES.NPC_QUEST : OVERHEAD_MODES.NPC);
+    const canonicalMode = isCombat ? OVERHEAD_MODES.COMBAT_UNIT : OVERHEAD_MODES.NPC_QUEST;
     items.push({
       id: String(anchor.id || `anchor_${i}`),
       mode,
+      canonicalMode,
       name: String(anchor.name || ''),
       screenX: proj.screenX,
       screenY: proj.screenY,
       ndcZ: proj.ndcZ,
       distanceMeters: proj.distanceMeters,
       opacity: proj.opacity,
-      questMarker: mode === OVERHEAD_MODES.NPC ? resolveQuestMarkerMeta(anchor.questState) : null,
-      isActiveTurn: Boolean(anchor.isActiveTurn),
-      bars:
-        mode === OVERHEAD_MODES.COMBAT
-          ? computeMiniStatusBars({
-              hpRatio: anchor.hpRatio,
-              enRatio: anchor.enRatio,
-              htRatio: anchor.htRatio,
-              isEnemy: Boolean(anchor.isEnemy),
-            })
-          : null,
+      projectedScale: proj.projectedScale,
+      viewportSpace: proj.viewportSpace,
+      renderPassOrder: proj.renderPassOrder,
+      // 两类模式严格互斥：npc_quest 仅输出任务 ?/!，严禁附带血条与行动箭头；combat_unit 仅输出 ▼ 与无数字 HP/EN/HT 三槽条，严禁附带 ?/!
+      questMarker: !isCombat ? resolveQuestMarkerMeta(anchor.questState) : null,
+      isActiveTurn: isCombat ? Boolean(anchor.isActiveTurn) : false,
+      bars: isCombat
+        ? computeMiniStatusBars({
+            hpRatio: anchor.hpRatio,
+            enRatio: anchor.enRatio,
+            htRatio: anchor.htRatio,
+            isEnemy: Boolean(anchor.isEnemy),
+          })
+        : null,
     });
   }
 
