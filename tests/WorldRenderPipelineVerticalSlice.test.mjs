@@ -104,7 +104,8 @@ test('VerticalSlice-1: 统一门面 FtWorldRenderPipeline 同帧合体 Phase A~H
   }
 
   const diag = pipeline.getDiagnostics();
-  assert.equal(diag.pipelineVersion, '0.0.1.32');
+  const pipeVer = String(diag.pipelineVersion || '').split('.').map(Number);
+  assert.ok(pipeVer.length === 4 && (pipeVer[0] > 0 || pipeVer[1] > 0 || pipeVer[2] > 1 || (pipeVer[2] === 1 && pipeVer[3] >= 32)), `pipelineVersion 应 >= 0.0.1.32，实际 ${diag.pipelineVersion}`);
   assert.ok(diag.activeTextureUnits <= WEBGL2_MAX_TEXTURE_UNITS, `纹理单元超限: ${diag.activeTextureUnits} > 16`);
   assert.equal(diag.textureBudgetPassed, true);
   assert.equal(diag.activeTextureUnits, PIPELINE_TEXTURE_UNIT_BUDGET.TOTAL_ACTIVE);
@@ -202,8 +203,9 @@ test('VerticalSlice-3: ±100m 三连全栈原点漂移 0.000000m + 4 轮 rebuild
 
 test('VerticalSlice-4: 静态红线审计（v0.0.1.32 / 0 ft-editor 反向依赖 / RAPIER_STATIC_IMPORT=0 / 6/6 SHA-256 一致）', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  const patch = Number(String(pkg.version).split('.')[3]);
-  assert.ok(patch >= 32, `FTEngine 版本应 >= 0.0.1.32，当前 ${pkg.version}`);
+  const vp = String(pkg.version || '').split('.').map(Number);
+  const isAtLeast = vp.length === 4 && (vp[0] > 0 || vp[1] > 0 || vp[2] > 1 || (vp[2] === 1 && vp[3] >= 32));
+  assert.ok(isAtLeast, `FTEngine 版本应 >= 0.0.1.32，当前 ${pkg.version}`);
 
   const adapterFiles = [
     path.join(ENGINE_ROOT, 'index.js'),

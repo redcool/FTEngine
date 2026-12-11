@@ -1,5 +1,2 @@
-// index.js — FTEngine/character-controller 统一聚合导出入口。
-
-export * from './RollVelocityCurve.js';
-export * from './SoulsCharacterController.js';
-export * from './CharacterGroundingAndSockets.js';
+// 兼容过渡薄壳（FTEngine v0.1.0.0 Stage R1 13-Domain 大重构）：直接指向标准域 animation/character-controller/index.js
+export * from '../animation/character-controller/index.js';

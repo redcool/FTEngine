@@ -1,5 +1,2 @@
-// index.js — FTEngine/story-runtime 统一聚合导出入口（通用配置化剧情引擎，供 FeiTuGameWorld 与 FeiTuGamePrj_rpg 共用）。
-
-export * from './StorySchemaValidator.js';
-export * from './StoryRunner.js';
-export * from './StoryWorldAdapter.js';
+// 兼容过渡薄壳（FTEngine v0.1.0.0 Stage R1 13-Domain 大重构）：直接指向标准域 world/story-runtime/index.js
+export * from '../world/story-runtime/index.js';

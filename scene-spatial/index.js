@@ -1,6 +1,2 @@
-// index.js — FTEngine/scene-spatial 统一空间底盘导出入口（大世界架构 Phase A）。
-
-export * from './StaticFlatBvh.js';
-export * from './MultiScaleSpatialGrid.js';
-export * from './ZonePortalGraph.js';
-export * from './UnifiedSceneSpatialIndex.js';
+// 兼容过渡薄壳（FTEngine v0.1.0.0 Stage R1 13-Domain 大重构）：直接指向标准域 core/scene-spatial/index.js
+export * from '../core/scene-spatial/index.js';

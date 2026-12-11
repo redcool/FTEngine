@@ -1,5 +1,2 @@
-// index.js — FTEngine/splitscreen-ui-timeline 统一聚合导出入口（W6 双视口分屏、分层 UI 焦点栈与确定性动作时间轴）。
-
-export * from './SplitScreenViewportManager.js';
-export * from './LayeredUiFocusStack.js';
-export * from './ActionTimeline.js';
+// 兼容过渡薄壳（FTEngine v0.1.0.0 Stage R1 13-Domain 大重构）：直接指向标准域 ui/splitscreen-ui-timeline/index.js
+export * from '../ui/splitscreen-ui-timeline/index.js';

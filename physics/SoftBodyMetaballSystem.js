@@ -5,7 +5,7 @@ import {
   PROXY_CULL_MODES,
   PROXY_VOLUME_SHAPES,
   buildProxyBoxGeometry,
-} from '../box-render/ProxyVolumeBase.js';
+} from '../core/ProxyVolumeContract.js';
 import {
   XPBD_PARTICLE_FLAGS,
   createXpbdParticleSolver,

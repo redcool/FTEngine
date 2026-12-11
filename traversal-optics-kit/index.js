@@ -1,5 +1,4 @@
-// index.js — FTEngine/traversal-optics-kit 统一聚合导出入口。
-
-export * from './InputSourceAdapter.js';
-export * from './LadderClimbAndRollController.js';
-export * from './OpticsSpotterRig.js';
+// 兼容过渡薄壳（FTEngine v0.1.0.0 Stage R1 13-Domain 大重构）
+export * from '../animation/traversal-optics-kit/LadderClimbAndRollController.js';
+export * from '../animation/traversal-optics-kit/OpticsSpotterRig.js';
+export * from '../input/InputSourceAdapter.js';

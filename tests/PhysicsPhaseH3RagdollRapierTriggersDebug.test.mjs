@@ -115,8 +115,9 @@ test('PhaseH3-1: 10 具 13 骨布娃娃四态流转 + >1.5s 休眠烘焙 0 求�
 test('PhaseH3-2: Plugins/rapier3d 热插拔 + 无 WASM 优雅回退 + 零静态强依赖审计（未启用 0 KB）', async () => {
   // 1. 静态审计：FTEngine/index.js 与 FTEngine/physics/**/*.js 严禁静态引入 Plugins/rapier3d
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  const patch = Number(String(pkg.version).split('.')[3]);
-  assert.ok(patch >= 31, `FTEngine 版本应 >= 0.0.1.31，当前 ${pkg.version}`);
+  const vp = String(pkg.version || '').split('.').map(Number);
+  const isAtLeast = vp.length === 4 && (vp[0] > 0 || vp[1] > 0 || vp[2] > 1 || (vp[2] === 1 && vp[3] >= 31));
+  assert.ok(isAtLeast, `FTEngine 版本应 >= 0.0.1.31，当前 ${pkg.version}`);
   assert.equal(pkg.exports['./plugins/rapier3d'], './Plugins/rapier3d/index.js');
 
   const checkedFiles = [

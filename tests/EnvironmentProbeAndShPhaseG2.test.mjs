@@ -65,7 +65,8 @@ test('PhaseG2-1: 独立运行期 sky-environment/ 物理隔离（零 DOM / 零 f
   assert.equal(/from\s+['"][^'"]*ft-editor/.test(rootIndex), false);
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
   const verParts = String(pkg.version || '').split('.').map(Number);
-  assert.ok(verParts.length === 4 && verParts[3] >= 28, `package.json 版本应 >= 0.0.1.28，当前为 ${pkg.version}`);
+  const isAtLeast = verParts.length === 4 && (verParts[0] > 0 || verParts[1] > 0 || verParts[2] > 1 || (verParts[2] === 1 && verParts[3] >= 28));
+  assert.ok(isAtLeast, `package.json 版本应 >= 0.0.1.28，当前为 ${pkg.version}`);
 });
 
 test('PhaseG2-2: SphericalHarmonicsCore 精确立体角确定性积分 + SH9(112B) vs SH16(192B) 高频锐度对比 + Hanning 抗振铃 + CPU 线性预混', () => {

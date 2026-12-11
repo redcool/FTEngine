@@ -1,5 +1,2 @@
-// index.js — FTEngine/ft-animation 独立运行期通用属性时间轴聚合导出入口（零 DOM、零编辑器依赖，正式发包保留）。
-
-export * from './FtAnimationClip.js';
-export * from './FtAnimationEvaluator.js';
-export * from './FtAnimationPlayer.js';
+// 兼容过渡薄壳（FTEngine v0.1.0.0 Stage R1 13-Domain 大重构）：直接指向标准域 animation/ft-animation/index.js
+export * from '../animation/ft-animation/index.js';

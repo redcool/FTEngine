@@ -1,6 +1,5 @@
-// index.js — FTEngine/world-scale-render 统一导出入口（大世界架构 Phase C 运行期）。
-
-export * from './ThreeRingStreamingController.js';
-export * from './EventDrivenCsmShadowSystem.js';
-export * from './ProceduralFoliageScatterer.js';
-export * from './FtWorldRenderPipeline.js';
+// 兼容过渡薄壳（FTEngine v0.1.0.0 Stage R1 13-Domain 大重构）
+export * from '../core/streaming/ThreeRingStreamingController.js';
+export * from '../rendering/shadows/EventDrivenCsmShadowSystem.js';
+export * from '../rendering/foliage/ProceduralFoliageScatterer.js';
+export * from '../rendering/pipeline/FtWorldRenderPipeline.js';

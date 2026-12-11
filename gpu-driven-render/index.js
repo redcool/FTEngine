@@ -1,15 +1,2 @@
-// index.js — FTEngine/gpu-driven-render 统一聚合导出入口（Phase 1 + Phase 2 + Phase 3 完整版）。
-
-export * from './GpuDrivenContracts.js';
-export * from './MeshletBuilder.js';
-export * from './GpuDrivenSceneBufferPool.js';
-export * from './MeshletCullingReference.js';
-export * from './GpuDrivenShadersAndTSL.js';
-export * from './HiZOcclusionPyramid.js';
-export * from './MeshletWorkerBridge.js';
-export * from './SkinnedMeshletCrowdPass.js';
-export * from './GpuDrivenSceneRenderer.js';
-export * from './PrefabGpuDrivenBridge.js';
-export * from './SoftwareOccluderRasterizer.js';
-export * from './TwoStageBvhMeshletCuller.js';
-export * from './TerrainMeshletPass.js';
+// 兼容过渡薄壳（FTEngine v0.1.0.0 Stage R1 13-Domain 大重构）：直接指向标准域 rendering/meshlet/index.js
+export * from '../rendering/meshlet/index.js';

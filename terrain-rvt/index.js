@@ -1,3 +1,2 @@
-// index.js — FTEngine/terrain-rvt 开放世界多通道地表 RVT 导出入口（大世界架构 Phase D 收官）。
-
-export * from './RuntimeVirtualTextureTerrain.js';
+// 兼容过渡薄壳（FTEngine v0.1.0.0 Stage R1 13-Domain 大重构）：直接指向标准域 rendering/terrain-rvt/index.js
+export * from '../rendering/terrain-rvt/index.js';

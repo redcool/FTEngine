@@ -1,5 +1,2 @@
-// index.js — FTEngine/procedural-assets 统一聚合导出入口。
-
-export * from './ProceduralPbrTextureGenerator.js';
-export * from './WastelandMeshGeometryBuilder.js';
-export * from './ProceduralBlueprintAssembler.js';
+// 兼容过渡薄壳（FTEngine v0.1.0.0 Stage R1 13-Domain 大重构）：直接指向标准域 world/procedural-assets/index.js
+export * from '../world/procedural-assets/index.js';

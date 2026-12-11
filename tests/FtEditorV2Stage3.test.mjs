@@ -56,7 +56,8 @@ test('Stage3-1: 独立运行期 vfx-runtime/ 零 ft-editor 反向依赖与零 DO
   assert.equal(/import\s+[^;]*ft-editor|from\s+['"][^'"]*ft-editor/.test(rootIndexSrc), false);
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
   const verParts = String(pkg.version || '').split('.').map(Number);
-  assert.ok(verParts.length === 4 && verParts[3] >= 26, `package.json 版本应 >= 0.0.1.26，当前为 ${pkg.version}`);
+  const isAtLeast = verParts.length === 4 && (verParts[0] > 0 || verParts[1] > 0 || verParts[2] > 1 || (verParts[2] === 1 && verParts[3] >= 26));
+  assert.ok(isAtLeast, `package.json 版本应 >= 0.0.1.26，当前为 ${pkg.version}`);
   assert.equal(pkg.exports['./vfx-runtime'], './vfx-runtime/index.js');
 });
 

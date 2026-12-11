@@ -52,8 +52,9 @@ const ENGINE_ROOT = path.resolve(TEST_DIR, '..');
 
 test('PhaseH1-1: 独立运行期 FTEngine/physics/ 物理隔离、版本 0.0.1.29 与 physics-kit 薄兼容层校验', () => {
   const pkg = JSON.parse(readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  const patch = Number(String(pkg.version).split('.')[3]);
-  assert.ok(patch >= 29, `FTEngine 版本应 >= 0.0.1.29，实际 ${pkg.version}`);
+  const vp = String(pkg.version || '').split('.').map(Number);
+  const isAtLeast = vp.length === 4 && (vp[0] > 0 || vp[1] > 0 || vp[2] > 1 || (vp[2] === 1 && vp[3] >= 29));
+  assert.ok(isAtLeast, `FTEngine 版本应 >= 0.0.1.29，实际 ${pkg.version}`);
 
   const rootIndexSrc = readFileSync(path.join(ENGINE_ROOT, 'index.js'), 'utf8');
   assert.equal(/^\s*(import|export)\b.*ft-editor/m.test(rootIndexSrc), false, 'FTEngine/index.js 严禁静态引入 ft-editor/');

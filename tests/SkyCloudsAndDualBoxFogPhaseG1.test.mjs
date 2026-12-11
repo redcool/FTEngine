@@ -48,12 +48,13 @@ test('PhaseG1-1: 独立运行期 sky-environment/ 物理隔离（零 DOM / 零 f
   }
 
   const rootIndex = fs.readFileSync(path.join(ENGINE_ROOT, 'index.js'), 'utf8');
-  assert.ok(rootIndex.includes("./sky-environment/index.js"));
+  assert.ok(rootIndex.includes('./rendering/sky/index.js') || rootIndex.includes("./sky-environment/index.js"));
   assert.equal(/from\s+['"][^'"]*ft-editor/.test(rootIndex), false);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
   const verParts = String(pkg.version || '').split('.').map(Number);
-  assert.ok(verParts.length === 4 && verParts[3] >= 27, `package.json 版本应 >= 0.0.1.27，当前为 ${pkg.version}`);
+  const isAtLeast = verParts.length === 4 && (verParts[0] > 0 || verParts[1] > 0 || verParts[2] > 1 || (verParts[2] === 1 && verParts[3] >= 27));
+  assert.ok(isAtLeast, `package.json 版本应 >= 0.0.1.27，当前为 ${pkg.version}`);
   assert.equal(pkg.exports['./sky-environment'], './sky-environment/index.js');
 });
 

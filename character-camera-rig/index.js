@@ -1,8 +1,2 @@
-// index.js — FTEngine/character-camera-rig 统一聚合导出入口。
-
-export * from './ThirdPersonFollowCamera.js';
-export * from './SkinnedModelCloner.js';
-export * from './BipedalMechAnimator.js';
-export * from './WalkableSurfaceResolver.js';
-export * from './HumanoidAnimationClipPlayer.js';
-export * from './ExplorerLanternLightRig.js';
+// 兼容过渡薄壳（FTEngine v0.1.0.0 Stage R1 13-Domain 大重构）：直接指向标准域 animation/character-camera-rig/index.js
+export * from '../animation/character-camera-rig/index.js';

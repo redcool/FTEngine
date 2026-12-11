@@ -50,8 +50,9 @@ function sha256File(filePath) {
 
 test('PhaseH2-1: FTCommonTools/physics-core 与 FTEngine/physics/core 6 文件 SHA-256 严格一致 + 零 ft-editor/DOM/Three 反向依赖', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(FTENGINE_ROOT, 'package.json'), 'utf8'));
-  const patch = Number(String(pkg.version).split('.')[3]);
-  assert.ok(patch >= 30, `FTEngine 版本应 >= 0.0.1.30，当前 ${pkg.version}`);
+  const vp = String(pkg.version || '').split('.').map(Number);
+  const isAtLeast = vp.length === 4 && (vp[0] > 0 || vp[1] > 0 || vp[2] > 1 || (vp[2] === 1 && vp[3] >= 30));
+  assert.ok(isAtLeast, `FTEngine 版本应 >= 0.0.1.30，当前 ${pkg.version}`);
 
   const coreFiles = [
     'PhysicsCoreContracts.js',

@@ -1,6 +1,2 @@
-// index.js — FTEngine/weather-daytime 独立运行期昼夜与天气系统聚合导出入口（零 DOM、零编辑器开发态依赖）。
-
-export * from './WeatherDaytimePresets.js';
-export * from './DayTimeSystem.js';
-export * from './WeatherSystem.js';
-export * from './ThreeDayTimeWeatherAdapter.js';
+// 兼容过渡薄壳（FTEngine v0.1.0.0 Stage R1 13-Domain 大重构）：直接指向标准域 world/weather-daytime/index.js
+export * from '../world/weather-daytime/index.js';

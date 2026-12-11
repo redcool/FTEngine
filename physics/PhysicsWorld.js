@@ -15,7 +15,7 @@
 import {
   SPATIAL_ENTITY_CATEGORIES,
   createUnifiedSceneSpatialIndex,
-} from '../scene-spatial/UnifiedSceneSpatialIndex.js';
+} from '../core/scene-spatial/UnifiedSceneSpatialIndex.js';
 import {
   COLLISION_LAYERS,
   createCollisionLayerMatrix,

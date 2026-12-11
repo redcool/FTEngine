@@ -1,7 +1,2 @@
-// index.js — FTEngine/ft-pbr 双轨材质核心、本地 KTX2 运行期解码/Mip 流式与全局 SphereFog 导出入口（大世界架构 Phase B / F3）。
-
-export * from './FtPbrShaderCore.js';
-export * from './MaterialTableBuffer.js';
-export * from './Ktx2RuntimeTranscoder.js';
-export * from './TextureArrayAndMipStreamer.js';
-export * from './SphereFogSystem.js';
+// 兼容过渡薄壳（FTEngine v0.1.0.0 Stage R1 13-Domain 大重构）：直接指向标准域 rendering/pbr/index.js
+export * from '../rendering/pbr/index.js';

@@ -1,6 +1,6 @@
 # FTEngine / `character-camera-rig`
 
-跨项目复用的 **Switch《重装机兵 Xeno：重生》第三人称背后相机 + 零依赖 `SkinnedMesh` 安全深拷贝 + 71 骨双足机甲/50 骨人形程序化骨骼驱动** L3 引擎构件，直接支撑 `FeiTuGamePrj_rpg`（v0.2.0.0 Xeno 转型）与 `FeiTuGameWorld` 底层共用。
+跨项目复用的 **废土第三人称背后相机 + 零依赖 `SkinnedMesh` 安全深拷贝 + 71 骨双足机甲/50 骨人形程序化骨骼驱动** L2 动画与相机域构件，直接支撑 `FeiTuGamePrj_rpg` 与 `FeiTuGameWorld` 底层共用。
 
 ## 五大子模块
 
@@ -26,7 +26,7 @@ import {
 const mechInstance = cloneSkinnedHierarchy(prototypeScene);
 // 2. 绑定 71 骨机甲（或 50 骨人形）程序化步态/瞄准/炮臂后坐力驱动器
 const mechAnimator = createBipedalMechAnimator(mechInstance, { rigMap: rigMap71Json });
-// 3. 创建 Xeno 第三人称背后相机（支持徒步 <-> 3.35m 机甲高度平滑切换与防穿墙回调）
+// 3. 创建标准第三人称背后相机（支持徒步 <-> 3.35m 机甲高度平滑切换与防穿墙回调）
 const followCamera = createThirdPersonFollowCamera({
   mountPreset: 'mech',
   wallCollisionResolver: (pivot, desired, dist) => raycastWalls(pivot, desired, dist),
