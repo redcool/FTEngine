@@ -3,3 +3,4 @@
 export * from './ProceduralSkyAndClouds.js';
 export * from './SphericalHarmonicsCore.js';
 export * from './EnvironmentProbeSystem.js';
+export * from './ThreeSkyAndProbeAdapter.js';

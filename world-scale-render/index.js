@@ -3,3 +3,4 @@
 export * from './ThreeRingStreamingController.js';
 export * from './EventDrivenCsmShadowSystem.js';
 export * from './ProceduralFoliageScatterer.js';
+export * from './FtWorldRenderPipeline.js';

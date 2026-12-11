@@ -3,3 +3,4 @@
 export * from './WeatherDaytimePresets.js';
 export * from './DayTimeSystem.js';
 export * from './WeatherSystem.js';
+export * from './ThreeDayTimeWeatherAdapter.js';

@@ -49,6 +49,7 @@ export function createRagdollInstance({
   id = 'ragdoll_0',
   rootPosition = [0, 0, 0],
   groundY = 0,
+  groundHeightSampler = null,
   sleepVelocityThreshold = 0.12,
   sleepDelaySeconds = 1.5,
   gravity = [0, -9.81, 0],
@@ -366,10 +367,15 @@ export function createRagdollInstance({
         }
       }
 
-      // 地面碰撞与强切向摩擦（保证倒地后迅速收敛静止）
+      // 地面/可选 32B BLAS 斜坡碰撞与强切向摩擦（清偿 H3 W2：支持可选 PhysicsWorld.sphereCast 回调）
       for (let i = 0; i < BONE_COUNT; i += 1) {
         const o3 = i * 3;
-        const minY = floorY + boneRadius[i];
+        let surfaceY = floorY;
+        if (typeof groundHeightSampler === 'function') {
+          const sampled = groundHeightSampler(pos64[o3], pos64[o3 + 1], pos64[o3 + 2], boneRadius[i]);
+          if (Number.isFinite(sampled)) surfaceY = sampled;
+        }
+        const minY = surfaceY + boneRadius[i];
         let grounded = false;
         if (pos64[o3 + 1] < minY) {
           pos64[o3 + 1] = minY;

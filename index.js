@@ -23,3 +23,8 @@ export * as splitscreenUiTimeline from './splitscreen-ui-timeline/index.js';
 export * as storyRuntime from './story-runtime/index.js';
 export * as traversalOpticsKit from './traversal-optics-kit/index.js';
 export * as worldOverheadUi from './world-overhead-ui/index.js';
+export {
+  createFtWorldRenderPipeline,
+  PIPELINE_TEXTURE_UNIT_BUDGET,
+  WEBGL2_MAX_TEXTURE_UNITS,
+} from './world-scale-render/FtWorldRenderPipeline.js';
