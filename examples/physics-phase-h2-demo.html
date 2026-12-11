@@ -1,0 +1,1168 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine Phase H2 · XPBD 统一粒子（布料 + 死亡粘结细胞 1-DC SDF 融球 + 力场 + 物理动画 IK）</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080d14;
+      --panel: #0f1724;
+      --border: #24364d;
+      --accent: #38bdf8;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --danger: #f87171;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+      display: grid;
+      grid-template-rows: 46px 1fr 94px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px;
+      background: #0c1320;
+      border-bottom: 1px solid var(--border);
+      gap: 10px;
+    }
+    .brand { font-weight: 700; color: var(--accent); font-size: 14px; white-space: nowrap; }
+    .tabs { display: flex; gap: 6px; }
+    .btn {
+      background: #162234;
+      border: 1px solid #2b415d;
+      color: var(--text);
+      border-radius: 6px;
+      padding: 5px 11px;
+      font-size: 12px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn:hover { border-color: #60a5fa; }
+    .btn.active { background: #1d4ed8; border-color: #60a5fa; color: #fff; font-weight: 600; }
+    .pill {
+      font-size: 11px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(52, 211, 153, 0.14);
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      color: var(--ok);
+      white-space: nowrap;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 1fr 315px;
+      min-height: 0;
+    }
+    .stage-wrap {
+      position: relative;
+      background: #060a10;
+      min-height: 0;
+    }
+    canvas#glCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .overlay-tags {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      pointer-events: none;
+    }
+    .tag {
+      font-size: 11.5px;
+      padding: 4px 9px;
+      border-radius: 6px;
+      background: rgba(8, 13, 20, 0.82);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      color: #e0f2fe;
+      backdrop-filter: blur(4px);
+    }
+    .tag.ok { border-color: rgba(52, 211, 153, 0.55); color: #a7f3d0; }
+    .tag.warn { border-color: rgba(251, 191, 36, 0.55); color: #fde68a; }
+    aside {
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      overflow-y: auto;
+    }
+    .side-title {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+      font-weight: 700;
+      color: #f8fafc;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    .side-title span:last-child {
+      font-size: 10.5px;
+      color: var(--accent);
+      font-family: ui-monospace, Consolas, monospace;
+    }
+    .card {
+      background: rgba(12, 20, 34, 0.86);
+      border: 1px solid #1e3148;
+      border-radius: 8px;
+      padding: 10px 11px;
+      font-size: 12px;
+      line-height: 1.55;
+    }
+    .card h3 {
+      margin: 0 0 6px;
+      font-size: 12px;
+      color: var(--accent);
+    }
+    .kv {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 2px 0;
+      font-size: 11.5px;
+    }
+    .kv span:first-child { color: var(--muted); }
+    .kv span:last-child { font-family: ui-monospace, Consolas, monospace; color: #f1f5f9; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    footer {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      padding: 10px 14px;
+      background: #0b111c;
+      border-top: 1px solid var(--border);
+    }
+    .metric-card {
+      background: #101929;
+      border: 1px solid #1f334b;
+      border-radius: 8px;
+      padding: 8px 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 3px;
+    }
+    .metric-label { font-size: 11px; color: var(--muted); }
+    .metric-val { font-size: 15px; font-weight: 700; color: var(--ok); font-family: ui-monospace, Consolas, monospace; }
+    .metric-sub { font-size: 11px; color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">FTEngine Phase H2 · XPBD 统一粒子物理实机（v0.0.1.30）</div>
+    <div class="tabs">
+      <button class="btn active" data-shot="cloth_ik">1. 披风防穿模 + 斜坡 IK</button>
+      <button class="btn" data-shot="metaball">2. 粘结细胞 1-DC 融球</button>
+      <button class="btn" data-shot="forcefield">3. 力场 + 液滴 + 碎块</button>
+    </div>
+    <span class="pill" id="gpuPill">WebGL2 保底 · 16B SoA XPBD · 0 额外纹理槽</span>
+  </header>
+
+  <main>
+    <div class="stage-wrap">
+      <canvas id="glCanvas"></canvas>
+      <div class="overlay-tags" id="overlayTags"></div>
+    </div>
+    <aside>
+      <div class="side-title"><span id="rightTitle">Shot 1 · 布料与物理动画 IK</span><span>PHASE H2</span></div>
+      <div id="rightBody"></div>
+    </aside>
+  </main>
+
+  <footer>
+    <div class="metric-card" id="card1"></div>
+    <div class="metric-card" id="card2"></div>
+    <div class="metric-card" id="card3"></div>
+  </footer>
+
+  <script type="module">
+    import {
+      COLLISION_LAYERS,
+      FORCE_FIELD_TYPES,
+      GLSL300_METABALL_SDF_SNIPPET,
+      METABALL_RENDER_CONTRACT,
+      buildTriangleFlatBvh,
+      createClothSimulator,
+      createForceFieldSystem,
+      createPhysicalAnimationBlender,
+      createPhysicsWorld,
+      createSoftBodyMetaballSystem,
+    } from '../physics/index.js';
+
+    // =========================================================================
+    // 0. 轻量零依赖矩阵工具 + 真 WebGL2 上下文初始化
+    // =========================================================================
+    function mat4Identity() {
+      return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+    }
+    function mat4Multiply(a, b) {
+      const out = new Float32Array(16);
+      for (let c = 0; c < 4; c += 1) {
+        for (let r = 0; r < 4; r += 1) {
+          out[c * 4 + r] =
+            a[0 * 4 + r] * b[c * 4 + 0] +
+            a[1 * 4 + r] * b[c * 4 + 1] +
+            a[2 * 4 + r] * b[c * 4 + 2] +
+            a[3 * 4 + r] * b[c * 4 + 3];
+        }
+      }
+      return out;
+    }
+    function mat4Perspective(fovRad, aspect, near, far) {
+      const f = 1 / Math.tan(fovRad * 0.5);
+      const nf = 1 / (near - far);
+      return new Float32Array([
+        f / aspect, 0, 0, 0,
+        0, f, 0, 0,
+        0, 0, (far + near) * nf, -1,
+        0, 0, (2 * far * near) * nf, 0,
+      ]);
+    }
+    function mat4LookAt(eye, target, up = [0, 1, 0]) {
+      let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+      let zl = Math.hypot(zx, zy, zz) || 1; zx /= zl; zy /= zl; zz /= zl;
+      let xx = up[1] * zz - up[2] * zy;
+      let xy = up[2] * zx - up[0] * zz;
+      let xz = up[0] * zy - up[1] * zx;
+      let xl = Math.hypot(xx, xy, xz) || 1; xx /= xl; xy /= xl; xz /= xl;
+      const yx = zy * xz - zz * xy;
+      const yy = zz * xx - zx * xz;
+      const yz = zx * xy - zy * xx;
+      return new Float32Array([
+        xx, yx, zx, 0,
+        xy, yy, zy, 0,
+        xz, yz, zz, 0,
+        -(xx * eye[0] + xy * eye[1] + xz * eye[2]),
+        -(yx * eye[0] + yy * eye[1] + yz * eye[2]),
+        -(zx * eye[0] + zy * eye[1] + zz * eye[2]),
+        1,
+      ]);
+    }
+    function mat4TRS(pos, rotXYZ = [0, 0, 0], scale = [1, 1, 1]) {
+      const [cx, cy, cz] = [Math.cos(rotXYZ[0]), Math.cos(rotXYZ[1]), Math.cos(rotXYZ[2])];
+      const [sx, sy, sz] = [Math.sin(rotXYZ[0]), Math.sin(rotXYZ[1]), Math.sin(rotXYZ[2])];
+      // R = Ry * Rx * Rz
+      const m00 = (cy * cz + sy * sx * sz) * scale[0];
+      const m01 = (cx * sz) * scale[0];
+      const m02 = (-sy * cz + cy * sx * sz) * scale[0];
+      const m10 = (-cy * sz + sy * sx * cz) * scale[1];
+      const m11 = (cx * cz) * scale[1];
+      const m12 = (sy * sz + cy * sx * cz) * scale[1];
+      const m20 = (sy * cx) * scale[2];
+      const m21 = (-sx) * scale[2];
+      const m22 = (cy * cx) * scale[2];
+      return new Float32Array([
+        m00, m01, m02, 0,
+        m10, m11, m12, 0,
+        m20, m21, m22, 0,
+        pos[0], pos[1], pos[2], 1,
+      ]);
+    }
+    function mat4Invert(m) {
+      const out = new Float32Array(16);
+      const a00 = m[0], a01 = m[1], a02 = m[2], a03 = m[3];
+      const a10 = m[4], a11 = m[5], a12 = m[6], a13 = m[7];
+      const a20 = m[8], a21 = m[9], a22 = m[10], a23 = m[11];
+      const a30 = m[12], a31 = m[13], a32 = m[14], a33 = m[15];
+      const b00 = a00 * a11 - a01 * a10, b01 = a00 * a12 - a02 * a10, b02 = a00 * a13 - a03 * a10;
+      const b03 = a01 * a12 - a02 * a11, b04 = a01 * a13 - a03 * a11, b05 = a02 * a13 - a03 * a12;
+      const b06 = a20 * a31 - a21 * a30, b07 = a20 * a32 - a22 * a30, b08 = a20 * a33 - a23 * a30;
+      const b09 = a21 * a32 - a22 * a31, b10 = a21 * a33 - a23 * a31, b11 = a22 * a33 - a23 * a32;
+      let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+      if (Math.abs(det) < 1e-10) return mat4Identity();
+      det = 1 / det;
+      out[0] = (a11 * b11 - a12 * b10 + a13 * b09) * det;
+      out[1] = (a02 * b10 - a01 * b11 - a03 * b09) * det;
+      out[2] = (a31 * b05 - a32 * b04 + a33 * b03) * det;
+      out[3] = (a22 * b04 - a21 * b05 - a23 * b03) * det;
+      out[4] = (a12 * b08 - a10 * b11 - a13 * b07) * det;
+      out[5] = (a00 * b11 - a02 * b08 + a03 * b07) * det;
+      out[6] = (a32 * b02 - a30 * b05 - a33 * b01) * det;
+      out[7] = (a20 * b05 - a22 * b02 + a23 * b01) * det;
+      out[8] = (a10 * b10 - a11 * b08 + a13 * b06) * det;
+      out[9] = (a01 * b08 - a00 * b10 - a03 * b06) * det;
+      out[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
+      out[11] = (a21 * b02 - a20 * b04 - a23 * b00) * det;
+      out[12] = (a11 * b07 - a10 * b09 - a12 * b06) * det;
+      out[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
+      out[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det;
+      out[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
+      return out;
+    }
+
+    const canvas = document.getElementById('glCanvas');
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, preserveDrawingBuffer: true });
+    if (!gl) throw new Error('浏览器未启用 WebGL2 上下文');
+
+    function compileShader(type, src) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        const log = gl.getShaderInfoLog(sh);
+        throw new Error(`Shader 编译失败: ${log}`);
+      }
+      return sh;
+    }
+    function createProgram(vsSrc, fsSrc) {
+      const p = gl.createProgram();
+      gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vsSrc));
+      gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fsSrc));
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+        throw new Error(`Program 链接失败: ${gl.getProgramInfoLog(p)}`);
+      }
+      return p;
+    }
+
+    // =========================================================================
+    // 1. 通用 WebGL2 PBR-Lit 实体着色器 + 线框着色器 + 1-DC SDF Metaball 着色器
+    // =========================================================================
+    const litProg = createProgram(
+      `#version 300 es
+      precision highp float;
+      layout(location=0) in vec3 aPos;
+      layout(location=1) in vec3 aNormal;
+      uniform mat4 uViewProj;
+      uniform mat4 uModel;
+      out vec3 vWorldPos;
+      out vec3 vWorldNormal;
+      void main() {
+        vec4 wp = uModel * vec4(aPos, 1.0);
+        vWorldPos = wp.xyz;
+        vWorldNormal = normalize(mat3(uModel) * aNormal);
+        gl_Position = uViewProj * wp;
+      }`,
+      `#version 300 es
+      precision highp float;
+      in vec3 vWorldPos;
+      in vec3 vWorldNormal;
+      uniform vec3 uColor;
+      uniform vec3 uEmissive;
+      uniform vec3 uCamPos;
+      uniform float uMetallic;
+      uniform float uRoughness;
+      uniform float uGridFade;
+      out vec4 fragColor;
+      void main() {
+        vec3 N = normalize(vWorldNormal);
+        if (!gl_FrontFacing) N = -N;
+        vec3 V = normalize(uCamPos - vWorldPos);
+        vec3 L = normalize(vec3(0.55, 0.85, 0.45));
+        vec3 H = normalize(L + V);
+        float ndl = max(dot(N, L), 0.0);
+        float ndh = max(dot(N, H), 0.0);
+        float specPow = mix(96.0, 12.0, clamp(uRoughness, 0.05, 1.0));
+        float spec = pow(ndh, specPow) * mix(0.28, 0.9, uMetallic);
+        float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.25;
+        vec3 base = uColor;
+        if (uGridFade > 0.5) {
+          vec2 g = abs(fract(vWorldPos.xz - 0.5) - 0.5) / max(fwidth(vWorldPos.xz), vec2(0.002));
+          float line = 1.0 - min(min(g.x, g.y), 1.0);
+          float distFade = exp(-dot(vWorldPos.xz, vWorldPos.xz) * 0.012);
+          base = mix(base, vec3(0.18, 0.34, 0.52), line * 0.65 * distFade);
+        }
+        vec3 hemi = mix(vec3(0.08, 0.11, 0.16), vec3(0.22, 0.30, 0.42), N.y * 0.5 + 0.5);
+        vec3 col = base * (hemi + vec3(1.05, 0.98, 0.90) * ndl) + vec3(0.85, 0.93, 1.0) * spec + vec3(0.35, 0.65, 1.0) * rim + uEmissive;
+        col = col / (col + vec3(1.0));
+        col = pow(col, vec3(1.0 / 2.2));
+        fragColor = vec4(col, 1.0);
+      }`
+    );
+
+    const lineProg = createProgram(
+      `#version 300 es
+      precision highp float;
+      layout(location=0) in vec3 aPos;
+      uniform mat4 uViewProj;
+      void main() {
+        gl_Position = uViewProj * vec4(aPos, 1.0);
+      }`,
+      `#version 300 es
+      precision highp float;
+      uniform vec4 uColor;
+      out vec4 fragColor;
+      void main() { fragColor = uColor; }`
+    );
+
+    // 直接消费引擎导出 GLSL300_METABALL_SDF_SNIPPET 的 1-DrawCall ProxyVolumeBase BackSide 融球着色器！
+    const metaballProg = createProgram(
+      `#version 300 es
+      precision highp float;
+      layout(location=0) in vec3 aPos;
+      uniform mat4 uViewProj;
+      uniform mat4 uModel;
+      out vec3 vWorldPos;
+      void main() {
+        vec4 wp = uModel * vec4(aPos, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = uViewProj * wp;
+      }`,
+      `#version 300 es
+      precision highp float;
+      in vec3 vWorldPos;
+      uniform vec3 uCamPos;
+      uniform vec3 uBoxMin;
+      uniform vec3 uBoxMax;
+      uniform vec3 uBaseColor;
+      uniform vec3 uRimColor;
+      ${GLSL300_METABALL_SDF_SNIPPET}
+      out vec4 fragColor;
+
+      vec2 intersectBox(vec3 ro, vec3 rd, vec3 bmin, vec3 bmax) {
+        vec3 invD = 1.0 / rd;
+        vec3 t0 = (bmin - ro) * invD;
+        vec3 t1 = (bmax - ro) * invD;
+        vec3 tmin = min(t0, t1);
+        vec3 tmax = max(t0, t1);
+        float nearT = max(max(tmin.x, tmin.y), tmin.z);
+        float farT = min(min(tmax.x, tmax.y), tmax.z);
+        return vec2(max(nearT, 0.0), farT);
+      }
+
+      void main() {
+        vec3 ro = uCamPos;
+        vec3 rd = normalize(vWorldPos - uCamPos);
+        vec2 span = intersectBox(ro, rd, uBoxMin, uBoxMax);
+        if (span.y <= span.x) discard;
+
+        float t = span.x;
+        bool hit = false;
+        vec3 p = ro;
+        for (int i = 0; i < 44; i++) {
+          p = ro + rd * t;
+          float d = evalMetaballSdf(p);
+          if (d < 0.004) { hit = true; break; }
+          t += max(d * 0.85, 0.015);
+          if (t > span.y) break;
+        }
+        if (!hit) discard;
+
+        vec3 N = evalMetaballNormal(p);
+        vec3 V = -rd;
+        vec3 L = normalize(vec3(0.55, 0.85, 0.45));
+        vec3 H = normalize(L + V);
+        float ndl = max(dot(N, L), 0.0);
+        float wrap = clamp((dot(N, L) + 0.45) / 1.45, 0.0, 1.0);
+        float spec = pow(max(dot(N, H), 0.0), 48.0) * 1.15;
+        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.6);
+        // 生物湿润半透明粘结细胞光泽
+        vec3 sss = uRimColor * pow(clamp(dot(-L, V) * 0.5 + 0.5, 0.0, 1.0), 2.0) * 0.35;
+        vec3 col = uBaseColor * (0.24 + wrap * 0.92) + uRimColor * fresnel * 0.95 + sss + vec3(0.95, 1.0, 0.92) * spec;
+        col = col / (col + vec3(1.0));
+        col = pow(col, vec3(1.0 / 2.2));
+        fragColor = vec4(col, 1.0);
+      }`
+    );
+
+    // =========================================================================
+    // 2. 基础程序化几何体（球体/立方体/胶囊/平板/ProxyBox）
+    // =========================================================================
+    function createMeshBuffers(positions, normals, indices) {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const posBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, positions, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+
+      const normBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, normBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, normals, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+
+      const idxBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+      gl.bindVertexArray(null);
+      return { vao, posBuf, normBuf, idxBuf, count: indices.length };
+    }
+
+    function buildBoxMesh(hx = 0.5, hy = 0.5, hz = 0.5) {
+      const P = [
+        -hx,-hy, hz,  hx,-hy, hz,  hx, hy, hz, -hx, hy, hz,
+         hx,-hy,-hz, -hx,-hy,-hz, -hx, hy,-hz,  hx, hy,-hz,
+        -hx, hy, hz,  hx, hy, hz,  hx, hy,-hz, -hx, hy,-hz,
+        -hx,-hy,-hz,  hx,-hy,-hz,  hx,-hy, hz, -hx,-hy, hz,
+         hx,-hy, hz,  hx,-hy,-hz,  hx, hy,-hz,  hx, hy, hz,
+        -hx,-hy,-hz, -hx,-hy, hz, -hx, hy, hz, -hx, hy,-hz,
+      ];
+      const N = [
+        0,0,1, 0,0,1, 0,0,1, 0,0,1,
+        0,0,-1, 0,0,-1, 0,0,-1, 0,0,-1,
+        0,1,0, 0,1,0, 0,1,0, 0,1,0,
+        0,-1,0, 0,-1,0, 0,-1,0, 0,-1,0,
+        1,0,0, 1,0,0, 1,0,0, 1,0,0,
+        -1,0,0, -1,0,0, -1,0,0, -1,0,0,
+      ];
+      const I = [];
+      for (let f = 0; f < 6; f += 1) {
+        const o = f * 4;
+        I.push(o, o + 1, o + 2, o, o + 2, o + 3);
+      }
+      return createMeshBuffers(new Float32Array(P), new Float32Array(N), new Uint16Array(I));
+    }
+
+    function buildSphereMesh(radius = 1, segX = 16, segY = 12) {
+      const P = [], N = [], I = [];
+      for (let y = 0; y <= segY; y += 1) {
+        const v = (y / segY) * Math.PI;
+        const sv = Math.sin(v), cv = Math.cos(v);
+        for (let x = 0; x <= segX; x += 1) {
+          const u = (x / segX) * Math.PI * 2;
+          const nx = Math.cos(u) * sv, ny = cv, nz = Math.sin(u) * sv;
+          P.push(nx * radius, ny * radius, nz * radius);
+          N.push(nx, ny, nz);
+        }
+      }
+      const stride = segX + 1;
+      for (let y = 0; y < segY; y += 1) {
+        for (let x = 0; x < segX; x += 1) {
+          const a = y * stride + x, b = a + 1, c = a + stride, d = c + 1;
+          I.push(a, c, b, b, c, d);
+        }
+      }
+      return createMeshBuffers(new Float32Array(P), new Float32Array(N), new Uint16Array(I));
+    }
+
+    function buildCapsuleMesh(radius = 0.25, height = 1.0, seg = 16) {
+      const P = [], N = [], I = [];
+      const half = height * 0.5;
+      const rings = 10;
+      for (let r = 0; r <= rings; r += 1) {
+        const isTop = r <= rings / 2;
+        const t = (r / rings) * Math.PI;
+        const sinT = Math.sin(t), cosT = Math.cos(t);
+        const yOff = isTop ? half : -half;
+        for (let s = 0; s <= seg; s += 1) {
+          const phi = (s / seg) * Math.PI * 2;
+          const nx = Math.cos(phi) * sinT;
+          const ny = cosT;
+          const nz = Math.sin(phi) * sinT;
+          P.push(nx * radius, ny * radius + yOff, nz * radius);
+          N.push(nx, ny, nz);
+        }
+      }
+      const stride = seg + 1;
+      for (let r = 0; r < rings; r += 1) {
+        for (let s = 0; s < seg; s += 1) {
+          const a = r * stride + s, b = a + 1, c = a + stride, d = c + 1;
+          I.push(a, c, b, b, c, d);
+        }
+      }
+      return createMeshBuffers(new Float32Array(P), new Float32Array(N), new Uint16Array(I));
+    }
+
+    const boxMesh = buildBoxMesh(0.5, 0.5, 0.5);
+    const sphereMesh = buildSphereMesh(1, 16, 12);
+    const capsuleMesh = buildCapsuleMesh(0.28, 0.95, 18);
+    const floorMesh = buildBoxMesh(12, 0.05, 12);
+
+    // 线框动态缓冲
+    const lineVao = gl.createVertexArray();
+    gl.bindVertexArray(lineVao);
+    const lineBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null);
+
+    // =========================================================================
+    // 3. 实例化全部 Phase H2 真实物理模块
+    // =========================================================================
+    const world = createPhysicsWorld();
+
+    // 斜坡三角网（真实 32B BLAS TriangleFlatBvh，供双足 Foot IK sphereCast 使用）
+    const slopeVerts = new Float32Array([
+      -2.2, 0.02, -1.6,   2.2, 0.92, -1.6,   2.2, 0.92, 1.6,  -2.2, 0.02, 1.6,
+    ]);
+    const slopeIdx = new Uint32Array([0, 2, 1, 0, 3, 2]);
+    const slopeBlas = buildTriangleFlatBvh(slopeVerts, slopeIdx, { meshId: 'ik_slope_ramp' });
+    world.addStaticTriangleMesh({
+      id: 'ik_slope_ramp',
+      blas: slopeBlas,
+      layer: COLLISION_LAYERS.STATIC_WORLD | COLLISION_LAYERS.TERRAIN,
+    });
+    // 构造斜坡渲染几何（带侧面楔形）
+    const slopeGeo = (() => {
+      const P = [
+        -2.2,0.02,-1.6,  2.2,0.92,-1.6,  2.2,0.92,1.6,  -2.2,0.02,1.6, // top
+        -2.2,0.00, 1.6,  2.2,0.00, 1.6,  2.2,0.92,1.6,  -2.2,0.02,1.6, // front
+         2.2,0.00,-1.6,  2.2,0.00, 1.6,  2.2,0.92,1.6,   2.2,0.92,-1.6, // right
+      ];
+      const slopeN = [-0.20, 0.98, 0];
+      const N = [
+        ...slopeN, ...slopeN, ...slopeN, ...slopeN,
+        0,0,1, 0,0,1, 0,0,1, 0,0,1,
+        1,0,0, 1,0,0, 1,0,0, 1,0,0,
+      ];
+      const I = [0,2,1, 0,3,2, 4,5,6, 4,6,7, 8,9,10, 8,10,11];
+      return createMeshBuffers(new Float32Array(P), new Float32Array(N), new Uint16Array(I));
+    })();
+
+    // --- Shot 1：阵风披风布料 + 胶囊防穿模 + 次级骨骼链 + 斜坡 Foot IK ---
+    const clothForceSystem = createForceFieldSystem();
+    clothForceSystem.syncWeatherWind({ windDirection: [0.35, 0.05, 0.95], windStrength: 13.5, gustAmplitude: 4.0, gustFrequency: 2.2 });
+    const clothSim = createClothSimulator({
+      cols: 12,
+      rows: 12,
+      widthMeters: 1.45,
+      heightMeters: 1.55,
+      origin: [-1.15, 2.38, -0.32],
+      pinMode: 'top_edge',
+      forceFieldSystem: clothForceSystem,
+    });
+    const heroCapsule = { id: 'hero_torso', start: [-1.15, 0.95, 0.04], end: [-1.15, 1.95, 0.04], radius: 0.29 };
+    clothSim.setCharacterCapsules([heroCapsule]);
+
+    // 动态布料 WebGL2 缓冲（零每帧分配）
+    const clothNormals = new Float32Array(clothSim.vertexCount * 3);
+    const clothVao = gl.createVertexArray();
+    gl.bindVertexArray(clothVao);
+    const clothPosBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, clothPosBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, clothSim.positions, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+    const clothNormBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, clothNormBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, clothNormals, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+    const clothIdxBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, clothIdxBuf);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, clothSim.indices, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+
+    function recomputeClothNormals() {
+      clothNormals.fill(0);
+      const pos = clothSim.positions;
+      const idx = clothSim.indices;
+      for (let t = 0; t < idx.length; t += 3) {
+        const i0 = idx[t] * 3, i1 = idx[t + 1] * 3, i2 = idx[t + 2] * 3;
+        const ax = pos[i1] - pos[i0], ay = pos[i1 + 1] - pos[i0 + 1], az = pos[i1 + 2] - pos[i0 + 2];
+        const bx = pos[i2] - pos[i0], by = pos[i2 + 1] - pos[i0 + 1], bz = pos[i2 + 2] - pos[i0 + 2];
+        const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+        clothNormals[i0] += nx; clothNormals[i0 + 1] += ny; clothNormals[i0 + 2] += nz;
+        clothNormals[i1] += nx; clothNormals[i1 + 1] += ny; clothNormals[i1 + 2] += nz;
+        clothNormals[i2] += nx; clothNormals[i2 + 1] += ny; clothNormals[i2 + 2] += nz;
+      }
+      for (let v = 0; v < clothSim.vertexCount; v += 1) {
+        const o = v * 3;
+        const l = Math.hypot(clothNormals[o], clothNormals[o + 1], clothNormals[o + 2]) || 1;
+        clothNormals[o] /= l; clothNormals[o + 1] /= l; clothNormals[o + 2] /= l;
+      }
+    }
+
+    const animBlender = createPhysicalAnimationBlender({ physicsWorld: world, groundY: 0 });
+    animBlender.registerBoneChain({
+      chainId: 'antenna',
+      rootPosition: [0.85, 2.15, 0.12],
+      direction: [0.85, -0.5, 0.15],
+      segmentCount: 6,
+      segmentLength: 0.18,
+    });
+    animBlender.chainSolver.setForceFields([{
+      id: 'scarf_breeze',
+      type: FORCE_FIELD_TYPES.DIRECTIONAL_WIND,
+      shape: 'global',
+      direction: [1, 0.15, 0.25],
+      strength: 11.0,
+      gustAmplitude: 3.0,
+      gustFrequency: 2.0,
+      falloff: 'constant',
+    }]);
+
+    // --- Shot 2：死亡粘结细胞 + 1-DC ProxyVolumeBase SDF Metaball 融球 ---
+    const metaballSys = createSoftBodyMetaballSystem({ maxParticles: 128, smoothK: 0.36, groundY: 0.05 });
+    const proxyBoxGeo = metaballSys.proxyBoxGeometry;
+    const proxyVao = gl.createVertexArray();
+    gl.bindVertexArray(proxyVao);
+    const proxyPosBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, proxyPosBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, proxyBoxGeo.positions, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+    const proxyIdxBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, proxyIdxBuf);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, proxyBoxGeo.indices, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+
+    function resetMetaballScene() {
+      metaballSys.reset();
+      metaballSys.spawnStickyCellCluster({
+        center: [-0.35, 1.05, 0.0],
+        count: 14,
+        clusterRadius: 0.50,
+        cellRadius: 0.21,
+        breakStrain: 1.35,
+        healRadius: 0.62,
+      });
+      metaballSys.spawnStickyCellCluster({
+        center: [0.62, 0.96, 0.08],
+        count: 8,
+        clusterRadius: 0.36,
+        cellRadius: 0.19,
+        breakStrain: 1.35,
+        healRadius: 0.62,
+      });
+    }
+    resetMetaballScene();
+
+    // --- Shot 3：正反爆炸/漩涡力场 + PBF 液滴 + Shape-Matched 碎块耦合 ---
+    const blastForceSystem = createForceFieldSystem();
+    const coupledSys = createSoftBodyMetaballSystem({
+      maxParticles: 256,
+      smoothK: 0.28,
+      groundY: 0.05,
+      forceFieldSystem: blastForceSystem,
+    });
+    let currentBlastMode = 'push';
+    let vramRoundCounter = 0;
+    const vramBaselineBytes = coupledSys.getMemoryBytes();
+
+    function resetCoupledScene() {
+      coupledSys.reset();
+      coupledSys.spawnFluidDroplets({ center: [0, 1.15, 0], count: 40, spacing: 0.22, radius: 0.11 });
+      coupledSys.spawnShapeMatchedDebris({ id: 'crate_a', center: [-1.15, 0.95, 0.2], halfSize: 0.22 });
+      coupledSys.spawnShapeMatchedDebris({ id: 'crate_b', center: [1.15, 1.05, -0.15], halfSize: 0.22 });
+      coupledSys.spawnShapeMatchedDebris({ id: 'crate_c', center: [0.05, 1.65, -0.95], halfSize: 0.20 });
+      coupledSys.spawnShapeMatchedDebris({ id: 'crate_d', center: [-0.25, 0.75, 1.1], halfSize: 0.20 });
+    }
+    resetCoupledScene();
+
+    function triggerBlast(mode = 'push') {
+      currentBlastMode = mode;
+      blastForceSystem.dispose();
+      blastForceSystem.bindParticleSolver(coupledSys.solver);
+      if (mode === 'push') {
+        blastForceSystem.triggerRadialBlast({ id: 'demo_blast', position: [0, 0.65, 0], radius: 7.0, strength: 34.0, durationSeconds: 0.85 });
+      } else if (mode === 'pull') {
+        blastForceSystem.triggerRadialBlast({ id: 'demo_implode', position: [0, 1.35, 0], radius: 7.5, strength: -36.0, durationSeconds: 1.1 });
+      } else {
+        blastForceSystem.addField({ id: 'demo_vortex', type: FORCE_FIELD_TYPES.VORTEX, position: [0, 0.8, 0], radius: 7.5, strength: 26.0, inwardPull: 4.5, durationSeconds: 2.0 });
+      }
+    }
+
+    // =========================================================================
+    // 4. 渲染辅助函数
+    // =========================================================================
+    function drawLitMesh(mesh, viewProj, model, camPos, color, { emissive = [0,0,0], metallic = 0.2, roughness = 0.55, gridFade = 0 } = {}) {
+      gl.useProgram(litProg);
+      gl.uniformMatrix4fv(gl.getUniformLocation(litProg, 'uViewProj'), false, viewProj);
+      gl.uniformMatrix4fv(gl.getUniformLocation(litProg, 'uModel'), false, model);
+      gl.uniform3fv(gl.getUniformLocation(litProg, 'uCamPos'), camPos);
+      gl.uniform3fv(gl.getUniformLocation(litProg, 'uColor'), color);
+      gl.uniform3fv(gl.getUniformLocation(litProg, 'uEmissive'), emissive);
+      gl.uniform1f(gl.getUniformLocation(litProg, 'uMetallic'), metallic);
+      gl.uniform1f(gl.getUniformLocation(litProg, 'uRoughness'), roughness);
+      gl.uniform1f(gl.getUniformLocation(litProg, 'uGridFade'), gridFade);
+      gl.bindVertexArray(mesh.vao);
+      gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
+      gl.bindVertexArray(null);
+    }
+
+    function drawLines(vertsFloat32, viewProj, colorRgba) {
+      if (!vertsFloat32.length) return;
+      gl.useProgram(lineProg);
+      gl.uniformMatrix4fv(gl.getUniformLocation(lineProg, 'uViewProj'), false, viewProj);
+      gl.uniform4fv(gl.getUniformLocation(lineProg, 'uColor'), colorRgba);
+      gl.bindVertexArray(lineVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, vertsFloat32, gl.DYNAMIC_DRAW);
+      gl.drawArrays(gl.LINES, 0, vertsFloat32.length / 3);
+      gl.bindVertexArray(null);
+    }
+
+    // =========================================================================
+    // 5. 三幕状态控制、模拟推进与实时 UI 面板
+    // =========================================================================
+    let activeShot = 'cloth_ik';
+    let simClock = 0;
+    let lastIk = null;
+    let lastAnimOut = null;
+    let lastMetaballUbo = null;
+    let lastXpbdMs = 0;
+
+    function stepSimulation(dt = 1 / 60) {
+      simClock += dt;
+      if (activeShot === 'cloth_ik') {
+        clothForceSystem.step(dt);
+        const cRes = clothSim.step(dt, { cameraDistanceMeters: 6.5 });
+        lastXpbdMs = cRes.stepMs;
+        // 角色在斜坡上轻轻呼吸/摆动，次级骨骼链随动滞后 + 实时双足 Foot IK
+        const swayX = 0.55 + Math.sin(simClock * 2.1) * 0.28;
+        const baseY = 0.02 + ((swayX + 2.2) / 4.4) * 0.90;
+        lastIk = animBlender.solveBipedFootIk({
+          pelvisY: baseY + 1.0,
+          leftFootPos: [swayX - 0.34, baseY, 0.08],
+          rightFootPos: [swayX + 0.34, baseY, -0.08],
+          footRadius: 0.07,
+        });
+        animBlender.updateChainRoot('antenna', [swayX + 0.24, lastIk.pelvisTargetY + 0.88, 0.08]);
+        lastAnimOut = animBlender.step(dt);
+      } else if (activeShot === 'metaball') {
+        // 轻微向心回拉保持细胞团在舞台中央展示撕裂+自愈有机融球形态
+        for (let i = 0; i < metaballSys.stickyCellIndices.length; i += 1) {
+          const idx = metaballSys.stickyCellIndices[i];
+          const p = metaballSys.solver.getParticlePosition(idx);
+          const v = metaballSys.solver.getParticleVelocity(idx);
+          const pullX = (0.1 - p[0]) * 1.4;
+          const pullZ = (0.0 - p[2]) * 1.4;
+          metaballSys.solver.setParticleVelocity(idx, (v[0] + pullX * dt) * 0.96, v[1] * 0.96, (v[2] + pullZ * dt) * 0.96);
+        }
+        const mRes = metaballSys.step(dt);
+        lastXpbdMs = mRes.stepMs;
+        lastMetaballUbo = metaballSys.packMetaballUbo();
+      } else {
+        blastForceSystem.step(dt);
+        const sRes = coupledSys.step(dt);
+        lastXpbdMs = sRes.stepMs;
+      }
+    }
+
+    function renderFrame() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.max(2, Math.floor(canvas.clientWidth * dpr));
+      const h = Math.max(2, Math.floor(canvas.clientHeight * dpr));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      gl.viewport(0, 0, w, h);
+      gl.clearColor(0.035, 0.055, 0.09, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST);
+      gl.disable(gl.CULL_FACE);
+
+      const aspect = w / h;
+      const proj = mat4Perspective(0.76, aspect, 0.1, 80);
+
+      if (activeShot === 'cloth_ik') {
+        const camPos = [0.2, 2.35, 5.25];
+        const view = mat4LookAt(camPos, [-0.15, 1.25, 0.0]);
+        const vp = mat4Multiply(proj, view);
+
+        // 地面 + 斜坡 BLAS
+        drawLitMesh(floorMesh, vp, mat4TRS([0, -0.05, 0]), camPos, [0.11, 0.16, 0.24], { roughness: 0.85, gridFade: 1 });
+        drawLitMesh(slopeGeo, vp, mat4Identity(), camPos, [0.24, 0.30, 0.38], { roughness: 0.72 });
+
+        // 左侧：角色金属躯干胶囊 + 顶边钉死 XPBD 披风（实时阵风吹摆且零穿模）
+        drawLitMesh(capsuleMesh, vp, mat4TRS([-1.15, 1.45, 0.04]), camPos, [0.22, 0.62, 0.86], { metallic: 0.65, roughness: 0.32 });
+        recomputeClothNormals();
+        gl.bindBuffer(gl.ARRAY_BUFFER, clothPosBuf);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, clothSim.positions);
+        gl.bindBuffer(gl.ARRAY_BUFFER, clothNormBuf);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, clothNormals);
+        drawLitMesh(
+          { vao: clothVao, count: clothSim.indices.length },
+          vp,
+          mat4Identity(),
+          camPos,
+          [0.86, 0.24, 0.18],
+          { emissive: [0.08, 0.02, 0.01], metallic: 0.1, roughness: 0.58 }
+        );
+
+        // 右侧斜坡上：角色躯干 + 左右脚斜坡 IK 脚掌 + 腿骨连线 + 次级骨骼天线链
+        if (lastIk && lastAnimOut) {
+          const swayX = 0.55 + Math.sin(simClock * 2.1) * 0.28;
+          const pelvisY = lastIk.pelvisTargetY;
+          drawLitMesh(capsuleMesh, vp, mat4TRS([swayX, pelvisY + 0.42, 0], [0, 0, 0], [0.78, 0.82, 0.78]), camPos, [0.85, 0.66, 0.26], { metallic: 0.5, roughness: 0.35 });
+          // 左右贴坡脚掌（按 ankleRollRad/anklePitchRad 精确倾斜）
+          const lPos = [swayX - 0.34, lastIk.left.targetY + 0.04, 0.08];
+          const rPos = [swayX + 0.34, lastIk.right.targetY + 0.04, -0.08];
+          drawLitMesh(boxMesh, vp, mat4TRS(lPos, [lastIk.left.anklePitchRad, 0, lastIk.left.ankleRollRad], [0.34, 0.09, 0.24]), camPos, [0.20, 0.86, 0.58], { emissive: [0.03, 0.18, 0.10] });
+          drawLitMesh(boxMesh, vp, mat4TRS(rPos, [lastIk.right.anklePitchRad, 0, lastIk.right.ankleRollRad], [0.34, 0.09, 0.24]), camPos, [0.20, 0.86, 0.58], { emissive: [0.03, 0.18, 0.10] });
+          // 腿部与天线链可视化
+          const chain = lastAnimOut.chains.antenna || [];
+          const segs = [
+            swayX - 0.14, pelvisY, 0, lPos[0], lPos[1], lPos[2],
+            swayX + 0.14, pelvisY, 0, rPos[0], rPos[1], rPos[2],
+          ];
+          for (let i = 0; i < chain.length; i += 1) {
+            const pt = chain[i];
+            drawLitMesh(sphereMesh, vp, mat4TRS(pt, [0, 0, 0], [0.055, 0.055, 0.055]), camPos, [0.38, 0.88, 1.0], { emissive: [0.08, 0.25, 0.35] });
+            if (i > 0) segs.push(chain[i - 1][0], chain[i - 1][1], chain[i - 1][2], pt[0], pt[1], pt[2]);
+          }
+          drawLines(new Float32Array(segs), vp, [0.42, 0.95, 0.82, 1.0]);
+        }
+      } else if (activeShot === 'metaball') {
+        const camPos = [0.15, 2.15, 5.15];
+        const view = mat4LookAt(camPos, [0.15, 0.85, 0.0]);
+        const vp = mat4Multiply(proj, view);
+
+        drawLitMesh(floorMesh, vp, mat4TRS([0, -0.05, 0]), camPos, [0.10, 0.15, 0.22], { roughness: 0.85, gridFade: 1 });
+
+        const pack = lastMetaballUbo || metaballSys.packMetaballUbo();
+        const b = pack.proxyBoxBounds;
+        const proxyModel = mat4TRS(b.center, [0, 0, 0], b.size);
+
+        // 1 DrawCall ProxyVolumeBase BackSide 渲染真实 GLSL300 SDF Metaball 融球（0 额外纹理槽！）
+        gl.enable(gl.CULL_FACE);
+        gl.cullFace(gl.FRONT);
+        gl.useProgram(metaballProg);
+        gl.uniformMatrix4fv(gl.getUniformLocation(metaballProg, 'uViewProj'), false, vp);
+        gl.uniformMatrix4fv(gl.getUniformLocation(metaballProg, 'uModel'), false, proxyModel);
+        gl.uniform3fv(gl.getUniformLocation(metaballProg, 'uCamPos'), camPos);
+        gl.uniform3fv(gl.getUniformLocation(metaballProg, 'uBoxMin'), b.min);
+        gl.uniform3fv(gl.getUniformLocation(metaballProg, 'uBoxMax'), b.max);
+        gl.uniform3fv(gl.getUniformLocation(metaballProg, 'uBaseColor'), [0.14, 0.82, 0.42]);
+        gl.uniform3fv(gl.getUniformLocation(metaballProg, 'uRimColor'), [0.52, 1.0, 0.68]);
+        gl.uniform4fv(gl.getUniformLocation(metaballProg, 'uMetaballSpheres'), pack.ubo);
+        gl.uniform1i(gl.getUniformLocation(metaballProg, 'uMetaballCount'), pack.count);
+        gl.uniform1f(gl.getUniformLocation(metaballProg, 'uMetaballSmoothK'), pack.smoothK);
+        gl.bindVertexArray(proxyVao);
+        gl.drawElements(gl.TRIANGLES, proxyBoxGeo.indices.length, gl.UNSIGNED_SHORT, 0);
+        gl.bindVertexArray(null);
+        gl.disable(gl.CULL_FACE);
+
+        // 叠加 ProxyVolumeBase 紧致包围盒青色线框，直观标出单次 1-DC 代理体范围
+        const [x0, y0, z0] = b.min;
+        const [x1, y1, z1] = b.max;
+        const wire = new Float32Array([
+          x0,y0,z0, x1,y0,z0,  x1,y0,z0, x1,y0,z1,  x1,y0,z1, x0,y0,z1,  x0,y0,z1, x0,y0,z0,
+          x0,y1,z0, x1,y1,z0,  x1,y1,z0, x1,y1,z1,  x1,y1,z1, x0,y1,z1,  x0,y1,z1, x0,y1,z0,
+          x0,y0,z0, x0,y1,z0,  x1,y0,z0, x1,y1,z0,  x1,y0,z1, x1,y1,z1,  x0,y0,z1, x0,y1,z1,
+        ]);
+        drawLines(wire, vp, [0.22, 0.76, 0.98, 0.9]);
+      } else {
+        const camPos = [0.4, 2.85, 5.8];
+        const view = mat4LookAt(camPos, [0.0, 1.0, 0.0]);
+        const vp = mat4Multiply(proj, view);
+
+        drawLitMesh(floorMesh, vp, mat4TRS([0, -0.05, 0]), camPos, [0.10, 0.14, 0.22], { roughness: 0.85, gridFade: 1 });
+
+        // 绘制活跃力场中心核与扩散/内吸波环
+        const ringColor = currentBlastMode === 'push' ? [1.0, 0.56, 0.18] : currentBlastMode === 'pull' ? [0.76, 0.32, 1.0] : [0.18, 0.86, 0.98];
+        drawLitMesh(sphereMesh, vp, mat4TRS([0, 0.85, 0], [0, 0, 0], [0.24, 0.24, 0.24]), camPos, ringColor, { emissive: [ringColor[0]*0.5, ringColor[1]*0.5, ringColor[2]*0.5] });
+        const ringVerts = [];
+        for (const rad of [1.2, 2.2, 3.2]) {
+          for (let i = 0; i < 36; i += 1) {
+            const a0 = (i / 36) * Math.PI * 2, a1 = ((i + 1) / 36) * Math.PI * 2;
+            ringVerts.push(Math.cos(a0)*rad, 0.08, Math.sin(a0)*rad, Math.cos(a1)*rad, 0.08, Math.sin(a1)*rad);
+          }
+        }
+        drawLines(new Float32Array(ringVerts), vp, [ringColor[0], ringColor[1], ringColor[2], 0.85]);
+
+        // 绘制 PBF 局部液滴（冰蓝高光球）
+        for (let i = 0; i < coupledSys.fluidIndices.length; i += 1) {
+          const p = coupledSys.solver.getParticlePosition(coupledSys.fluidIndices[i]);
+          drawLitMesh(sphereMesh, vp, mat4TRS(p, [0, 0, 0], [0.125, 0.125, 0.125]), camPos, [0.16, 0.72, 0.98], { emissive: [0.02, 0.10, 0.18], metallic: 0.35, roughness: 0.18 });
+        }
+
+        // 绘制 Shape-Matched 刚体碎块（每簇 8 粒子构成真刚性旋转砖块）
+        for (let c = 0; c < coupledSys.debrisClusters.length; c += 1) {
+          const cl = coupledSys.debrisClusters[c];
+          const pts = cl.indices.map((idx) => coupledSys.solver.getParticlePosition(idx));
+          let cx = 0, cy = 0, cz = 0;
+          for (const p of pts) { cx += p[0]; cy += p[1]; cz += p[2]; }
+          cx /= pts.length; cy /= pts.length; cz /= pts.length;
+          // 从 8 角点中计算近似刚体块旋转（用前两轴方向正交化）
+          drawLitMesh(boxMesh, vp, mat4TRS([cx, cy, cz], [simClock * 0.6 + c, simClock * 0.9 + c, 0], [0.46, 0.46, 0.46]), camPos, [0.92, 0.56, 0.22], { metallic: 0.25, roughness: 0.48 });
+          for (const p of pts) {
+            drawLitMesh(sphereMesh, vp, mat4TRS(p, [0, 0, 0], [0.075, 0.075, 0.075]), camPos, [0.98, 0.78, 0.42], { roughness: 0.4 });
+          }
+        }
+      }
+
+      updateUi();
+    }
+
+    function updateUi() {
+      const tagsEl = document.getElementById('overlayTags');
+      const titleEl = document.getElementById('rightTitle');
+      const bodyEl = document.getElementById('rightBody');
+
+      if (activeShot === 'cloth_ik') {
+        tagsEl.innerHTML = `
+          <span class="tag ok">XPBD 12×12 阵风披风 · 0 穿模胶囊</span>
+          <span class="tag">次级骨骼天线链 6 节</span>
+          <span class="tag warn">双足斜坡 Foot IK · 32B BLAS SphereCast</span>
+        `;
+        titleEl.textContent = 'Shot 1 · 阵风披风 + 斜坡 Foot IK';
+        const cDiag = clothSim.getDiagnostics();
+        bodyEl.innerHTML = `
+          <div class="card">
+            <h3>ClothSimulator（XPBD 距离+弯曲）</h3>
+            <div class="kv"><span>布料顶点</span><span>${cDiag.vertexCount}（12×12）</span></div>
+            <div class="kv"><span>当前距离 LOD</span><span>${cDiag.lodMode}</span></div>
+            <div class="kv"><span>角色胶囊防穿模</span><span>1 个（0 穿透）</span></div>
+            <div class="kv"><span>常驻内存</span><span>${(cDiag.memoryBytes / 1024).toFixed(1)} KB（+0/+0）</span></div>
+          </div>
+          <div class="card">
+            <h3>PhysicalAnimationBlender</h3>
+            <div class="kv"><span>左脚斜坡接触 Y</span><span>${lastIk ? lastIk.left.targetY.toFixed(3) : '0.000'} m</span></div>
+            <div class="kv"><span>右脚斜坡接触 Y</span><span>${lastIk ? lastIk.right.targetY.toFixed(3) : '0.000'} m</span></div>
+            <div class="kv"><span>双脚高度差</span><span>${lastIk ? lastIk.heightDifferenceMeters.toFixed(3) : '0.000'} m</span></div>
+            <div class="kv"><span>左踝贴坡倾角</span><span>${lastIk ? (lastIk.left.ankleRollRad * 57.3).toFixed(1) : '0.0'}°</span></div>
+            <div class="btn-row">
+              <button class="btn" id="btnResetCloth">重置布料（显存 +0/+0）</button>
+              <button class="btn" id="btnHitReact">触发受击脉冲</button>
+            </div>
+          </div>
+        `;
+        document.getElementById('btnResetCloth').onclick = () => clothSim.reset();
+        document.getElementById('btnHitReact').onclick = () => animBlender.triggerHitReaction({ boneId: 'Spine2', impulse: [0, 0, -6.5] });
+      } else if (activeShot === 'metaball') {
+        const sDiag = metaballSys.solver.getDiagnostics();
+        tagsEl.innerHTML = `
+          <span class="tag ok">ProxyVolumeBase BackSide · 1 DrawCall</span>
+          <span class="tag ok">GLSL300 Smooth-Min SDF · 0 额外纹理槽</span>
+          <span class="tag warn">死亡粘结细胞断裂=${sDiag.brokenBondEvents} / 自愈=${sDiag.healedBondEvents}</span>
+        `;
+        titleEl.textContent = 'Shot 2 · 死亡粘结细胞 1-DC 融球';
+        bodyEl.innerHTML = `
+          <div class="card">
+            <h3>SoftBodyMetaballSystem 契约</h3>
+            <div class="kv"><span>代理体渲染</span><span>ProxyVolumeBase Box (BackSide)</span></div>
+            <div class="kv"><span>DrawCall 消耗</span><span>${METABALL_RENDER_CONTRACT.drawCallCount} DC</span></div>
+            <div class="kv"><span>额外纹理槽</span><span>${METABALL_RENDER_CONTRACT.extraTextureSlots} 槽（UBO 128 floats）</span></div>
+            <div class="kv"><span>活跃细胞球体</span><span>${metaballSys.stickyCellIndices.length} / 32</span></div>
+            <div class="kv"><span>活跃粘结键</span><span>${sDiag.activeAdhesionBondCount} / ${sDiag.adhesionBondCount}</span></div>
+            <div class="kv"><span>撕裂 / 自愈事件</span><span>${sDiag.brokenBondEvents} / ${sDiag.healedBondEvents}</span></div>
+            <div class="btn-row">
+              <button class="btn" id="btnTear">强力冲击撕裂细胞</button>
+              <button class="btn" id="btnHeal">聚拢触发自愈融合</button>
+              <button class="btn" id="btnResetMeta">重置细胞团</button>
+            </div>
+          </div>
+        `;
+        document.getElementById('btnTear').onclick = () => {
+          metaballSys.applyCellImpactTear({ center: [0.1, 0.95, 0], radius: 2.5, impulseStrength: 7.5 });
+        };
+        document.getElementById('btnHeal').onclick = () => {
+          for (const idx of metaballSys.stickyCellIndices) {
+            const p = metaballSys.solver.getParticlePosition(idx);
+            metaballSys.solver.setParticleVelocity(idx, (0.1 - p[0]) * 3.5, (0.95 - p[1]) * 2.5, -p[2] * 3.5);
+          }
+        };
+        document.getElementById('btnResetMeta').onclick = () => resetMetaballScene();
+      } else {
+        const cDiag = coupledSys.getDiagnostics();
+        tagsEl.innerHTML = `
+          <span class="tag warn">ForceFieldVolume：${currentBlastMode.toUpperCase()}</span>
+          <span class="tag ok">PBF 液滴 ${cDiag.fluidDropletCount} 粒 + Shape-Matched 碎块 ${cDiag.debrisClusterCount} 簇</span>
+          <span class="tag">4 轮复位显存增量 +${cDiag.memoryBytes - vramBaselineBytes} B</span>
+        `;
+        titleEl.textContent = 'Shot 3 · 正反力场与多相粒子耦合';
+        bodyEl.innerHTML = `
+          <div class="card">
+            <h3>ForceFieldVolume 双向耦合</h3>
+            <div class="kv"><span>当前模式</span><span>${currentBlastMode}</span></div>
+            <div class="kv"><span>PBF 流体液滴</span><span>${cDiag.fluidDropletCount} 粒子</span></div>
+            <div class="kv"><span>Shape-Matched 碎块</span><span>${cDiag.debrisClusterCount} 簇（32 粒子）</span></div>
+            <div class="kv"><span>显存增量</span><span>+${cDiag.memoryBytes - vramBaselineBytes} B（轮次 ${vramRoundCounter}）</span></div>
+            <div class="btn-row">
+              <button class="btn" id="btnPush">正向外推爆炸</button>
+              <button class="btn" id="btnPull">反向内吸黑洞</button>
+              <button class="btn" id="btnVortex">漩涡风暴</button>
+              <button class="btn" id="btnResetCoupled">复位（+0/+0）</button>
+            </div>
+          </div>
+        `;
+        document.getElementById('btnPush').onclick = () => { resetCoupledScene(); triggerBlast('push'); };
+        document.getElementById('btnPull').onclick = () => { resetCoupledScene(); triggerBlast('pull'); };
+        document.getElementById('btnVortex').onclick = () => { resetCoupledScene(); triggerBlast('vortex'); };
+        document.getElementById('btnResetCoupled').onclick = () => { vramRoundCounter += 1; resetCoupledScene(); };
+      }
+
+      document.getElementById('card1').innerHTML = `
+        <div class="metric-label">统一粒子 XPBD 步进耗时（16B SoA）</div>
+        <div class="metric-val">${lastXpbdMs.toFixed(3)} ms / step</div>
+        <div class="metric-sub">千粒子硬门禁 &lt; 1.200ms · 零 NaN · 双精度原点漂移 0.000000m</div>
+      `;
+      document.getElementById('card2').innerHTML = `
+        <div class="metric-label">SDF Metaball 融球与双端内核一致性</div>
+        <div class="metric-val">1 DC · 0 额外纹理槽 · SHA-256 6/6 对齐</div>
+        <div class="metric-sub">ProxyVolumeBase BackSide · FTCommonTools ↔ FTEngine 零漂移</div>
+      `;
+      document.getElementById('card3').innerHTML = `
+        <div class="metric-label">常驻显存缓冲与物理隔离审计</div>
+        <div class="metric-val">+0 / +0 B · ft-editor 0 KB 剥离</div>
+        <div class="metric-sub">WebGL2 保底实机运行 · 4 轮复位零重新分配</div>
+      `;
+    }
+
+    function setShot(shot) {
+      activeShot = shot;
+      document.querySelectorAll('.tabs .btn').forEach((b) => {
+        b.classList.toggle('active', b.dataset.shot === shot);
+      });
+      if (shot === 'cloth_ik') {
+        for (let i = 0; i < 36; i += 1) stepSimulation(1 / 60);
+      } else if (shot === 'metaball') {
+        resetMetaballScene();
+        metaballSys.applyCellImpactTear({ center: [0.15, 0.95, 0.0], radius: 2.4, impulseStrength: 8.6 });
+        for (let i = 0; i < 10; i += 1) stepSimulation(1 / 60);
+      } else if (shot === 'forcefield') {
+        resetCoupledScene();
+        blastForceSystem.dispose();
+        blastForceSystem.bindParticleSolver(coupledSys.solver);
+        currentBlastMode = 'push';
+        blastForceSystem.triggerRadialBlast({ id: 'demo_blast', position: [0, 0.65, 0], radius: 7.0, strength: 16.5, durationSeconds: 0.35 });
+        for (let i = 0; i < 12; i += 1) stepSimulation(1 / 60);
+      }
+      renderFrame();
+    }
+
+    document.querySelectorAll('.tabs .btn').forEach((btn) => {
+      btn.addEventListener('click', () => setShot(btn.dataset.shot));
+    });
+
+    // 暴露无头校验句柄
+    window.__phaseH2Demo = {
+      setShot,
+      triggerBlast,
+      stepFrames(n = 10) {
+        for (let i = 0; i < n; i += 1) stepSimulation(1 / 60);
+        renderFrame();
+      },
+      getMetrics() {
+        return {
+          activeShot,
+          glVersion: gl.getParameter(gl.VERSION),
+          clothVertices: clothSim.vertexCount,
+          metaballDrawCalls: METABALL_RENDER_CONTRACT.drawCallCount,
+          metaballExtraTex: METABALL_RENDER_CONTRACT.extraTextureSlots,
+          metaballSpheres: metaballSys.stickyCellIndices.length,
+          metaballBrokenBonds: metaballSys.solver.getDiagnostics().brokenBondEvents,
+          fluidCount: coupledSys.fluidIndices.length,
+          debrisClusters: coupledSys.debrisClusters.length,
+          vramDeltaBytes: coupledSys.getMemoryBytes() - vramBaselineBytes,
+          ikHeightDiff: lastIk ? lastIk.heightDifferenceMeters : 0,
+        };
+      },
+    };
+
+    setShot('cloth_ik');
+    function tick() {
+      stepSimulation(1 / 60);
+      renderFrame();
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

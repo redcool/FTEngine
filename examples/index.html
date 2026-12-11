@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>FTEngine 全模块实机演示大厅（Demo Hub · 28 Demos）</title>
+  <title>FTEngine 全模块实机演示大厅（Demo Hub · 29 Demos）</title>
   <style>
     :root {
       color-scheme: dark;
@@ -139,11 +139,16 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.0.1.29 · 28 个实机 Demo · 125/125 单测全绿</span>
+      <span class="badge">v0.0.1.30 · 29 个实机 Demo · 132/132 单测全绿</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~50 · Phase A → H1）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~50 · Phase A → H2）</h2>
     <div class="grid">
+      <a class="card" href="./physics-phase-h2-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">Phase H2 · XPBD 统一粒子（布料 + 死亡粘结细胞 SDF 融球 + 力场 + 物理动画 IK）</span><span class="ver">v0.0.1.30</span></div>
+        <p class="desc">16B SoA XPBD 统一粒子求解器驱动：阵风披风胶囊防穿模、死亡粘结细胞断裂自愈 + 1 DC ProxyVolume SDF 融球、正反爆炸/漩涡力场耦合 PBF 液滴与 Shape-Matched 碎块、次级骨骼弹簧与双足斜坡 Foot IK。</p>
+        <div class="path">examples/physics-phase-h2-demo.html</div>
+      </a>
       <a class="card" href="./physics-phase-h1-demo.html" target="_blank">
         <div class="card-top"><span class="card-title">Phase H1 · 32B Flat BVH 弹簧臂 0 穿面 + 屏门 Dither + 3D 箭头直拖 Gizmo</span><span class="ver">v0.0.1.29</span></div>
         <p class="desc">PhysicsWorld 合流统一空间宽相、32B BLAS TriangleFlatBvh 360° 0 穿面 SphereCast 弹簧臂、IGN/BlueNoise64 屏门 Dither 与 FTEditor 3D 实心圆锥箭头直拖 Gizmo。</p>

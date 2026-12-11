@@ -18,7 +18,7 @@
 
 | 构件目录 | 职责定位 | 状态 |
 | --- | --- | --- |
-| `physics/` | 决策 #50 Phase H1 正式统一运行期物理目录（与 `FTCommonTools/physics-core/` `v0.0.1.27` 比特对齐，合流 `UnifiedSceneSpatialIndex` 静态 32B TLAS→BLAS `TriangleFlatBvh` + 动态 4m/16m/64m 网格，废除旧 8m 重复网格：`CameraSpringArm` 360° 0 穿面 `<0.15ms` 弹簧臂 + `CameraOcclusionDitherController` + 10 组碰撞分层矩阵 + 物理材质 + 60Hz 定长步进；原 `physics-kit/` 保留薄重导出兼容） | 已交付待 `PM_Ops` 验收（`v0.0.1.29` / `T-20261210-018`） |
+| `physics/` | 决策 #50 Phase H1~H2 正式统一运行期物理目录（与 `FTCommonTools/physics-core/` `v0.0.1.28` 通过 SHA-256 比特对齐，合流 `UnifiedSceneSpatialIndex` 静态 32B TLAS→BLAS `TriangleFlatBvh` + 动态 4m/16m/64m 网格：`CameraSpringArm` 360° 0 穿面 + `CameraOcclusionDitherController` + 16B SoA `XpbdParticleSolver` 统一粒子引擎 + `ForceFieldVolume` 正反爆炸/漩涡/风场 + `ClothSimulator` + `SoftBodyMetaballSystem` 死亡粘结细胞 1-DC SDF 融球/PBF 液滴/Shape-Matched 碎块 + `PhysicalAnimationBlender` 物理动画与斜坡 Foot IK） | 已交付待 `PM_Ops` 验收（`v0.0.1.30` / `T-20261210-019`） |
 | `sky-environment/` | 决策 #48 大世界渲染增强 Phase G1~G2 收官独立运行期环境渲染构件（`ProceduralSkyAndClouds` 顶点散射 + `0.032/0.06` 1-Tap 3D 远景云；`SphericalHarmonicsCore` 精确立体角确定性积分 + `SH9_Irradiance` 112B & `SH16_Radiance` 192B 双模式 + Hanning 抗振铃 + CPU 线性预混；`EnvironmentProbeSystem` 统一 IBL+SH 单盒双控 + Top-2 探针混合/Box Projection + 分帧 `64²/128²` PMREM 烘焙 4 轮显存 `+0/+0` + Phase E 室内可读底光保护） | 已验收基线（`v0.0.1.28` / `f6daad7` / `T-20261210-014`） |
 | `box-render/` | 统一中后期代理体家族（`ProxyVolumeBase` 全家族每帧 1 次共享 `Color+Depth`、`Quad` 3 顶点全屏大三角 `frustumCulled=false`、`Box`/`Sphere` `BackSide` + 球体省像素 `>=35%`）+ `BoxLighting` + `BoxPostEffects` + Phase F3/G1 `BoxSceneFog`（`DualTiling` 2 层纹理域扭曲 `COUNT=1` 省 70%+ 开销 / `HybridRaymarch` 3~4 步混合 / `ClassicRaymarch` 三档统一内核 + `128²` 无缝程序化雾噪声 + `AdvectDecay` 劈雾回笼 + `WarFog` + 提灯散射 + 防血条穿帮）+ `BoxDecal` 延迟贴花池 | 已升级待 `PM_Ops` 验收（`v0.0.1.27` / `T-20261210-013`） |
 | `gpu-driven-render/` | WebGPU GPU-Driven 软件 Meshlet 完整管线 + Phase D 二级 Compute 剔除（`TwoStageBvhMeshletCuller` 消费 32B `StaticFlatBvh` → 幸存实例展开 Meshlet + Two-Phase 零闪帧补画）与 WebGL2 保底轨（`SoftwareOccluderRasterizer` Top 20~50 大墙体 `128×64` 软光栅直喂 `HiZOcclusionPyramid`，城墙后剔除率 `>= 55%`）+ `PrefabGpuDrivenBridge`、`BoxRender`/WBOIT 与千人群怪 `anim-texture` 蒙皮 | 已验收基线（`v0.0.1.19` / `8fc194e` / `T-20261209-019`） |
@@ -48,16 +48,18 @@
 ## 验证
 
 ```powershell
-# 运行全部纯逻辑与契约 Node 单元测试（28 份测试文件：含大世界架构 Phase A~G2 与 FTEditor v2.0 Stage 1~3）
-node --test .\box-render\BoxRender.test.mjs .\gpu-driven-render\GpuDrivenRender.test.mjs .\gpu-driven-render\PrefabGpuDrivenBridge.test.mjs .\vfx-runtime\VfxRuntime.test.mjs .\physics-kit\tests\PhysicsKit.test.mjs .\ai-kit\tests\AiKit.test.mjs .\splitscreen-ui-timeline\tests\SplitScreenUiTimeline.test.mjs .\tests\FtEditor.test.mjs .\tests\FtEditorV2Stage1.test.mjs .\tests\FtEditorV2Stage2.test.mjs .\tests\FtEditorV2Stage3.test.mjs .\tests\SkyCloudsAndDualBoxFogPhaseG1.test.mjs .\tests\EnvironmentProbeAndShPhaseG2.test.mjs .\tests\StoryRuntimeAndEditor.test.mjs .\tests\CombatActionsAndOverheadUi.test.mjs .\tests\SceneSpatialAndHierarchicalAi.test.mjs .\tests\FtPbrAndKtx2Runtime.test.mjs .\tests\WorldScalePhaseC.test.mjs .\tests\GrandFinalePhaseD.test.mjs .\tests\InteriorExplorationPhaseE.test.mjs .\tests\TerrainSystemPhaseF1.test.mjs .\tests\InteractiveFieldAndWaterPhaseF2.test.mjs .\tests\FogAndProxyVolumePhaseF3.test.mjs .\character-camera-rig\tests\CharacterCameraRig.test.mjs .\character-controller\CharacterController.test.mjs .\traversal-optics-kit\tests\TraversalOpticsKit.test.mjs .\procedural-assets\tests\ProceduralAssets.test.mjs .\prefab-assembly\PrefabAssembly.test.mjs
+# 运行全部纯逻辑与契约 Node 单元测试（30 份测试文件：含大世界架构 Phase A~H2 与 FTEditor v2.0 Stage 1~3）
+node --test .\box-render\BoxRender.test.mjs .\gpu-driven-render\GpuDrivenRender.test.mjs .\gpu-driven-render\PrefabGpuDrivenBridge.test.mjs .\vfx-runtime\VfxRuntime.test.mjs .\physics-kit\tests\PhysicsKit.test.mjs .\ai-kit\tests\AiKit.test.mjs .\splitscreen-ui-timeline\tests\SplitScreenUiTimeline.test.mjs .\tests\FtEditor.test.mjs .\tests\FtEditorV2Stage1.test.mjs .\tests\FtEditorV2Stage2.test.mjs .\tests\FtEditorV2Stage3.test.mjs .\tests\SkyCloudsAndDualBoxFogPhaseG1.test.mjs .\tests\EnvironmentProbeAndShPhaseG2.test.mjs .\tests\PhysicsPhaseH1SpringArmDitherGizmo.test.mjs .\tests\PhysicsPhaseH2XpbdMetaballClothAnim.test.mjs .\tests\StoryRuntimeAndEditor.test.mjs .\tests\CombatActionsAndOverheadUi.test.mjs .\tests\SceneSpatialAndHierarchicalAi.test.mjs .\tests\FtPbrAndKtx2Runtime.test.mjs .\tests\WorldScalePhaseC.test.mjs .\tests\GrandFinalePhaseD.test.mjs .\tests\InteriorExplorationPhaseE.test.mjs .\tests\TerrainSystemPhaseF1.test.mjs .\tests\InteractiveFieldAndWaterPhaseF2.test.mjs .\tests\FogAndProxyVolumePhaseF3.test.mjs .\character-camera-rig\tests\CharacterCameraRig.test.mjs .\character-controller\CharacterController.test.mjs .\traversal-optics-kit\tests\TraversalOpticsKit.test.mjs .\procedural-assets\tests\ProceduralAssets.test.mjs .\prefab-assembly\PrefabAssembly.test.mjs
 
 # 启动零构建 WebGL2 / WebGPU 浏览器实机验证页（默认端口 4181；访问 / 自动 302 跳转至 /examples/index.html）
 node .\examples\dev-server.mjs
-# 演示导航大厅（全 27 个 Demo 一键直达）：http://127.0.0.1:4181/examples/index.html
+# 演示导航大厅（全 29 个 Demo 一键直达）：http://127.0.0.1:4181/examples/index.html
 
 # 全量 Demo 链接可达性与无头 Chromium 0 报错巡检（ToolsDev 长期承接维护 · 决策 #50）
 node .\tools\audit-demos.mjs
 node .\tools\audit-demos.mjs --chromium --all
+# 大世界物理 Phase H2（XPBD 统一粒子：死亡粘结细胞 1-DC SDF 融球 + 布料 + 力场 + PBF 液滴 + 碎块 + 物理动画 Foot IK）：http://127.0.0.1:4181/examples/physics-phase-h2-demo.html
+# 大世界物理 Phase H1（32B BLAS 弹簧臂 0 穿面 + 屏门 Dither + FTEditor 3D 箭头直拖 Gizmo）：http://127.0.0.1:4181/examples/physics-phase-h1-demo.html
 # 大世界渲染增强 Phase G2 收官（统一 IBL 双探针 + Box Projection + SH9/SH16 对比 + FTEditor 探针盒 Gizmo）：http://127.0.0.1:4181/examples/env-probe-sh-phase-g2-demo.html
 # 大世界渲染增强 Phase G1（Sky1 顶点散射 + 0.032/0.06 1-Tap 远景云 + BoxSceneFog 三档双算法对比）：http://127.0.0.1:4181/examples/sky-clouds-dual-fog-phase-g1-demo.html
 # FTEditor v2.0 Stage 3 收官（5 段 GPU VFX 舞台 + 2.5D AI 导航/FlowField/A* + 动作裁剪 + 样条雾盒/资产/材质球）：http://127.0.0.1:4181/examples/ft-editor-v2-stage3-demo.html

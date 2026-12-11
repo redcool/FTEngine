@@ -1,4 +1,4 @@
-// PhysicsWorld.js — FTEngine 正式统一物理世界门面（Phase H1 · v0.0.1.29）。
+// PhysicsWorld.js — FTEngine 正式统一物理世界门面（Phase H1~H2 · v0.0.1.30）。
 // 核心架构：
 //   1. 合流 Phase A 统一空间底盘 scene-spatial/UnifiedSceneSpatialIndex：
 //      - 静态世界（解析碰撞体 + 32B BLAS TriangleFlatBvh）走 TLAS Flat BVH 剪枝；
@@ -6,7 +6,9 @@
 //   2. 提供全套 Scene Queries（raycast / sphereCast / capsuleCast / overlapSphere / overlapBox / closestPoint）
 //      与 120km/h 高速 CCD（moveAndSlideCapsuleCcd / moveAndSlideObbCcd / sweepProjectile）；
 //   3. 10 组 CollisionLayerMatrix + PhysicsMaterialRegistry + 60Hz FixedTimestepClock + ±100m 三连漂移 0 误差；
-//   4. 独立于 ft-editor/ 外（零 DOM、零 Three.js、零反向依赖），预留 Plugins/rapier3d 按需插件挂载口。
+//   4. Phase H2 子系统编排口（registerSubsystem / stepAll）：统一驱动 ForceFieldVolume / ClothSimulator /
+//      SoftBodyMetaballSystem / PhysicalAnimationBlender 与全局原点漂移联动；
+//   5. 独立于 ft-editor/ 外（零 DOM、零 Three.js、零反向依赖），预留 Plugins/rapier3d 按需插件挂载口。
 
 import {
   SPATIAL_ENTITY_CATEGORIES,
@@ -102,6 +104,7 @@ export function createPhysicsWorld(options = {}) {
 
   const staticColliders = new Map(); // id -> { id, kind: 'shape'|'blas', shape?, blas?, aabb, layer, layerMask, materialId, userData }
   const dynamicBodies = new Map();   // id -> { id, shape, velocity, aabb, layer, layerMask, materialId, userData }
+  const subsystems = new Map();      // name -> { name, instance, owned, order }
   const staticIdByTlasIndex = [];
   let staticTlasDirty = false;
   let staticTlasRebuildCount = 0;
@@ -584,9 +587,65 @@ export function createPhysicsWorld(options = {}) {
     return res;
   }
 
+  function registerSubsystem(name, instance, regOptions = {}) {
+    ensureNotDisposed();
+    if (typeof name !== 'string' || !name.trim()) {
+      throw new Error('registerSubsystem 需要非空字符串 name');
+    }
+    if (!instance || typeof instance !== 'object') {
+      throw new Error(`registerSubsystem(${name}) 需要非空子系统对象`);
+    }
+    const cleanName = name.trim();
+    const entry = {
+      name: cleanName,
+      instance,
+      owned: Boolean(regOptions.owned),
+      order: sanitizeFinite(regOptions.order, subsystems.size),
+    };
+    subsystems.set(cleanName, entry);
+    return entry;
+  }
+
+  function unregisterSubsystem(name) {
+    ensureNotDisposed();
+    return subsystems.delete(name);
+  }
+
+  function getSubsystem(name) {
+    return subsystems.get(name)?.instance || null;
+  }
+
   function stepFixed(frameDeltaSeconds, onFixedStep = null) {
     ensureNotDisposed();
     return clock.step(frameDeltaSeconds, onFixedStep);
+  }
+
+  /**
+   * 固定步长统一编排所有已注册 Phase H2 物理子系统（力场 -> XPBD 粒子/布料/柔体 -> 物理动画）。
+   */
+  function stepAll(frameDeltaSeconds, stepOptions = {}) {
+    ensureNotDisposed();
+    const ordered = Array.from(subsystems.values()).sort((a, b) => a.order - b.order);
+    let lastSubsystemResult = {};
+    const clockResult = clock.step(frameDeltaSeconds, (fixedDt, stepIndex) => {
+      const stepContext = { ...stepOptions, fixedDt, stepIndex };
+      for (let i = 0; i < ordered.length; i += 1) {
+        const { name, instance } = ordered[i];
+        if (typeof instance.step === 'function') {
+          lastSubsystemResult[name] = instance.step(fixedDt, stepContext);
+        } else if (typeof instance.update === 'function') {
+          lastSubsystemResult[name] = instance.update(fixedDt, stepContext);
+        }
+      }
+      if (typeof stepOptions.onFixedStep === 'function') {
+        stepOptions.onFixedStep(fixedDt, stepIndex, lastSubsystemResult);
+      }
+    });
+    return {
+      ...clockResult,
+      subsystemCount: ordered.length,
+      subsystems: lastSubsystemResult,
+    };
   }
 
   /**
@@ -627,6 +686,12 @@ export function createPhysicsWorld(options = {}) {
     if (rapierPlugin) {
       rapierPlugin.applyOriginShift(ox, oy, oz);
     }
+
+    for (const entry of subsystems.values()) {
+      if (typeof entry.instance.applyOriginShift === 'function') {
+        entry.instance.applyOriginShift(ox, oy, oz);
+      }
+    }
   }
 
   function getStats() {
@@ -648,6 +713,7 @@ export function createPhysicsWorld(options = {}) {
       staticBlasTriangleCount: blasTriangles,
       staticTlasRebuildCount,
       dynamicCount: dynamicBodies.size,
+      registeredSubsystems: Array.from(subsystems.keys()),
       totalOriginShift: [totalOriginShiftX, totalOriginShiftY, totalOriginShiftZ],
       disposed,
     };
@@ -660,6 +726,12 @@ export function createPhysicsWorld(options = {}) {
       spatialIndex.removeDynamicEntity(id);
     }
     spatialIndex.unregisterStaticChunk(STATIC_TLAS_CHUNK_KEY);
+    for (const entry of subsystems.values()) {
+      if (entry.owned && typeof entry.instance.dispose === 'function') {
+        entry.instance.dispose();
+      }
+    }
+    subsystems.clear();
     staticColliders.clear();
     dynamicBodies.clear();
     staticIdByTlasIndex.length = 0;
@@ -673,6 +745,9 @@ export function createPhysicsWorld(options = {}) {
     clock,
     attachRapierPlugin,
     detachRapierPlugin,
+    registerSubsystem,
+    unregisterSubsystem,
+    getSubsystem,
     addStaticCollider,
     addStaticTriangleMesh,
     removeStaticCollider,
@@ -690,6 +765,7 @@ export function createPhysicsWorld(options = {}) {
     closestPoint,
     sweepProjectile,
     stepFixed,
+    stepAll,
     applyOriginShift,
     getStats,
     getDiagnostics: getStats,
