@@ -10,3 +10,4 @@ export * as interactiveField from './interactive-field/index.js';
 export * as vfx from './vfx/index.js';
 export * as shadows from './shadows/index.js';
 export * as foliage from './foliage/index.js';
+export * as postProcess from './post-process/index.js';

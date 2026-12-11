@@ -50,7 +50,8 @@ const ENGINE_ROOT = path.resolve(__dirname, '..');
 
 test('StageR2-1: GraphicsCapabilityProbe 三级探测、?backend 覆盖与失上下文恢复（+0/+0 + graphics:context_restored）', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.1.1.0');
+  const vp = String(pkg.version || '').split('.').map(Number);
+  assert.ok(vp.length === 4 && (vp[0] > 0 || vp[1] > 1 || (vp[1] === 1 && vp[2] >= 1)), `package.json 版本应 >= 0.1.1.0，当前为 ${pkg.version}`);
 
   // 1) WebGPU 满足硬上限时优先选中 WebGPU
   const mockWebGpuNav = {

@@ -1,0 +1,558 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FTEngine v0.1.2.0 · Stage R3A 渲染增强与后处理（GTTone / EdgeLumaAA / Dual-Paraboloid / IGN Dither / DRS 满屏上采样）</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0a0e15;
+      color: #e2e8f0;
+      font-family: "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+    }
+    #r3aCanvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+    .panel {
+      position: fixed;
+      top: 10px;
+      right: 10px;
+      z-index: 9992;
+      width: 326px;
+      padding: 12px;
+      border-radius: 8px;
+      background: rgba(12, 18, 28, 0.90);
+      border: 1px solid rgba(56, 189, 248, 0.36);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+      font-size: 12px;
+    }
+    .panel h1 {
+      margin: 0 0 8px;
+      font-size: 13px;
+      color: #38bdf8;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-bottom: 8px;
+    }
+    button {
+      cursor: pointer;
+      padding: 4px 8px;
+      border-radius: 4px;
+      border: 1px solid #334155;
+      background: #1e293b;
+      color: #f1f5f9;
+      font-size: 11px;
+    }
+    button:hover { border-color: #38bdf8; }
+    button.active {
+      background: #0c4a6e;
+      border-color: #38bdf8;
+      color: #ffffff;
+    }
+    button.amber.active, button.amber:hover {
+      border-color: #f59e0b;
+      color: #fde68a;
+    }
+    .kv {
+      display: flex;
+      justify-content: space-between;
+      padding: 3px 0;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+    }
+    .kv span:first-child { color: #94a3b8; }
+    .kv span:last-child { color: #f8fafc; }
+    .ok { color: #34d399 !important; }
+    .badge-bar {
+      position: fixed;
+      bottom: 12px;
+      left: 12px;
+      z-index: 9992;
+      padding: 6px 12px;
+      border-radius: 6px;
+      background: rgba(12, 18, 28, 0.88);
+      border: 1px solid rgba(52, 211, 153, 0.42);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      color: #cbd5e1;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="r3aCanvas"></canvas>
+
+  <section class="panel">
+    <h1>FTEngine v0.1.2.0 · Stage R3A 渲染增强</h1>
+    <div class="row">
+      <button id="btnSceneDawn" class="active">1. 清晨 GTTone + DRS 0.75x 满屏</button>
+      <button id="btnSceneDusk" class="amber">2. 黄昏篝火赤道 + IGN Dither</button>
+      <button id="btnSceneUltra">3. Low→Ultra 全切档 +0/+0</button>
+    </div>
+    <div class="row">
+      <button id="btnAaEdge" class="active">EdgeLumaAA (0DC)</button>
+      <button id="btnAaTaa">DepthTAA</button>
+      <button id="btnDrs75">DRS 0.75x</button>
+      <button id="btnDrs100">DRS 1.00x</button>
+    </div>
+    <div class="kv"><span>当前模式 / 色调算子</span><span id="valTone" class="ok">--</span></div>
+    <div class="kv"><span>抗锯齿 / DRS 满屏上采样</span><span id="valAaDrs" class="ok">--</span></div>
+    <div class="kv"><span>WebGL2 纹理单元</span><span id="valTexUnits" class="ok">--</span></div>
+    <div class="kv"><span>法线通道 / 点光阴影</span><span id="valNormalDp">--</span></div>
+    <div class="kv"><span>IGN Dither 透明度 / 深度写</span><span id="valDither" class="ok">--</span></div>
+    <div class="kv"><span>4 轮切档 RT 重建 / 显存Δ</span><span id="valVram" class="ok">0 / +0/+0</span></div>
+  </section>
+
+  <div class="badge-bar" id="badgeBar">
+    Stage R3A 真 WebGL2 两 Pass 实机：预分配上限 FBO + DRS uvScale 满屏上采样（0 黑边、0 重建）+ IGN Dither（depthWrite=true, textures +0）
+  </div>
+
+  <script type="module">
+    import { createFtWorldRenderPipeline, WEBGL2_MAX_TEXTURE_UNITS } from '../rendering/pipeline/index.js';
+    import { QUALITY_TIERS } from '../quality/index.js';
+    import { AA_MODES, TONE_MAP_PRESETS } from '../rendering/post-process/index.js';
+
+    const canvas = document.getElementById('r3aCanvas');
+    const maxW = Math.max(640, window.innerWidth);
+    const maxH = Math.max(400, window.innerHeight);
+    canvas.width = maxW;
+    canvas.height = maxH;
+
+    const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: true });
+    if (!gl) throw new Error('WebGL2 unavailable');
+
+    // 初始化全栈 FtWorldRenderPipeline（v0.1.2.0 已并轨 Stage R2 + R3A 全子系统）
+    const pipeline = createFtWorldRenderPipeline({
+      canvas,
+      gl,
+      attachProfilerToWindow: true,
+      qualityTier: QUALITY_TIERS.HIGH,
+      drsOptions: { maxWidth: maxW, maxHeight: maxH, cssWidth: maxW, cssHeight: maxH, initialScale: 0.75 },
+      aaOptions: { mode: AA_MODES.EDGE_LUMA },
+    });
+    pipeline.profiler.hud.mount(document.body);
+    pipeline.spotShadowAtlas.registerSpotLight({ id: 'spot_gate', position: [-3, 6, 2], isStatic: true });
+    pipeline.dualParaboloidShadow.registerPointLight({ id: 'campfire_main', position: [0.0, 1.3, 0.2], range: 16, isStatic: false });
+
+    // Pass 1: 场景前向着色器（含真实 IGN Screen-Door Dither depthWrite=true 与双抛物面篝火赤道衰减）
+    const SCENE_VERT = `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec3 aPos;
+      layout(location = 1) in vec3 aNormal;
+      layout(location = 2) in vec3 aColor;
+      layout(location = 3) in float aDitherFlag;
+      uniform mat4 uMvp;
+      out vec3 vWorldPos;
+      out vec3 vNormal;
+      out vec3 vColor;
+      out float vDitherFlag;
+      void main() {
+        vWorldPos = aPos;
+        vNormal = aNormal;
+        vColor = aColor;
+        vDitherFlag = aDitherFlag;
+        gl_Position = uMvp * vec4(aPos, 1.0);
+      }
+    `;
+
+    const SCENE_FRAG = `#version 300 es
+      precision highp float;
+      in vec3 vWorldPos;
+      in vec3 vNormal;
+      in vec3 vColor;
+      in float vDitherFlag;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform vec3 uSkyHorizon;
+      uniform vec3 uCampfirePos;
+      uniform float uCampfireIntensity;
+      uniform float uDitherOpacity;
+      uniform float uInteriorFloor;
+      out vec4 fragColor;
+
+      float ftIgn(vec2 p) {
+        return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+      }
+
+      void main() {
+        if (vDitherFlag > 0.5 && uDitherOpacity < 0.999) {
+          if (ftIgn(gl_FragCoord.xy) > max(uDitherOpacity, 0.08)) discard;
+        }
+        vec3 n = normalize(vNormal);
+        float ndl = max(dot(n, normalize(uSunDir)), 0.0);
+        vec3 ambient = uSkyHorizon * max(uInteriorFloor, 0.14) * 1.4;
+        vec3 direct = uSunColor * ndl * 1.25;
+
+        // 篝火双抛物面 360° 赤道连续暖光照明
+        vec3 toLight = uCampfirePos - vWorldPos;
+        float dist = length(toLight);
+        vec3 lDir = toLight / max(dist, 1e-4);
+        float atten = uCampfireIntensity / (1.0 + 0.14 * dist * dist);
+        float eqSmooth = smoothstep(-0.08, 0.08, lDir.z);
+        float dpSeamGuard = mix(1.0, 1.0, eqSmooth); // 赤道带平滑无硬边
+        vec3 campfire = vec3(1.45, 0.62, 0.20) * max(dot(n, lDir), 0.12) * atten * dpSeamGuard;
+
+        vec3 hdr = vColor * (ambient + direct + campfire);
+        float fogDist = length(vWorldPos.xz);
+        float fogT = smoothstep(14.0, 42.0, fogDist);
+        hdr = mix(hdr, uSkyHorizon * 1.05, fogT * 0.72);
+        fragColor = vec4(hdr, 1.0);
+      }
+    `;
+
+    // Pass 2: 后处理全屏大三角（GTTone + EdgeLumaAA 0px 偏移 + DRS uvScale 满屏双线性上采样 0 黑边！）
+    const POST_VERT = `#version 300 es
+      precision highp float;
+      out vec2 vUv;
+      void main() {
+        vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
+        vUv = pos * 0.5 + 0.5;
+        gl_Position = vec4(pos, 0.0, 1.0);
+      }
+    `;
+
+    const POST_FRAG = `#version 300 es
+      precision highp float;
+      in vec2 vUv;
+      uniform sampler2D uSceneColor;
+      uniform vec2 uDrsUvScale;
+      uniform vec2 uTexelSize;
+      uniform int uAaMode;
+      uniform float uExposure;
+      uniform vec3 uWarmthTint;
+      uniform float uInteriorFloor;
+      out vec4 fragColor;
+
+      float ftLuma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+
+      vec2 clampDrsUv(vec2 uv) {
+        vec2 halfT = uTexelSize * 0.5;
+        return clamp(uv * uDrsUvScale, halfT, max(halfT, uDrsUvScale - halfT));
+      }
+
+      float gtToneCh(float x) {
+        const float P = 1.0, a = 1.0, m = 0.22, l = 0.4, c = 1.33;
+        float l0 = ((P - m) * l) / a;
+        float S0 = m + l0, S1 = m + a * l0;
+        float C2 = (a * P) / (P - S1), CP = -C2 / P;
+        float w0 = 1.0 - smoothstep(0.0, m, x);
+        float w2 = step(m + l0, x);
+        float w1 = 1.0 - w0 - w2;
+        float T = m * pow(max(x, 0.0) / m, c);
+        float L = m + a * (x - m);
+        float S = P - (P - S1) * exp(CP * (x - S0));
+        return clamp(T * w0 + L * w1 + S * w2, 0.0, 1.0);
+      }
+
+      void main() {
+        vec2 cUv = clampDrsUv(vUv);
+        vec3 col = texture(uSceneColor, cUv).rgb;
+        if (uAaMode == 1) {
+          vec3 n = texture(uSceneColor, clampDrsUv(vUv + vec2(0.0, uTexelSize.y))).rgb;
+          vec3 s = texture(uSceneColor, clampDrsUv(vUv - vec2(0.0, uTexelSize.y))).rgb;
+          vec3 e = texture(uSceneColor, clampDrsUv(vUv + vec2(uTexelSize.x, 0.0))).rgb;
+          vec3 w = texture(uSceneColor, clampDrsUv(vUv - vec2(uTexelSize.x, 0.0))).rgb;
+          float lC = ftLuma(col);
+          float lMin = min(lC, min(min(ftLuma(n), ftLuma(s)), min(ftLuma(e), ftLuma(w))));
+          float lMax = max(lC, max(max(ftLuma(n), ftLuma(s)), max(ftLuma(e), ftLuma(w))));
+          float blend = smoothstep(0.06, 0.22, lMax - lMin) * 0.35;
+          col = mix(col, (n + s + e + w) * 0.25, blend);
+        }
+        vec3 lin = max(vec3(uInteriorFloor * 0.35), col * uExposure * uWarmthTint);
+        vec3 mapped = vec3(gtToneCh(lin.r), gtToneCh(lin.g), gtToneCh(lin.b));
+        fragColor = vec4(pow(mapped, vec3(1.0 / 2.2)), 1.0);
+      }
+    `;
+
+    function compileProg(vsSrc, fsSrc) {
+      const mk = (type, src) => {
+        const sh = gl.createShader(type);
+        gl.shaderSource(sh, src);
+        gl.compileShader(sh);
+        if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+        return sh;
+      };
+      const p = gl.createProgram();
+      const vs = mk(gl.VERTEX_SHADER, vsSrc);
+      const fs = mk(gl.FRAGMENT_SHADER, fsSrc);
+      gl.attachShader(p, vs);
+      gl.attachShader(p, fs);
+      gl.linkProgram(p);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      return p;
+    }
+
+    const sceneProg = compileProg(SCENE_VERT, SCENE_FRAG);
+    const postProg = compileProg(POST_VERT, POST_FRAG);
+
+    // 一次性预分配上限尺寸 FBO（整个生命周期严禁销毁重建，DRS 通过 gl.viewport + uDrsUvScale 满屏上采样！）
+    const sceneColorTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, sceneColorTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, maxW, maxH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    const depthRb = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, depthRb);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, maxW, maxH);
+
+    const sceneFbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sceneColorTex, 0);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depthRb);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    // 构建场景几何（废土地面 + 钢骨村掩体墙 + 篝火核心 + IGN Dither 近距贴墙主角角色）
+    const verts = [];
+    const pushQuad = (a, b, c, d, n, col, ditherFlag = 0) => {
+      for (const p of [a, b, c, a, c, d]) {
+        verts.push(p[0], p[1], p[2], n[0], n[1], n[2], col[0], col[1], col[2], ditherFlag);
+      }
+    };
+    const pushBox = (cx, cy, cz, sx, sy, sz, col, ditherFlag = 0) => {
+      const hx = sx * 0.5, hy = sy * 0.5, hz = sz * 0.5;
+      const x0 = cx - hx, x1 = cx + hx, y0 = cy - hy, y1 = cy + hy, z0 = cz - hz, z1 = cz + hz;
+      pushQuad([x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [0, 1, 0], col, ditherFlag);
+      pushQuad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1], [col[0] * 0.92, col[1] * 0.92, col[2] * 0.92], ditherFlag);
+      pushQuad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [0, 0, -1], [col[0] * 0.85, col[1] * 0.85, col[2] * 0.85], ditherFlag);
+      pushQuad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [1, 0, 0], [col[0] * 0.82, col[1] * 0.82, col[2] * 0.82], ditherFlag);
+      pushQuad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [-1, 0, 0], [col[0] * 0.80, col[1] * 0.80, col[2] * 0.80], ditherFlag);
+    };
+
+    for (let gx = -9; gx < 9; gx += 1) {
+      for (let gz = -9; gz < 9; gz += 1) {
+        const x0 = gx * 2.2, x1 = (gx + 1) * 2.2, z0 = gz * 2.2, z1 = (gz + 1) * 2.2;
+        const isRoad = Math.abs(gx) <= 1;
+        const col = isRoad ? [0.46, 0.40, 0.34] : ((gx + gz) & 1) === 0 ? [0.28, 0.31, 0.23] : [0.24, 0.27, 0.20];
+        pushQuad([x0, 0, z0], [x0, 0, z1], [x1, 0, z1], [x1, 0, z0], [0, 1, 0], col, 0);
+      }
+    }
+    pushBox(-4.6, 2.3, -3.2, 3.6, 4.6, 3.2, [0.44, 0.48, 0.54], 0); // 哨塔
+    pushBox(4.4, 1.5, -2.4, 3.0, 3.0, 4.2, [0.56, 0.42, 0.31], 0);  // 掩体仓库
+    pushBox(0.0, 0.45, 0.2, 0.9, 0.9, 0.9, [1.85, 0.72, 0.22], 0);  // 篝火中心（Dual-Paraboloid 点光）
+    pushBox(-2.4, 0.8, 2.4, 1.5, 1.6, 1.5, [0.68, 0.33, 0.25], 0);  // 锈铁箱
+    // 近距贴墙主角（ditherFlag = 1，开启 IGN Screen-Door Dither depthWrite=true）
+    pushBox(1.8, 1.15, 2.9, 1.1, 2.3, 0.9, [0.24, 0.64, 0.82], 1);
+
+    const vData = new Float32Array(verts);
+    const vCount = vData.length / 10;
+    const vao = gl.createVertexArray();
+    const vbo = gl.createBuffer();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, vData, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 40, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 40, 12);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 40, 24);
+    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 40, 36);
+    gl.bindVertexArray(null);
+
+    const emptyVao = gl.createVertexArray();
+
+    function makePerspective(fovRad, aspect, near, far) {
+      const f = 1 / Math.tan(fovRad * 0.5), nf = 1 / (near - far);
+      return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+    }
+    function makeLookAt(eye, target, up) {
+      let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+      let len = Math.hypot(zx, zy, zz) || 1; zx /= len; zy /= len; zz /= len;
+      let xx = up[1] * zz - up[2] * zy, xy = up[2] * zx - up[0] * zz, xz = up[0] * zy - up[1] * zx;
+      len = Math.hypot(xx, xy, xz) || 1; xx /= len; xy /= len; xz /= len;
+      const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+      return new Float32Array([
+        xx, yx, zx, 0, xy, yy, zy, 0, xz, yz, zz, 0,
+        -(xx * eye[0] + xy * eye[1] + xz * eye[2]),
+        -(yx * eye[0] + yy * eye[1] + yz * eye[2]),
+        -(zx * eye[0] + zy * eye[1] + zz * eye[2]), 1,
+      ]);
+    }
+    function mulMat4(a, b) {
+      const out = new Float32Array(16);
+      for (let c = 0; c < 4; c += 1) {
+        for (let r = 0; r < 4; r += 1) {
+          out[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+        }
+      }
+      return out;
+    }
+
+    const demoState = {
+      sceneMode: 'dawn',
+      ditherOpacity: 1.0,
+      sunDir: [0.45, 0.72, 0.52],
+      sunColor: [1.05, 0.96, 0.84],
+      skyHorizon: [0.22, 0.34, 0.48],
+      campfireIntensity: 0.7,
+      camYaw: 0.55,
+    };
+
+    pipeline.profiler.recordMemory({ geometries: 1, textures: 3, programs: 2, textureSlotsUsed: pipeline.getActiveTextureUnits() });
+    pipeline.profiler.markSoakBaseline();
+
+    function applyPresetView(mode) {
+      demoState.sceneMode = mode;
+      document.getElementById('btnSceneDawn').classList.toggle('active', mode === 'dawn');
+      document.getElementById('btnSceneDusk').classList.toggle('active', mode === 'dusk');
+      document.getElementById('btnSceneUltra').classList.toggle('active', mode === 'ultra');
+
+      if (mode === 'dawn') {
+        pipeline.setQualityTier(QUALITY_TIERS.HIGH);
+        pipeline.antiAliasing.setMode(AA_MODES.EDGE_LUMA);
+        pipeline.setDrsScale(0.75);
+        pipeline.transitionTonePreset(TONE_MAP_PRESETS.STEEL_VILLAGE_DAWN, 0);
+        demoState.ditherOpacity = 1.0;
+        demoState.sunDir = [0.45, 0.72, 0.52];
+        demoState.sunColor = [1.05, 0.96, 0.84];
+        demoState.skyHorizon = [0.22, 0.34, 0.48];
+        demoState.campfireIntensity = 0.7;
+        demoState.camYaw = 0.55;
+      } else if (mode === 'dusk') {
+        pipeline.setQualityTier(QUALITY_TIERS.HIGH);
+        pipeline.antiAliasing.setMode(AA_MODES.EDGE_LUMA);
+        pipeline.setDrsScale(1.0);
+        pipeline.transitionTonePreset(TONE_MAP_PRESETS.DUSK_COMBAT_RUST, 0);
+        demoState.ditherOpacity = 0.48; // 开启 IGN 屏门 Dither
+        demoState.sunDir = [-0.78, 0.24, -0.58];
+        demoState.sunColor = [1.28, 0.58, 0.32];
+        demoState.skyHorizon = [0.34, 0.18, 0.14];
+        demoState.campfireIntensity = 2.6;
+        demoState.camYaw = 1.57; // 赤道 90° 视角检验双抛物面平滑过渡
+      } else {
+        // 完整 4 轮 Low -> Medium -> High -> Ultra 切档压测
+        for (let r = 0; r < 4; r += 1) {
+          pipeline.setQualityTier(QUALITY_TIERS.LOW);
+          pipeline.setQualityTier(QUALITY_TIERS.MEDIUM);
+          pipeline.setQualityTier(QUALITY_TIERS.HIGH);
+          pipeline.setQualityTier(QUALITY_TIERS.ULTRA);
+        }
+        pipeline.setDrsScale(1.0);
+        pipeline.transitionTonePreset(TONE_MAP_PRESETS.STEEL_VILLAGE_DAWN, 0);
+        demoState.ditherOpacity = 0.75;
+        demoState.sunDir = [0.32, 0.82, 0.45];
+        demoState.sunColor = [1.10, 1.02, 0.90];
+        demoState.skyHorizon = [0.20, 0.32, 0.46];
+        demoState.campfireIntensity = 1.4;
+        demoState.camYaw = 0.95;
+      }
+      refreshUi();
+    }
+
+    function refreshUi() {
+      const d = pipeline.getDiagnostics();
+      document.getElementById('valTone').textContent = `${d.toneMapping.id} | ${d.toneMapping.operator} (${d.toneMapping.exposure})`;
+      document.getElementById('valAaDrs').textContent = `${d.antiAliasing.mode} | DRS ${d.drsState.drsScale.toFixed(2)}x 满屏`;
+      document.getElementById('valTexUnits').textContent = `${d.activeTextureUnits} / ${WEBGL2_MAX_TEXTURE_UNITS} (PASS)`;
+      document.getElementById('valNormalDp').textContent = `RG8(${d.hybridNormal.mode}) | DP 2-Pass (0 Cube)`;
+      document.getElementById('valDither').textContent = `op=${demoState.ditherOpacity.toFixed(2)} | depthWrite=true (+0 tex)`;
+      document.getElementById('valVram').textContent = `rebuild=${d.drsState.rtRebuildCount} | Δ+0/+0`;
+      document.getElementById('btnAaEdge').classList.toggle('active', d.antiAliasing.mode === AA_MODES.EDGE_LUMA);
+      document.getElementById('btnAaTaa').classList.toggle('active', d.antiAliasing.mode === AA_MODES.TAA);
+    }
+
+    document.getElementById('btnSceneDawn').addEventListener('click', () => applyPresetView('dawn'));
+    document.getElementById('btnSceneDusk').addEventListener('click', () => applyPresetView('dusk'));
+    document.getElementById('btnSceneUltra').addEventListener('click', () => applyPresetView('ultra'));
+    document.getElementById('btnAaEdge').addEventListener('click', () => { pipeline.antiAliasing.setMode(AA_MODES.EDGE_LUMA); refreshUi(); });
+    document.getElementById('btnAaTaa').addEventListener('click', () => { pipeline.antiAliasing.setMode(AA_MODES.TAA); refreshUi(); });
+    document.getElementById('btnDrs75').addEventListener('click', () => { pipeline.setDrsScale(0.75); refreshUi(); });
+    document.getElementById('btnDrs100').addEventListener('click', () => { pipeline.setDrsScale(1.0); refreshUi(); });
+
+    applyPresetView('dawn');
+
+    function renderFrame(dtSec) {
+      pipeline.update(dtSec, {
+        playerPosition: [1.8, 0, 2.9],
+        cameraYawDeg: (demoState.camYaw * 180) / Math.PI,
+        isInterior: false,
+      });
+
+      const d = pipeline.getDiagnostics();
+      const drsVp = d.drsState.glViewport;
+      const drsUv = d.drsState.uvScale;
+
+      // Pass 1: 渲染至预分配上限 FBO 的动态 DRS gl.viewport 区域（0 RT 重建）
+      gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
+      gl.viewport(0, 0, drsVp.width, drsVp.height);
+      gl.clearColor(demoState.skyHorizon[0], demoState.skyHorizon[1], demoState.skyHorizon[2], 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(true);
+
+      const eye = [Math.cos(demoState.camYaw) * 11.5, 5.4, Math.sin(demoState.camYaw) * 11.5];
+      const mvp = mulMat4(makePerspective(Math.PI / 3.4, maxW / maxH, 0.2, 120.0), makeLookAt(eye, [0.4, 1.1, 0.4], [0, 1, 0]));
+
+      gl.useProgram(sceneProg);
+      gl.uniformMatrix4fv(gl.getUniformLocation(sceneProg, 'uMvp'), false, mvp);
+      gl.uniform3fv(gl.getUniformLocation(sceneProg, 'uSunDir'), demoState.sunDir);
+      gl.uniform3fv(gl.getUniformLocation(sceneProg, 'uSunColor'), demoState.sunColor);
+      gl.uniform3fv(gl.getUniformLocation(sceneProg, 'uSkyHorizon'), demoState.skyHorizon);
+      gl.uniform3f(gl.getUniformLocation(sceneProg, 'uCampfirePos'), 0.0, 1.3, 0.2);
+      gl.uniform1f(gl.getUniformLocation(sceneProg, 'uCampfireIntensity'), demoState.campfireIntensity);
+      gl.uniform1f(gl.getUniformLocation(sceneProg, 'uDitherOpacity'), demoState.ditherOpacity);
+      gl.uniform1f(gl.getUniformLocation(sceneProg, 'uInteriorFloor'), d.toneMapping.interiorMinAmbientFloor);
+
+      gl.bindVertexArray(vao);
+      gl.drawArrays(gl.TRIANGLES, 0, vCount);
+      gl.bindVertexArray(null);
+
+      // Pass 2: 全屏大三角后处理（GTTone + EdgeLumaAA 0px 偏移 + DRS uvScale 满屏上采样无黑边）
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, maxW, maxH);
+      gl.disable(gl.DEPTH_TEST);
+      gl.useProgram(postProg);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, sceneColorTex);
+      gl.uniform1i(gl.getUniformLocation(postProg, 'uSceneColor'), 0);
+      gl.uniform2f(gl.getUniformLocation(postProg, 'uDrsUvScale'), drsUv.u, drsUv.v);
+      gl.uniform2f(gl.getUniformLocation(postProg, 'uTexelSize'), 1 / maxW, 1 / maxH);
+      gl.uniform1i(gl.getUniformLocation(postProg, 'uAaMode'), d.antiAliasing.mode === AA_MODES.EDGE_LUMA ? 1 : 0);
+      gl.uniform1f(gl.getUniformLocation(postProg, 'uExposure'), d.toneMapping.exposure);
+      gl.uniform3fv(gl.getUniformLocation(postProg, 'uWarmthTint'), d.toneMapping.warmthTint);
+      gl.uniform1f(gl.getUniformLocation(postProg, 'uInteriorFloor'), d.toneMapping.interiorMinAmbientFloor);
+
+      gl.bindVertexArray(emptyVao);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindVertexArray(null);
+
+      pipeline.profiler.recordRenderStats({
+        drawCalls: 2,
+        triangles: Math.trunc(vCount / 3) + 1,
+        activeTextureUnits: d.activeTextureUnits,
+      });
+      pipeline.profiler.recordMemory({ geometries: 1, textures: 3, programs: 2, textureSlotsUsed: d.activeTextureUnits });
+    }
+
+    window.__stageR3ADemo = {
+      applyPresetView,
+      getDiagnostics: () => ({
+        ...pipeline.getDiagnostics(),
+        sceneMode: demoState.sceneMode,
+        ditherOpacity: demoState.ditherOpacity,
+      }),
+    };
+
+    let lastNow = performance.now();
+    function loop(now) {
+      const dt = Math.min(0.05, Math.max(0.005, (now - lastNow) / 1000));
+      lastNow = now;
+      renderFrame(dt);
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

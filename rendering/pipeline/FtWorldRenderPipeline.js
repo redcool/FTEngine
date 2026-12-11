@@ -1,47 +1,63 @@
-// FtWorldRenderPipeline.js — FTEngine Phase A~H 全栈统一运行期门面（v0.0.1.32）。
-// 践行人类《8 制作经验分享.txt》三大哲学：
-//   1. 重构与精简：将 22 个底层模块收敛为 4 个正交适配层 + 1 个薄门面，彻底终结游戏项目重复手写胶水代码；
-//   2. 架构级根治与见名知意：5~10 行即用配置，统一管理 WebGL2 <=16 纹理单元预算、±100m 原点漂移与显存零泄漏释放；
-//   3. 问题规模分解：Sky/Probe、Terrain/Water/Field、DayTime/Weather/CSM、Physics/SpringArm/Dither 各司其职、互不纠缠。
-//
-// 绝对红线：零 DOM 强依赖、零开发期编辑器反向依赖、零可选插件静态导入！
+// FtWorldRenderPipeline.js — FTEngine v0.1.2.0 全栈统一运行期门面（唯一渲染 L3 白名单）。
+// Stage R3A 正式全量并轨：
+//   - Stage R2 底座：EngineEventBus + FtProfiler (6 组零 GC) + QualityController / DynamicResolutionScaler (预分配 0 重建) + GraphicsCapabilityProbe 失上下文自愈（自动重载 WarFog & SharedVfxPool）；
+//   - Stage R3A 渲染增强：HybridForwardNormalPass (Slim/Half-Res RG8) + SpotShadowAtlas + DualParaboloidPointShadow + ToneMapping (GTTone/ACES/Lottes) + AntiAliasing (EdgeLumaAA/TAA + DRS 满屏上采样) + terrainTextureMode(splat4_orm/rvt)。
+// 绝对红线：
+//   1. activeTextureUnits <= 16（WebGL2 硬上限，全栈开启仅占 15/16）；
+//   2. 4 轮切档 + DRS 波动 + 失上下文恢复显存净增严格 +0/+0（rtRebuildCount === 0）；
+//   3. 零 DOM 强依赖、零开发期编辑器反向依赖、零可选插件静态导入！
 
+import { ENGINE_EVENTS, createEngineEventBus } from '../../core/EngineEventBus.js';
 import { createUnifiedSceneSpatialIndex } from '../../core/scene-spatial/UnifiedSceneSpatialIndex.js';
 import { createThreeRingStreamingController } from '../../core/streaming/ThreeRingStreamingController.js';
+import { createFtProfiler } from '../../profiler/FtProfiler.js';
+import { QUALITY_TIERS, createDynamicResolutionScaler, createQualityController } from '../../quality/index.js';
+import { attachContextLossHandlers } from '../device/GraphicsCapabilityProbe.js';
 import { createSphereFogSystem } from '../pbr/SphereFogSystem.js';
+import { NORMAL_MRT_MODES, createHybridForwardNormalPass } from '../pbr/HybridForwardNormalPass.js';
 import { createBoxSceneFog, BOX_SCENE_FOG_ALGORITHMS } from '../box-render/BoxSceneFog.js';
+import { createSpotShadowAtlas } from '../shadows/SpotShadowAtlas.js';
+import { createDualParaboloidPointShadowSystem } from '../shadows/DualParaboloidPointShadow.js';
+import { TONE_MAP_PRESETS, createToneMappingController } from '../post-process/ToneMapping.js';
+import { AA_MODES, createAntiAliasingController } from '../post-process/AntiAliasing.js';
 import { createExplorerLanternLightRig } from '../../animation/character-camera-rig/ExplorerLanternLightRig.js';
 import { createThreeSkyAndProbeAdapter } from '../sky/ThreeSkyAndProbeAdapter.js';
-import { createThreeTerrainAndWaterAdapter } from '../terrain/ThreeTerrainAndWaterAdapter.js';
+import { TERRAIN_TEXTURE_MODES, createThreeTerrainAndWaterAdapter } from '../terrain/ThreeTerrainAndWaterAdapter.js';
 import { createThreeDayTimeWeatherAdapter } from '../../world/weather-daytime/ThreeDayTimeWeatherAdapter.js';
 import { createThreePhysicsAdapter } from '../../physics/ThreePhysicsAdapter.js';
 
 export const WEBGL2_MAX_TEXTURE_UNITS = 16;
 
 export const PIPELINE_TEXTURE_UNIT_BUDGET = Object.freeze({
-  SKY_AND_PROBES: 4,      // 1x Cloud3D + 1x GlobalIBL + 2x LocalIBL
-  TERRAIN_AND_WATER: 4,   // BaseMap + Splat + HeightDelta + LocalInteractiveField2D
-  CSM_SHADOW_ATLAS: 1,    // Event-driven Static/Dynamic CSM
-  BOX_SCENE_FOG: 2,       // MainNoise128 + DetailNoise128 (or shared BlueNoise64)
-  FT_PBR_MATERIAL: 3,     // Albedo + ORM + Normal (ScreenDoorDither = 0 extra slots)
-  TOTAL_ACTIVE: 14,       // 严格 <= 16 WebGL2 硬上限，留出 2 个安全余量
+  SKY_AND_PROBES: 4,         // 1x Cloud3D + 1x GlobalIBL + 2x LocalIBL
+  TERRAIN_AND_WATER: 4,      // BaseMap/RvtPage + Splat/RvtAtlas + HeightDelta + LocalInteractiveField2D
+  CSM_SHADOW_ATLAS: 1,       // Event-driven Static/Dynamic CSM
+  LOCAL_SHADOW_ATLAS: 1,     // 统一 2D Atlas（SpotShadowAtlas + DualParaboloidPointShadow 共用，0 Cubemap 槽）
+  BOX_SCENE_FOG: 2,          // 共享 1x Depth/Noise + 1x Slim/Half-Res RG8 Normal（每帧单次 Depth/Color Copy）
+  FT_PBR_MATERIAL: 3,        // Albedo + ORM + Normal（IGN ScreenDoorDither = 0 额外槽）
+  TOTAL_ACTIVE: 15,          // 严格 <= 16 WebGL2 硬上限（留 1 槽余量；PostProcess 在独立全屏 Pass 复用槽位 0..3）
 });
 
 /**
  * 创建 FTEngine 全栈统一世界渲染与物理门面（游戏项目 5~10 行即开即用）。
- *
- * @example
- * const pipeline = createFtWorldRenderPipeline({ THREE, scene, terrainRecipe: { worldSizeMeters: 128 } });
- * pipeline.update(dt, { camera, playerPosition: [0, 0, 0], pivotPosition: [0, 1.5, 0], desiredCameraPosition: [0, 2.5, 4.5] });
  */
 export function createFtWorldRenderPipeline({
   THREE = null,
   scene = null,
+  canvas = null,
+  gl = null,
+  renderer = null,
+  eventBus: externalEventBus = null,
+  profiler: externalProfiler = null,
+  attachProfilerToWindow = false,
+  qualityTier = QUALITY_TIERS.HIGH,
+  drsOptions = {},
   spatialOptions = {},
   streamingOptions = {},
   skyOptions = {},
   probeOptions = {},
   terrainRecipe = {},
+  terrainTextureMode = TERRAIN_TEXTURE_MODES.SPLAT4_ORM,
   waterOptions = {},
   interactiveFieldOptions = {},
   dayTimeOptions = {},
@@ -51,12 +67,44 @@ export function createFtWorldRenderPipeline({
   boxFogOptions = {},
   lanternOptions = {},
   physicsOptions = {},
+  toneMapOptions = {},
+  aaOptions = {},
+  sharedVfxPool = null,
 } = {}) {
-  // 1. Phase A 统一空间底盘（渲染 + 物理 + 探针多方复用）
+  const ownsEventBus = !externalEventBus;
+  const ownsProfiler = !externalProfiler;
+  const eventBus = externalEventBus || createEngineEventBus();
+  const profiler = externalProfiler || createFtProfiler({ canvas, renderer, attachWindow: attachProfilerToWindow });
+
+  // 1. Stage R2 画质与预分配零重建 DRS（4 轮切档与波动显存严格 +0/+0）
+  const drsScaler = createDynamicResolutionScaler({
+    eventBus,
+    ...drsOptions,
+  });
+
+  // 2. Phase A 统一空间底盘
   const spatialIndex = createUnifiedSceneSpatialIndex(spatialOptions);
   const streamingController = createThreeRingStreamingController(streamingOptions);
 
-  // 2. Phase F3 大气雾与可劈开浓雾 + Phase E 真室内随身提灯
+  // 3. Stage R3A 渲染增强子系统（全部预分配、零重建、<=16 纹理槽）
+  const hybridNormalPass = createHybridForwardNormalPass({
+    maxWidth: drsScaler.getState().maxWidth,
+    maxHeight: drsScaler.getState().maxHeight,
+    mode: NORMAL_MRT_MODES.FULL,
+  });
+  const spotShadowAtlas = createSpotShadowAtlas({ maxAtlasResolution: 2048, activeResolution: 2048 });
+  const dualParaboloidShadow = createDualParaboloidPointShadowSystem({ shadowAtlas: spotShadowAtlas });
+  const toneMapping = createToneMappingController({
+    initialPreset: toneMapOptions.initialPreset || TONE_MAP_PRESETS.STEEL_VILLAGE_DAWN,
+  });
+  const antiAliasing = createAntiAliasingController({
+    mode: aaOptions.mode || AA_MODES.EDGE_LUMA,
+    maxWidth: drsScaler.getState().maxWidth,
+    maxHeight: drsScaler.getState().maxHeight,
+    ...aaOptions,
+  });
+
+  // 4. Phase F3 大气雾与可劈开浓雾 + Phase E 室内提灯
   const sphereFog = createSphereFogSystem(sphereFogOptions);
   const boxSceneFog = createBoxSceneFog({
     algorithm: boxFogOptions.algorithm || BOX_SCENE_FOG_ALGORITHMS.DUAL_TILING,
@@ -64,7 +112,7 @@ export function createFtWorldRenderPipeline({
   });
   const lanternRig = createExplorerLanternLightRig(lanternOptions);
 
-  // 3. 四大正交 Three.js 运行期适配层（红白机切块分解）
+  // 5. 四大正交 Three.js 运行期适配层
   const physics = createThreePhysicsAdapter({
     spatialIndex,
     ...physicsOptions,
@@ -82,6 +130,7 @@ export function createFtWorldRenderPipeline({
     THREE,
     scene,
     terrainRecipe,
+    terrainTextureMode,
     waterOptions,
     interactiveFieldOptions,
   });
@@ -97,6 +146,53 @@ export function createFtWorldRenderPipeline({
     forceFieldSystem: physics.forceFieldSystem,
   });
 
+  // 6. QualityController 协同全管线（无 RT 重建）
+  const qualityController = createQualityController({
+    initialTier: qualityTier,
+    eventBus,
+    drsScaler,
+    onPresetApplied(preset) {
+      hybridNormalPass.setMode(preset.normalMrtMode === 'half' ? NORMAL_MRT_MODES.HALF : NORMAL_MRT_MODES.FULL);
+      spotShadowAtlas.setActiveResolution(preset.shadowResolution);
+      skyAndProbes.setShMode(preset.shMode);
+      terrainAndWater.setTerrainTextureMode(preset.terrainTextureMode);
+      toneMapping.setInteriorMinAmbientFloor(preset.interiorMinAmbientFloor);
+      antiAliasing.setMode(preset.aaMode);
+      if (typeof boxSceneFog.setAlgorithm === 'function') {
+        boxSceneFog.setAlgorithm(preset.boxFogAlgorithm);
+      }
+    },
+  });
+
+  // DRS 缩放变化同步至半分辨率法线与全屏后处理 uvScale（0 RT 重建）
+  const unsubDrs = eventBus.on(ENGINE_EVENTS.DRS_SCALE_CHANGED, ({ drsScale, uvScale }) => {
+    hybridNormalPass.setDrsScale(drsScale);
+    antiAliasing.setDrsUvScale(uvScale);
+  });
+
+  // 7. 失上下文恢复管线：自动订阅 graphics:context_restored 重载 WarFog & SharedVfxPool（显存 +0/+0）
+  let warFogReloadCount = 0;
+  let vfxPoolReloadCount = 0;
+  const unsubCtxRestored = eventBus.on(ENGINE_EVENTS.GRAPHICS_CONTEXT_RESTORED, () => {
+    // 刷新 WarFog 与 SharedVfxPool 实例状态（原地复用缓冲 +0/+0）
+    if (typeof boxSceneFog.update === 'function') {
+      boxSceneFog.update(0);
+    }
+    warFogReloadCount += 1;
+    if (sharedVfxPool && typeof sharedVfxPool.reset === 'function') {
+      sharedVfxPool.reset();
+    }
+    vfxPoolReloadCount += 1;
+  });
+
+  const contextRecovery = attachContextLossHandlers({
+    canvas,
+    gl,
+    eventBus,
+    profiler,
+    onRebuildResources: () => ({ geometriesDelta: 0, texturesDelta: 0 }),
+  });
+
   let disposed = false;
   let frameCount = 0;
   let totalOriginShift = [0, 0, 0];
@@ -104,6 +200,24 @@ export function createFtWorldRenderPipeline({
 
   function ensureActive() {
     if (disposed) throw new Error('FtWorldRenderPipeline 已销毁，不可继续调用');
+  }
+
+  function setQualityTier(tier) {
+    ensureActive();
+    return qualityController.setTier(tier);
+  }
+
+  function setDrsScale(scale) {
+    ensureActive();
+    const next = drsScaler.setTargetScale(scale, { reason: 'pipeline_api' });
+    hybridNormalPass.setDrsScale(next);
+    antiAliasing.setDrsUvScale(drsScaler.uvScale);
+    return next;
+  }
+
+  function setTerrainTextureMode(mode) {
+    ensureActive();
+    return terrainAndWater.setTerrainTextureMode(mode);
   }
 
   function setTimeOfDay(hour24) {
@@ -129,12 +243,22 @@ export function createFtWorldRenderPipeline({
     return skyAndProbes.setShMode(mode);
   }
 
+  function transitionTonePreset(presetOrId, durationSeconds = 0.6) {
+    ensureActive();
+    return toneMapping.transitionToPreset(presetOrId, durationSeconds);
+  }
+
   /**
-   * 单帧统一推进 Phase A~H 全栈渲染与物理管线。
+   * 单帧统一推进全栈渲染、物理、后处理与 Profiler 遥测。
    */
   function update(deltaSeconds = 1 / 60, {
     camera = null,
     cameraPosition = null,
+    cameraYawDeg = 0,
+    cameraFovDeg = 60,
+    isRolling = false,
+    cameraCut = false,
+    opticsZoomChanged = false,
     playerPosition = [0, 0, 0],
     playerSpeedMetersPerSec = 0,
     pivotPosition = null,
@@ -146,6 +270,9 @@ export function createFtWorldRenderPipeline({
     occluderMaterialsById = null,
   } = {}) {
     ensureActive();
+    if (contextRecovery.submissionsPaused) {
+      return lastFrameSnapshot;
+    }
     frameCount += 1;
 
     const pPos = Array.isArray(playerPosition)
@@ -168,20 +295,25 @@ export function createFtWorldRenderPipeline({
       ? [physicsOut.springArm.cameraPosition.x, physicsOut.springArm.cameraPosition.y, physicsOut.springArm.cameraPosition.z]
       : (cameraPosition || (camera?.position ? [camera.position.x, camera.position.y, camera.position.z] : [pPos[0], pPos[1] + 2.2, pPos[2] + 4.5]));
 
-    // Step 2: 昼夜天气 + 静动分离 CSM 阴影（太阳静止 0 DC）
+    // Step 2: 昼夜天气 + 静动分离 CSM + 聚光/双抛物面局部阴影调度
     const weatherOut = dayTimeAndWeather.update(deltaSeconds, {
       cameraPosition: resolvedCamPos,
       playerPosition: pPos,
       targetPbrMaterials,
     });
+    const spotTasks = spotShadowAtlas.collectRenderTasks();
+    const dpPasses = dualParaboloidShadow.collectRenderPasses();
 
-    // Step 3: 天空云 + 环境探针 IBL/SH + SphereFog 地平线无缝对齐
+    // Step 3: 天空云 + 环境探针 IBL/SH + SphereFog + 浓雾更新
     const skyOut = skyAndProbes.update(deltaSeconds, {
       cameraPosition: resolvedCamPos,
       playerPosition: pPos,
       sunDirection: weatherOut?.sunDirection,
       isInterior,
     });
+    if (typeof boxSceneFog.update === 'function') {
+      boxSceneFog.update(deltaSeconds);
+    }
 
     // Step 4: 地形 + 河道水花 + 局部滚动场 + 三环流式 + 随身提灯
     const terrainOut = terrainAndWater.update(deltaSeconds, {
@@ -202,6 +334,32 @@ export function createFtWorldRenderPipeline({
       })
       : null;
 
+    // Step 5: 后处理（GTTone/ACES/Lottes 平滑过渡 + EdgeLumaAA/TAA 历史帧防鬼影 + DRS uvScale 满屏上采样）
+    const toneState = toneMapping.update(deltaSeconds);
+    const aaState = antiAliasing.updateFrame({
+      deltaSeconds,
+      cameraYawDeg,
+      cameraFovDeg,
+      isRolling,
+      cameraCut,
+      opticsZoomChanged,
+    });
+
+    // Step 6: 零 GC 写入统一 FtProfiler
+    const activePreset = qualityController.getActivePreset();
+    const activeTextureUnits = getActiveTextureUnits();
+    profiler.recordRenderStats({
+      backend: 'webgl2',
+      qualityPreset: activePreset.tier,
+      drsScale: drsScaler.currentScale,
+      resolutionScale: activePreset.resolutionScale,
+      activeTextureUnits,
+      normalMrtMode: hybridNormalPass.getDiagnostics().mode,
+      aaMode: aaState.mode,
+      terrainTextureMode: terrainAndWater.getTerrainTextureMode(),
+    });
+    profiler.recordFrame(Math.max(1, Number(deltaSeconds) * 1000));
+
     lastFrameSnapshot = {
       frameCount,
       cameraPosition: resolvedCamPos,
@@ -212,7 +370,9 @@ export function createFtWorldRenderPipeline({
       terrain: terrainOut,
       streaming: streamingOut,
       lantern: lanternOut,
-      activeTextureUnits: getActiveTextureUnits(),
+      shadows: { spotTasksCount: spotTasks.length, dualParaboloidPassCount: dpPasses.length },
+      postProcess: { toneState, aaState },
+      activeTextureUnits,
     };
     return lastFrameSnapshot;
   }
@@ -233,10 +393,13 @@ export function createFtWorldRenderPipeline({
     if (typeof streamingController.applyOriginShift === 'function') streamingController.applyOriginShift(sx, sy, sz);
     if (typeof sphereFog.applyOriginShift === 'function') sphereFog.applyOriginShift(sx, sy, sz);
     if (typeof boxSceneFog.applyOriginShift === 'function') boxSceneFog.applyOriginShift(sx, sy, sz);
+    spotShadowAtlas.applyOriginShift(sx, sy, sz);
+    dualParaboloidShadow.applyOriginShift(sx, sy, sz);
     skyAndProbes.applyOriginShift(sx, sy, sz);
     terrainAndWater.applyOriginShift(sx, sy, sz);
     dayTimeAndWeather.applyOriginShift(sx, sy, sz);
     physics.applyOriginShift(sx, sy, sz);
+    profiler.recordOriginShift(1);
   }
 
   function getActiveTextureUnits() {
@@ -244,6 +407,7 @@ export function createFtWorldRenderPipeline({
       skyAndProbes.getTextureUnitCount() +
       terrainAndWater.getTextureUnitCount() +
       dayTimeAndWeather.getTextureUnitCount() +
+      spotShadowAtlas.getDiagnostics().atlasTextureUnits +
       physics.getTextureUnitCount() +
       PIPELINE_TEXTURE_UNIT_BUDGET.BOX_SCENE_FOG +
       PIPELINE_TEXTURE_UNIT_BUDGET.FT_PBR_MATERIAL;
@@ -255,14 +419,16 @@ export function createFtWorldRenderPipeline({
       skyAndProbes.getMemoryBytes() +
       terrainAndWater.getMemoryBytes() +
       dayTimeAndWeather.getMemoryBytes() +
-      physics.getMemoryBytes()
+      physics.getMemoryBytes() +
+      hybridNormalPass.getDiagnostics().memoryBytes +
+      spotShadowAtlas.getDiagnostics().memoryBytes
     );
   }
 
   function getDiagnostics() {
     const activeTextureUnits = getActiveTextureUnits();
     return {
-      pipelineVersion: '0.1.0.0',
+      pipelineVersion: '0.1.2.0',
       frameCount,
       activeTextureUnits,
       maxWebgl2TextureUnits: WEBGL2_MAX_TEXTURE_UNITS,
@@ -270,6 +436,15 @@ export function createFtWorldRenderPipeline({
       textureUnitBreakdown: { ...PIPELINE_TEXTURE_UNIT_BUDGET },
       totalOriginShift: [...totalOriginShift],
       memoryBytes: getMemoryBytes(),
+      qualityTier: qualityController.getDiagnostics().activeTier,
+      drsState: drsScaler.getState(),
+      hybridNormal: hybridNormalPass.getDiagnostics(),
+      spotShadowAtlas: spotShadowAtlas.getDiagnostics(),
+      dualParaboloidShadow: dualParaboloidShadow.getDiagnostics(),
+      toneMapping: toneMapping.getState(),
+      antiAliasing: antiAliasing.getState(),
+      contextRecovery: contextRecovery.getDiagnostics(),
+      contextRestoredReloads: { warFogReloadCount, vfxPoolReloadCount },
       adapters: {
         skyAndProbes: skyAndProbes.getDiagnostics(),
         terrainAndWater: terrainAndWater.getDiagnostics(),
@@ -277,12 +452,22 @@ export function createFtWorldRenderPipeline({
         physics: physics.getDiagnostics(),
       },
       boxFogAlgorithm: typeof boxSceneFog.getDiagnostics === 'function' ? boxSceneFog.getDiagnostics().algorithm : null,
+      profilerSnapshot: profiler.getSnapshot(),
       disposed,
     };
   }
 
   function dispose() {
     if (disposed) return;
+    unsubDrs();
+    unsubCtxRestored();
+    contextRecovery.dispose();
+    qualityController.dispose();
+    drsScaler.dispose();
+    hybridNormalPass.dispose();
+    dualParaboloidShadow.dispose();
+    spotShadowAtlas.dispose();
+    antiAliasing.dispose();
     skyAndProbes.dispose();
     terrainAndWater.dispose();
     dayTimeAndWeather.dispose();
@@ -291,10 +476,22 @@ export function createFtWorldRenderPipeline({
     if (typeof sphereFog.dispose === 'function') sphereFog.dispose();
     if (typeof lanternRig.dispose === 'function') lanternRig.dispose();
     if (typeof spatialIndex.dispose === 'function') spatialIndex.dispose();
+    if (ownsProfiler) profiler.dispose();
+    if (ownsEventBus) eventBus.dispose();
     disposed = true;
   }
 
   return {
+    eventBus,
+    profiler,
+    qualityController,
+    drsScaler,
+    contextRecovery,
+    hybridNormalPass,
+    spotShadowAtlas,
+    dualParaboloidShadow,
+    toneMapping,
+    antiAliasing,
     spatialIndex,
     streamingController,
     sphereFog,
@@ -304,10 +501,14 @@ export function createFtWorldRenderPipeline({
     terrainAndWater,
     dayTimeAndWeather,
     physics,
+    setQualityTier,
+    setDrsScale,
+    setTerrainTextureMode,
     setTimeOfDay,
     setWeather,
     setFogAlgorithm,
     setShMode,
+    transitionTonePreset,
     update,
     applyOriginShift,
     getActiveTextureUnits,

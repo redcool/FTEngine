@@ -7,10 +7,16 @@ import { createDeformableHeightField } from './DeformableHeightField.js';
 import { createTerrainMeshletSystem } from './TerrainMeshletBuilder.js';
 import { createSplineWaterRenderer, WATER_QUALITY_TIERS } from './SplineWaterRenderer.js';
 import { createWaterSplashSystem } from './WaterSplashSystem.js';
+import { createRuntimeVirtualTextureTerrain } from '../terrain-rvt/RuntimeVirtualTextureTerrain.js';
 import {
   INTERACTIVE_FIELD_KERNELS,
   createLocalInteractiveField2D,
 } from '../interactive-field/LocalInteractiveField2D.js';
+
+export const TERRAIN_TEXTURE_MODES = Object.freeze({
+  SPLAT4_ORM: 'splat4_orm',
+  RVT: 'rvt',
+});
 
 export const TERRAIN_AND_WATER_TEXTURE_UNITS = Object.freeze({
   BASE_MAP: 1,
@@ -29,6 +35,8 @@ export function createThreeTerrainAndWaterAdapter({
   terrainRecipe = {},
   waterOptions = {},
   interactiveFieldOptions = {},
+  terrainTextureMode = TERRAIN_TEXTURE_MODES.SPLAT4_ORM,
+  rvtOptions = {},
 } = {}) {
   const terrainData = generateSemanticTerrain({
     worldSizeMeters: terrainRecipe.worldSizeMeters || 128,
@@ -48,6 +56,18 @@ export function createThreeTerrainAndWaterAdapter({
     resolution: interactiveFieldOptions.resolution || 128,
     coverageMeters: interactiveFieldOptions.coverageMeters || 32,
   });
+  // 预创建固定预算轻量 RVT 实例（运行期 splat4_orm <-> rvt 切档严禁反复创建/销毁，保证 4 轮切档显存 +0/+0）
+  const rvtTerrain = createRuntimeVirtualTextureTerrain({
+    worldSizeMeters: terrainData.worldSizeMeters,
+    pageTableResolution: rvtOptions.pageTableResolution || 32,
+    physicalTilePoolSize: rvtOptions.physicalTilePoolSize || 32,
+    tileResolution: rvtOptions.tileResolution || 64,
+    ...rvtOptions,
+  });
+  let activeTerrainTextureMode =
+    terrainTextureMode === TERRAIN_TEXTURE_MODES.RVT
+      ? TERRAIN_TEXTURE_MODES.RVT
+      : TERRAIN_TEXTURE_MODES.SPLAT4_ORM;
 
   let terrainMesh = null;
   let waterMesh = null;
@@ -140,6 +160,15 @@ export function createThreeTerrainAndWaterAdapter({
     };
   }
 
+  function setTerrainTextureMode(nextMode) {
+    if (disposed) return activeTerrainTextureMode;
+    activeTerrainTextureMode =
+      nextMode === TERRAIN_TEXTURE_MODES.RVT
+        ? TERRAIN_TEXTURE_MODES.RVT
+        : TERRAIN_TEXTURE_MODES.SPLAT4_ORM;
+    return activeTerrainTextureMode;
+  }
+
   function applyOriginShift(dx, dy, dz) {
     if (disposed) return;
     originShiftTotal[0] += dx;
@@ -148,6 +177,7 @@ export function createThreeTerrainAndWaterAdapter({
     if (typeof heightField.applyOriginShift === 'function') heightField.applyOriginShift(dx, dy, dz);
     if (typeof interactiveField.applyOriginShift === 'function') interactiveField.applyOriginShift(dx, dy, dz);
     if (typeof waterRenderer.applyOriginShift === 'function') waterRenderer.applyOriginShift(dx, dy, dz);
+    if (typeof rvtTerrain.applyOriginShift === 'function') rvtTerrain.applyOriginShift(dx, dy, dz);
     if (terrainMesh?.position) {
       terrainMesh.position.x += dx; terrainMesh.position.y += dy; terrainMesh.position.z += dz;
     }
@@ -168,6 +198,7 @@ export function createThreeTerrainAndWaterAdapter({
       adapterName: 'ThreeTerrainAndWaterAdapter',
       worldSizeMeters: terrainData.worldSizeMeters,
       meshletCount: mDiag?.meshletCount || 16,
+      terrainTextureMode: activeTerrainTextureMode,
       textureUnitsUsed: TERRAIN_AND_WATER_TEXTURE_UNITS.TOTAL,
       originShiftTotal: [...originShiftTotal],
       memoryBytes: getMemoryBytes(),
@@ -187,6 +218,7 @@ export function createThreeTerrainAndWaterAdapter({
     if (typeof interactiveField.dispose === 'function') interactiveField.dispose();
     if (typeof waterRenderer.dispose === 'function') waterRenderer.dispose();
     if (typeof splashSystem.dispose === 'function') splashSystem.dispose();
+    if (typeof rvtTerrain.dispose === 'function') rvtTerrain.dispose();
     terrainMesh = null;
     waterMesh = null;
     disposed = true;
@@ -199,8 +231,11 @@ export function createThreeTerrainAndWaterAdapter({
     waterRenderer,
     splashSystem,
     interactiveField,
+    rvtTerrain,
     get terrainMesh() { return terrainMesh; },
     get waterMesh() { return waterMesh; },
+    getTerrainTextureMode: () => activeTerrainTextureMode,
+    setTerrainTextureMode,
     getTextureUnitCount: () => TERRAIN_AND_WATER_TEXTURE_UNITS.TOTAL,
     sampleTerrainHeight,
     stampCrater,

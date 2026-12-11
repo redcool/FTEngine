@@ -5,3 +5,5 @@ export * from './MaterialTableBuffer.js';
 export * from './Ktx2RuntimeTranscoder.js';
 export * from './TextureArrayAndMipStreamer.js';
 export * from './SphereFogSystem.js';
+export * from './HybridForwardNormalPass.js';
+export * from './StandardMaterialDitherInjector.js';

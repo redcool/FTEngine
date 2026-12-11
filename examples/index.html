@@ -139,11 +139,16 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.1.1.0 · 32 个实机 Demo · 154/154 单测全绿</span>
+      <span class="badge">v0.1.2.0 · 33 个实机 Demo · 160/160 单测全绿</span>
     </header>
 
     <h2>一、大世界渲染与寻路架构（决策 #41~54 · 13-Domain 架构与 Phase A → H 全栈）</h2>
     <div class="grid">
+      <a class="card" href="./stage-r3a-rendering-postprocess-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">Stage R3A · Hybrid Forward 半分辨率 RG8 法线 + IGN Dither + 双抛物面点光 + GTTone/EdgeLumaAA/DRS 满屏</span><span class="ver">v0.1.2.0</span></div>
+        <p class="desc">真 WebGL2 两 Pass 实机：预分配上限 FBO + DRS 0.75x uvScale 满屏上采样（0 黑边 0 重建）、GTTone 清晨探索/黄昏战斗预设、Dual-Paraboloid 篝火赤道视角、IGN 屏门 Dither（depthWrite=true, textures +0）与 FtWorldRenderPipeline 15/16 槽全栈并轨。</p>
+        <div class="path">examples/stage-r3a-rendering-postprocess-demo.html</div>
+      </a>
       <a class="card" href="./stage-r2-profiler-quality-demo.html" target="_blank">
         <div class="card-top"><span class="card-title">Stage R2 · 设备探测失上下文重建 + Worker/流式 + 6 组 Profiler + 四档预分配 DRS</span><span class="ver">v0.1.1.0</span></div>
         <p class="desc">GraphicsCapabilityProbe 三级探测与 WEBGL_lose_context 零泄漏恢复（派发 graphics:context_restored 重载 WarFog/SharedVfxPool）、纯 Transferable WorkerJobSystem、&lt;=2.0ms AssetStreamingScheduler、6 组零 GC window.__ftProfiler 与四档/预分配零重建 DRS。</p>

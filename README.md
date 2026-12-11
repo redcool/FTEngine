@@ -1,4 +1,4 @@
-# FTEngine（`v0.1.1.0` · 13-Domain + `Plugins/` 架构）
+# FTEngine（`v0.1.2.0` · 13-Domain + `Plugins/` 架构）
 
 宽基组件化 Three.js 轻 3A 引擎构件库（**WebGL2 保底 + WebGPU 增强双轨**，运行期与开发期严格物理隔离）。
 
@@ -18,7 +18,7 @@
 | 01 | `core/` | L1 | `scene-spatial/`（32B `StaticFlatBvh` + `4m/16m/64m` 三层动态网格 + `ZonePortalGraph` + `UnifiedSceneSpatialIndex`）、`streaming/`（`ThreeRingStreamingController`）、`IPhysicsQueryContract.js`、`InputActionContract.js`、`NavigationCostContract.js`、`ProxyVolumeContract.js`、**`EngineEventBus.js`、`FrameStageScheduler.js`、`SchemaMigration.js`（localStorage 脏档安全恢复）、纯 Transferable `WorkerJobSystem.js`、`AssetStreamingScheduler.js`（P0~P3 / `<=2.0ms` / `preferLod0Only` / `--no-commercial` 0-404 / LRU 引用计数保护）** | `scene-spatial/`、`world-scale-render/` | Stage R2 完整交付（`v0.1.1.0`） |
 | 02 | `profiler/` | L1 | **完整零 GC 性能监控域**（`FtProfiler`、`FrameTimingTracker`、`RenderStatsCollector`、`MemoryTracker`、`PerfOverlayHud` 零每帧 DOM 分配，`window.__ftProfiler.getSnapshot()` `schemaVersion: 2` 6 组强契约 + 真 Canvas `getBoundingClientRect()`） | — | Stage R2 完整交付（`v0.1.1.0`） |
 | 03 | `quality/` | L1 | **完整画质与预分配零重建 DRS 域**（`QualityPresetMatrix` `Low/Medium/High/Ultra/Custom` 含 `interiorMinAmbientFloor` 室内保底亮度 + `DynamicResolutionScaler` 预分配上限 RT 动态 `gl.viewport`/UV Scale，切档显存严格 `+0/+0` 且 HUD 锁定 `1.0×` CSS） | — | Stage R2 完整交付（`v0.1.1.0`） |
-| 04 | `rendering/` | L2 / L3(`pipeline/`) | **`device/`（`GraphicsCapabilityProbe` 三级探测 + `WEBGL_lose_context` 零泄漏恢复与 `graphics:context_restored` 事件）**、`pbr/`、`meshlet/`、`box-render/`、`sky/`、`terrain/`、`terrain-rvt/`、`interactive-field/`、`vfx/`、`shadows/`、`foliage/`、`pipeline/`（**唯一 L3 白名单** `FtWorldRenderPipeline`） | `ft-pbr/`、`gpu-driven-render/`、`box-render/`、`sky-environment/`、`terrain-system/`、`terrain-rvt/`、`interactive-field/`、`vfx-runtime/`、`world-scale-render/` | Stage R2 升级交付（`v0.1.1.0`） |
+| 04 | `rendering/` | L2 / L3(`pipeline/`) | `device/`（三级探测 + `WEBGL_lose_context` 恢复）、`pbr/`（`FT_PBR` + **`HybridForwardNormalPass` 半分辨率 RG8 防 Dither 污染** + **`StandardMaterialDitherInjector` 共享图集独立材质壳** + `Ktx2` + `SphereFog`）、`meshlet/`、`box-render/`、`sky/`、`terrain/`（含 **`terrainTextureMode(splat4_orm/rvt)`**）、`terrain-rvt/`、`interactive-field/`、`vfx/`、`shadows/`（CSM + **`SpotShadowAtlas` 单 2D 图集** + **`DualParaboloidPointShadow` 2-Pass 点光阴影**）、`foliage/`、**`post-process/`（`ToneMapping` `GTTone/ACES/Lottes` + `AntiAliasing` `EdgeLumaAA`/`LightweightDepthTAA` + DRS `uvScale` 满屏上采样）**、`pipeline/`（**唯一 L3 白名单** `FtWorldRenderPipeline` 全量并轨 Stage R2+R3A，`15/16 <= 16` 槽、`+0/+0` 显存） | `ft-pbr/`、`gpu-driven-render/`、`box-render/`、`sky-environment/`、`terrain-system/`、`terrain-rvt/`、`interactive-field/`、`vfx-runtime/`、`world-scale-render/` | Stage R3A 完整交付（`v0.1.2.0`） |
 | 05 | `physics/` | L2 | 32B BLAS `TriangleFlatBvh`（与 `FTCommonTools/physics-core` 6/6 SHA-256 对齐）、合流空间宽相 `PhysicsWorld`、`CameraSpringArm` 0 穿面 + 双档 `ScreenDoorDither`、16B SoA `XpbdParticleSolver`、`ForceFieldVolume`、`ClothSimulator`、`SoftBodyMetaballSystem`（1-DC SDF 融球/PBF 液滴/碎块）、`PhysicalAnimationBlender`、13 骨 `RagdollController` 休眠烘焙、`TriggerVolumeManager`、`JointConstraints`、`SleepingBodyManager`、`PhysicsDebugDrawer`、`ThreePhysicsAdapter` | `physics-kit/` | 已验收基线（`v0.0.1.32` → `v0.1.0.0`） |
 | 06 | `animation/` | L2 | `ft-animation/`（独立运行期通用时间轴）、`character-camera-rig/`（第三人称背后相机 + `SkinnedModelCloner` + 71/50 骨驱动 + `HumanoidAnimationClipPlayer` + `WalkableSurfaceResolver` + `ExplorerLanternLightRig`）、`character-controller/`（魂系 10 态控制器 + `RollVelocityCurve`）、`traversal-optics-kit/`（攀爬翻越 + 望远镜测距） | `ft-animation/`、`character-camera-rig/`、`character-controller/`、`traversal-optics-kit/` | 已验收基线并完成 Domain 同构重构（`v0.1.0.0`） |
 | 07 | `ai/` | L2 | `BehaviorTreeAndFsm`、`SquadCompanionAi`（四主角 3 队友协战）、`GridAStarAndFlowField`、`HierarchicalFlowField`（2.5D 多层废楼跨楼梯 Portal 寻路 + 隔板视线隔离） | `ai-kit/` | 已验收基线并完成 Domain 同构重构（Stage R3B 深化 6 件套） |
@@ -38,7 +38,7 @@ Get-ChildItem -Recurse -Filter "*.test.mjs" | Where-Object { $_.FullName -notmat
 
 # 2. 启动零构建 WebGL2 / WebGPU 浏览器实机验证页（默认端口 4181；访问 / 自动 302 跳转至 /examples/index.html）
 node .\examples\dev-server.mjs
-# 演示导航大厅（全 32 个 Demo 一键直达）：http://127.0.0.1:4181/examples/index.html
+# 演示导航大厅（全 33 个 Demo 一键直达）：http://127.0.0.1:4181/examples/index.html
 
 # 3. 全量 Demo 链接可达性与无头 Chromium 0 报错巡检（ToolsDev 长期承接维护 · 决策 #50）
 node .\tools\audit-demos.mjs
@@ -46,6 +46,7 @@ node .\tools\audit-demos.mjs --chromium --all
 ```
 
 ### 重点实机验证页速览
+- **Stage R3A 渲染增强与后处理（`GTTone` + `EdgeLumaAA` + `DRS 0.75x` 满屏上采样 + `Dual-Paraboloid` 篝火 + IGN Dither + `FtWorldRenderPipeline` 15/16 槽）**：`http://127.0.0.1:4181/examples/stage-r3a-rendering-postprocess-demo.html`
 - **Stage R2 基础设施中枢（设备探测失上下文重建 + Worker/流式 + 6 组零 GC `PerfOverlayHud` + 四档/预分配 DRS）**：`http://127.0.0.1:4181/examples/stage-r2-profiler-quality-demo.html`
 - **Phase A~H 全栈合体 Vertical Slice（`FtWorldRenderPipeline` + `FTEditor v2.0` 3D 箭头 Gizmo + 物理调试线框）**：`http://127.0.0.1:4181/examples/full-world-vertical-slice-demo.html`
 - **FTEditor 工作台（`Human` / `Agent >= 80%` 双布局直达）**：`http://127.0.0.1:4181/examples/ft-editor-demo.html?editor=1&layout=agent`
