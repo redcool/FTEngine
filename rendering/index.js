@@ -5,6 +5,7 @@ export * as meshlet from './meshlet/index.js';
 export * as boxRender from './box-render/index.js';
 export * as sky from './sky/index.js';
 export * as terrain from './terrain/index.js';
+export * as water from './water/index.js';
 export * as terrainRvt from './terrain-rvt/index.js';
 export * as interactiveField from './interactive-field/index.js';
 export * as vfx from './vfx/index.js';

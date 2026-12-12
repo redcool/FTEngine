@@ -38,6 +38,7 @@ uniform mat4 uInvViewProj;
 uniform mat4 uWorldToDecalLocal;
 uniform vec4 uDecalTintAlpha; // rgb=tint, a=opacity
 uniform vec4 uAtlasUvRect;    // xy=offset, zw=scale
+uniform vec4 uBoxUpClip;      // xyz=boxWorldUp, w=clipThreshold (默认 0.35，杜绝垂直墙面拉丝)
 
 out vec4 fragColor;
 
@@ -52,11 +53,19 @@ void main() {
     discard;
   }
 
+  // _BoxUpClip 法线角度裁剪：利用屏幕偏导重建表面法线，杜绝地面贴花在垂直墙面拉丝变形
+  vec3 surfNormal = normalize(cross(dFdx(worldPos), dFdy(worldPos)));
+  float upDot = abs(dot(surfNormal, normalize(uBoxUpClip.xyz)));
+  if (upDot < uBoxUpClip.w) {
+    discard;
+  }
+  float angleFade = smoothstep(uBoxUpClip.w, min(1.0, uBoxUpClip.w + 0.25), upDot);
+
   // 局部 XZ 映射至 [0..1] UV，Y 方向边缘柔化防贴花硬切
   vec2 decalUv = localPos.xz + vec2(0.5);
   float verticalFade = 1.0 - smoothstep(0.32, 0.5, abs(localPos.y));
   vec4 texel = texture(uDecalAtlasTex, uAtlasUvRect.xy + decalUv * uAtlasUvRect.zw);
-  float alpha = texel.a * verticalFade * uDecalTintAlpha.a;
+  float alpha = texel.a * verticalFade * angleFade * uDecalTintAlpha.a;
   if (alpha < 0.02) discard;
   fragColor = vec4(texel.rgb * uDecalTintAlpha.rgb, alpha);
 }
@@ -70,28 +79,71 @@ struct BoxDecalProjection {
   inside: bool,
   uv: vec2<f32>,
   verticalFade: f32,
+  angleFade: f32,
 };
 
-fn projectWorldToBoxDecal(worldPos: vec3<f32>, worldToDecalLocal: mat4x4<f32>) -> BoxDecalProjection {
+fn projectWorldToBoxDecal(
+  worldPos: vec3<f32>,
+  worldToDecalLocal: mat4x4<f32>,
+  surfaceNormal: vec3<f32>,
+  boxWorldUp: vec3<f32>,
+  upClipThreshold: f32
+) -> BoxDecalProjection {
   let lp = (worldToDecalLocal * vec4<f32>(worldPos, 1.0)).xyz;
   var out: BoxDecalProjection;
-  if (abs(lp.x) > 0.5 || abs(lp.y) > 0.5 || abs(lp.z) > 0.5) {
+  let upDot = abs(dot(normalize(surfaceNormal), normalize(boxWorldUp)));
+  if (abs(lp.x) > 0.5 || abs(lp.y) > 0.5 || abs(lp.z) > 0.5 || upDot < upClipThreshold) {
     out.inside = false;
     out.uv = vec2<f32>(0.0);
     out.verticalFade = 0.0;
+    out.angleFade = 0.0;
     return out;
   }
   out.inside = true;
   out.uv = lp.xz + vec2<f32>(0.5);
   out.verticalFade = 1.0 - smoothstep(0.32, 0.5, abs(lp.y));
+  out.angleFade = smoothstep(upClipThreshold, min(1.0, upClipThreshold + 0.25), upDot);
   return out;
 }
 `;
 
+export const DEFAULT_BOX_UP_CLIP_THRESHOLD = 0.35;
+
 /**
- * CPU 同源 BoxDecal 投射求值（单测验证世界点→旋转 OBB 局部 UV 精确映射与边缘柔化）。
+ * _BoxUpClip 法线角度裁剪系数（杜绝地面刹车痕/弹坑/焦痕在垂直墙面拉丝变形）。
  */
-export function evaluateBoxDecalProjectionCpu(worldPos, decal) {
+export function computeBoxUpClipFactor(
+  surfaceNormal,
+  boxWorldUp = { x: 0, y: 1, z: 0 },
+  upClipThreshold = DEFAULT_BOX_UP_CLIP_THRESHOLD
+) {
+  if (!surfaceNormal) {
+    return { clipped: false, angleFade: 1.0, upDot: 1.0 };
+  }
+  const nx = sanitizeFinite(surfaceNormal.x ?? surfaceNormal[0], 0);
+  const ny = sanitizeFinite(surfaceNormal.y ?? surfaceNormal[1], 1);
+  const nz = sanitizeFinite(surfaceNormal.z ?? surfaceNormal[2], 0);
+  const nLen = Math.hypot(nx, ny, nz) || 1;
+
+  const ux = sanitizeFinite(boxWorldUp.x ?? boxWorldUp[0], 0);
+  const uy = sanitizeFinite(boxWorldUp.y ?? boxWorldUp[1], 1);
+  const uz = sanitizeFinite(boxWorldUp.z ?? boxWorldUp[2], 0);
+  const uLen = Math.hypot(ux, uy, uz) || 1;
+
+  const upDot = Math.abs((nx * ux + ny * uy + nz * uz) / (nLen * uLen));
+  const thr = clamp(sanitizeFinite(upClipThreshold, DEFAULT_BOX_UP_CLIP_THRESHOLD), 0, 0.95);
+  if (upDot < thr) {
+    return { clipped: true, angleFade: 0.0, upDot: Number(upDot.toFixed(4)) };
+  }
+  const t = clamp((upDot - thr) / Math.max(0.05, Math.min(1.0, thr + 0.25) - thr), 0, 1);
+  const angleFade = t * t * (3 - 2 * t);
+  return { clipped: false, angleFade: Number(angleFade.toFixed(4)), upDot: Number(upDot.toFixed(4)) };
+}
+
+/**
+ * CPU 同源 BoxDecal 投射求值（支持 _BoxUpClip 垂直墙面法线角度裁剪，缺省 surfaceNormal 时保持向后兼容）。
+ */
+export function evaluateBoxDecalProjectionCpu(worldPos, decal, options = {}) {
   const dx = sanitizeFinite(worldPos?.x, 0) - decal.centerX;
   const dy = sanitizeFinite(worldPos?.y, 0) - decal.centerY;
   const dz = sanitizeFinite(worldPos?.z, 0) - decal.centerZ;
@@ -105,8 +157,26 @@ export function evaluateBoxDecalProjectionCpu(worldPos, decal) {
   const lz = rz / Math.max(0.05, decal.sizeZ);
 
   if (Math.abs(lx) > 0.5 || Math.abs(ly) > 0.5 || Math.abs(lz) > 0.5) {
-    return { inside: false, u: 0, v: 0, verticalFade: 0, alpha: 0 };
+    return { inside: false, u: 0, v: 0, verticalFade: 0, angleFade: 0, clippedByNormalAngle: false, alpha: 0 };
   }
+
+  const clipRes = computeBoxUpClipFactor(
+    options.surfaceNormal || null,
+    options.boxWorldUp || { x: 0, y: 1, z: 0 },
+    options.upClipThreshold ?? decal.upClipThreshold ?? DEFAULT_BOX_UP_CLIP_THRESHOLD
+  );
+  if (clipRes.clipped) {
+    return {
+      inside: true,
+      u: Number((lx + 0.5).toFixed(4)),
+      v: Number((lz + 0.5).toFixed(4)),
+      verticalFade: 0,
+      angleFade: 0,
+      clippedByNormalAngle: true,
+      alpha: 0,
+    };
+  }
+
   const u = lx + 0.5;
   const v = lz + 0.5;
   const t = clamp((Math.abs(ly) - 0.32) / 0.18, 0, 1);
@@ -118,7 +188,9 @@ export function evaluateBoxDecalProjectionCpu(worldPos, decal) {
     u: Number(u.toFixed(4)),
     v: Number(v.toFixed(4)),
     verticalFade: Number(verticalFade.toFixed(4)),
-    alpha: Number((radialAlpha * verticalFade * decal.opacity).toFixed(4)),
+    angleFade: clipRes.angleFade,
+    clippedByNormalAngle: false,
+    alpha: Number((radialAlpha * verticalFade * clipRes.angleFade * decal.opacity).toFixed(4)),
   };
 }
 

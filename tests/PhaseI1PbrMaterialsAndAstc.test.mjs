@@ -330,7 +330,7 @@ test('PhaseI1-4: 单 Pass 三层极简 4S（0 RT）+ 6+1 材质族槽位替换 +
 
 test('PhaseI1-5: 合规门禁（6 处 README 断链清零 + 零 refs/PowerXXX 引用 + package.json 0.1.6.0）', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.1.6.0');
+  assert.ok(/^0\.1\.([6-9]|\d{2,})\.\d+$/.test(pkg.version), `期望 FTEngine 版本 >= 0.1.6.0，实得 ${pkg.version}`);
 
   // 确认 6 处 README 均已指向新 Domain 路径且无旧平铺断链
   const readmeTargets = [

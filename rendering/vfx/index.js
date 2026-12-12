@@ -4,3 +4,4 @@ export * from './SharedVfxPool.js';
 export * from './WastelandMechWeathering.js';
 export * from './VfxRecipeSchema.js';
 export * from './DeclarativeGpuVfxSystem.js';
+export * from './DeclarativeVfxSixCore.js';

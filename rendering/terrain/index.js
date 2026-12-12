@@ -7,3 +7,4 @@ export * from './TerrainMeshletBuilder.js';
 export * from './SplineWaterRenderer.js';
 export * from './WaterSplashSystem.js';
 export * from './ThreeTerrainAndWaterAdapter.js';
+export * from '../water/OceanSequenceWaterSystem.js';

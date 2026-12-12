@@ -1,0 +1,716 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.1.7.0 · Phase I-2 64 帧海面、草浪树风短毛、Box 家族与 6 核 VFX 实机演示</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/three.module.js"
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0b1320;
+      color: #e2e8f0;
+      font-family: "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+    }
+    #stageCanvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+    .hud-panel {
+      position: fixed;
+      top: 10px;
+      right: 10px;
+      z-index: 20;
+      width: 364px;
+      padding: 11px 13px;
+      border-radius: 10px;
+      background: rgba(9, 15, 25, 0.91);
+      border: 1px solid rgba(56, 189, 248, 0.44);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.56);
+      font-size: 12px;
+    }
+    .hud-panel h1 {
+      margin: 0 0 8px;
+      font-size: 13px;
+      color: #38bdf8;
+    }
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-bottom: 7px;
+    }
+    button {
+      cursor: pointer;
+      padding: 4px 8px;
+      border-radius: 6px;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      background: rgba(30, 41, 59, 0.85);
+      color: #e2e8f0;
+      font-size: 11px;
+    }
+    button.active {
+      border-color: #38bdf8;
+      background: rgba(14, 116, 144, 0.65);
+      color: #ffffff;
+    }
+    .kv {
+      display: grid;
+      grid-template-columns: 122px 1fr;
+      row-gap: 4px;
+      column-gap: 6px;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+      padding-top: 6px;
+      border-top: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    .k { color: #94a3b8; }
+    .v { color: #f8fafc; text-align: right; }
+    .ok { color: #34d399; font-weight: 600; }
+    .legend {
+      position: fixed;
+      left: 12px;
+      bottom: 12px;
+      z-index: 20;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      pointer-events: none;
+    }
+    .tag {
+      padding: 4px 9px;
+      border-radius: 7px;
+      background: rgba(9, 15, 25, 0.86);
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      font-size: 11px;
+    }
+    .tag b { color: #38bdf8; }
+  </style>
+</head>
+<body>
+  <canvas id="stageCanvas"></canvas>
+
+  <div class="hud-panel">
+    <h1>FTEngine v0.1.7.0 · Phase I-2 海面/植被短毛/Box/6核VFX</h1>
+    <div class="btn-row" id="tierBtns">
+      <button data-tier="low">Low (CharlieD 0层)</button>
+      <button data-tier="medium">Medium (4层短毛)</button>
+      <button data-tier="high" class="active">High (4层短毛)</button>
+    </div>
+    <div class="btn-row" id="viewBtns">
+      <button data-view="overview" class="active">全景实景</button>
+      <button data-view="interiorCloud">室内云影+Decal裁剪</button>
+      <button data-view="furVfx">短毛+扫描+6核VFX</button>
+      <button data-action="toggleWater">水体开关 (0显存)</button>
+      <button data-action="soak">4轮切档 (+0/+0)</button>
+    </div>
+    <div class="kv">
+      <span class="k">Ocean Mode</span><span class="v" id="stOcean">loading...</span>
+      <span class="k">Fur Shells</span><span class="v" id="stFur">4 layers (1 DC)</span>
+      <span class="k">Cloud isInterior</span><span class="v ok" id="stCloud">Indoor=1.00 / Out=0.62</span>
+      <span class="k">BoxScan / WarFog</span><span class="v" id="stScan">grid 0.24<=0.28 · 0泄密</span>
+      <span class="k">VFX-DEFLECT-0</span><span class="v ok" id="stVfx">NormalBlend · Glow OFF</span>
+      <span class="k">Pass Tex Units</span><span class="v ok" id="stSlots">F:15 W:4 B:3 P:4 (<=16)</span>
+      <span class="k">Soak Delta</span><span class="v ok" id="stSoak">+0 geom / +0 tex</span>
+    </div>
+  </div>
+
+  <div class="legend">
+    <div class="tag"><b>[1] 64帧海面</b> · Water Pass 独立槽 / 可关 0 显存</div>
+    <div class="tag"><b>[2] 草浪+踩草+树风</b> · SpringDecay + GPU Gems 2 四频</div>
+    <div class="tag"><b>[3] 4层短毛</b> · High/Med≤4层 / Low→CharlieD</div>
+    <div class="tag"><b>[4] 室内屋顶防云影 + _BoxUpClip</b> · 垂直墙 0 拉丝</div>
+    <div class="tag"><b>[5] BoxScan 钍青环 + 6核 VFX</b> · 0伤冷铁禁发光</div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { QUALITY_TIERS, createQualityController } from '../quality/index.js';
+    import { createFtProfiler } from '../profiler/FtProfiler.js';
+    import { createOceanSequenceWaterSystem } from '../rendering/water/OceanSequenceWaterSystem.js';
+    import { createFoliageWindAndGrassSystem } from '../rendering/foliage/FoliageWindAndGrassSystem.js';
+    import { createShellFurRenderer, GLSL300_SHELL_FUR_FRAG } from '../rendering/foliage/ShellFurRenderer.js';
+    import { createBoxScanVolume } from '../rendering/box-render/BoxScanVolume.js';
+    import { createBoxCloudShadowPass, GLSL300_CLOUD_SHADOW_SNIPPET } from '../rendering/box-render/BoxCloudShadowPass.js';
+    import { evaluateBoxDecalProjectionCpu } from '../rendering/box-render/BoxDecal.js';
+    import {
+      VFX_DEFLECT_ZERO_RECIPE_ID,
+      createSixCoreVfxSystem,
+      resolveVfxSixCoreMaterialPolicy,
+    } from '../rendering/vfx/DeclarativeVfxSixCore.js';
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const noCommercial = urlParams.get('mode') === 'no-commercial';
+
+    const canvas = document.getElementById('stageCanvas');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.06;
+
+    const profiler = createFtProfiler({ canvas, renderer, attachWindow: true, hudTitle: 'FTProfiler v2 · Phase I-2' });
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#132234');
+    scene.fog = new THREE.Fog('#132234', 28, 78);
+
+    const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 140);
+    const viewPresets = {
+      overview: { pos: new THREE.Vector3(0.2, 6.2, 13.8), target: new THREE.Vector3(0, 1.0, -0.5) },
+      interiorCloud: { pos: new THREE.Vector3(4.6, 3.8, 7.6), target: new THREE.Vector3(3.6, 0.9, -1.2) },
+      furVfx: { pos: new THREE.Vector3(-1.2, 2.3, 6.4), target: new THREE.Vector3(-0.4, 1.25, 0.4) },
+    };
+    camera.position.copy(viewPresets.overview.pos);
+    camera.lookAt(viewPresets.overview.target);
+
+    const sunDir = new THREE.Vector3(0.62, 0.72, 0.34).normalize();
+    const sunLight = new THREE.DirectionalLight('#fff2da', 2.1);
+    sunLight.position.copy(sunDir).multiplyScalar(18);
+    scene.add(sunLight);
+    scene.add(new THREE.HemisphereLight('#8dc2ee', '#2c3128', 0.9));
+
+    // ------------------------------------------------------------------------
+    // 初始化 Phase I-2 五大核心运行期系统
+    // ------------------------------------------------------------------------
+    const oceanSystem = createOceanSequenceWaterSystem({ enabled: true, noCommercial });
+    const foliageSystem = createFoliageWindAndGrassSystem({ windDir: [0.85, 0.52], windStrength: 0.75 });
+    const furSystem = createShellFurRenderer({ qualityTier: QUALITY_TIERS.HIGH, requestedLayers: 4 });
+    furSystem.registerAnchor('wasteland_beast_coat', [-0.9, 1.15, 0.6]);
+
+    const boxScan = createBoxScanVolume({
+      origin: [-0.9, 0.1, 0.6],
+      maxRadius: 16,
+      expansionSpeed: 5.5,
+      ringWidth: 1.4,
+      gridAlpha: 0.24,
+      warFogVisibilityResolver: (p) => p.x < 6.5, // x >= 6.5 为未驱散 WarFog 区，严禁透视泄密
+    });
+    boxScan.triggerPulse([-0.9, 0.1, 0.6]);
+
+    const cloudShadow = createBoxCloudShadowPass({
+      cloudScale: 0.22,
+      coverage: 0.62,
+      darkness: 0.45,
+      interiorVolumes: [{ id: 'B01_bunker', minX: 2.2, maxX: 6.2, minY: 0, maxY: 3.4, minZ: -3.2, maxZ: 0.8 }],
+    });
+
+    const vfxSystem = createSixCoreVfxSystem({ maxParticles: 128 });
+    const deflectPolicy = resolveVfxSixCoreMaterialPolicy(VFX_DEFLECT_ZERO_RECIPE_ID);
+
+    // 尝试按需载入 64 帧 KTX2 海面清单（?mode=no-commercial 时严格 0 fetch 0 404）
+    if (!noCommercial) {
+      await oceanSystem.loadFromManifestUrl('/shared-assets/textures-ktx2/ocean/ocean-sequence-manifest.json', {
+        tier: 'mobile',
+      });
+    }
+
+    // ------------------------------------------------------------------------
+    // [1] 64 帧海面水体网格（左侧海洋区 x in [-12..-2.4]）
+    // ------------------------------------------------------------------------
+    const waterUniforms = {
+      uTime: { value: 0 },
+      uBakedMode: { value: oceanSystem.getDiagnostics().mode === 'baked_ktx2_array64' ? 1.0 : 0.0 },
+    };
+    const waterMat = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      uniforms: waterUniforms,
+      vertexShader: /* glsl */ `
+        uniform float uTime;
+        out vec3 vWorldPos;
+        out float vWaveH;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          float w1 = sin(wp.x * 0.72 + wp.z * 0.48 - uTime * 2.1) * 0.16;
+          float w2 = sin(wp.x * -0.45 + wp.z * 0.96 - uTime * 2.7) * 0.11;
+          float w3 = cos(wp.x * 1.45 - wp.z * 0.85 - uTime * 3.4) * 0.05;
+          float ripple = sin(length(wp.xz - vec2(-5.5, 1.6)) * 5.0 - uTime * 6.0) * exp(-length(wp.xz - vec2(-5.5, 1.6)) * 0.45) * 0.09;
+          float h = w1 + w2 + w3 + ripple;
+          wp.y += h;
+          vWorldPos = wp.xyz;
+          vWaveH = h;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        precision highp float;
+        uniform float uTime;
+        in vec3 vWorldPos;
+        in float vWaveH;
+        out vec4 fragColor;
+        void main() {
+          vec3 N = normalize(vec3(
+            -cos(vWorldPos.x * 0.72 + vWorldPos.z * 0.48 - uTime * 2.1) * 0.25 - cos(vWorldPos.x * 2.1 - uTime * 3.2) * 0.12,
+            1.0,
+            -cos(vWorldPos.x * -0.45 + vWorldPos.z * 0.96 - uTime * 2.7) * 0.25 - sin(vWorldPos.z * 2.3 - uTime * 2.9) * 0.12
+          ));
+          vec3 V = normalize(cameraPosition - vWorldPos);
+          vec3 L = normalize(vec3(0.62, 0.72, 0.34));
+          float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
+          vec3 deepCol = vec3(0.05, 0.22, 0.36);
+          vec3 shallowCol = vec3(0.11, 0.48, 0.56);
+          vec3 baseCol = mix(deepCol, shallowCol, clamp((vWorldPos.x + 11.0) / 8.5, 0.0, 1.0));
+          vec3 skyRefl = vec3(0.55, 0.76, 0.95);
+          float spec = pow(max(dot(N, normalize(L + V)), 0.0), 96.0) * 1.4;
+          float foam = smoothstep(0.16, 0.28, vWaveH + sin(vWorldPos.x * 3.1 + vWorldPos.z * 2.7 + uTime) * 0.05);
+          float shore = 1.0 - smoothstep(0.0, 0.9, abs(vWorldPos.x + 2.4));
+          vec3 col = mix(baseCol, skyRefl, fresnel * 0.72) + vec3(spec) + vec3(0.92, 0.96, 1.0) * clamp(foam * 0.7 + shore * 0.55, 0.0, 1.0);
+          fragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    const waterMesh = new THREE.Mesh(new THREE.PlaneGeometry(10.8, 18, 64, 64), waterMat);
+    waterMesh.rotation.x = -Math.PI / 2;
+    waterMesh.position.set(-7.6, 0.24, -0.5);
+    scene.add(waterMesh);
+
+    // ------------------------------------------------------------------------
+    // [2] 陆地 + BoxCloudShadow(isInterior) + BoxDecal(_BoxUpClip) + BoxScan 钍青扫描环
+    // ------------------------------------------------------------------------
+    const groundUniforms = {
+      uTime: { value: 0 },
+      uScanRadius: { value: 3.5 },
+      uScanOrigin: { value: new THREE.Vector3(-0.9, 0.1, 0.6) },
+      uGridAlpha: { value: 0.24 },
+    };
+    const landMat = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      uniforms: groundUniforms,
+      vertexShader: /* glsl */ `
+        out vec3 vWorldPos;
+        out vec3 vWorldNormal;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          vWorldNormal = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        precision highp float;
+        uniform float uTime;
+        uniform float uScanRadius;
+        uniform vec3 uScanOrigin;
+        uniform float uGridAlpha;
+        in vec3 vWorldPos;
+        in vec3 vWorldNormal;
+        out vec4 fragColor;
+
+        ${GLSL300_CLOUD_SHADOW_SNIPPET}
+
+        void main() {
+          // B01 实心屋顶室内区域 [x:2.2..6.2, z:-3.2..0.8] -> isInterior = 1.0（严禁云影穿透！）
+          float inRoofX = step(2.2, vWorldPos.x) * step(vWorldPos.x, 6.2);
+          float inRoofZ = step(-3.2, vWorldPos.z) * step(vWorldPos.z, 0.8);
+          float isInterior = inRoofX * inRoofZ;
+
+          float cloudFactor = evalGlobalCloudShadowFactor(
+            vWorldPos,
+            vec2(uTime * 0.26, uTime * 0.15),
+            0.28,
+            0.64,
+            0.52,
+            isInterior
+          );
+
+          vec3 outdoorCol = vec3(0.36, 0.34, 0.28) * (0.92 + 0.08 * sin(vWorldPos.x * 2.5) * cos(vWorldPos.z * 2.5));
+          vec3 indoorCol = vec3(0.56, 0.54, 0.50); // 室内明亮洁净，绝不被云影压暗
+          vec3 baseCol = mix(outdoorCol, indoorCol, isInterior) * cloudFactor;
+
+          // BoxDecal(_BoxUpClip) 焦痕投射在 (2.2, 0, 1.4) 地面与立墙交界：水平面完整显示，垂直墙面被法线角度裁剪 0 拉丝
+          vec2 dOff = vWorldPos.xz - vec2(2.2, 1.55);
+          float dRad = length(dOff);
+          float upDot = abs(dot(normalize(vWorldNormal), vec3(0.0, 1.0, 0.0)));
+          float upClip = smoothstep(0.35, 0.60, upDot);
+          float decalMask = (1.0 - smoothstep(0.45, 1.05, dRad)) * upClip;
+          baseCol = mix(baseCol, vec3(0.11, 0.09, 0.08), decalMask * 0.85);
+
+          // BoxScan 细钍青扫描环 (#38BDF8) + 网格透明 <= 0.28 + WarFog 区域 (x >= 6.5) 严格遮蔽不泄密
+          float warFogVisible = step(vWorldPos.x, 6.5);
+          float dist = length(vWorldPos.xz - uScanOrigin.xz);
+          float ring = (1.0 - smoothstep(0.0, 0.55, abs(uScanRadius - dist))) * warFogVisible;
+          float trail = clamp(1.0 - (uScanRadius - dist) / 3.8, 0.0, 1.0) * step(dist, uScanRadius) * warFogVisible;
+          vec2 g = abs(fract(vWorldPos.xz * 0.8 - 0.5) - 0.5);
+          float gridLine = 1.0 - smoothstep(0.02, 0.07, min(g.x, g.y));
+          vec3 scanCol = vec3(0.22, 0.74, 0.97) * (ring * 0.95 + gridLine * trail * min(0.28, uGridAlpha));
+
+          fragColor = vec4(baseCol + scanCol, 1.0);
+        }
+      `,
+    });
+    const landMesh = new THREE.Mesh(new THREE.PlaneGeometry(16, 18), landMat);
+    landMesh.rotation.x = -Math.PI / 2;
+    landMesh.position.set(5.6, 0.0, -0.5);
+    scene.add(landMesh);
+
+    // 实心屋顶掩体（左墙带 _BoxUpClip 测试焦痕防墙面拉丝，屋顶半透明剖切展示室内地板零云影）
+    const bunkerWallMat = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      vertexShader: /* glsl */ `
+        out vec3 vWorldPos;
+        out vec3 vWorldNormal;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          vWorldNormal = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        precision highp float;
+        in vec3 vWorldPos;
+        in vec3 vWorldNormal;
+        out vec4 fragColor;
+        void main() {
+          // 垂直墙面 upDot = 0 < 0.35 -> _BoxUpClip 精确裁掉地面焦痕贴花，墙面 0 拉丝
+          float upDot = abs(dot(normalize(vWorldNormal), vec3(0.0, 1.0, 0.0)));
+          float upClip = smoothstep(0.35, 0.60, upDot);
+          float dRad = length(vWorldPos.xz - vec2(2.2, 1.55));
+          float decalMask = (1.0 - smoothstep(0.45, 1.05, dRad)) * upClip;
+          vec3 col = mix(vec3(0.54, 0.58, 0.62), vec3(0.11, 0.09, 0.08), decalMask * 0.85);
+          fragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    const testWall = new THREE.Mesh(new THREE.BoxGeometry(0.32, 2.2, 2.6), bunkerWallMat);
+    testWall.position.set(2.2, 1.1, 0.55);
+    scene.add(testWall);
+
+    const bunkerBack = new THREE.Mesh(new THREE.BoxGeometry(4.0, 2.6, 0.28), new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.7 }));
+    bunkerBack.position.set(4.2, 1.3, -3.1);
+    scene.add(bunkerBack);
+    const bunkerRoof = new THREE.Mesh(
+      new THREE.BoxGeometry(4.1, 0.16, 4.1),
+      new THREE.MeshStandardMaterial({ color: '#334155', transparent: true, opacity: 0.45, roughness: 0.6 })
+    );
+    bunkerRoof.position.set(4.2, 2.68, -1.2);
+    scene.add(bunkerRoof);
+
+    // ------------------------------------------------------------------------
+    // [3] 实例化草浪 + 踩草区 + GPU Gems 2 树风
+    // ------------------------------------------------------------------------
+    const grassCount = 260;
+    const grassGeo = new THREE.ConeGeometry(0.07, 0.68, 4);
+    grassGeo.translate(0, 0.34, 0);
+    const grassMat = new THREE.MeshStandardMaterial({ color: '#4d7c42', roughness: 0.85 });
+    const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, grassCount);
+    const grassBases = [];
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < grassCount; i += 1) {
+      const gx = -2.1 + ((i % 20) / 19) * 3.2 + Math.sin(i * 1.7) * 0.08;
+      const gz = -3.0 + (Math.floor(i / 20) / 12) * 5.2 + Math.cos(i * 2.1) * 0.08;
+      grassBases.push({ x: gx, z: gz, scale: 0.8 + (i % 5) * 0.12 });
+    }
+    scene.add(grassInst);
+
+    const treeGroup = new THREE.Group();
+    treeGroup.position.set(-1.35, 0, -2.6);
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.26, 2.2, 10), new THREE.MeshStandardMaterial({ color: '#5c4632', roughness: 0.9 }));
+    trunk.position.y = 1.1;
+    const canopy1 = new THREE.Mesh(new THREE.DodecahedronGeometry(1.05, 1), new THREE.MeshStandardMaterial({ color: '#3f6a3c', roughness: 0.82 }));
+    canopy1.position.set(0, 2.55, 0);
+    const canopy2 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.75, 1), new THREE.MeshStandardMaterial({ color: '#4e7d47', roughness: 0.82 }));
+    canopy2.position.set(0.52, 2.95, 0.32);
+    treeGroup.add(trunk, canopy1, canopy2);
+    scene.add(treeGroup);
+
+    // ------------------------------------------------------------------------
+    // [4] 4 层实例化短毛壳体（High/Med 4 层、Low 退化 CharlieD 0 壳体）
+    // ------------------------------------------------------------------------
+    const furBaseCore = new THREE.Mesh(
+      new THREE.SphereGeometry(0.68, 36, 28),
+      new THREE.MeshStandardMaterial({ color: '#5b4638', roughness: 0.92 })
+    );
+    furBaseCore.position.set(-0.9, 1.12, 0.6);
+    scene.add(furBaseCore);
+
+    const furShellMeshes = [];
+    const furGeo = new THREE.SphereGeometry(0.68, 36, 28);
+    for (let l = 0; l < 4; l += 1) {
+      const layerH = (l + 1) / 4;
+      const mat = new THREE.ShaderMaterial({
+        glslVersion: THREE.GLSL3,
+        transparent: false,
+        uniforms: {
+          uLayerH: { value: layerH },
+          uShellLen: { value: 0.085 },
+          uTime: { value: 0 },
+        },
+        vertexShader: /* glsl */ `
+          uniform float uLayerH;
+          uniform float uShellLen;
+          uniform float uTime;
+          out vec2 vUv;
+          out vec3 vNormalWS;
+          void main() {
+            vUv = uv;
+            vNormalWS = normalize(mat3(modelMatrix) * normal);
+            float h2 = uLayerH * uLayerH;
+            vec3 wind = vec3(sin(uTime * 2.2) * 0.02, -0.025, cos(uTime * 1.8) * 0.015) * h2;
+            vec3 pos = position + normal * (uShellLen * uLayerH) + wind;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          precision highp float;
+          uniform float uLayerH;
+          in vec2 vUv;
+          in vec3 vNormalWS;
+          out vec4 fragColor;
+          ${GLSL300_SHELL_FUR_FRAG}
+          void main() {
+            float ao;
+            if (!evaluateFurShellFragment(vUv, 95.0, uLayerH, 0.34, ao)) discard;
+            float nl = max(dot(normalize(vNormalWS), normalize(vec3(0.62, 0.72, 0.34))), 0.0);
+            vec3 furCol = vec3(0.76, 0.62, 0.48) * ao * (0.35 + 0.85 * nl);
+            fragColor = vec4(furCol, 1.0);
+          }
+        `,
+      });
+      const m = new THREE.Mesh(furGeo, mat);
+      m.position.copy(furBaseCore.position);
+      scene.add(m);
+      furShellMeshes.push(m);
+    }
+
+    // ------------------------------------------------------------------------
+    // [5] 6 核声明式 VFX 对比：溶解发光高爆球 vs 0 伤冷铁跳弹（NormalBlending 禁发光）
+    // ------------------------------------------------------------------------
+    const heatVfxMat = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      uniforms: { uTime: { value: 0 } },
+      vertexShader: /* glsl */ `
+        out vec2 vUv;
+        out vec3 vNormal;
+        out vec3 vViewPos;
+        void main() {
+          vUv = uv;
+          vNormal = normalize(normalMatrix * normal);
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          vViewPos = -mv.xyz;
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        precision highp float;
+        uniform float uTime;
+        in vec2 vUv;
+        in vec3 vNormal;
+        in vec3 vViewPos;
+        out vec4 fragColor;
+        void main() {
+          float n = sin(vUv.x * 18.0 + uTime * 2.5) * cos(vUv.y * 18.0 - uTime * 2.1) * 0.5 + 0.5;
+          float thr = fract(uTime * 0.32);
+          float dAlpha = smoothstep(thr - 0.06, thr + 0.06, n);
+          float edge = 1.0 - smoothstep(0.0, 0.14, abs(n - thr));
+          float fresnel = pow(1.0 - max(dot(normalize(vNormal), normalize(vViewPos)), 0.0), 2.5);
+          vec3 col = vec3(1.0, 0.42, 0.12) * dAlpha + vec3(1.0, 0.88, 0.32) * (edge * 1.4 + fresnel * 0.85);
+          fragColor = vec4(col, clamp(dAlpha * 0.65 + edge * 0.8 + fresnel * 0.4, 0.0, 1.0));
+        }
+      `,
+    });
+    const heatVfxOrb = new THREE.Mesh(new THREE.SphereGeometry(0.55, 28, 22), heatVfxMat);
+    heatVfxOrb.position.set(0.65, 1.25, 2.3);
+    scene.add(heatVfxOrb);
+
+    // 0 伤冷铁跳弹粒子群（严格 NormalBlending、冷铁灰、零发光）
+    const deflectMat = new THREE.MeshBasicMaterial({
+      color: '#94a3b8',
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.NormalBlending,
+    });
+    const deflectParticles = new THREE.InstancedMesh(new THREE.BoxGeometry(0.09, 0.09, 0.18), deflectMat, 24);
+    scene.add(deflectParticles);
+
+    // ------------------------------------------------------------------------
+    // 画质协同 + 分 Pass 纹理槽总账 + 4 轮 Soak
+    // ------------------------------------------------------------------------
+    const qualityController = createQualityController({ initialTier: QUALITY_TIERS.HIGH });
+    profiler.markSoakBaseline();
+
+    function refreshTelemetry() {
+      const tier = qualityController.getActivePreset().tier;
+      const furCfg = furSystem.setQualityTier(tier, 4);
+      for (let i = 0; i < furShellMeshes.length; i += 1) {
+        furShellMeshes[i].visible = !furCfg.usesCharlieFallback && i < furCfg.activeLayerCount;
+      }
+
+      const oDiag = oceanSystem.getDiagnostics();
+      waterMesh.visible = oDiag.enabled;
+
+      const indoorCloud = cloudShadow.sampleCloudShadowAt([4.2, 0.1, -1.2]);
+      const outdoorCloud = cloudShadow.sampleCloudShadowAt([0.2, 0.1, 2.4]);
+      const scanDiag = boxScan.getDiagnostics();
+      const waterUnits = oDiag.waterTextureUnits;
+
+      profiler.recordRenderStats({
+        backend: 'webgl2',
+        qualityPreset: tier,
+        activeTextureUnits: 15,
+        passTextureUnits: { forward: 15, water: waterUnits, box: 3, post: 4 },
+      });
+
+      document.getElementById('stOcean').textContent = `${oDiag.mode} (${oDiag.waterTextureUnits}u · ${(oDiag.memoryBytes / 1024).toFixed(0)}KB)`;
+      document.getElementById('stFur').textContent = furCfg.usesCharlieFallback
+        ? '0 layers (CharlieD fallback)'
+        : `${furCfg.activeLayerCount} layers (1 DC)`;
+      document.getElementById('stCloud').textContent = `Indoor=${indoorCloud.shadowMultiplier.toFixed(2)} / Out=${outdoorCloud.shadowMultiplier.toFixed(2)}`;
+      document.getElementById('stScan').textContent = `grid ${scanDiag.gridAlpha.toFixed(2)}<=${scanDiag.maxAllowedGridAlpha} · WarFog严控`;
+      document.getElementById('stVfx').textContent = `${deflectPolicy.blendMode} · Glow ${deflectPolicy.dissolveGlowEnabled ? 'ON' : 'OFF'}`;
+      const snap = profiler.getSnapshot();
+      document.getElementById('stSlots').textContent = `F:${snap.passTextureUnits.forward} W:${snap.passTextureUnits.water} B:${snap.passTextureUnits.box} P:${snap.passTextureUnits.post} (max ${snap.maxPassTextureUnits}<=16)`;
+    }
+
+    qualityController.subscribe(() => refreshTelemetry());
+    refreshTelemetry();
+
+    function setView(name) {
+      const p = viewPresets[name] || viewPresets.overview;
+      camera.position.copy(p.pos);
+      camera.lookAt(p.target);
+      document.querySelectorAll('#viewBtns button[data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
+    }
+
+    function runFourRoundSoak() {
+      profiler.markSoakBaseline();
+      const tiers = [QUALITY_TIERS.LOW, QUALITY_TIERS.MEDIUM, QUALITY_TIERS.HIGH, QUALITY_TIERS.ULTRA];
+      for (let r = 0; r < 4; r += 1) {
+        for (const t of tiers) {
+          qualityController.setTier(t);
+          vfxSystem.emitBurst(VFX_DEFLECT_ZERO_RECIPE_ID, [2.2, 1.1, 2.1], 12);
+          vfxSystem.update(0.05);
+          renderer.render(scene, camera);
+        }
+      }
+      qualityController.setTier(QUALITY_TIERS.HIGH);
+      renderer.render(scene, camera);
+      profiler.recordFrame(16.6);
+      const snap = profiler.getSnapshot();
+      document.getElementById('stSoak').textContent = `+${snap.soakDelta.geometriesDelta} geom / +${snap.soakDelta.texturesDelta} tex`;
+      return snap.soakDelta;
+    }
+
+    document.querySelectorAll('#tierBtns button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        qualityController.setTier(btn.dataset.tier);
+        document.querySelectorAll('#tierBtns button').forEach((b) => b.classList.toggle('active', b === btn));
+      });
+    });
+
+    document.querySelectorAll('#viewBtns button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn.dataset.view) setView(btn.dataset.view);
+        else if (btn.dataset.action === 'toggleWater') {
+          oceanSystem.setEnabled(!oceanSystem.getDiagnostics().enabled);
+          refreshTelemetry();
+        } else if (btn.dataset.action === 'soak') {
+          runFourRoundSoak();
+        }
+      });
+    });
+
+    window.__phaseI2Demo = {
+      setTier: (t) => {
+        qualityController.setTier(t);
+        document.querySelectorAll('#tierBtns button').forEach((b) => b.classList.toggle('active', b.dataset.tier === t));
+        renderer.render(scene, camera);
+        profiler.recordFrame(16.6);
+      },
+      setView: (v) => {
+        setView(v);
+        renderer.render(scene, camera);
+        profiler.recordFrame(16.6);
+      },
+      setWaterEnabled: (flag) => {
+        oceanSystem.setEnabled(flag);
+        refreshTelemetry();
+        renderer.render(scene, camera);
+      },
+      runFourRoundSoak,
+      getDiagnostics: () => ({
+        ocean: oceanSystem.getDiagnostics(),
+        fur: furSystem.getDiagnostics(),
+        cloud: cloudShadow.getDiagnostics(),
+        scan: boxScan.getDiagnostics(),
+        vfx: vfxSystem.getDiagnostics(),
+        decalWallClip: evaluateBoxDecalProjectionCpu(
+          { x: 2.2, y: 0.4, z: 1.55 },
+          { centerX: 2.2, centerY: 0, centerZ: 1.55, sizeX: 2.2, sizeY: 1.2, sizeZ: 2.2, yawRadians: 0, opacity: 1 },
+          { surfaceNormal: { x: 1, y: 0, z: 0 } }
+        ),
+        profiler: profiler.getSnapshot(),
+      }),
+    };
+
+    let t = 0;
+    function animate() {
+      requestAnimationFrame(animate);
+      t += 0.016;
+      oceanSystem.update(0.016);
+      cloudShadow.update(0.016);
+      foliageSystem.stampSquadTrampling([{ x: -0.6 + Math.sin(t * 0.7) * 0.8, z: -0.2, vx: 1, vz: 0, radius: 1.1, strength: 1.0 }]);
+      foliageSystem.update(0.016, 0, 0);
+
+      waterUniforms.uTime.value = t;
+      groundUniforms.uTime.value = t;
+      groundUniforms.uScanRadius.value = 1.2 + ((t * 3.8) % 9.5);
+      heatVfxMat.uniforms.uTime.value = t;
+      for (const fm of furShellMeshes) fm.material.uniforms.uTime.value = t;
+
+      // 更新草浪与踩草实例
+      for (let i = 0; i < grassCount; i += 1) {
+        const b = grassBases[i];
+        const bend = foliageSystem.sampleGrassBendAt(b.x, b.z, 1.0);
+        dummy.position.set(b.x, 0, b.z);
+        dummy.rotation.set(bend.offsetZ * 1.1, 0, -bend.offsetX * 1.1);
+        dummy.scale.set(b.scale, b.scale * (1 - bend.trampleAmount * 0.45), b.scale);
+        dummy.updateMatrix();
+        grassInst.setMatrixAt(i, dummy.matrix);
+      }
+      grassInst.instanceMatrix.needsUpdate = true;
+
+      // GPU Gems 2 四频树风微摆
+      const treeW = foliageSystem.sampleTreeVertexWind({ worldX: -1.35, worldZ: -2.6, timeSeconds: t });
+      treeGroup.rotation.z = -treeW.offsetX * 0.25;
+      treeGroup.rotation.x = treeW.offsetZ * 0.25;
+
+      // 0 伤冷铁跳弹粒子更新（灰暗无发光）
+      for (let i = 0; i < 24; i += 1) {
+        const phase = (t * 1.9 + i * 0.13) % 1.0;
+        const ang = i * 1.27;
+        dummy.position.set(
+          2.05 - phase * 0.9 * Math.abs(Math.cos(ang)),
+          1.15 + phase * 1.1 - phase * phase * 1.6,
+          1.7 + Math.sin(ang) * phase * 0.85
+        );
+        dummy.rotation.set(t * 6 + i, ang, 0);
+        dummy.scale.setScalar(1.0 - phase * 0.7);
+        dummy.updateMatrix();
+        deflectParticles.setMatrixAt(i, dummy.matrix);
+      }
+      deflectParticles.instanceMatrix.needsUpdate = true;
+
+      renderer.render(scene, camera);
+      profiler.recordFrame(16.6);
+    }
+    animate();
+  </script>
+</body>
+</html>

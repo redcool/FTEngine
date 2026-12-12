@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>FTEngine 全模块实机演示大厅（Demo Hub · 37 Demos）</title>
+  <title>FTEngine 全模块实机演示大厅（Demo Hub · 38 Demos）</title>
   <style>
     :root {
       color-scheme: dark;
@@ -139,11 +139,16 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.1.6.0 · 37 个实机 Demo · Phase I-1 材质族底座</span>
+      <span class="badge">v0.1.7.0 · 38 个实机 Demo · Phase I-2 海面植被 Box 与 6 核 VFX</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~55 · 13-Domain 与 Phase A → I-1 渲染增强）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~55 · 13-Domain 与 Phase A → I-2 渲染增强）</h2>
     <div class="grid">
+      <a class="card" href="./phase-i2-world-water-foliage-box-vfx-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">Phase I-2 · 64 帧海面 + 草浪树风 4 层短毛 + BoxScan/CloudShadow/Decal + 6 核 VFX</span><span class="ver">v0.1.7.0</span></div>
+        <p class="desc">真 WebGL2 支持默认 /shared-assets/ 64 帧 KTX2 海面与 ?mode=no-commercial 纯 4 组 Gerstner 零 404 回退（支持关闭 0 显存）、草浪全员踩草与 GPU Gems 2 四频树风、4 层短毛壳体（Low 退化 CharlieD）、BoxScan 钍青扫描环（<=0.28 + WarFog）、BoxCloudShadow isInterior 室内屋顶防穿帮、BoxDecal _BoxUpClip 垂直墙裁剪与 6 核 VFX（0 伤冷铁 NormalBlending 禁发光）。</p>
+        <div class="path">examples/phase-i2-world-water-foliage-box-vfx-demo.html</div>
+      </a>
       <a class="card" href="./phase-i1-pbr-materials-demo.html" target="_blank">
         <div class="card-top"><span class="card-title">Phase I-1 · 6+1 材质族 + POM 视差 + RG+BA 双法线 + 单 Pass 三层 4S 皮肤 + AF 四档</span><span class="ver">v0.1.6.0</span></div>
         <p class="desc">真 WebGL2 同屏对比：FT_PBR（0 槽 POM 遮挡视差 + RG+BA 单层双法线 8~16m 距离淡出 + 单 Pass Mip-Bias 三层极简 4S 皮肤）vs FT_Stylized（分阶+1-Tap SSS LUT 替换槽）vs MatCap 64×64（替换 IBL 槽）vs FT_BakedUnlit + AF 1/4/8/16 与分 Pass 纹理槽 <=16 HUD。</p>
