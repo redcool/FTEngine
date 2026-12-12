@@ -158,13 +158,24 @@ export function createThreeSkyAndProbeAdapter({
       const latestUniforms = typeof skySystem.getShaderUniforms === 'function' ? skySystem.getShaderUniforms() : null;
       if (latestUniforms) {
         for (const [k, v] of Object.entries(latestUniforms)) {
-          if (skyMaterial.uniforms[k]) {
-            skyMaterial.uniforms[k].value = Array.isArray(v) ? [...v] : v;
+          const slot = skyMaterial.uniforms[k];
+          if (!slot) continue;
+          if (Array.isArray(v) && Array.isArray(slot.value) && slot.value.length === v.length) {
+            // 原地写入避免每帧分配新数组（零 GC）
+            for (let i = 0; i < v.length; i += 1) slot.value[i] = v[i];
+          } else {
+            slot.value = Array.isArray(v) ? [...v] : v;
           }
         }
       } else {
         if (sunDirection && skyMaterial.uniforms.uSunDir) {
-          skyMaterial.uniforms.uSunDir.value = [...sunDirection];
+          if (Array.isArray(skyMaterial.uniforms.uSunDir.value) && skyMaterial.uniforms.uSunDir.value.length >= 3) {
+            skyMaterial.uniforms.uSunDir.value[0] = sunDirection[0];
+            skyMaterial.uniforms.uSunDir.value[1] = sunDirection[1];
+            skyMaterial.uniforms.uSunDir.value[2] = sunDirection[2];
+          } else {
+            skyMaterial.uniforms.uSunDir.value = [...sunDirection];
+          }
         }
         if (skyMaterial.uniforms.uCloudScroll && Array.isArray(skyMaterial.uniforms.uCloudScroll.value)) {
           skyMaterial.uniforms.uCloudScroll.value[0] = elapsedCloudTime * 0.015;
@@ -215,9 +226,8 @@ export function createThreeSkyAndProbeAdapter({
 
   function getMemoryBytes() {
     const cloudBytes = cloudNoiseVolume?.data?.byteLength || 0;
-    const probeBytes = typeof probeSystem.getDiagnostics === 'function'
-      ? (probeSystem.getDiagnostics().vramBytes || 0)
-      : 0;
+    const probeDiag = typeof probeSystem.getDiagnostics === 'function' ? probeSystem.getDiagnostics() : null;
+    const probeBytes = probeDiag ? (probeDiag.pmremMemBytes ?? probeDiag.vramBytes ?? 0) : 0;
     return cloudBytes + probeBytes;
   }
 

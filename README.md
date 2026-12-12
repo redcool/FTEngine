@@ -1,4 +1,4 @@
-# FTEngine（`v0.1.9.0` · 13-Domain + 决策 #55 Phase I-1~I-4 渲染增强与 3D 动态 SDF 文字收官）
+# FTEngine（`v0.1.9.1` · 13-Domain + 决策 #55 Phase I-1~I-4 收官与游戏接入前总审加固版）
 
 宽基组件化 Three.js 轻 3A 引擎构件库（**WebGL2 保底 + WebGPU 增强双轨**，运行期与开发期严格物理隔离）。
 

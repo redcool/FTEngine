@@ -402,6 +402,16 @@ export function createPhysicsWorld(options = {}) {
     return moveAndSlideContinuous(obbShape, velocityVec, deltaSeconds, candidates, options);
   }
 
+  /**
+   * 统一刚体（Capsule / OBB / AABB）连续防穿墙推进（向后兼容既有 physics-kit API）。
+   */
+  function moveAndSlideBodyCcd(bodyShape, velocityVec, deltaSeconds, options = {}) {
+    ensureNotDisposed();
+    const mask = options.layerMask ?? COLLISION_LAYERS.ALL;
+    const candidates = queryCandidateStaticObstaclesForSweep(bodyShape, velocityVec, deltaSeconds, mask);
+    return moveAndSlideContinuous(bodyShape, velocityVec, deltaSeconds, candidates, options);
+  }
+
   function raycast(origin, direction, maxDistance = 500, options = {}) {
     ensureNotDisposed();
     const o = toVec3(origin);
@@ -725,6 +735,10 @@ export function createPhysicsWorld(options = {}) {
     return {
       backend: rapierPlugin ? `rapier:${rapierPlugin.name}` : 'pure-js-unified-spatial',
       broadphaseMode: 'UnifiedSceneSpatialIndex(TLAS_FlatBVH+MultiScaleGrid_4m_16m_64m)',
+      broadphase: {
+        mode: 'UnifiedSceneSpatialIndex',
+        activeCellCount: staticColliders.size + dynamicBodies.size,
+      },
       legacyDuplicateGridRetired: true,
       staticCount: staticColliders.size,
       staticBlasMeshCount: blasCount,
@@ -776,6 +790,7 @@ export function createPhysicsWorld(options = {}) {
     removeDynamicBody,
     moveAndSlideCapsuleCcd,
     moveAndSlideObbCcd,
+    moveAndSlideBodyCcd,
     stepDynamicBodyCcd,
     raycast,
     sphereCast,

@@ -14,6 +14,9 @@ export function createPerfOverlayHud({ title = 'FTProfiler v2' } = {}) {
     ['backend', 'Backend / Preset'],
     ['fps', 'FPS / Frame(avg/p99)'],
     ['render', 'DC / Tris / Slots'],
+    ['passSlots', 'PassSlots (F/W/B/P)'],
+    ['postProcess', 'Post (Bloom/GTAO/SSPR)'],
+    ['sdfText', '3D SDF (KB/Occ/DC)'],
     ['drs', 'DRS / ResScale'],
     ['mem', 'VRAM (Geo/Tex/Δ)'],
     ['viewport', 'Viewport (CSS/Cvs/Ratio)'],
@@ -93,6 +96,18 @@ export function createPerfOverlayHud({ title = 'FTProfiler v2' } = {}) {
     cells.backend.textContent = `${snapshot.backend} | ${snapshot.qualityPreset}`;
     cells.fps.textContent = `${snapshot.fps.toFixed(1)} | ${snapshot.frameTimeMs.avg.toFixed(1)}/${snapshot.frameTimeMs.p99.toFixed(1)}ms`;
     cells.render.textContent = `${snapshot.drawCalls} | ${snapshot.triangles} | ${snapshot.activeTextureUnits}/16`;
+    if (snapshot.passTextureUnits) {
+      const p = snapshot.passTextureUnits;
+      cells.passSlots.textContent = `F${p.forward} W${p.water} B${p.box} P${p.post} (max=${snapshot.maxPassTextureUnits ?? Math.max(p.forward, p.water, p.box, p.post)}<=16)`;
+    }
+    if (snapshot.postProcess) {
+      const pp = snapshot.postProcess;
+      cells.postProcess.textContent = `B:L${pp.bloomLevels} AO:${pp.gtaoActive ? 'ON' : 'OFF'} ${pp.ssprMode === 'webgpu_arbitrary_plane' ? 'SSPR' : 'IBL'} RT:${pp.rtRebuildCount}`;
+    }
+    if (snapshot.sdfText) {
+      const sd = snapshot.sdfText;
+      cells.sdfText.textContent = `${Math.round((sd.atlasBytes || 0) / 1024)}KB ${(Number(sd.atlasOccupancy || 0) * 100).toFixed(0)}% DC:${sd.drawCalls || 0}`;
+    }
     cells.drs.textContent = `${snapshot.drsScale.toFixed(2)}x | res=${snapshot.resolutionScale.toFixed(2)}x`;
     cells.mem.textContent = `${snapshot.memory.geometries}/${snapshot.memory.textures} (Δ${snapshot.soakDelta.geometriesDelta >= 0 ? '+' : ''}${snapshot.soakDelta.geometriesDelta}/${snapshot.soakDelta.texturesDelta >= 0 ? '+' : ''}${snapshot.soakDelta.texturesDelta})`;
     cells.viewport.textContent = `${snapshot.viewport.cssW}x${snapshot.viewport.cssH} (${(snapshot.viewport.domCanvasRatio * 100).toFixed(1)}%)`;

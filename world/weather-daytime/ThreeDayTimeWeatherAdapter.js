@@ -46,7 +46,10 @@ export function createThreeDayTimeWeatherAdapter({
     sunLight = new THREE.DirectionalLight(0xfff1dc, 2.2);
     sunLight.name = 'FtWorldSunLight';
     sunLight.castShadow = true;
-    if (scene && typeof scene.add === 'function') scene.add(sunLight);
+    if (scene && typeof scene.add === 'function') {
+      scene.add(sunLight);
+      if (sunLight.target) scene.add(sunLight.target);
+    }
   }
   if (THREE && typeof THREE.HemisphereLight === 'function') {
     hemiLight = new THREE.HemisphereLight(0x88b4e8, 0x3b352e, 0.65);
@@ -98,15 +101,39 @@ export function createThreeDayTimeWeatherAdapter({
       : { staticDrawCalls: 0 };
 
     if (sunLight) {
+      const px = playerPosition[0] || 0;
+      const py = playerPosition[1] || 0;
+      const pz = playerPosition[2] || 0;
       if (sunLight.position) {
-        sunLight.position.x = (playerPosition[0] || 0) + sunDir[0] * 60;
-        sunLight.position.y = (playerPosition[1] || 0) + sunDir[1] * 60;
-        sunLight.position.z = (playerPosition[2] || 0) + sunDir[2] * 60;
+        sunLight.position.x = px + sunDir[0] * 60;
+        sunLight.position.y = py + sunDir[1] * 60;
+        sunLight.position.z = pz + sunDir[2] * 60;
+      }
+      // 同步更新平行光 target 跟随主角，杜绝 5km 大世界移动后阳光照射角偏斜
+      if (sunLight.target?.position) {
+        sunLight.target.position.x = px;
+        sunLight.target.position.y = py;
+        sunLight.target.position.z = pz;
+        if (typeof sunLight.target.updateMatrixWorld === 'function') {
+          sunLight.target.updateMatrixWorld();
+        }
       }
       if (sunLight.color && typeof sunLight.color.setRGB === 'function') {
         sunLight.color.setRGB(sunColor[0], sunColor[1], sunColor[2]);
       }
       sunLight.intensity = sunIntensity;
+    }
+
+    if (hemiLight && lastLightSnapshot) {
+      if (Array.isArray(lastLightSnapshot.skyColor) && hemiLight.color && typeof hemiLight.color.setRGB === 'function') {
+        hemiLight.color.setRGB(lastLightSnapshot.skyColor[0], lastLightSnapshot.skyColor[1], lastLightSnapshot.skyColor[2]);
+      }
+      if (Array.isArray(lastLightSnapshot.groundColor) && hemiLight.groundColor && typeof hemiLight.groundColor.setRGB === 'function') {
+        hemiLight.groundColor.setRGB(lastLightSnapshot.groundColor[0], lastLightSnapshot.groundColor[1], lastLightSnapshot.groundColor[2]);
+      }
+      if (Number.isFinite(Number(lastLightSnapshot.ambientIntensity))) {
+        hemiLight.intensity = Math.max(0.25, Number(lastLightSnapshot.ambientIntensity));
+      }
     }
 
     // 同步全局风至物理力场系统
@@ -149,6 +176,9 @@ export function createThreeDayTimeWeatherAdapter({
     if (sunLight?.position) {
       sunLight.position.x += dx; sunLight.position.y += dy; sunLight.position.z += dz;
     }
+    if (sunLight?.target?.position) {
+      sunLight.target.position.x += dx; sunLight.target.position.y += dy; sunLight.target.position.z += dz;
+    }
   }
 
   function getMemoryBytes() {
@@ -168,7 +198,10 @@ export function createThreeDayTimeWeatherAdapter({
 
   function dispose() {
     if (disposed) return;
-    if (sunLight && scene && typeof scene.remove === 'function') scene.remove(sunLight);
+    if (sunLight && scene && typeof scene.remove === 'function') {
+      scene.remove(sunLight);
+      if (sunLight.target) scene.remove(sunLight.target);
+    }
     if (hemiLight && scene && typeof scene.remove === 'function') scene.remove(hemiLight);
     if (typeof csmShadowSystem.dispose === 'function') csmShadowSystem.dispose();
     sunLight = null;

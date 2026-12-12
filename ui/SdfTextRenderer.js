@@ -343,6 +343,7 @@ export function createSdfTextRenderer({
   let fogHiddenItemsCount = 0;
   let contextRestoredCount = 0;
   let unpackAlignmentUploads = 0;
+  let subImageFastPathUploads = 0;
   let partAimCloseupActive = false;
   let totalOriginShift = [0, 0, 0];
   let disposed = false;
@@ -530,6 +531,7 @@ export function createSdfTextRenderer({
     frameId = null,
     gl = null,
     glTexture = null,
+    renderer = null,
   } = {}) {
     if (disposed) return getDiagnostics();
     atlasManager.beginFrame(frameId);
@@ -626,15 +628,32 @@ export function createSdfTextRenderer({
 
     const dirtyUploads = atlasManager.consumeDirtyUploads();
     if (dirtyUploads.length > 0) {
+      let uploadedViaSubImage = false;
       if (gl && glTexture) {
         const upRes = uploadDirtyGlyphsToWebGl2(gl, glTexture, dirtyUploads);
         unpackAlignmentUploads += upRes.uploadedRects;
-      } else {
-        unpackAlignmentUploads += dirtyUploads.length;
+        subImageFastPathUploads += upRes.uploadedRects;
+        uploadedViaSubImage = upRes.uploadedRects > 0;
+      } else if (renderer && threeAtlasTexture) {
+        // Three.js WebGL2 增量单字 texSubImage2D 快路径（1 KB/字替代 256 KB 整图重传，清偿 Phase I-4 W2）
+        const threeGl = typeof renderer.getContext === 'function' ? renderer.getContext() : null;
+        const texProps = renderer.properties && typeof renderer.properties.get === 'function'
+          ? renderer.properties.get(threeAtlasTexture)
+          : null;
+        const webglTex = texProps?.__webglTexture || null;
+        if (threeGl && webglTex && typeof threeGl.texSubImage2D === 'function') {
+          const upRes = uploadDirtyGlyphsToWebGl2(threeGl, webglTex, dirtyUploads);
+          unpackAlignmentUploads += upRes.uploadedRects;
+          subImageFastPathUploads += upRes.uploadedRects;
+          uploadedViaSubImage = upRes.uploadedRects > 0;
+        }
       }
-      if (threeAtlasTexture) {
-        threeAtlasTexture.unpackAlignment = 1;
-        threeAtlasTexture.needsUpdate = true;
+      if (!uploadedViaSubImage) {
+        unpackAlignmentUploads += dirtyUploads.length;
+        if (threeAtlasTexture) {
+          threeAtlasTexture.unpackAlignment = 1;
+          threeAtlasTexture.needsUpdate = true;
+        }
       }
     }
 
@@ -660,6 +679,7 @@ export function createSdfTextRenderer({
       partAimCloseupActive,
       contextRestoredCount,
       unpackAlignmentUploads,
+      subImageFastPathUploads,
       totalOriginShift: [...totalOriginShift],
       rtRebuildCount: 0,
       shaderGuards: { ...SDF_RENDERER_SHADER_GUARDS },

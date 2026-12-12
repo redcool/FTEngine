@@ -479,21 +479,39 @@ export function createSsprPlanarReflectionPass({
   }
 
   /**
-   * WebGL2 静默降级至 EnvironmentProbeSystem Box-Projected IBL（0 额外 Pass、0 Compute 报错）。
+   * WebGL2 静默降级至 EnvironmentProbeSystem Box-Projected IBL（0 额外 Pass、0 Compute 报错，直连真实 Top-2 探针解析）。
    */
-  function evaluateBoxProjectedIblFallback(worldPos = [0, 0, 0]) {
-    if (probeSystem && typeof probeSystem.evaluateAtPosition === 'function') {
-      const evaluated = probeSystem.evaluateAtPosition(worldPos);
+  function evaluateBoxProjectedIblFallback(worldPos = [0, 0, 0], { normal = [0, 1, 0], viewDir = [0, 0.3, 1], roughness = 0.2 } = {}) {
+    const pos = Array.isArray(worldPos) ? worldPos : [worldPos?.x || 0, worldPos?.y || 0, worldPos?.z || 0];
+    if (probeSystem && typeof probeSystem.resolveProbesAtPosition === 'function') {
+      const resolved = probeSystem.resolveProbesAtPosition(pos);
+      const localCount = (resolved?.probe0 ? 1 : 0) + (resolved?.probe1 ? 1 : 0);
       return {
         source: 'environment_probe_box_projected_ibl',
-        probeCount: Array.isArray(evaluated?.localProbes) ? evaluated.localProbes.length : 0,
-        weightsSum: evaluated?.weightsSum ?? 1.0,
+        probeCount: localCount,
+        probe0Id: resolved?.probe0?.id || null,
+        probe1Id: resolved?.probe1?.id || null,
+        weightsSum: resolved?.weightSum ?? 1.0,
+        boxProjected: true,
+      };
+    }
+    if (probeSystem && typeof probeSystem.evaluateEnvironmentAt === 'function') {
+      const evaluated = probeSystem.evaluateEnvironmentAt({ worldPos: pos, normal, viewDir, roughness });
+      const localCount = (evaluated?.probe0 ? 1 : 0) + (evaluated?.probe1 ? 1 : 0);
+      return {
+        source: 'environment_probe_box_projected_ibl',
+        probeCount: localCount,
+        probe0Id: evaluated?.probe0?.id || null,
+        probe1Id: evaluated?.probe1?.id || null,
+        weightsSum: evaluated?.weightSum ?? 1.0,
         boxProjected: true,
       };
     }
     return {
       source: 'environment_probe_box_projected_ibl',
       probeCount: 0,
+      probe0Id: null,
+      probe1Id: null,
       weightsSum: 1.0,
       boxProjected: true,
     };

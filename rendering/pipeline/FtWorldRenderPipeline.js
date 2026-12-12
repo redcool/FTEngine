@@ -453,6 +453,16 @@ export function createFtWorldRenderPipeline({
       : null;
 
     // Step 5: 后处理全家桶（GTAO-lite + SimpleBloom + SimpleDOF + SSPR/IBL + GTTone/ColorGrading + EdgeLumaAA/TAA）
+    const windVec = weatherOut?.weather?.windVector;
+    if (Array.isArray(windVec)) {
+      const windSpeed = Math.hypot(windVec[0] || 0, windVec[2] || 0) || 1.0;
+      if (foliageWindSystem && typeof foliageWindSystem.setWind === 'function') {
+        foliageWindSystem.setWind({ dirX: windVec[0] || 1, dirZ: windVec[2] || 0, strength: windSpeed });
+      }
+      if (shellFurRenderer && typeof shellFurRenderer.setWind === 'function') {
+        shellFurRenderer.setWind({ x: windVec[0] || 0, y: windVec[1] || 0, z: windVec[2] || 0 });
+      }
+    }
     if (oceanWaterSystem && typeof oceanWaterSystem.update === 'function') oceanWaterSystem.update(deltaSeconds);
     if (foliageWindSystem && typeof foliageWindSystem.update === 'function') foliageWindSystem.update(deltaSeconds);
     if (boxScanVolume && typeof boxScanVolume.update === 'function') boxScanVolume.update(deltaSeconds);
@@ -508,7 +518,7 @@ export function createFtWorldRenderPipeline({
       drsUvClampActive: true,
     });
     if (sdfTextRenderer) {
-      const sdfDiag = sdfTextRenderer.update({ camera, cameraPosition: resolvedCamPos });
+      const sdfDiag = sdfTextRenderer.update({ camera, cameraPosition: resolvedCamPos, renderer });
       profiler.recordSdfText({
         atlasBytes: sdfDiag.atlasBytes,
         atlasOccupancy: sdfDiag.atlasOccupancy,
@@ -561,8 +571,10 @@ export function createFtWorldRenderPipeline({
     physics.applyOriginShift(sx, sy, sz);
     ssprPass.applyOriginShift(sx, sy, sz);
     if (oceanWaterSystem && typeof oceanWaterSystem.applyOriginShift === 'function') oceanWaterSystem.applyOriginShift(sx, sy, sz);
+    if (foliageWindSystem && typeof foliageWindSystem.applyOriginShift === 'function') foliageWindSystem.applyOriginShift(sx, sy, sz);
     if (shellFurRenderer && typeof shellFurRenderer.applyOriginShift === 'function') shellFurRenderer.applyOriginShift(sx, sy, sz);
     if (boxScanVolume && typeof boxScanVolume.applyOriginShift === 'function') boxScanVolume.applyOriginShift(sx, sy, sz);
+    if (boxCloudShadowPass && typeof boxCloudShadowPass.applyOriginShift === 'function') boxCloudShadowPass.applyOriginShift(sx, sy, sz);
     if (sixCoreVfxSystem && typeof sixCoreVfxSystem.applyOriginShift === 'function') sixCoreVfxSystem.applyOriginShift(sx, sy, sz);
     if (sdfTextRenderer && typeof sdfTextRenderer.applyOriginShift === 'function') sdfTextRenderer.applyOriginShift(sx, sy, sz);
     profiler.recordOriginShift(1);
@@ -605,7 +617,11 @@ export function createFtWorldRenderPipeline({
       spotShadowAtlas.getDiagnostics().memoryBytes +
       gtaoLitePass.getDiagnostics().memoryBytes +
       simpleBloomPass.getDiagnostics().memoryBytes +
-      ssprPass.getDiagnostics().memoryBytes
+      ssprPass.getDiagnostics().memoryBytes +
+      (oceanWaterSystem && typeof oceanWaterSystem.getMemoryBytes === 'function' ? oceanWaterSystem.getMemoryBytes() : 0) +
+      (shellFurRenderer && typeof shellFurRenderer.getMemoryBytes === 'function' ? shellFurRenderer.getMemoryBytes() : 0) +
+      (sixCoreVfxSystem && typeof sixCoreVfxSystem.getMemoryBytes === 'function' ? sixCoreVfxSystem.getMemoryBytes() : 0) +
+      (sdfTextRenderer ? sdfTextRenderer.getDiagnostics().atlasBytes : 0)
     );
   }
 
@@ -620,7 +636,7 @@ export function createFtWorldRenderPipeline({
     );
     const activePreset = qualityController.getActivePreset();
     return {
-      pipelineVersion: '0.1.9.0',
+      pipelineVersion: '0.1.9.1',
       frameCount,
       activeTextureUnits,
       passTextureUnits,
