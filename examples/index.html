@@ -139,11 +139,16 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.1.7.0 · 38 个实机 Demo · Phase I-2 海面植被 Box 与 6 核 VFX</span>
+      <span class="badge">v0.1.8.0 · 39 个实机 Demo · Phase I-3 后效 SSPR 与 DRS 奇数视口防黑边</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~55 · 13-Domain 与 Phase A → I-2 渲染增强）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~55 · 13-Domain 与 Phase A → I-3 渲染增强）</h2>
     <div class="grid">
+      <a class="card" href="./phase-i3-postprocess-sspr-drs-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">Phase I-3 · 半分辨率 GTAO-lite + SimpleBloom(DRS 奇数视口防黑边) + ColorGrading LUT + SSPR/IBL</span><span class="ver">v0.1.8.0</span></div>
+        <p class="desc">真 WebGL2 双视口（1280×800 与 390×844×0.75=292×633 奇数视口）实机：4 级 Dual-Kawase SimpleBloom（片元显式求和禁硬件加色、右/底 4px 边缘亮源零黑边、清晨 th=1.19 防烧白 / 黄昏 th=1.05）+ 仅 High/Ultra 半分辨率 GTAO-lite + 战斗强关 SimpleDOF + 256×16 Strip LUT 零额外 Pass 并入 GTTone（interiorMinAmbientFloor>=0.26）+ WebGPU 任意平面 SSPR / WebGL2 Box-Projected IBL 静默降级 + 4 轮切档 rtRebuildCount===0 / +0/+0。</p>
+        <div class="path">examples/phase-i3-postprocess-sspr-drs-demo.html</div>
+      </a>
       <a class="card" href="./phase-i2-world-water-foliage-box-vfx-demo.html" target="_blank">
         <div class="card-top"><span class="card-title">Phase I-2 · 64 帧海面 + 草浪树风 4 层短毛 + BoxScan/CloudShadow/Decal + 6 核 VFX</span><span class="ver">v0.1.7.0</span></div>
         <p class="desc">真 WebGL2 支持默认 /shared-assets/ 64 帧 KTX2 海面与 ?mode=no-commercial 纯 4 组 Gerstner 零 404 回退（支持关闭 0 显存）、草浪全员踩草与 GPU Gems 2 四频树风、4 层短毛壳体（Low 退化 CharlieD）、BoxScan 钍青扫描环（<=0.28 + WarFog）、BoxCloudShadow isInterior 室内屋顶防穿帮、BoxDecal _BoxUpClip 垂直墙裁剪与 6 核 VFX（0 伤冷铁 NormalBlending 禁发光）。</p>

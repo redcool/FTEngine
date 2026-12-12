@@ -1,4 +1,4 @@
-// index.js — FTEngine v0.1.7.0 根级运行期 12 域聚合导出入口（按需解耦导入，严禁静态引入开发态编辑器域与按需扩展插件）。
+// index.js — FTEngine v0.1.8.0 根级运行期 12 域聚合导出入口（按需解耦导入，严禁静态引入开发态编辑器域与按需扩展插件）。
 
 // ─── 新版 12 大运行期标准域（Stage R1 13-Domain 架构；第 13 域 editor/ 严禁静态导入） ───
 export * as core from './core/index.js';

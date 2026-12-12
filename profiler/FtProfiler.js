@@ -91,6 +91,18 @@ export function createFtProfiler({
     runtimeDomAllocations: 0,
     warningCount: 0,
     errorCount: 0,
+    // Phase I-3 零 GC 后效与反射诊断槽（与 FTCommonTools QaProbeProtocol v1.2+ 完全对齐）
+    postProcess: {
+      bloomLevels: 0,
+      bloomMs: 0,
+      gtaoActive: false,
+      gtaoMs: 0,
+      dofEnabled: false,
+      ssprMode: 'webgl2_ibl_fallback',
+      ssprMs: 0,
+      rtRebuildCount: 0,
+      drsUvClampActive: true,
+    },
     extensions: {
       suppressedOverheadInFogCount: 0,
       lastPlayerDitherOpacity: 1.0,
@@ -184,6 +196,20 @@ export function createFtProfiler({
     if (patch.runtimeDomAllocations !== undefined) snapshot.runtimeDomAllocations = Math.max(0, Math.trunc(numOr(patch.runtimeDomAllocations, 0)));
     if (patch.warningCount !== undefined) snapshot.warningCount = Math.max(0, Math.trunc(numOr(patch.warningCount, 0)));
     if (patch.errorCount !== undefined) snapshot.errorCount = Math.max(0, Math.trunc(numOr(patch.errorCount, 0)));
+  }
+
+  function recordPostProcess(patch = {}) {
+    if (disposed || !patch || typeof patch !== 'object') return;
+    const pp = snapshot.postProcess;
+    if (patch.bloomLevels !== undefined) pp.bloomLevels = Math.max(0, Math.trunc(numOr(patch.bloomLevels, 0)));
+    if (patch.bloomMs !== undefined) pp.bloomMs = Number(Math.max(0, numOr(patch.bloomMs, 0)).toFixed(4));
+    if (patch.gtaoActive !== undefined) pp.gtaoActive = Boolean(patch.gtaoActive);
+    if (patch.gtaoMs !== undefined) pp.gtaoMs = Number(Math.max(0, numOr(patch.gtaoMs, 0)).toFixed(4));
+    if (patch.dofEnabled !== undefined) pp.dofEnabled = Boolean(patch.dofEnabled);
+    if (patch.ssprMode !== undefined) pp.ssprMode = String(patch.ssprMode);
+    if (patch.ssprMs !== undefined) pp.ssprMs = Number(Math.max(0, numOr(patch.ssprMs, 0)).toFixed(4));
+    if (patch.rtRebuildCount !== undefined) pp.rtRebuildCount = Math.max(0, Math.trunc(numOr(patch.rtRebuildCount, 0)));
+    if (patch.drsUvClampActive !== undefined) pp.drsUvClampActive = Boolean(patch.drsUvClampActive);
   }
 
   function recordExtension(key, value) {
@@ -289,6 +315,15 @@ export function createFtProfiler({
     snapshot.contextRestoredCount = 0;
     snapshot.warningCount = 0;
     snapshot.errorCount = 0;
+    snapshot.postProcess.bloomLevels = 0;
+    snapshot.postProcess.bloomMs = 0;
+    snapshot.postProcess.gtaoActive = false;
+    snapshot.postProcess.gtaoMs = 0;
+    snapshot.postProcess.dofEnabled = false;
+    snapshot.postProcess.ssprMode = 'webgl2_ibl_fallback';
+    snapshot.postProcess.ssprMs = 0;
+    snapshot.postProcess.rtRebuildCount = 0;
+    snapshot.postProcess.drsUvClampActive = true;
   }
 
   function dispose() {
@@ -319,6 +354,7 @@ export function createFtProfiler({
     recordAi,
     recordDomains,
     recordStability,
+    recordPostProcess,
     recordExtension,
     getSnapshot,
     attachToWindow,

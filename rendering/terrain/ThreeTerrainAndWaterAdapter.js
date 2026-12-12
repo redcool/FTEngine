@@ -56,9 +56,17 @@ export function createThreeTerrainAndWaterAdapter({
     resolution: interactiveFieldOptions.resolution || 128,
     coverageMeters: interactiveFieldOptions.coverageMeters || 32,
   });
+  const resolvedWorldSize = Math.max(
+    16,
+    Number(terrainData.worldSizeMeters || terrainData.worldWidthMeters || terrainRecipe.worldSizeMeters) || 128
+  );
+  const resolvedGridRes = Math.max(
+    2,
+    Math.trunc(Number(terrainData.gridResolution || terrainData.gridWidth || terrainRecipe.gridResolution) || 65)
+  );
   // 预创建固定预算轻量 RVT 实例（运行期 splat4_orm <-> rvt 切档严禁反复创建/销毁，保证 4 轮切档显存 +0/+0）
   const rvtTerrain = createRuntimeVirtualTextureTerrain({
-    worldSizeMeters: terrainData.worldSizeMeters,
+    worldSizeMeters: resolvedWorldSize,
     pageTableResolution: rvtOptions.pageTableResolution || 32,
     physicalTilePoolSize: rvtOptions.physicalTilePoolSize || 32,
     tileResolution: rvtOptions.tileResolution || 64,
@@ -80,8 +88,8 @@ export function createThreeTerrainAndWaterAdapter({
 
   // 可选自动装配 Three.js 场景网格
   if (THREE && typeof THREE.PlaneGeometry === 'function' && typeof THREE.Mesh === 'function') {
-    const size = terrainData.worldSizeMeters;
-    const segs = Math.min(64, terrainData.gridResolution - 1);
+    const size = resolvedWorldSize;
+    const segs = Math.max(1, Math.min(64, resolvedGridRes - 1));
     terrainGeometry = new THREE.PlaneGeometry(size, size, segs, segs);
     if (typeof terrainGeometry.rotateX === 'function') terrainGeometry.rotateX(-Math.PI * 0.5);
     const MatCtor = THREE.MeshStandardMaterial || THREE.MeshBasicMaterial;

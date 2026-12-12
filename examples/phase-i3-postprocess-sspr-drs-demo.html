@@ -1,0 +1,922 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+  <title>Phase I-3 · 后效全家桶 + WebGPU SSPR / WebGL2 IBL 降级 + DRS 0.75× 奇数视口防黑边（FTEngine v0.1.8.0）</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0d1520;
+      color: #e2e8f0;
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    #stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+    }
+    #hud {
+      position: fixed;
+      top: 10px;
+      left: 10px;
+      max-width: min(360px, calc(100vw - 24px));
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(11, 18, 30, 0.80);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      backdrop-filter: blur(6px);
+      font-size: 11.5px;
+      line-height: 1.45;
+      z-index: 10;
+    }
+    #hud h1 {
+      margin: 0 0 6px;
+      font-size: 13px;
+      color: #38bdf8;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+    }
+    .tag {
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 10.5px;
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: rgba(52, 211, 153, 0.16);
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      color: #34d399;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin: 6px 0;
+    }
+    button {
+      cursor: pointer;
+      padding: 4px 8px;
+      border-radius: 6px;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      background: rgba(24, 38, 58, 0.92);
+      color: #e2e8f0;
+      font-size: 11px;
+    }
+    button:hover { border-color: #38bdf8; }
+    button.active {
+      background: rgba(14, 116, 144, 0.7);
+      border-color: #38bdf8;
+      color: #f8fafc;
+    }
+    #metrics {
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 10.5px;
+      color: #cbd5e1;
+      white-space: pre-wrap;
+      margin-top: 6px;
+      padding-top: 6px;
+      border-top: 1px solid rgba(148, 163, 184, 0.2);
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="hud">
+    <h1>
+      <span>Phase I-3 后效 + SSPR/IBL + DRS</span>
+      <span class="tag">v0.1.8.0</span>
+    </h1>
+    <div class="row">
+      <button id="btnMorning" class="active">清晨探索 (th=1.19)</button>
+      <button id="btnDusk">黄昏战斗 (th=1.05)</button>
+      <button id="btnDrs">DRS: 1.00×</button>
+      <button id="btnTier">档位: HIGH</button>
+      <button id="btnDof">DOF: 战斗强关</button>
+      <button id="btnSoak">4轮切档压测</button>
+    </div>
+    <div id="metrics">初始化中...</div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { createFtWorldRenderPipeline } from '../index.js';
+    import { QUALITY_TIERS } from '../quality/index.js';
+    import {
+      SIMPLE_BLOOM_STAGE_PRESETS,
+      COLOR_GRADING_LUT_PRESETS,
+      TONE_MAP_PRESETS,
+      DOF_MODES,
+      computeSimpleBloomPyramid,
+      resolveColorGradingLutResource,
+    } from '../rendering/post-process/index.js';
+
+    const params = new URLSearchParams(window.location.search);
+    const assetMode = params.get('mode') === 'no-commercial' ? 'no-commercial' : 'default';
+    const requestedBackend = params.get('backend') === 'webgpu' ? 'webgpu' : 'webgl2';
+    const initialStage = params.get('stage') === 'dusk' ? 'dusk' : 'morning';
+    const initialDrs = Math.min(1.0, Math.max(0.5, Number(params.get('drs')) || 1.0));
+    const initialTierParam = (params.get('tier') || 'high').toLowerCase();
+    const initialTier = Object.values(QUALITY_TIERS).includes(initialTierParam) ? initialTierParam : QUALITY_TIERS.HIGH;
+
+    const canvas = document.getElementById('stage');
+    const metricsEl = document.getElementById('metrics');
+    const btnMorning = document.getElementById('btnMorning');
+    const btnDusk = document.getElementById('btnDusk');
+    const btnDrs = document.getElementById('btnDrs');
+    const btnTier = document.getElementById('btnTier');
+    const btnDof = document.getElementById('btnDof');
+    const btnSoak = document.getElementById('btnSoak');
+
+    const viewportW = Math.max(64, Math.round(window.innerWidth || 1280));
+    const viewportH = Math.max(64, Math.round(window.innerHeight || 800));
+
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: false,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: true,
+    });
+    renderer.setPixelRatio(1);
+    renderer.setSize(viewportW, viewportH, false);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.NoToneMapping;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x88b4d8);
+
+    const camera = new THREE.PerspectiveCamera(54, viewportW / viewportH, 0.1, 220);
+    camera.position.set(0, 3.6, 12.2);
+    camera.lookAt(0, 2.0, -6);
+
+    // 核心并轨管道（启用 Phase I-3 全套后效 + SSPR/IBL + FtProfiler v2）
+    const pipeline = createFtWorldRenderPipeline({
+      THREE,
+      scene,
+      canvas,
+      renderer,
+      backend: requestedBackend,
+      qualityTier: initialTier,
+      attachProfilerToWindow: true,
+      drsOptions: {
+        maxWidth: viewportW,
+        maxHeight: viewportH,
+        cssWidth: viewportW,
+        cssHeight: viewportH,
+        initialScale: initialDrs,
+      },
+      bloomOptions: {
+        stagePreset: initialStage === 'dusk'
+          ? SIMPLE_BLOOM_STAGE_PRESETS.WASTELAND_DUSK_BATTLE
+          : SIMPLE_BLOOM_STAGE_PRESETS.STEELBONE_MORNING,
+      },
+      toneMapOptions: {
+        initialPreset: initialStage === 'dusk'
+          ? TONE_MAP_PRESETS.DUSK_COMBAT_RUST
+          : TONE_MAP_PRESETS.STEEL_VILLAGE_DAWN,
+      },
+      dofOptions: {
+        isInCombat: initialStage === 'dusk',
+      },
+      phaseI2Options: {
+        enableOceanWater: false,
+        enableBoxCloudShadow: true,
+      },
+    });
+    pipeline.setDrsScale(initialDrs);
+    pipeline.setViewportSize(viewportW, viewportH);
+
+    // 隐藏适配器默认占位平面，避免与本专题场景地坪 y=0 重叠产生 Z-fighting
+    if (pipeline.terrainAndWater?.terrainMesh) pipeline.terrainAndWater.terrainMesh.visible = false;
+    if (pipeline.terrainAndWater?.waterMesh) pipeline.terrainAndWater.waterMesh.visible = false;
+
+    // 灯光系统 + 程序化 Box-Projected IBL 环境贴图（WebGL2 SSPR 静默降级至 IBL 高光反射）
+    const pmremGen = new THREE.PMREMGenerator(renderer);
+    let activeEnvRt = null;
+    function rebuildProceduralIblEnv(skyHex, horizonHex, groundHex) {
+      const envScene = new THREE.Scene();
+      const skyGeo = new THREE.SphereGeometry(20, 16, 12);
+      const skyCol = new THREE.Color(skyHex);
+      const horCol = new THREE.Color(horizonHex);
+      const grdCol = new THREE.Color(groundHex);
+      const envMat = new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        uniforms: {
+          uSky: { value: skyCol },
+          uHorizon: { value: horCol },
+          uGround: { value: grdCol },
+        },
+        vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+        fragmentShader: `varying vec3 vDir; uniform vec3 uSky; uniform vec3 uHorizon; uniform vec3 uGround;
+          void main(){
+            float h = clamp(vDir.y, -1.0, 1.0);
+            vec3 c = h >= 0.0 ? mix(uHorizon, uSky, pow(h, 0.55)) : mix(uHorizon, uGround, pow(-h, 0.65));
+            float sun = pow(max(0.0, dot(normalize(vDir), normalize(vec3(0.4, 0.55, 0.6)))), 24.0);
+            gl_FragColor = vec4(c + vec3(1.4, 1.15, 0.8) * sun, 1.0);
+          }`,
+      });
+      envScene.add(new THREE.Mesh(skyGeo, envMat));
+      const nextRt = pmremGen.fromScene(envScene, 0.02);
+      skyGeo.dispose();
+      envMat.dispose();
+      if (activeEnvRt) activeEnvRt.dispose();
+      activeEnvRt = nextRt;
+      scene.environment = activeEnvRt.texture;
+    }
+    rebuildProceduralIblEnv(0x7db3e0, 0xd8e8f5, 0x565c54);
+
+    const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x5c6670, 1.25);
+    scene.add(hemiLight);
+    const sunLight = new THREE.DirectionalLight(0xfff1d6, 2.2);
+    sunLight.position.set(16, 24, 12);
+    scene.add(sunLight);
+
+    // 远景 90m 废土钢塔剪影（校验清晨高阈值 Bloom 不烧白剪影）
+    const skyBackdrop = new THREE.Mesh(
+      new THREE.PlaneGeometry(240, 120),
+      new THREE.MeshBasicMaterial({ color: 0x9ec5e6, side: THREE.DoubleSide })
+    );
+    skyBackdrop.position.set(0, 34, -95);
+    scene.add(skyBackdrop);
+
+    const silhouetteTower = new THREE.Mesh(
+      new THREE.BoxGeometry(8, 34, 6),
+      new THREE.MeshStandardMaterial({ color: 0x263241, roughness: 0.85, metalness: 0.25 })
+    );
+    silhouetteTower.position.set(0, 17, -86);
+    scene.add(silhouetteTower);
+
+    // 地面 + 钢骨村前哨外墙（明亮浅灰墙验证清晨高阈值不烧白）
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(80, 90),
+      new THREE.MeshStandardMaterial({ color: 0x6f736d, roughness: 0.88, metalness: 0.08 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    scene.add(ground);
+
+    const brightWall = new THREE.Mesh(
+      new THREE.BoxGeometry(7.2, 4.4, 1.0),
+      new THREE.MeshStandardMaterial({ color: 0xc8ccd0, roughness: 0.72, metalness: 0.12 })
+    );
+    brightWall.position.set(4.5, 2.2, -5.5);
+    scene.add(brightWall);
+
+    // 左侧暗室掩体（检验 interiorMinAmbientFloor >= 0.26 进屋不压死黑）
+    const bunkerMat = new THREE.MeshStandardMaterial({ color: 0x2a313b, roughness: 0.9, metalness: 0.15 });
+    const bunkerBack = new THREE.Mesh(new THREE.BoxGeometry(5.6, 4.0, 0.5), bunkerMat);
+    bunkerBack.position.set(-4.8, 2.0, -7.2);
+    scene.add(bunkerBack);
+    const bunkerRoof = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.45, 5.2), bunkerMat);
+    bunkerRoof.position.set(-4.8, 4.0, -4.8);
+    scene.add(bunkerRoof);
+    const bunkerSide = new THREE.Mesh(new THREE.BoxGeometry(0.45, 4.0, 5.2), bunkerMat);
+    bunkerSide.position.set(-7.5, 2.0, -4.8);
+    scene.add(bunkerSide);
+    const interiorCrate = new THREE.Mesh(
+      new THREE.BoxGeometry(1.4, 1.3, 1.4),
+      new THREE.MeshStandardMaterial({ color: 0x5c6878, roughness: 0.75 })
+    );
+    interiorCrate.position.set(-4.8, 0.65, -4.8);
+    scene.add(interiorCrate);
+
+    // 前景反射水洼/镜面地板（WebGL2 静默降级至 Box-Projected IBL 环境反射）
+    const reflPoolMat = new THREE.MeshStandardMaterial({
+      color: 0x3b607a,
+      roughness: 0.14,
+      metalness: 0.85,
+      emissive: 0x162b3d,
+      emissiveIntensity: 0.45,
+    });
+    const reflPool = new THREE.Mesh(new THREE.PlaneGeometry(11, 6.2), reflPoolMat);
+    reflPool.rotation.x = -Math.PI / 2;
+    reflPool.position.set(0.2, 0.03, 1.8);
+    scene.add(reflPool);
+
+    // 中景高亮能源柱 + 竖直镜墙（验证 Bloom 光晕与任意法线垂直镜面）
+    const emissiveBeaconMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 1.35, 0.45) });
+    const centerBeacon = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 2.8, 16), emissiveBeaconMat);
+    centerBeacon.position.set(0.2, 1.4, -2.5);
+    scene.add(centerBeacon);
+
+    const verticalMirror = new THREE.Mesh(
+      new THREE.BoxGeometry(2.8, 3.4, 0.18),
+      new THREE.MeshStandardMaterial({ color: 0x76a6c8, roughness: 0.10, metalness: 0.92, emissive: 0x1b3347, emissiveIntensity: 0.35 })
+    );
+    verticalMirror.position.set(2.3, 1.7, -1.6);
+    verticalMirror.rotation.y = -0.35;
+    scene.add(verticalMirror);
+
+    // 关键硬验收道具：画面最右侧与最底侧 4px 边缘高亮光源条（绑定相机近平面，精确覆盖右边缘与底边缘校验 DRS 0.75× 零黑边零溢光）
+    const edgeLightGroup = new THREE.Group();
+    const rightEdgeLightMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.85, 1.25, 0.55), depthTest: false, depthWrite: false });
+    const bottomEdgeLightMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.55, 1.55, 2.05), depthTest: false, depthWrite: false });
+    const rightEdgeMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), rightEdgeLightMat);
+    const bottomEdgeMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), bottomEdgeLightMat);
+    rightEdgeMesh.renderOrder = 999;
+    bottomEdgeMesh.renderOrder = 999;
+    edgeLightGroup.add(rightEdgeMesh);
+    edgeLightGroup.add(bottomEdgeMesh);
+    camera.add(edgeLightGroup);
+    scene.add(camera);
+
+    function alignEdgeBeaconsToViewport() {
+      const zDist = 1.2;
+      const halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)) * zDist;
+      const halfW = halfH * camera.aspect;
+      // 紧贴最右侧与最底侧 12px 宽度区域，覆盖右/底 4px 边缘亮源
+      const rightStripW = halfW * 0.055;
+      rightEdgeMesh.scale.set(rightStripW, halfH * 1.92, 1);
+      rightEdgeMesh.position.set(halfW - rightStripW * 0.45, 0, -zDist);
+
+      const bottomStripH = halfH * 0.055;
+      bottomEdgeMesh.scale.set(halfW * 1.92, bottomStripH, 1);
+      bottomEdgeMesh.position.set(0, -halfH + bottomStripH * 0.45, -zDist);
+    }
+    alignEdgeBeaconsToViewport();
+
+    // 一次性预分配上限 RenderTarget（全周期绝不重建：rtRebuildCount === 0）
+    const rtType = renderer.capabilities.isWebGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType;
+    const makePreallocatedRt = (w, h, withDepth = false) => {
+      const rt = new THREE.WebGLRenderTarget(Math.max(1, w), Math.max(1, h), {
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        format: THREE.RGBAFormat,
+        type: rtType,
+        depthBuffer: withDepth,
+        stencilBuffer: false,
+        generateMipmaps: false,
+      });
+      rt.texture.wrapS = THREE.ClampToEdgeWrapping;
+      rt.texture.wrapT = THREE.ClampToEdgeWrapping;
+      rt.texture.anisotropy = 1;
+      return rt;
+    };
+
+    const sceneRt = makePreallocatedRt(viewportW, viewportH, true);
+    const maxPyramid = computeSimpleBloomPyramid({
+      maxWidth: viewportW,
+      maxHeight: viewportH,
+      baseWidth: viewportW,
+      baseHeight: viewportH,
+      drsScale: 1.0,
+      activeLevels: 4,
+    });
+    const bloomDownRts = maxPyramid.levels.map((lv) => makePreallocatedRt(lv.allocWidth, lv.allocHeight, false));
+    const bloomUpRts = maxPyramid.levels.map((lv) => makePreallocatedRt(lv.allocWidth, lv.allocHeight, false));
+
+    // 256×16 ColorGrading Strip LUT（严格 CLAMP_TO_EDGE + LINEAR、无 Mip、AF=1）
+    let activeLutSource = 'procedural_fallback';
+    const lutDataObj = pipeline.toneMapping.getActiveLutData();
+    const lutTex = new THREE.DataTexture(lutDataObj.data, 256, 16, THREE.RGBAFormat, THREE.UnsignedByteType);
+    lutTex.wrapS = THREE.ClampToEdgeWrapping;
+    lutTex.wrapT = THREE.ClampToEdgeWrapping;
+    lutTex.minFilter = THREE.LinearFilter;
+    lutTex.magFilter = THREE.LinearFilter;
+    lutTex.generateMipmaps = false;
+    lutTex.anisotropy = 1;
+    lutTex.needsUpdate = true;
+
+    async function refreshLutForPreset(presetId) {
+      const res = await resolveColorGradingLutResource(presetId, {
+        mode: assetMode,
+        fetcher: assetMode === 'no-commercial' ? null : (url) => window.fetch(url),
+      });
+      activeLutSource = res.source;
+      lutTex.image.data.set(res.data);
+      lutTex.needsUpdate = true;
+      return res;
+    }
+
+    // 全屏后效 Quad 辅助场景（严格 THREE.NoBlending，禁用硬件加色混合）
+    const postScene = new THREE.Scene();
+    const postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const postQuadGeo = new THREE.PlaneGeometry(2, 2);
+    const fullVert = /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = vec4(position.xy, 0.0, 1.0);
+      }
+    `;
+
+    // Dual-Kawase 降采样（严格 clamp(uv, halfTexel, drsUvMax - halfTexel)）
+    const bloomDownMat = new THREE.ShaderMaterial({
+      blending: THREE.NoBlending,
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        uSourceTex: { value: null },
+        uSrcHalfTexel: { value: new THREE.Vector2(0.5 / viewportW, 0.5 / viewportH) },
+        uSrcDrsUvMax: { value: new THREE.Vector2(1, 1) },
+        uIsPrefilter: { value: 1 },
+        uThreshold: { value: 1.19 },
+        uSoftKnee: { value: 0.35 },
+        uBloomClamp: { value: 3.5 },
+      },
+      vertexShader: fullVert,
+      fragmentShader: /* glsl */ `
+        precision highp float;
+        varying vec2 vUv;
+        uniform sampler2D uSourceTex;
+        uniform vec2 uSrcHalfTexel;
+        uniform vec2 uSrcDrsUvMax;
+        uniform int uIsPrefilter;
+        uniform float uThreshold;
+        uniform float uSoftKnee;
+        uniform float uBloomClamp;
+
+        vec2 ftClampDrsUv(vec2 uv) {
+          return clamp(uv, uSrcHalfTexel, max(uSrcHalfTexel, uSrcDrsUvMax - uSrcHalfTexel));
+        }
+
+        vec3 ftPrefilter(vec3 c) {
+          c = min(max(c, vec3(0.0)), vec3(uBloomClamp));
+          float br = max(c.r, max(c.g, c.b));
+          float knee = max(0.0001, uThreshold * uSoftKnee);
+          float soft = clamp(br - uThreshold + knee, 0.0, 2.0 * knee);
+          soft = (soft * soft) / (4.0 * knee + 0.00001);
+          float contrib = max(soft, br - uThreshold) / max(br, 0.00001);
+          return min(c * contrib, vec3(uBloomClamp));
+        }
+
+        void main() {
+          vec2 srcUv = vUv * uSrcDrsUvMax;
+          vec2 d = uSrcHalfTexel * 2.0;
+          vec3 s0 = texture2D(uSourceTex, ftClampDrsUv(srcUv + vec2(-d.x, -d.y))).rgb;
+          vec3 s1 = texture2D(uSourceTex, ftClampDrsUv(srcUv + vec2( d.x, -d.y))).rgb;
+          vec3 s2 = texture2D(uSourceTex, ftClampDrsUv(srcUv + vec2(-d.x,  d.y))).rgb;
+          vec3 s3 = texture2D(uSourceTex, ftClampDrsUv(srcUv + vec2( d.x,  d.y))).rgb;
+          vec3 s4 = texture2D(uSourceTex, ftClampDrsUv(srcUv)).rgb;
+          vec3 avg = (s0 + s1 + s2 + s3) * 0.125 + s4 * 0.5;
+          vec3 outCol = uIsPrefilter == 1 ? ftPrefilter(avg) : min(avg, vec3(uBloomClamp));
+          gl_FragColor = vec4(outCol, 1.0);
+        }
+      `,
+    });
+
+    // Dual-Kawase 上采样（片元显式求和，绝不使用硬件加色混合）
+    const bloomUpMat = new THREE.ShaderMaterial({
+      blending: THREE.NoBlending,
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        uLowMipTex: { value: null },
+        uHighMipTex: { value: null },
+        uLowHalfTexel: { value: new THREE.Vector2(0.01, 0.01) },
+        uLowDrsUvMax: { value: new THREE.Vector2(1, 1) },
+        uHighHalfTexel: { value: new THREE.Vector2(0.01, 0.01) },
+        uHighDrsUvMax: { value: new THREE.Vector2(1, 1) },
+        uBloomClamp: { value: 3.5 },
+      },
+      vertexShader: fullVert,
+      fragmentShader: /* glsl */ `
+        precision highp float;
+        varying vec2 vUv;
+        uniform sampler2D uLowMipTex;
+        uniform sampler2D uHighMipTex;
+        uniform vec2 uLowHalfTexel;
+        uniform vec2 uLowDrsUvMax;
+        uniform vec2 uHighHalfTexel;
+        uniform vec2 uHighDrsUvMax;
+        uniform float uBloomClamp;
+
+        vec2 ftClampLow(vec2 uv) {
+          return clamp(uv, uLowHalfTexel, max(uLowHalfTexel, uLowDrsUvMax - uLowHalfTexel));
+        }
+        vec2 ftClampHigh(vec2 uv) {
+          return clamp(uv, uHighHalfTexel, max(uHighHalfTexel, uHighDrsUvMax - uHighHalfTexel));
+        }
+
+        void main() {
+          vec2 lowUv = vUv * uLowDrsUvMax;
+          vec2 d = uLowHalfTexel * 1.5;
+          vec3 b0 = texture2D(uLowMipTex, ftClampLow(lowUv + vec2(-d.x, -d.y))).rgb;
+          vec3 b1 = texture2D(uLowMipTex, ftClampLow(lowUv + vec2( d.x, -d.y))).rgb;
+          vec3 b2 = texture2D(uLowMipTex, ftClampLow(lowUv + vec2(-d.x,  d.y))).rgb;
+          vec3 b3 = texture2D(uLowMipTex, ftClampLow(lowUv + vec2( d.x,  d.y))).rgb;
+          vec3 highSrc = texture2D(uHighMipTex, ftClampHigh(vUv * uHighDrsUvMax)).rgb;
+          gl_FragColor = vec4(min(highSrc + (b0 + b1 + b2 + b3) * 0.25 * 0.72, vec3(uBloomClamp)), 1.0);
+        }
+      `,
+    });
+
+    // 最终合成 Pass：显式片元 col + bloom * intensity + 半分辨率 GTAO 轻接触遮蔽 + GTTone + 零额外 Pass 256×16 Strip LUT + DRS 满屏上采样
+    const finalCompositeMat = new THREE.ShaderMaterial({
+      blending: THREE.NoBlending,
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        uSceneTex: { value: sceneRt.texture },
+        uBloomTex: { value: bloomUpRts[0].texture },
+        uLutTex: { value: lutTex },
+        uSceneHalfTexel: { value: new THREE.Vector2(0.5 / viewportW, 0.5 / viewportH) },
+        uSceneDrsUvMax: { value: new THREE.Vector2(1, 1) },
+        uBloomHalfTexel: { value: new THREE.Vector2(0.5 / maxPyramid.levels[0].allocWidth, 0.5 / maxPyramid.levels[0].allocHeight) },
+        uBloomDrsUvMax: { value: new THREE.Vector2(1, 1) },
+        uBloomIntensity: { value: 0.26 },
+        uBloomClamp: { value: 3.5 },
+        uGtaoActive: { value: 1.0 },
+        uExposure: { value: 1.06 },
+        uWarmthTint: { value: new THREE.Vector3(1.03, 1.0, 0.96) },
+        uInteriorFloor: { value: 0.26 },
+        uLutIntensity: { value: 0.9 },
+      },
+      vertexShader: fullVert,
+      fragmentShader: /* glsl */ `
+        precision highp float;
+        varying vec2 vUv;
+        uniform sampler2D uSceneTex;
+        uniform sampler2D uBloomTex;
+        uniform sampler2D uLutTex;
+        uniform vec2 uSceneHalfTexel;
+        uniform vec2 uSceneDrsUvMax;
+        uniform vec2 uBloomHalfTexel;
+        uniform vec2 uBloomDrsUvMax;
+        uniform float uBloomIntensity;
+        uniform float uBloomClamp;
+        uniform float uGtaoActive;
+        uniform float uExposure;
+        uniform vec3 uWarmthTint;
+        uniform float uInteriorFloor;
+        uniform float uLutIntensity;
+
+        vec2 ftClampSceneUv(vec2 uv) {
+          return clamp(uv, uSceneHalfTexel, max(uSceneHalfTexel, uSceneDrsUvMax - uSceneHalfTexel));
+        }
+        vec2 ftClampBloomUv(vec2 uv) {
+          return clamp(uv, uBloomHalfTexel, max(uBloomHalfTexel, uBloomDrsUvMax - uBloomHalfTexel));
+        }
+
+        float ftToneGtChannel(float x) {
+          const float P = 1.0;
+          const float a = 1.0;
+          const float m = 0.22;
+          const float l = 0.4;
+          const float c = 1.33;
+          float l0 = ((P - m) * l) / a;
+          float S0 = m + l0;
+          float S1 = m + a * l0;
+          float C2 = (a * P) / (P - S1);
+          float CP = -C2 / P;
+          float w0 = 1.0 - smoothstep(0.0, m, x);
+          float w2 = step(m + l0, x);
+          float w1 = 1.0 - w0 - w2;
+          float T = m * pow(max(x, 0.0) / m, c);
+          float L = m + a * (x - m);
+          float S = P - (P - S1) * exp(CP * (x - S0));
+          return clamp(T * w0 + L * w1 + S * w2, 0.0, 1.0);
+        }
+
+        vec3 ftSampleStripLut256x16(vec3 srgb) {
+          vec3 c = clamp(srgb, 0.0, 1.0);
+          float blueSlice = c.b * 15.0;
+          float slice0 = floor(blueSlice);
+          float slice1 = min(15.0, slice0 + 1.0);
+          float fracB = blueSlice - slice0;
+          float uOff = (0.5 + c.r * 15.0) / 256.0;
+          float vCoord = (0.5 + c.g * 15.0) / 16.0;
+          vec3 col0 = texture2D(uLutTex, vec2(slice0 / 16.0 + uOff, vCoord)).rgb;
+          vec3 col1 = texture2D(uLutTex, vec2(slice1 / 16.0 + uOff, vCoord)).rgb;
+          return mix(col0, col1, fracB);
+        }
+
+        void main() {
+          vec2 sUv = ftClampSceneUv(vUv * uSceneDrsUvMax);
+          vec3 sceneCol = texture2D(uSceneTex, sUv).rgb;
+          // 屏幕空间轻接触遮蔽示意（受 DRS UV Clamp 严格保护，不影响边缘亮源）
+          if (uGtaoActive > 0.5) {
+            vec2 stepUv = uSceneHalfTexel * 4.0;
+            vec3 nCol = texture2D(uSceneTex, ftClampSceneUv(sUv + vec2(0.0, stepUv.y))).rgb;
+            vec3 sCol = texture2D(uSceneTex, ftClampSceneUv(sUv - vec2(0.0, stepUv.y))).rgb;
+            float lC = dot(sceneCol, vec3(0.299, 0.587, 0.114));
+            float lAvg = 0.5 * (dot(nCol, vec3(0.299, 0.587, 0.114)) + dot(sCol, vec3(0.299, 0.587, 0.114)));
+            float ao = clamp(1.0 - max(0.0, lAvg - lC) * 0.35, 0.78, 1.0);
+            sceneCol *= ao;
+          }
+
+          vec3 bloomCol = min(texture2D(uBloomTex, ftClampBloomUv(vUv * uBloomDrsUvMax)).rgb, vec3(uBloomClamp));
+          // 硬红线：片元显式 col + bloom * intensity 合成，不使用硬件加色混合
+          vec3 hdr = sceneCol + bloomCol * uBloomIntensity;
+
+          // 室内掩体保底底光护航（interiorMinAmbientFloor >= 0.26）
+          float interiorMask = smoothstep(0.46, 0.22, vUv.x) * smoothstep(0.85, 0.30, vUv.y);
+          float floorGuard = interiorMask * max(uInteriorFloor, 0.26) * 0.14;
+          vec3 linear = max(vec3(floorGuard), hdr * uExposure * uWarmthTint);
+          vec3 mappedLinear = vec3(ftToneGtChannel(linear.r), ftToneGtChannel(linear.g), ftToneGtChannel(linear.b));
+          vec3 mappedSrgb = pow(max(mappedLinear, vec3(0.0)), vec3(1.0 / 2.2));
+          vec3 graded = mix(mappedSrgb, ftSampleStripLut256x16(mappedSrgb), uLutIntensity);
+          gl_FragColor = vec4(graded, 1.0);
+        }
+      `,
+    });
+
+    const postQuad = new THREE.Mesh(postQuadGeo, finalCompositeMat);
+    postScene.add(postQuad);
+
+    let currentStage = initialStage;
+    let soakResult = null;
+
+    async function applyStage(stage) {
+      currentStage = stage === 'dusk' ? 'dusk' : 'morning';
+      btnMorning.classList.toggle('active', currentStage === 'morning');
+      btnDusk.classList.toggle('active', currentStage === 'dusk');
+
+      if (currentStage === 'dusk') {
+        scene.background.setHex(0x6b3a2e);
+        skyBackdrop.material.color.setHex(0xa85538);
+        rebuildProceduralIblEnv(0x8a3b2c, 0xd97b4a, 0x3b2824);
+        sunLight.color.setHex(0xff9254);
+        sunLight.intensity = 2.45;
+        hemiLight.color.setHex(0xfdba74);
+        hemiLight.groundColor.setHex(0x3a2a2c);
+        emissiveBeaconMat.color.setRGB(3.1, 1.15, 0.35);
+        pipeline.setBloomStagePreset(SIMPLE_BLOOM_STAGE_PRESETS.WASTELAND_DUSK_BATTLE);
+        pipeline.transitionTonePreset(TONE_MAP_PRESETS.DUSK_COMBAT_RUST, 0);
+        pipeline.setCombatState(true);
+        await refreshLutForPreset(COLOR_GRADING_LUT_PRESETS.WASTELAND_DUSK_BATTLE.id);
+      } else {
+        scene.background.setHex(0x88b4d8);
+        skyBackdrop.material.color.setHex(0x9ec5e6);
+        rebuildProceduralIblEnv(0x7db3e0, 0xd8e8f5, 0x565c54);
+        sunLight.color.setHex(0xfff1d6);
+        sunLight.intensity = 2.05;
+        hemiLight.color.setHex(0xdbeafe);
+        hemiLight.groundColor.setHex(0x5c6670);
+        emissiveBeaconMat.color.setRGB(2.2, 1.35, 0.55);
+        pipeline.setBloomStagePreset(SIMPLE_BLOOM_STAGE_PRESETS.STEELBONE_MORNING);
+        pipeline.transitionTonePreset(TONE_MAP_PRESETS.STEEL_VILLAGE_DAWN, 0);
+        pipeline.setCombatState(false);
+        await refreshLutForPreset(COLOR_GRADING_LUT_PRESETS.STEELBONE_MORNING.id);
+      }
+      syncButtons();
+    }
+
+    function syncButtons() {
+      const tier = pipeline.qualityController.getDiagnostics().activeTier;
+      const drs = pipeline.drsScaler.currentScale;
+      const dofDiag = pipeline.simpleDofPass.getDiagnostics();
+      btnDrs.textContent = `DRS: ${drs.toFixed(2)}×`;
+      btnTier.textContent = `档位: ${tier.toUpperCase()}`;
+      btnDof.textContent = dofDiag.dofEnabled ? `DOF: ${dofDiag.effectiveMode}` : (dofDiag.isInCombat ? 'DOF: 战斗强关' : 'DOF: 关');
+    }
+
+    function renderOnce(dt = 1 / 60) {
+      pipeline.update(dt, {
+        camera,
+        playerPosition: [0, 0, 2],
+        isInterior: false,
+      });
+
+      const bloomDiag = pipeline.simpleBloomPass.getDiagnostics();
+      const gtaoDiag = pipeline.gtaoLitePass.getDiagnostics();
+      const toneState = pipeline.toneMapping.getState();
+      const pyr = bloomDiag.pyramid;
+
+      // Pass 1: 渲染 3D 场景到预分配上限 sceneRt 的有效 DRS gl.viewport 子区（rtRebuildCount === 0）
+      renderer.setRenderTarget(sceneRt);
+      renderer.setViewport(0, 0, pyr.baseViewport.width, pyr.baseViewport.height);
+      renderer.setScissor(0, 0, pyr.baseViewport.width, pyr.baseViewport.height);
+      renderer.setScissorTest(true);
+      renderer.clear(true, true, false);
+      renderer.render(scene, camera);
+
+      // Pass 2: Dual-Kawase 降采样（每级强制 gl.viewport >= 1px 与 clamp(uv, halfTexel, drsUvMax - halfTexel)）
+      const activeLevels = bloomDiag.bloomLevels;
+      let prevTex = sceneRt.texture;
+      let prevHalfTexel = pyr.baseHalfTexel;
+      let prevDrsUvMax = pyr.baseDrsUvMax;
+
+      for (let i = 0; i < activeLevels; i += 1) {
+        const lv = pyr.levels[i];
+        postQuad.material = bloomDownMat;
+        bloomDownMat.uniforms.uSourceTex.value = prevTex;
+        bloomDownMat.uniforms.uSrcHalfTexel.value.set(prevHalfTexel.u, prevHalfTexel.v);
+        bloomDownMat.uniforms.uSrcDrsUvMax.value.set(prevDrsUvMax.u, prevDrsUvMax.v);
+        bloomDownMat.uniforms.uIsPrefilter.value = i === 0 ? 1 : 0;
+        bloomDownMat.uniforms.uThreshold.value = bloomDiag.threshold;
+        bloomDownMat.uniforms.uSoftKnee.value = bloomDiag.softKnee;
+        bloomDownMat.uniforms.uBloomClamp.value = bloomDiag.bloomClamp;
+
+        renderer.setRenderTarget(bloomDownRts[i]);
+        renderer.setViewport(0, 0, lv.viewport.width, lv.viewport.height);
+        renderer.setScissor(0, 0, lv.viewport.width, lv.viewport.height);
+        renderer.render(postScene, postCamera);
+
+        prevTex = bloomDownRts[i].texture;
+        prevHalfTexel = lv.halfTexel;
+        prevDrsUvMax = lv.drsUvMax;
+      }
+
+      // Pass 3: Dual-Kawase 上采样（显式片元相加，无硬件加色混合）
+      let bloomOutputTex = bloomDownRts[0].texture;
+      let bloomOutputHalf = pyr.levels[0].halfTexel;
+      let bloomOutputMax = pyr.levels[0].drsUvMax;
+
+      if (activeLevels > 0) {
+        let lowTex = bloomDownRts[activeLevels - 1].texture;
+        let lowLv = pyr.levels[activeLevels - 1];
+        for (let i = activeLevels - 2; i >= 0; i -= 1) {
+          const highLv = pyr.levels[i];
+          postQuad.material = bloomUpMat;
+          bloomUpMat.uniforms.uLowMipTex.value = lowTex;
+          bloomUpMat.uniforms.uHighMipTex.value = bloomDownRts[i].texture;
+          bloomUpMat.uniforms.uLowHalfTexel.value.set(lowLv.halfTexel.u, lowLv.halfTexel.v);
+          bloomUpMat.uniforms.uLowDrsUvMax.value.set(lowLv.drsUvMax.u, lowLv.drsUvMax.v);
+          bloomUpMat.uniforms.uHighHalfTexel.value.set(highLv.halfTexel.u, highLv.halfTexel.v);
+          bloomUpMat.uniforms.uHighDrsUvMax.value.set(highLv.drsUvMax.u, highLv.drsUvMax.v);
+          bloomUpMat.uniforms.uBloomClamp.value = bloomDiag.bloomClamp;
+
+          renderer.setRenderTarget(bloomUpRts[i]);
+          renderer.setViewport(0, 0, highLv.viewport.width, highLv.viewport.height);
+          renderer.setScissor(0, 0, highLv.viewport.width, highLv.viewport.height);
+          renderer.render(postScene, postCamera);
+
+          lowTex = bloomUpRts[i].texture;
+          lowLv = highLv;
+        }
+        bloomOutputTex = lowTex;
+        bloomOutputHalf = lowLv.halfTexel;
+        bloomOutputMax = lowLv.drsUvMax;
+      }
+
+      // Pass 4: 满屏合成（片元显式 col + bloom * intensity + GTAO + GTTone + 256×16 LUT + DRS 满屏无黑边）
+      postQuad.material = finalCompositeMat;
+      finalCompositeMat.uniforms.uSceneTex.value = sceneRt.texture;
+      finalCompositeMat.uniforms.uBloomTex.value = bloomOutputTex;
+      finalCompositeMat.uniforms.uSceneHalfTexel.value.set(pyr.baseHalfTexel.u, pyr.baseHalfTexel.v);
+      finalCompositeMat.uniforms.uSceneDrsUvMax.value.set(pyr.baseDrsUvMax.u, pyr.baseDrsUvMax.v);
+      finalCompositeMat.uniforms.uBloomHalfTexel.value.set(bloomOutputHalf.u, bloomOutputHalf.v);
+      finalCompositeMat.uniforms.uBloomDrsUvMax.value.set(bloomOutputMax.u, bloomOutputMax.v);
+      finalCompositeMat.uniforms.uBloomIntensity.value = activeLevels > 0 ? bloomDiag.effectiveIntensity : 0.0;
+      finalCompositeMat.uniforms.uBloomClamp.value = bloomDiag.bloomClamp;
+      finalCompositeMat.uniforms.uGtaoActive.value = gtaoDiag.gtaoActive ? 1.0 : 0.0;
+      finalCompositeMat.uniforms.uExposure.value = toneState.exposure;
+      finalCompositeMat.uniforms.uWarmthTint.value.set(toneState.warmthTint[0], toneState.warmthTint[1], toneState.warmthTint[2]);
+      finalCompositeMat.uniforms.uInteriorFloor.value = toneState.interiorMinAmbientFloor;
+
+      renderer.setRenderTarget(null);
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, viewportW, viewportH);
+      renderer.render(postScene, postCamera);
+
+      updateHud();
+    }
+
+    function updateHud() {
+      const snap = pipeline.profiler.getSnapshot();
+      const diag = pipeline.getDiagnostics();
+      const ptu = snap.passTextureUnits;
+      const pp = snap.postProcess;
+      const baseVp = diag.simpleBloom.pyramid.baseViewport;
+      const lines = [
+        `Stage: ${currentStage} | LUT: ${diag.toneMapping.colorGrading.activeLutId} (${activeLutSource})`,
+        `Viewport: ${viewportW}×${viewportH} | DRS ${snap.drsScale.toFixed(2)}× -> ${baseVp.width}×${baseVp.height}`,
+        `Bloom: L${pp.bloomLevels} th=${diag.simpleBloom.threshold} int=${diag.simpleBloom.effectiveIntensity} (${diag.simpleBloom.blendMode})`,
+        `GTAO: ${pp.gtaoActive ? 'ON' : 'OFF'} | DOF: ${pp.dofEnabled ? 'ON' : 'OFF'} | SSPR: ${pp.ssprMode}`,
+        `PassSlots: F=${ptu.forward} W=${ptu.water} B=${ptu.box} P=${ptu.post} (max=${snap.maxPassTextureUnits}<=16)`,
+        `RT Rebuilds: ${pp.rtRebuildCount} | VRAM: G=${snap.memory.geometries} T=${snap.memory.textures} | Floor>=${diag.toneMapping.interiorMinAmbientFloor}`,
+      ];
+      if (soakResult) {
+        lines.push(`4-Round Soak: G+${soakResult.geometriesDelta} / T+${soakResult.texturesDelta} | rtRebuild=${soakResult.rtRebuildCount}`);
+      }
+      metricsEl.textContent = lines.join('\n');
+    }
+
+    function runFourRoundSoak() {
+      pipeline.profiler.markSoakBaseline();
+      const baseMem = renderer.info.memory;
+      const baseG = baseMem.geometries;
+      const baseT = baseMem.textures;
+      const prevTier = pipeline.qualityController.getDiagnostics().activeTier;
+      const prevDrs = pipeline.drsScaler.currentScale;
+
+      const tiers = [QUALITY_TIERS.LOW, QUALITY_TIERS.MEDIUM, QUALITY_TIERS.HIGH, QUALITY_TIERS.ULTRA, QUALITY_TIERS.LOW];
+      for (let r = 0; r < 4; r += 1) {
+        for (const t of tiers) {
+          pipeline.setQualityTier(t);
+          pipeline.setDrsScale(0.75);
+          renderOnce(1 / 60);
+          pipeline.setDrsScale(1.0);
+          renderOnce(1 / 60);
+        }
+      }
+      pipeline.setQualityTier(prevTier);
+      pipeline.setDrsScale(prevDrs);
+      renderOnce(1 / 60);
+      syncButtons();
+
+      const afterMem = renderer.info.memory;
+      const snap = pipeline.profiler.getSnapshot();
+      soakResult = {
+        rounds: 4,
+        geometriesDelta: afterMem.geometries - baseG,
+        texturesDelta: afterMem.textures - baseT,
+        rtRebuildCount: snap.postProcess.rtRebuildCount,
+        soakDelta: { ...snap.soakDelta },
+      };
+      updateHud();
+      return soakResult;
+    }
+
+    btnMorning.addEventListener('click', () => applyStage('morning').then(() => renderOnce()));
+    btnDusk.addEventListener('click', () => applyStage('dusk').then(() => renderOnce()));
+    btnDrs.addEventListener('click', () => {
+      const next = pipeline.drsScaler.currentScale < 0.9 ? 1.0 : 0.75;
+      pipeline.setDrsScale(next);
+      syncButtons();
+      renderOnce();
+    });
+    btnTier.addEventListener('click', () => {
+      pipeline.qualityController.cycleTier();
+      syncButtons();
+      renderOnce();
+    });
+    btnDof.addEventListener('click', () => {
+      const cur = pipeline.simpleDofPass.getDiagnostics();
+      if (cur.dofEnabled) pipeline.simpleDofPass.disable();
+      else pipeline.simpleDofPass.enterOpticsScopeMode();
+      syncButtons();
+      renderOnce();
+    });
+    btnSoak.addEventListener('click', () => runFourRoundSoak());
+
+    window.__PHASE_I3_DEMO__ = {
+      setStage: async (stage) => {
+        await applyStage(stage);
+        renderOnce();
+        return getState();
+      },
+      setDrs: (scale) => {
+        pipeline.setDrsScale(scale);
+        syncButtons();
+        renderOnce();
+        return getState();
+      },
+      setTier: (tier) => {
+        pipeline.setQualityTier(tier);
+        syncButtons();
+        renderOnce();
+        return getState();
+      },
+      runFourRoundSoak,
+      getState,
+    };
+
+    function getState() {
+      const snap = pipeline.profiler.getSnapshot();
+      const diag = pipeline.getDiagnostics();
+      return {
+        stage: currentStage,
+        assetMode,
+        activeLutSource,
+        viewport: { width: viewportW, height: viewportH },
+        drsScale: snap.drsScale,
+        baseDrsViewport: diag.simpleBloom.pyramid.baseViewport,
+        bloomLevels: snap.postProcess.bloomLevels,
+        bloomThreshold: diag.simpleBloom.threshold,
+        bloomIntensity: diag.simpleBloom.effectiveIntensity,
+        bloomBlendMode: diag.simpleBloom.blendMode,
+        gtaoActive: snap.postProcess.gtaoActive,
+        dofEnabled: snap.postProcess.dofEnabled,
+        ssprMode: snap.postProcess.ssprMode,
+        rtRebuildCount: snap.postProcess.rtRebuildCount,
+        drsUvClampActive: snap.postProcess.drsUvClampActive,
+        interiorMinAmbientFloor: diag.toneMapping.interiorMinAmbientFloor,
+        passTextureUnits: { ...snap.passTextureUnits },
+        maxPassTextureUnits: snap.maxPassTextureUnits,
+        rendererMemory: { ...renderer.info.memory },
+        soakResult,
+      };
+    }
+
+    await applyStage(initialStage);
+    pipeline.setQualityTier(initialTier);
+    pipeline.setDrsScale(initialDrs);
+    syncButtons();
+    renderOnce();
+
+    let animRunning = true;
+    function tick() {
+      if (!animRunning) return;
+      centerBeacon.rotation.y += 0.015;
+      renderOnce(1 / 60);
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

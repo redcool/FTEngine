@@ -23,7 +23,7 @@ export const QUALITY_PRESET_MATRIX = Object.freeze({
     halfResBoxLight: true,
     boxFogAlgorithm: 'dual_tiling',
     aaMode: 'edge_luma',
-    interiorMinAmbientFloor: 0.16,
+    interiorMinAmbientFloor: 0.28,
     maxActiveVoices: 16,
     assetStreamBudgetMb: 48,
     anisotropy: 1,
@@ -46,7 +46,7 @@ export const QUALITY_PRESET_MATRIX = Object.freeze({
     halfResBoxLight: true,
     boxFogAlgorithm: 'dual_tiling',
     aaMode: 'edge_luma',
-    interiorMinAmbientFloor: 0.15,
+    interiorMinAmbientFloor: 0.27,
     maxActiveVoices: 20,
     assetStreamBudgetMb: 64,
     anisotropy: 4,
@@ -69,7 +69,7 @@ export const QUALITY_PRESET_MATRIX = Object.freeze({
     halfResBoxLight: false,
     boxFogAlgorithm: 'hybrid_raymarch',
     aaMode: 'taa',
-    interiorMinAmbientFloor: 0.14,
+    interiorMinAmbientFloor: 0.26,
     maxActiveVoices: 24,
     assetStreamBudgetMb: 96,
     anisotropy: 8,
@@ -92,7 +92,7 @@ export const QUALITY_PRESET_MATRIX = Object.freeze({
     halfResBoxLight: false,
     boxFogAlgorithm: 'hybrid_raymarch',
     aaMode: 'taa',
-    interiorMinAmbientFloor: 0.14,
+    interiorMinAmbientFloor: 0.26,
     maxActiveVoices: 24,
     assetStreamBudgetMb: 128,
     anisotropy: 16,
@@ -151,8 +151,8 @@ export function createQualityController({
   const listeners = new Set();
 
   function applyAndNotify(reason = 'set_tier') {
-    // 严格保护 Phase E 室内保底可读亮度下限 >= 0.10
-    activePreset.interiorMinAmbientFloor = Math.max(0.1, Number(activePreset.interiorMinAmbientFloor) || 0.14);
+    // 严格保护 Phase E / Phase I-3 室内保底可读亮度下限 >= 0.26
+    activePreset.interiorMinAmbientFloor = Math.max(0.26, Number(activePreset.interiorMinAmbientFloor) || 0.26);
     if (drsScaler && typeof drsScaler.setTargetScale === 'function') {
       drsScaler.setTargetScale(activePreset.resolutionScale, { reason: `quality_${activeTier}` });
     }

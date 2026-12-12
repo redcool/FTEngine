@@ -1,6 +1,6 @@
 {
   "name": "ft-engine",
-  "version": "0.1.7.0",
+  "version": "0.1.8.0",
   "description": "宽基组件化 Three.js 轻 3A 引擎构件库（13 Domain + Plugins 总体架构，WebGL2 保底 + WebGPU 增强双轨，运行期与开发期严格物理隔离）",
   "type": "module",
   "main": "./index.js",
