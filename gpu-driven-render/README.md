@@ -27,4 +27,4 @@ node .\examples\dev-server.mjs
 # 访问：http://127.0.0.1:4181/examples/gpu-driven-meshlet-demo.html
 ```
 
-详细架构设计参见：`../SimpleFileBrain/EngineDev/WebGPU_GPUDriven_Meshlet渲染管线技术设计案.md`。
+详细架构设计参见：`../../SimpleFileBrain/EngineDev/rendering/WebGPU_GPUDriven_Meshlet渲染管线技术设计案.md`。

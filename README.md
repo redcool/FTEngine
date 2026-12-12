@@ -1,4 +1,4 @@
-# FTEngine（`v0.1.5.0` · 13-Domain + `Plugins/` 全 6 阶段收官封版）
+# FTEngine（`v0.1.6.0` · 13-Domain + 决策 #55 Phase I-1 贴图/材质族底座）
 
 宽基组件化 Three.js 轻 3A 引擎构件库（**WebGL2 保底 + WebGPU 增强双轨**，运行期与开发期严格物理隔离）。
 
@@ -16,9 +16,9 @@
 | 域编号 | 标准目录 | 层级 | 核心职责与已交付子域 | 兼容过渡旧路径 | 状态 |
 | --- | --- | --- | --- | --- | --- |
 | 01 | `core/` | L1 | `scene-spatial/`（32B `StaticFlatBvh` + `4m/16m/64m` 三层动态网格 + `ZonePortalGraph` + `UnifiedSceneSpatialIndex`）、`streaming/`（`ThreeRingStreamingController`）、`IPhysicsQueryContract.js`、`InputActionContract.js`、`NavigationCostContract.js`、`ProxyVolumeContract.js`、**`EngineEventBus.js`、`FrameStageScheduler.js`、`SchemaMigration.js`（localStorage 脏档安全恢复）、纯 Transferable `WorkerJobSystem.js`、`AssetStreamingScheduler.js`（P0~P3 / `<=2.0ms` / `preferLod0Only` / `--no-commercial` 0-404 / LRU 引用计数保护）** | `scene-spatial/`、`world-scale-render/` | Stage R2 完整交付（`v0.1.1.0`） |
-| 02 | `profiler/` | L1 | **完整零 GC 性能监控域**（`FtProfiler`、`FrameTimingTracker`、`RenderStatsCollector`、`MemoryTracker`、`PerfOverlayHud` 零每帧 DOM 分配，`window.__ftProfiler.getSnapshot()` `schemaVersion: 2` 6 组强契约 + 真 Canvas `getBoundingClientRect()`） | — | Stage R2 完整交付（`v0.1.1.0`） |
-| 03 | `quality/` | L1 | **完整画质与预分配零重建 DRS 域**（`QualityPresetMatrix` `Low/Medium/High/Ultra/Custom` 含 `interiorMinAmbientFloor` 室内保底亮度 + `DynamicResolutionScaler` 预分配上限 RT 动态 `gl.viewport`/UV Scale，切档显存严格 `+0/+0` 且 HUD 锁定 `1.0×` CSS） | — | Stage R2 完整交付（`v0.1.1.0`） |
-| 04 | `rendering/` | L2 / L3(`pipeline/`) | `device/`（三级探测 + `WEBGL_lose_context` 恢复）、`pbr/`（`FT_PBR` + **`HybridForwardNormalPass` 半分辨率 RG8 防 Dither 污染** + **`StandardMaterialDitherInjector` 共享图集独立材质壳** + `Ktx2` + `SphereFog`）、`meshlet/`、`box-render/`、`sky/`、`terrain/`（含 **`terrainTextureMode(splat4_orm/rvt)`**）、`terrain-rvt/`、`interactive-field/`、`vfx/`、`shadows/`（CSM + **`SpotShadowAtlas` 单 2D 图集** + **`DualParaboloidPointShadow` 2-Pass 点光阴影**）、`foliage/`、**`post-process/`（`ToneMapping` `GTTone/ACES/Lottes` + `AntiAliasing` `EdgeLumaAA`/`LightweightDepthTAA` + DRS `uvScale` 满屏上采样）**、`pipeline/`（**唯一 L3 白名单** `FtWorldRenderPipeline` 全量并轨 Stage R2+R3A，`15/16 <= 16` 槽、`+0/+0` 显存） | `ft-pbr/`、`gpu-driven-render/`、`box-render/`、`sky-environment/`、`terrain-system/`、`terrain-rvt/`、`interactive-field/`、`vfx-runtime/`、`world-scale-render/` | Stage R3A 完整交付（`v0.1.2.0`） |
+| 02 | `profiler/` | L1 | **完整零 GC 性能监控域**（`FtProfiler`、`FrameTimingTracker`、`RenderStatsCollector`、`MemoryTracker`、`PerfOverlayHud` 零每帧 DOM 分配，`window.__ftProfiler.getSnapshot()` `schemaVersion: 2` 6 组强契约 + **`passTextureUnits: { forward, water, box, post }` 分 Pass 纹理槽总账 `max <= 16`** + 真 Canvas `getBoundingClientRect()`） | — | Phase I-1 升级（`v0.1.6.0`） |
+| 03 | `quality/` | L1 | **完整画质与预分配零重建 DRS 域**（`QualityPresetMatrix` `Low/Medium/High/Ultra/Custom` 含 `interiorMinAmbientFloor` + **AF 四档 `1/4/8/16` 仅限 3D 表面 + ASTC `6×6/8×8/4×4` + 视差/双法线 Detail `8~16m`/4S 档位** + `DynamicResolutionScaler` 切档显存严格 `+0/+0`） | — | Phase I-1 升级（`v0.1.6.0`） |
+| 04 | `rendering/` | L2 / L3(`pipeline/`) | `device/`（三级探测 + **AF/ASTC 扩展侦测** + `WEBGL_lose_context` 恢复）、`pbr/`（`FT_PBR` + **`FtPbrPhaseI1Extensions`：5-Tap Bicubic 数据场 / 0 槽 Simple+POM 视差 / `RG+BA` 单层双法线 Detail `8~16m` 关断 / 单 Pass Mip-Bias 三层 4S / 6+1 材质族 `MatCap`/`FT_Stylized`/`FT_BakedUnlit`** + `HybridForwardNormalPass` + `StandardMaterialDitherInjector` + **`Ktx2` ASTC `6×6/8×8/4×4` + `layerCount`** + `SphereFog`）、`meshlet/`、`box-render/`、`sky/`、`terrain/`、`terrain-rvt/`、`interactive-field/`、`vfx/`、`shadows/`、`foliage/`、`post-process/`、`pipeline/`（`FtWorldRenderPipeline` 分 Pass `max <= 16` 槽、`+0/+0` 显存） | `ft-pbr/`、`gpu-driven-render/`、`box-render/`、`sky-environment/`、`terrain-system/`、`terrain-rvt/`、`interactive-field/`、`vfx-runtime/`、`world-scale-render/` | Phase I-1 升级（`v0.1.6.0`） |
 | 05 | `physics/` | L2 | 32B BLAS `TriangleFlatBvh`（与 `FTCommonTools/physics-core` 6/6 SHA-256 对齐）、合流空间宽相 `PhysicsWorld`、`CameraSpringArm` 0 穿面 + 双档 `ScreenDoorDither`、16B SoA `XpbdParticleSolver`、`ForceFieldVolume`、`ClothSimulator`、`SoftBodyMetaballSystem`（1-DC SDF 融球/PBF 液滴/碎块）、`PhysicalAnimationBlender`、13 骨 `RagdollController` 休眠烘焙、`TriggerVolumeManager`、`JointConstraints`、`SleepingBodyManager`、`PhysicsDebugDrawer`、`ThreePhysicsAdapter` | `physics-kit/` | 已验收基线（`v0.0.1.32` → `v0.1.0.0`） |
 | 06 | `animation/` | L2 | `ft-animation/`（独立运行期通用时间轴）、`character-camera-rig/`（第三人称背后相机 + `SkinnedModelCloner` + 71/50 骨驱动 + `HumanoidAnimationClipPlayer` + `WalkableSurfaceResolver` + `ExplorerLanternLightRig`）、`character-controller/`（魂系 10 态控制器 + `RollVelocityCurve`）、`traversal-optics-kit/`（攀爬翻越 + 望远镜测距） | `ft-animation/`、`character-camera-rig/`、`character-controller/`、`traversal-optics-kit/` | 已验收基线并完成 Domain 同构重构（`v0.1.0.0`） |
 | 07 | `ai/` | L2 | `BehaviorTreeAndFsm`、`SquadCompanionAi`、`GridAStarAndFlowField`、`HierarchicalFlowField` + **Stage R3B 深化 6 件套（`AiPerceptionSystem` 纯枚举+浓雾/听觉LKP+安全区、`CombatTokenCoordinator` 双池站圈+防零间隔补刀、`UtilitySelector` 确定性 PRNG 实时/回合双模、`LocalAvoidanceRvoLite` 窄门通行优先级+墙体裁切、`SquadPatrolAndFlowCoordinator` 队长 A* 阵型+EMP溃散+共享 2.5D FlowField、`AiLodScheduler` 三环降频直连 `FtProfiler`）** | `ai-kit/` | Stage R3B 完整交付（`v0.1.3.0`） |
@@ -38,7 +38,7 @@ Get-ChildItem -Recurse -Filter "*.test.mjs" | Where-Object { $_.FullName -notmat
 
 # 2. 启动零构建 WebGL2 / WebGPU 浏览器实机验证页（默认端口 4181；访问 / 自动 302 跳转至 /examples/index.html）
 node .\examples\dev-server.mjs
-# 演示导航大厅（全 36 个 Demo 一键直达）：http://127.0.0.1:4181/examples/index.html
+# 演示导航大厅（全 37 个 Demo 一键直达）：http://127.0.0.1:4181/examples/index.html
 
 # 3. 全量 Demo 链接可达性与无头 Chromium 0 报错巡检（ToolsDev 长期承接维护 · 决策 #50）
 node .\tools\audit-demos.mjs
@@ -46,6 +46,7 @@ node .\tools\audit-demos.mjs --chromium --all
 ```
 
 ### 重点实机验证页速览
+- **Phase I-1 · 贴图与 6+1 材质族对比（AF 四档 / 0 槽 POM 视差 / `RG+BA` 单层双法线 `8~16m` 淡出 / 单 Pass 三层 4S 皮肤 / `FT_Stylized` / `MatCap` / `FT_BakedUnlit` + 分 Pass `<=16` 槽 HUD）**：`http://127.0.0.1:4181/examples/phase-i1-pbr-materials-demo.html`
 - **Stage R4 最终收官 · 真实 Three.js 重载大场景合体压测（9 块 HLOD + 71 骨机甲 + 双模式 × 双视口 + `?ftEditor=1&layout=agent` + 4 轮显存 `+0/+0`）**：`http://127.0.0.1:4181/examples/stage-r4-real-world-stress-demo.html`
 - **Stage R3C 四大交互与联机域（`audio` 3D/多普勒/混响 Ducking + `network` 快照/AOI/平行世界 + `input` 多手柄热切/死区/失焦清键 + `ui` `390×844` 安全区 `>=50%` 与 DRS `0.75x` 头顶双模零偏移）**：`http://127.0.0.1:4181/examples/stage-r3c-interactive-domains-demo.html`
 - **Stage R3B AI 深化 6 件套（感知纯枚举+安全区 / 8 怪站圈双池令牌 / 确定性 Utility / 1.8m 窄门 RVO-lite / 队长编队+共享 FlowField / AI LOD 直连 Profiler）**：`http://127.0.0.1:4181/examples/stage-r3b-ai-deepening-demo.html`

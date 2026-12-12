@@ -2,7 +2,13 @@
 // 统一协同下发：阴影精度、CSM 级数、SH9/SH16、splat4_orm vs rvt、半分辨率开关、雾效算法与 interiorMinAmbientFloor 室内保底亮度。
 
 import { ENGINE_EVENTS } from '../core/EngineEventBus.js';
-import { QUALITY_TIERS } from './QualityContracts.js';
+import {
+  ASTC_BLOCK_TARGETS,
+  PARALLAX_MODES,
+  QUALITY_TIERS,
+  SKIN_SSS_TIERS,
+  resolveAnisotropyForTextureUsage,
+} from './QualityContracts.js';
 
 export const QUALITY_PRESET_MATRIX = Object.freeze({
   [QUALITY_TIERS.LOW]: Object.freeze({
@@ -20,6 +26,13 @@ export const QUALITY_PRESET_MATRIX = Object.freeze({
     interiorMinAmbientFloor: 0.16,
     maxActiveVoices: 16,
     assetStreamBudgetMb: 48,
+    anisotropy: 1,
+    astcDefaultBlock: ASTC_BLOCK_TARGETS.ASTC_8X8,
+    astcHeroBlock: ASTC_BLOCK_TARGETS.ASTC_4X4,
+    parallaxMode: PARALLAX_MODES.OFF,
+    detailDualNormalEnabled: false,
+    detailDualNormalFadeRange: Object.freeze([0, 0]),
+    skinSssTier: SKIN_SSS_TIERS.LOW,
   }),
   [QUALITY_TIERS.MEDIUM]: Object.freeze({
     tier: QUALITY_TIERS.MEDIUM,
@@ -36,6 +49,13 @@ export const QUALITY_PRESET_MATRIX = Object.freeze({
     interiorMinAmbientFloor: 0.15,
     maxActiveVoices: 20,
     assetStreamBudgetMb: 64,
+    anisotropy: 4,
+    astcDefaultBlock: ASTC_BLOCK_TARGETS.ASTC_8X8,
+    astcHeroBlock: ASTC_BLOCK_TARGETS.ASTC_4X4,
+    parallaxMode: PARALLAX_MODES.SIMPLE,
+    detailDualNormalEnabled: true,
+    detailDualNormalFadeRange: Object.freeze([6, 13]),
+    skinSssTier: SKIN_SSS_TIERS.MEDIUM,
   }),
   [QUALITY_TIERS.HIGH]: Object.freeze({
     tier: QUALITY_TIERS.HIGH,
@@ -52,6 +72,13 @@ export const QUALITY_PRESET_MATRIX = Object.freeze({
     interiorMinAmbientFloor: 0.14,
     maxActiveVoices: 24,
     assetStreamBudgetMb: 96,
+    anisotropy: 8,
+    astcDefaultBlock: ASTC_BLOCK_TARGETS.ASTC_6X6,
+    astcHeroBlock: ASTC_BLOCK_TARGETS.ASTC_4X4,
+    parallaxMode: PARALLAX_MODES.POM,
+    detailDualNormalEnabled: true,
+    detailDualNormalFadeRange: Object.freeze([8, 16]),
+    skinSssTier: SKIN_SSS_TIERS.HIGH,
   }),
   [QUALITY_TIERS.ULTRA]: Object.freeze({
     tier: QUALITY_TIERS.ULTRA,
@@ -68,6 +95,13 @@ export const QUALITY_PRESET_MATRIX = Object.freeze({
     interiorMinAmbientFloor: 0.14,
     maxActiveVoices: 24,
     assetStreamBudgetMb: 128,
+    anisotropy: 16,
+    astcDefaultBlock: ASTC_BLOCK_TARGETS.ASTC_6X6,
+    astcHeroBlock: ASTC_BLOCK_TARGETS.ASTC_4X4,
+    parallaxMode: PARALLAX_MODES.POM,
+    detailDualNormalEnabled: true,
+    detailDualNormalFadeRange: Object.freeze([8, 16]),
+    skinSssTier: SKIN_SSS_TIERS.HIGH,
   }),
 });
 
@@ -194,6 +228,8 @@ export function createQualityController({
     applyCustomOverrides,
     cycleTier,
     getActivePreset,
+    resolveAnisotropy: (usage, hardwareMaxAnisotropy = 16) =>
+      resolveAnisotropyForTextureUsage(usage, activePreset, hardwareMaxAnisotropy),
     subscribe,
     getDiagnostics,
     dispose,

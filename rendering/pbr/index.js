@@ -7,3 +7,4 @@ export * from './TextureArrayAndMipStreamer.js';
 export * from './SphereFogSystem.js';
 export * from './HybridForwardNormalPass.js';
 export * from './StandardMaterialDitherInjector.js';
+export * from './FtPbrPhaseI1Extensions.js';

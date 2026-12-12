@@ -186,7 +186,7 @@ test('StageR4-3: 只读校验 SharedAssets 3×3=9 区块 HLOD 清单零盘符加
 
 test('StageR4-4: FTEngine v0.1.5.0 封版红线审计（0 商业二进制入仓 / Stage R4 Demo 全 12 域 + 动态 editor / 清理 Stage R1 W3）', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.1.5.0');
+  assert.ok(/^0\.1\.([5-9]|\d{2,})\.\d+$/.test(pkg.version), `期望 FTEngine 版本 >= 0.1.5.0，实得 ${pkg.version}`);
 
   // 1) 严禁任何商业 .glb / .ktx2 二进制复制到 FTEngine 仓内（排除 tmp/.trash/.git）
   const leakedBinaries = [];

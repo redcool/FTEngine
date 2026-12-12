@@ -21,4 +21,4 @@
 node --test .\character-controller\CharacterController.test.mjs
 ```
 
-详细技术设计参见：`../SimpleFileBrain/EngineDev/魂系第三人称摄影机与角色控制器技术设计案.md`。
+详细技术设计参见：`../../SimpleFileBrain/EngineDev/animation/魂系第三人称摄影机与角色控制器技术设计案.md`。

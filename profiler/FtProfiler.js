@@ -53,6 +53,9 @@ export function createFtProfiler({
     drawCalls: 0,
     triangles: 0,
     activeTextureUnits: 0,
+    passTextureUnits: { forward: 0, water: 0, box: 0, post: 0 },
+    maxPassTextureUnits: 0,
+    passTextureUnitsWithinLimit: true,
     normalMrtMode: 'full',
     aaMode: 'edge_luma',
     terrainTextureMode: 'splat4_orm',
@@ -118,6 +121,11 @@ export function createFtProfiler({
   function recordRenderStats(patch) {
     if (disposed) return;
     renderStats.update(patch);
+  }
+
+  function recordPassTextureUnits(passPatch = {}) {
+    if (disposed || !passPatch || typeof passPatch !== 'object') return;
+    renderStats.update({ passTextureUnits: passPatch });
   }
 
   function recordMemory(patch) {
@@ -303,6 +311,7 @@ export function createFtProfiler({
     bindRenderer,
     recordFrame,
     recordRenderStats,
+    recordPassTextureUnits,
     recordMemory,
     markSoakBaseline,
     recordStreaming,

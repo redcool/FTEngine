@@ -1,0 +1,751 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.1.6.0 · Phase I-1 6+1 材质族、POM 视差、RG+BA 双法线与三层 4S 皮肤实机演示</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/three.module.js"
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0c1118;
+      color: #e2e8f0;
+      font-family: "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+    }
+    #stageCanvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+    .hud-panel {
+      position: fixed;
+      top: 12px;
+      right: 12px;
+      z-index: 20;
+      width: 344px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: rgba(11, 17, 27, 0.90);
+      border: 1px solid rgba(56, 189, 248, 0.42);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+      font-size: 12px;
+    }
+    .hud-panel h1 {
+      margin: 0 0 8px;
+      font-size: 13.5px;
+      color: #38bdf8;
+    }
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-bottom: 8px;
+    }
+    button {
+      cursor: pointer;
+      padding: 5px 8px;
+      border-radius: 6px;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      background: rgba(30, 41, 59, 0.85);
+      color: #e2e8f0;
+      font-size: 11.5px;
+    }
+    button.active {
+      border-color: #38bdf8;
+      background: rgba(14, 116, 144, 0.65);
+      color: #ffffff;
+    }
+    .kv {
+      display: grid;
+      grid-template-columns: 116px 1fr;
+      row-gap: 4px;
+      column-gap: 6px;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11px;
+      padding-top: 6px;
+      border-top: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    .k { color: #94a3b8; }
+    .v { color: #f8fafc; text-align: right; }
+    .ok { color: #34d399; font-weight: 600; }
+    .legend {
+      position: fixed;
+      left: 14px;
+      bottom: 14px;
+      z-index: 20;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      pointer-events: none;
+    }
+    .tag {
+      padding: 5px 10px;
+      border-radius: 7px;
+      background: rgba(11, 17, 27, 0.86);
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      font-size: 11.5px;
+      color: #e2e8f0;
+    }
+    .tag b { color: #38bdf8; }
+  </style>
+</head>
+<body>
+  <canvas id="stageCanvas"></canvas>
+
+  <div class="hud-panel">
+    <h1>FTEngine v0.1.6.0 · Phase I-1 材质族与贴图底座</h1>
+    <div class="btn-row" id="tierBtns">
+      <button data-tier="low">Low (AF=1)</button>
+      <button data-tier="medium">Medium (AF=4)</button>
+      <button data-tier="high" class="active">High (AF=8/POM)</button>
+      <button data-tier="ultra">Ultra (AF=16/POM)</button>
+    </div>
+    <div class="btn-row" id="camBtns">
+      <button data-view="lineup" class="active">全景 6+1 对比</button>
+      <button data-view="closeup">近景 4S+POM (4m)</button>
+      <button data-view="far">远景 Detail 淡出 (20m)</button>
+      <button data-action="soak">4 轮切档 (+0/+0)</button>
+    </div>
+    <div class="kv" id="statsKv">
+      <span class="k">Backend / AF</span><span class="v" id="stBackend">webgl2 · AF 8x</span>
+      <span class="k">ASTC / Parallax</span><span class="v" id="stAstc">6x6 · pom</span>
+      <span class="k">RG+BA Detail</span><span class="v" id="stDetail">ON (8~16m)</span>
+      <span class="k">3-Layer 4S</span><span class="v" id="stSss">high (0 RT)</span>
+      <span class="k">Pass Tex Units</span><span class="v ok" id="stSlots">F:15 W:4 B:3 P:4 (<=16)</span>
+      <span class="k">Soak Delta</span><span class="v ok" id="stSoak">+0 geom / +0 tex</span>
+      <span class="k">Camera Dist</span><span class="v" id="stDist">6.8m</span>
+    </div>
+  </div>
+
+  <div class="legend">
+    <div class="tag"><b>[1] FT_PBR + 3-Layer 4S</b> · Mip-Bias +2.5 · wrap 0.32 · #B85A42 · 0 RT</div>
+    <div class="tag"><b>[2] FT_PBR + POM + RG+BA</b> · 0 额外槽 · 8~16m 细节淡出</div>
+    <div class="tag"><b>[3] FT_Stylized</b> · 分阶 + 1-Tap SSS LUT 替换高光槽</div>
+    <div class="tag"><b>[4] MatCap 64×64</b> · 替换 IBL 槽</div>
+    <div class="tag"><b>[5] FT_BakedUnlit</b> · 纯 1-Tap 60fps</div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import {
+      probeGraphicsCapabilities,
+      probeWebgl2TextureCapabilities,
+    } from '../rendering/device/GraphicsCapabilityProbe.js';
+    import {
+      QUALITY_TIERS,
+      ANISOTROPY_TEXTURE_USAGES,
+      PARALLAX_MODES,
+      createQualityController,
+      resolveAnisotropyForTextureUsage,
+    } from '../quality/index.js';
+    import { createFtProfiler } from '../profiler/FtProfiler.js';
+    import {
+      FT_MATERIAL_FAMILIES_6_PLUS_1,
+      MINIMALIST_3LAYER_4S_CONTRACT,
+      GLSL300_DUAL_PARALLAX_SNIPPET,
+      GLSL300_DUAL_NORMAL_DETAIL_SNIPPET,
+      GLSL300_MINIMALIST_3LAYER_4S_SNIPPET,
+      computePassTextureUnitLedger,
+    } from '../rendering/pbr/FtPbrPhaseI1Extensions.js';
+
+    const canvas = document.getElementById('stageCanvas');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+
+    const gl = renderer.getContext();
+    const texCaps = probeWebgl2TextureCapabilities(gl);
+    const hwMaxAniso = Math.max(1, renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : texCaps.maxAnisotropy);
+    const probeRes = await probeGraphicsCapabilities({ disableWebGpu: true });
+
+    const profiler = createFtProfiler({
+      canvas,
+      renderer,
+      attachWindow: true,
+      hudTitle: 'FTProfiler v2 · Phase I-1',
+    });
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#131b26');
+    scene.fog = new THREE.Fog('#131b26', 24, 65);
+
+    const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 120);
+    const cameraPresets = {
+      lineup: { pos: new THREE.Vector3(0, 2.35, 8.2), target: new THREE.Vector3(0, 1.1, 0) },
+      closeup: { pos: new THREE.Vector3(-2.35, 1.68, 3.65), target: new THREE.Vector3(-2.15, 1.15, 0) },
+      far: { pos: new THREE.Vector3(0.4, 4.8, 19.6), target: new THREE.Vector3(0, 1.0, 0) },
+    };
+    let activeView = 'lineup';
+    camera.position.copy(cameraPresets.lineup.pos);
+    camera.lookAt(cameraPresets.lineup.target);
+
+    // ------------------------------------------------------------------------
+    // 程序化零商业依赖测试纹理（100% 离线确定性生成）
+    // ------------------------------------------------------------------------
+    function createBrickAlbedoHeightTexture(size = 256) {
+      const data = new Uint8Array(size * size * 4);
+      for (let y = 0; y < size; y += 1) {
+        const row = Math.floor((y / size) * 8);
+        const vCell = ((y / size) * 8) % 1;
+        for (let x = 0; x < size; x += 1) {
+          const offsetX = (row % 2) * 0.5;
+          const uCell = ((x / size) * 4 + offsetX) % 1;
+          const mortar = uCell < 0.07 || uCell > 0.93 || vCell < 0.11 || vCell > 0.89;
+          const grain = Math.sin(x * 0.37) * Math.cos(y * 0.41) * 14 + Math.sin((x + y) * 0.19) * 9;
+          const idx = (y * size + x) * 4;
+          if (mortar) {
+            data[idx] = 74;
+            data[idx + 1] = 68;
+            data[idx + 2] = 64;
+            data[idx + 3] = 36; // 低凹砖缝高度存入 Albedo.a（0 额外纹理槽）
+          } else {
+            const bevel = Math.min(1, Math.min(uCell - 0.07, 0.93 - uCell) * 12) * Math.min(1, Math.min(vCell - 0.11, 0.89 - vCell) * 10);
+            data[idx] = Math.min(255, Math.max(0, Math.round(166 + grain + (row % 3) * 9)));
+            data[idx + 1] = Math.min(255, Math.max(0, Math.round(104 + grain * 0.7)));
+            data[idx + 2] = Math.min(255, Math.max(0, Math.round(78 + grain * 0.5)));
+            data[idx + 3] = Math.round(140 + bevel * 110); // 凸起砖块高度
+          }
+        }
+      }
+      const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.needsUpdate = true;
+      return tex;
+    }
+
+    function createDualNormalRgBaTexture(size = 256) {
+      const data = new Uint8Array(size * size * 4);
+      for (let y = 0; y < size; y += 1) {
+        const row = Math.floor((y / size) * 8);
+        const vCell = ((y / size) * 8) % 1;
+        for (let x = 0; x < size; x += 1) {
+          const offsetX = (row % 2) * 0.5;
+          const uCell = ((x / size) * 4 + offsetX) % 1;
+          let mx = 0;
+          let my = 0;
+          if (uCell < 0.12) mx = -0.55;
+          else if (uCell > 0.88) mx = 0.55;
+          if (vCell < 0.16) my = -0.55;
+          else if (vCell > 0.84) my = 0.55;
+          // BA: 高频微细磨砂与划痕细节法线
+          const dx = Math.sin(x * 0.85 + y * 0.25) * 0.32 + Math.cos(x * 1.9) * 0.14;
+          const dy = Math.cos(y * 0.85 - x * 0.2) * 0.32 + Math.sin(y * 1.7) * 0.14;
+          const idx = (y * size + x) * 4;
+          data[idx] = Math.round((mx * 0.5 + 0.5) * 255);
+          data[idx + 1] = Math.round((my * 0.5 + 0.5) * 255);
+          data[idx + 2] = Math.round((dx * 0.5 + 0.5) * 255);
+          data[idx + 3] = Math.round((dy * 0.5 + 0.5) * 255);
+        }
+      }
+      const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.needsUpdate = true;
+      return tex;
+    }
+
+    function createSkinAlbedoTexture(size = 256) {
+      const data = new Uint8Array(size * size * 4);
+      for (let y = 0; y < size; y += 1) {
+        const v = y / size;
+        for (let x = 0; x < size; x += 1) {
+          const u = x / size;
+          const pore = Math.sin(x * 0.9) * Math.cos(y * 0.9) * 6;
+          const blush = Math.exp(-((u - 0.5) * (u - 0.5) * 14 + (v - 0.52) * (v - 0.52) * 18)) * 22;
+          const idx = (y * size + x) * 4;
+          data[idx] = Math.min(255, Math.round(208 + blush + pore));
+          data[idx + 1] = Math.min(255, Math.round(156 - blush * 0.15 + pore * 0.8));
+          data[idx + 2] = Math.min(255, Math.round(126 - blush * 0.25 + pore * 0.6));
+          data[idx + 3] = 255;
+        }
+      }
+      const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.needsUpdate = true;
+      return tex;
+    }
+
+    function createMatCap64Texture() {
+      const size = 64;
+      const data = new Uint8Array(size * size * 4);
+      for (let y = 0; y < size; y += 1) {
+        const ny = (y / (size - 1)) * 2 - 1;
+        for (let x = 0; x < size; x += 1) {
+          const nx = (x / (size - 1)) * 2 - 1;
+          const r2 = nx * nx + ny * ny;
+          const nz = Math.sqrt(Math.max(0, 1 - Math.min(1, r2)));
+          const key = Math.max(0, nx * 0.52 + ny * 0.62 + nz * 0.58);
+          const rim = Math.pow(1 - nz, 2.6) * 0.55;
+          const spec = Math.pow(Math.max(0, nx * 0.45 + ny * 0.58 + nz * 0.68), 26);
+          const idx = (y * size + x) * 4;
+          data[idx] = Math.min(255, Math.round((0.18 + key * 0.58 + rim * 0.35 + spec * 0.9) * 255));
+          data[idx + 1] = Math.min(255, Math.round((0.20 + key * 0.56 + rim * 0.55 + spec * 0.86) * 255));
+          data[idx + 2] = Math.min(255, Math.round((0.24 + key * 0.52 + rim * 0.78 + spec * 0.80) * 255));
+          data[idx + 3] = 255;
+        }
+      }
+      const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.needsUpdate = true;
+      return tex;
+    }
+
+    function createSssLutTexture() {
+      const w = 128;
+      const data = new Uint8Array(w * 4);
+      for (let x = 0; x < w; x += 1) {
+        const nl = (x / (w - 1)) * 2 - 1;
+        const diff = Math.max(0, nl);
+        const scatter = Math.exp(-Math.pow((nl - 0.05) * 2.6, 2)) * 0.48;
+        data[x * 4] = Math.min(255, Math.round(Math.min(1, 0.22 + diff * 0.78 + scatter * 0.85) * 255));
+        data[x * 4 + 1] = Math.min(255, Math.round(Math.min(1, 0.18 + diff * 0.78 + scatter * 0.32) * 255));
+        data[x * 4 + 2] = Math.min(255, Math.round(Math.min(1, 0.21 + diff * 0.74 + scatter * 0.22) * 255));
+        data[x * 4 + 3] = 255;
+      }
+      const tex = new THREE.DataTexture(data, w, 1, THREE.RGBAFormat);
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.needsUpdate = true;
+      return tex;
+    }
+
+    const brickTex = createBrickAlbedoHeightTexture(256);
+    const dualNormalTex = createDualNormalRgBaTexture(256);
+    const skinTex = createSkinAlbedoTexture(256);
+    const matcap64Tex = createMatCap64Texture();
+    const sssLutTex = createSssLutTexture();
+
+    // 地面（测试 3D 表面 AF 四档：1 / 4 / 8 / 16）
+    const groundTex = createBrickAlbedoHeightTexture(256);
+    groundTex.repeat.set(16, 16);
+    const groundMat = new THREE.MeshStandardMaterial({
+      map: groundTex,
+      roughness: 0.78,
+      metalness: 0.08,
+      color: new THREE.Color('#9ea9b8'),
+    });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(48, 48), groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    scene.add(ground);
+
+    const keyLightDir = new THREE.Vector3(0.68, 0.56, 0.47).normalize();
+    const backLightDir = new THREE.Vector3(-0.62, 0.34, -0.71).normalize();
+    const dirLight = new THREE.DirectionalLight('#fff2df', 2.0);
+    dirLight.position.copy(keyLightDir).multiplyScalar(12);
+    scene.add(dirLight);
+    scene.add(new THREE.HemisphereLight('#8db4d8', '#302822', 0.85));
+
+    // ------------------------------------------------------------------------
+    // [1] FT_PBR + 单 Pass 三层极简 4S 皮肤模型（GLSL 300 es）
+    // ------------------------------------------------------------------------
+    const skinUniforms = {
+      uAlbedoTex: { value: skinTex },
+      uLightDir: { value: keyLightDir.clone() },
+      uBackLightDir: { value: backLightDir.clone() },
+      uLightColor: { value: new THREE.Color('#fff1dc') },
+      uScatterTint: { value: new THREE.Vector3(...MINIMALIST_3LAYER_4S_CONTRACT.defaultScatterTintRgb) },
+      uSssTier: { value: 2 },
+      uWrap: { value: MINIMALIST_3LAYER_4S_CONTRACT.defaultWrap },
+      uScatterStrength: { value: 0.52 },
+      uBlurMipBias: { value: MINIMALIST_3LAYER_4S_CONTRACT.defaultBlurMipBias },
+    };
+
+    const skin4sMat = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      uniforms: skinUniforms,
+      vertexShader: /* glsl */ `
+        out vec3 vWorldPos;
+        out vec3 vWorldNormal;
+        out vec2 vUv;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          vWorldNormal = normalize(mat3(modelMatrix) * normal);
+          vUv = uv;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        precision highp float;
+        uniform sampler2D uAlbedoTex;
+        uniform vec3 uLightDir;
+        uniform vec3 uBackLightDir;
+        uniform vec3 uLightColor;
+        uniform vec3 uScatterTint;
+        uniform int uSssTier;
+        uniform float uWrap;
+        uniform float uScatterStrength;
+        uniform float uBlurMipBias;
+
+        in vec3 vWorldPos;
+        in vec3 vWorldNormal;
+        in vec2 vUv;
+        out vec4 fragColor;
+
+        ${GLSL300_MINIMALIST_3LAYER_4S_SNIPPET}
+
+        void main() {
+          vec3 albedo = texture(uAlbedoTex, vUv).rgb;
+          vec3 nVert = normalize(vWorldNormal);
+          // 模拟上层毛孔 Detail 细微扰动（仅作用于表皮高光）
+          float pore = sin(vUv.x * 160.0) * cos(vUv.y * 160.0) * 0.04;
+          vec3 nSurf = normalize(nVert + vec3(pore, -pore * 0.7, 0.0));
+          vec3 viewDir = normalize(cameraPosition - vWorldPos);
+
+          // 中层标准表皮 PBR（Minimalist 油脂高光 + 直接漫反射 + 室内/环境底光）
+          float nl = max(dot(nSurf, uLightDir), 0.0);
+          vec3 h = normalize(uLightDir + viewDir);
+          float nh = max(dot(nSurf, h), 0.0);
+          float spec = pow(nh, 42.0) * 0.24 * nl;
+          vec3 mainCol = albedo * (nl * uLightColor + vec3(0.24, 0.22, 0.25)) + vec3(spec) * uLightColor;
+
+          // 薄处厚度遮罩（模拟耳廓/边缘薄区更通透）
+          float edgeThin = clamp(0.35 + 0.65 * pow(1.0 - max(dot(nVert, viewDir), 0.0), 1.4), 0.0, 1.0);
+          vec3 scatterKey = calcMinimalist3Layer4SScatter(
+            uAlbedoTex, vUv, albedo, nVert, nSurf, viewDir,
+            uLightDir, uLightColor, 1.0, edgeThin, uSssTier, uWrap, uScatterTint, uScatterStrength, uBlurMipBias
+          );
+          vec3 scatterBack = calcMinimalist3Layer4SScatter(
+            uAlbedoTex, vUv, albedo, nVert, nSurf, viewDir,
+            uBackLightDir, vec3(1.0, 0.72, 0.52), 0.45, edgeThin, uSssTier, uWrap, uScatterTint, uScatterStrength * 0.85, uBlurMipBias
+          );
+          vec3 finalCol = mainCol + scatterKey + scatterBack;
+          fragColor = vec4(finalCol, 1.0);
+        }
+      `,
+    });
+
+    const skinGroup = new THREE.Group();
+    skinGroup.position.set(-3.4, 1.15, 0);
+    const skinHead = new THREE.Mesh(new THREE.SphereGeometry(0.72, 48, 36), skin4sMat);
+    const skinEarL = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.065, 16, 28), skin4sMat);
+    skinEarL.position.set(-0.7, 0.02, -0.05);
+    skinEarL.rotation.y = Math.PI * 0.35;
+    const skinEarR = skinEarL.clone();
+    skinEarR.position.x = 0.7;
+    skinEarR.rotation.y = -Math.PI * 0.35;
+    skinGroup.add(skinHead, skinEarL, skinEarR);
+    scene.add(skinGroup);
+
+    // ------------------------------------------------------------------------
+    // [2] FT_PBR + 0 槽 POM 视差 + RG+BA 单层双法线 Detail（8~16m 距离淡出）
+    // ------------------------------------------------------------------------
+    const pomUniforms = {
+      uAlbedoTex: { value: brickTex },
+      uDualNormalTex: { value: dualNormalTex },
+      uLightDir: { value: keyLightDir.clone() },
+      uParallaxMode: { value: 2 },
+      uFadeRange: { value: new THREE.Vector2(8.0, 16.0) },
+      uDetailStrength: { value: 0.85 },
+    };
+
+    const pomDualNormalMat = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      uniforms: pomUniforms,
+      vertexShader: /* glsl */ `
+        out vec3 vWorldPos;
+        out vec3 vWorldNormal;
+        out vec3 vWorldTangent;
+        out vec2 vUv;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          vWorldNormal = normalize(mat3(modelMatrix) * normal);
+          vec3 upRef = abs(vWorldNormal.y) > 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+          vWorldTangent = normalize(cross(upRef, vWorldNormal));
+          vUv = uv * 1.5;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        precision highp float;
+        uniform sampler2D uAlbedoTex;
+        uniform sampler2D uDualNormalTex;
+        uniform vec3 uLightDir;
+        uniform int uParallaxMode;
+        uniform vec2 uFadeRange;
+        uniform float uDetailStrength;
+
+        in vec3 vWorldPos;
+        in vec3 vWorldNormal;
+        in vec3 vWorldTangent;
+        in vec2 vUv;
+        out vec4 fragColor;
+
+        ${GLSL300_DUAL_PARALLAX_SNIPPET}
+        ${GLSL300_DUAL_NORMAL_DETAIL_SNIPPET}
+
+        void main() {
+          vec3 N = normalize(vWorldNormal);
+          vec3 T = normalize(vWorldTangent);
+          vec3 B = normalize(cross(N, T));
+          mat3 TBN = mat3(T, B, N);
+
+          vec3 viewWS = cameraPosition - vWorldPos;
+          float camDist = length(viewWS);
+          vec3 viewDirWS = viewWS / max(camDist, 1e-4);
+          vec3 viewDirTS = normalize(transpose(TBN) * viewDirWS);
+
+          vec2 pUv = applyDualParallaxUv(uAlbedoTex, vUv, viewDirTS, 0.06, uParallaxMode, camDist);
+          vec3 albedo = texture(uAlbedoTex, pUv).rgb;
+          vec3 nTS = sampleDualNormalWithDistanceFade(uDualNormalTex, pUv, 6.0, uDetailStrength, camDist, uFadeRange);
+          vec3 nWS = normalize(TBN * nTS);
+
+          float nl = max(dot(nWS, uLightDir), 0.0);
+          vec3 H = normalize(uLightDir + viewDirWS);
+          float spec = pow(max(dot(nWS, H), 0.0), 36.0) * 0.38 * nl;
+          vec3 col = albedo * (nl * vec3(1.0, 0.95, 0.88) + vec3(0.22, 0.25, 0.30)) + vec3(spec);
+          fragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+
+    const pomBlock = new THREE.Mesh(new THREE.BoxGeometry(1.38, 1.48, 1.38), pomDualNormalMat);
+    pomBlock.position.set(-1.35, 1.05, 0);
+    scene.add(pomBlock);
+
+    // ------------------------------------------------------------------------
+    // [3] FT_Stylized（分阶漫反射 + 1-Tap SSS LUT 替换高光槽 + 脸部柔光 + 外描边）
+    // ------------------------------------------------------------------------
+    const stylizedMat = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      uniforms: {
+        uSssLut: { value: sssLutTex },
+        uLightDir: { value: keyLightDir.clone() },
+      },
+      vertexShader: /* glsl */ `
+        out vec3 vWorldPos;
+        out vec3 vWorldNormal;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          vWorldNormal = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        precision highp float;
+        uniform sampler2D uSssLut;
+        uniform vec3 uLightDir;
+        in vec3 vWorldPos;
+        in vec3 vWorldNormal;
+        out vec4 fragColor;
+        void main() {
+          vec3 N = normalize(vWorldNormal);
+          vec3 V = normalize(cameraPosition - vWorldPos);
+          float nl = dot(N, uLightDir);
+          float nv = max(dot(N, V), 0.0);
+          float band = smoothstep(0.06, 0.22, nl);
+          vec3 sss = texture(uSssLut, vec2(nl * 0.5 + 0.5, 0.5)).rgb;
+          vec3 base = vec3(0.86, 0.67, 0.56);
+          vec3 col = base * mix(vec3(0.45, 0.37, 0.44), vec3(1.0), band) * (0.65 + 0.35 * sss) + base * pow(nv, 1.6) * 0.14;
+          float outline = 1.0 - smoothstep(0.18, 0.28, nv);
+          col = mix(col, vec3(0.12, 0.09, 0.10), outline * 0.88);
+          fragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    const stylizedMesh = new THREE.Mesh(new THREE.TorusKnotGeometry(0.52, 0.2, 96, 20), stylizedMat);
+    stylizedMesh.position.set(0.85, 1.15, 0);
+    scene.add(stylizedMesh);
+
+    // ------------------------------------------------------------------------
+    // [4] MatCap 64×64（替换 IBL 槽）
+    // ------------------------------------------------------------------------
+    const matcapMat = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      uniforms: { uMatCap: { value: matcap64Tex } },
+      vertexShader: /* glsl */ `
+        out vec3 vViewNormal;
+        void main() {
+          vViewNormal = normalize(normalMatrix * normal);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        precision highp float;
+        uniform sampler2D uMatCap;
+        in vec3 vViewNormal;
+        out vec4 fragColor;
+        void main() {
+          vec2 uv = normalize(vViewNormal).xy * 0.5 + 0.5;
+          vec3 mc = texture(uMatCap, clamp(uv, 0.01, 0.99)).rgb;
+          fragColor = vec4(mc * vec3(0.92, 0.95, 1.0), 1.0);
+        }
+      `,
+    });
+    const matcapMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(0.66, 4), matcapMat);
+    matcapMesh.position.set(2.65, 1.12, 0);
+    scene.add(matcapMesh);
+
+    // ------------------------------------------------------------------------
+    // [5] FT_BakedUnlit（纯 1-Tap Unlit 60fps 极速块）
+    // ------------------------------------------------------------------------
+    const bakedUnlitMat = new THREE.MeshBasicMaterial({ map: brickTex, color: new THREE.Color('#c8baa8') });
+    const bakedMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.62, 1.32, 28), bakedUnlitMat);
+    bakedMesh.position.set(4.15, 1.0, 0);
+    scene.add(bakedMesh);
+
+    // ------------------------------------------------------------------------
+    // 画质协同控制器 + 分 Pass 纹理槽总账 + 4 轮 Soak 验证
+    // ------------------------------------------------------------------------
+    const qualityController = createQualityController({ initialTier: QUALITY_TIERS.HIGH });
+    profiler.markSoakBaseline();
+
+    function applyTierToScene(preset) {
+      const surfaceAf = resolveAnisotropyForTextureUsage(ANISOTROPY_TEXTURE_USAGES.SURFACE_TERRAIN, preset, hwMaxAniso);
+      const uiAf = resolveAnisotropyForTextureUsage(ANISOTROPY_TEXTURE_USAGES.UI, preset, hwMaxAniso);
+      groundTex.anisotropy = surfaceAf;
+      brickTex.anisotropy = surfaceAf;
+      dualNormalTex.anisotropy = surfaceAf;
+      skinTex.anisotropy = surfaceAf;
+      matcap64Tex.anisotropy = uiAf; // 非 3D 表面严格锁定 1
+      sssLutTex.anisotropy = uiAf;
+
+      pomUniforms.uParallaxMode.value = preset.parallaxMode === PARALLAX_MODES.POM ? 2 : (preset.parallaxMode === PARALLAX_MODES.SIMPLE ? 1 : 0);
+      pomUniforms.uFadeRange.value.set(preset.detailDualNormalFadeRange[0], preset.detailDualNormalFadeRange[1]);
+      skinUniforms.uSssTier.value = preset.skinSssTier === 'high' ? 2 : (preset.skinSssTier === 'medium' ? 1 : 0);
+
+      const ledger = computePassTextureUnitLedger({
+        materialFamily: FT_MATERIAL_FAMILIES_6_PLUS_1.FT_PBR,
+        useMatCap: preset.tier === QUALITY_TIERS.LOW,
+      });
+
+      profiler.recordRenderStats({
+        backend: probeRes.backend || 'webgl2',
+        qualityPreset: preset.tier,
+        drsScale: preset.resolutionScale,
+        resolutionScale: preset.resolutionScale,
+        activeTextureUnits: ledger.forward,
+        passTextureUnits: {
+          forward: ledger.forward,
+          water: ledger.water,
+          box: ledger.box,
+          post: ledger.post,
+        },
+        normalMrtMode: preset.normalMrtMode,
+        aaMode: preset.aaMode,
+        terrainTextureMode: preset.terrainTextureMode,
+      });
+
+      document.getElementById('stBackend').textContent = `${probeRes.backend} · AF ${surfaceAf}x (UI:${uiAf}x)`;
+      document.getElementById('stAstc').textContent = `${preset.astcDefaultBlock} · ${preset.parallaxMode}`;
+      document.getElementById('stDetail').textContent = preset.detailDualNormalEnabled
+        ? `ON (${preset.detailDualNormalFadeRange[0]}~${preset.detailDualNormalFadeRange[1]}m)`
+        : 'OFF (0 extra tap)';
+      document.getElementById('stSss').textContent = `${preset.skinSssTier} (0 RT)`;
+      document.getElementById('stSlots').textContent = `F:${ledger.forward} W:${ledger.water} B:${ledger.box} P:${ledger.post} (max ${ledger.maxPassTextureUnits}<=16)`;
+    }
+
+    qualityController.subscribe((preset) => applyTierToScene(preset));
+    applyTierToScene(qualityController.getActivePreset());
+
+    function setCameraView(viewName) {
+      const p = cameraPresets[viewName] || cameraPresets.lineup;
+      activeView = viewName;
+      camera.position.copy(p.pos);
+      camera.lookAt(p.target);
+      document.getElementById('stDist').textContent = `${camera.position.distanceTo(pomBlock.position).toFixed(1)}m`;
+      document.querySelectorAll('#camBtns button[data-view]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.view === viewName);
+      });
+    }
+
+    function runFourRoundSoak() {
+      profiler.markSoakBaseline();
+      const order = [QUALITY_TIERS.LOW, QUALITY_TIERS.MEDIUM, QUALITY_TIERS.HIGH, QUALITY_TIERS.ULTRA];
+      for (let r = 0; r < 4; r += 1) {
+        for (const t of order) {
+          qualityController.setTier(t);
+          renderer.render(scene, camera);
+        }
+      }
+      qualityController.setTier(QUALITY_TIERS.HIGH);
+      renderer.render(scene, camera);
+      profiler.recordFrame(16.6);
+      const snap = profiler.getSnapshot();
+      document.getElementById('stSoak').textContent = `+${snap.soakDelta.geometriesDelta} geom / +${snap.soakDelta.texturesDelta} tex`;
+      return snap.soakDelta;
+    }
+
+    document.querySelectorAll('#tierBtns button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        qualityController.setTier(btn.dataset.tier);
+        document.querySelectorAll('#tierBtns button').forEach((b) => b.classList.toggle('active', b === btn));
+      });
+    });
+
+    document.querySelectorAll('#camBtns button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn.dataset.action === 'soak') {
+          runFourRoundSoak();
+        } else if (btn.dataset.view) {
+          setCameraView(btn.dataset.view);
+        }
+      });
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight, false);
+    });
+
+    window.__phaseI1Demo = {
+      setTier: (t) => {
+        qualityController.setTier(t);
+        document.querySelectorAll('#tierBtns button').forEach((b) => b.classList.toggle('active', b.dataset.tier === t));
+        renderer.render(scene, camera);
+        profiler.recordFrame(16.6);
+      },
+      setView: (v) => {
+        setCameraView(v);
+        renderer.render(scene, camera);
+        profiler.recordFrame(16.6);
+      },
+      runFourRoundSoak,
+      getSnapshot: () => profiler.getSnapshot(),
+      getTextureCaps: () => ({ hwMaxAniso, ...texCaps }),
+    };
+
+    let t = 0;
+    function animate() {
+      requestAnimationFrame(animate);
+      t += 0.008;
+      pomBlock.rotation.y = Math.sin(t) * 0.35;
+      stylizedMesh.rotation.y = t * 0.7;
+      matcapMesh.rotation.y = -t * 0.5;
+      skinGroup.rotation.y = Math.sin(t * 0.7) * 0.25;
+      renderer.render(scene, camera);
+      profiler.recordFrame(16.6);
+    }
+    animate();
+  </script>
+</body>
+</html>

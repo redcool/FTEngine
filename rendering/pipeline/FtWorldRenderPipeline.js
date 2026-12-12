@@ -345,15 +345,17 @@ export function createFtWorldRenderPipeline({
       opticsZoomChanged,
     });
 
-    // Step 6: 零 GC 写入统一 FtProfiler
+    // Step 6: 零 GC 写入统一 FtProfiler（含分 Pass 纹理槽三本账，硬校验 max <= 16）
     const activePreset = qualityController.getActivePreset();
     const activeTextureUnits = getActiveTextureUnits();
+    const passTextureUnits = getPassTextureUnits();
     profiler.recordRenderStats({
       backend: 'webgl2',
       qualityPreset: activePreset.tier,
       drsScale: drsScaler.currentScale,
       resolutionScale: activePreset.resolutionScale,
       activeTextureUnits,
+      passTextureUnits,
       normalMrtMode: hybridNormalPass.getDiagnostics().mode,
       aaMode: aaState.mode,
       terrainTextureMode: terrainAndWater.getTerrainTextureMode(),
@@ -414,6 +416,15 @@ export function createFtWorldRenderPipeline({
     return sum;
   }
 
+  function getPassTextureUnits() {
+    return {
+      forward: getActiveTextureUnits(),
+      water: terrainAndWater.getTextureUnitCount(),
+      box: PIPELINE_TEXTURE_UNIT_BUDGET.BOX_SCENE_FOG + 1,
+      post: 4,
+    };
+  }
+
   function getMemoryBytes() {
     return (
       skyAndProbes.getMemoryBytes() +
@@ -427,13 +438,31 @@ export function createFtWorldRenderPipeline({
 
   function getDiagnostics() {
     const activeTextureUnits = getActiveTextureUnits();
+    const passTextureUnits = getPassTextureUnits();
+    const maxPassTextureUnits = Math.max(
+      passTextureUnits.forward,
+      passTextureUnits.water,
+      passTextureUnits.box,
+      passTextureUnits.post
+    );
+    const activePreset = qualityController.getActivePreset();
     return {
-      pipelineVersion: '0.1.2.0',
+      pipelineVersion: '0.1.6.0',
       frameCount,
       activeTextureUnits,
+      passTextureUnits,
+      maxPassTextureUnits,
       maxWebgl2TextureUnits: WEBGL2_MAX_TEXTURE_UNITS,
-      textureBudgetPassed: activeTextureUnits <= WEBGL2_MAX_TEXTURE_UNITS,
+      textureBudgetPassed: maxPassTextureUnits <= WEBGL2_MAX_TEXTURE_UNITS,
       textureUnitBreakdown: { ...PIPELINE_TEXTURE_UNIT_BUDGET },
+      phaseI1Settings: {
+        anisotropy: activePreset.anisotropy,
+        astcDefaultBlock: activePreset.astcDefaultBlock,
+        parallaxMode: activePreset.parallaxMode,
+        detailDualNormalEnabled: activePreset.detailDualNormalEnabled,
+        detailDualNormalFadeRange: activePreset.detailDualNormalFadeRange,
+        skinSssTier: activePreset.skinSssTier,
+      },
       totalOriginShift: [...totalOriginShift],
       memoryBytes: getMemoryBytes(),
       qualityTier: qualityController.getDiagnostics().activeTier,
@@ -512,6 +541,7 @@ export function createFtWorldRenderPipeline({
     update,
     applyOriginShift,
     getActiveTextureUnits,
+    getPassTextureUnits,
     getMemoryBytes,
     getDiagnostics,
     dispose,

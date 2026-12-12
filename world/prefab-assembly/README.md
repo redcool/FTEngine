@@ -1,6 +1,6 @@
 # FTEngine / `prefab-assembly`
 
-全工作室通用的 **Unity 风格 Prefab（预制体构件）注册、强校验门禁与一体化实例化系统**（对齐 `SimpleFileBrain/EngineDev/FT通用Prefab预制体构件规范.md`，版本 `FTEngine v0.0.1.6`），彻底消除“有 Mesh 无 Collider”、“家具跨楼层误挡”与“缺商业素材报错”。
+全工作室通用的 **Unity 风格 Prefab（预制体构件）注册、强校验门禁与一体化实例化系统**（对齐 `SimpleFileBrain/EngineDev/world/FT通用Prefab预制体构件规范.md`，版本 `FTEngine v0.0.1.6`），彻底消除“有 Mesh 无 Collider”、“家具跨楼层误挡”与“缺商业素材报错”。
 
 ## 核心模块
 

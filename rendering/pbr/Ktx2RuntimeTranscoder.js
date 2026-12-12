@@ -16,12 +16,29 @@ export const KTX2_MAGIC_BYTES = Object.freeze([
 
 export const KTX2_HEADER_BYTES = 80;
 
+export const KTX2_VK_FORMATS = Object.freeze({
+  VK_FORMAT_UNDEFINED: 0,
+  VK_FORMAT_R8G8_UNORM: 16,
+  VK_FORMAT_R8G8B8A8_UNORM: 37,
+  VK_FORMAT_R8G8B8A8_SRGB: 43,
+  VK_FORMAT_ASTC_4x4_UNORM_BLOCK: 157,
+  VK_FORMAT_ASTC_4x4_SRGB_BLOCK: 158,
+  VK_FORMAT_ASTC_6x6_UNORM_BLOCK: 165,
+  VK_FORMAT_ASTC_6x6_SRGB_BLOCK: 166,
+  VK_FORMAT_ASTC_8x8_UNORM_BLOCK: 171,
+  VK_FORMAT_ASTC_8x8_SRGB_BLOCK: 172,
+});
+
 export const GPU_TEXTURE_FORMATS = Object.freeze({
   BC7_RGBA: 'bc7-rgba',
   BC7_SRGB: 'bc7-srgb',
   BC5_RG: 'bc5-rg',
   ASTC_4X4_RGBA: 'astc-4x4-rgba',
   ASTC_4X4_SRGB: 'astc-4x4-srgb',
+  ASTC_6X6_RGBA: 'astc-6x6-rgba',
+  ASTC_6X6_SRGB: 'astc-6x6-srgb',
+  ASTC_8X8_RGBA: 'astc-8x8-rgba',
+  ASTC_8X8_SRGB: 'astc-8x8-srgb',
   ETC2_RGBA: 'etc2-rgba',
   RGBA8_UNORM: 'rgba8-unorm',
   RGBA8_SRGB: 'rgba8-srgb',
@@ -33,10 +50,34 @@ export const FORMAT_BITS_PER_PIXEL = Object.freeze({
   [GPU_TEXTURE_FORMATS.BC5_RG]: 8,
   [GPU_TEXTURE_FORMATS.ASTC_4X4_RGBA]: 8,
   [GPU_TEXTURE_FORMATS.ASTC_4X4_SRGB]: 8,
+  [GPU_TEXTURE_FORMATS.ASTC_6X6_RGBA]: 3.56,
+  [GPU_TEXTURE_FORMATS.ASTC_6X6_SRGB]: 3.56,
+  [GPU_TEXTURE_FORMATS.ASTC_8X8_RGBA]: 2,
+  [GPU_TEXTURE_FORMATS.ASTC_8X8_SRGB]: 2,
   [GPU_TEXTURE_FORMATS.ETC2_RGBA]: 8,
   [GPU_TEXTURE_FORMATS.RGBA8_UNORM]: 32,
   [GPU_TEXTURE_FORMATS.RGBA8_SRGB]: 32,
 });
+
+export const FORMAT_BLOCK_SPECS = Object.freeze({
+  [GPU_TEXTURE_FORMATS.BC7_RGBA]: Object.freeze({ bw: 4, bh: 4, bytesPerBlock: 16 }),
+  [GPU_TEXTURE_FORMATS.BC7_SRGB]: Object.freeze({ bw: 4, bh: 4, bytesPerBlock: 16 }),
+  [GPU_TEXTURE_FORMATS.BC5_RG]: Object.freeze({ bw: 4, bh: 4, bytesPerBlock: 16 }),
+  [GPU_TEXTURE_FORMATS.ASTC_4X4_RGBA]: Object.freeze({ bw: 4, bh: 4, bytesPerBlock: 16 }),
+  [GPU_TEXTURE_FORMATS.ASTC_4X4_SRGB]: Object.freeze({ bw: 4, bh: 4, bytesPerBlock: 16 }),
+  [GPU_TEXTURE_FORMATS.ASTC_6X6_RGBA]: Object.freeze({ bw: 6, bh: 6, bytesPerBlock: 16 }),
+  [GPU_TEXTURE_FORMATS.ASTC_6X6_SRGB]: Object.freeze({ bw: 6, bh: 6, bytesPerBlock: 16 }),
+  [GPU_TEXTURE_FORMATS.ASTC_8X8_RGBA]: Object.freeze({ bw: 8, bh: 8, bytesPerBlock: 16 }),
+  [GPU_TEXTURE_FORMATS.ASTC_8X8_SRGB]: Object.freeze({ bw: 8, bh: 8, bytesPerBlock: 16 }),
+  [GPU_TEXTURE_FORMATS.ETC2_RGBA]: Object.freeze({ bw: 4, bh: 4, bytesPerBlock: 16 }),
+});
+
+export function resolveAstcBlockFromVkFormat(vkFormat) {
+  if (vkFormat === KTX2_VK_FORMATS.VK_FORMAT_ASTC_4x4_UNORM_BLOCK || vkFormat === KTX2_VK_FORMATS.VK_FORMAT_ASTC_4x4_SRGB_BLOCK) return '4x4';
+  if (vkFormat === KTX2_VK_FORMATS.VK_FORMAT_ASTC_6x6_UNORM_BLOCK || vkFormat === KTX2_VK_FORMATS.VK_FORMAT_ASTC_6x6_SRGB_BLOCK) return '6x6';
+  if (vkFormat === KTX2_VK_FORMATS.VK_FORMAT_ASTC_8x8_UNORM_BLOCK || vkFormat === KTX2_VK_FORMATS.VK_FORMAT_ASTC_8x8_SRGB_BLOCK) return '8x8';
+  return null;
+}
 
 const textDecoder = new TextDecoder('utf-8');
 const textEncoder = new TextEncoder();
@@ -55,23 +96,29 @@ function writeUint64FromNumber(view, byteOffset, value) {
 }
 
 /**
- * 精确估算纹理（含完整或部分 Mip 链）在显存中占用的字节数。
+ * 精确估算纹理（含完整或部分 Mip 链及可选 Texture2DArray layerCount）在显存中占用的字节数。
  */
-export function estimateTextureVramBytes(width, height, format = GPU_TEXTURE_FORMATS.RGBA8_UNORM, mipCount = 1) {
+export function estimateTextureVramBytes(
+  width,
+  height,
+  format = GPU_TEXTURE_FORMATS.RGBA8_UNORM,
+  mipCount = 1,
+  layerCount = 1
+) {
   const safeLevels = Math.max(1, Math.floor(mipCount));
-  const bpp = FORMAT_BITS_PER_PIXEL[format] ?? 32;
-  const isBlockCompressed = bpp < 32;
+  const effectiveLayers = Math.max(1, Math.floor(layerCount || 1));
+  const blockSpec = FORMAT_BLOCK_SPECS[format] || null;
   let totalBytes = 0;
   let w = Math.max(1, Math.floor(width));
   let h = Math.max(1, Math.floor(height));
 
   for (let level = 0; level < safeLevels; level += 1) {
-    if (isBlockCompressed) {
-      const blocksX = Math.max(1, Math.ceil(w / 4));
-      const blocksY = Math.max(1, Math.ceil(h / 4));
-      totalBytes += blocksX * blocksY * 16; // BC7 / BC5 / ASTC 4x4 / ETC2-RGBA 均为 16B / 4x4 block
+    if (blockSpec) {
+      const blocksX = Math.max(1, Math.ceil(w / blockSpec.bw));
+      const blocksY = Math.max(1, Math.ceil(h / blockSpec.bh));
+      totalBytes += blocksX * blocksY * blockSpec.bytesPerBlock * effectiveLayers;
     } else {
-      totalBytes += w * h * 4;
+      totalBytes += w * h * 4 * effectiveLayers;
     }
     w = Math.max(1, w >> 1);
     h = Math.max(1, h >> 1);
@@ -132,7 +179,8 @@ export function parseKtx2HeaderAndMetadata(bufferOrView) {
   const pixelWidth = view.getUint32(20, true);
   const pixelHeight = Math.max(1, view.getUint32(24, true));
   const pixelDepth = view.getUint32(28, true);
-  const layerCount = Math.max(1, view.getUint32(32, true));
+  const rawLayerCount = view.getUint32(32, true);
+  const layerCount = Math.max(1, rawLayerCount);
   const faceCount = Math.max(1, view.getUint32(36, true));
   const levelCount = Math.max(1, view.getUint32(40, true));
   const supercompressionScheme = view.getUint32(44, true);
@@ -205,13 +253,19 @@ export function parseKtx2HeaderAndMetadata(bufferOrView) {
     }
   }
 
+  const astcBlockSize = resolveAstcBlockFromVkFormat(vkFormat) || kvd.ft_astc_block_size || null;
+  const kvdLayerCount = Number(kvd.ft_layer_count || 0);
+  const effectiveLayerCount = Math.max(layerCount, Number.isFinite(kvdLayerCount) && kvdLayerCount > 0 ? Math.floor(kvdLayerCount) : 1);
+
   return {
     vkFormat,
     typeSize,
     pixelWidth,
     pixelHeight,
     pixelDepth,
-    layerCount,
+    rawLayerCount,
+    layerCount: effectiveLayerCount,
+    isTextureArray: rawLayerCount > 0 || effectiveLayerCount > 1,
     faceCount,
     levelCount,
     supercompressionScheme,
@@ -224,6 +278,7 @@ export function parseKtx2HeaderAndMetadata(bufferOrView) {
     sgdByteOffset,
     sgdByteLength,
     levels,
+    astcBlockSize,
     ftProfile: kvd.ft_profile || 'uastc',
     ftChannelLayout: kvd.ft_channel_layout || 'rgba_srgb',
     ftColorSpace: kvd.ft_color_space || (kvd.ft_channel_layout === 'rgba_srgb' ? 'srgb' : 'linear'),
@@ -276,35 +331,47 @@ export function detectCompressedTextureSupport(glOrAdapterOrMock = null) {
 }
 
 /**
- * 按平台硬件能力与纹理通道语义（Albedo sRGB / Normal XY Linear / ORM Linear）选择最优目标显存格式。
+ * 按平台硬件能力与纹理通道语义（Albedo sRGB / Normal XY Linear / Dual-Normal RG+BA / ORM Linear）选择最优目标显存格式。
+ * 强制红线：dual_normal_rg_ba_linear 严禁选 BC5（丢 BA 通道）或 ASTC 8x8（块伪影），仅允许 BC7 / ASTC 4x4 / RGBA8。
  */
 export function selectTranscodeTargetFormat(capabilities, options = {}) {
   const caps = detectCompressedTextureSupport(capabilities);
   const channelLayout = String(options.channelLayout || 'rgba_srgb').toLowerCase();
   const isNormalXy = channelLayout === 'normal_xy_linear';
-  const isSrgb = options.colorSpace === 'srgb' || (!isNormalXy && channelLayout === 'rgba_srgb');
+  const isDualNormal = channelLayout === 'dual_normal_rg_ba_linear';
+  const isSrgb = options.colorSpace === 'srgb' || (!isNormalXy && !isDualNormal && channelLayout === 'rgba_srgb');
+  const preferredAstcBlock = String(options.preferredAstcBlock || options.astcBlockSize || '4x4').toLowerCase();
 
   if (options.forceFallbackRgba8) {
     return isSrgb ? GPU_TEXTURE_FORMATS.RGBA8_SRGB : GPU_TEXTURE_FORMATS.RGBA8_UNORM;
   }
 
-  // 轨 1：PC / SteamDeck / Linux 优先 BC7（法线双通道 XY 优先 BC5）
-  if (isNormalXy && caps.bc5) {
+  // 轨 1：PC / SteamDeck / Linux 优先 BC7（仅 2 通道法线允许 BC5；RG+BA 双法线强锁 BC7）
+  if (isNormalXy && !isDualNormal && caps.bc5) {
     return GPU_TEXTURE_FORMATS.BC5_RG;
   }
   if (caps.bc7) {
     return isSrgb ? GPU_TEXTURE_FORMATS.BC7_SRGB : GPU_TEXTURE_FORMATS.BC7_RGBA;
   }
 
-  // 轨 2：iOS / Android / Apple Silicon 优先 ASTC 4x4（保底 ETC2）
+  // 轨 2：iOS / Android / Apple Silicon 优先 ASTC（按块规格 6x6 主力 / 8x8 移动默认 / 4x4 英雄双法线；双法线强禁 8x8）
   if (caps.astc) {
+    if (isDualNormal) {
+      return GPU_TEXTURE_FORMATS.ASTC_4X4_RGBA;
+    }
+    if (preferredAstcBlock === '6x6') {
+      return isSrgb ? GPU_TEXTURE_FORMATS.ASTC_6X6_SRGB : GPU_TEXTURE_FORMATS.ASTC_6X6_RGBA;
+    }
+    if (preferredAstcBlock === '8x8') {
+      return isSrgb ? GPU_TEXTURE_FORMATS.ASTC_8X8_SRGB : GPU_TEXTURE_FORMATS.ASTC_8X8_RGBA;
+    }
     return isSrgb ? GPU_TEXTURE_FORMATS.ASTC_4X4_SRGB : GPU_TEXTURE_FORMATS.ASTC_4X4_RGBA;
   }
-  if (caps.etc2) {
+  if (caps.etc2 && !isDualNormal) {
     return GPU_TEXTURE_FORMATS.ETC2_RGBA;
   }
 
-  // 轨 3：无硬件压缩扩展环境自动安全兜底至 RGBA8
+  // 轨 3：无硬件压缩扩展环境自动安全兜底至 RGBA8（无损零黑屏）
   return isSrgb ? GPU_TEXTURE_FORMATS.RGBA8_SRGB : GPU_TEXTURE_FORMATS.RGBA8_UNORM;
 }
 
@@ -316,6 +383,9 @@ export function buildRuntimeTestKtx2Buffer({
   height = 16,
   rgbaPixels = null,
   mipLevels = 1,
+  layerCount = 0,
+  vkFormat = null,
+  astcBlockSize = null,
   profile = 'uastc',
   channelLayout = 'rgba_srgb',
   colorSpace = null,
@@ -324,34 +394,40 @@ export function buildRuntimeTestKtx2Buffer({
   const h = Math.max(4, Math.floor(height));
   const maxPossibleLevels = Math.floor(Math.log2(Math.max(w, h))) + 1;
   const levels = Math.max(1, Math.min(maxPossibleLevels, Math.floor(mipLevels)));
+  const rawLayerCount = Math.max(0, Math.floor(layerCount || 0));
+  const effectiveLayers = Math.max(1, rawLayerCount);
   const resolvedSpace = colorSpace || (channelLayout === 'rgba_srgb' ? 'srgb' : 'linear');
 
-  // 构造每级 RGBA8 原始测试数据（若未传则生成确定性纹理/法线 XY 图案）
+  // 构造每级 RGBA8 原始测试数据（若未传则生成确定性纹理/法线 XY 图案，支持 layerCount 多层数组）
   const levelPayloads = [];
   let lw = w;
   let lh = h;
   for (let lv = 0; lv < levels; lv += 1) {
-    const buf = new Uint8Array(lw * lh * 4);
-    if (lv === 0 && rgbaPixels && rgbaPixels.length >= lw * lh * 4) {
-      buf.set(rgbaPixels.subarray(0, lw * lh * 4));
+    const layerStride = lw * lh * 4;
+    const buf = new Uint8Array(layerStride * effectiveLayers);
+    if (lv === 0 && rgbaPixels && rgbaPixels.length >= buf.length) {
+      buf.set(rgbaPixels.subarray(0, buf.length));
     } else {
-      for (let y = 0; y < lh; y += 1) {
-        for (let x = 0; x < lw; x += 1) {
-          const idx = (y * lw + x) * 4;
-          if (channelLayout === 'normal_xy_linear') {
-            const u = (x / Math.max(1, lw - 1)) * 2 - 1;
-            const v = (y / Math.max(1, lh - 1)) * 2 - 1;
-            const nx = Math.sin(u * Math.PI) * 0.45;
-            const ny = Math.cos(v * Math.PI) * 0.45;
-            buf[idx + 0] = Math.round((nx * 0.5 + 0.5) * 255);
-            buf[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
-            buf[idx + 2] = 255;
-            buf[idx + 3] = 255;
-          } else {
-            buf[idx + 0] = (x * 17 + lv * 29) & 255;
-            buf[idx + 1] = (y * 19 + lv * 31) & 255;
-            buf[idx + 2] = ((x ^ y) * 13 + 96) & 255;
-            buf[idx + 3] = 255;
+      for (let layer = 0; layer < effectiveLayers; layer += 1) {
+        const baseOff = layer * layerStride;
+        for (let y = 0; y < lh; y += 1) {
+          for (let x = 0; x < lw; x += 1) {
+            const idx = baseOff + (y * lw + x) * 4;
+            if (channelLayout === 'normal_xy_linear' || channelLayout === 'dual_normal_rg_ba_linear') {
+              const u = (x / Math.max(1, lw - 1)) * 2 - 1;
+              const v = (y / Math.max(1, lh - 1)) * 2 - 1;
+              const nx = Math.sin(u * Math.PI) * 0.45;
+              const ny = Math.cos(v * Math.PI) * 0.45;
+              buf[idx + 0] = Math.round((nx * 0.5 + 0.5) * 255);
+              buf[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+              buf[idx + 2] = channelLayout === 'dual_normal_rg_ba_linear' ? Math.round((Math.sin(u * Math.PI * 3) * 0.25 + 0.5) * 255) : 255;
+              buf[idx + 3] = channelLayout === 'dual_normal_rg_ba_linear' ? Math.round((Math.cos(v * Math.PI * 3) * 0.25 + 0.5) * 255) : 255;
+            } else {
+              buf[idx + 0] = (x * 17 + lv * 29 + layer * 7) & 255;
+              buf[idx + 1] = (y * 19 + lv * 31 + layer * 11) & 255;
+              buf[idx + 2] = ((x ^ y) * 13 + 96 + layer * 5) & 255;
+              buf[idx + 3] = 255;
+            }
           }
         }
       }
@@ -376,6 +452,8 @@ export function buildRuntimeTestKtx2Buffer({
     ['ft_channel_layout', String(channelLayout)],
     ['ft_color_space', resolvedSpace],
   ];
+  if (rawLayerCount > 0) kvdPairs.push(['ft_layer_count', String(rawLayerCount)]);
+  if (astcBlockSize) kvdPairs.push(['ft_astc_block_size', String(astcBlockSize)]);
   const encodedKvdChunks = [];
   let kvdLen = 0;
   for (const [k, v] of kvdPairs) {
@@ -408,12 +486,15 @@ export function buildRuntimeTestKtx2Buffer({
   const view = new DataView(out);
 
   for (let i = 0; i < KTX2_MAGIC_BYTES.length; i += 1) outBytes[i] = KTX2_MAGIC_BYTES[i];
-  view.setUint32(12, resolvedSpace === 'srgb' ? 43 : 37, true); // VK_FORMAT_R8G8B8A8_SRGB / UNORM
+  const resolvedVkFormat = vkFormat !== null && vkFormat !== undefined
+    ? vkFormat
+    : (resolvedSpace === 'srgb' ? KTX2_VK_FORMATS.VK_FORMAT_R8G8B8A8_SRGB : KTX2_VK_FORMATS.VK_FORMAT_R8G8B8A8_UNORM);
+  view.setUint32(12, resolvedVkFormat, true);
   view.setUint32(16, 1, true);
   view.setUint32(20, w, true);
   view.setUint32(24, h, true);
   view.setUint32(28, 0, true);
-  view.setUint32(32, 0, true);
+  view.setUint32(32, rawLayerCount, true);
   view.setUint32(36, 1, true);
   view.setUint32(40, levels, true);
   view.setUint32(44, 0, true);
@@ -469,6 +550,7 @@ export function createKtx2RuntimeTranscoder(options = {}) {
     const targetFormat = selectTranscodeTargetFormat(activeCaps, {
       channelLayout: parsed.ftChannelLayout,
       colorSpace: parsed.ftColorSpace,
+      preferredAstcBlock: transcodeOptions.preferredAstcBlock || parsed.astcBlockSize || '4x4',
       forceFallbackRgba8: Boolean(transcodeOptions.forceFallbackRgba8),
     });
 
@@ -516,26 +598,26 @@ export function createKtx2RuntimeTranscoder(options = {}) {
         });
         outData = wRes instanceof Uint8Array ? wRes : new Uint8Array(wRes.buffer || wRes);
       } else if (isCompressedTarget) {
-        // 确定性块对齐压缩负载（4x4 block = 16B，供无 WASM 单元测试/管线校验精确核对块大小与显存占用）
-        const expectedBytes = estimateTextureVramBytes(info.width, info.height, targetFormat, 1);
+        // 确定性块对齐压缩负载（支持 4x4/6x6/8x8 与多层 layerCount，精确核对块大小与显存占用）
+        const expectedBytes = estimateTextureVramBytes(info.width, info.height, targetFormat, 1, parsed.layerCount);
         outData = new Uint8Array(expectedBytes);
         const copyLen = Math.min(expectedBytes, rawSlice.byteLength);
         if (copyLen > 0) outData.set(rawSlice.subarray(0, copyLen), 0);
       } else {
-        // 纯 JS RGBA8 无损兜底：保证老旧设备或无扩展环境 100% 不黑屏
+        // 纯 JS RGBA8 无损兜底：保证老旧设备或无 ASTC 扩展环境 100% 不黑屏
         usedFallbackRgba8 = true;
-        const expectedBytes = info.width * info.height * 4;
+        const expectedBytes = info.width * info.height * 4 * parsed.layerCount;
         outData = new Uint8Array(expectedBytes);
         if (rawSlice.byteLength >= expectedBytes) {
           outData.set(rawSlice.subarray(0, expectedBytes));
         } else {
           // 若源负载为压缩态且无 WASM，填充确定性中性基底色/法线中性 (128,128,255,255) 防止黑屏
           for (let i = 0; i < expectedBytes; i += 4) {
-            if (parsed.ftChannelLayout === 'normal_xy_linear') {
+            if (parsed.ftChannelLayout === 'normal_xy_linear' || parsed.ftChannelLayout === 'dual_normal_rg_ba_linear') {
               outData[i + 0] = 128;
               outData[i + 1] = 128;
-              outData[i + 2] = 255;
-              outData[i + 3] = 255;
+              outData[i + 2] = parsed.ftChannelLayout === 'dual_normal_rg_ba_linear' ? 128 : 255;
+              outData[i + 3] = parsed.ftChannelLayout === 'dual_normal_rg_ba_linear' ? 128 : 255;
             } else {
               outData[i + 0] = 180;
               outData[i + 1] = 176;
@@ -565,12 +647,16 @@ export function createKtx2RuntimeTranscoder(options = {}) {
       parsed.pixelWidth,
       parsed.pixelHeight,
       GPU_TEXTURE_FORMATS.RGBA8_UNORM,
-      maxLevel - minLevel + 1
+      maxLevel - minLevel + 1,
+      parsed.layerCount
     );
 
     return {
       width: parsed.pixelWidth,
       height: parsed.pixelHeight,
+      layerCount: parsed.layerCount,
+      isTextureArray: parsed.isTextureArray,
+      astcBlockSize: parsed.astcBlockSize,
       levelCount: parsed.levelCount,
       decodedLevelRange: [minLevel, maxLevel],
       targetFormat,

@@ -14,6 +14,7 @@ export function createRenderStatsCollector() {
     drawCalls: 0,
     triangles: 0,
     activeTextureUnits: 0,
+    passTextureUnits: { forward: 0, water: 0, box: 0, post: 0 },
     normalMrtMode: 'full',
     aaMode: 'edge_luma',
     terrainTextureMode: 'splat4_orm',
@@ -28,6 +29,13 @@ export function createRenderStatsCollector() {
     if (patch.drawCalls !== undefined) state.drawCalls = Math.trunc(sanitizeNonNeg(patch.drawCalls, 0));
     if (patch.triangles !== undefined) state.triangles = Math.trunc(sanitizeNonNeg(patch.triangles, 0));
     if (patch.activeTextureUnits !== undefined) state.activeTextureUnits = Math.trunc(sanitizeNonNeg(patch.activeTextureUnits, 0));
+    if (patch.passTextureUnits && typeof patch.passTextureUnits === 'object') {
+      const ptu = patch.passTextureUnits;
+      if (ptu.forward !== undefined) state.passTextureUnits.forward = Math.trunc(sanitizeNonNeg(ptu.forward, 0));
+      if (ptu.water !== undefined) state.passTextureUnits.water = Math.trunc(sanitizeNonNeg(ptu.water, 0));
+      if (ptu.box !== undefined) state.passTextureUnits.box = Math.trunc(sanitizeNonNeg(ptu.box, 0));
+      if (ptu.post !== undefined) state.passTextureUnits.post = Math.trunc(sanitizeNonNeg(ptu.post, 0));
+    }
     if (patch.normalMrtMode !== undefined) state.normalMrtMode = String(patch.normalMrtMode);
     if (patch.aaMode !== undefined) state.aaMode = String(patch.aaMode);
     if (patch.terrainTextureMode !== undefined) state.terrainTextureMode = String(patch.terrainTextureMode);
@@ -52,6 +60,20 @@ export function createRenderStatsCollector() {
     targetSnapshot.drawCalls = state.drawCalls;
     targetSnapshot.triangles = state.triangles;
     targetSnapshot.activeTextureUnits = state.activeTextureUnits;
+    if (targetSnapshot.passTextureUnits) {
+      targetSnapshot.passTextureUnits.forward = state.passTextureUnits.forward;
+      targetSnapshot.passTextureUnits.water = state.passTextureUnits.water;
+      targetSnapshot.passTextureUnits.box = state.passTextureUnits.box;
+      targetSnapshot.passTextureUnits.post = state.passTextureUnits.post;
+      const maxPass = Math.max(
+        state.passTextureUnits.forward,
+        state.passTextureUnits.water,
+        state.passTextureUnits.box,
+        state.passTextureUnits.post
+      );
+      targetSnapshot.maxPassTextureUnits = maxPass;
+      targetSnapshot.passTextureUnitsWithinLimit = maxPass <= 16;
+    }
     targetSnapshot.normalMrtMode = state.normalMrtMode;
     targetSnapshot.aaMode = state.aaMode;
     targetSnapshot.terrainTextureMode = state.terrainTextureMode;
@@ -61,6 +83,10 @@ export function createRenderStatsCollector() {
     state.drawCalls = 0;
     state.triangles = 0;
     state.activeTextureUnits = 0;
+    state.passTextureUnits.forward = 0;
+    state.passTextureUnits.water = 0;
+    state.passTextureUnits.box = 0;
+    state.passTextureUnits.post = 0;
   }
 
   return {

@@ -21,6 +21,49 @@ export const MIN_WEBGL2_LIMITS = Object.freeze({
   maxTextureImageUnits: 16,
 });
 
+/**
+ * 探测 WebGL2 上下文的各向异性过滤（EXT_texture_filter_anisotropic）与 ASTC/BC 压缩纹理扩展上限。
+ */
+export function probeWebgl2TextureCapabilities(gl) {
+  if (!gl || typeof gl.getExtension !== 'function') {
+    return Object.freeze({
+      hasAnisotropy: false,
+      maxAnisotropy: 1,
+      hasAstc: false,
+      supportedAstcBlocks: Object.freeze([]),
+      hasBc7: false,
+      hasBc5: false,
+      hasEtc2: false,
+    });
+  }
+  const anisoExt =
+    gl.getExtension('EXT_texture_filter_anisotropic') ||
+    gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic') ||
+    gl.getExtension('MOZ_EXT_texture_filter_anisotropic') ||
+    null;
+  let maxAnisotropy = 1;
+  if (anisoExt && typeof gl.getParameter === 'function') {
+    const paramEnum = anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT ?? 0x84ff;
+    const raw = Number(gl.getParameter(paramEnum) || 1);
+    if (Number.isFinite(raw) && raw >= 1) {
+      maxAnisotropy = Math.min(16, Math.floor(raw));
+    }
+  }
+  const hasAstc = Boolean(gl.getExtension('WEBGL_compressed_texture_astc'));
+  const hasBc7 = Boolean(gl.getExtension('EXT_texture_compression_bptc'));
+  const hasBc5 = Boolean(gl.getExtension('EXT_texture_compression_rgtc')) || hasBc7;
+  const hasEtc2 = Boolean(gl.getExtension('WEBGL_compressed_texture_etc'));
+  return Object.freeze({
+    hasAnisotropy: Boolean(anisoExt),
+    maxAnisotropy,
+    hasAstc,
+    supportedAstcBlocks: hasAstc ? Object.freeze(['4x4', '6x6', '8x8']) : Object.freeze([]),
+    hasBc7,
+    hasBc5,
+    hasEtc2,
+  });
+}
+
 export const UNSUPPORTED_DEVICE_USER_MESSAGE =
   '当前设备图形能力不足（不支持 WebGPU 与 WebGL2），可能无法正常运行本游戏。建议升级浏览器、开启硬件加速或更换支持 WebGL2 的设备。';
 
@@ -68,11 +111,24 @@ export async function probeGraphicsCapabilities({
         const storageOk = Number(limits.maxStorageBuffersPerShaderStage ?? 0) >= MIN_WEBGPU_LIMITS.maxStorageBuffersPerShaderStage;
         const tex3dOk = Number(limits.maxTextureDimension3D ?? 0) >= MIN_WEBGPU_LIMITS.maxTextureDimension3D;
         if (storageOk && tex3dOk) {
+          const features = adapter.features;
+          const hasAstc = Boolean(features && typeof features.has === 'function' && features.has('texture-compression-astc'));
+          const hasBc = Boolean(features && typeof features.has === 'function' && features.has('texture-compression-bc'));
+          const hasEtc2 = Boolean(features && typeof features.has === 'function' && features.has('texture-compression-etc2'));
+          const maxAnisoRaw = Number(limits.maxAnisotropy ?? 16);
+          const maxAnisotropy = Number.isFinite(maxAnisoRaw) && maxAnisoRaw >= 1 ? Math.min(16, Math.floor(maxAnisoRaw)) : 16;
           webgpuSupported = true;
           webgpuReason = null;
           webgpuLimits = {
             maxStorageBuffersPerShaderStage: Number(limits.maxStorageBuffersPerShaderStage),
             maxTextureDimension3D: Number(limits.maxTextureDimension3D),
+            hasAnisotropy: maxAnisotropy > 1,
+            maxAnisotropy,
+            hasAstc,
+            supportedAstcBlocks: hasAstc ? ['4x4', '6x6', '8x8'] : [],
+            hasBc7: hasBc,
+            hasBc5: hasBc,
+            hasEtc2,
           };
         } else {
           webgpuReason = 'webgpu_limits_below_minimum';
@@ -108,7 +164,22 @@ export async function probeGraphicsCapabilities({
       const custom = webgl2ProbeFn();
       if (custom?.supported) {
         webgl2Supported = true;
-        webgl2Limits = custom.limits || { maxTextureImageUnits: 16, maxTextureSize: 4096 };
+        const customLimits = custom.limits || {};
+        const maxAniso = Number.isFinite(Number(customLimits.maxAnisotropy))
+          ? Math.max(1, Math.min(16, Math.floor(Number(customLimits.maxAnisotropy))))
+          : 1;
+        const hasAstc = Boolean(customLimits.hasAstc);
+        webgl2Limits = {
+          maxTextureImageUnits: Number(customLimits.maxTextureImageUnits ?? 16),
+          maxTextureSize: Number(customLimits.maxTextureSize ?? 4096),
+          hasAnisotropy: Boolean(customLimits.hasAnisotropy ?? maxAniso > 1),
+          maxAnisotropy: maxAniso,
+          hasAstc,
+          supportedAstcBlocks: customLimits.supportedAstcBlocks || (hasAstc ? ['4x4', '6x6', '8x8'] : []),
+          hasBc7: Boolean(customLimits.hasBc7),
+          hasBc5: Boolean(customLimits.hasBc5),
+          hasEtc2: Boolean(customLimits.hasEtc2),
+        };
         hasLoseContextExtension = Boolean(custom.hasLoseContextExtension);
         webgl2Reason = null;
       } else {
@@ -120,12 +191,23 @@ export async function probeGraphicsCapabilities({
       if (gl) {
         const units = Number(gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) || 0);
         const maxTex = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE) || 0);
+        const texCaps = probeWebgl2TextureCapabilities(gl);
         const loseExt = gl.getExtension('WEBGL_lose_context');
         hasLoseContextExtension = Boolean(loseExt);
         if (units >= MIN_WEBGL2_LIMITS.maxTextureImageUnits) {
           webgl2Supported = true;
           webgl2Reason = null;
-          webgl2Limits = { maxTextureImageUnits: units, maxTextureSize: maxTex };
+          webgl2Limits = {
+            maxTextureImageUnits: units,
+            maxTextureSize: maxTex,
+            hasAnisotropy: texCaps.hasAnisotropy,
+            maxAnisotropy: texCaps.maxAnisotropy,
+            hasAstc: texCaps.hasAstc,
+            supportedAstcBlocks: [...texCaps.supportedAstcBlocks],
+            hasBc7: texCaps.hasBc7,
+            hasBc5: texCaps.hasBc5,
+            hasEtc2: texCaps.hasEtc2,
+          };
         } else {
           webgl2Reason = `webgl2_texture_units_too_low_${units}`;
         }

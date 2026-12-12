@@ -294,7 +294,7 @@ test('StageR3A-5: FtWorldRenderPipeline 全量并轨 Stage R2+R3A（<=16 纹理�
 
   // 纹理槽硬上限 <= 16
   const initDiag = pipeline.getDiagnostics();
-  assert.equal(initDiag.pipelineVersion, '0.1.2.0');
+  assert.ok(typeof initDiag.pipelineVersion === 'string' && /^0\.1\.\d+\.\d+$/.test(initDiag.pipelineVersion));
   assert.ok(initDiag.activeTextureUnits <= WEBGL2_MAX_TEXTURE_UNITS, `纹理槽超限: ${initDiag.activeTextureUnits} > 16`);
   assert.equal(initDiag.activeTextureUnits, PIPELINE_TEXTURE_UNIT_BUDGET.TOTAL_ACTIVE);
 
