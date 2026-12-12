@@ -2,7 +2,7 @@
 // 严守 L0→L4 DAG：仅单向引用 L1 core/scene-spatial/MultiScaleSpatialGrid.js，零外部网络依赖、支持离线模拟双端回环。
 
 import { createMultiScaleSpatialGrid } from '../core/scene-spatial/MultiScaleSpatialGrid.js';
-import { DEFAULT_AOI_BUDGET } from './NetworkContracts.js';
+import { DEFAULT_AOI_BUDGET, SNAPSHOT_PROTOCOL_VERSION } from './NetworkContracts.js';
 
 function sanitizeFinite(value, fallback = 0) {
   const num = Number(value);
@@ -32,7 +32,32 @@ export function createAoiAndParallelWorldRouter({
   const squads = new Map();
   let originShift = [0, 0, 0];
 
-  function joinWorld({ peerId, worldName = 'wasteland_prime', qmrtPhase = 0.0, squadId = null, x = 0, y = 0, z = 0 } = {}) {
+  function toLocalRenderCoords(authPos) {
+    return {
+      x: sanitizeFinite(authPos?.x ?? authPos?.[0], 0) + originShift[0],
+      y: sanitizeFinite(authPos?.y ?? authPos?.[1], 0) + originShift[1],
+      z: sanitizeFinite(authPos?.z ?? authPos?.[2], 0) + originShift[2],
+    };
+  }
+
+  function toAuthoritativeCoords(localPos) {
+    return {
+      x: sanitizeFinite(localPos?.x ?? localPos?.[0], 0) - originShift[0],
+      y: sanitizeFinite(localPos?.y ?? localPos?.[1], 0) - originShift[1],
+      z: sanitizeFinite(localPos?.z ?? localPos?.[2], 0) - originShift[2],
+    };
+  }
+
+  function joinWorld({
+    peerId,
+    worldName = 'wasteland_prime',
+    qmrtPhase = 0.0,
+    squadId = null,
+    x = 0,
+    y = 0,
+    z = 0,
+    coordSpace = 'authoritative',
+  } = {}) {
     const pid = String(peerId || '');
     if (!pid) return { joined: false, reason: 'missing_peer_id' };
 
@@ -51,14 +76,26 @@ export function createAoiAndParallelWorldRouter({
       assignedSquad = sid;
     }
 
+    const inX = sanitizeFinite(x, 0);
+    const inY = sanitizeFinite(y, 0);
+    const inZ = sanitizeFinite(z, 0);
+    const authX = coordSpace === 'local' ? inX - originShift[0] : inX;
+    const authY = coordSpace === 'local' ? inY - originShift[1] : inY;
+    const authZ = coordSpace === 'local' ? inZ - originShift[2] : inZ;
+
     peers.set(pid, {
       peerId: pid,
       worldName: normalizedWorld,
       qmrtPhase: phase,
       squadId: assignedSquad,
-      x: sanitizeFinite(x, 0),
-      y: sanitizeFinite(y, 0),
-      z: sanitizeFinite(z, 0),
+      // 权威绝对 FP64 坐标（严禁被本地 applyOriginShift 污染）
+      authX,
+      authY,
+      authZ,
+      // 本地渲染偏移坐标（随 applyOriginShift 平移）
+      x: authX + originShift[0],
+      y: authY + originShift[1],
+      z: authZ + originShift[2],
     });
     return { joined: true, worldName: normalizedWorld, qmrtPhase: phase, squadId: assignedSquad };
   }
@@ -74,26 +111,51 @@ export function createAoiAndParallelWorldRouter({
     return peers.delete(pid);
   }
 
-  function updatePeerPosition(peerId, x, y, z) {
+  function updatePeerPosition(peerId, x, y, z, { coordSpace = 'authoritative' } = {}) {
     const p = peers.get(String(peerId));
     if (!p) return false;
-    p.x = sanitizeFinite(x, p.x);
-    p.y = sanitizeFinite(y, p.y);
-    p.z = sanitizeFinite(z, p.z);
+    const inX = sanitizeFinite(x, p.authX);
+    const inY = sanitizeFinite(y, p.authY);
+    const inZ = sanitizeFinite(z, p.authZ);
+    if (coordSpace === 'local') {
+      p.authX = inX - originShift[0];
+      p.authY = inY - originShift[1];
+      p.authZ = inZ - originShift[2];
+    } else {
+      p.authX = inX;
+      p.authY = inY;
+      p.authZ = inZ;
+    }
+    p.x = p.authX + originShift[0];
+    p.y = p.authY + originShift[1];
+    p.z = p.authZ + originShift[2];
     return true;
   }
 
-  function upsertWorldEntity(entity) {
+  function upsertWorldEntity(entity, { coordSpace = 'authoritative' } = {}) {
     if (!entity || entity.netId === undefined) return false;
     const netId = Math.max(0, Math.trunc(sanitizeFinite(entity.netId, 0))) >>> 0;
+    const inX = sanitizeFinite(entity.x, 0);
+    const inY = sanitizeFinite(entity.y, 0);
+    const inZ = sanitizeFinite(entity.z, 0);
+    const authX = coordSpace === 'local' ? inX - originShift[0] : inX;
+    const authY = coordSpace === 'local' ? inY - originShift[1] : inY;
+    const authZ = coordSpace === 'local' ? inZ - originShift[2] : inZ;
+    const localX = authX + originShift[0];
+    const localY = authY + originShift[1];
+    const localZ = authZ + originShift[2];
+
     const rec = {
       ...entity,
       netId,
       worldName: String(entity.worldName || 'wasteland_prime').trim().toLowerCase(),
       qmrtPhase: sanitizeFinite(entity.qmrtPhase, 0),
-      x: sanitizeFinite(entity.x, 0),
-      y: sanitizeFinite(entity.y, 0),
-      z: sanitizeFinite(entity.z, 0),
+      authX,
+      authY,
+      authZ,
+      x: localX,
+      y: localY,
+      z: localZ,
       radius: Math.max(0.5, sanitizeFinite(entity.radius, 1.0)),
     };
     entities.set(netId, rec);
@@ -170,7 +232,7 @@ export function createAoiAndParallelWorldRouter({
   }
 
   /**
-   * ±100m 大世界原点漂移同步：Peer 与全部实体及空间网格同步平移，AOI 裁切结果严格不变。
+   * ±100m 大世界原点漂移同步：仅平移本地渲染偏移坐标与空间网格，权威 FP64 坐标（authX/authY/authZ）严格 0 污染！
    */
   function applyOriginShift(dx = 0, dy = 0, dz = 0) {
     const sx = sanitizeFinite(dx, 0);
@@ -179,16 +241,48 @@ export function createAoiAndParallelWorldRouter({
     originShift = [originShift[0] + sx, originShift[1] + sy, originShift[2] + sz];
 
     for (const p of peers.values()) {
-      p.x += sx;
-      p.y += sy;
-      p.z += sz;
+      p.x = p.authX + originShift[0];
+      p.y = p.authY + originShift[1];
+      p.z = p.authZ + originShift[2];
     }
     for (const rec of entities.values()) {
-      rec.x += sx;
-      rec.y += sy;
-      rec.z += sz;
+      rec.x = rec.authX + originShift[0];
+      rec.y = rec.authY + originShift[1];
+      rec.z = rec.authZ + originShift[2];
     }
     spatialGrid.applyOriginShift(sx, sy, sz);
+  }
+
+  function getAuthoritativePeerPosition(peerId) {
+    const p = peers.get(String(peerId));
+    if (!p) return null;
+    return { x: p.authX, y: p.authY, z: p.authZ };
+  }
+
+  function getAuthoritativeEntityPosition(netId) {
+    const rec = entities.get(Math.max(0, Math.trunc(sanitizeFinite(netId, 0))) >>> 0);
+    if (!rec) return null;
+    return { x: rec.authX, y: rec.authY, z: rec.authZ };
+  }
+
+  /**
+   * 构造上行同步包：严格只读权威绝对 FP64 坐标，免疫任意次数 ±100m applyOriginShift 漂移。
+   */
+  function buildUplinkSyncPacket(peerId, { serverTick = 0 } = {}) {
+    const p = peers.get(String(peerId));
+    if (!p) return null;
+    return {
+      protocolVersion: SNAPSHOT_PROTOCOL_VERSION,
+      serverTick: Math.max(0, Math.trunc(sanitizeFinite(serverTick, 0))) >>> 0,
+      peerId: p.peerId,
+      worldName: p.worldName,
+      qmrtPhase: p.qmrtPhase,
+      squadId: p.squadId,
+      coordSpace: 'authoritative_fp64',
+      originShiftContaminated: false,
+      authoritativePosition: { x: p.authX, y: p.authY, z: p.authZ },
+      localRenderPosition: { x: p.x, y: p.y, z: p.z },
+    };
   }
 
   function getDiagnostics() {
@@ -200,6 +294,7 @@ export function createAoiAndParallelWorldRouter({
       midRadiusMeters: midR,
       qmrtPhaseTolerance: phaseTol,
       originShift: [...originShift],
+      authoritativeFp64Isolated: true,
     };
   }
 
@@ -218,6 +313,11 @@ export function createAoiAndParallelWorldRouter({
     filterEntitiesForPeer,
     resolveRoutedPeers,
     applyOriginShift,
+    toLocalRenderCoords,
+    toAuthoritativeCoords,
+    getAuthoritativePeerPosition,
+    getAuthoritativeEntityPosition,
+    buildUplinkSyncPacket,
     getDiagnostics,
     dispose,
   };

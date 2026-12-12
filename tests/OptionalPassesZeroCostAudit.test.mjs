@@ -144,7 +144,8 @@ test('Phase J-3A FtWorldRenderPipeline: 可选后效全关时 0 VRAM 占用，�
     sdfTextOptions: { enabled: false },
   });
   const dOff = pipeOff.getDiagnostics();
-  assert.equal(dOff.pipelineVersion, '0.1.10.0');
+  const verParts = String(dOff.pipelineVersion || '').split('.').map(Number);
+  assert.ok(verParts.length === 4 && (verParts[0] > 0 || verParts[1] > 1 || (verParts[1] === 1 && verParts[2] >= 10)), `pipelineVersion 应 >= 0.1.10.0，实际 ${dOff.pipelineVersion}`);
   assert.equal(dOff.gtaoLite.memoryBytes, 0);
   assert.equal(dOff.simpleBloom.memoryBytes, 0);
   assert.equal(dOff.simpleDof.memoryBytes, 0);

@@ -1,0 +1,617 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>轨道 B · 5 分钟三端真机 WebGPU vs WebGL2 一键基准对比页（FTEngine v0.1.11.0）</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0b1320;
+      color: #e2e8f0;
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    #stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+      touch-action: none;
+    }
+    .panel {
+      position: fixed;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(10, 17, 29, 0.86);
+      border: 1px solid rgba(56, 189, 248, 0.38);
+      backdrop-filter: blur(6px);
+      font-size: 11px;
+      line-height: 1.45;
+      z-index: 10;
+    }
+    #leftPanel {
+      top: 10px;
+      left: 10px;
+      width: 345px;
+      max-height: calc(100vh - 20px);
+      overflow-y: auto;
+    }
+    #rightPanel {
+      top: 10px;
+      right: 10px;
+      width: 315px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 13px;
+      color: #38bdf8;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+    }
+    .tag {
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: rgba(52, 211, 153, 0.16);
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      color: #34d399;
+      white-space: nowrap;
+    }
+    .secTitle {
+      margin: 7px 0 4px;
+      font-size: 10.5px;
+      color: #93c5fd;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin: 4px 0;
+    }
+    button {
+      cursor: pointer;
+      padding: 4px 8px;
+      border-radius: 6px;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      background: rgba(24, 38, 58, 0.92);
+      color: #e2e8f0;
+      font-size: 10.5px;
+    }
+    button:hover { border-color: #38bdf8; }
+    button.active {
+      background: rgba(14, 116, 144, 0.8);
+      border-color: #38bdf8;
+      color: #f8fafc;
+    }
+    button.exportBtn {
+      background: rgba(16, 185, 129, 0.22);
+      border-color: rgba(52, 211, 153, 0.65);
+      color: #a7f3d0;
+      font-weight: 600;
+    }
+    .mono {
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 10.5px;
+      color: #cbd5e1;
+      white-space: pre-wrap;
+      margin-top: 4px;
+    }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 10px;
+      margin-top: 4px;
+    }
+    .dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      margin-right: 3px;
+      vertical-align: middle;
+    }
+    /* 移动端竖屏安全区布局（390×844 硬保底中部 >=50% 3D 视区，0 水平溢出） */
+    @media (max-width: 640px) {
+      #leftPanel {
+        top: max(6px, env(safe-area-inset-top));
+        left: 6px;
+        right: 6px;
+        width: auto;
+        max-height: 158px;
+        padding: 7px 9px;
+      }
+      #rightPanel {
+        top: auto;
+        bottom: max(6px, env(safe-area-inset-bottom));
+        left: 6px;
+        right: 6px;
+        width: auto;
+        max-height: 152px;
+        overflow: hidden;
+        padding: 7px 9px;
+      }
+      .hide-mobile { display: none; }
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <div id="leftPanel" class="panel">
+    <h1>
+      <span>轨道 B · 三端真机 5 分钟基准页</span>
+      <span class="tag">v0.1.11.0</span>
+    </h1>
+    <div class="row">
+      <button id="btnBackend" class="active">后端: 探测中...</button>
+      <button id="btnDrs">DRS 0.75×</button>
+      <button id="btnOptPass" class="active">可选 Pass: 开</button>
+      <button id="btnSdf" class="active">3D SDF: 开</button>
+      <button id="btnExport" class="exportBtn">导出 JSON 报告</button>
+    </div>
+    <div class="secTitle">AI Debug Gizmos 4 层开关（色盲友好 · 零黄问号）</div>
+    <div class="row">
+      <button id="btnL1" class="active">L1 感知/安全区</button>
+      <button id="btnL2" class="active">L2 攻防环/令牌</button>
+      <button id="btnL3">L3 RVO/窄门</button>
+      <button id="btnL4">L4 LOD三环</button>
+    </div>
+    <div class="legend hide-mobile">
+      <span><i class="dot" style="background:#38BDF8"></i>视野锥</span>
+      <span><i class="dot" style="background:#EA580C"></i>警觉/LKP菱形</span>
+      <span><i class="dot" style="background:#14B8A6"></i>安全区</span>
+      <span><i class="dot" style="background:#EC4899"></i>令牌线</span>
+      <span><i class="dot" style="background:#10B981"></i>RVO速度</span>
+    </div>
+    <div id="leftMetrics" class="mono">正在探测 GPU Adapter 与 Shader 编译计时...</div>
+  </div>
+
+  <div id="rightPanel" class="panel">
+    <h1>
+      <span>__ftProfiler 三槽 & 输入设备态</span>
+      <span id="timerTag" class="tag">00:00 / 05:00</span>
+    </h1>
+    <div id="rightMetrics" class="mono">采集三组 Profiler 槽位中...</div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { createFtWorldRenderPipeline } from '../index.js';
+    import { createAiDebugSnapshotBuffer } from '../core/AiDebugSnapshotContract.js';
+    import { QUALITY_TIERS } from '../quality/index.js';
+    import { probeGraphicsCapabilities, probeWebgl2TextureCapabilities } from '../rendering/device/index.js';
+    import {
+      createAiPerceptionSystem,
+      createCombatTokenCoordinator,
+      createLocalAvoidanceRvoLite,
+      createAiLodScheduler,
+      COMBAT_TOKEN_POOLS,
+      PASSAGE_PRIORITIES,
+    } from '../ai/index.js';
+    import { createInputManager } from '../input/index.js';
+    import { computeSafeAreaLayout } from '../ui/index.js';
+    import {
+      AI_GIZMO_LAYER_IDS,
+      createAiDebugGizmosOverlay,
+    } from '../editor/AiDebugGizmosOverlay.js';
+
+    const params = new URLSearchParams(window.location.search);
+    const viewParam = params.get('view') || 'overview';
+    const initialDrs = Number(params.get('drs')) === 0.75 ? 0.75 : 1.0;
+
+    const canvas = document.getElementById('stage');
+    const leftMetricsEl = document.getElementById('leftMetrics');
+    const rightMetricsEl = document.getElementById('rightMetrics');
+    const timerTagEl = document.getElementById('timerTag');
+    const btnBackend = document.getElementById('btnBackend');
+    const btnDrs = document.getElementById('btnDrs');
+    const btnOptPass = document.getElementById('btnOptPass');
+    const btnSdf = document.getElementById('btnSdf');
+    const btnExport = document.getElementById('btnExport');
+    const btnL1 = document.getElementById('btnL1');
+    const btnL2 = document.getElementById('btnL2');
+    const btnL3 = document.getElementById('btnL3');
+    const btnL4 = document.getElementById('btnL4');
+
+    const viewportW = Math.max(64, Math.round(window.innerWidth || 1280));
+    const viewportH = Math.max(64, Math.round(window.innerHeight || 800));
+
+    const tCold0 = performance.now();
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: true,
+    });
+    renderer.setPixelRatio(1);
+    renderer.setSize(viewportW, viewportH, false);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    const gl = renderer.getContext();
+    const texCaps = probeWebgl2TextureCapabilities(gl);
+    const gpuProbe = await probeGraphicsCapabilities();
+
+    const probedBackend = gpuProbe.backend || gpuProbe.selectedBackend || 'webgl2';
+    const isWebGpuSupported = Boolean(gpuProbe.webgpu?.supported ?? gpuProbe.webgpuSupported ?? false);
+    const isWebGl2Supported = Boolean(gpuProbe.webgl2?.supported ?? gpuProbe.webgl2Supported ?? true);
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x162436);
+    scene.fog = new THREE.Fog(0x162436, 35, 110);
+
+    const camera = new THREE.PerspectiveCamera(52, viewportW / viewportH, 0.1, 200);
+    if (viewParam === 'gizmos') {
+      camera.position.set(0, 19.5, 18.5);
+      camera.lookAt(0, 0.4, -1.5);
+    } else if (viewParam === 'mobile') {
+      camera.position.set(0, 12.5, 15.5);
+      camera.lookAt(0, 1.0, -1.5);
+    } else {
+      camera.position.set(11.5, 10.5, 14.5);
+      camera.lookAt(0, 1.2, -1.0);
+    }
+
+    scene.add(new THREE.HemisphereLight(0xbce3ff, 0x2e3b4e, 1.15));
+    const sunLight = new THREE.DirectionalLight(0xfff1d6, 1.4);
+    sunLight.position.set(16, 26, 14);
+    scene.add(sunLight);
+
+    // 演武场标尺网格（抬升 0.03m 避开管线地形 Mesh 彻底杜绝 Z-fighting）
+    const arenaGrid = new THREE.GridHelper(64, 32, 0x38bdf8, 0x2a3a4f);
+    arenaGrid.position.y = 0.03;
+    scene.add(arenaGrid);
+
+    // 主角与 8 个压测 AI 单位（内环/外环/远环）
+    const playerMesh = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.36, 1.0, 8, 16),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.38, metalness: 0.32 })
+    );
+    playerMesh.position.set(0, 0.9, 0);
+    scene.add(playerMesh);
+
+    const aiAgentSpecs = [
+      { id: 'raider_1', x: -3.2, z: -2.6, fx: 0.72, fz: 0.69, prio: PASSAGE_PRIORITIES.MELEE, role: 'melee', token: true },
+      { id: 'raider_2', x: 3.1, z: -2.4, fx: -0.75, fz: 0.66, prio: PASSAGE_PRIORITIES.MELEE, role: 'melee', token: true },
+      { id: 'raider_3', x: -5.4, z: -4.2, fx: 0.62, fz: 0.78, prio: PASSAGE_PRIORITIES.MELEE, role: 'melee', token: false },
+      { id: 'raider_4', x: 5.5, z: -3.9, fx: -0.65, fz: 0.76, prio: PASSAGE_PRIORITIES.MELEE, role: 'melee', token: false },
+      { id: 'sniper_1', x: -7.5, z: -8.2, fx: 0.48, fz: 0.88, prio: PASSAGE_PRIORITIES.RANGED, role: 'ranged', token: true },
+      { id: 'sniper_2', x: 7.4, z: -7.8, fx: -0.52, fz: 0.85, prio: PASSAGE_PRIORITIES.RANGED, role: 'ranged', token: false },
+      { id: 'escort_1', x: -1.4, z: 3.4, fx: 0.0, fz: -1.0, prio: PASSAGE_PRIORITIES.ESCORT, role: 'melee', token: false },
+      { id: 'scout_far', x: 0.5, z: -13.5, fx: 0.0, fz: 1.0, prio: PASSAGE_PRIORITIES.RANGED, role: 'ranged', token: false },
+    ];
+    const aiMeshes = new Map();
+    const agentPosMap = new Map();
+    for (const a of aiAgentSpecs) {
+      const m = new THREE.Mesh(
+        new THREE.BoxGeometry(0.85, 1.55, 0.85),
+        new THREE.MeshStandardMaterial({
+          color: a.token ? 0xec4899 : a.role === 'ranged' ? 0x818cf8 : 0x64748b,
+          roughness: 0.5,
+          metalness: 0.35,
+        })
+      );
+      m.position.set(a.x, 0.78, a.z);
+      scene.add(m);
+      aiMeshes.set(a.id, m);
+      agentPosMap.set(a.id, { x: a.x, z: a.z });
+    }
+
+    // 初始化全栈 FtWorldRenderPipeline + __ftProfiler
+    const pipeline = createFtWorldRenderPipeline({
+      THREE,
+      scene,
+      canvas,
+      gl,
+      renderer,
+      backend: probedBackend === 'webgpu' ? 'webgpu' : 'webgl2',
+      qualityTier: QUALITY_TIERS.HIGH,
+      attachProfilerToWindow: true,
+      drsOptions: {
+        maxWidth: Math.max(1280, viewportW),
+        maxHeight: Math.max(844, viewportH),
+        initialScale: initialDrs,
+      },
+      sdfTextOptions: { enabled: true },
+    });
+    pipeline.setViewportSize(viewportW, viewportH);
+    if (initialDrs !== 1.0) pipeline.setDrsScale(initialDrs);
+
+    // 注册 3D SDF 压测文字（1 DC）
+    if (pipeline.sdfTextRenderer) {
+      pipeline.sdfTextRenderer.upsertTextItem('hero_tag', {
+        text: '基准主角 · 钢骨小队',
+        worldPosition: [0, 2.35, 0],
+        fontSizeMeters: 0.34,
+        billboard: true,
+        color: [0.22, 0.74, 0.97],
+      });
+      for (let i = 0; i < aiAgentSpecs.length; i += 1) {
+        const a = aiAgentSpecs[i];
+        pipeline.sdfTextRenderer.upsertTextItem(`ai_${a.id}`, {
+          text: `${a.id.toUpperCase()}`,
+          worldPosition: [a.x, 2.15, a.z],
+          fontSizeMeters: 0.28,
+          billboard: true,
+          color: a.token ? [0.96, 0.45, 0.71] : [0.89, 0.91, 0.94],
+        });
+      }
+    }
+
+    // 初始化 AI 子系统 + L1 零 GC 快照 + L4 AI Debug Gizmos
+    const aiSnapshot = createAiDebugSnapshotBuffer({ debugEnabled: true });
+    const perception = createAiPerceptionSystem({ defaultSightRangeMeters: 7.5 });
+    const tokens = createCombatTokenCoordinator({ maxMeleeTokens: 2, maxRangedTokens: 2 });
+    const rvo = createLocalAvoidanceRvoLite();
+    const lod = createAiLodScheduler({ nearRadiusMeters: 8, midRadiusMeters: 12, profiler: pipeline.profiler, tokenCoordinator: tokens, rvoAvoidance: rvo });
+    const gizmoOverlay = createAiDebugGizmosOverlay({
+      initialLayers: viewParam === 'gizmos'
+        ? {
+            [AI_GIZMO_LAYER_IDS.L1_PERCEPTION_AND_SAFEZONE]: true,
+            [AI_GIZMO_LAYER_IDS.L2_COMBAT_RINGS_AND_TOKENS]: true,
+            [AI_GIZMO_LAYER_IDS.L3_RVO_AND_NARROW_DOOR]: true,
+            [AI_GIZMO_LAYER_IDS.L4_AI_LOD_BUCKETS]: true,
+          }
+        : null,
+    });
+    const gizmoGroup = new THREE.Group();
+    scene.add(gizmoGroup);
+
+    for (const a of aiAgentSpecs) {
+      perception.registerAgent({ id: a.id, x: a.x, y: 0, z: a.z, facingX: a.fx, facingZ: a.fz, sightRangeMeters: 6.5 });
+      if (a.token) tokens.requestToken(a.id, a.role === 'ranged' ? COMBAT_TOKEN_POOLS.RANGED : COMBAT_TOKEN_POOLS.MELEE);
+      lod.registerAgent({ id: a.id, x: a.x, z: a.z });
+    }
+    perception.emitSoundEvent({ x: 0, y: 0, z: 0, radiusMeters: 6.5, loudness: 0.9, category: 'gunshot', sourceId: 'hero' });
+    perception.update(1 / 60, { targets: [{ id: 'hero', x: 0, y: 1.0, z: 0 }] });
+
+    // 输入设备态监测（键鼠 / 多手柄热插拔 / 双指触屏）
+    const inputMgr = createInputManager({ eventBus: pipeline.eventBus });
+    let touchPointers = viewParam === 'mobile' ? 2 : 0;
+    let simulatedGamepadConnected = viewParam === 'mobile';
+    if (simulatedGamepadConnected) {
+      inputMgr.handleGamepadConnected({ index: 0, id: 'SteamDeck / DualSense Wireless' });
+    }
+    canvas.addEventListener('pointerdown', (ev) => {
+      if (ev.pointerType === 'touch') touchPointers += 1;
+    });
+    canvas.addEventListener('pointerup', (ev) => {
+      if (ev.pointerType === 'touch') touchPointers = Math.max(0, touchPointers - 1);
+    });
+
+    // 首帧渲染测量冷启 Shader 编译时间
+    renderer.render(scene, camera);
+    const coldStartCompileMs = Number((performance.now() - tCold0).toFixed(2));
+    let hotSwitchCompileMs = 0;
+
+    let selectedDisplayBackend = probedBackend;
+    let optionalPassesOn = true;
+    let sdfEnabled = true;
+    let drsActive = initialDrs < 1.0;
+    let lastExportedJson = null;
+    const benchStartMs = performance.now();
+    let frameTimes = [];
+
+    function syncButtonStates() {
+      btnBackend.textContent = `后端: ${String(selectedDisplayBackend).toUpperCase()}${isWebGpuSupported ? ' (可切)' : ' (WGPU不可用)'}`;
+      btnDrs.classList.toggle('active', drsActive);
+      btnDrs.textContent = drsActive ? 'DRS 0.75× (开)' : 'DRS 1.00×';
+      btnOptPass.classList.toggle('active', optionalPassesOn);
+      btnOptPass.textContent = optionalPassesOn ? '可选 Pass: 开' : '可选 Pass: 关(0B)';
+      btnSdf.classList.toggle('active', sdfEnabled);
+      btnSdf.textContent = sdfEnabled ? '3D SDF: 开' : '3D SDF: 关(0B)';
+      const st = gizmoOverlay.getState().layers;
+      btnL1.classList.toggle('active', st.L1_PERCEPTION_AND_SAFEZONE);
+      btnL2.classList.toggle('active', st.L2_COMBAT_RINGS_AND_TOKENS);
+      btnL3.classList.toggle('active', st.L3_RVO_AND_NARROW_DOOR);
+      btnL4.classList.toggle('active', st.L4_AI_LOD_BUCKETS);
+    }
+
+    function toggleOptionalPasses(nextOn) {
+      const t0 = performance.now();
+      optionalPassesOn = Boolean(nextOn);
+      pipeline.gtaoLitePass.setEnabled(optionalPassesOn);
+      pipeline.simpleBloomPass.setEnabled(optionalPassesOn);
+      pipeline.simpleDofPass.setEnabled(optionalPassesOn);
+      pipeline.ssprPass.setEnabled(optionalPassesOn);
+      pipeline.toneMapping.setLutIntensity(optionalPassesOn ? 1.0 : 0.0);
+      hotSwitchCompileMs = Number((performance.now() - t0).toFixed(2));
+      syncButtonStates();
+    }
+
+    btnBackend.addEventListener('click', () => {
+      const t0 = performance.now();
+      if (isWebGpuSupported) {
+        selectedDisplayBackend = selectedDisplayBackend === 'webgpu' ? 'webgl2' : 'webgpu';
+      }
+      hotSwitchCompileMs = Number((performance.now() - t0).toFixed(2));
+      syncButtonStates();
+    });
+    btnDrs.addEventListener('click', () => {
+      const t0 = performance.now();
+      drsActive = !drsActive;
+      pipeline.setDrsScale(drsActive ? 0.75 : 1.0);
+      hotSwitchCompileMs = Number((performance.now() - t0).toFixed(2));
+      syncButtonStates();
+    });
+    btnOptPass.addEventListener('click', () => toggleOptionalPasses(!optionalPassesOn));
+    btnSdf.addEventListener('click', () => {
+      sdfEnabled = !sdfEnabled;
+      if (pipeline.sdfTextRenderer) pipeline.sdfTextRenderer.setEnabled(sdfEnabled);
+      syncButtonStates();
+    });
+    btnL1.addEventListener('click', () => { gizmoOverlay.toggleLayer(AI_GIZMO_LAYER_IDS.L1_PERCEPTION_AND_SAFEZONE); syncButtonStates(); });
+    btnL2.addEventListener('click', () => { gizmoOverlay.toggleLayer(AI_GIZMO_LAYER_IDS.L2_COMBAT_RINGS_AND_TOKENS); syncButtonStates(); });
+    btnL3.addEventListener('click', () => { gizmoOverlay.toggleLayer(AI_GIZMO_LAYER_IDS.L3_RVO_AND_NARROW_DOOR); syncButtonStates(); });
+    btnL4.addEventListener('click', () => { gizmoOverlay.toggleLayer(AI_GIZMO_LAYER_IDS.L4_AI_LOD_BUCKETS); syncButtonStates(); });
+
+    function buildBenchmarkReportObject() {
+      const prof = window.__ftProfiler ? window.__ftProfiler.getSnapshot() : pipeline.profiler.getSnapshot();
+      const diag = pipeline.getDiagnostics();
+      const safeLayout = computeSafeAreaLayout({ viewportWidth: viewportW, viewportHeight: viewportH });
+      const safeCenter3DRatio = Number((safeLayout.centerViewport3dRect.height / Math.max(1, viewportH)).toFixed(3));
+      const avgMs = frameTimes.length > 0 ? frameTimes.reduce((a, b) => a + b, 0) / frameTimes.length : 16.6;
+      const connectedPads = inputMgr.getDiagnostics().connectedGamepads || [];
+      return {
+        schema: 'ftengine-track-b-benchmark-v1',
+        engineVersion: '0.1.11.0',
+        timestampIso: new Date().toISOString(),
+        viewport: { width: viewportW, height: viewportH, safeCenter3DRatio },
+        gpuProbe: {
+          selectedBackend: selectedDisplayBackend,
+          webgpuSupported: isWebGpuSupported,
+          webgl2Supported: isWebGl2Supported,
+          maxAnisotropy: texCaps.maxAnisotropy,
+          hasAstc: texCaps.hasAstc,
+          hasBc7: texCaps.hasBc7,
+        },
+        timing: {
+          coldStartCompileMs,
+          hotSwitchCompileMs,
+          avgFrameMs: Number(avgMs.toFixed(2)),
+          estimatedFps: Number((1000 / Math.max(1, avgMs)).toFixed(1)),
+          elapsedBenchmarkSec: Number(((performance.now() - benchStartMs) / 1000).toFixed(1)),
+        },
+        toggles: {
+          drsScale: pipeline.drsScaler.currentScale,
+          optionalPassesOn,
+          sdfEnabled,
+          aiGizmoLayers: gizmoOverlay.getState().layers,
+        },
+        optionalPassVramBytes:
+          diag.gtaoLite.memoryBytes +
+          diag.simpleBloom.memoryBytes +
+          diag.simpleDof.memoryBytes +
+          diag.ssprReflection.memoryBytes +
+          (diag.toneMapping.colorGrading?.lutMemoryBytes || 0) +
+          (diag.sdfText ? diag.sdfText.atlasBytes : 0),
+        profilerThreeSlots: {
+          passTextureUnits: prof.render?.passTextureUnits || diag.passTextureUnits,
+          maxPassTextureUnits: diag.maxPassTextureUnits,
+          rtRebuildCount: prof.postProcess?.rtRebuildCount ?? 0,
+          sdfText: prof.sdfText || diag.sdfText,
+        },
+        inputState: {
+          activeDevice: inputMgr.getActiveDevice(),
+          connectedGamepadCount: connectedPads.length,
+          connectedGamepads: connectedPads,
+          touchPointers,
+        },
+      };
+    }
+
+    function exportReportJson(triggerDownload = true) {
+      const obj = buildBenchmarkReportObject();
+      lastExportedJson = JSON.stringify(obj, null, 2);
+      if (triggerDownload && typeof Blob !== 'undefined' && typeof URL !== 'undefined') {
+        const blob = new Blob([lastExportedJson], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `ftengine-track-b-benchmark-${Date.now()}.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      return obj;
+    }
+
+    btnExport.addEventListener('click', () => exportReportJson(true));
+    syncButtonStates();
+
+    let prevNow = performance.now();
+    function tick() {
+      const now = performance.now();
+      const dtMs = Math.max(1, Math.min(100, now - prevNow));
+      prevNow = now;
+      frameTimes.push(dtMs);
+      if (frameTimes.length > 60) frameTimes.shift();
+
+      const dtSec = dtMs / 1000;
+      tokens.update(dtSec);
+      const slots = tokens.assignRingSlots(
+        [0, 0, 0],
+        aiAgentSpecs.map((a) => ({ id: a.id, x: a.x, z: a.z, pool: a.role === 'ranged' ? COMBAT_TOKEN_POOLS.RANGED : COMBAT_TOKEN_POOLS.MELEE }))
+      );
+      const rvoInput = aiAgentSpecs.map((a) => ({
+        id: a.id,
+        x: a.x,
+        z: a.z,
+        prefVx: -a.x * 0.25,
+        prefVz: -a.z * 0.25,
+        passagePriority: a.prio,
+        isEscort: a.prio === PASSAGE_PRIORITIES.ESCORT,
+      }));
+      const rvoOut = rvo.stepAgents(rvoInput, dtSec);
+      lod.update(dtSec, [0, 0, 0]);
+
+      // L2 ai/ -> L1 零 GC 快照写入 -> L4 AI Gizmos 绘制
+      aiSnapshot.beginFrame();
+      perception.exportDebugSnapshot(aiSnapshot, {
+        safeZoneDescriptors: [{ centerX: 0, centerZ: 4.5, radius: 3.4, minY: 0, maxY: 4 }],
+      });
+      tokens.exportDebugSnapshot(aiSnapshot, slots, [0, 0, 0], agentPosMap);
+      rvo.exportDebugSnapshot(aiSnapshot, rvoInput, rvoOut);
+      lod.exportDebugSnapshot(aiSnapshot, [0, 0, 0]);
+      gizmoOverlay.syncToThreeGroup(THREE, gizmoGroup, aiSnapshot.getReadOnlyView());
+
+      pipeline.update(dtSec, {
+        camera,
+        playerPosition: [0, 0, 0],
+      });
+      renderer.render(scene, camera);
+
+      const rep = buildBenchmarkReportObject();
+      const elapsedSec = Math.floor(rep.timing.elapsedBenchmarkSec);
+      const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
+      const ss = String(elapsedSec % 60).padStart(2, '0');
+      timerTagEl.textContent = `${mm}:${ss} / 05:00`;
+
+      leftMetricsEl.textContent = [
+        `GPU: ${rep.gpuProbe.selectedBackend.toUpperCase()} (WGPU=${rep.gpuProbe.webgpuSupported}, AF=${rep.gpuProbe.maxAnisotropy}x, ASTC=${rep.gpuProbe.hasAstc})`,
+        `Compile: Cold ${rep.timing.coldStartCompileMs}ms | HotSwitch ${rep.timing.hotSwitchCompileMs}ms | ${rep.timing.estimatedFps} FPS (${rep.timing.avgFrameMs}ms)`,
+        `OptionalPassVRAM: ${(rep.optionalPassVramBytes / 1024).toFixed(1)} KB | AI Snapshot: ${aiSnapshot.getMemoryBytes()} B (${gizmoOverlay.getState().activeLayerCount}/4 layers)`,
+      ].join('\n');
+
+      const slots3 = rep.profilerThreeSlots;
+      const padSummary = rep.inputState.connectedGamepadCount > 0
+        ? `${rep.inputState.connectedGamepadCount}(${rep.inputState.connectedGamepads[0]?.isSteamDeck ? 'Deck' : 'Pad'})`
+        : '0';
+      rightMetricsEl.textContent = [
+        `1) PassSlots: F:${slots3.passTextureUnits.forward} W:${slots3.passTextureUnits.water} B:${slots3.passTextureUnits.box} P:${slots3.passTextureUnits.post} (max=${slots3.maxPassTextureUnits}<=16)`,
+        `2) PostProcess: rtRebuildCount=${slots3.rtRebuildCount} | DRS=${rep.toggles.drsScale.toFixed(2)}x`,
+        `3) SDFText: ${slots3.sdfText ? `${slots3.sdfText.drawCalls} DC / ${(slots3.sdfText.atlasBytes / 1024).toFixed(0)}KB` : 'OFF (0B)'}`,
+        `Input: ${rep.inputState.activeDevice} | Gamepads=${padSummary} | TouchPts=${rep.inputState.touchPointers} | Safe3D=${(rep.viewport.safeCenter3DRatio * 100).toFixed(0)}%`,
+      ].join('\n');
+
+      requestAnimationFrame(tick);
+    }
+    tick();
+
+    window.__trackBBenchmark = {
+      exportReportJson: () => exportReportJson(false),
+      toggleOptionalPasses,
+      setDrsScale: (s) => { drsActive = s < 1.0; pipeline.setDrsScale(s); syncButtonStates(); },
+      getGizmoState: () => gizmoOverlay.getState(),
+      getSnapshotCounts: () => ({ ...aiSnapshot.getReadOnlyView().counts }),
+      getPipelineDiagnostics: () => pipeline.getDiagnostics(),
+    };
+  </script>
+</body>
+</html>

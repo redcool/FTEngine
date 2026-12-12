@@ -252,6 +252,33 @@ export function createLocalAvoidanceRvoLite({
     };
   }
 
+  function exportDebugSnapshot(snapshotBuffer, agents = [], stepResults = []) {
+    if (!snapshotBuffer || !snapshotBuffer.debugEnabled || !Array.isArray(agents)) return 0;
+    let written = 0;
+    for (let i = 0; i < agents.length; i += 1) {
+      const a = agents[i];
+      const r = stepResults[i];
+      if (!a || !r) continue;
+      const wallClipped = Math.abs(sanitizeFinite(r.vx, 0) - sanitizeFinite(a.prefVx, 0)) > 0.05 ||
+        Math.abs(sanitizeFinite(r.vz, 0) - sanitizeFinite(a.prefVz, 0)) > 0.05;
+      if (snapshotBuffer.pushRvoVector(
+        sanitizeFinite(a.x, 0),
+        sanitizeFinite(a.z, 0),
+        sanitizeFinite(a.prefVx, 0),
+        sanitizeFinite(a.prefVz, 0),
+        sanitizeFinite(r.vx, 0),
+        sanitizeFinite(r.vz, 0),
+        Math.max(0.22, sanitizeFinite(a.radius, 0.34)),
+        sanitizeFinite(a.passagePriority, PASSAGE_PRIORITIES.MELEE),
+        Boolean(r.yielded),
+        wallClipped
+      )) {
+        written += 1;
+      }
+    }
+    return written;
+  }
+
   function dispose() {
     stuckTrackers.clear();
   }
@@ -259,6 +286,7 @@ export function createLocalAvoidanceRvoLite({
   return {
     stepAgents,
     applyOriginShift,
+    exportDebugSnapshot,
     getDiagnostics,
     dispose,
   };

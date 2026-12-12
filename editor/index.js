@@ -24,4 +24,5 @@ export * from './AiNavAndFlowFieldPanel.js';
 export * from './CharacterAnimClipPanel.js';
 export * from './WorldToolsAndPalettePanel.js';
 export * from './PhysicsDebugOverlayPanel.js';
+export * from './AiDebugGizmosOverlay.js';
 export * from './FtEditorCommandBridge.js';

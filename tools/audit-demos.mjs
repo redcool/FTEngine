@@ -494,7 +494,7 @@ async function main() {
 
   const diskEntries = await readdir(EXAMPLES_DIR, { withFileTypes: true });
   const diskDemoFiles = diskEntries
-    .filter((e) => e.isFile() && /-demo\.html$/i.test(e.name))
+    .filter((e) => e.isFile() && /-(?:demo|benchmark)\.html$/i.test(e.name))
     .map((e) => e.name)
     .sort();
   const diskFileSet = new Set(diskDemoFiles);

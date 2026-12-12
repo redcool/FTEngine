@@ -6,6 +6,8 @@ import {
   SNAPSHOT_BINARY_MAGIC,
   SNAPSHOT_ENTITY_BYTES,
   SNAPSHOT_HEADER_BYTES,
+  SNAPSHOT_HEADER_FLAGS,
+  SNAPSHOT_PROTOCOL_VERSION,
 } from './NetworkContracts.js';
 
 function sanitizeFinite(value, fallback = 0) {
@@ -36,7 +38,22 @@ export function createBinarySnapshotCodec({ maxEntities = 256 } = {}) {
   /** @type {Map<number, { x: number, y: number, z: number, yaw: number, hp: number, flags: number }>} */
   const lastSentState = new Map();
 
-  function encodeSnapshot({ seq = 1, serverTimeMs = 0, entities = [], deltaOnly = false, epsilonMeters = 0.005 } = {}) {
+  function encodeSnapshot({
+    seq = 1,
+    serverTick = seq,
+    serverTimeMs = 0,
+    protocolVersion = SNAPSHOT_PROTOCOL_VERSION,
+    headerFlags = undefined,
+    reserved0 = 0,
+    reserved1 = 0,
+    entities = [],
+    deltaOnly = false,
+    epsilonMeters = 0.005,
+  } = {}) {
+    const protoVer = Math.trunc(sanitizeFinite(protocolVersion, -1));
+    if (protoVer !== SNAPSHOT_PROTOCOL_VERSION) {
+      throw new Error(`非法快照协议版本 protocolVersion=${protoVer}（当前冻结版本为 ${SNAPSHOT_PROTOCOL_VERSION}）`);
+    }
     const toWrite = [];
     for (let i = 0; i < entities.length && toWrite.length < capacity; i += 1) {
       const e = entities[i];
@@ -70,10 +87,21 @@ export function createBinarySnapshotCodec({ maxEntities = 256 } = {}) {
       });
     }
 
+    const resolvedFlags =
+      headerFlags !== undefined
+        ? (Math.trunc(sanitizeFinite(headerFlags, 0)) & 0xffff)
+        : ((deltaOnly ? SNAPSHOT_HEADER_FLAGS.DELTA_FRAME : 0) | SNAPSHOT_HEADER_FLAGS.AUTHORITATIVE_FP64_ISOLATED);
+
+    // 冻结 28B 帧头布局
     sharedView.setUint16(0, SNAPSHOT_BINARY_MAGIC, true);
-    sharedView.setUint16(2, toWrite.length, true);
-    sharedView.setUint32(4, Math.max(0, Math.trunc(sanitizeFinite(seq, 0))) >>> 0, true);
-    sharedView.setUint32(8, Math.max(0, Math.trunc(sanitizeFinite(serverTimeMs, 0))) >>> 0, true);
+    sharedView.setUint16(2, protoVer, true);
+    sharedView.setUint16(4, toWrite.length, true);
+    sharedView.setUint16(6, resolvedFlags, true);
+    sharedView.setUint32(8, Math.max(0, Math.trunc(sanitizeFinite(seq, 0))) >>> 0, true);
+    sharedView.setUint32(12, Math.max(0, Math.trunc(sanitizeFinite(serverTick, seq))) >>> 0, true);
+    sharedView.setUint32(16, Math.max(0, Math.trunc(sanitizeFinite(serverTimeMs, 0))) >>> 0, true);
+    sharedView.setUint32(20, Math.max(0, Math.trunc(sanitizeFinite(reserved0, 0))) >>> 0, true);
+    sharedView.setUint32(24, Math.max(0, Math.trunc(sanitizeFinite(reserved1, 0))) >>> 0, true);
 
     let offset = SNAPSHOT_HEADER_BYTES;
     for (let i = 0; i < toWrite.length; i += 1) {
@@ -96,16 +124,24 @@ export function createBinarySnapshotCodec({ maxEntities = 256 } = {}) {
 
   function decodeSnapshot(byteView) {
     if (!byteView || byteView.byteLength < SNAPSHOT_HEADER_BYTES) {
-      throw new Error('二进制快照长度不足');
+      throw new Error(`二进制快照帧头长度不足：需要 >=${SNAPSHOT_HEADER_BYTES}B 实际 ${byteView ? byteView.byteLength : 0}B`);
     }
     const view = new DataView(byteView.buffer, byteView.byteOffset, byteView.byteLength);
     const magic = view.getUint16(0, true);
     if (magic !== SNAPSHOT_BINARY_MAGIC) {
       throw new Error(`无效二进制快照魔数: 0x${magic.toString(16)}`);
     }
-    const entityCount = view.getUint16(2, true);
-    const seq = view.getUint32(4, true);
-    const serverTimeMs = view.getUint32(8, true);
+    const protocolVersion = view.getUint16(2, true);
+    if (protocolVersion !== SNAPSHOT_PROTOCOL_VERSION) {
+      throw new Error(`不支持的二进制快照协议版本: protocolVersion=${protocolVersion}（期望 ${SNAPSHOT_PROTOCOL_VERSION}）`);
+    }
+    const entityCount = view.getUint16(4, true);
+    const headerFlags = view.getUint16(6, true);
+    const seq = view.getUint32(8, true);
+    const serverTick = view.getUint32(12, true);
+    const serverTimeMs = view.getUint32(16, true);
+    const reserved0 = view.getUint32(20, true);
+    const reserved1 = view.getUint32(24, true);
 
     const expectedBytes = SNAPSHOT_HEADER_BYTES + entityCount * SNAPSHOT_ENTITY_BYTES;
     if (byteView.byteLength < expectedBytes) {
@@ -129,7 +165,19 @@ export function createBinarySnapshotCodec({ maxEntities = 256 } = {}) {
       offset += SNAPSHOT_ENTITY_BYTES;
     }
 
-    return { seq, serverTimeMs, entityCount, byteLength: expectedBytes, entities };
+    return {
+      protocolVersion,
+      headerBytes: SNAPSHOT_HEADER_BYTES,
+      headerFlags,
+      seq,
+      serverTick,
+      serverTimeMs,
+      reserved0,
+      reserved1,
+      entityCount,
+      byteLength: expectedBytes,
+      entities,
+    };
   }
 
   function resetDeltaBaseline() {

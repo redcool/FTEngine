@@ -1,4 +1,4 @@
-// FtWorldRenderPipeline.js — FTEngine v0.1.10.0 全栈统一运行期门面（唯一渲染 L3 白名单）。
+// FtWorldRenderPipeline.js — FTEngine v0.1.11.0 全栈统一运行期门面（唯一渲染 L3 白名单）。
 // Stage R3A 正式全量并轨：
 //   - Stage R2 底座：EngineEventBus + FtProfiler (6 组零 GC) + QualityController / DynamicResolutionScaler (预分配 0 重建) + GraphicsCapabilityProbe 失上下文自愈（自动重载 WarFog & SharedVfxPool）；
 //   - Stage R3A 渲染增强：HybridForwardNormalPass (Slim/Half-Res RG8) + SpotShadowAtlas + DualParaboloidPointShadow + ToneMapping (GTTone/ACES/Lottes) + AntiAliasing (EdgeLumaAA/TAA + DRS 满屏上采样) + terrainTextureMode(splat4_orm/rvt)。
@@ -642,7 +642,7 @@ export function createFtWorldRenderPipeline({
     );
     const activePreset = qualityController.getActivePreset();
     return {
-      pipelineVersion: '0.1.10.0',
+      pipelineVersion: '0.1.11.0',
       frameCount,
       activeTextureUnits,
       passTextureUnits,

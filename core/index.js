@@ -3,6 +3,7 @@ export * from './IPhysicsQueryContract.js';
 export * from './InputActionContract.js';
 export * from './NavigationCostContract.js';
 export * from './ProxyVolumeContract.js';
+export * from './AiDebugSnapshotContract.js';
 export * from './EngineEventBus.js';
 export * from './FrameStageScheduler.js';
 export * from './SchemaMigration.js';

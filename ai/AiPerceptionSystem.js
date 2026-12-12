@@ -6,6 +6,10 @@
 //   4. 原生支持浓雾视野削弱、枪声/手雷/0 伤重甲跳弹听觉传播与 ±100m 三连原点漂移 0.000000m 误差。
 
 import { createPhysicsQueryContract } from '../core/IPhysicsQueryContract.js';
+import {
+  AI_DEBUG_PERCEPTION_STATE_CODES,
+  AI_DEBUG_SOUND_CATEGORY_CODES,
+} from '../core/AiDebugSnapshotContract.js';
 
 export const AI_PERCEPTION_STATES = Object.freeze({
   UNAWARE: 'unaware',
@@ -347,6 +351,53 @@ export function createAiPerceptionSystem({
     };
   }
 
+  function exportDebugSnapshot(snapshotBuffer, { safeZoneDescriptors = null } = {}) {
+    if (!snapshotBuffer || !snapshotBuffer.debugEnabled || disposed) return 0;
+    let written = 0;
+    for (const rec of agents.values()) {
+      const fogVis = typeof fogVisibilityResolver === 'function' ? clamp(Number(fogVisibilityResolver(rec)), 0.1, 1.0) : 1.0;
+      const stateCode = AI_DEBUG_PERCEPTION_STATE_CODES[rec.state] ?? 0;
+      const hasLkp = Boolean(rec.lastKnownPosition);
+      if (snapshotBuffer.pushPerceptionCone(
+        rec.x, rec.y, rec.z,
+        rec.facingX, rec.facingZ,
+        rec.sightRangeMeters * fogVis,
+        rec.fovCosHalf,
+        stateCode,
+        rec.awareness,
+        hasLkp,
+        hasLkp ? rec.lastKnownPosition.x : 0,
+        hasLkp ? rec.lastKnownPosition.z : 0
+      )) {
+        written += 1;
+      }
+    }
+    for (let i = 0; i < pendingSounds.length; i += 1) {
+      const s = pendingSounds[i];
+      const catCode = AI_DEBUG_SOUND_CATEGORY_CODES[s.category] ?? 0;
+      if (snapshotBuffer.pushSoundRipple(s.x, s.y, s.z, s.radiusMeters, s.loudness, catCode, 0)) {
+        written += 1;
+      }
+    }
+    if (Array.isArray(safeZoneDescriptors)) {
+      for (let i = 0; i < safeZoneDescriptors.length; i += 1) {
+        const z = safeZoneDescriptors[i];
+        if (!z) continue;
+        if (snapshotBuffer.pushSafeZone(
+          sanitizeFinite(z.centerX, 0),
+          sanitizeFinite(z.centerZ, 0),
+          Math.max(1, sanitizeFinite(z.radius, 10)),
+          sanitizeFinite(z.minY, 0),
+          sanitizeFinite(z.maxY, 4),
+          safeZoneBlockedCount
+        )) {
+          written += 1;
+        }
+      }
+    }
+    return written;
+  }
+
   function dispose() {
     disposed = true;
     agents.clear();
@@ -361,6 +412,7 @@ export function createAiPerceptionSystem({
     update,
     getAgentPerception,
     applyOriginShift,
+    exportDebugSnapshot,
     getDiagnostics,
     dispose,
   };

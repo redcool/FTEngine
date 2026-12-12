@@ -4,6 +4,8 @@
 //   2. 内环主攻槽（持令牌者切入出招）+ 外环威慑徘徊槽（未持令牌者均匀分布横移威慑，绝不挤成一团）；
 //   3. 圆桌硬防呆：内置 postHitCooldownSeconds（玩家受击/翻滚结束后的令牌冷却窗），杜绝外圈怪 1 帧零间隔补刀！
 
+import { AI_DEBUG_COMBAT_ROLE_CODES } from '../core/AiDebugSnapshotContract.js';
+
 export const COMBAT_TOKEN_POOLS = Object.freeze({
   MELEE: 'melee',
   RANGED: 'ranged',
@@ -218,6 +220,38 @@ export function createCombatTokenCoordinator({
     };
   }
 
+  function exportDebugSnapshot(snapshotBuffer, assignedSlots = [], targetPos = [0, 0, 0], agentPositionsById = null) {
+    if (!snapshotBuffer || !snapshotBuffer.debugEnabled || disposed || !assignedSlots) return 0;
+    const slotList = assignedSlots instanceof Map ? Array.from(assignedSlots.values()) : assignedSlots;
+    if (!Array.isArray(slotList)) return 0;
+    const tx = sanitizeFinite(targetPos?.x ?? targetPos?.[0], 0);
+    const tz = sanitizeFinite(targetPos?.z ?? targetPos?.[2], 0);
+    let written = 0;
+    for (let i = 0; i < slotList.length; i += 1) {
+      const s = slotList[i];
+      if (!s) continue;
+      const aPos = agentPositionsById && typeof agentPositionsById.get === 'function' ? agentPositionsById.get(s.agentId) : null;
+      const ax = sanitizeFinite(aPos?.x ?? s.slotX, s.slotX);
+      const az = sanitizeFinite(aPos?.z ?? s.slotZ, s.slotZ);
+      const roleCode = AI_DEBUG_COMBAT_ROLE_CODES[s.role] ?? 1;
+      const isMelee = meleeHolders.has(s.agentId);
+      const isRanged = rangedHolders.has(s.agentId);
+      const poolCode = isRanged ? 1 : 0;
+      if (snapshotBuffer.pushCombatSlot(
+        ax, az,
+        sanitizeFinite(s.slotX, ax), sanitizeFinite(s.slotZ, az),
+        tx, tz,
+        roleCode,
+        isMelee || isRanged,
+        poolCode,
+        postHitCooldownRemaining
+      )) {
+        written += 1;
+      }
+    }
+    return written;
+  }
+
   function dispose() {
     disposed = true;
     meleeHolders.clear();
@@ -232,6 +266,7 @@ export function createCombatTokenCoordinator({
     hasToken,
     assignRingSlots,
     applyOriginShift,
+    exportDebugSnapshot,
     getDiagnostics,
     dispose,
   };

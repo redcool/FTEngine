@@ -4,6 +4,8 @@
 //   2. 确定性错峰相位分配（避免同帧集中触发中远环更新导致帧峰抖动）；
 //   3. 零 GC 直连 L1 profiler/（window.__ftProfiler.getSnapshot().ai），汇总 activeCount、lodBuckets、activeTokenHolders、maxTokens、stuckRecoveries、flowFieldRebuildMs。
 
+import { AI_DEBUG_LOD_BUCKET_CODES } from '../core/AiDebugSnapshotContract.js';
+
 export const AI_LOD_BUCKETS = Object.freeze({
   NEAR: 'near',
   MID: 'mid',
@@ -188,6 +190,22 @@ export function createAiLodScheduler({
     };
   }
 
+  function exportDebugSnapshot(snapshotBuffer, playerPos = [0, 0, 0]) {
+    if (!snapshotBuffer || !snapshotBuffer.debugEnabled || disposed) return 0;
+    const px = sanitizeFinite(playerPos?.x ?? playerPos?.[0], 0);
+    const pz = sanitizeFinite(playerPos?.z ?? playerPos?.[2], 0);
+    let written = 0;
+    for (const rec of agents.values()) {
+      const bucketCode = AI_DEBUG_LOD_BUCKET_CODES[rec.bucket] ?? 2;
+      const tickRateHz = bucketCode === 0 ? 60 : bucketCode === 1 ? 1 / midInt : 1 / farInt;
+      const dist = Math.hypot(rec.x - px, rec.z - pz);
+      if (snapshotBuffer.pushLodState(rec.x, rec.z, bucketCode, rec.dormant, tickRateHz, dist)) {
+        written += 1;
+      }
+    }
+    return written;
+  }
+
   function dispose() {
     disposed = true;
     agents.clear();
@@ -199,6 +217,7 @@ export function createAiLodScheduler({
     setAgentPosition,
     update,
     applyOriginShift,
+    exportDebugSnapshot,
     getDiagnostics,
     dispose,
   };
