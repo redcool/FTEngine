@@ -1,4 +1,4 @@
-// FtWorldRenderPipeline.js — FTEngine v0.1.2.0 全栈统一运行期门面（唯一渲染 L3 白名单）。
+// FtWorldRenderPipeline.js — FTEngine v0.1.10.0 全栈统一运行期门面（唯一渲染 L3 白名单）。
 // Stage R3A 正式全量并轨：
 //   - Stage R2 底座：EngineEventBus + FtProfiler (6 组零 GC) + QualityController / DynamicResolutionScaler (预分配 0 重建) + GraphicsCapabilityProbe 失上下文自愈（自动重载 WarFog & SharedVfxPool）；
 //   - Stage R3A 渲染增强：HybridForwardNormalPass (Slim/Half-Res RG8) + SpotShadowAtlas + DualParaboloidPointShadow + ToneMapping (GTTone/ACES/Lottes) + AntiAliasing (EdgeLumaAA/TAA + DRS 满屏上采样) + terrainTextureMode(splat4_orm/rvt)。
@@ -593,9 +593,12 @@ export function createFtWorldRenderPipeline({
   }
 
   function getPassTextureUnits() {
-    // Post Pass 复用独立全屏槽位：SceneColor + BloomMip + GTAO/Depth + 256x16 Strip LUT (+ Optional History/SSPR) <= 6 <= 16
+    // Post Pass 复用独立全屏槽位：SceneColor + Depth + 可选 256x16 Strip LUT (+ Optional Bloom/GTAO/SSPR) <= 6 <= 16
+    const toneState = toneMapping.getState();
+    const cg = toneState.colorGrading || {};
     const postUnits =
-      3 + // SceneColor + Depth + ColorGrading 256x16 LUT
+      2 + // SceneColor + Depth
+      (cg.lutEnabled && cg.lutMemoryBytes > 0 ? 1 : 0) +
       (simpleBloomPass.getDiagnostics().bloomEnabled ? 1 : 0) +
       (gtaoLitePass.getDiagnostics().gtaoActive ? 1 : 0) +
       (ssprPass.getDiagnostics().ssprMode === 'webgpu_arbitrary_plane' ? 1 : 0);
@@ -615,10 +618,13 @@ export function createFtWorldRenderPipeline({
       physics.getMemoryBytes() +
       hybridNormalPass.getDiagnostics().memoryBytes +
       spotShadowAtlas.getDiagnostics().memoryBytes +
+      (toneMapping.getState().colorGrading?.lutMemoryBytes || 0) +
       gtaoLitePass.getDiagnostics().memoryBytes +
       simpleBloomPass.getDiagnostics().memoryBytes +
+      simpleDofPass.getDiagnostics().memoryBytes +
       ssprPass.getDiagnostics().memoryBytes +
       (oceanWaterSystem && typeof oceanWaterSystem.getMemoryBytes === 'function' ? oceanWaterSystem.getMemoryBytes() : 0) +
+      (foliageWindSystem && typeof foliageWindSystem.getMemoryBytes === 'function' ? foliageWindSystem.getMemoryBytes() : 0) +
       (shellFurRenderer && typeof shellFurRenderer.getMemoryBytes === 'function' ? shellFurRenderer.getMemoryBytes() : 0) +
       (sixCoreVfxSystem && typeof sixCoreVfxSystem.getMemoryBytes === 'function' ? sixCoreVfxSystem.getMemoryBytes() : 0) +
       (sdfTextRenderer ? sdfTextRenderer.getDiagnostics().atlasBytes : 0)
@@ -636,7 +642,7 @@ export function createFtWorldRenderPipeline({
     );
     const activePreset = qualityController.getActivePreset();
     return {
-      pipelineVersion: '0.1.9.1',
+      pipelineVersion: '0.1.10.0',
       frameCount,
       activeTextureUnits,
       passTextureUnits,

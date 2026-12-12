@@ -1,6 +1,6 @@
 {
   "name": "ft-engine",
-  "version": "0.1.9.1",
+  "version": "0.1.10.0",
   "description": "宽基组件化 Three.js 轻 3A 引擎构件库（13 Domain + Plugins 总体架构，WebGL2 保底 + WebGPU 增强双轨，运行期与开发期严格物理隔离）",
   "type": "module",
   "main": "./index.js",
@@ -10,6 +10,7 @@
     "./profiler": "./profiler/index.js",
     "./quality": "./quality/index.js",
     "./rendering": "./rendering/index.js",
+    "./rendering/common": "./rendering/common/index.js",
     "./rendering/device": "./rendering/device/index.js",
     "./rendering/post-process": "./rendering/post-process/index.js",
     "./rendering/pipeline": "./rendering/pipeline/index.js",
@@ -17,6 +18,7 @@
     "./animation": "./animation/index.js",
     "./ai": "./ai/index.js",
     "./world": "./world/index.js",
+    "./world/camera": "./world/camera/index.js",
     "./audio": "./audio/index.js",
     "./network": "./network/index.js",
     "./input": "./input/index.js",

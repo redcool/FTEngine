@@ -1,4 +1,6 @@
-// ToneMapping.js — L2 渲染域三档电影级色调映射 + 零额外 Pass ColorGrading 256×16 Strip LUT（FTEngine v0.1.8.0 Phase I-3）。
+// ToneMapping.js — L2 渲染域三档电影级色调映射 + 零额外 Pass ColorGrading 256×16 Strip LUT（FTEngine v0.1.10.0 Phase J-3A）。
+import { clampDrsUv, computeDrsSubrectLayout } from '../common/DrsViewportAndUvMath.js';
+import { GLSL300_COMMON_LUMA_SMOOTHSTEP_SNIPPET } from '../common/GlslWgslCommonSnippets.js';
 // 核心能力：
 //   1. 支持 ACESFilm / GTTone（Uchimura 2017 废土暖色调默认推荐，高亮不偏黄发灰）/ Lottes（AMD）三档算子；
 //   2. 零额外 Pass、零额外 RT 并入 256×16 3D Strip LUT ColorGrading（锁定 CLAMP_TO_EDGE + LINEAR、无 Mip、AF=1，归属独立 Post Pass 不挤占 Forward 16 槽）；
@@ -507,6 +509,7 @@ export function createToneMappingController({
   initialPreset = TONE_MAP_PRESETS.STEEL_VILLAGE_DAWN,
   initialLutPresetId = null,
   lutIntensity = 0.9,
+  lutEnabled = true,
 } = {}) {
   const clone = (p) => ({
     id: String(p?.id || 'custom'),
@@ -533,7 +536,7 @@ export function createToneMappingController({
   let lutTransitionDuration = 0;
   let lutTransitionElapsed = 0;
   let lutTransitioning = false;
-  let activeLutIntensity = clamp01(Number(lutIntensity) ?? 0.9);
+  let activeLutIntensity = lutEnabled === false ? 0.0 : clamp01(Number(lutIntensity) ?? 0.9);
   const lutCache = new Map();
 
   function getOrBuildProceduralLut(presetId) {
@@ -544,7 +547,10 @@ export function createToneMappingController({
     return lutCache.get(key);
   }
 
-  getOrBuildProceduralLut(activeLutId);
+  // 仅当启用 LUT 且强度 > 0 时按需构建，lutEnabled: false 或 lutIntensity === 0 严格 0 VRAM
+  if (activeLutIntensity > 1e-4) {
+    getOrBuildProceduralLut(activeLutId);
+  }
 
   function resolvePreset(presetOrId) {
     if (typeof presetOrId === 'string') {
@@ -674,6 +680,8 @@ export function createToneMappingController({
         mergedIntoToneMappingPass: true,
         extraPasses: 0,
         extraRenderTargets: 0,
+        lutEnabled: activeLutIntensity > 1e-4,
+        lutMemoryBytes: Array.from(lutCache.values()).reduce((sum, item) => sum + (item?.byteLength || 0), 0),
         activeLutId,
         targetLutId,
         lutBlend,
@@ -735,8 +743,10 @@ export function createToneMappingController({
     update,
     evaluateRgb: evaluateWithActiveLut,
     getState,
+    clampDrsUv,
+    computeDrsSubrectLayout,
     shaders: {
-      glsl300: GLSL300_TONEMAPPING_SNIPPET,
+      glsl300: `${GLSL300_COMMON_LUMA_SMOOTHSTEP_SNIPPET}\n${GLSL300_TONEMAPPING_SNIPPET}`,
       wgsl: WGSL_TONEMAPPING_SNIPPET,
     },
   };

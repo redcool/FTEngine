@@ -304,6 +304,7 @@ export function createSdfTextRenderer({
   THREE = null,
   scene = null,
   eventBus = null,
+  enabled = true,
   maxGlyphInstances = 1024,
   atlasWidth = SDF_ATLAS_DEFAULTS.width,
   atlasHeight = SDF_ATLAS_DEFAULTS.height,
@@ -315,27 +316,19 @@ export function createSdfTextRenderer({
   fogVisibilityResolver = null,
   glyphMaskRasterizer = null,
 } = {}) {
+  let passEnabled = Boolean(enabled);
   const capacity = Math.max(32, Math.trunc(Number(maxGlyphInstances) || 1024));
   const rasterizer = glyphMaskRasterizer || createBrowserCanvasGlyphRasterizer() || rasterizeGlyphFallbackMask;
 
-  const atlasManager = createDynamicSdfAtlasManager({
-    atlasWidth,
-    atlasHeight,
-    cellWidth,
-    cellHeight,
-    spread,
-    prewarmChars,
-    glyphMaskRasterizer: rasterizer,
-  });
-
-  // 固定上限预分配实例缓冲（每帧原地复写，0 GC 堆分配，1 DrawCall）
-  const originPosArr = new Float32Array(capacity * 3);
-  const localOffsetScaleArr = new Float32Array(capacity * 4);
-  const atlasUvRectArr = new Float32Array(capacity * 4);
-  const colorAlphaArr = new Float32Array(capacity * 4);
-  const styleParamsArr = new Float32Array(capacity * 4);
-  const basisRightArr = new Float32Array(capacity * 3);
-  const basisUpArr = new Float32Array(capacity * 3);
+  // enabled: false 时严格 0 图集/缓冲分配（0 VRAM / 0 DC）；启用时一次性分配，4 轮切档 0 重建
+  let atlasManager = null;
+  let originPosArr = null;
+  let localOffsetScaleArr = null;
+  let atlasUvRectArr = null;
+  let colorAlphaArr = null;
+  let styleParamsArr = null;
+  let basisRightArr = null;
+  let basisUpArr = null;
 
   const items = new Map();
   let activeInstanceCount = 0;
@@ -348,80 +341,113 @@ export function createSdfTextRenderer({
   let totalOriginShift = [0, 0, 0];
   let disposed = false;
 
-  // 可选挂载真实 Three.js InstancedBufferGeometry + R8 DataTexture（1 DrawCall，0 纹理重建）
   let threeMesh = null;
   let threeGeometry = null;
   let threeMaterial = null;
   let threeAtlasTexture = null;
   const threeAttrs = {};
 
-  if (THREE && typeof THREE.InstancedBufferGeometry === 'function' && typeof THREE.Mesh === 'function') {
-    const baseQuad = new THREE.PlaneGeometry(1, 1);
-    threeGeometry = new THREE.InstancedBufferGeometry();
-    threeGeometry.index = baseQuad.index;
-    threeGeometry.attributes.position = baseQuad.attributes.position;
-    threeGeometry.attributes.uv = baseQuad.attributes.uv;
-    baseQuad.dispose();
-
-    const addInstAttr = (name, arr, itemSize) => {
-      const attr = new THREE.InstancedBufferAttribute(arr, itemSize);
-      if (typeof attr.setUsage === 'function' && THREE.DynamicDrawUsage !== undefined) {
-        attr.setUsage(THREE.DynamicDrawUsage);
-      }
-      threeGeometry.setAttribute(name, attr);
-      threeAttrs[name] = attr;
-    };
-
-    addInstAttr('aOriginPos', originPosArr, 3);
-    addInstAttr('aLocalOffsetScale', localOffsetScaleArr, 4);
-    addInstAttr('aAtlasUvRect', atlasUvRectArr, 4);
-    addInstAttr('aColorAlpha', colorAlphaArr, 4);
-    addInstAttr('aStyleParams', styleParamsArr, 4);
-    addInstAttr('aBasisRight', basisRightArr, 3);
-    addInstAttr('aBasisUp', basisUpArr, 3);
-    threeGeometry.instanceCount = 0;
-
-    // 512×512 R8 单通道动态图集（262,144 B = 256 KB），严格 unpackAlignment = 1 + 无 Mip + AF=1
-    const format = THREE.RedFormat ?? THREE.LuminanceFormat;
-    threeAtlasTexture = new THREE.DataTexture(
-      atlasManager.atlasData,
-      atlasManager.getDiagnostics().atlasWidth,
-      atlasManager.getDiagnostics().atlasHeight,
-      format,
-      THREE.UnsignedByteType
-    );
-    threeAtlasTexture.wrapS = THREE.ClampToEdgeWrapping;
-    threeAtlasTexture.wrapT = THREE.ClampToEdgeWrapping;
-    threeAtlasTexture.minFilter = THREE.LinearFilter;
-    threeAtlasTexture.magFilter = THREE.LinearFilter;
-    threeAtlasTexture.generateMipmaps = false;
-    threeAtlasTexture.unpackAlignment = 1; // WebGL2 R8 硬契约
-    threeAtlasTexture.anisotropy = 1;
-    threeAtlasTexture.needsUpdate = true;
-
-    threeMaterial = new THREE.ShaderMaterial({
-      transparent: true,
-      depthTest: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      uniforms: {
-        uSdfAtlas: { value: threeAtlasTexture },
-        uOutlineColor: {
-          value: new THREE.Vector3(outlineColor[0] ?? 0.05, outlineColor[1] ?? 0.07, outlineColor[2] ?? 0.1),
-        },
-        uCameraRight: { value: new THREE.Vector3(1, 0, 0) },
-        uCameraUp: { value: new THREE.Vector3(0, 1, 0) },
-      },
-      vertexShader: THREE_SDF_TEXT_VERT,
-      fragmentShader: THREE_SDF_TEXT_FRAG,
+  function ensureAllocatedOnce() {
+    if (atlasManager || disposed) return;
+    atlasManager = createDynamicSdfAtlasManager({
+      atlasWidth,
+      atlasHeight,
+      cellWidth,
+      cellHeight,
+      spread,
+      prewarmChars,
+      glyphMaskRasterizer: rasterizer,
     });
+    originPosArr = new Float32Array(capacity * 3);
+    localOffsetScaleArr = new Float32Array(capacity * 4);
+    atlasUvRectArr = new Float32Array(capacity * 4);
+    colorAlphaArr = new Float32Array(capacity * 4);
+    styleParamsArr = new Float32Array(capacity * 4);
+    basisRightArr = new Float32Array(capacity * 3);
+    basisUpArr = new Float32Array(capacity * 3);
 
-    threeMesh = new THREE.Mesh(threeGeometry, threeMaterial);
-    threeMesh.name = 'FtSdfTextInstancedMesh';
-    threeMesh.frustumCulled = false;
-    if (scene && typeof scene.add === 'function') {
-      scene.add(threeMesh);
+    if (THREE && typeof THREE.InstancedBufferGeometry === 'function' && typeof THREE.Mesh === 'function') {
+      const baseQuad = new THREE.PlaneGeometry(1, 1);
+      threeGeometry = new THREE.InstancedBufferGeometry();
+      threeGeometry.index = baseQuad.index;
+      threeGeometry.attributes.position = baseQuad.attributes.position;
+      threeGeometry.attributes.uv = baseQuad.attributes.uv;
+      baseQuad.dispose();
+
+      const addInstAttr = (name, arr, itemSize) => {
+        const attr = new THREE.InstancedBufferAttribute(arr, itemSize);
+        if (typeof attr.setUsage === 'function' && THREE.DynamicDrawUsage !== undefined) {
+          attr.setUsage(THREE.DynamicDrawUsage);
+        }
+        threeGeometry.setAttribute(name, attr);
+        threeAttrs[name] = attr;
+      };
+
+      addInstAttr('aOriginPos', originPosArr, 3);
+      addInstAttr('aLocalOffsetScale', localOffsetScaleArr, 4);
+      addInstAttr('aAtlasUvRect', atlasUvRectArr, 4);
+      addInstAttr('aColorAlpha', colorAlphaArr, 4);
+      addInstAttr('aStyleParams', styleParamsArr, 4);
+      addInstAttr('aBasisRight', basisRightArr, 3);
+      addInstAttr('aBasisUp', basisUpArr, 3);
+      threeGeometry.instanceCount = 0;
+
+      const format = THREE.RedFormat ?? THREE.LuminanceFormat;
+      threeAtlasTexture = new THREE.DataTexture(
+        atlasManager.atlasData,
+        atlasManager.getDiagnostics().atlasWidth,
+        atlasManager.getDiagnostics().atlasHeight,
+        format,
+        THREE.UnsignedByteType
+      );
+      threeAtlasTexture.wrapS = THREE.ClampToEdgeWrapping;
+      threeAtlasTexture.wrapT = THREE.ClampToEdgeWrapping;
+      threeAtlasTexture.minFilter = THREE.LinearFilter;
+      threeAtlasTexture.magFilter = THREE.LinearFilter;
+      threeAtlasTexture.generateMipmaps = false;
+      threeAtlasTexture.unpackAlignment = 1;
+      threeAtlasTexture.anisotropy = 1;
+      threeAtlasTexture.needsUpdate = true;
+
+      threeMaterial = new THREE.ShaderMaterial({
+        transparent: true,
+        depthTest: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        uniforms: {
+          uSdfAtlas: { value: threeAtlasTexture },
+          uOutlineColor: {
+            value: new THREE.Vector3(outlineColor[0] ?? 0.05, outlineColor[1] ?? 0.07, outlineColor[2] ?? 0.1),
+          },
+          uCameraRight: { value: new THREE.Vector3(1, 0, 0) },
+          uCameraUp: { value: new THREE.Vector3(0, 1, 0) },
+        },
+        vertexShader: THREE_SDF_TEXT_VERT,
+        fragmentShader: THREE_SDF_TEXT_FRAG,
+      });
+
+      threeMesh = new THREE.Mesh(threeGeometry, threeMaterial);
+      threeMesh.name = 'FtSdfTextInstancedMesh';
+      threeMesh.frustumCulled = false;
+      if (scene && typeof scene.add === 'function') {
+        scene.add(threeMesh);
+      }
     }
+  }
+
+  if (passEnabled) {
+    ensureAllocatedOnce();
+  }
+
+  function setEnabled(flag) {
+    passEnabled = Boolean(flag);
+    if (passEnabled) ensureAllocatedOnce();
+    if (threeMesh) threeMesh.visible = passEnabled;
+    if (!passEnabled) {
+      activeInstanceCount = 0;
+      lastDrawCalls = 0;
+    }
+    return getDiagnostics();
   }
 
   // 自动订阅失上下文恢复（graphics:context_restored）：原地重建图集，显存严格 +0/+0
@@ -433,7 +459,7 @@ export function createSdfTextRenderer({
   }
 
   function handleContextRestored() {
-    if (disposed) return { geometriesDelta: 0, texturesDelta: 0, rebuildCount: 0 };
+    if (disposed || !atlasManager) return { geometriesDelta: 0, texturesDelta: 0, rebuildCount: 0 };
     atlasManager.resetForContextRestore({ rewarmChars: prewarmChars, rasterizer });
     contextRestoredCount += 1;
     if (threeAtlasTexture) {
@@ -533,7 +559,11 @@ export function createSdfTextRenderer({
     glTexture = null,
     renderer = null,
   } = {}) {
-    if (disposed) return getDiagnostics();
+    if (disposed || !passEnabled || !atlasManager) {
+      activeInstanceCount = 0;
+      lastDrawCalls = 0;
+      return getDiagnostics();
+    }
     atlasManager.beginFrame(frameId);
 
     const camPos = cameraPosition
@@ -668,9 +698,29 @@ export function createSdfTextRenderer({
   }
 
   function getDiagnostics() {
-    const atlasDiag = atlasManager.getDiagnostics();
+    const atlasDiag = atlasManager
+      ? atlasManager.getDiagnostics()
+      : {
+          atlasWidth: 0,
+          atlasHeight: 0,
+          cellWidth: 0,
+          cellHeight: 0,
+          slotWidthAligned4px: true,
+          unpackAlignment: 1,
+          atlasBytes: 0,
+          maxSlots: 0,
+          activeGlyphCount: 0,
+          atlasOccupancy: 0,
+          currentFrame: 0,
+          lruEvictions: 0,
+          backpressureSkips: 0,
+          totalUploads: 0,
+          rebuildCount: 0,
+        };
     return {
       ...atlasDiag,
+      enabled: !disposed && passEnabled,
+      memoryBytes: atlasDiag.atlasBytes,
       capacity,
       itemCount: items.size,
       activeInstanceCount,
@@ -705,9 +755,10 @@ export function createSdfTextRenderer({
   }
 
   return {
-    atlasManager,
-    mesh: threeMesh,
-    atlasTexture: threeAtlasTexture,
+    get atlasManager() { return atlasManager; },
+    get mesh() { return threeMesh; },
+    get atlasTexture() { return threeAtlasTexture; },
+    setEnabled,
     upsertTextItem,
     removeTextItem,
     clearTextItems,

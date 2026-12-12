@@ -5,6 +5,8 @@
 //   3. 零 RT 重建（rtRebuildCount === 0），显存净增严格 +0/+0。
 
 import { QUALITY_TIERS } from '../../quality/QualityContracts.js';
+import { clampDrsUv, computeDrsSubrectLayout } from '../common/DrsViewportAndUvMath.js';
+import { GLSL300_COMMON_DRS_UV_CLAMP_SNIPPET, WGSL_COMMON_DRS_UV_CLAMP_SNIPPET } from '../common/GlslWgslCommonSnippets.js';
 
 export const DOF_MODES = Object.freeze({
   OFF: 'off',
@@ -65,8 +67,9 @@ uniform float uMaxBlurPixels;
 
 out vec4 fragColor;
 
+${GLSL300_COMMON_DRS_UV_CLAMP_SNIPPET}
 vec2 ftClampDrsUv(vec2 uv) {
-  return clamp(uv, uHalfTexel, max(uHalfTexel, uDrsUvMax - uHalfTexel));
+  return ftClampDrsUvWithBounds(uv, uHalfTexel, uDrsUvMax);
 }
 
 void main() {
@@ -108,8 +111,9 @@ void main() {
 `;
 
 export const WGSL_SIMPLE_DOF_SHADER = /* wgsl */ `
+${WGSL_COMMON_DRS_UV_CLAMP_SNIPPET}
 fn ftClampDofDrsUv(uv: vec2<f32>, halfTexel: vec2<f32>, drsUvMax: vec2<f32>) -> vec2<f32> {
-  return clamp(uv, halfTexel, max(halfTexel, drsUvMax - halfTexel));
+  return ftClampDrsUvWithBounds(uv, halfTexel, drsUvMax);
 }
 `;
 
@@ -118,6 +122,7 @@ fn ftClampDofDrsUv(uv: vec2<f32>, halfTexel: vec2<f32>, drsUvMax: vec2<f32>) -> 
  */
 export function createSimpleDofPass({
   qualityTier = QUALITY_TIERS.HIGH,
+  enabled = true,
   initialMode = DOF_MODES.OFF,
   isInCombat = false,
   focusDistance = 10.0,
@@ -126,6 +131,7 @@ export function createSimpleDofPass({
   drsScale = 1.0,
 } = {}) {
   let activeTier = DOF_TIER_TAPS[qualityTier] !== undefined ? qualityTier : QUALITY_TIERS.HIGH;
+  let passEnabled = Boolean(enabled);
   let requestedMode = Object.values(DOF_MODES).includes(initialMode) ? initialMode : DOF_MODES.OFF;
   let combatActive = Boolean(isInCombat);
   let curFocusDistance = Math.max(0.5, Number(focusDistance) || 10.0);
@@ -137,7 +143,7 @@ export function createSimpleDofPass({
   let disposed = false;
 
   function resolveEffectiveState() {
-    if (disposed) return { active: false, mode: DOF_MODES.OFF, taps: 0, blockedByCombat: false };
+    if (disposed || !passEnabled) return { active: false, mode: DOF_MODES.OFF, taps: 0, blockedByCombat: false };
     const tierTaps = DOF_TIER_TAPS[activeTier] ?? 4;
     if (tierTaps <= 0 || requestedMode === DOF_MODES.OFF) {
       return { active: false, mode: DOF_MODES.OFF, taps: 0, blockedByCombat: false };
@@ -245,8 +251,16 @@ export function createSimpleDofPass({
     requestedMode = DOF_MODES.OFF;
   }
 
+  function setEnabled(flag) {
+    passEnabled = Boolean(flag);
+    return getDiagnostics();
+  }
+
   return {
+    setEnabled,
     setCombatState,
+    clampDrsUv: (u, v, halfTexel, drsUvMax) => clampDrsUv(u, v, halfTexel, drsUvMax),
+    computeDrsLayout: (opts) => computeDrsSubrectLayout({ drsScale: currentDrsScale, ...opts }),
     setMode,
     enterOpticsScopeMode,
     enterCutsceneMode,

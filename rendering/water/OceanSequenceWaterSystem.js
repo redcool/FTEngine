@@ -511,12 +511,13 @@ export function createOceanSequenceWaterSystem({
   function getDiagnostics() {
     return {
       enabled: isEnabled,
-      mode,
+      mode: isEnabled ? mode : 'disabled',
       noCommercial: Boolean(noCommercial),
       spatialSizeMeters,
       loopPeriodSeconds,
       waterTextureUnits: getWaterTextureUnitCount(),
       forwardTextureSlotDelta: 0,
+      drawCalls: isEnabled ? 1 : 0,
       memoryBytes: getMemoryBytes(),
       loadedMeta: loadedMeta ? { ...loadedMeta } : null,
       fetchAttemptCount,

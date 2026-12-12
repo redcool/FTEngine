@@ -194,18 +194,25 @@ fn applyGpuGems2TreeWind(
  * 创建植被草浪、全员踩草回弹与 GPU Gems 2 四频树风统一控制器。
  */
 export function createFoliageWindAndGrassSystem({
+  enabled = true,
   interactiveField = null,
   fieldSizeMeters = 64,
   fieldResolution = 128,
   windDir = [0.85, 0.52],
   windStrength = 0.65,
 } = {}) {
+  let passEnabled = Boolean(enabled);
   const ownsField = !interactiveField;
-  const trampleField = interactiveField || createLocalInteractiveField2D({
-    kernel: INTERACTIVE_FIELD_KERNELS.SPRING_DECAY,
-    resolution: fieldResolution,
-    worldSpanMeters: fieldSizeMeters,
-  });
+  let trampleField = interactiveField || null;
+
+  function ensureFieldOnce() {
+    if (trampleField || disposed) return;
+    trampleField = createLocalInteractiveField2D({
+      kernel: INTERACTIVE_FIELD_KERNELS.SPRING_DECAY,
+      resolution: fieldResolution,
+      worldSpanMeters: fieldSizeMeters,
+    });
+  }
 
   let curWindX = sanitizeFinite(windDir[0], 0.85);
   let curWindZ = sanitizeFinite(windDir[1], 0.52);
@@ -216,18 +223,36 @@ export function createFoliageWindAndGrassSystem({
   let totalTrampleStamps = 0;
   let disposed = false;
 
-  function setWind(dirX, dirZ, strength) {
-    const len = Math.hypot(dirX, dirZ) || 1;
-    curWindX = dirX / len;
-    curWindZ = dirZ / len;
-    curWindStrength = Math.max(0, sanitizeFinite(strength, curWindStrength));
+  if (passEnabled) {
+    ensureFieldOnce();
+  }
+
+  function setEnabled(flag) {
+    passEnabled = Boolean(flag);
+    if (passEnabled) ensureFieldOnce();
+    return getDiagnostics();
+  }
+
+  function setWind(dirXOrObj, dirZ, strength) {
+    let dx = dirXOrObj;
+    let dz = dirZ;
+    let str = strength;
+    if (dirXOrObj && typeof dirXOrObj === 'object') {
+      dx = dirXOrObj.dirX ?? dirXOrObj.x ?? curWindX;
+      dz = dirXOrObj.dirZ ?? dirXOrObj.z ?? curWindZ;
+      str = dirXOrObj.strength ?? curWindStrength;
+    }
+    const len = Math.hypot(dx, dz) || 1;
+    curWindX = dx / len;
+    curWindZ = dz / len;
+    curWindStrength = Math.max(0, sanitizeFinite(str, curWindStrength));
   }
 
   /**
    * 批量写入全员踩草印记（支持主角 + 3 队友 + 71 骨机甲 + 怪群同步踩踏）。
    */
   function stampSquadTrampling(actors = []) {
-    if (disposed || !Array.isArray(actors)) return 0;
+    if (disposed || !passEnabled || !trampleField || !Array.isArray(actors)) return 0;
     let count = 0;
     for (let i = 0; i < actors.length; i += 1) {
       const a = actors[i];
@@ -250,12 +275,12 @@ export function createFoliageWindAndGrassSystem({
   }
 
   function update(deltaSeconds = 1 / 60, centerWorldX = 0, centerWorldZ = 0) {
-    if (disposed) return;
+    if (disposed || !passEnabled) return;
     const dt = Math.max(0, sanitizeFinite(deltaSeconds, 1 / 60));
     elapsedSeconds += dt;
-    if (typeof trampleField.update === 'function') {
+    if (trampleField && typeof trampleField.update === 'function') {
       trampleField.update(dt, { centerX: centerWorldX, centerZ: centerWorldZ });
-    } else if (typeof trampleField.step === 'function') {
+    } else if (trampleField && typeof trampleField.step === 'function') {
       trampleField.step(dt, centerWorldX, centerWorldZ);
     }
   }
@@ -263,7 +288,7 @@ export function createFoliageWindAndGrassSystem({
   function applyOriginShift(dx, dy, dz) {
     originAccumX += sanitizeFinite(dx, 0);
     originAccumZ += sanitizeFinite(dz, 0);
-    if (ownsField && typeof trampleField.applyOriginShift === 'function') {
+    if (ownsField && trampleField && typeof trampleField.applyOriginShift === 'function') {
       trampleField.applyOriginShift(dx, dy, dz);
     }
   }
@@ -283,7 +308,7 @@ export function createFoliageWindAndGrassSystem({
     let trampleMag = 0;
     let trampleDirX = 0;
     let trampleDirZ = 0;
-    if (typeof trampleField.sampleAtWorld === 'function') {
+    if (passEnabled && trampleField && typeof trampleField.sampleAtWorld === 'function') {
       const s = trampleField.sampleAtWorld(localX, localZ);
       trampleDirX = sanitizeFinite(s?.r ?? s?.dirX ?? 0, 0);
       trampleDirZ = sanitizeFinite(s?.g ?? s?.dirZ ?? 0, 0);
@@ -311,14 +336,23 @@ export function createFoliageWindAndGrassSystem({
     });
   }
 
+  function getMemoryBytes() {
+    if (disposed || !trampleField) return 0;
+    if (typeof trampleField.getMemoryBytes === 'function') return trampleField.getMemoryBytes();
+    return trampleField.getDiagnostics?.()?.memoryBytes ?? trampleField.getDiagnostics?.()?.totalMemoryBytes ?? 0;
+  }
+
   function getDiagnostics() {
     return {
+      enabled: !disposed && passEnabled,
+      drawCalls: !disposed && passEnabled ? 1 : 0,
+      memoryBytes: getMemoryBytes(),
       windDir: [curWindX, curWindZ],
       windStrength: curWindStrength,
       elapsedSeconds,
       totalTrampleStamps,
       originAccum: [originAccumX, originAccumZ],
-      fieldDiagnostics: typeof trampleField.getDiagnostics === 'function' ? trampleField.getDiagnostics() : null,
+      fieldDiagnostics: trampleField && typeof trampleField.getDiagnostics === 'function' ? trampleField.getDiagnostics() : null,
       disposed,
     };
   }
@@ -326,19 +360,21 @@ export function createFoliageWindAndGrassSystem({
   function dispose() {
     if (disposed) return;
     disposed = true;
-    if (ownsField && typeof trampleField.dispose === 'function') {
+    if (ownsField && trampleField && typeof trampleField.dispose === 'function') {
       trampleField.dispose();
     }
   }
 
   return {
-    trampleField,
+    get trampleField() { return trampleField; },
+    setEnabled,
     setWind,
     stampSquadTrampling,
     update,
     applyOriginShift,
     sampleGrassBendAt,
     sampleTreeVertexWind,
+    getMemoryBytes,
     getDiagnostics,
     dispose,
   };

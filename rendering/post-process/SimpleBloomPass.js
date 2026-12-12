@@ -7,6 +7,8 @@
 //   4. 4 级上限金字塔 RT 一次性预分配，Low↔Ultra + DRS 1.0↔0.75 + 失上下文恢复严守 rtRebuildCount === 0、显存净增 +0/+0。
 
 import { QUALITY_TIERS } from '../../quality/QualityContracts.js';
+import { clampDrsUv, computeDrsPyramidLayouts } from '../common/DrsViewportAndUvMath.js';
+import { WGSL_COMMON_DRS_UV_CLAMP_SNIPPET } from '../common/GlslWgslCommonSnippets.js';
 
 export const SIMPLE_BLOOM_MAX_LEVELS = 4;
 
@@ -57,81 +59,20 @@ export function computeSimpleBloomPyramid({
   drsScale = 1.0,
   activeLevels = SIMPLE_BLOOM_MAX_LEVELS,
 } = {}) {
-  const maxW = Math.max(1, Math.trunc(Number(maxWidth) || 1920));
-  const maxH = Math.max(1, Math.trunc(Number(maxHeight) || 1080));
-  const curW = Math.max(1, Math.min(maxW, Math.trunc(Number(baseWidth) || maxW)));
-  const curH = Math.max(1, Math.min(maxH, Math.trunc(Number(baseHeight) || maxH)));
-  const scale = clamp(Number(drsScale) || 1.0, 0.5, 1.0);
-  const levelsCount = clamp(Math.trunc(Number(activeLevels) || 0), 0, SIMPLE_BLOOM_MAX_LEVELS);
-
-  // 基础活动区：390 * 0.75 = 292.5 -> floor 292；844 * 0.75 = 633.0 -> 633
-  const baseActiveW = Math.max(1, Math.min(maxW, Math.floor(curW * scale)));
-  const baseActiveH = Math.max(1, Math.min(maxH, Math.floor(curH * scale)));
-  const baseHalfTexelU = 0.5 / maxW;
-  const baseHalfTexelV = 0.5 / maxH;
-  const baseDrsUvMaxU = baseActiveW / maxW;
-  const baseDrsUvMaxV = baseActiveH / maxH;
-
-  const levels = [];
-  let prevAllocW = maxW;
-  let prevAllocH = maxH;
-  let prevActiveW = baseActiveW;
-  let prevActiveH = baseActiveH;
-
-  for (let i = 0; i < SIMPLE_BLOOM_MAX_LEVELS; i += 1) {
-    const allocW = Math.max(1, Math.ceil(prevAllocW / 2));
-    const allocH = Math.max(1, Math.ceil(prevAllocH / 2));
-    const activeW = Math.max(1, Math.min(allocW, Math.floor(prevActiveW / 2)));
-    const activeH = Math.max(1, Math.min(allocH, Math.floor(prevActiveH / 2)));
-    const halfTexelU = 0.5 / allocW;
-    const halfTexelV = 0.5 / allocH;
-    const drsUvMaxU = activeW / allocW;
-    const drsUvMaxV = activeH / allocH;
-
-    levels.push({
-      level: i,
-      active: i < levelsCount,
-      allocWidth: allocW,
-      allocHeight: allocH,
-      viewport: { x: 0, y: 0, width: activeW, height: activeH },
-      halfTexel: { u: Number(halfTexelU.toFixed(6)), v: Number(halfTexelV.toFixed(6)) },
-      drsUvMax: { u: Number(drsUvMaxU.toFixed(6)), v: Number(drsUvMaxV.toFixed(6)) },
-      clampMax: {
-        u: Number(Math.max(halfTexelU, drsUvMaxU - halfTexelU).toFixed(6)),
-        v: Number(Math.max(halfTexelV, drsUvMaxV - halfTexelV).toFixed(6)),
-      },
-      byteLength: allocW * allocH * 8, // RGBA16F
-    });
-
-    prevAllocW = allocW;
-    prevAllocH = allocH;
-    prevActiveW = activeW;
-    prevActiveH = activeH;
-  }
-
-  return {
-    baseAllocWidth: maxW,
-    baseAllocHeight: maxH,
-    baseViewport: { x: 0, y: 0, width: baseActiveW, height: baseActiveH },
-    baseHalfTexel: { u: Number(baseHalfTexelU.toFixed(6)), v: Number(baseHalfTexelV.toFixed(6)) },
-    baseDrsUvMax: { u: Number(baseDrsUvMaxU.toFixed(6)), v: Number(baseDrsUvMaxV.toFixed(6)) },
-    activeLevels: levelsCount,
-    levels,
-  };
+  return computeDrsPyramidLayouts({
+    maxWidth,
+    maxHeight,
+    baseWidth,
+    baseHeight,
+    drsScale,
+    maxLevels: SIMPLE_BLOOM_MAX_LEVELS,
+    activeLevels,
+    bytesPerPixel: 8,
+  });
 }
 
-/**
- * 严格执行 clamp(uv, halfTexel, drsUvMax - halfTexel)，防止 4-tap SampleBox 在右/底边缘越界采样黑像素。
- */
 export function clampBloomDrsUv(u, v, halfTexel, drsUvMax) {
-  const minU = Math.max(0, Number(halfTexel?.u) || 0);
-  const minV = Math.max(0, Number(halfTexel?.v) || 0);
-  const maxU = Math.max(minU, (Number(drsUvMax?.u) || 1) - minU);
-  const maxV = Math.max(minV, (Number(drsUvMax?.v) || 1) - minV);
-  return {
-    u: Number(clamp(Number(u) || 0, minU, maxU).toFixed(6)),
-    v: Number(clamp(Number(v) || 0, minV, maxV).toFixed(6)),
-  };
+  return clampDrsUv(u, v, halfTexel, drsUvMax);
 }
 
 /**
@@ -295,8 +236,9 @@ struct BloomParams {
   bloomClamp: f32,
 };
 
+${WGSL_COMMON_DRS_UV_CLAMP_SNIPPET}
 fn ftClampBloomDrsUv(uv: vec2<f32>, halfTexel: vec2<f32>, drsUvMax: vec2<f32>) -> vec2<f32> {
-  return clamp(uv, halfTexel, max(halfTexel, drsUvMax - halfTexel));
+  return ftClampDrsUvWithBounds(uv, halfTexel, drsUvMax);
 }
 
 fn ftComposeBloomExplicit(sceneCol: vec3<f32>, bloomCol: vec3<f32>, intensity: f32, bloomClamp: f32) -> vec3<f32> {
@@ -313,6 +255,7 @@ export function createSimpleBloomPass({
   baseWidth = maxWidth,
   baseHeight = maxHeight,
   qualityTier = QUALITY_TIERS.HIGH,
+  enabled = true,
   stagePreset = SIMPLE_BLOOM_STAGE_PRESETS.STEELBONE_MORNING,
   drsScale = 1.0,
   prefersReducedMotion = false,
@@ -323,6 +266,7 @@ export function createSimpleBloomPass({
   let curBaseW = Math.max(1, Math.min(maxW, Math.trunc(Number(baseWidth) || maxW)));
   let curBaseH = Math.max(1, Math.min(maxH, Math.trunc(Number(baseHeight) || maxH)));
   let activeTier = SIMPLE_BLOOM_TIER_LEVELS[qualityTier] !== undefined ? qualityTier : QUALITY_TIERS.HIGH;
+  let passEnabled = Boolean(enabled);
   let currentDrsScale = clamp(Number(drsScale) || 1.0, 0.5, 1.0);
   let reducedMotion = Boolean(prefersReducedMotion);
   let manualLevelsOverride = null;
@@ -343,7 +287,7 @@ export function createSimpleBloomPass({
 
   let activePreset = clonePreset(stagePreset);
 
-  // 按上限尺寸一次性预分配 4 级降采样 + 4 级上采样金字塔 RT（绝不在运行期重建）
+  // 按需一次性预分配：enabled: false 时严格 0 RT / 0 VRAM；启用时按上限预分配 4 降 + 4 升永不重建
   const maxPyramid = computeSimpleBloomPyramid({
     maxWidth: maxW,
     maxHeight: maxH,
@@ -354,37 +298,52 @@ export function createSimpleBloomPass({
   });
 
   const preallocatedRts = [];
-  for (let i = 0; i < SIMPLE_BLOOM_MAX_LEVELS; i += 1) {
-    const lv = maxPyramid.levels[i];
-    const mk = (tag) =>
-      typeof renderTargetFactory === 'function'
-        ? renderTargetFactory(lv.allocWidth, lv.allocHeight, `bloom_${tag}_mip${i}`)
-        : {
-            label: `bloom_${tag}_mip${i}`,
-            width: lv.allocWidth,
-            height: lv.allocHeight,
-            format: 'RGBA16F',
-            byteLength: lv.byteLength,
-            disposed: false,
-            dispose() {
-              this.disposed = true;
-            },
-          };
-    preallocatedRts.push(mk('down'));
-    preallocatedRts.push(mk('up'));
-  }
-
-  const rtAllocationCount = preallocatedRts.length; // 8 张预分配（4 降 + 4 升）
+  let rtAllocationCount = 0;
   let rtRebuildCount = 0; // 硬红线：永远 0
   let contextRestoreCount = 0;
   let lastPassMs = 0;
   let disposed = false;
 
+  function ensureAllocatedOnce() {
+    if (preallocatedRts.length > 0 || disposed) return;
+    for (let i = 0; i < SIMPLE_BLOOM_MAX_LEVELS; i += 1) {
+      const lv = maxPyramid.levels[i];
+      const mk = (tag) =>
+        typeof renderTargetFactory === 'function'
+          ? renderTargetFactory(lv.allocWidth, lv.allocHeight, `bloom_${tag}_mip${i}`)
+          : {
+              label: `bloom_${tag}_mip${i}`,
+              width: lv.allocWidth,
+              height: lv.allocHeight,
+              format: 'RGBA16F',
+              byteLength: lv.byteLength,
+              disposed: false,
+              dispose() {
+                this.disposed = true;
+              },
+            };
+      preallocatedRts.push(mk('down'));
+      preallocatedRts.push(mk('up'));
+    }
+    rtAllocationCount = preallocatedRts.length;
+  }
+
+  if (passEnabled) {
+    ensureAllocatedOnce();
+  }
+
   function resolveActiveLevels() {
+    if (!passEnabled) return 0;
     if (manualLevelsOverride !== null) {
       return clamp(Math.trunc(manualLevelsOverride), 0, SIMPLE_BLOOM_MAX_LEVELS);
     }
     return SIMPLE_BLOOM_TIER_LEVELS[activeTier] ?? SIMPLE_BLOOM_MAX_LEVELS;
+  }
+
+  function setEnabled(nextEnabled) {
+    passEnabled = Boolean(nextEnabled);
+    if (passEnabled) ensureAllocatedOnce();
+    return getDiagnostics();
   }
 
   function setQualityTier(tier) {
@@ -517,6 +476,7 @@ export function createSimpleBloomPass({
   }
 
   return {
+    setEnabled,
     setQualityTier,
     setActiveLevels,
     setStagePreset,

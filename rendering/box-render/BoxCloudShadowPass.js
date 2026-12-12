@@ -99,18 +99,25 @@ fn evalGlobalCloudShadowFactor(
  * 创建动态云影系统（全局 1-Tap 并入主平行光 + 可选局部雷暴云盒 + isInterior 室内屋顶遮蔽防穿帮）。
  */
 export function createBoxCloudShadowPass({
+  enabled = true,
   cloudScale = 0.028,
   windSpeed = [1.8, 1.1],
   coverage = 0.55,
   darkness = 0.42,
   interiorVolumes = [],
 } = {}) {
+  let isEnabled = enabled !== false;
   let elapsedSeconds = 0;
   let originAccumX = 0;
   let originAccumZ = 0;
   const localStormBoxes = [];
   const roofs = interiorVolumes.map((b) => ({ ...b }));
   let disposed = false;
+
+  function setEnabled(next) {
+    isEnabled = Boolean(next);
+    return isEnabled;
+  }
 
   function registerInteriorRoofVolume(box) {
     roofs.push({
@@ -137,7 +144,7 @@ export function createBoxCloudShadowPass({
   }
 
   function update(deltaSeconds = 1 / 60) {
-    if (disposed) return;
+    if (disposed || !isEnabled) return;
     elapsedSeconds += Math.max(0, sanitizeFinite(deltaSeconds, 0));
   }
 
@@ -179,6 +186,14 @@ export function createBoxCloudShadowPass({
    * 室内（isInterior === 1.0）强制返回严格 1.0（零云影穿透屋顶）。
    */
   function sampleCloudShadowAt(worldPos, { isInterior = null } = {}) {
+    if (!isEnabled) {
+      return {
+        shadowMultiplier: 1.0,
+        cloudDensity: 0,
+        isInterior: 0,
+        blockedByInteriorRoof: false,
+      };
+    }
     const x = sanitizeFinite(worldPos?.x ?? worldPos?.[0], 0);
     const y = sanitizeFinite(worldPos?.y ?? worldPos?.[1], 0);
     const z = sanitizeFinite(worldPos?.z ?? worldPos?.[2], 0);
@@ -228,6 +243,9 @@ export function createBoxCloudShadowPass({
 
   function getDiagnostics() {
     return {
+      enabled: isEnabled,
+      vramBytes: 0,
+      drawCalls: isEnabled ? (localStormBoxes.length > 0 ? 1 : 0) : 0,
       forwardTextureSlotDelta: BOX_CLOUD_SHADOW_CONTRACT.forwardTextureSlotDelta,
       cloudScale,
       coverage,
@@ -246,6 +264,8 @@ export function createBoxCloudShadowPass({
   }
 
   return {
+    get enabled() { return isEnabled; },
+    setEnabled,
     registerInteriorRoofVolume,
     addLocalStormBox,
     update,

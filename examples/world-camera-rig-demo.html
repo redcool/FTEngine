@@ -1,0 +1,490 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>Phase J-3A · world/camera SoulsCameraRig 单段式弹簧臂 + RPG 三态 + 4 档运镜轨（FTEngine v0.1.10.0）</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0d1624;
+      color: #e2e8f0;
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    #stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+    }
+    #hud {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      max-width: min(410px, calc(100vw - 24px));
+      padding: 11px 13px;
+      border-radius: 10px;
+      background: rgba(11, 18, 30, 0.86);
+      border: 1px solid rgba(56, 189, 248, 0.42);
+      backdrop-filter: blur(6px);
+      font-size: 11.5px;
+      line-height: 1.48;
+      z-index: 10;
+    }
+    #hud h1 {
+      margin: 0 0 6px;
+      font-size: 13px;
+      color: #38bdf8;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+    }
+    .tag {
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 10.5px;
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: rgba(52, 211, 153, 0.16);
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      color: #34d399;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin: 6px 0;
+    }
+    button {
+      cursor: pointer;
+      padding: 4px 8px;
+      border-radius: 6px;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      background: rgba(24, 38, 58, 0.92);
+      color: #e2e8f0;
+      font-size: 11px;
+    }
+    button:hover { border-color: #38bdf8; }
+    button.active {
+      background: rgba(14, 116, 144, 0.78);
+      border-color: #38bdf8;
+      color: #f8fafc;
+    }
+    #metrics {
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 10.5px;
+      color: #cbd5e1;
+      white-space: pre-wrap;
+      margin-top: 6px;
+      padding-top: 6px;
+      border-top: 1px solid rgba(148, 163, 184, 0.22);
+    }
+    #tacticalBar {
+      position: fixed;
+      left: 50%;
+      bottom: 14px;
+      transform: translateX(-50%);
+      width: min(640px, calc(100vw - 32px));
+      padding: 10px 16px;
+      border-radius: 10px;
+      background: rgba(12, 20, 34, 0.86);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      display: none;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      z-index: 10;
+    }
+    #tacticalBar.visible { display: flex; }
+    .reticle {
+      position: fixed;
+      top: 46%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      border: 1.5px solid rgba(56, 189, 248, 0.85);
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.35);
+      pointer-events: none;
+      display: none;
+      z-index: 9;
+    }
+    .reticle.visible { display: block; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="reticle" class="reticle"></div>
+  <div id="hud">
+    <h1>
+      <span>L3 world/camera · SoulsCameraRig</span>
+      <span class="tag">v0.1.10.0</span>
+    </h1>
+    <div class="row">
+      <button id="btnExplore" class="active">1. 室内探索+单段防穿墙</button>
+      <button id="btnTactical">2. 战术俯瞰+T2运镜轨</button>
+      <button id="btnPartAim">3. 部位瞄准(+0.35m UI抬升)</button>
+      <button id="btnCutscene">T4 演出轨</button>
+      <button id="btnMount">切换徒步/机甲</button>
+      <button id="btnShift">±100m 漂移自检</button>
+    </div>
+    <div id="metrics">初始化 L3 SoulsCameraRig 单段弹簧臂...</div>
+  </div>
+  <div id="tacticalBar">
+    <span><strong>[部位瞄准 HUD]</strong> 目标：敌方重型机甲 · 右臂炮塔（弱点）</span>
+    <span style="color:#34d399;font-family:ui-monospace,Consolas,monospace;">UI Lift = +0.35m · 准星无遮挡</span>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { createPhysicsWorld, createAabbShape, COLLISION_LAYERS } from '../physics/index.js';
+    import {
+      CAMERA_RIG_MODES,
+      CAMERA_TRACK_TIERS,
+      createSoulsCameraRig,
+    } from '../world/camera/index.js';
+
+    const params = new URLSearchParams(window.location.search);
+    const initialView = ['exploration', 'tactical', 'part_aim'].includes(params.get('view'))
+      ? params.get('view')
+      : 'exploration';
+
+    const canvas = document.getElementById('stage');
+    const metricsEl = document.getElementById('metrics');
+    const tacticalBar = document.getElementById('tacticalBar');
+    const reticle = document.getElementById('reticle');
+    const btnExplore = document.getElementById('btnExplore');
+    const btnTactical = document.getElementById('btnTactical');
+    const btnPartAim = document.getElementById('btnPartAim');
+    const btnCutscene = document.getElementById('btnCutscene');
+    const btnMount = document.getElementById('btnMount');
+    const btnShift = document.getElementById('btnShift');
+
+    const viewportW = Math.max(64, Math.round(window.innerWidth || 1280));
+    const viewportH = Math.max(64, Math.round(window.innerHeight || 800));
+
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: true,
+    });
+    renderer.setPixelRatio(1);
+    renderer.setSize(viewportW, viewportH, false);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1c2c40);
+    scene.fog = new THREE.Fog(0x1c2c40, 26, 95);
+
+    const camera = new THREE.PerspectiveCamera(54, viewportW / viewportH, 0.08, 180);
+
+    // 照明：保证室内/室外与机甲部位清晰可读
+    scene.add(new THREE.HemisphereLight(0xa5d8ff, 0x3b4859, 1.15));
+    const dirLight = new THREE.DirectionalLight(0xfff4e0, 1.35);
+    dirLight.position.set(14, 22, 12);
+    scene.add(dirLight);
+    const fillLight = new THREE.PointLight(0x38bdf8, 1.2, 22);
+    fillLight.position.set(-2, 3.6, -2);
+    scene.add(fillLight);
+
+    // 地面网格
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(80, 80),
+      new THREE.MeshStandardMaterial({ color: 0x263445, roughness: 0.88, metalness: 0.1 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    scene.add(ground);
+    scene.add(new THREE.GridHelper(60, 30, 0x38bdf8, 0x334155));
+
+    // 构建物理世界：室内防穿面墙体 + 小遮挡柱（CAMERA_DITHER 层，绝不触发弹簧臂拉近）
+    const physicsWorld = createPhysicsWorld();
+
+    function addStaticWall(id, cx, cy, cz, sx, sy, sz, colorHex = 0x52657c) {
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(sx, sy, sz),
+        new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.78, metalness: 0.15 })
+      );
+      mesh.position.set(cx, cy, cz);
+      scene.add(mesh);
+      physicsWorld.addStaticCollider({
+        id,
+        shape: createAabbShape(
+          { x: cx - sx * 0.5, y: cy - sy * 0.5, z: cz - sz * 0.5 },
+          { x: cx + sx * 0.5, y: cy + sy * 0.5, z: cz + sz * 0.5 }
+        ),
+        layer: COLLISION_LAYERS.STATIC_WORLD | COLLISION_LAYERS.CAMERA_COLLISION,
+      });
+      return mesh;
+    }
+
+    // 废楼室内的实体后墙与侧墙（4.0m 净高，完全遵守 INTERIOR_SCALE_METRICS）
+    addStaticWall('indoor_back_wall', 0, 2.0, 2.55, 8.6, 4.0, 0.35, 0x5c6f86);
+    addStaticWall('indoor_left_wall', -4.2, 2.0, -1.6, 0.35, 4.0, 8.6, 0x4c5e74);
+    addStaticWall('indoor_right_wall', 4.2, 2.0, -1.6, 0.35, 4.0, 8.6, 0x4c5e74);
+    // 室内遮挡横梁/挑檐，展示安全层高与 0 穿面
+    addStaticWall('indoor_header_beam', 0, 4.15, 2.55, 8.8, 0.35, 0.65, 0x3f5066);
+
+    // 细遮挡柱：仅加入 CAMERA_DITHER 层，触发屏门透明而非弹簧臂拉近
+    const ditherMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      roughness: 0.55,
+      metalness: 0.25,
+      transparent: true,
+      opacity: 1.0,
+    });
+    const ditherPillar = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 3.2, 16), ditherMat);
+    ditherPillar.position.set(0.05, 1.6, 1.15);
+    scene.add(ditherPillar);
+    physicsWorld.addStaticCollider({
+      id: 'dither_pillar_01',
+      shape: createAabbShape(
+        { x: -0.15, y: 0, z: 0.95 },
+        { x: 0.25, y: 3.2, z: 1.35 }
+      ),
+      layer: COLLISION_LAYERS.CAMERA_DITHER,
+    });
+    const occluderMaterialsById = new Map([['dither_pillar_01', ditherMat]]);
+
+    // 主角模型（~1.75m 高）
+    const heroGroup = new THREE.Group();
+    const heroMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.42, metalness: 0.3 });
+    const heroBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 0.9, 8, 16), heroMat);
+    heroBody.position.y = 1.0;
+    const heroHead = new THREE.Mesh(
+      new THREE.SphereGeometry(0.22, 16, 12),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4 })
+    );
+    heroHead.position.y = 1.66;
+    heroGroup.add(heroBody, heroHead);
+    heroGroup.position.set(0, 0, 0);
+    scene.add(heroGroup);
+
+    // 敌方重型机甲靶标（带高亮部位弱点：右臂炮塔 + 核心）
+    const enemyMech = new THREE.Group();
+    const chassis = new THREE.Mesh(
+      new THREE.BoxGeometry(1.5, 1.9, 1.2),
+      new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.6, metalness: 0.55 })
+    );
+    chassis.position.y = 2.05;
+    const leftLeg = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 1.15, 0.48),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7 })
+    );
+    leftLeg.position.set(-0.46, 0.58, 0);
+    const rightLeg = leftLeg.clone();
+    rightLeg.position.x = 0.46;
+    const weakPartTurret = new THREE.Mesh(
+      new THREE.BoxGeometry(0.75, 0.55, 0.95),
+      new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0x7f1d1d, roughness: 0.35, metalness: 0.4 })
+    );
+    weakPartTurret.position.set(1.08, 2.35, 0.15);
+    const coreRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.32, 0.08, 12, 24),
+      new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x0e7490, roughness: 0.25 })
+    );
+    coreRing.position.set(0, 2.1, 0.64);
+    enemyMech.add(chassis, leftLeg, rightLeg, weakPartTurret, coreRing);
+    enemyMech.position.set(0.4, 0, -5.8);
+    scene.add(enemyMech);
+
+    // 创建 L3 SoulsCameraRig（严格单段弹簧臂）
+    const cameraRig = createSoulsCameraRig({
+      physicsWorld,
+      near: 0.08,
+      far: 180,
+      aspect: viewportW / viewportH,
+      partAimUiLiftMeters: 0.35,
+      cameraOptions: {
+        mountPreset: 'on_foot',
+        initialMode: CAMERA_RIG_MODES.EXPLORATION,
+      },
+    });
+    cameraRig.attachDomInput(canvas);
+
+    let currentView = initialView;
+    let currentMount = 'on_foot';
+    let lastShiftDriftMeters = 0;
+
+    function updateActiveButtons() {
+      btnExplore.classList.toggle('active', currentView === 'exploration');
+      btnTactical.classList.toggle('active', currentView === 'tactical');
+      btnPartAim.classList.toggle('active', currentView === 'part_aim');
+      tacticalBar.classList.toggle('visible', currentView === 'part_aim');
+      reticle.classList.toggle('visible', currentView === 'part_aim');
+    }
+
+    function applyView(viewName) {
+      currentView = viewName;
+      updateActiveButtons();
+      if (viewName === 'exploration') {
+        cameraRig.stopTrack();
+        cameraRig.setMode(CAMERA_RIG_MODES.EXPLORATION);
+        cameraRig.setDesiredDistance(5.2);
+        // yaw=PI 让相机位于主角 +Z 后方并朝向 -Z（正对敌方机甲），后墙在 z=+2.55m 触发单段 SphereCast 0 穿墙缩臂，细柱在 z=+1.15m 触发 CAMERA_DITHER 屏门透明
+        cameraRig.setOrbitAngles(Math.PI, 0.20, true);
+        cameraRig.update({
+          deltaSeconds: 1 / 60,
+          targetPosition: heroGroup.position,
+          isInterior: true,
+          instant: true,
+          occluderMaterialsById,
+          threeCamera: camera,
+        });
+      } else if (viewName === 'tactical') {
+        cameraRig.setMode(CAMERA_RIG_MODES.TACTICAL_ORBIT);
+        cameraRig.setDesiredDistance(7.4);
+        cameraRig.setOrbitAngles(Math.PI - 0.55, 0.54, true);
+        cameraRig.playTrack(CAMERA_TRACK_TIERS.T2_TACTICAL_SWEEP);
+        for (let i = 0; i < 36; i += 1) {
+          cameraRig.update({
+            deltaSeconds: 1 / 60,
+            targetPosition: { x: 0.2, y: 0, z: -2.6 },
+            isInterior: false,
+            occluderMaterialsById,
+            threeCamera: camera,
+          });
+        }
+      } else if (viewName === 'part_aim') {
+        cameraRig.setMode(CAMERA_RIG_MODES.PART_AIM_CLOSEUP);
+        cameraRig.setDesiredDistance(6.2);
+        cameraRig.setOrbitAngles(Math.PI - 0.14, 0.06, true);
+        cameraRig.playTrack(CAMERA_TRACK_TIERS.T3_PART_AIM_FOCUS);
+        for (let i = 0; i < 30; i += 1) {
+          cameraRig.update({
+            deltaSeconds: 1 / 60,
+            targetPosition: { x: 0.35, y: 0.35, z: -3.4 },
+            focusTargetPosition: { x: 1.48, y: 2.35, z: -5.65 },
+            isInterior: false,
+            occluderMaterialsById,
+            threeCamera: camera,
+          });
+        }
+      }
+      syncDitherVisual();
+    }
+
+    function syncDitherVisual() {
+      const op = cameraRig.ditherController.getEntityOpacity('dither_pillar_01');
+      ditherMat.opacity = op;
+    }
+
+    function runOriginShiftTest() {
+      const before = {
+        x: cameraRig.poseSnapshot.position.x,
+        y: cameraRig.poseSnapshot.position.y,
+        z: cameraRig.poseSnapshot.position.z,
+      };
+      cameraRig.applyOriginShift(100, 0, -100);
+      cameraRig.applyOriginShift(-100, 0, 100);
+      const after = cameraRig.poseSnapshot.position;
+      lastShiftDriftMeters = Math.hypot(after.x - before.x, after.y - before.y, after.z - before.z);
+      return lastShiftDriftMeters;
+    }
+
+    btnExplore.addEventListener('click', () => applyView('exploration'));
+    btnTactical.addEventListener('click', () => applyView('tactical'));
+    btnPartAim.addEventListener('click', () => applyView('part_aim'));
+    btnCutscene.addEventListener('click', () => {
+      cameraRig.playTrack(CAMERA_TRACK_TIERS.T4_CINEMATIC_CUTSCENE);
+    });
+    btnMount.addEventListener('click', () => {
+      currentMount = currentMount === 'on_foot' ? 'mech' : 'on_foot';
+      cameraRig.setMountState(currentMount);
+    });
+    btnShift.addEventListener('click', () => runOriginShiftTest());
+
+    applyView(initialView);
+
+    function renderFrame() {
+      const targetPos =
+        currentView === 'tactical'
+          ? { x: 0.2, y: 0, z: -2.6 }
+          : currentView === 'part_aim'
+            ? { x: 0.35, y: 0.45, z: -4.2 }
+            : heroGroup.position;
+      const focusPos =
+        currentView === 'part_aim'
+          ? { x: 1.48, y: 2.35, z: -5.65 }
+          : null;
+
+      const snap = cameraRig.update({
+        deltaSeconds: 1 / 60,
+        targetPosition: targetPos,
+        focusTargetPosition: focusPos,
+        isInterior: currentView === 'exploration',
+        occluderMaterialsById,
+        threeCamera: camera,
+      });
+      syncDitherVisual();
+      renderer.render(scene, camera);
+
+      const diag = cameraRig.getDiagnostics();
+      metricsEl.textContent = [
+        `Mode: ${snap.mode} | Mount: ${snap.mountPreset} | SpringStages: ${diag.springArmStageCount}`,
+        `Dist: ${snap.currentDistance.toFixed(2)}m / Desired: ${snap.desiredDistance.toFixed(2)}m | WallBlocked: ${snap.isWallBlocked}`,
+        `FOV: ${snap.fovDegrees.toFixed(1)}° | PartAimUILift: +${snap.partAimUiLiftMeters.toFixed(2)}m | Damping0: ${diag.explorationDampingZeroVerified}`,
+        `Track: ${snap.activeTrackId || 'none'} | DitherCount: ${snap.occludedDitherCount} (pillarOp=${cameraRig.ditherController.getEntityOpacity('dither_pillar_01').toFixed(2)})`,
+        `Pose: (${snap.position.x.toFixed(2)}, ${snap.position.y.toFixed(2)}, ${snap.position.z.toFixed(2)}) | ShiftDrift: ${lastShiftDriftMeters.toFixed(6)}m`,
+      ].join('\n');
+    }
+
+    function animate() {
+      renderFrame();
+      requestAnimationFrame(animate);
+    }
+    animate();
+
+    window.addEventListener('resize', () => {
+      const w = Math.max(64, Math.round(window.innerWidth));
+      const h = Math.max(64, Math.round(window.innerHeight));
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      cameraRig.setProjection({ aspect: w / h });
+    });
+
+    window.__worldCameraDemo = {
+      setView: applyView,
+      runOriginShiftTest,
+      getDiagnostics: () => cameraRig.getDiagnostics(),
+      getPoseSnapshot: () => ({
+        mode: cameraRig.poseSnapshot.mode,
+        mountPreset: cameraRig.poseSnapshot.mountPreset,
+        position: {
+          x: cameraRig.poseSnapshot.position.x,
+          y: cameraRig.poseSnapshot.position.y,
+          z: cameraRig.poseSnapshot.position.z,
+        },
+        target: {
+          x: cameraRig.poseSnapshot.target.x,
+          y: cameraRig.poseSnapshot.target.y,
+          z: cameraRig.poseSnapshot.target.z,
+        },
+        currentDistance: cameraRig.poseSnapshot.currentDistance,
+        desiredDistance: cameraRig.poseSnapshot.desiredDistance,
+        isWallBlocked: cameraRig.poseSnapshot.isWallBlocked,
+        partAimUiLiftMeters: cameraRig.poseSnapshot.partAimUiLiftMeters,
+        occludedDitherCount: cameraRig.poseSnapshot.occludedDitherCount,
+        activeTrackId: cameraRig.poseSnapshot.activeTrackId,
+        pillarOpacity: cameraRig.ditherController.getEntityOpacity('dither_pillar_01'),
+      }),
+    };
+  </script>
+</body>
+</html>

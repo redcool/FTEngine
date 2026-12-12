@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>FTEngine 全模块实机演示大厅（Demo Hub · 38 Demos）</title>
+  <title>FTEngine 全模块实机演示大厅（Demo Hub · 41 Demos）</title>
   <style>
     :root {
       color-scheme: dark;
@@ -139,11 +139,16 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.1.9.0 · 40 个实机 Demo · Phase I-4 3D 动态 SDF 文字与全栈封版</span>
+      <span class="badge">v0.1.10.0 · 41 个实机 Demo · Phase J-3A 全仓审视 KISS 瘦身与 world/camera 收敛</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~55 · 13-Domain 与 Phase A → I-4 渲染与 SDF 文字封版）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~58 · 13-Domain 与 Phase A → J-3A 全栈基线）</h2>
     <div class="grid">
+      <a class="card" href="./world-camera-rig-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">Phase J-3A · L3 world/camera SoulsCameraRig（单段弹簧臂 + RPG 三态 + 4 档运镜轨）</span><span class="ver">v0.1.10.0</span></div>
+        <p class="desc">真 WebGL2 实机验证 L3 world/camera/ 收敛成果：彻底根治两段式弹簧臂冲突，由单一权威 SphereCast + overlapSphere 保证 360° 室内 0 穿面，细遮挡柱走 CAMERA_DITHER 屏门透明不拉近相机，100% 兼容 RPG 三态（exploration 零阻尼 / tactical_orbit / part_aim_closeup +0.35m UI 抬升防底栏遮挡）与 4 档 ft-animation 声明式运镜轨及零 GC 只读位姿快照。</p>
+        <div class="path">examples/world-camera-rig-demo.html</div>
+      </a>
       <a class="card" href="./phase-i4-sdf-text-demo.html" target="_blank">
         <div class="card-top"><span class="card-title">Phase I-4 收官 · 3D 动态按需 SDF 恒定像素描边文字（1 DC + 256 KB R8 + LRU + WarFog）</span><span class="ver">v0.1.9.0</span></div>
         <p class="desc">真 WebGL2 零商业字体 3D SDF 实机：线性时间 2D EDT + 512×512 R8（256 KB、UNPACK_ALIGNMENT=1、4px 槽宽）+ frameStamp 活跃帧保护 LRU 与 40 字高频中文预热；支持 2m vs 30m 恒定像素描边、70° 大掠射角 fwidth 钳制抗糊黑、实墙深度与 WarFog 遮蔽及 1000+ 满槽 1 DC 显存 +0/+0 压测。</p>

@@ -90,6 +90,7 @@ fn evaluateBoxScanPulse(
  * 创建 3D 战术脉冲扫描波控制器（网格透明 <= 0.28 + WarFog 零泄密门控 + ±100m 漂移 0 误差）。
  */
 export function createBoxScanVolume({
+  enabled = true,
   shape = PROXY_VOLUME_SHAPES.SPHERE,
   origin = [0, 0, 0],
   maxRadius = 35.0,
@@ -101,6 +102,7 @@ export function createBoxScanVolume({
   warFogVisibilityResolver = null,
   proxyRegistry = null,
 } = {}) {
+  let isEnabled = enabled !== false;
   let ox = sanitizeFinite(origin[0], 0);
   let oy = sanitizeFinite(origin[1], 0);
   let oz = sanitizeFinite(origin[2], 0);
@@ -109,18 +111,37 @@ export function createBoxScanVolume({
   let pulseCount = 0;
   let clampedGridAlpha = clamp(sanitizeFinite(gridAlpha, 0.24), 0, BOX_SCAN_CONTRACT.maxGridAlpha);
   let disposed = false;
+  let registeredInProxy = false;
 
-  if (proxyRegistry && typeof proxyRegistry.registerVolume === 'function') {
-    proxyRegistry.registerVolume({
-      id: 'box_scan_volume',
-      shape,
-      cullMode: PROXY_CULL_MODES.BACK_SIDE,
-      depthWrite: false,
-    });
+  function ensureProxyRegistered() {
+    if (!isEnabled || registeredInProxy) return;
+    if (proxyRegistry && typeof proxyRegistry.registerVolume === 'function') {
+      proxyRegistry.registerVolume({
+        id: 'box_scan_volume',
+        shape,
+        cullMode: PROXY_CULL_MODES.BACK_SIDE,
+        depthWrite: false,
+      });
+      registeredInProxy = true;
+    }
+  }
+
+  if (isEnabled) {
+    ensureProxyRegistered();
+  }
+
+  function setEnabled(next) {
+    isEnabled = Boolean(next);
+    if (isEnabled) {
+      ensureProxyRegistered();
+    } else {
+      active = false;
+    }
+    return isEnabled;
   }
 
   function triggerPulse(newOrigin = null) {
-    if (disposed) return;
+    if (disposed || !isEnabled) return;
     if (Array.isArray(newOrigin) && newOrigin.length >= 3) {
       ox = sanitizeFinite(newOrigin[0], ox);
       oy = sanitizeFinite(newOrigin[1], oy);
@@ -141,7 +162,7 @@ export function createBoxScanVolume({
   }
 
   function update(deltaSeconds = 1 / 60) {
-    if (!active || disposed) return;
+    if (!isEnabled || !active || disposed) return;
     currentRadius += Math.max(0, sanitizeFinite(deltaSeconds, 0)) * Math.max(1, sanitizeFinite(expansionSpeed, 24));
     if (currentRadius >= maxRadius) {
       currentRadius = maxRadius;
@@ -196,8 +217,9 @@ export function createBoxScanVolume({
 
   function getDiagnostics() {
     return {
+      enabled: isEnabled,
       shape,
-      active,
+      active: isEnabled && active,
       origin: [ox, oy, oz],
       currentRadius,
       maxRadius,
@@ -207,7 +229,9 @@ export function createBoxScanVolume({
       maxAllowedGridAlpha: BOX_SCAN_CONTRACT.maxGridAlpha,
       ringColorHex,
       pulseCount,
-      boxTextureUnits: 1, // 复用共享 DepthTexture，不新增 Forward 槽
+      vramBytes: 0,
+      drawCalls: isEnabled && active ? 1 : 0,
+      boxTextureUnits: isEnabled ? 1 : 0, // 关闭时 0 槽；开启时复用共享 DepthTexture，不新增 Forward 槽
       disposed,
     };
   }
@@ -218,6 +242,8 @@ export function createBoxScanVolume({
   }
 
   return {
+    get enabled() { return isEnabled; },
+    setEnabled,
     triggerPulse,
     setGridAlpha,
     update,

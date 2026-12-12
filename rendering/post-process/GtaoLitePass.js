@@ -6,6 +6,13 @@
 //   4. 半分辨率 RT 按视口上限一次性预分配，Low↔Ultra 切档、DRS 1.0↔0.75 波动与 WEBGL_lose_context 4 轮往返严守 rtRebuildCount === 0、显存净增 +0/+0。
 
 import { QUALITY_TIERS } from '../../quality/QualityContracts.js';
+import { clampDrsUv, computeDrsSubrectLayout } from '../common/DrsViewportAndUvMath.js';
+import {
+  GLSL300_COMMON_DRS_UV_CLAMP_SNIPPET,
+  GLSL300_COMMON_IGN_SNIPPET,
+  GLSL300_COMMON_OCT_NORMAL_SNIPPET,
+  WGSL_COMMON_DRS_UV_CLAMP_SNIPPET,
+} from '../common/GlslWgslCommonSnippets.js';
 
 export const GTAO_TIER_CONFIG = Object.freeze({
   [QUALITY_TIERS.LOW]: Object.freeze({ enabled: false, directions: 0, stepsPerDirection: 0, totalSamples: 0 }),
@@ -28,44 +35,12 @@ export function computeGtaoDrsHalfResViewport({
   baseHeight = maxHeight,
   drsScale = 1.0,
 } = {}) {
-  const allocW = Math.max(1, Math.ceil(Math.max(1, Math.trunc(Number(maxWidth) || 1920)) / 2));
-  const allocH = Math.max(1, Math.ceil(Math.max(1, Math.trunc(Number(maxHeight) || 1080)) / 2));
-  const clampedScale = clamp(Number(drsScale) || 1.0, 0.5, 1.0);
-  const fullActiveW = Math.max(1, Math.min(Math.trunc(Number(maxWidth) || 1920), Math.floor(Math.max(1, Number(baseWidth) || maxWidth) * clampedScale)));
-  const fullActiveH = Math.max(1, Math.min(Math.trunc(Number(maxHeight) || 1080), Math.floor(Math.max(1, Number(baseHeight) || maxHeight) * clampedScale)));
-  const activeW = Math.max(1, Math.min(allocW, Math.floor(fullActiveW / 2)));
-  const activeH = Math.max(1, Math.min(allocH, Math.floor(fullActiveH / 2)));
-  const halfTexelU = 0.5 / allocW;
-  const halfTexelV = 0.5 / allocH;
-  const drsUvMaxU = activeW / allocW;
-  const drsUvMaxV = activeH / allocH;
-
-  return {
-    allocWidth: allocW,
-    allocHeight: allocH,
-    viewport: { x: 0, y: 0, width: activeW, height: activeH },
-    halfTexel: { u: Number(halfTexelU.toFixed(6)), v: Number(halfTexelV.toFixed(6)) },
-    drsUvMax: { u: Number(drsUvMaxU.toFixed(6)), v: Number(drsUvMaxV.toFixed(6)) },
-    clampMax: {
-      u: Number(Math.max(halfTexelU, drsUvMaxU - halfTexelU).toFixed(6)),
-      v: Number(Math.max(halfTexelV, drsUvMaxV - halfTexelV).toFixed(6)),
-    },
-  };
+  return computeDrsSubrectLayout({ maxWidth, maxHeight, baseWidth, baseHeight, drsScale, divisor: 2 });
 }
 
-/**
- * 严格将半分辨率 GTAO / 双边滤波采样 UV 钳位至 [halfTexel, drsUvMax - halfTexel]，杜绝采样 DRS 有效区外未初始化黑像素。
- */
 export function clampGtaoDrsUv(u, v, halfTexel, drsUvMax) {
-  const minU = Math.max(0, Number(halfTexel?.u) || 0);
-  const minV = Math.max(0, Number(halfTexel?.v) || 0);
-  const maxU = Math.max(minU, (Number(drsUvMax?.u) || 1) - minU);
-  const maxV = Math.max(minV, (Number(drsUvMax?.v) || 1) - minV);
-  return {
-    u: Number(clamp(Number(u) || 0, minU, maxU).toFixed(6)),
-    v: Number(clamp(Number(v) || 0, minV, maxV).toFixed(6)),
-    clamped: true,
-  };
+  const res = clampDrsUv(u, v, halfTexel, drsUvMax);
+  return { u: res.u, v: res.v, clamped: true };
 }
 
 /**
@@ -135,20 +110,11 @@ uniform float uFrameJitter;
 
 out vec4 fragColor;
 
+${GLSL300_COMMON_DRS_UV_CLAMP_SNIPPET}
+${GLSL300_COMMON_IGN_SNIPPET}
+${GLSL300_COMMON_OCT_NORMAL_SNIPPET}
 vec2 ftClampDrsUv(vec2 uv) {
-  return clamp(uv, uHalfTexel, max(uHalfTexel, uDrsUvMax - uHalfTexel));
-}
-
-float ftIgnNoise(vec2 pixelCoord) {
-  return fract(52.9829189 * fract(dot(pixelCoord, vec2(0.06711056, 0.00583715))));
-}
-
-vec3 ftDecodeOctNormal(vec2 rg) {
-  vec2 f = rg * 2.0 - 1.0;
-  vec3 n = vec3(f.x, f.y, 1.0 - abs(f.x) - abs(f.y));
-  float t = clamp(-n.z, 0.0, 1.0);
-  n.xy += vec2(n.x >= 0.0 ? -t : t, n.y >= 0.0 ? -t : t);
-  return normalize(n);
+  return ftClampDrsUvWithBounds(uv, uHalfTexel, uDrsUvMax);
 }
 
 void main() {
@@ -233,8 +199,9 @@ struct GtaoUniforms {
   steps: u32,
 };
 
+${WGSL_COMMON_DRS_UV_CLAMP_SNIPPET}
 fn ftClampGtaoDrsUv(uv: vec2<f32>, halfTexel: vec2<f32>, drsUvMax: vec2<f32>) -> vec2<f32> {
-  return clamp(uv, halfTexel, max(halfTexel, drsUvMax - halfTexel));
+  return ftClampDrsUvWithBounds(uv, halfTexel, drsUvMax);
 }
 `;
 
@@ -247,6 +214,7 @@ export function createGtaoLitePass({
   baseWidth = maxWidth,
   baseHeight = maxHeight,
   qualityTier = QUALITY_TIERS.HIGH,
+  enabled = undefined,
   drsScale = 1.0,
   radius = 0.85,
   intensity = 1.0,
@@ -259,7 +227,7 @@ export function createGtaoLitePass({
   let curBaseH = Math.max(1, Math.min(maxH, Math.trunc(Number(baseHeight) || maxH)));
   let activeTier = GTAO_TIER_CONFIG[qualityTier] ? qualityTier : QUALITY_TIERS.HIGH;
   let currentDrsScale = clamp(Number(drsScale) || 1.0, 0.5, 1.0);
-  let manualOverrideEnabled = null;
+  let manualOverrideEnabled = enabled === undefined ? null : Boolean(enabled);
   let curRadius = clamp(Number(radius) || 0.85, 0.1, 3.0);
   let curIntensity = clamp(Number(intensity) || 1.0, 0.0, 2.0);
   let curDepthThreshold = clamp(Number(depthThreshold) || 0.04, 0.005, 0.25);
@@ -267,7 +235,7 @@ export function createGtaoLitePass({
   const allocW = Math.max(1, Math.ceil(maxW / 2));
   const allocH = Math.max(1, Math.ceil(maxH / 2));
 
-  // 一次性预分配 2 张半分辨率 Ping-Pong RT（Raw AO + Bilateral Filtered AO），运行期永不重建
+  // 按需一次性预分配：enabled: false（显式禁用）时严格 0 RT / 0 VRAM；首次启用后预分配且运行期永不重建
   const makeRt = (label) =>
     typeof renderTargetFactory === 'function'
       ? renderTargetFactory(allocW, allocH, label)
@@ -283,12 +251,23 @@ export function createGtaoLitePass({
           },
         };
 
-  const preallocatedRts = [makeRt('gtao_half_raw'), makeRt('gtao_half_filtered')];
-  const rtAllocationCount = preallocatedRts.length;
+  let preallocatedRts = [];
+  let rtAllocationCount = 0;
   let rtRebuildCount = 0; // 硬红线：永远为 0
   let contextRestoreCount = 0;
   let lastPassMs = 0;
   let disposed = false;
+
+  function ensureAllocatedOnce() {
+    if (preallocatedRts.length > 0 || disposed) return;
+    preallocatedRts = [makeRt('gtao_half_raw'), makeRt('gtao_half_filtered')];
+    rtAllocationCount = preallocatedRts.length;
+  }
+
+  // 显式传 enabled: false 时零分配 0 VRAM；否则按上限预分配保障 4 轮切档 +0/+0
+  if (manualOverrideEnabled !== false) {
+    ensureAllocatedOnce();
+  }
 
   function resolveConfig() {
     const base = GTAO_TIER_CONFIG[activeTier] || GTAO_TIER_CONFIG[QUALITY_TIERS.HIGH];
@@ -313,6 +292,7 @@ export function createGtaoLitePass({
 
   function setEnabled(enabled) {
     manualOverrideEnabled = enabled === null ? null : Boolean(enabled);
+    if (manualOverrideEnabled === true) ensureAllocatedOnce();
     return getDiagnostics();
   }
 

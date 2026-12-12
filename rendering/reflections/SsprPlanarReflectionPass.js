@@ -8,6 +8,8 @@
 //      - backend==='webgl2' 下严格 0 Compute 报错、0 额外 Pass、0 独立 SSPR 显存（+0/+0），静默降级至 EnvironmentProbeSystem Box-Projected IBL 双探针混合。
 
 import { QUALITY_TIERS } from '../../quality/QualityContracts.js';
+import { computeDrsSubrectLayout } from '../common/DrsViewportAndUvMath.js';
+import { WGSL_COMMON_DRS_UV_CLAMP_SNIPPET } from '../common/GlslWgslCommonSnippets.js';
 
 export const SSPR_MODES = Object.freeze({
   WEBGPU_ARBITRARY_PLANE: 'webgpu_arbitrary_plane',
@@ -70,32 +72,11 @@ export function computeSsprDrsHalfResLayout({
   baseHeight = maxHeight,
   drsScale = 1.0,
 } = {}) {
-  const maxW = Math.max(2, Math.trunc(Number(maxWidth) || 1920));
-  const maxH = Math.max(2, Math.trunc(Number(maxHeight) || 1080));
-  const allocW = Math.max(1, Math.ceil(maxW / 2));
-  const allocH = Math.max(1, Math.ceil(maxH / 2));
-  const scale = clamp(Number(drsScale) || 1.0, 0.5, 1.0);
-  const fullActiveW = Math.max(1, Math.min(maxW, Math.floor(Math.max(1, Number(baseWidth) || maxW) * scale)));
-  const fullActiveH = Math.max(1, Math.min(maxH, Math.floor(Math.max(1, Number(baseHeight) || maxH) * scale)));
-  const activeW = Math.max(1, Math.min(allocW, Math.floor(fullActiveW / 2)));
-  const activeH = Math.max(1, Math.min(allocH, Math.floor(fullActiveH / 2)));
-  const halfTexelU = 0.5 / allocW;
-  const halfTexelV = 0.5 / allocH;
-  const drsUvMaxU = activeW / allocW;
-  const drsUvMaxV = activeH / allocH;
-
+  const layout = computeDrsSubrectLayout({ maxWidth, maxHeight, baseWidth, baseHeight, drsScale, divisor: 2 });
   return {
-    allocWidth: allocW,
-    allocHeight: allocH,
-    viewport: { x: 0, y: 0, width: activeW, height: activeH },
-    halfTexel: { u: Number(halfTexelU.toFixed(6)), v: Number(halfTexelV.toFixed(6)) },
-    drsUvMax: { u: Number(drsUvMaxU.toFixed(6)), v: Number(drsUvMaxV.toFixed(6)) },
-    clampMax: {
-      u: Number(Math.max(halfTexelU, drsUvMaxU - halfTexelU).toFixed(6)),
-      v: Number(Math.max(halfTexelV, drsUvMaxV - halfTexelV).toFixed(6)),
-    },
-    workgroupsX: Math.ceil(activeW / 8),
-    workgroupsY: Math.ceil(activeH / 8),
+    ...layout,
+    workgroupsX: Math.ceil(layout.viewport.width / 8),
+    workgroupsY: Math.ceil(layout.viewport.height / 8),
   };
 }
 
@@ -244,8 +225,9 @@ struct SsprUniforms {
 @group(0) @binding(2) var uDepthTex: texture_2d<f32>;
 @group(0) @binding(3) var uLinearSampler: sampler;
 
+${WGSL_COMMON_DRS_UV_CLAMP_SNIPPET}
 fn ftClampDrsUv(uv: vec2<f32>) -> vec2<f32> {
-  return clamp(uv, uSspr.halfTexel, max(uSspr.halfTexel, uSspr.drsUvMax - uSspr.halfTexel));
+  return ftClampDrsUvWithBounds(uv, uSspr.halfTexel, uSspr.drsUvMax);
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -303,8 +285,9 @@ struct SsprUniforms {
 @group(0) @binding(3) var uLinearSampler: sampler;
 @group(0) @binding(4) var uOutputReflTex: texture_storage_2d<rgba16float, write>;
 
+${WGSL_COMMON_DRS_UV_CLAMP_SNIPPET}
 fn ftClampDrsUv(uv: vec2<f32>) -> vec2<f32> {
-  return clamp(uv, uSspr.halfTexel, max(uSspr.halfTexel, uSspr.drsUvMax - uSspr.halfTexel));
+  return ftClampDrsUvWithBounds(uv, uSspr.halfTexel, uSspr.drsUvMax);
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -340,6 +323,7 @@ fn csHashResolve(@builtin(global_invocation_id) id: vec3<u32>) {
  */
 export function createSsprPlanarReflectionPass({
   backend = 'webgl2',
+  enabled = true,
   qualityTier = QUALITY_TIERS.HIGH,
   maxWidth = 1920,
   maxHeight = 1080,
@@ -355,6 +339,7 @@ export function createSsprPlanarReflectionPass({
   let curBaseW = Math.max(1, Math.min(maxW, Math.trunc(Number(baseWidth) || maxW)));
   let curBaseH = Math.max(1, Math.min(maxH, Math.trunc(Number(baseHeight) || maxH)));
   let activeBackend = backend === 'webgpu' ? 'webgpu' : 'webgl2';
+  let passEnabled = Boolean(enabled);
   let activeTier = qualityTier || QUALITY_TIERS.HIGH;
   let currentDrsScale = clamp(Number(drsScale) || 1.0, 0.5, 1.0);
   let curHoleFillSteps = clamp(Math.trunc(Number(holeFillSteps) || 3), 2, 3);
@@ -400,17 +385,23 @@ export function createSsprPlanarReflectionPass({
     rtAllocationCount = 1;
   }
 
-  if (activeBackend === 'webgpu') {
+  if (activeBackend === 'webgpu' && passEnabled) {
     ensureWebGpuAllocationOnce();
   }
 
   function resolveMode() {
-    if (disposed) return SSPR_MODES.DISABLED;
+    if (disposed || !passEnabled) return SSPR_MODES.DISABLED;
     if (activeBackend !== 'webgpu') return SSPR_MODES.WEBGL2_IBL_FALLBACK;
     if (activeTier === QUALITY_TIERS.LOW || activeTier === QUALITY_TIERS.MEDIUM) {
       return SSPR_MODES.WEBGL2_IBL_FALLBACK;
     }
     return SSPR_MODES.WEBGPU_ARBITRARY_PLANE;
+  }
+
+  function setEnabled(flag) {
+    passEnabled = Boolean(flag);
+    if (passEnabled && activeBackend === 'webgpu') ensureWebGpuAllocationOnce();
+    return getDiagnostics();
   }
 
   function setBackend(nextBackend) {
@@ -601,6 +592,7 @@ export function createSsprPlanarReflectionPass({
   }
 
   return {
+    setEnabled,
     setBackend,
     setQualityTier,
     setDrsScale,
