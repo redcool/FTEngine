@@ -1,4 +1,4 @@
-# FTEngine（`v0.1.8.0` · 13-Domain + 决策 #55 Phase I-3 后效全家桶 / WebGPU SSPR / DRS 奇数视口防黑边）
+# FTEngine（`v0.1.9.0` · 13-Domain + 决策 #55 Phase I-1~I-4 渲染增强与 3D 动态 SDF 文字收官）
 
 宽基组件化 Three.js 轻 3A 引擎构件库（**WebGL2 保底 + WebGPU 增强双轨**，运行期与开发期严格物理隔离）。
 
@@ -38,7 +38,7 @@ Get-ChildItem -Recurse -Filter "*.test.mjs" | Where-Object { $_.FullName -notmat
 
 # 2. 启动零构建 WebGL2 / WebGPU 浏览器实机验证页（默认端口 4181；访问 / 自动 302 跳转至 /examples/index.html）
 node .\examples\dev-server.mjs
-# 演示导航大厅（全 39 个 Demo 一键直达）：http://127.0.0.1:4181/examples/index.html
+# 演示导航大厅（全 40 个 Demo 一键直达）：http://127.0.0.1:4181/examples/index.html
 
 # 3. 全量 Demo 链接可达性与无头 Chromium 0 报错巡检（ToolsDev 长期承接维护 · 决策 #50）
 node .\tools\audit-demos.mjs
@@ -46,6 +46,7 @@ node .\tools\audit-demos.mjs --chromium --all
 ```
 
 ### 重点实机验证页速览
+- **Phase I-4 收官 · 3D 动态按需 SDF 恒定像素描边文字（`2m vs 30m` / `70°` 掠射角+墙雾遮蔽 / `1000+` 满槽 1 DC `+0/+0`）**：`http://127.0.0.1:4181/examples/phase-i4-sdf-text-demo.html`
 - **Phase I-3 · 后效全家桶 + WebGPU 任意平面 SSPR / WebGL2 IBL 静默降级 + `DRS 0.75×` 奇数视口（`292×633`）防黑边**：`http://127.0.0.1:4181/examples/phase-i3-postprocess-sspr-drs-demo.html`
 - **Phase I-2 · 64 帧海面 + 植被踩草树风 + 4 层短毛 + BoxScan/BoxCloudShadow(`isInterior`)/BoxDecal(`_BoxUpClip`) + 6 核 VFX（双模式零 404）**：`http://127.0.0.1:4181/examples/phase-i2-world-water-foliage-box-vfx-demo.html`
 - **Phase I-1 · 贴图与 6+1 材质族对比（AF 四档 / 0 槽 POM 视差 / `RG+BA` 单层双法线 `8~16m` 淡出 / 单 Pass 三层 4S 皮肤 / `FT_Stylized` / `MatCap` / `FT_BakedUnlit` + 分 Pass `<=16` 槽 HUD）**：`http://127.0.0.1:4181/examples/phase-i1-pbr-materials-demo.html`

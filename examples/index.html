@@ -139,11 +139,16 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.1.8.0 · 39 个实机 Demo · Phase I-3 后效 SSPR 与 DRS 奇数视口防黑边</span>
+      <span class="badge">v0.1.9.0 · 40 个实机 Demo · Phase I-4 3D 动态 SDF 文字与全栈封版</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~55 · 13-Domain 与 Phase A → I-3 渲染增强）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~55 · 13-Domain 与 Phase A → I-4 渲染与 SDF 文字封版）</h2>
     <div class="grid">
+      <a class="card" href="./phase-i4-sdf-text-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">Phase I-4 收官 · 3D 动态按需 SDF 恒定像素描边文字（1 DC + 256 KB R8 + LRU + WarFog）</span><span class="ver">v0.1.9.0</span></div>
+        <p class="desc">真 WebGL2 零商业字体 3D SDF 实机：线性时间 2D EDT + 512×512 R8（256 KB、UNPACK_ALIGNMENT=1、4px 槽宽）+ frameStamp 活跃帧保护 LRU 与 40 字高频中文预热；支持 2m vs 30m 恒定像素描边、70° 大掠射角 fwidth 钳制抗糊黑、实墙深度与 WarFog 遮蔽及 1000+ 满槽 1 DC 显存 +0/+0 压测。</p>
+        <div class="path">examples/phase-i4-sdf-text-demo.html</div>
+      </a>
       <a class="card" href="./phase-i3-postprocess-sspr-drs-demo.html" target="_blank">
         <div class="card-top"><span class="card-title">Phase I-3 · 半分辨率 GTAO-lite + SimpleBloom(DRS 奇数视口防黑边) + ColorGrading LUT + SSPR/IBL</span><span class="ver">v0.1.8.0</span></div>
         <p class="desc">真 WebGL2 双视口（1280×800 与 390×844×0.75=292×633 奇数视口）实机：4 级 Dual-Kawase SimpleBloom（片元显式求和禁硬件加色、右/底 4px 边缘亮源零黑边、清晨 th=1.19 防烧白 / 黄昏 th=1.05）+ 仅 High/Ultra 半分辨率 GTAO-lite + 战斗强关 SimpleDOF + 256×16 Strip LUT 零额外 Pass 并入 GTTone（interiorMinAmbientFloor>=0.26）+ WebGPU 任意平面 SSPR / WebGL2 Box-Projected IBL 静默降级 + 4 轮切档 rtRebuildCount===0 / +0/+0。</p>

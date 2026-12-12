@@ -35,6 +35,7 @@ import { createThreeSkyAndProbeAdapter } from '../sky/ThreeSkyAndProbeAdapter.js
 import { TERRAIN_TEXTURE_MODES, createThreeTerrainAndWaterAdapter } from '../terrain/ThreeTerrainAndWaterAdapter.js';
 import { createThreeDayTimeWeatherAdapter } from '../../world/weather-daytime/ThreeDayTimeWeatherAdapter.js';
 import { createThreePhysicsAdapter } from '../../physics/ThreePhysicsAdapter.js';
+import { createSdfTextRenderer } from '../../ui/SdfTextRenderer.js';
 
 export const WEBGL2_MAX_TEXTURE_UNITS = 16;
 
@@ -85,6 +86,7 @@ export function createFtWorldRenderPipeline({
   dofOptions = {},
   ssprOptions = {},
   phaseI2Options = {},
+  sdfTextOptions = null,
   sharedVfxPool = null,
 } = {}) {
   const ownsEventBus = !externalEventBus;
@@ -171,6 +173,11 @@ export function createFtWorldRenderPipeline({
   const sixCoreVfxSystem = phaseI2Options.enableSixCoreVfx
     ? createSixCoreVfxSystem(phaseI2Options.sixCoreVfxOptions || {})
     : null;
+  // 3D. Phase I-4 3D 动态按需 SDF 文字实例化渲染器（按需开启，0 商业字体、1 DC、自动订阅失上下文重建）
+  const sdfTextRenderer =
+    sdfTextOptions && sdfTextOptions.enabled !== false
+      ? createSdfTextRenderer({ THREE, scene, eventBus, ...sdfTextOptions })
+      : null;
 
   // 4. Phase F3 大气雾与可劈开浓雾 + Phase E 室内提灯
   const sphereFog = createSphereFogSystem(sphereFogOptions);
@@ -500,6 +507,17 @@ export function createFtWorldRenderPipeline({
       rtRebuildCount: totalRtRebuilds,
       drsUvClampActive: true,
     });
+    if (sdfTextRenderer) {
+      const sdfDiag = sdfTextRenderer.update({ camera, cameraPosition: resolvedCamPos });
+      profiler.recordSdfText({
+        atlasBytes: sdfDiag.atlasBytes,
+        atlasOccupancy: sdfDiag.atlasOccupancy,
+        activeGlyphCount: sdfDiag.activeGlyphCount,
+        lruEvictions: sdfDiag.lruEvictions,
+        drawCalls: sdfDiag.drawCalls,
+        backpressureSkips: sdfDiag.backpressureSkips,
+      });
+    }
     profiler.recordFrame(Math.max(1, Number(deltaSeconds) * 1000));
 
     lastFrameSnapshot = {
@@ -546,6 +564,7 @@ export function createFtWorldRenderPipeline({
     if (shellFurRenderer && typeof shellFurRenderer.applyOriginShift === 'function') shellFurRenderer.applyOriginShift(sx, sy, sz);
     if (boxScanVolume && typeof boxScanVolume.applyOriginShift === 'function') boxScanVolume.applyOriginShift(sx, sy, sz);
     if (sixCoreVfxSystem && typeof sixCoreVfxSystem.applyOriginShift === 'function') sixCoreVfxSystem.applyOriginShift(sx, sy, sz);
+    if (sdfTextRenderer && typeof sdfTextRenderer.applyOriginShift === 'function') sdfTextRenderer.applyOriginShift(sx, sy, sz);
     profiler.recordOriginShift(1);
   }
 
@@ -601,7 +620,7 @@ export function createFtWorldRenderPipeline({
     );
     const activePreset = qualityController.getActivePreset();
     return {
-      pipelineVersion: '0.1.8.0',
+      pipelineVersion: '0.1.9.0',
       frameCount,
       activeTextureUnits,
       passTextureUnits,
@@ -630,6 +649,7 @@ export function createFtWorldRenderPipeline({
       simpleBloom: simpleBloomPass.getDiagnostics(),
       simpleDof: simpleDofPass.getDiagnostics(),
       ssprReflection: ssprPass.getDiagnostics(),
+      sdfText: sdfTextRenderer ? sdfTextRenderer.getDiagnostics() : null,
       phaseI2Modules: {
         oceanWaterEnabled: Boolean(oceanWaterSystem),
         foliageEnabled: Boolean(foliageWindSystem),
@@ -673,6 +693,7 @@ export function createFtWorldRenderPipeline({
     if (boxScanVolume && typeof boxScanVolume.dispose === 'function') boxScanVolume.dispose();
     if (boxCloudShadowPass && typeof boxCloudShadowPass.dispose === 'function') boxCloudShadowPass.dispose();
     if (sixCoreVfxSystem && typeof sixCoreVfxSystem.dispose === 'function') sixCoreVfxSystem.dispose();
+    if (sdfTextRenderer && typeof sdfTextRenderer.dispose === 'function') sdfTextRenderer.dispose();
     skyAndProbes.dispose();
     terrainAndWater.dispose();
     dayTimeAndWeather.dispose();
@@ -707,6 +728,7 @@ export function createFtWorldRenderPipeline({
     boxScanVolume,
     boxCloudShadowPass,
     sixCoreVfxSystem,
+    sdfTextRenderer,
     spatialIndex,
     streamingController,
     sphereFog,

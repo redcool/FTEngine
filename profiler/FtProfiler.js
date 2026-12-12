@@ -103,6 +103,15 @@ export function createFtProfiler({
       rtRebuildCount: 0,
       drsUvClampActive: true,
     },
+    // Phase I-4 零 GC 3D 动态 SDF 文字诊断槽（与 FTCommonTools QaProbeProtocol v1.2+ 完全对齐）
+    sdfText: {
+      atlasBytes: 0,
+      atlasOccupancy: 0,
+      activeGlyphCount: 0,
+      lruEvictions: 0,
+      drawCalls: 0,
+      backpressureSkips: 0,
+    },
     extensions: {
       suppressedOverheadInFogCount: 0,
       lastPlayerDitherOpacity: 1.0,
@@ -210,6 +219,17 @@ export function createFtProfiler({
     if (patch.ssprMs !== undefined) pp.ssprMs = Number(Math.max(0, numOr(patch.ssprMs, 0)).toFixed(4));
     if (patch.rtRebuildCount !== undefined) pp.rtRebuildCount = Math.max(0, Math.trunc(numOr(patch.rtRebuildCount, 0)));
     if (patch.drsUvClampActive !== undefined) pp.drsUvClampActive = Boolean(patch.drsUvClampActive);
+  }
+
+  function recordSdfText(patch = {}) {
+    if (disposed || !patch || typeof patch !== 'object') return;
+    const st = snapshot.sdfText;
+    if (patch.atlasBytes !== undefined) st.atlasBytes = Math.max(0, Math.trunc(numOr(patch.atlasBytes, 0)));
+    if (patch.atlasOccupancy !== undefined) st.atlasOccupancy = Number(Math.max(0, Math.min(1, numOr(patch.atlasOccupancy, 0))).toFixed(4));
+    if (patch.activeGlyphCount !== undefined) st.activeGlyphCount = Math.max(0, Math.trunc(numOr(patch.activeGlyphCount, 0)));
+    if (patch.lruEvictions !== undefined) st.lruEvictions = Math.max(0, Math.trunc(numOr(patch.lruEvictions, 0)));
+    if (patch.drawCalls !== undefined) st.drawCalls = Math.max(0, Math.trunc(numOr(patch.drawCalls, 0)));
+    if (patch.backpressureSkips !== undefined) st.backpressureSkips = Math.max(0, Math.trunc(numOr(patch.backpressureSkips, 0)));
   }
 
   function recordExtension(key, value) {
@@ -324,6 +344,12 @@ export function createFtProfiler({
     snapshot.postProcess.ssprMs = 0;
     snapshot.postProcess.rtRebuildCount = 0;
     snapshot.postProcess.drsUvClampActive = true;
+    snapshot.sdfText.atlasBytes = 0;
+    snapshot.sdfText.atlasOccupancy = 0;
+    snapshot.sdfText.activeGlyphCount = 0;
+    snapshot.sdfText.lruEvictions = 0;
+    snapshot.sdfText.drawCalls = 0;
+    snapshot.sdfText.backpressureSkips = 0;
   }
 
   function dispose() {
@@ -355,6 +381,7 @@ export function createFtProfiler({
     recordDomains,
     recordStability,
     recordPostProcess,
+    recordSdfText,
     recordExtension,
     getSnapshot,
     attachToWindow,
