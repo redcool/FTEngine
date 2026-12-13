@@ -3,5 +3,4 @@ export * as ftAnimation from './ft-animation/index.js';
 export * as characterCameraRig from './character-camera-rig/index.js';
 export * as characterController from './character-controller/index.js';
 export * as traversalOpticsKit from './traversal-optics-kit/index.js';
-export * from './state-machine/StateTransitionEvaluator.js';
-export * from './AnimationStateMachine.js';
+export * from './state-machine/index.js';

@@ -75,6 +75,7 @@ export function createThreePostProcessComposer({
   let memoryBytes = 0;
   let contextRestoreCount = 0;
   let activeLutSource = 'procedural_fallback';
+  let loadedExternalLutPresetId = '';
   let lastUploadedLutKey = '';
   let lutUploadCount = 0;
 
@@ -104,13 +105,14 @@ export function createThreePostProcessComposer({
   function resolveToneLutState(state) {
     const cg = state?.colorGrading || {};
     const activeId = state?.lutPresetId || cg.activeLutId || cg.activePresetId || '';
+    const targetId = cg.targetLutId || activeId;
     const blend = state?.lutTransitionProgress ?? cg.lutBlend ?? cg.transitionProgress ?? 1;
     const lutEnabled =
       state?.lutEnabled !== false &&
       cg.lutEnabled !== false &&
       cg.enabled !== false &&
       (cg.lutIntensity === undefined || Number(cg.lutIntensity) > 1e-4);
-    return { activeId, key: activeId ? `${activeId}:${Number(blend).toFixed(3)}` : '', lutEnabled };
+    return { activeId, targetId, key: activeId ? `${activeId}:${targetId}:${Number(blend).toFixed(3)}` : '', lutEnabled };
   }
 
   // R2-DEF-01：离屏 RT 直接写物理 rt.viewport/scissor，彻底免疫 r170 shadowMap.render() 覆盖与 HiDPI DPR 错乘
@@ -202,11 +204,16 @@ export function createThreePostProcessComposer({
     currentDrsScale = clamp(Number(scale) || 1.0, 0.5, 1.0);
   }
 
-  function setLutData(rgbaUint8, source = 'runtime_upload', lutKey = null) {
+  function setLutData(rgbaUint8, source = 'runtime_upload', lutKey = null, externalPresetId = null) {
     if (!gpu?.lutTex || !gpu.lutTex.image?.data || !rgbaUint8) return false;
     gpu.lutTex.image.data.set(rgbaUint8);
     gpu.lutTex.needsUpdate = true;
     activeLutSource = String(source || 'runtime_upload');
+    if (activeLutSource === 'shared_assets_ktx2') {
+      loadedExternalLutPresetId = String(externalPresetId || resolveToneLutState(toneMapping?.getState?.()).targetId || '');
+    } else if (activeLutSource === 'procedural_fallback') {
+      loadedExternalLutPresetId = '';
+    }
     lutUploadCount += 1;
     if (lutKey) lastUploadedLutKey = String(lutKey);
     else {
@@ -223,8 +230,9 @@ export function createThreePostProcessComposer({
         : fetcher ?? null;
     const res = await resolveColorGradingLutResource(presetId, { mode, fetcher: effectiveFetcher });
     const targetKey = presetId ? `${presetId}:1.000` : null;
-    if (res?.data) setLutData(res.data, res.source || 'procedural_fallback', targetKey);
-    else activeLutSource = res?.source || 'procedural_fallback';
+    const src = res?.source || 'procedural_fallback';
+    if (res?.data) setLutData(res.data, src, targetKey, src === 'shared_assets_ktx2' ? presetId : '');
+    else { activeLutSource = src; if (src === 'procedural_fallback') loadedExternalLutPresetId = ''; }
     return res;
   }
 
@@ -281,10 +289,19 @@ export function createThreePostProcessComposer({
       ? toneMapping.getState()
       : { exposure: 1.06, warmthTint: [1.03, 1.0, 0.96], interiorMinAmbientFloor: 0.26, lutEnabled: true, colorGrading: { enabled: true } };
 
-    // R1-DEF-03 / R2-DEF-03：对齐 ToneMapping.getState() 真实 colorGrading 字段，切舞台自动实时刷新 lutTex
+    // R1-DEF-03 / R2-DEF-03 / R3-DEF-03：对齐 colorGrading 真实字段；外部 KTX2 LUT 命中当前/目标预设时跳过过渡期程序化覆写
     const toneLut = resolveToneLutState(toneState);
     if (toneLut.activeId && toneLut.key !== lastUploadedLutKey) {
-      if (refreshLutFromController()) lastUploadedLutKey = toneLut.key;
+      const externalCoversTransition =
+        Boolean(loadedExternalLutPresetId) &&
+        activeLutSource === 'shared_assets_ktx2' &&
+        (toneLut.targetId === loadedExternalLutPresetId || toneLut.activeId === loadedExternalLutPresetId);
+      if (externalCoversTransition) {
+        lastUploadedLutKey = toneLut.key;
+      } else {
+        if (loadedExternalLutPresetId) { loadedExternalLutPresetId = ''; activeLutSource = 'procedural_fallback'; }
+        if (refreshLutFromController()) lastUploadedLutKey = toneLut.key;
+      }
     }
 
     const pyr = computeSimpleBloomPyramid({

@@ -199,6 +199,16 @@ export function mountSsprReflectionToThree({
     memoryBytes = geometry.attributes?.position?.array?.byteLength || 1024;
   }
 
+  function teardownGpu() {
+    if (mesh && scene && typeof scene.remove === 'function') scene.remove(mesh);
+    geometry?.dispose?.();
+    material?.dispose?.();
+    mesh = null;
+    geometry = null;
+    material = null;
+    memoryBytes = 0;
+  }
+
   if (isEnabled) mountGpuIfNeeded();
 
   function setEnabled(flag) {
@@ -206,7 +216,7 @@ export function mountSsprReflectionToThree({
     isEnabled = Boolean(flag);
     ssprPass.setEnabled?.(isEnabled);
     if (isEnabled) mountGpuIfNeeded();
-    if (mesh) mesh.visible = isEnabled;
+    else teardownGpu();
     return isEnabled;
   }
 
@@ -287,14 +297,8 @@ export function mountSsprReflectionToThree({
 
   function dispose() {
     if (disposed) return;
-    if (mesh && scene && typeof scene.remove === 'function') scene.remove(mesh);
-    geometry?.dispose?.();
-    material?.dispose?.();
+    teardownGpu();
     ssprPass?.dispose?.();
-    mesh = null;
-    geometry = null;
-    material = null;
-    memoryBytes = 0;
     disposed = true;
   }
 

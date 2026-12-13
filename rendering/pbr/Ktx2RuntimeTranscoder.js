@@ -484,10 +484,20 @@ export function createKtx2RuntimeTranscoder(options = {}) {
     const maxLevel = Math.max(minLevel, Math.min(parsed.levelCount - 1, Math.floor(transcodeOptions.maxMipLevel ?? parsed.levelCount - 1)));
     const srcBytes = arrayBuffer instanceof Uint8Array ? arrayBuffer : new Uint8Array(arrayBuffer);
 
-    // R1-DEF-01：sc=1/2 且 vkFormat=0 无 WASM/Worker 时严禁假标 isBlockCompressed=true
+    // R1-DEF-01 / R3-DEF-02：源 vkFormat 同构守门（RGBA8 禁截断压缩；原生 ASTC 仅与同尺寸目标块同构才直传，否则安全降级 RGBA8）
     const hasExt = Boolean((workerBridge && transcodeOptions.useWorker !== false) || wasmTranscoder);
+    const isUncompressedRgba8Source =
+      parsed.vkFormat === KTX2_VK_FORMATS.VK_FORMAT_R8G8B8A8_UNORM ||
+      parsed.vkFormat === KTX2_VK_FORMATS.VK_FORMAT_R8G8B8A8_SRGB;
+    const nativeAstcBlock = resolveAstcBlockFromVkFormat(parsed.vkFormat);
+    const targetLower = String(targetFormat || '').toLowerCase();
+    const isNativeAstcIsomorphic = Boolean(
+      nativeAstcBlock && targetLower.includes('astc') && targetLower.includes(nativeAstcBlock.toLowerCase())
+    );
+    const sourceFormatMismatch =
+      !hasExt && isCompressedTarget && (isUncompressedRgba8Source || (Boolean(nativeAstcBlock) && !isNativeAstcIsomorphic));
     const needWasm = !hasExt && parsed.vkFormat === 0 && (parsed.supercompressionScheme === 1 || parsed.supercompressionScheme === 2);
-    const effectiveCompressed = isCompressedTarget && !needWasm;
+    const effectiveCompressed = isCompressedTarget && !needWasm && !sourceFormatMismatch;
 
     const decodedLevels = [];
     const transferables = [];
@@ -572,6 +582,8 @@ export function createKtx2RuntimeTranscoder(options = {}) {
       decodedLevelRange: [minLevel, maxLevel],
       targetFormat: effectiveCompressed ? targetFormat : GPU_TEXTURE_FORMATS.RGBA8_UNORM,
       isBlockCompressed: effectiveCompressed,
+      sourceVkFormat: parsed.vkFormat,
+      sourceFormatMismatch,
       unpackedSupercompression,
       channelLayout: parsed.ftChannelLayout,
       colorSpace: parsed.ftColorSpace,

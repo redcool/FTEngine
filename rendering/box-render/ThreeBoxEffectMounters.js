@@ -148,6 +148,7 @@ export function mountBoxCloudShadowToThree({
   let active = Boolean(enabled);
   let elapsedSeconds = 0;
   let originAccumX = 0;
+  let originAccumY = 0;
   let originAccumZ = 0;
   let isInteriorFlag = false;
   let mesh = null;
@@ -182,7 +183,7 @@ export function mountBoxCloudShadowToThree({
       fragmentShader: THREE_GLSL3_BOX_CLOUD_SHADOW_FRAG,
     });
     mesh = new THREE.Mesh(geometry, material);
-    mesh.position.set(Number(position[0]) || 0, Number(position[1]) || 0.04, Number(position[2]) || 0);
+    mesh.position.set((Number(position[0]) || 0) + originAccumX, (Number(position[1]) || 0.04) + originAccumY, (Number(position[2]) || 0) + originAccumZ);
     mesh.renderOrder = 3;
     if (scene && typeof scene.add === 'function') scene.add(mesh);
   }
@@ -228,6 +229,7 @@ export function mountBoxCloudShadowToThree({
     const sy = Number(dy) || 0;
     const sz = Number(dz) || 0;
     originAccumX += sx;
+    originAccumY += sy;
     originAccumZ += sz;
     if (cloudShadowPass && typeof cloudShadowPass.applyOriginShift === 'function') {
       cloudShadowPass.applyOriginShift(sx, sy, sz);
@@ -287,6 +289,7 @@ export function mountBoxScanToThree({
 
   let active = Boolean(enabled);
   let originAccumX = 0;
+  let originAccumY = 0;
   let originAccumZ = 0;
   let currentRadius = 0;
   let pulseActive = false;
@@ -312,7 +315,7 @@ export function mountBoxScanToThree({
       blending: blendPolicy.blending,
       premultipliedAlpha: blendPolicy.premultipliedAlpha,
       uniforms: {
-        uScanOriginRadius: { value: makeVec4(THREE, Number(position[0]) || 0, Number(position[1]) || 0.08, Number(position[2]) || 0, 0) },
+        uScanOriginRadius: { value: makeVec4(THREE, (Number(position[0]) || 0) + originAccumX, (Number(position[1]) || 0.08) + originAccumY, (Number(position[2]) || 0) + originAccumZ, 0) },
         uScanParams: { value: makeVec4(THREE, ringWidth, gridSpacing, clampedGridAlpha, maxRadius) },
         uRingColor: { value: makeColor(THREE, ringColorHex) },
         uOpacity: { value: opacity },
@@ -323,7 +326,7 @@ export function mountBoxScanToThree({
       fragmentShader: THREE_GLSL3_BOX_SCAN_FRAG,
     });
     mesh = new THREE.Mesh(geometry, material);
-    mesh.position.set(Number(position[0]) || 0, Number(position[1]) || 0.08, Number(position[2]) || 0);
+    mesh.position.set((Number(position[0]) || 0) + originAccumX, (Number(position[1]) || 0.08) + originAccumY, (Number(position[2]) || 0) + originAccumZ);
     mesh.renderOrder = 8;
     if (scene && typeof scene.add === 'function') scene.add(mesh);
   }
@@ -381,7 +384,7 @@ export function mountBoxScanToThree({
     u.uScanOriginRadius.value.set(mesh.position.x, mesh.position.y, mesh.position.z, currentRadius);
     u.uWarFogMask.value = warFogMask;
     u.uOriginOffset.value.set(originAccumX, originAccumZ);
-    mesh.visible = currentRadius > 0.05 && warFogMask > 0.01;
+    mesh.visible = pulseActive && currentRadius > 0.05 && warFogMask > 0.01;
     return { drawCalls: mesh.visible ? 1 : 0, currentRadius };
   }
 
@@ -390,6 +393,7 @@ export function mountBoxScanToThree({
     const sy = Number(dy) || 0;
     const sz = Number(dz) || 0;
     originAccumX += sx;
+    originAccumY += sy;
     originAccumZ += sz;
     if (boxScanVolume && typeof boxScanVolume.applyOriginShift === 'function') boxScanVolume.applyOriginShift(sx, sy, sz);
     if (mesh?.position) {

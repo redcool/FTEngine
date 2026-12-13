@@ -206,9 +206,12 @@ test('Ktx2RuntimeTranscoder: 标准 KTX2 容器解析、3 轨目标格式（BC7/
   assert.ok(pcAlbedo.vramSavingRatio >= 0.7);
   assert.equal(pcAlbedo.transferables.length, 4);
 
-  // 4. 轨 2：移动端 / Apple Silicon（ASTC 4×4，及无 ASTC 时的 ETC2 保底）
+  // 4. 轨 2：移动端 / Apple Silicon（ASTC 4×4，及无 ASTC 时的 ETC2 保底，经本地模拟 WASM 转码器执行块压缩）
+  const mockMobileWasm = async (_raw, { width, height }) =>
+    new Uint8Array(Math.max(1, Math.ceil(width / 4)) * Math.max(1, Math.ceil(height / 4)) * 16);
   const mobileAstcTranscoder = createKtx2RuntimeTranscoder({
     capabilities: { bc7: false, bc5: false, astc: true, etc2: true, source: 'mock-mobile-astc' },
+    wasmTranscoder: mockMobileWasm,
   });
   const astcRes = await mobileAstcTranscoder.transcodeKtx2(ktxAlbedo);
   assert.equal(astcRes.targetFormat, GPU_TEXTURE_FORMATS.ASTC_4X4_SRGB);
@@ -216,6 +219,7 @@ test('Ktx2RuntimeTranscoder: 标准 KTX2 容器解析、3 轨目标格式（BC7/
 
   const mobileEtcTranscoder = createKtx2RuntimeTranscoder({
     capabilities: { bc7: false, bc5: false, astc: false, etc2: true, source: 'mock-mobile-etc2' },
+    wasmTranscoder: mockMobileWasm,
   });
   const etcRes = await mobileEtcTranscoder.transcodeKtx2(ktxAlbedo);
   assert.equal(etcRes.targetFormat, GPU_TEXTURE_FORMATS.ETC2_RGBA);

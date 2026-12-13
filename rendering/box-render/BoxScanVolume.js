@@ -161,13 +161,25 @@ export function createBoxScanVolume({
     return clampedGridAlpha;
   }
 
+  const updateOut = { active: false, currentRadius: 0 };
+
   function update(deltaSeconds = 1 / 60) {
-    if (!isEnabled || !active || disposed) return;
+    if (!isEnabled || !active || disposed) {
+      updateOut.active = false;
+      updateOut.currentRadius = 0;
+      return updateOut;
+    }
     currentRadius += Math.max(0, sanitizeFinite(deltaSeconds, 0)) * Math.max(1, sanitizeFinite(expansionSpeed, 24));
     if (currentRadius >= maxRadius) {
       currentRadius = maxRadius;
       active = false;
+      updateOut.active = false;
+      updateOut.currentRadius = 0;
+      return updateOut;
     }
+    updateOut.active = true;
+    updateOut.currentRadius = currentRadius;
+    return updateOut;
   }
 
   function applyOriginShift(dx, dy, dz) {

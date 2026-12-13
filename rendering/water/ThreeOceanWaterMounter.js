@@ -171,6 +171,7 @@ export function mountOceanWaterToThree({
   let active = Boolean(enabled);
   let elapsedSeconds = 0;
   let originAccumX = 0;
+  let originAccumY = 0;
   let originAccumZ = 0;
   let mesh = null;
   let geometry = null;
@@ -253,7 +254,7 @@ export function mountOceanWaterToThree({
     });
 
     mesh = new THREE.Mesh(geometry, material);
-    mesh.position.set(Number(position[0]) || 0, Number(position[1]) || 0, Number(position[2]) || 0);
+    mesh.position.set((Number(position[0]) || 0) + originAccumX, (Number(position[1]) || 0) + originAccumY, (Number(position[2]) || 0) + originAccumZ);
     if (scene && typeof scene.add === 'function') scene.add(mesh);
   }
 
@@ -302,6 +303,7 @@ export function mountOceanWaterToThree({
     const sy = Number(dy) || 0;
     const sz = Number(dz) || 0;
     originAccumX += sx;
+    originAccumY += sy;
     originAccumZ += sz;
     if (oceanSystem && typeof oceanSystem.applyOriginShift === 'function') oceanSystem.applyOriginShift(sx, sy, sz);
     if (mesh?.position) {

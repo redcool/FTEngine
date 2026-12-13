@@ -553,6 +553,6 @@ test('拆解 FtPbrPhaseI1Extensions & ProceduralSkyAndClouds 移出白名单 + v
   assert.ok(countLines('animation/AnimationStateMachine.js') <= 450);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.3.4.0');
-  assert.equal(PIPELINE_VERSION, '0.3.4.0');
+  assert.equal(PIPELINE_VERSION, pkg.version);
+  assert.match(pkg.version, /^0\.3\.[4-9]\d*\.\d+$/);
 });

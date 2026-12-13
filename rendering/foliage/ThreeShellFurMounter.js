@@ -227,13 +227,32 @@ export function mountShellFurToThree({
     applyLayerConfigToGpu();
   }
 
+  function teardownGpu() {
+    if (group && scene && typeof scene.remove === 'function') scene.remove(group);
+    geometry?.dispose?.();
+    baseMaterial?.dispose?.();
+    shellMaterial?.dispose?.();
+    shellInstancedMesh?.dispose?.();
+    group = null;
+    geometry = null;
+    baseMaterial = null;
+    shellMaterial = null;
+    baseMesh = null;
+    shellInstancedMesh = null;
+    memoryBytes = 0;
+  }
+
   if (isEnabled) mountGpuIfNeeded();
 
   function setEnabled(flag) {
     if (disposed) return false;
     isEnabled = Boolean(flag);
-    if (isEnabled) mountGpuIfNeeded();
-    applyLayerConfigToGpu();
+    if (isEnabled) {
+      mountGpuIfNeeded();
+      applyLayerConfigToGpu();
+    } else {
+      teardownGpu();
+    }
     return isEnabled;
   }
 
@@ -301,18 +320,7 @@ export function mountShellFurToThree({
 
   function dispose() {
     if (disposed) return;
-    if (group && scene && typeof scene.remove === 'function') scene.remove(group);
-    geometry?.dispose?.();
-    baseMaterial?.dispose?.();
-    shellMaterial?.dispose?.();
-    shellInstancedMesh?.dispose?.();
-    group = null;
-    geometry = null;
-    baseMaterial = null;
-    shellMaterial = null;
-    baseMesh = null;
-    shellInstancedMesh = null;
-    memoryBytes = 0;
+    teardownGpu();
     disposed = true;
   }
 
