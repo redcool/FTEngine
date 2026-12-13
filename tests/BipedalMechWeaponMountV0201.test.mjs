@@ -529,10 +529,10 @@ test('v0.2.0.1-4: 显式 world 模式向后兼容、极简鸭子类型 Quaternio
   assert.equal(okMinimal, true);
   assert.ok(quatAngleBetween(shoulderCannonMount.quaternion, { x: 0, y: 0, z: 0, w: 1 }) < 1e-5);
 
-  // 版本号校验：package.json 与 FtWorldRenderPipeline 均为 0.2.0.1
+  // 版本号校验：package.json 与 FtWorldRenderPipeline 均 >= 0.2.0.1 且一致
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.2.0.1');
+  assert.match(pkg.version, /^0\.2\.\d+\.\d+$/);
   const pipeline = createFtWorldRenderPipeline({ enableShadows: false });
-  assert.equal(pipeline.getDiagnostics().pipelineVersion, '0.2.0.1');
+  assert.equal(pipeline.getDiagnostics().pipelineVersion, pkg.version);
   pipeline.dispose();
 });

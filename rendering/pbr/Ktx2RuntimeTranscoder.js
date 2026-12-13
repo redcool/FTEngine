@@ -9,6 +9,13 @@
 //   3. 零外网 CDN：支持注入本地 MIT/Apache-2.0 WASM 解码器或本地 Web Worker（Transferable ArrayBuffer 零拷贝）。
 
 import { decodeNormalXyUnorm8, reconstructNormalFromXy } from './FtPbrShaderCore.js';
+import {
+  GPU_TEXTURE_FORMATS,
+  probeGpuTextureFormatCapabilities,
+  resolveOptimalTextureFormat,
+} from '../common/GpuTextureAndBufferTools.js';
+
+export { GPU_TEXTURE_FORMATS };
 
 export const KTX2_MAGIC_BYTES = Object.freeze([
   0xab, 0x4b, 0x54, 0x58, 0x20, 0x32, 0x30, 0xbb, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -27,21 +34,6 @@ export const KTX2_VK_FORMATS = Object.freeze({
   VK_FORMAT_ASTC_6x6_SRGB_BLOCK: 166,
   VK_FORMAT_ASTC_8x8_UNORM_BLOCK: 171,
   VK_FORMAT_ASTC_8x8_SRGB_BLOCK: 172,
-});
-
-export const GPU_TEXTURE_FORMATS = Object.freeze({
-  BC7_RGBA: 'bc7-rgba',
-  BC7_SRGB: 'bc7-srgb',
-  BC5_RG: 'bc5-rg',
-  ASTC_4X4_RGBA: 'astc-4x4-rgba',
-  ASTC_4X4_SRGB: 'astc-4x4-srgb',
-  ASTC_6X6_RGBA: 'astc-6x6-rgba',
-  ASTC_6X6_SRGB: 'astc-6x6-srgb',
-  ASTC_8X8_RGBA: 'astc-8x8-rgba',
-  ASTC_8X8_SRGB: 'astc-8x8-srgb',
-  ETC2_RGBA: 'etc2-rgba',
-  RGBA8_UNORM: 'rgba8-unorm',
-  RGBA8_SRGB: 'rgba8-srgb',
 });
 
 export const FORMAT_BITS_PER_PIXEL = Object.freeze({
@@ -286,93 +278,25 @@ export function parseKtx2HeaderAndMetadata(bufferOrView) {
 }
 
 /**
- * 自动探测当前 GPU / WebGL2 / WebGPU 的硬件压缩纹理能力（支持注入模拟对象用于三轨确定性单测）。
+ * 自动探测当前 GPU / WebGL2 / WebGPU 的硬件压缩纹理能力（统一委托至 GpuTextureAndBufferTools 单源真源）。
  */
 export function detectCompressedTextureSupport(glOrAdapterOrMock = null) {
-  if (glOrAdapterOrMock && typeof glOrAdapterOrMock === 'object' && 'bc7' in glOrAdapterOrMock) {
-    return {
-      bc7: Boolean(glOrAdapterOrMock.bc7),
-      bc5: Boolean(glOrAdapterOrMock.bc5 ?? glOrAdapterOrMock.bc7),
-      astc: Boolean(glOrAdapterOrMock.astc),
-      etc2: Boolean(glOrAdapterOrMock.etc2),
-      source: glOrAdapterOrMock.source || 'injected',
-    };
-  }
-
-  // WebGPU GPUAdapter / GPUDevice features 探测
-  if (glOrAdapterOrMock && glOrAdapterOrMock.features && typeof glOrAdapterOrMock.features.has === 'function') {
-    const f = glOrAdapterOrMock.features;
-    const hasBc = f.has('texture-compression-bc');
-    return {
-      bc7: hasBc,
-      bc5: hasBc,
-      astc: f.has('texture-compression-astc'),
-      etc2: f.has('texture-compression-etc2'),
-      source: 'webgpu',
-    };
-  }
-
-  // WebGL2RenderingContext 探测
-  if (glOrAdapterOrMock && typeof glOrAdapterOrMock.getExtension === 'function') {
-    const hasBptc = Boolean(glOrAdapterOrMock.getExtension('EXT_texture_compression_bptc'));
-    const hasRgtc = Boolean(glOrAdapterOrMock.getExtension('EXT_texture_compression_rgtc'));
-    const hasAstc = Boolean(glOrAdapterOrMock.getExtension('WEBGL_compressed_texture_astc'));
-    const hasEtc = Boolean(glOrAdapterOrMock.getExtension('WEBGL_compressed_texture_etc'));
-    return {
-      bc7: hasBptc,
-      bc5: hasRgtc || hasBptc,
-      astc: hasAstc,
-      etc2: hasEtc,
-      source: 'webgl2',
-    };
-  }
-
-  return { bc7: false, bc5: false, astc: false, etc2: false, source: 'fallback-none' };
+  const caps = probeGpuTextureFormatCapabilities(glOrAdapterOrMock);
+  return {
+    bc7: caps.bc7,
+    bc5: caps.bc5,
+    astc: caps.astc,
+    etc2: caps.etc2,
+    source: caps.source,
+  };
 }
 
 /**
  * 按平台硬件能力与纹理通道语义（Albedo sRGB / Normal XY Linear / Dual-Normal RG+BA / ORM Linear）选择最优目标显存格式。
- * 强制红线：dual_normal_rg_ba_linear 严禁选 BC5（丢 BA 通道）或 ASTC 8x8（块伪影），仅允许 BC7 / ASTC 4x4 / RGBA8。
+ * 统一委托至 GpuTextureAndBufferTools.resolveOptimalTextureFormat 单源真源。
  */
 export function selectTranscodeTargetFormat(capabilities, options = {}) {
-  const caps = detectCompressedTextureSupport(capabilities);
-  const channelLayout = String(options.channelLayout || 'rgba_srgb').toLowerCase();
-  const isNormalXy = channelLayout === 'normal_xy_linear';
-  const isDualNormal = channelLayout === 'dual_normal_rg_ba_linear';
-  const isSrgb = options.colorSpace === 'srgb' || (!isNormalXy && !isDualNormal && channelLayout === 'rgba_srgb');
-  const preferredAstcBlock = String(options.preferredAstcBlock || options.astcBlockSize || '4x4').toLowerCase();
-
-  if (options.forceFallbackRgba8) {
-    return isSrgb ? GPU_TEXTURE_FORMATS.RGBA8_SRGB : GPU_TEXTURE_FORMATS.RGBA8_UNORM;
-  }
-
-  // 轨 1：PC / SteamDeck / Linux 优先 BC7（仅 2 通道法线允许 BC5；RG+BA 双法线强锁 BC7）
-  if (isNormalXy && !isDualNormal && caps.bc5) {
-    return GPU_TEXTURE_FORMATS.BC5_RG;
-  }
-  if (caps.bc7) {
-    return isSrgb ? GPU_TEXTURE_FORMATS.BC7_SRGB : GPU_TEXTURE_FORMATS.BC7_RGBA;
-  }
-
-  // 轨 2：iOS / Android / Apple Silicon 优先 ASTC（按块规格 6x6 主力 / 8x8 移动默认 / 4x4 英雄双法线；双法线强禁 8x8）
-  if (caps.astc) {
-    if (isDualNormal) {
-      return GPU_TEXTURE_FORMATS.ASTC_4X4_RGBA;
-    }
-    if (preferredAstcBlock === '6x6') {
-      return isSrgb ? GPU_TEXTURE_FORMATS.ASTC_6X6_SRGB : GPU_TEXTURE_FORMATS.ASTC_6X6_RGBA;
-    }
-    if (preferredAstcBlock === '8x8') {
-      return isSrgb ? GPU_TEXTURE_FORMATS.ASTC_8X8_SRGB : GPU_TEXTURE_FORMATS.ASTC_8X8_RGBA;
-    }
-    return isSrgb ? GPU_TEXTURE_FORMATS.ASTC_4X4_SRGB : GPU_TEXTURE_FORMATS.ASTC_4X4_RGBA;
-  }
-  if (caps.etc2 && !isDualNormal) {
-    return GPU_TEXTURE_FORMATS.ETC2_RGBA;
-  }
-
-  // 轨 3：无硬件压缩扩展环境自动安全兜底至 RGBA8（无损零黑屏）
-  return isSrgb ? GPU_TEXTURE_FORMATS.RGBA8_SRGB : GPU_TEXTURE_FORMATS.RGBA8_UNORM;
+  return resolveOptimalTextureFormat(capabilities, options);
 }
 
 /**

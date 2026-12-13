@@ -7,13 +7,22 @@
 //   3. 输出标准双 Pass WGSL Compute Shader 源码 + 100% 同源 CPU 精确参考求值 + applyOriginShift(0 误差) + dispose() 零泄漏。
 
 import { FLAT_BVH_NODE_WORDS, normalizeFrustumPlanes } from '../../core/scene-spatial/StaticFlatBvh.js';
+import { sanitizeFinite } from '../../core/NumericGuards.js';
+import {
+  computeDispatchDimensions,
+  createComputeKernelRegistry,
+} from '../common/ComputeShaderTools.js';
+import { composeShaderSource } from '../common/ShaderLibTools.js';
 import { MESHLET_FIXED_INDEX_COUNT } from './GpuDrivenContracts.js';
 
 /**
  * WebGPU Pass 1 WGSL Compute Shader：
  * 直接遍历 32B 对齐 StaticFlatBvh StorageBuffer，执行视锥 + 上帧 Hi-Z 粗剔，输出幸存实例列表（零 CPU 回读）。
  */
-export const WGSL_PASS1_FLAT_BVH_COARSE_CULL = /* wgsl */ `
+export const WGSL_PASS1_FLAT_BVH_COARSE_CULL = composeShaderSource({
+  target: 'wgsl',
+  modules: ['thread', 'culling'],
+  body: /* wgsl */ `
 struct FlatBvhNode32B {
   minAndLeft: vec4<f32>,  // xyz = minXYZ, w = bitcast<f32>(leftOrFirst)
   maxAndCount: vec4<f32>, // xyz = maxXYZ, w = bitcast<f32>(count)
@@ -38,30 +47,17 @@ struct Pass1Counters {
 @group(0) @binding(5) var<storage, read_write> phase1OccludedIds: array<u32>;
 @group(0) @binding(6) var<storage, read_write> counters: Pass1Counters;
 
-fn aabbOutsideFrustum(minP: vec3<f32>, maxP: vec3<f32>) -> bool {
-  for (var i: u32 = 0u; i < 6u; i = i + 1u) {
-    let p = uniforms.frustumPlanes[i];
-    let pv = vec3<f32>(
-      select(minP.x, maxP.x, p.x >= 0.0),
-      select(minP.y, maxP.y, p.y >= 0.0),
-      select(minP.z, maxP.z, p.z >= 0.0)
-    );
-    if (dot(p.xyz, pv) + p.w < 0.0) { return true; }
-  }
-  return false;
-}
-
 @compute @workgroup_size(64)
 fn csPass1FlatBvhCoarseCull(@builtin(global_invocation_id) gid: vec3<u32>) {
   let nodeIdx = gid.x;
-  if (nodeIdx >= u32(uniforms.originOffsetAndMeta.w)) { return; }
+  if (ftIsOutOfBounds1D(nodeIdx, u32(uniforms.originOffsetAndMeta.w))) { return; }
   let node = bvhNodes[nodeIdx];
   let count = bitcast<u32>(node.maxAndCount.w);
   if (count == 0u) { return; } // 内部节点供树形并行遍历器使用，叶节点直接派发检测
 
   let minWorld = node.minAndLeft.xyz + uniforms.originOffsetAndMeta.xyz;
   let maxWorld = node.maxAndCount.xyz + uniforms.originOffsetAndMeta.xyz;
-  if (aabbOutsideFrustum(minWorld, maxWorld)) { return; }
+  if (ftAabbOutsideFrustum(minWorld, maxWorld, uniforms.frustumPlanes)) { return; }
 
   let firstPrim = bitcast<u32>(node.minAndLeft.w);
   let center = (minWorld + maxWorld) * 0.5;
@@ -84,13 +80,17 @@ fn csPass1FlatBvhCoarseCull(@builtin(global_invocation_id) gid: vec3<u32>) {
     survivingInstanceIds[slot] = primOrder[firstPrim + i];
   }
 }
-`;
+`,
+});
 
 /**
  * WebGPU Pass 2 WGSL Compute Shader：
  * 仅展开 Pass 1 幸存实例为 Meshlet，执行视锥 + 背面法线锥 + Hi-Z 细剔，通过 atomicAdd 直接写 DrawIndirectArgs。
  */
-export const WGSL_PASS2_MESHLET_FINE_CULL = /* wgsl */ `
+export const WGSL_PASS2_MESHLET_FINE_CULL = composeShaderSource({
+  target: 'wgsl',
+  modules: ['thread', 'culling'],
+  body: /* wgsl */ `
 struct DrawIndirectArgs {
   vertexCount: u32,
   instanceCount: atomic<u32>,
@@ -118,32 +118,21 @@ struct Pass2Uniforms {
 @compute @workgroup_size(64)
 fn csPass2MeshletFineCull(@builtin(global_invocation_id) gid: vec3<u32>) {
   let idx = gid.x;
-  if (idx >= u32(uPass2.cameraPosAndCount.w)) { return; }
+  if (ftIsOutOfBounds1D(idx, u32(uPass2.cameraPosAndCount.w))) { return; }
 
   let bs = meshletBounds[idx];
-  for (var p: u32 = 0u; p < 6u; p = p + 1u) {
-    let pl = uPass2.frustumPlanes[p];
-    if (dot(pl.xyz, bs.xyz) + pl.w < -bs.w) { return; }
-  }
+  if (ftSphereOutsideFrustum(bs.xyz, bs.w, uPass2.frustumPlanes)) { return; }
 
   let cone = meshletCones[idx];
-  if (cone.w < 0.999) {
-    let viewVec = bs.xyz - uPass2.cameraPosAndCount.xyz;
-    let dist = length(viewVec);
-    if (dist > bs.w + 0.0001 && dot(viewVec / dist, cone.xyz) >= cone.w + bs.w / dist) {
-      return;
-    }
+  if (ftBackfaceConeCulled(bs.xyz, bs.w, cone.xyz, cone.w, uPass2.cameraPosAndCount.xyz)) {
+    return;
   }
 
   let slot = atomicAdd(&indirectArgs.instanceCount, 1u);
   visibleWorkItems[slot] = expandedWorkItems[idx];
 }
-`;
-
-function sanitizeFinite(value, fallback = 0) {
-  const n = Number(value);
-  return Number.isFinite(n) ? n : fallback;
-}
+`,
+});
 
 /**
  * 创建 WebGPU 二级 Compute 剔除器（Flat BVH 32B → Meshlet + Two-Phase 零闪帧补画，带 CPU 同源参考）。
@@ -158,6 +147,12 @@ export function createTwoStageBvhMeshletCuller(options = {}) {
   const bvhStack = new Int32Array(64);
   const planeScratch = new Float32Array(24);
   const localPlanes = new Float32Array(24);
+  const computeRegistry = createComputeKernelRegistry(options.gpuDevice || null, {
+    backend: options.backend || 'webgl2',
+    labelPrefix: 'two_stage_cull',
+  });
+  const pass1DispatchScratch = { skipped: false, x: 0, y: 0, z: 0, totalWorkgroups: 0 };
+  const pass2DispatchScratch = { skipped: false, x: 0, y: 0, z: 0, totalWorkgroups: 0 };
 
   let originShiftX = 0;
   let originShiftY = 0;
@@ -502,9 +497,19 @@ export function createTwoStageBvhMeshletCuller(options = {}) {
     };
   }
 
+  function computePassDispatchPlans(bvhNodeCount, meshletWorkCount) {
+    const pass1 = computeDispatchDimensions(bvhNodeCount, 1, 1, 64, pass1DispatchScratch);
+    const pass2 = computeDispatchDimensions(meshletWorkCount, 1, 1, 64, pass2DispatchScratch);
+    return {
+      pass1: { skipped: pass1.skipped, workgroupsX: pass1.x },
+      pass2: { skipped: pass2.skipped, workgroupsX: pass2.x },
+    };
+  }
+
   function dispose() {
     if (disposed) return;
     disposed = true;
+    computeRegistry.dispose();
     indirectArgs = null;
     visibleWorkPairs = null;
     phase2RecoveredPairs = null;
@@ -517,6 +522,8 @@ export function createTwoStageBvhMeshletCuller(options = {}) {
       pass1FlatBvhCoarseCull: WGSL_PASS1_FLAT_BVH_COARSE_CULL,
       pass2MeshletFineCull: WGSL_PASS2_MESHLET_FINE_CULL,
     },
+    computePassDispatchPlans,
+    getComputeStats: () => computeRegistry.getStats(),
     runTwoStageCull,
     runPhase2Recovery,
     applyOriginShift,

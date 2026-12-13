@@ -5,6 +5,7 @@
 //      丢失期暂停提交、恢复后原地重建内部 GPU 资源（显存净增严格 +0/+0），并经 core/EngineEventBus 派发 graphics:context_restored 通知业务重载 WarFog 与 SharedVfxPool。
 
 import { ENGINE_EVENTS } from '../../core/EngineEventBus.js';
+import { probeGpuTextureFormatCapabilities } from '../common/GpuTextureAndBufferTools.js';
 
 export const GRAPHICS_BACKENDS = Object.freeze({
   WEBGPU: 'webgpu',
@@ -23,44 +24,18 @@ export const MIN_WEBGL2_LIMITS = Object.freeze({
 
 /**
  * 探测 WebGL2 上下文的各向异性过滤（EXT_texture_filter_anisotropic）与 ASTC/BC 压缩纹理扩展上限。
+ * 统一委托至 rendering/common/GpuTextureAndBufferTools.probeGpuTextureFormatCapabilities 单源真源。
  */
 export function probeWebgl2TextureCapabilities(gl) {
-  if (!gl || typeof gl.getExtension !== 'function') {
-    return Object.freeze({
-      hasAnisotropy: false,
-      maxAnisotropy: 1,
-      hasAstc: false,
-      supportedAstcBlocks: Object.freeze([]),
-      hasBc7: false,
-      hasBc5: false,
-      hasEtc2: false,
-    });
-  }
-  const anisoExt =
-    gl.getExtension('EXT_texture_filter_anisotropic') ||
-    gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic') ||
-    gl.getExtension('MOZ_EXT_texture_filter_anisotropic') ||
-    null;
-  let maxAnisotropy = 1;
-  if (anisoExt && typeof gl.getParameter === 'function') {
-    const paramEnum = anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT ?? 0x84ff;
-    const raw = Number(gl.getParameter(paramEnum) || 1);
-    if (Number.isFinite(raw) && raw >= 1) {
-      maxAnisotropy = Math.min(16, Math.floor(raw));
-    }
-  }
-  const hasAstc = Boolean(gl.getExtension('WEBGL_compressed_texture_astc'));
-  const hasBc7 = Boolean(gl.getExtension('EXT_texture_compression_bptc'));
-  const hasBc5 = Boolean(gl.getExtension('EXT_texture_compression_rgtc')) || hasBc7;
-  const hasEtc2 = Boolean(gl.getExtension('WEBGL_compressed_texture_etc'));
+  const caps = probeGpuTextureFormatCapabilities(gl);
   return Object.freeze({
-    hasAnisotropy: Boolean(anisoExt),
-    maxAnisotropy,
-    hasAstc,
-    supportedAstcBlocks: hasAstc ? Object.freeze(['4x4', '6x6', '8x8']) : Object.freeze([]),
-    hasBc7,
-    hasBc5,
-    hasEtc2,
+    hasAnisotropy: caps.hasAnisotropy,
+    maxAnisotropy: caps.maxAnisotropy,
+    hasAstc: caps.hasAstc,
+    supportedAstcBlocks: caps.supportedAstcBlocks,
+    hasBc7: caps.hasBc7,
+    hasBc5: caps.hasBc5,
+    hasEtc2: caps.hasEtc2,
   });
 }
 
@@ -111,24 +86,19 @@ export async function probeGraphicsCapabilities({
         const storageOk = Number(limits.maxStorageBuffersPerShaderStage ?? 0) >= MIN_WEBGPU_LIMITS.maxStorageBuffersPerShaderStage;
         const tex3dOk = Number(limits.maxTextureDimension3D ?? 0) >= MIN_WEBGPU_LIMITS.maxTextureDimension3D;
         if (storageOk && tex3dOk) {
-          const features = adapter.features;
-          const hasAstc = Boolean(features && typeof features.has === 'function' && features.has('texture-compression-astc'));
-          const hasBc = Boolean(features && typeof features.has === 'function' && features.has('texture-compression-bc'));
-          const hasEtc2 = Boolean(features && typeof features.has === 'function' && features.has('texture-compression-etc2'));
-          const maxAnisoRaw = Number(limits.maxAnisotropy ?? 16);
-          const maxAnisotropy = Number.isFinite(maxAnisoRaw) && maxAnisoRaw >= 1 ? Math.min(16, Math.floor(maxAnisoRaw)) : 16;
+          const texCaps = probeGpuTextureFormatCapabilities(adapter);
           webgpuSupported = true;
           webgpuReason = null;
           webgpuLimits = {
             maxStorageBuffersPerShaderStage: Number(limits.maxStorageBuffersPerShaderStage),
             maxTextureDimension3D: Number(limits.maxTextureDimension3D),
-            hasAnisotropy: maxAnisotropy > 1,
-            maxAnisotropy,
-            hasAstc,
-            supportedAstcBlocks: hasAstc ? ['4x4', '6x6', '8x8'] : [],
-            hasBc7: hasBc,
-            hasBc5: hasBc,
-            hasEtc2,
+            hasAnisotropy: texCaps.maxAnisotropy > 1,
+            maxAnisotropy: texCaps.maxAnisotropy,
+            hasAstc: texCaps.hasAstc,
+            supportedAstcBlocks: [...texCaps.supportedAstcBlocks],
+            hasBc7: texCaps.hasBc7,
+            hasBc5: texCaps.hasBc5,
+            hasEtc2: texCaps.hasEtc2,
           };
         } else {
           webgpuReason = 'webgpu_limits_below_minimum';

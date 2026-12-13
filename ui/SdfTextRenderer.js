@@ -7,7 +7,10 @@
 //   5. 1 DrawCall 实例化渲染（固定上限预分配 InstancedBufferGeometry，0 帧内 GC），支持 part_aim_closeup 上移 +0.35m 不压 2D DOM HP/EN/HT；
 //   6. WarFog 雾内隐藏敌方 3D 标识 + FP64 applyOriginShift(0.000000m) + 订阅 graphics:context_restored 原地重建图集（显存 +0/+0）。
 
-import { ENGINE_EVENTS } from '../core/EngineEventBus.js';
+import {
+  uploadSubTextureSafe,
+  createManagedGpuResourceRegistry,
+} from '../core/GpuResourceLifecycleContract.js';
 import {
   DEFAULT_PREWARM_ASCII,
   DEFAULT_PREWARM_CN_40,
@@ -245,29 +248,17 @@ export function createBrowserCanvasGlyphRasterizer({
 }
 
 /**
- * 按硬契约执行单字增量 texSubImage2D 上传（强制 gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1) 杜绝 R8 单通道斜切撕裂）。
+ * 按硬契约执行单字增量 texSubImage2D 上传（统一委托至 L1/GpuTextureAndBufferTools 共享单源 uploadSubTextureSafe）。
  */
 export function uploadDirtyGlyphsToWebGl2(gl, glTexture, dirtyUploads = []) {
-  if (!gl || !glTexture || !Array.isArray(dirtyUploads) || dirtyUploads.length === 0) {
-    return { uploadedRects: 0, unpackAlignmentApplied: false };
-  }
-  const prevAlignment = typeof gl.getParameter === 'function' ? gl.getParameter(gl.UNPACK_ALIGNMENT) : 4;
-  const target = gl.TEXTURE_2D ?? 0x0de1;
-  const format = gl.RED ?? gl.LUMINANCE ?? 0x1903;
-  const type = gl.UNSIGNED_BYTE ?? 0x1401;
-
-  gl.bindTexture(target, glTexture);
-  gl.pixelStorei(gl.UNPACK_ALIGNMENT ?? 0x0cf5, 1);
-
-  for (let i = 0; i < dirtyUploads.length; i += 1) {
-    const u = dirtyUploads[i];
-    gl.texSubImage2D(target, 0, u.x, u.y, u.width, u.height, format, type, u.pixels);
-  }
-
-  if (Number.isFinite(prevAlignment) && prevAlignment !== 1) {
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT ?? 0x0cf5, prevAlignment);
-  }
-  return { uploadedRects: dirtyUploads.length, unpackAlignmentApplied: true };
+  const res = uploadSubTextureSafe(gl, glTexture, {
+    format: 'r8',
+    rects: dirtyUploads,
+  });
+  return {
+    uploadedRects: res.uploadedRects,
+    unpackAlignmentApplied: res.unpackAlignmentApplied,
+  };
 }
 
 /**
@@ -450,13 +441,12 @@ export function createSdfTextRenderer({
     return getDiagnostics();
   }
 
-  // 自动订阅失上下文恢复（graphics:context_restored）：原地重建图集，显存严格 +0/+0
-  let unsubContextRestored = null;
-  if (eventBus && typeof eventBus.on === 'function') {
-    unsubContextRestored = eventBus.on(ENGINE_EVENTS.GRAPHICS_CONTEXT_RESTORED, () => {
-      handleContextRestored();
-    });
-  }
+  // 经统一受管 GPU 资源注册表自动订阅失上下文恢复（graphics:context_restored）：原地重建图集，显存严格 +0/+0
+  const managedGpuResources = createManagedGpuResourceRegistry(eventBus);
+  managedGpuResources.register('sdf_text_atlas', {
+    rebuildInPlace: () => handleContextRestored(),
+    getVramBytes: () => (atlasManager ? atlasManager.getDiagnostics().atlasBytes : 0),
+  });
 
   function handleContextRestored() {
     if (disposed || !atlasManager) return { geometriesDelta: 0, texturesDelta: 0, rebuildCount: 0 };
@@ -740,7 +730,7 @@ export function createSdfTextRenderer({
   function dispose() {
     if (disposed) return;
     disposed = true;
-    if (typeof unsubContextRestored === 'function') unsubContextRestored();
+    managedGpuResources.disposeAll();
     items.clear();
     if (threeMesh && threeMesh.parent && typeof threeMesh.parent.remove === 'function') {
       threeMesh.parent.remove(threeMesh);

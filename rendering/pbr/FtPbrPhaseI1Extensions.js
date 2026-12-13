@@ -12,15 +12,15 @@ import {
   SKIN_SSS_TIERS,
   getDefaultQualityPreset,
 } from '../../quality/QualityContracts.js';
+import { clampScalar, clamp01 } from '../../core/NumericGuards.js';
+import {
+  DUAL_NORMAL_ALLOWED_FORMATS,
+  DUAL_NORMAL_FORBIDDEN_FORMATS,
+  validateDualNormalFormat as validateDualNormalFormatFromTools,
+} from '../common/GpuTextureAndBufferTools.js';
 import { reconstructNormalFromXy } from './FtPbrShaderCore.js';
 
-function clamp(v, lo, hi) {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
-function clamp01(v) {
-  return v < 0 ? 0 : v > 1 ? 1 : v;
-}
+const clamp = clampScalar;
 
 function smoothstep(edge0, edge1, x) {
   if (edge1 <= edge0) return x >= edge1 ? 1 : 0;
@@ -445,8 +445,8 @@ export const DUAL_NORMAL_DETAIL_CONTRACT = Object.freeze({
   maxLayers: 1,
   textureSlotDelta: -1, // 相比独立 Detail 法线图省 1 槽
   channelPacking: 'RG=MainNormalXY, BA=DetailNormalXY',
-  allowedFormats: Object.freeze(['bc7-rgba', 'astc-4x4-rgba', 'rgba8-unorm']),
-  forbiddenFormats: Object.freeze(['bc5-rg', 'astc-8x8-rgba', 'astc-8x8-srgb']),
+  allowedFormats: DUAL_NORMAL_ALLOWED_FORMATS,
+  forbiddenFormats: DUAL_NORMAL_FORBIDDEN_FORMATS,
   fadeRangesByTier: Object.freeze({
     [QUALITY_TIERS.LOW]: Object.freeze([0, 0]),
     [QUALITY_TIERS.MEDIUM]: Object.freeze([6, 13]),
@@ -456,18 +456,10 @@ export const DUAL_NORMAL_DETAIL_CONTRACT = Object.freeze({
 });
 
 /**
- * 校验双法线 RG+BA 贴图目标压缩格式（强制拦截 BC5 与 ASTC 8x8）。
+ * 校验双法线 RG+BA 贴图目标压缩格式（统一委托至 GpuTextureAndBufferTools 单源真源）。
  */
 export function validateDualNormalFormat(format) {
-  const fmt = String(format || '').trim().toLowerCase();
-  if (DUAL_NORMAL_DETAIL_CONTRACT.forbiddenFormats.includes(fmt) || fmt.includes('bc5') || fmt.includes('8x8')) {
-    return {
-      valid: false,
-      format: fmt,
-      reason: `RG+BA 双法线严禁使用 ${fmt}（BC5 丢失 BA 通道，ASTC 8×8 高光块伪影），仅允许 BC7 / ASTC 4×4 / RGBA8`,
-    };
-  }
-  return { valid: true, format: fmt, reason: null };
+  return validateDualNormalFormatFromTools(format);
 }
 
 /**
