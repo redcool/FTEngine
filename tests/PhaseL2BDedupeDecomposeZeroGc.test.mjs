@@ -222,7 +222,8 @@ test('PhaseL2B-3: FtWorldRenderPipeline.update() 热路径 1,000 帧零快照/�
 
   assert.equal(firstSnap.frameCount, 1001);
   assert.ok(firstSnap.activeTextureUnits <= 16, `activeTextureUnits 必须 <= 16，实际 ${firstSnap.activeTextureUnits}`);
-  assert.equal(pipe.getDiagnostics().pipelineVersion, '0.2.5.0');
+  const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
+  assert.equal(pipe.getDiagnostics().pipelineVersion, pkg.version);
   pipe.dispose();
 });
 
@@ -337,9 +338,9 @@ test('PhaseL2B-4: SpatialAudioEngine 共享外部 audioMixer / AudioContext（�
   }
 });
 
-test('PhaseL2B-5: v0.2.5.0 版本对齐 + physics/core 6/6 SHA-256 镜像一致性 + editor/workbench/* 与 Plugins/ 0 KB 剥离', async () => {
+test('PhaseL2B-5: 版本对齐 + physics/core 6/6 SHA-256 镜像一致性 + editor/workbench/* 与 Plugins/ 0 KB 剥离', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.2.5.0');
+  assert.match(pkg.version, /^0\.2\.\d+\.\d+$/);
 
   // 核实 physics/core/ 6 文件与 FTCommonTools/physics-core/ 6/6 SHA-256 严格一致
   const mirrorFiles = [
