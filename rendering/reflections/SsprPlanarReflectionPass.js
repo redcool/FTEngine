@@ -550,49 +550,63 @@ export function createSsprPlanarReflectionPass({
     }
 
     let dispatches = 0;
+    let actualGpuDispatches = 0;
+    let lastFallbackReason = null;
     const dispatchDims = [layout.viewport.width, layout.viewport.height, 1];
-    for (let i = 0; i < activePlanes.length; i += 1) {
-      const clearRes = dispatchComputeOrFallback(
-        computeRegistry,
-        {
-          kernelId: 'sspr_hash_clear',
-          wgsl: WGSL_SSPR_HASH_CLEAR,
-          entryPoint: 'csHashClear',
-          workgroupSize: [8, 8, 1],
-          dispatchCount: dispatchDims,
-          commandEncoder,
-        },
-        dispatchScratch
-      );
-      if (!clearRes.skipped) dispatches += 1;
+    // 单 GPUComputePassEncoder 合批：同一帧内所有平面的 Clear/Project/Resolve 共享单一 Compute Pass 零重复开关
+    const startedBatch = Boolean(commandEncoder && computeRegistry.beginComputeBatch(commandEncoder, 'sspr_3stage_batch'));
+    try {
+      for (let i = 0; i < activePlanes.length; i += 1) {
+        const clearRes = dispatchComputeOrFallback(
+          computeRegistry,
+          {
+            kernelId: 'sspr_hash_clear',
+            wgsl: WGSL_SSPR_HASH_CLEAR,
+            entryPoint: 'csHashClear',
+            workgroupSize: [8, 8, 1],
+            dispatchCount: dispatchDims,
+            commandEncoder,
+          },
+          dispatchScratch
+        );
+        if (!clearRes.skipped) dispatches += 1;
+        if (clearRes.mode === 'webgpu') actualGpuDispatches += 1;
+        else if (clearRes.fallbackReason) lastFallbackReason = clearRes.fallbackReason;
 
-      const projectRes = dispatchComputeOrFallback(
-        computeRegistry,
-        {
-          kernelId: 'sspr_hash_project',
-          wgsl: WGSL_SSPR_HASH_PROJECT,
-          entryPoint: 'csHashProject',
-          workgroupSize: [8, 8, 1],
-          dispatchCount: dispatchDims,
-          commandEncoder,
-        },
-        dispatchScratch
-      );
-      if (!projectRes.skipped) dispatches += 1;
+        const projectRes = dispatchComputeOrFallback(
+          computeRegistry,
+          {
+            kernelId: 'sspr_hash_project',
+            wgsl: WGSL_SSPR_HASH_PROJECT,
+            entryPoint: 'csHashProject',
+            workgroupSize: [8, 8, 1],
+            dispatchCount: dispatchDims,
+            commandEncoder,
+          },
+          dispatchScratch
+        );
+        if (!projectRes.skipped) dispatches += 1;
+        if (projectRes.mode === 'webgpu') actualGpuDispatches += 1;
+        else if (projectRes.fallbackReason) lastFallbackReason = projectRes.fallbackReason;
 
-      const resolveRes = dispatchComputeOrFallback(
-        computeRegistry,
-        {
-          kernelId: 'sspr_hash_resolve',
-          wgsl: WGSL_SSPR_HASH_RESOLVE,
-          entryPoint: 'csHashResolve',
-          workgroupSize: [8, 8, 1],
-          dispatchCount: dispatchDims,
-          commandEncoder,
-        },
-        dispatchScratch
-      );
-      if (!resolveRes.skipped) dispatches += 1;
+        const resolveRes = dispatchComputeOrFallback(
+          computeRegistry,
+          {
+            kernelId: 'sspr_hash_resolve',
+            wgsl: WGSL_SSPR_HASH_RESOLVE,
+            entryPoint: 'csHashResolve',
+            workgroupSize: [8, 8, 1],
+            dispatchCount: dispatchDims,
+            commandEncoder,
+          },
+          dispatchScratch
+        );
+        if (!resolveRes.skipped) dispatches += 1;
+        if (resolveRes.mode === 'webgpu') actualGpuDispatches += 1;
+        else if (resolveRes.fallbackReason) lastFallbackReason = resolveRes.fallbackReason;
+      }
+    } finally {
+      if (startedBatch) computeRegistry.endComputeBatch();
     }
 
     lastPassMs =
@@ -604,6 +618,9 @@ export function createSsprPlanarReflectionPass({
       ssprMode: mode,
       activePlaneCount: activePlanes.length,
       computeDispatches: dispatches,
+      actualGpuDispatches,
+      batchedSinglePass: startedBatch,
+      fallbackReason: lastFallbackReason,
       extraPasses: dispatches > 0 ? 1 : 0,
       computeErrorCount,
       ssprMs: lastPassMs,

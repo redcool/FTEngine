@@ -1,13 +1,23 @@
-// ComputeShaderTools.js — L2 渲染域宿主层 WebGPU Compute 统一门面与 WebGL2/CPU 透明降级工具（FTEngine v0.2.1.0 · 决策 #61 Phase K1）。
+// ComputeShaderTools.js — L2 渲染域宿主层 WebGPU Compute 统一门面与 WebGL2/CPU 透明降级工具（FTEngine v0.2.3.0 · 决策 #62 Phase L1）。
 // 职责：
 //   1. 统一工作组向上取整与防 dispatchWorkgroups(0) 拦截（热路径支持 out 原地写入，严格 0 GC）；
-//   2. 按 kernelId + definesHash 缓存 GPUShaderModule / GPUComputePipeline 与 BindGroup 复用；
-//   3. dispatchComputeOrFallback 消除各 Pass 分散手写的 if (activeBackend === 'webgpu') 逻辑；
-//   4. createPingPongStorageBuffer 统一双缓冲读写交换与非 WebGPU 优雅回退。
+//   2. 按 kernelId + definesHash 缓存 GPUShaderModule / GPUComputePipeline 与多 @group BindGroup 复用；
+//   3. 严格诚实降级：无真实 gpuDevice 或无 commandEncoder/computePass 时绝不返回假成功 mode:'webgpu'，
+//      必须透明执行 cpuFallback 并明示 fallbackReason；
+//   4. 支持单 GPUComputePassEncoder 合批（beginComputeBatch / endComputeBatch 或外部 computePass 复用）；
+//   5. createPingPongStorageBuffer 统一双缓冲读写交换与非 WebGPU 优雅回退。
 
 import { ceilDiv, sanitizeFinite } from '../../core/NumericGuards.js';
 
 export const DEFAULT_MAX_COMPUTE_WORKGROUPS_PER_DIM = 65535;
+
+export const COMPUTE_FALLBACK_REASONS = Object.freeze({
+  NONE: null,
+  FORCED_CPU_FALLBACK: 'forced_cpu_fallback',
+  NON_WEBGPU_BACKEND: 'non_webgpu_backend',
+  MISSING_GPU_DEVICE: 'missing_gpu_device',
+  MISSING_COMMAND_ENCODER: 'missing_command_encoder',
+});
 
 /**
  * 计算 Compute Shader 工作组派发维度（严格防 dispatchWorkgroups(0) 异常，支持 out 零 GC 复用）。
@@ -62,16 +72,25 @@ export function computeDispatchDimensions(
   return target;
 }
 
+function isUsableGpuDevice(dev) {
+  return Boolean(
+    dev &&
+      typeof dev.createShaderModule === 'function' &&
+      typeof dev.createComputePipeline === 'function'
+  );
+}
+
 /**
- * 创建 WebGPU Compute 管线与 BindGroup 复用缓存注册表（无 GPUDevice 时自动标记为非 WebGPU 降级态）。
- * @param {object | null} [gpuDeviceOrNull=null] - 原生 GPUDevice 或可测试 mock（支持 createShaderModule / createComputePipeline）。
+ * 创建 WebGPU Compute 管线与多 @group BindGroup 复用缓存注册表。
+ * 硬性护栏：isWebGpuActive 严格要求 activeBackend === 'webgpu' 且持有真实可用 gpuDevice。
+ * @param {object | null} [gpuDeviceOrNull=null] - 原生 GPUDevice 或可测试 mock（须实现 createShaderModule / createComputePipeline）。
  * @param {{ backend?: 'webgpu' | 'webgl2', labelPrefix?: string }} [options]
  */
 export function createComputeKernelRegistry(gpuDeviceOrNull = null, options = {}) {
   const labelPrefix = String(options.labelPrefix || 'ft_compute');
   let gpuDevice = gpuDeviceOrNull || null;
   let activeBackend =
-    options.backend === 'webgpu' || (options.backend !== 'webgl2' && Boolean(gpuDevice))
+    options.backend === 'webgpu' || (options.backend !== 'webgl2' && isUsableGpuDevice(gpuDevice))
       ? 'webgpu'
       : 'webgl2';
 
@@ -80,6 +99,8 @@ export function createComputeKernelRegistry(gpuDeviceOrNull = null, options = {}
   const bindGroupCache = new Map();
   const scratchDims = { skipped: false, x: 0, y: 0, z: 0, totalWorkgroups: 0 };
 
+  let activeBatchPass = null;
+  let batchOpenCount = 0;
   let compiledCount = 0;
   let cacheHits = 0;
   let cacheMisses = 0;
@@ -91,10 +112,28 @@ export function createComputeKernelRegistry(gpuDeviceOrNull = null, options = {}
 
   function isWebGpuReady() {
     if (disposed || activeBackend !== 'webgpu') return false;
+    return isUsableGpuDevice(gpuDevice);
+  }
+
+  function endComputeBatch() {
+    if (!activeBatchPass) return false;
+    const pass = activeBatchPass;
+    activeBatchPass = null;
+    if (typeof pass.end === 'function') pass.end();
     return true;
   }
 
+  function beginComputeBatch(commandEncoder, batchLabel = `${labelPrefix}_batch`) {
+    if (!isWebGpuReady()) return null;
+    if (!commandEncoder || typeof commandEncoder.beginComputePass !== 'function') return null;
+    if (activeBatchPass) return activeBatchPass;
+    activeBatchPass = commandEncoder.beginComputePass({ label: String(batchLabel || `${labelPrefix}_batch`) });
+    batchOpenCount += 1;
+    return activeBatchPass;
+  }
+
   function setBackend(nextBackend, nextDevice = undefined) {
+    if (activeBatchPass) endComputeBatch();
     if (nextDevice !== undefined) {
       if (nextDevice !== gpuDevice) {
         moduleCache.clear();
@@ -112,6 +151,7 @@ export function createComputeKernelRegistry(gpuDeviceOrNull = null, options = {}
   }
 
   function getOrCreatePipeline({ kernelId, wgsl, entryPoint = 'main', definesHash = '', layout = 'auto' }) {
+    if (!isUsableGpuDevice(gpuDevice)) return null;
     const key = makePipelineKey(kernelId, entryPoint, definesHash);
     const cached = pipelineCache.get(key);
     if (cached) {
@@ -121,33 +161,22 @@ export function createComputeKernelRegistry(gpuDeviceOrNull = null, options = {}
     cacheMisses += 1;
     compiledCount += 1;
 
-    let pipeline = null;
-    if (gpuDevice && typeof gpuDevice.createShaderModule === 'function' && typeof gpuDevice.createComputePipeline === 'function') {
-      let shaderModule = moduleCache.get(wgsl);
-      if (!shaderModule) {
-        shaderModule = gpuDevice.createShaderModule({
-          label: `${labelPrefix}_mod_${kernelId}`,
-          code: String(wgsl || ''),
-        });
-        moduleCache.set(wgsl, shaderModule);
-      }
-      pipeline = gpuDevice.createComputePipeline({
-        label: `${labelPrefix}_pipe_${kernelId}`,
-        layout,
-        compute: {
-          module: shaderModule,
-          entryPoint,
-        },
+    let shaderModule = moduleCache.get(wgsl);
+    if (!shaderModule) {
+      shaderModule = gpuDevice.createShaderModule({
+        label: `${labelPrefix}_mod_${kernelId}`,
+        code: String(wgsl || ''),
       });
-    } else {
-      // 无原生 GPUDevice 时的确定性轻量 WebGPU 管线占位（供无头契约测试与虚拟统计）
-      pipeline = {
-        label: `${labelPrefix}_virtual_${kernelId}`,
-        entryPoint,
-        virtual: true,
-        getBindGroupLayout: () => ({ virtualLayout: true }),
-      };
+      moduleCache.set(wgsl, shaderModule);
     }
+    const pipeline = gpuDevice.createComputePipeline({
+      label: `${labelPrefix}_pipe_${kernelId}`,
+      layout,
+      compute: {
+        module: shaderModule,
+        entryPoint,
+      },
+    });
 
     pipelineCache.set(key, pipeline);
     return pipeline;
@@ -197,8 +226,10 @@ export function createComputeKernelRegistry(gpuDeviceOrNull = null, options = {}
   function getStats() {
     return {
       backend: activeBackend,
-      hasNativeGpuDevice: Boolean(gpuDevice),
+      hasNativeGpuDevice: isUsableGpuDevice(gpuDevice),
       isWebGpuActive: isWebGpuReady(),
+      isBatchActive: Boolean(activeBatchPass),
+      batchOpenCount,
       compiledCount,
       cachedPipelineCount: pipelineCache.size,
       cachedBindGroupCount: bindGroupCache.size,
@@ -214,6 +245,7 @@ export function createComputeKernelRegistry(gpuDeviceOrNull = null, options = {}
 
   function dispose() {
     if (disposed) return;
+    if (activeBatchPass) endComputeBatch();
     disposed = true;
     moduleCache.clear();
     pipelineCache.clear();
@@ -229,6 +261,9 @@ export function createComputeKernelRegistry(gpuDeviceOrNull = null, options = {}
       return activeBackend;
     },
     scratchDims,
+    beginComputeBatch,
+    endComputeBatch,
+    getActiveComputePass: () => activeBatchPass,
     setBackend,
     getOrCreatePipeline,
     getOrCreateBindGroup,
@@ -239,16 +274,65 @@ export function createComputeKernelRegistry(gpuDeviceOrNull = null, options = {}
   };
 }
 
+function bindGroupsToComputePass(pass, registry, pipeline, descriptor) {
+  if (typeof pass.setBindGroup !== 'function') return;
+
+  // 1. 多 @group(0/1/2/...) 绑定数组（支持直接传 GPUBindGroup 或 { index, group | bindGroup | key/bindGroupKey + entries }）
+  const groups = descriptor.bindGroups;
+  if (Array.isArray(groups) && groups.length > 0) {
+    for (let i = 0; i < groups.length; i += 1) {
+      const item = groups[i];
+      if (!item) continue;
+      const isDescObj =
+        typeof item === 'object' &&
+        ('group' in item || 'bindGroup' in item || 'bindGroupKey' in item || 'key' in item || 'entries' in item);
+      if (isDescObj) {
+        const groupIndex = Number.isInteger(item.index) ? item.index : i;
+        const bg =
+          item.group ||
+          item.bindGroup ||
+          (item.bindGroupKey || item.key
+            ? registry.getOrCreateBindGroup(
+                item.bindGroupKey || item.key,
+                pipeline,
+                item.entries || item.bindGroupEntries,
+                groupIndex
+              )
+            : null);
+        if (bg) pass.setBindGroup(groupIndex, bg);
+      } else {
+        pass.setBindGroup(i, item);
+      }
+    }
+    return;
+  }
+
+  // 2. 向后兼容单 @group(0) 绑定
+  const groupIndex = Number.isInteger(descriptor.bindGroupIndex) ? descriptor.bindGroupIndex : 0;
+  const bg =
+    descriptor.bindGroup ||
+    (descriptor.bindGroupKey
+      ? registry.getOrCreateBindGroup(descriptor.bindGroupKey, pipeline, descriptor.bindGroupEntries, groupIndex)
+      : null);
+  if (bg) {
+    pass.setBindGroup(groupIndex, bg);
+  }
+}
+
 /**
- * 宿主层统一 Compute 派发与透明降级入口（调用方零 if (activeBackend === 'webgpu') 污染）。
+ * 宿主层统一 Compute 派发与诚实透明降级入口：
+ *   - 严禁无真实 gpuDevice 或无 commandEncoder/computePass 时假报 mode:'webgpu' 并跳过 cpuFallback；
+ *   - 支持多 @group(0/1/2) 绑定与单 GPUComputePassEncoder 合批复用，稳态支持 outResult 零 GC。
  * @param {object | null} registry - createComputeKernelRegistry 实例。
- * @param {{ kernelId: string, wgsl?: string, entryPoint?: string, definesHash?: string, workgroupSize?: number | number[], dispatchCount: number | [number, number?, number?], commandEncoder?: object | null, bindGroupKey?: string | null, bindGroupEntries?: Array<object> | null, bindGroup?: object | null, cpuFallback?: Function | null, forceCpuFallback?: boolean }} descriptor
+ * @param {{ kernelId: string, wgsl?: string, entryPoint?: string, definesHash?: string, workgroupSize?: number | number[], dispatchCount: number | [number, number?, number?], commandEncoder?: object | null, computePass?: object | null, bindGroups?: Array<object> | null, bindGroupKey?: string | null, bindGroupEntries?: Array<object> | null, bindGroup?: object | null, bindGroupIndex?: number, cpuFallback?: Function | null, forceCpuFallback?: boolean }} descriptor
  * @param {object | null} [outResult=null] - 可选零 GC 复用输出槽。
  */
 export function dispatchComputeOrFallback(registry, descriptor, outResult = null) {
   const result = outResult || {
     mode: 'skipped',
     skipped: false,
+    fallbackReason: null,
+    batched: false,
     workgroupsX: 0,
     workgroupsY: 0,
     workgroupsZ: 0,
@@ -280,6 +364,8 @@ export function dispatchComputeOrFallback(registry, descriptor, outResult = null
     if (registry) registry.recordDispatchStats({ skipped: true });
     result.mode = 'skipped';
     result.skipped = true;
+    result.fallbackReason = COMPUTE_FALLBACK_REASONS.NONE;
+    result.batched = false;
     result.workgroupsX = 0;
     result.workgroupsY = 0;
     result.workgroupsZ = 0;
@@ -288,10 +374,30 @@ export function dispatchComputeOrFallback(registry, descriptor, outResult = null
     return result;
   }
 
-  const useWebGpu = Boolean(registry && registry.isWebGpuActive && !descriptor?.forceCpuFallback);
+  const reusedPass =
+    descriptor?.computePass ||
+    (registry && typeof registry.getActiveComputePass === 'function'
+      ? registry.getActiveComputePass()
+      : null);
+  const encoder = descriptor?.commandEncoder || null;
+  const hasExecutablePass = Boolean(
+    reusedPass || (encoder && typeof encoder.beginComputePass === 'function')
+  );
+
+  let fallbackReason = COMPUTE_FALLBACK_REASONS.NONE;
+  if (descriptor?.forceCpuFallback) {
+    fallbackReason = COMPUTE_FALLBACK_REASONS.FORCED_CPU_FALLBACK;
+  } else if (!registry || registry.backend !== 'webgpu') {
+    fallbackReason = COMPUTE_FALLBACK_REASONS.NON_WEBGPU_BACKEND;
+  } else if (!registry.isWebGpuActive) {
+    fallbackReason = COMPUTE_FALLBACK_REASONS.MISSING_GPU_DEVICE;
+  } else if (!hasExecutablePass) {
+    fallbackReason = COMPUTE_FALLBACK_REASONS.MISSING_COMMAND_ENCODER;
+  }
+
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
-  if (useWebGpu) {
+  if (fallbackReason === COMPUTE_FALLBACK_REASONS.NONE) {
     const pipeline = registry.getOrCreatePipeline({
       kernelId: descriptor.kernelId,
       wgsl: descriptor.wgsl,
@@ -299,37 +405,34 @@ export function dispatchComputeOrFallback(registry, descriptor, outResult = null
       definesHash: descriptor.definesHash || '',
     });
 
-    const encoder = descriptor.commandEncoder || null;
-    if (encoder && typeof encoder.beginComputePass === 'function') {
-      const pass = encoder.beginComputePass({ label: `ft_cpass_${descriptor.kernelId}` });
+    if (pipeline) {
+      const pass = reusedPass || encoder.beginComputePass({ label: `ft_cpass_${descriptor.kernelId}` });
       pass.setPipeline(pipeline);
-      const bg =
-        descriptor.bindGroup ||
-        (descriptor.bindGroupKey
-          ? registry.getOrCreateBindGroup(descriptor.bindGroupKey, pipeline, descriptor.bindGroupEntries)
-          : null);
-      if (bg && typeof pass.setBindGroup === 'function') {
-        pass.setBindGroup(0, bg);
-      }
+      bindGroupsToComputePass(pass, registry, pipeline, descriptor);
       pass.dispatchWorkgroups(dims.x, dims.y, dims.z);
-      if (typeof pass.end === 'function') pass.end();
+      if (!reusedPass && typeof pass.end === 'function') {
+        pass.end();
+      }
+
+      const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const durationMs = Math.max(0, t1 - t0);
+      registry.recordDispatchStats({ skipped: false, fallback: false, durationMs });
+
+      result.mode = 'webgpu';
+      result.skipped = false;
+      result.fallbackReason = COMPUTE_FALLBACK_REASONS.NONE;
+      result.batched = Boolean(reusedPass);
+      result.workgroupsX = dims.x;
+      result.workgroupsY = dims.y;
+      result.workgroupsZ = dims.z;
+      result.durationMs = durationMs;
+      result.fallbackResult = null;
+      return result;
     }
-
-    const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const durationMs = Math.max(0, t1 - t0);
-    registry.recordDispatchStats({ skipped: false, fallback: false, durationMs });
-
-    result.mode = 'webgpu';
-    result.skipped = false;
-    result.workgroupsX = dims.x;
-    result.workgroupsY = dims.y;
-    result.workgroupsZ = dims.z;
-    result.durationMs = durationMs;
-    result.fallbackResult = null;
-    return result;
+    fallbackReason = COMPUTE_FALLBACK_REASONS.MISSING_GPU_DEVICE;
   }
 
-  // WebGL2 / Headless / CPU 透明回退路径
+  // 诚实透明降级路径（绝不静默跳过计算）
   let fallbackResult = null;
   if (typeof descriptor?.cpuFallback === 'function') {
     fallbackResult = descriptor.cpuFallback(dims);
@@ -340,6 +443,8 @@ export function dispatchComputeOrFallback(registry, descriptor, outResult = null
 
   result.mode = 'cpu_fallback';
   result.skipped = false;
+  result.fallbackReason = fallbackReason;
+  result.batched = false;
   result.workgroupsX = dims.x;
   result.workgroupsY = dims.y;
   result.workgroupsZ = dims.z;

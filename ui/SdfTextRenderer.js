@@ -107,24 +107,24 @@ void main() {
 }
 `;
 
-// Three.js WebGL2 ShaderMaterial 兼容版（无需手动写 #version 300 es 头，由 Three.js 注入内置 matrices）
+// Three.js WebGL2 ShaderMaterial(glslVersion: THREE.GLSL3) 兼容版（无需手动写 #version 300 es 头，由 Three.js 注入内置 matrices）
 export const THREE_SDF_TEXT_VERT = /* glsl */ `
-attribute vec3 aOriginPos;
-attribute vec4 aLocalOffsetScale;
-attribute vec4 aAtlasUvRect;
-attribute vec4 aColorAlpha;
-attribute vec4 aStyleParams;
-attribute vec3 aBasisRight;
-attribute vec3 aBasisUp;
+in vec3 aOriginPos;
+in vec4 aLocalOffsetScale;
+in vec4 aAtlasUvRect;
+in vec4 aColorAlpha;
+in vec4 aStyleParams;
+in vec3 aBasisRight;
+in vec3 aBasisUp;
 
 uniform vec3 uCameraRight;
 uniform vec3 uCameraUp;
 
-varying vec2 vAtlasUv;
-varying vec4 vColorAlpha;
-varying float vOutlinePixels;
-varying float vEmissiveBoost;
-varying float vFadeAlpha;
+out vec2 vAtlasUv;
+out vec4 vColorAlpha;
+out float vOutlinePixels;
+out float vEmissiveBoost;
+out float vFadeAlpha;
 
 void main() {
   bool isBillboard = aStyleParams.z > 0.5;
@@ -147,17 +147,19 @@ void main() {
 export const THREE_SDF_TEXT_FRAG = /* glsl */ `
 precision highp float;
 
-varying vec2 vAtlasUv;
-varying vec4 vColorAlpha;
-varying float vOutlinePixels;
-varying float vEmissiveBoost;
-varying float vFadeAlpha;
+in vec2 vAtlasUv;
+in vec4 vColorAlpha;
+in float vOutlinePixels;
+in float vEmissiveBoost;
+in float vFadeAlpha;
 
 uniform sampler2D uSdfAtlas;
 uniform vec3 uOutlineColor;
 
+out vec4 fragColor;
+
 void main() {
-  float dist = texture2D(uSdfAtlas, vAtlasUv).r;
+  float dist = texture(uSdfAtlas, vAtlasUv).r;
   float pxWidth = clamp(fwidth(dist), 0.001, 0.25);
 
   float faceAlpha = smoothstep(0.5 - pxWidth, 0.5 + pxWidth, dist);
@@ -167,7 +169,7 @@ void main() {
   vec3 finalRgb = mix(uOutlineColor, vColorAlpha.rgb * vEmissiveBoost, faceAlpha);
   float finalAlpha = outlineAlpha * vColorAlpha.a * vFadeAlpha;
   if (finalAlpha < 0.01) discard;
-  gl_FragColor = vec4(finalRgb, finalAlpha);
+  fragColor = vec4(finalRgb, finalAlpha);
 }
 `;
 
@@ -401,6 +403,7 @@ export function createSdfTextRenderer({
       threeAtlasTexture.needsUpdate = true;
 
       threeMaterial = new THREE.ShaderMaterial({
+        ...(THREE.GLSL3 ? { glslVersion: THREE.GLSL3 } : {}),
         transparent: true,
         depthTest: true,
         depthWrite: false,

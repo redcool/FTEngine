@@ -310,11 +310,11 @@ test('PhaseK2-5: DeviceDispatchTools 全链路联动（InputManager / QualityPre
   sharedPolicy.dispose();
 });
 
-test('PhaseK2-6: FTEngine v0.2.2.0 封版对齐与跨仓只读 FTCommonTools v0.0.1.37 0 KB 剥离终验', async () => {
+test('PhaseK2-6: FTEngine v0.2.x 封版对齐与跨仓只读 FTCommonTools 0 KB 剥离终验', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.2.2.0');
+  assert.match(pkg.version, /^0\.2\.\d+\.\d+$/);
   const pipeline = createFtWorldRenderPipeline({ enableShadows: false });
-  assert.equal(pipeline.getDiagnostics().pipelineVersion, '0.2.2.0');
+  assert.equal(pipeline.getDiagnostics().pipelineVersion, pkg.version);
   pipeline.dispose();
 
   const { packageReleaseWebBundle } = await import(

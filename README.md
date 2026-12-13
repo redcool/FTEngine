@@ -1,6 +1,6 @@
-# FTEngine（`v0.2.2.0` · 纯净 13+1 Domain 架构）
+# FTEngine（`v0.2.3.0` · 纯净 13+1 Domain 架构）
 
-宽基组件化 Three.js 轻 3A 引擎构件库（**WebGL2 保底 + WebGPU 增强双轨**，运行期 12 域与开发期 `editor/` / 按需扩展 `Plugins/` 严格物理隔离；23 个历史过渡薄壳目录已于 `v0.2.0.0` 完整软归档至 `.trash/2026-12-13_v0200_legacy_shims/`；`v0.2.2.0` 收官决策 #61 Phase K1+K2，全仓 Compute/Shader/IGN/OctNormal/安全混合/设备画像全面收口至五大高内聚跨设备统一工具类并固化架构防腐门禁）。
+宽基组件化 Three.js 轻 3A 引擎构件库（**WebGL2 保底 + WebGPU 增强双轨**，运行期 12 域与开发期 `editor/` / 按需扩展 `Plugins/` 严格物理隔离；23 个历史过渡薄壳目录已于 `v0.2.0.0` 完整软归档至 `.trash/2026-12-13_v0200_legacy_shims/`；`v0.2.3.0` 落地决策 #62 Phase L1：根治 `ComputeShaderTools` 无 `gpuDevice`/`commandEncoder` 假成功缺陷并补齐多 `@group` 与单 `GPUComputePassEncoder` 合批，同时新增无头 Chromium 真实 WebGL2 `gl.compileShader()` + WebGPU Dawn/Tint 原生 WGSL 编译门禁 `tools/audit-shaders.mjs`）。
 
 ## 与 `FTCommonTools` 的分层边界（L0 → L4 单向 DAG）
 
@@ -18,7 +18,7 @@
 | 01 | `core/` | L1 | `NumericGuards.js`、`DeviceDispatchTools.js`（三端设备画像 + 统一减动效策略 + Worker/同步透明分发）、`GpuResourceLifecycleContract.js`（跨 L2 共享 `UNPACK_ALIGNMENT=1` 安全上传与失上下文资源注册表）、`scene-spatial/`（32B `StaticFlatBvh` + `4m/16m/64m` 三层动态网格 + `ZonePortalGraph` + `UnifiedSceneSpatialIndex`）、`streaming/`（`ThreeRingStreamingController`）、`IPhysicsQueryContract.js`、`InputActionContract.js`、`NavigationCostContract.js`、`ProxyVolumeContract.js`、`AiDebugSnapshotContract.js`、`EngineEventBus.js`、`FrameStageScheduler.js`、`SchemaMigration.js`、`WorkerJobSystem.js`、`AssetStreamingScheduler.js` | 已升级（`v0.2.1.0`） |
 | 02 | `profiler/` | L1 | 零 GC 性能监控域（`FtProfiler`、`FrameTimingTracker`、`RenderStatsCollector`、`MemoryTracker`、`PerfOverlayHud`，`window.__ftProfiler.getSnapshot()` `schemaVersion: 2` 6 组强契约 + `passTextureUnits max <= 16` + `postProcess` + `sdfText`） | 已封版（`v0.2.0.0`） |
 | 03 | `quality/` | L1 | 画质与预分配零重建 DRS 域（`QualityPresetMatrix` `Low/Medium/High/Ultra/Custom` + AF 四档 `1/4/8/16` + ASTC `6×6/8×8/4×4` + `DynamicResolutionScaler` 切档显存 `+0/+0`） | 已封版（`v0.2.0.0`） |
-| 04 | `rendering/` | L2 / L3(`pipeline/`) | `common/`（`ComputeShaderTools` + `ShaderLibTools` + `GpuTextureAndBufferTools` + `DrsViewportAndUvMath` + `GlslWgslCommonSnippets` 兼容薄壳）、`device/`、`pbr/`（`FT_PBR` + 6+1 材质族/0 槽视差/`RG+BA` 双法线/单 Pass 三层 4S + `HybridForwardNormalPass` + `StandardMaterialDitherInjector` + `Ktx2` + `SphereFog`）、`water/`、`foliage/`、`meshlet/`、`box-render/`、`sky/`、`terrain/`、`terrain-rvt/`、`interactive-field/`、`vfx/`、`shadows/`、`post-process/`（全 11 可选 Pass `enabled=false` 严格 `0 VRAM/0 DC`）、`reflections/`、`pipeline/`（`FtWorldRenderPipeline` `v0.2.2.0`） | 已封版（`v0.2.2.0`） |
+| 04 | `rendering/` | L2 / L3(`pipeline/`) | `common/`（`ComputeShaderTools` 诚实降级+多 `@group`+单 Pass 合批 / `ShaderLibTools` / `GpuTextureAndBufferTools` / `DrsViewportAndUvMath` / `GlslWgslCommonSnippets` 兼容薄壳）、`device/`、`pbr/`（`FT_PBR` + 6+1 材质族/0 槽视差/`RG+BA` 双法线/单 Pass 三层 4S + `HybridForwardNormalPass` + `StandardMaterialDitherInjector` + `Ktx2` + `SphereFog`）、`water/`、`foliage/`、`meshlet/`、`box-render/`、`sky/`、`terrain/`、`terrain-rvt/`、`interactive-field/`、`vfx/`、`shadows/`、`post-process/`（全 11 可选 Pass `enabled=false` 严格 `0 VRAM/0 DC`）、`reflections/`（SSPR 3 阶段单 ComputePass 合批）、`pipeline/`（`FtWorldRenderPipeline` `v0.2.3.0`） | 已封版（`v0.2.3.0`） |
 | 05 | `physics/` | L2 | 32B BLAS `TriangleFlatBvh`（与 `FTCommonTools/physics-core` 6/6 SHA-256 对齐）、合流空间宽相 `PhysicsWorld`、`CameraSpringArm` 0 穿面 + `ScreenDoorDither`、16B SoA `XpbdParticleSolver`、`ForceFieldVolume`、`ClothSimulator`、`SoftBodyMetaballSystem`、`PhysicalAnimationBlender`、13 骨 `RagdollController`、`TriggerVolumeManager`、`JointConstraints`、`SleepingBodyManager`、`PhysicsDebugDrawer`、`ThreePhysicsAdapter` | 已封版（`v0.2.0.0`） |
 | 06 | `animation/` | L2 | `ft-animation/`（独立运行期通用时间轴）、`character-camera-rig/`（L2 纯数学 `ThirdPersonFollowCamera` 保留稳定兼容 + `SkinnedModelCloner` + 71/50 骨驱动含 `syncExternalWeaponMount` 父局部四元数/静息倾角抵消/零 GC + `HumanoidAnimationClipPlayer` + `WalkableSurfaceResolver` + `ExplorerLanternLightRig`）、`character-controller/`、`traversal-optics-kit/` | 已升级（`v0.2.0.1`） |
 | 07 | `ai/` | L2 | `BehaviorTreeAndFsm`、`SquadCompanionAi`、`GridAStarAndFlowField`、`HierarchicalFlowField` + 深化 6 件套（`AiPerceptionSystem`、`CombatTokenCoordinator`、`UtilitySelector`、`LocalAvoidanceRvoLite`、`SquadPatrolAndFlowCoordinator`、`AiLodScheduler`）+ 零开销 `exportDebugSnapshot` 钩子 | 已封版（`v0.2.0.0`） |
@@ -26,7 +26,7 @@
 | 09 | `audio/` | L2 | `SpatialAudioEngine`（Top-K `<=16` + `±100m` 漂移 + 无头回退）+ `DopplerAndReverbBus`（多普勒 + `ZonePortalGraph` 室内外混响 + Ducking 快照栈） | 已封版（`v0.2.0.0`） |
 | 10 | `network/` | L2 | `NetSnapshotInterpolator`（冻结 28B 帧头 `protocolVersion u16 + serverTick u32`、非法版本拒收 + 延迟插值 + 预测回滚）+ `AoiAndParallelWorldRouter`（本地渲染偏移 vs 权威 FP64 严格隔离 + AOI + 平行世界 `worldName + QMRT`） | 已封版（`v0.2.0.0`） |
 | 11 | `input/` | L2 | `InputSourceAdapter`（16B 二进制 `IControlInput`）+ `InputManager`（键鼠/多手柄热插拔/移动端触屏 + `last-input-wins` + 径向死区 + 失焦全键归零防卡键 + Action Map） | 已封版（`v0.2.0.0`） |
-| 12 | `ui/` | L2 | `SdfTextCore` + `SdfTextRenderer`（3D 动态按需 `512² R8` SDF 恒定像素描边文字 1 DC、`enabled=false` 严格 `0 VRAM/0 DC`）、`splitscreen-ui-timeline/`、`world-overhead-ui/`、`SafeAreaLayoutAdapter`（`390×844` 中部 `>=50%` 3D 视区） | 已封版（`v0.2.0.0`） |
+| 12 | `ui/` | L2 | `SdfTextCore` + `SdfTextRenderer`（3D 动态按需 `512² R8` SDF 恒定像素描边文字 1 DC、`THREE_SDF_TEXT_*` 升级真 WebGL2 `GLSL3`、`enabled=false` 严格 `0 VRAM/0 DC`）、`splitscreen-ui-timeline/`、`world-overhead-ui/`、`SafeAreaLayoutAdapter`（`390×844` 中部 `>=50%` 3D 视区） | 已升级（`v0.2.3.0`） |
 | 13 | `editor/` | L4 (`0 KB` 剥离) | `FTEditor v2.0` 全功能双布局工作台（`Human`/`Agent >= 80%` + `window.__ftEditor` + 3D 箭头直拖 Gizmo + UE 虚拟文件夹 + 混合多场景 + 动画/昼夜/天气/内联音频/VFX/AI/剧情/物理调试面板 + `AiDebugGizmosOverlay.js` 4 层色盲友好 AI 调试叠加层） | 已封版（`v0.2.0.0`） |
 | — | `Plugins/rapier3d/` | 按需插件 (`0 KB`) | `createRapier3dPlugin` + `PhysicsWorld.attachPlugin/detachPlugin` 热插拔 + 无 WASM 优雅回退原生核心 | 已封版（`v0.2.0.0`） |
 
@@ -40,7 +40,11 @@ Get-ChildItem -Recurse -Filter "*.test.mjs" | Where-Object { $_.FullName -notmat
 node .\examples\dev-server.mjs
 # 演示导航大厅（全 42 个 Demo 一键直达）：http://127.0.0.1:4181/examples/index.html
 
-# 3. 全量 Demo 链接可达性与无头 Chromium 0 报错巡检（ToolsDev 长期承接维护 · 决策 #50）
+# 3. 无头 Chromium 真实 WebGL2 gl.compileShader() + WebGPU Dawn/Tint WGSL 全仓着色器编译门禁（决策 #62 Phase L1）
+node .\tools\audit-shaders.mjs
+npm run audit:shaders
+
+# 4. 全量 Demo 链接可达性与无头 Chromium 0 报错巡检（ToolsDev 长期承接维护 · 决策 #50）
 node .\tools\audit-demos.mjs
 node .\tools\audit-demos.mjs --chromium --all
 ```
