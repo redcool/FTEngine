@@ -1,4 +1,4 @@
-// FtWorldRenderPipeline.js — FTEngine v0.2.3.0 全栈统一运行期门面（唯一渲染 L3 白名单）。
+// FtWorldRenderPipeline.js — FTEngine v0.2.4.0 全栈统一运行期门面（唯一渲染 L3 白名单）。
 // Stage R3A 正式全量并轨：
 //   - Stage R2 底座：EngineEventBus + FtProfiler (6 组零 GC) + QualityController / DynamicResolutionScaler (预分配 0 重建) + GraphicsCapabilityProbe 失上下文自愈（自动重载 WarFog & SharedVfxPool）；
 //   - Stage R3A 渲染增强：HybridForwardNormalPass (Slim/Half-Res RG8) + SpotShadowAtlas + DualParaboloidPointShadow + ToneMapping (GTTone/ACES/Lottes) + AntiAliasing (EdgeLumaAA/TAA + DRS 满屏上采样) + terrainTextureMode(splat4_orm/rvt)。
@@ -21,8 +21,9 @@ import { createDualParaboloidPointShadowSystem } from '../shadows/DualParaboloid
 import { TONE_MAP_PRESETS, createToneMappingController } from '../post-process/ToneMapping.js';
 import { AA_MODES, createAntiAliasingController } from '../post-process/AntiAliasing.js';
 import { createGtaoLitePass } from '../post-process/GtaoLitePass.js';
-import { SIMPLE_BLOOM_STAGE_PRESETS, createSimpleBloomPass } from '../post-process/SimpleBloomPass.js';
+import { createSimpleBloomPass, SIMPLE_BLOOM_STAGE_PRESETS } from '../post-process/SimpleBloomPass.js';
 import { createSimpleDofPass } from '../post-process/SimpleDofPass.js';
+import { createThreePostProcessComposer } from '../post-process/ThreePostProcessComposer.js';
 import { createSsprPlanarReflectionPass } from '../reflections/SsprPlanarReflectionPass.js';
 import { createOceanSequenceWaterSystem } from '../water/OceanSequenceWaterSystem.js';
 import { createFoliageWindAndGrassSystem } from '../foliage/FoliageWindAndGrassSystem.js';
@@ -85,6 +86,7 @@ export function createFtWorldRenderPipeline({
   bloomOptions = {},
   dofOptions = {},
   ssprOptions = {},
+  postProcessOptions = {},
   phaseI2Options = {},
   sdfTextOptions = null,
   sharedVfxPool = null,
@@ -152,6 +154,20 @@ export function createFtWorldRenderPipeline({
     maxHeight: drsScaler.getState().maxHeight,
     drsScale: drsScaler.currentScale,
     ...ssprOptions,
+  });
+  const postProcessComposer = createThreePostProcessComposer({
+    THREE,
+    renderer,
+    maxWidth: drsScaler.getState().maxWidth,
+    maxHeight: drsScaler.getState().maxHeight,
+    simpleBloomPass,
+    gtaoLitePass,
+    simpleDofPass,
+    toneMapping,
+    antiAliasing,
+    drsScaler,
+    enabled: postProcessOptions.enabled !== false,
+    ...postProcessOptions,
   });
 
   // 3C. Phase I-2 便捷开关接入（按需实例化，清偿 Phase I-2 W2）
@@ -255,11 +271,13 @@ export function createFtWorldRenderPipeline({
     simpleBloomPass.setDrsScale(drsScale);
     simpleDofPass.setDrsScale(drsScale);
     ssprPass.setDrsScale(drsScale);
+    postProcessComposer.setDrsScale(drsScale);
   });
 
-  // 7. 失上下文恢复管线：自动订阅 graphics:context_restored 重载 WarFog、SharedVfxPool 与后效 Pass（显存 +0/+0）
+  // 7. 失上下文恢复管线：onRebuildResources 统一执行原地恢复，eventBus 负责同步通知 WarFog / SharedVfxPool / sdfTextRenderer（各子系统严格 1 次，显存 +0/+0）
   let warFogReloadCount = 0;
   let vfxPoolReloadCount = 0;
+  let resourceRebuildCount = 0;
   const unsubCtxRestored = eventBus.on(ENGINE_EVENTS.GRAPHICS_CONTEXT_RESTORED, () => {
     // 刷新 WarFog 与 SharedVfxPool 实例状态（原地复用缓冲 +0/+0）
     if (typeof boxSceneFog.update === 'function') {
@@ -281,7 +299,28 @@ export function createFtWorldRenderPipeline({
     gl,
     eventBus,
     profiler,
-    onRebuildResources: () => ({ geometriesDelta: 0, texturesDelta: 0 }),
+    onRebuildResources: () => {
+      resourceRebuildCount += 1;
+      const composerRestore = postProcessComposer.onContextRestored();
+      const terrainRestore =
+        typeof terrainAndWater.onContextRestored === 'function'
+          ? terrainAndWater.onContextRestored()
+          : { geometriesDelta: 0, texturesDelta: 0 };
+      return {
+        geometriesDelta:
+          (composerRestore.geometriesDelta || 0) +
+          (terrainRestore.geometriesDelta || 0),
+        texturesDelta:
+          (composerRestore.texturesDelta || 0) +
+          (terrainRestore.texturesDelta || 0),
+        resourceRebuildCount,
+        rebuiltSubsystems: [
+          'postProcessComposer',
+          'terrainAndWater',
+          ...(sdfTextRenderer ? ['sdfTextRenderer(eventBus)'] : []),
+        ],
+      };
+    },
   });
 
   let disposed = false;
@@ -307,6 +346,7 @@ export function createFtWorldRenderPipeline({
     simpleBloomPass.setDrsScale(next);
     simpleDofPass.setDrsScale(next);
     ssprPass.setDrsScale(next);
+    postProcessComposer.setDrsScale(next);
     return next;
   }
 
@@ -316,6 +356,7 @@ export function createFtWorldRenderPipeline({
     gtaoLitePass.setViewportSize(width, height);
     simpleBloomPass.setViewportSize(width, height);
     ssprPass.setViewportSize(width, height);
+    postProcessComposer.setViewportSize(width, height);
   }
 
   function transitionLutPreset(lutPresetId, durationSeconds = 0.4) {
@@ -494,7 +535,8 @@ export function createFtWorldRenderPipeline({
       gtaoLitePass.getDiagnostics().rtRebuildCount +
       simpleBloomPass.getDiagnostics().rtRebuildCount +
       simpleDofPass.getDiagnostics().rtRebuildCount +
-      ssprPass.getDiagnostics().rtRebuildCount;
+      ssprPass.getDiagnostics().rtRebuildCount +
+      postProcessComposer.getDiagnostics().rtRebuildCount;
     profiler.recordRenderStats({
       backend: resolvedBackend,
       qualityPreset: activePreset.tier,
@@ -545,6 +587,38 @@ export function createFtWorldRenderPipeline({
       activeTextureUnits,
     };
     return lastFrameSnapshot;
+  }
+
+  /**
+   * 真实 Three.js WebGL2 一键出画入口：经 ThreePostProcessComposer 执行真实预分配 RT 多 Pass 后效合成，
+   * 并将真实耗时与显存同步写入 FtProfiler；无头 Node 态诚实返回 { executed: false, simulated: true }。
+   */
+  function render(targetScene = scene, targetCamera = null) {
+    ensureActive();
+    const res = postProcessComposer.render(targetScene, targetCamera);
+    if (res.executed) {
+      const totalRtRebuilds =
+        drsScaler.getState().rtRebuildCount +
+        hybridNormalPass.getDiagnostics().rtRebuildCount +
+        antiAliasing.getState().rtRebuildCount +
+        gtaoLitePass.getDiagnostics().rtRebuildCount +
+        simpleBloomPass.getDiagnostics().rtRebuildCount +
+        simpleDofPass.getDiagnostics().rtRebuildCount +
+        ssprPass.getDiagnostics().rtRebuildCount +
+        res.rtRebuildCount;
+      profiler.recordPostProcess({
+        bloomLevels: res.bloomLevels,
+        bloomMs: res.bloomMs,
+        gtaoActive: res.gtaoActive,
+        gtaoMs: res.gtaoActive ? res.compositeMs : 0,
+        dofEnabled: res.dofEnabled,
+        ssprMode: ssprPass.getDiagnostics().ssprMode,
+        ssprMs: ssprPass.getDiagnostics().lastPassMs || 0,
+        rtRebuildCount: totalRtRebuilds,
+        drsUvClampActive: true,
+      });
+    }
+    return res;
   }
 
   /**
@@ -623,6 +697,7 @@ export function createFtWorldRenderPipeline({
       simpleBloomPass.getDiagnostics().memoryBytes +
       simpleDofPass.getDiagnostics().memoryBytes +
       ssprPass.getDiagnostics().memoryBytes +
+      postProcessComposer.getMemoryBytes() +
       (oceanWaterSystem && typeof oceanWaterSystem.getMemoryBytes === 'function' ? oceanWaterSystem.getMemoryBytes() : 0) +
       (foliageWindSystem && typeof foliageWindSystem.getMemoryBytes === 'function' ? foliageWindSystem.getMemoryBytes() : 0) +
       (shellFurRenderer && typeof shellFurRenderer.getMemoryBytes === 'function' ? shellFurRenderer.getMemoryBytes() : 0) +
@@ -642,7 +717,7 @@ export function createFtWorldRenderPipeline({
     );
     const activePreset = qualityController.getActivePreset();
     return {
-      pipelineVersion: '0.2.3.0',
+      pipelineVersion: '0.2.4.0',
       frameCount,
       activeTextureUnits,
       passTextureUnits,
@@ -671,6 +746,7 @@ export function createFtWorldRenderPipeline({
       simpleBloom: simpleBloomPass.getDiagnostics(),
       simpleDof: simpleDofPass.getDiagnostics(),
       ssprReflection: ssprPass.getDiagnostics(),
+      postProcessComposer: postProcessComposer.getDiagnostics(),
       sdfText: sdfTextRenderer ? sdfTextRenderer.getDiagnostics() : null,
       phaseI2Modules: {
         oceanWaterEnabled: Boolean(oceanWaterSystem),
@@ -681,7 +757,7 @@ export function createFtWorldRenderPipeline({
         sixCoreVfxEnabled: Boolean(sixCoreVfxSystem),
       },
       contextRecovery: contextRecovery.getDiagnostics(),
-      contextRestoredReloads: { warFogReloadCount, vfxPoolReloadCount },
+      contextRestoredReloads: { warFogReloadCount, vfxPoolReloadCount, resourceRebuildCount },
       adapters: {
         skyAndProbes: skyAndProbes.getDiagnostics(),
         terrainAndWater: terrainAndWater.getDiagnostics(),
@@ -709,6 +785,7 @@ export function createFtWorldRenderPipeline({
     simpleBloomPass.dispose();
     simpleDofPass.dispose();
     ssprPass.dispose();
+    postProcessComposer.dispose();
     if (oceanWaterSystem && typeof oceanWaterSystem.dispose === 'function') oceanWaterSystem.dispose();
     if (foliageWindSystem && typeof foliageWindSystem.dispose === 'function') foliageWindSystem.dispose();
     if (shellFurRenderer && typeof shellFurRenderer.dispose === 'function') shellFurRenderer.dispose();
@@ -744,6 +821,7 @@ export function createFtWorldRenderPipeline({
     simpleBloomPass,
     simpleDofPass,
     ssprPass,
+    postProcessComposer,
     oceanWaterSystem,
     foliageWindSystem,
     shellFurRenderer,
@@ -773,6 +851,7 @@ export function createFtWorldRenderPipeline({
     setBloomStagePreset,
     setCombatState,
     update,
+    render,
     applyOriginShift,
     getActiveTextureUnits,
     getPassTextureUnits,

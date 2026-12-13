@@ -327,13 +327,13 @@ test('PhaseL1-5: audit-shaders.mjs 全仓着色器收集覆盖率与 WGSL 静态
   assert.equal(negOverLimit.ok, false);
 });
 
-test('PhaseL1-6: FTEngine v0.2.3.0 版本对齐、scripts.audit:shaders 登记与 THREE_SDF_TEXT_* GLSL3 修复核验', () => {
+test('PhaseL1-6: FTEngine v0.2.x 版本对齐、scripts.audit:shaders 登记与 THREE_SDF_TEXT_* GLSL3 修复核验', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.2.3.0');
+  assert.match(pkg.version, /^0\.2\.\d+\.\d+$/);
   assert.equal(pkg.scripts?.['audit:shaders'], 'node ./tools/audit-shaders.mjs');
 
   const pipeline = createFtWorldRenderPipeline({ enableShadows: false });
-  assert.equal(pipeline.getDiagnostics().pipelineVersion, '0.2.3.0');
+  assert.equal(pipeline.getDiagnostics().pipelineVersion, pkg.version);
   pipeline.dispose();
 
   // THREE_SDF_TEXT_VERT / FRAG 已根治 GLSL 100 fwidth 编译报错，升级为原生 GLSL 300 es 语法

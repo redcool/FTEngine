@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// audit-shaders.mjs — FTEngine Headless Chromium 真实 WebGL2 gl.compileShader() + WGSL 真编译/严格结构审计门禁（v0.2.3.0 · 决策 #62 Phase L1）。
+// audit-shaders.mjs — FTEngine Headless Chromium 真实 WebGL2 gl.compileShader() + 成对 gl.linkProgram() + WGSL 真编译/严格结构审计门禁（v0.2.4.0 · 决策 #62 Phase L2A）。
 // 用法：
 //   node ./tools/audit-shaders.mjs             # 启动无头 Chromium 执行全仓 GLSL 300 es 真编译 + WGSL 真编译/静态审计
 //   node ./tools/audit-shaders.mjs --json      # 输出机器可读 JSON 报告
@@ -95,14 +95,74 @@ function normalizeStandaloneGlsl300(source, stage) {
   if (/^\s*#version\s+300\s+es/.test(raw)) {
     return raw;
   }
-  // Three.js RawShaderMaterial({ glslVersion: THREE.GLSL3 }) 会在运行时自动前置 #version 300 es 与内建矩阵/属性
+  // Three.js ShaderMaterial/RawShaderMaterial({ glslVersion: THREE.GLSL3 }) 运行时自动前置 #version 300 es 与内建矩阵/属性/cameraPosition
   const isThreeRawVertex = stage === 'vertex' && /\b(?:modelMatrix|viewMatrix|projectionMatrix|position|uv)\b/.test(raw);
   const threeRawVertDecls = isThreeRawVertex
     ? 'uniform mat4 modelMatrix;\nuniform mat4 modelViewMatrix;\nuniform mat4 projectionMatrix;\nuniform mat4 viewMatrix;\nuniform vec3 cameraPosition;\nin vec3 position;\nin vec3 normal;\nin vec2 uv;\n'
     : '';
+  const needsThreeFragCamPos =
+    stage === 'fragment' && /\bcameraPosition\b/.test(raw) && !/\buniform\s+vec3\s+cameraPosition\s*;/.test(raw);
+  const threeFragDecls = needsThreeFragCamPos ? 'uniform vec3 cameraPosition;\n' : '';
   const hasPrecision = /\bprecision\s+(?:highp|mediump|lowp)\s+float\s*;/.test(raw);
-  const prec = hasPrecision ? '' : 'precision highp float;\nprecision highp int;\n';
-  return `#version 300 es\n${prec}${threeRawVertDecls}${raw}`;
+  const prec = hasPrecision && !threeFragDecls && !threeRawVertDecls ? '' : 'precision highp float;\nprecision highp int;\n';
+  return `#version 300 es\n${prec}${threeRawVertDecls}${threeFragDecls}${raw}`;
+}
+
+/**
+ * 从已收集的 GLSL 着色器清单中自动配对全部成对顶点+片元着色器，供真实 WebGL2 gl.linkProgram() 校验 varying/attribute/uniform 接口一致性。
+ */
+export function buildGlslProgramPairs(glslShaders = []) {
+  const byId = new Map();
+  for (const s of glslShaders) byId.set(s.id, s);
+
+  const pairs = [];
+  const seenPairs = new Set();
+
+  function addPair(pairId, vert, frag) {
+    if (!vert || !frag || seenPairs.has(pairId)) return;
+    if (vert.stage !== 'vertex' || frag.stage !== 'fragment') return;
+    seenPairs.add(pairId);
+    pairs.push({
+      pairId,
+      vertexId: vert.id,
+      fragmentId: frag.id,
+      vertexSource: vert.source,
+      fragmentSource: frag.source,
+    });
+  }
+
+  // 1. 命名对称自动配对（*_VERT/*_FRAG、VertexShaderGlsl300/FragmentShaderGlsl300、.vert/.frag）
+  for (const v of glslShaders) {
+    if (v.stage !== 'vertex' || v.kind === 'snippet_wrapped') continue;
+    const candidates = [
+      v.id.replace(/_VERT$/, '_FRAG'),
+      v.id.replace(/_VERTEX$/, '_FRAGMENT'),
+      v.id.replace(/VertexShaderGlsl300\(\)$/, 'FragmentShaderGlsl300()'),
+      v.id.replace(/\.vert\)$/, '.frag)'),
+    ];
+    for (const cid of candidates) {
+      if (cid !== v.id && byId.has(cid)) {
+        addPair(`${v.id} <-> ${cid.split('::')[1] || cid}`, v, byId.get(cid));
+      }
+    }
+  }
+
+  // 2. 共享全屏顶点着色器多片元配对（ThreePostProcessComposer 全套 3 片元）
+  const postVert = byId.get('rendering/post-process/ThreePostProcessComposer.js::THREE_GLSL3_POST_QUAD_VERT');
+  if (postVert) {
+    const postFrags = [
+      'rendering/post-process/ThreePostProcessComposer.js::THREE_GLSL3_BLOOM_DOWNSAMPLE_FRAG',
+      'rendering/post-process/ThreePostProcessComposer.js::THREE_GLSL3_BLOOM_UPSAMPLE_FRAG',
+      'rendering/post-process/ThreePostProcessComposer.js::THREE_GLSL3_POST_COMPOSITE_FRAG',
+    ];
+    for (const fid of postFrags) {
+      if (byId.has(fid)) {
+        addPair(`${postVert.id} <-> ${fid.split('::')[1]}`, postVert, byId.get(fid));
+      }
+    }
+  }
+
+  return pairs;
 }
 
 /**
@@ -570,7 +630,7 @@ class SimpleCdpClient {
   }
 }
 
-async function compileShadersInChromium(glslShaders, wgslShaders, { chromeBin = '' } = {}) {
+async function compileShadersInChromium(glslShaders, glslProgramPairs, wgslShaders, { chromeBin = '' } = {}) {
   const binary = resolveBrowserBinary(chromeBin);
   const cdpPort = await getFreePort();
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-shader-audit-'));
@@ -624,6 +684,13 @@ async function compileShadersInChromium(glslShaders, wgslShaders, { chromeBin = 
 
     const payloadJson = JSON.stringify({
       glsl: glslShaders.map((s) => ({ id: s.id, stage: s.stage, kind: s.kind, source: s.source })),
+      glslPairs: glslProgramPairs.map((p) => ({
+        pairId: p.pairId,
+        vertexId: p.vertexId,
+        fragmentId: p.fragmentId,
+        vertexSource: p.vertexSource,
+        fragmentSource: p.fragmentSource,
+      })),
       wgsl: wgslShaders.map((s) => ({ id: s.id, wgslKind: s.wgslKind, source: s.source })),
     });
 
@@ -651,6 +718,41 @@ async function compileShadersInChromium(glslShaders, wgslShaders, { chromeBin = 
           shaderId: item.id,
           stage: item.stage,
           kind: item.kind,
+          ok,
+          infoLog,
+        });
+      }
+
+      // 成对顶点+片元真实 WebGL2 gl.linkProgram() 校验（捕获 varying/attribute/uniform 接口不匹配）
+      const glslLinkResults = [];
+      for (const pair of payload.glslPairs || []) {
+        const vs = gl.createShader(gl.VERTEX_SHADER);
+        const fs = gl.createShader(gl.FRAGMENT_SHADER);
+        gl.shaderSource(vs, pair.vertexSource);
+        gl.compileShader(vs);
+        gl.shaderSource(fs, pair.fragmentSource);
+        gl.compileShader(fs);
+        const vsOk = Boolean(gl.getShaderParameter(vs, gl.COMPILE_STATUS));
+        const fsOk = Boolean(gl.getShaderParameter(fs, gl.COMPILE_STATUS));
+        let ok = false;
+        let infoLog = '';
+        if (vsOk && fsOk) {
+          const prog = gl.createProgram();
+          gl.attachShader(prog, vs);
+          gl.attachShader(prog, fs);
+          gl.linkProgram(prog);
+          ok = Boolean(gl.getProgramParameter(prog, gl.LINK_STATUS));
+          infoLog = String(gl.getProgramInfoLog(prog) || '').trim();
+          gl.deleteProgram(prog);
+        } else {
+          infoLog = \`compile_failed: vs=\${vsOk} fs=\${fsOk}\`;
+        }
+        gl.deleteShader(vs);
+        gl.deleteShader(fs);
+        glslLinkResults.push({
+          pairId: pair.pairId,
+          vertexId: pair.vertexId,
+          fragmentId: pair.fragmentId,
           ok,
           infoLog,
         });
@@ -692,6 +794,7 @@ async function compileShadersInChromium(glslShaders, wgslShaders, { chromeBin = 
         glVersion,
         glRenderer,
         glslResults,
+        glslLinkResults,
         wgslNativeCompiler,
         wgslNativeResults,
       };
@@ -722,6 +825,7 @@ async function compileShadersInChromium(glslShaders, wgslShaders, { chromeBin = 
  */
 export async function runShaderAudit({ engineRoot = ENGINE_ROOT, wgslOnly = false, chromeBin = '' } = {}) {
   const { glslShaders, wgslShaders } = await collectAllEngineShaders(engineRoot);
+  const glslProgramPairs = buildGlslProgramPairs(glslShaders);
 
   // 1. WGSL 严格静态结构审计（始终执行）
   const wgslStaticResults = wgslShaders.map((s) => auditWgslStatic(s.id, s.source, s.wgslKind));
@@ -734,6 +838,9 @@ export async function runShaderAudit({ engineRoot = ENGINE_ROOT, wgslOnly = fals
       glslTotal: glslShaders.length,
       glslCompiled: 0,
       glslFailed: [],
+      glslLinkTotal: glslProgramPairs.length,
+      glslLinkPassed: 0,
+      glslLinkFailed: [],
       wgslTotal: wgslShaders.length,
       wgslNativeCompiler: 'skipped_wgsl_only',
       wgslNativeFailed: [],
@@ -742,17 +849,20 @@ export async function runShaderAudit({ engineRoot = ENGINE_ROOT, wgslOnly = fals
     };
   }
 
-  // 2. 启动 Headless Chromium 执行真实 WebGL2 gl.compileShader() + 可选原生 WGSL 编译
-  const browserReport = await compileShadersInChromium(glslShaders, wgslShaders, { chromeBin });
+  // 2. 启动 Headless Chromium 执行真实 WebGL2 gl.compileShader() + gl.linkProgram() + 可选原生 WGSL 编译
+  const browserReport = await compileShadersInChromium(glslShaders, glslProgramPairs, wgslShaders, { chromeBin });
   if (browserReport.fatalError) {
     throw new Error(browserReport.fatalError);
   }
 
   const glslFailed = browserReport.glslResults.filter((r) => !r.ok);
+  const glslLinkResults = browserReport.glslLinkResults || [];
+  const glslLinkFailed = glslLinkResults.filter((r) => !r.ok);
   const wgslNativeFailed = browserReport.wgslNativeResults.filter((r) => !r.ok);
 
   const passed =
     glslFailed.length === 0 &&
+    glslLinkFailed.length === 0 &&
     wgslStaticFailed.length === 0 &&
     wgslNativeFailed.length === 0;
 
@@ -765,6 +875,10 @@ export async function runShaderAudit({ engineRoot = ENGINE_ROOT, wgslOnly = fals
     glslPassed: browserReport.glslResults.length - glslFailed.length,
     glslFailed,
     glslResults: browserReport.glslResults,
+    glslLinkTotal: glslLinkResults.length,
+    glslLinkPassed: glslLinkResults.length - glslLinkFailed.length,
+    glslLinkFailed,
+    glslLinkResults,
     wgslTotal: wgslShaders.length,
     wgslNativeCompiler: browserReport.wgslNativeCompiler,
     wgslNativeChecked: browserReport.wgslNativeResults.length,
@@ -796,6 +910,7 @@ if (isDirectCli) {
       if (report.glVersion) {
         console.log(`- WebGL2 后端: ${report.glVersion} | ${report.glRenderer}`);
         console.log(`- GLSL 300 es 真编译: ${report.glslPassed}/${report.glslTotal} PASS`);
+        console.log(`- GLSL 成对 gl.linkProgram 校验: ${report.glslLinkPassed}/${report.glslLinkTotal} PASS`);
       }
       console.log(`- WGSL 原生编译器: ${report.wgslNativeCompiler} (校验 ${report.wgslNativeChecked ?? 0} 个模块, 失败 ${report.wgslNativeFailed.length})`);
       console.log(`- WGSL 严格静态结构审计: ${report.wgslStaticPassed}/${report.wgslTotal} PASS`);
@@ -803,6 +918,12 @@ if (isDirectCli) {
         console.error('\n❌ GLSL 编译失败明细:');
         for (const f of report.glslFailed) {
           console.error(`  [${f.stage}] ${f.shaderId}\n    ${f.infoLog}`);
+        }
+      }
+      if (report.glslLinkFailed && report.glslLinkFailed.length > 0) {
+        console.error('\n❌ GLSL gl.linkProgram 失败明细:');
+        for (const f of report.glslLinkFailed) {
+          console.error(`  [link] ${f.pairId}\n    ${f.infoLog}`);
         }
       }
       if (report.wgslNativeFailed.length > 0) {

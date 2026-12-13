@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
-  <title>Phase I-3 · 后效全家桶 + WebGPU SSPR / WebGL2 IBL 降级 + DRS 0.75× 奇数视口防黑边（FTEngine v0.1.8.0）</title>
+  <title>Phase I-3 · 后效全家桶 + WebGPU SSPR / WebGL2 IBL 降级 + DRS 0.75× 奇数视口防黑边（FTEngine v0.2.4.0）</title>
   <style>
     * { box-sizing: border-box; }
     html, body {
@@ -99,7 +99,7 @@
   <div id="hud">
     <h1>
       <span>Phase I-3 后效 + SSPR/IBL + DRS</span>
-      <span class="tag">v0.1.8.0</span>
+      <span class="tag">v0.2.4.0</span>
     </h1>
     <div class="row">
       <button id="btnMorning" class="active">清晨探索 (th=1.19)</button>
@@ -120,9 +120,6 @@
       SIMPLE_BLOOM_STAGE_PRESETS,
       COLOR_GRADING_LUT_PRESETS,
       TONE_MAP_PRESETS,
-      DOF_MODES,
-      computeSimpleBloomPyramid,
-      resolveColorGradingLutResource,
     } from '../rendering/post-process/index.js';
 
     const params = new URLSearchParams(window.location.search);
@@ -163,7 +160,7 @@
     camera.position.set(0, 3.6, 12.2);
     camera.lookAt(0, 2.0, -6);
 
-    // 核心并轨管道（启用 Phase I-3 全套后效 + SSPR/IBL + FtProfiler v2）
+    // 核心并轨管道（一键启用 ThreePostProcessComposer 真 GPU 后效 + SSPR/IBL + FtProfiler v2，关闭默认地形/水体避免与专题地坪重叠）
     const pipeline = createFtWorldRenderPipeline({
       THREE,
       scene,
@@ -172,6 +169,8 @@
       backend: requestedBackend,
       qualityTier: initialTier,
       attachProfilerToWindow: true,
+      terrainRecipe: { autoMountMesh: false },
+      waterOptions: { autoMountMesh: false },
       drsOptions: {
         maxWidth: viewportW,
         maxHeight: viewportH,
@@ -199,10 +198,6 @@
     });
     pipeline.setDrsScale(initialDrs);
     pipeline.setViewportSize(viewportW, viewportH);
-
-    // 隐藏适配器默认占位平面，避免与本专题场景地坪 y=0 重叠产生 Z-fighting
-    if (pipeline.terrainAndWater?.terrainMesh) pipeline.terrainAndWater.terrainMesh.visible = false;
-    if (pipeline.terrainAndWater?.waterMesh) pipeline.terrainAndWater.waterMesh.visible = false;
 
     // 灯光系统 + 程序化 Box-Projected IBL 环境贴图（WebGL2 SSPR 静默降级至 IBL 高光反射）
     const pmremGen = new THREE.PMREMGenerator(renderer);
@@ -348,284 +343,16 @@
     }
     alignEdgeBeaconsToViewport();
 
-    // 一次性预分配上限 RenderTarget（全周期绝不重建：rtRebuildCount === 0）
-    const rtType = renderer.capabilities.isWebGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType;
-    const makePreallocatedRt = (w, h, withDepth = false) => {
-      const rt = new THREE.WebGLRenderTarget(Math.max(1, w), Math.max(1, h), {
-        minFilter: THREE.LinearFilter,
-        magFilter: THREE.LinearFilter,
-        format: THREE.RGBAFormat,
-        type: rtType,
-        depthBuffer: withDepth,
-        stencilBuffer: false,
-        generateMipmaps: false,
-      });
-      rt.texture.wrapS = THREE.ClampToEdgeWrapping;
-      rt.texture.wrapT = THREE.ClampToEdgeWrapping;
-      rt.texture.anisotropy = 1;
-      return rt;
-    };
-
-    const sceneRt = makePreallocatedRt(viewportW, viewportH, true);
-    const maxPyramid = computeSimpleBloomPyramid({
-      maxWidth: viewportW,
-      maxHeight: viewportH,
-      baseWidth: viewportW,
-      baseHeight: viewportH,
-      drsScale: 1.0,
-      activeLevels: 4,
-    });
-    const bloomDownRts = maxPyramid.levels.map((lv) => makePreallocatedRt(lv.allocWidth, lv.allocHeight, false));
-    const bloomUpRts = maxPyramid.levels.map((lv) => makePreallocatedRt(lv.allocWidth, lv.allocHeight, false));
-
-    // 256×16 ColorGrading Strip LUT（严格 CLAMP_TO_EDGE + LINEAR、无 Mip、AF=1）
+    // 256×16 ColorGrading Strip LUT 托管给引擎内置 ThreePostProcessComposer（0 样板、0 RT 重建）
     let activeLutSource = 'procedural_fallback';
-    const lutDataObj = pipeline.toneMapping.getActiveLutData();
-    const lutTex = new THREE.DataTexture(lutDataObj.data, 256, 16, THREE.RGBAFormat, THREE.UnsignedByteType);
-    lutTex.wrapS = THREE.ClampToEdgeWrapping;
-    lutTex.wrapT = THREE.ClampToEdgeWrapping;
-    lutTex.minFilter = THREE.LinearFilter;
-    lutTex.magFilter = THREE.LinearFilter;
-    lutTex.generateMipmaps = false;
-    lutTex.anisotropy = 1;
-    lutTex.needsUpdate = true;
-
     async function refreshLutForPreset(presetId) {
-      const res = await resolveColorGradingLutResource(presetId, {
+      const res = await pipeline.postProcessComposer.loadLutForPreset(presetId, {
         mode: assetMode,
         fetcher: assetMode === 'no-commercial' ? null : (url) => window.fetch(url),
       });
-      activeLutSource = res.source;
-      lutTex.image.data.set(res.data);
-      lutTex.needsUpdate = true;
+      activeLutSource = res?.source || pipeline.postProcessComposer.activeLutSource;
       return res;
     }
-
-    // 全屏后效 Quad 辅助场景（严格 THREE.NoBlending，禁用硬件加色混合）
-    const postScene = new THREE.Scene();
-    const postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-    const postQuadGeo = new THREE.PlaneGeometry(2, 2);
-    const fullVert = /* glsl */ `
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        gl_Position = vec4(position.xy, 0.0, 1.0);
-      }
-    `;
-
-    // Dual-Kawase 降采样（严格 clamp(uv, halfTexel, drsUvMax - halfTexel)）
-    const bloomDownMat = new THREE.ShaderMaterial({
-      blending: THREE.NoBlending,
-      depthTest: false,
-      depthWrite: false,
-      uniforms: {
-        uSourceTex: { value: null },
-        uSrcHalfTexel: { value: new THREE.Vector2(0.5 / viewportW, 0.5 / viewportH) },
-        uSrcDrsUvMax: { value: new THREE.Vector2(1, 1) },
-        uIsPrefilter: { value: 1 },
-        uThreshold: { value: 1.19 },
-        uSoftKnee: { value: 0.35 },
-        uBloomClamp: { value: 3.5 },
-      },
-      vertexShader: fullVert,
-      fragmentShader: /* glsl */ `
-        precision highp float;
-        varying vec2 vUv;
-        uniform sampler2D uSourceTex;
-        uniform vec2 uSrcHalfTexel;
-        uniform vec2 uSrcDrsUvMax;
-        uniform int uIsPrefilter;
-        uniform float uThreshold;
-        uniform float uSoftKnee;
-        uniform float uBloomClamp;
-
-        vec2 ftClampDrsUv(vec2 uv) {
-          return clamp(uv, uSrcHalfTexel, max(uSrcHalfTexel, uSrcDrsUvMax - uSrcHalfTexel));
-        }
-
-        vec3 ftPrefilter(vec3 c) {
-          c = min(max(c, vec3(0.0)), vec3(uBloomClamp));
-          float br = max(c.r, max(c.g, c.b));
-          float knee = max(0.0001, uThreshold * uSoftKnee);
-          float soft = clamp(br - uThreshold + knee, 0.0, 2.0 * knee);
-          soft = (soft * soft) / (4.0 * knee + 0.00001);
-          float contrib = max(soft, br - uThreshold) / max(br, 0.00001);
-          return min(c * contrib, vec3(uBloomClamp));
-        }
-
-        void main() {
-          vec2 srcUv = vUv * uSrcDrsUvMax;
-          vec2 d = uSrcHalfTexel * 2.0;
-          vec3 s0 = texture2D(uSourceTex, ftClampDrsUv(srcUv + vec2(-d.x, -d.y))).rgb;
-          vec3 s1 = texture2D(uSourceTex, ftClampDrsUv(srcUv + vec2( d.x, -d.y))).rgb;
-          vec3 s2 = texture2D(uSourceTex, ftClampDrsUv(srcUv + vec2(-d.x,  d.y))).rgb;
-          vec3 s3 = texture2D(uSourceTex, ftClampDrsUv(srcUv + vec2( d.x,  d.y))).rgb;
-          vec3 s4 = texture2D(uSourceTex, ftClampDrsUv(srcUv)).rgb;
-          vec3 avg = (s0 + s1 + s2 + s3) * 0.125 + s4 * 0.5;
-          vec3 outCol = uIsPrefilter == 1 ? ftPrefilter(avg) : min(avg, vec3(uBloomClamp));
-          gl_FragColor = vec4(outCol, 1.0);
-        }
-      `,
-    });
-
-    // Dual-Kawase 上采样（片元显式求和，绝不使用硬件加色混合）
-    const bloomUpMat = new THREE.ShaderMaterial({
-      blending: THREE.NoBlending,
-      depthTest: false,
-      depthWrite: false,
-      uniforms: {
-        uLowMipTex: { value: null },
-        uHighMipTex: { value: null },
-        uLowHalfTexel: { value: new THREE.Vector2(0.01, 0.01) },
-        uLowDrsUvMax: { value: new THREE.Vector2(1, 1) },
-        uHighHalfTexel: { value: new THREE.Vector2(0.01, 0.01) },
-        uHighDrsUvMax: { value: new THREE.Vector2(1, 1) },
-        uBloomClamp: { value: 3.5 },
-      },
-      vertexShader: fullVert,
-      fragmentShader: /* glsl */ `
-        precision highp float;
-        varying vec2 vUv;
-        uniform sampler2D uLowMipTex;
-        uniform sampler2D uHighMipTex;
-        uniform vec2 uLowHalfTexel;
-        uniform vec2 uLowDrsUvMax;
-        uniform vec2 uHighHalfTexel;
-        uniform vec2 uHighDrsUvMax;
-        uniform float uBloomClamp;
-
-        vec2 ftClampLow(vec2 uv) {
-          return clamp(uv, uLowHalfTexel, max(uLowHalfTexel, uLowDrsUvMax - uLowHalfTexel));
-        }
-        vec2 ftClampHigh(vec2 uv) {
-          return clamp(uv, uHighHalfTexel, max(uHighHalfTexel, uHighDrsUvMax - uHighHalfTexel));
-        }
-
-        void main() {
-          vec2 lowUv = vUv * uLowDrsUvMax;
-          vec2 d = uLowHalfTexel * 1.5;
-          vec3 b0 = texture2D(uLowMipTex, ftClampLow(lowUv + vec2(-d.x, -d.y))).rgb;
-          vec3 b1 = texture2D(uLowMipTex, ftClampLow(lowUv + vec2( d.x, -d.y))).rgb;
-          vec3 b2 = texture2D(uLowMipTex, ftClampLow(lowUv + vec2(-d.x,  d.y))).rgb;
-          vec3 b3 = texture2D(uLowMipTex, ftClampLow(lowUv + vec2( d.x,  d.y))).rgb;
-          vec3 highSrc = texture2D(uHighMipTex, ftClampHigh(vUv * uHighDrsUvMax)).rgb;
-          gl_FragColor = vec4(min(highSrc + (b0 + b1 + b2 + b3) * 0.25 * 0.72, vec3(uBloomClamp)), 1.0);
-        }
-      `,
-    });
-
-    // 最终合成 Pass：显式片元 col + bloom * intensity + 半分辨率 GTAO 轻接触遮蔽 + GTTone + 零额外 Pass 256×16 Strip LUT + DRS 满屏上采样
-    const finalCompositeMat = new THREE.ShaderMaterial({
-      blending: THREE.NoBlending,
-      depthTest: false,
-      depthWrite: false,
-      uniforms: {
-        uSceneTex: { value: sceneRt.texture },
-        uBloomTex: { value: bloomUpRts[0].texture },
-        uLutTex: { value: lutTex },
-        uSceneHalfTexel: { value: new THREE.Vector2(0.5 / viewportW, 0.5 / viewportH) },
-        uSceneDrsUvMax: { value: new THREE.Vector2(1, 1) },
-        uBloomHalfTexel: { value: new THREE.Vector2(0.5 / maxPyramid.levels[0].allocWidth, 0.5 / maxPyramid.levels[0].allocHeight) },
-        uBloomDrsUvMax: { value: new THREE.Vector2(1, 1) },
-        uBloomIntensity: { value: 0.26 },
-        uBloomClamp: { value: 3.5 },
-        uGtaoActive: { value: 1.0 },
-        uExposure: { value: 1.06 },
-        uWarmthTint: { value: new THREE.Vector3(1.03, 1.0, 0.96) },
-        uInteriorFloor: { value: 0.26 },
-        uLutIntensity: { value: 0.9 },
-      },
-      vertexShader: fullVert,
-      fragmentShader: /* glsl */ `
-        precision highp float;
-        varying vec2 vUv;
-        uniform sampler2D uSceneTex;
-        uniform sampler2D uBloomTex;
-        uniform sampler2D uLutTex;
-        uniform vec2 uSceneHalfTexel;
-        uniform vec2 uSceneDrsUvMax;
-        uniform vec2 uBloomHalfTexel;
-        uniform vec2 uBloomDrsUvMax;
-        uniform float uBloomIntensity;
-        uniform float uBloomClamp;
-        uniform float uGtaoActive;
-        uniform float uExposure;
-        uniform vec3 uWarmthTint;
-        uniform float uInteriorFloor;
-        uniform float uLutIntensity;
-
-        vec2 ftClampSceneUv(vec2 uv) {
-          return clamp(uv, uSceneHalfTexel, max(uSceneHalfTexel, uSceneDrsUvMax - uSceneHalfTexel));
-        }
-        vec2 ftClampBloomUv(vec2 uv) {
-          return clamp(uv, uBloomHalfTexel, max(uBloomHalfTexel, uBloomDrsUvMax - uBloomHalfTexel));
-        }
-
-        float ftToneGtChannel(float x) {
-          const float P = 1.0;
-          const float a = 1.0;
-          const float m = 0.22;
-          const float l = 0.4;
-          const float c = 1.33;
-          float l0 = ((P - m) * l) / a;
-          float S0 = m + l0;
-          float S1 = m + a * l0;
-          float C2 = (a * P) / (P - S1);
-          float CP = -C2 / P;
-          float w0 = 1.0 - smoothstep(0.0, m, x);
-          float w2 = step(m + l0, x);
-          float w1 = 1.0 - w0 - w2;
-          float T = m * pow(max(x, 0.0) / m, c);
-          float L = m + a * (x - m);
-          float S = P - (P - S1) * exp(CP * (x - S0));
-          return clamp(T * w0 + L * w1 + S * w2, 0.0, 1.0);
-        }
-
-        vec3 ftSampleStripLut256x16(vec3 srgb) {
-          vec3 c = clamp(srgb, 0.0, 1.0);
-          float blueSlice = c.b * 15.0;
-          float slice0 = floor(blueSlice);
-          float slice1 = min(15.0, slice0 + 1.0);
-          float fracB = blueSlice - slice0;
-          float uOff = (0.5 + c.r * 15.0) / 256.0;
-          float vCoord = (0.5 + c.g * 15.0) / 16.0;
-          vec3 col0 = texture2D(uLutTex, vec2(slice0 / 16.0 + uOff, vCoord)).rgb;
-          vec3 col1 = texture2D(uLutTex, vec2(slice1 / 16.0 + uOff, vCoord)).rgb;
-          return mix(col0, col1, fracB);
-        }
-
-        void main() {
-          vec2 sUv = ftClampSceneUv(vUv * uSceneDrsUvMax);
-          vec3 sceneCol = texture2D(uSceneTex, sUv).rgb;
-          // 屏幕空间轻接触遮蔽示意（受 DRS UV Clamp 严格保护，不影响边缘亮源）
-          if (uGtaoActive > 0.5) {
-            vec2 stepUv = uSceneHalfTexel * 4.0;
-            vec3 nCol = texture2D(uSceneTex, ftClampSceneUv(sUv + vec2(0.0, stepUv.y))).rgb;
-            vec3 sCol = texture2D(uSceneTex, ftClampSceneUv(sUv - vec2(0.0, stepUv.y))).rgb;
-            float lC = dot(sceneCol, vec3(0.299, 0.587, 0.114));
-            float lAvg = 0.5 * (dot(nCol, vec3(0.299, 0.587, 0.114)) + dot(sCol, vec3(0.299, 0.587, 0.114)));
-            float ao = clamp(1.0 - max(0.0, lAvg - lC) * 0.35, 0.78, 1.0);
-            sceneCol *= ao;
-          }
-
-          vec3 bloomCol = min(texture2D(uBloomTex, ftClampBloomUv(vUv * uBloomDrsUvMax)).rgb, vec3(uBloomClamp));
-          // 硬红线：片元显式 col + bloom * intensity 合成，不使用硬件加色混合
-          vec3 hdr = sceneCol + bloomCol * uBloomIntensity;
-
-          // 室内掩体保底底光护航（interiorMinAmbientFloor >= 0.26）
-          float interiorMask = smoothstep(0.46, 0.22, vUv.x) * smoothstep(0.85, 0.30, vUv.y);
-          float floorGuard = interiorMask * max(uInteriorFloor, 0.26) * 0.14;
-          vec3 linear = max(vec3(floorGuard), hdr * uExposure * uWarmthTint);
-          vec3 mappedLinear = vec3(ftToneGtChannel(linear.r), ftToneGtChannel(linear.g), ftToneGtChannel(linear.b));
-          vec3 mappedSrgb = pow(max(mappedLinear, vec3(0.0)), vec3(1.0 / 2.2));
-          vec3 graded = mix(mappedSrgb, ftSampleStripLut256x16(mappedSrgb), uLutIntensity);
-          gl_FragColor = vec4(graded, 1.0);
-        }
-      `,
-    });
-
-    const postQuad = new THREE.Mesh(postQuadGeo, finalCompositeMat);
-    postScene.add(postQuad);
 
     let currentStage = initialStage;
     let soakResult = null;
@@ -680,99 +407,8 @@
         playerPosition: [0, 0, 2],
         isInterior: false,
       });
-
-      const bloomDiag = pipeline.simpleBloomPass.getDiagnostics();
-      const gtaoDiag = pipeline.gtaoLitePass.getDiagnostics();
-      const toneState = pipeline.toneMapping.getState();
-      const pyr = bloomDiag.pyramid;
-
-      // Pass 1: 渲染 3D 场景到预分配上限 sceneRt 的有效 DRS gl.viewport 子区（rtRebuildCount === 0）
-      renderer.setRenderTarget(sceneRt);
-      renderer.setViewport(0, 0, pyr.baseViewport.width, pyr.baseViewport.height);
-      renderer.setScissor(0, 0, pyr.baseViewport.width, pyr.baseViewport.height);
-      renderer.setScissorTest(true);
-      renderer.clear(true, true, false);
-      renderer.render(scene, camera);
-
-      // Pass 2: Dual-Kawase 降采样（每级强制 gl.viewport >= 1px 与 clamp(uv, halfTexel, drsUvMax - halfTexel)）
-      const activeLevels = bloomDiag.bloomLevels;
-      let prevTex = sceneRt.texture;
-      let prevHalfTexel = pyr.baseHalfTexel;
-      let prevDrsUvMax = pyr.baseDrsUvMax;
-
-      for (let i = 0; i < activeLevels; i += 1) {
-        const lv = pyr.levels[i];
-        postQuad.material = bloomDownMat;
-        bloomDownMat.uniforms.uSourceTex.value = prevTex;
-        bloomDownMat.uniforms.uSrcHalfTexel.value.set(prevHalfTexel.u, prevHalfTexel.v);
-        bloomDownMat.uniforms.uSrcDrsUvMax.value.set(prevDrsUvMax.u, prevDrsUvMax.v);
-        bloomDownMat.uniforms.uIsPrefilter.value = i === 0 ? 1 : 0;
-        bloomDownMat.uniforms.uThreshold.value = bloomDiag.threshold;
-        bloomDownMat.uniforms.uSoftKnee.value = bloomDiag.softKnee;
-        bloomDownMat.uniforms.uBloomClamp.value = bloomDiag.bloomClamp;
-
-        renderer.setRenderTarget(bloomDownRts[i]);
-        renderer.setViewport(0, 0, lv.viewport.width, lv.viewport.height);
-        renderer.setScissor(0, 0, lv.viewport.width, lv.viewport.height);
-        renderer.render(postScene, postCamera);
-
-        prevTex = bloomDownRts[i].texture;
-        prevHalfTexel = lv.halfTexel;
-        prevDrsUvMax = lv.drsUvMax;
-      }
-
-      // Pass 3: Dual-Kawase 上采样（显式片元相加，无硬件加色混合）
-      let bloomOutputTex = bloomDownRts[0].texture;
-      let bloomOutputHalf = pyr.levels[0].halfTexel;
-      let bloomOutputMax = pyr.levels[0].drsUvMax;
-
-      if (activeLevels > 0) {
-        let lowTex = bloomDownRts[activeLevels - 1].texture;
-        let lowLv = pyr.levels[activeLevels - 1];
-        for (let i = activeLevels - 2; i >= 0; i -= 1) {
-          const highLv = pyr.levels[i];
-          postQuad.material = bloomUpMat;
-          bloomUpMat.uniforms.uLowMipTex.value = lowTex;
-          bloomUpMat.uniforms.uHighMipTex.value = bloomDownRts[i].texture;
-          bloomUpMat.uniforms.uLowHalfTexel.value.set(lowLv.halfTexel.u, lowLv.halfTexel.v);
-          bloomUpMat.uniforms.uLowDrsUvMax.value.set(lowLv.drsUvMax.u, lowLv.drsUvMax.v);
-          bloomUpMat.uniforms.uHighHalfTexel.value.set(highLv.halfTexel.u, highLv.halfTexel.v);
-          bloomUpMat.uniforms.uHighDrsUvMax.value.set(highLv.drsUvMax.u, highLv.drsUvMax.v);
-          bloomUpMat.uniforms.uBloomClamp.value = bloomDiag.bloomClamp;
-
-          renderer.setRenderTarget(bloomUpRts[i]);
-          renderer.setViewport(0, 0, highLv.viewport.width, highLv.viewport.height);
-          renderer.setScissor(0, 0, highLv.viewport.width, highLv.viewport.height);
-          renderer.render(postScene, postCamera);
-
-          lowTex = bloomUpRts[i].texture;
-          lowLv = highLv;
-        }
-        bloomOutputTex = lowTex;
-        bloomOutputHalf = lowLv.halfTexel;
-        bloomOutputMax = lowLv.drsUvMax;
-      }
-
-      // Pass 4: 满屏合成（片元显式 col + bloom * intensity + GTAO + GTTone + 256×16 LUT + DRS 满屏无黑边）
-      postQuad.material = finalCompositeMat;
-      finalCompositeMat.uniforms.uSceneTex.value = sceneRt.texture;
-      finalCompositeMat.uniforms.uBloomTex.value = bloomOutputTex;
-      finalCompositeMat.uniforms.uSceneHalfTexel.value.set(pyr.baseHalfTexel.u, pyr.baseHalfTexel.v);
-      finalCompositeMat.uniforms.uSceneDrsUvMax.value.set(pyr.baseDrsUvMax.u, pyr.baseDrsUvMax.v);
-      finalCompositeMat.uniforms.uBloomHalfTexel.value.set(bloomOutputHalf.u, bloomOutputHalf.v);
-      finalCompositeMat.uniforms.uBloomDrsUvMax.value.set(bloomOutputMax.u, bloomOutputMax.v);
-      finalCompositeMat.uniforms.uBloomIntensity.value = activeLevels > 0 ? bloomDiag.effectiveIntensity : 0.0;
-      finalCompositeMat.uniforms.uBloomClamp.value = bloomDiag.bloomClamp;
-      finalCompositeMat.uniforms.uGtaoActive.value = gtaoDiag.gtaoActive ? 1.0 : 0.0;
-      finalCompositeMat.uniforms.uExposure.value = toneState.exposure;
-      finalCompositeMat.uniforms.uWarmthTint.value.set(toneState.warmthTint[0], toneState.warmthTint[1], toneState.warmthTint[2]);
-      finalCompositeMat.uniforms.uInteriorFloor.value = toneState.interiorMinAmbientFloor;
-
-      renderer.setRenderTarget(null);
-      renderer.setScissorTest(false);
-      renderer.setViewport(0, 0, viewportW, viewportH);
-      renderer.render(postScene, postCamera);
-
+      // 一行委托引擎 ThreePostProcessComposer 完成全部预分配 RT 后效渲染（Bloom + GTAO + DOF + GTTone + 256×16 LUT + DRS 奇数视口防黑边）
+      pipeline.render(scene, camera);
       updateHud();
     }
 

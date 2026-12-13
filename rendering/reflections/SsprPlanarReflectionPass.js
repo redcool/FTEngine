@@ -615,9 +615,12 @@ export function createSsprPlanarReflectionPass({
         : Number((0.26 * Math.max(1, activePlanes.length) * currentDrsScale).toFixed(4));
     return {
       executed: dispatches > 0,
+      gpuSubmitted: actualGpuDispatches > 0,
       ssprMode: mode,
       activePlaneCount: activePlanes.length,
+      // 保留 computeDispatches（计划阶段数，兼容既有 Phase I-3 契约单测）并清晰区分 plannedComputeDispatches 与 actualGpuDispatches
       computeDispatches: dispatches,
+      plannedComputeDispatches: dispatches,
       actualGpuDispatches,
       batchedSinglePass: startedBatch,
       fallbackReason: lastFallbackReason,
