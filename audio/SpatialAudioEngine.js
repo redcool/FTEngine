@@ -1,9 +1,10 @@
-// SpatialAudioEngine.js — L2 空间音频核心（FTEngine v0.1.4.0 Stage R3C）。
+// SpatialAudioEngine.js — L2 空间音频核心（FTEngine v0.1.4.0 Stage R3C；v0.2.5.0 支持共享外部 audioMixer / AudioContext 防双上下文分裂）。
 // 职责：
 //   1. 3D 距离衰减与立体声声像（pan）求解；
 //   2. Top-K（默认 <= 16）优先级声部裁切（防百怪齐鸣爆音与解码过载）；
 //   3. ±100m 大世界原点漂移同步（监听者与全声源相对距离 0.000000m 误差、无跳变）；
-//   4. 零音频文件 / 无头 Node 纯程序化 WebAudio 优雅回退（永不因缺 AudioContext 或缺资源报错）。
+//   4. 共享外部 audioMixer（如 FTCommonTools WebAudioMixer）或已有 AudioContext，严禁重复创建第二个孤立 AudioContext 且 dispose 绝不关闭外部上下文；
+//   5. 零音频文件 / 无头 Node 纯程序化 WebAudio 优雅回退（永不因缺 AudioContext 或缺资源报错）。
 
 import { AUDIO_BUS_IDS, DEFAULT_SPATIAL_AUDIO_BUDGET } from './AudioContracts.js';
 
@@ -50,30 +51,128 @@ export function computeDistanceAttenuation(
   return clamp(inv * edgeFade, 0, 1);
 }
 
+function resolveMixerAudioContext(mixer) {
+  if (!mixer || typeof mixer !== 'object') return null;
+  if (mixer.audioContext) return mixer.audioContext;
+  if (mixer.context) return mixer.context;
+  if (typeof mixer.getAudioContext === 'function') {
+    return mixer.getAudioContext() || null;
+  }
+  return null;
+}
+
+function resolveMixerBusGain(mixer, busId) {
+  if (!mixer || typeof mixer !== 'object') return 1.0;
+  if (typeof mixer.getBusGain === 'function') {
+    return clamp(sanitizeFinite(mixer.getBusGain(busId), 1.0), 0, 2.0);
+  }
+  if (mixer.muted) return 0;
+  const vols = mixer.volumes;
+  if (!vols || typeof vols !== 'object') return 1.0;
+  const master = clamp(sanitizeFinite(vols.master, 1.0), 0, 2.0);
+  if (busId === AUDIO_BUS_IDS.MASTER) return master;
+  if (busId === AUDIO_BUS_IDS.MUSIC) {
+    const music = Number.isFinite(vols.effectiveMusicGain)
+      ? vols.effectiveMusicGain
+      : master * clamp(sanitizeFinite(vols.music, 1.0), 0, 2.0);
+    return clamp(music, 0, 2.0);
+  }
+  const effects = Number.isFinite(vols.effectiveEffectsGain)
+    ? vols.effectiveEffectsGain
+    : master * clamp(sanitizeFinite(vols.effects, 1.0), 0, 2.0);
+  return clamp(effects, 0, 2.0);
+}
+
+function resolveMixerOutputNode(mixer, busId, fallbackCtx) {
+  if (mixer && typeof mixer === 'object') {
+    if (typeof mixer.getOutputNode === 'function') {
+      const node = mixer.getOutputNode(busId);
+      if (node) return node;
+    }
+    if (busId === AUDIO_BUS_IDS.MUSIC && mixer.musicGainNode) return mixer.musicGainNode;
+    if (busId === AUDIO_BUS_IDS.MASTER && mixer.masterGainNode) return mixer.masterGainNode;
+    if (mixer.effectsGainNode) return mixer.effectsGainNode;
+    if (mixer.masterGainNode) return mixer.masterGainNode;
+  }
+  return fallbackCtx?.destination || null;
+}
+
 /**
- * 创建 3D 空间音频引擎（零 DOM 强依赖、WebAudio 缺失或零音频资源自动走程序化回退）。
+ * 创建 3D 空间音频引擎（零 DOM 强依赖、支持共享外部 audioMixer / AudioContext、WebAudio 缺失或零音频资源自动走程序化回退）。
  */
 export function createSpatialAudioEngine({
   maxActiveVoices = DEFAULT_SPATIAL_AUDIO_BUDGET.maxActiveSpatialVoices,
   audioContext = null,
+  audioMixer = null,
   enableProceduralFallback = true,
   busGainProvider = null,
 } = {}) {
   const voiceCap = Math.max(1, Math.min(64, Math.trunc(sanitizeFinite(maxActiveVoices, 16))));
 
-  let webAudioCtx = audioContext || null;
+  let linkedMixer = audioMixer || null;
+  let webAudioCtx = audioContext || resolveMixerAudioContext(linkedMixer) || null;
+  // 若外部显式提供了 audioContext 或 audioMixer，绝不自建第二个孤立 AudioContext，也不在 dispose 时关闭外部上下文
+  let ownsAudioContext = false;
   let backendMode = webAudioCtx ? 'webaudio' : 'procedural_headless_fallback';
-  if (!webAudioCtx && typeof globalThis !== 'undefined') {
+  if (!webAudioCtx && !linkedMixer && typeof globalThis !== 'undefined') {
     const Ctor = globalThis.AudioContext || globalThis.webkitAudioContext;
     if (typeof Ctor === 'function') {
       try {
         webAudioCtx = new Ctor();
+        ownsAudioContext = true;
         backendMode = 'webaudio';
       } catch {
         webAudioCtx = null;
+        ownsAudioContext = false;
         backendMode = 'procedural_headless_fallback';
       }
     }
+  }
+
+  function syncSharedAudioContext() {
+    if (disposed) return null;
+    if (!webAudioCtx && linkedMixer) {
+      const shared = resolveMixerAudioContext(linkedMixer);
+      if (shared) {
+        webAudioCtx = shared;
+        ownsAudioContext = false;
+        backendMode = 'webaudio';
+      }
+    }
+    return webAudioCtx;
+  }
+
+  function attachAudioMixer(mixer) {
+    if (disposed) return null;
+    linkedMixer = mixer || null;
+    const shared = resolveMixerAudioContext(linkedMixer);
+    if (shared && shared !== webAudioCtx) {
+      if (ownsAudioContext && webAudioCtx && typeof webAudioCtx.close === 'function') {
+        try {
+          webAudioCtx.close();
+        } catch {
+          // 静默清理旧自建上下文
+        }
+      }
+      webAudioCtx = shared;
+      ownsAudioContext = false;
+      backendMode = 'webaudio';
+    }
+    return webAudioCtx;
+  }
+
+  function getAudioContext() {
+    return syncSharedAudioContext();
+  }
+
+  function getOutputNode(busId = AUDIO_BUS_IDS.SFX) {
+    const ctx = syncSharedAudioContext();
+    return resolveMixerOutputNode(linkedMixer, busId, ctx);
+  }
+
+  function isSharingExternalAudioContext() {
+    const ctx = syncSharedAudioContext();
+    return Boolean(ctx && !ownsAudioContext);
   }
 
   const listener = {
@@ -244,10 +343,14 @@ export function createSpatialAudioEngine({
         }).toFixed(4)
       );
 
+      syncSharedAudioContext();
+
       const busGain =
         typeof busGainProvider === 'function'
           ? clamp(sanitizeFinite(busGainProvider(v.busId), 1.0), 0, 2.0)
-          : 1.0;
+          : linkedMixer
+            ? resolveMixerBusGain(linkedMixer, v.busId)
+            : 1.0;
 
       v.effectiveGain = Number((v.baseGain * v.attenuation * busGain).toFixed(4));
 
@@ -327,6 +430,7 @@ export function createSpatialAudioEngine({
   }
 
   function getDiagnostics() {
+    const ctx = syncSharedAudioContext();
     return {
       backendMode,
       maxActiveVoices: voiceCap,
@@ -336,6 +440,10 @@ export function createSpatialAudioEngine({
       proceduralFallbackTriggers,
       listenerPos: [listener.x, listener.y, listener.z],
       originShift: [...originShift],
+      hasAudioContext: Boolean(ctx),
+      sharedExternalAudioContext: Boolean(ctx && !ownsAudioContext),
+      ownsAudioContext,
+      linkedAudioMixer: Boolean(linkedMixer),
       disposed,
     };
   }
@@ -344,7 +452,7 @@ export function createSpatialAudioEngine({
     if (disposed) return;
     disposed = true;
     voices.clear();
-    if (webAudioCtx && typeof webAudioCtx.close === 'function') {
+    if (ownsAudioContext && webAudioCtx && typeof webAudioCtx.close === 'function') {
       try {
         webAudioCtx.close();
       } catch {
@@ -352,6 +460,8 @@ export function createSpatialAudioEngine({
       }
     }
     webAudioCtx = null;
+    linkedMixer = null;
+    ownsAudioContext = false;
   }
 
   return {
@@ -361,6 +471,10 @@ export function createSpatialAudioEngine({
     stopVoice,
     update,
     applyOriginShift,
+    attachAudioMixer,
+    getAudioContext,
+    getOutputNode,
+    isSharingExternalAudioContext,
     getVoiceState,
     getDiagnostics,
     dispose,

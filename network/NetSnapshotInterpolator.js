@@ -37,6 +37,13 @@ export function createBinarySnapshotCodec({ maxEntities = 256 } = {}) {
   const sharedBytes = new Uint8Array(sharedBuffer);
   /** @type {Map<number, { x: number, y: number, z: number, yaw: number, hp: number, flags: number }>} */
   const lastSentState = new Map();
+  // 预分配复用写槽池（Phase L2B 根治每帧 toWrite=[] 与 { ... } 隐性堆分配）
+  const toWriteBuffer = new Array(capacity);
+  for (let i = 0; i < capacity; i += 1) {
+    toWriteBuffer[i] = { netId: 0, x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0, hp: 0, flags: 0 };
+  }
+  let encodeCalls = 0;
+  let newEntitySlotAllocations = 0;
 
   function encodeSnapshot({
     seq = 1,
@@ -54,8 +61,9 @@ export function createBinarySnapshotCodec({ maxEntities = 256 } = {}) {
     if (protoVer !== SNAPSHOT_PROTOCOL_VERSION) {
       throw new Error(`非法快照协议版本 protocolVersion=${protoVer}（当前冻结版本为 ${SNAPSHOT_PROTOCOL_VERSION}）`);
     }
-    const toWrite = [];
-    for (let i = 0; i < entities.length && toWrite.length < capacity; i += 1) {
+    encodeCalls += 1;
+    let writeCount = 0;
+    for (let i = 0; i < entities.length && writeCount < capacity; i += 1) {
       const e = entities[i];
       if (!e) continue;
       const netId = Math.max(0, Math.trunc(sanitizeFinite(e.netId, 0))) >>> 0;
@@ -66,25 +74,37 @@ export function createBinarySnapshotCodec({ maxEntities = 256 } = {}) {
       const hp = clamp(Math.round(sanitizeFinite(e.hp, 100)), 0, 65535);
       const flags = Math.trunc(sanitizeFinite(e.flags, 0)) >>> 0;
 
-      if (deltaOnly && lastSentState.has(netId)) {
-        const prev = lastSentState.get(netId);
+      let prev = lastSentState.get(netId);
+      if (deltaOnly && prev) {
         const moved = Math.hypot(x - prev.x, y - prev.y, z - prev.z);
         if (moved < epsilonMeters && Math.abs(yaw - prev.yaw) < 0.005 && hp === prev.hp && flags === prev.flags) {
           continue;
         }
       }
-      lastSentState.set(netId, { x, y, z, yaw, hp, flags });
-      toWrite.push({
-        netId,
-        x,
-        y,
-        z,
-        vx: sanitizeFinite(e.vx, 0),
-        vz: sanitizeFinite(e.vz, 0),
-        yaw,
-        hp,
-        flags,
-      });
+      if (!prev) {
+        prev = { x, y, z, yaw, hp, flags };
+        lastSentState.set(netId, prev);
+        newEntitySlotAllocations += 1;
+      } else {
+        prev.x = x;
+        prev.y = y;
+        prev.z = z;
+        prev.yaw = yaw;
+        prev.hp = hp;
+        prev.flags = flags;
+      }
+
+      const slot = toWriteBuffer[writeCount];
+      slot.netId = netId;
+      slot.x = x;
+      slot.y = y;
+      slot.z = z;
+      slot.vx = sanitizeFinite(e.vx, 0);
+      slot.vz = sanitizeFinite(e.vz, 0);
+      slot.yaw = yaw;
+      slot.hp = hp;
+      slot.flags = flags;
+      writeCount += 1;
     }
 
     const resolvedFlags =
@@ -95,7 +115,7 @@ export function createBinarySnapshotCodec({ maxEntities = 256 } = {}) {
     // 冻结 28B 帧头布局
     sharedView.setUint16(0, SNAPSHOT_BINARY_MAGIC, true);
     sharedView.setUint16(2, protoVer, true);
-    sharedView.setUint16(4, toWrite.length, true);
+    sharedView.setUint16(4, writeCount, true);
     sharedView.setUint16(6, resolvedFlags, true);
     sharedView.setUint32(8, Math.max(0, Math.trunc(sanitizeFinite(seq, 0))) >>> 0, true);
     sharedView.setUint32(12, Math.max(0, Math.trunc(sanitizeFinite(serverTick, seq))) >>> 0, true);
@@ -104,8 +124,8 @@ export function createBinarySnapshotCodec({ maxEntities = 256 } = {}) {
     sharedView.setUint32(24, Math.max(0, Math.trunc(sanitizeFinite(reserved1, 0))) >>> 0, true);
 
     let offset = SNAPSHOT_HEADER_BYTES;
-    for (let i = 0; i < toWrite.length; i += 1) {
-      const e = toWrite[i];
+    for (let i = 0; i < writeCount; i += 1) {
+      const e = toWriteBuffer[i];
       sharedView.setUint32(offset + 0, e.netId, true);
       sharedView.setFloat32(offset + 4, e.x, true);
       sharedView.setFloat32(offset + 8, e.y, true);
@@ -189,6 +209,12 @@ export function createBinarySnapshotCodec({ maxEntities = 256 } = {}) {
     decodeSnapshot,
     resetDeltaBaseline,
     getSharedBufferByteLength: () => sharedBuffer.byteLength,
+    getCodecStats: () => ({
+      capacity,
+      trackedEntityCount: lastSentState.size,
+      encodeCalls,
+      newEntitySlotAllocations,
+    }),
   };
 }
 

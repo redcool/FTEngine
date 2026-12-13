@@ -1,4 +1,4 @@
-// FtWorldRenderPipeline.js — FTEngine v0.2.4.0 全栈统一运行期门面（唯一渲染 L3 白名单）。
+// FtWorldRenderPipeline.js — FTEngine v0.2.5.0 全栈统一运行期门面（唯一渲染 L3 白名单）。
 // Stage R3A 正式全量并轨：
 //   - Stage R2 底座：EngineEventBus + FtProfiler (6 组零 GC) + QualityController / DynamicResolutionScaler (预分配 0 重建) + GraphicsCapabilityProbe 失上下文自愈（自动重载 WarFog & SharedVfxPool）；
 //   - Stage R3A 渲染增强：HybridForwardNormalPass (Slim/Half-Res RG8) + SpotShadowAtlas + DualParaboloidPointShadow + ToneMapping (GTTone/ACES/Lottes) + AntiAliasing (EdgeLumaAA/TAA + DRS 满屏上采样) + terrainTextureMode(splat4_orm/rvt)。
@@ -39,6 +39,9 @@ import { createThreePhysicsAdapter } from '../../physics/ThreePhysicsAdapter.js'
 import { createSdfTextRenderer } from '../../ui/SdfTextRenderer.js';
 
 export const WEBGL2_MAX_TEXTURE_UNITS = 16;
+
+const EMPTY_FROZEN_ARRAY = Object.freeze([]);
+const DEFAULT_ZERO_VEC3 = Object.freeze([0, 0, 0]);
 
 export const PIPELINE_TEXTURE_UNIT_BUDGET = Object.freeze({
   SKY_AND_PROBES: 4,         // 1x Cloud3D + 1x GlobalIBL + 2x LocalIBL
@@ -326,7 +329,99 @@ export function createFtWorldRenderPipeline({
   let disposed = false;
   let frameCount = 0;
   let totalOriginShift = [0, 0, 0];
-  let lastFrameSnapshot = null;
+
+  // Phase L2B 热路径零 GC 预分配复用容器（update() 稳态 0 每帧临时数组/参数壳/快照壳分配）
+  const scratchPlayerPos = [0, 0, 0];
+  const scratchCamPos = [0, 0, 0];
+  const scratchPlayerPosObj = { x: 0, y: 0, z: 0 };
+  const scratchCamPosObj = { x: 0, y: 0, z: 0 };
+  const scratchExternalForceTargets = { interactiveField: terrainAndWater.interactiveField };
+  const scratchPhysicsArgs = {
+    pivotPosition: null,
+    desiredCameraPosition: null,
+    camera: null,
+    playerMaterial: null,
+    occluderMaterialsById: null,
+    externalForceTargets: scratchExternalForceTargets,
+  };
+  const scratchWeatherArgs = {
+    cameraPosition: scratchCamPos,
+    playerPosition: scratchPlayerPos,
+    targetPbrMaterials: EMPTY_FROZEN_ARRAY,
+  };
+  const scratchSkyArgs = {
+    cameraPosition: scratchCamPos,
+    playerPosition: scratchPlayerPos,
+    sunDirection: null,
+    isInterior: false,
+  };
+  const scratchTerrainArgs = {
+    playerPosition: scratchPlayerPos,
+    playerSpeedMetersPerSec: 0,
+    isWading: false,
+  };
+  const scratchLanternArgs = {
+    deltaSeconds: 1 / 60,
+    playerPosition: scratchPlayerPosObj,
+    zoneType: 'exterior',
+  };
+  const scratchFoliageWind = { dirX: 1, dirZ: 0, strength: 1 };
+  const scratchFurWind = { x: 0, y: 0, z: 0 };
+  const scratchSsprArgs = { cameraPosition: scratchCamPos };
+  const scratchAaArgs = {
+    deltaSeconds: 1 / 60,
+    cameraYawDeg: 0,
+    cameraFovDeg: 60,
+    isRolling: false,
+    cameraCut: false,
+    opticsZoomChanged: false,
+  };
+  const scratchPassTextureUnits = { forward: 0, water: 0, box: 0, post: 0 };
+  const scratchRenderStatsArgs = {
+    backend: resolvedBackend,
+    qualityPreset: qualityTier,
+    drsScale: 1,
+    resolutionScale: 1,
+    activeTextureUnits: 0,
+    passTextureUnits: scratchPassTextureUnits,
+    normalMrtMode: NORMAL_MRT_MODES.FULL,
+    aaMode: AA_MODES.EDGE_LUMA,
+    terrainTextureMode: TERRAIN_TEXTURE_MODES.SPLAT4_ORM,
+  };
+  const scratchPostProcessStatsArgs = {
+    bloomLevels: 0,
+    bloomMs: 0,
+    gtaoActive: false,
+    gtaoMs: 0,
+    dofEnabled: false,
+    ssprMode: 'webgl2_ibl_fallback',
+    ssprMs: 0,
+    rtRebuildCount: 0,
+    drsUvClampActive: true,
+  };
+  const scratchSdfArgs = { camera: null, cameraPosition: scratchCamPos, renderer };
+  const scratchSdfStatsArgs = {
+    atlasBytes: 0,
+    atlasOccupancy: 0,
+    activeGlyphCount: 0,
+    lruEvictions: 0,
+    drawCalls: 0,
+    backpressureSkips: 0,
+  };
+  const lastFrameSnapshot = {
+    frameCount: 0,
+    cameraPosition: scratchCamPos,
+    isInterior: false,
+    physics: null,
+    weather: null,
+    sky: null,
+    terrain: null,
+    streaming: null,
+    lantern: null,
+    shadows: { spotTasksCount: 0, dualParaboloidPassCount: 0 },
+    postProcess: { gtaoOut: null, bloomOut: null, dofOut: null, ssprOut: null, toneState: null, aaState: null },
+    activeTextureUnits: 0,
+  };
 
   function ensureActive() {
     if (disposed) throw new Error('FtWorldRenderPipeline 已销毁，不可继续调用');
@@ -408,7 +503,7 @@ export function createFtWorldRenderPipeline({
   }
 
   /**
-   * 单帧统一推进全栈渲染、物理、后处理与 Profiler 遥测。
+   * 单帧统一推进全栈渲染、物理、后处理与 Profiler 遥测（热路径零 GC 复用预分配 scratch 容器）。
    */
   function update(deltaSeconds = 1 / 60, {
     camera = null,
@@ -418,13 +513,13 @@ export function createFtWorldRenderPipeline({
     isRolling = false,
     cameraCut = false,
     opticsZoomChanged = false,
-    playerPosition = [0, 0, 0],
+    playerPosition = DEFAULT_ZERO_VEC3,
     playerSpeedMetersPerSec = 0,
     pivotPosition = null,
     desiredCameraPosition = null,
     isInterior = false,
     isWading = false,
-    targetPbrMaterials = [],
+    targetPbrMaterials = EMPTY_FROZEN_ARRAY,
     playerMaterial = null,
     occluderMaterialsById = null,
   } = {}) {
@@ -434,74 +529,100 @@ export function createFtWorldRenderPipeline({
     }
     frameCount += 1;
 
-    const pPos = Array.isArray(playerPosition)
-      ? playerPosition
-      : [playerPosition?.x || 0, playerPosition?.y || 0, playerPosition?.z || 0];
+    if (Array.isArray(playerPosition)) {
+      scratchPlayerPos[0] = playerPosition[0] || 0;
+      scratchPlayerPos[1] = playerPosition[1] || 0;
+      scratchPlayerPos[2] = playerPosition[2] || 0;
+    } else {
+      scratchPlayerPos[0] = playerPosition?.x || 0;
+      scratchPlayerPos[1] = playerPosition?.y || 0;
+      scratchPlayerPos[2] = playerPosition?.z || 0;
+    }
+    scratchPlayerPosObj.x = scratchPlayerPos[0];
+    scratchPlayerPosObj.y = scratchPlayerPos[1];
+    scratchPlayerPosObj.z = scratchPlayerPos[2];
 
     // Step 1: 物理 + 弹簧臂 0 穿面 + 屏门 Dither
-    const physicsOut = physics.update(deltaSeconds, {
-      pivotPosition,
-      desiredCameraPosition,
-      camera,
-      playerMaterial,
-      occluderMaterialsById,
-      externalForceTargets: {
-        interactiveField: terrainAndWater.interactiveField,
-      },
-    });
+    scratchPhysicsArgs.pivotPosition = pivotPosition;
+    scratchPhysicsArgs.desiredCameraPosition = desiredCameraPosition;
+    scratchPhysicsArgs.camera = camera;
+    scratchPhysicsArgs.playerMaterial = playerMaterial;
+    scratchPhysicsArgs.occluderMaterialsById = occluderMaterialsById;
+    const physicsOut = physics.update(deltaSeconds, scratchPhysicsArgs);
 
-    const resolvedCamPos = physicsOut?.springArm?.cameraPosition
-      ? [physicsOut.springArm.cameraPosition.x, physicsOut.springArm.cameraPosition.y, physicsOut.springArm.cameraPosition.z]
-      : (cameraPosition || (camera?.position ? [camera.position.x, camera.position.y, camera.position.z] : [pPos[0], pPos[1] + 2.2, pPos[2] + 4.5]));
+    const springCam = physicsOut?.springArm?.cameraPosition;
+    if (springCam) {
+      scratchCamPos[0] = springCam.x;
+      scratchCamPos[1] = springCam.y;
+      scratchCamPos[2] = springCam.z;
+    } else if (Array.isArray(cameraPosition)) {
+      scratchCamPos[0] = cameraPosition[0] || 0;
+      scratchCamPos[1] = cameraPosition[1] || 0;
+      scratchCamPos[2] = cameraPosition[2] || 0;
+    } else if (cameraPosition) {
+      scratchCamPos[0] = cameraPosition.x || 0;
+      scratchCamPos[1] = cameraPosition.y || 0;
+      scratchCamPos[2] = cameraPosition.z || 0;
+    } else if (camera?.position) {
+      scratchCamPos[0] = camera.position.x || 0;
+      scratchCamPos[1] = camera.position.y || 0;
+      scratchCamPos[2] = camera.position.z || 0;
+    } else {
+      scratchCamPos[0] = scratchPlayerPos[0];
+      scratchCamPos[1] = scratchPlayerPos[1] + 2.2;
+      scratchCamPos[2] = scratchPlayerPos[2] + 4.5;
+    }
+    scratchCamPosObj.x = scratchCamPos[0];
+    scratchCamPosObj.y = scratchCamPos[1];
+    scratchCamPosObj.z = scratchCamPos[2];
 
     // Step 2: 昼夜天气 + 静动分离 CSM + 聚光/双抛物面局部阴影调度
-    const weatherOut = dayTimeAndWeather.update(deltaSeconds, {
-      cameraPosition: resolvedCamPos,
-      playerPosition: pPos,
-      targetPbrMaterials,
-    });
+    scratchWeatherArgs.targetPbrMaterials = targetPbrMaterials;
+    const weatherOut = dayTimeAndWeather.update(deltaSeconds, scratchWeatherArgs);
     const spotTasks = spotShadowAtlas.collectRenderTasks();
     const dpPasses = dualParaboloidShadow.collectRenderPasses();
 
     // Step 3: 天空云 + 环境探针 IBL/SH + SphereFog + 浓雾更新
-    const skyOut = skyAndProbes.update(deltaSeconds, {
-      cameraPosition: resolvedCamPos,
-      playerPosition: pPos,
-      sunDirection: weatherOut?.sunDirection,
-      isInterior,
-    });
+    scratchSkyArgs.sunDirection = weatherOut?.sunDirection;
+    scratchSkyArgs.isInterior = isInterior;
+    const skyOut = skyAndProbes.update(deltaSeconds, scratchSkyArgs);
     if (typeof boxSceneFog.update === 'function') {
       boxSceneFog.update(deltaSeconds);
     }
 
     // Step 4: 地形 + 河道水花 + 局部滚动场 + 三环流式 + 随身提灯
-    const terrainOut = terrainAndWater.update(deltaSeconds, {
-      playerPosition: pPos,
-      playerSpeedMetersPerSec,
-      isWading,
-    });
+    scratchTerrainArgs.playerSpeedMetersPerSec = playerSpeedMetersPerSec;
+    scratchTerrainArgs.isWading = isWading;
+    const terrainOut = terrainAndWater.update(deltaSeconds, scratchTerrainArgs);
 
     const streamingOut = typeof streamingController.update === 'function'
-      ? streamingController.update({ x: resolvedCamPos[0], y: resolvedCamPos[1], z: resolvedCamPos[2] })
+      ? streamingController.update(scratchCamPosObj)
       : null;
 
+    scratchLanternArgs.deltaSeconds = deltaSeconds;
+    scratchLanternArgs.zoneType = isInterior ? 'interior' : 'exterior';
     const lanternOut = typeof lanternRig.update === 'function'
-      ? lanternRig.update({
-        deltaSeconds,
-        playerPosition: { x: pPos[0], y: pPos[1], z: pPos[2] },
-        zoneType: isInterior ? 'interior' : 'exterior',
-      })
+      ? lanternRig.update(scratchLanternArgs)
       : null;
 
     // Step 5: 后处理全家桶（GTAO-lite + SimpleBloom + SimpleDOF + SSPR/IBL + GTTone/ColorGrading + EdgeLumaAA/TAA）
     const windVec = weatherOut?.weather?.windVector;
     if (Array.isArray(windVec)) {
-      const windSpeed = Math.hypot(windVec[0] || 0, windVec[2] || 0) || 1.0;
+      const wx = windVec[0] || 0;
+      const wy = windVec[1] || 0;
+      const wz = windVec[2] || 0;
+      const windSpeed = Math.hypot(wx, wz) || 1.0;
       if (foliageWindSystem && typeof foliageWindSystem.setWind === 'function') {
-        foliageWindSystem.setWind({ dirX: windVec[0] || 1, dirZ: windVec[2] || 0, strength: windSpeed });
+        scratchFoliageWind.dirX = windVec[0] || 1;
+        scratchFoliageWind.dirZ = wz;
+        scratchFoliageWind.strength = windSpeed;
+        foliageWindSystem.setWind(scratchFoliageWind);
       }
       if (shellFurRenderer && typeof shellFurRenderer.setWind === 'function') {
-        shellFurRenderer.setWind({ x: windVec[0] || 0, y: windVec[1] || 0, z: windVec[2] || 0 });
+        scratchFurWind.x = wx;
+        scratchFurWind.y = wy;
+        scratchFurWind.z = wz;
+        shellFurRenderer.setWind(scratchFurWind);
       }
     }
     if (oceanWaterSystem && typeof oceanWaterSystem.update === 'function') oceanWaterSystem.update(deltaSeconds);
@@ -513,21 +634,20 @@ export function createFtWorldRenderPipeline({
     const gtaoOut = gtaoLitePass.execute();
     const bloomOut = simpleBloomPass.execute();
     const dofOut = simpleDofPass.execute();
-    const ssprOut = ssprPass.execute({ cameraPosition: resolvedCamPos });
+    const ssprOut = ssprPass.execute(scratchSsprArgs);
     const toneState = toneMapping.update(deltaSeconds);
-    const aaState = antiAliasing.updateFrame({
-      deltaSeconds,
-      cameraYawDeg,
-      cameraFovDeg,
-      isRolling,
-      cameraCut,
-      opticsZoomChanged,
-    });
+    scratchAaArgs.deltaSeconds = deltaSeconds;
+    scratchAaArgs.cameraYawDeg = cameraYawDeg;
+    scratchAaArgs.cameraFovDeg = cameraFovDeg;
+    scratchAaArgs.isRolling = isRolling;
+    scratchAaArgs.cameraCut = cameraCut;
+    scratchAaArgs.opticsZoomChanged = opticsZoomChanged;
+    const aaState = antiAliasing.updateFrame(scratchAaArgs);
 
     // Step 6: 零 GC 写入统一 FtProfiler（含分 Pass 纹理槽三本账 + postProcess 扩展槽）
     const activePreset = qualityController.getActivePreset();
     const activeTextureUnits = getActiveTextureUnits();
-    const passTextureUnits = getPassTextureUnits();
+    fillPassTextureUnits(scratchPassTextureUnits, activeTextureUnits);
     const totalRtRebuilds =
       drsScaler.getState().rtRebuildCount +
       hybridNormalPass.getDiagnostics().rtRebuildCount +
@@ -537,55 +657,55 @@ export function createFtWorldRenderPipeline({
       simpleDofPass.getDiagnostics().rtRebuildCount +
       ssprPass.getDiagnostics().rtRebuildCount +
       postProcessComposer.getDiagnostics().rtRebuildCount;
-    profiler.recordRenderStats({
-      backend: resolvedBackend,
-      qualityPreset: activePreset.tier,
-      drsScale: drsScaler.currentScale,
-      resolutionScale: activePreset.resolutionScale,
-      activeTextureUnits,
-      passTextureUnits,
-      normalMrtMode: hybridNormalPass.getDiagnostics().mode,
-      aaMode: aaState.mode,
-      terrainTextureMode: terrainAndWater.getTerrainTextureMode(),
-    });
-    profiler.recordPostProcess({
-      bloomLevels: bloomOut.bloomLevels,
-      bloomMs: bloomOut.bloomMs,
-      gtaoActive: gtaoOut.gtaoActive,
-      gtaoMs: gtaoOut.gtaoMs,
-      dofEnabled: dofOut.dofEnabled,
-      ssprMode: ssprOut.ssprMode,
-      ssprMs: ssprOut.ssprMs,
-      rtRebuildCount: totalRtRebuilds,
-      drsUvClampActive: true,
-    });
+    scratchRenderStatsArgs.qualityPreset = activePreset.tier;
+    scratchRenderStatsArgs.drsScale = drsScaler.currentScale;
+    scratchRenderStatsArgs.resolutionScale = activePreset.resolutionScale;
+    scratchRenderStatsArgs.activeTextureUnits = activeTextureUnits;
+    scratchRenderStatsArgs.normalMrtMode = hybridNormalPass.getDiagnostics().mode;
+    scratchRenderStatsArgs.aaMode = aaState.mode;
+    scratchRenderStatsArgs.terrainTextureMode = terrainAndWater.getTerrainTextureMode();
+    profiler.recordRenderStats(scratchRenderStatsArgs);
+
+    scratchPostProcessStatsArgs.bloomLevels = bloomOut.bloomLevels;
+    scratchPostProcessStatsArgs.bloomMs = bloomOut.bloomMs;
+    scratchPostProcessStatsArgs.gtaoActive = gtaoOut.gtaoActive;
+    scratchPostProcessStatsArgs.gtaoMs = gtaoOut.gtaoMs;
+    scratchPostProcessStatsArgs.dofEnabled = dofOut.dofEnabled;
+    scratchPostProcessStatsArgs.ssprMode = ssprOut.ssprMode;
+    scratchPostProcessStatsArgs.ssprMs = ssprOut.ssprMs;
+    scratchPostProcessStatsArgs.rtRebuildCount = totalRtRebuilds;
+    profiler.recordPostProcess(scratchPostProcessStatsArgs);
+
     if (sdfTextRenderer) {
-      const sdfDiag = sdfTextRenderer.update({ camera, cameraPosition: resolvedCamPos, renderer });
-      profiler.recordSdfText({
-        atlasBytes: sdfDiag.atlasBytes,
-        atlasOccupancy: sdfDiag.atlasOccupancy,
-        activeGlyphCount: sdfDiag.activeGlyphCount,
-        lruEvictions: sdfDiag.lruEvictions,
-        drawCalls: sdfDiag.drawCalls,
-        backpressureSkips: sdfDiag.backpressureSkips,
-      });
+      scratchSdfArgs.camera = camera;
+      const sdfDiag = sdfTextRenderer.update(scratchSdfArgs);
+      scratchSdfStatsArgs.atlasBytes = sdfDiag.atlasBytes;
+      scratchSdfStatsArgs.atlasOccupancy = sdfDiag.atlasOccupancy;
+      scratchSdfStatsArgs.activeGlyphCount = sdfDiag.activeGlyphCount;
+      scratchSdfStatsArgs.lruEvictions = sdfDiag.lruEvictions;
+      scratchSdfStatsArgs.drawCalls = sdfDiag.drawCalls;
+      scratchSdfStatsArgs.backpressureSkips = sdfDiag.backpressureSkips;
+      profiler.recordSdfText(scratchSdfStatsArgs);
     }
     profiler.recordFrame(Math.max(1, Number(deltaSeconds) * 1000));
 
-    lastFrameSnapshot = {
-      frameCount,
-      cameraPosition: resolvedCamPos,
-      isInterior: Boolean(isInterior),
-      physics: physicsOut,
-      weather: weatherOut,
-      sky: skyOut,
-      terrain: terrainOut,
-      streaming: streamingOut,
-      lantern: lanternOut,
-      shadows: { spotTasksCount: spotTasks.length, dualParaboloidPassCount: dpPasses.length },
-      postProcess: { gtaoOut, bloomOut, dofOut, ssprOut, toneState, aaState },
-      activeTextureUnits,
-    };
+    lastFrameSnapshot.frameCount = frameCount;
+    lastFrameSnapshot.isInterior = Boolean(isInterior);
+    lastFrameSnapshot.physics = physicsOut;
+    lastFrameSnapshot.weather = weatherOut;
+    lastFrameSnapshot.sky = skyOut;
+    lastFrameSnapshot.terrain = terrainOut;
+    lastFrameSnapshot.streaming = streamingOut;
+    lastFrameSnapshot.lantern = lanternOut;
+    lastFrameSnapshot.shadows.spotTasksCount = spotTasks.length;
+    lastFrameSnapshot.shadows.dualParaboloidPassCount = dpPasses.length;
+    lastFrameSnapshot.postProcess.gtaoOut = gtaoOut;
+    lastFrameSnapshot.postProcess.bloomOut = bloomOut;
+    lastFrameSnapshot.postProcess.dofOut = dofOut;
+    lastFrameSnapshot.postProcess.ssprOut = ssprOut;
+    lastFrameSnapshot.postProcess.toneState = toneState;
+    lastFrameSnapshot.postProcess.aaState = aaState;
+    lastFrameSnapshot.activeTextureUnits = activeTextureUnits;
     return lastFrameSnapshot;
   }
 
@@ -666,7 +786,7 @@ export function createFtWorldRenderPipeline({
     return sum;
   }
 
-  function getPassTextureUnits() {
+  function fillPassTextureUnits(out, activeForwardUnits = getActiveTextureUnits()) {
     // Post Pass 复用独立全屏槽位：SceneColor + Depth + 可选 256x16 Strip LUT (+ Optional Bloom/GTAO/SSPR) <= 6 <= 16
     const toneState = toneMapping.getState();
     const cg = toneState.colorGrading || {};
@@ -676,12 +796,15 @@ export function createFtWorldRenderPipeline({
       (simpleBloomPass.getDiagnostics().bloomEnabled ? 1 : 0) +
       (gtaoLitePass.getDiagnostics().gtaoActive ? 1 : 0) +
       (ssprPass.getDiagnostics().ssprMode === 'webgpu_arbitrary_plane' ? 1 : 0);
-    return {
-      forward: getActiveTextureUnits(),
-      water: terrainAndWater.getTextureUnitCount(),
-      box: PIPELINE_TEXTURE_UNIT_BUDGET.BOX_SCENE_FOG + 1,
-      post: postUnits,
-    };
+    out.forward = activeForwardUnits;
+    out.water = terrainAndWater.getTextureUnitCount();
+    out.box = PIPELINE_TEXTURE_UNIT_BUDGET.BOX_SCENE_FOG + 1;
+    out.post = postUnits;
+    return out;
+  }
+
+  function getPassTextureUnits() {
+    return fillPassTextureUnits({ forward: 0, water: 0, box: 0, post: 0 });
   }
 
   function getMemoryBytes() {
@@ -717,7 +840,7 @@ export function createFtWorldRenderPipeline({
     );
     const activePreset = qualityController.getActivePreset();
     return {
-      pipelineVersion: '0.2.4.0',
+      pipelineVersion: '0.2.5.0',
       frameCount,
       activeTextureUnits,
       passTextureUnits,

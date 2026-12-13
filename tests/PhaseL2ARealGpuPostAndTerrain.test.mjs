@@ -412,11 +412,11 @@ test('PhaseL2A-4: audit-shaders 成对 gl.linkProgram 配对覆盖、phase-i3 De
   assert.ok(!demoSrc.includes('const finalCompositeMat'), 'phase-i3 Demo 不得再手写 finalCompositeMat 样板');
   assert.ok(demoSrc.includes('autoMountMesh: false'), 'phase-i3 Demo 应通过 autoMountMesh: false 关闭默认地形/水体');
 
-  // 版本号对齐 0.2.4.0
+  // 版本号与 package.json 一致（>= 0.2.4.0）
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.2.4.0');
+  assert.match(pkg.version, /^0\.2\.\d+\.\d+$/);
   const pipe = createFtWorldRenderPipeline();
-  assert.equal(pipe.getDiagnostics().pipelineVersion, '0.2.4.0');
+  assert.equal(pipe.getDiagnostics().pipelineVersion, pkg.version);
   pipe.dispose();
 
   // 跨仓只读调用 FTCommonTools 实证正式包 0 KB 剥离

@@ -1,6 +1,23 @@
-// NetworkContracts.js — L2 联机同步域冻结契约（FTEngine v0.1.11.0 Phase J-3B 冻结 28B 协议头与 FP64 权威隔离）。
+// NetworkContracts.js — L2 联机同步域冻结契约（FTEngine v0.1.11.0 冻结 28B 协议头与 FP64 权威隔离；v0.2.5.0 明确为工作室唯一权威运行期联机协议真源）。
+//
+// 边界声明（决策 #62 Phase L2B · 双仓收口）：
+//   - FTEngine/network/ 是工作室运行期二进制联机同步的【唯一权威协议真源】（冻结 28B 帧头，Magic 0x4654 'FT'，含 protocolVersion u16 + serverTick u32 + 权威 FP64 隔离标志）。
+//   - FTCommonTools/net-sync/ 仅保留 L0 纯数学辅助（增量编码/插值等零耦合零件），不再并行演进第二套运行期联机帧头或快照协议。
 
 export const NETWORK_DOMAIN_STAGE = 'R3C_COMPLETE';
+
+export const NETWORK_PROTOCOL_AUTHORITY = Object.freeze({
+  module: 'FTEngine/network',
+  role: 'single_authoritative_runtime_protocol',
+  singleSourceOfTruth: true,
+  magic: 0x4654,
+  magicAscii: 'FT',
+  protocolVersion: 1,
+  headerBytes: 28,
+  entityBytes: 28,
+  frozenSinceVersion: '0.1.11.0',
+  consolidatedVersion: '0.2.5.0',
+});
 
 export const NETWORK_SYNC_MODES = Object.freeze({
   AUTHORITATIVE_STATE_SYNC: 'authoritative_state_sync',
