@@ -318,6 +318,85 @@ function invertUnitQuaternion(q) {
   return { x: -q.x, y: -q.y, z: -q.z, w: q.w };
 }
 
+function normalizeQuaternionInPlace(q) {
+  const lenSq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+  if (lenSq <= 1e-12) {
+    q.x = 0;
+    q.y = 0;
+    q.z = 0;
+    q.w = 1;
+    return q;
+  }
+  const invLen = 1 / Math.sqrt(lenSq);
+  q.x *= invLen;
+  q.y *= invLen;
+  q.z *= invLen;
+  q.w *= invLen;
+  return q;
+}
+
+function invertQuaternionInPlace(q) {
+  normalizeQuaternionInPlace(q);
+  q.x = -q.x;
+  q.y = -q.y;
+  q.z = -q.z;
+  return q;
+}
+
+function multiplyQuaternionsInto(a, b, out) {
+  const ax = a.x;
+  const ay = a.y;
+  const az = a.z;
+  const aw = a.w;
+  const bx = b.x;
+  const by = b.y;
+  const bz = b.z;
+  const bw = b.w;
+  out.x = aw * bx + ax * bw + ay * bz - az * by;
+  out.y = aw * by - ax * bz + ay * bw + az * bx;
+  out.z = aw * bz + ax * by - ay * bx + az * bw;
+  out.w = aw * bw - ax * bx - ay * by - az * bz;
+  return out;
+}
+
+function copyQuaternionFields(dst, src) {
+  if (!dst || !src) return dst;
+  if (typeof dst.copy === 'function') {
+    dst.copy(src);
+  } else if (typeof dst.set === 'function') {
+    dst.set(src.x, src.y, src.z, src.w);
+  } else {
+    dst.x = src.x;
+    dst.y = src.y;
+    dst.z = src.z;
+    dst.w = src.w;
+  }
+  return dst;
+}
+
+function copyVector3Fields(dst, src) {
+  if (!dst || !src) return dst;
+  if (typeof dst.copy === 'function') {
+    dst.copy(src);
+  } else if (typeof dst.set === 'function') {
+    dst.set(src.x, src.y, src.z);
+  } else {
+    dst.x = src.x;
+    dst.y = src.y;
+    dst.z = src.z;
+  }
+  return dst;
+}
+
+function isDescendantOrSelf(node, ancestor) {
+  let cursor = node;
+  while (cursor) {
+    if (cursor === ancestor) return true;
+    cursor = cursor.parent || null;
+  }
+  return false;
+}
+
 function rotateVectorByQuaternion(q, v) {
   const ix = q.w * v.x + q.y * v.z - q.z * v.y;
   const iy = q.w * v.y + q.z * v.x - q.x * v.z;
@@ -776,6 +855,25 @@ export function createBipedalMechAnimator(rootObject, options = {}) {
   let currentTorsoYawRadians = 0;
   let targetTorsoPitchRadians = 0;
   let currentTorsoPitchRadians = 0;
+  let hasAnimatedSinceRest = false;
+
+  // 外挂武器挂点零 GC 复用缓存（首次传入 threeNamespace 时懒初始化）
+  let weaponMountScratchNamespace = null;
+  let weaponMountScratch = null;
+  const weaponMountRestInvCache = new Map();
+
+  function ensureWeaponMountScratch(threeNamespace) {
+    if (!weaponMountScratch || weaponMountScratchNamespace !== threeNamespace) {
+      weaponMountScratchNamespace = threeNamespace;
+      weaponMountScratch = {
+        worldPos: new threeNamespace.Vector3(),
+        worldQuat: new threeNamespace.Quaternion(),
+        parentWorldQuatInv: new threeNamespace.Quaternion(),
+        localQuat: new threeNamespace.Quaternion(),
+      };
+    }
+    return weaponMountScratch;
+  }
 
   // 左右炮臂后坐力二阶阻尼弹簧状态
   const recoilState = {
@@ -1090,6 +1188,7 @@ export function createBipedalMechAnimator(rootObject, options = {}) {
     combatStance.stressed = false;
     combatStance.guarding = false;
     combatStance.downed = false;
+    hasAnimatedSinceRest = false;
 
     for (const binding of Object.values(boundSlots)) {
       applyBoneLocalRotations(binding, []);
@@ -1116,6 +1215,7 @@ export function createBipedalMechAnimator(rootObject, options = {}) {
    * @returns {object} 本帧驱动诊断摘要。
    */
   function update(deltaSeconds, inputState = {}) {
+    hasAnimatedSinceRest = true;
     const safeDelta = clampScalar(sanitizeFinite(deltaSeconds, 1 / 60), 0, 0.05);
     idleTimeSeconds += safeDelta;
 
@@ -1345,31 +1445,196 @@ export function createBipedalMechAnimator(rootObject, options = {}) {
     };
   }
 
+  function computeRestLocalQuatInvFromHierarchy(binding, referenceParent) {
+    if (!referenceParent || referenceParent === rootObject) {
+      return invertUnitQuaternion(binding.modelRestQuaternion);
+    }
+    if (isDescendantOrSelf(referenceParent, rootObject)) {
+      const parentModelRest = computeModelRestTransform(referenceParent, rootObject);
+      const parentModelRestInv = invertUnitQuaternion(parentModelRest.modelRestQuaternion);
+      const boneRestInParent = multiplyQuaternions(parentModelRestInv, binding.modelRestQuaternion);
+      return invertUnitQuaternion(boneRestInParent);
+    }
+    return null;
+  }
+
+  function storeWeaponMountRestInv(slotKey, x, y, z, w, parentRef, coordinateSpace) {
+    let entry = weaponMountRestInvCache.get(slotKey);
+    if (!entry) {
+      entry = { x, y, z, w, parentRef, coordinateSpace };
+      weaponMountRestInvCache.set(slotKey, entry);
+    } else {
+      entry.x = x;
+      entry.y = y;
+      entry.z = z;
+      entry.w = w;
+      entry.parentRef = parentRef;
+      entry.coordinateSpace = coordinateSpace;
+    }
+    return entry;
+  }
+
   /**
-   * 将独立外挂武器节点（挂在 Armature 外部同级容器）按世界坐标精确跟随到指定骨骼槽位，
-   * 彻底免疫 Synty Armature 0.01 厘米缩放把武器缩小 100 倍的陷阱。
-   * @param {string} slotKey - 逻辑槽位名（如 'rightHand' / 'leftHand' / 'chest'）。
-   * @param {object} externalMountObject - 外部武器挂载容器（具有 position / quaternion）。
-   * @param {object} threeNamespace - Three.js 命名空间（用于临时 Vector3/Quaternion）。
-   * @returns {boolean} 同步成功返回 true。
+   * 显式捕获指定逻辑槽位骨骼在当前静息态下相对参考父容器的局部逆四元数（`restBoneLocalQuatInv`），
+   * 并写入实例缓存供 `syncExternalWeaponMount(..., { compensateRestPose: true })` 零 GC 复用。
+   * @param {string} slotKey - 逻辑槽位名（如 `'chest'` / `'rightHand'` / `'leftHand'`）。
+   * @param {object} [referenceParent=rootObject] - 外挂武器容器的父节点（通常为机甲根节点 `rootObject`）。
+   * @param {object} [threeNamespace] - Three.js 命名空间（传入时返回 `Quaternion` 快照，否则返回纯 `{x,y,z,w}`）。
+   * @returns {object | null} 捕获得到的 `restBoneLocalQuatInv`，槽位不存在时返回 `null`。
    */
-  function syncExternalWeaponMount(slotKey, externalMountObject, threeNamespace) {
+  function captureWeaponMountRestPose(slotKey, referenceParent = rootObject, threeNamespace = null) {
+    const binding = boundSlots[slotKey];
+    if (!binding) return null;
+
+    const refParent = referenceParent === undefined ? rootObject : referenceParent;
+    let invX = 0;
+    let invY = 0;
+    let invZ = 0;
+    let invW = 1;
+
+    if (threeNamespace && typeof binding.bone.getWorldQuaternion === 'function') {
+      const scratch = ensureWeaponMountScratch(threeNamespace);
+      binding.bone.getWorldQuaternion(scratch.worldQuat);
+      if (refParent && typeof refParent.getWorldQuaternion === 'function') {
+        refParent.getWorldQuaternion(scratch.parentWorldQuatInv);
+        invertQuaternionInPlace(scratch.parentWorldQuatInv);
+        multiplyQuaternionsInto(scratch.parentWorldQuatInv, scratch.worldQuat, scratch.localQuat);
+      } else {
+        copyQuaternionFields(scratch.localQuat, scratch.worldQuat);
+      }
+      invertQuaternionInPlace(scratch.localQuat);
+      invX = scratch.localQuat.x;
+      invY = scratch.localQuat.y;
+      invZ = scratch.localQuat.z;
+      invW = scratch.localQuat.w;
+    } else {
+      const hierarchyInv = computeRestLocalQuatInvFromHierarchy(binding, refParent);
+      if (!hierarchyInv) return null;
+      const len = Math.hypot(hierarchyInv.x, hierarchyInv.y, hierarchyInv.z, hierarchyInv.w) || 1;
+      invX = hierarchyInv.x / len;
+      invY = hierarchyInv.y / len;
+      invZ = hierarchyInv.z / len;
+      invW = hierarchyInv.w / len;
+    }
+
+    storeWeaponMountRestInv(slotKey, invX, invY, invZ, invW, refParent || null, 'parentLocal');
+
+    if (threeNamespace && typeof threeNamespace.Quaternion === 'function') {
+      const snapshot = new threeNamespace.Quaternion();
+      if (typeof snapshot.set === 'function') {
+        snapshot.set(invX, invY, invZ, invW);
+      } else {
+        snapshot.x = invX;
+        snapshot.y = invY;
+        snapshot.z = invZ;
+        snapshot.w = invW;
+      }
+      return snapshot;
+    }
+    return { x: invX, y: invY, z: invZ, w: invW };
+  }
+
+  /**
+   * 清空外挂武器挂点的静息逆四元数缓存（在外部挂点重新换父或重绑骨架时调用）。
+   * @param {string} [slotKey] - 指定单个槽位名；省略时清空全部槽位缓存。
+   */
+  function clearWeaponMountRestPoseCache(slotKey) {
+    if (slotKey === undefined) {
+      weaponMountRestInvCache.clear();
+    } else {
+      weaponMountRestInvCache.delete(slotKey);
+    }
+  }
+
+  /**
+   * 将独立外挂武器节点（挂在 Armature 外部同级容器）按指定坐标系精确跟随到目标骨骼槽位，
+   * 彻底免疫 Synty Armature 0.01 厘米缩放把武器缩小 100 倍的陷阱；
+   * 默认在 `'parentLocal'` 空间同步位置与四元数（`parentWorldQuatInv * boneWorldQuat`），
+   * 消除机甲根部转向时的双重旋转，并支持静息骨倾角抵消（`compensateRestPose`）与稳态零 GC 分配。
+   * @param {string} slotKey - 逻辑槽位名（如 `'rightHand'` / `'leftHand'` / `'chest'`）。
+   * @param {object} externalMountObject - 外部武器挂载容器（具有 `position` / `quaternion`）。
+   * @param {object} threeNamespace - Three.js 命名空间（首次懒初始化并复用临时 `Vector3`/`Quaternion`）。
+   * @param {{ coordinateSpace?: 'parentLocal' | 'world', compensateRestPose?: boolean, restBoneLocalQuatInv?: { x: number, y: number, z: number, w: number } | null }} [options] - 同步选项（完全向后兼容旧 3 参签名）。
+   * @returns {boolean} 同步成功返回 `true`。
+   */
+  function syncExternalWeaponMount(slotKey, externalMountObject, threeNamespace, options = {}) {
     const binding = boundSlots[slotKey];
     if (!binding || !externalMountObject || !threeNamespace) return false;
     if (typeof binding.bone.getWorldPosition !== 'function') return false;
 
-    const worldPos = new threeNamespace.Vector3();
-    const worldQuat = new threeNamespace.Quaternion();
-    binding.bone.getWorldPosition(worldPos);
-    binding.bone.getWorldQuaternion(worldQuat);
+    const coordinateSpace = options?.coordinateSpace === 'world' ? 'world' : 'parentLocal';
+    const compensateRestPose = Boolean(options?.compensateRestPose);
+    const explicitRestInv = options?.restBoneLocalQuatInv || null;
 
-    if (externalMountObject.parent && typeof externalMountObject.parent.worldToLocal === 'function') {
-      externalMountObject.parent.worldToLocal(worldPos);
+    const scratch = ensureWeaponMountScratch(threeNamespace);
+    const parent = externalMountObject.parent || null;
+
+    binding.bone.getWorldPosition(scratch.worldPos);
+    if (coordinateSpace === 'parentLocal' && parent && typeof parent.worldToLocal === 'function') {
+      parent.worldToLocal(scratch.worldPos);
     }
-    externalMountObject.position.copy(worldPos);
-    if (externalMountObject.quaternion) {
-      externalMountObject.quaternion.copy(worldQuat);
+    copyVector3Fields(externalMountObject.position, scratch.worldPos);
+
+    if (externalMountObject.quaternion && typeof binding.bone.getWorldQuaternion === 'function') {
+      binding.bone.getWorldQuaternion(scratch.worldQuat);
+
+      if (coordinateSpace === 'parentLocal' && parent && typeof parent.getWorldQuaternion === 'function') {
+        parent.getWorldQuaternion(scratch.parentWorldQuatInv);
+        invertQuaternionInPlace(scratch.parentWorldQuatInv);
+        multiplyQuaternionsInto(scratch.parentWorldQuatInv, scratch.worldQuat, scratch.localQuat);
+      } else {
+        copyQuaternionFields(scratch.localQuat, scratch.worldQuat);
+      }
+
+      if (explicitRestInv) {
+        multiplyQuaternionsInto(scratch.localQuat, explicitRestInv, scratch.localQuat);
+      } else if (compensateRestPose) {
+        let cachedRestInv = weaponMountRestInvCache.get(slotKey);
+        if (
+          !cachedRestInv ||
+          cachedRestInv.parentRef !== parent ||
+          cachedRestInv.coordinateSpace !== coordinateSpace
+        ) {
+          let captured = null;
+          if (hasAnimatedSinceRest && coordinateSpace === 'parentLocal') {
+            captured = computeRestLocalQuatInvFromHierarchy(binding, parent);
+          }
+          if (captured) {
+            const len = Math.hypot(captured.x, captured.y, captured.z, captured.w) || 1;
+            cachedRestInv = storeWeaponMountRestInv(
+              slotKey,
+              captured.x / len,
+              captured.y / len,
+              captured.z / len,
+              captured.w / len,
+              parent,
+              coordinateSpace
+            );
+          } else {
+            // 直接基于当前静息局部四元数的共轭归一化值缓存（零额外堆对象）
+            const lx = scratch.localQuat.x;
+            const ly = scratch.localQuat.y;
+            const lz = scratch.localQuat.z;
+            const lw = scratch.localQuat.w;
+            const len = Math.hypot(lx, ly, lz, lw) || 1;
+            cachedRestInv = storeWeaponMountRestInv(
+              slotKey,
+              -lx / len,
+              -ly / len,
+              -lz / len,
+              lw / len,
+              parent,
+              coordinateSpace
+            );
+          }
+        }
+        multiplyQuaternionsInto(scratch.localQuat, cachedRestInv, scratch.localQuat);
+      }
+
+      normalizeQuaternionInPlace(scratch.localQuat);
+      copyQuaternionFields(externalMountObject.quaternion, scratch.localQuat);
     }
+
     return true;
   }
 
@@ -1388,6 +1653,8 @@ export function createBipedalMechAnimator(rootObject, options = {}) {
     }),
     resetToRestPose,
     update,
+    captureWeaponMountRestPose,
+    clearWeaponMountRestPoseCache,
     syncExternalWeaponMount,
   };
 }

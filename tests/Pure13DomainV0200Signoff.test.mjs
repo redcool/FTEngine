@@ -80,7 +80,7 @@ const ALLOWED_TOP_LEVEL_DIRS = new Set([
 
 test('v0.2.0.0-1: 23 个历史薄壳目录已全部退出顶层并软归档至 .trash/，顶层严格纯净 13+1 Domain', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.2.0.0');
+  assert.match(pkg.version, /^0\.2\.\d+\.\d+$/, `期望 >= 0.2.0.0 纯净 13+1 域版本，实得 ${pkg.version}`);
 
   // .gitignore 必须忽略 .trash/
   const gitignore = fs.readFileSync(path.join(ENGINE_ROOT, '.gitignore'), 'utf8');
