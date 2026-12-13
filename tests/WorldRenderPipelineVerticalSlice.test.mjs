@@ -19,7 +19,7 @@ import {
   WEBGL2_MAX_TEXTURE_UNITS,
   createFtWorldRenderPipeline,
 } from '../index.js';
-import { BOX_SCENE_FOG_ALGORITHMS } from '../box-render/BoxSceneFog.js';
+import { BOX_SCENE_FOG_ALGORITHMS } from '../rendering/box-render/BoxSceneFog.js';
 import { COLLISION_LAYERS, buildTriangleFlatBvh, createObbShape } from '../physics/index.js';
 import { packageReleaseWebBundle } from '../../FTCommonTools/cross-platform-shell/WebBundlePackager.js';
 import { auditReleaseBundle } from '../../FTCommonTools/qa-automation-toolkit/ReleaseBundleAuditor.js';
@@ -209,11 +209,11 @@ test('VerticalSlice-4: 静态红线审计（v0.0.1.32 / 0 ft-editor 反向依赖
 
   const adapterFiles = [
     path.join(ENGINE_ROOT, 'index.js'),
-    path.join(ENGINE_ROOT, 'sky-environment', 'ThreeSkyAndProbeAdapter.js'),
-    path.join(ENGINE_ROOT, 'terrain-system', 'ThreeTerrainAndWaterAdapter.js'),
-    path.join(ENGINE_ROOT, 'weather-daytime', 'ThreeDayTimeWeatherAdapter.js'),
+    path.join(ENGINE_ROOT, 'rendering', 'sky', 'ThreeSkyAndProbeAdapter.js'),
+    path.join(ENGINE_ROOT, 'rendering', 'terrain', 'ThreeTerrainAndWaterAdapter.js'),
+    path.join(ENGINE_ROOT, 'world', 'weather-daytime', 'ThreeDayTimeWeatherAdapter.js'),
     path.join(ENGINE_ROOT, 'physics', 'ThreePhysicsAdapter.js'),
-    path.join(ENGINE_ROOT, 'world-scale-render', 'FtWorldRenderPipeline.js'),
+    path.join(ENGINE_ROOT, 'rendering', 'pipeline', 'FtWorldRenderPipeline.js'),
   ];
   for (const fp of adapterFiles) {
     const src = fs.readFileSync(fp, 'utf8');

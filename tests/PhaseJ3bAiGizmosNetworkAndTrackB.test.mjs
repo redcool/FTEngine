@@ -276,11 +276,12 @@ test('PhaseJ3B-4: network/ 冻结 28B 二进制帧头（protocolVersion+serverTi
   router.dispose();
 });
 
-test('PhaseJ3B-5: 版本 0.1.11.0 + 轨道 B 基准页就绪 + 19+ 历史薄壳目录完好', () => {
+test('PhaseJ3B-5: 版本 >= 0.1.11.0 + 轨道 B 基准页就绪 + L2 ThirdPersonFollowCamera 保留兼容', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.1.11.0');
+  const parts = String(pkg.version || '').split('.').map(Number);
+  assert.ok(parts.length === 4 && (parts[0] > 0 || parts[1] >= 2 || (parts[1] === 1 && parts[2] >= 11)), `版本应 >= 0.1.11.0，实得 ${pkg.version}`);
   assert.equal(fs.existsSync(path.join(ENGINE_ROOT, 'examples', 'track-b-device-benchmark.html')), true);
-  assert.equal(fs.existsSync(path.join(ENGINE_ROOT, 'character-camera-rig')), true);
-  assert.equal(fs.existsSync(path.join(ENGINE_ROOT, 'ft-editor')), true);
-  assert.equal(fs.existsSync(path.join(ENGINE_ROOT, 'ai-kit')), true);
+  assert.equal(fs.existsSync(path.join(ENGINE_ROOT, 'animation', 'character-camera-rig', 'ThirdPersonFollowCamera.js')), true);
+  assert.equal(fs.existsSync(path.join(ENGINE_ROOT, 'editor')), true);
+  assert.equal(fs.existsSync(path.join(ENGINE_ROOT, 'ai')), true);
 });

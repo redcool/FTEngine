@@ -35,7 +35,7 @@ import {
   createSoftBodyMetaballSystem,
   createXpbdParticleSolver,
 } from '../physics/index.js';
-import { PROXY_CULL_MODES, PROXY_VOLUME_SHAPES } from '../box-render/ProxyVolumeBase.js';
+import { PROXY_CULL_MODES, PROXY_VOLUME_SHAPES } from '../rendering/box-render/ProxyVolumeBase.js';
 import { packageReleaseWebBundle } from '../../FTCommonTools/cross-platform-shell/WebBundlePackager.js';
 import { auditReleaseBundle } from '../../FTCommonTools/qa-automation-toolkit/ReleaseBundleAuditor.js';
 

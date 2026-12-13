@@ -330,16 +330,13 @@ test('PhaseI1-4: 单 Pass 三层极简 4S（0 RT）+ 6+1 材质族槽位替换 +
 
 test('PhaseI1-5: 合规门禁（6 处 README 断链清零 + 零 refs/PowerXXX 引用 + package.json 0.1.6.0）', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.ok(/^0\.1\.([6-9]|\d{2,})\.\d+$/.test(pkg.version), `期望 FTEngine 版本 >= 0.1.6.0，实得 ${pkg.version}`);
+  assert.ok(/^(?:0\.1\.([6-9]|\d{2,})|0\.[2-9]\.\d+|[1-9]\d*\.\d+\.\d+)\.\d+$/.test(pkg.version), `期望 FTEngine 版本 >= 0.1.6.0，实得 ${pkg.version}`);
 
   // 确认 6 处 README 均已指向新 Domain 路径且无旧平铺断链
   const readmeTargets = [
     ['animation/character-controller/README.md', 'EngineDev/animation/魂系第三人称摄影机与角色控制器技术设计案.md'],
-    ['character-controller/README.md', 'EngineDev/animation/魂系第三人称摄影机与角色控制器技术设计案.md'],
     ['rendering/meshlet/README.md', 'EngineDev/rendering/WebGPU_GPUDriven_Meshlet渲染管线技术设计案.md'],
-    ['gpu-driven-render/README.md', 'EngineDev/rendering/WebGPU_GPUDriven_Meshlet渲染管线技术设计案.md'],
     ['world/prefab-assembly/README.md', 'EngineDev/world/FT通用Prefab预制体构件规范.md'],
-    ['prefab-assembly/README.md', 'EngineDev/world/FT通用Prefab预制体构件规范.md'],
   ];
   for (const [rel, expectedSub] of readmeTargets) {
     const text = fs.readFileSync(path.join(ENGINE_ROOT, rel), 'utf8');

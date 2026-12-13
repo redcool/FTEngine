@@ -9,13 +9,13 @@ import {
   applyCharacterFadeOpacity,
   createThirdPersonFollowCamera,
   createExplorerLanternLightRig,
-} from '../character-camera-rig/index.js';
+} from '../animation/character-camera-rig/index.js';
 import {
   HFF_CELL_BLOCKED,
   HFF_CELL_WALKABLE_DEFAULT,
   createHierarchicalFlowField,
   deserializeHierarchicalFlowField,
-} from '../ai-kit/index.js';
+} from '../ai/index.js';
 
 test('Phase E-1: ThirdPersonFollowCamera 狭小空间三件套（<1.8m轻过肩 / <0.9m渐隐复原 / 门框瞬切+滞回零抽搐）与 INTERIOR_SCALE_METRICS', () => {
   // 1. 全工作室室内空间尺度硬标准校验

@@ -196,13 +196,13 @@
       attachThirdPersonCameraInput,
       createThirdPersonFollowCamera,
       createWalkableSurfaceResolver,
-    } from '../character-camera-rig/index.js';
+    } from '../animation/character-camera-rig/index.js';
     import {
       SOULS_CHARACTER_STATES,
       attachWeaponToHandSocket,
       createSoulsCharacterController,
       groundObjectToFloorY,
-    } from '../character-controller/index.js';
+    } from '../animation/character-controller/index.js';
 
     const canvas = document.getElementById('viewportCanvas');
     const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });

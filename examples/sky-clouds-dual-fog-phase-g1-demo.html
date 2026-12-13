@@ -92,18 +92,18 @@
       CLOUD_NOISE_TIERS,
       SKY_SCATTER_TIERS,
       createProceduralSkyAndClouds,
-    } from '../sky-environment/index.js';
+    } from '../rendering/sky/index.js';
     import {
       BOX_SCENE_FOG_ALGORITHMS,
       createBoxSceneFog,
       createProxyVolumeRegistry,
-    } from '../box-render/index.js';
-    import { createSphereFogSystem } from '../ft-pbr/index.js';
+    } from '../rendering/box-render/index.js';
+    import { createSphereFogSystem } from '../rendering/pbr/index.js';
     import {
       WEATHER_STATES,
       createDayTimeSystem,
       createWeatherSystem,
-    } from '../weather-daytime/index.js';
+    } from '../world/weather-daytime/index.js';
 
     // ─── 1. 初始化真实运行期模块 ───
     const sky = createProceduralSkyAndClouds({

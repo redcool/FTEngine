@@ -214,8 +214,8 @@
       createTerrainMeshletSystem,
       packHeightDeltaRgba8,
       GLSL300_TERRAIN_MESHLET_VERT,
-    } from '../terrain-system/index.js';
-    import { createGpuDrivenTerrainMeshletPass } from '../gpu-driven-render/index.js';
+    } from '../rendering/terrain/index.js';
+    import { createGpuDrivenTerrainMeshletPass } from '../rendering/meshlet/index.js';
 
     const canvas = document.getElementById('glCanvas');
     const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });

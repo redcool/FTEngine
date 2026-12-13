@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { COLLIDER_TYPES, PREFAB_CATEGORIES } from '../prefab-assembly/PrefabValidator.js';
+import { COLLIDER_TYPES, PREFAB_CATEGORIES } from '../world/prefab-assembly/PrefabValidator.js';
 import {
   GIZMO_MODES,
   RIGHT_HAND_PREVIEW_POSES,
@@ -16,7 +16,7 @@ import {
   mountFtEditorIfDev,
   snapTransformValues,
   validateEditorSavePath,
-} from '../ft-editor/index.js';
+} from '../editor/index.js';
 
 test('EditorCommandStack: Undo/Redo、mergeKey 时间窗合并与显式连续拖拽事务合并', () => {
   let clock = 1000;

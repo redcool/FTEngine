@@ -1,7 +1,7 @@
 {
   "name": "ft-engine",
-  "version": "0.1.11.0",
-  "description": "宽基组件化 Three.js 轻 3A 引擎构件库（13 Domain + Plugins 总体架构，WebGL2 保底 + WebGPU 增强双轨，运行期与开发期严格物理隔离）",
+  "version": "0.2.0.0",
+  "description": "宽基组件化 Three.js 轻 3A 引擎构件库（纯净 13+1 Domain 架构，WebGL2 保底 + WebGPU 增强双轨，运行期与开发期严格物理隔离）",
   "type": "module",
   "main": "./index.js",
   "exports": {
@@ -24,17 +24,7 @@
     "./input": "./input/index.js",
     "./ui": "./ui/index.js",
     "./editor": "./editor/index.js",
-    "./plugins/rapier3d": "./Plugins/rapier3d/index.js",
-    "./sky-environment": "./sky-environment/index.js",
-    "./ft-animation": "./ft-animation/index.js",
-    "./weather-daytime": "./weather-daytime/index.js",
-    "./vfx-runtime": "./vfx-runtime/index.js",
-    "./ft-editor": "./ft-editor/index.js",
-    "./box-render": "./box-render/index.js",
-    "./ft-pbr": "./ft-pbr/index.js",
-    "./terrain-system": "./terrain-system/index.js",
-    "./interactive-field": "./interactive-field/index.js",
-    "./world-overhead-ui": "./world-overhead-ui/index.js"
+    "./plugins/rapier3d": "./Plugins/rapier3d/index.js"
   },
   "private": true
 }

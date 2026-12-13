@@ -19,7 +19,7 @@ import {
   createPhysicsWorld,
   computeCameraNearPlaneSphereRadius,
 } from '../physics/index.js';
-import { createThirdPersonFollowCamera } from '../character-camera-rig/ThirdPersonFollowCamera.js';
+import { createThirdPersonFollowCamera } from '../animation/character-camera-rig/ThirdPersonFollowCamera.js';
 import {
   FT_PBR_ENVIRONMENT_TEXTURE_BUDGET,
   GLSL300_SCREEN_DOOR_DITHER_SNIPPET,
@@ -28,7 +28,7 @@ import {
   WGSL_SCREEN_DOOR_DITHER_SNIPPET,
   evaluateScreenDoorDitherCpu,
   getSharedScreenDoorBlueNoise64,
-} from '../ft-pbr/FtPbrShaderCore.js';
+} from '../rendering/pbr/FtPbrShaderCore.js';
 import {
   GIZMO_HANDLES,
   GIZMO_MODES,
@@ -43,7 +43,7 @@ import {
   pickGizmoHandle,
   projectRayOntoGizmoAxis,
   projectWorldToScreenPx,
-} from '../ft-editor/index.js';
+} from '../editor/index.js';
 import { packageReleaseWebBundle } from '../../FTCommonTools/cross-platform-shell/WebBundlePackager.js';
 import { auditReleaseBundle } from '../../FTCommonTools/qa-automation-toolkit/ReleaseBundleAuditor.js';
 

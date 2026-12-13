@@ -22,21 +22,21 @@ import {
   evaluateSh9Cpu,
   perceptualRoughnessToMipLevel,
   projectEnvironmentToDualSh,
-} from '../sky-environment/index.js';
+} from '../rendering/sky/index.js';
 import {
   FT_PBR_ENVIRONMENT_TEXTURE_BUDGET,
   GLSL300_FT_PBR_ENV_IBL_SH_SNIPPET,
   evaluateFtPbrWithEnvironmentCpu,
-} from '../ft-pbr/index.js';
-import { createUnifiedSceneSpatialIndex } from '../scene-spatial/index.js';
-import { createDayTimeSystem } from '../weather-daytime/index.js';
-import { BOX_SCENE_FOG_ALGORITHMS, createBoxSceneFog } from '../box-render/index.js';
+} from '../rendering/pbr/index.js';
+import { createUnifiedSceneSpatialIndex } from '../core/scene-spatial/index.js';
+import { createDayTimeSystem } from '../world/weather-daytime/index.js';
+import { BOX_SCENE_FOG_ALGORITHMS, createBoxSceneFog } from '../rendering/box-render/index.js';
 import {
   createDayTimeEditorState,
   createEditorSaveBridge,
   createFtEditorCommandBridge,
   createWorldToolsAndPaletteState,
-} from '../ft-editor/index.js';
+} from '../editor/index.js';
 
 // 只读导入 FTCommonTools 正式包打包器与发版体检器（严禁修改 FTCommonTools）
 import { packageReleaseWebBundle } from '../../FTCommonTools/cross-platform-shell/WebBundlePackager.js';
@@ -47,7 +47,7 @@ const __dirname = path.dirname(__filename);
 const ENGINE_ROOT = path.resolve(__dirname, '..');
 
 test('PhaseG2-1: 独立运行期 sky-environment/ 物理隔离（零 DOM / 零 ft-editor / 零 PowerXXX / 零回读）与版本 0.0.1.28', () => {
-  const skyDir = path.join(ENGINE_ROOT, 'sky-environment');
+  const skyDir = path.join(ENGINE_ROOT, 'rendering', 'sky');
   const files = fs.readdirSync(skyDir).filter((f) => f.endsWith('.js'));
   assert.ok(files.includes('SphericalHarmonicsCore.js'));
   assert.ok(files.includes('EnvironmentProbeSystem.js'));
@@ -342,16 +342,16 @@ test('PhaseG2-6: 跨仓只读 0 KB 正式包剥离复核（含 skyAndClouds dayt
     fs.writeFileSync(path.join(projectDir, 'FTEngine', 'ft-editor', 'WorldToolsAndPalettePanel.js'), 'export const DEV = 1;\n', 'utf8');
     fs.writeFileSync(path.join(projectDir, 'content', 'data', 'editor-layouts', 'human.layout.json'), '{"preset":"human"}\n', 'utf8');
 
-    // 拷贝真实纯运行期 FTEngine/sky-environment/
-    const skySrc = path.join(ENGINE_ROOT, 'sky-environment');
-    const skyDst = path.join(projectDir, 'FTEngine', 'sky-environment');
+    // 拷贝真实纯运行期 FTEngine/rendering/sky/
+    const skySrc = path.join(ENGINE_ROOT, 'rendering', 'sky');
+    const skyDst = path.join(projectDir, 'FTEngine', 'rendering', 'sky');
     fs.mkdirSync(skyDst, { recursive: true });
     for (const f of fs.readdirSync(skySrc).filter((n) => n.endsWith('.js'))) {
       fs.copyFileSync(path.join(skySrc, f), path.join(skyDst, f));
     }
     fs.writeFileSync(
       path.join(projectDir, 'index.html'),
-      '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Phase G Release</title></head><body><script type="module" src="./FTEngine/sky-environment/index.js"></script></body></html>\n',
+      '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Phase G Release</title></head><body><script type="module" src="./FTEngine/rendering/sky/index.js"></script></body></html>\n',
       'utf8'
     );
 
@@ -375,7 +375,7 @@ test('PhaseG2-6: 跨仓只读 0 KB 正式包剥离复核（含 skyAndClouds dayt
     }
     assert.equal(fs.existsSync(path.join(outputDir, 'FTEngine', 'ft-editor')), false, 'ft-editor/ 必须严格 0 KB 剥离');
     assert.equal(fs.existsSync(path.join(outputDir, 'content', 'data', 'editor-layouts')), false, 'editor-layouts/ 必须严格 0 KB 剥离');
-    assert.equal(fs.existsSync(path.join(outputDir, 'FTEngine', 'sky-environment', 'EnvironmentProbeSystem.js')), true);
+    assert.equal(fs.existsSync(path.join(outputDir, 'FTEngine', 'rendering', 'sky', 'EnvironmentProbeSystem.js')), true);
 
     const audit = auditReleaseBundle({ bundleDirectory: outputDir, targetPlatform: 'web' });
     const errCount = audit.issues.filter((i) => i.severity === 'ERROR').length;

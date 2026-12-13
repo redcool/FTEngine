@@ -184,16 +184,16 @@
     import {
       INTERACTIVE_FIELD_KERNELS,
       createLocalInteractiveField2D,
-    } from '../interactive-field/index.js';
+    } from '../rendering/interactive-field/index.js';
     import {
       generateSemanticTerrain,
       WATER_QUALITY_TIERS,
       createSplineWaterRenderer,
       createWaterSplashSystem,
       evaluateWetnessPbrOverride,
-    } from '../terrain-system/index.js';
-    import { createSharedVfxPool } from '../vfx-runtime/SharedVfxPool.js';
-    import { createProceduralFoliageScatterer } from '../world-scale-render/ProceduralFoliageScatterer.js';
+    } from '../rendering/terrain/index.js';
+    import { createSharedVfxPool } from '../rendering/vfx/SharedVfxPool.js';
+    import { createProceduralFoliageScatterer } from '../rendering/foliage/ProceduralFoliageScatterer.js';
 
     const canvas = document.getElementById('glCanvas');
     const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, depth: true });

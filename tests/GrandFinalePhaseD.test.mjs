@@ -11,15 +11,15 @@ import assert from 'node:assert/strict';
 import {
   buildStaticFlatBvh,
   extractFrustumPlanesFromMatrix,
-} from '../scene-spatial/index.js';
+} from '../core/scene-spatial/index.js';
 import {
   createSoftwareOccluderRasterizer,
   createTwoStageBvhMeshletCuller,
-} from '../gpu-driven-render/index.js';
+} from '../rendering/meshlet/index.js';
 import {
   RVT_DECAL_TYPES,
   createRuntimeVirtualTextureTerrain,
-} from '../terrain-rvt/index.js';
+} from '../rendering/terrain-rvt/index.js';
 
 function buildLookAtPerspectiveMat16(eye, target, fovDeg = 60, aspect = 16 / 9, near = 0.5, far = 300) {
   let fx = target.x - eye.x, fy = target.y - eye.y, fz = target.z - eye.z;

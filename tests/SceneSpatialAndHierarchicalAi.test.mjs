@@ -20,12 +20,12 @@ import {
   createZonePortalGraph,
   deserializeStaticFlatBvh,
   extractFrustumPlanesFromMatrix,
-} from '../scene-spatial/index.js';
+} from '../core/scene-spatial/index.js';
 import {
   HFF_CELL_BLOCKED,
   createHierarchicalFlowField,
   deserializeHierarchicalFlowField,
-} from '../ai-kit/index.js';
+} from '../ai/index.js';
 
 function createDeterministicRng(seed = 20261209) {
   let s = seed >>> 0;

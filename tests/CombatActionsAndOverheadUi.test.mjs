@@ -9,7 +9,7 @@ import {
   createHumanoidAnimationClipPlayer,
   sanitizeAnimationClipForSkeleton,
   trimAnimationClipLoopWindow,
-} from '../character-camera-rig/index.js';
+} from '../animation/character-camera-rig/index.js';
 import {
   OVERHEAD_MODES,
   QUEST_MARKER_STATES,
@@ -17,7 +17,7 @@ import {
   projectWorldAnchorToScreen,
   resolveOverheadLayouts,
   resolveQuestMarkerMeta,
-} from '../world-overhead-ui/index.js';
+} from '../ui/world-overhead-ui/index.js';
 
 function makeMockBone(name, pos = [0, 0, 0], children = []) {
   const node = {

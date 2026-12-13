@@ -59,7 +59,7 @@ const ENGINE_ROOT = path.resolve(__dirname, '..');
 
 test('PhaseI3-1: 半分辨率 GTAO-lite（仅 High/Ultra 开启）+ 4 级 Dual-Kawase SimpleBloom（禁 AdditiveBlending + 390×844×0.75=292×633 奇数视口防黑边 + 双舞台阈值）+ SimpleDOF（战斗强关）', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.ok(/^0\.1\.([8-9]|\d{2,})\.\d+$/.test(String(pkg.version || '')), `package.json 版本应 >= 0.1.8.0，实际 ${pkg.version}`);
+  assert.ok(/^(?:0\.1\.([8-9]|\d{2,})|0\.[2-9]\.\d+|[1-9]\d*\.\d+\.\d+)\.\d+$/.test(String(pkg.version || '')), `package.json 版本应 >= 0.1.8.0，实际 ${pkg.version}`);
 
   // 1) GTAO-lite：仅 High/Ultra 启用，Low/Medium 默认关闭 0 DC
   const gtao = createGtaoLitePass({ maxWidth: 390, maxHeight: 844, qualityTier: QUALITY_TIERS.LOW, drsScale: 0.75 });

@@ -116,18 +116,18 @@
       createEnvironmentProbeSystem,
       createProceduralSkyAndClouds,
       projectEnvironmentToDualSh,
-    } from '../sky-environment/index.js';
-    import { createUnifiedSceneSpatialIndex } from '../scene-spatial/index.js';
-    import { createDayTimeSystem } from '../weather-daytime/index.js';
-    import { BOX_SCENE_FOG_ALGORITHMS, createBoxSceneFog } from '../box-render/index.js';
-    import { FT_PBR_ENVIRONMENT_TEXTURE_BUDGET } from '../ft-pbr/index.js';
+    } from '../rendering/sky/index.js';
+    import { createUnifiedSceneSpatialIndex } from '../core/scene-spatial/index.js';
+    import { createDayTimeSystem } from '../world/weather-daytime/index.js';
+    import { BOX_SCENE_FOG_ALGORITHMS, createBoxSceneFog } from '../rendering/box-render/index.js';
+    import { FT_PBR_ENVIRONMENT_TEXTURE_BUDGET } from '../rendering/pbr/index.js';
     import {
       createDayTimeEditorState,
       createEditorSaveBridge,
       createFtEditorCommandBridge,
       createWorldToolsAndPaletteState,
       renderDayTimeEditorPanel,
-    } from '../ft-editor/index.js';
+    } from '../editor/index.js';
 
     // ─── 1. 初始化 Phase G2 真实运行期系统 ───
     const spatial = createUnifiedSceneSpatialIndex();

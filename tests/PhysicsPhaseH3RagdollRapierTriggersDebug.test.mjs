@@ -33,7 +33,7 @@ import {
 import {
   createFtEditorCommandBridge,
   createPhysicsDebugOverlayState,
-} from '../ft-editor/index.js';
+} from '../editor/index.js';
 import {
   RAPIER3D_PLUGIN_MODES,
   createRapier3dPlugin,

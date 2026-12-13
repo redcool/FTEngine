@@ -178,7 +178,7 @@
       VFX_RECIPE_ACID_STEAM_VENT,
       VFX_RECIPE_MECH_MUZZLE_SPARKS,
       createDeclarativeGpuVfxSystem,
-    } from '../vfx-runtime/index.js';
+    } from '../rendering/vfx/index.js';
     import {
       createAiNavAndFlowFieldEditorState,
       createCharacterAnimClipEditorState,
@@ -194,7 +194,7 @@
       mountCharacterAnimClipPanel,
       mountVfxRecipeEditorPanel,
       mountWorldToolsAndPalettePanels,
-    } from '../ft-editor/index.js';
+    } from '../editor/index.js';
 
     // ─── 1. 初始化全套 Stage 3 逻辑状态与 window.__ftEditor ───
     const saveBridge = createEditorSaveBridge();

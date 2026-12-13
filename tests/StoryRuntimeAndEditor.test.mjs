@@ -9,13 +9,13 @@ import {
   createStoryRunner,
   createStoryWorldAdapter,
   validateStoryScript,
-} from '../story-runtime/index.js';
+} from '../world/story-runtime/index.js';
 import {
   createDefaultStoryDemoStage,
   createDefaultZhangYuanArrivalStory,
   createStoryStageState,
   validateEditorSavePath,
-} from '../ft-editor/index.js';
+} from '../editor/index.js';
 
 test('StorySchemaValidator: 合法剧本 0 错，非法指令/缺失 goto/NaN 坐标拦截，环路与未声明角色告警', () => {
   const validStory = createDefaultZhangYuanArrivalStory();

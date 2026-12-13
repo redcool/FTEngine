@@ -35,7 +35,7 @@ import {
   parseKtx2HeaderAndMetadata,
   reconstructNormalFromXy,
   resolveUberFamily,
-} from '../ft-pbr/index.js';
+} from '../rendering/pbr/index.js';
 
 test('FT_PBR 着色数学、6 套 Uber-Shader 族锁死、能量守恒 ThinFilm 与 64B MaterialTableBuffer', () => {
   // 1. 严格锁死 6 套 Uber-Shader 族并阻断非法变体扩散

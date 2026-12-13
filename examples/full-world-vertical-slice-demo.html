@@ -175,8 +175,8 @@
   <script type="module">
     // 1. 仅需 5~10 行即接入 Phase A~H 全栈运行期门面！
     import { createFtWorldRenderPipeline } from '../index.js';
-    import { BOX_SCENE_FOG_ALGORITHMS } from '../box-render/BoxSceneFog.js';
-    import { GLSL300_SCREEN_DOOR_DITHER_SNIPPET } from '../ft-pbr/FtPbrShaderCore.js';
+    import { BOX_SCENE_FOG_ALGORITHMS } from '../rendering/box-render/BoxSceneFog.js';
+    import { GLSL300_SCREEN_DOOR_DITHER_SNIPPET } from '../rendering/pbr/FtPbrShaderCore.js';
     import {
       COLLISION_LAYERS,
       STANDARD_13_BONE_TOPOLOGY,
@@ -189,7 +189,7 @@
       createFtEditorCommandBridge,
       createMultiSceneWorldManager,
       createPhysicsDebugOverlayState,
-    } from '../ft-editor/index.js';
+    } from '../editor/index.js';
 
     const pipeline = createFtWorldRenderPipeline({
       terrainRecipe: { worldSizeMeters: 128, gridResolution: 49, seed: 20261211 },

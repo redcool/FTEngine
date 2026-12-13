@@ -226,19 +226,21 @@
 
   <script type="module">
     import {
-      ACTION_BITS,
       SPOT_THREAT_TAGS,
       TRAVERSAL_STATES,
+      createLadderClimbAndRollController,
+      createOpticsSpotterRig,
+    } from '../animation/traversal-optics-kit/index.js';
+    import {
+      ACTION_BITS,
       attachDomKeyboardInput,
       createEntityControlRouter,
       createInputCommand,
-      createLadderClimbAndRollController,
       createManualInputSource,
       createNetworkInputSource,
-      createOpticsSpotterRig,
       createScriptedAiInputSource,
       packInputCommandToBytes,
-    } from '../traversal-optics-kit/index.js';
+    } from '../input/InputSourceAdapter.js';
 
     // =========================================================================
     // 1. 原生 WebGL2 渲染器（零外部 CDN/npm 依赖）

@@ -143,7 +143,7 @@
     import {
       SPHERE_FOG_PRESET_IDS,
       createSphereFogSystem,
-    } from '../ft-pbr/index.js';
+    } from '../rendering/pbr/index.js';
     import {
       PROXY_VOLUME_SHAPES,
       createProxyVolumeRegistry,
@@ -153,11 +153,11 @@
       createBoxSceneFog,
       BOX_DECAL_KINDS,
       createBoxDecalPool,
-    } from '../box-render/index.js';
+    } from '../rendering/box-render/index.js';
     import {
       OVERHEAD_MODES,
       createWorldOverheadHudOverlay,
-    } from '../world-overhead-ui/index.js';
+    } from '../ui/world-overhead-ui/index.js';
 
     const canvas = document.getElementById('glCanvas');
     const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, depth: true });

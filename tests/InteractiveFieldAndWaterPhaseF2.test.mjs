@@ -8,7 +8,7 @@ import {
   INTERACTIVE_FIELD_KERNELS,
   INTERACTIVE_FIELD_BUDGET,
   createLocalInteractiveField2D,
-} from '../interactive-field/index.js';
+} from '../rendering/interactive-field/index.js';
 import {
   generateSemanticTerrain,
   createDeformableHeightField,
@@ -19,9 +19,9 @@ import {
   createWaterSplashSystem,
   evaluateWetnessPbrOverride,
   resolveWetDryDurationSec,
-} from '../terrain-system/index.js';
-import { createSharedVfxPool } from '../vfx-runtime/SharedVfxPool.js';
-import { createProceduralFoliageScatterer } from '../world-scale-render/ProceduralFoliageScatterer.js';
+} from '../rendering/terrain/index.js';
+import { createSharedVfxPool } from '../rendering/vfx/SharedVfxPool.js';
+import { createProceduralFoliageScatterer } from '../rendering/foliage/ProceduralFoliageScatterer.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ENGINE_ROOT = path.resolve(__dirname, '..');
@@ -372,8 +372,8 @@ test('Phase F2-4: ProceduralFoliageScatterer 踩草倒伏回弹 + 共享风场 +
 
   // 静态红线审计：interactive-field/ 与 terrain-system/ 严禁任何运行期 .readPixels( / .mapAsync(
   const auditDirs = [
-    path.join(ENGINE_ROOT, 'interactive-field'),
-    path.join(ENGINE_ROOT, 'terrain-system'),
+    path.join(ENGINE_ROOT, 'rendering', 'interactive-field'),
+    path.join(ENGINE_ROOT, 'rendering', 'terrain'),
   ];
   let readbackHits = 0;
   for (const dir of auditDirs) {

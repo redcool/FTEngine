@@ -8,7 +8,7 @@ import {
   SPHERE_FOG_LIMITS,
   SPHERE_FOG_PRESET_IDS,
   createSphereFogSystem,
-} from '../ft-pbr/index.js';
+} from '../rendering/pbr/index.js';
 import {
   PROXY_VOLUME_SHAPES,
   PROXY_CULL_MODES,
@@ -21,12 +21,12 @@ import {
   createBoxSceneFog,
   BOX_DECAL_KINDS,
   createBoxDecalPool,
-} from '../box-render/index.js';
+} from '../rendering/box-render/index.js';
 import {
   OVERHEAD_MODES,
   resolveOverheadLayouts,
   getLastSuppressedOverheadInFogCount,
-} from '../world-overhead-ui/index.js';
+} from '../ui/world-overhead-ui/index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ENGINE_ROOT = path.resolve(__dirname, '..');
@@ -352,12 +352,12 @@ test('Phase F3-4: BoxDecal 延迟投射与 4 轮显存 +0/+0 + 全链路 ±100m 
 
   // 静态红线审计：Phase F3 全部源码零 .readPixels( / .mapAsync( 且零运行期引用 refs/PowerXXX
   const auditFiles = [
-    path.join(ENGINE_ROOT, 'ft-pbr', 'SphereFogSystem.js'),
-    path.join(ENGINE_ROOT, 'box-render', 'ProxyVolumeBase.js'),
-    path.join(ENGINE_ROOT, 'box-render', 'BoxSceneFog.js'),
-    path.join(ENGINE_ROOT, 'box-render', 'BoxDecal.js'),
-    path.join(ENGINE_ROOT, 'world-overhead-ui', 'WorldOverheadAnchorProjector.js'),
-    path.join(ENGINE_ROOT, 'world-overhead-ui', 'WorldOverheadHudOverlay.js'),
+    path.join(ENGINE_ROOT, 'rendering', 'pbr', 'SphereFogSystem.js'),
+    path.join(ENGINE_ROOT, 'rendering', 'box-render', 'ProxyVolumeBase.js'),
+    path.join(ENGINE_ROOT, 'rendering', 'box-render', 'BoxSceneFog.js'),
+    path.join(ENGINE_ROOT, 'rendering', 'box-render', 'BoxDecal.js'),
+    path.join(ENGINE_ROOT, 'ui', 'world-overhead-ui', 'WorldOverheadAnchorProjector.js'),
+    path.join(ENGINE_ROOT, 'ui', 'world-overhead-ui', 'WorldOverheadHudOverlay.js'),
   ];
   for (const fp of auditFiles) {
     const src = fs.readFileSync(fp, 'utf8');

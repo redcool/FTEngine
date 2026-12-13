@@ -144,15 +144,15 @@
       COLLIDER_TYPES,
       PREFAB_CATEGORIES,
       createPrefabRegistry,
-    } from '../prefab-assembly/index.js';
+    } from '../world/prefab-assembly/index.js';
     import {
       createPrefabGpuDrivenBridge,
-    } from '../gpu-driven-render/index.js';
+    } from '../rendering/meshlet/index.js';
     import {
       VFX_AMMO_TYPES,
       createIsolatedUnitWeatheringMaterial,
       createSharedVfxPool,
-    } from '../vfx-runtime/index.js';
+    } from '../rendering/vfx/index.js';
 
     const canvas = document.getElementById('viewportCanvas');
     const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });

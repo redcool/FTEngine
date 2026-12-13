@@ -16,8 +16,8 @@ import {
   buildVfxComputeWgslContract,
   createDeclarativeGpuVfxSystem,
   validateVfxRecipe,
-} from '../vfx-runtime/index.js';
-import { createLocalInteractiveField2D } from '../interactive-field/index.js';
+} from '../rendering/vfx/index.js';
+import { createLocalInteractiveField2D } from '../rendering/interactive-field/index.js';
 import {
   createAiNavAndFlowFieldEditorState,
   createCharacterAnimClipEditorState,
@@ -29,7 +29,7 @@ import {
   createVfxRecipeEditorState,
   createWorldToolsAndPaletteState,
   validateEditorSavePath,
-} from '../ft-editor/index.js';
+} from '../editor/index.js';
 
 // 只读导入 FTCommonTools 正式包打包器与发版体检器（严格不修改 FTCommonTools 任何文件）
 import { packageReleaseWebBundle } from '../../FTCommonTools/cross-platform-shell/WebBundlePackager.js';
@@ -40,7 +40,7 @@ const __dirname = path.dirname(__filename);
 const ENGINE_ROOT = path.resolve(__dirname, '..');
 
 test('Stage3-1: 独立运行期 vfx-runtime/ 零 ft-editor 反向依赖与零 DOM + FTEngine/index.js 零静态引入 ft-editor', () => {
-  const vfxDir = path.join(ENGINE_ROOT, 'vfx-runtime');
+  const vfxDir = path.join(ENGINE_ROOT, 'rendering', 'vfx');
   const vfxFiles = fs.readdirSync(vfxDir).filter((f) => f.endsWith('.js'));
   assert.ok(vfxFiles.includes('VfxRecipeSchema.js'));
   assert.ok(vfxFiles.includes('DeclarativeGpuVfxSystem.js'));
@@ -58,7 +58,7 @@ test('Stage3-1: 独立运行期 vfx-runtime/ 零 ft-editor 反向依赖与零 DO
   const verParts = String(pkg.version || '').split('.').map(Number);
   const isAtLeast = verParts.length === 4 && (verParts[0] > 0 || verParts[1] > 0 || verParts[2] > 1 || (verParts[2] === 1 && verParts[3] >= 26));
   assert.ok(isAtLeast, `package.json 版本应 >= 0.0.1.26，当前为 ${pkg.version}`);
-  assert.equal(pkg.exports['./vfx-runtime'], './vfx-runtime/index.js');
+  assert.equal(pkg.exports['./rendering'], './rendering/index.js');
 });
 
 test('Stage3-2: 5 段式 GPU VFX 执行器（禁节点图 + WGSL 契约 + SharedVfxPool 4 轮显存 +0/+0 + 全局风/滚动场 + ±100m 零误差）', () => {
@@ -308,7 +308,7 @@ test('Stage3-6: 全仓正式包 0 KB 剥离联动复核（只读调用 FTCommonT
     fs.writeFileSync(path.join(projectDir, 'boot.ft-editor.dev.js'), '// dev-only hook\n', 'utf8');
 
     // 3. 混入真实纯运行期 FTEngine 模块（vfx-runtime + ft-animation + weather-daytime）与纯净入口 index.html
-    for (const runtimeSubdir of ['vfx-runtime', 'ft-animation', 'weather-daytime']) {
+    for (const runtimeSubdir of ['rendering/vfx', 'animation/ft-animation', 'world/weather-daytime']) {
       const srcDir = path.join(ENGINE_ROOT, runtimeSubdir);
       const dstDir = path.join(projectDir, 'FTEngine', runtimeSubdir);
       fs.mkdirSync(dstDir, { recursive: true });
@@ -318,7 +318,7 @@ test('Stage3-6: 全仓正式包 0 KB 剥离联动复核（只读调用 FTCommonT
     }
     fs.writeFileSync(
       path.join(projectDir, 'index.html'),
-      '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Release</title></head><body><script type="module" src="./FTEngine/vfx-runtime/index.js"></script></body></html>\n',
+      '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Release</title></head><body><script type="module" src="./FTEngine/rendering/vfx/index.js"></script></body></html>\n',
       'utf8'
     );
 
@@ -347,7 +347,7 @@ test('Stage3-6: 全仓正式包 0 KB 剥离联动复核（只读调用 FTCommonT
     assert.equal(fs.existsSync(path.join(outputDir, 'FTEngine', 'ft-editor')), false, 'ft-editor/ 必须严格 0 KB 剥离');
     assert.equal(fs.existsSync(path.join(outputDir, 'content', 'data', 'editor-layouts')), false, 'editor-layouts/ 必须严格 0 KB 剥离');
     assert.equal(fs.existsSync(path.join(outputDir, 'boot.ft-editor.dev.js')), false, '*.ft-editor.dev.js 必须严格 0 KB 剥离');
-    assert.equal(fs.existsSync(path.join(outputDir, 'FTEngine', 'vfx-runtime', 'DeclarativeGpuVfxSystem.js')), true, '运行期 vfx-runtime 必须保留');
+    assert.equal(fs.existsSync(path.join(outputDir, 'FTEngine', 'rendering', 'vfx', 'DeclarativeGpuVfxSystem.js')), true, '运行期 rendering/vfx 必须保留');
 
     // 6. 调用真实 FTCommonTools/ReleaseBundleAuditor 执行发版体检
     const audit = auditReleaseBundle({ bundleDirectory: outputDir, targetPlatform: 'web' });

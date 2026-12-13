@@ -219,7 +219,7 @@ test('R1-3: 跨仓只读调用 FTCommonTools WebBundlePackager/ReleaseBundleAudi
   }
 });
 
-test('R1-4: 跨仓只读调用 FTCommonTools sync-ft-engine v2 验证两级子域闭包精准按需拉取（不误拉整座 rendering/）', async () => {
+test('R1-4: 跨仓只读调用 FTCommonTools sync-ft-engine v2 验证纯净 13+1 Domain 两级子域闭包精准按需拉取（不误拉整座 rendering/ 且零旧壳）', async () => {
   const {
     discoverAvailableEngineModules,
     resolveModuleDependencyClosure,
@@ -230,16 +230,19 @@ test('R1-4: 跨仓只读调用 FTCommonTools sync-ft-engine v2 验证两级子�
   assert.equal(available.has('rendering/interactive-field'), true);
   assert.equal(available.has('rendering/sky'), true);
   assert.equal(available.has('core/scene-spatial'), true);
+  // v0.2.0.0 里程碑减重封版：23 个历史过渡薄壳目录已退出 FTEngine 顶层
+  assert.equal(available.has('box-render'), false);
+  assert.equal(available.has('ft-editor'), false);
 
-  const boxClosure = await resolveModuleDependencyClosure(ENGINE_ROOT, ['box-render']);
+  const boxClosure = await resolveModuleDependencyClosure(ENGINE_ROOT, ['rendering/box-render']);
   const resolved = boxClosure.resolvedModules || boxClosure.modules || boxClosure;
-  assert.ok(resolved.includes('box-render'));
   assert.ok(resolved.includes('rendering/box-render'));
   assert.ok(resolved.includes('rendering/interactive-field'));
-  assert.equal(resolved.includes('rendering'), false, '同步旧壳 box-render 不得牵连整座 rendering/ 容器域');
-  assert.equal(resolved.includes('rendering/pbr'), false, '同步 box-render 不得误拉 rendering/pbr');
-  assert.equal(resolved.includes('rendering/meshlet'), false, '同步 box-render 不得误拉 rendering/meshlet');
+  assert.equal(resolved.includes('rendering'), false, '同步 rendering/box-render 不得牵连整座 rendering/ 容器域');
+  assert.equal(resolved.includes('rendering/pbr'), false, '同步 rendering/box-render 不得误拉 rendering/pbr');
+  assert.equal(resolved.includes('rendering/meshlet'), false, '同步 rendering/box-render 不得误拉 rendering/meshlet');
   assert.equal(resolved.includes('editor'), false);
+  assert.equal(resolved.includes('ft-editor'), false);
 });
 
 test('R1-5: 清零双游戏实锤上游痛点（BoxSceneFog coneDirX=null/update + ThreeSkyAndProbeAdapter GLSL3/evaluateEnvironmentAt + FtEditorWorkbench + README）', async () => {
@@ -350,27 +353,27 @@ test('R1-6: 6/6 SHA-256 物理内核一致性防漂移 + 旧路径薄兼容壳�
   }
 
   // 验证代表性旧路径薄壳与新标准域导出完全等价（===）
-  const oldFog = await import('../box-render/BoxSceneFog.js');
+  const oldFog = await import('../rendering/box-render/BoxSceneFog.js');
   const newFog = await import('../rendering/box-render/BoxSceneFog.js');
   assert.equal(oldFog.createBoxSceneFog, newFog.createBoxSceneFog);
 
-  const oldSky = await import('../sky-environment/ThreeSkyAndProbeAdapter.js');
+  const oldSky = await import('../rendering/sky/ThreeSkyAndProbeAdapter.js');
   const newSky = await import('../rendering/sky/ThreeSkyAndProbeAdapter.js');
   assert.equal(oldSky.createThreeSkyAndProbeAdapter, newSky.createThreeSkyAndProbeAdapter);
 
-  const oldAi = await import('../ai-kit/index.js');
+  const oldAi = await import('../ai/index.js');
   const newAi = await import('../ai/index.js');
   assert.equal(oldAi.createHierarchicalFlowField, newAi.createHierarchicalFlowField);
 
-  const oldSpatial = await import('../scene-spatial/index.js');
+  const oldSpatial = await import('../core/scene-spatial/index.js');
   const newSpatial = await import('../core/scene-spatial/index.js');
   assert.equal(oldSpatial.createUnifiedSceneSpatialIndex, newSpatial.createUnifiedSceneSpatialIndex);
 
-  const oldPipe = await import('../world-scale-render/FtWorldRenderPipeline.js');
+  const oldPipe = await import('../rendering/pipeline/FtWorldRenderPipeline.js');
   const newPipe = await import('../rendering/pipeline/FtWorldRenderPipeline.js');
   assert.equal(oldPipe.createFtWorldRenderPipeline, newPipe.createFtWorldRenderPipeline);
 
-  const oldEd = await import('../ft-editor/EditorLayoutManager.js');
+  const oldEd = await import('../editor/EditorLayoutManager.js');
   const newEd = await import('../editor/EditorLayoutManager.js');
   assert.equal(oldEd.createEditorLayoutManager, newEd.createEditorLayoutManager);
 });

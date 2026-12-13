@@ -15,7 +15,7 @@ import {
   createFtAnimationEvaluator,
   createFtAnimationTargetBinder,
   createFtAnimationPlayer,
-} from '../ft-animation/index.js';
+} from '../animation/ft-animation/index.js';
 import {
   EDITOR_LAYOUT_PRESETS,
   AGENT_VIEWPORT_MIN_RATIO,
@@ -33,14 +33,14 @@ import {
   validateEditorSavePath,
   createEditorSaveBridge,
   mountFtEditorIfDev,
-} from '../ft-editor/index.js';
+} from '../editor/index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ENGINE_ROOT = path.resolve(__dirname, '..');
 
 test('Stage1-1: 独立运行期 ft-animation/ 4种插值误差<1e-5 + 零GC + 事件派发 + 零 ft-editor 依赖红线', () => {
   // 1. 静态护栏审计：FTEngine/ft-animation/ 严禁任何 ft-editor 或 DOM 依赖
-  const animDir = path.join(ENGINE_ROOT, 'ft-animation');
+  const animDir = path.join(ENGINE_ROOT, 'animation', 'ft-animation');
   for (const file of fs.readdirSync(animDir)) {
     if (!file.endsWith('.js')) continue;
     const src = fs.readFileSync(path.join(animDir, file), 'utf8');

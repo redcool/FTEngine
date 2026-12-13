@@ -14,7 +14,7 @@ import {
   validateWeatherPreset,
   createDayTimeSystem,
   createWeatherSystem,
-} from '../weather-daytime/index.js';
+} from '../world/weather-daytime/index.js';
 import {
   createDayTimeEditorState,
   createWeatherEditorState,
@@ -28,16 +28,16 @@ import {
   createFtEditorCommandBridge,
   validateEditorSavePath,
   createEditorSaveBridge,
-} from '../ft-editor/index.js';
-import { INTERACTIVE_FIELD_KERNELS, createLocalInteractiveField2D } from '../interactive-field/index.js';
-import { createProceduralFoliageScatterer } from '../world-scale-render/ProceduralFoliageScatterer.js';
+} from '../editor/index.js';
+import { INTERACTIVE_FIELD_KERNELS, createLocalInteractiveField2D } from '../rendering/interactive-field/index.js';
+import { createProceduralFoliageScatterer } from '../rendering/foliage/ProceduralFoliageScatterer.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ENGINE_ROOT = path.resolve(__dirname, '..');
 
 test('Stage2-1: 独立运行期 weather-daytime/ 零 ft-editor 反向依赖 + DayTimeSystem 多预设单激活 + 6 锚点 + 静态 CSM 0-DC 阈值', () => {
   // 1. 物理分离与零 DOM 静态审计
-  const wdDir = path.join(ENGINE_ROOT, 'weather-daytime');
+  const wdDir = path.join(ENGINE_ROOT, 'world', 'weather-daytime');
   for (const file of fs.readdirSync(wdDir)) {
     if (!file.endsWith('.js')) continue;
     const src = fs.readFileSync(path.join(wdDir, file), 'utf8');
@@ -282,12 +282,12 @@ test('Stage2-5: 4 轮高频昼夜/天气切态零 GC 稳定性（+0/+0）与零 
 
   // 静态审计 Stage 2 全部新增文件零 .readPixels( / .mapAsync(
   const files = [
-    path.join(ENGINE_ROOT, 'weather-daytime', 'WeatherDaytimePresets.js'),
-    path.join(ENGINE_ROOT, 'weather-daytime', 'DayTimeSystem.js'),
-    path.join(ENGINE_ROOT, 'weather-daytime', 'WeatherSystem.js'),
-    path.join(ENGINE_ROOT, 'ft-editor', 'DayTimeEditorPanel.js'),
-    path.join(ENGINE_ROOT, 'ft-editor', 'WeatherEditorPanel.js'),
-    path.join(ENGINE_ROOT, 'ft-editor', 'AudioInlineInspectorPanel.js'),
+    path.join(ENGINE_ROOT, 'world', 'weather-daytime', 'WeatherDaytimePresets.js'),
+    path.join(ENGINE_ROOT, 'world', 'weather-daytime', 'DayTimeSystem.js'),
+    path.join(ENGINE_ROOT, 'world', 'weather-daytime', 'WeatherSystem.js'),
+    path.join(ENGINE_ROOT, 'editor', 'DayTimeEditorPanel.js'),
+    path.join(ENGINE_ROOT, 'editor', 'WeatherEditorPanel.js'),
+    path.join(ENGINE_ROOT, 'editor', 'AudioInlineInspectorPanel.js'),
   ];
   for (const fp of files) {
     const src = fs.readFileSync(fp, 'utf8');

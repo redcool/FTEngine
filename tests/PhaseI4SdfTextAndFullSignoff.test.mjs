@@ -40,7 +40,7 @@ const ENGINE_ROOT = path.resolve(__dirname, '..');
 
 test('PhaseI4-1: SdfTextCore 零 DOM 线性时间 2D EDT + 512×512 R8 4px 槽宽 + frameStamp 活跃帧保护 LRU 与满槽背压 + 40 字高频预热 + 变宽排版', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.ok(/^0\.1\.([9]|\d{2,})\.\d+$/.test(String(pkg.version || '')), `package.json 版本应 >= 0.1.9.0，实际 ${pkg.version}`);
+  assert.ok(/^(?:0\.1\.([9]|\d{2,})|0\.[2-9]\.\d+|[1-9]\d*\.\d+\.\d+)\.\d+$/.test(String(pkg.version || '')), `package.json 版本应 >= 0.1.9.0，实际 ${pkg.version}`);
 
   // 1) 线性时间 2D EDT：验证中心实心圆字形内部 > 0.5、外部 < 0.5、单调梯度跨越 0.5
   const w = 32;

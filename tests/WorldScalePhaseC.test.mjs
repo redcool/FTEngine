@@ -11,18 +11,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  createHlodBakeEditorHook,
+  createThreeRingStreamingController,
+} from '../core/streaming/ThreeRingStreamingController.js';
+import {
   DAY_NIGHT_PHASES,
   SHADOW_UPDATE_REASONS,
   combineStaticDynamicShadow,
   computePracticalCascadeSplits,
   computeSnappedCascadeLightMatrix,
   createEventDrivenCsmShadowSystem,
-  createHlodBakeEditorHook,
-  createProceduralFoliageScatterer,
-  createThreeRingStreamingController,
-  evaluateFoliageEdgeFade,
   lightDirectionFromAngles,
-} from '../world-scale-render/index.js';
+} from '../rendering/shadows/EventDrivenCsmShadowSystem.js';
+import {
+  createProceduralFoliageScatterer,
+  evaluateFoliageEdgeFade,
+} from '../rendering/foliage/ProceduralFoliageScatterer.js';
 
 test('ThreeRingStreamingController: 三环分区精准、滞回防抖无空洞、5km 地标可见、帧峰值 < 16.6ms 与 100m 漂移 0 误差', () => {
   const mountedNear = new Set();

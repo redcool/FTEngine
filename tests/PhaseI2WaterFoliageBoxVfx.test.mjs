@@ -283,7 +283,7 @@ test('PhaseI2-4: 6 核声明式 VFX（VFX-DEFLECT-0 强锁 NormalBlending 禁发
 
 test('PhaseI2-5: 合规门禁（package.json 0.1.7.0 / 0 refs/PowerXXX / 0 盘符 / 0 外网 CDN / 0 商业二进制）', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.ok(/^0\.1\.([7-9]|\d{2,})\.\d+$/.test(pkg.version), `期望 FTEngine 版本 >= 0.1.7.0，实得 ${pkg.version}`);
+  assert.ok(/^(?:0\.1\.([7-9]|\d{2,})|0\.[2-9]\.\d+|[1-9]\d*\.\d+\.\d+)\.\d+$/.test(pkg.version), `期望 FTEngine 版本 >= 0.1.7.0，实得 ${pkg.version}`);
 
   const files = [
     'rendering/water/OceanSequenceWaterSystem.js',

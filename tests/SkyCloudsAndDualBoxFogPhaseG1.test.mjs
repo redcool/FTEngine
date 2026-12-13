@@ -13,7 +13,7 @@ import {
   buildProceduralCloudNoise3D,
   createProceduralSkyAndClouds,
   projectCloudDomePosition,
-} from '../sky-environment/index.js';
+} from '../rendering/sky/index.js';
 import {
   BOX_SCENE_FOG_ALGORITHMS,
   BOX_SCENE_FOG_MODES,
@@ -21,20 +21,20 @@ import {
   buildSeamlessFogMainNoise128x128,
   createBoxSceneFog,
   createProxyVolumeRegistry,
-} from '../box-render/index.js';
-import { createSphereFogSystem } from '../ft-pbr/index.js';
+} from '../rendering/box-render/index.js';
+import { createSphereFogSystem } from '../rendering/pbr/index.js';
 import {
   WEATHER_STATES,
   createDayTimeSystem,
   createWeatherSystem,
-} from '../weather-daytime/index.js';
+} from '../world/weather-daytime/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ENGINE_ROOT = path.resolve(__dirname, '..');
 
 test('PhaseG1-1: 独立运行期 sky-environment/ 物理隔离（零 DOM / 零 ft-editor / 零 PowerXXX / 零回读）与版本 0.0.1.27', () => {
-  const skyDir = path.join(ENGINE_ROOT, 'sky-environment');
+  const skyDir = path.join(ENGINE_ROOT, 'rendering', 'sky');
   const files = fs.readdirSync(skyDir).filter((f) => f.endsWith('.js'));
   assert.ok(files.includes('ProceduralSkyAndClouds.js'));
   assert.ok(files.includes('index.js'));
@@ -48,14 +48,14 @@ test('PhaseG1-1: 独立运行期 sky-environment/ 物理隔离（零 DOM / 零 f
   }
 
   const rootIndex = fs.readFileSync(path.join(ENGINE_ROOT, 'index.js'), 'utf8');
-  assert.ok(rootIndex.includes('./rendering/sky/index.js') || rootIndex.includes("./sky-environment/index.js"));
-  assert.equal(/from\s+['"][^'"]*ft-editor/.test(rootIndex), false);
+  assert.ok(rootIndex.includes('./rendering/index.js'));
+  assert.equal(/from\s+['"][^'"]*(?:ft-editor|editor)/.test(rootIndex), false);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
   const verParts = String(pkg.version || '').split('.').map(Number);
   const isAtLeast = verParts.length === 4 && (verParts[0] > 0 || verParts[1] > 0 || verParts[2] > 1 || (verParts[2] === 1 && verParts[3] >= 27));
   assert.ok(isAtLeast, `package.json 版本应 >= 0.0.1.27，当前为 ${pkg.version}`);
-  assert.equal(pkg.exports['./sky-environment'], './sky-environment/index.js');
+  assert.equal(pkg.exports['./rendering'], './rendering/index.js');
 });
 
 test('PhaseG1-2: Sky1 双档散射 + 日/月光盘 + 0.032/0.06 黄金穹顶 1-Tap 远景云 + 32³/64³ 噪声预算与防过曝', () => {

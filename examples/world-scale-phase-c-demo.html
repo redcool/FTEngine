@@ -193,13 +193,15 @@
   </div>
 
   <script type="module">
+    import { createThreeRingStreamingController } from '../core/streaming/ThreeRingStreamingController.js';
     import {
       DAY_NIGHT_PHASES,
-      GLSL300_FOLIAGE_DITHER_SNIPPET,
       createEventDrivenCsmShadowSystem,
+    } from '../rendering/shadows/EventDrivenCsmShadowSystem.js';
+    import {
+      GLSL300_FOLIAGE_DITHER_SNIPPET,
       createProceduralFoliageScatterer,
-      createThreeRingStreamingController,
-    } from '../world-scale-render/index.js';
+    } from '../rendering/foliage/ProceduralFoliageScatterer.js';
 
     const canvas = document.getElementById('viewportCanvas');
     const gl = canvas.getContext('webgl2', { antialias: true, preserveDrawingBuffer: true });

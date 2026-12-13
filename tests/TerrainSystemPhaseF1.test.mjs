@@ -25,10 +25,11 @@ import {
   unpackHeightDeltaRgba8,
   createDeformableHeightField,
   createTerrainMeshletSystem,
-} from '../terrain-system/index.js';
-import { createGpuDrivenTerrainMeshletPass } from '../gpu-driven-render/index.js';
-import { createHierarchicalFlowField, HFF_CELL_BLOCKED } from '../ai-kit/index.js';
-import { terrainSystem as rootTerrainSystem } from '../index.js';
+} from '../rendering/terrain/index.js';
+import { createGpuDrivenTerrainMeshletPass } from '../rendering/meshlet/index.js';
+import { createHierarchicalFlowField, HFF_CELL_BLOCKED } from '../ai/index.js';
+import { rendering as rootRendering } from '../index.js';
+const rootTerrainSystem = rootRendering.terrain;
 
 function buildWastelandTestRecipe() {
   return {
@@ -326,8 +327,8 @@ test('Phase F1-4: CDLOD Terrain Meshlet 1 DC + 1-bit 挖洞剔除 + ±100m 三�
   assert.equal(vramRounds[2], vramRounds[3]);
   assert.equal(meshletSys.getDiagnostics().runtimeBufferAllocations, 0);
 
-  // 4. 源码静态审计：terrain-system/ 严禁运行期出现 readPixels / mapAsync
-  const terrainDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../terrain-system');
+  // 4. 源码静态审计：rendering/terrain/ 严禁运行期出现 readPixels / mapAsync
+  const terrainDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../rendering/terrain');
   for (const fname of fs.readdirSync(terrainDir)) {
     if (!fname.endsWith('.js')) continue;
     const src = fs.readFileSync(path.join(terrainDir, fname), 'utf8');
