@@ -1,6 +1,6 @@
-# FTEngine（`v0.3.1.0` · 纯净 13+1 Domain 架构）
+# FTEngine（`v0.3.2.0` · 纯净 13+1 Domain 架构）
 
-宽基组件化 Three.js 轻 3A 引擎构件库（**WebGL2 保底 + WebGPU 增强双轨**，运行期 12 域与开发期 `editor/` / 按需扩展 `Plugins/` 严格物理隔离；23 个历史过渡薄壳目录已于 `v0.2.0.0` 完整软归档至 `.trash/2026-12-13_v0200_legacy_shims/`；`v0.3.1.0` 收官决策 #63 Phase L3B，全部新建与重构源码严守 `SPEC-ENG-KISS-001 <=600L` 与 0 GC `out` 槽：① 新增 L3 多槽安全存档 `world/SaveSystem.js` + `SaveChecksumAndStorage.js`（`slot_0..N`/`autosave`/FNV-1a 校验和/脏档隔离自愈/复用 `SchemaMigration`/可插拔异步存储）；② 新增 L2 国际化 `ui/LocalizationManager.js` + `I18nFormatterAndCharset.js`（回退链/插值复数/`collectPrewarmGlyphs()` 直连 `SdfTextCore` 预热 0 缺字/热切广播）；③ 新增 L2 数据驱动 `animation/AnimationStateMachine.js` + `StateTransitionEvaluator.js`（优先级+冷却+`anyState` 打断+归一化时间帧事件 0 漏触 0 复触+1D 混合+1,000 帧 0 GC `out` 槽）；④ 拆解 `ThreePostProcessComposer.js`（847L→`<=500L` + `PostProcessShaderSources.js` 移出超限白名单）并补齐 `PipelineSubsystemFactory` `viewportWidth/viewportHeight -> drsOptions` 别名兜底）。
+宽基组件化 Three.js 轻 3A 引擎构件库（**WebGL2 保底 + WebGPU 增强双轨**，运行期 12 域与开发期 `editor/` / 按需扩展 `Plugins/` 严格物理隔离；23 个历史过渡薄壳目录已于 `v0.2.0.0` 完整软归档至 `.trash/2026-12-13_v0200_legacy_shims/`；`v0.3.2.0` 完成决策 #64 夜班全员会诊 R1 修复 Wave 1，一次性清零 `R1-DEF-01~07` 全部 7 项核心 P0 与 `R1-DEF-10/11/12/13/14/15/16/19` 8 项 P1/P2：① 纯 JS 零依赖 RFC 1950/1951 ZLIB 解压器 + 4 枚真实 `.ktx2` LUT 真解与诚实降级；② `ThreePostProcessComposer` 视口输出与分配上限解耦（`390×844`/`1920×1080` 0 黑边且 `rtRebuildCount===0`）、切舞台自动上传 LUT、修复 `lutIntensity=0` 与热路径 0 GC；③ `SdfTextRenderer.prewarm()` 顶层联通 `LocalizationManager` + 距离裁剪与分组显隐；④ 根治 `PipelineFrameExecutor` 提灯签名错配；⑤ `SaveSystem` 兼容 RPG 裸旧档、配额自剪与全量配置生效；⑥ 地形 4-Splat 通道对齐 `SharedAssets` + `worldOrigin`/`setWaterEnabled`/`wadingActors[]`；⑦ `AssetManager`/`AnimationStateMachine`/`SoulsCameraRig`+`Hitstop`/`TrailRenderer`+`TrailPool` 全面接入增强，新增 `phase-l3b-save-i18n-anim-fsm-demo.html` 达 `44/44 Demos`）。
 
 ## 与 `FTCommonTools` 的分层边界（L0 → L4 单向 DAG）
 
@@ -18,7 +18,7 @@
 | 01 | `core/` | L1 | `AssetManager.js` + `asset-manager/AssetResourceDisposer.js`（并发去重/引用计数/按 Tag 批量卸载 `+0/+0`/`--no-commercial` 静默兜底/失上下文钩子）、`NumericGuards.js`、`DeviceDispatchTools.js`、`GpuResourceLifecycleContract.js`、`scene-spatial/`、`streaming/`、`IPhysicsQueryContract.js`、`InputActionContract.js`、`NavigationCostContract.js`、`ProxyVolumeContract.js`、`AiDebugSnapshotContract.js`、`EngineEventBus.js`、`FrameStageScheduler.js`、`SchemaMigration.js`、`WorkerJobSystem.js`、`AssetStreamingScheduler.js` | 已升级（`v0.3.0.0`） |
 | 02 | `profiler/` | L1 | 零 GC 性能监控域（`FtProfiler`、`FrameTimingTracker`、`RenderStatsCollector`、`MemoryTracker`、`PerfOverlayHud`，`window.__ftProfiler.getSnapshot()` `schemaVersion: 2` 6 组强契约 + `passTextureUnits max <= 16` + `postProcess` + `sdfText`） | 已封版（`v0.2.0.0`） |
 | 03 | `quality/` | L1 | 画质与预分配零重建 DRS 域（`QualityPresetMatrix` `Low/Medium/High/Ultra/Custom` + AF 四档 `1/4/8/16` + ASTC `6×6/8×8/4×4` + `DynamicResolutionScaler` 切档显存 `+0/+0`） | 已封版（`v0.2.0.0`） |
-| 04 | `rendering/` | L2 / L3(`pipeline/`) | `common/`、`device/`、`pbr/`、`water/`、`foliage/`、`meshlet/`、`box-render/`、`sky/`、`terrain/`、`terrain-rvt/`、`interactive-field/`、`vfx/`（`SharedVfxPool` + `TrailRenderer` & `TrailRibbonGeometry` + `DeclarativeGpuVfxSystem`/`DeclarativeVfxSixCore`）、`shadows/`、`post-process/`（模块化 `ThreePostProcessComposer` `<=500L` + `PostProcessShaderSources` 全屏均匀 `uInteriorBlend`）、`reflections/`、`pipeline/`（`FtWorldRenderPipeline` `v0.3.1.0` 主调度器 + 3 核心子单元含 `viewportWidth/Height` 友好别名） | 已升级（`v0.3.1.0`） |
+| 04 | `rendering/` | L2 / L3(`pipeline/`) | `common/`、`device/`、`pbr/`（纯 JS ZLIB 解压与诚实 KTX2 转码）、`water/`、`foliage/`、`meshlet/`、`box-render/`、`sky/`、`terrain/`（对齐 `SharedAssets` 4-Splat/`worldOrigin`/`setWaterEnabled`/`wadingActors[]`）、`terrain-rvt/`、`interactive-field/`、`vfx/`（`SharedVfxPool` + `TrailRenderer`/`TrailPool` 1 DC 池 + `DeclarativeGpuVfxSystem`）、`shadows/`、`post-process/`（模块化 `ThreePostProcessComposer` 0 黑边+自动 LUT 上传+0 GC）、`reflections/`、`pipeline/`（`FtWorldRenderPipeline` `v0.3.2.0` 主调度器 + 3 核心子单元） | 已升级（`v0.3.2.0`） |
 | 05 | `physics/` | L2 | 32B BLAS `TriangleFlatBvh`（与 `FTCommonTools/physics-core` 6/6 SHA-256 对齐）、合流空间宽相 `PhysicsWorld`、`CameraSpringArm` 0 穿面 + `ScreenDoorDither`、16B SoA `XpbdParticleSolver`、`ForceFieldVolume`、`ClothSimulator`、`SoftBodyMetaballSystem`、`PhysicalAnimationBlender`、13 骨 `RagdollController`、`TriggerVolumeManager`、`JointConstraints`、`SleepingBodyManager`、`PhysicsDebugDrawer`、`ThreePhysicsAdapter` | 已封版（`v0.2.0.0`） |
 | 06 | `animation/` | L2 | `AnimationStateMachine` & `state-machine/StateTransitionEvaluator`（数据驱动状态图/优先级冷却/`anyState`/归一化帧事件 0 漏触 0 复触/1D 混合/1,000 帧 0 GC）、`ft-animation/`、`character-camera-rig/`（模块化 `ThirdPersonFollowCamera`、`BipedalMechAnimator`、`SkinnedModelCloner`、`HumanoidAnimationClipPlayer`、`WalkableSurfaceResolver`、`ExplorerLanternLightRig`）、`character-controller/`（模块化 `SoulsCharacterController` + `RollVelocityCurve`）、`traversal-optics-kit/` | 已升级（`v0.3.1.0`） |
 | 07 | `ai/` | L2 | `BehaviorTreeAndFsm`、`SquadCompanionAi`、`GridAStarAndFlowField`、模块化 2.5D `HierarchicalFlowField`（`444L` 主调度器 + `ai/flow-field/{FlowFieldGridMath,SectorPortalGraphBuilder,MacroPortalAStarSolver,LocalSectorFlowSolver}.js`）+ 深化 6 件套 + 零开销 `exportDebugSnapshot` 钩子 | 已升级（`v0.2.6.0`） |
@@ -38,7 +38,7 @@ Get-ChildItem -Recurse -Filter "*.test.mjs" | Where-Object { $_.FullName -notmat
 
 # 2. 启动零构建 WebGL2 / WebGPU 浏览器实机验证页（默认端口 4181；访问 / 自动 302 跳转至 /examples/index.html）
 node .\examples\dev-server.mjs
-# 演示导航大厅（全 43 个 Demo 一键直达）：http://127.0.0.1:4181/examples/index.html
+# 演示导航大厅（全 44 个 Demo 一键直达）：http://127.0.0.1:4181/examples/index.html
 
 # 3. 无头 Chromium 真实 WebGL2 gl.compileShader() + 成对 gl.linkProgram() + WebGPU Dawn/Tint WGSL 全仓着色器编译门禁（决策 #62 Phase L1/L2A）
 node .\tools\audit-shaders.mjs
@@ -50,7 +50,8 @@ node .\tools\audit-demos.mjs --chromium --all
 ```
 
 ### 重点实机验证页速览
-- **Phase L3A 刚需三件套 + 室内均匀底光修复（`AssetManager` 按 Tag 4 轮 `+0/+0` + `TrailRenderer` 刀光/弹道零 GC 丝带 + `CameraImpulseAndHitstop` 顿帧/屏震 + `ThreePostProcessComposer` `uInteriorBlend` 全屏室内底光）**：`http://127.0.0.1:4181/examples/phase-l3a-trail-hitstop-asset-demo.html`
+- **Phase L3B 刚需三件套实机（`SaveSystem` 脏档隔离自愈/旧裸档迁移 + `LocalizationManager` 热切直连 `SdfTextRenderer.prewarm()` 1 DC 零缺字 + `AnimationStateMachine` 1D 混合/帧事件/`anyState`）**：`http://127.0.0.1:4181/examples/phase-l3b-save-i18n-anim-fsm-demo.html`
+- **Phase L3A 刚需三件套 + 室内均匀底光修复（`AssetManager` 按 Tag 4 轮 `+0/+0` + `TrailRenderer` 刀光/弹道零 GC 丝带含 `breakStrip`/HDR + `CameraImpulseAndHitstop` 顿帧/屏震 + `ThreePostProcessComposer` `uInteriorBlend` 全屏室内底光）**：`http://127.0.0.1:4181/examples/phase-l3a-trail-hitstop-asset-demo.html`
 - **轨道 B 5 分钟三端真机 WebGPU vs WebGL2 基准对比页（GPU 探测 / 冷启热切计时 / `__ftProfiler` 三槽 / DRS `0.75×` / 可选 Pass `0 VRAM` / 3D SDF `1 DC` / AI Gizmos 4 层 / 触屏手柄态 / 一键导出 JSON）**：`http://127.0.0.1:4181/examples/track-b-device-benchmark.html`
 - **L3 `world/camera` `SoulsCameraRig`（单段式弹簧臂 0 穿面 + Dither 细柱 + RPG 三态 `+0.35m` UI 抬升 + 4 档声明式运镜轨 + 零 GC 位姿快照）**：`http://127.0.0.1:4181/examples/world-camera-rig-demo.html`
 - **3D 动态按需 SDF 恒定像素描边文字（`2m vs 30m` / `70°` 掠射角+墙雾遮蔽 / `1000+` 满槽 1 DC `+0/+0`）**：`http://127.0.0.1:4181/examples/phase-i4-sdf-text-demo.html`

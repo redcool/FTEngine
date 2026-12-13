@@ -6,5 +6,6 @@ export * from './DeformableHeightField.js';
 export * from './TerrainMeshletBuilder.js';
 export * from './SplineWaterRenderer.js';
 export * from './WaterSplashSystem.js';
+export * from './TerrainWaterSplatConfig.js';
 export * from './ThreeTerrainAndWaterAdapter.js';
 export * from '../water/OceanSequenceWaterSystem.js';

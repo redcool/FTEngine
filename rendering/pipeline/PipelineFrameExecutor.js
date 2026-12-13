@@ -199,7 +199,9 @@ export function executePipelineFrameUpdate(sub, scratch, frameCount, deltaSecond
     cameraCut = false,
     opticsZoomChanged = false,
     playerPosition = DEFAULT_ZERO_VEC3,
+    playerYaw = 0,
     playerSpeedMetersPerSec = 0,
+    wadingActors = null,
     pivotPosition = null,
     desiredCameraPosition = null,
     isInterior = false,
@@ -233,11 +235,16 @@ export function executePipelineFrameUpdate(sub, scratch, frameCount, deltaSecond
   // Step 4: 地形水体 + 三环流式 + 随身提灯 + 可选 Phase I-2 模块
   scratch.scratchTerrainArgs.playerSpeedMetersPerSec = playerSpeedMetersPerSec;
   scratch.scratchTerrainArgs.isWading = isWading;
+  scratch.scratchTerrainArgs.wadingActors = wadingActors;
   const terrainOut = sub.terrainAndWater.update(deltaSeconds, scratch.scratchTerrainArgs);
   const streamingOut = typeof sub.streamingController.update === 'function' ? sub.streamingController.update(scratch.scratchCamPosObj) : null;
-  scratch.scratchLanternArgs.deltaSeconds = deltaSeconds;
-  scratch.scratchLanternArgs.zoneType = isInterior ? 'interior' : 'exterior';
-  const lanternOut = typeof sub.lanternRig.update === 'function' ? sub.lanternRig.update(scratch.scratchLanternArgs) : null;
+  if (typeof sub.lanternRig.setZoneContext === 'function') {
+    sub.lanternRig.setZoneContext({ isIndoor: Boolean(isInterior), zoneType: isInterior ? 'indoor' : 'outdoor' });
+  }
+  const lanternOut =
+    typeof sub.lanternRig.update === 'function'
+      ? sub.lanternRig.update(deltaSeconds, scratch.scratchPlayerPosObj, playerYaw)
+      : null;
   stepOptionalPhaseI2Modules(sub, scratch, weatherOut, deltaSeconds);
 
   // Step 5: 后处理全家桶（GTAO + SimpleBloom + SimpleDOF + SSPR/IBL + GTTone + AA + 室内全屏均匀底光联动）

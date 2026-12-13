@@ -15,33 +15,22 @@ import {
   normalizeAssetTags,
 } from './asset-manager/AssetResourceDisposer.js';
 
-export const ASSET_LOAD_STATES = Object.freeze({
-  LOADING: 'loading',
-  READY: 'ready',
-  FALLBACK: 'fallback',
-  DISPOSED: 'disposed',
-});
+export const ASSET_LOAD_STATES = Object.freeze({ LOADING: 'loading', READY: 'ready', FALLBACK: 'fallback', DISPOSED: 'disposed' });
+export const COMMERCIAL_MODES = Object.freeze({ COMMERCIAL: 'commercial', NO_COMMERCIAL: 'no-commercial' });
 
-export const COMMERCIAL_MODES = Object.freeze({
-  COMMERCIAL: 'commercial',
-  NO_COMMERCIAL: 'no-commercial',
-});
+export function normalizeAssetKey(rawKey) {
+  return String(rawKey ?? '').trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/{2,}/g, '/');
+}
 
 function resolveNoCommercialFlag(options) {
   if (options?.noCommercial === true) return true;
-  const mode = String(options?.commercialMode || COMMERCIAL_MODES.COMMERCIAL)
-    .trim()
-    .toLowerCase();
+  const mode = String(options?.commercialMode || COMMERCIAL_MODES.COMMERCIAL).trim().toLowerCase();
   return mode === COMMERCIAL_MODES.NO_COMMERCIAL || mode === 'nocommercial' || mode === 'procedural';
 }
 
 function normalizeLoadArgs(loaderOrOptions, extraOptions) {
-  if (typeof loaderOrOptions === 'function') {
-    return { ...(extraOptions || {}), loader: loaderOrOptions };
-  }
-  if (loaderOrOptions && typeof loaderOrOptions === 'object') {
-    return { ...loaderOrOptions, ...(extraOptions || {}) };
-  }
+  if (typeof loaderOrOptions === 'function') return { ...(extraOptions || {}), loader: loaderOrOptions };
+  if (loaderOrOptions && typeof loaderOrOptions === 'object') return { ...loaderOrOptions, ...(extraOptions || {}) };
   return { ...(extraOptions || {}) };
 }
 
@@ -147,9 +136,18 @@ export function createAssetManager(options = {}) {
   }
 
   function resolveWithFallback(key, activeFallback, reason, error, flightRecord, opts) {
-    return Promise.resolve(
-      activeFallback(key, { reason, error, tags: Array.from(flightRecord.tags), options: opts })
-    ).then((fallbackResource) => {
+    const produce =
+      typeof activeFallback === 'function'
+        ? Promise.resolve(
+            activeFallback(key, { reason, error, tags: Array.from(flightRecord.tags), options: opts })
+          )
+        : Promise.resolve({ __noCommercialPlaceholder: true, assetKey: key, reason });
+    return produce.then((fallbackResource) => {
+      // R1-DEF-10：异步等待期间若管理器已 disposeAll()，立即释放并严禁复活僵尸条目
+      if (disposed) {
+        disposeAssetResource(fallbackResource, tempDisposeSlot);
+        return null;
+      }
       fallbackCount += 1;
       return finalizeEntry(key, fallbackResource, {
         isFallback: true,
@@ -165,11 +163,11 @@ export function createAssetManager(options = {}) {
   }
 
   /**
-   * 异步加载或复用已加载资产（并发去重，失败不留脏缓存，支持 --no-commercial 静默兜底）。
+   * 异步加载或复用已加载资产（并发去重，失败不留脏缓存，支持 --no-commercial 硬短路零 404）。
    */
   async function load(assetKey, loaderOrOptions = null, extraOptions = {}) {
     if (disposed) throw new Error(`AssetManager 已销毁，拒绝加载资产: ${assetKey}`);
-    const key = String(assetKey || '').trim();
+    const key = normalizeAssetKey(assetKey);
     if (!key) throw new Error('AssetManager.load 需要非空 assetKey');
 
     const opts = normalizeLoadArgs(loaderOrOptions, extraOptions);
@@ -202,7 +200,8 @@ export function createAssetManager(options = {}) {
 
     const runLoad = async () => {
       try {
-        if (isNoCommercial && isCommercialAsset && activeFallback) {
+        // R1-DEF-10：--no-commercial 即使未传 fallbackFactory 也硬短路绝不发起商业网络请求（零 404）
+        if (isNoCommercial && isCommercialAsset) {
           return await resolveWithFallback(key, activeFallback, 'no-commercial', null, flightRecord, opts);
         }
         if (!loaderFn) throw new Error(`AssetManager 未提供 loader（assetKey=${key}）`);
@@ -239,7 +238,7 @@ export function createAssetManager(options = {}) {
 
   function register(assetKey, resource, opts = {}) {
     if (disposed) return null;
-    const key = String(assetKey || '').trim();
+    const key = normalizeAssetKey(assetKey);
     if (!key) throw new Error('AssetManager.register 需要非空 assetKey');
     const existing = entries.get(key);
     if (existing) disposeEntryInternal(existing);
@@ -256,7 +255,7 @@ export function createAssetManager(options = {}) {
   }
 
   function acquire(assetKey, opts = {}) {
-    const entry = entries.get(String(assetKey || ''));
+    const entry = entries.get(normalizeAssetKey(assetKey));
     if (!entry || entry.state === ASSET_LOAD_STATES.DISPOSED) return null;
     entry.refCount += 1;
     const extraTags = normalizeAssetTags(opts.tags);
@@ -265,7 +264,7 @@ export function createAssetManager(options = {}) {
   }
 
   function release(assetKey, opts = {}) {
-    const entry = entries.get(String(assetKey || ''));
+    const entry = entries.get(normalizeAssetKey(assetKey));
     if (!entry || entry.state === ASSET_LOAD_STATES.DISPOSED) {
       return { released: false, disposed: false, refCount: 0, disposeStats: createDisposeStatsSlot() };
     }
@@ -316,7 +315,8 @@ export function createAssetManager(options = {}) {
       entry.tags.delete(target);
       entry.refCount = Math.max(0, entry.refCount - 1);
       const mustDispose =
-        (entry.refCount === 0 || opts.force === true) && (!entry.pinned || opts.force === true);
+        ((entry.refCount === 0 && entry.tags.size === 0) || opts.force === true) &&
+        (!entry.pinned || opts.force === true);
       if (mustDispose) {
         disposeEntryInternal(entry, aggregate);
         disposedCountNow += 1;
@@ -334,13 +334,34 @@ export function createAssetManager(options = {}) {
     };
   }
 
-  async function preloadBatch(items = []) {
+  async function preloadBatch(items = [], { concurrency = 4, onProgress = null } = {}) {
     const list = Array.isArray(items) ? items : [];
-    return Promise.all(
-      list.map((item) =>
-        typeof item === 'string' ? load(item) : load(item.assetKey || item.key, item.loader || null, item)
-      )
-    );
+    const total = list.length;
+    if (total === 0) return [];
+    const limit = Math.max(1, Math.min(total, Math.trunc(Number(concurrency) || 4)));
+    const results = new Array(total);
+    let nextIdx = 0;
+    let completed = 0;
+
+    async function worker() {
+      while (nextIdx < total) {
+        const idx = nextIdx++;
+        const item = list[idx];
+        const key = typeof item === 'string' ? item : item.assetKey || item.key;
+        results[idx] = typeof item === 'string' ? await load(item) : await load(key, item.loader || null, item);
+        completed += 1;
+        if (typeof onProgress === 'function') {
+          try {
+            onProgress({ completed, total, assetKey: normalizeAssetKey(key), ratio: completed / total });
+          } catch {}
+        }
+      }
+    }
+
+    const workers = [];
+    for (let i = 0; i < limit; i += 1) workers.push(worker());
+    await Promise.all(workers);
+    return results;
   }
 
   function onContextRestored(payload = null) {
@@ -398,27 +419,12 @@ export function createAssetManager(options = {}) {
   }
 
   return {
-    load,
-    register,
-    acquire,
-    release,
-    addTags,
-    getKeysByTag,
-    releaseByTag,
-    preloadBatch,
-    onContextRestored,
-    setCommercialMode: (mode) => {
-      isNoCommercial = resolveNoCommercialFlag({ commercialMode: mode });
-    },
-    setFallbackFactory: (fn) => {
-      fallbackFactory = typeof fn === 'function' ? fn : null;
-    },
-    has: (key) => entries.has(String(key || '')),
-    get: (key) => entries.get(String(key || ''))?.resource ?? null,
-    getHandle,
-    getStats: getDiagnostics,
-    getDiagnostics,
-    disposeAll,
-    dispose: disposeAll,
+    load, register, acquire, release, addTags, getKeysByTag, releaseByTag, preloadBatch, onContextRestored,
+    setCommercialMode: (mode) => { isNoCommercial = resolveNoCommercialFlag({ commercialMode: mode }); },
+    setFallbackFactory: (fn) => { fallbackFactory = typeof fn === 'function' ? fn : null; },
+    has: (key) => entries.has(normalizeAssetKey(key)),
+    get: (key) => entries.get(normalizeAssetKey(key))?.resource ?? null,
+    getHandle: (key) => getHandle(normalizeAssetKey(key)),
+    getStats: getDiagnostics, getDiagnostics, disposeAll, dispose: disposeAll,
   };
 }

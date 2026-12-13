@@ -88,6 +88,29 @@ function disposeSingleMaterial(mat, visited, stats) {
       }
     }
   }
+  // R1-DEF-10：递归释放 ShaderMaterial.uniforms 中的自定义 Texture / DataTexture / WebGLRenderTarget
+  if (mat.uniforms && typeof mat.uniforms === 'object') {
+    for (const u of Object.values(mat.uniforms)) {
+      const val = u?.value;
+      if (!val || typeof val !== 'object') continue;
+      const list = Array.isArray(val) ? val : [val];
+      for (let j = 0; j < list.length; j += 1) {
+        const item = list[j];
+        if (
+          item &&
+          typeof item === 'object' &&
+          !visited.has(item) &&
+          (item.isTexture || item.isWebGLRenderTarget) &&
+          typeof item.dispose === 'function'
+        ) {
+          visited.add(item);
+          item.dispose();
+          stats.texturesDisposed += 1;
+          stats.disposedCount += 1;
+        }
+      }
+    }
+  }
   if (typeof mat.dispose === 'function') {
     mat.dispose();
     stats.materialsDisposed += 1;
@@ -137,7 +160,7 @@ function walkAndDispose(node, visited, stats) {
     }
   }
 
-  // 独立纹理 / RenderTarget
+  // 独立纹理 / RenderTarget / SkinnedMesh 骨骼纹理
   if (node.texture && typeof node.texture === 'object' && !visited.has(node.texture)) {
     visited.add(node.texture);
     if (typeof node.texture.dispose === 'function') {
@@ -145,6 +168,13 @@ function walkAndDispose(node, visited, stats) {
       stats.texturesDisposed += 1;
       stats.disposedCount += 1;
     }
+  }
+  const boneTex = node.skeleton?.boneTexture;
+  if (boneTex && typeof boneTex === 'object' && !visited.has(boneTex) && typeof boneTex.dispose === 'function') {
+    visited.add(boneTex);
+    boneTex.dispose();
+    stats.texturesDisposed += 1;
+    stats.disposedCount += 1;
   }
 
   // 子节点递归（兼容 children 数组）

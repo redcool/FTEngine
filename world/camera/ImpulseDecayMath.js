@@ -202,14 +202,15 @@ export function stepSecondOrderSpringInto(state, dtSeconds, config, outOffset) {
 }
 
 /**
- * 将屏震 6-DOF 偏移量原地叠加至基准相机位置/注视点（零分配，直连 SoulsCameraRig / ThirdPersonFollowCamera）。
+ * 将屏震 6-DOF 偏移量原地叠加至基准相机位置/注视点与上向量（支持 rollRad -> outUp，零分配，直连 SoulsCameraRig / ThirdPersonFollowCamera）。
  */
 export function applyCameraImpulseToPoseInto(
   basePos,
   baseTarget,
   impulseOut,
   outPos,
-  outTarget = null
+  outTarget = null,
+  outUp = null
 ) {
   const ox = sanitizeFinite(impulseOut?.offsetX, 0);
   const oy = sanitizeFinite(impulseOut?.offsetY, 0);
@@ -219,12 +220,32 @@ export function applyCameraImpulseToPoseInto(
   outPos.z = sanitizeFinite(basePos?.z, 0) + oz;
 
   if (outTarget && baseTarget) {
-    // 旋转角冲击近似投影到注视目标微移（保持注视连续无跳变）
     const yaw = sanitizeFinite(impulseOut?.yawRad, 0);
     const pitch = sanitizeFinite(impulseOut?.pitchRad, 0);
     outTarget.x = sanitizeFinite(baseTarget.x, 0) + ox * 0.5 + yaw * 1.25;
     outTarget.y = sanitizeFinite(baseTarget.y, 0) + oy * 0.5 + pitch * 1.25;
     outTarget.z = sanitizeFinite(baseTarget.z, 0) + oz * 0.5;
+  }
+
+  if (outUp) {
+    const roll = sanitizeFinite(impulseOut?.rollRad, 0);
+    if (Math.abs(roll) < 1e-6) {
+      outUp.x = 0;
+      outUp.y = 1;
+      outUp.z = 0;
+    } else {
+      // 计算水平右向量，沿视线轴施加 rollRad 侧倾
+      const fx = (outTarget ? outTarget.x : sanitizeFinite(baseTarget?.x, 0)) - outPos.x;
+      const fz = (outTarget ? outTarget.z : sanitizeFinite(baseTarget?.z, -1)) - outPos.z;
+      const fLen = Math.hypot(fx, fz);
+      const rx = fLen > 1e-5 ? -fz / fLen : 1;
+      const rz = fLen > 1e-5 ? fx / fLen : 0;
+      const sinR = Math.sin(roll);
+      const cosR = Math.cos(roll);
+      outUp.x = rx * sinR;
+      outUp.y = cosR;
+      outUp.z = rz * sinR;
+    }
   }
   return outPos;
 }

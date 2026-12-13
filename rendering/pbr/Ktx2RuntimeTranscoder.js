@@ -14,6 +14,7 @@ import {
   probeGpuTextureFormatCapabilities,
   resolveOptimalTextureFormat,
 } from '../common/GpuTextureAndBufferTools.js';
+import { unpackKtx2LevelPayload } from './Ktx2ZlibInflateUnit.js';
 
 export { GPU_TEXTURE_FORMATS };
 
@@ -481,72 +482,58 @@ export function createKtx2RuntimeTranscoder(options = {}) {
     const isCompressedTarget = (FORMAT_BITS_PER_PIXEL[targetFormat] ?? 32) < 32;
     const minLevel = Math.max(0, Math.min(parsed.levelCount - 1, Math.floor(transcodeOptions.minMipLevel ?? 0)));
     const maxLevel = Math.max(minLevel, Math.min(parsed.levelCount - 1, Math.floor(transcodeOptions.maxMipLevel ?? parsed.levelCount - 1)));
+    const srcBytes = arrayBuffer instanceof Uint8Array ? arrayBuffer : new Uint8Array(arrayBuffer);
 
-    const srcBytes =
-      arrayBuffer instanceof Uint8Array
-        ? arrayBuffer
-        : new Uint8Array(arrayBuffer);
+    // R1-DEF-01：sc=1/2 且 vkFormat=0 无 WASM/Worker 时严禁假标 isBlockCompressed=true
+    const hasExt = Boolean((workerBridge && transcodeOptions.useWorker !== false) || wasmTranscoder);
+    const needWasm = !hasExt && parsed.vkFormat === 0 && (parsed.supercompressionScheme === 1 || parsed.supercompressionScheme === 2);
+    const effectiveCompressed = isCompressedTarget && !needWasm;
 
     const decodedLevels = [];
     const transferables = [];
     let totalGpuBytes = 0;
     let usedWorker = false;
-    let usedFallbackRgba8 = !isCompressedTarget;
+    let usedFallbackRgba8 = !effectiveCompressed;
+    let unpackedSupercompression = false;
 
     for (let lv = minLevel; lv <= maxLevel; lv += 1) {
       const info = parsed.levels[lv];
-      const rawSlice =
-        info.byteOffset + info.byteLength <= srcBytes.byteLength
-          ? srcBytes.subarray(info.byteOffset, info.byteOffset + info.byteLength)
-          : new Uint8Array(0);
+      const rawSlice = info.byteOffset + info.byteLength <= srcBytes.byteLength
+        ? srcBytes.subarray(info.byteOffset, info.byteOffset + info.byteLength) : new Uint8Array(0);
+      const expectedRgba8 = info.width * info.height * 4 * parsed.layerCount;
+      let unpacked = { ok: false, decompressed: false, bytes: rawSlice };
+      try {
+        unpacked = unpackKtx2LevelPayload(rawSlice, parsed, info.uncompressedByteLength || expectedRgba8);
+        if (unpacked.decompressed) unpackedSupercompression = true;
+      } catch {}
+      const payloadBytes = unpacked.ok ? unpacked.bytes : rawSlice;
 
       let outData;
       if (workerBridge && transcodeOptions.useWorker !== false) {
-        const wRes = await workerBridge({
-          level: lv,
-          width: info.width,
-          height: info.height,
-          targetFormat,
-          channelLayout: parsed.ftChannelLayout,
-          payload: rawSlice.slice(),
-        });
+        const wRes = await workerBridge({ level: lv, width: info.width, height: info.height, targetFormat, channelLayout: parsed.ftChannelLayout, payload: rawSlice.slice() });
         outData = wRes instanceof Uint8Array ? wRes : new Uint8Array(wRes.buffer || wRes);
         usedWorker = true;
       } else if (wasmTranscoder && isCompressedTarget) {
-        const wRes = await wasmTranscoder(rawSlice, {
-          level: lv,
-          width: info.width,
-          height: info.height,
-          targetFormat,
-          channelLayout: parsed.ftChannelLayout,
-        });
+        const wRes = await wasmTranscoder(rawSlice, { level: lv, width: info.width, height: info.height, targetFormat, channelLayout: parsed.ftChannelLayout });
         outData = wRes instanceof Uint8Array ? wRes : new Uint8Array(wRes.buffer || wRes);
-      } else if (isCompressedTarget) {
-        // 确定性块对齐压缩负载（支持 4x4/6x6/8x8 与多层 layerCount，精确核对块大小与显存占用）
+      } else if (effectiveCompressed) {
         const expectedBytes = estimateTextureVramBytes(info.width, info.height, targetFormat, 1, parsed.layerCount);
         outData = new Uint8Array(expectedBytes);
-        const copyLen = Math.min(expectedBytes, rawSlice.byteLength);
-        if (copyLen > 0) outData.set(rawSlice.subarray(0, copyLen), 0);
+        const copyLen = Math.min(expectedBytes, payloadBytes.byteLength);
+        if (copyLen > 0) outData.set(payloadBytes.subarray(0, copyLen), 0);
       } else {
-        // 纯 JS RGBA8 无损兜底：保证老旧设备或无 ASTC 扩展环境 100% 不黑屏
         usedFallbackRgba8 = true;
-        const expectedBytes = info.width * info.height * 4 * parsed.layerCount;
-        outData = new Uint8Array(expectedBytes);
-        if (rawSlice.byteLength >= expectedBytes) {
-          outData.set(rawSlice.subarray(0, expectedBytes));
+        outData = new Uint8Array(expectedRgba8);
+        if (unpacked.ok && payloadBytes.byteLength >= expectedRgba8) {
+          outData.set(payloadBytes.subarray(0, expectedRgba8));
         } else {
-          // 若源负载为压缩态且无 WASM，填充确定性中性基底色/法线中性 (128,128,255,255) 防止黑屏
-          for (let i = 0; i < expectedBytes; i += 4) {
+          for (let i = 0; i < expectedRgba8; i += 4) {
             if (parsed.ftChannelLayout === 'normal_xy_linear' || parsed.ftChannelLayout === 'dual_normal_rg_ba_linear') {
-              outData[i + 0] = 128;
-              outData[i + 1] = 128;
+              outData[i] = 128; outData[i + 1] = 128;
               outData[i + 2] = parsed.ftChannelLayout === 'dual_normal_rg_ba_linear' ? 128 : 255;
               outData[i + 3] = parsed.ftChannelLayout === 'dual_normal_rg_ba_linear' ? 128 : 255;
             } else {
-              outData[i + 0] = 180;
-              outData[i + 1] = 176;
-              outData[i + 2] = 168;
-              outData[i + 3] = 255;
+              outData[i] = 180; outData[i + 1] = 176; outData[i + 2] = 168; outData[i + 3] = 255;
             }
           }
         }
@@ -583,8 +570,9 @@ export function createKtx2RuntimeTranscoder(options = {}) {
       astcBlockSize: parsed.astcBlockSize,
       levelCount: parsed.levelCount,
       decodedLevelRange: [minLevel, maxLevel],
-      targetFormat,
-      isBlockCompressed: isCompressedTarget,
+      targetFormat: effectiveCompressed ? targetFormat : GPU_TEXTURE_FORMATS.RGBA8_UNORM,
+      isBlockCompressed: effectiveCompressed,
+      unpackedSupercompression,
       channelLayout: parsed.ftChannelLayout,
       colorSpace: parsed.ftColorSpace,
       profile: parsed.ftProfile,

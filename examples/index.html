@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>FTEngine 全模块实机演示大厅（Demo Hub · 43 Demos）</title>
+  <title>FTEngine 全模块实机演示大厅（Demo Hub · 44 Demos）</title>
   <style>
     :root {
       color-scheme: dark;
@@ -139,13 +139,18 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.3.0.0 · 43 个实机 Demo · 纯净 13+1 Domain + Phase L3A 刚需三件套 &amp; 室内底光均匀修复</span>
+      <span class="badge">v0.3.2.0 · 44 个实机 Demo · 夜班 R1 收敛全清 7 项 P0 + L3B 三件套实机</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~63 · 纯净 13+1 Domain `v0.3.0.0` 全栈基线）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~64 · 纯净 13+1 Domain `v0.3.2.0` 全栈基线）</h2>
     <div class="grid">
+      <a class="card" href="./phase-l3b-save-i18n-anim-fsm-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">Phase L3B · SaveSystem 脏档自愈 + I18n/SDF 热切预热 + AnimationStateMachine</span><span class="ver">v0.3.2.0</span></div>
+        <p class="desc">真 WebGL2 实机验证 L3B 刚需三件套与夜班 R1 收敛成果：LocalizationManager 运行时热切中英并直调 SdfTextRenderer.prewarm()（1 DC 零缺字）、SaveSystem 破坏槽 0 自动隔离自愈恢复与旧裸档 v0.2.1.0 迁移、AnimationStateMachine 1D 混合/帧事件与 AnyState 瞬时打断。</p>
+        <div class="path">examples/phase-l3b-save-i18n-anim-fsm-demo.html</div>
+      </a>
       <a class="card" href="./phase-l3a-trail-hitstop-asset-demo.html" target="_blank">
-        <div class="card-top"><span class="card-title">Phase L3A · AssetManager + TrailRenderer 刀光弹道 + Hitstop/屏震 + 室内均匀底光修复</span><span class="ver">v0.3.0.0</span></div>
+        <div class="card-top"><span class="card-title">Phase L3A · AssetManager + TrailRenderer(breakStrip/HDR) + Hitstop/屏震 + 室内均匀底光修复</span><span class="ver">v0.3.2.0</span></div>
         <p class="desc">真 WebGL2 实机验证 Phase L3A 刚需三件套与上游真雷根治：双锚点挥砍刀光与朝相机 Billboard 弹道拖尾（固定缓冲零 GC + 移动端禁硬件加色 + ±100m 漂移无撕裂）、Hitstop 顿帧（0 伤冷铁 0ms 红线）与二阶阻尼 6-DOF 屏震、AssetManager 按 Tag 4 轮卸载 +0/+0，以及 ?mode=interior 全屏均匀 uInteriorBlend 室内底光验证。</p>
         <div class="path">examples/phase-l3a-trail-hitstop-asset-demo.html</div>
       </a>

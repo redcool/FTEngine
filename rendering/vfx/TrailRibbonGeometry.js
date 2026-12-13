@@ -30,6 +30,8 @@ export function createTrailRibbonRingBuffer(maxSamples = 32) {
     age: new Float32Array(cap),
     lifetime: new Float32Array(cap),
     width: new Float32Array(cap),
+    breaks: new Uint8Array(cap), // 1 表示该采样点前有 breakStrip() 断带标记，防连斩产生鬼丝
+    pendingBreak: false,
   };
 }
 
@@ -75,6 +77,17 @@ export function createTrailMeshBuffers(maxSamples = 32) {
 export function clearTrailRibbonRingBuffer(ring) {
   ring.head = 0;
   ring.count = 0;
+  ring.pendingBreak = false;
+  if (ring.breaks) ring.breaks.fill(0);
+}
+
+/**
+ * 标记丝带断带（下一次写入新采样点时不与上一段相连，彻底消除连斩/瞬移鬼丝）。
+ */
+export function markTrailRibbonBreak(ring) {
+  if (ring && ring.count > 0) {
+    ring.pendingBreak = true;
+  }
 }
 
 /**
@@ -103,7 +116,7 @@ export function pushTrailSample(
   const width = Math.max(0.005, sanitizeFinite(widthMeters, 0.25));
   const minDistSq = Math.max(0, sanitizeFinite(minDistanceMeters, 0.005)) ** 2;
 
-  if (ring.count > 0 && minDistSq > 0) {
+  if (ring.count > 0 && minDistSq > 0 && !ring.pendingBreak) {
     const h = ring.head;
     const drx = rx - ring.rootX[h];
     const dry = ry - ring.rootY[h];
@@ -141,6 +154,10 @@ export function pushTrailSample(
   ring.age[nextHead] = 0;
   ring.lifetime[nextHead] = life;
   ring.width[nextHead] = width;
+  if (ring.breaks) {
+    ring.breaks[nextHead] = ring.pendingBreak ? 1 : 0;
+  }
+  ring.pendingBreak = false;
   return true;
 }
 
@@ -323,8 +340,27 @@ export function buildTrailRibbonVerticesInto(ring, cameraPos, options, outBuffer
     alphas[vBase + 1] = alpha;
   }
 
+  // 仅对未断带（breaks === 0）的相邻采样写入三角形索引，彻底消除 breakStrip() 后的连斩鬼丝
+  const indices = outBuffers.indices;
+  let indexCursor = 0;
+  for (let i = 0; i < count - 1; i += 1) {
+    const newerSlot = (ring.head - i + cap) % cap;
+    if (ring.breaks && ring.breaks[newerSlot] === 1) continue;
+    const v0 = i * 2;
+    const v1 = v0 + 1;
+    const v2 = v0 + 2;
+    const v3 = v0 + 3;
+    indices[indexCursor] = v0;
+    indices[indexCursor + 1] = v1;
+    indices[indexCursor + 2] = v2;
+    indices[indexCursor + 3] = v2;
+    indices[indexCursor + 4] = v1;
+    indices[indexCursor + 5] = v3;
+    indexCursor += 6;
+  }
+
   outBuffers.activeSampleCount = count;
   outBuffers.vertexCount = count * 2;
-  outBuffers.indexCount = (count - 1) * 6;
+  outBuffers.indexCount = indexCursor;
   return outBuffers;
 }

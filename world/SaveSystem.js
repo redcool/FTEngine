@@ -8,8 +8,9 @@
 import { createSchemaMigrator } from '../core/SchemaMigration.js';
 import {
   buildSaveEnvelope,
-  createMemoryStorageAdapter,
+  createAutoStorageAdapter,
   extractSlotMetadata,
+  normalizeSaveSchemaVersion,
   verifySaveEnvelope,
 } from './save-system/SaveChecksumAndStorage.js';
 
@@ -31,6 +32,10 @@ function normalizeSlotId(slotId) {
 export function createSaveSystem(options = {}) {
   const namespace = String(options.namespace || 'ft_game').trim() || 'ft_game';
   const maxManualSlots = Math.max(1, Math.trunc(Number(options.maxManualSlots) || 4));
+  const minStartVersion = Math.max(0, Math.trunc(Number(options.minStartVersion ?? 0) || 0));
+  const versionNormalizer = typeof options.versionNormalizer === 'function' ? options.versionNormalizer : null;
+  const enableBackupSnapshot = options.enableBackupSnapshot !== false;
+  const maxQuarantineEntries = Math.max(0, Math.trunc(Number(options.maxQuarantineEntries ?? 2) || 0));
   const versionField = String(options.versionField || 'schemaVersion');
   const migrator =
     options.migrator ||
@@ -39,8 +44,17 @@ export function createSaveSystem(options = {}) {
       latestVersion: Math.max(1, Math.trunc(Number(options.latestVersion) || 1)),
       versionField,
     });
+  if (!options.migrator && options.migrations) {
+    const migList = Array.isArray(options.migrations)
+      ? options.migrations
+      : Object.entries(options.migrations).map(([v, migrate]) => ({ fromVersion: Number(v), toVersion: Number(v) + 1, migrate }));
+    for (const m of migList) if (m && typeof m.migrate === 'function') migrator.registerStep(m.fromVersion, m.toVersion ?? m.fromVersion + 1, m.migrate);
+  }
   const latestVersion = Math.max(1, Math.trunc(Number(options.latestVersion ?? migrator.latestVersion) || 1));
-  const storageAdapter = options.storageAdapter || createMemoryStorageAdapter();
+  const storageAdapter =
+    options.storageAdapter ||
+    options.storage ||
+    createAutoStorageAdapter({ storageMode: options.storageMode || 'auto', storageObj: options.storageObj || null });
   const defaultPayloadFactory =
     typeof options.defaultPayloadFactory === 'function'
       ? options.defaultPayloadFactory
@@ -59,15 +73,9 @@ export function createSaveSystem(options = {}) {
   const backupPrefix = `${namespace}:last_good:`;
   const quarantinePrefix = `${namespace}:corrupt_backup:`;
 
-  function makeSlotKey(slotId) {
-    return `${slotPrefix}${slotId}`;
-  }
-  function makeBackupKey(slotId) {
-    return `${backupPrefix}${slotId}`;
-  }
-  function makeQuarantineKey(slotId, ts) {
-    return `${quarantinePrefix}${slotId}:${ts}`;
-  }
+  const makeSlotKey = (slotId) => `${slotPrefix}${slotId}`;
+  const makeBackupKey = (slotId) => `${backupPrefix}${slotId}`;
+  const makeQuarantineKey = (slotId, ts) => `${quarantinePrefix}${slotId}:${ts}`;
 
   function buildDefaultPayload() {
     const fb = defaultPayloadFactory();
@@ -77,12 +85,34 @@ export function createSaveSystem(options = {}) {
     return fb;
   }
 
+  function validateManualSlotRange(slotId) {
+    const id = normalizeSlotId(slotId);
+    const m = id.match(/^slot_(\d+)$/);
+    if (m) {
+      const idx = Number(m[1]);
+      if (idx >= maxManualSlots) {
+        throw new Error(`存档槽位越界: ${id} 超出 maxManualSlots=${maxManualSlots}`);
+      }
+    }
+    return id;
+  }
+
+  async function pruneQuarantineKeys(keepCount = maxQuarantineEntries) {
+    const qKeys = await storageAdapter.listKeys(quarantinePrefix);
+    if (qKeys.length <= keepCount) return 0;
+    const removeCount = qKeys.length - keepCount;
+    for (let i = 0; i < removeCount; i += 1) {
+      await storageAdapter.removeItem(qKeys[i]);
+    }
+    return removeCount;
+  }
+
   function applySchemaMigration(envelope) {
     const payload = { ...envelope.payload };
-    const startVer = Math.max(
-      1,
-      Math.trunc(Number(payload[versionField] ?? envelope.schemaVersion ?? 1))
-    );
+    const startVer = normalizeSaveSchemaVersion(payload[versionField] ?? envelope.schemaVersion ?? minStartVersion, {
+      minStartVersion,
+      versionNormalizer,
+    });
     payload[versionField] = startVer;
 
     if (startVer === latestVersion) {
@@ -118,6 +148,7 @@ export function createSaveSystem(options = {}) {
         qKey,
         JSON.stringify({ slotId, quarantinedAtMs: ts, reason, raw: String(rawText ?? '') })
       );
+      await pruneQuarantineKeys(maxQuarantineEntries);
     } catch {}
     if (eventBus && typeof eventBus.emit === 'function') {
       eventBus.emit('save:slot_quarantined', { slotId, quarantineKey: qKey, reason });
@@ -126,19 +157,20 @@ export function createSaveSystem(options = {}) {
   }
 
   /**
-   * 写入指定存档槽（写入前自动将旧版完好存档留存至 last_good 备援槽，确保写中断/篡改后可无损回滚）。
+   * 写入指定存档槽（校验 maxManualSlots；支持 enableBackupSnapshot 与 QuotaExceededError 自动清理隔离备份重试）。
    */
   async function saveSlot(slotId, payload, meta = {}) {
     if (disposed) throw new Error('SaveSystem 已销毁');
-    const id = normalizeSlotId(slotId);
+    const id = validateManualSlotRange(slotId);
     const key = makeSlotKey(id);
 
-    // 若当前槽已有完整完好存档，先同步备份至 last_good 备援槽
-    const prevRaw = await storageAdapter.getItem(key);
-    if (typeof prevRaw === 'string' && prevRaw.length > 0) {
-      const prevCheck = verifySaveEnvelope(prevRaw);
-      if (prevCheck.ok) {
-        await storageAdapter.setItem(makeBackupKey(id), prevRaw);
+    if (enableBackupSnapshot) {
+      const prevRaw = await storageAdapter.getItem(key);
+      if (typeof prevRaw === 'string' && prevRaw.length > 0) {
+        const prevCheck = verifySaveEnvelope(prevRaw);
+        if (prevCheck.ok) {
+          await storageAdapter.setItem(makeBackupKey(id), prevRaw);
+        }
       }
     }
 
@@ -149,15 +181,30 @@ export function createSaveSystem(options = {}) {
 
     const envelope = buildSaveEnvelope({
       slotId: id,
-      schemaVersion: safePayload[versionField],
+      schemaVersion: normalizeSaveSchemaVersion(safePayload[versionField], { minStartVersion, versionNormalizer }),
       payload: safePayload,
       summary: meta.summary ?? null,
       playTimeSeconds: meta.playTimeSeconds ?? 0,
       label: meta.label ?? (id === DEFAULT_AUTOSAVE_SLOT ? 'Autosave' : id),
       savedAtMs: meta.savedAtMs ?? nowFn(),
+      minStartVersion,
     });
     const serialized = JSON.stringify(envelope);
-    const writeRes = await storageAdapter.setItem(key, serialized);
+    let writeRes;
+    try {
+      writeRes = await storageAdapter.setItem(key, serialized);
+    } catch (err) {
+      if (err?.name === 'QuotaExceededError' || err?.code === 22) {
+        writeRes = { ok: false, quotaExceeded: true };
+      } else {
+        throw err;
+      }
+    }
+    let quotaPrunedCount = 0;
+    if (writeRes?.quotaExceeded) {
+      quotaPrunedCount = await pruneQuarantineKeys(0);
+      writeRes = await storageAdapter.setItem(key, serialized);
+    }
     saveCount += 1;
 
     if (eventBus && typeof eventBus.emit === 'function') {
@@ -172,6 +219,7 @@ export function createSaveSystem(options = {}) {
     return {
       ok: writeRes?.ok !== false,
       quotaExceeded: Boolean(writeRes?.quotaExceeded),
+      quotaPrunedCount,
       slotId: id,
       checksum: envelope.checksum,
       savedAtMs: envelope.savedAtMs,
@@ -341,33 +389,42 @@ export function createSaveSystem(options = {}) {
     return { ok: saved.ok, imported: true, migrated: mig.migrated, slotId: id, checksum: saved.checksum };
   }
 
+  /**
+   * 无损导入线上旧版裸 JSON 存档（如 RPG ft_rpg_save_v1，自动归一化版本字符串并通过 SchemaMigration 升级入槽）。
+   */
+  async function importLegacyRawPayload(slotId, rawJsonOrObj, meta = {}) {
+    const id = validateManualSlotRange(slotId);
+    let parsedObj = null;
+    if (typeof rawJsonOrObj === 'string') {
+      try { parsedObj = JSON.parse(rawJsonOrObj); } catch { return { ok: false, imported: false, reason: 'legacy_json_parse_error' }; }
+    } else if (rawJsonOrObj && typeof rawJsonOrObj === 'object' && !Array.isArray(rawJsonOrObj)) {
+      parsedObj = { ...rawJsonOrObj };
+    }
+    if (!parsedObj || typeof parsedObj !== 'object' || Array.isArray(parsedObj)) {
+      return { ok: false, imported: false, reason: 'legacy_payload_not_object' };
+    }
+    const rawVer = parsedObj[versionField] ?? parsedObj.version ?? parsedObj.saveVersion ?? minStartVersion;
+    const normVer = normalizeSaveSchemaVersion(rawVer, { minStartVersion, versionNormalizer });
+    const mig = applySchemaMigration({ schemaVersion: normVer, payload: { ...parsedObj, [versionField]: normVer } });
+    if (!mig.ok) return { ok: false, imported: false, reason: mig.error };
+    const saved = await saveSlot(id, mig.data, {
+      label: meta.label ?? 'Legacy Imported', summary: meta.summary ?? null,
+      playTimeSeconds: meta.playTimeSeconds ?? Number(parsedObj.playTimeSeconds || 0),
+    });
+    return { ok: saved.ok, imported: true, migrated: mig.migrated, fromVersion: mig.fromVersion, toVersion: mig.toVersion, slotId: id, checksum: saved.checksum, data: mig.data };
+  }
+
   function getDiagnostics() {
     return {
-      namespace,
-      maxManualSlots,
-      latestVersion,
-      storageName: storageAdapter.name || 'custom',
-      saveCount,
-      loadCount,
-      quarantineCount,
-      migrationCount,
-      backupRecoveryCount,
-      disposed,
+      namespace, maxManualSlots, latestVersion, storageName: storageAdapter.name || 'custom',
+      saveCount, loadCount, quarantineCount, migrationCount, backupRecoveryCount, disposed,
     };
   }
 
   return {
-    saveSlot,
-    saveAutosave: (payload, meta = {}) => saveSlot(DEFAULT_AUTOSAVE_SLOT, payload, meta),
-    loadSlot,
-    loadAutosave: (opts = {}) => loadSlot(DEFAULT_AUTOSAVE_SLOT, opts),
-    deleteSlot,
-    listSlots,
-    exportJson,
-    importJson,
-    getDiagnostics,
-    dispose: () => {
-      disposed = true;
-    },
+    saveSlot, saveAutosave: (payload, meta = {}) => saveSlot(DEFAULT_AUTOSAVE_SLOT, payload, meta),
+    loadSlot, loadAutosave: (opts = {}) => loadSlot(DEFAULT_AUTOSAVE_SLOT, opts),
+    deleteSlot, listSlots, exportJson, importJson, importLegacyRawPayload,
+    getStorageAdapter: () => storageAdapter, getDiagnostics, dispose: () => { disposed = true; },
   };
 }

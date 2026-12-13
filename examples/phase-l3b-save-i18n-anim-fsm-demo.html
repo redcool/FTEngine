@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>Phase L3B · SaveSystem 脏档自愈 + I18n/SdfText 热切预热 + AnimationStateMachine（FTEngine v0.3.2.0）</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #0a101a; color: #e2e8f0;
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    #stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+    #hud {
+      position: fixed; top: 12px; left: 12px; max-width: min(440px, calc(100vw - 24px));
+      padding: 11px 13px; border-radius: 10px;
+      background: rgba(11, 18, 30, 0.88); border: 1px solid rgba(56, 189, 248, 0.42);
+      backdrop-filter: blur(6px); font-size: 11.5px; line-height: 1.48; z-index: 10;
+    }
+    #hud h1 {
+      margin: 0 0 6px; font-size: 13px; color: #38bdf8;
+      display: flex; justify-content: space-between; align-items: center; gap: 6px;
+    }
+    .tag {
+      font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; padding: 1px 6px;
+      border-radius: 5px; background: rgba(52, 211, 153, 0.16);
+      border: 1px solid rgba(52, 211, 153, 0.45); color: #34d399;
+    }
+    .sec-title { color: #fbbf24; font-weight: 600; margin: 7px 0 4px; font-size: 11px; }
+    .row { display: flex; flex-wrap: wrap; gap: 5px; margin: 4px 0; }
+    button {
+      cursor: pointer; padding: 4px 8px; border-radius: 6px;
+      border: 1px solid rgba(148, 163, 184, 0.35); background: rgba(24, 38, 58, 0.92);
+      color: #e2e8f0; font-size: 11px;
+    }
+    button:hover { border-color: #38bdf8; }
+    button.active { background: rgba(14, 116, 144, 0.75); border-color: #38bdf8; color: #f8fafc; }
+    #metrics {
+      font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; color: #cbd5e1;
+      white-space: pre-wrap; margin-top: 7px; padding-top: 7px;
+      border-top: 1px solid rgba(148, 163, 184, 0.22);
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="hud">
+    <h1>
+      <span>Phase L3B · SaveSystem + I18n/SDF + AnimFSM</span>
+      <span class="tag" id="verTag">v0.3.2.0</span>
+    </h1>
+    <div class="sec-title">1. I18n + SdfTextRenderer.prewarm() 运行时热切</div>
+    <div class="row">
+      <button id="btnZh" class="active">中文 (zh-CN)</button>
+      <button id="btnEn">English (en-US)</button>
+    </div>
+    <div class="sec-title">2. SaveSystem 脏档隔离自愈 &amp; 旧裸档迁移</div>
+    <div class="row">
+      <button id="btnSaveGood">写入正常槽0</button>
+      <button id="btnCorrupt">截断破坏槽0</button>
+      <button id="btnRecover">加载/自愈恢复</button>
+      <button id="btnLegacy">导入旧裸档 v0.2.1.0</button>
+    </div>
+    <div class="sec-title">3. AnimationStateMachine（1D 混合 + 帧事件 + AnyState 打断）</div>
+    <div class="row">
+      <button id="btnIdle">待机 IDLE</button>
+      <button id="btnRun" class="active">奔跑 RUN</button>
+      <button id="btnAttack">轻击 ATTACK</button>
+      <button id="btnHit">受击 AnyState</button>
+    </div>
+    <div id="metrics">初始化中...</div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { createFtWorldRenderPipeline } from '../index.js';
+    import { QUALITY_TIERS } from '../quality/index.js';
+    import { createSaveSystem } from '../world/index.js';
+    import { createLocalizationManager, SDF_TEXT_PRESETS } from '../ui/index.js';
+    import { createAnimationStateMachine, CONDITION_OPS } from '../animation/index.js';
+
+    const params = new URLSearchParams(window.location.search);
+    const initialLocale = params.get('locale') === 'en-US' ? 'en-US' : 'zh-CN';
+
+    const canvas = document.getElementById('stage');
+    const metricsEl = document.getElementById('metrics');
+    const verTagEl = document.getElementById('verTag');
+    const viewportW = Math.max(64, Math.round(window.innerWidth || 1280));
+    const viewportH = Math.max(64, Math.round(window.innerHeight || 800));
+
+    const renderer = new THREE.WebGLRenderer({
+      canvas, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: true,
+    });
+    renderer.setPixelRatio(1);
+    renderer.setSize(viewportW, viewportH, false);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x162436);
+
+    const camera = new THREE.PerspectiveCamera(48, viewportW / viewportH, 0.1, 160);
+    camera.position.set(1.2, 2.5, 6.2);
+    camera.lookAt(0.4, 1.55, -1.6);
+
+    const pipeline = createFtWorldRenderPipeline({
+      THREE, scene, canvas, renderer,
+      qualityTier: QUALITY_TIERS.HIGH,
+      attachProfilerToWindow: true,
+      drsOptions: { maxWidth: viewportW, maxHeight: viewportH, cssWidth: viewportW, cssHeight: viewportH },
+      sdfTextOptions: { enabled: true, maxGlyphInstances: 1024, outlineColor: [0.04, 0.06, 0.1] },
+    });
+    if (pipeline.terrainAndWater?.terrainMesh) pipeline.terrainAndWater.terrainMesh.visible = false;
+    if (pipeline.terrainAndWater?.waterMesh) pipeline.terrainAndWater.waterMesh.visible = false;
+
+    const runtimeVersion = pipeline.getDiagnostics().pipelineVersion || '0.3.2.0';
+    if (verTagEl) verTagEl.textContent = `v${runtimeVersion}`;
+    const sdfRenderer = pipeline.sdfTextRenderer;
+
+    // 灯光与舞台地板 / 路牌 / 可动角色
+    scene.add(new THREE.HemisphereLight(0xcbe2ff, 0x2d3748, 1.15));
+    const dirLight = new THREE.DirectionalLight(0xfff1dc, 1.85);
+    dirLight.position.set(8, 14, 10);
+    scene.add(dirLight);
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(40, 40),
+      new THREE.MeshStandardMaterial({ color: 0x273446, roughness: 0.88, metalness: 0.08 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    scene.add(floor);
+    scene.add(new THREE.GridHelper(24, 24, 0x38bdf8, 0x1e3248));
+
+    const signBackplate = new THREE.Mesh(
+      new THREE.BoxGeometry(3.8, 1.55, 0.12),
+      new THREE.MeshStandardMaterial({ color: 0x1e2c3e, roughness: 0.6, metalness: 0.35 })
+    );
+    signBackplate.position.set(-1.35, 2.0, -2.6);
+    scene.add(signBackplate);
+
+    // 3D 骨架代理角色（受 AnimationStateMachine 驱动）
+    const actorRoot = new THREE.Group();
+    actorRoot.position.set(1.65, 0, -1.5);
+    const torso = new THREE.Mesh(
+      new THREE.BoxGeometry(0.75, 1.15, 0.45),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.45, metalness: 0.35 })
+    );
+    torso.position.y = 1.45;
+    actorRoot.add(torso);
+    const head = new THREE.Mesh(
+      new THREE.SphereGeometry(0.28, 16, 16),
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 })
+    );
+    head.position.y = 2.3;
+    actorRoot.add(head);
+    const rightArmPivot = new THREE.Group();
+    rightArmPivot.position.set(0.54, 1.82, 0);
+    const blade = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.16, 1.55),
+      new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0x9a3412, emissiveIntensity: 0.6 })
+    );
+    blade.position.set(0, 0, 0.72);
+    rightArmPivot.add(blade);
+    actorRoot.add(rightArmPivot);
+    const leftLeg = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.85, 0.26),
+      new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.7 })
+    );
+    leftLeg.position.set(-0.2, 0.44, 0);
+    actorRoot.add(leftLeg);
+    const rightLeg = leftLeg.clone();
+    rightLeg.position.x = 0.2;
+    actorRoot.add(rightLeg);
+    scene.add(actorRoot);
+
+    // 1. I18n + SdfTextRenderer.prewarm() 实机联动
+    const i18n = createLocalizationManager({
+      locale: initialLocale,
+      fallbackLocale: 'zh-CN',
+      dictionaries: {
+        'zh-CN': {
+          sign_title: '钢骨哨站 · L3B 实机',
+          sign_sub: '热切双语零缺字 · Save自愈',
+          crit_label: '弱点暴击 -999!',
+          fsm_status: '状态: {state} | 事件: {ev}',
+        },
+        'en-US': {
+          sign_title: 'Steelbone Outpost · L3B',
+          sign_sub: 'Live SDF Prewarm & Self-Heal',
+          crit_label: 'WEAKPOINT -999!',
+          fsm_status: 'State: {state} | Ev: {ev}',
+        },
+      },
+    });
+
+    let lastPrewarmedCount = 0;
+    function refreshWorldSdfText(stateName = 'RUN', evName = 'none') {
+      const pre = i18n.prewarmSdfTextTarget(sdfRenderer, { maxGlyphs: 256 });
+      lastPrewarmedCount = pre.warmedCount;
+      sdfRenderer.upsertTextItem('sign_main', {
+        preset: SDF_TEXT_PRESETS.SIGNPOST,
+        text: `${i18n.t('sign_title')}\n${i18n.t('sign_sub')}`,
+        worldPosition: [-1.35, 2.02, -2.51],
+        fontSizeMeters: 0.22,
+        color: [0.96, 0.98, 1.0],
+        outlinePixels: 1.2,
+        emissiveBoost: 0.96,
+      });
+      sdfRenderer.upsertTextItem('dmg_pop', {
+        preset: SDF_TEXT_PRESETS.CRITICAL_HIT,
+        text: i18n.t('crit_label'),
+        worldPosition: [1.65, 3.02, -1.5],
+        fontSizeMeters: 0.22,
+        color: [1.0, 0.82, 0.3],
+        outlinePixels: 1.8,
+        emissiveBoost: 1.0,
+      });
+      sdfRenderer.upsertTextItem('fsm_tag', {
+        preset: SDF_TEXT_PRESETS.SIGNPOST,
+        text: i18n.t('fsm_status', { state: stateName, ev: evName }),
+        worldPosition: [1.65, 0.35, -0.55],
+        fontSizeMeters: 0.16,
+        color: [0.65, 0.95, 0.88],
+        outlinePixels: 1.2,
+        emissiveBoost: 0.95,
+      });
+    }
+
+    // 2. SaveSystem（storageMode: 'auto' + 脏档隔离恢复 + 旧裸档迁移）
+    const saveSys = createSaveSystem({
+      namespace: 'ft_demo_l3b_v0320',
+      latestVersion: 2,
+      minStartVersion: 0,
+      maxManualSlots: 4,
+      storageMode: 'auto',
+      enableBackupSnapshot: true,
+      maxQuarantineEntries: 2,
+      migrations: [
+        { fromVersion: 1, toVersion: 2, migrate: (d) => ({ ...d, hp: d.partyHp ?? d.hp ?? 100, migratedFromLegacy: true }) },
+      ],
+    });
+    let saveSummary = { lastOp: 'init', recovered: false, quarantined: 0, schemaVersion: 2, hp: 100 };
+
+    async function runSaveGood() {
+      await saveSys.saveSlot('slot_0', { hp: 92, locale: i18n.getLocale(), chapter: 'B04_OUTPOST' });
+      await saveSys.saveSlot('slot_0', { hp: 96, locale: i18n.getLocale(), chapter: 'B04_OUTPOST' });
+      const diag = saveSys.getDiagnostics();
+      saveSummary = { lastOp: 'save_ok', recovered: false, quarantined: diag.quarantineCount, schemaVersion: 2, hp: 96 };
+    }
+    async function runCorruptSlot0() {
+      const storage = saveSys.getStorageAdapter();
+      await storage.setItem('ft_demo_l3b_v0320:slot:slot_0', '{"schemaVersion":2,"payload":{"hp":BROKEN');
+      saveSummary.lastOp = 'corrupted_raw_json';
+    }
+    async function runRecoverSlot0() {
+      const res = await saveSys.loadSlot('slot_0');
+      const diag = saveSys.getDiagnostics();
+      saveSummary = {
+        lastOp: res.recoverySource === 'last_good_backup' ? 'self_healed_from_backup' : (res.ok ? 'load_ok' : res.reason),
+        recovered: Boolean(res.recovered),
+        quarantined: diag.quarantineCount,
+        schemaVersion: res.meta?.schemaVersion ?? 2,
+        hp: res.data?.hp ?? 0,
+      };
+    }
+    async function runImportLegacy() {
+      const res = await saveSys.importLegacyRawPayload('slot_1', { version: '0.2.1.0', partyHp: 88, gold: 420 });
+      saveSummary = {
+        lastOp: res.ok ? 'legacy_v0210_migrated' : res.reason,
+        recovered: false,
+        quarantined: saveSys.getDiagnostics().quarantineCount,
+        schemaVersion: res.toVersion ?? 2,
+        hp: res.data?.hp ?? 88,
+      };
+    }
+
+    // 首帧预跑一次完整「存盘 -> 破坏 -> 自愈恢复」链路，确保打开页面即可看到实测结果
+    await runSaveGood();
+    await runCorruptSlot0();
+    await runRecoverSlot0();
+
+    // 3. AnimationStateMachine（1D 混合 + 标准化帧事件 + AnyState 瞬时打断）
+    let lastEventName = 'none';
+    const fsm = createAnimationStateMachine({
+      initialState: 'LOCOMOTION',
+      initialParams: { speed: 0.72 },
+      states: [
+        {
+          id: 'LOCOMOTION', clip: 'run', loop: true, duration: 1.0,
+          blend1D: { param: 'speed', nodes: [{ threshold: 0, clip: 'idle' }, { threshold: 0.45, clip: 'walk' }, { threshold: 1, clip: 'run' }] },
+        },
+        {
+          id: 'ATTACK_LIGHT', clip: 'attack_light', loop: false, duration: 0.75, autoExitOnFinish: 'LOCOMOTION',
+          events: [
+            { name: 'hitbox_on', time: 0.25 },
+            { name: 'vfx_slash', time: 0.45 },
+            { name: 'hitbox_off', time: 0.72 },
+          ],
+        },
+        { id: 'HIT_REACT', clip: 'hit_react', loop: false, duration: 0.45, autoExitOnFinish: 'LOCOMOTION' },
+      ],
+      transitions: [
+        { from: 'LOCOMOTION', to: 'ATTACK_LIGHT', priority: 10, conditions: [{ param: 'attack', op: CONDITION_OPS.TRIGGER }] },
+      ],
+      anyStateTransitions: [
+        { to: 'HIT_REACT', priority: 100, allowSelf: true, conditions: [{ param: 'hit', op: CONDITION_OPS.TRIGGER }] },
+      ],
+    });
+
+    refreshWorldSdfText('LOCOMOTION', lastEventName);
+
+    // 按钮交互
+    const btnZh = document.getElementById('btnZh');
+    const btnEn = document.getElementById('btnEn');
+    btnZh.addEventListener('click', () => {
+      i18n.setLocale('zh-CN', { prewarmTarget: sdfRenderer });
+      btnZh.classList.add('active'); btnEn.classList.remove('active');
+      refreshWorldSdfText(fsm.getCurrentStateId(), lastEventName);
+    });
+    btnEn.addEventListener('click', () => {
+      i18n.setLocale('en-US', { prewarmTarget: sdfRenderer });
+      btnEn.classList.add('active'); btnZh.classList.remove('active');
+      refreshWorldSdfText(fsm.getCurrentStateId(), lastEventName);
+    });
+    document.getElementById('btnSaveGood').addEventListener('click', runSaveGood);
+    document.getElementById('btnCorrupt').addEventListener('click', runCorruptSlot0);
+    document.getElementById('btnRecover').addEventListener('click', runRecoverSlot0);
+    document.getElementById('btnLegacy').addEventListener('click', runImportLegacy);
+    document.getElementById('btnIdle').addEventListener('click', () => fsm.setParam('speed', 0.0));
+    document.getElementById('btnRun').addEventListener('click', () => fsm.setParam('speed', 0.85));
+    document.getElementById('btnAttack').addEventListener('click', () => fsm.setTrigger('attack'));
+    document.getElementById('btnHit').addEventListener('click', () => fsm.setTrigger('hit'));
+
+    let lastTs = performance.now();
+    let frameCount = 0;
+    let simTime = 0;
+
+    function tick(now) {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      frameCount += 1;
+      simTime += dt;
+
+      const fsmOut = fsm.evaluate(dt);
+      if (fsmOut.eventCount > 0) {
+        lastEventName = fsmOut.events[fsmOut.eventCount - 1];
+      }
+      const st = fsmOut.stateId;
+      const nt = fsmOut.normalizedTime;
+      if (st === 'ATTACK_LIGHT') {
+        rightArmPivot.rotation.x = -Math.sin(nt * Math.PI) * 1.9;
+        torso.rotation.y = Math.sin(nt * Math.PI) * 0.45;
+      } else if (st === 'HIT_REACT') {
+        torso.rotation.x = -Math.sin(nt * Math.PI) * 0.35;
+        rightArmPivot.rotation.x = 0.25;
+      } else {
+        const spd = fsm.getParam('speed') || 0;
+        const swing = Math.sin(simTime * (3 + spd * 8)) * (0.1 + spd * 0.65);
+        leftLeg.rotation.x = swing;
+        rightLeg.rotation.x = -swing;
+        rightArmPivot.rotation.x = -swing * 0.55;
+        torso.rotation.x = 0;
+        torso.rotation.y = Math.sin(simTime * 1.4) * 0.12;
+      }
+
+      if (frameCount % 20 === 0) {
+        refreshWorldSdfText(st, lastEventName);
+      }
+
+      pipeline.update(dt, { isInterior: false, camera });
+      pipeline.render(scene, camera);
+
+      if (frameCount % 12 === 0 || frameCount === 2) {
+        const sdfDiag = sdfRenderer.getDiagnostics();
+        const i18nDiag = i18n.getDiagnostics();
+        metricsEl.textContent = [
+          `Version: v${runtimeVersion} | Locale: ${i18nDiag.activeLocale} | Prewarmed: ${lastPrewarmedCount} | SDF DC=${sdfDiag.drawCalls} Glyphs=${sdfDiag.activeInstanceCount}`,
+          `SaveSystem: op=${saveSummary.lastOp} | recovered=${saveSummary.recovered} | quarantined=${saveSummary.quarantined} | hp=${saveSummary.hp}`,
+          `AnimFSM: state=${st} normT=${nt.toFixed(2)} fadeW=${fsmOut.fadeWeight.toFixed(2)} lastEv=${lastEventName}`,
+          `WebGL2 Memory: geometries=${renderer.info.memory.geometries} textures=${renderer.info.memory.textures}`,
+        ].join('\n');
+
+        window.__phaseL3bState = {
+          version: runtimeVersion,
+          frameCount,
+          locale: i18nDiag.activeLocale,
+          prewarmedCount: lastPrewarmedCount,
+          sdfDrawCalls: sdfDiag.drawCalls,
+          sdfActiveGlyphs: sdfDiag.activeInstanceCount,
+          save: saveSummary,
+          fsmState: st,
+          lastEventName,
+        };
+      }
+
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

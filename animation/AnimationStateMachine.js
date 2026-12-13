@@ -24,7 +24,9 @@ export function createAnimationStateMachineOutSlot(maxEventsPerFrame = 8) {
     stateId: '',
     previousStateId: '',
     clipName: '',
+    previousClipName: '',
     crossFadeSeconds: 0.16,
+    fadeWeight: 1,
     normalizedTime: 0,
     stateTimeSeconds: 0,
     speed: 1,
@@ -74,6 +76,9 @@ function normalizeStateDef(rawState) {
     clip: String(rawState.clip || id),
     duration: Math.max(0.016, sanitizeFinite(rawState.duration, 1.0)),
     loop: rawState.loop !== false,
+    clampAtEnd: rawState.clampAtEnd !== undefined ? Boolean(rawState.clampAtEnd) : rawState.loop === false,
+    blockAnyState: Boolean(rawState.blockAnyState),
+    autoExitOnFinish: rawState.autoExitOnFinish ? String(rawState.autoExitOnFinish) : '',
     speed: Math.max(0.05, sanitizeFinite(rawState.speed, 1.0)),
     cooldownSeconds: Math.max(0, sanitizeFinite(rawState.cooldownSeconds, 0)),
     events,
@@ -81,7 +86,7 @@ function normalizeStateDef(rawState) {
   };
 }
 
-function normalizeTransitionDef(rawTr, defaultCrossFade, orderIndex) {
+function normalizeTransitionDef(rawTr, defaultCrossFade, orderIndex, isAnyState = false) {
   return {
     from: rawTr.from ? String(rawTr.from) : '*',
     to: String(rawTr.to || ''),
@@ -93,6 +98,8 @@ function normalizeTransitionDef(rawTr, defaultCrossFade, orderIndex) {
     exitTimeEnd: clampScalar(sanitizeFinite(rawTr.exitTimeEnd, 1.0), 0, 1),
     minStateTimeSeconds: Math.max(0, sanitizeFinite(rawTr.minStateTimeSeconds, 0)),
     cooldownSeconds: Math.max(0, sanitizeFinite(rawTr.cooldownSeconds, 0)),
+    ignoreCooldown: rawTr.ignoreCooldown !== undefined ? Boolean(rawTr.ignoreCooldown) : isAnyState,
+    bypassBlockAnyState: Boolean(rawTr.bypassBlockAnyState),
     allowSelf: Boolean(rawTr.allowSelf),
     reason: String(rawTr.reason || `${rawTr.from || 'any'}->${rawTr.to || ''}`),
     conditions: Array.isArray(rawTr.conditions) ? rawTr.conditions.map((c) => ({ ...c })) : [],
@@ -135,9 +142,10 @@ export function createAnimationStateMachine(config = {}) {
 
   const allRawTr = Array.isArray(config.transitions) ? config.transitions : [];
   for (let i = 0; i < allRawTr.length; i += 1) {
-    const tr = normalizeTransitionDef(allRawTr[i], defaultCrossFade, i);
+    const isAny = !allRawTr[i].from || allRawTr[i].from === '*' || allRawTr[i].from === 'ANY';
+    const tr = normalizeTransitionDef(allRawTr[i], defaultCrossFade, i, isAny);
     if (!stateMap.has(tr.to)) continue;
-    if (tr.from === '*' || tr.from === 'ANY') {
+    if (isAny) {
       anyStateTransitions.push(tr);
     } else if (stateMap.has(tr.from)) {
       let list = transitionsByState.get(tr.from);
@@ -154,7 +162,8 @@ export function createAnimationStateMachine(config = {}) {
     const tr = normalizeTransitionDef(
       { ...rawAny[i], from: '*' },
       defaultCrossFade,
-      allRawTr.length + i
+      allRawTr.length + i,
+      true
     );
     if (stateMap.has(tr.to)) anyStateTransitions.push(tr);
   }
@@ -174,6 +183,7 @@ export function createAnimationStateMachine(config = {}) {
 
   let currentState = stateMap.get(initialStateId);
   let previousStateId = initialStateId;
+  let previousClipName = currentState.clip;
   let stateTimeSeconds = 0;
   let normalizedTime = 0;
   let simClockSeconds = 0;
@@ -184,6 +194,7 @@ export function createAnimationStateMachine(config = {}) {
 
   function applyStateSwitch(nextState, crossFadeSeconds, reason, cooldownSeconds) {
     previousStateId = currentState.id;
+    previousClipName = currentState.clip;
     currentState = nextState;
     stateTimeSeconds = 0;
     normalizedTime = 0;
@@ -207,17 +218,35 @@ export function createAnimationStateMachine(config = {}) {
     let transitioned = false;
     let transitionReason = '';
 
-    // 1. 优先评估 anyState 紧急打断（受击 / 死亡等高优转换），其次评估当前状态出边转换
-    let chosen = selectBestTransition(
-      anyStateTransitions,
-      currentState.id,
-      normalizedTime,
-      stateTimeSeconds,
-      cooldownExpiryMap,
-      simClockSeconds,
-      params,
-      triggers
-    );
+    // 1. 优先评估 anyState 紧急打断（遵守 blockAnyState 霸体/死亡保护，unless bypassBlockAnyState），其次评估当前状态出边转换
+    let chosen = null;
+    if (!currentState.blockAnyState) {
+      chosen = selectBestTransition(
+        anyStateTransitions,
+        currentState.id,
+        normalizedTime,
+        stateTimeSeconds,
+        cooldownExpiryMap,
+        simClockSeconds,
+        params,
+        triggers
+      );
+    } else {
+      for (let i = 0; i < anyStateTransitions.length; i += 1) {
+        if (!anyStateTransitions[i].bypassBlockAnyState) continue;
+        const cand = selectBestTransition(
+          [anyStateTransitions[i]],
+          currentState.id,
+          normalizedTime,
+          stateTimeSeconds,
+          cooldownExpiryMap,
+          simClockSeconds,
+          params,
+          triggers
+        );
+        if (cand) { chosen = cand; break; }
+      }
+    }
     if (!chosen) {
       const outgoing = transitionsByState.get(currentState.id);
       chosen = selectBestTransition(
@@ -261,7 +290,7 @@ export function createAnimationStateMachine(config = {}) {
     } else {
       const rawNorm = stateTimeSeconds / currentState.duration;
       if (rawNorm >= 1.0) {
-        normalizedTime = 1.0;
+        normalizedTime = currentState.clampAtEnd ? 1.0 : rawNorm;
         isOneShotFinished = true;
       } else {
         normalizedTime = rawNorm;
@@ -271,7 +300,7 @@ export function createAnimationStateMachine(config = {}) {
     const eventCount = collectNormalizedEventsInto(
       currentState.events,
       prevNorm,
-      normalizedTime,
+      Math.min(1.0, normalizedTime),
       wrappedLoops,
       isEntryFrame,
       out.events,
@@ -280,11 +309,21 @@ export function createAnimationStateMachine(config = {}) {
     isEntryFrame = false;
     totalEventsFired += eventCount;
 
-    // 3. 原地写回输出槽与 1D 混合权重
+    // autoExitOnFinish：一次性动作播完自动退回指定状态（先结算末帧事件再切回）
+    if (isOneShotFinished && currentState.autoExitOnFinish && stateMap.has(currentState.autoExitOnFinish)) {
+      const autoTarget = stateMap.get(currentState.autoExitOnFinish);
+      transitionReason = applyStateSwitch(autoTarget, defaultCrossFade, `autoExit->${autoTarget.id}`, 0);
+      transitioned = true;
+      isOneShotFinished = false;
+    }
+
+    // 3. 原地写回输出槽与 1D 混合权重 + 平滑 fadeWeight
     out.stateId = currentState.id;
     out.previousStateId = previousStateId;
     out.clipName = currentState.clip;
+    out.previousClipName = previousClipName;
     out.crossFadeSeconds = lastCrossFade;
+    out.fadeWeight = lastCrossFade > 1e-4 ? clampScalar(stateTimeSeconds / lastCrossFade, 0, 1) : 1.0;
     out.normalizedTime = normalizedTime;
     out.stateTimeSeconds = stateTimeSeconds;
     out.speed = currentState.speed;
@@ -357,21 +396,38 @@ export function createAnimationStateMachine(config = {}) {
 }
 
 /**
- * 轻量化桥接器：将 AnimationStateMachine.evaluate() 输出直驱 HumanoidAnimationClipPlayer 或 BipedalMechAnimator。
+ * 轻量化桥接器：将 AnimationStateMachine.evaluate() 输出直驱 HumanoidAnimationClipPlayer / MultiClipBlendTree / BipedalMechAnimator。
  */
 export function applyStateMachineOutputToClipPlayer(output, clipPlayer, dtSeconds, motionInput = null) {
   if (!output || !clipPlayer) return null;
+  if (typeof clipPlayer.setBlendWeights === 'function' && output.blendClipA) {
+    clipPlayer.setBlendWeights(output.blendClipA, output.blendWeightA, output.blendClipB, output.blendWeightB);
+  }
   if (output.transitioned) {
     if (!output.loop && typeof clipPlayer.playOneShotAction === 'function') {
-      clipPlayer.playOneShotAction(output.clipName, {
-        fadeSeconds: output.crossFadeSeconds,
-      });
+      clipPlayer.playOneShotAction(output.clipName, { fadeSeconds: output.crossFadeSeconds });
     } else if (typeof clipPlayer.playState === 'function') {
       clipPlayer.playState(output.clipName, output.crossFadeSeconds);
+    } else if (typeof clipPlayer.triggerCombatAction === 'function' && !output.loop) {
+      clipPlayer.triggerCombatAction(output.clipName);
     }
   }
   if (typeof clipPlayer.update === 'function') {
     return clipPlayer.update(dtSeconds, motionInput || undefined);
+  }
+  return null;
+}
+
+/**
+ * 轻量化机甲直驱桥：将状态机事件与非循环动作同步至 BipedalMechAnimator。
+ */
+export function applyStateMachineOutputToMechAnimator(output, mechAnimator, dtSeconds, motionInput = null) {
+  if (!output || !mechAnimator) return null;
+  if (output.transitioned && !output.loop && typeof mechAnimator.triggerCombatAction === 'function') {
+    mechAnimator.triggerCombatAction(output.clipName);
+  }
+  if (typeof mechAnimator.update === 'function') {
+    return mechAnimator.update(dtSeconds, motionInput || undefined);
   }
   return null;
 }

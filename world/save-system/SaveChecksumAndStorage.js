@@ -63,7 +63,33 @@ export function computePayloadChecksum(payload) {
 }
 
 /**
- * 封装带元数据与校验和的存档信封。
+ * 归一化旧存档版本号（支持 0、整数或版本字符串如 '0.2.1.0' -> 1，以及自定义钩子）。
+ */
+export function normalizeSaveSchemaVersion(rawVersion, { minStartVersion = 0, versionNormalizer = null } = {}) {
+  const floor = Math.max(0, Math.trunc(Number(minStartVersion) || 0));
+  if (typeof versionNormalizer === 'function') {
+    const mapped = Number(versionNormalizer(rawVersion));
+    if (Number.isFinite(mapped)) return Math.max(floor, Math.trunc(mapped));
+  }
+  if (typeof rawVersion === 'number' && Number.isFinite(rawVersion)) {
+    return Math.max(floor, Math.trunc(rawVersion));
+  }
+  if (typeof rawVersion === 'string') {
+    const trimmed = rawVersion.trim();
+    if (/^\d+$/.test(trimmed)) return Math.max(floor, Number(trimmed));
+    // 如 '0.2.1.0' 或 'v0.2.6.0' -> 提取主/次版本号归约至 >= 1
+    if (/^v?\d+\.\d+/i.test(trimmed)) {
+      const m = trimmed.match(/^v?(\d+)\.(\d+)/i);
+      const major = Number(m[1]) || 0;
+      const minor = Number(m[2]) || 0;
+      return Math.max(floor, major > 0 ? major : minor > 0 ? 1 : floor);
+    }
+  }
+  return floor;
+}
+
+/**
+ * 封装带元数据与校验和的存档信封（支持 minStartVersion=0 兼容旧档）。
  */
 export function buildSaveEnvelope({
   slotId,
@@ -73,8 +99,9 @@ export function buildSaveEnvelope({
   playTimeSeconds = 0,
   label = '',
   savedAtMs = Date.now(),
+  minStartVersion = 0,
 }) {
-  const safeVersion = Math.max(1, Math.trunc(Number(schemaVersion) || 1));
+  const safeVersion = normalizeSaveSchemaVersion(schemaVersion, { minStartVersion });
   const safePlayTime = Math.max(0, Number(playTimeSeconds) || 0);
   const safeSavedAt = Number.isFinite(Number(savedAtMs)) ? Math.trunc(Number(savedAtMs)) : Date.now();
   const safePayload = payload && typeof payload === 'object' ? payload : {};
@@ -143,7 +170,7 @@ export function extractSlotMetadata(envelope) {
   if (!envelope || typeof envelope !== 'object') return null;
   return {
     slotId: String(envelope.slotId || ''),
-    schemaVersion: Math.max(1, Math.trunc(Number(envelope.schemaVersion) || 1)),
+    schemaVersion: Math.max(0, Math.trunc(Number(envelope.schemaVersion) || 0)),
     savedAtMs: Number(envelope.savedAtMs) || 0,
     playTimeSeconds: Number(envelope.playTimeSeconds) || 0,
     label: String(envelope.label || ''),
@@ -241,4 +268,17 @@ export function createLocalStorageAdapter({ storageObj = null } = {}) {
       return Array.from(set).sort();
     },
   };
+}
+
+/**
+ * 按运行环境自动选择存储适配器：'auto' 优先浏览器 localStorage，Node/无头自动回退 MemoryStorageAdapter。
+ */
+export function createAutoStorageAdapter({ storageMode = 'auto', storageObj = null } = {}) {
+  const mode = String(storageMode || 'auto').toLowerCase();
+  if (mode === 'memory') return createMemoryStorageAdapter();
+  if (mode === 'localstorage' || mode === 'local_storage') return createLocalStorageAdapter({ storageObj });
+  if (storageObj || (typeof globalThis !== 'undefined' && globalThis.localStorage)) {
+    return createLocalStorageAdapter({ storageObj });
+  }
+  return createMemoryStorageAdapter();
 }

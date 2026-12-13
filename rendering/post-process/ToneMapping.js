@@ -4,6 +4,8 @@ import {
   GLSL300_COMMON_LUMA_SMOOTHSTEP_SNIPPET,
   evaluateLumaRec709Cpu,
 } from '../common/ShaderLibTools.js';
+import { parseKtx2HeaderAndMetadata } from '../pbr/Ktx2RuntimeTranscoder.js';
+import { unpackKtx2LevelPayload } from '../pbr/Ktx2ZlibInflateUnit.js';
 // 核心能力：
 //   1. 支持 ACESFilm / GTTone（Uchimura 2017 废土暖色调默认推荐，高亮不偏黄发灰）/ Lottes（AMD）三档算子；
 //   2. 零额外 Pass、零额外 RT 并入 256×16 3D Strip LUT ColorGrading（锁定 CLAMP_TO_EDGE + LINEAR、无 Mip、AF=1，归属独立 Post Pass 不挤占 Forward 16 槽）；
@@ -324,20 +326,19 @@ export async function resolveColorGradingLutResource(
   try {
     const res = await fetcher(url);
     if (res && res.ok) {
-      const arrayBuffer = typeof res.arrayBuffer === 'function' ? await res.arrayBuffer() : null;
-      const proc = generateProceduralStripLut256x16(preset);
-      return {
-        presetId: preset.id,
-        source: 'shared_assets_ktx2',
-        networkFetched: true,
-        url,
-        ktx2ByteLength: arrayBuffer ? arrayBuffer.byteLength : 0,
-        ...proc,
-      };
+      const ab = typeof res.arrayBuffer === 'function' ? await res.arrayBuffer() : null;
+      if (ab && ab.byteLength >= 80) {
+        const p = parseKtx2HeaderAndMetadata(ab);
+        const lv0 = p.levels[0];
+        const src = new Uint8Array(ab);
+        const raw = lv0 && lv0.byteOffset + lv0.byteLength <= src.byteLength ? src.subarray(lv0.byteOffset, lv0.byteOffset + lv0.byteLength) : new Uint8Array(0);
+        const unp = unpackKtx2LevelPayload(raw, p, 256 * 16 * 4);
+        if (unp.ok && p.pixelWidth === 256 && p.pixelHeight === 16 && unp.bytes.byteLength >= 16384) {
+          return { presetId: preset.id, source: 'shared_assets_ktx2', networkFetched: true, url, ktx2ByteLength: ab.byteLength, width: 256, height: 16, data: new Uint8Array(unp.bytes.subarray(0, 16384)), byteLength: 16384 };
+        }
+      }
     }
-  } catch {
-    // 网络不可达时静默回退程序化 LUT，绝不抛 404 异常阻断渲染
-  }
+  } catch {}
   const proc = generateProceduralStripLut256x16(preset);
   return {
     presetId: preset.id,

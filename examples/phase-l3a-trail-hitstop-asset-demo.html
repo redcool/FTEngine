@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
   <link rel="icon" href="data:," />
-  <title>Phase L3A · AssetManager + TrailRenderer + Hitstop/屏震 + 室内底光均匀修复（FTEngine v0.3.0.0）</title>
+  <title>Phase L3A · AssetManager + TrailRenderer(breakStrip/HDR) + Hitstop/屏震 + 室内底光均匀修复（FTEngine v0.3.2.0）</title>
   <style>
     * { box-sizing: border-box; }
     html, body {
@@ -100,7 +100,7 @@
   <div id="hud">
     <h1>
       <span>Phase L3A · 拖尾 / 顿帧屏震 / 资产 / 室内底光</span>
-      <span class="tag">v0.3.0.0</span>
+      <span class="tag" id="verTag">v0.3.2.0</span>
     </h1>
     <div class="row">
       <button id="btnCombat" class="active">战斗拖尾舞台</button>
@@ -108,6 +108,7 @@
       <button id="btnHeavyHit">重击 52ms + 屏震</button>
       <button id="btnDeflect">0 伤弹刀 (0ms)</button>
       <button id="btnReduced">减动效: 关</button>
+      <button id="btnBreakStrip">连招断条 breakStrip</button>
       <button id="btnTagSoak">Asset 4轮Tag卸载</button>
     </div>
     <div id="metrics">初始化中...</div>
@@ -136,14 +137,17 @@
     const params = new URLSearchParams(window.location.search);
     let viewMode = params.get('mode') === 'interior' ? 'interior' : 'combat';
     const probeCornersEnabled = params.get('probeCorners') === '1';
+    const breakDemoEnabled = params.get('breakDemo') === '1';
 
     const canvas = document.getElementById('stage');
     const metricsEl = document.getElementById('metrics');
+    const verTagEl = document.getElementById('verTag');
     const btnCombat = document.getElementById('btnCombat');
     const btnInterior = document.getElementById('btnInterior');
     const btnHeavyHit = document.getElementById('btnHeavyHit');
     const btnDeflect = document.getElementById('btnDeflect');
     const btnReduced = document.getElementById('btnReduced');
+    const btnBreakStrip = document.getElementById('btnBreakStrip');
     const btnTagSoak = document.getElementById('btnTagSoak');
 
     const viewportW = Math.max(64, Math.round(window.innerWidth || 1280));
@@ -239,8 +243,9 @@
       mode: TRAIL_MODES.BLADE,
       maxSamples: 40,
       lifetimeSeconds: 0.42,
-      coreColor: 0xfff3c4,
-      edgeColor: 0xf97316,
+      coreColor: '#fff3c4',
+      edgeColor: '#f97316',
+      emissiveGain: 1.85,
       opacity: 0.95,
       deviceProfile,
       reducedMotionPolicy,
@@ -252,8 +257,9 @@
       maxSamples: 36,
       lifetimeSeconds: 0.48,
       widthMeters: 0.34,
-      coreColor: 0xe0f2fe,
-      edgeColor: 0x0ea5e9,
+      coreColor: '#e0f2fe',
+      edgeColor: '#0ea5e9',
+      emissiveGain: 1.55,
       opacity: 0.92,
       deviceProfile,
       reducedMotionPolicy,
@@ -406,8 +412,21 @@
       return out;
     }
 
-    // 预热 28 帧形成清晰完整的刀光弧与弹道拖尾（首拍即满弧）
+    // 预热 28 帧形成清晰完整的刀光弧与弹道拖尾（首拍即满弧；breakDemo=1 时在中途触发 breakStrip 验证双段连招无鬼影拉丝）
+    let breakStripCount = 0;
+    btnBreakStrip.addEventListener('click', () => {
+      bladeTrail.breakStrip();
+      breakStripCount += 1;
+    });
+    const runtimeVersion = pipeline.getDiagnostics().pipelineVersion || '0.3.2.0';
+    if (verTagEl) verTagEl.textContent = `v${runtimeVersion}`;
+
     for (let i = 0; i < 28; i += 1) {
+      if (breakDemoEnabled && i === 14) {
+        bladeTrail.breakStrip();
+        breakStripCount += 1;
+        simTime += 0.32;
+      }
       simTime += 1 / 60;
       const a = simTime * 4.4;
       bladeRootTmp.x = Math.sin(a) * 0.95;
@@ -486,8 +505,8 @@
         const impDiag = impulseRig.getDiagnostics();
 
         metricsEl.textContent = [
-          `Mode: ${viewMode} | isInterior=${isInterior} | uInteriorBlend=${postDiag.interiorBlend} | previewRect=${postDiag.interiorPreviewRect}`,
-          `BladeTrail: samples=${bladeDiag.activeSampleCount} idx=${bladeDiag.indexCount} | blend=${bladeDiag.blendPolicy.shaderCompositeMode}`,
+          `Version: v${runtimeVersion} | Mode: ${viewMode} | isInterior=${isInterior} | uInteriorBlend=${postDiag.interiorBlend}`,
+          `BladeTrail: samples=${bladeDiag.activeSampleCount} idx=${bladeDiag.indexCount} hdr=${bladeDiag.emissiveGain} breaks=${breakStripCount}`,
           `ProjTrail:  samples=${projDiag.activeSampleCount} idx=${projDiag.indexCount} | blend=${projDiag.blendPolicy.shaderCompositeMode}`,
           `Hitstop: frozen=${hsDiag.isFrozen} rem=${hsDiag.remainingMs.toFixed(1)}ms deflectBlocked=${hsDiag.deflectBlockedCount}`,
           `Impulse: settled=${impDiag.isSettled} peak=${impDiag.peakMagnitude} rm=${impDiag.reducedMotionEnabled}`,
@@ -498,12 +517,14 @@
         ].join('\n');
 
         window.__phaseL3aState = {
-          version: '0.3.0.0',
+          version: runtimeVersion,
           viewMode,
           frameCount,
           interiorBlend: postDiag.interiorBlend,
           interiorPreviewRect: postDiag.interiorPreviewRect,
           bladeIndexCount: bladeDiag.indexCount,
+          bladeEmissiveGain: bladeDiag.emissiveGain,
+          breakStripCount,
           projIndexCount: projDiag.indexCount,
           soak: lastSoakSummary,
           corners: lastCorners,

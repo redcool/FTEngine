@@ -132,7 +132,7 @@ export function createExplorerLanternLightRig(options = {}) {
    * @param {number} [heroYawRadians=0] - 主角朝向偏航角（弧度）。
    * @returns {typeof reusableState} 复用的当前帧灯光状态引用。
    */
-  function update(deltaSeconds, heroPosition, heroYawRadians = 0) {
+  function update(deltaSecondsOrParams, heroPosition = null, heroYawRadians = 0) {
     if (disposed) {
       reusableState.isActive = false;
       reusableState.intensity = 0;
@@ -141,7 +141,20 @@ export function createExplorerLanternLightRig(options = {}) {
       return reusableState;
     }
 
-    const dt = clampNumber(sanitizeNumber(deltaSeconds, 1 / 60), 0, 0.1);
+    let rawDt = deltaSecondsOrParams;
+    let resolvedHeroPos = heroPosition;
+    let resolvedYaw = heroYawRadians;
+    if (deltaSecondsOrParams && typeof deltaSecondsOrParams === 'object') {
+      rawDt = deltaSecondsOrParams.deltaSeconds ?? deltaSecondsOrParams.dt ?? 1 / 60;
+      resolvedHeroPos = deltaSecondsOrParams.heroPosition ?? deltaSecondsOrParams.playerPosition ?? null;
+      resolvedYaw = deltaSecondsOrParams.heroYawRadians ?? deltaSecondsOrParams.playerYaw ?? 0;
+      if (deltaSecondsOrParams.zoneType || deltaSecondsOrParams.isIndoor !== undefined || deltaSecondsOrParams.isCave !== undefined) {
+        const zt = deltaSecondsOrParams.zoneType === 'interior' ? 'indoor' : deltaSecondsOrParams.zoneType === 'exterior' ? 'outdoor' : deltaSecondsOrParams.zoneType;
+        setZoneContext({ ...deltaSecondsOrParams, zoneType: zt });
+      }
+    }
+
+    const dt = clampNumber(sanitizeNumber(rawDt, 1 / 60), 0, 0.1);
     const targetRaw = !userEnabled
       ? 0
       : zoneMode === 'cave'
@@ -170,11 +183,11 @@ export function createExplorerLanternLightRig(options = {}) {
       modulatedIntensity = Math.max(0, baseIntensity * breathWave);
     }
 
-    const hx = sanitizeNumber(heroPosition?.x, 0);
-    const hy = sanitizeNumber(heroPosition?.y, 0);
-    const hz = sanitizeNumber(heroPosition?.z, 0);
-    const sinY = Math.sin(sanitizeNumber(heroYawRadians, 0));
-    const cosY = Math.cos(sanitizeNumber(heroYawRadians, 0));
+    const hx = sanitizeNumber(resolvedHeroPos?.x ?? resolvedHeroPos?.[0], 0);
+    const hy = sanitizeNumber(resolvedHeroPos?.y ?? resolvedHeroPos?.[1], 0);
+    const hz = sanitizeNumber(resolvedHeroPos?.z ?? resolvedHeroPos?.[2], 0);
+    const sinY = Math.sin(sanitizeNumber(resolvedYaw, 0));
+    const cosY = Math.cos(sanitizeNumber(resolvedYaw, 0));
     // 右手系前向 (+sinY, 0, +cosY)，右向 (-cosY, 0, +sinY)
     worldPosition.x = hx - cosY * offsetLocal.x + sinY * offsetLocal.z;
     worldPosition.y = hy + offsetLocal.y;

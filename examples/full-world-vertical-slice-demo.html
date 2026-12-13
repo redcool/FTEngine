@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>FTEngine v0.1.5.0 · 13-Domain Phase A~H 全栈合体 Vertical Slice（FtWorldRenderPipeline + FTEditor v2.0）</title>
+  <title>FTEngine v0.3.2.0 · 13-Domain Phase A~L 全栈合体 Vertical Slice（FtWorldRenderPipeline + FTEditor v2.0）</title>
   <style>
     :root {
       color-scheme: dark;
@@ -146,7 +146,7 @@
 </head>
 <body>
   <header>
-    <div class="brand">FTEngine v0.2.4.0 · 13-Domain 全栈合体 Vertical Slice</div>
+    <div class="brand">FTEngine v0.3.2.0 · 13-Domain 全栈合体 Vertical Slice</div>
     <div class="tabs">
       <button class="btn active" data-shot="exterior">1. 室外废土小村全景</button>
       <button class="btn" data-shot="interior">2. 真室内弹簧臂 + Dither + 提灯</button>
@@ -192,6 +192,7 @@
     } from '../editor/index.js';
 
     const pipeline = createFtWorldRenderPipeline({
+      attachProfilerToWindow: true,
       terrainRecipe: {
         worldWidthMeters: 48,
         worldDepthMeters: 48,

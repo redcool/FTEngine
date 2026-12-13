@@ -61,9 +61,11 @@ export function isTransitionSatisfied(
   if (!transition || !transition.to) return false;
   if (transition.to === currentStateId && transition.allowSelf !== true) return false;
 
-  // 目标状态或转换冷却防震荡
-  const targetReadyAt = cooldownExpiryMap.get(transition.to) || 0;
-  if (simClockSeconds < targetReadyAt) return false;
+  // 目标状态冷却防震荡（anyState 紧急打断默认 ignoreCooldown: true 不受冷却误拦）
+  if (transition.ignoreCooldown !== true) {
+    const targetReadyAt = cooldownExpiryMap.get(transition.to) || 0;
+    if (simClockSeconds < targetReadyAt) return false;
+  }
 
   if (transition.minStateTimeSeconds > 0 && stateElapsedSeconds < transition.minStateTimeSeconds) {
     return false;

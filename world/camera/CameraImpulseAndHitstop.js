@@ -65,7 +65,20 @@ export function createHitstopController(options = {}) {
   let triggerCount = 0;
   let deflectBlockedCount = 0;
   let overrideCount = 0;
+  let blurResetCount = 0;
   let disposed = false;
+
+  const eventBus = options.eventBus || null;
+  const unsubEvents = [];
+  if (eventBus && typeof eventBus.on === 'function' && options.resetOnBlur !== false) {
+    for (const evName of ['input:focus_lost', 'window:blur', 'graphics:context_lost']) {
+      const unsub = eventBus.on(evName, () => {
+        if (remainingMs > 0) blurResetCount += 1;
+        reset();
+      });
+      if (typeof unsub === 'function') unsubEvents.push(unsub);
+    }
+  }
 
   // 预分配输出槽位，确保 step() 每帧严格 0 堆对象分配
   const outSlot = {
@@ -188,6 +201,7 @@ export function createHitstopController(options = {}) {
       triggerCount,
       deflectBlockedCount,
       overrideCount,
+      blurResetCount,
       reducedMotionEnabled: Boolean(reducedMotionPolicy.getState().enabled),
       disposed,
     };
@@ -196,6 +210,10 @@ export function createHitstopController(options = {}) {
   function dispose() {
     if (disposed) return;
     reset();
+    for (let i = 0; i < unsubEvents.length; i += 1) {
+      try { unsubEvents[i](); } catch {}
+    }
+    unsubEvents.length = 0;
     if (ownsReducedMotion && typeof reducedMotionPolicy.dispose === 'function') {
       reducedMotionPolicy.dispose();
     }

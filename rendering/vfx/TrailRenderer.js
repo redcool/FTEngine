@@ -20,6 +20,7 @@ import {
   clearTrailRibbonRingBuffer,
   createTrailMeshBuffers,
   createTrailRibbonRingBuffer,
+  markTrailRibbonBreak,
   pushTrailSample,
   shiftTrailRibbonOrigin,
   stepTrailRibbonAges,
@@ -48,7 +49,10 @@ uniform vec3 uCoreColor;
 uniform vec3 uEdgeColor;
 uniform float uOpacity;
 uniform float uIntensityCap;
+uniform float uEmissiveGain;
 uniform float uPremultipliedAlpha;
+uniform float uHasTrailMap;
+uniform sampler2D uTrailMap;
 
 out vec4 fragColor;
 
@@ -57,11 +61,12 @@ void main() {
   float coreFactor = pow(clamp(1.0 - across, 0.0, 1.0), 1.65);
   float headBoost = smoothstep(1.0, 0.0, vUv.x);
   float edgeFade = smoothstep(1.0, 0.12, across);
-  float alpha = clamp(vAlpha * edgeFade * uOpacity, 0.0, 1.0);
+  vec4 mapSample = uHasTrailMap > 0.5 ? texture(uTrailMap, vUv) : vec4(1.0);
+  float alpha = clamp(vAlpha * edgeFade * uOpacity * mapSample.a, 0.0, 1.0);
   if (alpha <= 0.002) {
     discard;
   }
-  vec3 color = mix(uEdgeColor, uCoreColor, coreFactor) * (0.72 + 0.48 * headBoost);
+  vec3 color = mix(uEdgeColor, uCoreColor, coreFactor) * mapSample.rgb * (0.72 + 0.48 * headBoost) * uEmissiveGain;
   color = min(color, vec3(uIntensityCap));
   vec3 outRgb = mix(color, color * alpha, step(0.5, uPremultipliedAlpha));
   fragColor = vec4(outRgb, alpha);
@@ -71,10 +76,24 @@ void main() {
 function hexToRgbTuple(hex, fallbackR, fallbackG, fallbackB) {
   if (Array.isArray(hex) && hex.length >= 3) {
     return [
-      clampScalar(sanitizeFinite(hex[0], fallbackR), 0, 2),
-      clampScalar(sanitizeFinite(hex[1], fallbackG), 0, 2),
-      clampScalar(sanitizeFinite(hex[2], fallbackB), 0, 2),
+      clampScalar(sanitizeFinite(hex[0], fallbackR), 0, 3.5),
+      clampScalar(sanitizeFinite(hex[1], fallbackG), 0, 3.5),
+      clampScalar(sanitizeFinite(hex[2], fallbackB), 0, 3.5),
     ];
+  }
+  if (typeof hex === 'string') {
+    const cleaned = hex.trim().replace(/^#/, '');
+    if (/^[0-9a-fA-F]{6}$/.test(cleaned)) {
+      const n = parseInt(cleaned, 16);
+      return [((n >> 16) & 0xff) / 255, ((n >> 8) & 0xff) / 255, (n & 0xff) / 255];
+    }
+    if (/^[0-9a-fA-F]{3}$/.test(cleaned)) {
+      return [
+        parseInt(cleaned[0] + cleaned[0], 16) / 255,
+        parseInt(cleaned[1] + cleaned[1], 16) / 255,
+        parseInt(cleaned[2] + cleaned[2], 16) / 255,
+      ];
+    }
   }
   if (typeof hex === 'number' && Number.isFinite(hex)) {
     const n = Math.trunc(hex) & 0xffffff;
@@ -95,6 +114,9 @@ export function createTrailRenderer(options = {}) {
   let tailTaper = clampScalar(sanitizeFinite(options.tailTaper, 0.78), 0, 0.98);
   let minDistanceMeters = Math.max(0, sanitizeFinite(options.minDistanceMeters, 0.005));
   let opacity = clampScalar(sanitizeFinite(options.opacity, 0.92), 0, 1);
+  let emissiveGain = clampScalar(sanitizeFinite(options.emissiveGain, 1.0), 0.1, 3.5);
+  let hdrIntensityCap = clampScalar(sanitizeFinite(options.hdrIntensityCap, 3.5), 0.5, 3.5);
+  let trailMapTexture = options.trailMap || null;
 
   const coreColorRgb = hexToRgbTuple(options.coreColor ?? options.colorHex, 1.0, 0.92, 0.72);
   const edgeColorRgb = hexToRgbTuple(options.edgeColor, 0.95, 0.42, 0.14);
@@ -137,17 +159,12 @@ export function createTrailRenderer(options = {}) {
 
   function emitBladeSample(rootPos, tipPos, customLifetime = lifetimeSeconds) {
     if (disposed || !rootPos || !tipPos) return false;
+    const isRA = Array.isArray(rootPos), isTA = Array.isArray(tipPos);
     const pushed = pushTrailSample(
       ring,
-      rootPos.x,
-      rootPos.y,
-      rootPos.z,
-      tipPos.x,
-      tipPos.y,
-      tipPos.z,
-      customLifetime,
-      widthMeters,
-      minDistanceMeters
+      isRA ? rootPos[0] : rootPos.x, isRA ? rootPos[1] : rootPos.y, isRA ? rootPos[2] : rootPos.z,
+      isTA ? tipPos[0] : tipPos.x, isTA ? tipPos[1] : tipPos.y, isTA ? tipPos[2] : tipPos.z,
+      customLifetime, widthMeters, minDistanceMeters
     );
     emittedSampleCount += 1;
     return pushed;
@@ -155,18 +172,9 @@ export function createTrailRenderer(options = {}) {
 
   function emitProjectileSample(pos, customWidth = widthMeters, customLifetime = lifetimeSeconds) {
     if (disposed || !pos) return false;
-    const pushed = pushTrailSample(
-      ring,
-      pos.x,
-      pos.y,
-      pos.z,
-      pos.x,
-      pos.y,
-      pos.z,
-      customLifetime,
-      customWidth,
-      minDistanceMeters
-    );
+    const isA = Array.isArray(pos);
+    const px = isA ? pos[0] : pos.x, py = isA ? pos[1] : pos.y, pz = isA ? pos[2] : pos.z;
+    const pushed = pushTrailSample(ring, px, py, pz, px, py, pz, customLifetime, customWidth, minDistanceMeters);
     emittedSampleCount += 1;
     return pushed;
   }
@@ -229,6 +237,10 @@ export function createTrailRenderer(options = {}) {
     meshBuffers.indexCount = 0;
   }
 
+  function breakStrip() {
+    if (!disposed) markTrailRibbonBreak(ring);
+  }
+
   function resolveBlendingForThree(threeNamespace, overrideIntent = blendIntent, overrideOptions = null) {
     blendPolicy = resolveSafeBlendingMode(
       threeNamespace,
@@ -252,6 +264,7 @@ export function createTrailRenderer(options = {}) {
       blendPolicy,
       coreColorRgb: [...coreColorRgb],
       edgeColorRgb: [...edgeColorRgb],
+      emissiveGain,
       opacity,
       disposed,
     };
@@ -272,6 +285,7 @@ export function createTrailRenderer(options = {}) {
     emitSample,
     update,
     applyOriginShift,
+    breakStrip,
     clear,
     setMode: (nextMode) => {
       mode = nextMode === TRAIL_MODES.PROJECTILE ? TRAIL_MODES.PROJECTILE : TRAIL_MODES.BLADE;
@@ -289,10 +303,23 @@ export function createTrailRenderer(options = {}) {
     setOpacity: (nextOpacity) => {
       opacity = clampScalar(sanitizeFinite(nextOpacity, opacity), 0, 1);
     },
+    setEmissiveGain: (gain) => {
+      emissiveGain = clampScalar(sanitizeFinite(gain, emissiveGain), 0.1, 3.5);
+    },
+    setTrailMap: (tex) => {
+      trailMapTexture = tex || null;
+    },
     getMeshBuffers: () => meshBuffers,
     getRingBuffer: () => ring,
     getBlendPolicy: () => blendPolicy,
-    getColors: () => ({ coreColorRgb, edgeColorRgb, opacity }),
+    getColors: () => ({
+      coreColorRgb,
+      edgeColorRgb,
+      opacity,
+      emissiveGain,
+      hdrIntensityCap,
+      trailMap: trailMapTexture,
+    }),
     resolveBlendingForThree,
     getDiagnostics,
     dispose,
@@ -328,10 +355,15 @@ export function mountTrailRendererToThree(params = {}) {
   geometry.setAttribute('position', positionAttr);
   geometry.setAttribute('uv', uvAttr);
   geometry.setAttribute('aAlpha', alphaAttr);
-  geometry.setIndex(new THREE.BufferAttribute(buffers.indices, 1));
+  const indexAttr = new THREE.BufferAttribute(buffers.indices, 1);
+  if (typeof indexAttr.setUsage === 'function' && THREE.DynamicDrawUsage !== undefined) {
+    indexAttr.setUsage(THREE.DynamicDrawUsage);
+  }
+  geometry.setIndex(indexAttr);
   geometry.setDrawRange(0, 0);
 
-  const { coreColorRgb, edgeColorRgb, opacity } = trailRenderer.getColors();
+  const { coreColorRgb, edgeColorRgb, opacity, emissiveGain, hdrIntensityCap, trailMap } = trailRenderer.getColors();
+  const effectiveCap = Math.min(hdrIntensityCap, blendPolicy.hardwareAdditiveForbidden ? Math.min(hdrIntensityCap, 2.6) : hdrIntensityCap);
   const material = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
     vertexShader: THREE_GLSL3_TRAIL_VERT,
@@ -345,8 +377,11 @@ export function mountTrailRendererToThree(params = {}) {
       uCoreColor: { value: new THREE.Vector3(coreColorRgb[0], coreColorRgb[1], coreColorRgb[2]) },
       uEdgeColor: { value: new THREE.Vector3(edgeColorRgb[0], edgeColorRgb[1], edgeColorRgb[2]) },
       uOpacity: { value: opacity },
-      uIntensityCap: { value: blendPolicy.intensityCap },
+      uIntensityCap: { value: effectiveCap },
+      uEmissiveGain: { value: emissiveGain },
       uPremultipliedAlpha: { value: blendPolicy.premultipliedAlpha ? 1.0 : 0.0 },
+      uHasTrailMap: { value: trailMap ? 1.0 : 0.0 },
+      uTrailMap: { value: trailMap || null },
     },
   });
 
@@ -369,41 +404,25 @@ export function mountTrailRendererToThree(params = {}) {
       positionAttr.needsUpdate = true;
       uvAttr.needsUpdate = true;
       alphaAttr.needsUpdate = true;
+      indexAttr.needsUpdate = true;
     }
     const colors = trailRenderer.getColors();
-    material.uniforms.uCoreColor.value.set(
-      colors.coreColorRgb[0],
-      colors.coreColorRgb[1],
-      colors.coreColorRgb[2]
-    );
-    material.uniforms.uEdgeColor.value.set(
-      colors.edgeColorRgb[0],
-      colors.edgeColorRgb[1],
-      colors.edgeColorRgb[2]
-    );
+    material.uniforms.uCoreColor.value.set(colors.coreColorRgb[0], colors.coreColorRgb[1], colors.coreColorRgb[2]);
+    material.uniforms.uEdgeColor.value.set(colors.edgeColorRgb[0], colors.edgeColorRgb[1], colors.edgeColorRgb[2]);
     material.uniforms.uOpacity.value = colors.opacity;
+    material.uniforms.uEmissiveGain.value = colors.emissiveGain;
+    material.uniforms.uHasTrailMap.value = colors.trailMap ? 1.0 : 0.0;
+    material.uniforms.uTrailMap.value = colors.trailMap || null;
     return drawCount;
   }
 
   function dispose() {
     if (disposed) return;
-    if (scene && typeof scene.remove === 'function') {
-      scene.remove(mesh);
-    }
-    geometry.dispose();
-    material.dispose();
-    disposed = true;
+    if (scene && typeof scene.remove === 'function') scene.remove(mesh);
+    geometry.dispose(); material.dispose(); disposed = true;
   }
 
-  return {
-    mesh,
-    geometry,
-    material,
-    blendPolicy,
-    sync,
-    isDisposed: () => disposed,
-    dispose,
-  };
+  return { mesh, geometry, material, blendPolicy, sync, isDisposed: () => disposed, dispose };
 }
 
 export { TRAIL_MODES };

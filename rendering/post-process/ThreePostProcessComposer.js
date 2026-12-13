@@ -68,10 +68,12 @@ export function createThreePostProcessComposer({
 } = {}) {
   const allocMaxW = Math.max(1, Math.trunc(Number(maxWidth) || 1280));
   const allocMaxH = Math.max(1, Math.trunc(Number(maxHeight) || 800));
-  let viewportW = allocMaxW;
-  let viewportH = allocMaxH;
+  // R1-DEF-02：输出逻辑视口 outputW/H 与内部 RT 包络 allocMaxW/H 彻底解耦，确保 390×844 竖屏与 1920×1080 满屏 0 黑边且 rtRebuildCount===0
+  let outputW = allocMaxW;
+  let outputH = allocMaxH;
   let currentDrsScale = clamp(Number(drsScaler?.currentScale ?? 1.0) || 1.0, 0.5, 1.0);
   let passEnabled = Boolean(enabled);
+  let currentLutIntensity = Number.isFinite(Number(lutIntensity)) ? clamp(Number(lutIntensity), 0, 1) : 0.9;
   let interiorBlend = 0.0;
   let interiorPreviewRect = false;
   let disposed = false;
@@ -86,8 +88,12 @@ export function createThreePostProcessComposer({
   let memoryBytes = 0;
   let contextRestoreCount = 0;
   let activeLutSource = 'procedural_fallback';
+  let lastUploadedLutKey = '';
+  let lutUploadCount = 0;
 
-  let lastRenderMetrics = {
+  // R1-DEF-19：预分配 lastRenderMetrics 与 baseViewport 槽位，稳态 render() 严格 0 新对象分配
+  const reusableBaseViewport = { width: allocMaxW, height: allocMaxH };
+  const lastRenderMetrics = {
     executed: false,
     simulated: !hasGpuRuntime,
     reason: hasGpuRuntime ? 'idle' : 'headless_no_renderer',
@@ -95,28 +101,29 @@ export function createThreePostProcessComposer({
     bloomLevels: 0,
     gtaoActive: false,
     dofEnabled: false,
+    aaMode: 'edge_luma',
     gpuMs: 0,
     bloomMs: 0,
     compositeMs: 0,
     rtRebuildCount: 0,
     memoryBytes: 0,
+    baseViewport: reusableBaseViewport,
+    drsUvClampActive: true,
   };
 
   function makeSkippedMetrics(simulated, reason) {
-    lastRenderMetrics = {
-      executed: false,
-      simulated,
-      reason,
-      drawCalls: 0,
-      bloomLevels: 0,
-      gtaoActive: false,
-      dofEnabled: false,
-      gpuMs: 0,
-      bloomMs: 0,
-      compositeMs: 0,
-      rtRebuildCount,
-      memoryBytes,
-    };
+    lastRenderMetrics.executed = false;
+    lastRenderMetrics.simulated = simulated;
+    lastRenderMetrics.reason = reason;
+    lastRenderMetrics.drawCalls = 0;
+    lastRenderMetrics.bloomLevels = 0;
+    lastRenderMetrics.gtaoActive = false;
+    lastRenderMetrics.dofEnabled = false;
+    lastRenderMetrics.gpuMs = 0;
+    lastRenderMetrics.bloomMs = 0;
+    lastRenderMetrics.compositeMs = 0;
+    lastRenderMetrics.rtRebuildCount = rtRebuildCount;
+    lastRenderMetrics.memoryBytes = memoryBytes;
     return lastRenderMetrics;
   }
 
@@ -131,11 +138,13 @@ export function createThreePostProcessComposer({
       blendDecision,
       interiorBlend,
       interiorPreviewRect,
-      lutIntensity: clamp(Number(lutIntensity) || 0.9, 0, 1),
+      lutIntensity: currentLutIntensity,
     });
     rtAllocationCount = gpu.rtAllocationCount;
     memoryBytes = gpu.memoryBytes;
     allocated = true;
+    const initLutId = toneMapping?.getState?.()?.lutPresetId || toneMapping?.getState?.()?.colorGrading?.activePresetId || '';
+    if (initLutId) lastUploadedLutKey = `${initLutId}:1`;
   }
 
   if (passEnabled && hasGpuRuntime) ensureAllocatedOnce();
@@ -163,8 +172,20 @@ export function createThreePostProcessComposer({
   }
 
   function setViewportSize(width, height) {
-    viewportW = Math.max(1, Math.min(allocMaxW, Math.trunc(Number(width) || viewportW)));
-    viewportH = Math.max(1, Math.min(allocMaxH, Math.trunc(Number(height) || viewportH)));
+    const w = Math.trunc(Number(width));
+    const h = Math.trunc(Number(height));
+    if (Number.isFinite(w) && w >= 1) outputW = w;
+    if (Number.isFinite(h) && h >= 1) outputH = h;
+  }
+
+  function setLutIntensity(value) {
+    if (Number.isFinite(Number(value))) {
+      currentLutIntensity = clamp(Number(value), 0, 1);
+      if (gpu?.finalCompositeMat?.uniforms?.uLutIntensity) {
+        gpu.finalCompositeMat.uniforms.uLutIntensity.value = currentLutIntensity;
+      }
+    }
+    return currentLutIntensity;
   }
 
   function setDrsScale(scale) {
@@ -176,6 +197,7 @@ export function createThreePostProcessComposer({
     gpu.lutTex.image.data.set(rgbaUint8);
     gpu.lutTex.needsUpdate = true;
     activeLutSource = String(source || 'runtime_upload');
+    lutUploadCount += 1;
     return true;
   }
 
@@ -206,7 +228,7 @@ export function createThreePostProcessComposer({
       if (hasGpuRuntime && scene && camera) {
         renderer.setRenderTarget(null);
         if (typeof renderer.setScissorTest === 'function') renderer.setScissorTest(false);
-        if (typeof renderer.setViewport === 'function') renderer.setViewport(0, 0, viewportW, viewportH);
+        if (typeof renderer.setViewport === 'function') renderer.setViewport(0, 0, outputW, outputH);
         renderer.render(scene, camera);
       }
       return makeSkippedMetrics(!hasGpuRuntime, 'disabled');
@@ -219,6 +241,8 @@ export function createThreePostProcessComposer({
     ensureAllocatedOnce();
 
     const tStart = nowMs();
+    const activeBaseW = Math.min(allocMaxW, Math.max(1, outputW));
+    const activeBaseH = Math.min(allocMaxH, Math.max(1, outputH));
     const bloomDiag =
       simpleBloomPass && typeof simpleBloomPass.getDiagnostics === 'function'
         ? simpleBloomPass.getDiagnostics()
@@ -228,14 +252,6 @@ export function createThreePostProcessComposer({
             softKnee: 0.35,
             bloomClamp: 3.5,
             effectiveIntensity: 0.26,
-            pyramid: computeSimpleBloomPyramid({
-              maxWidth: allocMaxW,
-              maxHeight: allocMaxH,
-              baseWidth: viewportW,
-              baseHeight: viewportH,
-              drsScale: currentDrsScale,
-              activeLevels: 4,
-            }),
           };
     const gtaoDiag = gtaoLitePass?.getDiagnostics ? gtaoLitePass.getDiagnostics() : { gtaoActive: false };
     const dofDiag = simpleDofPass?.getDiagnostics
@@ -243,18 +259,24 @@ export function createThreePostProcessComposer({
       : { dofEnabled: false, effectiveBlurStrength: 0 };
     const toneState = toneMapping?.getState
       ? toneMapping.getState()
-      : { exposure: 1.06, warmthTint: [1.03, 1.0, 0.96], interiorMinAmbientFloor: 0.26, colorGrading: { enabled: true } };
+      : { exposure: 1.06, warmthTint: [1.03, 1.0, 0.96], interiorMinAmbientFloor: 0.26, lutEnabled: true, colorGrading: { enabled: true } };
 
-    const pyr =
-      bloomDiag.pyramid ||
-      computeSimpleBloomPyramid({
-        maxWidth: allocMaxW,
-        maxHeight: allocMaxH,
-        baseWidth: viewportW,
-        baseHeight: viewportH,
-        drsScale: currentDrsScale,
-        activeLevels: Math.max(0, Math.min(4, bloomDiag.bloomLevels || 0)),
-      });
+    // R1-DEF-03：追踪 toneState LUT 预设变化/过渡进度，切舞台自动实时刷新 lutTex
+    const activeLutId = toneState.lutPresetId || toneState.colorGrading?.activePresetId || '';
+    const lutTransitionT = toneState.lutTransitionProgress ?? toneState.colorGrading?.transitionProgress ?? 1;
+    const lutKey = `${activeLutId}:${Number(lutTransitionT).toFixed(3)}`;
+    if (activeLutId && lutKey !== lastUploadedLutKey) {
+      if (refreshLutFromController()) lastUploadedLutKey = lutKey;
+    }
+
+    const pyr = computeSimpleBloomPyramid({
+      maxWidth: allocMaxW,
+      maxHeight: allocMaxH,
+      baseWidth: activeBaseW,
+      baseHeight: activeBaseH,
+      drsScale: currentDrsScale,
+      activeLevels: Math.max(0, Math.min(4, bloomDiag.bloomLevels ?? 4)),
+    });
 
     const baseW = Math.max(1, pyr.baseViewport.width);
     const baseH = Math.max(1, pyr.baseViewport.height);
@@ -355,35 +377,34 @@ export function createThreePostProcessComposer({
     u.uInteriorFloor.value = Math.max(0.26, toneState.interiorMinAmbientFloor ?? 0.26);
     u.uInteriorBlend.value = interiorBlend;
     u.uInteriorPreviewRect.value = interiorPreviewRect ? 1.0 : 0.0;
-    u.uLutIntensity.value =
-      toneState.colorGrading?.enabled === false ? 0.0 : clamp(Number(lutIntensity) || 0.9, 0, 1);
+    const isLutEnabled = toneState.lutEnabled !== false && toneState.colorGrading?.enabled !== false;
+    u.uLutIntensity.value = isLutEnabled ? currentLutIntensity : 0.0;
 
     renderer.setRenderTarget(null);
     if (typeof renderer.setScissorTest === 'function') renderer.setScissorTest(false);
-    if (typeof renderer.setViewport === 'function') renderer.setViewport(0, 0, viewportW, viewportH);
+    if (typeof renderer.setViewport === 'function') renderer.setViewport(0, 0, outputW, outputH);
     renderer.render(gpu.postScene, gpu.postCamera);
     drawCalls += 1;
 
     const compositeMs = Number((nowMs() - tCompStart).toFixed(4));
     const gpuMs = Number((nowMs() - tStart).toFixed(4));
 
-    lastRenderMetrics = {
-      executed: true,
-      simulated: false,
-      reason: null,
-      drawCalls,
-      bloomLevels: activeLevels,
-      gtaoActive: Boolean(gtaoDiag.gtaoActive),
-      dofEnabled: Boolean(dofDiag.dofEnabled),
-      aaMode: antiAliasing?.getState ? antiAliasing.getState().mode : 'edge_luma',
-      gpuMs,
-      bloomMs,
-      compositeMs,
-      rtRebuildCount,
-      memoryBytes,
-      baseViewport: { width: baseW, height: baseH },
-      drsUvClampActive: true,
-    };
+    reusableBaseViewport.width = baseW;
+    reusableBaseViewport.height = baseH;
+    lastRenderMetrics.executed = true;
+    lastRenderMetrics.simulated = false;
+    lastRenderMetrics.reason = null;
+    lastRenderMetrics.drawCalls = drawCalls;
+    lastRenderMetrics.bloomLevels = activeLevels;
+    lastRenderMetrics.gtaoActive = Boolean(gtaoDiag.gtaoActive);
+    lastRenderMetrics.dofEnabled = Boolean(dofDiag.dofEnabled);
+    lastRenderMetrics.aaMode = antiAliasing?.getState ? antiAliasing.getState().mode : 'edge_luma';
+    lastRenderMetrics.gpuMs = gpuMs;
+    lastRenderMetrics.bloomMs = bloomMs;
+    lastRenderMetrics.compositeMs = compositeMs;
+    lastRenderMetrics.rtRebuildCount = rtRebuildCount;
+    lastRenderMetrics.memoryBytes = memoryBytes;
+    lastRenderMetrics.drsUvClampActive = true;
     return lastRenderMetrics;
   }
 
@@ -395,14 +416,17 @@ export function createThreePostProcessComposer({
       allocated,
       maxWidth: allocMaxW,
       maxHeight: allocMaxH,
-      viewportWidth: viewportW,
-      viewportHeight: viewportH,
+      viewportWidth: outputW,
+      viewportHeight: outputH,
       drsScale: currentDrsScale,
       rtAllocationCount,
       rtRebuildCount,
       memoryBytes,
       usesHardwareAdditiveBlending: false,
       activeLutSource,
+      lutIntensity: currentLutIntensity,
+      lutUploadCount,
+      lastUploadedLutKey,
       interiorBlend,
       interiorPreviewRect,
       contextRestoreCount,
@@ -434,6 +458,7 @@ export function createThreePostProcessComposer({
     setInteriorBlend,
     setInteriorPreviewRect,
     setViewportSize,
+    setLutIntensity,
     setDrsScale,
     setLutData,
     loadLutForPreset,

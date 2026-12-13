@@ -23,6 +23,10 @@ import {
 import { createCameraOcclusionDitherController } from '../../physics/CameraOcclusionDitherController.js';
 import { createCameraPoseSnapshot } from './CameraPoseSnapshot.js';
 import {
+  applyCameraImpulseToPoseInto,
+  createCameraImpulseOutSlot,
+} from './ImpulseDecayMath.js';
+import {
   CAMERA_TRACK_TIERS,
   DEFAULT_PART_AIM_UI_LIFT_METERS,
   createDeclarativeCameraTrackPlayer,
@@ -50,6 +54,7 @@ export function createSoulsCameraRig({
   physicsWorld = null,
   springArm: externalSpringArm = null,
   ditherController: externalDitherController = null,
+  impulseRig: externalImpulseRig = null,
   wallCollisionResolver = null,
   cameraOptions = {},
   springArmOptions = {},
@@ -104,6 +109,13 @@ export function createSoulsCameraRig({
     currentDistance: followCamera.getDesiredDistance(),
     desiredDistance: followCamera.getDesiredDistance(),
   });
+
+  let activeImpulseRig = externalImpulseRig || null;
+  const tmpImpulseOut = createCameraImpulseOutSlot();
+  const tmpCamUp = { x: 0, y: 1, z: 0 };
+  const tmpShockedCamPos = { x: 0, y: 1.6, z: 5.2 };
+  const tmpShockedLookAt = { x: 0, y: 1.55, z: 0 };
+  const tmpShockArmDir = { x: 0, y: 0, z: 1 };
 
   // 零 GC 复用临时槽
   const tmpTorso = { x: 0, y: 0, z: 0 };
@@ -198,6 +210,9 @@ export function createSoulsCameraRig({
       springArm.applyOriginShift(dx, dy, dz);
     }
     poseSnapshot.applyOriginShift(dx, dy, dz);
+    if (activeImpulseRig && typeof activeImpulseRig.applyOriginShift === 'function') {
+      activeImpulseRig.applyOriginShift(dx, dy, dz);
+    }
   }
 
   /**
@@ -317,6 +332,49 @@ export function createSoulsCameraRig({
       lastSpringArmResult = null;
     }
 
+    // 3.5 可选 CameraImpulseRig 6-DOF 屏震叠加（受权威弹簧臂/BLAS 夹紧防穿墙，且将 rollRad 写入相机 up 向量）
+    tmpCamUp.x = 0;
+    tmpCamUp.y = 1;
+    tmpCamUp.z = 0;
+    if (activeImpulseRig && typeof activeImpulseRig.update === 'function') {
+      activeImpulseRig.update(dt, tmpImpulseOut);
+      if (!tmpImpulseOut.isSettled) {
+        applyCameraImpulseToPoseInto(tmpCamPos, tmpLookAt, tmpImpulseOut, tmpShockedCamPos, tmpShockedLookAt, tmpCamUp);
+        if (springArm && physicsWorld) {
+          // 经 BLAS 弹簧臂二次夹紧：屏震绝不可把相机震穿墙体背面
+          const sdx = tmpShockedCamPos.x - tmpPivot.x;
+          const sdy = tmpShockedCamPos.y - tmpPivot.y;
+          const sdz = tmpShockedCamPos.z - tmpPivot.z;
+          const sDist = Math.hypot(sdx, sdy, sdz);
+          if (sDist > 1e-4) {
+            tmpShockArmDir.x = sdx / sDist;
+            tmpShockArmDir.y = sdy / sDist;
+            tmpShockArmDir.z = sdz / sDist;
+            const clampedRes = springArm.solve({
+              torsoAnchor: tmpTorso,
+              pivotPosition: tmpPivot,
+              armDirection: tmpShockArmDir,
+              desiredDistance: sDist,
+              deltaSeconds: dt,
+              instant: true,
+            });
+            tmpCamPos.x = clampedRes.cameraPosition.x;
+            tmpCamPos.y = clampedRes.cameraPosition.y;
+            tmpCamPos.z = clampedRes.cameraPosition.z;
+            resolvedDistance = clampedRes.currentDistance;
+            if (clampedRes.blocked) isWallBlocked = true;
+          }
+        } else {
+          tmpCamPos.x = tmpShockedCamPos.x;
+          tmpCamPos.y = tmpShockedCamPos.y;
+          tmpCamPos.z = tmpShockedCamPos.z;
+        }
+        tmpLookAt.x = tmpShockedLookAt.x;
+        tmpLookAt.y = tmpShockedLookAt.y;
+        tmpLookAt.z = tmpShockedLookAt.z;
+      }
+    }
+
     // 4. Dither 屏门透明与极近距主角淡出（绝不触发弹簧臂拉近，永保 depthWrite=true）
     lastDitherResult = ditherController.update({
       cameraPosition: tmpCamPos,
@@ -347,9 +405,9 @@ export function createSoulsCameraRig({
       targetX: tmpLookAt.x,
       targetY: tmpLookAt.y,
       targetZ: tmpLookAt.z,
-      upX: 0,
-      upY: 1,
-      upZ: 0,
+      upX: tmpCamUp.x,
+      upY: tmpCamUp.y,
+      upZ: tmpCamUp.z,
       forwardX: kin.forwardDirectionXZ.x,
       forwardZ: kin.forwardDirectionXZ.z,
       rightX: kin.rightDirectionXZ.x,
@@ -445,6 +503,9 @@ export function createSoulsCameraRig({
     stopTrack,
     registerTrack,
     applyOriginShift,
+    get impulseRig() { return activeImpulseRig; },
+    setImpulseRig: (rig) => { activeImpulseRig = rig || null; },
+    addCameraImpulse: (spec) => (activeImpulseRig && typeof activeImpulseRig.addImpulse === 'function' ? activeImpulseRig.addImpulse(spec) : 0),
     update,
     attachDomInput,
     getPoseSnapshot,

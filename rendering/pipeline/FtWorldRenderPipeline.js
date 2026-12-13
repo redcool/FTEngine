@@ -1,4 +1,4 @@
-// FtWorldRenderPipeline.js — FTEngine v0.3.1.0 全栈统一运行期门面主调度器（唯一渲染 L3 白名单 · SPEC-ENG-KISS-001 拆解重构）。
+// FtWorldRenderPipeline.js — FTEngine v0.3.2.0 全栈统一运行期门面主调度器（唯一渲染 L3 白名单 · SPEC-ENG-KISS-001 拆解重构）。
 // 正交核心子单元（均位于 rendering/pipeline/）：
 //   - PipelineSubsystemFactory.js：全栈子系统装配、画质/DRS/失上下文事件绑定与统一 dispose；
 //   - PipelineFrameExecutor.js：预分配零 GC 热路径帧推进、ThreePostProcessComposer 出画与 ±100m 原点漂移同步；

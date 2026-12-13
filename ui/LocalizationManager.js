@@ -184,23 +184,40 @@ export function createLocalizationManager(options = {}) {
   }
 
   /**
-   * 一键将指定语言去重字符集预热至 SdfTextCore（createSdfGlyphAtlas）或 SdfTextRenderer，切语零缺字零运行时卡顿。
+   * 一键将指定语言去重字符集预热至 SdfTextRenderer / SdfTextCore（兼容 prewarm / atlasManager / atlas），
+   * 支持 maxGlyphs 预算告警并在切语后自动刷新 GPU 脏字形队列。
    */
   function prewarmSdfTextTarget(sdfTarget, opts = {}) {
-    if (!sdfTarget) return { locale: activeLocale, glyphCount: 0, warmedCount: 0 };
+    if (!sdfTarget) return { locale: activeLocale, glyphCount: 0, warmedCount: 0, budgetExceeded: false };
     const targetLocale = normalizeLocaleTag(opts.locale || activeLocale);
-    const glyphs = collectPrewarmGlyphs(targetLocale, opts.namespaces || null, opts);
+    const fullGlyphs = collectPrewarmGlyphs(targetLocale, opts.namespaces || null, opts);
+    const maxGlyphs = Math.max(0, Math.trunc(Number(opts.maxGlyphs ?? 256) || 0));
+    const allChars = Array.from(fullGlyphs);
+    const budgetExceeded = maxGlyphs > 0 && allChars.length > maxGlyphs;
+    const glyphs = budgetExceeded ? allChars.slice(0, maxGlyphs).join('') : fullGlyphs;
+    if (budgetExceeded && typeof opts.onBudgetExceeded === 'function') {
+      try { opts.onBudgetExceeded({ locale: targetLocale, glyphCount: allChars.length, maxGlyphs }); } catch {}
+    }
+
     let warmedCount = 0;
     if (typeof sdfTarget.prewarm === 'function') {
       warmedCount = Number(sdfTarget.prewarm(glyphs)) || 0;
+    } else if (sdfTarget.atlasManager && typeof sdfTarget.atlasManager.prewarm === 'function') {
+      warmedCount = Number(sdfTarget.atlasManager.prewarm(glyphs)) || 0;
     } else if (sdfTarget.atlas && typeof sdfTarget.atlas.prewarm === 'function') {
       warmedCount = Number(sdfTarget.atlas.prewarm(glyphs)) || 0;
+    }
+    if (sdfTarget.atlasTexture && warmedCount > 0) {
+      sdfTarget.atlasTexture.unpackAlignment = 1;
+      sdfTarget.atlasTexture.needsUpdate = true;
     }
     prewarmInvokeCount += 1;
     return {
       locale: targetLocale,
       glyphString: glyphs,
       glyphCount: Array.from(glyphs).length,
+      totalUniqueGlyphs: allChars.length,
+      budgetExceeded,
       warmedCount,
     };
   }
