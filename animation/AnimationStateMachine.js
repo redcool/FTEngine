@@ -87,6 +87,13 @@ function normalizeStateDef(rawState) {
 }
 
 function normalizeTransitionDef(rawTr, defaultCrossFade, orderIndex, isAnyState = false) {
+  const conditions = Array.isArray(rawTr.conditions) ? rawTr.conditions.map((c) => ({ ...c })) : [];
+  if (typeof rawTr.trigger === 'string' && rawTr.trigger.trim().length > 0) {
+    const trigName = rawTr.trigger.trim();
+    if (!conditions.some((c) => c.op === CONDITION_OPS.TRIGGER && c.param === trigName)) {
+      conditions.unshift({ param: trigName, op: CONDITION_OPS.TRIGGER });
+    }
+  }
   return {
     from: rawTr.from ? String(rawTr.from) : '*',
     to: String(rawTr.to || ''),
@@ -102,7 +109,7 @@ function normalizeTransitionDef(rawTr, defaultCrossFade, orderIndex, isAnyState 
     bypassBlockAnyState: Boolean(rawTr.bypassBlockAnyState),
     allowSelf: Boolean(rawTr.allowSelf),
     reason: String(rawTr.reason || `${rawTr.from || 'any'}->${rawTr.to || ''}`),
-    conditions: Array.isArray(rawTr.conditions) ? rawTr.conditions.map((c) => ({ ...c })) : [],
+    conditions,
   };
 }
 
@@ -174,8 +181,13 @@ export function createAnimationStateMachine(config = {}) {
   }
 
   const params = Object.create(null);
-  if (config.initialParams && typeof config.initialParams === 'object') {
-    for (const [k, v] of Object.entries(config.initialParams)) params[k] = v;
+  const seedParams = config.initialParams && typeof config.initialParams === 'object'
+    ? config.initialParams
+    : config.params && typeof config.params === 'object'
+      ? config.params
+      : null;
+  if (seedParams) {
+    for (const [k, v] of Object.entries(seedParams)) params[k] = v;
   }
   const triggers = new Set();
   const cooldownExpiryMap = new Map();

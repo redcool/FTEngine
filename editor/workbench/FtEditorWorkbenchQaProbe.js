@@ -236,7 +236,10 @@ export function createWorkbenchQaProbe(ctx) {
           return res;
         },
       })
-    : qaProbe;
+    : Object.assign({}, qaProbe, {
+        commandBridge: qaProbe,
+        workbenchProbe: qaProbe,
+      });
 
   return { qaProbe, mergedEditorProbe, previousWindowBridge };
 }

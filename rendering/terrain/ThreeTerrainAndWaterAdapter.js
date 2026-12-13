@@ -369,8 +369,11 @@ export function createThreeTerrainAndWaterAdapter({
     if (waterMaterial) {
       waterMesh = new THREE.Mesh(waterGeometry, waterMaterial);
       waterMesh.name = 'FtSplineWaterSurface';
-      waterMesh.position.set?.(waterCfg.centerX, waterCfg.waterY, waterCfg.centerZ);
-      if (!waterMesh.position.set) { waterMesh.position.x = waterCfg.centerX; waterMesh.position.y = waterCfg.waterY; waterMesh.position.z = waterCfg.centerZ; }
+      const mountX = waterCfg.centerX + originShiftTotal[0];
+      const mountY = waterCfg.waterY + originShiftTotal[1];
+      const mountZ = waterCfg.centerZ + originShiftTotal[2];
+      waterMesh.position.set?.(mountX, mountY, mountZ);
+      if (!waterMesh.position.set) { waterMesh.position.x = mountX; waterMesh.position.y = mountY; waterMesh.position.z = mountZ; }
       if (waterMesh.rotation) waterMesh.rotation.y = waterCfg.rotationY;
       if (scene && typeof scene.add === 'function') scene.add(waterMesh);
     }
@@ -419,13 +422,23 @@ export function createThreeTerrainAndWaterAdapter({
   /**
    * 实时弹坑压印：同步更新 CPU DeformableHeightField 与 Three.js 局部顶点 Y/法线/焦黑顶点色（0 网格重建、显存 +0/+0）。
    */
-  function stampCrater({ worldX = 0, worldZ = 0, radiusMeters = 2.0, depthMeters = 0.45 } = {}) {
+  function stampCrater(params = {}) {
     if (disposed) return null;
-    const absDepth = Math.abs(Number(depthMeters) || 0.45);
-    const radius = Math.max(0.25, Number(radiusMeters) || 2.0);
+    const cx = Number(params.x ?? params.worldX) || 0;
+    const cz = Number(params.z ?? params.worldZ) || 0;
+    const rawDepth = params.depth ?? params.depthMeters;
+    const absDepth = Math.abs(rawDepth !== undefined && rawDepth !== null ? Number(rawDepth) : 0.45);
+    const radius = Math.max(0.25, Number(params.radius ?? params.radiusMeters) || 2.0);
     const stampRes =
       typeof heightField.applyDeformStamp === 'function'
-        ? heightField.applyDeformStamp({ worldX, worldZ, radiusMeters: radius, depthMeters: absDepth })
+        ? heightField.applyDeformStamp({
+            x: cx,
+            z: cz,
+            radius,
+            depth: absDepth,
+            ...(params.rimHeight !== undefined ? { rimHeight: params.rimHeight } : {}),
+            ...(params.profile !== undefined ? { profile: params.profile } : {}),
+          })
         : null;
 
     // 局部刷新受影响顶点高度、焦黑顶点色与法线（严禁整网格重建）
@@ -444,8 +457,8 @@ export function createThreeTerrainAndWaterAdapter({
         const lz = typeof posAttr.getZ === 'function' ? posAttr.getZ(i) : posAttr.array[i * 3 + 2];
         const wx = lx + meshOffX;
         const wz = lz + meshOffZ;
-        const dx = wx - worldX;
-        const dz = wz - worldZ;
+        const dx = wx - cx;
+        const dz = wz - cz;
         const distSq = dx * dx + dz * dz;
         if (distSq > searchR2) continue;
 

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
-  <title>Phase I-3 · 后效全家桶 + 真深度 GTAO + WebGPU SSPR / WebGL2 IBL 降级 + DRS 0.75× 奇数视口防黑边（FTEngine v0.3.3.0）</title>
+  <title>Phase I-3 · 后效全家桶 + r170 离屏视口/HiDPI 修复 + IGN 真深度 GTAO + DRS 0.75×（FTEngine v0.3.4.0）</title>
   <style>
     * { box-sizing: border-box; }
     html, body {
@@ -98,8 +98,8 @@
   <canvas id="stage"></canvas>
   <div id="hud">
     <h1>
-      <span>Phase I-3 后效 + 真深度 GTAO + DRS</span>
-      <span class="tag" id="verTag">v0.3.3.0</span>
+      <span>Phase I-3 后效 + IGN 真深度 GTAO + DRS</span>
+      <span class="tag" id="verTag">v0.3.4.0</span>
     </h1>
     <div class="row">
       <button id="btnMorning" class="active">清晨探索 (th=1.19)</button>
@@ -127,6 +127,8 @@
     const requestedBackend = params.get('backend') === 'webgpu' ? 'webgpu' : 'webgl2';
     const initialStage = params.get('stage') === 'dusk' ? 'dusk' : 'morning';
     const initialDrs = Math.min(1.0, Math.max(0.5, Number(params.get('drs')) || 1.0));
+    const requestedDpr = Math.min(2, Math.max(1, Number(params.get('dpr')) || 1));
+    const enableShadows = params.get('shadows') === '1';
     const initialTierParam = (params.get('tier') || 'high').toLowerCase();
     const initialTier = Object.values(QUALITY_TIERS).includes(initialTierParam) ? initialTierParam : QUALITY_TIERS.HIGH;
 
@@ -148,8 +150,12 @@
       powerPreference: 'high-performance',
       preserveDrawingBuffer: true,
     });
-    renderer.setPixelRatio(1);
+    renderer.setPixelRatio(requestedDpr);
     renderer.setSize(viewportW, viewportH, false);
+    if (enableShadows) {
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    }
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.NoToneMapping;
 
@@ -198,7 +204,7 @@
     });
     pipeline.setDrsScale(initialDrs);
     pipeline.setViewportSize(viewportW, viewportH);
-    const runtimeVersion = pipeline.getDiagnostics().pipelineVersion || '0.3.3.0';
+    const runtimeVersion = pipeline.getDiagnostics().pipelineVersion || '0.3.4.0';
     const verTagEl = document.getElementById('verTag');
     if (verTagEl) verTagEl.textContent = `v${runtimeVersion}`;
 
@@ -241,6 +247,16 @@
     scene.add(hemiLight);
     const sunLight = new THREE.DirectionalLight(0xfff1d6, 2.2);
     sunLight.position.set(16, 24, 12);
+    if (enableShadows) {
+      sunLight.castShadow = true;
+      sunLight.shadow.mapSize.set(1024, 1024);
+      sunLight.shadow.camera.near = 2;
+      sunLight.shadow.camera.far = 64;
+      sunLight.shadow.camera.left = -16;
+      sunLight.shadow.camera.right = 16;
+      sunLight.shadow.camera.top = 16;
+      sunLight.shadow.camera.bottom = -16;
+    }
     scene.add(sunLight);
 
     // 远景 90m 废土钢塔剪影（校验清晨高阈值 Bloom 不烧白剪影）
@@ -264,6 +280,7 @@
       new THREE.MeshStandardMaterial({ color: 0x6f736d, roughness: 0.88, metalness: 0.08 })
     );
     ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = enableShadows;
     scene.add(ground);
 
     const brightWall = new THREE.Mesh(
@@ -271,6 +288,8 @@
       new THREE.MeshStandardMaterial({ color: 0xc8ccd0, roughness: 0.72, metalness: 0.12 })
     );
     brightWall.position.set(4.5, 2.2, -5.5);
+    brightWall.castShadow = enableShadows;
+    brightWall.receiveShadow = enableShadows;
     scene.add(brightWall);
 
     // 左侧暗室掩体（检验 interiorMinAmbientFloor >= 0.26 进屋不压死黑）

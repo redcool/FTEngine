@@ -5,6 +5,7 @@
 
 import {
   GLSL300_COMMON_DRS_UV_CLAMP_SNIPPET,
+  GLSL300_COMMON_IGN_SNIPPET,
   GLSL300_COMMON_LUMA_SMOOTHSTEP_SNIPPET,
 } from '../common/ShaderLibTools.js';
 import { computeSimpleBloomPyramid } from './SimpleBloomPass.js';
@@ -116,6 +117,7 @@ out vec4 fragColor;
 
 ${GLSL300_COMMON_DRS_UV_CLAMP_SNIPPET}
 ${GLSL300_COMMON_LUMA_SMOOTHSTEP_SNIPPET}
+${GLSL300_COMMON_IGN_SNIPPET}
 
 float ftToneGtChannel(float x) {
   const float P = 1.0;
@@ -163,7 +165,14 @@ float ftEvalDepthEdgePreservingGtao(vec2 sUv) {
   float dC = ftLinearizeDepth(rawC, zNear, zFar);
   float edgeThresh = max(0.35, dC * 0.14);
   float bias = max(0.015, dC * 0.008);
-  vec2 stepUv = uSceneHalfTexel * 5.0;
+  // R2-DEF-09：以 ShaderLibTools IGN 屏幕空间随机旋转 8 方向采样核，彻底消除中景地面水平深度条纹
+  float ign = ftIgnNoise(gl_FragCoord.xy);
+  float rotAng = ign * 6.2831853;
+  float ca = cos(rotAng);
+  float sa = sin(rotAng);
+  mat2 rotM = mat2(ca, -sa, sa, ca);
+  float radJitter = 0.72 + 0.52 * fract(ign * 7.31);
+  vec2 stepUv = uSceneHalfTexel * (5.0 * radJitter);
   float occ = 0.0;
   float wSum = 0.0001;
   vec2 dirs[8];
@@ -172,7 +181,7 @@ float ftEvalDepthEdgePreservingGtao(vec2 sUv) {
   dirs[4] = vec2( 0.707,  0.707); dirs[5] = vec2(-0.707,  0.707);
   dirs[6] = vec2( 0.707, -0.707); dirs[7] = vec2(-0.707, -0.707);
   for (int i = 0; i < 8; i++) {
-    vec2 uvS = ftClampDrsUvWithBounds(sUv + dirs[i] * stepUv, uSceneHalfTexel, uSceneDrsUvMax);
+    vec2 uvS = ftClampDrsUvWithBounds(sUv + (rotM * dirs[i]) * stepUv, uSceneHalfTexel, uSceneDrsUvMax);
     float dS = ftLinearizeDepth(texture(uSceneDepthTex, uvS).r, zNear, zFar);
     float diff = dC - dS;
     float edgeW = 1.0 - smoothstep(edgeThresh * 0.4, edgeThresh, abs(diff));

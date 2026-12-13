@@ -352,18 +352,18 @@ test('R1-Wave2-3: StaticFlatBvh decomposed <=450L & removed from whitelist; sub-
   }
 });
 
-// 4. v0.3.3.0 版本对齐 + 跨仓只读 0 KB 剥离
-test('R1-Wave2-4: v0.3.3.0 version alignment + phase-i3 badge sync + cross-repo 0 KB stripping', async () => {
+// 4. >= v0.3.3.0 版本对齐 + 跨仓只读 0 KB 剥离
+test('R1-Wave2-4: v0.3.3.0+ version alignment + phase-i3 badge sync + cross-repo 0 KB stripping', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.3.3.0');
-  assert.equal(PIPELINE_VERSION, '0.3.3.0');
+  assert.equal(PIPELINE_VERSION, pkg.version);
+  assert.match(pkg.version, /^0\.3\.[3-9]\d*\.\d+$/);
   const pipe = createFtWorldRenderPipeline({ enablePostProcess: false });
-  assert.equal(pipe.getDiagnostics().pipelineVersion, '0.3.3.0');
+  assert.equal(pipe.getDiagnostics().pipelineVersion, pkg.version);
   pipe.dispose();
 
   const phaseI3Html = fs.readFileSync(path.join(ENGINE_ROOT, 'examples', 'phase-i3-postprocess-sspr-drs-demo.html'), 'utf8');
   assert.equal(phaseI3Html.includes('v0.2.4.0'), false, 'phase-i3 demo must not have stale v0.2.4.0 badge');
-  assert.ok(phaseI3Html.includes('v0.3.3.0'));
+  assert.ok(phaseI3Html.includes(`v${pkg.version}`));
 
   const { packageReleaseWebBundle } = await import(
     new URL(`file:///${path.join(COMMON_TOOLS_ROOT, 'cross-platform-shell', 'WebBundlePackager.js').replace(/\\/g, '/')}`).href

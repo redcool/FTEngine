@@ -47,7 +47,8 @@ export function resolveWaterPlaneConfig(waterOptions = {}, resolvedWorldSize = 1
   const depth = Math.max(2, Number(bounds.depth ?? bounds.length ?? waterOptions.depth) || resolvedWorldSize);
   const centerX = (Number(bounds.centerX ?? bounds.x) || 0) + worldOrigin[0];
   const centerZ = (Number(bounds.centerZ ?? bounds.z) || 0) + worldOrigin[2];
-  const waterY = (Number(bounds.y ?? waterOptions.waterLevelMeters ?? -0.15) || -0.15) + worldOrigin[1];
+  const rawWaterY = bounds.y ?? waterOptions.waterLevelMeters;
+  const waterY = (rawWaterY !== undefined && rawWaterY !== null && Number.isFinite(Number(rawWaterY)) ? Number(rawWaterY) : -0.15) + worldOrigin[1];
   const rotationY = Number(waterOptions.orientation?.rotationY ?? waterOptions.rotationY) || 0;
 
   return {

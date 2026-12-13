@@ -29,16 +29,22 @@ export function evaluateTransitionCondition(cond, params, triggers) {
   const expected = cond.value;
   switch (op) {
     case CONDITION_OPS.EQ:
+    case 'eq':
       return actual === expected;
     case CONDITION_OPS.NEQ:
+    case 'neq':
       return actual !== expected;
     case CONDITION_OPS.GT:
+    case 'gt':
       return Number(actual) > Number(expected);
     case CONDITION_OPS.GTE:
+    case 'gte':
       return Number(actual) >= Number(expected);
     case CONDITION_OPS.LT:
+    case 'lt':
       return Number(actual) < Number(expected);
     case CONDITION_OPS.LTE:
+    case 'lte':
       return Number(actual) <= Number(expected);
     default:
       return false;

@@ -326,6 +326,11 @@ export function executePipelineFrameUpdate(sub, scratch, frameCount, deltaSecond
 export function executePipelineGpuRender(sub, scratch, targetScene, targetCamera) {
   const res = sub.postProcessComposer.render(targetScene, targetCamera);
   if (res.executed) {
+    const rs = scratch.scratchRenderStatsArgs;
+    rs.drawCalls = res.sceneDrawCalls || res.totalDrawCalls || 1;
+    rs.triangles = res.sceneTriangles || 0;
+    sub.profiler.recordRenderStats(rs);
+
     const pp = scratch.scratchPostProcessStatsArgs;
     pp.bloomLevels = res.bloomLevels;
     pp.bloomMs = res.bloomMs;

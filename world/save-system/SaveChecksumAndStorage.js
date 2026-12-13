@@ -94,6 +94,7 @@ export function normalizeSaveSchemaVersion(rawVersion, { minStartVersion = 0, ve
 export function buildSaveEnvelope({
   slotId,
   schemaVersion = 1,
+  rawSchemaVersion = null,
   payload = {},
   summary = null,
   playTimeSeconds = 0,
@@ -102,6 +103,12 @@ export function buildSaveEnvelope({
   minStartVersion = 0,
 }) {
   const safeVersion = normalizeSaveSchemaVersion(schemaVersion, { minStartVersion });
+  const preservedRawVer =
+    typeof rawSchemaVersion === 'string' && rawSchemaVersion.trim().length > 0
+      ? rawSchemaVersion.trim()
+      : typeof schemaVersion === 'string' && schemaVersion.trim().length > 0
+        ? schemaVersion.trim()
+        : null;
   const safePlayTime = Math.max(0, Number(playTimeSeconds) || 0);
   const safeSavedAt = Number.isFinite(Number(savedAtMs)) ? Math.trunc(Number(savedAtMs)) : Date.now();
   const safePayload = payload && typeof payload === 'object' ? payload : {};
@@ -111,6 +118,7 @@ export function buildSaveEnvelope({
     magic: SAVE_ENVELOPE_MAGIC,
     slotId: String(slotId || 'slot_0'),
     schemaVersion: safeVersion,
+    ...(preservedRawVer ? { rawSchemaVersion: preservedRawVer } : {}),
     savedAtMs: safeSavedAt,
     playTimeSeconds: Number(safePlayTime.toFixed(2)),
     label: String(label || ''),
@@ -171,6 +179,7 @@ export function extractSlotMetadata(envelope) {
   return {
     slotId: String(envelope.slotId || ''),
     schemaVersion: Math.max(0, Math.trunc(Number(envelope.schemaVersion) || 0)),
+    rawSchemaVersion: typeof envelope.rawSchemaVersion === 'string' ? envelope.rawSchemaVersion : null,
     savedAtMs: Number(envelope.savedAtMs) || 0,
     playTimeSeconds: Number(envelope.playTimeSeconds) || 0,
     label: String(envelope.label || ''),

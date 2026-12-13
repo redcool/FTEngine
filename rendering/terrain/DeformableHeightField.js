@@ -54,10 +54,14 @@ function clamp(v, lo, hi) {
 export function encodeDeformStamp(stamp) {
   const buf = new ArrayBuffer(DEFORM_STAMP_BYTE_SIZE);
   const f32 = new Float32Array(buf);
-  f32[0] = Number(stamp?.x) || 0;
-  f32[1] = Number(stamp?.z) || 0;
-  f32[2] = Math.max(0.25, Number(stamp?.radius) || 2.5);
-  f32[3] = Number(stamp?.depth ?? 1.2);
+  const rawX = stamp?.x ?? stamp?.worldX;
+  const rawZ = stamp?.z ?? stamp?.worldZ;
+  const rawR = stamp?.radius ?? stamp?.radiusMeters;
+  const rawD = stamp?.depth ?? stamp?.depthMeters;
+  f32[0] = Number(rawX) || 0;
+  f32[1] = Number(rawZ) || 0;
+  f32[2] = Math.max(0.25, Number(rawR) || 2.5);
+  f32[3] = Number(rawD ?? 1.2);
   f32[4] = Number(stamp?.rimHeight ?? 0.25);
   f32[5] = Number(stamp?.profile ?? DEFORM_PROFILES.CRATER);
   return buf;

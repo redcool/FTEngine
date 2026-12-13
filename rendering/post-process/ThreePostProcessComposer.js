@@ -1,4 +1,4 @@
-// ThreePostProcessComposer.js — FTEngine v0.3.1.0 真实 Three.js WebGL2 后效合成器主调度器（SPEC-ENG-KISS-001 <= 500L）。
+// ThreePostProcessComposer.js — FTEngine v0.3.4.0 真实 Three.js WebGL2 后效合成器主调度器（SPEC-ENG-KISS-001 <= 500L）。
 // 核心纪律：
 //   1. 一次性预分配上限 RenderTarget（sceneRt + 4 级 Dual-Kawase + 256×16 Strip LUT），Low↔Ultra 与 DRS 切档 rtRebuildCount === 0、显存 +0/+0；
 //   2. enabled: false 时严格 0 RT / 0 VRAM / 0 DC（支持 setEnabled(true) 惰性一次性分配）；
@@ -19,32 +19,19 @@ import {
 } from './PostProcessShaderSources.js';
 
 export {
-  THREE_GLSL3_POST_QUAD_VERT,
-  THREE_GLSL3_BLOOM_DOWNSAMPLE_FRAG,
-  THREE_GLSL3_BLOOM_UPSAMPLE_FRAG,
-  THREE_GLSL3_POST_COMPOSITE_FRAG,
+  THREE_GLSL3_POST_QUAD_VERT, THREE_GLSL3_BLOOM_DOWNSAMPLE_FRAG,
+  THREE_GLSL3_BLOOM_UPSAMPLE_FRAG, THREE_GLSL3_POST_COMPOSITE_FRAG,
 };
 
-function clamp(v, lo, hi) {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
-function nowMs() {
-  return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
-}
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+const nowMs = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
 
 function canAllocateThreeGpu(THREE, renderer) {
   return Boolean(
-    THREE &&
-      renderer &&
-      typeof renderer.render === 'function' &&
-      typeof renderer.setRenderTarget === 'function' &&
-      typeof THREE.WebGLRenderTarget === 'function' &&
-      typeof THREE.ShaderMaterial === 'function' &&
-      typeof THREE.Scene === 'function' &&
-      typeof THREE.OrthographicCamera === 'function' &&
-      typeof THREE.PlaneGeometry === 'function' &&
-      typeof THREE.Mesh === 'function'
+    THREE && renderer && typeof renderer.render === 'function' && typeof renderer.setRenderTarget === 'function' &&
+    typeof THREE.WebGLRenderTarget === 'function' && typeof THREE.ShaderMaterial === 'function' &&
+    typeof THREE.Scene === 'function' && typeof THREE.OrthographicCamera === 'function' &&
+    typeof THREE.PlaneGeometry === 'function' && typeof THREE.Mesh === 'function'
   );
 }
 
@@ -91,13 +78,16 @@ export function createThreePostProcessComposer({
   let lastUploadedLutKey = '';
   let lutUploadCount = 0;
 
-  // R1-DEF-19：预分配 lastRenderMetrics 与 baseViewport 槽位，稳态 render() 严格 0 新对象分配
+  // R1-DEF-19 / R2-DEF-02：预分配 lastRenderMetrics 与 baseViewport 槽位，稳态 render() 严格 0 新对象分配
   const reusableBaseViewport = { width: allocMaxW, height: allocMaxH };
   const lastRenderMetrics = {
     executed: false,
     simulated: !hasGpuRuntime,
     reason: hasGpuRuntime ? 'idle' : 'headless_no_renderer',
     drawCalls: 0,
+    sceneDrawCalls: 0,
+    sceneTriangles: 0,
+    totalDrawCalls: 0,
     bloomLevels: 0,
     gtaoActive: false,
     dofEnabled: false,
@@ -111,41 +101,61 @@ export function createThreePostProcessComposer({
     drsUvClampActive: true,
   };
 
+  function resolveToneLutState(state) {
+    const cg = state?.colorGrading || {};
+    const activeId = state?.lutPresetId || cg.activeLutId || cg.activePresetId || '';
+    const blend = state?.lutTransitionProgress ?? cg.lutBlend ?? cg.transitionProgress ?? 1;
+    const lutEnabled =
+      state?.lutEnabled !== false &&
+      cg.lutEnabled !== false &&
+      cg.enabled !== false &&
+      (cg.lutIntensity === undefined || Number(cg.lutIntensity) > 1e-4);
+    return { activeId, key: activeId ? `${activeId}:${Number(blend).toFixed(3)}` : '', lutEnabled };
+  }
+
+  // R2-DEF-01：离屏 RT 直接写物理 rt.viewport/scissor，彻底免疫 r170 shadowMap.render() 覆盖与 HiDPI DPR 错乘
+  function bindOffscreenSubrect(rt, physW, physH) {
+    const w = Math.max(1, Math.trunc(physW));
+    const h = Math.max(1, Math.trunc(physH));
+    if (rt?.viewport?.set && rt?.scissor?.set) {
+      rt.viewport.set(0, 0, w, h);
+      rt.scissor.set(0, 0, w, h);
+      rt.scissorTest = true;
+      renderer.setRenderTarget(rt);
+      return;
+    }
+    renderer.setRenderTarget(rt);
+    const dpr = typeof renderer.getPixelRatio === 'function' ? Math.max(0.01, Number(renderer.getPixelRatio()) || 1) : 1;
+    if (typeof renderer.setViewport === 'function') renderer.setViewport(0, 0, w / dpr, h / dpr);
+    if (typeof renderer.setScissor === 'function') renderer.setScissor(0, 0, w / dpr, h / dpr);
+    if (typeof renderer.setScissorTest === 'function') renderer.setScissorTest(true);
+  }
+
   function makeSkippedMetrics(simulated, reason) {
-    lastRenderMetrics.executed = false;
-    lastRenderMetrics.simulated = simulated;
-    lastRenderMetrics.reason = reason;
-    lastRenderMetrics.drawCalls = 0;
-    lastRenderMetrics.bloomLevels = 0;
-    lastRenderMetrics.gtaoActive = false;
-    lastRenderMetrics.dofEnabled = false;
-    lastRenderMetrics.gpuMs = 0;
-    lastRenderMetrics.bloomMs = 0;
-    lastRenderMetrics.compositeMs = 0;
-    lastRenderMetrics.rtRebuildCount = rtRebuildCount;
-    lastRenderMetrics.memoryBytes = memoryBytes;
+    lastRenderMetrics.executed = false; lastRenderMetrics.simulated = simulated; lastRenderMetrics.reason = reason;
+    lastRenderMetrics.drawCalls = 0; lastRenderMetrics.sceneDrawCalls = 0; lastRenderMetrics.sceneTriangles = 0;
+    lastRenderMetrics.totalDrawCalls = 0; lastRenderMetrics.bloomLevels = 0; lastRenderMetrics.gtaoActive = false;
+    lastRenderMetrics.dofEnabled = false; lastRenderMetrics.gpuMs = 0; lastRenderMetrics.bloomMs = 0;
+    lastRenderMetrics.compositeMs = 0; lastRenderMetrics.rtRebuildCount = rtRebuildCount; lastRenderMetrics.memoryBytes = memoryBytes;
     return lastRenderMetrics;
   }
 
   function ensureAllocatedOnce() {
     if (allocated || disposed || !passEnabled || !hasGpuRuntime) return;
     gpu = allocatePostProcessGpuResources({
-      THREE,
-      renderer,
-      allocMaxW,
-      allocMaxH,
-      toneMapping,
-      blendDecision,
-      interiorBlend,
-      interiorPreviewRect,
-      lutIntensity: currentLutIntensity,
+      THREE, renderer, allocMaxW, allocMaxH, toneMapping, blendDecision,
+      interiorBlend, interiorPreviewRect, lutIntensity: currentLutIntensity,
     });
     rtAllocationCount = gpu.rtAllocationCount;
     memoryBytes = gpu.memoryBytes;
     allocated = true;
-    const initLutId = toneMapping?.getState?.()?.lutPresetId || toneMapping?.getState?.()?.colorGrading?.activePresetId || '';
-    if (initLutId) lastUploadedLutKey = `${initLutId}:1`;
+    const initLut = resolveToneLutState(toneMapping?.getState?.());
+    if (initLut.key) lastUploadedLutKey = initLut.key;
   }
+
+  const contextTarget = typeof renderer?.domElement?.addEventListener === 'function' ? renderer.domElement : null;
+  const handleWebglContextRestored = () => onContextRestored();
+  if (contextTarget) contextTarget.addEventListener('webglcontextrestored', handleWebglContextRestored, false);
 
   if (passEnabled && hasGpuRuntime) ensureAllocatedOnce();
 
@@ -192,18 +202,28 @@ export function createThreePostProcessComposer({
     currentDrsScale = clamp(Number(scale) || 1.0, 0.5, 1.0);
   }
 
-  function setLutData(rgbaUint8, source = 'runtime_upload') {
+  function setLutData(rgbaUint8, source = 'runtime_upload', lutKey = null) {
     if (!gpu?.lutTex || !gpu.lutTex.image?.data || !rgbaUint8) return false;
     gpu.lutTex.image.data.set(rgbaUint8);
     gpu.lutTex.needsUpdate = true;
     activeLutSource = String(source || 'runtime_upload');
     lutUploadCount += 1;
+    if (lutKey) lastUploadedLutKey = String(lutKey);
+    else {
+      const cur = resolveToneLutState(toneMapping?.getState?.());
+      if (cur.key) lastUploadedLutKey = cur.key;
+    }
     return true;
   }
 
-  async function loadLutForPreset(presetId, { mode = 'default', fetcher = null } = {}) {
-    const res = await resolveColorGradingLutResource(presetId, { mode, fetcher });
-    if (res?.data) setLutData(res.data, res.source || 'procedural_fallback');
+  async function loadLutForPreset(presetId, { mode = 'default', fetcher } = {}) {
+    const effectiveFetcher =
+      fetcher === undefined && typeof globalThis.fetch === 'function'
+        ? (...args) => globalThis.fetch(...args)
+        : fetcher ?? null;
+    const res = await resolveColorGradingLutResource(presetId, { mode, fetcher: effectiveFetcher });
+    const targetKey = presetId ? `${presetId}:1.000` : null;
+    if (res?.data) setLutData(res.data, res.source || 'procedural_fallback', targetKey);
     else activeLutSource = res?.source || 'procedural_fallback';
     return res;
   }
@@ -261,34 +281,32 @@ export function createThreePostProcessComposer({
       ? toneMapping.getState()
       : { exposure: 1.06, warmthTint: [1.03, 1.0, 0.96], interiorMinAmbientFloor: 0.26, lutEnabled: true, colorGrading: { enabled: true } };
 
-    // R1-DEF-03：追踪 toneState LUT 预设变化/过渡进度，切舞台自动实时刷新 lutTex
-    const activeLutId = toneState.lutPresetId || toneState.colorGrading?.activePresetId || '';
-    const lutTransitionT = toneState.lutTransitionProgress ?? toneState.colorGrading?.transitionProgress ?? 1;
-    const lutKey = `${activeLutId}:${Number(lutTransitionT).toFixed(3)}`;
-    if (activeLutId && lutKey !== lastUploadedLutKey) {
-      if (refreshLutFromController()) lastUploadedLutKey = lutKey;
+    // R1-DEF-03 / R2-DEF-03：对齐 ToneMapping.getState() 真实 colorGrading 字段，切舞台自动实时刷新 lutTex
+    const toneLut = resolveToneLutState(toneState);
+    if (toneLut.activeId && toneLut.key !== lastUploadedLutKey) {
+      if (refreshLutFromController()) lastUploadedLutKey = toneLut.key;
     }
 
     const pyr = computeSimpleBloomPyramid({
-      maxWidth: allocMaxW,
-      maxHeight: allocMaxH,
-      baseWidth: activeBaseW,
-      baseHeight: activeBaseH,
-      drsScale: currentDrsScale,
-      activeLevels: Math.max(0, Math.min(4, bloomDiag.bloomLevels ?? 4)),
+      maxWidth: allocMaxW, maxHeight: allocMaxH, baseWidth: activeBaseW, baseHeight: activeBaseH,
+      drsScale: currentDrsScale, activeLevels: Math.max(0, Math.min(4, bloomDiag.bloomLevels ?? 4)),
     });
 
     const baseW = Math.max(1, pyr.baseViewport.width);
     const baseH = Math.max(1, pyr.baseViewport.height);
     let drawCalls = 0;
 
-    // Pass 1: 3D 场景 -> 预分配 sceneRt DRS 子区
-    renderer.setRenderTarget(gpu.sceneRt);
-    if (typeof renderer.setViewport === 'function') renderer.setViewport(0, 0, baseW, baseH);
-    if (typeof renderer.setScissor === 'function') renderer.setScissor(0, 0, baseW, baseH);
-    if (typeof renderer.setScissorTest === 'function') renderer.setScissorTest(true);
+    // Pass 1: 3D 场景 -> 预分配 sceneRt 物理 DRS 子区（R2-DEF-01 免疫 shadowMap 与 DPR 错乘 + R2-DEF-02 采集真实场景统计）
+    bindOffscreenSubrect(gpu.sceneRt, baseW, baseH);
     if (typeof renderer.clear === 'function') renderer.clear(true, true, false);
+    const infoAutoReset = renderer.info?.autoReset !== false;
+    const callsBefore = Number(renderer.info?.render?.calls) || 0;
+    const trisBefore = Number(renderer.info?.render?.triangles) || 0;
     renderer.render(scene, camera);
+    const callsAfter = Number(renderer.info?.render?.calls) || 0;
+    const trisAfter = Number(renderer.info?.render?.triangles) || 0;
+    const sceneDrawCalls = infoAutoReset ? callsAfter : Math.max(0, callsAfter - callsBefore);
+    const sceneTriangles = infoAutoReset ? trisAfter : Math.max(0, trisAfter - trisBefore);
     drawCalls += 1;
 
     // Pass 2 & 3: Dual-Kawase Bloom 降/上采样
@@ -300,8 +318,6 @@ export function createThreePostProcessComposer({
 
     for (let i = 0; i < activeLevels; i += 1) {
       const lv = pyr.levels[i];
-      const lw = Math.max(1, lv.viewport.width);
-      const lh = Math.max(1, lv.viewport.height);
       gpu.postQuad.material = gpu.bloomDownMat;
       gpu.bloomDownMat.uniforms.uSourceTex.value = prevTex;
       gpu.bloomDownMat.uniforms.uSrcHalfTexel.value.set(prevHalfTexel.u, prevHalfTexel.v);
@@ -311,9 +327,7 @@ export function createThreePostProcessComposer({
       gpu.bloomDownMat.uniforms.uSoftKnee.value = bloomDiag.softKnee;
       gpu.bloomDownMat.uniforms.uBloomClamp.value = bloomDiag.bloomClamp;
 
-      renderer.setRenderTarget(gpu.bloomDownRts[i]);
-      if (typeof renderer.setViewport === 'function') renderer.setViewport(0, 0, lw, lh);
-      if (typeof renderer.setScissor === 'function') renderer.setScissor(0, 0, lw, lh);
+      bindOffscreenSubrect(gpu.bloomDownRts[i], lv.viewport.width, lv.viewport.height);
       renderer.render(gpu.postScene, gpu.postCamera);
       drawCalls += 1;
 
@@ -331,8 +345,6 @@ export function createThreePostProcessComposer({
       let lowLv = pyr.levels[activeLevels - 1];
       for (let i = activeLevels - 2; i >= 0; i -= 1) {
         const highLv = pyr.levels[i];
-        const hw = Math.max(1, highLv.viewport.width);
-        const hh = Math.max(1, highLv.viewport.height);
         gpu.postQuad.material = gpu.bloomUpMat;
         gpu.bloomUpMat.uniforms.uLowMipTex.value = lowTex;
         gpu.bloomUpMat.uniforms.uHighMipTex.value = gpu.bloomDownRts[i].texture;
@@ -342,9 +354,7 @@ export function createThreePostProcessComposer({
         gpu.bloomUpMat.uniforms.uHighDrsUvMax.value.set(highLv.drsUvMax.u, highLv.drsUvMax.v);
         gpu.bloomUpMat.uniforms.uBloomClamp.value = bloomDiag.bloomClamp;
 
-        renderer.setRenderTarget(gpu.bloomUpRts[i]);
-        if (typeof renderer.setViewport === 'function') renderer.setViewport(0, 0, hw, hh);
-        if (typeof renderer.setScissor === 'function') renderer.setScissor(0, 0, hw, hh);
+        bindOffscreenSubrect(gpu.bloomUpRts[i], highLv.viewport.width, highLv.viewport.height);
         renderer.render(gpu.postScene, gpu.postCamera);
         drawCalls += 1;
 
@@ -381,8 +391,7 @@ export function createThreePostProcessComposer({
     u.uInteriorFloor.value = Math.max(0.26, toneState.interiorMinAmbientFloor ?? 0.26);
     u.uInteriorBlend.value = interiorBlend;
     u.uInteriorPreviewRect.value = interiorPreviewRect ? 1.0 : 0.0;
-    const isLutEnabled = toneState.lutEnabled !== false && toneState.colorGrading?.enabled !== false;
-    u.uLutIntensity.value = isLutEnabled ? currentLutIntensity : 0.0;
+    u.uLutIntensity.value = toneLut.lutEnabled ? currentLutIntensity : 0.0;
 
     renderer.setRenderTarget(null);
     if (typeof renderer.setScissorTest === 'function') renderer.setScissorTest(false);
@@ -392,6 +401,7 @@ export function createThreePostProcessComposer({
 
     const compositeMs = Number((nowMs() - tCompStart).toFixed(4));
     const gpuMs = Number((nowMs() - tStart).toFixed(4));
+    const postPassCalls = Math.max(1, drawCalls - 1);
 
     reusableBaseViewport.width = baseW;
     reusableBaseViewport.height = baseH;
@@ -399,6 +409,9 @@ export function createThreePostProcessComposer({
     lastRenderMetrics.simulated = false;
     lastRenderMetrics.reason = null;
     lastRenderMetrics.drawCalls = drawCalls;
+    lastRenderMetrics.sceneDrawCalls = sceneDrawCalls;
+    lastRenderMetrics.sceneTriangles = sceneTriangles;
+    lastRenderMetrics.totalDrawCalls = (sceneDrawCalls > 0 ? sceneDrawCalls : 1) + postPassCalls;
     lastRenderMetrics.bloomLevels = activeLevels;
     lastRenderMetrics.gtaoActive = Boolean(gtaoDiag.gtaoActive);
     lastRenderMetrics.dofEnabled = Boolean(dofDiag.dofEnabled);
@@ -436,6 +449,7 @@ export function createThreePostProcessComposer({
       interiorBlend,
       interiorPreviewRect,
       contextRestoreCount,
+      autoContextListenerAttached: Boolean(contextTarget),
       lastRender: { ...lastRenderMetrics },
       disposed,
     };
@@ -443,6 +457,9 @@ export function createThreePostProcessComposer({
 
   function dispose() {
     if (disposed) return;
+    if (contextTarget && typeof contextTarget.removeEventListener === 'function') {
+      contextTarget.removeEventListener('webglcontextrestored', handleWebglContextRestored, false);
+    }
     disposePostProcessGpuResources(gpu);
     gpu = null;
     allocated = false;
@@ -454,25 +471,10 @@ export function createThreePostProcessComposer({
     get enabled() { return passEnabled; },
     get activeLutSource() { return activeLutSource; },
     get materials() {
-      return {
-        bloomDownMat: gpu?.bloomDownMat ?? null,
-        bloomUpMat: gpu?.bloomUpMat ?? null,
-        finalCompositeMat: gpu?.finalCompositeMat ?? null,
-      };
+      return { bloomDownMat: gpu?.bloomDownMat ?? null, bloomUpMat: gpu?.bloomUpMat ?? null, finalCompositeMat: gpu?.finalCompositeMat ?? null };
     },
-    setEnabled,
-    setInteriorBlend,
-    setInteriorPreviewRect,
-    setViewportSize,
-    setLutIntensity,
-    setDrsScale,
-    setLutData,
-    loadLutForPreset,
-    refreshLutFromController,
-    onContextRestored,
-    render,
-    getMemoryBytes: () => memoryBytes,
-    getDiagnostics,
-    dispose,
+    setEnabled, setInteriorBlend, setInteriorPreviewRect, setViewportSize, setLutIntensity,
+    setDrsScale, setLutData, loadLutForPreset, refreshLutFromController, onContextRestored,
+    render, getMemoryBytes: () => memoryBytes, getDiagnostics, dispose,
   };
 }

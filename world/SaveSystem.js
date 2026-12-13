@@ -164,6 +164,7 @@ export function createSaveSystem(options = {}) {
     const id = validateManualSlotRange(slotId);
     const key = makeSlotKey(id);
 
+    // R2-DEF-07：写入前轮转语义——将覆盖前的上一份完好存档转存至 last_good 备援槽（首次写入前无旧档，第 2 次起建立 last_good_backup）
     if (enableBackupSnapshot) {
       const prevRaw = await storageAdapter.getItem(key);
       if (typeof prevRaw === 'string' && prevRaw.length > 0) {
@@ -178,10 +179,17 @@ export function createSaveSystem(options = {}) {
     if (safePayload[versionField] === undefined) {
       safePayload[versionField] = latestVersion;
     }
+    const rawVerTag =
+      typeof meta.rawSchemaVersion === 'string' && meta.rawSchemaVersion.trim().length > 0
+        ? meta.rawSchemaVersion.trim()
+        : typeof safePayload[versionField] === 'string'
+          ? safePayload[versionField].trim()
+          : null;
 
     const envelope = buildSaveEnvelope({
       slotId: id,
       schemaVersion: normalizeSaveSchemaVersion(safePayload[versionField], { minStartVersion, versionNormalizer }),
+      rawSchemaVersion: rawVerTag,
       payload: safePayload,
       summary: meta.summary ?? null,
       playTimeSeconds: meta.playTimeSeconds ?? 0,
@@ -404,14 +412,19 @@ export function createSaveSystem(options = {}) {
       return { ok: false, imported: false, reason: 'legacy_payload_not_object' };
     }
     const rawVer = parsedObj[versionField] ?? parsedObj.version ?? parsedObj.saveVersion ?? minStartVersion;
+    const rawSchemaVersion = typeof rawVer === 'string' && rawVer.trim().length > 0 ? rawVer.trim() : null;
     const normVer = normalizeSaveSchemaVersion(rawVer, { minStartVersion, versionNormalizer });
     const mig = applySchemaMigration({ schemaVersion: normVer, payload: { ...parsedObj, [versionField]: normVer } });
     if (!mig.ok) return { ok: false, imported: false, reason: mig.error };
     const saved = await saveSlot(id, mig.data, {
       label: meta.label ?? 'Legacy Imported', summary: meta.summary ?? null,
       playTimeSeconds: meta.playTimeSeconds ?? Number(parsedObj.playTimeSeconds || 0),
+      rawSchemaVersion,
     });
-    return { ok: saved.ok, imported: true, migrated: mig.migrated, fromVersion: mig.fromVersion, toVersion: mig.toVersion, slotId: id, checksum: saved.checksum, data: mig.data };
+    return {
+      ok: saved.ok, imported: true, migrated: mig.migrated, fromVersion: mig.fromVersion,
+      toVersion: mig.toVersion, rawSchemaVersion, slotId: id, checksum: saved.checksum, data: mig.data,
+    };
   }
 
   function getDiagnostics() {

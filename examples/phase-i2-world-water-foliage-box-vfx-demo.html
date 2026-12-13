@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>FTEngine v0.3.3.0 · Phase I-2 / Wave 2 真 GPU 64 帧海面、草浪树风短毛、Box 云影/扫描与 6 核 VFX 实机演示</title>
+  <title>FTEngine v0.3.4.0 · Phase I-2 / R2 真 GPU 64 帧海面、草浪树风/4层短毛、SSPR 反射、Box 云影/扫描与 6 核 VFX</title>
   <script type="importmap">
     {
       "imports": {
@@ -104,7 +104,7 @@
   <canvas id="stageCanvas"></canvas>
 
   <div class="hud-panel">
-    <h1>FTEngine v0.3.3.0 · 真 GPU 64 帧海面/草浪/云影/扫描/VFX</h1>
+    <h1>FTEngine v0.3.4.0 · 真 GPU 64 帧海面/草浪/短毛/SSPR/云影/扫描</h1>
     <div class="btn-row" id="tierBtns">
       <button data-tier="low">Low (CharlieD 0层)</button>
       <button data-tier="medium">Medium (4层短毛)</button>
@@ -141,7 +141,14 @@
     import { QUALITY_TIERS, createQualityController } from '../quality/index.js';
     import { createFtProfiler } from '../profiler/FtProfiler.js';
     import { createOceanSequenceWaterSystem, mountOceanWaterToThree } from '../rendering/water/index.js';
-    import { createFoliageWindAndGrassSystem, createShellFurRenderer, GLSL300_SHELL_FUR_FRAG, mountFoliageWindToThree } from '../rendering/foliage/index.js';
+    import {
+      createFoliageWindAndGrassSystem,
+      createShellFurRenderer,
+      GLSL300_SHELL_FUR_FRAG,
+      mountFoliageWindToThree,
+      mountShellFurToThree,
+    } from '../rendering/foliage/index.js';
+    import { mountSsprReflectionToThree } from '../rendering/reflections/index.js';
     import {
       createBoxScanVolume,
       createBoxCloudShadowPass,
@@ -274,6 +281,31 @@
       bladeWidth: 0.18,
       bladeHeight: 0.62,
       windStrength: 0.85,
+    });
+    const shellFurMount = mountShellFurToThree({
+      THREE,
+      scene,
+      enabled: true,
+      qualityTier: QUALITY_TIERS.HIGH,
+      shellLayers: 4,
+      radius: 0.62,
+      position: [-1.0, 1.15, 2.7],
+      shellLength: 0.06,
+      rootAo: 0.34,
+      strandTiling: 64.0,
+    });
+    const ssprMount = mountSsprReflectionToThree({
+      THREE,
+      scene,
+      enabled: true,
+      backend: 'webgl2',
+      qualityTier: QUALITY_TIERS.HIGH,
+      width: 4.8,
+      height: 3.4,
+      position: [2.4, 0.12, 3.6],
+      roughness: 0.12,
+      reflectivity: 0.9,
+      opacity: 0.88,
     });
 
     // ------------------------------------------------------------------------
@@ -550,6 +582,7 @@
       for (let i = 0; i < furShellMeshes.length; i += 1) {
         furShellMeshes[i].visible = !furCfg.usesCharlieFallback && i < furCfg.activeLayerCount;
       }
+      shellFurMount.setQualityTier(tier, 4);
 
       const oDiag = oceanSystem.getDiagnostics();
       waterMesh.visible = oDiag.enabled;
@@ -647,7 +680,7 @@
       },
       runFourRoundSoak,
       getDiagnostics: () => ({
-        version: '0.3.3.0',
+        version: '0.3.4.0',
         ocean: oceanSystem.getDiagnostics(),
         fur: furSystem.getDiagnostics(),
         cloud: cloudShadow.getDiagnostics(),
@@ -658,6 +691,10 @@
           cloudShadow: cloudShadowMount.getDiagnostics(),
           boxScan: boxScanMount.getDiagnostics(),
           foliageWind: foliageWindMount.getDiagnostics(),
+        },
+        r2Mounters: {
+          shellFur: shellFurMount.getDiagnostics(),
+          sspr: ssprMount.getDiagnostics(),
         },
         decalWallClip: evaluateBoxDecalProjectionCpu(
           { x: 2.2, y: 0.4, z: 1.55 },
@@ -679,6 +716,8 @@
       boxScanMount.update(0.016, { expansionSpeed: 3.8, warFogVisible: 1.0, loopPulse: true });
       foliageSystem.stampSquadTrampling([{ x: -0.6 + Math.sin(t * 0.7) * 0.8, z: -0.2, vx: 1, vz: 0, radius: 1.1, strength: 1.0 }]);
       foliageWindMount.update(0.016, { tramplePosition: [-0.6 + Math.sin(t * 0.7) * 0.8, 0, -0.2], trampleRadius: 1.35, trampleStrength: 0.95 });
+      shellFurMount.update(0.016, { windVector: [0.022, 0, 0.014] });
+      ssprMount.update(0.016);
 
       waterUniforms.uTime.value = t;
       groundUniforms.uTime.value = t;
