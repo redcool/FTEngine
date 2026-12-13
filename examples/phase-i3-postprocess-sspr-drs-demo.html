@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
-  <title>Phase I-3 · 后效全家桶 + WebGPU SSPR / WebGL2 IBL 降级 + DRS 0.75× 奇数视口防黑边（FTEngine v0.2.4.0）</title>
+  <title>Phase I-3 · 后效全家桶 + 真深度 GTAO + WebGPU SSPR / WebGL2 IBL 降级 + DRS 0.75× 奇数视口防黑边（FTEngine v0.3.3.0）</title>
   <style>
     * { box-sizing: border-box; }
     html, body {
@@ -98,8 +98,8 @@
   <canvas id="stage"></canvas>
   <div id="hud">
     <h1>
-      <span>Phase I-3 后效 + SSPR/IBL + DRS</span>
-      <span class="tag">v0.2.4.0</span>
+      <span>Phase I-3 后效 + 真深度 GTAO + DRS</span>
+      <span class="tag" id="verTag">v0.3.3.0</span>
     </h1>
     <div class="row">
       <button id="btnMorning" class="active">清晨探索 (th=1.19)</button>
@@ -198,6 +198,9 @@
     });
     pipeline.setDrsScale(initialDrs);
     pipeline.setViewportSize(viewportW, viewportH);
+    const runtimeVersion = pipeline.getDiagnostics().pipelineVersion || '0.3.3.0';
+    const verTagEl = document.getElementById('verTag');
+    if (verTagEl) verTagEl.textContent = `v${runtimeVersion}`;
 
     // 灯光系统 + 程序化 Box-Projected IBL 环境贴图（WebGL2 SSPR 静默降级至 IBL 高光反射）
     const pmremGen = new THREE.PMREMGenerator(renderer);
@@ -418,11 +421,12 @@
       const ptu = snap.passTextureUnits;
       const pp = snap.postProcess;
       const baseVp = diag.simpleBloom.pyramid.baseViewport;
+      const ppDiag = pipeline.postProcessComposer.getDiagnostics();
       const lines = [
         `Stage: ${currentStage} | LUT: ${diag.toneMapping.colorGrading.activeLutId} (${activeLutSource})`,
         `Viewport: ${viewportW}×${viewportH} | DRS ${snap.drsScale.toFixed(2)}× -> ${baseVp.width}×${baseVp.height}`,
         `Bloom: L${pp.bloomLevels} th=${diag.simpleBloom.threshold} int=${diag.simpleBloom.effectiveIntensity} (${diag.simpleBloom.blendMode})`,
-        `GTAO: ${pp.gtaoActive ? 'ON' : 'OFF'} | DOF: ${pp.dofEnabled ? 'ON' : 'OFF'} | SSPR: ${pp.ssprMode}`,
+        `GTAO: ${pp.gtaoActive ? (ppDiag.gtaoUsesRealDepth ? 'ON (RealDepth)' : 'ON') : 'OFF'} | DOF: ${pp.dofEnabled ? 'ON' : 'OFF'} | SSPR: ${pp.ssprMode}`,
         `PassSlots: F=${ptu.forward} W=${ptu.water} B=${ptu.box} P=${ptu.post} (max=${snap.maxPassTextureUnits}<=16)`,
         `RT Rebuilds: ${pp.rtRebuildCount} | VRAM: G=${snap.memory.geometries} T=${snap.memory.textures} | Floor>=${diag.toneMapping.interiorMinAmbientFloor}`,
       ];
@@ -516,6 +520,7 @@
       const snap = pipeline.profiler.getSnapshot();
       const diag = pipeline.getDiagnostics();
       return {
+        version: runtimeVersion,
         stage: currentStage,
         assetMode,
         activeLutSource,
@@ -527,6 +532,7 @@
         bloomIntensity: diag.simpleBloom.effectiveIntensity,
         bloomBlendMode: diag.simpleBloom.blendMode,
         gtaoActive: snap.postProcess.gtaoActive,
+        gtaoUsesRealDepth: pipeline.postProcessComposer.getDiagnostics().gtaoUsesRealDepth,
         dofEnabled: snap.postProcess.dofEnabled,
         ssprMode: snap.postProcess.ssprMode,
         rtRebuildCount: snap.postProcess.rtRebuildCount,

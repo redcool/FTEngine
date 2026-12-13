@@ -91,6 +91,7 @@ precision highp float;
 
 in vec2 vUv;
 uniform sampler2D uSceneTex;
+uniform sampler2D uSceneDepthTex;
 uniform sampler2D uBloomTex;
 uniform sampler2D uLutTex;
 uniform vec2 uSceneHalfTexel;
@@ -100,6 +101,9 @@ uniform vec2 uBloomDrsUvMax;
 uniform float uBloomIntensity;
 uniform float uBloomClamp;
 uniform float uGtaoActive;
+uniform float uHasDepthTex;
+uniform vec2 uCameraNearFar;
+uniform float uGtaoIntensity;
 uniform float uDofBlurStrength;
 uniform float uExposure;
 uniform vec3 uWarmthTint;
@@ -146,18 +150,55 @@ vec3 ftSampleStripLut256x16(vec3 srgb) {
   return mix(col0, col1, fracB);
 }
 
+float ftLinearizeDepth(float rawDepth, float zNear, float zFar) {
+  float denom = max(1e-5, zFar - rawDepth * (zFar - zNear));
+  return (zNear * zFar) / denom;
+}
+
+float ftEvalDepthEdgePreservingGtao(vec2 sUv) {
+  float rawC = texture(uSceneDepthTex, sUv).r;
+  if (rawC >= 0.9995) return 1.0;
+  float zNear = max(0.01, uCameraNearFar.x);
+  float zFar = max(zNear + 1.0, uCameraNearFar.y);
+  float dC = ftLinearizeDepth(rawC, zNear, zFar);
+  float edgeThresh = max(0.35, dC * 0.14);
+  float bias = max(0.015, dC * 0.008);
+  vec2 stepUv = uSceneHalfTexel * 5.0;
+  float occ = 0.0;
+  float wSum = 0.0001;
+  vec2 dirs[8];
+  dirs[0] = vec2( 1.0,  0.0); dirs[1] = vec2(-1.0,  0.0);
+  dirs[2] = vec2( 0.0,  1.0); dirs[3] = vec2( 0.0, -1.0);
+  dirs[4] = vec2( 0.707,  0.707); dirs[5] = vec2(-0.707,  0.707);
+  dirs[6] = vec2( 0.707, -0.707); dirs[7] = vec2(-0.707, -0.707);
+  for (int i = 0; i < 8; i++) {
+    vec2 uvS = ftClampDrsUvWithBounds(sUv + dirs[i] * stepUv, uSceneHalfTexel, uSceneDrsUvMax);
+    float dS = ftLinearizeDepth(texture(uSceneDepthTex, uvS).r, zNear, zFar);
+    float diff = dC - dS;
+    float edgeW = 1.0 - smoothstep(edgeThresh * 0.4, edgeThresh, abs(diff));
+    float contrib = smoothstep(bias, edgeThresh * 0.65, diff) * edgeW;
+    occ += contrib;
+    wSum += edgeW;
+  }
+  float ao = 1.0 - clamp((occ / max(1.0, wSum)) * clamp(uGtaoIntensity, 0.0, 1.25), 0.0, 0.62);
+  return clamp(ao, 0.42, 1.0);
+}
+
 void main() {
   vec2 sUv = ftClampDrsUvWithBounds(vUv * uSceneDrsUvMax, uSceneHalfTexel, uSceneDrsUvMax);
   vec3 sceneCol = texture(uSceneTex, sUv).rgb;
 
   if (uGtaoActive > 0.5) {
-    vec2 stepUv = uSceneHalfTexel * 4.0;
-    vec3 nCol = texture(uSceneTex, ftClampDrsUvWithBounds(sUv + vec2(0.0, stepUv.y), uSceneHalfTexel, uSceneDrsUvMax)).rgb;
-    vec3 sCol = texture(uSceneTex, ftClampDrsUvWithBounds(sUv - vec2(0.0, stepUv.y), uSceneHalfTexel, uSceneDrsUvMax)).rgb;
-    float lC = ftLumaRec709(sceneCol);
-    float lAvg = 0.5 * (ftLumaRec709(nCol) + ftLumaRec709(sCol));
-    float ao = clamp(1.0 - max(0.0, lAvg - lC) * 0.35, 0.78, 1.0);
-    sceneCol *= ao;
+    if (uHasDepthTex > 0.5) {
+      sceneCol *= ftEvalDepthEdgePreservingGtao(sUv);
+    } else {
+      vec2 stepUv = uSceneHalfTexel * 4.0;
+      vec3 nCol = texture(uSceneTex, ftClampDrsUvWithBounds(sUv + vec2(0.0, stepUv.y), uSceneHalfTexel, uSceneDrsUvMax)).rgb;
+      vec3 sCol = texture(uSceneTex, ftClampDrsUvWithBounds(sUv - vec2(0.0, stepUv.y), uSceneHalfTexel, uSceneDrsUvMax)).rgb;
+      float lC = ftLumaRec709(sceneCol);
+      float lAvg = 0.5 * (ftLumaRec709(nCol) + ftLumaRec709(sCol));
+      sceneCol *= clamp(1.0 - max(0.0, lAvg - lC) * 0.35, 0.78, 1.0);
+    }
   }
 
   if (uDofBlurStrength > 0.001) {
@@ -218,18 +259,28 @@ export function allocatePostProcessGpuResources({
   let rtAllocationCount = 0;
   let memoryBytes = 0;
 
-  const makeRt = (w, h, withDepth = false) => {
+  const makeRt = (w, h, withDepth = false, attachDepthTex = false) => {
     const rw = Math.max(1, Math.trunc(w));
     const rh = Math.max(1, Math.trunc(h));
+    let depthTexture = null;
+    if (withDepth && attachDepthTex && isWebGl2 && typeof THREE.DepthTexture === 'function') {
+      depthTexture = new THREE.DepthTexture(rw, rh, THREE.UnsignedIntType ?? THREE.UnsignedShortType);
+      if (THREE.DepthFormat !== undefined) depthTexture.format = THREE.DepthFormat;
+      depthTexture.minFilter = THREE.NearestFilter ?? THREE.LinearFilter;
+      depthTexture.magFilter = THREE.NearestFilter ?? THREE.LinearFilter;
+      depthTexture.generateMipmaps = false;
+    }
     const rt = new THREE.WebGLRenderTarget(rw, rh, {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       format: THREE.RGBAFormat,
       type: rtType,
       depthBuffer: withDepth,
+      depthTexture: depthTexture || undefined,
       stencilBuffer: false,
       generateMipmaps: false,
     });
+    if (depthTexture && !rt.depthTexture) rt.depthTexture = depthTexture;
     if (rt.texture) {
       rt.texture.wrapS = THREE.ClampToEdgeWrapping;
       rt.texture.wrapT = THREE.ClampToEdgeWrapping;
@@ -240,7 +291,8 @@ export function allocatePostProcessGpuResources({
     return rt;
   };
 
-  const sceneRt = makeRt(allocMaxW, allocMaxH, true);
+  const sceneRt = makeRt(allocMaxW, allocMaxH, true, true);
+  const hasDepthTexture = Boolean(sceneRt.depthTexture);
   const maxPyramid = computeSimpleBloomPyramid({
     maxWidth: allocMaxW,
     maxHeight: allocMaxH,
@@ -315,21 +367,21 @@ export function allocatePostProcessGpuResources({
     depthWrite: false,
     uniforms: {
       uSceneTex: { value: sceneRt.texture },
+      uSceneDepthTex: { value: sceneRt.depthTexture || sceneRt.texture },
       uBloomTex: { value: bloomUpRts[0]?.texture || sceneRt.texture },
       uLutTex: { value: lutTex },
       uSceneHalfTexel: { value: makeVec2(THREE, 0.5 / allocMaxW, 0.5 / allocMaxH) },
       uSceneDrsUvMax: { value: makeVec2(THREE, 1, 1) },
       uBloomHalfTexel: {
-        value: makeVec2(
-          THREE,
-          0.5 / (maxPyramid.levels[0]?.allocWidth || 1),
-          0.5 / (maxPyramid.levels[0]?.allocHeight || 1)
-        ),
+        value: makeVec2(THREE, 0.5 / (maxPyramid.levels[0]?.allocWidth || 1), 0.5 / (maxPyramid.levels[0]?.allocHeight || 1)),
       },
       uBloomDrsUvMax: { value: makeVec2(THREE, 1, 1) },
       uBloomIntensity: { value: 0.26 },
       uBloomClamp: { value: 3.5 },
       uGtaoActive: { value: 1.0 },
+      uHasDepthTex: { value: hasDepthTexture ? 1.0 : 0.0 },
+      uCameraNearFar: { value: makeVec2(THREE, 0.1, 200.0) },
+      uGtaoIntensity: { value: 0.72 },
       uDofBlurStrength: { value: 0.0 },
       uExposure: { value: 1.06 },
       uWarmthTint: { value: makeVec3(THREE, 1.03, 1.0, 0.96) },
@@ -349,20 +401,9 @@ export function allocatePostProcessGpuResources({
   postScene.add(postQuad);
 
   return {
-    sceneRt,
-    bloomDownRts,
-    bloomUpRts,
-    maxPyramid,
-    lutTex,
-    postScene,
-    postCamera,
-    postQuadGeo,
-    postQuad,
-    bloomDownMat,
-    bloomUpMat,
-    finalCompositeMat,
-    rtAllocationCount,
-    memoryBytes,
+    sceneRt, hasDepthTexture, bloomDownRts, bloomUpRts, maxPyramid, lutTex,
+    postScene, postCamera, postQuadGeo, postQuad,
+    bloomDownMat, bloomUpMat, finalCompositeMat, rtAllocationCount, memoryBytes,
   };
 }
 
@@ -371,6 +412,7 @@ export function allocatePostProcessGpuResources({
  */
 export function disposePostProcessGpuResources(gpu) {
   if (!gpu) return;
+  if (gpu.sceneRt?.depthTexture?.dispose) gpu.sceneRt.depthTexture.dispose();
   if (gpu.sceneRt?.dispose) gpu.sceneRt.dispose();
   for (const rt of gpu.bloomDownRts || []) if (rt?.dispose) rt.dispose();
   for (const rt of gpu.bloomUpRts || []) if (rt?.dispose) rt.dispose();

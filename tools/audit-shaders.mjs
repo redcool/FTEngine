@@ -97,8 +97,10 @@ function normalizeStandaloneGlsl300(source, stage) {
   }
   // Three.js ShaderMaterial/RawShaderMaterial({ glslVersion: THREE.GLSL3 }) 运行时自动前置 #version 300 es 与内建矩阵/属性/cameraPosition
   const isThreeRawVertex = stage === 'vertex' && /\b(?:modelMatrix|viewMatrix|projectionMatrix|position|uv)\b/.test(raw);
+  const needsInstancedMatrix =
+    isThreeRawVertex && /\binstanceMatrix\b/.test(raw) && !/\bin\s+mat4\s+instanceMatrix\s*;/.test(raw);
   const threeRawVertDecls = isThreeRawVertex
-    ? 'uniform mat4 modelMatrix;\nuniform mat4 modelViewMatrix;\nuniform mat4 projectionMatrix;\nuniform mat4 viewMatrix;\nuniform vec3 cameraPosition;\nin vec3 position;\nin vec3 normal;\nin vec2 uv;\n'
+    ? `uniform mat4 modelMatrix;\nuniform mat4 modelViewMatrix;\nuniform mat4 projectionMatrix;\nuniform mat4 viewMatrix;\nuniform vec3 cameraPosition;\nin vec3 position;\nin vec3 normal;\nin vec2 uv;\n${needsInstancedMatrix ? 'in mat4 instanceMatrix;\n' : ''}`
     : '';
   const needsThreeFragCamPos =
     stage === 'fragment' && /\bcameraPosition\b/.test(raw) && !/\buniform\s+vec3\s+cameraPosition\s*;/.test(raw);

@@ -83,7 +83,6 @@ const LEGACY_LINE_CEILINGS = Object.freeze({
   'physics/core/CollisionShapes.js': 1360,          // [physics-core SHA-256 镜像豁免]
   'physics/core/XpbdParticleSolver.js': 1010,       // [physics-core SHA-256 镜像豁免]
   'physics/core/TriangleFlatBvh.js': 865,           // [physics-core SHA-256 镜像豁免]
-  'core/scene-spatial/StaticFlatBvh.js': 1000,
   'rendering/pbr/FtPbrPhaseI1Extensions.js': 980,
   'rendering/sky/ProceduralSkyAndClouds.js': 965,
   'rendering/pbr/FtPbrShaderCore.js': 955,

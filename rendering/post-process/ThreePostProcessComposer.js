@@ -362,6 +362,10 @@ export function createThreePostProcessComposer({
     const u = gpu.finalCompositeMat.uniforms;
     gpu.postQuad.material = gpu.finalCompositeMat;
     u.uSceneTex.value = gpu.sceneRt.texture;
+    if (u.uSceneDepthTex) u.uSceneDepthTex.value = gpu.sceneRt.depthTexture || gpu.sceneRt.texture;
+    if (u.uHasDepthTex) u.uHasDepthTex.value = gpu.hasDepthTexture ? 1.0 : 0.0;
+    if (u.uCameraNearFar) u.uCameraNearFar.value.set(Math.max(0.01, Number(camera?.near) || 0.1), Math.max(2.0, Number(camera?.far) || 200.0));
+    if (u.uGtaoIntensity) u.uGtaoIntensity.value = Number.isFinite(Number(gtaoDiag.intensity)) ? gtaoDiag.intensity : 0.72;
     u.uBloomTex.value = bloomOutputTex;
     u.uSceneHalfTexel.value.set(pyr.baseHalfTexel.u, pyr.baseHalfTexel.v);
     u.uSceneDrsUvMax.value.set(pyr.baseDrsUvMax.u, pyr.baseDrsUvMax.v);
@@ -423,6 +427,8 @@ export function createThreePostProcessComposer({
       rtRebuildCount,
       memoryBytes,
       usesHardwareAdditiveBlending: false,
+      hasDepthTexture: Boolean(gpu?.hasDepthTexture),
+      gtaoUsesRealDepth: Boolean(gpu?.hasDepthTexture),
       activeLutSource,
       lutIntensity: currentLutIntensity,
       lutUploadCount,

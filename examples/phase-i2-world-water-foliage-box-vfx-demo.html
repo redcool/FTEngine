@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>FTEngine v0.1.7.0 · Phase I-2 64 帧海面、草浪树风短毛、Box 家族与 6 核 VFX 实机演示</title>
+  <title>FTEngine v0.3.3.0 · Phase I-2 / Wave 2 真 GPU 64 帧海面、草浪树风短毛、Box 云影/扫描与 6 核 VFX 实机演示</title>
   <script type="importmap">
     {
       "imports": {
@@ -104,7 +104,7 @@
   <canvas id="stageCanvas"></canvas>
 
   <div class="hud-panel">
-    <h1>FTEngine v0.1.7.0 · Phase I-2 海面/植被短毛/Box/6核VFX</h1>
+    <h1>FTEngine v0.3.3.0 · 真 GPU 64 帧海面/草浪/云影/扫描/VFX</h1>
     <div class="btn-row" id="tierBtns">
       <button data-tier="low">Low (CharlieD 0层)</button>
       <button data-tier="medium">Medium (4层短毛)</button>
@@ -140,12 +140,16 @@
     import * as THREE from 'three';
     import { QUALITY_TIERS, createQualityController } from '../quality/index.js';
     import { createFtProfiler } from '../profiler/FtProfiler.js';
-    import { createOceanSequenceWaterSystem } from '../rendering/water/OceanSequenceWaterSystem.js';
-    import { createFoliageWindAndGrassSystem } from '../rendering/foliage/FoliageWindAndGrassSystem.js';
-    import { createShellFurRenderer, GLSL300_SHELL_FUR_FRAG } from '../rendering/foliage/ShellFurRenderer.js';
-    import { createBoxScanVolume } from '../rendering/box-render/BoxScanVolume.js';
-    import { createBoxCloudShadowPass, GLSL300_CLOUD_SHADOW_SNIPPET } from '../rendering/box-render/BoxCloudShadowPass.js';
-    import { evaluateBoxDecalProjectionCpu } from '../rendering/box-render/BoxDecal.js';
+    import { createOceanSequenceWaterSystem, mountOceanWaterToThree } from '../rendering/water/index.js';
+    import { createFoliageWindAndGrassSystem, createShellFurRenderer, GLSL300_SHELL_FUR_FRAG, mountFoliageWindToThree } from '../rendering/foliage/index.js';
+    import {
+      createBoxScanVolume,
+      createBoxCloudShadowPass,
+      GLSL300_CLOUD_SHADOW_SNIPPET,
+      evaluateBoxDecalProjectionCpu,
+      mountBoxCloudShadowToThree,
+      mountBoxScanToThree,
+    } from '../rendering/box-render/index.js';
     import {
       VFX_DEFLECT_ZERO_RECIPE_ID,
       createSixCoreVfxSystem,
@@ -219,63 +223,58 @@
     }
 
     // ------------------------------------------------------------------------
-    // [1] 64 帧海面水体网格（左侧海洋区 x in [-12..-2.4]）
+    // [1] Wave 2 真 GPU 挂载器：64 帧 DataArrayTexture 海面 + 室外云影 + 扫描波前 + 1-DC 风摆草浪
     // ------------------------------------------------------------------------
-    const waterUniforms = {
-      uTime: { value: 0 },
-      uBakedMode: { value: oceanSystem.getDiagnostics().mode === 'baked_ktx2_array64' ? 1.0 : 0.0 },
-    };
-    const waterMat = new THREE.ShaderMaterial({
-      glslVersion: THREE.GLSL3,
-      uniforms: waterUniforms,
-      vertexShader: /* glsl */ `
-        uniform float uTime;
-        out vec3 vWorldPos;
-        out float vWaveH;
-        void main() {
-          vec4 wp = modelMatrix * vec4(position, 1.0);
-          float w1 = sin(wp.x * 0.72 + wp.z * 0.48 - uTime * 2.1) * 0.16;
-          float w2 = sin(wp.x * -0.45 + wp.z * 0.96 - uTime * 2.7) * 0.11;
-          float w3 = cos(wp.x * 1.45 - wp.z * 0.85 - uTime * 3.4) * 0.05;
-          float ripple = sin(length(wp.xz - vec2(-5.5, 1.6)) * 5.0 - uTime * 6.0) * exp(-length(wp.xz - vec2(-5.5, 1.6)) * 0.45) * 0.09;
-          float h = w1 + w2 + w3 + ripple;
-          wp.y += h;
-          vWorldPos = wp.xyz;
-          vWaveH = h;
-          gl_Position = projectionMatrix * viewMatrix * wp;
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        precision highp float;
-        uniform float uTime;
-        in vec3 vWorldPos;
-        in float vWaveH;
-        out vec4 fragColor;
-        void main() {
-          vec3 N = normalize(vec3(
-            -cos(vWorldPos.x * 0.72 + vWorldPos.z * 0.48 - uTime * 2.1) * 0.25 - cos(vWorldPos.x * 2.1 - uTime * 3.2) * 0.12,
-            1.0,
-            -cos(vWorldPos.x * -0.45 + vWorldPos.z * 0.96 - uTime * 2.7) * 0.25 - sin(vWorldPos.z * 2.3 - uTime * 2.9) * 0.12
-          ));
-          vec3 V = normalize(cameraPosition - vWorldPos);
-          vec3 L = normalize(vec3(0.62, 0.72, 0.34));
-          float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
-          vec3 deepCol = vec3(0.05, 0.22, 0.36);
-          vec3 shallowCol = vec3(0.11, 0.48, 0.56);
-          vec3 baseCol = mix(deepCol, shallowCol, clamp((vWorldPos.x + 11.0) / 8.5, 0.0, 1.0));
-          vec3 skyRefl = vec3(0.55, 0.76, 0.95);
-          float spec = pow(max(dot(N, normalize(L + V)), 0.0), 96.0) * 1.4;
-          float foam = smoothstep(0.16, 0.28, vWaveH + sin(vWorldPos.x * 3.1 + vWorldPos.z * 2.7 + uTime) * 0.05);
-          float shore = 1.0 - smoothstep(0.0, 0.9, abs(vWorldPos.x + 2.4));
-          vec3 col = mix(baseCol, skyRefl, fresnel * 0.72) + vec3(spec) + vec3(0.92, 0.96, 1.0) * clamp(foam * 0.7 + shore * 0.55, 0.0, 1.0);
-          fragColor = vec4(col, 1.0);
-        }
-      `,
+    const oceanMount = mountOceanWaterToThree({
+      THREE,
+      scene,
+      oceanSystem,
+      enabled: true,
+      resolution: 32,
+      layerCount: 64,
+      planeSize: [10.8, 18],
+      segments: [48, 48],
+      position: [-7.6, 0.24, -0.5],
+      commercialMode: noCommercial ? 'no-commercial' : 'default',
     });
-    const waterMesh = new THREE.Mesh(new THREE.PlaneGeometry(10.8, 18, 64, 64), waterMat);
-    waterMesh.rotation.x = -Math.PI / 2;
-    waterMesh.position.set(-7.6, 0.24, -0.5);
-    scene.add(waterMesh);
+    const waterMesh = oceanMount.mesh;
+    const waterUniforms = { uTime: { value: 0 }, uBakedMode: { value: 1.0 } };
+
+    const cloudShadowMount = mountBoxCloudShadowToThree({
+      THREE,
+      scene,
+      cloudShadowPass: cloudShadow,
+      enabled: true,
+      areaSize: [15.5, 17.5],
+      position: [5.4, 0.04, -0.5],
+      cloudScale: 0.22,
+      coverage: 0.62,
+      darkness: 0.36,
+    });
+    const boxScanMount = mountBoxScanToThree({
+      THREE,
+      scene,
+      boxScanVolume: boxScan,
+      enabled: true,
+      maxRadius: 11.5,
+      ringWidth: 1.5,
+      gridSpacing: 1.6,
+      gridAlpha: 0.24,
+      position: [-0.9, 0.11, 0.6],
+    });
+    boxScanMount.triggerPulse([-0.9, 0.11, 0.6]);
+    const foliageWindMount = mountFoliageWindToThree({
+      THREE,
+      scene,
+      foliageSystem,
+      enabled: true,
+      instanceCount: 720,
+      areaSize: [4.8, 11.5],
+      position: [-0.1, 0.0, -0.4],
+      bladeWidth: 0.18,
+      bladeHeight: 0.62,
+      windStrength: 0.85,
+    });
 
     // ------------------------------------------------------------------------
     // [2] 陆地 + BoxCloudShadow(isInterior) + BoxDecal(_BoxUpClip) + BoxScan 钍青扫描环
@@ -618,7 +617,9 @@
       btn.addEventListener('click', () => {
         if (btn.dataset.view) setView(btn.dataset.view);
         else if (btn.dataset.action === 'toggleWater') {
-          oceanSystem.setEnabled(!oceanSystem.getDiagnostics().enabled);
+          const nextW = !oceanSystem.getDiagnostics().enabled;
+          oceanSystem.setEnabled(nextW);
+          oceanMount.setEnabled(nextW);
           refreshTelemetry();
         } else if (btn.dataset.action === 'soak') {
           runFourRoundSoak();
@@ -640,16 +641,24 @@
       },
       setWaterEnabled: (flag) => {
         oceanSystem.setEnabled(flag);
+        oceanMount.setEnabled(flag);
         refreshTelemetry();
         renderer.render(scene, camera);
       },
       runFourRoundSoak,
       getDiagnostics: () => ({
+        version: '0.3.3.0',
         ocean: oceanSystem.getDiagnostics(),
         fur: furSystem.getDiagnostics(),
         cloud: cloudShadow.getDiagnostics(),
         scan: boxScan.getDiagnostics(),
         vfx: vfxSystem.getDiagnostics(),
+        wave2Mounters: {
+          ocean: oceanMount.getDiagnostics(),
+          cloudShadow: cloudShadowMount.getDiagnostics(),
+          boxScan: boxScanMount.getDiagnostics(),
+          foliageWind: foliageWindMount.getDiagnostics(),
+        },
         decalWallClip: evaluateBoxDecalProjectionCpu(
           { x: 2.2, y: 0.4, z: 1.55 },
           { centerX: 2.2, centerY: 0, centerZ: 1.55, sizeX: 2.2, sizeY: 1.2, sizeZ: 2.2, yawRadians: 0, opacity: 1 },
@@ -663,14 +672,17 @@
     function animate() {
       requestAnimationFrame(animate);
       t += 0.016;
-      oceanSystem.update(0.016);
-      cloudShadow.update(0.016);
+      oceanMount.update(0.016);
+      cloudShadowMount.update(0.016, { isInterior: false });
+      const scanLoopR = 1.8 + ((t * 3.8) % 9.5);
+      if (scanLoopR < 2.0 && boxScanMount.getDiagnostics().currentRadius > 8.0) boxScanMount.triggerPulse([-0.9, 0.11, 0.6]);
+      boxScanMount.update(0.016, { expansionSpeed: 3.8, warFogVisible: 1.0, loopPulse: true });
       foliageSystem.stampSquadTrampling([{ x: -0.6 + Math.sin(t * 0.7) * 0.8, z: -0.2, vx: 1, vz: 0, radius: 1.1, strength: 1.0 }]);
-      foliageSystem.update(0.016, 0, 0);
+      foliageWindMount.update(0.016, { tramplePosition: [-0.6 + Math.sin(t * 0.7) * 0.8, 0, -0.2], trampleRadius: 1.35, trampleStrength: 0.95 });
 
       waterUniforms.uTime.value = t;
       groundUniforms.uTime.value = t;
-      groundUniforms.uScanRadius.value = 1.2 + ((t * 3.8) % 9.5);
+      groundUniforms.uScanRadius.value = scanLoopR;
       heatVfxMat.uniforms.uTime.value = t;
       for (const fm of furShellMeshes) fm.material.uniforms.uTime.value = t;
 
