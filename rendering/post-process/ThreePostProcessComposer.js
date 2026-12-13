@@ -110,6 +110,8 @@ uniform float uDofBlurStrength;
 uniform float uExposure;
 uniform vec3 uWarmthTint;
 uniform float uInteriorFloor;
+uniform float uInteriorBlend;
+uniform float uInteriorPreviewRect;
 uniform float uLutIntensity;
 
 out vec4 fragColor;
@@ -183,8 +185,9 @@ void main() {
   // 硬红线：片元显式 col + bloom * intensity 合成，绝不使用硬件 AdditiveBlending
   vec3 hdr = sceneCol + bloomCol * uBloomIntensity;
 
-  // 室内掩体保底底光护航（interiorMinAmbientFloor >= 0.26）
-  float interiorMask = smoothstep(0.46, 0.22, vUv.x) * smoothstep(0.85, 0.30, vUv.y);
+  // 室内掩体保底底光护航（v0.3.0.0 根治左下象限硬编码：由 uInteriorBlend 驱动全屏均匀底光；uInteriorPreviewRect 默认 0.0 关闭）
+  float previewRectMask = smoothstep(0.46, 0.22, vUv.x) * smoothstep(0.85, 0.30, vUv.y);
+  float interiorMask = mix(clamp(uInteriorBlend, 0.0, 1.0), max(clamp(uInteriorBlend, 0.0, 1.0), previewRectMask), step(0.5, uInteriorPreviewRect));
   float floorGuard = interiorMask * max(uInteriorFloor, 0.26) * 0.14;
   vec3 linear = max(vec3(floorGuard), hdr * uExposure * uWarmthTint);
   vec3 mappedLinear = vec3(ftToneGtChannel(linear.r), ftToneGtChannel(linear.g), ftToneGtChannel(linear.b));
@@ -241,6 +244,8 @@ export function createThreePostProcessComposer({
   let viewportH = allocMaxH;
   let currentDrsScale = clamp(Number(drsScaler?.currentScale ?? 1.0) || 1.0, 0.5, 1.0);
   let passEnabled = Boolean(enabled);
+  let interiorBlend = 0.0;
+  let interiorPreviewRect = false;
   let disposed = false;
 
   const hasGpuRuntime = canAllocateThreeGpu(THREE, renderer);
@@ -438,6 +443,8 @@ export function createThreePostProcessComposer({
         uExposure: { value: 1.06 },
         uWarmthTint: { value: makeVec3(1.03, 1.0, 0.96) },
         uInteriorFloor: { value: 0.26 },
+        uInteriorBlend: { value: interiorBlend },
+        uInteriorPreviewRect: { value: interiorPreviewRect ? 1.0 : 0.0 },
         uLutIntensity: { value: clamp(Number(lutIntensity) || 0.9, 0, 1) },
       },
       vertexShader: THREE_GLSL3_POST_QUAD_VERT,
@@ -463,6 +470,18 @@ export function createThreePostProcessComposer({
       ensureAllocatedOnce();
     }
     return getDiagnostics();
+  }
+
+  function setInteriorBlend(blend) {
+    interiorBlend = clamp(Number(blend) || 0, 0, 1);
+    if (finalCompositeMat?.uniforms?.uInteriorBlend) finalCompositeMat.uniforms.uInteriorBlend.value = interiorBlend;
+    return interiorBlend;
+  }
+
+  function setInteriorPreviewRect(flag) {
+    interiorPreviewRect = Boolean(flag);
+    if (finalCompositeMat?.uniforms?.uInteriorPreviewRect) finalCompositeMat.uniforms.uInteriorPreviewRect.value = interiorPreviewRect ? 1.0 : 0.0;
+    return interiorPreviewRect;
   }
 
   function setViewportSize(width, height) {
@@ -730,6 +749,8 @@ export function createThreePostProcessComposer({
     const tint = toneState.warmthTint || [1.03, 1.0, 0.96];
     finalCompositeMat.uniforms.uWarmthTint.value.set(tint[0], tint[1], tint[2]);
     finalCompositeMat.uniforms.uInteriorFloor.value = Math.max(0.26, toneState.interiorMinAmbientFloor ?? 0.26);
+    finalCompositeMat.uniforms.uInteriorBlend.value = interiorBlend;
+    finalCompositeMat.uniforms.uInteriorPreviewRect.value = interiorPreviewRect ? 1.0 : 0.0;
     finalCompositeMat.uniforms.uLutIntensity.value =
       toneState.colorGrading?.enabled === false ? 0.0 : clamp(Number(lutIntensity) || 0.9, 0, 1);
 
@@ -782,6 +803,8 @@ export function createThreePostProcessComposer({
       memoryBytes,
       usesHardwareAdditiveBlending: false,
       activeLutSource,
+      interiorBlend,
+      interiorPreviewRect,
       contextRestoreCount,
       lastRender: { ...lastRenderMetrics },
       disposed,
@@ -790,45 +813,26 @@ export function createThreePostProcessComposer({
 
   function dispose() {
     if (disposed) return;
-    if (sceneRt && typeof sceneRt.dispose === 'function') sceneRt.dispose();
-    for (const rt of bloomDownRts) {
-      if (rt && typeof rt.dispose === 'function') rt.dispose();
-    }
-    for (const rt of bloomUpRts) {
-      if (rt && typeof rt.dispose === 'function') rt.dispose();
-    }
-    if (lutTex && typeof lutTex.dispose === 'function') lutTex.dispose();
-    if (postQuadGeo && typeof postQuadGeo.dispose === 'function') postQuadGeo.dispose();
-    if (bloomDownMat && typeof bloomDownMat.dispose === 'function') bloomDownMat.dispose();
-    if (bloomUpMat && typeof bloomUpMat.dispose === 'function') bloomUpMat.dispose();
-    if (finalCompositeMat && typeof finalCompositeMat.dispose === 'function') finalCompositeMat.dispose();
-    sceneRt = null;
-    bloomDownRts = [];
-    bloomUpRts = [];
-    lutTex = null;
-    postQuadGeo = null;
-    bloomDownMat = null;
-    bloomUpMat = null;
-    finalCompositeMat = null;
-    postQuad = null;
-    postScene = null;
-    postCamera = null;
-    allocated = false;
-    memoryBytes = 0;
-    disposed = true;
+    if (sceneRt?.dispose) sceneRt.dispose();
+    for (const rt of bloomDownRts) if (rt?.dispose) rt.dispose();
+    for (const rt of bloomUpRts) if (rt?.dispose) rt.dispose();
+    if (lutTex?.dispose) lutTex.dispose();
+    if (postQuadGeo?.dispose) postQuadGeo.dispose();
+    if (bloomDownMat?.dispose) bloomDownMat.dispose();
+    if (bloomUpMat?.dispose) bloomUpMat.dispose();
+    if (finalCompositeMat?.dispose) finalCompositeMat.dispose();
+    sceneRt = null; bloomDownRts = []; bloomUpRts = []; lutTex = null; postQuadGeo = null;
+    bloomDownMat = null; bloomUpMat = null; finalCompositeMat = null; postQuad = null; postScene = null; postCamera = null;
+    allocated = false; memoryBytes = 0; disposed = true;
   }
 
   return {
-    get enabled() {
-      return passEnabled;
-    },
-    get activeLutSource() {
-      return activeLutSource;
-    },
-    get materials() {
-      return { bloomDownMat, bloomUpMat, finalCompositeMat };
-    },
+    get enabled() { return passEnabled; },
+    get activeLutSource() { return activeLutSource; },
+    get materials() { return { bloomDownMat, bloomUpMat, finalCompositeMat }; },
     setEnabled,
+    setInteriorBlend,
+    setInteriorPreviewRect,
     setViewportSize,
     setDrsScale,
     setLutData,

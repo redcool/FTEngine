@@ -1,0 +1,424 @@
+// AssetManager.js — L1 统一运行期资产管理器（FTEngine v0.3.0.0 · 决策 #63 Phase L3A）。
+// 核心职责：
+//   1. 统一资产句柄注册表 + 并发请求 Promise 去重（同 assetKey 并发 load 共享单次加载，失败不留脏缓存）；
+//   2. 确定性引用计数（acquire / release）+ 按场景/区块 Tag 一键批量卸载（releaseByTag，4 轮重载+卸载显存净增 +0/+0）；
+//   3. --no-commercial 优雅回退策略（可插拔 fallbackFactory，记录 fallbackCount，零未捕获网络异常）；
+//   4. 接入 core/GpuResourceLifecycleContract.js 失上下文确定性原地重建总账；
+//   5. 严格位于 L1 core/：零 DOM / 零 Three.js 硬依赖，严守 SPEC-ENG-KISS-001 <= 450L。
+
+import { createManagedGpuResourceRegistry } from './GpuResourceLifecycleContract.js';
+import {
+  accumulateDisposeStats,
+  createDisposeStatsSlot,
+  disposeAssetResource,
+  estimateResourceVramBytes,
+  normalizeAssetTags,
+} from './asset-manager/AssetResourceDisposer.js';
+
+export const ASSET_LOAD_STATES = Object.freeze({
+  LOADING: 'loading',
+  READY: 'ready',
+  FALLBACK: 'fallback',
+  DISPOSED: 'disposed',
+});
+
+export const COMMERCIAL_MODES = Object.freeze({
+  COMMERCIAL: 'commercial',
+  NO_COMMERCIAL: 'no-commercial',
+});
+
+function resolveNoCommercialFlag(options) {
+  if (options?.noCommercial === true) return true;
+  const mode = String(options?.commercialMode || COMMERCIAL_MODES.COMMERCIAL)
+    .trim()
+    .toLowerCase();
+  return mode === COMMERCIAL_MODES.NO_COMMERCIAL || mode === 'nocommercial' || mode === 'procedural';
+}
+
+function normalizeLoadArgs(loaderOrOptions, extraOptions) {
+  if (typeof loaderOrOptions === 'function') {
+    return { ...(extraOptions || {}), loader: loaderOrOptions };
+  }
+  if (loaderOrOptions && typeof loaderOrOptions === 'object') {
+    return { ...loaderOrOptions, ...(extraOptions || {}) };
+  }
+  return { ...(extraOptions || {}) };
+}
+
+/**
+ * 创建 FTEngine L1 统一运行期资产管理器。
+ * @param {object} [options]
+ */
+export function createAssetManager(options = {}) {
+  let isNoCommercial = resolveNoCommercialFlag(options);
+  let fallbackFactory = typeof options.fallbackFactory === 'function' ? options.fallbackFactory : null;
+  const defaultLoader = typeof options.defaultLoader === 'function' ? options.defaultLoader : null;
+  const autoRegisterGpuHooks = options.autoRegisterGpuHooks !== false;
+  const ownsGpuRegistry = !options.gpuRegistry;
+  const gpuRegistry = options.gpuRegistry || createManagedGpuResourceRegistry(options.eventBus || null);
+
+  /** @type {Map<string, object>} */
+  const entries = new Map();
+  /** @type {Map<string, { promise: Promise<any>, tags: Set<string>, pendingAcquires: number }>} */
+  const inFlight = new Map();
+
+  const tempDisposeSlot = createDisposeStatsSlot();
+  const lifetimeDisposeTotals = createDisposeStatsSlot();
+
+  let totalLoadRequests = 0;
+  let dedupedRequestCount = 0;
+  let actualLoaderInvocations = 0;
+  let fallbackCount = 0;
+  let failedCount = 0;
+  let disposedEntryCount = 0;
+  let disposed = false;
+
+  function registerGpuHookForEntry(entry) {
+    if (!autoRegisterGpuHooks || !gpuRegistry) return;
+    const rebuildFn =
+      typeof entry.rebuildInPlace === 'function'
+        ? entry.rebuildInPlace
+        : typeof entry.resource?.rebuildInPlace === 'function'
+          ? (payload) => entry.resource.rebuildInPlace(payload)
+          : null;
+    if (!rebuildFn && entry.vramBytes <= 0) return;
+    gpuRegistry.register(`asset:${entry.key}`, {
+      rebuildInPlace: rebuildFn || undefined,
+      getVramBytes: () => (entry.state === ASSET_LOAD_STATES.DISPOSED ? 0 : entry.vramBytes),
+    });
+    entry.gpuRegistered = true;
+  }
+
+  function finalizeEntry(key, resource, meta) {
+    const vramBytes =
+      typeof meta.vramBytes === 'number' && Number.isFinite(meta.vramBytes) && meta.vramBytes >= 0
+        ? Math.trunc(meta.vramBytes)
+        : estimateResourceVramBytes(resource);
+    const entry = {
+      key,
+      resource,
+      state: meta.isFallback ? ASSET_LOAD_STATES.FALLBACK : ASSET_LOAD_STATES.READY,
+      isFallback: Boolean(meta.isFallback),
+      fallbackReason: meta.fallbackReason || null,
+      refCount: Math.max(0, Math.trunc(meta.initialRefCount ?? 1)),
+      pinned: Boolean(meta.pinned),
+      tags: new Set(normalizeAssetTags(meta.tags)),
+      vramBytes,
+      rebuildInPlace: typeof meta.rebuildInPlace === 'function' ? meta.rebuildInPlace : null,
+      customDisposer: typeof meta.disposer === 'function' ? meta.disposer : null,
+      gpuRegistered: false,
+      loadedAtMs: Date.now(),
+    };
+    entries.set(key, entry);
+    registerGpuHookForEntry(entry);
+    return entry;
+  }
+
+  function disposeEntryInternal(entry, outAggregate = null) {
+    if (!entry || entry.state === ASSET_LOAD_STATES.DISPOSED) return createDisposeStatsSlot();
+    if (entry.gpuRegistered && gpuRegistry) {
+      gpuRegistry.unregister(`asset:${entry.key}`);
+      entry.gpuRegistered = false;
+    }
+    entries.delete(entry.key);
+    entry.state = ASSET_LOAD_STATES.DISPOSED;
+
+    let stats;
+    if (entry.customDisposer) {
+      entry.customDisposer(entry.resource);
+      tempDisposeSlot.disposedCount = 1;
+      tempDisposeSlot.geometriesDisposed = 0;
+      tempDisposeSlot.materialsDisposed = 0;
+      tempDisposeSlot.texturesDisposed = 0;
+      tempDisposeSlot.audioDisposed = 0;
+      tempDisposeSlot.customDisposed = 1;
+      stats = tempDisposeSlot;
+    } else {
+      stats = disposeAssetResource(entry.resource, tempDisposeSlot);
+    }
+
+    entry.resource = null;
+    entry.tags.clear();
+    entry.refCount = 0;
+    disposedEntryCount += 1;
+    accumulateDisposeStats(lifetimeDisposeTotals, stats);
+    if (outAggregate) accumulateDisposeStats(outAggregate, stats);
+    return stats;
+  }
+
+  function resolveWithFallback(key, activeFallback, reason, error, flightRecord, opts) {
+    return Promise.resolve(
+      activeFallback(key, { reason, error, tags: Array.from(flightRecord.tags), options: opts })
+    ).then((fallbackResource) => {
+      fallbackCount += 1;
+      return finalizeEntry(key, fallbackResource, {
+        isFallback: true,
+        fallbackReason: error?.message || reason,
+        tags: flightRecord.tags,
+        initialRefCount: flightRecord.pendingAcquires,
+        pinned: opts.pinned,
+        vramBytes: opts.vramBytes,
+        rebuildInPlace: opts.rebuildInPlace,
+        disposer: opts.disposer,
+      }).resource;
+    });
+  }
+
+  /**
+   * 异步加载或复用已加载资产（并发去重，失败不留脏缓存，支持 --no-commercial 静默兜底）。
+   */
+  async function load(assetKey, loaderOrOptions = null, extraOptions = {}) {
+    if (disposed) throw new Error(`AssetManager 已销毁，拒绝加载资产: ${assetKey}`);
+    const key = String(assetKey || '').trim();
+    if (!key) throw new Error('AssetManager.load 需要非空 assetKey');
+
+    const opts = normalizeLoadArgs(loaderOrOptions, extraOptions);
+    const reqTags = normalizeAssetTags(opts.tags);
+    const shouldAcquire = opts.acquire !== false;
+    totalLoadRequests += 1;
+
+    const existing = entries.get(key);
+    if (existing && existing.state !== ASSET_LOAD_STATES.DISPOSED) {
+      dedupedRequestCount += 1;
+      if (shouldAcquire) existing.refCount += 1;
+      for (let i = 0; i < reqTags.length; i += 1) existing.tags.add(reqTags[i]);
+      if (opts.pinned === true) existing.pinned = true;
+      return existing.resource;
+    }
+
+    const activeFlight = inFlight.get(key);
+    if (activeFlight) {
+      dedupedRequestCount += 1;
+      if (shouldAcquire) activeFlight.pendingAcquires += 1;
+      for (let i = 0; i < reqTags.length; i += 1) activeFlight.tags.add(reqTags[i]);
+      return activeFlight.promise;
+    }
+
+    const activeFallback =
+      typeof opts.fallbackFactory === 'function' ? opts.fallbackFactory : fallbackFactory;
+    const isCommercialAsset = opts.commercialAsset !== false;
+    const loaderFn = typeof opts.loader === 'function' ? opts.loader : defaultLoader;
+    const flightRecord = { promise: null, tags: new Set(reqTags), pendingAcquires: shouldAcquire ? 1 : 0 };
+
+    const runLoad = async () => {
+      try {
+        if (isNoCommercial && isCommercialAsset && activeFallback) {
+          return await resolveWithFallback(key, activeFallback, 'no-commercial', null, flightRecord, opts);
+        }
+        if (!loaderFn) throw new Error(`AssetManager 未提供 loader（assetKey=${key}）`);
+        actualLoaderInvocations += 1;
+        const loadedResource = await loaderFn(key, opts);
+        if (disposed) {
+          disposeAssetResource(loadedResource, tempDisposeSlot);
+          return null;
+        }
+        return finalizeEntry(key, loadedResource, {
+          isFallback: false,
+          tags: flightRecord.tags,
+          initialRefCount: flightRecord.pendingAcquires,
+          pinned: opts.pinned,
+          vramBytes: opts.vramBytes,
+          rebuildInPlace: opts.rebuildInPlace,
+          disposer: opts.disposer,
+        }).resource;
+      } catch (err) {
+        if (activeFallback && opts.fallbackOnError !== false) {
+          return await resolveWithFallback(key, activeFallback, 'loader-error', err, flightRecord, opts);
+        }
+        failedCount += 1;
+        throw err;
+      } finally {
+        inFlight.delete(key);
+      }
+    };
+
+    flightRecord.promise = runLoad();
+    inFlight.set(key, flightRecord);
+    return flightRecord.promise;
+  }
+
+  function register(assetKey, resource, opts = {}) {
+    if (disposed) return null;
+    const key = String(assetKey || '').trim();
+    if (!key) throw new Error('AssetManager.register 需要非空 assetKey');
+    const existing = entries.get(key);
+    if (existing) disposeEntryInternal(existing);
+    return finalizeEntry(key, resource, {
+      isFallback: Boolean(opts.isFallback),
+      fallbackReason: opts.fallbackReason || null,
+      tags: opts.tags,
+      initialRefCount: opts.refCount ?? 1,
+      pinned: opts.pinned,
+      vramBytes: opts.vramBytes,
+      rebuildInPlace: opts.rebuildInPlace,
+      disposer: opts.disposer,
+    }).resource;
+  }
+
+  function acquire(assetKey, opts = {}) {
+    const entry = entries.get(String(assetKey || ''));
+    if (!entry || entry.state === ASSET_LOAD_STATES.DISPOSED) return null;
+    entry.refCount += 1;
+    const extraTags = normalizeAssetTags(opts.tags);
+    for (let i = 0; i < extraTags.length; i += 1) entry.tags.add(extraTags[i]);
+    return entry.resource;
+  }
+
+  function release(assetKey, opts = {}) {
+    const entry = entries.get(String(assetKey || ''));
+    if (!entry || entry.state === ASSET_LOAD_STATES.DISPOSED) {
+      return { released: false, disposed: false, refCount: 0, disposeStats: createDisposeStatsSlot() };
+    }
+    const decrement = Math.max(1, Math.trunc(Number(opts.count) || 1));
+    entry.refCount = Math.max(0, entry.refCount - decrement);
+    const shouldDispose =
+      (entry.refCount === 0 || opts.force === true) &&
+      (!entry.pinned || opts.force === true) &&
+      opts.keepCached !== true;
+    if (!shouldDispose) {
+      return { released: true, disposed: false, refCount: entry.refCount, disposeStats: createDisposeStatsSlot() };
+    }
+    const aggregate = createDisposeStatsSlot();
+    disposeEntryInternal(entry, aggregate);
+    return { released: true, disposed: true, refCount: 0, disposeStats: aggregate };
+  }
+
+  function addTags(assetKey, tags) {
+    const entry = entries.get(String(assetKey || ''));
+    if (!entry) return false;
+    const normalized = normalizeAssetTags(tags);
+    for (let i = 0; i < normalized.length; i += 1) entry.tags.add(normalized[i]);
+    return true;
+  }
+
+  function getKeysByTag(tag) {
+    const target = String(tag || '').trim();
+    if (!target) return [];
+    const matched = [];
+    for (const entry of entries.values()) {
+      if (entry.tags.has(target)) matched.push(entry.key);
+    }
+    return matched;
+  }
+
+  /**
+   * 按场景/区块 Tag 一键批量卸载资产（引用计数归零即深度 dispose，严保 4 轮重载+卸载显存净增 +0/+0）。
+   */
+  function releaseByTag(tag, opts = {}) {
+    const target = String(tag || '').trim();
+    const aggregate = createDisposeStatsSlot();
+    const keys = getKeysByTag(target);
+    let disposedCountNow = 0;
+    let retainedCountNow = 0;
+    for (let i = 0; i < keys.length; i += 1) {
+      const entry = entries.get(keys[i]);
+      if (!entry) continue;
+      entry.tags.delete(target);
+      entry.refCount = Math.max(0, entry.refCount - 1);
+      const mustDispose =
+        (entry.refCount === 0 || opts.force === true) && (!entry.pinned || opts.force === true);
+      if (mustDispose) {
+        disposeEntryInternal(entry, aggregate);
+        disposedCountNow += 1;
+      } else {
+        retainedCountNow += 1;
+      }
+    }
+    return {
+      tag: target,
+      matchedCount: keys.length,
+      disposedEntryCount: disposedCountNow,
+      retainedEntryCount: retainedCountNow,
+      ...aggregate,
+      activeEntryCount: entries.size,
+    };
+  }
+
+  async function preloadBatch(items = []) {
+    const list = Array.isArray(items) ? items : [];
+    return Promise.all(
+      list.map((item) =>
+        typeof item === 'string' ? load(item) : load(item.assetKey || item.key, item.loader || null, item)
+      )
+    );
+  }
+
+  function onContextRestored(payload = null) {
+    return gpuRegistry
+      ? gpuRegistry.restoreAll(payload)
+      : { restoredCount: 0, geometriesDelta: 0, texturesDelta: 0, totalVramBytes: 0 };
+  }
+
+  function getHandle(assetKey) {
+    const entry = entries.get(String(assetKey || ''));
+    if (!entry) return null;
+    return {
+      key: entry.key,
+      state: entry.state,
+      isFallback: entry.isFallback,
+      fallbackReason: entry.fallbackReason,
+      refCount: entry.refCount,
+      pinned: entry.pinned,
+      tags: Array.from(entry.tags),
+      vramBytes: entry.vramBytes,
+      gpuRegistered: entry.gpuRegistered,
+    };
+  }
+
+  function getDiagnostics() {
+    let totalActiveVramBytes = 0;
+    for (const entry of entries.values()) totalActiveVramBytes += entry.vramBytes;
+    return {
+      commercialMode: isNoCommercial ? COMMERCIAL_MODES.NO_COMMERCIAL : COMMERCIAL_MODES.COMMERCIAL,
+      activeEntryCount: entries.size,
+      inFlightCount: inFlight.size,
+      totalLoadRequests,
+      dedupedRequestCount,
+      actualLoaderInvocations,
+      fallbackCount,
+      failedCount,
+      disposedEntryCount,
+      totalActiveVramBytes,
+      lifetimeDisposeTotals: { ...lifetimeDisposeTotals },
+      gpuRegistry: gpuRegistry ? gpuRegistry.getDiagnostics() : null,
+      disposed,
+    };
+  }
+
+  function disposeAll() {
+    if (disposed) return createDisposeStatsSlot();
+    const aggregate = createDisposeStatsSlot();
+    for (const entry of Array.from(entries.values())) {
+      disposeEntryInternal(entry, aggregate);
+    }
+    inFlight.clear();
+    if (ownsGpuRegistry && gpuRegistry) gpuRegistry.disposeAll();
+    disposed = true;
+    return aggregate;
+  }
+
+  return {
+    load,
+    register,
+    acquire,
+    release,
+    addTags,
+    getKeysByTag,
+    releaseByTag,
+    preloadBatch,
+    onContextRestored,
+    setCommercialMode: (mode) => {
+      isNoCommercial = resolveNoCommercialFlag({ commercialMode: mode });
+    },
+    setFallbackFactory: (fn) => {
+      fallbackFactory = typeof fn === 'function' ? fn : null;
+    },
+    has: (key) => entries.has(String(key || '')),
+    get: (key) => entries.get(String(key || ''))?.resource ?? null,
+    getHandle,
+    getStats: getDiagnostics,
+    getDiagnostics,
+    disposeAll,
+    dispose: disposeAll,
+  };
+}

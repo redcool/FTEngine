@@ -329,7 +329,7 @@ test('PhaseL1-5: audit-shaders.mjs 全仓着色器收集覆盖率与 WGSL 静态
 
 test('PhaseL1-6: FTEngine v0.2.x 版本对齐、scripts.audit:shaders 登记与 THREE_SDF_TEXT_* GLSL3 修复核验', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.2\.\d+\.\d+$/);
+  assert.match(pkg.version, /^0\.[2-9]\.\d+\.\d+$/);
   assert.equal(pkg.scripts?.['audit:shaders'], 'node ./tools/audit-shaders.mjs');
 
   const pipeline = createFtWorldRenderPipeline({ enableShadows: false });

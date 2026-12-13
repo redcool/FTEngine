@@ -240,7 +240,10 @@ export function executePipelineFrameUpdate(sub, scratch, frameCount, deltaSecond
   const lanternOut = typeof sub.lanternRig.update === 'function' ? sub.lanternRig.update(scratch.scratchLanternArgs) : null;
   stepOptionalPhaseI2Modules(sub, scratch, weatherOut, deltaSeconds);
 
-  // Step 5: 后处理全家桶（GTAO + SimpleBloom + SimpleDOF + SSPR/IBL + GTTone + AA）
+  // Step 5: 后处理全家桶（GTAO + SimpleBloom + SimpleDOF + SSPR/IBL + GTTone + AA + 室内全屏均匀底光联动）
+  if (typeof sub.postProcessComposer.setInteriorBlend === 'function') {
+    sub.postProcessComposer.setInteriorBlend(isInterior ? 1.0 : 0.0);
+  }
   const gtaoOut = sub.gtaoLitePass.execute();
   const bloomOut = sub.simpleBloomPass.execute();
   const dofOut = sub.simpleDofPass.execute();

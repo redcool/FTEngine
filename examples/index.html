@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>FTEngine 全模块实机演示大厅（Demo Hub · 42 Demos）</title>
+  <title>FTEngine 全模块实机演示大厅（Demo Hub · 43 Demos）</title>
   <style>
     :root {
       color-scheme: dark;
@@ -139,11 +139,16 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.2.0.0 · 42 个实机 Demo · 纯净 13+1 Domain 里程碑减重封版（23 旧薄壳已软归档）</span>
+      <span class="badge">v0.3.0.0 · 43 个实机 Demo · 纯净 13+1 Domain + Phase L3A 刚需三件套 &amp; 室内底光均匀修复</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~59 · 纯净 13+1 Domain `v0.2.0.0` 全栈封版基线）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~63 · 纯净 13+1 Domain `v0.3.0.0` 全栈基线）</h2>
     <div class="grid">
+      <a class="card" href="./phase-l3a-trail-hitstop-asset-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">Phase L3A · AssetManager + TrailRenderer 刀光弹道 + Hitstop/屏震 + 室内均匀底光修复</span><span class="ver">v0.3.0.0</span></div>
+        <p class="desc">真 WebGL2 实机验证 Phase L3A 刚需三件套与上游真雷根治：双锚点挥砍刀光与朝相机 Billboard 弹道拖尾（固定缓冲零 GC + 移动端禁硬件加色 + ±100m 漂移无撕裂）、Hitstop 顿帧（0 伤冷铁 0ms 红线）与二阶阻尼 6-DOF 屏震、AssetManager 按 Tag 4 轮卸载 +0/+0，以及 ?mode=interior 全屏均匀 uInteriorBlend 室内底光验证。</p>
+        <div class="path">examples/phase-l3a-trail-hitstop-asset-demo.html</div>
+      </a>
       <a class="card" href="./track-b-device-benchmark.html" target="_blank">
         <div class="card-top"><span class="card-title">Phase J-3B 收官 · 轨道 B 5 分钟三端真机 WebGPU vs WebGL2 基准对比页</span><span class="ver">v0.1.11.0</span></div>
         <p class="desc">面向 PC / SteamDeck / 手机的 5 分钟一键基准对照页：GPU 能力探测与冷启/热切计时、__ftProfiler 三组核心槽（PassSlots<=16 / rtRebuildCount=0 / SDF 1 DC）、DRS 0.75× / 可选 Pass 0 VRAM / 3D SDF 压测 / L1→L4 AI Debug Gizmos 4 层色盲友好开关、双指触屏与手柄热插拔实时指示及一键导出 JSON 报告。</p>

@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>Phase L3A · AssetManager + TrailRenderer + Hitstop/屏震 + 室内底光均匀修复（FTEngine v0.3.0.0）</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0b111b;
+      color: #e2e8f0;
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    #stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+    }
+    #hud {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      max-width: min(390px, calc(100vw - 24px));
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(11, 18, 30, 0.84);
+      border: 1px solid rgba(56, 189, 248, 0.40);
+      backdrop-filter: blur(6px);
+      font-size: 11.5px;
+      line-height: 1.45;
+      z-index: 10;
+    }
+    #hud h1 {
+      margin: 0 0 6px;
+      font-size: 13px;
+      color: #38bdf8;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+    }
+    .tag {
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 10.5px;
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: rgba(52, 211, 153, 0.16);
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      color: #34d399;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin: 6px 0;
+    }
+    button {
+      cursor: pointer;
+      padding: 4px 8px;
+      border-radius: 6px;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      background: rgba(24, 38, 58, 0.92);
+      color: #e2e8f0;
+      font-size: 11px;
+    }
+    button:hover { border-color: #38bdf8; }
+    button.active {
+      background: rgba(14, 116, 144, 0.72);
+      border-color: #38bdf8;
+      color: #f8fafc;
+    }
+    #metrics {
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 10.5px;
+      color: #cbd5e1;
+      white-space: pre-wrap;
+      margin-top: 6px;
+      padding-top: 6px;
+      border-top: 1px solid rgba(148, 163, 184, 0.22);
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="hud">
+    <h1>
+      <span>Phase L3A · 拖尾 / 顿帧屏震 / 资产 / 室内底光</span>
+      <span class="tag">v0.3.0.0</span>
+    </h1>
+    <div class="row">
+      <button id="btnCombat" class="active">战斗拖尾舞台</button>
+      <button id="btnInterior">室内均匀底光验证</button>
+      <button id="btnHeavyHit">重击 52ms + 屏震</button>
+      <button id="btnDeflect">0 伤弹刀 (0ms)</button>
+      <button id="btnReduced">减动效: 关</button>
+      <button id="btnTagSoak">Asset 4轮Tag卸载</button>
+    </div>
+    <div id="metrics">初始化中...</div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { createFtWorldRenderPipeline } from '../index.js';
+    import {
+      COMMERCIAL_MODES,
+      createAssetManager,
+      createReducedMotionPolicy,
+      detectRuntimeDeviceProfile,
+    } from '../core/index.js';
+    import { SAFE_BLEND_INTENTS } from '../rendering/common/index.js';
+    import {
+      TRAIL_MODES,
+      createTrailRenderer,
+      mountTrailRendererToThree,
+    } from '../rendering/vfx/index.js';
+    import {
+      createCameraImpulseRig,
+      createHitstopController,
+    } from '../world/camera/index.js';
+
+    const params = new URLSearchParams(window.location.search);
+    let viewMode = params.get('mode') === 'interior' ? 'interior' : 'combat';
+
+    const canvas = document.getElementById('stage');
+    const metricsEl = document.getElementById('metrics');
+    const btnCombat = document.getElementById('btnCombat');
+    const btnInterior = document.getElementById('btnInterior');
+    const btnHeavyHit = document.getElementById('btnHeavyHit');
+    const btnDeflect = document.getElementById('btnDeflect');
+    const btnReduced = document.getElementById('btnReduced');
+    const btnTagSoak = document.getElementById('btnTagSoak');
+
+    const viewportW = Math.max(64, Math.round(window.innerWidth || 1280));
+    const viewportH = Math.max(64, Math.round(window.innerHeight || 800));
+
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: false,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: true,
+    });
+    renderer.setPixelRatio(1);
+    renderer.setSize(viewportW, viewportH, false);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.NoToneMapping;
+
+    const camera = new THREE.PerspectiveCamera(52, viewportW / viewportH, 0.1, 180);
+    const baseCamPos = new THREE.Vector3(0, 3.8, 10.6);
+    const baseCamTarget = new THREE.Vector3(0, 1.6, 0);
+    camera.position.copy(baseCamPos);
+    camera.lookAt(baseCamTarget);
+
+    // 1. 统一后效与室内均匀底光管线（ThreePostProcessComposer v0.3.0.0）
+    const pipeline = createFtWorldRenderPipeline({
+      THREE,
+      renderer,
+      terrainRecipe: { autoMountMesh: false },
+      waterOptions: { autoMountMesh: false },
+      drsOptions: {
+        maxWidth: viewportW,
+        maxHeight: viewportH,
+        cssWidth: viewportW,
+        cssHeight: viewportH,
+        initialScale: 1.0,
+      },
+      postProcessOptions: {
+        enabled: true,
+      },
+      phaseI2Options: {
+        enableOceanWater: false,
+      },
+    });
+    pipeline.setDrsScale(1.0);
+    pipeline.setViewportSize(viewportW, viewportH);
+
+    // 2. 战斗拖尾舞台（刀光双锚点 + 弹道 Billboard）
+    const combatScene = new THREE.Scene();
+    combatScene.background = new THREE.Color(0x162233);
+    combatScene.add(new THREE.HemisphereLight(0x9bc4e8, 0x263140, 0.95));
+    const dirLight = new THREE.DirectionalLight(0xfff1dc, 1.45);
+    dirLight.position.set(8, 12, 7);
+    combatScene.add(dirLight);
+
+    const floorMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(32, 32),
+      new THREE.MeshStandardMaterial({ color: 0x2a3748, roughness: 0.85, metalness: 0.1 })
+    );
+    floorMesh.rotation.x = -Math.PI / 2;
+    combatScene.add(floorMesh);
+    const grid = new THREE.GridHelper(28, 28, 0x38bdf8, 0x1e293b);
+    grid.position.y = 0.01;
+    combatScene.add(grid);
+
+    // 中心机甲躯干桩 + 重刃臂
+    const mechGroup = new THREE.Group();
+    const torso = new THREE.Mesh(
+      new THREE.BoxGeometry(1.3, 2.2, 0.9),
+      new THREE.MeshStandardMaterial({ color: 0x5c6d80, roughness: 0.55, metalness: 0.65 })
+    );
+    torso.position.y = 1.6;
+    mechGroup.add(torso);
+    const bladePivot = new THREE.Group();
+    bladePivot.position.set(0, 1.85, 0);
+    const bladeMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.14, 2.7),
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0x92400e, emissiveIntensity: 0.65, metalness: 0.8, roughness: 0.25 })
+    );
+    bladeMesh.position.z = 2.05;
+    bladePivot.add(bladeMesh);
+    mechGroup.add(bladePivot);
+    combatScene.add(mechGroup);
+
+    const shellMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.18, 14, 14),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 1.1 })
+    );
+    combatScene.add(shellMesh);
+
+    const deviceProfile = detectRuntimeDeviceProfile({ isMobile: false, prefersReducedMotion: false });
+    const reducedMotionPolicy = createReducedMotionPolicy(deviceProfile);
+
+    const bladeTrail = createTrailRenderer({
+      mode: TRAIL_MODES.BLADE,
+      maxSamples: 40,
+      lifetimeSeconds: 0.42,
+      coreColor: 0xfff3c4,
+      edgeColor: 0xf97316,
+      opacity: 0.95,
+      deviceProfile,
+      reducedMotionPolicy,
+      blendIntent: SAFE_BLEND_INTENTS.LOCAL_SPARK,
+      THREE,
+    });
+    const projectileTrail = createTrailRenderer({
+      mode: TRAIL_MODES.PROJECTILE,
+      maxSamples: 36,
+      lifetimeSeconds: 0.48,
+      widthMeters: 0.34,
+      coreColor: 0xe0f2fe,
+      edgeColor: 0x0ea5e9,
+      opacity: 0.92,
+      deviceProfile,
+      reducedMotionPolicy,
+      blendIntent: SAFE_BLEND_INTENTS.PREMULTIPLIED_GLOW,
+      THREE,
+    });
+    const bladeMount = mountTrailRendererToThree({ THREE, scene: combatScene, trailRenderer: bladeTrail });
+    const projMount = mountTrailRendererToThree({ THREE, scene: combatScene, trailRenderer: projectileTrail });
+
+    // 3. 室内均匀底光验证舞台（完全左右+上下对称的暗室 + 四角标定柱，目检 uInteriorBlend=1.0 四角均匀无左下象限偏亮）
+    const interiorScene = new THREE.Scene();
+    interiorScene.background = new THREE.Color(0x05070c);
+    // 完全对称的微弱室内冷灰环境光 + 正中吊灯，使四角标定柱结构清晰可见且四角受光绝对对称
+    interiorScene.add(new THREE.AmbientLight(0x1f2a38, 0.22));
+    const centerLamp = new THREE.PointLight(0xdbeafe, 24.0, 14, 1.5);
+    centerLamp.position.set(0, 2.85, -2.0);
+    interiorScene.add(centerLamp);
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x243042, roughness: 0.9, metalness: 0.05 });
+    const roomFloor = new THREE.Mesh(new THREE.PlaneGeometry(18, 18), wallMat);
+    roomFloor.rotation.x = -Math.PI / 2;
+    interiorScene.add(roomFloor);
+    const roomCeil = new THREE.Mesh(new THREE.PlaneGeometry(18, 18), wallMat);
+    roomCeil.rotation.x = Math.PI / 2;
+    roomCeil.position.y = 5.7;
+    interiorScene.add(roomCeil);
+    const backWall = new THREE.Mesh(new THREE.PlaneGeometry(18, 5.7), wallMat);
+    backWall.position.set(0, 2.85, -6.5);
+    interiorScene.add(backWall);
+    const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(18, 5.7), wallMat);
+    leftWall.rotation.y = Math.PI / 2;
+    leftWall.position.set(-7.5, 2.85, 0);
+    interiorScene.add(leftWall);
+    const rightWall = new THREE.Mesh(new THREE.PlaneGeometry(18, 5.7), wallMat);
+    rightWall.rotation.y = -Math.PI / 2;
+    rightWall.position.set(7.5, 2.85, 0);
+    interiorScene.add(rightWall);
+
+    // 四角完全对称的标定块（距正中吊灯与相机完全等距），校验四角亮度一致无左下象限硬编码偏亮
+    const cornerPositions = [
+      [-4.2, 1.15, -4.6],
+      [4.2, 1.15, -4.6],
+      [-4.2, 4.55, -4.6],
+      [4.2, 4.55, -4.6],
+    ];
+    const pillarMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.72, metalness: 0.15 });
+    for (const [cx, cy, cz] of cornerPositions) {
+      const box = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.5, 0.7), pillarMat);
+      box.position.set(cx, cy, cz);
+      interiorScene.add(box);
+    }
+
+    // 4. 顿帧 + 屏震 + AssetManager
+    const hitstop = createHitstopController({ deviceProfile, reducedMotionPolicy });
+    const impulseRig = createCameraImpulseRig({ deviceProfile, reducedMotionPolicy });
+    const assetManager = createAssetManager({
+      commercialMode: COMMERCIAL_MODES.NO_COMMERCIAL,
+      fallbackFactory: (key) => {
+        const geo = new THREE.BoxGeometry(0.4, 0.4, 0.4);
+        const mat = new THREE.MeshStandardMaterial({ color: 0x38bdf8 });
+        return { key, geometry: geo, material: mat, vramBytes: 4096 };
+      },
+    });
+
+    let lastSoakSummary = { rounds: 0, geoDelta: 0, texDelta: 0, fallbackCount: 0 };
+    async function runAssetTagSoak() {
+      const beforeGeo = renderer.info.memory.geometries;
+      const beforeTex = renderer.info.memory.textures;
+      for (let r = 0; r < 4; r += 1) {
+        await assetManager.preloadBatch([
+          { assetKey: `demo/chunk_prop_a_${r}`, tags: ['demo_chunk'] },
+          { assetKey: `demo/chunk_prop_b_${r}`, tags: ['demo_chunk'] },
+        ]);
+        assetManager.releaseByTag('demo_chunk');
+      }
+      const diag = assetManager.getDiagnostics();
+      lastSoakSummary = {
+        rounds: 4,
+        geoDelta: renderer.info.memory.geometries - beforeGeo,
+        texDelta: renderer.info.memory.textures - beforeTex,
+        fallbackCount: diag.fallbackCount,
+        disposedEntries: diag.disposedEntryCount,
+      };
+    }
+    await runAssetTagSoak();
+
+    function syncModeButtons() {
+      btnCombat.classList.toggle('active', viewMode === 'combat');
+      btnInterior.classList.toggle('active', viewMode === 'interior');
+    }
+    syncModeButtons();
+
+    btnCombat.addEventListener('click', () => {
+      viewMode = 'combat';
+      syncModeButtons();
+    });
+    btnInterior.addEventListener('click', () => {
+      viewMode = 'interior';
+      syncModeButtons();
+    });
+    btnHeavyHit.addEventListener('click', () => {
+      hitstop.trigger('HEAVY_HIT', { priority: 3 });
+      impulseRig.addImpulse({
+        pos: { x: 0.9, y: -2.4, z: 0.9 },
+        rot: { pitch: -0.25, yaw: 0.14, roll: 0.18 },
+        intensity: 1.0,
+      });
+    });
+    btnDeflect.addEventListener('click', () => {
+      hitstop.trigger('ZERO_DAMAGE_DEFLECT');
+    });
+    btnReduced.addEventListener('click', () => {
+      const next = !reducedMotionPolicy.getState().enabled;
+      reducedMotionPolicy.setEnabled(next);
+      btnReduced.textContent = next ? '减动效: 开(<=30%)' : '减动效: 关';
+      btnReduced.classList.toggle('active', next);
+    });
+    btnTagSoak.addEventListener('click', () => {
+      runAssetTagSoak();
+    });
+
+    const bladeRootTmp = { x: 0, y: 0, z: 0 };
+    const bladeTipTmp = { x: 0, y: 0, z: 0 };
+    const projPosTmp = { x: 0, y: 0, z: 0 };
+    const camPosOut = { x: 0, y: 0, z: 0 };
+    const camTargetOut = { x: 0, y: 0, z: 0 };
+
+    let simTime = 0;
+    let frameCount = 0;
+    let lastTs = performance.now();
+
+    function sampleCornerLuminance() {
+      const gl = renderer.getContext();
+      if (!gl || typeof gl.readPixels !== 'function') return null;
+      const w = canvas.width;
+      const h = canvas.height;
+      const px = new Uint8Array(4);
+      const pts = [
+        ['BL', Math.floor(w * 0.18), Math.floor(h * 0.22)],
+        ['BR', Math.floor(w * 0.82), Math.floor(h * 0.22)],
+        ['TL', Math.floor(w * 0.18), Math.floor(h * 0.78)],
+        ['TR', Math.floor(w * 0.82), Math.floor(h * 0.78)],
+      ];
+      const out = {};
+      for (const [k, x, y] of pts) {
+        gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        out[k] = Number(((0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2]) / 255).toFixed(4));
+      }
+      const vals = Object.values(out);
+      out.maxDiff = Number((Math.max(...vals) - Math.min(...vals)).toFixed(4));
+      return out;
+    }
+
+    // 预热 28 帧形成清晰完整的刀光弧与弹道拖尾（首拍即满弧）
+    for (let i = 0; i < 28; i += 1) {
+      simTime += 1 / 60;
+      const a = simTime * 4.4;
+      bladeRootTmp.x = Math.sin(a) * 0.95;
+      bladeRootTmp.y = 1.85 + Math.sin(a * 0.7) * 0.22;
+      bladeRootTmp.z = Math.cos(a) * 0.95;
+      bladeTipTmp.x = Math.sin(a) * 3.55;
+      bladeTipTmp.y = 1.85 + Math.sin(a * 0.7) * 0.65;
+      bladeTipTmp.z = Math.cos(a) * 3.55;
+      bladeTrail.emitBladeSample(bladeRootTmp, bladeTipTmp);
+      bladeTrail.update(1 / 60, camera.position);
+
+      const pa = simTime * 3.1;
+      projPosTmp.x = Math.cos(pa) * 4.4;
+      projPosTmp.y = 2.75 + Math.sin(pa * 2.0) * 0.65;
+      projPosTmp.z = Math.sin(pa) * 3.2;
+      projectileTrail.emitProjectileSample(projPosTmp, 0.34);
+      projectileTrail.update(1 / 60, camera.position);
+    }
+
+    let lastCorners = null;
+    function tick(now) {
+      const rawDt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      frameCount += 1;
+
+      const hs = hitstop.step(rawDt);
+      const dt = hs.scaledDt;
+      simTime += dt;
+
+      if (viewMode === 'combat') {
+        const a = simTime * 4.4;
+        bladePivot.rotation.y = a;
+        bladeRootTmp.x = Math.sin(a) * 0.95;
+        bladeRootTmp.y = 1.85 + Math.sin(a * 0.7) * 0.22;
+        bladeRootTmp.z = Math.cos(a) * 0.95;
+        bladeTipTmp.x = Math.sin(a) * 3.55;
+        bladeTipTmp.y = 1.85 + Math.sin(a * 0.7) * 0.65;
+        bladeTipTmp.z = Math.cos(a) * 3.55;
+        bladeTrail.emitBladeSample(bladeRootTmp, bladeTipTmp);
+        bladeTrail.update(rawDt, camera.position);
+        bladeMount.sync();
+
+        const pa = simTime * 3.1;
+        projPosTmp.x = Math.cos(pa) * 4.4;
+        projPosTmp.y = 2.75 + Math.sin(pa * 2.0) * 0.65;
+        projPosTmp.z = Math.sin(pa) * 3.2;
+        shellMesh.position.set(projPosTmp.x, projPosTmp.y, projPosTmp.z);
+        projectileTrail.emitProjectileSample(projPosTmp, 0.34);
+        projectileTrail.update(rawDt, camera.position);
+        projMount.sync();
+
+        baseCamPos.set(0, 3.8, 10.6);
+        baseCamTarget.set(0, 1.65, 0);
+      } else {
+        baseCamPos.set(0, 2.85, 4.8);
+        baseCamTarget.set(0, 2.85, -4.6);
+      }
+
+      const imp = impulseRig.update(rawDt);
+      impulseRig.applyToPose(baseCamPos, baseCamTarget, camPosOut, camTargetOut);
+      camera.position.set(camPosOut.x, camPosOut.y, camPosOut.z);
+      camera.lookAt(camTargetOut.x, camTargetOut.y, camTargetOut.z);
+
+      const isInterior = viewMode === 'interior';
+      pipeline.update(rawDt, { isInterior, camera });
+      pipeline.render(isInterior ? interiorScene : combatScene, camera);
+
+      if (frameCount % 15 === 0) {
+        if (isInterior) {
+          lastCorners = sampleCornerLuminance();
+        }
+        const postDiag = pipeline.postProcessComposer.getDiagnostics();
+        const bladeDiag = bladeTrail.getDiagnostics();
+        const projDiag = projectileTrail.getDiagnostics();
+        const hsDiag = hitstop.getDiagnostics();
+        const impDiag = impulseRig.getDiagnostics();
+
+        metricsEl.textContent = [
+          `Mode: ${viewMode} | isInterior=${isInterior} | uInteriorBlend=${postDiag.interiorBlend} | previewRect=${postDiag.interiorPreviewRect}`,
+          `BladeTrail: samples=${bladeDiag.activeSampleCount} idx=${bladeDiag.indexCount} | blend=${bladeDiag.blendPolicy.shaderCompositeMode}`,
+          `ProjTrail:  samples=${projDiag.activeSampleCount} idx=${projDiag.indexCount} | blend=${projDiag.blendPolicy.shaderCompositeMode}`,
+          `Hitstop: frozen=${hsDiag.isFrozen} rem=${hsDiag.remainingMs.toFixed(1)}ms deflectBlocked=${hsDiag.deflectBlockedCount}`,
+          `Impulse: settled=${impDiag.isSettled} peak=${impDiag.peakMagnitude} rm=${impDiag.reducedMotionEnabled}`,
+          `AssetMgr: 4-round Tag Soak geoΔ=${lastSoakSummary.geoDelta} texΔ=${lastSoakSummary.texDelta} fallback=${lastSoakSummary.fallbackCount}`,
+          lastCorners
+            ? `Interior4Corners(Luma): BL=${lastCorners.BL} BR=${lastCorners.BR} TL=${lastCorners.TL} TR=${lastCorners.TR} maxDiff=${lastCorners.maxDiff}`
+            : `WebGL2 Memory: geometries=${renderer.info.memory.geometries} textures=${renderer.info.memory.textures}`,
+        ].join('\n');
+
+        window.__phaseL3aState = {
+          version: '0.3.0.0',
+          viewMode,
+          frameCount,
+          interiorBlend: postDiag.interiorBlend,
+          interiorPreviewRect: postDiag.interiorPreviewRect,
+          bladeIndexCount: bladeDiag.indexCount,
+          projIndexCount: projDiag.indexCount,
+          soak: lastSoakSummary,
+          corners: lastCorners,
+        };
+      }
+
+      requestAnimationFrame(tick);
+    }
+
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

@@ -312,7 +312,7 @@ test('PhaseK2-5: DeviceDispatchTools 全链路联动（InputManager / QualityPre
 
 test('PhaseK2-6: FTEngine v0.2.x 封版对齐与跨仓只读 FTCommonTools 0 KB 剥离终验', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.2\.\d+\.\d+$/);
+  assert.match(pkg.version, /^0\.[2-9]\.\d+\.\d+$/);
   const pipeline = createFtWorldRenderPipeline({ enableShadows: false });
   assert.equal(pipeline.getDiagnostics().pipelineVersion, pkg.version);
   pipeline.dispose();

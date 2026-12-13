@@ -414,7 +414,7 @@ test('PhaseL2A-4: audit-shaders 成对 gl.linkProgram 配对覆盖、phase-i3 De
 
   // 版本号与 package.json 一致（>= 0.2.4.0）
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.2\.\d+\.\d+$/);
+  assert.match(pkg.version, /^0\.[2-9]\.\d+\.\d+$/);
   const pipe = createFtWorldRenderPipeline();
   assert.equal(pipe.getDiagnostics().pipelineVersion, pkg.version);
   pipe.dispose();

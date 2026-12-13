@@ -531,7 +531,7 @@ test('v0.2.0.1-4: 显式 world 模式向后兼容、极简鸭子类型 Quaternio
 
   // 版本号校验：package.json 与 FtWorldRenderPipeline 均 >= 0.2.0.1 且一致
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.2\.\d+\.\d+$/);
+  assert.match(pkg.version, /^0\.[2-9]\.\d+\.\d+$/);
   const pipeline = createFtWorldRenderPipeline({ enableShadows: false });
   assert.equal(pipeline.getDiagnostics().pipelineVersion, pkg.version);
   pipeline.dispose();
