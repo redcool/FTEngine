@@ -32,7 +32,7 @@ import { createThreePhysicsAdapter } from '../../physics/ThreePhysicsAdapter.js'
 import { createSdfTextRenderer } from '../../ui/SdfTextRenderer.js';
 
 export const WEBGL2_MAX_TEXTURE_UNITS = 16;
-export const PIPELINE_VERSION = '0.3.0.0';
+export const PIPELINE_VERSION = '0.3.1.0';
 
 export const PIPELINE_TEXTURE_UNIT_BUDGET = Object.freeze({
   SKY_AND_PROBES: 4,         // 1x Cloud3D + 1x GlobalIBL + 2x LocalIBL
@@ -58,6 +58,8 @@ export function createPipelineSubsystems({
   attachProfilerToWindow = false,
   backend = 'webgl2',
   qualityTier = QUALITY_TIERS.HIGH,
+  viewportWidth = null,
+  viewportHeight = null,
   drsOptions = {},
   spatialOptions = {},
   streamingOptions = {},
@@ -91,7 +93,22 @@ export function createPipelineSubsystems({
   const profiler = externalProfiler || createFtProfiler({ canvas, renderer, attachWindow: attachProfilerToWindow });
   const resolvedBackend = backend === 'webgpu' ? 'webgpu' : 'webgl2';
 
-  const drsScaler = createDynamicResolutionScaler({ eventBus, ...drsOptions });
+  // v0.3.1.0 友好别名兜底：若顶层传入 viewportWidth/viewportHeight 且 drsOptions 未显式指定宽高，自动回填至 drsOptions
+  const mergedDrsOptions = { ...(drsOptions || {}) };
+  const vpW = Number(viewportWidth);
+  const vpH = Number(viewportHeight);
+  if (Number.isFinite(vpW) && vpW >= 1) {
+    if (mergedDrsOptions.maxWidth === undefined) mergedDrsOptions.maxWidth = Math.trunc(vpW);
+    if (mergedDrsOptions.cssWidth === undefined) mergedDrsOptions.cssWidth = Math.trunc(vpW);
+    if (mergedDrsOptions.baseWidth === undefined) mergedDrsOptions.baseWidth = Math.trunc(vpW);
+  }
+  if (Number.isFinite(vpH) && vpH >= 1) {
+    if (mergedDrsOptions.maxHeight === undefined) mergedDrsOptions.maxHeight = Math.trunc(vpH);
+    if (mergedDrsOptions.cssHeight === undefined) mergedDrsOptions.cssHeight = Math.trunc(vpH);
+    if (mergedDrsOptions.baseHeight === undefined) mergedDrsOptions.baseHeight = Math.trunc(vpH);
+  }
+
+  const drsScaler = createDynamicResolutionScaler({ eventBus, ...mergedDrsOptions });
   const maxWidth = drsScaler.getState().maxWidth;
   const maxHeight = drsScaler.getState().maxHeight;
 

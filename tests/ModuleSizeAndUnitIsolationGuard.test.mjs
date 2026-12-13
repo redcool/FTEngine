@@ -88,7 +88,6 @@ const LEGACY_LINE_CEILINGS = Object.freeze({
   'rendering/sky/ProceduralSkyAndClouds.js': 965,
   'rendering/pbr/FtPbrShaderCore.js': 955,
   'rendering/box-render/BoxSceneFog.js': 870,
-  'rendering/post-process/ThreePostProcessComposer.js': 850,
   'animation/character-camera-rig/WalkableSurfaceResolver.js': 840,
   'rendering/interactive-field/LocalInteractiveField2D.js': 825,
   'physics/PhysicsWorld.js': 820,

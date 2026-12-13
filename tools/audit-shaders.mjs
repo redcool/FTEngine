@@ -147,13 +147,16 @@ export function buildGlslProgramPairs(glslShaders = []) {
     }
   }
 
-  // 2. 共享全屏顶点着色器多片元配对（ThreePostProcessComposer 全套 3 片元）
-  const postVert = byId.get('rendering/post-process/ThreePostProcessComposer.js::THREE_GLSL3_POST_QUAD_VERT');
+  // 2. 共享全屏顶点着色器多片元配对（PostProcessShaderSources / ThreePostProcessComposer 全套 3 片元）
+  const postPrefix = byId.has('rendering/post-process/PostProcessShaderSources.js::THREE_GLSL3_POST_QUAD_VERT')
+    ? 'rendering/post-process/PostProcessShaderSources.js'
+    : 'rendering/post-process/ThreePostProcessComposer.js';
+  const postVert = byId.get(`${postPrefix}::THREE_GLSL3_POST_QUAD_VERT`);
   if (postVert) {
     const postFrags = [
-      'rendering/post-process/ThreePostProcessComposer.js::THREE_GLSL3_BLOOM_DOWNSAMPLE_FRAG',
-      'rendering/post-process/ThreePostProcessComposer.js::THREE_GLSL3_BLOOM_UPSAMPLE_FRAG',
-      'rendering/post-process/ThreePostProcessComposer.js::THREE_GLSL3_POST_COMPOSITE_FRAG',
+      `${postPrefix}::THREE_GLSL3_BLOOM_DOWNSAMPLE_FRAG`,
+      `${postPrefix}::THREE_GLSL3_BLOOM_UPSAMPLE_FRAG`,
+      `${postPrefix}::THREE_GLSL3_POST_COMPOSITE_FRAG`,
     ];
     for (const fid of postFrags) {
       if (byId.has(fid)) {

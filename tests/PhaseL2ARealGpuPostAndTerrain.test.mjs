@@ -401,7 +401,10 @@ test('PhaseL2A-4: audit-shaders 成对 gl.linkProgram 配对覆盖、phase-i3 De
   const { glslShaders } = await collectAllEngineShaders(ENGINE_ROOT);
   const pairs = buildGlslProgramPairs(glslShaders);
   assert.ok(pairs.length >= 16, `预期至少配对 16 组成对顶点+片元着色器，实际 ${pairs.length}`);
-  assert.ok(pairs.some((p) => p.pairId.includes('ThreePostProcessComposer')), '应覆盖 ThreePostProcessComposer 成对链接');
+  assert.ok(
+    pairs.some((p) => p.pairId.includes('ThreePostProcessComposer') || p.pairId.includes('PostProcessShaderSources')),
+    '应覆盖 ThreePostProcessComposer / PostProcessShaderSources 成对链接'
+  );
   assert.ok(pairs.some((p) => p.pairId.includes('THREE_GLSL3_DYNAMIC_WATER')), '应覆盖动态水体着色器成对链接');
   assert.ok(pairs.some((p) => p.pairId.includes('THREE_SDF_TEXT')), '应覆盖 SDF 文字着色器成对链接');
 

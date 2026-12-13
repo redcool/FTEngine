@@ -135,6 +135,7 @@
 
     const params = new URLSearchParams(window.location.search);
     let viewMode = params.get('mode') === 'interior' ? 'interior' : 'combat';
+    const probeCornersEnabled = params.get('probeCorners') === '1';
 
     const canvas = document.getElementById('stage');
     const metricsEl = document.getElementById('metrics');
@@ -475,7 +476,7 @@
       pipeline.render(isInterior ? interiorScene : combatScene, camera);
 
       if (frameCount % 15 === 0) {
-        if (isInterior) {
+        if (isInterior && probeCornersEnabled) {
           lastCorners = sampleCornerLuminance();
         }
         const postDiag = pipeline.postProcessComposer.getDiagnostics();
