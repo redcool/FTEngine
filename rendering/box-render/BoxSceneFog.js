@@ -7,6 +7,7 @@
 //      严格区分普通战雾（hazardType='none'，绝不扣血）与毒雾/辐射雾（'toxic'|'radiation'）。
 //   5. 零 GPU 回读 CPU 查询：sampleFogDensity(x, z) (<0.01ms) 与 isHiddenInFog(x, z, 0.85)，并提供 fogVisibilityResolver 直连 world-overhead-ui 防血条穿帮。
 
+import { evaluateIgnNoiseCpu } from '../common/ShaderLibTools.js';
 import {
   INTERACTIVE_FIELD_KERNELS,
   createLocalInteractiveField2D,
@@ -168,8 +169,8 @@ export function buildBlueNoise64x64Table() {
   const table = new Uint8Array(size * size);
   for (let y = 0; y < size; y += 1) {
     for (let x = 0; x < size; x += 1) {
-      // Interleaved Gradient Noise (Jimenez 2014) 具有优异蓝噪声频谱，完全无周期硬块
-      const ign = (52.9829189 * ((0.06711056 * x + 0.00583715 * y) % 1)) % 1;
+      // Interleaved Gradient Noise (Jimenez 2014) 统一调用 ShaderLibTools.evaluateIgnNoiseCpu 单源
+      const ign = evaluateIgnNoiseCpu(x, y);
       table[y * size + x] = clamp(Math.floor(ign * 255), 0, 255);
     }
   }

@@ -2,6 +2,7 @@
 // 统一协同下发：阴影精度、CSM 级数、SH9/SH16、splat4_orm vs rvt、半分辨率开关、雾效算法与 interiorMinAmbientFloor 室内保底亮度。
 
 import { ENGINE_EVENTS } from '../core/EngineEventBus.js';
+import { detectRuntimeDeviceProfile } from '../core/DeviceDispatchTools.js';
 import {
   ASTC_BLOCK_TARGETS,
   PARALLAX_MODES,
@@ -113,22 +114,34 @@ export const QUALITY_TIER_ORDER = Object.freeze([
 ]);
 
 /**
- * 根据硬件能力自动推荐默认画质档位。
+ * 根据硬件能力与统一 DeviceDispatchTools 设备画像自动推荐默认画质档位。
  */
 export function recommendQualityTier({
-  isMobile = false,
-  isSteamDeck = false,
+  deviceProfile = null,
+  isMobile = undefined,
+  isSteamDeck = undefined,
   backend = 'webgl2',
-  hardwareConcurrency = 4,
+  hardwareConcurrency = undefined,
   maxTextureSize = 4096,
 } = {}) {
-  if (isMobile) {
-    return maxTextureSize >= 4096 && hardwareConcurrency >= 6 ? QUALITY_TIERS.MEDIUM : QUALITY_TIERS.LOW;
+  const profile =
+    deviceProfile ||
+    detectRuntimeDeviceProfile({
+      ...(isMobile !== undefined ? { isMobile: Boolean(isMobile) } : {}),
+      ...(isSteamDeck !== undefined ? { isSteamDeck: Boolean(isSteamDeck) } : {}),
+      ...(hardwareConcurrency !== undefined ? { hardwareConcurrency } : {}),
+    });
+  const effMobile = isMobile !== undefined ? Boolean(isMobile) : profile.isMobile;
+  const effSteamDeck = isSteamDeck !== undefined ? Boolean(isSteamDeck) : profile.isSteamDeck;
+  const effCores = hardwareConcurrency !== undefined ? hardwareConcurrency : profile.hardwareConcurrency;
+
+  if (effMobile) {
+    return maxTextureSize >= 4096 && effCores >= 6 ? QUALITY_TIERS.MEDIUM : QUALITY_TIERS.LOW;
   }
-  if (isSteamDeck) {
+  if (effSteamDeck) {
     return QUALITY_TIERS.MEDIUM;
   }
-  if (backend === 'webgpu' && hardwareConcurrency >= 8 && maxTextureSize >= 8192) {
+  if (backend === 'webgpu' && effCores >= 8 && maxTextureSize >= 8192) {
     return QUALITY_TIERS.ULTRA;
   }
   return QUALITY_TIERS.HIGH;

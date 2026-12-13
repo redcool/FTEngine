@@ -7,6 +7,12 @@
 //   3. 单 update(dt) 驱动、原生支持 applyOriginShift(dx, dy, dz) 100m 整格漂移免疫与 prefersReducedMotion 减动效限幅。
 //   4. 零 Three.js 硬绑定（纯逻辑可在 Node 毫秒级单测），另提供 mountSharedVfxPoolToThree(threeNamespace, pool, parentGroup) 零泄漏挂载器。
 
+import { createReducedMotionPolicy } from '../../core/DeviceDispatchTools.js';
+import {
+  SAFE_BLEND_INTENTS,
+  resolveSafeBlendingMode,
+} from '../common/GpuTextureAndBufferTools.js';
+
 export const DEFAULT_VFX_POOL_CAPACITIES = Object.freeze({
   additiveSparkCapacity: 160,
   deflectDebrisCapacity: 48,
@@ -191,7 +197,12 @@ export function createSharedVfxPool(options = {}) {
     ),
   });
 
-  let prefersReducedMotion = Boolean(options.prefersReducedMotion);
+  const reducedMotionPolicy =
+    options.reducedMotionPolicy ||
+    createReducedMotionPolicy(
+      options.deviceProfile || { prefersReducedMotion: Boolean(options.prefersReducedMotion) }
+    );
+  let prefersReducedMotion = reducedMotionPolicy.getState().enabled;
   const rng = createSeededRng(options.seed ?? 20261208);
   const spawnSeqRef = { value: 0 };
 
@@ -208,7 +219,7 @@ export function createSharedVfxPool(options = {}) {
 
   function scaleParticleCount(count) {
     if (!prefersReducedMotion) return count;
-    return Math.max(1, Math.ceil(count * 0.45));
+    return reducedMotionPolicy.applyVfxCount(count);
   }
 
   function clampTraumaHint(rawTrauma) {
@@ -841,7 +852,8 @@ export function createSharedVfxPool(options = {}) {
   }
 
   function setPrefersReducedMotion(flag) {
-    prefersReducedMotion = Boolean(flag);
+    reducedMotionPolicy.setEnabled(Boolean(flag));
+    prefersReducedMotion = reducedMotionPolicy.getState().enabled;
   }
 
   function getStats() {
@@ -897,7 +909,12 @@ export function createSharedVfxPool(options = {}) {
  * Three.js 零泄漏挂载器：初始化时一次性预建 5 组共享几何/材质（3 个 InstancedMesh + 固定槽 Mesh），
  * 每帧 sync() 严禁 new/dispose 任何 Geometry/Material/Texture（geometries/textures 净增严格 +0/+0）。
  */
-export function mountSharedVfxPoolToThree(threeNamespace, vfxPool, parentGroup = null) {
+export function mountSharedVfxPoolToThree(
+  threeNamespace,
+  vfxPool,
+  parentGroup = null,
+  mountOptions = {}
+) {
   if (!threeNamespace || !vfxPool) {
     throw new Error('mountSharedVfxPoolToThree 需要有效的 threeNamespace 与 vfxPool');
   }
@@ -914,28 +931,44 @@ export function mountSharedVfxPoolToThree(threeNamespace, vfxPool, parentGroup =
   const ringGeo = new threeNamespace.RingGeometry(0.25, 0.48, 20);
   createdGeometries.push(sparkGeo, debrisGeo, smokeGeo, beamGeo, ringGeo);
 
-  const additiveBlending = threeNamespace.AdditiveBlending ?? 2;
-  const normalBlending = threeNamespace.NormalBlending ?? 1;
+  const deviceProfile = mountOptions.deviceProfile || null;
+  const sparkBlend = resolveSafeBlendingMode(
+    threeNamespace,
+    SAFE_BLEND_INTENTS.LOCAL_SPARK,
+    deviceProfile,
+    { allowDesktopControlledAdditive: Boolean(mountOptions.allowDesktopControlledAdditive) }
+  );
+  const coldIronBlend = resolveSafeBlendingMode(
+    threeNamespace,
+    SAFE_BLEND_INTENTS.COLD_IRON_OPAQUE,
+    deviceProfile
+  );
+  const smokeBlend = resolveSafeBlendingMode(
+    threeNamespace,
+    SAFE_BLEND_INTENTS.ALPHA,
+    deviceProfile
+  );
   const doubleSide = threeNamespace.DoubleSide ?? 2;
 
   const sparkMat = new threeNamespace.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
-    blending: additiveBlending,
-    depthWrite: false,
+    blending: sparkBlend.blending,
+    premultipliedAlpha: sparkBlend.premultipliedAlpha,
+    depthWrite: sparkBlend.depthWrite,
   });
   const debrisMat = new threeNamespace.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
-    blending: normalBlending,
-    depthWrite: true,
+    blending: coldIronBlend.blending,
+    depthWrite: coldIronBlend.depthWrite,
   });
   const smokeMat = new threeNamespace.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
     opacity: 0.62,
-    blending: normalBlending,
-    depthWrite: false,
+    blending: smokeBlend.blending,
+    depthWrite: smokeBlend.depthWrite,
   });
   createdMaterials.push(sparkMat, debrisMat, smokeMat);
 
@@ -963,8 +996,9 @@ export function mountSharedVfxPoolToThree(threeNamespace, vfxPool, parentGroup =
     const mat = new threeNamespace.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      blending: additiveBlending,
-      depthWrite: false,
+      blending: sparkBlend.blending,
+      premultipliedAlpha: sparkBlend.premultipliedAlpha,
+      depthWrite: sparkBlend.depthWrite,
     });
     createdMaterials.push(mat);
     const mesh = new threeNamespace.Mesh(beamGeo, mat);
@@ -978,8 +1012,9 @@ export function mountSharedVfxPoolToThree(threeNamespace, vfxPool, parentGroup =
     const mat = new threeNamespace.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      blending: additiveBlending,
-      depthWrite: false,
+      blending: sparkBlend.blending,
+      premultipliedAlpha: sparkBlend.premultipliedAlpha,
+      depthWrite: sparkBlend.depthWrite,
       side: doubleSide,
     });
     createdMaterials.push(mat);

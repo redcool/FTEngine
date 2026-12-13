@@ -7,8 +7,16 @@
 //   4. 4 级上限金字塔 RT 一次性预分配，Low↔Ultra + DRS 1.0↔0.75 + 失上下文恢复严守 rtRebuildCount === 0、显存净增 +0/+0。
 
 import { QUALITY_TIERS } from '../../quality/QualityContracts.js';
+import {
+  REDUCED_MOTION_DEFAULTS,
+  createReducedMotionPolicy,
+} from '../../core/DeviceDispatchTools.js';
 import { clampDrsUv, computeDrsPyramidLayouts } from '../common/DrsViewportAndUvMath.js';
-import { WGSL_COMMON_DRS_UV_CLAMP_SNIPPET } from '../common/GlslWgslCommonSnippets.js';
+import { WGSL_COMMON_DRS_UV_CLAMP_SNIPPET } from '../common/ShaderLibTools.js';
+import {
+  SAFE_BLEND_INTENTS,
+  resolveSafeBlendingMode,
+} from '../common/GpuTextureAndBufferTools.js';
 
 export const SIMPLE_BLOOM_MAX_LEVELS = 4;
 
@@ -36,12 +44,19 @@ export const SIMPLE_BLOOM_STAGE_PRESETS = Object.freeze({
   }),
 });
 
+const BLOOM_SAFE_BLEND_CONTRACT = resolveSafeBlendingMode(
+  null,
+  SAFE_BLEND_INTENTS.POST_BLOOM_COMPOSITE,
+  null
+);
+
 export const SIMPLE_BLOOM_COMPOSITE_CONTRACT = Object.freeze({
   blendMode: 'fragment_explicit_sum',
-  usesHardwareAdditiveBlend: false,
+  usesHardwareAdditiveBlend: !BLOOM_SAFE_BLEND_CONTRACT.hardwareAdditiveForbidden,
   glBlendEquation: 'DISABLED_EXPLICIT_FRAG_SUM',
   bloomClampMax: 3.5,
-  reducedMotionScale: 0.5,
+  reducedMotionScale: REDUCED_MOTION_DEFAULTS.bloomScale,
+  safeBlendMode: BLOOM_SAFE_BLEND_CONTRACT,
 });
 
 function clamp(v, lo, hi) {
@@ -105,7 +120,9 @@ export function composeBloomExplicitSumRgb(
   bloomRgb,
   { intensity = 0.26, prefersReducedMotion = false, bloomClamp = 3.5 } = {}
 ) {
-  const effIntensity = Math.max(0, Number(intensity) || 0) * (prefersReducedMotion ? 0.5 : 1.0);
+  const effIntensity =
+    Math.max(0, Number(intensity) || 0) *
+    (prefersReducedMotion ? REDUCED_MOTION_DEFAULTS.bloomScale : 1.0);
   return [
     Number(((Number(sceneRgb?.[0]) || 0) + Math.min(bloomClamp, Math.max(0, Number(bloomRgb?.[0]) || 0)) * effIntensity).toFixed(5)),
     Number(((Number(sceneRgb?.[1]) || 0) + Math.min(bloomClamp, Math.max(0, Number(bloomRgb?.[1]) || 0)) * effIntensity).toFixed(5)),
@@ -259,6 +276,8 @@ export function createSimpleBloomPass({
   stagePreset = SIMPLE_BLOOM_STAGE_PRESETS.STEELBONE_MORNING,
   drsScale = 1.0,
   prefersReducedMotion = false,
+  deviceProfile = null,
+  reducedMotionPolicy = null,
   renderTargetFactory = null,
 } = {}) {
   const maxW = Math.max(64, Math.trunc(Number(maxWidth) || 1920));
@@ -268,7 +287,12 @@ export function createSimpleBloomPass({
   let activeTier = SIMPLE_BLOOM_TIER_LEVELS[qualityTier] !== undefined ? qualityTier : QUALITY_TIERS.HIGH;
   let passEnabled = Boolean(enabled);
   let currentDrsScale = clamp(Number(drsScale) || 1.0, 0.5, 1.0);
-  let reducedMotion = Boolean(prefersReducedMotion);
+  const rmPolicy =
+    reducedMotionPolicy ||
+    createReducedMotionPolicy(
+      deviceProfile || { prefersReducedMotion: Boolean(prefersReducedMotion) }
+    );
+  let reducedMotion = rmPolicy.getState().enabled;
   let manualLevelsOverride = null;
 
   const clonePreset = (p) => {
@@ -365,7 +389,8 @@ export function createSimpleBloomPass({
   }
 
   function setPrefersReducedMotion(flag) {
-    reducedMotion = Boolean(flag);
+    rmPolicy.setEnabled(Boolean(flag));
+    reducedMotion = rmPolicy.getState().enabled;
     return getEffectiveIntensity();
   }
 

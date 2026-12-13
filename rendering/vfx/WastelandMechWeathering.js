@@ -10,6 +10,11 @@
 //      每个单位持有独立 Uniform 对象，A 单位受击闪白绝不串闪同图集 B 单位！
 //   3. 双轨兼容：WebGL2 onBeforeCompile 实装 + WebGPU TSL 对等 Uniform 契约与 WGSL 片段。
 
+import {
+  REDUCED_MOTION_DEFAULTS,
+  createReducedMotionPolicy,
+} from '../../core/DeviceDispatchTools.js';
+
 export const DEFAULT_WEATHERING_PARAMS = Object.freeze({
   desatStrength: 0.45,
   grimeHeight: 0.85,
@@ -123,7 +128,9 @@ export function createWastelandWeatheringConfig(options = {}) {
       0,
       1.5
     ),
-    hitFlash: prefersReducedMotion ? Math.min(0.45, rawHitFlash) : rawHitFlash,
+    hitFlash: prefersReducedMotion
+      ? Math.min(REDUCED_MOTION_DEFAULTS.hitFlashCap, rawHitFlash)
+      : rawHitFlash,
     hitFlashColor: hexToRgbTuple(
       options.hitFlashColor ?? options.hitFlashColorHex,
       DEFAULT_WEATHERING_PARAMS.hitFlashColorHex
@@ -154,7 +161,12 @@ export function applyWastelandMechWeathering(material, options = {}) {
 
   const config = createWastelandWeatheringConfig(options);
   const threeNamespace = options.threeNamespace || null;
-  let prefersReducedMotion = config.prefersReducedMotion;
+  const rmPolicy =
+    options.reducedMotionPolicy ||
+    createReducedMotionPolicy(
+      options.deviceProfile || { prefersReducedMotion: config.prefersReducedMotion }
+    );
+  let prefersReducedMotion = rmPolicy.getState().enabled;
   let flashRemainingSeconds = 0;
   let flashPeakValue = 0;
 
@@ -250,7 +262,7 @@ varying vec3 vWeatherLocalPos;`
 
   function triggerHitFlash(peakIntensity = 1.0, durationSeconds = config.hitFlashDurationSeconds) {
     const clampedPeak = clampScalar(sanitizeFinite(peakIntensity, 1.0), 0, 1);
-    flashPeakValue = prefersReducedMotion ? Math.min(0.45, clampedPeak) : clampedPeak;
+    flashPeakValue = rmPolicy.applyHitFlash(clampedPeak);
     flashRemainingSeconds = Math.max(0.04, sanitizeFinite(durationSeconds, config.hitFlashDurationSeconds));
     uniforms.uHitFlash.value = flashPeakValue;
   }
@@ -280,13 +292,12 @@ varying vec3 vWeatherLocalPos;`
     }
     if (partial.hitFlash !== undefined) {
       const clamped = clampScalar(sanitizeFinite(partial.hitFlash, 0), 0, 1);
-      uniforms.uHitFlash.value = prefersReducedMotion ? Math.min(0.45, clamped) : clamped;
+      uniforms.uHitFlash.value = rmPolicy.applyHitFlash(clamped);
     }
     if (partial.prefersReducedMotion !== undefined) {
-      prefersReducedMotion = Boolean(partial.prefersReducedMotion);
-      if (prefersReducedMotion && uniforms.uHitFlash.value > 0.45) {
-        uniforms.uHitFlash.value = 0.45;
-      }
+      rmPolicy.setEnabled(Boolean(partial.prefersReducedMotion));
+      prefersReducedMotion = rmPolicy.getState().enabled;
+      uniforms.uHitFlash.value = rmPolicy.applyHitFlash(uniforms.uHitFlash.value);
     }
   }
 

@@ -12,6 +12,7 @@ import {
   INPUT_SOURCE_TYPES,
   createInputCommand,
 } from '../core/InputActionContract.js';
+import { detectRuntimeDeviceProfile } from '../core/DeviceDispatchTools.js';
 
 export const INPUT_DEVICE_TYPES = Object.freeze({
   KEYBOARD: 'keyboard',
@@ -300,10 +301,12 @@ export function createInputManager({
   function handleGamepadConnected(gamepad) {
     if (disposed || !gamepad) return;
     const idx = Math.trunc(sanitizeFinite(gamepad.index, 0));
+    const gpId = String(gamepad.id || `Gamepad-${idx}`);
+    const gpProfile = detectRuntimeDeviceProfile({ gamepadId: gpId, userAgent: '', platform: '' });
     connectedGamepads.set(idx, {
       index: idx,
-      id: String(gamepad.id || `Gamepad-${idx}`),
-      isSteamDeck: /steam|valve|neptune/i.test(String(gamepad.id || '')),
+      id: gpId,
+      isSteamDeck: gpProfile.isSteamDeck,
     });
     if (activeGamepadIndex < 0) activeGamepadIndex = idx;
   }

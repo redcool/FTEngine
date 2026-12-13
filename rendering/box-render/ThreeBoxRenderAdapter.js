@@ -2,6 +2,10 @@
 // 通过依赖注入 threeNamespace 实现零硬编码 import，确保 Node 单测可注入轻量 Mock 验证完整编排与显存回收。
 
 import {
+  SAFE_BLEND_INTENTS,
+  resolveSafeBlendingMode,
+} from '../common/GpuTextureAndBufferTools.js';
+import {
   BOX_LIGHT_TYPES,
   BOX_RENDER_BACKENDS,
   createBoxLightConfig,
@@ -151,6 +155,13 @@ export function createBoxLightMaterial(threeNamespace, rawLightConfig = {}, bind
     uVolumeTexSpeed: { value: config.volumeTexSpeed },
   };
 
+  const safeLightBlend = resolveSafeBlendingMode(
+    threeNamespace,
+    SAFE_BLEND_INTENTS.LOCAL_SPARK,
+    rawLightConfig?.deviceProfile || bindings?.deviceProfile || null,
+    { allowDesktopControlledAdditive: rawLightConfig?.allowDesktopControlledAdditive !== false }
+  );
+
   const material = new threeNamespace.RawShaderMaterial({
     glslVersion: threeNamespace.GLSL3,
     vertexShader: buildBoxLightingVertexShaderGlsl300(),
@@ -161,7 +172,8 @@ export function createBoxLightMaterial(threeNamespace, rawLightConfig = {}, bind
     depthTest: false,
     // 3D 光照盒使用 BackSide 只渲染背面：无论相机在盒外还是走入盒内，背面始终可见，彻底防止相机入盒光照闪烁消失
     side: config.fullScreenOn ? threeNamespace.FrontSide : threeNamespace.BackSide,
-    blending: threeNamespace.AdditiveBlending,
+    blending: safeLightBlend.blending,
+    premultipliedAlpha: safeLightBlend.premultipliedAlpha,
   });
 
   const scratchViewProjection = new threeNamespace.Matrix4();

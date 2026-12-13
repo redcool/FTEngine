@@ -5,6 +5,8 @@
 //   3. 硬防呆：双边上采样显式按深度连续性与 IGN Screen-Door Dither 丢弃掩码剔除邻域样本，防止 390×844 竖屏下近距半透明角色糊灰或爆黑边；
 //   4. 固化 ORM 通道锁定（R=AO / G=Roughness / B=Metallic，拒绝 ROM）与 splat_weight uastc 归一化校验。
 
+import { composeShaderSource } from '../common/ShaderLibTools.js';
+
 export const NORMAL_MRT_MODES = Object.freeze({
   OFF: 'off',
   HALF: 'half',
@@ -179,30 +181,14 @@ export function evaluateDepthAwareBilateralNormalUpsample({
   };
 }
 
-export const GLSL300_HYBRID_RG8_NORMAL_SNIPPET = /* glsl */ `
-// FTEngine Stage R3A: RG8 Octahedral Normal Encode/Decode + Depth-Aware Bilateral Upsample (Dither-Safe)
-vec2 ftOctEncode(vec3 n) {
-  n /= (abs(n.x) + abs(n.y) + abs(n.z) + 1e-6);
-  if (n.z < 0.0) {
-    vec2 s = vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
-    n.xy = (1.0 - abs(n.yx)) * s;
-  }
-  return n.xy * 0.5 + 0.5;
-}
-
-vec3 ftOctDecode(vec2 rg) {
-  vec2 f = rg * 2.0 - 1.0;
-  vec3 n = vec3(f.x, f.y, 1.0 - abs(f.x) - abs(f.y));
-  if (n.z < 0.0) {
-    vec2 s = vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
-    n.xy = (1.0 - abs(n.yx)) * s;
-  }
-  return normalize(n);
-}
-
+export const GLSL300_HYBRID_RG8_NORMAL_SNIPPET = composeShaderSource({
+  target: 'glsl300',
+  header: '// FTEngine Stage R3A: RG8 Octahedral Normal Encode/Decode + Depth-Aware Bilateral Upsample (Dither-Safe)',
+  modules: ['normal'],
+  body: /* glsl */ `
 vec3 ftBilateralSampleNormalRG8(sampler2D normalTex, sampler2D depthTex, vec2 uv, vec2 texelSize, float centerDepth, float depthThreshold) {
   vec2 cRg = texture(normalTex, uv).rg;
-  vec3 acc = ftOctDecode(cRg);
+  vec3 acc = ftDecodeOctNormal(cRg);
   float wSum = 1.0;
   vec2 offs[4] = vec2[4](vec2(texelSize.x, 0.0), vec2(-texelSize.x, 0.0), vec2(0.0, texelSize.y), vec2(0.0, -texelSize.y));
   for (int i = 0; i < 4; i++) {
@@ -212,36 +198,19 @@ vec3 ftBilateralSampleNormalRG8(sampler2D normalTex, sampler2D depthTex, vec2 uv
     // 深度断崖与 Dither 穿孔邻域严格归零权重，杜绝 390x844 竖屏糊灰/黑边
     if (dz <= depthThreshold && nd < 0.9999) {
       float w = 0.5 * exp(-dz / max(depthThreshold, 1e-4) * 2.0);
-      acc += ftOctDecode(texture(normalTex, nuv).rg) * w;
+      acc += ftDecodeOctNormal(texture(normalTex, nuv).rg) * w;
       wSum += w;
     }
   }
   return normalize(acc / max(wSum, 1e-5));
 }
-`;
+`,
+});
 
-export const WGSL_HYBRID_RG8_NORMAL_SNIPPET = /* wgsl */ `
-fn ftOctEncode(nIn: vec3<f32>) -> vec2<f32> {
-  var n = nIn / (abs(nIn.x) + abs(nIn.y) + abs(nIn.z) + 1e-6);
-  if (n.z < 0.0) {
-    let sx = select(-1.0, 1.0, n.x >= 0.0);
-    let sy = select(-1.0, 1.0, n.y >= 0.0);
-    n = vec3<f32>((1.0 - abs(n.y)) * sx, (1.0 - abs(n.x)) * sy, n.z);
-  }
-  return n.xy * 0.5 + 0.5;
-}
-
-fn ftOctDecode(rg: vec2<f32>) -> vec3<f32> {
-  let f = rg * 2.0 - 1.0;
-  var n = vec3<f32>(f.x, f.y, 1.0 - abs(f.x) - abs(f.y));
-  if (n.z < 0.0) {
-    let sx = select(-1.0, 1.0, n.x >= 0.0);
-    let sy = select(-1.0, 1.0, n.y >= 0.0);
-    n = vec3<f32>((1.0 - abs(n.y)) * sx, (1.0 - abs(n.x)) * sy, n.z);
-  }
-  return normalize(n);
-}
-`;
+export const WGSL_HYBRID_RG8_NORMAL_SNIPPET = composeShaderSource({
+  target: 'wgsl',
+  modules: ['normal'],
+});
 
 /**
  * 创建 Hybrid Forward RG8 法线通道控制器（预分配上限缓冲，切 Full/Half/Off 与 DRS 零 RT 重建）。

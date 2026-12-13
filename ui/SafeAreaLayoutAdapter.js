@@ -1,6 +1,12 @@
 // SafeAreaLayoutAdapter.js — L2 UI 域移动端安全区、竖屏 3D 视区保底（>=50%）与减弱动效适配器（FTEngine v0.1.4.0 Stage R3C）。
 // 严守 L0→L4 DAG：零兄弟 L2 依赖，零每帧 DOM 分配，纯几何布局可在 Node 无头环境 100% 确定性计算与审计。
 
+import {
+  REDUCED_MOTION_DEFAULTS,
+  detectRuntimeDeviceProfile,
+  createReducedMotionPolicy,
+} from '../core/DeviceDispatchTools.js';
+
 export const SAFE_AREA_DEFAULT_INSETS = Object.freeze({
   top: 0,
   right: 0,
@@ -114,7 +120,9 @@ export function computeSafeAreaLayout({
     horizontalOverflowPx,
     verticalOverflowPx,
     prefersReducedMotion: Boolean(prefersReducedMotion),
-    transitionDurationMs: prefersReducedMotion ? 0 : 180,
+    transitionDurationMs: prefersReducedMotion
+      ? REDUCED_MOTION_DEFAULTS.uiTransitionMs
+      : REDUCED_MOTION_DEFAULTS.normalUiTransitionMs,
   };
 }
 
@@ -126,17 +134,21 @@ export function createSafeAreaLayoutAdapter({
   targetDocument = typeof document !== 'undefined' ? document : null,
   safeInsetsOverride = null,
   reducedMotionOverride = null,
+  deviceProfile = null,
+  reducedMotionPolicy = null,
   requestedTopBarHeightPx = 68,
   requestedBottomDeckHeightPx = 196,
 } = {}) {
-  let reducedMotion =
-    reducedMotionOverride !== null && reducedMotionOverride !== undefined
-      ? Boolean(reducedMotionOverride)
-      : Boolean(
-          targetWindow &&
-            typeof targetWindow.matchMedia === 'function' &&
-            targetWindow.matchMedia('(prefers-reduced-motion: reduce)').matches
-        );
+  const resolvedProfile =
+    deviceProfile ||
+    detectRuntimeDeviceProfile({
+      windowObj: targetWindow,
+      ...(reducedMotionOverride !== null && reducedMotionOverride !== undefined
+        ? { prefersReducedMotion: Boolean(reducedMotionOverride) }
+        : {}),
+    });
+  const rmPolicy = reducedMotionPolicy || createReducedMotionPolicy(resolvedProfile);
+  let reducedMotion = rmPolicy.getState().enabled;
 
   let customInsets = safeInsetsOverride ? { ...safeInsetsOverride } : null;
   let lastLayout = null;

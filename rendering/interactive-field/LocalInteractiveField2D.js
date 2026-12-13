@@ -7,6 +7,9 @@
 //      - 'spring_decay'（踩草倒伏回弹）：写入 2D 倒伏矢量，离开后弹簧阻尼平滑弹性立起；
 //   3. 严格 0 GPU 回读（绝不调用 readPixels / mapAsync），输出 WebGL2 RTT + WebGPU Compute 着色器源码与瓦片稀疏零 GC CPU 精确参考。
 
+import { computeDispatchDimensions } from '../common/ComputeShaderTools.js';
+import { composeShaderSource } from '../common/ShaderLibTools.js';
+
 export const INTERACTIVE_FIELD_KERNELS = Object.freeze({
   WAVE: 'wave',
   ADVECT_DECAY: 'advect_decay',
@@ -139,8 +142,12 @@ void main() {
 
 /**
  * WebGPU WGSL Compute Shader — 统一三核（0=Wave / 1=AdvectDecay / 2=SpringDecay）256×256 并行更新。
+ * 经 ShaderLibTools.composeShaderSource 复用 thread 越界与扁平索引工具。
  */
-export const WGSL_INTERACTIVE_FIELD_COMPUTE = /* wgsl */ `
+export const WGSL_INTERACTIVE_FIELD_COMPUTE = composeShaderSource({
+  target: 'wgsl',
+  modules: ['thread'],
+  body: /* wgsl */ `
 struct FieldUniforms {
   resolutionAndKernel: vec4<u32>, // x=res, y=kernel(0=wave,1=advect,2=spring), z=scrollX, w=scrollZ
   params: vec4<f32>,              // x=dampingOrDecay, y=windX, z=windZ, w=recoveryDelta
@@ -153,8 +160,8 @@ struct FieldUniforms {
 @compute @workgroup_size(8, 8)
 fn csStepInteractiveField(@builtin(global_invocation_id) gid: vec3<u32>) {
   let res = uField.resolutionAndKernel.x;
-  if (gid.x >= res || gid.y >= res) { return; }
-  let idx = gid.y * res + gid.x;
+  if (ftIsOutOfBounds2D(gid.xy, vec2<u32>(res, res))) { return; }
+  let idx = ftFlatIndex2D(gid.xy, res);
   let k = uField.resolutionAndKernel.y;
   let cur = srcState[idx];
 
@@ -178,7 +185,12 @@ fn csStepInteractiveField(@builtin(global_invocation_id) gid: vec3<u32>) {
     dstState[idx] = cur * uField.params.x;
   }
 }
-`;
+`,
+});
+
+export function computeInteractiveFieldDispatchDims(resolution = 256, out = null) {
+  return computeDispatchDimensions(resolution, resolution, 1, [8, 8, 1], out);
+}
 
 /**
  * 创建「一场三用」256×256 局部动态滚动场实例（严格 < 1MB 显存、零运行期 GC、支持 ±100m 原点漂移零跳变）。

@@ -4,20 +4,17 @@
 //   2. 强制保持 depthWrite = true 与 transparent = false，彻底根治透明排序错乱与半透明脏写；
 //   3. 独立材质壳隔离每个角色的 uFtDitherOpacity uniform，共享底层 Albedo/ORM/Normal 图集零显存暴涨、零跨角色串透。
 
-function clamp01(v) {
-  return v < 0 ? 0 : v > 1 ? 1 : v;
-}
-
-function fract(x) {
-  return x - Math.floor(x);
-}
+import { clamp01 } from '../../core/NumericGuards.js';
+import {
+  GLSL300_COMMON_IGN_SNIPPET,
+  evaluateIgnNoiseCpu,
+} from '../common/ShaderLibTools.js';
 
 /**
- * CPU 同源 Interleaved Gradient Noise（精确对齐 GLSL/WGSL 片元算子）。
+ * CPU 同源 Interleaved Gradient Noise（统一委托至 ShaderLibTools.evaluateIgnNoiseCpu 单源）。
  */
 export function evaluateInterleavedGradientNoise(pixelX, pixelY) {
-  const dotVal = Number(pixelX) * 0.06711056 + Number(pixelY) * 0.00583715;
-  return fract(52.9829189 * fract(dotVal));
+  return evaluateIgnNoiseCpu(pixelX, pixelY);
 }
 
 /**
@@ -33,8 +30,9 @@ export function evaluateIgnScreenDoorDiscard(pixelX, pixelY, opacity = 1.0) {
 export const GLSL_IGN_DITHER_UNIFORMS_CHUNK = /* glsl */ `
 uniform float uFtDitherOpacity;
 uniform float uFtDitherMinOpacity;
+${GLSL300_COMMON_IGN_SNIPPET}
 float ftInterleavedGradientNoise(vec2 screenPos) {
-  return fract(52.9829189 * fract(dot(screenPos, vec2(0.06711056, 0.00583715))));
+  return ftIgnNoise(screenPos);
 }
 `;
 

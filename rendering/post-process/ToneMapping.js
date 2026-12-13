@@ -1,6 +1,9 @@
 // ToneMapping.js — L2 渲染域三档电影级色调映射 + 零额外 Pass ColorGrading 256×16 Strip LUT（FTEngine v0.1.10.0 Phase J-3A）。
 import { clampDrsUv, computeDrsSubrectLayout } from '../common/DrsViewportAndUvMath.js';
-import { GLSL300_COMMON_LUMA_SMOOTHSTEP_SNIPPET } from '../common/GlslWgslCommonSnippets.js';
+import {
+  GLSL300_COMMON_LUMA_SMOOTHSTEP_SNIPPET,
+  evaluateLumaRec709Cpu,
+} from '../common/ShaderLibTools.js';
 // 核心能力：
 //   1. 支持 ACESFilm / GTTone（Uchimura 2017 废土暖色调默认推荐，高亮不偏黄发灰）/ Lottes（AMD）三档算子；
 //   2. 零额外 Pass、零额外 RT 并入 256×16 3D Strip LUT ColorGrading（锁定 CLAMP_TO_EDGE + LINEAR、无 Mip、AF=1，归属独立 Post Pass 不挤占 Forward 16 槽）；
@@ -211,7 +214,7 @@ export function generateProceduralStripLut256x16(presetOrId = 'neutral') {
         g = clamp01((g - 0.5) * contrast + 0.5);
         b = clamp01((b - 0.5) * contrast + 0.5);
 
-        const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        const luma = evaluateLumaRec709Cpu(r, g, b);
         r = clamp01(luma + (r - luma) * sat);
         g = clamp01(luma + (g - luma) * sat);
         b = clamp01(luma + (b - luma) * sat);

@@ -6,6 +6,7 @@
 //      MeshletWorkerBridge 对 proceduralFallback 或外部几何体异步切片缓存；WebGL2 环境无感回退既有 InstancedMesh / 常规 Mesh。
 //   3. 零实例绝不派发空 Compute（skippedEmptyComputeDispatch: true），显式 dispose() 彻底释放全部 GPU/CPU 缓冲防切场泄漏。
 
+import { computeDispatchDimensions } from '../common/ComputeShaderTools.js';
 import {
   MATERIAL_BUCKETS,
   decodeMeshletAssetBinary,
@@ -504,8 +505,9 @@ export function createPrefabGpuDrivenBridge(options = {}) {
     }
 
     const poolStats = gpuDrivenRenderer.bufferPool.getStats();
-    // 真机边界防护：零活跃工作项时严禁派发空 Compute（规避 WebGPU dispatchWorkgroups(0) 警告/异常）
-    if (poolStats.totalActiveWorkItems <= 0) {
+    // 经 ComputeShaderTools 统一防 0 工作组派发（彻底杜绝 WebGPU dispatchWorkgroups(0) 异常）
+    const dispatchDims = computeDispatchDimensions(poolStats.totalActiveWorkItems, 1, 1, 64);
+    if (dispatchDims.skipped) {
       return {
         backend: readiness.backend,
         fallbackReason: null,
@@ -522,7 +524,7 @@ export function createPrefabGpuDrivenBridge(options = {}) {
       backend: readiness.backend,
       fallbackReason: null,
       skippedEmptyComputeDispatch: false,
-      dispatchedWorkgroups: Math.ceil(poolStats.totalActiveWorkItems / 64),
+      dispatchedWorkgroups: dispatchDims.x,
       indirectDrawCalls: framePlan.stats.indirectDrawCalls,
       activeFallbackInstanceCount: 0,
       framePlan,

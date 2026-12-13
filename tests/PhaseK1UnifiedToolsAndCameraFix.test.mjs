@@ -563,9 +563,9 @@ test('PhaseK1-5: 根治 SoulsCameraRig.js:129-130, 229 双位置参位置/注视
 
 test('PhaseK1-6: v0.2.1.0 版本对齐与跨仓只读 FTCommonTools 实证 5 工具保留且 editor/Plugins 0 KB 剥离', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.2.1.0');
+  assert.match(pkg.version, /^0\.2\.\d+\.\d+$/);
   const pipeline = createFtWorldRenderPipeline({ enableShadows: false });
-  assert.equal(pipeline.getDiagnostics().pipelineVersion, '0.2.1.0');
+  assert.equal(pipeline.getDiagnostics().pipelineVersion, pkg.version);
   pipeline.dispose();
 
   const { packageReleaseWebBundle } = await import(

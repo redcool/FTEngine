@@ -198,6 +198,19 @@ fn ftBackfaceConeCulled(center: vec3<f32>, radius: f32, coneAxis: vec3<f32>, con
 `,
 });
 
+// ─── CPU 同源参考标量函数（单源收口 IGN 噪声与 Rec.709 亮度，清零全仓重复常量） ───
+
+export function evaluateIgnNoiseCpu(pixelX, pixelY) {
+  const dotVal = Number(pixelX) * 0.06711056 + Number(pixelY) * 0.00583715;
+  const inner = dotVal - Math.floor(dotVal);
+  const outer = 52.9829189 * inner;
+  return outer - Math.floor(outer);
+}
+
+export function evaluateLumaRec709Cpu(r, g, b) {
+  return 0.2126 * Number(r) + 0.7152 * Number(g) + 0.0722 * Number(b);
+}
+
 const MODULE_CANONICAL_ORDER = Object.freeze(['thread', 'noise', 'normal', 'viewport', 'culling']);
 
 /**

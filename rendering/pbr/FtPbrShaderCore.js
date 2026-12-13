@@ -10,6 +10,11 @@
 import { DEFAULT_WEATHERING_PARAMS } from '../vfx/WastelandMechWeathering.js';
 import { BOX_RENDER_BACKENDS } from '../box-render/BoxRenderContracts.js';
 import { buildBlueNoise64x64Table } from '../box-render/BoxSceneFog.js';
+import {
+  GLSL300_COMMON_IGN_SNIPPET,
+  WGSL_COMMON_IGN_SNIPPET,
+  evaluateIgnNoiseCpu,
+} from '../common/ShaderLibTools.js';
 
 const PI = Math.PI;
 
@@ -893,10 +898,7 @@ export function evaluateScreenDoorDitherCpu({
     const iy = ((py % 64) + 64) % 64;
     threshold = tbl[iy * 64 + ix] / 255;
   } else {
-    const dotVal = px * 0.06711056 + py * 0.00583715;
-    const inner = dotVal - Math.floor(dotVal);
-    const outer = 52.9829189 * inner;
-    threshold = outer - Math.floor(outer);
+    threshold = evaluateIgnNoiseCpu(px, py);
   }
 
   return {
@@ -913,9 +915,9 @@ export const GLSL300_SCREEN_DOOR_DITHER_SNIPPET = /* glsl */ `
 uniform float uDitherOpacity;     // [0..1]，>=0.999 跳过 discard 保护 Early-Z
 uniform int uDitherMode;          // 0=IGN(0 纹理槽), 1=BlueNoise64(复用 4KB 蓝噪图)
 uniform sampler2D uSharedBlueNoise64;
-
+${GLSL300_COMMON_IGN_SNIPPET}
 float evalInterleavedGradientNoise(vec2 pixelCoord) {
-  return fract(52.9829189 * fract(dot(floor(pixelCoord), vec2(0.06711056, 0.00583715))));
+  return ftIgnNoise(floor(pixelCoord));
 }
 
 void applyScreenDoorDither(vec2 fragCoord) {
@@ -933,9 +935,9 @@ void applyScreenDoorDither(vec2 fragCoord) {
  * WebGPU WGSL 同源双档屏门 Dither 片段。
  */
 export const WGSL_SCREEN_DOOR_DITHER_SNIPPET = /* wgsl */ `
+${WGSL_COMMON_IGN_SNIPPET}
 fn evalInterleavedGradientNoise(pixelCoord: vec2<f32>) -> f32 {
-  let p = floor(pixelCoord);
-  return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
+  return ftIgnNoise(floor(pixelCoord));
 }
 
 fn shouldDiscardScreenDoorDither(fragCoord: vec2<f32>, opacity: f32, mode: u32, blueNoiseSample: f32) -> bool {

@@ -6,6 +6,8 @@
 //   4. 跨系统原生联动：消费 weather-daytime 全局风（windDir/windStrength）与 interactive-field 局部动态滚动场扰动；
 //   5. 大世界不变性：原生支持 ±100m 三连原点漂移 applyOriginShift(dx, dy, dz)（0.000000m 误差）。
 
+import { computeDispatchDimensions } from '../common/ComputeShaderTools.js';
+import { composeShaderSource } from '../common/ShaderLibTools.js';
 import { createSharedVfxPool } from './SharedVfxPool.js';
 import {
   VFX_RECIPE_MECH_MUZZLE_SPARKS,
@@ -89,8 +91,11 @@ export function buildVfxComputeWgslContract(rawRecipe) {
   const recipe = checked.recipe || validateVfxRecipe(VFX_RECIPE_MECH_MUZZLE_SPARKS).recipe;
   const g = recipe.forces.gravity;
 
-  const wgsl = `// Auto-generated 5-Stage Declarative GPU VFX Compute Shader (${recipe.recipeId})
-// Stages: spawn -> init -> forces -> overLifetime -> render (No Node Graph)
+  const wgsl = composeShaderSource({
+    target: 'wgsl',
+    header: `// Auto-generated 5-Stage Declarative GPU VFX Compute Shader (${recipe.recipeId})\n// Stages: spawn -> init -> forces -> overLifetime -> render (No Node Graph)`,
+    modules: ['thread', 'noise'],
+    body: /* wgsl */ `
 struct VfxParticle {
   posAge: vec4<f32>,      // xyz = worldPos, w = ageSec
   velLife: vec4<f32>,     // xyz = velocity, w = lifetimeSec
@@ -108,18 +113,10 @@ struct VfxSimUniforms {
 @group(0) @binding(0) var<storage, read_write> particles: array<VfxParticle>;
 @group(0) @binding(1) var<uniform> sim: VfxSimUniforms;
 
-fn hashCurl(p: vec3<f32>, t: f32) -> vec3<f32> {
-  return vec3<f32>(
-    sin(p.y * 2.1 + t * 3.1),
-    cos(p.z * 2.3 + t * 2.7),
-    sin(p.x * 1.9 - t * 2.9)
-  );
-}
-
 @compute @workgroup_size(64)
 fn cs_vfx_step(@builtin(global_invocation_id) gid: vec3<u32>) {
   let idx = gid.x;
-  if (idx >= arrayLength(&particles)) { return; }
+  if (ftIsOutOfBounds1D(idx, arrayLength(&particles))) { return; }
   var p = particles[idx];
   if (p.velLife.w <= 0.0) { return; }
 
@@ -136,7 +133,7 @@ fn cs_vfx_step(@builtin(global_invocation_id) gid: vec3<u32>) {
   let lifeT = clamp(p.posAge.w / max(0.0001, p.velLife.w), 0.0, 1.0);
   // Stage 3: forces (gravity + global wind + curl + drag)
   var accel = sim.gravityWind.xyz + sim.windDirField.xyz * sim.gravityWind.w;
-  accel = accel + hashCurl(p.posAge.xyz, sim.dtElapsed.y) * sim.dtElapsed.w;
+  accel = accel + ftHashCurl3D(p.posAge.xyz, sim.dtElapsed.y) * sim.dtElapsed.w;
   var vel = (p.velLife.xyz + accel * dt) * pow(sim.dtElapsed.z, dt * 60.0);
   p.velLife = vec4<f32>(vel, p.velLife.w);
   p.posAge = vec4<f32>(p.posAge.xyz + vel * dt, p.posAge.w);
@@ -146,12 +143,17 @@ fn cs_vfx_step(@builtin(global_invocation_id) gid: vec3<u32>) {
   p.colorAlpha.w = clamp(1.0 - lifeT, 0.0, 1.0);
   particles[idx] = p;
 }
-`;
+`,
+  });
+
+  const dispatchPlan = computeDispatchDimensions(recipe.maxParticles, 1, 1, 64);
 
   return {
     recipeId: recipe.recipeId,
     entryPoint: 'cs_vfx_step',
     workgroupSize: 64,
+    workgroupsX: dispatchPlan.x,
+    dispatchSkipped: dispatchPlan.skipped,
     particleStrideBytes: 64,
     uniformStrideBytes: 64,
     maxParticles: recipe.maxParticles,

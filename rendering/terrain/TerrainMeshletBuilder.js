@@ -6,6 +6,8 @@
 //   4. WebGPU 输出 1 次 drawIndexedIndirect / WebGL2 输出 1 次 drawElementsInstanced（terrainDrawCalls === 1），固定池 4 轮显存 +0/+0，±100m 漂移 0.000000m 误差。
 
 import { buildStaticFlatBvh, normalizeFrustumPlanes } from '../../core/scene-spatial/StaticFlatBvh.js';
+import { computeDispatchDimensions } from '../common/ComputeShaderTools.js';
+import { composeShaderSource } from '../common/ShaderLibTools.js';
 
 export const TERRAIN_MESHLET_DESC_BYTES = 32;
 export const TERRAIN_MESHLET_DESC_WORDS = 8;
@@ -67,8 +69,12 @@ export function createTerrainUnitPatchTemplate(quadsX = 8, quadsZ = 8) {
 
 /**
  * WebGPU WGSL Compute Shader：按 32B TerrainMeshletDesc 展开视锥 + Hi-Z + 1-bit Hole 剔除并原子写出 1 次 DrawIndexedIndirectArgs。
+ * 经 ShaderLibTools.composeShaderSource 复用 thread 与 culling 公共片段。
  */
-export const WGSL_TERRAIN_MESHLET_CULL_COMPUTE = /* wgsl */ `
+export const WGSL_TERRAIN_MESHLET_CULL_COMPUTE = composeShaderSource({
+  target: 'wgsl',
+  modules: ['thread', 'culling'],
+  body: /* wgsl */ `
 struct TerrainMeshletDesc32B {
   offsetX: f32,
   offsetZ: f32,
@@ -99,23 +105,10 @@ struct TerrainCullUniforms {
 @group(0) @binding(2) var<storage, read_write> visibleDescriptors: array<TerrainMeshletDesc32B>;
 @group(0) @binding(3) var<storage, read_write> indirectArgs: DrawIndexedIndirectArgs;
 
-fn isOutsideFrustum(minP: vec3<f32>, maxP: vec3<f32>) -> bool {
-  for (var i: u32 = 0u; i < 6u; i = i + 1u) {
-    let p = uCull.frustumPlanes[i];
-    let pv = vec3<f32>(
-      select(minP.x, maxP.x, p.x >= 0.0),
-      select(minP.y, maxP.y, p.y >= 0.0),
-      select(minP.z, maxP.z, p.z >= 0.0)
-    );
-    if (dot(p.xyz, pv) + p.w < 0.0) { return true; }
-  }
-  return false;
-}
-
 @compute @workgroup_size(64)
 fn csCullTerrainMeshlets(@builtin(global_invocation_id) gid: vec3<u32>) {
   let idx = gid.x;
-  if (idx >= u32(uCull.originOffsetAndCount.w)) { return; }
+  if (ftIsOutOfBounds1D(idx, u32(uCull.originOffsetAndCount.w))) { return; }
   var d = candidates[idx];
   // holeFlags == 0xffffffffu 表示该补丁 100% 处于 1-bit 洞穴挖洞区，整块 0 绘制
   if (d.holeFlags == 0xffffffffu) { return; }
@@ -126,14 +119,19 @@ fn csCullTerrainMeshlets(@builtin(global_invocation_id) gid: vec3<u32>) {
   let sizeZ = d.cellScale * uCull.patchQuadsAndMeta.y;
   let minP = vec3<f32>(wX, d.minH + uCull.originOffsetAndCount.y, wZ);
   let maxP = vec3<f32>(wX + sizeX, d.maxH + uCull.originOffsetAndCount.y, wZ + sizeZ);
-  if (isOutsideFrustum(minP, maxP)) { return; }
+  if (ftAabbOutsideFrustum(minP, maxP, uCull.frustumPlanes)) { return; }
 
   let slot = atomicAdd(&indirectArgs.instanceCount, 1u);
   d.offsetX = wX;
   d.offsetZ = wZ;
   visibleDescriptors[slot] = d;
 }
-`;
+`,
+});
+
+export function computeTerrainMeshletDispatchDims(candidateCount, out = null) {
+  return computeDispatchDimensions(candidateCount, 1, 1, 64, out);
+}
 
 /**
  * WebGL2 GLSL 300 es CDLOD Terrain Meshlet 实例化顶点着色器（单次 drawElementsInstanced 绘制全大世界地形，

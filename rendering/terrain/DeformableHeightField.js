@@ -6,6 +6,8 @@
 //   4. sampleTerrainSurface(x, z) 参数化正典外骨骼尺度（1.75m 徒步 / 2.2~3.35m 外骨骼 / 0.95m 猎犬 / 3.4~4.0m 重机），支持 gw_action/rpg_tactical 与 deepWaterMode='block'。
 
 import { DRY_WATER_SENTINEL, TERRAIN_SURFACE_TYPES } from './SemanticTerrainGenerator.js';
+import { computeDispatchDimensions } from '../common/ComputeShaderTools.js';
+import { composeShaderSource } from '../common/ShaderLibTools.js';
 
 export const DEFORM_STAMP_BYTE_SIZE = 24;
 
@@ -126,8 +128,12 @@ export function evalDeformStampOffset(dx, dz, stamp) {
 
 /**
  * WebGPU Compute Shader 源码：直接并行将 24B DeformStamp 写入局部 heightDelta 纹理（零 CPU 回读）。
+ * 经 ShaderLibTools.composeShaderSource 复用 thread 越界与扁平索引工具。
  */
-export const WGSL_TERRAIN_DEFORM_COMPUTE = /* wgsl */ `
+export const WGSL_TERRAIN_DEFORM_COMPUTE = composeShaderSource({
+  target: 'wgsl',
+  modules: ['thread'],
+  body: /* wgsl */ `
 struct DeformStamp24B {
   x: f32,
   z: f32,
@@ -150,7 +156,7 @@ struct DeformMeta {
 fn csApplyDeformStamp(@builtin(global_invocation_id) gid: vec3<u32>) {
   let gw = u32(uMeta.originXZAndCell.w);
   let gh = u32(uMeta.gridHeightAndClamp.x);
-  if (gid.x >= gw || gid.y >= gh) { return; }
+  if (ftIsOutOfBounds2D(gid.xy, vec2<u32>(gw, gh))) { return; }
 
   let wx = uMeta.originXZAndCell.x + f32(gid.x) * uMeta.originXZAndCell.z;
   let wz = uMeta.originXZAndCell.y + f32(gid.y) * uMeta.originXZAndCell.z;
@@ -166,11 +172,16 @@ fn csApplyDeformStamp(@builtin(global_invocation_id) gid: vec3<u32>) {
     let rimT = (t - 0.72) / 0.28;
     delta = max(0.0, uStamp.rimHeight) * sin(rimT * 3.14159265);
   }
-  let idx = gid.y * gw + gid.x;
+  let idx = ftFlatIndex2D(gid.xy, gw);
   let lim = uMeta.gridHeightAndClamp.y;
   heightDeltaBuf[idx] = clamp(heightDeltaBuf[idx] + delta, -lim, lim);
 }
-`;
+`,
+});
+
+export function computeTerrainDeformDispatchDims(gridWidth, gridHeight, out = null) {
+  return computeDispatchDimensions(gridWidth, gridHeight, 1, [8, 8, 1], out);
+}
 
 /**
  * WebGL2 RTT 局部径向笔刷着色器（无 Compute 时通过 R16F 加性混合 FBO 或 RGBA8 双字节打包实现完全等价形变）。
