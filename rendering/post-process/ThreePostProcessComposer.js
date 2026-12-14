@@ -65,8 +65,8 @@ export function createThreePostProcessComposer({
   let disposed = false;
 
   const hasGpuRuntime = canAllocateThreeGpu(THREE, renderer);
-  const ownsGraphics = !graphics;
-  const gfx = graphics || createFTGraphicsSync({
+  let ownsGraphics = !graphics;
+  let gfx = graphics || createFTGraphicsSync({
     THREE,
     renderer,
     canvas: renderer?.domElement || null,
@@ -74,7 +74,7 @@ export function createThreePostProcessComposer({
     maxWidth: allocMaxW,
     maxHeight: allocMaxH,
   });
-  const blendDecision = gfx.resolveBlending(SAFE_BLEND_INTENTS.POST_BLOOM_COMPOSITE, { deviceProfile });
+  let blendDecision = gfx.resolveBlending(SAFE_BLEND_INTENTS.POST_BLOOM_COMPOSITE, { deviceProfile });
 
   let gpu = null;
   let allocated = false;
@@ -133,9 +133,20 @@ export function createThreePostProcessComposer({
     if (initLut.key) lastUploadedLutKey = initLut.key;
   }
 
-  const unregisterRebuild = gfx.registerRebuildHook('three_post_process_composer', () => onContextRestored());
+  let unregisterRebuild = gfx.registerRebuildHook('three_post_process_composer', () => onContextRestored());
   const autoContextListenerAttached = Boolean(renderer?.domElement && typeof renderer.domElement.addEventListener === 'function');
   if (passEnabled && hasGpuRuntime) ensureAllocatedOnce();
+
+  function attachGraphics(nextGfx) {
+    if (!nextGfx || nextGfx === gfx || disposed) return gfx;
+    unregisterRebuild();
+    if (ownsGraphics && typeof gfx.dispose === 'function') gfx.dispose();
+    gfx = nextGfx;
+    ownsGraphics = false;
+    blendDecision = gfx.resolveBlending(SAFE_BLEND_INTENTS.POST_BLOOM_COMPOSITE, { deviceProfile });
+    unregisterRebuild = gfx.registerRebuildHook('three_post_process_composer', () => onContextRestored());
+    return gfx;
+  }
 
   function setEnabled(flag) {
     passEnabled = Boolean(flag);
@@ -426,6 +437,6 @@ export function createThreePostProcessComposer({
     },
     setEnabled, setInteriorBlend, setInteriorPreviewRect, setViewportSize, setLutIntensity,
     setDrsScale, setLutData, loadLutForPreset, refreshLutFromController, onContextRestored,
-    render, getMemoryBytes: () => memoryBytes, getDiagnostics, dispose,
+    attachGraphics, render, getMemoryBytes: () => memoryBytes, getDiagnostics, dispose,
   };
 }

@@ -85,6 +85,7 @@ export function buildPipelineDiagnosticsSnapshot(sub, runtimeState) {
   return {
     pipelineVersion: PIPELINE_VERSION,
     frameCount: runtimeState.frameCount,
+    graphics: sub.graphics ? sub.graphics.getDiagnostics() : null,
     activeTextureUnits,
     passTextureUnits,
     maxPassTextureUnits,

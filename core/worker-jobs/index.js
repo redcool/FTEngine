@@ -19,6 +19,20 @@ export {
   runSoftwareOcclusionCullKernel,
 } from './SpatialAndCullingKernels.js';
 export {
+  XPBD_SOA_STRIDE_FLOATS,
+  XPBD_SOA_STRIDE_BYTES,
+  XPBD_FORCE_MODES,
+  XPBD_PARTICLE_MODE_FLAGS,
+  WGSL_XPBD_ZERO_COPY_STEP_COMPUTE,
+  XPBD_PARTICLE_KERNELS,
+  runXpbdParticleStepKernel,
+} from './XpbdParticleKernels.js';
+export {
+  XPBD_EXECUTION_TRACKS,
+  writeXpbdPositionsToInstancedMatrices,
+  createXpbdZeroCopyChannel,
+} from './XpbdZeroCopyChannel.js';
+export {
   KTX2_MAGIC_BYTES,
   KTX2_HEADER_BYTES,
   KTX2_VK_FORMATS,

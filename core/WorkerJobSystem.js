@@ -185,6 +185,8 @@ export function createWorkerJobSystem({
       put(value.bvhNodesBuf); put(value.primOrderBuf); put(value.returnedBoundsBuf);
       put(value.heightOutBuf); put(value.splatOutBuf); put(value.noiseOutBuf);
       put(value.visibilityOutBuf); put(value.returnedDepthBuf);
+      put(value.posInvMassBuf); put(value.velFlagsBuf); put(value.prevPosRadiusBuf);
+      put(value.constraintsBuf); put(value.restLengthsBuf);
     }
   }
 

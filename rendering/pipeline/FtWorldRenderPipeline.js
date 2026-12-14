@@ -8,6 +8,7 @@
 import {
   PIPELINE_TEXTURE_UNIT_BUDGET,
   WEBGL2_MAX_TEXTURE_UNITS,
+  attachPipelineGraphics,
   createPipelineSubsystems,
   disposePipelineSubsystems,
 } from './PipelineSubsystemFactory.js';
@@ -40,6 +41,13 @@ export function createFtWorldRenderPipeline(options = {}) {
 
   function ensureActive() {
     if (runtimeState.disposed) throw new Error('FtWorldRenderPipeline 已销毁，不可继续调用');
+  }
+
+  function attachGraphics(nextGraphics) {
+    ensureActive();
+    const bound = attachPipelineGraphics(sub, nextGraphics);
+    scratch.scratchRenderStatsArgs.backend = sub.resolvedBackend;
+    return bound;
   }
 
   function setQualityTier(tier) {
@@ -169,6 +177,8 @@ export function createFtWorldRenderPipeline(options = {}) {
   }
 
   return {
+    get graphics() { return sub.graphics; },
+    attachGraphics,
     eventBus: sub.eventBus,
     profiler: sub.profiler,
     qualityController: sub.qualityController,

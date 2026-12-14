@@ -15,7 +15,7 @@ import { createGraphicsTargetsAndPass } from './FtGraphicsTargetsAndPass.js';
 import { FT_GRAPHICS_MAX_TEXTURE_UNITS, createGraphicsResources } from './FtGraphicsResources.js';
 import { COMPUTE_BACKENDS, createGraphicsComputeAndBatch } from './FtGraphicsComputeAndBatch.js';
 
-export const FT_GRAPHICS_VERSION = '0.4.1.0';
+export const FT_GRAPHICS_VERSION = '0.4.2.0';
 export { FT_GRAPHICS_MAX_TEXTURE_UNITS, COMPUTE_BACKENDS };
 
 function detectHonestRenderBackend({ renderer, canvas, preferredBackend, probeResult }) {
@@ -270,6 +270,7 @@ function buildFTGraphicsInstance({
     disposeBatch: computeAndBatch.disposeBatch,
     // 生命周期与内生 Profiler 统计
     registerRebuildHook,
+    getContextDiagnostics: contextLossCtrl.getDiagnostics,
     simulateContextLost: contextLossCtrl.handleLost,
     simulateContextRestored: contextLossCtrl.handleRestored,
     simulateContextLossAndRestore: contextLossCtrl.simulateContextLossAndRestore,

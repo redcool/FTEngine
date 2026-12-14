@@ -329,8 +329,8 @@ export function createSsprPlanarReflectionPass({
   const maxH = Math.max(64, Math.trunc(Number(maxHeight) || 1080));
   let curBaseW = Math.max(1, Math.min(maxW, Math.trunc(Number(baseWidth) || maxW)));
   let curBaseH = Math.max(1, Math.min(maxH, Math.trunc(Number(baseHeight) || maxH)));
-  const ownsGraphics = !graphics;
-  const gfx = graphics || createFTGraphicsSync({
+  let ownsGraphics = !graphics;
+  let gfx = graphics || createFTGraphicsSync({
     gpuDevice,
     preferredBackend: backend === 'webgpu' ? 'webgpu' : 'webgl2',
     maxWidth: maxW,
@@ -406,6 +406,14 @@ export function createSsprPlanarReflectionPass({
       return SSPR_MODES.WEBGL2_IBL_FALLBACK;
     }
     return SSPR_MODES.WEBGPU_ARBITRARY_PLANE;
+  }
+
+  function attachGraphics(nextGfx) {
+    if (!nextGfx || nextGfx === gfx || disposed) return gfx;
+    if (ownsGraphics && typeof gfx.dispose === 'function') gfx.dispose();
+    gfx = nextGfx;
+    ownsGraphics = false;
+    return gfx;
   }
 
   function setEnabled(flag) {
@@ -661,6 +669,7 @@ export function createSsprPlanarReflectionPass({
 
   return {
     get graphics() { return gfx; },
+    attachGraphics,
     setEnabled,
     setBackend,
     setQualityTier,

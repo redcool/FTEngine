@@ -5,7 +5,7 @@ import { createUnifiedSceneSpatialIndex } from '../../core/scene-spatial/Unified
 import { createThreeRingStreamingController } from '../../core/streaming/ThreeRingStreamingController.js';
 import { createFtProfiler } from '../../profiler/FtProfiler.js';
 import { QUALITY_TIERS, createDynamicResolutionScaler, createQualityController } from '../../quality/index.js';
-import { attachContextLossHandlers } from '../device/GraphicsCapabilityProbe.js';
+import { createFTGraphicsSync } from '../graphics/FtGraphicsContext.js';
 import { createSphereFogSystem } from '../pbr/SphereFogSystem.js';
 import { NORMAL_MRT_MODES, createHybridForwardNormalPass } from '../pbr/HybridForwardNormalPass.js';
 import { createBoxSceneFog, BOX_SCENE_FOG_ALGORITHMS } from '../box-render/BoxSceneFog.js';
@@ -32,7 +32,7 @@ import { createThreePhysicsAdapter } from '../../physics/ThreePhysicsAdapter.js'
 import { createSdfTextRenderer } from '../../ui/SdfTextRenderer.js';
 
 export const WEBGL2_MAX_TEXTURE_UNITS = 16;
-export const PIPELINE_VERSION = '0.4.1.0';
+export const PIPELINE_VERSION = '0.4.2.0';
 
 export const PIPELINE_TEXTURE_UNIT_BUDGET = Object.freeze({
   SKY_AND_PROBES: 4,         // 1x Cloud3D + 1x GlobalIBL + 2x LocalIBL
@@ -53,6 +53,7 @@ export function createPipelineSubsystems({
   canvas = null,
   gl = null,
   renderer = null,
+  graphics: externalGraphics = null,
   eventBus: externalEventBus = null,
   profiler: externalProfiler = null,
   attachProfilerToWindow = false,
@@ -91,7 +92,12 @@ export function createPipelineSubsystems({
   const ownsProfiler = !externalProfiler;
   const eventBus = externalEventBus || createEngineEventBus();
   const profiler = externalProfiler || createFtProfiler({ canvas, renderer, attachWindow: attachProfilerToWindow });
-  const resolvedBackend = backend === 'webgpu' ? 'webgpu' : 'webgl2';
+  const resolvedBackend =
+    externalGraphics?.renderBackend === 'webgpu'
+      ? 'webgpu'
+      : backend === 'webgpu' && !externalGraphics
+        ? 'webgpu'
+        : 'webgl2';
 
   // v0.3.1.0 友好别名兜底：若顶层传入 viewportWidth/viewportHeight 且 drsOptions 未显式指定宽高，自动回填至 drsOptions
   const mergedDrsOptions = { ...(drsOptions || {}) };
@@ -111,6 +117,19 @@ export function createPipelineSubsystems({
   const drsScaler = createDynamicResolutionScaler({ eventBus, ...mergedDrsOptions });
   const maxWidth = drsScaler.getState().maxWidth;
   const maxHeight = drsScaler.getState().maxHeight;
+
+  const ownsGraphics = !externalGraphics;
+  const graphics = externalGraphics || createFTGraphicsSync({
+    THREE,
+    renderer,
+    canvas,
+    gl,
+    preferredBackend: resolvedBackend,
+    eventBus,
+    profiler,
+    maxWidth,
+    maxHeight,
+  });
 
   const spatialIndex = createUnifiedSceneSpatialIndex(spatialOptions);
   const streamingController = createThreeRingStreamingController(streamingOptions);
@@ -141,6 +160,7 @@ export function createPipelineSubsystems({
   const simpleDofPass = createSimpleDofPass({ qualityTier, drsScale: drsScaler.currentScale, ...dofOptions });
   const ssprPass = createSsprPlanarReflectionPass({
     backend: resolvedBackend,
+    graphics,
     qualityTier,
     maxWidth,
     maxHeight,
@@ -150,6 +170,7 @@ export function createPipelineSubsystems({
   const postProcessComposer = createThreePostProcessComposer({
     THREE,
     renderer,
+    graphics,
     maxWidth,
     maxHeight,
     simpleBloomPass,
@@ -253,7 +274,8 @@ export function createPipelineSubsystems({
   });
 
   const reloadCounters = { warFogReloadCount: 0, vfxPoolReloadCount: 0, resourceRebuildCount: 0 };
-  const unsubCtxRestored = eventBus.on(ENGINE_EVENTS.GRAPHICS_CONTEXT_RESTORED, () => {
+  let lastBroadcastRestoreTick = -1;
+  const runContextRestoredReloads = () => {
     if (typeof boxSceneFog.update === 'function') boxSceneFog.update(0);
     reloadCounters.warFogReloadCount += 1;
     if (sharedVfxPool && typeof sharedVfxPool.reset === 'function') sharedVfxPool.reset();
@@ -262,36 +284,51 @@ export function createPipelineSubsystems({
     simpleDofPass.onContextRestored();
     ssprPass.onContextRestored();
     reloadCounters.vfxPoolReloadCount += 1;
+  };
+  const unsubCtxRestored = eventBus.on(ENGINE_EVENTS.GRAPHICS_CONTEXT_RESTORED, (payload) => {
+    const tick = Number(payload?.contextRestoredCount ?? -1);
+    if (tick >= 0 && tick === lastBroadcastRestoreTick) return;
+    lastBroadcastRestoreTick = tick;
+    runContextRestoredReloads();
   });
 
-  const contextRecovery = attachContextLossHandlers({
-    canvas,
-    gl,
-    eventBus,
-    profiler,
-    onRebuildResources: () => {
-      reloadCounters.resourceRebuildCount += 1;
-      const composerRestore = postProcessComposer.onContextRestored();
-      const terrainRestore =
-        typeof terrainAndWater.onContextRestored === 'function'
-          ? terrainAndWater.onContextRestored()
-          : { geometriesDelta: 0, texturesDelta: 0 };
-      return {
-        geometriesDelta: (composerRestore.geometriesDelta || 0) + (terrainRestore.geometriesDelta || 0),
-        texturesDelta: (composerRestore.texturesDelta || 0) + (terrainRestore.texturesDelta || 0),
-        resourceRebuildCount: reloadCounters.resourceRebuildCount,
-        rebuiltSubsystems: [
-          'postProcessComposer',
-          'terrainAndWater',
-          ...(sdfTextRenderer ? ['sdfTextRenderer(eventBus)'] : []),
-        ],
-      };
-    },
-  });
+  const onPipelineGraphicsRebuild = (payload) => {
+    reloadCounters.resourceRebuildCount += 1;
+    const terrainRestore =
+      typeof terrainAndWater.onContextRestored === 'function'
+        ? terrainAndWater.onContextRestored()
+        : { geometriesDelta: 0, texturesDelta: 0 };
+    // 若外部传入的 graphics 未绑定同一 eventBus，则由管线兜底补发一次幂等广播（严格 0->1）
+    const tick = Number(payload?.contextRestoredCount ?? reloadCounters.resourceRebuildCount);
+    if (!sub.ownsGraphics && tick !== lastBroadcastRestoreTick) {
+      lastBroadcastRestoreTick = tick;
+      runContextRestoredReloads();
+      eventBus.emit(ENGINE_EVENTS.GRAPHICS_CONTEXT_RESTORED, {
+        contextRestoredCount: tick,
+        reloadTargets: ['WarFog', 'SharedVfxPool'],
+        rebuildDelta: {
+          geometriesDelta: terrainRestore.geometriesDelta || 0,
+          texturesDelta: terrainRestore.texturesDelta || 0,
+        },
+      });
+    }
+    return {
+      geometriesDelta: terrainRestore.geometriesDelta || 0,
+      texturesDelta: terrainRestore.texturesDelta || 0,
+      resourceRebuildCount: reloadCounters.resourceRebuildCount,
+      rebuiltSubsystems: [
+        'postProcessComposer(FTGraphics)',
+        'terrainAndWater',
+        ...(sdfTextRenderer ? ['sdfTextRenderer(eventBus)'] : []),
+      ],
+    };
+  };
 
-  return {
+  const sub = {
     scene,
     renderer,
+    graphics,
+    ownsGraphics,
     resolvedBackend,
     qualityTier,
     ownsEventBus,
@@ -300,7 +337,9 @@ export function createPipelineSubsystems({
     profiler,
     qualityController,
     drsScaler,
-    contextRecovery,
+    contextRecovery: null,
+    unregGraphicsRebuild: () => {},
+    onPipelineGraphicsRebuild,
     reloadCounters,
     unsubDrs,
     unsubCtxRestored,
@@ -331,12 +370,36 @@ export function createPipelineSubsystems({
     dayTimeAndWeather,
     physics,
   };
+
+  sub.unregGraphicsRebuild = sub.graphics.registerRebuildHook('ft_world_render_pipeline', onPipelineGraphicsRebuild);
+  sub.contextRecovery = {
+    get submissionsPaused() { return Boolean(sub.graphics?.isContextLost); },
+    handleLost: (ev) => sub.graphics.simulateContextLost(ev),
+    handleRestored: () => sub.graphics.simulateContextRestored(),
+    simulateContextLossAndRestore: (opts) => sub.graphics.simulateContextLossAndRestore(opts),
+    getDiagnostics: () => (typeof sub.graphics.getContextDiagnostics === 'function' ? sub.graphics.getContextDiagnostics() : sub.graphics.getDiagnostics()),
+    dispose: () => {},
+  };
+  return sub;
+}
+
+export function attachPipelineGraphics(sub, nextGraphics) {
+  if (!nextGraphics || nextGraphics === sub.graphics) return sub.graphics;
+  if (typeof sub.unregGraphicsRebuild === 'function') sub.unregGraphicsRebuild();
+  if (sub.ownsGraphics && typeof sub.graphics?.dispose === 'function') sub.graphics.dispose();
+  sub.graphics = nextGraphics;
+  sub.ownsGraphics = false;
+  sub.resolvedBackend = nextGraphics.renderBackend === 'webgpu' ? 'webgpu' : 'webgl2';
+  sub.unregGraphicsRebuild = sub.graphics.registerRebuildHook('ft_world_render_pipeline', sub.onPipelineGraphicsRebuild);
+  if (typeof sub.postProcessComposer?.attachGraphics === 'function') sub.postProcessComposer.attachGraphics(nextGraphics);
+  if (typeof sub.ssprPass?.attachGraphics === 'function') sub.ssprPass.attachGraphics(nextGraphics);
+  return sub.graphics;
 }
 
 export function disposePipelineSubsystems(sub) {
   sub.unsubDrs();
   sub.unsubCtxRestored();
-  sub.contextRecovery.dispose();
+  if (typeof sub.unregGraphicsRebuild === 'function') sub.unregGraphicsRebuild();
   sub.qualityController.dispose();
   sub.drsScaler.dispose();
   sub.hybridNormalPass.dispose();
@@ -363,6 +426,7 @@ export function disposePipelineSubsystems(sub) {
   if (typeof sub.sphereFog.dispose === 'function') sub.sphereFog.dispose();
   if (typeof sub.lanternRig.dispose === 'function') sub.lanternRig.dispose();
   if (typeof sub.spatialIndex.dispose === 'function') sub.spatialIndex.dispose();
+  if (sub.ownsGraphics && typeof sub.graphics?.dispose === 'function') sub.graphics.dispose();
   if (sub.ownsProfiler) sub.profiler.dispose();
   if (sub.ownsEventBus) sub.eventBus.dispose();
 }

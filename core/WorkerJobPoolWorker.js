@@ -6,6 +6,7 @@
 
 import { BUILTIN_COMPUTE_KERNELS } from './worker-jobs/BuiltinComputeKernels.js';
 import { SPATIAL_AND_CULLING_KERNELS } from './worker-jobs/SpatialAndCullingKernels.js';
+import { XPBD_PARTICLE_KERNELS } from './worker-jobs/XpbdParticleKernels.js';
 
 /**
  * 收集 payload 中全部非空 ArrayBuffer，确保异常/取消路径 100% 零拷贝归还。
@@ -81,6 +82,9 @@ export function runBuiltinTask(taskType, payload) {
   }
   if (Object.prototype.hasOwnProperty.call(SPATIAL_AND_CULLING_KERNELS, taskType)) {
     return SPATIAL_AND_CULLING_KERNELS[taskType](payload);
+  }
+  if (Object.prototype.hasOwnProperty.call(XPBD_PARTICLE_KERNELS, taskType)) {
+    return XPBD_PARTICLE_KERNELS[taskType](payload);
   }
   throw new Error(`Unknown worker taskType: ${taskType}`);
 }
