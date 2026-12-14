@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+  <title>Phase G-A + J-A · FTGraphics 薄 RHI 门面 + Worker 零拷贝 P0-1/P0-2（FTEngine v0.4.0.0）</title>
+  <link rel="icon" href="data:," />
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #0b1220; color: #e2e8f0;
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    #stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+    #hud {
+      position: fixed; top: 10px; left: 10px; max-width: min(370px, calc(100vw - 20px));
+      padding: 10px 12px; border-radius: 10px;
+      background: rgba(10, 17, 30, 0.84); border: 1px solid rgba(56, 189, 248, 0.42);
+      backdrop-filter: blur(6px); font-size: 11.5px; line-height: 1.48; z-index: 10;
+    }
+    #hud h1 {
+      margin: 0 0 6px; font-size: 13px; color: #38bdf8;
+      display: flex; justify-content: space-between; align-items: center; gap: 6px;
+    }
+    .tag {
+      font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; padding: 1px 6px;
+      border-radius: 5px; background: rgba(52, 211, 153, 0.16);
+      border: 1px solid rgba(52, 211, 153, 0.45); color: #34d399;
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 6px; }
+    button {
+      cursor: pointer; border: 1px solid rgba(148, 163, 184, 0.35);
+      background: rgba(30, 41, 59, 0.85); color: #e2e8f0;
+      font-size: 11px; padding: 4px 8px; border-radius: 6px;
+    }
+    button.active { border-color: #38bdf8; background: rgba(14, 116, 144, 0.55); color: #fff; }
+    #metrics {
+      font-family: ui-monospace, Consolas, monospace; font-size: 10.8px; color: #cbd5e1;
+      white-space: pre-wrap; word-break: break-word;
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="hud">
+    <h1>
+      <span>FTGraphics + Worker 零拷贝 P0</span>
+      <span class="tag">v0.4.0.0</span>
+    </h1>
+    <div class="row">
+      <button id="btnDrs">DRS: 1.00×</button>
+      <button id="btnKtx">P0-1 KTX2×20</button>
+      <button id="btnFlow">P0-2 连爆重算</button>
+      <button id="btnSoak">4轮显存+0/+0</button>
+    </div>
+    <div id="metrics">初始化 FTGraphics 与 Module Worker...</div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { createEngineEventBus, createWorkerJobSystem } from '../core/index.js';
+    import { createZeroCopyJobChannel } from '../core/worker-jobs/index.js';
+    import { createFtProfiler } from '../profiler/index.js';
+    import { createFTGraphics } from '../rendering/graphics/index.js';
+    import { buildRuntimeTestKtx2Buffer, createKtx2RuntimeTranscoder } from '../rendering/pbr/Ktx2RuntimeTranscoder.js';
+
+    const params = new URLSearchParams(window.location.search);
+    const requestedDpr = Math.min(2, Math.max(1, Number(params.get('dpr')) || Math.min(2, window.devicePixelRatio || 1)));
+    let currentDrs = Math.min(1.0, Math.max(0.5, Number(params.get('drs')) || 1.0));
+    const enableShadows = params.get('shadows') !== '0';
+    const noCommercial = params.get('mode') === 'no-commercial';
+
+    const canvas = document.getElementById('stage');
+    const metricsEl = document.getElementById('metrics');
+    const btnDrs = document.getElementById('btnDrs');
+    const btnKtx = document.getElementById('btnKtx');
+    const btnFlow = document.getElementById('btnFlow');
+    const btnSoak = document.getElementById('btnSoak');
+
+    const viewportW = Math.max(64, Math.round(window.innerWidth || 1280));
+    const viewportH = Math.max(64, Math.round(window.innerHeight || 800));
+
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: false,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: true,
+    });
+    renderer.setPixelRatio(requestedDpr);
+    renderer.setSize(viewportW, viewportH, false);
+    renderer.shadowMap.enabled = enableShadows;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+
+    const eventBus = createEngineEventBus();
+    const profiler = createFtProfiler({ canvas, renderer, attachWindow: true });
+
+    // 1. FTGraphics 统一薄 RHI 门面（外部传 WebGLRenderer 时 renderBackend 诚实报 'webgl2'，同时独立探测原生 WebGPU Compute）
+    const gfx = await createFTGraphics({
+      THREE,
+      renderer,
+      canvas,
+      eventBus,
+      profiler,
+      maxWidth: viewportW,
+      maxHeight: viewportH,
+    });
+
+    // 2. 真实 Module Worker + ZeroCopyJobChannel（严守 copiedBytes === 0）
+    const workerSys = createWorkerJobSystem({ maxWorkers: 2, isMobile: viewportW <= 500 });
+    const jobChannel = createZeroCopyJobChannel({ workerJobSystem: workerSys, noCommercialMode: noCommercial });
+    const ktxTranscoder = createKtx2RuntimeTranscoder({ capabilities: gfx.capabilities, zeroCopyChannel: jobChannel });
+
+    // 3. 构建 3D 实景（离屏预分配 RT + r170 shadowMap + 1-DC InstancedMesh 群怪 + P0-1 纹理展示板）
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x28435e);
+    scene.fog = new THREE.FogExp2(0x28435e, 0.012);
+
+    const isPortrait = viewportW < viewportH;
+    const camera = new THREE.PerspectiveCamera(isPortrait ? 58 : 50, viewportW / viewportH, 0.1, 180);
+    camera.position.set(0, isPortrait ? 18.0 : 12.2, isPortrait ? 25.5 : 17.5);
+    camera.lookAt(0, 0.6, -1.0);
+
+    const sun = new THREE.DirectionalLight(0xfff3dc, 2.8);
+    sun.position.set(12, 18, 10);
+    sun.castShadow = enableShadows;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.near = 2;
+    sun.shadow.camera.far = 50;
+    sun.shadow.camera.left = -14;
+    sun.shadow.camera.right = 14;
+    sun.shadow.camera.top = 14;
+    sun.shadow.camera.bottom = -14;
+    scene.add(sun);
+    scene.add(new THREE.HemisphereLight(0xaad8ff, 0x3b4d63, 1.35));
+
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(24, 24),
+      new THREE.MeshStandardMaterial({ color: 0x455a73, roughness: 0.78, metalness: 0.08 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    const gridHelper = new THREE.GridHelper(24, 16, 0x7dd3fc, 0x334155);
+    gridHelper.position.y = 0.02;
+    scene.add(gridHelper);
+
+    // 障碍物与通道（对应 P0-2 FlowField 扇区障碍）
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.58, metalness: 0.22 });
+    const wallMesh = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.8, 14.0), wallMat);
+    wallMesh.position.set(0.5, 0.9, -2.0);
+    wallMesh.castShadow = true;
+    wallMesh.receiveShadow = true;
+    scene.add(wallMesh);
+
+    // 目标信标柱
+    const beacon = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.45, 0.55, 2.6, 16),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 0.6, roughness: 0.35 })
+    );
+    beacon.position.set(7.5, 1.3, -6.5);
+    beacon.castShadow = true;
+    scene.add(beacon);
+
+    // 通过 FTGraphics 创建 P0-1 KTX2 纹理与展示板
+    const ktxTexHandle = gfx.createTexture2D({
+      id: 'p01_ktx2_preview',
+      width: 64,
+      height: 64,
+      format: 'rgba8-unorm',
+      unpackAlignment: 1,
+      data: new Uint8Array(64 * 64 * 4).fill(180),
+    });
+    const previewBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(4.2, 4.2, 0.3),
+      new THREE.MeshStandardMaterial({ map: ktxTexHandle.threeTexture, roughness: 0.45, metalness: 0.1 })
+    );
+    previewBoard.position.set(-6.5, 2.4, -5.5);
+    previewBoard.castShadow = true;
+    scene.add(previewBoard);
+
+    // 通过 FTGraphics 创建 1-DC InstancedMesh 群怪批次（128 单位跟随 P0-2 Worker FlowField）
+    const UNIT_COUNT = 128;
+    const unitGeo = new THREE.BoxGeometry(0.45, 0.95, 0.45);
+    const unitMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.42, metalness: 0.2 });
+    const squadBatch = gfx.createGeometryBatch({
+      id: 'flowfield_squad',
+      geometry: unitGeo,
+      material: unitMat,
+      maxInstances: UNIT_COUNT,
+    });
+    squadBatch.instancedMesh.castShadow = true;
+    squadBatch.instancedMesh.receiveShadow = true;
+    scene.add(squadBatch.instancedMesh);
+
+    const units = [];
+    for (let i = 0; i < UNIT_COUNT; i += 1) {
+      units.push({
+        x: -9.5 + (i % 8) * 1.05,
+        z: -8.5 + Math.floor(i / 8) * 1.12,
+        phase: i * 0.23,
+      });
+    }
+
+    // 4. FTGraphics 预分配上限离屏 RT + 全屏 Blit（彻底验证 r170 shadowMap + DPR=2 + DRS 0.75× 0 裁切）
+    const offscreenRt = gfx.createRenderTarget({
+      id: 'main_offscreen_rt',
+      width: viewportW * requestedDpr,
+      height: viewportH * requestedDpr,
+      depth: true,
+      halfFloat: true,
+    });
+    const blitScene = new THREE.Scene();
+    const blitCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const blitMatHandle = gfx.createShaderMaterial({
+      id: 'ft_gfx_blit',
+      modules: ['viewport'],
+      uniforms: {
+        uSceneTex: { value: offscreenRt.threeTarget.texture },
+        uHalfTexel: { value: new THREE.Vector2(0.001, 0.001) },
+        uDrsUvMax: { value: new THREE.Vector2(1.0, 1.0) },
+      },
+      glsl300Vert: `
+        out vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0.0, 1.0);
+        }
+      `,
+      glsl300Frag: `
+        precision highp float;
+        uniform sampler2D uSceneTex;
+        uniform vec2 uHalfTexel;
+        uniform vec2 uDrsUvMax;
+        in vec2 vUv;
+        out vec4 outColor;
+        void main() {
+          vec2 safeUv = ftClampDrsUvWithBounds(vUv * uDrsUvMax, uHalfTexel, uDrsUvMax);
+          vec3 lin = texture(uSceneTex, safeUv).rgb;
+          // 轻量 Reinhard + sRGB 编码（匹配 Pass 1 NoToneMapping 线性离屏输入）
+          vec3 col = ftLinearToSrgb(lin / (lin + vec3(1.0)));
+          // 柔和 2px 边界框以直观核验右/底边缘 0 裁切 0 黑边
+          float edge = step(0.992, max(vUv.x, vUv.y)) + step(min(vUv.x, vUv.y), 0.008);
+          col = mix(col, vec3(0.22, 0.74, 0.97), clamp(edge, 0.0, 1.0) * 0.65);
+          outColor = vec4(col, 1.0);
+        }
+      `,
+      blendIntent: 'post_bloom_composite',
+      depthTest: false,
+      transparent: false,
+    });
+    blitScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), blitMatHandle.threeMaterial));
+
+    // 5. 执行 P0-1（KTX2 整包零拷贝解码 × 20 轮预热缓冲池）与 P0-2（FlowField Ping-Pong）
+    const flowPingPong = jobChannel.createFlowFieldPingPong({ sectorId: 0, sectorCells: 16 });
+    let lastKtxMs = 0;
+    let lastFlowMs = 0;
+    let soakDelta = { geometriesDelta: 0, texturesDelta: 0, vramDelta: 0, rounds: 0 };
+
+    async function runP01Batch(rounds = 30) {
+      const t0 = performance.now();
+      const templateRaw = new Uint8Array(buildRuntimeTestKtx2Buffer({ width: 64, height: 64, mipLevels: 1, channelLayout: 'rgba_srgb' }));
+      for (let i = 0; i < rounds; i += 1) {
+        const rawBuf = workerSys.bufferPool.acquire(templateRaw.byteLength);
+        new Uint8Array(rawBuf).set(templateRaw);
+        const outBuf = workerSys.bufferPool.acquire(64 * 64 * 4);
+        const dec = await jobChannel.dispatchKtx2WholeDecode({
+          rawKtx2Buffer: rawBuf,
+          outBuffer: outBuf,
+          capabilities: gfx.capabilities,
+        });
+        if (i === rounds - 1 && ktxTexHandle.threeTexture && dec.packedLevelsBuf) {
+          ktxTexHandle.threeTexture.image.data.set(new Uint8Array(dec.packedLevelsBuf, 0, 64 * 64 * 4));
+          ktxTexHandle.threeTexture.needsUpdate = true;
+        }
+        jobChannel.releaseBufferSafely(dec.packedLevelsBuf);
+        jobChannel.releaseBufferSafely(dec.returnedRawBuffer);
+      }
+      lastKtxMs = Number(((performance.now() - t0) / rounds).toFixed(3));
+    }
+
+    async function runP02FlowRebuild(rounds = 24) {
+      const t0 = performance.now();
+      for (let i = 0; i < rounds; i += 1) {
+        jobChannel.markFlowFieldDirtyRect(3, 4, 7, 9);
+        jobChannel.markFlowFieldDirtyRect(5, 2, 10, 11);
+        const costBuf = workerSys.bufferPool.acquire(16 * 16);
+        const costView = new Uint8Array(costBuf);
+        costView.fill(1);
+        for (let z = 0; z < 13; z += 1) costView[z * 16 + 8] = 255;
+        const res = await flowPingPong.dispatchSectorRebuild({ costGridView: costView, goalLocalX: 13, goalLocalZ: 3 });
+        if (res.returnedCostBuf) jobChannel.releaseBufferSafely(res.returnedCostBuf);
+      }
+      lastFlowMs = Number(((performance.now() - t0) / rounds).toFixed(3));
+    }
+
+    function runFourRoundSoak() {
+      const baseGeo = renderer.info.memory.geometries;
+      const baseTex = renderer.info.memory.textures;
+      const baseVram = gfx.getTotalVramBytes();
+      for (let r = 0; r < 4; r += 1) {
+        const tmpRt = gfx.createRenderTarget({ id: `soak_rt_${r}`, width: 256, height: 256, depth: false });
+        const tmpTex = gfx.createTexture2D({ id: `soak_tex_${r}`, width: 128, height: 128, format: 'rgba8-unorm' });
+        tmpRt.suspend();
+        tmpTex.suspend();
+        tmpRt.resume();
+        tmpTex.resume();
+        tmpRt.dispose();
+        tmpTex.dispose();
+      }
+      soakDelta = {
+        geometriesDelta: renderer.info.memory.geometries - baseGeo,
+        texturesDelta: renderer.info.memory.textures - baseTex,
+        vramDelta: gfx.getTotalVramBytes() - baseVram,
+        rounds: 4,
+      };
+    }
+
+    await runP01Batch(45);
+    await runP02FlowRebuild(40);
+    runFourRoundSoak();
+
+    btnDrs.textContent = `DRS: ${currentDrs.toFixed(2)}×`;
+    btnDrs.classList.toggle('active', currentDrs < 1.0);
+    btnDrs.onclick = () => {
+      currentDrs = currentDrs < 0.9 ? 1.0 : 0.75;
+      btnDrs.textContent = `DRS: ${currentDrs.toFixed(2)}×`;
+      btnDrs.classList.toggle('active', currentDrs < 1.0);
+    };
+    btnKtx.onclick = () => { runP01Batch(20); };
+    btnFlow.onclick = () => { runP02FlowRebuild(); };
+    btnSoak.onclick = () => { runFourRoundSoak(); };
+
+    const subrectScratch = {};
+    const bindScratch = {};
+    const dummyMat = new THREE.Matrix4();
+    const dummyPos = new THREE.Vector3();
+    const dummyQuat = new THREE.Quaternion();
+    const dummyScale = new THREE.Vector3(1, 1, 1);
+
+    let frameCount = 0;
+    let lastTime = performance.now();
+
+    function renderFrame(now) {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) * 0.001));
+      lastTime = now;
+      frameCount += 1;
+
+      // 推进 128 群怪沿 Worker FlowField 方向移动（1 DC InstancedMesh 脏区间提交）
+      const fv = flowPingPong.frontView;
+      for (let i = 0; i < UNIT_COUNT; i += 1) {
+        const u = units[i];
+        const gx = Math.max(0, Math.min(15, Math.floor((u.x + 12) / 1.5)));
+        const gz = Math.max(0, Math.min(15, Math.floor((u.z + 12) / 1.5)));
+        const fIdx = (gz * 16 + gx) * 2;
+        const dx = fv ? fv[fIdx] : 0.5;
+        const dz = fv ? fv[fIdx + 1] : 0;
+        u.x += dx * dt * 2.2;
+        u.z += dz * dt * 2.2;
+        if (Math.hypot(u.x - 7.5, u.z + 6.5) < 1.4 || Math.abs(u.x) > 11 || Math.abs(u.z) > 11) {
+          u.x = -9.5 + (i % 8) * 1.05;
+          u.z = -8.5 + Math.floor(i / 8) * 1.12;
+        }
+        dummyPos.set(u.x, 0.48 + Math.sin(now * 0.005 + u.phase) * 0.06, u.z);
+        dummyMat.compose(dummyPos, dummyQuat, dummyScale);
+        squadBatch.setInstanceMatrixRaw(i, dummyMat.elements);
+      }
+      gfx.submitBatch(squadBatch);
+      previewBoard.rotation.y = Math.sin(now * 0.0008) * 0.25;
+
+      // Pass 1：通过 FTGraphics.bindRenderTarget 写入物理子区（r170 shadowMap + DPR=2 + DRS 0.75× 0 裁切）
+      gfx.computeTargetSubrectInto({
+        maxWidth: offscreenRt.width,
+        maxHeight: offscreenRt.height,
+        baseWidth: offscreenRt.width,
+        baseHeight: offscreenRt.height,
+        drsScale: currentDrs,
+      }, subrectScratch);
+
+      gfx.beginFrame();
+      gfx.bindRenderTarget(offscreenRt, {
+        physicalWidth: subrectScratch.viewport.width,
+        physicalHeight: subrectScratch.viewport.height,
+        disableToneMapping: true,
+      }, bindScratch);
+      renderer.render(scene, camera);
+      gfx.recordRenderPassStats({ phase: 'scene', rendererObj: renderer });
+
+      // Pass 2：主屏满屏输出 + 恢复 ToneMapping 与逻辑视口
+      gfx.bindRenderTarget(null, { logicalWidth: viewportW, logicalHeight: viewportH }, bindScratch);
+      blitMatHandle.threeMaterial.uniforms.uHalfTexel.value.set(subrectScratch.halfTexel.u, subrectScratch.halfTexel.v);
+      blitMatHandle.threeMaterial.uniforms.uDrsUvMax.value.set(subrectScratch.drsUvMax.u, subrectScratch.drsUvMax.v);
+      renderer.render(blitScene, blitCam);
+      gfx.recordRenderPassStats({ phase: 'post', drawCalls: 1, triangles: 2 });
+      gfx.endFrame();
+      profiler.recordFrame(dt * 1000);
+
+      if (frameCount === 1 || frameCount % 15 === 0) {
+        const gDiag = gfx.getDiagnostics();
+        const wDiag = workerSys.getDiagnostics();
+        const jDiag = jobChannel.getDiagnostics();
+        metricsEl.textContent = [
+          `renderBackend: ${gDiag.renderBackend} | computeBackend: ${gDiag.computeBackend}`,
+          `Viewport: ${viewportW}x${viewportH} DPR=${requestedDpr} DRS=${currentDrs.toFixed(2)}x -> ${subrectScratch.viewport.width}x${subrectScratch.viewport.height}`,
+          `DrawCalls: scene=${gDiag.frameStats.sceneDrawCalls} total=${gDiag.frameStats.totalDrawCalls} | rtRebuild=${gDiag.renderTargets.rtRebuildCount}`,
+          `Worker: ${wDiag.workerMode} (n=${wDiag.workerCount}) | copiedBytes=${jDiag.copiedBytes} | reuse=${(jDiag.poolReuseRate * 100).toFixed(1)}%`,
+          `P0-1 KTX2: ${lastKtxMs}ms/ea | P0-2 Flow: ${lastFlowMs}ms (swaps=${flowPingPong.swapCount})`,
+          `Soak 4R: geo=${soakDelta.geometriesDelta >= 0 ? '+' : ''}${soakDelta.geometriesDelta} tex=${soakDelta.texturesDelta >= 0 ? '+' : ''}${soakDelta.texturesDelta} vram=${soakDelta.vramDelta}`,
+        ].join('\n');
+
+        window.__v0400Demo = {
+          ready: true,
+          version: gfx.version,
+          renderBackend: gDiag.renderBackend,
+          computeBackend: gDiag.computeBackend,
+          workerMode: wDiag.workerMode,
+          workerCount: wDiag.workerCount,
+          copiedBytes: jDiag.copiedBytes,
+          poolReuseRate: jDiag.poolReuseRate,
+          lastKtxMs,
+          lastFlowMs,
+          flowSwaps: flowPingPong.swapCount,
+          sceneDrawCalls: gDiag.frameStats.sceneDrawCalls,
+          totalDrawCalls: gDiag.frameStats.totalDrawCalls,
+          rtRebuildCount: gDiag.renderTargets.rtRebuildCount,
+          soakDelta,
+          drsViewport: { ...subrectScratch.viewport },
+          viewport: { width: viewportW, height: viewportH, dpr: requestedDpr, drs: currentDrs },
+        };
+      }
+
+      requestAnimationFrame(renderFrame);
+    }
+
+    requestAnimationFrame(renderFrame);
+  </script>
+</body>
+</html>

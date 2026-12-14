@@ -356,7 +356,7 @@ test('R1-Wave2-3: StaticFlatBvh decomposed <=450L & removed from whitelist; sub-
 test('R1-Wave2-4: v0.3.3.0+ version alignment + phase-i3 badge sync + cross-repo 0 KB stripping', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
   assert.equal(PIPELINE_VERSION, pkg.version);
-  assert.match(pkg.version, /^0\.3\.[3-9]\d*\.\d+$/);
+  assert.match(pkg.version, /^0\.(?:3\.[3-9]\d*|[4-9]\d*\.\d+)\.\d+$/);
   const pipe = createFtWorldRenderPipeline({ enablePostProcess: false });
   assert.equal(pipe.getDiagnostics().pipelineVersion, pkg.version);
   pipe.dispose();

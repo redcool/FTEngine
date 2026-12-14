@@ -320,6 +320,7 @@ test('R3-DEF-06 [P2] & v0.3.5.0: ShellFur & SSPR 停用真释放（4 轮启停 +
   assert.ok(countLines('animation/state-machine/AnimationStateMachine.js') <= 450);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.3.5.0');
-  assert.equal(PIPELINE_VERSION, '0.3.5.0');
+  const [maj, min, pat] = String(pkg.version || '').split('.').map(Number);
+  assert.ok(maj > 0 || min > 3 || (min === 3 && pat >= 5), `Expected version >= 0.3.5.0, got ${pkg.version}`);
+  assert.equal(PIPELINE_VERSION, pkg.version);
 });

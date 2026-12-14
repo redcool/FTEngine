@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>FTEngine 全模块实机演示大厅（Demo Hub · 44 Demos）</title>
+  <title>FTEngine 全模块实机演示大厅（Demo Hub · 45 Demos）</title>
   <style>
     :root {
       color-scheme: dark;
@@ -139,11 +139,16 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.3.5.0 · 44 个实机 Demo · 决策 #64 晨间大封版：全清 R3 6 项尾瑕（0 P0 / 0 P1 / 0 P2）</span>
+      <span class="badge">v0.4.0.0 · 45 个实机 Demo · 决策 #66 Wave 1：FTGraphics 薄 RHI 门面 + Worker 零拷贝 P0-1/P0-2</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~64 · 纯净 13+1 Domain `v0.3.5.0` 晨间大封版基线）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~66 · 纯净 13+1 Domain `v0.4.0.0` Wave 1 基线）</h2>
     <div class="grid">
+      <a class="card" href="./phase-ga-ja-graphics-worker-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">Phase G-A + J-A · FTGraphics 薄 RHI 门面 + Worker 零拷贝 P0-1/P0-2</span><span class="ver">v0.4.0.0</span></div>
+        <p class="desc">真 WebGL2 + WebGPU 独立探测 + 真 Module Worker 实机：FTGraphics 诚实拆分 renderBackend/computeBackend、r170 物理 Subrect（390×844×DPR2×DRS 0.75× 0 裁切）、1-DC InstancedMesh 群怪、4 轮显存 +0/+0，以及 P0-1 整包零拷贝 KTX2 解码与 P0-2 FlowField Ping-Pong（copiedBytes===0）。</p>
+        <div class="path">examples/phase-ga-ja-graphics-worker-demo.html</div>
+      </a>
       <a class="card" href="./phase-l3b-save-i18n-anim-fsm-demo.html" target="_blank">
         <div class="card-top"><span class="card-title">Phase L3B · SaveSystem 脏档自愈 + I18n/SDF 热切预热 + AnimationStateMachine</span><span class="ver">v0.3.2.0</span></div>
         <p class="desc">真 WebGL2 实机验证 L3B 刚需三件套与夜班 R1 收敛成果：LocalizationManager 运行时热切中英并直调 SdfTextRenderer.prewarm()（1 DC 零缺字）、SaveSystem 破坏槽 0 自动隔离自愈恢复与旧裸档 v0.2.1.0 迁移、AnimationStateMachine 1D 混合/帧事件与 AnyState 瞬时打断。</p>

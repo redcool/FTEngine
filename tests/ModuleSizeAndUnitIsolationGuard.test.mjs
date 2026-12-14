@@ -101,7 +101,6 @@ const LEGACY_LINE_CEILINGS = Object.freeze({
   'input/InputSourceAdapter.js': 640,
   'animation/character-camera-rig/MechRigProfilesAndMath.js': 635,
   'editor/workbench/FtEditorWorkbenchPanelsRenderer.js': 635,
-  'rendering/pbr/Ktx2RuntimeTranscoder.js': 630,
   'rendering/sky/EnvironmentProbeSystem.js': 620,
   'rendering/meshlet/SoftwareOccluderRasterizer.js': 615,
   'rendering/terrain-rvt/RuntimeVirtualTextureTerrain.js': 605,

@@ -16,3 +16,4 @@ export * from './WorkerJobSystem.js';
 export * from './AssetStreamingScheduler.js';
 export * as sceneSpatial from './scene-spatial/index.js';
 export * as streaming from './streaming/index.js';
+export * as workerJobs from './worker-jobs/index.js';

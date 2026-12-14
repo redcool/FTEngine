@@ -715,5 +715,6 @@ test('R1-DEF-15 & v0.3.2.0: package.json, pipelineVersion, DemoHub 44 Demos & L3
   assert.equal(fs.existsSync(l3bDemoPath), true);
   const hubHtml = fs.readFileSync(path.join(ENGINE_ROOT, 'examples', 'index.html'), 'utf8');
   assert.ok(hubHtml.includes('phase-l3b-save-i18n-anim-fsm-demo.html'));
-  assert.ok(hubHtml.includes('44 Demos'));
+  const demoMatch = hubHtml.match(/(\d+)\s+Demos/);
+  assert.ok(demoMatch && Number(demoMatch[1]) >= 44, `DemoHub 应至少登记 44 Demos，实得 ${demoMatch?.[0]}`);
 });
