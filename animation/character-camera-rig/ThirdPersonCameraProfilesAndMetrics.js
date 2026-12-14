@@ -33,7 +33,7 @@ export const CAMERA_RIG_MODES = Object.freeze({
 
 export const CAMERA_MOUNT_PRESETS = Object.freeze({
   on_foot: Object.freeze({
-    pivotHeight: 1.55,
+    pivotHeight: 1.28,
     shoulderOffset: 0.0,
     distance: 5.2,
     minDistance: 2.2,

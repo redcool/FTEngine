@@ -79,6 +79,8 @@ export function mountFtEditorIfDev(options = {}) {
           }
           workbenchInstance = createFn({
             initialLayoutPreset,
+            renderDebugBridge: options.renderDebugBridge || null,
+            pipeline: options.pipeline || null,
             ...getContext(),
             ...(options.workbenchOptions || {}),
           });

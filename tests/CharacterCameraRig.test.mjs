@@ -385,7 +385,7 @@ test('ThirdPersonFollowCamera v0.0.1.5 修复 damping=0 零眩晕直随、主角
   let snap = cameraRig.update(1 / 60, { position: { x: 0, y: 0, z: 0 } });
   assert.equal(snap.currentShoulderOffset, 0);
   assert.ok(Math.abs(snap.lookAtPosition.x - 0) < 1e-5);
-  assert.ok(Math.abs(snap.lookAtPosition.y - 1.55) < 1e-5);
+  assert.ok(Math.abs(snap.lookAtPosition.y - 1.28) < 1e-5);
   assert.ok(Math.abs(snap.lookAtPosition.z - 0) < 1e-5);
 
   // 障碍墙在 z = -2.2，单帧即应停在阻挡物靠近主角的一侧（z > -2.2，零穿墙！）

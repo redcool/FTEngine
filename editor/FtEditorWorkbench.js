@@ -20,6 +20,7 @@ import {
 } from './workbench/FtEditorWorkbenchStylesAndDefaults.js';
 import { createWorkbenchPanelsRenderer } from './workbench/FtEditorWorkbenchPanelsRenderer.js';
 import { createWorkbenchQaProbe } from './workbench/FtEditorWorkbenchQaProbe.js';
+import { createRenderDebugInspectorPanel } from './RenderDebugInspectorPanel.js';
 
 export { createDefaultDemoDataset };
 
@@ -69,8 +70,26 @@ export function createFtEditorWorkbench(options = {}) {
 
   const commandStack = createEditorCommandStack({ maxHistory: 120, mergeWindowMs: 300 });
   const saveBridge = createEditorSaveBridge(options.saveBridgeOptions || {});
-  const versionLabel = String(options.versionLabel || 'v0.2.5.0');
-  const customToolbarActions = Array.isArray(options.customToolbarActions) ? options.customToolbarActions : [];
+  const versionLabel = String(options.versionLabel || 'v0.4.3.0');
+  const renderDebugPanel = createRenderDebugInspectorPanel({
+    pipeline: options.pipeline || null,
+    renderDebugBridge: options.renderDebugBridge || null,
+    scene: options.scene || null,
+    renderer: options.renderer || null,
+    visible: Boolean(options.showRenderDebugPanel),
+  });
+  const customToolbarActions = [
+    ...(Array.isArray(options.customToolbarActions) ? options.customToolbarActions : []),
+    {
+      id: 'toggle-render-debug',
+      label: '🎨 渲染调参',
+      onClick() {
+        if (!renderDebugPanel.mounted) renderDebugPanel.mount(root);
+        else renderDebugPanel.setVisible(!renderDebugPanel.visible);
+        setToast(renderDebugPanel.visible ? '已打开实时渲染与后效调参面板' : '已收起实时渲染调参面板');
+      },
+    },
+  ];
   const layoutManager =
     options.layoutManager ||
     createEditorLayoutManager({
@@ -508,6 +527,7 @@ export function createFtEditorWorkbench(options = {}) {
     commandStack,
     viewport,
     saveBridge,
+    renderDebugPanel,
     qaProbe: mergedEditorProbe,
     isVisible: () => visible,
     setVisible,
@@ -519,6 +539,7 @@ export function createFtEditorWorkbench(options = {}) {
       unsubscribeLayout();
       window.removeEventListener('keydown', onGlobalKeyDown);
       window.removeEventListener('resize', onWindowResize);
+      renderDebugPanel.dispose();
       viewport.dispose();
       root.remove();
       if (typeof window !== 'undefined' && window.__ftEditor === mergedEditorProbe) {

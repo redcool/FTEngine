@@ -242,7 +242,9 @@ function hash3Periodic(ix, iy, iz, period) {
 function periodicValueNoise3D(x, y, z, period) {
   const fx = Math.floor(x); const fy = Math.floor(y); const fz = Math.floor(z);
   const tx = x - fx; const ty = y - fy; const tz = z - fz;
-  const ux = tx * tx * (3 - 2 * tx); const uy = ty * ty * (3 - 2 * ty); const uz = tz * tz * (3 - 2 * tz);
+  const ux = tx * tx * tx * (tx * (tx * 6 - 15) + 10);
+  const uy = ty * ty * ty * (ty * (ty * 6 - 15) + 10);
+  const uz = tz * tz * tz * (tz * (tz * 6 - 15) + 10);
   const x00 = hash3Periodic(fx, fy, fz, period) + (hash3Periodic(fx + 1, fy, fz, period) - hash3Periodic(fx, fy, fz, period)) * ux;
   const x10 = hash3Periodic(fx, fy + 1, fz, period) + (hash3Periodic(fx + 1, fy + 1, fz, period) - hash3Periodic(fx, fy + 1, fz, period)) * ux;
   const x01 = hash3Periodic(fx, fy, fz + 1, period) + (hash3Periodic(fx + 1, fy, fz + 1, period) - hash3Periodic(fx, fy, fz + 1, period)) * ux;
@@ -267,7 +269,8 @@ function periodicWorley3D(x, y, z, cells) {
       }
     }
   }
-  return clamp01(1.0 - Math.sqrt(minDistSq));
+  const u = clamp01(1.0 - Math.sqrt(minDistSq));
+  return u * u * (3 - 2 * u);
 }
 
 export function runCloudNoise64Kernel(payload = {}) {
@@ -288,11 +291,13 @@ export function runCloudNoise64Kernel(payload = {}) {
         const fx = x * invSize;
         const pLow = periodicValueNoise3D(fx * 4, fy * 4, fz * 4, 4);
         const pMid = periodicValueNoise3D(fx * 8, fy * 8, fz * 8, 8);
+        const pHigh = periodicValueNoise3D(fx * 16, fy * 16, fz * 16, 16);
+        const fbm = 0.52 * pLow + 0.32 * pMid + 0.16 * pHigh;
         const wLow = periodicWorley3D(fx * 4, fy * 4, fz * 4, 4);
         const wHigh = periodicWorley3D(fx * 8, fy * 8, fz * 8, 8);
-        const baseCloud = clamp01(0.55 * wLow + 0.30 * pLow + 0.15 * pMid);
-        const detailMid = clamp01(0.6 * wHigh + 0.4 * pMid);
-        const detailFine = clamp01(periodicValueNoise3D(fx * 12, fy * 12, fz * 12, 12));
+        const baseCloud = clamp01(0.42 * wLow + 0.58 * fbm);
+        const detailMid = clamp01(0.45 * wHigh + 0.35 * pMid + 0.20 * pHigh);
+        const detailFine = clamp01(0.55 * periodicValueNoise3D(fx * 12, fy * 12, fz * 12, 12) + 0.45 * pHigh);
         data[off] = Math.round((1.0 - baseCloud) * 255);
         data[off + 1] = Math.round(detailMid * 255);
         data[off + 2] = Math.round(detailFine * 255);

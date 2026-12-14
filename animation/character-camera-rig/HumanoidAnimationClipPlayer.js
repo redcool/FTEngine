@@ -546,37 +546,31 @@ export function createHumanoidAnimationClipPlayer(rootObject, options = {}) {
    * 播放一次性/定格战斗演出动作（attack_left_1..3 / attack_right_1..3 / attack_shoulder_cannon /
    * hit_light / hit_heavy / knockdown_death / revive_standup / use_item / guard_brace / evade_step / victory_pose）。
    */
+  const NON_COMBAT_LOCOMOTION_ONE_SHOTS = new Set(['land', 'jump', 'roll', 'evade_step']);
+
   function playOneShotAction(actionName, opts = {}) {
     if (disposed || !actionName) return false;
     const name = String(actionName);
     const isKnockdown = name === COMBAT_ACTION_STATES.KNOCKDOWN_DEATH;
     const isRevive = name === COMBAT_ACTION_STATES.REVIVE_STANDUP;
     const clampWhenFinished = opts.clampWhenFinished !== undefined ? Boolean(opts.clampWhenFinished) : isKnockdown;
-    const defaultReturn = combatStance.stressed
-      ? COMBAT_ACTION_STATES.COMBAT_IDLE_STRESSED
-      : actionsByState.has(LOCOMOTION_STATES.COMBAT_IDLE)
-        ? LOCOMOTION_STATES.COMBAT_IDLE
-        : defaultIdleState;
+    const isNonCombatTransition = NON_COMBAT_LOCOMOTION_ONE_SHOTS.has(name) && !combatStance.stressed;
+    const defaultReturn = isNonCombatTransition
+      ? (activeIdleState || defaultIdleState)
+      : (combatStance.stressed ? COMBAT_ACTION_STATES.COMBAT_IDLE_STRESSED : (actionsByState.has(LOCOMOTION_STATES.COMBAT_IDLE) ? LOCOMOTION_STATES.COMBAT_IDLE : defaultIdleState));
+    const hasExplicitReturnTo = Boolean(opts.returnTo);
     const returnTo = String(opts.returnTo || defaultReturn);
+    const persistIdleState = opts.persistIdleState !== undefined ? Boolean(opts.persistIdleState) : hasExplicitReturnTo;
     const fadeInSec = clampScalar(sanitizeFinite(opts.fadeInSec, 0.08), 0.02, 0.4);
     const fadeOutSec = clampScalar(sanitizeFinite(opts.fadeOutSec, 0.16), 0.04, 0.5);
     const clipDuration = sanitizedClipsByState.get(name)?.duration;
-    const durationSec = Math.max(
-      0.08,
-      sanitizeFinite(opts.durationSec, clipDuration ?? DEFAULT_COMBAT_ACTION_DURATIONS[name] ?? 0.65)
-    );
+    const durationSec = Math.max(0.08, sanitizeFinite(opts.durationSec, clipDuration ?? DEFAULT_COMBAT_ACTION_DURATIONS[name] ?? 0.65));
 
     if (isKnockdown) combatStance.downed = true;
     if (isRevive) combatStance.downed = false;
 
     oneShotRuntime = {
-      name,
-      clampWhenFinished,
-      clampedFinished: false,
-      returnTo,
-      fadeOutSec,
-      elapsed: 0,
-      durationSec,
+      name, clampWhenFinished, clampedFinished: false, returnTo, persistIdleState, fadeOutSec, elapsed: 0, durationSec,
       onComplete: typeof opts.onComplete === 'function' ? opts.onComplete : null,
     };
 
@@ -625,7 +619,7 @@ export function createHumanoidAnimationClipPlayer(rootObject, options = {}) {
         const finished = oneShotRuntime;
         oneShotRuntime = null;
         const targetBack = resolveAvailableState(finished.returnTo);
-        activeIdleState = targetBack;
+        if (finished.persistIdleState) activeIdleState = targetBack;
         if (canUseClipMixer) {
           switchClipState(targetBack, finished.fadeOutSec, { isOneShot: false, clampWhenFinished: false });
         } else {
@@ -695,6 +689,7 @@ export function createHumanoidAnimationClipPlayer(rootObject, options = {}) {
     return {
       mode: canUseClipMixer ? 'clip' : 'procedural_fallback',
       currentState: currentState || defaultIdleState,
+      activeIdleState: activeIdleState || defaultIdleState,
       availableStates: Array.from(sanitizedClipsByState.keys()),
       activeClipName:
         canUseClipMixer && currentState ? sanitizedClipsByState.get(currentState)?.name || null : null,

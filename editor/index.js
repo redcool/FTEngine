@@ -25,4 +25,5 @@ export * from './CharacterAnimClipPanel.js';
 export * from './WorldToolsAndPalettePanel.js';
 export * from './PhysicsDebugOverlayPanel.js';
 export * from './AiDebugGizmosOverlay.js';
+export * from './RenderDebugInspectorPanel.js';
 export * from './FtEditorCommandBridge.js';

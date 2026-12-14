@@ -65,6 +65,9 @@ export function createSoulsCameraRig({
   far = 1500,
   aspect = 16 / 10,
   partAimUiLiftMeters = DEFAULT_PART_AIM_UI_LIFT_METERS,
+  groundHeightSampler = null,
+  minGroundClearanceMeters = 0.32,
+  ceilingHeightMeters = null,
 } = {}) {
   const hasAuthoritativeSpringArm = Boolean(externalSpringArm || physicsWorld);
 
@@ -99,6 +102,12 @@ export function createSoulsCameraRig({
   });
 
   const configuredPartAimLift = Math.max(0, sanitizeFinite(partAimUiLiftMeters, DEFAULT_PART_AIM_UI_LIFT_METERS));
+  const defaultGroundSampler = typeof groundHeightSampler === 'function' ? groundHeightSampler : null;
+  const groundClearance = Math.max(0.05, sanitizeFinite(minGroundClearanceMeters, 0.32));
+  const defaultCeilingHeight =
+    ceilingHeightMeters !== null && ceilingHeightMeters !== undefined && Number.isFinite(Number(ceilingHeightMeters))
+      ? Number(ceilingHeightMeters)
+      : null;
   const poseSnapshot = createCameraPoseSnapshot({
     fovDegrees: followCamera.getSnapshot().currentFovDegrees,
     near,
@@ -229,6 +238,9 @@ export function createSoulsCameraRig({
     playerRootObject = null,
     occluderMaterialsById = null,
     threeCamera = null,
+    groundHeight = null,
+    groundHeightSampler: frameGroundSampler = null,
+    ceilingHeightMeters: frameCeilingHeight = null,
   } = {}) {
     if (disposed) return poseSnapshot.view;
     lastFrameCount += 1;
@@ -311,6 +323,10 @@ export function createSoulsCameraRig({
     let resolvedDistance = desiredArmDist;
     let isWallBlocked = Boolean(kin.isWallPullbackActive);
 
+    const activeCeilingY =
+      frameCeilingHeight !== null && frameCeilingHeight !== undefined && Number.isFinite(Number(frameCeilingHeight))
+        ? Number(frameCeilingHeight)
+        : defaultCeilingHeight;
     if (springArm) {
       lastSpringArmResult = springArm.solve({
         torsoAnchor: tmpTorso,
@@ -319,6 +335,7 @@ export function createSoulsCameraRig({
         desiredDistance: desiredArmDist,
         deltaSeconds: dt,
         instant,
+        ceilingHeightMeters: activeCeilingY,
       });
       tmpCamPos.x = lastSpringArmResult.cameraPosition.x;
       tmpCamPos.y = lastSpringArmResult.cameraPosition.y;
@@ -372,6 +389,26 @@ export function createSoulsCameraRig({
         tmpLookAt.x = tmpShockedLookAt.x;
         tmpLookAt.y = tmpShockedLookAt.y;
         tmpLookAt.z = tmpShockedLookAt.z;
+      }
+    }
+
+    // 3.6 地面防穿地底硬底线：确保拉远仰视时相机严格高于 groundY + minGroundClearanceMeters
+    const activeGroundSampler = typeof frameGroundSampler === 'function' ? frameGroundSampler : defaultGroundSampler;
+    const hasExplicitGround = groundHeight !== null && groundHeight !== undefined && Number.isFinite(Number(groundHeight));
+    const sampledGroundY = hasExplicitGround
+      ? Number(groundHeight)
+      : activeGroundSampler
+        ? Number(activeGroundSampler(tmpCamPos.x, tmpCamPos.z))
+        : NaN;
+    if (Number.isFinite(sampledGroundY)) {
+      const minCamY = sampledGroundY + groundClearance;
+      if (tmpCamPos.y < minCamY) {
+        tmpCamPos.y = minCamY;
+        const ceilCap = lastSpringArmResult?.effectiveCeilingY;
+        if (ceilCap !== null && ceilCap !== undefined && Number.isFinite(ceilCap) && tmpCamPos.y > ceilCap) {
+          tmpCamPos.y = ceilCap;
+        }
+        resolvedDistance = Math.hypot(tmpCamPos.x - tmpPivot.x, tmpCamPos.y - tmpPivot.y, tmpCamPos.z - tmpPivot.z);
       }
     }
 

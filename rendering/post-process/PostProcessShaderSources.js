@@ -112,6 +112,7 @@ uniform float uInteriorFloor;
 uniform float uInteriorBlend;
 uniform float uInteriorPreviewRect;
 uniform float uLutIntensity;
+uniform float uAaEnabled;
 
 out vec4 fragColor;
 
@@ -193,9 +194,41 @@ float ftEvalDepthEdgePreservingGtao(vec2 sUv) {
   return clamp(ao, 0.42, 1.0);
 }
 
+// 决策 #67：轻量片元真 EdgeLuma FXAA（0 额外 RT、0 额外纹理槽，严格走 ftClampDrsUvWithBounds 防 DRS 越界黑边）
+vec3 ftSampleSceneEdgeLumaAa(vec2 sUv) {
+  vec3 cM = texture(uSceneTex, sUv).rgb;
+  if (uAaEnabled < 0.5) return cM;
+  vec2 px = uSceneHalfTexel * 2.0;
+  vec3 cNW = texture(uSceneTex, ftClampDrsUvWithBounds(sUv + vec2(-px.x,  px.y), uSceneHalfTexel, uSceneDrsUvMax)).rgb;
+  vec3 cNE = texture(uSceneTex, ftClampDrsUvWithBounds(sUv + vec2( px.x,  px.y), uSceneHalfTexel, uSceneDrsUvMax)).rgb;
+  vec3 cSW = texture(uSceneTex, ftClampDrsUvWithBounds(sUv + vec2(-px.x, -px.y), uSceneHalfTexel, uSceneDrsUvMax)).rgb;
+  vec3 cSE = texture(uSceneTex, ftClampDrsUvWithBounds(sUv + vec2( px.x, -px.y), uSceneHalfTexel, uSceneDrsUvMax)).rgb;
+  float lM = ftLumaRec709(cM);
+  float lNW = ftLumaRec709(cNW); float lNE = ftLumaRec709(cNE);
+  float lSW = ftLumaRec709(cSW); float lSE = ftLumaRec709(cSE);
+  float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+  float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+  float lRange = lMax - lMin;
+  if (lRange < max(0.0312, lMax * 0.125)) return cM;
+  vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), ((lNW + lSW) - (lNE + lSE)));
+  float dirReduce = max((lNW + lNE + lSW + lSE) * 0.03125, 0.0078125);
+  float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+  dir = clamp(dir * rcpDirMin, vec2(-4.0), vec2(4.0)) * px;
+  vec3 rgbA = 0.5 * (
+    texture(uSceneTex, ftClampDrsUvWithBounds(sUv + dir * -0.16667, uSceneHalfTexel, uSceneDrsUvMax)).rgb +
+    texture(uSceneTex, ftClampDrsUvWithBounds(sUv + dir *  0.16667, uSceneHalfTexel, uSceneDrsUvMax)).rgb
+  );
+  vec3 rgbB = rgbA * 0.5 + 0.25 * (
+    texture(uSceneTex, ftClampDrsUvWithBounds(sUv + dir * -0.5, uSceneHalfTexel, uSceneDrsUvMax)).rgb +
+    texture(uSceneTex, ftClampDrsUvWithBounds(sUv + dir *  0.5, uSceneHalfTexel, uSceneDrsUvMax)).rgb
+  );
+  float lB = ftLumaRec709(rgbB);
+  return (lB < lMin || lB > lMax) ? rgbA : rgbB;
+}
+
 void main() {
   vec2 sUv = ftClampDrsUvWithBounds(vUv * uSceneDrsUvMax, uSceneHalfTexel, uSceneDrsUvMax);
-  vec3 sceneCol = texture(uSceneTex, sUv).rgb;
+  vec3 sceneCol = ftSampleSceneEdgeLumaAa(sUv);
 
   if (uGtaoActive > 0.5) {
     if (uHasDepthTex > 0.5) {
@@ -261,14 +294,20 @@ export function allocatePostProcessGpuResources({
   interiorBlend,
   interiorPreviewRect,
   lutIntensity,
+  msaaSamples = 0,
+  aaEnabled = true,
 }) {
   const isWebGl2 = renderer.capabilities?.isWebGL2 !== false;
+  const maxHwSamples = Number.isFinite(Number(renderer.capabilities?.maxSamples))
+    ? Math.max(0, Math.trunc(Number(renderer.capabilities.maxSamples)))
+    : (isWebGl2 ? 4 : 0);
+  const resolvedMsaaSamples = isWebGl2 ? Math.min(maxHwSamples, Math.max(0, Math.trunc(Number(msaaSamples) || 0))) : 0;
   const rtType = isWebGl2 && THREE.HalfFloatType !== undefined ? THREE.HalfFloatType : THREE.UnsignedByteType;
   const bytesPerPixel = isWebGl2 ? 8 : 4;
   let rtAllocationCount = 0;
   let memoryBytes = 0;
 
-  const makeRt = (w, h, withDepth = false, attachDepthTex = false) => {
+  const makeRt = (w, h, withDepth = false, attachDepthTex = false, samples = 0) => {
     const rw = Math.max(1, Math.trunc(w));
     const rh = Math.max(1, Math.trunc(h));
     let depthTexture = null;
@@ -279,128 +318,78 @@ export function allocatePostProcessGpuResources({
       depthTexture.magFilter = THREE.NearestFilter ?? THREE.LinearFilter;
       depthTexture.generateMipmaps = false;
     }
-    const rt = new THREE.WebGLRenderTarget(rw, rh, {
-      minFilter: THREE.LinearFilter,
-      magFilter: THREE.LinearFilter,
-      format: THREE.RGBAFormat,
-      type: rtType,
-      depthBuffer: withDepth,
-      depthTexture: depthTexture || undefined,
-      stencilBuffer: false,
-      generateMipmaps: false,
-    });
+    const rtOpts = {
+      minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, format: THREE.RGBAFormat, type: rtType,
+      depthBuffer: withDepth, depthTexture: depthTexture || undefined, stencilBuffer: false, generateMipmaps: false,
+    };
+    if (samples > 0) rtOpts.samples = samples;
+    const rt = new THREE.WebGLRenderTarget(rw, rh, rtOpts);
     if (depthTexture && !rt.depthTexture) rt.depthTexture = depthTexture;
     if (rt.texture) {
-      rt.texture.wrapS = THREE.ClampToEdgeWrapping;
-      rt.texture.wrapT = THREE.ClampToEdgeWrapping;
-      rt.texture.anisotropy = 1;
+      rt.texture.wrapS = THREE.ClampToEdgeWrapping; rt.texture.wrapT = THREE.ClampToEdgeWrapping; rt.texture.anisotropy = 1;
     }
     rtAllocationCount += 1;
-    memoryBytes += rw * rh * (bytesPerPixel + (withDepth ? 4 : 0));
+    const sampleMul = samples > 1 ? samples : 1;
+    memoryBytes += rw * rh * (bytesPerPixel * sampleMul + (withDepth ? 4 * sampleMul : 0));
     return rt;
   };
 
-  const sceneRt = makeRt(allocMaxW, allocMaxH, true, true);
+  const sceneRt = makeRt(allocMaxW, allocMaxH, true, true, resolvedMsaaSamples);
   const hasDepthTexture = Boolean(sceneRt.depthTexture);
   const maxPyramid = computeSimpleBloomPyramid({
-    maxWidth: allocMaxW,
-    maxHeight: allocMaxH,
-    baseWidth: allocMaxW,
-    baseHeight: allocMaxH,
-    drsScale: 1.0,
-    activeLevels: 4,
+    maxWidth: allocMaxW, maxHeight: allocMaxH, baseWidth: allocMaxW, baseHeight: allocMaxH, drsScale: 1.0, activeLevels: 4,
   });
   const bloomDownRts = maxPyramid.levels.map((lv) => makeRt(lv.allocWidth, lv.allocHeight, false));
   const bloomUpRts = maxPyramid.levels.map((lv) => makeRt(lv.allocWidth, lv.allocHeight, false));
 
-  const lutDataObj =
-    toneMapping && typeof toneMapping.getActiveLutData === 'function'
-      ? toneMapping.getActiveLutData()
-      : { data: new Uint8Array(256 * 16 * 4) };
+  const lutDataObj = toneMapping?.getActiveLutData ? toneMapping.getActiveLutData() : { data: new Uint8Array(256 * 16 * 4) };
   let lutTex = null;
   if (typeof THREE.DataTexture === 'function') {
     lutTex = new THREE.DataTexture(new Uint8Array(lutDataObj.data), 256, 16, THREE.RGBAFormat, THREE.UnsignedByteType);
-    lutTex.wrapS = THREE.ClampToEdgeWrapping;
-    lutTex.wrapT = THREE.ClampToEdgeWrapping;
-    lutTex.minFilter = THREE.LinearFilter;
-    lutTex.magFilter = THREE.LinearFilter;
-    lutTex.generateMipmaps = false;
-    lutTex.anisotropy = 1;
-    lutTex.needsUpdate = true;
+    lutTex.wrapS = THREE.ClampToEdgeWrapping; lutTex.wrapT = THREE.ClampToEdgeWrapping;
+    lutTex.minFilter = THREE.LinearFilter; lutTex.magFilter = THREE.LinearFilter;
+    lutTex.generateMipmaps = false; lutTex.anisotropy = 1; lutTex.needsUpdate = true;
     memoryBytes += 256 * 16 * 4;
   }
 
   const glslVersionOpt = THREE.GLSL3 ? { glslVersion: THREE.GLSL3 } : {};
   const safePostBlending = THREE.NoBlending !== undefined ? THREE.NoBlending : blendDecision.blending;
+  const baseMatOpts = { ...glslVersionOpt, blending: safePostBlending, depthTest: false, depthWrite: false, vertexShader: THREE_GLSL3_POST_QUAD_VERT };
 
   const bloomDownMat = new THREE.ShaderMaterial({
-    ...glslVersionOpt,
-    blending: safePostBlending,
-    depthTest: false,
-    depthWrite: false,
+    ...baseMatOpts, fragmentShader: THREE_GLSL3_BLOOM_DOWNSAMPLE_FRAG,
     uniforms: {
-      uSourceTex: { value: null },
-      uSrcHalfTexel: { value: makeVec2(THREE, 0.5 / allocMaxW, 0.5 / allocMaxH) },
-      uSrcDrsUvMax: { value: makeVec2(THREE, 1, 1) },
-      uIsPrefilter: { value: 1 },
-      uThreshold: { value: 1.19 },
-      uSoftKnee: { value: 0.35 },
-      uBloomClamp: { value: 3.5 },
+      uSourceTex: { value: null }, uSrcHalfTexel: { value: makeVec2(THREE, 0.5 / allocMaxW, 0.5 / allocMaxH) },
+      uSrcDrsUvMax: { value: makeVec2(THREE, 1, 1) }, uIsPrefilter: { value: 1 },
+      uThreshold: { value: 1.19 }, uSoftKnee: { value: 0.35 }, uBloomClamp: { value: 3.5 },
     },
-    vertexShader: THREE_GLSL3_POST_QUAD_VERT,
-    fragmentShader: THREE_GLSL3_BLOOM_DOWNSAMPLE_FRAG,
   });
 
   const bloomUpMat = new THREE.ShaderMaterial({
-    ...glslVersionOpt,
-    blending: safePostBlending,
-    depthTest: false,
-    depthWrite: false,
+    ...baseMatOpts, fragmentShader: THREE_GLSL3_BLOOM_UPSAMPLE_FRAG,
     uniforms: {
-      uLowMipTex: { value: null },
-      uHighMipTex: { value: null },
-      uLowHalfTexel: { value: makeVec2(THREE, 0.01, 0.01) },
-      uLowDrsUvMax: { value: makeVec2(THREE, 1, 1) },
-      uHighHalfTexel: { value: makeVec2(THREE, 0.01, 0.01) },
-      uHighDrsUvMax: { value: makeVec2(THREE, 1, 1) },
+      uLowMipTex: { value: null }, uHighMipTex: { value: null },
+      uLowHalfTexel: { value: makeVec2(THREE, 0.01, 0.01) }, uLowDrsUvMax: { value: makeVec2(THREE, 1, 1) },
+      uHighHalfTexel: { value: makeVec2(THREE, 0.01, 0.01) }, uHighDrsUvMax: { value: makeVec2(THREE, 1, 1) },
       uBloomClamp: { value: 3.5 },
     },
-    vertexShader: THREE_GLSL3_POST_QUAD_VERT,
-    fragmentShader: THREE_GLSL3_BLOOM_UPSAMPLE_FRAG,
   });
 
   const finalCompositeMat = new THREE.ShaderMaterial({
-    ...glslVersionOpt,
-    blending: safePostBlending,
-    depthTest: false,
-    depthWrite: false,
+    ...baseMatOpts, fragmentShader: THREE_GLSL3_POST_COMPOSITE_FRAG,
     uniforms: {
-      uSceneTex: { value: sceneRt.texture },
-      uSceneDepthTex: { value: sceneRt.depthTexture || sceneRt.texture },
-      uBloomTex: { value: bloomUpRts[0]?.texture || sceneRt.texture },
-      uLutTex: { value: lutTex },
-      uSceneHalfTexel: { value: makeVec2(THREE, 0.5 / allocMaxW, 0.5 / allocMaxH) },
-      uSceneDrsUvMax: { value: makeVec2(THREE, 1, 1) },
-      uBloomHalfTexel: {
-        value: makeVec2(THREE, 0.5 / (maxPyramid.levels[0]?.allocWidth || 1), 0.5 / (maxPyramid.levels[0]?.allocHeight || 1)),
-      },
-      uBloomDrsUvMax: { value: makeVec2(THREE, 1, 1) },
-      uBloomIntensity: { value: 0.26 },
-      uBloomClamp: { value: 3.5 },
-      uGtaoActive: { value: 1.0 },
-      uHasDepthTex: { value: hasDepthTexture ? 1.0 : 0.0 },
-      uCameraNearFar: { value: makeVec2(THREE, 0.1, 200.0) },
-      uGtaoIntensity: { value: 0.72 },
-      uDofBlurStrength: { value: 0.0 },
-      uExposure: { value: 1.06 },
-      uWarmthTint: { value: makeVec3(THREE, 1.03, 1.0, 0.96) },
-      uInteriorFloor: { value: 0.26 },
-      uInteriorBlend: { value: interiorBlend },
-      uInteriorPreviewRect: { value: interiorPreviewRect ? 1.0 : 0.0 },
-      uLutIntensity: { value: lutIntensity },
+      uSceneTex: { value: sceneRt.texture }, uSceneDepthTex: { value: sceneRt.depthTexture || sceneRt.texture },
+      uBloomTex: { value: bloomUpRts[0]?.texture || sceneRt.texture }, uLutTex: { value: lutTex },
+      uSceneHalfTexel: { value: makeVec2(THREE, 0.5 / allocMaxW, 0.5 / allocMaxH) }, uSceneDrsUvMax: { value: makeVec2(THREE, 1, 1) },
+      uBloomHalfTexel: { value: makeVec2(THREE, 0.5 / (maxPyramid.levels[0]?.allocWidth || 1), 0.5 / (maxPyramid.levels[0]?.allocHeight || 1)) },
+      uBloomDrsUvMax: { value: makeVec2(THREE, 1, 1) }, uBloomIntensity: { value: 0.26 }, uBloomClamp: { value: 3.5 },
+      uGtaoActive: { value: 1.0 }, uHasDepthTex: { value: hasDepthTexture ? 1.0 : 0.0 },
+      uCameraNearFar: { value: makeVec2(THREE, 0.1, 200.0) }, uGtaoIntensity: { value: 0.72 },
+      uDofBlurStrength: { value: 0.0 }, uExposure: { value: 1.06 },
+      uWarmthTint: { value: makeVec3(THREE, 1.03, 1.0, 0.96) }, uInteriorFloor: { value: 0.26 },
+      uInteriorBlend: { value: interiorBlend }, uInteriorPreviewRect: { value: interiorPreviewRect ? 1.0 : 0.0 },
+      uLutIntensity: { value: lutIntensity }, uAaEnabled: { value: aaEnabled ? 1.0 : 0.0 },
     },
-    vertexShader: THREE_GLSL3_POST_QUAD_VERT,
-    fragmentShader: THREE_GLSL3_POST_COMPOSITE_FRAG,
   });
 
   const postScene = new THREE.Scene();
@@ -410,7 +399,7 @@ export function allocatePostProcessGpuResources({
   postScene.add(postQuad);
 
   return {
-    sceneRt, hasDepthTexture, bloomDownRts, bloomUpRts, maxPyramid, lutTex,
+    sceneRt, hasDepthTexture, msaaSamples: resolvedMsaaSamples, bloomDownRts, bloomUpRts, maxPyramid, lutTex,
     postScene, postCamera, postQuadGeo, postQuad,
     bloomDownMat, bloomUpMat, finalCompositeMat, rtAllocationCount, memoryBytes,
   };

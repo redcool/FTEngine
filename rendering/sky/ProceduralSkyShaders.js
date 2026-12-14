@@ -148,15 +148,20 @@ void main() {
 
     if (uCloudScroll.w > 0.5) {
       vec3 cloudPos = ray / (max(ray.y, uCloudDomeScale.x) + uCloudDomeScale.y);
-      vec4 noise = texture(uCloudNoise3D, cloudPos * uCloudDomeScale.z + uCloudScroll.xyz);
+      vec3 cloudUv = cloudPos * uCloudDomeScale.z + uCloudScroll.xyz;
+      // 2-Tap 细节偏移腐蚀：主云团 + 高频细节柔化边缘与体素硬边，消除云块感
+      vec4 noise = texture(uCloudNoise3D, cloudUv);
+      vec4 detailTap = texture(uCloudNoise3D, cloudUv * 2.15 + vec3(uCloudScroll.x * 0.45, 0.17, -uCloudScroll.z * 0.35));
       float upAtten = max(0.08, clamp(uSunDir.y, 0.0, 1.0));
-      float shapeAtten = clamp(dot(1.0 - noise.xyz, vec3(0.0, 0.45, 0.85)), 0.15, 1.0);
-      float rawCloud = smoothstep(uCloudDistHeight.x, uCloudDistHeight.y, 1.0 - noise.x) * uCloudDomeScale.w;
-      float horizonFade = smoothstep(0.0, 0.22, ray.y - uCloudDistHeight.z);
-      float cloudAlpha = clamp(rawCloud * horizonFade * shapeAtten, 0.0, 0.92);
+      float detailFbm = mix(noise.y, detailTap.z, 0.55);
+      float baseDensity = clamp((1.0 - noise.x) - (1.0 - detailFbm) * 0.28, 0.0, 1.0);
+      float shapeAtten = clamp(mix(0.32, 1.0, detailFbm) * (0.65 + 0.35 * (1.0 - detailTap.x)), 0.18, 1.0);
+      float rawCloud = smoothstep(uCloudDistHeight.x * 0.85, uCloudDistHeight.y, baseDensity) * uCloudDomeScale.w;
+      float horizonFade = smoothstep(0.0, 0.26, ray.y - uCloudDistHeight.z);
+      float cloudAlpha = clamp(rawCloud * horizonFade * shapeAtten, 0.0, 0.90);
 
       float silver = pow(clamp(dot(uSunDir, ray), 0.0, 1.0), 8.0) * uCloudDistHeight.w * upAtten;
-      vec3 cloudLit = mix(uCloudMinColor, uCloudMaxColor, clamp(shapeAtten * upAtten + 0.2, 0.0, 1.0)) + vSunColor * (silver * 0.12);
+      vec3 cloudLit = mix(uCloudMinColor, uCloudMaxColor, clamp(shapeAtten * upAtten + 0.24, 0.0, 1.0)) + vSunColor * (silver * 0.12);
       col = mix(col, cloudLit, cloudAlpha);
     }
   }
@@ -190,14 +195,18 @@ fn projectCloudDomePos(ray: vec3<f32>) -> vec3<f32> {
 
 fn sampleFarCloudOneTap(ray: vec3<f32>, skyCol: vec3<f32>, sunCol: vec3<f32>) -> vec3<f32> {
   let cloudPos = projectCloudDomePos(ray);
-  let noise = textureSample(uCloudNoise3D, uCloudSampler, cloudPos * uSky.cloudDomeScale.z + uSky.cloudScroll.xyz);
+  let cloudUv = cloudPos * uSky.cloudDomeScale.z + uSky.cloudScroll.xyz;
+  let noise = textureSample(uCloudNoise3D, uCloudSampler, cloudUv);
+  let detailTap = textureSample(uCloudNoise3D, uCloudSampler, cloudUv * 2.15 + vec3<f32>(uSky.cloudScroll.x * 0.45, 0.17, -uSky.cloudScroll.z * 0.35));
   let upAtten = max(0.08, clamp(uSky.sunDirAndThickness.y, 0.0, 1.0));
-  let shapeAtten = clamp(dot(vec3<f32>(1.0) - noise.xyz, vec3<f32>(0.0, 0.45, 0.85)), 0.15, 1.0);
-  let rawCloud = smoothstep(uSky.cloudDistHeight.x, uSky.cloudDistHeight.y, 1.0 - noise.x) * uSky.cloudDomeScale.w;
-  let horizonFade = smoothstep(0.0, 0.22, ray.y - uSky.cloudDistHeight.z);
-  let cloudAlpha = clamp(rawCloud * horizonFade * shapeAtten, 0.0, 0.92);
+  let detailFbm = mix(noise.y, detailTap.z, 0.55);
+  let baseDensity = clamp((1.0 - noise.x) - (1.0 - detailFbm) * 0.28, 0.0, 1.0);
+  let shapeAtten = clamp(mix(0.32, 1.0, detailFbm) * (0.65 + 0.35 * (1.0 - detailTap.x)), 0.18, 1.0);
+  let rawCloud = smoothstep(uSky.cloudDistHeight.x * 0.85, uSky.cloudDistHeight.y, baseDensity) * uSky.cloudDomeScale.w;
+  let horizonFade = smoothstep(0.0, 0.26, ray.y - uSky.cloudDistHeight.z);
+  let cloudAlpha = clamp(rawCloud * horizonFade * shapeAtten, 0.0, 0.90);
   let silver = pow(clamp(dot(uSky.sunDirAndThickness.xyz, ray), 0.0, 1.0), 8.0) * uSky.cloudDistHeight.w * upAtten;
-  let cloudLit = mix(uSky.cloudMinColor.rgb, uSky.cloudMaxColor.rgb, clamp(shapeAtten * upAtten + 0.2, 0.0, 1.0)) + sunCol * (silver * 0.12);
+  let cloudLit = mix(uSky.cloudMinColor.rgb, uSky.cloudMaxColor.rgb, clamp(shapeAtten * upAtten + 0.24, 0.0, 1.0)) + sunCol * (silver * 0.12);
   return mix(skyCol, cloudLit, cloudAlpha);
 }
 `;

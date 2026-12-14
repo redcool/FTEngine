@@ -8,6 +8,7 @@
 //   6. 稳定性与现有诊断并轨：contextLostCount / contextRestoredCount / runtimeDomAllocations / warningCount / errorCount + 扩展槽
 
 import { createFrameTimingTracker } from './FrameTimingTracker.js';
+import { GPU_TIME_SOURCES, createGpuTimerQueryRing } from './GpuTimerQueryRing.js';
 import { createMemoryTracker } from './MemoryTracker.js';
 import { createPerfOverlayHud } from './PerfOverlayHud.js';
 import { createRenderStatsCollector } from './RenderStatsCollector.js';
@@ -32,6 +33,7 @@ export function createFtProfiler({
   const frameTiming = createFrameTimingTracker({ windowSize });
   const renderStats = createRenderStatsCollector();
   const memoryTracker = createMemoryTracker();
+  const gpuTimer = createGpuTimerQueryRing({ gl: renderer && typeof renderer.getContext === 'function' ? renderer.getContext() : null });
   const hud = createPerfOverlayHud({ title: hudTitle });
 
   let boundCanvas = canvas || null;
@@ -85,6 +87,26 @@ export function createFtProfiler({
       streamingMs: 0,
       workerQueueDepth: 0,
     },
+    // Unity Statistics 风格零 GC 细分槽（v0.4.3.0 决策 #67，完全兼容 schemaVersion: 2）
+    cpu: {
+      mainMs: 0,
+      simMs: 0,
+      physicsMs: 0,
+      aiMs: 0,
+      renderSubmitMs: 0,
+      audioMs: 0,
+    },
+    gpu: {
+      frameMs: 0,
+      source: GPU_TIME_SOURCES.CPU_ESTIMATE,
+      batches: 0,
+      setPassCalls: 0,
+      vertices: 0,
+      vramEstMb: 0,
+      shadowMapSize: 0,
+    },
+    jsHeapMb: 0,
+    activeParticles: 0,
     // Group 6: 稳定性与现有诊断并轨
     contextLostCount: 0,
     contextRestoredCount: 0,
@@ -124,6 +146,36 @@ export function createFtProfiler({
 
   function bindRenderer(rendererObj) {
     boundRenderer = rendererObj || null;
+    if (boundRenderer && typeof boundRenderer.getContext === 'function') {
+      gpuTimer.bindGl(boundRenderer.getContext());
+    }
+  }
+
+  function recordCpuBreakdown(patch = {}) {
+    if (disposed || !patch || typeof patch !== 'object') return;
+    const c = snapshot.cpu;
+    if (patch.mainMs !== undefined) c.mainMs = Number(Math.max(0, numOr(patch.mainMs, 0)).toFixed(4));
+    if (patch.simMs !== undefined) c.simMs = Number(Math.max(0, numOr(patch.simMs, 0)).toFixed(4));
+    if (patch.physicsMs !== undefined) { c.physicsMs = Number(Math.max(0, numOr(patch.physicsMs, 0)).toFixed(4)); snapshot.domains.physicsMs = c.physicsMs; }
+    if (patch.aiMs !== undefined) { c.aiMs = Number(Math.max(0, numOr(patch.aiMs, 0)).toFixed(4)); snapshot.domains.aiMs = c.aiMs; }
+    if (patch.renderSubmitMs !== undefined) { c.renderSubmitMs = Number(Math.max(0, numOr(patch.renderSubmitMs, 0)).toFixed(4)); snapshot.domains.renderMs = c.renderSubmitMs; }
+    if (patch.audioMs !== undefined) { c.audioMs = Number(Math.max(0, numOr(patch.audioMs, 0)).toFixed(4)); snapshot.domains.audioMs = c.audioMs; }
+  }
+
+  function recordGpuStats(patch = {}) {
+    if (disposed || !patch || typeof patch !== 'object') return;
+    const g = snapshot.gpu;
+    if (patch.frameMs !== undefined) {
+      g.frameMs = Number(Math.max(0, numOr(patch.frameMs, 0)).toFixed(4));
+      gpuTimer.recordCpuEstimateMs(g.frameMs);
+    }
+    if (patch.source !== undefined) g.source = String(patch.source);
+    if (patch.batches !== undefined) g.batches = Math.max(0, Math.trunc(numOr(patch.batches, 0)));
+    if (patch.setPassCalls !== undefined) g.setPassCalls = Math.max(0, Math.trunc(numOr(patch.setPassCalls, 0)));
+    if (patch.vertices !== undefined) g.vertices = Math.max(0, Math.trunc(numOr(patch.vertices, 0)));
+    if (patch.vramEstMb !== undefined) g.vramEstMb = Number(Math.max(0, numOr(patch.vramEstMb, 0)).toFixed(2));
+    if (patch.shadowMapSize !== undefined) g.shadowMapSize = Math.max(0, Math.trunc(numOr(patch.shadowMapSize, 0)));
+    if (patch.activeParticles !== undefined) snapshot.activeParticles = Math.max(0, Math.trunc(numOr(patch.activeParticles, 0)));
   }
 
   function recordFrame(frameMs) {
@@ -281,6 +333,17 @@ export function createFtProfiler({
     renderStats.writeInto(snapshot);
     memoryTracker.writeInto(snapshot);
     sampleRealViewportInPlace();
+    const polledGpuMs = gpuTimer.pollCompletedMs();
+    snapshot.gpu.source = gpuTimer.source;
+    if (gpuTimer.source === GPU_TIME_SOURCES.TIMER_QUERY && polledGpuMs > 0) snapshot.gpu.frameMs = polledGpuMs;
+    else if (snapshot.gpu.frameMs <= 0) snapshot.gpu.frameMs = snapshot.domains.renderMs || snapshot.frameTimeMs.avg;
+    if (snapshot.gpu.batches <= 0) snapshot.gpu.batches = snapshot.drawCalls;
+    if (snapshot.gpu.vertices <= 0) snapshot.gpu.vertices = snapshot.triangles * 3;
+    if (snapshot.cpu.mainMs <= 0) snapshot.cpu.mainMs = snapshot.frameTimeMs.avg;
+    const perfMem = typeof performance !== 'undefined' ? performance.memory : null;
+    if (perfMem && Number.isFinite(perfMem.usedJSHeapSize)) {
+      snapshot.jsHeapMb = Number((perfMem.usedJSHeapSize / 1048576).toFixed(2));
+    }
     snapshot.runtimeDomAllocations = Math.max(snapshot.runtimeDomAllocations, hud.runtimeDomAllocations);
     return snapshot;
   }
@@ -327,34 +390,25 @@ export function createFtProfiler({
   }
 
   function reset() {
-    frameTiming.reset();
-    renderStats.reset();
-    memoryTracker.reset();
-    snapshot.originShiftCount = 0;
-    snapshot.contextLostCount = 0;
-    snapshot.contextRestoredCount = 0;
-    snapshot.warningCount = 0;
-    snapshot.errorCount = 0;
-    snapshot.postProcess.bloomLevels = 0;
-    snapshot.postProcess.bloomMs = 0;
-    snapshot.postProcess.gtaoActive = false;
-    snapshot.postProcess.gtaoMs = 0;
-    snapshot.postProcess.dofEnabled = false;
-    snapshot.postProcess.ssprMode = 'webgl2_ibl_fallback';
-    snapshot.postProcess.ssprMs = 0;
-    snapshot.postProcess.rtRebuildCount = 0;
-    snapshot.postProcess.drsUvClampActive = true;
-    snapshot.sdfText.atlasBytes = 0;
-    snapshot.sdfText.atlasOccupancy = 0;
-    snapshot.sdfText.activeGlyphCount = 0;
-    snapshot.sdfText.lruEvictions = 0;
-    snapshot.sdfText.drawCalls = 0;
-    snapshot.sdfText.backpressureSkips = 0;
+    frameTiming.reset(); renderStats.reset(); memoryTracker.reset(); gpuTimer.reset();
+    snapshot.originShiftCount = 0; snapshot.contextLostCount = 0; snapshot.contextRestoredCount = 0;
+    snapshot.warningCount = 0; snapshot.errorCount = 0;
+    Object.assign(snapshot.postProcess, {
+      bloomLevels: 0, bloomMs: 0, gtaoActive: false, gtaoMs: 0, dofEnabled: false,
+      ssprMode: 'webgl2_ibl_fallback', ssprMs: 0, rtRebuildCount: 0, drsUvClampActive: true,
+    });
+    Object.assign(snapshot.sdfText, {
+      atlasBytes: 0, atlasOccupancy: 0, activeGlyphCount: 0, lruEvictions: 0, drawCalls: 0, backpressureSkips: 0,
+    });
+    Object.assign(snapshot.cpu, { mainMs: 0, simMs: 0, physicsMs: 0, aiMs: 0, renderSubmitMs: 0, audioMs: 0 });
+    Object.assign(snapshot.gpu, { frameMs: 0, batches: 0, setPassCalls: 0, vertices: 0, vramEstMb: 0, shadowMapSize: 0 });
+    snapshot.jsHeapMb = 0; snapshot.activeParticles = 0;
   }
 
   function dispose() {
     if (disposed) return;
     disposed = true;
+    gpuTimer.dispose();
     hud.unmount();
     detachFromWindow();
     boundCanvas = null;
@@ -366,27 +420,11 @@ export function createFtProfiler({
   }
 
   return {
-    schemaVersion: FT_PROFILER_SCHEMA_VERSION,
-    hud,
-    bindCanvas,
-    bindRenderer,
-    recordFrame,
-    recordRenderStats,
-    recordPassTextureUnits,
-    recordMemory,
-    markSoakBaseline,
-    recordStreaming,
-    recordOriginShift,
-    recordAi,
-    recordDomains,
-    recordStability,
-    recordPostProcess,
-    recordSdfText,
-    recordExtension,
-    getSnapshot,
-    attachToWindow,
-    detachFromWindow,
-    reset,
-    dispose,
+    schemaVersion: FT_PROFILER_SCHEMA_VERSION, hud, gpuTimer,
+    bindCanvas, bindRenderer, recordFrame, recordRenderStats, recordPassTextureUnits,
+    recordMemory, markSoakBaseline, recordStreaming, recordOriginShift, recordAi,
+    recordDomains, recordCpuBreakdown, recordGpuStats, recordStability,
+    recordPostProcess, recordSdfText, recordExtension,
+    getSnapshot, attachToWindow, detachFromWindow, reset, dispose,
   };
 }

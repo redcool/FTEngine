@@ -38,54 +38,36 @@ function canAllocateThreeGpu(THREE, renderer) {
 }
 
 export function createThreePostProcessComposer({
-  THREE = null,
-  renderer = null,
-  graphics = null,
-  maxWidth = 1280,
-  maxHeight = 800,
-  simpleBloomPass = null,
-  gtaoLitePass = null,
-  simpleDofPass = null,
-  toneMapping = null,
-  antiAliasing = null,
-  drsScaler = null,
-  enabled = true,
-  deviceProfile = null,
-  lutIntensity = 0.9,
+  THREE = null, renderer = null, graphics = null, maxWidth = 1280, maxHeight = 800,
+  simpleBloomPass = null, gtaoLitePass = null, simpleDofPass = null, toneMapping = null,
+  antiAliasing = null, drsScaler = null, enabled = true, deviceProfile = null,
+  lutIntensity = 0.9, msaaSamples = null, pixelRatio = 1, aaEnabled = true,
 } = {}) {
-  const allocMaxW = Math.max(1, Math.trunc(Number(maxWidth) || 1280));
-  const allocMaxH = Math.max(1, Math.trunc(Number(maxHeight) || 800));
-  let outputW = allocMaxW;
-  let outputH = allocMaxH;
+  let activePixelRatio = clamp(Number(pixelRatio) || 1, 1, 2);
+  const logicalMaxW = Math.max(1, Math.trunc(Number(maxWidth) || 1280));
+  const logicalMaxH = Math.max(1, Math.trunc(Number(maxHeight) || 800));
+  const allocMaxW = Math.max(1, Math.trunc(logicalMaxW * activePixelRatio));
+  const allocMaxH = Math.max(1, Math.trunc(logicalMaxH * activePixelRatio));
+  let outputW = logicalMaxW; let outputH = logicalMaxH;
   let currentDrsScale = clamp(Number(drsScaler?.currentScale ?? 1.0) || 1.0, 0.5, 1.0);
-  let passEnabled = Boolean(enabled);
+  let passEnabled = Boolean(enabled); let edgeLumaAaEnabled = Boolean(aaEnabled);
+  const requestedMsaa = msaaSamples !== null && msaaSamples !== undefined
+    ? Math.max(0, Math.min(4, Math.trunc(Number(msaaSamples) || 0)))
+    : (!deviceProfile?.isMobile && renderer?.capabilities?.isWebGL2 !== false && typeof renderer?.render === 'function' ? 4 : 0);
   let currentLutIntensity = Number.isFinite(Number(lutIntensity)) ? clamp(Number(lutIntensity), 0, 1) : 0.9;
-  let interiorBlend = 0.0;
-  let interiorPreviewRect = false;
-  let disposed = false;
+  let interiorBlend = 0.0; let interiorPreviewRect = false; let disposed = false;
 
   const hasGpuRuntime = canAllocateThreeGpu(THREE, renderer);
   let ownsGraphics = !graphics;
   let gfx = graphics || createFTGraphicsSync({
-    THREE,
-    renderer,
-    canvas: renderer?.domElement || null,
-    deviceProfile,
-    maxWidth: allocMaxW,
-    maxHeight: allocMaxH,
+    THREE, renderer, canvas: renderer?.domElement || null, deviceProfile, maxWidth: allocMaxW, maxHeight: allocMaxH,
   });
   let blendDecision = gfx.resolveBlending(SAFE_BLEND_INTENTS.POST_BLOOM_COMPOSITE, { deviceProfile });
 
-  let gpu = null;
-  let allocated = false;
-  let rtAllocationCount = 0;
-  let rtRebuildCount = 0;
-  let memoryBytes = 0;
-  let contextRestoreCount = 0;
-  let activeLutSource = 'procedural_fallback';
-  let loadedExternalLutPresetId = '';
-  let lastUploadedLutKey = '';
-  let lutUploadCount = 0;
+  let gpu = null; let allocated = false;
+  let rtAllocationCount = 0; let rtRebuildCount = 0; let memoryBytes = 0; let contextRestoreCount = 0;
+  let activeLutSource = 'procedural_fallback'; let loadedExternalLutPresetId = '';
+  let lastUploadedLutKey = ''; let lutUploadCount = 0;
 
   const bindScratch = {
     isOffscreen: false, appliedPhysicalSubrect: false,
@@ -125,6 +107,7 @@ export function createThreePostProcessComposer({
     gpu = allocatePostProcessGpuResources({
       THREE, renderer, allocMaxW, allocMaxH, toneMapping, blendDecision,
       interiorBlend, interiorPreviewRect, lutIntensity: currentLutIntensity,
+      msaaSamples: requestedMsaa, aaEnabled: edgeLumaAaEnabled,
     });
     rtAllocationCount = gpu.rtAllocationCount;
     memoryBytes = gpu.memoryBytes;
@@ -168,12 +151,23 @@ export function createThreePostProcessComposer({
     return interiorPreviewRect;
   }
 
-  function setViewportSize(width, height) {
+  function setViewportSize(width, height, nextPixelRatio = activePixelRatio) {
     const w = Math.trunc(Number(width));
     const h = Math.trunc(Number(height));
+    if (Number.isFinite(Number(nextPixelRatio)) && Number(nextPixelRatio) >= 1) {
+      activePixelRatio = clamp(Number(nextPixelRatio), 1, 2);
+    }
     if (Number.isFinite(w) && w >= 1) outputW = w;
     if (Number.isFinite(h) && h >= 1) outputH = h;
     gfx.setLogicalViewport(outputW, outputH);
+  }
+
+  function setAaEnabled(flag) {
+    edgeLumaAaEnabled = Boolean(flag);
+    if (gpu?.finalCompositeMat?.uniforms?.uAaEnabled) {
+      gpu.finalCompositeMat.uniforms.uAaEnabled.value = edgeLumaAaEnabled ? 1.0 : 0.0;
+    }
+    return edgeLumaAaEnabled;
   }
 
   function setLutIntensity(value) {
@@ -247,8 +241,8 @@ export function createThreePostProcessComposer({
 
     ensureAllocatedOnce();
     const tStart = nowMs();
-    const activeBaseW = Math.min(allocMaxW, Math.max(1, outputW));
-    const activeBaseH = Math.min(allocMaxH, Math.max(1, outputH));
+    const activeBaseW = Math.min(allocMaxW, Math.max(1, Math.trunc(outputW * activePixelRatio)));
+    const activeBaseH = Math.min(allocMaxH, Math.max(1, Math.trunc(outputH * activePixelRatio)));
     const bloomDiag = simpleBloomPass?.getDiagnostics?.() || {
       bloomLevels: 4, threshold: 1.19, softKnee: 0.35, bloomClamp: 3.5, effectiveIntensity: 0.26,
     };
@@ -315,6 +309,7 @@ export function createThreePostProcessComposer({
       du.uSoftKnee.value = bloomDiag.softKnee;
       du.uBloomClamp.value = bloomDiag.bloomClamp;
       gfx.bindRenderTarget(gpu.bloomDownRts[i], { renderer, physicalWidth: lv.viewport.width, physicalHeight: lv.viewport.height }, bindScratch);
+      if (typeof renderer.clear === 'function') renderer.clear(true, false, false);
       renderer.render(gpu.postScene, gpu.postCamera);
       drawCalls += 1;
       prevTex = gpu.bloomDownRts[i].texture;
@@ -341,6 +336,7 @@ export function createThreePostProcessComposer({
         uu.uHighDrsUvMax.value.set(highLv.drsUvMax.u, highLv.drsUvMax.v);
         uu.uBloomClamp.value = bloomDiag.bloomClamp;
         gfx.bindRenderTarget(gpu.bloomUpRts[i], { renderer, physicalWidth: highLv.viewport.width, physicalHeight: highLv.viewport.height }, bindScratch);
+        if (typeof renderer.clear === 'function') renderer.clear(true, false, false);
         renderer.render(gpu.postScene, gpu.postCamera);
         drawCalls += 1;
         lowTex = gpu.bloomUpRts[i].texture;
@@ -377,6 +373,8 @@ export function createThreePostProcessComposer({
     u.uInteriorBlend.value = interiorBlend;
     u.uInteriorPreviewRect.value = interiorPreviewRect ? 1.0 : 0.0;
     u.uLutIntensity.value = toneLut.lutEnabled ? currentLutIntensity : 0.0;
+    const aaModeActive = antiAliasing?.getState ? antiAliasing.getState().mode !== 'off' : true;
+    if (u.uAaEnabled) u.uAaEnabled.value = (edgeLumaAaEnabled && aaModeActive) ? 1.0 : 0.0;
 
     gfx.bindRenderTarget(null, { renderer, logicalWidth: outputW, logicalHeight: outputH }, bindScratch);
     renderer.render(gpu.postScene, gpu.postCamera);
@@ -412,6 +410,9 @@ export function createThreePostProcessComposer({
       maxWidth: allocMaxW, maxHeight: allocMaxH, viewportWidth: outputW, viewportHeight: outputH,
       drsScale: currentDrsScale, rtAllocationCount, rtRebuildCount, memoryBytes,
       usesHardwareAdditiveBlending: false,
+      msaaSamples: gpu?.msaaSamples ?? requestedMsaa,
+      aaEdgeLumaEnabled: edgeLumaAaEnabled,
+      pixelRatio: activePixelRatio,
       hasDepthTexture: Boolean(gpu?.hasDepthTexture), gtaoUsesRealDepth: Boolean(gpu?.hasDepthTexture),
       activeLutSource, lutIntensity: currentLutIntensity, lutUploadCount, lastUploadedLutKey,
       interiorBlend, interiorPreviewRect, contextRestoreCount, autoContextListenerAttached,
@@ -435,7 +436,7 @@ export function createThreePostProcessComposer({
     get materials() {
       return { bloomDownMat: gpu?.bloomDownMat ?? null, bloomUpMat: gpu?.bloomUpMat ?? null, finalCompositeMat: gpu?.finalCompositeMat ?? null };
     },
-    setEnabled, setInteriorBlend, setInteriorPreviewRect, setViewportSize, setLutIntensity,
+    setEnabled, setInteriorBlend, setInteriorPreviewRect, setViewportSize, setAaEnabled, setLutIntensity,
     setDrsScale, setLutData, loadLutForPreset, refreshLutFromController, onContextRestored,
     attachGraphics, render, getMemoryBytes: () => memoryBytes, getDiagnostics, dispose,
   };

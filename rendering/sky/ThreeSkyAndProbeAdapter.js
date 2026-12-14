@@ -42,12 +42,13 @@ export function createThreeSkyAndProbeAdapter({
   skyOptions = {},
   probeOptions = {},
   sphereFogSystem = null,
-  cloudResolution = CLOUD_NOISE_TIERS.MOBILE_32,
+  cloudResolution = null,
   skyRadiusMeters = 420,
 } = {}) {
   const skySystem = createProceduralSkyAndClouds(skyOptions);
   const probeSystem = createEnvironmentProbeSystem(probeOptions);
-  const cloudNoiseVolume = buildProceduralCloudNoise3D(cloudResolution, { useCache: true });
+  const initialCloudRes = cloudResolution ?? skyOptions?.cloudNoiseResolution ?? CLOUD_NOISE_TIERS.PC_64;
+  let cloudNoiseVolume = buildProceduralCloudNoise3D(initialCloudRes, { useCache: true });
 
   let skyMesh = null;
   let skyGeometry = null;
@@ -217,6 +218,29 @@ export function createThreeSkyAndProbeAdapter({
     }
   }
 
+  function setCloudResolution(nextRes) {
+    if (disposed) return cloudNoiseVolume.resolution;
+    const target = Number(nextRes) >= 64 ? CLOUD_NOISE_TIERS.PC_64 : CLOUD_NOISE_TIERS.MOBILE_32;
+    if (target === cloudNoiseVolume.resolution) return target;
+    cloudNoiseVolume = buildProceduralCloudNoise3D(target, { useCache: true });
+    if (THREE && typeof THREE.Data3DTexture === 'function') {
+      const prevTex = cloudTexture3D;
+      const res = cloudNoiseVolume.resolution;
+      cloudTexture3D = new THREE.Data3DTexture(cloudNoiseVolume.data, res, res, res);
+      cloudTexture3D.format = THREE.RGBAFormat;
+      cloudTexture3D.type = THREE.UnsignedByteType;
+      cloudTexture3D.minFilter = THREE.LinearFilter;
+      cloudTexture3D.magFilter = THREE.LinearFilter;
+      cloudTexture3D.wrapS = THREE.RepeatWrapping;
+      cloudTexture3D.wrapT = THREE.RepeatWrapping;
+      cloudTexture3D.wrapR = THREE.RepeatWrapping;
+      cloudTexture3D.needsUpdate = true;
+      if (skyMaterial?.uniforms?.uCloudNoise3D) skyMaterial.uniforms.uCloudNoise3D.value = cloudTexture3D;
+      if (prevTex && typeof prevTex.dispose === 'function') prevTex.dispose();
+    }
+    return cloudNoiseVolume.resolution;
+  }
+
   function setShMode(mode) {
     if (typeof probeSystem.setShMode === 'function') {
       return probeSystem.setShMode(mode);
@@ -264,10 +288,11 @@ export function createThreeSkyAndProbeAdapter({
   return {
     skySystem,
     probeSystem,
-    cloudNoiseVolume,
+    get cloudNoiseVolume() { return cloudNoiseVolume; },
     get skyMesh() { return skyMesh; },
     get skyMaterial() { return skyMaterial; },
     getTextureUnitCount: () => SKY_AND_PROBE_TEXTURE_UNITS.TOTAL,
+    setCloudResolution,
     setShMode,
     update,
     applyOriginShift,

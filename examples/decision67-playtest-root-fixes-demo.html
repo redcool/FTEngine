@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>决策 #67 引擎底座 6 大根治实机对比（FTEngine v0.4.3.0）</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0f172a; font-family: "Segoe UI", "PingFang SC", system-ui, sans-serif; color: #e2e8f0; }
+    #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    #banner {
+      position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 30;
+      padding: 6px 14px; border-radius: 999px; background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(56, 189, 248, 0.45); font-size: 11.5px; font-family: ui-monospace, Consolas, monospace;
+      color: #e2e8f0; white-space: nowrap; pointer-events: none;
+    }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "../vendor/three/three.module.js" } }
+  </script>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="banner">FTEngine v0.4.3.0 · 初始化中...</div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { createFTGraphicsSync } from '../rendering/graphics/index.js';
+    import { createFtWorldRenderPipeline } from '../rendering/pipeline/FtWorldRenderPipeline.js';
+    import { createPhysicsWorld } from '../physics/PhysicsWorld.js';
+    import { COLLISION_LAYERS } from '../physics/core/PhysicsCoreContracts.js';
+    import { createAabbShape } from '../physics/core/CollisionShapes.js';
+    import { createSoulsCameraRig } from '../world/camera/SoulsCameraRig.js';
+    import { createRenderDebugInspectorPanel } from '../editor/RenderDebugInspectorPanel.js';
+
+    const params = new URLSearchParams(location.search);
+    const mode = params.get('mode') === 'camera' ? 'camera' : 'clouds';
+    const dpr = Math.max(1, Math.min(2, Number(params.get('dpr')) || 1));
+    const drs = Math.max(0.5, Math.min(1.0, Number(params.get('drs')) || 1.0));
+
+    const canvas = document.getElementById('stage');
+    const bannerEl = document.getElementById('banner');
+    const vw = Math.max(320, Math.trunc(window.innerWidth));
+    const vh = Math.max(240, Math.trunc(window.innerHeight));
+
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(dpr);
+    renderer.setSize(vw, vh, false);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(52, vw / vh, 0.08, 1200);
+
+    const graphics = createFTGraphicsSync({ THREE, renderer, canvas, maxWidth: vw, maxHeight: vh });
+    const pipeline = createFtWorldRenderPipeline({
+      graphics, THREE, scene, renderer, canvas,
+      viewportWidth: vw, viewportHeight: vh,
+      skyOptions: { cloudNoiseResolution: 64, cloudIntensity: 1.15, cloudDistribution: [0.24, 0.58] },
+      postProcessOptions: { msaaSamples: 4, aaEnabled: true, pixelRatio: dpr },
+    });
+    pipeline.setDrsScale(drs);
+    pipeline.profiler.hud.mount(document.body);
+
+    const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x334155, 0.95);
+    scene.add(hemiLight);
+    const sunLight = new THREE.DirectionalLight(0xfff7ed, 1.6);
+    sunLight.position.set(16, 22, 12);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(1024, 1024);
+    scene.add(sunLight);
+
+    // 地面 + 建筑围墙 + 屋顶板（同时用于展示真 EdgeLuma FXAA 锐利斜边与摄影机 4 项根治）
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(80, 80),
+      new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.85, metalness: 0.08 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    const gridMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.35 });
+    for (let i = -3; i <= 3; i += 1) {
+      const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.18, 4.6, 0.18), gridMat);
+      pylon.position.set(i * 2.2, 2.3, -4.5);
+      pylon.rotation.z = 0.22; // 细斜杆专测 MSAA + 真 EdgeLuma FXAA 抗锯齿清晰度
+      pylon.castShadow = true;
+      scene.add(pylon);
+    }
+
+    // 角色 + 面靠墙 + B01 屋顶结构
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.72, metalness: 0.18 });
+    const frontWall = new THREE.Mesh(new THREE.BoxGeometry(8.0, 3.6, 0.5), wallMat);
+    frontWall.position.set(0, 1.8, -0.70);
+    frontWall.castShadow = true; frontWall.receiveShadow = true;
+    scene.add(frontWall);
+
+    const roofSlab = new THREE.Mesh(
+      new THREE.BoxGeometry(8.5, 0.35, 8.0),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.78, metalness: 0.25 })
+    );
+    roofSlab.position.set(0, 3.78, 2.4);
+    roofSlab.castShadow = true;
+    scene.add(roofSlab);
+
+    const heroMesh = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.32, 1.05, 8, 16),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.35, metalness: 0.3 })
+    );
+    heroMesh.name = 'PlayerHero';
+    heroMesh.position.set(0, 0.88, 0);
+    heroMesh.castShadow = true;
+    scene.add(heroMesh);
+
+    const physicsWorld = createPhysicsWorld();
+    physicsWorld.addStaticCollider({
+      id: 'front_wall', shape: createAabbShape({ x: -4.0, y: 0.0, z: -0.95 }, { x: 4.0, y: 3.6, z: -0.45 }),
+      layer: COLLISION_LAYERS.CAMERA_COLLISION,
+    });
+    physicsWorld.addStaticCollider({
+      id: 'b01_roof', shape: createAabbShape({ x: -4.25, y: 3.6, z: -1.6 }, { x: 4.25, y: 3.95, z: 6.4 }),
+      layer: COLLISION_LAYERS.CAMERA_COLLISION,
+    });
+
+    const soulsRig = createSoulsCameraRig({
+      physicsWorld,
+      groundHeightSampler: () => 0.0,
+      minGroundClearanceMeters: 0.32,
+      ceilingHeightMeters: 3.6,
+    });
+
+    let debugPanel = null;
+    if (mode === 'camera') {
+      debugPanel = createRenderDebugInspectorPanel({
+        pipeline,
+        renderDebugBridge: { pipeline, scene, renderer, sunLight, hemiLight },
+        visible: true,
+      });
+      debugPanel.mount(document.body);
+      debugPanel.inspectObject(heroMesh);
+      soulsRig.setDesiredDistance(5.2);
+      soulsRig.setOrbitAngles(Math.PI + 0.18, 0.26, true);
+    } else {
+      frontWall.visible = false;
+      roofSlab.visible = false;
+      heroMesh.position.set(0, 0.88, -2.5);
+      camera.position.set(0.0, 2.1, 10.5);
+      camera.lookAt(0, 6.2, -16.0); // 广角仰视清晰展示 64³ FBM 柔云去块化 + 斜立细杆 MSAA 4×/真 EdgeLuma FXAA
+    }
+
+    let frame = 0;
+    let lastNow = performance.now();
+
+    function loop(now) {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) * 0.001));
+      lastNow = now;
+      frame += 1;
+
+      const t0 = performance.now();
+      let pose = null;
+      if (mode === 'camera') {
+        pose = soulsRig.update({ deltaSeconds: dt, targetPosition: [0, 0, 0], isInterior: true, threeCamera: camera });
+      }
+      pipeline.update(dt, { camera, playerPosition: [0, 0, 0], isInterior: false });
+      const cpuMs = performance.now() - t0;
+
+      pipeline.profiler.gpuTimer.beginFrameQuery();
+      const renderRes = pipeline.render(scene, camera);
+      pipeline.profiler.gpuTimer.endFrameQuery();
+
+      pipeline.profiler.recordCpuBreakdown({ mainMs: cpuMs, simMs: cpuMs * 0.4, physicsMs: 0.25, aiMs: 0.15, renderSubmitMs: renderRes.gpuMs || 0.5 });
+      pipeline.profiler.recordGpuStats({
+        frameMs: renderRes.gpuMs || 1.2,
+        batches: renderRes.totalDrawCalls || 12,
+        setPassCalls: 4,
+        vramEstMb: Number((pipeline.getMemoryBytes() / 1048576).toFixed(2)),
+        shadowMapSize: 1024,
+        activeParticles: 0,
+      });
+      pipeline.profiler.recordFrame(Math.max(1, dt * 1000));
+
+      if (frame === 1 || frame % 10 === 0) {
+        const compDiag = pipeline.postProcessComposer.getDiagnostics();
+        const skyDiag = pipeline.skyAndProbes.getDiagnostics();
+        const profSnap = pipeline.profiler.getSnapshot();
+        bannerEl.textContent = mode === 'camera'
+          ? `v0.4.3.0 Camera+Editor | dist=${pose?.currentDistance.toFixed(2)}m camY=${pose?.position.y.toFixed(2)}m (<3.6m & >=0.32m) | MSAA=${compDiag.msaaSamples}x FXAA=${compDiag.aaEdgeLumaEnabled ? 'ON' : 'OFF'}`
+          : `v0.4.3.0 SoftClouds64+FXAA | Cloud=${skyDiag.cloudNoiseResolution}^3 FBM | MSAA=${compDiag.msaaSamples}x FXAA=${compDiag.aaEdgeLumaEnabled ? 'ON' : 'OFF'} | rtRebuild=${compDiag.rtRebuildCount} | HUD DOMΔ=${profSnap.runtimeDomAllocations}`;
+
+        window.__v0430Demo = {
+          ready: true,
+          version: '0.4.3.0',
+          mode,
+          cloudResolution: skyDiag.cloudNoiseResolution,
+          msaaSamples: compDiag.msaaSamples,
+          aaEdgeLumaEnabled: compDiag.aaEdgeLumaEnabled,
+          rtRebuildCount: compDiag.rtRebuildCount,
+          runtimeDomAllocations: profSnap.runtimeDomAllocations,
+          gpuTimeSource: profSnap.gpu.source,
+          cameraDistance: pose ? Number(pose.currentDistance.toFixed(3)) : null,
+          cameraY: pose ? Number(pose.position.y.toFixed(3)) : null,
+          debugPanelMounted: Boolean(debugPanel?.mounted),
+        };
+      }
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
