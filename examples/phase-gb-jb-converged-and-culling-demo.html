@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+  <title>Phase G-B + J-B · 7 渲染模块收敛 FTGraphics + 千体软件遮挡剔除与 9 区块 BVH/64³ 云噪（FTEngine v0.4.1.0）</title>
+  <link rel="icon" href="data:," />
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #0d1624; color: #e2e8f0;
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    #stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+    #hud {
+      position: fixed; top: 10px; left: 10px; max-width: min(380px, calc(100vw - 20px));
+      padding: 10px 12px; border-radius: 10px;
+      background: rgba(10, 17, 30, 0.85); border: 1px solid rgba(56, 189, 248, 0.42);
+      backdrop-filter: blur(6px); font-size: 11.2px; line-height: 1.46; z-index: 10;
+    }
+    #hud h1 {
+      margin: 0 0 6px; font-size: 12.8px; color: #38bdf8;
+      display: flex; justify-content: space-between; align-items: center; gap: 6px;
+    }
+    .tag {
+      font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; padding: 1px 6px;
+      border-radius: 5px; background: rgba(52, 211, 153, 0.16);
+      border: 1px solid rgba(52, 211, 153, 0.45); color: #34d399;
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 6px; }
+    button {
+      cursor: pointer; border: 1px solid rgba(148, 163, 184, 0.35);
+      background: rgba(30, 41, 59, 0.85); color: #e2e8f0;
+      font-size: 11px; padding: 4px 7px; border-radius: 6px;
+    }
+    button.active { border-color: #38bdf8; background: rgba(14, 116, 144, 0.55); color: #fff; }
+    #metrics {
+      font-family: ui-monospace, Consolas, monospace; font-size: 10.6px; color: #cbd5e1;
+      white-space: pre-wrap; word-break: break-word;
+    }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "/vendor/three/three.module.js" } }
+  </script>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="hud">
+    <h1>
+      <span>Phase G-B/J-B · 7模块收敛 + 千体剔除</span>
+      <span class="tag">v0.4.1.0</span>
+    </h1>
+    <div class="row">
+      <button id="btnDrs">DRS: 1.00×</button>
+      <button id="btnScan">雷达扫描</button>
+      <button id="btnP1">重跑 P1-3/P1-4</button>
+      <button id="btnSoak">4轮显存+0/+0</button>
+    </div>
+    <div id="metrics">初始化 FTGraphics（7模块收敛）与 Module Worker...</div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { createEngineEventBus, createWorkerJobSystem } from '../core/index.js';
+    import { createZeroCopyJobChannel } from '../core/worker-jobs/index.js';
+    import { createFtProfiler } from '../profiler/index.js';
+    import { QUALITY_TIERS } from '../quality/index.js';
+    import { createFTGraphics } from '../rendering/graphics/index.js';
+    import { createThreePostProcessComposer } from '../rendering/post-process/ThreePostProcessComposer.js';
+    import { createSimpleBloomPass } from '../rendering/post-process/SimpleBloomPass.js';
+    import { createGtaoLitePass } from '../rendering/post-process/GtaoLitePass.js';
+    import { createToneMappingController } from '../rendering/post-process/ToneMapping.js';
+    import { mountOceanWaterToThree } from '../rendering/water/ThreeOceanWaterMounter.js';
+    import { mountBoxCloudShadowToThree, mountBoxScanToThree } from '../rendering/box-render/ThreeBoxEffectMounters.js';
+    import { createBoxScanVolume } from '../rendering/box-render/BoxScanVolume.js';
+    import { mountFoliageWindToThree } from '../rendering/foliage/ThreeFoliageWindMounter.js';
+    import { mountShellFurToThree } from '../rendering/foliage/ThreeShellFurMounter.js';
+    import { mountSsprReflectionToThree } from '../rendering/reflections/ThreeSsprMounter.js';
+
+    const params = new URLSearchParams(window.location.search);
+    const requestedDpr = Math.min(2, Math.max(1, Number(params.get('dpr')) || Math.min(2, window.devicePixelRatio || 1)));
+    let currentDrs = Math.min(1.0, Math.max(0.5, Number(params.get('drs')) || 1.0));
+    const enableShadows = params.get('shadows') !== '0';
+
+    const canvas = document.getElementById('stage');
+    const metricsEl = document.getElementById('metrics');
+    const btnDrs = document.getElementById('btnDrs');
+    const btnScan = document.getElementById('btnScan');
+    const btnP1 = document.getElementById('btnP1');
+    const btnSoak = document.getElementById('btnSoak');
+
+    const viewportW = Math.max(64, Math.round(window.innerWidth || 1280));
+    const viewportH = Math.max(64, Math.round(window.innerHeight || 800));
+    const isPortrait = viewportW < viewportH;
+
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: true });
+    renderer.setPixelRatio(requestedDpr);
+    renderer.setSize(viewportW, viewportH, false);
+    renderer.shadowMap.enabled = enableShadows;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.NoToneMapping;
+
+    const eventBus = createEngineEventBus();
+    const profiler = createFtProfiler({ canvas, renderer, attachWindow: true });
+
+    // 1. 单一共享 FTGraphics 门面同时驱动全部 7 个收敛渲染模块
+    const gfx = await createFTGraphics({
+      THREE, renderer, canvas, eventBus, profiler,
+      maxWidth: viewportW, maxHeight: viewportH,
+      deviceProfile: { isMobile: isPortrait, isIos: false },
+    });
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x6c96bd);
+    scene.fog = new THREE.FogExp2(0x6c96bd, 0.0085);
+
+    const camera = new THREE.PerspectiveCamera(isPortrait ? 58 : 50, viewportW / viewportH, 0.1, 240);
+    camera.position.set(0, isPortrait ? 19.5 : 14.5, isPortrait ? 31.0 : 23.0);
+    camera.lookAt(0, 1.5, -4);
+
+    const sun = new THREE.DirectionalLight(0xfff4de, 2.5);
+    sun.position.set(16, 24, 14);
+    sun.castShadow = enableShadows;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.near = 2; sun.shadow.camera.far = 70;
+    sun.shadow.camera.left = -22; sun.shadow.camera.right = 22;
+    sun.shadow.camera.top = 22; sun.shadow.camera.bottom = -22;
+    scene.add(sun);
+    scene.add(new THREE.HemisphereLight(0xbbe0ff, 0x3b4d5e, 1.15));
+
+    // 地坪 + 遮挡地堡墙（P1-4 软件遮挡剔除实体遮挡体）
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(46, 46),
+      new THREE.MeshStandardMaterial({ color: 0x566473, roughness: 0.82, metalness: 0.08 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    const occluderWall = new THREE.Mesh(
+      new THREE.BoxGeometry(10.5, 4.8, 1.6),
+      new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.65, metalness: 0.25 })
+    );
+    occluderWall.position.set(-4.5, 2.4, -2.5);
+    occluderWall.castShadow = true;
+    occluderWall.receiveShadow = true;
+    scene.add(occluderWall);
+
+    // 2. 7 大渲染模块统一注入共享 FTGraphics
+    const bloomPass = createSimpleBloomPass({ qualityTier: QUALITY_TIERS.HIGH, maxWidth: viewportW, maxHeight: viewportH });
+    const gtaoPass = createGtaoLitePass({ qualityTier: QUALITY_TIERS.HIGH, maxWidth: viewportW, maxHeight: viewportH });
+    const toneCtrl = createToneMappingController();
+    const composer = createThreePostProcessComposer({
+      THREE, renderer, graphics: gfx, maxWidth: viewportW, maxHeight: viewportH,
+      simpleBloomPass: bloomPass, gtaoLitePass: gtaoPass, toneMapping: toneCtrl,
+    });
+    composer.setDrsScale(currentDrs);
+
+    const oceanMounter = mountOceanWaterToThree({
+      THREE, scene, graphics: gfx, resolution: 16, layerCount: 16, planeSize: [46, 14], segments: [24, 10],
+      position: [0, 0.12, -16.5], commercialMode: 'no-commercial',
+    });
+    const cloudShadowMounter = mountBoxCloudShadowToThree({ THREE, scene, graphics: gfx, areaSize: [44, 44], position: [0, 0.05, 0] });
+    const scanVolume = createBoxScanVolume({ maxRadius: 20, expansionSpeed: 11 });
+    const boxScanMounter = mountBoxScanToThree({ THREE, scene, graphics: gfx, boxScanVolume: scanVolume, maxRadius: 20, position: [0, 0.11, 0] });
+    boxScanMounter.triggerPulse();
+    const foliageMounter = mountFoliageWindToThree({ THREE, scene, graphics: gfx, instanceCount: 360, areaSize: [14, 14], position: [8.5, 0.0, 2.0] });
+    const shellFurMounter = mountShellFurToThree({ THREE, scene, graphics: gfx, position: [6.5, 1.35, -3.5], radius: 1.05, shellLayers: 4 });
+    const ssprMounter = mountSsprReflectionToThree({ THREE, scene, graphics: gfx, position: [6.0, 0.09, -9.5], width: 8.5, height: 5.5 });
+
+    // 3. 1,000 体 1-DC InstancedMesh（由真 Module Worker P1-4 软件视锥+深度缓冲剔除驱动）
+    const TOTAL_INSTANCES = 1000;
+    const crateGeo = new THREE.BoxGeometry(0.46, 0.52, 0.46);
+    const crateMat = new THREE.MeshStandardMaterial({ color: 0xe59a38, roughness: 0.45, metalness: 0.22 });
+    const crowdMesh = new THREE.InstancedMesh(crateGeo, crateMat, TOTAL_INSTANCES);
+    crowdMesh.castShadow = true;
+    crowdMesh.receiveShadow = true;
+    scene.add(crowdMesh);
+
+    const spherePositions = new Float32Array(TOTAL_INSTANCES * 4);
+    for (let i = 0; i < TOTAL_INSTANCES; i += 1) {
+      const col = i % 40;
+      const row = Math.floor(i / 40);
+      const x = -15.5 + col * 0.78;
+      const z = -12.5 + row * 0.92;
+      const y = 0.28 + ((i * 7) % 5) * 0.06;
+      spherePositions[i * 4] = x;
+      spherePositions[i * 4 + 1] = y;
+      spherePositions[i * 4 + 2] = z;
+      spherePositions[i * 4 + 3] = 0.35;
+    }
+
+    // 4. 真实 Chromium Module Worker 跑通 P1-3（9 区块 BVH + 64³ 1 MiB 云噪）与 P1-4（千体剔除 Ping-Pong）
+    const workerSys = createWorkerJobSystem({ maxWorkers: 2, isMobile: isPortrait });
+    const jobChannel = createZeroCopyJobChannel({ workerJobSystem: workerSys });
+    const cullPingPong = jobChannel.createSoftwareCullPingPong({ maxInstances: TOTAL_INSTANCES });
+
+    const frustumObj = new THREE.Frustum();
+    const vpMat = new THREE.Matrix4();
+    const frustumPlanesArr = new Float32Array(24);
+    const dummyMat = new THREE.Matrix4();
+    const dummyPos = new THREE.Vector3();
+    const dummyQuat = new THREE.Quaternion();
+    const dummyScale = new THREE.Vector3(1, 1, 1);
+
+    let bvh9ChunksTotalNodes = 0;
+    let bvh9Ms = 0;
+    let cloud64Bytes = 0;
+    let cloud64Ms = 0;
+    let lastCullStats = { visibleCount: TOTAL_INSTANCES, frustumCulledCount: 0, occlusionCulledCount: 0 };
+    let soakDelta = { geometriesDelta: 0, texturesDelta: 0, rounds: 0 };
+    const mainFrameSamples = [];
+
+    // 预生成地堡遮挡墙在 128×64 软光栅深度图中的遮挡区域
+    const depthTemplate = new Float32Array(128 * 64);
+    depthTemplate.fill(1.0);
+    for (let py = 20; py < 46; py += 1) {
+      for (let px = 30; px < 62; px += 1) depthTemplate[py * 128 + px] = 0.89;
+    }
+
+    async function runP13Workload() {
+      const t0 = performance.now();
+      bvh9ChunksTotalNodes = 0;
+      for (let cz = -1; cz <= 1; cz += 1) {
+        for (let cx = -1; cx <= 1; cx += 1) {
+          const primCount = 128;
+          const bb = workerSys.bufferPool.acquire(primCount * 24);
+          const f = new Float32Array(bb, 0, primCount * 6);
+          for (let i = 0; i < primCount; i += 1) {
+            const x = cx * 100 + (i % 16) * 5;
+            const z = cz * 100 + Math.floor(i / 16) * 5;
+            f[i * 6] = x; f[i * 6 + 1] = 0; f[i * 6 + 2] = z;
+            f[i * 6 + 3] = x + 2; f[i * 6 + 4] = 3; f[i * 6 + 5] = z + 2;
+          }
+          const res = await jobChannel.dispatchSahBvhBuild({ primBoundsView: new Float32Array(bb), primCount, chunkKey: `c_${cx}_${cz}` });
+          bvh9ChunksTotalNodes += res.nodeCount;
+          jobChannel.releaseBufferSafely(res.bvhNodesBuf);
+          jobChannel.releaseBufferSafely(res.primOrderBuf);
+          jobChannel.releaseBufferSafely(res.returnedBoundsBuf);
+        }
+      }
+      bvh9Ms = Number((performance.now() - t0).toFixed(2));
+
+      const t1 = performance.now();
+      const nBuf = workerSys.bufferPool.acquire(64 * 64 * 64 * 4);
+      const cRes = await jobChannel.dispatchCloudNoise64({ resolution: 64, noiseOutBuffer: nBuf });
+      cloud64Bytes = cRes.byteLength;
+      jobChannel.releaseBufferSafely(cRes.noiseOutBuf);
+      cloud64Ms = Number((performance.now() - t1).toFixed(2));
+    }
+
+    async function runP14CullRounds(rounds = 64) {
+      camera.updateMatrixWorld();
+      vpMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      frustumObj.setFromProjectionMatrix(vpMat);
+      for (let p = 0; p < 6; p += 1) {
+        const pl = frustumObj.planes[p];
+        frustumPlanesArr[p * 4] = pl.normal.x;
+        frustumPlanesArr[p * 4 + 1] = pl.normal.y;
+        frustumPlanesArr[p * 4 + 2] = pl.normal.z;
+        frustumPlanesArr[p * 4 + 3] = pl.constant;
+      }
+
+      for (let r = 0; r < rounds; r += 1) {
+        const bBuf = workerSys.bufferPool.acquire(TOTAL_INSTANCES * 16);
+        new Float32Array(bBuf).set(spherePositions);
+        const dBuf = workerSys.bufferPool.acquire(128 * 64 * 4);
+        new Float32Array(dBuf).set(depthTemplate);
+        const res = await cullPingPong.dispatchCull({
+          instanceBoundsView: new Float32Array(bBuf), instanceCount: TOTAL_INSTANCES,
+          frustumPlanes: Array.from(frustumPlanesArr), viewProjMatrix: Array.from(vpMat.elements),
+          occluderDepthView: new Float32Array(dBuf), depthWidth: 128, depthHeight: 64,
+        });
+        if (res.swapped) {
+          lastCullStats = { visibleCount: res.visibleCount, frustumCulledCount: res.frustumCulledCount, occlusionCulledCount: res.occlusionCulledCount };
+        }
+        jobChannel.releaseBufferSafely(res.returnedBoundsBuf);
+        jobChannel.releaseBufferSafely(res.returnedDepthBuf);
+      }
+
+      // 将可见实例紧凑写入 1-DC InstancedMesh
+      const bits = cullPingPong.frontBits;
+      let visWrite = 0;
+      for (let i = 0; i < TOTAL_INSTANCES; i += 1) {
+        if (bits && ((bits[i >>> 5] >>> (i & 31)) & 1) === 0) continue;
+        dummyPos.set(spherePositions[i * 4], spherePositions[i * 4 + 1], spherePositions[i * 4 + 2]);
+        dummyMat.compose(dummyPos, dummyQuat, dummyScale);
+        crowdMesh.setMatrixAt(visWrite++, dummyMat);
+      }
+      crowdMesh.count = visWrite;
+      crowdMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    function runFourRoundSoak() {
+      const g0 = renderer.info.memory.geometries;
+      const t0 = renderer.info.memory.textures;
+      for (let r = 0; r < 4; r += 1) {
+        oceanMounter.setEnabled(false); shellFurMounter.setEnabled(false); ssprMounter.setEnabled(false);
+        oceanMounter.setEnabled(true); shellFurMounter.setEnabled(true); ssprMounter.setEnabled(true);
+      }
+      soakDelta = {
+        geometriesDelta: renderer.info.memory.geometries - g0,
+        texturesDelta: renderer.info.memory.textures - t0,
+        rounds: 4,
+      };
+    }
+
+    await runP13Workload();
+    await runP14CullRounds(64);
+    runFourRoundSoak();
+
+    btnDrs.textContent = `DRS: ${currentDrs.toFixed(2)}×`;
+    btnDrs.classList.toggle('active', currentDrs < 1.0);
+    btnDrs.onclick = () => {
+      currentDrs = currentDrs < 0.9 ? 1.0 : 0.75;
+      composer.setDrsScale(currentDrs);
+      btnDrs.textContent = `DRS: ${currentDrs.toFixed(2)}×`;
+      btnDrs.classList.toggle('active', currentDrs < 1.0);
+    };
+    btnScan.onclick = () => boxScanMounter.triggerPulse();
+    btnP1.onclick = async () => { await runP13Workload(); await runP14CullRounds(15); };
+    btnSoak.onclick = () => runFourRoundSoak();
+
+    let frameCount = 0;
+    let lastNow = performance.now();
+
+    function computeP95(arr) {
+      if (arr.length === 0) return 0;
+      const sorted = [...arr].sort((a, b) => a - b);
+      return Number(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))].toFixed(3));
+    }
+
+    function loop(now) {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) * 0.001));
+      lastNow = now;
+      frameCount += 1;
+
+      const tCpu0 = performance.now();
+      oceanMounter.update(dt);
+      cloudShadowMounter.update(dt, { isInterior: false });
+      boxScanMounter.update(dt, { loopPulse: true });
+      foliageMounter.update(dt, { tramplePosition: [8.5 + Math.sin(now * 0.0015) * 2.5, 0, 2.0] });
+      shellFurMounter.update(dt);
+      ssprMounter.update(dt, { drsScale: currentDrs });
+      const cpuUpdateMs = performance.now() - tCpu0;
+      mainFrameSamples.push(cpuUpdateMs);
+      if (mainFrameSamples.length > 60) mainFrameSamples.shift();
+
+      const compMetrics = composer.render(scene, camera);
+      profiler.recordFrame(dt * 1000);
+
+      if (frameCount === 1 || frameCount % 12 === 0) {
+        const wDiag = workerSys.getDiagnostics();
+        const jDiag = jobChannel.getDiagnostics();
+        const p95Ms = computeP95(mainFrameSamples);
+        metricsEl.textContent = [
+          `FTGraphics: 7/7 收敛 | render=${gfx.renderBackend} | compute=${gfx.computeBackend}`,
+          `Viewport: ${viewportW}x${viewportH} DPR=${requestedDpr} DRS=${currentDrs.toFixed(2)}x -> ${compMetrics.baseViewport.width}x${compMetrics.baseViewport.height}`,
+          `PostComposer: rtRebuild=${compMetrics.rtRebuildCount} | DC=${compMetrics.totalDrawCalls} (scene=${compMetrics.sceneDrawCalls})`,
+          `Worker: ${wDiag.workerMode}(n=${wDiag.workerCount}) | copiedBytes=${jDiag.copiedBytes} | reuse=${(jDiag.poolReuseRate * 100).toFixed(1)}%`,
+          `P1-3: 9-Chunk BVH(${bvh9ChunksTotalNodes}n, ${bvh9Ms}ms) | 64^3 Cloud(${(cloud64Bytes / 1048576).toFixed(1)}MiB, ${cloud64Ms}ms)`,
+          `P1-4(1000): vis=${lastCullStats.visibleCount} occ=${lastCullStats.occlusionCulledCount} frus=${lastCullStats.frustumCulledCount} | p95=${p95Ms}ms`,
+          `Soak 4R: geo=${soakDelta.geometriesDelta >= 0 ? '+' : ''}${soakDelta.geometriesDelta} tex=${soakDelta.texturesDelta >= 0 ? '+' : ''}${soakDelta.texturesDelta}`,
+        ].join('\n');
+
+        window.__v0410Demo = {
+          ready: true,
+          version: gfx.version,
+          convergedModules: 7,
+          renderBackend: gfx.renderBackend,
+          computeBackend: gfx.computeBackend,
+          workerMode: wDiag.workerMode,
+          workerCount: wDiag.workerCount,
+          copiedBytes: jDiag.copiedBytes,
+          poolReuseRate: jDiag.poolReuseRate,
+          bvh9ChunksTotalNodes,
+          cloud64Bytes,
+          cullStats: { ...lastCullStats },
+          mainThreadP95Ms: p95Ms,
+          rtRebuildCount: compMetrics.rtRebuildCount,
+          sceneDrawCalls: compMetrics.sceneDrawCalls,
+          totalDrawCalls: compMetrics.totalDrawCalls,
+          soakDelta,
+          viewport: { width: viewportW, height: viewportH, dpr: requestedDpr, drs: currentDrs },
+          baseViewport: { ...compMetrics.baseViewport },
+        };
+      }
+      requestAnimationFrame(loop);
+    }
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

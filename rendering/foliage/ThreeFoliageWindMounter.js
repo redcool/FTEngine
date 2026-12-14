@@ -1,7 +1,10 @@
-// ThreeFoliageWindMounter.js — L2 植被域真 Three.js 1-DC InstancedMesh 草浪风摆 + 角色踩草弯折薄挂载器（FTEngine v0.3.3.0 · R1-DEF-08 · SPEC-ENG-KISS-001 <= 350L）。
+// ThreeFoliageWindMounter.js — L2 植被域真 Three.js 1-DC InstancedMesh 草浪风摆 + 角色踩草弯折薄挂载器（FTEngine v0.4.1.0 · Phase G-B 收敛 FTGraphics <= 350L）。
 // 核心纪律：
 //   1. 全片草丛严格 1 DrawCall（THREE.InstancedMesh），GPU 顶点着色器直算 SmoothTriangleWave 宏观草浪与角色踩草径向倒伏弯折；
-//   2. 严守零 DOM、零硬件 AdditiveBlending、enabled: false 时 0 VRAM / 0 DC、±100m 原点漂移零跳跃与 4 轮挂载/销毁显存 +0/+0。
+//   2. 统一消费 FTGraphics（支持可选注入 graphics，未传时 createFTGraphicsSync 零破坏兜底），0 硬件 AdditiveBlending、enabled: false 时 0 VRAM / 0 DC、±100m 漂移与 4 轮 +0/+0。
+
+import { SAFE_BLEND_INTENTS } from '../common/GpuTextureAndBufferTools.js';
+import { createFTGraphicsSync } from '../graphics/FtGraphicsContext.js';
 
 export const THREE_GLSL3_FOLIAGE_GRASS_VERT = /* glsl */ `
 uniform float uTime;
@@ -130,8 +133,10 @@ function makeColor(THREE, hex) {
 export function mountFoliageWindToThree({
   THREE,
   scene = null,
+  graphics = null,
   foliageSystem = null,
   enabled = true,
+  deviceProfile = null,
   instanceCount = 900,
   areaSize = [24, 24],
   position = [0, 0, 0],
@@ -159,6 +164,9 @@ export function mountFoliageWindToThree({
   let geometry = null;
   let material = null;
   let disposed = false;
+  const ownsGraphics = !graphics;
+  const gfx = graphics || createFTGraphicsSync({ THREE, deviceProfile });
+  const blendPolicy = gfx.resolveBlending(SAFE_BLEND_INTENTS.COLD_IRON_OPAQUE, { deviceProfile });
 
   function allocateGpu() {
     if (mesh || disposed || !active) return;
@@ -168,7 +176,8 @@ export function mountFoliageWindToThree({
       ...glslOpt,
       side: THREE.DoubleSide ?? 2,
       transparent: false,
-      depthWrite: true,
+      depthWrite: blendPolicy.depthWrite,
+      blending: blendPolicy.blending,
       uniforms: {
         uTime: { value: 0 },
         uWindDir: { value: makeVec2(THREE, windDir[0] ?? 0.85, windDir[1] ?? 0.52) },
@@ -284,6 +293,7 @@ export function mountFoliageWindToThree({
     if (disposed) return;
     teardownGpu();
     active = false;
+    if (ownsGraphics) gfx.dispose();
     disposed = true;
   }
 
@@ -291,12 +301,15 @@ export function mountFoliageWindToThree({
   return {
     get mesh() { return mesh; },
     get enabled() { return active; },
+    get graphics() { return gfx; },
     setEnabled,
     update,
     applyOriginShift,
     getMemoryBytes: () => (active && mesh ? instanceBytes : 0),
     getDiagnostics: () => ({
       mounterName: 'ThreeFoliageWindMounter',
+      usesFtGraphics: true,
+      renderBackend: gfx.renderBackend,
       enabled: active,
       instanceCount: active ? count : 0,
       usesInstancedMesh: Boolean(mesh && typeof THREE.InstancedMesh === 'function'),

@@ -5,6 +5,8 @@
 //   3. 严守零 DOM、零硬件 AdditiveBlending、enabled: false 严格 0 VRAM / 0 DC、±100m 漂移与 4 轮挂载/销毁显存 +0/+0。
 
 import { QUALITY_TIERS } from '../../quality/QualityContracts.js';
+import { SAFE_BLEND_INTENTS } from '../common/GpuTextureAndBufferTools.js';
+import { createFTGraphicsSync } from '../graphics/FtGraphicsContext.js';
 import {
   SSPR_DEFAULT_HORIZONTAL_WATER_PLANE,
   SSPR_MODES,
@@ -109,8 +111,10 @@ function makeVec3(THREE, x, y, z) {
 export function mountSsprReflectionToThree({
   THREE = null,
   scene = null,
+  graphics = null,
   enabled = true,
   backend = 'webgl2',
+  deviceProfile = null,
   qualityTier = QUALITY_TIERS.HIGH,
   plane = SSPR_DEFAULT_HORIZONTAL_WATER_PLANE,
   width = 8.0,
@@ -127,7 +131,12 @@ export function mountSsprReflectionToThree({
   groundBounceColor = [0.22, 0.19, 0.16],
 } = {}) {
   let isEnabled = Boolean(enabled);
-  const resolvedBackend = String(backend || 'webgl2').toLowerCase() === 'webgpu' ? 'webgpu' : 'webgl2';
+  const ownsGraphics = !graphics;
+  const gfx = graphics || createFTGraphicsSync({ THREE, preferredBackend: backend, deviceProfile });
+  const blendPolicy = gfx.resolveBlending(SAFE_BLEND_INTENTS.ALPHA, { deviceProfile });
+  const resolvedBackend = graphics
+    ? (gfx.computeBackend === 'webgpu' ? 'webgpu' : 'webgl2')
+    : (String(backend || 'webgl2').toLowerCase() === 'webgpu' ? 'webgpu' : 'webgl2');
   let currentPlane = normalizeReflectionPlane(plane);
   const pos = [Number(position?.[0]) || 0, Number(position?.[1]) || 0, Number(position?.[2]) || 0];
   const bMin = [Number(boxMin?.[0]) || -18, Number(boxMin?.[1]) || -2, Number(boxMin?.[2]) || -18];
@@ -136,6 +145,7 @@ export function mountSsprReflectionToThree({
   const ssprPass = createSsprPlanarReflectionPass({
     enabled: isEnabled,
     backend: resolvedBackend,
+    graphics: gfx,
     qualityTier,
     plane: currentPlane,
   });
@@ -168,6 +178,8 @@ export function mountSsprReflectionToThree({
       ...(THREE.GLSL3 ? { glslVersion: THREE.GLSL3 } : {}),
       transparent: true,
       depthWrite: false,
+      blending: blendPolicy.blending,
+      premultipliedAlpha: blendPolicy.premultipliedAlpha,
       side: THREE.DoubleSide !== undefined ? THREE.DoubleSide : THREE.FrontSide,
       uniforms: {
         uTime: { value: elapsed },
@@ -278,6 +290,9 @@ export function mountSsprReflectionToThree({
   function getDiagnostics() {
     return {
       mounterName: 'ThreeSsprMounter',
+      usesFtGraphics: true,
+      renderBackend: gfx.renderBackend,
+      computeBackend: gfx.computeBackend,
       enabled: isEnabled,
       mounted: Boolean(mesh),
       backend: resolvedBackend,
@@ -299,11 +314,13 @@ export function mountSsprReflectionToThree({
     if (disposed) return;
     teardownGpu();
     ssprPass?.dispose?.();
+    if (ownsGraphics) gfx.dispose();
     disposed = true;
   }
 
   return {
     ssprPass,
+    get graphics() { return gfx; },
     get mesh() { return mesh; },
     get material() { return material; },
     setEnabled,

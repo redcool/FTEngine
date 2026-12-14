@@ -10,12 +10,9 @@
 import { QUALITY_TIERS } from '../../quality/QualityContracts.js';
 import { clampScalar } from '../../core/NumericGuards.js';
 import { computeDrsSubrectLayout } from '../common/DrsViewportAndUvMath.js';
-import {
-  computeDispatchDimensions,
-  createComputeKernelRegistry,
-  dispatchComputeOrFallback,
-} from '../common/ComputeShaderTools.js';
+import { computeDispatchDimensions } from '../common/ComputeShaderTools.js';
 import { composeShaderSource } from '../common/ShaderLibTools.js';
+import { createFTGraphicsSync } from '../graphics/FtGraphicsContext.js';
 
 export const SSPR_MODES = Object.freeze({
   WEBGPU_ARBITRARY_PLANE: 'webgpu_arbitrary_plane',
@@ -326,24 +323,31 @@ export function createSsprPlanarReflectionPass({
   environmentProbeSystem = null,
   renderTargetFactory = null,
   gpuDevice = null,
+  graphics = null,
 } = {}) {
   const maxW = Math.max(64, Math.trunc(Number(maxWidth) || 1920));
   const maxH = Math.max(64, Math.trunc(Number(maxHeight) || 1080));
   let curBaseW = Math.max(1, Math.min(maxW, Math.trunc(Number(baseWidth) || maxW)));
   let curBaseH = Math.max(1, Math.min(maxH, Math.trunc(Number(baseHeight) || maxH)));
+  const ownsGraphics = !graphics;
+  const gfx = graphics || createFTGraphicsSync({
+    gpuDevice,
+    preferredBackend: backend === 'webgpu' ? 'webgpu' : 'webgl2',
+    maxWidth: maxW,
+    maxHeight: maxH,
+  });
   let activeBackend = backend === 'webgpu' ? 'webgpu' : 'webgl2';
   let passEnabled = Boolean(enabled);
   let activeTier = qualityTier || QUALITY_TIERS.HIGH;
   let currentDrsScale = clamp(Number(drsScale) || 1.0, 0.5, 1.0);
   let curHoleFillSteps = clamp(Math.trunc(Number(holeFillSteps) || 3), 2, 3);
   let probeSystem = environmentProbeSystem || null;
-  const computeRegistry = createComputeKernelRegistry(gpuDevice, {
-    backend: activeBackend,
-    labelPrefix: 'sspr',
-  });
   const dispatchScratch = {
     mode: 'skipped',
+    computeBackend: gfx.computeBackend,
     skipped: false,
+    fallbackReason: null,
+    batched: false,
     workgroupsX: 0,
     workgroupsY: 0,
     workgroupsZ: 0,
@@ -412,7 +416,7 @@ export function createSsprPlanarReflectionPass({
 
   function setBackend(nextBackend, nextDevice = undefined) {
     activeBackend = nextBackend === 'webgpu' ? 'webgpu' : 'webgl2';
-    computeRegistry.setBackend(activeBackend, nextDevice);
+    if (nextDevice !== undefined) gfx.setGpuDevice(nextDevice);
     if (activeBackend === 'webgpu') ensureWebGpuAllocationOnce();
     return getDiagnostics();
   }
@@ -522,9 +526,8 @@ export function createSsprPlanarReflectionPass({
     const activePlanes = [...planes.values()].filter((p) => p.enabled);
 
     if (forceCpuFallback || activePlanes.length === 0) {
-      // 经 ComputeShaderTools 统一透明降级至 Box-Projected IBL（零 Compute 报错、零额外 Pass）
-      const fallbackDispatch = dispatchComputeOrFallback(
-        computeRegistry,
+      // 经 FTGraphics 统一透明降级至 Box-Projected IBL（零 Compute 报错、零额外 Pass）
+      const fallbackDispatch = gfx.dispatchCompute(
         {
           kernelId: 'sspr_hash_clear',
           wgsl: WGSL_SSPR_HASH_CLEAR,
@@ -553,60 +556,34 @@ export function createSsprPlanarReflectionPass({
     let actualGpuDispatches = 0;
     let lastFallbackReason = null;
     const dispatchDims = [layout.viewport.width, layout.viewport.height, 1];
-    // 单 GPUComputePassEncoder 合批：同一帧内所有平面的 Clear/Project/Resolve 共享单一 Compute Pass 零重复开关
-    const startedBatch = Boolean(commandEncoder && computeRegistry.beginComputeBatch(commandEncoder, 'sspr_3stage_batch'));
+    // 经 FTGraphics 单 GPUComputePassEncoder 合批：同帧多平面 Clear/Project/Resolve 共享单一 Compute Pass
+    const startedBatch = Boolean(commandEncoder && gfx.beginComputeBatch(commandEncoder, 'sspr_3stage_batch'));
     try {
       for (let i = 0; i < activePlanes.length; i += 1) {
-        const clearRes = dispatchComputeOrFallback(
-          computeRegistry,
-          {
-            kernelId: 'sspr_hash_clear',
-            wgsl: WGSL_SSPR_HASH_CLEAR,
-            entryPoint: 'csHashClear',
-            workgroupSize: [8, 8, 1],
-            dispatchCount: dispatchDims,
-            commandEncoder,
-          },
-          dispatchScratch
-        );
-        if (!clearRes.skipped) dispatches += 1;
-        if (clearRes.mode === 'webgpu') actualGpuDispatches += 1;
-        else if (clearRes.fallbackReason) lastFallbackReason = clearRes.fallbackReason;
-
-        const projectRes = dispatchComputeOrFallback(
-          computeRegistry,
-          {
-            kernelId: 'sspr_hash_project',
-            wgsl: WGSL_SSPR_HASH_PROJECT,
-            entryPoint: 'csHashProject',
-            workgroupSize: [8, 8, 1],
-            dispatchCount: dispatchDims,
-            commandEncoder,
-          },
-          dispatchScratch
-        );
-        if (!projectRes.skipped) dispatches += 1;
-        if (projectRes.mode === 'webgpu') actualGpuDispatches += 1;
-        else if (projectRes.fallbackReason) lastFallbackReason = projectRes.fallbackReason;
-
-        const resolveRes = dispatchComputeOrFallback(
-          computeRegistry,
-          {
-            kernelId: 'sspr_hash_resolve',
-            wgsl: WGSL_SSPR_HASH_RESOLVE,
-            entryPoint: 'csHashResolve',
-            workgroupSize: [8, 8, 1],
-            dispatchCount: dispatchDims,
-            commandEncoder,
-          },
-          dispatchScratch
-        );
-        if (!resolveRes.skipped) dispatches += 1;
-        if (resolveRes.mode === 'webgpu') actualGpuDispatches += 1;
-        else if (resolveRes.fallbackReason) lastFallbackReason = resolveRes.fallbackReason;
+        const stages = [
+          ['sspr_hash_clear', WGSL_SSPR_HASH_CLEAR, 'csHashClear'],
+          ['sspr_hash_project', WGSL_SSPR_HASH_PROJECT, 'csHashProject'],
+          ['sspr_hash_resolve', WGSL_SSPR_HASH_RESOLVE, 'csHashResolve'],
+        ];
+        for (let s = 0; s < stages.length; s += 1) {
+          const res = gfx.dispatchCompute(
+            {
+              kernelId: stages[s][0],
+              wgsl: stages[s][1],
+              entryPoint: stages[s][2],
+              workgroupSize: [8, 8, 1],
+              dispatchCount: dispatchDims,
+              commandEncoder,
+            },
+            dispatchScratch
+          );
+          if (!res.skipped) dispatches += 1;
+          if (res.mode === 'webgpu') actualGpuDispatches += 1;
+          else if (res.fallbackReason) lastFallbackReason = res.fallbackReason;
+        }
       }
     } finally {
-      if (startedBatch) computeRegistry.endComputeBatch();
+      if (startedBatch) gfx.endComputeBatch();
     }
 
     lastPassMs =
@@ -646,7 +623,9 @@ export function createSsprPlanarReflectionPass({
         ? 0
         : (preallocatedRt?.byteLength || 0) + hashBufferByteLength;
     return {
+      usesFtGraphics: true,
       backend: activeBackend,
+      computeBackend: gfx.computeBackend,
       qualityTier: activeTier,
       ssprMode: mode,
       usesComputeAtomicMin: mode === SSPR_MODES.WEBGPU_ARBITRARY_PLANE,
@@ -672,7 +651,7 @@ export function createSsprPlanarReflectionPass({
   function dispose() {
     if (disposed) return;
     disposed = true;
-    computeRegistry.dispose();
+    if (ownsGraphics) gfx.dispose();
     if (preallocatedRt && typeof preallocatedRt.dispose === 'function') {
       preallocatedRt.dispose();
     }
@@ -681,6 +660,7 @@ export function createSsprPlanarReflectionPass({
   }
 
   return {
+    get graphics() { return gfx; },
     setEnabled,
     setBackend,
     setQualityTier,
@@ -694,7 +674,7 @@ export function createSsprPlanarReflectionPass({
     evaluateBoxProjectedIblFallback,
     execute,
     onContextRestored,
-    getComputeStats: () => computeRegistry.getStats(),
+    getComputeStats: () => gfx.getDiagnostics().computeAndBatch.kernelRegistry,
     getDiagnostics,
     dispose,
     shaders: {

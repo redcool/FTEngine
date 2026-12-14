@@ -28,22 +28,14 @@ export function assertOwnedZeroCopyView(viewOrBuffer, label = 'buffer') {
 
 function createCappedFallbackPool(maxSingleBytes, maxTotalBytes) {
   const buckets = new Map();
-  let acquiredCount = 0;
-  let recycledCount = 0;
-  let allocatedCount = 0;
-  let pooledBytes = 0;
-  let oversizedBypassCount = 0;
-
+  let acquiredCount = 0; let recycledCount = 0; let allocatedCount = 0;
+  let pooledBytes = 0; let oversizedBypassCount = 0;
   return {
     acquire(byteLength) {
       const size = Math.max(16, Math.ceil(Number(byteLength) || 16));
       acquiredCount += 1;
       const list = buckets.get(size);
-      if (list && list.length > 0) {
-        recycledCount += 1;
-        pooledBytes = Math.max(0, pooledBytes - size);
-        return list.pop();
-      }
+      if (list && list.length > 0) { recycledCount += 1; pooledBytes = Math.max(0, pooledBytes - size); return list.pop(); }
       allocatedCount += 1;
       return new ArrayBuffer(size);
     },
@@ -55,42 +47,32 @@ function createCappedFallbackPool(maxSingleBytes, maxTotalBytes) {
       let list = buckets.get(size);
       if (!list) { list = []; buckets.set(size, list); }
       if (list.length >= 16) return false;
-      list.push(buffer);
-      pooledBytes += size;
-      return true;
+      list.push(buffer); pooledBytes += size; return true;
     },
     clear() { buckets.clear(); pooledBytes = 0; },
     getStats() {
       let pooledBuffers = 0;
       for (const list of buckets.values()) pooledBuffers += list.length;
-      return {
-        acquiredCount, recycledCount, allocatedCount, pooledBuffers, pooledBytes,
-        oversizedBypassCount, maxSingleBufferBytes: maxSingleBytes, maxTotalPoolBytes: maxTotalBytes,
-      };
+      return { acquiredCount, recycledCount, allocatedCount, pooledBuffers, pooledBytes, oversizedBypassCount, maxSingleBufferBytes: maxSingleBytes, maxTotalPoolBytes: maxTotalBytes };
     },
   };
 }
 
 function makeDefaultAbortToken() {
-  let aborted = false;
-  let reason = null;
-  const listeners = new Set();
+  let aborted = false; let reason = null; const listeners = new Set();
   return {
     get aborted() { return aborted; },
     get reason() { return reason; },
     abort(r = 'stale') {
       if (aborted) return false;
-      aborted = true;
-      reason = String(r || 'stale');
+      aborted = true; reason = String(r || 'stale');
       for (const fn of listeners) { try { fn(reason); } catch {} }
-      listeners.clear();
-      return true;
+      listeners.clear(); return true;
     },
     onAbort(fn) {
       if (typeof fn !== 'function') return () => {};
       if (aborted) { fn(reason); return () => {}; }
-      listeners.add(fn);
-      return () => listeners.delete(fn);
+      listeners.add(fn); return () => listeners.delete(fn);
     },
   };
 }
@@ -110,16 +92,10 @@ export function createZeroCopyJobChannel({
   const inFlightAbortTokens = new Set();
 
   let commercialBlocked = Boolean(noCommercialMode);
-  let originShiftEpoch = 0;
-  let generationId = 1;
-  let dispatchedJobs = 0;
-  let copiedBytes = 0;
-  let verifiedZeroCopyTransfers = 0;
-  let oversizedBypassCount = 0;
-  let staleDiscards = 0;
-  let buffersReturnedOnDiscard = 0;
-  let noCommercialShortCircuits = 0;
-  let dirtyRectCoalescedCount = 0;
+  let originShiftEpoch = 0; let generationId = 1;
+  let dispatchedJobs = 0; let copiedBytes = 0; let verifiedZeroCopyTransfers = 0;
+  let oversizedBypassCount = 0; let staleDiscards = 0; let buffersReturnedOnDiscard = 0;
+  let noCommercialShortCircuits = 0; let dirtyRectCoalescedCount = 0;
   let pendingDirtyRect = null;
 
   function releaseBufferSafely(buf) {
@@ -136,6 +112,9 @@ export function createZeroCopyJobChannel({
     const candidates = [
       res.packedLevelsBuf, res.returnedRawBuffer, res.flowOutBuf,
       res.returnedCostBuf, res.returnedBuffer, res.decodedBuffer,
+      res.bvhNodesBuf, res.primOrderBuf, res.returnedBoundsBuf,
+      res.heightOutBuf, res.splatOutBuf, res.noiseOutBuf,
+      res.visibilityOutBuf, res.returnedDepthBuf,
     ];
     const seen = new Set();
     let returned = 0;
@@ -339,6 +318,76 @@ export function createZeroCopyJobChannel({
     };
   }
 
+  function dispatchSahBvhBuild({ primBoundsView, primCount, nodeOutBuffer = null, primOrderOutBuffer = null, chunkKey = 'chunk_0_0', maxLeafSize = 4, priority = 2 } = {}) {
+    const ownedBounds = assertOwnedZeroCopyView(primBoundsView, 'primBoundsView');
+    const buffers = [ownedBounds];
+    const ownedNodes = nodeOutBuffer ? assertOwnedZeroCopyView(nodeOutBuffer, 'nodeOutBuffer') : null;
+    const ownedOrder = primOrderOutBuffer ? assertOwnedZeroCopyView(primOrderOutBuffer, 'primOrderOutBuffer') : null;
+    if (ownedNodes) buffers.push(ownedNodes);
+    if (ownedOrder) buffers.push(ownedOrder);
+    return dispatchZeroCopy({ taskType: 'p1_bvh_build', payload: { primBoundsBuf: ownedBounds, primCount, nodeOutBuf: ownedNodes, primOrderOutBuf: ownedOrder, chunkKey, maxLeafSize }, buffers, priority, guardEpoch: true });
+  }
+
+  function dispatchTerrainChunkBuild({ chunkX = 0, chunkZ = 0, chunkSizeMeters = 100, gridRes = 33, seed = 20261214, heightOutBuffer = null, splatOutBuffer = null, priority = 2 } = {}) {
+    const buffers = [];
+    const ownedH = heightOutBuffer ? assertOwnedZeroCopyView(heightOutBuffer, 'heightOutBuffer') : null;
+    const ownedS = splatOutBuffer ? assertOwnedZeroCopyView(splatOutBuffer, 'splatOutBuffer') : null;
+    if (ownedH) buffers.push(ownedH);
+    if (ownedS) buffers.push(ownedS);
+    return dispatchZeroCopy({ taskType: 'p1_terrain_chunk', payload: { chunkX, chunkZ, chunkSizeMeters, gridRes, seed, heightOutBuf: ownedH, splatOutBuf: ownedS }, buffers, priority, guardEpoch: true });
+  }
+
+  function dispatchCloudNoise64({ resolution = 64, noiseOutBuffer = null, priority = 3 } = {}) {
+    const ownedNoise = noiseOutBuffer ? assertOwnedZeroCopyView(noiseOutBuffer, 'noiseOutBuffer') : null;
+    return dispatchZeroCopy({ taskType: 'p1_cloud_noise_64', payload: { resolution, noiseOutBuf: ownedNoise }, buffers: ownedNoise ? [ownedNoise] : [], priority, guardEpoch: false });
+  }
+
+  function createSoftwareCullPingPong({ maxInstances = 1024 } = {}) {
+    const cap = Math.max(32, Math.trunc(Number(maxInstances) || 1024));
+    const visBytes = Math.ceil(cap / 32) * 4;
+    let frontBuf = pool.acquire(visBytes);
+    let backBuf = pool.acquire(visBytes);
+    let frontBits = new Uint32Array(frontBuf, 0, Math.ceil(cap / 32));
+    let inFlight = false;
+    let swapCount = 0;
+
+    async function dispatchCull({ instanceBoundsView, instanceCount, frustumPlanes = null, viewProjMatrix = null, occluderDepthView = null, depthWidth = 128, depthHeight = 64, priority = 1 } = {}) {
+      if (inFlight) return { busy: true, swapped: false, copiedBytes: 0 };
+      const ownedBounds = assertOwnedZeroCopyView(instanceBoundsView, 'instanceBoundsView');
+      const ownedDepth = occluderDepthView ? assertOwnedZeroCopyView(occluderDepthView, 'occluderDepthView') : null;
+      inFlight = true;
+      const sentBack = backBuf;
+      backBuf = null;
+      const buffers = ownedDepth ? [ownedBounds, sentBack, ownedDepth] : [ownedBounds, sentBack];
+      try {
+        const res = await dispatchZeroCopy({
+          taskType: 'p1_software_cull',
+          payload: { instanceBoundsBuf: ownedBounds, instanceCount, frustumPlanes, viewProjMatrix, occluderDepthBuf: ownedDepth, depthWidth, depthHeight, visibilityOutBuf: sentBack },
+          buffers, priority, guardEpoch: true,
+        });
+        if (res.stale) { backBuf = pool.acquire(visBytes); return { ...res, swapped: false }; }
+        const prevFront = frontBuf;
+        frontBuf = res.visibilityOutBuf;
+        frontBits = new Uint32Array(frontBuf, 0, Math.ceil(cap / 32));
+        backBuf = prevFront;
+        swapCount += 1;
+        return { ...res, swapped: true, swapCount, frontBits };
+      } catch (err) {
+        if (!backBuf) backBuf = pool.acquire(visBytes);
+        throw err;
+      } finally {
+        inFlight = false;
+      }
+    }
+
+    function dispose() {
+      if (frontBuf) releaseBufferSafely(frontBuf);
+      if (backBuf) releaseBufferSafely(backBuf);
+      frontBuf = null; backBuf = null; frontBits = null;
+    }
+    return { get frontBits() { return frontBits; }, get swapCount() { return swapCount; }, dispatchCull, dispose };
+  }
+
   function getDiagnostics() {
     const poolStats = typeof pool.getStats === 'function' ? pool.getStats() : null;
     const acquired = poolStats?.acquiredCount || 0;
@@ -347,14 +396,14 @@ export function createZeroCopyJobChannel({
       noCommercialMode: commercialBlocked, originShiftEpoch, generationId,
       dispatchedJobs, copiedBytes, verifiedZeroCopyTransfers, oversizedBypassCount,
       staleDiscards, buffersReturnedOnDiscard, noCommercialShortCircuits, dirtyRectCoalescedCount,
-      poolReuseRate: acquired > 0 ? Number((recycled / acquired).toFixed(4)) : 1,
-      bufferPool: poolStats,
+      poolReuseRate: acquired > 0 ? Number((recycled / acquired).toFixed(4)) : 1, bufferPool: poolStats,
     };
   }
 
   return {
     pool, assertOwnedZeroCopyView, releaseBufferSafely, notifyOriginShift, advanceGeneration,
     setNoCommercialMode, dispatchZeroCopy, dispatchKtx2WholeDecode,
+    dispatchSahBvhBuild, dispatchTerrainChunkBuild, dispatchCloudNoise64, createSoftwareCullPingPong,
     markFlowFieldDirtyRect, consumePendingDirtyRect, createFlowFieldPingPong, getDiagnostics,
   };
 }

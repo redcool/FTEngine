@@ -182,6 +182,9 @@ export function createWorkerJobSystem({
     if (value && typeof value === 'object') {
       put(value.returnedBuffer); put(value.decodedBuffer); put(value.returnedRawBuffer);
       put(value.packedLevelsBuf); put(value.flowOutBuf); put(value.returnedCostBuf);
+      put(value.bvhNodesBuf); put(value.primOrderBuf); put(value.returnedBoundsBuf);
+      put(value.heightOutBuf); put(value.splatOutBuf); put(value.noiseOutBuf);
+      put(value.visibilityOutBuf); put(value.returnedDepthBuf);
     }
   }
 

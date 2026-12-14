@@ -5,6 +5,7 @@
 //   3. try / finally 强制保证成功、抛错、取消三种路径 100% 归还全部输入与输出 ArrayBuffer，杜绝池泄漏！
 
 import { BUILTIN_COMPUTE_KERNELS } from './worker-jobs/BuiltinComputeKernels.js';
+import { SPATIAL_AND_CULLING_KERNELS } from './worker-jobs/SpatialAndCullingKernels.js';
 
 /**
  * 收集 payload 中全部非空 ArrayBuffer，确保异常/取消路径 100% 零拷贝归还。
@@ -77,6 +78,9 @@ export function runBuiltinTask(taskType, payload) {
   }
   if (Object.prototype.hasOwnProperty.call(BUILTIN_COMPUTE_KERNELS, taskType)) {
     return BUILTIN_COMPUTE_KERNELS[taskType](payload);
+  }
+  if (Object.prototype.hasOwnProperty.call(SPATIAL_AND_CULLING_KERNELS, taskType)) {
+    return SPATIAL_AND_CULLING_KERNELS[taskType](payload);
   }
   throw new Error(`Unknown worker taskType: ${taskType}`);
 }

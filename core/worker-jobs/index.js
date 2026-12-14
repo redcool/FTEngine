@@ -12,6 +12,13 @@ export {
   runFlowFieldSectorKernel,
 } from './BuiltinComputeKernels.js';
 export {
+  SPATIAL_AND_CULLING_KERNELS,
+  runSahBvhBuildKernel,
+  runTerrainChunkKernel,
+  runCloudNoise64Kernel,
+  runSoftwareOcclusionCullKernel,
+} from './SpatialAndCullingKernels.js';
+export {
   KTX2_MAGIC_BYTES,
   KTX2_HEADER_BYTES,
   KTX2_VK_FORMATS,

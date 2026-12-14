@@ -5,6 +5,8 @@
 //   3. 严守零 DOM、零硬件 AdditiveBlending、enabled: false 严格 0 VRAM / 0 DC、±100m 漂移与 4 轮挂载/销毁显存 +0/+0。
 
 import { QUALITY_TIERS } from '../../quality/QualityContracts.js';
+import { SAFE_BLEND_INTENTS } from '../common/GpuTextureAndBufferTools.js';
+import { createFTGraphicsSync } from '../graphics/FtGraphicsContext.js';
 import { resolveShellFurLayerConfig } from './ShellFurRenderer.js';
 
 export const THREE_GLSL3_SHELL_FUR_MOUNT_VERT = /* glsl */ `
@@ -27,7 +29,11 @@ void main() {
     : 0.0;
   vLayerH = layerH;
 
+  #ifdef USE_INSTANCING
   mat4 worldMat = uIsShellPass > 0.5 ? (modelMatrix * instanceMatrix) : modelMatrix;
+  #else
+  mat4 worldMat = modelMatrix;
+  #endif
   vec3 normalWS = normalize(mat3(worldMat) * normal);
   vec4 worldPos = worldMat * vec4(position, 1.0);
 
@@ -104,7 +110,9 @@ function makeVec3(THREE, x, y, z) {
 export function mountShellFurToThree({
   THREE = null,
   scene = null,
+  graphics = null,
   enabled = true,
+  deviceProfile = null,
   qualityTier = QUALITY_TIERS.HIGH,
   shellLayers = 4,
   radius = 0.65,
@@ -134,6 +142,9 @@ export function mountShellFurToThree({
   let elapsed = 0;
   let originShiftTotal = [0, 0, 0];
   let disposed = false;
+  const ownsGraphics = !graphics;
+  const gfx = graphics || createFTGraphicsSync({ THREE, deviceProfile });
+  const blendPolicy = gfx.resolveBlending(SAFE_BLEND_INTENTS.COLD_IRON_OPAQUE, { deviceProfile });
 
   const maxCapLayers = Math.max(4, Math.min(8, requestedLayers));
 
@@ -189,6 +200,8 @@ export function mountShellFurToThree({
     const shaderOpts = (isShell) => ({
       ...(THREE.GLSL3 ? { glslVersion: THREE.GLSL3 } : {}),
       side: isShell && THREE.DoubleSide !== undefined ? THREE.DoubleSide : THREE.FrontSide,
+      blending: blendPolicy.blending,
+      depthWrite: blendPolicy.depthWrite,
       uniforms: makeUniforms(isShell),
       vertexShader: THREE_GLSL3_SHELL_FUR_MOUNT_VERT,
       fragmentShader: THREE_GLSL3_SHELL_FUR_MOUNT_FRAG,
@@ -305,6 +318,8 @@ export function mountShellFurToThree({
   function getDiagnostics() {
     return {
       mounterName: 'ThreeShellFurMounter',
+      usesFtGraphics: true,
+      renderBackend: gfx.renderBackend,
       enabled: isEnabled,
       mounted: Boolean(group),
       qualityTier: currentTier,
@@ -321,6 +336,7 @@ export function mountShellFurToThree({
   function dispose() {
     if (disposed) return;
     teardownGpu();
+    if (ownsGraphics) gfx.dispose();
     disposed = true;
   }
 
@@ -328,6 +344,7 @@ export function mountShellFurToThree({
     get group() { return group; },
     get baseMesh() { return baseMesh; },
     get shellInstancedMesh() { return shellInstancedMesh; },
+    get graphics() { return gfx; },
     get materials() { return { baseMaterial, shellMaterial }; },
     setEnabled,
     setQualityTier,

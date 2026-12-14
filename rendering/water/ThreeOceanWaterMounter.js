@@ -4,6 +4,8 @@
 //   2. WebGL2 原生 THREE.DataArrayTexture + sampler2DArray 帧间平滑插值 + 双非整数缩放（1.0x + 0.37x @ 37° 与 -37° 法线反旋）+ 4 组解析 Gerstner 涌浪；
 //   3. enabled: false 严格 0 VRAM / 0 DC，支持 setEnabled(bool) 惰性分配/释放、±100m 原点漂移零相位跳变与 4 轮挂载/销毁显存 +0/+0。
 
+import { SAFE_BLEND_INTENTS } from '../common/GpuTextureAndBufferTools.js';
+import { createFTGraphicsSync } from '../graphics/FtGraphicsContext.js';
 import { computeOceanSequenceFrameBlend } from './OceanSequenceWaterSystem.js';
 
 export const THREE_GLSL3_OCEAN_ARRAY_VERT = /* glsl */ `
@@ -148,8 +150,10 @@ function makeColor(THREE, hex) {
 export function mountOceanWaterToThree({
   THREE,
   scene = null,
+  graphics = null,
   oceanSystem = null,
   enabled = true,
+  deviceProfile = null,
   resolution = 32,
   layerCount = 64,
   loopPeriodSeconds = 8.0,
@@ -180,6 +184,9 @@ export function mountOceanWaterToThree({
   let textureBytes = 0;
   let dataSource = 'disabled';
   let disposed = false;
+  const ownsGraphics = !graphics;
+  const gfx = graphics || createFTGraphicsSync({ THREE, deviceProfile });
+  const blendPolicy = gfx.resolveBlending(SAFE_BLEND_INTENTS.ALPHA, { deviceProfile });
 
   const widthM = Math.max(2, Number(planeSize?.[0] ?? 48) || 48);
   const depthM = Math.max(2, Number(planeSize?.[1] ?? 48) || 48);
@@ -216,6 +223,7 @@ export function mountOceanWaterToThree({
       arrayTexture.wrapT = THREE.RepeatWrapping;
       arrayTexture.minFilter = THREE.LinearFilter;
       arrayTexture.magFilter = THREE.LinearFilter;
+      arrayTexture.unpackAlignment = 1;
       arrayTexture.generateMipmaps = false;
       arrayTexture.needsUpdate = true;
     }
@@ -229,7 +237,8 @@ export function mountOceanWaterToThree({
       transparent: true,
       depthWrite: true,
       side: THREE.FrontSide ?? 0,
-      blending: THREE.NormalBlending ?? 1,
+      blending: blendPolicy.blending,
+      premultipliedAlpha: blendPolicy.premultipliedAlpha,
       uniforms: {
         uTime: { value: 0 },
         uWaveAmp: { value: waveAmp },
@@ -320,6 +329,7 @@ export function mountOceanWaterToThree({
     if (disposed) return;
     teardownGpu();
     active = false;
+    if (ownsGraphics) gfx.dispose();
     disposed = true;
   }
 
@@ -327,12 +337,15 @@ export function mountOceanWaterToThree({
     get mesh() { return mesh; },
     get arrayTexture() { return arrayTexture; },
     get enabled() { return active; },
+    get graphics() { return gfx; },
     setEnabled,
     update,
     applyOriginShift,
     getMemoryBytes: () => (active ? textureBytes : 0),
     getDiagnostics: () => ({
       mounterName: 'ThreeOceanWaterMounter',
+      usesFtGraphics: true,
+      renderBackend: gfx.renderBackend,
       enabled: active,
       dataSource,
       usesDataArrayTexture: Boolean(arrayTexture && typeof THREE.DataArrayTexture === 'function'),

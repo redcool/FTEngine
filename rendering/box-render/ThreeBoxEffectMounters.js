@@ -4,7 +4,8 @@
 //   2. mountBoxScanToThree：3D 体积雷达扫描波前 Mesh，网格透明度硬钳制 <= 0.28、接入 WarFog 零泄密门控、移动端严禁硬件 AdditiveBlending；
 //   3. enabled: false 严格 0 VRAM / 0 DC，支持 ±100m 原点漂移与 4 轮挂载/销毁显存 +0/+0。
 
-import { SAFE_BLEND_INTENTS, resolveSafeBlendingMode } from '../common/GpuTextureAndBufferTools.js';
+import { SAFE_BLEND_INTENTS } from '../common/GpuTextureAndBufferTools.js';
+import { createFTGraphicsSync } from '../graphics/FtGraphicsContext.js';
 import { BOX_SCAN_CONTRACT } from './BoxScanVolume.js';
 
 export const THREE_GLSL3_BOX_CLOUD_SHADOW_VERT = /* glsl */ `
@@ -113,20 +114,12 @@ void main() {
 `;
 
 function makeVec2(THREE, x, y) {
-  return THREE && typeof THREE.Vector2 === 'function'
-    ? new THREE.Vector2(x, y)
-    : { x, y, set(nx, ny) { this.x = nx; this.y = ny; return this; } };
+  return THREE?.Vector2 ? new THREE.Vector2(x, y) : { x, y, set(nx, ny) { this.x = nx; this.y = ny; return this; } };
 }
-
 function makeVec4(THREE, x, y, z, w) {
-  return THREE && typeof THREE.Vector4 === 'function'
-    ? new THREE.Vector4(x, y, z, w)
-    : { x, y, z, w, set(nx, ny, nz, nw) { this.x = nx; this.y = ny; this.z = nz; this.w = nw; return this; } };
+  return THREE?.Vector4 ? new THREE.Vector4(x, y, z, w) : { x, y, z, w, set(nx, ny, nz, nw) { this.x = nx; this.y = ny; this.z = nz; this.w = nw; return this; } };
 }
-
-function makeColor(THREE, hex) {
-  return THREE && typeof THREE.Color === 'function' ? new THREE.Color(hex) : { hex };
-}
+function makeColor(THREE, hex) { return THREE?.Color ? new THREE.Color(hex) : { hex }; }
 
 /**
  * 挂载室外流动云影投影 Mesh（isInterior=true 自动清零，enabled: false 0 VRAM，4 轮 +0/+0）。
@@ -134,8 +127,10 @@ function makeColor(THREE, hex) {
 export function mountBoxCloudShadowToThree({
   THREE,
   scene = null,
+  graphics = null,
   cloudShadowPass = null,
   enabled = true,
+  deviceProfile = null,
   areaSize = [64, 64],
   position = [0, 0.04, 0],
   cloudScale = 0.036,
@@ -155,6 +150,9 @@ export function mountBoxCloudShadowToThree({
   let geometry = null;
   let material = null;
   let disposed = false;
+  const ownsGraphics = !graphics;
+  const gfx = graphics || createFTGraphicsSync({ THREE, deviceProfile });
+  const cloudBlend = gfx.resolveBlending(SAFE_BLEND_INTENTS.ALPHA, { deviceProfile });
 
   const wM = Math.max(4, Number(areaSize?.[0] ?? 64) || 64);
   const dM = Math.max(4, Number(areaSize?.[1] ?? 64) || 64);
@@ -170,7 +168,8 @@ export function mountBoxCloudShadowToThree({
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -1,
-      blending: THREE.NormalBlending ?? 1,
+      blending: cloudBlend.blending,
+      premultipliedAlpha: cloudBlend.premultipliedAlpha,
       uniforms: {
         uCloudOffset: { value: makeVec2(THREE, 0, 0) },
         uOriginOffset: { value: makeVec2(THREE, originAccumX, originAccumZ) },
@@ -246,18 +245,22 @@ export function mountBoxCloudShadowToThree({
     if (disposed) return;
     teardownGpu();
     active = false;
+    if (ownsGraphics) gfx.dispose();
     disposed = true;
   }
 
   return {
     get mesh() { return mesh; },
     get enabled() { return active; },
+    get graphics() { return gfx; },
     setEnabled,
     update,
     applyOriginShift,
     getMemoryBytes: () => (active && geometry ? 256 : 0),
     getDiagnostics: () => ({
       mounterName: 'ThreeBoxCloudShadowMounter',
+      usesFtGraphics: true,
+      renderBackend: gfx.renderBackend,
       enabled: active,
       isInterior: isInteriorFlag,
       memoryBytes: active && geometry ? 256 : 0,
@@ -274,6 +277,7 @@ export function mountBoxCloudShadowToThree({
 export function mountBoxScanToThree({
   THREE,
   scene = null,
+  graphics = null,
   boxScanVolume = null,
   enabled = true,
   deviceProfile = null,
@@ -295,7 +299,9 @@ export function mountBoxScanToThree({
   let pulseActive = false;
   let warFogMask = 1.0;
   const clampedGridAlpha = Math.min(BOX_SCAN_CONTRACT.maxGridAlpha, Math.max(0, Number(gridAlpha) || 0.24));
-  const blendPolicy = resolveSafeBlendingMode(THREE, SAFE_BLEND_INTENTS.LOCAL_SPARK, deviceProfile);
+  const ownsGraphics = !graphics;
+  const gfx = graphics || createFTGraphicsSync({ THREE, deviceProfile });
+  const blendPolicy = gfx.resolveBlending(SAFE_BLEND_INTENTS.LOCAL_SPARK, { deviceProfile });
 
   let mesh = null;
   let geometry = null;
@@ -408,20 +414,21 @@ export function mountBoxScanToThree({
     if (disposed) return;
     teardownGpu();
     active = false;
+    if (ownsGraphics) gfx.dispose();
     disposed = true;
   }
 
   return {
     get mesh() { return mesh; },
     get enabled() { return active; },
+    get graphics() { return gfx; },
     blendPolicy,
-    setEnabled,
-    triggerPulse,
-    update,
-    applyOriginShift,
+    setEnabled, triggerPulse, update, applyOriginShift,
     getMemoryBytes: () => (active && geometry ? 256 : 0),
     getDiagnostics: () => ({
       mounterName: 'ThreeBoxScanMounter',
+      usesFtGraphics: true,
+      renderBackend: gfx.renderBackend,
       enabled: active,
       currentRadius,
       clampedGridAlpha,

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>FTEngine 全模块实机演示大厅（Demo Hub · 45 Demos）</title>
+  <title>FTEngine 全模块实机演示大厅（Demo Hub · 46 Demos）</title>
   <style>
     :root {
       color-scheme: dark;
@@ -139,11 +139,16 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.4.0.0 · 45 个实机 Demo · 决策 #66 Wave 1：FTGraphics 薄 RHI 门面 + Worker 零拷贝 P0-1/P0-2</span>
+      <span class="badge">v0.4.1.0 · 46 个实机 Demo · 决策 #66 Wave 2：7 渲染模块收敛 FTGraphics + P1-3/P1-4 零拷贝并行</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~66 · 纯净 13+1 Domain `v0.4.0.0` Wave 1 基线）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~66 · 纯净 13+1 Domain `v0.4.1.0` Wave 2 基线）</h2>
     <div class="grid">
+      <a class="card" href="./phase-gb-jb-converged-and-culling-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">Phase G-B + J-B · 7 渲染模块收敛 FTGraphics + 千体软件遮挡剔除与 9 区块 BVH/64³ 云噪</span><span class="ver">v0.4.1.0</span></div>
+        <p class="desc">真 WebGL2 + 真 Chromium Module Worker 实机：单一共享 FTGraphics 同时驱动 7 个收敛渲染模块（后效 GTAO/Bloom/LUT + 64 帧海面 + 云影/扫描 + 草浪 + 4 层短毛 + SSPR），叠加 390×844×DPR2×DRS 0.75× 零裁切与 4 轮 +0/+0，并由 Worker 零拷贝跑通 P1-3（9 区块 SAH BVH + 64³ 1 MiB 云噪）与 P1-4（1,000 体软件遮挡剔除 Ping-Pong，copiedBytes===0、复用率 >=95%、p95 < 8ms）。</p>
+        <div class="path">examples/phase-gb-jb-converged-and-culling-demo.html</div>
+      </a>
       <a class="card" href="./phase-ga-ja-graphics-worker-demo.html" target="_blank">
         <div class="card-top"><span class="card-title">Phase G-A + J-A · FTGraphics 薄 RHI 门面 + Worker 零拷贝 P0-1/P0-2</span><span class="ver">v0.4.0.0</span></div>
         <p class="desc">真 WebGL2 + WebGPU 独立探测 + 真 Module Worker 实机：FTGraphics 诚实拆分 renderBackend/computeBackend、r170 物理 Subrect（390×844×DPR2×DRS 0.75× 0 裁切）、1-DC InstancedMesh 群怪、4 轮显存 +0/+0，以及 P0-1 整包零拷贝 KTX2 解码与 P0-2 FlowField Ping-Pong（copiedBytes===0）。</p>
