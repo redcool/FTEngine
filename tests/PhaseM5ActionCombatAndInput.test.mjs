@@ -41,6 +41,7 @@ import {
 import {
   INPUT_CONTEXT_PRIORITY,
   PlayerInputComponent,
+  createDefaultWastelandInputContexts,
   validateActiveContextCollisions,
 } from '../input/index.js';
 import { PIPELINE_VERSION } from '../rendering/pipeline/PipelineSubsystemFactory.js';
@@ -437,11 +438,99 @@ test('TC-INP-02~07: 6层优先级栈 + PC drag/pointer_lock + Tap/Hold/Chord + �
   }
 });
 
-test('M5-V0550-DOCS: 23 份文档随码归仓 FTEngine/docs/ 0 断链 + v0.5.5.0 对齐 + 新增源码 <=450L & 0 空 catch', () => {
+test('TC-INP-08: ENG-V055-01 亚帧快按锁存(keydown+keyup/mousedown+mouseup 0吞键 0粘键 blur瞬清 1000次0GC) + R2 拆垫片直消 L0 单一真源', () => {
+  // 1) 静态验证 R2：PlayerInputComponent.js 已彻底拆除临时垫片 buildEngineDefaultInputContexts，直消 L0 FTCommonTools v0.1.3.1 真源
+  const playerInputSrc = fs.readFileSync(path.join(ENGINE_ROOT, 'input/PlayerInputComponent.js'), 'utf8');
+  assert.equal(playerInputSrc.includes('buildEngineDefaultInputContexts'), false, 'R2: 必须彻底拆除 buildEngineDefaultInputContexts 临时垫片');
+  const l0Contexts = createDefaultWastelandInputContexts();
+  const mechCtx = l0Contexts.find((c) => c.id === 'MECH_PILOT');
+  assert.ok(mechCtx && mechCtx.consumeKeys.includes('GamepadRT'), 'L0 FTCommonTools v0.1.3.1 MECH_PILOT 必须原生消费 GamepadRT');
+
+  // 2) 使用真实 EventTarget 模拟浏览器 DOM 事件
+  const fakeDoc = new EventTarget();
+  fakeDoc.hidden = false;
+  const fakeWin = new EventTarget();
+  fakeWin.document = fakeDoc;
+
+  const inp = new PlayerInputComponent({ pointerLockMode: true });
+  inp.setContextActive('MECH_PILOT', true);
+  assert.equal(inp.validateCurrentStack().collisions.length, 0, 'MECH_PILOT + ON_FOOT_COMBAT 组合必须 0 冲突');
+  inp.setContextActive('MECH_PILOT', false);
+  assert.equal(inp.attach(fakeWin, fakeWin), true);
+
+  // 先建立一帧空闲基线（将 activeDevice 切为 touch 验证快按可正确切回 keyboard_mouse）
+  inp.injectVirtualAxis('Move', 0.5, 0);
+  inp.step(1 / 60);
+  inp.injectVirtualAxis('Move', 0, 0);
+  inp.step(1 / 60);
+
+  // 亚帧同帧触发 keydown('KeyE')+keyup('KeyE') 与 mousedown(0)+mouseup(0)
+  const mkKeyEv = (type, code) => Object.assign(new Event(type), { code });
+  const mkMouseEv = (type, button) => Object.assign(new Event(type), { button });
+  fakeWin.dispatchEvent(mkKeyEv('keydown', 'KeyE'));
+  fakeWin.dispatchEvent(mkKeyEv('keyup', 'KeyE'));
+  fakeWin.dispatchEvent(mkMouseEv('mousedown', 0));
+  fakeWin.dispatchEvent(mkMouseEv('mouseup', 0));
+
+  // 帧 1：100% 捕获 Interact & PrimaryAttack，activeDevice 切为 keyboard_mouse
+  const snap1 = inp.step(1 / 60);
+  const interactEdge1 = inp.stack.triggerProcessor.edgeStates.get('Interact');
+  assert.equal(snap1.actions.Interact, true, '帧 1 必须捕获亚帧快按 KeyE -> Interact');
+  assert.equal(interactEdge1.pressedThisFrame, true, '帧 1 Interact.pressedThisFrame 必须为 true');
+  assert.equal(snap1.actions.PrimaryAttack, true, '帧 1 必须捕获亚帧快按 MouseLeft -> PrimaryAttack');
+  assert.equal(snap1.primaryAttack.pressedThisFrame, true, '帧 1 PrimaryAttack.pressedThisFrame 必须为 true');
+  assert.equal(snap1.primaryAttack.lightAttackTriggered, true, '帧 1 0ms 轻攻必须立即触发');
+  assert.equal(snap1.activeDevice, 'keyboard_mouse');
+
+  // 帧 2：自动自然释放（0 粘键）
+  const snap2 = inp.step(1 / 60);
+  const interactEdge2 = inp.stack.triggerProcessor.edgeStates.get('Interact');
+  assert.equal(snap2.actions.Interact, false, '帧 2 Interact 必须自动释放，严禁粘键');
+  assert.equal(interactEdge2.releasedThisFrame, true, '帧 2 Interact.releasedThisFrame 必须为 true');
+  assert.equal(interactEdge2.active, false);
+  assert.equal(snap2.actions.PrimaryAttack, false, '帧 2 PrimaryAttack 必须自动释放，严禁粘键');
+  assert.equal(snap2.primaryAttack.pressedThisFrame, false);
+
+  // 亚帧 Space Tap：帧 1 锁存按下 -> 帧 2 自然松手触发 dodgeRollTriggered
+  fakeWin.dispatchEvent(mkKeyEv('keydown', 'Space'));
+  fakeWin.dispatchEvent(mkKeyEv('keyup', 'Space'));
+  inp.step(1 / 60);
+  const snapDodge = inp.step(1 / 60);
+  assert.equal(snapDodge.dodgeRollTriggered, true, '亚帧 Space 快按必须在次帧准确触发翻滚');
+
+  // 失焦 blur 瞬间清空锁存：快按后立即 blur 再 step 绝不误触发
+  fakeWin.dispatchEvent(mkKeyEv('keydown', 'KeyE'));
+  fakeWin.dispatchEvent(mkKeyEv('keyup', 'KeyE'));
+  fakeWin.dispatchEvent(mkMouseEv('mousedown', 0));
+  fakeWin.dispatchEvent(mkMouseEv('mouseup', 0));
+  inp.handleWindowBlur();
+  const snapAfterBlur = inp.step(1 / 60);
+  assert.equal(snapAfterBlur.actions.Interact, false, 'blur 清空锁存后不得误触发 Interact');
+  assert.equal(snapAfterBlur.actions.PrimaryAttack, false, 'blur 清空锁存后不得误触发 PrimaryAttack');
+
+  // 1,000 次亚帧快按稳态零 GC（复用同一 _latchedPressedKeys / snapshot / telemetry）
+  const latchRef = inp._latchedPressedKeys;
+  const snapRef = inp.snapshot;
+  const telRef = inp.getTelemetry();
+  for (let i = 0; i < 1000; i += 1) {
+    fakeWin.dispatchEvent(mkKeyEv('keydown', 'KeyE'));
+    fakeWin.dispatchEvent(mkKeyEv('keyup', 'KeyE'));
+    const s = inp.step(1 / 60);
+    assert.strictEqual(s, snapRef);
+    assert.strictEqual(inp._latchedPressedKeys, latchRef);
+    assert.strictEqual(inp.getTelemetry(), telRef);
+    assert.equal(s.actions.Interact, true);
+    inp.step(1 / 60);
+    assert.equal(s.actions.Interact, false);
+  }
+  inp.detach();
+});
+
+test('M5-V0550-DOCS: 23 份文档随码归仓 FTEngine/docs/ 0 断链 + v0.5.5.1 对齐 + 新增源码 <=450L & 0 空 catch', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.5.5.0');
-  assert.equal(PIPELINE_VERSION, '0.5.5.0');
-  assert.equal(FT_GRAPHICS_VERSION, '0.5.5.0');
+  assert.equal(pkg.version, '0.5.5.1');
+  assert.equal(PIPELINE_VERSION, '0.5.5.1');
+  assert.equal(FT_GRAPHICS_VERSION, '0.5.5.1');
 
   const docsRoot = path.join(ENGINE_ROOT, 'docs');
   for (const rel of [

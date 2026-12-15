@@ -41,7 +41,7 @@ export function mountFtDevToolsDefault(options = {}) {
 
   const consoleRouter = options.consoleRouter || createFtConsoleCommandRouter();
   const statisticsOverlay = options.statisticsOverlay || createFtStatisticsOverlay({
-    title: options.statisticsTitle || 'FT Statistics · v0.5.5.0',
+    title: options.statisticsTitle || 'FT Statistics · v0.5.5.1',
     initialStatView: options.initialStatView || 'all',
     initialAutoCollapsed: Boolean(options.initialAutoCollapsed),
     consoleRouter,

@@ -1,8 +1,8 @@
-// PlayerInputComponent.js — FTEngine v0.5.5.0 L2 统一严格单向输入组件（<= 310L，零拷贝直引 @ft/common/input-actions）。
+// PlayerInputComponent.js — FTEngine v0.5.5.1 L2 统一严格单向输入组件（<= 360L，零拷贝直引 @ft/common/input-actions）。
 // 架构铁律（DESIGN-ENG-INPUT-SYSTEM-001 & TC-INP-01）：
 //   1. 严格单向数据流：硬件/触屏/无头输入 -> PlayerInputComponent -> 只读零 GC InputSnapshot；
 //   2. 本文件及整个 FTEngine/input/ 域严禁 import animation/、world/、physics/、physics-gpu/、rendering/、editor/；
-//   3. 承载 6 层标准优先级栈、PC 拖拽/PointerLock 无冲突路由、blur/visibilitychange 全清、4 轮 attach/dispose +0/+0。
+//   3. 承载 6 层标准优先级栈（直消 FTCommonTools v0.1.3.1 单一真源）、亚帧快按零 GC 锁存（ENG-V055-01）、PC 拖拽/PointerLock 无冲突路由、blur/visibilitychange 全清、4 轮 attach/dispose +0/+0。
 
 import { Component } from '@ft/common/scene-graph/index.js';
 import {
@@ -26,22 +26,12 @@ const GAMEPAD_BUTTON_CODES = Object.freeze([
   'GamepadDPadUp', 'GamepadDPadDown', 'GamepadDPadLeft', 'GamepadDPadRight',
 ]);
 
-function buildEngineDefaultInputContexts() {
-  const contexts = createDefaultWastelandInputContexts();
-  for (const ctx of contexts) {
-    if (ctx.id === 'MECH_PILOT' && Array.isArray(ctx.consumeKeys) && !ctx.consumeKeys.includes('GamepadRT')) {
-      ctx.consumeKeys.push('GamepadRT');
-    }
-  }
-  return contexts;
-}
-
 export class PlayerInputComponent extends Component {
   constructor(options = {}) {
     super({ componentType: 'PlayerInputComponent', enabled: options.enabled !== false });
     this._pointerLockMode = options.pointerLockMode !== false;
     this._stack = createInputMappingContextStack({
-      contexts: options.contexts || buildEngineDefaultInputContexts(),
+      contexts: options.contexts || createDefaultWastelandInputContexts(),
       modifiers: options.modifiers,
       triggers: options.triggers,
       pointerLockMode: this._pointerLockMode,
@@ -52,6 +42,7 @@ export class PlayerInputComponent extends Component {
     this._gamepadSource = typeof options.getGamepads === 'function' ? options.getGamepads : null;
 
     this._domPressedKeys = new Set();
+    this._latchedPressedKeys = new Set();
     this._combinedPressedKeys = new Set();
     this._pendingMouseDx = 0;
     this._pendingMouseDy = 0;
@@ -147,6 +138,7 @@ export class PlayerInputComponent extends Component {
 
   handleWindowBlur() {
     this._domPressedKeys.clear();
+    this._latchedPressedKeys.clear();
     this._combinedPressedKeys.clear();
     this._pendingMouseDx = 0;
     this._pendingMouseDy = 0;
@@ -165,6 +157,7 @@ export class PlayerInputComponent extends Component {
     const onKeyDown = (ev) => {
       if (ev && ev.code) {
         this._domPressedKeys.add(ev.code);
+        this._latchedPressedKeys.add(ev.code);
         this._lastDeviceHint = 'keyboard_mouse';
       }
     };
@@ -175,6 +168,7 @@ export class PlayerInputComponent extends Component {
       const code = MOUSE_BUTTON_CODES[ev?.button];
       if (code) {
         this._domPressedKeys.add(code);
+        this._latchedPressedKeys.add(code);
         this._lastDeviceHint = 'keyboard_mouse';
       }
     };
@@ -301,11 +295,13 @@ export class PlayerInputComponent extends Component {
       raw.deviceHint = rawOverride.deviceHint || null;
     } else {
       for (const k of this._domPressedKeys) this._combinedPressedKeys.add(k);
+      for (const k of this._latchedPressedKeys) this._combinedPressedKeys.add(k);
       raw.mouseDx = this._pendingMouseDx;
       raw.mouseDy = this._pendingMouseDy;
       this._pendingMouseDx = 0;
       this._pendingMouseDy = 0;
-      raw.deviceHint = this._domPressedKeys.size > 0 ? this._lastDeviceHint : null;
+      raw.deviceHint = (this._domPressedKeys.size > 0 || this._latchedPressedKeys.size > 0) ? this._lastDeviceHint : null;
+      this._latchedPressedKeys.clear();
       this._pollGamepadsIntoRaw(raw);
     }
 
