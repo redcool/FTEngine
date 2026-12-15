@@ -71,22 +71,8 @@ export function createFtProfiler({
     streaming: { mainThreadUploadMs: 0, queuedJobs: 0, canceledJobs: 0, workerMode: 'main_fallback', activeChunks: 0 },
     originShiftCount: 0,
     // Group 5: AI 与域耗时
-    ai: {
-      activeCount: 0,
-      lodBuckets: { near: 0, mid: 0, far: 0 },
-      activeTokenHolders: 0,
-      maxTokens: 0,
-      stuckRecoveries: 0,
-      flowFieldRebuildMs: 0,
-    },
-    domains: {
-      physicsMs: 0,
-      aiMs: 0,
-      renderMs: 0,
-      audioMs: 0,
-      streamingMs: 0,
-      workerQueueDepth: 0,
-    },
+    ai: { activeCount: 0, lodBuckets: { near: 0, mid: 0, far: 0 }, activeTokenHolders: 0, maxTokens: 0, stuckRecoveries: 0, flowFieldRebuildMs: 0 },
+    domains: { physicsMs: 0, aiMs: 0, renderMs: 0, audioMs: 0, streamingMs: 0, workerQueueDepth: 0 },
     // Unity Statistics 风格零 GC 细分槽（v0.4.3.0 决策 #67，完全兼容 schemaVersion: 2）
     cpu: {
       mainMs: 0,
@@ -133,6 +119,17 @@ export function createFtProfiler({
       lruEvictions: 0,
       drawCalls: 0,
       backpressureSkips: 0,
+    },
+    anim: {
+      gpuVatInstances: 0,
+      cpuSkinnedCount: 0,
+      rigidProceduralCount: 0,
+      animMs: 0,
+      cpuFallbackWarning: false,
+    },
+    physics: {
+      cpuQueryMs: 0,
+      gpuParticleCount: 0,
     },
     extensions: {
       suppressedOverheadInFogCount: 0,
@@ -419,12 +416,26 @@ export function createFtProfiler({
     attachToWindow();
   }
 
+  function recordAnimStats({ gpuVatInstances, cpuSkinnedCount, rigidProceduralCount, animMs, cpuFallbackWarning } = {}) {
+    if (gpuVatInstances !== undefined) snapshot.anim.gpuVatInstances = Math.max(0, Math.trunc(numOr(gpuVatInstances, 0)));
+    if (cpuSkinnedCount !== undefined) snapshot.anim.cpuSkinnedCount = Math.max(0, Math.trunc(numOr(cpuSkinnedCount, 0)));
+    if (rigidProceduralCount !== undefined) snapshot.anim.rigidProceduralCount = Math.max(0, Math.trunc(numOr(rigidProceduralCount, 0)));
+    if (animMs !== undefined) snapshot.anim.animMs = Math.max(0, numOr(animMs, 0));
+    snapshot.anim.cpuFallbackWarning = cpuFallbackWarning !== undefined
+      ? Boolean(cpuFallbackWarning)
+      : (snapshot.anim.cpuSkinnedCount > 0 && snapshot.anim.gpuVatInstances === 0);
+  }
+  function recordPhysicsStats({ cpuQueryMs, gpuParticleCount } = {}) {
+    if (cpuQueryMs !== undefined) snapshot.physics.cpuQueryMs = Math.max(0, numOr(cpuQueryMs, 0));
+    if (gpuParticleCount !== undefined) snapshot.physics.gpuParticleCount = Math.max(0, Math.trunc(numOr(gpuParticleCount, 0)));
+  }
+
   return {
     schemaVersion: FT_PROFILER_SCHEMA_VERSION, hud, gpuTimer,
     bindCanvas, bindRenderer, recordFrame, recordRenderStats, recordPassTextureUnits,
     recordMemory, markSoakBaseline, recordStreaming, recordOriginShift, recordAi,
     recordDomains, recordCpuBreakdown, recordGpuStats, recordStability,
-    recordPostProcess, recordSdfText, recordExtension,
+    recordPostProcess, recordSdfText, recordAnimStats, recordPhysicsStats, recordExtension,
     getSnapshot, attachToWindow, detachFromWindow, reset, dispose,
   };
 }

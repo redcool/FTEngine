@@ -1,0 +1,368 @@
+// FtPbrMaterialAdapter.js — FT_PBR 零妥协默认主力材质升级器（FTEngine v0.5.2.0 · Phase M3 · <= 350L）。
+// 严格落实 DESIGN-ENG-ARCH-3.0 v1.0 & M-20261215-ARCH3 四大真机雷区 + R1~R8：
+//   1. 双面保活：严格继承 DoubleSide + gl_FrontFacing ? N : -N 双面法线翻转；
+//   2. 单入口内建变体：单次 onBeforeCompile 统一承接 SkinnedMesh / InstancedMesh / vertexColors / AnimTexture / 阴影 / IBL / 天气湿雪 / 双法线 / 3层4S / 0槽IGN Dither，杜绝多重冲突；
+//   3. 纹理槽硬账本 <=16：超限立即显式抛错/鸣警，绝不静默丢贴图；
+//   4. 显式排除标注：仅 ftSkipPbrConvert 跳过、ftNoBloom 锁死禁发光（0伤冷铁/准星）；AB 诊断切 standard 必带显式警示，绝不静默妥协。
+
+import { clamp01, clampScalar, sanitizeFinite } from '../../core/NumericGuards.js';
+import {
+  FT_PBR_UNIFIED_VERT_DECL,
+  FT_PBR_UNIFIED_VERT_END,
+  FT_PBR_UNIFIED_FRAG_DECL,
+  FT_PBR_UNIFIED_FRAG_NORMAL_PATCH,
+  FT_PBR_UNIFIED_FRAG_ROUGHNESS_PATCH,
+  FT_PBR_UNIFIED_FRAG_END_PATCH,
+} from './FtPbrRuntimeShaders.js';
+
+export const FT_PBR_MAX_PASS_TEXTURE_UNITS = 16;
+export const FT_PBR_DIAGNOSTIC_MODES = Object.freeze({
+  FT_PBR: 'ft_pbr',
+  STANDARD_AB_DIAGNOSTIC: 'standard',
+});
+
+const MATERIAL_TEXTURE_SLOT_KEYS = Object.freeze([
+  'map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap',
+  'emissiveMap', 'bumpMap', 'displacementMap', 'alphaMap', 'lightMap', 'envMap',
+]);
+
+/**
+ * 审计单材质与当前 Pass 叠加后的纹理采样槽位总数（同一张 ORM 图自动去重计数），硬红线 <= 16。
+ */
+export function auditMaterialTextureSlots(material, {
+  shadowMapSlots = 1,
+  iblProbeSlots = 1,
+  animTextureSlots = 0,
+  extraPassSlots = 0,
+  maxSlots = FT_PBR_MAX_PASS_TEXTURE_UNITS,
+} = {}) {
+  const uniqueTextures = new Set();
+  const slotNames = [];
+  if (material && typeof material === 'object') {
+    for (let i = 0; i < MATERIAL_TEXTURE_SLOT_KEYS.length; i += 1) {
+      const k = MATERIAL_TEXTURE_SLOT_KEYS[i];
+      const tex = material[k];
+      if (tex && !uniqueTextures.has(tex)) {
+        uniqueTextures.add(tex);
+        slotNames.push(k);
+      }
+    }
+  }
+  const materialSlots = uniqueTextures.size;
+  const overheadSlots =
+    Math.max(0, Math.trunc(sanitizeFinite(shadowMapSlots, 1))) +
+    Math.max(0, Math.trunc(sanitizeFinite(iblProbeSlots, 1))) +
+    Math.max(0, Math.trunc(sanitizeFinite(animTextureSlots, 0))) +
+    Math.max(0, Math.trunc(sanitizeFinite(extraPassSlots, 0)));
+  const totalSlots = materialSlots + overheadSlots;
+  const limit = Math.max(1, Math.trunc(sanitizeFinite(maxSlots, FT_PBR_MAX_PASS_TEXTURE_UNITS)));
+  return {
+    materialSlots,
+    overheadSlots,
+    totalSlots,
+    maxSlots: limit,
+    withinBudget: totalSlots <= limit,
+    slotNames,
+  };
+}
+
+function createFtPbrUniformSet(options = {}) {
+  const sssTint = Array.isArray(options.sssTint) ? options.sssTint : [0.7216, 0.3529, 0.2588];
+  return {
+    uFtRainWetness: { value: clamp01(sanitizeFinite(options.rainWetness, 0)) },
+    uFtSnowAmount: { value: clamp01(sanitizeFinite(options.snowAmount, 0)) },
+    uFtDetailNormalStrength: { value: clampScalar(sanitizeFinite(options.detailNormalStrength, 0.25), 0, 1.5) },
+    uFtDetailScale: { value: clampScalar(sanitizeFinite(options.detailScale, 6.0), 1, 64) },
+    uFtSssStrength: { value: clamp01(sanitizeFinite(options.sssStrength, 0)) },
+    uFtSssTint: { value: { x: sssTint[0], y: sssTint[1], z: sssTint[2] } },
+    uFtSssWrap: { value: clampScalar(sanitizeFinite(options.sssWrap, 0.32), 0, 0.6) },
+    uFtInteriorFloor: { value: clampScalar(sanitizeFinite(options.interiorFloor, 0.0), 0, 0.5) },
+    uFtDitherOpacity: { value: clamp01(sanitizeFinite(options.ditherOpacity, 1.0)) },
+    uFtDitherMinOpacity: { value: clamp01(sanitizeFinite(options.ditherMinOpacity, 0.08)) },
+    uFtHitFlash: { value: 0.0 },
+    uFtBloomMask: { value: options.noBloom ? 0.0 : 1.0 },
+    uFtDebugHighlight: { value: 0.0 },
+    uFtDoubleSidedFix: { value: options.isDoubleSided ? 1.0 : 0.0 },
+  };
+}
+
+/**
+ * 将单个基础材质无损升级为单入口 FT_PBR 材质（零多重 onBeforeCompile 冲突，严守纹理槽 <= 16）。
+ */
+export function upgradeMaterialToFtPbr(sourceMaterial, options = {}) {
+  if (!sourceMaterial || typeof sourceMaterial !== 'object') {
+    throw new Error('[FtPbrMaterialAdapter] 需要有效的源材质对象');
+  }
+  const ud = sourceMaterial.userData || {};
+  if (ud.ftSkipPbrConvert === true || options.skipConvert === true) {
+    return { skipped: true, reason: 'explicit_ftSkipPbrConvert', material: sourceMaterial, slotAudit: null };
+  }
+
+  const slotAudit = auditMaterialTextureSlots(sourceMaterial, {
+    shadowMapSlots: options.shadowMapSlots ?? 1,
+    iblProbeSlots: options.iblProbeSlots ?? 1,
+    animTextureSlots: options.animTextureSlots ?? (ud.ftAnimTexture ? 1 : 0),
+    extraPassSlots: options.extraPassSlots ?? 0,
+    maxSlots: options.maxTextureSlots ?? FT_PBR_MAX_PASS_TEXTURE_UNITS,
+  });
+  if (!slotAudit.withinBudget) {
+    const errMsg = `[FtPbrMaterialAdapter] 纹理槽超限阻断（${slotAudit.totalSlots}/${slotAudit.maxSlots}，槽位=${slotAudit.slotNames.join(',')}），严禁静默丢贴图！`;
+    if (options.throwOnSlotOverflow !== false) throw new Error(errMsg);
+    console.error(errMsg);
+  }
+
+  // 幂等快路径：已由 FT_PBR 单入口接管的材质直接原地更新 uniform，严禁重复克隆或叠挂 onBeforeCompile
+  if (ud.ftPbrManaged === true && ud.ftPbrUniforms) {
+    const u = ud.ftPbrUniforms;
+    if (options.rainWetness !== undefined) u.uFtRainWetness.value = clamp01(sanitizeFinite(options.rainWetness, u.uFtRainWetness.value));
+    if (options.snowAmount !== undefined) u.uFtSnowAmount.value = clamp01(sanitizeFinite(options.snowAmount, u.uFtSnowAmount.value));
+    if (options.detailNormalStrength !== undefined) u.uFtDetailNormalStrength.value = clampScalar(sanitizeFinite(options.detailNormalStrength, u.uFtDetailNormalStrength.value), 0, 1.5);
+    if (options.detailScale !== undefined) u.uFtDetailScale.value = clampScalar(sanitizeFinite(options.detailScale, u.uFtDetailScale.value), 1, 64);
+    if (options.sssStrength !== undefined) u.uFtSssStrength.value = clamp01(sanitizeFinite(options.sssStrength, u.uFtSssStrength.value));
+    if (options.interiorFloor !== undefined) u.uFtInteriorFloor.value = clampScalar(sanitizeFinite(options.interiorFloor, u.uFtInteriorFloor.value), 0, 0.5);
+    if (options.ditherOpacity !== undefined) u.uFtDitherOpacity.value = clamp01(sanitizeFinite(options.ditherOpacity, u.uFtDitherOpacity.value));
+    if (options.hitFlash !== undefined) u.uFtHitFlash.value = clamp01(sanitizeFinite(options.hitFlash, u.uFtHitFlash.value));
+    return {
+      skipped: false,
+      material: sourceMaterial,
+      originalMaterial: sourceMaterial,
+      uniforms: u,
+      slotAudit,
+      isDoubleSided: Boolean(ud.ftDoubleSided),
+      noBloom: Boolean(ud.ftNoBloom),
+    };
+  }
+
+  const noBloom = Boolean(options.noBloom || ud.ftNoBloom === true);
+  const doubleSideValue = options.THREE?.DoubleSide ?? 2;
+  const isDoubleSided = sourceMaterial.side === doubleSideValue || ud.doubleSided === true;
+
+  // 克隆为 FT_PBR 材质壳并严格共享原始贴图引用（textures +0，零显存膨胀）
+  const pbrMat = typeof sourceMaterial.clone === 'function' ? sourceMaterial.clone() : { ...sourceMaterial };
+  for (let i = 0; i < MATERIAL_TEXTURE_SLOT_KEYS.length; i += 1) {
+    const k = MATERIAL_TEXTURE_SLOT_KEYS[i];
+    if (sourceMaterial[k] !== undefined) pbrMat[k] = sourceMaterial[k];
+  }
+
+  pbrMat.side = isDoubleSided ? doubleSideValue : sourceMaterial.side;
+  pbrMat.vertexColors = Boolean(sourceMaterial.vertexColors || options.vertexColors);
+  pbrMat.depthWrite = true;
+  if (!sourceMaterial.transparent) pbrMat.transparent = false;
+  if (noBloom) {
+    pbrMat.toneMapped = true;
+    if (typeof pbrMat.emissiveIntensity === 'number') {
+      pbrMat.emissiveIntensity = Math.min(1.0, pbrMat.emissiveIntensity);
+    }
+  }
+
+  const uniforms = createFtPbrUniformSet({ ...options, noBloom, isDoubleSided });
+  const programKey = `ft_pbr_v0520_${isDoubleSided ? 'ds' : 'fs'}_${noBloom ? 'nb' : 'bl'}_${options.brdfTier === 'ggx' ? 'ggx' : 'min'}`;
+
+  // 单一入口 onBeforeCompile：严禁叠挂旧链造成多重覆写冲突（R4 单一主权）
+  pbrMat.onBeforeCompile = (shader) => {
+    shader.uniforms = shader.uniforms || {};
+    for (const [k, u] of Object.entries(uniforms)) shader.uniforms[k] = u;
+
+    if (typeof shader.vertexShader === 'string' && !shader.vertexShader.includes('vFtWorldNormal')) {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `#include <common>\n${FT_PBR_UNIFIED_VERT_DECL}`)
+        .replace('#include <project_vertex>', `${FT_PBR_UNIFIED_VERT_END}\n#include <project_vertex>`);
+    }
+    if (typeof shader.fragmentShader === 'string' && !shader.fragmentShader.includes('uFtRainWetness')) {
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>\n${FT_PBR_UNIFIED_FRAG_DECL}`)
+        .replace('#include <normal_fragment_begin>', FT_PBR_UNIFIED_FRAG_NORMAL_PATCH)
+        .replace('#include <roughnessmap_fragment>', FT_PBR_UNIFIED_FRAG_ROUGHNESS_PATCH)
+        .replace('#include <dithering_fragment>', FT_PBR_UNIFIED_FRAG_END_PATCH);
+    }
+  };
+  pbrMat.customProgramCacheKey = () => programKey;
+  pbrMat.needsUpdate = true;
+
+  pbrMat.userData = {
+    ...(sourceMaterial.userData || {}),
+    ftPbrManaged: true,
+    ftPbrVersion: '0.5.2.0',
+    ftDoubleSided: isDoubleSided,
+    ftNoBloom: noBloom,
+    ftSingleEntryCompile: true,
+    ftTextureSlotsUsed: slotAudit.totalSlots,
+    ftPbrUniforms: uniforms,
+    ditherScreenDoor: true,
+  };
+
+  return {
+    skipped: false,
+    material: pbrMat,
+    originalMaterial: sourceMaterial,
+    uniforms,
+    slotAudit,
+    isDoubleSided,
+    noBloom,
+  };
+}
+
+/**
+ * 一键升级整棵场景树（Mesh / SkinnedMesh / InstancedMesh）为 FT_PBR 零妥协默认主力材质。
+ */
+export function convertSceneToFtPbr(rootObject, options = {}) {
+  if (!rootObject || typeof rootObject !== 'object') {
+    throw new Error('[FtPbrMaterialAdapter] convertSceneToFtPbr 需要有效的根节点');
+  }
+
+  const convertedCache = new Map();
+  const meshBindings = [];
+  const upgradedRecords = [];
+  let skippedCount = 0;
+  let noBloomCount = 0;
+  let doubleSidedCount = 0;
+  let skinnedCount = 0;
+  let instancedCount = 0;
+  let vertexColorCount = 0;
+  let maxTextureSlotsUsed = 0;
+  let activeDiagnosticMode = FT_PBR_DIAGNOSTIC_MODES.FT_PBR;
+  let disposed = false;
+
+  const visit = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (node.material) {
+      const nodeUd = node.userData || {};
+      const nodeSkip = nodeUd.ftSkipPbrConvert === true;
+      const nodeNoBloom = nodeUd.ftNoBloom === true;
+      const isSkinned = Boolean(node.isSkinnedMesh);
+      const isInstanced = Boolean(node.isInstancedMesh);
+      const hasVertexColors = Boolean(node.geometry?.attributes?.color);
+
+      if (nodeSkip) {
+        skippedCount += 1;
+      } else {
+        const mats = Array.isArray(node.material) ? node.material : [node.material];
+        const nextMats = [];
+        for (let i = 0; i < mats.length; i += 1) {
+          const srcMat = mats[i];
+          if (!srcMat) { nextMats.push(srcMat); continue; }
+          if (srcMat.userData?.ftSkipPbrConvert === true) {
+            skippedCount += 1;
+            nextMats.push(srcMat);
+            continue;
+          }
+          const variantKey = `${nodeNoBloom ? 'nb' : 'bl'}_${hasVertexColors ? 'vc' : 'nc'}`;
+          let perMatMap = options.isolatePerMesh ? null : convertedCache.get(srcMat);
+          let rec = perMatMap ? perMatMap.get(variantKey) : null;
+          if (!rec) {
+            rec = upgradeMaterialToFtPbr(srcMat, {
+              ...options,
+              noBloom: nodeNoBloom || srcMat.userData?.ftNoBloom === true,
+              vertexColors: hasVertexColors || srcMat.vertexColors,
+            });
+            if (!rec.skipped) {
+              if (!options.isolatePerMesh) {
+                if (!perMatMap) {
+                  perMatMap = new Map();
+                  convertedCache.set(srcMat, perMatMap);
+                }
+                perMatMap.set(variantKey, rec);
+              }
+              upgradedRecords.push(rec);
+            }
+          }
+          if (rec.skipped) {
+            skippedCount += 1;
+            nextMats.push(srcMat);
+          } else {
+            nextMats.push(rec.material);
+            if (rec.noBloom) noBloomCount += 1;
+            if (rec.isDoubleSided) doubleSidedCount += 1;
+            if (rec.slotAudit.totalSlots > maxTextureSlotsUsed) maxTextureSlotsUsed = rec.slotAudit.totalSlots;
+          }
+        }
+        const origRef = node.material;
+        const pbrRef = Array.isArray(node.material) ? nextMats : nextMats[0];
+        node.material = pbrRef;
+        meshBindings.push({ node, originalMaterial: origRef, pbrMaterial: pbrRef });
+        if (isSkinned) skinnedCount += 1;
+        if (isInstanced) instancedCount += 1;
+        if (hasVertexColors) vertexColorCount += 1;
+      }
+    }
+    const children = node.children;
+    if (Array.isArray(children)) {
+      for (let i = 0; i < children.length; i += 1) visit(children[i]);
+    }
+  };
+
+  visit(rootObject);
+
+  function setGlobalParams({
+    rainWetness, snowAmount, detailNormalStrength, detailScale,
+    sssStrength, interiorFloor, ditherOpacity, hitFlash, debugHighlight,
+  } = {}) {
+    for (let i = 0; i < upgradedRecords.length; i += 1) {
+      const u = upgradedRecords[i].uniforms;
+      if (rainWetness !== undefined) u.uFtRainWetness.value = clamp01(sanitizeFinite(rainWetness, u.uFtRainWetness.value));
+      if (snowAmount !== undefined) u.uFtSnowAmount.value = clamp01(sanitizeFinite(snowAmount, u.uFtSnowAmount.value));
+      if (detailNormalStrength !== undefined) u.uFtDetailNormalStrength.value = clampScalar(sanitizeFinite(detailNormalStrength, u.uFtDetailNormalStrength.value), 0, 1.5);
+      if (detailScale !== undefined) u.uFtDetailScale.value = clampScalar(sanitizeFinite(detailScale, u.uFtDetailScale.value), 1, 64);
+      if (sssStrength !== undefined) u.uFtSssStrength.value = clamp01(sanitizeFinite(sssStrength, u.uFtSssStrength.value));
+      if (interiorFloor !== undefined) u.uFtInteriorFloor.value = clampScalar(sanitizeFinite(interiorFloor, u.uFtInteriorFloor.value), 0, 0.5);
+      if (ditherOpacity !== undefined) u.uFtDitherOpacity.value = clamp01(sanitizeFinite(ditherOpacity, u.uFtDitherOpacity.value));
+      if (hitFlash !== undefined) u.uFtHitFlash.value = clamp01(sanitizeFinite(hitFlash, u.uFtHitFlash.value));
+      if (debugHighlight !== undefined) u.uFtDebugHighlight.value = clamp01(sanitizeFinite(debugHighlight, u.uFtDebugHighlight.value));
+    }
+  }
+
+  /**
+   * 仅限 r.PbrMode AB 诊断切换（严禁作为默认回退），切 standard 时返回显式警示文案。
+   */
+  function setPbrDiagnosticMode(mode) {
+    const next = mode === FT_PBR_DIAGNOSTIC_MODES.STANDARD_AB_DIAGNOSTIC
+      ? FT_PBR_DIAGNOSTIC_MODES.STANDARD_AB_DIAGNOSTIC
+      : FT_PBR_DIAGNOSTIC_MODES.FT_PBR;
+    activeDiagnosticMode = next;
+    for (let i = 0; i < meshBindings.length; i += 1) {
+      const b = meshBindings[i];
+      b.node.material = next === FT_PBR_DIAGNOSTIC_MODES.FT_PBR ? b.pbrMaterial : b.originalMaterial;
+    }
+    return {
+      mode: activeDiagnosticMode,
+      isDiagnosticFallback: activeDiagnosticMode !== FT_PBR_DIAGNOSTIC_MODES.FT_PBR,
+      warningBannerText: activeDiagnosticMode !== FT_PBR_DIAGNOSTIC_MODES.FT_PBR
+        ? '⚠ AB 诊断模式（MeshStandardMaterial）· 严禁发版或静默妥协'
+        : '',
+    };
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    for (let i = 0; i < meshBindings.length; i += 1) {
+      meshBindings[i].node.material = meshBindings[i].originalMaterial;
+    }
+    for (let i = 0; i < upgradedRecords.length; i += 1) {
+      const m = upgradedRecords[i].material;
+      if (m && typeof m.dispose === 'function') m.dispose();
+    }
+    meshBindings.length = 0;
+    upgradedRecords.length = 0;
+    convertedCache.clear();
+  }
+
+  return {
+    convertedCount: upgradedRecords.length,
+    meshCount: meshBindings.length,
+    skippedCount,
+    noBloomCount,
+    doubleSidedCount,
+    skinnedCount,
+    instancedCount,
+    vertexColorCount,
+    maxTextureSlotsUsed,
+    withinSlotBudget: maxTextureSlotsUsed <= (options.maxTextureSlots ?? FT_PBR_MAX_PASS_TEXTURE_UNITS),
+    materials: upgradedRecords.map((r) => r.material),
+    records: upgradedRecords,
+    get diagnosticMode() { return activeDiagnosticMode; },
+    setGlobalParams,
+    setPbrDiagnosticMode,
+    dispose,
+  };
+}

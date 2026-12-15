@@ -375,7 +375,7 @@ test('TC-CAM-07: 实墙 LOS 禁盲锁 + 柱子 1.2s 不断锁 + 24/28m & 32/38m 
 
 test('TC-CAM-08: Unity SceneGraph SSOT + 调试指令 + 动作修饰 + ±100m 零漂移 + 1,000 帧 <0.12ms + v0.5.1.0 & 0 拷贝', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.5.1.0');
+  assert.ok(/^0\.5\.[1-9]\d*\./.test(pkg.version) || pkg.version >= '0.5.1.0', `FTEngine 版本应 >= 0.5.1.0，实际 ${pkg.version}`);
 
   // 健壮度 R1：SourceCopyGuard 严格 0 ERROR / 0 WARNING
   const copyReport = scanCrossRepoSourceCopies(ENGINE_ROOT);

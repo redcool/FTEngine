@@ -1,0 +1,271 @@
+// FtConsoleCommandRouter.js — L1 UE 风格快捷指令路由器与 window.__ftConsole 桥接（FTEngine v0.5.2.0 · Phase M3 · <= 330L）。
+// 严守零 DOM 硬依赖（Node 无头单测可直接 exec）、0 空 catch、自动补全与历史记录环。
+// 全量内置指令：
+//   stat fps|unit|rhi|anim|phys|none|all
+//   r.PbrMode ft_pbr|standard (切 standard 触发显式警示条，严禁静默降级)
+//   r.Bloom 0|1 / r.Gtao 0|1 / r.Dof 0|1 / r.Fog 0|1 / r.Drs 0.75..1.0 / r.CloudRes 32|64 / r.Msaa 0|4
+//   r.Wireframe 0|1 / r.ShadowBounds 0|1 / r.TextureSlots
+//   anim.Mode gpu|cpu / anim.Stats
+//   cam.DebugSphere 0|1 / cam.LockOnDebug 0|1 / cam.DitherDebug 0|1 (直连 Phase M2 球体摄影机)
+//   phys.DebugColliders 0|1 / phys.GpuParticles 0|1 / editor.Toggle
+
+export const BUILTIN_CONSOLE_COMMANDS = Object.freeze([
+  'stat', 'r.PbrMode', 'r.Bloom', 'r.Gtao', 'r.Dof', 'r.Fog', 'r.Drs', 'r.CloudRes', 'r.Msaa',
+  'r.Wireframe', 'r.ShadowBounds', 'r.TextureSlots', 'anim.Mode', 'anim.Stats',
+  'cam.DebugSphere', 'cam.LockOnDebug', 'cam.DitherDebug',
+  'phys.DebugColliders', 'phys.GpuParticles', 'editor.Toggle',
+]);
+
+function parseBoolArg(token, fallback = true) {
+  if (token === undefined || token === null || token === '') return fallback;
+  const low = String(token).trim().toLowerCase();
+  return low !== '0' && low !== 'false' && low !== 'off';
+}
+
+export function createFtConsoleCommandRouter(handlers = {}) {
+  const registry = new Map();
+  const history = [];
+  const maxHistory = Math.max(8, Math.trunc(Number(handlers.maxHistory) || 32));
+  const state = {
+    statView: 'all',
+    pbrMode: 'ft_pbr',
+    bloom: true,
+    gtao: true,
+    dof: false,
+    fog: true,
+    drs: 1.0,
+    cloudRes: 64,
+    msaa: 4,
+    wireframe: false,
+    shadowBounds: false,
+    animMode: 'gpu',
+    camDebugSphere: false,
+    camLockOnDebug: false,
+    camDitherDebug: false,
+    physDebugColliders: false,
+    physGpuParticles: false,
+  };
+
+  let targets = {
+    statisticsOverlay: handlers.statisticsOverlay || null,
+    pbrAdapter: handlers.pbrAdapter || null,
+    pipeline: handlers.pipeline || null,
+    cameraRig: handlers.cameraRig || null,
+    physicsDebugger: handlers.physicsDebugger || null,
+    editorHost: handlers.editorHost || null,
+    animController: handlers.animController || null,
+    onCommandExecuted: typeof handlers.onCommandExecuted === 'function' ? handlers.onCommandExecuted : null,
+  };
+
+  let attachedWindow = null;
+  let installedHandle = null;
+
+  function registerCommand(name, description, executor) {
+    const key = String(name || '').trim();
+    if (!key || typeof executor !== 'function') return false;
+    registry.set(key.toLowerCase(), { name: key, description: String(description || ''), executor });
+    return true;
+  }
+
+  function bindTargets(nextTargets = {}) {
+    targets = { ...targets, ...nextTargets };
+    return targets;
+  }
+
+  // 注册全部标准 UE 风格指令
+  registerCommand('stat', '切换 FT Statistics 视图: fps|unit|rhi|anim|phys|none|all', (args) => {
+    const mode = String(args[0] || 'all').toLowerCase();
+    const valid = ['fps', 'unit', 'rhi', 'anim', 'phys', 'none', 'all'];
+    if (!valid.includes(mode)) return { ok: false, message: `未知 stat 视图: ${mode} (可选: ${valid.join('|')})` };
+    state.statView = mode;
+    targets.statisticsOverlay?.setStatView?.(mode);
+    return { ok: true, value: mode, message: `FT Statistics 视图已切换为 stat ${mode}` };
+  });
+
+  registerCommand('r.PbrMode', 'AB 诊断切换材质: ft_pbr|standard（默认锁 ft_pbr）', (args) => {
+    const mode = String(args[0] || 'ft_pbr').toLowerCase() === 'standard' ? 'standard' : 'ft_pbr';
+    state.pbrMode = mode;
+    const res = targets.pbrAdapter?.setPbrDiagnosticMode?.(mode);
+    const warning = res?.warningBannerText || (mode === 'standard' ? '⚠ AB 诊断模式（MeshStandardMaterial）· 禁止发版' : '');
+    targets.statisticsOverlay?.setDiagnosticWarningBanner?.(warning);
+    return { ok: true, value: mode, warning, message: mode === 'standard' ? `${warning}` : '已恢复正式主力 FT_PBR 渲染' };
+  });
+
+  registerCommand('r.Bloom', '开关 Bloom 后效 (0|1)', (args) => {
+    state.bloom = parseBoolArg(args[0], !state.bloom);
+    targets.pipeline?.postProcessComposer?.setBloomEnabled?.(state.bloom);
+    return { ok: true, value: state.bloom, message: `r.Bloom = ${state.bloom ? 1 : 0}` };
+  });
+
+  registerCommand('r.Gtao', '开关真深度 GTAO (0|1)', (args) => {
+    state.gtao = parseBoolArg(args[0], !state.gtao);
+    targets.pipeline?.postProcessComposer?.setGtaoEnabled?.(state.gtao);
+    return { ok: true, value: state.gtao, message: `r.Gtao = ${state.gtao ? 1 : 0}` };
+  });
+
+  registerCommand('r.Dof', '开关景深 SimpleDOF (0|1)', (args) => {
+    state.dof = parseBoolArg(args[0], !state.dof);
+    targets.pipeline?.postProcessComposer?.setDofEnabled?.(state.dof);
+    return { ok: true, value: state.dof, message: `r.Dof = ${state.dof ? 1 : 0}` };
+  });
+
+  registerCommand('r.Fog', '开关雾效 (0|1)', (args) => {
+    state.fog = parseBoolArg(args[0], !state.fog);
+    targets.pipeline?.setFogEnabled?.(state.fog);
+    return { ok: true, value: state.fog, message: `r.Fog = ${state.fog ? 1 : 0}` };
+  });
+
+  registerCommand('r.Drs', '设置动态分辨率缩放 (0.50~1.00)', (args) => {
+    const val = Math.max(0.5, Math.min(1.0, Number(args[0] ?? 1.0)));
+    if (!Number.isFinite(val)) return { ok: false, message: 'r.Drs 需要 0.50~1.00 数值' };
+    state.drs = val;
+    targets.pipeline?.setDrsScale?.(val);
+    return { ok: true, value: val, message: `r.Drs = ${val.toFixed(2)}` };
+  });
+
+  registerCommand('r.CloudRes', '设置 3D 云噪声分辨率 (32|64)', (args) => {
+    const res = Number(args[0]) === 32 ? 32 : 64;
+    state.cloudRes = res;
+    targets.pipeline?.skySystem?.setCloudNoiseResolution?.(res);
+    return { ok: true, value: res, message: `r.CloudRes = ${res}³` };
+  });
+
+  registerCommand('r.Msaa', '设置离屏 MSAA 采样数 (0|4)', (args) => {
+    const samples = Number(args[0]) >= 4 ? 4 : 0;
+    state.msaa = samples;
+    targets.pipeline?.postProcessComposer?.setMsaaSamples?.(samples);
+    return { ok: true, value: samples, message: `r.Msaa = ${samples}x` };
+  });
+
+  registerCommand('r.Wireframe', '切换场景材质线框模式 (0|1)', (args) => {
+    state.wireframe = parseBoolArg(args[0], !state.wireframe);
+    const mats = targets.pbrAdapter?.materials || [];
+    for (let i = 0; i < mats.length; i += 1) {
+      if (mats[i] && 'wireframe' in mats[i]) mats[i].wireframe = state.wireframe;
+    }
+    return { ok: true, value: state.wireframe, message: `r.Wireframe = ${state.wireframe ? 1 : 0}` };
+  });
+
+  registerCommand('r.ShadowBounds', '开关阴影视锥边界可视化 (0|1)', (args) => {
+    state.shadowBounds = parseBoolArg(args[0], !state.shadowBounds);
+    targets.pipeline?.setShadowBoundsVisible?.(state.shadowBounds);
+    return { ok: true, value: state.shadowBounds, message: `r.ShadowBounds = ${state.shadowBounds ? 1 : 0}` };
+  });
+
+  registerCommand('r.TextureSlots', '打印当前分 Pass 纹理槽硬账本 (<=16)', () => {
+    const used = targets.pbrAdapter?.maxTextureSlotsUsed ?? targets.statisticsOverlay?.getLastSnapshot?.()?.activeTextureUnits ?? 0;
+    const within = used <= 16;
+    return { ok: true, value: { used, max: 16, withinBudget: within }, message: `r.TextureSlots: max=${used}/16 (${within ? 'PASS' : 'OVERFLOW'})` };
+  });
+
+  registerCommand('anim.Mode', '切换动画模式: gpu|cpu', (args) => {
+    const mode = String(args[0] || 'gpu').toLowerCase() === 'cpu' ? 'cpu' : 'gpu';
+    state.animMode = mode;
+    targets.animController?.setMode?.(mode);
+    return { ok: true, value: mode, message: `anim.Mode = ${mode}` };
+  });
+
+  registerCommand('anim.Stats', '查看 GPU VAT / CPU 骨骼 / rigid_procedural 统计', () => {
+    const snap = targets.statisticsOverlay?.getLastSnapshot?.()?.anim || { gpuVatInstances: 0, cpuSkinnedCount: 0, rigidProceduralCount: 0, cpuFallbackWarning: false };
+    return { ok: true, value: snap, message: `anim.Stats: GPU_VAT=${snap.gpuVatInstances}, CPU_Skin=${snap.cpuSkinnedCount}, RigidProc=${snap.rigidProceduralCount}` };
+  });
+
+  const bindCameraCmd = (cmdName, stateKey) => {
+    registerCommand(cmdName, `直连 Phase M2 摄影机调试开关 (${cmdName} 0|1)`, (args) => {
+      const enabled = parseBoolArg(args[0], !state[stateKey]);
+      state[stateKey] = enabled;
+      const res = targets.cameraRig?.executeDebugCommand?.(`${cmdName} ${enabled ? 1 : 0}`);
+      return { ok: true, value: enabled, rigResult: res || null, message: `${cmdName} = ${enabled ? 1 : 0}` };
+    });
+  };
+  bindCameraCmd('cam.DebugSphere', 'camDebugSphere');
+  bindCameraCmd('cam.LockOnDebug', 'camLockOnDebug');
+  bindCameraCmd('cam.DitherDebug', 'camDitherDebug');
+
+  registerCommand('phys.DebugColliders', '开关物理碰撞体线框调试 (0|1)', (args) => {
+    state.physDebugColliders = parseBoolArg(args[0], !state.physDebugColliders);
+    targets.physicsDebugger?.setVisible?.(state.physDebugColliders);
+    return { ok: true, value: state.physDebugColliders, message: `phys.DebugColliders = ${state.physDebugColliders ? 1 : 0}` };
+  });
+
+  registerCommand('phys.GpuParticles', '开关 GPU 粒子物理通道 (0|1)', (args) => {
+    state.physGpuParticles = parseBoolArg(args[0], !state.physGpuParticles);
+    targets.physicsDebugger?.setGpuParticlesEnabled?.(state.physGpuParticles);
+    return { ok: true, value: state.physGpuParticles, message: `phys.GpuParticles = ${state.physGpuParticles ? 1 : 0}` };
+  });
+
+  registerCommand('editor.Toggle', '切换 FTEditor 非发布态抽屉显隐 (F1)', () => {
+    const next = targets.editorHost?.toggle?.();
+    return { ok: true, value: Boolean(next), message: 'editor.Toggle 已执行' };
+  });
+
+  function exec(commandLine) {
+    const raw = String(commandLine || '').trim();
+    if (!raw) return { ok: false, command: '', message: '空指令' };
+    const tokens = raw.split(/\s+/);
+    const cmdKey = tokens[0].toLowerCase();
+    const args = tokens.slice(1);
+    const entry = registry.get(cmdKey);
+    let outcome;
+    if (!entry) {
+      outcome = { ok: false, command: tokens[0], message: `未知指令: ${tokens[0]}（输入前缀按 Tab 补全）` };
+    } else {
+      try {
+        const res = entry.executor(args, raw);
+        outcome = { command: entry.name, ...res };
+      } catch (err) {
+        outcome = { ok: false, command: entry.name, message: `执行异常: ${err?.message || err}` };
+        console.warn(`[FtConsoleCommandRouter] ${entry.name} failed:`, err);
+      }
+    }
+    const record = { raw, command: outcome.command, ok: Boolean(outcome.ok), message: outcome.message || '', timestamp: Date.now() };
+    history.push(record);
+    if (history.length > maxHistory) history.shift();
+    if (targets.onCommandExecuted) targets.onCommandExecuted(record, outcome);
+    return outcome;
+  }
+
+  function autocomplete(prefix = '') {
+    const p = String(prefix || '').trim().toLowerCase();
+    const matches = [];
+    for (const entry of registry.values()) {
+      if (!p || entry.name.toLowerCase().startsWith(p)) matches.push(entry.name);
+    }
+    return matches.sort();
+  }
+
+  function attachWindow(win = typeof window !== 'undefined' ? window : null) {
+    if (!win) return false;
+    attachedWindow = win;
+    installedHandle = Object.freeze({
+      exec,
+      autocomplete,
+      getHistory: () => history.slice(),
+      getState: () => ({ ...state }),
+      listCommands: () => Array.from(registry.values()).map((e) => ({ name: e.name, description: e.description })),
+    });
+    win.__ftConsole = installedHandle;
+    return true;
+  }
+
+  function dispose() {
+    if (attachedWindow && attachedWindow.__ftConsole === installedHandle) {
+      delete attachedWindow.__ftConsole;
+    }
+    attachedWindow = null;
+    installedHandle = null;
+    history.length = 0;
+  }
+
+  return {
+    registerCommand,
+    bindTargets,
+    exec,
+    autocomplete,
+    getHistory: () => history.slice(),
+    getState: () => ({ ...state }),
+    listCommands: () => Array.from(registry.values()).map((e) => ({ name: e.name, description: e.description })),
+    attachWindow,
+    dispose,
+  };
+}

@@ -1,4 +1,4 @@
-# FTEngine（`v0.5.1.0` · 三层零拷贝架构 · 决策 #70 Phase M2 Unity 组件化物理球体摄影机与锁怪双人同屏管线）
+# FTEngine（`v0.5.2.0` · 三层零拷贝架构 · 决策 #70 Phase M3「去妥协·真上屏」FT_PBR 主力接管 + FT Statistics(Unity+UE) + FTEditor 非发布态常驻）
 
 宽基组件化 Three.js 轻 3A 引擎构件库（**`FTEngine → FTCommonTools(@ft/common/*) → Three.js` 三层严禁拷贝真单源直引**，**WebGL2 保底 + WebGPU 增强双轨**，运行期 12 域与开发期 `editor/` / 按需扩展 `Plugins/` 严格物理隔离；`v0.5.0.0` 彻底软归档 `physics/core/` 6 份历史镜像至 `.trash/2026-12-15_v0500_physics_core_mirrors/`，将 `scene-graph`、`compute-shader`、`worker-job-system` 正式沉淀至 `FTCommonTools v0.1.1.0`，全仓接入 `@ft/common/*` 真零拷贝直引并通过 `SourceCopyGuard` `0 ERROR / 0 WARNING` 守门）。
 
@@ -16,9 +16,9 @@
 | 域编号 | 标准目录 | 层级 | 核心职责与已交付子域 | 里程碑状态 |
 | --- | --- | --- | --- | --- |
 | 01 | `core/` | L1 | 零拷贝透传 `sceneGraph`（`@ft/common/scene-graph`）与 `WorkerJobSystem` / `worker-jobs/*`（`@ft/common/worker-job-system`）、`AssetManager.js` + `asset-manager/AssetResourceDisposer.js`、`NumericGuards.js`、`DeviceDispatchTools.js`、`GpuResourceLifecycleContract.js`、`scene-spatial/`、`streaming/`、`IPhysicsQueryContract.js`、`InputActionContract.js`、`NavigationCostContract.js`、`ProxyVolumeContract.js`、`AiDebugSnapshotContract.js`、`EngineEventBus.js`、`FrameStageScheduler.js`、`SchemaMigration.js`、`AssetStreamingScheduler.js` | 已升级（`v0.5.0.0`） |
-| 02 | `profiler/` | L1 | Unity Statistics 风格零 GC 性能监控域（`GpuTimerQueryRing` WebGL2 异步查询池 + `FtProfiler` CPU/GPU/JSHeap/Particles 细分槽 + `PerfOverlayHud` 零每帧 DOM 折叠统计卡，`window.__ftProfiler.getSnapshot()` `schemaVersion: 2`） | 已升级（`v0.4.3.0`） |
+| 02 | `profiler/` | L1 | **`FT Statistics`（Unity+UE 混合性能面板与快捷指令台 · `v0.5.2.0` Phase M3）**：`FtConsoleCommandRouter`（20 条 UE `stat`/`r.*`/`anim.*`/`cam.*`/`phys.*`/`editor.Toggle` 指令 + Tab 补全 + `window.__ftConsole`）+ `FtStatisticsOverlay`（零每帧 DOM、多视图 `stat`、`setOverlayAutoCollapsed`、`rigid_procedural` 免误报、`bindRenderer`+`sampleAndUpdate` 零 `--` 空壳）+ `FtProfiler`（含 `anim`/`physics` 零 GC 槽）+ `GpuTimerQueryRing` + `PerfOverlayHud` | 已升级（`v0.5.2.0`） |
 | 03 | `quality/` | L1 | 画质与预分配零重建 DRS 域（`QualityPresetMatrix` `Low/Medium/High/Ultra/Custom` + AF 四档 `1/4/8/16` + ASTC `6×6/8×8/4×4` + `DynamicResolutionScaler` 切档显存 `+0/+0`） | 已封版（`v0.2.0.0`） |
-| 04 | `rendering/` | L2 / L3(`pipeline/`) | `common/`（含下沉的 `Ktx2HeaderAndFormatGuard.js`）、`device/`、`graphics/`（`FTGraphics` 薄 RHI 4 子单元，Phase G-B 已收敛 7 个内部渲染模块零回归消费 `FTGraphics`）、`pbr/`、`water/`、`foliage/`、`meshlet/`、`box-render/`、`sky/`、`terrain/`、`terrain-rvt/`、`interactive-field/`、`vfx/`、`shadows/`、`post-process/`（`ThreePostProcessComposer` 瘦身 `<=450L`）、`reflections/`、`pipeline/`（`FtWorldRenderPipeline` `v0.4.2.0` 原生暴露 `pipeline.graphics` + `attachGraphics` 五行直连） | 已收官（`v0.4.2.0`） |
+| 04 | `rendering/` | L2 / L3(`pipeline/`) | **`pbr/`（`v0.5.2.0` Phase M3 去妥协主力：`FtPbrMaterialAdapter` + `FtPbrRuntimeShaders`，单入口 `convertSceneToFtPbr` 过 `DoubleSide`/`SkinnedMesh`/`InstancedMesh`/`vertexColors`/阴影/天气湿雪/双法线/4S/0槽 Dither 与 `<=16` 硬账本 + `r.PbrMode` AB 诊断警示）**、`common/`、`device/`、`graphics/`、`water/`、`foliage/`、`meshlet/`、`box-render/`、`sky/`、`terrain/`、`terrain-rvt/`、`interactive-field/`、`vfx/`、`shadows/`、`post-process/`、`reflections/`、`pipeline/`（`FtWorldRenderPipeline` `v0.5.2.0`） | 已升级（`v0.5.2.0`） |
 | 05 | `physics/` | L2 | **零拷贝直引 `@ft/common/physics-core/*`**（`v0.5.0.0` 已清零 `physics/core/` 6 镜像软归档至 `.trash/`）、合流空间宽相 `PhysicsWorld`、`CameraSpringArm` 0 穿面 + `ScreenDoorDither`、16B SoA `XpbdParticleSolver`、`ForceFieldVolume`、`ClothSimulator`、`SoftBodyMetaballSystem`、`PhysicalAnimationBlender`、13 骨 `RagdollController`、`TriggerVolumeManager`、`JointConstraints`、`SleepingBodyManager`、`PhysicsDebugDrawer`、`ThreePhysicsAdapter` | 已升级（`v0.5.0.0`） |
 | 06 | `animation/` | L2 | `AnimationStateMachine` & `state-machine/StateTransitionEvaluator`（数据驱动状态图/优先级冷却/`anyState`/归一化帧事件 0 漏触 0 复触/1D 混合/1,000 帧 0 GC）、`ft-animation/`、`character-camera-rig/`（模块化 `ThirdPersonFollowCamera`、`BipedalMechAnimator`、`SkinnedModelCloner`、`HumanoidAnimationClipPlayer`、`WalkableSurfaceResolver`、`ExplorerLanternLightRig`）、`character-controller/`（模块化 `SoulsCharacterController` + `RollVelocityCurve`）、`traversal-optics-kit/` | 已升级（`v0.3.1.0`） |
 | 07 | `ai/` | L2 | `BehaviorTreeAndFsm`、`SquadCompanionAi`、`GridAStarAndFlowField`、模块化 2.5D `HierarchicalFlowField`（`444L` 主调度器 + `ai/flow-field/{FlowFieldGridMath,SectorPortalGraphBuilder,MacroPortalAStarSolver,LocalSectorFlowSolver}.js`）+ 深化 6 件套 + 零开销 `exportDebugSnapshot` 钩子 | 已升级（`v0.2.6.0`） |
@@ -27,7 +27,7 @@
 | 10 | `network/` | L2 | **工作室唯一权威运行期联机协议真源（`NETWORK_PROTOCOL_AUTHORITY`，Magic `0x4654` 冻结 28B 帧头）**：`NetSnapshotInterpolator`（稳态零 GC 预分配编码 + `protocolVersion u16 + serverTick u32` 非法版本拒收 + 延迟插值 + 预测回滚）+ `AoiAndParallelWorldRouter`（本地渲染偏移 vs 权威 FP64 严格隔离 + AOI + 平行世界 `worldName + QMRT`） | 已升级（`v0.2.5.0`） |
 | 11 | `input/` | L2 | `InputSourceAdapter`（16B 二进制 `IControlInput`）+ `InputManager`（键鼠/多手柄热插拔/移动端触屏 + `last-input-wins` + 径向死区 + 失焦全键归零防卡键 + Action Map） | 已封版（`v0.2.0.0`） |
 | 12 | `ui/` | L2 | `LocalizationManager` & `localization/I18nFormatterAndCharset`（`zh-CN`/`en-US` 回退链/插值复数/`collectPrewarmGlyphs()` 直连 `SdfTextCore` 预热 0 缺字/切语广播）、`SdfTextCore` + `SdfTextRenderer`、`splitscreen-ui-timeline/`、`world-overhead-ui/`、`SafeAreaLayoutAdapter` | 已升级（`v0.3.1.0`） |
-| 13 | `editor/` | L4 (`0 KB` 剥离) | `FTEditor v2.0` 全模块化双布局工作台（`FtEditorWorkbench` `530L` + `editor/workbench/*`；`FtEditorViewportController` `434L` + `editor/viewport/{ViewportMathAndPicking,ViewportMeshBatcher,ViewportStageBuilders,ViewportWebGl2Backend}.js` 全自动 `0 KB` 剥离；`Human`/`Agent >= 80%` + `window.__ftEditor` + 3D 箭头直拖 Gizmo + UE 虚拟文件夹 + 混合多场景 + `AiDebugGizmosOverlay.js`） | 已升级（`v0.2.6.0`） |
+| 13 | `editor/` | L4 (`0 KB` 剥离) | **`FTEditor v2.0` 非发布态默认常驻（`v0.5.2.0` Phase M3 `mountFtDevToolsDefault.js`：不挡视口顶角胶囊 + 抽屉检视 `SceneGraphWorld` / `FT_PBR` 实时参数 / `RenderDebugInspectorPanel` + 共载 `FT Statistics` & UE 指令台，`--release` 物理剥离 `0 B`）** + 双布局工作台 + `AiDebugGizmosOverlay.js` | 已升级（`v0.5.2.0`） |
 | — | `Plugins/rapier3d/` | 按需插件 (`0 KB`) | `createRapier3dPlugin` + `PhysicsWorld.attachPlugin/detachPlugin` 热插拔 + 无 WASM 优雅回退原生核心 | 已封版（`v0.2.0.0`） |
 
 ## 常用验证命令
@@ -38,7 +38,7 @@ npm test
 
 # 2. 启动零构建 WebGL2 / WebGPU 浏览器实机验证页（默认端口 4181；自动注入 /@ft-common 与 /@ft-engine Import Map）
 node .\examples\dev-server.mjs
-# 演示导航大厅（全 51 个 Demo 一键直达）：http://127.0.0.1:4181/examples/index.html
+# 演示导航大厅（全 52 个 Demo 一键直达）：http://127.0.0.1:4181/examples/index.html
 
 # 3. 无头 Chromium 真实 WebGL2 gl.compileShader() + 成对 gl.linkProgram() + WebGPU Dawn/Tint WGSL 全仓着色器编译门禁（决策 #62 Phase L1/L2A）
 node .\tools\audit-shaders.mjs

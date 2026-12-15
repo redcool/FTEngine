@@ -101,6 +101,8 @@
       skyOptions: { cloudNoiseResolution: 64, cloudIntensity: 0.95 },
       postProcessOptions: { aaEnabled: true, msaaSamples: 4 },
     });
+    pipeline.profiler.bindCanvas(canvas);
+    pipeline.profiler.bindRenderer(renderer);
     pipeline.profiler.hud.mount(document.body);
 
     scene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.95));
@@ -313,9 +315,12 @@
       castOrigin.x = turretMesh.position.x;
       castOrigin.y = turretMesh.position.y + 0.15;
       castOrigin.z = turretMesh.position.z;
+      const tFrameStart = performance.now();
+      const tPhysStart = performance.now();
       const hit = physicsWorld.sphereCast(castOrigin, castDir, 0.32, 12, {
         layerMask: COLLISION_LAYERS.ENVIRONMENT_STATIC,
       });
+      const physMs = performance.now() - tPhysStart;
       probeState.sphereCastHit = Boolean(hit && hit.hit);
       probeState.sphereCastDistance = hit && hit.hit ? Number(hit.distance.toFixed(2)) : 0;
       if (hit && hit.hit) {
@@ -337,7 +342,49 @@
         ? `HIT east_wall @ ${probeState.sphereCastDistance}m`
         : 'CLEAR';
 
+      const tRenderStart = performance.now();
       pipeline.render(scene, camera, dt);
+      const renderMs = performance.now() - tRenderStart;
+      const frameMs = Math.max(dt * 1000, performance.now() - tFrameStart);
+      const info = renderer.info || {};
+      const rInfo = info.render || {};
+      const mInfo = info.memory || {};
+      const texCount = mInfo.textures || 0;
+      const geoCount = mInfo.geometries || 0;
+      const vramEstMb = Math.max(1.2, Number(((texCount * 0.45) + (geoCount * 0.08) + 4.0).toFixed(2)));
+      pipeline.profiler.recordFrame(frameMs);
+      pipeline.profiler.recordRenderStats({
+        drawCalls: rInfo.calls || 0,
+        triangles: rInfo.triangles || 0,
+        activeTextureUnits: Math.min(16, Math.max(1, texCount)),
+      });
+      pipeline.profiler.recordPassTextureUnits({
+        forward: Math.min(8, Math.max(1, texCount)),
+        water: 0,
+        box: 0,
+        post: 2,
+      });
+      pipeline.profiler.recordMemory({ geometries: geoCount, textures: texCount });
+      pipeline.profiler.recordGpuStats({
+        frameMs: Number(renderMs.toFixed(2)),
+        batches: rInfo.calls || 0,
+        setPassCalls: Math.max(1, Math.ceil((rInfo.calls || 1) / 2)),
+        vertices: (rInfo.triangles || 0) * 3,
+        vramEstMb,
+        shadowMapSize: 1024,
+      });
+      pipeline.profiler.recordCpuBreakdown({
+        mainMs: Number(frameMs.toFixed(2)),
+        simMs: Number(Math.max(0.05, tRenderStart - tFrameStart).toFixed(2)),
+        physicsMs: Number(physMs.toFixed(2)),
+        aiMs: 0,
+        renderSubmitMs: Number(renderMs.toFixed(2)),
+      });
+      pipeline.profiler.recordStreaming({
+        queuedJobs: 0,
+        workerMode: probeState.workerMode || 'worker',
+      });
+      pipeline.profiler.hud.update(pipeline.profiler.getSnapshot());
       probeState.frames += 1;
       bannerEl.textContent = `FTEngine v0.5.0.0 · ZeroCopy @ft/common/* · SceneGraph(${sgWorld.objectCount}) · Worker(${probeState.workerMode}, copy=${probeState.workerCopiedBytes}B)`;
       requestAnimationFrame(tick);

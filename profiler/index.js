@@ -5,4 +5,6 @@ export * from './GpuTimerQueryRing.js';
 export * from './RenderStatsCollector.js';
 export * from './MemoryTracker.js';
 export * from './PerfOverlayHud.js';
+export * from './FtConsoleCommandRouter.js';
+export * from './FtStatisticsOverlay.js';
 export * from './FtProfiler.js';

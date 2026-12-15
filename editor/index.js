@@ -7,6 +7,7 @@ export * from './PrefabStageState.js';
 export * from './StoryStageState.js';
 export * from './EditorSaveBridge.js';
 export * from './mountFtEditorIfDev.js';
+export * from './mountFtDevToolsDefault.js';
 export * from './FtEditorViewportController.js';
 export * from './StoryEditorPanel.js';
 export * from './FtEditorWorkbench.js';
