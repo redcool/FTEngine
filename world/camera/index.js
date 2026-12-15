@@ -1,7 +1,15 @@
-// index.js — FTEngine L3 world/camera 子域聚合导出入口（v0.3.0.0 Phase L3A）。
-// 收敛 SoulsCameraRig（单段式权威 SphereCast 弹簧臂 + Dither + 4 档声明式运镜轨 + 零 GC 只读位姿快照）、通用屏震/顿帧控制器并薄重导出 ThirdPersonFollowCamera。
+// index.js — FTEngine L3 world/camera 子域聚合导出入口（v0.5.1.0 Phase M2 Unity 风格组件化物理球体摄影机）。
 
 export * from './CameraPoseSnapshot.js';
+export * from './CameraColliderClassificationMath.js';
+export * from './CameraLockOnMath.js';
+export * from './CameraComponent.js';
+export * from './CameraSphereColliderComponent.js';
+export * from './CameraTargetPipelineComponent.js';
+export * from './CameraOcclusionDitherComponent.js';
+export * from './CameraInputFeelComponent.js';
+export * from './CameraActionModifierComponent.js';
+export * from './CameraDebugVisualizer.js';
 export * from './DeclarativeCameraTrackPlayer.js';
 export * from './ImpulseDecayMath.js';
 export * from './CameraImpulseAndHitstop.js';

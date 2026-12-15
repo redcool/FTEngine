@@ -1,4 +1,4 @@
-# FTEngine（`v0.5.0.0` · 三层零拷贝架构 · 决策 #70 Phase M1-B 真零拷贝直引与 Unity 风格 SceneGraph）
+# FTEngine（`v0.5.1.0` · 三层零拷贝架构 · 决策 #70 Phase M2 Unity 组件化物理球体摄影机与锁怪双人同屏管线）
 
 宽基组件化 Three.js 轻 3A 引擎构件库（**`FTEngine → FTCommonTools(@ft/common/*) → Three.js` 三层严禁拷贝真单源直引**，**WebGL2 保底 + WebGPU 增强双轨**，运行期 12 域与开发期 `editor/` / 按需扩展 `Plugins/` 严格物理隔离；`v0.5.0.0` 彻底软归档 `physics/core/` 6 份历史镜像至 `.trash/2026-12-15_v0500_physics_core_mirrors/`，将 `scene-graph`、`compute-shader`、`worker-job-system` 正式沉淀至 `FTCommonTools v0.1.1.0`，全仓接入 `@ft/common/*` 真零拷贝直引并通过 `SourceCopyGuard` `0 ERROR / 0 WARNING` 守门）。
 
@@ -22,7 +22,7 @@
 | 05 | `physics/` | L2 | **零拷贝直引 `@ft/common/physics-core/*`**（`v0.5.0.0` 已清零 `physics/core/` 6 镜像软归档至 `.trash/`）、合流空间宽相 `PhysicsWorld`、`CameraSpringArm` 0 穿面 + `ScreenDoorDither`、16B SoA `XpbdParticleSolver`、`ForceFieldVolume`、`ClothSimulator`、`SoftBodyMetaballSystem`、`PhysicalAnimationBlender`、13 骨 `RagdollController`、`TriggerVolumeManager`、`JointConstraints`、`SleepingBodyManager`、`PhysicsDebugDrawer`、`ThreePhysicsAdapter` | 已升级（`v0.5.0.0`） |
 | 06 | `animation/` | L2 | `AnimationStateMachine` & `state-machine/StateTransitionEvaluator`（数据驱动状态图/优先级冷却/`anyState`/归一化帧事件 0 漏触 0 复触/1D 混合/1,000 帧 0 GC）、`ft-animation/`、`character-camera-rig/`（模块化 `ThirdPersonFollowCamera`、`BipedalMechAnimator`、`SkinnedModelCloner`、`HumanoidAnimationClipPlayer`、`WalkableSurfaceResolver`、`ExplorerLanternLightRig`）、`character-controller/`（模块化 `SoulsCharacterController` + `RollVelocityCurve`）、`traversal-optics-kit/` | 已升级（`v0.3.1.0`） |
 | 07 | `ai/` | L2 | `BehaviorTreeAndFsm`、`SquadCompanionAi`、`GridAStarAndFlowField`、模块化 2.5D `HierarchicalFlowField`（`444L` 主调度器 + `ai/flow-field/{FlowFieldGridMath,SectorPortalGraphBuilder,MacroPortalAStarSolver,LocalSectorFlowSolver}.js`）+ 深化 6 件套 + 零开销 `exportDebugSnapshot` 钩子 | 已升级（`v0.2.6.0`） |
-| 08 | `world/` | L3 | `SaveSystem` & `save-system/SaveChecksumAndStorage`（多槽/`autosave`/FNV-1a/脏档隔离自愈/复用 `SchemaMigration`/可插拔异步存储）、`camera/`（`SoulsCameraRig` + `CameraPoseSnapshot` + `CameraImpulseAndHitstop` & `ImpulseDecayMath` + `DeclarativeCameraTrackPlayer`）、`weather-daytime/`、`prefab-assembly/`、`procedural-assets/`、`story-runtime/` | 已升级（`v0.3.1.0`） |
+| 08 | `world/` | L3 | **`camera/`（`v0.5.1.0` Phase M2 Unity 组件化升级：`CameraComponent` / `CameraSphereColliderComponent` / `CameraTargetPipelineComponent` / `CameraOcclusionDitherComponent` / `CameraInputFeelComponent` / `CameraActionModifierComponent` / `CameraDebugVisualizer` + 100% 兼容 `SoulsCameraRig` 与 RPG 三态 + 4m Boss 锁怪双人安全框 + 门口 Chatter Lock 零抽搐，成熟度 `[ENGINE_READY · 待 GW/RPG 实战磨练]`）**、`SaveSystem` & `save-system/SaveChecksumAndStorage`、`weather-daytime/`、`prefab-assembly/`、`procedural-assets/`、`story-runtime/` | 已升级（`v0.5.1.0`） |
 | 09 | `audio/` | L2 | `SpatialAudioEngine`（Top-K `<=16` + `±100m` 漂移 + 共享外部 `audioMixer`/`AudioContext` 与总线输出不重复建上下文 + 无头回退）+ `DopplerAndReverbBus`（多普勒 + `ZonePortalGraph` 室内外混响 + Ducking 快照栈） | 已升级（`v0.2.5.0`） |
 | 10 | `network/` | L2 | **工作室唯一权威运行期联机协议真源（`NETWORK_PROTOCOL_AUTHORITY`，Magic `0x4654` 冻结 28B 帧头）**：`NetSnapshotInterpolator`（稳态零 GC 预分配编码 + `protocolVersion u16 + serverTick u32` 非法版本拒收 + 延迟插值 + 预测回滚）+ `AoiAndParallelWorldRouter`（本地渲染偏移 vs 权威 FP64 严格隔离 + AOI + 平行世界 `worldName + QMRT`） | 已升级（`v0.2.5.0`） |
 | 11 | `input/` | L2 | `InputSourceAdapter`（16B 二进制 `IControlInput`）+ `InputManager`（键鼠/多手柄热插拔/移动端触屏 + `last-input-wins` + 径向死区 + 失焦全键归零防卡键 + Action Map） | 已封版（`v0.2.0.0`） |
@@ -38,7 +38,7 @@ npm test
 
 # 2. 启动零构建 WebGL2 / WebGPU 浏览器实机验证页（默认端口 4181；自动注入 /@ft-common 与 /@ft-engine Import Map）
 node .\examples\dev-server.mjs
-# 演示导航大厅（全 49 个 Demo 一键直达）：http://127.0.0.1:4181/examples/index.html
+# 演示导航大厅（全 51 个 Demo 一键直达）：http://127.0.0.1:4181/examples/index.html
 
 # 3. 无头 Chromium 真实 WebGL2 gl.compileShader() + 成对 gl.linkProgram() + WebGPU Dawn/Tint WGSL 全仓着色器编译门禁（决策 #62 Phase L1/L2A）
 node .\tools\audit-shaders.mjs
@@ -50,6 +50,8 @@ node .\tools\audit-demos.mjs --chromium --all
 ```
 
 ### 重点实机验证页速览
+- **决策 #70 Phase M2-A（物理外球体摄影机 `R∈[0.24,0.28]m` + 门口 `±0.3m` Chatter Lock 零抽搐 + 4.2 细栏杆屏门透明 + `cam.DebugSphere 1` 实时遥测）**：`http://127.0.0.1:4181/examples/souls-camera-sphere-corridor-demo.html`
+- **决策 #70 Phase M2-B（锁怪 `1-2` 连线 + `4m` 重甲 Boss 敌我双人同屏 `[-0.78,+0.78]` 安全框 + `<0.85m/>1.15m` 奇点滞回死区 + `cam.LockOnDebug 1`）**：`http://127.0.0.1:4181/examples/souls-camera-lockon-arena-demo.html`
 - **决策 #70 Phase M1-B（三层零拷贝 `@ft/common/*` + Unity 风格 `SceneGraphWorld` 父子变换/`±100m` FP64 漂移零误差 + 真 Module Worker BFS）**：`http://127.0.0.1:4181/examples/phase-m1-zerocopy-scenegraph-demo.html`
 - **决策 #67 引擎底座 6 大根治（Unity Statistics HUD / FTEditor 实时渲染调参 / 弹簧臂反侧过滤+贴顶滑移+地面底线 / 64³ FBM 柔云 / MSAA 4×+真 EdgeLuma FXAA）**：`http://127.0.0.1:4181/examples/decision67-playtest-root-fixes-demo.html`
 - **Phase G-C + J-C 收官（5 行 `FtWorldRenderPipeline.graphics` 直连 + `P2-5` 768 粒子 XPBD 布料/融球 16B SoA Ping-Pong Worker & 爆炸力场 + `390×844×DPR=2×DRS=0.75×` 零裁切）**：`http://127.0.0.1:4181/examples/phase-gc-jc-pipeline-xpbd-demo.html`

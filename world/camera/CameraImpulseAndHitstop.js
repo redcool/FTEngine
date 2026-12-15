@@ -211,7 +211,7 @@ export function createHitstopController(options = {}) {
     if (disposed) return;
     reset();
     for (let i = 0; i < unsubEvents.length; i += 1) {
-      try { unsubEvents[i](); } catch {}
+      try { unsubEvents[i](); } catch (unsubErr) { console.warn('[CameraImpulseAndHitstop] unsub listener error:', unsubErr?.message || unsubErr); }
     }
     unsubEvents.length = 0;
     if (ownsReducedMotion && typeof reducedMotionPolicy.dispose === 'function') {

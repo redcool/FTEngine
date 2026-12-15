@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>FTEngine 全模块实机演示大厅（Demo Hub · 49 Demos）</title>
+  <title>FTEngine 全模块实机演示大厅（Demo Hub · 51 Demos）</title>
   <style>
     :root {
       color-scheme: dark;
@@ -139,11 +139,21 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.5.0.0 · 49 个实机 Demo · 决策 #70 Phase M1-B：三层零拷贝直引 + SceneGraph + Worker</span>
+      <span class="badge">v0.5.1.0 · 51 个实机 Demo · 决策 #70 Phase M2：物理球体摄影机组件化 + 锁怪双人同屏</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~70 · 三层零拷贝 `v0.5.0.0` 基线）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~70 · 三层零拷贝 `v0.5.1.0` 基线）</h2>
     <div class="grid">
+      <a class="card" href="./souls-camera-sphere-corridor-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">决策 #70 Phase M2-A · 物理外球体摄影机 + 门口零抽搐 + 细栏杆屏门透明</span><span class="ver">v0.5.1.0</span></div>
+        <p class="desc">Unity 风格 6 组件摄影机实机页：窄门洞 ±0.3m 往复压测（Chatter Lock + 0.24s 迟滞 + <=5.0m/s 滑回）、0.12m 连续细栏杆 4.2 屏门透明（depthWrite=true，0 缩臂）、0.36m RPG 实墙与低矮屋顶贴顶滑移、drag/pointer_lock 双模 + 真实零空壳遥测与 cam.DebugSphere / cam.DitherDebug 调试可视化。</p>
+        <div class="path">examples/souls-camera-sphere-corridor-demo.html</div>
+      </a>
+      <a class="card" href="./souls-camera-lockon-arena-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">决策 #70 Phase M2-B · 锁怪 1-2 连线 + 4m Boss 敌我双人同屏安全框</span><span class="ver">v0.5.1.0</span></div>
+        <p class="desc">锁怪竞技场实机页：1.1m 小怪 / 1.8m 人形 / 4.0m 重甲 Boss 与实墙柱掩体，实时投影玩家与目标至 [-0.78,+0.78] 虚线安全框叠层（BothInSafeBox=TRUE），支持 Q 锁/解原地不甩镜、[ / ] 0.20s 冷却切靶、钻脚下 <0.85m/>1.15m 奇点滞回死区与 cam.LockOnDebug 1 连线调试。</p>
+        <div class="path">examples/souls-camera-lockon-arena-demo.html</div>
+      </a>
       <a class="card" href="./phase-m1-zerocopy-scenegraph-demo.html" target="_blank">
         <div class="card-top"><span class="card-title">决策 #70 Phase M1-B · 三层零拷贝 @ft/common/* + Unity SceneGraph + 真 Worker</span><span class="ver">v0.5.0.0</span></div>
         <p class="desc">FTEngine 3.0 零拷贝基线实机页：直接通过 /@ft-common 虚拟挂载导入 scene-graph（Chassis→Turret→Muzzle 父子变换+boneSocketBinding+±100m FP64 漂移 0 误差）、physics-core（SphereCast 真零拷贝）与 worker-job-system（真 Module Worker BFS copiedBytes=0）。</p>

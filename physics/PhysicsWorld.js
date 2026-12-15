@@ -785,6 +785,7 @@ export function createPhysicsWorld(options = {}) {
     getSubsystem,
     addStaticCollider,
     addStaticTriangleMesh,
+    getStaticCollider: (id) => staticColliders.get(id) || null,
     removeStaticCollider,
     addDynamicBody,
     removeDynamicBody,

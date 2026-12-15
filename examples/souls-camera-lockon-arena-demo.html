@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>Phase M2-B · 锁怪 1-2 连线 + 4m Boss 敌我双人同屏安全框实机验证（FTEngine v0.5.1.0）</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #0b111e; color: #e2e8f0;
+      font-family: "Segoe UI", "PingFang SC", system-ui, sans-serif;
+    }
+    #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    #safeBoxOverlay {
+      position: fixed; pointer-events: none; z-index: 20;
+      left: 11%; right: 11%; top: 11%; bottom: 11%;
+      border: 2px dashed rgba(52, 211, 153, 0.72); border-radius: 8px;
+    }
+    #safeBoxLabel {
+      position: absolute; top: 6px; left: 10px; font-size: 11px;
+      font-family: ui-monospace, Consolas, monospace; color: #34d399;
+      background: rgba(11, 17, 30, 0.72); padding: 2px 6px; border-radius: 4px;
+    }
+    .marker {
+      position: fixed; width: 18px; height: 18px; margin: -9px 0 0 -9px;
+      border-radius: 50%; pointer-events: none; z-index: 25; border: 2px solid #fff;
+    }
+    #playerMarker { border-color: #38bdf8; box-shadow: 0 0 10px #38bdf8; }
+    #targetMarker { border-color: #f43f5e; box-shadow: 0 0 12px #f43f5e; }
+    .hud {
+      position: fixed; top: 14px; z-index: 30; padding: 13px 15px; border-radius: 12px;
+      background: rgba(11, 17, 30, 0.88); border: 1px solid rgba(56, 189, 248, 0.42);
+      backdrop-filter: blur(8px); font-size: 12px; line-height: 1.55;
+    }
+    #leftHud { left: 14px; width: 344px; }
+    #rightHud { right: 14px; width: 320px; border-color: rgba(244, 63, 94, 0.48); }
+    .hud h1, .hud h2 { margin: 0 0 8px; font-size: 13.5px; color: #38bdf8; }
+    #rightHud h2 { color: #fb7185; }
+    .row { display: flex; justify-content: space-between; gap: 8px; padding: 1.5px 0; }
+    .k { color: #94a3b8; }
+    .v { font-family: ui-monospace, Consolas, monospace; color: #34d399; text-align: right; }
+    .v.warn { color: #fbbf24; }
+    .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
+    button {
+      padding: 6px 8px; border-radius: 7px; cursor: pointer; font-size: 11.5px;
+      border: 1px solid rgba(56, 189, 248, 0.42); background: rgba(30, 58, 95, 0.72); color: #e2e8f0;
+    }
+    button.active { background: rgba(244, 63, 94, 0.35); border-color: #fb7185; color: #fff1f2; }
+    #banner {
+      position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 30;
+      padding: 6px 14px; border-radius: 999px; background: rgba(11, 17, 30, 0.90);
+      border: 1px solid rgba(52, 211, 153, 0.48); font-size: 11.5px;
+      font-family: ui-monospace, Consolas, monospace; color: #e2e8f0; white-space: nowrap;
+    }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "../vendor/three/three.module.js" } }
+  </script>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="safeBoxOverlay"><span id="safeBoxLabel">Lock-On SafeBox [-0.78, +0.78]</span></div>
+  <div id="playerMarker" class="marker"></div>
+  <div id="targetMarker" class="marker"></div>
+
+  <div id="leftHud" class="hud">
+    <h1>Phase M2-B · 锁怪 1-2 连线 + 4m Boss 双人同屏</h1>
+    <div class="row"><span class="k">快捷键</span><span class="v">Q 锁/解 · [ ] 切靶 · WASD 绕柱</span></div>
+    <div class="row"><span class="k">场景目标</span><span class="v">1.1m 小怪 / 1.8m 人形 / 4.0m Boss</span></div>
+    <div class="row"><span class="k">奇点滞回死区</span><span class="v">&lt;0.85m 进 / &gt;1.15m 出</span></div>
+    <div class="btns">
+      <button id="btnLock" class="active">锁定 / 解锁 (Q)</button>
+      <button id="btnSwitchR">右切靶 (])</button>
+      <button id="btnFocusBoss" class="active">聚焦 4m Boss</button>
+      <button id="btnUnderfoot">钻脚下 &lt;0.85m 测</button>
+      <button id="btnLockDebug" class="active">cam.LockOnDebug 1</button>
+      <button id="btnSphereDebug">cam.DebugSphere 0</button>
+    </div>
+  </div>
+
+  <div id="rightHud" class="hud">
+    <h2>FT Statistics · Lock-On Arena Telemetry</h2>
+    <div class="row"><span class="k">FPS / Frame</span><span id="tFps" class="v">60.0 fps · 16.6 ms</span></div>
+    <div class="row"><span class="k">Camera Solve</span><span id="tSolve" class="v">0.03 ms</span></div>
+    <div class="row"><span class="k">Locked Target</span><span id="tTarget" class="v">boss_4m (4.0m)</span></div>
+    <div class="row"><span class="k">Player NDC (X, Y)</span><span id="tPndc" class="v">0.00, -0.35</span></div>
+    <div class="row"><span class="k">Target NDC (X, Y)</span><span id="tTndc" class="v">0.00, 0.25</span></div>
+    <div class="row"><span class="k">Both In SafeBox</span><span id="tSafe" class="v">PASS (TRUE)</span></div>
+    <div class="row"><span class="k">Singularity / Grace</span><span id="tSing" class="v">FREE · 0.00s / 1.2s</span></div>
+    <div class="row"><span class="k">Arm / GroundY</span><span id="tArm" class="v">7.40 m · y=2.10 m</span></div>
+  </div>
+
+  <div id="banner">FTEngine v0.5.1.0 · Phase M2-B 4m Boss 锁怪敌我双人同屏实机验证</div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { COLLISION_LAYERS } from '@ft/common/physics-core/PhysicsCoreContracts.js';
+    import { createAabbShape } from '@ft/common/physics-core/CollisionShapes.js';
+    import { createPhysicsWorld } from '@ft/engine/physics/PhysicsWorld.js';
+    import { createSoulsCameraRig } from '@ft/engine/world/camera/index.js';
+
+    const canvas = document.getElementById('stage');
+    const vw = Math.max(320, Math.trunc(window.innerWidth));
+    const vh = Math.max(240, Math.trunc(window.innerHeight));
+
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setSize(vw, vh, false);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x101829);
+    scene.fog = new THREE.Fog(0x101829, 24, 72);
+    const camera = new THREE.PerspectiveCamera(54, vw / vh, 0.08, 300);
+
+    scene.add(new THREE.HemisphereLight(0xe0f2fe, 0x1e293b, 0.95));
+    const sun = new THREE.DirectionalLight(0xffedd5, 1.65);
+    sun.position.set(14, 22, 12);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    scene.add(sun);
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(60, 60),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.88, metalness: 0.1 }),
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+    scene.add(new THREE.GridHelper(50, 50, 0x38bdf8, 0x1e3a5f));
+
+    // 玩家模型（青色）
+    const playerGroup = new THREE.Group();
+    const playerBody = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.32, 1.02, 8, 16),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.32, metalness: 0.35 }),
+    );
+    playerBody.position.y = 0.88;
+    playerBody.castShadow = true;
+    playerGroup.add(playerBody);
+    scene.add(playerGroup);
+
+    const physicsWorld = createPhysicsWorld();
+
+    // 实墙掩体柱（4.1，用于演示 1.2s 遮挡宽限不断锁与墙后禁盲锁）
+    const pillar = new THREE.Mesh(
+      new THREE.BoxGeometry(1.4, 4.2, 1.4),
+      new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.78 }),
+    );
+    pillar.position.set(-4.5, 2.1, -2.5);
+    pillar.castShadow = true;
+    scene.add(pillar);
+    physicsWorld.addStaticCollider({
+      id: 'arena_pillar',
+      shape: createAabbShape({ x: -5.2, y: 0, z: -3.2 }, { x: -3.8, y: 4.2, z: -1.8 }),
+      layer: COLLISION_LAYERS.CAMERA_COLLISION,
+      userData: { isStructuralWall: true },
+    });
+
+    // 三类锁怪目标：矮小怪 (1.1m)、人形怪 (1.8m)、4m 高大体型重甲 Boss
+    const enemies = [
+      { id: 'mob_small_1_1m', label: '矮小怪 (1.1m)', position: { x: -4.2, y: 0, z: -5.5 }, boundsHeightMeters: 1.1, isBoss: false, alive: true, color: 0x22c55e },
+      { id: 'boss_heavy_4_0m', label: '4m 重甲 Boss', position: { x: 0.0, y: 0, z: -3.8 }, boundsHeightMeters: 4.0, isBoss: true, alive: true, color: 0xf43f5e },
+      { id: 'mob_humanoid_1_8m', label: '人形怪 (1.8m)', position: { x: 4.5, y: 0, z: -5.0 }, boundsHeightMeters: 1.8, isBoss: false, alive: true, color: 0xf59e0b },
+    ];
+
+    for (const e of enemies) {
+      const grp = new THREE.Group();
+      const rad = e.isBoss ? 0.95 : 0.34;
+      const bodyH = Math.max(0.5, e.boundsHeightMeters - rad * 2);
+      const mesh = new THREE.Mesh(
+        new THREE.CapsuleGeometry(rad, bodyH, 8, 16),
+        new THREE.MeshStandardMaterial({ color: e.color, roughness: 0.38, metalness: e.isBoss ? 0.55 : 0.2 }),
+      );
+      mesh.position.y = e.boundsHeightMeters * 0.5;
+      mesh.castShadow = true;
+      grp.add(mesh);
+      // 胸口/背甲发光锁点球
+      const core = new THREE.Mesh(
+        new THREE.SphereGeometry(e.isBoss ? 0.28 : 0.16, 14, 10),
+        new THREE.MeshStandardMaterial({ color: 0xffe4e6, emissive: 0xf43f5e, emissiveIntensity: 1.1 }),
+      );
+      core.position.y = e.boundsHeightMeters * (e.isBoss ? 0.62 : 0.65);
+      grp.add(core);
+      grp.position.set(e.position.x, e.position.y, e.position.z);
+      scene.add(grp);
+      e.mesh = grp;
+    }
+
+    const rig = createSoulsCameraRig({
+      physicsWorld,
+      aspect: vw / vh,
+      groundHeightSampler: () => 0.0,
+      minGroundClearanceMeters: 0.32,
+      debugThree: THREE,
+      debugScene: scene,
+    });
+    rig.setDesiredDistance(5.2);
+    rig.executeDebugCommand('cam.LockOnDebug 1');
+    rig.executeDebugCommand('cam.DebugSphere 0');
+
+    const playerPos = { x: 0.0, y: 0, z: 0.5 };
+    rig.setOrbitAngles(Math.PI, 0.22, true); // 面向 -Z Boss
+    rig.update({ deltaSeconds: 1 / 60, targetPosition: playerPos, instant: true });
+    rig.acquireLockOn([enemies[1]]); // 默认直锁 4m 重甲 Boss
+
+    let scenario = 'boss_orbit'; // 'boss_orbit' | 'underfoot' | 'manual'
+    const keys = new Set();
+    window.addEventListener('keydown', (ev) => {
+      keys.add(ev.code);
+      if (['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(ev.code)) scenario = 'manual';
+      if (ev.code === 'KeyQ') rig.toggleLockOn(enemies);
+      if (ev.code === 'BracketRight') rig.switchLockOnTarget(1, enemies);
+      if (ev.code === 'BracketLeft') rig.switchLockOnTarget(-1, enemies);
+    });
+    window.addEventListener('keyup', (ev) => keys.delete(ev.code));
+    rig.attachDomInput(canvas, {});
+
+    document.getElementById('btnLock').addEventListener('click', () => rig.toggleLockOn(enemies));
+    document.getElementById('btnSwitchR').addEventListener('click', () => rig.switchLockOnTarget(1, enemies));
+    document.getElementById('btnFocusBoss').addEventListener('click', () => {
+      scenario = 'boss_orbit';
+      rig.releaseLockOn('manual');
+      rig.acquireLockOn([enemies[1]]);
+    });
+    document.getElementById('btnUnderfoot').addEventListener('click', () => {
+      scenario = 'underfoot';
+      rig.releaseLockOn('manual');
+      rig.acquireLockOn([enemies[1]]);
+    });
+    document.getElementById('btnLockDebug').addEventListener('click', (e) => {
+      const next = !rig.debugVisualizer.flags.lockOnDebug;
+      rig.executeDebugCommand(`cam.LockOnDebug ${next ? 1 : 0}`);
+      document.getElementById('safeBoxOverlay').style.display = next ? 'block' : 'none';
+      e.target.classList.toggle('active', next);
+      e.target.textContent = `cam.LockOnDebug ${next ? 1 : 0}`;
+    });
+    document.getElementById('btnSphereDebug').addEventListener('click', (e) => {
+      const next = !rig.debugVisualizer.flags.debugSphere;
+      rig.executeDebugCommand(`cam.DebugSphere ${next ? 1 : 0}`);
+      e.target.classList.toggle('active', next);
+      e.target.textContent = `cam.DebugSphere ${next ? 1 : 0}`;
+    });
+
+    const elFps = document.getElementById('tFps');
+    const elSolve = document.getElementById('tSolve');
+    const elTarget = document.getElementById('tTarget');
+    const elPndc = document.getElementById('tPndc');
+    const elTndc = document.getElementById('tTndc');
+    const elSafe = document.getElementById('tSafe');
+    const elSing = document.getElementById('tSing');
+    const elArm = document.getElementById('tArm');
+    const elBanner = document.getElementById('banner');
+    const elPMark = document.getElementById('playerMarker');
+    const elTMark = document.getElementById('targetMarker');
+
+    const placeMarker = (el, ndcX, ndcY, visible) => {
+      if (!visible) { el.style.display = 'none'; return; }
+      el.style.display = 'block';
+      el.style.left = `${((ndcX + 1) * 0.5) * window.innerWidth}px`;
+      el.style.top = `${((1 - ndcY) * 0.5) * window.innerHeight}px`;
+    };
+
+    let lastTs = performance.now();
+    let frameMsSmooth = 16.6;
+    let fpsSmooth = 60.0;
+    let frames = 0;
+
+    const probe = {
+      version: '0.5.1.0',
+      frames: 0,
+      fps: 60,
+      solveMs: 0,
+      lockOnActive: false,
+      lockOnTargetId: null,
+      lockOnBothInSafeBox: false,
+      playerNdc: [0, 0],
+      targetNdc: [0, 0],
+      cameraY: 0,
+      hudHasPlaceholderDash: false,
+    };
+    window.__FT_M2_LOCKON_PROBE__ = probe;
+
+    const tick = (now) => {
+      const rawDtMs = Math.max(1, Math.min(100, now - lastTs));
+      const dt = rawDtMs / 1000;
+      lastTs = now;
+      frameMsSmooth = frameMsSmooth * 0.85 + rawDtMs * 0.15;
+      fpsSmooth = 1000 / Math.max(1, frameMsSmooth);
+
+      const t = now * 0.001;
+      if (scenario === 'boss_orbit') {
+        // 围绕 4m Boss 做真实实战走位（半径 3.8m）
+        playerPos.x = Math.sin(t * 0.55) * 2.2;
+        playerPos.z = enemies[1].position.z + 3.8 + Math.cos(t * 0.55) * 0.5;
+      } else if (scenario === 'underfoot') {
+        playerPos.x = Math.sin(t * 2.0) * 0.55;
+        playerPos.z = enemies[1].position.z + Math.cos(t * 2.0) * 0.55;
+      } else {
+        const snap = rig.getPoseSnapshot();
+        const spd = 4.6 * dt;
+        if (keys.has('KeyW')) { playerPos.x += snap.forwardXZ.x * spd; playerPos.z += snap.forwardXZ.z * spd; }
+        if (keys.has('KeyS')) { playerPos.x -= snap.forwardXZ.x * spd; playerPos.z -= snap.forwardXZ.z * spd; }
+        if (keys.has('KeyD')) { playerPos.x += snap.rightXZ.x * spd; playerPos.z += snap.rightXZ.z * spd; }
+        if (keys.has('KeyA')) { playerPos.x -= snap.rightXZ.x * spd; playerPos.z -= snap.rightXZ.z * spd; }
+      }
+
+      playerGroup.position.set(playerPos.x, playerPos.y, playerPos.z);
+      const pose = rig.update({
+        deltaSeconds: dt,
+        targetPosition: playerPos,
+        lockOnCandidates: enemies,
+        threeCamera: camera,
+      });
+
+      renderer.render(scene, camera);
+      frames += 1;
+
+      const tel = rig.getCameraTelemetry();
+      elFps.textContent = `${fpsSmooth.toFixed(1)} fps · ${frameMsSmooth.toFixed(1)} ms`;
+      elSolve.textContent = `${tel.lastSolveMs.toFixed(3)} ms`;
+      elTarget.textContent = tel.lockOnActive ? `${tel.lockOnTargetId}` : 'FREE ORBIT';
+      elPndc.textContent = `${tel.lockOnPlayerNdcX.toFixed(2)}, ${tel.lockOnPlayerNdcY.toFixed(2)}`;
+      elTndc.textContent = `${tel.lockOnTargetNdcX.toFixed(2)}, ${tel.lockOnTargetNdcY.toFixed(2)}`;
+      elSafe.textContent = tel.lockOnBothInSafeBox ? 'PASS (TRUE)' : (tel.lockOnActive ? 'ADJUSTING' : 'FREE');
+      elSafe.className = tel.lockOnBothInSafeBox ? 'v' : 'v warn';
+      elSing.textContent = `${tel.lockOnSingularityFrozen ? 'FROZEN(<0.85m)' : 'TRACK'} · ${tel.lockOnOcclusionGraceSeconds.toFixed(2)}s / 1.2s`;
+      elArm.textContent = `${pose.currentDistance.toFixed(2)} m · y=${pose.position.y.toFixed(2)} m`;
+      elBanner.textContent = `FTEngine v0.5.1.0 · Phase M2-B LockOn(${tel.lockOnTargetId || 'OFF'}) · BothInSafeBox=${tel.lockOnBothInSafeBox} · CamY=${pose.position.y.toFixed(2)}m · ${fpsSmooth.toFixed(0)} FPS`;
+
+      placeMarker(elPMark, tel.lockOnPlayerNdcX, tel.lockOnPlayerNdcY, tel.lockOnActive && rig.debugVisualizer.flags.lockOnDebug);
+      placeMarker(elTMark, tel.lockOnTargetNdcX, tel.lockOnTargetNdcY, tel.lockOnActive && rig.debugVisualizer.flags.lockOnDebug);
+
+      probe.frames = frames;
+      probe.fps = Number(fpsSmooth.toFixed(1));
+      probe.solveMs = Number(tel.lastSolveMs.toFixed(4));
+      probe.lockOnActive = tel.lockOnActive;
+      probe.lockOnTargetId = tel.lockOnTargetId;
+      probe.lockOnBothInSafeBox = tel.lockOnBothInSafeBox;
+      probe.playerNdc = [Number(tel.lockOnPlayerNdcX.toFixed(3)), Number(tel.lockOnPlayerNdcY.toFixed(3))];
+      probe.targetNdc = [Number(tel.lockOnTargetNdcX.toFixed(3)), Number(tel.lockOnTargetNdcY.toFixed(3))];
+      probe.cameraY = Number(pose.position.y.toFixed(3));
+      probe.hudHasPlaceholderDash = document.getElementById('rightHud').textContent.includes('--');
+
+      requestAnimationFrame(tick);
+    };
+
+    window.addEventListener('resize', () => {
+      const nw = Math.max(320, Math.trunc(window.innerWidth));
+      const nh = Math.max(240, Math.trunc(window.innerHeight));
+      camera.aspect = nw / nh;
+      camera.updateProjectionMatrix();
+      rig.setProjection({ aspect: nw / nh });
+      renderer.setSize(nw, nh, false);
+    });
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>
