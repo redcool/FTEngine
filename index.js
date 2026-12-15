@@ -6,6 +6,7 @@ export * as profiler from './profiler/index.js';
 export * as quality from './quality/index.js';
 export * as rendering from './rendering/index.js';
 export * as physics from './physics/index.js';
+export * as physicsGpu from './physics-gpu/index.js';
 export * as animation from './animation/index.js';
 export * as ai from './ai/index.js';
 export * as world from './world/index.js';

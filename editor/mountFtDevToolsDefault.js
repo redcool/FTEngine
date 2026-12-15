@@ -41,7 +41,7 @@ export function mountFtDevToolsDefault(options = {}) {
 
   const consoleRouter = options.consoleRouter || createFtConsoleCommandRouter();
   const statisticsOverlay = options.statisticsOverlay || createFtStatisticsOverlay({
-    title: options.statisticsTitle || 'FT Statistics · v0.5.2.0',
+    title: options.statisticsTitle || 'FT Statistics · v0.5.3.0',
     initialStatView: options.initialStatView || 'all',
     initialAutoCollapsed: Boolean(options.initialAutoCollapsed),
     consoleRouter,
@@ -269,7 +269,7 @@ export function mountFtDevToolsDefault(options = {}) {
 
   if (winObj) {
     winObj.__ftEditor = Object.freeze({
-      version: '0.5.2.0',
+      version: '0.5.3.0',
       mode: 'dev_resident_capsule',
       toggle,
       setDrawerOpen,

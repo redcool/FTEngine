@@ -166,7 +166,9 @@ export function createFtConsoleCommandRouter(handlers = {}) {
   });
 
   registerCommand('anim.Stats', '查看 GPU VAT / CPU 骨骼 / rigid_procedural 统计', () => {
-    const snap = targets.statisticsOverlay?.getLastSnapshot?.()?.anim || { gpuVatInstances: 0, cpuSkinnedCount: 0, rigidProceduralCount: 0, cpuFallbackWarning: false };
+    const snap = targets.animController?.getStats?.()
+      || targets.statisticsOverlay?.getLastSnapshot?.()?.anim
+      || { gpuVatInstances: 0, cpuSkinnedCount: 0, rigidProceduralCount: 0, cpuFallbackWarning: false };
     return { ok: true, value: snap, message: `anim.Stats: GPU_VAT=${snap.gpuVatInstances}, CPU_Skin=${snap.cpuSkinnedCount}, RigidProc=${snap.rigidProceduralCount}` };
   });
 

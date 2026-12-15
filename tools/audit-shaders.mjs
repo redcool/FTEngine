@@ -32,6 +32,7 @@ const RUNTIME_DOMAINS = [
   'quality',
   'rendering',
   'physics',
+  'physics-gpu',
   'animation',
   'ai',
   'world',
@@ -218,7 +219,8 @@ export async function collectAllEngineShaders(engineRoot = ENGINE_ROOT) {
       /export\s+(?:const|function)\s+\w*(?:GLSL|WGSL|Shader|SHADER|VERT|FRAG|COMPUTE|SNIPPET|LIB)/i.test(rawText) ||
       rel === 'rendering/common/ShaderLibTools.js' ||
       rel === 'rendering/pbr/FtPbrShaderCore.js' ||
-      rel === 'physics/index.js';
+      rel === 'physics/index.js' ||
+      rel === 'physics-gpu/index.js';
     if (!hasShaderExport) continue;
 
     let mod;

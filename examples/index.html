@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>FTEngine 全模块实机演示大厅（Demo Hub · 52 Demos）</title>
+  <title>FTEngine 全模块实机演示大厅（Demo Hub · 53 Demos）</title>
   <style>
     :root {
       color-scheme: dark;
@@ -139,11 +139,16 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.5.2.0 · 52 个实机 Demo · 决策 #70 Phase M3：FT_PBR 真上屏 + FT Statistics(Unity+UE) + FTEditor 常驻</span>
+      <span class="badge">v0.5.3.0 · 53 个实机 Demo · 决策 #70 Phase M4：GPU AnimTexture 默认化 + 独立 physics-gpu 骨骼胶囊 0 回读闭环</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~70 · 三层零拷贝 `v0.5.2.0` 基线）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~70 · 三层零拷贝 `v0.5.3.0` 基线）</h2>
     <div class="grid">
+      <a class="card" href="./phase-m4-animtexture-physicsgpu-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">决策 #70 Phase M4 · GPU AnimTexture 默认化(14人群+71骨float32) + 独立 physics-gpu 骨骼胶囊 0 回读</span><span class="ver">v0.5.3.0</span></div>
+        <p class="desc">全栈实机页：14 个 50 骨人形共享唯一 GPU BoneTexture 单 DC InstancedMesh 群体动画 + 1 台 71 骨 6.8m 机甲自动 float32 GPU 武器挂点零微颤 + FTEngine/physics-gpu/ XPBD 披风布料与爆炸碎块绕骨骼胶囊防穿模 + FT_PBR 真上屏 + FT Statistics(stat anim/stat phys)与 FTEditor 非发布态常驻。</p>
+        <div class="path">examples/phase-m4-animtexture-physicsgpu-demo.html</div>
+      </a>
       <a class="card" href="./phase-m3-ftpbr-statistics-editor-demo.html" target="_blank">
         <div class="card-top"><span class="card-title">决策 #70 Phase M3 · FT_PBR 真上屏 + FT Statistics(Unity+UE 指令台) + FTEditor 常驻</span><span class="ver">v0.5.2.0</span></div>
         <p class="desc">去妥协真上屏实机页：convertSceneToFtPbr 单入口零覆盖升级 SkinnedMesh / InstancedMesh / DoubleSide(gl_FrontFacing) / vertexColors / 4S皮肤 / 0槽 IGN Dither / 阴影与纹理槽 <=16 硬账本；集成 FT Statistics(stat fps/unit/rhi/anim/phys 零每帧 DOM 零空壳) + 20 条 UE 快捷指令台 + 非发布态 FTEditor 顶角胶囊与抽屉。</p>

@@ -4,3 +4,4 @@ export * as characterCameraRig from './character-camera-rig/index.js';
 export * as characterController from './character-controller/index.js';
 export * as traversalOpticsKit from './traversal-optics-kit/index.js';
 export * from './state-machine/index.js';
+export * from './CharacterAnimationComponent.js';

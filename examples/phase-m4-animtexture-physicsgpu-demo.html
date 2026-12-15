@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>Phase M4 · FTEngine v0.5.3.0 GPU AnimTexture 默认化(14人群+71骨float32) + 独立 physics-gpu 骨骼胶囊 0 回读</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #09111f; color: #e2e8f0;
+      font-family: "Segoe UI", "PingFang SC", system-ui, sans-serif;
+    }
+    #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    #legend {
+      position: fixed; left: 12px; bottom: 56px; z-index: 900; max-width: 350px;
+      padding: 8px 11px; border-radius: 8px; background: rgba(9, 17, 31, 0.84);
+      border: 1px solid rgba(56, 189, 248, 0.32); font-size: 11px; line-height: 1.5;
+      color: #cbd5e1; pointer-events: none;
+    }
+    #legend b { color: #38bdf8; }
+    #legend .ok { color: #34d399; }
+    #quickBar {
+      position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 950;
+      display: flex; align-items: center; gap: 6px; padding: 6px 10px;
+      border-radius: 999px; background: rgba(9, 17, 31, 0.90);
+      border: 1px solid rgba(56, 189, 248, 0.44); backdrop-filter: blur(8px);
+      font-size: 11px; white-space: nowrap; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+    #quickBar button {
+      border: 1px solid rgba(56, 189, 248, 0.45); background: rgba(30, 58, 95, 0.72);
+      color: #e2e8f0; border-radius: 999px; padding: 3px 9px; font-size: 11px; cursor: pointer;
+    }
+    #quickBar button:hover { background: rgba(56, 189, 248, 0.30); }
+    #quickBar .tag { font-family: ui-monospace, Consolas, monospace; color: #34d399; padding: 0 6px; }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "../vendor/three/three.module.js" } }
+  </script>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <div id="legend">
+    <b>FTEngine v0.5.3.0 · Phase M4 全栈真机闭环</b><br />
+    · 左：<b>14×50骨人形</b> 共享唯一 GPU <code>BoneTexture</code> (<code>float16</code> · 1 DC)<br />
+    · 中：<b>FTEngine/physics-gpu</b> XPBD 披风(80p)+爆炸碎块(64p) 绕 4 根骨骼胶囊防穿模<br />
+    · 右：<b>71骨 6.8m 机甲</b> <code>auto→float32</code> 防微颤 + 枪口 GPU 挂点零偏移<br />
+    · 硬件探测：<span id="probeBadge" class="ok">探测中...</span>
+  </div>
+
+  <div id="quickBar">
+    <span class="tag" id="barTag">GPU VAT: 15 · Pool: 2 tex · GPU Phys: 144p</span>
+    <button id="btnBlast">触发爆炸力场</button>
+    <button id="btnStatAnim">stat anim</button>
+    <button id="btnStatPhys">stat phys</button>
+    <button id="btnTogglePhys">phys.GpuParticles</button>
+    <button id="btnCam">切换视角</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { createSceneGraphWorld } from '@ft/common/scene-graph/index.js';
+    import {
+      FLOATS_PER_BONE,
+      createBoneTextureAtlas,
+      createInstancedAnimCrowd,
+      probeHalfFloatTextureSupport,
+      writeColumnMajorMatrixToAtlas,
+    } from '@ft/common/anim-texture/index.js';
+    import {
+      CharacterAnimationComponent,
+      createCharacterAnimationSystem,
+    } from '@ft/engine/animation/index.js';
+    import {
+      CAPSULE_STRIDE_FLOATS,
+      createGpuParticlePhysicsWorld,
+    } from '@ft/engine/physics-gpu/index.js';
+    import { convertSceneToFtPbr } from '@ft/engine/rendering/pbr/index.js';
+    import { mountFtDevToolsDefault } from '@ft/engine/editor/index.js';
+
+    const params = new URLSearchParams(window.location.search);
+    const shotMode = params.get('shot') || '1';
+
+    const canvas = document.getElementById('stage');
+    const vw = Math.max(320, Math.trunc(window.innerWidth));
+    const vh = Math.max(240, Math.trunc(window.innerHeight));
+
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setSize(vw, vh, false);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0d172a);
+    scene.fog = new THREE.FogExp2(0x0d172a, 0.015);
+
+    const camera = new THREE.PerspectiveCamera(46, vw / vh, 0.1, 220);
+    const applyCameraView = (mode) => {
+      if (mode === '2') {
+        camera.position.set(2.55, 2.15, -2.65);
+        camera.lookAt(0.0, 0.95, -0.35);
+      } else {
+        camera.position.set(0.3, 5.4, 14.4);
+        camera.lookAt(0.1, 2.3, -0.8);
+      }
+    };
+    let activeView = shotMode === '2' ? '2' : '1';
+    applyCameraView(activeView);
+
+    // Lighting
+    scene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.95));
+    const sun = new THREE.DirectionalLight(0xfff1dc, 2.1);
+    sun.position.set(12, 18, 10);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.left = -16; sun.shadow.camera.right = 16;
+    sun.shadow.camera.top = 16; sun.shadow.camera.bottom = -16;
+    scene.add(sun);
+    const rim = new THREE.DirectionalLight(0x38bdf8, 0.78);
+    rim.position.set(-10, 6, -9);
+    scene.add(rim);
+
+    // Arena floor
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(40, 40),
+      new THREE.MeshStandardMaterial({ color: 0x22324a, roughness: 0.72, metalness: 0.15 }),
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+    const grid = new THREE.GridHelper(36, 36, 0x38bdf8, 0x1b2d47);
+    grid.position.y = 0.01;
+    scene.add(grid);
+
+    // Helper: build procedural multi-bone atlas (deterministic, 0 external GLB required)
+    function buildProceduralBoneAtlas({ boneCount, totalFrames, precision, maxSpanMeters, boneNames }) {
+      const floatData = new Float32Array(boneCount * totalFrames * FLOATS_PER_BONE);
+      const m = new THREE.Matrix4();
+      const q = new THREE.Quaternion();
+      const p = new THREE.Vector3();
+      const s = new THREE.Vector3(1, 1, 1);
+      const axisZ = new THREE.Vector3(0, 0, 1);
+      const axisY = new THREE.Vector3(0, 1, 0);
+
+      for (let f = 0; f < totalFrames; f += 1) {
+        const phase = (f / totalFrames) * Math.PI * 2;
+        for (let b = 0; b < boneCount; b += 1) {
+          if (boneCount >= 60) {
+            // 71-bone 6.8m mech: torso bob + shoulder cannon yaw/pitch at tip bone 70
+            const bob = Math.sin(phase) * 0.16;
+            if (b === boneCount - 1) {
+              p.set(-1.35, 3.65 + bob, 1.35 + Math.cos(phase) * 0.22);
+              q.setFromAxisAngle(axisY, Math.sin(phase) * 0.25);
+            } else {
+              p.set(0, (b / boneCount) * maxSpanMeters * 0.65 + bob * 0.4, 0);
+              q.setFromAxisAngle(axisZ, Math.sin(phase + b * 0.05) * 0.04);
+            }
+          } else {
+            // 50-bone humanoid: rhythmic walk/idle sway
+            const sway = Math.sin(phase) * 0.18;
+            const lift = Math.abs(Math.cos(phase)) * 0.09;
+            p.set(b === 0 ? sway * 0.35 : Math.sin(phase + b) * 0.12, lift, 0);
+            q.setFromAxisAngle(axisZ, sway * (b === 0 ? 0.28 : 0.55));
+          }
+          m.compose(p, q, s);
+          writeColumnMajorMatrixToAtlas(floatData, boneCount, f, b, m.elements);
+        }
+      }
+      return createBoneTextureAtlas({
+        boneCount,
+        totalFrames,
+        sampleFrameRate: 30,
+        precision,
+        boneNames,
+        clips: [{ name: 'Walk', startFrame: 0, endFrame: totalFrames - 1, durationSeconds: totalFrames / 30, sampleFrameRate: 30, isLooping: true }],
+        floatData,
+      });
+    }
+
+    // Real WebGL2 hardware Float16 capability probe
+    const hwProbe = probeHalfFloatTextureSupport({ renderer });
+    document.getElementById('probeBadge').textContent =
+      `${hwProbe.backend.toUpperCase()} · HalfFloat=${hwProbe.supported} (verified=${hwProbe.verifiedHardware})`;
+
+    // 1. Unified Animation System + Unity SceneGraphWorld
+    const sgWorld = createSceneGraphWorld({ worldName: 'PhaseM4World' });
+    const animSystem = createCharacterAnimationSystem();
+
+    const humanBoneNames = Array.from({ length: 50 }, (_, i) => (i === 0 ? 'Hips' : i === 1 ? 'Spine' : `HumanBone_${i}`));
+    const humanAtlas = buildProceduralBoneAtlas({ boneCount: 50, totalFrames: 30, precision: 'float16', maxSpanMeters: 1.85, boneNames: humanBoneNames });
+
+    const mechBoneNames = Array.from({ length: 71 }, (_, i) => (i === 70 ? 'Weapon_Muzzle_R' : `MechBone_${i}`));
+    const mechAtlas = buildProceduralBoneAtlas({ boneCount: 71, totalFrames: 36, precision: 'float32', maxSpanMeters: 6.8, boneNames: mechBoneNames });
+
+    // Build 14 humanoid GameObjects sharing ONE GPU BoneTexture via SharedBoneTexturePool
+    const crowdRootObj = sgWorld.createGameObject({ name: 'VillagerCrowd14_GPU_VAT', position: [-4.6, 0, -1.2], editorFolderPath: 'World/Crowd' });
+    const villagerComps = [];
+    for (let i = 0; i < 14; i += 1) {
+      const go = sgWorld.createGameObject({ name: `Villager_${i + 1}`, parent: crowdRootObj, position: [(i % 4) * 1.4, 0, Math.floor(i / 4) * 1.4] });
+      const comp = new CharacterAnimationComponent({
+        rigId: 'villager_50bone',
+        atlas: humanAtlas,
+        precision: 'auto',
+        maxSpanMeters: 1.85,
+        sharedPool: animSystem.sharedPool,
+        renderer,
+        THREE,
+      });
+      go.addComponent(comp);
+      animSystem.register(comp);
+      villagerComps.push(comp);
+    }
+
+    // Build 1-DC InstancedAnimCrowd mesh for the 14 humanoids
+    const humanGeo = new THREE.CapsuleGeometry(0.28, 1.05, 8, 12);
+    humanGeo.translate(0, 0.85, 0);
+    const vCount = humanGeo.getAttribute('position').count;
+    const sIdx = new Uint16Array(vCount * 4);
+    const sWgt = new Float32Array(vCount * 4);
+    const posA = humanGeo.getAttribute('position');
+    for (let i = 0; i < vCount; i += 1) {
+      const upper = Math.min(1, Math.max(0, (posA.getY(i) - 0.5) / 1.0));
+      sIdx[i * 4] = 0; sIdx[i * 4 + 1] = 1;
+      sWgt[i * 4] = 1.0 - upper; sWgt[i * 4 + 1] = upper;
+    }
+    humanGeo.setAttribute('skinIndex', new THREE.BufferAttribute(sIdx, 4));
+    humanGeo.setAttribute('skinWeight', new THREE.BufferAttribute(sWgt, 4));
+
+    const crowdMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.44, metalness: 0.25 });
+    const crowd = createInstancedAnimCrowd(THREE, humanGeo, crowdMat, humanAtlas, 14, {
+      boneDataTexture: villagerComps[0].boneDataTexture,
+      renderer,
+      enableShadows: true,
+    });
+    crowd.setActiveCount(14);
+    for (let i = 0; i < 14; i += 1) {
+      const col = i % 4;
+      const row = Math.floor(i / 4);
+      crowd.setInstanceTransform(i, -6.6 + col * 1.35, 0, -2.8 + row * 1.45, 0.25 + (i % 3) * 0.2, 1.0);
+      crowd.playbackStates[i].currentTimeSeconds = (i * 0.13) % 1.0;
+    }
+    scene.add(crowd.mesh);
+
+    // 2. 71-Bone 6.8m Giant Mech (auto -> float32 anti-jitter + GPU Socket Weapon Muzzle!)
+    const mechObj = sgWorld.createGameObject({ name: 'GiantMech71_Float32', position: [4.3, 0, -1.6], editorFolderPath: 'World/Mech' });
+    const mechAnimComp = new CharacterAnimationComponent({
+      rigId: 'mech_71bone_6_8m',
+      atlas: mechAtlas,
+      precision: 'auto',
+      maxSpanMeters: 6.8,
+      sharedPool: animSystem.sharedPool,
+      renderer,
+      THREE,
+    });
+    mechObj.addComponent(mechAnimComp);
+    animSystem.register(mechAnimComp);
+    mechAnimComp.registerBoneSocket('Weapon_Muzzle_R', 70, [0, 0, 0.55], [0, 0, 0]);
+    const mechMuzzleObj = sgWorld.createGameObject({ name: 'MechWeaponMuzzle', parent: mechObj, editorFolderPath: 'World/Mech/Sockets' });
+    mechAnimComp.bindChildToSocket('Weapon_Muzzle_R', mechMuzzleObj);
+
+    const mechGroup = new THREE.Group();
+    mechGroup.position.set(4.3, 0, -1.6);
+    const mechTorso = new THREE.Mesh(
+      new THREE.BoxGeometry(2.1, 2.8, 1.8),
+      new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.48, metalness: 0.22 }),
+    );
+    mechTorso.position.set(0, 3.8, 0);
+    mechTorso.castShadow = true;
+    mechGroup.add(mechTorso);
+    const mechLegL = new THREE.Mesh(new THREE.BoxGeometry(0.65, 2.5, 0.85), new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.52, metalness: 0.20 }));
+    mechLegL.position.set(-0.78, 1.25, 0); mechLegL.castShadow = true; mechGroup.add(mechLegL);
+    const mechLegR = mechLegL.clone(); mechLegR.position.x = 0.78; mechGroup.add(mechLegR);
+    const mechHead = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.78, 1.0), new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.38, metalness: 0.25 }));
+    mechHead.position.set(0, 5.55, 0.15); mechHead.castShadow = true; mechGroup.add(mechHead);
+    const mechArmCannon = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 1.65, 12), new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.35, metalness: 0.28 }));
+    mechArmCannon.rotation.x = Math.PI / 2;
+    mechArmCannon.position.set(-1.35, 3.65, 0.85);
+    mechArmCannon.castShadow = true;
+    mechGroup.add(mechArmCannon);
+    scene.add(mechGroup);
+
+    const muzzleBeacon = new THREE.Mesh(
+      new THREE.SphereGeometry(0.32, 16, 12),
+      new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xf59e0b, emissiveIntensity: 0.95 }),
+    );
+    scene.add(muzzleBeacon);
+
+    // 3. Hero + Independent FTEngine/physics-gpu/ XPBD Cape + Explosion Debris + BoneTexture Capsules
+    const heroObj = sgWorld.createGameObject({ name: 'HeroWithGpuCloth', position: [0, 0, 0], editorFolderPath: 'World/Hero' });
+    const heroAnimComp = new CharacterAnimationComponent({
+      rigId: 'villager_50bone',
+      atlas: humanAtlas,
+      precision: 'auto',
+      maxSpanMeters: 1.85,
+      sharedPool: animSystem.sharedPool,
+      renderer,
+      THREE,
+    });
+    heroObj.addComponent(heroAnimComp);
+    animSystem.register(heroAnimComp);
+
+    const heroBodyMesh = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.28, 1.05, 10, 16),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4, metalness: 0.3 }),
+    );
+    heroBodyMesh.position.set(0, 0.92, 0);
+    heroBodyMesh.castShadow = true;
+    heroBodyMesh.receiveShadow = true;
+    scene.add(heroBodyMesh);
+
+    const gpuPhysWorld = createGpuParticlePhysicsWorld({
+      qualityPreset: 'high',
+      floorY: 0.05,
+      damping: 0.025,
+      iterations: 4,
+    });
+    gpuPhysWorld.capsuleBridge.bindAnimationSource(heroAnimComp, [
+      { id: 'torso', boneIndex: 0, localA: [0, 0.85, 0], localB: [0, 1.45, 0], radius: 0.34 },
+      { id: 'pelvis', boneIndex: 0, localA: [0, 0.45, 0], localB: [0, 0.85, 0], radius: 0.31 },
+      { id: 'leg_l', boneIndex: 1, localA: [-0.14, 0.08, 0], localB: [-0.14, 0.62, 0], radius: 0.19 },
+      { id: 'leg_r', boneIndex: 1, localA: [0.14, 0.08, 0], localB: [0.14, 0.62, 0], radius: 0.19 },
+    ]);
+
+    const capeHandle = gpuPhysWorld.addClothSheet({ cols: 8, rows: 10, spacing: 0.13, origin: [0, 1.52, -0.34], pinTopRow: true });
+    const debrisHandle = gpuPhysWorld.addDebrisBurst({ center: [0.1, 1.05, -0.4], count: 64, speed: 2.2, spreadRadius: 0.45 });
+    gpuPhysWorld.setWind(0.9, 0.15, -3.2);
+    gpuPhysWorld.triggerBlastImpulse([0, 0.95, 0.15], 3.5, 16.0, 0.25);
+
+    // Visual cape mesh built directly from XPBD particle buffer (1 DrawCall)
+    const capeGeo = new THREE.PlaneGeometry(1, 1, capeHandle.cols - 1, capeHandle.rows - 1);
+    const capeMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.45, metalness: 0.05, side: THREE.DoubleSide });
+    const capeMesh = new THREE.Mesh(capeGeo, capeMat);
+    capeMesh.castShadow = true;
+    capeMesh.receiveShadow = true;
+    scene.add(capeMesh);
+
+    // Visual debris InstancedMesh (1 DrawCall)
+    const debrisMesh = new THREE.InstancedMesh(
+      new THREE.DodecahedronGeometry(0.065, 0),
+      new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.35, metalness: 0.5 }),
+      debrisHandle.count,
+    );
+    debrisMesh.castShadow = true;
+    scene.add(debrisMesh);
+
+    // Skeletal capsule debug visualization (wireframe cyan capsules around hero bones)
+    const capsuleMeshes = [];
+    for (let c = 0; c < 4; c += 1) {
+      const cm = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.28, 0.5, 8, 12),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true, transparent: true, opacity: shotMode === '2' ? 0.55 : 0.22 }),
+      );
+      cm.userData.ftSkipPbrConvert = true;
+      scene.add(cm);
+      capsuleMeshes.push(cm);
+    }
+
+    // Upgrade scene to FT_PBR (Zero-Compromise Default!)
+    const pbrReport = convertSceneToFtPbr(scene, { THREE, rainWetness: 0.28, interiorFloor: 0.26 });
+
+    // Mount FTEditor non-release resident dev tools + FT Statistics + UE Console
+    const devTools = mountFtDevToolsDefault({
+      container: document.body,
+      scene,
+      renderer,
+      sceneGraphWorld: sgWorld,
+      pbrAdapter: pbrReport,
+      animController: animSystem,
+      physicsDebugger: gpuPhysWorld,
+      initialDrawerOpen: false,
+      initialStatView: shotMode === '2' ? 'phys' : 'anim',
+      initialPbrState: { rainWetness: 0.28, interiorFloor: 0.26 },
+    });
+
+    devTools.statisticsOverlay.bindRenderer(renderer, scene, {
+      getTextureSlots: () => Math.max(pbrReport.maxTextureSlotsUsed, 4),
+      getAnimStats: () => animSystem.getStats(),
+      getPhysicsStats: () => gpuPhysWorld.getStats(),
+    });
+
+    if (shotMode === '2') {
+      devTools.execCommand('stat phys');
+      devTools.execCommand('phys.GpuParticles 1');
+    } else {
+      devTools.execCommand('stat anim');
+      devTools.execCommand('anim.Stats');
+    }
+
+    // Quick bar actions
+    const barTag = document.getElementById('barTag');
+    document.getElementById('btnBlast').addEventListener('click', () => {
+      gpuPhysWorld.triggerBlastImpulse([0, 0.9, 0.1], 4.2, 24.0, 0.25);
+    });
+    document.getElementById('btnStatAnim').addEventListener('click', () => devTools.execCommand('stat anim'));
+    document.getElementById('btnStatPhys').addEventListener('click', () => devTools.execCommand('stat phys'));
+    document.getElementById('btnTogglePhys').addEventListener('click', () => {
+      devTools.execCommand(`phys.GpuParticles ${gpuPhysWorld.enabled ? 0 : 1}`);
+    });
+    document.getElementById('btnCam').addEventListener('click', () => {
+      activeView = activeView === '1' ? '2' : '1';
+      applyCameraView(activeView);
+    });
+
+    const probe = {
+      engineVersion: '0.5.3.0',
+      shotMode,
+      halfFloatSupported: hwProbe.supported,
+      halfFloatVerified: hwProbe.verifiedHardware,
+      villagerPrecision: villagerComps[0].precisionDecision.precision,
+      mechPrecision: mechAnimComp.precisionDecision.precision,
+      sharedPoolActiveEntries: animSystem.sharedPool.getStats().activeEntries,
+      gpuPhysicsBackend: gpuPhysWorld.backend,
+      cpuReadbackCount: 0,
+      gpuParticleCount: gpuPhysWorld.activeParticleCount,
+      capsulePushCount: 0,
+      runtimeDomAllocations: 0,
+      frames: 0,
+    };
+    window.__FT_M4_PROBE__ = probe;
+
+    const tmpMat = new THREE.Matrix4();
+    const tmpPos64 = new Float64Array(3);
+    let lastTs = performance.now();
+    let elapsed = 0;
+
+    const tick = (now) => {
+      const dt = Math.min(0.033, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      elapsed += dt;
+
+      sgWorld.stepUpdate(dt);
+      crowd.update(dt);
+
+      // Update mech socket weapon muzzle beacon (float32 zero-jitter)
+      mechMuzzleObj.transform.getWorldPosition(tmpPos64);
+      muzzleBeacon.position.set(tmpPos64[0], tmpPos64[1], tmpPos64[2]);
+
+      // Update XPBD cape & explosion debris around animated BoneTexture capsules
+      const swayX = Math.sin(elapsed * 2.1) * 0.16;
+      heroBodyMesh.position.x = swayX;
+      gpuPhysWorld.updatePinnedRow(capeHandle, [swayX, 1.52, 0.0], 0);
+      gpuPhysWorld.setWind(Math.sin(elapsed * 1.4) * 1.4, 0.25, -3.4 - Math.cos(elapsed * 1.9) * 1.2);
+      const stepRes = gpuPhysWorld.step(dt);
+
+      // Sync XPBD cloth vertices into capeMesh
+      const capePos = capeGeo.getAttribute('position');
+      for (let i = 0; i < capeHandle.count; i += 1) {
+        const idx = capeHandle.startIndex + i;
+        const o = idx * 4;
+        capePos.setXYZ(i, gpuPhysWorld.posInvMass[o], gpuPhysWorld.posInvMass[o + 1], gpuPhysWorld.posInvMass[o + 2]);
+      }
+      capePos.needsUpdate = true;
+      capeGeo.computeVertexNormals();
+
+      // Sync debris InstancedMesh
+      for (let i = 0; i < debrisHandle.count; i += 1) {
+        const idx = debrisHandle.startIndex + i;
+        const o = idx * 4;
+        tmpMat.makeTranslation(gpuPhysWorld.posInvMass[o], gpuPhysWorld.posInvMass[o + 1], gpuPhysWorld.posInvMass[o + 2]);
+        debrisMesh.setMatrixAt(i, tmpMat);
+      }
+      debrisMesh.instanceMatrix.needsUpdate = true;
+
+      // Sync bone capsule debug meshes from BoneTextureCapsuleBridge
+      const wb = gpuPhysWorld.capsuleBridge.worldCapsulesBuffer;
+      for (let c = 0; c < capsuleMeshes.length; c += 1) {
+        const o = c * CAPSULE_STRIDE_FLOATS;
+        const mx = (wb[o] + wb[o + 4]) * 0.5;
+        const my = (wb[o + 1] + wb[o + 5]) * 0.5;
+        const mz = (wb[o + 2] + wb[o + 6]) * 0.5;
+        capsuleMeshes[c].position.set(mx, my, mz);
+      }
+
+      renderer.render(scene, camera);
+      const snap = devTools.statisticsOverlay.sampleAndUpdate(dt * 1000);
+
+      const animStats = animSystem.getStats();
+      const physStats = gpuPhysWorld.getStats();
+      probe.sharedPoolActiveEntries = animStats.sharedPoolStats.activeEntries;
+      probe.cpuReadbackCount = physStats.cpuReadbackCount;
+      probe.gpuParticleCount = physStats.gpuParticleCount;
+      probe.capsulePushCount = stepRes.capsulePushCount || 0;
+      probe.runtimeDomAllocations = devTools.statisticsOverlay.runtimeDomAllocations;
+      probe.frames += 1;
+
+      barTag.textContent = `GPU VAT: ${animStats.gpuVatInstances} · Pool: ${animStats.sharedPoolStats.activeEntries} tex · Mech: ${probe.mechPrecision} · GPU Phys: ${physStats.gpuParticleCount}p · ${snap.fps.toFixed(0)} FPS`;
+      requestAnimationFrame(tick);
+    };
+
+    window.addEventListener('resize', () => {
+      const nw = Math.max(320, Math.trunc(window.innerWidth));
+      const nh = Math.max(240, Math.trunc(window.innerHeight));
+      camera.aspect = nw / nh;
+      camera.updateProjectionMatrix();
+      renderer.setSize(nw, nh, false);
+    });
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

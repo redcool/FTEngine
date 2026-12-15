@@ -86,6 +86,12 @@ function createFtPbrUniformSet(options = {}) {
   };
 }
 
+const NON_PBR_UTILITY_MATERIAL_TYPES = new Set([
+  'LineBasicMaterial', 'LineDashedMaterial', 'PointsMaterial', 'SpriteMaterial',
+  'MeshBasicMaterial', 'MeshDepthMaterial', 'MeshDistanceMaterial',
+  'ShaderMaterial', 'RawShaderMaterial', 'ShadowMaterial',
+]);
+
 /**
  * 将单个基础材质无损升级为单入口 FT_PBR 材质（零多重 onBeforeCompile 冲突，严守纹理槽 <= 16）。
  */
@@ -96,6 +102,9 @@ export function upgradeMaterialToFtPbr(sourceMaterial, options = {}) {
   const ud = sourceMaterial.userData || {};
   if (ud.ftSkipPbrConvert === true || options.skipConvert === true) {
     return { skipped: true, reason: 'explicit_ftSkipPbrConvert', material: sourceMaterial, slotAudit: null };
+  }
+  if (!options.forceConvertNonLit && NON_PBR_UTILITY_MATERIAL_TYPES.has(sourceMaterial.type)) {
+    return { skipped: true, reason: 'non_pbr_utility_material', material: sourceMaterial, slotAudit: null };
   }
 
   const slotAudit = auditMaterialTextureSlots(sourceMaterial, {
@@ -155,11 +164,16 @@ export function upgradeMaterialToFtPbr(sourceMaterial, options = {}) {
     }
   }
 
-  const uniforms = createFtPbrUniformSet({ ...options, noBloom, isDoubleSided });
-  const programKey = `ft_pbr_v0520_${isDoubleSided ? 'ds' : 'fs'}_${noBloom ? 'nb' : 'bl'}_${options.brdfTier === 'ggx' ? 'ggx' : 'min'}`;
+  const prevCacheKey = typeof sourceMaterial.customProgramCacheKey === 'function' ? String(sourceMaterial.customProgramCacheKey() || '') : '';
+  const hasAnimTextureHook = Boolean(ud.ftAnimTexture || prevCacheKey.startsWith('ft_bone_anim_tex_'));
+  const prevAnimHook = hasAnimTextureHook && typeof sourceMaterial.onBeforeCompile === 'function' ? sourceMaterial.onBeforeCompile : null;
 
-  // 单一入口 onBeforeCompile：严禁叠挂旧链造成多重覆写冲突（R4 单一主权）
-  pbrMat.onBeforeCompile = (shader) => {
+  const uniforms = createFtPbrUniformSet({ ...options, noBloom, isDoubleSided });
+  const programKey = `ft_pbr_v0530_${hasAnimTextureHook ? 'vat_' : ''}${isDoubleSided ? 'ds' : 'fs'}_${noBloom ? 'nb' : 'bl'}_${options.brdfTier === 'ggx' ? 'ggx' : 'min'}`;
+
+  // 单一入口 onBeforeCompile：严禁叠挂旧链造成多重覆写冲突（仅安全桥接已知的 FT GPU AnimTexture 顶点入口）
+  pbrMat.onBeforeCompile = (shader, rendererRef) => {
+    if (prevAnimHook) prevAnimHook.call(pbrMat, shader, rendererRef);
     shader.uniforms = shader.uniforms || {};
     for (const [k, u] of Object.entries(uniforms)) shader.uniforms[k] = u;
 

@@ -29,7 +29,7 @@ test('PhaseM1-1: 版本基线 FTEngine v0.5.0.0 与 FTCommonTools v0.1.1.0 对�
   const enginePkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
   const commonPkg = JSON.parse(fs.readFileSync(path.join(COMMON_ROOT, 'package.json'), 'utf8'));
   assert.ok(/^0\.5\.\d+\.\d+$/.test(enginePkg.version), `预期 FTEngine 0.5.x 版本线，实得 ${enginePkg.version}`);
-  assert.equal(commonPkg.version, '0.1.1.0');
+  assert.ok(/^0\.1\.[1-9]\d*\.\d+$/.test(commonPkg.version), `预期 FTCommonTools >= 0.1.1.0，实得 ${commonPkg.version}`);
 
   assert.equal(fs.existsSync(path.join(ENGINE_ROOT, 'physics', 'core')), false);
 

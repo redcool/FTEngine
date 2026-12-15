@@ -55,6 +55,7 @@ const PURE_13_PLUS_1_DOMAINS = Object.freeze([
   'quality',
   'rendering',
   'physics',
+  'physics-gpu',
   'animation',
   'ai',
   'world',
