@@ -21,8 +21,8 @@ import {
 } from '../profiler/index.js';
 import { createRenderDebugInspectorPanel } from '../editor/RenderDebugInspectorPanel.js';
 import { createPhysicsWorld } from '../physics/PhysicsWorld.js';
-import { COLLISION_LAYERS } from '../physics/core/PhysicsCoreContracts.js';
-import { createAabbShape } from '../physics/core/CollisionShapes.js';
+import { COLLISION_LAYERS } from '@ft/common/physics-core/PhysicsCoreContracts.js';
+import { createAabbShape } from '@ft/common/physics-core/CollisionShapes.js';
 import { computeCameraNearPlaneSphereRadius, createCameraSpringArm } from '../physics/CameraSpringArm.js';
 import { CAMERA_MOUNT_PRESETS } from '../animation/character-camera-rig/ThirdPersonCameraProfilesAndMetrics.js';
 import { createSoulsCameraRig } from '../world/camera/SoulsCameraRig.js';
@@ -313,9 +313,9 @@ test('D67-6: ThreePostProcessComposer MSAA 4× + 真 EdgeLuma FXAA + 390×844 DP
 
   // 版本对齐 & KISS 规模守门
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.4.3.0');
-  assert.equal(PIPELINE_VERSION, '0.4.3.0');
-  assert.equal(FT_GRAPHICS_VERSION, '0.4.3.0');
+  assert.match(pkg.version, /^0\.[4-9]\.\d+\.\d+$/);
+  assert.equal(PIPELINE_VERSION, pkg.version);
+  assert.equal(FT_GRAPHICS_VERSION, pkg.version);
   const lc = (rel) => fs.readFileSync(path.join(ENGINE_ROOT, rel), 'utf8').split(/\r?\n/).length;
   assert.ok(lc('profiler/GpuTimerQueryRing.js') <= 250);
   assert.ok(lc('profiler/FtProfiler.js') <= 450);

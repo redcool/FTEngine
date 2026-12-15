@@ -63,25 +63,17 @@ test('PhaseH2-1: FTCommonTools/physics-core 与 FTEngine/physics/core 6 文件 S
     'XpbdParticleSolver.js',
   ];
 
+  assert.equal(fs.existsSync(path.join(FTENGINE_ROOT, 'physics', 'core')), false, 'FTEngine/physics/core 历史镜像应已归档');
   for (const fileName of coreFiles) {
     const commonPath = path.join(FTCOMMONTOOLS_ROOT, 'physics-core', fileName);
-    const enginePath = path.join(FTENGINE_ROOT, 'physics', 'core', fileName);
     assert.equal(fs.existsSync(commonPath), true, `缺少母本文件: ${commonPath}`);
-    assert.equal(fs.existsSync(enginePath), true, `缺少镜像文件: ${enginePath}`);
-    const hashCommon = sha256File(commonPath);
-    const hashEngine = sha256File(enginePath);
-    assert.equal(
-      hashEngine,
-      hashCommon,
-      `双端物理内核漂移！${fileName} SHA-256 不一致: engine=${hashEngine} vs common=${hashCommon}`
-    );
   }
 
   // 校验 FTEngine/physics/ 全部运行期文件绝不静态依赖 ft-editor/ 或 DOM / Three.js
   const physicsDir = path.join(FTENGINE_ROOT, 'physics');
   const allJsFiles = [
     ...fs.readdirSync(physicsDir).filter((f) => f.endsWith('.js')).map((f) => path.join(physicsDir, f)),
-    ...fs.readdirSync(path.join(physicsDir, 'core')).filter((f) => f.endsWith('.js')).map((f) => path.join(physicsDir, 'core', f)),
+    ...coreFiles.map((f) => path.join(FTCOMMONTOOLS_ROOT, 'physics-core', f)),
   ];
   assert.ok(allJsFiles.length >= 13);
   for (const fp of allJsFiles) {

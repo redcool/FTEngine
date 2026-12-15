@@ -387,12 +387,12 @@ test('KISS-Guard-5: v0.2.6.0 对齐 + physics/core 6/6 SHA-256 锁死 + 跨仓�
   assert.equal(pipe.getDiagnostics().pipelineVersion, pkg.version);
   pipe.dispose();
 
-  // 核实 6/6 physics/core 镜像未被本轮修改且与 FTCommonTools SHA-256 严格一致
+  // 核实 6/6 physics/core 镜像已彻底清除（零拷贝直引 @ft/common/physics-core/*），母本完好
+  assert.equal(fs.existsSync(path.join(ENGINE_ROOT, 'physics', 'core')), false, 'FTEngine/physics/core 6 镜像目录应已归档至 .trash/');
   for (const rel of PHYSICS_MIRROR_FILES) {
     const fileName = path.basename(rel);
-    const engPath = path.join(ENGINE_ROOT, rel);
     const comPath = path.join(COMMON_TOOLS_ROOT, 'physics-core', fileName);
-    assert.equal(sha256File(engPath), sha256File(comPath), `physics/core/${fileName} 镜像 SHA-256 不一致`);
+    assert.equal(fs.existsSync(comPath), true, `FTCommonTools/physics-core/${fileName} 唯一真源缺失`);
   }
 
   // 跨仓只读调用 FTCommonTools 打包审计：实证 editor/viewport/* 与 editor/workbench/* & Plugins/ 严格 0 KB 剥离

@@ -4,8 +4,8 @@
 //   2. 受击物理混合（Hit Reaction）：以关键帧骨骼姿态为 PD 弹簧目标，受击注入部位冲量脉冲并按时间权重平滑衰减回原动画；
 //   3. 双足 IK 贴地（Biped Foot IK）：对左右脚调用 PhysicsWorld 短程 SphereCast/RayCast，计算脚踝贴坡俯仰/横滚角与骨盆下沉量，消除斜坡/楼梯悬空脚。
 
-import { COLLISION_LAYERS } from './core/PhysicsCoreContracts.js';
-import { createXpbdParticleSolver } from './core/XpbdParticleSolver.js';
+import { COLLISION_LAYERS } from '@ft/common/physics-core/PhysicsCoreContracts.js';
+import { createXpbdParticleSolver } from '@ft/common/physics-core/XpbdParticleSolver.js';
 
 function sanitizeFinite(v, fallback = 0) {
   const n = Number(v);

@@ -1,11 +1,11 @@
 // index.js — FTEngine/physics 正式统一运行期物理目录聚合导出（独立于 ft-editor/ 外，零 DOM、零 Three.js、严禁静态导入 Plugins/）。
 
-export * from './core/PhysicsCoreContracts.js';
-export * from './core/CollisionShapes.js';
-export * from './core/TriangleFlatBvh.js';
-export * from './core/ContinuousCollisionSweeper.js';
-export * from './core/ForceFieldMath.js';
-export * from './core/XpbdParticleSolver.js';
+export * from '@ft/common/physics-core/PhysicsCoreContracts.js';
+export * from '@ft/common/physics-core/CollisionShapes.js';
+export * from '@ft/common/physics-core/TriangleFlatBvh.js';
+export * from '@ft/common/physics-core/ContinuousCollisionSweeper.js';
+export * from '@ft/common/physics-core/ForceFieldMath.js';
+export * from '@ft/common/physics-core/XpbdParticleSolver.js';
 export * from './PhysicsWorld.js';
 export * from './CameraSpringArm.js';
 export * from './CameraOcclusionDitherController.js';

@@ -9,7 +9,7 @@ import {
 import {
   XPBD_PARTICLE_FLAGS,
   createXpbdParticleSolver,
-} from './core/XpbdParticleSolver.js';
+} from '@ft/common/physics-core/XpbdParticleSolver.js';
 
 export const MAX_METABALL_SPHERES = 32;
 

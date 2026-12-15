@@ -12,7 +12,7 @@ import {
   createForceFieldDescriptor,
   evaluateForceFieldsSum,
   shiftForceFieldDescriptor,
-} from './core/ForceFieldMath.js';
+} from '@ft/common/physics-core/ForceFieldMath.js';
 
 export { FORCE_FIELD_TYPES, FORCE_FIELD_SHAPES, FORCE_FIELD_FALLOFFS };
 

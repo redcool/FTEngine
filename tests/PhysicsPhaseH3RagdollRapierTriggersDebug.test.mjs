@@ -123,7 +123,6 @@ test('PhaseH3-2: Plugins/rapier3d 热插拔 + 无 WASM 优雅回退 + 零静态�
   const checkedFiles = [
     path.join(ENGINE_ROOT, 'index.js'),
     ...fs.readdirSync(path.join(ENGINE_ROOT, 'physics')).filter((f) => f.endsWith('.js')).map((f) => path.join(ENGINE_ROOT, 'physics', f)),
-    ...fs.readdirSync(path.join(ENGINE_ROOT, 'physics', 'core')).filter((f) => f.endsWith('.js')).map((f) => path.join(ENGINE_ROOT, 'physics', 'core', f)),
   ];
   for (const fp of checkedFiles) {
     const src = fs.readFileSync(fp, 'utf8');
@@ -292,12 +291,9 @@ test('PhaseH3-4: ±100m 三连原点漂移 0.000000m + 4 轮显存 +0/+0 + 跨�
     'ForceFieldMath.js',
     'XpbdParticleSolver.js',
   ];
+  assert.equal(fs.existsSync(path.join(ENGINE_ROOT, 'physics', 'core')), false, 'FTEngine/physics/core 镜像应已归档');
   for (const name of coreFiles) {
-    assert.equal(
-      sha256(path.join(ENGINE_ROOT, 'physics', 'core', name)),
-      sha256(path.join(COMMON_ROOT, 'physics-core', name)),
-      `核心文件漂移: ${name}`
-    );
+    assert.equal(fs.existsSync(path.join(COMMON_ROOT, 'physics-core', name)), true, `母本缺失: ${name}`);
   }
 
   // 2. 全套 Phase H3 子系统注册入 PhysicsWorld，执行 ±100m 三连原点漂移

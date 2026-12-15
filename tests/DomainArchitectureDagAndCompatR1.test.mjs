@@ -337,7 +337,7 @@ test('R1-5: 清零双游戏实锤上游痛点（BoxSceneFog coneDirX=null/update
   assert.equal(/Xeno/i.test(camReadme), false, 'character-camera-rig/README.md 不得残留 Xeno 历史文案');
 });
 
-test('R1-6: 6/6 SHA-256 物理内核一致性防漂移 + 旧路径薄兼容壳严格引用同源等价', async () => {
+test('R1-6: 物理内核零拷贝单一真源校验（FTEngine/physics/core 已软归档，直引 @ft/common/physics-core）+ 旧路径薄兼容壳等价', async () => {
   const coreFiles = [
     'PhysicsCoreContracts.js',
     'CollisionShapes.js',
@@ -346,11 +346,15 @@ test('R1-6: 6/6 SHA-256 物理内核一致性防漂移 + 旧路径薄兼容壳�
     'XpbdParticleSolver.js',
     'ForceFieldMath.js',
   ];
+  assert.equal(fs.existsSync(path.join(ENGINE_ROOT, 'physics', 'core')), false, 'FTEngine/physics/core 历史镜像目录应已零拷贝软归档至 .trash/');
   for (const fname of coreFiles) {
     const a = path.join(COMMON_TOOLS_ROOT, 'physics-core', fname);
-    const b = path.join(ENGINE_ROOT, 'physics', 'core', fname);
-    assert.equal(sha256(a), sha256(b), `physics-core SHA-256 漂移: ${fname}`);
+    assert.equal(fs.existsSync(a), true, `FTCommonTools/physics-core 唯一真源缺失: ${fname}`);
   }
+  const engPhys = await import('../physics/index.js');
+  const commonPhys = await import('@ft/common/physics-core/index.js');
+  assert.strictEqual(engPhys.COLLISION_LAYERS, commonPhys.COLLISION_LAYERS);
+  assert.strictEqual(engPhys.createXpbdParticleSolver, commonPhys.createXpbdParticleSolver);
 
   // 验证代表性旧路径薄壳与新标准域导出完全等价（===）
   const oldFog = await import('../rendering/box-render/BoxSceneFog.js');

@@ -65,10 +65,6 @@ test('PhaseH1-1: 独立运行期 FTEngine/physics/ 物理隔离、版本 0.0.1.2
     'physics/PhysicsWorld.js',
     'physics/CameraSpringArm.js',
     'physics/CameraOcclusionDitherController.js',
-    'physics/core/PhysicsCoreContracts.js',
-    'physics/core/CollisionShapes.js',
-    'physics/core/TriangleFlatBvh.js',
-    'physics/core/ContinuousCollisionSweeper.js',
   ];
   for (const rel of physicsFiles) {
     const src = readFileSync(path.join(ENGINE_ROOT, rel), 'utf8');

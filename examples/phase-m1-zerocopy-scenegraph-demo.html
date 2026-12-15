@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>Phase M1-B · FTEngine v0.5.0.0 三层零拷贝直引 + Unity SceneGraph + Worker 实机验证</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #0b1220; color: #e2e8f0;
+      font-family: "Segoe UI", "PingFang SC", system-ui, sans-serif;
+    }
+    #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    #panel {
+      position: fixed; top: 14px; left: 14px; z-index: 30; width: 356px;
+      padding: 14px 16px; border-radius: 12px;
+      background: rgba(11, 18, 32, 0.86); border: 1px solid rgba(56, 189, 248, 0.42);
+      backdrop-filter: blur(8px); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+      font-size: 12px; line-height: 1.55;
+    }
+    #panel h1 {
+      margin: 0 0 8px; font-size: 14px; color: #38bdf8; letter-spacing: 0.02em;
+    }
+    .row { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
+    .k { color: #94a3b8; }
+    .v { font-family: ui-monospace, Consolas, monospace; color: #34d399; text-align: right; }
+    .v.warn { color: #fbbf24; }
+    .actions { display: flex; gap: 8px; margin-top: 10px; }
+    button {
+      flex: 1; padding: 6px 10px; border-radius: 8px; cursor: pointer;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      background: rgba(30, 58, 95, 0.72); color: #e2e8f0; font-size: 11.5px;
+    }
+    button:hover { background: rgba(56, 189, 248, 0.28); }
+    #banner {
+      position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 30;
+      padding: 6px 14px; border-radius: 999px; background: rgba(11, 18, 32, 0.88);
+      border: 1px solid rgba(52, 211, 153, 0.48); font-size: 11.5px;
+      font-family: ui-monospace, Consolas, monospace; color: #e2e8f0; white-space: nowrap;
+    }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "../vendor/three/three.module.js" } }
+  </script>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="panel">
+    <h1>FTEngine v0.5.0.0 · 三层零拷贝 + SceneGraph</h1>
+    <div class="row"><span class="k">依赖架构</span><span class="v">FTEngine → @ft/common → Three</span></div>
+    <div class="row"><span class="k">SceneGraph 层级</span><span id="sgInfo" class="v">初始化中...</span></div>
+    <div class="row"><span class="k">±100m FP64 漂移误差</span><span id="shiftInfo" class="v">0.000000 m</span></div>
+    <div class="row"><span class="k">PhysicsCore SphereCast</span><span id="physInfo" class="v">计算中...</span></div>
+    <div class="row"><span class="k">ComputeShader 调度</span><span id="csInfo" class="v">就绪</span></div>
+    <div class="row"><span class="k">Worker 零拷贝通道</span><span id="workerInfo" class="v">启动中...</span></div>
+    <div class="actions">
+      <button id="btnShift">触发 ±100m 原点漂移</button>
+      <button id="btnJob">再跑一轮 Worker BFS</button>
+    </div>
+  </div>
+  <div id="banner">FTEngine v0.5.0.0 · 决策 #70 Phase M1-B 零拷贝架构实机验证</div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { createSceneGraphWorld, Component } from '@ft/common/scene-graph/index.js';
+    import { COLLISION_LAYERS, createAabbShape } from '@ft/common/physics-core/index.js';
+    import { computeDispatchDimensions, createComputeKernelRegistry, dispatchComputeOrFallback } from '@ft/common/compute-shader/index.js';
+    import { createWorkerJobSystem, createZeroCopyJobChannel } from '@ft/common/worker-job-system/index.js';
+    import { createPhysicsWorld } from '@ft/engine/physics/PhysicsWorld.js';
+    import { createFTGraphicsSync } from '@ft/engine/rendering/graphics/index.js';
+    import { createFtWorldRenderPipeline } from '@ft/engine/rendering/pipeline/FtWorldRenderPipeline.js';
+
+    const canvas = document.getElementById('stage');
+    const sgInfo = document.getElementById('sgInfo');
+    const shiftInfo = document.getElementById('shiftInfo');
+    const physInfo = document.getElementById('physInfo');
+    const csInfo = document.getElementById('csInfo');
+    const workerInfo = document.getElementById('workerInfo');
+    const bannerEl = document.getElementById('banner');
+
+    const vw = Math.max(320, Math.trunc(window.innerWidth));
+    const vh = Math.max(240, Math.trunc(window.innerHeight));
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setSize(vw, vh, false);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0f1b2e);
+    const camera = new THREE.PerspectiveCamera(48, vw / vh, 0.1, 400);
+    camera.position.set(11.5, 8.2, 13.5);
+    camera.lookAt(0, 2.2, 0);
+
+    const graphics = createFTGraphicsSync({ THREE, renderer, canvas, maxWidth: vw, maxHeight: vh });
+    const pipeline = createFtWorldRenderPipeline({
+      graphics, THREE, scene, renderer, canvas,
+      viewportWidth: vw, viewportHeight: vh,
+      skyOptions: { cloudNoiseResolution: 64, cloudIntensity: 0.95 },
+      postProcessOptions: { aaEnabled: true, msaaSamples: 4 },
+    });
+    pipeline.profiler.hud.mount(document.body);
+
+    scene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.95));
+    const sun = new THREE.DirectionalLight(0xfff7ed, 1.75);
+    sun.position.set(14, 22, 10);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    scene.add(sun);
+
+    const grid = new THREE.GridHelper(32, 32, 0x38bdf8, 0x1e3a5f);
+    grid.position.y = 0.01;
+    scene.add(grid);
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(36, 36),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.88, metalness: 0.12 }),
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    // 1. Unity 风格 SceneGraphWorld（底盘 → 旋转炮塔 → 枪口插槽）
+    class TurretRotatorComponent extends Component {
+      constructor() { super({ componentType: 'TurretRotatorComponent' }); this.yaw = 0; }
+      update(dt) {
+        this.yaw += dt * 0.85;
+        const half = this.yaw * 0.5;
+        this.transform.setLocalRotation(0, Math.sin(half), 0, Math.cos(half));
+      }
+    }
+
+    const sgWorld = createSceneGraphWorld({ worldName: 'M1DemoScene' });
+    const chassisObj = sgWorld.createGameObject({
+      name: 'MechChassis',
+      position: [0, 1.1, 0],
+      editorFolderPath: 'World/Units/MechA',
+    });
+    const turretObj = sgWorld.createGameObject({
+      name: 'MechTurret',
+      parent: chassisObj,
+      position: [0, 1.35, 0],
+      editorFolderPath: 'World/Units/MechA',
+    });
+    turretObj.addComponent(new TurretRotatorComponent());
+    const muzzleObj = sgWorld.createGameObject({
+      name: 'WeaponMuzzle',
+      parent: turretObj,
+      position: [0, 0.22, 2.25],
+      boneSocketBinding: { skeletonId: 'mech_rig_71', socketName: 'Weapon_Muzzle_R' },
+      editorFolderPath: 'World/Units/MechA/Sockets',
+    });
+
+    const chassisMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(2.6, 2.0, 3.0),
+      new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.38, metalness: 0.45 }),
+    );
+    chassisMesh.castShadow = true;
+    scene.add(chassisMesh);
+
+    const turretMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.95, 1.25, 0.9, 16),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.3, metalness: 0.6 }),
+    );
+    turretMesh.castShadow = true;
+    scene.add(turretMesh);
+
+    const barrelMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.28, 0.28, 2.2),
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.28, metalness: 0.72 }),
+    );
+    barrelMesh.castShadow = true;
+    scene.add(barrelMesh);
+
+    const muzzleBeacon = new THREE.Mesh(
+      new THREE.SphereGeometry(0.26, 16, 12),
+      new THREE.MeshStandardMaterial({ color: 0x34d399, emissive: 0x10b981, emissiveIntensity: 0.8 }),
+    );
+    scene.add(muzzleBeacon);
+
+    // 2. 真零拷贝 @ft/common/physics-core + PhysicsWorld SphereCast 墙体测试
+    const physicsWorld = createPhysicsWorld();
+    const wallMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(1.0, 4.0, 7.6),
+      new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.72, metalness: 0.15 }),
+    );
+    wallMesh.position.set(5.4, 2.0, 0);
+    wallMesh.castShadow = true;
+    wallMesh.receiveShadow = true;
+    scene.add(wallMesh);
+    physicsWorld.addStaticCollider({
+      id: 'east_wall',
+      layer: COLLISION_LAYERS.ENVIRONMENT_STATIC,
+      shape: createAabbShape({ x: 4.9, y: 0.0, z: -3.8 }, { x: 5.9, y: 4.0, z: 3.8 }),
+    });
+
+    const hitSphereMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.32, 16, 12),
+      new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0xe11d48, emissiveIntensity: 0.9 }),
+    );
+    scene.add(hitSphereMesh);
+
+    const rayGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 2.45, 0),
+      new THREE.Vector3(5.4, 2.45, 0),
+    ]);
+    const rayLine = new THREE.Line(rayGeo, new THREE.LineBasicMaterial({ color: 0xf43f5e }));
+    scene.add(rayLine);
+
+    // 3. @ft/common/compute-shader 调度验证（WebGL2 诚实 cpu_fallback）
+    const csGrid = computeDispatchDimensions(1024, 1, 1, 64);
+    const csRegistry = createComputeKernelRegistry(null, { backend: 'webgl2' });
+    const csResult = dispatchComputeOrFallback(csRegistry, {
+      kernelId: 'm1_grid_test',
+      wgsl: '@compute @workgroup_size(64) fn main() {}',
+      dispatchCount: 1024,
+      workgroupSize: 64,
+      cpuFallback: (dims) => ({ ok: true, groups: dims.x }),
+    });
+    csInfo.textContent = `groups=${csGrid.x} · ${csResult.mode}`;
+
+    // 4. @ft/common/worker-job-system 真零拷贝 Module Worker
+    const workerSystem = createWorkerJobSystem({ maxWorkers: 2 });
+    const jobChannel = createZeroCopyJobChannel({ workerJobSystem: workerSystem });
+    const flowPingPong = jobChannel.createFlowFieldPingPong({ sectorId: 'm1_demo', sectorCells: 32 });
+    const probeState = {
+      engineVersion: '0.5.0.0',
+      sceneGraphCount: sgWorld.objectCount,
+      muzzleSocket: muzzleObj.transform.getBoneSocketBinding()?.socketName || '',
+      originShiftErrorMeters: 0,
+      sphereCastHit: false,
+      sphereCastDistance: 0,
+      computeBackend: csResult.mode,
+      workerJobsDone: 0,
+      workerCopiedBytes: 0,
+      workerMode: 'pending',
+      workerDurationMs: 0,
+      frames: 0,
+    };
+
+    const runOriginShiftRoundTrip = () => {
+      const before = new Float64Array(3);
+      muzzleObj.transform.getWorldPosition(before);
+      sgWorld.applyOriginShift(100, 0, -100);
+      sgWorld.applyOriginShift(-100, 0, 100);
+      const after = new Float64Array(3);
+      muzzleObj.transform.getWorldPosition(after);
+      const err = Math.hypot(after[0] - before[0], after[1] - before[1], after[2] - before[2]);
+      probeState.originShiftErrorMeters = err;
+      shiftInfo.textContent = `${err.toFixed(6)} m (OK)`;
+    };
+
+    const runWorkerFlowFieldJob = async () => {
+      try {
+        const t0 = performance.now();
+        const costGridView = new Uint8Array(32 * 32).fill(1);
+        const res = await flowPingPong.dispatchSectorRebuild({
+          costGridView,
+          goalLocalX: 28,
+          goalLocalZ: 28,
+        });
+        const diag = jobChannel.getDiagnostics();
+        const wDiag = workerSystem.getDiagnostics();
+        probeState.workerJobsDone += 1;
+        probeState.workerCopiedBytes = diag.copiedBytes ?? 0;
+        probeState.workerMode = wDiag.workerMode || 'worker';
+        probeState.workerDurationMs = Number((performance.now() - t0).toFixed(2));
+        workerInfo.textContent = `${probeState.workerMode} · swap=${res.swapCount} · copy=${probeState.workerCopiedBytes}B · ${probeState.workerDurationMs}ms`;
+      } catch (err) {
+        probeState.workerMode = `error:${err.message}`;
+        workerInfo.textContent = probeState.workerMode;
+        workerInfo.classList.add('warn');
+      }
+    };
+
+    document.getElementById('btnShift').addEventListener('click', runOriginShiftRoundTrip);
+    document.getElementById('btnJob').addEventListener('click', runWorkerFlowFieldJob);
+
+    const tmpPos = new Float64Array(3);
+    const tmpQuat = new Float32Array(4);
+    const tmpMid = new THREE.Vector3();
+    const castOrigin = { x: 0, y: 0, z: 0 };
+    const castDir = { x: 1, y: 0, z: 0 };
+
+    const syncObjectToMesh = (gameObj, mesh) => {
+      gameObj.transform.getWorldPosition(tmpPos);
+      gameObj.transform.getWorldRotation(tmpQuat);
+      mesh.position.set(tmpPos[0], tmpPos[1], tmpPos[2]);
+      mesh.quaternion.set(tmpQuat[0], tmpQuat[1], tmpQuat[2], tmpQuat[3]);
+    };
+
+    sgWorld.stepUpdate(0.016);
+    runOriginShiftRoundTrip();
+    runWorkerFlowFieldJob();
+    window.__FT_M1_PROBE__ = probeState;
+
+    let lastTs = performance.now();
+    const tick = (now) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      chassisObj.transform.setLocalPosition(Math.sin(now * 0.0008) * 1.4, 1.1, Math.cos(now * 0.0006) * 1.1);
+      sgWorld.stepUpdate(dt);
+
+      syncObjectToMesh(chassisObj, chassisMesh);
+      syncObjectToMesh(turretObj, turretMesh);
+      syncObjectToMesh(muzzleObj, muzzleBeacon);
+
+      tmpMid.copy(turretMesh.position).lerp(muzzleBeacon.position, 0.5);
+      barrelMesh.position.copy(tmpMid);
+      barrelMesh.quaternion.copy(turretMesh.quaternion);
+
+      castOrigin.x = turretMesh.position.x;
+      castOrigin.y = turretMesh.position.y + 0.15;
+      castOrigin.z = turretMesh.position.z;
+      const hit = physicsWorld.sphereCast(castOrigin, castDir, 0.32, 12, {
+        layerMask: COLLISION_LAYERS.ENVIRONMENT_STATIC,
+      });
+      probeState.sphereCastHit = Boolean(hit && hit.hit);
+      probeState.sphereCastDistance = hit && hit.hit ? Number(hit.distance.toFixed(2)) : 0;
+      if (hit && hit.hit) {
+        const hx = Array.isArray(hit.point) ? hit.point[0] : hit.point.x;
+        const hy = Array.isArray(hit.point) ? hit.point[1] : hit.point.y;
+        const hz = Array.isArray(hit.point) ? hit.point[2] : hit.point.z;
+        hitSphereMesh.visible = true;
+        hitSphereMesh.position.set(hx, hy, hz);
+        const posAttr = rayGeo.getAttribute('position');
+        posAttr.setXYZ(0, castOrigin.x, castOrigin.y, castOrigin.z);
+        posAttr.setXYZ(1, hx, hy, hz);
+        posAttr.needsUpdate = true;
+      } else {
+        hitSphereMesh.visible = false;
+      }
+
+      sgInfo.textContent = `${sgWorld.objectCount} objs · socket=${probeState.muzzleSocket}`;
+      physInfo.textContent = probeState.sphereCastHit
+        ? `HIT east_wall @ ${probeState.sphereCastDistance}m`
+        : 'CLEAR';
+
+      pipeline.render(scene, camera, dt);
+      probeState.frames += 1;
+      bannerEl.textContent = `FTEngine v0.5.0.0 · ZeroCopy @ft/common/* · SceneGraph(${sgWorld.objectCount}) · Worker(${probeState.workerMode}, copy=${probeState.workerCopiedBytes}B)`;
+      requestAnimationFrame(tick);
+    };
+
+    window.addEventListener('resize', () => {
+      const nw = Math.max(320, Math.trunc(window.innerWidth));
+      const nh = Math.max(240, Math.trunc(window.innerHeight));
+      camera.aspect = nw / nh;
+      camera.updateProjectionMatrix();
+      renderer.setSize(nw, nh, false);
+    });
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

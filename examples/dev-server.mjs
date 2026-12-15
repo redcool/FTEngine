@@ -5,6 +5,12 @@ import http from 'node:http';
 import { access, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  buildInjectedImportMapEntries,
+  injectOrMergeImportMapIntoHtml,
+  normalizeVirtualMounts,
+  resolveVirtualMountFilePath,
+} from '../../FTCommonTools/static-dev-server/VirtualMountAndImportMap.js';
 
 const MIME_TYPE_BY_EXTENSION = Object.freeze({
   '.html': 'text/html; charset=utf-8',
@@ -31,6 +37,15 @@ const MIME_TYPE_BY_EXTENSION = Object.freeze({
 const engineRootDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const examplesDirectory = path.resolve(engineRootDirectory, 'examples');
 const sharedAssetsDirectory = path.resolve(engineRootDirectory, '../SharedAssets');
+const commonToolsDirectory = path.resolve(engineRootDirectory, '../FTCommonTools');
+const virtualMounts = normalizeVirtualMounts(
+  {
+    '/@ft-common': commonToolsDirectory,
+    '/@ft-engine': engineRootDirectory,
+  },
+  engineRootDirectory
+);
+const injectedImportMap = buildInjectedImportMapEntries(true, virtualMounts);
 const vendorSearchRoots = [
   path.resolve(engineRootDirectory, 'vendor'),
   path.resolve(engineRootDirectory, '../FeiTuGameWorld/vendor'),
@@ -170,6 +185,25 @@ const server = http.createServer(async (request, response) => {
     }
 
     const decodedPathname = decodeURIComponent(requestUrl.pathname);
+
+    // 零拷贝只读虚拟挂载 /@ft-common/* 与 /@ft-engine/*（带严格 403 越界守门）
+    const virtualMatch = resolveVirtualMountFilePath(decodedPathname, virtualMounts);
+    if (virtualMatch.matched) {
+      if (virtualMatch.forbidden) {
+        response.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        response.end('Forbidden');
+        return;
+      }
+      const fileBytes = await readFile(virtualMatch.resolvedPath);
+      const extension = path.extname(virtualMatch.resolvedPath).toLowerCase();
+      response.writeHead(200, {
+        'Content-Type': MIME_TYPE_BY_EXTENSION[extension] || 'application/octet-stream',
+        'Cache-Control': 'no-store',
+      });
+      response.end(fileBytes);
+      return;
+    }
+
     // 兼容兜底：直接访问 /xxx-demo.html（遗漏 /examples/ 前缀）且 examples/xxx-demo.html 存在时，302 跳转规范路径
     if (/^\/[^/]+\.html$/i.test(decodedPathname)) {
       const candidateExampleName = decodedPathname.slice(1);
@@ -196,8 +230,19 @@ const server = http.createServer(async (request, response) => {
       return;
     }
 
-    const fileBytes = await readFile(resolvedPath);
     const extension = path.extname(resolvedPath).toLowerCase();
+    if (extension === '.html' && injectedImportMap) {
+      const rawHtml = await readFile(resolvedPath, 'utf8');
+      const mergedHtml = injectOrMergeImportMapIntoHtml(rawHtml, injectedImportMap);
+      response.writeHead(200, {
+        'Content-Type': MIME_TYPE_BY_EXTENSION['.html'],
+        'Cache-Control': 'no-store',
+      });
+      response.end(mergedHtml);
+      return;
+    }
+
+    const fileBytes = await readFile(resolvedPath);
     response.writeHead(200, {
       'Content-Type': MIME_TYPE_BY_EXTENSION[extension] || 'application/octet-stream',
       'Cache-Control': 'no-store',

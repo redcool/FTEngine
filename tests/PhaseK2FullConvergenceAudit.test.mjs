@@ -356,6 +356,8 @@ test('PhaseK2-6: FTEngine v0.2.x 封版对齐与跨仓只读 FTCommonTools 0 KB 
     await packageReleaseWebBundle({
       projectRootDirectory: srcRoot,
       outputDirectory: outRoot,
+      engineRootDirectory: ENGINE_ROOT,
+      commonToolsRootDirectory: COMMON_TOOLS_ROOT,
       shellConfig: {
         projectId: 'ftengine-k2-signoff',
         productName: 'FTEngine v0.2.2.0 Phase K2',

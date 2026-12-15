@@ -607,6 +607,8 @@ test('PhaseK1-6: v0.2.1.0 版本对齐与跨仓只读 FTCommonTools 实证 5 工
     await packageReleaseWebBundle({
       projectRootDirectory: fakeProject,
       outputDirectory: distOut,
+      engineRootDirectory: ENGINE_ROOT,
+      commonToolsRootDirectory: COMMON_TOOLS_ROOT,
       shellConfig: {
         projectId: 'ftengine-k1-bundle',
         productName: 'FTEngine Phase K1 Bundle',

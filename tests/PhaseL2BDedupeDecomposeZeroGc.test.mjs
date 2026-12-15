@@ -342,7 +342,7 @@ test('PhaseL2B-5: 版本对齐 + physics/core 6/6 SHA-256 镜像一致性 + edit
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
   assert.match(pkg.version, /^0\.[2-9]\.\d+\.\d+$/);
 
-  // 核实 physics/core/ 6 文件与 FTCommonTools/physics-core/ 6/6 SHA-256 严格一致
+  // 核实 physics/core/ 6 历史镜像已软归档且 FTCommonTools/physics-core/ 6/6 唯一真源完好
   const mirrorFiles = [
     'CollisionShapes.js',
     'ContinuousCollisionSweeper.js',
@@ -351,16 +351,10 @@ test('PhaseL2B-5: 版本对齐 + physics/core 6/6 SHA-256 镜像一致性 + edit
     'TriangleFlatBvh.js',
     'XpbdParticleSolver.js',
   ];
+  assert.equal(fs.existsSync(path.join(ENGINE_ROOT, 'physics', 'core')), false, 'FTEngine/physics/core 历史镜像应已归档');
   for (const file of mirrorFiles) {
-    const enginePath = path.join(ENGINE_ROOT, 'physics', 'core', file);
     const commonPath = path.join(COMMON_TOOLS_ROOT, 'physics-core', file);
-    assert.ok(fs.existsSync(enginePath), `FTEngine/physics/core/${file} 缺失`);
     assert.ok(fs.existsSync(commonPath), `FTCommonTools/physics-core/${file} 缺失`);
-    assert.equal(
-      sha256File(enginePath),
-      sha256File(commonPath),
-      `physics/core/${file} 与 FTCommonTools/physics-core/${file} SHA-256 不一致！`
-    );
   }
 
   // 跨仓只读调用 FTCommonTools 打包审计：实证新建 editor/workbench/* 与 Plugins/ 严格 0 KB 物理剥离

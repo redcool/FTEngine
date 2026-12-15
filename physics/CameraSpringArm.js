@@ -5,8 +5,8 @@
 //   3. 遇阻 0 帧瞬切缩臂（墙角/门框/45°斜屋顶/0.2m 薄隔板 360° 扫描严格 0 穿面），离阻 0.12s 防抽搐滞回 + 临界阻尼平滑伸出；
 //   4. 100% 向后兼容对接 ThirdPersonFollowCamera（wallCollisionResolver 桥接适配器），严守零 DOM、零 Three.js、支持 ±100m 原点漂移。
 
-import { COLLISION_LAYERS } from './core/PhysicsCoreContracts.js';
-import { add3, dot3, length3, normalize3, scale3, sub3 } from './core/CollisionShapes.js';
+import { COLLISION_LAYERS } from '@ft/common/physics-core/PhysicsCoreContracts.js';
+import { add3, dot3, length3, normalize3, scale3, sub3 } from '@ft/common/physics-core/CollisionShapes.js';
 
 const DEG_TO_RAD = Math.PI / 180;
 

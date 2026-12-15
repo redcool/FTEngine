@@ -7,8 +7,8 @@
 //   3. 每实体独立 0.15s 平滑淡入/淡出，>=0.999 严格归 1.0 保护 GPU Early-Z；
 //   4. 写入材质 uDitherOpacity 时严格保持 Opaque/AlphaTest 队列与 depthWrite=true，杜绝透明排序鬼影。
 
-import { COLLISION_LAYERS } from './core/PhysicsCoreContracts.js';
-import { length3, scale3, sub3 } from './core/CollisionShapes.js';
+import { COLLISION_LAYERS } from '@ft/common/physics-core/PhysicsCoreContracts.js';
+import { length3, scale3, sub3 } from '@ft/common/physics-core/CollisionShapes.js';
 
 function sanitizeFinite(value, fallback) {
   const n = Number(value);

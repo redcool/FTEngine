@@ -223,7 +223,8 @@ test('VerticalSlice-4: 静态红线审计（v0.0.1.32 / 0 ft-editor 反向依赖
     assert.equal(/PowerXXX/.test(src), false, `${path.basename(fp)} 严禁引用 PowerXXX`);
   }
 
-  // 复核 6/6 SHA-256 比特级一致（确认未修改 FTCommonTools）
+  // 复核 FTEngine/physics/core 历史镜像已软归档，唯一真源 FTCommonTools/physics-core 6/6 完好
+  assert.equal(fs.existsSync(path.join(ENGINE_ROOT, 'physics', 'core')), false, 'FTEngine/physics/core 历史镜像应已归档');
   for (const name of [
     'PhysicsCoreContracts.js',
     'CollisionShapes.js',
@@ -232,11 +233,7 @@ test('VerticalSlice-4: 静态红线审计（v0.0.1.32 / 0 ft-editor 反向依赖
     'ForceFieldMath.js',
     'XpbdParticleSolver.js',
   ]) {
-    assert.equal(
-      sha256(path.join(ENGINE_ROOT, 'physics', 'core', name)),
-      sha256(path.join(COMMON_ROOT, 'physics-core', name)),
-      `核心文件漂移: ${name}`
-    );
+    assert.equal(fs.existsSync(path.join(COMMON_ROOT, 'physics-core', name)), true, `母本缺失: ${name}`);
   }
 });
 

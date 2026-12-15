@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>FTEngine 全模块实机演示大厅（Demo Hub · 46 Demos）</title>
+  <title>FTEngine 全模块实机演示大厅（Demo Hub · 49 Demos）</title>
   <style>
     :root {
       color-scheme: dark;
@@ -139,11 +139,16 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.4.3.0 · 48 个实机 Demo · 决策 #67：双游试玩 6 大引擎底座根治</span>
+      <span class="badge">v0.5.0.0 · 49 个实机 Demo · 决策 #70 Phase M1-B：三层零拷贝直引 + SceneGraph + Worker</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~67 · 纯净 13+1 Domain `v0.4.3.0` 基线）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~70 · 三层零拷贝 `v0.5.0.0` 基线）</h2>
     <div class="grid">
+      <a class="card" href="./phase-m1-zerocopy-scenegraph-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">决策 #70 Phase M1-B · 三层零拷贝 @ft/common/* + Unity SceneGraph + 真 Worker</span><span class="ver">v0.5.0.0</span></div>
+        <p class="desc">FTEngine 3.0 零拷贝基线实机页：直接通过 /@ft-common 虚拟挂载导入 scene-graph（Chassis→Turret→Muzzle 父子变换+boneSocketBinding+±100m FP64 漂移 0 误差）、physics-core（SphereCast 真零拷贝）与 worker-job-system（真 Module Worker BFS copiedBytes=0）。</p>
+        <div class="path">examples/phase-m1-zerocopy-scenegraph-demo.html</div>
+      </a>
       <a class="card" href="./decision67-playtest-root-fixes-demo.html" target="_blank">
         <div class="card-top"><span class="card-title">决策 #67 · 64³ FBM 柔云 + MSAA 4×/真 EdgeLuma FXAA + Unity Statistics HUD + 弹簧臂/FTEditor 调参</span><span class="ver">v0.4.3.0</span></div>
         <p class="desc">双游人类 PC 试玩 6 大引擎底座根治实机页：?mode=clouds 展示 64³ 3-Octave FBM 柔云去块化、MSAA 4× 与片元真 EdgeLuma FXAA、右上角 Unity Statistics 风格零每帧 DOM 性能卡；?mode=camera 展示面靠墙反侧过滤、屋顶贴顶滑移、地面 0.32m 底线防穿地下与 FTEditor 实时渲染调参面板。</p>

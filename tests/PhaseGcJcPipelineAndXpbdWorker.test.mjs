@@ -321,8 +321,10 @@ test('W3-4 [KISS & 跨仓 0 KB 剥离与 Worker 裸说明符审计]: v0.4.2.0 �
       fs.mkdirSync(path.join(srcRoot, 'FTEngine', 'editor'), { recursive: true });
       fs.mkdirSync(path.join(srcRoot, 'FTEngine', 'Plugins', 'rapier3d'), { recursive: true });
       fs.writeFileSync(path.join(srcRoot, 'index.html'), '<!doctype html><script type="module" src="./main.js"></script>');
-      fs.writeFileSync(path.join(srcRoot, 'main.js'), "export const url = new URL('./FTEngine/core/WorkerJobPoolWorker.js', import.meta.url);\n");
-      fs.copyFileSync(path.join(ENGINE_ROOT, 'core', 'WorkerJobPoolWorker.js'), path.join(srcRoot, 'FTEngine', 'core', 'WorkerJobPoolWorker.js'));
+      fs.writeFileSync(
+        path.join(srcRoot, 'main.js'),
+        "import { createWorkerJobSystem } from '@ft/common/worker-job-system/WorkerJobSystem.js';\nexport const sys = createWorkerJobSystem;\n"
+      );
       for (const f of fs.readdirSync(wjDir)) {
         if (f.endsWith('.js')) fs.copyFileSync(path.join(wjDir, f), path.join(srcRoot, 'FTEngine', 'core', 'worker-jobs', f));
       }
@@ -332,6 +334,8 @@ test('W3-4 [KISS & 跨仓 0 KB 剥离与 Worker 裸说明符审计]: v0.4.2.0 �
       await packageReleaseWebBundle({
         projectRootDirectory: srcRoot,
         outputDirectory: outRoot,
+        engineRootDirectory: ENGINE_ROOT,
+        commonToolsRootDirectory: path.join(WORKSPACE_ROOT, 'FTCommonTools'),
         shellConfig: {
           projectId: 'v0420-signoff',
           productName: 'FTEngine v0.4.2.0 Signoff',
@@ -345,7 +349,7 @@ test('W3-4 [KISS & 跨仓 0 KB 剥离与 Worker 裸说明符审计]: v0.4.2.0 �
       });
       assert.equal(fs.existsSync(path.join(outRoot, 'FTEngine', 'editor', 'FtEditorWorkbench.js')), false, '正式包 editor/ 必须 0 KB 剥离');
       assert.equal(fs.existsSync(path.join(outRoot, 'FTEngine', 'Plugins', 'rapier3d', 'Rapier3dPluginAdapter.js')), false, '正式包未声明 Plugins/ 必须 0 KB 剥离');
-      assert.equal(fs.existsSync(path.join(outRoot, 'FTEngine', 'core', 'WorkerJobPoolWorker.js')), true);
+      assert.equal(fs.existsSync(path.join(outRoot, '_ft_common', 'worker-job-system', 'WorkerJobPoolWorker.js')), true, '零拷贝闭包应自动打入规范 WorkerJobPoolWorker.js');
 
       const report = auditReleaseBundle({ bundleDirectory: outRoot, targetPlatform: 'web' });
       assert.equal(report.passed, true, `ReleaseBundleAuditor 体检应全绿: ${JSON.stringify(report.issues || report)}`);

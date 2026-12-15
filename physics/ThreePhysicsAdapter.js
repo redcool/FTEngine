@@ -6,7 +6,7 @@
 //      + ForceFieldVolume + 按需布料/融球/13 骨布娃娃（接入 PhysicsWorld.sphereCast 斜坡贴合回调，清偿 H3 W2）
 //      + TriggerVolume + Joint + SleepingBody，统一走 ±100m 零误差漂移与 dispose() 归零。
 
-import { COLLISION_LAYERS } from './core/PhysicsCoreContracts.js';
+import { COLLISION_LAYERS } from '@ft/common/physics-core/PhysicsCoreContracts.js';
 import { createPhysicsWorld } from './PhysicsWorld.js';
 import { createCameraSpringArm } from './CameraSpringArm.js';
 import { createCameraOcclusionDitherController } from './CameraOcclusionDitherController.js';

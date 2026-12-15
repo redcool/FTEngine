@@ -2,7 +2,7 @@
 // 支持盒体/球体/胶囊纯穿透探测（归属 COLLISION_LAYERS.TRIGGER），通过上一帧与当前帧集合差分精确派发
 // onEnter / onStay / onExit（直连 story-runtime 剧情点、室内 Zone、陷阱与拾取），支持 ±100m 原点漂移 0 误差。
 
-import { COLLISION_LAYERS } from './core/PhysicsCoreContracts.js';
+import { COLLISION_LAYERS } from '@ft/common/physics-core/PhysicsCoreContracts.js';
 
 export const TRIGGER_SHAPES = Object.freeze({
   BOX: 'box',

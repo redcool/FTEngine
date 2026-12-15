@@ -8,7 +8,7 @@
 import {
   XPBD_PARTICLE_FLAGS,
   createXpbdParticleSolver,
-} from './core/XpbdParticleSolver.js';
+} from '@ft/common/physics-core/XpbdParticleSolver.js';
 
 export const CLOTH_LOD_MODES = Object.freeze({
   FULL_XPBD: 'full_xpbd',

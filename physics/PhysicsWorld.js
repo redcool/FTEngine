@@ -21,7 +21,7 @@ import {
   createCollisionLayerMatrix,
   createFixedTimestepClock,
   createPhysicsMaterialRegistry,
-} from './core/PhysicsCoreContracts.js';
+} from '@ft/common/physics-core/PhysicsCoreContracts.js';
 import {
   SHAPE_TYPES,
   add3,
@@ -35,10 +35,10 @@ import {
   sphereCastShape,
   sub3,
   translateShape,
-} from './core/CollisionShapes.js';
+} from '@ft/common/physics-core/CollisionShapes.js';
 import {
   buildTriangleFlatBvh,
-} from './core/TriangleFlatBvh.js';
+} from '@ft/common/physics-core/TriangleFlatBvh.js';
 import {
   capsuleCastObstacles,
   closestPointOnObstacles,
@@ -47,7 +47,7 @@ import {
   overlapSphereObstacles,
   sphereCastObstacles,
   sweepProjectileRayCcd,
-} from './core/ContinuousCollisionSweeper.js';
+} from '@ft/common/physics-core/ContinuousCollisionSweeper.js';
 
 const STATIC_TLAS_CHUNK_KEY = '__physics_static_tlas__';
 

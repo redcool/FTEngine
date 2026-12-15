@@ -17,6 +17,15 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 export const ENGINE_ROOT = path.resolve(__dirname, '..');
 
+// 自动注册零拷贝工作区 ESM 解析钩子（兼容裸运行 node ./tools/audit-shaders.mjs 与 npm run audit:shaders）
+const WORKSPACE_LOADER_PATH = path.resolve(ENGINE_ROOT, '..', 'FTCommonTools', 'static-dev-server', 'FtWorkspaceLoader.mjs');
+if (fs.existsSync(WORKSPACE_LOADER_PATH)) {
+  const { registerFtWorkspaceHooks } = await import(pathToFileURL(WORKSPACE_LOADER_PATH).href);
+  if (typeof registerFtWorkspaceHooks === 'function') {
+    registerFtWorkspaceHooks({ workspaceRoot: path.resolve(ENGINE_ROOT, '..') });
+  }
+}
+
 const RUNTIME_DOMAINS = [
   'core',
   'profiler',
@@ -208,7 +217,8 @@ export async function collectAllEngineShaders(engineRoot = ENGINE_ROOT) {
     const hasShaderExport =
       /export\s+(?:const|function)\s+\w*(?:GLSL|WGSL|Shader|SHADER|VERT|FRAG|COMPUTE|SNIPPET|LIB)/i.test(rawText) ||
       rel === 'rendering/common/ShaderLibTools.js' ||
-      rel === 'rendering/pbr/FtPbrShaderCore.js';
+      rel === 'rendering/pbr/FtPbrShaderCore.js' ||
+      rel === 'physics/index.js';
     if (!hasShaderExport) continue;
 
     let mod;

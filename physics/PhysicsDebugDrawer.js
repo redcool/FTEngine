@@ -2,7 +2,7 @@
 // 按 CollisionLayerMatrix 碰撞层输出标准着色线段缓冲（positions + colors，预分配固定 TypedArray，4 轮显存 +0/+0），
 // 覆盖静态碰撞、动态体、触发器绿框、力场橙球、13 骨布娃娃（活跃蓝/休眠灰）与弹簧臂 SphereCast 轨迹。
 
-import { COLLISION_LAYERS } from './core/PhysicsCoreContracts.js';
+import { COLLISION_LAYERS } from '@ft/common/physics-core/PhysicsCoreContracts.js';
 import { RAGDOLL_STATES, STANDARD_13_BONE_TOPOLOGY } from './RagdollController.js';
 
 export const PHYSICS_DEBUG_LAYER_COLORS = Object.freeze({
