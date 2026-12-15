@@ -1,7 +1,7 @@
 # `FTEngine/world/camera/`（L3 第三人称相机编排子域）
 
 > 版本：`v0.1.10.0`（Phase J-3A · 决策 #58）  
-> 设计案：`SimpleFileBrain/EngineDev/world/Camera子域与SoulsCameraRig收敛设计案.md`
+> 设计案：`../../docs/world/Camera子域与SoulsCameraRig收敛设计案.md`（另见 `../../docs/world/魂系第三人称摄影机细节需求与分阶段演进设计案.md`）
 
 ## 核心职责
 - **`SoulsCameraRig.js`**：L3 统一第三人称相机总控，根治旧版「`ThirdPersonFollowCamera` 内部射线 + `physics/CameraSpringArm` 二次球扫」两段式弹簧臂冲突，改为单一权威 `SphereCast` + `overlapSphere` 终点脱困（360° 0 穿面）+ `CAMERA_DITHER` 屏门淡出。

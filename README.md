@@ -1,4 +1,4 @@
-# FTEngine（`v0.5.3.0` · 三层零拷贝架构 · 决策 #70 Phase M4 GPU `AnimTexture` 默认化 + 独立 `physics-gpu/` 骨骼胶囊 0 回读闭环）
+# FTEngine（`v0.5.4.0` · 三层零拷贝架构 · 决策 #73 Wave 1：Phase M5 实战缺陷清零 + 21 份已实现文档随码归仓 `docs/`）
 
 宽基组件化 Three.js 轻 3A 引擎构件库（**`FTEngine → FTCommonTools(@ft/common/*) → Three.js` 三层严禁拷贝真单源直引**，**WebGL2 保底 + WebGPU 增强双轨**，运行期 12 域与开发期 `editor/` / 按需扩展 `Plugins/` 严格物理隔离；`v0.5.0.0` 彻底软归档 `physics/core/` 6 份历史镜像至 `.trash/2026-12-15_v0500_physics_core_mirrors/`，将 `scene-graph`、`compute-shader`、`worker-job-system` 正式沉淀至 `FTCommonTools v0.1.1.0`，全仓接入 `@ft/common/*` 真零拷贝直引并通过 `SourceCopyGuard` `0 ERROR / 0 WARNING` 守门）。
 
@@ -9,6 +9,7 @@
 - **L2 独立能力域（`rendering/`[除 `pipeline/`]、`physics/`、`animation/`、`ai/`、`audio/`、`network/`、`input/`、`ui/`）**：严禁兄弟域平级静态循环 `import`。
 - **L3 组合与世界域（`world/` + 唯一渲染白名单 `rendering/pipeline/FtWorldRenderPipeline.js`）**：按需编排 L1/L2，提供 5~10 行统一渲染门面与单段权威相机收口（`world/camera/`）。
 - **L4 开发期专用域（`editor/`）**：正式发包经 `FTCommonTools` `WebBundlePackager` / `ReleaseBundleAuditor` 强制 **`0 KB` 物理剥离**（含 `editor/AiDebugGizmosOverlay.js`）。
+- **随码伴随技术文档（`docs/` · 正式发包 `0 KB` 物理剥离）**：见 [`docs/README.md`](./docs/README.md)（按 13+1 Domain 1:1 收录全部 21 份已确认实现的技术设计案与规范；未实现待审提案与总导航见 `../SimpleFileBrain/EngineDev/Readme.md`）。
 - **按需扩展插件（`Plugins/rapier3d/`）**：严禁被 `FTEngine/index.js` 或任意 L1~L3 域静态 `import`，未启用项目正式包增量严格 **`0 KB`**。
 
 ## 纯净 13+1 标准 Domain 域清单（`v0.2.0.0` 里程碑封版基线）

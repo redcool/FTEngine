@@ -292,9 +292,9 @@ test('W3-4 [KISS & 跨仓 0 KB 剥离与 Worker 裸说明符审计]: v0.4.2.0 �
     assert.equal(/\bfrom\s+['"]\.\.\//.test(src), false, `core/worker-jobs/${f} 严禁向上 ../ 导入`);
   }
 
-  // 验证 1 页纸五行直连手册存在
-  const guidePath = path.join(WORKSPACE_ROOT, 'SimpleFileBrain', 'EngineDev', 'rendering', 'FTGraphics与WorkerJobs五行业务直连手册.md');
-  assert.ok(fs.existsSync(guidePath), '缺少 FTGraphics与WorkerJobs五行业务直连手册.md');
+  // 验证 1 页纸五行直连手册已随码归仓 FTEngine/docs/rendering/
+  const guidePath = path.join(ENGINE_ROOT, 'docs', 'rendering', 'FTGraphics与WorkerJobs五行业务直连手册.md');
+  assert.ok(fs.existsSync(guidePath), '缺少 FTEngine/docs/rendering/FTGraphics与WorkerJobs五行业务直连手册.md');
 
   // 跨仓只读调用 FTCommonTools v0.0.1.43：2 段子域闭包零拉爆 + WebBundlePackager/ReleaseBundleAuditor 0 KB 剥离与 Worker 裸说明符 0 违规
   const syncCorePath = path.join(WORKSPACE_ROOT, 'FTCommonTools', 'sync-ft-engine', 'SyncFtEngineCore.js');

@@ -165,13 +165,31 @@ export function upgradeMaterialToFtPbr(sourceMaterial, options = {}) {
   }
 
   const prevCacheKey = typeof sourceMaterial.customProgramCacheKey === 'function' ? String(sourceMaterial.customProgramCacheKey() || '') : '';
-  const hasAnimTextureHook = Boolean(ud.ftAnimTexture || prevCacheKey.startsWith('ft_bone_anim_tex_'));
-  const prevAnimHook = hasAnimTextureHook && typeof sourceMaterial.onBeforeCompile === 'function' ? sourceMaterial.onBeforeCompile : null;
+  const hasAnimTextureHook = Boolean(
+    ud.ftAnimTexture ||
+    ud.ftatLayout ||
+    ud.blendSlotBudget ||
+    prevCacheKey.startsWith('ft_bone_anim_tex_') ||
+    prevCacheKey.startsWith('ft_multi_clip_') ||
+    prevCacheKey.startsWith('ft_gpu_socket_') ||
+    (prevCacheKey && prevCacheKey.includes('anim'))
+  );
+  const prevAnimHook = (hasAnimTextureHook || Boolean(prevCacheKey)) && typeof sourceMaterial.onBeforeCompile === 'function'
+    ? sourceMaterial.onBeforeCompile
+    : null;
+
+  const ftatLayout = String(
+    options.ftatLayout ?? ud.ftatLayout ?? (prevCacheKey.includes('lay2') || prevCacheKey.includes('v2') ? 'v2' : (hasAnimTextureHook ? 'v1' : 'none'))
+  );
+  const blendSlotBudget = Math.max(0, Math.trunc(Number(options.blendSlotBudget ?? ud.blendSlotBudget ?? ud.maxActiveClips ?? (hasAnimTextureHook ? 4 : 0)) || 0));
+  const animPrecision = String(options.animPrecision ?? ud.ftPrecision ?? ud.animPrecision ?? (hasAnimTextureHook ? 'f16' : 'none'));
+  const socketKind = String(options.socketKind ?? ud.ftSocketKind ?? ud.socketKind ?? 'none');
+  const safePrevKey = prevCacheKey ? prevCacheKey.replace(/[^a-zA-Z0-9_:-]/g, '_') : 'raw';
 
   const uniforms = createFtPbrUniformSet({ ...options, noBloom, isDoubleSided });
-  const programKey = `ft_pbr_v0530_${hasAnimTextureHook ? 'vat_' : ''}${isDoubleSided ? 'ds' : 'fs'}_${noBloom ? 'nb' : 'bl'}_${options.brdfTier === 'ggx' ? 'ggx' : 'min'}`;
+  const programKey = `ft_pbr_v0540_prev_${safePrevKey}_lay_${ftatLayout}_b${blendSlotBudget}_p_${animPrecision}_sk_${socketKind}_${isDoubleSided ? 'ds' : 'fs'}_${noBloom ? 'nb' : 'bl'}_${options.brdfTier === 'ggx' ? 'ggx' : 'min'}`;
 
-  // 单一入口 onBeforeCompile：严禁叠挂旧链造成多重覆写冲突（仅安全桥接已知的 FT GPU AnimTexture 顶点入口）
+  // 单一入口 onBeforeCompile：严禁叠挂旧链造成多重覆写冲突（安全桥接上游 GPU AnimTexture/自定义顶点入口并完整编码复合缓存键）
   pbrMat.onBeforeCompile = (shader, rendererRef) => {
     if (prevAnimHook) prevAnimHook.call(pbrMat, shader, rendererRef);
     shader.uniforms = shader.uniforms || {};
@@ -196,7 +214,12 @@ export function upgradeMaterialToFtPbr(sourceMaterial, options = {}) {
   pbrMat.userData = {
     ...(sourceMaterial.userData || {}),
     ftPbrManaged: true,
-    ftPbrVersion: '0.5.2.0',
+    ftPbrVersion: '0.5.4.0',
+    ftProgramCacheKey: programKey,
+    ftatLayout,
+    blendSlotBudget,
+    ftPrecision: animPrecision,
+    ftSocketKind: socketKind,
     ftDoubleSided: isDoubleSided,
     ftNoBloom: noBloom,
     ftSingleEntryCompile: true,

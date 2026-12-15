@@ -41,7 +41,7 @@ export function mountFtDevToolsDefault(options = {}) {
 
   const consoleRouter = options.consoleRouter || createFtConsoleCommandRouter();
   const statisticsOverlay = options.statisticsOverlay || createFtStatisticsOverlay({
-    title: options.statisticsTitle || 'FT Statistics · v0.5.3.0',
+    title: options.statisticsTitle || 'FT Statistics · v0.5.4.0',
     initialStatView: options.initialStatView || 'all',
     initialAutoCollapsed: Boolean(options.initialAutoCollapsed),
     consoleRouter,
@@ -111,21 +111,28 @@ export function mountFtDevToolsDefault(options = {}) {
     for (let i = 0; i < objs.length; i += 1) visit(objs[i], 0);
   }
 
+  function refreshPbrStatus() {
+    if (!pbrStatusEl) return;
+    const slots = pbrAdapter?.maxTextureSlotsUsed ?? 0;
+    const modeTag = pbrAdapter?.diagnosticMode ? String(pbrAdapter.diagnosticMode).toUpperCase() : 'FT_PBR';
+    pbrStatusEl.textContent = `${modeTag}(${pbrAdapter?.convertedCount ?? 0} mats · ${slots}/16 slots) · wet=${pbrState.rainWetness.toFixed(2)} snow=${pbrState.snowAmount.toFixed(2)} dither=${pbrState.ditherOpacity.toFixed(2)}`;
+  }
+
   function applyPbrParam(key, value) {
     pbrState[key] = Number(value);
     if (pbrAdapter && typeof pbrAdapter.setGlobalParams === 'function') {
       pbrAdapter.setGlobalParams({ [key]: pbrState[key] });
     }
-    if (pbrStatusEl) {
-      const slots = pbrAdapter?.maxTextureSlotsUsed ?? 0;
-      pbrStatusEl.textContent = `FT_PBR(${pbrAdapter?.convertedCount ?? 0} mats · ${slots}/16 slots) · wet=${pbrState.rainWetness.toFixed(2)} snow=${pbrState.snowAmount.toFixed(2)} dither=${pbrState.ditherOpacity.toFixed(2)}`;
-    }
+    refreshPbrStatus();
   }
 
   function setDrawerOpen(nextOpen) {
     drawerOpen = Boolean(nextOpen);
     applyDrawerVisibility();
-    if (drawerOpen) refreshSceneGraphList();
+    if (drawerOpen) {
+      refreshSceneGraphList();
+      refreshPbrStatus();
+    }
     return drawerOpen;
   }
 
@@ -269,7 +276,7 @@ export function mountFtDevToolsDefault(options = {}) {
 
   if (winObj) {
     winObj.__ftEditor = Object.freeze({
-      version: '0.5.3.0',
+      version: '0.5.4.0',
       mode: 'dev_resident_capsule',
       toggle,
       setDrawerOpen,
@@ -313,8 +320,13 @@ export function mountFtDevToolsDefault(options = {}) {
     toggle,
     setDrawerOpen,
     applyPbrParam,
+    refreshPbrStatus,
     refreshSceneGraphList,
-    execCommand: (line) => statisticsOverlay.execCommand(line),
+    execCommand: (line) => {
+      const res = statisticsOverlay.execCommand(line);
+      if (drawerOpen) refreshPbrStatus();
+      return res;
+    },
     get mounted() { return mounted; },
     get drawerOpen() { return drawerOpen; },
     dispose,

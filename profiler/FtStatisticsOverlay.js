@@ -309,13 +309,26 @@ export function createFtStatisticsOverlay({
     liveSnapshot.cpu.mainMs = smoothFrameMs * 0.45;
     liveSnapshot.cpu.renderSubmitMs = smoothFrameMs * 0.35;
     liveSnapshot.gpu.frameMs = smoothFrameMs * 0.55;
+    const ppDiag = (typeof p.getPostProcessDiagnostics === 'function' ? p.getPostProcessDiagnostics() : null)
+      || (typeof p.postProcessComposer?.getDiagnostics === 'function' ? p.postProcessComposer.getDiagnostics() : null)
+      || (typeof p.pipeline?.postProcessComposer?.getDiagnostics === 'function' ? p.pipeline.postProcessComposer.getDiagnostics() : null)
+      || null;
+    const ppLast = ppDiag?.lastRender || ppDiag;
+    const hasRealSceneDc = Boolean(ppLast && Number.isFinite(Number(ppLast.sceneDrawCalls)) && Number(ppLast.sceneDrawCalls) > 0);
+
     if (r?.info) {
-      liveSnapshot.drawCalls = r.info.render?.calls || 0;
+      liveSnapshot.drawCalls = hasRealSceneDc ? Math.trunc(Number(ppLast.sceneDrawCalls)) : (r.info.render?.calls || 0);
       liveSnapshot.gpu.batches = liveSnapshot.drawCalls;
-      liveSnapshot.triangles = r.info.render?.triangles || 0;
+      liveSnapshot.triangles = (hasRealSceneDc && Number.isFinite(Number(ppLast.sceneTriangles)))
+        ? Math.trunc(Number(ppLast.sceneTriangles))
+        : (r.info.render?.triangles || 0);
       liveSnapshot.memory.geometries = r.info.memory?.geometries || 0;
       liveSnapshot.memory.textures = r.info.memory?.textures || 0;
       liveSnapshot.gpu.vramEstMb = Math.max(0.5, liveSnapshot.memory.textures * 1.5 + liveSnapshot.memory.geometries * 0.25);
+    } else if (hasRealSceneDc) {
+      liveSnapshot.drawCalls = Math.trunc(Number(ppLast.sceneDrawCalls));
+      liveSnapshot.gpu.batches = liveSnapshot.drawCalls;
+      if (Number.isFinite(Number(ppLast.sceneTriangles))) liveSnapshot.triangles = Math.trunc(Number(ppLast.sceneTriangles));
     }
     if (r?.domElement) {
       liveSnapshot.viewport.cssW = r.domElement.clientWidth || r.domElement.width || 0;

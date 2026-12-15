@@ -221,7 +221,8 @@ export class CharacterAnimationComponent extends Component {
     const clip = this.atlas.clipMap?.get(this.playbackState.currentClipName) || this.atlas.clips?.[0];
     if (!clip) return 0;
     const span = Math.max(1, clip.endFrame - clip.startFrame + 1);
-    const localFrame = Math.floor((this.playbackState.currentTimeSeconds || 0) * (clip.sampleFrameRate || 30)) % span;
+    const playTime = this.playbackState.currentPlayTimeSeconds ?? this.playbackState.currentTimeSeconds ?? 0;
+    const localFrame = Math.floor(playTime * (clip.sampleFrameRate || 30)) % span;
     return clip.startFrame + Math.max(0, localFrame);
   }
 
@@ -329,11 +330,33 @@ export function createCharacterAnimationSystem() {
     return getStats();
   }
 
+  const updateSummary = { updatedCount: 0, totalInstances: 0, totalMs: 0 };
+
+  function updateAll(deltaSeconds) {
+    const dt = Number.isFinite(Number(deltaSeconds)) ? Math.max(0, Number(deltaSeconds)) : 0;
+    let updatedCount = 0;
+    let totalInstances = 0;
+    let totalMs = 0;
+    for (const c of components) {
+      if (!c || c.enabled === false) continue;
+      if (typeof c.update === 'function') {
+        c.update(dt);
+        updatedCount += 1;
+        totalInstances += c.instanceCount || 1;
+        totalMs += c._lastUpdateMs || 0;
+      }
+    }
+    updateSummary.updatedCount = updatedCount;
+    updateSummary.totalInstances = totalInstances;
+    updateSummary.totalMs = totalMs;
+    return updateSummary;
+  }
+
   function dispose() {
     for (const c of Array.from(components)) c.onDestroy();
     components.clear();
     sharedPool.disposeAll();
   }
 
-  return { sharedPool, register, unregister, getStats, setMode, dispose };
+  return { sharedPool, register, unregister, updateAll, getStats, setMode, dispose };
 }

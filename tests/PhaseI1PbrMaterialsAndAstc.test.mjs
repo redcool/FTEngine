@@ -334,9 +334,9 @@ test('PhaseI1-5: 合规门禁（6 处 README 断链清零 + 零 refs/PowerXXX �
 
   // 确认 6 处 README 均已指向新 Domain 路径且无旧平铺断链
   const readmeTargets = [
-    ['animation/character-controller/README.md', 'EngineDev/animation/魂系第三人称摄影机与角色控制器技术设计案.md'],
-    ['rendering/meshlet/README.md', 'EngineDev/rendering/WebGPU_GPUDriven_Meshlet渲染管线技术设计案.md'],
-    ['world/prefab-assembly/README.md', 'EngineDev/world/FT通用Prefab预制体构件规范.md'],
+    ['animation/character-controller/README.md', 'docs/animation/魂系第三人称摄影机与角色控制器技术设计案.md'],
+    ['rendering/meshlet/README.md', 'docs/rendering/WebGPU_GPUDriven_Meshlet渲染管线技术设计案.md'],
+    ['world/prefab-assembly/README.md', 'docs/world/FT通用Prefab预制体构件规范.md'],
   ];
   for (const [rel, expectedSub] of readmeTargets) {
     const text = fs.readFileSync(path.join(ENGINE_ROOT, rel), 'utf8');
