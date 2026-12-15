@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>FTEngine 全模块实机演示大厅（Demo Hub · 53 Demos）</title>
+  <title>FTEngine 全模块实机演示大厅（Demo Hub · 54 Demos）</title>
   <style>
     :root {
       color-scheme: dark;
@@ -139,11 +139,16 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.5.4.0 · 53 个实机 Demo · 决策 #73 Wave 1：Phase M5 实战 1 P0 + 1 P1 + 2 P2 清零 + 21 份文档随码归仓</span>
+      <span class="badge">v0.5.5.0 · 54 个实机 Demo · 决策 #73 Wave 2：L2 魂系分层动作混合 + 6层统一单向输入 + FTAT v2</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~73 · 三层零拷贝 `v0.5.4.0` 基线）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~73 · 三层零拷贝 `v0.5.5.0` 基线）</h2>
     <div class="grid">
+      <a class="card" href="./phase-m5-action-combat-input-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">决策 #73 Phase M5 · 魂系分层动作混合(ActionGraph+0ms蓄力+FTAT v2) + 6层单向输入</span><span class="ver">v0.5.5.0</span></div>
+        <p class="desc">双舞台全栈实机页：左舞台展示 50 骨骑士 0ms 轻击起手无缝转蓄力、格挡反击与 6 层标准输入上下文栈无冲突路由；右舞台展示 71 骨重型机甲 FTAT v2 (2-Texel Pos+Quat, 显存-33.3%/传输-75%+) + L0行进/L1举枪瞄准/L2左右双肩炮并发零打断（常规<=5槽、硬顶<=10槽、0额外纹理槽）+ FT_PBR 真上屏 + FT Statistics & FTEditor 常驻。</p>
+        <div class="path">examples/phase-m5-action-combat-input-demo.html</div>
+      </a>
       <a class="card" href="./phase-m4-animtexture-physicsgpu-demo.html" target="_blank">
         <div class="card-top"><span class="card-title">决策 #70 Phase M4 · GPU AnimTexture 默认化(14人群+71骨float32) + 独立 physics-gpu 骨骼胶囊 0 回读</span><span class="ver">v0.5.3.0</span></div>
         <p class="desc">全栈实机页：14 个 50 骨人形共享唯一 GPU BoneTexture 单 DC InstancedMesh 群体动画 + 1 台 71 骨 6.8m 机甲自动 float32 GPU 武器挂点零微颤 + FTEngine/physics-gpu/ XPBD 披风布料与爆炸碎块绕骨骼胶囊防穿模 + FT_PBR 真上屏 + FT Statistics(stat anim/stat phys)与 FTEditor 非发布态常驻。</p>

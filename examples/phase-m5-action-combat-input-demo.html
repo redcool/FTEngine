@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>Phase M5 · FTEngine v0.5.5.0 魂系分层动作混合(ActionGraph+0ms蓄力+FTAT v2) + 6层统一单向输入组件</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #0b1220; color: #e2e8f0;
+      font-family: "Segoe UI", "PingFang SC", system-ui, sans-serif;
+    }
+    #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    #hud {
+      position: fixed; left: 12px; top: 52px; z-index: 900; width: 372px;
+      padding: 10px 12px; border-radius: 10px;
+      background: rgba(9, 17, 31, 0.86);
+      border: 1px solid rgba(56, 189, 248, 0.38);
+      backdrop-filter: blur(8px);
+      font-size: 11.5px; line-height: 1.5;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    }
+    #hud h1 {
+      margin: 0 0 6px; font-size: 13px; color: #38bdf8;
+      display: flex; justify-content: space-between; align-items: center; gap: 6px;
+    }
+    .pill {
+      font-family: ui-monospace, Consolas, monospace; font-size: 10.5px;
+      padding: 1px 7px; border-radius: 999px;
+      background: rgba(52, 211, 153, 0.16);
+      border: 1px solid rgba(52, 211, 153, 0.45); color: #34d399;
+    }
+    .kv {
+      font-family: ui-monospace, Consolas, monospace; font-size: 11px;
+      color: #cbd5e1; white-space: pre-wrap; margin-top: 4px;
+      padding-top: 6px; border-top: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    .kv b { color: #f8fafc; }
+    .kv .hi { color: #38bdf8; }
+    .kv .ok { color: #34d399; }
+    .kv .amber { color: #fbbf24; }
+    #quickBar {
+      position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 950;
+      display: flex; align-items: center; gap: 6px; padding: 6px 10px;
+      border-radius: 999px; background: rgba(9, 17, 31, 0.90);
+      border: 1px solid rgba(56, 189, 248, 0.44); backdrop-filter: blur(8px);
+      font-size: 11px; white-space: nowrap; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+    #quickBar button {
+      border: 1px solid rgba(56, 189, 248, 0.45); background: rgba(30, 58, 95, 0.72);
+      color: #e2e8f0; border-radius: 999px; padding: 3px 10px; font-size: 11px; cursor: pointer;
+    }
+    #quickBar button:hover { background: rgba(56, 189, 248, 0.30); }
+    #quickBar button.active { background: rgba(14, 165, 233, 0.42); border-color: #38bdf8; color: #ffffff; }
+    #quickBar .tag { font-family: ui-monospace, Consolas, monospace; color: #34d399; padding: 0 6px; }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "../vendor/three/three.module.js" } }
+  </script>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <div id="hud">
+    <h1>
+      <span id="hudTitle">Phase M5 · 魂系动作混合 + 6层单向输入</span>
+      <span class="pill">v0.5.5.0</span>
+    </h1>
+    <div class="kv" id="hudTelemetry">正在初始化 FTAT v2 骨骼图集与 L2 动作/输入组件...</div>
+  </div>
+
+  <div id="quickBar">
+    <span class="tag" id="barTag">Slots: 3/5 (cap 10) · 0 Extra Tex</span>
+    <button id="btnShot1" class="active">1: 魂系近战/蓄力/防反</button>
+    <button id="btnShot2">2: 71骨机甲双肩炮+FTATv2</button>
+    <button id="btnLightCharge">触发 0ms轻击→蓄力</button>
+    <button id="btnGuardCounter">触发格挡反击</button>
+    <button id="btnCannons">双肩炮齐射</button>
+    <button id="btnStatAnim">stat anim</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { createSceneGraphWorld } from '@ft/common/scene-graph/index.js';
+    import {
+      FLOATS_PER_BONE,
+      createBoneTextureAtlas,
+      createV2BoneDataTexture,
+      decodeBoneTextureAtlasV2,
+      encodeBoneTextureAtlasV2,
+      writeColumnMajorMatrixToAtlas,
+    } from '@ft/common/anim-texture/index.js';
+    import {
+      CharacterAnimationComponent,
+      LayeredActionCombatComponent,
+      WEAPON_STANCES,
+      createCharacterAnimationSystem,
+      createMechDualCannonMoveSetProfile,
+      createSoulsMeleeMoveSetProfile,
+    } from '../animation/index.js';
+    import { PlayerInputComponent } from '../input/index.js';
+    import { convertSceneToFtPbr } from '../rendering/pbr/index.js';
+    import { mountFtDevToolsDefault } from '../editor/index.js';
+
+    const params = new URLSearchParams(window.location.search);
+    let activeShot = params.get('shot') === '2' ? 2 : 1;
+
+    const canvas = document.getElementById('stage');
+    const vw = Math.max(320, Math.trunc(window.innerWidth));
+    const vh = Math.max(240, Math.trunc(window.innerHeight));
+
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setSize(vw, vh, false);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0d1626);
+    scene.fog = new THREE.FogExp2(0x0d1626, 0.016);
+
+    const camera = new THREE.PerspectiveCamera(44, vw / vh, 0.1, 180);
+
+    // 照明：主暖阳 + 前侧补光 + 蓝冷轮廓光 + 半球补光（确保金属机甲与骑士细节通透不发黑）
+    const hemi = new THREE.HemisphereLight(0xb8dcff, 0x2a3b55, 1.15);
+    scene.add(hemi);
+    const sun = new THREE.DirectionalLight(0xfff1d6, 2.45);
+    sun.position.set(11, 16, 12);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.near = 1;
+    sun.shadow.camera.far = 45;
+    sun.shadow.camera.left = -16;
+    sun.shadow.camera.right = 16;
+    sun.shadow.camera.top = 16;
+    sun.shadow.camera.bottom = -16;
+    scene.add(sun);
+    const frontFill = new THREE.DirectionalLight(0xdbeafe, 1.25);
+    frontFill.position.set(-4, 7, 14);
+    scene.add(frontFill);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.45);
+    rimLight.position.set(-10, 8, -9);
+    scene.add(rimLight);
+
+    // 竞技场地面与战术标尺网格
+    const ground = new THREE.Mesh(
+      new THREE.CylinderGeometry(18, 18.6, 0.4, 48),
+      new THREE.MeshStandardMaterial({ color: 0x263448, roughness: 0.78, metalness: 0.16 })
+    );
+    ground.position.y = -0.2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    const grid = new THREE.GridHelper(32, 32, 0x38bdf8, 0x1e324a);
+    grid.position.y = 0.01;
+    scene.add(grid);
+
+    // 建造场景双舞台基座（左：魂系近战骑士 x=-3.2；右：71骨重甲机甲 x=+3.6）
+    function makePedestal(x, accentHex) {
+      const grp = new THREE.Group();
+      grp.position.set(x, 0, 0);
+      const base = new THREE.Mesh(
+        new THREE.CylinderGeometry(2.5, 2.75, 0.18, 32),
+        new THREE.MeshStandardMaterial({ color: 0x1e2c40, roughness: 0.55, metalness: 0.35 })
+      );
+      base.position.y = 0.09;
+      base.receiveShadow = true;
+      grp.add(base);
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(2.32, 2.52, 48),
+        new THREE.MeshBasicMaterial({ color: accentHex, side: THREE.DoubleSide })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.19;
+      ring.userData.ftNoBloom = true;
+      grp.add(ring);
+      scene.add(grp);
+      return { grp, ring };
+    }
+
+    const knightPad = makePedestal(-3.2, 0xf59e0b);
+    const mechPad = makePedestal(3.6, 0x38bdf8);
+
+    // 构建可动魂系重甲骑士模型（左舞台）
+    function buildKnightRig() {
+      const root = new THREE.Group();
+      root.position.set(-3.2, 0.18, 0);
+
+      const steelMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.36, metalness: 0.72 });
+      const clothMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.75, metalness: 0.08 });
+      const goldMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.32, metalness: 0.8 });
+
+      const legs = new THREE.Group();
+      const legL = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.7, 6, 12), steelMat);
+      legL.position.set(-0.22, 0.52, 0);
+      legL.castShadow = true;
+      const legR = legL.clone();
+      legR.position.x = 0.22;
+      legs.add(legL, legR);
+      root.add(legs);
+
+      const torso = new THREE.Group();
+      torso.position.set(0, 1.15, 0);
+      const chest = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.86, 0.48), steelMat);
+      chest.castShadow = true;
+      const tabard = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.96, 0.52), clothMat);
+      tabard.position.y = -0.18;
+      const head = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.44, 16), steelMat);
+      head.position.set(0, 0.68, 0);
+      head.castShadow = true;
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 0.26), goldMat);
+      visor.position.set(0, 0.7, 0.14);
+      torso.add(chest, tabard, head, visor);
+
+      // 右臂 + 蓄力巨剑
+      const rightArm = new THREE.Group();
+      rightArm.position.set(0.52, 0.28, 0.05);
+      const rPauldron = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 12), steelMat);
+      const bladePivot = new THREE.Group();
+      bladePivot.position.set(0.08, -0.35, 0.38);
+      const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.42, 10), goldMat);
+      const crossguard = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.07, 0.1), goldMat);
+      crossguard.position.y = 0.2;
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.11, 1.75, 0.04), steelMat);
+      blade.position.y = 1.1;
+      blade.castShadow = true;
+      const bladeAura = new THREE.Mesh(
+        new THREE.BoxGeometry(0.22, 1.82, 0.09),
+        new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.55 })
+      );
+      bladeAura.position.y = 1.1;
+      bladePivot.add(hilt, crossguard, blade, bladeAura);
+      rightArm.add(rPauldron, bladePivot);
+      torso.add(rightArm);
+
+      // 左臂 + 塔盾
+      const leftArm = new THREE.Group();
+      leftArm.position.set(-0.54, 0.22, 0.18);
+      const shield = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.15, 0.72), steelMat);
+      shield.position.set(-0.1, -0.15, 0.28);
+      shield.castShadow = true;
+      const shieldTrim = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.85, 0.46), goldMat);
+      shieldTrim.position.copy(shield.position);
+      leftArm.add(shield, shieldTrim);
+      torso.add(leftArm);
+
+      // 挥砍刀光扇形弧（Phase Active 视觉反馈）
+      const slashArc = new THREE.Mesh(
+        new THREE.RingGeometry(1.15, 2.25, 28, 1, -0.7, 1.75),
+        new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.72, side: THREE.DoubleSide })
+      );
+      slashArc.rotation.x = Math.PI / 2 - 0.18;
+      slashArc.position.set(0.35, 1.28, 0.45);
+      root.add(torso, slashArc);
+      scene.add(root);
+      return { root, torso, rightArm, leftArm, bladeAura, slashArc };
+    }
+
+    // 构建 71 骨重型机甲（右舞台，带独立左右肩炮与枪口焰）
+    function buildMechRig() {
+      const root = new THREE.Group();
+      root.position.set(3.6, 0.18, 0);
+
+      const armorMat = new THREE.MeshStandardMaterial({ color: 0x8295ae, roughness: 0.42, metalness: 0.35 });
+      const trimMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.25, metalness: 0.45 });
+      const hazardMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.38, metalness: 0.35 });
+      const darkMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.48, metalness: 0.38 });
+
+      const legL = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.75, 0.66), armorMat);
+      legL.position.set(-0.68, 0.9, 0);
+      legL.castShadow = true;
+      const legR = legL.clone();
+      legR.position.x = 0.68;
+      const kneeL = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.28, 0.72), hazardMat);
+      kneeL.position.set(-0.68, 0.95, 0.04);
+      const kneeR = kneeL.clone();
+      kneeR.position.x = 0.68;
+      root.add(legL, legR, kneeL, kneeR);
+
+      const pelvis = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.5, 1.0), darkMat);
+      pelvis.position.set(0, 1.9, 0);
+      root.add(pelvis);
+
+      const torso = new THREE.Group();
+      torso.position.set(0, 2.75, 0);
+      const hull = new THREE.Mesh(new THREE.BoxGeometry(1.95, 1.45, 1.35), armorMat);
+      hull.castShadow = true;
+      const chestPlate = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.32, 1.42), hazardMat);
+      chestPlate.position.set(0, -0.35, 0);
+      const cockpit = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.44, 0.28), trimMat);
+      cockpit.position.set(0, 0.2, 0.64);
+      torso.add(hull, chestPlate, cockpit);
+
+      // L1 上半身瞄准步枪臂
+      const aimArm = new THREE.Group();
+      aimArm.position.set(1.25, -0.1, 0.2);
+      const rifle = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, 2.25), darkMat);
+      rifle.position.set(0, 0, 0.85);
+      rifle.castShadow = true;
+      const laserSight = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.02, 0.02, 4.2, 8),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.58 })
+      );
+      laserSight.rotation.x = Math.PI / 2;
+      laserSight.position.set(0, 0.06, 3.8);
+      aimArm.add(rifle, laserSight);
+      torso.add(aimArm);
+
+      // L2 独立左/右肩炮 + 枪口焰 + 等离子弹道
+      function makeShoulderCannon(sideSign) {
+        const pivot = new THREE.Group();
+        pivot.position.set(sideSign * 1.12, 0.92, 0.1);
+        const mount = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.44, 0.88), darkMat);
+        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 1.85, 14), armorMat);
+        barrel.rotation.x = Math.PI / 2;
+        barrel.position.set(0, 0.08, 0.95);
+        barrel.castShadow = true;
+        const flare = new THREE.Mesh(
+          new THREE.ConeGeometry(0.32, 1.35, 12),
+          new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.88 })
+        );
+        flare.rotation.x = Math.PI / 2;
+        flare.position.set(0, 0.08, 2.45);
+        const beam = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.055, 0.085, 4.8, 10),
+          new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.72 })
+        );
+        beam.rotation.x = Math.PI / 2;
+        beam.position.set(0, 0.08, 4.65);
+        pivot.add(mount, barrel, flare, beam);
+        torso.add(pivot);
+        return { pivot, flare, beam };
+      }
+
+      const cannonL = makeShoulderCannon(-1);
+      const cannonR = makeShoulderCannon(1);
+      root.add(torso);
+      scene.add(root);
+      return { root, torso, legL, legR, aimArm, laserSight, cannonL, cannonR };
+    }
+
+    const knightRig = buildKnightRig();
+    const mechRig = buildMechRig();
+
+    // 使用零妥协 FT_PBR 默认升级器接管全场景材质
+    const pbrReport = convertSceneToFtPbr(scene, { rainWetness: 0.14, ambientIntensity: 0.42 });
+
+    // 生成真实 FTAT v2 (2-Texel Pos+Quat) 骨骼图集（50 骨人形 + 71 骨机甲）
+    async function buildRealFtatV2Atlas(boneCount, precision, clipNames) {
+      const framesPerClip = 12;
+      const totalFrames = clipNames.length * framesPerClip;
+      const boneNames = [];
+      for (let b = 0; b < boneCount; b += 1) {
+        if (b < Math.floor(boneCount * 0.45)) boneNames.push(`Leg_Bone_${b}`);
+        else if (b === boneCount - 2) boneNames.push('Socket_ShoulderCannon_L');
+        else if (b === boneCount - 1) boneNames.push('Socket_ShoulderCannon_R');
+        else boneNames.push(`Spine_Arm_Bone_${b}`);
+      }
+      const clips = clipNames.map((name, i) => ({
+        name,
+        startFrame: i * framesPerClip,
+        endFrame: (i + 1) * framesPerClip - 1,
+        durationSeconds: framesPerClip / 30,
+        sampleFrameRate: 30,
+        isLooping: name === 'Idle' || name === 'Walk' || name === 'Run' || name === 'ChargeLoop',
+      }));
+      const floatData = new Float32Array(boneCount * totalFrames * FLOATS_PER_BONE);
+      const tmpMat = new Float32Array(16);
+      for (let f = 0; f < totalFrames; f += 1) {
+        for (let b = 0; b < boneCount; b += 1) {
+          const isDynamic = b % 4 === 0 || b >= boneCount - 2;
+          const angle = isDynamic ? Math.sin(f * 0.22 + b * 0.15) * 0.35 : 0;
+          const c = Math.cos(angle), s = Math.sin(angle);
+          tmpMat.fill(0);
+          tmpMat[0] = c; tmpMat[1] = s; tmpMat[4] = -s; tmpMat[5] = c; tmpMat[10] = 1; tmpMat[15] = 1;
+          tmpMat[12] = b * 0.02; tmpMat[13] = isDynamic ? Math.sin(f * 0.18) * 0.08 : 0; tmpMat[14] = 0;
+          writeColumnMajorMatrixToAtlas(floatData, boneCount, f, b, tmpMat);
+        }
+      }
+      const rawAtlas = createBoneTextureAtlas({ boneCount, totalFrames, sampleFrameRate: 30, precision, boneNames, clips, floatData });
+      const encoded = await encodeBoneTextureAtlasV2(rawAtlas, { precision });
+      const decoded = await decodeBoneTextureAtlasV2(encoded.bytes);
+      const gpuTex = createV2BoneDataTexture(THREE, decoded, { renderer, precision, maxSpanMeters: boneCount >= 64 ? 6.8 : 1.8 });
+      return { decoded, stats: encoded.stats, gpuTex };
+    }
+
+    const knightClips = ['Idle', 'Walk', 'Run', 'AttackLight1', 'AttackLight2', 'AttackLight3', 'ChargeLoop', 'AttackHeavy', 'GuardShield', 'GuardCounter', 'JumpAttack', 'MicroFlinch'];
+    const mechClips = ['Idle', 'Walk', 'Run', 'AimRifle', 'CannonRecoilL', 'CannonRecoilR', 'AttackLight1', 'MicroFlinch'];
+
+    const [knightFtat, mechFtat] = await Promise.all([
+      buildRealFtatV2Atlas(50, 'float16', knightClips),
+      buildRealFtatV2Atlas(71, 'float32', mechClips),
+    ]);
+
+    // 装配 Unity 风格 SceneGraph + L2 PlayerInputComponent + L2 LayeredActionCombatComponent + CharacterAnimationComponent
+    const sgWorld = createSceneGraphWorld();
+    const animSystem = createCharacterAnimationSystem();
+
+    const knightObj = sgWorld.createGameObject('WastelandKnight');
+    const knightInput = knightObj.addComponent(new PlayerInputComponent({ pointerLockMode: true }));
+    const knightAnim = knightObj.addComponent(new CharacterAnimationComponent({
+      rigId: 'knight_50bone_v2', atlas: knightFtat.decoded, renderer, THREE, precision: 'float16',
+    }));
+    animSystem.register(knightAnim);
+    const knightCombat = knightObj.addComponent(new LayeredActionCombatComponent({
+      profile: createSoulsMeleeMoveSetProfile({ weaponStance: WEAPON_STANCES.MELEE_ONE_HAND_SHIELD }),
+      characterAnimation: knightAnim,
+      inputSnapshotProvider: () => knightInput.snapshot,
+    }));
+
+    const mechObj = sgWorld.createGameObject('HeavyMech71');
+    const mechInput = mechObj.addComponent(new PlayerInputComponent({ pointerLockMode: true }));
+    mechInput.setContextActive('MECH_PILOT', true);
+    const mechAnim = mechObj.addComponent(new CharacterAnimationComponent({
+      rigId: 'mech_71bone_v2_f32', atlas: mechFtat.decoded, renderer, THREE, precision: 'float32', maxSpanMeters: 6.8,
+    }));
+    animSystem.register(mechAnim);
+    const mechCombat = mechObj.addComponent(new LayeredActionCombatComponent({
+      profile: createMechDualCannonMoveSetProfile(),
+      characterAnimation: mechAnim,
+      inputSnapshotProvider: () => mechInput.snapshot,
+    }));
+
+    // 挂载非发布态常驻 FTEditor + FT Statistics（真采真报零空壳，直连 stat anim）
+    const devTools = mountFtDevToolsDefault({
+      container: document.body,
+      renderer,
+      scene,
+      sceneGraphWorld: sgWorld,
+      pbrAdapter: pbrReport,
+      animController: animSystem,
+      initialDrawerOpen: false,
+      initialStatView: 'anim',
+      statisticsTitle: 'FT Statistics · v0.5.5.0',
+      initialPbrState: { rainWetness: 0.14, interiorFloor: 0.26 },
+    });
+    devTools.statisticsOverlay.bindRenderer(renderer, scene, {
+      getTextureSlots: () => Math.max(pbrReport.maxTextureSlotsUsed || 0, 4),
+      getAnimStats: () => animSystem.getStats(),
+    });
+    devTools.execCommand('stat anim');
+
+    const hudTitle = document.getElementById('hudTitle');
+    const hudTelemetry = document.getElementById('hudTelemetry');
+    const barTag = document.getElementById('barTag');
+
+    function applyCameraShot(shot) {
+      activeShot = shot;
+      document.getElementById('btnShot1').classList.toggle('active', shot === 1);
+      document.getElementById('btnShot2').classList.toggle('active', shot === 2);
+      if (shot === 2) {
+        camera.position.set(0.35, 3.65, 9.2);
+        camera.lookAt(3.55, 2.45, 0.55);
+        hudTitle.textContent = 'Phase M5 Shot 2 · 71骨机甲双肩炮 + FTAT v2';
+      } else {
+        camera.position.set(-1.35, 2.85, 6.2);
+        camera.lookAt(-3.1, 1.35, 0.15);
+        hudTitle.textContent = 'Phase M5 Shot 1 · 魂系0ms轻击转蓄力 + 6层输入';
+      }
+    }
+
+    // 确定性演练脚本：分别把 Shot 1（0ms起手->蓄力释放/防反）与 Shot 2（机甲行进+瞄准+双肩炮齐射）推到最佳视觉帧
+    function triggerSoulsChargeSequence() {
+      knightInput.resetAll();
+      knightInput.step(1 / 60, { pressedKeys: ['MouseLeft'] });
+      knightCombat.stepWithInput(knightInput.snapshot, 1 / 60);
+      for (let i = 0; i < 16; i += 1) {
+        knightInput.step(1 / 60, { pressedKeys: ['MouseLeft'] });
+        knightCombat.stepWithInput(knightInput.snapshot, 1 / 60);
+      }
+      knightInput.step(1 / 60, { pressedKeys: [] });
+      knightCombat.stepWithInput(knightInput.snapshot, 1 / 60);
+      for (let i = 0; i < 14; i += 1) {
+        knightInput.step(1 / 60, { pressedKeys: ['MouseRight'] });
+        knightCombat.stepWithInput(knightInput.snapshot, 1 / 60);
+      }
+    }
+
+    function triggerGuardCounterSequence() {
+      knightInput.resetAll();
+      knightInput.step(1 / 60, { pressedKeys: ['MouseRight'] });
+      knightCombat.stepWithInput(knightInput.snapshot, 1 / 60);
+      knightCombat.notifyBlockImpact({ staminaAfter: 40 });
+      knightInput.step(1 / 60, { pressedKeys: ['MouseRight', 'MouseLeft'] });
+      knightCombat.stepWithInput(knightInput.snapshot, 1 / 60);
+      for (let i = 0; i < 12; i += 1) {
+        knightInput.step(1 / 60, { pressedKeys: ['MouseRight'] });
+        knightCombat.stepWithInput(knightInput.snapshot, 1 / 60);
+      }
+    }
+
+    function triggerMechDualCannonVolley() {
+      mechInput.step(1 / 60, { pressedKeys: ['KeyW', 'MouseRight', 'Mouse4', 'Mouse5'] });
+      mechCombat.stepWithInput(mechInput.snapshot, 1 / 60);
+    }
+
+    document.getElementById('btnShot1').addEventListener('click', () => { applyCameraShot(1); triggerSoulsChargeSequence(); });
+    document.getElementById('btnShot2').addEventListener('click', () => { applyCameraShot(2); triggerMechDualCannonVolley(); });
+    document.getElementById('btnLightCharge').addEventListener('click', triggerSoulsChargeSequence);
+    document.getElementById('btnGuardCounter').addEventListener('click', triggerGuardCounterSequence);
+    document.getElementById('btnCannons').addEventListener('click', triggerMechDualCannonVolley);
+    document.getElementById('btnStatAnim').addEventListener('click', () => {
+      devTools.execCommand('stat anim');
+    });
+
+    applyCameraShot(activeShot);
+    triggerSoulsChargeSequence();
+    triggerMechDualCannonVolley();
+
+    let simTime = 0;
+    let lastCannonCycle = 0;
+
+    function updateVisualPose(dt) {
+      simTime += dt;
+      // 周期性自动演练：Shot 2 持续触发双肩炮连射保证画面与遥测同时呈现 L0+L1+L2 双肩炮齐射
+      if (activeShot === 2) {
+        mechInput.step(dt, { pressedKeys: ['KeyW', 'MouseRight', 'Mouse4', 'Mouse5'] });
+        mechCombat.stepWithInput(mechInput.snapshot, dt);
+      } else {
+        mechInput.step(dt, { pressedKeys: ['KeyW', 'MouseRight'] });
+        mechCombat.stepWithInput(mechInput.snapshot, dt);
+      }
+
+      if (activeShot === 1) {
+        if (knightCombat.evaluator.currentState === 'Idle' || knightCombat.evaluator.currentState === 'Locomotion') {
+          triggerSoulsChargeSequence();
+        } else {
+          knightInput.step(dt, { pressedKeys: ['MouseRight'] });
+          knightCombat.stepWithInput(knightInput.snapshot, dt);
+        }
+      }
+      animSystem.updateAll(dt);
+
+      // 同步骑士视觉姿态（随相位驱动巨剑挥砍弧与盾牌格挡角度）
+      const kt = knightCombat.getTelemetry();
+      const kPhase = kt.normalizedTime;
+      const swingAngle = kt.stateId.includes('Attack') || kt.stateId.includes('Charge') || kt.stateId === 'GuardCounter'
+        ? -1.2 + Math.sin(kPhase * Math.PI) * 2.35
+        : -0.35 + Math.sin(simTime * 2.2) * 0.12;
+      knightRig.rightArm.rotation.x = swingAngle;
+      knightRig.rightArm.rotation.z = -0.25 + Math.sin(kPhase * Math.PI) * 0.45;
+      knightRig.torso.rotation.y = Math.sin(kPhase * Math.PI) * 0.42;
+      knightRig.leftArm.rotation.y = kt.guardActive ? 0.55 : 0.12;
+      knightRig.bladeAura.material.opacity = kt.hasHyperArmor || kt.phaseLabel === 'active' ? 0.82 : 0.35;
+      knightRig.slashArc.visible = kt.phaseLabel === 'active' || kt.stateId === 'HeavyChargeRelease' || kt.stateId === 'GuardCounter';
+      knightRig.slashArc.rotation.z = -kPhase * 1.4;
+
+      // 同步 71 骨机甲视觉姿态（L0 迈步 + L1 举枪瞄准 + L2 左右肩炮后坐力与枪口焰）
+      const mt = mechCombat.getTelemetry();
+      const stride = Math.sin(simTime * 4.2) * 0.24;
+      mechRig.legL.rotation.x = stride;
+      mechRig.legR.rotation.x = -stride;
+      mechRig.torso.position.y = 2.75 + Math.abs(Math.cos(simTime * 4.2)) * 0.07;
+      mechRig.aimArm.rotation.x = mt.aimActive ? -0.06 : 0.28;
+      mechRig.laserSight.visible = mt.aimActive;
+
+      const chStates = mechCombat.evaluator.additiveChannelStates;
+      const cL = chStates[0];
+      const cR = chStates[1];
+      const recoilL = cL && cL.activeRemaining > 0 ? cL.activeRemaining / cL.durationSec : 0;
+      const recoilR = cR && cR.activeRemaining > 0 ? cR.activeRemaining / cR.durationSec : 0;
+      mechRig.cannonL.pivot.position.z = 0.1 - recoilL * 0.42;
+      mechRig.cannonR.pivot.position.z = 0.1 - recoilR * 0.42;
+      mechRig.cannonL.flare.visible = recoilL > 0.05;
+      mechRig.cannonL.beam.visible = recoilL > 0.05;
+      mechRig.cannonR.flare.visible = recoilR > 0.05;
+      mechRig.cannonR.beam.visible = recoilR > 0.05;
+
+      // 刷新零空壳实时遥测 HUD
+      const kStack = knightInput.validateCurrentStack();
+      const mStack = mechInput.validateCurrentStack();
+      const kWirePct = (knightFtat.stats.savingsRatio * 100).toFixed(1);
+      const mWirePct = (mechFtat.stats.savingsRatio * 100).toFixed(1);
+
+      if (activeShot === 2) {
+        const mInp = mechInput.getTelemetry();
+        hudTelemetry.innerHTML =
+          `<b>[L2 6层输入栈]</b> <span class="hi">${mInp.activeContextIds.join(' > ')}</span> (冲突:${mStack.collisions.length})\n` +
+          `<b>[L0+L1+L2 四层混合]</b> L0:${mt.stateId} · L1:${mt.aimActive ? 'AimRifle' : 'Idle'} · L2双肩炮:${mt.activeAdditiveChannelCount}活跃(总齐射:${mt.totalCannonFires})\n` +
+          `<b>[槽位硬账本]</b> <span class="ok">${mt.activeBlendSlots}/${mt.normalSlotBudget}</span> (硬顶 ${mt.hardMaxSlots} · 额外纹理槽 ${mt.extraTextureSlotsUsed})\n` +
+          `<b>[FTAT v2 · 71骨 float32]</b> 2-Texel Pos+Quat · 显存 -33.3% · 传输 <span class="ok">-${mWirePct}%</span>\n` +
+          `<b>[FT_PBR 升级]</b> 已接管 ${pbrReport.convertedCount} 网格 · WebGL2 保底真上屏`;
+        barTag.textContent = `Mech 71B FTATv2 · Slots ${mt.activeBlendSlots}/5 · Cannons ${mt.totalCannonFires} · 0 Extra Tex`;
+      } else {
+        const kInp = knightInput.getTelemetry();
+        hudTelemetry.innerHTML =
+          `<b>[L2 6层输入栈]</b> <span class="hi">${kInp.activeContextIds.join(' > ')}</span> (设备:${kInp.activeDevice} · 冲突:${kStack.collisions.length})\n` +
+          `<b>[L2 魂系状态机]</b> <span class="amber">${kt.stateId}</span> [相位:${kt.phaseLabel} · 霸体:${kt.hasHyperArmor ? 'ON' : 'OFF'}]\n` +
+          `<b>[次动作自动路由]</b> ${kt.secondaryMode} (举盾:${kt.guardActive ? 'ACTIVE' : 'IDLE'} · 防反窗:${kt.guardCounterWindowActive ? 'OPEN' : 'READY'})\n` +
+          `<b>[槽位硬账本]</b> <span class="ok">${kt.activeBlendSlots}/${kt.normalSlotBudget}</span> (硬顶 ${kt.hardMaxSlots} · 额外纹理槽 ${kt.extraTextureSlotsUsed})\n` +
+          `<b>[FTAT v2 · 50骨 float16]</b> 2-Texel Pos+Quat · 显存 -33.3% · 传输 <span class="ok">-${kWirePct}%</span>`;
+        barTag.textContent = `Souls ${kt.stateId} · Slots ${kt.activeBlendSlots}/5 · FTATv2 -${kWirePct}% · 0 Extra Tex`;
+      }
+
+      window.__phaseM5State = {
+        activeShot,
+        knightTelemetry: kt,
+        mechTelemetry: mt,
+        knightWireSavingsPct: Number(kWirePct),
+        mechWireSavingsPct: Number(mWirePct),
+        pbrConvertedCount: pbrReport.convertedCount,
+        validStacks: kStack.valid && mStack.valid,
+      };
+    }
+
+    let prevMs = performance.now();
+    function frame(nowMs) {
+      const dt = Math.min(0.05, Math.max(0.001, (nowMs - prevMs) / 1000));
+      prevMs = nowMs;
+      updateVisualPose(dt);
+      renderer.render(scene, camera);
+      devTools.statisticsOverlay.sampleAndUpdate(dt);
+      requestAnimationFrame(frame);
+    }
+    updateVisualPose(1 / 60);
+    renderer.render(scene, camera);
+    devTools.statisticsOverlay.sampleAndUpdate(1 / 60);
+    requestAnimationFrame(frame);
+
+    window.addEventListener('resize', () => {
+      const w = Math.max(320, Math.trunc(window.innerWidth));
+      const h = Math.max(240, Math.trunc(window.innerHeight));
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h, false);
+    });
+  </script>
+</body>
+</html>
