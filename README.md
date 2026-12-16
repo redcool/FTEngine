@@ -1,4 +1,4 @@
-# FTEngine（`v0.5.7.0` · 三层零拷贝架构 · 决策 #77 Wave 2：废土科幻极简触屏 UI + 环境移动潜行 + 远怪直射/穿透/双持补刀）
+# FTEngine（`v0.5.8.0` · 三层零拷贝架构 · 决策 #80 Phase N1+N2：UE5 相机分轴Lag/ModeStack + 精简CMC双预设热切 + 手感练功房）
 
 宽基组件化 Three.js 轻 3A 引擎构件库（**`FTEngine → FTCommonTools(@ft/common/*) → Three.js` 三层严禁拷贝真单源直引**，**WebGL2 保底 + WebGPU 增强双轨**，运行期 12 域与开发期 `editor/` / 按需扩展 `Plugins/` 严格物理隔离；`v0.5.0.0` 彻底软归档 `physics/core/` 6 份历史镜像至 `.trash/2026-12-15_v0500_physics_core_mirrors/`，将 `scene-graph`、`compute-shader`、`worker-job-system` 正式沉淀至 `FTCommonTools v0.1.1.0`，全仓接入 `@ft/common/*` 真零拷贝直引并通过 `SourceCopyGuard` `0 ERROR / 0 WARNING` 守门）。
 
@@ -22,14 +22,14 @@
 | 04 | `rendering/` | L2 / L3(`pipeline/`) | **`pbr/`（`v0.5.2.0` Phase M3 去妥协主力：`FtPbrMaterialAdapter` + `FtPbrRuntimeShaders`，单入口 `convertSceneToFtPbr` 过 `DoubleSide`/`SkinnedMesh`/`InstancedMesh`/`vertexColors`/阴影/天气湿雪/双法线/4S/0槽 Dither 与 `<=16` 硬账本 + `r.PbrMode` AB 诊断警示）**、`common/`、`device/`、`graphics/`、`water/`、`foliage/`、`meshlet/`、`box-render/`、`sky/`、`terrain/`、`terrain-rvt/`、`interactive-field/`、`vfx/`、`shadows/`、`post-process/`、`reflections/`、`pipeline/`（`FtWorldRenderPipeline` `v0.5.2.0`） | 已升级（`v0.5.2.0`） |
 | 05 | `physics/` | L2 | **CPU 权威物理包（零拷贝直引 `@ft/common/physics-core/*`）**：合流空间宽相 `PhysicsWorld`、`CameraSpringArm` 0 穿面 + `ScreenDoorDither`、16B SoA `XpbdParticleSolver`、`ForceFieldVolume`、`ClothSimulator`、`SoftBodyMetaballSystem`、`PhysicalAnimationBlender`、13 骨 `RagdollController`、`TriggerVolumeManager`、`JointConstraints`、`SleepingBodyManager`、`PhysicsDebugDrawer`、`ThreePhysicsAdapter` | 已升级（`v0.5.0.0`） |
 | 05B | `physics-gpu/` | L2 | **独立 GPU 粒子物理包（`v0.5.3.0` Phase M4，与 `physics/` 彻底分路，零拷贝直引 `@ft/common/{compute-shader,worker-job-system}`）**：`GpuParticlePhysicsWorld`（XPBD 披风布料/爆炸碎块/液滴，按画质分档粒子上限）+ `BoneTextureCapsuleBridge`（WebGPU `@compute` 直接 `textureLoad` 共享 `BoneTexture` 0 CPU 回读，WebGL2 自动走零拷贝降级，直连 `FT Statistics` `stat phys`/`phys.GpuParticles`） | 已交付（`v0.5.3.0`） |
-| 06 | `animation/` | L2 | **`action-combat/`（`v0.5.5.0` 决策 #73 Wave 2：`ActionGraphSchema` 纯 JSON 校验 + `ActionPhaseAndComboEvaluator` 5 相位/0ms 起手转蓄力/全套派生/T0~T3 受击与 T2 霸体反击 + `LayeredActionCombatComponent` 4 层 `<=5/10` 槽零额外纹理槽并发机甲双肩炮 + `FtatV2SkinningShaders` GLSL3/WGSL，成熟度 `[ENGINE_READY · 待 GW/RPG 实战磨练]`）**、`CharacterAnimationComponent` + `createCharacterAnimationSystem`、`AnimationStateMachine`、`ft-animation/`、`character-camera-rig/`、`character-controller/`、`traversal-optics-kit/` | 已升级（`v0.5.5.0`） |
+| 06 | `animation/` | L2 | **`locomotion-feel/`（`v0.5.8.0` 决策 #80 Phase N1+N2：`LocomotionFeelPresets` `tactical_lyra`/`souls_weighty` 双预设 0ms 热切 + `CharacterLocomotionFeelKernel` 精简 CMC 三分离/180° Pivot/台阶 `visualMeshOffsetY` 抗抖/空中 `airControlFactor`/战斗让权，成熟度 `[ENGINE_READY · 待人类练功房定参与 GW/RPG 实战磨练]`）**、`action-combat/`、`CharacterAnimationComponent` + `createCharacterAnimationSystem`、`AnimationStateMachine`、`ft-animation/`、`character-camera-rig/`、`character-controller/`、`traversal-optics-kit/` | 已升级（`v0.5.8.0`） |
 | 07 | `ai/` | L2 | `BehaviorTreeAndFsm`、`SquadCompanionAi`、`GridAStarAndFlowField`、模块化 2.5D `HierarchicalFlowField`（`444L` 主调度器 + `ai/flow-field/{FlowFieldGridMath,SectorPortalGraphBuilder,MacroPortalAStarSolver,LocalSectorFlowSolver}.js`）+ 深化 6 件套 + 零开销 `exportDebugSnapshot` 钩子 | 已升级（`v0.2.6.0`） |
-| 08 | `world/` | L3 | **`EnvironmentMobilityAssist` + `TouchContextIntentResolver`（`v0.5.7.0` 决策 #77 Wave 2：全平台 `autoJumpOnLedge` 自动跳/下落重击公平边界 + 草丛自动潜行 + 摁住远怪直射 + 双持右手硬直自动左手补刀 + 非战斗穿透/交战禁穿透 + 全平台 `autoGuardOnIdle`，0 DOM/0 Three.js/0 GC，成熟度 `[ENGINE_READY · 待 GW/RPG 实战磨练]`）**、`camera/`、`SaveSystem` & `save-system/SaveChecksumAndStorage`、`weather-daytime/`、`prefab-assembly/`、`procedural-assets/`、`story-runtime/` | 已升级（`v0.5.7.0`） |
+| 08 | `world/` | L3 | **`camera/`（`v0.5.8.0` 新增 `CameraAxisLagMath` 分轴阻尼+4m瞬移防飞屏 + `CameraModeBlendStack` 5态权重混合与俯仰曲线，并轨 `SoulsCameraRig` 与非对称避障回弹）**、`EnvironmentMobilityAssist` + `TouchContextIntentResolver`、`SaveSystem` & `save-system/SaveChecksumAndStorage`、`weather-daytime/`、`prefab-assembly/`、`procedural-assets/`、`story-runtime/` | 已升级（`v0.5.8.0`） |
 | 09 | `audio/` | L2 | `SpatialAudioEngine`（Top-K `<=16` + `±100m` 漂移 + 共享外部 `audioMixer`/`AudioContext` 与总线输出不重复建上下文 + 无头回退）+ `DopplerAndReverbBus`（多普勒 + `ZonePortalGraph` 室内外混响 + Ducking 快照栈） | 已升级（`v0.2.5.0`） |
 | 10 | `network/` | L2 | **工作室唯一权威运行期联机协议真源（`NETWORK_PROTOCOL_AUTHORITY`，Magic `0x4654` 冻结 28B 帧头）**：`NetSnapshotInterpolator`（稳态零 GC 预分配编码 + `protocolVersion u16 + serverTick u32` 非法版本拒收 + 延迟插值 + 预测回滚）+ `AoiAndParallelWorldRouter`（本地渲染偏移 vs 权威 FP64 严格隔离 + AOI + 平行世界 `worldName + QMRT`） | 已升级（`v0.2.5.0`） |
 | 11 | `input/` | L2 | **`PlayerInputComponent`（`v0.5.7.0` 决策 #77 Wave 2：薄透传 `FTCommonTools v0.1.5.0` 6 项 `InputAssistProfile` & `UseItemOrCycle` & `AIM_ZOOM` + 零 GC 亚帧快按锁存 + 严守 `TC-INP-01` 零跨 L2 单向导入 + 控制台 `input.TouchOverlay`/`input.AutoGuard`/`input.AutoJump`）**、`InputSourceAdapter`（16B 二进制 `IControlInput`）+ `InputManager` | 已升级（`v0.5.7.0`） |
 | 12 | `ui/` | L2 | **`TouchOverlayTheme` + `TouchSingleButtonOverlay`（`v0.5.7.0` 决策 #77 Wave 2：废土科幻极简美学（暗钢蚀刻表圈+暖琥珀/冷青弧+纯内联 SVG 0 emoji）+ 固定底板零重排 + `holdTargetFire`/非战斗穿透/战术药钮 + 防 PC 误弹 + 模态隐让 + `z-index<=25` + Pad 锁定双手 + 4 轮 `+0/+0`，成熟度 `[ENGINE_READY · 待 GW/RPG 实战磨练]`）**、`LocalizationManager` & `localization/I18nFormatterAndCharset`、`SdfTextCore` + `SdfTextRenderer`、`splitscreen-ui-timeline/`、`world-overhead-ui/`、`SafeAreaLayoutAdapter` | 已升级（`v0.5.7.0`） |
-| 13 | `editor/` | L4 (`0 KB` 剥离) | **`FTEditor v2.0` 非发布态默认常驻（`v0.5.2.0` Phase M3 `mountFtDevToolsDefault.js`：不挡视口顶角胶囊 + 抽屉检视 `SceneGraphWorld` / `FT_PBR` 实时参数 / `RenderDebugInspectorPanel` + 共载 `FT Statistics` & UE 指令台，`--release` 物理剥离 `0 B`）** + 双布局工作台 + `AiDebugGizmosOverlay.js` | 已升级（`v0.5.2.0`） |
+| 13 | `editor/` | L4 (`0 KB` 剥离) | **`FeelTuningInspectorPanel`（`v0.5.8.0` UE5 双预设实时滑块调参面板 + JSON 导出，`--release 0 B` 物理剥离）** + `FTEditor v2.0` 非发布态常驻（`mountFtDevToolsDefault.js` + `<480px` 窄屏竖排）+ 双布局工作台 + `AiDebugGizmosOverlay.js` | 已升级（`v0.5.8.0`） |
 | — | `Plugins/rapier3d/` | 按需插件 (`0 KB`) | `createRapier3dPlugin` + `PhysicsWorld.attachPlugin/detachPlugin` 热插拔 + 无 WASM 优雅回退原生核心 | 已封版（`v0.2.0.0`） |
 
 ## 常用验证命令
@@ -40,7 +40,7 @@ npm test
 
 # 2. 启动零构建 WebGL2 / WebGPU 浏览器实机验证页（默认端口 4181；自动注入 /@ft-common 与 /@ft-engine Import Map）
 node .\examples\dev-server.mjs
-# 演示导航大厅（全 54 个 Demo 一键直达）：http://127.0.0.1:4181/examples/index.html
+# 演示导航大厅（全 55 个 Demo 一键直达）：http://127.0.0.1:4181/examples/index.html
 
 # 3. 无头 Chromium 真实 WebGL2 gl.compileShader() + 成对 gl.linkProgram() + WebGPU Dawn/Tint WGSL 全仓着色器编译门禁（决策 #62 Phase L1/L2A）
 node .\tools\audit-shaders.mjs

@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>Phase N1+N2 · FTEngine v0.5.8.0 UE5 标杆手感练功房（Lyra / Souls 双预设热切 + 分轴Lag/ModeStack + 精简CMC）</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #0d131a; color: #e6ecef;
+      font-family: "Segoe UI", "PingFang SC", system-ui, sans-serif;
+    }
+    #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    #hud {
+      position: fixed; left: 12px; top: 48px; z-index: 30; width: min(392px, calc(100vw - 24px));
+      padding: 10px 12px; border-radius: 8px;
+      background: rgba(18, 22, 27, 0.88);
+      border: 1px solid rgba(79, 209, 197, 0.40);
+      backdrop-filter: blur(8px);
+      font-size: 11.2px; line-height: 1.48;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
+    }
+    #hud h1 {
+      margin: 0 0 6px; font-size: 12.8px; color: #4FD1C5;
+      display: flex; justify-content: space-between; align-items: center; gap: 6px;
+    }
+    .pill {
+      font-family: ui-monospace, Consolas, monospace; font-size: 10px;
+      padding: 1px 7px; border-radius: 999px;
+      background: rgba(229, 162, 60, 0.16);
+      border: 1px solid rgba(229, 162, 60, 0.52); color: #E5A23C;
+    }
+    .kv {
+      font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 10.6px;
+      color: #cbd5e1; white-space: pre-wrap; margin-top: 4px;
+      padding-top: 6px; border-top: 1px solid rgba(148, 163, 175, 0.22);
+    }
+    .kv b { color: #f8fafc; }
+    .kv .cyan { color: #4FD1C5; }
+    .kv .amber { color: #E5A23C; }
+    .kv .ok { color: #34d399; }
+    #quickBar {
+      position: fixed; bottom: 12px; left: 12px; z-index: 40;
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px;
+      border-radius: 8px; background: rgba(18, 22, 27, 0.90);
+      border: 1px solid rgba(148, 163, 175, 0.34); backdrop-filter: blur(8px);
+      font-size: 10.8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
+    }
+    #quickBar button {
+      border: 1px solid rgba(148, 163, 175, 0.38); background: rgba(30, 38, 48, 0.85);
+      color: #e6ecef; border-radius: 5px; padding: 4px 9px; font-size: 10.6px; cursor: pointer;
+      font-family: ui-monospace, Consolas, monospace;
+    }
+    #quickBar button.active-cyan { background: rgba(79, 209, 197, 0.20); border-color: #4FD1C5; color: #4FD1C5; font-weight: 700; }
+    #quickBar button.active-amber { background: rgba(229, 162, 60, 0.20); border-color: #E5A23C; color: #E5A23C; font-weight: 700; }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "../vendor/three/three.module.js" } }
+  </script>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <div id="hud">
+    <h1>
+      <span id="hudTitle">UE5 标杆手感练功房 · Locomotion &amp; Camera Gym</span>
+      <span class="pill">v0.5.8.0</span>
+    </h1>
+    <div class="kv" id="hudTelemetry">正在初始化 6 大标准实测区与 UE5 双预设核心...</div>
+  </div>
+
+  <div id="quickBar">
+    <button id="btnLyra" class="active-cyan">1: Tactical · Lyra</button>
+    <button id="btnSouls">2: Souls · Weighty</button>
+    <button id="btnZoneStairs">斜坡/6级25cm台阶</button>
+    <button id="btnZoneBoss">4m Boss 锁怪靶场</button>
+    <button id="btnZoneTrack">冲刺环道/180°折返</button>
+    <button id="btnTogglePanel">实时调参面板</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { createSceneGraphWorld } from '@ft/common/scene-graph/index.js';
+    import {
+      FEEL_PRESET_IDS,
+      createLocomotionFeelPresetStore,
+      createCharacterLocomotionFeelKernel,
+    } from '../animation/index.js';
+    import { COLLISION_LAYERS, createAabbShape, createPhysicsWorld } from '../physics/index.js';
+    import {
+      UE5_CAMERA_MODES,
+      createSoulsCameraRig,
+    } from '../world/camera/index.js';
+    import { convertSceneToFtPbr } from '../rendering/pbr/index.js';
+    import {
+      mountFtDevToolsDefault,
+      createFeelTuningInspectorPanel,
+    } from '../editor/index.js';
+
+    const params = new URLSearchParams(window.location.search);
+    const activeShot = params.get('shot') === '2' ? 2 : 1;
+    const initPresetId = activeShot === 2 ? FEEL_PRESET_IDS.SOULS_WEIGHTY : FEEL_PRESET_IDS.TACTICAL_LYRA;
+
+    const canvas = document.getElementById('stage');
+    const vw = Math.max(320, Math.trunc(window.innerWidth));
+    const vh = Math.max(240, Math.trunc(window.innerHeight));
+
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setSize(vw, vh, false);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x101720);
+    scene.fog = new THREE.FogExp2(0x101720, 0.0105);
+
+    const camera = new THREE.PerspectiveCamera(54, vw / vh, 0.08, 220);
+
+    // 照明：工业级暖主阳 + 冷蓝天穹补光 + 轮廓背光
+    scene.add(new THREE.HemisphereLight(0xc8dff5, 0x26313e, 1.15));
+    const sun = new THREE.DirectionalLight(0xfff1d6, 2.35);
+    sun.position.set(16, 26, 18);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.near = 2;
+    sun.shadow.camera.far = 75;
+    sun.shadow.camera.left = -28;
+    sun.shadow.camera.right = 28;
+    sun.shadow.camera.top = 28;
+    sun.shadow.camera.bottom = -28;
+    scene.add(sun);
+    const fillLight = new THREE.DirectionalLight(0x9bd7f2, 1.25);
+    fillLight.position.set(-10, 12, 16);
+    scene.add(fillLight);
+
+    // 物理世界（用于 4.1 实墙门洞 & 4.2 细栏杆真实球体避障验证）
+    const physicsWorld = createPhysicsWorld();
+
+    // 材质库（纯程序化 UE5 工业灰格栅 + 暖琥珀/冷青功能色标，0 商业贴图 --no-commercial 零 404）
+    const matFloor = new THREE.MeshStandardMaterial({ color: 0x25303d, roughness: 0.78, metalness: 0.14 });
+    const matRamp = new THREE.MeshStandardMaterial({ color: 0xd99233, roughness: 0.52, metalness: 0.18 });
+    const matStair = new THREE.MeshStandardMaterial({ color: 0x3b4d63, roughness: 0.62, metalness: 0.20 });
+    const matStairTrim = new THREE.MeshStandardMaterial({ color: 0x4fd1c5, roughness: 0.35, metalness: 0.30 });
+    const matWall = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.65, metalness: 0.20 });
+    const matRail = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.38, metalness: 0.35 });
+    const matBossArmor = new THREE.MeshStandardMaterial({ color: 0x8a9cb0, roughness: 0.44, metalness: 0.24 });
+    const matBossAccent = new THREE.MeshStandardMaterial({ color: 0xe5a23c, roughness: 0.34, metalness: 0.30 });
+    const matGlassRoof = new THREE.MeshStandardMaterial({ color: 0x4fd1c5, roughness: 0.22, metalness: 0.1, transparent: true, opacity: 0.35 });
+
+    // 练功房主地板与 1m 战术标尺网格
+    const ground = new THREE.Mesh(new THREE.BoxGeometry(56, 0.4, 56), matFloor);
+    ground.position.y = -0.2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+    const grid = new THREE.GridHelper(54, 54, 0x4fd1c5, 0x1c2836);
+    grid.position.y = 0.01;
+    scene.add(grid);
+
+    // ===== 实测区 1：15° & 30° 双斜坡区 (x: -11..-3, z: -2..6) =====
+    function buildRamp(x, z, width, length, angleDeg) {
+      const rad = (angleDeg * Math.PI) / 180;
+      const height = Math.tan(rad) * length;
+      const hyp = Math.hypot(length, height);
+      const grp = new THREE.Group();
+      grp.position.set(x, 0, z);
+      const slope = new THREE.Mesh(new THREE.BoxGeometry(width, 0.16, hyp), matRamp);
+      slope.position.set(0, height * 0.5 - 0.04, 0);
+      slope.rotation.x = rad;
+      slope.castShadow = true; slope.receiveShadow = true;
+      grp.add(slope);
+      const platform = new THREE.Mesh(new THREE.BoxGeometry(width, height, 2.2), matWall);
+      platform.position.set(0, height * 0.5, -length * 0.5 - 1.1);
+      platform.castShadow = true; platform.receiveShadow = true;
+      grp.add(platform);
+      scene.add(grp);
+      return { x, z, width, length, height, angleDeg };
+    }
+    const ramp15 = buildRamp(-8.2, 1.5, 3.0, 5.2, 15);
+    const ramp30 = buildRamp(-4.6, 1.5, 3.0, 3.6, 30);
+
+    // ===== 实测区 2：6 级 25cm 连续台阶区 (x: 0, z: 4.5 -> 0.3) =====
+    const STAIR_COUNT = 6;
+    const STAIR_STEP_H = 0.25;
+    const STAIR_TREAD_D = 0.72;
+    const STAIR_X = 0.0;
+    const STAIR_START_Z = 4.5;
+    for (let i = 0; i < STAIR_COUNT; i += 1) {
+      const h = (i + 1) * STAIR_STEP_H;
+      const zCenter = STAIR_START_Z - i * STAIR_TREAD_D;
+      const stepMesh = new THREE.Mesh(new THREE.BoxGeometry(3.8, h, STAIR_TREAD_D), matStair);
+      stepMesh.position.set(STAIR_X, h * 0.5, zCenter);
+      stepMesh.castShadow = true; stepMesh.receiveShadow = true;
+      scene.add(stepMesh);
+      const nosing = new THREE.Mesh(new THREE.BoxGeometry(3.82, 0.04, 0.06), matStairTrim);
+      nosing.position.set(STAIR_X, h - 0.01, zCenter + STAIR_TREAD_D * 0.5);
+      scene.add(nosing);
+    }
+    const stairLanding = new THREE.Mesh(new THREE.BoxGeometry(3.8, STAIR_COUNT * STAIR_STEP_H, 2.6), matStair);
+    stairLanding.position.set(STAIR_X, (STAIR_COUNT * STAIR_STEP_H) * 0.5, STAIR_START_Z - STAIR_COUNT * STAIR_TREAD_D - 1.0);
+    stairLanding.castShadow = true; stairLanding.receiveShadow = true;
+    scene.add(stairLanding);
+
+    // ===== 实测区 3：4.1 实墙门洞 + 4.2 细金属栏杆避障回廊 (x: +6.2, z: -2..5) =====
+    function addStaticWallBox(id, cx, cy, cz, sx, sy, sz, isThinProp = false) {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), isThinProp ? matRail : matWall);
+      mesh.position.set(cx, cy, cz);
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      scene.add(mesh);
+      physicsWorld.addStaticCollider({
+        id,
+        shape: createAabbShape(
+          { x: cx - sx * 0.5, y: cy - sy * 0.5, z: cz - sz * 0.5 },
+          { x: cx + sx * 0.5, y: cy + sy * 0.5, z: cz + sz * 0.5 }
+        ),
+        layer: isThinProp ? COLLISION_LAYERS.CAMERA_DITHER : COLLISION_LAYERS.CAMERA_COLLISION,
+        userData: { isStructuralWall: !isThinProp },
+      });
+      return mesh;
+    }
+    addStaticWallBox('door_left_wall', 4.6, 1.8, 2.0, 2.4, 3.6, 0.45);
+    addStaticWallBox('door_right_wall', 8.4, 1.8, 2.0, 2.4, 3.6, 0.45);
+    addStaticWallBox('door_lintel', 6.5, 3.1, 2.0, 1.4, 1.0, 0.45);
+    // 细栏杆柱（厚度 0.14m <= 0.30m，验证 4.2 不抽搐直穿）
+    for (let i = 0; i < 4; i += 1) {
+      addStaticWallBox(`thin_railing_${i}`, 4.2 + i * 1.4, 0.75, 4.8, 0.12, 1.5, 0.12, true);
+    }
+
+    // ===== 实测区 4：高速冲刺与 180° Pivot 环道标记 =====
+    const trackRing = new THREE.Mesh(
+      new THREE.RingGeometry(13.2, 15.0, 64),
+      new THREE.MeshBasicMaterial({ color: 0x4fd1c5, transparent: true, opacity: 0.24, side: THREE.DoubleSide })
+    );
+    trackRing.rotation.x = -Math.PI / 2;
+    trackRing.position.set(0, 0.02, -3.0);
+    trackRing.userData.ftNoBloom = true;
+    scene.add(trackRing);
+
+    // ===== 实测区 5：4.0m 重装废土机甲 Boss 锁怪靶场 (x: 0, z: -12.5) =====
+    const bossPos = { x: 0, y: 0, z: -12.5 };
+    const bossGroup = new THREE.Group();
+    bossGroup.position.set(bossPos.x, 0, bossPos.z);
+    const bossPad = new THREE.Mesh(
+      new THREE.RingGeometry(2.6, 2.95, 48),
+      new THREE.MeshBasicMaterial({ color: 0xe5a23c, side: THREE.DoubleSide })
+    );
+    bossPad.rotation.x = -Math.PI / 2;
+    bossPad.position.y = 0.03;
+    bossPad.userData.ftNoBloom = true;
+    bossGroup.add(bossPad);
+    const bLegL = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.65, 0.72), matBossArmor);
+    bLegL.position.set(-0.72, 0.825, 0); bLegL.castShadow = true;
+    const bLegR = bLegL.clone(); bLegR.position.x = 0.72;
+    const bTorso = new THREE.Mesh(new THREE.BoxGeometry(2.35, 1.65, 1.42), matBossArmor);
+    bTorso.position.set(0, 2.48, 0); bTorso.castShadow = true;
+    const bCore = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.42, 1.52), matBossAccent);
+    bCore.position.set(0, 2.55, 0);
+    const bHead = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.72, 0.92), matBossArmor);
+    bHead.position.set(0, 3.64, 0.06); bHead.castShadow = true;
+    const bVisor = new THREE.Mesh(
+      new THREE.BoxGeometry(0.76, 0.16, 0.12),
+      new THREE.MeshBasicMaterial({ color: 0xef4444 })
+    );
+    bVisor.position.set(0, 3.66, 0.52);
+    bossGroup.add(bLegL, bLegR, bTorso, bCore, bHead, bVisor);
+    scene.add(bossGroup);
+
+    // ===== 实测区 6：矮顶狭小室内测试舱 (x: +9.8, z: -8.5, 顶高 2.45m) =====
+    addStaticWallBox('interior_back', 9.8, 1.25, -11.2, 5.2, 2.5, 0.35);
+    addStaticWallBox('interior_side', 12.2, 1.25, -8.5, 0.35, 2.5, 5.4);
+    const roofMesh = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.12, 5.4), matGlassRoof);
+    roofMesh.position.set(9.8, 2.45, -8.5);
+    scene.add(roofMesh);
+
+    // ===== 主角可视化胶囊 + 物理脚底真值环 + 视觉 SmoothOffset 分离 =====
+    const playerVisual = new THREE.Group();
+    const pBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 0.92, 8, 16), new THREE.MeshStandardMaterial({ color: 0x7c93aa, roughness: 0.38, metalness: 0.45 }));
+    pBody.position.y = 0.94; pBody.castShadow = true;
+    const pVisor = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.12, 0.24), new THREE.MeshStandardMaterial({ color: 0x4fd1c5, roughness: 0.2, metalness: 0.6 }));
+    pVisor.position.set(0, 1.44, 0.24);
+    const pPack = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.56, 0.22), matBossAccent);
+    pPack.position.set(0, 1.12, -0.28);
+    playerVisual.add(pBody, pVisor, pPack);
+    scene.add(playerVisual);
+
+    const physFootRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.34, 0.44, 24),
+      new THREE.MeshBasicMaterial({ color: 0x34d399, side: THREE.DoubleSide })
+    );
+    physFootRing.rotation.x = -Math.PI / 2;
+    physFootRing.userData.ftNoBloom = true;
+    scene.add(physFootRing);
+
+    const pbrReport = convertSceneToFtPbr(scene, { rainWetness: 0.10, ambientIntensity: 0.44 });
+
+    // ===== 高度采样函数（覆盖 6 级 25cm 台阶 + 15°/30° 双斜坡）=====
+    function sampleGymGroundHeight(x, z) {
+      // 6 级 25cm 连续台阶
+      if (Math.abs(x - STAIR_X) <= 1.95) {
+        const endZ = STAIR_START_Z + STAIR_TREAD_D * 0.5;
+        const topStartZ = STAIR_START_Z - (STAIR_COUNT - 0.5) * STAIR_TREAD_D;
+        if (z <= endZ && z >= topStartZ) {
+          const idx = Math.min(STAIR_COUNT - 1, Math.max(0, Math.floor((endZ - z) / STAIR_TREAD_D)));
+          return (idx + 1) * STAIR_STEP_H;
+        }
+        if (z < topStartZ && z >= topStartZ - 2.6) return STAIR_COUNT * STAIR_STEP_H;
+      }
+      // 15° 斜坡
+      if (Math.abs(x - ramp15.x) <= ramp15.width * 0.5) {
+        const frontZ = ramp15.z + ramp15.length * 0.5;
+        const backZ = ramp15.z - ramp15.length * 0.5;
+        if (z <= frontZ && z >= backZ) return ((frontZ - z) / ramp15.length) * ramp15.height;
+        if (z < backZ && z >= backZ - 2.2) return ramp15.height;
+      }
+      // 30° 斜坡
+      if (Math.abs(x - ramp30.x) <= ramp30.width * 0.5) {
+        const frontZ = ramp30.z + ramp30.length * 0.5;
+        const backZ = ramp30.z - ramp30.length * 0.5;
+        if (z <= frontZ && z >= backZ) return ((frontZ - z) / ramp30.length) * ramp30.height;
+        if (z < backZ && z >= backZ - 2.2) return ramp30.height;
+      }
+      return 0;
+    }
+
+    // ===== 装配 UE5 双预设存储 + 精简 CMC 核 + 并轨 SoulsCameraRig =====
+    const sgWorld = createSceneGraphWorld({ worldName: 'Ue5FeelGym' });
+    const presetStore = createLocomotionFeelPresetStore(initPresetId);
+    const locomotionKernel = createCharacterLocomotionFeelKernel({ presetId: initPresetId });
+    const cameraRig = createSoulsCameraRig({
+      physicsWorld,
+      enableUe5Feel: true,
+      feelPreset: presetStore.getActivePreset(),
+      aspect: vw / vh,
+      groundHeightSampler: sampleGymGroundHeight,
+    });
+
+    const tuningPanel = createFeelTuningInspectorPanel({
+      presetStore,
+      locomotionKernel,
+      cameraRig,
+      initialOpen: activeShot === 2,
+    });
+    tuningPanel.mount(document.body);
+
+    const devTools = mountFtDevToolsDefault({
+      container: document.body,
+      renderer,
+      scene,
+      sceneGraphWorld: sgWorld,
+      pbrAdapter: pbrReport,
+      cameraRig,
+      feelPresetStore: presetStore,
+      locomotionKernel,
+      initialDrawerOpen: false,
+      initialStatView: 'fps',
+      statisticsTitle: 'FT Statistics · v0.5.8.0',
+    });
+    devTools.statisticsOverlay.bindRenderer(renderer, scene, {
+      getTextureSlots: () => Math.max(pbrReport.maxTextureSlotsUsed || 0, 4),
+    });
+
+    // 状态变量
+    const playerPos = { x: 0, y: 0, z: 5.2 };
+    let prevGroundY = 0;
+    let demoZone = activeShot === 2 ? 'boss' : 'stairs';
+    let manualUserActive = false;
+    const heldKeys = new Set();
+    let bossLocked = activeShot === 2;
+    const bossCandidate = [{ id: 'wasteland_boss_4m', position: { x: bossPos.x, y: 2.2, z: bossPos.z }, heightMeters: 4.0, alive: true }];
+
+    function setupZone(zoneName) {
+      demoZone = zoneName;
+      manualUserActive = false;
+      locomotionKernel.reset(Math.PI);
+      if (zoneName === 'stairs') {
+        bossLocked = false;
+        cameraRig.releaseLockOn('zone_switch');
+        playerPos.x = 0.0; playerPos.z = 5.4; playerPos.y = sampleGymGroundHeight(playerPos.x, playerPos.z);
+        prevGroundY = playerPos.y;
+        cameraRig.setOrbitAngles(Math.PI + 0.52, 0.38, true);
+        cameraRig.setDesiredDistance(8.2);
+        cameraRig.setCameraFeelMode(UE5_CAMERA_MODES.EXPLORATION, { instant: true });
+        cameraRig.resetLagToTarget(playerPos);
+      } else if (zoneName === 'boss') {
+        playerPos.x = 0.0; playerPos.z = -6.2; playerPos.y = 0;
+        prevGroundY = 0;
+        bossLocked = true;
+        cameraRig.setOrbitAngles(Math.PI + 0.16, 0.22, true);
+        cameraRig.setDesiredDistance(5.2);
+        cameraRig.resetLagToTarget(playerPos);
+        cameraRig.acquireLockOn(bossCandidate);
+        cameraRig.setCameraFeelMode(UE5_CAMERA_MODES.LOCK_ON, { instant: true });
+      } else {
+        bossLocked = false;
+        cameraRig.releaseLockOn('zone_switch');
+        playerPos.x = -13.8; playerPos.z = -3.0; playerPos.y = 0;
+        prevGroundY = 0;
+        cameraRig.setOrbitAngles(0.5, 0.28, true);
+        cameraRig.setDesiredDistance(5.6);
+        cameraRig.setCameraFeelMode(UE5_CAMERA_MODES.SPRINT, { instant: true });
+        cameraRig.resetLagToTarget(playerPos);
+      }
+    }
+
+    // 交互绑定：WASD + Shift 冲刺 + 1/2 切预设 + Q 锁 Boss + 鼠标拖拽转镜
+    window.addEventListener('keydown', (ev) => {
+      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft'].includes(ev.code)) {
+        heldKeys.add(ev.code);
+        manualUserActive = true;
+      } else if (ev.code === 'Digit1') {
+        presetStore.setPreset(FEEL_PRESET_IDS.TACTICAL_LYRA);
+      } else if (ev.code === 'Digit2') {
+        presetStore.setPreset(FEEL_PRESET_IDS.SOULS_WEIGHTY);
+      } else if (ev.code === 'KeyQ') {
+        bossLocked = !bossLocked;
+        if (bossLocked) cameraRig.acquireLockOn(bossCandidate);
+        else cameraRig.releaseLockOn('manual');
+      }
+    });
+    window.addEventListener('keyup', (ev) => heldKeys.delete(ev.code));
+    cameraRig.attachDomInput(canvas, { requireRightButton: false });
+
+    const btnLyra = document.getElementById('btnLyra');
+    const btnSouls = document.getElementById('btnSouls');
+    function syncPresetButtons(preset) {
+      const isLyra = preset.presetId === FEEL_PRESET_IDS.TACTICAL_LYRA;
+      btnLyra.className = isLyra ? 'active-cyan' : '';
+      btnSouls.className = isLyra ? '' : 'active-amber';
+    }
+    presetStore.subscribe(syncPresetButtons);
+    syncPresetButtons(presetStore.getActivePreset());
+
+    btnLyra.addEventListener('click', () => presetStore.setPreset(FEEL_PRESET_IDS.TACTICAL_LYRA));
+    btnSouls.addEventListener('click', () => presetStore.setPreset(FEEL_PRESET_IDS.SOULS_WEIGHTY));
+    document.getElementById('btnZoneStairs').addEventListener('click', () => setupZone('stairs'));
+    document.getElementById('btnZoneBoss').addEventListener('click', () => setupZone('boss'));
+    document.getElementById('btnZoneTrack').addEventListener('click', () => setupZone('track'));
+    document.getElementById('btnTogglePanel').addEventListener('click', () => tuningPanel.setVisible(!tuningPanel.visible));
+
+    setupZone(demoZone);
+
+    const hudTelemetry = document.getElementById('hudTelemetry');
+    const hudTitle = document.getElementById('hudTitle');
+    let simTime = 0;
+
+    function stepSimulation(dt) {
+      simTime += dt;
+      let moveWorldX = 0;
+      let moveWorldZ = 0;
+      let sprinting = false;
+      let feelMode = bossLocked ? UE5_CAMERA_MODES.LOCK_ON : UE5_CAMERA_MODES.EXPLORATION;
+
+      if (manualUserActive) {
+        const snap = cameraRig.getPoseSnapshot();
+        const fwd = (heldKeys.has('KeyW') ? 1 : 0) - (heldKeys.has('KeyS') ? 1 : 0);
+        const right = (heldKeys.has('KeyD') ? 1 : 0) - (heldKeys.has('KeyA') ? 1 : 0);
+        moveWorldX = snap.forwardXZ.x * fwd + snap.rightXZ.x * right;
+        moveWorldZ = snap.forwardXZ.z * fwd + snap.rightXZ.z * right;
+        sprinting = heldKeys.has('ShiftLeft');
+        if (sprinting && !bossLocked) feelMode = UE5_CAMERA_MODES.SPRINT;
+      } else if (demoZone === 'stairs') {
+        // 自动往返登 6 级 25cm 连续台阶，实时展现 Step-Up visualMeshOffsetY 平滑抗抖
+        const cycle = (simTime * 0.55) % 2.0;
+        moveWorldZ = cycle < 1.15 ? -0.92 : 0.92;
+        if (playerPos.z < -0.8) moveWorldZ = 0.92;
+        if (playerPos.z > 5.4) moveWorldZ = -0.92;
+      } else if (demoZone === 'boss') {
+        // 绕 4m 重装 Boss 8 向走位，展现 Souls Weighty 锁怪与俯仰曲线
+        moveWorldX = Math.cos(simTime * 1.1) * 0.72;
+        moveWorldZ = Math.sin(simTime * 0.8) * 0.25;
+        feelMode = UE5_CAMERA_MODES.LOCK_ON;
+      } else {
+        // 高速冲刺环道周期触发 180° Pivot 折返
+        const dirSign = Math.floor(simTime / 1.8) % 2 === 0 ? -1 : 1;
+        moveWorldZ = dirSign * 1.0;
+        sprinting = true;
+        feelMode = UE5_CAMERA_MODES.SPRINT;
+      }
+
+      const rawYBefore = sampleGymGroundHeight(playerPos.x, playerPos.z);
+      const stepDeltaY = rawYBefore - prevGroundY;
+      prevGroundY = rawYBefore;
+
+      const aimYaw = bossLocked ? Math.atan2(bossPos.x - playerPos.x, bossPos.z - playerPos.z) : 0;
+      const locOut = locomotionKernel.step({
+        moveWorldX,
+        moveWorldZ,
+        sprinting,
+        isGrounded: true,
+        stepDeltaY,
+        strafeLockOrAim: bossLocked,
+        aimYawRad: aimYaw,
+      }, dt);
+
+      playerPos.x = Math.max(-22, Math.min(22, playerPos.x + locOut.velX * dt));
+      playerPos.z = Math.max(-20, Math.min(20, playerPos.z + locOut.velZ * dt));
+      playerPos.y = sampleGymGroundHeight(playerPos.x, playerPos.z);
+
+      playerVisual.position.set(playerPos.x, playerPos.y + locOut.visualMeshOffsetY, playerPos.z);
+      playerVisual.rotation.y = locOut.facingYawRad;
+      physFootRing.position.set(playerPos.x, playerPos.y + 0.02, playerPos.z);
+
+      const inInterior = playerPos.x > 7.2 && playerPos.x < 12.2 && playerPos.z < -5.8 && playerPos.z > -11.2;
+      if (inInterior) feelMode = UE5_CAMERA_MODES.INTERIOR_TIGHT;
+
+      const pose = cameraRig.update({
+        deltaSeconds: dt,
+        targetPosition: playerPos,
+        lockOnCandidates: bossLocked ? bossCandidate : null,
+        isInterior: inInterior,
+        ceilingHeightMeters: inInterior ? 2.45 : null,
+        cameraFeelMode: feelMode,
+        threeCamera: camera,
+      });
+
+      const feelState = cameraRig.getFeelState();
+      const activeP = presetStore.getActivePreset();
+      hudTitle.textContent = demoZone === 'boss'
+        ? 'UE5 手感练功房 · Souls Weighty 4m Boss 锁怪'
+        : 'UE5 手感练功房 · Tactical Lyra 斜坡与 25cm 台阶';
+      hudTelemetry.innerHTML =
+        `<b>[当前预设]</b> <span class="${activeP.presetId === FEEL_PRESET_IDS.TACTICAL_LYRA ? 'cyan' : 'amber'}">${activeP.displayName}</span> (1/2 热切 · 0ms)\n` +
+        `<b>[精简 CMC]</b> 速度:${locOut.horizontalSpeed.toFixed(2)}m/s · 预测刹停:${locOut.predictedStopDistanceMeters.toFixed(2)}m · 事件:<span class="ok">${locOut.locomotionEvent}</span>\n` +
+        `<b>[台阶抗抖]</b> 物理Y:${playerPos.y.toFixed(2)}m · visualOffsetY:${locOut.visualMeshOffsetY.toFixed(3)}m · Pivot:${locOut.pivotActive ? 'ACTIVE' : 'READY'}\n` +
+        `<b>[UE5 相机]</b> Mode:<span class="cyan">${feelState.modeStack.activeMode}</span> · LagXZ:${feelState.axisLag.horizLagOffsetMeters.toFixed(3)}m · LagY:${feelState.axisLag.vertLagOffsetMeters.toFixed(3)}m\n` +
+        `<b>[投影臂长]</b> Arm:${pose.currentDistance.toFixed(2)}m · FOV:${pose.fovDegrees.toFixed(1)}° · 避障:${pose.isWallBlocked ? 'BLOCKED' : 'CLEAR'} · PBR:${pbrReport.convertedCount}`;
+
+      window.__ue5GymState = {
+        presetId: activeP.presetId,
+        demoZone,
+        panelVisible: tuningPanel.visible,
+        horizontalSpeed: locOut.horizontalSpeed,
+        predictedStopDistanceMeters: locOut.predictedStopDistanceMeters,
+        visualMeshOffsetY: locOut.visualMeshOffsetY,
+        cameraMode: feelState.modeStack.activeMode,
+        horizLagOffsetMeters: feelState.axisLag.horizLagOffsetMeters,
+        armDistance: pose.currentDistance,
+        fovDegrees: pose.fovDegrees,
+        stepCount: locOut.stepCount,
+      };
+    }
+
+    let prevMs = performance.now();
+    function frame(nowMs) {
+      const dt = Math.min(0.05, Math.max(0.001, (nowMs - prevMs) / 1000));
+      prevMs = nowMs;
+      stepSimulation(dt);
+      renderer.render(scene, camera);
+      devTools.statisticsOverlay.sampleAndUpdate(dt);
+      requestAnimationFrame(frame);
+    }
+    for (let i = 0; i < 20; i += 1) stepSimulation(1 / 60);
+    renderer.render(scene, camera);
+    devTools.statisticsOverlay.sampleAndUpdate(1 / 60);
+    requestAnimationFrame(frame);
+
+    window.addEventListener('resize', () => {
+      const w = Math.max(320, Math.trunc(window.innerWidth));
+      const h = Math.max(240, Math.trunc(window.innerHeight));
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h, false);
+      cameraRig.setProjection({ aspect: w / h });
+    });
+  </script>
+</body>
+</html>

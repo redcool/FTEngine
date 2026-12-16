@@ -41,7 +41,7 @@ export function mountFtDevToolsDefault(options = {}) {
 
   const consoleRouter = options.consoleRouter || createFtConsoleCommandRouter();
   const statisticsOverlay = options.statisticsOverlay || createFtStatisticsOverlay({
-    title: options.statisticsTitle || 'FT Statistics · v0.5.7.0',
+    title: options.statisticsTitle || 'FT Statistics · v0.5.8.0',
     initialStatView: options.initialStatView || 'all',
     initialAutoCollapsed: Boolean(options.initialAutoCollapsed),
     consoleRouter,
@@ -289,6 +289,8 @@ export function mountFtDevToolsDefault(options = {}) {
     animController: options.animController || null,
     inputController: options.inputController || null,
     touchOverlay: options.touchOverlay || null,
+    feelPresetStore: options.feelPresetStore || null,
+    locomotionKernel: options.locomotionKernel || null,
     editorHost: { toggle, setDrawerOpen, getDrawerOpen: () => drawerOpen },
     onCommandExecuted: typeof options.onCommandExecuted === 'function' ? options.onCommandExecuted : null,
   });
@@ -296,7 +298,7 @@ export function mountFtDevToolsDefault(options = {}) {
 
   if (winObj) {
     winObj.__ftEditor = Object.freeze({
-      version: '0.5.7.0',
+      version: '0.5.8.0',
       mode: 'dev_resident_capsule',
       toggle,
       setDrawerOpen,

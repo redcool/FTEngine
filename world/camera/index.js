@@ -13,5 +13,7 @@ export * from './CameraDebugVisualizer.js';
 export * from './DeclarativeCameraTrackPlayer.js';
 export * from './ImpulseDecayMath.js';
 export * from './CameraImpulseAndHitstop.js';
+export * from './CameraAxisLagMath.js';
+export * from './CameraModeBlendStack.js';
 export * from './SoulsCameraRig.js';
 export * from './ThirdPersonFollowCamera.js';

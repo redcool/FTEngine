@@ -32,6 +32,8 @@ export class CameraSphereColliderComponent extends Component {
     this.minArmLengthMeters = Math.max(0.18, sanitizeFinite(options.minArmLengthMeters, 0.35));
     this.recoveryHysteresisSeconds = Math.max(0, sanitizeFinite(options.recoveryHysteresisSeconds, DEFAULT_RECOVERY_HYSTERESIS_SECONDS));
     this.maxRecoverySpeedMps = Math.max(0.5, sanitizeFinite(options.maxRecoverySpeedMps, DEFAULT_MAX_RECOVERY_SPEED_MPS));
+    this.penetrationInSec = clampScalar(sanitizeFinite(options.penetrationInSec, 0.025), 0, 0.03);
+    this.penetrationOutSec = clampScalar(sanitizeFinite(options.penetrationOutSec, 0.28), 0.08, 0.80);
     this.chatterWindowSeconds = Math.max(0.2, sanitizeFinite(options.chatterWindowSeconds, DEFAULT_CHATTER_WINDOW_SECONDS));
     this.chatterReleaseWalkMeters = Math.max(0.2, sanitizeFinite(options.chatterReleaseWalkMeters, DEFAULT_CHATTER_RELEASE_WALK_METERS));
     this.chatterReleaseYawRad = Math.max(0.05, sanitizeFinite(options.chatterReleaseYawRad, DEFAULT_CHATTER_RELEASE_YAW_RAD));
@@ -92,6 +94,18 @@ export class CameraSphereColliderComponent extends Component {
     );
     this._result.radiusMeters = this.radiusMeters;
     return this.radiusMeters;
+  }
+
+  /**
+   * 同步 UE5 预设的非对称避障回弹参数（缩臂保 <=0.03s 0穿面，伸臂按 penetrationOutSec 柔和回弹）。
+   */
+  setPenetrationResponse({ penetrationInSec, penetrationOutSec } = {}) {
+    if (penetrationInSec !== undefined) this.penetrationInSec = clampScalar(sanitizeFinite(penetrationInSec, 0.025), 0, 0.03);
+    if (penetrationOutSec !== undefined) {
+      this.penetrationOutSec = clampScalar(sanitizeFinite(penetrationOutSec, 0.28), 0.08, 0.80);
+      this.recoveryHysteresisSeconds = clampScalar(this.penetrationOutSec * 0.65, 0.10, 0.36);
+      this.maxRecoverySpeedMps = clampScalar(1.45 / this.penetrationOutSec, 2.5, 6.5);
+    }
   }
 
   applyOriginShift(dx, dy, dz) {

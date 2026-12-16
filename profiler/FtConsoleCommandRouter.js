@@ -13,7 +13,7 @@ export const BUILTIN_CONSOLE_COMMANDS = Object.freeze([
   'stat', 'r.PbrMode', 'r.Bloom', 'r.Gtao', 'r.Dof', 'r.Fog', 'r.Drs', 'r.CloudRes', 'r.Msaa',
   'r.Wireframe', 'r.ShadowBounds', 'r.TextureSlots', 'anim.Mode', 'anim.Stats',
   'cam.DebugSphere', 'cam.LockOnDebug', 'cam.DitherDebug',
-  'phys.DebugColliders', 'phys.GpuParticles', 'input.TouchOverlay', 'input.AutoGuard', 'input.AutoJump', 'editor.Toggle',
+  'phys.DebugColliders', 'phys.GpuParticles', 'input.TouchOverlay', 'input.AutoGuard', 'input.AutoJump', 'feel.Preset', 'feel.Status', 'feel.Export', 'editor.Toggle',
 ]);
 
 function parseBoolArg(token, fallback = true) {
@@ -47,6 +47,7 @@ export function createFtConsoleCommandRouter(handlers = {}) {
     inputTouchOverlay: false,
     inputAutoGuard: false,
     inputAutoJump: false,
+    feelPreset: 'tactical_lyra',
   };
 
   let targets = {
@@ -59,6 +60,8 @@ export function createFtConsoleCommandRouter(handlers = {}) {
     animController: handlers.animController || null,
     inputController: handlers.inputController || null,
     touchOverlay: handlers.touchOverlay || null,
+    feelPresetStore: handlers.feelPresetStore || null,
+    locomotionKernel: handlers.locomotionKernel || null,
     onCommandExecuted: typeof handlers.onCommandExecuted === 'function' ? handlers.onCommandExecuted : null,
   };
 
@@ -218,6 +221,26 @@ export function createFtConsoleCommandRouter(handlers = {}) {
     state.inputAutoJump = parseBoolArg(args[0], !state.inputAutoJump);
     targets.inputController?.setAssistOverride?.('autoJumpOnLedge', state.inputAutoJump);
     return { ok: true, value: state.inputAutoJump, message: `input.AutoJump = ${state.inputAutoJump ? 'on' : 'off'}` };
+  });
+
+  registerCommand('feel.Preset', '切换 UE5 手感预设: tactical_lyra|souls_weighty', (args) => {
+    const raw = String(args[0] || '').trim().toLowerCase();
+    const nextId = (raw === 'souls' || raw === 'weighty' || raw === 'souls_weighty') ? 'souls_weighty' : 'tactical_lyra';
+    state.feelPreset = nextId;
+    const applied = targets.feelPresetStore?.setPreset?.(nextId) || null;
+    targets.locomotionKernel?.setPreset?.(applied || nextId);
+    targets.cameraRig?.setFeelPreset?.(applied || nextId);
+    return { ok: true, value: nextId, message: `feel.Preset = ${nextId}` };
+  });
+
+  registerCommand('feel.Status', '查看当前 UE5 运动与相机手感预设摘要', () => {
+    const p = targets.feelPresetStore?.getActivePreset?.() || targets.locomotionKernel?.getPreset?.() || { presetId: state.feelPreset };
+    return { ok: true, value: p, message: `feel.Status: ${p.presetId} (accel=${p.maxAcceleration ?? '-'}, fric=${p.groundFriction ?? '-'}, lagXZ=${p.camHorizLagSpeed ?? '-'})` };
+  });
+
+  registerCommand('feel.Export', '导出当前 UE5 手感预设纯 JSON', () => {
+    const json = targets.feelPresetStore?.exportJson?.() || JSON.stringify({ schemaVersion: 1, preset: { presetId: state.feelPreset } });
+    return { ok: true, value: json, message: `feel.Export (${json.length} chars)` };
   });
 
   registerCommand('editor.Toggle', '切换 FTEditor 非发布态抽屉显隐 (F1)', () => {

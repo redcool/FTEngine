@@ -335,11 +335,11 @@ test('TC-INP-16: 摁住远怪直射 + 非战斗穿透/交战禁穿透 + 双持�
   assert.equal(statsNode?.style?.top, '38px', '390px 窄屏 FT Statistics 必须下移至 38px 与 FTEditor 胶囊零叠角');
   dt.dispose();
 
-  // 5) v0.5.7.0 全链路版本、规模红线、0 emoji 源码、0 空 catch 与 [v1.2 IMPLEMENTED] 审计
+  // 5) v0.5.7.0+ 全链路版本、规模红线、0 emoji 源码、0 空 catch 与 [v1.2 IMPLEMENTED] 审计
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.5.7.0');
-  assert.equal(PIPELINE_VERSION, '0.5.7.0');
-  assert.equal(FT_GRAPHICS_VERSION, '0.5.7.0');
+  assert.match(pkg.version, /^0\.5\.[7-9]\.\d+$/);
+  assert.equal(PIPELINE_VERSION, pkg.version);
+  assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 
   const docText = fs.readFileSync(path.join(ENGINE_ROOT, 'docs/input/统一输入映射上下文与触发器系统设计案.md'), 'utf8');
   assert.ok(docText.includes('[v1.2 IMPLEMENTED]'));

@@ -23,6 +23,8 @@ import { CameraInputFeelComponent } from './CameraInputFeelComponent.js';
 import { CameraActionModifierComponent } from './CameraActionModifierComponent.js';
 import { createCameraDebugVisualizer } from './CameraDebugVisualizer.js';
 import { applyTrackOffsetsToArmVectorInto, updateCameraRigTelemetryInPlace, buildSoulsCameraRigDiagnostics } from './CameraRigTelemetryHelper.js';
+import { createCameraAxisLagSolver } from './CameraAxisLagMath.js';
+import { createCameraModeBlendStack, applyCameraModeOffsetsInto } from './CameraModeBlendStack.js';
 
 function toVec3(v, out) {
   if (Array.isArray(v)) {
@@ -59,6 +61,8 @@ export function createSoulsCameraRig({
   groundHeightSampler = null,
   minGroundClearanceMeters = 0.32,
   ceilingHeightMeters = null,
+  enableUe5Feel = false,
+  feelPreset = null,
 } = {}) {
   const hasAuthoritativeSphere = Boolean(externalSpringArm || physicsWorld);
   const followCamera = createThirdPersonFollowCamera({
@@ -100,6 +104,10 @@ export function createSoulsCameraRig({
   const springArmAdapter = externalSpringArm || (physicsWorld ? sphereColliderComp : null);
   const trackPlayer = createDeclarativeCameraTrackPlayer({ customTracks, onTrackEvent });
   const debugVisualizer = createCameraDebugVisualizer({ THREE: debugThree, scene: debugScene });
+  let ue5FeelEnabled = Boolean(enableUe5Feel || feelPreset);
+  const modeBlendStack = createCameraModeBlendStack(feelPreset ? (typeof feelPreset === 'string' ? { presetId: feelPreset } : { preset: feelPreset }) : {});
+  const axisLagSolver = createCameraAxisLagSolver({ ...modeBlendStack.applyPreset(feelPreset || 'tactical_lyra'), enabled: ue5FeelEnabled });
+  if (ue5FeelEnabled) sphereColliderComp.setPenetrationResponse(modeBlendStack.out);
 
   const configuredPartAimLift = Math.max(0, sanitizeFinite(partAimUiLiftMeters, DEFAULT_PART_AIM_UI_LIFT_METERS));
   const defaultGroundSampler = typeof groundHeightSampler === 'function' ? groundHeightSampler : null;
@@ -107,27 +115,17 @@ export function createSoulsCameraRig({
   const defaultCeilingHeight = ceilingHeightMeters !== null && ceilingHeightMeters !== undefined && Number.isFinite(Number(ceilingHeightMeters))
     ? Number(ceilingHeightMeters) : null;
 
-  let activeImpulseRig = externalImpulseRig || null;
-  let lastFrameCount = 0;
-  let disposed = false;
+  let activeImpulseRig = externalImpulseRig || null, lastFrameCount = 0, disposed = false;
   let currentNear = Math.max(0.01, sanitizeFinite(near, 0.08));
   let currentFar = Math.max(currentNear + 1, sanitizeFinite(far, 1500));
   let currentAspect = clampScalar(sanitizeFinite(aspect, 16 / 10), 0.35, 3.5);
 
   // 零 GC 预分配复用槽
   const tmpImpulseOut = createCameraImpulseOutSlot();
-  const tmpCamUp = { x: 0, y: 1, z: 0 };
-  const tmpShockedCamPos = { x: 0, y: 1.6, z: 5.2 };
-  const tmpShockedLookAt = { x: 0, y: 1.55, z: 0 };
-  const tmpShockArmDir = { x: 0, y: 0, z: 1 };
-  const tmpTorso = { x: 0, y: 0, z: 0 };
-  const tmpPivot = { x: 0, y: 0, z: 0 };
-  const tmpArmDir = { x: 0, y: 0.25, z: 1 };
-  const tmpCamPos = { x: 0, y: 1.6, z: 5.2 };
-  const tmpLookAt = { x: 0, y: 1.55, z: 0 };
-  const tmpFollowPos = { x: 0, y: 0, z: 0 };
-  const tmpFollowAim = { x: 0, y: 0, z: 0 };
-  const tmpFollowTargetState = { position: tmpFollowPos, aimTarget: null };
+  const tmpCamUp = { x: 0, y: 1, z: 0 }, tmpShockedCamPos = { x: 0, y: 1.6, z: 5.2 }, tmpShockedLookAt = { x: 0, y: 1.55, z: 0 };
+  const tmpShockArmDir = { x: 0, y: 0, z: 1 }, tmpTorso = { x: 0, y: 0, z: 0 }, tmpPivot = { x: 0, y: 0, z: 0 };
+  const tmpArmDir = { x: 0, y: 0.25, z: 1 }, tmpCamPos = { x: 0, y: 1.6, z: 5.2 }, tmpLookAt = { x: 0, y: 1.55, z: 0 };
+  const tmpFollowPos = { x: 0, y: 0, z: 0 }, tmpFollowAim = { x: 0, y: 0, z: 0 }, tmpFollowTargetState = { position: tmpFollowPos, aimTarget: null };
   const tmpNdcPlayer = { x: 0, y: 0, z: 0, clipW: 1, inFront: true, inSafeBox: true };
   const tmpNdcTarget = { x: 0, y: 0, z: 0, clipW: 1, inFront: true, inSafeBox: true };
   const tmpDebugState = {
@@ -171,11 +169,22 @@ export function createSoulsCameraRig({
     sceneGraphWorld.applyOriginShift(dx, dy, dz);
     followCamera.applyOriginShift(dx, dy, dz);
     sphereColliderComp.applyOriginShift(dx, dy, dz);
+    axisLagSolver.applyOriginShift(dx, dy, dz);
     if (externalSpringArm && typeof externalSpringArm.applyOriginShift === 'function') externalSpringArm.applyOriginShift(dx, dy, dz);
     cameraComp.applyOriginShift(dx, dy, dz);
     actionModifierComp.applyOriginShift(dx, dy, dz);
     if (activeImpulseRig && typeof activeImpulseRig.applyOriginShift === 'function') activeImpulseRig.applyOriginShift(dx, dy, dz);
   }
+
+  function setFeelPreset(presetOrId) {
+    ue5FeelEnabled = true; axisLagSolver.enabled = true;
+    const applied = modeBlendStack.applyPreset(presetOrId);
+    axisLagSolver.applyPresetParams(applied);
+    sphereColliderComp.setPenetrationResponse(applied);
+    return applied;
+  }
+  function setCameraFeelMode(modeId, opts = {}) { ue5FeelEnabled = true; axisLagSolver.enabled = true; return modeBlendStack.setMode(modeId, opts); }
+  function resetLagToTarget(pos) { toVec3(pos, tmpFollowPos); return axisLagSolver.resetLagToTarget(tmpFollowPos.x, tmpFollowPos.y, tmpFollowPos.z); }
 
   function acquireLockOn(candidates) {
     const snap = cameraComp.poseSnapshot;
@@ -225,6 +234,7 @@ export function createSoulsCameraRig({
     groundHeight = null,
     groundHeightSampler: frameGroundSampler = null,
     ceilingHeightMeters: frameCeilingHeight = null,
+    cameraFeelMode = null,
   } = {}) {
     if (disposed) return cameraComp.poseSnapshot;
     const tStart = typeof performance !== 'undefined' ? performance.now() : 0;
@@ -240,10 +250,14 @@ export function createSoulsCameraRig({
       followCamera.setOrbitAngles(inp.recenterYawRad, inp.recenterPitchRad, true);
     }
 
-    // 2. 4 档声明式运镜轨 + 运动学基线（完整保留 RPG 三态）
+    // 2. 4 档声明式运镜轨 + 运动学基线（可选 UE5 分轴 Lag，旋转始终 0ms 直通）
     const trackOffsets = trackPlayer.update(dt);
     const trackW = trackPlayer.activeWeight;
     toVec3(targetPosition, tmpFollowPos);
+    if (ue5FeelEnabled) {
+      const lagPos = axisLagSolver.step(tmpFollowPos.x, tmpFollowPos.y, tmpFollowPos.z, dt, instant);
+      tmpFollowPos.x = lagPos.x; tmpFollowPos.y = lagPos.y; tmpFollowPos.z = lagPos.z;
+    }
     if (focusTargetPosition) {
       toVec3(focusTargetPosition, tmpFollowAim);
       tmpFollowTargetState.aimTarget = tmpFollowAim;
@@ -305,8 +319,12 @@ export function createSoulsCameraRig({
       baseDist += actionMod.distanceDeltaMeters;
     }
 
-    const desiredArmDist = Math.max(0.35, baseDist + trackOffsets.distanceDelta * trackW);
-    const effectiveFov = clampScalar(kin.currentFovDegrees + actionMod.fovDeltaDegrees + trackOffsets.fovDelta * trackW, 24, 95);
+    const feelModeOut = ue5FeelEnabled
+      ? modeBlendStack.step({ deltaSeconds: dt, desiredMode: cameraFeelMode, pitchRad: kinPitch, isInterior: Boolean(isInterior), isLockedOn: targetState.lockOnActive, instant })
+      : null;
+    if (feelModeOut) applyCameraModeOffsetsInto(feelModeOut, tmpArmDir, tmpPivot, tmpLookAt);
+    const desiredArmDist = Math.max(0.35, baseDist + trackOffsets.distanceDelta * trackW + (feelModeOut ? feelModeOut.armLengthDeltaMeters : 0));
+    const effectiveFov = clampScalar(kin.currentFovDegrees + actionMod.fovDeltaDegrees + trackOffsets.fovDelta * trackW + (feelModeOut ? feelModeOut.fovDeltaDegrees : 0), 24, 95);
     const activeCeilingY = frameCeilingHeight !== null && frameCeilingHeight !== undefined && Number.isFinite(Number(frameCeilingHeight))
       ? Number(frameCeilingHeight) : defaultCeilingHeight;
     const activeGroundSampler = typeof frameGroundSampler === 'function' ? frameGroundSampler : defaultGroundSampler;
@@ -442,37 +460,29 @@ export function createSoulsCameraRig({
     }),
     debugVisualizer, followCamera, springArm: springArmAdapter, ditherController: ditherAdapter, trackPlayer,
     poseSnapshot: cameraComp.poseSnapshot,
-    setMode, setMountState: (p) => followCamera.setMountState(p),
-    rotateByDelta, zoomByDelta: (d) => followCamera.zoomByDelta(d),
-    setDesiredDistance: (d) => followCamera.setDesiredDistance(d),
-    getDesiredDistance: () => followCamera.getDesiredDistance(),
-    setOrbitAngles: (y, p, imm = false) => followCamera.setOrbitAngles(y, p, imm),
-    addTraumaShake: (a) => followCamera.addTraumaShake(a),
-    setProjection, playTrack: (id, opts) => trackPlayer.playTrack(id, opts),
-    stopTrack: () => trackPlayer.stopTrack(), registerTrack: (id, clip) => trackPlayer.registerTrack(id, clip),
-    applyOriginShift,
+    setMode, setMountState: (p) => followCamera.setMountState(p), rotateByDelta,
+    zoomByDelta: (d) => followCamera.zoomByDelta(d), setDesiredDistance: (d) => followCamera.setDesiredDistance(d),
+    getDesiredDistance: () => followCamera.getDesiredDistance(), setOrbitAngles: (y, p, imm = false) => followCamera.setOrbitAngles(y, p, imm),
+    addTraumaShake: (a) => followCamera.addTraumaShake(a), setProjection,
+    playTrack: (id, opts) => trackPlayer.playTrack(id, opts), stopTrack: () => trackPlayer.stopTrack(),
+    registerTrack: (id, clip) => trackPlayer.registerTrack(id, clip),
+    applyOriginShift, setFeelPreset, setCameraFeelMode, resetLagToTarget,
+    getFeelState: () => ({ enabled: ue5FeelEnabled, modeStack: modeBlendStack.out, axisLag: axisLagSolver.out }),
     acquireLockOn, releaseLockOn, toggleLockOn, switchLockOnTarget,
-    setLockOnPitchPeek: (r) => targetPipelineComp.setLockOnPitchPeek(r),
-    setInputMode: (m) => inputFeelComp.setInputMode(m),
+    setLockOnPitchPeek: (r) => targetPipelineComp.setLockOnPitchPeek(r), setInputMode: (m) => inputFeelComp.setInputMode(m),
     feedMouseDeltaPixels: (dx, dy, opts) => inputFeelComp.feedMouseDeltaPixels(dx, dy, opts),
     feedGamepadStick: (x, y, dt) => inputFeelComp.feedGamepadStick(x, y, dt),
     requestActiveRecenter: (behindYaw, targetPitch = 0.28) => {
       const kin = followCamera.getSnapshot();
       return inputFeelComp.requestActiveRecenter(kin.yaw ?? 0, kin.pitch ?? 0.28, behindYaw, targetPitch);
     },
-    setActionState: (k) => actionModifierComp.setActionState(k),
-    setMotionSicknessSafeMode: (e) => actionModifierComp.setMotionSicknessSafeMode(e),
-    getCharacterContract: () => actionModifierComp.getCharacterContract(),
-    executeDebugCommand: (cmd) => debugVisualizer.executeCommand(cmd),
-    getCameraTelemetry: () => cameraComp.cameraTelemetry,
-    get impulseRig() { return activeImpulseRig; },
+    setActionState: (k) => actionModifierComp.setActionState(k), setMotionSicknessSafeMode: (e) => actionModifierComp.setMotionSicknessSafeMode(e),
+    getCharacterContract: () => actionModifierComp.getCharacterContract(), executeDebugCommand: (cmd) => debugVisualizer.executeCommand(cmd),
+    getCameraTelemetry: () => cameraComp.cameraTelemetry, get impulseRig() { return activeImpulseRig; },
     setImpulseRig: (rig) => { activeImpulseRig = rig || null; actionModifierComp.setImpulseRig(rig); },
-    addCameraImpulse: (spec) => actionModifierComp.triggerDirectionalImpulse(spec),
-    update,
+    addCameraImpulse: (spec) => actionModifierComp.triggerDirectionalImpulse(spec), update,
     attachDomInput: (domEl, opts = {}) => inputFeelComp.attachDomElement(domEl, opts),
-    getPoseSnapshot: () => cameraComp.poseSnapshot,
-    syncToThreeCamera: (tc) => cameraComp.syncToThreeCamera(tc),
-    getDiagnostics,
-    dispose,
+    getPoseSnapshot: () => cameraComp.poseSnapshot, syncToThreeCamera: (tc) => cameraComp.syncToThreeCamera(tc),
+    getDiagnostics, dispose,
   };
 }
