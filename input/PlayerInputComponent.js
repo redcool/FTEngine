@@ -1,20 +1,34 @@
-// PlayerInputComponent.js — FTEngine v0.5.5.1 L2 统一严格单向输入组件（<= 360L，零拷贝直引 @ft/common/input-actions）。
-// 架构铁律（DESIGN-ENG-INPUT-SYSTEM-001 & TC-INP-01）：
-//   1. 严格单向数据流：硬件/触屏/无头输入 -> PlayerInputComponent -> 只读零 GC InputSnapshot；
+// PlayerInputComponent.js — FTEngine v0.5.6.0 L2 统一严格单向输入组件（<= 360L，零拷贝直引 @ft/common/input-actions）。
+// 架构铁律（DESIGN-ENG-INPUT-SYSTEM-001 v1.1 & TC-INP-01）：
+//   1. 严格单向数据流：硬件/触屏/无头输入 -> PlayerInputComponent -> 只读零 GC InputSnapshot（含 assist）；
 //   2. 本文件及整个 FTEngine/input/ 域严禁 import animation/、world/、physics/、physics-gpu/、rendering/、editor/；
-//   3. 承载 6 层标准优先级栈（直消 FTCommonTools v0.1.3.1 单一真源）、亚帧快按零 GC 锁存（ENG-V055-01）、PC 拖拽/PointerLock 无冲突路由、blur/visibilitychange 全清、4 轮 attach/dispose +0/+0。
+//   3. 承载 6 层标准优先级栈、亚帧快按零 GC 锁存（ENG-V055-01）、设备分层 AssistProfile 薄透传与 4 轮 +0/+0。
 
 import { Component } from '@ft/common/scene-graph/index.js';
 import {
+  ASSIST_KEYS,
+  DEFAULT_ASSIST_BY_DEVICE,
   INPUT_CONTEXT_PRIORITY,
+  TABLET_MIN_SHORT_EDGE_PX,
+  TOUCH_LAYOUT_MODE,
   createDefaultWastelandInputContexts,
+  createInputAssistProfile,
   createInputMappingContextStack,
+  createTouchSingleButtonGestureEngine,
+  resolveTouchLayoutMode,
   validateActiveContextCollisions,
 } from '@ft/common/input-actions/index.js';
 
 export {
+  ASSIST_KEYS,
+  DEFAULT_ASSIST_BY_DEVICE,
   INPUT_CONTEXT_PRIORITY,
+  TABLET_MIN_SHORT_EDGE_PX,
+  TOUCH_LAYOUT_MODE,
   createDefaultWastelandInputContexts,
+  createInputAssistProfile,
+  createTouchSingleButtonGestureEngine,
+  resolveTouchLayoutMode,
   validateActiveContextCollisions,
 };
 
@@ -30,12 +44,17 @@ export class PlayerInputComponent extends Component {
   constructor(options = {}) {
     super({ componentType: 'PlayerInputComponent', enabled: options.enabled !== false });
     this._pointerLockMode = options.pointerLockMode !== false;
+    this._touchSimulated = Boolean(options.touchSimulated);
     this._stack = createInputMappingContextStack({
       contexts: options.contexts || createDefaultWastelandInputContexts(),
       modifiers: options.modifiers,
       triggers: options.triggers,
       pointerLockMode: this._pointerLockMode,
+      viewportWidth: options.viewportWidth,
+      viewportHeight: options.viewportHeight,
+      assistOverrides: options.assistOverrides,
     });
+    if (this._touchSimulated) this.setTouchSimulated(true);
     this._attachedWindow = null;
     this._attachedElement = null;
     this._listeners = null;
@@ -78,64 +97,48 @@ export class PlayerInputComponent extends Component {
     }
   }
 
-  get snapshot() {
-    return this._stack.snapshot;
+  get snapshot() { return this._stack.snapshot; }
+  getSnapshot() { return this._stack.snapshot; }
+  get assist() { return this._stack.snapshot.assist; }
+  get stack() { return this._stack; }
+  get isAttached() { return this._listeners !== null; }
+  get isTouchSimulated() { return this._touchSimulated; }
+
+  setViewportSize(width, height) { return this._stack.setViewportSize(width, height); }
+  setAssistOverride(key, value) { return this._stack.setAssistOverride(key, value); }
+  clearAssistOverride(key) { return this._stack.clearAssistOverride(key); }
+  exportAssistJson() { return this._stack.exportAssistJson(); }
+  importAssistJson(jsonText) { return this._stack.importAssistJson(jsonText); }
+  setTouchSimulated(enabled) {
+    this._touchSimulated = Boolean(enabled);
+    const nextDev = this._touchSimulated ? 'touch' : (this._stack.snapshot.activeDevice === 'touch' ? 'keyboard_mouse' : this._stack.snapshot.activeDevice);
+    this._stack.snapshot.activeDevice = nextDev;
+    return this._stack.assistProfile.resolveForDevice(nextDev);
   }
 
-  getSnapshot() {
-    return this._stack.snapshot;
-  }
-
-  get stack() {
-    return this._stack;
-  }
-
-  get isAttached() {
-    return this._listeners !== null;
-  }
-
-  setContextActive(contextId, isActive) {
-    this._stack.setContextActive(contextId, Boolean(isActive));
-    return this.validateCurrentStack();
-  }
-
+  setContextActive(contextId, isActive) { this._stack.setContextActive(contextId, Boolean(isActive)); return this.validateCurrentStack(); }
   setPointerLockMode(isPointerLock) {
     this._pointerLockMode = Boolean(isPointerLock);
     this._stack.setPointerLockMode(this._pointerLockMode);
     this._telemetryScratch.pointerLockMode = this._pointerLockMode;
     return this.validateCurrentStack();
   }
-
-  setAllowChargeUpgrade(allow) {
-    this._stack.triggerProcessor.setAllowChargeUpgrade(Boolean(allow));
-  }
-
+  setAllowChargeUpgrade(allow) { this._stack.triggerProcessor.setAllowChargeUpgrade(Boolean(allow)); }
   validateCurrentStack() {
     const res = this._stack.validateCurrentStack();
     this._telemetryScratch.validStack = res.valid;
     this._telemetryScratch.collisionCount = res.collisions.length;
     return res;
   }
-
-  exportBindingsJson() {
-    return this._stack.exportBindingsJson();
-  }
-
+  exportBindingsJson() { return this._stack.exportBindingsJson(); }
   importBindingsJson(jsonText) {
     const res = this._stack.importBindingsJson(jsonText);
     this._telemetryScratch.validStack = res.valid;
     this._telemetryScratch.collisionCount = res.collisions.length;
     return res;
   }
-
-  injectVirtualAxis(actionId, x, y) {
-    this._stack.injectVirtualAxis(actionId, x, y);
-  }
-
-  injectVirtualButton(actionId, pressed, value = 1) {
-    this._stack.injectVirtualButton(actionId, pressed, value);
-  }
-
+  injectVirtualAxis(actionId, x, y) { this._stack.injectVirtualAxis(actionId, x, y); }
+  injectVirtualButton(actionId, pressed, value = 1) { this._stack.injectVirtualButton(actionId, pressed, value); }
   handleWindowBlur() {
     this._domPressedKeys.clear();
     this._latchedPressedKeys.clear();
@@ -144,10 +147,7 @@ export class PlayerInputComponent extends Component {
     this._pendingMouseDy = 0;
     this._stack.handleWindowBlur();
   }
-
-  resetAll() {
-    this.handleWindowBlur();
-  }
+  resetAll() { this.handleWindowBlur(); }
 
   attach(targetWindow, targetElement = targetWindow) {
     if (this._listeners) this.detach();

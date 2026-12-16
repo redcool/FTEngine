@@ -13,7 +13,7 @@ export const BUILTIN_CONSOLE_COMMANDS = Object.freeze([
   'stat', 'r.PbrMode', 'r.Bloom', 'r.Gtao', 'r.Dof', 'r.Fog', 'r.Drs', 'r.CloudRes', 'r.Msaa',
   'r.Wireframe', 'r.ShadowBounds', 'r.TextureSlots', 'anim.Mode', 'anim.Stats',
   'cam.DebugSphere', 'cam.LockOnDebug', 'cam.DitherDebug',
-  'phys.DebugColliders', 'phys.GpuParticles', 'editor.Toggle',
+  'phys.DebugColliders', 'phys.GpuParticles', 'input.TouchOverlay', 'input.AutoGuard', 'editor.Toggle',
 ]);
 
 function parseBoolArg(token, fallback = true) {
@@ -44,6 +44,8 @@ export function createFtConsoleCommandRouter(handlers = {}) {
     camDitherDebug: false,
     physDebugColliders: false,
     physGpuParticles: false,
+    inputTouchOverlay: false,
+    inputAutoGuard: false,
   };
 
   let targets = {
@@ -54,6 +56,8 @@ export function createFtConsoleCommandRouter(handlers = {}) {
     physicsDebugger: handlers.physicsDebugger || null,
     editorHost: handlers.editorHost || null,
     animController: handlers.animController || null,
+    inputController: handlers.inputController || null,
+    touchOverlay: handlers.touchOverlay || null,
     onCommandExecuted: typeof handlers.onCommandExecuted === 'function' ? handlers.onCommandExecuted : null,
   };
 
@@ -194,6 +198,19 @@ export function createFtConsoleCommandRouter(handlers = {}) {
     state.physGpuParticles = parseBoolArg(args[0], !state.physGpuParticles);
     targets.physicsDebugger?.setGpuParticlesEnabled?.(state.physGpuParticles);
     return { ok: true, value: state.physGpuParticles, message: `phys.GpuParticles = ${state.physGpuParticles ? 1 : 0}` };
+  });
+
+  registerCommand('input.TouchOverlay', '开关 PC 触屏单主钮浮层调试预览 (on|off)', (args) => {
+    state.inputTouchOverlay = parseBoolArg(args[0], !state.inputTouchOverlay);
+    targets.inputController?.setTouchSimulated?.(state.inputTouchOverlay);
+    targets.touchOverlay?.setTouchSimulated?.(state.inputTouchOverlay);
+    return { ok: true, value: state.inputTouchOverlay, message: `input.TouchOverlay = ${state.inputTouchOverlay ? 'on' : 'off'}` };
+  });
+
+  registerCommand('input.AutoGuard', '开关全平台静止面对威胁自动防御 (on|off)', (args) => {
+    state.inputAutoGuard = parseBoolArg(args[0], !state.inputAutoGuard);
+    targets.inputController?.setAssistOverride?.('autoGuardOnIdle', state.inputAutoGuard);
+    return { ok: true, value: state.inputAutoGuard, message: `input.AutoGuard = ${state.inputAutoGuard ? 'on' : 'off'}` };
   });
 
   registerCommand('editor.Toggle', '切换 FTEditor 非发布态抽屉显隐 (F1)', () => {

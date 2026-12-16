@@ -128,7 +128,7 @@ test('PhaseL3B-1: L3 SaveSystem + SaveChecksumAndStorage（多槽/FNV-1a/脏档�
 
   const exported = await saveSys.exportJson(DEFAULT_AUTOSAVE_SLOT);
   assert.equal(exported.ok, true);
-  const badImport = await saveSys.importJson('slot_2', exported.json.replace('99', '9999'));
+  const badImport = await saveSys.importJson('slot_2', exported.json.replace('"hp":99', '"hp":9999'));
   assert.equal(badImport.ok, false);
   assert.equal(badImport.reason, 'checksum_mismatch');
 
