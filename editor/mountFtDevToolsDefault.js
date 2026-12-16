@@ -41,7 +41,7 @@ export function mountFtDevToolsDefault(options = {}) {
 
   const consoleRouter = options.consoleRouter || createFtConsoleCommandRouter();
   const statisticsOverlay = options.statisticsOverlay || createFtStatisticsOverlay({
-    title: options.statisticsTitle || 'FT Statistics · v0.5.6.0',
+    title: options.statisticsTitle || 'FT Statistics · v0.5.7.0',
     initialStatView: options.initialStatView || 'all',
     initialAutoCollapsed: Boolean(options.initialAutoCollapsed),
     consoleRouter,
@@ -254,12 +254,30 @@ export function mountFtDevToolsDefault(options = {}) {
     applyPbrParam('rainWetness', pbrState.rainWetness);
     refreshSceneGraphList();
     applyDrawerVisibility();
+    syncNarrowViewportStack();
 
     if (winObj && typeof winObj.addEventListener === 'function') {
       winObj.addEventListener('keydown', onKeyDown);
+      winObj.addEventListener('resize', syncNarrowViewportStack);
     }
     mounted = true;
     return true;
+  }
+
+  function syncNarrowViewportStack() {
+    if (!docObj || !capsuleEl) return;
+    const vw = Number(winObj?.innerWidth || 1280);
+    const isNarrow = vw < 480;
+    const statsEl = docObj.querySelector?.('[data-ft-statistics-overlay="1"]') || null;
+    if (isNarrow) {
+      Object.assign(capsuleEl.style, { top: '8px', left: '10px', padding: '4px 10px', fontSize: '10px' });
+      if (statsEl) Object.assign(statsEl.style, { top: '38px', left: '10px', right: '10px', width: 'auto' });
+      if (drawerEl) Object.assign(drawerEl.style, { top: '76px', left: '10px', width: 'calc(100vw - 20px)' });
+    } else {
+      Object.assign(capsuleEl.style, { top: '10px', left: '10px', padding: '5px 11px', fontSize: '11px' });
+      if (statsEl) Object.assign(statsEl.style, { top: '10px', left: 'auto', right: '10px', width: '326px' });
+      if (drawerEl) Object.assign(drawerEl.style, { top: '44px', left: '10px', width: '326px' });
+    }
   }
 
   consoleRouter.bindTargets({
@@ -278,7 +296,7 @@ export function mountFtDevToolsDefault(options = {}) {
 
   if (winObj) {
     winObj.__ftEditor = Object.freeze({
-      version: '0.5.6.0',
+      version: '0.5.7.0',
       mode: 'dev_resident_capsule',
       toggle,
       setDrawerOpen,
@@ -299,6 +317,7 @@ export function mountFtDevToolsDefault(options = {}) {
     disposed = true;
     if (winObj && typeof winObj.removeEventListener === 'function') {
       winObj.removeEventListener('keydown', onKeyDown);
+      winObj.removeEventListener('resize', syncNarrowViewportStack);
     }
     if (winObj && winObj.__ftEditor?.mode === 'dev_resident_capsule') {
       delete winObj.__ftEditor;

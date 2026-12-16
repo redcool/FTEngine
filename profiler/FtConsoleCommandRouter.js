@@ -13,7 +13,7 @@ export const BUILTIN_CONSOLE_COMMANDS = Object.freeze([
   'stat', 'r.PbrMode', 'r.Bloom', 'r.Gtao', 'r.Dof', 'r.Fog', 'r.Drs', 'r.CloudRes', 'r.Msaa',
   'r.Wireframe', 'r.ShadowBounds', 'r.TextureSlots', 'anim.Mode', 'anim.Stats',
   'cam.DebugSphere', 'cam.LockOnDebug', 'cam.DitherDebug',
-  'phys.DebugColliders', 'phys.GpuParticles', 'input.TouchOverlay', 'input.AutoGuard', 'editor.Toggle',
+  'phys.DebugColliders', 'phys.GpuParticles', 'input.TouchOverlay', 'input.AutoGuard', 'input.AutoJump', 'editor.Toggle',
 ]);
 
 function parseBoolArg(token, fallback = true) {
@@ -46,6 +46,7 @@ export function createFtConsoleCommandRouter(handlers = {}) {
     physGpuParticles: false,
     inputTouchOverlay: false,
     inputAutoGuard: false,
+    inputAutoJump: false,
   };
 
   let targets = {
@@ -211,6 +212,12 @@ export function createFtConsoleCommandRouter(handlers = {}) {
     state.inputAutoGuard = parseBoolArg(args[0], !state.inputAutoGuard);
     targets.inputController?.setAssistOverride?.('autoGuardOnIdle', state.inputAutoGuard);
     return { ok: true, value: state.inputAutoGuard, message: `input.AutoGuard = ${state.inputAutoGuard ? 'on' : 'off'}` };
+  });
+
+  registerCommand('input.AutoJump', '开关全平台边缘自动跳跃与下落重击 (on|off)', (args) => {
+    state.inputAutoJump = parseBoolArg(args[0], !state.inputAutoJump);
+    targets.inputController?.setAssistOverride?.('autoJumpOnLedge', state.inputAutoJump);
+    return { ok: true, value: state.inputAutoJump, message: `input.AutoJump = ${state.inputAutoJump ? 'on' : 'off'}` };
   });
 
   registerCommand('editor.Toggle', '切换 FTEditor 非发布态抽屉显隐 (F1)', () => {

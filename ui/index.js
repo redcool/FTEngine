@@ -6,4 +6,5 @@ export * from './SdfTextCore.js';
 export * from './SdfTextRenderer.js';
 export * from './localization/I18nFormatterAndCharset.js';
 export * from './LocalizationManager.js';
+export * from './TouchOverlayTheme.js';
 export * from './TouchSingleButtonOverlay.js';

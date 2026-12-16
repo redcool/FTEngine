@@ -6,3 +6,4 @@ export * as proceduralAssets from './procedural-assets/index.js';
 export * as storyRuntime from './story-runtime/index.js';
 export * from './save-system/index.js';
 export * from './TouchContextIntentResolver.js';
+export * from './EnvironmentMobilityAssist.js';

@@ -1,21 +1,20 @@
-// TouchContextIntentResolver.js — FTEngine v0.5.6.0 L3 角色环境应对情境仲裁器与全平台自动防御（<= 320L，0 DOM，0 Three.js，0 GC）。
-// 落实圆桌 M-20261216-TOUCH-SINGLE-BTN 条款 #4/#5/#6：
-//   1. smartContextAction 4 级仲裁：① 处决/背刺(<=4.0m) > ② 战斗/已锁怪攻击(<=4.5m禁误互动；近距近战/中远距远程或机甲双肩炮/纯近战短步突进0ms可翻滚取消) > ③ 非战斗互动 > ④ 默认主攻；
+// TouchContextIntentResolver.js — FTEngine v0.5.7.0 L3 角色环境应对情境仲裁器与全平台自动防御（<= 340L，0 DOM，0 Three.js，0 GC）。
+// 落实决策 #76/#77 强制条款：
+//   1. smartContextAction 仲裁：摁住远怪直射(ranged/mech_cannon,不打断走位不解锁) + ① 处决(<=4.0m) > ② 战斗(<=4.5m禁误互动与穿透；双持右手硬直自动左手补刀) > ③ 非战斗互动(允许主钮穿透) > ④ 主攻；
 //   2. autoGuardOnIdle 4 条公平硬边界：① 仅 IDLE 且正面 ±75° 扇区；② 正常耗耐可破防且 unblockable:true 不可防；③ 玩家任意输入 0ms 打断；④ 格挡成功仅开 GuardCounter 窗，必由玩家手动点按触发。
 
 export const CONTEXT_HINT_MODES = Object.freeze({
-  ATTACK: 'attack',
-  RANGED: 'ranged',
-  INTERACT: 'interact',
-  EXECUTE: 'execute',
-  GUARD: 'guard',
+  ATTACK: 'attack', RANGED: 'ranged', INTERACT: 'interact', EXECUTE: 'execute', GUARD: 'guard',
 });
 
 export const RESOLVED_INTENT_KINDS = Object.freeze({
   NONE: 'none',
   EXECUTE: 'execute',
   MELEE_ATTACK: 'melee_attack',
+  LEFT_HAND_FOLLOWUP: 'left_hand_followup',
   RANGED_OR_CANNON_FIRE: 'ranged_or_cannon_fire',
+  RANGED_HOLD_FIRE: 'ranged_hold_fire',
+  MECH_CANNON_FIRE: 'mech_cannon_fire',
   MELEE_LUNGE_CHASE: 'melee_lunge_chase',
   INTERACT: 'interact',
   PRIMARY_ATTACK: 'primary_attack',
@@ -54,7 +53,7 @@ export class TouchContextIntentResolver {
     this._lastForgivenessScale = 1.0;
 
     // 预分配零 GC 输出对象与纯数据 contextHint（1,000 帧复用同一引用）
-    this.contextHint = { mode: CONTEXT_HINT_MODES.ATTACK, label: '攻击', chargeRatio: 0 };
+    this.contextHint = { mode: CONTEXT_HINT_MODES.ATTACK, label: '攻击', chargeRatio: 0, allowPassThroughInteract: true };
     this.out = {
       intent: RESOLVED_INTENT_KINDS.PRIMARY_ATTACK,
       triggered: false,
@@ -64,6 +63,9 @@ export class TouchContextIntentResolver {
       interruptsMovement: false,
       shortStepLunge: false,
       dodgeCancelableAt0Ms: true,
+      holdTargetFireActive: false,
+      unlocksTarget: false,
+      allowPassThroughInteract: true,
       autoGuardActive: false,
       autoGuardBlockedReason: 'inactive',
       guardBreakRequired: false,
@@ -75,9 +77,6 @@ export class TouchContextIntentResolver {
     };
   }
 
-  /**
-   * 评估全平台可开关 autoGuardOnIdle（严格遵守圆桌条款 #4 四条公平硬边界）。
-   */
   _evaluateAutoGuard(ctx, assist, dt) {
     const out = this.out;
     out.autoGuardActive = false;
@@ -114,7 +113,6 @@ export class TouchContextIntentResolver {
       return;
     }
 
-    // 公平硬线 #1：严格仅 IDLE（零移动/攻击/翻滚/跳跃/喝药/硬直）
     const actor = ctx.actor || {};
     if (actor.attackActive || actor.dodgeActive || actor.jumpActive || actor.itemActive || actor.staggered || actor.isIdle === false) {
       out.autoGuardBlockedReason = 'actor_not_idle';
@@ -126,31 +124,22 @@ export class TouchContextIntentResolver {
       out.autoGuardBlockedReason = 'no_incoming_threat';
       return;
     }
-
-    // 公平硬线 #2：不可格挡招式（红眼突咬/跳砸/冲锋/投技）严禁自动防御
     if (threat.unblockable === true) {
       out.autoGuardBlockedReason = 'unblockable_attack';
       return;
     }
-
-    // 公平硬线 #2：耐力归零正常 GuardBreak，无法自动防御
-    const stamina = finiteOr(actor.stamina, 100);
-    if (stamina <= 0) {
+    if (finiteOr(actor.stamina, 100) <= 0) {
       out.guardBreakRequired = true;
       out.autoGuardBlockedReason = 'stamina_depleted';
       return;
     }
 
-    // 公平硬线 #1：仅正面 ±75° 威胁扇区生效，背刺绝不自动转身防御
     const actorYaw = finiteOr(actor.facingYawRad, 0);
     let threatYaw = finiteOr(threat.directionToThreatYawRad, NaN);
     if (!Number.isFinite(threatYaw)) {
-      const dx = finiteOr(threat.x, 0) - finiteOr(actor.x, 0);
-      const dz = finiteOr(threat.z, 0) - finiteOr(actor.z, 0);
-      threatYaw = Math.atan2(dx, dz);
+      threatYaw = Math.atan2(finiteOr(threat.x, 0) - finiteOr(actor.x, 0), finiteOr(threat.z, 0) - finiteOr(actor.z, 0));
     }
-    const relAngle = Math.abs(normalizeAngleRad(threatYaw - actorYaw));
-    if (relAngle > this.frontHalfAngleRad) {
+    if (Math.abs(normalizeAngleRad(threatYaw - actorYaw)) > this.frontHalfAngleRad) {
       out.autoGuardBlockedReason = 'outside_front_sector';
       return;
     }
@@ -159,9 +148,6 @@ export class TouchContextIntentResolver {
     out.autoGuardBlockedReason = 'none';
   }
 
-  /**
-   * 自动防御格挡命中通知（公平硬线 #4：仅开启受 forgivenessScale 增益的 GuardCounter 窗，绝不替玩家自动反击）。
-   */
   notifyAutoGuardBlockImpact(options = {}) {
     const staminaAfter = finiteOr(options.staminaAfter, 25);
     const scale = Math.max(0.5, Math.min(2.0, finiteOr(options.inputForgivenessScale, this._lastForgivenessScale)));
@@ -209,9 +195,6 @@ export class TouchContextIntentResolver {
     return Math.hypot(finiteOr(obj.x, 0) - finiteOr(actor?.x, 0), finiteOr(obj.z, 0) - finiteOr(actor?.z, 0));
   }
 
-  /**
-   * 推进单帧情境仲裁与自动防御评估（预分配零 GC 返回 this.out）。
-   */
   resolve(ctx = {}, deltaSeconds = 1 / 60) {
     const dt = Math.max(0, finiteOr(deltaSeconds, 0));
     const snap = ctx.inputSnapshot || null;
@@ -232,13 +215,16 @@ export class TouchContextIntentResolver {
     out.interruptsMovement = false;
     out.shortStepLunge = false;
     out.dodgeCancelableAt0Ms = true;
+    out.holdTargetFireActive = false;
+    out.unlocksTarget = false;
+    out.allowPassThroughInteract = true;
 
-    // 非触屏/关闭 smartContextAction 时保持纯原始主攻，绝不干预桌面端手感
     if (!assist?.smartContextAction) {
       out.intent = primaryTapped ? RESOLVED_INTENT_KINDS.PRIMARY_ATTACK : RESOLVED_INTENT_KINDS.NONE;
       hint.mode = out.autoGuardActive ? CONTEXT_HINT_MODES.GUARD : CONTEXT_HINT_MODES.ATTACK;
       hint.label = out.autoGuardActive ? '防御' : '攻击';
       hint.chargeRatio = finiteOr(snap?.primaryAttack?.chargeRatio, 0);
+      hint.allowPassThroughInteract = true;
       return out;
     }
 
@@ -248,6 +234,28 @@ export class TouchContextIntentResolver {
     const inCombatLockInteract = hasLocked || (bestEnemy !== null && enemyDist <= this.combatNoInteractRangeMeters);
     const hasMelee = actor.hasMeleeWeapon !== false;
     const hasRanged = Boolean(actor.hasRangedWeapon || actor.mechCannonsReady);
+
+    // 交战态严禁单钮穿透物体交互；非战斗态允许穿透拾取/开门
+    out.allowPassThroughInteract = !inCombatLockInteract;
+    hint.allowPassThroughInteract = out.allowPassThroughInteract;
+
+    // v1.2 摁住远处怪即刻触发远程/机甲双肩炮直射（不打断走位、绝不解锁当前锁定）
+    if (ctx.holdTargetFire === true && hasRanged) {
+      const fireTarget = (ctx.holdFireTarget && ctx.holdFireTarget.alive !== false) ? ctx.holdFireTarget : bestEnemy;
+      out.intent = actor.mechCannonsReady ? RESOLVED_INTENT_KINDS.MECH_CANNON_FIRE : RESOLVED_INTENT_KINDS.RANGED_HOLD_FIRE;
+      out.triggered = true;
+      out.holdTargetFireActive = true;
+      out.interruptsMovement = false;
+      out.unlocksTarget = false;
+      out.targetId = fireTarget?.id ?? 'distant_target';
+      if (fireTarget) {
+        out.autoFaceYawRad = Math.atan2(finiteOr(fireTarget.x, 0) - finiteOr(actor.x, 0), finiteOr(fireTarget.z, 0) - finiteOr(actor.z, 0));
+      }
+      hint.mode = CONTEXT_HINT_MODES.RANGED;
+      hint.label = actor.mechCannonsReady ? '肩炮直射' : '远程直射';
+      hint.chargeRatio = finiteOr(snap?.primaryAttack?.chargeRatio, 0);
+      return out;
+    }
 
     // 优先级 ①：处决 / 背刺（<= 4.0m）
     if (bestEnemy && (bestEnemy.executable || bestEnemy.backstabReady) && enemyDist <= this.executeRangeMeters) {
@@ -262,9 +270,16 @@ export class TouchContextIntentResolver {
       out.targetId = bestEnemy.id ?? 'target';
       out.autoFaceYawRad = Math.atan2(finiteOr(bestEnemy.x, 0) - finiteOr(actor.x, 0), finiteOr(bestEnemy.z, 0) - finiteOr(actor.z, 0));
       if (enemyDist <= this.meleeRangeMeters && hasMelee) {
-        out.intent = RESOLVED_INTENT_KINDS.MELEE_ATTACK;
-        hint.mode = CONTEXT_HINT_MODES.ATTACK;
-        hint.label = out.guardCounterWindowActive ? '防反' : '近战';
+        // v1.2 双持右手硬直期单击主钮自动派生左手补刀
+        if (actor.dualWielding === true && actor.rightHandInRecovery === true) {
+          out.intent = RESOLVED_INTENT_KINDS.LEFT_HAND_FOLLOWUP;
+          hint.mode = CONTEXT_HINT_MODES.ATTACK;
+          hint.label = '左手补刀';
+        } else {
+          out.intent = RESOLVED_INTENT_KINDS.MELEE_ATTACK;
+          hint.mode = CONTEXT_HINT_MODES.ATTACK;
+          hint.label = out.guardCounterWindowActive ? '防反' : '近战';
+        }
       } else if (hasRanged) {
         out.intent = RESOLVED_INTENT_KINDS.RANGED_OR_CANNON_FIRE;
         out.interruptsMovement = false;
@@ -285,11 +300,17 @@ export class TouchContextIntentResolver {
       hint.mode = CONTEXT_HINT_MODES.INTERACT;
       hint.label = ctx.nearestInteractable.label || '互动';
     }
-    // 优先级 ④：默认主攻
+    // 优先级 ④：默认主攻（含自由态双持右手硬直左手补刀）
     else {
-      out.intent = RESOLVED_INTENT_KINDS.PRIMARY_ATTACK;
-      hint.mode = hasRanged && !hasMelee ? CONTEXT_HINT_MODES.RANGED : CONTEXT_HINT_MODES.ATTACK;
-      hint.label = hint.mode === CONTEXT_HINT_MODES.RANGED ? '射击' : '攻击';
+      if (actor.dualWielding === true && actor.rightHandInRecovery === true && hasMelee) {
+        out.intent = RESOLVED_INTENT_KINDS.LEFT_HAND_FOLLOWUP;
+        hint.mode = CONTEXT_HINT_MODES.ATTACK;
+        hint.label = '左手补刀';
+      } else {
+        out.intent = RESOLVED_INTENT_KINDS.PRIMARY_ATTACK;
+        hint.mode = hasRanged && !hasMelee ? CONTEXT_HINT_MODES.RANGED : CONTEXT_HINT_MODES.ATTACK;
+        hint.label = hint.mode === CONTEXT_HINT_MODES.RANGED ? '射击' : '攻击';
+      }
     }
 
     if (out.autoGuardActive && !primaryTapped) {
@@ -306,6 +327,8 @@ export class TouchContextIntentResolver {
     this.out.guardCounterWindowActive = false;
     this.out.guardCounterRemainingSec = 0;
     this.out.guardBreakRequired = false;
+    this.out.holdTargetFireActive = false;
+    this.out.allowPassThroughInteract = true;
   }
 }
 

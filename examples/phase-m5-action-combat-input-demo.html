@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>Phase M5 · FTEngine v0.5.6.0 魂系分层动作混合 + 6层单向输入 + 单主钮触屏(?touchSim=1)与全平台自动防御</title>
+  <title>Phase M5 · FTEngine v0.5.7.0 废土科幻极简触屏 UI + 环境移动潜行 + 魂系分层动作与 6 层单向输入</title>
   <style>
     * { box-sizing: border-box; }
     html, body {
@@ -23,8 +23,8 @@
       box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
     }
     @media (max-width: 520px) {
-      #hud { top: 108px; padding: 8px 10px; font-size: 10.5px; line-height: 1.42; }
-      #hud h1 { font-size: 12px; }
+      #hud { top: 96px; padding: 8px 10px; font-size: 10.2px; line-height: 1.4; }
+      #hud h1 { font-size: 11.8px; }
     }
     #hud h1 {
       margin: 0 0 6px; font-size: 13px; color: #38bdf8;
@@ -70,7 +70,7 @@
   <div id="hud">
     <h1>
       <span id="hudTitle">Phase M5 · 魂系动作混合 + 6层单向输入</span>
-      <span class="pill">v0.5.6.0</span>
+      <span class="pill">v0.5.7.0</span>
     </h1>
     <div class="kv" id="hudTelemetry">正在初始化 FTAT v2 骨骼图集与 L2 动作/输入组件...</div>
   </div>
@@ -106,7 +106,7 @@
     } from '../animation/index.js';
     import { PlayerInputComponent } from '../input/index.js';
     import { createTouchSingleButtonOverlay } from '../ui/index.js';
-    import { createTouchContextIntentResolver } from '../world/index.js';
+    import { createTouchContextIntentResolver, createEnvironmentMobilityAssist } from '../world/index.js';
     import { convertSceneToFtPbr } from '../rendering/pbr/index.js';
     import { mountFtDevToolsDefault } from '../editor/index.js';
 
@@ -438,11 +438,13 @@
 
     const activeTouchInput = activeShot === 2 ? mechInput : knightInput;
     const intentResolver = createTouchContextIntentResolver();
+    const mobilityAssist = createEnvironmentMobilityAssist();
     const touchOverlay = createTouchSingleButtonOverlay({
       inputComponent: activeTouchInput,
       viewportWidth: vw,
       viewportHeight: vh,
       touchSimulated: touchSimMode,
+      showPotionSlot: true,
       safeInsets: { top: 0, right: 0, bottom: touchSimMode ? 12 : 0, left: 0 },
     });
     touchOverlay.mount();
@@ -450,7 +452,7 @@
       document.getElementById('quickBar').style.display = 'none';
     }
 
-    // 挂载非发布态常驻 FTEditor + FT Statistics（真采真报零空壳，直连 stat anim 与 input.TouchOverlay/AutoGuard）
+    // 挂载非发布态常驻 FTEditor + FT Statistics（真采真报零空壳，内置 <480px 竖排防叠角，直连 input.TouchOverlay/AutoGuard/AutoJump）
     const devTools = mountFtDevToolsDefault({
       container: document.body,
       renderer,
@@ -463,7 +465,7 @@
       initialDrawerOpen: false,
       initialAutoCollapsed: touchSimMode && vw < 500,
       initialStatView: 'anim',
-      statisticsTitle: 'FT Statistics · v0.5.6.0',
+      statisticsTitle: 'FT Statistics · v0.5.7.0',
       initialPbrState: { rainWetness: 0.14, interiorFloor: 0.26 },
     });
     devTools.statisticsOverlay.bindRenderer(renderer, scene, {
@@ -471,15 +473,6 @@
       getAnimStats: () => animSystem.getStats(),
     });
     devTools.execCommand('stat anim');
-    if (touchSimMode && vw < 500) {
-      const statPanel = document.querySelector('#ft-statistics-overlay') || Array.from(document.body.children).find((el) => el.textContent && el.textContent.includes('FT Statistics'));
-      if (statPanel && statPanel.style) {
-        statPanel.style.top = '44px';
-        statPanel.style.left = '12px';
-        statPanel.style.right = '12px';
-        statPanel.style.width = 'auto';
-      }
-    }
 
     const hudTitle = document.getElementById('hudTitle');
     const hudTelemetry = document.getElementById('hudTelemetry');
@@ -554,15 +547,6 @@
     document.getElementById('btnCannons').addEventListener('click', triggerMechDualCannonVolley);
     document.getElementById('btnStatAnim').addEventListener('click', () => {
       devTools.execCommand('stat anim');
-    if (touchSimMode && vw < 500) {
-      const statPanel = document.querySelector('#ft-statistics-overlay') || Array.from(document.body.children).find((el) => el.textContent && el.textContent.includes('FT Statistics'));
-      if (statPanel && statPanel.style) {
-        statPanel.style.top = '44px';
-        statPanel.style.left = '12px';
-        statPanel.style.right = '12px';
-        statPanel.style.width = 'auto';
-      }
-    }
     });
 
     applyCameraShot(activeShot);
@@ -635,36 +619,64 @@
       const mWirePct = (mechFtat.stats.savingsRatio * 100).toFixed(1);
 
       let touchIntent = null;
+      let mobilityOut = null;
       if (touchSimMode) {
         activeTouchInput.setTouchSimulated(true);
         touchOverlay.update(dt);
         if (activeShot === 2) {
           touchIntent = intentResolver.resolve({
             inputSnapshot: mechInput.snapshot,
+            holdTargetFire: true,
+            holdFireTarget: { id: 'boss_mech_distant', x: 3.6, z: 14.5, alive: true },
             actor: { x: 3.6, z: 0, facingYawRad: 0, stamina: 90, hasMeleeWeapon: true, hasRangedWeapon: true, mechCannonsReady: true, isIdle: false },
             lockedTarget: { id: 'boss_rat', x: 3.6, z: 7.2, alive: true },
           }, dt);
-          touchOverlay.setContextHint({ mode: touchIntent.contextHint.mode, label: touchIntent.contextHint.label, chargeRatio: 0.35 });
+          mobilityOut = mobilityAssist.evaluate({
+            inputSnapshot: mechInput.snapshot,
+            moveForwardMag: 0.82,
+            atJumpableLedge: true,
+            isAirborne: false,
+            inGrassVolume: false,
+          }, dt);
+          touchOverlay.setContextHint({
+            mode: touchIntent.contextHint.mode,
+            label: touchIntent.contextHint.label,
+            chargeRatio: 0.42,
+            allowPassThroughInteract: touchIntent.allowPassThroughInteract,
+          });
         } else {
           touchIntent = intentResolver.resolve({
             inputSnapshot: knightInput.snapshot,
-            actor: { x: -3.2, z: 0, facingYawRad: 0, stamina: 85, hasMeleeWeapon: true, hasRangedWeapon: false, isIdle: true },
+            actor: { x: -3.2, z: 0, facingYawRad: 0, stamina: 85, hasMeleeWeapon: true, hasRangedWeapon: false, dualWielding: true, rightHandInRecovery: true, isIdle: true },
             lockedTarget: { id: 'mutant_rat', x: -3.2, z: 2.4, alive: true },
             incomingThreat: { active: true, unblockable: false, directionToThreatYawRad: 0.25 },
           }, dt);
-          touchOverlay.setContextHint({ mode: touchIntent.contextHint.mode, label: touchIntent.contextHint.label, chargeRatio: 0.68 });
+          mobilityOut = mobilityAssist.evaluate({
+            inputSnapshot: knightInput.snapshot,
+            moveForwardMag: 0.0,
+            inGrassVolume: true,
+            isDetectedByEnemy: false,
+            isAttacking: false,
+            isSprinting: false,
+          }, dt);
+          touchOverlay.setContextHint({
+            mode: touchIntent.contextHint.mode,
+            label: touchIntent.contextHint.label,
+            chargeRatio: 0.68,
+            allowPassThroughInteract: touchIntent.allowPassThroughInteract,
+          });
         }
       }
 
-      if (touchSimMode && touchIntent) {
+      if (touchSimMode && touchIntent && mobilityOut) {
         const tState = touchOverlay.getState();
         const a = activeTouchInput.assist;
         const bp = touchOverlay.getBasePlateRect();
         hudTelemetry.innerHTML =
-          `<b>[布局形态]</b> <span class="hi">${tState.layoutMode}</span> (${vw}×${vh} · z=${tState.zIndex})\n` +
-          `<b>[AssistProfile]</b> smart:${a.smartContextAction ? 'ON' : 'OFF'} · autoGuard:${a.autoGuardOnIdle ? 'ON' : 'OFF'} · 宽容:${a.inputForgivenessScale.toFixed(2)}×\n` +
-          `<b>[L3 情境仲裁]</b> <span class="amber">${touchIntent.intent}</span> · 提示:${touchIntent.contextHint.label} · 自动防:${touchIntent.autoGuardActive ? 'ACTIVE' : 'READY'}\n` +
-          `<b>[固定底板]</b> ${bp.width}×${bp.height}px (${bp.left},${bp.top}) · 0重排 · FTATv2 -${activeShot === 2 ? mWirePct : kWirePct}%`;
+          `<b>[废土极简UI]</b> <span class="hi">${tState.layoutMode}</span> (${vw}×${vh} · SVG 0-emoji · z=${tState.zIndex})\n` +
+          `<b>[Assist 6项]</b> smart:${a.smartContextAction ? 'ON' : 'OFF'} · guard:${a.autoGuardOnIdle ? 'ON' : 'OFF'} · jump:${a.autoJumpOnLedge ? 'ON' : 'OFF'}\n` +
+          `<b>[L3 仲裁]</b> <span class="amber">${touchIntent.intent}</span> · 穿透:${touchIntent.allowPassThroughInteract ? 'ALLOW' : 'LOCK'} · 直射:${touchIntent.holdTargetFireActive ? 'ON' : 'IDLE'}\n` +
+          `<b>[环境移动]</b> 自动跳:${mobilityOut.autoJumpReason} · 草丛潜行:${mobilityOut.stealthCrouching ? 'STEALTH(0.35x)' : 'OFF'} · 底板:${bp.width}×${bp.height}`;
       } else if (activeShot === 2) {
         const mInp = mechInput.getTelemetry();
         hudTelemetry.innerHTML =
@@ -689,7 +701,18 @@
         activeShot,
         touchSimMode,
         touchOverlayState: touchOverlay.getState(),
-        touchIntent: touchIntent ? { intent: touchIntent.intent, autoGuardActive: touchIntent.autoGuardActive, hintMode: touchIntent.contextHint.mode } : null,
+        touchIntent: touchIntent ? {
+          intent: touchIntent.intent,
+          autoGuardActive: touchIntent.autoGuardActive,
+          hintMode: touchIntent.contextHint.mode,
+          holdTargetFireActive: touchIntent.holdTargetFireActive,
+          allowPassThroughInteract: touchIntent.allowPassThroughInteract,
+        } : null,
+        mobilityState: mobilityOut ? {
+          autoJumpEnabled: mobilityOut.autoJumpEnabled,
+          autoJumpReason: mobilityOut.autoJumpReason,
+          stealthCrouching: mobilityOut.stealthCrouching,
+        } : null,
         knightTelemetry: kt,
         mechTelemetry: mt,
         knightWireSavingsPct: Number(kWirePct),

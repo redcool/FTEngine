@@ -17,6 +17,6 @@
 | **`animation/`**（2 份） | • [魂系分层动作混合与BoneTexture压缩技术设计案.md](./animation/魂系分层动作混合与BoneTexture压缩技术设计案.md)（`DESIGN-ENG-ANIM-ACTION-001 v1.0`）<br>• [魂系第三人称摄影机与角色控制器技术设计案.md](./animation/魂系第三人称摄影机与角色控制器技术设计案.md) |
 | **`ai/`**（1 份） | • [AI调试区域Gizmos与零GC快照契约设计案.md](./ai/AI调试区域Gizmos与零GC快照契约设计案.md)（`DESIGN-ENG-AI-GIZMOS-001 v1.0`） |
 | **`world/`**（4 份） | • [Camera子域与SoulsCameraRig收敛设计案.md](./world/Camera子域与SoulsCameraRig收敛设计案.md)（`DESIGN-ENG-WORLD-CAMERA-001 v1.0`）<br>• [魂系第三人称摄影机细节需求与分阶段演进设计案.md](./world/魂系第三人称摄影机细节需求与分阶段演进设计案.md)（`DESIGN-ENG-WORLD-CAMERA-002 v2.1`）<br>• [FT通用Prefab预制体构件规范.md](./world/FT通用Prefab预制体构件规范.md)<br>• [FTStoryRuntime与FTEditor_Story标签页技术设计案.md](./world/FTStoryRuntime与FTEditor_Story标签页技术设计案.md) |
-| **`input/`**（1 份） | • [统一输入映射上下文与触发器系统设计案.md](./input/统一输入映射上下文与触发器系统设计案.md)（`DESIGN-ENG-INPUT-SYSTEM-001 v1.1`） |
+| **`input/`**（1 份） | • [统一输入映射上下文与触发器系统设计案.md](./input/统一输入映射上下文与触发器系统设计案.md)（`DESIGN-ENG-INPUT-SYSTEM-001 v1.2`） |
 | **`ui/`**（1 份） | • [2D_DOM与3D动态SDF恒定像素描边文字设计案.md](./ui/2D_DOM与3D动态SDF恒定像素描边文字设计案.md)（`DESIGN-ENG-UI-TEXT-001 v1.1`） |
 | **`editor/`**（2 份） | • [FTEditor_Phase1技术设计案.md](./editor/FTEditor_Phase1技术设计案.md)<br>• [FTEditor产品级全功能架构规划方案.md](./editor/FTEditor产品级全功能架构规划方案.md) |
