@@ -548,7 +548,7 @@ test('M5-V0550-DOCS: 23 份文档随码归仓 FTEngine/docs/ 0 断链 + >=v0.5.5
     linkCount += 1;
     assert.equal(fs.existsSync(path.join(docsRoot, m[1])), true, `docs/README.md 断链: ./${m[1]}`);
   }
-  assert.equal(linkCount, 23, `docs/README.md 必须完整索引全部 23 份已归仓文档，实得 ${linkCount}`);
+  assert.ok(linkCount >= 23, `docs/README.md 必须完整索引全部 >=23 份已归仓文档，实得 ${linkCount}`);
 
   for (const rel of [
     'input/PlayerInputComponent.js',

@@ -32,9 +32,15 @@ export function createFeelTuningInspectorPanel(options = {}) {
   const docObj = options.documentObj ?? (typeof document !== 'undefined' ? document : null);
   const presetStore = options.presetStore || createLocomotionFeelPresetStore(options.initialPresetId || FEEL_PRESET_IDS.TACTICAL_LYRA);
   const locomotionKernel = options.locomotionKernel || null;
+  const proceduralFeelSolver = options.proceduralFeelSolver || null;
   const cameraRig = options.cameraRig || null;
   const onExportJson = typeof options.onExportJson === 'function' ? options.onExportJson : null;
   const onPresetApplied = typeof options.onPresetApplied === 'function' ? options.onPresetApplied : null;
+  const featureFlags = {
+    enableLean: proceduralFeelSolver ? proceduralFeelSolver.enableLean !== false : true,
+    enableTurnInPlace: proceduralFeelSolver ? proceduralFeelSolver.enableTurnInPlace !== false : true,
+    enableProceduralFootIk: proceduralFeelSolver ? Boolean(proceduralFeelSolver.enableProceduralFootIk) : true,
+  };
 
   const isReleaseBlocked = Boolean(winObj && winObj.__FT_RELEASE_BUNDLE__ === true);
   let mounted = false;
@@ -43,6 +49,7 @@ export function createFeelTuningInspectorPanel(options = {}) {
   let exportBoxEl = null;
   let btnLyraEl = null;
   let btnSoulsEl = null;
+  const flagBtnRefs = new Map();
   const sliderRefs = new Map();
   const listenerBindings = [];
   let unsubscribeStore = null;
@@ -55,8 +62,20 @@ export function createFeelTuningInspectorPanel(options = {}) {
 
   function syncTargetsFromStore(preset) {
     locomotionKernel?.setPreset?.(preset);
+    proceduralFeelSolver?.setPreset?.(preset);
+    proceduralFeelSolver?.setFeatureFlags?.(featureFlags);
     cameraRig?.setFeelPreset?.(preset);
     onPresetApplied?.(preset);
+  }
+
+  function refreshFlagButtons() {
+    for (const [k, btn] of flagBtnRefs.entries()) {
+      const on = Boolean(featureFlags[k]);
+      btn.style.borderColor = on ? '#4FD1C5' : 'rgba(148,163,175,0.3)';
+      btn.style.color = on ? '#4FD1C5' : '#64748B';
+      btn.style.background = on ? 'rgba(79,209,197,0.14)' : 'rgba(18,22,27,0.65)';
+      btn.textContent = `${btn.getAttribute('data-label')}: ${on ? 'ON' : 'OFF'}`;
+    }
   }
 
   function refreshUiFromStore() {
@@ -132,6 +151,28 @@ export function createFeelTuningInspectorPanel(options = {}) {
     presetRow.appendChild(btnSoulsEl);
     rootEl.appendChild(presetRow);
 
+    const flagRow = docObj.createElement('div');
+    setStyles(flagRow, { display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '4px', marginBottom: '7px' });
+    const flagSpecs = [
+      ['enableLean', 'Lean'],
+      ['enableTurnInPlace', 'TurnIP'],
+      ['enableProceduralFootIk', 'FootIK'],
+    ];
+    for (const [fKey, fLab] of flagSpecs) {
+      const fb = docObj.createElement('button');
+      fb.type = 'button';
+      fb.setAttribute('data-label', fLab);
+      setStyles(fb, { padding: '3px 4px', borderRadius: '4px', cursor: 'pointer', fontSize: '9.5px', fontWeight: '700', border: '1px solid rgba(79,209,197,0.4)' });
+      addTrackedListener(fb, 'click', () => {
+        featureFlags[fKey] = !featureFlags[fKey];
+        proceduralFeelSolver?.setFeatureFlags?.(featureFlags);
+        refreshFlagButtons();
+      });
+      flagRow.appendChild(fb);
+      flagBtnRefs.set(fKey, fb);
+    }
+    rootEl.appendChild(flagRow);
+
     for (let i = 0; i < FEEL_SLIDER_SPECS.length; i += 1) {
       const spec = FEEL_SLIDER_SPECS[i];
       const row = docObj.createElement('div');
@@ -188,6 +229,7 @@ export function createFeelTuningInspectorPanel(options = {}) {
     });
     syncTargetsFromStore(presetStore.getActivePreset());
     refreshUiFromStore();
+    refreshFlagButtons();
     mounted = true;
     return true;
   }
@@ -206,6 +248,7 @@ export function createFeelTuningInspectorPanel(options = {}) {
     }
     listenerBindings.length = 0;
     sliderRefs.clear();
+    flagBtnRefs.clear();
     if (rootEl && rootEl.parentNode && typeof rootEl.parentNode.removeChild === 'function') {
       rootEl.parentNode.removeChild(rootEl);
     }

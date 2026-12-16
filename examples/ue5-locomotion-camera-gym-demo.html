@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>Phase N1+N2 · FTEngine v0.5.8.0 UE5 标杆手感练功房（Lyra / Souls 双预设热切 + 分轴Lag/ModeStack + 精简CMC）</title>
+  <title>Phase N3 · FTEngine v0.5.9.0 UE5 标杆手感练功房（主角动画四件套 + Two-Bone Foot IK + Lyra/Souls 双预设）</title>
   <style>
     * { box-sizing: border-box; }
     html, body {
@@ -66,7 +66,7 @@
   <div id="hud">
     <h1>
       <span id="hudTitle">UE5 标杆手感练功房 · Locomotion &amp; Camera Gym</span>
-      <span class="pill">v0.5.8.0</span>
+      <span class="pill">v0.5.9.0</span>
     </h1>
     <div class="kv" id="hudTelemetry">正在初始化 6 大标准实测区与 UE5 双预设核心...</div>
   </div>
@@ -74,9 +74,10 @@
   <div id="quickBar">
     <button id="btnLyra" class="active-cyan">1: Tactical · Lyra</button>
     <button id="btnSouls">2: Souls · Weighty</button>
-    <button id="btnZoneStairs">斜坡/6级25cm台阶</button>
-    <button id="btnZoneBoss">4m Boss 锁怪靶场</button>
-    <button id="btnZoneTrack">冲刺环道/180°折返</button>
+    <button id="btnZoneRampIk">30° 斜坡 Foot IK</button>
+    <button id="btnZoneStairs">6级25cm台阶</button>
+    <button id="btnZoneCurve">弯道 Lean + TurnIP</button>
+    <button id="btnZoneBoss">4m Boss 锁怪</button>
     <button id="btnTogglePanel">实时调参面板</button>
   </div>
 
@@ -87,6 +88,8 @@
       FEEL_PRESET_IDS,
       createLocomotionFeelPresetStore,
       createCharacterLocomotionFeelKernel,
+      createLocomotionProceduralFeelSolver,
+      applyHeroProceduralFeelToRig,
     } from '../animation/index.js';
     import { COLLISION_LAYERS, createAabbShape, createPhysicsWorld } from '../physics/index.js';
     import {
@@ -100,7 +103,8 @@
     } from '../editor/index.js';
 
     const params = new URLSearchParams(window.location.search);
-    const activeShot = params.get('shot') === '2' ? 2 : 1;
+    const shotParam = params.get('shot') || '1';
+    const activeShot = (shotParam === '2' || shotParam === 'leanTip') ? 2 : 1;
     const initPresetId = activeShot === 2 ? FEEL_PRESET_IDS.SOULS_WEIGHTY : FEEL_PRESET_IDS.TACTICAL_LYRA;
 
     const canvas = document.getElementById('stage');
@@ -276,19 +280,58 @@
     roofMesh.position.set(9.8, 2.45, -8.5);
     scene.add(roofMesh);
 
-    // ===== 主角可视化胶囊 + 物理脚底真值环 + 视觉 SmoothOffset 分离 =====
+    // ===== 主角两足机械人形骨架（展示 30° 斜坡 Two-Bone Foot IK + 骨盆下沉 + 弯道 Lean 脊柱倾斜）=====
     const playerVisual = new THREE.Group();
-    const pBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 0.92, 8, 16), new THREE.MeshStandardMaterial({ color: 0x7c93aa, roughness: 0.38, metalness: 0.45 }));
-    pBody.position.y = 0.94; pBody.castShadow = true;
-    const pVisor = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.12, 0.24), new THREE.MeshStandardMaterial({ color: 0x4fd1c5, roughness: 0.2, metalness: 0.6 }));
-    pVisor.position.set(0, 1.44, 0.24);
-    const pPack = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.56, 0.22), matBossAccent);
-    pPack.position.set(0, 1.12, -0.28);
-    playerVisual.add(pBody, pVisor, pPack);
+    const matHeroArmor = new THREE.MeshStandardMaterial({ color: 0x8ea4ba, roughness: 0.36, metalness: 0.34 });
+    const matHeroJoint = new THREE.MeshStandardMaterial({ color: 0xe5a23c, roughness: 0.32, metalness: 0.38 });
+    const matHeroFoot = new THREE.MeshStandardMaterial({ color: 0x4fd1c5, roughness: 0.28, metalness: 0.35 });
+
+    const heroHips = new THREE.Group();
+    heroHips.position.set(0, 0.94, 0);
+    const heroPelvis = new THREE.Group();
+    const pelvisBox = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.26), matHeroArmor);
+    heroPelvis.add(pelvisBox);
+    const heroSpine = new THREE.Group();
+    heroSpine.position.set(0, 0.12, 0);
+    const torsoMesh = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.52, 0.30), matHeroArmor);
+    torsoMesh.position.y = 0.28; torsoMesh.castShadow = true;
+    const packMesh = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.42, 0.18), matHeroJoint);
+    packMesh.position.set(0, 0.30, -0.22);
+    const headMesh = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 0.28), matHeroArmor);
+    headMesh.position.set(0, 0.72, 0); headMesh.castShadow = true;
+    const pVisor = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.09, 0.12), matHeroFoot);
+    pVisor.position.set(0, 0.73, 0.12);
+    heroSpine.add(torsoMesh, packMesh, headMesh, pVisor);
+    heroPelvis.add(heroSpine);
+    heroHips.add(heroPelvis);
+    playerVisual.add(heroHips);
     scene.add(playerVisual);
 
+    // 独立世界空间双腿 IK 骨架可视化（髋球 -> 大腿 -> 琥珀膝球 -> 小腿 -> 冷青足底踏板，精准还原 solveTwoBoneIk3D 结果）
+    function makeIkLegRig() {
+      const hipBall = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10), matHeroJoint);
+      const kneeBall = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10), matHeroJoint);
+      const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.055, 0.44, 10), matHeroArmor);
+      const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.048, 0.44, 10), matHeroArmor);
+      const footPlate = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.06, 0.28), matHeroFoot);
+      thigh.castShadow = true; shin.castShadow = true; footPlate.castShadow = true;
+      scene.add(hipBall, kneeBall, thigh, shin, footPlate);
+      return { hipBall, kneeBall, thigh, shin, footPlate };
+    }
+    const legL = makeIkLegRig();
+    const legR = makeIkLegRig();
+    const _vA = new THREE.Vector3(), _vB = new THREE.Vector3(), _vDir = new THREE.Vector3(), _vUp = new THREE.Vector3(0, 1, 0);
+    function syncLimbSegment(mesh, ax, ay, az, bx, by, bz) {
+      _vA.set(ax, ay, az); _vB.set(bx, by, bz);
+      _vDir.subVectors(_vB, _vA);
+      const len = Math.max(0.02, _vDir.length());
+      mesh.position.addVectors(_vA, _vB).multiplyScalar(0.5);
+      mesh.scale.set(1, len / 0.44, 1);
+      mesh.quaternion.setFromUnitVectors(_vUp, _vDir.divideScalar(len));
+    }
+
     const physFootRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.34, 0.44, 24),
+      new THREE.RingGeometry(0.38, 0.48, 24),
       new THREE.MeshBasicMaterial({ color: 0x34d399, side: THREE.DoubleSide })
     );
     physFootRing.rotation.x = -Math.PI / 2;
@@ -326,10 +369,20 @@
       return 0;
     }
 
-    // ===== 装配 UE5 双预设存储 + 精简 CMC 核 + 并轨 SoulsCameraRig =====
+    // ===== 装配 UE5 双预设存储 + 精简 CMC 核 + Phase N3 主角动画四件套 + 并轨 SoulsCameraRig =====
     const sgWorld = createSceneGraphWorld({ worldName: 'Ue5FeelGym' });
     const presetStore = createLocomotionFeelPresetStore(initPresetId);
     const locomotionKernel = createCharacterLocomotionFeelKernel({ presetId: initPresetId });
+    const proceduralFeelSolver = createLocomotionProceduralFeelSolver({
+      presetId: initPresetId,
+      enableLean: true,
+      enableTurnInPlace: true,
+      enableProceduralFootIk: true,
+    });
+    const crowdDummySolver = createLocomotionProceduralFeelSolver({
+      presetId: initPresetId,
+      enableProceduralFootIk: false, // 群怪严格 0 IK / 0 射线，保持 100% 纯 GPU FTAT v2
+    });
     const cameraRig = createSoulsCameraRig({
       physicsWorld,
       enableUe5Feel: true,
@@ -341,6 +394,7 @@
     const tuningPanel = createFeelTuningInspectorPanel({
       presetStore,
       locomotionKernel,
+      proceduralFeelSolver,
       cameraRig,
       initialOpen: activeShot === 2,
     });
@@ -357,26 +411,38 @@
       locomotionKernel,
       initialDrawerOpen: false,
       initialStatView: 'fps',
-      statisticsTitle: 'FT Statistics · v0.5.8.0',
+      statisticsTitle: 'FT Statistics · v0.5.9.0',
     });
     devTools.statisticsOverlay.bindRenderer(renderer, scene, {
       getTextureSlots: () => Math.max(pbrReport.maxTextureSlotsUsed || 0, 4),
     });
 
     // 状态变量
-    const playerPos = { x: 0, y: 0, z: 5.2 };
+    const playerPos = { x: ramp30.x, y: 0, z: ramp30.z };
     let prevGroundY = 0;
-    let demoZone = activeShot === 2 ? 'boss' : 'stairs';
+    let demoZone = activeShot === 2 ? 'curve' : 'rampIk';
     let manualUserActive = false;
     const heldKeys = new Set();
-    let bossLocked = activeShot === 2;
+    let bossLocked = false;
     const bossCandidate = [{ id: 'wasteland_boss_4m', position: { x: bossPos.x, y: 2.2, z: bossPos.z }, heightMeters: 4.0, alive: true }];
 
     function setupZone(zoneName) {
       demoZone = zoneName;
       manualUserActive = false;
       locomotionKernel.reset(Math.PI);
-      if (zoneName === 'stairs') {
+      proceduralFeelSolver.reset();
+      if (zoneName === 'rampIk') {
+        bossLocked = false;
+        cameraRig.releaseLockOn('zone_switch');
+        // 30° 暖琥珀斜坡中段侧向特写：左脚靠坡上、右脚靠坡下，清晰展示真 Two-Bone Foot IK 贴地与骨盆下沉
+        playerPos.x = ramp30.x; playerPos.z = ramp30.z + 0.1; playerPos.y = sampleGymGroundHeight(playerPos.x, playerPos.z);
+        prevGroundY = playerPos.y;
+        locomotionKernel.setState({ facingYawRad: Math.PI });
+        cameraRig.setOrbitAngles(Math.PI * 0.52, 0.18, true);
+        cameraRig.setDesiredDistance(3.4);
+        cameraRig.setCameraFeelMode(UE5_CAMERA_MODES.EXPLORATION, { instant: true });
+        cameraRig.resetLagToTarget(playerPos);
+      } else if (zoneName === 'stairs') {
         bossLocked = false;
         cameraRig.releaseLockOn('zone_switch');
         playerPos.x = 0.0; playerPos.z = 5.4; playerPos.y = sampleGymGroundHeight(playerPos.x, playerPos.z);
@@ -395,12 +461,13 @@
         cameraRig.acquireLockOn(bossCandidate);
         cameraRig.setCameraFeelMode(UE5_CAMERA_MODES.LOCK_ON, { instant: true });
       } else {
+        // curve：在开阔冲刺环道高速盘旋压弯 Lean（远离斜坡/台阶，完整呈现全身压弯倾斜身姿）
         bossLocked = false;
         cameraRig.releaseLockOn('zone_switch');
-        playerPos.x = -13.8; playerPos.z = -3.0; playerPos.y = 0;
+        playerPos.x = 1.5; playerPos.z = -9.2; playerPos.y = 0;
         prevGroundY = 0;
-        cameraRig.setOrbitAngles(0.5, 0.28, true);
-        cameraRig.setDesiredDistance(5.6);
+        cameraRig.setOrbitAngles(Math.PI + 0.35, 0.22, true);
+        cameraRig.setDesiredDistance(4.4);
         cameraRig.setCameraFeelMode(UE5_CAMERA_MODES.SPRINT, { instant: true });
         cameraRig.resetLagToTarget(playerPos);
       }
@@ -436,9 +503,10 @@
 
     btnLyra.addEventListener('click', () => presetStore.setPreset(FEEL_PRESET_IDS.TACTICAL_LYRA));
     btnSouls.addEventListener('click', () => presetStore.setPreset(FEEL_PRESET_IDS.SOULS_WEIGHTY));
+    document.getElementById('btnZoneRampIk').addEventListener('click', () => setupZone('rampIk'));
     document.getElementById('btnZoneStairs').addEventListener('click', () => setupZone('stairs'));
+    document.getElementById('btnZoneCurve').addEventListener('click', () => setupZone('curve'));
     document.getElementById('btnZoneBoss').addEventListener('click', () => setupZone('boss'));
-    document.getElementById('btnZoneTrack').addEventListener('click', () => setupZone('track'));
     document.getElementById('btnTogglePanel').addEventListener('click', () => tuningPanel.setVisible(!tuningPanel.visible));
 
     setupZone(demoZone);
@@ -462,21 +530,24 @@
         moveWorldZ = snap.forwardXZ.z * fwd + snap.rightXZ.z * right;
         sprinting = heldKeys.has('ShiftLeft');
         if (sprinting && !bossLocked) feelMode = UE5_CAMERA_MODES.SPRINT;
+      } else if (demoZone === 'rampIk') {
+        // 30° 斜坡站姿与缓慢登坡测试：突出左高右低真双骨 Foot IK 贴地与骨盆下沉
+        moveWorldX = 0;
+        moveWorldZ = 0;
       } else if (demoZone === 'stairs') {
-        // 自动往返登 6 级 25cm 连续台阶，实时展现 Step-Up visualMeshOffsetY 平滑抗抖
         const cycle = (simTime * 0.55) % 2.0;
         moveWorldZ = cycle < 1.15 ? -0.92 : 0.92;
         if (playerPos.z < -0.8) moveWorldZ = 0.92;
         if (playerPos.z > 5.4) moveWorldZ = -0.92;
       } else if (demoZone === 'boss') {
-        // 绕 4m 重装 Boss 8 向走位，展现 Souls Weighty 锁怪与俯仰曲线
         moveWorldX = Math.cos(simTime * 1.1) * 0.72;
         moveWorldZ = Math.sin(simTime * 0.8) * 0.25;
         feelMode = UE5_CAMERA_MODES.LOCK_ON;
       } else {
-        // 高速冲刺环道周期触发 180° Pivot 折返
-        const dirSign = Math.floor(simTime / 1.8) % 2 === 0 ? -1 : 1;
-        moveWorldZ = dirSign * 1.0;
+        // 弯道高速盘旋压弯 Lean（角速度稳定驱动脊柱倾身）
+        const ang = simTime * 1.85;
+        moveWorldX = Math.cos(ang);
+        moveWorldZ = Math.sin(ang);
         sprinting = true;
         feelMode = UE5_CAMERA_MODES.SPRINT;
       }
@@ -500,10 +571,6 @@
       playerPos.z = Math.max(-20, Math.min(20, playerPos.z + locOut.velZ * dt));
       playerPos.y = sampleGymGroundHeight(playerPos.x, playerPos.z);
 
-      playerVisual.position.set(playerPos.x, playerPos.y + locOut.visualMeshOffsetY, playerPos.z);
-      playerVisual.rotation.y = locOut.facingYawRad;
-      physFootRing.position.set(playerPos.x, playerPos.y + 0.02, playerPos.z);
-
       const inInterior = playerPos.x > 7.2 && playerPos.x < 12.2 && playerPos.z < -5.8 && playerPos.z > -11.2;
       if (inInterior) feelMode = UE5_CAMERA_MODES.INTERIOR_TIGHT;
 
@@ -517,27 +584,75 @@
         threeCamera: camera,
       });
 
+      const camYawRad = Math.atan2(pose.forwardXZ.x, pose.forwardXZ.z);
+      const strideCycle = Math.sin(simTime * 7.0) * Math.min(0.24, locOut.horizontalSpeed * 0.05);
+      const leftFootFwd = demoZone === 'rampIk' ? 0.26 : strideCycle;
+      const rightFootFwd = demoZone === 'rampIk' ? -0.26 : -strideCycle;
+
+      // 主角启用 Phase N3 四件套 + Two-Bone Foot IK；同时步进一个群怪实例实证 0 IK 开销
+      const procOut = proceduralFeelSolver.step({
+        locomotionOut: locOut,
+        cameraYawRad: camYawRad,
+        actorX: playerPos.x,
+        actorY: playerPos.y,
+        actorZ: playerPos.z,
+        leftFootForwardOffsetM: leftFootFwd,
+        rightFootForwardOffsetM: rightFootFwd,
+        groundHeightSampler: sampleGymGroundHeight,
+      }, dt);
+      const crowdOut = crowdDummySolver.step({
+        locomotionOut: locOut,
+        actorX: playerPos.x + 2,
+        actorY: playerPos.y,
+        actorZ: playerPos.z,
+        groundHeightSampler: sampleGymGroundHeight,
+      }, dt);
+
+      // 将 Phase N3 四件套无痛同步到角色骨架与双腿 IK 可视化
+      playerVisual.position.set(playerPos.x, playerPos.y + locOut.visualMeshOffsetY, playerPos.z);
+      playerVisual.rotation.y = locOut.facingYawRad + procOut.rootYawOffsetRad;
+      applyHeroProceduralFeelToRig({ hips: heroHips, pelvis: heroPelvis, spine: heroSpine }, procOut, 0.94);
+
+      const syncLegVisual = (legRig, foot) => {
+        legRig.hipBall.position.set(foot.hipX, foot.hipY, foot.hipZ);
+        legRig.kneeBall.position.set(foot.midX, foot.midY, foot.midZ);
+        syncLimbSegment(legRig.thigh, foot.hipX, foot.hipY, foot.hipZ, foot.midX, foot.midY, foot.midZ);
+        syncLimbSegment(legRig.shin, foot.midX, foot.midY, foot.midZ, foot.endX, foot.endY, foot.endZ);
+        legRig.footPlate.position.set(foot.endX, foot.endY - 0.03, foot.endZ);
+        legRig.footPlate.rotation.set(-foot.anklePitchRad, locOut.facingYawRad, 0);
+      };
+      if (procOut.footIk.ikActive) {
+        syncLegVisual(legL, procOut.footIk.leftFoot);
+        syncLegVisual(legR, procOut.footIk.rightFoot);
+      }
+      physFootRing.position.set(playerPos.x, playerPos.y + 0.02, playerPos.z);
+
       const feelState = cameraRig.getFeelState();
       const activeP = presetStore.getActivePreset();
-      hudTitle.textContent = demoZone === 'boss'
-        ? 'UE5 手感练功房 · Souls Weighty 4m Boss 锁怪'
-        : 'UE5 手感练功房 · Tactical Lyra 斜坡与 25cm 台阶';
+      const leanDeg = (procOut.leanRollRad * 180 / Math.PI).toFixed(1);
+      hudTitle.textContent = demoZone === 'rampIk'
+        ? 'UE5 手感练功房 · 30° 斜坡 Two-Bone Foot IK 特写'
+        : (demoZone === 'curve' ? 'UE5 手感练功房 · 弯道 Lean + TurnInPlace + 调参' : 'UE5 手感练功房 · Locomotion & Camera Gym');
       hudTelemetry.innerHTML =
         `<b>[当前预设]</b> <span class="${activeP.presetId === FEEL_PRESET_IDS.TACTICAL_LYRA ? 'cyan' : 'amber'}">${activeP.displayName}</span> (1/2 热切 · 0ms)\n` +
-        `<b>[精简 CMC]</b> 速度:${locOut.horizontalSpeed.toFixed(2)}m/s · 预测刹停:${locOut.predictedStopDistanceMeters.toFixed(2)}m · 事件:<span class="ok">${locOut.locomotionEvent}</span>\n` +
-        `<b>[台阶抗抖]</b> 物理Y:${playerPos.y.toFixed(2)}m · visualOffsetY:${locOut.visualMeshOffsetY.toFixed(3)}m · Pivot:${locOut.pivotActive ? 'ACTIVE' : 'READY'}\n` +
-        `<b>[UE5 相机]</b> Mode:<span class="cyan">${feelState.modeStack.activeMode}</span> · LagXZ:${feelState.axisLag.horizLagOffsetMeters.toFixed(3)}m · LagY:${feelState.axisLag.vertLagOffsetMeters.toFixed(3)}m\n` +
-        `<b>[投影臂长]</b> Arm:${pose.currentDistance.toFixed(2)}m · FOV:${pose.fovDegrees.toFixed(1)}° · 避障:${pose.isWallBlocked ? 'BLOCKED' : 'CLEAR'} · PBR:${pbrReport.convertedCount}`;
+        `<b>[速率/防滑]</b> PlayRate:<span class="ok">${procOut.playRate.toFixed(2)}×</span> · StopMatch:${procOut.distanceMatchActive ? procOut.stopMatchNormalizedTime.toFixed(2) : 'MOVE'} · 滑步误差:${procOut.footSlideErrorMeters.toFixed(3)}m\n` +
+        `<b>[倾身/转身]</b> LeanRoll:<span class="amber">${leanDeg}°</span> · Stride:${procOut.strideScale.toFixed(2)} · TurnIP:${procOut.turnInPlaceEvent} (${(procOut.rootYawOffsetRad * 57.3).toFixed(1)}°)\n` +
+        `<b>[Foot IK]</b> 主角:${procOut.footIk.ikActive ? 'ACTIVE' : 'OFF'} · 骨盆下沉:${procOut.footIk.pelvisDropY.toFixed(3)}m · 贴地误差:<span class="ok">${procOut.footIk.maxContactErrorMeters.toFixed(4)}m</span> · 群怪IK:${crowdOut.footIk.ikSolvedCountThisFrame}\n` +
+        `<b>[UE5 相机]</b> Mode:<span class="cyan">${feelState.modeStack.activeMode}</span> · Arm:${pose.currentDistance.toFixed(2)}m · FOV:${pose.fovDegrees.toFixed(1)}° · PBR:${pbrReport.convertedCount}`;
 
       window.__ue5GymState = {
         presetId: activeP.presetId,
         demoZone,
         panelVisible: tuningPanel.visible,
         horizontalSpeed: locOut.horizontalSpeed,
-        predictedStopDistanceMeters: locOut.predictedStopDistanceMeters,
-        visualMeshOffsetY: locOut.visualMeshOffsetY,
+        playRate: procOut.playRate,
+        leanRollDeg: Number(leanDeg),
+        turnInPlaceEvent: procOut.turnInPlaceEvent,
+        footIkActive: procOut.footIk.ikActive,
+        pelvisDropY: procOut.footIk.pelvisDropY,
+        maxContactErrorMeters: procOut.footIk.maxContactErrorMeters,
+        crowdIkSolvedCount: crowdOut.footIk.ikSolvedCountThisFrame,
         cameraMode: feelState.modeStack.activeMode,
-        horizLagOffsetMeters: feelState.axisLag.horizLagOffsetMeters,
         armDistance: pose.currentDistance,
         fovDegrees: pose.fovDegrees,
         stepCount: locOut.stepCount,
