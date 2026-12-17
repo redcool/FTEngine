@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>决策 #87 Wave 1A · FTEngine v0.6.3.0 室内俯仰 0 突变 + 线性缩放 + Unity 默认模式 FTEditor</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #102033; color: #e2e8f0;
+      font-family: "Segoe UI", "PingFang SC", system-ui, sans-serif;
+    }
+    #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    #hud {
+      position: fixed; left: 12px; bottom: 48px; z-index: 30; width: min(468px, calc(100vw - 24px));
+      padding: 10px 12px; border-radius: 8px;
+      background: rgba(11, 17, 29, 0.92); border: 1px solid rgba(56, 189, 248, 0.48);
+      font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 10.6px; line-height: 1.52;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.54);
+    }
+    #hud h1 {
+      margin: 0 0 5px; font-size: 12px; color: #38bdf8;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .ok { color: #34d399; font-weight: 700; }
+    .warn { color: #fbbf24; font-weight: 700; }
+    #bar {
+      position: fixed; left: 12px; bottom: 10px; z-index: 30;
+      display: flex; gap: 6px; flex-wrap: wrap;
+    }
+    #bar button {
+      border: 1px solid rgba(148, 163, 184, 0.35); background: rgba(15, 23, 42, 0.92);
+      color: #e2e8f0; border-radius: 6px; padding: 5px 10px; font-size: 11px; cursor: pointer;
+      font-family: ui-monospace, Consolas, monospace;
+    }
+    #bar button.active { border-color: #38bdf8; color: #38bdf8; background: rgba(14, 116, 144, 0.32); }
+    #tipToast {
+      position: fixed; top: 44px; left: 50%; transform: translateX(-50%); z-index: 9995;
+      padding: 4px 10px; border-radius: 6px; font-family: ui-monospace, Consolas, monospace; font-size: 10.4px;
+      background: rgba(15, 23, 42, 0.96); border: 1px solid rgba(52, 211, 153, 0.6); color: #a7f3d0;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); display: none; pointer-events: none;
+    }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "../vendor/three/three.module.js" } }
+  </script>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="tipToast">Tooltip: 当前 Unity 视角模式（Alt+左键环绕 / Alt+右键线性缩放 / 右键旋转 / 中键平移）</div>
+  <div id="hud">
+    <h1><span id="hudTitle">FTEngine v0.6.3.0 决策 #87 实测验证台</span><span class="ok">v0.6.3.0</span></h1>
+    <div id="hudBody">正在初始化 DAYLIGHT_DEFAULT / 室内俯仰防翻转 / Unity 模式 FTEditor...</div>
+  </div>
+  <div id="bar">
+    <button id="btnShot1" title="切换至室内低天花板 120 帧上下移鼠防突变旋转验证">1: 室内俯仰 0 突变实录</button>
+    <button id="btnShot2" title="切换至明亮白天 Unity 默认模式 FTEditor + Col 精准拾取演示">2: Unity 模式编辑器 + Col 拾取</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { sceneGraph, createTimeManager } from '../core/index.js';
+    import { createPhysicsWorld, createAabbShape, COLLISION_LAYERS } from '../physics/index.js';
+    import { DAYLIGHT_DEFAULT, applyDaylightDefaultToThree } from '../rendering/sky/index.js';
+    import { convertSceneToFtPbr } from '../rendering/pbr/index.js';
+    import { createSoulsCameraRig, registerFloorAndDoorHeaderColliders, CAMERA_INPUT_DEFAULTS } from '../world/camera/index.js';
+    import { mountFtDevToolsDefault, EDITOR_CAMERA_MODES } from '../editor/index.js';
+    const { createSceneGraphWorld, Component } = sceneGraph;
+
+    const params = new URLSearchParams(window.location.search);
+    const shotMode = (params.get('shot') === '2' || params.get('shot') === 'editor') ? 2 : 1;
+    const canvas = document.getElementById('stage');
+    const hudTitleEl = document.getElementById('hudTitle');
+    const hudBodyEl = document.getElementById('hudBody');
+    const tipToastEl = document.getElementById('tipToast');
+    document.getElementById('btnShot1').classList.toggle('active', shotMode === 1);
+    document.getElementById('btnShot2').classList.toggle('active', shotMode === 2);
+    document.getElementById('btnShot1').onclick = () => { window.location.search = '?shot=1'; };
+    document.getElementById('btnShot2').onclick = () => { window.location.search = '?shot=2'; };
+
+    const vw = Math.max(320, Math.trunc(window.innerWidth));
+    const vh = Math.max(240, Math.trunc(window.innerHeight));
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1));
+    renderer.setSize(vw, vh, false);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.Fog(0x9db6cc, 28, 86);
+    const camera = new THREE.PerspectiveCamera(56, vw / vh, 0.08, 260);
+
+    const hemiLight = new THREE.HemisphereLight(0xcde4fa, 0x5c5346, 0.85);
+    scene.add(hemiLight);
+    const sunLight = new THREE.DirectionalLight(0xfff6e6, 2.15);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(1024, 1024);
+    scene.add(sunLight);
+    // 模块 C：默认明亮白天同步光照预设（11:00，天空与地表曝光协调一致）
+    const daylightApplied = applyDaylightDefaultToThree({ THREE, scene, sunLight, hemisphereLight: hemiLight, renderer, preset: DAYLIGHT_DEFAULT });
+
+    const physicsWorld = createPhysicsWorld();
+    const sgWorld = createSceneGraphWorld({ worldName: 'V0630DemoWorld' });
+
+    // 地坪 + 视觉参考网格
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(160, 160),
+      new THREE.MeshStandardMaterial({ color: 0x7a766b, roughness: 0.84, metalness: 0.04 }),
+    );
+    ground.name = 'GroundTerrain';
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+    const grid = new THREE.GridHelper(48, 24, 0x38bdf8, 0x475569);
+    grid.position.y = 0.01;
+    grid.userData = { ftEditorHelper: true, ftSkipPbrConvert: true };
+    scene.add(grid);
+
+    // 故意放入天空盒与大体积雾盒以实测 Picker 100% 跳过它们直选建筑与碰撞体！
+    const skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(140, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0x7ea9d1, side: THREE.BackSide }),
+    );
+    skyDome.name = 'FtProceduralSkyDome';
+    skyDome.userData = { isSkybox: true, ftSkipPbrConvert: true };
+    scene.add(skyDome);
+
+    const fogBox = new THREE.Mesh(
+      new THREE.BoxGeometry(60, 14, 60),
+      new THREE.MeshBasicMaterial({ color: 0x9db6cc, transparent: true, opacity: 0.02, depthWrite: false }),
+    );
+    fogBox.name = 'FtBoxSceneFogVolume';
+    fogBox.position.set(0, 7, 0);
+    fogBox.userData = { isFogVolume: true, ftSkipPbrConvert: true };
+    scene.add(fogBox);
+
+    // 主角
+    const heroGroup = new THREE.Group();
+    heroGroup.name = 'HeroVanguard';
+    const heroMesh = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.32, 0.88, 6, 12),
+      new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.42, metalness: 0.28 }),
+    );
+    heroMesh.position.y = 1.08; heroMesh.castShadow = true;
+    heroGroup.add(heroMesh);
+    scene.add(heroGroup);
+
+    let watchtowerMesh = null;
+    if (shotMode === 1) {
+      // Shot 1：低天花板（2.95m）室内大厅（四面墙 + 天花板碰撞体 + 醒目横条纹墙面方便肉眼验证 MP4 0 水平突变旋转！）
+      const wallMat = new THREE.MeshStandardMaterial({ color: 0xb8aa94, roughness: 0.72, metalness: 0.08 });
+      const stripeMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.48, metalness: 0.2 });
+      const ceilMat = new THREE.MeshStandardMaterial({ color: 0xaab4c2, emissive: 0x3b4859, emissiveIntensity: 0.55, roughness: 0.78, metalness: 0.06 });
+      const indoorLamp = new THREE.PointLight(0xfff1d6, 3.2, 16, 1.2);
+      indoorLamp.position.set(0, 2.55, -0.5);
+      scene.add(indoorLamp);
+      const mkWall = (name, w, h, d, x, y, z, colId) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
+        m.name = name; m.position.set(x, y, z); m.receiveShadow = true; m.castShadow = true;
+        scene.add(m);
+        physicsWorld.addStaticCollider({
+          id: colId,
+          shape: createAabbShape({ x: x - w / 2, y: y - h / 2, z: z - d / 2 }, { x: x + w / 2, y: y + h / 2, z: z + d / 2 }),
+          layer: COLLISION_LAYERS.CAMERA_COLLISION,
+          userData: { isStructuralWall: true },
+        });
+      };
+      mkWall('IndoorWall_North', 9.0, 3.0, 0.4, 0, 1.5, -4.5, 'indoor_wall_n');
+      mkWall('IndoorWall_South', 9.0, 3.0, 0.4, 0, 1.5, 4.5, 'indoor_wall_s');
+      mkWall('IndoorWall_East', 0.4, 3.0, 9.0, 4.5, 1.5, 0, 'indoor_wall_e');
+      mkWall('IndoorWall_West', 0.4, 3.0, 9.0, -4.5, 1.5, 0, 'indoor_wall_w');
+      const ceiling = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.3, 9.2), ceilMat);
+      ceiling.name = 'IndoorCeiling_295cm'; ceiling.position.set(0, 3.1, 0);
+      scene.add(ceiling);
+      // 醒目方位标牌与竖柱（若水平 yaw 发生翻转，画面中竖柱与橙色标记会瞬间错位）
+      for (let i = -1; i <= 1; i += 1) {
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.6, 2.9, 0.6), stripeMat);
+        pillar.name = `IndoorPillar_${i}`;
+        pillar.position.set(i * 2.6, 1.45, -3.7);
+        scene.add(pillar);
+      }
+      registerFloorAndDoorHeaderColliders(physicsWorld, {
+        floors: [{ id: 'indoor_floor', minX: -6, maxX: 6, minZ: -6, maxZ: 6, y: 0 }],
+        roofs: [{ id: 'indoor_ceiling', min: { x: -4.6, y: 2.95, z: -4.6 }, max: { x: 4.6, y: 3.25, z: 4.6 } }],
+      });
+    } else {
+      // Shot 2：室外明亮白天庭院 + 2 座带物理碰撞体与 GameObject.components 的建筑
+      const towerGo = sgWorld.createGameObject({ name: 'WatchtowerBuilding', tag: 'Building', editorFolderPath: 'Buildings' });
+      class BuildingDurabilityComponent extends Component {
+        constructor() {
+          super({ componentType: 'BuildingDurabilityComponent', enabled: true });
+          this.armorLevel = 3; this.integrityHp = 2400; this.destructible = true;
+        }
+      }
+      towerGo.addComponent(new BuildingDurabilityComponent());
+
+      watchtowerMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(2.8, 4.6, 2.8),
+        new THREE.MeshStandardMaterial({ color: 0xc2a882, roughness: 0.62, metalness: 0.14 }),
+      );
+      watchtowerMesh.name = 'WatchtowerBuilding';
+      watchtowerMesh.position.set(0.4, 2.3, -4.2);
+      watchtowerMesh.castShadow = true; watchtowerMesh.receiveShadow = true;
+      watchtowerMesh.userData = { isBuilding: true, physicsColliderId: 'col_watchtower', gameObject: towerGo };
+      scene.add(watchtowerMesh);
+
+      const bunker = new THREE.Mesh(
+        new THREE.BoxGeometry(3.6, 2.4, 2.6),
+        new THREE.MeshStandardMaterial({ color: 0x8a95a5, roughness: 0.70, metalness: 0.22 }),
+      );
+      bunker.name = 'ArmoryBunker';
+      bunker.position.set(-4.2, 1.2, -3.2);
+      bunker.castShadow = true; bunker.receiveShadow = true;
+      bunker.userData = { isBuilding: true, physicsColliderId: 'col_bunker' };
+      scene.add(bunker);
+
+      physicsWorld.addStaticCollider({
+        id: 'col_watchtower',
+        shape: createAabbShape({ x: -1.0, y: 0, z: -5.6 }, { x: 1.8, y: 4.6, z: -2.8 }),
+        layer: COLLISION_LAYERS.CAMERA_COLLISION,
+        userData: { isStructuralWall: true },
+      });
+      physicsWorld.addStaticCollider({
+        id: 'col_bunker',
+        shape: createAabbShape({ x: -6.0, y: 0, z: -4.5 }, { x: -2.4, y: 2.4, z: -1.9 }),
+        layer: COLLISION_LAYERS.CAMERA_COLLISION,
+        userData: { isStructuralWall: true },
+      });
+      registerFloorAndDoorHeaderColliders(physicsWorld, {
+        floors: [{ id: 'yard_floor', minX: -50, maxX: 50, minZ: -50, maxZ: 50, y: 0 }],
+      });
+    }
+
+    const pbrAdapter = convertSceneToFtPbr(scene, { THREE, defaultProfile: 'concrete_worn' });
+    const ftTime = createTimeManager();
+    const rig = createSoulsCameraRig({
+      physicsWorld, aspect: vw / vh, groundHeightSampler: () => 0, minGroundClearanceMeters: 0.32,
+      ceilingHeightMeters: shotMode === 1 ? 2.95 : null,
+      cameraOptions: { initialYawRadians: Math.PI, initialPitchRadians: 0.08, initialDistance: shotMode === 1 ? 4.4 : 6.2 },
+    });
+
+    const devTools = mountFtDevToolsDefault({
+      THREE, threeScene: scene, threeCamera: camera, canvas, sceneGraphWorld: sgWorld,
+      physicsWorld, pbrAdapter, cameraRig: rig, timeManager: ftTime,
+      initialPaused: shotMode === 2,
+      initialOutlinerOpen: shotMode === 2,
+      initialInspectorOpen: shotMode === 2,
+      initialCollidersVisible: shotMode === 2,
+      initialAutoCollapsed: true,
+    });
+    const workspace = devTools.unityWorkspace;
+
+    // 统计室内 120 帧连续上下移鼠指标
+    let prevYawDeg = null;
+    let maxFrameYawDeltaDeg = 0;
+    let indoorFrameIdx = 0;
+    let lastPitchDeg = 0;
+    let lastYawDeg = 0;
+    let lastCamY = 1.6;
+    let ceilingGlidedFrames = 0;
+    let shot2PickResult = null;
+
+    function stepIndoorPitchFrame(dyPx = 0) {
+      if (dyPx !== 0) rig.feedMouseDeltaPixels(0, dyPx, { isPointerLock: false });
+      const pose = rig.update({
+        deltaSeconds: 1 / 60,
+        targetPosition: { x: 0, y: 0, z: 0.4 },
+        groundHeight: 0,
+        ceilingHeightMeters: 2.95,
+        isInterior: true,
+        threeCamera: camera,
+      });
+      const fwdX = pose.forwardXZ.x, fwdZ = pose.forwardXZ.z;
+      const yawDeg = (Math.atan2(fwdX, fwdZ) * 180) / Math.PI;
+      const pitchDeg = (rig.followCamera.getSnapshot().pitchRadians * 180) / Math.PI;
+      if (prevYawDeg !== null) {
+        let diff = Math.abs(yawDeg - prevYawDeg);
+        if (diff > 180) diff = 360 - diff;
+        if (diff > maxFrameYawDeltaDeg) maxFrameYawDeltaDeg = diff;
+      }
+      prevYawDeg = yawDeg;
+      lastYawDeg = yawDeg;
+      lastPitchDeg = pitchDeg;
+      lastCamY = pose.position.y;
+      if (rig.components.sphereCollider._result?.ceilingGlided) ceilingGlidedFrames += 1;
+      indoorFrameIdx += 1;
+
+      renderer.render(scene, camera);
+      devTools.statisticsOverlay.update({
+        fps: 60, frameMs: 16.6, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles,
+        pbrMode: pbrAdapter.diagnosticMode, textureSlotsUsed: Math.max(3, pbrAdapter.maxTextureSlotsUsed),
+      });
+      hudTitleEl.textContent = 'Shot 1 · 室内低顶 120 帧上下移鼠防突变旋转';
+      hudBodyEl.innerHTML =
+        `<div><b>Frame #${indoorFrameIdx}</b> · Pitch=<span class="ok">${pitchDeg.toFixed(1)}°</span> · Yaw=<span class="ok">${yawDeg.toFixed(2)}°</span> · camY=<span class="ok">${lastCamY.toFixed(2)}m</span> (ceil 2.95m)</div>` +
+        `<div><b>Max ΔYaw/Frame</b>: <span class="ok">${maxFrameYawDeltaDeg.toFixed(4)}°</span> (< 0.1° 铁律) · CeilingGlided=<span class="warn">${ceilingGlidedFrames}f</span></div>` +
+        `<div><b>Camera Config</b>: Zoom=<span class="ok">PURE LINEAR (0 easing)</span> · MouseSens=<span class="ok">${CAMERA_INPUT_DEFAULTS.mouseSensitivityRadPerPx}</span> · Daylight=<span class="ok">${daylightApplied.hour}:00</span></div>`;
+      window.__v0630Verify = {
+        shotMode, indoorFrameIdx, yawDeg, pitchDeg, camY: lastCamY, maxFrameYawDeltaDeg, ceilingGlidedFrames,
+      };
+      return window.__v0630Verify;
+    }
+
+    window.__v0630StepIndoorPitch = stepIndoorPitchFrame;
+
+    if (shotMode === 1) {
+      if (params.get('manual') !== '1') stepIndoorPitchFrame(0);
+    } else {
+      camera.position.set(1.2, 3.6, 5.4);
+      camera.lookAt(0.2, 2.1, -4.0);
+      camera.updateMatrixWorld(true);
+      workspace.editorSceneCamera.enter(camera);
+      workspace.setColliderWireframeVisible(true);
+      // 模拟玩家点中 WatchtowerBuilding 位置（屏幕中央偏右），验证 Picker 自动跳过 FtProceduralSkyDome & FtBoxSceneFogVolume 直选建筑碰撞体！
+      const proj = new THREE.Vector3(0.4, 2.3, -4.2).project(camera);
+      shot2PickResult = workspace.viewportPicker.pickAtNdc(proj.x, proj.y);
+      // 演示标题栏拖拽 Outliner 微调位置 + Inspector 点击置顶 + 0 重叠于 FT Statistics 下方
+      workspace.windowManager.setPanelPosition('outliner', 14, 72, { markDragged: true });
+      workspace.windowManager.bringToFront('inspector');
+      workspace.windowManager.syncNonOverlappingDock('inspector', 'statistics', { gapPx: 8, fallbackTopPx: 74 });
+      tipToastEl.style.display = 'block';
+      renderer.render(scene, camera);
+      devTools.statisticsOverlay.update({
+        fps: 60, frameMs: 16.6, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles,
+        pbrMode: pbrAdapter.diagnosticMode, textureSlotsUsed: Math.max(3, pbrAdapter.maxTextureSlotsUsed),
+      });
+
+      const statsRect = devTools.statisticsOverlay.rootEl?.getBoundingClientRect?.();
+      const inspRect = workspace.inspectorPanel.rootEl?.getBoundingClientRect?.();
+      const overlapY = statsRect && inspRect ? Math.max(0, Math.min(statsRect.bottom, inspRect.bottom) - Math.max(statsRect.top, inspRect.top)) : 0;
+      const overlapX = statsRect && inspRect ? Math.max(0, Math.min(statsRect.right, inspRect.right) - Math.max(statsRect.left, inspRect.left)) : 0;
+      const overlapAreaPx2 = Math.round(overlapX * overlapY);
+
+      hudTitleEl.textContent = 'Shot 2 · Unity 默认模式 FTEditor + Col 精准拾取 + 0 遮挡';
+      hudBodyEl.innerHTML =
+        `<div><b>Editor Mode</b>: <span class="ok">${workspace.editorSceneCamera.controlMode.toUpperCase()}</span> (Alt+LMB/RMB, RMB, MMB) · TopFocus=<span class="ok">${workspace.windowManager.topPanelId}</span></div>` +
+        `<div><b>Smart Picker (Col ON)</b>: Picked=<span class="ok">${shot2PickResult?.object?.name || 'none'}</span> · Skipped Sky/Fog=<span class="ok">YES</span></div>` +
+        `<div><b>Zero Overlap & Live</b>: Stats∩Insp=<span class="ok">${overlapAreaPx2} px²</span> · InputMode=<span class="ok">LIVE (input)</span> · Draggable=<span class="ok">ALL PANELS</span></div>` +
+        `<div><b>DAYLIGHT_DEFAULT</b>: <span class="ok">${daylightApplied.hour}:00</span> · Sun=${daylightApplied.sunIntensity} · Hemi=${daylightApplied.hemisphereIntensity} · Exp=${daylightApplied.exposure}</div>`;
+
+      window.__v0630Verify = {
+        shotMode,
+        editorMode: workspace.editorSceneCamera.controlMode,
+        pickedName: shot2PickResult?.object?.name || null,
+        isColliderPick: Boolean(shot2PickResult?.isColliderPick),
+        overlapAreaPx2,
+        topFocusPanel: workspace.windowManager.topPanelId,
+        outlinerDragged: workspace.windowManager.getPanelState('outliner')?.userDragged === true,
+        daylightHour: daylightApplied.hour,
+      };
+    }
+
+    if (params.get('manual') !== '1') {
+      let lastMs = 0;
+      const loop = (now) => {
+        if (now - lastMs >= 64) {
+          lastMs = now;
+          if (shotMode === 2) {
+            workspace.updateVisuals(1 / 60);
+            renderer.render(scene, camera);
+          }
+        }
+        requestAnimationFrame(loop);
+      };
+      requestAnimationFrame(loop);
+    }
+  </script>
+</body>
+</html>

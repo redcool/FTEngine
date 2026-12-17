@@ -392,8 +392,8 @@ export function createSoulsCameraRig({
     const lookDx = tmpLookAt.x - tmpCamPos.x;
     const lookDz = tmpLookAt.z - tmpCamPos.z;
     const lookH = Math.hypot(lookDx, lookDz);
-    const fwdX = lookH > 1e-5 ? lookDx / lookH : kin.forwardDirectionXZ.x;
-    const fwdZ = lookH > 1e-5 ? lookDz / lookH : kin.forwardDirectionXZ.z;
+    const fwdX = lookH > 0.22 ? lookDx / lookH : kin.forwardDirectionXZ.x;
+    const fwdZ = lookH > 0.22 ? lookDz / lookH : kin.forwardDirectionXZ.z;
     const rightX = -fwdZ;
     const rightZ = fwdX;
 

@@ -248,7 +248,7 @@ export class CameraTargetPipelineComponent extends Component {
     // 不锁怪：仅 2 号角色 + 3 号玩家输入支点（0 多余强制自动化）
     if (!this.isLockedOn) {
       const yaw = sanitizeFinite(freeYawRad, 0);
-      const pitch = clampScalar(sanitizeFinite(freePitchRad, 0.28), -0.58, 1.32);
+      const pitch = clampScalar(sanitizeFinite(freePitchRad, 0.28), -1.1345, 1.309);
       const cosP = Math.cos(pitch);
       out.lockOnActive = false; out.targetId = null; out.singularityFrozen = false;
       out.softCorridorHoldActive = false; out.softCorridorYawErrorDeg = 0; out.occlusionGraceSeconds = 0;

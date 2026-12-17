@@ -25,6 +25,7 @@ export function createObjectInspectorPanel({
   let visible = Boolean(initialVisible);
   let selectedObject = null;
   let rootEl = null;
+  let headerEl = null;
   let bodyEl = null;
   let titleEl = null;
   let mounted = false;
@@ -72,7 +73,9 @@ export function createObjectInspectorPanel({
       inp.type = 'number'; inp.step = String(step); inp.value = Number(vals[i]).toFixed(2);
       inp.setAttribute('data-ft-inspector-field', `${prefix}.${axes[i]}`);
       Object.assign(inp.style, INPUT_BASE_STYLE, { width: '100%', boxSizing: 'border-box', color: colors[i], padding: '2px 4px' });
-      inp.addEventListener('change', () => emitChange(`${prefix}.${axes[i]}`, Number(inp.value)));
+      const syncAxis = () => { const v = Number(inp.value); if (Number.isFinite(v)) emitChange(`${prefix}.${axes[i]}`, v); };
+      inp.addEventListener('input', syncAxis);
+      inp.addEventListener('change', syncAxis);
       wrap.appendChild(inp);
     }
     addRow(labelText, wrap);
@@ -116,6 +119,7 @@ export function createObjectInspectorPanel({
       abBtn.type = 'button';
       const isStd = pbrAdapter?.diagnosticMode === 'standard';
       abBtn.textContent = isStd ? '切回 FT_PBR 主力' : 'AB 对比 Standard';
+      abBtn.title = '一键切换 FT_PBR 与原生 MeshStandardMaterial 对比光照与质感';
       Object.assign(abBtn.style, {
         padding: '3px 8px', borderRadius: '4px', cursor: 'pointer', fontSize: '10.2px',
         background: isStd ? 'rgba(245,158,11,0.22)' : 'rgba(52,211,153,0.18)',
@@ -180,6 +184,7 @@ export function createObjectInspectorPanel({
       Object.assign(head.style, { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', cursor: 'pointer' });
       const titleBtn = documentObj.createElement('span');
       titleBtn.textContent = `${isCollapsed ? '▸' : '▾'} ${comp.name}`;
+      titleBtn.title = `点击展开/折叠 ${comp.name} 组件属性`;
       Object.assign(titleBtn.style, { color: '#fde68a', fontWeight: '700', fontSize: '10.4px', flex: '1' });
       titleBtn.addEventListener('click', () => {
         if (collapsedComponents.has(cKey)) collapsedComponents.delete(cKey);
@@ -213,7 +218,12 @@ export function createObjectInspectorPanel({
             inp.value = fld.kind === 'number' ? Number(fld.value).toFixed(3).replace(/\.?0+$/, '') : String(fld.value);
             inp.setAttribute('data-ft-inspector-field', fPath);
             Object.assign(inp.style, INPUT_BASE_STYLE, { width: fld.kind === 'number' ? '92px' : '156px' });
-            inp.addEventListener('change', () => emitChange(fPath, fld.kind === 'number' ? Number(inp.value) : inp.value));
+            const applyVal = () => {
+              const v = fld.kind === 'number' ? Number(inp.value) : inp.value;
+              if (fld.kind !== 'number' || Number.isFinite(v)) emitChange(fPath, v);
+            };
+            inp.addEventListener('input', applyVal);
+            inp.addEventListener('change', applyVal);
             addRow(fld.label, inp);
           }
         }
@@ -243,14 +253,14 @@ export function createObjectInspectorPanel({
     nameInp.type = 'text'; nameInp.value = snap.identity.name;
     nameInp.setAttribute('data-ft-inspector-field', 'name');
     Object.assign(nameInp.style, INPUT_BASE_STYLE, { flex: '1', maxWidth: '198px' });
-    nameInp.addEventListener('change', () => emitChange('name', nameInp.value));
+    nameInp.addEventListener('input', () => emitChange('name', nameInp.value));
     addRow('Name', nameInp);
     addInfoRow('UUID', snap.identity.uuid.slice(0, 18), '#64748b');
     addCheckbox('Visible', 'visible', snap.identity.visible);
     const layerInp = documentObj.createElement('input');
     layerInp.type = 'number'; layerInp.value = String(snap.identity.layerMask);
     Object.assign(layerInp.style, INPUT_BASE_STYLE, { width: '76px' });
-    layerInp.addEventListener('change', () => emitChange('layerMask', Number(layerInp.value)));
+    layerInp.addEventListener('input', () => { const v = Number(layerInp.value); if (Number.isFinite(v)) emitChange('layerMask', v); });
     addRow('Layer Mask', layerInp);
 
     addSection('Transform (Live 3D Sync)', '#f59e0b');
@@ -303,6 +313,8 @@ export function createObjectInspectorPanel({
     });
 
     const header = documentObj.createElement('div');
+    headerEl = header;
+    header.title = '按住标题栏拖拽移动 Object Inspector（点击面板置顶）';
     Object.assign(header.style, {
       display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px',
       padding: '6px 9px', background: 'rgba(15, 23, 42, 0.96)',
@@ -314,6 +326,7 @@ export function createObjectInspectorPanel({
 
     const closeBtn = documentObj.createElement('button');
     closeBtn.type = 'button'; closeBtn.textContent = '✕';
+    closeBtn.title = '隐藏属性检视面板';
     Object.assign(closeBtn.style, {
       border: '1px solid rgba(148,163,184,0.28)', background: 'rgba(30,41,59,0.85)',
       color: '#cbd5e1', borderRadius: '4px', cursor: 'pointer', fontSize: '10px', padding: '1px 5px',
@@ -335,7 +348,7 @@ export function createObjectInspectorPanel({
   function unmount() {
     if (!mounted) return;
     if (rootEl && rootEl.parentNode) rootEl.parentNode.removeChild(rootEl);
-    rootEl = null; bodyEl = null; titleEl = null;
+    rootEl = null; headerEl = null; bodyEl = null; titleEl = null;
     mounted = false;
   }
 
@@ -349,6 +362,8 @@ export function createObjectInspectorPanel({
   return {
     get mounted() { return mounted; },
     get visible() { return visible; },
+    get rootEl() { return rootEl; },
+    get headerEl() { return headerEl; },
     get selectedObject() { return selectedObject; },
     setVisible, setSelectedObject, refresh, mount, unmount, dispose,
   };

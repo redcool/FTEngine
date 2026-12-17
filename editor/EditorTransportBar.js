@@ -15,12 +15,14 @@ export function createEditorTransportBar({
   initialOutlinerOpen = true,
   initialInspectorOpen = true,
   initialPickMode = false,
+  initialCameraControlMode = 'unity',
   onPauseChange = null,
   onStepFrame = null,
   onToggleColliders = null,
   onToggleOutliner = null,
   onToggleInspector = null,
   onTogglePickMode = null,
+  onCameraControlModeChange = null,
 } = {}) {
   const stepDt = Number.isFinite(Number(fixedStepSeconds)) && Number(fixedStepSeconds) > 0
     ? Number(fixedStepSeconds)
@@ -34,6 +36,7 @@ export function createEditorTransportBar({
   let outlinerOpen = Boolean(initialOutlinerOpen);
   let inspectorOpen = Boolean(initialInspectorOpen);
   let pickMode = Boolean(initialPickMode);
+  let cameraControlMode = initialCameraControlMode === 'ue' ? 'ue' : 'unity';
   let colliderCount = 0;
 
   let rootEl = null;
@@ -44,6 +47,7 @@ export function createEditorTransportBar({
   let btnPick = null;
   let btnOutliner = null;
   let btnInspector = null;
+  let btnCamMode = null;
   let statusBadgeEl = null;
   let mounted = false;
   let disposed = false;
@@ -51,13 +55,13 @@ export function createEditorTransportBar({
   function styleBtn(btn, active, accentColor = '#38bdf8') {
     if (!btn) return;
     Object.assign(btn.style, {
-      padding: '3px 7px',
+      padding: '3px 6px',
       borderRadius: '5px',
       border: `1px solid ${active ? accentColor : 'rgba(148,163,184,0.32)'}`,
       background: active ? 'rgba(30, 58, 95, 0.92)' : 'rgba(15, 23, 42, 0.85)',
       color: active ? accentColor : '#cbd5e1',
       fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace',
-      fontSize: '10.4px',
+      fontSize: '10px',
       fontWeight: active ? '700' : '600',
       cursor: 'pointer',
       whiteSpace: 'nowrap',
@@ -72,6 +76,13 @@ export function createEditorTransportBar({
     styleBtn(btnPick, paused || pickMode, '#fbbf24');
     styleBtn(btnOutliner, outlinerOpen, '#38bdf8');
     styleBtn(btnInspector, inspectorOpen, '#a78bfa');
+    styleBtn(btnCamMode, true, cameraControlMode === 'unity' ? '#34d399' : '#f59e0b');
+    if (btnCamMode) {
+      btnCamMode.textContent = cameraControlMode === 'unity' ? '操作: Unity' : '操作: UE';
+      btnCamMode.title = cameraControlMode === 'unity'
+        ? '当前 Unity 视角模式（Alt+左键环绕 / Alt+右键线性缩放 / 右键旋转 / 中键平移）；点击切换 UE 飞行模式'
+        : '当前 UE 视角模式（右键旋转 + WASD/QE 飞行 / 中键平移）；点击切回 Unity 默认模式';
+    }
     if (btnColliders) {
       btnColliders.textContent = collidersVisible ? `⊞ Col(${colliderCount})` : '⊞ Col';
     }
@@ -145,10 +156,17 @@ export function createEditorTransportBar({
     syncUi();
   }
 
-  function setPanelStates({ outliner, inspector, pick } = {}) {
+  function setCameraControlMode(nextMode) {
+    cameraControlMode = nextMode === 'ue' ? 'ue' : 'unity';
+    syncUi();
+    return cameraControlMode;
+  }
+
+  function setPanelStates({ outliner, inspector, pick, cameraControlMode: nextCamMode } = {}) {
     if (outliner !== undefined) outlinerOpen = Boolean(outliner);
     if (inspector !== undefined) inspectorOpen = Boolean(inspector);
     if (pick !== undefined) pickMode = Boolean(pick);
+    if (nextCamMode !== undefined) cameraControlMode = nextCamMode === 'ue' ? 'ue' : 'unity';
     syncUi();
   }
 
@@ -162,13 +180,13 @@ export function createEditorTransportBar({
     Object.assign(rootEl.style, {
       position: 'fixed',
       top: '8px',
-      left: '50%',
+      left: '46%',
       transform: 'translateX(-50%)',
       zIndex: '9993',
       display: 'flex',
       alignItems: 'center',
-      gap: '4px',
-      padding: '3px 6px',
+      gap: '3px',
+      padding: '3px 5px',
       borderRadius: '8px',
       background: 'rgba(11, 17, 29, 0.94)',
       border: '1px solid rgba(56, 189, 248, 0.45)',
@@ -177,38 +195,44 @@ export function createEditorTransportBar({
       userSelect: 'none',
     });
 
-    const mkBtn = (label, dataKey, handler) => {
+    const mkBtn = (label, dataKey, tooltip, handler) => {
       const b = documentObj.createElement('button');
       b.type = 'button';
       b.textContent = label;
+      b.title = tooltip;
       b.setAttribute('data-ft-transport-btn', dataKey);
       b.addEventListener('click', handler);
       rootEl.appendChild(b);
       return b;
     };
 
-    btnPlay = mkBtn('▶ Play', 'play', () => play());
-    btnPause = mkBtn('⏸ Pause', 'pause', () => pause());
-    btnStep = mkBtn('⏭ Step', 'step', () => stepFrame());
-    btnColliders = mkBtn('⊞ Col', 'colliders', () => {
+    btnPlay = mkBtn('▶ Play', 'play', '恢复运行游戏主循环并交还游戏相机', () => play());
+    btnPause = mkBtn('⏸ Pause', 'pause', '暂停游戏主循环并切换至编辑器自由视角（0 模糊）', () => pause());
+    btnStep = mkBtn('⏭ Step', 'step', '暂停状态下精确单帧步进（1/60s）后立即回停', () => stepFrame());
+    btnColliders = mkBtn('⊞ Col', 'colliders', '显示/隐藏 3D 物理碰撞体线框（开启后支持直接点选碰撞体）', () => {
       const next = !collidersVisible;
       collidersVisible = next;
       if (typeof onToggleColliders === 'function') onToggleColliders(next);
       syncUi();
     });
-    btnPick = mkBtn('✦ Pick', 'pick', () => {
+    btnPick = mkBtn('✦ Pick', 'pick', '开启/关闭 3D 视口鼠标左键点选物体（自动跳过天空盒与雾盒）', () => {
       pickMode = !pickMode;
       if (typeof onTogglePickMode === 'function') onTogglePickMode(pickMode);
       syncUi();
     });
-    btnOutliner = mkBtn('☰ Outliner', 'outliner', () => {
+    btnOutliner = mkBtn('☰ Outliner', 'outliner', '显示/隐藏左侧场景层级树面板（可拖拽标题栏移动）', () => {
       outlinerOpen = !outlinerOpen;
       if (typeof onToggleOutliner === 'function') onToggleOutliner(outlinerOpen);
       syncUi();
     });
-    btnInspector = mkBtn('⚙ Insp', 'inspector', () => {
+    btnInspector = mkBtn('⚙ Insp', 'inspector', '显示/隐藏右侧属性检视面板（全部控件即时生效）', () => {
       inspectorOpen = !inspectorOpen;
       if (typeof onToggleInspector === 'function') onToggleInspector(inspectorOpen);
+      syncUi();
+    });
+    btnCamMode = mkBtn('操作: Unity', 'camMode', '切换编辑器相机操控：Unity 默认模式 ↔ UE 飞行模式', () => {
+      cameraControlMode = cameraControlMode === 'unity' ? 'ue' : 'unity';
+      if (typeof onCameraControlModeChange === 'function') onCameraControlModeChange(cameraControlMode);
       syncUi();
     });
 
@@ -237,7 +261,7 @@ export function createEditorTransportBar({
     if (rootEl && rootEl.parentNode) rootEl.parentNode.removeChild(rootEl);
     rootEl = null;
     btnPlay = null; btnPause = null; btnStep = null; btnColliders = null;
-    btnPick = null; btnOutliner = null; btnInspector = null; statusBadgeEl = null;
+    btnPick = null; btnOutliner = null; btnInspector = null; btnCamMode = null; statusBadgeEl = null;
     mounted = false;
   }
 
@@ -251,6 +275,7 @@ export function createEditorTransportBar({
     get mounted() { return mounted; },
     get paused() { return paused; },
     get pickMode() { return pickMode; },
+    get cameraControlMode() { return cameraControlMode; },
     get collidersVisible() { return collidersVisible; },
     get simFrameCount() { return simFrameCount; },
     get simTimeSeconds() { return simTimeSeconds; },
@@ -265,6 +290,7 @@ export function createEditorTransportBar({
     consumeSimulationDelta,
     setCollidersVisible,
     setColliderCount,
+    setCameraControlMode,
     setPanelStates,
     mount,
     unmount,

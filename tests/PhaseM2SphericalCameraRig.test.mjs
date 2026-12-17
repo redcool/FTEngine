@@ -12,6 +12,7 @@ import { createPhysicsWorld } from '../physics/PhysicsWorld.js';
 import {
   ACTION_MODIFIER_KINDS,
   CAMERA_DEBUG_COMMANDS,
+  CAMERA_INPUT_DEFAULTS,
   CAMERA_INPUT_MODES,
   CAMERA_RIG_MODES,
   LOCK_ON_DEFAULTS,
@@ -192,7 +193,7 @@ test('TC-CAM-04: 自由态 0 多余强制自动化 + PC 双模防尖峰 + 手柄
   assert.equal(rig.feedMouseDeltaPixels(900, 900, { isPointerLock: true }), false);
   assert.equal(rig.feedMouseDeltaPixels(600, 0, { isPointerLock: true }), true);
   const inpOut = rig.components.inputFeel.consumeFrameInput(1 / 60);
-  assert.ok(Math.abs(inpOut.deltaYawRad) <= 120 * 0.0042 + 1e-6);
+  assert.ok(Math.abs(inpOut.deltaYawRad) <= 120 * CAMERA_INPUT_DEFAULTS.mouseSensitivityRadPerPx + 1e-6);
 
   // 3. 手柄径向死区 0.12 + 幂次曲线 1.65（松手 0 惯性）
   const stick = { x: 0, y: 0 };

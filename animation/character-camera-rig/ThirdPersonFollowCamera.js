@@ -7,6 +7,7 @@
 import {
   CAMERA_MODE_DEFAULTS,
   CAMERA_MOUNT_PRESETS,
+  CAMERA_PITCH_LIMITS_RAD,
   CAMERA_RIG_MODES,
   INTERIOR_SCALE_METRICS,
   applyCharacterFadeOpacity,
@@ -14,6 +15,7 @@ import {
   createThirdPersonCameraConfig,
   dampAngle,
   dampValue,
+  moveTowardsLinear,
   sanitizeNumber,
   validateInteriorScaleMetrics,
   wrapRadians,
@@ -74,6 +76,7 @@ export function createThirdPersonFollowCamera(options = {}) {
 
   let currentDistance = desiredBaseDistance;
   let isWallPullbackActive = false;
+  let wallPullbackHoldActive = false;
   let lastWallBlockedDistance = null;
   let wallClearElapsedSeconds = config.pullOutDelaySec;
   let currentIndoorBiasX = 0;
@@ -189,6 +192,7 @@ export function createThirdPersonFollowCamera(options = {}) {
 
   function stepPullbackDistance(wallResult, desiredDistance, safeDelta) {
     if (wallResult.blocked) {
+      wallPullbackHoldActive = true;
       wallClearElapsedSeconds = 0;
       const clampedTarget = Math.min(desiredDistance, wallResult.allowedDistance);
       currentDistance =
@@ -196,20 +200,21 @@ export function createThirdPersonFollowCamera(options = {}) {
           ? clampedTarget
           : Math.min(clampedTarget, dampValue(currentDistance, clampedTarget, config.pullInDamping, safeDelta));
     } else if (desiredDistance < currentDistance) {
+      wallPullbackHoldActive = false;
       wallClearElapsedSeconds = config.pullOutDelaySec;
-      currentDistance = dampValue(
-        currentDistance,
-        desiredDistance,
-        config.zoomDamping > 0 ? config.zoomDamping : config.pullOutDamping,
-        safeDelta
-      );
-    } else {
-      wallClearElapsedSeconds += safeDelta;
-      if (wallClearElapsedSeconds >= config.pullOutDelaySec) {
-        const dampedDist = dampValue(currentDistance, desiredDistance, config.pullOutDamping, safeDelta);
+      // 决策 #87：滚轮拉近严格走纯线性速度，0 指数缓动拖尾
+      currentDistance = moveTowardsLinear(currentDistance, desiredDistance, config.linearZoomSpeedMps, safeDelta);
+    } else if (wallPullbackHoldActive) {
+      if (wallClearElapsedSeconds < config.pullOutDelaySec) {
+        wallClearElapsedSeconds += safeDelta;
+      } else {
         const maxStep = config.pullOutRecoverSpeed * safeDelta;
-        currentDistance = Math.min(desiredDistance, currentDistance + Math.min(maxStep, Math.max(0, dampedDist - currentDistance)));
+        currentDistance = Math.min(desiredDistance, currentDistance + maxStep);
+        if (currentDistance >= desiredDistance - 1e-4) wallPullbackHoldActive = false;
       }
+    } else {
+      // 决策 #87：开阔态滚轮拉远严格走纯线性速度，0 指数缓动拖尾
+      currentDistance = moveTowardsLinear(currentDistance, desiredDistance, config.linearZoomSpeedMps, safeDelta);
     }
   }
 
@@ -252,7 +257,8 @@ export function createThirdPersonFollowCamera(options = {}) {
     shoulderPivotScratch.y = currentPivotPosition.y;
     shoulderPivotScratch.z = currentPivotPosition.z + rightZ * currentShoulderOffset;
 
-    smoothedDesiredDistance = dampValue(smoothedDesiredDistance, computeEffectiveTargetDistance(), config.zoomDamping, safeDelta);
+    // 决策 #87：滚轮拉远拉近改为纯线性推进（0 指数缓动）
+    smoothedDesiredDistance = moveTowardsLinear(smoothedDesiredDistance, computeEffectiveTargetDistance(), config.linearZoomSpeedMps, safeDelta);
     const desiredDistance = smoothedDesiredDistance;
     const cosPitch = Math.cos(currentPitchRadians);
     const offsetUnitX = -forwardX * cosPitch;

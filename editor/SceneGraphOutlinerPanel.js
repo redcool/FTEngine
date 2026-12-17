@@ -92,6 +92,7 @@ export function createSceneGraphOutlinerPanel({
   let filterText = '';
   let selectedObject = null;
   let rootEl = null;
+  let headerEl = null;
   let listEl = null;
   let searchInput = null;
   let countBadgeEl = null;
@@ -148,6 +149,7 @@ export function createSceneGraphOutlinerPanel({
 
     const eyeBtn = documentObj.createElement('button');
     eyeBtn.type = 'button'; eyeBtn.textContent = r.visible ? '◉' : '◌';
+    eyeBtn.title = r.visible ? '点击隐藏该场景节点' : '点击显示该场景节点';
     eyeBtn.setAttribute('data-ft-outliner-eye', r.label);
     Object.assign(eyeBtn.style, {
       border: 'none', background: 'transparent', cursor: 'pointer', padding: '0 3px', fontSize: '11px', flexShrink: '0',
@@ -237,6 +239,8 @@ export function createSceneGraphOutlinerPanel({
     });
 
     const header = documentObj.createElement('div');
+    headerEl = header;
+    header.title = '按住标题栏拖拽移动 SceneGraph Outliner（点击置顶）';
     Object.assign(header.style, {
       display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', padding: '6px 9px',
       background: 'rgba(15, 23, 42, 0.96)', borderBottom: '1px solid rgba(148,163,184,0.22)',
@@ -250,16 +254,16 @@ export function createSceneGraphOutlinerPanel({
 
     const actions = documentObj.createElement('div');
     Object.assign(actions.style, { display: 'flex', gap: '4px' });
-    const mkHdrBtn = (txt, fn) => {
+    const mkHdrBtn = (txt, tip, fn) => {
       const b = documentObj.createElement('button');
-      b.type = 'button'; b.textContent = txt;
+      b.type = 'button'; b.textContent = txt; b.title = tip;
       Object.assign(b.style, { border: '1px solid rgba(148,163,184,0.28)', background: 'rgba(30,41,59,0.85)', color: '#cbd5e1', borderRadius: '4px', cursor: 'pointer', fontSize: '10px', padding: '1px 5px' });
       b.addEventListener('click', fn);
       return b;
     };
-    actions.appendChild(mkHdrBtn('F 聚焦', () => { if (selectedObject && onFocusObject) onFocusObject(selectedObject); }));
-    actions.appendChild(mkHdrBtn('↻', () => refresh()));
-    actions.appendChild(mkHdrBtn('✕', () => { setVisible(false); if (onClose) onClose(); }));
+    actions.appendChild(mkHdrBtn('F 聚焦', '将编辑器相机聚焦至当前选中物体（快捷键 F）', () => { if (selectedObject && onFocusObject) onFocusObject(selectedObject); }));
+    actions.appendChild(mkHdrBtn('↻', '刷新场景树节点列表', () => refresh()));
+    actions.appendChild(mkHdrBtn('✕', '隐藏 SceneGraph Outliner 面板', () => { setVisible(false); if (onClose) onClose(); }));
     header.appendChild(titleWrap); header.appendChild(actions);
     rootEl.appendChild(header);
 
@@ -267,6 +271,7 @@ export function createSceneGraphOutlinerPanel({
     Object.assign(searchWrap.style, { padding: '6px 8px', borderBottom: '1px solid rgba(148,163,184,0.18)' });
     searchInput = documentObj.createElement('input');
     searchInput.type = 'search'; searchInput.placeholder = '搜索节点名称 / 类型 (MSH/LGT)...';
+    searchInput.title = '输入关键字按名称或类型徽标实时过滤场景树';
     searchInput.setAttribute('data-ft-outliner-search', '1');
     Object.assign(searchInput.style, {
       width: '100%', boxSizing: 'border-box', padding: '4px 7px', borderRadius: '5px',
@@ -291,7 +296,7 @@ export function createSceneGraphOutlinerPanel({
     if (!mounted) return;
     if (windowObj && typeof windowObj.removeEventListener === 'function') windowObj.removeEventListener('keydown', onKeyDown);
     if (rootEl && rootEl.parentNode) rootEl.parentNode.removeChild(rootEl);
-    rootEl = null; listEl = null; searchInput = null; countBadgeEl = null;
+    rootEl = null; headerEl = null; listEl = null; searchInput = null; countBadgeEl = null;
     mounted = false;
   }
 
@@ -301,6 +306,8 @@ export function createSceneGraphOutlinerPanel({
     get mounted() { return mounted; },
     get visible() { return visible; },
     get selectedObject() { return selectedObject; },
+    get rootEl() { return rootEl; },
+    get headerEl() { return headerEl; },
     get expandedIds() { return expandedIds; },
     setVisible, setSelectedObject, setFilter, refresh, mount, unmount, dispose,
   };

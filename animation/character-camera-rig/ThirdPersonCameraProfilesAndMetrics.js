@@ -103,6 +103,17 @@ export function dampValue(currentValue, targetValue, dampingLambda, deltaSeconds
   return currentValue + (targetValue - currentValue) * (1 - Math.exp(-dampingLambda * deltaSeconds));
 }
 
+/**
+ * 纯线性恒速推进（0 指数缓动拖尾，用于相机滚轮缩放与干脆线性拉近拉远）。
+ */
+export function moveTowardsLinear(currentValue, targetValue, speedPerSec, deltaSeconds) {
+  if (speedPerSec <= 0) return targetValue;
+  const maxStep = Math.max(0, speedPerSec * Math.max(0, deltaSeconds));
+  const diff = targetValue - currentValue;
+  if (Math.abs(diff) <= maxStep) return targetValue;
+  return currentValue + Math.sign(diff) * maxStep;
+}
+
 export function wrapRadians(angleRadians) {
   let wrapped = (angleRadians + Math.PI) % TWO_PI;
   if (wrapped <= 0) wrapped += TWO_PI;
@@ -204,11 +215,17 @@ export function applyCharacterFadeOpacity(rootObject, opacity) {
   return { appliedOpacity: clampedOpacity, affectedMaterials: visitedMaterials.size, restoredOpaque: restoreOpaque };
 }
 
+export const CAMERA_PITCH_LIMITS_RAD = Object.freeze({
+  MIN: (-65 * Math.PI) / 180,
+  MAX: (75 * Math.PI) / 180,
+});
+
 export function createThirdPersonCameraConfig(options = {}) {
   const mountPresetKey = options.mountPreset === 'mech' ? 'mech' : 'on_foot';
   const baseMount = CAMERA_MOUNT_PRESETS[mountPresetKey];
-  const minPitchRadians = clampNumber(sanitizeNumber(options.minPitchRadians, -0.35), -1.35, 0.2);
-  const maxPitchRadians = clampNumber(sanitizeNumber(options.maxPitchRadians, 1.18), minPitchRadians + 0.1, 1.45);
+  // 决策 #87：严格钳制俯仰角于 [-65°, +75°] 远离 ±90° 万向节奇点，根治室内大幅上下移鼠突变翻转
+  const minPitchRadians = clampNumber(sanitizeNumber(options.minPitchRadians, CAMERA_PITCH_LIMITS_RAD.MIN), CAMERA_PITCH_LIMITS_RAD.MIN, 0.2);
+  const maxPitchRadians = clampNumber(sanitizeNumber(options.maxPitchRadians, CAMERA_PITCH_LIMITS_RAD.MAX), minPitchRadians + 0.1, CAMERA_PITCH_LIMITS_RAD.MAX);
   const rawWallMargin = options.collisionMarginMeters !== undefined ? options.collisionMarginMeters : options.wallMarginMeters;
   const wallMarginMeters = clampNumber(sanitizeNumber(rawWallMargin, 0.25), 0.05, 2.0);
   const rawPullIn = options.pullInDamping !== undefined ? options.pullInDamping : options.pullbackInDamping;
@@ -254,7 +271,8 @@ export function createThirdPersonCameraConfig(options = {}) {
     fadeStartDist,
     fadeMinDist,
     minOpacity,
-    zoomDamping: Math.max(0, sanitizeNumber(options.zoomDamping, 0)),
+    zoomDamping: 0,
+    linearZoomSpeedMps: Math.max(0, sanitizeNumber(options.linearZoomSpeedMps, 0)),
     nearFadeStartDistanceMeters,
     nearHideDistanceMeters,
     mountTransitionDamping: Math.max(0, sanitizeNumber(options.mountTransitionDamping, 7.0)),

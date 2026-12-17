@@ -15,13 +15,14 @@ export const CAMERA_INPUT_MODES = Object.freeze({
 });
 
 export const CAMERA_INPUT_DEFAULTS = Object.freeze({
-  mouseSensitivityRadPerPx: 0.0042,
+  // 决策 #87：提高默认鼠标旋转灵敏度与纯线性滚轮缩放步长，手感更干脆跟手
+  mouseSensitivityRadPerPx: 0.0068,
   maxMouseDeltaPx: 120,
   gamepadDeadzone: 0.12,
   gamepadCurveExponent: 1.65,
   gamepadYawSpeedRadPerSec: 2.8,
   gamepadPitchSpeedRadPerSec: 2.1,
-  wheelZoomStepMeters: 0.45,
+  wheelZoomStepMeters: 0.65,
   recenterDurationSeconds: 0.22,
 });
 

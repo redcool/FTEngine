@@ -493,11 +493,11 @@ test('D86-05: 相机最高铁律「宁不动旋转」— 锁怪软视野安全�
   world.dispose();
 });
 
-test('D86-06: 设计案归仓单一真源 + docs 0 断链 + v0.6.2.0 对齐 + 文件规模与 R8 0 空 catch 守门', () => {
+test('D86-06: 设计案归仓单一真源 + docs 0 断链 + v0.6.x 对齐 + 文件规模与 R8 0 空 catch 守门', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.6.2.0');
-  assert.equal(PIPELINE_VERSION, '0.6.2.0');
-  assert.equal(FT_GRAPHICS_VERSION, '0.6.2.0');
+  assert.match(pkg.version, /^0\.6\.\d+\.\d+$/);
+  assert.equal(PIPELINE_VERSION, pkg.version);
+  assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 
   const archDoc = path.join(ENGINE_ROOT, 'docs', 'architecture', 'FTEngine_v0.6.2_时间系统_双屏编辑器_不旋转相机与HybridSoA演进方案.md');
   assert.equal(fs.existsSync(archDoc), true);

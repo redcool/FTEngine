@@ -46,6 +46,8 @@ export class CameraSphereColliderComponent extends Component {
       : clampScalar(computeCameraNearPlaneSphereRadius(options), 0.24, 0.28);
 
     this._currentDistance = Math.max(this.minArmLengthMeters, sanitizeFinite(options.initialDistanceMeters, 5.2));
+    this._prevDesiredDistance = this._currentDistance;
+    this._wasBlockedPrevFrame = false;
     this._clearHoldSeconds = 0;
     this._clockSeconds = 0;
     this._lastTrend = 0;
@@ -205,8 +207,14 @@ export class CameraSphereColliderComponent extends Component {
     let dz = sanitizeFinite(armDirection?.z, 1);
     const dLen = Math.hypot(dx, dy, dz);
     if (dLen > 1e-5) { dx /= dLen; dy /= dLen; dz /= dLen; } else { dx = 0; dy = 0.25; dz = 0.968246; }
+    // 决策 #87：记录原始水平方位角单位向量，室内受天花板压低时严禁篡改水平 yaw 或导致 180° 翻转
+    const origHorizLen = Math.hypot(dx, dz);
+    const origHx = origHorizLen > 1e-4 ? dx / origHorizLen : Math.sin(sanitizeFinite(orbitYawRad, 0));
+    const origHz = origHorizLen > 1e-4 ? dz / origHorizLen : Math.cos(sanitizeFinite(orbitYawRad, 0));
 
     const desiredDist = Math.max(this.minArmLengthMeters, sanitizeFinite(desiredDistance, 5.2));
+    const userZoomDelta = desiredDist - this._prevDesiredDistance;
+    this._prevDesiredDistance = desiredDist;
     res.idealPoint.x = sp.x + dx * desiredDist;
     res.idealPoint.y = sp.y + dy * desiredDist;
     res.idealPoint.z = sp.z + dz * desiredDist;
@@ -230,10 +238,13 @@ export class CameraSphereColliderComponent extends Component {
       const contactY = rawContactY - this.radiusMeters - this.wallMarginMeters;
       effectiveCeilingY = effectiveCeilingY !== null ? Math.min(effectiveCeilingY, contactY) : contactY;
       const maxDy = Math.max(-0.25, effectiveCeilingY - sp.y);
-      if (Math.hypot(dx, dz) > 1e-4 && maxDy >= -0.2) {
-        const gx = dx * desiredDist; const gy = Math.min(dy * desiredDist, maxDy); const gz = dz * desiredDist;
-        const gLen = Math.max(this.minArmLengthMeters, Math.min(desiredDist, Math.hypot(gx, gy, gz)));
-        dx = gx / gLen; dy = gy / gLen; dz = gz / gLen;
+      if (origHorizLen > 1e-4 && maxDy >= -0.2) {
+        const horizDist = origHorizLen * desiredDist;
+        const gy = Math.min(dy * desiredDist, maxDy);
+        const gLen = Math.max(this.minArmLengthMeters, Math.min(desiredDist, Math.hypot(horizDist, gy)));
+        // 严格保持原始水平方位角 (origHx, origHz) 0.000° 零偏移，仅垂直压低相机高度！
+        const hScale = horizDist / gLen;
+        dx = origHx * hScale; dy = gy / gLen; dz = origHz * hScale;
         this._scratchDir.x = dx; this._scratchDir.y = dy; this._scratchDir.z = dz;
         hit = castSolidCameraSphereHit(this.physicsWorld, this.collisionMask, sp, this._scratchDir, this.radiusMeters, gLen, res.skippedThinPropIds);
         ceilingGlided = true;
@@ -241,8 +252,8 @@ export class CameraSphereColliderComponent extends Component {
       }
     }
 
-    // 门框侧边球体切向让道（先验证滑移终点不侵入任何门顶横梁/实体碰撞体再采纳！）
-    if (hit && hit.normal && Math.abs(hit.normal.y) < 0.4 && hit.distance > 0.45 && hit.distance < desiredDist * 0.92) {
+    // 门框侧边球体切向让道（室内受顶板约束时严禁侧向篡改 yaw，彻底根治室内上下移鼠突变旋转！）
+    if (!ceilingGlided && effectiveCeilingY === null && hit && hit.normal && Math.abs(hit.normal.y) < 0.4 && hit.distance > 0.45 && hit.distance < desiredDist * 0.92) {
       const slideOff = this.radiusMeters + 0.08;
       const sx = dx * desiredDist + hit.normal.x * slideOff;
       const sy = dy * desiredDist;
@@ -307,10 +318,11 @@ export class CameraSphereColliderComponent extends Component {
 
     if (effectiveCeilingY !== null && sp.y + dy * allowedDist > effectiveCeilingY && dy > 1e-4) {
       const clampedY = Math.max(sp.y, effectiveCeilingY) - sp.y;
-      const gx = dx * allowedDist; const gz = dz * allowedDist;
-      const gLen = Math.hypot(gx, clampedY, gz);
+      const horizMag = Math.hypot(dx, dz) * allowedDist;
+      const gLen = Math.hypot(horizMag, clampedY);
       if (gLen > 1e-4) {
-        dx = gx / gLen; dy = clampedY / gLen; dz = gz / gLen;
+        const hScale = horizMag / gLen;
+        dx = origHx * hScale; dy = clampedY / gLen; dz = origHz * hScale;
         allowedDist = clampScalar(gLen, this.minArmLengthMeters, desiredDist);
         ceilingGlided = true;
       }
@@ -339,21 +351,28 @@ export class CameraSphereColliderComponent extends Component {
       this._clearHoldSeconds = 0;
       if (this._chatterLocked && allowedDist < this._chatterLockDistance) this._chatterLockDistance = allowedDist;
     } else if (allowedDist > this._currentDistance + 1e-4) {
-      const targetCap = this._chatterLocked ? Math.min(allowedDist, this._chatterLockDistance) : allowedDist;
-      if (targetCap > this._currentDistance + 1e-4) {
-        this._clearHoldSeconds += dt;
-        if (this._clearHoldSeconds >= this.recoveryHysteresisSeconds) {
-          this._recordFlipAndEvaluateChatter(1, sp.x, sp.z, orbitYawRad);
-          if (!this._chatterLocked) {
-            const delta = Math.min(this.maxRecoverySpeedMps * dt, targetCap - this._currentDistance);
-            this._currentDistance = clampScalar(this._currentDistance + delta, this.minArmLengthMeters, targetCap);
-            glideVel = dt > 1e-5 ? (this._currentDistance - prevDist) / dt : 0;
+      // 决策 #87：开阔态玩家主动滚轮拉远直接纯线性推进（0 迟滞 0 缓动）；离墙恢复仍严格保留 0.24s 迟滞与 5m/s 限速防抽搐！
+      if (!blocked && !this._wasBlockedPrevFrame && !this._chatterLocked && userZoomDelta > 1e-4) {
+        this._currentDistance = clampScalar(this._currentDistance + userZoomDelta, this.minArmLengthMeters, allowedDist);
+        this._clearHoldSeconds = this.recoveryHysteresisSeconds;
+      } else {
+        const targetCap = this._chatterLocked ? Math.min(allowedDist, this._chatterLockDistance) : allowedDist;
+        if (targetCap > this._currentDistance + 1e-4) {
+          this._clearHoldSeconds += dt;
+          if (this._clearHoldSeconds >= this.recoveryHysteresisSeconds) {
+            this._recordFlipAndEvaluateChatter(1, sp.x, sp.z, orbitYawRad);
+            if (!this._chatterLocked) {
+              const delta = Math.min(this.maxRecoverySpeedMps * dt, targetCap - this._currentDistance);
+              this._currentDistance = clampScalar(this._currentDistance + delta, this.minArmLengthMeters, targetCap);
+              glideVel = dt > 1e-5 ? (this._currentDistance - prevDist) / dt : 0;
+            }
           }
         }
       }
     } else {
       this._clearHoldSeconds = 0;
     }
+    this._wasBlockedPrevFrame = blocked;
 
     const pos = this._scratchPos;
     pos.x = sp.x + dx * this._currentDistance;
@@ -372,7 +391,13 @@ export class CameraSphereColliderComponent extends Component {
       camPos: pos, safePivot: sp, ceilingLimitY: effectiveCeilingY, groundMinY: preGroundMinY,
       scratchCandidate: this._scratchCandidate, scratchDir: this._scratchDir,
     });
-    // 去穿透后二次硬锁地面底线（pos.y >= groundY + radius + wallMargin），数学保证近裁剪面永不插地！
+    // 去穿透后锁定水平方位角平面（室内/天花板压低态严禁被侧向挤过枢轴导致 180° 翻转）+ 硬锁地面与顶板底线
+    if (ceilingGlided || effectiveCeilingY !== null) {
+      const radialH = Math.max(0.28, (pos.x - sp.x) * origHx + (pos.z - sp.z) * origHz);
+      pos.x = sp.x + origHx * radialH;
+      pos.z = sp.z + origHz * radialH;
+      if (effectiveCeilingY !== null && pos.y > effectiveCeilingY) pos.y = effectiveCeilingY;
+    }
     const postGroundY = sampleGroundAt(pos.x, pos.z);
     if (Number.isFinite(postGroundY)) {
       const hardMinY = postGroundY + hardFloorClearance;

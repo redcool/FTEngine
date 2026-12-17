@@ -7,9 +7,10 @@ import { createPhysicsColliderWireframeOverlay } from './PhysicsColliderWirefram
 import { createSceneGraphOutlinerPanel } from './SceneGraphOutlinerPanel.js';
 import { createObjectInspectorPanel } from './ObjectInspectorPanel.js';
 import { createViewportObjectPicker } from './ViewportObjectPicker.js';
-import { createEditorSceneCamera } from './EditorSceneCamera.js';
+import { createEditorSceneCamera, EDITOR_CAMERA_MODES } from './EditorSceneCamera.js';
 import { createEditorContextMenu } from './EditorContextMenu.js';
 import { createDualWindowEditorBridge, DUAL_EDITOR_MSG_TYPES } from './DualWindowEditorBridge.js';
+import { createEditorPanelWindowManager } from './EditorPanelWindowManager.js';
 import { PAUSE_REASONS } from '../core/TimeManager.js';
 import { applyObjectInspectorEdit } from './ObjectInspectionModel.js';
 
@@ -37,7 +38,8 @@ export function createUnityEditorWorkspace({
   initialCollidersVisible = false,
   initialOutlinerOpen = true,
   initialInspectorOpen = true,
-  inspectorTopOffsetPx = 50,
+  initialCameraControlMode = EDITOR_CAMERA_MODES.UNITY,
+  inspectorTopOffsetPx = 74,
   fixedStepSeconds = 1 / 60,
   autoMount = true,
   container = null,
@@ -50,6 +52,7 @@ export function createUnityEditorWorkspace({
   let selectedObject = null;
   let mounted = false;
   let disposed = false;
+  const windowManager = createEditorPanelWindowManager({ windowObj });
 
   const ownsBridge = !externalBridge && Boolean(dualWindowRole);
   const dualBridge = externalBridge || (dualWindowRole
@@ -144,11 +147,13 @@ export function createUnityEditorWorkspace({
     threeCamera,
     canvas,
     windowObj,
+    initialControlMode: initialCameraControlMode,
     onRightClickShort: (clientX, clientY) => {
       if (!transportBar.paused) return;
       const picked = viewportPicker.pickAtClientPoint(clientX, clientY);
       contextMenu.openAt(clientX, clientY, picked?.object || selectedObject);
     },
+    onControlModeChange: (mode) => transportBar.setCameraControlMode(mode),
   });
 
   const transportBar = createEditorTransportBar({
@@ -158,6 +163,7 @@ export function createUnityEditorWorkspace({
     initialCollidersVisible,
     initialOutlinerOpen,
     initialInspectorOpen,
+    initialCameraControlMode,
     onPauseChange: (isPaused) => {
       if (timeManager) {
         if (isPaused) timeManager.pushPause(PAUSE_REASONS.EDITOR_PAUSE);
@@ -179,8 +185,9 @@ export function createUnityEditorWorkspace({
       const stats = colliderWireframe.setEnabled(next);
       transportBar.setColliderCount(stats.colliderCount);
     },
-    onToggleOutliner: (next) => outlinerPanel.setVisible(next),
-    onToggleInspector: (next) => inspectorPanel.setVisible(next),
+    onToggleOutliner: (next) => { outlinerPanel.setVisible(next); if (next) windowManager.bringToFront('outliner'); },
+    onToggleInspector: (next) => { inspectorPanel.setVisible(next); if (next) windowManager.bringToFront('inspector'); },
+    onCameraControlModeChange: (mode) => editorSceneCamera.setControlMode(mode),
   });
 
   if (initialPaused) {
@@ -227,7 +234,10 @@ export function createUnityEditorWorkspace({
     scene: threeScene,
     camera: threeCamera,
     canvas,
+    physicsWorld,
+    extraColliders,
     isPickingAllowed: () => transportBar.paused || transportBar.pickMode,
+    isCollidersPickable: () => transportBar.collidersVisible,
     onSelectObject: (obj) => syncSelection(obj, { fromPicker: true }),
   });
 
@@ -260,6 +270,8 @@ export function createUnityEditorWorkspace({
     outlinerPanel.mount(host);
     inspectorPanel.mount(host);
     contextMenu.mount(host);
+    if (outlinerPanel.rootEl) windowManager.registerPanel('outliner', outlinerPanel.rootEl, { dragHandleEl: outlinerPanel.headerEl });
+    if (inspectorPanel.rootEl) windowManager.registerPanel('inspector', inspectorPanel.rootEl, { dragHandleEl: inspectorPanel.headerEl });
     const stats = colliderWireframe.refresh();
     transportBar.setColliderCount(stats.colliderCount);
     mounted = true;
@@ -287,6 +299,7 @@ export function createUnityEditorWorkspace({
     if (typeof unsubBridge === 'function') unsubBridge();
     if (ownsBridge && dualBridge) dualBridge.dispose();
     if (timeManager) timeManager.popPause(PAUSE_REASONS.EDITOR_PAUSE);
+    windowManager.dispose();
     editorSceneCamera.dispose();
     contextMenu.dispose();
     viewportPicker.dispose();
@@ -312,6 +325,9 @@ export function createUnityEditorWorkspace({
     editorSceneCamera,
     contextMenu,
     dualWindowBridge: dualBridge,
+    windowManager,
+    setCameraControlMode: (m) => editorSceneCamera.setControlMode(m),
+    toggleCameraControlMode: () => editorSceneCamera.toggleControlMode(),
     play: () => transportBar.play(),
     pause: () => transportBar.pause(),
     togglePause: () => transportBar.togglePause(),

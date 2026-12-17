@@ -1,27 +1,14 @@
-// ViewportObjectPicker.js — 暂停/编辑态 3D 视口鼠标 Raycaster 点选拾取与高亮包围盒（FTEngine v0.6.0.0 · 决策 #84 B1 · <= 230L）。
+// ViewportObjectPicker.js — 暂停/编辑态 3D 视口精准点选拾取与碰撞体射线拾取（FTEngine v0.6.3.0 · 决策 #87 B3 · <= 235L）。
 // 严格位于 FTEngine/editor/ 内，正式发包经 WebBundlePackager --release 物理剥离至 0 B；
-// 支持暂停后直接点击 3D 画布精准拾取场景物体，自动跳过编辑器辅助线框/不可见节点，渲染 3D 高亮 BoxHelper 并双向同步 Outliner & Inspector。
+// 自动过滤天空盒/雾盒/透明辅助片/超大地界盒，直选具体建筑/角色/道具；Col 模式下支持直接点选物理碰撞体并在 Inspector 检视。
 
-function isEditorHelperOrHidden(obj) {
-  let cur = obj;
-  while (cur) {
-    if (cur.visible === false) return true;
-    if (cur.userData?.ftEditorHelper === true || cur.userData?.ftNonPickable === true) return true;
-    cur = cur.parent || null;
-  }
-  return false;
-}
+import {
+  isNonSelectableEnvironmentNode,
+  resolveSemanticPickTarget,
+  pickPhysicsColliderAlongRay,
+} from './ViewportPickFilterAndColliderRay.js';
 
-function resolvePickTarget(hitObj) {
-  let cur = hitObj;
-  while (cur) {
-    if (cur.userData?.ftPickTarget && typeof cur.userData.ftPickTarget === 'object') {
-      return cur.userData.ftPickTarget;
-    }
-    cur = cur.parent || null;
-  }
-  return hitObj;
-}
+export { isNonSelectableEnvironmentNode, resolveSemanticPickTarget, pickPhysicsColliderAlongRay };
 
 /**
  * 创建 3D 视口鼠标 Raycaster 物体拾取器与 3D 选中高亮框。
@@ -31,7 +18,10 @@ export function createViewportObjectPicker({
   scene = null,
   camera = null,
   canvas = null,
+  physicsWorld = null,
+  extraColliders = null,
   isPickingAllowed = () => true,
+  isCollidersPickable = () => false,
   highlightColor = 0xf59e0b,
   dragThresholdPx = 5,
   onSelectObject = null,
@@ -42,6 +32,7 @@ export function createViewportObjectPicker({
 
   let selectedObject = null;
   let boxHelper = null;
+  let colliderProxyBox = null;
   let attached = false;
   let disposed = false;
   let downX = 0;
@@ -54,8 +45,25 @@ export function createViewportObjectPicker({
       if (boxHelper) boxHelper.visible = false;
       return;
     }
+    let boxTarget = target;
+    if (target.userData?.ftColliderAabb && THREE.Mesh && THREE.BoxGeometry) {
+      const bb = target.userData.ftColliderAabb;
+      if (!colliderProxyBox) {
+        colliderProxyBox = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
+        colliderProxyBox.visible = false;
+        colliderProxyBox.userData = { ftEditorHelper: true, ftNonPickable: true, ftSkipPbrConvert: true };
+      }
+      colliderProxyBox.position.set((bb.min.x + bb.max.x) * 0.5, (bb.min.y + bb.max.y) * 0.5, (bb.min.z + bb.max.z) * 0.5);
+      colliderProxyBox.scale.set(
+        Math.max(0.06, bb.max.x - bb.min.x),
+        Math.max(0.06, bb.max.y - bb.min.y),
+        Math.max(0.06, bb.max.z - bb.min.z),
+      );
+      colliderProxyBox.updateMatrixWorld(true);
+      boxTarget = colliderProxyBox;
+    }
     if (!boxHelper) {
-      boxHelper = new THREE.BoxHelper(target, highlightColor);
+      boxHelper = new THREE.BoxHelper(boxTarget, highlightColor);
       boxHelper.name = '__FtEditorSelectionBoxHelper__';
       boxHelper.renderOrder = 998;
       boxHelper.userData = { ftEditorHelper: true, ftSkipPbrConvert: true };
@@ -67,7 +75,7 @@ export function createViewportObjectPicker({
       }
       scene.add(boxHelper);
     } else if (typeof boxHelper.setFromObject === 'function') {
-      boxHelper.setFromObject(target);
+      boxHelper.setFromObject(boxTarget);
     }
     boxHelper.visible = true;
   }
@@ -78,20 +86,19 @@ export function createViewportObjectPicker({
       boxHelper.visible = false;
       return;
     }
-    if (typeof boxHelper.setFromObject === 'function') {
-      boxHelper.setFromObject(selectedObject);
-    } else if (typeof boxHelper.update === 'function') {
-      boxHelper.update();
+    if (selectedObject.userData?.ftColliderAabb) {
+      ensureBoxHelper(selectedObject);
+      return;
     }
+    if (typeof boxHelper.setFromObject === 'function') boxHelper.setFromObject(selectedObject);
+    else if (typeof boxHelper.update === 'function') boxHelper.update();
     boxHelper.visible = true;
   }
 
   function setSelectedObject(obj, { notify = false } = {}) {
     selectedObject = obj || null;
     ensureBoxHelper(selectedObject);
-    if (notify && typeof onSelectObject === 'function') {
-      onSelectObject(selectedObject);
-    }
+    if (notify && typeof onSelectObject === 'function') onSelectObject(selectedObject);
     return selectedObject;
   }
 
@@ -99,22 +106,33 @@ export function createViewportObjectPicker({
     if (disposed || !scene || !camera || !raycaster) return null;
     ndcVec.set(Number(ndcX) || 0, Number(ndcY) || 0);
     raycaster.setFromCamera(ndcVec, camera);
+
+    // 1. 常规 3D 网格拾取（严格跳过天空盒/雾盒/透明片/巨型边界盒）
+    let meshPick = null;
     const hits = raycaster.intersectObjects(scene.children || [], true);
     for (let i = 0; i < hits.length; i += 1) {
       const hitObj = hits[i]?.object;
-      if (!hitObj) continue;
-      if (isEditorHelperOrHidden(hitObj)) continue;
+      if (!hitObj || isNonSelectableEnvironmentNode(hitObj)) continue;
       if (!hitObj.isMesh && !hitObj.isSkinnedMesh && !hitObj.isInstancedMesh && !hitObj.isSprite) continue;
-      const target = resolvePickTarget(hitObj);
-      setSelectedObject(target, { notify: true });
-      return {
-        object: target,
-        hitObject: hitObj,
-        distance: hits[i].distance,
-        point: hits[i].point || null,
-      };
+      const target = resolveSemanticPickTarget(hitObj);
+      meshPick = { object: target, hitObject: hitObj, distance: hits[i].distance, point: hits[i].point || null, isColliderPick: false };
+      break;
     }
-    return null;
+
+    // 2. Col 模式下同步对 PhysicsWorld 静态/动态碰撞体执行精准射线求交
+    let colPick = null;
+    const allowCol = typeof isCollidersPickable === 'function' ? isCollidersPickable() : Boolean(isCollidersPickable);
+    if (allowCol && (physicsWorld || extraColliders) && raycaster.ray?.origin && raycaster.ray?.direction) {
+      colPick = pickPhysicsColliderAlongRay(raycaster.ray.origin, raycaster.ray.direction, { physicsWorld, extraColliders, scene });
+    }
+
+    let chosen = meshPick;
+    if (colPick && (!meshPick || colPick.distance <= meshPick.distance + 0.25)) {
+      chosen = colPick;
+    }
+    if (!chosen) return null;
+    setSelectedObject(chosen.object, { notify: true });
+    return chosen;
   }
 
   function pickAtClientPoint(clientX, clientY) {
@@ -127,7 +145,7 @@ export function createViewportObjectPicker({
   }
 
   function onPointerDown(ev) {
-    if (disposed || !ev || ev.button !== 0) return;
+    if (disposed || !ev || ev.button !== 0 || ev.altKey) return;
     if (typeof isPickingAllowed === 'function' && !isPickingAllowed()) return;
     trackingPointer = true;
     downX = Number(ev.clientX) || 0;
@@ -137,7 +155,7 @@ export function createViewportObjectPicker({
   function onPointerUp(ev) {
     if (!trackingPointer) return;
     trackingPointer = false;
-    if (disposed || !ev || ev.button !== 0) return;
+    if (disposed || !ev || ev.button !== 0 || ev.altKey) return;
     if (typeof isPickingAllowed === 'function' && !isPickingAllowed()) return;
     const dx = (Number(ev.clientX) || 0) - downX;
     const dy = (Number(ev.clientY) || 0) - downY;
@@ -170,7 +188,9 @@ export function createViewportObjectPicker({
     if (boxHelper && scene && typeof scene.remove === 'function') scene.remove(boxHelper);
     if (boxHelper?.geometry && typeof boxHelper.geometry.dispose === 'function') boxHelper.geometry.dispose();
     if (boxHelper?.material && typeof boxHelper.material.dispose === 'function') boxHelper.material.dispose();
+    if (colliderProxyBox?.geometry && typeof colliderProxyBox.geometry.dispose === 'function') colliderProxyBox.geometry.dispose();
     boxHelper = null;
+    colliderProxyBox = null;
     selectedObject = null;
   }
 
@@ -180,12 +200,6 @@ export function createViewportObjectPicker({
     get attached() { return attached; },
     get selectedObject() { return selectedObject; },
     get boxHelper() { return boxHelper; },
-    attach,
-    detach,
-    setSelectedObject,
-    updateHighlight,
-    pickAtNdc,
-    pickAtClientPoint,
-    dispose,
+    attach, detach, setSelectedObject, updateHighlight, pickAtNdc, pickAtClientPoint, dispose,
   };
 }

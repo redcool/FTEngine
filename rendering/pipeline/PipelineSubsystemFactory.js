@@ -32,7 +32,7 @@ import { createThreePhysicsAdapter } from '../../physics/ThreePhysicsAdapter.js'
 import { createSdfTextRenderer } from '../../ui/SdfTextRenderer.js';
 
 export const WEBGL2_MAX_TEXTURE_UNITS = 16;
-export const PIPELINE_VERSION = '0.6.2.0';
+export const PIPELINE_VERSION = '0.6.3.0';
 
 export const PIPELINE_TEXTURE_UNIT_BUDGET = Object.freeze({
   SKY_AND_PROBES: 4,         // 1x Cloud3D + 1x GlobalIBL + 2x LocalIBL

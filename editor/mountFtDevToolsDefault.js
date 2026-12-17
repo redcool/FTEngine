@@ -42,11 +42,13 @@ export function mountFtDevToolsDefault(options = {}) {
 
   const consoleRouter = options.consoleRouter || createFtConsoleCommandRouter();
   const hasUnityScene = Boolean(options.threeScene || options.enableUnityWorkspace === true);
+  let unityWorkspace = null;
   const statisticsOverlay = options.statisticsOverlay || createFtStatisticsOverlay({
-    title: options.statisticsTitle || 'FT Statistics · v0.6.2.0',
+    title: options.statisticsTitle || 'FT Statistics · v0.6.3.0',
     initialStatView: options.initialStatView || 'all',
     initialAutoCollapsed: options.initialAutoCollapsed ?? hasUnityScene,
     consoleRouter,
+    onLayoutChange: () => { unityWorkspace?.windowManager?.syncNonOverlappingDock('inspector', 'statistics', { gapPx: 8, fallbackTopPx: 74 }); },
   });
   const renderInspector = options.renderDebugInspector || createRenderDebugInspectorPanel({
     pipeline: options.pipeline || null,
@@ -57,7 +59,7 @@ export function mountFtDevToolsDefault(options = {}) {
 
   const sceneGraphWorld = options.sceneGraphWorld || null;
   const pbrAdapter = options.pbrAdapter || null;
-  const unityWorkspace = hasUnityScene
+  unityWorkspace = hasUnityScene
     ? createUnityEditorWorkspace({
         THREE: options.THREE || null,
         threeScene: options.threeScene || null,
@@ -215,6 +217,7 @@ export function mountFtDevToolsDefault(options = {}) {
     capsuleEl.type = 'button';
     capsuleEl.setAttribute('data-ft-editor-capsule', '1');
     capsuleEl.textContent = 'FTEditor [F1] · FT_PBR · Console [`]';
+    capsuleEl.title = '点击或按 F1 展开/收起 FTEditor 材质与场景快捷抽屉（按 ` 呼出 UE 控制台）';
     Object.assign(capsuleEl.style, {
       position: 'fixed', top: '10px', left: '10px', zIndex: '9992', padding: '5px 11px',
       borderRadius: '999px', background: 'rgba(11, 17, 29, 0.92)', color: '#38bdf8',
@@ -284,7 +287,14 @@ export function mountFtDevToolsDefault(options = {}) {
 
     host.appendChild(drawerEl);
     statisticsOverlay.mount(host);
-    if (unityWorkspace) unityWorkspace.mount(host);
+    if (unityWorkspace) {
+      unityWorkspace.mount(host);
+      if (statisticsOverlay.rootEl) {
+        unityWorkspace.windowManager.registerPanel('statistics', statisticsOverlay.rootEl, { dragHandleEl: statisticsOverlay.headerEl });
+      }
+      if (drawerEl) unityWorkspace.windowManager.registerPanel('drawer', drawerEl, { dragHandleEl: sec1 });
+      unityWorkspace.windowManager.syncNonOverlappingDock('inspector', 'statistics', { gapPx: 8, fallbackTopPx: 74 });
+    }
     applyPbrParam('rainWetness', pbrState.rainWetness);
     refreshSceneGraphList();
     applyDrawerVisibility();
@@ -341,7 +351,7 @@ export function mountFtDevToolsDefault(options = {}) {
 
   if (winObj) {
     winObj.__ftEditor = Object.freeze({
-      version: '0.6.2.0',
+      version: '0.6.3.0',
       mode: unityWorkspace ? 'unity_workspace_editor' : 'dev_resident_capsule',
       toggle,
       setDrawerOpen,

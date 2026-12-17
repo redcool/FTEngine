@@ -27,9 +27,11 @@ export function createFtStatisticsOverlay({
   initialStatView = FT_STAT_VIEWS.ALL,
   initialAutoCollapsed = false,
   consoleRouter = null,
+  onLayoutChange = null,
 } = {}) {
   const router = consoleRouter || createFtConsoleCommandRouter();
   let rootEl = null;
+  let headerEl = null;
   let pillEl = null;
   let bodyEl = null;
   let warnBannerEl = null;
@@ -75,6 +77,7 @@ export function createFtStatisticsOverlay({
       warnBannerEl.style.display = diagnosticWarning ? 'block' : 'none';
       warnBannerEl.textContent = diagnosticWarning;
     }
+    if (typeof onLayoutChange === 'function') onLayoutChange({ visible, collapsed: autoCollapsed });
   }
 
   function setStatView(nextView) {
@@ -137,6 +140,8 @@ export function createFtStatisticsOverlay({
     });
 
     const header = document.createElement('div');
+    headerEl = header;
+    header.title = '点击展开/折叠 FT Statistics 性能面板（按住拖拽移动，F3 显隐，` 呼出指令台）';
     Object.assign(header.style, {
       display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '5px 9px',
       background: 'rgba(30, 41, 59, 0.94)', borderBottom: '1px solid rgba(148, 163, 184, 0.24)', cursor: 'pointer',
@@ -350,7 +355,7 @@ export function createFtStatisticsOverlay({
     boundWin = null;
     if (rootEl && rootEl.parentNode) rootEl.parentNode.removeChild(rootEl);
     if (warnBannerEl && warnBannerEl.parentNode) warnBannerEl.parentNode.removeChild(warnBannerEl);
-    rootEl = null; pillEl = null; bodyEl = null; warnBannerEl = null; consoleBarEl = null; consoleInputEl = null; consoleLogEl = null;
+    rootEl = null; headerEl = null; pillEl = null; bodyEl = null; warnBannerEl = null; consoleBarEl = null; consoleInputEl = null; consoleLogEl = null;
     mounted = false;
     for (const k of Object.keys(cells)) delete cells[k];
     for (const k of Object.keys(sectionEls)) delete sectionEls[k];
@@ -372,6 +377,8 @@ export function createFtStatisticsOverlay({
     dispose: unmount,
     get mounted() { return mounted; },
     get visible() { return visible; },
+    get rootEl() { return rootEl; },
+    get headerEl() { return headerEl; },
     get collapsed() { return autoCollapsed; },
     get statView() { return statView; },
     get diagnosticWarning() { return diagnosticWarning; },
