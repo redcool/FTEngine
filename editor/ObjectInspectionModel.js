@@ -1,6 +1,8 @@
 // ObjectInspectionModel.js — 选中 3D 对象纯数据属性快照提取与实时写回核（FTEngine v0.6.0.0 · 决策 #84 B1 · <= 200L）。
 // 严格零 DOM，位于 FTEngine/editor/ 内，正式发包 0 B 物理剥离；供 ObjectInspectorPanel 与无头单测共享单一真源。
 
+import { extractGameObjectComponents, applyGameObjectComponentEdit } from './ComponentInspectionHelper.js';
+
 const RAD_TO_DEG = 180 / Math.PI;
 const DEG_TO_RAD = Math.PI / 180;
 
@@ -128,6 +130,7 @@ export function extractObjectInspectionSnapshot(obj, physicsWorld = null) {
       activeClip: String(animComp?.playbackState?.activeClipName || obj.userData?.activeClipName || 'Idle'),
     } : null,
     collider: summarizeCollider(findLinkedCollider(obj, physicsWorld)),
+    components: extractGameObjectComponents(obj),
   };
 }
 
@@ -177,6 +180,11 @@ export function applyObjectInspectorEdit(obj, field, value, { physicsWorld = nul
       found.record.userData = found.record.userData || {};
       found.record.userData.colliderDisabled = !Boolean(value);
     }
+  } else if (field.startsWith('comp.')) {
+    const rest = field.slice(5);
+    const dot = rest.indexOf('.');
+    if (dot <= 0) return false;
+    return applyGameObjectComponentEdit(obj, Number(rest.slice(0, dot)), rest.slice(dot + 1), value);
   } else {
     return false;
   }

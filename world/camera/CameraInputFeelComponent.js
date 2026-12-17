@@ -53,10 +53,17 @@ export function evaluateGamepadStickCurveInto(rawX, rawY, deadzone = 0.12, expon
   return out;
 }
 
+function isEditableInputTarget(target) {
+  if (!target || typeof target !== 'object') return false;
+  const tag = String(target.tagName || '').toUpperCase();
+  return tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable === true;
+}
+
 export class CameraInputFeelComponent extends Component {
   constructor(options = {}) {
     super({ componentType: 'CameraInputFeelComponent', enabled: options.enabled !== false });
-    this.mode = options.mode === CAMERA_INPUT_MODES.POINTER_LOCK ? CAMERA_INPUT_MODES.POINTER_LOCK : CAMERA_INPUT_MODES.DRAG;
+    // 决策 #86：PC 默认 POINTER_LOCK（点击画布后移动鼠标直接控制相机旋转，解放左键攻击与右键防御）；显式传入 DRAG 时切回拖拽
+    this.mode = options.mode === CAMERA_INPUT_MODES.DRAG ? CAMERA_INPUT_MODES.DRAG : CAMERA_INPUT_MODES.POINTER_LOCK;
     this.mouseSensitivity = Math.max(0.0005, sanitizeFinite(options.mouseSensitivityRadPerPx, CAMERA_INPUT_DEFAULTS.mouseSensitivityRadPerPx));
     this.maxMouseDeltaPx = Math.max(16, sanitizeFinite(options.maxMouseDeltaPx, CAMERA_INPUT_DEFAULTS.maxMouseDeltaPx));
     this.gamepadDeadzone = clampScalar(sanitizeFinite(options.gamepadDeadzone, CAMERA_INPUT_DEFAULTS.gamepadDeadzone), 0.02, 0.45);
@@ -105,56 +112,36 @@ export class CameraInputFeelComponent extends Component {
   }
 
   feedMouseDeltaPixels(dxPx, dyPx, { isPointerLock = false } = {}) {
-    if (isPointerLock && this._skipFirstPointerLockDelta) {
-      this._skipFirstPointerLockDelta = false;
-      return false;
-    }
+    if (isPointerLock && this._skipFirstPointerLockDelta) { this._skipFirstPointerLockDelta = false; return false; }
     const rawDx = sanitizeFinite(dxPx, 0);
     const rawDy = sanitizeFinite(dyPx, 0);
     // 防指针锁定/切窗首帧大跳变尖峰
-    if (Math.abs(rawDx) > this.maxMouseDeltaPx || Math.abs(rawDy) > this.maxMouseDeltaPx) {
-      const clampedDx = clampScalar(rawDx, -this.maxMouseDeltaPx, this.maxMouseDeltaPx);
-      const clampedDy = clampScalar(rawDy, -this.maxMouseDeltaPx, this.maxMouseDeltaPx);
-      this._pendingYawDelta -= clampedDx * this.mouseSensitivity;
-      this._pendingPitchDelta += (this.invertY ? -clampedDy : clampedDy) * this.mouseSensitivity;
-    } else {
-      this._pendingYawDelta -= rawDx * this.mouseSensitivity;
-      this._pendingPitchDelta += (this.invertY ? -rawDy : rawDy) * this.mouseSensitivity;
-    }
-    if (Math.abs(rawDx) > 0.01 || Math.abs(rawDy) > 0.01) {
-      this._manualInputThisFrame = true;
-      this.cancelRecenter();
-    }
+    const clampedDx = clampScalar(rawDx, -this.maxMouseDeltaPx, this.maxMouseDeltaPx);
+    const clampedDy = clampScalar(rawDy, -this.maxMouseDeltaPx, this.maxMouseDeltaPx);
+    this._pendingYawDelta -= clampedDx * this.mouseSensitivity;
+    this._pendingPitchDelta += (this.invertY ? -clampedDy : clampedDy) * this.mouseSensitivity;
+    if (Math.abs(rawDx) > 0.01 || Math.abs(rawDy) > 0.01) { this._manualInputThisFrame = true; this.cancelRecenter(); }
     return true;
   }
 
   feedGamepadStick(rawX, rawY, deltaSeconds = 1 / 60) {
     const dt = clampScalar(sanitizeFinite(deltaSeconds, 1 / 60), 0, 0.1);
     const stick = evaluateGamepadStickCurveInto(rawX, rawY, this.gamepadDeadzone, this.gamepadExponent, this._scratchStick);
-    if (stick.x !== 0 || stick.y !== 0) {
-      this._pendingYawDelta -= stick.x * this.gamepadYawSpeed * dt;
-      this._pendingPitchDelta += (this.invertY ? -stick.y : stick.y) * this.gamepadPitchSpeed * dt;
-      this._manualInputThisFrame = true;
-      this.cancelRecenter();
-      return true;
-    }
-    return false;
+    if (stick.x === 0 && stick.y === 0) return false;
+    this._pendingYawDelta -= stick.x * this.gamepadYawSpeed * dt;
+    this._pendingPitchDelta += (this.invertY ? -stick.y : stick.y) * this.gamepadPitchSpeed * dt;
+    this._manualInputThisFrame = true;
+    this.cancelRecenter();
+    return true;
   }
 
   feedWheelDelta(deltaY) {
     const step = Math.sign(sanitizeFinite(deltaY, 0)) * this.wheelZoomStep;
-    if (step !== 0) {
-      this._pendingZoomDelta += step;
-      this._manualInputThisFrame = true;
-    }
+    if (step !== 0) { this._pendingZoomDelta += step; this._manualInputThisFrame = true; }
   }
 
-  /**
-   * 仅由玩家主动按下 R3 / C 触发的 ~0.22s 平滑回正背后；任意手动输入当帧立即打断。
-   */
   requestActiveRecenter(currentYawRad, currentPitchRad, characterBehindYawRad, targetPitchRad = 0.28) {
-    this._recenterActive = true;
-    this._recenterElapsed = 0;
+    this._recenterActive = true; this._recenterElapsed = 0;
     this._recenterStartYaw = wrapAngleRad(sanitizeFinite(currentYawRad, 0));
     this._recenterTargetYaw = wrapAngleRad(sanitizeFinite(characterBehindYawRad, 0));
     this._recenterStartPitch = sanitizeFinite(currentPitchRad, 0.28);
@@ -162,10 +149,7 @@ export class CameraInputFeelComponent extends Component {
     return true;
   }
 
-  cancelRecenter() {
-    this._recenterActive = false;
-    this._recenterElapsed = 0;
-  }
+  cancelRecenter() { this._recenterActive = false; this._recenterElapsed = 0; }
 
   consumeFrameInput(deltaSeconds = 1 / 60) {
     const dt = clampScalar(sanitizeFinite(deltaSeconds, 1 / 60), 0, 0.1);
@@ -202,7 +186,15 @@ export class CameraInputFeelComponent extends Component {
     return out;
   }
 
-  attachDomElement(domElement, { requireRightButton = false, onRecenterKey = null, onLockToggleKey = null } = {}) {
+  attachDomElement(domElement, {
+    requireRightButton = false,
+    onRecenterKey = null,
+    onLockToggleKey = null,
+    isEditorPaused = null,
+    isGameplayPaused = null,
+    timeManager = null,
+    blockGlobalContextMenu = true,
+  } = {}) {
     if (!domElement || typeof domElement.addEventListener !== 'function') {
       return () => {};
     }
@@ -210,9 +202,21 @@ export class CameraInputFeelComponent extends Component {
     let lastX = 0;
     let lastY = 0;
 
-    const onContextMenu = (ev) => { ev.preventDefault(); };
+    const isInputBlockedByPause = () => {
+      if (typeof isEditorPaused === 'function' && isEditorPaused()) return true;
+      if (typeof isGameplayPaused === 'function' && isGameplayPaused()) return true;
+      if (timeManager && typeof timeManager.isPaused === 'function' && timeManager.isPaused()) return true;
+      return false;
+    };
+    const onGlobalContextMenu = (ev) => {
+      if (!blockGlobalContextMenu || !ev) return;
+      if (isEditableInputTarget(ev.target)) return;
+      ev.preventDefault?.();
+    };
     const onPointerDown = (ev) => {
+      if (isInputBlockedByPause()) return;
       if (this.mode === CAMERA_INPUT_MODES.POINTER_LOCK) {
+        if (ev.button !== 0) return;
         this._skipFirstPointerLockDelta = true;
         if (typeof domElement.requestPointerLock === 'function') {
           try { domElement.requestPointerLock(); } catch (err) { console.warn('[CameraInputFeel] pointerLock rejected:', err?.message || err); }
@@ -225,6 +229,7 @@ export class CameraInputFeelComponent extends Component {
       lastY = ev.clientY;
     };
     const onPointerMove = (ev) => {
+      if (isInputBlockedByPause()) return;
       const doc = domElement.ownerDocument;
       const locked = Boolean(doc && doc.pointerLockElement === domElement);
       if (locked) {
@@ -240,29 +245,33 @@ export class CameraInputFeelComponent extends Component {
     };
     const onPointerUp = () => { dragging = false; };
     const onWheel = (ev) => {
+      if (isInputBlockedByPause()) return;
       ev.preventDefault();
       this.feedWheelDelta(ev.deltaY);
     };
     const onKeyDown = (ev) => {
+      if (isInputBlockedByPause()) return;
       if (ev.code === 'KeyC' && typeof onRecenterKey === 'function') onRecenterKey(ev);
       if ((ev.code === 'KeyQ' || ev.code === 'Tab') && typeof onLockToggleKey === 'function') onLockToggleKey(ev);
     };
 
     const win = domElement.ownerDocument?.defaultView || (typeof window !== 'undefined' ? window : null);
-    domElement.addEventListener('contextmenu', onContextMenu);
+    domElement.addEventListener('contextmenu', onGlobalContextMenu);
     domElement.addEventListener('pointerdown', onPointerDown);
     domElement.addEventListener('wheel', onWheel, { passive: false });
     if (win && typeof win.addEventListener === 'function') {
+      win.addEventListener('contextmenu', onGlobalContextMenu, true);
       win.addEventListener('pointermove', onPointerMove);
       win.addEventListener('pointerup', onPointerUp);
       win.addEventListener('keydown', onKeyDown);
     }
 
     const detach = () => {
-      domElement.removeEventListener('contextmenu', onContextMenu);
+      domElement.removeEventListener('contextmenu', onGlobalContextMenu);
       domElement.removeEventListener('pointerdown', onPointerDown);
       domElement.removeEventListener('wheel', onWheel);
       if (win && typeof win.removeEventListener === 'function') {
+        win.removeEventListener('contextmenu', onGlobalContextMenu, true);
         win.removeEventListener('pointermove', onPointerMove);
         win.removeEventListener('pointerup', onPointerUp);
         win.removeEventListener('keydown', onKeyDown);

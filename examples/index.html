@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>FTEngine 全模块实机演示大厅（Demo Hub · 57 Demos）</title>
+  <title>FTEngine 全模块实机演示大厅（Demo Hub · 58 Demos）</title>
   <style>
     :root {
       color-scheme: dark;
@@ -139,11 +139,16 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.6.1.0 · 57 个实机 Demo · 决策 #84 Wave 2：GPU VAT 多子网格顶点配对根治 + 摄影机零自动旋/地面门顶防穿透/屋顶平滑 + 艾尔登法环锁怪重构</span>
+      <span class="badge">v0.6.2.0 · 58 个实机 Demo · 决策 #86 Wave 1A：FtTime 多源暂停栈 + ESC BoxBlur/Editor 0 模糊豁免 + PC 默认 PointerLock/全局禁右键 + EditorSceneCamera/双窗同步/全 Component 检视 + 软视野走廊 ±15° 内区零旋转锁怪</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~84 · 三层零拷贝 `v0.6.1.0` 基线）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~86 · 三层零拷贝 `v0.6.2.0` 基线）</h2>
     <div class="grid">
+      <a class="card" href="./v0620-fttime-dual-editor-soft-lockon-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">决策 #86 Wave 1A · FtTime + ESC BoxBlur vs Editor 0 模糊 + 双窗编辑器 + 软走廊零旋转锁怪</span><span class="ver">v0.6.2.0</span></div>
+        <p class="desc">双模式实机页：① 同屏 AB 对比左半区 ESC 暂停真实 GPU 单 Pass 十字 BoxBlur + Vignette 与右半区 FTEditor 暂停 0 模糊豁免 + 自定义右键菜单 + Inspector 全量展开 GameObject.components 折叠卡 + 双窗同步桥；② 锁怪软视野安全走廊 ±15° 内区实测 Δyaw = 0.000° 零旋转 + 双人安全框 + FtTime 实时遥测。</p>
+        <div class="path">examples/v0620-fttime-dual-editor-soft-lockon-demo.html</div>
+      </a>
       <a class="card" href="./v0610-camera-floor-lintel-roof-lockon-demo.html" target="_blank">
         <div class="card-top"><span class="card-title">决策 #84 Wave 2 · 摄影机零自动旋/地面门顶防穿透/屋顶平滑 + 艾尔登法环锁怪 4m Boss</span><span class="ver">v0.6.1.0</span></div>
         <p class="desc">双模式实机页：① 自由探索态零自动旋转漂移（0.000°）+ 地面/斜坡/门顶横梁真物理球体扫掠与去穿透后硬锁底线（0 插地 0 钻顶）+ 3 连带缝屋顶连续桥接（0 多次突变）；② 艾尔登法环级锁怪 4m 重装 Boss（软追踪角速度上限 183°/s + 近身 <=2.2m 绕背抗甩头 + 身高自适应俯仰与双人 [-0.78,+0.78] 安全框 + 轻推切靶 0 跳变脱锁）。</p>

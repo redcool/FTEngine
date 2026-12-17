@@ -12,6 +12,7 @@ import {
   checkLockOnLineOfSight,
   selectBestLockOnCandidate,
   selectSwitchLockOnCandidate,
+  evaluateSoftCorridorHold,
   stepEldenRingLockOnYaw,
   computeLockOnFramingInto,
 } from './CameraLockOnMath.js';
@@ -33,6 +34,14 @@ export class CameraTargetPipelineComponent extends Component {
     this._lockedTargetId = null;
     this._lockedTarget = null;
     this._lockedLineYawRad = 0;
+    this._lockedPitchRad = null;
+    this._softCorridorHoldActive = false;
+    this._softCorridorYawErrorDeg = 0;
+    this._softCorridorHalfYawRad = clampScalar(
+      sanitizeFinite(options.softCorridorHalfYawRad, LOCK_ON_DEFAULTS.softCorridorHalfYawRad),
+      0,
+      Math.PI * 0.45,
+    );
     this._singularityFrozen = false;
     this._occlusionSeconds = 0;
     this._deathLingerSeconds = 0;
@@ -57,6 +66,8 @@ export class CameraTargetPipelineComponent extends Component {
       targetLockPoint: { x: 0, y: 0, z: 0 },
       toTargetXZ: { x: 0, z: -1 },
       singularityFrozen: false,
+      softCorridorHoldActive: false,
+      softCorridorYawErrorDeg: 0,
       occlusionGraceSeconds: 0,
       unlockEvent: null,
       unlockedHeadingYawRad: null,
@@ -96,8 +107,16 @@ export class CameraTargetPipelineComponent extends Component {
     resolveTargetLockPointInto(best, this._scratchTargetPos);
     const hdx = playerPivot.x - this._scratchTargetPos.x;
     const hdz = playerPivot.z - this._scratchTargetPos.z;
+    this._lockedPitchRad = null;
     if (Math.hypot(hdx, hdz) >= LOCK_ON_DEFAULTS.singularityEnterMeters) {
-      this._lockedLineYawRad = Math.atan2(hdx, hdz);
+      const targetLineYaw = Math.atan2(hdx, hdz);
+      if (cameraForwardXZ && Number.isFinite(Number(cameraForwardXZ.x)) && Number.isFinite(Number(cameraForwardXZ.z))) {
+        const camArmYaw = Math.atan2(-Number(cameraForwardXZ.x), -Number(cameraForwardXZ.z));
+        const corr = evaluateSoftCorridorHold(camArmYaw, targetLineYaw, this._softCorridorHalfYawRad);
+        this._lockedLineYawRad = corr.inCorridor ? camArmYaw : targetLineYaw;
+      } else {
+        this._lockedLineYawRad = targetLineYaw;
+      }
       this._singularityFrozen = false;
     } else {
       this._singularityFrozen = true;
@@ -138,6 +157,9 @@ export class CameraTargetPipelineComponent extends Component {
     const pitch = this._outState.resolvedPitchRad;
     this._lockedTargetId = null;
     this._lockedTarget = null;
+    this._lockedPitchRad = null;
+    this._softCorridorHoldActive = false;
+    this._softCorridorYawErrorDeg = 0;
     this._occlusionSeconds = 0;
     this._deathLingerSeconds = 0;
     this._singularityFrozen = false;
@@ -228,21 +250,13 @@ export class CameraTargetPipelineComponent extends Component {
       const yaw = sanitizeFinite(freeYawRad, 0);
       const pitch = clampScalar(sanitizeFinite(freePitchRad, 0.28), -0.58, 1.32);
       const cosP = Math.cos(pitch);
-      out.lockOnActive = false;
-      out.targetId = null;
-      out.singularityFrozen = false;
-      out.occlusionGraceSeconds = 0;
-      out.lookAtPosition.x = out.pivotPosition.x;
-      out.lookAtPosition.y = out.pivotPosition.y;
-      out.lookAtPosition.z = out.pivotPosition.z;
-      out.armDirection.x = Math.sin(yaw) * cosP;
-      out.armDirection.y = Math.sin(pitch);
-      out.armDirection.z = Math.cos(yaw) * cosP;
+      out.lockOnActive = false; out.targetId = null; out.singularityFrozen = false;
+      out.softCorridorHoldActive = false; out.softCorridorYawErrorDeg = 0; out.occlusionGraceSeconds = 0;
+      out.lookAtPosition.x = out.pivotPosition.x; out.lookAtPosition.y = out.pivotPosition.y; out.lookAtPosition.z = out.pivotPosition.z;
+      out.armDirection.x = Math.sin(yaw) * cosP; out.armDirection.y = Math.sin(pitch); out.armDirection.z = Math.cos(yaw) * cosP;
       out.desiredDistance = Math.max(0.5, sanitizeFinite(desiredDistance, 5.2));
-      out.resolvedYawRad = yaw;
-      out.resolvedPitchRad = pitch;
-      out.toTargetXZ.x = -Math.sin(yaw);
-      out.toTargetXZ.z = -Math.cos(yaw);
+      out.resolvedYawRad = yaw; out.resolvedPitchRad = pitch;
+      out.toTargetXZ.x = -Math.sin(yaw); out.toTargetXZ.z = -Math.cos(yaw);
       return out;
     }
 
@@ -262,6 +276,9 @@ export class CameraTargetPipelineComponent extends Component {
 
     if (!this._singularityFrozen && fr.horizDist > 1e-4) {
       const targetLineYaw = Math.atan2(-fr.toBossX, -fr.toBossZ);
+      const corr = evaluateSoftCorridorHold(this._lockedLineYawRad, targetLineYaw, this._softCorridorHalfYawRad);
+      this._softCorridorHoldActive = !instant && this._switchTransitionRemaining <= 0 && corr.inCorridor;
+      this._softCorridorYawErrorDeg = corr.yawErrorDeg;
       this._lockedLineYawRad = stepEldenRingLockOnYaw({
         currentYawRad: this._lockedLineYawRad,
         targetYawRad: targetLineYaw,
@@ -269,21 +286,40 @@ export class CameraTargetPipelineComponent extends Component {
         deltaSeconds: dt,
         instant,
         isSwitchingTarget: this._switchTransitionRemaining > 0,
+        softCorridorHalfYawRad: this._softCorridorHalfYawRad,
       });
+    } else {
+      this._softCorridorHoldActive = true;
+      this._softCorridorYawErrorDeg = 0;
+    }
+
+    // 垂直软安全走廊：目标与主角已在舒适区且非切靶时严格保持 Δpitch = 0
+    if (instant || this._lockedPitchRad === null) {
+      this._lockedPitchRad = fr.pitchRad;
+    } else {
+      const dPitch = fr.pitchRad - this._lockedPitchRad;
+      const pHalf = this._switchTransitionRemaining > 0 ? 0 : LOCK_ON_DEFAULTS.softCorridorHalfPitchRad;
+      if (Math.abs(dPitch) > pHalf) {
+        const excessP = dPitch - Math.sign(dPitch) * pHalf;
+        this._lockedPitchRad += excessP * (1 - Math.exp(-6.0 * dt));
+      }
     }
 
     const finalYaw = wrapAngleRad(this._lockedLineYawRad + this._microYawRad);
-    const cosP = Math.cos(fr.pitchRad);
+    const finalPitch = clampScalar(this._lockedPitchRad, 0.04, 0.68);
+    const cosP = Math.cos(finalPitch);
     out.lockOnActive = true;
     out.targetId = this._lockedTargetId;
     out.singularityFrozen = this._singularityFrozen;
+    out.softCorridorHoldActive = this._softCorridorHoldActive;
+    out.softCorridorYawErrorDeg = this._softCorridorYawErrorDeg;
     out.occlusionGraceSeconds = this._occlusionSeconds;
     out.armDirection.x = Math.sin(finalYaw) * cosP;
-    out.armDirection.y = Math.sin(fr.pitchRad);
+    out.armDirection.y = Math.sin(finalPitch);
     out.armDirection.z = Math.cos(finalYaw) * cosP;
     out.desiredDistance = fr.desiredDistance;
     out.resolvedYawRad = finalYaw;
-    out.resolvedPitchRad = fr.pitchRad;
+    out.resolvedPitchRad = finalPitch;
     out.toTargetXZ.x = fr.horizDist > 1e-4 ? fr.toBossX / fr.horizDist : -Math.sin(finalYaw);
     out.toTargetXZ.z = fr.horizDist > 1e-4 ? fr.toBossZ / fr.horizDist : -Math.cos(finalYaw);
     return out;
@@ -294,6 +330,9 @@ export class CameraTargetPipelineComponent extends Component {
       lockOnActive: this.isLockedOn,
       lockedTargetId: this._lockedTargetId,
       singularityFrozen: this._singularityFrozen,
+      softCorridorHoldActive: this._softCorridorHoldActive,
+      softCorridorYawErrorDeg: this._softCorridorYawErrorDeg,
+      softCorridorHalfYawDeg: Number(((this._softCorridorHalfYawRad * 180) / Math.PI).toFixed(2)),
       occlusionSeconds: this._occlusionSeconds,
       switchCooldown: this._switchCooldown,
       lockOnPitchPeekRad: this.lockOnPitchPeekRad,

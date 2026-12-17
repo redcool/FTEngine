@@ -113,6 +113,9 @@ uniform float uInteriorBlend;
 uniform float uInteriorPreviewRect;
 uniform float uLutIntensity;
 uniform float uAaEnabled;
+uniform float uPauseBlurSize;
+uniform float uPauseVignetteIntensity;
+uniform vec2 uPauseVignetteRange;
 
 out vec4 fragColor;
 
@@ -229,6 +232,19 @@ vec3 ftSampleSceneEdgeLumaAa(vec2 sUv) {
 void main() {
   vec2 sUv = ftClampDrsUvWithBounds(vUv * uSceneDrsUvMax, uSceneHalfTexel, uSceneDrsUvMax);
   vec3 sceneCol = ftSampleSceneEdgeLumaAa(sUv);
+  if (uPauseBlurSize > 0.001) {
+    vec2 pTex = uSceneHalfTexel * (2.0 * uPauseBlurSize);
+    vec3 bx = sceneCol;
+    vec3 by = sceneCol;
+    for (int i = 1; i <= 3; i++) {
+      float fi = float(i);
+      bx += texture(uSceneTex, ftClampDrsUvWithBounds(sUv + vec2(pTex.x * fi, 0.0), uSceneHalfTexel, uSceneDrsUvMax)).rgb;
+      bx += texture(uSceneTex, ftClampDrsUvWithBounds(sUv - vec2(pTex.x * fi, 0.0), uSceneHalfTexel, uSceneDrsUvMax)).rgb;
+      by += texture(uSceneTex, ftClampDrsUvWithBounds(sUv + vec2(0.0, pTex.y * fi), uSceneHalfTexel, uSceneDrsUvMax)).rgb;
+      by += texture(uSceneTex, ftClampDrsUvWithBounds(sUv - vec2(0.0, pTex.y * fi), uSceneHalfTexel, uSceneDrsUvMax)).rgb;
+    }
+    sceneCol = (bx + by) * (0.5 / 7.0);
+  }
 
   if (uGtaoActive > 0.5) {
     if (uHasDepthTex > 0.5) {
@@ -267,6 +283,12 @@ void main() {
   vec3 mappedLinear = vec3(ftToneGtChannel(linear.r), ftToneGtChannel(linear.g), ftToneGtChannel(linear.b));
   vec3 mappedSrgb = pow(max(mappedLinear, vec3(0.0)), vec3(1.0 / 2.2));
   vec3 graded = mix(mappedSrgb, ftSampleStripLut256x16(mappedSrgb), uLutIntensity);
+  if (uPauseVignetteIntensity > 0.001) {
+    float pDist = length((vUv - vec2(0.5)) * 2.0);
+    float pVig = smoothstep(uPauseVignetteRange.x, max(uPauseVignetteRange.x + 0.01, uPauseVignetteRange.y), pDist);
+    float pDim = 1.0 - clamp(0.18 * uPauseVignetteIntensity, 0.0, 0.45);
+    graded *= pDim * (1.0 - pVig * clamp(uPauseVignetteIntensity, 0.0, 0.85));
+  }
   fragColor = vec4(graded, 1.0);
 }
 `;
@@ -389,6 +411,8 @@ export function allocatePostProcessGpuResources({
       uWarmthTint: { value: makeVec3(THREE, 1.03, 1.0, 0.96) }, uInteriorFloor: { value: 0.26 },
       uInteriorBlend: { value: interiorBlend }, uInteriorPreviewRect: { value: interiorPreviewRect ? 1.0 : 0.0 },
       uLutIntensity: { value: lutIntensity }, uAaEnabled: { value: aaEnabled ? 1.0 : 0.0 },
+      uPauseBlurSize: { value: 0.0 }, uPauseVignetteIntensity: { value: 0.0 },
+      uPauseVignetteRange: { value: makeVec2(THREE, 0.30, 0.94) },
     },
   });
 

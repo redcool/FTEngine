@@ -43,7 +43,7 @@ export function mountFtDevToolsDefault(options = {}) {
   const consoleRouter = options.consoleRouter || createFtConsoleCommandRouter();
   const hasUnityScene = Boolean(options.threeScene || options.enableUnityWorkspace === true);
   const statisticsOverlay = options.statisticsOverlay || createFtStatisticsOverlay({
-    title: options.statisticsTitle || 'FT Statistics · v0.6.1.0',
+    title: options.statisticsTitle || 'FT Statistics · v0.6.2.0',
     initialStatView: options.initialStatView || 'all',
     initialAutoCollapsed: options.initialAutoCollapsed ?? hasUnityScene,
     consoleRouter,
@@ -67,6 +67,12 @@ export function mountFtDevToolsDefault(options = {}) {
         physicsWorld: options.physicsWorld || null,
         extraColliders: options.extraColliders || null,
         pbrAdapter,
+        timeManager: options.timeManager || null,
+        dualWindowBridge: options.dualWindowBridge || null,
+        dualWindowRole: options.dualWindowRole || null,
+        dualWindowChannel: options.dualWindowChannel || 'ft-engine-dual-editor-v1',
+        dualWindowSyncEndpoint: options.dualWindowSyncEndpoint || null,
+        dualWindowSaveEndpoint: options.dualWindowSaveEndpoint || '/api/editor/save-json',
         documentObj: docObj,
         windowObj: winObj,
         initialPaused: Boolean(options.initialPaused),
@@ -335,7 +341,7 @@ export function mountFtDevToolsDefault(options = {}) {
 
   if (winObj) {
     winObj.__ftEditor = Object.freeze({
-      version: '0.6.1.0',
+      version: '0.6.2.0',
       mode: unityWorkspace ? 'unity_workspace_editor' : 'dev_resident_capsule',
       toggle,
       setDrawerOpen,

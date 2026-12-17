@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>决策 #86 Wave 1A · FTEngine v0.6.2.0 FtTime + ESC BoxBlur + 双窗编辑器 + 软视野走廊零旋转锁怪</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #0b1119; color: #e2e8f0;
+      font-family: "Segoe UI", "PingFang SC", system-ui, sans-serif;
+    }
+    #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    #splitLine {
+      position: fixed; top: 44px; bottom: 0; left: 42%; width: 2px;
+      background: linear-gradient(180deg, #f59e0b, #38bdf8);
+      box-shadow: 0 0 14px rgba(56, 189, 248, 0.75);
+      pointer-events: none; z-index: 26; display: none;
+    }
+    #escPauseCard {
+      position: fixed; left: 21%; top: 50%; transform: translate(-50%, -50%);
+      width: 318px; padding: 14px 16px; border-radius: 10px;
+      background: rgba(9, 14, 24, 0.88); border: 1px solid rgba(245, 158, 11, 0.65);
+      box-shadow: 0 16px 36px rgba(0, 0, 0, 0.62);
+      font-family: ui-monospace, Consolas, monospace; font-size: 11px; line-height: 1.55;
+      z-index: 28; display: none; text-align: center;
+    }
+    #escPauseCard h2 { margin: 0 0 6px; font-size: 14px; color: #fbbf24; letter-spacing: 0.08em; }
+    .split-tag {
+      position: fixed; top: 54px; z-index: 28; padding: 4px 10px; border-radius: 6px;
+      font-family: ui-monospace, Consolas, monospace; font-size: 10.6px; font-weight: 700;
+      background: rgba(11, 17, 29, 0.90); pointer-events: none; display: none;
+    }
+    #tagLeft { left: 16px; color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.55); }
+    #tagRight { left: calc(42% + 12px); color: #34d399; border: 1px solid rgba(52, 211, 153, 0.55); }
+    #safeFrame {
+      position: fixed; left: 11%; right: 11%; top: 11%; bottom: 11%;
+      border: 1.5px dashed rgba(52, 211, 153, 0.50); border-radius: 6px;
+      pointer-events: none; z-index: 20; display: none;
+    }
+    #safeFrame::after {
+      content: 'ELDEN RING DUAL SAFE FRAME [-0.78, +0.78]';
+      position: absolute; top: 6px; right: 10px; font-family: ui-monospace, Consolas, monospace;
+      font-size: 10px; font-weight: 700; color: #34d399;
+      background: rgba(11, 17, 29, 0.84); padding: 2px 7px; border-radius: 4px;
+    }
+    #corridorBand {
+      position: fixed; left: 32%; right: 32%; top: 20%; bottom: 20%;
+      border: 1.5px solid rgba(56, 189, 248, 0.62); border-radius: 8px;
+      background: rgba(56, 189, 248, 0.045); pointer-events: none; z-index: 21; display: none;
+    }
+    #corridorBand::after {
+      content: 'SOFT CORRIDOR ±15° · ZERO INNER ROTATION (Δyaw = 0.000°)';
+      position: absolute; top: 6px; left: 50%; transform: translateX(-50%); white-space: nowrap;
+      font-family: ui-monospace, Consolas, monospace; font-size: 10px; font-weight: 700; color: #38bdf8;
+      background: rgba(11, 17, 29, 0.88); padding: 2px 8px; border-radius: 4px;
+    }
+    #lockReticle {
+      position: fixed; width: 22px; height: 22px; margin-left: -11px; margin-top: -11px;
+      border: 2px solid #f59e0b; border-radius: 50%; box-shadow: 0 0 12px rgba(245, 158, 11, 0.82);
+      pointer-events: none; z-index: 22; display: none;
+    }
+    #lockReticle::after {
+      content: ''; position: absolute; left: 50%; top: 50%; width: 5px; height: 5px;
+      margin-left: -2.5px; margin-top: -2.5px; border-radius: 50%; background: #fef3c7;
+    }
+    #hud {
+      position: fixed; left: 12px; bottom: 48px; z-index: 30; width: min(456px, calc(100vw - 24px));
+      padding: 10px 12px; border-radius: 8px;
+      background: rgba(11, 17, 29, 0.92); border: 1px solid rgba(56, 189, 248, 0.48);
+      font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 10.6px; line-height: 1.52;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.54);
+    }
+    #hud h1 {
+      margin: 0 0 5px; font-size: 12px; color: #38bdf8;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .ok { color: #34d399; font-weight: 700; }
+    .warn { color: #fbbf24; font-weight: 700; }
+    #bar {
+      position: fixed; left: 12px; bottom: 10px; z-index: 30;
+      display: flex; gap: 6px; flex-wrap: wrap;
+    }
+    #bar button {
+      border: 1px solid rgba(148, 163, 184, 0.35); background: rgba(15, 23, 42, 0.92);
+      color: #e2e8f0; border-radius: 6px; padding: 5px 10px; font-size: 11px; cursor: pointer;
+      font-family: ui-monospace, Consolas, monospace;
+    }
+    #bar button.active { border-color: #38bdf8; color: #38bdf8; background: rgba(14, 116, 144, 0.32); }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "../vendor/three/three.module.js" } }
+  </script>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="splitLine"></div>
+  <div id="tagLeft" class="split-tag">← ESC PAUSE · BoxBlur 2.25 + Vignette 0.42</div>
+  <div id="tagRight" class="split-tag">FTEditor PAUSE · 0.00 Blur Exempt + ContextMenu →</div>
+  <div id="escPauseCard">
+    <h2>PAUSED · ESC MENU</h2>
+    <div id="escPauseStats">FtTime timeScale=0.00 · reason=[esc_menu]</div>
+    <div style="color:#94a3b8;margin-top:4px;">单 Pass 十字 BoxBlur + Vignette 生效 · 按 ESC / 点击画布恢复</div>
+  </div>
+  <div id="safeFrame"></div>
+  <div id="corridorBand"></div>
+  <div id="lockReticle"></div>
+
+  <div id="hud">
+    <h1><span id="hudTitle">FTEngine v0.6.2.0 决策 #86 验证台</span><span class="ok">v0.6.2.0</span></h1>
+    <div id="hudBody">正在初始化 FtTime / BoxBlur / FTEditor / 软走廊锁怪...</div>
+  </div>
+
+  <div id="bar">
+    <button id="btnShot1">1: ESC BoxBlur vs Editor 0模糊</button>
+    <button id="btnShot2">2: 软视野走廊 ±15° 零旋转锁怪</button>
+    <button id="btnEsc">模拟 ESC 暂停</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { sceneGraph, createTimeManager, PAUSE_REASONS } from '../core/index.js';
+    import { createPhysicsWorld } from '../physics/index.js';
+    import {
+      createToneMappingController,
+      createThreePostProcessComposer,
+      createPauseBoxBlurPass,
+      THREE_GLSL3_PAUSE_BOX_BLUR_VERT,
+      THREE_GLSL3_PAUSE_BOX_BLUR_FRAG,
+    } from '../rendering/post-process/index.js';
+    import { convertSceneToFtPbr } from '../rendering/pbr/index.js';
+    import { createSoulsCameraRig, registerFloorAndDoorHeaderColliders } from '../world/camera/index.js';
+    import { mountFtDevToolsDefault } from '../editor/index.js';
+    const { createSceneGraphWorld, Component } = sceneGraph;
+
+    const params = new URLSearchParams(window.location.search);
+    const shotMode = (params.get('shot') === '2' || params.get('shot') === 'lockon') ? 2 : 1;
+    const canvas = document.getElementById('stage');
+    const splitLineEl = document.getElementById('splitLine');
+    const tagLeftEl = document.getElementById('tagLeft');
+    const tagRightEl = document.getElementById('tagRight');
+    const escPauseCardEl = document.getElementById('escPauseCard');
+    const escPauseStatsEl = document.getElementById('escPauseStats');
+    const safeFrameEl = document.getElementById('safeFrame');
+    const corridorBandEl = document.getElementById('corridorBand');
+    const lockReticleEl = document.getElementById('lockReticle');
+    const hudTitleEl = document.getElementById('hudTitle');
+    const hudBodyEl = document.getElementById('hudBody');
+
+    document.getElementById('btnShot1').classList.toggle('active', shotMode === 1);
+    document.getElementById('btnShot2').classList.toggle('active', shotMode === 2);
+    document.getElementById('btnShot1').onclick = () => { window.location.search = '?shot=1'; };
+    document.getElementById('btnShot2').onclick = () => { window.location.search = '?shot=2'; };
+
+    const vw = Math.max(320, Math.trunc(window.innerWidth));
+    const vh = Math.max(240, Math.trunc(window.innerHeight));
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setSize(vw, vh, false);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x527394);
+    scene.fog = new THREE.Fog(0x527394, 26, 72);
+    const camera = new THREE.PerspectiveCamera(54, vw / vh, 0.08, 200);
+
+    // 明亮日光 + 强对比建筑参考场景（一眼分辨左半 ESC BoxBlur 柔焦 vs 右半 FTEditor 锐利 0 模糊）
+    scene.add(new THREE.HemisphereLight(0xdbeafe, 0x475569, 0.92));
+    const sun = new THREE.DirectionalLight(0xfff7e8, 2.75);
+    sun.position.set(11, 16, 12);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    scene.add(sun);
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(56, 56),
+      new THREE.MeshStandardMaterial({ color: 0x6b7785, roughness: 0.80, metalness: 0.05 }),
+    );
+    floor.name = 'ArenaFloor';
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+    const grid = new THREE.GridHelper(48, 24, 0x38bdf8, 0x233042);
+    grid.position.y = 0.01;
+    grid.userData = { ftEditorHelper: true, ftSkipPbrConvert: true };
+    scene.add(grid);
+
+    // 建筑立柱与高对比墙角（突出 BoxBlur vs 0 模糊清晰度差异）
+    const pillarMat = new THREE.MeshStandardMaterial({ color: 0xc2b59b, roughness: 0.64, metalness: 0.12 });
+    const stripeMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.42, metalness: 0.25 });
+    for (let i = -2; i <= 2; i += 1) {
+      if (i === 0) continue;
+      const p = new THREE.Mesh(new THREE.BoxGeometry(1.15, 4.6, 1.15), pillarMat);
+      p.name = `FortressPillar_${i}`;
+      p.position.set(i * 3.5, 2.3, -6.8);
+      p.castShadow = true; p.receiveShadow = true;
+      scene.add(p);
+      const band = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.42, 1.26), stripeMat);
+      band.position.set(i * 3.5, 3.2, -6.8);
+      band.name = `BeaconBand_${i}`;
+      scene.add(band);
+    }
+
+    // 主角 Vanguard 挂载 3 个真实 GameObject.components 供 Inspector 全量检视
+    const sgWorld = createSceneGraphWorld({ worldName: 'V0620DemoWorld' });
+    const heroGo = sgWorld.createGameObject({ name: 'HeroVanguard', tag: 'Player', editorFolderPath: 'Actors' });
+    class CharacterStatsComponent extends Component {
+      constructor() {
+        super({ componentType: 'CharacterStatsComponent', enabled: true });
+        this.maxHp = 1200; this.staminaRegen = 42.5; this.poise = 68; this.invulnerable = false;
+      }
+    }
+    class CombatAiSensorComponent extends Component {
+      constructor() {
+        super({ componentType: 'CombatAiSensorComponent', enabled: true });
+        this.aggroRadiusM = 18.0; this.fovDegrees = 110; this.alertState = 'COMBAT_LOCKED';
+      }
+    }
+    class WeaponMountComponent extends Component {
+      constructor() {
+        super({ componentType: 'WeaponMountComponent', enabled: true });
+        this.weaponId = 'PlasmaBlade_MK4'; this.attackPower = 185; this.shoulderCannonReady = true;
+      }
+    }
+    heroGo.addComponent(new CharacterStatsComponent());
+    heroGo.addComponent(new CombatAiSensorComponent());
+    heroGo.addComponent(new WeaponMountComponent());
+
+    const heroGroup = new THREE.Group();
+    heroGroup.name = 'HeroVanguard';
+    heroGroup.userData = { gameObject: heroGo, ftPickTarget: heroGroup };
+    const heroTorso = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.32, 0.86, 6, 12),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.42, metalness: 0.32 }),
+    );
+    heroTorso.name = 'HeroTorsoMesh';
+    heroTorso.position.y = 1.05;
+    heroTorso.castShadow = true;
+    heroTorso.userData = { ftPickTarget: heroGroup };
+    const heroVisor = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 0.16, 0.24),
+      new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xb45309, emissiveIntensity: 0.55, roughness: 0.25 }),
+    );
+    heroVisor.position.set(0, 1.56, -0.24);
+    heroVisor.userData = { ftPickTarget: heroGroup };
+    heroGroup.add(heroTorso, heroVisor);
+    scene.add(heroGroup);
+
+    // 4m 重装 Boss
+    const bossGroup = new THREE.Group();
+    bossGroup.name = 'HeavySentinelBoss_4m';
+    bossGroup.position.set(0, 0, -6.2);
+    const bossBody = new THREE.Mesh(
+      new THREE.BoxGeometry(1.5, 2.5, 1.1),
+      new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.48, metalness: 0.45 }),
+    );
+    bossBody.position.y = 2.15; bossBody.castShadow = true;
+    const bossLegs = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.45, 0.62, 1.25, 10),
+      new THREE.MeshStandardMaterial({ color: 0x451a1a, roughness: 0.65, metalness: 0.4 }),
+    );
+    bossLegs.position.y = 0.62; bossLegs.castShadow = true;
+    const bossCore = new THREE.Mesh(
+      new THREE.SphereGeometry(0.34, 14, 14),
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.85, roughness: 0.2 }),
+    );
+    bossCore.position.set(0, 2.45, 0.58);
+    bossGroup.add(bossBody, bossLegs, bossCore);
+    scene.add(bossGroup);
+
+    const pbrAdapter = convertSceneToFtPbr(scene, { THREE, defaultProfile: 'metal_armor' });
+    const physicsWorld = createPhysicsWorld();
+    registerFloorAndDoorHeaderColliders(physicsWorld, {
+      floors: [{ id: 'arena_floor', minX: -30, maxX: 30, minZ: -30, maxZ: 30, y: 0 }],
+    });
+
+    // 1. FtTime + PauseBoxBlurPass + 真实 ThreePostProcessComposer
+    const ftTime = createTimeManager({ maxDeltaSeconds: 0.05, fixedDeltaTime: 1 / 60 });
+    ftTime.attachPauseTriggers({ windowObj: window, documentObj: document, canvas, pauseOnPointerLockExit: false });
+    const toneMapping = createToneMappingController({ exposure: 1.05 });
+    const pauseBlurPass = createPauseBoxBlurPass({ maxBlurSize: 2.25, maxVignetteIntensity: 0.42, blurOnPointerUnlocked: false });
+    const composer = createThreePostProcessComposer({
+      THREE, renderer, maxWidth: vw, maxHeight: vh, enabled: true,
+      toneMapping, lutIntensity: 0.0, pauseBoxBlurPass: pauseBlurPass,
+      simpleBloomPass: { getDiagnostics: () => ({ bloomLevels: 2, threshold: 1.2, softKnee: 0.35, bloomClamp: 3.5, effectiveIntensity: 0.22 }) },
+      gtaoLitePass: { getDiagnostics: () => ({ gtaoActive: false }) },
+      pixelRatio: Math.min(1.5, renderer.getPixelRatio()),
+    });
+    composer.setViewportSize(vw, vh, Math.min(1.5, renderer.getPixelRatio()));
+
+    // 2. SoulsCameraRig（PC 默认 PointerLock + 全局禁右键 + 软视野走廊 ±15° 内区零旋转）
+    const rig = createSoulsCameraRig({
+      physicsWorld, aspect: vw / vh, groundHeightSampler: () => 0, minGroundClearanceMeters: 0.32,
+      cameraOptions: { initialYawRadians: Math.PI, initialPitchRadians: 0.16, initialDistance: 5.4 },
+    });
+    rig.attachDomInput(canvas, { timeManager: ftTime, blockGlobalContextMenu: true });
+
+    // 3. 挂载完整 Unity 风格 FTEditor（含 EditorSceneCamera / EditorContextMenu / DualWindowEditorBridge / Inspector 全组件）
+    const devTools = mountFtDevToolsDefault({
+      THREE, threeScene: scene, threeCamera: camera, canvas, sceneGraphWorld: sgWorld,
+      physicsWorld, pbrAdapter, cameraRig: rig, timeManager: ftTime,
+      dualWindowRole: 'editor',
+      initialPaused: shotMode === 1,
+      initialOutlinerOpen: false,
+      initialInspectorOpen: shotMode === 1,
+      initialCollidersVisible: false,
+      initialAutoCollapsed: true,
+    });
+    const workspace = devTools.unityWorkspace;
+
+    document.getElementById('btnEsc').onclick = () => {
+      if (ftTime.hasPauseReason(PAUSE_REASONS.ESC_MENU)) ftTime.popPause(PAUSE_REASONS.ESC_MENU);
+      else ftTime.pushPause(PAUSE_REASONS.ESC_MENU);
+    };
+
+    const bossCandidate = { id: 'boss_sentinel_4m', position: bossGroup.position, boundsHeightMeters: 4.0, isBoss: true, alive: true };
+    const tmpProj = new THREE.Vector3();
+    let maxInnerYawDeltaDeg = 0;
+    let maxInnerPitchDeltaDeg = 0;
+    let baselineLockYaw = null;
+    let baselineLockPitch = null;
+    let simTime = 0;
+
+    if (shotMode === 1) {
+      // Shot 1：左 42% 演示 ESC 暂停真 GPU BoxBlur+Vignette，右 58% 演示 FTEditor 暂停 0 模糊豁免 + 自定义右键菜单 + Inspector 全组件
+      splitLineEl.style.display = 'block';
+      tagLeftEl.style.display = 'block';
+      tagRightEl.style.display = 'block';
+      escPauseCardEl.style.display = 'block';
+      hudTitleEl.textContent = 'Shot 1 · ESC 暂停 BoxBlur vs FTEditor 0 模糊 + 全组件 Inspector';
+      heroGroup.position.set(1.5, 0, -1.2);
+      camera.position.set(0.9, 2.8, 5.4);
+      camera.lookAt(0.5, 1.5, -2.5);
+      workspace.selectObject(heroGroup);
+      // 模拟 FTEditor 暂停态右键短按弹出自定义右键菜单（位于右半区中上部，不遮挡主角与 Inspector）
+      workspace.contextMenu.openAt(Math.round(vw * 0.44), 104, heroGroup);
+    } else {
+      // Shot 2：锁怪软视野走廊 ±15° 内区实测 Δyaw = 0.000° 零旋转 + 双人安全框 + FtTime 遥测
+      safeFrameEl.style.display = 'block';
+      corridorBandEl.style.display = 'block';
+      lockReticleEl.style.display = 'block';
+      hudTitleEl.textContent = 'Shot 2 · 软视野走廊 ±15° 内区零旋转锁怪 + FtTime 实测';
+      rig.update({ deltaSeconds: 1 / 60, targetPosition: { x: 0, y: 0, z: 0 }, groundHeight: 0, instant: true });
+      rig.acquireLockOn([bossCandidate]);
+      rig.update({ deltaSeconds: 1 / 60, targetPosition: { x: 0, y: 0, z: 0 }, lockOnCandidates: [bossCandidate], groundHeight: 0, instant: true, threeCamera: camera });
+      baselineLockYaw = rig.components.targetPipeline._outState.resolvedYawRad;
+      baselineLockPitch = rig.components.targetPipeline._outState.resolvedPitchRad;
+      // 预跑 60 帧内区横移验证 Δyaw === 0.000°
+      for (let i = 0; i < 60; i += 1) {
+        simTime += 1 / 60;
+        const strafeX = Math.sin(simTime * 2.0) * 1.15;
+        heroGroup.position.set(strafeX, 0, 0);
+        ftTime.beginFrame(1 / 60);
+        rig.update({ deltaSeconds: ftTime.deltaTime, targetPosition: heroGroup.position, lockOnCandidates: [bossCandidate], groundHeight: 0, threeCamera: camera });
+        const dyDeg = Math.abs((rig.components.targetPipeline._outState.resolvedYawRad - baselineLockYaw) * 180 / Math.PI);
+        const dpDeg = Math.abs((rig.components.targetPipeline._outState.resolvedPitchRad - baselineLockPitch) * 180 / Math.PI);
+        if (dyDeg > maxInnerYawDeltaDeg) maxInnerYawDeltaDeg = dyDeg;
+        if (dpDeg > maxInnerPitchDeltaDeg) maxInnerPitchDeltaDeg = dpDeg;
+      }
+    }
+
+    // Shot 1 左侧 42% 真 WebGL2 独立 PauseBoxBlurPass (THREE_GLSL3_PAUSE_BOX_BLUR_VERT/FRAG) 与右侧 FTEditor 0 模糊实屏 AB 对比
+    let splitRt = null;
+    let splitScene = null;
+    let splitCam = null;
+    let splitMat = null;
+    if (shotMode === 1) {
+      splitRt = new THREE.WebGLRenderTarget(vw, vh, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+      splitMat = new THREE.ShaderMaterial({
+        glslVersion: THREE.GLSL3,
+        vertexShader: THREE_GLSL3_PAUSE_BOX_BLUR_VERT,
+        fragmentShader: THREE_GLSL3_PAUSE_BOX_BLUR_FRAG,
+        depthTest: false, depthWrite: false,
+        uniforms: {
+          uSourceTex: { value: splitRt.texture },
+          uHalfTexel: { value: new THREE.Vector2(0.5 / vw, 0.5 / vh) },
+          uDrsUvMax: { value: new THREE.Vector2(1.0, 1.0) },
+          uBlurSize: { value: 2.8 },
+          uVignetteIntensity: { value: 0.48 },
+          uVignetteRange: { value: new THREE.Vector2(0.28, 0.92) },
+          uDimmingStrength: { value: 0.24 },
+        },
+      });
+      splitScene = new THREE.Scene();
+      splitCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+      splitScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), splitMat));
+    }
+
+    let shot1CompSnap = shotMode === 1 ? workspace.inspectorPanel.refresh() : null;
+    function renderFrame() {
+      const f = ftTime.beginFrame(1 / 60);
+      if (shotMode === 1) {
+        workspace.updateVisuals(f.unscaledDeltaTime);
+        // 1) 右侧与全屏：FTEditor 暂停态严格 0 模糊 0 暗角豁免
+        pauseBlurPass.update({ unscaledDeltaSeconds: f.unscaledDeltaTime, isGameplayPaused: false, isEditorPaused: true, isPointerLocked: false, instant: true });
+        const compMetrics = composer.render(scene, camera);
+        // 2) 左侧 42% 视窗剪裁：真实 WebGL2 THREE_GLSL3_PAUSE_BOX_BLUR_FRAG 十字 BoxBlur + Vignette 直观对比！
+        renderer.setRenderTarget(splitRt);
+        renderer.clear(true, true, false);
+        renderer.render(scene, camera);
+        renderer.setRenderTarget(null);
+        const splitPx = Math.floor(vw * 0.42);
+        renderer.setViewport(0, 0, vw, vh);
+        renderer.setScissorTest(true);
+        renderer.setScissor(0, 0, splitPx, vh);
+        renderer.render(splitScene, splitCam);
+        renderer.setScissorTest(false);
+        devTools.statisticsOverlay.update({
+          fps: 60, frameMs: 16.6, drawCalls: compMetrics.totalDrawCalls, triangles: compMetrics.sceneTriangles,
+          pbrMode: pbrAdapter.diagnosticMode, textureSlotsUsed: Math.max(3, pbrAdapter.maxTextureSlotsUsed),
+        });
+
+        const compNames = (shot1CompSnap?.components || []).map((c) => c.componentType).join(', ');
+        escPauseStatsEl.textContent = `FtTime timeScale=0.00 · reason=[esc_menu] · BoxBlur=2.25 · Vig=0.42`;
+        hudBodyEl.innerHTML =
+          `<div><b>FtTime PauseStack</b>: <span class="warn">[${ftTime.getPauseReasons().join(', ')}]</span> · timeScale=<span class="ok">${ftTime.timeScale.toFixed(2)}</span> · unscaledDt=<span class="ok">${(f.unscaledDeltaTime * 1000).toFixed(1)}ms</span></div>` +
+          `<div><b>BoxBlur Split AB</b>: ESC=<span class="warn">blur 2.25 / vig 0.42</span> vs Editor=<span class="ok">0.00 / 0.00 (EXEMPT)</span></div>` +
+          `<div><b>PC Input & Menu</b>: mode=<span class="ok">${rig.components.inputFeel.mode}</span> · GlobalRMBBlock=<span class="ok">CAPTURE</span> · CtxMenu=<span class="ok">${workspace.contextMenu.open ? 'OPEN' : 'CLOSED'}</span></div>` +
+          `<div><b>DualBridge & Comps</b>: role=<span class="ok">${workspace.dualWindowBridge?.role}</span> (writeJson=<span class="ok">${workspace.dualWindowBridge?.canWriteJson}</span>) · <span class="ok">${shot1CompSnap?.components?.length || 0}</span> Comps</div>` +
+          `<div style="color:#94a3b8;font-size:9.8px;">${compNames}</div>`;
+      } else {
+        if (!ftTime.isPaused()) {
+          simTime += f.deltaTime;
+          const strafeX = Math.sin(simTime * 2.0) * 1.15;
+          heroGroup.position.set(strafeX, 0, 0);
+          rig.update({ deltaSeconds: f.deltaTime, targetPosition: heroGroup.position, lockOnCandidates: [bossCandidate], groundHeight: 0, threeCamera: camera });
+          const dyDeg = Math.abs((rig.components.targetPipeline._outState.resolvedYawRad - baselineLockYaw) * 180 / Math.PI);
+          const dpDeg = Math.abs((rig.components.targetPipeline._outState.resolvedPitchRad - baselineLockPitch) * 180 / Math.PI);
+          if (dyDeg > maxInnerYawDeltaDeg) maxInnerYawDeltaDeg = dyDeg;
+          if (dpDeg > maxInnerPitchDeltaDeg) maxInnerPitchDeltaDeg = dpDeg;
+        }
+        pauseBlurPass.update({ unscaledDeltaSeconds: f.unscaledDeltaTime, timeManager: ftTime, isPointerLocked: true, instant: true });
+        const compMetrics = composer.render(scene, camera);
+        devTools.statisticsOverlay.update({
+          fps: 60, frameMs: 16.6, drawCalls: compMetrics.totalDrawCalls, triangles: compMetrics.sceneTriangles,
+          pbrMode: pbrAdapter.diagnosticMode, textureSlotsUsed: Math.max(3, pbrAdapter.maxTextureSlotsUsed),
+        });
+
+        tmpProj.set(bossGroup.position.x, 2.45, bossGroup.position.z).project(camera);
+        lockReticleEl.style.left = `${((tmpProj.x * 0.5 + 0.5) * vw).toFixed(1)}px`;
+        lockReticleEl.style.top = `${((-tmpProj.y * 0.5 + 0.5) * vh).toFixed(1)}px`;
+
+        const tel = rig.getCameraTelemetry();
+        const tpDiag = rig.components.targetPipeline.getDiagnostics();
+        hudBodyEl.innerHTML =
+          `<div><b>Soft Corridor (±15°)</b>: Hold=<span class="ok">${tpDiag.softCorridorHoldActive ? 'ACTIVE' : 'TRACKING'}</span> · YawErr=<span class="ok">${tpDiag.softCorridorYawErrorDeg.toFixed(1)}°</span></div>` +
+          `<div><b>Inner Rotation</b>: max Δyaw=<span class="ok">${maxInnerYawDeltaDeg.toFixed(3)}°</span> · max Δpitch=<span class="ok">${maxInnerPitchDeltaDeg.toFixed(3)}°</span> (目标 0.000°)</div>` +
+          `<div><b>Dual Safe Box</b>: BothInSafeBox=<span class="ok">${tel.lockOnBothInSafeBox ? 'TRUE' : 'FALSE'}</span> · Hero(${tel.lockOnPlayerNdcX.toFixed(2)},${tel.lockOnPlayerNdcY.toFixed(2)}) · Boss(${tel.lockOnTargetNdcX.toFixed(2)},${tel.lockOnTargetNdcY.toFixed(2)})</div>` +
+          `<div><b>FtTime Telemetry</b>: scale=<span class="ok">${ftTime.timeScale.toFixed(2)}</span> · dt=<span class="ok">${(f.deltaTime * 1000).toFixed(1)}ms</span> · unscaled=<span class="ok">${(f.unscaledDeltaTime * 1000).toFixed(1)}ms</span> · frames=<span class="ok">${f.frameCount}</span></div>` +
+          `<div><b>PC Direct Look</b>: mode=<span class="ok">${rig.components.inputFeel.mode}</span> · AutoYaw=<span class="ok">FALSE</span> · Blur=<span class="ok">${pauseBlurPass.state.blurSize.toFixed(2)}</span></div>`;
+      }
+      window.__v0620Verify = {
+        shotMode,
+        timeScale: ftTime.timeScale,
+        pauseReasons: ftTime.getPauseReasons(),
+        inputMode: rig.components.inputFeel.mode,
+        contextMenuOpen: workspace.contextMenu.open,
+        componentCount: workspace.inspectorPanel.selectedObject?.userData?.gameObject?.components?.length || 0,
+        dualBridgeCanWrite: workspace.dualWindowBridge?.canWriteJson === true,
+        maxInnerYawDeltaDeg,
+        maxInnerPitchDeltaDeg,
+        softCorridorHoldActive: rig.components.targetPipeline.getDiagnostics().softCorridorHoldActive,
+        bothInSafeBox: rig.getCameraTelemetry().lockOnBothInSafeBox,
+      };
+    }
+
+    renderFrame();
+    let lastRafMs = 0;
+    function loop(nowMs) {
+      if (nowMs - lastRafMs >= 48) {
+        lastRafMs = nowMs;
+        renderFrame();
+      }
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

@@ -40,7 +40,7 @@ function canAllocateThreeGpu(THREE, renderer) {
 export function createThreePostProcessComposer({
   THREE = null, renderer = null, graphics = null, maxWidth = 1280, maxHeight = 800,
   simpleBloomPass = null, gtaoLitePass = null, simpleDofPass = null, toneMapping = null,
-  antiAliasing = null, drsScaler = null, enabled = true, deviceProfile = null,
+  antiAliasing = null, drsScaler = null, pauseBoxBlurPass = null, enabled = true, deviceProfile = null,
   lutIntensity = 0.9, msaaSamples = null, pixelRatio = 1, aaEnabled = true,
 } = {}) {
   let activePixelRatio = clamp(Number(pixelRatio) || 1, 1, 2);
@@ -56,6 +56,8 @@ export function createThreePostProcessComposer({
     : (!deviceProfile?.isMobile && renderer?.capabilities?.isWebGL2 !== false && typeof renderer?.render === 'function' ? 4 : 0);
   let currentLutIntensity = Number.isFinite(Number(lutIntensity)) ? clamp(Number(lutIntensity), 0, 1) : 0.9;
   let interiorBlend = 0.0; let interiorPreviewRect = false; let disposed = false;
+  let activePausePass = pauseBoxBlurPass || null;
+  let manualPauseBlur = 0.0; let manualPauseVignette = 0.0; let pauseEditorExempt = false;
 
   const hasGpuRuntime = canAllocateThreeGpu(THREE, renderer);
   let ownsGraphics = !graphics;
@@ -131,45 +133,17 @@ export function createThreePostProcessComposer({
     return gfx;
   }
 
-  function setEnabled(flag) {
-    passEnabled = Boolean(flag);
-    if (passEnabled && hasGpuRuntime) ensureAllocatedOnce();
-    return getDiagnostics();
-  }
-
-  function setInteriorBlend(blend) {
-    interiorBlend = clamp(Number(blend) || 0, 0, 1);
-    if (gpu?.finalCompositeMat?.uniforms?.uInteriorBlend) gpu.finalCompositeMat.uniforms.uInteriorBlend.value = interiorBlend;
-    return interiorBlend;
-  }
-
-  function setInteriorPreviewRect(flag) {
-    interiorPreviewRect = Boolean(flag);
-    if (gpu?.finalCompositeMat?.uniforms?.uInteriorPreviewRect) {
-      gpu.finalCompositeMat.uniforms.uInteriorPreviewRect.value = interiorPreviewRect ? 1.0 : 0.0;
-    }
-    return interiorPreviewRect;
-  }
-
+  function setEnabled(flag) { passEnabled = Boolean(flag); if (passEnabled && hasGpuRuntime) ensureAllocatedOnce(); return getDiagnostics(); }
+  function setInteriorBlend(blend) { interiorBlend = clamp(Number(blend) || 0, 0, 1); if (gpu?.finalCompositeMat?.uniforms?.uInteriorBlend) gpu.finalCompositeMat.uniforms.uInteriorBlend.value = interiorBlend; return interiorBlend; }
+  function setInteriorPreviewRect(flag) { interiorPreviewRect = Boolean(flag); if (gpu?.finalCompositeMat?.uniforms?.uInteriorPreviewRect) gpu.finalCompositeMat.uniforms.uInteriorPreviewRect.value = interiorPreviewRect ? 1.0 : 0.0; return interiorPreviewRect; }
   function setViewportSize(width, height, nextPixelRatio = activePixelRatio) {
-    const w = Math.trunc(Number(width));
-    const h = Math.trunc(Number(height));
-    if (Number.isFinite(Number(nextPixelRatio)) && Number(nextPixelRatio) >= 1) {
-      activePixelRatio = clamp(Number(nextPixelRatio), 1, 2);
-    }
+    const w = Math.trunc(Number(width)), h = Math.trunc(Number(height));
+    if (Number.isFinite(Number(nextPixelRatio)) && Number(nextPixelRatio) >= 1) activePixelRatio = clamp(Number(nextPixelRatio), 1, 2);
     if (Number.isFinite(w) && w >= 1) outputW = w;
     if (Number.isFinite(h) && h >= 1) outputH = h;
     gfx.setLogicalViewport(outputW, outputH);
   }
-
-  function setAaEnabled(flag) {
-    edgeLumaAaEnabled = Boolean(flag);
-    if (gpu?.finalCompositeMat?.uniforms?.uAaEnabled) {
-      gpu.finalCompositeMat.uniforms.uAaEnabled.value = edgeLumaAaEnabled ? 1.0 : 0.0;
-    }
-    return edgeLumaAaEnabled;
-  }
-
+  function setAaEnabled(flag) { edgeLumaAaEnabled = Boolean(flag); if (gpu?.finalCompositeMat?.uniforms?.uAaEnabled) gpu.finalCompositeMat.uniforms.uAaEnabled.value = edgeLumaAaEnabled ? 1.0 : 0.0; return edgeLumaAaEnabled; }
   function setLutIntensity(value) {
     if (Number.isFinite(Number(value))) {
       currentLutIntensity = clamp(Number(value), 0, 1);
@@ -178,8 +152,13 @@ export function createThreePostProcessComposer({
     return currentLutIntensity;
   }
 
-  function setDrsScale(scale) {
-    currentDrsScale = clamp(Number(scale) || 1.0, 0.5, 1.0);
+  function setDrsScale(scale) { currentDrsScale = clamp(Number(scale) || 1.0, 0.5, 1.0); }
+  function attachPauseBoxBlurPass(pass) { activePausePass = pass || null; return activePausePass; }
+  function setPauseEffect({ blurSize = 0, vignetteIntensity = 0, editorExempt = false } = {}) {
+    pauseEditorExempt = Boolean(editorExempt);
+    manualPauseBlur = pauseEditorExempt ? 0 : clamp(Number(blurSize) || 0, 0, 10);
+    manualPauseVignette = pauseEditorExempt ? 0 : clamp(Number(vignetteIntensity) || 0, 0, 0.85);
+    return { blurSize: manualPauseBlur, vignetteIntensity: manualPauseVignette, editorExempt: pauseEditorExempt };
   }
 
   function setLutData(rgbaUint8, source = 'runtime_upload', lutKey = null, externalPresetId = null) {
@@ -375,6 +354,12 @@ export function createThreePostProcessComposer({
     u.uLutIntensity.value = toneLut.lutEnabled ? currentLutIntensity : 0.0;
     const aaModeActive = antiAliasing?.getState ? antiAliasing.getState().mode !== 'off' : true;
     if (u.uAaEnabled) u.uAaEnabled.value = (edgeLumaAaEnabled && aaModeActive) ? 1.0 : 0.0;
+    const pState = activePausePass?.state || null;
+    const effPauseBlur = pState ? (pState.editorExempt ? 0 : pState.blurSize) : (pauseEditorExempt ? 0 : manualPauseBlur);
+    const effPauseVig = pState ? (pState.editorExempt ? 0 : pState.vignetteIntensity) : (pauseEditorExempt ? 0 : manualPauseVignette);
+    if (u.uPauseBlurSize) u.uPauseBlurSize.value = effPauseBlur;
+    if (u.uPauseVignetteIntensity) u.uPauseVignetteIntensity.value = effPauseVig;
+    if (u.uPauseVignetteRange && pState) u.uPauseVignetteRange.value.set(pState.vignetteRangeMin, pState.vignetteRangeMax);
 
     gfx.bindRenderTarget(null, { renderer, logicalWidth: outputW, logicalHeight: outputH }, bindScratch);
     renderer.render(gpu.postScene, gpu.postCamera);
@@ -437,7 +422,7 @@ export function createThreePostProcessComposer({
       return { bloomDownMat: gpu?.bloomDownMat ?? null, bloomUpMat: gpu?.bloomUpMat ?? null, finalCompositeMat: gpu?.finalCompositeMat ?? null };
     },
     setEnabled, setInteriorBlend, setInteriorPreviewRect, setViewportSize, setAaEnabled, setLutIntensity,
-    setDrsScale, setLutData, loadLutForPreset, refreshLutFromController, onContextRestored,
-    attachGraphics, render, getMemoryBytes: () => memoryBytes, getDiagnostics, dispose,
+    setDrsScale, attachPauseBoxBlurPass, setPauseEffect, setLutData, loadLutForPreset, refreshLutFromController,
+    onContextRestored, attachGraphics, render, getMemoryBytes: () => memoryBytes, getDiagnostics, dispose,
   };
 }

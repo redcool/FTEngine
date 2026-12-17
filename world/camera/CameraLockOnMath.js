@@ -15,6 +15,9 @@ export const LOCK_ON_DEFAULTS = Object.freeze({
   maxYawRateRadPerSec: 3.20,
   switchMaxYawRateRadPerSec: 4.20,
   yawTrackingDamping: 7.5,
+  // 决策 #86 相机最高铁律「宁不动旋转」：双目标软视野安全走廊（水平 ±15°、垂直 ±8° 内区严格 0 旋转）
+  softCorridorHalfYawRad: (15 * Math.PI) / 180,
+  softCorridorHalfPitchRad: (8 * Math.PI) / 180,
   closeRangeArmBoostMeters: 0.65,
   nudgeSwitchThreshold: 0.62,
   normalAcquireRangeMeters: 24.0,
@@ -144,9 +147,21 @@ export function selectSwitchLockOnCandidate(directionSign, currentTarget, curren
 }
 
 /**
- * 《艾尔登法环》软追踪水平角步进：
- *   1. 近身 <= 2.20m 绕背渐进衰减角速度至 0.25×~1.0×，根治近身绕背 180° 狂甩晕眩；
- *   2. 严格叠加最大角速度上限（3.2 rad/s，切靶 4.2 rad/s），彻底杜绝单帧瞬甩。
+ * 评估当前锁怪朝向与目标的偏差是否处于内侧软视野安全走廊（±15° 内严格零旋转）。
+ */
+export function evaluateSoftCorridorHold(currentYawRad, targetYawRad, corridorHalfYawRad = LOCK_ON_DEFAULTS.softCorridorHalfYawRad) {
+  const deltaYaw = wrapAngleRad(sanitizeFinite(targetYawRad, 0) - sanitizeFinite(currentYawRad, 0));
+  const half = clampScalar(sanitizeFinite(corridorHalfYawRad, LOCK_ON_DEFAULTS.softCorridorHalfYawRad), 0, Math.PI * 0.45);
+  const absDelta = Math.abs(deltaYaw);
+  const inCorridor = absDelta <= half;
+  const excessYawRad = inCorridor ? 0 : deltaYaw - Math.sign(deltaYaw) * half;
+  return { inCorridor, yawErrorRad: deltaYaw, yawErrorDeg: (deltaYaw * 180) / Math.PI, excessYawRad };
+}
+
+/**
+ * 《艾尔登法环》双目标软视野走廊水平角步进（决策 #86「宁不动旋转」）：
+ *   1. 内侧舒适区（默认 ±15°）严格保持零旋转（Δyaw === 0），彻底根治微走位诱发的眩晕；
+ *   2. 仅当目标逼近或离开舒适区边界时，对越界余量施加温和柔转；近身 <= 2.20m 渐进衰减至 0.25× 且严守 3.2 rad/s 角速上限。
  */
 export function stepEldenRingLockOnYaw({
   currentYawRad,
@@ -155,17 +170,25 @@ export function stepEldenRingLockOnYaw({
   deltaSeconds,
   instant = false,
   isSwitchingTarget = false,
+  softCorridorHalfYawRad = LOCK_ON_DEFAULTS.softCorridorHalfYawRad,
 }) {
   if (instant) return wrapAngleRad(targetYawRad);
   const dt = clampScalar(sanitizeFinite(deltaSeconds, 1 / 60), 0, 0.1);
   if (dt <= 0) return wrapAngleRad(currentYawRad);
 
   const deltaYaw = wrapAngleRad(targetYawRad - currentYawRad);
+  const corridorHalf = isSwitchingTarget
+    ? 0
+    : clampScalar(sanitizeFinite(softCorridorHalfYawRad, LOCK_ON_DEFAULTS.softCorridorHalfYawRad), 0, Math.PI * 0.45);
+  if (Math.abs(deltaYaw) <= corridorHalf) {
+    return wrapAngleRad(currentYawRad);
+  }
+  const effectiveDelta = deltaYaw - Math.sign(deltaYaw) * corridorHalf;
   const closeSpan = Math.max(0.1, LOCK_ON_DEFAULTS.closeRangeDampingRadiusMeters - LOCK_ON_DEFAULTS.singularityEnterMeters);
   const closeT = clampScalar((sanitizeFinite(horizDist, 4.0) - LOCK_ON_DEFAULTS.singularityEnterMeters) / closeSpan, 0, 1);
   const closeScale = isSwitchingTarget ? 1.0 : (LOCK_ON_DEFAULTS.closeRangeMinRateScale + (1 - LOCK_ON_DEFAULTS.closeRangeMinRateScale) * closeT);
 
-  const dampedStep = deltaYaw * (1 - Math.exp(-LOCK_ON_DEFAULTS.yawTrackingDamping * closeScale * dt));
+  const dampedStep = effectiveDelta * (1 - Math.exp(-LOCK_ON_DEFAULTS.yawTrackingDamping * closeScale * dt));
   const maxRate = (isSwitchingTarget ? LOCK_ON_DEFAULTS.switchMaxYawRateRadPerSec : LOCK_ON_DEFAULTS.maxYawRateRadPerSec) * closeScale;
   const clampedStep = clampScalar(dampedStep, -maxRate * dt, maxRate * dt);
   return wrapAngleRad(currentYawRad + clampedStep);

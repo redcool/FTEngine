@@ -205,11 +205,11 @@ test('B4-05: 艾尔登法环锁怪相机 — 软追踪角速度上限 / 近身 <
   world.dispose();
 });
 
-test('B4-06: 艾尔登法环锁怪设计案落盘 + docs 0 断链 + v0.6.1.0 版本对齐 + 规模与 0 空 catch 守门', () => {
+test('B4-06: 艾尔登法环锁怪设计案落盘 + docs 0 断链 + v0.6.x 版本对齐 + 规模与 0 空 catch 守门', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.6.1.0');
-  assert.equal(PIPELINE_VERSION, '0.6.1.0');
-  assert.equal(FT_GRAPHICS_VERSION, '0.6.1.0');
+  assert.match(pkg.version, /^0\.6\.\d+\.\d+$/);
+  assert.equal(PIPELINE_VERSION, pkg.version);
+  assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 
   const docPath = path.join(ENGINE_ROOT, 'docs', 'camera', '艾尔登法环锁怪相机深度研究与改造设计案.md');
   assert.equal(fs.existsSync(docPath), true);

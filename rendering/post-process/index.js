@@ -4,5 +4,6 @@ export * from './AntiAliasing.js';
 export * from './GtaoLitePass.js';
 export * from './SimpleBloomPass.js';
 export * from './SimpleDofPass.js';
+export * from './PauseBoxBlurPass.js';
 export * from './PostProcessShaderSources.js';
 export * from './ThreePostProcessComposer.js';

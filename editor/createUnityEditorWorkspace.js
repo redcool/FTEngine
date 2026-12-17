@@ -7,6 +7,11 @@ import { createPhysicsColliderWireframeOverlay } from './PhysicsColliderWirefram
 import { createSceneGraphOutlinerPanel } from './SceneGraphOutlinerPanel.js';
 import { createObjectInspectorPanel } from './ObjectInspectorPanel.js';
 import { createViewportObjectPicker } from './ViewportObjectPicker.js';
+import { createEditorSceneCamera } from './EditorSceneCamera.js';
+import { createEditorContextMenu } from './EditorContextMenu.js';
+import { createDualWindowEditorBridge, DUAL_EDITOR_MSG_TYPES } from './DualWindowEditorBridge.js';
+import { PAUSE_REASONS } from '../core/TimeManager.js';
+import { applyObjectInspectorEdit } from './ObjectInspectionModel.js';
 
 /**
  * 创建 Unity 风格运行期/开发期 3D 编辑器工作台（支持独立调用或由 mountFtDevToolsDefault 自动挂载）。
@@ -20,6 +25,12 @@ export function createUnityEditorWorkspace({
   physicsWorld = null,
   extraColliders = null,
   pbrAdapter = null,
+  timeManager = null,
+  dualWindowBridge: externalBridge = null,
+  dualWindowRole = null,
+  dualWindowChannel = 'ft-engine-dual-editor-v1',
+  dualWindowSyncEndpoint = null,
+  dualWindowSaveEndpoint = '/api/editor/save-json',
   documentObj = typeof globalThis.document !== 'undefined' ? globalThis.document : null,
   windowObj = typeof globalThis.window !== 'undefined' ? globalThis.window : null,
   initialPaused = false,
@@ -40,6 +51,29 @@ export function createUnityEditorWorkspace({
   let mounted = false;
   let disposed = false;
 
+  const ownsBridge = !externalBridge && Boolean(dualWindowRole);
+  const dualBridge = externalBridge || (dualWindowRole
+    ? createDualWindowEditorBridge({
+        role: dualWindowRole,
+        channelName: dualWindowChannel,
+        syncEndpoint: dualWindowSyncEndpoint,
+        saveEndpoint: dualWindowSaveEndpoint,
+      })
+    : null);
+
+  function findObjectByUuid(uuid) {
+    if (!uuid || !threeScene) return null;
+    let found = null;
+    const visit = (node) => {
+      if (!node || found) return;
+      if (String(node.uuid || node.id || '') === String(uuid)) { found = node; return; }
+      const kids = node.children || [];
+      for (let i = 0; i < kids.length; i += 1) visit(kids[i]);
+    };
+    visit(threeScene);
+    return found;
+  }
+
   const colliderWireframe = createPhysicsColliderWireframeOverlay({
     THREE,
     scene: threeScene,
@@ -48,7 +82,7 @@ export function createUnityEditorWorkspace({
     initialEnabled: initialCollidersVisible,
   });
 
-  function syncSelection(obj, { fromPicker = false } = {}) {
+  function syncSelection(obj, { fromPicker = false, fromBridge = false } = {}) {
     selectedObject = obj || null;
     if (!fromPicker) viewportPicker.setSelectedObject(selectedObject, { notify: false });
     outlinerPanel.setSelectedObject(selectedObject);
@@ -57,6 +91,9 @@ export function createUnityEditorWorkspace({
       inspectorPanel.setVisible(true);
       transportBar.setPanelStates({ inspector: true });
     }
+    if (!fromBridge && dualBridge && selectedObject) {
+      dualBridge.sendSelectObject(selectedObject.uuid || selectedObject.id || '', selectedObject.name || '');
+    }
     if (typeof onSelectObject === 'function') onSelectObject(selectedObject);
     return selectedObject;
   }
@@ -64,10 +101,8 @@ export function createUnityEditorWorkspace({
   function handleFocusObject(obj) {
     const target = obj || selectedObject;
     if (!target) return false;
-    if (typeof onFocusObject === 'function') {
-      onFocusObject(target);
-      return true;
-    }
+    if (typeof onFocusObject === 'function') { onFocusObject(target); return true; }
+    if (editorSceneCamera.active) return editorSceneCamera.focusObject(target);
     if (THREE?.Box3 && threeCamera && target.position) {
       const box = new THREE.Box3().setFromObject(target);
       const center = box.isEmpty() ? target.position.clone() : box.getCenter(new THREE.Vector3());
@@ -83,6 +118,39 @@ export function createUnityEditorWorkspace({
     return false;
   }
 
+  const contextMenu = createEditorContextMenu({
+    documentObj,
+    windowObj,
+    onAction: (actionId, targetObj) => {
+      const obj = targetObj || selectedObject;
+      if (actionId === 'focus' && obj) handleFocusObject(obj);
+      else if (actionId === 'toggle_visible' && obj) {
+        if ('visible' in obj) obj.visible = !obj.visible;
+        outlinerPanel.refresh(); inspectorPanel.refresh(); viewportPicker.updateHighlight();
+      } else if (actionId === 'toggle_colliders') {
+        const stats = colliderWireframe.toggle();
+        transportBar.setCollidersVisible(stats.enabled, stats.colliderCount);
+      } else if (actionId === 'toggle_pbr') {
+        const nextMode = pbrAdapter?.diagnosticMode === 'standard' ? 'ft_pbr' : 'standard';
+        if (typeof onTogglePbrMode === 'function') onTogglePbrMode(nextMode);
+        else if (pbrAdapter?.setPbrDiagnosticMode) pbrAdapter.setPbrDiagnosticMode(nextMode);
+        inspectorPanel.refresh();
+      }
+    },
+  });
+
+  const editorSceneCamera = createEditorSceneCamera({
+    THREE,
+    threeCamera,
+    canvas,
+    windowObj,
+    onRightClickShort: (clientX, clientY) => {
+      if (!transportBar.paused) return;
+      const picked = viewportPicker.pickAtClientPoint(clientX, clientY);
+      contextMenu.openAt(clientX, clientY, picked?.object || selectedObject);
+    },
+  });
+
   const transportBar = createEditorTransportBar({
     documentObj,
     fixedStepSeconds,
@@ -91,11 +159,20 @@ export function createUnityEditorWorkspace({
     initialOutlinerOpen,
     initialInspectorOpen,
     onPauseChange: (isPaused) => {
+      if (timeManager) {
+        if (isPaused) timeManager.pushPause(PAUSE_REASONS.EDITOR_PAUSE);
+        else timeManager.popPause(PAUSE_REASONS.EDITOR_PAUSE);
+      }
+      if (isPaused) editorSceneCamera.enter(threeCamera);
+      else { contextMenu.close(); editorSceneCamera.exit(); }
+      if (dualBridge) dualBridge.sendTransportState({ paused: isPaused, simFrameCount: transportBar.simFrameCount });
       if (typeof onPauseChange === 'function') onPauseChange(isPaused);
     },
     onStepFrame: (dt, frame) => {
+      if (timeManager) timeManager.stepOneFrame(dt);
       if (colliderWireframe.enabled) colliderWireframe.refresh();
       viewportPicker.updateHighlight();
+      if (dualBridge) dualBridge.sendTransportState({ paused: transportBar.paused, simFrameCount: frame, stepRequested: true });
       if (typeof onStepFrame === 'function') onStepFrame(dt, frame);
     },
     onToggleColliders: (next) => {
@@ -105,6 +182,11 @@ export function createUnityEditorWorkspace({
     onToggleOutliner: (next) => outlinerPanel.setVisible(next),
     onToggleInspector: (next) => inspectorPanel.setVisible(next),
   });
+
+  if (initialPaused) {
+    if (timeManager) timeManager.pushPause(PAUSE_REASONS.EDITOR_PAUSE);
+    editorSceneCamera.enter(threeCamera);
+  }
 
   const outlinerPanel = createSceneGraphOutlinerPanel({
     documentObj,
@@ -127,13 +209,14 @@ export function createUnityEditorWorkspace({
     pbrAdapter,
     initialVisible: initialInspectorOpen,
     topOffsetPx: inspectorTopOffsetPx,
-    onPropertyChanged: (obj, field) => {
+    onPropertyChanged: (obj, field, value) => {
       viewportPicker.updateHighlight();
       if (field === 'name' || field === 'visible') outlinerPanel.refresh();
       if (field === 'collider.enabled' && colliderWireframe.enabled) {
         const stats = colliderWireframe.refresh();
         transportBar.setColliderCount(stats.colliderCount);
       }
+      if (dualBridge && obj) dualBridge.sendPropertyEdit(obj.uuid || obj.id || '', field, value);
     },
     onTogglePbrMode,
     onClose: () => transportBar.setPanelStates({ inspector: false }),
@@ -148,6 +231,27 @@ export function createUnityEditorWorkspace({
     onSelectObject: (obj) => syncSelection(obj, { fromPicker: true }),
   });
 
+  const unsubBridge = dualBridge
+    ? dualBridge.subscribe((msg) => {
+        if (!msg || disposed) return;
+        if (msg.type === DUAL_EDITOR_MSG_TYPES.SELECT_OBJECT && msg.payload?.uuid) {
+          const obj = findObjectByUuid(msg.payload.uuid);
+          if (obj) syncSelection(obj, { fromBridge: true });
+        } else if (msg.type === DUAL_EDITOR_MSG_TYPES.PROPERTY_EDIT && msg.payload?.uuid) {
+          const obj = findObjectByUuid(msg.payload.uuid);
+          if (obj) {
+            applyObjectInspectorEdit(obj, msg.payload.field, msg.payload.value, { physicsWorld });
+            if (obj === selectedObject) inspectorPanel.refresh();
+            outlinerPanel.refresh(); viewportPicker.updateHighlight();
+          }
+        } else if (msg.type === DUAL_EDITOR_MSG_TYPES.TRANSPORT_STATE) {
+          if (msg.payload?.stepRequested) transportBar.stepFrame();
+          else if (msg.payload?.paused && !transportBar.paused) transportBar.pause();
+          else if (msg.payload?.paused === false && transportBar.paused) transportBar.play();
+        }
+      })
+    : null;
+
   function mount(hostContainer = null) {
     if (mounted || disposed || !documentObj) return false;
     const host = hostContainer || container || documentObj.body;
@@ -155,14 +259,16 @@ export function createUnityEditorWorkspace({
     transportBar.mount(host);
     outlinerPanel.mount(host);
     inspectorPanel.mount(host);
+    contextMenu.mount(host);
     const stats = colliderWireframe.refresh();
     transportBar.setColliderCount(stats.colliderCount);
     mounted = true;
     return true;
   }
 
-  function updateVisuals() {
+  function updateVisuals(unscaledDeltaSeconds = 1 / 60) {
     if (disposed) return;
+    if (editorSceneCamera.active) editorSceneCamera.update(unscaledDeltaSeconds);
     viewportPicker.updateHighlight();
     if (colliderWireframe.enabled) colliderWireframe.refresh();
   }
@@ -178,6 +284,11 @@ export function createUnityEditorWorkspace({
   function dispose() {
     if (disposed) return;
     disposed = true;
+    if (typeof unsubBridge === 'function') unsubBridge();
+    if (ownsBridge && dualBridge) dualBridge.dispose();
+    if (timeManager) timeManager.popPause(PAUSE_REASONS.EDITOR_PAUSE);
+    editorSceneCamera.dispose();
+    contextMenu.dispose();
     viewportPicker.dispose();
     colliderWireframe.dispose();
     outlinerPanel.dispose();
@@ -198,6 +309,9 @@ export function createUnityEditorWorkspace({
     inspectorPanel,
     viewportPicker,
     colliderWireframe,
+    editorSceneCamera,
+    contextMenu,
+    dualWindowBridge: dualBridge,
     play: () => transportBar.play(),
     pause: () => transportBar.pause(),
     togglePause: () => transportBar.togglePause(),

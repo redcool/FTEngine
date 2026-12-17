@@ -29,6 +29,7 @@ export function createObjectInspectorPanel({
   let titleEl = null;
   let mounted = false;
   let disposed = false;
+  const collapsedComponents = new Set();
 
   const INPUT_BASE_STYLE = {
     padding: '2px 5px', borderRadius: '4px', border: '1px solid rgba(148,163,184,0.3)',
@@ -162,6 +163,66 @@ export function createObjectInspectorPanel({
     }
   }
 
+  function renderComponentCards(components) {
+    if (!Array.isArray(components) || components.length === 0) return;
+    addSection(`GameObject Components (${components.length})`, '#fbbf24');
+    for (let i = 0; i < components.length; i += 1) {
+      const comp = components[i];
+      const cKey = `${comp.index}:${comp.componentType}`;
+      const isCollapsed = collapsedComponents.has(cKey);
+      const card = documentObj.createElement('div');
+      card.setAttribute('data-ft-inspector-component', comp.componentType);
+      Object.assign(card.style, {
+        marginTop: '5px', padding: '5px 7px', borderRadius: '6px',
+        background: 'rgba(15, 23, 42, 0.75)', border: '1px solid rgba(251, 191, 36, 0.28)',
+      });
+      const head = documentObj.createElement('div');
+      Object.assign(head.style, { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', cursor: 'pointer' });
+      const titleBtn = documentObj.createElement('span');
+      titleBtn.textContent = `${isCollapsed ? '▸' : '▾'} ${comp.name}`;
+      Object.assign(titleBtn.style, { color: '#fde68a', fontWeight: '700', fontSize: '10.4px', flex: '1' });
+      titleBtn.addEventListener('click', () => {
+        if (collapsedComponents.has(cKey)) collapsedComponents.delete(cKey);
+        else collapsedComponents.add(cKey);
+        refresh();
+      });
+      const enCb = documentObj.createElement('input');
+      enCb.type = 'checkbox'; enCb.checked = comp.enabled;
+      enCb.setAttribute('data-ft-inspector-field', `comp.${comp.index}.enabled`);
+      enCb.addEventListener('change', () => emitChange(`comp.${comp.index}.enabled`, enCb.checked));
+      head.appendChild(titleBtn); head.appendChild(enCb);
+      card.appendChild(head);
+
+      if (!isCollapsed) {
+        const prevBody = bodyEl;
+        bodyEl = card;
+        for (let f = 0; f < comp.fields.length; f += 1) {
+          const fld = comp.fields[f];
+          const fPath = `comp.${comp.index}.${fld.key}`;
+          if (fld.kind === 'boolean') addCheckbox(fld.label, fPath, fld.value);
+          else if (fld.kind === 'vec3') addVec3Row(fld.label, fPath, fld.value, 0.05);
+          else if (fld.kind === 'color') {
+            const c = documentObj.createElement('input');
+            c.type = 'color'; c.value = fld.value; c.setAttribute('data-ft-inspector-field', fPath);
+            c.addEventListener('input', () => emitChange(fPath, c.value));
+            addRow(fld.label, c);
+          } else {
+            const inp = documentObj.createElement('input');
+            inp.type = fld.kind === 'number' ? 'number' : 'text';
+            if (fld.kind === 'number') inp.step = '0.05';
+            inp.value = fld.kind === 'number' ? Number(fld.value).toFixed(3).replace(/\.?0+$/, '') : String(fld.value);
+            inp.setAttribute('data-ft-inspector-field', fPath);
+            Object.assign(inp.style, INPUT_BASE_STYLE, { width: fld.kind === 'number' ? '92px' : '156px' });
+            inp.addEventListener('change', () => emitChange(fPath, fld.kind === 'number' ? Number(inp.value) : inp.value));
+            addRow(fld.label, inp);
+          }
+        }
+        bodyEl = prevBody;
+      }
+      bodyEl.appendChild(card);
+    }
+  }
+
   function refresh() {
     const snap = extractObjectInspectionSnapshot(selectedObject, physicsWorld);
     if (!bodyEl || !documentObj) return snap;
@@ -213,6 +274,7 @@ export function createObjectInspectorPanel({
       addInfoRow('Bounds', `${snap.collider.id} [${snap.collider.shapeType}] ${snap.collider.sizeText}`, '#67e8f9');
       addCheckbox('Collider Active', 'collider.enabled', snap.collider.enabled);
     }
+    if (snap.components && snap.components.length > 0) renderComponentCards(snap.components);
     return snap;
   }
 

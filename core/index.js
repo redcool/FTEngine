@@ -1,5 +1,6 @@
 // index.js — FTEngine L1 顶级域 core/ 统一导出入口（v0.3.0.0 Phase L3A）。
 export * from './NumericGuards.js';
+export * from './TimeManager.js';
 export * from './DeviceDispatchTools.js';
 export * from './GpuResourceLifecycleContract.js';
 export * from './asset-manager/AssetResourceDisposer.js';
