@@ -66,6 +66,9 @@ export class CameraInputFeelComponent extends Component {
     this.wheelZoomStep = Math.max(0.05, sanitizeFinite(options.wheelZoomStepMeters, CAMERA_INPUT_DEFAULTS.wheelZoomStepMeters));
     this.recenterDurationSeconds = Math.max(0.08, sanitizeFinite(options.recenterDurationSeconds, CAMERA_INPUT_DEFAULTS.recenterDurationSeconds));
     this.invertY = Boolean(options.invertY);
+    // 防 3D 眩晕最高铁律：自由探索态默认严禁自动旋转与自动回正（旋转权 100% 归玩家）
+    this.enableAutoFollowYaw = options.enableAutoFollowYaw === true;
+    this.enableAutoRecenter = options.enableAutoRecenter === true;
 
     // 显式主动回正状态（自由态默认绝不自动触发）
     this._recenterActive = false;
@@ -286,7 +289,9 @@ export class CameraInputFeelComponent extends Component {
       gamepadExponent: this.gamepadExponent,
       recenterActive: this._recenterActive,
       activeAttachmentCount: this._activeAttachments.size,
-      forcedAutomationEnabled: false,
+      enableAutoFollowYaw: this.enableAutoFollowYaw,
+      enableAutoRecenter: this.enableAutoRecenter,
+      forcedAutomationEnabled: Boolean(this.enableAutoFollowYaw || this.enableAutoRecenter),
     };
   }
 }

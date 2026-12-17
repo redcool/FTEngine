@@ -2,6 +2,7 @@
 
 export * from './CameraPoseSnapshot.js';
 export * from './CameraColliderClassificationMath.js';
+export * from './CameraEnvironmentColliderHelper.js';
 export * from './CameraLockOnMath.js';
 export * from './CameraComponent.js';
 export * from './CameraSphereColliderComponent.js';

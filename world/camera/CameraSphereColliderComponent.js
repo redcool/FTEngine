@@ -14,6 +14,7 @@ import {
   castSolidCameraSphereHit,
   depenetrateCameraSphereInPlace,
 } from './CameraColliderClassificationMath.js';
+import { intersectContinuousGroundHeightfield } from './CameraEnvironmentColliderHelper.js';
 
 export { THIN_PROP_MAX_THICKNESS_METERS, classifyCameraColliderRole };
 
@@ -32,8 +33,9 @@ export class CameraSphereColliderComponent extends Component {
     this.minArmLengthMeters = Math.max(0.18, sanitizeFinite(options.minArmLengthMeters, 0.35));
     this.recoveryHysteresisSeconds = Math.max(0, sanitizeFinite(options.recoveryHysteresisSeconds, DEFAULT_RECOVERY_HYSTERESIS_SECONDS));
     this.maxRecoverySpeedMps = Math.max(0.5, sanitizeFinite(options.maxRecoverySpeedMps, DEFAULT_MAX_RECOVERY_SPEED_MPS));
-    this.penetrationInSec = clampScalar(sanitizeFinite(options.penetrationInSec, 0.025), 0, 0.03);
+    this.penetrationInSec = clampScalar(sanitizeFinite(options.penetrationInSec, 0.035), 0, 0.045);
     this.penetrationOutSec = clampScalar(sanitizeFinite(options.penetrationOutSec, 0.28), 0.08, 0.80);
+    this.roofGapBridgeMarginMeters = clampScalar(sanitizeFinite(options.roofGapBridgeMarginMeters, 0.22), 0.08, 0.30);
     this.chatterWindowSeconds = Math.max(0.2, sanitizeFinite(options.chatterWindowSeconds, DEFAULT_CHATTER_WINDOW_SECONDS));
     this.chatterReleaseWalkMeters = Math.max(0.2, sanitizeFinite(options.chatterReleaseWalkMeters, DEFAULT_CHATTER_RELEASE_WALK_METERS));
     this.chatterReleaseYawRad = Math.max(0.05, sanitizeFinite(options.chatterReleaseYawRad, DEFAULT_CHATTER_RELEASE_YAW_RAD));
@@ -59,6 +61,7 @@ export class CameraSphereColliderComponent extends Component {
     this._lastDepenetrationCount = 0;
     this._lastQueryMs = 0;
 
+    this._lastHitWasRoofOrCeiling = false;
     this._scratchOrigin = { x: 0, y: 0, z: 0 };
     this._scratchDir = { x: 0, y: 0, z: 1 };
     this._scratchPos = { x: 0, y: 0, z: 0 };
@@ -100,7 +103,7 @@ export class CameraSphereColliderComponent extends Component {
    * 同步 UE5 预设的非对称避障回弹参数（缩臂保 <=0.03s 0穿面，伸臂按 penetrationOutSec 柔和回弹）。
    */
   setPenetrationResponse({ penetrationInSec, penetrationOutSec } = {}) {
-    if (penetrationInSec !== undefined) this.penetrationInSec = clampScalar(sanitizeFinite(penetrationInSec, 0.025), 0, 0.03);
+    if (penetrationInSec !== undefined) this.penetrationInSec = clampScalar(sanitizeFinite(penetrationInSec, 0.035), 0, 0.045);
     if (penetrationOutSec !== undefined) {
       this.penetrationOutSec = clampScalar(sanitizeFinite(penetrationOutSec, 0.28), 0.08, 0.80);
       this.recoveryHysteresisSeconds = clampScalar(this.penetrationOutSec * 0.65, 0.10, 0.36);
@@ -218,12 +221,16 @@ export class CameraSphereColliderComponent extends Component {
     let doorwaySlid = false;
     let allowedDist = desiredDist;
 
-    // 贴顶滑移：命中天花板下表面压平向上分量，禁止推上屋顶
-    if (hit && hit.normal && hit.normal.y < -0.5 && dy > 0.02) {
-      const contactY = (Number.isFinite(hit.point?.y) ? hit.point.y : sp.y + dy * hit.distance + this.radiusMeters) - this.radiusMeters - this.wallMarginMeters;
+    // 门顶横梁/天花板下表面压平向上分量，严禁推上屋顶或钻入门楣顶板
+    const hitRec = hit && typeof this.physicsWorld?.getStaticCollider === 'function' ? this.physicsWorld.getStaticCollider(hit.colliderId) : null;
+    const isHitHeaderOrCeiling = Boolean(hit && ((hit.normal && hit.normal.y < -0.5) || hitRec?.userData?.isDoorHeader || hitRec?.userData?.isDoorLintel));
+    if (isHitHeaderOrCeiling && dy > -0.05) {
+      const aabbBottomY = Number.isFinite(hitRec?.aabb?.min?.y) ? hitRec.aabb.min.y : null;
+      const rawContactY = aabbBottomY !== null ? aabbBottomY : (Number.isFinite(hit.point?.y) ? hit.point.y : sp.y + dy * hit.distance + this.radiusMeters);
+      const contactY = rawContactY - this.radiusMeters - this.wallMarginMeters;
       effectiveCeilingY = effectiveCeilingY !== null ? Math.min(effectiveCeilingY, contactY) : contactY;
-      const maxDy = Math.max(-0.2, effectiveCeilingY - sp.y);
-      if (Math.hypot(dx, dz) > 1e-4 && maxDy >= 0) {
+      const maxDy = Math.max(-0.25, effectiveCeilingY - sp.y);
+      if (Math.hypot(dx, dz) > 1e-4 && maxDy >= -0.2) {
         const gx = dx * desiredDist; const gy = Math.min(dy * desiredDist, maxDy); const gz = dz * desiredDist;
         const gLen = Math.max(this.minArmLengthMeters, Math.min(desiredDist, Math.hypot(gx, gy, gz)));
         dx = gx / gLen; dy = gy / gLen; dz = gz / gLen;
@@ -234,7 +241,7 @@ export class CameraSphereColliderComponent extends Component {
       }
     }
 
-    // 门框侧边球体切向让道
+    // 门框侧边球体切向让道（先验证滑移终点不侵入任何门顶横梁/实体碰撞体再采纳！）
     if (hit && hit.normal && Math.abs(hit.normal.y) < 0.4 && hit.distance > 0.45 && hit.distance < desiredDist * 0.92) {
       const slideOff = this.radiusMeters + 0.08;
       const sx = dx * desiredDist + hit.normal.x * slideOff;
@@ -244,7 +251,18 @@ export class CameraSphereColliderComponent extends Component {
       if (sLen > 1e-4) {
         this._scratchDir.x = sx / sLen; this._scratchDir.y = sy / sLen; this._scratchDir.z = sz / sLen;
         const slidHit = castSolidCameraSphereHit(this.physicsWorld, this.collisionMask, sp, this._scratchDir, this.radiusMeters, Math.min(desiredDist, sLen), null);
-        if (!slidHit || slidHit.distance > hit.distance + 0.65) {
+        const testDist = slidHit ? Math.max(this.minArmLengthMeters, slidHit.distance - this.wallMarginMeters) : Math.min(desiredDist, sLen);
+        this._scratchCandidate.x = sp.x + this._scratchDir.x * testDist;
+        this._scratchCandidate.y = sp.y + this._scratchDir.y * testDist;
+        this._scratchCandidate.z = sp.z + this._scratchDir.z * testDist;
+        const slidOverlaps = typeof this.physicsWorld?.overlapSphere === 'function'
+          ? this.physicsWorld.overlapSphere(this._scratchCandidate, this.radiusMeters, { layerMask: this.collisionMask, includeDynamic: false })
+          : [];
+        const hitsHeaderOnSlide = Array.isArray(slidOverlaps) && slidOverlaps.some((ov) => {
+          const r = this.physicsWorld.getStaticCollider?.(ov.colliderId || ov.obstacleId);
+          return classifyCameraColliderRole(r, ov) === 'collision';
+        });
+        if (!hitsHeaderOnSlide && (!slidHit || slidHit.distance > hit.distance + 0.65)) {
           dx = this._scratchDir.x; dy = this._scratchDir.y; dz = this._scratchDir.z;
           hit = slidHit;
           doorwaySlid = true;
@@ -252,8 +270,40 @@ export class CameraSphereColliderComponent extends Component {
       }
     }
 
-    const blocked = Boolean(hit);
+    const hardFloorClearance = Math.max(this.minGroundClearanceMeters, this.radiusMeters + this.wallMarginMeters);
+    this._scratchDir.x = dx; this._scratchDir.y = dy; this._scratchDir.z = dz;
+    const groundSweepDist = intersectContinuousGroundHeightfield(
+      sp, this._scratchDir, desiredDist, hardFloorClearance, groundHeight, groundHeightSampler,
+    );
+
+    const blocked = Boolean(hit) || groundSweepDist < desiredDist;
     if (hit) allowedDist = clampScalar(hit.distance - this.wallMarginMeters, this.minArmLengthMeters, desiredDist);
+    if (groundSweepDist < allowedDist) {
+      allowedDist = clampScalar(groundSweepDist, this.minArmLengthMeters, desiredDist);
+    }
+
+    // 屋顶多盒交界缝隙（<=0.45m）连续桥接探针：仅针对屋顶/天花板碰撞体生效（不干扰门口侧柱 Chatter Lock），消除拉远过屋顶多次瞬跳！
+    const currentHitIsRoof = Boolean(hit && (hitRec?.userData?.isRoof || hitRec?.userData?.isCeiling || hitRec?.userData?.isDoorHeader || (hit.normal && hit.normal.y < -0.35)));
+    if (!instant && this._lastHitWasRoofOrCeiling && this.physicsWorld && allowedDist > this._currentDistance + 0.08) {
+      this._scratchDir.x = dx; this._scratchDir.y = dy; this._scratchDir.z = dz;
+      const bridgeHit = castSolidCameraSphereHit(
+        this.physicsWorld, this.collisionMask, sp, this._scratchDir,
+        this.radiusMeters + this.roofGapBridgeMarginMeters,
+        Math.min(desiredDist, this._currentDistance + 0.65),
+        null,
+      );
+      const bridgeRec = bridgeHit && typeof this.physicsWorld.getStaticCollider === 'function' ? this.physicsWorld.getStaticCollider(bridgeHit.colliderId) : null;
+      const bridgeIsRoof = Boolean(bridgeHit && (bridgeRec?.userData?.isRoof || bridgeRec?.userData?.isCeiling || (bridgeHit.normal && bridgeHit.normal.y < -0.35)));
+      if (bridgeIsRoof) {
+        const bridgeDist = clampScalar(bridgeHit.distance - this.wallMarginMeters, this.minArmLengthMeters, desiredDist);
+        if (bridgeDist <= this._currentDistance + 0.65) {
+          allowedDist = Math.min(allowedDist, Math.max(this._currentDistance, bridgeDist));
+          this._lastHitWasRoofOrCeiling = true;
+        }
+      }
+    }
+    if (currentHitIsRoof) this._lastHitWasRoofOrCeiling = true;
+    else if (!hit && allowedDist > this._currentDistance + 0.65) this._lastHitWasRoofOrCeiling = false;
 
     if (effectiveCeilingY !== null && sp.y + dy * allowedDist > effectiveCeilingY && dy > 1e-4) {
       const clampedY = Math.max(sp.y, effectiveCeilingY) - sp.y;
@@ -279,7 +329,13 @@ export class CameraSphereColliderComponent extends Component {
       this._clearHoldSeconds = 0; this._chatterLocked = false; this._flipCount = 0; this._lastTrend = 0;
     } else if (allowedDist < this._currentDistance - 1e-4) {
       this._recordFlipAndEvaluateChatter(-1, sp.x, sp.z, orbitYawRad);
-      this._currentDistance = allowedDist;
+      // 屋顶多盒阶梯（非侧墙阻挡视线）采用极短 25~45ms 平滑缩臂防跳点；任何实体墙阻挡立即 0 帧贴安全点保 0 穿面！
+      if (currentHitIsRoof && this.penetrationInSec > 0.005 && this._currentDistance - allowedDist <= 0.85) {
+        const alpha = 1 - Math.exp(-dt / this.penetrationInSec);
+        this._currentDistance = clampScalar(this._currentDistance + (allowedDist - this._currentDistance) * alpha, allowedDist, this._currentDistance);
+      } else {
+        this._currentDistance = allowedDist;
+      }
       this._clearHoldSeconds = 0;
       if (this._chatterLocked && allowedDist < this._chatterLockDistance) this._chatterLockDistance = allowedDist;
     } else if (allowedDist > this._currentDistance + 1e-4) {
@@ -306,18 +362,23 @@ export class CameraSphereColliderComponent extends Component {
     if (effectiveCeilingY !== null && pos.y > effectiveCeilingY) pos.y = effectiveCeilingY;
 
     const explicitGround = groundHeight !== null && groundHeight !== undefined && Number.isFinite(Number(groundHeight));
-    const sampledGroundY = explicitGround ? Number(groundHeight) : typeof groundHeightSampler === 'function' ? Number(groundHeightSampler(pos.x, pos.z)) : NaN;
-    if (Number.isFinite(sampledGroundY)) {
-      const minY = sampledGroundY + this.minGroundClearanceMeters;
-      if (pos.y < minY) pos.y = effectiveCeilingY !== null ? Math.min(effectiveCeilingY, minY) : minY;
-    }
+    const sampleGroundAt = (gx, gz) => (explicitGround ? Number(groundHeight) : typeof groundHeightSampler === 'function' ? Number(groundHeightSampler(gx, gz)) : NaN);
+    const preGroundY = sampleGroundAt(pos.x, pos.z);
+    const preGroundMinY = Number.isFinite(preGroundY) ? preGroundY + hardFloorClearance : null;
+    if (preGroundMinY !== null && pos.y < preGroundMinY) pos.y = preGroundMinY;
 
     const depenCount = depenetrateCameraSphereInPlace({
       physicsWorld: this.physicsWorld, collisionMask: this.collisionMask, radiusMeters: this.radiusMeters,
-      camPos: pos, safePivot: sp, ceilingLimitY: effectiveCeilingY,
+      camPos: pos, safePivot: sp, ceilingLimitY: effectiveCeilingY, groundMinY: preGroundMinY,
       scratchCandidate: this._scratchCandidate, scratchDir: this._scratchDir,
     });
-    if (depenCount > 0) {
+    // 去穿透后二次硬锁地面底线（pos.y >= groundY + radius + wallMargin），数学保证近裁剪面永不插地！
+    const postGroundY = sampleGroundAt(pos.x, pos.z);
+    if (Number.isFinite(postGroundY)) {
+      const hardMinY = postGroundY + hardFloorClearance;
+      if (pos.y < hardMinY) pos.y = hardMinY;
+    }
+    if (depenCount > 0 || (Number.isFinite(postGroundY) && pos.y <= postGroundY + hardFloorClearance + 1e-4)) {
       this._currentDistance = clampScalar(Math.hypot(pos.x - sp.x, pos.y - sp.y, pos.z - sp.z), this.minArmLengthMeters, desiredDist);
     }
 

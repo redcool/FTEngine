@@ -6,6 +6,7 @@
 //   4. 原生对接 FT Statistics（stat anim / anim.Mode / anim.Stats），全零每帧 GC。
 
 import { Component } from '@ft/common/scene-graph/index.js';
+import { alignSubMeshGeometryToBoneAtlas } from './MultiMeshBoneTextureValidator.js';
 import {
   advanceMultiClipBlendState,
   advancePlaybackState,
@@ -96,6 +97,7 @@ export class CharacterAnimationComponent extends Component {
     this.playbackState = null;
     this.blendState = null;
     this.socketRegistry = null;
+    this.multiMeshAlignmentReport = [];
     this._boundSocketTargets = new Map();
     this._scratchRootMat = new Float32Array(16);
     this._scratchBoneMat = new Float32Array(16);
@@ -259,6 +261,30 @@ export class CharacterAnimationComponent extends Component {
     this._lastUpdateMs = typeof performance !== 'undefined' ? Math.max(0, performance.now() - t0) : 0;
   }
 
+  /**
+   * 对齐角色全部 SkinnedMesh 子网格（按骨骼名称重映射 skinIndex + 烘焙 bindMatrix 局部偏移差），根治跑步/翻滚顶点错位。
+   */
+  alignSubMeshesToAtlas(subMeshes = [], { primarySkinnedMesh = null, cloneGeometry = true } = {}) {
+    if (!this.atlas || !Array.isArray(subMeshes)) return [];
+    const results = [];
+    for (let i = 0; i < subMeshes.length; i += 1) {
+      const aligned = alignSubMeshGeometryToBoneAtlas(subMeshes[i], this.atlas, {
+        primarySkinnedMesh: primarySkinnedMesh || subMeshes[0] || null,
+        cloneGeometry,
+      });
+      results.push(aligned);
+    }
+    this.multiMeshAlignmentReport = results.map((r) => ({
+      subMeshName: r.report.subMeshName,
+      valid: r.report.valid,
+      remapRequired: r.report.remapRequired,
+      bindDeltaRequired: r.report.bindDeltaRequired,
+      requiresDedicatedAtlas: r.report.requiresDedicatedAtlas,
+      remappedVertexRefs: r.remappedVertexRefs,
+    }));
+    return results;
+  }
+
   getModeDiagnostics() {
     return {
       rigId: this.rigId,
@@ -271,6 +297,7 @@ export class CharacterAnimationComponent extends Component {
       instanceCount: this.instanceCount,
       poolKey: this.poolKey,
       hardwareProbe: this.hardwareProbe,
+      multiMeshAlignmentCount: this.multiMeshAlignmentReport.length,
     };
   }
 

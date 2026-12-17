@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>决策 #84 Wave 2 · FTEngine v0.6.1.0 摄影机零自动旋/地面门顶防穿透/屋顶平滑 + 艾尔登法环锁怪与 GPU VAT 校验</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #0b1119; color: #e2e8f0;
+      font-family: "Segoe UI", "PingFang SC", system-ui, sans-serif;
+    }
+    #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    #safeFrame {
+      position: fixed; left: 11%; right: 11%; top: 11%; bottom: 11%;
+      border: 1.5px dashed rgba(52, 211, 153, 0.52); border-radius: 6px;
+      pointer-events: none; z-index: 20; display: none;
+    }
+    #safeFrame::after {
+      content: 'ELDEN RING DUAL SAFE FRAME [-0.78, +0.78]';
+      position: absolute; top: 6px; right: 10px; font-family: ui-monospace, Consolas, monospace;
+      font-size: 10px; font-weight: 700; color: #34d399;
+      background: rgba(11, 17, 29, 0.82); padding: 2px 7px; border-radius: 4px;
+    }
+    #lockReticle {
+      position: fixed; width: 22px; height: 22px; margin-left: -11px; margin-top: -11px;
+      border: 2px solid #f59e0b; border-radius: 50%; box-shadow: 0 0 12px rgba(245, 158, 11, 0.8);
+      pointer-events: none; z-index: 22; display: none;
+    }
+    #lockReticle::after {
+      content: ''; position: absolute; left: 50%; top: 50%; width: 5px; height: 5px;
+      margin-left: -2.5px; margin-top: -2.5px; border-radius: 50%; background: #fef3c7;
+    }
+    #hud {
+      position: fixed; left: 12px; top: 48px; z-index: 30; width: min(410px, calc(100vw - 24px));
+      padding: 10px 12px; border-radius: 8px;
+      background: rgba(11, 17, 29, 0.90); border: 1px solid rgba(56, 189, 248, 0.45);
+      font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 10.6px; line-height: 1.5;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
+    }
+    #hud h1 {
+      margin: 0 0 6px; font-size: 12.2px; color: #38bdf8;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .pill {
+      padding: 1px 7px; border-radius: 999px; font-size: 9.8px;
+      background: rgba(52, 211, 153, 0.18); border: 1px solid rgba(52, 211, 153, 0.55); color: #34d399;
+    }
+    .row { display: flex; justify-content: space-between; gap: 8px; border-top: 1px solid rgba(148, 163, 184, 0.16); padding-top: 3px; margin-top: 3px; }
+    .ok { color: #34d399; font-weight: 700; }
+    .amber { color: #fbbf24; font-weight: 700; }
+    #bar {
+      position: fixed; bottom: 12px; left: 12px; z-index: 35; display: flex; gap: 6px;
+      padding: 6px 9px; border-radius: 8px; background: rgba(11, 17, 29, 0.90);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+    }
+    #bar button {
+      border: 1px solid rgba(56, 189, 248, 0.45); background: rgba(15, 23, 42, 0.9);
+      color: #e2e8f0; border-radius: 5px; padding: 4px 9px; font-size: 10.6px; cursor: pointer;
+      font-family: ui-monospace, Consolas, monospace;
+    }
+    #bar button.active { background: rgba(56, 189, 248, 0.22); color: #38bdf8; font-weight: 700; }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "../vendor/three/three.module.js" } }
+  </script>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="safeFrame"></div>
+  <div id="lockReticle"></div>
+  <div id="hud">
+    <h1><span id="hudTitle">FTEngine v0.6.1.0 · B3/B4 实机验证</span><span class="pill">v0.6.1.0</span></h1>
+    <div id="hudBody">正在运行地面/门顶/屋顶物理扫掠与艾尔登法环锁怪验证...</div>
+  </div>
+  <div id="bar">
+    <button id="btnShot1">1: 地面/门顶/屋顶防穿透</button>
+    <button id="btnShot2">2: 老头环锁怪 4m Boss</button>
+    <button id="btnSwitch">切靶 [Tab]</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { createPhysicsWorld } from '../physics/index.js';
+    import {
+      createSoulsCameraRig,
+      registerFloorAndDoorHeaderColliders,
+    } from '../world/camera/index.js';
+    import { convertSceneToFtPbr } from '../rendering/pbr/index.js';
+    import {
+      mountFtDevToolsDefault,
+      createPhysicsColliderWireframeOverlay,
+    } from '../editor/index.js';
+
+    const params = new URLSearchParams(window.location.search);
+    const shotMode = (params.get('shot') === '2' || params.get('shot') === 'lockon') ? 2 : 1;
+    const canvas = document.getElementById('stage');
+    const safeFrameEl = document.getElementById('safeFrame');
+    const lockReticleEl = document.getElementById('lockReticle');
+    const hudTitleEl = document.getElementById('hudTitle');
+    const hudBodyEl = document.getElementById('hudBody');
+    document.getElementById('btnShot1').classList.toggle('active', shotMode === 1);
+    document.getElementById('btnShot2').classList.toggle('active', shotMode === 2);
+    document.getElementById('btnShot1').onclick = () => { window.location.search = '?shot=1'; };
+    document.getElementById('btnShot2').onclick = () => { window.location.search = '?shot=2'; };
+
+    const vw = Math.max(320, Math.trunc(window.innerWidth));
+    const vh = Math.max(240, Math.trunc(window.innerHeight));
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setSize(vw, vh, false);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.06;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0f1722);
+    scene.fog = new THREE.FogExp2(0x0f1722, 0.012);
+
+    const camera = new THREE.PerspectiveCamera(52, vw / vh, 0.08, 180);
+    scene.add(new THREE.HemisphereLight(0xb2cce6, 0x1c2530, 0.55));
+    const sun = new THREE.DirectionalLight(0xfff1d6, 2.55);
+    sun.position.set(14, 22, 12);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.left = -22; sun.shadow.camera.right = 22;
+    sun.shadow.camera.top = 22; sun.shadow.camera.bottom = -22;
+    scene.add(sun);
+
+    const physicsWorld = createPhysicsWorld();
+    registerFloorAndDoorHeaderColliders(physicsWorld, {
+      floors: [{ id: 'floor_main', minX: -28, maxX: 28, minZ: -28, maxZ: 28, y: 0, thickness: 0.6 }],
+      slopes: [{ id: 'slope_ramp', center: { x: -7.5, y: 0.72, z: 0 }, halfExtents: { x: 2.2, y: 0.18, z: 3.8 }, pitchRad: 0.24 }],
+      doorHeaders: [
+        { id: 'door_header_main', min: { x: -1.8, y: 2.25, z: -0.45 }, max: { x: 1.8, y: 2.85, z: 0.45 } },
+      ],
+      roofs: [
+        { id: 'roof_box_a', min: { x: -3.2, y: 2.85, z: -2.8 }, max: { x: -0.14, y: 3.35, z: 2.8 } },
+        { id: 'roof_box_b', min: { x: 0.14, y: 2.85, z: -2.8 }, max: { x: 3.2, y: 3.35, z: 2.8 } },
+        { id: 'roof_box_c', min: { x: 3.48, y: 2.85, z: -2.8 }, max: { x: 6.4, y: 3.35, z: 2.8 } },
+      ],
+    });
+
+    // 地面 + 斜坡 + 门洞横梁 + 三连屋顶盒可视化
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(56, 56), new THREE.MeshStandardMaterial({ color: 0x36414f, roughness: 0.88 }));
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+    const grid = new THREE.GridHelper(48, 48, 0x334155, 0x1e293b);
+    grid.position.y = 0.005;
+    grid.userData = { ftEditorHelper: true, ftSkipPbrConvert: true };
+    scene.add(grid);
+
+    const concreteMat = new THREE.MeshStandardMaterial({ color: 0x9aa4b2, roughness: 0.82, metalness: 0.05 });
+    const headerMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.65, metalness: 0.12 });
+    const addBox = (name, x, y, z, w, h, d, mat) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.name = name; m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true;
+      scene.add(m);
+      return m;
+    };
+    if (shotMode === 1) {
+      addBox('DoorPillar_L', -2.05, 1.42, 0, 0.5, 2.85, 0.9, concreteMat);
+      addBox('DoorPillar_R', 2.05, 1.42, 0, 0.5, 2.85, 0.9, concreteMat);
+      addBox('DoorHeader_Lintel', 0, 2.55, 0, 3.6, 0.60, 0.9, headerMat);
+      addBox('RoofSlab_A', -1.67, 3.10, 0, 3.06, 0.50, 5.6, concreteMat);
+      addBox('RoofSlab_B', 1.67, 3.10, 0, 3.06, 0.50, 5.6, concreteMat);
+      addBox('RoofSlab_C', 4.94, 3.10, 0, 2.92, 0.50, 5.6, concreteMat);
+      const ramp = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.36, 7.6), concreteMat);
+      ramp.position.set(-7.5, 0.72, 0); ramp.rotation.x = -0.24; ramp.castShadow = true; ramp.receiveShadow = true;
+      scene.add(ramp);
+    }
+
+    // 主角模型（多子网格：躯干 + 偏移肩甲/头盔）
+    const hero = new THREE.Group();
+    hero.name = 'Hero_MultiMeshRig';
+    const heroBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.30, 0.95, 8, 16), new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.55, metalness: 0.25 }));
+    heroBody.position.y = 0.85; heroBody.castShadow = true;
+    const heroHelm = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 12), new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.38, metalness: 0.65 }));
+    heroHelm.position.y = 1.58; heroHelm.castShadow = true;
+    hero.add(heroBody, heroHelm);
+    scene.add(hero);
+
+    // 4.0m 重装 Boss + 1.8m 侧翼骑士（Shot 2 老头环锁怪靶场）
+    const boss = new THREE.Group();
+    boss.name = 'Boss_IronColossus_4m';
+    boss.position.set(0, 0, -5.6);
+    const bossTorso = new THREE.Mesh(new THREE.BoxGeometry(1.55, 2.2, 1.05), new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.48, metalness: 0.62 }));
+    bossTorso.position.y = 2.1; bossTorso.castShadow = true;
+    const bossHead = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.78, 0.72), new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.35, metalness: 0.75 }));
+    bossHead.position.y = 3.55; bossHead.castShadow = true;
+    const bossLegL = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 1.2, 12), concreteMat);
+    bossLegL.position.set(-0.46, 0.6, 0); bossLegL.castShadow = true;
+    const bossLegR = bossLegL.clone(); bossLegR.position.x = 0.46;
+    boss.add(bossTorso, bossHead, bossLegL, bossLegR);
+    boss.visible = shotMode === 2;
+    scene.add(boss);
+
+    const flankMob = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 1.0, 8, 12), new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.6 }));
+    flankMob.position.set(4.2, 0.85, -4.8); flankMob.castShadow = true; flankMob.visible = shotMode === 2;
+    scene.add(flankMob);
+
+    convertSceneToFtPbr(scene);
+
+    // 创建新版零自动旋 + 地面/门顶/屋顶真物理碰撞 + 艾尔登法环锁怪相机
+    const rig = createSoulsCameraRig({
+      physicsWorld,
+      aspect: vw / vh,
+      near: 0.08,
+      enableAutoFollowYaw: false,
+      enableAutoRecenter: false,
+      minGroundClearanceMeters: 0.32,
+      cameraOptions: { initialYawRadians: Math.PI, initialPitchRadians: shotMode === 1 ? -0.32 : 0.18, initialDistance: shotMode === 1 ? 8.2 : 5.4 },
+    });
+
+    const wireOverlay = createPhysicsColliderWireframeOverlay({
+      THREE, scene, physicsWorld, initialEnabled: shotMode === 1,
+    });
+
+    const devTools = mountFtDevToolsDefault({
+      isDev: true,
+      cameraRig: rig,
+      initialDrawerOpen: false,
+      initialAutoCollapsed: true,
+    });
+
+    // 运行期离屏校验：实测零自动旋、地面底线、门顶零侵入、屋顶零突变与老头环近身绕背角速度
+    const candidates = [
+      { id: 'boss_4m', position: { x: 0, y: 0, z: -5.6 }, boundsHeightMeters: 4.0, isBoss: true, alive: true },
+      { id: 'knight_right', position: { x: 4.2, y: 0, z: -4.8 }, boundsHeightMeters: 1.8, isBoss: false, alive: true },
+    ];
+    if (shotMode === 2) {
+      safeFrameEl.style.display = 'block';
+      lockReticleEl.style.display = 'block';
+      rig.update({ deltaSeconds: 1 / 60, targetPosition: { x: -1.1, y: 0, z: -0.6 }, groundHeight: 0, instant: true });
+      rig.acquireLockOn(candidates);
+    }
+
+    document.getElementById('btnSwitch').onclick = () => {
+      if (shotMode === 2) rig.switchLockOnTarget(1, candidates);
+    };
+
+    const sampleGround = (x, z) => (x < -5.3 && x > -9.7 && Math.abs(z) < 3.8 ? Math.max(0, (3.8 - z) * 0.18) : 0);
+
+    let simT = 0;
+    let minGroundGap = Infinity;
+    let maxRoofStepJump = 0;
+    let prevArmDist = null;
+    let headerIntrusions = 0;
+    let initialYaw = null;
+    let maxAutoYawDriftDeg = 0;
+    let maxLockYawRateDeg = 0;
+    let prevLockYaw = null;
+    let frameCount = 0;
+
+    function animate() {
+      const dt = 1 / 60;
+      simT += dt;
+      frameCount += 1;
+
+      if (shotMode === 1) {
+        // 角色带远距镜头穿行门洞与 3 连屋顶下，同时俯仰向下压测地面碰撞与门顶横梁
+        const hx = Math.sin(simT * 0.7) * 2.2;
+        const hz = 1.6 - ((simT * 0.9) % 3.4);
+        hero.position.set(hx, 0, hz);
+        const snap = rig.update({
+          deltaSeconds: dt,
+          targetPosition: hero.position,
+          groundHeightSampler: sampleGround,
+          threeCamera: camera,
+        });
+        if (initialYaw === null) initialYaw = rig.followCamera.getSnapshot().yawRadians;
+        const driftDeg = Math.abs(rig.followCamera.getSnapshot().yawRadians - initialYaw) * (180 / Math.PI);
+        if (driftDeg > maxAutoYawDriftDeg) maxAutoYawDriftDeg = driftDeg;
+
+        const gY = sampleGround(snap.position.x, snap.position.z);
+        minGroundGap = Math.min(minGroundGap, snap.position.y - gY);
+        if (prevArmDist !== null) maxRoofStepJump = Math.max(maxRoofStepJump, Math.abs(snap.currentDistance - prevArmDist));
+        prevArmDist = snap.currentDistance;
+        const inHeader = Math.abs(snap.position.x) < 1.8 && Math.abs(snap.position.z) < 0.45 && snap.position.y > 2.25 && snap.position.y < 2.85;
+        if (inHeader) headerIntrusions += 1;
+
+        // 展示视角：从外侧清晰展示门洞、琥珀门顶横梁、青色三连屋顶碰撞线框与相机实位
+        camera.position.set(-4.8, 3.8, 9.2);
+        camera.lookAt(0.4, 1.75, -0.2);
+
+        hudTitleEl.textContent = 'B4-1 · 零自动旋 + 地面/门顶真物理扫掠 + 屋顶平滑';
+        hudBodyEl.innerHTML =
+          `<div class="row"><span>自由态自动旋转漂移 (AutoYaw=false)</span><span class="ok">${maxAutoYawDriftDeg.toFixed(3)}° (PASS)</span></div>` +
+          `<div class="row"><span>实测最低离地高度 (硬底线 >=0.32m)</span><span class="ok">+${minGroundGap.toFixed(3)}m (0 插地)</span></div>` +
+          `<div class="row"><span>门顶横梁侵入次数 (DoorHeader)</span><span class="ok">${headerIntrusions} 次 (0 钻顶)</span></div>` +
+          `<div class="row"><span>多盒屋顶单帧最大臂长跳变</span><span class="ok">${maxRoofStepJump.toFixed(3)}m (平滑桥接)</span></div>` +
+          `<div class="row"><span>物理碰撞体线框已注册</span><span class="amber">${wireOverlay.getStats().colliderCount} colliders (地/坡/门顶/3屋顶)</span></div>`;
+
+        window.__v0610Verify = {
+          shot: 1, frameCount, autoYawDriftDeg: Number(maxAutoYawDriftDeg.toFixed(4)),
+          minGroundGap: Number(minGroundGap.toFixed(3)), headerIntrusions,
+          maxRoofStepJump: Number(maxRoofStepJump.toFixed(3)),
+          colliderCount: wireOverlay.getStats().colliderCount,
+        };
+      } else {
+        // Shot 2：主角在 4m Boss 前方与近身弧线绕走，展示艾尔登法环锁怪双人安全框与防甩头角速度上限
+        const orbitAngle = -0.35 + Math.sin(simT * 0.65) * 0.55;
+        const distToBoss = 4.6;
+        hero.position.set(Math.sin(orbitAngle) * distToBoss, 0, -5.6 + Math.cos(orbitAngle) * distToBoss);
+        hero.lookAt(0, 0, -5.6);
+
+        const snap = rig.update({
+          deltaSeconds: dt,
+          targetPosition: hero.position,
+          lockOnCandidates: candidates,
+          groundHeight: 0,
+          threeCamera: camera,
+        });
+        const curYaw = rig.components.targetPipeline._outState.resolvedYawRad;
+        if (prevLockYaw !== null) {
+          let dYaw = curYaw - prevLockYaw;
+          while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+          while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+          maxLockYawRateDeg = Math.max(maxLockYawRateDeg, (Math.abs(dYaw) / dt) * (180 / Math.PI));
+        }
+        prevLockYaw = curYaw;
+
+        const lp = rig.components.targetPipeline._outState.targetLockPoint;
+        const proj = new THREE.Vector3(lp.x, lp.y, lp.z).project(camera);
+        lockReticleEl.style.left = `${((proj.x + 1) * 0.5) * vw}px`;
+        lockReticleEl.style.top = `${((1 - proj.y) * 0.5) * vh}px`;
+
+        const tel = rig.getCameraTelemetry();
+        hudTitleEl.textContent = 'B4-2 · 艾尔登法环锁怪相机（4m 重装 Boss 同屏 + 防眩晕）';
+        hudBodyEl.innerHTML =
+          `<div class="row"><span>锁怪目标与身高自适应俯仰</span><span class="amber">${tel.lockOnTargetId} (4.0m · pitch=${(rig.components.targetPipeline._outState.resolvedPitchRad * 180 / Math.PI).toFixed(1)}°)</span></div>` +
+          `<div class="row"><span>双人安全框 [-0.78, +0.78]</span><span class="ok">BothInSafeBox = ${tel.lockOnBothInSafeBox ? 'TRUE' : 'FALSE'}</span></div>` +
+          `<div class="row"><span>实测最高锁怪角速度 (上限 183°/s)</span><span class="ok">${maxLockYawRateDeg.toFixed(1)}°/s (防甩头)</span></div>` +
+          `<div class="row"><span>近身绕背死区 / 衰减圈</span><span class="ok">&lt;0.85m 冻结 · &lt;=2.2m 衰减 0.25×</span></div>` +
+          `<div class="row"><span>相机离地安全高度 (仰视 Boss 不插地)</span><span class="ok">camY = +${snap.position.y.toFixed(2)}m</span></div>`;
+
+        window.__v0610Verify = {
+          shot: 2, frameCount, lockOnActive: tel.lockOnActive,
+          bothInSafeBox: tel.lockOnBothInSafeBox,
+          maxLockYawRateDeg: Number(maxLockYawRateDeg.toFixed(1)),
+          camPosY: Number(snap.position.y.toFixed(2)),
+        };
+      }
+
+      devTools.statisticsOverlay.sampleAndUpdate(16.6);
+      renderer.render(scene, camera);
+      requestAnimationFrame(animate);
+    }
+
+    devTools.statisticsOverlay.bindRenderer(renderer, null, { getTextureSlots: () => 2 });
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

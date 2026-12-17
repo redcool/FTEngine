@@ -61,14 +61,11 @@ export function createSoulsCameraRig({
   groundHeightSampler = null,
   minGroundClearanceMeters = 0.32,
   ceilingHeightMeters = null,
-  enableUe5Feel = false,
-  feelPreset = null,
+  enableUe5Feel = false, feelPreset = null,
+  enableAutoFollowYaw = false, enableAutoRecenter = false,
 } = {}) {
   const hasAuthoritativeSphere = Boolean(externalSpringArm || physicsWorld);
-  const followCamera = createThirdPersonFollowCamera({
-    ...cameraOptions,
-    wallCollisionResolver: hasAuthoritativeSphere ? null : wallCollisionResolver,
-  });
+  const followCamera = createThirdPersonFollowCamera({ ...cameraOptions, wallCollisionResolver: hasAuthoritativeSphere ? null : wallCollisionResolver });
   const initSnap = followCamera.getSnapshot();
 
   // Unity 风格 SceneGraphRoot（R4 单一主权）
@@ -89,7 +86,7 @@ export function createSoulsCameraRig({
   const occlusionDitherComp = rigObject.addComponent(new CameraOcclusionDitherComponent({
     physicsWorld, ...ditherOptions,
   }));
-  const inputFeelComp = rigObject.addComponent(new CameraInputFeelComponent(inputFeelOptions));
+  const inputFeelComp = rigObject.addComponent(new CameraInputFeelComponent({ enableAutoFollowYaw: enableAutoFollowYaw === true, enableAutoRecenter: enableAutoRecenter === true, ...inputFeelOptions }));
   const actionModifierComp = rigObject.addComponent(new CameraActionModifierComponent({
     impulseRig: externalImpulseRig, ...actionModifierOptions,
   }));
@@ -202,13 +199,14 @@ export function createSoulsCameraRig({
     if (targetPipelineComp.isLockedOn) return { action: 'released', detail: releaseLockOn('manual') };
     const acquired = acquireLockOn(candidates);
     if (acquired) return { action: 'acquired', target: acquired };
-    if (characterBehindYawRad !== null && characterBehindYawRad !== undefined && Number.isFinite(Number(characterBehindYawRad))) {
+    if (inputFeelComp.enableAutoRecenter && characterBehindYawRad !== null && characterBehindYawRad !== undefined && Number.isFinite(Number(characterBehindYawRad))) {
       const kin = followCamera.getSnapshot();
       inputFeelComp.requestActiveRecenter(kin.yaw ?? 0, kin.pitch ?? 0.28, Number(characterBehindYawRad));
       return { action: 'recenter', target: null };
     }
     return { action: 'none', target: null };
   }
+  function feedLockOnNudgeSwitch(nudgeX, candidates) { return targetPipelineComp.feedLockOnNudgeSwitch(nudgeX, candidates, tmpPivot, cameraComp.poseSnapshot.rightXZ); }
 
   function switchLockOnTarget(directionSign, candidates) {
     return targetPipelineComp.switchLockOnTarget(directionSign, candidates, tmpPivot, cameraComp.poseSnapshot.rightXZ);
@@ -468,7 +466,7 @@ export function createSoulsCameraRig({
     registerTrack: (id, clip) => trackPlayer.registerTrack(id, clip),
     applyOriginShift, setFeelPreset, setCameraFeelMode, resetLagToTarget,
     getFeelState: () => ({ enabled: ue5FeelEnabled, modeStack: modeBlendStack.out, axisLag: axisLagSolver.out }),
-    acquireLockOn, releaseLockOn, toggleLockOn, switchLockOnTarget,
+    acquireLockOn, releaseLockOn, toggleLockOn, switchLockOnTarget, feedLockOnNudgeSwitch,
     setLockOnPitchPeek: (r) => targetPipelineComp.setLockOnPitchPeek(r), setInputMode: (m) => inputFeelComp.setInputMode(m),
     feedMouseDeltaPixels: (dx, dy, opts) => inputFeelComp.feedMouseDeltaPixels(dx, dy, opts),
     feedGamepadStick: (x, y, dt) => inputFeelComp.feedGamepadStick(x, y, dt),

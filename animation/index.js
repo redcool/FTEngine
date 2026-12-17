@@ -7,5 +7,6 @@ export * as actionCombat from './action-combat/index.js';
 export * as locomotionFeel from './locomotion-feel/index.js';
 export * from './state-machine/index.js';
 export * from './CharacterAnimationComponent.js';
+export * from './MultiMeshBoneTextureValidator.js';
 export * from './action-combat/index.js';
 export * from './locomotion-feel/index.js';

@@ -10,6 +10,13 @@ import { classifyCameraColliderRole } from './CameraColliderClassificationMath.j
 export const LOCK_ON_DEFAULTS = Object.freeze({
   singularityEnterMeters: 0.85,
   singularityExitMeters: 1.15,
+  closeRangeDampingRadiusMeters: 2.20,
+  closeRangeMinRateScale: 0.25,
+  maxYawRateRadPerSec: 3.20,
+  switchMaxYawRateRadPerSec: 4.20,
+  yawTrackingDamping: 7.5,
+  closeRangeArmBoostMeters: 0.65,
+  nudgeSwitchThreshold: 0.62,
   normalAcquireRangeMeters: 24.0,
   normalBreakRangeMeters: 28.0,
   bossAcquireRangeMeters: 32.0,
@@ -19,8 +26,8 @@ export const LOCK_ON_DEFAULTS = Object.freeze({
   switchCooldownSeconds: 0.20,
   deathLingerSeconds: 0.30,
   defaultLockOnPitchPeekRad: 0.0,
-  maxPlayerMicroYawRad: (22 * Math.PI) / 180,
-  maxPlayerMicroPitchRad: (18 * Math.PI) / 180,
+  maxPlayerMicroYawRad: (18 * Math.PI) / 180,
+  maxPlayerMicroPitchRad: (16 * Math.PI) / 180,
 });
 
 export function wrapAngleRad(a) {
@@ -40,7 +47,7 @@ export function resolveTargetLockPointInto(target, out) {
   }
   const pos = target?.position;
   const h = Math.max(0.5, sanitizeFinite(target?.boundsHeightMeters, 1.8));
-  const lockRatio = h > LOCK_ON_DEFAULTS.bossHeightThresholdMeters ? 0.62 : 0.65;
+  const lockRatio = h > LOCK_ON_DEFAULTS.bossHeightThresholdMeters ? 0.58 : 0.62;
   out.x = sanitizeFinite(Array.isArray(pos) ? pos[0] : pos?.x, 0);
   out.y = sanitizeFinite(Array.isArray(pos) ? pos[1] : pos?.y, 0) + h * lockRatio;
   out.z = sanitizeFinite(Array.isArray(pos) ? pos[2] : pos?.z, 0);
@@ -137,7 +144,35 @@ export function selectSwitchLockOnCandidate(directionSign, currentTarget, curren
 }
 
 /**
- * 解算锁怪双人同屏安全框（[-0.78, +0.78] / 竖屏 Y >= -0.55）与大 Boss 防戳地臂长/俯仰。
+ * 《艾尔登法环》软追踪水平角步进：
+ *   1. 近身 <= 2.20m 绕背渐进衰减角速度至 0.25×~1.0×，根治近身绕背 180° 狂甩晕眩；
+ *   2. 严格叠加最大角速度上限（3.2 rad/s，切靶 4.2 rad/s），彻底杜绝单帧瞬甩。
+ */
+export function stepEldenRingLockOnYaw({
+  currentYawRad,
+  targetYawRad,
+  horizDist,
+  deltaSeconds,
+  instant = false,
+  isSwitchingTarget = false,
+}) {
+  if (instant) return wrapAngleRad(targetYawRad);
+  const dt = clampScalar(sanitizeFinite(deltaSeconds, 1 / 60), 0, 0.1);
+  if (dt <= 0) return wrapAngleRad(currentYawRad);
+
+  const deltaYaw = wrapAngleRad(targetYawRad - currentYawRad);
+  const closeSpan = Math.max(0.1, LOCK_ON_DEFAULTS.closeRangeDampingRadiusMeters - LOCK_ON_DEFAULTS.singularityEnterMeters);
+  const closeT = clampScalar((sanitizeFinite(horizDist, 4.0) - LOCK_ON_DEFAULTS.singularityEnterMeters) / closeSpan, 0, 1);
+  const closeScale = isSwitchingTarget ? 1.0 : (LOCK_ON_DEFAULTS.closeRangeMinRateScale + (1 - LOCK_ON_DEFAULTS.closeRangeMinRateScale) * closeT);
+
+  const dampedStep = deltaYaw * (1 - Math.exp(-LOCK_ON_DEFAULTS.yawTrackingDamping * closeScale * dt));
+  const maxRate = (isSwitchingTarget ? LOCK_ON_DEFAULTS.switchMaxYawRateRadPerSec : LOCK_ON_DEFAULTS.maxYawRateRadPerSec) * closeScale;
+  const clampedStep = clampScalar(dampedStep, -maxRate * dt, maxRate * dt);
+  return wrapAngleRad(currentYawRad + clampedStep);
+}
+
+/**
+ * 解算《艾尔登法环》锁怪双人同屏安全框（[-0.78, +0.78] / 竖屏 Y >= -0.55）、目标身高自适应俯仰与近身扩臂。
  */
 export function computeLockOnFramingInto({
   pivotPosition,
@@ -159,8 +194,8 @@ export function computeLockOnFramingInto({
   const bossHeight = Math.max(0.6, sanitizeFinite(target?.boundsHeightMeters, 1.8));
   const isBoss = Boolean(target?.isBoss || bossHeight > LOCK_ON_DEFAULTS.bossHeightThresholdMeters);
 
-  // LookAt = lerp(P2, P1, w ∈ [0.38, 0.60])
-  const w = clampScalar(0.38 + clampScalar((horizDist - 2.0) / 14.0, 0, 1) * 0.22, 0.38, 0.60);
+  // LookAt = lerp(P2, P1, w ∈ [0.36, 0.58])：贴身偏主角站位、中远距偏目标前摇
+  const w = clampScalar(0.36 + clampScalar((horizDist - 1.8) / 14.0, 0, 1) * 0.22, 0.36, 0.58);
   outLookAt.x = pivotPosition.x + toBossX * w;
   outLookAt.y = pivotPosition.y + toBossY * w;
   outLookAt.z = pivotPosition.z + toBossZ * w;
@@ -173,10 +208,15 @@ export function computeLockOnFramingInto({
   const framingMinDist = verticalSpanNeeded / Math.max(0.25, tanHalfV * 0.62);
   const baseDist = Math.max(0.5, sanitizeFinite(desiredDistance, 5.2));
   const bossExtraDist = isBoss ? clampScalar((bossHeight - 2.2) * 1.15, 0, 4.2) : 0;
+  // 近身格斗圈（<3.0m）温和扩臂防主角背影遮挡敌人起手
+  const closeArmBoost = clampScalar((3.0 - horizDist) / 2.0, 0, 1) * LOCK_ON_DEFAULTS.closeRangeArmBoostMeters;
 
-  outFraming.desiredDistance = clampScalar(Math.max(baseDist + bossExtraDist, framingMinDist), 3.4, 13.5);
-  const basePitch = isBoss ? 0.16 : 0.24;
-  outFraming.pitchRad = clampScalar(basePitch + lockOnPitchPeekRad + microPitchRad, 0.04, 0.72);
+  outFraming.desiredDistance = clampScalar(Math.max(baseDist + bossExtraDist + closeArmBoost, framingMinDist), 3.4, 13.5);
+  // 目标身高自适应俯仰：1.8m 人形轻俯视 0.22 rad，4.0m 高大 Boss 自动柔和抬平仰视至 ~0.07~0.14 rad
+  const heightNorm = clampScalar((bossHeight - 1.8) / 2.2, 0, 1);
+  const elevAngle = Math.atan2(Math.max(0, toBossY), Math.max(1.5, horizDist));
+  const adaptivePitch = clampScalar(0.22 - heightNorm * 0.11 - elevAngle * 0.25, 0.05, 0.26);
+  outFraming.pitchRad = clampScalar(adaptivePitch + lockOnPitchPeekRad + microPitchRad, 0.04, 0.68);
   outFraming.horizDist = horizDist;
   outFraming.toBossX = toBossX;
   outFraming.toBossZ = toBossZ;

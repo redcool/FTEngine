@@ -12,6 +12,7 @@ import {
   checkLockOnLineOfSight,
   selectBestLockOnCandidate,
   selectSwitchLockOnCandidate,
+  stepEldenRingLockOnYaw,
   computeLockOnFramingInto,
 } from './CameraLockOnMath.js';
 
@@ -36,6 +37,7 @@ export class CameraTargetPipelineComponent extends Component {
     this._occlusionSeconds = 0;
     this._deathLingerSeconds = 0;
     this._switchCooldown = 0;
+    this._switchTransitionRemaining = 0;
     this._microYawRad = 0;
     this._microPitchRad = 0;
 
@@ -115,9 +117,19 @@ export class CameraTargetPipelineComponent extends Component {
     this._occlusionSeconds = 0;
     this._deathLingerSeconds = 0;
     this._switchCooldown = LOCK_ON_DEFAULTS.switchCooldownSeconds;
+    this._switchTransitionRemaining = 0.28;
     this._microYawRad = 0;
     this._microPitchRad = 0;
     return chosen;
+  }
+
+  /**
+   * 玩家轻推摇杆/鼠标柔和切目标（超过阈值且冷却就绪时按屏幕左右自动切换，绝不 0 帧硬切）。
+   */
+  feedLockOnNudgeSwitch(nudgeHorizontal, candidates, playerPivot, cameraRightXZ) {
+    const n = sanitizeFinite(nudgeHorizontal, 0);
+    if (!this.isLockedOn || Math.abs(n) < LOCK_ON_DEFAULTS.nudgeSwitchThreshold) return null;
+    return this.switchLockOnTarget(n >= 0 ? 1 : -1, candidates, playerPivot, cameraRightXZ);
   }
 
   releaseLockOn(reason = 'manual') {
@@ -153,6 +165,7 @@ export class CameraTargetPipelineComponent extends Component {
   }) {
     const dt = clampScalar(sanitizeFinite(deltaSeconds, 1 / 60), 0, 0.1);
     if (this._switchCooldown > 0) this._switchCooldown = Math.max(0, this._switchCooldown - dt);
+    if (this._switchTransitionRemaining > 0) this._switchTransitionRemaining = Math.max(0, this._switchTransitionRemaining - dt);
 
     const out = this._outState;
     out.unlockEvent = null;
@@ -249,8 +262,14 @@ export class CameraTargetPipelineComponent extends Component {
 
     if (!this._singularityFrozen && fr.horizDist > 1e-4) {
       const targetLineYaw = Math.atan2(-fr.toBossX, -fr.toBossZ);
-      const deltaYaw = wrapAngleRad(targetLineYaw - this._lockedLineYawRad);
-      this._lockedLineYawRad = wrapAngleRad(this._lockedLineYawRad + deltaYaw * (instant ? 1 : 1 - Math.exp(-9.0 * dt)));
+      this._lockedLineYawRad = stepEldenRingLockOnYaw({
+        currentYawRad: this._lockedLineYawRad,
+        targetYawRad: targetLineYaw,
+        horizDist: fr.horizDist,
+        deltaSeconds: dt,
+        instant,
+        isSwitchingTarget: this._switchTransitionRemaining > 0,
+      });
     }
 
     const finalYaw = wrapAngleRad(this._lockedLineYawRad + this._microYawRad);

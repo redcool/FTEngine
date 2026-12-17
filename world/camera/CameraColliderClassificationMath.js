@@ -14,7 +14,15 @@ export const THIN_PROP_MAX_THICKNESS_METERS = 0.30;
  */
 export function classifyCameraColliderRole(colliderRecord, hitRecord = null) {
   const userData = colliderRecord?.userData || hitRecord?.userData || null;
-  if (userData?.isStructuralWall === true || userData?.cameraRole === 'collision') {
+  if (
+    userData?.isStructuralWall === true ||
+    userData?.isDoorHeader === true ||
+    userData?.isDoorLintel === true ||
+    userData?.isFloor === true ||
+    userData?.isRoof === true ||
+    userData?.isCeiling === true ||
+    userData?.cameraRole === 'collision'
+  ) {
     return 'collision';
   }
   if (userData?.cameraRole === 'dither' || userData?.isThinProp === true) {
@@ -81,6 +89,7 @@ export function depenetrateCameraSphereInPlace({
   camPos,
   safePivot,
   ceilingLimitY = null,
+  groundMinY = null,
   scratchCandidate,
   scratchDir,
 }) {
@@ -107,15 +116,20 @@ export function depenetrateCameraSphereInPlace({
       if (classifyCameraColliderRole(rec, ov) === 'dither') continue;
       solidCount += 1;
       const pushLen = ov.depth + 0.005;
+      const isHeader = Boolean(rec?.userData?.isDoorHeader || rec?.userData?.isDoorLintel);
+      const ny = isHeader && ov.normal.y > 0 ? -Math.abs(ov.normal.y) : ov.normal.y;
       pushX += ov.normal.x * pushLen;
-      pushY += ov.normal.y * pushLen;
+      pushY += ny * pushLen;
       pushZ += ov.normal.z * pushLen;
     }
     if (solidCount === 0) break;
     iterations += 1;
 
     scratchCandidate.x = camPos.x + pushX;
-    scratchCandidate.y = ceilingLimitY !== null ? Math.min(ceilingLimitY, camPos.y + pushY) : camPos.y + pushY;
+    let candY = camPos.y + pushY;
+    if (ceilingLimitY !== null) candY = Math.min(ceilingLimitY, candY);
+    if (groundMinY !== null) candY = Math.max(groundMinY, candY);
+    scratchCandidate.y = candY;
     scratchCandidate.z = camPos.z + pushZ;
 
     let separated = false;
@@ -146,6 +160,7 @@ export function depenetrateCameraSphereInPlace({
         camPos.y += py * step;
         camPos.z += pz * step;
         if (ceilingLimitY !== null && camPos.y > ceilingLimitY) camPos.y = ceilingLimitY;
+        if (groundMinY !== null && camPos.y < groundMinY) camPos.y = groundMinY;
       }
     }
   }

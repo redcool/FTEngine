@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>FTEngine 全模块实机演示大厅（Demo Hub · 56 Demos）</title>
+  <title>FTEngine 全模块实机演示大厅（Demo Hub · 57 Demos）</title>
   <style>
     :root {
       color-scheme: dark;
@@ -139,11 +139,16 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.6.0.0 · 56 个实机 Demo · 决策 #84 Wave 1：Unity 风格真编辑器（Play/Pause/Step + 独立 Outliner/Inspector + 暂停 3D 点选）+ FT_PBR 90° 墙角明暗根治</span>
+      <span class="badge">v0.6.1.0 · 57 个实机 Demo · 决策 #84 Wave 2：GPU VAT 多子网格顶点配对根治 + 摄影机零自动旋/地面门顶防穿透/屋顶平滑 + 艾尔登法环锁怪重构</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~84 · 三层零拷贝 `v0.6.0.0` 基线）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~84 · 三层零拷贝 `v0.6.1.0` 基线）</h2>
     <div class="grid">
+      <a class="card" href="./v0610-camera-floor-lintel-roof-lockon-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">决策 #84 Wave 2 · 摄影机零自动旋/地面门顶防穿透/屋顶平滑 + 艾尔登法环锁怪 4m Boss</span><span class="ver">v0.6.1.0</span></div>
+        <p class="desc">双模式实机页：① 自由探索态零自动旋转漂移（0.000°）+ 地面/斜坡/门顶横梁真物理球体扫掠与去穿透后硬锁底线（0 插地 0 钻顶）+ 3 连带缝屋顶连续桥接（0 多次突变）；② 艾尔登法环级锁怪 4m 重装 Boss（软追踪角速度上限 183°/s + 近身 <=2.2m 绕背抗甩头 + 身高自适应俯仰与双人 [-0.78,+0.78] 安全框 + 轻推切靶 0 跳变脱锁）。</p>
+        <div class="path">examples/v0610-camera-floor-lintel-roof-lockon-demo.html</div>
+      </a>
       <a class="card" href="./v0600-editor-and-pbr-contrast-demo.html" target="_blank">
         <div class="card-top"><span class="card-title">决策 #84 Wave 1 · Unity 风格真 FTEditor + FT_PBR vs Standard 90° 墙角明暗实机对比</span><span class="ver">v0.6.0.0</span></div>
         <p class="desc">双实机验收页：同光照并排对比左侧 FT_PBR（线性阶段光照注入 + 0 sRGB后 max() 平切 + 默认 InteriorFloor=0/DetailN=0）与右侧 MeshStandardMaterial 90° 建筑拐角与球体真实像素对比度；内置完整 Unity 风格 FTEditor（顶部 Play/Pause/Next Frame/Colliders 线框 + 左侧独立可交互 Outliner + 右侧独立实时编辑 Inspector + 暂停态 3D Raycaster 点选拾取与 BoxHelper，发包 0 B 剥离）。</p>
