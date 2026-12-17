@@ -1,8 +1,9 @@
-// FtPbrRuntimeShaders.js — FT_PBR 零妥协运行期双轨着色器（WebGL2 GLSL 300 es 真编译/linkProgram + WebGPU WGSL + Three.js 单入口片段，FTEngine v0.5.2.0 · <= 290L）。
-// 严守 M-20261215-ARCH3 四大真机条款：
-//   1. 双面法线翻转：gl_FrontFacing ? N : -N（彻底消除双面 GLB 背面黑面与高光错乱）；
-//   2. 单入口内建变体：一次注入兼容 SkinnedMesh / InstancedMesh / vertexColors / AnimTexture / 阴影 / IBL / 天气湿雪 / 双法线 / 3层4S / 0槽IGN Dither；
-//   3. 零多重 onBeforeCompile 冲突、0 额外 Dither 纹理槽、严保 depthWrite=true。
+// FtPbrRuntimeShaders.js — FT_PBR 零妥协运行期双轨着色器（WebGL2 GLSL 300 es 真编译/linkProgram + WebGPU WGSL + Three.js 线性光照单入口，FTEngine v0.6.0.0 · <= 320L）。
+// 严守 M-20261215-ARCH3 + 决策 #84 B2 物理明暗红线：
+//   1. 双面法线保活：Three.js DOUBLE_SIDED 已自带 faceDirection 翻转，仅 #ifndef DOUBLE_SIDED 时补翻防双重翻转；世界法线 ftWN 显式 gl_FrontFacing ? N : -N；
+//   2. 全光照严守线性空间（#include <lights_fragment_end> / #include <opaque_fragment> 之前），严禁在 <tonemapping_fragment>/<colorspace_fragment> 之后叠加或 max() 平切抹平 90° 墙角；
+//   3. 细节法线在世界正交切线空间构建并经 mat3(viewMatrix) 变换至视图空间（建筑常规材质默认 0.0）；
+//   4. 零多重 onBeforeCompile 冲突、0 额外 Dither 纹理槽、严保非透明材质 depthWrite=true。
 
 import { GLSL300_COMMON_IGN_SNIPPET } from '../common/ShaderLibTools.js';
 
@@ -114,9 +115,14 @@ void main() {
     N = gl_FrontFacing ? N : -N;
   }
 
-  // RG+BA 单层双法线微扰（0 额外纹理槽）
-  vec2 detailXY = (dualNorm.ba * 2.0 - 1.0) * uDetailNormalStrength;
-  N = normalize(N + vec3(detailXY.x, 0.0, detailXY.y) * 0.35);
+  // RG+BA 单层双法线微扰（世界正交切线空间，0 额外纹理槽）
+  if (uDetailNormalStrength > 0.001) {
+    vec2 detailXY = (dualNorm.ba * 2.0 - 1.0) * uDetailNormalStrength;
+    vec3 refUp = abs(N.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    vec3 T = normalize(cross(refUp, N));
+    vec3 B = cross(N, T);
+    N = normalize(N + (T * detailXY.x + B * detailXY.y) * 0.35);
+  }
 
   // 天气联动：雨天湿润降粗糙+压暗漫射，积雪覆盖朝上面
   float wet = clamp(uRainWetness, 0.0, 1.0);
@@ -147,9 +153,9 @@ void main() {
   float wrapDelta = max(0.0, nlWrap - ndl);
   vec3 sss = baseAlbedo * uSssTint * wrapDelta * uSssStrength * uSunColor;
 
-  // SH16 / IBL 漫射环境光 + 室内保底可读底光
-  vec3 ambientFloor = max(uShAmbient, vec3(uInteriorFloor));
-  vec3 ambient = baseAlbedo * ambientFloor * ao;
+  // SH16 / IBL 漫射环境光 + 极端室内可选柔和半球补光（严禁 max() 平切抹平墙角明暗！）
+  float hemiGrad = mix(0.45, 1.0, N.y * 0.5 + 0.5);
+  vec3 ambient = baseAlbedo * (uShAmbient + vec3(max(0.0, uInteriorFloor) * 0.35 * hemiGrad)) * ao;
 
   vec3 finalRgb = direct + sss + ambient;
   finalRgb = mix(finalRgb, vec3(1.0, 0.94, 0.85), clamp(uHitFlash, 0.0, 1.0) * 0.65);
@@ -195,7 +201,9 @@ fn fs_main(@builtin(front_facing) isFront: bool, @location(0) worldNormal: vec3<
   let wet = clamp(uFtPbr.weatherAndSss.x, 0.0, 1.0);
   let rough = mix(0.55, 0.20, wet);
   let spec = ftMinimalistCookTorranceWgsl(ndh, ldh, rough);
-  let rgb = uFtPbr.baseColor.rgb * (ndl * 0.85 + max(0.26, uFtPbr.ditherAndFloor.z)) + vec3<f32>(spec * 0.04 * ndl);
+  let hemiGrad = mix(0.45, 1.0, N.y * 0.5 + 0.5);
+  let ambient = 0.12 * hemiGrad + max(0.0, uFtPbr.ditherAndFloor.z) * 0.35 * hemiGrad;
+  let rgb = uFtPbr.baseColor.rgb * (ndl * 0.85 + ambient) + vec3<f32>(spec * 0.04 * ndl);
   return vec4<f32>(rgb, 1.0);
 }
 `;
@@ -241,47 +249,79 @@ ${GLSL300_COMMON_IGN_SNIPPET}
 
 export const FT_PBR_UNIFIED_FRAG_NORMAL_PATCH = /* glsl */ `
 #include <normal_fragment_begin>
-if (uFtDoubleSidedFix > 0.5) {
-  normal = gl_FrontFacing ? normal : -normal;
+if (uFtDitherOpacity < 0.999) {
+  float ftEffOp = max(uFtDitherOpacity, uFtDitherMinOpacity);
+  if (ftIgnNoise(gl_FragCoord.xy) > ftEffOp) discard;
 }
+#ifndef DOUBLE_SIDED
+  if (uFtDoubleSidedFix > 0.5) {
+    normal = gl_FrontFacing ? normal : -normal;
+  }
+#endif
 if (uFtDetailNormalStrength > 0.001) {
-  vec2 ftDet = sin(vFtWorldPos.xz * max(1.0, uFtDetailScale)) * uFtDetailNormalStrength * 0.14;
-  normal = normalize(normal + vec3(ftDet.x, 0.0, ftDet.y));
+  vec3 ftWNDet = normalize(vFtWorldNormal);
+  if (uFtDoubleSidedFix > 0.5) { ftWNDet = gl_FrontFacing ? ftWNDet : -ftWNDet; }
+  vec3 ftRefUp = abs(ftWNDet.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+  vec3 ftTan = normalize(cross(ftRefUp, ftWNDet));
+  vec3 ftBitan = cross(ftWNDet, ftTan);
+  float ftScaleFreq = max(1.0, uFtDetailScale);
+  float ftDetU = sin(dot(vFtWorldPos, ftTan) * ftScaleFreq);
+  float ftDetV = sin(dot(vFtWorldPos, ftBitan) * ftScaleFreq);
+  vec3 ftWorldPerturb = (ftTan * ftDetU + ftBitan * ftDetV) * (uFtDetailNormalStrength * 0.10);
+  vec3 ftViewPerturb = mat3(viewMatrix) * ftWorldPerturb;
+  normal = normalize(normal + ftViewPerturb);
 }
 `;
 
 export const FT_PBR_UNIFIED_FRAG_ROUGHNESS_PATCH = /* glsl */ `
 #include <roughnessmap_fragment>
 float ftWet = clamp(uFtRainWetness, 0.0, 1.0);
-roughnessFactor = mix(roughnessFactor, max(0.06, roughnessFactor * 0.35), ftWet);
-vec3 ftWN = normalize(vFtWorldNormal);
-if (uFtDoubleSidedFix > 0.5) { ftWN = gl_FrontFacing ? ftWN : -ftWN; }
-float ftSnowMask = clamp((ftWN.y - 0.35) * 2.4, 0.0, 1.0) * clamp(uFtSnowAmount, 0.0, 1.0);
-roughnessFactor = mix(roughnessFactor, 0.62, ftSnowMask);
-diffuseColor.rgb *= mix(1.0, 0.72, ftWet);
-diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.90, 0.95), ftSnowMask);
+if (ftWet > 0.001) {
+  roughnessFactor = mix(roughnessFactor, max(0.06, roughnessFactor * 0.35), ftWet);
+  diffuseColor.rgb *= mix(1.0, 0.72, ftWet);
+}
+if (uFtSnowAmount > 0.001) {
+  vec3 ftWN = normalize(vFtWorldNormal);
+  if (uFtDoubleSidedFix > 0.5) { ftWN = gl_FrontFacing ? ftWN : -ftWN; }
+  float ftSnowMask = clamp((ftWN.y - 0.35) * 2.4, 0.0, 1.0) * clamp(uFtSnowAmount, 0.0, 1.0);
+  roughnessFactor = mix(roughnessFactor, 0.62, ftSnowMask);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.90, 0.95), ftSnowMask);
+}
 `;
 
-export const FT_PBR_UNIFIED_FRAG_END_PATCH = /* glsl */ `
-#include <dithering_fragment>
-if (uFtDitherOpacity < 0.999) {
-  float ftEffOp = max(uFtDitherOpacity, uFtDitherMinOpacity);
-  if (ftIgnNoise(gl_FragCoord.xy) > ftEffOp) discard;
-}
+export const FT_PBR_UNIFIED_FRAG_LIGHTS_END_PATCH = /* glsl */ `
+#include <lights_fragment_end>
 if (uFtSssStrength > 0.001) {
-  float ftWrapL = clamp((dot(normalize(vFtWorldNormal), normalize(vec3(0.45, 0.75, 0.48))) + uFtSssWrap) / (1.0 + uFtSssWrap), 0.0, 1.0);
-  gl_FragColor.rgb += diffuseColor.rgb * uFtSssTint * ftWrapL * uFtSssStrength * 0.32;
+  #if NUM_DIR_LIGHTS > 0
+    vec3 ftSssL = normalize(directionalLights[0].direction);
+    float ftSssNdl = max(dot(geometryNormal, ftSssL), 0.0);
+    float ftSssWrap = clamp((dot(geometryNormal, ftSssL) + uFtSssWrap) / (1.0 + uFtSssWrap), 0.0, 1.0);
+    float ftSssDelta = max(0.0, ftSssWrap - ftSssNdl);
+    reflectedLight.directDiffuse += diffuseColor.rgb * uFtSssTint * directionalLights[0].color * ftSssDelta * uFtSssStrength * 0.28;
+  #endif
 }
 if (uFtInteriorFloor > 0.001) {
-  gl_FragColor.rgb = max(gl_FragColor.rgb, diffuseColor.rgb * uFtInteriorFloor);
+  vec3 ftHemiN = normalize(vFtWorldNormal);
+  if (uFtDoubleSidedFix > 0.5) { ftHemiN = gl_FrontFacing ? ftHemiN : -ftHemiN; }
+  float ftHemiGrad = mix(0.45, 1.0, ftHemiN.y * 0.5 + 0.5);
+  reflectedLight.indirectDiffuse += diffuseColor.rgb * (uFtInteriorFloor * 0.35 * ftHemiGrad);
 }
+`;
+
+export const FT_PBR_UNIFIED_FRAG_OPAQUE_PATCH = /* glsl */ `
 if (uFtHitFlash > 0.001) {
-  gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(1.0, 0.94, 0.85), clamp(uFtHitFlash, 0.0, 1.0) * 0.65);
+  outgoingLight = mix(outgoingLight, vec3(1.0, 0.90, 0.76), clamp(uFtHitFlash, 0.0, 1.0) * 0.65);
 }
 if (uFtDebugHighlight > 0.001) {
-  gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.96, 0.62, 0.04), clamp(uFtDebugHighlight, 0.0, 1.0) * 0.45);
+  outgoingLight = mix(outgoingLight, vec3(0.96, 0.52, 0.04), clamp(uFtDebugHighlight, 0.0, 1.0) * 0.42);
 }
 if (uFtBloomMask < 0.5) {
-  gl_FragColor.rgb = min(gl_FragColor.rgb, vec3(0.98));
+  outgoingLight = min(outgoingLight, vec3(0.95));
 }
+#include <opaque_fragment>
+`;
+
+// 严禁在 <tonemapping_fragment>/<colorspace_fragment> 之后的 <dithering_fragment> 做任何光照或 max() 截断！
+export const FT_PBR_UNIFIED_FRAG_END_PATCH = /* glsl */ `
+#include <dithering_fragment>
 `;

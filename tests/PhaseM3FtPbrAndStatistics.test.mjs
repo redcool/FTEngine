@@ -453,7 +453,7 @@ test('M3-4: FTEditor 非发布态常驻 4 轮挂载/销毁 +0/+0 + 跨仓 Releas
 
 test('M3-5: v0.5.2.0 版本对齐 + 新文件 <=450L + R8 零空 catch + 独立 GLSL/WGSL 导出校验', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.ok(/^0\.5\.[2-9]\d*\./.test(pkg.version), `版本应 >= 0.5.2.0，实际 ${pkg.version}`);
+  assert.ok(/^0\.(?:5\.[2-9]\d*|[6-9]\.\d+)\./.test(pkg.version), `版本应 >= 0.5.2.0，实际 ${pkg.version}`);
   assert.equal(PIPELINE_VERSION, pkg.version);
   assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 

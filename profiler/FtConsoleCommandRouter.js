@@ -243,10 +243,10 @@ export function createFtConsoleCommandRouter(handlers = {}) {
     return { ok: true, value: json, message: `feel.Export (${json.length} chars)` };
   });
 
-  registerCommand('editor.Toggle', '切换 FTEditor 非发布态抽屉显隐 (F1)', () => {
-    const next = targets.editorHost?.toggle?.();
-    return { ok: true, value: Boolean(next), message: 'editor.Toggle 已执行' };
-  });
+  registerCommand('editor.Toggle', '切换 FTEditor 非发布态抽屉显隐 (F1)', () => ({ ok: true, value: Boolean(targets.editorHost?.toggle?.()), message: 'editor.Toggle 已执行' }));
+  registerCommand('editor.Pause', '暂停业务主循环并开启 3D 点选拾取', () => { targets.editorHost?.pause?.(); return { ok: true, value: true, message: 'editor.Pause 已暂停' }; });
+  registerCommand('editor.Play', '恢复业务主循环运行', () => { targets.editorHost?.play?.(); return { ok: true, value: false, message: 'editor.Play 已恢复运行' }; });
+  registerCommand('editor.Step', '暂停态精确单帧步进 (1/60s)', () => ({ ok: true, value: targets.editorHost?.stepFrame?.() || { fixedStepSeconds: 1 / 60 }, message: 'editor.Step 单帧步进已排队' }));
 
   function exec(commandLine) {
     const raw = String(commandLine || '').trim();

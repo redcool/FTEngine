@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>决策 #84 Wave 1 · FTEngine v0.6.0.0 Unity 风格真编辑器 + FT_PBR 90° 墙角明暗 AB 实机对比</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #0d131a; color: #e6ecef;
+      font-family: "Segoe UI", "PingFang SC", system-ui, sans-serif;
+    }
+    #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    #abBanner {
+      position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 40;
+      display: flex; align-items: center; gap: 14px; padding: 7px 14px; border-radius: 8px;
+      background: rgba(11, 17, 29, 0.92); border: 1px solid rgba(56, 189, 248, 0.45);
+      font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 11px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.52); white-space: nowrap;
+    }
+    .tag-pbr { color: #34d399; font-weight: 700; }
+    .tag-std { color: #38bdf8; font-weight: 700; }
+    .tag-warn { color: #fbbf24; font-weight: 700; }
+    .corner-label {
+      position: fixed; top: 54px; z-index: 35; padding: 5px 11px; border-radius: 6px;
+      background: rgba(11, 17, 29, 0.88); font-family: ui-monospace, Consolas, monospace;
+      font-size: 11.5px; font-weight: 700; pointer-events: none;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+    }
+    #lblLeft { left: 18px; border: 1px solid rgba(52, 211, 153, 0.65); color: #34d399; }
+    #lblRight { right: 18px; border: 1px solid rgba(56, 189, 248, 0.65); color: #38bdf8; }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "../vendor/three/three.module.js" } }
+  </script>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="lblLeft" class="corner-label">LEFT · FT_PBR (Linear Lighting · InteriorFloor=0 · DetailN=0)</div>
+  <div id="lblRight" class="corner-label">RIGHT · MeshStandardMaterial (Ground Truth Reference)</div>
+  <div id="abBanner">正在初始化 WebGL2 场景与像素亮度实测...</div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import {
+      COLLISION_LAYERS,
+      createAabbShape,
+      createCapsuleShape,
+      createPhysicsWorld,
+    } from '../physics/index.js';
+    import { convertSceneToFtPbr } from '../rendering/pbr/index.js';
+    import { mountFtDevToolsDefault } from '../editor/index.js';
+
+    const params = new URLSearchParams(window.location.search);
+    const shotParam = params.get('shot') || '1';
+    const isEditorShot = shotParam === '2' || shotParam === 'editor';
+
+    const canvas = document.getElementById('stage');
+    const abBanner = document.getElementById('abBanner');
+    const lblLeft = document.getElementById('lblLeft');
+    const lblRight = document.getElementById('lblRight');
+
+    const vw = Math.max(320, Math.trunc(window.innerWidth));
+    const vh = Math.max(240, Math.trunc(window.innerHeight));
+
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      preserveDrawingBuffer: true,
+      powerPreference: 'high-performance',
+    });
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setSize(vw, vh, false);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.04;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x111923);
+    scene.fog = new THREE.FogExp2(0x111923, 0.014);
+
+    const camera = new THREE.PerspectiveCamera(44, vw / vh, 0.1, 160);
+    if (isEditorShot) {
+      camera.position.set(-1.6, 5.2, 11.4);
+      camera.lookAt(-1.2, 1.5, 0.0);
+    } else {
+      camera.position.set(0.0, 4.7, 11.8);
+      camera.lookAt(0.0, 1.45, 0.0);
+    }
+
+    // 真实硬朗侧向太阳光 + 节制天穹半球光（突出 90° 墙角受光面与背光面立体明暗！）
+    const hemiLight = new THREE.HemisphereLight(0xa8c5e5, 0x1a2029, 0.42);
+    hemiLight.name = 'SkyHemisphereLight';
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight(0xfff1d8, 2.75);
+    sunLight.name = 'MainSunLight';
+    sunLight.position.set(11, 13, 8);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(1024, 1024);
+    sunLight.shadow.camera.near = 2;
+    sunLight.shadow.camera.far = 48;
+    sunLight.shadow.camera.left = -16;
+    sunLight.shadow.camera.right = 16;
+    sunLight.shadow.camera.top = 14;
+    sunLight.shadow.camera.bottom = -14;
+    sunLight.shadow.bias = -0.0006;
+    scene.add(sunLight);
+
+    // 真实 PhysicsWorld 注册全部静态建筑/门顶/地面碰撞体与动态角色胶囊
+    const physicsWorld = createPhysicsWorld();
+    physicsWorld.addStaticCollider({
+      id: 'col_ground_slab',
+      shape: createAabbShape({ x: -16, y: -0.5, z: -14 }, { x: 16, y: 0, z: 14 }),
+      layer: COLLISION_LAYERS.STATIC_WORLD | COLLISION_LAYERS.CAMERA_COLLISION,
+      userData: { role: 'ground' },
+    });
+
+    const groundGeo = new THREE.PlaneGeometry(32, 28);
+    const groundMat = new THREE.MeshStandardMaterial({ color: 0x3b444f, roughness: 0.9, metalness: 0.05 });
+    const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+    groundMesh.name = 'Ground_ConcreteSlab';
+    groundMesh.rotation.x = -Math.PI / 2;
+    groundMesh.receiveShadow = true;
+    groundMesh.userData = { physicsColliderId: 'col_ground_slab' };
+    scene.add(groundMesh);
+
+    const gridHelper = new THREE.GridHelper(28, 28, 0x334155, 0x1e293b);
+    gridHelper.name = '__GridHelper__';
+    gridHelper.position.y = 0.004;
+    gridHelper.userData = { ftEditorHelper: true, ftSkipPbrConvert: true };
+    scene.add(gridHelper);
+
+    /**
+     * 构建对称的 90° 建筑拐角测试簇（左：FT_PBR，右：MeshStandardMaterial 基准对照）。
+     */
+    function buildArchitecturalCornerCluster({ groupName, prefix, centerX, skipFtPbr }) {
+      const group = new THREE.Group();
+      group.name = groupName;
+      group.position.set(centerX, 0, 0);
+
+      const wallMat = new THREE.MeshStandardMaterial({
+        name: `${prefix}_ConcreteWallMat`,
+        color: 0xaab2bc,
+        roughness: 0.82,
+        metalness: 0.04,
+        userData: skipFtPbr ? { ftSkipPbrConvert: true } : {},
+      });
+      const pillarMat = new THREE.MeshStandardMaterial({
+        name: `${prefix}_ConcretePillarMat`,
+        color: 0x8f99a6,
+        roughness: 0.74,
+        metalness: 0.08,
+        userData: skipFtPbr ? { ftSkipPbrConvert: true } : {},
+      });
+      const matteSphereMat = new THREE.MeshStandardMaterial({
+        name: `${prefix}_MatteClaySphereMat`,
+        color: 0xb7bfc9,
+        roughness: 0.80,
+        metalness: 0.02,
+        userData: skipFtPbr ? { ftSkipPbrConvert: true } : {},
+      });
+      const metalSphereMat = new THREE.MeshStandardMaterial({
+        name: `${prefix}_BrushedSteelMat`,
+        color: 0x9aa9bb,
+        roughness: 0.30,
+        metalness: 0.65,
+        userData: skipFtPbr ? { ftSkipPbrConvert: true } : {},
+      });
+      const bannerMat = new THREE.MeshStandardMaterial({
+        name: `${prefix}_DoubleSideBannerMat`,
+        color: 0xc87d44,
+        roughness: 0.72,
+        metalness: 0.05,
+        side: THREE.DoubleSide,
+        userData: skipFtPbr ? { ftSkipPbrConvert: true } : {},
+      });
+
+      // 1) 主受光面墙（面向 +X/+Z 迎向太阳光，形成清晰受光面）
+      const wallNorth = new THREE.Mesh(new THREE.BoxGeometry(2.8, 3.0, 2.4), wallMat);
+      wallNorth.name = `${prefix}_WallCorner_North`;
+      wallNorth.position.set(0.0, 1.5, -0.6);
+      wallNorth.rotation.y = 0.58;
+      wallNorth.castShadow = true;
+      wallNorth.receiveShadow = true;
+      const colNorthId = `col_${prefix.toLowerCase()}_wall_north`;
+      wallNorth.userData = { physicsColliderId: colNorthId };
+      group.add(wallNorth);
+      physicsWorld.addStaticCollider({
+        id: colNorthId,
+        shape: createAabbShape(
+          { x: centerX - 1.65, y: 0, z: -2.05 },
+          { x: centerX + 1.65, y: 3.0, z: 0.85 },
+        ),
+        layer: COLLISION_LAYERS.STATIC_WORLD | COLLISION_LAYERS.CAMERA_COLLISION,
+        userData: { isStructuralWall: true, label: wallNorth.name },
+      });
+
+      // 2) 90° 内拐角侧翼墙（贴合形成双面 90° 建筑拐角，一侧受光一侧背光！）
+      const wallEast = new THREE.Mesh(new THREE.BoxGeometry(0.46, 2.6, 2.2), wallMat);
+      wallEast.name = `${prefix}_WallCorner_East`;
+      wallEast.position.set(1.55, 1.3, 0.75);
+      wallEast.castShadow = true;
+      wallEast.receiveShadow = true;
+      const colEastId = `col_${prefix.toLowerCase()}_wall_east`;
+      wallEast.userData = { physicsColliderId: colEastId };
+      group.add(wallEast);
+      physicsWorld.addStaticCollider({
+        id: colEastId,
+        shape: createAabbShape(
+          { x: centerX + 1.32, y: 0, z: -0.35 },
+          { x: centerX + 1.78, y: 2.6, z: 1.85 },
+        ),
+        layer: COLLISION_LAYERS.STATIC_WORLD | COLLISION_LAYERS.CAMERA_COLLISION,
+        userData: { isStructuralWall: true, label: wallEast.name },
+      });
+
+      // 3) 门洞顶梁
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.38, 0.50), pillarMat);
+      lintel.name = `${prefix}_DoorLintel`;
+      lintel.position.set(-1.35, 2.75, 1.15);
+      lintel.castShadow = true;
+      lintel.receiveShadow = true;
+      const colLintelId = `col_${prefix.toLowerCase()}_door_lintel`;
+      lintel.userData = { physicsColliderId: colLintelId };
+      group.add(lintel);
+      physicsWorld.addStaticCollider({
+        id: colLintelId,
+        shape: createAabbShape(
+          { x: centerX - 2.10, y: 2.56, z: 0.90 },
+          { x: centerX - 0.60, y: 2.94, z: 1.40 },
+        ),
+        layer: COLLISION_LAYERS.STATIC_WORLD | COLLISION_LAYERS.CAMERA_COLLISION,
+        userData: { isDoorLintel: true },
+      });
+
+      // 4) 立柱 + 双面布幡（测试 DoubleSide 法线不双翻）
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.38, 2.94, 0.38), pillarMat);
+      pillar.name = `${prefix}_DoorPillar`;
+      pillar.position.set(-1.90, 1.47, 1.15);
+      pillar.castShadow = true;
+      pillar.receiveShadow = true;
+      group.add(pillar);
+
+      const banner = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 1.32), bannerMat);
+      banner.name = `${prefix}_Banner_DoubleSide`;
+      banner.position.set(1.26, 1.65, 1.15);
+      banner.rotation.y = -0.35;
+      banner.castShadow = true;
+      banner.receiveShadow = true;
+      group.add(banner);
+
+      // 5) 灰球 & 金属球（直接目测明暗交界线与高光一致性）
+      const matteSphere = new THREE.Mesh(new THREE.SphereGeometry(0.78, 36, 28), matteSphereMat);
+      matteSphere.name = `${prefix}_GreySphere`;
+      matteSphere.position.set(-0.45, 0.78, 2.35);
+      matteSphere.castShadow = true;
+      matteSphere.receiveShadow = true;
+      group.add(matteSphere);
+
+      const metalSphere = new THREE.Mesh(new THREE.SphereGeometry(0.56, 36, 28), metalSphereMat);
+      metalSphere.name = `${prefix}_SteelSphere`;
+      metalSphere.position.set(1.15, 0.56, 2.45);
+      metalSphere.castShadow = true;
+      metalSphere.receiveShadow = true;
+      group.add(metalSphere);
+
+      scene.add(group);
+      return { group, wallNorth, wallEast, matteSphere, metalSphere, banner };
+    }
+
+    const leftFtCluster = buildArchitecturalCornerCluster({
+      groupName: 'Cluster_FT_PBR',
+      prefix: 'FT_PBR',
+      centerX: -3.25,
+      skipFtPbr: false,
+    });
+    const rightStdCluster = buildArchitecturalCornerCluster({
+      groupName: 'Cluster_Standard_Ref',
+      prefix: 'Standard',
+      centerX: 3.25,
+      skipFtPbr: true,
+    });
+
+    // 动态巡逻角色胶囊（测试 Play/Pause/Next Frame 冻结与单帧步进 + 碰撞体胶囊线框）
+    const heroGroup = new THREE.Group();
+    heroGroup.name = 'Hero_PatrolRig';
+    heroGroup.position.set(0.0, 0.0, 2.6);
+    const heroBodyMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.55, metalness: 0.2 });
+    const heroMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 1.05, 8, 16), heroBodyMat);
+    heroMesh.name = 'Hero_CapsuleMesh';
+    heroMesh.position.y = 0.85;
+    heroMesh.castShadow = true;
+    heroMesh.receiveShadow = true;
+    heroMesh.userData = { physicsColliderId: 'dyn_hero_capsule' };
+    heroGroup.add(heroMesh);
+    scene.add(heroGroup);
+
+    const heroDynBody = physicsWorld.addDynamicBody({
+      id: 'dyn_hero_capsule',
+      shape: createCapsuleShape({ start: { x: 0, y: 0.34, z: 2.6 }, end: { x: 0, y: 1.38, z: 2.6 }, radius: 0.34 }),
+      layer: COLLISION_LAYERS.CHARACTER,
+      userData: { role: 'hero' },
+    });
+
+    // 默认零参数升级（interiorFloor=0.0, detailNormalStrength=0.0, sssStrength=0.0），右侧 Standard 因 ftSkipPbrConvert 保持原生基准
+    const pbrAdapter = convertSceneToFtPbr(scene);
+
+    // 挂载 Unity 风格完整 FTEditor 工作台（Shot 1 隐藏面板专注清晰 AB 对比；Shot 2 全开展示 Pause+3D 点选+Outliner+Inspector+碰撞线框）
+    const devTools = mountFtDevToolsDefault({
+      isDev: true,
+      THREE,
+      threeScene: scene,
+      threeCamera: camera,
+      canvas,
+      physicsWorld,
+      pbrAdapter,
+      initialDrawerOpen: false,
+      initialAutoCollapsed: true,
+      initialPaused: isEditorShot,
+      initialCollidersVisible: isEditorShot,
+      initialOutlinerOpen: isEditorShot,
+      initialInspectorOpen: isEditorShot,
+      inspectorTopOffsetPx: 68,
+    });
+
+    if (isEditorShot) {
+      lblLeft.style.display = 'none';
+      lblRight.style.display = 'none';
+      abBanner.style.fontSize = '10.2px';
+      abBanner.style.padding = '5px 10px';
+      abBanner.style.gap = '8px';
+      abBanner.style.maxWidth = '640px';
+      abBanner.style.overflow = 'hidden';
+      abBanner.style.textOverflow = 'ellipsis';
+    } else {
+      // Shot 1 隐藏顶部工具条以便纯洁展示 FT_PBR vs Standard 墙角明暗对比
+      const transportEl = document.querySelector('[data-ft-editor-transport="1"]');
+      if (transportEl) transportEl.style.display = 'none';
+      const capsuleEl = document.querySelector('[data-ft-editor-capsule="1"]');
+      if (capsuleEl) capsuleEl.style.display = 'none';
+      const statsEl = document.querySelector('[data-ft-statistics-overlay="1"]');
+      if (statsEl) statsEl.style.display = 'none';
+    }
+
+    // 工具函数：把世界点投影至屏幕并从 WebGL 帧缓冲读取真实像素亮度（sRGB 0..255）
+    const gl = renderer.getContext();
+    const tmpProj = new THREE.Vector3();
+    const pxBuf = new Uint8Array(4);
+
+    function sampleLocalPointLuminance(mesh, lx, ly, lz) {
+      tmpProj.set(lx, ly, lz);
+      mesh.localToWorld(tmpProj);
+      tmpProj.project(camera);
+      const sx = Math.round(((tmpProj.x + 1) * 0.5) * gl.drawingBufferWidth);
+      const sy = Math.round(((tmpProj.y + 1) * 0.5) * gl.drawingBufferHeight);
+      const cx = Math.min(gl.drawingBufferWidth - 1, Math.max(0, sx));
+      const cy = Math.min(gl.drawingBufferHeight - 1, Math.max(0, sy));
+      gl.readPixels(cx, cy, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pxBuf);
+      return 0.2126 * pxBuf[0] + 0.7152 * pxBuf[1] + 0.0722 * pxBuf[2];
+    }
+
+    function measureCornerContrast() {
+      // 精确采样同一 90° 建筑拐角棱线两侧：右侧阳面（局部 +Z 受光面）与左侧 90° 阴面（局部 -X 背光面），完全无遮挡且左右对称！
+      const ftLit = sampleLocalPointLuminance(leftFtCluster.wallNorth, -0.45, 0.75, 1.21);
+      const ftShadow = sampleLocalPointLuminance(leftFtCluster.wallNorth, -1.41, 0.25, 0.45);
+      const stdLit = sampleLocalPointLuminance(rightStdCluster.wallNorth, -0.45, 0.75, 1.21);
+      const stdShadow = sampleLocalPointLuminance(rightStdCluster.wallNorth, -1.41, 0.25, 0.45);
+      const ftRatio = ftLit / Math.max(1, ftShadow);
+      const stdRatio = stdLit / Math.max(1, stdShadow);
+      return {
+        ftLit: Number(ftLit.toFixed(1)),
+        ftShadow: Number(ftShadow.toFixed(1)),
+        ftRatio: Number(ftRatio.toFixed(2)),
+        stdLit: Number(stdLit.toFixed(1)),
+        stdShadow: Number(stdShadow.toFixed(1)),
+        stdRatio: Number(stdRatio.toFixed(2)),
+        litDelta: Number(Math.abs(ftLit - stdLit).toFixed(1)),
+        shadowDelta: Number(Math.abs(ftShadow - stdShadow).toFixed(1)),
+      };
+    }
+
+    // 简单右键拖拽旋转视口，确保暂停后仍可自由绕物体旋转查看
+    let dragging = false;
+    let lastX = 0;
+    let camYaw = isEditorShot ? -0.14 : 0.0;
+    let camRadius = isEditorShot ? 11.5 : 11.8;
+    const camTarget = new THREE.Vector3(isEditorShot ? -1.2 : 0.0, 1.48, 0.0);
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('pointerdown', (e) => { if (e.button === 2) { dragging = true; lastX = e.clientX; } });
+    window.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      camYaw -= (e.clientX - lastX) * 0.006;
+      lastX = e.clientX;
+      camera.position.set(camTarget.x + Math.sin(camYaw) * camRadius, isEditorShot ? 5.2 : 4.7, camTarget.z + Math.cos(camYaw) * camRadius);
+      camera.lookAt(camTarget);
+    });
+    window.addEventListener('pointerup', () => { dragging = false; });
+
+    let patrolPhase = 0;
+    let lastTimeMs = performance.now();
+    let frameIndex = 0;
+    let latestMetrics = null;
+    let editorAutoPicked = false;
+
+    function stepSimulation(dt) {
+      patrolPhase += dt * 1.15;
+      const hx = Math.sin(patrolPhase) * 1.05;
+      const hz = 2.6 + Math.cos(patrolPhase * 0.7) * 0.45;
+      heroGroup.position.set(hx, 0, hz);
+      heroGroup.rotation.y = Math.cos(patrolPhase) * 0.45;
+      heroDynBody.shape.start.x = hx; heroDynBody.shape.start.z = hz;
+      heroDynBody.shape.end.x = hx; heroDynBody.shape.end.z = hz;
+    }
+
+    function renderLoop(nowMs) {
+      const rawDt = Math.min(0.05, Math.max(0.001, (nowMs - lastTimeMs) / 1000));
+      lastTimeMs = nowMs;
+
+      // 通过 Unity 风格 FTEditor 运行期时钟拦截器驱动业务 step(dt)
+      const simDt = devTools.consumeSimulationDelta(rawDt);
+      if (simDt > 0) stepSimulation(simDt);
+
+      devTools.updateEditorVisuals();
+      renderer.render(scene, camera);
+
+      // Shot 2 首次渲染完成后，通过真实 Raycaster 投影拾取 FT_PBR_WallCorner_North，验证暂停->3D点选->BoxHelper->Outliner->Inspector 全闭环！
+      if (isEditorShot && !editorAutoPicked && frameIndex >= 1) {
+        editorAutoPicked = true;
+        camera.updateMatrixWorld(true);
+        scene.updateMatrixWorld(true);
+        const pickPt = new THREE.Vector3(-0.45, 0.75, 1.21);
+        leftFtCluster.wallNorth.localToWorld(pickPt);
+        pickPt.project(camera);
+        devTools.unityWorkspace.viewportPicker.pickAtNdc(pickPt.x, pickPt.y);
+        devTools.updateEditorVisuals();
+        renderer.render(scene, camera);
+      }
+
+      if (frameIndex === 2 || (frameIndex > 0 && frameIndex % 20 === 0)) {
+        latestMetrics = measureCornerContrast();
+        const pickedName = devTools.unityWorkspace?.selectedObject?.name || 'None';
+        abBanner.innerHTML =
+          `<span class="tag-pbr">FT_PBR 90°对比: ${latestMetrics.ftRatio.toFixed(2)}× (亮${latestMetrics.ftLit}/暗${latestMetrics.ftShadow})</span>` +
+          `<span>|</span>` +
+          `<span class="tag-std">Standard 基准: ${latestMetrics.stdRatio.toFixed(2)}× (亮${latestMetrics.stdLit}/暗${latestMetrics.stdShadow})</span>` +
+          `<span>|</span>` +
+          `<span class="tag-warn">Δ亮=${latestMetrics.litDelta} · 选中=${pickedName} · ${devTools.isPaused() ? 'PAUSED' : 'PLAYING'}</span>`;
+        window.__v0600Verify = {
+          version: '0.6.0.0',
+          shot: isEditorShot ? 2 : 1,
+          contrast: latestMetrics,
+          paused: devTools.isPaused(),
+          selectedName: pickedName,
+          collidersVisible: devTools.unityWorkspace?.colliderWireframe?.enabled ?? false,
+          colliderCount: devTools.unityWorkspace?.colliderWireframe?.getStats()?.colliderCount ?? 0,
+          outlinerVisible: devTools.unityWorkspace?.outlinerPanel?.visible ?? false,
+          inspectorVisible: devTools.unityWorkspace?.inspectorPanel?.visible ?? false,
+          pbrConvertedCount: pbrAdapter.convertedCount,
+        };
+      }
+      devTools.statisticsOverlay.sampleAndUpdate(rawDt * 1000);
+      frameIndex += 1;
+      requestAnimationFrame(renderLoop);
+    }
+
+    devTools.statisticsOverlay.bindRenderer(renderer, null, {
+      getTextureSlots: () => pbrAdapter.maxTextureSlotsUsed,
+    });
+    window.addEventListener('resize', () => {
+      const w = Math.max(320, Math.trunc(window.innerWidth));
+      const h = Math.max(240, Math.trunc(window.innerHeight));
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h, false);
+    });
+    requestAnimationFrame(renderLoop);
+  </script>
+</body>
+</html>

@@ -786,8 +786,10 @@ export function createPhysicsWorld(options = {}) {
     addStaticCollider,
     addStaticTriangleMesh,
     getStaticCollider: (id) => staticColliders.get(id) || null,
+    listStaticColliders: () => Array.from(staticColliders.values()),
     removeStaticCollider,
     addDynamicBody,
+    listDynamicBodies: () => Array.from(dynamicBodies.values()),
     removeDynamicBody,
     moveAndSlideCapsuleCcd,
     moveAndSlideObbCcd,
@@ -810,9 +812,5 @@ export function createPhysicsWorld(options = {}) {
   };
 }
 
-/**
- * 向后兼容别名：无缝承接既有 W4 physics-kit/createPhysicsWorldAdapter 调用。
- */
-export function createPhysicsWorldAdapter(options = {}) {
-  return createPhysicsWorld(options);
-}
+// 向后兼容别名：无缝承接既有 W4 physics-kit/createPhysicsWorldAdapter 调用。
+export function createPhysicsWorldAdapter(options = {}) { return createPhysicsWorld(options); }

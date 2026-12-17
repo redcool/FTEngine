@@ -392,7 +392,7 @@ test('TC-INP-13: 严格单向导入守门 + 4轮 mount/dispose +0/+0 + v0.5.6.0 
 
   // 3) 版本号、规模红线、0 空 catch 与设计文档 [v1.1 IMPLEMENTED] 审计
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.5\.[6-9]\.\d+$/);
+  assert.match(pkg.version, /^0\.(?:5\.[6-9]|[6-9]\.\d+)\.\d+$/);
   assert.equal(PIPELINE_VERSION, pkg.version);
   assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 

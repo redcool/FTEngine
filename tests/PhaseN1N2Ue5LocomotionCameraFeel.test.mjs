@@ -353,7 +353,7 @@ test('TC-FEEL-10: 全核 1,000 帧 0 GC + FeelTuningInspectorPanel 4轮+0/+0 + -
 
   // 4) 版本号、规模红线、0 空 catch 与设计案 v1.1/v1.2 + PM-FEEL #1 合规审计
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.5\.[8-9]\.\d+$/);
+  assert.match(pkg.version, /^0\.(?:5\.[8-9]|[6-9]\.\d+)\.\d+$/);
   assert.equal(PIPELINE_VERSION, pkg.version);
   assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 

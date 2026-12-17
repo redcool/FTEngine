@@ -1,0 +1,293 @@
+// ObjectInspectorPanel.js — Unity 风格独立右侧完整 Object Inspector 属性检视与实时编辑面板（FTEngine v0.6.0.0 · 决策 #84 B1 · <= 310L）。
+// 严格位于 FTEngine/editor/ 内，正式发包经 WebBundlePackager --release 物理剥离至 0 B；
+// 消费 ObjectInspectionModel 纯核，完整展示并实时双向编辑 Identity/Transform/Mesh/Material+FT_PBR/Animation/Physics Collider。
+
+import {
+  extractObjectInspectionSnapshot,
+  applyObjectInspectorEdit,
+} from './ObjectInspectionModel.js';
+
+export { extractObjectInspectionSnapshot, applyObjectInspectorEdit };
+
+/**
+ * 创建 Unity 风格独立右侧 Object Inspector 面板。
+ */
+export function createObjectInspectorPanel({
+  documentObj = typeof globalThis.document !== 'undefined' ? globalThis.document : null,
+  physicsWorld = null,
+  pbrAdapter = null,
+  initialVisible = true,
+  topOffsetPx = 50,
+  onPropertyChanged = null,
+  onTogglePbrMode = null,
+  onClose = null,
+} = {}) {
+  let visible = Boolean(initialVisible);
+  let selectedObject = null;
+  let rootEl = null;
+  let bodyEl = null;
+  let titleEl = null;
+  let mounted = false;
+  let disposed = false;
+
+  const INPUT_BASE_STYLE = {
+    padding: '2px 5px', borderRadius: '4px', border: '1px solid rgba(148,163,184,0.3)',
+    background: 'rgba(15,23,42,0.92)', color: '#f8fafc', fontSize: '10.4px', fontFamily: 'inherit',
+  };
+
+  function emitChange(field, value) {
+    applyObjectInspectorEdit(selectedObject, field, value, { physicsWorld });
+    if (typeof onPropertyChanged === 'function') onPropertyChanged(selectedObject, field, value);
+  }
+
+  function addSection(title, color = '#38bdf8') {
+    const h = documentObj.createElement('div');
+    h.textContent = title;
+    Object.assign(h.style, {
+      color, fontWeight: '700', fontSize: '10.6px', marginTop: '7px', marginBottom: '3px',
+      borderBottom: '1px solid rgba(148,163,184,0.22)', paddingBottom: '2px',
+    });
+    bodyEl.appendChild(h);
+  }
+
+  function addRow(labelText, controlEl) {
+    const row = documentObj.createElement('div');
+    Object.assign(row.style, { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', marginTop: '3px' });
+    const lab = documentObj.createElement('span');
+    lab.textContent = labelText;
+    Object.assign(lab.style, { color: '#94a3b8', fontSize: '10.4px', flexShrink: '0' });
+    row.appendChild(lab);
+    row.appendChild(controlEl);
+    bodyEl.appendChild(row);
+  }
+
+  function addVec3Row(labelText, prefix, vals, step) {
+    const wrap = documentObj.createElement('div');
+    Object.assign(wrap.style, { display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '4px', flex: '1', maxWidth: '204px' });
+    const axes = ['x', 'y', 'z'];
+    const colors = ['#f87171', '#4ade80', '#60a5fa'];
+    for (let i = 0; i < 3; i += 1) {
+      const inp = documentObj.createElement('input');
+      inp.type = 'number'; inp.step = String(step); inp.value = Number(vals[i]).toFixed(2);
+      inp.setAttribute('data-ft-inspector-field', `${prefix}.${axes[i]}`);
+      Object.assign(inp.style, INPUT_BASE_STYLE, { width: '100%', boxSizing: 'border-box', color: colors[i], padding: '2px 4px' });
+      inp.addEventListener('change', () => emitChange(`${prefix}.${axes[i]}`, Number(inp.value)));
+      wrap.appendChild(inp);
+    }
+    addRow(labelText, wrap);
+  }
+
+  function addSlider(labelText, field, value, min, max, step) {
+    const box = documentObj.createElement('div');
+    Object.assign(box.style, { display: 'flex', alignItems: 'center', gap: '5px', flex: '1', maxWidth: '198px' });
+    const inp = documentObj.createElement('input');
+    inp.type = 'range'; inp.min = String(min); inp.max = String(max); inp.step = String(step); inp.value = String(value);
+    inp.style.flex = '1';
+    inp.setAttribute('data-ft-inspector-field', field);
+    const valEl = documentObj.createElement('span');
+    valEl.textContent = Number(value).toFixed(2);
+    Object.assign(valEl.style, { width: '32px', textAlign: 'right', color: '#34d399', fontSize: '10.2px' });
+    inp.addEventListener('input', () => { valEl.textContent = Number(inp.value).toFixed(2); emitChange(field, Number(inp.value)); });
+    box.appendChild(inp);
+    box.appendChild(valEl);
+    addRow(labelText, box);
+  }
+
+  function addCheckbox(labelText, field, checked) {
+    const cb = documentObj.createElement('input');
+    cb.type = 'checkbox'; cb.checked = Boolean(checked);
+    cb.setAttribute('data-ft-inspector-field', field);
+    cb.addEventListener('change', () => emitChange(field, cb.checked));
+    addRow(labelText, cb);
+  }
+
+  function addInfoRow(labelText, text, color = '#cbd5e1') {
+    const sp = documentObj.createElement('span');
+    sp.textContent = text;
+    Object.assign(sp.style, { color, fontSize: '10.2px', textAlign: 'right' });
+    addRow(labelText, sp);
+  }
+
+  function renderMaterialSection(matSnap) {
+    addSection(`Material · ${matSnap.isFtPbr ? 'FT_PBR' : matSnap.type}`, '#34d399');
+    if (pbrAdapter || onTogglePbrMode) {
+      const abBtn = documentObj.createElement('button');
+      abBtn.type = 'button';
+      const isStd = pbrAdapter?.diagnosticMode === 'standard';
+      abBtn.textContent = isStd ? '切回 FT_PBR 主力' : 'AB 对比 Standard';
+      Object.assign(abBtn.style, {
+        padding: '3px 8px', borderRadius: '4px', cursor: 'pointer', fontSize: '10.2px',
+        background: isStd ? 'rgba(245,158,11,0.22)' : 'rgba(52,211,153,0.18)',
+        border: `1px solid ${isStd ? '#f59e0b' : '#34d399'}`, color: isStd ? '#fbbf24' : '#34d399',
+      });
+      abBtn.addEventListener('click', () => {
+        const nextMode = pbrAdapter?.diagnosticMode === 'standard' ? 'ft_pbr' : 'standard';
+        if (typeof onTogglePbrMode === 'function') onTogglePbrMode(nextMode);
+        else if (pbrAdapter?.setPbrDiagnosticMode) pbrAdapter.setPbrDiagnosticMode(nextMode);
+        refresh();
+      });
+      addRow('Shader Mode', abBtn);
+    }
+    const mkColor = (field, hex) => {
+      const c = documentObj.createElement('input');
+      c.type = 'color'; c.value = hex; c.setAttribute('data-ft-inspector-field', field);
+      c.addEventListener('input', () => emitChange(field, c.value));
+      return c;
+    };
+    addRow('Base Color', mkColor('mat.color', matSnap.colorHex));
+    addSlider('Roughness', 'mat.roughness', matSnap.roughness, 0, 1, 0.02);
+    addSlider('Metalness', 'mat.metalness', matSnap.metalness, 0, 1, 0.02);
+    addRow('Emissive', mkColor('mat.emissive', matSnap.emissiveHex));
+
+    const sideSel = documentObj.createElement('select');
+    for (const [v, lbl] of [[0, 'FrontSide (0)'], [1, 'BackSide (1)'], [2, 'DoubleSide (2)']]) {
+      const opt = documentObj.createElement('option');
+      opt.value = String(v); opt.textContent = lbl;
+      if (matSnap.side === v) opt.selected = true;
+      sideSel.appendChild(opt);
+    }
+    Object.assign(sideSel.style, INPUT_BASE_STYLE);
+    sideSel.addEventListener('change', () => emitChange('mat.side', Number(sideSel.value)));
+    addRow('Face Side', sideSel);
+    addCheckbox('Transparent', 'mat.transparent', matSnap.transparent);
+    addSlider('Opacity', 'mat.opacity', matSnap.opacity, 0.05, 1, 0.05);
+
+    if (matSnap.pbrUniforms) {
+      const u = matSnap.pbrUniforms;
+      addSlider('FT Rain Wet', 'pbr.rainWetness', u.rainWetness, 0, 1, 0.05);
+      addSlider('FT Snow', 'pbr.snowAmount', u.snowAmount, 0, 1, 0.05);
+      addSlider('FT Detail N', 'pbr.detailNormalStrength', u.detailNormalStrength, 0, 1, 0.05);
+      addSlider('FT 4S SSS', 'pbr.sssStrength', u.sssStrength, 0, 1, 0.05);
+      addSlider('FT Dither', 'pbr.ditherOpacity', u.ditherOpacity, 0.1, 1, 0.05);
+    }
+  }
+
+  function refresh() {
+    const snap = extractObjectInspectionSnapshot(selectedObject, physicsWorld);
+    if (!bodyEl || !documentObj) return snap;
+    bodyEl.textContent = '';
+
+    if (!snap) {
+      if (titleEl) titleEl.textContent = 'Inspector · 未选中对象';
+      const hint = documentObj.createElement('div');
+      hint.textContent = '在左侧 Outliner 点击节点，或点击 ⏸ Pause 后直接在 3D 视口点击任意物体即可检视与实时编辑属性。';
+      Object.assign(hint.style, { color: '#94a3b8', padding: '10px 4px', lineHeight: '1.55', fontSize: '11px' });
+      bodyEl.appendChild(hint);
+      return null;
+    }
+
+    if (titleEl) titleEl.textContent = `Inspector · ${snap.identity.name}`;
+    addSection(`Identity (${snap.identity.type})`, '#38bdf8');
+    const nameInp = documentObj.createElement('input');
+    nameInp.type = 'text'; nameInp.value = snap.identity.name;
+    nameInp.setAttribute('data-ft-inspector-field', 'name');
+    Object.assign(nameInp.style, INPUT_BASE_STYLE, { flex: '1', maxWidth: '198px' });
+    nameInp.addEventListener('change', () => emitChange('name', nameInp.value));
+    addRow('Name', nameInp);
+    addInfoRow('UUID', snap.identity.uuid.slice(0, 18), '#64748b');
+    addCheckbox('Visible', 'visible', snap.identity.visible);
+    const layerInp = documentObj.createElement('input');
+    layerInp.type = 'number'; layerInp.value = String(snap.identity.layerMask);
+    Object.assign(layerInp.style, INPUT_BASE_STYLE, { width: '76px' });
+    layerInp.addEventListener('change', () => emitChange('layerMask', Number(layerInp.value)));
+    addRow('Layer Mask', layerInp);
+
+    addSection('Transform (Live 3D Sync)', '#f59e0b');
+    addVec3Row('Position', 'pos', snap.transform.position, 0.1);
+    addVec3Row('Rotation°', 'rotDeg', snap.transform.rotationDeg, 1);
+    addVec3Row('Scale', 'scale', snap.transform.scale, 0.05);
+
+    if (snap.mesh) {
+      addSection('Mesh & Geometry', '#60a5fa');
+      addInfoRow('Geometry', `${snap.mesh.geometryType} · V:${snap.mesh.vertices} · T:${snap.mesh.triangles}`);
+      addCheckbox('Cast Shadow', 'castShadow', snap.mesh.castShadow);
+      addCheckbox('Receive Shadow', 'receiveShadow', snap.mesh.receiveShadow);
+    }
+    if (snap.material) renderMaterialSection(snap.material);
+    if (snap.animation) {
+      addSection('Animation & Skeleton', '#f472b6');
+      addInfoRow('Anim State', `${snap.animation.mode} · ${snap.animation.boneCount} bones · ${snap.animation.activeClip}`, '#f9a8d4');
+    }
+    if (snap.collider) {
+      addSection(`Physics Collider (${snap.collider.kind})`, '#22d3ee');
+      addInfoRow('Bounds', `${snap.collider.id} [${snap.collider.shapeType}] ${snap.collider.sizeText}`, '#67e8f9');
+      addCheckbox('Collider Active', 'collider.enabled', snap.collider.enabled);
+    }
+    return snap;
+  }
+
+  function setSelectedObject(obj) { selectedObject = obj || null; return refresh(); }
+  function setVisible(nextVisible) {
+    visible = Boolean(nextVisible);
+    if (rootEl) rootEl.style.display = visible ? 'flex' : 'none';
+    if (visible) refresh();
+    return visible;
+  }
+
+  function mount(container = null) {
+    if (mounted || disposed || !documentObj) return false;
+    const host = container || documentObj.body;
+    if (!host) return false;
+
+    rootEl = documentObj.createElement('aside');
+    rootEl.setAttribute('data-ft-editor-inspector', '1');
+    Object.assign(rootEl.style, {
+      position: 'fixed', top: `${topOffsetPx}px`, right: '10px', zIndex: '9990',
+      width: '312px', maxHeight: `calc(100vh - ${topOffsetPx + 14}px)`,
+      display: visible ? 'flex' : 'none', flexDirection: 'column', borderRadius: '8px',
+      background: 'rgba(11, 17, 29, 0.94)', border: '1px solid rgba(167, 139, 250, 0.48)',
+      color: '#e2e8f0', fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace',
+      boxShadow: '0 10px 28px rgba(0, 0, 0, 0.54)', overflow: 'hidden',
+    });
+
+    const header = documentObj.createElement('div');
+    Object.assign(header.style, {
+      display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px',
+      padding: '6px 9px', background: 'rgba(15, 23, 42, 0.96)',
+      borderBottom: '1px solid rgba(148,163,184,0.22)', fontSize: '11.2px', fontWeight: '700', color: '#a78bfa',
+    });
+    titleEl = documentObj.createElement('span');
+    titleEl.textContent = 'Inspector · 未选中对象';
+    Object.assign(titleEl.style, { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' });
+
+    const closeBtn = documentObj.createElement('button');
+    closeBtn.type = 'button'; closeBtn.textContent = '✕';
+    Object.assign(closeBtn.style, {
+      border: '1px solid rgba(148,163,184,0.28)', background: 'rgba(30,41,59,0.85)',
+      color: '#cbd5e1', borderRadius: '4px', cursor: 'pointer', fontSize: '10px', padding: '1px 5px',
+    });
+    closeBtn.addEventListener('click', () => { setVisible(false); if (onClose) onClose(); });
+    header.appendChild(titleEl);
+    header.appendChild(closeBtn);
+    rootEl.appendChild(header);
+
+    bodyEl = documentObj.createElement('div');
+    Object.assign(bodyEl.style, { flex: '1', overflowY: 'auto', padding: '6px 10px 10px' });
+    rootEl.appendChild(bodyEl);
+    host.appendChild(rootEl);
+    mounted = true;
+    refresh();
+    return true;
+  }
+
+  function unmount() {
+    if (!mounted) return;
+    if (rootEl && rootEl.parentNode) rootEl.parentNode.removeChild(rootEl);
+    rootEl = null; bodyEl = null; titleEl = null;
+    mounted = false;
+  }
+
+  function dispose() {
+    if (disposed) return;
+    unmount();
+    selectedObject = null;
+    disposed = true;
+  }
+
+  return {
+    get mounted() { return mounted; },
+    get visible() { return visible; },
+    get selectedObject() { return selectedObject; },
+    setVisible, setSelectedObject, refresh, mount, unmount, dispose,
+  };
+}

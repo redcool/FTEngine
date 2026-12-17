@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>FTEngine 全模块实机演示大厅（Demo Hub · 54 Demos）</title>
+  <title>FTEngine 全模块实机演示大厅（Demo Hub · 56 Demos）</title>
   <style>
     :root {
       color-scheme: dark;
@@ -139,11 +139,16 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.5.9.0 · 55 个实机 Demo · 决策 #81 Phase N3：UE5 主角动画四件套 + 主角专属 Two-Bone Foot IK（群怪0开销）</span>
+      <span class="badge">v0.6.0.0 · 56 个实机 Demo · 决策 #84 Wave 1：Unity 风格真编辑器（Play/Pause/Step + 独立 Outliner/Inspector + 暂停 3D 点选）+ FT_PBR 90° 墙角明暗根治</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~81 · 三层零拷贝 `v0.5.9.0` 基线）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~84 · 三层零拷贝 `v0.6.0.0` 基线）</h2>
     <div class="grid">
+      <a class="card" href="./v0600-editor-and-pbr-contrast-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">决策 #84 Wave 1 · Unity 风格真 FTEditor + FT_PBR vs Standard 90° 墙角明暗实机对比</span><span class="ver">v0.6.0.0</span></div>
+        <p class="desc">双实机验收页：同光照并排对比左侧 FT_PBR（线性阶段光照注入 + 0 sRGB后 max() 平切 + 默认 InteriorFloor=0/DetailN=0）与右侧 MeshStandardMaterial 90° 建筑拐角与球体真实像素对比度；内置完整 Unity 风格 FTEditor（顶部 Play/Pause/Next Frame/Colliders 线框 + 左侧独立可交互 Outliner + 右侧独立实时编辑 Inspector + 暂停态 3D Raycaster 点选拾取与 BoxHelper，发包 0 B 剥离）。</p>
+        <div class="path">examples/v0600-editor-and-pbr-contrast-demo.html</div>
+      </a>
       <a class="card" href="./ue5-locomotion-camera-gym-demo.html" target="_blank">
         <div class="card-top"><span class="card-title">决策 #80/81 Phase N1~N3 · UE5 标杆手感练功房（主角动画四件套 + Two-Bone Foot IK + Lyra/Souls 双预设）</span><span class="ver">v0.5.9.0</span></div>
         <p class="desc">纯程序化 6 大实测区练功房（30° 斜坡双脚 Two-Bone Foot IK 特写 + 骨盆下沉、弯道 Lean 倾身与 Turn-In-Place、6 级 25cm 连续台阶抗抖、4.1 实墙门洞与 4.2 细栏杆避障回廊、4m 重装 Boss 锁怪靶场、矮顶狭小室内舱），支持 1/2 键 0ms 热切 tactical_lyra / souls_weighty 双预设 + FTEditor 实时滑块与 Lean/TurnIP/FootIK 开关面板（发包 0 B 剥离）+ 群怪 0 IK 实证。</p>

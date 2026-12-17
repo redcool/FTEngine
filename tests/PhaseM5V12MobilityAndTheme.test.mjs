@@ -337,7 +337,7 @@ test('TC-INP-16: 摁住远怪直射 + 非战斗穿透/交战禁穿透 + 双持�
 
   // 5) v0.5.7.0+ 全链路版本、规模红线、0 emoji 源码、0 空 catch 与 [v1.2 IMPLEMENTED] 审计
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.5\.[7-9]\.\d+$/);
+  assert.match(pkg.version, /^0\.(?:5\.[7-9]|[6-9]\.\d+)\.\d+$/);
   assert.equal(PIPELINE_VERSION, pkg.version);
   assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 

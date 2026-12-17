@@ -256,9 +256,9 @@ test('TC-FEEL-10 (Phase N3): 全核 1,000 帧 0 GC + 面板 4轮+0/+0 + --releas
 
   // 4) 版本号、设计案随码归仓单一真源（原档已迁 .trash/）、规模红线与 0 空 catch 审计
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.5.9.0');
-  assert.equal(PIPELINE_VERSION, '0.5.9.0');
-  assert.equal(FT_GRAPHICS_VERSION, '0.5.9.0');
+  assert.match(pkg.version, /^0\.(?:5\.9|[6-9]\.\d+)\.\d+$/);
+  assert.equal(PIPELINE_VERSION, pkg.version);
+  assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 
   const archivedDocPath = path.join(ENGINE_ROOT, 'docs', 'animation', 'UE5标杆第三人称相机与角色运动动画手感磨合技术设计案.md');
   const oldProposalPath = path.join(WORKSPACE_ROOT, 'SimpleFileBrain', 'EngineDev', 'animation', 'UE5标杆第三人称相机与角色运动动画手感磨合技术设计案.md');

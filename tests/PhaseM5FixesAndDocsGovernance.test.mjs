@@ -250,7 +250,7 @@ test('M5-P2B: createCharacterAnimationSystem().updateAll(dt) 零 GC 批量驱动
 
 test('M5-DOCS: 21 份已实现文档随码归仓 FTEngine/docs/ + 0 断链 + v0.5.4.0 对齐 + <=450L & 0 空 catch', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.ok(/^0\.5\.[4-9]\.\d+$/.test(pkg.version), `pkg.version 应 >= 0.5.4.0，实得 ${pkg.version}`);
+  assert.ok(/^0\.(?:5\.[4-9]|[6-9]\.\d+)\.\d+$/.test(pkg.version), `pkg.version 应 >= 0.5.4.0，实得 ${pkg.version}`);
   assert.equal(PIPELINE_VERSION, pkg.version);
   assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 

@@ -290,7 +290,7 @@ test('M4-4: UE 控制台 anim.Mode / anim.Stats / phys.GpuParticles 直连 + 双
 test('M4-5: 版本对齐（FTCommonTools 0.1.2.0 + FTEngine 0.5.3.0）+ 新文件 <=450L + R8 零空 catch', () => {
   const engPkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
   const ctPkg = JSON.parse(fs.readFileSync(path.join(COMMON_TOOLS_ROOT, 'package.json'), 'utf8'));
-  assert.ok(/^0\.5\.[3-9]\d*\.\d+$/.test(engPkg.version), `期望 FTEngine >= 0.5.3.0，实得 ${engPkg.version}`);
+  assert.ok(/^0\.(?:5\.[3-9]\d*|[6-9]\.\d+)\.\d+$/.test(engPkg.version), `期望 FTEngine >= 0.5.3.0，实得 ${engPkg.version}`);
   assert.ok(/^0\.1\.[2-9]\d*\.\d+$/.test(ctPkg.version), `期望 FTCommonTools >= 0.1.2.0，实得 ${ctPkg.version}`);
   assert.equal(PIPELINE_VERSION, engPkg.version);
   assert.equal(FT_GRAPHICS_VERSION, engPkg.version);

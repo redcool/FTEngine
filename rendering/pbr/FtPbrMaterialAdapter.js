@@ -1,9 +1,9 @@
-// FtPbrMaterialAdapter.js — FT_PBR 零妥协默认主力材质升级器（FTEngine v0.5.2.0 · Phase M3 · <= 350L）。
-// 严格落实 DESIGN-ENG-ARCH-3.0 v1.0 & M-20261215-ARCH3 四大真机雷区 + R1~R8：
-//   1. 双面保活：严格继承 DoubleSide + gl_FrontFacing ? N : -N 双面法线翻转；
-//   2. 单入口内建变体：单次 onBeforeCompile 统一承接 SkinnedMesh / InstancedMesh / vertexColors / AnimTexture / 阴影 / IBL / 天气湿雪 / 双法线 / 3层4S / 0槽IGN Dither，杜绝多重冲突；
-//   3. 纹理槽硬账本 <=16：超限立即显式抛错/鸣警，绝不静默丢贴图；
-//   4. 显式排除标注：仅 ftSkipPbrConvert 跳过、ftNoBloom 锁死禁发光（0伤冷铁/准星）；AB 诊断切 standard 必带显式警示，绝不静默妥协。
+// FtPbrMaterialAdapter.js — FT_PBR 零妥协默认主力材质升级器（FTEngine v0.6.0.0 · 决策 #84 B2 · <= 430L）。
+// 严格落实 DESIGN-ENG-ARCH-3.0 v1.0 & M-20261215-ARCH3 & 决策 #84 B2 物理明暗红线：
+//   1. 双面保活：继承 DoubleSide，严守 Three.js DOUBLE_SIDED 不双重翻转法线；
+//   2. 线性空间光照注入：全部 SSS/室内柔和半球补光/闪白/禁 Bloom 严守 <lights_fragment_end> & <opaque_fragment> 线性阶段，0 sRGB 后 max() 平切；
+//   3. 建筑/室外常规材质默认 uFtInteriorFloor=0.0、uFtDetailNormalStrength=0.0、uFtSssStrength=0.0，与 MeshStandardMaterial 保持同等锐利 90° 墙角明暗对比；
+//   4. 纹理槽硬账本 <=16：超限显式抛错/鸣警，绝不静默丢贴图。
 
 import { clamp01, clampScalar, sanitizeFinite } from '../../core/NumericGuards.js';
 import {
@@ -12,7 +12,8 @@ import {
   FT_PBR_UNIFIED_FRAG_DECL,
   FT_PBR_UNIFIED_FRAG_NORMAL_PATCH,
   FT_PBR_UNIFIED_FRAG_ROUGHNESS_PATCH,
-  FT_PBR_UNIFIED_FRAG_END_PATCH,
+  FT_PBR_UNIFIED_FRAG_LIGHTS_END_PATCH,
+  FT_PBR_UNIFIED_FRAG_OPAQUE_PATCH,
 } from './FtPbrRuntimeShaders.js';
 
 export const FT_PBR_MAX_PASS_TEXTURE_UNITS = 16;
@@ -71,7 +72,7 @@ function createFtPbrUniformSet(options = {}) {
   return {
     uFtRainWetness: { value: clamp01(sanitizeFinite(options.rainWetness, 0)) },
     uFtSnowAmount: { value: clamp01(sanitizeFinite(options.snowAmount, 0)) },
-    uFtDetailNormalStrength: { value: clampScalar(sanitizeFinite(options.detailNormalStrength, 0.25), 0, 1.5) },
+    uFtDetailNormalStrength: { value: clampScalar(sanitizeFinite(options.detailNormalStrength, 0.0), 0, 1.5) },
     uFtDetailScale: { value: clampScalar(sanitizeFinite(options.detailScale, 6.0), 1, 64) },
     uFtSssStrength: { value: clamp01(sanitizeFinite(options.sssStrength, 0)) },
     uFtSssTint: { value: { x: sssTint[0], y: sssTint[1], z: sssTint[2] } },
@@ -155,8 +156,10 @@ export function upgradeMaterialToFtPbr(sourceMaterial, options = {}) {
 
   pbrMat.side = isDoubleSided ? doubleSideValue : sourceMaterial.side;
   pbrMat.vertexColors = Boolean(sourceMaterial.vertexColors || options.vertexColors);
-  pbrMat.depthWrite = true;
-  if (!sourceMaterial.transparent) pbrMat.transparent = false;
+  if (!sourceMaterial.transparent) {
+    pbrMat.depthWrite = true;
+    pbrMat.transparent = false;
+  }
   if (noBloom) {
     pbrMat.toneMapped = true;
     if (typeof pbrMat.emissiveIntensity === 'number') {
@@ -187,9 +190,9 @@ export function upgradeMaterialToFtPbr(sourceMaterial, options = {}) {
   const safePrevKey = prevCacheKey ? prevCacheKey.replace(/[^a-zA-Z0-9_:-]/g, '_') : 'raw';
 
   const uniforms = createFtPbrUniformSet({ ...options, noBloom, isDoubleSided });
-  const programKey = `ft_pbr_v0540_prev_${safePrevKey}_lay_${ftatLayout}_b${blendSlotBudget}_p_${animPrecision}_sk_${socketKind}_${isDoubleSided ? 'ds' : 'fs'}_${noBloom ? 'nb' : 'bl'}_${options.brdfTier === 'ggx' ? 'ggx' : 'min'}`;
+  const programKey = `ft_pbr_v0600_prev_${safePrevKey}_lay_${ftatLayout}_b${blendSlotBudget}_p_${animPrecision}_sk_${socketKind}_${isDoubleSided ? 'ds' : 'fs'}_${noBloom ? 'nb' : 'bl'}_${options.brdfTier === 'ggx' ? 'ggx' : 'min'}`;
 
-  // 单一入口 onBeforeCompile：严禁叠挂旧链造成多重覆写冲突（安全桥接上游 GPU AnimTexture/自定义顶点入口并完整编码复合缓存键）
+  // 单一入口 onBeforeCompile：严禁叠挂旧链造成多重覆写冲突，且全光照严格位于线性阶段（<lights_fragment_end> / <opaque_fragment>）
   pbrMat.onBeforeCompile = (shader, rendererRef) => {
     if (prevAnimHook) prevAnimHook.call(pbrMat, shader, rendererRef);
     shader.uniforms = shader.uniforms || {};
@@ -205,7 +208,8 @@ export function upgradeMaterialToFtPbr(sourceMaterial, options = {}) {
         .replace('#include <common>', `#include <common>\n${FT_PBR_UNIFIED_FRAG_DECL}`)
         .replace('#include <normal_fragment_begin>', FT_PBR_UNIFIED_FRAG_NORMAL_PATCH)
         .replace('#include <roughnessmap_fragment>', FT_PBR_UNIFIED_FRAG_ROUGHNESS_PATCH)
-        .replace('#include <dithering_fragment>', FT_PBR_UNIFIED_FRAG_END_PATCH);
+        .replace('#include <lights_fragment_end>', FT_PBR_UNIFIED_FRAG_LIGHTS_END_PATCH)
+        .replace('#include <opaque_fragment>', FT_PBR_UNIFIED_FRAG_OPAQUE_PATCH);
     }
   };
   pbrMat.customProgramCacheKey = () => programKey;
@@ -214,7 +218,7 @@ export function upgradeMaterialToFtPbr(sourceMaterial, options = {}) {
   pbrMat.userData = {
     ...(sourceMaterial.userData || {}),
     ftPbrManaged: true,
-    ftPbrVersion: '0.5.4.0',
+    ftPbrVersion: '0.6.0.0',
     ftProgramCacheKey: programKey,
     ftatLayout,
     blendSlotBudget,

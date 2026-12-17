@@ -1,13 +1,14 @@
-// mountFtDevToolsDefault.js — FTEditor 非发布态默认常驻极简顶角胶囊 + 抽屉挂载入口（FTEngine v0.5.2.0 · Phase M3 · <= 350L）。
+// mountFtDevToolsDefault.js — FTEditor 非发布态默认常驻极简顶角胶囊 + 抽屉 + Unity 风格工作台挂载入口（FTEngine v0.6.0.0 · 决策 #84 B1 · <= 430L）。
 // 架构红线（R2/R6/R7/0 KB 剥离）：
 //   1. 严格位于 FTEngine/editor/ 内，正式发包（WebBundlePackager --release）物理剥离至 0 B，零运行期残留；
-//   2. 非发布态默认以不挡 3D 视口的极简顶角胶囊常驻，一键展开抽屉检视 SceneGraph(GameObject+Transform)、FT_PBR 实时材质参数与 RenderDebugInspectorPanel；
+//   2. 非发布态默认以不挡 3D 视口的极简顶角胶囊常驻；传入 threeScene/threeCamera/canvas 或启用 enableUnityWorkspace 时同步挂载完整 Unity 风格工作台（顶部 Play/Pause/Next Frame/Colliders + 左侧 Outliner + 右侧 Inspector + 暂停 3D 点选拾取）；
 //   3. 共载 FT Statistics + UE 风格 FtConsoleCommandRouter，直连 window.__ftEditor 与 window.__ftConsole.exec(...)；
-//   4. 4 轮挂载/销毁严格清除全部 DOM 节点与事件监听（+0/+0）。
+//   4. 4 轮挂载/销毁严格清除全部 DOM 节点、事件监听与 GPU 线框/包围盒资源（+0/+0/+0）。
 
 import { createFtConsoleCommandRouter } from '../profiler/FtConsoleCommandRouter.js';
 import { createFtStatisticsOverlay } from '../profiler/FtStatisticsOverlay.js';
 import { createRenderDebugInspectorPanel } from './RenderDebugInspectorPanel.js';
+import { createUnityEditorWorkspace } from './createUnityEditorWorkspace.js';
 
 function detectNonReleaseHost(locationObj) {
   if (!locationObj) return true;
@@ -40,10 +41,11 @@ export function mountFtDevToolsDefault(options = {}) {
   }
 
   const consoleRouter = options.consoleRouter || createFtConsoleCommandRouter();
+  const hasUnityScene = Boolean(options.threeScene || options.enableUnityWorkspace === true);
   const statisticsOverlay = options.statisticsOverlay || createFtStatisticsOverlay({
-    title: options.statisticsTitle || 'FT Statistics · v0.5.9.0',
+    title: options.statisticsTitle || 'FT Statistics · v0.6.0.0',
     initialStatView: options.initialStatView || 'all',
-    initialAutoCollapsed: Boolean(options.initialAutoCollapsed),
+    initialAutoCollapsed: options.initialAutoCollapsed ?? hasUnityScene,
     consoleRouter,
   });
   const renderInspector = options.renderDebugInspector || createRenderDebugInspectorPanel({
@@ -55,6 +57,31 @@ export function mountFtDevToolsDefault(options = {}) {
 
   const sceneGraphWorld = options.sceneGraphWorld || null;
   const pbrAdapter = options.pbrAdapter || null;
+  const unityWorkspace = hasUnityScene
+    ? createUnityEditorWorkspace({
+        THREE: options.THREE || null,
+        threeScene: options.threeScene || null,
+        threeCamera: options.threeCamera || null,
+        canvas: options.canvas || null,
+        sceneGraphWorld,
+        physicsWorld: options.physicsWorld || null,
+        extraColliders: options.extraColliders || null,
+        pbrAdapter,
+        documentObj: docObj,
+        windowObj: winObj,
+        initialPaused: Boolean(options.initialPaused),
+        initialCollidersVisible: Boolean(options.initialCollidersVisible),
+        initialOutlinerOpen: options.initialOutlinerOpen ?? true,
+        initialInspectorOpen: options.initialInspectorOpen ?? true,
+        inspectorTopOffsetPx: options.inspectorTopOffsetPx ?? 68,
+        autoMount: false,
+        onPauseChange: options.onPauseChange || null,
+        onStepFrame: options.onStepFrame || null,
+        onSelectObject: options.onSelectObject || null,
+        onFocusObject: options.onFocusObject || null,
+        onTogglePbrMode: (mode) => statisticsOverlay.execCommand(`r.PbrMode ${mode}`),
+      })
+    : null;
 
   let capsuleEl = null;
   let drawerEl = null;
@@ -67,10 +94,10 @@ export function mountFtDevToolsDefault(options = {}) {
   const pbrState = {
     rainWetness: Number(options.initialPbrState?.rainWetness ?? 0.0),
     snowAmount: Number(options.initialPbrState?.snowAmount ?? 0.0),
-    detailNormalStrength: Number(options.initialPbrState?.detailNormalStrength ?? 0.25),
+    detailNormalStrength: Number(options.initialPbrState?.detailNormalStrength ?? 0.0),
     sssStrength: Number(options.initialPbrState?.sssStrength ?? 0.0),
     ditherOpacity: Number(options.initialPbrState?.ditherOpacity ?? 1.0),
-    interiorFloor: Number(options.initialPbrState?.interiorFloor ?? 0.26),
+    interiorFloor: Number(options.initialPbrState?.interiorFloor ?? 0.0),
   };
 
   function applyDrawerVisibility() {
@@ -251,6 +278,7 @@ export function mountFtDevToolsDefault(options = {}) {
 
     host.appendChild(drawerEl);
     statisticsOverlay.mount(host);
+    if (unityWorkspace) unityWorkspace.mount(host);
     applyPbrParam('rainWetness', pbrState.rainWetness);
     refreshSceneGraphList();
     applyDrawerVisibility();
@@ -285,21 +313,30 @@ export function mountFtDevToolsDefault(options = {}) {
     pbrAdapter,
     pipeline: options.pipeline || null,
     cameraRig: options.cameraRig || null,
-    physicsDebugger: options.physicsDebugger || null,
+    physicsDebugger: options.physicsDebugger || (unityWorkspace ? {
+      setToggles: (patch) => unityWorkspace.setColliderWireframeVisible(typeof patch === 'boolean' ? patch : Boolean(patch?.enabled)),
+    } : null),
     animController: options.animController || null,
     inputController: options.inputController || null,
     touchOverlay: options.touchOverlay || null,
     feelPresetStore: options.feelPresetStore || null,
     locomotionKernel: options.locomotionKernel || null,
-    editorHost: { toggle, setDrawerOpen, getDrawerOpen: () => drawerOpen },
+    editorHost: {
+      toggle,
+      setDrawerOpen,
+      getDrawerOpen: () => drawerOpen,
+      pause: () => unityWorkspace?.pause?.(),
+      play: () => unityWorkspace?.play?.(),
+      stepFrame: () => unityWorkspace?.stepFrame?.(),
+    },
     onCommandExecuted: typeof options.onCommandExecuted === 'function' ? options.onCommandExecuted : null,
   });
   consoleRouter.attachWindow(winObj);
 
   if (winObj) {
     winObj.__ftEditor = Object.freeze({
-      version: '0.5.9.0',
-      mode: 'dev_resident_capsule',
+      version: '0.6.0.0',
+      mode: unityWorkspace ? 'unity_workspace_editor' : 'dev_resident_capsule',
       toggle,
       setDrawerOpen,
       getDrawerOpen: () => drawerOpen,
@@ -307,6 +344,15 @@ export function mountFtDevToolsDefault(options = {}) {
       getPbrState: () => ({ ...pbrState }),
       getRenderDebugState: () => renderInspector.getState(),
       execConsole: (cmd) => statisticsOverlay.execCommand(cmd),
+      play: () => unityWorkspace?.play?.() ?? false,
+      pause: () => unityWorkspace?.pause?.() ?? false,
+      togglePause: () => unityWorkspace?.togglePause?.() ?? false,
+      stepFrame: () => unityWorkspace?.stepFrame?.() ?? null,
+      isPaused: () => unityWorkspace?.isPaused?.() ?? false,
+      consumeSimulationDelta: (dt) => unityWorkspace ? unityWorkspace.consumeSimulationDelta(dt) : dt,
+      setColliderWireframeVisible: (v) => unityWorkspace?.setColliderWireframeVisible?.(v) ?? null,
+      selectObject: (obj) => unityWorkspace?.selectObject?.(obj) ?? null,
+      getSelectedObject: () => unityWorkspace?.selectedObject ?? null,
     });
   }
 
@@ -321,9 +367,10 @@ export function mountFtDevToolsDefault(options = {}) {
       winObj.removeEventListener('keydown', onKeyDown);
       winObj.removeEventListener('resize', syncNarrowViewportStack);
     }
-    if (winObj && winObj.__ftEditor?.mode === 'dev_resident_capsule') {
+    if (winObj && (winObj.__ftEditor?.mode === 'dev_resident_capsule' || winObj.__ftEditor?.mode === 'unity_workspace_editor')) {
       delete winObj.__ftEditor;
     }
+    if (unityWorkspace) unityWorkspace.dispose();
     if (capsuleEl && capsuleEl.parentNode) capsuleEl.parentNode.removeChild(capsuleEl);
     if (drawerEl && drawerEl.parentNode) drawerEl.parentNode.removeChild(drawerEl);
     capsuleEl = null; drawerEl = null; outlinerListEl = null; pbrStatusEl = null;
@@ -339,12 +386,22 @@ export function mountFtDevToolsDefault(options = {}) {
     statisticsOverlay,
     consoleRouter,
     renderInspector,
+    unityWorkspace,
     mount,
     toggle,
     setDrawerOpen,
     applyPbrParam,
     refreshPbrStatus,
     refreshSceneGraphList,
+    play: () => unityWorkspace?.play?.() ?? false,
+    pause: () => unityWorkspace?.pause?.() ?? false,
+    togglePause: () => unityWorkspace?.togglePause?.() ?? false,
+    stepFrame: () => unityWorkspace?.stepFrame?.() ?? null,
+    isPaused: () => unityWorkspace?.isPaused?.() ?? false,
+    consumeSimulationDelta: (dt) => unityWorkspace ? unityWorkspace.consumeSimulationDelta(dt) : dt,
+    setColliderWireframeVisible: (v) => unityWorkspace?.setColliderWireframeVisible?.(v) ?? null,
+    selectObject: (obj) => unityWorkspace?.selectObject?.(obj) ?? null,
+    updateEditorVisuals: () => unityWorkspace?.updateVisuals?.(),
     execCommand: (line) => {
       const res = statisticsOverlay.execCommand(line);
       if (drawerOpen) refreshPbrStatus();
