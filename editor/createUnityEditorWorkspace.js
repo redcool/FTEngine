@@ -12,7 +12,7 @@ import { createEditorContextMenu } from './EditorContextMenu.js';
 import { createDualWindowEditorBridge, DUAL_EDITOR_MSG_TYPES } from './DualWindowEditorBridge.js';
 import { createEditorPanelWindowManager } from './EditorPanelWindowManager.js';
 import { PAUSE_REASONS } from '../core/TimeManager.js';
-import { applyObjectInspectorEdit } from './ObjectInspectionModel.js';
+import { extractObjectInspectionSnapshot, applyObjectInspectorEdit } from './ObjectInspectionModel.js';
 
 /**
  * 创建 Unity 风格运行期/开发期 3D 编辑器工作台（支持独立调用或由 mountFtDevToolsDefault 自动挂载）。
@@ -95,7 +95,8 @@ export function createUnityEditorWorkspace({
       transportBar.setPanelStates({ inspector: true });
     }
     if (!fromBridge && dualBridge && selectedObject) {
-      dualBridge.sendSelectObject(selectedObject.uuid || selectedObject.id || '', selectedObject.name || '');
+      const snap = extractObjectInspectionSnapshot(selectedObject, physicsWorld);
+      dualBridge.sendSelectObject(selectedObject.uuid || selectedObject.id || '', selectedObject.name || '', snap);
     }
     if (typeof onSelectObject === 'function') onSelectObject(selectedObject);
     return selectedObject;
@@ -106,6 +107,17 @@ export function createUnityEditorWorkspace({
     if (!target) return false;
     if (typeof onFocusObject === 'function') { onFocusObject(target); return true; }
     if (editorSceneCamera.active) return editorSceneCamera.focusObject(target);
+    const proxyAabb = target.userData?.ftInstanceWorldAabb || target.userData?.ftColliderAabb || null;
+    if (proxyAabb && THREE?.Vector3 && threeCamera) {
+      const center = new THREE.Vector3((proxyAabb.min.x + proxyAabb.max.x) * 0.5, (proxyAabb.min.y + proxyAabb.max.y) * 0.5, (proxyAabb.min.z + proxyAabb.max.z) * 0.5);
+      const sizeLen = Math.hypot(proxyAabb.max.x - proxyAabb.min.x, proxyAabb.max.y - proxyAabb.min.y, proxyAabb.max.z - proxyAabb.min.z);
+      const offset = threeCamera.position.clone().sub(center);
+      if (offset.lengthSq() < 0.01) offset.set(1, 0.7, 1);
+      offset.normalize().multiplyScalar(Math.max(3.2, sizeLen * 1.35));
+      threeCamera.position.copy(center).add(offset);
+      threeCamera.lookAt(center);
+      return true;
+    }
     if (THREE?.Box3 && threeCamera && target.position) {
       const box = new THREE.Box3().setFromObject(target);
       const center = box.isEmpty() ? target.position.clone() : box.getCenter(new THREE.Vector3());
@@ -247,8 +259,13 @@ export function createUnityEditorWorkspace({
         if (msg.type === DUAL_EDITOR_MSG_TYPES.SELECT_OBJECT && msg.payload?.uuid) {
           const obj = findObjectByUuid(msg.payload.uuid);
           if (obj) syncSelection(obj, { fromBridge: true });
+        } else if (msg.type === DUAL_EDITOR_MSG_TYPES.FOCUS_OBJECT) {
+          const obj = msg.payload?.uuid ? findObjectByUuid(msg.payload.uuid) : null;
+          if (obj) { syncSelection(obj, { fromBridge: true }); handleFocusObject(obj); }
+          else if (msg.payload?.targetPos) handleFocusObject({ position: msg.payload.targetPos });
         } else if (msg.type === DUAL_EDITOR_MSG_TYPES.PROPERTY_EDIT && msg.payload?.uuid) {
-          const obj = findObjectByUuid(msg.payload.uuid);
+          const obj = (selectedObject && String(selectedObject.uuid || selectedObject.id || '') === String(msg.payload.uuid))
+            ? selectedObject : findObjectByUuid(msg.payload.uuid);
           if (obj) {
             applyObjectInspectorEdit(obj, msg.payload.field, msg.payload.value, { physicsWorld });
             if (obj === selectedObject) inspectorPanel.refresh();

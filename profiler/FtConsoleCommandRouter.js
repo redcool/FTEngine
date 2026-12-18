@@ -126,11 +126,17 @@ export function createFtConsoleCommandRouter(handlers = {}) {
     return { ok: true, value: val, message: `r.ShIntensity = ${val.toFixed(2)}` };
   });
 
-  registerCommand('r.IblIntensity', '设置 Reflection Probe PMREM IBL 镜面反射亮度 (0.0~2.5，白天默认 1.20)', (args) => {
-    const val = Math.max(0, Math.min(2.5, Number(args[0] ?? 1.20)));
-    if (!Number.isFinite(val)) return { ok: false, message: 'r.IblIntensity 需要 0.0~2.5 数值' };
-    state.iblIntensity = val;
+  registerCommand('r.IblIntensity', '设置 Reflection Probe PMREM IBL 镜面反射亮度 (0.0~2.5 或 auto 恢复昼夜自动驱动)', (args) => {
+    const raw = String(args[0] ?? '1.20').trim().toLowerCase();
     const sky = targets.skyAndProbes || targets.pipeline?.skyAndProbes || null;
+    if (raw === 'auto') {
+      const nextVal = sky?.setIblIntensity ? Number(sky.setIblIntensity('auto')) : 1.20;
+      state.iblIntensity = Number.isFinite(nextVal) ? nextVal : 1.20;
+      return { ok: true, value: 'auto', resolvedIntensity: state.iblIntensity, message: `r.IblIntensity = auto (${state.iblIntensity.toFixed(2)})` };
+    }
+    const val = Math.max(0, Math.min(2.5, Number(raw)));
+    if (!Number.isFinite(val)) return { ok: false, message: 'r.IblIntensity 需要 0.0~2.5 数值或 auto' };
+    state.iblIntensity = val;
     if (sky?.setIblIntensity) sky.setIblIntensity(val);
     else targets.pbrAdapter?.setIblIntensity?.(val);
     return { ok: true, value: val, message: `r.IblIntensity = ${val.toFixed(2)}` };

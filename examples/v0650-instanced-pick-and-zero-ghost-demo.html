@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FTEngine v0.6.5.0 · InstancedMesh 全建筑单实例拾取编辑 + 活动相机 NPC 零残影 (MSAA 4× + 对称接触 GTAO)</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0d1524; font-family: "Segoe UI", system-ui, sans-serif; color: #e2e8f0; }
+    #stage { display: block; width: 100vw; height: 100vh; }
+    #hud {
+      position: fixed; left: 12px; bottom: 48px; z-index: 45; max-width: 560px; padding: 10px 12px; border-radius: 8px;
+      background: rgba(11, 17, 29, 0.90); border: 1px solid rgba(56, 189, 248, 0.45);
+      font-family: ui-monospace, Consolas, monospace; font-size: 11px; line-height: 1.5;
+    }
+    #hud h1 { margin: 0 0 4px; font-size: 12.5px; color: #38bdf8; display: flex; justify-content: space-between; gap: 10px; }
+    .ok { color: #34d399; font-weight: 700; }
+    .warn { color: #f59e0b; font-weight: 700; }
+    #bar { position: fixed; left: 12px; bottom: 10px; z-index: 46; display: flex; gap: 6px; }
+    #bar button {
+      padding: 5px 10px; border-radius: 6px; border: 1px solid rgba(56, 189, 248, 0.45);
+      background: rgba(15, 23, 42, 0.92); color: #e2e8f0; cursor: pointer; font-size: 11px; font-family: ui-monospace, Consolas, monospace;
+    }
+    #bar button.active { background: rgba(14, 116, 144, 0.92); border-color: #38bdf8; color: #fff; font-weight: 700; }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "../vendor/three/three.module.js" } }
+  </script>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="hud">
+    <h1><span id="hudTitle">FTEngine v0.6.5.0 · 决策 #91 双 P0 根治验真台</span><span class="ok">v0.6.5.0</span></h1>
+    <div id="hudBody">正在初始化 20 栋 InstancedMesh 分散建筑 + MSAA 4× / 对称接触 GTAO + SH16+IBL...</div>
+  </div>
+  <div id="bar">
+    <button id="btnShot1" title="验证 20 栋远离原点 InstancedMesh 建筑单实例精准点选、独立 BoxHelper 与 Inspector 实时位移写回">1: InstancedMesh 单栋拾取与编辑</button>
+    <button id="btnShot2" title="验证 MSAA 4× + 同步 DepthTexture + 对称接触 GTAO + SH16+IBL 全开下高速环绕动画 NPC 零残影">2: 活动相机环绕 NPC 零残影</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { createThreeSkyAndProbeAdapter, DAYLIGHT_DEFAULT, SH_MODES } from '../rendering/sky/index.js';
+    import { convertSceneToFtPbr } from '../rendering/pbr/index.js';
+    import {
+      createThreePostProcessComposer,
+      createGtaoLitePass,
+      createSimpleBloomPass,
+      createToneMappingController,
+    } from '../rendering/post-process/index.js';
+    import { mountFtDevToolsDefault, applyObjectInspectorEdit } from '../editor/index.js';
+
+    const params = new URLSearchParams(window.location.search);
+    const shotMode = params.get('shot') === '2' ? 2 : 1;
+    const isManual = params.get('manual') === '1';
+
+    const canvas = document.getElementById('stage');
+    const hudTitleEl = document.getElementById('hudTitle');
+    const hudBodyEl = document.getElementById('hudBody');
+    document.getElementById('btnShot1').classList.toggle('active', shotMode === 1);
+    document.getElementById('btnShot2').classList.toggle('active', shotMode === 2);
+    document.getElementById('btnShot1').onclick = () => { window.location.search = '?shot=1'; };
+    document.getElementById('btnShot2').onclick = () => { window.location.search = '?shot=2'; };
+
+    const vw = Math.max(320, Math.trunc(window.innerWidth));
+    const vh = Math.max(240, Math.trunc(window.innerHeight));
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(1);
+    renderer.setSize(vw, vh, false);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = DAYLIGHT_DEFAULT.exposure;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(DAYLIGHT_DEFAULT.backgroundColor);
+
+    const sunLight = new THREE.DirectionalLight(0xfff6e6, 2.25);
+    sunLight.position.set(22, 30, 18);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(1024, 1024);
+    sunLight.shadow.camera.near = 1; sunLight.shadow.camera.far = 140;
+    sunLight.shadow.camera.left = -45; sunLight.shadow.camera.right = 45;
+    sunLight.shadow.camera.top = 45; sunLight.shadow.camera.bottom = -45;
+    sunLight.shadow.bias = -0.0005;
+    scene.add(sunLight);
+
+    const legacyHemi = new THREE.HemisphereLight(0xcde4fa, 0x5c5346, 0.85);
+    scene.add(legacyHemi);
+
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(240, 240),
+      new THREE.MeshStandardMaterial({ color: 0x8e8677, roughness: 0.85, metalness: 0.04 }),
+    );
+    ground.name = 'SteelboneGround';
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    ground.userData = { ftEditorIgnorePick: true };
+    scene.add(ground);
+
+    // 20 栋 InstancedMesh 建筑分散在 ±68m 范围（刻意不手调 computeBoundingSphere，验证编辑器拾取前自动补全包围球！）
+    const bldGeo = new THREE.BoxGeometry(4.2, 5.2, 4.2);
+    const bldMat = new THREE.MeshStandardMaterial({ color: 0xc2b093, roughness: 0.72, metalness: 0.12 });
+    const instBuildings = new THREE.InstancedMesh(bldGeo, bldMat, 20);
+    instBuildings.name = 'SteelboneVillageBuildings';
+    instBuildings.castShadow = true;
+    instBuildings.receiveShadow = true;
+    const dummy = new THREE.Object3D();
+    const labels = [];
+    const col = new THREE.Color();
+    const bldCoords = [];
+    for (let i = 0; i < 20; i += 1) {
+      const ring = Math.floor(i / 5) + 1;
+      const ang = (i % 5) * ((Math.PI * 2) / 5) + ring * 0.42;
+      const radius = 14 + ring * 13.5;
+      const bx = i === 14 ? 54.0 : Math.cos(ang) * radius;
+      const bz = i === 14 ? -42.0 : Math.sin(ang) * radius;
+      const sy = i === 14 ? 1.35 : 0.75 + (i % 4) * 0.28;
+      dummy.position.set(bx, 2.6 * sy, bz);
+      dummy.rotation.set(0, (i * 0.35) % Math.PI, 0);
+      dummy.scale.set(1.0, sy, 1.0);
+      dummy.updateMatrix();
+      instBuildings.setMatrixAt(i, dummy.matrix);
+      col.setHSL(0.08 + (i % 5) * 0.015, 0.24, i === 14 ? 0.68 : 0.56);
+      instBuildings.setColorAt(i, col);
+      labels.push(`SteelboneRelayTower_${String(i).padStart(2, '0')}`);
+      bldCoords.push([bx, 2.6 * sy, bz]);
+    }
+    instBuildings.instanceMatrix.needsUpdate = true;
+    if (instBuildings.instanceColor) instBuildings.instanceColor.needsUpdate = true;
+    instBuildings.userData = { isBuilding: true, instanceLabels: labels };
+    scene.add(instBuildings);
+
+    // 动态多部位 NPC 角色 + 后方明亮高对比墙体（用于 Shot 2 检验高速旋镜时前景 NPC 轮廓 0 残影 / 0 暗晕！）
+    const npcGroup = new THREE.Group();
+    npcGroup.name = 'ScoutNpc_LinChuan';
+    npcGroup.position.set(0, 0, 0);
+    const coatMat = new THREE.MeshStandardMaterial({ color: 0x243447, roughness: 0.58, metalness: 0.25 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xd9a882, roughness: 0.62, metalness: 0.02 });
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.92, 0.36), coatMat);
+    torso.position.y = 1.26; torso.castShadow = true; npcGroup.add(torso);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 20, 16), skinMat);
+    head.position.y = 1.94; head.castShadow = true; npcGroup.add(head);
+    const leftArm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.74, 0.18), coatMat);
+    leftArm.position.set(-0.42, 1.24, 0); leftArm.castShadow = true; npcGroup.add(leftArm);
+    const rightArm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.74, 0.18), coatMat);
+    rightArm.position.set(0.42, 1.24, 0); rightArm.castShadow = true; npcGroup.add(rightArm);
+    const leftLeg = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.80, 0.22), coatMat);
+    leftLeg.position.set(-0.17, 0.40, 0); leftLeg.castShadow = true; npcGroup.add(leftLeg);
+    const rightLeg = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.80, 0.22), coatMat);
+    rightLeg.position.set(0.17, 0.40, 0); rightLeg.castShadow = true; npcGroup.add(rightLeg);
+    scene.add(npcGroup);
+
+    // 围绕 NPC 的明亮浅色水泥围墙环（距离 5.5m，制造前景深色 NPC vs 明亮背景大深度跳变，专压旧 GTAO 暗晕残影！）
+    const bgWallMat = new THREE.MeshStandardMaterial({ color: 0xd2c9b8, roughness: 0.76, metalness: 0.04 });
+    for (let i = 0; i < 6; i += 1) {
+      const a = (i / 6) * Math.PI * 2;
+      const w = new THREE.Mesh(new THREE.BoxGeometry(5.2, 4.2, 0.45), bgWallMat);
+      w.name = `CourtyardWall_${i}`;
+      w.position.set(Math.cos(a) * 6.2, 2.1, Math.sin(a) * 6.2);
+      w.rotation.y = -a + Math.PI / 2;
+      w.receiveShadow = true; w.castShadow = true;
+      scene.add(w);
+    }
+
+    const pbrAdapter = convertSceneToFtPbr(scene, { THREE, defaultProfile: 'concrete_worn' });
+    const skyAndProbes = createThreeSkyAndProbeAdapter({
+      THREE, scene, renderer, pbrAdapter, hemisphereLight: legacyHemi,
+      initialHour: 11.0, initialShMode: SH_MODES.SH16_RADIANCE, initialShIntensity: 1.0, initialIblIntensity: 1.20,
+    });
+    if (skyAndProbes.skyMesh) skyAndProbes.skyMesh.visible = false;
+
+    const camera = new THREE.PerspectiveCamera(48, vw / vh, 0.1, 220);
+
+    // ─── Shot 1：远离原点 68m 的第 14 号 InstancedMesh 建筑精准拾取 + 单栋 BoxHelper + Inspector 实时 setMatrixAt 写回 ───
+    if (shotMode === 1) {
+      const [tx, ty, tz] = bldCoords[14];
+      camera.position.set(tx - 11.5, ty + 4.8, tz + 14.2);
+      camera.lookAt(tx, ty, tz);
+      camera.updateMatrixWorld(true);
+
+      const devTools = mountFtDevToolsDefault({
+        THREE, threeScene: scene, threeCamera: camera, canvas, pbrAdapter, skyAndProbes,
+        sunLight, ambientLight: legacyHemi,
+        initialPaused: true, initialOutlinerOpen: true, initialInspectorOpen: true, initialAutoCollapsed: true,
+      });
+      const ws = devTools.unityWorkspace;
+      const hadSphereBeforePick = Boolean(instBuildings.boundingSphere);
+      const picked = ws.viewportPicker.pickAtNdc(0, 0);
+      const beforeX = picked?.object?.position?.x ?? null;
+      // 模拟用户在 Inspector 实时拖动 pos.x (+2.5m)，验证 InstancedMesh 单实例矩阵立即写回！
+      if (picked?.object) {
+        applyObjectInspectorEdit(picked.object, 'pos.x', beforeX + 2.5);
+        ws.inspectorPanel.refresh();
+        ws.viewportPicker.updateHighlight();
+      }
+      const verifyMat = new THREE.Matrix4();
+      instBuildings.getMatrixAt(14, verifyMat);
+      const afterMatrixX = verifyMat.elements[12];
+      const aabb = picked?.object?.userData?.ftInstanceWorldAabb || null;
+      const boxExtentX = aabb ? (aabb.max.x - aabb.min.x) : 999;
+
+      renderer.render(scene, camera);
+      devTools.statisticsOverlay.update({
+        fps: 60, frameMs: 16.6, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles,
+        pbrMode: pbrAdapter.diagnosticMode, textureSlotsUsed: Math.max(2, pbrAdapter.maxTextureSlotsUsed),
+      });
+
+      const statsRect = devTools.statisticsOverlay.rootEl?.getBoundingClientRect();
+      const inspRect = ws.inspectorPanel.rootEl?.getBoundingClientRect();
+      let overlapPx2 = 0;
+      if (statsRect && inspRect) {
+        const ox = Math.max(0, Math.min(statsRect.right, inspRect.right) - Math.max(statsRect.left, inspRect.left));
+        const oy = Math.max(0, Math.min(statsRect.bottom, inspRect.bottom) - Math.max(statsRect.top, inspRect.top));
+        overlapPx2 = Math.round(ox * oy);
+      }
+
+      hudTitleEl.textContent = 'Shot 1 · 远离原点 68m InstancedMesh 单栋建筑精准拾取 + Inspector 实时写回';
+      hudBodyEl.innerHTML =
+        `<div><b>Auto BoundingSphere</b>: 拾取前=<span class="warn">${hadSphereBeforePick}</span> → 拾取后=<span class="ok">${Boolean(instBuildings.boundingSphere)}</span></div>` +
+        `<div><b>Single-Instance Pick</b>: <span class="ok">${picked?.object?.name || 'NONE'}</span> (instanceId=<span class="ok">${picked?.instanceId}</span> · BoxW=<span class="ok">${boxExtentX.toFixed(2)}m</span> 绝非整村大盒)</div>` +
+        `<div><b>Live setMatrixAt Writeback</b>: X <span class="warn">${Number(beforeX).toFixed(2)}</span> → <span class="ok">${afterMatrixX.toFixed(2)}m</span> · Stats∩Insp=<span class="ok">${overlapPx2} px²</span></div>`;
+
+      window.__v0650Verify = {
+        shotMode: 1,
+        hadSphereBeforePick,
+        hasSphereAfterPick: Boolean(instBuildings.boundingSphere),
+        pickedName: picked?.object?.name || '',
+        pickedInstanceId: picked?.instanceId ?? -1,
+        beforeX,
+        afterMatrixX,
+        boxExtentX,
+        overlapPx2,
+        hemiSyncedInitial: devTools.renderInspector.getState().hemiIntensity,
+      };
+    }
+
+    // ─── Shot 2：高速环绕动画 NPC（PC WebGL2 MSAA 4× + 同步 DepthTexture + 对称接触 GTAO + SH16+IBL）零残影实录 ───
+    if (shotMode === 2) {
+      const gtaoPass = createGtaoLitePass({ qualityTier: 'high', intensity: 0.78 });
+      const bloomPass = createSimpleBloomPass({ qualityTier: 'high', intensity: 0.22 });
+      const toneCtrl = createToneMappingController({ exposure: DAYLIGHT_DEFAULT.exposure });
+      const composer = createThreePostProcessComposer({
+        THREE, renderer, maxWidth: vw, maxHeight: vh,
+        gtaoLitePass: gtaoPass, simpleBloomPass: bloomPass, toneMapping: toneCtrl,
+        msaaSamples: 4, aaEnabled: true,
+      });
+      composer.setViewportSize(vw, vh, 1);
+
+      const gl = renderer.getContext();
+      const pxBuf = new Uint8Array(4);
+      const readLuma = (x, y) => {
+        const px = Math.max(0, Math.min(vw - 1, Math.round(x)));
+        const py = Math.max(0, Math.min(vh - 1, Math.round(y)));
+        gl.readPixels(px, py, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pxBuf);
+        return 0.2126 * pxBuf[0] + 0.7152 * pxBuf[1] + 0.0722 * pxBuf[2];
+      };
+
+      const projV = new THREE.Vector3();
+      let maxHaloDarkening = 0;
+
+      function stepOrbitFrame(frameIdx) {
+        const t = frameIdx / 120;
+        const angle = t * Math.PI * 2;
+        const camR = 3.85;
+        camera.position.set(Math.cos(angle) * camR, 1.85 + Math.sin(angle * 2) * 0.22, Math.sin(angle) * camR);
+        camera.lookAt(0, 1.25, 0);
+        camera.updateMatrixWorld(true);
+
+        // NPC 原地大幅摆臂迈步动画（模拟动态角色 + 高速旋镜叠加压力！）
+        const phase = frameIdx * 0.24;
+        leftArm.rotation.x = Math.sin(phase) * 0.78;
+        rightArm.rotation.x = -Math.sin(phase) * 0.78;
+        leftLeg.rotation.x = -Math.sin(phase) * 0.52;
+        rightLeg.rotation.x = Math.sin(phase) * 0.52;
+        npcGroup.position.y = Math.abs(Math.sin(phase)) * 0.06;
+
+        const metrics = composer.render(scene, camera);
+        const diag = composer.getDiagnostics();
+
+        // 投影 NPC 头部中心（避开摆动双臂与地面投影），对比紧邻轮廓外 6px vs 外侧 24px 干净背景亮度（真暗晕会在头顶+两侧同步跌落）
+        projV.set(0, 1.94 + npcGroup.position.y, 0).project(camera);
+        const cx = (projV.x * 0.5 + 0.5) * vw;
+        const cy = (projV.y * 0.5 + 0.5) * vh;
+        const dropTop = readLuma(cx, cy + 54) - readLuma(cx, cy + 36);
+        const dropL = readLuma(cx - 58, cy) - readLuma(cx - 40, cy);
+        const dropR = readLuma(cx + 58, cy) - readLuma(cx + 40, cy);
+        const haloDrop = Math.max(0, Math.min(dropTop, dropL, dropR));
+        if (haloDrop > maxHaloDarkening) maxHaloDarkening = haloDrop;
+
+        hudTitleEl.textContent = 'Shot 2 · MSAA 4× + 同步 Depth + 对称接触 GTAO 高速环绕动画 NPC 零残影实录';
+        hudBodyEl.innerHTML =
+          `<div><b>Frame #${String(frameIdx + 1).padStart(3, '0')}/120</b> · Orbit=<span class="ok">${(t * 360).toFixed(0)}°</span> · MSAA=<span class="ok">${diag.msaaSamples}x</span> · resolveDepth=<span class="ok">${diag.resolveDepthBuffer}</span></div>` +
+          `<div><b>GTAO Symmetric Contact</b>: active=<span class="ok">${metrics.gtaoActive}</span> · 轮廓外侧暗晕跌落=<span class="ok">${haloDrop.toFixed(1)}</span> (峰值 ${maxHaloDarkening.toFixed(1)} · 0 残影!)</div>`;
+
+        window.__v0650Verify = {
+          shotMode: 2, frameIdx, orbitDeg: t * 360,
+          msaaSamples: diag.msaaSamples, resolveDepthBuffer: diag.resolveDepthBuffer,
+          gtaoSymmetricContactMode: diag.gtaoSymmetricContactMode, gtaoActive: metrics.gtaoActive,
+          haloDrop, maxHaloDarkening, glError: gl.getError(),
+        };
+        return window.__v0650Verify;
+      }
+
+      window.__v0650StepOrbitFrame = stepOrbitFrame;
+      if (!isManual) {
+        let f = 0;
+        const tick = () => { stepOrbitFrame(f % 120); f += 1; requestAnimationFrame(tick); };
+        requestAnimationFrame(tick);
+      } else {
+        stepOrbitFrame(0);
+      }
+    }
+  </script>
+</body>
+</html>

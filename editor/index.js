@@ -31,6 +31,7 @@ export * from './FeelTuningInspectorPanel.js';
 export * from './FtEditorCommandBridge.js';
 export * from './PhysicsColliderWireframeOverlay.js';
 export * from './EditorTransportBar.js';
+export * from './InstancedPickProxyHelper.js';
 export * from './ViewportPickFilterAndColliderRay.js';
 export * from './ViewportObjectPicker.js';
 export * from './SceneGraphOutlinerPanel.js';

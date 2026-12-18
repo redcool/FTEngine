@@ -193,7 +193,8 @@ export function createEditorSceneCamera({
 
   function focusObject(obj) {
     if (!obj) return false;
-    if (obj.userData?.ftColliderAabb) return applyFocusBounds(obj.userData.ftColliderAabb.min, obj.userData.ftColliderAabb.max);
+    const proxyAabb = obj.userData?.ftInstanceWorldAabb || obj.userData?.ftColliderAabb || null;
+    if (proxyAabb) return applyFocusBounds(proxyAabb.min, proxyAabb.max);
     if (THREE?.Box3 && THREE?.Vector3 && obj.position) {
       const box = new THREE.Box3().setFromObject(obj);
       if (!box.isEmpty()) return applyFocusBounds(box.min, box.max);

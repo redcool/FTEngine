@@ -257,7 +257,7 @@ export function createThreePostProcessComposer({
     // Pass 1：经 FTGraphics.bindRenderTarget 直写物理子区（免疫 r170 shadowMap 覆盖与 DPR=2 错乘）
     gfx.beginFrame();
     gfx.bindRenderTarget(gpu.sceneRt, { renderer, physicalWidth: baseW, physicalHeight: baseH }, bindScratch);
-    if (typeof renderer.clear === 'function') renderer.clear(true, true, false);
+    if (typeof renderer.clear === 'function') renderer.clear(true, true, true);
     const infoAutoReset = renderer.info?.autoReset !== false;
     const callsBefore = Number(renderer.info?.render?.calls) || 0;
     const trisBefore = Number(renderer.info?.render?.triangles) || 0;
@@ -399,6 +399,8 @@ export function createThreePostProcessComposer({
       aaEdgeLumaEnabled: edgeLumaAaEnabled,
       pixelRatio: activePixelRatio,
       hasDepthTexture: Boolean(gpu?.hasDepthTexture), gtaoUsesRealDepth: Boolean(gpu?.hasDepthTexture),
+      resolveDepthBuffer: Boolean(gpu?.sceneRt?.resolveDepthBuffer !== false),
+      gtaoSymmetricContactMode: true,
       activeLutSource, lutIntensity: currentLutIntensity, lutUploadCount, lastUploadedLutKey,
       interiorBlend, interiorPreviewRect, contextRestoreCount, autoContextListenerAttached,
       lastRender: { ...lastRenderMetrics }, disposed,

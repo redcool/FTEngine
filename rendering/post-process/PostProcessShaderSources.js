@@ -167,34 +167,35 @@ float ftEvalDepthEdgePreservingGtao(vec2 sUv) {
   float zNear = max(0.01, uCameraNearFar.x);
   float zFar = max(zNear + 1.0, uCameraNearFar.y);
   float dC = ftLinearizeDepth(rawC, zNear, zFar);
-  float edgeThresh = max(0.35, dC * 0.14);
-  float bias = max(0.015, dC * 0.008);
-  // R2-DEF-09：以 ShaderLibTools IGN 屏幕空间随机旋转 8 方向采样核，彻底消除中景地面水平深度条纹
+  // 决策 #91 模块 B 5Why 治本：对称配对接触 AO + 前景大深度跳变轮廓截断，彻底消灭活动相机时 NPC 周围暗晕与噪点残影！
+  float maxContactRange = clamp(dC * 0.048, 0.14, 0.52);
+  float bias = max(0.012, dC * 0.006);
   float ign = ftIgnNoise(gl_FragCoord.xy);
   float rotAng = ign * 6.2831853;
-  float ca = cos(rotAng);
-  float sa = sin(rotAng);
-  mat2 rotM = mat2(ca, -sa, sa, ca);
-  float radJitter = 0.72 + 0.52 * fract(ign * 7.31);
-  vec2 stepUv = uSceneHalfTexel * (5.0 * radJitter);
+  mat2 rotM = mat2(cos(rotAng), -sin(rotAng), sin(rotAng), cos(rotAng));
+  float radJitter = 0.75 + 0.45 * fract(ign * 7.31);
+  float distScale = clamp(6.0 / max(2.5, dC), 0.45, 1.0);
+  vec2 stepUv = uSceneHalfTexel * (3.2 * radJitter * distScale);
+  vec2 dirs[4];
+  dirs[0] = vec2(1.0, 0.0); dirs[1] = vec2(0.0, 1.0);
+  dirs[2] = vec2(0.7071, 0.7071); dirs[3] = vec2(-0.7071, 0.7071);
   float occ = 0.0;
-  float wSum = 0.0001;
-  vec2 dirs[8];
-  dirs[0] = vec2( 1.0,  0.0); dirs[1] = vec2(-1.0,  0.0);
-  dirs[2] = vec2( 0.0,  1.0); dirs[3] = vec2( 0.0, -1.0);
-  dirs[4] = vec2( 0.707,  0.707); dirs[5] = vec2(-0.707,  0.707);
-  dirs[6] = vec2( 0.707, -0.707); dirs[7] = vec2(-0.707, -0.707);
-  for (int i = 0; i < 8; i++) {
-    vec2 uvS = ftClampDrsUvWithBounds(sUv + (rotM * dirs[i]) * stepUv, uSceneHalfTexel, uSceneDrsUvMax);
-    float dS = ftLinearizeDepth(texture(uSceneDepthTex, uvS).r, zNear, zFar);
-    float diff = dC - dS;
-    float edgeW = 1.0 - smoothstep(edgeThresh * 0.4, edgeThresh, abs(diff));
-    float contrib = smoothstep(bias, edgeThresh * 0.65, diff) * edgeW;
-    occ += contrib;
-    wSum += edgeW;
+  float validPairs = 0.0;
+  for (int i = 0; i < 4; i++) {
+    vec2 off = (rotM * dirs[i]) * stepUv;
+    float dP = ftLinearizeDepth(texture(uSceneDepthTex, ftClampDrsUvWithBounds(sUv + off, uSceneHalfTexel, uSceneDrsUvMax)).r, zNear, zFar);
+    float dM = ftLinearizeDepth(texture(uSceneDepthTex, ftClampDrsUvWithBounds(sUv - off, uSceneHalfTexel, uSceneDrsUvMax)).r, zNear, zFar);
+    float diffP = dC - dP;
+    float diffM = dC - dM;
+    float maxJump = max(abs(diffP), abs(diffM));
+    float pairW = 1.0 - smoothstep(maxContactRange * 0.45, maxContactRange, maxJump);
+    float concavity = 0.5 * (diffP + diffM);
+    occ += smoothstep(bias, maxContactRange * 0.55, concavity) * pairW;
+    validPairs += pairW;
   }
-  float ao = 1.0 - clamp((occ / max(1.0, wSum)) * clamp(uGtaoIntensity, 0.0, 1.25), 0.0, 0.62);
-  return clamp(ao, 0.42, 1.0);
+  float silhouetteFade = smoothstep(1.2, 2.8, validPairs);
+  float ao = 1.0 - clamp((occ * 0.25) * silhouetteFade * clamp(uGtaoIntensity, 0.0, 1.25), 0.0, 0.48);
+  return clamp(ao, 0.52, 1.0);
 }
 
 // 决策 #67：轻量片元真 EdgeLuma FXAA（0 额外 RT、0 额外纹理槽，严格走 ftClampDrsUvWithBounds 防 DRS 越界黑边）
@@ -216,7 +217,7 @@ vec3 ftSampleSceneEdgeLumaAa(vec2 sUv) {
   vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), ((lNW + lSW) - (lNE + lSE)));
   float dirReduce = max((lNW + lNE + lSW + lSE) * 0.03125, 0.0078125);
   float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
-  dir = clamp(dir * rcpDirMin, vec2(-4.0), vec2(4.0)) * px;
+  dir = clamp(dir * rcpDirMin, vec2(-2.0), vec2(2.0)) * px;
   vec3 rgbA = 0.5 * (
     texture(uSceneTex, ftClampDrsUvWithBounds(sUv + dir * -0.16667, uSceneHalfTexel, uSceneDrsUvMax)).rgb +
     texture(uSceneTex, ftClampDrsUvWithBounds(sUv + dir *  0.16667, uSceneHalfTexel, uSceneDrsUvMax)).rgb
@@ -342,10 +343,12 @@ export function allocatePostProcessGpuResources({
     }
     const rtOpts = {
       minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, format: THREE.RGBAFormat, type: rtType,
-      depthBuffer: withDepth, depthTexture: depthTexture || undefined, stencilBuffer: false, generateMipmaps: false,
+      depthBuffer: withDepth, depthTexture: depthTexture || undefined, stencilBuffer: false,
+      resolveDepthBuffer: Boolean(withDepth && attachDepthTex), resolveStencilBuffer: false, generateMipmaps: false,
     };
     if (samples > 0) rtOpts.samples = samples;
     const rt = new THREE.WebGLRenderTarget(rw, rh, rtOpts);
+    if (withDepth && attachDepthTex) { rt.resolveDepthBuffer = true; rt.resolveStencilBuffer = false; }
     if (depthTexture && !rt.depthTexture) rt.depthTexture = depthTexture;
     if (rt.texture) {
       rt.texture.wrapS = THREE.ClampToEdgeWrapping; rt.texture.wrapT = THREE.ClampToEdgeWrapping; rt.texture.anisotropy = 1;

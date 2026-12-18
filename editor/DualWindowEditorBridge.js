@@ -10,6 +10,7 @@ export const DUAL_EDITOR_ROLES = Object.freeze({
 
 export const DUAL_EDITOR_MSG_TYPES = Object.freeze({
   SELECT_OBJECT: 'select_object',
+  FOCUS_OBJECT: 'focus_object',
   PROPERTY_EDIT: 'property_edit',
   TRANSPORT_STATE: 'transport_state',
   SCENE_SNAPSHOT: 'scene_snapshot',
@@ -140,8 +141,18 @@ export function createDualWindowEditorBridge({
     return envelope;
   }
 
-  function sendSelectObject(objectUuid, objectName = '') {
-    return send(DUAL_EDITOR_MSG_TYPES.SELECT_OBJECT, { uuid: String(objectUuid || ''), name: String(objectName || '') });
+  function sendSelectObject(objectUuid, objectName = '', inspection = null) {
+    return send(DUAL_EDITOR_MSG_TYPES.SELECT_OBJECT, {
+      uuid: String(objectUuid || ''), name: String(objectName || ''),
+      inspection: inspection && typeof inspection === 'object' ? inspection : null,
+    });
+  }
+
+  function sendFocusObject(objectUuid, objectName = '', targetPos = null) {
+    return send(DUAL_EDITOR_MSG_TYPES.FOCUS_OBJECT, {
+      uuid: String(objectUuid || ''), name: String(objectName || ''),
+      targetPos: targetPos ? { x: Number(targetPos.x) || 0, y: Number(targetPos.y) || 0, z: Number(targetPos.z) || 0 } : null,
+    });
   }
 
   function sendPropertyEdit(objectUuid, field, value) {
@@ -151,14 +162,8 @@ export function createDualWindowEditorBridge({
   function sendTransportState({ paused, simFrameCount = 0, stepRequested = false } = {}) {
     return send(DUAL_EDITOR_MSG_TYPES.TRANSPORT_STATE, { paused: Boolean(paused), simFrameCount: Number(simFrameCount) || 0, stepRequested: Boolean(stepRequested) });
   }
-
-  function sendSceneSnapshot(snapshot) {
-    return send(DUAL_EDITOR_MSG_TYPES.SCENE_SNAPSHOT, { snapshot });
-  }
-
-  function requestSceneSnapshot() {
-    return send(DUAL_EDITOR_MSG_TYPES.REQUEST_SNAPSHOT, {});
-  }
+  function sendSceneSnapshot(snapshot) { return send(DUAL_EDITOR_MSG_TYPES.SCENE_SNAPSHOT, { snapshot }); }
+  function requestSceneSnapshot() { return send(DUAL_EDITOR_MSG_TYPES.REQUEST_SNAPSHOT, {}); }
 
   /**
    * 写回项目 JSON：严格仅允许 role === 'editor' 执行，Game 窗口硬拒绝防竞态脏写！
@@ -204,34 +209,22 @@ export function createDualWindowEditorBridge({
     listeners.add(fn);
     return () => { listeners.delete(fn); };
   }
-
   function disconnect() {
-    if (channel && typeof channel.close === 'function') {
+    if (channel?.close) {
       try { channel.close(); } catch (err) { console.warn('[DualWindowEditorBridge] channel close error:', err?.message || err); }
     }
     if (eventSource) {
       if (sseListenerRef && typeof eventSource.removeEventListener === 'function') {
-        for (let i = 0; i < SSE_NAMED_EVENTS.length; i += 1) {
-          eventSource.removeEventListener(SSE_NAMED_EVENTS[i], sseListenerRef);
-        }
+        for (let i = 0; i < SSE_NAMED_EVENTS.length; i += 1) eventSource.removeEventListener(SSE_NAMED_EVENTS[i], sseListenerRef);
       }
       eventSource.onmessage = null;
-      if (typeof eventSource.close === 'function') {
+      if (eventSource.close) {
         try { eventSource.close(); } catch (err) { console.warn('[DualWindowEditorBridge] sse close error:', err?.message || err); }
       }
     }
-    channel = null;
-    eventSource = null;
-    sseListenerRef = null;
-    connected = false;
+    channel = null; eventSource = null; sseListenerRef = null; connected = false;
   }
-
-  function dispose() {
-    if (disposed) return;
-    disposed = true;
-    disconnect();
-    listeners.clear();
-  }
+  function dispose() { if (disposed) return; disposed = true; disconnect(); listeners.clear(); }
 
   if (autoConnect) connect();
 
@@ -242,7 +235,7 @@ export function createDualWindowEditorBridge({
     get connected() { return connected; },
     get channelName() { return channelName; },
     connect, disconnect, send, subscribe,
-    sendSelectObject, sendPropertyEdit, sendTransportState, sendSceneSnapshot, requestSceneSnapshot,
+    sendSelectObject, sendFocusObject, sendPropertyEdit, sendTransportState, sendSceneSnapshot, requestSceneSnapshot,
     saveSceneJson,
     getDiagnostics: () => ({
       role: normalizedRole, canWriteJson: normalizedRole === DUAL_EDITOR_ROLES.EDITOR,

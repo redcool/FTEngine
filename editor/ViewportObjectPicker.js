@@ -5,10 +5,12 @@
 import {
   isNonSelectableEnvironmentNode,
   resolveSemanticPickTarget,
+  resolveInstancedOrSemanticPickTarget,
+  prepareInstancedMeshesForRaycast,
   pickPhysicsColliderAlongRay,
 } from './ViewportPickFilterAndColliderRay.js';
 
-export { isNonSelectableEnvironmentNode, resolveSemanticPickTarget, pickPhysicsColliderAlongRay };
+export { isNonSelectableEnvironmentNode, resolveSemanticPickTarget, resolveInstancedOrSemanticPickTarget, prepareInstancedMeshesForRaycast, pickPhysicsColliderAlongRay };
 
 /**
  * 创建 3D 视口鼠标 Raycaster 物体拾取器与 3D 选中高亮框。
@@ -46,8 +48,9 @@ export function createViewportObjectPicker({
       return;
     }
     let boxTarget = target;
-    if (target.userData?.ftColliderAabb && THREE.Mesh && THREE.BoxGeometry) {
-      const bb = target.userData.ftColliderAabb;
+    const proxyAabb = target.userData?.ftInstanceWorldAabb || target.userData?.ftColliderAabb || null;
+    if (proxyAabb && THREE.Mesh && THREE.BoxGeometry) {
+      const bb = proxyAabb;
       if (!colliderProxyBox) {
         colliderProxyBox = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
         colliderProxyBox.visible = false;
@@ -86,7 +89,7 @@ export function createViewportObjectPicker({
       boxHelper.visible = false;
       return;
     }
-    if (selectedObject.userData?.ftColliderAabb) {
+    if (selectedObject.userData?.ftInstanceWorldAabb || selectedObject.userData?.ftColliderAabb) {
       ensureBoxHelper(selectedObject);
       return;
     }
@@ -107,15 +110,22 @@ export function createViewportObjectPicker({
     ndcVec.set(Number(ndcX) || 0, Number(ndcY) || 0);
     raycaster.setFromCamera(ndcVec, camera);
 
-    // 1. 常规 3D 网格拾取（严格跳过天空盒/雾盒/透明片/巨型边界盒）
+    // 0. 射线前自动补全全部可见 InstancedMesh 的 boundingBox / boundingSphere（彻底根治远离原点合批建筑漏选）
+    prepareInstancedMeshesForRaycast(scene, isNonSelectableEnvironmentNode);
+
+    // 1. 常规与 InstancedMesh 单实例级 3D 网格拾取（跳过天空盒/雾盒/透明片/巨型边界盒）
     let meshPick = null;
     const hits = raycaster.intersectObjects(scene.children || [], true);
     for (let i = 0; i < hits.length; i += 1) {
       const hitObj = hits[i]?.object;
       if (!hitObj || isNonSelectableEnvironmentNode(hitObj)) continue;
       if (!hitObj.isMesh && !hitObj.isSkinnedMesh && !hitObj.isInstancedMesh && !hitObj.isSprite) continue;
-      const target = resolveSemanticPickTarget(hitObj);
-      meshPick = { object: target, hitObject: hitObj, distance: hits[i].distance, point: hits[i].point || null, isColliderPick: false };
+      const target = resolveInstancedOrSemanticPickTarget(hits[i], { THREE });
+      meshPick = {
+        object: target, hitObject: hitObj,
+        instanceId: Number.isInteger(hits[i].instanceId) ? hits[i].instanceId : null,
+        distance: hits[i].distance, point: hits[i].point || null, isColliderPick: false,
+      };
       break;
     }
 

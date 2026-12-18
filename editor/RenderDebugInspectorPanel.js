@@ -70,12 +70,24 @@ export function createRenderDebugInspectorPanel({
   renderer = null,
   skyAndProbes = null,
   pbrAdapter = null,
+  sunLight = null,
+  hemiLight = null,
+  ambientLight = null,
   title = 'FTEditor · 实时渲染调参',
   initialState = {},
   visible: initialVisible = true,
   onChange = null,
 } = {}) {
-  const state = { ...DEFAULT_RENDER_DEBUG_STATE, ...(initialState || {}) };
+  const resolvedHemi = hemiLight || ambientLight || renderDebugBridge?.hemiLight || null;
+  const resolvedSun = sunLight || renderDebugBridge?.sunLight || null;
+  const autoSyncedInitial = {};
+  if (initialState?.hemiIntensity === undefined && resolvedHemi && Number.isFinite(Number(resolvedHemi.intensity))) {
+    autoSyncedInitial.hemiIntensity = Number(resolvedHemi.intensity);
+  }
+  if (initialState?.sunIntensity === undefined && resolvedSun && Number.isFinite(Number(resolvedSun.intensity))) {
+    autoSyncedInitial.sunIntensity = Number(resolvedSun.intensity);
+  }
+  const state = { ...DEFAULT_RENDER_DEBUG_STATE, ...autoSyncedInitial, ...(initialState || {}) };
   let inspectedObject = null;
   let inspectedSnapshot = null;
   let rootEl = null;
@@ -95,13 +107,13 @@ export function createRenderDebugInspectorPanel({
     const pipe = pipeline || bridge.pipeline || null;
     const targetRenderer = renderer || bridge.renderer || null;
     const targetScene = scene || bridge.scene || null;
-    const sunLight = bridge.sunLight || null;
-    const hemiLight = bridge.hemiLight || null;
+    const sunLightTarget = resolvedSun || bridge.sunLight || null;
+    const hemiLightTarget = resolvedHemi || bridge.hemiLight || null;
     const skyTarget = skyAndProbes || bridge.skyAndProbes || pipe?.skyAndProbes || null;
     const pbrTarget = pbrAdapter || bridge.pbrAdapter || null;
 
-    if (key === 'sunIntensity' && sunLight) sunLight.intensity = val;
-    else if (key === 'hemiIntensity' && hemiLight) hemiLight.intensity = val;
+    if (key === 'sunIntensity' && sunLightTarget) sunLightTarget.intensity = val;
+    else if (key === 'hemiIntensity' && hemiLightTarget) hemiLightTarget.intensity = val;
     else if (key === 'shMode') {
       if (skyTarget?.setShMode) skyTarget.setShMode(val);
       else pbrTarget?.setShMode?.(val);

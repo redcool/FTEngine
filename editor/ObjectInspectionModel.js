@@ -150,12 +150,15 @@ export function applyObjectInspectorEdit(obj, field, value, { physicsWorld = nul
     obj.layers.mask = Math.max(0, Math.trunc(num));
   } else if (field.startsWith('pos.') && obj.position && Number.isFinite(num)) {
     obj.position[field.slice(4)] = num;
+    obj.syncProxyToInstanceMatrix?.();
     obj.updateMatrixWorld?.(true);
   } else if (field.startsWith('rotDeg.') && obj.rotation && Number.isFinite(num)) {
     obj.rotation[field.slice(7)] = num * DEG_TO_RAD;
+    obj.syncProxyToInstanceMatrix?.();
     obj.updateMatrixWorld?.(true);
   } else if (field.startsWith('scale.') && obj.scale && Number.isFinite(num)) {
     obj.scale[field.slice(6)] = Math.max(0.01, num);
+    obj.syncProxyToInstanceMatrix?.();
     obj.updateMatrixWorld?.(true);
   } else if (field === 'castShadow') obj.castShadow = Boolean(value);
   else if (field === 'receiveShadow') obj.receiveShadow = Boolean(value);
