@@ -6,13 +6,13 @@
 
 ---
 
-## 已归仓 26 份核心文档导航（`FTEngine v0.6.2.0`）
+## 已归仓 27 份核心文档导航（`FTEngine v0.6.4.0`）
 
 | 域目录 | 文档清单 |
 | :--- | :--- |
 | **`architecture/`**（4 份） | • [FTEngine_v0.6.2_时间系统_双屏编辑器_不旋转相机与HybridSoA演进方案.md](./architecture/FTEngine_v0.6.2_时间系统_双屏编辑器_不旋转相机与HybridSoA演进方案.md)（`DESIGN-ENG-ARCH-3.1 v1.0`）<br>• [FTEngine三层零拷贝架构与Unity组件化及去妥协演进总案.md](./architecture/FTEngine三层零拷贝架构与Unity组件化及去妥协演进总案.md)（`DESIGN-ENG-ARCH-3.0 v1.0`）<br>• [FTEngine整体架构设计与Domain大重构总纲.md](./architecture/FTEngine整体架构设计与Domain大重构总纲.md)（`DESIGN-ENG-ARCH-2.0 v1.2`）<br>• [纯核心单元与流程调度器KISS编码规范.md](./architecture/纯核心单元与流程调度器KISS编码规范.md)（`SPEC-ENG-KISS-001 v1.0`） |
 | **`core/`**（1 份） | • [大世界场景管理与渲染寻路架构总纲.md](./core/大世界场景管理与渲染寻路架构总纲.md) |
-| **`rendering/`**（7 份） | • [FT_PBR贴图压缩滤波视差与三层极简4S材质族设计案.md](./rendering/FT_PBR贴图压缩滤波视差与三层极简4S材质族设计案.md)（`DESIGN-ENG-RENDER-PBR-001 v1.1`）<br>• [FTGraphics跨WebGL2与WebGPU统一图形抽象层设计案.md](./rendering/FTGraphics跨WebGL2与WebGPU统一图形抽象层设计案.md)（`DESIGN-ENG-GRAPHICS-001 v1.1`）<br>• [FTGraphics与WorkerJobs五行业务直连手册.md](./rendering/FTGraphics与WorkerJobs五行业务直连手册.md)<br>• [FT废土引擎渲染路线与地形水体交互雾技术设计案.md](./rendering/FT废土引擎渲染路线与地形水体交互雾技术设计案.md)<br>• [WebGPU_GPUDriven_Meshlet渲染管线技术设计案.md](./rendering/WebGPU_GPUDriven_Meshlet渲染管线技术设计案.md)<br>• [大世界渲染增强PhaseG_天空云与双算法BoxFog及IBL_SH探针技术设计案.md](./rendering/大世界渲染增强PhaseG_天空云与双算法BoxFog及IBL_SH探针技术设计案.md)<br>• [水体植被短毛Box家族与后效反射增强设计案.md](./rendering/水体植被短毛Box家族与后效反射增强设计案.md)（`DESIGN-ENG-RENDER-WORLD-001 v1.1`） |
+| **`rendering/`**（8 份） | • [PBR全局SH16与SH9球谐环境探针及双份PMREM反射探针真上屏设计案.md](./rendering/PBR全局SH16与SH9球谐环境探针及双份PMREM反射探针真上屏设计案.md)（`DESIGN-ENG-GI-SH16-IBL-001 v1.0 [IMPLEMENTED]`）<br>• [FT_PBR贴图压缩滤波视差与三层极简4S材质族设计案.md](./rendering/FT_PBR贴图压缩滤波视差与三层极简4S材质族设计案.md)（`DESIGN-ENG-RENDER-PBR-001 v1.1`）<br>• [FTGraphics跨WebGL2与WebGPU统一图形抽象层设计案.md](./rendering/FTGraphics跨WebGL2与WebGPU统一图形抽象层设计案.md)（`DESIGN-ENG-GRAPHICS-001 v1.1`）<br>• [FTGraphics与WorkerJobs五行业务直连手册.md](./rendering/FTGraphics与WorkerJobs五行业务直连手册.md)<br>• [FT废土引擎渲染路线与地形水体交互雾技术设计案.md](./rendering/FT废土引擎渲染路线与地形水体交互雾技术设计案.md)<br>• [WebGPU_GPUDriven_Meshlet渲染管线技术设计案.md](./rendering/WebGPU_GPUDriven_Meshlet渲染管线技术设计案.md)<br>• [大世界渲染增强PhaseG_天空云与双算法BoxFog及IBL_SH探针技术设计案.md](./rendering/大世界渲染增强PhaseG_天空云与双算法BoxFog及IBL_SH探针技术设计案.md)<br>• [水体植被短毛Box家族与后效反射增强设计案.md](./rendering/水体植被短毛Box家族与后效反射增强设计案.md)（`DESIGN-ENG-RENDER-WORLD-001 v1.1`） |
 | **`physics/`**（1 份） | • [大世界物理与交互体系PhaseH_统一粒子XPBD物理底盘与弹簧臂Dither及Gizmo技术设计案.md](./physics/大世界物理与交互体系PhaseH_统一粒子XPBD物理底盘与弹簧臂Dither及Gizmo技术设计案.md) |
 | **`animation/`**（3 份） | • [UE5标杆第三人称相机与角色运动动画手感磨合技术设计案.md](./animation/UE5标杆第三人称相机与角色运动动画手感磨合技术设计案.md)（`DESIGN-ENG-FEEL-UE5-001 v1.2`）<br>• [魂系分层动作混合与BoneTexture压缩技术设计案.md](./animation/魂系分层动作混合与BoneTexture压缩技术设计案.md)（`DESIGN-ENG-ANIM-ACTION-001 v1.0`）<br>• [魂系第三人称摄影机与角色控制器技术设计案.md](./animation/魂系第三人称摄影机与角色控制器技术设计案.md) |
 | **`ai/`**（1 份） | • [AI调试区域Gizmos与零GC快照契约设计案.md](./ai/AI调试区域Gizmos与零GC快照契约设计案.md)（`DESIGN-ENG-AI-GIZMOS-001 v1.0`） |

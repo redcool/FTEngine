@@ -1,5 +1,5 @@
-// DaylightLightingPreset.js — 默认明亮白天（11:00）同步光照预设（FTEngine v0.6.3.0 · 决策 #87 模块 C · <= 80L）。
-// 统一协调天空亮度、太阳主光、半球补光、雾效与地表曝光比例，彻底消除「天空过亮、地面发黑」的视觉割裂感；零 DOM、零开发态依赖。
+// DaylightLightingPreset.js — 默认明亮白天（11:00）同步光照预设（FTEngine v0.6.4.0 · 决策 #89 PM-SH16-04 · <= 95L）。
+// 统一协调天空亮度、太阳主光、Ambient Probe(SH16 默认)、Reflection Probe(PMREM IBL 1.20)、雾效与地表曝光，彻底消除阴影死黑与金属无反射！
 
 export const DAYLIGHT_DEFAULT = Object.freeze({
   presetId: 'daylight_default',
@@ -14,6 +14,10 @@ export const DAYLIGHT_DEFAULT = Object.freeze({
   hemisphereIntensity: 0.85,
   ambientColor: '#9fb4c9',
   ambientIntensity: 0.35,
+  // 决策 #89：默认启用 SH16 Ambient Probe + 明亮 PMREM Specular IBL（1.20）
+  shMode: 'SH16_Radiance',
+  shIntensity: 1.0,
+  iblIntensity: 1.20,
   skyBrightnessScale: 0.82,
   skyZenithColor: '#3f76b8',
   skyHorizonColor: '#b7cfe4',
@@ -25,7 +29,7 @@ export const DAYLIGHT_DEFAULT = Object.freeze({
 });
 
 /**
- * 一键将 DAYLIGHT_DEFAULT 同步应用到 Three.js 场景灯光、背景与曝光，防止天空过曝与地面死黑。
+ * 一键将 DAYLIGHT_DEFAULT 同步应用到 Three.js 场景灯光、背景、曝光及可选的天空探针适配器。
  */
 export function applyDaylightDefaultToThree({
   THREE = null,
@@ -33,6 +37,7 @@ export function applyDaylightDefaultToThree({
   sunLight = null,
   hemisphereLight = null,
   renderer = null,
+  skyAndProbes = null,
   preset = DAYLIGHT_DEFAULT,
 } = {}) {
   const cfg = preset || DAYLIGHT_DEFAULT;
@@ -51,14 +56,23 @@ export function applyDaylightDefaultToThree({
   if (hemisphereLight) {
     hemisphereLight.color?.set?.(cfg.hemisphereSkyColor);
     hemisphereLight.groundColor?.set?.(cfg.hemisphereGroundColor);
-    hemisphereLight.intensity = cfg.hemisphereIntensity;
+    hemisphereLight.intensity = skyAndProbes ? 0.0 : cfg.hemisphereIntensity;
   }
   if (scene) {
     if (THREE?.Color) scene.background = new THREE.Color(cfg.backgroundColor);
     if (scene.fog?.color?.set) scene.fog.color.set(cfg.fogFarColor);
+    if ('environmentIntensity' in scene && Number.isFinite(cfg.iblIntensity)) {
+      scene.environmentIntensity = cfg.iblIntensity;
+    }
   }
   if (renderer && 'toneMappingExposure' in renderer) {
     renderer.toneMappingExposure = cfg.exposure;
+  }
+  if (skyAndProbes) {
+    skyAndProbes.setShMode?.(cfg.shMode);
+    skyAndProbes.setShIntensity?.(cfg.shIntensity);
+    skyAndProbes.setIblIntensity?.(cfg.iblIntensity);
+    skyAndProbes.setTimeOfDay?.(cfg.hour);
   }
   return {
     presetId: cfg.presetId,
@@ -66,6 +80,9 @@ export function applyDaylightDefaultToThree({
     sunPosition: [sx, sy, sz],
     exposure: cfg.exposure,
     sunIntensity: cfg.sunIntensity,
-    hemisphereIntensity: cfg.hemisphereIntensity,
+    hemisphereIntensity: skyAndProbes ? 0.0 : cfg.hemisphereIntensity,
+    shMode: cfg.shMode,
+    shIntensity: cfg.shIntensity,
+    iblIntensity: cfg.iblIntensity,
   };
 }

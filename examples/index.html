@@ -139,11 +139,16 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.6.3.0 · 59 个实机 Demo · 决策 #87 Wave 1A：相机纯线性缩放/高响应旋速/室内俯仰 0 突变(+MP4实录) + Unity 默认模式 FTEditor(Tooltips/可拖拽置顶/实时生效/0遮挡/Col精准拾取) + DAYLIGHT_DEFAULT</span>
+      <span class="badge">v0.6.4.0 · 60 个实机 Demo · 决策 #89 Wave 1：PBR 全局 Ambient Probe(SH16 默认 / SH9 热切) + 双份昼夜 PMREM Reflection Probe(IBL 1.20) 真上屏 + 5 条正交防双加护栏</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~87 · 三层零拷贝 `v0.6.3.0` 基线）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~89 · 三层零拷贝 `v0.6.4.0` 基线）</h2>
     <div class="grid">
+      <a class="card" href="./v0640-pbr-sh16-ibl-gi-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">决策 #89 Wave 1 · PBR 全局 SH16(默认)/SH9 环境探针 + 双份昼夜 PMREM IBL 反射探针真上屏</span><span class="ver">v0.6.4.0</span></div>
+        <p class="desc">三模式实机页：① 同屏三栏量化 AB（旧 SH Off+IBL 0 死黑对照 vs SH9+IBL 1.20 vs SH16 默认+IBL 1.20），gl.readPixels 实证阴影墙与粗糙度梯度金属球零死黑且保留 90° 拐角明暗；② 室外 4 昼夜锚点 (06/12/18/00) + 室内 2 份(昼/夜)探针盒 + FTEditor 实时滑块；③ 24h 昼夜过渡与 SH16/SH9/Off/IBL 热切 120 帧动态演示。</p>
+        <div class="path">examples/v0640-pbr-sh16-ibl-gi-demo.html</div>
+      </a>
       <a class="card" href="./v0630-camera-smooth-unity-editor-demo.html" target="_blank">
         <div class="card-top"><span class="card-title">决策 #87 Wave 1A · 室内俯仰 0 突变(+MP4) + 线性缩放 + Unity 默认模式全功能 FTEditor</span><span class="ver">v0.6.3.0</span></div>
         <p class="desc">双模式实机页：① 低天花板室内大厅 120 帧连续大幅上下移鼠实测（maxFrameYawDelta < 0.1°、0 翻转）+ 纯线性滚轮缩放与高灵敏旋转 + DAYLIGHT_DEFAULT 明亮白天同步光照；② Unity 默认操控模式（Alt+LMB/Alt+RMB/RMB/MMB，可切 UE）+ 全中文 Tooltips + 跳过天空/雾盒直选建筑与 Col 碰撞体 + Inspector 即时生效/0 遮挡/标题栏拖拽与点击置顶。</p>

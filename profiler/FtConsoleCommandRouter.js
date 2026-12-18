@@ -10,7 +10,8 @@
 //   phys.DebugColliders 0|1 / phys.GpuParticles 0|1 / editor.Toggle
 
 export const BUILTIN_CONSOLE_COMMANDS = Object.freeze([
-  'stat', 'r.PbrMode', 'r.Bloom', 'r.Gtao', 'r.Dof', 'r.Fog', 'r.Drs', 'r.CloudRes', 'r.Msaa',
+  'stat', 'r.PbrMode', 'r.ShMode', 'r.ShIntensity', 'r.IblIntensity',
+  'r.Bloom', 'r.Gtao', 'r.Dof', 'r.Fog', 'r.Drs', 'r.CloudRes', 'r.Msaa',
   'r.Wireframe', 'r.ShadowBounds', 'r.TextureSlots', 'anim.Mode', 'anim.Stats',
   'cam.DebugSphere', 'cam.LockOnDebug', 'cam.DitherDebug',
   'phys.DebugColliders', 'phys.GpuParticles', 'input.TouchOverlay', 'input.AutoGuard', 'input.AutoJump', 'feel.Preset', 'feel.Status', 'feel.Export', 'editor.Toggle',
@@ -29,6 +30,9 @@ export function createFtConsoleCommandRouter(handlers = {}) {
   const state = {
     statView: 'all',
     pbrMode: 'ft_pbr',
+    shMode: 'SH16_Radiance',
+    shIntensity: 1.0,
+    iblIntensity: 1.20,
     bloom: true,
     gtao: true,
     dof: false,
@@ -53,6 +57,7 @@ export function createFtConsoleCommandRouter(handlers = {}) {
   let targets = {
     statisticsOverlay: handlers.statisticsOverlay || null,
     pbrAdapter: handlers.pbrAdapter || null,
+    skyAndProbes: handlers.skyAndProbes || null,
     pipeline: handlers.pipeline || null,
     cameraRig: handlers.cameraRig || null,
     physicsDebugger: handlers.physicsDebugger || null,
@@ -99,29 +104,49 @@ export function createFtConsoleCommandRouter(handlers = {}) {
     return { ok: true, value: mode, warning, message: mode === 'standard' ? `${warning}` : '已恢复正式主力 FT_PBR 渲染' };
   });
 
-  registerCommand('r.Bloom', '开关 Bloom 后效 (0|1)', (args) => {
-    state.bloom = parseBoolArg(args[0], !state.bloom);
-    targets.pipeline?.postProcessComposer?.setBloomEnabled?.(state.bloom);
-    return { ok: true, value: state.bloom, message: `r.Bloom = ${state.bloom ? 1 : 0}` };
+  registerCommand('r.ShMode', '切换 Ambient Probe 球谐模式: 16(默认)|9|off', (args) => {
+    const raw = String(args[0] ?? '16').trim().toLowerCase();
+    const next = (raw === 'off' || raw === 'none' || raw === '-1') ? 'off'
+      : (raw === '9' || raw === 'sh9' || raw === '0' || raw === 'sh9_irradiance') ? 'SH9_Irradiance'
+      : 'SH16_Radiance';
+    state.shMode = next;
+    const sky = targets.skyAndProbes || targets.pipeline?.skyAndProbes || null;
+    if (sky?.setShMode) sky.setShMode(next);
+    else targets.pbrAdapter?.setShMode?.(next);
+    return { ok: true, value: next, message: `r.ShMode = ${next}` };
   });
 
-  registerCommand('r.Gtao', '开关真深度 GTAO (0|1)', (args) => {
-    state.gtao = parseBoolArg(args[0], !state.gtao);
-    targets.pipeline?.postProcessComposer?.setGtaoEnabled?.(state.gtao);
-    return { ok: true, value: state.gtao, message: `r.Gtao = ${state.gtao ? 1 : 0}` };
+  registerCommand('r.ShIntensity', '设置 Ambient Probe SH 漫射 GI 强度 (0.0~2.5)', (args) => {
+    const val = Math.max(0, Math.min(2.5, Number(args[0] ?? 1.0)));
+    if (!Number.isFinite(val)) return { ok: false, message: 'r.ShIntensity 需要 0.0~2.5 数值' };
+    state.shIntensity = val;
+    const sky = targets.skyAndProbes || targets.pipeline?.skyAndProbes || null;
+    if (sky?.setShIntensity) sky.setShIntensity(val);
+    else targets.pbrAdapter?.setShIntensity?.(val);
+    return { ok: true, value: val, message: `r.ShIntensity = ${val.toFixed(2)}` };
   });
 
-  registerCommand('r.Dof', '开关景深 SimpleDOF (0|1)', (args) => {
-    state.dof = parseBoolArg(args[0], !state.dof);
-    targets.pipeline?.postProcessComposer?.setDofEnabled?.(state.dof);
-    return { ok: true, value: state.dof, message: `r.Dof = ${state.dof ? 1 : 0}` };
+  registerCommand('r.IblIntensity', '设置 Reflection Probe PMREM IBL 镜面反射亮度 (0.0~2.5，白天默认 1.20)', (args) => {
+    const val = Math.max(0, Math.min(2.5, Number(args[0] ?? 1.20)));
+    if (!Number.isFinite(val)) return { ok: false, message: 'r.IblIntensity 需要 0.0~2.5 数值' };
+    state.iblIntensity = val;
+    const sky = targets.skyAndProbes || targets.pipeline?.skyAndProbes || null;
+    if (sky?.setIblIntensity) sky.setIblIntensity(val);
+    else targets.pbrAdapter?.setIblIntensity?.(val);
+    return { ok: true, value: val, message: `r.IblIntensity = ${val.toFixed(2)}` };
   });
 
-  registerCommand('r.Fog', '开关雾效 (0|1)', (args) => {
-    state.fog = parseBoolArg(args[0], !state.fog);
-    targets.pipeline?.setFogEnabled?.(state.fog);
-    return { ok: true, value: state.fog, message: `r.Fog = ${state.fog ? 1 : 0}` };
-  });
+  const bindToggleCmd = (name, desc, key, onApply, asOnOff = false) => {
+    registerCommand(name, desc, (args) => {
+      state[key] = parseBoolArg(args[0], !state[key]);
+      onApply(state[key]);
+      return { ok: true, value: state[key], message: `${name} = ${asOnOff ? (state[key] ? 'on' : 'off') : (state[key] ? 1 : 0)}` };
+    });
+  };
+  bindToggleCmd('r.Bloom', '开关 Bloom 后效 (0|1)', 'bloom', (v) => targets.pipeline?.postProcessComposer?.setBloomEnabled?.(v));
+  bindToggleCmd('r.Gtao', '开关真深度 GTAO (0|1)', 'gtao', (v) => targets.pipeline?.postProcessComposer?.setGtaoEnabled?.(v));
+  bindToggleCmd('r.Dof', '开关景深 SimpleDOF (0|1)', 'dof', (v) => targets.pipeline?.postProcessComposer?.setDofEnabled?.(v));
+  bindToggleCmd('r.Fog', '开关雾效 (0|1)', 'fog', (v) => targets.pipeline?.setFogEnabled?.(v));
 
   registerCommand('r.Drs', '设置动态分辨率缩放 (0.50~1.00)', (args) => {
     const val = Math.max(0.5, Math.min(1.0, Number(args[0] ?? 1.0)));
@@ -154,11 +179,7 @@ export function createFtConsoleCommandRouter(handlers = {}) {
     return { ok: true, value: state.wireframe, message: `r.Wireframe = ${state.wireframe ? 1 : 0}` };
   });
 
-  registerCommand('r.ShadowBounds', '开关阴影视锥边界可视化 (0|1)', (args) => {
-    state.shadowBounds = parseBoolArg(args[0], !state.shadowBounds);
-    targets.pipeline?.setShadowBoundsVisible?.(state.shadowBounds);
-    return { ok: true, value: state.shadowBounds, message: `r.ShadowBounds = ${state.shadowBounds ? 1 : 0}` };
-  });
+  bindToggleCmd('r.ShadowBounds', '开关阴影视锥边界可视化 (0|1)', 'shadowBounds', (v) => targets.pipeline?.setShadowBoundsVisible?.(v));
 
   registerCommand('r.TextureSlots', '打印当前分 Pass 纹理槽硬账本 (<=16)', () => {
     const used = targets.pbrAdapter?.maxTextureSlotsUsed ?? targets.statisticsOverlay?.getLastSnapshot?.()?.activeTextureUnits ?? 0;
@@ -192,36 +213,11 @@ export function createFtConsoleCommandRouter(handlers = {}) {
   bindCameraCmd('cam.LockOnDebug', 'camLockOnDebug');
   bindCameraCmd('cam.DitherDebug', 'camDitherDebug');
 
-  registerCommand('phys.DebugColliders', '开关物理碰撞体线框调试 (0|1)', (args) => {
-    state.physDebugColliders = parseBoolArg(args[0], !state.physDebugColliders);
-    targets.physicsDebugger?.setVisible?.(state.physDebugColliders);
-    return { ok: true, value: state.physDebugColliders, message: `phys.DebugColliders = ${state.physDebugColliders ? 1 : 0}` };
-  });
-
-  registerCommand('phys.GpuParticles', '开关 GPU 粒子物理通道 (0|1)', (args) => {
-    state.physGpuParticles = parseBoolArg(args[0], !state.physGpuParticles);
-    targets.physicsDebugger?.setGpuParticlesEnabled?.(state.physGpuParticles);
-    return { ok: true, value: state.physGpuParticles, message: `phys.GpuParticles = ${state.physGpuParticles ? 1 : 0}` };
-  });
-
-  registerCommand('input.TouchOverlay', '开关 PC 触屏单主钮浮层调试预览 (on|off)', (args) => {
-    state.inputTouchOverlay = parseBoolArg(args[0], !state.inputTouchOverlay);
-    targets.inputController?.setTouchSimulated?.(state.inputTouchOverlay);
-    targets.touchOverlay?.setTouchSimulated?.(state.inputTouchOverlay);
-    return { ok: true, value: state.inputTouchOverlay, message: `input.TouchOverlay = ${state.inputTouchOverlay ? 'on' : 'off'}` };
-  });
-
-  registerCommand('input.AutoGuard', '开关全平台静止面对威胁自动防御 (on|off)', (args) => {
-    state.inputAutoGuard = parseBoolArg(args[0], !state.inputAutoGuard);
-    targets.inputController?.setAssistOverride?.('autoGuardOnIdle', state.inputAutoGuard);
-    return { ok: true, value: state.inputAutoGuard, message: `input.AutoGuard = ${state.inputAutoGuard ? 'on' : 'off'}` };
-  });
-
-  registerCommand('input.AutoJump', '开关全平台边缘自动跳跃与下落重击 (on|off)', (args) => {
-    state.inputAutoJump = parseBoolArg(args[0], !state.inputAutoJump);
-    targets.inputController?.setAssistOverride?.('autoJumpOnLedge', state.inputAutoJump);
-    return { ok: true, value: state.inputAutoJump, message: `input.AutoJump = ${state.inputAutoJump ? 'on' : 'off'}` };
-  });
+  bindToggleCmd('phys.DebugColliders', '开关物理碰撞体线框调试 (0|1)', 'physDebugColliders', (v) => targets.physicsDebugger?.setVisible?.(v));
+  bindToggleCmd('phys.GpuParticles', '开关 GPU 粒子物理通道 (0|1)', 'physGpuParticles', (v) => targets.physicsDebugger?.setGpuParticlesEnabled?.(v));
+  bindToggleCmd('input.TouchOverlay', '开关 PC 触屏单主钮浮层调试预览 (on|off)', 'inputTouchOverlay', (v) => { targets.inputController?.setTouchSimulated?.(v); targets.touchOverlay?.setTouchSimulated?.(v); }, true);
+  bindToggleCmd('input.AutoGuard', '开关全平台静止面对威胁自动防御 (on|off)', 'inputAutoGuard', (v) => targets.inputController?.setAssistOverride?.('autoGuardOnIdle', v), true);
+  bindToggleCmd('input.AutoJump', '开关全平台边缘自动跳跃与下落重击 (on|off)', 'inputAutoJump', (v) => targets.inputController?.setAssistOverride?.('autoJumpOnLedge', v), true);
 
   registerCommand('feel.Preset', '切换 UE5 手感预设: tactical_lyra|souls_weighty', (args) => {
     const raw = String(args[0] || '').trim().toLowerCase();

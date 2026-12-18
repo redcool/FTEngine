@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FTEngine v0.6.4.0 · PBR 全局 Ambient Probe(SH16 默认 / SH9 热切) + 双份 PMREM Reflection Probe 真上屏</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0c1220; font-family: "Segoe UI", system-ui, sans-serif; color: #e2e8f0; }
+    #stage { display: block; width: 100vw; height: 100vh; }
+    .split-tag {
+      position: fixed; top: 44px; z-index: 40; padding: 5px 10px; border-radius: 6px;
+      background: rgba(11, 17, 29, 0.88); border: 1px solid rgba(56, 189, 248, 0.45);
+      font-family: ui-monospace, Consolas, monospace; font-size: 11px; line-height: 1.45; pointer-events: none;
+    }
+    .split-tag b { color: #38bdf8; }
+    .split-tag .ok { color: #34d399; }
+    .split-tag .warn { color: #f59e0b; }
+    #hud {
+      position: fixed; left: 12px; bottom: 48px; z-index: 45; max-width: 560px; padding: 10px 12px; border-radius: 8px;
+      background: rgba(11, 17, 29, 0.90); border: 1px solid rgba(56, 189, 248, 0.42);
+      font-family: ui-monospace, Consolas, monospace; font-size: 11px; line-height: 1.5;
+    }
+    #hud h1 { margin: 0 0 4px; font-size: 12.5px; color: #38bdf8; display: flex; justify-content: space-between; gap: 10px; }
+    .ok { color: #34d399; font-weight: 700; }
+    .warn { color: #f59e0b; font-weight: 700; }
+    #bar { position: fixed; left: 12px; bottom: 10px; z-index: 46; display: flex; gap: 6px; flex-wrap: wrap; }
+    #bar button {
+      padding: 5px 10px; border-radius: 6px; border: 1px solid rgba(56, 189, 248, 0.45);
+      background: rgba(15, 23, 42, 0.92); color: #e2e8f0; cursor: pointer; font-size: 11px; font-family: ui-monospace, Consolas, monospace;
+    }
+    #bar button.active { background: rgba(14, 116, 144, 0.92); border-color: #38bdf8; color: #fff; font-weight: 700; }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "../vendor/three/three.module.js" } }
+  </script>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="labels"></div>
+  <div id="hud">
+    <h1><span id="hudTitle">FTEngine v0.6.4.0 · SH16(默认)/SH9 + 双份 PMREM IBL 真上屏</span><span class="ok">v0.6.4.0</span></h1>
+    <div id="hudBody">正在初始化 FT_PBR SH16 Ambient Probe 与双份昼夜 PMREM Reflection Probe...</div>
+  </div>
+  <div id="bar">
+    <button id="btnShot1" title="三栏同场对比：SH Off+IBL 0 vs SH9+IBL 1.20 vs SH16(默认)+IBL 1.20">1: SH Off vs SH9 vs SH16(默认)+IBL</button>
+    <button id="btnShot2" title="4 昼夜锚点 (06/12/18/00) + 室内 2 份 SH 探针盒 + FTEditor 实时调参面板">2: 4 时段昼夜 + 室内 2-SH + 编辑器</button>
+    <button id="btnShot3" title="24 小时昼夜循环 + SH16/SH9/Off 热切 + 金属球反射动态时间轴">3: 24h 昼夜与热切动态演示</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { createThreeSkyAndProbeAdapter, DAYLIGHT_DEFAULT, SH_MODES } from '../rendering/sky/index.js';
+    import { convertSceneToFtPbr } from '../rendering/pbr/index.js';
+    import { createRenderDebugInspectorPanel } from '../editor/index.js';
+    import { createFtConsoleCommandRouter } from '../profiler/index.js';
+
+    const params = new URLSearchParams(window.location.search);
+    const shotParam = params.get('shot') || '1';
+    const shotMode = shotParam === '2' ? 2 : (shotParam === '3' ? 3 : 1);
+    const isManual = params.get('manual') === '1';
+
+    const canvas = document.getElementById('stage');
+    const labelsEl = document.getElementById('labels');
+    const hudTitleEl = document.getElementById('hudTitle');
+    const hudBodyEl = document.getElementById('hudBody');
+    document.getElementById('btnShot1').classList.toggle('active', shotMode === 1);
+    document.getElementById('btnShot2').classList.toggle('active', shotMode === 2);
+    document.getElementById('btnShot3').classList.toggle('active', shotMode === 3);
+    document.getElementById('btnShot1').onclick = () => { window.location.search = '?shot=1'; };
+    document.getElementById('btnShot2').onclick = () => { window.location.search = '?shot=2'; };
+    document.getElementById('btnShot3').onclick = () => { window.location.search = '?shot=3'; };
+
+    const vw = Math.max(320, Math.trunc(window.innerWidth));
+    const vh = Math.max(240, Math.trunc(window.innerHeight));
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(1);
+    renderer.setSize(vw, vh, false);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = DAYLIGHT_DEFAULT.exposure;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(DAYLIGHT_DEFAULT.backgroundColor);
+
+    const sunLight = new THREE.DirectionalLight(0xfff6e6, 2.2);
+    sunLight.position.set(14, 18, 12);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(1024, 1024);
+    sunLight.shadow.camera.near = 1;
+    sunLight.shadow.camera.far = 55;
+    sunLight.shadow.camera.left = -12; sunLight.shadow.camera.right = 12;
+    sunLight.shadow.camera.top = 12; sunLight.shadow.camera.bottom = -12;
+    sunLight.shadow.bias = -0.0006;
+    scene.add(sunLight);
+
+    // 旧 HemisphereLight 故意挂在场景中，供 bindToScene() 自动降权至 0 验证 PM-SH16-02 防双重叠加抬灰！
+    const legacyHemi = new THREE.HemisphereLight(0xcde4fa, 0x5c5346, 0.85);
+    scene.add(legacyHemi);
+
+    // 地面与 90° 建筑拐角（一侧直晒，另一侧处于真实阴影/背光面，用于量化 SH 与墙角明暗对比）
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(40, 40),
+      new THREE.MeshStandardMaterial({ color: 0x8d8678, roughness: 0.84, metalness: 0.04 }),
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0xbcb3a2, roughness: 0.78, metalness: 0.05 });
+    // 90° 建筑拐角立方体（右面 +X 直晒太阳、左面 -X 处于真实背光阴影，同一镜头完整看到明暗两面与 3 颗金属球！）
+    const cornerBuilding = new THREE.Mesh(new THREE.BoxGeometry(2.4, 3.0, 2.4), wallMat);
+    cornerBuilding.position.set(0.0, 1.5, -1.6);
+    cornerBuilding.castShadow = true; cornerBuilding.receiveShadow = true;
+    scene.add(cornerBuilding);
+
+    // 3 颗金属梯度球（metalness=1.0, roughness=0.08 / 0.38 / 0.78）排布于前景，清楚展示 PMREM 天际线反射与粗糙度梯度
+    const metalRoughnessList = [0.08, 0.38, 0.78];
+    const metalSpheres = [];
+    for (let i = 0; i < metalRoughnessList.length; i += 1) {
+      const sp = new THREE.Mesh(
+        new THREE.SphereGeometry(0.54, 36, 28),
+        new THREE.MeshStandardMaterial({ color: 0xdce3ec, metalness: 1.0, roughness: metalRoughnessList[i] }),
+      );
+      sp.position.set(-1.35 + i * 1.35, 0.56, 1.15);
+      sp.castShadow = true; sp.receiveShadow = true;
+      scene.add(sp);
+      metalSpheres.push(sp);
+    }
+
+    // 1 颗纯漫射暖灰石球（metalness=0.0, roughness=0.76）置于建筑右侧，直观对比 SH9 vs SH16 柔和阴影过渡
+    const matteSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(0.56, 32, 24),
+      new THREE.MeshStandardMaterial({ color: 0xc9b99f, metalness: 0.0, roughness: 0.76 }),
+    );
+    matteSphere.position.set(2.15, 0.58, -0.35);
+    matteSphere.castShadow = true; matteSphere.receiveShadow = true;
+    scene.add(matteSphere);
+
+    // 全场景零妥协升级为 FT_PBR 并 3 行绑定 SH16(默认)/SH9 + 双份 PMREM Reflection Probe！
+    const pbrAdapter = convertSceneToFtPbr(scene, { THREE, defaultProfile: 'concrete_worn' });
+    const skyAndProbes = createThreeSkyAndProbeAdapter({
+      THREE, scene, renderer, pbrAdapter, hemisphereLight: legacyHemi,
+      initialHour: 11.0, initialShMode: SH_MODES.SH16_RADIANCE, initialShIntensity: 1.0, initialIblIntensity: 1.20,
+    });
+    // 本对比页使用干净纯色背景衬托建筑拐角与金属球反射（不叠加外置强黄地平线穹顶）
+    if (skyAndProbes.skyMesh) skyAndProbes.skyMesh.visible = false;
+    const consoleRouter = createFtConsoleCommandRouter({ pbrAdapter, skyAndProbes });
+
+    const camera = new THREE.PerspectiveCamera(44, vw / vh, 0.1, 120);
+    // 相机斜看建筑 90° 拐角（同时看见左阴影面 -X 与前/右受光面 +Z/+X，且前景 3 颗金属球零遮挡！）
+    camera.position.set(-2.55, 2.35, 5.25);
+    camera.lookAt(0.15, 1.10, -0.35);
+
+    const gl = renderer.getContext();
+    const pxBuf = new Uint8Array(4);
+    const projScratch = new THREE.Vector3();
+    function sampleWorldPointLuma(colIdx, totalCols, wx, wy, wz) {
+      projScratch.set(wx, wy, wz).project(camera);
+      const cellW = Math.floor(vw / totalCols);
+      const px = Math.max(0, Math.min(vw - 1, Math.round(colIdx * cellW + (projScratch.x * 0.5 + 0.5) * cellW)));
+      const py = Math.max(0, Math.min(vh - 1, Math.round((projScratch.y * 0.5 + 0.5) * vh)));
+      gl.readPixels(px, py, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pxBuf);
+      return 0.2126 * pxBuf[0] + 0.7152 * pxBuf[1] + 0.0722 * pxBuf[2];
+    }
+    function samplePixelLuma(normX, normY) {
+      const px = Math.max(0, Math.min(vw - 1, Math.round(normX * vw)));
+      const py = Math.max(0, Math.min(vh - 1, Math.round((1 - normY) * vh)));
+      gl.readPixels(px, py, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pxBuf);
+      return 0.2126 * pxBuf[0] + 0.7152 * pxBuf[1] + 0.0722 * pxBuf[2];
+    }
+
+    function applySunForHour(hour) {
+      const h = ((hour % 24) + 24) % 24;
+      const t = (h - 6.0) / 12.0; // 0=06:00, 0.5=12:00, 1=18:00
+      const isNight = h < 5.5 || h > 18.5;
+      if (isNight) {
+        sunLight.position.set(-12, 16, -10);
+        sunLight.color.setHex(0x88a8df);
+        sunLight.intensity = 0.52;
+        scene.background.setHex(0x131d33);
+      } else {
+        const ang = Math.max(0.12, Math.min(Math.PI - 0.12, t * Math.PI));
+        sunLight.position.set(Math.cos(ang) * 20, Math.sin(ang) * 22, 12);
+        const lowSun = Math.max(0, 1 - Math.sin(ang) * 1.45);
+        sunLight.color.setRGB(1.0, 0.95 - lowSun * 0.34, 0.88 - lowSun * 0.52);
+        sunLight.intensity = 1.15 + Math.sin(ang) * 1.15;
+        scene.background.setRGB(
+          0.42 + (1 - lowSun) * 0.08 + lowSun * 0.32,
+          0.52 + (1 - lowSun) * 0.16 - lowSun * 0.12,
+          0.74 + (1 - lowSun) * 0.08 - lowSun * 0.34,
+        );
+      }
+    }
+
+    function renderSplitPanel(colIdx, totalCols, rowIdx, totalRows, onSetup) {
+      const cellW = Math.floor(vw / totalCols);
+      const cellH = Math.floor(vh / totalRows);
+      const x = colIdx * cellW;
+      const y = (totalRows - 1 - rowIdx) * cellH;
+      camera.aspect = cellW / cellH;
+      camera.updateProjectionMatrix();
+      renderer.setScissorTest(true);
+      renderer.setViewport(x, y, cellW, cellH);
+      renderer.setScissor(x, y, cellW, cellH);
+      onSetup();
+      renderer.render(scene, camera);
+    }
+
+    function addTag(leftPx, topPx, html) {
+      const d = document.createElement('div');
+      d.className = 'split-tag';
+      d.style.left = `${leftPx}px`;
+      d.style.top = `${topPx}px`;
+      d.innerHTML = html;
+      labelsEl.appendChild(d);
+    }
+
+    // ─── Shot 1：三栏同场量化 AB（SH Off+IBL 0 vs SH9+IBL 1.20 vs SH16默认+IBL 1.20） ───
+    if (shotMode === 1) {
+      // 三栏窄视口 (aspect=0.53) 稍微拉远构图，确保每栏完整入镜：90° 建筑明暗两面 + 3 颗粗糙度金属球！
+      camera.fov = 48;
+      camera.position.set(-4.3, 3.05, 8.2);
+      camera.lookAt(0.05, 1.05, -0.35);
+      applySunForHour(11.0);
+      // 太阳从右前上方 (+X, +Y, +Z) 照射，使建筑左侧面 (-X) 处于纯背光阴影、正面 (+Z) 处于直晒亮面，形成教科书级 90° 拐角对比
+      sunLight.position.set(16, 15, 6);
+      sunLight.intensity = 2.45;
+      const configs = [
+        { title: 'A · SH Off + IBL 0.00 (旧死黑对照)', shMode: 'off', shInt: 0.0, iblInt: 0.0 },
+        { title: 'B · SH9 + IBL 1.20 (L2 兼容档)', shMode: SH_MODES.SH9_IRRADIANCE, shInt: 1.0, iblInt: 1.20 },
+        { title: 'C · SH16 (默认) + IBL 1.20 (高清晰 GI)', shMode: SH_MODES.SH16_RADIANCE, shInt: 1.0, iblInt: 1.20 },
+      ];
+      const metrics = [];
+      for (let i = 0; i < 3; i += 1) {
+        const c = configs[i];
+        renderSplitPanel(i, 3, 0, 1, () => {
+          skyAndProbes.setShMode(c.shMode);
+          skyAndProbes.setShIntensity(c.shInt);
+          skyAndProbes.setIblIntensity(c.iblInt);
+        });
+        // 通过相机投影精确采样：建筑左阴影面 (-X)、建筑正亮面 (+Z)、前景光滑金属球中心 (R=0.08)
+        const shadowWallLuma = sampleWorldPointLuma(i, 3, -1.2, 1.65, -1.6);
+        const litWallLuma = sampleWorldPointLuma(i, 3, 0.2, 1.65, -0.4);
+        const metalLuma = sampleWorldPointLuma(i, 3, -1.35, 0.68, 1.68);
+        metrics.push({ ...c, shadowWallLuma, litWallLuma, metalLuma, cornerRatio: litWallLuma / Math.max(1, shadowWallLuma) });
+        addTag(Math.round(i * (vw / 3)) + 10, 12,
+          `<b>${c.title}</b><br>阴影墙亮度=<span class="${shadowWallLuma > 35 ? 'ok' : 'warn'}">${shadowWallLuma.toFixed(1)}</span> · 金属球=<span class="${metalLuma > 55 ? 'ok' : 'warn'}">${metalLuma.toFixed(1)}</span> · 拐角比=${(litWallLuma / Math.max(1, shadowWallLuma)).toFixed(2)}×`);
+      }
+      renderer.setScissorTest(false);
+      hudTitleEl.textContent = 'Shot 1 · FT_PBR 正交 GI 量化对比（SH Off vs SH9 vs SH16默认 + PMREM IBL 1.20）';
+      hudBodyEl.innerHTML =
+        `<div><b>PM-SH16-01/02 防双加</b>: legacyHemi=<span class="ok">${legacyHemi.intensity.toFixed(2)}</span> · SH 额外纹理槽=<span class="ok">0</span> · 总纹理槽=<span class="ok">${pbrAdapter.maxTextureSlotsUsed}/16</span></div>` +
+        `<div><b>gl.readPixels 阴影墙</b>: Off=<span class="warn">${metrics[0].shadowWallLuma.toFixed(1)}</span> → SH9=<span class="ok">${metrics[1].shadowWallLuma.toFixed(1)}</span> → SH16=<span class="ok">${metrics[2].shadowWallLuma.toFixed(1)}</span> (拐角比 ${metrics[2].cornerRatio.toFixed(2)}×)</div>` +
+        `<div><b>gl.readPixels 阴影金属球(R=0.10)</b>: IBL=0 → <span class="warn">${metrics[0].metalLuma.toFixed(1)}</span> vs PMREM IBL=1.20 → <span class="ok">${metrics[2].metalLuma.toFixed(1)}</span> (零死黑!)</div>`;
+      window.__v0640Verify = {
+        shotMode: 1, legacyHemiIntensity: legacyHemi.intensity,
+        maxTextureSlotsUsed: pbrAdapter.maxTextureSlotsUsed,
+        offShadowLuma: metrics[0].shadowWallLuma, sh9ShadowLuma: metrics[1].shadowWallLuma, sh16ShadowLuma: metrics[2].shadowWallLuma,
+        offMetalLuma: metrics[0].metalLuma, sh16MetalLuma: metrics[2].metalLuma, sh16CornerRatio: metrics[2].cornerRatio,
+        pmremBaked: skyAndProbes.pmremBaker.hasGpuTextures,
+      };
+    }
+
+    // ─── Shot 2：4 昼夜锚点 (06/12/18/00) + 室内 2 份 SH 探针盒 + FTEditor 实时面板 ───
+    if (shotMode === 2) {
+      const cells = [
+        { col: 0, row: 0, title: '06:00 黎明 · SH16 暖橙地平线', hour: 6.0, interior: 0.0 },
+        { col: 1, row: 0, title: '12:00 正午 · SH16 清朗蓝天 (IBL 1.20)', hour: 12.0, interior: 0.0 },
+        { col: 0, row: 1, title: '18:00 黄昏 · SH16 黄金时刻冷暖', hour: 18.0, interior: 0.0 },
+        { col: 1, row: 1, title: '00:00 深夜 + 室内 2-SH 暖灯探针盒', hour: 0.0, interior: 0.85 },
+      ];
+      // 左侧 960px 呈 2×2 四象限，右侧 320px 停靠 FTEditor RenderDebugInspectorPanel 零遮挡！
+      const renderW = Math.max(480, vw - 316);
+      for (const cell of cells) {
+        const cw = Math.floor(renderW / 2);
+        const ch = Math.floor(vh / 2);
+        const x = cell.col * cw;
+        const y = (1 - cell.row) * ch;
+        camera.aspect = cw / ch;
+        camera.updateProjectionMatrix();
+        renderer.setScissorTest(true);
+        renderer.setViewport(x, y, cw, ch);
+        renderer.setScissor(x, y, cw, ch);
+        applySunForHour(cell.hour);
+        skyAndProbes.setShMode(SH_MODES.SH16_RADIANCE);
+        skyAndProbes.setShIntensity(1.0);
+        skyAndProbes.setIblIntensity('auto');
+        skyAndProbes.setTimeOfDay(cell.hour);
+        skyAndProbes.setInteriorBlend(cell.interior);
+        renderer.render(scene, camera);
+        addTag(x + 10, (cell.row === 0 ? 10 : Math.floor(vh / 2) + 10),
+          `<b>${cell.title}</b> · PMREM=<span class="ok">${skyAndProbes.pmremBaker.activeSlot}</span> · IBL=<span class="ok">${skyAndProbes.getDiagnostics().iblIntensity.toFixed(2)}</span>`);
+      }
+      renderer.setScissorTest(false);
+      // 切回默认白天状态挂载右侧 FTEditor RenderDebugInspectorPanel
+      skyAndProbes.setTimeOfDay(11.0);
+      skyAndProbes.setInteriorBlend(0.0);
+      const debugPanel = createRenderDebugInspectorPanel({
+        scene, renderer, skyAndProbes, pbrAdapter, title: 'FTEditor · SH16 / IBL 实时调参',
+        initialState: { shMode: SH_MODES.SH16_RADIANCE, shIntensity: 1.0, iblIntensity: 1.20, sunIntensity: 2.15, hemiIntensity: 0.0 },
+      });
+      debugPanel.mount(document.body);
+      const panelEl = document.querySelector('[data-ft-render-debug="1"]');
+      if (panelEl) { panelEl.style.left = 'auto'; panelEl.style.right = '10px'; panelEl.style.top = '10px'; }
+
+      hudTitleEl.textContent = 'Shot 2 · 室外 4 锚点昼夜 SH16 + 室内 2 份(昼/夜)探针盒 + FTEditor 滑块';
+      hudBodyEl.innerHTML =
+        `<div><b>Ambient Probe</b>: 室外 4 锚点(768B) + 室内 2 份 day/night(384B) · 默认 <span class="ok">SH16_Radiance</span></div>` +
+        `<div><b>Reflection Probe</b>: Day/Night 双份常驻 PMREM · Console=<span class="ok">r.ShMode / r.ShIntensity / r.IblIntensity</span></div>`;
+      window.__v0640Verify = {
+        shotMode: 2, defaultShMode: skyAndProbes.getDiagnostics().shMode,
+        consoleShCheck: consoleRouter.exec('r.ShMode 16').ok,
+        consoleIblCheck: consoleRouter.exec('r.IblIntensity 1.20').ok,
+        pmremBaked: skyAndProbes.pmremBaker.hasGpuTextures,
+        debugPanelMounted: debugPanel.mounted,
+      };
+    }
+
+    // ─── Shot 3：120 帧动态时间轴（0..79: 24h 昼夜循环, 80..119: SH16/SH9/Off + IBL 热切） ───
+    let prevCenterLuma = null;
+    let maxAdjacentDelta = 0;
+    function stepMovieFrame(frameIdx) {
+      let hour = 11.0;
+      let mode = SH_MODES.SH16_RADIANCE;
+      let shInt = 1.0;
+      let iblInt = 'auto';
+      let phaseLabel = '24h 昼夜平滑过渡 (SH16 + 双份 PMREM)';
+      if (frameIdx < 80) {
+        hour = (6.0 + (frameIdx / 79) * 24.0) % 24.0;
+      } else if (frameIdx < 92) {
+        mode = SH_MODES.SH16_RADIANCE; iblInt = 1.20; phaseLabel = '热切展示 · SH16 (默认) + IBL 1.20';
+      } else if (frameIdx < 102) {
+        mode = SH_MODES.SH9_IRRADIANCE; iblInt = 1.20; phaseLabel = '热切展示 · SH9 (兼容档) + IBL 1.20';
+      } else if (frameIdx < 110) {
+        mode = 'off'; shInt = 0.0; iblInt = 0.0; phaseLabel = '热切展示 · SH Off + IBL 0.00 (旧死黑对照)';
+      } else {
+        mode = SH_MODES.SH16_RADIANCE; shInt = 1.0;
+        iblInt = 0.4 + ((frameIdx - 110) / 9) * 1.4;
+        phaseLabel = `热切恢复 · SH16 + 金属反射 IBL 扫描 (${iblInt.toFixed(2)})`;
+      }
+
+      applySunForHour(hour);
+      skyAndProbes.setTimeOfDay(hour);
+      skyAndProbes.setShMode(mode);
+      skyAndProbes.setShIntensity(shInt);
+      skyAndProbes.setIblIntensity(iblInt);
+      renderer.setViewport(0, 0, vw, vh);
+      renderer.setScissorTest(false);
+      renderer.render(scene, camera);
+
+      const shadowLuma = samplePixelLuma(0.32, 0.48);
+      const metalLuma = samplePixelLuma(0.46, 0.62);
+      if (frameIdx > 0 && frameIdx < 80 && prevCenterLuma !== null) {
+        const d = Math.abs(shadowLuma - prevCenterLuma);
+        if (d > maxAdjacentDelta) maxAdjacentDelta = d;
+      }
+      prevCenterLuma = shadowLuma;
+
+      const diag = skyAndProbes.getDiagnostics();
+      hudTitleEl.textContent = `Shot 3 · ${phaseLabel}`;
+      hudBodyEl.innerHTML =
+        `<div><b>Frame #${String(frameIdx + 1).padStart(3, '0')}/120</b> · Time=<span class="ok">${hour.toFixed(1)}h</span> · SH=<span class="ok">${diag.shMode}</span> · PMREM=<span class="ok">${diag.pmrem.activeSlot}</span> · IBL=<span class="ok">${diag.iblIntensity.toFixed(2)}</span></div>` +
+        `<div><b>阴影墙亮度</b>=<span class="ok">${shadowLuma.toFixed(1)}</span> · <b>金属球亮度</b>=<span class="ok">${metalLuma.toFixed(1)}</span> · 昼夜最大帧间跳变=<span class="ok">${maxAdjacentDelta.toFixed(1)}</span></div>`;
+
+      window.__v0640Verify = {
+        shotMode: 3, frameIdx, hour, shMode: diag.shMode, pmremSlot: diag.pmrem.activeSlot,
+        iblIntensity: diag.iblIntensity, shadowLuma, metalLuma, maxDiurnalAdjacentDelta: maxAdjacentDelta, phaseLabel,
+      };
+      return window.__v0640Verify;
+    }
+    window.__v0640StepMovieFrame = stepMovieFrame;
+
+    if (shotMode === 3) {
+      if (!isManual) {
+        let f = 0;
+        const loop = () => {
+          stepMovieFrame(f % 120);
+          f += 1;
+          requestAnimationFrame(loop);
+        };
+        requestAnimationFrame(loop);
+      } else {
+        stepMovieFrame(0);
+      }
+    }
+  </script>
+</body>
+</html>

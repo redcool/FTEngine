@@ -44,7 +44,7 @@ export function mountFtDevToolsDefault(options = {}) {
   const hasUnityScene = Boolean(options.threeScene || options.enableUnityWorkspace === true);
   let unityWorkspace = null;
   const statisticsOverlay = options.statisticsOverlay || createFtStatisticsOverlay({
-    title: options.statisticsTitle || 'FT Statistics · v0.6.3.0',
+    title: options.statisticsTitle || 'FT Statistics · v0.6.4.0',
     initialStatView: options.initialStatView || 'all',
     initialAutoCollapsed: options.initialAutoCollapsed ?? hasUnityScene,
     consoleRouter,
@@ -52,6 +52,9 @@ export function mountFtDevToolsDefault(options = {}) {
   });
   const renderInspector = options.renderDebugInspector || createRenderDebugInspectorPanel({
     pipeline: options.pipeline || null,
+    scene: options.threeScene || null,
+    skyAndProbes: options.skyAndProbes || null,
+    pbrAdapter: options.pbrAdapter || null,
     sunLight: options.sunLight || null,
     ambientLight: options.ambientLight || null,
     cameraRig: options.cameraRig || null,
@@ -327,6 +330,7 @@ export function mountFtDevToolsDefault(options = {}) {
   consoleRouter.bindTargets({
     statisticsOverlay,
     pbrAdapter,
+    skyAndProbes: options.skyAndProbes || options.pipeline?.skyAndProbes || null,
     pipeline: options.pipeline || null,
     cameraRig: options.cameraRig || null,
     physicsDebugger: options.physicsDebugger || (unityWorkspace ? {
@@ -351,7 +355,7 @@ export function mountFtDevToolsDefault(options = {}) {
 
   if (winObj) {
     winObj.__ftEditor = Object.freeze({
-      version: '0.6.3.0',
+      version: '0.6.4.0',
       mode: unityWorkspace ? 'unity_workspace_editor' : 'dev_resident_capsule',
       toggle,
       setDrawerOpen,

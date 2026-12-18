@@ -1,6 +1,8 @@
-// ThreeSkyAndProbeAdapter.js — 天空云与 IBL/SH 环境探针 Three.js 开箱即用适配层（FTEngine v0.1.0.0 Stage R1 深度对齐）。
-// 践行 8 号文档设计哲学：职责正交切块、命名见名知意、零 DOM 依赖、零开发期编辑器依赖；
-// 修复 Three.js WebGL2 GLSL3 穹顶着色器内置 attribute/uniform 对齐，并直连 EnvironmentProbeSystem.evaluateEnvironmentAt。
+// ThreeSkyAndProbeAdapter.js — 天空云 + 全局 Ambient Probe(SH16 默认 / SH9 热切) + 双份昼夜 PMREM Reflection Probe 真上屏适配器（FTEngine v0.6.4.0 · 决策 #89 · <= 380L）。
+// 严格落实 PM-SH16-01~04：
+//   1. 漫射 Ambient GI 默认走 SH16_Radiance（支持热切 SH9 / Off），零 GC 同步至 FT_PBR 共享 16×vec3 Uniform（0 额外纹理槽）；
+//   2. 镜面 Reflection Probe 由 PmremReflectionProbeBaker 启动烘焙昼/夜双份常驻 PMREM 并绑定 scene.environment（白天默认 intensity=1.20，4 轮 +0/+0）；
+//   3. bindToScene() 自动将旧 HemisphereLight 降权至 0（防双重叠加抬灰），可选 THREE.LightProbe 经精确基变换兜底未转 FT_PBR 材质。
 
 import {
   CLOUD_NOISE_TIERS,
@@ -10,7 +12,10 @@ import {
   buildProceduralCloudNoise3D,
   createProceduralSkyAndClouds,
 } from './ProceduralSkyAndClouds.js';
+import { SH_MODES } from './SphericalHarmonicsCore.js';
 import { createEnvironmentProbeSystem } from './EnvironmentProbeSystem.js';
+import { convertFtSh9ToThreeSphericalHarmonics3, createDiurnalAndInteriorShController } from './ShThreeBridgeAndPresets.js';
+import { PMREM_PROBE_DEFAULTS, createPmremReflectionProbeBaker } from './PmremReflectionProbeBaker.js';
 
 export const SKY_AND_PROBE_TEXTURE_UNITS = Object.freeze({
   CLOUD_NOISE_3D: 1,
@@ -19,7 +24,6 @@ export const SKY_AND_PROBE_TEXTURE_UNITS = Object.freeze({
   TOTAL: 4,
 });
 
-// 将纯 WebGL2 GLSL300 源码转为 Three.js ShaderMaterial(glslVersion: GLSL3) 100% 原生可编译版本（零重定义 #version、原生 position / modelViewMatrix / projectionMatrix）
 export const THREE_GLSL3_PROCEDURAL_SKY_VERT = GLSL300_PROCEDURAL_SKY_VERT
   .replace(/^\s*#version\s+300\s+es\s*\n?/m, '')
   .replace(/^\s*in\s+vec3\s+aPosition;\s*\n?/m, '')
@@ -33,22 +37,43 @@ export const THREE_GLSL3_PROCEDURAL_SKY_VERT = GLSL300_PROCEDURAL_SKY_VERT
 export const THREE_GLSL3_PROCEDURAL_SKY_FRAG = GLSL300_PROCEDURAL_SKY_FRAG
   .replace(/^\s*#version\s+300\s+es\s*\n?/m, '');
 
-/**
- * 一键创建天空散射、1-Tap 3D 远景云与统一 IBL+SH 环境探针的 Three.js 运行期适配器。
- */
+/** 一键创建天空散射、1-Tap 3D 云与真上屏 Ambient SH16/SH9 + 双份 PMREM IBL 反射探针适配器。 */
 export function createThreeSkyAndProbeAdapter({
   THREE = null,
   scene = null,
+  renderer = null,
+  pbrAdapter = null,
+  hemisphereLight = null,
   skyOptions = {},
   probeOptions = {},
   sphereFogSystem = null,
   cloudResolution = null,
   skyRadiusMeters = 420,
+  initialHour = 11.0,
+  initialShMode = SH_MODES.SH16_RADIANCE,
+  initialShIntensity = 1.0,
+  initialIblIntensity = PMREM_PROBE_DEFAULTS.DAY_IBL_INTENSITY,
+  enableThreeLightProbe = false,
+  hemisphereResidualScale = 0.0,
 } = {}) {
   const skySystem = createProceduralSkyAndClouds(skyOptions);
-  const probeSystem = createEnvironmentProbeSystem(probeOptions);
+  const probeSystem = createEnvironmentProbeSystem({ ...probeOptions, shMode: initialShMode });
+  const diurnalSh = createDiurnalAndInteriorShController(probeOptions);
+  const pmremBaker = createPmremReflectionProbeBaker({
+    THREE, renderer, scene,
+    resolution: probeOptions.pmremFaceSize || PMREM_PROBE_DEFAULTS.PC_ENV_RESOLUTION,
+    initialIblIntensity,
+  });
+
   const initialCloudRes = cloudResolution ?? skyOptions?.cloudNoiseResolution ?? CLOUD_NOISE_TIERS.PC_64;
   let cloudNoiseVolume = buildProceduralCloudNoise3D(initialCloudRes, { useCache: true });
+
+  let boundScene = scene || null;
+  let boundRenderer = renderer || null;
+  let boundPbrAdapter = pbrAdapter || null;
+  let boundHemiLight = hemisphereLight || null;
+  let boundThreeLightProbe = null;
+  let ownsThreeLightProbe = false;
 
   let skyMesh = null;
   let skyGeometry = null;
@@ -56,34 +81,33 @@ export function createThreeSkyAndProbeAdapter({
   let cloudTexture3D = null;
   let disposed = false;
   let elapsedCloudTime = 0;
+  let currentHour = Number.isFinite(Number(initialHour)) ? Number(initialHour) : 11.0;
+  let currentInteriorBlend = 0.0;
+  let currentShMode = initialShMode;
+  let currentShIntensity = Number.isFinite(Number(initialShIntensity)) ? Number(initialShIntensity) : 1.0;
+  let manualIblOverride = null;
+  let appliedIblIntensity = Number.isFinite(Number(initialIblIntensity)) ? Number(initialIblIntensity) : PMREM_PROBE_DEFAULTS.DAY_IBL_INTENSITY;
   let lastHorizonColor = [0.68, 0.78, 0.88];
   let lastEvaluatedProbe = null;
+  let lastDiurnalSnapshot = diurnalSh.evaluateInto(currentHour, currentInteriorBlend);
 
   const initUniforms = typeof skySystem.getShaderUniforms === 'function' ? skySystem.getShaderUniforms() : null;
 
-  // 若传入 Three.js 命名空间，立即装配开箱即用的穹顶网格与 3D 云噪声纹理（对齐 GLSL3 与全部 uniform）
   if (THREE && typeof THREE.SphereGeometry === 'function') {
     if (typeof THREE.Data3DTexture === 'function') {
       const res = cloudNoiseVolume.resolution;
       cloudTexture3D = new THREE.Data3DTexture(cloudNoiseVolume.data, res, res, res);
-      cloudTexture3D.format = THREE.RGBAFormat;
-      cloudTexture3D.type = THREE.UnsignedByteType;
-      cloudTexture3D.minFilter = THREE.LinearFilter;
-      cloudTexture3D.magFilter = THREE.LinearFilter;
-      cloudTexture3D.wrapS = THREE.RepeatWrapping;
-      cloudTexture3D.wrapT = THREE.RepeatWrapping;
-      cloudTexture3D.wrapR = THREE.RepeatWrapping;
+      cloudTexture3D.format = THREE.RGBAFormat; cloudTexture3D.type = THREE.UnsignedByteType;
+      cloudTexture3D.minFilter = THREE.LinearFilter; cloudTexture3D.magFilter = THREE.LinearFilter;
+      cloudTexture3D.wrapS = THREE.RepeatWrapping; cloudTexture3D.wrapT = THREE.RepeatWrapping; cloudTexture3D.wrapR = THREE.RepeatWrapping;
       cloudTexture3D.needsUpdate = true;
     }
-
     skyGeometry = new THREE.SphereGeometry(skyRadiusMeters, 32, 16);
     if (typeof THREE.ShaderMaterial === 'function' || typeof THREE.RawShaderMaterial === 'function') {
       const MatCtor = THREE.ShaderMaterial || THREE.RawShaderMaterial;
       const matOpts = {
-        vertexShader: THREE_GLSL3_PROCEDURAL_SKY_VERT,
-        fragmentShader: THREE_GLSL3_PROCEDURAL_SKY_FRAG,
-        side: THREE.BackSide,
-        depthWrite: false,
+        vertexShader: THREE_GLSL3_PROCEDURAL_SKY_VERT, fragmentShader: THREE_GLSL3_PROCEDURAL_SKY_FRAG,
+        side: THREE.BackSide, depthWrite: false,
         uniforms: {
           uCloudNoise3D: { value: cloudTexture3D },
           uSunDir: { value: initUniforms?.uSunDir ? [...initUniforms.uSunDir] : [0.35, 0.75, 0.55] },
@@ -99,123 +123,187 @@ export function createThreeSkyAndProbeAdapter({
           uCloudMinColor: { value: initUniforms?.uCloudMinColor ? [...initUniforms.uCloudMinColor] : [0.36, 0.44, 0.56] },
         },
       };
-      if (THREE.GLSL3) {
-        matOpts.glslVersion = THREE.GLSL3;
-      }
+      if (THREE.GLSL3) matOpts.glslVersion = THREE.GLSL3;
       skyMaterial = new MatCtor(matOpts);
     }
     if (typeof THREE.Mesh === 'function' && skyMaterial) {
       skyMesh = new THREE.Mesh(skyGeometry, skyMaterial);
-      skyMesh.name = 'FtProceduralSkyDome';
-      skyMesh.frustumCulled = false;
-      skyMesh.renderOrder = -1000;
-      if (scene && typeof scene.add === 'function') {
-        scene.add(skyMesh);
-      }
+      skyMesh.name = 'FtProceduralSkyDome'; skyMesh.frustumCulled = false; skyMesh.renderOrder = -1000;
+      if (boundScene?.add) boundScene.add(skyMesh);
     }
   }
 
-  function update(deltaSeconds = 1 / 60, {
-    cameraPosition = [0, 2, 0],
-    playerPosition = [0, 1, 0],
-    normal = [0, 1, 0],
-    viewDir = [0, 0.3, 1],
-    roughness = 0.4,
-    sunDirection = null,
-    cloudCoverage = null,
-    isInterior = false,
+  function applyIblToTargets(nextIntensity) {
+    appliedIblIntensity = Math.max(0, Math.min(2.5, Number(nextIntensity) || 0));
+    pmremBaker.setIblIntensity(appliedIblIntensity);
+    // PM-SH16-04：避免 scene.environmentIntensity 与 uFtIblIntensity 重复连乘；若场景原生支持 environmentIntensity 则由 scene 驱动、uFtIblIntensity 保持 1.0，否则由 uFtIblIntensity 跨版本兜底！
+    const hasSceneEnvIntensity = Boolean(boundScene && 'environmentIntensity' in boundScene);
+    if (hasSceneEnvIntensity) boundScene.environmentIntensity = appliedIblIntensity;
+    if (boundPbrAdapter && typeof boundPbrAdapter.setIblIntensity === 'function') {
+      boundPbrAdapter.setIblIntensity(hasSceneEnvIntensity ? 1.0 : appliedIblIntensity);
+    }
+    return appliedIblIntensity;
+  }
+
+  function pushAmbientAndReflectionState() {
+    lastDiurnalSnapshot = diurnalSh.evaluateInto(currentHour, currentInteriorBlend);
+    if (boundPbrAdapter && typeof boundPbrAdapter.setAmbientSh === 'function') {
+      boundPbrAdapter.setAmbientSh({
+        sh9: lastDiurnalSnapshot.sh9,
+        sh16: lastDiurnalSnapshot.sh16,
+        mode: currentShMode,
+        intensity: currentShIntensity,
+        enabled: true,
+      });
+    }
+    if (boundThreeLightProbe?.sh) {
+      convertFtSh9ToThreeSphericalHarmonics3(lastDiurnalSnapshot.sh9, boundThreeLightProbe.sh);
+      boundThreeLightProbe.intensity = String(currentShMode).toLowerCase() === 'off' ? 0.0 : currentShIntensity;
+    }
+    const targetIbl = manualIblOverride !== null ? manualIblOverride : lastDiurnalSnapshot.recommendedIblIntensity;
+    pmremBaker.syncWithDiurnal({ nightFactor: lastDiurnalSnapshot.nightFactor, recommendedIblIntensity: targetIbl });
+    applyIblToTargets(targetIbl);
+    return lastDiurnalSnapshot;
+  }
+
+  /**
+   * 3 行代码一键把 SH16(默认)/SH9 Ambient Probe + 双份 PMREM Reflection Probe 绑定到 Three.js 场景与 FT_PBR。
+   */
+  function bindToScene({
+    renderer: r = boundRenderer,
+    scene: s = boundScene,
+    pbrAdapter: pbr = boundPbrAdapter,
+    hemisphereLight: hemi = boundHemiLight,
+    hemisphereResidualScale: hemiScale = hemisphereResidualScale,
+    enableThreeLightProbe: useLightProbe = enableThreeLightProbe,
+    threeLightProbe = null,
   } = {}) {
     if (disposed) return null;
+    if (r) boundRenderer = r;
+    if (s) boundScene = s;
+    if (pbr) boundPbrAdapter = pbr;
+    if (hemi) boundHemiLight = hemi;
 
+    // PM-SH16-02：自动将旧 HemisphereLight 降权（默认 0），严防与 SH16/SH9 双重叠加抬灰！
+    if (boundHemiLight && typeof boundHemiLight.intensity === 'number') {
+      const clampedScale = Math.max(0, Math.min(1, Number(hemiScale) || 0));
+      boundHemiLight.intensity *= clampedScale;
+    }
+
+    if (threeLightProbe) {
+      boundThreeLightProbe = threeLightProbe;
+      ownsThreeLightProbe = false;
+    } else if (useLightProbe && THREE?.LightProbe && boundScene && !boundThreeLightProbe) {
+      boundThreeLightProbe = new THREE.LightProbe();
+      boundThreeLightProbe.name = 'FtAmbientLightProbeFallback';
+      boundScene.add?.(boundThreeLightProbe);
+      ownsThreeLightProbe = true;
+    }
+
+    const bakeResult = pmremBaker.bakeDualProbes(boundRenderer, boundScene);
+    pushAmbientAndReflectionState();
+    return {
+      bakeResult,
+      shMode: currentShMode,
+      shIntensity: currentShIntensity,
+      iblIntensity: appliedIblIntensity,
+      hasThreeLightProbe: Boolean(boundThreeLightProbe),
+      hemisphereIntensityAfterBind: boundHemiLight ? boundHemiLight.intensity : null,
+    };
+  }
+
+  function setTimeOfDay(hour) {
+    if (Number.isFinite(Number(hour))) currentHour = ((Number(hour) % 24) + 24) % 24;
+    return pushAmbientAndReflectionState();
+  }
+
+  function setInteriorBlend(blend) {
+    currentInteriorBlend = Math.max(0, Math.min(1, Number(blend) || 0));
+    return pushAmbientAndReflectionState();
+  }
+
+  function setShMode(mode) {
+    const s = String(mode ?? '16').trim().toLowerCase();
+    currentShMode = (s === 'off' || s === 'none' || s === '-1') ? 'off'
+      : (s === '9' || s === 'sh9' || s === '0' || s === 'sh9_irradiance') ? SH_MODES.SH9_IRRADIANCE
+      : SH_MODES.SH16_RADIANCE;
+    if (currentShMode !== 'off' && typeof probeSystem.setShMode === 'function') probeSystem.setShMode(currentShMode);
+    pushAmbientAndReflectionState();
+    return currentShMode;
+  }
+
+  function setShIntensity(val) {
+    currentShIntensity = Math.max(0, Math.min(2.5, Number(val)));
+    if (!Number.isFinite(currentShIntensity)) currentShIntensity = 1.0;
+    pushAmbientAndReflectionState();
+    return currentShIntensity;
+  }
+
+  function setIblIntensity(val) {
+    if (val === null || val === undefined || val === 'auto') {
+      manualIblOverride = null;
+      pushAmbientAndReflectionState();
+      return appliedIblIntensity;
+    }
+    const clamped = Math.max(0, Math.min(2.5, Number(val)));
+    manualIblOverride = Number.isFinite(clamped) ? clamped : PMREM_PROBE_DEFAULTS.DAY_IBL_INTENSITY;
+    return applyIblToTargets(manualIblOverride);
+  }
+
+  function update(deltaSeconds = 1 / 60, {
+    cameraPosition = [0, 2, 0], playerPosition = [0, 1, 0], normal = [0, 1, 0], viewDir = [0, 0.3, 1],
+    roughness = 0.4, sunDirection = null, cloudCoverage = null, isInterior = false, hour = null, interiorBlend = null,
+  } = {}) {
+    if (disposed) return null;
     const dt = Math.max(0, Number(deltaSeconds) || 0);
     elapsedCloudTime += dt;
+    if (sunDirection && typeof skySystem.setSunDirection === 'function') skySystem.setSunDirection(sunDirection);
+    if (Number.isFinite(Number(cloudCoverage)) && typeof skySystem.setCloudParams === 'function') skySystem.setCloudParams({ coverage: Number(cloudCoverage) });
 
-    if (sunDirection && typeof skySystem.setSunDirection === 'function') {
-      skySystem.setSunDirection(sunDirection);
-    }
-    if (Number.isFinite(Number(cloudCoverage)) && typeof skySystem.setCloudParams === 'function') {
-      skySystem.setCloudParams({ coverage: Number(cloudCoverage) });
-    }
-
-    const skyState = typeof skySystem.update === 'function'
-      ? skySystem.update(dt)
-      : (typeof skySystem.getDiagnostics === 'function' ? skySystem.getDiagnostics() : {});
-
-    // 穹顶紧随相机平移，杜绝远距离穿出天空球
-    if (skyMesh && skyMesh.position) {
+    const skyState = typeof skySystem.update === 'function' ? skySystem.update(dt) : (skySystem.getDiagnostics?.() || {});
+    if (skyMesh?.position) {
       skyMesh.position.x = cameraPosition[0] || 0;
       skyMesh.position.y = cameraPosition[1] || 0;
       skyMesh.position.z = cameraPosition[2] || 0;
     }
-
     if (skyState?.horizonColor) {
       lastHorizonColor = [...skyState.horizonColor];
-      if (sphereFogSystem && typeof sphereFogSystem.syncHorizonColor === 'function') {
-        sphereFogSystem.syncHorizonColor(lastHorizonColor);
-      }
+      sphereFogSystem?.syncHorizonColor?.(lastHorizonColor);
     }
-
     if (skyMaterial?.uniforms) {
-      const latestUniforms = typeof skySystem.getShaderUniforms === 'function' ? skySystem.getShaderUniforms() : null;
+      const latestUniforms = skySystem.getShaderUniforms?.() || null;
       if (latestUniforms) {
         for (const [k, v] of Object.entries(latestUniforms)) {
           const slot = skyMaterial.uniforms[k];
           if (!slot) continue;
           if (Array.isArray(v) && Array.isArray(slot.value) && slot.value.length === v.length) {
-            // 原地写入避免每帧分配新数组（零 GC）
             for (let i = 0; i < v.length; i += 1) slot.value[i] = v[i];
-          } else {
-            slot.value = Array.isArray(v) ? [...v] : v;
-          }
-        }
-      } else {
-        if (sunDirection && skyMaterial.uniforms.uSunDir) {
-          if (Array.isArray(skyMaterial.uniforms.uSunDir.value) && skyMaterial.uniforms.uSunDir.value.length >= 3) {
-            skyMaterial.uniforms.uSunDir.value[0] = sunDirection[0];
-            skyMaterial.uniforms.uSunDir.value[1] = sunDirection[1];
-            skyMaterial.uniforms.uSunDir.value[2] = sunDirection[2];
-          } else {
-            skyMaterial.uniforms.uSunDir.value = [...sunDirection];
-          }
-        }
-        if (skyMaterial.uniforms.uCloudScroll && Array.isArray(skyMaterial.uniforms.uCloudScroll.value)) {
-          skyMaterial.uniforms.uCloudScroll.value[0] = elapsedCloudTime * 0.015;
-          skyMaterial.uniforms.uCloudScroll.value[2] = elapsedCloudTime * 0.008;
+          } else slot.value = Array.isArray(v) ? [...v] : v;
         }
       }
     }
 
-    // 精确调用 EnvironmentProbeSystem.evaluateEnvironmentAt（不再调用不存在的 evaluateAtPosition）
-    const worldPos = Array.isArray(playerPosition)
-      ? playerPosition
-      : [playerPosition?.x || 0, playerPosition?.y || 1, playerPosition?.z || 0];
-    lastEvaluatedProbe = typeof probeSystem.evaluateEnvironmentAt === 'function'
-      ? probeSystem.evaluateEnvironmentAt({
-        worldPos,
-        normal,
-        viewDir,
-        roughness,
-        lanternBoost: isInterior ? 0.35 : 0.0,
-      })
-      : null;
+    if (hour !== null && hour !== undefined && Number.isFinite(Number(hour))) currentHour = ((Number(hour) % 24) + 24) % 24;
+    if (interiorBlend !== null && interiorBlend !== undefined) currentInteriorBlend = Math.max(0, Math.min(1, Number(interiorBlend) || 0));
+    else if (isInterior && currentInteriorBlend === 0) currentInteriorBlend = 1.0;
+
+    pushAmbientAndReflectionState();
+
+    const worldPos = Array.isArray(playerPosition) ? playerPosition : [playerPosition?.x || 0, playerPosition?.y || 1, playerPosition?.z || 0];
+    lastEvaluatedProbe = probeSystem.evaluateEnvironmentAt?.({ worldPos, normal, viewDir, roughness, lanternBoost: isInterior ? 0.35 : 0.0 }) || null;
 
     return {
-      skyState,
-      horizonColor: lastHorizonColor,
-      probeBlend: lastEvaluatedProbe,
+      skyState, horizonColor: lastHorizonColor, probeBlend: lastEvaluatedProbe,
+      diurnalSh: lastDiurnalSnapshot, shMode: currentShMode, iblIntensity: appliedIblIntensity,
       textureUnitsUsed: SKY_AND_PROBE_TEXTURE_UNITS.TOTAL,
     };
   }
 
   function applyOriginShift(dx, dy, dz) {
     if (disposed) return;
-    if (typeof skySystem.applyOriginShift === 'function') skySystem.applyOriginShift(dx, dy, dz);
-    if (typeof probeSystem.applyOriginShift === 'function') probeSystem.applyOriginShift(dx, dy, dz);
-    if (skyMesh && skyMesh.position) {
-      skyMesh.position.x += dx;
-      skyMesh.position.y += dy;
-      skyMesh.position.z += dz;
-    }
+    skySystem.applyOriginShift?.(dx, dy, dz);
+    probeSystem.applyOriginShift?.(dx, dy, dz);
+    if (skyMesh?.position) { skyMesh.position.x += dx; skyMesh.position.y += dy; skyMesh.position.z += dz; }
   }
 
   function setCloudResolution(nextRes) {
@@ -227,77 +315,57 @@ export function createThreeSkyAndProbeAdapter({
       const prevTex = cloudTexture3D;
       const res = cloudNoiseVolume.resolution;
       cloudTexture3D = new THREE.Data3DTexture(cloudNoiseVolume.data, res, res, res);
-      cloudTexture3D.format = THREE.RGBAFormat;
-      cloudTexture3D.type = THREE.UnsignedByteType;
-      cloudTexture3D.minFilter = THREE.LinearFilter;
-      cloudTexture3D.magFilter = THREE.LinearFilter;
-      cloudTexture3D.wrapS = THREE.RepeatWrapping;
-      cloudTexture3D.wrapT = THREE.RepeatWrapping;
-      cloudTexture3D.wrapR = THREE.RepeatWrapping;
+      cloudTexture3D.format = THREE.RGBAFormat; cloudTexture3D.type = THREE.UnsignedByteType;
+      cloudTexture3D.minFilter = THREE.LinearFilter; cloudTexture3D.magFilter = THREE.LinearFilter;
+      cloudTexture3D.wrapS = THREE.RepeatWrapping; cloudTexture3D.wrapT = THREE.RepeatWrapping; cloudTexture3D.wrapR = THREE.RepeatWrapping;
       cloudTexture3D.needsUpdate = true;
       if (skyMaterial?.uniforms?.uCloudNoise3D) skyMaterial.uniforms.uCloudNoise3D.value = cloudTexture3D;
-      if (prevTex && typeof prevTex.dispose === 'function') prevTex.dispose();
+      prevTex?.dispose?.();
     }
     return cloudNoiseVolume.resolution;
   }
 
-  function setShMode(mode) {
-    if (typeof probeSystem.setShMode === 'function') {
-      return probeSystem.setShMode(mode);
-    }
-    return mode;
-  }
-
   function getMemoryBytes() {
     const cloudBytes = cloudNoiseVolume?.data?.byteLength || 0;
-    const probeDiag = typeof probeSystem.getDiagnostics === 'function' ? probeSystem.getDiagnostics() : null;
+    const probeDiag = probeSystem.getDiagnostics?.() || null;
     const probeBytes = probeDiag ? (probeDiag.pmremMemBytes ?? probeDiag.vramBytes ?? 0) : 0;
-    return cloudBytes + probeBytes;
+    return cloudBytes + probeBytes + diurnalSh.getMemoryBytes() + pmremBaker.getEstimatedVramBytes();
   }
 
   function getDiagnostics() {
     return {
-      adapterName: 'ThreeSkyAndProbeAdapter',
-      textureUnitsUsed: SKY_AND_PROBE_TEXTURE_UNITS.TOTAL,
-      cloudNoiseResolution: cloudNoiseVolume.resolution,
-      hasThreeMesh: Boolean(skyMesh),
+      adapterName: 'ThreeSkyAndProbeAdapter', textureUnitsUsed: SKY_AND_PROBE_TEXTURE_UNITS.TOTAL,
+      cloudNoiseResolution: cloudNoiseVolume.resolution, hasThreeMesh: Boolean(skyMesh),
       hasGlsl3AlignedUniforms: Boolean(!skyMaterial || (skyMaterial.uniforms?.uSunDir && skyMaterial.uniforms?.uCloudDomeScale && skyMaterial.uniforms?.uCloudScroll)),
-      horizonColor: [...lastHorizonColor],
-      probeSummary: typeof probeSystem.getDiagnostics === 'function' ? probeSystem.getDiagnostics() : null,
-      lastEvaluatedProbe,
-      memoryBytes: getMemoryBytes(),
-      disposed,
+      horizonColor: [...lastHorizonColor], shMode: currentShMode, shIntensity: currentShIntensity,
+      iblIntensity: appliedIblIntensity, hour: currentHour, interiorBlend: currentInteriorBlend,
+      pmrem: pmremBaker.getDiagnostics(), probeSummary: probeSystem.getDiagnostics?.() || null,
+      lastEvaluatedProbe, memoryBytes: getMemoryBytes(), disposed,
     };
   }
 
   function dispose() {
     if (disposed) return;
-    if (skyMesh && scene && typeof scene.remove === 'function') scene.remove(skyMesh);
-    if (skyGeometry && typeof skyGeometry.dispose === 'function') skyGeometry.dispose();
-    if (skyMaterial && typeof skyMaterial.dispose === 'function') skyMaterial.dispose();
-    if (cloudTexture3D && typeof cloudTexture3D.dispose === 'function') cloudTexture3D.dispose();
-    if (typeof probeSystem.dispose === 'function') probeSystem.dispose();
-    if (typeof skySystem.dispose === 'function') skySystem.dispose();
-    skyMesh = null;
-    skyGeometry = null;
-    skyMaterial = null;
-    cloudTexture3D = null;
+    if (skyMesh && boundScene?.remove) boundScene.remove(skyMesh);
+    if (ownsThreeLightProbe && boundThreeLightProbe && boundScene?.remove) boundScene.remove(boundThreeLightProbe);
+    skyGeometry?.dispose?.(); skyMaterial?.dispose?.(); cloudTexture3D?.dispose?.();
+    pmremBaker.dispose(); probeSystem.dispose?.(); skySystem.dispose?.();
+    skyMesh = null; skyGeometry = null; skyMaterial = null; cloudTexture3D = null;
+    boundThreeLightProbe = null; boundPbrAdapter = null; boundHemiLight = null;
     disposed = true;
   }
 
+  if (boundPbrAdapter || boundRenderer) {
+    bindToScene({ renderer: boundRenderer, scene: boundScene, pbrAdapter: boundPbrAdapter, hemisphereLight: boundHemiLight, enableThreeLightProbe, hemisphereResidualScale });
+  }
+
   return {
-    skySystem,
-    probeSystem,
+    skySystem, probeSystem, diurnalSh, pmremBaker,
     get cloudNoiseVolume() { return cloudNoiseVolume; },
     get skyMesh() { return skyMesh; },
     get skyMaterial() { return skyMaterial; },
     getTextureUnitCount: () => SKY_AND_PROBE_TEXTURE_UNITS.TOTAL,
-    setCloudResolution,
-    setShMode,
-    update,
-    applyOriginShift,
-    getMemoryBytes,
-    getDiagnostics,
-    dispose,
+    bindToScene, setCloudResolution, setTimeOfDay, setInteriorBlend, setShMode, setShIntensity, setIblIntensity,
+    update, applyOriginShift, getMemoryBytes, getDiagnostics, dispose,
   };
 }

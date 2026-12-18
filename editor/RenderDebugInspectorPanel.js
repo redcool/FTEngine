@@ -11,6 +11,9 @@ export const DEFAULT_RENDER_DEBUG_STATE = Object.freeze({
   // 场景 & 光照
   sunIntensity: 1.5,
   hemiIntensity: 0.9,
+  shMode: 'SH16_Radiance',
+  shIntensity: 1.0,
+  iblIntensity: 1.20,
   shadowsEnabled: true,
   shadowBias: -0.0005,
   fogEnabled: true,
@@ -65,6 +68,8 @@ export function createRenderDebugInspectorPanel({
   renderDebugBridge = null,
   scene = null,
   renderer = null,
+  skyAndProbes = null,
+  pbrAdapter = null,
   title = 'FTEditor · 实时渲染调参',
   initialState = {},
   visible: initialVisible = true,
@@ -92,10 +97,24 @@ export function createRenderDebugInspectorPanel({
     const targetScene = scene || bridge.scene || null;
     const sunLight = bridge.sunLight || null;
     const hemiLight = bridge.hemiLight || null;
+    const skyTarget = skyAndProbes || bridge.skyAndProbes || pipe?.skyAndProbes || null;
+    const pbrTarget = pbrAdapter || bridge.pbrAdapter || null;
 
     if (key === 'sunIntensity' && sunLight) sunLight.intensity = val;
     else if (key === 'hemiIntensity' && hemiLight) hemiLight.intensity = val;
-    else if (key === 'shadowsEnabled') {
+    else if (key === 'shMode') {
+      if (skyTarget?.setShMode) skyTarget.setShMode(val);
+      else pbrTarget?.setShMode?.(val);
+    } else if (key === 'shIntensity') {
+      if (skyTarget?.setShIntensity) skyTarget.setShIntensity(val);
+      else pbrTarget?.setShIntensity?.(val);
+    } else if (key === 'iblIntensity') {
+      if (skyTarget?.setIblIntensity) skyTarget.setIblIntensity(val);
+      else {
+        if (targetScene && 'environmentIntensity' in targetScene) targetScene.environmentIntensity = val;
+        else pbrTarget?.setIblIntensity?.(val);
+      }
+    } else if (key === 'shadowsEnabled') {
       if (targetRenderer?.shadowMap) targetRenderer.shadowMap.enabled = Boolean(val);
       if (sunLight) sunLight.castShadow = Boolean(val);
     } else if (key === 'shadowBias' && sunLight?.shadow) {
@@ -149,6 +168,10 @@ export function createRenderDebugInspectorPanel({
     let val = rawValue;
     if (typeof state[key] === 'boolean') val = Boolean(rawValue);
     else if (key === 'qualityTier') val = String(rawValue || 'high').toLowerCase();
+    else if (key === 'shMode') {
+      const s = String(rawValue ?? '16').trim().toLowerCase();
+      val = (s === 'off' || s === 'none' || s === '-1') ? 'off' : (s === '9' || s === 'sh9' || s === 'sh9_irradiance') ? 'SH9_Irradiance' : 'SH16_Radiance';
+    } else if (key === 'shIntensity' || key === 'iblIntensity') val = clampNum(rawValue, 0, 2.5, state[key]);
     else if (key === 'cloudResolution') val = Number(rawValue) >= 64 ? 64 : 32;
     else if (key === 'msaaSamples') val = Number(rawValue) >= 4 ? 4 : 0;
     else if (key === 'drsScale') val = clampNum(rawValue, 0.5, 1.0, state.drsScale);
@@ -246,9 +269,25 @@ export function createRenderDebugInspectorPanel({
       bodyEl.appendChild(row);
     };
 
-    addSection('场景 & 光照 / 天空云');
+    addSection('场景 & 光照 / SH16+IBL / 天空云');
+    const shRow = document.createElement('div');
+    Object.assign(shRow.style, { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' });
+    const shLab = document.createElement('span'); shLab.textContent = 'Ambient SH 模式'; shLab.style.minWidth = '96px';
+    const shSel = document.createElement('select');
+    shSel.title = '切换 Ambient Probe 球谐阶数：SH16（默认，高频立体）/ SH9 / Off（AB 对比）';
+    Object.assign(shSel.style, { flex: '1', background: '#0f172a', color: '#e2e8f0', border: '1px solid rgba(56,189,248,0.4)', borderRadius: '4px', fontSize: '11px', padding: '2px 4px' });
+    for (const [valOpt, txt] of [['SH16_Radiance', 'SH16 (默认)'], ['SH9_Irradiance', 'SH9 (兼容)'], ['off', 'Off (关对比)']]) {
+      const o = document.createElement('option'); o.value = valOpt; o.textContent = txt; shSel.appendChild(o);
+    }
+    shSel.value = state.shMode;
+    shSel.addEventListener('change', () => setParam('shMode', shSel.value));
+    controlUpdaters.set('shMode', (v) => { shSel.value = String(v); });
+    shRow.append(shLab, shSel);
+    bodyEl.appendChild(shRow);
+    addRange('shIntensity', 'SH 漫射 GI 强度', 0, 2.5, 0.05);
+    addRange('iblIntensity', 'IBL 镜面反射亮度', 0, 2.5, 0.05);
     addRange('sunIntensity', '太阳光强度', 0, 3.5, 0.05);
-    addRange('hemiIntensity', '半球环境光', 0, 2.5, 0.05);
+    addRange('hemiIntensity', '半球环境光(旧)', 0, 2.5, 0.05);
     addToggle('shadowsEnabled', '软阴影 ShadowMap');
     addToggle('fogEnabled', '大气雾效 Fog');
     addRange('cloudIntensity', '64³ 柔云浓度', 0, 1.8, 0.05);
