@@ -192,9 +192,9 @@ test('D91-03 (模块B): MSAA 4x 同步 resolveDepthBuffer + 对称配对接触 G
 
 test('D91-04 (模块C): v0.6.5.0 版本对齐 + 全部新增/改动文件 <=450L 与 R8 0 空 catch 守门', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.6.5.0');
-  assert.equal(PIPELINE_VERSION, '0.6.5.0');
-  assert.equal(FT_GRAPHICS_VERSION, '0.6.5.0');
+  assert.match(pkg.version, /^0\.6\.5\.\d+$/);
+  assert.equal(PIPELINE_VERSION, pkg.version);
+  assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 
   const caps = [
     ['editor/InstancedPickProxyHelper.js', 210],

@@ -6,6 +6,7 @@
 //   4. 纹理槽硬账本 <= 16：超限显式抛错/鸣警，绝不静默丢贴图。
 
 import { clamp01, clampScalar, sanitizeFinite } from '../../core/NumericGuards.js';
+import { GLSL300_COMMON_IGN_SNIPPET } from '../common/ShaderLibTools.js';
 import { SH_MODES } from '../sky/SphericalHarmonicsCore.js';
 import { writeShCoeffsToVec3Array16 } from '../sky/ShThreeBridgeAndPresets.js';
 import {
@@ -112,6 +113,13 @@ function createFtPbrUniformSet(options = {}, sharedShUniforms = null) {
   };
 }
 
+function buildSafeFtPbrFragDecl(existingFrag) {
+  let decl = FT_PBR_UNIFIED_FRAG_DECL;
+  if (existingFrag.includes('uFtDitherOpacity')) decl = decl.replace(/^\s*uniform\s+float\s+uFtDitherOpacity\s*;\s*$/gm, '');
+  if (existingFrag.includes('uFtDitherMinOpacity')) decl = decl.replace(/^\s*uniform\s+float\s+uFtDitherMinOpacity\s*;\s*$/gm, '');
+  if (existingFrag.includes('ftIgnNoise')) decl = decl.replace(GLSL300_COMMON_IGN_SNIPPET, '');
+  return decl;
+}
 const NON_PBR_UTILITY_MATERIAL_TYPES = new Set([
   'LineBasicMaterial', 'LineDashedMaterial', 'PointsMaterial', 'SpriteMaterial',
   'MeshBasicMaterial', 'MeshDepthMaterial', 'MeshDistanceMaterial',
@@ -191,13 +199,21 @@ export function upgradeMaterialToFtPbr(sourceMaterial, options = {}) {
   const safePrevKey = prevCacheKey ? prevCacheKey.replace(/[^a-zA-Z0-9_:-]/g, '_') : 'raw';
 
   const uniforms = createFtPbrUniformSet({ ...options, noBloom, isDoubleSided }, options.sharedAmbientShUniforms || null);
-  const programKey = `ft_pbr_v0640_prev_${safePrevKey}_lay_${ftatLayout}_b${blendSlotBudget}_p_${animPrecision}_sk_${socketKind}_${isDoubleSided ? 'ds' : 'fs'}_${noBloom ? 'nb' : 'bl'}_${options.brdfTier === 'ggx' ? 'ggx' : 'min'}`;
+  const ditherU = ud.ftIgnDither?.injected ? ud.ftIgnDither.uniforms : null;
+  if (ditherU?.uFtDitherOpacity) {
+    uniforms.uFtDitherOpacity = ditherU.uFtDitherOpacity;
+    if (options.ditherOpacity !== undefined) uniforms.uFtDitherOpacity.value = clamp01(sanitizeFinite(options.ditherOpacity, 1.0));
+  }
+  if (ditherU?.uFtDitherMinOpacity) {
+    uniforms.uFtDitherMinOpacity = ditherU.uFtDitherMinOpacity;
+    if (options.ditherMinOpacity !== undefined) uniforms.uFtDitherMinOpacity.value = clamp01(sanitizeFinite(options.ditherMinOpacity, 0.08));
+  }
+  const programKey = `ft_pbr_v0651_prev_${safePrevKey}_lay_${ftatLayout}_b${blendSlotBudget}_p_${animPrecision}_sk_${socketKind}_${isDoubleSided ? 'ds' : 'fs'}_${noBloom ? 'nb' : 'bl'}_${options.brdfTier === 'ggx' ? 'ggx' : 'min'}`;
 
   pbrMat.onBeforeCompile = (shader, rendererRef) => {
     if (prevAnimHook) prevAnimHook.call(pbrMat, shader, rendererRef);
     shader.uniforms = shader.uniforms || {};
     for (const [k, u] of Object.entries(uniforms)) shader.uniforms[k] = u;
-
     if (typeof shader.vertexShader === 'string' && !shader.vertexShader.includes('vFtWorldNormal')) {
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>\n${FT_PBR_UNIFIED_VERT_DECL}`)
@@ -205,7 +221,7 @@ export function upgradeMaterialToFtPbr(sourceMaterial, options = {}) {
     }
     if (typeof shader.fragmentShader === 'string' && !shader.fragmentShader.includes('uFtRainWetness')) {
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\n${FT_PBR_UNIFIED_FRAG_DECL}`)
+        .replace('#include <common>', `#include <common>\n${buildSafeFtPbrFragDecl(shader.fragmentShader)}`)
         .replace('#include <normal_fragment_begin>', FT_PBR_UNIFIED_FRAG_NORMAL_PATCH)
         .replace('#include <roughnessmap_fragment>', FT_PBR_UNIFIED_FRAG_ROUGHNESS_PATCH)
         .replace('#include <lights_fragment_maps>', FT_PBR_UNIFIED_FRAG_LIGHTS_MAPS_PATCH)

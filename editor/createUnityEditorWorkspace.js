@@ -260,9 +260,20 @@ export function createUnityEditorWorkspace({
           const obj = findObjectByUuid(msg.payload.uuid);
           if (obj) syncSelection(obj, { fromBridge: true });
         } else if (msg.type === DUAL_EDITOR_MSG_TYPES.FOCUS_OBJECT) {
-          const obj = msg.payload?.uuid ? findObjectByUuid(msg.payload.uuid) : null;
-          if (obj) { syncSelection(obj, { fromBridge: true }); handleFocusObject(obj); }
-          else if (msg.payload?.targetPos) handleFocusObject({ position: msg.payload.targetPos });
+          const reqUuid = msg.payload?.uuid ? String(msg.payload.uuid) : '';
+          const reqName = msg.payload?.name ? String(msg.payload.name) : '';
+          const selUuid = selectedObject ? String(selectedObject.uuid || selectedObject.id || '') : '';
+          const selName = selectedObject ? String(selectedObject.name || '') : '';
+          let obj = (selectedObject && ((reqUuid && selUuid === reqUuid) || (!reqUuid && reqName && selName === reqName)))
+            ? selectedObject
+            : (reqUuid ? findObjectByUuid(reqUuid) : null);
+          if (!obj && selectedObject && reqName && selName === reqName) obj = selectedObject;
+          if (obj) {
+            if (obj !== selectedObject) syncSelection(obj, { fromBridge: true });
+            handleFocusObject(obj);
+          } else if (msg.payload?.targetPos) {
+            handleFocusObject({ position: msg.payload.targetPos });
+          }
         } else if (msg.type === DUAL_EDITOR_MSG_TYPES.PROPERTY_EDIT && msg.payload?.uuid) {
           const obj = (selectedObject && String(selectedObject.uuid || selectedObject.id || '') === String(msg.payload.uuid))
             ? selectedObject : findObjectByUuid(msg.payload.uuid);

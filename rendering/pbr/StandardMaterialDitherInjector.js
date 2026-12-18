@@ -56,14 +56,58 @@ export function injectIgnScreenDoorDither(
     throw new Error('injectIgnScreenDoorDither 需要有效的材质对象');
   }
 
+  // 硬锁死 depthWrite=true 与 transparent=false，杜绝排序伪影与半透明糊灰
+  material.depthWrite = true;
+  material.transparent = false;
+  material.userData = material.userData || {};
+
+  // ENG-V065-02 双向防重入守卫：若材质已受 FT_PBR 管理或已注入 IGN Dither，直接复用其统一 Uniform 槽，严禁二次包裹 onBeforeCompile！
+  const existingUniforms = (material.userData.ftPbrManaged === true && material.userData.ftPbrUniforms?.uFtDitherOpacity)
+    ? {
+        uFtDitherOpacity: material.userData.ftPbrUniforms.uFtDitherOpacity,
+        uFtDitherMinOpacity: material.userData.ftPbrUniforms.uFtDitherMinOpacity || { value: clamp01(Number(minOpacity)) },
+      }
+    : (material.userData.ftIgnDither?.injected === true && material.userData.ftIgnDither?.uniforms?.uFtDitherOpacity
+        ? material.userData.ftIgnDither.uniforms
+        : null);
+
+  if (existingUniforms) {
+    existingUniforms.uFtDitherOpacity.value = clamp01(Number(initialOpacity));
+    if (existingUniforms.uFtDitherMinOpacity) {
+      existingUniforms.uFtDitherMinOpacity.value = clamp01(Number(minOpacity));
+    }
+    const existingHandle = material.userData.ftIgnDither && material.userData.ftIgnDither.uniforms === existingUniforms
+      ? material.userData.ftIgnDither
+      : {
+          injected: true,
+          reusedExistingPbrUniforms: Boolean(material.userData.ftPbrManaged),
+          extraTextureSlots: 0,
+          depthWriteLocked: true,
+          uniforms: existingUniforms,
+          setOpacity(nextOpacity) {
+            existingUniforms.uFtDitherOpacity.value = clamp01(Number(nextOpacity));
+            return existingUniforms.uFtDitherOpacity.value;
+          },
+          getOpacity() {
+            return existingUniforms.uFtDitherOpacity.value;
+          },
+        };
+    material.userData.ftIgnDither = existingHandle;
+    return {
+      material,
+      uniforms: existingUniforms,
+      extraTextureSlots: 0,
+      depthWrite: material.depthWrite,
+      reusedExistingHook: true,
+      setOpacity: existingHandle.setOpacity,
+      getOpacity: existingHandle.getOpacity,
+    };
+  }
+
   const uniformState = {
     uFtDitherOpacity: { value: clamp01(Number(initialOpacity)) },
     uFtDitherMinOpacity: { value: clamp01(Number(minOpacity)) },
   };
-
-  // 硬锁死 depthWrite=true 与 transparent=false，杜绝排序伪影与半透明糊灰
-  material.depthWrite = true;
-  material.transparent = false;
 
   const prevOnBeforeCompile = typeof material.onBeforeCompile === 'function' ? material.onBeforeCompile : null;
   const prevCacheKey = typeof material.customProgramCacheKey === 'function' ? material.customProgramCacheKey.bind(material) : null;
@@ -73,10 +117,17 @@ export function injectIgnScreenDoorDither(
     shader.uniforms = shader.uniforms || {};
     shader.uniforms.uFtDitherOpacity = uniformState.uFtDitherOpacity;
     shader.uniforms.uFtDitherMinOpacity = uniformState.uFtDitherMinOpacity;
-    if (typeof shader.fragmentShader === 'string' && !shader.fragmentShader.includes('ftInterleavedGradientNoise')) {
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\n${GLSL_IGN_DITHER_UNIFORMS_CHUNK}`)
-        .replace('#include <dithering_fragment>', GLSL_IGN_DITHER_DISCARD_CHUNK);
+    if (typeof shader.fragmentShader === 'string') {
+      const frag = shader.fragmentShader;
+      const alreadyHasDitherDecl =
+        frag.includes('ftInterleavedGradientNoise') ||
+        frag.includes('uFtDitherOpacity') ||
+        frag.includes('ftIgnNoise');
+      if (!alreadyHasDitherDecl) {
+        shader.fragmentShader = frag
+          .replace('#include <common>', `#include <common>\n${GLSL_IGN_DITHER_UNIFORMS_CHUNK}`)
+          .replace('#include <dithering_fragment>', GLSL_IGN_DITHER_DISCARD_CHUNK);
+      }
     }
   };
 
