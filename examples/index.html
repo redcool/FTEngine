@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>FTEngine 全模块实机演示大厅（Demo Hub · 59 Demos）</title>
+  <title>FTEngine 全模块实机演示大厅（Demo Hub · 63 Demos）</title>
   <style>
     :root {
       color-scheme: dark;
@@ -139,11 +139,16 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.6.6.0 · 62 个实机 Demo · 决策 #100 Wave 1：相机快甩零残影（MSAA 4× 自动旁路线性 FXAA + 入口矩阵同步 + 变视口全清）+ Outliner 9 大分类与 3D 点选居中滚屏 + 场景编辑器 Ctrl+Z/Y 撤销重做</span>
+      <span class="badge">v0.6.7.0 · 63 个实机 Demo · Half-Pixel Offset FXAA (默认关 MSAA 省 ~75% RT 显存) + FTEditor 2.0（默认极简不挡视野 + Pause 自动开面板 + 全面板右下角缩放/折叠/布局记忆 + Render &amp; Lighting 正式挂屏）</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~100 · 三层零拷贝 `v0.6.6.0` 基线）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~101 · 三层零拷贝 `v0.6.7.0` 基线）</h2>
     <div class="grid">
+      <a class="card" href="./v0670-fteditor2-half-pixel-aa-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">FTEditor 2.0 统一工作台 + Half-Pixel FXAA（MSAA 默认关）实机验证</span><span class="ver">v0.6.7.0</span></div>
+        <p class="desc">① ThreePostProcessComposer 默认关闭 4× MSAA（显存立省 ~75%）、切换 Half-Pixel Offset FXAA 3.11 Console（0 额外帧缓冲）+ 关 GTAO 免深度解析 + attachSkyDomeCameraSync 暂停态天空零冻结；② FTEditor 2.0 默认极简不挡视野、点 Pause 自动展开 Outliner + Inspector（FT_PBR 默认折叠 + X/Y/Z 拖拽微调）、点 Play 自动收起，正式挂屏 Render &amp; Lighting 面板，全部浮动面板支持右下角自由缩放 + 双击折叠 + 布局记忆。</p>
+        <div class="path">examples/v0670-fteditor2-half-pixel-aa-demo.html</div>
+      </a>
       <a class="card" href="./v0660-zero-ghost-outliner-undo-demo.html" target="_blank">
         <div class="card-top"><span class="card-title">决策 #100 Wave 1 · 相机快甩零残影 + Outliner 9大分类居中滚屏 + Ctrl+Z/Y 撤销重做</span><span class="ver">v0.6.6.0</span></div>
         <p class="desc">双模式实机页：① gtao=false 下硬件 MSAA 4× 自动旁路冗余线性空间 FXAA + 入口相机/场景矩阵同步 + 变视口全 RT 清理，120 帧高速快甩镜头近景定量实证 0 残影；② Outliner 9 大标准可折叠分类 + 3D 点选远距 InstancedMesh 自动展开分类与居中 scrollIntoView 高亮 + 场景编辑器 Ctrl+Z/Y 与顶栏按钮撤销重做。</p>

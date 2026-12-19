@@ -34,7 +34,7 @@ export function isNonSelectableEnvironmentNode(obj) {
   for (let depth = 0; cur && depth < 32; depth += 1) {
     const ud = cur.userData;
     if (cur.visible === false) return true;
-    if (ud && (ud.ftEditorHelper === true || ud.ftNonPickable === true || ud.ftEditorIgnorePick === true || ud.isSkybox === true || ud.isFogVolume === true || ud.isCloudVolume === true)) return true;
+    if (ud && (ud.ftEditorHelper === true || ud.ftNonPickable === true || ud.ftEditorIgnorePick === true || ud.ftEditorLocked === true || ud.isSkybox === true || ud.isFogVolume === true || ud.isCloudVolume === true)) return true;
     if (cur.name && !ud?.ftPickable && ENV_IGNORE_NAME_RE.test(String(cur.name))) return true;
     cur = cur.parent || null;
   }

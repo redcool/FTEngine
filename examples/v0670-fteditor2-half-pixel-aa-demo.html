@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.6.7.0 · Half-Pixel FXAA (MSAA默认关) + FTEditor 2.0 统一工作台实机验证</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #0b111d; color: #e2e8f0; font-family: ui-monospace, Consolas, monospace; }
+    #gl-canvas { width: 100%; height: 100%; display: block; }
+    #demo-hud {
+      position: fixed; left: 10px; bottom: 10px; z-index: 9985;
+      padding: 8px 11px; border-radius: 8px; background: rgba(11, 17, 29, 0.88);
+      border: 1px solid rgba(56, 189, 248, 0.42); font-size: 11px; line-height: 1.5; max-width: 440px;
+    }
+    .ok { color: #34d399; font-weight: 700; }
+    .hi { color: #38bdf8; font-weight: 700; }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "../vendor/three/three.module.js",
+      "@ft/common/": "/@ft-common/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <canvas id="gl-canvas"></canvas>
+  <div id="demo-hud">
+    <div><span class="hi">FTEngine v0.6.7.0</span> · Half-Pixel FXAA (MSAA=0) &amp; FTEditor 2.0</div>
+    <div id="hud-metrics">正在初始化 WebGL2...</div>
+  </div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { createThreePostProcessComposer } from '../rendering/post-process/ThreePostProcessComposer.js';
+    import { convertSceneToFtPbr } from '../rendering/pbr/FtPbrMaterialAdapter.js';
+    import { DAYLIGHT_DEFAULT } from '../rendering/sky/DaylightLightingPreset.js';
+    import { createFtWorldRenderPipeline } from '../rendering/pipeline/FtWorldRenderPipeline.js';
+    import { createTimeManager } from '../core/TimeManager.js';
+    import { mountFtDevToolsDefault } from '../editor/mountFtDevToolsDefault.js';
+
+    const canvas = document.getElementById('gl-canvas');
+    const metricsEl = document.getElementById('hud-metrics');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#88aac8');
+    scene.fog = new THREE.Fog('#9ab6cf', 28, 120);
+    const camera = new THREE.PerspectiveCamera(52, window.innerWidth / Math.max(1, window.innerHeight), 0.15, 220);
+    camera.position.set(11, 5.2, 14);
+    camera.lookAt(0, 2.2, 0);
+
+    const sunLight = new THREE.DirectionalLight(DAYLIGHT_DEFAULT.sunColor || '#fff2dc', DAYLIGHT_DEFAULT.sunIntensity || 1.6);
+    sunLight.position.set(16, 24, 14);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(1024, 1024);
+    scene.add(sunLight);
+    const hemiLight = new THREE.HemisphereLight('#a8c8e8', '#5e564a', DAYLIGHT_DEFAULT.hemiIntensity || 0.92);
+    scene.add(hemiLight);
+    const lights = { sunLight, hemiLight };
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(80, 80),
+      new THREE.MeshStandardMaterial({ color: '#7a756c', roughness: 0.9, metalness: 0.02 })
+    );
+    ground.name = 'Terrain_PlazaGround';
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    const bldgGroup = new THREE.Group();
+    bldgGroup.name = 'Buildings_SteelboneBlock';
+    const bSpecs = [
+      { name: 'B01_WatchHouse', pos: [-5.5, 2.4, -2.5], size: [4.6, 4.8, 4.2], col: '#6d6963' },
+      { name: 'B02_Workshop', pos: [1.8, 1.9, -4.2], size: [5.4, 3.8, 4.0], col: '#7c7063' },
+      { name: 'B03_TowerSilo', pos: [7.2, 3.6, -1.8], size: [3.2, 7.2, 3.2], col: '#58626e' },
+    ];
+    const buildingMeshes = [];
+    for (const s of bSpecs) {
+      const m = new THREE.Mesh(
+        new THREE.BoxGeometry(s.size[0], s.size[1], s.size[2]),
+        new THREE.MeshStandardMaterial({ color: s.col, roughness: 0.72, metalness: 0.14 })
+      );
+      m.name = s.name;
+      m.position.set(s.pos[0], s.pos[1], s.pos[2]);
+      m.castShadow = true; m.receiveShadow = true;
+      m.userData.isBuilding = true;
+      bldgGroup.add(m);
+      buildingMeshes.push(m);
+    }
+    scene.add(bldgGroup);
+
+    const hero = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.42, 1.05, 8, 16),
+      new THREE.MeshStandardMaterial({ color: '#b44a3a', roughness: 0.62, metalness: 0.08 })
+    );
+    hero.name = 'Player_Hero';
+    hero.position.set(0, 1.0, 2.4);
+    hero.castShadow = true;
+    scene.add(hero);
+
+    const pbrAdapter = convertSceneToFtPbr(scene, { THREE });
+
+    const pipeline = createFtWorldRenderPipeline({ THREE: null, scene: null, maxWidth: 1920, maxHeight: 1080 });
+    const composer = createThreePostProcessComposer({
+      THREE, renderer, maxWidth: 1920, maxHeight: 1080,
+      simpleBloomPass: pipeline.simpleBloomPass,
+      gtaoLitePass: pipeline.gtaoLitePass,
+      toneMapping: pipeline.toneMapping,
+      antiAliasing: pipeline.antiAliasing,
+      enabled: true,
+    });
+    composer.setViewportSize(window.innerWidth, window.innerHeight, Math.min(2, window.devicePixelRatio || 1));
+
+    const timeManager = createTimeManager();
+    const devTools = mountFtDevToolsDefault({
+      isDev: true, THREE, threeScene: scene, threeCamera: camera, canvas,
+      pbrAdapter, pipeline: { ...pipeline, postProcessComposer: composer },
+      sunLight: lights.sunLight, hemiLight: lights.hemiLight,
+      timeManager, statisticsTitle: 'FT Statistics · v0.6.7.0',
+    });
+    devTools.bindRenderer(renderer, {
+      getPostProcess: () => composer.getDiagnostics()?.lastRender || null,
+      getTextureSlots: () => pbrAdapter.maxTextureSlotsUsed || 6,
+    });
+
+    let yaw = 0.55;
+    let lastTs = performance.now();
+    let frameIdx = 0;
+
+    function tick(now) {
+      const rawDt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      const simDt = devTools.consumeSimulationDelta(rawDt);
+      if (simDt > 0) {
+        yaw += simDt * 0.25;
+        camera.position.set(Math.sin(yaw) * 15, 5.2, Math.cos(yaw) * 15);
+        camera.lookAt(0, 2.2, -1.5);
+        hero.position.x = Math.sin(yaw * 1.4) * 2.2;
+      }
+      devTools.updateEditorVisuals(rawDt);
+      const metrics = composer.render(scene, camera);
+      devTools.sampleStatistics(rawDt * 1000);
+      frameIdx += 1;
+      if (frameIdx % 10 === 1) {
+        const d = composer.getDiagnostics();
+        const ws = devTools.unityWorkspace;
+        metricsEl.innerHTML =
+          `AA:<span class="ok">${d.aaAlgorithm}</span> · MSAA:<span class="ok">${d.msaaSamples}x</span> · VRAM:<span class="hi">${(d.memoryBytes / 1048576).toFixed(1)}MB</span> · ` +
+          `Mode:<span class="hi">${ws.paused ? 'PAUSED(AutoPanels)' : 'PLAYING(Minimal)'}</span> · DC:${metrics.totalDrawCalls}`;
+      }
+      requestAnimationFrame(tick);
+    }
+
+    window.addEventListener('resize', () => {
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
+      camera.updateProjectionMatrix();
+      renderer.setPixelRatio(dpr);
+      renderer.setSize(window.innerWidth, window.innerHeight, false);
+      composer.setViewportSize(window.innerWidth, window.innerHeight, dpr);
+    });
+
+    window.__V0670_DEMO__ = {
+      composer, pbrAdapter, devTools, scene, camera, buildingMeshes, hero,
+      renderOnce: () => composer.render(scene, camera),
+    };
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

@@ -12,8 +12,9 @@ export function createEditorTransportBar({
   fixedStepSeconds = DEFAULT_FIXED_STEP_SECONDS,
   initialPaused = false,
   initialCollidersVisible = false,
-  initialOutlinerOpen = true,
-  initialInspectorOpen = true,
+  initialOutlinerOpen = false,
+  initialInspectorOpen = false,
+  initialRenderDebugOpen = false,
   initialPickMode = false,
   initialCameraControlMode = 'unity',
   onPauseChange = null,
@@ -21,6 +22,8 @@ export function createEditorTransportBar({
   onToggleColliders = null,
   onToggleOutliner = null,
   onToggleInspector = null,
+  onToggleRenderDebug = null,
+  onResetLayout = null,
   onTogglePickMode = null,
   onCameraControlModeChange = null,
   onUndo = null,
@@ -37,6 +40,7 @@ export function createEditorTransportBar({
   let collidersVisible = Boolean(initialCollidersVisible);
   let outlinerOpen = Boolean(initialOutlinerOpen);
   let inspectorOpen = Boolean(initialInspectorOpen);
+  let renderDebugOpen = Boolean(initialRenderDebugOpen);
   let pickMode = Boolean(initialPickMode);
   let cameraControlMode = initialCameraControlMode === 'ue' ? 'ue' : 'unity';
   let colliderCount = 0;
@@ -52,6 +56,8 @@ export function createEditorTransportBar({
   let btnPick = null;
   let btnOutliner = null;
   let btnInspector = null;
+  let btnRenderDebug = null;
+  let btnResetLayout = null;
   let btnCamMode = null;
   let statusBadgeEl = null;
   let mounted = false;
@@ -95,9 +101,11 @@ export function createEditorTransportBar({
     styleBtn(btnPick, paused || pickMode, '#fbbf24');
     styleBtn(btnOutliner, outlinerOpen, '#38bdf8');
     styleBtn(btnInspector, inspectorOpen, '#a78bfa');
+    styleBtn(btnRenderDebug, renderDebugOpen, '#34d399');
+    styleBtn(btnResetLayout, false, '#94a3b8');
     styleBtn(btnCamMode, true, cameraControlMode === 'unity' ? '#34d399' : '#f59e0b');
     if (btnCamMode) {
-      btnCamMode.textContent = cameraControlMode === 'unity' ? '操作: Unity' : '操作: UE';
+      btnCamMode.textContent = cameraControlMode === 'unity' ? 'Unity' : 'UE';
       btnCamMode.title = cameraControlMode === 'unity'
         ? '当前 Unity 视角模式（Alt+左键环绕 / Alt+右键线性缩放 / 右键旋转 / 中键平移）；点击切换 UE 飞行模式'
         : '当前 UE 视角模式（右键旋转 + WASD/QE 飞行 / 中键平移）；点击切回 Unity 默认模式';
@@ -194,9 +202,10 @@ export function createEditorTransportBar({
     return { ...undoRedoState };
   }
 
-  function setPanelStates({ outliner, inspector, pick, cameraControlMode: nextCamMode } = {}) {
+  function setPanelStates({ outliner, inspector, renderDebug, pick, cameraControlMode: nextCamMode } = {}) {
     if (outliner !== undefined) outlinerOpen = Boolean(outliner);
     if (inspector !== undefined) inspectorOpen = Boolean(inspector);
+    if (renderDebug !== undefined) renderDebugOpen = Boolean(renderDebug);
     if (pick !== undefined) pickMode = Boolean(pick);
     if (nextCamMode !== undefined) cameraControlMode = nextCamMode === 'ue' ? 'ue' : 'unity';
     syncUi();
@@ -212,7 +221,7 @@ export function createEditorTransportBar({
     Object.assign(rootEl.style, {
       position: 'fixed',
       top: '8px',
-      left: '46%',
+      left: '43%',
       transform: 'translateX(-50%)',
       zIndex: '9993',
       display: 'flex',
@@ -259,12 +268,20 @@ export function createEditorTransportBar({
       if (typeof onToggleOutliner === 'function') onToggleOutliner(outlinerOpen);
       syncUi();
     });
-    btnInspector = mkBtn('⚙ Insp', 'inspector', '显示/隐藏右侧属性检视面板（全部控件即时生效）', () => {
+    btnInspector = mkBtn('⚙ Insp', 'inspector', '显示/隐藏右侧属性检视面板（可折叠区块、右下角缩放）', () => {
       inspectorOpen = !inspectorOpen;
       if (typeof onToggleInspector === 'function') onToggleInspector(inspectorOpen);
       syncUi();
     });
-    btnCamMode = mkBtn('操作: Unity', 'camMode', '切换编辑器相机操控：Unity 默认模式 ↔ UE 飞行模式', () => {
+    btnRenderDebug = mkBtn('🎛 Render', 'renderDebug', '显示/隐藏实时渲染、Half-Pixel 抗锯齿、SH16/IBL 与全局 FT_PBR 调试面板（快捷键 F1）', () => {
+      renderDebugOpen = !renderDebugOpen;
+      if (typeof onToggleRenderDebug === 'function') onToggleRenderDebug(renderDebugOpen);
+      syncUi();
+    });
+    btnResetLayout = mkBtn('↺', 'resetLayout', '重置所有 FTEditor 面板的位置、尺寸与折叠状态', () => {
+      if (typeof onResetLayout === 'function') onResetLayout();
+    });
+    btnCamMode = mkBtn('Unity', 'camMode', '切换编辑器相机操控：Unity 默认模式 ↔ UE 飞行模式', () => {
       cameraControlMode = cameraControlMode === 'unity' ? 'ue' : 'unity';
       if (typeof onCameraControlModeChange === 'function') onCameraControlModeChange(cameraControlMode);
       syncUi();
@@ -295,7 +312,7 @@ export function createEditorTransportBar({
     if (rootEl && rootEl.parentNode) rootEl.parentNode.removeChild(rootEl);
     rootEl = null;
     btnPlay = null; btnPause = null; btnStep = null; btnUndo = null; btnRedo = null; btnColliders = null;
-    btnPick = null; btnOutliner = null; btnInspector = null; btnCamMode = null; statusBadgeEl = null;
+    btnPick = null; btnOutliner = null; btnInspector = null; btnRenderDebug = null; btnResetLayout = null; btnCamMode = null; statusBadgeEl = null;
     mounted = false;
   }
 

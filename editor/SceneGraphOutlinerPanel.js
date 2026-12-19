@@ -30,7 +30,7 @@ export function createSceneGraphOutlinerPanel({
   let viewMode = initialViewMode === 'tree' ? 'tree' : 'category';
   let filterText = '';
   let selectedObject = null;
-  let rootEl = null, headerEl = null, listEl = null, searchInput = null, countBadgeEl = null, viewModeBtn = null, lastSelectedRowEl = null;
+  let rootEl = null, headerEl = null, bodyEl = null, listEl = null, searchInput = null, countBadgeEl = null, viewModeBtn = null, lastSelectedRowEl = null;
   let lastScrollRequestCount = 0, mounted = false, disposed = false;
 
   const resolveRoots = () => (Array.isArray(threeScene?.children) ? threeScene.children : (Array.isArray(sceneGraphWorld?.rootObjects) ? sceneGraphWorld.rootObjects : []));
@@ -160,9 +160,21 @@ export function createSceneGraphOutlinerPanel({
       refresh();
     });
 
+    const isLocked = Boolean(r.node?.userData?.ftEditorLocked);
+    const lockBtn = documentObj.createElement('button');
+    lockBtn.type = 'button'; lockBtn.textContent = isLocked ? '🔒' : '🔓';
+    lockBtn.title = isLocked ? '已锁定（3D 视口防误选），点击解锁' : '锁定节点防 3D 视口误点选中';
+    lockBtn.setAttribute('data-ft-outliner-lock', r.label);
+    Object.assign(lockBtn.style, { border: 'none', background: 'transparent', cursor: 'pointer', padding: '0 2px', fontSize: '9.5px', flexShrink: '0', opacity: isLocked ? '1' : '0.45' });
+    lockBtn.addEventListener('click', (ev) => {
+      ev?.stopPropagation?.();
+      if (r.node && typeof r.node === 'object') { if (!r.node.userData) r.node.userData = {}; r.node.userData.ftEditorLocked = !r.node.userData.ftEditorLocked; }
+      refresh();
+    });
+
     rowEl.addEventListener('click', () => { selectedObject = r.node; if (onSelectObject) onSelectObject(r.node); refresh(); });
     rowEl.addEventListener('dblclick', () => { selectedObject = r.node; if (onFocusObject) onFocusObject(r.node); });
-    rowEl.appendChild(caret); rowEl.appendChild(badge); rowEl.appendChild(nameEl); rowEl.appendChild(eyeBtn);
+    rowEl.appendChild(caret); rowEl.appendChild(badge); rowEl.appendChild(nameEl); rowEl.appendChild(lockBtn); rowEl.appendChild(eyeBtn);
     return rowEl;
   }
 
@@ -267,7 +279,7 @@ export function createSceneGraphOutlinerPanel({
 
     const header = documentObj.createElement('div');
     headerEl = header;
-    header.title = '按住标题栏拖拽移动 SceneGraph Outliner（点击置顶）';
+    header.title = '按住标题栏拖拽移动 · 双击折叠/展开（点击置顶）';
     Object.assign(header.style, {
       display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px', padding: '6px 8px',
       background: 'rgba(15, 23, 42, 0.96)', borderBottom: '1px solid rgba(148,163,184,0.22)',
@@ -309,11 +321,14 @@ export function createSceneGraphOutlinerPanel({
     });
     searchInput.addEventListener('input', () => { filterText = searchInput.value; refresh(); });
     searchWrap.appendChild(searchInput);
-    rootEl.appendChild(searchWrap);
+    bodyEl = documentObj.createElement('div');
+    Object.assign(bodyEl.style, { flex: '1', minHeight: '0', display: 'flex', flexDirection: 'column', overflow: 'hidden' });
+    bodyEl.appendChild(searchWrap);
 
     listEl = documentObj.createElement('div');
-    Object.assign(listEl.style, { flex: '1', overflowY: 'auto', padding: '5px 6px', display: 'flex', flexDirection: 'column', gap: '2px' });
-    rootEl.appendChild(listEl);
+    Object.assign(listEl.style, { flex: '1', minHeight: '0', overflowY: 'auto', padding: '5px 6px 14px', display: 'flex', flexDirection: 'column', gap: '2px' });
+    bodyEl.appendChild(listEl);
+    rootEl.appendChild(bodyEl);
 
     host.appendChild(rootEl);
     if (windowObj && typeof windowObj.addEventListener === 'function') windowObj.addEventListener('keydown', onKeyDown);
@@ -326,7 +341,7 @@ export function createSceneGraphOutlinerPanel({
     if (!mounted) return;
     if (windowObj && typeof windowObj.removeEventListener === 'function') windowObj.removeEventListener('keydown', onKeyDown);
     if (rootEl && rootEl.parentNode) rootEl.parentNode.removeChild(rootEl);
-    rootEl = null; headerEl = null; listEl = null; searchInput = null; countBadgeEl = null; viewModeBtn = null; lastSelectedRowEl = null;
+    rootEl = null; headerEl = null; bodyEl = null; listEl = null; searchInput = null; countBadgeEl = null; viewModeBtn = null; lastSelectedRowEl = null;
     mounted = false;
   }
 
@@ -334,7 +349,7 @@ export function createSceneGraphOutlinerPanel({
 
   return {
     get mounted() { return mounted; }, get visible() { return visible; }, get viewMode() { return viewMode; },
-    get selectedObject() { return selectedObject; }, get rootEl() { return rootEl; }, get headerEl() { return headerEl; },
+    get selectedObject() { return selectedObject; }, get rootEl() { return rootEl; }, get headerEl() { return headerEl; }, get bodyEl() { return bodyEl; },
     get expandedIds() { return expandedIds; }, get collapsedCategories() { return collapsedCategories; },
     get lastSelectedRowEl() { return lastSelectedRowEl; }, get lastScrollRequestCount() { return lastScrollRequestCount; },
     setVisible, setSelectedObject, setViewMode, setFilter, refresh, mount, unmount, dispose,

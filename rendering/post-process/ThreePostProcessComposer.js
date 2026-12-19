@@ -52,9 +52,8 @@ export function createThreePostProcessComposer({
   let currentDrsScale = clamp(Number(drsScaler?.currentScale ?? 1.0) || 1.0, 0.5, 1.0);
   let passEnabled = Boolean(enabled); let edgeLumaAaEnabled = Boolean(aaEnabled);
   const allowPostAaOverMsaa = Boolean(forcePostAaWithMsaa);
-  const requestedMsaa = msaaSamples !== null && msaaSamples !== undefined
-    ? Math.max(0, Math.min(4, Math.trunc(Number(msaaSamples) || 0)))
-    : (!deviceProfile?.isMobile && renderer?.capabilities?.isWebGL2 !== false && typeof renderer?.render === 'function' ? 4 : 0);
+  // v0.6.7.0：默认关闭 4× MSAA（省 ~75% RT 显存，走 Half-Pixel Offset FXAA 3.11 Console）；外部显式传 msaaSamples: 4 仍支持
+  const requestedMsaa = msaaSamples !== null && msaaSamples !== undefined ? Math.max(0, Math.min(4, Math.trunc(Number(msaaSamples) || 0))) : 0;
   let currentLutIntensity = Number.isFinite(Number(lutIntensity)) ? clamp(Number(lutIntensity), 0, 1) : 0.9;
   let interiorBlend = 0.0; let interiorPreviewRect = false; let disposed = false;
   let activePausePass = pauseBoxBlurPass || null;
@@ -265,7 +264,8 @@ export function createThreePostProcessComposer({
       }
     }
 
-    // Pass 1：经 FTGraphics.bindRenderTarget 直写物理子区（免疫 r170 shadowMap 覆盖与 DPR=2 错乘）
+    // Pass 1：经 FTGraphics.bindRenderTarget 直写物理子区（免疫 r170 shadowMap 覆盖与 DPR=2 错乘）；GTAO 关闭时免无效深度解析
+    if (gpu.sceneRt) gpu.sceneRt.resolveDepthBuffer = Boolean(gtaoDiag.gtaoActive && gpu.hasDepthTexture);
     gfx.beginFrame();
     gfx.bindRenderTarget(gpu.sceneRt, { renderer, physicalWidth: baseW, physicalHeight: baseH }, bindScratch);
     if (typeof renderer.clear === 'function') renderer.clear(true, true, true);
@@ -410,9 +410,8 @@ export function createThreePostProcessComposer({
       maxWidth: allocMaxW, maxHeight: allocMaxH, viewportWidth: outputW, viewportHeight: outputH,
       drsScale: currentDrsScale, rtAllocationCount, rtRebuildCount, memoryBytes,
       usesHardwareAdditiveBlending: false,
-      msaaSamples: gpu?.msaaSamples ?? requestedMsaa,
-      aaEdgeLumaEnabled: edgeLumaAaEnabled,
-      pixelRatio: activePixelRatio,
+      msaaSamples: gpu?.msaaSamples ?? requestedMsaa, defaultMsaaOff: true, aaAlgorithm: 'fxaa_half_pixel_console',
+      aaEdgeLumaEnabled: edgeLumaAaEnabled, pixelRatio: activePixelRatio,
       hasDepthTexture: Boolean(gpu?.hasDepthTexture), gtaoUsesRealDepth: Boolean(gpu?.hasDepthTexture),
       resolveDepthBuffer: Boolean(gpu?.sceneRt?.resolveDepthBuffer !== false),
       gtaoSymmetricContactMode: true,

@@ -339,3 +339,40 @@ export function createProceduralSkyAndClouds(options = {}) {
     },
   };
 }
+
+/**
+ * 将天空穹顶的 uViewProjNoTranslate 矩阵同步绑定到 Mesh.onBeforeRender（零每帧 GC），
+ * 确保正常游玩与 FTEditor 暂停态移动相机时，天空矩阵与写入深度的 camera 100% 同帧一致，彻底根治暂停态天空冻结撕裂。
+ */
+export function attachSkyDomeCameraSync(skyMesh, { uniformName = 'uViewProjNoTranslate', THREE = null } = {}) {
+  if (!skyMesh || typeof skyMesh !== 'object') return () => {};
+  const prevOnBeforeRender = typeof skyMesh.onBeforeRender === 'function' ? skyMesh.onBeforeRender : null;
+  const viewNoTranslate = THREE && typeof THREE.Matrix4 === 'function'
+    ? new THREE.Matrix4()
+    : { elements: new Float32Array(16), copy(m) { if (m?.elements) this.elements.set(m.elements); return this; } };
+
+  skyMesh.onBeforeRender = function ftSkyDomeSyncOnBeforeRender(renderer, scene, camera, geometry, material, group) {
+    if (prevOnBeforeRender) prevOnBeforeRender.call(this, renderer, scene, camera, geometry, material, group);
+    const uMat = this.material?.uniforms?.[uniformName]?.value;
+    if (!uMat || !camera) return;
+    if (typeof camera.updateMatrixWorld === 'function') camera.updateMatrixWorld();
+    if (camera.matrixWorld && camera.matrixWorldInverse && typeof camera.matrixWorldInverse.copy === 'function') {
+      camera.matrixWorldInverse.copy(camera.matrixWorld);
+      if (typeof camera.matrixWorldInverse.invert === 'function') camera.matrixWorldInverse.invert();
+    }
+    if (camera.matrixWorldInverse && typeof viewNoTranslate.copy === 'function') {
+      viewNoTranslate.copy(camera.matrixWorldInverse);
+      if (viewNoTranslate.elements) {
+        viewNoTranslate.elements[12] = 0;
+        viewNoTranslate.elements[13] = 0;
+        viewNoTranslate.elements[14] = 0;
+      }
+      if (camera.projectionMatrix && typeof uMat.multiplyMatrices === 'function') {
+        uMat.multiplyMatrices(camera.projectionMatrix, viewNoTranslate);
+      }
+    }
+  };
+  return () => {
+    skyMesh.onBeforeRender = prevOnBeforeRender || (() => {});
+  };
+}

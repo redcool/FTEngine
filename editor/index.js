@@ -44,4 +44,5 @@ export * from './EditorSceneCamera.js';
 export * from './EditorContextMenu.js';
 export * from './DualWindowEditorBridge.js';
 export * from './EditorPanelWindowManager.js';
+export * from './EditorPanelResizeAndLayout.js';
 export * from './createUnityEditorWorkspace.js';

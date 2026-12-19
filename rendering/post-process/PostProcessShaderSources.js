@@ -198,34 +198,29 @@ float ftEvalDepthEdgePreservingGtao(vec2 sUv) {
   return clamp(ao, 0.52, 1.0);
 }
 
-// 决策 #67 + 决策 #100：感知伽马亮度 EdgeLuma FXAA（仅非 MSAA 路径启用；禁线性 HDR 亮背景向暗轮廓溢色拖影）
+// v0.6.7.0：Half-Pixel Offset FXAA 3.11 Console（4× ±0.5px 硬件双线性采样 + 感知伽马亮度门控，0 额外帧缓冲、0 双边残影）
 float ftPerceptualEdgeLuma(vec3 c) { return ftLumaRec709(sqrt(clamp(c, vec3(0.0), vec3(1.0)))); }
 
 vec3 ftSampleSceneEdgeLumaAa(vec2 sUv) {
   vec3 cM = texture(uSceneTex, sUv).rgb;
   if (uAaEnabled < 0.5) return cM;
-  vec2 px = uSceneHalfTexel * 2.0;
-  vec3 cNW = texture(uSceneTex, ftClampDrsUvWithBounds(sUv + vec2(-px.x,  px.y), uSceneHalfTexel, uSceneDrsUvMax)).rgb;
-  vec3 cNE = texture(uSceneTex, ftClampDrsUvWithBounds(sUv + vec2( px.x,  px.y), uSceneHalfTexel, uSceneDrsUvMax)).rgb;
-  vec3 cSW = texture(uSceneTex, ftClampDrsUvWithBounds(sUv + vec2(-px.x, -px.y), uSceneHalfTexel, uSceneDrsUvMax)).rgb;
-  vec3 cSE = texture(uSceneTex, ftClampDrsUvWithBounds(sUv + vec2( px.x, -px.y), uSceneHalfTexel, uSceneDrsUvMax)).rgb;
+  vec2 halfPx = uSceneHalfTexel;
+  vec3 cNW = texture(uSceneTex, ftClampDrsUvWithBounds(sUv + vec2(-halfPx.x,  halfPx.y), uSceneHalfTexel, uSceneDrsUvMax)).rgb;
+  vec3 cNE = texture(uSceneTex, ftClampDrsUvWithBounds(sUv + vec2( halfPx.x,  halfPx.y), uSceneHalfTexel, uSceneDrsUvMax)).rgb;
+  vec3 cSW = texture(uSceneTex, ftClampDrsUvWithBounds(sUv + vec2(-halfPx.x, -halfPx.y), uSceneHalfTexel, uSceneDrsUvMax)).rgb;
+  vec3 cSE = texture(uSceneTex, ftClampDrsUvWithBounds(sUv + vec2( halfPx.x, -halfPx.y), uSceneHalfTexel, uSceneDrsUvMax)).rgb;
   float lM = ftPerceptualEdgeLuma(cM);
   float lNW = ftPerceptualEdgeLuma(cNW); float lNE = ftPerceptualEdgeLuma(cNE);
   float lSW = ftPerceptualEdgeLuma(cSW); float lSE = ftPerceptualEdgeLuma(cSE);
   float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
   float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
-  if (lMax - lMin < max(0.05, lMax * 0.16)) return cM;
+  if (lMax - lMin < max(0.045, lMax * 0.14)) return cM;
   vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), ((lNW + lSW) - (lNE + lSE)));
   float dirReduce = max((lNW + lNE + lSW + lSE) * 0.03125, 0.0078125);
-  dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + dirReduce), vec2(-1.25), vec2(1.25)) * px;
-  vec3 rgbA = 0.5 * (
-    texture(uSceneTex, ftClampDrsUvWithBounds(sUv + dir * -0.16667, uSceneHalfTexel, uSceneDrsUvMax)).rgb +
-    texture(uSceneTex, ftClampDrsUvWithBounds(sUv + dir *  0.16667, uSceneHalfTexel, uSceneDrsUvMax)).rgb
-  );
-  vec3 rgbB = rgbA * 0.5 + 0.25 * (
-    texture(uSceneTex, ftClampDrsUvWithBounds(sUv + dir * -0.4, uSceneHalfTexel, uSceneDrsUvMax)).rgb +
-    texture(uSceneTex, ftClampDrsUvWithBounds(sUv + dir *  0.4, uSceneHalfTexel, uSceneDrsUvMax)).rgb
-  );
+  vec2 px = halfPx * 2.0;
+  vec2 dirStep = clamp(dir / (min(abs(dir.x), abs(dir.y)) + dirReduce), vec2(-1.25), vec2(1.25)) * px;
+  vec3 rgbA = 0.5 * (texture(uSceneTex, ftClampDrsUvWithBounds(sUv + dirStep * -0.25, uSceneHalfTexel, uSceneDrsUvMax)).rgb + texture(uSceneTex, ftClampDrsUvWithBounds(sUv + dirStep * 0.25, uSceneHalfTexel, uSceneDrsUvMax)).rgb);
+  vec3 rgbB = rgbA * 0.5 + 0.25 * (texture(uSceneTex, ftClampDrsUvWithBounds(sUv + dirStep * -0.5, uSceneHalfTexel, uSceneDrsUvMax)).rgb + texture(uSceneTex, ftClampDrsUvWithBounds(sUv + dirStep * 0.5, uSceneHalfTexel, uSceneDrsUvMax)).rgb);
   float lB = ftPerceptualEdgeLuma(rgbB);
   return (lB < lMin || lB > lMax) ? rgbA : rgbB;
 }
