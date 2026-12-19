@@ -44,7 +44,7 @@ export function mountFtDevToolsDefault(options = {}) {
   const hasUnityScene = Boolean(options.threeScene || options.enableUnityWorkspace === true);
   let unityWorkspace = null;
   const statisticsOverlay = options.statisticsOverlay || createFtStatisticsOverlay({
-    title: options.statisticsTitle || 'FT Statistics · v0.6.5.1',
+    title: options.statisticsTitle || 'FT Statistics · v0.6.6.0',
     initialStatView: options.initialStatView || 'all',
     initialAutoCollapsed: options.initialAutoCollapsed ?? hasUnityScene,
     consoleRouter,
@@ -356,7 +356,7 @@ export function mountFtDevToolsDefault(options = {}) {
 
   if (winObj) {
     winObj.__ftEditor = Object.freeze({
-      version: '0.6.5.1',
+      version: '0.6.6.0',
       mode: unityWorkspace ? 'unity_workspace_editor' : 'dev_resident_capsule',
       toggle,
       setDrawerOpen,

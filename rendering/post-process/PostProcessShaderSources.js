@@ -198,7 +198,9 @@ float ftEvalDepthEdgePreservingGtao(vec2 sUv) {
   return clamp(ao, 0.52, 1.0);
 }
 
-// 决策 #67：轻量片元真 EdgeLuma FXAA（0 额外 RT、0 额外纹理槽，严格走 ftClampDrsUvWithBounds 防 DRS 越界黑边）
+// 决策 #67 + 决策 #100：感知伽马亮度 EdgeLuma FXAA（仅非 MSAA 路径启用；禁线性 HDR 亮背景向暗轮廓溢色拖影）
+float ftPerceptualEdgeLuma(vec3 c) { return ftLumaRec709(sqrt(clamp(c, vec3(0.0), vec3(1.0)))); }
+
 vec3 ftSampleSceneEdgeLumaAa(vec2 sUv) {
   vec3 cM = texture(uSceneTex, sUv).rgb;
   if (uAaEnabled < 0.5) return cM;
@@ -207,26 +209,24 @@ vec3 ftSampleSceneEdgeLumaAa(vec2 sUv) {
   vec3 cNE = texture(uSceneTex, ftClampDrsUvWithBounds(sUv + vec2( px.x,  px.y), uSceneHalfTexel, uSceneDrsUvMax)).rgb;
   vec3 cSW = texture(uSceneTex, ftClampDrsUvWithBounds(sUv + vec2(-px.x, -px.y), uSceneHalfTexel, uSceneDrsUvMax)).rgb;
   vec3 cSE = texture(uSceneTex, ftClampDrsUvWithBounds(sUv + vec2( px.x, -px.y), uSceneHalfTexel, uSceneDrsUvMax)).rgb;
-  float lM = ftLumaRec709(cM);
-  float lNW = ftLumaRec709(cNW); float lNE = ftLumaRec709(cNE);
-  float lSW = ftLumaRec709(cSW); float lSE = ftLumaRec709(cSE);
+  float lM = ftPerceptualEdgeLuma(cM);
+  float lNW = ftPerceptualEdgeLuma(cNW); float lNE = ftPerceptualEdgeLuma(cNE);
+  float lSW = ftPerceptualEdgeLuma(cSW); float lSE = ftPerceptualEdgeLuma(cSE);
   float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
   float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
-  float lRange = lMax - lMin;
-  if (lRange < max(0.0312, lMax * 0.125)) return cM;
+  if (lMax - lMin < max(0.05, lMax * 0.16)) return cM;
   vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), ((lNW + lSW) - (lNE + lSE)));
   float dirReduce = max((lNW + lNE + lSW + lSE) * 0.03125, 0.0078125);
-  float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
-  dir = clamp(dir * rcpDirMin, vec2(-2.0), vec2(2.0)) * px;
+  dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + dirReduce), vec2(-1.25), vec2(1.25)) * px;
   vec3 rgbA = 0.5 * (
     texture(uSceneTex, ftClampDrsUvWithBounds(sUv + dir * -0.16667, uSceneHalfTexel, uSceneDrsUvMax)).rgb +
     texture(uSceneTex, ftClampDrsUvWithBounds(sUv + dir *  0.16667, uSceneHalfTexel, uSceneDrsUvMax)).rgb
   );
   vec3 rgbB = rgbA * 0.5 + 0.25 * (
-    texture(uSceneTex, ftClampDrsUvWithBounds(sUv + dir * -0.5, uSceneHalfTexel, uSceneDrsUvMax)).rgb +
-    texture(uSceneTex, ftClampDrsUvWithBounds(sUv + dir *  0.5, uSceneHalfTexel, uSceneDrsUvMax)).rgb
+    texture(uSceneTex, ftClampDrsUvWithBounds(sUv + dir * -0.4, uSceneHalfTexel, uSceneDrsUvMax)).rgb +
+    texture(uSceneTex, ftClampDrsUvWithBounds(sUv + dir *  0.4, uSceneHalfTexel, uSceneDrsUvMax)).rgb
   );
-  float lB = ftLumaRec709(rgbB);
+  float lB = ftPerceptualEdgeLuma(rgbB);
   return (lB < lMin || lB > lMax) ? rgbA : rgbB;
 }
 

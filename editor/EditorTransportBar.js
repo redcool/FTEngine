@@ -23,6 +23,8 @@ export function createEditorTransportBar({
   onToggleInspector = null,
   onTogglePickMode = null,
   onCameraControlModeChange = null,
+  onUndo = null,
+  onRedo = null,
 } = {}) {
   const stepDt = Number.isFinite(Number(fixedStepSeconds)) && Number(fixedStepSeconds) > 0
     ? Number(fixedStepSeconds)
@@ -38,11 +40,14 @@ export function createEditorTransportBar({
   let pickMode = Boolean(initialPickMode);
   let cameraControlMode = initialCameraControlMode === 'ue' ? 'ue' : 'unity';
   let colliderCount = 0;
+  let undoRedoState = { canUndo: false, canRedo: false, undoCount: 0, redoCount: 0, lastUndoLabel: null, lastRedoLabel: null };
 
   let rootEl = null;
   let btnPlay = null;
   let btnPause = null;
   let btnStep = null;
+  let btnUndo = null;
+  let btnRedo = null;
   let btnColliders = null;
   let btnPick = null;
   let btnOutliner = null;
@@ -72,6 +77,20 @@ export function createEditorTransportBar({
     styleBtn(btnPlay, !paused, '#34d399');
     styleBtn(btnPause, paused, '#f59e0b');
     styleBtn(btnStep, pendingStepFrames > 0, '#38bdf8');
+    styleBtn(btnUndo, undoRedoState.canUndo, '#38bdf8');
+    styleBtn(btnRedo, undoRedoState.canRedo, '#38bdf8');
+    if (btnUndo) {
+      btnUndo.disabled = !undoRedoState.canUndo;
+      btnUndo.style.opacity = undoRedoState.canUndo ? '1' : '0.45';
+      btnUndo.textContent = undoRedoState.undoCount > 0 ? `↶(${undoRedoState.undoCount})` : '↶';
+      btnUndo.title = undoRedoState.lastUndoLabel ? `撤销上一步编辑：${undoRedoState.lastUndoLabel}（Ctrl+Z）` : '撤销上一步场景编辑（Ctrl+Z）';
+    }
+    if (btnRedo) {
+      btnRedo.disabled = !undoRedoState.canRedo;
+      btnRedo.style.opacity = undoRedoState.canRedo ? '1' : '0.45';
+      btnRedo.textContent = undoRedoState.redoCount > 0 ? `↷(${undoRedoState.redoCount})` : '↷';
+      btnRedo.title = undoRedoState.lastRedoLabel ? `重做编辑：${undoRedoState.lastRedoLabel}（Ctrl+Y / Ctrl+Shift+Z）` : '重做已撤销的场景编辑（Ctrl+Y / Ctrl+Shift+Z）';
+    }
     styleBtn(btnColliders, collidersVisible, '#22d3ee');
     styleBtn(btnPick, paused || pickMode, '#fbbf24');
     styleBtn(btnOutliner, outlinerOpen, '#38bdf8');
@@ -162,6 +181,19 @@ export function createEditorTransportBar({
     return cameraControlMode;
   }
 
+  function setUndoRedoState(summary = {}) {
+    undoRedoState = {
+      canUndo: Boolean(summary?.canUndo),
+      canRedo: Boolean(summary?.canRedo),
+      undoCount: Math.max(0, Math.trunc(Number(summary?.undoCount) || 0)),
+      redoCount: Math.max(0, Math.trunc(Number(summary?.redoCount) || 0)),
+      lastUndoLabel: summary?.lastUndoLabel ? String(summary.lastUndoLabel) : null,
+      lastRedoLabel: summary?.lastRedoLabel ? String(summary.lastRedoLabel) : null,
+    };
+    syncUi();
+    return { ...undoRedoState };
+  }
+
   function setPanelStates({ outliner, inspector, pick, cameraControlMode: nextCamMode } = {}) {
     if (outliner !== undefined) outlinerOpen = Boolean(outliner);
     if (inspector !== undefined) inspectorOpen = Boolean(inspector);
@@ -209,6 +241,8 @@ export function createEditorTransportBar({
     btnPlay = mkBtn('▶ Play', 'play', '恢复运行游戏主循环并交还游戏相机', () => play());
     btnPause = mkBtn('⏸ Pause', 'pause', '暂停游戏主循环并切换至编辑器自由视角（0 模糊）', () => pause());
     btnStep = mkBtn('⏭ Step', 'step', '暂停状态下精确单帧步进（1/60s）后立即回停', () => stepFrame());
+    btnUndo = mkBtn('↶', 'undo', '撤销上一步场景编辑（Ctrl+Z）', () => { if (typeof onUndo === 'function') onUndo(); });
+    btnRedo = mkBtn('↷', 'redo', '重做已撤销的场景编辑（Ctrl+Y / Ctrl+Shift+Z）', () => { if (typeof onRedo === 'function') onRedo(); });
     btnColliders = mkBtn('⊞ Col', 'colliders', '显示/隐藏 3D 物理碰撞体线框（开启后支持直接点选碰撞体）', () => {
       const next = !collidersVisible;
       collidersVisible = next;
@@ -260,7 +294,7 @@ export function createEditorTransportBar({
     if (!mounted) return;
     if (rootEl && rootEl.parentNode) rootEl.parentNode.removeChild(rootEl);
     rootEl = null;
-    btnPlay = null; btnPause = null; btnStep = null; btnColliders = null;
+    btnPlay = null; btnPause = null; btnStep = null; btnUndo = null; btnRedo = null; btnColliders = null;
     btnPick = null; btnOutliner = null; btnInspector = null; btnCamMode = null; statusBadgeEl = null;
     mounted = false;
   }
@@ -291,6 +325,7 @@ export function createEditorTransportBar({
     setCollidersVisible,
     setColliderCount,
     setCameraControlMode,
+    setUndoRedoState,
     setPanelStates,
     mount,
     unmount,

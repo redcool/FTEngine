@@ -139,11 +139,16 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.6.5.0 · 61 个实机 Demo · 决策 #91 Wave 1：InstancedMesh 全建筑自动包围球/单实例拾取写回 + DualWindow 聚焦联动 + MSAA 4× 同步深度与对称接触 GTAO 根治活动相机 NPC 残影</span>
+      <span class="badge">v0.6.6.0 · 62 个实机 Demo · 决策 #100 Wave 1：相机快甩零残影（MSAA 4× 自动旁路线性 FXAA + 入口矩阵同步 + 变视口全清）+ Outliner 9 大分类与 3D 点选居中滚屏 + 场景编辑器 Ctrl+Z/Y 撤销重做</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~91 · 三层零拷贝 `v0.6.5.0` 基线）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~100 · 三层零拷贝 `v0.6.6.0` 基线）</h2>
     <div class="grid">
+      <a class="card" href="./v0660-zero-ghost-outliner-undo-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">决策 #100 Wave 1 · 相机快甩零残影 + Outliner 9大分类居中滚屏 + Ctrl+Z/Y 撤销重做</span><span class="ver">v0.6.6.0</span></div>
+        <p class="desc">双模式实机页：① gtao=false 下硬件 MSAA 4× 自动旁路冗余线性空间 FXAA + 入口相机/场景矩阵同步 + 变视口全 RT 清理，120 帧高速快甩镜头近景定量实证 0 残影；② Outliner 9 大标准可折叠分类 + 3D 点选远距 InstancedMesh 自动展开分类与居中 scrollIntoView 高亮 + 场景编辑器 Ctrl+Z/Y 与顶栏按钮撤销重做。</p>
+        <div class="path">examples/v0660-zero-ghost-outliner-undo-demo.html</div>
+      </a>
       <a class="card" href="./v0650-instanced-pick-and-zero-ghost-demo.html" target="_blank">
         <div class="card-top"><span class="card-title">决策 #91 Wave 1 · InstancedMesh 全建筑单实例拾取编辑 + 活动相机 NPC 零残影</span><span class="ver">v0.6.5.0</span></div>
         <p class="desc">双模式实机页：① 20 栋远离原点（±68m）InstancedMesh 合批建筑自动补全包围球、精准解析 instanceId 单栋 BoxHelper 高亮与 Inspector 实时 setMatrixAt 写回；② PC WebGL2 MSAA 4× + 同步 resolveDepthBuffer + 对称配对接触 GTAO + SH16+IBL 全开高速 360° 环绕动画 NPC 实录 120 帧 H.264 零残影/零暗晕验证。</p>

@@ -11,8 +11,13 @@ import { createEditorSceneCamera, EDITOR_CAMERA_MODES } from './EditorSceneCamer
 import { createEditorContextMenu } from './EditorContextMenu.js';
 import { createDualWindowEditorBridge, DUAL_EDITOR_MSG_TYPES } from './DualWindowEditorBridge.js';
 import { createEditorPanelWindowManager } from './EditorPanelWindowManager.js';
+import { createEditorCommandStack } from './EditorCommandStack.js';
 import { PAUSE_REASONS } from '../core/TimeManager.js';
 import { extractObjectInspectionSnapshot, applyObjectInspectorEdit } from './ObjectInspectionModel.js';
+import {
+  readObjectInspectorFieldValue, createPropertyEditUndoCommand, createBatchVisibilityUndoCommand,
+  isTextEditingInputTarget, matchUndoRedoShortcut, findSceneObjectByUuid, focusCameraOnTargetObject,
+} from './WorkspaceUndoCommands.js';
 
 /**
  * 创建 Unity 风格运行期/开发期 3D 编辑器工作台（支持独立调用或由 mountFtDevToolsDefault 自动挂载）。
@@ -27,6 +32,7 @@ export function createUnityEditorWorkspace({
   extraColliders = null,
   pbrAdapter = null,
   timeManager = null,
+  commandStack: externalCommandStack = null,
   dualWindowBridge: externalBridge = null,
   dualWindowRole = null,
   dualWindowChannel = 'ft-engine-dual-editor-v1',
@@ -53,6 +59,7 @@ export function createUnityEditorWorkspace({
   let mounted = false;
   let disposed = false;
   const windowManager = createEditorPanelWindowManager({ windowObj });
+  const commandStack = externalCommandStack || createEditorCommandStack({ maxHistory: 100, mergeWindowMs: 380 });
 
   const ownsBridge = !externalBridge && Boolean(dualWindowRole);
   const dualBridge = externalBridge || (dualWindowRole
@@ -64,18 +71,7 @@ export function createUnityEditorWorkspace({
       })
     : null);
 
-  function findObjectByUuid(uuid) {
-    if (!uuid || !threeScene) return null;
-    let found = null;
-    const visit = (node) => {
-      if (!node || found) return;
-      if (String(node.uuid || node.id || '') === String(uuid)) { found = node; return; }
-      const kids = node.children || [];
-      for (let i = 0; i < kids.length; i += 1) visit(kids[i]);
-    };
-    visit(threeScene);
-    return found;
-  }
+  const findObjectByUuid = (uuid) => findSceneObjectByUuid(threeScene, uuid);
 
   const colliderWireframe = createPhysicsColliderWireframeOverlay({
     THREE,
@@ -107,30 +103,68 @@ export function createUnityEditorWorkspace({
     if (!target) return false;
     if (typeof onFocusObject === 'function') { onFocusObject(target); return true; }
     if (editorSceneCamera.active) return editorSceneCamera.focusObject(target);
-    const proxyAabb = target.userData?.ftInstanceWorldAabb || target.userData?.ftColliderAabb || null;
-    if (proxyAabb && THREE?.Vector3 && threeCamera) {
-      const center = new THREE.Vector3((proxyAabb.min.x + proxyAabb.max.x) * 0.5, (proxyAabb.min.y + proxyAabb.max.y) * 0.5, (proxyAabb.min.z + proxyAabb.max.z) * 0.5);
-      const sizeLen = Math.hypot(proxyAabb.max.x - proxyAabb.min.x, proxyAabb.max.y - proxyAabb.min.y, proxyAabb.max.z - proxyAabb.min.z);
-      const offset = threeCamera.position.clone().sub(center);
-      if (offset.lengthSq() < 0.01) offset.set(1, 0.7, 1);
-      offset.normalize().multiplyScalar(Math.max(3.2, sizeLen * 1.35));
-      threeCamera.position.copy(center).add(offset);
-      threeCamera.lookAt(center);
-      return true;
+    return focusCameraOnTargetObject(THREE, threeCamera, target);
+  }
+
+  function notifyAfterPropertyMutation(obj, field, value, { refreshInspector = false, broadcastBridge = true } = {}) {
+    viewportPicker.updateHighlight();
+    if (field === 'name' || field === 'visible') outlinerPanel.refresh();
+    if (field === 'collider.enabled' && colliderWireframe.enabled) {
+      const stats = colliderWireframe.refresh();
+      transportBar.setColliderCount(stats.colliderCount);
     }
-    if (THREE?.Box3 && threeCamera && target.position) {
-      const box = new THREE.Box3().setFromObject(target);
-      const center = box.isEmpty() ? target.position.clone() : box.getCenter(new THREE.Vector3());
-      const size = box.isEmpty() ? new THREE.Vector3(2, 2, 2) : box.getSize(new THREE.Vector3());
-      const dist = Math.max(3.2, size.length() * 1.35);
-      const offset = threeCamera.position.clone().sub(center);
-      if (offset.lengthSq() < 0.01) offset.set(1, 0.7, 1);
-      offset.normalize().multiplyScalar(dist);
-      threeCamera.position.copy(center).add(offset);
-      threeCamera.lookAt(center);
-      return true;
-    }
-    return false;
+    if (refreshInspector && obj === selectedObject) inspectorPanel.refresh();
+    if (broadcastBridge && dualBridge && obj) dualBridge.sendPropertyEdit(obj.uuid || obj.id || '', field, value);
+  }
+
+  function executePropertyEditWithUndo(obj, field, value, { refreshInspectorOnDo = false } = {}) {
+    if (!obj) return false;
+    const beforeValue = readObjectInspectorFieldValue(obj, field, { physicsWorld });
+    if (Object.is(beforeValue, value)) return false;
+    commandStack.execute(createPropertyEditUndoCommand({
+      obj,
+      field,
+      beforeValue,
+      afterValue: value,
+      physicsWorld,
+      onAfterApply: (target, f, v, phase) => notifyAfterPropertyMutation(target, f, v, {
+        refreshInspector: phase === 'undo' || refreshInspectorOnDo,
+      }),
+    }));
+    return true;
+  }
+
+  function executeBatchVisibilityWithUndo(label, nodes, nextVisible) {
+    if (!Array.isArray(nodes) || nodes.length === 0) return false;
+    commandStack.execute(createBatchVisibilityUndoCommand({
+      label,
+      nodes,
+      nextVisible,
+      onAfterApply: (records, vis) => {
+        outlinerPanel.refresh();
+        inspectorPanel.refresh();
+        viewportPicker.updateHighlight();
+        if (dualBridge) {
+          for (let i = 0; i < records.length; i += 1) {
+            const n = records[i].node;
+            dualBridge.sendPropertyEdit(n.uuid || n.id || '', 'visible', vis ?? records[i].prev);
+          }
+        }
+      },
+    }));
+    return true;
+  }
+
+  function handleUndo() {
+    const label = commandStack.undo();
+    if (label) { outlinerPanel.refresh(); inspectorPanel.refresh(); viewportPicker.updateHighlight(); }
+    return label;
+  }
+
+  function handleRedo() {
+    const label = commandStack.redo();
+    if (label) { outlinerPanel.refresh(); inspectorPanel.refresh(); viewportPicker.updateHighlight(); }
+    return label;
   }
 
   const contextMenu = createEditorContextMenu({
@@ -140,8 +174,8 @@ export function createUnityEditorWorkspace({
       const obj = targetObj || selectedObject;
       if (actionId === 'focus' && obj) handleFocusObject(obj);
       else if (actionId === 'toggle_visible' && obj) {
-        if ('visible' in obj) obj.visible = !obj.visible;
-        outlinerPanel.refresh(); inspectorPanel.refresh(); viewportPicker.updateHighlight();
+        const nextVis = 'visible' in obj ? !obj.visible : !(obj.active !== false);
+        executePropertyEditWithUndo(obj, 'visible', nextVis, { refreshInspectorOnDo: true });
       } else if (actionId === 'toggle_colliders') {
         const stats = colliderWireframe.toggle();
         transportBar.setCollidersVisible(stats.enabled, stats.colliderCount);
@@ -200,7 +234,11 @@ export function createUnityEditorWorkspace({
     onToggleOutliner: (next) => { outlinerPanel.setVisible(next); if (next) windowManager.bringToFront('outliner'); },
     onToggleInspector: (next) => { inspectorPanel.setVisible(next); if (next) windowManager.bringToFront('inspector'); },
     onCameraControlModeChange: (mode) => editorSceneCamera.setControlMode(mode),
+    onUndo: () => handleUndo(),
+    onRedo: () => handleRedo(),
   });
+  const unsubHistory = commandStack.onChange(({ summary }) => transportBar.setUndoRedoState(summary));
+  transportBar.setUndoRedoState(commandStack.getHistorySummary());
 
   if (initialPaused) {
     if (timeManager) timeManager.pushPause(PAUSE_REASONS.EDITOR_PAUSE);
@@ -215,6 +253,8 @@ export function createUnityEditorWorkspace({
     initialVisible: initialOutlinerOpen,
     onSelectObject: (obj) => syncSelection(obj),
     onFocusObject: (obj) => handleFocusObject(obj),
+    onToggleNodeVisibility: (obj, nextVis) => executePropertyEditWithUndo(obj, 'visible', nextVis, { refreshInspectorOnDo: true }),
+    onToggleCategoryVisibility: (catKey, nodes, nextVis) => executeBatchVisibilityWithUndo(`分类显隐 · ${catKey}`, nodes, nextVis),
     onVisibilityChanged: (obj) => {
       viewportPicker.updateHighlight();
       if (obj === selectedObject) inspectorPanel.refresh();
@@ -228,15 +268,8 @@ export function createUnityEditorWorkspace({
     pbrAdapter,
     initialVisible: initialInspectorOpen,
     topOffsetPx: inspectorTopOffsetPx,
-    onPropertyChanged: (obj, field, value) => {
-      viewportPicker.updateHighlight();
-      if (field === 'name' || field === 'visible') outlinerPanel.refresh();
-      if (field === 'collider.enabled' && colliderWireframe.enabled) {
-        const stats = colliderWireframe.refresh();
-        transportBar.setColliderCount(stats.colliderCount);
-      }
-      if (dualBridge && obj) dualBridge.sendPropertyEdit(obj.uuid || obj.id || '', field, value);
-    },
+    onApplyPropertyEdit: (obj, field, value) => executePropertyEditWithUndo(obj, field, value),
+    onPropertyChanged: (obj, field, value) => notifyAfterPropertyMutation(obj, field, value),
     onTogglePbrMode,
     onClose: () => transportBar.setPanelStates({ inspector: false }),
   });
@@ -290,6 +323,15 @@ export function createUnityEditorWorkspace({
       })
     : null;
 
+  function onWorkspaceKeyDown(ev) {
+    if (disposed || !ev || isTextEditingInputTarget(ev.target)) return;
+    const action = matchUndoRedoShortcut(ev);
+    if (!action) return;
+    ev.preventDefault?.();
+    if (action === 'undo') handleUndo();
+    else handleRedo();
+  }
+
   function mount(hostContainer = null) {
     if (mounted || disposed || !documentObj) return false;
     const host = hostContainer || container || documentObj.body;
@@ -302,6 +344,8 @@ export function createUnityEditorWorkspace({
     if (inspectorPanel.rootEl) windowManager.registerPanel('inspector', inspectorPanel.rootEl, { dragHandleEl: inspectorPanel.headerEl });
     const stats = colliderWireframe.refresh();
     transportBar.setColliderCount(stats.colliderCount);
+    transportBar.setUndoRedoState(commandStack.getHistorySummary());
+    if (windowObj && typeof windowObj.addEventListener === 'function') windowObj.addEventListener('keydown', onWorkspaceKeyDown);
     mounted = true;
     return true;
   }
@@ -324,6 +368,8 @@ export function createUnityEditorWorkspace({
   function dispose() {
     if (disposed) return;
     disposed = true;
+    if (windowObj && typeof windowObj.removeEventListener === 'function') windowObj.removeEventListener('keydown', onWorkspaceKeyDown);
+    if (typeof unsubHistory === 'function') unsubHistory();
     if (typeof unsubBridge === 'function') unsubBridge();
     if (ownsBridge && dualBridge) dualBridge.dispose();
     if (timeManager) timeManager.popPause(PAUSE_REASONS.EDITOR_PAUSE);
@@ -352,8 +398,13 @@ export function createUnityEditorWorkspace({
     colliderWireframe,
     editorSceneCamera,
     contextMenu,
+    commandStack,
     dualWindowBridge: dualBridge,
     windowManager,
+    undo: handleUndo,
+    redo: handleRedo,
+    getUndoRedoState: () => commandStack.getHistorySummary(),
+    editObjectProperty: (obj, field, value) => executePropertyEditWithUndo(obj, field, value, { refreshInspectorOnDo: true }),
     setCameraControlMode: (m) => editorSceneCamera.setControlMode(m),
     toggleCameraControlMode: () => editorSceneCamera.toggleControlMode(),
     play: () => transportBar.play(),

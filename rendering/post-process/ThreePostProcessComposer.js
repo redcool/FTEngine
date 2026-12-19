@@ -41,7 +41,7 @@ export function createThreePostProcessComposer({
   THREE = null, renderer = null, graphics = null, maxWidth = 1280, maxHeight = 800,
   simpleBloomPass = null, gtaoLitePass = null, simpleDofPass = null, toneMapping = null,
   antiAliasing = null, drsScaler = null, pauseBoxBlurPass = null, enabled = true, deviceProfile = null,
-  lutIntensity = 0.9, msaaSamples = null, pixelRatio = 1, aaEnabled = true,
+  lutIntensity = 0.9, msaaSamples = null, pixelRatio = 1, aaEnabled = true, forcePostAaWithMsaa = false,
 } = {}) {
   let activePixelRatio = clamp(Number(pixelRatio) || 1, 1, 2);
   const logicalMaxW = Math.max(1, Math.trunc(Number(maxWidth) || 1280));
@@ -51,6 +51,7 @@ export function createThreePostProcessComposer({
   let outputW = logicalMaxW; let outputH = logicalMaxH;
   let currentDrsScale = clamp(Number(drsScaler?.currentScale ?? 1.0) || 1.0, 0.5, 1.0);
   let passEnabled = Boolean(enabled); let edgeLumaAaEnabled = Boolean(aaEnabled);
+  const allowPostAaOverMsaa = Boolean(forcePostAaWithMsaa);
   const requestedMsaa = msaaSamples !== null && msaaSamples !== undefined
     ? Math.max(0, Math.min(4, Math.trunc(Number(msaaSamples) || 0)))
     : (!deviceProfile?.isMobile && renderer?.capabilities?.isWebGL2 !== false && typeof renderer?.render === 'function' ? 4 : 0);
@@ -58,6 +59,7 @@ export function createThreePostProcessComposer({
   let interiorBlend = 0.0; let interiorPreviewRect = false; let disposed = false;
   let activePausePass = pauseBoxBlurPass || null;
   let manualPauseBlur = 0.0; let manualPauseVignette = 0.0; let pauseEditorExempt = false;
+  let lastBaseW = -1; let lastBaseH = -1; let subrectFullClearCount = 0; let lastPostAaBypassedByMsaa = false;
 
   const hasGpuRuntime = canAllocateThreeGpu(THREE, renderer);
   let ownsGraphics = !graphics;
@@ -234,13 +236,9 @@ export function createThreePostProcessComposer({
     // 继承 R3-DEF-03：外部 shared_assets_ktx2 LUT 命中当前/目标预设时跳过过渡期程序化覆写
     const toneLut = resolveToneLutState(toneState);
     if (toneLut.activeId && toneLut.key !== lastUploadedLutKey) {
-      const externalCoversTransition =
-        Boolean(loadedExternalLutPresetId) &&
-        activeLutSource === 'shared_assets_ktx2' &&
-        (toneLut.targetId === loadedExternalLutPresetId || toneLut.activeId === loadedExternalLutPresetId);
-      if (externalCoversTransition) {
-        lastUploadedLutKey = toneLut.key;
-      } else {
+      const externalCoversTransition = Boolean(loadedExternalLutPresetId) && activeLutSource === 'shared_assets_ktx2' && (toneLut.targetId === loadedExternalLutPresetId || toneLut.activeId === loadedExternalLutPresetId);
+      if (externalCoversTransition) lastUploadedLutKey = toneLut.key;
+      else {
         if (loadedExternalLutPresetId) { loadedExternalLutPresetId = ''; activeLutSource = 'procedural_fallback'; }
         if (refreshLutFromController()) lastUploadedLutKey = toneLut.key;
       }
@@ -254,16 +252,27 @@ export function createThreePostProcessComposer({
     const baseH = Math.max(1, pyr.baseViewport.height);
     let drawCalls = 0;
 
+    // 决策 #100 残影治本 A/B：入口强制同步相机与场景世界矩阵（零 1 帧滞后）；视口/DRS 变动时全 RT 清屏杜绝子区外旧帧像素渗入
+    camera.updateMatrixWorld?.();
+    if (camera.matrixWorld && camera.matrixWorldInverse?.copy) camera.matrixWorldInverse.copy(camera.matrixWorld).invert?.();
+    scene.updateMatrixWorld?.();
+    if (baseW !== lastBaseW || baseH !== lastBaseH) {
+      lastBaseW = baseW; lastBaseH = baseH; subrectFullClearCount += 1;
+      for (const [rt, d] of [[gpu.sceneRt, true], ...gpu.bloomDownRts.map((r) => [r, false]), ...gpu.bloomUpRts.map((r) => [r, false])]) {
+        if (!rt) continue;
+        rt.scissorTest = false; rt.viewport?.set?.(0, 0, rt.width, rt.height);
+        renderer.setRenderTarget?.(rt); renderer.clear?.(true, d, d);
+      }
+    }
+
     // Pass 1：经 FTGraphics.bindRenderTarget 直写物理子区（免疫 r170 shadowMap 覆盖与 DPR=2 错乘）
     gfx.beginFrame();
     gfx.bindRenderTarget(gpu.sceneRt, { renderer, physicalWidth: baseW, physicalHeight: baseH }, bindScratch);
     if (typeof renderer.clear === 'function') renderer.clear(true, true, true);
     const infoAutoReset = renderer.info?.autoReset !== false;
-    const callsBefore = Number(renderer.info?.render?.calls) || 0;
-    const trisBefore = Number(renderer.info?.render?.triangles) || 0;
+    const callsBefore = Number(renderer.info?.render?.calls) || 0, trisBefore = Number(renderer.info?.render?.triangles) || 0;
     renderer.render(scene, camera);
-    const callsAfter = Number(renderer.info?.render?.calls) || 0;
-    const trisAfter = Number(renderer.info?.render?.triangles) || 0;
+    const callsAfter = Number(renderer.info?.render?.calls) || 0, trisAfter = Number(renderer.info?.render?.triangles) || 0;
     const sceneDrawCalls = infoAutoReset ? callsAfter : Math.max(0, callsAfter - callsBefore);
     const sceneTriangles = infoAutoReset ? trisAfter : Math.max(0, trisAfter - trisBefore);
     gfx.recordRenderPassStats({ phase: 'scene', drawCalls: sceneDrawCalls, triangles: sceneTriangles });
@@ -353,7 +362,11 @@ export function createThreePostProcessComposer({
     u.uInteriorPreviewRect.value = interiorPreviewRect ? 1.0 : 0.0;
     u.uLutIntensity.value = toneLut.lutEnabled ? currentLutIntensity : 0.0;
     const aaModeActive = antiAliasing?.getState ? antiAliasing.getState().mode !== 'off' : true;
-    if (u.uAaEnabled) u.uAaEnabled.value = (edgeLumaAaEnabled && aaModeActive) ? 1.0 : 0.0;
+    // 决策 #100 残影治本 C：硬件 MSAA >= 2x 已就绪时自动旁路冗余后效 FXAA，根治双抗锯齿对移动剪影造成的高达 78/255 像素双边拖影！
+    const hwMsaaActive = Number(gpu?.msaaSamples || 0) >= 2;
+    const effectivePostEdgeAa = Boolean(edgeLumaAaEnabled && aaModeActive && (!hwMsaaActive || allowPostAaOverMsaa));
+    lastPostAaBypassedByMsaa = Boolean(edgeLumaAaEnabled && aaModeActive && hwMsaaActive && !allowPostAaOverMsaa);
+    if (u.uAaEnabled) u.uAaEnabled.value = effectivePostEdgeAa ? 1.0 : 0.0;
     const pState = activePausePass?.state || null;
     const effPauseBlur = pState ? (pState.editorExempt ? 0 : pState.blurSize) : (pauseEditorExempt ? 0 : manualPauseBlur);
     const effPauseVig = pState ? (pState.editorExempt ? 0 : pState.vignetteIntensity) : (pauseEditorExempt ? 0 : manualPauseVignette);
@@ -379,7 +392,9 @@ export function createThreePostProcessComposer({
     lastRenderMetrics.totalDrawCalls = (sceneDrawCalls > 0 ? sceneDrawCalls : 1) + postPassCalls;
     lastRenderMetrics.bloomLevels = activeLevels; lastRenderMetrics.gtaoActive = Boolean(gtaoDiag.gtaoActive);
     lastRenderMetrics.dofEnabled = Boolean(dofDiag.dofEnabled);
-    lastRenderMetrics.aaMode = antiAliasing?.getState ? antiAliasing.getState().mode : 'edge_luma';
+    lastRenderMetrics.aaMode = hwMsaaActive && !effectivePostEdgeAa
+      ? `msaa_${gpu.msaaSamples}x`
+      : (antiAliasing?.getState ? antiAliasing.getState().mode : 'edge_luma');
     lastRenderMetrics.gpuMs = gpuMs; lastRenderMetrics.bloomMs = bloomMs; lastRenderMetrics.compositeMs = compositeMs;
     lastRenderMetrics.rtRebuildCount = rtRebuildCount; lastRenderMetrics.memoryBytes = memoryBytes;
     lastRenderMetrics.drsUvClampActive = true;
@@ -401,6 +416,9 @@ export function createThreePostProcessComposer({
       hasDepthTexture: Boolean(gpu?.hasDepthTexture), gtaoUsesRealDepth: Boolean(gpu?.hasDepthTexture),
       resolveDepthBuffer: Boolean(gpu?.sceneRt?.resolveDepthBuffer !== false),
       gtaoSymmetricContactMode: true,
+      postAaBypassedByMsaa: lastPostAaBypassedByMsaa,
+      cameraMatrixSyncedBeforePass1: true,
+      subrectFullClearCount,
       activeLutSource, lutIntensity: currentLutIntensity, lutUploadCount, lastUploadedLutKey,
       interiorBlend, interiorPreviewRect, contextRestoreCount, autoContextListenerAttached,
       lastRender: { ...lastRenderMetrics }, disposed,

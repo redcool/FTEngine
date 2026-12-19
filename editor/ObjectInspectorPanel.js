@@ -18,6 +18,7 @@ export function createObjectInspectorPanel({
   pbrAdapter = null,
   initialVisible = true,
   topOffsetPx = 50,
+  onApplyPropertyEdit = null,
   onPropertyChanged = null,
   onTogglePbrMode = null,
   onClose = null,
@@ -38,6 +39,10 @@ export function createObjectInspectorPanel({
   };
 
   function emitChange(field, value) {
+    if (typeof onApplyPropertyEdit === 'function') {
+      onApplyPropertyEdit(selectedObject, field, value);
+      return;
+    }
     applyObjectInspectorEdit(selectedObject, field, value, { physicsWorld });
     if (typeof onPropertyChanged === 'function') onPropertyChanged(selectedObject, field, value);
   }

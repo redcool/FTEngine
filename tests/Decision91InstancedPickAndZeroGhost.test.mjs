@@ -153,7 +153,7 @@ test('D91-02 (模块A): DualWindowEditorBridge 选中快照 + FOCUS_OBJECT 双�
 test('D91-03 (模块B): MSAA 4x 同步 resolveDepthBuffer + 对称配对接触 GTAO 前景大深度跳变截断（零 NPC 残影/暗晕）+ 紧致 FXAA', () => {
   assert.ok(THREE_GLSL3_POST_COMPOSITE_FRAG.includes('silhouetteFade'), 'GTAO 必须包含轮廓断崖软衰减防前景 NPC 暗晕残影');
   assert.ok(THREE_GLSL3_POST_COMPOSITE_FRAG.includes('concavity = 0.5 * (diffP + diffM)'), 'GTAO 必须采用对称配对斜率抵消消除旋镜噪点拖影');
-  assert.ok(THREE_GLSL3_POST_COMPOSITE_FRAG.includes('clamp(dir * rcpDirMin, vec2(-2.0), vec2(2.0))'), 'FXAA 在 MSAA 4x 之上应紧致限幅 ±2px 防轮廓糊影');
+  assert.ok(/vec2\(-(?:1\.25|2\.0)\),\s*vec2\((?:1\.25|2\.0)\)/.test(THREE_GLSL3_POST_COMPOSITE_FRAG), 'FXAA 跨度应紧致限幅 <= ±2px 防轮廓糊影');
 
   const createdRts = [];
   const mockThree = {
@@ -192,7 +192,7 @@ test('D91-03 (模块B): MSAA 4x 同步 resolveDepthBuffer + 对称配对接触 G
 
 test('D91-04 (模块C): v0.6.5.0 版本对齐 + 全部新增/改动文件 <=450L 与 R8 0 空 catch 守门', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.6\.5\.\d+$/);
+  assert.match(pkg.version, /^0\.6\.\d+\.\d+$/);
   assert.equal(PIPELINE_VERSION, pkg.version);
   assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 

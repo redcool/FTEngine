@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+  <title>决策 #100 Wave 1 · 相机快甩零残影 + Outliner 9大分类居中滚屏 + Ctrl+Z/Y 撤销重做（FTEngine v0.6.6.0）</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #141c28; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; color: #e2e8f0; }
+    #stage { display: block; width: 100vw; height: 100vh; }
+    #hud {
+      position: fixed; left: 10px; bottom: 10px; z-index: 9980; max-width: 560px;
+      padding: 8px 11px; border-radius: 8px; background: rgba(11, 17, 29, 0.92);
+      border: 1px solid rgba(56, 189, 248, 0.48); font-size: 11.4px; line-height: 1.5;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace; pointer-events: none;
+    }
+    #hud b { color: #38bdf8; }
+    #hud .ok { color: #34d399; font-weight: 700; }
+    #hud .warn { color: #fbbf24; font-weight: 700; }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "../vendor/three/three.module.js",
+      "@ft/common/": "/@ft-common/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="hud">
+    <div id="hud-title"><b>FTEngine v0.6.6.0</b> · 决策 #100 Wave 1：快甩镜头零残影 + Outliner 9大分类 + Ctrl+Z/Y</div>
+    <div id="hud-body">正在初始化真实 WebGL2 渲染管线与 FTEditor 工作台…</div>
+  </div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { createThreePostProcessComposer } from '../rendering/post-process/ThreePostProcessComposer.js';
+    import { createSimpleBloomPass } from '../rendering/post-process/SimpleBloomPass.js';
+    import { createGtaoLitePass } from '../rendering/post-process/GtaoLitePass.js';
+    import { createToneMappingController } from '../rendering/post-process/ToneMapping.js';
+    import { createAntiAliasingController, AA_MODES } from '../rendering/post-process/AntiAliasing.js';
+    import { convertSceneToFtPbr } from '../rendering/pbr/FtPbrMaterialAdapter.js';
+    import { createThreeSkyAndProbeAdapter } from '../rendering/sky/ThreeSkyAndProbeAdapter.js';
+    import { DAYLIGHT_DEFAULT } from '../rendering/sky/DaylightLightingPreset.js';
+    import { mountFtDevToolsDefault } from '../editor/mountFtDevToolsDefault.js';
+
+    const params = new URLSearchParams(window.location.search);
+    const shotMode = params.get('shot') === '1' ? 1 : 2;
+    const isManual = params.get('manual') === '1';
+
+    const canvas = document.getElementById('stage');
+    const hudTitleEl = document.getElementById('hud-title');
+    const hudBodyEl = document.getElementById('hud-body');
+    const vw = Math.max(320, window.innerWidth || 1280);
+    const vh = Math.max(240, window.innerHeight || 720);
+
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(1);
+    renderer.setSize(vw, vh, false);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x9bb8d4);
+    const camera = new THREE.PerspectiveCamera(48, vw / vh, 0.15, 260);
+    camera.name = 'MainGameplayCamera';
+
+    // 光照与氛围（lighting）
+    const sun = new THREE.DirectionalLight(DAYLIGHT_DEFAULT.sunColor, DAYLIGHT_DEFAULT.sunIntensity);
+    sun.name = 'MainSunLight';
+    sun.position.set(28, 44, 24);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.left = -40; sun.shadow.camera.right = 40;
+    sun.shadow.camera.top = 40; sun.shadow.camera.bottom = -40;
+    scene.add(sun);
+
+    const hemi = new THREE.HemisphereLight(0xcce2f6, 0x6b6052, 0.52);
+    hemi.name = 'SkyHemisphereLight';
+    scene.add(hemi);
+
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(240, 240),
+      new THREE.MeshStandardMaterial({ color: 0x8f8370, roughness: 0.9, metalness: 0.04 })
+    );
+    ground.name = 'SteelboneTerrainGround';
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    ground.userData.ftEditorIgnorePick = true;
+    ground.userData.isGroundPlane = true;
+    ground.userData.ftOutlinerCategory = 'buildings_terrain';
+    scene.add(ground);
+
+    // 9 大标准分类齐全的真实场景对象（确保 Outliner 足够长以真实验证 scrollIntoView 居中滚屏！）
+    // 1. 角色与生物 (characters)
+    const npcGroup = new THREE.Group();
+    npcGroup.name = 'NPC_ZhouVillageChief_GpuVat';
+    npcGroup.userData.ftOutlinerCategory = 'characters';
+    const coatMat = new THREE.MeshStandardMaterial({ color: 0x262f3b, roughness: 0.72, metalness: 0.14 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xdca884, roughness: 0.62, metalness: 0.04 });
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.84, 0.32), coatMat);
+    torso.name = 'NPC_Torso'; torso.position.y = 1.24; torso.castShadow = true; torso.receiveShadow = true;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 18, 14), skinMat);
+    head.name = 'NPC_Head'; head.position.y = 1.88; head.castShadow = true;
+    const armL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.66, 0.18), coatMat);
+    armL.name = 'NPC_LeftArm'; armL.position.set(-0.37, 1.24, 0); armL.castShadow = true;
+    const armR = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.66, 0.18), coatMat);
+    armR.name = 'NPC_RightArm'; armR.position.set(0.37, 1.24, 0); armR.castShadow = true;
+    const legL = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.78, 0.22), coatMat);
+    legL.name = 'NPC_LeftLeg'; legL.position.set(-0.15, 0.42, 0); legL.castShadow = true;
+    const legR = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.78, 0.22), coatMat);
+    legR.name = 'NPC_RightLeg'; legR.position.set(0.15, 0.42, 0); legR.castShadow = true;
+    npcGroup.add(torso, head, armL, armR, legL, legR);
+    scene.add(npcGroup);
+
+    const heroDummy = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 1.1, 6, 12), new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.78 }));
+    heroDummy.name = 'Hero_LinChuan'; heroDummy.position.set(-4.5, 0.85, 3.0); heroDummy.castShadow = true;
+    scene.add(heroDummy);
+
+    // 2. 场景道具与交互物 (props) — 故意放 6 个道具拉长 Outliner 列表以实证居中滚屏！
+    const propMat = new THREE.MeshStandardMaterial({ color: 0x7a5f42, roughness: 0.82, metalness: 0.12 });
+    for (let i = 0; i < 6; i += 1) {
+      const crate = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.0, 1.1), propMat.clone());
+      crate.name = `Prop_SupplyCrate_0${i + 1}`;
+      crate.position.set(-8 + i * 2.8, 0.5, 7.5);
+      crate.castShadow = true; crate.receiveShadow = true;
+      scene.add(crate);
+    }
+
+    // 3. 场景建筑与地形 (buildings_terrain) — 明亮砂岩院墙 + 16 栋外围 InstancedMesh 建筑群
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0xdfd0b4, roughness: 0.86, metalness: 0.04 });
+    const wallPositions = [[0, 2.4, -5.2, 11, 4.8, 0.8], [5.4, 2.4, 0, 0.8, 4.8, 10.6], [-5.4, 2.4, 0, 0.8, 4.8, 10.6], [0, 2.4, 5.4, 11, 4.8, 0.8]];
+    wallPositions.forEach(([x, y, z, w, h, d], idx) => {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
+      wall.name = `CourtyardWall_0${idx + 1}`;
+      wall.position.set(x, y, z);
+      wall.receiveShadow = true; wall.castShadow = true;
+      scene.add(wall);
+    });
+
+    const bldgGeo = new THREE.BoxGeometry(4.4, 7.2, 4.4);
+    const bldgMat = new THREE.MeshStandardMaterial({ color: 0xc2b299, roughness: 0.84, metalness: 0.08 });
+    const instancedCity = new THREE.InstancedMesh(bldgGeo, bldgMat, 16);
+    instancedCity.name = 'OuterVillageHouses_H01_H16_Instanced';
+    instancedCity.userData.isBuilding = true;
+    instancedCity.userData.instanceLabels = [];
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < 16; i += 1) {
+      const ang = (i / 16) * Math.PI * 2;
+      const rad = 18 + (i % 3) * 6;
+      const hScale = 0.85 + (i % 4) * 0.25;
+      dummy.position.set(Math.cos(ang) * rad, 3.6 * hScale, Math.sin(ang) * rad);
+      dummy.rotation.set(0, ang * 0.5, 0);
+      dummy.scale.set(1, hScale, 1);
+      dummy.updateMatrix();
+      instancedCity.setMatrixAt(i, dummy.matrix);
+      instancedCity.userData.instanceLabels.push(`H${String(i + 1).padStart(2, '0')}_SteelboneHouse`);
+    }
+    instancedCity.instanceMatrix.needsUpdate = true;
+    scene.add(instancedCity);
+
+    // 4. 其余 5 大分类节点（cameras / vfx / ui_labels / colliders_ai / other）
+    const previewCam = new THREE.PerspectiveCamera(45, 1.77, 0.2, 120);
+    previewCam.name = 'CutsceneCamera_Gate';
+    previewCam.position.set(10, 6, 10);
+    scene.add(previewCam);
+
+    const vfxNode = new THREE.Points(
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(2, 2.2, 2), new THREE.Vector3(-2, 2.6, -1)]),
+      new THREE.PointsMaterial({ color: 0xfb923c, size: 0.14 })
+    );
+    vfxNode.name = 'Vfx_CampfireSparks';
+    scene.add(vfxNode);
+
+    const signNode = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.6), new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide }));
+    signNode.name = 'SdfText_VillageGateSign';
+    signNode.position.set(0, 4.1, -4.6);
+    scene.add(signNode);
+
+    const colTrigger = new THREE.Group();
+    colTrigger.name = 'Trigger_EastGateZone';
+    colTrigger.userData.physicsColliderId = 'east_gate_trigger';
+    scene.add(colTrigger);
+
+    const miscGroup = new THREE.Group();
+    miscGroup.name = 'AudioAmbientAnchors';
+    scene.add(miscGroup);
+
+    // FT_PBR + SH16 + PMREM IBL
+    const pbrHandle = convertSceneToFtPbr(scene, { THREE, shMode: '16', shIntensity: 1.0, iblIntensity: 1.2 });
+    const skyAndProbes = createThreeSkyAndProbeAdapter({ THREE, renderer, scene, pbrAdapter: pbrHandle, initialHour: 11.0 });
+    skyAndProbes.update(0.016, { hour: 11.0, isInterior: false });
+
+    // 后效合成器：模拟 GW 真实配置（gtao=false, msaa=4x, bloom=2 级, edge_luma 自动由硬件 MSAA 4x 旁路零残影！）
+    const bloomPass = createSimpleBloomPass({ enabled: true, activeLevels: 2, threshold: 1.18, intensity: 0.22 });
+    const gtaoPass = createGtaoLitePass({ enabled: false });
+    const toneMapping = createToneMappingController({ lutEnabled: true });
+    const aaCtrl = createAntiAliasingController({ mode: AA_MODES.EDGE_LUMA });
+    const composer = createThreePostProcessComposer({
+      THREE, renderer, maxWidth: Math.max(1280, vw), maxHeight: Math.max(720, vh),
+      simpleBloomPass: bloomPass, gtaoLitePass: gtaoPass, toneMapping, antiAliasing: aaCtrl,
+      msaaSamples: 4, aaEnabled: true, enabled: true, lutIntensity: 0.22,
+    });
+    composer.setViewportSize(vw, vh);
+
+    if (shotMode === 1) {
+      // Shot 1：快甩镜头近景 120 帧 H.264 MP4 定量 0 残影验真（gtao=false + MSAA 4x 旁路线性 FXAA + 入口矩阵强制同步）
+      const gl = renderer.getContext();
+      const pxBuf = new Uint8Array(4);
+      const readLuma = (x, y) => {
+        const px = Math.max(0, Math.min(vw - 1, Math.round(x)));
+        const py = Math.max(0, Math.min(vh - 1, Math.round(y)));
+        gl.readPixels(px, py, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pxBuf);
+        return 0.2126 * pxBuf[0] + 0.7152 * pxBuf[1] + 0.0722 * pxBuf[2];
+      };
+      const projV = new THREE.Vector3();
+      let maxEdgeHalo = 0;
+
+      function stepWhipFrame(frameIdx) {
+        const t = frameIdx / 120;
+        // 故意做高速快甩镜头（每帧约 9° 甩动 + 起伏），且故意不手动调 camera.updateMatrixWorld() 验证合成器入口自动同步！
+        const ang = t * Math.PI * 6;
+        camera.position.set(Math.cos(ang) * 3.1, 1.72 + Math.sin(ang * 1.5) * 0.24, Math.sin(ang) * 3.1);
+        camera.lookAt(0, 1.32, 0);
+
+        const p = frameIdx * 0.28;
+        armL.rotation.x = Math.sin(p) * 0.85; armR.rotation.x = -Math.sin(p) * 0.85;
+        legL.rotation.x = -Math.sin(p) * 0.55; legR.rotation.x = Math.sin(p) * 0.55;
+        npcGroup.position.y = Math.abs(Math.sin(p)) * 0.05;
+
+        const metrics = composer.render(scene, camera);
+        const diag = composer.getDiagnostics();
+
+        // 量化检测头顶与双侧轮廓紧邻外侧 6px vs 外侧 24px 背景亮度跌落（残影/暗晕检测）
+        projV.set(0, 1.88 + npcGroup.position.y, 0).project(camera);
+        const cx = (projV.x * 0.5 + 0.5) * vw;
+        const cy = (projV.y * 0.5 + 0.5) * vh;
+        const dTop = readLuma(cx, cy + 52) - readLuma(cx, cy + 34);
+        const dL = readLuma(cx - 56, cy) - readLuma(cx - 38, cy);
+        const dR = readLuma(cx + 56, cy) - readLuma(cx + 38, cy);
+        const haloDrop = Math.max(0, Math.min(dTop, dL, dR));
+        if (haloDrop > maxEdgeHalo) maxEdgeHalo = haloDrop;
+
+        hudTitleEl.textContent = 'Shot 1 · 决策 #100 快甩镜头 120 帧零残影实录（gtao=false · MSAA 4× 自动旁路冗余 FXAA）';
+        hudBodyEl.innerHTML =
+          `<div><b>Frame #${String(frameIdx + 1).padStart(3, '0')}/120</b> · WhipYaw=<span class="ok">${((ang * 180) / Math.PI).toFixed(0)}°</span> · aaMode=<span class="ok">${metrics.aaMode}</span> · postAaBypass=<span class="ok">${diag.postAaBypassedByMsaa}</span></div>` +
+          `<div><b>CamSync</b>=<span class="ok">${diag.cameraMatrixSyncedBeforePass1}</span> · 轮廓外侧暗晕跌落=<span class="ok">${haloDrop.toFixed(1)}</span> (峰值 ${maxEdgeHalo.toFixed(1)}) · glErr=<span class="ok">${gl.getError()}</span></div>`;
+
+        window.__v0660Verify = {
+          shotMode: 1, frameIdx, aaMode: metrics.aaMode, msaaSamples: diag.msaaSamples,
+          postAaBypassedByMsaa: diag.postAaBypassedByMsaa, cameraMatrixSyncedBeforePass1: diag.cameraMatrixSyncedBeforePass1,
+          gtaoActive: metrics.gtaoActive, haloDrop, maxEdgeHalo, glError: gl.getError(),
+        };
+        return window.__v0660Verify;
+      }
+
+      window.__v0660StepWhipFrame = stepWhipFrame;
+      if (!isManual) {
+        let f = 0;
+        const loop = () => { stepWhipFrame(f % 120); f += 1; requestAnimationFrame(loop); };
+        requestAnimationFrame(loop);
+      } else {
+        stepWhipFrame(0);
+      }
+    } else {
+      // Shot 2：FTEditor Outliner 9 大分类 + 3D 点选 InstancedMesh 单栋建筑自动展开居中滚屏 + Ctrl+Z / Ctrl+Y 撤销重做全链路实证
+      document.getElementById('hud').style.left = '294px';
+      document.getElementById('hud').style.maxWidth = '640px';
+      camera.position.set(8.5, 11.5, 29.0);
+      camera.lookAt(4.0, 2.8, -14.0);
+      camera.updateMatrixWorld(true);
+
+      const devTools = mountFtDevToolsDefault({
+        isDev: true, THREE, threeScene: scene, threeCamera: camera, canvas,
+        pbrAdapter: pbrHandle, skyAndProbes, sunLight: sun, hemiLight: hemi,
+        initialPaused: true, initialOutlinerOpen: true, initialInspectorOpen: true,
+        initialAutoCollapsed: true,
+      });
+      devTools.mount(document.body);
+      const ws = devTools.unityWorkspace;
+
+      // 故意先折叠 buildings_terrain 分类，验证 3D 点选远距 InstancedMesh 建筑后自动展开分类 + 居中 scrollIntoView + 高亮 #11 实例！
+      ws.outlinerPanel.collapsedCategories.add('buildings_terrain');
+      ws.outlinerPanel.refresh();
+
+      // 投影第 11 栋（H12_SteelboneHouse）屏幕坐标做真实 3D Raycaster 点选
+      const targetIdx = 11;
+      const m4 = new THREE.Matrix4();
+      instancedCity.getMatrixAt(targetIdx, m4);
+      const worldCenter = new THREE.Vector3().setFromMatrixPosition(m4);
+      const ndc = worldCenter.clone().project(camera);
+      const pickRes = ws.viewportPicker.pickAtNdc(ndc.x, ndc.y);
+      const picked = pickRes?.object || null;
+
+      // 通过带撤销栈的 editObjectProperty 做 2 次编辑，随后撤销 1 次、再重做 1 次、再保留 2 条历史供顶栏 ↶(2) 展示！
+      const origX = picked ? picked.position.x : 0;
+      let afterEditX = origX;
+      let afterUndoX = origX;
+      let afterRedoX = origX;
+      if (picked) {
+        ws.editObjectProperty(picked, 'pos.x', origX + 3.2);
+        afterEditX = picked.position.x;
+        ws.undo();
+        afterUndoX = picked.position.x;
+        ws.redo();
+        afterRedoX = picked.position.x;
+        // 再改一次材质粗糙度，形成 2 条独立撤销历史
+        ws.editObjectProperty(picked, 'mat.roughness', 0.42);
+      }
+
+      ws.updateVisuals(1 / 60);
+      composer.render(scene, camera);
+      const hist = ws.getUndoRedoState();
+      const diag = composer.getDiagnostics();
+      devTools.statisticsOverlay?.sample?.(16.6, {
+        drawCalls: diag.lastRender.totalDrawCalls || 24,
+        triangles: diag.lastRender.sceneTriangles || 1240,
+        activeTextureUnits: 6,
+      });
+      const catCount = document.querySelectorAll('[data-ft-outliner-category]').length;
+      const selectedOutlinerEl = document.querySelector('[data-ft-outliner-selected="1"]');
+      const placeholderCount = Array.from(document.querySelectorAll('span,div,td')).filter((el) => el.childElementCount === 0 && el.textContent.trim() === '--').length;
+
+      hudTitleEl.textContent = 'Shot 2 · Outliner 9 大分类 + 3D 点选单栋居中滚屏 + Ctrl+Z/Y 撤销重做';
+      hudBodyEl.innerHTML =
+        `<div><b>Outliner 分类</b>=<span class="ok">${catCount} 类</span> · 3D点选=<span class="ok">${picked?.name || 'none'}</span> · 分类自动展开=<span class="ok">${!ws.outlinerPanel.collapsedCategories.has('buildings_terrain')}</span></div>` +
+        `<div><b>Undo/Redo</b>: X ${origX.toFixed(1)}→${afterEditX.toFixed(1)}→Undo ${afterUndoX.toFixed(1)}→Redo ${afterRedoX.toFixed(1)} · 栈深=<span class="ok">↶(${hist.undoCount}) / ↷(${hist.redoCount})</span> · aa=<span class="ok">${diag.lastRender.aaMode}</span></div>`;
+
+      window.__v0660Verify = {
+        shotMode: 2,
+        categoryHeaderCount: catCount,
+        pickedName: picked?.name || null,
+        pickedInstanceId: picked?.userData?.ftInstanceId ?? -1,
+        buildingCategoryAutoExpanded: !ws.outlinerPanel.collapsedCategories.has('buildings_terrain'),
+        selectedOutlinerLabel: selectedOutlinerEl?.getAttribute('data-ft-outliner-node') || null,
+        origX, afterEditX, afterUndoX, afterRedoX,
+        undoCount: hist.undoCount, redoCount: hist.redoCount,
+        aaMode: diag.lastRender.aaMode,
+        postAaBypassedByMsaa: diag.postAaBypassedByMsaa,
+        placeholderCount,
+      };
+      window.__v0660Workspace = ws;
+
+      const loop = () => { ws.updateVisuals(1 / 60); composer.render(scene, camera); requestAnimationFrame(loop); };
+      if (!isManual) requestAnimationFrame(loop);
+    }
+  </script>
+</body>
+</html>
