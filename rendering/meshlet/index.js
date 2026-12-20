@@ -13,3 +13,4 @@ export * from './PrefabGpuDrivenBridge.js';
 export * from './SoftwareOccluderRasterizer.js';
 export * from './TwoStageBvhMeshletCuller.js';
 export * from './TerrainMeshletPass.js';
+export * from './ThreeInstancedLodCuller.js';

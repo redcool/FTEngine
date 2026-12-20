@@ -495,7 +495,7 @@ test('D86-05: 相机最高铁律「宁不动旋转」— 锁怪软视野安全�
 
 test('D86-06: 设计案归仓单一真源 + docs 0 断链 + v0.6.x 对齐 + 文件规模与 R8 0 空 catch 守门', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.6\.\d+\.\d+$/);
+  assert.match(pkg.version, /^0\.[67]\.\d+\.\d+$/);
   assert.equal(PIPELINE_VERSION, pkg.version);
   assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 

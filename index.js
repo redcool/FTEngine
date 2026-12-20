@@ -25,3 +25,4 @@ export {
   createShaderWarmupManager,
   WARMUP_MODES,
 } from './rendering/pipeline/ShaderWarmupManager.js';
+export { createFtEngineLite } from './rendering/pipeline/createFtEngineLite.js';

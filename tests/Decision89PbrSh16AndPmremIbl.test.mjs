@@ -257,9 +257,9 @@ test('D89-05 (PM-SH16-04/05): r.ShMode/r.ShIntensity/r.IblIntensity 控制台 + 
 
   // 版本号与文档随码归仓守门
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.6\.\d+\.\d+$/);
-  assert.match(PIPELINE_VERSION, /^0\.6\.\d+\.\d+$/);
-  assert.match(FT_GRAPHICS_VERSION, /^0\.6\.\d+\.\d+$/);
+  assert.match(pkg.version, /^0\.[67]\.\d+\.\d+$/);
+  assert.match(PIPELINE_VERSION, /^0\.[67]\.\d+\.\d+$/);
+  assert.match(FT_GRAPHICS_VERSION, /^0\.[67]\.\d+\.\d+$/);
   const migratedDoc = path.join(ENGINE_ROOT, 'docs', 'rendering', 'PBR全局SH16与SH9球谐环境探针及双份PMREM反射探针真上屏设计案.md');
   assert.equal(fs.existsSync(migratedDoc), true, '设计案必须随码归仓至 FTEngine/docs/rendering/');
   const docsReadme = fs.readFileSync(path.join(ENGINE_ROOT, 'docs', 'README.md'), 'utf8');

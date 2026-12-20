@@ -520,7 +520,7 @@ test('D84-B2-01: FT_PBR 线性光照阶段重构 + 严禁 sRGB 后 max() 平切 
 
 test('D84-VER-01: FTEngine v0.6.0.0 版本对齐 + 规模上限守门 + R8 零空 catch', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.6\.\d+\.\d+$/);
+  assert.match(pkg.version, /^0\.[67]\.\d+\.\d+$/);
   assert.equal(PIPELINE_VERSION, pkg.version);
   assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 

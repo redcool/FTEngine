@@ -227,7 +227,7 @@ test('ENG-V065-03 [P2]: createUnityEditorWorkspace 处理 FOCUS_OBJECT 优先匹
 
 test('v0.6.5.1 版本全仓对齐 + 改动文件行数与 0 空 catch 守门', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.6\.\d+\.\d+$/);
+  assert.match(pkg.version, /^0\.[67]\.\d+\.\d+$/);
   assert.equal(PIPELINE_VERSION, pkg.version);
   assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 
