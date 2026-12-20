@@ -43,7 +43,7 @@ export function mountFtDevToolsDefault(options = {}) {
   let standaloneWinMgr = null;
 
   const statisticsOverlay = options.statisticsOverlay || createFtStatisticsOverlay({
-    title: options.statisticsTitle || 'FT Statistics · v0.6.8.0',
+    title: options.statisticsTitle || 'FT Statistics · v0.6.9.0',
     initialStatView: options.initialStatView || 'all',
     initialAutoCollapsed: options.initialAutoCollapsed ?? true,
     consoleRouter,
@@ -240,7 +240,7 @@ export function mountFtDevToolsDefault(options = {}) {
 
   if (winObj) {
     winObj.__ftEditor = Object.freeze({
-      version: '0.6.8.0',
+      version: '0.6.9.0',
       mode: unityWorkspace ? 'unity_workspace_editor_v2' : 'dev_resident_capsule_v2',
       toggle, setDrawerOpen,
       getDrawerOpen: () => drawerOpen,

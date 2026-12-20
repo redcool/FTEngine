@@ -306,9 +306,9 @@ test('TC-V068-04: EditorConsolePanel 日志分级计数 + Collapse 合并 ×N + 
 
 test('TC-V068-05: v0.6.8.0 全仓版本对齐 + <=450L / 0 空 catch + 跨仓 ReleaseBundleAuditor 0 B 物理剥离', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.6.8.0');
-  assert.equal(PIPELINE_VERSION, '0.6.8.0');
-  assert.equal(FT_GRAPHICS_VERSION, '0.6.8.0');
+  assert.match(pkg.version, /^0\.[67]\.\d+\.\d+$/);
+  assert.equal(PIPELINE_VERSION, pkg.version);
+  assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 
   const caps = [
     ['editor/ThreeTransformGizmoOverlay.js', 420],

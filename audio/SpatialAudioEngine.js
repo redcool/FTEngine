@@ -7,6 +7,10 @@
 //   5. 零音频文件 / 无头 Node 纯程序化 WebAudio 优雅回退（永不因缺 AudioContext 或缺资源报错）。
 
 import { AUDIO_BUS_IDS, DEFAULT_SPATIAL_AUDIO_BUDGET } from './AudioContracts.js';
+import {
+  createAudioUnlockCoordinator,
+  createVoiceLimiterAndCrossfader,
+} from './AudioUnlockAndVoicePool.js';
 
 function sanitizeFinite(value, fallback = 0) {
   const num = Number(value);
@@ -106,8 +110,13 @@ export function createSpatialAudioEngine({
   audioMixer = null,
   enableProceduralFallback = true,
   busGainProvider = null,
+  categoryVoiceCaps = null,
+  targetWindow = null,
+  autoUnlockOnGesture = false,
 } = {}) {
   const voiceCap = Math.max(1, Math.min(64, Math.trunc(sanitizeFinite(maxActiveVoices, 16))));
+  const voicePool = createVoiceLimiterAndCrossfader({ categoryCaps: categoryVoiceCaps || {} });
+  let disposed = false;
 
   let linkedMixer = audioMixer || null;
   let webAudioCtx = audioContext || resolveMixerAudioContext(linkedMixer) || null;
@@ -165,6 +174,14 @@ export function createSpatialAudioEngine({
     return syncSharedAudioContext();
   }
 
+  const unlockCoordinator = createAudioUnlockCoordinator({
+    getAudioContext,
+    targetWindow: targetWindow || (autoUnlockOnGesture && typeof globalThis !== 'undefined' ? globalThis.window : null),
+  });
+  if (autoUnlockOnGesture || targetWindow) {
+    unlockCoordinator.attachGestureUnlock();
+  }
+
   function getOutputNode(busId = AUDIO_BUS_IDS.SFX) {
     const ctx = syncSharedAudioContext();
     return resolveMixerOutputNode(linkedMixer, busId, ctx);
@@ -197,7 +214,6 @@ export function createSpatialAudioEngine({
   let lastCulledCount = 0;
   let lastActiveCount = 0;
   let proceduralFallbackTriggers = 0;
-  let disposed = false;
 
   function setListenerPose({
     x = listener.x,
@@ -319,6 +335,7 @@ export function createSpatialAudioEngine({
   function update(deltaSeconds = 1 / 60) {
     if (disposed) return { activeVoices: [], culledCount: 0 };
     const dt = Math.max(0, Math.min(0.25, sanitizeFinite(deltaSeconds, 1 / 60)));
+    voicePool.stepCrossfades(dt);
 
     const candidates = [];
     for (const [id, v] of voices.entries()) {
@@ -352,7 +369,8 @@ export function createSpatialAudioEngine({
             ? resolveMixerBusGain(linkedMixer, v.busId)
             : 1.0;
 
-      v.effectiveGain = Number((v.baseGain * v.attenuation * busGain).toFixed(4));
+      const fadeGain = voicePool.getBusFadeGain(v.busId);
+      v.effectiveGain = Number((v.baseGain * v.attenuation * busGain * fadeGain).toFixed(4));
 
       if (dist > 1e-4) {
         const invD = 1 / dist;
@@ -372,12 +390,17 @@ export function createSpatialAudioEngine({
       return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
     });
 
+    const { accepted, culledByCategory, culledByGlobal } = voicePool.filterCandidatesWithCategoryCaps(
+      candidates,
+      voiceCap
+    );
+    const acceptedSet = new Set(accepted);
     const activeVoices = [];
-    let culledCount = 0;
+    const culledCount = culledByCategory + culledByGlobal;
 
     for (let i = 0; i < candidates.length; i += 1) {
       const v = candidates[i];
-      if (v.score > 0 && activeVoices.length < voiceCap) {
+      if (acceptedSet.has(v)) {
         v.active = true;
         v.culledByTopK = false;
         activeVoices.push({
@@ -394,7 +417,6 @@ export function createSpatialAudioEngine({
       } else {
         v.active = false;
         v.culledByTopK = v.score > 0;
-        if (v.culledByTopK) culledCount += 1;
       }
     }
 
@@ -444,6 +466,8 @@ export function createSpatialAudioEngine({
       sharedExternalAudioContext: Boolean(ctx && !ownsAudioContext),
       ownsAudioContext,
       linkedAudioMixer: Boolean(linkedMixer),
+      unlock: unlockCoordinator.getStats(),
+      voicePool: voicePool.getStats(),
       disposed,
     };
   }
@@ -451,6 +475,8 @@ export function createSpatialAudioEngine({
   function dispose() {
     if (disposed) return;
     disposed = true;
+    unlockCoordinator.dispose();
+    voicePool.dispose();
     voices.clear();
     if (ownsAudioContext && webAudioCtx && typeof webAudioCtx.close === 'function') {
       try {
@@ -472,6 +498,13 @@ export function createSpatialAudioEngine({
     update,
     applyOriginShift,
     attachAudioMixer,
+    attachGestureUnlock: unlockCoordinator.attachGestureUnlock,
+    whenAudioUnlocked: unlockCoordinator.whenUnlocked,
+    tryUnlockAudio: unlockCoordinator.tryUnlockNow,
+    setCategoryVoiceCap: voicePool.setCategoryCap,
+    crossfadeBus: voicePool.startBusCrossfade,
+    getBusFadeGain: voicePool.getBusFadeGain,
+    getVoicePoolStats: () => ({ unlock: unlockCoordinator.getStats(), voicePool: voicePool.getStats() }),
     getAudioContext,
     getOutputNode,
     isSharingExternalAudioContext,

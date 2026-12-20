@@ -139,11 +139,16 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.6.8.0 · 64 个实机 Demo · FTEditor 2.0 封版（视口 3D 变换 Gizmo Q/W/E/R + Ctrl 吸附 + Instanced 单实例显隐 + Ctrl+D/Del + 底部 Console &amp; Log 过滤面板）</span>
+      <span class="badge">v0.6.9.0 · 65 个实机 Demo · 引擎硬核四件套（ShaderWarmup 异步/分片预编译 + 真实 2/3 级 CSM 阴影 + AssetManager VRAM LRU 水位线 + 音频手势解锁/限流抢占/淡变）</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~102 · 三层零拷贝 `v0.6.8.0` 基线）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~103 · 三层零拷贝 `v0.6.9.0` 基线）</h2>
     <div class="grid">
+      <a class="card" href="./v0690-warmup-csm-vram-audio-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">Wave 2 引擎零卡顿与光影/显存/音频四件套实机验证</span><span class="ver">v0.6.9.0</span></div>
+        <p class="desc">① ShaderWarmupManager（compileAsync 异步 + 4ms/帧时间切片降级，消除首帧编译卡顿）；② ThreeCsmShadowMounter（PC 3级 / Mobile 2级能量守恒真实 CSM + Texel Snapping 世界纹素对齐）；③ AssetManager VRAM 预算水位线 + 单调时钟 LRU 自动淘汰零引用空闲资产；④ SpatialAudioEngine 首次手势自动解锁队列 + 分类/全局并发限流抢占 + 总线平滑 Crossfade。</p>
+        <div class="path">examples/v0690-warmup-csm-vram-audio-demo.html</div>
+      </a>
       <a class="card" href="./v0680-fteditor2-gizmo-console-seal-demo.html" target="_blank">
         <div class="card-top"><span class="card-title">FTEditor 2.0 封版实机验证 · 3D 变换 Gizmo + 单实例显隐 + Console Log 面板</span><span class="ver">v0.6.8.0</span></div>
         <p class="desc">① 视口 3D 变换 Gizmo（Q/W/E/R 选/移/旋/缩 + X 切 World/Local + Ctrl 网格吸附 + 单步原子 Ctrl+Z/Y 撤销重做）；② 根治 ENG-0660-01 InstancedMesh 单实例 visible=false 矩阵缩零与精确恢复；③ Pause 态 Ctrl+D 复制与 Delete 软删除；④ Unity/UE 风格底部可折叠/缩放 Console &amp; Log 面板（All/Info/Warn/Err 计数过滤 + Collapse ×N 合并 + UE 指令历史与 Tab 补全）。</p>

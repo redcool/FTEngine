@@ -14,6 +14,7 @@ import {
   estimateResourceVramBytes,
   normalizeAssetTags,
 } from './asset-manager/AssetResourceDisposer.js';
+import { createAssetVramLruBudget } from './asset-manager/AssetVramLruBudget.js';
 
 export const ASSET_LOAD_STATES = Object.freeze({ LOADING: 'loading', READY: 'ready', FALLBACK: 'fallback', DISPOSED: 'disposed' });
 export const COMMERCIAL_MODES = Object.freeze({ COMMERCIAL: 'commercial', NO_COMMERCIAL: 'no-commercial' });
@@ -53,6 +54,8 @@ export function createAssetManager(options = {}) {
 
   const tempDisposeSlot = createDisposeStatsSlot();
   const lifetimeDisposeTotals = createDisposeStatsSlot();
+  const vramBudget = createAssetVramLruBudget({ maxVramBytes: options.maxVramBytes });
+  const autoEvictOnLoad = options.autoEvictOnLoad !== false;
 
   let totalLoadRequests = 0;
   let dedupedRequestCount = 0;
@@ -99,8 +102,24 @@ export function createAssetManager(options = {}) {
       loadedAtMs: Date.now(),
     };
     entries.set(key, entry);
+    vramBudget.touch(key);
     registerGpuHookForEntry(entry);
+    if (autoEvictOnLoad && Number.isFinite(vramBudget.getMaxVramBytes())) evictToBudget();
     return entry;
+  }
+
+  function evictToBudget(targetBytes = vramBudget.getMaxVramBytes()) {
+    const keys = vramBudget.selectEvictionKeys(entries, targetBytes);
+    let evictedNow = 0;
+    for (let i = 0; i < keys.length; i += 1) {
+      const targetEntry = entries.get(keys[i]);
+      if (!targetEntry || targetEntry.refCount > 0 || targetEntry.pinned) continue;
+      const bytes = targetEntry.vramBytes;
+      disposeEntryInternal(targetEntry);
+      vramBudget.recordEvicted(bytes);
+      evictedNow += 1;
+    }
+    return { evictedCount: evictedNow, budget: vramBudget.getStats(entries) };
   }
 
   function disposeEntryInternal(entry, outAggregate = null) {
@@ -110,6 +129,7 @@ export function createAssetManager(options = {}) {
       entry.gpuRegistered = false;
     }
     entries.delete(entry.key);
+    vramBudget.remove(entry.key);
     entry.state = ASSET_LOAD_STATES.DISPOSED;
 
     let stats;
@@ -178,6 +198,7 @@ export function createAssetManager(options = {}) {
     const existing = entries.get(key);
     if (existing && existing.state !== ASSET_LOAD_STATES.DISPOSED) {
       dedupedRequestCount += 1;
+      vramBudget.touch(key);
       if (shouldAcquire) existing.refCount += 1;
       for (let i = 0; i < reqTags.length; i += 1) existing.tags.add(reqTags[i]);
       if (opts.pinned === true) existing.pinned = true;
@@ -258,6 +279,7 @@ export function createAssetManager(options = {}) {
     const entry = entries.get(normalizeAssetKey(assetKey));
     if (!entry || entry.state === ASSET_LOAD_STATES.DISPOSED) return null;
     entry.refCount += 1;
+    vramBudget.touch(entry.key);
     const extraTags = normalizeAssetTags(opts.tags);
     for (let i = 0; i < extraTags.length; i += 1) entry.tags.add(extraTags[i]);
     return entry.resource;
@@ -275,6 +297,7 @@ export function createAssetManager(options = {}) {
       (!entry.pinned || opts.force === true) &&
       opts.keepCached !== true;
     if (!shouldDispose) {
+      if (entry.refCount === 0 && autoEvictOnLoad && Number.isFinite(vramBudget.getMaxVramBytes())) evictToBudget();
       return { released: true, disposed: false, refCount: entry.refCount, disposeStats: createDisposeStatsSlot() };
     }
     const aggregate = createDisposeStatsSlot();
@@ -353,7 +376,9 @@ export function createAssetManager(options = {}) {
         if (typeof onProgress === 'function') {
           try {
             onProgress({ completed, total, assetKey: normalizeAssetKey(key), ratio: completed / total });
-          } catch {}
+          } catch (progressErr) {
+            if (typeof options.onProgressError === 'function') options.onProgressError(progressErr);
+          }
         }
       }
     }
@@ -391,28 +416,20 @@ export function createAssetManager(options = {}) {
     for (const entry of entries.values()) totalActiveVramBytes += entry.vramBytes;
     return {
       commercialMode: isNoCommercial ? COMMERCIAL_MODES.NO_COMMERCIAL : COMMERCIAL_MODES.COMMERCIAL,
-      activeEntryCount: entries.size,
-      inFlightCount: inFlight.size,
-      totalLoadRequests,
-      dedupedRequestCount,
-      actualLoaderInvocations,
-      fallbackCount,
-      failedCount,
-      disposedEntryCount,
-      totalActiveVramBytes,
+      activeEntryCount: entries.size, inFlightCount: inFlight.size,
+      totalLoadRequests, dedupedRequestCount, actualLoaderInvocations, fallbackCount, failedCount, disposedEntryCount,
+      totalActiveVramBytes, vramBudget: vramBudget.getStats(entries),
       lifetimeDisposeTotals: { ...lifetimeDisposeTotals },
-      gpuRegistry: gpuRegistry ? gpuRegistry.getDiagnostics() : null,
-      disposed,
+      gpuRegistry: gpuRegistry ? gpuRegistry.getDiagnostics() : null, disposed,
     };
   }
 
   function disposeAll() {
     if (disposed) return createDisposeStatsSlot();
     const aggregate = createDisposeStatsSlot();
-    for (const entry of Array.from(entries.values())) {
-      disposeEntryInternal(entry, aggregate);
-    }
+    for (const entry of Array.from(entries.values())) disposeEntryInternal(entry, aggregate);
     inFlight.clear();
+    vramBudget.clear();
     if (ownsGpuRegistry && gpuRegistry) gpuRegistry.disposeAll();
     disposed = true;
     return aggregate;
@@ -420,10 +437,12 @@ export function createAssetManager(options = {}) {
 
   return {
     load, register, acquire, release, addTags, getKeysByTag, releaseByTag, preloadBatch, onContextRestored,
+    evictToBudget, setMaxVramBytes: (b) => { vramBudget.setMaxVramBytes(b); if (autoEvictOnLoad && Number.isFinite(vramBudget.getMaxVramBytes())) evictToBudget(); },
+    getVramBudgetStats: () => vramBudget.getStats(entries),
     setCommercialMode: (mode) => { isNoCommercial = resolveNoCommercialFlag({ commercialMode: mode }); },
     setFallbackFactory: (fn) => { fallbackFactory = typeof fn === 'function' ? fn : null; },
     has: (key) => entries.has(normalizeAssetKey(key)),
-    get: (key) => entries.get(normalizeAssetKey(key))?.resource ?? null,
+    get: (key) => { const k = normalizeAssetKey(key); const e = entries.get(k); if (e) vramBudget.touch(k); return e?.resource ?? null; },
     getHandle: (key) => getHandle(normalizeAssetKey(key)),
     getStats: getDiagnostics, getDiagnostics, disposeAll, dispose: disposeAll,
   };

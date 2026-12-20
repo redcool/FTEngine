@@ -4,6 +4,7 @@ export * from './TimeManager.js';
 export * from './DeviceDispatchTools.js';
 export * from './GpuResourceLifecycleContract.js';
 export * from './asset-manager/AssetResourceDisposer.js';
+export * from './asset-manager/AssetVramLruBudget.js';
 export * from './AssetManager.js';
 export * from './IPhysicsQueryContract.js';
 export * from './InputActionContract.js';

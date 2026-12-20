@@ -21,3 +21,7 @@ export {
   PIPELINE_TEXTURE_UNIT_BUDGET,
   WEBGL2_MAX_TEXTURE_UNITS,
 } from './rendering/pipeline/FtWorldRenderPipeline.js';
+export {
+  createShaderWarmupManager,
+  WARMUP_MODES,
+} from './rendering/pipeline/ShaderWarmupManager.js';
