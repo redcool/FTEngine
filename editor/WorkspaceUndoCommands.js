@@ -165,6 +165,35 @@ export function matchUndoRedoShortcut(ev) {
   return null;
 }
 
+/** 构造 3D Gizmo 整体 Transform 原子撤销/重做命令（支持 Object3D 与 InstancedElementPickProxy）。 */
+export function createTransformSnapshotUndoCommand({ obj, beforeTransform, afterTransform, mode = 'translate', applySnapshot, onAfterApply = null }) {
+  const b = { position: [...beforeTransform.position], rotationDeg: [...beforeTransform.rotationDeg], scale: [...beforeTransform.scale] };
+  const a = { position: [...afterTransform.position], rotationDeg: [...afterTransform.rotationDeg], scale: [...afterTransform.scale] };
+  return {
+    label: `${String(obj?.name || 'Object')} · Gizmo(${mode})`,
+    mergeKey: null,
+    do() { applySnapshot(obj, a); onAfterApply?.(obj, 'do'); },
+    undo() { applySnapshot(obj, b); onAfterApply?.(obj, 'undo'); },
+  };
+}
+
+/** 构造 Ctrl+D 场景节点复制撤销/重做命令（原物体偏移 +1.0m X，Undo 精确移除）。 */
+export function createDuplicateObjectUndoCommand({ sourceObj, parent = null, onAfterApply = null }) {
+  if (!sourceObj || sourceObj.isInstancedElementProxy || typeof sourceObj.clone !== 'function') return null;
+  const host = parent || sourceObj.parent || null;
+  if (!host || typeof host.add !== 'function') return null;
+  const clone = sourceObj.clone(true);
+  clone.name = `${sourceObj.name || 'Object'}_Copy`;
+  if (clone.position) clone.position.x = (Number(clone.position.x) || 0) + 1.0;
+  return {
+    label: `复制 · ${clone.name}`,
+    clone,
+    mergeKey: null,
+    do() { host.add(clone); onAfterApply?.(clone, 'do'); },
+    undo() { host.remove?.(clone); onAfterApply?.(sourceObj, 'undo'); },
+  };
+}
+
 /** 按 UUID/ID 遍历场景查找节点。 */
 export function findSceneObjectByUuid(threeScene, uuid) {
   if (!uuid || !threeScene) return null;

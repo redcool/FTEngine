@@ -15,19 +15,13 @@ export function createEditorTransportBar({
   initialOutlinerOpen = false,
   initialInspectorOpen = false,
   initialRenderDebugOpen = false,
+  initialConsoleOpen = false,
+  initialGizmoMode = 'translate',
   initialPickMode = false,
   initialCameraControlMode = 'unity',
-  onPauseChange = null,
-  onStepFrame = null,
-  onToggleColliders = null,
-  onToggleOutliner = null,
-  onToggleInspector = null,
-  onToggleRenderDebug = null,
-  onResetLayout = null,
-  onTogglePickMode = null,
-  onCameraControlModeChange = null,
-  onUndo = null,
-  onRedo = null,
+  onPauseChange = null, onStepFrame = null, onToggleColliders = null, onToggleOutliner = null,
+  onToggleInspector = null, onToggleRenderDebug = null, onToggleConsole = null, onCycleGizmoMode = null,
+  onResetLayout = null, onTogglePickMode = null, onCameraControlModeChange = null, onUndo = null, onRedo = null,
 } = {}) {
   const stepDt = Number.isFinite(Number(fixedStepSeconds)) && Number(fixedStepSeconds) > 0
     ? Number(fixedStepSeconds)
@@ -38,30 +32,17 @@ export function createEditorTransportBar({
   let simFrameCount = 0;
   let simTimeSeconds = 0;
   let collidersVisible = Boolean(initialCollidersVisible);
-  let outlinerOpen = Boolean(initialOutlinerOpen);
-  let inspectorOpen = Boolean(initialInspectorOpen);
-  let renderDebugOpen = Boolean(initialRenderDebugOpen);
-  let pickMode = Boolean(initialPickMode);
+  let outlinerOpen = Boolean(initialOutlinerOpen), inspectorOpen = Boolean(initialInspectorOpen);
+  let renderDebugOpen = Boolean(initialRenderDebugOpen), consoleOpen = Boolean(initialConsoleOpen);
+  let gizmoMode = String(initialGizmoMode || 'translate'), gizmoSpace = 'world', pickMode = Boolean(initialPickMode);
   let cameraControlMode = initialCameraControlMode === 'ue' ? 'ue' : 'unity';
   let colliderCount = 0;
   let undoRedoState = { canUndo: false, canRedo: false, undoCount: 0, redoCount: 0, lastUndoLabel: null, lastRedoLabel: null };
 
-  let rootEl = null;
-  let btnPlay = null;
-  let btnPause = null;
-  let btnStep = null;
-  let btnUndo = null;
-  let btnRedo = null;
-  let btnColliders = null;
-  let btnPick = null;
-  let btnOutliner = null;
-  let btnInspector = null;
-  let btnRenderDebug = null;
-  let btnResetLayout = null;
-  let btnCamMode = null;
-  let statusBadgeEl = null;
-  let mounted = false;
-  let disposed = false;
+  let rootEl = null, btnPlay = null, btnPause = null, btnStep = null, btnUndo = null, btnRedo = null;
+  let btnColliders = null, btnPick = null, btnGizmo = null, btnOutliner = null, btnInspector = null;
+  let btnRenderDebug = null, btnConsole = null, btnResetLayout = null, btnCamMode = null, statusBadgeEl = null;
+  let mounted = false, disposed = false;
 
   function styleBtn(btn, active, accentColor = '#38bdf8') {
     if (!btn) return;
@@ -99,9 +80,16 @@ export function createEditorTransportBar({
     }
     styleBtn(btnColliders, collidersVisible, '#22d3ee');
     styleBtn(btnPick, paused || pickMode, '#fbbf24');
+    styleBtn(btnGizmo, gizmoMode !== 'view', '#38bdf8');
+    if (btnGizmo) {
+      const mLbl = gizmoMode === 'rotate' ? 'E:旋' : (gizmoMode === 'scale' ? 'R:缩' : (gizmoMode === 'view' ? 'Q:选' : 'W:移'));
+      btnGizmo.textContent = `⌖${mLbl}`;
+      btnGizmo.title = `3D 变换 Gizmo（当前 ${mLbl} · ${gizmoSpace === 'local' ? 'Local' : 'World'}）：点击轮切 Q/W/E/R，快捷键 Q/W/E/R 与 X 切坐标，按住 Ctrl 吸附`;
+    }
     styleBtn(btnOutliner, outlinerOpen, '#38bdf8');
     styleBtn(btnInspector, inspectorOpen, '#a78bfa');
     styleBtn(btnRenderDebug, renderDebugOpen, '#34d399');
+    styleBtn(btnConsole, consoleOpen, '#fbbf24');
     styleBtn(btnResetLayout, false, '#94a3b8');
     styleBtn(btnCamMode, true, cameraControlMode === 'unity' ? '#34d399' : '#f59e0b');
     if (btnCamMode) {
@@ -202,10 +190,13 @@ export function createEditorTransportBar({
     return { ...undoRedoState };
   }
 
-  function setPanelStates({ outliner, inspector, renderDebug, pick, cameraControlMode: nextCamMode } = {}) {
+  function setPanelStates({ outliner, inspector, renderDebug, console: nextConsole, gizmoMode: nextGizmo, gizmoSpace: nextSpace, pick, cameraControlMode: nextCamMode } = {}) {
     if (outliner !== undefined) outlinerOpen = Boolean(outliner);
     if (inspector !== undefined) inspectorOpen = Boolean(inspector);
     if (renderDebug !== undefined) renderDebugOpen = Boolean(renderDebug);
+    if (nextConsole !== undefined) consoleOpen = Boolean(nextConsole);
+    if (nextGizmo !== undefined) gizmoMode = String(nextGizmo);
+    if (nextSpace !== undefined) gizmoSpace = nextSpace === 'local' ? 'local' : 'world';
     if (pick !== undefined) pickMode = Boolean(pick);
     if (nextCamMode !== undefined) cameraControlMode = nextCamMode === 'ue' ? 'ue' : 'unity';
     syncUi();
@@ -263,6 +254,9 @@ export function createEditorTransportBar({
       if (typeof onTogglePickMode === 'function') onTogglePickMode(pickMode);
       syncUi();
     });
+    btnGizmo = mkBtn('⌖W:移', 'gizmo', '轮切 3D 变换 Gizmo：移(W)/旋(E)/缩(R)/选(Q)，X 切世界/局部坐标', () => {
+      if (typeof onCycleGizmoMode === 'function') onCycleGizmoMode();
+    });
     btnOutliner = mkBtn('☰ Outliner', 'outliner', '显示/隐藏左侧场景层级树面板（可拖拽标题栏移动）', () => {
       outlinerOpen = !outlinerOpen;
       if (typeof onToggleOutliner === 'function') onToggleOutliner(outlinerOpen);
@@ -276,6 +270,11 @@ export function createEditorTransportBar({
     btnRenderDebug = mkBtn('🎛 Render', 'renderDebug', '显示/隐藏实时渲染、Half-Pixel 抗锯齿、SH16/IBL 与全局 FT_PBR 调试面板（快捷键 F1）', () => {
       renderDebugOpen = !renderDebugOpen;
       if (typeof onToggleRenderDebug === 'function') onToggleRenderDebug(renderDebugOpen);
+      syncUi();
+    });
+    btnConsole = mkBtn('>_', 'console', '打开/收起底部 Console & Log 日志过滤与 UE 指令面板', () => {
+      consoleOpen = !consoleOpen;
+      if (typeof onToggleConsole === 'function') onToggleConsole(consoleOpen);
       syncUi();
     });
     btnResetLayout = mkBtn('↺', 'resetLayout', '重置所有 FTEditor 面板的位置、尺寸与折叠状态', () => {
@@ -312,7 +311,7 @@ export function createEditorTransportBar({
     if (rootEl && rootEl.parentNode) rootEl.parentNode.removeChild(rootEl);
     rootEl = null;
     btnPlay = null; btnPause = null; btnStep = null; btnUndo = null; btnRedo = null; btnColliders = null;
-    btnPick = null; btnOutliner = null; btnInspector = null; btnRenderDebug = null; btnResetLayout = null; btnCamMode = null; statusBadgeEl = null;
+    btnPick = null; btnGizmo = null; btnOutliner = null; btnInspector = null; btnRenderDebug = null; btnConsole = null; btnResetLayout = null; btnCamMode = null; statusBadgeEl = null;
     mounted = false;
   }
 

@@ -206,7 +206,7 @@ function pointInConvexQuad2D(px, py, pts) {
     if (crossVal > 1e-4) pos += 1;
     else if (crossVal < -1e-4) neg += 1;
   }
-  return pos === 0 || neg === 0;
+  return (pos > 0 || neg > 0) && (pos === 0 || neg === 0);
 }
 
 /**

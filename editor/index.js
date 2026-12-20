@@ -45,4 +45,6 @@ export * from './EditorContextMenu.js';
 export * from './DualWindowEditorBridge.js';
 export * from './EditorPanelWindowManager.js';
 export * from './EditorPanelResizeAndLayout.js';
+export * from './ThreeTransformGizmoOverlay.js';
+export * from './EditorConsolePanel.js';
 export * from './createUnityEditorWorkspace.js';

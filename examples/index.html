@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>FTEngine 全模块实机演示大厅（Demo Hub · 63 Demos）</title>
+  <title>FTEngine 全模块实机演示大厅（Demo Hub · 64 Demos）</title>
   <style>
     :root {
       color-scheme: dark;
@@ -139,11 +139,16 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.6.7.0 · 63 个实机 Demo · Half-Pixel Offset FXAA (默认关 MSAA 省 ~75% RT 显存) + FTEditor 2.0（默认极简不挡视野 + Pause 自动开面板 + 全面板右下角缩放/折叠/布局记忆 + Render &amp; Lighting 正式挂屏）</span>
+      <span class="badge">v0.6.8.0 · 64 个实机 Demo · FTEditor 2.0 封版（视口 3D 变换 Gizmo Q/W/E/R + Ctrl 吸附 + Instanced 单实例显隐 + Ctrl+D/Del + 底部 Console &amp; Log 过滤面板）</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~101 · 三层零拷贝 `v0.6.7.0` 基线）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~102 · 三层零拷贝 `v0.6.8.0` 基线）</h2>
     <div class="grid">
+      <a class="card" href="./v0680-fteditor2-gizmo-console-seal-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">FTEditor 2.0 封版实机验证 · 3D 变换 Gizmo + 单实例显隐 + Console Log 面板</span><span class="ver">v0.6.8.0</span></div>
+        <p class="desc">① 视口 3D 变换 Gizmo（Q/W/E/R 选/移/旋/缩 + X 切 World/Local + Ctrl 网格吸附 + 单步原子 Ctrl+Z/Y 撤销重做）；② 根治 ENG-0660-01 InstancedMesh 单实例 visible=false 矩阵缩零与精确恢复；③ Pause 态 Ctrl+D 复制与 Delete 软删除；④ Unity/UE 风格底部可折叠/缩放 Console &amp; Log 面板（All/Info/Warn/Err 计数过滤 + Collapse ×N 合并 + UE 指令历史与 Tab 补全）。</p>
+        <div class="path">examples/v0680-fteditor2-gizmo-console-seal-demo.html</div>
+      </a>
       <a class="card" href="./v0670-fteditor2-half-pixel-aa-demo.html" target="_blank">
         <div class="card-top"><span class="card-title">FTEditor 2.0 统一工作台 + Half-Pixel FXAA（MSAA 默认关）实机验证</span><span class="ver">v0.6.7.0</span></div>
         <p class="desc">① ThreePostProcessComposer 默认关闭 4× MSAA（显存立省 ~75%）、切换 Half-Pixel Offset FXAA 3.11 Console（0 额外帧缓冲）+ 关 GTAO 免深度解析 + attachSkyDomeCameraSync 暂停态天空零冻结；② FTEditor 2.0 默认极简不挡视野、点 Pause 自动展开 Outliner + Inspector（FT_PBR 默认折叠 + X/Y/Z 拖拽微调）、点 Play 自动收起，正式挂屏 Render &amp; Lighting 面板，全部浮动面板支持右下角自由缩放 + 双击折叠 + 布局记忆。</p>

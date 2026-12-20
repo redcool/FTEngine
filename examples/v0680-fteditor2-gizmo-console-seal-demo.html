@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.6.8.0 · FTEditor 2.0 封版实机验证（3D Gizmo Q/W/E/R + 单实例显隐 + Console Log）</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #0b111d; color: #e2e8f0; font-family: ui-monospace, Consolas, monospace; }
+    #gl-canvas { width: 100%; height: 100%; display: block; }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "../vendor/three/three.module.js",
+      "@ft/common/": "/@ft-common/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <canvas id="gl-canvas"></canvas>
+  <script type="module">
+    import * as THREE from 'three';
+    import { createThreePostProcessComposer } from '../rendering/post-process/ThreePostProcessComposer.js';
+    import { convertSceneToFtPbr } from '../rendering/pbr/FtPbrMaterialAdapter.js';
+    import { DAYLIGHT_DEFAULT } from '../rendering/sky/DaylightLightingPreset.js';
+    import { createFtWorldRenderPipeline } from '../rendering/pipeline/FtWorldRenderPipeline.js';
+    import { createTimeManager } from '../core/TimeManager.js';
+    import { mountFtDevToolsDefault } from '../editor/mountFtDevToolsDefault.js';
+    import { createInstancedElementPickProxy } from '../editor/InstancedPickProxyHelper.js';
+
+    const canvas = document.getElementById('gl-canvas');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#88aac8');
+    scene.fog = new THREE.Fog('#9ab6cf', 30, 120);
+    const camera = new THREE.PerspectiveCamera(50, window.innerWidth / Math.max(1, window.innerHeight), 0.15, 220);
+    camera.position.set(10.5, 5.5, 14.5);
+    camera.lookAt(0, 1.8, -1.0);
+
+    const sunLight = new THREE.DirectionalLight(DAYLIGHT_DEFAULT.sunColor || '#fff2dc', DAYLIGHT_DEFAULT.sunIntensity || 1.65);
+    sunLight.position.set(16, 24, 14);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(1024, 1024);
+    scene.add(sunLight);
+    const hemiLight = new THREE.HemisphereLight('#a8c8e8', '#5e564a', DAYLIGHT_DEFAULT.hemiIntensity || 0.92);
+    scene.add(hemiLight);
+
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(80, 80),
+      new THREE.MeshStandardMaterial({ color: '#78736a', roughness: 0.9, metalness: 0.02 })
+    );
+    ground.name = 'Terrain_PlazaGround';
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    const b01 = new THREE.Mesh(
+      new THREE.BoxGeometry(3.4, 3.6, 3.2),
+      new THREE.MeshStandardMaterial({ color: '#7d6e5d', roughness: 0.72, metalness: 0.14 })
+    );
+    b01.name = 'B01_WatchHouse';
+    b01.position.set(-2.6, 1.8, -0.8);
+    b01.castShadow = true; b01.receiveShadow = true;
+    b01.userData.isBuilding = true;
+    scene.add(b01);
+
+    // 4 实例 InstancedMesh（演示 ENG-0660-01 单实例显隐与 3D Rotate Gizmo）
+    const instHouses = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(2.2, 2.6, 2.2),
+      new THREE.MeshStandardMaterial({ color: '#5c6672', roughness: 0.68, metalness: 0.22 }),
+      4
+    );
+    instHouses.name = 'Instanced_OuterHouses_4x';
+    instHouses.castShadow = true; instHouses.receiveShadow = true;
+    instHouses.userData.isBuilding = true;
+    instHouses.userData.instanceMetadata = [
+      { name: 'OuterHouse_0' }, { name: 'OuterHouse_1' }, { name: 'OuterHouse_2' }, { name: 'OuterHouse_3' },
+    ];
+    const tmpM = new THREE.Matrix4();
+    const coords = [[3.2, 1.3, -3.2], [6.4, 1.3, -1.6], [3.6, 1.3, 1.8], [-6.8, 1.3, -3.5]];
+    for (let i = 0; i < 4; i += 1) {
+      tmpM.makeTranslation(coords[i][0], coords[i][1], coords[i][2]);
+      instHouses.setMatrixAt(i, tmpM);
+    }
+    instHouses.instanceMatrix.needsUpdate = true;
+    instHouses.computeBoundingBox();
+    instHouses.computeBoundingSphere();
+    scene.add(instHouses);
+
+    const pbrAdapter = convertSceneToFtPbr(scene, { THREE });
+    const pipeline = createFtWorldRenderPipeline({ THREE: null, scene: null, maxWidth: 1920, maxHeight: 1080 });
+    const composer = createThreePostProcessComposer({
+      THREE, renderer, maxWidth: 1920, maxHeight: 1080,
+      simpleBloomPass: pipeline.simpleBloomPass, gtaoLitePass: pipeline.gtaoLitePass,
+      toneMapping: pipeline.toneMapping, antiAliasing: pipeline.antiAliasing, enabled: true,
+    });
+    composer.setViewportSize(window.innerWidth, window.innerHeight, Math.min(2, window.devicePixelRatio || 1));
+
+    const timeManager = createTimeManager();
+    const devTools = mountFtDevToolsDefault({
+      isDev: true, THREE, threeScene: scene, threeCamera: camera, canvas,
+      pbrAdapter, pipeline: { ...pipeline, postProcessComposer: composer },
+      sunLight, hemiLight, timeManager, statisticsTitle: 'FT Statistics · v0.6.8.0',
+    });
+    devTools.bindRenderer(renderer, {
+      getPostProcess: () => composer.getDiagnostics()?.lastRender || null,
+      getTextureSlots: () => pbrAdapter.maxTextureSlotsUsed || 6,
+    });
+
+    const cp = devTools.unityWorkspace.consolePanel;
+    cp.pushLog('info', 'FTEditor v0.6.8.0 已就绪（Q/W/E/R 变换 · Ctrl+D 复制 · Del 软删 · Ctrl+Z/Y 撤销）', 'FTEditor');
+    cp.pushLog('warn', '演示 Collapse 合并：重复阴影贴图警告', 'Renderer');
+    cp.pushLog('warn', '演示 Collapse 合并：重复阴影贴图警告', 'Renderer');
+    cp.pushLog('warn', '演示 Collapse 合并：重复阴影贴图警告', 'Renderer');
+
+    let lastTs = performance.now();
+    function tick(now) {
+      const rawDt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      devTools.consumeSimulationDelta(rawDt);
+      devTools.updateEditorVisuals(rawDt);
+      composer.render(scene, camera);
+      devTools.sampleStatistics(rawDt * 1000);
+      requestAnimationFrame(tick);
+    }
+
+    window.addEventListener('resize', () => {
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
+      camera.updateProjectionMatrix();
+      renderer.setPixelRatio(dpr);
+      renderer.setSize(window.innerWidth, window.innerHeight, false);
+      composer.setViewportSize(window.innerWidth, window.innerHeight, dpr);
+    });
+
+    window.__V0680_DEMO__ = {
+      THREE, scene, camera, b01, instHouses, devTools, composer,
+      createInstanceProxy: (idx) => createInstancedElementPickProxy(instHouses, idx, { THREE }),
+      renderOnce: () => { devTools.updateEditorVisuals(0.016); composer.render(scene, camera); },
+    };
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

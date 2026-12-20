@@ -138,12 +138,33 @@ export function createInstancedElementPickProxy(instancedMesh, instanceId, { THR
   const worldAabb = computeSingleInstanceWorldAabb(instancedMesh, instanceId, { THREE });
   const composeMat = makeMat4(THREE);
 
+  if (!ud.__ftHiddenInstanceScales) ud.__ftHiddenInstanceScales = new Map();
+  const hiddenScaleMap = ud.__ftHiddenInstanceScales;
+  let proxyVisible = !hiddenScaleMap.has(instanceId) && instancedMesh.visible !== false;
+  if (!proxyVisible && hiddenScaleMap.has(instanceId)) {
+    const saved = hiddenScaleMap.get(instanceId);
+    scl.x = saved[0]; scl.y = saved[1]; scl.z = saved[2];
+  }
+  const zeroScale = THREE?.Vector3 ? new THREE.Vector3(0, 0, 0) : { x: 0, y: 0, z: 0 };
+
   const proxy = {
     uuid: `${instancedMesh.uuid || instancedMesh.name || 'inst'}_inst_${instanceId}`,
     name: String(label),
     type: 'InstancedElementProxy',
     isInstancedElementProxy: true,
-    visible: instancedMesh.visible !== false,
+    get visible() { return proxyVisible; },
+    set visible(nextVis) {
+      const targetVis = Boolean(nextVis);
+      if (proxyVisible === targetVis) return;
+      proxyVisible = targetVis;
+      if (!proxyVisible) {
+        hiddenScaleMap.set(instanceId, [scl.x || 1, scl.y || 1, scl.z || 1]);
+      } else {
+        const saved = hiddenScaleMap.get(instanceId);
+        if (saved) { scl.x = saved[0]; scl.y = saved[1]; scl.z = saved[2]; hiddenScaleMap.delete(instanceId); }
+      }
+      proxy.syncProxyToInstanceMatrix();
+    },
     layers: instancedMesh.layers || { mask: 1 },
     position: pos,
     rotation: rot,
@@ -163,7 +184,8 @@ export function createInstancedElementPickProxy(instancedMesh, instanceId, { THR
     },
     syncProxyToInstanceMatrix() {
       if (typeof quat.setFromEuler === 'function') quat.setFromEuler(rot);
-      if (typeof composeMat.compose === 'function') composeMat.compose(pos, quat, scl);
+      const effScale = proxyVisible ? scl : zeroScale;
+      if (typeof composeMat.compose === 'function') composeMat.compose(pos, quat, effScale);
       if (typeof instancedMesh.setMatrixAt === 'function') instancedMesh.setMatrixAt(instanceId, composeMat);
       if (instancedMesh.instanceMatrix) instancedMesh.instanceMatrix.needsUpdate = true;
       if (typeof instancedMesh.computeBoundingBox === 'function') instancedMesh.computeBoundingBox();
