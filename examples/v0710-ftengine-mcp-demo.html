@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.7.1.0 · FTEngine MCP Server &amp; Live Runtime Bridge（15 核心工具实时双向控制）</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/three.module.js",
+        "@ft/common/": "/@ft-common/"
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #0b1320; color: #e2e8f0;
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    #stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+    #mcp-hud {
+      position: fixed; bottom: 14px; left: 14px; width: 344px; max-width: calc(100vw - 28px);
+      padding: 10px 12px; border-radius: 10px;
+      background: rgba(11, 18, 30, 0.86); border: 1px solid rgba(56, 189, 248, 0.42);
+      backdrop-filter: blur(8px); font-size: 11.5px; line-height: 1.48; z-index: 15;
+    }
+    #mcp-hud h1 {
+      margin: 0 0 6px; font-size: 13px; color: #38bdf8;
+      display: flex; justify-content: space-between; align-items: center; gap: 6px;
+    }
+    .badge {
+      font-family: ui-monospace, Consolas, monospace; font-size: 10px;
+      padding: 2px 7px; border-radius: 999px;
+      background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.45);
+      color: #34d399;
+    }
+    .badge.offline {
+      background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.5); color: #fbbf24;
+    }
+    .kv { font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #cbd5e1; }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="mcp-hud">
+    <h1><span>FTEngine MCP Live Bridge</span><span class="badge offline" id="mcp-status">STANDBY</span></h1>
+    <div class="kv" id="mcp-endpoint">Bridge: 127.0.0.1:45710 | Scene: SteelboneOutpost_MCP</div>
+    <div class="kv" id="mcp-telemetry">Objects: 0 | Sun: 2.50 | Cam: [14, 9, 20]</div>
+  </div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { createTimeManager } from '../core/TimeManager.js';
+    import { convertSceneToFtPbr } from '../rendering/pbr/FtPbrMaterialAdapter.js';
+    import { mountFtDevToolsDefault } from '../editor/mountFtDevToolsDefault.js';
+
+    const params = new URLSearchParams(location.search);
+    const hasExplicitMcp = params.has('ftmcp') || params.has('ftmcpPort');
+    const mcpPort = Number(params.get('ftmcpPort') || 45710);
+
+    const canvas = document.getElementById('stage');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+
+    const scene = new THREE.Scene();
+    scene.name = 'SteelboneOutpost_MCP';
+    scene.background = new THREE.Color(0x98bddb);
+    scene.fog = new THREE.FogExp2(0xafc8dc, 0.0052);
+
+    const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.5, 360);
+    camera.position.set(14, 9, 20);
+    camera.lookAt(0, 3.2, 0);
+
+    const sunLight = new THREE.DirectionalLight(0xfff4e0, 2.5);
+    sunLight.name = 'SunLight_Main';
+    sunLight.position.set(28, 42, 22);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(1024, 1024);
+    sunLight.shadow.camera.left = -35;
+    sunLight.shadow.camera.right = 35;
+    sunLight.shadow.camera.top = 35;
+    sunLight.shadow.camera.bottom = -35;
+    scene.add(sunLight);
+
+    const hemiLight = new THREE.HemisphereLight(0xcbe6ff, 0x4c5448, 0.75);
+    hemiLight.name = 'HemiLight_Sky';
+    scene.add(hemiLight);
+
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(180, 180),
+      new THREE.MeshStandardMaterial({ color: 0x7a8574, roughness: 0.9, metalness: 0.04 })
+    );
+    ground.name = 'Terrain_Ground';
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    ground.userData.isGroundPlane = true;
+    scene.add(ground);
+
+    // 核心建筑：B01_Watchtower（供 MCP object.inspect / object.transform / undo 实时验收）
+    const watchtower = new THREE.Mesh(
+      new THREE.BoxGeometry(3.4, 8.6, 3.4),
+      new THREE.MeshStandardMaterial({ color: 0xd4a373, roughness: 0.55, metalness: 0.18 })
+    );
+    watchtower.name = 'B01_Watchtower';
+    watchtower.position.set(0, 4.3, 0);
+    watchtower.castShadow = true;
+    watchtower.receiveShadow = true;
+    watchtower.userData.isBuilding = true;
+    scene.add(watchtower);
+
+    // 侧翼堡垒：B02_Workshop
+    const workshop = new THREE.Mesh(
+      new THREE.BoxGeometry(6.2, 4.2, 4.8),
+      new THREE.MeshStandardMaterial({ color: 0x8d99ae, roughness: 0.62, metalness: 0.25 })
+    );
+    workshop.name = 'B02_Workshop';
+    workshop.position.set(-8.5, 2.1, -3.2);
+    workshop.castShadow = true;
+    workshop.receiveShadow = true;
+    workshop.userData.isBuilding = true;
+    scene.add(workshop);
+
+    // 角色占位：Hero_Linchuan
+    const hero = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.55, 0.65, 2.1, 14),
+      new THREE.MeshStandardMaterial({ color: 0xc14953, roughness: 0.45, metalness: 0.15 })
+    );
+    hero.name = 'Hero_Linchuan';
+    hero.position.set(4.2, 1.05, 5.2);
+    hero.castShadow = true;
+    hero.receiveShadow = true;
+    scene.add(hero);
+
+    // 交互道具：SupplyCrate_01
+    const crate = new THREE.Mesh(
+      new THREE.BoxGeometry(1.4, 1.2, 1.4),
+      new THREE.MeshStandardMaterial({ color: 0xe9c46a, roughness: 0.5, metalness: 0.1 })
+    );
+    crate.name = 'SupplyCrate_01';
+    crate.position.set(5.6, 0.6, 2.5);
+    crate.castShadow = true;
+    crate.receiveShadow = true;
+    scene.add(crate);
+
+    // InstancedMesh 远景岗哨群（验证 MCP 单实例 inspect/transform/set_visibility）
+    const outposts = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(2.6, 5.4, 2.6),
+      new THREE.MeshStandardMaterial({ color: 0x6d7f91, roughness: 0.68, metalness: 0.12 }),
+      6
+    );
+    outposts.name = 'OuterHouses_Instanced';
+    outposts.castShadow = true;
+    outposts.receiveShadow = true;
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < 6; i += 1) {
+      const ang = (i / 6) * Math.PI * 2;
+      dummy.position.set(Math.cos(ang) * 16, 2.7, Math.sin(ang) * 16 - 4);
+      dummy.rotation.set(0, ang, 0);
+      dummy.scale.set(1, 0.8 + (i % 3) * 0.25, 1);
+      dummy.updateMatrix();
+      outposts.setMatrixAt(i, dummy.matrix);
+    }
+    outposts.instanceMatrix.needsUpdate = true;
+    scene.add(outposts);
+
+    const pbr = convertSceneToFtPbr(scene, { THREE });
+    const timeManager = createTimeManager();
+
+    function renderOnce() {
+      renderer.render(scene, camera);
+    }
+
+    const devTools = mountFtDevToolsDefault({
+      THREE,
+      threeScene: scene,
+      threeCamera: camera,
+      renderer,
+      canvas,
+      pbrAdapter: pbr?.adapter || null,
+      sunLight,
+      hemiLight,
+      timeManager,
+      renderOnce,
+      sceneName: scene.name,
+      enableMcpBridge: hasExplicitMcp,
+      mcpBridgePort: mcpPort,
+      initialAutoCollapsed: true,
+    });
+
+    const elStatus = document.getElementById('mcp-status');
+    const elEndpoint = document.getElementById('mcp-endpoint');
+    const elTele = document.getElementById('mcp-telemetry');
+
+    let lastTs = performance.now();
+    function tick(ts) {
+      const rawDt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+      lastTs = ts;
+      const simDt = devTools.consumeSimulationDelta(rawDt);
+      timeManager.beginFrame(simDt);
+      devTools.updateEditorVisuals(rawDt);
+      devTools.sampleStatistics(rawDt * 1000);
+      renderOnce();
+
+      const bridge = devTools.mcpBridge;
+      if (bridge?.connected) {
+        elStatus.textContent = 'MCP CONNECTED';
+        elStatus.classList.remove('offline');
+      } else if (bridge?.enabled) {
+        elStatus.textContent = 'WAITING HUB';
+        elStatus.classList.add('offline');
+      } else {
+        elStatus.textContent = 'ADD ?ftmcp=1';
+        elStatus.classList.add('offline');
+      }
+      elEndpoint.textContent = `Bridge: 127.0.0.1:${mcpPort} | Scene: ${scene.name}`;
+      elTele.textContent = `B01=[${watchtower.position.x.toFixed(1)},${watchtower.position.y.toFixed(1)},${watchtower.position.z.toFixed(1)}] | Sun=${sunLight.intensity.toFixed(2)} | Cam=[${camera.position.x.toFixed(1)},${camera.position.y.toFixed(1)},${camera.position.z.toFixed(1)}]`;
+      requestAnimationFrame(tick);
+    }
+
+    window.__v0710McpDemo = { scene, camera, renderer, devTools, watchtower, sunLight, outposts, renderOnce };
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight, false);
+    });
+
+    renderOnce();
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

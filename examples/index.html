@@ -139,11 +139,16 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.7.0.0 · 66 个实机 Demo · FTEngine Lite 3行轻量化入口 + ThreeInstancedLodCuller 2400实例3档LOD批裁剪 + 两大超850L巨石拆解封版</span>
+      <span class="badge">v0.7.1.0 · 67 个实机 Demo · FTEngine MCP Server &amp; Live Runtime Bridge（零外部依赖 stdio JSON-RPC 2.0，开箱接入 SimpleMcpServer，15 核心实时控制工具 + 真机 E2E 闭环）</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~104 · 三层零拷贝 `v0.7.0.0` 基线）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~109 · 三层零拷贝 `v0.7.1.0` 基线）</h2>
     <div class="grid">
+      <a class="card" href="./v0710-ftengine-mcp-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">决策 #109 · FTEngine MCP Server &amp; Live Runtime Bridge 实时控制验证</span><span class="ver">v0.7.1.0</span></div>
+        <p class="desc">① 纯 Node 零外部依赖 stdio JSON-RPC 2.0 MCP Server（FTEngine/mcp/cli.mjs，天然对接 SimpleMcpServer）；② 浏览器开发态桥接（FTEngine/editor/FtEngineMcpBridge.js，--release 物理剥离 0 B）；③ 15 核心实时工具覆盖场景树、对象检视/可撤销变换/显隐、相机位姿/聚焦、光照环境、性能快照、HD PNG 原子截图与受控控制台命令。</p>
+        <div class="path">examples/v0710-ftengine-mcp-demo.html</div>
+      </a>
       <a class="card" href="./v0700-lite-instanced-lod-culler-demo.html" target="_blank">
         <div class="card-top"><span class="card-title">Wave 3 · FTEngine Lite 3行入口 + 2400实例 3档 LOD 零GC视锥批裁剪实机验证</span><span class="ver">v0.7.0.0</span></div>
         <p class="desc">① createFtEngineLite 3行零负担接入 FtTime + AssetManager(VRAM LRU) + Input + FT_PBR + CSM + ShaderWarmup（严守 --release 0 B 编辑器剥离）；② ThreeInstancedLodCuller 零 GC SoA 实时视锥/距离/3档LOD滞回裁剪 2,400 个合批实例 + O(1) 可见槽反查 + ±100m 原点漂移；③ FtPbrShaderCore(950L→305L) 与 BoxSceneFog(866L→395L) 双双拆解并永久移出超限白名单。</p>

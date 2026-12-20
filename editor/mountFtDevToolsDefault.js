@@ -10,6 +10,7 @@ import { createFtStatisticsOverlay } from '../profiler/FtStatisticsOverlay.js';
 import { createRenderDebugInspectorPanel } from './RenderDebugInspectorPanel.js';
 import { createEditorPanelWindowManager } from './EditorPanelWindowManager.js';
 import { createUnityEditorWorkspace } from './createUnityEditorWorkspace.js';
+import { createFtEngineMcpBridge, shouldAutoEnableMcpBridge } from './FtEngineMcpBridge.js';
 
 function detectNonReleaseHost(locationObj) {
   if (!locationObj) return true;
@@ -43,7 +44,7 @@ export function mountFtDevToolsDefault(options = {}) {
   let standaloneWinMgr = null;
 
   const statisticsOverlay = options.statisticsOverlay || createFtStatisticsOverlay({
-    title: options.statisticsTitle || 'FT Statistics · v0.7.0.0',
+    title: options.statisticsTitle || 'FT Statistics · v0.7.1.0',
     initialStatView: options.initialStatView || 'all',
     initialAutoCollapsed: options.initialAutoCollapsed ?? true,
     consoleRouter,
@@ -240,7 +241,7 @@ export function mountFtDevToolsDefault(options = {}) {
 
   if (winObj) {
     winObj.__ftEditor = Object.freeze({
-      version: '0.7.0.0',
+      version: '0.7.1.0',
       mode: unityWorkspace ? 'unity_workspace_editor_v2' : 'dev_resident_capsule_v2',
       toggle, setDrawerOpen,
       getDrawerOpen: () => drawerOpen,
@@ -260,11 +261,27 @@ export function mountFtDevToolsDefault(options = {}) {
     });
   }
 
+  const mcpBridge = shouldAutoEnableMcpBridge({ enableMcpBridge: options.enableMcpBridge, locationObj })
+    ? createFtEngineMcpBridge({
+        THREE: options.THREE || null, scene: options.threeScene || null, camera: options.threeCamera || null,
+        renderer: options.renderer || null, canvas: options.canvas || null,
+        unityWorkspace, renderInspector, consoleRouter, statisticsOverlay,
+        timeManager: options.timeManager || null, sunLight: options.sunLight || null,
+        hemiLight: options.hemiLight || null, ambientLight: options.ambientLight || null,
+        skyAndProbes: options.skyAndProbes || null, pipeline: options.pipeline || null,
+        physicsWorld: options.physicsWorld || null, renderOnce: options.renderOnce || null,
+        sceneName: options.sceneName || options.threeScene?.name || 'ActiveScene',
+        port: options.mcpBridgePort, bridgeUrl: options.mcpBridgeUrl,
+        autoConnect: options.mcpAutoConnect, windowObj: winObj, locationObj, engineVersion: '0.7.1.0',
+      })
+    : null;
+
   if (options.autoMount !== false && docObj) mount(options.container || null);
 
   function dispose() {
     if (disposed) return;
     disposed = true;
+    mcpBridge?.dispose?.();
     if (winObj && typeof winObj.removeEventListener === 'function') {
       winObj.removeEventListener('keydown', onKeyDown);
       winObj.removeEventListener('resize', syncNarrowViewportStack);
@@ -284,7 +301,7 @@ export function mountFtDevToolsDefault(options = {}) {
     isDev: true, isRelease: false,
     get mounted() { return mounted; },
     get drawerOpen() { return drawerOpen; },
-    consoleRouter, statisticsOverlay, renderInspector, unityWorkspace,
+    consoleRouter, statisticsOverlay, renderInspector, unityWorkspace, mcpBridge,
     mount, toggle, setDrawerOpen,
     setRenderDebugOpen: setDrawerOpen,
     execCommand: (line) => statisticsOverlay.execCommand(line),

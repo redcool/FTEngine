@@ -47,4 +47,6 @@ export * from './EditorPanelWindowManager.js';
 export * from './EditorPanelResizeAndLayout.js';
 export * from './ThreeTransformGizmoOverlay.js';
 export * from './EditorConsolePanel.js';
+export * from './FtEngineMcpHandlers.js';
+export * from './FtEngineMcpBridge.js';
 export * from './createUnityEditorWorkspace.js';

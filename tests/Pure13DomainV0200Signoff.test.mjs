@@ -71,6 +71,7 @@ const ALLOWED_TOP_LEVEL_DIRS = new Set([
   ...PURE_13_PLUS_1_DOMAINS,
   'docs',
   'examples',
+  'mcp',
   'tests',
   'tools',
   'tmp',
