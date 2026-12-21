@@ -258,8 +258,10 @@ export function createFtStatisticsOverlay({
     const vp = snapshot.viewport || { cssW: 0, cssH: 0, dpr: 1 };
     const slots = snapshot.activeTextureUnits || 0;
 
-    cells.pill.textContent = `${fmt(snapshot.fps, 1)} fps · ${snapshot.drawCalls || 0} DC · ${slots}/16 slots`;
-    cells.fps.textContent = `${fmt(snapshot.fps, 1)} | ${fmt(ft.avg)}/${fmt(ft.p95)}/${fmt(ft.p99)}ms`;
+    const gpuEstFps = gpu.frameMs > 0.01 ? Math.round(1000 / gpu.frameMs) : 0;
+    const modeTag = snapshot.uncappedMode ? ' [UNCAPPED]' : (gpuEstFps > 0 ? ` · GPU~${gpuEstFps}` : '');
+    cells.pill.textContent = `${fmt(snapshot.fps, 1)} fps${modeTag} · ${snapshot.drawCalls || 0} DC · ${slots}/16 slots`;
+    cells.fps.textContent = `${fmt(snapshot.fps, 1)}${modeTag} | ${fmt(ft.avg, 2)}/${fmt(ft.p95, 2)}/${fmt(ft.p99, 2)}ms`;
     cells.unitGame.textContent = `${fmt(cpu.mainMs || ft.avg)} / ${fmt(cpu.renderSubmitMs || dom.renderMs || 0)} / ${fmt(gpu.frameMs || 0, 2)}ms`;
     cells.unitSub.textContent = `${fmt(phys.cpuQueryMs || 0, 2)} / ${fmt(anim.animMs || 0, 2)} / ${fmt(dom.aiMs || 0, 2)}ms`;
     cells.rhiDc.textContent = `${snapshot.drawCalls || 0} / ${gpu.batches || snapshot.drawCalls || 0} / ${((snapshot.triangles || 0) / 1000).toFixed(1)}k`;
@@ -301,19 +303,21 @@ export function createFtStatisticsOverlay({
 
   function sampleAndUpdate(explicitDtMs = null) {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const dtMs = explicitDtMs !== null ? Math.max(0.5, Number(explicitDtMs)) : Math.max(1, Math.min(100, now - (lastSampleTs || now - 16.6)));
+    const dtMs = explicitDtMs !== null ? Math.max(0.02, Number(explicitDtMs)) : Math.max(0.02, Math.min(100, now - (lastSampleTs || now - 16.6)));
     lastSampleTs = now;
     smoothFrameMs = smoothFrameMs * 0.85 + dtMs * 0.15;
 
     const r = boundSampling?.renderer;
     const p = boundSampling?.providers || {};
-    liveSnapshot.fps = 1000 / Math.max(0.5, smoothFrameMs);
+    liveSnapshot.fps = 1000 / Math.max(0.02, smoothFrameMs);
+    liveSnapshot.uncappedMode = Boolean(p.frameScheduler?.uncapped || p.uncappedMode);
     liveSnapshot.frameTimeMs.avg = smoothFrameMs;
     liveSnapshot.frameTimeMs.p95 = smoothFrameMs * 1.08;
     liveSnapshot.frameTimeMs.p99 = smoothFrameMs * 1.15;
     liveSnapshot.cpu.mainMs = smoothFrameMs * 0.45;
     liveSnapshot.cpu.renderSubmitMs = smoothFrameMs * 0.35;
-    liveSnapshot.gpu.frameMs = smoothFrameMs * 0.55;
+    const realGpuMs = typeof p.getGpuFrameMs === 'function' ? Number(p.getGpuFrameMs()) : (Number(p.gpuTimerRing?.lastGpuMs) || 0);
+    liveSnapshot.gpu.frameMs = realGpuMs > 0 ? realGpuMs : smoothFrameMs * 0.55;
     const ppDiag = (typeof p.getPostProcessDiagnostics === 'function' ? p.getPostProcessDiagnostics() : null)
       || (typeof p.postProcessComposer?.getDiagnostics === 'function' ? p.postProcessComposer.getDiagnostics() : null)
       || (typeof p.pipeline?.postProcessComposer?.getDiagnostics === 'function' ? p.pipeline.postProcessComposer.getDiagnostics() : null)

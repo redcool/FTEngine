@@ -241,9 +241,9 @@ test('TC-V073-04: standalone_6_variants PSO 预热一次性挂载全 6 变体 + 
 
 test('TC-V073-05: v0.7.3.0 版本对齐 + 全新/改动文件行数严控与 0 空 catch', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.7.3.0');
-  assert.equal(PIPELINE_VERSION, '0.7.3.0');
-  assert.equal(FT_GRAPHICS_VERSION, '0.7.3.0');
+  assert.match(pkg.version, /^0\.7\.\d+\.\d+$/);
+  assert.equal(PIPELINE_VERSION, pkg.version);
+  assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 
   const caps = [
     ['rendering/pbr/FtPbrVariantMatrix.js', 270],

@@ -56,17 +56,18 @@
 <body>
   <canvas id="stage"></canvas>
   <div id="hud">
-    <h1><span>FT_PBR 6 变体确定性矩阵 + Early-Z 实测</span><span class="pill">v0.7.3.0</span></h1>
+    <h1><span>FT_PBR 6 变体 + Early-Z + 真 GPU 放开帧率压测</span><span class="pill">v0.7.4.0</span></h1>
     <div class="grid">
-      <div class="stat"><span class="k">6 变体 PSO 冷预热 / 硬顶预算</span><span class="v" id="st-warm">warming...</span></div>
+      <div class="stat"><span class="k">6 变体冷预热 / 硬顶预算</span><span class="v" id="st-warm">warming...</span></div>
       <div class="stat"><span class="k">Program 数 / 运行重编 Δ</span><span class="v" id="st-prog">0 / Δ=0</span></div>
       <div class="stat"><span class="k">Early-Z 不透明 0-discard 审计</span><span class="v" id="st-ez">checking...</span></div>
-      <div class="stat"><span class="k">60 帧实测耗时 / DrawCalls</span><span class="v" id="st-bench">running...</span></div>
+      <div class="stat"><span class="k">真 GPU 无上限实测 (gl.finish)</span><span class="v" id="st-bench">running...</span></div>
     </div>
     <div style="font-size:11px;color:#cbd5e1;" id="st-detail">3 顶点驱动(Static/Instanced/GPU AnimTex) × 2 深度契约(Opaque 0-discard / Cutout+Dither) = 6 变体 &le; 10！</div>
     <div class="btns">
-      <button id="btn-stress">一键压测：4灯+雾+雨雪+全3驱动晚生</button>
-      <button id="btn-bench">重跑 60 帧性能基准</button>
+      <button id="btn-uncapped" class="active">放开 60FPS 锁 (t.MaxFPS 0)</button>
+      <button id="btn-stress">4灯+雾+雨雪+全3驱动晚生</button>
+      <button id="btn-bench2k">2K(2560×1440)真GPU压测</button>
     </div>
   </div>
   <script type="module">
@@ -81,6 +82,7 @@
     import { createPsoPrewarmRegistry } from '../rendering/pipeline/PsoPrewarmRegistry.js';
     import { createShaderWarmupManager } from '../rendering/pipeline/ShaderWarmupManager.js';
     import { createDiurnalAndInteriorShController, writeShCoeffsToVec3Array16 } from '../rendering/sky/ShThreeBridgeAndPresets.js';
+    import { createUncappedFrameScheduler, runUncappedGpuBenchmark, runUncappedGpuBenchmarkAsync } from '../profiler/UncappedGpuBenchmark.js';
 
     const canvas = document.getElementById('stage');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -282,30 +284,22 @@
 
     let stressActive = false;
     let lateEntities = 0;
-    let lastBench = { frames: 0, avgMs: 0, p95Ms: 0, drawCalls: 0, triangles: 0 };
+    let lastBench = { frames: 0, uncappedFps: 0, gpuTotalAvgMs: 0, p95Ms: 0, drawCalls: 0, triangles: 0, mpixelsPerSec: 0, gpuRenderer: 'unknown', resolution: { width: 1280, height: 720 } };
 
-    function runSyncBenchmark(frames = 60) {
-      const samples = [];
-      for (let f = 0; f < frames; f += 1) {
-        const framePos = (f * 0.25) % animTexPack.frameCount;
-        const fA = Math.floor(framePos);
-        const fB = (fA + 1) % animTexPack.frameCount;
-        const frac = framePos - fA;
-        for (let i = 0; i < animMats.length; i += 1) animMats[i].setAnimBlendSlot(0, fA, fB, frac, 1.0);
-        const t0 = performance.now();
-        renderer.render(scene, camera);
-        samples.push(performance.now() - t0);
-      }
-      samples.sort((a, b) => a - b);
-      const avgMs = samples.reduce((s, x) => s + x, 0) / samples.length;
-      const p95Ms = samples[Math.min(samples.length - 1, Math.floor(samples.length * 0.95))];
-      lastBench = {
-        frames,
-        avgMs: Number(avgMs.toFixed(3)),
-        p95Ms: Number(p95Ms.toFixed(3)),
-        drawCalls: renderer.info.render.calls,
-        triangles: renderer.info.render.triangles,
-      };
+    function advanceAnim(frameStep) {
+      const framePos = (frameStep * 0.25) % animTexPack.frameCount;
+      const fA = Math.floor(framePos);
+      const fB = (fA + 1) % animTexPack.frameCount;
+      const frac = framePos - fA;
+      for (let i = 0; i < animMats.length; i += 1) animMats[i].setAnimBlendSlot(0, fA, fB, frac, 1.0);
+    }
+
+    function runGpuBench(frames = 120, resolutionOverride = null) {
+      lastBench = runUncappedGpuBenchmark({
+        renderer, scene, camera, frames, warmupFrames: 12, syncGpu: true,
+        resolutionOverride,
+        onBeforeFrame: (f) => advanceAnim(f),
+      });
       return lastBench;
     }
 
@@ -318,7 +312,6 @@
         { position: [0, 2.5, 5.5], color: 0xfbbf24, intensity: stressActive ? 3.8 : 0, radius: 12 },
       ];
       if (stressActive) {
-        // 同时晚生 Static + Instanced + GPU_AnimTex 三种驱动新物体，硬证 0 着色器重编！
         const lateStatic = createMat({ vertexDriver: 'static', alphaMode: 'opaque', color: 0xf59e0b, roughness: 0.3, metalness: 0.7 });
         const cone = new THREE.Mesh(new THREE.ConeGeometry(1.0, 2.5, 14), lateStatic.material);
         cone.position.set(-2.2, 1.25, 3.4);
@@ -353,7 +346,7 @@
         w.setShMode(stressActive ? '9' : '16');
       }
       document.getElementById('btn-stress').classList.toggle('active', stressActive);
-      runSyncBenchmark(60);
+      runGpuBench(120, null);
       updateHud();
     }
 
@@ -363,53 +356,79 @@
     const elBench = document.getElementById('st-bench');
     const elDetail = document.getElementById('st-detail');
 
+    let t = 0;
+    const scheduler = createUncappedFrameScheduler({
+      initialUncapped: true,
+      onFrame: (dt) => {
+        t += dt;
+        advanceAnim(t * 40.0);
+        camera.position.x = Math.sin(t * 0.22) * 3.8;
+        camera.lookAt(0, 2.0, -1.0);
+        for (let i = 0; i < managedMats.length; i += 1) managedMats[i].syncCameraPosition(camera);
+        renderer.render(scene, camera);
+        if (scheduler.frameCount % 10 === 0) updateHud();
+      },
+    });
+
+    async function runGpuBenchAsync(frames = 90, resolutionOverride = null) {
+      const wasRunning = scheduler.running;
+      scheduler.stop();
+      try {
+        lastBench = await runUncappedGpuBenchmarkAsync({
+          renderer, scene, camera, frames, warmupFrames: 12,
+          resolutionOverride,
+          onBeforeFrame: (f) => advanceAnim(f),
+        });
+      } finally {
+        if (wasRunning) scheduler.start();
+      }
+      return lastBench;
+    }
+
     function updateHud() {
       const stab = warmupMgr.checkProgramStability('live_6var');
       elWarm.textContent = `${warmRes.psoProxiesWarmed}/${FT_PBR_MAX_VARIANT_BUDGET} 变体 (${warmRes.elapsedMs.toFixed(1)}ms)`;
       elProg.textContent = `${stab.currentPrograms} (≤10) · Δ=${stab.recompileDelta}`;
       elEz.textContent = earlyZAllPass ? '3/3 Opaque 0-discard PASS' : 'FAIL';
-      elBench.textContent = `avg ${lastBench.avgMs}ms / p95 ${lastBench.p95Ms}ms · ${lastBench.drawCalls} DC`;
-      elDetail.textContent = `320 实例 + 6 GPU 蒙皮体 + 晚生 ${lateEntities} | 稳定性=${stab.stable ? '100% STABLE (0 重编)' : 'RECOMPILED'} | SH=${stressActive ? 'SH9+4灯+雾+雨雪' : 'SH16 基线'}`;
+      const gpuTag = lastBench.hardwareGpuAvgMs > 0 ? `硅片 ${lastBench.hardwareGpuAvgMs}ms` : `${lastBench.gpuTotalAvgMs}ms`;
+      elBench.textContent = `${lastBench.uncappedFps} FPS (${gpuTag} · ${lastBench.resolution.width}×${lastBench.resolution.height})`;
+      elDetail.textContent = `实时循环 ${scheduler.currentFps} FPS [${scheduler.uncapped ? 'UNCAPPED' : 'VSync'}] | GPU: ${lastBench.gpuRenderer} | ${lastBench.mpixelsPerSec} MPix/s | ${stab.stable ? '0 重编' : 'RECOMPILED'}`;
     }
 
-    document.getElementById('btn-stress').addEventListener('click', applyStressAndLateSpawn);
-    document.getElementById('btn-bench').addEventListener('click', () => { runSyncBenchmark(60); updateHud(); });
-
-    runSyncBenchmark(60);
-    updateHud();
-
-    let t = 0;
-    let lastTs = performance.now();
-    function tick(ts) {
-      const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
-      lastTs = ts;
-      t += dt;
-      const fPos = (t * 10.0) % animTexPack.frameCount;
-      const fA = Math.floor(fPos);
-      const fB = (fA + 1) % animTexPack.frameCount;
-      const frac = fPos - fA;
-      for (let i = 0; i < animMats.length; i += 1) animMats[i].setAnimBlendSlot(0, fA, fB, frac, 1.0);
-      camera.position.x = Math.sin(t * 0.22) * 3.8;
-      camera.lookAt(0, 2.0, -1.0);
-      for (let i = 0; i < managedMats.length; i += 1) managedMats[i].syncCameraPosition(camera);
-      renderer.render(scene, camera);
+    document.getElementById('btn-uncapped').addEventListener('click', (ev) => {
+      const next = !scheduler.uncapped;
+      scheduler.setUncapped(next);
+      ev.currentTarget.classList.toggle('active', next);
+      ev.currentTarget.textContent = next ? '放开 60FPS 锁 (t.MaxFPS 0)' : '已锁 VSync (点击放开)';
       updateHud();
-      requestAnimationFrame(tick);
-    }
+    });
+    document.getElementById('btn-stress').addEventListener('click', applyStressAndLateSpawn);
+    document.getElementById('btn-bench2k').addEventListener('click', async () => { await runGpuBenchAsync(120, { width: 2560, height: 1440, pixelRatio: 1 }); updateHud(); });
+
+    runGpuBench(60, null);
+    updateHud();
+    scheduler.start();
 
     window.__v0730Demo = {
       warmRes,
       earlyZAllPass,
       variantCount: FT_PBR_VARIANT_CATALOG.length,
       variantBudget: FT_PBR_MAX_VARIANT_BUDGET,
-      getBaselineReport: () => ({ warmRes, earlyZAllPass, bench: lastBench, stab: warmupMgr.checkProgramStability('baseline') }),
-      runFullStressBenchmark: () => {
+      getBaselineReport: () => ({ warmRes, earlyZAllPass, liveFps: scheduler.currentFps, uncapped: scheduler.uncapped, bench: lastBench, stab: warmupMgr.checkProgramStability('baseline') }),
+      runFullStressBenchmark: async () => {
         if (!stressActive) applyStressAndLateSpawn();
+        const bench1080 = await runGpuBenchAsync(120, { width: 1920, height: 1080, pixelRatio: 1 });
+        const bench2k = await runGpuBenchAsync(120, { width: 2560, height: 1440, pixelRatio: 1 });
+        const bench4k = await runGpuBenchAsync(90, { width: 3840, height: 2160, pixelRatio: 1 });
+        updateHud();
         return {
           earlyZAllPass,
           lateEntities,
-          bench: lastBench,
-          stab: warmupMgr.checkProgramStability('full_6var_stress'),
+          liveLoopUncappedFps: scheduler.currentFps,
+          bench1080,
+          bench2k,
+          bench4k,
+          stab: warmupMgr.checkProgramStability('full_6var_stress_2k_4k'),
         };
       },
     };
@@ -419,7 +438,6 @@
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight, false);
     });
-    requestAnimationFrame(tick);
   </script>
 </body>
 </html>

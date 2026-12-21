@@ -7,4 +7,5 @@ export * from './MemoryTracker.js';
 export * from './PerfOverlayHud.js';
 export * from './FtConsoleCommandRouter.js';
 export * from './FtStatisticsOverlay.js';
+export * from './UncappedGpuBenchmark.js';
 export * from './FtProfiler.js';

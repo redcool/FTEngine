@@ -10,7 +10,7 @@
 //   phys.DebugColliders 0|1 / phys.GpuParticles 0|1 / editor.Toggle
 
 export const BUILTIN_CONSOLE_COMMANDS = Object.freeze([
-  'stat', 'r.PbrMode', 'r.ShMode', 'r.ShIntensity', 'r.IblIntensity',
+  'stat', 'stat.Bench', 't.MaxFPS', 'r.PbrMode', 'r.ShMode', 'r.ShIntensity', 'r.IblIntensity',
   'r.Bloom', 'r.Gtao', 'r.Dof', 'r.Fog', 'r.Drs', 'r.CloudRes', 'r.Msaa',
   'r.Wireframe', 'r.ShadowBounds', 'r.TextureSlots', 'anim.Mode', 'anim.Stats',
   'cam.DebugSphere', 'cam.LockOnDebug', 'cam.DitherDebug',
@@ -28,45 +28,22 @@ export function createFtConsoleCommandRouter(handlers = {}) {
   const history = [];
   const maxHistory = Math.max(8, Math.trunc(Number(handlers.maxHistory) || 32));
   const state = {
-    statView: 'all',
-    pbrMode: 'ft_pbr',
-    shMode: 'SH16_Radiance',
-    shIntensity: 1.0,
-    iblIntensity: 1.20,
-    bloom: true,
-    gtao: true,
-    dof: false,
-    fog: true,
-    drs: 1.0,
-    cloudRes: 64,
-    msaa: 4,
-    wireframe: false,
-    shadowBounds: false,
-    animMode: 'gpu',
-    camDebugSphere: false,
-    camLockOnDebug: false,
-    camDitherDebug: false,
-    physDebugColliders: false,
-    physGpuParticles: false,
-    inputTouchOverlay: false,
-    inputAutoGuard: false,
-    inputAutoJump: false,
-    feelPreset: 'tactical_lyra',
+    statView: 'all', pbrMode: 'ft_pbr', shMode: 'SH16_Radiance', shIntensity: 1.0, iblIntensity: 1.20,
+    bloom: true, gtao: true, dof: false, fog: true, drs: 1.0, cloudRes: 64, msaa: 4, wireframe: false, shadowBounds: false,
+    animMode: 'gpu', camDebugSphere: false, camLockOnDebug: false, camDitherDebug: false,
+    physDebugColliders: false, physGpuParticles: false, inputTouchOverlay: false, inputAutoGuard: false, inputAutoJump: false,
+    feelPreset: 'tactical_lyra', maxFps: 60, uncappedFps: false,
   };
 
   let targets = {
-    statisticsOverlay: handlers.statisticsOverlay || null,
-    pbrAdapter: handlers.pbrAdapter || null,
-    skyAndProbes: handlers.skyAndProbes || null,
-    pipeline: handlers.pipeline || null,
-    cameraRig: handlers.cameraRig || null,
-    physicsDebugger: handlers.physicsDebugger || null,
-    editorHost: handlers.editorHost || null,
-    animController: handlers.animController || null,
-    inputController: handlers.inputController || null,
-    touchOverlay: handlers.touchOverlay || null,
-    feelPresetStore: handlers.feelPresetStore || null,
-    locomotionKernel: handlers.locomotionKernel || null,
+    statisticsOverlay: handlers.statisticsOverlay || null, pbrAdapter: handlers.pbrAdapter || null,
+    skyAndProbes: handlers.skyAndProbes || null, pipeline: handlers.pipeline || null,
+    cameraRig: handlers.cameraRig || null, physicsDebugger: handlers.physicsDebugger || null,
+    editorHost: handlers.editorHost || null, animController: handlers.animController || null,
+    inputController: handlers.inputController || null, touchOverlay: handlers.touchOverlay || null,
+    feelPresetStore: handlers.feelPresetStore || null, locomotionKernel: handlers.locomotionKernel || null,
+    frameScheduler: handlers.frameScheduler || null,
+    runBenchmark: typeof handlers.runBenchmark === 'function' ? handlers.runBenchmark : null,
     onCommandExecuted: typeof handlers.onCommandExecuted === 'function' ? handlers.onCommandExecuted : null,
   };
 
@@ -249,6 +226,30 @@ export function createFtConsoleCommandRouter(handlers = {}) {
   registerCommand('editor.Pause', '暂停业务主循环并开启 3D 点选拾取', () => { targets.editorHost?.pause?.(); return { ok: true, value: true, message: 'editor.Pause 已暂停' }; });
   registerCommand('editor.Play', '恢复业务主循环运行', () => { targets.editorHost?.play?.(); return { ok: true, value: false, message: 'editor.Play 已恢复运行' }; });
   registerCommand('editor.Step', '暂停态精确单帧步进 (1/60s)', () => ({ ok: true, value: targets.editorHost?.stepFrame?.() || { fixedStepSeconds: 1 / 60 }, message: 'editor.Step 单帧步进已排队' }));
+
+  registerCommand('t.MaxFPS', '设置帧率上限（0=放开 VSync 锁自由跑帧，60/120=限帧）', (args) => {
+    const val = Math.max(0, Math.trunc(Number(args[0] ?? 0)));
+    if (!Number.isFinite(val)) return { ok: false, message: 't.MaxFPS 需要非负整数（0=无上限）' };
+    state.maxFps = val;
+    state.uncappedFps = val === 0;
+    targets.frameScheduler?.setMaxFps?.(val);
+    return { ok: true, value: val, uncapped: state.uncappedFps, message: val === 0 ? 't.MaxFPS = 0 (已放开 60Hz 锁，自由跑帧)' : `t.MaxFPS = ${val}` };
+  });
+
+  registerCommand('stat.Bench', '执行真 GPU 同步无上限压测（可选帧数，默认 120 帧）', (args) => {
+    const frames = Math.max(10, Math.min(1000, Math.trunc(Number(args[0] ?? 120)) || 120));
+    if (typeof targets.runBenchmark !== 'function') {
+      return { ok: false, message: '未绑定 runBenchmark（请调用 bindTargets({ runBenchmark })）' };
+    }
+    const report = targets.runBenchmark(frames);
+    return {
+      ok: Boolean(report?.ok ?? true),
+      value: report,
+      message: report?.uncappedFps
+        ? `Bench(${report.frames}f): ${report.uncappedFps} FPS | GPU avg=${report.gpuTotalAvgMs}ms p95=${report.p95Ms}ms | ${report.mpixelsPerSec} MPix/s`
+        : 'stat.Bench 完成',
+    };
+  });
 
   function exec(commandLine) {
     const raw = String(commandLine || '').trim();

@@ -139,13 +139,13 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.7.3.0 · 69 个实机 Demo · 6 变体确定性零宏 FT_PBR（3×2=6≤10硬顶 + Opaque 0-discard Early-Z 防火墙 + 6 变体冷预热 0 重编）</span>
+      <span class="badge">v0.7.4.0 · 69 个实机 Demo · 解除 60Hz VSync 锁的真 GPU 无上限压测（t.MaxFPS 0 / gl.finish 1080p·2K·4K）+ 6 变体零宏 FT_PBR</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~110 · 三层零拷贝 `v0.7.3.0` 基线）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~110 · 三层零拷贝 `v0.7.4.0` 基线）</h2>
     <div class="grid">
       <a class="card" href="./v0730-ftpbr-6variant-earlyz-benchmark-demo.html" target="_blank">
-        <div class="card-top"><span class="card-title">6 变体确定性零宏 FT_PBR + Early-Z 零 discard 防火墙与 60 帧实测压测台</span><span class="ver">v0.7.3.0</span></div>
+        <div class="card-top"><span class="card-title">6 变体零宏 FT_PBR + Early-Z 防火墙 + 解除 60Hz 真 GPU 压测台</span><span class="ver">v0.7.4.0</span></div>
         <p class="desc">① FtPbrVariantMatrix 锁死 3 顶点驱动（Static / Instanced / GPU AnimTex FTAT v2）× 2 深度契约（Opaque 严格 0 discard 保移动端 TBDR Early-Z / Cutout+Dither 隔离裁剪）共 6 变体（≤10 硬预算，0 Three.js 宏）；② 全 6 变体一键 PSO 冷预热 + 320 实例与 6 具实时 GPU 蒙皮体同屏 60 帧压测；③ 4 局部点光 + Uniform 雾 + 雨雪 + SH16↔SH9 + 全 3 驱动晚生实体全程 Δprograms=0。</p>
         <div class="path">examples/v0730-ftpbr-6variant-earlyz-benchmark-demo.html</div>
       </a>
