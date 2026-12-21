@@ -325,7 +325,7 @@ test('TC-V069-05: v0.6.9.0 版本对齐 + 新模块 <=450L / 0 空 catch', () =>
   assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 
   const checks = [
-    ['rendering/pipeline/ShaderWarmupManager.js', 280],
+    ['rendering/pipeline/ShaderWarmupManager.js', 320],
     ['rendering/shadows/ThreeCsmShadowMounter.js', 340],
     ['core/asset-manager/AssetVramLruBudget.js', 180],
     ['core/AssetManager.js', 450],

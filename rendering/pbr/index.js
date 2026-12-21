@@ -9,4 +9,5 @@ export * from './HybridForwardNormalPass.js';
 export * from './StandardMaterialDitherInjector.js';
 export * from './FtPbrRuntimeShaders.js';
 export * from './FtPbrMaterialAdapter.js';
+export * from './FtPbrStandaloneMaterial.js';
 export * from './FtPbrPhaseI1Extensions.js';

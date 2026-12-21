@@ -4,6 +4,11 @@
 //   2. WebGL2 无 `compileAsync` 或按对象批次分片时，自动切至每帧预算 <= maxFrameBudgetMs(默认 4ms) 的时间切片编译；
 //   3. 无头/单元测试环境诚实降级为 `headless_noop`（绝不伪报或抛错），支持进度回调、手动 stepSlice 与安全取消/销毁。
 
+import {
+  createProgramRecompileGuard,
+  runPsoMicroDrawWarmup,
+} from './PsoPrewarmRegistry.js';
+
 export const WARMUP_MODES = Object.freeze({
   COMPILE_ASYNC: 'compile_async',
   TIME_SLICED_SYNC: 'time_sliced_sync',
@@ -61,6 +66,10 @@ export function createShaderWarmupManager(options = {}) {
   const useRafYield = options.useRafYield !== false;
   const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
   const clockFn = typeof options.now === 'function' ? options.now : nowMs;
+  const THREE = options.THREE || null;
+  const psoRegistry = options.psoRegistry || null;
+  const enableWarmupDraw = options.warmupDraw === true;
+  const programGuard = createProgramRecompileGuard({ renderer, onRecompileWarning: options.onRecompileWarning || null });
 
   let mode = WARMUP_MODES.HEADLESS_NOOP;
   if (renderer && typeof renderer.compileAsync === 'function' && preferAsync) {
@@ -185,8 +194,15 @@ export function createShaderWarmupManager(options = {}) {
     }
 
     if (mode === WARMUP_MODES.COMPILE_ASYNC) {
+      const proxyHandle = psoRegistry && THREE ? psoRegistry.mountWarmupProxies(scene, THREE) : null;
       const t0 = clockFn();
-      await renderer.compileAsync(scene || targets[0], camera);
+      try {
+        await renderer.compileAsync(scene || targets[0], camera);
+        if (enableWarmupDraw) runPsoMicroDrawWarmup({ renderer, scene, camera, THREE });
+      } finally {
+        proxyHandle?.dispose?.();
+      }
+      programGuard.snapshotBaseline();
       const dt = Math.max(0, clockFn() - t0);
       totalElapsedMs += dt;
       maxSliceMs = Math.max(maxSliceMs, dt);
@@ -202,15 +218,26 @@ export function createShaderWarmupManager(options = {}) {
         compiledCount: cursor,
         slicesExecuted,
         elapsedMs: totalElapsedMs,
+        psoProxiesWarmed: proxyHandle?.mountedCount || 0,
+        baselinePrograms: programGuard.getStats().baselinePrograms,
         cancelled: cancelled || disposed,
       };
     }
 
-    while (!completed && !cancelled && !disposed) {
-      const res = stepSlice(maxFrameBudgetMs);
-      if (res.done || cancelled || disposed) break;
-      await scheduleNextFrameYield(useRafYield);
+    const proxyHandle = psoRegistry && THREE ? psoRegistry.mountWarmupProxies(scene, THREE) : null;
+    try {
+      while (!completed && !cancelled && !disposed) {
+        const res = stepSlice(maxFrameBudgetMs);
+        if (res.done || cancelled || disposed) break;
+        await scheduleNextFrameYield(useRafYield);
+      }
+      if (!cancelled && !disposed && enableWarmupDraw) {
+        runPsoMicroDrawWarmup({ renderer, scene, camera, THREE });
+      }
+    } finally {
+      proxyHandle?.dispose?.();
     }
+    programGuard.snapshotBaseline();
 
     return {
       mode,
@@ -256,6 +283,8 @@ export function createShaderWarmupManager(options = {}) {
     stepSlice,
     warmupAll,
     cancel,
+    checkProgramStability: programGuard.checkStability,
+    snapshotProgramBaseline: programGuard.snapshotBaseline,
     getStats,
     dispose,
   };

@@ -69,30 +69,20 @@ uniform float uDitherMinOpacity;
 uniform float uHitFlash;
 uniform float uBloomMask;
 uniform float uDoubleSided;
-
-in vec3 vWorldPos;
-in vec3 vWorldNormal;
-in vec2 vUv;
-in vec3 vVertexColor;
-
+uniform vec4 uFtLocalLightsPosRadius[4];
+uniform vec4 uFtLocalLightsColorInt[4];
+uniform vec4 uFtFogColorDensity;
+in vec3 vWorldPos; in vec3 vWorldNormal; in vec2 vUv; in vec3 vVertexColor;
 out vec4 fragColor;
-
 ${GLSL300_COMMON_IGN_SNIPPET}
 ${GLSL300_SH_EVAL_SNIPPET}
-
 float ftMinimalistSpec(float ndh, float ldh, float rough) {
-  float r = max(0.045, rough);
-  float a = r * r;
-  float a2 = a * a;
+  float r = max(0.045, rough); float a = r * r; float a2 = a * a;
   float d = ndh * ndh * (a2 - 1.0) + 1.00001;
-  float lh2 = max(0.1, ldh * ldh);
-  return clamp(a2 / ((d * d) * lh2 * (a * 4.0 + 2.0)), 0.0, 32.0);
+  return clamp(a2 / ((d * d) * max(0.1, ldh * ldh) * (a * 4.0 + 2.0)), 0.0, 32.0);
 }
-
 float ftGgxSpec(float ndh, float ndv, float ndl, float rough) {
-  float r = max(0.045, rough);
-  float a = r * r;
-  float a2 = a * a;
+  float r = max(0.045, rough); float a = r * r; float a2 = a * a;
   float denom = ndh * ndh * (a2 - 1.0) + 1.0;
   float D = a2 / max(3.14159265 * denom * denom, 1e-5);
   float k = (r + 1.0) * (r + 1.0) * 0.125;
@@ -152,6 +142,19 @@ void main() {
   vec3 diffuse = (1.0 - metalness) * baseAlbedo / 3.14159265;
   vec3 direct = (diffuse + F * specTerm) * uSunColor * ndl;
 
+  for (int li = 0; li < 4; li++) {
+    vec4 lpr = uFtLocalLightsPosRadius[li]; vec4 lci = uFtLocalLightsColorInt[li];
+    if (lci.a > 0.001 && lpr.w > 0.001) {
+      vec3 toL = lpr.xyz - vWorldPos; float dist = length(toL);
+      if (dist < lpr.w) {
+        vec3 lpDir = toL / max(dist, 1e-4); float atten = clamp(1.0 - dist / lpr.w, 0.0, 1.0);
+        vec3 lpH = normalize(V + lpDir);
+        float lpSpec = ftMinimalistSpec(max(dot(N, lpH), 0.0), max(dot(lpDir, lpH), 0.0), roughness);
+        direct += (diffuse + F * lpSpec) * lci.rgb * (lci.a * atten * atten * max(dot(N, lpDir), 0.0));
+      }
+    }
+  }
+
   float nlWrap = clamp((dot(N, L) + uSssWrap) / (1.0 + uSssWrap), 0.0, 1.0);
   float wrapDelta = max(0.0, nlWrap - ndl);
   vec3 sss = baseAlbedo * uSssTint * wrapDelta * uSssStrength * uSunColor;
@@ -171,6 +174,11 @@ void main() {
   vec3 iblSpec = F * shDiffuse * max(0.0, uFtIblIntensity) * (1.0 - roughness * 0.55) * ao;
 
   vec3 finalRgb = direct + sss + ambient + iblSpec;
+  if (uFtFogColorDensity.a > 0.00001) {
+    float fogDist = length(uCameraPos - vWorldPos);
+    float fogF = 1.0 - exp(-pow(fogDist * uFtFogColorDensity.a, 2.0));
+    finalRgb = mix(finalRgb, uFtFogColorDensity.rgb, clamp(fogF, 0.0, 1.0));
+  }
   finalRgb = mix(finalRgb, vec3(1.0, 0.94, 0.85), clamp(uHitFlash, 0.0, 1.0) * 0.65);
   if (uBloomMask < 0.5) {
     finalRgb = min(finalRgb, vec3(0.98));

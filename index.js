@@ -25,4 +25,10 @@ export {
   createShaderWarmupManager,
   WARMUP_MODES,
 } from './rendering/pipeline/ShaderWarmupManager.js';
+export {
+  createPsoPrewarmRegistry,
+  createProgramRecompileGuard,
+  runPsoMicroDrawWarmup,
+  BUILTIN_PSO_ARCHETYPES,
+} from './rendering/pipeline/PsoPrewarmRegistry.js';
 export { createFtEngineLite } from './rendering/pipeline/createFtEngineLite.js';

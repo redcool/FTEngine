@@ -208,7 +208,8 @@ export function upgradeMaterialToFtPbr(sourceMaterial, options = {}) {
     uniforms.uFtDitherMinOpacity = ditherU.uFtDitherMinOpacity;
     if (options.ditherMinOpacity !== undefined) uniforms.uFtDitherMinOpacity.value = clamp01(sanitizeFinite(options.ditherMinOpacity, 0.08));
   }
-  const programKey = `ft_pbr_v0651_prev_${safePrevKey}_lay_${ftatLayout}_b${blendSlotBudget}_p_${animPrecision}_sk_${socketKind}_${isDoubleSided ? 'ds' : 'fs'}_${noBloom ? 'nb' : 'bl'}_${options.brdfTier === 'ggx' ? 'ggx' : 'min'}`;
+  // v0.7.2.0 PSO 收敛：不再把纯 Uniform 控制的 ds/fs、nb/bl、ggx/min 编入 programCacheKey，立减最多 8× 重复着色器变体
+  const programKey = `ft_pbr_v0720_prev_${safePrevKey}_lay_${ftatLayout}_b${blendSlotBudget}_p_${animPrecision}_sk_${socketKind}`;
 
   pbrMat.onBeforeCompile = (shader, rendererRef) => {
     if (prevAnimHook) prevAnimHook.call(pbrMat, shader, rendererRef);

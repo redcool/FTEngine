@@ -51,6 +51,9 @@ export function createGraphicsComputeAndBatch({
         : COMPUTE_BACKENDS.CPU_FALLBACK;
 
   const batches = new Map();
+  const computePsoCache = new Map();
+  let computePsoCacheHits = 0;
+  let computePsoAsyncBuilt = 0;
   let nextBatchId = 1;
   let rttDispatchCount = 0;
   let workerDispatchCount = 0;
@@ -313,6 +316,55 @@ export function createGraphicsComputeAndBatch({
     return true;
   }
 
+  function hashWgslKey(wgslCode, entryPoint = 'main') {
+    const str = `${String(entryPoint || 'main')}|${String(wgslCode || '')}`;
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i += 1) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return `pso_${h.toString(16)}_${str.length}`;
+  }
+
+  /** WebGPU 原生异步 Compute PSO 并行预热与去重缓存（WebGL2 无开销跳过）。 */
+  async function prewarmComputePipelinesAsync(descriptors = []) {
+    const list = Array.isArray(descriptors) ? descriptors : [];
+    if (disposed || list.length === 0) {
+      return { mode: 'skipped', total: list.length, builtCount: 0, cacheHits: 0 };
+    }
+    const dev = kernelRegistry.getDevice?.() || (hasNativeWebGpu ? gpuDevice : null);
+    if (!dev || typeof dev.createShaderModule !== 'function') {
+      return { mode: 'webgl2_skipped', total: list.length, builtCount: 0, cacheHits: 0 };
+    }
+    const useAsync = typeof dev.createComputePipelineAsync === 'function';
+    let builtCount = 0;
+    let cacheHits = 0;
+
+    await Promise.all(list.map(async (desc) => {
+      const entryPoint = String(desc?.entryPoint || 'main');
+      const wgsl = String(desc?.wgsl || desc?.code || '');
+      if (!wgsl) return;
+      const cacheKey = desc?.cacheKey ? String(desc.cacheKey) : hashWgslKey(wgsl, entryPoint);
+      if (computePsoCache.has(cacheKey)) {
+        cacheHits += 1;
+        computePsoCacheHits += 1;
+        return;
+      }
+      const mod = dev.createShaderModule({ label: desc?.label || `${labelPrefix}_${cacheKey}`, code: wgsl });
+      const pipeDesc = { label: desc?.label || `${labelPrefix}_pipe_${cacheKey}`, layout: desc?.layout || 'auto', compute: { module: mod, entryPoint } };
+      const pipeline = useAsync ? await dev.createComputePipelineAsync(pipeDesc) : dev.createComputePipeline(pipeDesc);
+      computePsoCache.set(cacheKey, pipeline);
+      builtCount += 1;
+      if (useAsync) computePsoAsyncBuilt += 1;
+    }));
+
+    return { mode: useAsync ? 'webgpu_async' : 'webgpu_sync', total: list.length, builtCount, cacheHits, cacheSize: computePsoCache.size };
+  }
+
+  function getCachedComputePipeline(cacheKey) {
+    return computePsoCache.get(String(cacheKey || '')) || null;
+  }
+
   function getStats() {
     let batchVramBytes = 0;
     for (const entry of batches.values()) batchVramBytes += entry.vramBytes;
@@ -321,6 +373,9 @@ export function createGraphicsComputeAndBatch({
       kernelRegistry: kernelRegistry.getStats(),
       rttDispatchCount,
       workerDispatchCount,
+      computePsoCacheSize: computePsoCache.size,
+      computePsoCacheHits,
+      computePsoAsyncBuilt,
       activeBatches: batches.size,
       totalBatchSubmits,
       lastSubmittedDrawCalls,
@@ -331,6 +386,7 @@ export function createGraphicsComputeAndBatch({
   function dispose() {
     if (disposed) return;
     disposed = true;
+    computePsoCache.clear();
     kernelRegistry.dispose();
     for (const id of [...batches.keys()]) disposeBatch(id);
   }
@@ -342,6 +398,8 @@ export function createGraphicsComputeAndBatch({
     beginComputeBatch,
     endComputeBatch,
     dispatchCompute,
+    prewarmComputePipelinesAsync,
+    getCachedComputePipeline,
     createGeometryBatch,
     submitBatch,
     disposeBatch,

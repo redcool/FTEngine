@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.7.2.0 · 零 Three.js 宏独立 FT_PBR + 全链路 PSO 预热与 0 重编验证</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/three.module.js",
+        "@ft/common/": "/@ft-common/"
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #0b1320; color: #e2e8f0;
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    #stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+    #hud {
+      position: fixed; top: 12px; left: 12px; width: 374px; max-width: calc(100vw - 24px);
+      padding: 12px 14px; border-radius: 10px;
+      background: rgba(11, 18, 30, 0.88); border: 1px solid rgba(56, 189, 248, 0.42);
+      backdrop-filter: blur(8px); font-size: 12px; line-height: 1.48; z-index: 20;
+    }
+    #hud h1 {
+      margin: 0 0 8px; font-size: 13.5px; color: #38bdf8;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    }
+    .pill {
+      font-family: ui-monospace, Consolas, monospace; font-size: 10.5px;
+      padding: 2px 7px; border-radius: 999px;
+      background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.45);
+      color: #34d399;
+    }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; }
+    .stat {
+      background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 6px; padding: 5px 8px;
+    }
+    .stat .k { font-size: 10px; color: #94a3b8; display: block; }
+    .stat .v { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: #f8fafc; font-weight: 600; }
+    .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    button {
+      cursor: pointer; border-radius: 6px; padding: 5px 9px; font-size: 11.5px;
+      border: 1px solid rgba(56, 189, 248, 0.45); background: rgba(15, 23, 42, 0.85); color: #e2e8f0;
+    }
+    button:hover { background: rgba(30, 58, 138, 0.55); }
+    button.active { background: rgba(14, 165, 233, 0.35); border-color: #38bdf8; color: #fff; }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="hud">
+    <h1><span>零宏 FT_PBR + 全链路 PSO 预热</span><span class="pill">v0.7.2.0</span></h1>
+    <div class="grid">
+      <div class="stat"><span class="k">PSO 预热原型 / 微绘制</span><span class="v" id="st-warm">warming...</span></div>
+      <div class="stat"><span class="k">Program 数 / 运行重编 Δ</span><span class="v" id="st-prog">0 / Δ=0</span></div>
+      <div class="stat"><span class="k">4槽局部灯 / Uniform雾</span><span class="v" id="st-env">0灯 · 雾关</span></div>
+      <div class="stat"><span class="k">SH / 雨湿 / 晚生网格</span><span class="v" id="st-fx">SH16 · 干 · 0</span></div>
+    </div>
+    <div style="font-size:11px;color:#cbd5e1;" id="st-detail">零 Three.js #define 宏：任意切 0→4 盏局部灯/开关雾/晚生新物体，Shader 重编 Δ 严格为 0！</div>
+    <div class="btns">
+      <button id="btn-lights">切换 4 盏局部彩色点光</button>
+      <button id="btn-fog">切换 Uniform 雾效</button>
+      <button id="btn-rain">切换雨湿+雪</button>
+      <button id="btn-spawn">动态晚生新物体</button>
+    </div>
+  </div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { createStandaloneFtPbrMaterial } from '../rendering/pbr/FtPbrStandaloneMaterial.js';
+    import { createSharedFtAmbientShUniforms } from '../rendering/pbr/FtPbrMaterialAdapter.js';
+    import { createPsoPrewarmRegistry } from '../rendering/pipeline/PsoPrewarmRegistry.js';
+    import { createShaderWarmupManager } from '../rendering/pipeline/ShaderWarmupManager.js';
+    import { createDiurnalAndInteriorShController, writeShCoeffsToVec3Array16 } from '../rendering/sky/ShThreeBridgeAndPresets.js';
+
+    const canvas = document.getElementById('stage');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1b2638);
+    const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.5, 220);
+    camera.position.set(0, 7.5, 18.5);
+    camera.lookAt(0, 2.2, 0);
+
+    // 共享零 GC SH16 环境探针 Uniform
+    const sharedSh = createSharedFtAmbientShUniforms({ THREE, enableAmbientSh: true, shMode: '16', shIntensity: 1.15, iblIntensity: 1.1 });
+    const shCtrl = createDiurnalAndInteriorShController();
+    const shPreset = shCtrl.evaluateInto(12.0, 0.0);
+    writeShCoeffsToVec3Array16(shPreset.sh16, sharedSh.uFtShCoeffs.value);
+
+    const managedMaterials = [];
+    function addZeroMacroMesh(geo, opts, pos) {
+      const wrap = createStandaloneFtPbrMaterial({
+        THREE,
+        sharedAmbientShUniforms: sharedSh,
+        sunDirection: [0.55, 0.78, 0.35],
+        sunIntensity: 2.35,
+        ...opts,
+      });
+      const mesh = new THREE.Mesh(geo, wrap.material);
+      mesh.position.set(pos[0], pos[1], pos[2]);
+      scene.add(mesh);
+      managedMaterials.push(wrap);
+      return { mesh, wrap };
+    }
+
+    // 地面
+    const ground = addZeroMacroMesh(
+      new THREE.PlaneGeometry(120, 120),
+      { color: 0x5c665c, roughness: 0.88, metalness: 0.04, doubleSided: true },
+      [0, 0, 0]
+    );
+    ground.mesh.rotation.x = -Math.PI / 2;
+
+    // 5 颗粗糙度/金属度梯度球体 + 两侧建筑柱
+    const colors = [0xd4a373, 0x94a3b8, 0xc87d55, 0x7dd3fc, 0xe2e8f0];
+    for (let i = 0; i < 5; i += 1) {
+      addZeroMacroMesh(
+        new THREE.SphereGeometry(1.15, 28, 20),
+        { color: colors[i], roughness: 0.15 + i * 0.18, metalness: i % 2 === 0 ? 0.82 : 0.12 },
+        [(i - 2) * 3.1, 1.35, 1.5]
+      );
+    }
+    addZeroMacroMesh(new THREE.BoxGeometry(3.2, 6.4, 3.2), { color: 0xb7a99a, roughness: 0.72, metalness: 0.08 }, [-7.5, 3.2, -4.5]);
+    addZeroMacroMesh(new THREE.BoxGeometry(3.6, 7.6, 3.6), { color: 0x8d99ae, roughness: 0.58, metalness: 0.28 }, [7.5, 3.8, -4.5]);
+    addZeroMacroMesh(new THREE.BoxGeometry(4.4, 4.8, 2.8), { color: 0xa68a64, roughness: 0.65, metalness: 0.15 }, [0, 2.4, -6.5]);
+
+    // 1. PSO 全链路预热（原型注册表 + compileAsync + 32x32 HDR 离屏微绘制）
+    const psoRegistry = createPsoPrewarmRegistry();
+    const warmupMgr = createShaderWarmupManager({
+      renderer,
+      scene,
+      camera,
+      THREE,
+      psoRegistry,
+      warmupDraw: true,
+    });
+    const warmRes = await warmupMgr.warmupAll();
+    renderer.render(scene, camera);
+    warmupMgr.snapshotProgramBaseline();
+
+    let localLightsOn = false;
+    let fogOn = false;
+    let rainOn = false;
+    let lateSpawnedCount = 0;
+
+    function applyEnvToAll() {
+      const slots = [
+        { position: [-6.5, 3.2, 3.5], color: 0xff6b35, intensity: localLightsOn ? 4.8 : 0, radius: 13 },
+        { position: [6.5, 3.2, 3.5], color: 0x38bdf8, intensity: localLightsOn ? 4.8 : 0, radius: 13 },
+        { position: [0, 4.2, -3.5], color: 0x34d399, intensity: localLightsOn ? 4.2 : 0, radius: 12 },
+        { position: [0, 2.5, 5.2], color: 0xfbbf24, intensity: localLightsOn ? 3.5 : 0, radius: 11 },
+      ];
+      for (let i = 0; i < managedMaterials.length; i += 1) {
+        const w = managedMaterials[i];
+        for (let s = 0; s < 4; s += 1) w.setLocalLightSlot(s, slots[s]);
+        w.setFog({ color: 0x24344d, density: fogOn ? 0.042 : 0.0 });
+        w.uniforms.uRainWetness.value = rainOn ? 0.85 : 0.0;
+        w.uniforms.uSnowAmount.value = rainOn ? 0.35 : 0.0;
+      }
+      document.getElementById('btn-lights').classList.toggle('active', localLightsOn);
+      document.getElementById('btn-fog').classList.toggle('active', fogOn);
+      document.getElementById('btn-rain').classList.toggle('active', rainOn);
+    }
+
+    function spawnLateEntity() {
+      const idx = lateSpawnedCount++;
+      const x = ((idx % 5) - 2) * 2.5;
+      const z = -2.2 - Math.floor(idx / 5) * 2.2;
+      addZeroMacroMesh(
+        new THREE.ConeGeometry(0.95, 2.4, 14),
+        { color: 0xf97316, roughness: 0.35, metalness: 0.45, doubleSided: true },
+        [x, 1.2, z]
+      );
+      applyEnvToAll();
+    }
+
+    document.getElementById('btn-lights').addEventListener('click', () => { localLightsOn = !localLightsOn; applyEnvToAll(); });
+    document.getElementById('btn-fog').addEventListener('click', () => { fogOn = !fogOn; applyEnvToAll(); });
+    document.getElementById('btn-rain').addEventListener('click', () => { rainOn = !rainOn; applyEnvToAll(); });
+    document.getElementById('btn-spawn').addEventListener('click', () => { spawnLateEntity(); });
+
+    const elWarm = document.getElementById('st-warm');
+    const elProg = document.getElementById('st-prog');
+    const elEnv = document.getElementById('st-env');
+    const elFx = document.getElementById('st-fx');
+    const elDetail = document.getElementById('st-detail');
+
+    function updateHud() {
+      const stab = warmupMgr.checkProgramStability('live_loop');
+      elWarm.textContent = `${warmRes.psoProxiesWarmed}原型 + 32²HDR (${warmRes.elapsedMs.toFixed(1)}ms)`;
+      elProg.textContent = `${stab.currentPrograms} (基线${stab.baselinePrograms}) · Δ=${stab.recompileDelta}`;
+      elEnv.textContent = `${localLightsOn ? '4槽点光开' : '0点光'} · ${fogOn ? '雾开' : '雾关'}`;
+      elFx.textContent = `SH16 · ${rainOn ? '雨雪开' : '干燥'} · 晚生${lateSpawnedCount}`;
+      elDetail.textContent = `独立零宏 FT_PBR：Three 宏=0 | 重编告警=${stab.warningCount} | 稳定性=${stab.stable ? '100% STABLE (0 重编)' : 'RECOMPILED'}`;
+    }
+
+    let t = 0;
+    let lastTs = performance.now();
+    function tick(ts) {
+      const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+      lastTs = ts;
+      t += dt;
+      camera.position.x = Math.sin(t * 0.25) * 4.5;
+      camera.lookAt(0, 2.2, -1.0);
+      for (let i = 0; i < managedMaterials.length; i += 1) {
+        managedMaterials[i].syncCameraPosition(camera);
+      }
+      renderer.render(scene, camera);
+      updateHud();
+      requestAnimationFrame(tick);
+    }
+
+    window.__v0720Demo = {
+      warmRes,
+      toggleAllDynamic: () => {
+        localLightsOn = true;
+        fogOn = true;
+        rainOn = true;
+        spawnLateEntity();
+        spawnLateEntity();
+        applyEnvToAll();
+        renderer.render(scene, camera);
+        updateHud();
+        return warmupMgr.checkProgramStability('dynamic_stress');
+      },
+      getStability: () => warmupMgr.checkProgramStability('query'),
+    };
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight, false);
+    });
+
+    updateHud();
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>
