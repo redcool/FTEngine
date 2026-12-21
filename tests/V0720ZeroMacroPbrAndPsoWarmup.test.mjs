@@ -217,9 +217,9 @@ test('TC-V072-04: FTGraphics.prewarmComputePipelinesAsync WebGPU 原生异步并
 
 test('TC-V072-05: v0.7.2.0 全仓版本对齐 + 全新/改动文件 <=440L / 0 空 catch', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.7.2.0');
-  assert.equal(PIPELINE_VERSION, '0.7.2.0');
-  assert.equal(FT_GRAPHICS_VERSION, '0.7.2.0');
+  assert.match(pkg.version, /^0\.7\.\d+\.\d+$/);
+  assert.equal(PIPELINE_VERSION, pkg.version);
+  assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 
   const caps = [
     ['rendering/pbr/FtPbrStandaloneMaterial.js', 240],

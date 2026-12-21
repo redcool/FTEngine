@@ -139,11 +139,16 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.7.2.0 · 68 个实机 Demo · 零 Three.js 宏独立 FT_PBR（4槽局部光/雾/贴图全 Uniform 0 重编）+ 全链路 PSO 原型预热/32²HDR 微绘制/重编守卫/WebGPU 异步 Compute PSO</span>
+      <span class="badge">v0.7.3.0 · 69 个实机 Demo · 6 变体确定性零宏 FT_PBR（3×2=6≤10硬顶 + Opaque 0-discard Early-Z 防火墙 + 6 变体冷预热 0 重编）</span>
     </header>
 
-    <h2>一、大世界渲染与寻路架构（决策 #41~110 · 三层零拷贝 `v0.7.2.0` 基线）</h2>
+    <h2>一、大世界渲染与寻路架构（决策 #41~110 · 三层零拷贝 `v0.7.3.0` 基线）</h2>
     <div class="grid">
+      <a class="card" href="./v0730-ftpbr-6variant-earlyz-benchmark-demo.html" target="_blank">
+        <div class="card-top"><span class="card-title">6 变体确定性零宏 FT_PBR + Early-Z 零 discard 防火墙与 60 帧实测压测台</span><span class="ver">v0.7.3.0</span></div>
+        <p class="desc">① FtPbrVariantMatrix 锁死 3 顶点驱动（Static / Instanced / GPU AnimTex FTAT v2）× 2 深度契约（Opaque 严格 0 discard 保移动端 TBDR Early-Z / Cutout+Dither 隔离裁剪）共 6 变体（≤10 硬预算，0 Three.js 宏）；② 全 6 变体一键 PSO 冷预热 + 320 实例与 6 具实时 GPU 蒙皮体同屏 60 帧压测；③ 4 局部点光 + Uniform 雾 + 雨雪 + SH16↔SH9 + 全 3 驱动晚生实体全程 Δprograms=0。</p>
+        <div class="path">examples/v0730-ftpbr-6variant-earlyz-benchmark-demo.html</div>
+      </a>
       <a class="card" href="./v0720-zero-macro-ftpbr-pso-warmup-demo.html" target="_blank">
         <div class="card-top"><span class="card-title">零 Three.js 宏独立 FT_PBR + 全链路 PSO 预热与 0 重编验证</span><span class="ver">v0.7.2.0</span></div>
         <p class="desc">① FtPbrStandaloneMaterial（0 Three.js 宏，固定 4 槽局部点光 + Uniform 雾 + 1×1 安全占位贴图 + SH16/SH9，运行期任意切 0→4 盏灯/开关雾/晚生新物体严格 Δprograms=0）；② FtPbrMaterialAdapter 瘦身 programCacheKey 立减 8× 重复变体；③ PsoPrewarmRegistry 原型预热 + 32×32 HDR 离屏微绘制 + 运行期重编守卫 + FTGraphics WebGPU 异步 Compute PSO 缓存。</p>

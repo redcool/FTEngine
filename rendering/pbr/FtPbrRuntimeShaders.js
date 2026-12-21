@@ -92,11 +92,7 @@ float ftGgxSpec(float ndh, float ndv, float ndl, float rough) {
 }
 
 void main() {
-  if (uDitherOpacity < 0.999) {
-    float effOp = max(uDitherOpacity, uDitherMinOpacity);
-    if (ftIgnNoise(gl_FragCoord.xy) > effOp) discard;
-  }
-
+  // 纯不透明通道严禁任何 discard/clip 指令（保移动端 TBDR 100% 硬件 Early-Z；裁剪与屏门 Dither 独立归属 FT_PBR_ALPHA_CUTOUT_DITHER 变体）
   vec4 albedoSample = texture(uAlbedoMap, vUv);
   vec3 orm = texture(uOrmMap, vUv).rgb;
   vec4 dualNorm = texture(uNormalMap, vUv);

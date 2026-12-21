@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.7.3.0 · 6 变体确定性零宏 FT_PBR + Early-Z 防火墙实测压测台</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/three.module.js",
+        "@ft/common/": "/@ft-common/"
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #0b1320; color: #e2e8f0;
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    #stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+    #hud {
+      position: fixed; top: 12px; left: 12px; width: 410px; max-width: calc(100vw - 24px);
+      padding: 12px 14px; border-radius: 10px;
+      background: rgba(11, 18, 30, 0.88); border: 1px solid rgba(56, 189, 248, 0.45);
+      backdrop-filter: blur(8px); font-size: 12px; line-height: 1.45; z-index: 20;
+    }
+    #hud h1 {
+      margin: 0 0 8px; font-size: 13.5px; color: #38bdf8;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    }
+    .pill {
+      font-family: ui-monospace, Consolas, monospace; font-size: 10.5px;
+      padding: 2px 7px; border-radius: 999px;
+      background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.48);
+      color: #34d399;
+    }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; }
+    .stat {
+      background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 6px; padding: 5px 8px;
+    }
+    .stat .k { font-size: 10px; color: #94a3b8; display: block; }
+    .stat .v { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: #f8fafc; font-weight: 600; }
+    .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    button {
+      cursor: pointer; border-radius: 6px; padding: 5px 9px; font-size: 11.5px;
+      border: 1px solid rgba(56, 189, 248, 0.45); background: rgba(15, 23, 42, 0.85); color: #e2e8f0;
+    }
+    button:hover { background: rgba(30, 58, 138, 0.55); }
+    button.active { background: rgba(14, 165, 233, 0.35); border-color: #38bdf8; color: #fff; }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="hud">
+    <h1><span>FT_PBR 6 变体确定性矩阵 + Early-Z 实测</span><span class="pill">v0.7.3.0</span></h1>
+    <div class="grid">
+      <div class="stat"><span class="k">6 变体 PSO 冷预热 / 硬顶预算</span><span class="v" id="st-warm">warming...</span></div>
+      <div class="stat"><span class="k">Program 数 / 运行重编 Δ</span><span class="v" id="st-prog">0 / Δ=0</span></div>
+      <div class="stat"><span class="k">Early-Z 不透明 0-discard 审计</span><span class="v" id="st-ez">checking...</span></div>
+      <div class="stat"><span class="k">60 帧实测耗时 / DrawCalls</span><span class="v" id="st-bench">running...</span></div>
+    </div>
+    <div style="font-size:11px;color:#cbd5e1;" id="st-detail">3 顶点驱动(Static/Instanced/GPU AnimTex) × 2 深度契约(Opaque 0-discard / Cutout+Dither) = 6 变体 &le; 10！</div>
+    <div class="btns">
+      <button id="btn-stress">一键压测：4灯+雾+雨雪+全3驱动晚生</button>
+      <button id="btn-bench">重跑 60 帧性能基准</button>
+    </div>
+  </div>
+  <script type="module">
+    import * as THREE from 'three';
+    import {
+      FT_PBR_MAX_VARIANT_BUDGET,
+      FT_PBR_VARIANT_CATALOG,
+      auditOpaqueVariantEarlyZ,
+    } from '../rendering/pbr/FtPbrVariantMatrix.js';
+    import { createStandaloneFtPbrMaterial } from '../rendering/pbr/FtPbrStandaloneMaterial.js';
+    import { createSharedFtAmbientShUniforms } from '../rendering/pbr/FtPbrMaterialAdapter.js';
+    import { createPsoPrewarmRegistry } from '../rendering/pipeline/PsoPrewarmRegistry.js';
+    import { createShaderWarmupManager } from '../rendering/pipeline/ShaderWarmupManager.js';
+    import { createDiurnalAndInteriorShController, writeShCoeffsToVec3Array16 } from '../rendering/sky/ShThreeBridgeAndPresets.js';
+
+    const canvas = document.getElementById('stage');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x162133);
+    const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.5, 220);
+    camera.position.set(0, 8.2, 20.5);
+    camera.lookAt(0, 2.0, -1.5);
+
+    const sharedSh = createSharedFtAmbientShUniforms({ THREE, enableAmbientSh: true, shMode: '16', shIntensity: 1.15, iblIntensity: 1.15 });
+    const shCtrl = createDiurnalAndInteriorShController();
+    writeShCoeffsToVec3Array16(shCtrl.evaluateInto(12.0, 0.0).sh16, sharedSh.uFtShCoeffs.value);
+
+    // 1. 生成程序化 AlphaCutout 灌木贴图（用于 instanced:alpha_cutout_dither 变体）
+    function createCutoutFoliageTexture() {
+      const sz = 64;
+      const buf = new Uint8Array(sz * sz * 4);
+      for (let y = 0; y < sz; y += 1) {
+        for (let x = 0; x < sz; x += 1) {
+          const u = (x / (sz - 1)) * 2 - 1;
+          const v = (y / (sz - 1)) * 2 - 1;
+          const blade = Math.abs(u) < (0.85 - (v + 1) * 0.34) * (0.65 + 0.35 * Math.sin((v + 1) * 9.0 + u * 5.0));
+          const i = (y * sz + x) * 4;
+          buf[i] = blade ? 104 : 0;
+          buf[i + 1] = blade ? 156 : 0;
+          buf[i + 2] = blade ? 92 : 0;
+          buf[i + 3] = blade ? 255 : 0;
+        }
+      }
+      const tex = new THREE.DataTexture(buf, sz, sz, THREE.RGBAFormat);
+      tex.needsUpdate = true;
+      return tex;
+    }
+    const foliageTex = createCutoutFoliageTexture();
+
+    // 2. 烘焙真实 4 骨 × 16 帧 FTAT v2（2-Texel Pos+Quat）Float32 骨骼动画纹理（用于 gpu_anim_tex 2 变体）
+    function createRealFtatV2BoneTexture() {
+      const boneCount = 4;
+      const frameCount = 16;
+      const width = boneCount * 2;
+      const data = new Float32Array(width * frameCount * 4);
+      const q = new THREE.Quaternion();
+      const axisZ = new THREE.Vector3(0, 0, 1);
+      const axisX = new THREE.Vector3(1, 0, 0);
+      for (let f = 0; f < frameCount; f += 1) {
+        const phase = (f / frameCount) * Math.PI * 2;
+        for (let b = 0; b < boneCount; b += 1) {
+          if (b === 0) q.set(0, 0, 0, 1);
+          else if (b === 1) q.setFromAxisAngle(axisZ, Math.sin(phase) * 0.24);
+          else if (b === 2) q.setFromAxisAngle(axisX, Math.sin(phase) * 0.55);
+          else q.setFromAxisAngle(axisX, -Math.sin(phase) * 0.55);
+          const bounceY = b === 0 ? Math.abs(Math.sin(phase)) * 0.14 : Math.sin(phase) * 0.12;
+          const baseIdx = (f * width + b * 2) * 4;
+          data[baseIdx] = q.x; data[baseIdx + 1] = q.y; data[baseIdx + 2] = q.z; data[baseIdx + 3] = q.w;
+          data[baseIdx + 4] = 0; data[baseIdx + 5] = bounceY; data[baseIdx + 6] = 0; data[baseIdx + 7] = 1.0;
+        }
+      }
+      const tex = new THREE.DataTexture(data, width, frameCount, THREE.RGBAFormat, THREE.FloatType);
+      tex.minFilter = THREE.NearestFilter;
+      tex.magFilter = THREE.NearestFilter;
+      tex.generateMipmaps = false;
+      tex.needsUpdate = true;
+      return { tex, size: [width, frameCount], frameCount };
+    }
+    const animTexPack = createRealFtatV2BoneTexture();
+
+    function createSkinnedBotGeometry() {
+      const geo = new THREE.CylinderGeometry(0.42, 0.52, 2.6, 12, 6);
+      geo.translate(0, 1.3, 0);
+      const pos = geo.attributes.position;
+      const skinIdx = new Float32Array(pos.count * 4);
+      const skinWgt = new Float32Array(pos.count * 4);
+      for (let i = 0; i < pos.count; i += 1) {
+        const y = pos.getY(i);
+        const midW = Math.min(1, Math.max(0, (y - 0.5) / 1.1));
+        const topW = Math.min(1, Math.max(0, (y - 1.6) / 0.8));
+        const rootW = 1 - midW;
+        const torsoW = midW * (1 - topW);
+        const headW = midW * topW;
+        skinIdx[i * 4] = 0;
+        skinIdx[i * 4 + 1] = 1;
+        skinIdx[i * 4 + 2] = 2;
+        skinWgt[i * 4] = rootW;
+        skinWgt[i * 4 + 1] = torsoW;
+        skinWgt[i * 4 + 2] = headW;
+      }
+      geo.setAttribute('skinIndex', new THREE.BufferAttribute(skinIdx, 4));
+      geo.setAttribute('skinWeight', new THREE.BufferAttribute(skinWgt, 4));
+      return geo;
+    }
+    const botGeo = createSkinnedBotGeometry();
+
+    // 3. 开机一次性冷预热全部 6 个确定性 FT_PBR 变体（3×2=6 <= 10 硬预算）
+    const psoRegistry = createPsoPrewarmRegistry({ preset: 'standalone_6_variants' });
+    const warmupMgr = createShaderWarmupManager({ renderer, scene, camera, THREE, psoRegistry, warmupDraw: true });
+    const warmRes = await warmupMgr.warmupAll();
+
+    const managedMats = [];
+    const animMats = [];
+    function createMat(opts) {
+      const w = createStandaloneFtPbrMaterial({
+        THREE, sharedAmbientShUniforms: sharedSh, sunDirection: [0.5, 0.82, 0.35], sunIntensity: 2.35, ...opts,
+      });
+      managedMats.push(w);
+      if (w.variant.vertexDriver === 'gpu_anim_tex') animMats.push(w);
+      return w;
+    }
+
+    // 变体 1：STATIC + OPAQUE（100% Early-Z，0 discard）
+    const groundMat = createMat({ vertexDriver: 'static', alphaMode: 'opaque', color: 0x566058, roughness: 0.88, metalness: 0.04, doubleSided: true });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(140, 140), groundMat.material);
+    ground.rotation.x = -Math.PI / 2;
+    scene.add(ground);
+
+    const pillarMat = createMat({ vertexDriver: 'static', alphaMode: 'opaque', color: 0xa69b8d, roughness: 0.62, metalness: 0.22 });
+    for (const [x, h, z] of [[-9.5, 6.2, -6], [0, 5.2, -8.5], [9.5, 7.2, -6]]) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(3.2, h, 3.2), pillarMat.material);
+      m.position.set(x, h / 2, z);
+      scene.add(m);
+    }
+
+    // 变体 2：STATIC + ALPHA_CUTOUT_DITHER（前景屏门 Dither 门框，隔离 discard）
+    const ditherArchMat = createMat({
+      vertexDriver: 'static', alphaMode: 'alpha_cutout_dither',
+      color: 0x38bdf8, roughness: 0.32, metalness: 0.65, ditherOpacity: 0.56, doubleSided: true,
+    });
+    const ditherArch = new THREE.Mesh(new THREE.TorusGeometry(2.1, 0.26, 12, 28), ditherArchMat.material);
+    ditherArch.position.set(-5.8, 2.4, 3.8);
+    scene.add(ditherArch);
+
+    // 变体 3：INSTANCED + OPAQUE（200 个合批废土钢箱，1 DC，100% Early-Z）
+    const instOpaqueMat = createMat({ vertexDriver: 'instanced', alphaMode: 'opaque', color: 0x9ca3af, roughness: 0.44, metalness: 0.62 });
+    const crates = new THREE.InstancedMesh(new THREE.BoxGeometry(0.95, 0.95, 0.95), instOpaqueMat.material, 200);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < 200; i += 1) {
+      const ring = 9.5 + (i % 6) * 2.1;
+      const ang = (i / 200) * Math.PI * 2;
+      dummy.position.set(Math.cos(ang) * ring, 0.48 + (i % 3) * 0.42, Math.sin(ang) * ring - 2.0);
+      dummy.rotation.set(0, ang, 0);
+      dummy.updateMatrix();
+      crates.setMatrixAt(i, dummy.matrix);
+    }
+    crates.instanceMatrix.needsUpdate = true;
+    scene.add(crates);
+
+    // 变体 4：INSTANCED + ALPHA_CUTOUT_DITHER（120 株合批 AlphaCutout 灌木，1 DC，隔离 discard）
+    const instCutoutMat = createMat({
+      vertexDriver: 'instanced', alphaMode: 'alpha_cutout_dither',
+      map: foliageTex, color: 0x98c97d, roughness: 0.78, metalness: 0.0, alphaCutout: 0.45, doubleSided: true,
+    });
+    const shrubs = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.4, 1.5), instCutoutMat.material, 120);
+    for (let i = 0; i < 120; i += 1) {
+      const r = 6.2 + (i % 5) * 1.9;
+      const a = (i / 120) * Math.PI * 2 + 0.15;
+      dummy.position.set(Math.cos(a) * r, 0.75, Math.sin(a) * r - 1.5);
+      dummy.rotation.set(0, -a, 0);
+      dummy.updateMatrix();
+      shrubs.setMatrixAt(i, dummy.matrix);
+    }
+    shrubs.instanceMatrix.needsUpdate = true;
+    scene.add(shrubs);
+
+    // 变体 5：GPU_ANIM_TEX + OPAQUE（4 具实时 GPU 骨骼蒙皮机器人，100% Early-Z）
+    const animOpaqueMat = createMat({
+      vertexDriver: 'gpu_anim_tex', alphaMode: 'opaque',
+      color: 0xe09f67, roughness: 0.32, metalness: 0.74,
+      boneTexture: animTexPack.tex, boneTexSize: animTexPack.size,
+    });
+    for (let i = 0; i < 4; i += 1) {
+      const bot = new THREE.Mesh(botGeo, animOpaqueMat.material);
+      bot.position.set((i - 1.5) * 2.9, 0, -0.5);
+      scene.add(bot);
+    }
+
+    // 变体 6：GPU_ANIM_TEX + ALPHA_CUTOUT_DITHER（2 具前景屏门淡化 GPU 骨骼机器人，隔离 discard）
+    const animCutoutMat = createMat({
+      vertexDriver: 'gpu_anim_tex', alphaMode: 'alpha_cutout_dither',
+      color: 0xf472b6, roughness: 0.28, metalness: 0.58, ditherOpacity: 0.62,
+      boneTexture: animTexPack.tex, boneTexSize: animTexPack.size,
+    });
+    for (let i = 0; i < 2; i += 1) {
+      const bot = new THREE.Mesh(botGeo, animCutoutMat.material);
+      bot.position.set(4.5 + i * 2.2, 0, 3.2);
+      scene.add(bot);
+    }
+
+    // 首帧渲染并锁定运行期 0 重编基线
+    renderer.render(scene, camera);
+    warmupMgr.snapshotProgramBaseline();
+
+    // 静态 Early-Z 核验全部 3 个不透明变体
+    const opaqueVariants = FT_PBR_VARIANT_CATALOG.filter((v) => v.alphaMode === 'opaque');
+    const earlyZAllPass = opaqueVariants.every((v) => auditOpaqueVariantEarlyZ(v.fragmentShader).passed);
+
+    let stressActive = false;
+    let lateEntities = 0;
+    let lastBench = { frames: 0, avgMs: 0, p95Ms: 0, drawCalls: 0, triangles: 0 };
+
+    function runSyncBenchmark(frames = 60) {
+      const samples = [];
+      for (let f = 0; f < frames; f += 1) {
+        const framePos = (f * 0.25) % animTexPack.frameCount;
+        const fA = Math.floor(framePos);
+        const fB = (fA + 1) % animTexPack.frameCount;
+        const frac = framePos - fA;
+        for (let i = 0; i < animMats.length; i += 1) animMats[i].setAnimBlendSlot(0, fA, fB, frac, 1.0);
+        const t0 = performance.now();
+        renderer.render(scene, camera);
+        samples.push(performance.now() - t0);
+      }
+      samples.sort((a, b) => a - b);
+      const avgMs = samples.reduce((s, x) => s + x, 0) / samples.length;
+      const p95Ms = samples[Math.min(samples.length - 1, Math.floor(samples.length * 0.95))];
+      lastBench = {
+        frames,
+        avgMs: Number(avgMs.toFixed(3)),
+        p95Ms: Number(p95Ms.toFixed(3)),
+        drawCalls: renderer.info.render.calls,
+        triangles: renderer.info.render.triangles,
+      };
+      return lastBench;
+    }
+
+    function applyStressAndLateSpawn() {
+      stressActive = !stressActive;
+      const slots = [
+        { position: [-6.5, 3.2, 3.8], color: 0xff6b35, intensity: stressActive ? 5.2 : 0, radius: 14 },
+        { position: [6.5, 3.2, 3.8], color: 0x38bdf8, intensity: stressActive ? 5.2 : 0, radius: 14 },
+        { position: [0, 4.4, -4.5], color: 0x34d399, intensity: stressActive ? 4.6 : 0, radius: 13 },
+        { position: [0, 2.5, 5.5], color: 0xfbbf24, intensity: stressActive ? 3.8 : 0, radius: 12 },
+      ];
+      if (stressActive) {
+        // 同时晚生 Static + Instanced + GPU_AnimTex 三种驱动新物体，硬证 0 着色器重编！
+        const lateStatic = createMat({ vertexDriver: 'static', alphaMode: 'opaque', color: 0xf59e0b, roughness: 0.3, metalness: 0.7 });
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(1.0, 2.5, 14), lateStatic.material);
+        cone.position.set(-2.2, 1.25, 3.4);
+        scene.add(cone);
+
+        const lateInstMat = createMat({ vertexDriver: 'instanced', alphaMode: 'opaque', color: 0x22d3ee, roughness: 0.35, metalness: 0.55 });
+        const lateInst = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.6, 0), lateInstMat.material, 8);
+        for (let i = 0; i < 8; i += 1) {
+          dummy.position.set(-3.5 + i * 1.0, 3.4, -3.2);
+          dummy.rotation.set(0, i * 0.5, 0);
+          dummy.updateMatrix();
+          lateInst.setMatrixAt(i, dummy.matrix);
+        }
+        lateInst.instanceMatrix.needsUpdate = true;
+        scene.add(lateInst);
+
+        const lateBotMat = createMat({
+          vertexDriver: 'gpu_anim_tex', alphaMode: 'opaque', color: 0x34d399, roughness: 0.25, metalness: 0.8,
+          boneTexture: animTexPack.tex, boneTexSize: animTexPack.size,
+        });
+        const lateBot = new THREE.Mesh(botGeo, lateBotMat.material);
+        lateBot.position.set(1.2, 0, 3.6);
+        scene.add(lateBot);
+        lateEntities += 3;
+      }
+      for (let i = 0; i < managedMats.length; i += 1) {
+        const w = managedMats[i];
+        for (let s = 0; s < 4; s += 1) w.setLocalLightSlot(s, slots[s]);
+        w.setFog({ color: 0x1e2c42, density: stressActive ? 0.036 : 0.0 });
+        w.uniforms.uRainWetness.value = stressActive ? 0.82 : 0.0;
+        w.uniforms.uSnowAmount.value = stressActive ? 0.32 : 0.0;
+        w.setShMode(stressActive ? '9' : '16');
+      }
+      document.getElementById('btn-stress').classList.toggle('active', stressActive);
+      runSyncBenchmark(60);
+      updateHud();
+    }
+
+    const elWarm = document.getElementById('st-warm');
+    const elProg = document.getElementById('st-prog');
+    const elEz = document.getElementById('st-ez');
+    const elBench = document.getElementById('st-bench');
+    const elDetail = document.getElementById('st-detail');
+
+    function updateHud() {
+      const stab = warmupMgr.checkProgramStability('live_6var');
+      elWarm.textContent = `${warmRes.psoProxiesWarmed}/${FT_PBR_MAX_VARIANT_BUDGET} 变体 (${warmRes.elapsedMs.toFixed(1)}ms)`;
+      elProg.textContent = `${stab.currentPrograms} (≤10) · Δ=${stab.recompileDelta}`;
+      elEz.textContent = earlyZAllPass ? '3/3 Opaque 0-discard PASS' : 'FAIL';
+      elBench.textContent = `avg ${lastBench.avgMs}ms / p95 ${lastBench.p95Ms}ms · ${lastBench.drawCalls} DC`;
+      elDetail.textContent = `320 实例 + 6 GPU 蒙皮体 + 晚生 ${lateEntities} | 稳定性=${stab.stable ? '100% STABLE (0 重编)' : 'RECOMPILED'} | SH=${stressActive ? 'SH9+4灯+雾+雨雪' : 'SH16 基线'}`;
+    }
+
+    document.getElementById('btn-stress').addEventListener('click', applyStressAndLateSpawn);
+    document.getElementById('btn-bench').addEventListener('click', () => { runSyncBenchmark(60); updateHud(); });
+
+    runSyncBenchmark(60);
+    updateHud();
+
+    let t = 0;
+    let lastTs = performance.now();
+    function tick(ts) {
+      const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+      lastTs = ts;
+      t += dt;
+      const fPos = (t * 10.0) % animTexPack.frameCount;
+      const fA = Math.floor(fPos);
+      const fB = (fA + 1) % animTexPack.frameCount;
+      const frac = fPos - fA;
+      for (let i = 0; i < animMats.length; i += 1) animMats[i].setAnimBlendSlot(0, fA, fB, frac, 1.0);
+      camera.position.x = Math.sin(t * 0.22) * 3.8;
+      camera.lookAt(0, 2.0, -1.0);
+      for (let i = 0; i < managedMats.length; i += 1) managedMats[i].syncCameraPosition(camera);
+      renderer.render(scene, camera);
+      updateHud();
+      requestAnimationFrame(tick);
+    }
+
+    window.__v0730Demo = {
+      warmRes,
+      earlyZAllPass,
+      variantCount: FT_PBR_VARIANT_CATALOG.length,
+      variantBudget: FT_PBR_MAX_VARIANT_BUDGET,
+      getBaselineReport: () => ({ warmRes, earlyZAllPass, bench: lastBench, stab: warmupMgr.checkProgramStability('baseline') }),
+      runFullStressBenchmark: () => {
+        if (!stressActive) applyStressAndLateSpawn();
+        return {
+          earlyZAllPass,
+          lateEntities,
+          bench: lastBench,
+          stab: warmupMgr.checkProgramStability('full_6var_stress'),
+        };
+      },
+    };
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight, false);
+    });
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

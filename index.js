@@ -30,5 +30,6 @@ export {
   createProgramRecompileGuard,
   runPsoMicroDrawWarmup,
   BUILTIN_PSO_ARCHETYPES,
+  STANDALONE_6_PSO_ARCHETYPES,
 } from './rendering/pipeline/PsoPrewarmRegistry.js';
 export { createFtEngineLite } from './rendering/pipeline/createFtEngineLite.js';

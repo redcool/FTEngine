@@ -6,6 +6,7 @@
 
 import { upgradeMaterialToFtPbr } from '../pbr/FtPbrMaterialAdapter.js';
 import { createStandaloneFtPbrMaterial } from '../pbr/FtPbrStandaloneMaterial.js';
+import { FT_PBR_VARIANT_CATALOG } from '../pbr/FtPbrVariantMatrix.js';
 
 export const BUILTIN_PSO_ARCHETYPES = Object.freeze([
   'ft_pbr_standalone_zero_macro',
@@ -14,6 +15,37 @@ export const BUILTIN_PSO_ARCHETYPES = Object.freeze([
   'ft_pbr_instanced',
   'ft_pbr_dither_opaque',
 ]);
+
+export const STANDALONE_6_PSO_ARCHETYPES = Object.freeze(FT_PBR_VARIANT_CATALOG.map((v) => v.variantKey));
+
+function attachDummySkinAttrs(geo, THREE) {
+  const count = geo?.attributes?.position?.count || 0;
+  if (!count || typeof geo.setAttribute !== 'function' || typeof THREE?.BufferAttribute !== 'function') return;
+  const idx = new Float32Array(count * 4);
+  const wgt = new Float32Array(count * 4);
+  for (let i = 0; i < count; i += 1) wgt[i * 4] = 1.0;
+  geo.setAttribute('skinIndex', new THREE.BufferAttribute(idx, 4));
+  geo.setAttribute('skinWeight', new THREE.BufferAttribute(wgt, 4));
+}
+
+function createStandalone6VariantFactories() {
+  const map = new Map();
+  for (const v of FT_PBR_VARIANT_CATALOG) {
+    map.set(v.variantKey, (THREE) => {
+      const geo = new THREE.BoxGeometry(0.05, 0.05, 0.05);
+      if (v.vertexDriver === 'gpu_anim_tex') attachDummySkinAttrs(geo, THREE);
+      const wrapped = createStandaloneFtPbrMaterial({
+        THREE, color: 0xcccccc, vertexDriver: v.vertexDriver, alphaMode: v.alphaMode,
+        alphaCutout: v.hasDiscard ? 0.5 : 0.0,
+      });
+      const mesh = v.vertexDriver === 'instanced' && typeof THREE.InstancedMesh === 'function'
+        ? new THREE.InstancedMesh(geo, wrapped.material, 1)
+        : new THREE.Mesh(geo, wrapped.material);
+      return { mesh, geometries: [geo], materials: [wrapped.material] };
+    });
+  }
+  return map;
+}
 
 function createDefaultArchetypeFactories() {
   const map = new Map();
@@ -60,9 +92,13 @@ function createDefaultArchetypeFactories() {
   return map;
 }
 
-/** 创建晚生成物体 PSO 原型注册表（支持挂载极小占位体预热后立即回收，4 轮 +0/+0）。 */
+/** 创建晚生成物体 PSO 原型注册表（preset='standalone_6_variants' 一键预热全 6 个零宏 FT_PBR 变体，4 轮 +0/+0）。 */
 export function createPsoPrewarmRegistry(options = {}) {
-  const factories = options.includeBuiltins === false ? new Map() : createDefaultArchetypeFactories();
+  const factories = options.includeBuiltins === false
+    ? new Map()
+    : options.preset === 'standalone_6_variants'
+      ? createStandalone6VariantFactories()
+      : createDefaultArchetypeFactories();
   let disposed = false;
 
   function registerArchetype(id, factoryFn) {
