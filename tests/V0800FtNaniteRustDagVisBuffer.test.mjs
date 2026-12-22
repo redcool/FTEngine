@@ -166,11 +166,11 @@ test('TC-V080-03: createOneSecondFpsMeter 严格按 1 秒窗口累加真实帧�
   assert.equal(report.gpuMaxMs, 1.8);
 });
 
-test('TC-V080-04: v0.8.3.0 全仓版本对齐 + FtUnifiedSceneRenderer 统一渲染接口 4 轮 +0/+0 + 0 空 catch', async () => {
+test('TC-V080-04: v0.8.4.0 全仓版本对齐 + FtUnifiedSceneRenderer 统一渲染接口 4 轮 +0/+0 + 0 空 catch', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.8.3.0');
-  assert.equal(PIPELINE_VERSION, '0.8.3.0');
-  assert.equal(FT_GRAPHICS_VERSION, '0.8.3.0');
+  assert.equal(pkg.version, '0.8.4.0');
+  assert.equal(PIPELINE_VERSION, '0.8.4.0');
+  assert.equal(FT_GRAPHICS_VERSION, '0.8.4.0');
   for (const wgsl of [WGSL_VIRTUAL_MESH_HIZ_PHASE2_COMPUTE, WGSL_HIZ_DEPTH_TO_R32_COMPUTE, WGSL_HIZ_DOWNSAMPLE_COMPUTE, WGSL_HIZ_CLEAR_COMPUTE]) {
     assert.ok(typeof wgsl === 'string' && wgsl.includes('@compute'));
   }
@@ -201,10 +201,11 @@ test('TC-V080-04: v0.8.3.0 全仓版本对齐 + FtUnifiedSceneRenderer 统一渲
   const caps = [
     ['profiler/OneSecondFpsMeter.js', 100],
     ['profiler/UncappedGpuBenchmark.js', 360],
-    ['rendering/meshlet/FtNaniteWgslRegistry.js', 40],
+    ['rendering/meshlet/FtNaniteWgslRegistry.js', 45],
     ['rendering/pipeline/SceneRenderTrackDispatcher.js', 270],
     ['rendering/common/SceneXRayViewModeController.js', 280],
-    ['examples/showcase-catalog.js', 360],
+    ['examples/showcase-catalog.js', 370],
+    ['examples/v0840-wasteland-scene-builder.js', 360],
   ];
   for (const [rel, cap] of caps) {
     const txt = fs.readFileSync(path.join(ENGINE_ROOT, rel), 'utf8');

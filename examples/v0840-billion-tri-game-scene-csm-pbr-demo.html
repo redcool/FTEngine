@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.8.4.0 · 10 亿面完整废土游戏场景（两级 GPU-Driven VirtualMesh + FT_PBR + SH9 + 3-Cascade CSM 9-Tap PCF）</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/three.module.js",
+        "@ft/common/": "/@ft-common/"
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #0b111c; color: #e2e8f0;
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    canvas.stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+    #hud {
+      position: fixed; top: 12px; left: 12px; width: 472px; max-width: calc(100vw - 24px);
+      max-height: calc(100vh - 24px); overflow-y: auto; overflow-x: hidden;
+      padding: 12px 14px; border-radius: 10px;
+      background: rgba(10, 15, 26, 0.88); border: 1px solid rgba(245, 158, 11, 0.45);
+      backdrop-filter: blur(8px); font-size: 12px; line-height: 1.45; z-index: 20;
+    }
+    #hud.collapsed { width: auto; padding: 8px 12px; }
+    #hud.collapsed .hud-body { display: none; }
+    #hud h1 {
+      margin: 0 0 8px; font-size: 13.4px; color: #fbbf24;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    }
+    .pill {
+      font-family: ui-monospace, Consolas, monospace; font-size: 10.5px;
+      padding: 2px 7px; border-radius: 999px; flex-shrink: 0;
+      background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.48); color: #34d399;
+    }
+    .ctrl-row { display: grid; grid-template-columns: 98px minmax(0, 1fr); align-items: center; gap: 8px; margin-bottom: 6px; }
+    .ctrl-row label { font-size: 11.4px; color: #cbd5e1; font-weight: 600; }
+    select, button, input[type="range"] {
+      width: 100%; max-width: 100%; min-width: 0;
+      border-radius: 6px; padding: 5px 8px; font-size: 11.2px;
+      border: 1px solid rgba(148, 163, 184, 0.35); background: #0f172a; color: #f8fafc;
+    }
+    input[type="range"] { padding: 0; accent-color: #f59e0b; }
+    button { width: auto; cursor: pointer; }
+    button:hover { background: rgba(245, 158, 11, 0.2); border-color: #f59e0b; }
+    button.primary { background: #b45309; border-color: #fbbf24; font-weight: 600; }
+    button.active { background: #047857; border-color: #34d399; font-weight: 600; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0; }
+    .stat {
+      background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 6px; padding: 5px 8px; min-width: 0;
+    }
+    .stat .k { font-size: 10px; color: #94a3b8; display: block; }
+    .stat .v { font-family: ui-monospace, Consolas, monospace; font-size: 11.2px; color: #f8fafc; font-weight: 600; word-break: break-word; }
+    .btns { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+    .note {
+      margin: 6px 0; padding: 6px 8px; border-radius: 6px; font-size: 10.8px;
+      background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); color: #fde68a;
+    }
+    table.cmp {
+      width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 10.4px;
+      font-family: ui-monospace, Consolas, monospace; table-layout: fixed;
+    }
+    table.cmp th, table.cmp td { padding: 4px; border-bottom: 1px solid rgba(148, 163, 184, 0.2); text-align: right; }
+    table.cmp th:first-child, table.cmp td:first-child { text-align: left; width: 28%; }
+    table.cmp th { color: #fcd34d; }
+  </style>
+</head>
+<body>
+  <canvas id="stage-webgpu" class="stage"></canvas>
+  <canvas id="stage-webgl" class="stage" style="display:none;"></canvas>
+
+  <div id="hud">
+    <h1>
+      <span>10 亿面废土城 · 两级 VirtualMesh + FT_PBR + CSM</span>
+      <span style="display:flex;gap:5px;align-items:center;">
+        <span class="pill">v0.8.4.0</span>
+        <button id="btn-collapse" style="padding:1px 6px;font-size:10px;">收起</button>
+      </span>
+    </h1>
+    <div class="hud-body">
+      <div class="ctrl-row">
+        <label for="sel-scale">源三角面规模</label>
+        <select id="sel-scale">
+          <option value="15m">标准废土城（15.0M 源面 · 12 类建筑全烘焙）</option>
+          <option value="107m" selected>1 亿面城（107.5M 源面 · 对齐 GitHub 参考库）</option>
+          <option value="300m">3 亿面巨城（300.0M 源面 · 全开放大世界）</option>
+          <option value="500m">5 亿面超大城（500.0M 源面 · 9.3 万建筑）</option>
+          <option value="1b">10 亿面极限（1.00B 源面 · 18.6 万建筑！）</option>
+        </select>
+      </div>
+      <div class="ctrl-row">
+        <label for="sel-xray">渲染 / X-Ray</label>
+        <select id="sel-xray">
+          <option value="lit" selected>完整 FT_PBR + SH9 GI + 3-Cascade PCF 软阴影</option>
+          <option value="csm">CSM 3 级联热力（绿近/黄中/红远 + 软阴影）</option>
+          <option value="lod">连续微 LOD 彩虹热力（近绿 LOD0→黄→红→青）</option>
+          <option value="meshlet">VirtualMesh 128-Tri 簇马赛克</option>
+          <option value="normals">世界空间八面体法线 (Octahedral Normals)</option>
+        </select>
+      </div>
+      <div class="ctrl-row">
+        <label for="rng-err">DAG 屏幕误差</label>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <input id="rng-err" type="range" min="0.5" max="4.0" step="0.25" value="1.0" style="flex:1;" />
+          <span id="lbl-err" style="font-family:ui-monospace,Consolas,monospace;width:44px;text-align:right;">1.00px</span>
+        </div>
+      </div>
+      <div class="ctrl-row">
+        <label for="rng-sun">太阳高度角</label>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <input id="rng-sun" type="range" min="16" max="75" step="1" value="38" style="flex:1;" />
+          <span id="lbl-sun" style="font-family:ui-monospace,Consolas,monospace;width:44px;text-align:right;">38°</span>
+        </div>
+      </div>
+
+      <div class="grid">
+        <div class="stat"><span class="k">1 秒累计 FPS（每满 1.0s）</span><span class="v" id="st-fps">初始化烘焙...</span></div>
+        <div class="stat"><span class="k">帧耗时 min / avg / max (ms)</span><span class="v" id="st-ms">--</span></div>
+        <div class="stat"><span class="k">后端 / 总 DrawCalls（含 CSM）</span><span class="v" id="st-dc">--</span></div>
+        <div class="stat"><span class="k">源面 / 实例 / TaskTile / 可见簇</span><span class="v" id="st-clu">--</span></div>
+      </div>
+
+      <div class="note" id="st-note">
+        12 类废土游戏资产（要塞高塔、断桥、油罐、雷达、碉堡、红岩峡谷、发光信标、烟囱、涡轮残骸、掩体、岩簇、沙丘地形）100% 烘焙为 .ftvm v2 Cluster DAG，经两级 GPU 剔除 + Two-Phase Hi-Z + 3-DC CSM 软阴影直出 FT_PBR！
+      </div>
+
+      <div class="btns">
+        <button id="btn-csm" class="active">☀️ 3-Cascade CSM PCF: ON</button>
+        <button id="btn-hiz" class="active">🧱 Two-Phase Hi-Z: ON</button>
+        <button id="btn-orbit" class="active">🎥 自动巡航</button>
+      </div>
+      <div class="btns">
+        <button id="btn-cam-plaza" class="primary">🏛️ 广场低机位</button>
+        <button id="btn-cam-aerial">🛰️ 高空全景</button>
+        <button id="btn-cam-close">🔍 贴近要塞</button>
+        <button id="btn-bench" class="primary">⚡ 全档亿级压测</button>
+      </div>
+
+      <table class="cmp" id="tbl-cmp" style="display:none;">
+        <thead><tr><th>规模</th><th>实例数</th><th>1s FPS</th><th>avg ms</th><th>可见簇</th></tr></thead>
+        <tbody id="tbl-body"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { createWebGpuVirtualMeshRenderer, createThreeVirtualMeshRenderer, DEFAULT_FT_PBR_MATERIALS } from '@ft/common/virtual-mesh/index.js';
+    import { createWebGpuHiZPyramid } from '@ft/common/gpu-hiz/index.js';
+    import { bakeAllWastelandArchetypes, buildWastelandCityInstances } from './v0840-wasteland-scene-builder.js';
+
+    const params = new URLSearchParams(location.search);
+    const SCALE_MAP = { '15m': 15_000_000, '107m': 107_480_000, '300m': 300_000_000, '500m': 500_000_000, '1b': 1_000_000_000 };
+    const initScaleKey = SCALE_MAP[params.get('scale')] ? params.get('scale') : '107m';
+    const initMode = params.get('mode') || 'lit';
+    const initCsm = params.get('csm') !== '0';
+    const initHiZ = params.get('hiz') !== '0';
+    const initOrbit = params.get('orbit') !== '0';
+
+    const gpuCanvas = document.getElementById('stage-webgpu');
+    const glCanvas = document.getElementById('stage-webgl');
+    const hud = document.getElementById('hud');
+    const selScale = document.getElementById('sel-scale');
+    const selXray = document.getElementById('sel-xray');
+    const rngErr = document.getElementById('rng-err');
+    const lblErr = document.getElementById('lbl-err');
+    const rngSun = document.getElementById('rng-sun');
+    const lblSun = document.getElementById('lbl-sun');
+    const stFps = document.getElementById('st-fps');
+    const stMs = document.getElementById('st-ms');
+    const stDc = document.getElementById('st-dc');
+    const stClu = document.getElementById('st-clu');
+    const stNote = document.getElementById('st-note');
+    const btnCsm = document.getElementById('btn-csm');
+    const btnHiZ = document.getElementById('btn-hiz');
+    const btnOrbit = document.getElementById('btn-orbit');
+    const tblCmp = document.getElementById('tbl-cmp');
+    const tblBody = document.getElementById('tbl-body');
+
+    selScale.value = initScaleKey;
+    selXray.value = initMode;
+
+    // 1. 一次性烘焙全部 12 类废土游戏原型为真 QEM Cluster DAG (.ftvm v2)
+    const baked = bakeAllWastelandArchetypes({ highDensity: true });
+    const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.6, 2200);
+    const vpMat = new THREE.Matrix4();
+    const camPosArr = new Float32Array(3);
+    const camFwdVec = new THREE.Vector3();
+    const camFwdArr = new Float32Array(3);
+
+    const PRESETS = {
+      plaza:  { target: [0, 7.5, -24], dist: 66, yaw: 0.14, pitch: 0.19 },
+      aerial: { target: [0, 4, -70],   dist: 175, yaw: 0.22, pitch: 0.48 },
+      close:  { target: [-24, 10, -26], dist: 24, yaw: 0.55, pitch: 0.16 },
+    };
+    let camState = { ...PRESETS[params.get('cam')] || PRESETS.plaza };
+    let autoOrbit = initOrbit, csmOn = initCsm, hiZOn = initHiZ, curScaleKey = initScaleKey;
+    let curViewMode = initMode, curErrPx = 1.0, sunElevDeg = 38;
+    let webgpuRenderer = null, glFallback = null, usingWebGpu = false, webgpuErrors = 0;
+
+    function updateSun() {
+      const el = (sunElevDeg * Math.PI) / 180, az = 0.62;
+      const sx = Math.cos(el) * Math.sin(az), sy = Math.sin(el), sz = Math.cos(el) * Math.cos(az);
+      webgpuRenderer?.setSunDirection(sx, sy, sz);
+    }
+
+    function applyCamera(dt) {
+      if (autoOrbit) camState.yaw += dt * 0.14;
+      const cp = Math.cos(camState.pitch), sp = Math.sin(camState.pitch);
+      const cx = camState.target[0] + Math.sin(camState.yaw) * cp * camState.dist;
+      const cy = Math.max(2.5, camState.target[1] + sp * camState.dist);
+      const cz = camState.target[2] + Math.cos(camState.yaw) * cp * camState.dist;
+      camera.position.set(cx, cy, cz);
+      camera.lookAt(camState.target[0], camState.target[1], camState.target[2]);
+      camera.updateMatrixWorld();
+      camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+      vpMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      camPosArr[0] = cx; camPosArr[1] = cy; camPosArr[2] = cz;
+      camera.getWorldDirection(camFwdVec);
+      camFwdArr[0] = camFwdVec.x; camFwdArr[1] = camFwdVec.y; camFwdArr[2] = camFwdVec.z;
+    }
+
+    function syncCanvasSizes() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const w = Math.max(1, Math.round(window.innerWidth * dpr));
+      const h = Math.max(1, Math.round(window.innerHeight * dpr));
+      gpuCanvas.width = w; gpuCanvas.height = h;
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      glFallback?.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    }
+    window.addEventListener('resize', syncCanvasSizes);
+    syncCanvasSizes();
+
+    async function loadScale(scaleKey) {
+      curScaleKey = SCALE_MAP[scaleKey] ? scaleKey : '107m';
+      selScale.value = curScaleKey;
+      const targetTris = SCALE_MAP[curScaleKey];
+      const city = buildWastelandCityInstances(baked.meta, targetTris);
+
+      webgpuRenderer?.dispose();
+      webgpuRenderer = null;
+
+      const gpuRes = await createWebGpuVirtualMeshRenderer({
+        canvas: gpuCanvas,
+        ftvmBuffers: baked.ftvmBuffers,
+        instances: city.instances,
+        materials: DEFAULT_FT_PBR_MATERIALS,
+        errorThresholdPx: curErrPx,
+        createHiZPyramid: createWebGpuHiZPyramid,
+        enableHiZ: hiZOn,
+        enableCsm: csmOn,
+        csmShadowMapSize: 1024,
+        csmSplits: [58, 185, 480],
+      });
+
+      if (gpuRes.supported) {
+        usingWebGpu = true;
+        webgpuRenderer = gpuRes;
+        gpuCanvas.style.display = 'block';
+        glCanvas.style.display = 'none';
+        webgpuRenderer.setViewMode(curViewMode);
+        updateSun();
+        stNote.textContent = `✅ 真原生 WebGPU 两级调度就绪 · 12 类废土资产(${baked.totalUniqueTris.toLocaleString()} 源面, 烘焙 ${baked.bakeMs.toFixed(0)}ms) × ${city.instances.length.toLocaleString()} 实例 = ${(city.sourceSceneLod0Tris / 1e6).toFixed(2)}M 源三角面！`;
+      } else {
+        usingWebGpu = false;
+        gpuCanvas.style.display = 'none';
+        glCanvas.style.display = 'block';
+        initWebGlFallback(city);
+      }
+      resetFpsWindow();
+      return city;
+    }
+
+    function initWebGlFallback(city) {
+      if (!glFallback) {
+        const renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: true });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+        renderer.setSize(window.innerWidth, window.innerHeight, false);
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x1b2636);
+        scene.fog = new THREE.FogExp2(0x524034, 0.0025);
+        scene.add(new THREE.HemisphereLight(0xaad2ff, 0x6b4c35, 1.1));
+        const sun = new THREE.DirectionalLight(0xffe6c4, 2.2);
+        sun.position.set(60, 80, 45);
+        scene.add(sun);
+        glFallback = { renderer, scene, adapters: [] };
+      }
+      glFallback.adapters.forEach((a) => a.dispose());
+      glFallback.adapters = [];
+      const capInsts = city.instances.slice(0, 600);
+      for (let i = 0; i < baked.ftvmBuffers.length; i += 1) {
+        const sub = capInsts.filter((it) => it.assetIndex === i);
+        if (!sub.length) continue;
+        const mInfo = DEFAULT_FT_PBR_MATERIALS[baked.meta[i].materialId] || DEFAULT_FT_PBR_MATERIALS[0];
+        const mat = new THREE.MeshStandardMaterial({
+          color: new THREE.Color(mInfo.albedo[0], mInfo.albedo[1], mInfo.albedo[2]),
+          roughness: mInfo.roughness, metalness: mInfo.metallic,
+        });
+        const ad = createThreeVirtualMeshRenderer({ THREE, scene: glFallback.scene, ftvgBuffer: baked.ftvmBuffers[i], material: mat, maxInstances: sub.length, errorThresholdPx: curErrPx });
+        ad.syncInstances(sub);
+        glFallback.adapters.push(ad);
+      }
+      stNote.textContent = `ℹ️ WebGL2 同源 VirtualMesh 保底激活（600 实例演示，完整 10 亿面需 WebGPU 浏览器）。`;
+    }
+
+    // 交互控制（拖拽旋转、滚轮缩放）
+    let dragging = false, lx = 0, ly = 0;
+    const onDown = (e) => { if (e.target.closest('#hud')) return; dragging = true; lx = e.clientX; ly = e.clientY; autoOrbit = false; btnOrbit.classList.remove('active'); };
+    const onMove = (e) => {
+      if (!dragging) return;
+      camState.yaw -= (e.clientX - lx) * 0.006;
+      camState.pitch = Math.max(0.05, Math.min(1.25, camState.pitch + (e.clientY - ly) * 0.005));
+      lx = e.clientX; ly = e.clientY;
+    };
+    const onUp = () => { dragging = false; };
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('wheel', (e) => {
+      if (e.target.closest('#hud')) return;
+      camState.dist = Math.max(12, Math.min(480, camState.dist * (1 + Math.sign(e.deltaY) * 0.12)));
+    }, { passive: true });
+
+    // HUD 事件绑定
+    document.getElementById('btn-collapse').onclick = (e) => {
+      hud.classList.toggle('collapsed');
+      e.target.textContent = hud.classList.contains('collapsed') ? '展开' : '收起';
+    };
+    selScale.onchange = () => { loadScale(selScale.value); };
+    selXray.onchange = () => { curViewMode = selXray.value; webgpuRenderer?.setViewMode(curViewMode); };
+    rngErr.oninput = () => { curErrPx = Number(rngErr.value); lblErr.textContent = `${curErrPx.toFixed(2)}px`; webgpuRenderer?.setErrorThresholdPx(curErrPx); };
+    rngSun.oninput = () => { sunElevDeg = Number(rngSun.value); lblSun.textContent = `${sunElevDeg}°`; updateSun(); };
+    btnCsm.onclick = () => {
+      csmOn = !csmOn; webgpuRenderer?.setCsmEnabled(csmOn);
+      btnCsm.classList.toggle('active', csmOn);
+      btnCsm.textContent = `☀️ 3-Cascade CSM PCF: ${csmOn ? 'ON' : 'OFF'}`;
+    };
+    btnHiZ.onclick = () => {
+      hiZOn = !hiZOn; webgpuRenderer?.setHiZEnabled(hiZOn);
+      btnHiZ.classList.toggle('active', hiZOn);
+      btnHiZ.textContent = `🧱 Two-Phase Hi-Z: ${hiZOn ? 'ON' : 'OFF'}`;
+    };
+    btnOrbit.onclick = () => { autoOrbit = !autoOrbit; btnOrbit.classList.toggle('active', autoOrbit); };
+    document.getElementById('btn-cam-plaza').onclick = () => { camState = { ...PRESETS.plaza }; };
+    document.getElementById('btn-cam-aerial').onclick = () => { camState = { ...PRESETS.aerial }; };
+    document.getElementById('btn-cam-close').onclick = () => { camState = { ...PRESETS.close }; };
+
+    // 严格 1.0 秒累计 FPS 与 min/avg/max ms 统计窗口
+    let winStart = performance.now(), prevFrame = winStart, winFrames = 0;
+    let winMinMs = Infinity, winMaxMs = 0, winSumMs = 0;
+    let lastReport = { fps: 0, minMs: 0, avgMs: 0, maxMs: 0 };
+    function resetFpsWindow() { winStart = performance.now(); prevFrame = winStart; winFrames = 0; winMinMs = Infinity; winMaxMs = 0; winSumMs = 0; }
+
+    function tick(now) {
+      requestAnimationFrame(tick);
+      const dtMs = Math.max(0.01, now - prevFrame);
+      prevFrame = now;
+      applyCamera(Math.min(0.05, dtMs * 0.001));
+      const projScale = (gpuCanvas.height * 0.5) / Math.tan((camera.fov * Math.PI) / 360);
+
+      if (usingWebGpu && webgpuRenderer) {
+        webgpuRenderer.renderFrame({
+          vp16: vpMat.elements, camPos3: camPosArr, camForward3: camFwdArr,
+          projScale, nearPlane: camera.near, width: gpuCanvas.width, height: gpuCanvas.height,
+        });
+      } else if (glFallback) {
+        for (const ad of glFallback.adapters) ad.update(camera, { viewportHeight: glCanvas.height });
+        glFallback.renderer.render(glFallback.scene, camera);
+      }
+
+      winFrames += 1; winSumMs += dtMs;
+      if (dtMs < winMinMs) winMinMs = dtMs;
+      if (dtMs > winMaxMs) winMaxMs = dtMs;
+      const elapsed = now - winStart;
+      if (elapsed >= 1000) {
+        const fps = (winFrames * 1000) / elapsed;
+        const avg = winSumMs / Math.max(1, winFrames);
+        lastReport = { fps, minMs: winMinMs, avgMs: avg, maxMs: winMaxMs };
+        stFps.textContent = `${fps.toFixed(1)} FPS (${winFrames}f/${(elapsed / 1000).toFixed(2)}s)`;
+        stMs.textContent = `${winMinMs.toFixed(2)} / ${avg.toFixed(2)} / ${winMaxMs.toFixed(2)}`;
+        const st = webgpuRenderer?.getStats();
+        if (st) {
+          stDc.textContent = `WebGPU FT_PBR+CSM · ${st.drawCalls} DC (主${st.drawCalls - st.shadowDrawCalls}+阴${st.shadowDrawCalls})`;
+          stClu.textContent = `${(st.sourceSceneLod0Tris / 1e6).toFixed(1)}M面 / ${(st.instanceCount / 1000).toFixed(1)}K体 / ${st.emittedTaskTiles} Tile / ${st.gpuVisibleClusters.toLocaleString()}簇`;
+        } else {
+          stDc.textContent = `WebGL2 VirtualMesh 保底`;
+          stClu.textContent = `600 实例同源 QEM DAG`;
+        }
+        winStart = now; winFrames = 0; winMinMs = Infinity; winMaxMs = 0; winSumMs = 0;
+      }
+    }
+
+    async function runScaleBench() {
+      tblCmp.style.display = 'table';
+      tblBody.innerHTML = '';
+      const tiers = ['15m', '107m', '300m', '500m', '1b'];
+      const results = [];
+      for (const k of tiers) {
+        await loadScale(k);
+        await new Promise((r) => setTimeout(r, 450)); // 热身稳态
+        resetFpsWindow();
+        await new Promise((r) => setTimeout(r, 1150)); // 严格 1.0s 窗口采样
+        const st = webgpuRenderer?.getStats() || {};
+        const row = { scale: k, trisM: Number(((st.sourceSceneLod0Tris || 0) / 1e6).toFixed(2)), instances: st.instanceCount || 0, fps: Number(lastReport.fps.toFixed(1)), avgMs: Number(lastReport.avgMs.toFixed(2)), minMs: Number(lastReport.minMs.toFixed(2)), maxMs: Number(lastReport.maxMs.toFixed(2)), visibleClusters: st.gpuVisibleClusters || 0, taskTiles: st.emittedTaskTiles || 0, drawCalls: st.drawCalls || 0, hiZOccluded: st.phase1OccludedClusters || 0, phase2Recovered: st.phase2RecoveredClusters || 0 };
+        results.push(row);
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${row.trisM}M</td><td>${row.instances.toLocaleString()}</td><td>${row.fps}</td><td>${row.avgMs}</td><td>${row.visibleClusters.toLocaleString()}</td>`;
+        tblBody.appendChild(tr);
+      }
+      return results;
+    }
+    document.getElementById('btn-bench').onclick = runScaleBench;
+
+    window.__V0840_API__ = {
+      loadScale,
+      setViewMode(m) { curViewMode = m; selXray.value = m; webgpuRenderer?.setViewMode(m); },
+      setCsmEnabled(v) { csmOn = Boolean(v); webgpuRenderer?.setCsmEnabled(csmOn); btnCsm.classList.toggle('active', csmOn); },
+      setHiZEnabled(v) { hiZOn = Boolean(v); webgpuRenderer?.setHiZEnabled(hiZOn); btnHiZ.classList.toggle('active', hiZOn); },
+      setCameraPreset(name) { if (PRESETS[name]) camState = { ...PRESETS[name] }; },
+      setOrbit(v) { autoOrbit = Boolean(v); btnOrbit.classList.toggle('active', autoOrbit); },
+      setHudCollapsed(v) { hud.classList.toggle('collapsed', Boolean(v)); document.getElementById('btn-collapse').textContent = Boolean(v) ? '展开' : '收起'; },
+      runScaleBench,
+      getSnapshot() { return { usingWebGpu, curScaleKey, curViewMode, csmOn, hiZOn, lastReport, stats: webgpuRenderer?.getStats() || null, bakeMs: baked.bakeMs, uniqueArchetypes: baked.meta.length, uniqueTris: baked.totalUniqueTris }; },
+    };
+
+    await loadScale(initScaleKey);
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

@@ -107,6 +107,15 @@ export const SHOWCASE_DOMAINS = Object.freeze([
     accent: '#10b981',
     features: [
       {
+        id: 'virtual-mesh-billion-csm-pbr',
+        title: '10 亿面完整废土城（两级 GPU VirtualMesh + FT_PBR + 3-Cascade CSM PCF）',
+        badge: '10亿面+CSM',
+        href: './v0840-billion-tri-game-scene-csm-pbr-demo.html',
+        summary: '12 类废土游戏建筑/地形全烘焙为 .ftvm v2 Cluster DAG，两级 GPU-Driven 调度（0 workPairsGpu 膨胀）+ Two-Phase GPU Hi-Z + 3-DC CSM 9-Tap 旋转 Poisson PCF 软阴影 + SH9 GI + 完整 FT_PBR 延迟 Resolve，支持 15M→107M→300M→500M→10 亿面实测！',
+        paramsHint: '下拉切换 15M~10 亿源面规模、实时开关 CSM 软阴影与 GPU Hi-Z、拖动太阳高度角观察软影与 X-Ray 级联/LOD 热力。',
+        metrics: ['10亿源面', 'FT_PBR+SH9', '3-DC CSM PCF'],
+      },
+      {
         id: 'virtual-mesh-webgpu-visbuf',
         title: '真 WebGPU VirtualMesh（64 独特 Houdini 资产 · 2-DC 硬件 VisBuffer）',
         badge: 'WebGPU 2DC',
