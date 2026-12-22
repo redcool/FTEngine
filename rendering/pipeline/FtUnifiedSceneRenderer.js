@@ -56,8 +56,6 @@ export async function createFtUnifiedSceneRenderer({
   // 1. CPU 宏观空间索引（StaticFlatBvh + 4m/16m/64m MultiScaleSpatialGrid + ZonePortalGraph）
   const spatialIndex = createUnifiedSceneSpatialIndex();
   const fpsMeter = createOneSecondFpsMeter({ windowMs: 1000 });
-  const cpuOccluder = enableCpuHiZ ? createSoftwareOccluderRasterizer({ width: 128, height: 64 }) : null;
-  if (cpuOccluder && occluderBoxes.length > 0) cpuOccluder.registerOccluderBoxes(occluderBoxes);
 
   // 2. WebGPU VirtualMesh 主力轨（零拷贝注入 @ft/common/gpu-hiz，原生开启 Two-Phase 零闪帧 GPU Hi-Z！）
   let webgpuVm = null;
@@ -75,6 +73,10 @@ export async function createFtUnifiedSceneRenderer({
     });
     if (res.supported) webgpuVm = res;
   }
+
+  // WebGPU 启用时走 GPU Hi-Z，仅在 WebGL2 保底轨按需分配 CPU 128×64 软光栅遮挡器
+  const cpuOccluder = (!webgpuVm && enableCpuHiZ) ? createSoftwareOccluderRasterizer({ width: 128, height: 64 }) : null;
+  if (cpuOccluder && occluderBoxes.length > 0) cpuOccluder.registerOccluderBoxes(occluderBoxes);
 
   // 3. WebGL2 保底轨（自动衔接 VirtualMesh WebGL2 / FT-Instance / SingleObject + 全局 X-Ray）
   let wglDispatcher = null;
