@@ -398,6 +398,8 @@ test('R1-Wave2-4: v0.3.3.0+ version alignment + phase-i3 badge sync + cross-repo
     await packageReleaseWebBundle({
       projectRootDirectory: srcRoot,
       outputDirectory: outRoot,
+      engineRootDirectory: ENGINE_ROOT,
+      commonToolsRootDirectory: COMMON_TOOLS_ROOT,
       shellConfig: {
         projectId: 'ftengine-wave2-signoff',
         productName: 'FTEngine v0.3.3.0 Wave 2',

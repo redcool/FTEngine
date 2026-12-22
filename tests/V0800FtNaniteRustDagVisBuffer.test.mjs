@@ -9,11 +9,16 @@ import { fileURLToPath } from 'node:url';
 import { encodeMultiLodMeshesToFtvm } from '@ft/common/virtual-mesh/index.js';
 import {
   WGSL_VIRTUAL_MESH_DAG_CULL_COMPUTE,
+  WGSL_VIRTUAL_MESH_HIZ_PHASE2_COMPUTE,
   WGSL_VIRTUAL_MESH_VISBUFFER_VERT,
   WGSL_VIRTUAL_MESH_VISBUFFER_FRAG,
   WGSL_VIRTUAL_MESH_RESOLVE_VERT,
   WGSL_VIRTUAL_MESH_RESOLVE_FRAG,
+  WGSL_HIZ_DEPTH_TO_R32_COMPUTE,
+  WGSL_HIZ_DOWNSAMPLE_COMPUTE,
+  WGSL_HIZ_CLEAR_COMPUTE,
 } from '../rendering/meshlet/FtNaniteWgslRegistry.js';
+import { createFtUnifiedSceneRenderer } from '../rendering/pipeline/FtUnifiedSceneRenderer.js';
 import {
   SCENE_RENDER_TRACKS,
   createSceneRenderTrackDispatcher,
@@ -161,11 +166,37 @@ test('TC-V080-03: createOneSecondFpsMeter 严格按 1 秒窗口累加真实帧�
   assert.equal(report.gpuMaxMs, 1.8);
 });
 
-test('TC-V080-04: v0.8.2.0 全仓版本对齐 + 新增/改动文件规模与 0 空 catch', () => {
+test('TC-V080-04: v0.8.3.0 全仓版本对齐 + FtUnifiedSceneRenderer 统一渲染接口 4 轮 +0/+0 + 0 空 catch', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.8.2.0');
-  assert.equal(PIPELINE_VERSION, '0.8.2.0');
-  assert.equal(FT_GRAPHICS_VERSION, '0.8.2.0');
+  assert.equal(pkg.version, '0.8.3.0');
+  assert.equal(PIPELINE_VERSION, '0.8.3.0');
+  assert.equal(FT_GRAPHICS_VERSION, '0.8.3.0');
+  for (const wgsl of [WGSL_VIRTUAL_MESH_HIZ_PHASE2_COMPUTE, WGSL_HIZ_DEPTH_TO_R32_COMPUTE, WGSL_HIZ_DOWNSAMPLE_COMPUTE, WGSL_HIZ_CLEAR_COMPUTE]) {
+    assert.ok(typeof wgsl === 'string' && wgsl.includes('@compute'));
+  }
+  const { THREE, counts } = createMockThree();
+  const ftvm = encodeMultiLodMeshesToFtvm({
+    lodMeshes: [{ ...makeSimpleTetraMesh(1), error: 0 }, { ...makeSimpleTetraMesh(1), error: 0.2 }],
+  });
+  for (let r = 0; r < 4; r += 1) {
+    const scene = new THREE.Scene();
+    const unified = await createFtUnifiedSceneRenderer({
+      THREE, scene, ftvmBuffers: [ftvm], geometries: [{ id: 'g0' }], materials: [{ id: 'm0' }],
+      instances: [{ x: 0, y: 0, z: -8, scale: 1 }],
+      occluderBoxes: [{ id: 'wall', min: { x: -5, y: 0, z: -4 }, max: { x: 5, y: 5, z: -3 } }],
+      env: {},
+    });
+    unified.registerStaticChunk('c0', [{ id: 'b0', min: { x: -1, y: 0, z: -9 }, max: { x: 1, y: 2, z: -7 } }]);
+    unified.applyOriginShift(100, 0, -100);
+    unified.applyOriginShift(-100, 0, 100);
+    const idVp = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    unified.update({ position: { x: 0, y: 1, z: 0 }, fov: 56 }, { vp16: idVp, enableFrustum: false, enableConeCull: false });
+    assert.ok(unified.getStats().activeBackend.startsWith('webgl2_'));
+    unified.dispose();
+  }
+  assert.equal(counts().geoDelta, 0);
+  assert.equal(counts().meshDelta, 0);
+  assert.equal(counts().matDelta, 0);
 
   const caps = [
     ['profiler/OneSecondFpsMeter.js', 100],

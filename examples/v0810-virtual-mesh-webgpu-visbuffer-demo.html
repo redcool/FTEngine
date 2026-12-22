@@ -77,7 +77,7 @@
   <canvas id="stage-webgl" class="stage" style="display:none;"></canvas>
 
   <div id="hud">
-    <h1><span>真 QEM Cluster DAG VirtualMesh · 零跳变实测</span><span class="pill">v0.8.2.0</span></h1>
+    <h1><span>真 QEM Cluster DAG VirtualMesh · GPU Two-Phase Hi-Z</span><span class="pill">v0.8.3.0</span></h1>
 
     <div class="ctrl-row">
       <label for="sel-track">渲染轨道切换</label>
@@ -118,6 +118,7 @@
 
     <div class="btns">
       <button id="btn-bench" class="primary">⚡ 一键 1s 四轨公平实测</button>
+      <button id="btn-hiz" class="active">🛡 GPU Two-Phase Hi-Z：开</button>
       <button id="btn-zoom">🎥 推拉镜头验零跳变</button>
       <button id="btn-pause">⏸ 定帧对比</button>
     </div>
@@ -137,6 +138,7 @@
     import { createDiurnalAndInteriorShController, writeShCoeffsToVec3Array16 } from '../rendering/sky/ShThreeBridgeAndPresets.js';
     import { createSceneXRayViewModeController } from '../rendering/common/SceneXRayViewModeController.js';
     import { createThreeFtInstanceRenderer } from '@ft/common/ft-instance/index.js';
+    import { createWebGpuHiZPyramid } from '@ft/common/gpu-hiz/index.js';
     import {
       buildVirtualMeshDagToFtvm,
       extractLodMeshFromFtvm,
@@ -237,12 +239,14 @@
     sceneInstances.length = 0;
     sceneInstances.push(heroInst, ...restInst);
 
-    // 2. 初始化真原生 WebGPU VirtualMesh 管线（严格 selfLodSphere/parentLodSphere 零裂缝 Compute + 2-DC VisBuffer）
+    // 2. 初始化真原生 WebGPU VirtualMesh 管线（注入 @ft/common/gpu-hiz 开启 Two-Phase 零闪帧 GPU Hi-Z + 2D Dispatch + VisBuffer）
     const webgpuVm = await createWebGpuVirtualMeshRenderer({
       canvas: wgpuCanvas,
       ftvmBuffers,
       instances: sceneInstances,
       errorThresholdPx: 1.0,
+      createHiZPyramid: createWebGpuHiZPyramid,
+      enableHiZ: true,
     });
 
     // 3. 初始化 Three.js WebGL2 对照管线（同源真逐簇 WebGL2 VirtualMesh + FT-Instance + Single Object）
@@ -365,6 +369,13 @@
       if (activeTrack === 'virtual_mesh_webgpu' && webgpuVm.supported) webgpuVm.setViewMode(xm);
       else xrayCtrl.setMode(xm);
     });
+    let gpuHiZOn = true;
+    document.getElementById('btn-hiz').addEventListener('click', (ev) => {
+      gpuHiZOn = !gpuHiZOn;
+      if (webgpuVm.supported) webgpuVm.setHiZEnabled(gpuHiZOn);
+      ev.currentTarget.classList.toggle('active', gpuHiZOn);
+      ev.currentTarget.textContent = gpuHiZOn ? '🛡 GPU Two-Phase Hi-Z：开' : '🛡 GPU Two-Phase Hi-Z：关';
+    });
     document.getElementById('btn-zoom').addEventListener('click', (ev) => {
       zoomSweepMode = !zoomSweepMode;
       manualCamDist = null;
@@ -431,8 +442,11 @@
       }
       if (activeTrack === 'virtual_mesh_webgpu' && webgpuVm.supported) {
         const s = webgpuVm.getStats();
-        document.getElementById('st-dc').textContent = `WebGPU VisBuffer · ${s.drawCalls} DC (1 Indirect + 1 Resolve)`;
-        document.getElementById('st-clu').textContent = `${(s.sourceSceneLod0Tris / 1e6).toFixed(2)}M 源面 · GPU可见簇 ${s.gpuVisibleClusters.toLocaleString()} / ${s.totalWorkPairs.toLocaleString()}`;
+        document.getElementById('st-dc').textContent = `WebGPU VisBuffer · ${s.drawCalls} DC (${s.hiZEnabled ? 'Two-Phase Hi-Z' : '无 Hi-Z'})`;
+        const hizInfo = s.hiZEnabled
+          ? `P1 ${s.phase1VisibleClusters} · Hi-Z剔 ${s.phase1OccludedClusters} · P2补 ${s.phase2RecoveredClusters}`
+          : `GPU可见簇 ${s.gpuVisibleClusters.toLocaleString()} / ${s.totalWorkPairs.toLocaleString()}`;
+        document.getElementById('st-clu').textContent = `${(s.sourceSceneLod0Tris / 1e6).toFixed(2)}M 源面 · ${hizInfo}`;
       } else {
         document.getElementById('st-dc').textContent = `WebGL2 · ${wglRenderer.info.render.calls} DC`;
         document.getElementById('st-clu').textContent = `64 独特资产 · 实渲 ${(wglRenderer.info.render.triangles / 1e3).toFixed(1)}k tris`;
@@ -512,6 +526,13 @@
       heroDagMaxLod,
       bakeMs: Number(bakeMs),
       setTrack: (t) => { document.getElementById('sel-track').value = t; applyTrackUi(); },
+      setHiZ: (on) => {
+        gpuHiZOn = Boolean(on);
+        if (webgpuVm.supported) webgpuVm.setHiZEnabled(gpuHiZOn);
+        const btn = document.getElementById('btn-hiz');
+        btn.classList.toggle('active', gpuHiZOn);
+        btn.textContent = gpuHiZOn ? '🛡 GPU Two-Phase Hi-Z：开' : '🛡 GPU Two-Phase Hi-Z：关';
+      },
       setXRay: (m) => {
         document.getElementById('sel-xray').value = m;
         if (activeTrack === 'virtual_mesh_webgpu' && webgpuVm.supported) webgpuVm.setViewMode(m);

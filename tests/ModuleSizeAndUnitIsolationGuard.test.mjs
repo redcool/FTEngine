@@ -95,7 +95,6 @@ const LEGACY_LINE_CEILINGS = Object.freeze({
   'animation/traversal-optics-kit/LadderClimbAndRollController.js': 685,
   'rendering/terrain/ThreeTerrainAndWaterAdapter.js': 660,
   'rendering/vfx/DeclarativeGpuVfxSystem.js': 650,
-  'core/scene-spatial/MultiScaleSpatialGrid.js': 645,
   'input/InputSourceAdapter.js': 640,
   'animation/character-camera-rig/MechRigProfilesAndMath.js': 635,
   'editor/workbench/FtEditorWorkbenchPanelsRenderer.js': 635,

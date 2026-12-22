@@ -37,6 +37,7 @@ export {
   resolveAutoRenderTrack,
   createSceneRenderTrackDispatcher,
 } from './rendering/pipeline/SceneRenderTrackDispatcher.js';
+export { createFtUnifiedSceneRenderer } from './rendering/pipeline/FtUnifiedSceneRenderer.js';
 export {
   XRAY_VIEW_MODES,
   createSceneXRayViewModeController,
