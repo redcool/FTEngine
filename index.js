@@ -32,4 +32,13 @@ export {
   BUILTIN_PSO_ARCHETYPES,
   STANDALONE_6_PSO_ARCHETYPES,
 } from './rendering/pipeline/PsoPrewarmRegistry.js';
+export {
+  SCENE_RENDER_TRACKS,
+  resolveAutoRenderTrack,
+  createSceneRenderTrackDispatcher,
+} from './rendering/pipeline/SceneRenderTrackDispatcher.js';
+export {
+  XRAY_VIEW_MODES,
+  createSceneXRayViewModeController,
+} from './rendering/common/SceneXRayViewModeController.js';
 export { createFtEngineLite } from './rendering/pipeline/createFtEngineLite.js';

@@ -107,6 +107,15 @@ export const SHOWCASE_DOMAINS = Object.freeze([
     accent: '#10b981',
     features: [
       {
+        id: 'bench-100k-3mode',
+        title: '100K 球体三轨性能对比（逐物体 / FT-Instance / Meshlet）+ X-Ray',
+        badge: '100K实压',
+        href: './v0760-100k-spheres-3track-xray-benchmark-demo.html',
+        summary: '100,000 球体真实负载下，同一场景下拉切换「逐个物体渲染」「FT-Instance 3 档 LOD 实例化」「Meshlet 64-Tri 分簇剔除」，叠加全局 X-Ray 透视镜与一键三轨公平跑分表。',
+        paramsHint: '下拉切换 3 种渲染轨道、10K~100K 规模、6 种 X-Ray 透视（Meshlet马赛克/LOD/Early-Z/法线/线框），点一键三轨公平跑分。',
+        metrics: ['100,000 球体', '3 轨同屏对比', '6 档 X-Ray 透视'],
+      },
+      {
         id: 'instanced-lod',
         title: 'FTEngine Lite 3 行入口 + 2,400 实例 3 档 LOD 零 GC 批裁剪',
         badge: '2400实例',

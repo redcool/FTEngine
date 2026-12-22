@@ -1,0 +1,528 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.7.6.0 · 100K 球体三轨性能对比（逐物体 / FT-Instance / Meshlet）+ 全局 X-Ray 透视镜</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/three.module.js",
+        "@ft/common/": "/@ft-common/"
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #070c16; color: #e2e8f0;
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    #stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+    #hud {
+      position: fixed; top: 12px; left: 12px; width: 446px; max-width: calc(100vw - 24px);
+      max-height: calc(100vh - 24px); overflow-y: auto;
+      padding: 12px 14px; border-radius: 10px;
+      background: rgba(10, 16, 29, 0.90); border: 1px solid rgba(56, 189, 248, 0.45);
+      backdrop-filter: blur(8px); font-size: 12px; line-height: 1.45; z-index: 20;
+    }
+    #hud h1 {
+      margin: 0 0 8px; font-size: 13.8px; color: #38bdf8;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    }
+    .pill {
+      font-family: ui-monospace, Consolas, monospace; font-size: 10.5px;
+      padding: 2px 7px; border-radius: 999px;
+      background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.48); color: #34d399;
+    }
+    .ctrl-row { display: grid; grid-template-columns: 106px 1fr; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .ctrl-row label { font-size: 11.5px; color: #cbd5e1; font-weight: 600; }
+    select, button {
+      border-radius: 6px; padding: 5px 8px; font-size: 11.5px;
+      border: 1px solid rgba(56, 189, 248, 0.45); background: #0d172a; color: #f8fafc;
+    }
+    button { cursor: pointer; }
+    button:hover { background: rgba(30, 58, 138, 0.55); }
+    button.primary { background: #0284c7; border-color: #38bdf8; font-weight: 600; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0; }
+    .stat {
+      background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 6px; padding: 5px 8px;
+    }
+    .stat .k { font-size: 10px; color: #94a3b8; display: block; }
+    .stat .v { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: #f8fafc; font-weight: 600; }
+    .warn {
+      margin: 6px 0; padding: 6px 8px; border-radius: 6px; font-size: 11px;
+      background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.42); color: #fde68a;
+    }
+    table.cmp {
+      width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 10.8px;
+      font-family: ui-monospace, Consolas, monospace;
+    }
+    table.cmp th, table.cmp td {
+      padding: 4px 5px; border-bottom: 1px solid rgba(148, 163, 184, 0.2); text-align: right;
+    }
+    table.cmp th:first-child, table.cmp td:first-child { text-align: left; }
+    table.cmp th { color: #93c5fd; font-weight: 600; }
+    .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="hud">
+    <h1><span>100K 球体三轨压测 + 全局 X-Ray 透视</span><span class="pill">v0.7.6.0</span></h1>
+
+    <div class="ctrl-row">
+      <label for="sel-track">渲染轨道切换</label>
+      <select id="sel-track">
+        <option value="ft_instance" selected>FT-Instance GPU 实例化 (3 档 LOD 批裁剪)</option>
+        <option value="ft_nanite">Meshlet 分簇剔除 (Wave 1 · 64-Tri 莫顿簇)</option>
+        <option value="single_object">逐个物体渲染 (Single Object · 慢但不出错)</option>
+      </select>
+    </div>
+    <div class="ctrl-row">
+      <label for="sel-count">场景球体规模</label>
+      <select id="sel-count">
+        <option value="100000" selected>100,000 球体（满压 100K · ~1,920 万面基线）</option>
+        <option value="50000">50,000 球体（中高负载）</option>
+        <option value="10000">10,000 球体（三模式安全硬比）</option>
+        <option value="5000">5,000 球体（逐物体快速对照）</option>
+      </select>
+    </div>
+    <div class="ctrl-row">
+      <label for="sel-xray">X-Ray 透视模式</label>
+      <select id="sel-xray">
+        <option value="lit" selected>正常物理光照 (Lit FT_PBR)</option>
+        <option value="meshlet">Meshlet / 实例马赛克分色 (Nanite Cluster)</option>
+        <option value="lod">LOD 档位热力色 (LOD0 绿 / LOD1 黄 / LOD2 红)</option>
+        <option value="earlyz">Early-Z 防火墙审计 (绿=0 discard / 红=discard)</option>
+        <option value="normals">世界空间法线 (World Normals)</option>
+        <option value="wireframe">线框几何密度 (Wireframe)</option>
+      </select>
+    </div>
+
+    <div class="grid">
+      <div class="stat"><span class="k">真实上屏 FPS (rAF Present)</span><span class="v" id="st-fps">--</span></div>
+      <div class="stat"><span class="k">纯 GPU 硅片耗时 (timer_query)</span><span class="v" id="st-gpu">--</span></div>
+      <div class="stat"><span class="k">DrawCalls / 渲染三角面</span><span class="v" id="st-dc">--</span></div>
+      <div class="stat"><span class="k">活跃球体 / 可见 / 剔除率</span><span class="v" id="st-vis">--</span></div>
+    </div>
+
+    <div class="warn" id="st-note">
+      诚实说明：当前「Meshlet」轨为 Wave 1 单层 64-Tri 莫顿分簇+视锥/背面锥剔除；Wave 2 将接入 Rust 离线 Baker + Cluster DAG 连续微 LOD + WebGPU Visibility Buffer 真正对标 webgpu-virtual-mesh！
+    </div>
+
+    <div class="btns">
+      <button id="btn-compare" class="primary">⚡ 一键三轨公平对比跑分</button>
+      <button id="btn-unlock-single">允许逐物体硬跑 100K (极慢慎点)</button>
+    </div>
+
+    <table class="cmp" id="cmp-table" style="display:none;">
+      <thead>
+        <tr><th>渲染模式</th><th>规模</th><th>上屏FPS</th><th>帧ms</th><th>硅片ms</th><th>DC</th></tr>
+      </thead>
+      <tbody id="cmp-body"></tbody>
+    </table>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { createStandaloneFtPbrMaterial } from '../rendering/pbr/FtPbrStandaloneMaterial.js';
+    import { createSharedFtAmbientShUniforms } from '../rendering/pbr/FtPbrMaterialAdapter.js';
+    import { createDiurnalAndInteriorShController, writeShCoeffsToVec3Array16 } from '../rendering/sky/ShThreeBridgeAndPresets.js';
+    import { createSceneXRayViewModeController } from '../rendering/common/SceneXRayViewModeController.js';
+    import {
+      SCENE_RENDER_TRACKS,
+      createSceneRenderTrackDispatcher,
+    } from '../rendering/pipeline/SceneRenderTrackDispatcher.js';
+    import { buildMeshletsFromGeometry } from '../rendering/meshlet/MeshletBuilder.js';
+    import { createGpuTimerQueryRing } from '../profiler/GpuTimerQueryRing.js';
+    import { readGpuRendererName, runPresentedRafBenchmarkAsync } from '../profiler/UncappedGpuBenchmark.js';
+
+    const canvas = document.getElementById('stage');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(1);
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0d1524);
+    const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.5, 480);
+    camera.position.set(0, 34, 88);
+    camera.lookAt(0, 4, -20);
+
+    const gpuName = readGpuRendererName(renderer);
+    const gpuTimer = createGpuTimerQueryRing({ gl: renderer.getContext(), ringSize: 6 });
+
+    // 共享 SH16 环境探针
+    const sharedSh = createSharedFtAmbientShUniforms({ THREE, enableAmbientSh: true, shMode: '16', shIntensity: 1.15, iblIntensity: 1.1 });
+    const shCtrl = createDiurnalAndInteriorShController();
+    writeShCoeffsToVec3Array16(shCtrl.evaluateInto(11.5, 0.0).sh16, sharedSh.uFtShCoeffs.value);
+
+    // 3 档球体几何（LOD0: 192 三角面 / LOD1: 64 三角面 / LOD2: 24 三角面）
+    const geoLod0 = new THREE.SphereGeometry(0.62, 12, 8);
+    const geoLod1 = new THREE.SphereGeometry(0.62, 8, 5);
+    const geoLod2 = new THREE.SphereGeometry(0.62, 6, 3);
+
+    // 离线现场切分 64-Tri 莫顿 Meshlet 簇统计（验证几何切簇）
+    const rawPos = geoLod0.attributes.position.array;
+    const rawNrm = geoLod0.attributes.normal.array;
+    const rawUv = geoLod0.attributes.uv.array;
+    const rawIdx = geoLod0.index.array;
+    const sphereMeshletAsset = buildMeshletsFromGeometry({
+      positions: new Float32Array(rawPos),
+      normals: new Float32Array(rawNrm),
+      uvs: new Float32Array(rawUv),
+      indices: new Uint32Array(rawIdx),
+    });
+
+    // 零宏 6 变体独立 FT_PBR（不透明 0-discard 保 Early-Z）
+    const matStatic = createStandaloneFtPbrMaterial({
+      THREE, vertexDriver: 'static', alphaMode: 'opaque',
+      sharedAmbientShUniforms: sharedSh, color: 0xc2956e, roughness: 0.42, metalness: 0.58,
+    });
+    const matInstLod0 = createStandaloneFtPbrMaterial({
+      THREE, vertexDriver: 'instanced', alphaMode: 'opaque',
+      sharedAmbientShUniforms: sharedSh, color: 0x94a3b8, roughness: 0.35, metalness: 0.65,
+    });
+    const matInstLod1 = createStandaloneFtPbrMaterial({
+      THREE, vertexDriver: 'instanced', alphaMode: 'opaque',
+      sharedAmbientShUniforms: sharedSh, color: 0x7da2c8, roughness: 0.45, metalness: 0.45,
+    });
+    const matInstLod2 = createStandaloneFtPbrMaterial({
+      THREE, vertexDriver: 'instanced', alphaMode: 'opaque',
+      sharedAmbientShUniforms: sharedSh, color: 0x64748b, roughness: 0.55, metalness: 0.25,
+    });
+
+    // 地面与 1 个含 discard 透明标志环（用于 Early-Z X-Ray 视图一眼看出绿 vs 红对比）
+    const groundMat = createStandaloneFtPbrMaterial({
+      THREE, vertexDriver: 'static', alphaMode: 'opaque',
+      sharedAmbientShUniforms: sharedSh, color: 0x263142, roughness: 0.9, metalness: 0.05, doubleSided: true,
+    });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600), groundMat.material);
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -1.2;
+    scene.add(ground);
+
+    const cutoutRingMat = createStandaloneFtPbrMaterial({
+      THREE, vertexDriver: 'static', alphaMode: 'alpha_cutout_dither',
+      sharedAmbientShUniforms: sharedSh, color: 0x38bdf8, roughness: 0.3, metalness: 0.6, ditherOpacity: 0.6, doubleSided: true,
+    });
+    const cutoutRing = new THREE.Mesh(new THREE.TorusGeometry(6.5, 0.55, 12, 32), cutoutRingMat.material);
+    cutoutRing.position.set(0, 8.5, 42);
+    scene.add(cutoutRing);
+
+    // 确定性生成 100,000 个球体坐标（覆盖 440m × 440m 废土球阵）
+    const MAX_SPHERES = 100000;
+    const allSphereList = new Array(MAX_SPHERES);
+    const cols = 320;
+    for (let i = 0; i < MAX_SPHERES; i += 1) {
+      const gx = (i % cols) - cols * 0.5;
+      const gz = Math.floor(i / cols) - 160;
+      const layerY = ((i * 7) % 5) * 1.45;
+      allSphereList[i] = {
+        x: gx * 2.15 + ((i % 3) - 1) * 0.3,
+        y: 0.65 + layerY,
+        z: gz * 2.15,
+        scale: 0.78 + ((i % 5) * 0.11),
+        radius: 0.65,
+      };
+    }
+
+    // Wave 1 Meshlet 轨后端：按 64-Tri 莫顿簇拆分成按簇 InstancedMesh + 视锥+背面锥双层剔除
+    function createMeshletWave1Track() {
+      const meshletCount = sphereMeshletAsset.meshlets.length;
+      const clusterGeos = [];
+      for (let m = 0; m < meshletCount; m += 1) {
+        const desc = sphereMeshletAsset.meshlets[m];
+        const idxCount = desc.triCount * 3;
+        const posArr = new Float32Array(idxCount * 3);
+        const nrmArr = new Float32Array(idxCount * 3);
+        const uvArr = new Float32Array(idxCount * 2);
+        for (let k = 0; k < idxCount; k += 1) {
+          const vi = sphereMeshletAsset.indexData[desc.indexOffset + k];
+          posArr[k * 3] = rawPos[vi * 3]; posArr[k * 3 + 1] = rawPos[vi * 3 + 1]; posArr[k * 3 + 2] = rawPos[vi * 3 + 2];
+          nrmArr[k * 3] = rawNrm[vi * 3]; nrmArr[k * 3 + 1] = rawNrm[vi * 3 + 1]; nrmArr[k * 3 + 2] = rawNrm[vi * 3 + 2];
+          uvArr[k * 2] = rawUv[vi * 2]; uvArr[k * 2 + 1] = rawUv[vi * 2 + 1];
+        }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+        g.setAttribute('normal', new THREE.BufferAttribute(nrmArr, 3));
+        g.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+        clusterGeos.push({ geo: g, desc });
+      }
+
+      const group = new THREE.Group();
+      group.name = 'FT_MeshletWave1Track';
+      group.visible = false;
+      scene.add(group);
+
+      const clusterMeshes = clusterGeos.map((c, idx) => {
+        const mesh = new THREE.InstancedMesh(c.geo, matInstLod0.material, MAX_SPHERES);
+        mesh.name = `FT_MeshletCluster_${idx}`;
+        mesh.frustumCulled = false;
+        mesh.count = 0;
+        mesh.userData = { ftLodTier: 0, ftMeshletClusterId: idx };
+        group.add(mesh);
+        return { mesh, desc: c.desc };
+      });
+
+      let activeList = [];
+      const vpMat = new THREE.Matrix4();
+      const frustum = new THREE.Frustum();
+      const sphereScratch = new THREE.Sphere();
+
+      return {
+        meshletCountPerSphere: meshletCount,
+        setVisible(v) { group.visible = Boolean(v); },
+        syncInstances(list) { activeList = list; },
+        update(cam) {
+          if (!group.visible) return null;
+          cam.updateMatrixWorld();
+          vpMat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+          frustum.setFromProjectionMatrix(vpMat);
+          const cx = cam.position.x, cy = cam.position.y, cz = cam.position.z;
+          const maxD2 = 340 * 340;
+          const visCounts = new Int32Array(clusterMeshes.length);
+          let visSpheres = 0;
+
+          for (let i = 0; i < activeList.length; i += 1) {
+            const it = activeList[i];
+            const dx = it.x - cx, dy = it.y - cy, dz = it.z - cz;
+            const d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 > maxD2) continue;
+            sphereScratch.center.set(it.x, it.y, it.z);
+            sphereScratch.radius = it.radius * it.scale;
+            if (!frustum.intersectsSphere(sphereScratch)) continue;
+            visSpheres += 1;
+
+            const dist = Math.sqrt(d2) || 1;
+            const vx = dx / dist, vy = dy / dist, vz = dz / dist;
+            const s = it.scale;
+            for (let c = 0; c < clusterMeshes.length; c += 1) {
+              const cm = clusterMeshes[c];
+              const d = cm.desc;
+              // 背面法线锥剔除（Cluster Backface Cone Culling）
+              if (d.cone && d.cone.cutoff < 0.999) {
+                const dotVal = vx * d.cone.x + vy * d.cone.y + vz * d.cone.z;
+                if (dotVal >= d.cone.cutoff + (d.boundSphere.radius * s) / dist) continue;
+              }
+              const slot = visCounts[c]++;
+              const arr = cm.mesh.instanceMatrix.array;
+              const o = slot * 16;
+              arr[o] = s; arr[o + 1] = 0; arr[o + 2] = 0; arr[o + 3] = 0;
+              arr[o + 4] = 0; arr[o + 5] = s; arr[o + 6] = 0; arr[o + 7] = 0;
+              arr[o + 8] = 0; arr[o + 9] = 0; arr[o + 10] = s; arr[o + 11] = 0;
+              arr[o + 12] = it.x; arr[o + 13] = it.y; arr[o + 14] = it.z; arr[o + 15] = 1;
+            }
+          }
+
+          let visClusters = 0;
+          for (let c = 0; c < clusterMeshes.length; c += 1) {
+            clusterMeshes[c].mesh.count = visCounts[c];
+            clusterMeshes[c].mesh.instanceMatrix.needsUpdate = true;
+            visClusters += visCounts[c];
+          }
+          return {
+            track: SCENE_RENDER_TRACKS.FT_NANITE,
+            totalActive: activeList.length,
+            visibleTotal: visSpheres,
+            culledCount: activeList.length - visSpheres,
+            visibleClusters: visClusters,
+            totalClusters: activeList.length * clusterMeshes.length,
+          };
+        },
+      };
+    }
+
+    const meshletBackend = createMeshletWave1Track();
+    const dispatcher = createSceneRenderTrackDispatcher({
+      THREE, scene,
+      geometries: [geoLod0, geoLod1, geoLod2],
+      materials: [matInstLod0.material, matInstLod1.material, matInstLod2.material],
+      maxInstances: MAX_SPHERES,
+      lod0Distance: 65, lod1Distance: 155, cullDistance: 360,
+      naniteBackend: meshletBackend,
+      preferredTrack: SCENE_RENDER_TRACKS.FT_INSTANCE,
+    });
+    const xrayCtrl = createSceneXRayViewModeController({ THREE, scene });
+
+    let allowUnsafe100kSingle = false;
+    let currentRequestedCount = 100000;
+    let lastStats = null;
+
+    function rebuildSceneState() {
+      const track = document.getElementById('sel-track').value;
+      const requested = Number(document.getElementById('sel-count').value) || 100000;
+      currentRequestedCount = requested;
+      const effectiveCount = (track === 'single_object' && requested > 10000 && !allowUnsafe100kSingle) ? 10000 : requested;
+
+      const noteEl = document.getElementById('st-note');
+      if (track === 'single_object' && effectiveCount < requested) {
+        noteEl.textContent = `防卡死保护：逐物体模式暂按 ${effectiveCount.toLocaleString()} 个独立 Mesh 渲染（已可清晰看到 DrawCall 暴涨掉帧）；点下方「允许逐物体硬跑 100K」可解除保护硬测！`;
+      } else if (track === 'ft_nanite') {
+        noteEl.textContent = `Meshlet Wave 1：每球体切为 ${meshletBackend.meshletCountPerSphere} 个 64-Tri 莫顿簇，视锥+背面法线锥剔除；Wave 2 将升级 Rust Baker + Cluster DAG + WebGPU Visibility Buffer。`;
+      } else if (track === 'ft_instance') {
+        noteEl.textContent = `FT-Instance（@ft/common/ft-instance）：零 GC SoA 批裁剪 + 3 档 LOD 滞回，100,000 球体仅 3 DrawCalls！`;
+      } else {
+        noteEl.textContent = `逐物体硬跑模式：当前 ${effectiveCount.toLocaleString()} 个独立 THREE.Mesh，无合批逐个提交！`;
+      }
+
+      xrayCtrl.setMode('lit');
+      dispatcher.setTrack(track);
+      dispatcher.setInstances(allSphereList.slice(0, effectiveCount));
+      // 逐物体轨道材质切回 static FT_PBR
+      if (track === 'single_object') {
+        scene.traverse((o) => { if (o.isMesh && !o.isInstancedMesh && o !== ground && o !== cutoutRing) o.material = matStatic.material; });
+      }
+      const curXray = document.getElementById('sel-xray').value;
+      if (curXray !== 'lit') xrayCtrl.setMode(curXray);
+      lastStats = dispatcher.update(camera);
+    }
+
+    document.getElementById('sel-track').addEventListener('change', rebuildSceneState);
+    document.getElementById('sel-count').addEventListener('change', rebuildSceneState);
+    document.getElementById('sel-xray').addEventListener('change', (ev) => { xrayCtrl.setMode(ev.target.value); });
+    document.getElementById('btn-unlock-single').addEventListener('click', (ev) => {
+      allowUnsafe100kSingle = !allowUnsafe100kSingle;
+      ev.currentTarget.textContent = allowUnsafe100kSingle ? '已解除逐物体 100K 保护（慎选）' : '允许逐物体硬跑 100K (极慢慎点)';
+      rebuildSceneState();
+    });
+
+    const elFps = document.getElementById('st-fps');
+    const elGpu = document.getElementById('st-gpu');
+    const elDc = document.getElementById('st-dc');
+    const elVis = document.getElementById('st-vis');
+
+    let rafId = 0, running = true, frameCount = 0, lastTs = performance.now(), smoothDt = 16.67, angle = 0;
+
+    function renderOneFrame(dtSec) {
+      angle += dtSec * 0.16;
+      camera.position.set(Math.sin(angle) * 58, 34, 88 + Math.cos(angle) * 18);
+      camera.lookAt(0, 4, -20);
+      matStatic.syncCameraPosition(camera);
+      matInstLod0.syncCameraPosition(camera);
+      matInstLod1.syncCameraPosition(camera);
+      matInstLod2.syncCameraPosition(camera);
+      groundMat.syncCameraPosition(camera);
+      cutoutRingMat.syncCameraPosition(camera);
+      lastStats = dispatcher.update(camera);
+      gpuTimer.beginFrameQuery();
+      renderer.render(scene, camera);
+      gpuTimer.endFrameQuery();
+      gpuTimer.pollCompletedMs();
+    }
+
+    function updateHud() {
+      const fps = 1000 / Math.max(0.05, smoothDt);
+      elFps.textContent = `${fps.toFixed(1)} FPS (${smoothDt.toFixed(2)}ms)`;
+      elGpu.textContent = gpuTimer.lastGpuMs > 0 ? `${gpuTimer.lastGpuMs.toFixed(3)}ms · ${gpuName.slice(0, 26)}` : gpuName.slice(0, 32);
+      const trisK = (renderer.info.render.triangles / 1000).toFixed(1);
+      elDc.textContent = `${renderer.info.render.calls} DC · ${trisK}k tris`;
+      if (lastStats) {
+        const pct = lastStats.totalActive > 0 ? (((lastStats.totalActive - lastStats.visibleTotal) / lastStats.totalActive) * 100).toFixed(1) : '0.0';
+        elVis.textContent = `${lastStats.totalActive.toLocaleString()} / ${lastStats.visibleTotal.toLocaleString()} (剔${pct}%)`;
+      }
+    }
+
+    function startLoop() {
+      if (rafId) return;
+      running = true;
+      lastTs = performance.now();
+      const tick = (ts) => {
+        if (!running) { rafId = 0; return; }
+        const dtMs = Math.max(0.05, ts - lastTs);
+        lastTs = ts;
+        frameCount += 1;
+        smoothDt = frameCount === 1 ? dtMs : smoothDt * 0.88 + dtMs * 0.12;
+        renderOneFrame(Math.min(0.05, dtMs * 0.001));
+        if (frameCount % 6 === 0) updateHud();
+        rafId = requestAnimationFrame(tick);
+      };
+      rafId = requestAnimationFrame(tick);
+    }
+
+    function stopLoop() {
+      running = false;
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    }
+
+    async function runThreeTrackComparison(compareCount = 10000) {
+      stopLoop();
+      const prevTrack = document.getElementById('sel-track').value;
+      const prevCount = document.getElementById('sel-count').value;
+      const results = [];
+      try {
+        const plans = [
+          { track: 'single_object', label: '逐物体 (Single)', count: compareCount },
+          { track: 'ft_instance', label: 'FT-Instance (3LOD)', count: 100000 },
+          { track: 'ft_nanite', label: 'Meshlet (64-Tri)', count: 100000 },
+        ];
+        for (const p of plans) {
+          document.getElementById('sel-track').value = p.track;
+          document.getElementById('sel-count').value = String(p.count);
+          rebuildSceneState();
+          const rep = await runPresentedRafBenchmarkAsync({
+            renderer, scene, camera, durationMs: 650, warmupFrames: 5,
+            onBeforeFrame: () => {
+              angle += 0.008;
+              camera.position.set(Math.sin(angle) * 58, 34, 88 + Math.cos(angle) * 18);
+              camera.lookAt(0, 4, -20);
+              dispatcher.update(camera);
+            },
+          });
+          results.push({ ...p, ...rep });
+        }
+      } finally {
+        document.getElementById('sel-track').value = prevTrack;
+        document.getElementById('sel-count').value = prevCount;
+        rebuildSceneState();
+        startLoop();
+      }
+      const tbl = document.getElementById('cmp-table');
+      const body = document.getElementById('cmp-body');
+      tbl.style.display = 'table';
+      body.innerHTML = results.map((r) => `
+        <tr>
+          <td>${r.label}</td>
+          <td>${(r.count / 1000).toFixed(0)}K</td>
+          <td style="color:#34d399;font-weight:700;">${r.presentedFps}</td>
+          <td>${r.presentedAvgMs}</td>
+          <td>${r.hardwareGpuAvgMs > 0 ? r.hardwareGpuAvgMs : '--'}</td>
+          <td>${r.drawCalls}</td>
+        </tr>`).join('');
+      return results;
+    }
+
+    document.getElementById('btn-compare').addEventListener('click', () => runThreeTrackComparison(10000));
+
+    rebuildSceneState();
+    updateHud();
+    startLoop();
+
+    window.__v0760Demo = {
+      setTrack: (t) => { document.getElementById('sel-track').value = t; rebuildSceneState(); },
+      setXRay: (m) => { document.getElementById('sel-xray').value = m; xrayCtrl.setMode(m); },
+      runThreeTrackComparison,
+      getState: () => ({
+        track: dispatcher.activeTrack,
+        xray: xrayCtrl.mode,
+        requestedCount: currentRequestedCount,
+        stats: lastStats,
+        drawCalls: renderer.info.render.calls,
+        triangles: renderer.info.render.triangles,
+        gpuName,
+      }),
+    };
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight, false);
+    });
+  </script>
+</body>
+</html>

@@ -1,16 +1,9 @@
-// FtConsoleCommandRouter.js — L1 UE 风格快捷指令路由器与 window.__ftConsole 桥接（FTEngine v0.5.2.0 · Phase M3 · <= 330L）。
+// FtConsoleCommandRouter.js — L1 UE 风格快捷指令路由器与 window.__ftConsole 桥接（FTEngine v0.7.6.0 · <= 330L）。
 // 严守零 DOM 硬依赖（Node 无头单测可直接 exec）、0 空 catch、自动补全与历史记录环。
-// 全量内置指令：
-//   stat fps|unit|rhi|anim|phys|none|all
-//   r.PbrMode ft_pbr|standard (切 standard 触发显式警示条，严禁静默降级)
-//   r.Bloom 0|1 / r.Gtao 0|1 / r.Dof 0|1 / r.Fog 0|1 / r.Drs 0.75..1.0 / r.CloudRes 32|64 / r.Msaa 0|4
-//   r.Wireframe 0|1 / r.ShadowBounds 0|1 / r.TextureSlots
-//   anim.Mode gpu|cpu / anim.Stats
-//   cam.DebugSphere 0|1 / cam.LockOnDebug 0|1 / cam.DitherDebug 0|1 (直连 Phase M2 球体摄影机)
-//   phys.DebugColliders 0|1 / phys.GpuParticles 0|1 / editor.Toggle
+// 内置指令：stat / stat.Bench / t.MaxFPS / r.ViewMode / r.PbrMode / r.Sh* / r.Bloom|Gtao|Dof|Fog|Drs|CloudRes|Msaa|Wireframe|TextureSlots / anim.* / cam.* / phys.* / input.* / feel.* / editor.*
 
 export const BUILTIN_CONSOLE_COMMANDS = Object.freeze([
-  'stat', 'stat.Bench', 't.MaxFPS', 'r.PbrMode', 'r.ShMode', 'r.ShIntensity', 'r.IblIntensity',
+  'stat', 'stat.Bench', 't.MaxFPS', 'r.ViewMode', 'r.PbrMode', 'r.ShMode', 'r.ShIntensity', 'r.IblIntensity',
   'r.Bloom', 'r.Gtao', 'r.Dof', 'r.Fog', 'r.Drs', 'r.CloudRes', 'r.Msaa',
   'r.Wireframe', 'r.ShadowBounds', 'r.TextureSlots', 'anim.Mode', 'anim.Stats',
   'cam.DebugSphere', 'cam.LockOnDebug', 'cam.DitherDebug',
@@ -32,7 +25,7 @@ export function createFtConsoleCommandRouter(handlers = {}) {
     bloom: true, gtao: true, dof: false, fog: true, drs: 1.0, cloudRes: 64, msaa: 4, wireframe: false, shadowBounds: false,
     animMode: 'gpu', camDebugSphere: false, camLockOnDebug: false, camDitherDebug: false,
     physDebugColliders: false, physGpuParticles: false, inputTouchOverlay: false, inputAutoGuard: false, inputAutoJump: false,
-    feelPreset: 'tactical_lyra', maxFps: 60, uncappedFps: false,
+    feelPreset: 'tactical_lyra', maxFps: 60, uncappedFps: false, viewMode: 'lit',
   };
 
   let targets = {
@@ -42,7 +35,7 @@ export function createFtConsoleCommandRouter(handlers = {}) {
     editorHost: handlers.editorHost || null, animController: handlers.animController || null,
     inputController: handlers.inputController || null, touchOverlay: handlers.touchOverlay || null,
     feelPresetStore: handlers.feelPresetStore || null, locomotionKernel: handlers.locomotionKernel || null,
-    frameScheduler: handlers.frameScheduler || null,
+    frameScheduler: handlers.frameScheduler || null, xrayController: handlers.xrayController || null,
     runBenchmark: typeof handlers.runBenchmark === 'function' ? handlers.runBenchmark : null,
     onCommandExecuted: typeof handlers.onCommandExecuted === 'function' ? handlers.onCommandExecuted : null,
   };
@@ -226,6 +219,13 @@ export function createFtConsoleCommandRouter(handlers = {}) {
   registerCommand('editor.Pause', '暂停业务主循环并开启 3D 点选拾取', () => { targets.editorHost?.pause?.(); return { ok: true, value: true, message: 'editor.Pause 已暂停' }; });
   registerCommand('editor.Play', '恢复业务主循环运行', () => { targets.editorHost?.play?.(); return { ok: true, value: false, message: 'editor.Play 已恢复运行' }; });
   registerCommand('editor.Step', '暂停态精确单帧步进 (1/60s)', () => ({ ok: true, value: targets.editorHost?.stepFrame?.() || { fixedStepSeconds: 1 / 60 }, message: 'editor.Step 单帧步进已排队' }));
+
+  registerCommand('r.ViewMode', '切换全局 X-Ray 透视模式: lit|meshlet|lod|earlyz|normals|wireframe', (args) => {
+    const mode = String(args[0] || 'lit').trim().toLowerCase();
+    const res = targets.xrayController?.setMode?.(mode);
+    state.viewMode = res?.mode || mode;
+    return { ok: true, value: state.viewMode, affectedCount: res?.affectedCount ?? 0, message: `r.ViewMode = ${state.viewMode}` };
+  });
 
   registerCommand('t.MaxFPS', '设置帧率上限（0=放开 VSync 锁自由跑帧，60/120=限帧）', (args) => {
     const val = Math.max(0, Math.trunc(Number(args[0] ?? 0)));

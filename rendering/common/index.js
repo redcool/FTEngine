@@ -5,3 +5,4 @@ export * from './ComputeShaderTools.js';
 export * from './ShaderLibTools.js';
 export * from './GpuTextureAndBufferTools.js';
 export * from './Ktx2HeaderAndFormatGuard.js';
+export * from './SceneXRayViewModeController.js';
