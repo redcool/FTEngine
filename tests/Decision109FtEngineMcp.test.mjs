@@ -327,7 +327,7 @@ test('TC-MCP-03: 隔离 Chromium + 真实 FTEngine/mcp/cli.mjs stdio 子进程�
 
 test('TC-MCP-04: v0.7.1.0 版本对齐 + 全新/改动模块 <=420L / 0 空 catch + 跨仓 ReleaseBundleAuditor 0 B 物理剥离', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.7\.\d+\.\d+$/);
+  assert.match(pkg.version, /^0\.[7-9]\.\d+\.\d+$/);
   assert.equal(PIPELINE_VERSION, pkg.version);
   assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 

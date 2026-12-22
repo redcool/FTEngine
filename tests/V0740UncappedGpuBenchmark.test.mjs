@@ -184,7 +184,7 @@ test('TC-V074-03: FtConsoleCommandRouter (t.MaxFPS / stat.Bench) 与 FtStatistic
 
 test('TC-V074-04: v0.7.4.0 版本对齐 + 新增/改动文件行数与 0 空 catch', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.7\.\d+\.\d+$/);
+  assert.match(pkg.version, /^0\.[7-9]\.\d+\.\d+$/);
   assert.equal(PIPELINE_VERSION, pkg.version);
   assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 

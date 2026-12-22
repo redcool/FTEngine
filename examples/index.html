@@ -139,18 +139,23 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.7.6.2 · 71 个实机页 · 100K 球体三轨同景对比 + 零闪烁 X-Ray 透视镜 + 真无锁 Chrome 启动器</span>
+      <span class="badge">v0.8.0.0 · 72 个实机页 · Wave 2 真 FT-Nanite（Rust 1.95 Cluster DAG + HTTP 206 流式页池 + 5,120 万面实压 + CPU 软光栅）</span>
     </header>
 
-    <h2>一、全景展示门户与核心渲染架构（决策 #41~110 · 三层零拷贝 `v0.7.6.2` 基线）</h2>
+    <h2>一、全景展示门户与核心渲染架构（决策 #41~111 · 三层零拷贝 `v0.8.0.0` 基线）</h2>
     <div class="grid">
       <a class="card" href="./showcase.html" target="_blank" style="border-color: rgba(56, 189, 248, 0.72); background: linear-gradient(135deg, rgba(14, 165, 233, 0.16), rgba(19, 31, 54, 0.95));">
-        <div class="card-top"><span class="card-title">★ FTEngine 全景展示台（8 大功能域 · 24 个精选独立交互测试入口）</span><span class="ver">v0.7.6.2</span></div>
+        <div class="card-top"><span class="card-title">★ FTEngine 全景展示台（8 大功能域 · 25 个精选独立交互测试入口）</span><span class="ver">v0.8.0.0</span></div>
         <p class="desc">面向不了解 FTEngine 的开发者与外部演示的统一门户：1 分钟引擎全景总览 + 左侧 8 大产品能力域导航树 + 右侧即点即测嵌入式实机视口与专属参数面板 + 诚实真上屏 FPS（rAF）与显卡型号实时探测。</p>
         <div class="path">examples/showcase.html</div>
       </a>
+      <a class="card" href="./v0800-ft-nanite-rust-dag-visbuffer-demo.html" target="_blank" style="border-color: rgba(16, 185, 129, 0.72); background: linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(19, 31, 54, 0.95));">
+        <div class="card-top"><span class="card-title">★ Wave 2 真 FT-Nanite（Rust 1.95 离线 Cluster DAG + HTTP 206 流式页池 + 5,120 万面实压 + CPU 软光栅）</span><span class="ver">v0.8.0.0</span></div>
+        <p class="desc">① 零依赖 Rust 1.95 离线烘焙边界锁 QEM 9 档连续 Cluster DAG（5,120→45 面，178 簇，.ftvg 二进制页表）；② 固定显存 LRU 页池 + 真实 HTTP 206 Range 分页流式拉取（根页常驻零破洞）；③ 10,000 颗高模岩球（5,120 万原始面）实时屏幕误差滑块 + 6 档连续 LOD 彩虹 X-Ray + 备用 CPU 软光栅 VisBuffer 画中画与三轨公平跑分。</p>
+        <div class="path">examples/v0800-ft-nanite-rust-dag-visbuffer-demo.html</div>
+      </a>
       <a class="card" href="./v0760-100k-spheres-3track-xray-benchmark-demo.html" target="_blank">
-        <div class="card-top"><span class="card-title">100K 球体三轨性能对比（逐物体 / FT-Instance / Meshlet）+ 全局 X-Ray 透视镜</span><span class="ver">v0.7.6.2</span></div>
+        <div class="card-top"><span class="card-title">100K 球体三轨性能对比（逐物体 / FT-Instance / FT-Nanite DAG）+ 全局 X-Ray 透视镜</span><span class="ver">v0.8.0.0</span></div>
         <p class="desc">① 100,000 球体真实渲染压力，下拉切换「逐个物体渲染」「FT-Instance 3 档 LOD 零 GC 实例化」「Meshlet 64-Tri 莫顿分簇剔除」并支持一键三轨公平跑分；② 全局 X-Ray 透视模式（r.ViewMode：Lit / Meshlet马赛克 / LOD / Early-Z / Normals / Wireframe）；③ 自动按平台路由三轨渲染（FTCommonTools/ft-instance 零拷贝直引）。</p>
         <div class="path">examples/v0760-100k-spheres-3track-xray-benchmark-demo.html</div>
       </a>

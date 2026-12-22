@@ -1,11 +1,8 @@
-// SceneRenderTrackDispatcher.js — L3 统一三轨网格渲染调度器（FTEngine v0.7.6.0 · <=220L）。
-// 践行人类主理人架构指示：
-//   - FTEngine 层只调统一接口，底层按平台能力自动选择（也支持测试台手动下拉切换公平压测）：
-//     1. ft_nanite     : WebGPU GPU-Driven Meshlet / FT-Nanite 轨道（Wave 1 桥接 64-Tri Meshlet+Compute，Wave 2 无缝切满血 Cluster DAG + VisBuffer）
-//     2. ft_instance   : 零拷贝消费 @ft/common/ft-instance（100K 级 3 档 LOD GPU 实例化批裁剪，WebGL2/WebGPU 全端通用）
-//     3. single_object : 逐个物体标准 THREE.Mesh 保底轨道（慢，但绝不出错）
+// SceneRenderTrackDispatcher.js — L3 统一三轨网格渲染调度器（FTEngine v0.8.0.0 · <=220L）。
+// FTEngine 统一入口，底层按平台能力或手动下拉无缝切换 ft_nanite(@ft/common/ft-nanite) / ft_instance(@ft/common/ft-instance) / single_object。
 
 import { createThreeFtInstanceRenderer } from '@ft/common/ft-instance/index.js';
+import { createThreeFtNaniteRenderer } from '@ft/common/ft-nanite/index.js';
 import { detectGpuDrivenBackendCapabilities } from '../meshlet/GpuDrivenShadersAndTSL.js';
 
 export const SCENE_RENDER_TRACKS = Object.freeze({
@@ -67,6 +64,9 @@ export function createSceneRenderTrackDispatcher({
   lod1Distance = 120,
   cullDistance = 420,
   naniteBackend = null,
+  ftvgBuffer = null,
+  naniteAssetUrl = null,
+  naniteErrorThresholdPx = 1.5,
   preferredTrack = SCENE_RENDER_TRACKS.AUTO,
   env = globalThis,
 } = {}) {
@@ -79,6 +79,7 @@ export function createSceneRenderTrackDispatcher({
   let singleGroup = null;
   let singleMeshes = [];
   let ftInstanceAdapter = null;
+  let ownedNaniteAdapter = null;
   let disposed = false;
 
   const instanceData = []; // { x, y, z, scale, radius }
@@ -100,6 +101,10 @@ export function createSceneRenderTrackDispatcher({
       ftInstanceAdapter.dispose({ disposeGeometries: false, disposeMaterials: false });
       ftInstanceAdapter = null;
     }
+    if (ownedNaniteAdapter) {
+      ownedNaniteAdapter.dispose({ disposeMaterial: false });
+      ownedNaniteAdapter = null;
+    }
     if (singleGroup) {
       if (singleGroup.parent) singleGroup.parent.remove(singleGroup);
       singleMeshes.length = 0;
@@ -111,17 +116,30 @@ export function createSceneRenderTrackDispatcher({
   function rebuildActiveTrack() {
     if (disposed) return;
     teardownTracks();
+    const hasNanite = Boolean(naniteBackend || ftvgBuffer);
     const resolved = resolveAutoRenderTrack({
       env,
       preferredTrack: requestedTrack,
-      hasNaniteAsset: Boolean(naniteBackend),
+      hasNaniteAsset: hasNanite,
       instanceCount: instanceData.length,
     });
     activeTrack = resolved.track;
 
-    if (activeTrack === SCENE_RENDER_TRACKS.FT_NANITE && naniteBackend) {
-      naniteBackend.setVisible?.(true);
-      naniteBackend.syncInstances?.(instanceData);
+    if (activeTrack === SCENE_RENDER_TRACKS.FT_NANITE && hasNanite) {
+      if (naniteBackend) {
+        naniteBackend.setVisible?.(true);
+        naniteBackend.syncInstances?.(instanceData);
+      } else if (ftvgBuffer) {
+        ownedNaniteAdapter = createThreeFtNaniteRenderer({
+          THREE, scene, ftvgBuffer, assetUrl: naniteAssetUrl,
+          material: materials[0],
+          maxInstances: Math.max(maxInstances, instanceData.length, 1),
+          cullDistance,
+          errorThresholdPx: naniteErrorThresholdPx,
+          name: 'FT_NaniteTrack',
+        });
+        ownedNaniteAdapter.syncInstances(instanceData);
+      }
       return;
     }
 
@@ -164,8 +182,9 @@ export function createSceneRenderTrackDispatcher({
 
   function update(camera, opts = {}) {
     if (disposed) return null;
-    if (activeTrack === SCENE_RENDER_TRACKS.FT_NANITE && naniteBackend) {
-      return naniteBackend.update?.(camera, opts) || { track: activeTrack, visibleTotal: instanceData.length };
+    if (activeTrack === SCENE_RENDER_TRACKS.FT_NANITE) {
+      const target = naniteBackend || ownedNaniteAdapter;
+      if (target) return target.update?.(camera, opts) || { track: activeTrack, visibleTotal: instanceData.length };
     }
     if (activeTrack === SCENE_RENDER_TRACKS.FT_INSTANCE && ftInstanceAdapter) {
       const stats = ftInstanceAdapter.update(camera, opts);

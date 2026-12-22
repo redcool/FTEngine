@@ -343,7 +343,7 @@ test('TC-V067-04: FTEditor 2.0 极简默认 + Pause 自动展开/Play 自动收�
 
 test('TC-V067-05: v0.6.7.0 全仓版本对齐 + <=450L / 0空catch + 跨仓 ReleaseBundleAuditor 0 B 物理剥离', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.[67]\.\d+\.\d+$/);
+  assert.match(pkg.version, /^0\.[6-9]\.\d+\.\d+$/);
   assert.equal(PIPELINE_VERSION, pkg.version);
   assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 

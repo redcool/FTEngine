@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
   <link rel="icon" href="data:," />
-  <title>FTEngine v0.7.6.2 · 100K 球体三轨性能对比（逐物体 / FT-Instance / Meshlet）+ 全局 X-Ray 透视镜</title>
+  <title>FTEngine v0.8.0.0 · 100K 球体三轨性能对比（逐物体 / FT-Instance / FT-Nanite DAG）+ 全局 X-Ray 透视镜</title>
   <script type="importmap">
     {
       "imports": {
@@ -72,13 +72,13 @@
 <body>
   <canvas id="stage"></canvas>
   <div id="hud">
-    <h1><span>100K 球体三轨压测 + 全局 X-Ray 透视</span><span class="pill">v0.7.6.2</span></h1>
+    <h1><span>100K 球体三轨压测 + 全局 X-Ray 透视</span><span class="pill">v0.8.0.0</span></h1>
 
     <div class="ctrl-row">
       <label for="sel-track">渲染轨道切换</label>
       <select id="sel-track">
         <option value="ft_instance" selected>FT-Instance GPU 实例化 (3 档 LOD 批裁剪)</option>
-        <option value="ft_nanite">Meshlet 分簇剔除 (Wave 1 · 64-Tri 莫顿簇)</option>
+        <option value="ft_nanite">FT-Nanite Cluster DAG (Wave 2 · 连续误差微 LOD + 背面锥)</option>
         <option value="single_object">逐个物体渲染 (Single Object · 慢但不出错)</option>
       </select>
     </div>
@@ -138,7 +138,7 @@
       SCENE_RENDER_TRACKS,
       createSceneRenderTrackDispatcher,
     } from '../rendering/pipeline/SceneRenderTrackDispatcher.js';
-    import { buildMeshletsFromGeometry } from '../rendering/meshlet/MeshletBuilder.js';
+    import { encodeMultiLodMeshesToFtvg, createThreeFtNaniteRenderer } from '@ft/common/ft-nanite/index.js';
     import { createGpuTimerQueryRing } from '../profiler/GpuTimerQueryRing.js';
     import { readGpuRendererName, runPresentedRafBenchmarkAsync } from '../profiler/UncappedGpuBenchmark.js';
 
@@ -163,22 +163,22 @@
     const shCtrl = createDiurnalAndInteriorShController();
     writeShCoeffsToVec3Array16(shCtrl.evaluateInto(11.5, 0.0).sh16, sharedSh.uFtShCoeffs.value);
 
-    // 3 档球体几何（LOD0: 192 三角面 / LOD1: 64 三角面 / LOD2: 24 三角面）
+    // 3 档球体几何（LOD0: 192 三角面 / LOD1: 64 三角面 / LOD2: 24 三角面）+ 4 档 FT-Nanite Cluster DAG .ftvg
     const geoLod0 = new THREE.SphereGeometry(0.62, 12, 8);
     const geoLod1 = new THREE.SphereGeometry(0.62, 8, 5);
     const geoLod2 = new THREE.SphereGeometry(0.62, 6, 3);
-
-    // 离线现场切分 64-Tri 莫顿 Meshlet 簇统计（验证几何切簇）
-    const rawPos = geoLod0.attributes.position.array;
-    const rawNrm = geoLod0.attributes.normal.array;
-    const rawUv = geoLod0.attributes.uv.array;
-    const rawIdx = geoLod0.index.array;
-    const sphereMeshletAsset = buildMeshletsFromGeometry({
-      positions: new Float32Array(rawPos),
-      normals: new Float32Array(rawNrm),
-      uvs: new Float32Array(rawUv),
-      indices: new Uint32Array(rawIdx),
+    const geoLod3 = new THREE.SphereGeometry(0.62, 4, 3);
+    const sphereFtvgBytes = encodeMultiLodMeshesToFtvg({
+      lodMeshes: [
+        { positions: geoLod0.attributes.position.array, indices: geoLod0.index.array, error: 0 },
+        { positions: geoLod1.attributes.position.array, indices: geoLod1.index.array, error: 0.05 },
+        { positions: geoLod2.attributes.position.array, indices: geoLod2.index.array, error: 0.16 },
+        { positions: geoLod3.attributes.position.array, indices: geoLod3.index.array, error: 0.36 },
+      ],
+      pageBudgetBytes: 65536,
+      maxTrisPerCluster: 64,
     });
+    geoLod3.dispose();
 
     // 零宏 6 变体独立 FT_PBR（不透明 0-discard 保 Early-Z；三轨在 Lit 模式下严格共享相同反照率/粗糙度/金属度，保证视觉 1:1 同景一致；LOD 档位区别请切 X-Ray → lod）
     const sharedPbrOpts = {
@@ -232,113 +232,17 @@
       return da - db;
     });
 
-    // Wave 1 Meshlet 轨后端：按 64-Tri 莫顿簇拆分成按簇 InstancedMesh + 视锥+背面锥双层剔除
-    function createMeshletWave1Track() {
-      const meshletCount = sphereMeshletAsset.meshlets.length;
-      const clusterGeos = [];
-      for (let m = 0; m < meshletCount; m += 1) {
-        const desc = sphereMeshletAsset.meshlets[m];
-        const idxCount = desc.triCount * 3;
-        const posArr = new Float32Array(idxCount * 3);
-        const nrmArr = new Float32Array(idxCount * 3);
-        const uvArr = new Float32Array(idxCount * 2);
-        for (let k = 0; k < idxCount; k += 1) {
-          const vi = sphereMeshletAsset.indexData[desc.indexOffset + k];
-          posArr[k * 3] = rawPos[vi * 3]; posArr[k * 3 + 1] = rawPos[vi * 3 + 1]; posArr[k * 3 + 2] = rawPos[vi * 3 + 2];
-          nrmArr[k * 3] = rawNrm[vi * 3]; nrmArr[k * 3 + 1] = rawNrm[vi * 3 + 1]; nrmArr[k * 3 + 2] = rawNrm[vi * 3 + 2];
-          uvArr[k * 2] = rawUv[vi * 2]; uvArr[k * 2 + 1] = rawUv[vi * 2 + 1];
-        }
-        const g = new THREE.BufferGeometry();
-        g.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
-        g.setAttribute('normal', new THREE.BufferAttribute(nrmArr, 3));
-        g.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
-        clusterGeos.push({ geo: g, desc });
-      }
-
-      const group = new THREE.Group();
-      group.name = 'FT_MeshletWave1Track';
-      group.visible = false;
-      scene.add(group);
-
-      const clusterMeshes = clusterGeos.map((c, idx) => {
-        const mesh = new THREE.InstancedMesh(c.geo, matInstLod0.material, MAX_SPHERES);
-        mesh.name = `FT_MeshletCluster_${idx}`;
-        mesh.frustumCulled = false;
-        mesh.count = 0;
-        mesh.userData = { ftLodTier: 0, ftMeshletClusterId: idx };
-        group.add(mesh);
-        return { mesh, desc: c.desc };
-      });
-
-      let activeList = [];
-      const vpMat = new THREE.Matrix4();
-      const frustum = new THREE.Frustum();
-      const sphereScratch = new THREE.Sphere();
-
-      return {
-        meshletCountPerSphere: meshletCount,
-        setVisible(v) { group.visible = Boolean(v); },
-        syncInstances(list) { activeList = list; },
-        update(cam) {
-          if (!group.visible) return null;
-          cam.updateMatrixWorld();
-          vpMat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
-          frustum.setFromProjectionMatrix(vpMat);
-          const cx = cam.position.x, cy = cam.position.y, cz = cam.position.z;
-          const maxD2 = 360 * 360;
-          const visCounts = new Int32Array(clusterMeshes.length);
-          let visSpheres = 0;
-
-          for (let i = 0; i < activeList.length; i += 1) {
-            const it = activeList[i];
-            const dx = it.x - cx, dy = it.y - cy, dz = it.z - cz;
-            const d2 = dx * dx + dy * dy + dz * dz;
-            if (d2 > maxD2) continue;
-            sphereScratch.center.set(it.x, it.y, it.z);
-            sphereScratch.radius = it.radius * it.scale;
-            if (!frustum.intersectsSphere(sphereScratch)) continue;
-            visSpheres += 1;
-
-            const dist = Math.sqrt(d2) || 1;
-            const vx = dx / dist, vy = dy / dist, vz = dz / dist;
-            const s = it.scale;
-            for (let c = 0; c < clusterMeshes.length; c += 1) {
-              const cm = clusterMeshes[c];
-              const d = cm.desc;
-              // 背面法线锥剔除（Cluster Backface Cone Culling）
-              if (d.cone && d.cone.cutoff < 0.999) {
-                const dotVal = vx * d.cone.x + vy * d.cone.y + vz * d.cone.z;
-                if (dotVal >= d.cone.cutoff + (d.boundSphere.radius * s) / dist) continue;
-              }
-              const slot = visCounts[c]++;
-              const arr = cm.mesh.instanceMatrix.array;
-              const o = slot * 16;
-              arr[o] = s; arr[o + 1] = 0; arr[o + 2] = 0; arr[o + 3] = 0;
-              arr[o + 4] = 0; arr[o + 5] = s; arr[o + 6] = 0; arr[o + 7] = 0;
-              arr[o + 8] = 0; arr[o + 9] = 0; arr[o + 10] = s; arr[o + 11] = 0;
-              arr[o + 12] = it.x; arr[o + 13] = it.y; arr[o + 14] = it.z; arr[o + 15] = 1;
-            }
-          }
-
-          let visClusters = 0;
-          for (let c = 0; c < clusterMeshes.length; c += 1) {
-            clusterMeshes[c].mesh.count = visCounts[c];
-            clusterMeshes[c].mesh.instanceMatrix.needsUpdate = true;
-            visClusters += visCounts[c];
-          }
-          return {
-            track: SCENE_RENDER_TRACKS.FT_NANITE,
-            totalActive: activeList.length,
-            visibleTotal: visSpheres,
-            culledCount: activeList.length - visSpheres,
-            visibleClusters: visClusters,
-            totalClusters: activeList.length * clusterMeshes.length,
-          };
-        },
-      };
-    }
-
-    const meshletBackend = createMeshletWave1Track();
+    // Wave 2 真 FT-Nanite 轨后端（零拷贝直引 @ft/common/ft-nanite：4 档连续误差 Cluster DAG + 64-Tri 莫顿分簇 + 视锥/背面锥剔除）
+    const meshletBackend = createThreeFtNaniteRenderer({
+      THREE, scene,
+      ftvgBuffer: sphereFtvgBytes,
+      material: matInstLod0.material,
+      maxInstances: MAX_SPHERES,
+      cullDistance: 360,
+      errorThresholdPx: 1.5,
+      name: 'FT_NaniteWave2Track',
+    });
+    meshletBackend.setVisible(false);
     const dispatcher = createSceneRenderTrackDispatcher({
       THREE, scene,
       geometries: [geoLod0, geoLod1, geoLod2],
@@ -366,7 +270,7 @@
         if (track === 'ft_instance') {
           noteEl.textContent = `X-Ray LOD 视图（FT-Instance）：已启用真 3 档离散 LOD 滞回（近绿 LOD0 <65m / 中黄 LOD1 65~155m / 远红 LOD2 >155m）。`;
         } else if (track === 'ft_nanite') {
-          noteEl.textContent = `X-Ray LOD 视图（Meshlet Wave 1）：当前 Wave 1 仅为单层 64-Tri 莫顿分簇（全绿，尚无连续微 LOD）；Wave 2 FT-Nanite 接入 Rust Cluster DAG 后将按真实屏幕误差呈现 LOD0~LOD5 渐进热力色！`;
+          noteEl.textContent = `X-Ray LOD 视图（FT-Nanite Wave 2）：已启用真 4 档连续屏幕误差 Cluster DAG（LOD0 绿 → LOD1 黄 → LOD2 红 → LOD3 青）！更多 5,120 万面 9 档 Rust 烘焙演示请看 Demo #71。`;
         } else {
           noteEl.textContent = `X-Ray LOD 视图（逐物体）：逐物体保底轨道故意不启用 LOD（全部 LOD0 绿），用于对照无减面满负载基线。`;
         }
@@ -382,7 +286,7 @@
       if (track === 'single_object' && effectiveCount < requested) {
         noteEl.textContent = `防卡死保护：逐物体模式当前渲染前景最近 ${effectiveCount.toLocaleString()} / ${requested.toLocaleString()} 个独立 Mesh（前景布局与材质和另两轨完全一致，仅省略最远外环；切到 10,000 规模或解除保护可 100% 满景硬比）！`;
       } else if (track === 'ft_nanite') {
-        noteEl.textContent = `Meshlet Wave 1：每球体切为 ${meshletBackend.meshletCountPerSphere} 个 64-Tri 莫顿簇，视锥+背面法线锥剔除；Wave 2 将升级 Rust Baker + Cluster DAG + WebGPU Visibility Buffer。`;
+        noteEl.textContent = `FT-Nanite Wave 2（@ft/common/ft-nanite）：4 档连续误差 Cluster DAG + 64-Tri 莫顿簇 + 视锥/背面法线锥剔除，100K 远景自动折叠为极简根簇！`;
       } else if (track === 'ft_instance') {
         noteEl.textContent = `FT-Instance（@ft/common/ft-instance）：零 GC SoA 批裁剪 + 3 档 LOD 滞回，100,000 球体仅 3 DrawCalls！`;
       } else {
@@ -399,10 +303,10 @@
       xrayCtrl.setMode('lit');
       dispatcher.setTrack(track);
       dispatcher.setInstances(allSphereList.slice(0, effectiveCount));
+      lastStats = dispatcher.update(camera);
       const curXray = document.getElementById('sel-xray').value;
       if (curXray !== 'lit') xrayCtrl.setMode(curXray);
       refreshStatusNote();
-      lastStats = dispatcher.update(camera);
     }
 
     document.getElementById('sel-track').addEventListener('change', rebuildSceneState);
@@ -437,6 +341,13 @@
       groundMat.syncCameraPosition(camera);
       cutoutRingMat.syncCameraPosition(camera);
       lastStats = dispatcher.update(camera);
+      if (xrayCtrl.mode !== 'lit' && dispatcher.activeTrack === 'ft_nanite') {
+        const cnt = meshletBackend.activeClusterMeshCount;
+        if (cnt !== renderOneFrame._lastNaniteCnt) {
+          renderOneFrame._lastNaniteCnt = cnt;
+          xrayCtrl.applyToScene(scene);
+        }
+      }
       gpuTimer.beginFrameQuery();
       renderer.render(scene, camera);
       gpuTimer.endFrameQuery();

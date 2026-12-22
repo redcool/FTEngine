@@ -211,7 +211,7 @@ test('TC-V070-03: FtPbrShaderCore 与 BoxSceneFog 拆解瘦身后导出 100% 对
 
 test('TC-V070-04: v0.7.0.0 全仓版本对齐 + 全新增/瘦身文件 <=450L / 0 空 catch', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.7\.\d+\.\d+$/);
+  assert.match(pkg.version, /^0\.[7-9]\.\d+\.\d+$/);
   assert.equal(PIPELINE_VERSION, pkg.version);
   assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 

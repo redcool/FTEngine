@@ -107,6 +107,15 @@ export const SHOWCASE_DOMAINS = Object.freeze([
     accent: '#10b981',
     features: [
       {
+        id: 'ft-nanite-rust-dag',
+        title: 'Wave 2 真 FT-Nanite（Rust 9 档 Cluster DAG + Range 206 流式 + 5120 万面）',
+        badge: '51M面DAG',
+        href: './v0800-ft-nanite-rust-dag-visbuffer-demo.html',
+        summary: '零依赖 Rust 1.95 离线烘焙边界锁 QEM Cluster DAG（5,120 面→45 面 9 档连续微 LOD）+ HTTP/2 Range 206 按需流式页池 + 屏幕误差滑块 + 备用 CPU 软光栅 VisBuffer 画中画。',
+        paramsHint: '拖动屏幕误差阈值(0.5~8px)、切换 FT-Nanite / FT-Instance / 逐物体、切 X-Ray LOD/Meshlet 并开启 CPU 软光栅画中画。',
+        metrics: ['5,120万源面', '9档连续DAG', 'HTTP 206流式'],
+      },
+      {
         id: 'bench-100k-3mode',
         title: '100K 球体三轨性能对比（逐物体 / FT-Instance / Meshlet）+ X-Ray',
         badge: '100K实压',

@@ -207,7 +207,7 @@ test('B4-05: 艾尔登法环锁怪相机 — 软追踪角速度上限 / 近身 <
 
 test('B4-06: 艾尔登法环锁怪设计案落盘 + docs 0 断链 + v0.6.x 版本对齐 + 规模与 0 空 catch 守门', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.[67]\.\d+\.\d+$/);
+  assert.match(pkg.version, /^0\.[6-9]\.\d+\.\d+$/);
   assert.equal(PIPELINE_VERSION, pkg.version);
   assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 

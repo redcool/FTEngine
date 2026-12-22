@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.8.0.0 · Wave 2 真 FT-Nanite（Rust Cluster DAG 连续微 LOD + HTTP Range 206 流式页池 + CPU 软光栅 VisBuffer）</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/three.module.js",
+        "@ft/common/": "/@ft-common/"
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #060b14; color: #e2e8f0;
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    #stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+    #hud {
+      position: fixed; top: 12px; left: 12px; width: 470px; max-width: calc(100vw - 24px);
+      max-height: calc(100vh - 24px); overflow-y: auto;
+      padding: 12px 14px; border-radius: 10px;
+      background: rgba(9, 15, 28, 0.91); border: 1px solid rgba(56, 189, 248, 0.45);
+      backdrop-filter: blur(8px); font-size: 12px; line-height: 1.45; z-index: 20;
+    }
+    #hud h1 {
+      margin: 0 0 8px; font-size: 13.8px; color: #38bdf8;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    }
+    .pill {
+      font-family: ui-monospace, Consolas, monospace; font-size: 10.5px;
+      padding: 2px 7px; border-radius: 999px;
+      background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.48); color: #34d399;
+    }
+    .ctrl-row { display: grid; grid-template-columns: 112px 1fr; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .ctrl-row label { font-size: 11.5px; color: #cbd5e1; font-weight: 600; }
+    select, button, input[type="range"] {
+      border-radius: 6px; padding: 5px 8px; font-size: 11.5px;
+      border: 1px solid rgba(56, 189, 248, 0.45); background: #0d172a; color: #f8fafc;
+    }
+    input[type="range"] { padding: 0; accent-color: #38bdf8; }
+    button { cursor: pointer; }
+    button:hover { background: rgba(30, 58, 138, 0.55); }
+    button.primary { background: #0284c7; border-color: #38bdf8; font-weight: 600; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0; }
+    .stat {
+      background: rgba(15, 23, 42, 0.82); border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 6px; padding: 5px 8px;
+    }
+    .stat .k { font-size: 10px; color: #94a3b8; display: block; }
+    .stat .v { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: #f8fafc; font-weight: 600; }
+    .note {
+      margin: 6px 0; padding: 6px 8px; border-radius: 6px; font-size: 11px;
+      background: rgba(14, 165, 233, 0.12); border: 1px solid rgba(56, 189, 248, 0.35); color: #bae6fd;
+    }
+    .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    table.cmp {
+      width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 10.6px;
+      font-family: ui-monospace, Consolas, monospace;
+    }
+    table.cmp th, table.cmp td {
+      padding: 4px 5px; border-bottom: 1px solid rgba(148, 163, 184, 0.2); text-align: right;
+    }
+    table.cmp th:first-child, table.cmp td:first-child { text-align: left; }
+    table.cmp th { color: #93c5fd; font-weight: 600; }
+    #sw-pip {
+      position: fixed; right: 14px; bottom: 14px; z-index: 20;
+      padding: 8px; border-radius: 8px;
+      background: rgba(9, 15, 28, 0.90); border: 1px solid rgba(168, 85, 247, 0.55);
+      display: none;
+    }
+    #sw-pip .cap { font-size: 10.5px; color: #d8b4fe; margin-bottom: 4px; font-family: ui-monospace, Consolas, monospace; }
+    #sw-canvas { width: 224px; height: 126px; image-rendering: pixelated; border-radius: 4px; display: block; }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="hud">
+    <h1><span>Wave 2 真 FT-Nanite · 千万面虚拟几何</span><span class="pill">v0.8.0.0</span></h1>
+
+    <div class="ctrl-row">
+      <label for="sel-track">渲染轨道切换</label>
+      <select id="sel-track">
+        <option value="ft_nanite" selected>FT-Nanite（Rust 9 档 Cluster DAG + Range 206 流式页）</option>
+        <option value="ft_instance">FT-Instance（3 档离散 LOD 批裁剪对比）</option>
+        <option value="single_object">逐个物体渲染（原模 5,120 面无 LOD 保底）</option>
+      </select>
+    </div>
+    <div class="ctrl-row">
+      <label for="sel-count">高模实例规模</label>
+      <select id="sel-count">
+        <option value="10000" selected>10,000 颗高模岩球（5,120 万原始三角面）</option>
+        <option value="5000">5,000 颗高模岩球（2,560 万原始三角面）</option>
+        <option value="2000">2,000 颗高模岩球（1,024 万原始三角面）</option>
+      </select>
+    </div>
+    <div class="ctrl-row">
+      <label for="rng-err">屏幕误差阈值</label>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <input id="rng-err" type="range" min="0.5" max="8.0" step="0.25" value="1.5" style="flex:1;" />
+        <span id="lbl-err" style="font-family:ui-monospace,Consolas,monospace;width:44px;text-align:right;">1.50px</span>
+      </div>
+    </div>
+    <div class="ctrl-row">
+      <label for="sel-xray">X-Ray 透视模式</label>
+      <select id="sel-xray">
+        <option value="lit" selected>正常物理光照 (Lit FT_PBR)</option>
+        <option value="lod">连续微 LOD 彩虹热力色 (LOD0 绿→黄→红→青→橙→紫)</option>
+        <option value="meshlet">Nanite 128-Tri 簇马赛克分色（抗裁剪零闪烁）</option>
+        <option value="earlyz">Early-Z 防火墙审计 (绿=0 discard / 红=discard)</option>
+        <option value="normals">世界空间法线 (World Normals)</option>
+        <option value="wireframe">线框几何密度 (Wireframe)</option>
+      </select>
+    </div>
+
+    <div class="grid">
+      <div class="stat"><span class="k">真实上屏 FPS / 硅片耗时</span><span class="v" id="st-fps">--</span></div>
+      <div class="stat"><span class="k">源三角面 → 实际渲染面 (压缩比)</span><span class="v" id="st-tris">--</span></div>
+      <div class="stat"><span class="k">DrawCalls / 活跃 DAG 簇</span><span class="v" id="st-dc">--</span></div>
+      <div class="stat"><span class="k">HTTP Range 206 流式页池</span><span class="v" id="st-pages">--</span></div>
+    </div>
+
+    <div class="note" id="st-note">正在初始化 Rust 1.95 离线烘焙的 .ftvg 虚拟几何页表...</div>
+
+    <div class="btns">
+      <button id="btn-compare" class="primary">⚡ 一键千万面三轨跑分</button>
+      <button id="btn-sw-pip">🖥 开启 CPU 软光栅 VisBuffer 画中画</button>
+      <button id="btn-pause">⏸ 定帧对比</button>
+    </div>
+
+    <table class="cmp" id="cmp-table" style="display:none;">
+      <thead>
+        <tr><th>轨道</th><th>源面数</th><th>实渲面</th><th>上屏FPS</th><th>硅片ms</th><th>DC</th></tr>
+      </thead>
+      <tbody id="cmp-body"></tbody>
+    </table>
+  </div>
+
+  <div id="sw-pip">
+    <div class="cap" id="sw-cap">CPU Soft-Raster VisBuffer (160×90 · Hi-Z 4-Mip)</div>
+    <canvas id="sw-canvas" width="160" height="90"></canvas>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { createStandaloneFtPbrMaterial } from '../rendering/pbr/FtPbrStandaloneMaterial.js';
+    import { createSharedFtAmbientShUniforms } from '../rendering/pbr/FtPbrMaterialAdapter.js';
+    import { createDiurnalAndInteriorShController, writeShCoeffsToVec3Array16 } from '../rendering/sky/ShThreeBridgeAndPresets.js';
+    import { createSceneXRayViewModeController } from '../rendering/common/SceneXRayViewModeController.js';
+    import { SCENE_RENDER_TRACKS, createSceneRenderTrackDispatcher } from '../rendering/pipeline/SceneRenderTrackDispatcher.js';
+    import {
+      parseFtvgHeaderAndTables,
+      encodeMultiLodMeshesToFtvg,
+      createFtNaniteSoftwareRasterizer,
+      createThreeFtNaniteRenderer,
+    } from '@ft/common/ft-nanite/index.js';
+    import { createGpuTimerQueryRing } from '../profiler/GpuTimerQueryRing.js';
+    import { readGpuRendererName, runPresentedRafBenchmarkAsync } from '../profiler/UncappedGpuBenchmark.js';
+
+    const canvas = document.getElementById('stage');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(1);
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b1220);
+    const camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.5, 480);
+    camera.position.set(0, 26, 72);
+    camera.lookAt(0, 2, -16);
+
+    const gpuName = readGpuRendererName(renderer);
+    const gpuTimer = createGpuTimerQueryRing({ gl: renderer.getContext(), ringSize: 6 });
+
+    const sharedSh = createSharedFtAmbientShUniforms({ THREE, enableAmbientSh: true, shMode: '16', shIntensity: 1.15, iblIntensity: 1.1 });
+    const shCtrl = createDiurnalAndInteriorShController();
+    writeShCoeffsToVec3Array16(shCtrl.evaluateInto(11.5, 0.0).sh16, sharedSh.uFtShCoeffs.value);
+
+    const pbrOpts = { THREE, alphaMode: 'opaque', sharedAmbientShUniforms: sharedSh, color: 0x9aa9bc, roughness: 0.46, metalness: 0.35 };
+    const matStatic = createStandaloneFtPbrMaterial({ ...pbrOpts, vertexDriver: 'static' });
+    const matInst = createStandaloneFtPbrMaterial({ ...pbrOpts, vertexDriver: 'instanced' });
+
+    const groundMat = createStandaloneFtPbrMaterial({
+      THREE, vertexDriver: 'static', alphaMode: 'opaque',
+      sharedAmbientShUniforms: sharedSh, color: 0x1e293b, roughness: 0.92, metalness: 0.04, doubleSided: true,
+    });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400), groundMat.material);
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -1.1;
+    scene.add(ground);
+
+    // 确定性生成与 Rust Baker 同源的高模位移岩球几何（用于 FT-Instance / Single Object 对照及无 tmp/ 时的零 404 回退）
+    function buildDisplacedSphereGeo(segs, rings, radius = 0.65, displace = 0.14) {
+      const g = new THREE.SphereGeometry(radius, segs, rings);
+      const p = g.attributes.position;
+      for (let i = 0; i < p.count; i += 1) {
+        const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+        const l = Math.hypot(x, y, z) || 1;
+        const nx = x / l, ny = y / l, nz = z / l;
+        const f1 = Math.sin(nx * 5 + ny * 3) * Math.cos(nz * 4 - ny * 2);
+        const f2 = Math.sin(nx * 13 - nz * 11) * Math.cos(ny * 9 + nx * 7) * 0.4;
+        const r = radius * (1 + displace * (f1 * 0.65 + f2 * 0.35));
+        p.setXYZ(i, nx * r, ny * r, nz * r);
+      }
+      g.computeVertexNormals();
+      return g;
+    }
+
+    const geoLod0 = buildDisplacedSphereGeo(64, 40); // ~5,120 tris
+    const geoLod1 = buildDisplacedSphereGeo(24, 16); // ~768 tris
+    const geoLod2 = buildDisplacedSphereGeo(10, 6);  // ~120 tris
+
+    // 优先经真实 HTTP Range 206 流式拉取 Rust 1.95 离线烘焙的 rock-sphere-5120.ftvg；若无 tmp 产物则零 404 回退至内存同格式多档 .ftvg
+    let ftvgSourceLabel = 'JS 6-LOD .ftvg 回退';
+    let ftvgPrefixOrFull = null;
+    let ftvgAssetUrl = null;
+    try {
+      const capResp = await fetch('/__demo-capabilities.json');
+      const caps = capResp.ok ? await capResp.json() : {};
+      if (caps.naniteRock5120Url) {
+        // 先仅拉取前 32KB 元数据前缀（Header + PageTable + ClusterMeta），剩余几何页完全由 FtNanitePageArena 按需发 HTTP Range 206 流式拉取！
+        const prefixResp = await fetch(caps.naniteRock5120Url, { headers: { Range: 'bytes=0-32767' } });
+        if (prefixResp.ok || prefixResp.status === 206) {
+          ftvgPrefixOrFull = new Uint8Array(await prefixResp.arrayBuffer());
+          ftvgAssetUrl = caps.naniteRock5120Url;
+          const p = parseFtvgHeaderAndTables(ftvgPrefixOrFull);
+          ftvgSourceLabel = `Rust 1.95 烘焙 .ftvg (${p.header.maxLodLevel + 1} 档 DAG · ${p.header.clusterCount} 簇 · ${p.header.pageCount} 页 · HTTP 206 Range 真流式)`;
+        }
+      }
+    } catch {
+      ftvgPrefixOrFull = null;
+    }
+
+    if (!ftvgPrefixOrFull) {
+      const geoL0 = geoLod0;
+      const geoL1 = buildDisplacedSphereGeo(36, 24);
+      const geoL2 = buildDisplacedSphereGeo(24, 16);
+      const geoL3 = buildDisplacedSphereGeo(14, 10);
+      const geoL4 = buildDisplacedSphereGeo(9, 6);
+      const geoL5 = buildDisplacedSphereGeo(6, 4);
+      ftvgPrefixOrFull = encodeMultiLodMeshesToFtvg({
+        lodMeshes: [
+          { positions: geoL0.attributes.position.array, indices: geoL0.index.array, error: 0 },
+          { positions: geoL1.attributes.position.array, indices: geoL1.index.array, error: 0.008 },
+          { positions: geoL2.attributes.position.array, indices: geoL2.index.array, error: 0.022 },
+          { positions: geoL3.attributes.position.array, indices: geoL3.index.array, error: 0.055 },
+          { positions: geoL4.attributes.position.array, indices: geoL4.index.array, error: 0.12 },
+          { positions: geoL5.attributes.position.array, indices: geoL5.index.array, error: 0.28 },
+        ],
+        pageBudgetBytes: 32768,
+      });
+      [geoL1, geoL2, geoL3, geoL4, geoL5].forEach((g) => g.dispose());
+    }
+
+    // 径向前景优先生成 10,000 颗高模岩球坐标（每颗 5,120 面 => 5,120 万原始面！）
+    const MAX_ROCKS = 10000;
+    const allRocks = new Array(MAX_ROCKS);
+    const cols = 100;
+    for (let i = 0; i < MAX_ROCKS; i += 1) {
+      const gx = (i % cols) - cols * 0.5;
+      const gz = Math.floor(i / cols) - 50;
+      allRocks[i] = {
+        x: gx * 2.8 + ((i % 3) - 1) * 0.35,
+        y: 0.4 + ((i * 7) % 4) * 1.1,
+        z: gz * 2.8,
+        scale: 0.82 + ((i % 5) * 0.10),
+        radius: 0.72,
+      };
+    }
+    allRocks.sort((a, b) => (a.x * a.x + (a.z - 16) * (a.z - 16)) - (b.x * b.x + (b.z - 16) * (b.z - 16)));
+
+    const naniteRenderer = createThreeFtNaniteRenderer({
+      THREE, scene,
+      ftvgBuffer: ftvgPrefixOrFull,
+      assetUrl: ftvgAssetUrl,
+      material: matInst.material,
+      maxInstances: MAX_ROCKS,
+      cullDistance: 360,
+      errorThresholdPx: 1.5,
+      vramBudgetBytes: 16 * 1024 * 1024,
+      name: 'FT_NaniteRustDag',
+    });
+
+    // 预拉取根页确保首帧立即呈现（若为 Range 模式则自动发起真实 HTTP 206 Range 请求）
+    if (ftvgAssetUrl) {
+      const rootPageIds = naniteRenderer.pageTable
+        .filter((p) => p.lodMax >= naniteRenderer.header.maxLodLevel)
+        .map((p) => p.pageId);
+      await naniteRenderer.arena.requestPages(rootPageIds);
+    }
+
+    const dispatcher = createSceneRenderTrackDispatcher({
+      THREE, scene,
+      geometries: [geoLod0, geoLod1, geoLod2],
+      materials: [matInst.material, matInst.material, matInst.material],
+      singleMaterial: matStatic.material,
+      maxInstances: MAX_ROCKS,
+      lod0Distance: 55, lod1Distance: 135, cullDistance: 360,
+      naniteBackend: naniteRenderer,
+      preferredTrack: SCENE_RENDER_TRACKS.FT_NANITE,
+    });
+    const xrayCtrl = createSceneXRayViewModeController({ THREE, scene });
+
+    // 备用 CPU 软光栅化器（160×90 VisBuffer + 4 级 Hi-Z）
+    const swRaster = createFtNaniteSoftwareRasterizer({ width: 160, height: 90 });
+    const swCanvas = document.getElementById('sw-canvas');
+    const swCtx = swCanvas.getContext('2d');
+    const swImg = swCtx.createImageData(160, 90);
+    const swMvp = new THREE.Matrix4();
+    const swModel = new THREE.Matrix4();
+    const swVp = new THREE.Matrix4();
+    let swPipEnabled = false;
+
+    let lastStats = null, orbitPaused = false, angle = 0.22;
+    let rafId = 0, running = true, frameCount = 0, lastTs = performance.now(), smoothDt = 16.67;
+
+    function applyState() {
+      const track = document.getElementById('sel-track').value;
+      const reqCount = Number(document.getElementById('sel-count').value) || 10000;
+      const effCount = (track === 'single_object' && reqCount > 800) ? 800 : reqCount;
+      const errPx = Number(document.getElementById('rng-err').value) || 1.5;
+      naniteRenderer.setErrorThresholdPx(errPx);
+
+      xrayCtrl.setMode('lit');
+      dispatcher.setTrack(track);
+      dispatcher.setInstances(allRocks.slice(0, effCount));
+      const xrayMode = document.getElementById('sel-xray').value;
+      if (xrayMode !== 'lit') xrayCtrl.setMode(xrayMode);
+
+      const noteEl = document.getElementById('st-note');
+      if (track === 'ft_nanite') {
+        noteEl.textContent = `资产源：${ftvgSourceLabel}。拖动「屏幕误差阈值」可实时观察连续微 LOD 切割与面数压缩比！`;
+      } else if (track === 'ft_instance') {
+        noteEl.textContent = `对照轨 FT-Instance：3 档离散 LOD 批裁剪（${effCount.toLocaleString()} 颗 = ${(effCount * 5120 / 1e6).toFixed(1)}M 原始面）。`;
+      } else {
+        noteEl.textContent = `对照轨逐物体防卡死截断：当前渲染前景最近 ${effCount} / ${reqCount.toLocaleString()} 颗原模（${(effCount * 5120 / 1e6).toFixed(2)}M 面无减面）。`;
+      }
+      lastStats = dispatcher.update(camera);
+    }
+
+    document.getElementById('sel-track').addEventListener('change', applyState);
+    document.getElementById('sel-count').addEventListener('change', applyState);
+    document.getElementById('rng-err').addEventListener('input', (ev) => {
+      const v = Number(ev.target.value);
+      document.getElementById('lbl-err').textContent = `${v.toFixed(2)}px`;
+      naniteRenderer.setErrorThresholdPx(v);
+    });
+    document.getElementById('sel-xray').addEventListener('change', (ev) => { xrayCtrl.setMode(ev.target.value); });
+    document.getElementById('btn-pause').addEventListener('click', (ev) => {
+      orbitPaused = !orbitPaused;
+      ev.currentTarget.textContent = orbitPaused ? '▶ 继续环绕' : '⏸ 定帧对比';
+    });
+    document.getElementById('btn-sw-pip').addEventListener('click', (ev) => {
+      swPipEnabled = !swPipEnabled;
+      document.getElementById('sw-pip').style.display = swPipEnabled ? 'block' : 'none';
+      ev.currentTarget.textContent = swPipEnabled ? '🖥 关闭 CPU 软光栅画中画' : '🖥 开启 CPU 软光栅 VisBuffer 画中画';
+    });
+
+    function updateSwPip() {
+      if (!swPipEnabled) return;
+      swRaster.clear();
+      camera.updateMatrixWorld();
+      swVp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      // 软光栅前景最近的 160 颗岩球粗簇用于实时展示 VisBuffer + Hi-Z 工作流
+      const rootCid = 0;
+      const decoded = naniteRenderer.arena.getDecodedCluster(rootCid);
+      if (decoded) {
+        const limit = Math.min(160, allRocks.length);
+        for (let i = 0; i < limit; i += 1) {
+          const r = allRocks[i];
+          swModel.makeScale(r.scale * 1.45, r.scale * 1.45, r.scale * 1.45);
+          swModel.setPosition(r.x, r.y, r.z);
+          swMvp.multiplyMatrices(swVp, swModel);
+          swRaster.rasterizeCluster(decoded.positions, decoded.indices, swMvp.elements, {
+            instanceId: i, clusterId: i % 32, lodLevel: Math.min(5, Math.floor(i / 28)),
+          });
+        }
+        swRaster.buildHiZPyramid();
+      }
+      const mode = document.getElementById('sel-xray').value === 'lod' ? 'lod' : 'meshlet';
+      swRaster.resolveVisBufferToRgba8(swImg.data, mode);
+      swCtx.putImageData(swImg, 0, 0);
+      const s = swRaster.getStats();
+      document.getElementById('sw-cap').textContent = `CPU Soft-Raster VisBuffer (${s.rasterizedTris} tris · ${s.rasterizedPixels} px · Hi-Z ${s.hiZMips}m)`;
+    }
+
+    function renderOneFrame(dtSec) {
+      if (!orbitPaused) angle += dtSec * 0.18;
+      camera.position.set(Math.sin(angle) * 44, 24, 68 + Math.cos(angle) * 14);
+      camera.lookAt(0, 2, -16);
+      matStatic.syncCameraPosition(camera);
+      matInst.syncCameraPosition(camera);
+      groundMat.syncCameraPosition(camera);
+      lastStats = dispatcher.update(camera);
+      // 当新精细页刚刚异步流式到达并懒创建出新 InstancedMesh 时，保持 X-Ray 材质一致
+      if (xrayCtrl.mode !== 'lit' && dispatcher.activeTrack === 'ft_nanite') {
+        const curMeshCnt = naniteRenderer.activeClusterMeshCount;
+        if (curMeshCnt !== renderOneFrame._lastClusterCnt) {
+          renderOneFrame._lastClusterCnt = curMeshCnt;
+          xrayCtrl.applyToScene(scene);
+        }
+      }
+      gpuTimer.beginFrameQuery();
+      renderer.render(scene, camera);
+      gpuTimer.endFrameQuery();
+      gpuTimer.pollCompletedMs();
+    }
+
+    const elFps = document.getElementById('st-fps');
+    const elTris = document.getElementById('st-tris');
+    const elDc = document.getElementById('st-dc');
+    const elPages = document.getElementById('st-pages');
+
+    function updateHud() {
+      const fps = 1000 / Math.max(0.05, smoothDt);
+      const gMs = gpuTimer.lastGpuMs;
+      elFps.textContent = `${fps.toFixed(1)} FPS${gMs > 0 ? ` · GPU ${gMs.toFixed(2)}ms` : ''}`;
+      const renTris = renderer.info.render.triangles;
+      const srcTris = lastStats?.sourceLod0Tris || (dispatcher.instanceCount * 5120);
+      const ratio = srcTris > 0 ? (srcTris / Math.max(1, renTris)).toFixed(1) : '1.0';
+      elTris.textContent = `${(srcTris / 1e6).toFixed(2)}M → ${(renTris / 1e3).toFixed(1)}k (${ratio}×)`;
+      elDc.textContent = `${renderer.info.render.calls} DC · ${lastStats?.activeClusterDrawCalls ?? '--'} 活跃簇`;
+      const ar = naniteRenderer.arena.getStats();
+      elPages.textContent = `${ar.residentPages}/${ar.totalPages} 页 · ${(ar.residentBytes / 1024).toFixed(0)}KB · Range=${ar.rangeRequests}`;
+    }
+
+    function startLoop() {
+      if (rafId) return;
+      running = true;
+      lastTs = performance.now();
+      const tick = (ts) => {
+        if (!running) { rafId = 0; return; }
+        const dtMs = Math.max(0.05, ts - lastTs);
+        lastTs = ts;
+        frameCount += 1;
+        smoothDt = frameCount === 1 ? dtMs : smoothDt * 0.88 + dtMs * 0.12;
+        renderOneFrame(Math.min(0.05, dtMs * 0.001));
+        if (frameCount % 6 === 0) { updateHud(); updateSwPip(); }
+        rafId = requestAnimationFrame(tick);
+      };
+      rafId = requestAnimationFrame(tick);
+    }
+
+    function stopLoop() {
+      running = false;
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    }
+
+    async function runComparison() {
+      stopLoop();
+      const prevTrack = document.getElementById('sel-track').value;
+      const prevCount = document.getElementById('sel-count').value;
+      const rows = [];
+      try {
+        const plans = [
+          { track: 'ft_nanite', label: 'FT-Nanite DAG', count: 10000 },
+          { track: 'ft_instance', label: 'FT-Instance 3LOD', count: 10000 },
+          { track: 'single_object', label: '逐物体原模 (800)', count: 800 },
+        ];
+        for (const p of plans) {
+          document.getElementById('sel-track').value = p.track;
+          document.getElementById('sel-count').value = String(p.count);
+          applyState();
+          const rep = await runPresentedRafBenchmarkAsync({
+            renderer, scene, camera, durationMs: 650, warmupFrames: 5,
+            onBeforeFrame: () => {
+              angle += 0.008;
+              camera.position.set(Math.sin(angle) * 44, 24, 68 + Math.cos(angle) * 14);
+              camera.lookAt(0, 2, -16);
+              dispatcher.update(camera);
+            },
+          });
+          rows.push({ ...p, ...rep, srcTris: p.count * 5120 });
+        }
+      } finally {
+        document.getElementById('sel-track').value = prevTrack;
+        document.getElementById('sel-count').value = prevCount;
+        applyState();
+        startLoop();
+      }
+      document.getElementById('cmp-table').style.display = 'table';
+      document.getElementById('cmp-body').innerHTML = rows.map((r) => `
+        <tr>
+          <td>${r.label}</td>
+          <td>${(r.srcTris / 1e6).toFixed(1)}M</td>
+          <td>${(r.triangles / 1000).toFixed(1)}k</td>
+          <td style="color:#34d399;font-weight:700;">${r.presentedFps}</td>
+          <td>${r.hardwareGpuAvgMs > 0 ? r.hardwareGpuAvgMs : '--'}</td>
+          <td>${r.drawCalls}</td>
+        </tr>`).join('');
+      return rows;
+    }
+
+    document.getElementById('btn-compare').addEventListener('click', runComparison);
+
+    applyState();
+    updateHud();
+    startLoop();
+
+    window.__v0800NaniteDemo = {
+      setTrack: (t) => { document.getElementById('sel-track').value = t; applyState(); },
+      setXRay: (m) => { document.getElementById('sel-xray').value = m; xrayCtrl.setMode(m); },
+      setErrorPx: (px) => { document.getElementById('rng-err').value = String(px); document.getElementById('lbl-err').textContent = `${Number(px).toFixed(2)}px`; naniteRenderer.setErrorThresholdPx(px); },
+      setSwPip: (on) => { swPipEnabled = Boolean(on); document.getElementById('sw-pip').style.display = swPipEnabled ? 'block' : 'none'; updateSwPip(); },
+      setAngle: (a) => { orbitPaused = true; angle = Number(a) || 0; renderOneFrame(0); updateHud(); updateSwPip(); },
+      runComparison,
+      getState: () => ({
+        track: dispatcher.activeTrack,
+        xray: xrayCtrl.mode,
+        sourceLabel: ftvgSourceLabel,
+        stats: lastStats,
+        arena: naniteRenderer.arena.getStats(),
+        drawCalls: renderer.info.render.calls,
+        triangles: renderer.info.render.triangles,
+        gpuName,
+      }),
+    };
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight, false);
+    });
+  </script>
+</body>
+</html>

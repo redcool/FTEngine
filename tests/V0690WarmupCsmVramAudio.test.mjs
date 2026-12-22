@@ -320,7 +320,7 @@ test('TC-V069-04: SpatialAudioEngine 手势自动解锁队列 + 分类限流抢�
 
 test('TC-V069-05: v0.6.9.0 版本对齐 + 新模块 <=450L / 0 空 catch', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.[67]\.\d+\.\d+$/);
+  assert.match(pkg.version, /^0\.[6-9]\.\d+\.\d+$/);
   assert.equal(PIPELINE_VERSION, pkg.version);
   assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 

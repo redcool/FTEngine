@@ -32,6 +32,7 @@ const MIME_TYPE_BY_EXTENSION = Object.freeze({
   '.ogg': 'audio/ogg',
   '.wav': 'audio/wav',
   '.bin': 'application/octet-stream',
+  '.ftvg': 'application/octet-stream',
 });
 
 const engineRootDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -105,6 +106,10 @@ const server = http.createServer(async (request, response) => {
       );
       const hasRigMap = !noCommercialMode && (await fileExists(rigMapFullPath));
       const hasHlodGrid = !noCommercialMode && (await fileExists(hlodGridFullPath));
+      const nanite5120Path = path.resolve(engineRootDirectory, 'tmp/v0800-assets/rock-sphere-5120.ftvg');
+      const nanite20480Path = path.resolve(engineRootDirectory, 'tmp/v0800-assets/rock-sphere-20480.ftvg');
+      const hasNanite5120 = await fileExists(nanite5120Path);
+      const hasNanite20480 = await fileExists(nanite20480Path);
       const payload = JSON.stringify({
         noCommercialMode,
         sharedAssetsAvailable: hasRigMap || hasHlodGrid,
@@ -113,6 +118,8 @@ const server = http.createServer(async (request, response) => {
         hlodGridManifestPath: hasHlodGrid
           ? '/shared-assets/hlod/wasteland-grid-3x3/hlod-grid-manifest.json'
           : null,
+        naniteRock5120Url: hasNanite5120 ? '/tmp/v0800-assets/rock-sphere-5120.ftvg' : null,
+        naniteRock20480Url: hasNanite20480 ? '/tmp/v0800-assets/rock-sphere-20480.ftvg' : null,
       });
       response.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',
@@ -243,8 +250,29 @@ const server = http.createServer(async (request, response) => {
     }
 
     const fileBytes = await readFile(resolvedPath);
+    const contentType = MIME_TYPE_BY_EXTENSION[extension] || 'application/octet-stream';
+    const rangeHeader = String(request.headers.range || '');
+    const rangeMatch = /^bytes=(\d+)-(\d*)$/.exec(rangeHeader);
+    if (rangeMatch && fileBytes.byteLength > 0) {
+      const start = Math.max(0, Math.min(fileBytes.byteLength - 1, Number(rangeMatch[1])));
+      const end = rangeMatch[2] !== ''
+        ? Math.max(start, Math.min(fileBytes.byteLength - 1, Number(rangeMatch[2])))
+        : fileBytes.byteLength - 1;
+      const chunk = fileBytes.subarray(start, end + 1);
+      response.writeHead(206, {
+        'Content-Type': contentType,
+        'Accept-Ranges': 'bytes',
+        'Content-Range': `bytes ${start}-${end}/${fileBytes.byteLength}`,
+        'Content-Length': String(chunk.byteLength),
+        'Cache-Control': 'no-store',
+      });
+      response.end(chunk);
+      return;
+    }
     response.writeHead(200, {
-      'Content-Type': MIME_TYPE_BY_EXTENSION[extension] || 'application/octet-stream',
+      'Content-Type': contentType,
+      'Accept-Ranges': 'bytes',
+      'Content-Length': String(fileBytes.byteLength),
       'Cache-Control': 'no-store',
     });
     response.end(fileBytes);

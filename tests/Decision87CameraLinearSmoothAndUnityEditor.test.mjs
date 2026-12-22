@@ -392,9 +392,9 @@ test('D87-C1: DAYLIGHT_DEFAULT(11:00) 同步白天预设 + v0.6.3.0 版本对齐
   assert.ok(mockSun.intensity >= 2.0 && mockHemi.intensity >= 0.75 && mockRenderer.toneMappingExposure >= 1.0);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.[67]\.\d+\.\d+$/);
-  assert.match(PIPELINE_VERSION, /^0\.[67]\.\d+\.\d+$/);
-  assert.match(FT_GRAPHICS_VERSION, /^0\.[67]\.\d+\.\d+$/);
+  assert.match(pkg.version, /^0\.[6-9]\.\d+\.\d+$/);
+  assert.match(PIPELINE_VERSION, /^0\.[6-9]\.\d+\.\d+$/);
+  assert.match(FT_GRAPHICS_VERSION, /^0\.[6-9]\.\d+\.\d+$/);
 
   const caps = [
     ['animation/character-camera-rig/ThirdPersonCameraProfilesAndMetrics.js', 320],

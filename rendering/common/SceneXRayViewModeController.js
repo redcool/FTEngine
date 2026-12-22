@@ -56,6 +56,29 @@ void main() {
 }
 `;
 
+export const THREE_GLSL3_XRAY_NANITE_VERT = /* glsl */ `
+precision highp float;
+precision highp int;
+#ifndef USE_INSTANCING
+in mat4 instanceMatrix;
+#endif
+in float aClusterId;
+uniform int uXRayObjectId;
+out vec3 vWorldNormal;
+flat out int vClusterId;
+void main() {
+  mat4 wm = modelMatrix * instanceMatrix;
+  vec4 wp = wm * vec4(position, 1.0);
+  vWorldNormal = normalize(mat3(wm) * normal);
+  uvec3 qPos = uvec3(ivec3(round(wm[3].xyz * 100.0)));
+  uint cid = uint(max(aClusterId, 1.0));
+  uint stableKey = (cid * 2654435761u) ^ (uint(uXRayObjectId) * 97u)
+    ^ (qPos.x * 73856093u) ^ (qPos.y * 19349663u) ^ (qPos.z * 83492791u);
+  vClusterId = int(stableKey);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
 export const THREE_GLSL3_XRAY_DEBUG_FRAG = /* glsl */ `
 precision highp float;
 precision highp int;
@@ -86,6 +109,7 @@ void main() {
 `;
 
 export const THREE_GLSL3_XRAY_INSTANCED_FRAG = THREE_GLSL3_XRAY_DEBUG_FRAG;
+export const THREE_GLSL3_XRAY_NANITE_FRAG = THREE_GLSL3_XRAY_DEBUG_FRAG;
 
 export function normalizeXRayViewMode(mode) {
   const m = String(mode || 'lit').trim().toLowerCase();
@@ -100,9 +124,12 @@ function inferLodTint(obj) {
   const lod = Number(obj?.userData?.ftLodTier);
   const name = String(obj?.name || '');
   const tier = Number.isFinite(lod) ? lod : /LOD2/i.test(name) ? 2 : /LOD1/i.test(name) ? 1 : 0;
-  if (tier === 0) return [0.22, 0.88, 0.48]; // LOD0 绿
-  if (tier === 1) return [0.96, 0.78, 0.16]; // LOD1 黄
-  return [0.96, 0.30, 0.32];                 // LOD2 红
+  if (tier <= 0) return [0.22, 0.88, 0.48]; // LOD0 绿
+  if (tier === 1) return [0.96, 0.78, 0.16]; // LOD1 黄（兼容 FT-Instance 3 档直观黄）
+  if (tier === 2) return [0.96, 0.30, 0.32]; // LOD2 红（兼容 FT-Instance 3 档直观红）
+  if (tier === 3) return [0.20, 0.83, 0.92]; // LOD3 青（FT-Nanite 连续微 LOD）
+  if (tier === 4) return [0.98, 0.45, 0.09]; // LOD4 橙
+  return [0.66, 0.33, 0.97];                 // LOD5+ 紫（最远根簇）
 }
 
 function inferEarlyZTint(origMat) {
@@ -124,13 +151,16 @@ export function createSceneXRayViewModeController({ THREE = null, scene = null, 
   const createdDebugMats = [];
   let disposed = false;
 
-  function makeDebugMat(isInstanced, modeInt, tintRgb, objectId) {
+  function makeDebugMat(isInstanced, hasClusterAttr, modeInt, tintRgb, objectId) {
     if (!THREE || typeof THREE.ShaderMaterial !== 'function') {
-      return { isXRayDebugMat: true, isInstanced, modeInt, tintRgb, objectId, dispose() {} };
+      return { isXRayDebugMat: true, isInstanced, hasClusterAttr, modeInt, tintRgb, objectId, dispose() {} };
     }
+    const vShader = isInstanced
+      ? (hasClusterAttr ? THREE_GLSL3_XRAY_NANITE_VERT : THREE_GLSL3_XRAY_INSTANCED_VERT)
+      : THREE_GLSL3_XRAY_DEBUG_VERT;
     const mat = new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3,
-      vertexShader: isInstanced ? THREE_GLSL3_XRAY_INSTANCED_VERT : THREE_GLSL3_XRAY_DEBUG_VERT,
+      vertexShader: vShader,
       fragmentShader: THREE_GLSL3_XRAY_DEBUG_FRAG,
       uniforms: {
         uXRayMode: { value: modeInt },
@@ -199,7 +229,8 @@ export function createSceneXRayViewModeController({ THREE = null, scene = null, 
       const stableObjId = Number.isFinite(clusterTag)
         ? (clusterTag + 1) * 97
         : (obj.isInstancedMesh && obj.userData?.ftLodTier !== undefined ? 7 : objSeq * 97);
-      obj.material = makeDebugMat(Boolean(obj.isInstancedMesh), modeInt, tint, stableObjId);
+      const hasClusterAttr = Boolean(obj.geometry?.attributes?.aClusterId);
+      obj.material = makeDebugMat(Boolean(obj.isInstancedMesh), hasClusterAttr, modeInt, tint, stableObjId);
       objSeq += 1;
       affectedCount += 1;
     });
