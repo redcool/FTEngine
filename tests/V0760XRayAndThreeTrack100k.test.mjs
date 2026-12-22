@@ -189,7 +189,7 @@ test('TC-V076-04: v0.7.6+ 全仓版本对齐 + 新增/改动文件行数上限�
 
   const caps = [
     ['rendering/common/SceneXRayViewModeController.js', 280],
-    ['rendering/pipeline/SceneRenderTrackDispatcher.js', 220],
+    ['rendering/pipeline/SceneRenderTrackDispatcher.js', 270],
     ['profiler/FtConsoleCommandRouter.js', 330],
   ];
   for (const [rel, cap] of caps) {

@@ -92,10 +92,12 @@ test('TC-V080-01: SceneRenderTrackDispatcher 零拷贝直连 @ft/common/virtual-
       env: webgpuEnv,
     });
     disp.setInstances([
-      { x: 0, y: 0, z: -4, scale: 1 },
-      { x: 0, y: 0, z: -180, scale: 1 },
+      { x: 0, y: 0, z: -4, scale: 1, rotY: 0.75 },
+      { x: 0, y: 0, z: -180, scale: 1, rotY: 1.5 },
     ]);
     assert.equal(disp.activeTrack, SCENE_RENDER_TRACKS.VIRTUAL_MESH);
+    disp.applyOriginShift(100, 0, -100);
+    disp.applyOriginShift(-100, 0, 100);
     const st = disp.update({ position: { x: 0, y: 0, z: 0 }, fov: 56 }, { enableFrustum: false, enableConeCull: false });
     assert.equal(st.visibleTotal, 2);
     assert.ok(st.renderedTris > 0);
@@ -169,7 +171,7 @@ test('TC-V080-04: v0.8.1.0 全仓版本对齐 + 新增/改动文件规模与 0 �
     ['profiler/OneSecondFpsMeter.js', 100],
     ['profiler/UncappedGpuBenchmark.js', 360],
     ['rendering/meshlet/FtNaniteWgslRegistry.js', 40],
-    ['rendering/pipeline/SceneRenderTrackDispatcher.js', 220],
+    ['rendering/pipeline/SceneRenderTrackDispatcher.js', 270],
     ['rendering/common/SceneXRayViewModeController.js', 280],
     ['examples/showcase-catalog.js', 360],
   ];

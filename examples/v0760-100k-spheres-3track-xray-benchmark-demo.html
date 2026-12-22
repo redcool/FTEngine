@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
   <link rel="icon" href="data:," />
-  <title>FTEngine v0.8.1.0 · 100K 球体三轨性能对比（逐物体 / FT-Instance / VirtualMesh DAG）+ 全局 X-Ray 透视镜</title>
+  <title>FTEngine v0.8.1.0 · 100K 废土石柱废墟三轨性能对比（逐物体 / FT-Instance / VirtualMesh DAG）+ 全局 X-Ray 透视镜</title>
   <script type="importmap">
     {
       "imports": {
@@ -72,7 +72,7 @@
 <body>
   <canvas id="stage"></canvas>
   <div id="hud">
-    <h1><span>100K 球体三轨压测 + 全局 X-Ray 透视</span><span class="pill">v0.8.1.0</span></h1>
+    <h1><span>100K 废土废墟三轨压测 + 全局 X-Ray 透视</span><span class="pill">v0.8.1.0</span></h1>
 
     <div class="ctrl-row">
       <label for="sel-track">渲染轨道切换</label>
@@ -83,12 +83,12 @@
       </select>
     </div>
     <div class="ctrl-row">
-      <label for="sel-count">场景球体规模</label>
+      <label for="sel-count">废墟建筑规模</label>
       <select id="sel-count">
-        <option value="100000" selected>100,000 球体（满压 100K · ~1,920 万面基线）</option>
-        <option value="50000">50,000 球体（中高负载）</option>
-        <option value="10000">10,000 球体（三模式安全硬比）</option>
-        <option value="5000">5,000 球体（逐物体快速对照）</option>
+        <option value="100000" selected>100,000 座雕凿石柱废墟（满压 100K · ~7,680 万源面）</option>
+        <option value="50000">50,000 座雕凿石柱废墟（中高负载 · ~3,840 万源面）</option>
+        <option value="10000">10,000 座雕凿石柱废墟（三模式安全硬比 · ~768 万源面）</option>
+        <option value="5000">5,000 座雕凿石柱废墟（逐物体快速对照）</option>
       </select>
     </div>
     <div class="ctrl-row">
@@ -164,20 +164,35 @@
     const shCtrl = createDiurnalAndInteriorShController();
     writeShCoeffsToVec3Array16(shCtrl.evaluateInto(11.5, 0.0).sh16, sharedSh.uFtShCoeffs.value);
 
-    // 3 档球体几何（LOD0: 192 三角面 / LOD1: 64 三角面 / LOD2: 24 三角面）+ 4 档 FT-Nanite Cluster DAG .ftvg
-    const geoLod0 = new THREE.SphereGeometry(0.62, 12, 8);
-    const geoLod1 = new THREE.SphereGeometry(0.62, 8, 5);
-    const geoLod2 = new THREE.SphereGeometry(0.62, 6, 3);
-    const geoLod3 = new THREE.SphereGeometry(0.62, 4, 3);
+    // 雕凿废土石柱/废墟高模（与 v0810 VirtualMesh 同款真实轮廓，4 档连续 DAG：768 → 256 → 96 → 32 面，100K 规模 = 7,680 万源面！）
+    function buildSculptedRuinGeo(segs, rings) {
+      const g = new THREE.SphereGeometry(0.62, segs, rings);
+      const p = g.attributes.position;
+      for (let i = 0; i < p.count; i += 1) {
+        const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+        const l = Math.hypot(x, y, z) || 1;
+        const nx = x / l, ny = y / l, nz = z / l;
+        const n1 = Math.sin(nx * 4.5 + 1.2) * Math.cos(nz * 5.2 - 0.8);
+        const n2 = Math.cos(ny * 9.4 + 0.6) * 0.22;
+        const r = 0.62 * (1 + 0.26 * n1 + n2);
+        p.setXYZ(i, nx * r, (ny * r * 1.48) + 0.55, nz * r);
+      }
+      g.computeVertexNormals();
+      return g;
+    }
+    const geoLod0 = buildSculptedRuinGeo(24, 16); // 768 tris
+    const geoLod1 = buildSculptedRuinGeo(14, 10); // 256 tris
+    const geoLod2 = buildSculptedRuinGeo(8, 6);   // 96 tris
+    const geoLod3 = buildSculptedRuinGeo(5, 4);   // 32 tris
     const sphereFtvgBytes = encodeMultiLodMeshesToFtvm({
       lodMeshes: [
         { positions: geoLod0.attributes.position.array, indices: geoLod0.index.array, error: 0 },
-        { positions: geoLod1.attributes.position.array, indices: geoLod1.index.array, error: 0.05 },
-        { positions: geoLod2.attributes.position.array, indices: geoLod2.index.array, error: 0.16 },
-        { positions: geoLod3.attributes.position.array, indices: geoLod3.index.array, error: 0.36 },
+        { positions: geoLod1.attributes.position.array, indices: geoLod1.index.array, error: 0.045 },
+        { positions: geoLod2.attributes.position.array, indices: geoLod2.index.array, error: 0.14 },
+        { positions: geoLod3.attributes.position.array, indices: geoLod3.index.array, error: 0.34 },
       ],
       pageBudgetBytes: 65536,
-      maxTrisPerCluster: 64,
+      maxTrisPerCluster: 128,
     });
     geoLod3.dispose();
 
@@ -219,11 +234,12 @@
       const gz = Math.floor(i / cols) - 160;
       const layerY = ((i * 7) % 5) * 1.45;
       allSphereList[i] = {
-        x: gx * 2.15 + ((i % 3) - 1) * 0.3,
-        y: 0.65 + layerY,
-        z: gz * 2.15,
-        scale: 0.78 + ((i % 5) * 0.11),
-        radius: 0.65,
+        x: gx * 2.35 + ((i % 3) - 1) * 0.35,
+        y: 0.0 + ((i * 7) % 3) * 0.35,
+        z: gz * 2.35,
+        scale: 0.76 + ((i % 5) * 0.12),
+        rotY: ((i * 1.6180339) % (Math.PI * 2)),
+        radius: 1.05,
       };
     }
     const FOCAL_X = 0, FOCAL_Z = 20;
@@ -271,7 +287,7 @@
         if (track === 'ft_instance') {
           noteEl.textContent = `X-Ray LOD 视图（FT-Instance）：已启用真 3 档离散 LOD 滞回（近绿 LOD0 <65m / 中黄 LOD1 65~155m / 远红 LOD2 >155m）。`;
         } else if (track === 'ft_nanite') {
-          noteEl.textContent = `X-Ray LOD 视图（FT-Nanite Wave 2）：已启用真 4 档连续屏幕误差 Cluster DAG（LOD0 绿 → LOD1 黄 → LOD2 红 → LOD3 青）！更多 5,120 万面 9 档 Rust 烘焙演示请看 Demo #71。`;
+          noteEl.textContent = `X-Ray LOD 视图（VirtualMesh）：已启用真 4 档连续屏幕误差 Cluster DAG（LOD0 绿 → LOD1 黄 → LOD2 红 → LOD3 青）！更多 5,120 万面 9 档 Rust 烘焙与真 WebGPU VisBuffer 请看 Demo #71/#72。`;
         } else {
           noteEl.textContent = `X-Ray LOD 视图（逐物体）：逐物体保底轨道故意不启用 LOD（全部 LOD0 绿），用于对照无减面满负载基线。`;
         }
@@ -287,7 +303,7 @@
       if (track === 'single_object' && effectiveCount < requested) {
         noteEl.textContent = `防卡死保护：逐物体模式当前渲染前景最近 ${effectiveCount.toLocaleString()} / ${requested.toLocaleString()} 个独立 Mesh（前景布局与材质和另两轨完全一致，仅省略最远外环；切到 10,000 规模或解除保护可 100% 满景硬比）！`;
       } else if (track === 'ft_nanite') {
-        noteEl.textContent = `FT-Nanite Wave 2（@ft/common/ft-nanite）：4 档连续误差 Cluster DAG + 64-Tri 莫顿簇 + 视锥/背面法线锥剔除，100K 远景自动折叠为极简根簇！`;
+        noteEl.textContent = `VirtualMesh（@ft/common/virtual-mesh）：4 档连续误差 Cluster DAG + 128-Tri 莫顿簇 + 视锥/背面法线锥剔除，100K 远景自动折叠为极简根簇！`;
       } else if (track === 'ft_instance') {
         noteEl.textContent = `FT-Instance（@ft/common/ft-instance）：零 GC SoA 批裁剪 + 3 档 LOD 滞回，100,000 球体仅 3 DrawCalls！`;
       } else {
