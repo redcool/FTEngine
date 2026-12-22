@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
   <link rel="icon" href="data:," />
-  <title>FTEngine v0.7.6.0 · 100K 球体三轨性能对比（逐物体 / FT-Instance / Meshlet）+ 全局 X-Ray 透视镜</title>
+  <title>FTEngine v0.7.6.1 · 100K 球体三轨性能对比（逐物体 / FT-Instance / Meshlet）+ 全局 X-Ray 透视镜</title>
   <script type="importmap">
     {
       "imports": {
@@ -72,7 +72,7 @@
 <body>
   <canvas id="stage"></canvas>
   <div id="hud">
-    <h1><span>100K 球体三轨压测 + 全局 X-Ray 透视</span><span class="pill">v0.7.6.0</span></h1>
+    <h1><span>100K 球体三轨压测 + 全局 X-Ray 透视</span><span class="pill">v0.7.6.1</span></h1>
 
     <div class="ctrl-row">
       <label for="sel-track">渲染轨道切换</label>
@@ -116,6 +116,7 @@
 
     <div class="btns">
       <button id="btn-compare" class="primary">⚡ 一键三轨公平对比跑分</button>
+      <button id="btn-pause-orbit">⏸ 暂停相机环绕（定帧对比）</button>
       <button id="btn-unlock-single">允许逐物体硬跑 100K (极慢慎点)</button>
     </div>
 
@@ -179,23 +180,15 @@
       indices: new Uint32Array(rawIdx),
     });
 
-    // 零宏 6 变体独立 FT_PBR（不透明 0-discard 保 Early-Z）
-    const matStatic = createStandaloneFtPbrMaterial({
-      THREE, vertexDriver: 'static', alphaMode: 'opaque',
-      sharedAmbientShUniforms: sharedSh, color: 0xc2956e, roughness: 0.42, metalness: 0.58,
-    });
-    const matInstLod0 = createStandaloneFtPbrMaterial({
-      THREE, vertexDriver: 'instanced', alphaMode: 'opaque',
-      sharedAmbientShUniforms: sharedSh, color: 0x94a3b8, roughness: 0.35, metalness: 0.65,
-    });
-    const matInstLod1 = createStandaloneFtPbrMaterial({
-      THREE, vertexDriver: 'instanced', alphaMode: 'opaque',
-      sharedAmbientShUniforms: sharedSh, color: 0x7da2c8, roughness: 0.45, metalness: 0.45,
-    });
-    const matInstLod2 = createStandaloneFtPbrMaterial({
-      THREE, vertexDriver: 'instanced', alphaMode: 'opaque',
-      sharedAmbientShUniforms: sharedSh, color: 0x64748b, roughness: 0.55, metalness: 0.25,
-    });
+    // 零宏 6 变体独立 FT_PBR（不透明 0-discard 保 Early-Z；三轨在 Lit 模式下严格共享相同反照率/粗糙度/金属度，保证视觉 1:1 同景一致；LOD 档位区别请切 X-Ray → lod）
+    const sharedPbrOpts = {
+      THREE, alphaMode: 'opaque', sharedAmbientShUniforms: sharedSh,
+      color: 0x94a3b8, roughness: 0.35, metalness: 0.65,
+    };
+    const matStatic = createStandaloneFtPbrMaterial({ ...sharedPbrOpts, vertexDriver: 'static' });
+    const matInstLod0 = createStandaloneFtPbrMaterial({ ...sharedPbrOpts, vertexDriver: 'instanced' });
+    const matInstLod1 = createStandaloneFtPbrMaterial({ ...sharedPbrOpts, vertexDriver: 'instanced' });
+    const matInstLod2 = createStandaloneFtPbrMaterial({ ...sharedPbrOpts, vertexDriver: 'instanced' });
 
     // 地面与 1 个含 discard 透明标志环（用于 Early-Z X-Ray 视图一眼看出绿 vs 红对比）
     const groundMat = createStandaloneFtPbrMaterial({
@@ -215,7 +208,8 @@
     cutoutRing.position.set(0, 8.5, 42);
     scene.add(cutoutRing);
 
-    // 确定性生成 100,000 个球体坐标（覆盖 440m × 440m 废土球阵）
+    // 确定性生成 100,000 个球体坐标（覆盖 440m × 440m 废土球阵），并按距前景视觉中心 (0, 4, 20) 的距离从近到远排序：
+    // 这样 5K / 10K / 50K / 100K 始终以相机正前方为圆心向外同心铺展，绝不会把逐物体 10K 切到远方地平线！
     const MAX_SPHERES = 100000;
     const allSphereList = new Array(MAX_SPHERES);
     const cols = 320;
@@ -231,6 +225,12 @@
         radius: 0.65,
       };
     }
+    const FOCAL_X = 0, FOCAL_Z = 20;
+    allSphereList.sort((a, b) => {
+      const da = (a.x - FOCAL_X) * (a.x - FOCAL_X) + (a.z - FOCAL_Z) * (a.z - FOCAL_Z);
+      const db = (b.x - FOCAL_X) * (b.x - FOCAL_X) + (b.z - FOCAL_Z) * (b.z - FOCAL_Z);
+      return da - db;
+    });
 
     // Wave 1 Meshlet 轨后端：按 64-Tri 莫顿簇拆分成按簇 InstancedMesh + 视锥+背面锥双层剔除
     function createMeshletWave1Track() {
@@ -285,7 +285,7 @@
           vpMat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
           frustum.setFromProjectionMatrix(vpMat);
           const cx = cam.position.x, cy = cam.position.y, cz = cam.position.z;
-          const maxD2 = 340 * 340;
+          const maxD2 = 360 * 360;
           const visCounts = new Int32Array(clusterMeshes.length);
           let visSpheres = 0;
 
@@ -343,6 +343,7 @@
       THREE, scene,
       geometries: [geoLod0, geoLod1, geoLod2],
       materials: [matInstLod0.material, matInstLod1.material, matInstLod2.material],
+      singleMaterial: matStatic.material,
       maxInstances: MAX_SPHERES,
       lod0Distance: 65, lod1Distance: 155, cullDistance: 360,
       naniteBackend: meshletBackend,
@@ -362,7 +363,7 @@
 
       const noteEl = document.getElementById('st-note');
       if (track === 'single_object' && effectiveCount < requested) {
-        noteEl.textContent = `防卡死保护：逐物体模式暂按 ${effectiveCount.toLocaleString()} 个独立 Mesh 渲染（已可清晰看到 DrawCall 暴涨掉帧）；点下方「允许逐物体硬跑 100K」可解除保护硬测！`;
+        noteEl.textContent = `防卡死保护：逐物体模式当前渲染前景最近 ${effectiveCount.toLocaleString()} / ${requested.toLocaleString()} 个独立 Mesh（前景布局与材质和另两轨完全一致，仅省略最远外环；切到 10,000 规模或解除保护可 100% 满景硬比）！`;
       } else if (track === 'ft_nanite') {
         noteEl.textContent = `Meshlet Wave 1：每球体切为 ${meshletBackend.meshletCountPerSphere} 个 64-Tri 莫顿簇，视锥+背面法线锥剔除；Wave 2 将升级 Rust Baker + Cluster DAG + WebGPU Visibility Buffer。`;
       } else if (track === 'ft_instance') {
@@ -374,10 +375,6 @@
       xrayCtrl.setMode('lit');
       dispatcher.setTrack(track);
       dispatcher.setInstances(allSphereList.slice(0, effectiveCount));
-      // 逐物体轨道材质切回 static FT_PBR
-      if (track === 'single_object') {
-        scene.traverse((o) => { if (o.isMesh && !o.isInstancedMesh && o !== ground && o !== cutoutRing) o.material = matStatic.material; });
-      }
       const curXray = document.getElementById('sel-xray').value;
       if (curXray !== 'lit') xrayCtrl.setMode(curXray);
       lastStats = dispatcher.update(camera);
@@ -397,10 +394,15 @@
     const elDc = document.getElementById('st-dc');
     const elVis = document.getElementById('st-vis');
 
-    let rafId = 0, running = true, frameCount = 0, lastTs = performance.now(), smoothDt = 16.67, angle = 0;
+    let rafId = 0, running = true, orbitPaused = false, frameCount = 0, lastTs = performance.now(), smoothDt = 16.67, angle = 0;
+
+    document.getElementById('btn-pause-orbit').addEventListener('click', (ev) => {
+      orbitPaused = !orbitPaused;
+      ev.currentTarget.textContent = orbitPaused ? '▶ 继续相机环绕' : '⏸ 暂停相机环绕（定帧对比）';
+    });
 
     function renderOneFrame(dtSec) {
-      angle += dtSec * 0.16;
+      if (!orbitPaused) angle += dtSec * 0.16;
       camera.position.set(Math.sin(angle) * 58, 34, 88 + Math.cos(angle) * 18);
       camera.lookAt(0, 4, -20);
       matStatic.syncCameraPosition(camera);
@@ -505,7 +507,10 @@
 
     window.__v0760Demo = {
       setTrack: (t) => { document.getElementById('sel-track').value = t; rebuildSceneState(); },
+      setCount: (n) => { document.getElementById('sel-count').value = String(n); rebuildSceneState(); },
       setXRay: (m) => { document.getElementById('sel-xray').value = m; xrayCtrl.setMode(m); },
+      setAngle: (a) => { angle = Number(a) || 0; renderOneFrame(0); updateHud(); },
+      setOrbitPaused: (p) => { orbitPaused = Boolean(p); },
       runThreeTrackComparison,
       getState: () => ({
         track: dispatcher.activeTrack,

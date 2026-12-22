@@ -117,10 +117,12 @@ test('TC-V076-02: SceneRenderTrackDispatcher 自动按平台在 FT-Nanite / FT-I
       update: () => ({ track: SCENE_RENDER_TRACKS.FT_NANITE, visibleTotal: naniteSynced }),
     };
 
+    const singleMat = { id: 'm_static' };
     const disp = createSceneRenderTrackDispatcher({
       THREE, scene,
       geometries: [{ id: 'g0' }, { id: 'g1' }, { id: 'g2' }],
       materials: [{ id: 'm0' }, { id: 'm1' }, { id: 'm2' }],
+      singleMaterial: singleMat,
       maxInstances: 32,
       naniteBackend: fakeNanite,
       env: webglEnv,
@@ -142,6 +144,9 @@ test('TC-V076-02: SceneRenderTrackDispatcher 自动按平台在 FT-Nanite / FT-I
     disp.setTrack(SCENE_RENDER_TRACKS.SINGLE_OBJECT);
     assert.equal(disp.activeTrack, SCENE_RENDER_TRACKS.SINGLE_OBJECT);
     assert.equal(naniteVisible, false);
+    const singleGroupNode = scene.children.find((c) => c.name === 'FT_SingleObjectTrack');
+    assert.ok(singleGroupNode && singleGroupNode.children.length === 3);
+    assert.equal(singleGroupNode.children[0].material, singleMat, 'SINGLE_OBJECT 轨道必须直接使用独立 static 材质');
     const s3 = disp.update({ position: { x: 0, y: 0, z: 0 } });
     assert.equal(s3.visibleTotal, 3);
 
@@ -165,11 +170,11 @@ test('TC-V076-03: 全仓全部 .bat 批处理脚本强制严格 CRLF（0 处裸 
   }
 });
 
-test('TC-V076-04: v0.7.6.0 全仓版本对齐 + 新增/改动文件行数上限与 0 空 catch', () => {
+test('TC-V076-04: v0.7.6.x 全仓版本对齐 + 新增/改动文件行数上限与 0 空 catch', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.7.6.0');
-  assert.equal(PIPELINE_VERSION, '0.7.6.0');
-  assert.equal(FT_GRAPHICS_VERSION, '0.7.6.0');
+  assert.equal(pkg.version, '0.7.6.1');
+  assert.equal(PIPELINE_VERSION, '0.7.6.1');
+  assert.equal(FT_GRAPHICS_VERSION, '0.7.6.1');
 
   const caps = [
     ['rendering/common/SceneXRayViewModeController.js', 240],

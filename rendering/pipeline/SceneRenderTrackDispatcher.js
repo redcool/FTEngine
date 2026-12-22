@@ -61,6 +61,7 @@ export function createSceneRenderTrackDispatcher({
   scene,
   geometries = [],
   materials = [],
+  singleMaterial = null,
   maxInstances = 100000,
   lod0Distance = 45,
   lod1Distance = 120,
@@ -138,11 +139,11 @@ export function createSceneRenderTrackDispatcher({
       return;
     }
 
-    // SINGLE_OBJECT 保底轨道（慢但不出错）
+    // SINGLE_OBJECT 保底轨道（慢但不出错，优先使用独立 static 材质以与 Instanced PBR 外观 1:1 一致）
     singleGroup = new THREE.Group();
     singleGroup.name = 'FT_SingleObjectTrack';
     const baseGeo = geometries[0];
-    const baseMat = materials[0];
+    const baseMat = singleMaterial || materials[0];
     for (let i = 0; i < instanceData.length; i += 1) {
       const d = instanceData[i];
       const m = new THREE.Mesh(baseGeo, baseMat);

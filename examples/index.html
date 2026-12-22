@@ -139,18 +139,18 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.7.6.0 · 71 个实机页 · 100K 球体三轨对比（逐物体 / @ft/common/ft-instance / Meshlet）+ 全局 X-Ray r.ViewMode 透视镜</span>
+      <span class="badge">v0.7.6.1 · 71 个实机页 · 100K 球体三轨对比（逐物体 / @ft/common/ft-instance / Meshlet 同景视觉一致）+ 全局 X-Ray r.ViewMode 透视镜</span>
     </header>
 
-    <h2>一、全景展示门户与核心渲染架构（决策 #41~110 · 三层零拷贝 `v0.7.6.0` 基线）</h2>
+    <h2>一、全景展示门户与核心渲染架构（决策 #41~110 · 三层零拷贝 `v0.7.6.1` 基线）</h2>
     <div class="grid">
       <a class="card" href="./showcase.html" target="_blank" style="border-color: rgba(56, 189, 248, 0.72); background: linear-gradient(135deg, rgba(14, 165, 233, 0.16), rgba(19, 31, 54, 0.95));">
-        <div class="card-top"><span class="card-title">★ FTEngine 全景展示台（8 大功能域 · 24 个精选独立交互测试入口）</span><span class="ver">v0.7.6.0</span></div>
+        <div class="card-top"><span class="card-title">★ FTEngine 全景展示台（8 大功能域 · 24 个精选独立交互测试入口）</span><span class="ver">v0.7.6.1</span></div>
         <p class="desc">面向不了解 FTEngine 的开发者与外部演示的统一门户：1 分钟引擎全景总览 + 左侧 8 大产品能力域导航树 + 右侧即点即测嵌入式实机视口与专属参数面板 + 诚实真上屏 FPS（rAF）与显卡型号实时探测。</p>
         <div class="path">examples/showcase.html</div>
       </a>
       <a class="card" href="./v0760-100k-spheres-3track-xray-benchmark-demo.html" target="_blank">
-        <div class="card-top"><span class="card-title">100K 球体三轨性能对比（逐物体 / FT-Instance / Meshlet）+ 全局 X-Ray 透视镜</span><span class="ver">v0.7.6.0</span></div>
+        <div class="card-top"><span class="card-title">100K 球体三轨性能对比（逐物体 / FT-Instance / Meshlet）+ 全局 X-Ray 透视镜</span><span class="ver">v0.7.6.1</span></div>
         <p class="desc">① 100,000 球体真实渲染压力，下拉切换「逐个物体渲染」「FT-Instance 3 档 LOD 零 GC 实例化」「Meshlet 64-Tri 莫顿分簇剔除」并支持一键三轨公平跑分；② 全局 X-Ray 透视模式（r.ViewMode：Lit / Meshlet马赛克 / LOD / Early-Z / Normals / Wireframe）；③ 自动按平台路由三轨渲染（FTCommonTools/ft-instance 零拷贝直引）。</p>
         <div class="path">examples/v0760-100k-spheres-3track-xray-benchmark-demo.html</div>
       </a>
