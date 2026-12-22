@@ -172,6 +172,12 @@ test('TC-V076-03: 全仓全部 .bat 批处理脚本强制严格 CRLF（0 处裸 
     assert.equal(bareLf, 0, `${name} 发现 ${bareLf} 处裸 LF，Windows cmd.exe 会解析异常！`);
     assert.ok(crlf >= 10, `${name} 必须包含合法 CRLF 换行`);
     assert.equal(/cmd\s+\/c\s+"[^"]*start\s+""/.test(raw), false, `${name} 严禁在 cmd /c 引号内嵌套 start "" 破坏引号解析`);
+    // 防回归：严禁在 if (...) 多行括号块内包含未转义的 ()（如 echo ...(port)... 或 powershell for(...)），否则 cmd.exe 会报 "... was unexpected at this time."
+    const ifBlocks = raw.match(/if\b[^\r\n]*\(\r\n[\s\S]*?\r\n\)/gi) || [];
+    for (const blk of ifBlocks) {
+      const inner = blk.slice(blk.indexOf('\r\n') + 2, blk.lastIndexOf('\r\n'));
+      assert.equal(/[()]/.test(inner), false, `${name} 的 if (...) 块内存在未转义括号，会导致 cmd.exe 解析崩溃！`);
+    }
   }
 });
 
