@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
   <link rel="icon" href="data:," />
-  <title>FTEngine v0.8.0.0 · Wave 2 真 FT-Nanite（Rust Cluster DAG 连续微 LOD + HTTP Range 206 流式页池 + CPU 软光栅 VisBuffer）</title>
+  <title>FTEngine v0.8.1.0 · VirtualMesh（Rust 邻接图 Cluster DAG + HTTP Range 206 流式页池 + CPU 软光栅 VisBuffer）</title>
   <script type="importmap">
     {
       "imports": {
@@ -81,12 +81,12 @@
 <body>
   <canvas id="stage"></canvas>
   <div id="hud">
-    <h1><span>Wave 2 真 FT-Nanite · 千万面虚拟几何</span><span class="pill">v0.8.0.0</span></h1>
+    <h1><span>VirtualMesh · 5,120 万面虚拟网格</span><span class="pill">v0.8.1.0</span></h1>
 
     <div class="ctrl-row">
       <label for="sel-track">渲染轨道切换</label>
       <select id="sel-track">
-        <option value="ft_nanite" selected>FT-Nanite（Rust 9 档 Cluster DAG + Range 206 流式页）</option>
+        <option value="ft_nanite" selected>VirtualMesh（Rust 邻接图 Cluster DAG + Range 206 流式页）</option>
         <option value="ft_instance">FT-Instance（3 档离散 LOD 批裁剪对比）</option>
         <option value="single_object">逐个物体渲染（原模 5,120 面无 LOD 保底）</option>
       </select>
@@ -119,9 +119,9 @@
     </div>
 
     <div class="grid">
-      <div class="stat"><span class="k">真实上屏 FPS / 硅片耗时</span><span class="v" id="st-fps">--</span></div>
+      <div class="stat"><span class="k">1 秒累计 FPS / 帧 min·avg·max</span><span class="v" id="st-fps">采样 1s 中...</span></div>
       <div class="stat"><span class="k">源三角面 → 实际渲染面 (压缩比)</span><span class="v" id="st-tris">--</span></div>
-      <div class="stat"><span class="k">DrawCalls / 活跃 DAG 簇</span><span class="v" id="st-dc">--</span></div>
+      <div class="stat"><span class="k">DrawCalls / 活跃 DAG 层</span><span class="v" id="st-dc">--</span></div>
       <div class="stat"><span class="k">HTTP Range 206 流式页池</span><span class="v" id="st-pages">--</span></div>
     </div>
 
@@ -154,13 +154,14 @@
     import { createSceneXRayViewModeController } from '../rendering/common/SceneXRayViewModeController.js';
     import { SCENE_RENDER_TRACKS, createSceneRenderTrackDispatcher } from '../rendering/pipeline/SceneRenderTrackDispatcher.js';
     import {
-      parseFtvgHeaderAndTables,
-      encodeMultiLodMeshesToFtvg,
-      createFtNaniteSoftwareRasterizer,
-      createThreeFtNaniteRenderer,
-    } from '@ft/common/ft-nanite/index.js';
+      parseFtvmHeaderAndTables as parseFtvgHeaderAndTables,
+      encodeMultiLodMeshesToFtvm as encodeMultiLodMeshesToFtvg,
+      createVirtualMeshSoftwareRasterizer as createFtNaniteSoftwareRasterizer,
+      createThreeVirtualMeshRenderer as createThreeFtNaniteRenderer,
+    } from '@ft/common/virtual-mesh/index.js';
     import { createGpuTimerQueryRing } from '../profiler/GpuTimerQueryRing.js';
     import { readGpuRendererName, runPresentedRafBenchmarkAsync } from '../profiler/UncappedGpuBenchmark.js';
+    import { createOneSecondFpsMeter } from '../profiler/OneSecondFpsMeter.js';
 
     const canvas = document.getElementById('stage');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -318,7 +319,8 @@
     let swPipEnabled = false;
 
     let lastStats = null, orbitPaused = false, angle = 0.22;
-    let rafId = 0, running = true, frameCount = 0, lastTs = performance.now(), smoothDt = 16.67;
+    let rafId = 0, running = true, frameCount = 0, lastTs = performance.now();
+    const fpsMeter = createOneSecondFpsMeter({ windowMs: 1000 });
 
     function applyState() {
       const track = document.getElementById('sel-track').value;
@@ -417,15 +419,15 @@
     const elDc = document.getElementById('st-dc');
     const elPages = document.getElementById('st-pages');
 
-    function updateHud() {
-      const fps = 1000 / Math.max(0.05, smoothDt);
-      const gMs = gpuTimer.lastGpuMs;
-      elFps.textContent = `${fps.toFixed(1)} FPS${gMs > 0 ? ` · GPU ${gMs.toFixed(2)}ms` : ''}`;
+    function updateHud(sec = fpsMeter.lastReport) {
+      if (sec && sec.ready) {
+        elFps.textContent = `${sec.fps.toFixed(1)} FPS · ${sec.frameMinMs}/${sec.frameAvgMs}/${sec.frameMaxMs}ms`;
+      }
       const renTris = renderer.info.render.triangles;
       const srcTris = lastStats?.sourceLod0Tris || (dispatcher.instanceCount * 5120);
       const ratio = srcTris > 0 ? (srcTris / Math.max(1, renTris)).toFixed(1) : '1.0';
       elTris.textContent = `${(srcTris / 1e6).toFixed(2)}M → ${(renTris / 1e3).toFixed(1)}k (${ratio}×)`;
-      elDc.textContent = `${renderer.info.render.calls} DC · ${lastStats?.activeClusterDrawCalls ?? '--'} 活跃簇`;
+      elDc.textContent = `${renderer.info.render.calls} DC · ${lastStats?.activeClusterDrawCalls ?? '--'} 活跃层`;
       const ar = naniteRenderer.arena.getStats();
       elPages.textContent = `${ar.residentPages}/${ar.totalPages} 页 · ${(ar.residentBytes / 1024).toFixed(0)}KB · Range=${ar.rangeRequests}`;
     }
@@ -434,14 +436,16 @@
       if (rafId) return;
       running = true;
       lastTs = performance.now();
+      fpsMeter.reset(lastTs);
       const tick = (ts) => {
         if (!running) { rafId = 0; return; }
         const dtMs = Math.max(0.05, ts - lastTs);
         lastTs = ts;
         frameCount += 1;
-        smoothDt = frameCount === 1 ? dtMs : smoothDt * 0.88 + dtMs * 0.12;
         renderOneFrame(Math.min(0.05, dtMs * 0.001));
-        if (frameCount % 6 === 0) { updateHud(); updateSwPip(); }
+        const sec = fpsMeter.tick(ts, gpuTimer.lastGpuMs);
+        if (sec) { updateHud(sec); updateSwPip(); }
+        else if (frameCount % 20 === 0) updateHud();
         rafId = requestAnimationFrame(tick);
       };
       rafId = requestAnimationFrame(tick);

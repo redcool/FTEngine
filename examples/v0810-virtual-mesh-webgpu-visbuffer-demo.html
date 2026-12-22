@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.8.1.0 · 真 WebGPU VirtualMesh（64 独特 Houdini 废墟资产 · 2-DC 硬件 Visibility Buffer vs FT-Instance）</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/three.module.js",
+        "@ft/common/": "/@ft-common/"
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #060b14; color: #e2e8f0;
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    canvas.stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+    #hud {
+      position: fixed; top: 12px; left: 12px; width: 492px; max-width: calc(100vw - 24px);
+      max-height: calc(100vh - 24px); overflow-y: auto;
+      padding: 12px 14px; border-radius: 10px;
+      background: rgba(9, 15, 28, 0.92); border: 1px solid rgba(56, 189, 248, 0.45);
+      backdrop-filter: blur(8px); font-size: 12px; line-height: 1.45; z-index: 20;
+    }
+    #hud h1 {
+      margin: 0 0 8px; font-size: 13.8px; color: #38bdf8;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    }
+    .pill {
+      font-family: ui-monospace, Consolas, monospace; font-size: 10.5px;
+      padding: 2px 7px; border-radius: 999px;
+      background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.48); color: #34d399;
+    }
+    .ctrl-row { display: grid; grid-template-columns: 112px 1fr; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .ctrl-row label { font-size: 11.5px; color: #cbd5e1; font-weight: 600; }
+    select, button, input[type="range"] {
+      border-radius: 6px; padding: 5px 8px; font-size: 11.5px;
+      border: 1px solid rgba(56, 189, 248, 0.45); background: #0d172a; color: #f8fafc;
+    }
+    input[type="range"] { padding: 0; accent-color: #38bdf8; }
+    button { cursor: pointer; }
+    button:hover { background: rgba(30, 58, 138, 0.55); }
+    button.primary { background: #0284c7; border-color: #38bdf8; font-weight: 600; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0; }
+    .stat {
+      background: rgba(15, 23, 42, 0.84); border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 6px; padding: 5px 8px;
+    }
+    .stat .k { font-size: 10px; color: #94a3b8; display: block; }
+    .stat .v { font-family: ui-monospace, Consolas, monospace; font-size: 11.3px; color: #f8fafc; font-weight: 600; }
+    .note {
+      margin: 6px 0; padding: 6px 8px; border-radius: 6px; font-size: 11px;
+      background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.38); color: #a7f3d0;
+    }
+    .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    table.cmp {
+      width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 10.6px;
+      font-family: ui-monospace, Consolas, monospace;
+    }
+    table.cmp th, table.cmp td {
+      padding: 4px 5px; border-bottom: 1px solid rgba(148, 163, 184, 0.2); text-align: right;
+    }
+    table.cmp th:first-child, table.cmp td:first-child { text-align: left; }
+    table.cmp th { color: #93c5fd; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <canvas id="stage-webgpu" class="stage"></canvas>
+  <canvas id="stage-webgl" class="stage" style="display:none;"></canvas>
+
+  <div id="hud">
+    <h1><span>真 WebGPU VirtualMesh · Houdini 多独特资产压测</span><span class="pill">v0.8.1.0</span></h1>
+
+    <div class="ctrl-row">
+      <label for="sel-track">渲染轨道切换</label>
+      <select id="sel-track">
+        <option value="virtual_mesh_webgpu" selected>VirtualMesh（真 WebGPU Compute + 1-DC drawIndirect VisBuffer）</option>
+        <option value="ft_instance_multi">FT-Instance（64 独特资产 × 3 LOD = 192 DC + CPU 裁剪）</option>
+        <option value="single_object_multi">逐个物体（1,280 独立高模建筑 Mesh = 1,280 DC）</option>
+      </select>
+    </div>
+    <div class="ctrl-row">
+      <label for="rng-err">屏幕误差阈值</label>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <input id="rng-err" type="range" min="0.5" max="8.0" step="0.25" value="1.5" style="flex:1;" />
+        <span id="lbl-err" style="font-family:ui-monospace,Consolas,monospace;width:44px;text-align:right;">1.50px</span>
+      </div>
+    </div>
+    <div class="ctrl-row">
+      <label for="sel-xray">X-Ray 透视模式</label>
+      <select id="sel-xray">
+        <option value="lit" selected>正常物理光照 (Lit PBR)</option>
+        <option value="meshlet">VirtualMesh 128-Tri 簇马赛克（GPU 零闪烁）</option>
+        <option value="lod">连续微 LOD 彩虹热力色 (LOD0 绿→黄→红→青)</option>
+        <option value="normals">世界空间法线 (World Normals)</option>
+      </select>
+    </div>
+
+    <div class="grid">
+      <div class="stat"><span class="k">1 秒累计 FPS（每满 1.0s 刷新）</span><span class="v" id="st-fps">首秒采样中...</span></div>
+      <div class="stat"><span class="k">帧耗时 min / avg / max (ms)</span><span class="v" id="st-ms">--</span></div>
+      <div class="stat"><span class="k">渲染后端 / DrawCalls</span><span class="v" id="st-dc">--</span></div>
+      <div class="stat"><span class="k">64 独特资产 · 1,280 建筑源面 / 可见簇</span><span class="v" id="st-clu">--</span></div>
+    </div>
+
+    <div class="note" id="st-note">
+      正在构建 64 种互不相同的 Houdini 风格高模建筑/废墟（分布于 4×4 共 16 个 64m 增量分块，总计 64 种独特蓝图 × 20 处 = 1,280 座建筑）...
+    </div>
+
+    <div class="btns">
+      <button id="btn-bench" class="primary">⚡ 一键 1 秒窗口三轨公平实测</button>
+      <button id="btn-pause">⏸ 定帧对比</button>
+    </div>
+
+    <table class="cmp" id="cmp-table" style="display:none;">
+      <thead>
+        <tr><th>轨道</th><th>1s FPS</th><th>min/avg/max ms</th><th>DrawCalls</th><th>后端</th></tr>
+      </thead>
+      <tbody id="cmp-body"></tbody>
+    </table>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { createStandaloneFtPbrMaterial } from '../rendering/pbr/FtPbrStandaloneMaterial.js';
+    import { createSharedFtAmbientShUniforms } from '../rendering/pbr/FtPbrMaterialAdapter.js';
+    import { createDiurnalAndInteriorShController, writeShCoeffsToVec3Array16 } from '../rendering/sky/ShThreeBridgeAndPresets.js';
+    import { createSceneXRayViewModeController } from '../rendering/common/SceneXRayViewModeController.js';
+    import { createThreeFtInstanceRenderer } from '@ft/common/ft-instance/index.js';
+    import {
+      encodeMultiLodMeshesToFtvm,
+      createWebGpuVirtualMeshRenderer,
+    } from '@ft/common/virtual-mesh/index.js';
+    import { createOneSecondFpsMeter } from '../profiler/OneSecondFpsMeter.js';
+
+    const wgpuCanvas = document.getElementById('stage-webgpu');
+    const wglCanvas = document.getElementById('stage-webgl');
+    function syncCanvasSizes() {
+      const w = window.innerWidth, h = window.innerHeight;
+      wgpuCanvas.width = w; wgpuCanvas.height = h;
+      wglCanvas.width = w; wglCanvas.height = h;
+    }
+    syncCanvasSizes();
+
+    const camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.5, 420);
+    camera.position.set(0, 32, 86);
+    camera.lookAt(0, 4, -18);
+
+    // 1. 生成 64 种互不相同的 Houdini 风格程序化高模废墟/巨石/堡垒（每资产 4 档 Cluster DAG：2,048 → 512 → 160 → 48 面）
+    const UNIQUE_ASSETS = 64;
+    const INSTANCES_PER_ASSET = 20; // 64 * 20 = 1,280 座建筑（分布在 4x4 64m 块 = 256m x 256m）
+    function makeUniqueHoudiniMesh(seed, segs, rings) {
+      const g = new THREE.SphereGeometry(1.15, segs, rings);
+      const p = g.attributes.position;
+      const fA = 2.5 + (seed % 7) * 0.65;
+      const fB = 4.0 + ((seed * 3) % 9) * 0.55;
+      const stretchY = 0.85 + ((seed * 5) % 11) * 0.14;
+      const terrace = 2 + (seed % 4);
+      for (let i = 0; i < p.count; i += 1) {
+        const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+        const l = Math.hypot(x, y, z) || 1;
+        const nx = x / l, ny = y / l, nz = z / l;
+        const n1 = Math.sin(nx * fA + seed) * Math.cos(nz * fB - seed * 0.7);
+        const n2 = Math.cos(ny * terrace * 3.14 + seed) * 0.22;
+        const r = 1.15 * (1 + 0.26 * n1 + n2);
+        p.setXYZ(i, nx * r, (ny * r * stretchY) + 0.9, nz * r);
+      }
+      g.computeVertexNormals();
+      return g;
+    }
+
+    const ftvmBuffers = [];
+    const threeAssetGeos = [];
+    for (let a = 0; a < UNIQUE_ASSETS; a += 1) {
+      const g0 = makeUniqueHoudiniMesh(a + 1, 32, 32); // 2,048 tris
+      const g1 = makeUniqueHoudiniMesh(a + 1, 16, 16); // 512 tris
+      const g2 = makeUniqueHoudiniMesh(a + 1, 10, 8);  // 160 tris
+      const g3 = makeUniqueHoudiniMesh(a + 1, 6, 4);   // 48 tris
+      ftvmBuffers.push(encodeMultiLodMeshesToFtvm({
+        lodMeshes: [
+          { positions: g0.attributes.position.array, indices: g0.index.array, error: 0 },
+          { positions: g1.attributes.position.array, indices: g1.index.array, error: 0.045 },
+          { positions: g2.attributes.position.array, indices: g2.index.array, error: 0.14 },
+          { positions: g3.attributes.position.array, indices: g3.index.array, error: 0.36 },
+        ],
+        pageBudgetBytes: 65536,
+        maxTrisPerCluster: 128,
+      }));
+      threeAssetGeos.push([g0, g1, g2]);
+      g3.dispose();
+    }
+
+    // 在 256m × 256m（4×4 个 64m 块）上径向排布 1,280 座建筑（64 种独特模型各 20 处）
+    const sceneInstances = [];
+    const gridCols = 40;
+    for (let i = 0; i < UNIQUE_ASSETS * INSTANCES_PER_ASSET; i += 1) {
+      const gx = (i % gridCols) - gridCols * 0.5;
+      const gz = Math.floor(i / gridCols) - 16;
+      const x = gx * 6.2 + ((i % 3) - 1) * 1.1;
+      const z = gz * 6.2 + (((i * 7) % 3) - 1) * 1.1;
+      const cx = Math.floor(x / 64), cz = Math.floor(z / 64);
+      sceneInstances.push({
+        assetIndex: i % UNIQUE_ASSETS,
+        chunkId: ((cx + 8) & 15) * 16 + ((cz + 8) & 15),
+        x, y: 0, z,
+        scale: 0.9 + ((i * 5) % 6) * 0.16,
+        radius: 1.9,
+      });
+    }
+    sceneInstances.sort((a, b) => (a.x * a.x + (a.z - 12) * (a.z - 12)) - (b.x * b.x + (b.z - 12) * (b.z - 12)));
+
+    // 2. 初始化真原生 WebGPU VirtualMesh 管线（Compute + 1-DC drawIndirect VisBuffer + 全屏 Resolve）
+    const webgpuVm = await createWebGpuVirtualMeshRenderer({
+      canvas: wgpuCanvas,
+      ftvmBuffers,
+      instances: sceneInstances,
+      errorThresholdPx: 1.5,
+    });
+
+    // 3. 初始化 Three.js WebGL2 对照管线（FT-Instance 64×3=192 DC + Single Object 1,280 DC）
+    const wglRenderer = new THREE.WebGLRenderer({ canvas: wglCanvas, antialias: false, powerPreference: 'high-performance' });
+    wglRenderer.setPixelRatio(1);
+    wglRenderer.setSize(window.innerWidth, window.innerHeight, false);
+    wglRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+
+    const wglScene = new THREE.Scene();
+    wglScene.background = new THREE.Color(0x0b1220);
+    const sharedSh = createSharedFtAmbientShUniforms({ THREE, enableAmbientSh: true, shMode: '16', shIntensity: 1.15, iblIntensity: 1.1 });
+    writeShCoeffsToVec3Array16(createDiurnalAndInteriorShController().evaluateInto(11.5, 0).sh16, sharedSh.uFtShCoeffs.value);
+    const pbrInst = createStandaloneFtPbrMaterial({ THREE, vertexDriver: 'instanced', alphaMode: 'opaque', sharedAmbientShUniforms: sharedSh, color: 0x9aa9bc, roughness: 0.45, metalness: 0.32 });
+    const pbrStatic = createStandaloneFtPbrMaterial({ THREE, vertexDriver: 'static', alphaMode: 'opaque', sharedAmbientShUniforms: sharedSh, color: 0x9aa9bc, roughness: 0.45, metalness: 0.32 });
+
+    const ftInstanceGroup = new THREE.Group();
+    ftInstanceGroup.visible = false;
+    wglScene.add(ftInstanceGroup);
+    const ftInstanceRenderers = [];
+    for (let a = 0; a < UNIQUE_ASSETS; a += 1) {
+      const r = createThreeFtInstanceRenderer({
+        THREE, scene: ftInstanceGroup,
+        geometries: threeAssetGeos[a],
+        materials: [pbrInst.material, pbrInst.material, pbrInst.material],
+        maxInstances: INSTANCES_PER_ASSET + 2,
+        lod0Distance: 55, lod1Distance: 130, cullDistance: 360,
+        name: `FT_InstAsset_${a}`,
+      });
+      let slot = 0;
+      for (const it of sceneInstances) {
+        if (it.assetIndex === a) r.kernel.setInstanceTrs(slot++, it.x, it.y, it.z, it.scale, it.radius);
+      }
+      ftInstanceRenderers.push(r);
+    }
+
+    const singleGroup = new THREE.Group();
+    singleGroup.visible = false;
+    wglScene.add(singleGroup);
+    for (const it of sceneInstances) {
+      const m = new THREE.Mesh(threeAssetGeos[it.assetIndex][0], pbrStatic.material);
+      m.position.set(it.x, it.y, it.z);
+      m.scale.setScalar(it.scale);
+      m.userData = { ftLodTier: 0 };
+      singleGroup.add(m);
+    }
+
+    const xrayCtrl = createSceneXRayViewModeController({ THREE, scene: wglScene });
+
+    let activeTrack = webgpuVm.supported ? 'virtual_mesh_webgpu' : 'ft_instance_multi';
+    document.getElementById('sel-track').value = activeTrack;
+    let orbitPaused = false, angle = 0.25, rafId = 0, running = true, lastTs = performance.now();
+    const vpScratch = new THREE.Matrix4();
+    const fpsMeter = createOneSecondFpsMeter({ windowMs: 1000 });
+
+    function applyTrackUi() {
+      const req = document.getElementById('sel-track').value;
+      activeTrack = (req === 'virtual_mesh_webgpu' && !webgpuVm.supported) ? 'ft_instance_multi' : req;
+      const isWgpu = activeTrack === 'virtual_mesh_webgpu';
+      wgpuCanvas.style.display = isWgpu ? 'block' : 'none';
+      wglCanvas.style.display = isWgpu ? 'none' : 'block';
+      ftInstanceGroup.visible = activeTrack === 'ft_instance_multi';
+      singleGroup.visible = activeTrack === 'single_object_multi';
+
+      const xm = document.getElementById('sel-xray').value;
+      if (isWgpu) webgpuVm.setViewMode(xm);
+      else xrayCtrl.setMode(xm);
+
+      const noteEl = document.getElementById('st-note');
+      if (isWgpu) {
+        noteEl.textContent = `真原生 WebGPU 已激活！64 种独特 Houdini 废墟资产共 1,280 座建筑全部合入 1 张 GPU Megabuffer，每帧仅 1 次 Compute 选簇 + 1 次 drawIndirect 硬件 r32uint VisBuffer + 1 次全屏 Resolve（整景 2 DC，CPU 零实例循环！）。`;
+      } else if (activeTrack === 'ft_instance_multi') {
+        noteEl.textContent = `${webgpuVm.supported ? '' : '[当前环境无 WebGPU，已自动回退] '}FT-Instance 多独特资产对照：64 种独特资产无法跨模型合批，需要 64×3 = 192 个 InstancedMesh 通道与每帧 CPU 裁剪。`;
+      } else {
+        noteEl.textContent = `逐物体保底对照：1,280 座独立高模 THREE.Mesh，无减面无合批逐个提交。`;
+      }
+      fpsMeter.reset(performance.now());
+      document.getElementById('st-fps').textContent = '采样 1s 中...';
+    }
+
+    document.getElementById('sel-track').addEventListener('change', applyTrackUi);
+    document.getElementById('rng-err').addEventListener('input', (ev) => {
+      const v = Number(ev.target.value);
+      document.getElementById('lbl-err').textContent = `${v.toFixed(2)}px`;
+      if (webgpuVm.supported) webgpuVm.setErrorThresholdPx(v);
+    });
+    document.getElementById('sel-xray').addEventListener('change', (ev) => {
+      const xm = ev.target.value;
+      if (activeTrack === 'virtual_mesh_webgpu' && webgpuVm.supported) webgpuVm.setViewMode(xm);
+      else xrayCtrl.setMode(xm);
+    });
+    document.getElementById('btn-pause').addEventListener('click', (ev) => {
+      orbitPaused = !orbitPaused;
+      ev.currentTarget.textContent = orbitPaused ? '▶ 继续环绕' : '⏸ 定帧对比';
+    });
+
+    function renderOneFrame(dtSec) {
+      if (!orbitPaused) angle += dtSec * 0.22;
+      camera.position.set(Math.sin(angle) * 62, 32, 84 + Math.cos(angle) * 20);
+      camera.lookAt(0, 4, -18);
+      camera.updateMatrixWorld();
+
+      if (activeTrack === 'virtual_mesh_webgpu' && webgpuVm.supported) {
+        vpScratch.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+        const projScale = wgpuCanvas.height / (2 * Math.tan((camera.fov * Math.PI / 180) * 0.5));
+        webgpuVm.renderFrame({
+          vp16: vpScratch.elements,
+          camPos3: [camera.position.x, camera.position.y, camera.position.z],
+          projScale,
+          nearPlane: camera.near,
+          width: wgpuCanvas.width,
+          height: wgpuCanvas.height,
+        });
+      } else {
+        pbrInst.syncCameraPosition(camera);
+        pbrStatic.syncCameraPosition(camera);
+        if (activeTrack === 'ft_instance_multi') {
+          for (let i = 0; i < ftInstanceRenderers.length; i += 1) ftInstanceRenderers[i].update(camera);
+        }
+        wglRenderer.render(wglScene, camera);
+      }
+    }
+
+    function updateHudFromReport(rep) {
+      if (rep && rep.ready) {
+        document.getElementById('st-fps').textContent = `${rep.fps.toFixed(1)} FPS (${rep.framesInWindow} 帧/1s)`;
+        document.getElementById('st-ms').textContent = `min ${rep.frameMinMs} / avg ${rep.frameAvgMs} / max ${rep.frameMaxMs} ms`;
+      }
+      if (activeTrack === 'virtual_mesh_webgpu' && webgpuVm.supported) {
+        const s = webgpuVm.getStats();
+        document.getElementById('st-dc').textContent = `WebGPU VisBuffer · ${s.drawCalls} DC (1 Indirect + 1 Resolve)`;
+        document.getElementById('st-clu').textContent = `${(s.sourceSceneLod0Tris / 1e6).toFixed(2)}M 源面 · GPU可见簇 ${s.gpuVisibleClusters.toLocaleString()} / ${s.totalWorkPairs.toLocaleString()}`;
+      } else {
+        document.getElementById('st-dc').textContent = `WebGL2 · ${wglRenderer.info.render.calls} DC`;
+        document.getElementById('st-clu').textContent = `64 独特资产 · 实渲 ${(wglRenderer.info.render.triangles / 1e3).toFixed(1)}k tris`;
+      }
+    }
+
+    function startLoop() {
+      if (rafId) return;
+      running = true;
+      lastTs = performance.now();
+      fpsMeter.reset(lastTs);
+      const tick = (ts) => {
+        if (!running) { rafId = 0; return; }
+        const dtMs = Math.max(0.05, ts - lastTs);
+        lastTs = ts;
+        renderOneFrame(Math.min(0.05, dtMs * 0.001));
+        const rep = fpsMeter.tick(ts, 0);
+        if (rep) updateHudFromReport(rep);
+        rafId = requestAnimationFrame(tick);
+      };
+      rafId = requestAnimationFrame(tick);
+    }
+
+    function stopLoop() {
+      running = false;
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    }
+
+    async function measureOneSecondOnTrack(trackId, label) {
+      document.getElementById('sel-track').value = trackId;
+      applyTrackUi();
+      // 预热 8 帧
+      for (let w = 0; w < 8; w += 1) {
+        await new Promise((r) => requestAnimationFrame(r));
+        renderOneFrame(0.008);
+      }
+      const m = createOneSecondFpsMeter({ windowMs: 1000 });
+      return new Promise((resolve) => {
+        let prev = performance.now();
+        m.reset(prev);
+        const step = (ts) => {
+          const dt = Math.min(0.05, Math.max(0.0005, (ts - prev) * 0.001));
+          prev = ts;
+          renderOneFrame(dt);
+          const rep = m.tick(ts, 0);
+          if (rep) {
+            const isWgpu = activeTrack === 'virtual_mesh_webgpu' && webgpuVm.supported;
+            resolve({
+              track: activeTrack,
+              label,
+              fps: rep.fps,
+              framesInWindow: rep.framesInWindow,
+              minMs: rep.frameMinMs,
+              avgMs: rep.frameAvgMs,
+              maxMs: rep.frameMaxMs,
+              drawCalls: isWgpu ? 2 : wglRenderer.info.render.calls,
+              backend: isWgpu ? 'WebGPU VisBuf' : 'WebGL2',
+            });
+            return;
+          }
+          requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      });
+    }
+
+    async function runThreeTrackOneSecondBench() {
+      stopLoop();
+      const prev = document.getElementById('sel-track').value;
+      const rows = [];
+      try {
+        if (webgpuVm.supported) {
+          rows.push(await measureOneSecondOnTrack('virtual_mesh_webgpu', 'VirtualMesh (WebGPU)'));
+        }
+        rows.push(await measureOneSecondOnTrack('ft_instance_multi', 'FT-Instance (64资产)'));
+        rows.push(await measureOneSecondOnTrack('single_object_multi', '逐物体 (1,280 Mesh)'));
+      } finally {
+        document.getElementById('sel-track').value = prev;
+        applyTrackUi();
+        startLoop();
+      }
+      document.getElementById('cmp-table').style.display = 'table';
+      document.getElementById('cmp-body').innerHTML = rows.map((r) => `
+        <tr>
+          <td>${r.label}</td>
+          <td style="color:#34d399;font-weight:700;">${r.fps}</td>
+          <td>${r.minMs}/${r.avgMs}/${r.maxMs}</td>
+          <td>${r.drawCalls}</td>
+          <td>${r.backend}</td>
+        </tr>`).join('');
+      return rows;
+    }
+
+    document.getElementById('btn-bench').addEventListener('click', runThreeTrackOneSecondBench);
+
+    applyTrackUi();
+    updateHudFromReport(null);
+    startLoop();
+
+    window.__v0810VmDemo = {
+      webgpuSupported: webgpuVm.supported,
+      setTrack: (t) => { document.getElementById('sel-track').value = t; applyTrackUi(); },
+      setXRay: (m) => {
+        document.getElementById('sel-xray').value = m;
+        if (activeTrack === 'virtual_mesh_webgpu' && webgpuVm.supported) webgpuVm.setViewMode(m);
+        else xrayCtrl.setMode(m);
+      },
+      setAngle: (a) => { orbitPaused = true; angle = Number(a) || 0; renderOneFrame(0); updateHudFromReport(fpsMeter.lastReport); },
+      runThreeTrackOneSecondBench,
+      getState: () => ({
+        activeTrack,
+        webgpuSupported: webgpuVm.supported,
+        webgpuStats: webgpuVm.supported ? webgpuVm.getStats() : null,
+        wglDrawCalls: wglRenderer.info.render.calls,
+        lastReport: fpsMeter.lastReport,
+      }),
+    };
+
+    window.addEventListener('resize', () => {
+      syncCanvasSizes();
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      wglRenderer.setSize(window.innerWidth, window.innerHeight, false);
+    });
+  </script>
+</body>
+</html>

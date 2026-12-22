@@ -1,12 +1,13 @@
-// SceneRenderTrackDispatcher.js — L3 统一三轨网格渲染调度器（FTEngine v0.8.0.0 · <=220L）。
-// FTEngine 统一入口，底层按平台能力或手动下拉无缝切换 ft_nanite(@ft/common/ft-nanite) / ft_instance(@ft/common/ft-instance) / single_object。
+// SceneRenderTrackDispatcher.js — L3 统一三轨网格渲染调度器（FTEngine v0.8.1.0 · <=220L）。
+// FTEngine 统一入口，底层按平台能力或手动下拉无缝切换 virtual_mesh(@ft/common/virtual-mesh) / ft_instance(@ft/common/ft-instance) / single_object。
 
 import { createThreeFtInstanceRenderer } from '@ft/common/ft-instance/index.js';
-import { createThreeFtNaniteRenderer } from '@ft/common/ft-nanite/index.js';
+import { createThreeVirtualMeshRenderer } from '@ft/common/virtual-mesh/index.js';
 import { detectGpuDrivenBackendCapabilities } from '../meshlet/GpuDrivenShadersAndTSL.js';
 
 export const SCENE_RENDER_TRACKS = Object.freeze({
   AUTO: 'auto',
+  VIRTUAL_MESH: 'ft_nanite',
   FT_NANITE: 'ft_nanite',
   FT_INSTANCE: 'ft_instance',
   SINGLE_OBJECT: 'single_object',
@@ -29,7 +30,7 @@ export function resolveAutoRenderTrack({
   if (pref === SCENE_RENDER_TRACKS.FT_INSTANCE) {
     return { track: SCENE_RENDER_TRACKS.FT_INSTANCE, reason: 'explicit_ft_instance', webgpuReady };
   }
-  if (pref === SCENE_RENDER_TRACKS.FT_NANITE) {
+  if (pref === SCENE_RENDER_TRACKS.FT_NANITE || pref === 'virtual_mesh') {
     if (hasNaniteAsset) {
       return {
         track: SCENE_RENDER_TRACKS.FT_NANITE,
@@ -130,7 +131,7 @@ export function createSceneRenderTrackDispatcher({
         naniteBackend.setVisible?.(true);
         naniteBackend.syncInstances?.(instanceData);
       } else if (ftvgBuffer) {
-        ownedNaniteAdapter = createThreeFtNaniteRenderer({
+        ownedNaniteAdapter = createThreeVirtualMeshRenderer({
           THREE, scene, ftvgBuffer, assetUrl: naniteAssetUrl,
           material: materials[0],
           maxInstances: Math.max(maxInstances, instanceData.length, 1),

@@ -33,6 +33,7 @@ const MIME_TYPE_BY_EXTENSION = Object.freeze({
   '.wav': 'audio/wav',
   '.bin': 'application/octet-stream',
   '.ftvg': 'application/octet-stream',
+  '.ftvm': 'application/octet-stream',
 });
 
 const engineRootDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -106,10 +107,12 @@ const server = http.createServer(async (request, response) => {
       );
       const hasRigMap = !noCommercialMode && (await fileExists(rigMapFullPath));
       const hasHlodGrid = !noCommercialMode && (await fileExists(hlodGridFullPath));
-      const nanite5120Path = path.resolve(engineRootDirectory, 'tmp/v0800-assets/rock-sphere-5120.ftvg');
+      const nanite5120Path = path.resolve(engineRootDirectory, 'tmp/v0810-assets/rock-5120.ftvm');
       const nanite20480Path = path.resolve(engineRootDirectory, 'tmp/v0800-assets/rock-sphere-20480.ftvg');
+      const chunksManifestPath = path.resolve(engineRootDirectory, 'tmp/v0810-assets/scene-chunks/chunk-manifest.json');
       const hasNanite5120 = await fileExists(nanite5120Path);
       const hasNanite20480 = await fileExists(nanite20480Path);
+      const hasChunksManifest = await fileExists(chunksManifestPath);
       const payload = JSON.stringify({
         noCommercialMode,
         sharedAssetsAvailable: hasRigMap || hasHlodGrid,
@@ -118,7 +121,9 @@ const server = http.createServer(async (request, response) => {
         hlodGridManifestPath: hasHlodGrid
           ? '/shared-assets/hlod/wasteland-grid-3x3/hlod-grid-manifest.json'
           : null,
-        naniteRock5120Url: hasNanite5120 ? '/tmp/v0800-assets/rock-sphere-5120.ftvg' : null,
+        naniteRock5120Url: hasNanite5120 ? '/tmp/v0810-assets/rock-5120.ftvm' : null,
+        virtualMeshRock5120Url: hasNanite5120 ? '/tmp/v0810-assets/rock-5120.ftvm' : null,
+        virtualMeshChunksManifestUrl: hasChunksManifest ? '/tmp/v0810-assets/scene-chunks/chunk-manifest.json' : null,
         naniteRock20480Url: hasNanite20480 ? '/tmp/v0800-assets/rock-sphere-20480.ftvg' : null,
       });
       response.writeHead(200, {

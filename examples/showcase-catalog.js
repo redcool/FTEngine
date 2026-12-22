@@ -107,13 +107,22 @@ export const SHOWCASE_DOMAINS = Object.freeze([
     accent: '#10b981',
     features: [
       {
+        id: 'virtual-mesh-webgpu-visbuf',
+        title: '真 WebGPU VirtualMesh（64 独特 Houdini 资产 · 2-DC 硬件 VisBuffer）',
+        badge: 'WebGPU 2DC',
+        href: './v0810-virtual-mesh-webgpu-visbuffer-demo.html',
+        summary: '64 种独特 Houdini 废墟资产共 1,280 座建筑合入 1 张 GPU Megabuffer，真原生 WebGPU Compute 剔除 + 1 次 drawIndirect 写 r32uint Visibility Buffer + 全屏 Resolve（2 DC 对战 FT-Instance 192 DC），严格 1 秒累计 FPS 与 min/avg/max ms！',
+        paramsHint: '下拉切换真 WebGPU VirtualMesh / FT-Instance(64资产) / 逐物体，调屏幕误差阈值与 X-Ray 透视，点一键 1 秒窗口三轨公平实测。',
+        metrics: ['真WebGPU VisBuf', '2 DC vs 192 DC', '1s FPS min/max'],
+      },
+      {
         id: 'ft-nanite-rust-dag',
-        title: 'Wave 2 真 FT-Nanite（Rust 9 档 Cluster DAG + Range 206 流式 + 5120 万面）',
+        title: 'VirtualMesh 5,120 万面（Rust 邻接图 Cluster DAG + Range 206 流式）',
         badge: '51M面DAG',
         href: './v0800-ft-nanite-rust-dag-visbuffer-demo.html',
-        summary: '零依赖 Rust 1.95 离线烘焙边界锁 QEM Cluster DAG（5,120 面→45 面 9 档连续微 LOD）+ HTTP/2 Range 206 按需流式页池 + 屏幕误差滑块 + 备用 CPU 软光栅 VisBuffer 画中画。',
-        paramsHint: '拖动屏幕误差阈值(0.5~8px)、切换 FT-Nanite / FT-Instance / 逐物体、切 X-Ray LOD/Meshlet 并开启 CPU 软光栅画中画。',
-        metrics: ['5,120万源面', '9档连续DAG', 'HTTP 206流式'],
+        summary: '零依赖 Rust 1.95 离线烘焙邻接图分簇 + 边界锁 QEM Cluster DAG（5,120→72 面，支持单物体/多核 64m 场景全烘/内容哈希单块增量重烘）+ HTTP 206 Range 流式页池 + 备用 CPU 软光栅 VisBuffer 画中画。',
+        paramsHint: '拖动屏幕误差阈值(0.5~8px)、切换 VirtualMesh / FT-Instance / 逐物体、切 X-Ray LOD/Meshlet 并开启 CPU 软光栅画中画。',
+        metrics: ['5,120万源面', '64m增量烘焙', 'HTTP 206流式'],
       },
       {
         id: 'bench-100k-3mode',

@@ -7,6 +7,7 @@
 
 import { sanitizeFinite } from '../core/NumericGuards.js';
 import { createGpuTimerQueryRing, GPU_TIME_SOURCES } from './GpuTimerQueryRing.js';
+export { createOneSecondFpsMeter } from './OneSecondFpsMeter.js';
 
 export const CHROMIUM_UNCAPPED_BENCH_FLAGS = Object.freeze([
   '--disable-frame-rate-limit',

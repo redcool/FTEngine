@@ -1,9 +1,4 @@
-// V0800FtNaniteRustDagVisBuffer.test.mjs — FTEngine v0.8.0.0 Wave 2 真 FT-Nanite 集成守门单测。
-// 覆盖：
-//   1. SceneRenderTrackDispatcher 零拷贝消费 @ft/common/ft-nanite（传 ftvgBuffer 自动创建与回收，4 轮 +0/+0）；
-//   2. FtNaniteWgslRegistry 导出全 4 套原生 WGSL（纳入 audit:shaders 真 WebGPU 编译）；
-//   3. SceneXRayViewModeController 连续 6 档微 LOD 热力色区分（LOD0~LOD5+）；
-//   4. v0.8.0.0 全仓版本对齐、新增/改动文件规模与 0 空 catch。
+// V0800FtNaniteRustDagVisBuffer.test.mjs — FTEngine v0.8.1.0 VirtualMesh 集成与 1 秒 FPS min/avg/max 统计守门单测。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,12 +6,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { encodeMultiLodMeshesToFtvg } from '@ft/common/ft-nanite/index.js';
+import { encodeMultiLodMeshesToFtvm } from '@ft/common/virtual-mesh/index.js';
 import {
-  WGSL_FT_NANITE_DAG_CULL_COMPUTE,
-  WGSL_FT_NANITE_VISBUFFER_VERT,
-  WGSL_FT_NANITE_VISBUFFER_FRAG,
-  WGSL_FT_NANITE_VISBUFFER_RESOLVE_COMPUTE,
+  WGSL_VIRTUAL_MESH_DAG_CULL_COMPUTE,
+  WGSL_VIRTUAL_MESH_VISBUFFER_VERT,
+  WGSL_VIRTUAL_MESH_VISBUFFER_FRAG,
+  WGSL_VIRTUAL_MESH_RESOLVE_VERT,
+  WGSL_VIRTUAL_MESH_RESOLVE_FRAG,
 } from '../rendering/meshlet/FtNaniteWgslRegistry.js';
 import {
   SCENE_RENDER_TRACKS,
@@ -26,6 +22,7 @@ import {
   XRAY_VIEW_MODES,
   createSceneXRayViewModeController,
 } from '../rendering/common/SceneXRayViewModeController.js';
+import { createOneSecondFpsMeter } from '../profiler/OneSecondFpsMeter.js';
 import { FT_GRAPHICS_VERSION } from '../rendering/graphics/FtGraphicsContext.js';
 import { PIPELINE_VERSION } from '../rendering/pipeline/PipelineSubsystemFactory.js';
 
@@ -73,8 +70,8 @@ function makeSimpleTetraMesh(r = 1) {
   };
 }
 
-test('TC-V080-01: SceneRenderTrackDispatcher 零拷贝直连 @ft/common/ft-nanite（ftvgBuffer 自动路由与 4 轮 +0/+0）', () => {
-  const ftvg = encodeMultiLodMeshesToFtvg({
+test('TC-V080-01: SceneRenderTrackDispatcher 零拷贝直连 @ft/common/virtual-mesh（4 轮 +0/+0）', () => {
+  const ftvm = encodeMultiLodMeshesToFtvm({
     lodMeshes: [
       { ...makeSimpleTetraMesh(1), error: 0 },
       { ...makeSimpleTetraMesh(1), error: 0.05 },
@@ -90,7 +87,7 @@ test('TC-V080-01: SceneRenderTrackDispatcher 零拷贝直连 @ft/common/ft-nanit
       THREE, scene,
       geometries: [{ id: 'g0' }],
       materials: [{ id: 'm0' }],
-      ftvgBuffer: ftvg,
+      ftvgBuffer: ftvm,
       maxInstances: 16,
       env: webgpuEnv,
     });
@@ -98,26 +95,26 @@ test('TC-V080-01: SceneRenderTrackDispatcher 零拷贝直连 @ft/common/ft-nanit
       { x: 0, y: 0, z: -4, scale: 1 },
       { x: 0, y: 0, z: -180, scale: 1 },
     ]);
-    assert.equal(disp.activeTrack, SCENE_RENDER_TRACKS.FT_NANITE, 'WebGPU + ftvgBuffer 必须自动路由至 FT-Nanite 轨道');
+    assert.equal(disp.activeTrack, SCENE_RENDER_TRACKS.VIRTUAL_MESH);
     const st = disp.update({ position: { x: 0, y: 0, z: 0 }, fov: 56 }, { enableFrustum: false, enableConeCull: false });
     assert.equal(st.visibleTotal, 2);
     assert.ok(st.renderedTris > 0);
     disp.dispose();
   }
-  assert.equal(counts().geoDelta, 0, '4 轮 FT-Nanite BufferGeometry 必须严格 +0');
-  assert.equal(counts().meshDelta, 0, '4 轮 FT-Nanite InstancedMesh 必须严格 +0');
+  assert.equal(counts().geoDelta, 0);
+  assert.equal(counts().meshDelta, 0);
 });
 
-test('TC-V080-02: FtNaniteWgslRegistry 四件套与 X-Ray 连续 6 档 LOD 彩虹热力色完备', () => {
+test('TC-V080-02: VirtualMesh 原生 WGSL 五件套与 X-Ray 连续 6 档 LOD 彩虹热力色完备', () => {
   for (const s of [
-    WGSL_FT_NANITE_DAG_CULL_COMPUTE,
-    WGSL_FT_NANITE_VISBUFFER_VERT,
-    WGSL_FT_NANITE_VISBUFFER_FRAG,
-    WGSL_FT_NANITE_VISBUFFER_RESOLVE_COMPUTE,
+    WGSL_VIRTUAL_MESH_DAG_CULL_COMPUTE,
+    WGSL_VIRTUAL_MESH_VISBUFFER_VERT,
+    WGSL_VIRTUAL_MESH_VISBUFFER_FRAG,
+    WGSL_VIRTUAL_MESH_RESOLVE_VERT,
+    WGSL_VIRTUAL_MESH_RESOLVE_FRAG,
   ]) {
     assert.ok(typeof s === 'string' && s.includes('@'));
   }
-
   const { THREE, counts } = createMockThree();
   const scene = new THREE.Scene();
   const meshes = [];
@@ -133,23 +130,48 @@ test('TC-V080-02: FtNaniteWgslRegistry 四件套与 X-Ray 连续 6 档 LOD 彩�
     const t = m.material.uniforms.uXRayTint.value;
     return `${t.x.toFixed(2)},${t.y.toFixed(2)},${t.z.toFixed(2)}`;
   }));
-  assert.equal(tints.size, 6, 'LOD0~LOD5 必须映射为 6 种互不相同的连续微 LOD 彩虹热力色');
+  assert.equal(tints.size, 6);
   xray.dispose();
   meshes.forEach((m) => m.dispose());
   assert.equal(counts().matDelta, 0);
 });
 
-test('TC-V080-03: v0.8.0.0 全仓版本对齐 + 新增/改动文件规模与 0 空 catch', () => {
+test('TC-V080-03: createOneSecondFpsMeter 严格按 1 秒窗口累加真实帧数并精确输出帧/GPU min·avg·max', () => {
+  const meter = createOneSecondFpsMeter({ windowMs: 1000 });
+  // 首帧初始化 t=1000ms，随后注入 100 帧（98 帧 10ms + 1 帧 4ms 最小 + 1 帧 16ms 最大 = 恰好 1000ms）
+  assert.equal(meter.tick(1000, 0.5), null);
+  let t = 1000;
+  let report = null;
+  for (let i = 0; i < 100; i += 1) {
+    const dt = i === 10 ? 4 : i === 50 ? 16 : 10;
+    const gpu = i === 10 ? 0.2 : i === 50 ? 1.8 : 0.6;
+    t += dt;
+    const r = meter.tick(t, gpu);
+    if (r) report = r;
+  }
+  assert.ok(report && report.ready);
+  assert.equal(report.framesInWindow, 100);
+  assert.equal(report.fps, 100);
+  assert.equal(report.frameMinMs, 4);
+  assert.equal(report.frameAvgMs, 10);
+  assert.equal(report.frameMaxMs, 16);
+  assert.equal(report.gpuMinMs, 0.2);
+  assert.equal(report.gpuMaxMs, 1.8);
+});
+
+test('TC-V080-04: v0.8.1.0 全仓版本对齐 + 新增/改动文件规模与 0 空 catch', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.8.0.0');
-  assert.equal(PIPELINE_VERSION, '0.8.0.0');
-  assert.equal(FT_GRAPHICS_VERSION, '0.8.0.0');
+  assert.equal(pkg.version, '0.8.1.0');
+  assert.equal(PIPELINE_VERSION, '0.8.1.0');
+  assert.equal(FT_GRAPHICS_VERSION, '0.8.1.0');
 
   const caps = [
+    ['profiler/OneSecondFpsMeter.js', 100],
+    ['profiler/UncappedGpuBenchmark.js', 360],
     ['rendering/meshlet/FtNaniteWgslRegistry.js', 40],
     ['rendering/pipeline/SceneRenderTrackDispatcher.js', 220],
     ['rendering/common/SceneXRayViewModeController.js', 280],
-    ['examples/showcase-catalog.js', 340],
+    ['examples/showcase-catalog.js', 360],
   ];
   for (const [rel, cap] of caps) {
     const txt = fs.readFileSync(path.join(ENGINE_ROOT, rel), 'utf8');
