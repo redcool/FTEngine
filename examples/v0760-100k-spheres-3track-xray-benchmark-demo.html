@@ -22,8 +22,8 @@
     }
     #stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
     #hud {
-      position: fixed; top: 12px; left: 12px; width: 446px; max-width: calc(100vw - 24px);
-      max-height: calc(100vh - 24px); overflow-y: auto;
+      position: fixed; top: 12px; left: 12px; width: 458px; max-width: calc(100vw - 24px);
+      max-height: calc(100vh - 24px); overflow-y: auto; overflow-x: hidden;
       padding: 12px 14px; border-radius: 10px;
       background: rgba(10, 16, 29, 0.90); border: 1px solid rgba(56, 189, 248, 0.45);
       backdrop-filter: blur(8px); font-size: 12px; line-height: 1.45; z-index: 20;
@@ -37,10 +37,11 @@
       padding: 2px 7px; border-radius: 999px;
       background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.48); color: #34d399;
     }
-    .ctrl-row { display: grid; grid-template-columns: 106px 1fr; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .ctrl-row { display: grid; grid-template-columns: 102px minmax(0, 1fr); align-items: center; gap: 8px; margin-bottom: 6px; }
     .ctrl-row label { font-size: 11.5px; color: #cbd5e1; font-weight: 600; }
     select, button {
-      border-radius: 6px; padding: 5px 8px; font-size: 11.5px;
+      max-width: 100%; min-width: 0;
+      border-radius: 6px; padding: 5px 8px; font-size: 11.4px;
       border: 1px solid rgba(56, 189, 248, 0.45); background: #0d172a; color: #f8fafc;
     }
     button { cursor: pointer; }
@@ -72,7 +73,7 @@
 <body>
   <canvas id="stage"></canvas>
   <div id="hud">
-    <h1><span>100K 废土废墟三轨压测 + 全局 X-Ray 透视</span><span class="pill">v0.8.1.0</span></h1>
+    <h1><span>100K 废土废墟三轨压测 + 全局 X-Ray 透视</span><span class="pill">v0.8.2.0</span></h1>
 
     <div class="ctrl-row">
       <label for="sel-track">渲染轨道切换</label>
@@ -107,11 +108,11 @@
       <div class="stat"><span class="k">1 秒累计上屏 FPS (每 1s 刷新)</span><span class="v" id="st-fps">采样 1s 中...</span></div>
       <div class="stat"><span class="k">帧耗时 min / avg / max (ms)</span><span class="v" id="st-gpu">--</span></div>
       <div class="stat"><span class="k">DrawCalls / 渲染三角面</span><span class="v" id="st-dc">--</span></div>
-      <div class="stat"><span class="k">活跃球体 / 可见 / 剔除率</span><span class="v" id="st-vis">--</span></div>
+      <div class="stat"><span class="k">活跃废墟 / 可见 / 剔除率</span><span class="v" id="st-vis">--</span></div>
     </div>
 
     <div class="warn" id="st-note">
-      诚实说明：当前「Meshlet」轨为 Wave 1 单层 64-Tri 莫顿分簇+视锥/背面锥剔除；Wave 2 将接入 Rust 离线 Baker + Cluster DAG 连续微 LOD + WebGPU Visibility Buffer 真正对标 webgpu-virtual-mesh！
+      全部三轨（VirtualMesh / FT-Instance / 逐物体）100% 消费同一套真 QEM Cluster DAG 烘焙器（@ft/common/virtual-mesh），WebGL2 100K 轨内置 15% 误差滞回防翻跳！
     </div>
 
     <div class="btns">
@@ -138,7 +139,12 @@
       SCENE_RENDER_TRACKS,
       createSceneRenderTrackDispatcher,
     } from '../rendering/pipeline/SceneRenderTrackDispatcher.js';
-    import { encodeMultiLodMeshesToFtvm, createThreeVirtualMeshRenderer } from '@ft/common/virtual-mesh/index.js';
+    import {
+      buildVirtualMeshDagToFtvm,
+      extractLodMeshFromFtvm,
+      parseFtvmHeaderAndTables,
+      createThreeVirtualMeshRenderer,
+    } from '@ft/common/virtual-mesh/index.js';
     import { createGpuTimerQueryRing } from '../profiler/GpuTimerQueryRing.js';
     import { readGpuRendererName, runPresentedRafBenchmarkAsync } from '../profiler/UncappedGpuBenchmark.js';
     import { createOneSecondFpsMeter } from '../profiler/OneSecondFpsMeter.js';
@@ -164,9 +170,9 @@
     const shCtrl = createDiurnalAndInteriorShController();
     writeShCoeffsToVec3Array16(shCtrl.evaluateInto(11.5, 0.0).sh16, sharedSh.uFtShCoeffs.value);
 
-    // 雕凿废土石柱/废墟高模（与 v0810 VirtualMesh 同款真实轮廓，4 档连续 DAG：768 → 256 → 96 → 32 面，100K 规模 = 7,680 万源面！）
-    function buildSculptedRuinGeo(segs, rings) {
-      const g = new THREE.SphereGeometry(0.62, segs, rings);
+    // 单份高模雕凿废土石柱（864 面）→ 唯一入口真 QEM Cluster DAG 烘焙器生成 5 级连续 .ftvm v2，三轨全部同源消费（零假重采样跳变！）
+    function buildSculptedRuinHighPoly() {
+      const g = new THREE.SphereGeometry(0.62, 24, 18); // 864 tris
       const p = g.attributes.position;
       for (let i = 0; i < p.count; i += 1) {
         const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
@@ -177,24 +183,25 @@
         const r = 0.62 * (1 + 0.26 * n1 + n2);
         p.setXYZ(i, nx * r, (ny * r * 1.48) + 0.55, nz * r);
       }
-      g.computeVertexNormals();
+      const res = { positions: new Float32Array(g.attributes.position.array), indices: new Uint32Array(g.index.array) };
+      g.dispose();
+      return res;
+    }
+    const ruinHp = buildSculptedRuinHighPoly();
+    const sphereFtvgBytes = buildVirtualMeshDagToFtvm({ positions: ruinHp.positions, indices: ruinHp.indices, pageBudgetBytes: 65536 });
+    const ruinDagMaxLod = parseFtvmHeaderAndTables(sphereFtvgBytes).header.maxLodLevel;
+    function ftvmLodToThreeGeo(lod) {
+      const m = extractLodMeshFromFtvm(sphereFtvgBytes, Math.min(lod, ruinDagMaxLod));
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(m.positions, 3));
+      g.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3));
+      g.setAttribute('aClusterId', new THREE.BufferAttribute(m.clusterIds, 1));
+      g.setIndex(new THREE.BufferAttribute(m.indices, 1));
       return g;
     }
-    const geoLod0 = buildSculptedRuinGeo(24, 16); // 768 tris
-    const geoLod1 = buildSculptedRuinGeo(14, 10); // 256 tris
-    const geoLod2 = buildSculptedRuinGeo(8, 6);   // 96 tris
-    const geoLod3 = buildSculptedRuinGeo(5, 4);   // 32 tris
-    const sphereFtvgBytes = encodeMultiLodMeshesToFtvm({
-      lodMeshes: [
-        { positions: geoLod0.attributes.position.array, indices: geoLod0.index.array, error: 0 },
-        { positions: geoLod1.attributes.position.array, indices: geoLod1.index.array, error: 0.045 },
-        { positions: geoLod2.attributes.position.array, indices: geoLod2.index.array, error: 0.14 },
-        { positions: geoLod3.attributes.position.array, indices: geoLod3.index.array, error: 0.34 },
-      ],
-      pageBudgetBytes: 65536,
-      maxTrisPerCluster: 128,
-    });
-    geoLod3.dispose();
+    const geoLod0 = ftvmLodToThreeGeo(0);
+    const geoLod1 = ftvmLodToThreeGeo(Math.min(2, ruinDagMaxLod));
+    const geoLod2 = ftvmLodToThreeGeo(Math.min(4, ruinDagMaxLod));
 
     // 零宏 6 变体独立 FT_PBR（不透明 0-discard 保 Early-Z；三轨在 Lit 模式下严格共享相同反照率/粗糙度/金属度，保证视觉 1:1 同景一致；LOD 档位区别请切 X-Ray → lod）
     const sharedPbrOpts = {
@@ -252,12 +259,12 @@
     // Wave 2 真 FT-Nanite 轨后端（零拷贝直引 @ft/common/ft-nanite：4 档连续误差 Cluster DAG + 64-Tri 莫顿分簇 + 视锥/背面锥剔除）
     const meshletBackend = createThreeVirtualMeshRenderer({
       THREE, scene,
-      ftvgBuffer: sphereFtvgBytes,
+      ftvmBuffer: sphereFtvgBytes,
       material: matInstLod0.material,
       maxInstances: MAX_SPHERES,
       cullDistance: 360,
       errorThresholdPx: 1.5,
-      name: 'FT_NaniteWave2Track',
+      name: 'FT_VirtualMeshDagTrack',
     });
     meshletBackend.setVisible(false);
     const dispatcher = createSceneRenderTrackDispatcher({
@@ -287,7 +294,7 @@
         if (track === 'ft_instance') {
           noteEl.textContent = `X-Ray LOD 视图（FT-Instance）：已启用真 3 档离散 LOD 滞回（近绿 LOD0 <65m / 中黄 LOD1 65~155m / 远红 LOD2 >155m）。`;
         } else if (track === 'ft_nanite') {
-          noteEl.textContent = `X-Ray LOD 视图（VirtualMesh）：已启用真 4 档连续屏幕误差 Cluster DAG（LOD0 绿 → LOD1 黄 → LOD2 红 → LOD3 青）！更多 5,120 万面 9 档 Rust 烘焙与真 WebGPU VisBuffer 请看 Demo #71/#72。`;
+          noteEl.textContent = `X-Ray LOD 视图（VirtualMesh）：已启用真 QEM Cluster DAG（${ruinDagMaxLod + 1} 级连续屏幕误差 + 15% 滞回，LOD0 绿 → LOD1 黄 → LOD2 红 → LOD3 青）！`;
         } else {
           noteEl.textContent = `X-Ray LOD 视图（逐物体）：逐物体保底轨道故意不启用 LOD（全部 LOD0 绿），用于对照无减面满负载基线。`;
         }
@@ -303,7 +310,7 @@
       if (track === 'single_object' && effectiveCount < requested) {
         noteEl.textContent = `防卡死保护：逐物体模式当前渲染前景最近 ${effectiveCount.toLocaleString()} / ${requested.toLocaleString()} 个独立 Mesh（前景布局与材质和另两轨完全一致，仅省略最远外环；切到 10,000 规模或解除保护可 100% 满景硬比）！`;
       } else if (track === 'ft_nanite') {
-        noteEl.textContent = `VirtualMesh（@ft/common/virtual-mesh）：4 档连续误差 Cluster DAG + 128-Tri 莫顿簇 + 视锥/背面法线锥剔除，100K 远景自动折叠为极简根簇！`;
+        noteEl.textContent = `VirtualMesh（@ft/common/virtual-mesh）：${ruinDagMaxLod + 1} 级真 QEM Cluster DAG + 15% 滞回 + 背面法线锥，三轨全部同源消费 Cluster DAG 烘焙器，零假重采样跳变！`;
       } else if (track === 'ft_instance') {
         noteEl.textContent = `FT-Instance（@ft/common/ft-instance）：零 GC SoA 批裁剪 + 3 档 LOD 滞回，100,000 球体仅 3 DrawCalls！`;
       } else {

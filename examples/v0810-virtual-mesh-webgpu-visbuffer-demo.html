@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
   <link rel="icon" href="data:," />
-  <title>FTEngine v0.8.1.0 · 真 WebGPU VirtualMesh（64 独特 Houdini 废墟资产 · 2-DC 硬件 Visibility Buffer vs FT-Instance）</title>
+  <title>FTEngine v0.8.2.0 · 真 QEM Cluster DAG VirtualMesh（WebGPU 2-DC VisBuffer + WebGL2 真逐簇 DAG 零跳变同源）</title>
   <script type="importmap">
     {
       "imports": {
@@ -22,51 +22,53 @@
     }
     canvas.stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
     #hud {
-      position: fixed; top: 12px; left: 12px; width: 492px; max-width: calc(100vw - 24px);
-      max-height: calc(100vh - 24px); overflow-y: auto;
+      position: fixed; top: 12px; left: 12px; width: 510px; max-width: calc(100vw - 24px);
+      max-height: calc(100vh - 24px); overflow-y: auto; overflow-x: hidden;
       padding: 12px 14px; border-radius: 10px;
       background: rgba(9, 15, 28, 0.92); border: 1px solid rgba(56, 189, 248, 0.45);
       backdrop-filter: blur(8px); font-size: 12px; line-height: 1.45; z-index: 20;
     }
     #hud h1 {
-      margin: 0 0 8px; font-size: 13.8px; color: #38bdf8;
+      margin: 0 0 8px; font-size: 13.6px; color: #38bdf8;
       display: flex; justify-content: space-between; align-items: center; gap: 8px;
     }
     .pill {
       font-family: ui-monospace, Consolas, monospace; font-size: 10.5px;
-      padding: 2px 7px; border-radius: 999px;
+      padding: 2px 7px; border-radius: 999px; flex-shrink: 0;
       background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.48); color: #34d399;
     }
-    .ctrl-row { display: grid; grid-template-columns: 112px 1fr; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .ctrl-row { display: grid; grid-template-columns: 102px minmax(0, 1fr); align-items: center; gap: 8px; margin-bottom: 6px; }
     .ctrl-row label { font-size: 11.5px; color: #cbd5e1; font-weight: 600; }
     select, button, input[type="range"] {
-      border-radius: 6px; padding: 5px 8px; font-size: 11.5px;
+      width: 100%; max-width: 100%; min-width: 0;
+      border-radius: 6px; padding: 5px 8px; font-size: 11.3px;
       border: 1px solid rgba(56, 189, 248, 0.45); background: #0d172a; color: #f8fafc;
     }
     input[type="range"] { padding: 0; accent-color: #38bdf8; }
-    button { cursor: pointer; }
+    button { width: auto; cursor: pointer; }
     button:hover { background: rgba(30, 58, 138, 0.55); }
     button.primary { background: #0284c7; border-color: #38bdf8; font-weight: 600; }
+    button.active { background: #047857; border-color: #34d399; font-weight: 600; }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0; }
     .stat {
       background: rgba(15, 23, 42, 0.84); border: 1px solid rgba(148, 163, 184, 0.22);
-      border-radius: 6px; padding: 5px 8px;
+      border-radius: 6px; padding: 5px 8px; min-width: 0;
     }
     .stat .k { font-size: 10px; color: #94a3b8; display: block; }
-    .stat .v { font-family: ui-monospace, Consolas, monospace; font-size: 11.3px; color: #f8fafc; font-weight: 600; }
+    .stat .v { font-family: ui-monospace, Consolas, monospace; font-size: 11.2px; color: #f8fafc; font-weight: 600; word-break: break-word; }
     .note {
       margin: 6px 0; padding: 6px 8px; border-radius: 6px; font-size: 11px;
       background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.38); color: #a7f3d0;
     }
     .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
     table.cmp {
-      width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 10.6px;
-      font-family: ui-monospace, Consolas, monospace;
+      width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 10.5px;
+      font-family: ui-monospace, Consolas, monospace; table-layout: fixed;
     }
     table.cmp th, table.cmp td {
-      padding: 4px 5px; border-bottom: 1px solid rgba(148, 163, 184, 0.2); text-align: right;
+      padding: 4px 4px; border-bottom: 1px solid rgba(148, 163, 184, 0.2); text-align: right; overflow: hidden; text-overflow: ellipsis;
     }
-    table.cmp th:first-child, table.cmp td:first-child { text-align: left; }
+    table.cmp th:first-child, table.cmp td:first-child { text-align: left; width: 32%; }
     table.cmp th { color: #93c5fd; font-weight: 600; }
   </style>
 </head>
@@ -75,29 +77,30 @@
   <canvas id="stage-webgl" class="stage" style="display:none;"></canvas>
 
   <div id="hud">
-    <h1><span>真 WebGPU VirtualMesh · Houdini 多独特资产压测</span><span class="pill">v0.8.1.0</span></h1>
+    <h1><span>真 QEM Cluster DAG VirtualMesh · 零跳变实测</span><span class="pill">v0.8.2.0</span></h1>
 
     <div class="ctrl-row">
       <label for="sel-track">渲染轨道切换</label>
       <select id="sel-track">
-        <option value="virtual_mesh_webgpu" selected>VirtualMesh（真 WebGPU Compute + 1-DC drawIndirect VisBuffer）</option>
-        <option value="ft_instance_multi">FT-Instance（64 独特资产 × 3 LOD = 192 DC + CPU 裁剪）</option>
-        <option value="single_object_multi">逐个物体（1,280 独立高模建筑 Mesh = 1,280 DC）</option>
+        <option value="virtual_mesh_webgpu" selected>VirtualMesh WebGPU（真逐簇 DAG + 2-DC VisBuffer）</option>
+        <option value="virtual_mesh_webgl2">VirtualMesh WebGL2（同源真逐簇 Cluster DAG 保底）</option>
+        <option value="ft_instance_multi">FT-Instance（64 资产 × 3 档 · 同源 QEM DAG 导出）</option>
+        <option value="single_object_multi">逐个物体（1,280 独立高模 · 1,280 DC）</option>
       </select>
     </div>
     <div class="ctrl-row">
       <label for="rng-err">屏幕误差阈值</label>
-      <div style="display:flex;align-items:center;gap:8px;">
-        <input id="rng-err" type="range" min="0.5" max="8.0" step="0.25" value="1.5" style="flex:1;" />
-        <span id="lbl-err" style="font-family:ui-monospace,Consolas,monospace;width:44px;text-align:right;">1.50px</span>
+      <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+        <input id="rng-err" type="range" min="0.5" max="6.0" step="0.25" value="1.0" style="flex:1;" />
+        <span id="lbl-err" style="font-family:ui-monospace,Consolas,monospace;width:44px;text-align:right;flex-shrink:0;">1.00px</span>
       </div>
     </div>
     <div class="ctrl-row">
       <label for="sel-xray">X-Ray 透视模式</label>
       <select id="sel-xray">
-        <option value="lit" selected>正常物理光照 (Lit PBR)</option>
-        <option value="meshlet">VirtualMesh 128-Tri 簇马赛克（GPU 零闪烁）</option>
-        <option value="lod">连续微 LOD 彩虹热力色 (LOD0 绿→黄→红→青)</option>
+        <option value="lit" selected>正常物理光照 (Lit PBR · 推拉零跳变)</option>
+        <option value="lod">连续微 LOD 彩虹热力 (近绿 LOD0→黄→红→青)</option>
+        <option value="meshlet">VirtualMesh 128-Tri 簇马赛克（零闪烁）</option>
         <option value="normals">世界空间法线 (World Normals)</option>
       </select>
     </div>
@@ -106,21 +109,22 @@
       <div class="stat"><span class="k">1 秒累计 FPS（每满 1.0s 刷新）</span><span class="v" id="st-fps">首秒采样中...</span></div>
       <div class="stat"><span class="k">帧耗时 min / avg / max (ms)</span><span class="v" id="st-ms">--</span></div>
       <div class="stat"><span class="k">渲染后端 / DrawCalls</span><span class="v" id="st-dc">--</span></div>
-      <div class="stat"><span class="k">64 独特资产 · 1,280 建筑源面 / 可见簇</span><span class="v" id="st-clu">--</span></div>
+      <div class="stat"><span class="k">真 QEM DAG · 1,280 建筑源面 / 可见簇</span><span class="v" id="st-clu">--</span></div>
     </div>
 
     <div class="note" id="st-note">
-      正在构建 64 种互不相同的 Houdini 风格高模建筑/废墟（分布于 4×4 共 16 个 64m 增量分块，总计 64 种独特蓝图 × 20 处 = 1,280 座建筑）...
+      全部 64 种独特废墟 + 近景 12m 英雄巨塔均由真边界锁定 QEM Cluster DAG 烘焙器统一生成（严格 selfLodSphere ⊆ parentLodSphere 零裂缝零跳变，WebGPU 与 WebGL2 完全同源）...
     </div>
 
     <div class="btns">
-      <button id="btn-bench" class="primary">⚡ 一键 1 秒窗口三轨公平实测</button>
+      <button id="btn-bench" class="primary">⚡ 一键 1s 四轨公平实测</button>
+      <button id="btn-zoom">🎥 推拉镜头验零跳变</button>
       <button id="btn-pause">⏸ 定帧对比</button>
     </div>
 
     <table class="cmp" id="cmp-table" style="display:none;">
       <thead>
-        <tr><th>轨道</th><th>1s FPS</th><th>min/avg/max ms</th><th>DrawCalls</th><th>后端</th></tr>
+        <tr><th>轨道</th><th>1s FPS</th><th>min/avg/max ms</th><th>DC</th><th>后端</th></tr>
       </thead>
       <tbody id="cmp-body"></tbody>
     </table>
@@ -134,8 +138,11 @@
     import { createSceneXRayViewModeController } from '../rendering/common/SceneXRayViewModeController.js';
     import { createThreeFtInstanceRenderer } from '@ft/common/ft-instance/index.js';
     import {
-      encodeMultiLodMeshesToFtvm,
+      buildVirtualMeshDagToFtvm,
+      extractLodMeshFromFtvm,
+      parseFtvmHeaderAndTables,
       createWebGpuVirtualMeshRenderer,
+      createThreeVirtualMeshRenderer,
     } from '@ft/common/virtual-mesh/index.js';
     import { createOneSecondFpsMeter } from '../profiler/OneSecondFpsMeter.js';
 
@@ -149,18 +156,19 @@
     syncCanvasSizes();
 
     const camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.5, 420);
-    camera.position.set(0, 32, 86);
-    camera.lookAt(0, 4, -18);
+    camera.position.set(0, 14, 40);
+    camera.lookAt(0, 5, 0);
 
-    // 1. 生成 64 种互不相同的 Houdini 风格程序化高模废墟/巨石/堡垒（每资产 4 档 Cluster DAG：2,048 → 512 → 160 → 48 面）
+    // 1. 生成 64 种独特高模废墟（0 号为前景 12m 巨型英雄废墟塔 2,016 面，其余 63 种为 640 面雕凿废墟）
+    //    —— 全部统一通过真 Garland-Heckbert 边界锁定 QEM Cluster DAG 烘焙器生成 .ftvm v2（严禁假多细分重采样！）
     const UNIQUE_ASSETS = 64;
-    const INSTANCES_PER_ASSET = 20; // 64 * 20 = 1,280 座建筑（分布在 4x4 64m 块 = 256m x 256m）
-    function makeUniqueHoudiniMesh(seed, segs, rings) {
+    const INSTANCES_PER_ASSET = 20;
+    function makeUniqueHoudiniHighPoly(seed, segs, rings) {
       const g = new THREE.SphereGeometry(1.15, segs, rings);
       const p = g.attributes.position;
-      const fA = 2.5 + (seed % 7) * 0.65;
-      const fB = 4.0 + ((seed * 3) % 9) * 0.55;
-      const stretchY = 0.85 + ((seed * 5) % 11) * 0.14;
+      const fA = 2.6 + (seed % 7) * 0.6;
+      const fB = 4.0 + ((seed * 3) % 9) * 0.5;
+      const stretchY = seed === 0 ? 2.15 : (0.95 + ((seed * 5) % 11) * 0.13);
       const terrace = 2 + (seed % 4);
       for (let i = 0; i < p.count; i += 1) {
         const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
@@ -168,62 +176,76 @@
         const nx = x / l, ny = y / l, nz = z / l;
         const n1 = Math.sin(nx * fA + seed) * Math.cos(nz * fB - seed * 0.7);
         const n2 = Math.cos(ny * terrace * 3.14 + seed) * 0.22;
-        const r = 1.15 * (1 + 0.26 * n1 + n2);
-        p.setXYZ(i, nx * r, (ny * r * stretchY) + 0.9, nz * r);
+        const r = 1.15 * (1 + 0.24 * n1 + n2);
+        p.setXYZ(i, nx * r, (ny * r * stretchY) + (seed === 0 ? 2.4 : 0.9), nz * r);
       }
-      g.computeVertexNormals();
-      return g;
+      return { positions: new Float32Array(g.attributes.position.array), indices: new Uint32Array(g.index.array) };
     }
 
+    function ftvmLodToThreeGeo(ftvmBytes, lodLevel) {
+      const m = extractLodMeshFromFtvm(ftvmBytes, lodLevel);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(m.positions, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3));
+      geo.setAttribute('aClusterId', new THREE.BufferAttribute(m.clusterIds, 1));
+      geo.setIndex(new THREE.BufferAttribute(m.indices, 1));
+      return geo;
+    }
+
+    const bakeT0 = performance.now();
     const ftvmBuffers = [];
     const threeAssetGeos = [];
+    let heroDagMaxLod = 0;
     for (let a = 0; a < UNIQUE_ASSETS; a += 1) {
-      const g0 = makeUniqueHoudiniMesh(a + 1, 32, 32); // 2,048 tris
-      const g1 = makeUniqueHoudiniMesh(a + 1, 16, 16); // 512 tris
-      const g2 = makeUniqueHoudiniMesh(a + 1, 10, 8);  // 160 tris
-      const g3 = makeUniqueHoudiniMesh(a + 1, 6, 4);   // 48 tris
-      ftvmBuffers.push(encodeMultiLodMeshesToFtvm({
-        lodMeshes: [
-          { positions: g0.attributes.position.array, indices: g0.index.array, error: 0 },
-          { positions: g1.attributes.position.array, indices: g1.index.array, error: 0.045 },
-          { positions: g2.attributes.position.array, indices: g2.index.array, error: 0.14 },
-          { positions: g3.attributes.position.array, indices: g3.index.array, error: 0.36 },
-        ],
-        pageBudgetBytes: 65536,
-        maxTrisPerCluster: 128,
-      }));
-      threeAssetGeos.push([g0, g1, g2]);
-      g3.dispose();
+      const hp = a === 0 ? makeUniqueHoudiniHighPoly(0, 36, 28) : makeUniqueHoudiniHighPoly(a, 20, 16);
+      const ftvm = buildVirtualMeshDagToFtvm({ positions: hp.positions, indices: hp.indices, pageBudgetBytes: 65536 });
+      const parsed = parseFtvmHeaderAndTables(ftvm);
+      if (a === 0) heroDagMaxLod = parsed.header.maxLodLevel;
+      ftvmBuffers.push(ftvm);
+      // 所有非 VirtualMesh 轨道（FT-Instance / Single Object）也 100% 消费同一 Cluster DAG 烘焙器产出的 QEM LOD！
+      const maxL = parsed.header.maxLodLevel;
+      threeAssetGeos.push([
+        ftvmLodToThreeGeo(ftvm, 0),
+        ftvmLodToThreeGeo(ftvm, Math.min(2, maxL)),
+        ftvmLodToThreeGeo(ftvm, Math.min(4, maxL)),
+      ]);
     }
+    const bakeMs = (performance.now() - bakeT0).toFixed(0);
 
-    // 在 256m × 256m（4×4 个 64m 块）上径向排布 1,280 座建筑（64 种独特模型各 20 处）
+    // 排布 1,280 座建筑（0 号实例为正中 12m 高巨型英雄废墟塔，便于近距推拉亲眼观察同一栋建筑的逐簇 DAG 过渡！）
     const sceneInstances = [];
+    sceneInstances.push({ assetIndex: 0, chunkId: 0, x: 0, y: 0, z: 6, scale: 2.8, rotY: 0.35, radius: 7.5 });
     const gridCols = 40;
-    for (let i = 0; i < UNIQUE_ASSETS * INSTANCES_PER_ASSET; i += 1) {
+    for (let i = 1; i < UNIQUE_ASSETS * INSTANCES_PER_ASSET; i += 1) {
       const gx = (i % gridCols) - gridCols * 0.5;
       const gz = Math.floor(i / gridCols) - 16;
-      const x = gx * 6.2 + ((i % 3) - 1) * 1.1;
-      const z = gz * 6.2 + (((i * 7) % 3) - 1) * 1.1;
+      const x = gx * 6.4 + ((i % 3) - 1) * 1.1;
+      const z = gz * 6.4 + (((i * 7) % 3) - 1) * 1.1;
+      if (Math.hypot(x, z - 6) < 9.5) continue; // 给前景英雄塔留出开阔观察广场
       const cx = Math.floor(x / 64), cz = Math.floor(z / 64);
       sceneInstances.push({
-        assetIndex: i % UNIQUE_ASSETS,
+        assetIndex: 1 + (i % (UNIQUE_ASSETS - 1)),
         chunkId: ((cx + 8) & 15) * 16 + ((cz + 8) & 15),
         x, y: 0, z,
-        scale: 0.9 + ((i * 5) % 6) * 0.16,
-        radius: 1.9,
+        scale: 0.95 + ((i * 5) % 6) * 0.16,
+        rotY: ((i * 1.6180339) % (Math.PI * 2)),
+        radius: 2.0,
       });
     }
-    sceneInstances.sort((a, b) => (a.x * a.x + (a.z - 12) * (a.z - 12)) - (b.x * b.x + (b.z - 12) * (b.z - 12)));
+    const heroInst = sceneInstances[0];
+    const restInst = sceneInstances.slice(1).sort((a, b) => (a.x * a.x + (a.z - 6) * (a.z - 6)) - (b.x * b.x + (b.z - 6) * (b.z - 6)));
+    sceneInstances.length = 0;
+    sceneInstances.push(heroInst, ...restInst);
 
-    // 2. 初始化真原生 WebGPU VirtualMesh 管线（Compute + 1-DC drawIndirect VisBuffer + 全屏 Resolve）
+    // 2. 初始化真原生 WebGPU VirtualMesh 管线（严格 selfLodSphere/parentLodSphere 零裂缝 Compute + 2-DC VisBuffer）
     const webgpuVm = await createWebGpuVirtualMeshRenderer({
       canvas: wgpuCanvas,
       ftvmBuffers,
       instances: sceneInstances,
-      errorThresholdPx: 1.5,
+      errorThresholdPx: 1.0,
     });
 
-    // 3. 初始化 Three.js WebGL2 对照管线（FT-Instance 64×3=192 DC + Single Object 1,280 DC）
+    // 3. 初始化 Three.js WebGL2 对照管线（同源真逐簇 WebGL2 VirtualMesh + FT-Instance + Single Object）
     const wglRenderer = new THREE.WebGLRenderer({ canvas: wglCanvas, antialias: false, powerPreference: 'high-performance' });
     wglRenderer.setPixelRatio(1);
     wglRenderer.setSize(window.innerWidth, window.innerHeight, false);
@@ -236,22 +258,46 @@
     const pbrInst = createStandaloneFtPbrMaterial({ THREE, vertexDriver: 'instanced', alphaMode: 'opaque', sharedAmbientShUniforms: sharedSh, color: 0x9aa9bc, roughness: 0.45, metalness: 0.32 });
     const pbrStatic = createStandaloneFtPbrMaterial({ THREE, vertexDriver: 'static', alphaMode: 'opaque', sharedAmbientShUniforms: sharedSh, color: 0x9aa9bc, roughness: 0.45, metalness: 0.32 });
 
+    // WebGL2 真逐簇 Cluster DAG 轨（每资产共享同一 .ftvm v2，前景英雄塔 + 63 资产全走真逐簇切割！）
+    const wglVmGroup = new THREE.Group();
+    wglVmGroup.visible = false;
+    wglScene.add(wglVmGroup);
+    const wglVmRenderers = [];
+    for (let a = 0; a < UNIQUE_ASSETS; a += 1) {
+      const list = sceneInstances.filter((it) => it.assetIndex === a);
+      if (!list.length) continue;
+      const r = createThreeVirtualMeshRenderer({
+        THREE, scene: wglVmGroup,
+        ftvmBuffer: ftvmBuffers[a],
+        material: pbrInst.material,
+        maxInstances: Math.max(4, list.length),
+        cullDistance: 360,
+        errorThresholdPx: 1.0,
+        selectionMode: 'per_cluster',
+        name: `WGL_VM_Asset_${a}`,
+      });
+      r.syncInstances(list);
+      wglVmRenderers.push(r);
+    }
+
     const ftInstanceGroup = new THREE.Group();
     ftInstanceGroup.visible = false;
     wglScene.add(ftInstanceGroup);
     const ftInstanceRenderers = [];
     for (let a = 0; a < UNIQUE_ASSETS; a += 1) {
+      const list = sceneInstances.filter((it) => it.assetIndex === a);
+      if (!list.length) continue;
       const r = createThreeFtInstanceRenderer({
         THREE, scene: ftInstanceGroup,
         geometries: threeAssetGeos[a],
         materials: [pbrInst.material, pbrInst.material, pbrInst.material],
-        maxInstances: INSTANCES_PER_ASSET + 2,
+        maxInstances: list.length + 2,
         lod0Distance: 55, lod1Distance: 130, cullDistance: 360,
         name: `FT_InstAsset_${a}`,
       });
-      let slot = 0;
-      for (const it of sceneInstances) {
-        if (it.assetIndex === a) r.kernel.setInstanceTrs(slot++, it.x, it.y, it.z, it.scale, it.radius);
+      for (let slot = 0; slot < list.length; slot += 1) {
+        const it = list[slot];
+        r.kernel.setInstanceTrs(slot, it.x, it.y, it.z, it.scale, it.radius, it.rotY || 0);
       }
       ftInstanceRenderers.push(r);
     }
@@ -262,6 +308,7 @@
     for (const it of sceneInstances) {
       const m = new THREE.Mesh(threeAssetGeos[it.assetIndex][0], pbrStatic.material);
       m.position.set(it.x, it.y, it.z);
+      m.rotation.y = it.rotY || 0;
       m.scale.setScalar(it.scale);
       m.userData = { ftLodTier: 0 };
       singleGroup.add(m);
@@ -269,18 +316,22 @@
 
     const xrayCtrl = createSceneXRayViewModeController({ THREE, scene: wglScene });
 
-    let activeTrack = webgpuVm.supported ? 'virtual_mesh_webgpu' : 'ft_instance_multi';
+    let activeTrack = webgpuVm.supported ? 'virtual_mesh_webgpu' : 'virtual_mesh_webgl2';
     document.getElementById('sel-track').value = activeTrack;
-    let orbitPaused = false, angle = 0.25, rafId = 0, running = true, lastTs = performance.now();
+    let orbitPaused = false, zoomSweepMode = false, angle = 0.25, zoomPhase = 0;
+    let manualCamDist = null;
+    let rafId = 0, running = true, lastTs = performance.now();
     const vpScratch = new THREE.Matrix4();
     const fpsMeter = createOneSecondFpsMeter({ windowMs: 1000 });
+    let lastWglVmMeshTotal = -1;
 
     function applyTrackUi() {
       const req = document.getElementById('sel-track').value;
-      activeTrack = (req === 'virtual_mesh_webgpu' && !webgpuVm.supported) ? 'ft_instance_multi' : req;
+      activeTrack = (req === 'virtual_mesh_webgpu' && !webgpuVm.supported) ? 'virtual_mesh_webgl2' : req;
       const isWgpu = activeTrack === 'virtual_mesh_webgpu';
       wgpuCanvas.style.display = isWgpu ? 'block' : 'none';
       wglCanvas.style.display = isWgpu ? 'none' : 'block';
+      wglVmGroup.visible = activeTrack === 'virtual_mesh_webgl2';
       ftInstanceGroup.visible = activeTrack === 'ft_instance_multi';
       singleGroup.visible = activeTrack === 'single_object_multi';
 
@@ -290,11 +341,13 @@
 
       const noteEl = document.getElementById('st-note');
       if (isWgpu) {
-        noteEl.textContent = `真原生 WebGPU 已激活！64 种独特 Houdini 废墟资产共 1,280 座建筑全部合入 1 张 GPU Megabuffer，每帧仅 1 次 Compute 选簇 + 1 次 drawIndirect 硬件 r32uint VisBuffer + 1 次全屏 Resolve（整景 2 DC，CPU 零实例循环！）。`;
+        noteEl.textContent = `真原生 WebGPU VirtualMesh（64 种资产真 QEM Cluster DAG 烘焙 ${bakeMs}ms · 英雄塔 ${heroDagMaxLod + 1} 级逐簇 DAG）：严格 selfLodSphere ⊆ parentLodSphere 零裂缝无跳变，整景仅 2 DC！点「推拉镜头」切 X-Ray LOD 可见同一巨塔绿→黄→红逐簇流动。`;
+      } else if (activeTrack === 'virtual_mesh_webgl2') {
+        noteEl.textContent = `WebGL2 真逐簇 Cluster DAG 保底轨：消费完全相同的 .ftvm v2 QEM Cluster DAG，每簇严格按 selfLodSphere/parentLodSphere 独立切割，WebGL2 一样零裂缝零跳变！`;
       } else if (activeTrack === 'ft_instance_multi') {
-        noteEl.textContent = `${webgpuVm.supported ? '' : '[当前环境无 WebGPU，已自动回退] '}FT-Instance 多独特资产对照：64 种独特资产无法跨模型合批，需要 64×3 = 192 个 InstancedMesh 通道与每帧 CPU 裁剪。`;
+        noteEl.textContent = `FT-Instance 对照：3 档 LOD 同样由 QEM Cluster DAG 烘焙器提取（extractLodMeshFromFtvm），64 种独特资产需 64×3 = 192 个 InstancedMesh。`;
       } else {
-        noteEl.textContent = `逐物体保底对照：1,280 座独立高模 THREE.Mesh，无减面无合批逐个提交。`;
+        noteEl.textContent = `逐物体保底对照：1,280 座独立高模 THREE.Mesh（LOD0 同样来自 QEM Cluster DAG 烘焙器）。`;
       }
       fpsMeter.reset(performance.now());
       document.getElementById('st-fps').textContent = '采样 1s 中...';
@@ -305,21 +358,39 @@
       const v = Number(ev.target.value);
       document.getElementById('lbl-err').textContent = `${v.toFixed(2)}px`;
       if (webgpuVm.supported) webgpuVm.setErrorThresholdPx(v);
+      for (let i = 0; i < wglVmRenderers.length; i += 1) wglVmRenderers[i].setErrorThresholdPx(v);
     });
     document.getElementById('sel-xray').addEventListener('change', (ev) => {
       const xm = ev.target.value;
       if (activeTrack === 'virtual_mesh_webgpu' && webgpuVm.supported) webgpuVm.setViewMode(xm);
       else xrayCtrl.setMode(xm);
     });
+    document.getElementById('btn-zoom').addEventListener('click', (ev) => {
+      zoomSweepMode = !zoomSweepMode;
+      manualCamDist = null;
+      ev.currentTarget.classList.toggle('active', zoomSweepMode);
+      ev.currentTarget.textContent = zoomSweepMode ? '⏹ 退出推拉测试' : '🎥 推拉镜头验零跳变';
+    });
     document.getElementById('btn-pause').addEventListener('click', (ev) => {
       orbitPaused = !orbitPaused;
-      ev.currentTarget.textContent = orbitPaused ? '▶ 继续环绕' : '⏸ 定帧对比';
+      ev.currentTarget.textContent = orbitPaused ? '▶ 继续运动' : '⏸ 定帧对比';
     });
 
     function renderOneFrame(dtSec) {
-      if (!orbitPaused) angle += dtSec * 0.22;
-      camera.position.set(Math.sin(angle) * 62, 32, 84 + Math.cos(angle) * 20);
-      camera.lookAt(0, 4, -18);
+      if (manualCamDist !== null) {
+        const d = manualCamDist;
+        camera.position.set(Math.sin(angle) * d * 0.25, 5.5 + d * 0.24, 6 + d);
+        camera.lookAt(0, 6.2, 6);
+      } else if (zoomSweepMode) {
+        if (!orbitPaused) zoomPhase += dtSec * 0.55;
+        const d = 13 + (0.5 - 0.5 * Math.cos(zoomPhase)) * 78; // 13m <-> 91m 丝滑推拉
+        camera.position.set(Math.sin(zoomPhase * 0.35) * 6, 5.5 + d * 0.22, 6 + d);
+        camera.lookAt(0, 6.2, 6);
+      } else {
+        if (!orbitPaused) angle += dtSec * 0.22;
+        camera.position.set(Math.sin(angle) * 44, 22, 6 + 52 + Math.cos(angle) * 18);
+        camera.lookAt(0, 5.5, 4);
+      }
       camera.updateMatrixWorld();
 
       if (activeTrack === 'virtual_mesh_webgpu' && webgpuVm.supported) {
@@ -336,7 +407,17 @@
       } else {
         pbrInst.syncCameraPosition(camera);
         pbrStatic.syncCameraPosition(camera);
-        if (activeTrack === 'ft_instance_multi') {
+        if (activeTrack === 'virtual_mesh_webgl2') {
+          let totalMeshes = 0;
+          for (let i = 0; i < wglVmRenderers.length; i += 1) {
+            wglVmRenderers[i].update(camera);
+            totalMeshes += wglVmRenderers[i].activeClusterMeshCount;
+          }
+          if (xrayCtrl.mode !== 'lit' && totalMeshes !== lastWglVmMeshTotal) {
+            lastWglVmMeshTotal = totalMeshes;
+            xrayCtrl.applyToScene(wglScene);
+          }
+        } else if (activeTrack === 'ft_instance_multi') {
           for (let i = 0; i < ftInstanceRenderers.length; i += 1) ftInstanceRenderers[i].update(camera);
         }
         wglRenderer.render(wglScene, camera);
@@ -360,13 +441,10 @@
 
     function startLoop() {
       if (rafId) return;
-      running = true;
-      lastTs = performance.now();
-      fpsMeter.reset(lastTs);
+      running = true; lastTs = performance.now(); fpsMeter.reset(lastTs);
       const tick = (ts) => {
         if (!running) { rafId = 0; return; }
-        const dtMs = Math.max(0.05, ts - lastTs);
-        lastTs = ts;
+        const dtMs = Math.max(0.05, ts - lastTs); lastTs = ts;
         renderOneFrame(Math.min(0.05, dtMs * 0.001));
         const rep = fpsMeter.tick(ts, 0);
         if (rep) updateHudFromReport(rep);
@@ -375,38 +453,24 @@
       rafId = requestAnimationFrame(tick);
     }
 
-    function stopLoop() {
-      running = false;
-      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
-    }
+    function stopLoop() { running = false; if (rafId) { cancelAnimationFrame(rafId); rafId = 0; } }
 
     async function measureOneSecondOnTrack(trackId, label) {
       document.getElementById('sel-track').value = trackId;
       applyTrackUi();
-      // 预热 8 帧
-      for (let w = 0; w < 8; w += 1) {
-        await new Promise((r) => requestAnimationFrame(r));
-        renderOneFrame(0.008);
-      }
+      for (let w = 0; w < 8; w += 1) { await new Promise((r) => requestAnimationFrame(r)); renderOneFrame(0.008); }
       const m = createOneSecondFpsMeter({ windowMs: 1000 });
       return new Promise((resolve) => {
-        let prev = performance.now();
-        m.reset(prev);
+        let prev = performance.now(); m.reset(prev);
         const step = (ts) => {
-          const dt = Math.min(0.05, Math.max(0.0005, (ts - prev) * 0.001));
-          prev = ts;
+          const dt = Math.min(0.05, Math.max(0.0005, (ts - prev) * 0.001)); prev = ts;
           renderOneFrame(dt);
           const rep = m.tick(ts, 0);
           if (rep) {
             const isWgpu = activeTrack === 'virtual_mesh_webgpu' && webgpuVm.supported;
             resolve({
-              track: activeTrack,
-              label,
-              fps: rep.fps,
-              framesInWindow: rep.framesInWindow,
-              minMs: rep.frameMinMs,
-              avgMs: rep.frameAvgMs,
-              maxMs: rep.frameMaxMs,
+              track: activeTrack, label, fps: rep.fps, framesInWindow: rep.framesInWindow,
+              minMs: rep.frameMinMs, avgMs: rep.frameAvgMs, maxMs: rep.frameMaxMs,
               drawCalls: isWgpu ? 2 : wglRenderer.info.render.calls,
               backend: isWgpu ? 'WebGPU VisBuf' : 'WebGL2',
             });
@@ -423,9 +487,8 @@
       const prev = document.getElementById('sel-track').value;
       const rows = [];
       try {
-        if (webgpuVm.supported) {
-          rows.push(await measureOneSecondOnTrack('virtual_mesh_webgpu', 'VirtualMesh (WebGPU)'));
-        }
+        if (webgpuVm.supported) rows.push(await measureOneSecondOnTrack('virtual_mesh_webgpu', 'VirtualMesh (WebGPU)'));
+        rows.push(await measureOneSecondOnTrack('virtual_mesh_webgl2', 'VirtualMesh (WebGL2)'));
         rows.push(await measureOneSecondOnTrack('ft_instance_multi', 'FT-Instance (64资产)'));
         rows.push(await measureOneSecondOnTrack('single_object_multi', '逐物体 (1,280 Mesh)'));
       } finally {
@@ -435,31 +498,37 @@
       }
       document.getElementById('cmp-table').style.display = 'table';
       document.getElementById('cmp-body').innerHTML = rows.map((r) => `
-        <tr>
-          <td>${r.label}</td>
-          <td style="color:#34d399;font-weight:700;">${r.fps}</td>
-          <td>${r.minMs}/${r.avgMs}/${r.maxMs}</td>
-          <td>${r.drawCalls}</td>
-          <td>${r.backend}</td>
-        </tr>`).join('');
+        <tr><td>${r.label}</td><td style="color:#34d399;font-weight:700;">${r.fps}</td><td>${r.minMs}/${r.avgMs}/${r.maxMs}</td><td>${r.drawCalls}</td><td>${r.backend}</td></tr>`).join('');
       return rows;
     }
 
     document.getElementById('btn-bench').addEventListener('click', runThreeTrackOneSecondBench);
-
     applyTrackUi();
     updateHudFromReport(null);
     startLoop();
 
     window.__v0810VmDemo = {
       webgpuSupported: webgpuVm.supported,
+      heroDagMaxLod,
+      bakeMs: Number(bakeMs),
       setTrack: (t) => { document.getElementById('sel-track').value = t; applyTrackUi(); },
       setXRay: (m) => {
         document.getElementById('sel-xray').value = m;
         if (activeTrack === 'virtual_mesh_webgpu' && webgpuVm.supported) webgpuVm.setViewMode(m);
         else xrayCtrl.setMode(m);
       },
-      setAngle: (a) => { orbitPaused = true; angle = Number(a) || 0; renderOneFrame(0); updateHudFromReport(fpsMeter.lastReport); },
+      setErrorPx: (px) => {
+        const v = Number(px) || 1.0;
+        document.getElementById('rng-err').value = String(v);
+        document.getElementById('lbl-err').textContent = `${v.toFixed(2)}px`;
+        if (webgpuVm.supported) webgpuVm.setErrorThresholdPx(v);
+        for (let i = 0; i < wglVmRenderers.length; i += 1) wglVmRenderers[i].setErrorThresholdPx(v);
+      },
+      setCamDist: (d, ang = 0.12) => {
+        orbitPaused = true; zoomSweepMode = false; manualCamDist = Number(d); angle = Number(ang);
+        renderOneFrame(0); updateHudFromReport(fpsMeter.lastReport);
+      },
+      setAngle: (a) => { orbitPaused = true; manualCamDist = null; angle = Number(a) || 0; renderOneFrame(0); updateHudFromReport(fpsMeter.lastReport); },
       runThreeTrackOneSecondBench,
       getState: () => ({
         activeTrack,

@@ -161,11 +161,11 @@ test('TC-V080-03: createOneSecondFpsMeter 严格按 1 秒窗口累加真实帧�
   assert.equal(report.gpuMaxMs, 1.8);
 });
 
-test('TC-V080-04: v0.8.1.0 全仓版本对齐 + 新增/改动文件规模与 0 空 catch', () => {
+test('TC-V080-04: v0.8.2.0 全仓版本对齐 + 新增/改动文件规模与 0 空 catch', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.8.1.0');
-  assert.equal(PIPELINE_VERSION, '0.8.1.0');
-  assert.equal(FT_GRAPHICS_VERSION, '0.8.1.0');
+  assert.equal(pkg.version, '0.8.2.0');
+  assert.equal(PIPELINE_VERSION, '0.8.2.0');
+  assert.equal(FT_GRAPHICS_VERSION, '0.8.2.0');
 
   const caps = [
     ['profiler/OneSecondFpsMeter.js', 100],

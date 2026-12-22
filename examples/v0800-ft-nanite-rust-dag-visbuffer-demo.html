@@ -155,7 +155,7 @@
     import { SCENE_RENDER_TRACKS, createSceneRenderTrackDispatcher } from '../rendering/pipeline/SceneRenderTrackDispatcher.js';
     import {
       parseFtvmHeaderAndTables as parseFtvgHeaderAndTables,
-      encodeMultiLodMeshesToFtvm as encodeMultiLodMeshesToFtvg,
+      buildVirtualMeshDagToFtvm,
       createVirtualMeshSoftwareRasterizer as createFtNaniteSoftwareRasterizer,
       createThreeVirtualMeshRenderer as createThreeFtNaniteRenderer,
     } from '@ft/common/virtual-mesh/index.js';
@@ -239,24 +239,11 @@
     }
 
     if (!ftvgPrefixOrFull) {
-      const geoL0 = geoLod0;
-      const geoL1 = buildDisplacedSphereGeo(36, 24);
-      const geoL2 = buildDisplacedSphereGeo(24, 16);
-      const geoL3 = buildDisplacedSphereGeo(14, 10);
-      const geoL4 = buildDisplacedSphereGeo(9, 6);
-      const geoL5 = buildDisplacedSphereGeo(6, 4);
-      ftvgPrefixOrFull = encodeMultiLodMeshesToFtvg({
-        lodMeshes: [
-          { positions: geoL0.attributes.position.array, indices: geoL0.index.array, error: 0 },
-          { positions: geoL1.attributes.position.array, indices: geoL1.index.array, error: 0.008 },
-          { positions: geoL2.attributes.position.array, indices: geoL2.index.array, error: 0.022 },
-          { positions: geoL3.attributes.position.array, indices: geoL3.index.array, error: 0.055 },
-          { positions: geoL4.attributes.position.array, indices: geoL4.index.array, error: 0.12 },
-          { positions: geoL5.attributes.position.array, indices: geoL5.index.array, error: 0.28 },
-        ],
+      ftvgPrefixOrFull = buildVirtualMeshDagToFtvm({
+        positions: geoLod0.attributes.position.array,
+        indices: geoLod0.index.array,
         pageBudgetBytes: 32768,
       });
-      [geoL1, geoL2, geoL3, geoL4, geoL5].forEach((g) => g.dispose());
     }
 
     // 径向前景优先生成 10,000 颗高模岩球坐标（每颗 5,120 面 => 5,120 万原始面！）
