@@ -17,26 +17,18 @@ if errorlevel 1 (
 )
 
 powershell -NoProfile -Command "try { $c = New-Object Net.Sockets.TcpClient('127.0.0.1', %PORT%); $c.Close(); exit 0 } catch { exit 1 }"
-if %errorlevel% equ 0 (
-  echo [信息] 本地服务已在端口 %PORT% 运行，正在打开大世界 Phase A~D 四个实机页面...
-  start "" "%URL_A%"
-  start "" "%URL_B%"
-  start "" "%URL_C%"
-  start "" "%URL_D%"
-  timeout /t 2 /nobreak >nul
-  exit /b 0
+if %errorlevel% neq 0 (
+  echo [信息] 正在后台启动 FTEngine 本地服务 (127.0.0.1:%PORT%)...
+  start "FTEngine DevServer (%PORT%)" /min node examples\dev-server.mjs
+  powershell -NoProfile -Command "for ($i=0; $i -lt 30; $i++) { try { $c = New-Object Net.Sockets.TcpClient('127.0.0.1', %PORT%); $c.Close(); exit 0 } catch { Start-Sleep -Milliseconds 200 } }; exit 1"
 )
 
 echo ========================================================
-echo   正在启动 FTEngine 服务并打开：大世界架构 Phase A~D 四大实机页面
-echo   Phase A: %URL_A%
-echo   Phase B: %URL_B%
-echo   Phase C: %URL_C%
-echo   Phase D: %URL_D%
+echo   FTEngine 大世界架构 Phase A~D 实机演示 (127.0.0.1:4181)
 echo ========================================================
-start "" cmd /c "timeout /t 1 /nobreak >nul & start "" "%URL_A%" & start "" "%URL_B%" & start "" "%URL_C%" & start "" "%URL_D%""
-node examples\dev-server.mjs
-if errorlevel 1 (
-  echo [错误] 服务异常退出。
-  pause
-)
+start "" "%URL_A%"
+start "" "%URL_B%"
+start "" "%URL_C%"
+start "" "%URL_D%"
+timeout /t 2 /nobreak >nul
+exit /b 0

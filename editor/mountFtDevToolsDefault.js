@@ -44,7 +44,7 @@ export function mountFtDevToolsDefault(options = {}) {
   let standaloneWinMgr = null;
 
   const statisticsOverlay = options.statisticsOverlay || createFtStatisticsOverlay({
-    title: options.statisticsTitle || 'FT Statistics · v0.7.6.1',
+    title: options.statisticsTitle || 'FT Statistics · v0.7.6.2',
     initialStatView: options.initialStatView || 'all',
     initialAutoCollapsed: options.initialAutoCollapsed ?? true,
     consoleRouter,
@@ -241,7 +241,7 @@ export function mountFtDevToolsDefault(options = {}) {
 
   if (winObj) {
     winObj.__ftEditor = Object.freeze({
-      version: '0.7.6.1',
+      version: '0.7.6.2',
       mode: unityWorkspace ? 'unity_workspace_editor_v2' : 'dev_resident_capsule_v2',
       toggle, setDrawerOpen,
       getDrawerOpen: () => drawerOpen,
@@ -272,7 +272,7 @@ export function mountFtDevToolsDefault(options = {}) {
         physicsWorld: options.physicsWorld || null, renderOnce: options.renderOnce || null,
         sceneName: options.sceneName || options.threeScene?.name || 'ActiveScene',
         port: options.mcpBridgePort, bridgeUrl: options.mcpBridgeUrl,
-        autoConnect: options.mcpAutoConnect, windowObj: winObj, locationObj, engineVersion: '0.7.6.1',
+        autoConnect: options.mcpAutoConnect, windowObj: winObj, locationObj, engineVersion: '0.7.6.2',
       })
     : null;
 

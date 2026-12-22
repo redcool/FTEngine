@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
   <link rel="icon" href="data:," />
-  <title>FTEngine v0.7.6.1 · 100K 球体三轨性能对比（逐物体 / FT-Instance / Meshlet）+ 全局 X-Ray 透视镜</title>
+  <title>FTEngine v0.7.6.2 · 100K 球体三轨性能对比（逐物体 / FT-Instance / Meshlet）+ 全局 X-Ray 透视镜</title>
   <script type="importmap">
     {
       "imports": {
@@ -72,7 +72,7 @@
 <body>
   <canvas id="stage"></canvas>
   <div id="hud">
-    <h1><span>100K 球体三轨压测 + 全局 X-Ray 透视</span><span class="pill">v0.7.6.1</span></h1>
+    <h1><span>100K 球体三轨压测 + 全局 X-Ray 透视</span><span class="pill">v0.7.6.2</span></h1>
 
     <div class="ctrl-row">
       <label for="sel-track">渲染轨道切换</label>
@@ -122,7 +122,7 @@
 
     <table class="cmp" id="cmp-table" style="display:none;">
       <thead>
-        <tr><th>渲染模式</th><th>规模</th><th>上屏FPS</th><th>帧ms</th><th>硅片ms</th><th>DC</th></tr>
+        <tr><th>渲染模式</th><th>规模</th><th>上屏FPS</th><th>帧ms</th><th>硅片ms</th><th>GPU等价FPS</th><th>DC</th></tr>
       </thead>
       <tbody id="cmp-body"></tbody>
     </table>
@@ -355,13 +355,30 @@
     let currentRequestedCount = 100000;
     let lastStats = null;
 
-    function rebuildSceneState() {
+    function refreshStatusNote() {
       const track = document.getElementById('sel-track').value;
-      const requested = Number(document.getElementById('sel-count').value) || 100000;
-      currentRequestedCount = requested;
+      const curXray = document.getElementById('sel-xray').value;
+      const requested = currentRequestedCount;
       const effectiveCount = (track === 'single_object' && requested > 10000 && !allowUnsafe100kSingle) ? 10000 : requested;
-
       const noteEl = document.getElementById('st-note');
+
+      if (curXray === 'lod') {
+        if (track === 'ft_instance') {
+          noteEl.textContent = `X-Ray LOD 视图（FT-Instance）：已启用真 3 档离散 LOD 滞回（近绿 LOD0 <65m / 中黄 LOD1 65~155m / 远红 LOD2 >155m）。`;
+        } else if (track === 'ft_nanite') {
+          noteEl.textContent = `X-Ray LOD 视图（Meshlet Wave 1）：当前 Wave 1 仅为单层 64-Tri 莫顿分簇（全绿，尚无连续微 LOD）；Wave 2 FT-Nanite 接入 Rust Cluster DAG 后将按真实屏幕误差呈现 LOD0~LOD5 渐进热力色！`;
+        } else {
+          noteEl.textContent = `X-Ray LOD 视图（逐物体）：逐物体保底轨道故意不启用 LOD（全部 LOD0 绿），用于对照无减面满负载基线。`;
+        }
+        return;
+      }
+      if (curXray === 'meshlet') {
+        noteEl.textContent = track === 'ft_nanite'
+          ? `X-Ray Meshlet 视图：采用世界原点+簇 ID 稳定哈希（抗裁剪零闪烁），每颗球体可见 3 块独立 64-Tri 莫顿簇分色！`
+          : `X-Ray Meshlet 视图：采用世界原点稳定哈希（抗裁剪零闪烁），每颗球体颜色在相机环绕与视锥裁剪时完全稳定！`;
+        return;
+      }
+
       if (track === 'single_object' && effectiveCount < requested) {
         noteEl.textContent = `防卡死保护：逐物体模式当前渲染前景最近 ${effectiveCount.toLocaleString()} / ${requested.toLocaleString()} 个独立 Mesh（前景布局与材质和另两轨完全一致，仅省略最远外环；切到 10,000 规模或解除保护可 100% 满景硬比）！`;
       } else if (track === 'ft_nanite') {
@@ -371,18 +388,26 @@
       } else {
         noteEl.textContent = `逐物体硬跑模式：当前 ${effectiveCount.toLocaleString()} 个独立 THREE.Mesh，无合批逐个提交！`;
       }
+    }
+
+    function rebuildSceneState() {
+      const track = document.getElementById('sel-track').value;
+      const requested = Number(document.getElementById('sel-count').value) || 100000;
+      currentRequestedCount = requested;
+      const effectiveCount = (track === 'single_object' && requested > 10000 && !allowUnsafe100kSingle) ? 10000 : requested;
 
       xrayCtrl.setMode('lit');
       dispatcher.setTrack(track);
       dispatcher.setInstances(allSphereList.slice(0, effectiveCount));
       const curXray = document.getElementById('sel-xray').value;
       if (curXray !== 'lit') xrayCtrl.setMode(curXray);
+      refreshStatusNote();
       lastStats = dispatcher.update(camera);
     }
 
     document.getElementById('sel-track').addEventListener('change', rebuildSceneState);
     document.getElementById('sel-count').addEventListener('change', rebuildSceneState);
-    document.getElementById('sel-xray').addEventListener('change', (ev) => { xrayCtrl.setMode(ev.target.value); });
+    document.getElementById('sel-xray').addEventListener('change', (ev) => { xrayCtrl.setMode(ev.target.value); refreshStatusNote(); });
     document.getElementById('btn-unlock-single').addEventListener('click', (ev) => {
       allowUnsafe100kSingle = !allowUnsafe100kSingle;
       ev.currentTarget.textContent = allowUnsafe100kSingle ? '已解除逐物体 100K 保护（慎选）' : '允许逐物体硬跑 100K (极慢慎点)';
@@ -420,8 +445,16 @@
 
     function updateHud() {
       const fps = 1000 / Math.max(0.05, smoothDt);
-      elFps.textContent = `${fps.toFixed(1)} FPS (${smoothDt.toFixed(2)}ms)`;
-      elGpu.textContent = gpuTimer.lastGpuMs > 0 ? `${gpuTimer.lastGpuMs.toFixed(3)}ms · ${gpuName.slice(0, 26)}` : gpuName.slice(0, 32);
+      const gpuMs = gpuTimer.lastGpuMs;
+      const vsyncLocked = frameCount > 30 && fps >= 57.5 && fps <= 62.5 && gpuMs > 0 && gpuMs < 10.0;
+      const lockBadge = fps > 66 ? ' 🔓无锁' : vsyncLocked ? ' 🔒60Hz锁' : '';
+      elFps.textContent = `${fps.toFixed(1)} FPS (${smoothDt.toFixed(2)}ms)${lockBadge}`;
+      if (gpuMs > 0) {
+        const eqFps = Math.round(1000 / Math.max(0.02, gpuMs));
+        elGpu.textContent = `${gpuMs.toFixed(3)}ms (~${eqFps} GPU-FPS)`;
+      } else {
+        elGpu.textContent = gpuName.slice(0, 32);
+      }
       const trisK = (renderer.info.render.triangles / 1000).toFixed(1);
       elDc.textContent = `${renderer.info.render.calls} DC · ${trisK}k tris`;
       if (lastStats) {
@@ -487,15 +520,19 @@
       const tbl = document.getElementById('cmp-table');
       const body = document.getElementById('cmp-body');
       tbl.style.display = 'table';
-      body.innerHTML = results.map((r) => `
+      body.innerHTML = results.map((r) => {
+        const gpuEq = r.hardwareGpuAvgMs > 0 ? Math.round(1000 / Math.max(0.02, r.hardwareGpuAvgMs)) : '--';
+        return `
         <tr>
           <td>${r.label}</td>
           <td>${(r.count / 1000).toFixed(0)}K</td>
           <td style="color:#34d399;font-weight:700;">${r.presentedFps}</td>
           <td>${r.presentedAvgMs}</td>
           <td>${r.hardwareGpuAvgMs > 0 ? r.hardwareGpuAvgMs : '--'}</td>
+          <td style="color:#38bdf8;font-weight:700;">${gpuEq}</td>
           <td>${r.drawCalls}</td>
-        </tr>`).join('');
+        </tr>`;
+      }).join('');
       return results;
     }
 

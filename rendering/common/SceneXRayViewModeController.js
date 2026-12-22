@@ -45,7 +45,13 @@ void main() {
   mat4 wm = modelMatrix * instanceMatrix;
   vec4 wp = wm * vec4(position, 1.0);
   vWorldNormal = normalize(mat3(wm) * normal);
-  vClusterId = uXRayObjectId + gl_InstanceID;
+  // 视锥裁剪每帧会重排压缩实例槽位，采用世界原点毫米级量化坐标 + uXRayObjectId 无符号哈希，保证零闪烁。
+  uvec3 qPos = uvec3(ivec3(round(wm[3].xyz * 100.0)));
+  uint stableKey = (uint(uXRayObjectId) * 2654435761u)
+    ^ (qPos.x * 73856093u)
+    ^ (qPos.y * 19349663u)
+    ^ (qPos.z * 83492791u);
+  vClusterId = int(stableKey);
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
 `;
@@ -188,7 +194,12 @@ export function createSceneXRayViewModeController({ THREE = null, scene = null, 
         : activeMode === XRAY_VIEW_MODES.EARLY_Z ? inferEarlyZTint(origMat) : [1, 1, 1];
       savedOriginals.set(obj, { material: origMat });
       trackedObjects.add(obj);
-      obj.material = makeDebugMat(Boolean(obj.isInstancedMesh), modeInt, tint, objSeq * 97);
+      // 同一对象的 LOD0/LOD1/LOD2 桶共享同一 objectId（跨 LOD 滞回切换也不变色），而独立 Meshlet 簇保留各自 clusterId 分色
+      const clusterTag = Number(obj.userData?.ftMeshletClusterId);
+      const stableObjId = Number.isFinite(clusterTag)
+        ? (clusterTag + 1) * 97
+        : (obj.isInstancedMesh && obj.userData?.ftLodTier !== undefined ? 7 : objSeq * 97);
+      obj.material = makeDebugMat(Boolean(obj.isInstancedMesh), modeInt, tint, stableObjId);
       objSeq += 1;
       affectedCount += 1;
     });

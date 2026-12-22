@@ -16,6 +16,8 @@ if errorlevel 1 (
 
 set "BROWSER_BIN="
 if exist "C:\Program Files\Google\Chrome\Application\chrome.exe" set "BROWSER_BIN=C:\Program Files\Google\Chrome\Application\chrome.exe"
+if not defined BROWSER_BIN if exist "C:\Program Files (x86)\Google\Chrome\Application\chrome.exe" set "BROWSER_BIN=C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"
+if not defined BROWSER_BIN if exist "%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe" set "BROWSER_BIN=%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"
 if not defined BROWSER_BIN if exist "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" set "BROWSER_BIN=C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 if not defined BROWSER_BIN if exist "C:\Program Files\Microsoft\Edge\Application\msedge.exe" set "BROWSER_BIN=C:\Program Files\Microsoft\Edge\Application\msedge.exe"
 
@@ -26,22 +28,19 @@ if not defined BROWSER_BIN (
 )
 
 powershell -NoProfile -Command "try { $c = New-Object Net.Sockets.TcpClient('127.0.0.1', %PORT%); $c.Close(); exit 0 } catch { exit 1 }"
-if %errorlevel% equ 0 (
-  echo [信息] 服务已在端口 %PORT% 运行，正以全新隔离进程解除 60Hz VSync 锁直入 100K 实测（绝不干扰日常 Chrome）...
-  start "" "%BROWSER_BIN%" --user-data-dir="%ISOLATED_PROFILE%" --disable-frame-rate-limit --disable-gpu-vsync --enable-webgl --ignore-gpu-blocklist --no-first-run --no-default-browser-check "%TARGET_URL%"
-  timeout /t 2 /nobreak >nul
-  exit /b 0
+if %errorlevel% neq 0 (
+  echo [信息] 正在后台启动 FTEngine 本地服务 (127.0.0.1:%PORT%)...
+  start "FTEngine DevServer (%PORT%)" /min node examples\dev-server.mjs
+  powershell -NoProfile -Command "for ($i=0; $i -lt 30; $i++) { try { $c = New-Object Net.Sockets.TcpClient('127.0.0.1', %PORT%); $c.Close(); exit 0 } catch { Start-Sleep -Milliseconds 200 } }; exit 1"
 )
 
 echo ========================================================
-echo   FTEngine 全景展示台与 100K 压测 [全新隔离进程 · 解除 60Hz 锁]
+echo   FTEngine 全景展示台与 100K 压测 [全新隔离无锁 Chrome 窗口]
 echo   浏览器: %BROWSER_BIN%
 echo   隔离配置: %ISOLATED_PROFILE% (绝不干扰日常 Chrome)
 echo   地址: %TARGET_URL%
+echo   提示: 请务必在新弹出的独立无锁窗口中查看 200~350+ 真上屏 FPS
 echo ========================================================
-start "" cmd /c "timeout /t 1 /nobreak >nul & start "" "%BROWSER_BIN%" --user-data-dir="%ISOLATED_PROFILE%" --disable-frame-rate-limit --disable-gpu-vsync --enable-webgl --ignore-gpu-blocklist --no-first-run --no-default-browser-check "%TARGET_URL%""
-node examples\dev-server.mjs
-if errorlevel 1 (
-  echo [错误] 服务异常退出。
-  pause
-)
+start "" "%BROWSER_BIN%" --user-data-dir="%ISOLATED_PROFILE%" --new-window --disable-frame-rate-limit --disable-gpu-vsync --enable-webgl --ignore-gpu-blocklist --no-first-run --no-default-browser-check "%TARGET_URL%"
+timeout /t 2 /nobreak >nul
+exit /b 0

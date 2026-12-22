@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import {
   XRAY_VIEW_MODES,
   XRAY_VIEW_MODE_LIST,
+  THREE_GLSL3_XRAY_INSTANCED_VERT,
   createSceneXRayViewModeController,
 } from '../rendering/common/SceneXRayViewModeController.js';
 import {
@@ -94,6 +95,9 @@ test('TC-V076-01: 全局 X-Ray 透视控制器支持 6 种模式无损切回、r
   router.dispose();
   meshB.dispose();
   assert.equal(counts().matDelta, 0, '4 轮 X-Ray 调试材质必须严格 +0 回收');
+  // 永久防回归：Instanced X-Ray 严禁对易随视锥裁剪压缩偏移的 gl_InstanceID 哈希，必须用稳定世界原点坐标哈希
+  assert.equal(/\bgl_InstanceID\b/.test(THREE_GLSL3_XRAY_INSTANCED_VERT), false, 'Instanced X-Ray 严禁哈希 gl_InstanceID 以免外圈裁剪闪烁');
+  assert.match(THREE_GLSL3_XRAY_INSTANCED_VERT, /wm\[3\]\.xyz/);
 });
 
 test('TC-V076-02: SceneRenderTrackDispatcher 自动按平台在 FT-Nanite / FT-Instance / SingleObject 间无缝切换且 4 轮 +0', () => {
@@ -167,14 +171,15 @@ test('TC-V076-03: 全仓全部 .bat 批处理脚本强制严格 CRLF（0 处裸 
     const crlf = (raw.match(/\r\n/g) || []).length;
     assert.equal(bareLf, 0, `${name} 发现 ${bareLf} 处裸 LF，Windows cmd.exe 会解析异常！`);
     assert.ok(crlf >= 10, `${name} 必须包含合法 CRLF 换行`);
+    assert.equal(/cmd\s+\/c\s+"[^"]*start\s+""/.test(raw), false, `${name} 严禁在 cmd /c 引号内嵌套 start "" 破坏引号解析`);
   }
 });
 
 test('TC-V076-04: v0.7.6.x 全仓版本对齐 + 新增/改动文件行数上限与 0 空 catch', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.7.6.1');
-  assert.equal(PIPELINE_VERSION, '0.7.6.1');
-  assert.equal(FT_GRAPHICS_VERSION, '0.7.6.1');
+  assert.equal(pkg.version, '0.7.6.2');
+  assert.equal(PIPELINE_VERSION, '0.7.6.2');
+  assert.equal(FT_GRAPHICS_VERSION, '0.7.6.2');
 
   const caps = [
     ['rendering/common/SceneXRayViewModeController.js', 240],
