@@ -156,8 +156,8 @@ export const WASTELAND_ARCHETYPES = [
     id: 'oil_silo_twin', name: '双联锈蚀油罐', materialId: 1,
     make(hi) {
       const b = createMeshBuilder(), r = hi ? 44 : 24, h = hi ? 24 : 10;
-      b.addCylinder(-3.4, 5.5, 0, 2.9, 2.85, 11.0, r, h, 0.12);
-      b.addCylinder(3.4, 4.8, 0, 2.9, 2.85, 9.6, r, h, 0.12);
+      b.addCylinder(-3.4, 5.5, 0, 2.9, 2.85, 11.0, r, h, 0);
+      b.addCylinder(3.4, 4.8, 0, 2.9, 2.85, 9.6, r, h, 0);
       b.addBox(0, 8.6, 0, 6.4, 1.1, 1.6, 10, 4, 4);
       b.addBox(0, 0.6, 0, 12.4, 1.2, 6.8, 12, 4, 8);
       return b.build();
@@ -168,7 +168,7 @@ export const WASTELAND_ARCHETYPES = [
     make(hi) {
       const b = createMeshBuilder(), s = hi ? 12 : 6;
       b.addBox(0, 1.8, 0, 6.4, 3.6, 6.4, s, 6, s, 0.82);
-      b.addCylinder(0, 8.2, 0, 1.5, 0.85, 10.5, hi ? 40 : 20, hi ? 24 : 10, 0.08);
+      b.addCylinder(0, 8.2, 0, 1.5, 0.85, 10.5, hi ? 40 : 20, hi ? 24 : 10, 0);
       b.addCylinder(0.8, 14.5, 0.4, 4.4, 0.9, 2.2, hi ? 48 : 24, 14);
       b.addBox(-1.8, 13.8, -0.5, 2.6, 2.0, 2.4, 8, 6, 8);
       return b.build();
@@ -210,7 +210,7 @@ export const WASTELAND_ARCHETYPES = [
     make(hi) {
       const b = createMeshBuilder(), r = hi ? 48 : 24;
       b.addBox(0, 2.4, 0, 7.6, 4.8, 7.6, 12, 8, 12, 0.86);
-      b.addCylinder(0, 13.5, 0, 2.5, 1.35, 18.5, r, hi ? 32 : 14, 0.14);
+      b.addCylinder(0, 13.5, 0, 2.5, 1.35, 18.5, r, hi ? 32 : 14, 0);
       b.addCylinder(0, 22.8, 0, 1.65, 1.45, 1.4, r, 6);
       return b.build();
     },
@@ -219,7 +219,7 @@ export const WASTELAND_ARCHETYPES = [
     id: 'turbine_wreck', name: '氧化铜涡轮残骸', materialId: 6,
     make(hi) {
       const b = createMeshBuilder(), r = hi ? 44 : 22;
-      b.addCylinder(0, 2.8, 0, 2.6, 2.1, 5.6, r, 18, 0.15);
+      b.addCylinder(0, 2.8, 0, 2.6, 2.1, 5.6, r, 18, 0);
       b.addBox(3.8, 4.2, 0, 8.8, 1.2, 2.2, hi ? 16 : 8, 6, 6, 0.65);
       b.addBox(-3.6, 3.0, 2.0, 7.4, 1.0, 1.8, hi ? 14 : 7, 5, 5, 0.7);
       b.addSculptedRock(0, 0, 0, 4.2, 2.2, 4.2, hi ? 36 : 18, hi ? 24 : 12, 5.1);
@@ -324,9 +324,11 @@ export function buildWastelandCityInstances(archMeta, targetTris = 15_000_000, {
     [10, -22, 0, 20, 1.1, 0.7],   [10, 24, 0, 16, 1.0, -0.9],
   ];
   const pbrShowcaseMats = [0, 1, 2, 3, 4, 6, 7]; // 金属/原木/粗石/高光塑料/发光陶瓷/古铜/锈铁
+  const rockMats = [2, 5, 7];
   for (let i = 0; i < heroLandmarks.length; i += 1) {
     const [ai, x, y, z, sc, ry] = heroLandmarks[i];
-    pushInst(ai, x, y, z, sc, ry, ai === 6 ? 4 : pbrShowcaseMats[i % pbrShowcaseMats.length]);
+    const mId = ai === 6 ? 4 : ((ai === 5 || ai === 10) ? rockMats[i % rockMats.length] : pbrShowcaseMats[i % pbrShowcaseMats.length]);
+    pushInst(ai, x, y, z, sc, ry, mId);
   }
 
   // 3. 统一规整方形街区铺开（与 160m Chunk 边界无缝衔接，最小步距防穿插重叠）
@@ -346,7 +348,7 @@ export function buildWastelandCityInstances(archMeta, targetTris = 15_000_000, {
       ? (rng() < 0.6 ? 5 : 10)
       : cityArchetypes[Math.floor(rng() * cityArchetypes.length)];
     const scale = 0.72 + rng() * (edgeD > halfBox * 0.55 ? 1.15 : 0.72);
-    const matId = pbrShowcaseMats[Math.floor(rng() * pbrShowcaseMats.length)];
+    const matId = (ai === 5 || ai === 10) ? rockMats[i % rockMats.length] : pbrShowcaseMats[Math.floor(rng() * pbrShowcaseMats.length)];
     pushInst(ai, x, 0, z, scale, rng() * Math.PI * 2, matId);
   }
   return { instances, sourceSceneLod0Tris: accTris };

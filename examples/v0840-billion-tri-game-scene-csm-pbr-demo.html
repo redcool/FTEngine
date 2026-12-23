@@ -145,6 +145,13 @@
           <span id="lbl-sun" style="font-family:ui-monospace,Consolas,monospace;width:44px;text-align:right;">38°</span>
         </div>
       </div>
+      <div class="ctrl-row">
+        <label for="rng-imp">广告牌切换距</label>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <input id="rng-imp" type="range" min="300" max="5000" step="100" value="3000" style="flex:1;" />
+          <span id="lbl-imp" style="font-family:ui-monospace,Consolas,monospace;width:44px;text-align:right;">3000m</span>
+        </div>
+      </div>
 
       <div class="grid">
         <div class="stat"><span class="k">实时渲染帧率（严格 1.0s 真实完成）</span><span class="v" id="st-fps">初始化烘焙...</span></div>
@@ -209,6 +216,8 @@
     const lblErr = document.getElementById('lbl-err');
     const rngSun = document.getElementById('rng-sun');
     const lblSun = document.getElementById('lbl-sun');
+    const rngImp = document.getElementById('rng-imp');
+    const lblImp = document.getElementById('lbl-imp');
     const stFps = document.getElementById('st-fps');
     const stMs = document.getElementById('st-ms');
     const stDc = document.getElementById('st-dc');
@@ -247,7 +256,7 @@
     let autoOrbit = initOrbit, vsyncOn = initVsyncOn, fogOn = params.get('fog') === '1', curShadowMode = initShadow, csmOn = initShadow !== 'off', csmSliceOn = true;
     const keysDown = new Set();
     let hiZOn = initHiZ, curScaleKey = initScaleKey, curStreamKey = initStream;
-    let curViewMode = initMode, curErrPx = 0.75, sunElevDeg = 38;
+    let curViewMode = initMode, curErrPx = 0.75, sunElevDeg = 38, curImpDist = 3000;
     let webgpuRenderer = null, glFallback = null, usingWebGpu = false, lastManifestInfo = null;
 
     function updateSun() {
@@ -320,6 +329,7 @@
         csmTimeSlicing: csmSliceOn,
         shadowFilterMode: curShadowMode === 'off' ? 'power3' : curShadowMode,
         fogDensity: fogOn ? 0.0016 : 0.0,
+        impostorDist: curImpDist,
         csmShadowMapSize: 1024,
         csmSplits: [70, 200, 520],
       });
@@ -371,6 +381,7 @@
         csmTimeSlicing: csmSliceOn,
         shadowFilterMode: curShadowMode === 'off' ? 'power3' : curShadowMode,
         fogDensity: fogOn ? 0.0016 : 0.0,
+        impostorDist: curImpDist,
         csmShadowMapSize: 1024,
         csmSplits: [58, 185, 480],
       });
@@ -486,6 +497,7 @@
     selStream.onchange = () => { curStreamKey = selStream.value; loadScale(curScaleKey); };
     rngErr.oninput = () => { curErrPx = Number(rngErr.value); lblErr.textContent = `${curErrPx.toFixed(2)}px`; webgpuRenderer?.setErrorThresholdPx(curErrPx); };
     rngSun.oninput = () => { sunElevDeg = Number(rngSun.value); lblSun.textContent = `${sunElevDeg}°`; updateSun(); };
+    rngImp.oninput = () => { curImpDist = Number(rngImp.value); lblImp.textContent = `${curImpDist}m`; webgpuRenderer?.setImpostorDistance(curImpDist); };
     const syncVsyncBtn = () => {
       btnVsync.classList.toggle('active', !vsyncOn);
       btnVsync.textContent = vsyncOn ? '🔒 垂直同步: ON' : '🔓 垂直同步: OFF (真无锁)';
@@ -660,6 +672,7 @@
       loadManifestScene,
       setVsync(v) { vsyncOn = Boolean(v); syncVsyncBtn(); resetFpsWindow(); },
       setFog(v) { fogOn = Boolean(v); syncFogBtn(); },
+      setImpostorDistance(m) { curImpDist = Number(m) || 3000; rngImp.value = String(curImpDist); lblImp.textContent = `${curImpDist}m`; webgpuRenderer?.setImpostorDistance(curImpDist); },
       setSunElev(deg) { sunElevDeg = Number(deg) || 38; rngSun.value = String(sunElevDeg); lblSun.textContent = `${sunElevDeg}°`; updateSun(); },
       setViewMode(m) { curViewMode = m; selXray.value = m; webgpuRenderer?.setViewMode(m); },
       setShadowFilterMode(m) { curShadowMode = m; selShadow.value = m; csmOn = m !== 'off'; webgpuRenderer?.setCsmEnabled(csmOn); if (csmOn) webgpuRenderer?.setShadowFilterMode(m); },
