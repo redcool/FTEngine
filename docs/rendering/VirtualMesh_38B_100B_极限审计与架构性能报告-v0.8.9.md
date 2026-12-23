@@ -65,6 +65,22 @@
 
 ---
 
-## 四、自动化门禁结果
-- **FTCommonTools**：`268/268` 单测全绿（含 `VirtualMesh.test.mjs` 12/12 + `ModuleSizeGuard.test.mjs` 全量行数门禁 PASS）。
+## 四、原生 4K (`3840×2160`) 瘦身 + `FT-TSR` 时域超分 + `FT-FrameGen ×2` 实测战报（`380 亿面 · 广告牌 3000m`）
+
+| 4K 渲染方案 | 内部渲染 → 4K 输出 | 真实渲染 FPS | **最终输出 FPS** | GPU 硅片耗时 (`resolveMs`) | `overflowFlags` |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| 原生 4K（Hi-Z 瘦身前） | `3840×2160 → 3840×2160` | `97.8 FPS` | `97.8 FPS` | `9.64 ms` (`0.29ms`) | `0` |
+| **原生 4K（Hi-Z 1024×512 + 跳冗余二遍）** | `3840×2160 → 3840×2160` | **`105.3 – 108.3 FPS`** | **`108.3 FPS`** | `8.62 – 8.90 ms` (`0.25ms`) | `0` |
+| **`FT-TSR Quality (67%)`** | `2573×1447 → 3840×2160` | **`114.1 FPS`** | **`114.1 FPS`** | `7.32 ms` (`0.24ms`) | `0` |
+| **`FT-TSR Balanced (58%)`** | `2227×1253 → 3840×2160` | **`123.0 – 128.5 FPS`** | **`128.5 FPS`** | **`5.53 ms`** (`0.20ms`) | `0` |
+| **`FT-TSR Performance (50% · 1080p→4K)`** | `1920×1080 → 3840×2160` | **`150.5 FPS`** | **`150.5 FPS`** | `6.06 ms` (`0.17ms`) | `0` |
+| **`FT-TSR Quality + FT-FrameGen (×2)`** | `2573×1447 → 3840×2160` | `113.3 FPS` | **`226.7 FPS (×2)`** | `7.84 ms` | `0` |
+| **`FT-TSR Performance + FT-FrameGen (×2)`** | `1920×1080 → 3840×2160` | `131.5 – 136.3 FPS` | **`263.0 – 272.6 FPS (×2)`** | **`5.00 ms`** (`≈200 FPS` 真实算力) | `0` |
+
+- 动态平移验真录屏（`FT-TSR Quality + FrameGen ×2`，零拖影零重影、UI 独立在 Gamma 空间零伪影）：`FTEngine/tmp/v0900-4k-tsr/04-tsr-quality-framegen-pan.mp4`。
+
+---
+
+## 五、自动化门禁结果
+- **FTCommonTools**：`269/269` 单测全绿（含 `VirtualMesh.test.mjs` 13/13 + `ModuleSizeGuard.test.mjs` 全量行数门禁 PASS）。
 - **FTEngine**：`npm run audit:shaders`（GLSL `126/126` + link `37/37` + WGSL `94/94` 原生编译 PASS）+ `tests/V0800FtNaniteRustDagVisBuffer.test.mjs` `4/4 PASS`。

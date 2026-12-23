@@ -132,6 +132,15 @@
         </select>
       </div>
       <div class="ctrl-row">
+        <label for="sel-tsr">FT-TSR 时域超分</label>
+        <select id="sel-tsr">
+          <option value="native" selected>关闭（原生 100% 渲染）</option>
+          <option value="quality">Quality（67% 内渲 · 1440p→4K · YCoCg+RCAS）</option>
+          <option value="balanced">Balanced（58% 内渲 · 均衡提速）</option>
+          <option value="performance">Performance（50% 内渲 · 1080p→4K 极限）</option>
+        </select>
+      </div>
+      <div class="ctrl-row">
         <label for="rng-err">DAG 屏幕误差</label>
         <div style="display:flex;align-items:center;gap:8px;">
           <input id="rng-err" type="range" min="0.25" max="4.0" step="0.25" value="0.75" style="flex:1;" />
@@ -168,6 +177,7 @@
 
       <div class="btns">
         <button id="btn-vsync" class="active">🔓 垂直同步: OFF (真无锁)</button>
+        <button id="btn-fg">🎞️ FrameGen ×2: OFF</button>
         <button id="btn-fog">🌫️ 大气雾: OFF</button>
         <button id="btn-csm-slice" class="active">⚡ CSM 分帧: ON</button>
         <button id="btn-hiz" class="active">🧱 Hi-Z: ON</button>
@@ -201,6 +211,8 @@
     const initMode = params.get('mode') || 'lit';
     const initShadow = params.get('shadow') || (params.get('csm') === '0' ? 'off' : 'power3');
     const initStream = params.get('stream') || 'demand_16m';
+    const initTsr = params.get('tsr') || 'native';
+    const initFg = params.get('fg') === '1';
     const initManifestUrl = params.get('manifest') || '';
     const initHiZ = params.get('hiz') !== '0';
     const initOrbit = params.get('orbit') !== '0';
@@ -212,6 +224,8 @@
     const selXray = document.getElementById('sel-xray');
     const selShadow = document.getElementById('sel-shadow');
     const selStream = document.getElementById('sel-stream');
+    const selTsr = document.getElementById('sel-tsr');
+    const btnFg = document.getElementById('btn-fg');
     const rngErr = document.getElementById('rng-err');
     const lblErr = document.getElementById('lbl-err');
     const rngSun = document.getElementById('rng-sun');
@@ -237,6 +251,7 @@
     selXray.value = initMode;
     selShadow.value = initShadow;
     selStream.value = initStream;
+    selTsr.value = initTsr;
 
     // 1. 一次性烘焙全部 12 类废土游戏原型为真 QEM Cluster DAG (.ftvm v2 · 12KB 分页适配流式页池)
     const baked = bakeAllWastelandArchetypes({ highDensity: true, pageBudgetBytes: 12288 });
@@ -255,7 +270,7 @@
     let camState = { ...PRESETS[params.get('cam')] || PRESETS.plaza };
     let autoOrbit = initOrbit, vsyncOn = initVsyncOn, fogOn = params.get('fog') === '1', curShadowMode = initShadow, csmOn = initShadow !== 'off', csmSliceOn = true;
     const keysDown = new Set();
-    let hiZOn = initHiZ, curScaleKey = initScaleKey, curStreamKey = initStream;
+    let hiZOn = initHiZ, curScaleKey = initScaleKey, curStreamKey = initStream, curTsrMode = initTsr, frameGenOn = initFg;
     let curViewMode = initMode, curErrPx = 0.75, sunElevDeg = 38, curImpDist = 3000;
     let webgpuRenderer = null, glFallback = null, usingWebGpu = false, lastManifestInfo = null;
 
@@ -332,6 +347,8 @@
         shadowFilterMode: curShadowMode === 'off' ? 'power3' : curShadowMode,
         fogDensity: fogOn ? 0.0016 : 0.0,
         impostorDist: curImpDist,
+        tsrMode: curTsrMode,
+        enableFrameGen: frameGenOn,
         maxFramesInFlight: 4,
         onGpuFrameDone: () => { if (!vsyncOn && usingWebGpu && webgpuRenderer) scheduleOffscreenPump(); },
         csmShadowMapSize: 1024,
@@ -387,6 +404,8 @@
         shadowFilterMode: curShadowMode === 'off' ? 'power3' : curShadowMode,
         fogDensity: fogOn ? 0.0016 : 0.0,
         impostorDist: curImpDist,
+        tsrMode: curTsrMode,
+        enableFrameGen: frameGenOn,
         maxFramesInFlight: 4,
         onGpuFrameDone: () => { if (!vsyncOn && usingWebGpu && webgpuRenderer) scheduleOffscreenPump(); },
         csmShadowMapSize: 1024,
@@ -503,6 +522,14 @@
       if (csmOn) webgpuRenderer?.setShadowFilterMode(curShadowMode);
     };
     selStream.onchange = () => { curStreamKey = selStream.value; loadScale(curScaleKey); };
+    selTsr.onchange = () => { curTsrMode = selTsr.value; webgpuRenderer?.setTsrMode(curTsrMode); resetFpsWindow(); };
+    const syncFgBtn = () => {
+      btnFg.classList.toggle('active', frameGenOn);
+      btnFg.textContent = frameGenOn ? '🎞️ FrameGen ×2: ON' : '🎞️ FrameGen ×2: OFF';
+      webgpuRenderer?.setFrameGenEnabled(frameGenOn);
+    };
+    syncFgBtn();
+    btnFg.onclick = () => { frameGenOn = !frameGenOn; syncFgBtn(); resetFpsWindow(); };
     rngErr.oninput = () => { curErrPx = Number(rngErr.value); lblErr.textContent = `${curErrPx.toFixed(2)}px`; webgpuRenderer?.setErrorThresholdPx(curErrPx); };
     rngSun.oninput = () => { sunElevDeg = Number(rngSun.value); lblSun.textContent = `${sunElevDeg}°`; updateSun(); };
     rngImp.oninput = () => { curImpDist = Number(rngImp.value); lblImp.textContent = `${curImpDist}m`; webgpuRenderer?.setImpostorDistance(curImpDist); };
@@ -535,12 +562,14 @@
     document.getElementById('btn-cam-hiz').onclick = () => { autoOrbit = false; btnOrbit.classList.remove('active'); camState = { ...PRESETS.hiz }; };
 
     // 严格 1.0 秒真实 GPU 完成帧统计 + 真关闭 VSync（离屏 HDR→Gamma 全速围栏执行 + rAF 轻量 Blit 上屏）！
-    let winStart = performance.now(), prevFrame = winStart, winFrames = 0, winStartGpuDone = 0;
+    let winStart = performance.now(), prevFrame = winStart, winFrames = 0, winStartGpuDone = 0, winStartFgDone = 0;
     let winMinMs = Infinity, winMaxMs = 0, winSumMs = 0;
-    let lastReport = { fps: 0, gpuDoneFps: 0, minMs: 0, avgMs: 0, maxMs: 0, gpuLatencyMs: 0, inFlight: 0 };
+    let lastReport = { fps: 0, outputFps: 0, gpuDoneFps: 0, minMs: 0, avgMs: 0, maxMs: 0, gpuLatencyMs: 0, inFlight: 0 };
     function resetFpsWindow() {
       winStart = performance.now(); prevFrame = winStart; winFrames = 0;
-      winStartGpuDone = webgpuRenderer?.getStats?.().completedGpuFrames || 0;
+      const st0 = webgpuRenderer?.getStats?.();
+      winStartGpuDone = st0?.completedGpuFrames || 0;
+      winStartFgDone = st0?.generatedGpuFrames || 0;
       winMinMs = Infinity; winMaxMs = 0; winSumMs = 0;
     }
 
@@ -615,11 +644,13 @@
       if (elapsed >= 1000) {
         const st = webgpuRenderer?.getStats();
         const gpuDoneDelta = st ? Math.max(0, (st.completedGpuFrames || 0) - winStartGpuDone) : winFrames;
+        const fgDoneDelta = st ? Math.max(0, (st.generatedGpuFrames || 0) - winStartFgDone) : 0;
         const realFps = (gpuDoneDelta * 1000) / elapsed;
+        const outputFps = ((gpuDoneDelta + fgDoneDelta) * 1000) / elapsed;
         const avg = winFrames > 0 ? (winSumMs / winFrames) : (elapsed / Math.max(1, gpuDoneDelta));
         const minM = Number.isFinite(winMinMs) ? winMinMs : 0;
         lastReport = {
-          fps: realFps, gpuDoneFps: realFps, minMs: minM, avgMs: avg, maxMs: winMaxMs,
+          fps: realFps, outputFps, gpuDoneFps: realFps, minMs: minM, avgMs: avg, maxMs: winMaxMs,
           gpuLatencyMs: st?.gpuLatencyMs || 0, inFlight: st?.inFlightFrames || 0,
         };
         const gt = st?.gpuTiming;
@@ -627,13 +658,17 @@
         if (window.parent && window.parent !== window) {
           window.parent.postMessage({ type: 'ft_demo_fps', fps: realFps, gpuMs: gt?.totalGpuMs || 0, vsyncOn }, '*');
         }
+        const fgTag = frameGenOn && fgDoneDelta > 0 ? ` → 插帧 ${outputFps.toFixed(1)} FPS (×2)` : '';
         stFps.textContent = vsyncOn
-          ? `${realFps.toFixed(1)} FPS · ${msPerFrame.toFixed(1)} ms/帧 (VSync 开)`
-          : `${realFps.toFixed(1)} FPS · ${msPerFrame.toFixed(2)} ms/帧 (VSync 关)`;
+          ? `${realFps.toFixed(1)} FPS${fgTag} · ${msPerFrame.toFixed(1)} ms/帧 (VSync 开)`
+          : `${realFps.toFixed(1)} FPS${fgTag} · ${msPerFrame.toFixed(2)} ms/帧 (VSync 关)`;
+        const resTag = st && st.renderWidth && st.renderWidth !== st.outputWidth
+          ? `${st.renderWidth}×${st.renderHeight}→${st.outputWidth}×${st.outputHeight}(TSR)`
+          : `${gpuCanvas.width}×${gpuCanvas.height}`;
         stMs.textContent = st
           ? (gt?.supported && gt.totalGpuMs > 0
-            ? `GPU ${gt.totalGpuMs.toFixed(2)}ms (≈${Math.round(1000 / gt.totalGpuMs)}FPS · 剔${gt.cullMs.toFixed(2)}/栅${gt.visPassMs.toFixed(2)}/解${gt.resolveMs.toFixed(2)}) · ${gpuCanvas.width}×${gpuCanvas.height} · 队${st.inFlightFrames}/${st.maxFramesInFlight}`
-            : `帧 ${minM.toFixed(1)}/${avg.toFixed(1)}/${winMaxMs.toFixed(1)}ms · ${gpuCanvas.width}×${gpuCanvas.height} · 延迟 ${st.gpuLatencyMs.toFixed(1)}ms`)
+            ? `GPU ${gt.totalGpuMs.toFixed(2)}ms (≈${Math.round(1000 / gt.totalGpuMs)}FPS · 剔${gt.cullMs.toFixed(2)}/栅${gt.visPassMs.toFixed(2)}/解${gt.resolveMs.toFixed(2)}) · ${resTag} · 队${st.inFlightFrames}/${st.maxFramesInFlight}`
+            : `帧 ${minM.toFixed(1)}/${avg.toFixed(1)}/${winMaxMs.toFixed(1)}ms · ${resTag} · 延迟 ${st.gpuLatencyMs.toFixed(1)}ms`)
           : `${minM.toFixed(2)} / ${avg.toFixed(2)} / ${winMaxMs.toFixed(2)}`;
         if (st) {
           const fmtTri = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : `${(n / 1e3).toFixed(1)}k`);
@@ -654,6 +689,7 @@
         }
         winStart = now; winFrames = 0;
         winStartGpuDone = st?.completedGpuFrames || 0;
+        winStartFgDone = st?.generatedGpuFrames || 0;
         winMinMs = Infinity; winMaxMs = 0; winSumMs = 0;
       }
     }
@@ -687,6 +723,8 @@
       loadManifestScene,
       setVsync(v) { vsyncOn = Boolean(v); syncVsyncBtn(); resetFpsWindow(); if (!vsyncOn) pumpOffscreenUncapped(); },
       setFog(v) { fogOn = Boolean(v); syncFogBtn(); },
+      setTsrMode(m) { curTsrMode = m || 'native'; selTsr.value = curTsrMode; webgpuRenderer?.setTsrMode(curTsrMode); resetFpsWindow(); },
+      setFrameGen(v) { frameGenOn = Boolean(v); syncFgBtn(); resetFpsWindow(); },
       setImpostorDistance(m) { curImpDist = Number(m) || 3000; rngImp.value = String(curImpDist); lblImp.textContent = `${curImpDist}m`; webgpuRenderer?.setImpostorDistance(curImpDist); },
       setSunElev(deg) { sunElevDeg = Number(deg) || 38; rngSun.value = String(sunElevDeg); lblSun.textContent = `${sunElevDeg}°`; updateSun(); },
       setViewMode(m) { curViewMode = m; selXray.value = m; webgpuRenderer?.setViewMode(m); },
