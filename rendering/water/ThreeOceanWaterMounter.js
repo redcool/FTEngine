@@ -22,11 +22,16 @@ function clamp01(v) {
 /**
  * 确定性程序化生成 64 帧海面 RGBA8 切片（RG=切线法线 XY / B=归一化波高 / A=折浪白沫），用于 --no-commercial 零 404 兜底。
  */
-export function buildProceduralOceanArraySlices(resolution = 32, layerCount = 64) {
-  const res = Math.max(8, Math.min(128, Math.trunc(Number(resolution) || 32)));
+export function buildProceduralOceanArraySlices(resolution = 48, layerCount = 64) {
+  const res = Math.max(8, Math.min(128, Math.trunc(Number(resolution) || 48)));
   const layers = Math.max(1, Math.min(64, Math.trunc(Number(layerCount) || 64)));
   const data = new Uint8Array(res * res * layers * 4);
   const twoPi = Math.PI * 2;
+  // 6 组多频 JONSWAP 风格波谱（长涌 + 中涟漪 + 细毛细波），严格整数周期 0 接缝循环
+  const bands = [
+    [2, 1, 1, 0.30], [1, -3, 2, 0.22], [-3, 2, 1, 0.18],
+    [4, 3, 2, 0.13], [-5, -2, 3, 0.10], [3, -6, 3, 0.07],
+  ];
 
   for (let lv = 0; lv < layers; lv += 1) {
     const phaseT = (lv / layers) * twoPi;
@@ -35,16 +40,20 @@ export function buildProceduralOceanArraySlices(resolution = 32, layerCount = 64
       const v = (y / res) * twoPi;
       for (let x = 0; x < res; x += 1) {
         const u = (x / res) * twoPi;
-        const w1 = Math.sin(u * 2 + v * 1 - phaseT);
-        const w2 = Math.sin(u * 1 - v * 3 - phaseT * 2);
-        const w3 = Math.cos(u * 3 + v * 2 + phaseT);
-        const dx = 2 * Math.cos(u * 2 + v - phaseT) + Math.cos(u - v * 3 - phaseT * 2) - 3 * Math.sin(u * 3 + v * 2 + phaseT);
-        const dy = Math.cos(u * 2 + v - phaseT) - 3 * Math.cos(u - v * 3 - phaseT * 2) - 2 * Math.sin(u * 3 + v * 2 + phaseT);
-        const h = clamp01(0.5 + (w1 * 0.45 + w2 * 0.35 + w3 * 0.2) * 0.45);
-        const foam = clamp01((h - 0.62) * 2.6);
+        let hSum = 0, dx = 0, dy = 0;
+        for (let b = 0; b < bands.length; b += 1) {
+          const [kx, ky, kt, amp] = bands[b];
+          const ph = u * kx + v * ky - phaseT * kt;
+          hSum += Math.sin(ph) * amp;
+          const c = Math.cos(ph) * amp;
+          dx += c * kx;
+          dy += c * ky;
+        }
+        const h = clamp01(0.5 + hSum * 0.48);
+        const foam = clamp01((h - 0.66) * 2.8);
         const idx = layerBase + (y * res + x) * 4;
-        data[idx] = Math.round(clamp01(0.5 + dx * 0.08) * 255);
-        data[idx + 1] = Math.round(clamp01(0.5 + dy * 0.08) * 255);
+        data[idx] = Math.round(clamp01(0.5 + dx * 0.11) * 255);
+        data[idx + 1] = Math.round(clamp01(0.5 + dy * 0.11) * 255);
         data[idx + 2] = Math.round(h * 255);
         data[idx + 3] = Math.round(foam * 255);
       }
@@ -170,10 +179,11 @@ export function mountOceanWaterToThree({
     }
 
     const glslOpt = THREE.GLSL3 ? { glslVersion: THREE.GLSL3 } : {};
+    const makeMat4 = () => (THREE && typeof THREE.Matrix4 === 'function' ? new THREE.Matrix4() : { elements: new Float32Array(16) });
     material = new THREE.ShaderMaterial({
       ...glslOpt,
       transparent: true,
-      depthWrite: true,
+      depthWrite: false,
       side: THREE.FrontSide ?? 0,
       blending: blendPolicy.blending,
       premultipliedAlpha: blendPolicy.premultipliedAlpha,
@@ -184,6 +194,7 @@ export function mountOceanWaterToThree({
         uSceneColorTex: { value: fallback1x1Tex },
         uSceneDepthTex: { value: fallback1x1Tex },
         uHasSceneCapture: { value: 0.0 },
+        uInvViewProj: { value: makeMat4() },
         uCameraNearFar: { value: makeVec2(THREE, 0.5, 500.0) },
         uViewportSize: { value: makeVec2(THREE, 1280, 720) },
         uLayer0: { value: 0 },
@@ -240,7 +251,7 @@ export function mountOceanWaterToThree({
   }
 
   /** 外部直接绑定不透明 SceneColor + SceneDepth（例如接 ThreePostProcessComposer 零二次渲染）。 */
-  function setSceneCaptureTextures(colorTex, depthTex, nearP = 0.5, farP = 500, vpW = 1280, vpH = 720) {
+  function setSceneCaptureTextures(colorTex, depthTex, nearP = 0.5, farP = 500, vpW = 1280, vpH = 720, camera = null) {
     if (!material) return false;
     const u = material.uniforms;
     u.uSceneColorTex.value = colorTex || fallback1x1Tex;
@@ -248,6 +259,10 @@ export function mountOceanWaterToThree({
     u.uHasSceneCapture.value = (colorTex && depthTex) ? 1.0 : 0.0;
     u.uCameraNearFar.value.set(Math.max(0.01, Number(nearP) || 0.5), Math.max(1, Number(farP) || 500));
     u.uViewportSize.value.set(Math.max(1, Number(vpW) || 1280), Math.max(1, Number(vpH) || 720));
+    if (camera && u.uInvViewProj?.value?.multiplyMatrices && camera.matrixWorld && camera.projectionMatrixInverse) {
+      camera.updateMatrixWorld?.();
+      u.uInvViewProj.value.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
+    }
     return Boolean(colorTex && depthTex);
   }
 
@@ -267,6 +282,7 @@ export function mountOceanWaterToThree({
       sceneCaptureDepthTex.type = THREE.UnsignedIntType;
       sceneCaptureTarget = new THREE.WebGLRenderTarget(w, h, {
         minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+        type: THREE.HalfFloatType ?? THREE.UnsignedByteType,
         depthBuffer: true, depthTexture: sceneCaptureDepthTex,
       });
       captureW = w; captureH = h;
@@ -278,7 +294,7 @@ export function mountOceanWaterToThree({
     renderer.render(targetScene, camera);
     renderer.setRenderTarget(prevTarget);
     mesh.visible = prevVis;
-    setSceneCaptureTextures(sceneCaptureTarget.texture, sceneCaptureDepthTex, camera.near, camera.far, w, h);
+    setSceneCaptureTextures(sceneCaptureTarget.texture, sceneCaptureDepthTex, camera.near, camera.far, w, h, camera);
     renderer.render(targetScene, camera);
     return true;
   }

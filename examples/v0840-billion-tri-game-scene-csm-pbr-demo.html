@@ -437,40 +437,60 @@
     document.getElementById('btn-cam-aerial').onclick = () => { camState = { ...PRESETS.aerial }; };
     document.getElementById('btn-cam-close').onclick = () => { camState = { ...PRESETS.close }; };
 
-    // 严格 1.0 秒累计 FPS 与 min/avg/max ms 统计窗口
-    let winStart = performance.now(), prevFrame = winStart, winFrames = 0;
+    // 严格 1.0 秒真实 GPU 完成帧 FPS（带 MAX_FRAMES_IN_FLIGHT=2 GPU 围栏背压，彻底杜绝假 FPS 与队列饿死！）
+    let winStart = performance.now(), prevFrame = winStart, winFrames = 0, winStartGpuDone = 0;
     let winMinMs = Infinity, winMaxMs = 0, winSumMs = 0;
-    let lastReport = { fps: 0, minMs: 0, avgMs: 0, maxMs: 0 };
-    function resetFpsWindow() { winStart = performance.now(); prevFrame = winStart; winFrames = 0; winMinMs = Infinity; winMaxMs = 0; winSumMs = 0; }
+    let lastReport = { fps: 0, gpuDoneFps: 0, minMs: 0, avgMs: 0, maxMs: 0, gpuLatencyMs: 0, inFlight: 0 };
+    function resetFpsWindow() {
+      winStart = performance.now(); prevFrame = winStart; winFrames = 0;
+      winStartGpuDone = webgpuRenderer?.getStats?.().completedGpuFrames || 0;
+      winMinMs = Infinity; winMaxMs = 0; winSumMs = 0;
+    }
 
     function tick(now) {
       requestAnimationFrame(tick);
       const dtMs = Math.max(0.01, now - prevFrame);
-      prevFrame = now;
-      applyCamera(Math.min(0.05, dtMs * 0.001));
+      let didRender = false;
       const projScale = (gpuCanvas.height * 0.5) / Math.tan((camera.fov * Math.PI) / 360);
 
       if (usingWebGpu && webgpuRenderer) {
-        webgpuRenderer.renderFrame({
-          vp16: vpMat.elements, camPos3: camPosArr, camForward3: camFwdArr,
-          projScale, nearPlane: camera.near, width: gpuCanvas.width, height: gpuCanvas.height,
-        });
+        const stPre = webgpuRenderer.getStats();
+        if (stPre.inFlightFrames < stPre.maxFramesInFlight) {
+          applyCamera(Math.min(0.05, dtMs * 0.001));
+          const sub = webgpuRenderer.renderFrame({
+            vp16: vpMat.elements, camPos3: camPosArr, camForward3: camFwdArr,
+            projScale, nearPlane: camera.near, width: gpuCanvas.width, height: gpuCanvas.height,
+          });
+          didRender = Boolean(sub?.submitted);
+        }
       } else if (glFallback) {
+        applyCamera(Math.min(0.05, dtMs * 0.001));
         for (const ad of glFallback.adapters) ad.update(camera, { viewportHeight: glCanvas.height });
         glFallback.renderer.render(glFallback.scene, camera);
+        didRender = true;
       }
 
-      winFrames += 1; winSumMs += dtMs;
-      if (dtMs < winMinMs) winMinMs = dtMs;
-      if (dtMs > winMaxMs) winMaxMs = dtMs;
+      if (didRender) {
+        prevFrame = now;
+        winFrames += 1; winSumMs += dtMs;
+        if (dtMs < winMinMs) winMinMs = dtMs;
+        if (dtMs > winMaxMs) winMaxMs = dtMs;
+      }
       const elapsed = now - winStart;
       if (elapsed >= 1000) {
-        const fps = (winFrames * 1000) / elapsed;
-        const avg = winSumMs / Math.max(1, winFrames);
-        lastReport = { fps, minMs: winMinMs, avgMs: avg, maxMs: winMaxMs };
-        stFps.textContent = `${fps.toFixed(1)} FPS (${winFrames}f/${(elapsed / 1000).toFixed(2)}s)`;
-        stMs.textContent = `${winMinMs.toFixed(2)} / ${avg.toFixed(2)} / ${winMaxMs.toFixed(2)}`;
         const st = webgpuRenderer?.getStats();
+        const gpuDoneDelta = st ? Math.max(0, (st.completedGpuFrames || 0) - winStartGpuDone) : winFrames;
+        const realFps = (gpuDoneDelta * 1000) / elapsed;
+        const avg = winFrames > 0 ? (winSumMs / winFrames) : (elapsed / Math.max(1, gpuDoneDelta));
+        const minM = Number.isFinite(winMinMs) ? winMinMs : 0;
+        lastReport = {
+          fps: realFps, gpuDoneFps: realFps, minMs: minM, avgMs: avg, maxMs: winMaxMs,
+          gpuLatencyMs: st?.gpuLatencyMs || 0, inFlight: st?.inFlightFrames || 0,
+        };
+        stFps.textContent = `${realFps.toFixed(1)} FPS (真GPU完成 ${gpuDoneDelta}f/${(elapsed / 1000).toFixed(2)}s)`;
+        stMs.textContent = st
+          ? `${minM.toFixed(1)} / ${avg.toFixed(1)} / ${winMaxMs.toFixed(1)} · GPU延迟 ${st.gpuLatencyMs.toFixed(1)}ms (队列 ${st.inFlightFrames}/${st.maxFramesInFlight})`
+          : `${minM.toFixed(2)} / ${avg.toFixed(2)} / ${winMaxMs.toFixed(2)}`;
         if (st) {
           stDc.textContent = `WebGPU FT_PBR(${curShadowMode}) · ${st.drawCalls} DC (主${st.drawCalls - st.shadowDrawCalls}+阴${st.shadowDrawCalls})`;
           stClu.textContent = `${(st.sourceSceneLod0Tris / 1e6).toFixed(1)}M面 / ${(st.instanceCount / 1000).toFixed(1)}K体 / ${st.emittedTaskTiles} Tile / ${st.gpuVisibleClusters.toLocaleString()}簇`;
@@ -481,7 +501,9 @@
           stClu.textContent = `600 实例同源 QEM DAG`;
           stStream.textContent = `WebGL2 保底模式`;
         }
-        winStart = now; winFrames = 0; winMinMs = Infinity; winMaxMs = 0; winSumMs = 0;
+        winStart = now; winFrames = 0;
+        winStartGpuDone = st?.completedGpuFrames || 0;
+        winMinMs = Infinity; winMaxMs = 0; winSumMs = 0;
       }
     }
 

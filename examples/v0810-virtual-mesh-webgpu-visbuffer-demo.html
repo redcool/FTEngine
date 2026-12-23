@@ -407,7 +407,7 @@
       if (activeTrack === 'virtual_mesh_webgpu' && webgpuVm.supported) {
         vpScratch.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
         const projScale = wgpuCanvas.height / (2 * Math.tan((camera.fov * Math.PI / 180) * 0.5));
-        webgpuVm.renderFrame({
+        const sub = webgpuVm.renderFrame({
           vp16: vpScratch.elements,
           camPos3: [camera.position.x, camera.position.y, camera.position.z],
           projScale,
@@ -415,6 +415,7 @@
           width: wgpuCanvas.width,
           height: wgpuCanvas.height,
         });
+        return Boolean(sub?.submitted);
       } else {
         pbrInst.syncCameraPosition(camera);
         pbrStatic.syncCameraPosition(camera);
@@ -432,13 +433,17 @@
           for (let i = 0; i < ftInstanceRenderers.length; i += 1) ftInstanceRenderers[i].update(camera);
         }
         wglRenderer.render(wglScene, camera);
+        return true;
       }
     }
 
     function updateHudFromReport(rep) {
       if (rep && rep.ready) {
-        document.getElementById('st-fps').textContent = `${rep.fps.toFixed(1)} FPS (${rep.framesInWindow} 帧/1s)`;
-        document.getElementById('st-ms').textContent = `min ${rep.frameMinMs} / avg ${rep.frameAvgMs} / max ${rep.frameMaxMs} ms`;
+        document.getElementById('st-fps').textContent = `${rep.fps.toFixed(1)} FPS (真完成 ${rep.framesInWindow} 帧/1s)`;
+        const s = (activeTrack === 'virtual_mesh_webgpu' && webgpuVm.supported) ? webgpuVm.getStats() : null;
+        document.getElementById('st-ms').textContent = s
+          ? `min ${rep.frameMinMs} / avg ${rep.frameAvgMs} / max ${rep.frameMaxMs} ms · GPU延迟 ${s.gpuLatencyMs}ms (${s.inFlightFrames}/${s.maxFramesInFlight})`
+          : `min ${rep.frameMinMs} / avg ${rep.frameAvgMs} / max ${rep.frameMaxMs} ms`;
       }
       if (activeTrack === 'virtual_mesh_webgpu' && webgpuVm.supported) {
         const s = webgpuVm.getStats();
@@ -458,10 +463,13 @@
       running = true; lastTs = performance.now(); fpsMeter.reset(lastTs);
       const tick = (ts) => {
         if (!running) { rafId = 0; return; }
-        const dtMs = Math.max(0.05, ts - lastTs); lastTs = ts;
-        renderOneFrame(Math.min(0.05, dtMs * 0.001));
-        const rep = fpsMeter.tick(ts, 0);
-        if (rep) updateHudFromReport(rep);
+        const dtMs = Math.max(0.05, ts - lastTs);
+        const didRender = renderOneFrame(Math.min(0.05, dtMs * 0.001));
+        if (didRender) {
+          lastTs = ts;
+          const rep = fpsMeter.tick(ts, 0);
+          if (rep) updateHudFromReport(rep);
+        }
         rafId = requestAnimationFrame(tick);
       };
       rafId = requestAnimationFrame(tick);
@@ -477,18 +485,20 @@
       return new Promise((resolve) => {
         let prev = performance.now(); m.reset(prev);
         const step = (ts) => {
-          const dt = Math.min(0.05, Math.max(0.0005, (ts - prev) * 0.001)); prev = ts;
-          renderOneFrame(dt);
-          const rep = m.tick(ts, 0);
-          if (rep) {
-            const isWgpu = activeTrack === 'virtual_mesh_webgpu' && webgpuVm.supported;
-            resolve({
-              track: activeTrack, label, fps: rep.fps, framesInWindow: rep.framesInWindow,
-              minMs: rep.frameMinMs, avgMs: rep.frameAvgMs, maxMs: rep.frameMaxMs,
-              drawCalls: isWgpu ? 2 : wglRenderer.info.render.calls,
-              backend: isWgpu ? 'WebGPU VisBuf' : 'WebGL2',
-            });
-            return;
+          const dt = Math.min(0.05, Math.max(0.0005, (ts - prev) * 0.001));
+          if (renderOneFrame(dt)) {
+            prev = ts;
+            const rep = m.tick(ts, 0);
+            if (rep) {
+              const isWgpu = activeTrack === 'virtual_mesh_webgpu' && webgpuVm.supported;
+              resolve({
+                track: activeTrack, label, fps: rep.fps, framesInWindow: rep.framesInWindow,
+                minMs: rep.frameMinMs, avgMs: rep.frameAvgMs, maxMs: rep.frameMaxMs,
+                drawCalls: isWgpu ? 2 : wglRenderer.info.render.calls,
+                backend: isWgpu ? 'WebGPU VisBuf' : 'WebGL2',
+              });
+              return;
+            }
           }
           requestAnimationFrame(step);
         };
