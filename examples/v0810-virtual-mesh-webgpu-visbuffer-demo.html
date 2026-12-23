@@ -439,10 +439,15 @@
 
     function updateHudFromReport(rep) {
       if (rep && rep.ready) {
-        document.getElementById('st-fps').textContent = `${rep.fps.toFixed(1)} FPS (真完成 ${rep.framesInWindow} 帧/1s)`;
         const s = (activeTrack === 'virtual_mesh_webgpu' && webgpuVm.supported) ? webgpuVm.getStats() : null;
+        const gt = s?.gpuTiming;
+        document.getElementById('st-fps').textContent = gt?.supported && gt.totalGpuMs > 0
+          ? `${rep.fps.toFixed(1)} 屏FPS · GPU硅片 ${gt.totalGpuMs.toFixed(2)}ms (${gt.theoreticalGpuFps.toLocaleString()} FPS)`
+          : `${rep.fps.toFixed(1)} FPS (真完成 ${rep.framesInWindow} 帧/1s)`;
         document.getElementById('st-ms').textContent = s
-          ? `min ${rep.frameMinMs} / avg ${rep.frameAvgMs} / max ${rep.frameMaxMs} ms · GPU延迟 ${s.gpuLatencyMs}ms (${s.inFlightFrames}/${s.maxFramesInFlight})`
+          ? (gt?.supported && gt.totalGpuMs > 0
+            ? `剔${gt.cullMs.toFixed(2)} / 光栅${gt.visPassMs.toFixed(2)} / 解${gt.resolveMs.toFixed(2)}ms · 队列 ${s.inFlightFrames}/${s.maxFramesInFlight}`
+            : `min ${rep.frameMinMs} / avg ${rep.frameAvgMs} / max ${rep.frameMaxMs} ms · GPU延迟 ${s.gpuLatencyMs}ms (${s.inFlightFrames}/${s.maxFramesInFlight})`)
           : `min ${rep.frameMinMs} / avg ${rep.frameAvgMs} / max ${rep.frameMaxMs} ms`;
       }
       if (activeTrack === 'virtual_mesh_webgpu' && webgpuVm.supported) {
