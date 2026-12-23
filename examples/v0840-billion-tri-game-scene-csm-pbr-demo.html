@@ -141,8 +141,8 @@
       </div>
 
       <div class="grid">
-        <div class="stat"><span class="k">1 秒累计 FPS（每满 1.0s）</span><span class="v" id="st-fps">初始化烘焙...</span></div>
-        <div class="stat"><span class="k">帧耗时 min / avg / max (ms)</span><span class="v" id="st-ms">--</span></div>
+        <div class="stat"><span class="k">GPU 真实硅片算力（timestamp-query）</span><span class="v" id="st-fps">初始化烘焙...</span></div>
+        <div class="stat"><span class="k">Pass 拆分 & 窗口 DWM 刷新</span><span class="v" id="st-ms">--</span></div>
         <div class="stat"><span class="k">后端 / 总 DrawCalls（含分帧 CSM）</span><span class="v" id="st-dc">--</span></div>
         <div class="stat"><span class="k">源面 / 实例 / TaskTile / 可见簇</span><span class="v" id="st-clu">--</span></div>
         <div class="stat" style="grid-column:1 / -1;"><span class="k">GPU Demand-Paged 流式页池（驻留页 / 池预算 / GPU 缺页反馈 / 拉页 / LRU 淘汰）</span><span class="v" id="st-stream">--</span></div>
@@ -165,7 +165,7 @@
       </div>
 
       <table class="cmp" id="tbl-cmp" style="display:none;">
-        <thead><tr><th>规模</th><th>实例数</th><th>1s FPS</th><th>avg ms</th><th>可见簇</th></tr></thead>
+        <thead><tr><th>规模</th><th>实例数</th><th>GPU FPS</th><th>GPU ms</th><th>可见簇</th></tr></thead>
         <tbody id="tbl-body"></tbody>
       </table>
     </div>
@@ -489,12 +489,12 @@
         };
         const gt = st?.gpuTiming;
         stFps.textContent = gt?.supported && gt.totalGpuMs > 0
-          ? `${realFps.toFixed(1)} 屏FPS · GPU硅片 ${gt.totalGpuMs.toFixed(2)}ms (${gt.theoreticalGpuFps.toLocaleString()} FPS)`
-          : `${realFps.toFixed(1)} FPS (真GPU完成 ${gpuDoneDelta}f/${(elapsed / 1000).toFixed(2)}s)`;
+          ? `${gt.theoreticalGpuFps.toLocaleString()} GPU FPS · ${gt.totalGpuMs.toFixed(2)} ms`
+          : `${realFps.toFixed(1)} 屏FPS (GPU完成 ${gpuDoneDelta}f/${(elapsed / 1000).toFixed(2)}s)`;
         stMs.textContent = st
           ? (gt?.supported && gt.totalGpuMs > 0
-            ? `剔${gt.cullMs.toFixed(2)} / 光栅${gt.visPassMs.toFixed(2)} / 解${gt.resolveMs.toFixed(2)}ms · 队列 ${st.inFlightFrames}/${st.maxFramesInFlight}`
-            : `${minM.toFixed(1)} / ${avg.toFixed(1)} / ${winMaxMs.toFixed(1)} · GPU延迟 ${st.gpuLatencyMs.toFixed(1)}ms (${st.inFlightFrames}/${st.maxFramesInFlight})`)
+            ? `剔${gt.cullMs.toFixed(2)}/栅${gt.visPassMs.toFixed(2)}/解${gt.resolveMs.toFixed(2)}ms · 屏${realFps.toFixed(0)}Hz(DWM)`
+            : `${minM.toFixed(1)} / ${avg.toFixed(1)} / ${winMaxMs.toFixed(1)} · GPU延迟 ${st.gpuLatencyMs.toFixed(1)}ms`)
           : `${minM.toFixed(2)} / ${avg.toFixed(2)} / ${winMaxMs.toFixed(2)}`;
         if (st) {
           stDc.textContent = `WebGPU FT_PBR(${curShadowMode}) · ${st.drawCalls} DC (主${st.drawCalls - st.shadowDrawCalls}+阴${st.shadowDrawCalls})`;
@@ -515,18 +515,21 @@
     async function runScaleBench() {
       tblCmp.style.display = 'table';
       tblBody.innerHTML = '';
-      const tiers = ['15m', '107m', '300m', '500m', '1b'];
+      const tiers = ['15m', '107m', '300m', '500m', '1b', '2b'];
       const results = [];
       for (const k of tiers) {
         await loadScale(k);
-        await new Promise((r) => setTimeout(r, 450)); // 热身稳态
+        await new Promise((r) => setTimeout(r, 550)); // 热身稳态
         resetFpsWindow();
         await new Promise((r) => setTimeout(r, 1150)); // 严格 1.0s 窗口采样
         const st = webgpuRenderer?.getStats() || {};
-        const row = { scale: k, trisM: Number(((st.sourceSceneLod0Tris || 0) / 1e6).toFixed(2)), instances: st.instanceCount || 0, fps: Number(lastReport.fps.toFixed(1)), avgMs: Number(lastReport.avgMs.toFixed(2)), minMs: Number(lastReport.minMs.toFixed(2)), maxMs: Number(lastReport.maxMs.toFixed(2)), visibleClusters: st.gpuVisibleClusters || 0, taskTiles: st.emittedTaskTiles || 0, drawCalls: st.drawCalls || 0, hiZOccluded: st.phase1OccludedClusters || 0, phase2Recovered: st.phase2RecoveredClusters || 0 };
+        const gt = st.gpuTiming;
+        const gMs = gt?.supported && gt.totalGpuMs > 0 ? gt.totalGpuMs : lastReport.avgMs;
+        const gFps = gt?.supported && gt.totalGpuMs > 0 ? gt.theoreticalGpuFps : Number(lastReport.fps.toFixed(1));
+        const row = { scale: k, trisM: Number(((st.sourceSceneLod0Tris || 0) / 1e6).toFixed(2)), instances: st.instanceCount || 0, gpuFps: gFps, gpuMs: Number(gMs.toFixed(3)), presentFps: Number(lastReport.fps.toFixed(1)), visibleClusters: st.gpuVisibleClusters || 0, taskTiles: st.emittedTaskTiles || 0, drawCalls: st.drawCalls || 0 };
         results.push(row);
         const tr = document.createElement('tr');
-        tr.innerHTML = `<td>${row.trisM}M</td><td>${row.instances.toLocaleString()}</td><td>${row.fps}</td><td>${row.avgMs}</td><td>${row.visibleClusters.toLocaleString()}</td>`;
+        tr.innerHTML = `<td>${row.trisM}M</td><td>${row.instances.toLocaleString()}</td><td>${row.gpuFps.toLocaleString()}</td><td>${row.gpuMs.toFixed(2)}</td><td>${row.visibleClusters.toLocaleString()}</td>`;
         tblBody.appendChild(tr);
       }
       return results;
@@ -536,6 +539,7 @@
     window.__V0840_API__ = {
       loadScale,
       loadManifestScene,
+      setSunElev(deg) { sunElevDeg = Number(deg) || 38; rngSun.value = String(sunElevDeg); lblSun.textContent = `${sunElevDeg}°`; updateSun(); },
       setViewMode(m) { curViewMode = m; selXray.value = m; webgpuRenderer?.setViewMode(m); },
       setShadowFilterMode(m) { curShadowMode = m; selShadow.value = m; csmOn = m !== 'off'; webgpuRenderer?.setCsmEnabled(csmOn); if (csmOn) webgpuRenderer?.setShadowFilterMode(m); },
       setCsmEnabled(v) { csmOn = Boolean(v); curShadowMode = csmOn ? (curShadowMode === 'off' ? 'power3' : curShadowMode) : 'off'; selShadow.value = curShadowMode; webgpuRenderer?.setCsmEnabled(csmOn); },
