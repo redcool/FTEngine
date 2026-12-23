@@ -318,20 +318,30 @@
     }
     probeHardware();
 
-    // 2. 诚实 rAF 真实上屏 FPS 指示器（绝不用 MessageChannel 刷假万帧）
+    // 2. 顶部 FPS 指示器：优先显示子页 3D Demo 实时回报的真实渲染帧率；无子页上报时仅按严格 1.0s 窗口统计外壳刷新率（绝不刷空转假 8000 FPS）
     const elFps = document.getElementById('hw-fps');
-    let rafLast = performance.now();
-    let rafSmooth = 16.67;
-    let rafFrames = 0;
+    let lastDemoFpsTs = 0;
+    window.addEventListener('message', (ev) => {
+      const d = ev?.data;
+      if (!d || d.type !== 'ft_demo_fps' || !activeFeatureId) return;
+      lastDemoFpsTs = performance.now();
+      const gStr = d.gpuMs > 0 ? ` · GPU ${Number(d.gpuMs).toFixed(2)}ms` : '';
+      elFps.textContent = `Demo 实测: ${Number(d.fps).toFixed(1)} FPS${gStr} (${d.vsyncOn ? 'VSync开' : 'VSync关'})`;
+    });
+    let rafWinStart = performance.now();
+    let rafWinFrames = 0;
     function tickPresentedFps(ts) {
-      const dt = Math.max(0.05, ts - rafLast);
-      rafLast = ts;
-      rafFrames += 1;
-      rafSmooth = rafFrames === 1 ? dt : rafSmooth * 0.9 + dt * 0.1;
-      if (rafFrames % 12 === 0) {
-        const fps = 1000 / Math.max(0.05, rafSmooth);
-        const tag = fps > 65 && Math.abs(fps - 120) > 3 && Math.abs(fps - 144) > 3 ? 'Uncapped' : 'VSync/rAF';
-        elFps.textContent = `真实上屏: ${fps.toFixed(1)} FPS (${tag})`;
+      rafWinFrames += 1;
+      const elapsed = ts - rafWinStart;
+      if (elapsed >= 1000) {
+        if (!activeFeatureId || (ts - lastDemoFpsTs) > 2500) {
+          const hz = (rafWinFrames * 1000) / elapsed;
+          elFps.textContent = activeFeatureId
+            ? `窗口刷新: ${hz.toFixed(0)} Hz（请看下方 Demo HUD）`
+            : `大厅空闲 · 窗口 ${hz.toFixed(0)} Hz`;
+        }
+        rafWinStart = ts;
+        rafWinFrames = 0;
       }
       requestAnimationFrame(tickPresentedFps);
     }
@@ -415,7 +425,7 @@
     const demoFrame = document.getElementById('demo-frame');
 
     function showOverview() {
-      activeFeatureId = null;
+      activeFeatureId = null; lastDemoFpsTs = 0;
       btnOverview.classList.add('active');
       overviewPane.classList.remove('hidden');
       stagePane.classList.remove('visible');
@@ -427,7 +437,7 @@
     function selectFeature(id) {
       const feat = featureById.get(id);
       if (!feat) { showOverview(); return; }
-      activeFeatureId = feat.id;
+      activeFeatureId = feat.id; lastDemoFpsTs = 0;
       btnOverview.classList.remove('active');
       overviewPane.classList.add('hidden');
       stagePane.classList.add('visible');

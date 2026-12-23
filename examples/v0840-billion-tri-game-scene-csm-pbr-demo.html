@@ -595,6 +595,9 @@
         };
         const gt = st?.gpuTiming;
         const msPerFrame = realFps > 0.1 ? (1000 / realFps) : 0;
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage({ type: 'ft_demo_fps', fps: realFps, gpuMs: gt?.totalGpuMs || 0, vsyncOn }, '*');
+        }
         stFps.textContent = vsyncOn
           ? `${realFps.toFixed(1)} FPS · ${msPerFrame.toFixed(1)} ms/帧 (VSync 开)`
           : `${realFps.toFixed(1)} FPS · ${msPerFrame.toFixed(2)} ms/帧 (VSync 关)`;
