@@ -3,9 +3,10 @@
 
 import { buildVirtualMeshDagToFtvm } from '@ft/common/virtual-mesh/index.js';
 
-/** 轻量化网格合并器（把多个子部件焊入同一 Indexed Triangle List，供 QEM Cluster DAG 烘焙）。 */
+/** 轻量化网格合并器（把多个子部件焊入同一 Indexed Triangle List + 物理等比 UV，供 QEM Cluster DAG 烘焙）。 */
 function createMeshBuilder() {
-  const pos = [], idx = [];
+  const pos = [], uv = [], idx = [];
+  const UV_SCALE = 0.22;
   function addBox(cx, cy, cz, sx, sy, sz, segX = 4, segY = 4, segZ = 4, taperTop = 1.0) {
     const faces = [
       { n: [0, 0, 1], u: [1, 0, 0], v: [0, 1, 0], sU: sx, sV: sy, d: sz * 0.5, su: segX, sv: segY },
@@ -28,6 +29,7 @@ function createMeshBuilder() {
           const tap = 1 + (taperTop - 1) * hFrac;
           lx *= tap; lz *= tap;
           pos.push(cx + lx, cy + ly, cz + lz);
+          uv.push((ix / f.su) * f.sU * UV_SCALE, (iy / f.sv) * f.sV * UV_SCALE);
         }
       }
       const stride = f.su + 1;
@@ -41,6 +43,7 @@ function createMeshBuilder() {
   }
   function addCylinder(cx, cy, cz, rBot, rTop, h, radSegs = 16, hSegs = 6, ridgeAmp = 0) {
     const base = pos.length / 3;
+    const circum = Math.PI * (rBot + rTop);
     for (let iy = 0; iy <= hSegs; iy += 1) {
       const t = iy / hSegs;
       const rBase = rBot + (rTop - rBot) * t;
@@ -50,6 +53,7 @@ function createMeshBuilder() {
         const ang = (ix / radSegs) * Math.PI * 2;
         const r = rBase + rib;
         pos.push(cx + Math.cos(ang) * r, y, cz + Math.sin(ang) * r);
+        uv.push((ix / radSegs) * circum * UV_SCALE, t * h * UV_SCALE);
       }
     }
     const stride = radSegs + 1;
@@ -62,10 +66,12 @@ function createMeshBuilder() {
     // 顶盖
     const topCenter = pos.length / 3;
     pos.push(cx, cy + h * 0.5, cz);
+    uv.push(0.5 * rTop * UV_SCALE, 0.5 * rTop * UV_SCALE);
     const ringStart = pos.length / 3;
     for (let ix = 0; ix <= radSegs; ix += 1) {
       const ang = (ix / radSegs) * Math.PI * 2;
       pos.push(cx + Math.cos(ang) * rTop, cy + h * 0.5, cz + Math.sin(ang) * rTop);
+      uv.push((0.5 + 0.5 * Math.cos(ang)) * rTop * 2 * UV_SCALE, (0.5 + 0.5 * Math.sin(ang)) * rTop * 2 * UV_SCALE);
     }
     for (let ix = 0; ix < radSegs; ix += 1) idx.push(topCenter, ringStart + ix + 1, ringStart + ix);
   }
@@ -80,6 +86,7 @@ function createMeshBuilder() {
         const flatTop = ny > 0.65 ? (1.0 - (ny - 0.65) * 0.8) : 1.0;
         const m = 1.0 + strata;
         pos.push(cx + nx * rx * m, cy + Math.max(-ry * 0.2, (ny * flatTop) * ry * m + ry * 0.5), cz + nz * rz * m);
+        uv.push((ix / segs) * (rx + rz) * 1.4 * UV_SCALE, (iy / rings) * ry * 1.1 * UV_SCALE);
       }
     }
     const stride = segs + 1;
@@ -98,10 +105,10 @@ function createMeshBuilder() {
       for (let ix = 0; ix <= segs; ix += 1) {
         const tx = ix / segs - 0.5;
         const x = tx * size, z = tz * size;
-        // 边缘归零无缝拼接，内部轻微沙丘起伏
         const edge = Math.sin((tx + 0.5) * Math.PI) * Math.sin((tz + 0.5) * Math.PI);
         const h = edge * (Math.sin(x * 0.19) * Math.cos(z * 0.17) * 0.85 + Math.sin((x + z) * 0.41) * 0.22);
         pos.push(x, h, z);
+        uv.push((ix / segs) * size * 0.14, (iz / segs) * size * 0.14);
       }
     }
     const stride = segs + 1;
@@ -114,7 +121,7 @@ function createMeshBuilder() {
   }
   return {
     addBox, addCylinder, addSculptedRock, addTerrainTile,
-    build() { return { positions: new Float32Array(pos), indices: new Uint32Array(idx) }; },
+    build() { return { positions: new Float32Array(pos), uvs: new Float32Array(uv), indices: new Uint32Array(idx) }; },
   };
 }
 
@@ -258,7 +265,7 @@ export function bakeAllWastelandArchetypes({ highDensity = false, pageBudgetByte
     const arch = WASTELAND_ARCHETYPES[i];
     const raw = arch.make(highDensity);
     const tris = raw.indices.length / 3;
-    const ftvm = buildVirtualMeshDagToFtvm({ positions: raw.positions, indices: raw.indices, pageBudgetBytes });
+    const ftvm = buildVirtualMeshDagToFtvm({ positions: raw.positions, indices: raw.indices, uvs: raw.uvs, pageBudgetBytes });
     ftvmBuffers.push(ftvm);
     totalUniqueTris += tris;
     meta.push({ index: i, id: arch.id, name: arch.name, materialId: arch.materialId, lod0Tris: tris, ftvmBytes: ftvm.byteLength });

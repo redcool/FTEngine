@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
   <link rel="icon" href="data:," />
-  <title>FTEngine v0.8.4.0 · 10 亿面完整废土游戏场景（两级 GPU-Driven VirtualMesh + FT_PBR + SH9 + 3-Cascade CSM 9-Tap PCF）</title>
+  <title>FTEngine v0.8.7.0 · 10 亿面废土城（纯 4B/px VisBuffer + 3×Texture2DArray FT_PBR + 解析 ddx/ddy + Power 3-Tap CSM）</title>
   <script type="importmap">
     {
       "imports": {
@@ -78,9 +78,9 @@
 
   <div id="hud">
     <h1>
-      <span>10 亿面废土城 · 流式 VirtualMesh + FT_PBR + Power 阴影</span>
+      <span>10 亿面废土城 · 4B/px VisBuf + 纹理 FT_PBR + Power 阴影</span>
       <span style="display:flex;gap:5px;align-items:center;">
-        <span class="pill">v0.8.6.0</span>
+        <span class="pill">v0.8.7.0</span>
         <button id="btn-collapse" style="padding:1px 6px;font-size:10px;">收起</button>
       </span>
     </h1>
@@ -98,11 +98,12 @@
       <div class="ctrl-row">
         <label for="sel-xray">渲染 / X-Ray</label>
         <select id="sel-xray">
-          <option value="lit" selected>完整 FT_PBR + SH9 GI + 3-Cascade PCF 软阴影</option>
-          <option value="csm">CSM 3 级联热力（绿近/黄中/红远 + 软阴影）</option>
+          <option value="lit" selected>完整 4B/px 纹理 FT_PBR（Albedo/ORM/Normal + 解析 ddx/ddy + SH9 + CSM）</option>
+          <option value="csm">CSM 3 级联热力（绿近/黄中/红远 + Power 3-Tap 阴影）</option>
           <option value="lod">连续微 LOD 彩虹热力（近绿 LOD0→黄→红→青）</option>
           <option value="meshlet">VirtualMesh 128-Tri 簇马赛克</option>
-          <option value="normals">世界空间八面体法线 (Octahedral Normals)</option>
+          <option value="normals">法线贴图后世界法线 (Tangent-Space Normal Map)</option>
+          <option value="uv">真实 UV 棋盘格 & 解析 ddx/ddy 校验</option>
         </select>
       </div>
       <div class="ctrl-row">
@@ -147,7 +148,7 @@
       </div>
 
       <div class="note" id="st-note">
-        12 类废土游戏资产（要塞高塔、断桥、油罐、雷达、碉堡、红岩峡谷、发光信标、烟囱、涡轮残骸、掩体、岩簇、沙丘地形）100% 烘焙为 .ftvm v2 Cluster DAG，经两级 GPU 剔除 + Two-Phase Hi-Z + 3-DC CSM 软阴影直出 FT_PBR！
+        纯 4B/px r32uint VisBuffer（砍掉 rgba16float 法线图，带宽直降 67%）+ 齐次裁剪空间解析重心坐标与 ddx/ddy + 8 层 256² Albedo/ORM/Normal Texture2DArray 全 Mip 链 + Power 左上角 3-Tap CSM！
       </div>
 
       <div class="btns">

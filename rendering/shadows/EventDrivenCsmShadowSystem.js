@@ -24,6 +24,35 @@ export const SHADOW_UPDATE_REASONS = Object.freeze({
   BUILDING_MUTATED: 'building_mutated',
 });
 
+/** Power 包统一阴影过滤模式（0 变体切换：默认 POWER_3TAP 左上角 3-Tap 0.2/0.4/0.4 锐利低带宽）。 */
+export const SHADOW_FILTER_MODES = Object.freeze({
+  HARD_1TAP: 0,
+  POWER_3TAP: 1,
+  POWER_5TAP: 2,
+  PCF_9TAP: 3,
+});
+
+export function normalizeShadowFilterMode(mode) {
+  if (typeof mode === 'number' && Number.isFinite(mode)) {
+    return Math.max(0, Math.min(3, Math.trunc(mode)));
+  }
+  const s = String(mode ?? 'power3').trim().toLowerCase();
+  if (s === 'hard' || s === 'hard1' || s === '1tap' || s === '0') return SHADOW_FILTER_MODES.HARD_1TAP;
+  if (s === 'power5' || s === '5tap' || s === '2') return SHADOW_FILTER_MODES.POWER_5TAP;
+  if (s === 'pcf9' || s === '9tap' || s === 'soft9' || s === '3') return SHADOW_FILTER_MODES.PCF_9TAP;
+  return SHADOW_FILTER_MODES.POWER_3TAP;
+}
+
+/** CPU 同源 Power 阴影滤波计算器（严格对齐 GLSL/WGSL 权重：3-Tap=0.2/0.4/0.4，5-Tap=0.2/0.25/0.25/0.15/0.15）。 */
+export function evaluatePowerShadowFilterCpu({ c0 = 1, cLeft = 1, cTop = 1, cRight = 1, cBottom = 1 } = {}, mode = SHADOW_FILTER_MODES.POWER_3TAP) {
+  const m = normalizeShadowFilterMode(mode);
+  if (m === SHADOW_FILTER_MODES.HARD_1TAP) return Math.max(0, Math.min(1, sanitizeFinite(c0, 1)));
+  if (m === SHADOW_FILTER_MODES.POWER_5TAP) {
+    return c0 * 0.2 + (cLeft + cTop) * 0.25 + (cRight + cBottom) * 0.15;
+  }
+  return c0 * 0.2 + cLeft * 0.4 + cTop * 0.4;
+}
+
 const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
 
@@ -33,48 +62,33 @@ function sanitizeFinite(value, fallback = 0) {
 }
 
 export function normalizeDir3(v) {
-  const x = sanitizeFinite(v?.x, 0.4);
-  const y = sanitizeFinite(v?.y, 0.8);
-  const z = sanitizeFinite(v?.z, 0.4);
+  const x = sanitizeFinite(v?.x, 0.4), y = sanitizeFinite(v?.y, 0.8), z = sanitizeFinite(v?.z, 0.4);
   const len = Math.hypot(x, y, z);
-  if (len < 1e-6) return { x: 0, y: 1, z: 0 };
-  return { x: x / len, y: y / len, z: z / len };
+  return len < 1e-6 ? { x: 0, y: 1, z: 0 } : { x: x / len, y: y / len, z: z / len };
 }
 
-/**
- * 根据太阳/月亮方位角与仰角生成指向光源的单位方向向量。
- */
+/** 根据太阳/月亮方位角与仰角生成指向光源的单位方向向量。 */
 export function lightDirectionFromAngles(azimuthDeg, elevationDeg) {
   const az = sanitizeFinite(azimuthDeg, 120) * DEG_TO_RAD;
   const el = Math.max(4, Math.min(88, sanitizeFinite(elevationDeg, 45))) * DEG_TO_RAD;
   const cosEl = Math.cos(el);
-  return normalizeDir3({
-    x: Math.cos(az) * cosEl,
-    y: Math.sin(el),
-    z: Math.sin(az) * cosEl,
-  });
+  return normalizeDir3({ x: Math.cos(az) * cosEl, y: Math.sin(el), z: Math.sin(az) * cosEl });
 }
 
 export function angleBetweenDirsDeg(a, b) {
-  const dot = Math.max(-1, Math.min(1, a.x * b.x + a.y * b.y + a.z * b.z));
-  return Math.acos(dot) * RAD_TO_DEG;
+  return Math.acos(Math.max(-1, Math.min(1, a.x * b.x + a.y * b.y + a.z * b.z))) * RAD_TO_DEG;
 }
 
-/**
- * Practical Split Scheme 混合对数/均匀级联分割（支持 2~3 级 CSM）。
- */
+/** Practical Split Scheme 混合对数/均匀级联分割（支持 2~3 级 CSM）。 */
 export function computePracticalCascadeSplits(near = 0.5, far = 280, cascadeCount = 3, lambda = 0.65) {
   const n = Math.max(0.1, sanitizeFinite(near, 0.5));
   const f = Math.max(n + 5, sanitizeFinite(far, 280));
   const count = Math.max(2, Math.min(3, Math.floor(sanitizeFinite(cascadeCount, 3))));
   const lam = Math.max(0, Math.min(1, sanitizeFinite(lambda, 0.65)));
-
   const splits = [n];
   for (let i = 1; i <= count; i += 1) {
     const p = i / count;
-    const logSplit = n * Math.pow(f / n, p);
-    const uniSplit = n + (f - n) * p;
-    splits.push(lam * logSplit + (1 - lam) * uniSplit);
+    splits.push(lam * (n * Math.pow(f / n, p)) + (1 - lam) * (n + (f - n) * p));
   }
   return splits;
 }
@@ -150,22 +164,68 @@ export function combineStaticDynamicShadow(staticShadowFactor, dynamicShadowFact
 }
 
 /**
- * WebGL2 GLSL 300 es 静动分离 CSM 阴影采样片元片段（min(staticShadow, dynamicShadow)）。
+ * WebGL2 GLSL 300 es 静动分离 CSM + Power 包 4 档零变体阴影滤波片元片段（默认 Power 左上角 3-Tap 0.2/0.4/0.4 锐利不发糊）。
  */
 export const GLSL300_CSM_STATIC_DYNAMIC_SNIPPET = /* glsl */ `
-float sampleShadowMapPcf(sampler2D shadowTex, vec3 projCoord, float bias) {
+float ftSampleShadowTap(sampler2D shadowTex, vec2 uv, float cmpZ) {
+  float d = texture(shadowTex, clamp(uv, vec2(0.001), vec2(0.999))).r;
+  return (cmpZ <= d) ? 1.0 : 0.0;
+}
+
+float sampleShadowMapPowerFilter(sampler2D shadowTex, vec3 projCoord, float bias, int filterMode, float softScale) {
   if (projCoord.z > 1.0 || projCoord.x < 0.0 || projCoord.x > 1.0 || projCoord.y < 0.0 || projCoord.y > 1.0) {
     return 1.0;
   }
-  vec2 texel = 1.0 / vec2(textureSize(shadowTex, 0));
+  float cmpZ = projCoord.z - bias;
+  vec2 texel = (1.0 / vec2(textureSize(shadowTex, 0))) * max(0.5, softScale);
+  if (filterMode <= 0) {
+    return ftSampleShadowTap(shadowTex, projCoord.xy, cmpZ);
+  }
+  if (filterMode == 1) {
+    // Power 包左上角 L 型 3-Tap（0.2 中心 + 0.4 左 + 0.4 上：3×低带宽、边缘锐利不糊）
+    float c0 = ftSampleShadowTap(shadowTex, projCoord.xy, cmpZ);
+    float cL = ftSampleShadowTap(shadowTex, projCoord.xy + vec2(-texel.x, 0.0), cmpZ);
+    float cT = ftSampleShadowTap(shadowTex, projCoord.xy + vec2(0.0, -texel.y), cmpZ);
+    return c0 * 0.2 + cL * 0.4 + cT * 0.4;
+  }
+  if (filterMode == 2) {
+    // Power 包对称十字 5-Tap（0.2 中心 + 0.25 左/上 + 0.15 右/下）
+    float c0 = ftSampleShadowTap(shadowTex, projCoord.xy, cmpZ);
+    float cL = ftSampleShadowTap(shadowTex, projCoord.xy + vec2(-texel.x, 0.0), cmpZ);
+    float cT = ftSampleShadowTap(shadowTex, projCoord.xy + vec2(0.0, -texel.y), cmpZ);
+    float cR = ftSampleShadowTap(shadowTex, projCoord.xy + vec2(texel.x, 0.0), cmpZ);
+    float cB = ftSampleShadowTap(shadowTex, projCoord.xy + vec2(0.0, texel.y), cmpZ);
+    return c0 * 0.2 + (cL + cT) * 0.25 + (cR + cB) * 0.15;
+  }
   float shadow = 0.0;
   for (int x = -1; x <= 1; x++) {
     for (int y = -1; y <= 1; y++) {
-      float d = texture(shadowTex, projCoord.xy + vec2(x, y) * texel).r;
-      shadow += (projCoord.z - bias <= d) ? 1.0 : 0.0;
+      shadow += ftSampleShadowTap(shadowTex, projCoord.xy + vec2(x, y) * texel, cmpZ);
     }
   }
   return shadow / 9.0;
+}
+
+float sampleShadowMapPcf(sampler2D shadowTex, vec3 projCoord, float bias) {
+  return sampleShadowMapPowerFilter(shadowTex, projCoord, bias, 1, 1.0);
+}
+
+float evaluateSplitCsmShadowFiltered(
+  sampler2D staticShadowTex,
+  sampler2D dynamicShadowTex,
+  vec3 staticProjCoord,
+  vec3 dynamicProjCoord,
+  float viewDist,
+  float dynamicRangeMeters,
+  float bias,
+  int filterMode,
+  float softScale
+) {
+  float staticShadow = sampleShadowMapPowerFilter(staticShadowTex, staticProjCoord, bias, filterMode, softScale);
+  float dynamicShadow = (viewDist <= dynamicRangeMeters)
+    ? sampleShadowMapPowerFilter(dynamicShadowTex, dynamicProjCoord, bias, filterMode, softScale)
+    : 1.0;
+  return min(staticShadow, dynamicShadow);
 }
 
 float evaluateSplitCsmShadow(
@@ -177,18 +237,20 @@ float evaluateSplitCsmShadow(
   float dynamicRangeMeters,
   float bias
 ) {
-  float staticShadow = sampleShadowMapPcf(staticShadowTex, staticProjCoord, bias);
-  float dynamicShadow = (viewDist <= dynamicRangeMeters)
-    ? sampleShadowMapPcf(dynamicShadowTex, dynamicProjCoord, bias)
-    : 1.0;
-  return min(staticShadow, dynamicShadow);
+  return evaluateSplitCsmShadowFiltered(staticShadowTex, dynamicShadowTex, staticProjCoord, dynamicProjCoord, viewDist, dynamicRangeMeters, bias, 1, 1.0);
 }
 `;
 
 /**
- * WebGPU WGSL 静动分离 CSM 阴影采样片元片段（与 GLSL 300 es 同源）。
+ * WebGPU WGSL 静动分离 CSM + Power 包 3-Tap / 5-Tap 权重函数（与 GLSL 300 es 100% 同源）。
  */
 export const WGSL_CSM_STATIC_DYNAMIC_SNIPPET = /* wgsl */ `
+fn evaluatePowerShadowFilter3Tap(c0: f32, cLeft: f32, cTop: f32) -> f32 {
+  return c0 * 0.2 + cLeft * 0.4 + cTop * 0.4;
+}
+fn evaluatePowerShadowFilter5Tap(c0: f32, cLeft: f32, cTop: f32, cRight: f32, cBottom: f32) -> f32 {
+  return c0 * 0.2 + (cLeft + cTop) * 0.25 + (cRight + cBottom) * 0.15;
+}
 fn evaluateSplitCsmShadow(
   staticShadow: f32,
   dynamicShadow: f32,
@@ -213,6 +275,7 @@ export function createEventDrivenCsmShadowSystem(options = {}) {
   const dynamicRangeMeters = Math.max(10, sanitizeFinite(options.dynamicRangeMeters, 35));
   const sunAngleThresholdDeg = Math.max(0.1, sanitizeFinite(options.sunAngleThresholdDeg, 1.0));
   const staticCascadesPerFrame = Math.max(1, Math.min(cascadeCount, Math.floor(sanitizeFinite(options.staticCascadesPerFrame, 1))));
+  let shadowFilterMode = normalizeShadowFilterMode(options.shadowFilterMode ?? SHADOW_FILTER_MODES.POWER_3TAP);
 
   const cascadeSplits = computePracticalCascadeSplits(nearMeters, farMeters, cascadeCount, splitLambda);
   const initialPhase = DAY_NIGHT_PHASES.MORNING;
@@ -276,120 +339,60 @@ export function createEventDrivenCsmShadowSystem(options = {}) {
     return { triggeredStaticUpdate: false, deltaDeg };
   }
 
-  /**
-   * 触发事件 ②：流式区块装卸载时通知刷新静态阴影图。
-   */
-  function notifyChunkStreamingChanged() {
-    scheduleAllStaticCascades(SHADOW_UPDATE_REASONS.STREAMING_CHANGED);
-  }
+  /** 触发事件 ②：流式区块装卸载时通知刷新静态阴影图。 */
+  function notifyChunkStreamingChanged() { scheduleAllStaticCascades(SHADOW_UPDATE_REASONS.STREAMING_CHANGED); }
+  /** 触发事件 ③：大型静态建筑被炸毁或新建时通知刷新静态阴影图。 */
+  function markStaticBuildingMutated(_chunkKey = 'default') { scheduleAllStaticCascades(SHADOW_UPDATE_REASONS.BUILDING_MUTATED); }
+  /** 触发事件 ②：100m 整格原点漂移时同步刷新静态阴影图。 */
+  function applyOriginShift(_dx = 0, _dy = 0, _dz = 0) { scheduleAllStaticCascades(SHADOW_UPDATE_REASONS.ORIGIN_SHIFTED); }
 
-  /**
-   * 触发事件 ③：大型静态建筑被炸毁或新建时通知刷新静态阴影图。
-   */
-  function markStaticBuildingMutated(_chunkKey = 'default') {
-    scheduleAllStaticCascades(SHADOW_UPDATE_REASONS.BUILDING_MUTATED);
-  }
-
-  /**
-   * 触发事件 ②：100m 整格原点漂移时同步刷新静态阴影图。
-   */
-  function applyOriginShift(_dx = 0, _dy = 0, _dz = 0) {
-    scheduleAllStaticCascades(SHADOW_UPDATE_REASONS.ORIGIN_SHIFTED);
-  }
-
-  /**
-   * 单帧更新调度：
-   * - 若无静态脏事件：staticShadowDrawCalls 严格为 0！
-   * - 若有脏事件：按 staticCascadesPerFrame 分 2~3 帧切片绘制完所有级联后立刻回落 0 DrawCall。
-   * - 动态阴影图每帧仅覆盖近景 0~35m（仅绘制动态实体）。
-   */
-  function updateFrame({
-    cameraPos = { x: 0, y: 2, z: 0 },
-    staticCasterBatchCount = 12,
-    dynamicCasterCount = 4,
-  } = {}) {
+  /** 单帧更新调度：无脏事件时 staticShadowDrawCalls === 0；有脏事件时分帧切片更新；动态阴影仅覆盖 0~35m。 */
+  function updateFrame({ cameraPos = { x: 0, y: 2, z: 0 }, staticCasterBatchCount = 12, dynamicCasterCount = 4 } = {}) {
     const refreshedStaticCascades = [];
     let staticShadowDrawCalls = 0;
 
     const slicesThisFrame = Math.min(staticCascadesPerFrame, pendingStaticCascades.length);
     for (let s = 0; s < slicesThisFrame; s += 1) {
       const cIdx = pendingStaticCascades.shift();
-      const splitNear = cascadeSplits[cIdx];
-      const splitFar = cascadeSplits[cIdx + 1];
+      const splitNear = cascadeSplits[cIdx], splitFar = cascadeSplits[cIdx + 1];
       const radius = (splitFar - splitNear) * 0.55 + splitNear * 0.15;
       const snapped = computeSnappedCascadeLightMatrix(cameraPos, radius, currentSunDir, staticResolution);
-      cachedStaticCascades[cIdx] = {
-        cascadeIndex: cIdx,
-        splitNear,
-        splitFar,
-        ...snapped,
-      };
+      cachedStaticCascades[cIdx] = { cascadeIndex: cIdx, splitNear, splitFar, ...snapped };
       refreshedStaticCascades.push(cIdx);
       staticShadowDrawCalls += Math.max(1, Math.floor(staticCasterBatchCount));
     }
 
-    if (staticShadowDrawCalls === 0) {
-      zeroStaticFrames += 1;
-    } else {
-      totalStaticDrawCalls += staticShadowDrawCalls;
-    }
+    if (staticShadowDrawCalls === 0) zeroStaticFrames += 1;
+    else totalStaticDrawCalls += staticShadowDrawCalls;
 
-    // 近景动态阴影每帧仅覆盖 0~35m
-    const dynamicShadow = computeSnappedCascadeLightMatrix(
-      cameraPos,
-      dynamicRangeMeters,
-      currentSunDir,
-      dynamicResolution
-    );
+    const dynamicShadow = computeSnappedCascadeLightMatrix(cameraPos, dynamicRangeMeters, currentSunDir, dynamicResolution);
     const dynamicShadowDrawCalls = Math.max(0, Math.floor(dynamicCasterCount));
     totalDynamicDrawCalls += dynamicShadowDrawCalls;
 
     return {
-      phase: activePhase,
-      sunDir: { ...currentSunDir },
-      cascadeSplits: [...cascadeSplits],
-      refreshedStaticCascades,
-      pendingStaticCascades: [...pendingStaticCascades],
-      staticShadowDrawCalls,
-      dynamicShadowDrawCalls,
-      dynamicRangeMeters,
-      dynamicShadow,
-      staticCascades: cachedStaticCascades,
-      lastTriggerReason,
+      phase: activePhase, sunDir: { ...currentSunDir }, cascadeSplits: [...cascadeSplits],
+      refreshedStaticCascades, pendingStaticCascades: [...pendingStaticCascades],
+      staticShadowDrawCalls, dynamicShadowDrawCalls, dynamicRangeMeters, dynamicShadow,
+      staticCascades: cachedStaticCascades, lastTriggerReason,
     };
   }
 
+  function setShadowFilterMode(mode) { shadowFilterMode = normalizeShadowFilterMode(mode); return shadowFilterMode; }
+
   function getStats() {
     return {
-      cascadeCount,
-      cascadeSplits: [...cascadeSplits],
-      activePhase: activePhase.id,
-      sunAngleThresholdDeg,
-      dynamicRangeMeters,
-      pendingStaticCount: pendingStaticCascades.length,
-      totalStaticRedrawEvents,
-      totalStaticDrawCalls,
-      totalDynamicDrawCalls,
-      zeroStaticFrames,
-      lastTriggerReason,
+      cascadeCount, cascadeSplits: [...cascadeSplits], activePhase: activePhase.id,
+      sunAngleThresholdDeg, dynamicRangeMeters, shadowFilterMode,
+      pendingStaticCount: pendingStaticCascades.length, totalStaticRedrawEvents,
+      totalStaticDrawCalls, totalDynamicDrawCalls, zeroStaticFrames, lastTriggerReason,
     };
   }
 
   return {
-    cascadeCount,
-    cascadeSplits,
-    dynamicRangeMeters,
-    setDayNightPhase,
-    setSunDirection,
-    notifyChunkStreamingChanged,
-    markStaticBuildingMutated,
-    applyOriginShift,
-    updateFrame,
-    combineStaticDynamicShadow,
-    getStats,
-    shaders: {
-      glsl300: GLSL300_CSM_STATIC_DYNAMIC_SNIPPET,
-      wgsl: WGSL_CSM_STATIC_DYNAMIC_SNIPPET,
-    },
+    cascadeCount, cascadeSplits, dynamicRangeMeters,
+    setDayNightPhase, setSunDirection, setShadowFilterMode,
+    notifyChunkStreamingChanged, markStaticBuildingMutated, applyOriginShift,
+    updateFrame, combineStaticDynamicShadow, getStats,
+    shaders: { glsl300: GLSL300_CSM_STATIC_DYNAMIC_SNIPPET, wgsl: WGSL_CSM_STATIC_DYNAMIC_SNIPPET },
   };
 }

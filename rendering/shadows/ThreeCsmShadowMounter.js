@@ -10,6 +10,12 @@ import {
   computeSnappedCascadeLightMatrix,
   normalizeDir3,
 } from './EventDrivenCsmShadowSystem.js';
+import {
+  installThreePowerShadowFilterPatch,
+  restoreThreeShadowFilterPatch,
+} from './ThreePowerShadowFilterPatch.js';
+
+export { installThreePowerShadowFilterPatch, restoreThreeShadowFilterPatch };
 
 export const CSM_DEFAULT_INTENSITY_WEIGHTS = Object.freeze({
   2: Object.freeze([0.65, 0.35]),
@@ -54,6 +60,10 @@ export function mountCsmShadowsToThree(options = {}) {
   const shadowBias = sanitizeNum(options.bias, -0.00045);
   const shadowNormalBias = sanitizeNum(options.normalBias, 0.028);
   const lightDistanceMultiplier = Math.max(1.2, sanitizeNum(options.lightDistanceMultiplier, 2.2));
+  const shadowFilterMode = options.shadowFilterMode ?? 'power3';
+  const shadowFilterPatch = shadowFilterMode !== 'none'
+    ? installThreePowerShadowFilterPatch(THREE, { mode: shadowFilterMode, softScale: options.shadowSoftScale ?? 1.0 })
+    : { applied: false, mode: 'none' };
 
   let totalIntensity = Math.max(0, sanitizeNum(options.intensity, 2.6));
   let lightDir = normalizeDir3(options.lightDirection || { x: 0.48, y: 0.80, z: 0.36 });
@@ -277,6 +287,8 @@ export function mountCsmShadowsToThree(options = {}) {
       cascadeCount,
       isMobile,
       enabled,
+      shadowFilterMode: shadowFilterPatch.mode,
+      shadowFilterPatchApplied: shadowFilterPatch.applied,
       maxShadowDistance,
       cascadeSplits: [...cascadeSplits],
       totalIntensity,
