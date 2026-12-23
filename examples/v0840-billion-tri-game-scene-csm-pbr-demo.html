@@ -94,8 +94,10 @@
           <option value="500m">5 亿面超大城（500.0M 源面 · 9.3 万建筑）</option>
           <option value="1b">10 亿面极限（1.00B 源面 · 18.6 万建筑！）</option>
           <option value="2b">20 亿面超极限（2.00B 源面 · 37.2 万建筑！）</option>
-          <option value="10b">100 亿面大陆（10.0B 源面 · 三级 Chunk 剔除）</option>
-          <option value="38b">380 亿面废土大陆（38.0B 源面 · 对标 threejs-nanites!）</option>
+          <option value="10b">100 亿面大陆（10.0B 源面 · 视距 2.8km）</option>
+          <option value="38b">380 亿面废土大陆（38.0B 源面 · 视距 4.2km 对标 threejs-nanites）</option>
+          <option value="50b">500 亿面超级巨城（50.0B 源面 · 视距 5.2km 高密）</option>
+          <option value="100b">1,000 亿面星际废土（100B 源面 · 视距 6.8km 超高密！）</option>
         </select>
       </div>
       <div class="ctrl-row">
@@ -146,8 +148,8 @@
       <div class="grid">
         <div class="stat"><span class="k">实时渲染帧率（严格 1.0s 真实完成）</span><span class="v" id="st-fps">初始化烘焙...</span></div>
         <div class="stat"><span class="k">GPU 硬件管线耗时（timestamp-query）</span><span class="v" id="st-ms">--</span></div>
-        <div class="stat"><span class="k">后端 / 总 DrawCalls（含分帧 CSM）</span><span class="v" id="st-dc">--</span></div>
-        <div class="stat"><span class="k">源面 / 实例 / TaskTile / 可见簇</span><span class="v" id="st-clu">--</span></div>
+        <div class="stat"><span class="k">全图总源面 / 视锥内真实源面 / 本帧实画三角</span><span class="v" id="st-dc">--</span></div>
+        <div class="stat"><span class="k">可见块 / 三路光栅簇 / Hi-Z 实剔除</span><span class="v" id="st-clu">--</span></div>
         <div class="stat" style="grid-column:1 / -1;"><span class="k">GPU Demand-Paged 流式页池（驻留页 / 池预算 / GPU 缺页反馈 / 拉页 / LRU 淘汰）</span><span class="v" id="st-stream">--</span></div>
       </div>
 
@@ -165,7 +167,8 @@
         <button id="btn-cam-plaza" class="primary">🏛️ 广场低机位</button>
         <button id="btn-cam-aerial">🛰️ 高空全景</button>
         <button id="btn-cam-close">🔍 贴近要塞</button>
-        <button id="btn-bench" class="primary">⚡ 全档亿级压测</button>
+        <button id="btn-cam-hiz">🧱 墙后测Hi-Z</button>
+        <button id="btn-bench" class="primary">⚡ 全档压测</button>
       </div>
 
       <table class="cmp" id="tbl-cmp" style="display:none;">
@@ -182,7 +185,7 @@
     import { bakeAllWastelandArchetypes, buildWastelandCityInstances } from './v0840-wasteland-scene-builder.js';
 
     const params = new URLSearchParams(location.search);
-    const SCALE_MAP = { '15m': 15_000_000, '107m': 107_480_000, '300m': 300_000_000, '500m': 500_000_000, '1b': 1_000_000_000, '2b': 2_000_000_000, '10b': 10_000_000_000, '38b': 38_000_000_000 };
+    const SCALE_MAP = { '15m': 15_000_000, '107m': 107_480_000, '300m': 300_000_000, '500m': 500_000_000, '1b': 1_000_000_000, '2b': 2_000_000_000, '10b': 10_000_000_000, '38b': 38_000_000_000, '50b': 50_000_000_000, '100b': 100_000_000_000 };
     const initScaleKey = SCALE_MAP[params.get('scale')] ? params.get('scale') : '107m';
     const initVsyncOn = params.get('vsync') === '1';
     const initMode = params.get('mode') || 'lit';
@@ -223,7 +226,7 @@
 
     // 1. 一次性烘焙全部 12 类废土游戏原型为真 QEM Cluster DAG (.ftvm v2 · 12KB 分页适配流式页池)
     const baked = bakeAllWastelandArchetypes({ highDensity: true, pageBudgetBytes: 12288 });
-    const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.6, 2200);
+    const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.6, 10000);
     const vpMat = new THREE.Matrix4();
     const camPosArr = new Float32Array(3);
     const camFwdVec = new THREE.Vector3();
@@ -231,8 +234,9 @@
 
     const PRESETS = {
       plaza:  { target: [0, 7.5, -24], dist: 66, yaw: 0.14, pitch: 0.19 },
-      aerial: { target: [0, 4, -70],   dist: 175, yaw: 0.22, pitch: 0.48 },
-      close:  { target: [-24, 10, -26], dist: 24, yaw: 0.55, pitch: 0.16 },
+      aerial: { target: [0, 4, -70],   dist: 240, yaw: 0.22, pitch: 0.44 },
+      close:  { target: [-24, 10, -26], dist: 22, yaw: 0.55, pitch: 0.16 },
+      hiz:    { target: [0, 6.5, -58], dist: 19, yaw: 0.04, pitch: 0.06 },
     };
     let camState = { ...PRESETS[params.get('cam')] || PRESETS.plaza };
     let autoOrbit = initOrbit, vsyncOn = initVsyncOn, curShadowMode = initShadow, csmOn = initShadow !== 'off', csmSliceOn = true;
@@ -417,7 +421,7 @@
     window.addEventListener('pointerup', onUp);
     window.addEventListener('wheel', (e) => {
       if (e.target.closest('#hud')) return;
-      camState.dist = Math.max(12, Math.min(480, camState.dist * (1 + Math.sign(e.deltaY) * 0.12)));
+      camState.dist = Math.max(12, Math.min(950, camState.dist * (1 + Math.sign(e.deltaY) * 0.12)));
     }, { passive: true });
 
     // HUD 事件绑定
@@ -456,6 +460,7 @@
     document.getElementById('btn-cam-plaza').onclick = () => { camState = { ...PRESETS.plaza }; };
     document.getElementById('btn-cam-aerial').onclick = () => { camState = { ...PRESETS.aerial }; };
     document.getElementById('btn-cam-close').onclick = () => { camState = { ...PRESETS.close }; };
+    document.getElementById('btn-cam-hiz').onclick = () => { autoOrbit = false; btnOrbit.classList.remove('active'); camState = { ...PRESETS.hiz }; };
 
     // 严格 1.0 秒真实 GPU 完成帧统计 + 真关闭 VSync（离屏 HDR→Gamma 全速围栏执行 + rAF 轻量 Blit 上屏）！
     let winStart = performance.now(), prevFrame = winStart, winFrames = 0, winStartGpuDone = 0;
@@ -549,9 +554,9 @@
             : `帧 ${minM.toFixed(1)}/${avg.toFixed(1)}/${winMaxMs.toFixed(1)}ms · 延迟 ${st.gpuLatencyMs.toFixed(1)}ms`)
           : `${minM.toFixed(2)} / ${avg.toFixed(2)} / ${winMaxMs.toFixed(2)}`;
         if (st) {
-          stDc.textContent = `WebGPU 8×8Tile HDR→Gamma(${curShadowMode}) · ${st.drawCalls} DC`;
-          const trisLabel = st.sourceSceneLod0Tris >= 1e9 ? `${(st.sourceSceneLod0Tris / 1e9).toFixed(2)}B面` : `${(st.sourceSceneLod0Tris / 1e6).toFixed(1)}M面`;
-          stClu.textContent = `${trisLabel} · HW${(st.hwVisibleClusters || 0).toLocaleString()} / SW${(st.swRasterClusters || 0).toLocaleString()}簇 / 远牌${(st.impostorCount || 0).toLocaleString()}`;
+          const fmtTri = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : `${(n / 1e3).toFixed(1)}k`);
+          stDc.textContent = `总${fmtTri(st.sourceSceneLod0Tris)} · 视锥内${fmtTri(st.frustumSourceTris || 0)} · 实画${fmtTri(st.renderedTotalTris || 0)}三角 · ${st.drawCalls}DC`;
+          stClu.textContent = `块${st.visibleChunks || 0}/${st.chunkCount} · HW${(st.hwVisibleClusters || 0).toLocaleString()}/SW${(st.swRasterClusters || 0).toLocaleString()}/牌${(st.impostorCount || 0).toLocaleString()} · HiZ剔${(st.phase1OccludedClusters || 0).toLocaleString()}`;
           const sp = st.streaming;
           if (sp) stStream.textContent = `[${sp.streamingMode}] 驻留 ${sp.residentPages}/${sp.totalPages}页(根钉${sp.pinnedRootPages}) · 池 ${(sp.residentBytes / 1048576).toFixed(2)}/${(sp.poolBudgetBytes / 1048576).toFixed(2)}MB · 反馈 ${sp.gpuFeedbackCount} · 拉页 ${sp.range206Requests} · LRU淘汰 ${sp.lruEvictions}`;
         } else {
@@ -568,7 +573,7 @@
     async function runScaleBench() {
       tblCmp.style.display = 'table';
       tblBody.innerHTML = '';
-      const tiers = ['15m', '107m', '500m', '2b', '10b', '38b'];
+      const tiers = ['15m', '107m', '1b', '10b', '38b', '50b', '100b'];
       const results = [];
       for (const k of tiers) {
         await loadScale(k);
