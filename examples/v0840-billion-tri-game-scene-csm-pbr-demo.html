@@ -25,8 +25,8 @@
       position: fixed; top: 12px; left: 12px; width: 472px; max-width: calc(100vw - 24px);
       max-height: calc(100vh - 24px); overflow-y: auto; overflow-x: hidden;
       padding: 12px 14px; border-radius: 10px;
-      background: rgba(10, 15, 26, 0.88); border: 1px solid rgba(245, 158, 11, 0.45);
-      backdrop-filter: blur(8px); font-size: 12px; line-height: 1.45; z-index: 20;
+      background: rgba(10, 15, 26, 0.92); border: 1px solid rgba(245, 158, 11, 0.45);
+      font-size: 12px; line-height: 1.45; z-index: 20;
     }
     #hud.collapsed { width: auto; padding: 8px 12px; }
     #hud.collapsed .hud-body { display: none; }
@@ -298,7 +298,9 @@
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const w = Math.max(1, Math.round(window.innerWidth * dpr));
       const h = Math.max(1, Math.round(window.innerHeight * dpr));
-      gpuCanvas.width = w; gpuCanvas.height = h;
+      if (gpuCanvas.width !== w || gpuCanvas.height !== h) {
+        gpuCanvas.width = w; gpuCanvas.height = h;
+      }
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       glFallback?.renderer.setSize(window.innerWidth, window.innerHeight, false);
@@ -330,6 +332,8 @@
         shadowFilterMode: curShadowMode === 'off' ? 'power3' : curShadowMode,
         fogDensity: fogOn ? 0.0016 : 0.0,
         impostorDist: curImpDist,
+        maxFramesInFlight: 3,
+        onGpuFrameDone: () => { if (!vsyncOn && usingWebGpu && webgpuRenderer) scheduleOffscreenPump(); },
         csmShadowMapSize: 1024,
         csmSplits: [70, 200, 520],
       });
@@ -340,6 +344,7 @@
         glCanvas.style.display = 'none';
         webgpuRenderer.setViewMode(curViewMode);
         updateSun();
+        if (!vsyncOn) pumpOffscreenUncapped();
         camState = { target: [128, 8, 128], dist: 95, yaw: 0.55, pitch: 0.32 };
         stNote.textContent = `🌐 真 HTTP 206 64m 区块流加载已激活！${loaded.chunkCount} 块磁盘总计 ${(loaded.totalDiskBytes / 1024).toFixed(0)}KB，首帧仅 Range 206 拉取 Header+根页 ${(loaded.startupNetworkBytes / 1024).toFixed(0)}KB（省流量 ${(loaded.savedRatio * 100).toFixed(1)}%），细页由 GPU 按视野实时 206 拉取！`;
       }
@@ -382,6 +387,8 @@
         shadowFilterMode: curShadowMode === 'off' ? 'power3' : curShadowMode,
         fogDensity: fogOn ? 0.0016 : 0.0,
         impostorDist: curImpDist,
+        maxFramesInFlight: 3,
+        onGpuFrameDone: () => { if (!vsyncOn && usingWebGpu && webgpuRenderer) scheduleOffscreenPump(); },
         csmShadowMapSize: 1024,
         csmSplits: [58, 185, 480],
       });
@@ -393,6 +400,7 @@
         glCanvas.style.display = 'none';
         webgpuRenderer.setViewMode(curViewMode);
         updateSun();
+        if (!vsyncOn) pumpOffscreenUncapped();
         const stInit = webgpuRenderer.getStats();
         const totalB = (stInit.sourceSceneLod0Tris / 1e9).toFixed(2);
         stNote.textContent = `✅ 三级 GPU 剔除 (Chunk ${stInit.chunkCount} 格 → Instance → Cluster) + 离屏 Linear HDR→Gamma→Blit 就绪 · ${stInit.instanceCount.toLocaleString()} 实例 = ${totalB}B 源三角面！`;
@@ -508,7 +516,7 @@
       webgpuRenderer?.setFogDensity(fogOn ? 0.0016 : 0.0);
     };
     syncVsyncBtn(); syncFogBtn();
-    btnVsync.onclick = () => { vsyncOn = !vsyncOn; syncVsyncBtn(); resetFpsWindow(); };
+    btnVsync.onclick = () => { vsyncOn = !vsyncOn; syncVsyncBtn(); resetFpsWindow(); if (!vsyncOn) pumpOffscreenUncapped(); };
     btnFog.onclick = () => { fogOn = !fogOn; syncFogBtn(); };
     btnCsmSlice.onclick = () => {
       csmSliceOn = !csmSliceOn; webgpuRenderer?.setCsmTimeSlicing(csmSliceOn);
@@ -536,11 +544,12 @@
       winMinMs = Infinity; winMaxMs = 0; winSumMs = 0;
     }
 
-    function stepOffscreenUncapped() {
+    function pumpOffscreenUncapped() {
       if (!usingWebGpu || !webgpuRenderer || vsyncOn) return;
-      const now = performance.now();
-      const stPre = webgpuRenderer.getStats();
-      if (stPre.inFlightFrames < stPre.maxFramesInFlight) {
+      while (true) {
+        const stPre = webgpuRenderer.getStats();
+        if (stPre.inFlightFrames >= stPre.maxFramesInFlight) break;
+        const now = performance.now();
         const dtMs = Math.max(0.01, now - prevFrame);
         applyCamera(Math.min(0.02, dtMs * 0.001));
         const projScale = (gpuCanvas.height * 0.5) / Math.tan((camera.fov * Math.PI) / 360);
@@ -549,19 +558,22 @@
           projScale, nearPlane: camera.near, width: gpuCanvas.width, height: gpuCanvas.height,
           presentToBackbuffer: false,
         });
-        if (sub?.submitted) {
-          prevFrame = now; winFrames += 1; winSumMs += dtMs;
-          if (dtMs < winMinMs) winMinMs = dtMs;
-          if (dtMs > winMaxMs) winMaxMs = dtMs;
-        }
+        if (!sub?.submitted) break;
+        prevFrame = now; winFrames += 1; winSumMs += dtMs;
+        if (dtMs < winMinMs) winMinMs = dtMs;
+        if (dtMs > winMaxMs) winMaxMs = dtMs;
       }
     }
-    const uncappedChan = new MessageChannel();
-    uncappedChan.port1.onmessage = () => {
-      if (!vsyncOn && usingWebGpu && webgpuRenderer) stepOffscreenUncapped();
-      uncappedChan.port2.postMessage(null);
-    };
-    uncappedChan.port2.postMessage(null);
+    const pumpCh = new MessageChannel();
+    let pumpQueued = false;
+    pumpCh.port1.onmessage = () => { pumpQueued = false; pumpOffscreenUncapped(); };
+    function scheduleOffscreenPump() {
+      if (pumpQueued || vsyncOn || !usingWebGpu || !webgpuRenderer) return;
+      pumpQueued = true;
+      pumpCh.port2.postMessage(0);
+    }
+    // 轻量保底心跳（仅防极端休眠断流，0 CPU 忙等！）
+    setInterval(() => { if (!vsyncOn && usingWebGpu && webgpuRenderer) scheduleOffscreenPump(); }, 16);
 
     function tick(now) {
       requestAnimationFrame(tick);
@@ -617,8 +629,8 @@
           : `${realFps.toFixed(1)} FPS · ${msPerFrame.toFixed(2)} ms/帧 (VSync 关)`;
         stMs.textContent = st
           ? (gt?.supported && gt.totalGpuMs > 0
-            ? `GPU ${gt.totalGpuMs.toFixed(2)}ms (剔${gt.cullMs.toFixed(2)}/栅${gt.visPassMs.toFixed(2)}/解${gt.resolveMs.toFixed(2)}) · 块${st.chunkCount} · 队${st.inFlightFrames}/${st.maxFramesInFlight}`
-            : `帧 ${minM.toFixed(1)}/${avg.toFixed(1)}/${winMaxMs.toFixed(1)}ms · 延迟 ${st.gpuLatencyMs.toFixed(1)}ms`)
+            ? `GPU ${gt.totalGpuMs.toFixed(2)}ms (≈${Math.round(1000 / gt.totalGpuMs)}FPS · 剔${gt.cullMs.toFixed(2)}/栅${gt.visPassMs.toFixed(2)}/解${gt.resolveMs.toFixed(2)}) · ${gpuCanvas.width}×${gpuCanvas.height} · 队${st.inFlightFrames}/${st.maxFramesInFlight}`
+            : `帧 ${minM.toFixed(1)}/${avg.toFixed(1)}/${winMaxMs.toFixed(1)}ms · ${gpuCanvas.width}×${gpuCanvas.height} · 延迟 ${st.gpuLatencyMs.toFixed(1)}ms`)
           : `${minM.toFixed(2)} / ${avg.toFixed(2)} / ${winMaxMs.toFixed(2)}`;
         if (st) {
           const fmtTri = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : `${(n / 1e3).toFixed(1)}k`);
@@ -670,7 +682,7 @@
     window.__V0840_API__ = {
       loadScale,
       loadManifestScene,
-      setVsync(v) { vsyncOn = Boolean(v); syncVsyncBtn(); resetFpsWindow(); },
+      setVsync(v) { vsyncOn = Boolean(v); syncVsyncBtn(); resetFpsWindow(); if (!vsyncOn) pumpOffscreenUncapped(); },
       setFog(v) { fogOn = Boolean(v); syncFogBtn(); },
       setImpostorDistance(m) { curImpDist = Number(m) || 3000; rngImp.value = String(curImpDist); lblImp.textContent = `${curImpDist}m`; webgpuRenderer?.setImpostorDistance(curImpDist); },
       setSunElev(deg) { sunElevDeg = Number(deg) || 38; rngSun.value = String(sunElevDeg); lblSun.textContent = `${sunElevDeg}°`; updateSun(); },
