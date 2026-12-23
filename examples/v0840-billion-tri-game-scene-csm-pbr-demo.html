@@ -80,7 +80,7 @@
     <h1>
       <span>10 亿面废土城 · 流式 VirtualMesh + FT_PBR + Power 阴影</span>
       <span style="display:flex;gap:5px;align-items:center;">
-        <span class="pill">v0.8.5.0</span>
+        <span class="pill">v0.8.6.0</span>
         <button id="btn-collapse" style="padding:1px 6px;font-size:10px;">收起</button>
       </span>
     </h1>
@@ -171,7 +171,7 @@
 
   <script type="module">
     import * as THREE from 'three';
-    import { createWebGpuVirtualMeshRenderer, createThreeVirtualMeshRenderer, DEFAULT_FT_PBR_MATERIALS } from '@ft/common/virtual-mesh/index.js';
+    import { createWebGpuVirtualMeshRenderer, createThreeVirtualMeshRenderer, loadVirtualMeshSceneFromManifest, DEFAULT_FT_PBR_MATERIALS } from '@ft/common/virtual-mesh/index.js';
     import { createWebGpuHiZPyramid } from '@ft/common/gpu-hiz/index.js';
     import { bakeAllWastelandArchetypes, buildWastelandCityInstances } from './v0840-wasteland-scene-builder.js';
 
@@ -181,6 +181,7 @@
     const initMode = params.get('mode') || 'lit';
     const initShadow = params.get('shadow') || (params.get('csm') === '0' ? 'off' : 'power3');
     const initStream = params.get('stream') || 'demand_16m';
+    const initManifestUrl = params.get('manifest') || '';
     const initHiZ = params.get('hiz') !== '0';
     const initOrbit = params.get('orbit') !== '0';
 
@@ -229,7 +230,7 @@
     let autoOrbit = initOrbit, curShadowMode = initShadow, csmOn = initShadow !== 'off', csmSliceOn = true;
     let hiZOn = initHiZ, curScaleKey = initScaleKey, curStreamKey = initStream;
     let curViewMode = initMode, curErrPx = 1.0, sunElevDeg = 38;
-    let webgpuRenderer = null, glFallback = null, usingWebGpu = false;
+    let webgpuRenderer = null, glFallback = null, usingWebGpu = false, lastManifestInfo = null;
 
     function updateSun() {
       const el = (sunElevDeg * Math.PI) / 180, az = 0.62;
@@ -264,6 +265,45 @@
     }
     window.addEventListener('resize', syncCanvasSizes);
     syncCanvasSizes();
+
+    async function loadManifestScene(manifestUrl, poolMb = 1.6) {
+      const loaded = await loadVirtualMeshSceneFromManifest({ manifestUrl });
+      lastManifestInfo = {
+        manifestUrl, chunkCount: loaded.chunkCount,
+        startupNetworkBytes: loaded.startupNetworkBytes, totalDiskBytes: loaded.totalDiskBytes,
+        startupRange206Requests: loaded.startupRange206Requests, savedRatio: loaded.savedRatio,
+      };
+      webgpuRenderer?.dispose();
+      webgpuRenderer = null;
+      const gpuRes = await createWebGpuVirtualMeshRenderer({
+        canvas: gpuCanvas,
+        ftvmBuffers: loaded.ftvmAssets,
+        instances: loaded.instances,
+        materials: DEFAULT_FT_PBR_MATERIALS,
+        errorThresholdPx: curErrPx,
+        streamingMode: 'demand',
+        vramPagePoolBytes: Math.max(0.5, Number(poolMb) || 1.6) * 1024 * 1024,
+        createHiZPyramid: createWebGpuHiZPyramid,
+        enableHiZ: hiZOn,
+        enableCsm: csmOn,
+        csmTimeSlicing: csmSliceOn,
+        shadowFilterMode: curShadowMode === 'off' ? 'power3' : curShadowMode,
+        csmShadowMapSize: 1024,
+        csmSplits: [70, 200, 520],
+      });
+      if (gpuRes.supported) {
+        usingWebGpu = true;
+        webgpuRenderer = gpuRes;
+        gpuCanvas.style.display = 'block';
+        glCanvas.style.display = 'none';
+        webgpuRenderer.setViewMode(curViewMode);
+        updateSun();
+        camState = { target: [128, 8, 128], dist: 95, yaw: 0.55, pitch: 0.32 };
+        stNote.textContent = `🌐 真 HTTP 206 64m 区块流加载已激活！${loaded.chunkCount} 块磁盘总计 ${(loaded.totalDiskBytes / 1024).toFixed(0)}KB，首帧仅 Range 206 拉取 Header+根页 ${(loaded.startupNetworkBytes / 1024).toFixed(0)}KB（省流量 ${(loaded.savedRatio * 100).toFixed(1)}%），细页由 GPU 按视野实时 206 拉取！`;
+      }
+      resetFpsWindow();
+      return lastManifestInfo;
+    }
 
     async function loadScale(scaleKey) {
       curScaleKey = SCALE_MAP[scaleKey] ? scaleKey : '107m';
@@ -466,6 +506,7 @@
 
     window.__V0840_API__ = {
       loadScale,
+      loadManifestScene,
       setViewMode(m) { curViewMode = m; selXray.value = m; webgpuRenderer?.setViewMode(m); },
       setShadowFilterMode(m) { curShadowMode = m; selShadow.value = m; csmOn = m !== 'off'; webgpuRenderer?.setCsmEnabled(csmOn); if (csmOn) webgpuRenderer?.setShadowFilterMode(m); },
       setCsmEnabled(v) { csmOn = Boolean(v); curShadowMode = csmOn ? (curShadowMode === 'off' ? 'power3' : curShadowMode) : 'off'; selShadow.value = curShadowMode; webgpuRenderer?.setCsmEnabled(csmOn); },
@@ -473,13 +514,15 @@
       async setStreamingPreset(k) { curStreamKey = k; selStream.value = k; return loadScale(curScaleKey); },
       setHiZEnabled(v) { hiZOn = Boolean(v); webgpuRenderer?.setHiZEnabled(hiZOn); btnHiZ.classList.toggle('active', hiZOn); },
       setCameraPreset(name) { if (PRESETS[name]) camState = { ...PRESETS[name] }; },
+      setCameraPose(target, dist, yaw, pitch) { camState = { target, dist, yaw, pitch }; },
       setOrbit(v) { autoOrbit = Boolean(v); btnOrbit.classList.toggle('active', autoOrbit); },
       setHudCollapsed(v) { hud.classList.toggle('collapsed', Boolean(v)); document.getElementById('btn-collapse').textContent = Boolean(v) ? '展开' : '收起'; },
       runScaleBench,
-      getSnapshot() { return { usingWebGpu, curScaleKey, curViewMode, curShadowMode, curStreamKey, csmOn, csmSliceOn, hiZOn, lastReport, stats: webgpuRenderer?.getStats() || null, bakeMs: baked.bakeMs, uniqueArchetypes: baked.meta.length, uniqueTris: baked.totalUniqueTris }; },
+      getSnapshot() { return { usingWebGpu, curScaleKey, curViewMode, curShadowMode, curStreamKey, csmOn, csmSliceOn, hiZOn, lastManifestInfo, lastReport, stats: webgpuRenderer?.getStats() || null, bakeMs: baked.bakeMs, uniqueArchetypes: baked.meta.length, uniqueTris: baked.totalUniqueTris }; },
     };
 
-    await loadScale(initScaleKey);
+    if (initManifestUrl) await loadManifestScene(initManifestUrl, Number(params.get('poolMb') || 1.6));
+    else await loadScale(initScaleKey);
     requestAnimationFrame(tick);
   </script>
 </body>

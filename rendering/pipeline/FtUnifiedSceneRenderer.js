@@ -15,6 +15,7 @@ import {
   createWebGpuVirtualMeshRenderer,
   buildVirtualMeshDagToFtvm,
   extractLodMeshFromFtvm,
+  loadVirtualMeshSceneFromManifest,
 } from '@ft/common/virtual-mesh/index.js';
 import { createSoftwareOccluderRasterizer } from '../meshlet/SoftwareOccluderRasterizer.js';
 import { createSceneXRayViewModeController } from '../common/SceneXRayViewModeController.js';
@@ -30,6 +31,7 @@ export {
   SPATIAL_ENTITY_CATEGORIES,
   buildVirtualMeshDagToFtvm,
   extractLodMeshFromFtvm,
+  loadVirtualMeshSceneFromManifest,
 };
 
 /**
