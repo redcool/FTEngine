@@ -9,3 +9,5 @@ export * from './WaterSplashSystem.js';
 export * from './TerrainWaterSplatConfig.js';
 export * from './ThreeTerrainAndWaterAdapter.js';
 export * from '../water/OceanSequenceWaterSystem.js';
+export * from './WebGl2CdlodTerrainAndVdmShaders.js';
+export * from './ThreeCdlodTerrainAndVdmRenderer.js';

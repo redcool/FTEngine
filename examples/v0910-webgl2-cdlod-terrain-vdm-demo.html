@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.9.1.0 · 纯 WebGL2 2-DC 极限实景（CDLOD 块实例化大世界地形 + 8 类 VS 矢量置换自然物）</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/three.module.js",
+        "@ft/common/": "/@ft-common/"
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: linear-gradient(180deg, #5e82b5 0%, #9ab4d2 48%, #d2bfa5 100%);
+      color: #e2e8f0; font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+    #hud {
+      position: fixed; top: 12px; left: 12px; width: 410px; max-width: calc(100vw - 24px);
+      max-height: calc(100vh - 24px); overflow-y: auto; padding: 12px 14px; border-radius: 10px;
+      background: rgba(10, 15, 26, 0.90); border: 1px solid rgba(56, 189, 248, 0.45);
+      font-size: 12px; line-height: 1.45; z-index: 20;
+    }
+    #hud.collapsed { width: auto; padding: 8px 12px; }
+    #hud.collapsed .hud-body { display: none; }
+    #hud h1 {
+      margin: 0 0 8px; font-size: 13px; color: #38bdf8;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    }
+    .pill {
+      font-family: ui-monospace, Consolas, monospace; font-size: 10.5px;
+      padding: 2px 7px; border-radius: 999px;
+      background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.5); color: #34d399;
+    }
+    .ctrl-row { display: grid; grid-template-columns: 98px minmax(0, 1fr); align-items: center; gap: 8px; margin-bottom: 6px; }
+    .ctrl-row label { font-size: 11.3px; color: #cbd5e1; font-weight: 600; }
+    select, button, input[type="range"] {
+      width: 100%; border-radius: 6px; padding: 5px 8px; font-size: 11.2px;
+      border: 1px solid rgba(148, 163, 184, 0.35); background: #0f172a; color: #f8fafc;
+    }
+    input[type="range"] { padding: 0; accent-color: #38bdf8; }
+    button { width: auto; cursor: pointer; }
+    button:hover { background: rgba(56, 189, 248, 0.22); border-color: #38bdf8; }
+    button.active { background: #0369a1; border-color: #38bdf8; font-weight: 600; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0; }
+    .stat {
+      background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 6px; padding: 5px 8px;
+    }
+    .stat .k { font-size: 10px; color: #94a3b8; display: block; }
+    .stat .v { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: #f8fafc; font-weight: 600; }
+    .btns { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+    .note {
+      margin-top: 7px; padding: 6px 8px; border-radius: 6px; font-size: 10.6px;
+      background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.32); color: #bae6fd;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <div id="hud">
+    <h1>
+      <span>纯 WebGL2 · 2-DC CDLOD 地形 + 8 类 VDM 自然物</span>
+      <span style="display:flex;gap:5px;align-items:center;">
+        <span class="pill">2 DC</span>
+        <button id="btn-collapse" style="padding:1px 6px;font-size:10px;">收起</button>
+      </span>
+    </h1>
+    <div class="hud-body">
+      <div class="ctrl-row">
+        <label for="sel-grid">地形 Patch 粒度</label>
+        <select id="sel-grid">
+          <option value="8" selected>8×8（81顶 / 128三角 · 移动端推荐）</option>
+          <option value="16">16×16（289顶 / 512三角 · PC高密）</option>
+        </select>
+      </div>
+      <div class="ctrl-row">
+        <label for="sel-vdm-count">VDM 自然物数量</label>
+        <select id="sel-vdm-count">
+          <option value="5000">5,000 块（轻载移动端）</option>
+          <option value="20000" selected>20,000 块（2km 大世界标配 · 1 DC）</option>
+          <option value="50000">50,000 块（极限压测 · 1 DC）</option>
+        </select>
+      </div>
+      <div class="ctrl-row">
+        <label for="sel-mode">观察视角模式</label>
+        <select id="sel-mode">
+          <option value="lit" selected>0 · Lit PBR 写实光照</option>
+          <option value="cdlod">1 · CDLOD 地形 Patch &amp; Morph 接缝热力</option>
+          <option value="vdm">2 · VDM 8 类造型着色（单基础球变 8 态）</option>
+          <option value="normals">3 · 世界空间精确法线（验证配对法线图）</option>
+        </select>
+      </div>
+      <div class="ctrl-row">
+        <label for="rng-sun">太阳仰角 <span id="lbl-sun">36°</span></label>
+        <input id="rng-sun" type="range" min="8" max="75" step="1" value="36" />
+      </div>
+
+      <div class="grid">
+        <div class="stat"><span class="k">1s 真实 FPS / 帧耗时</span><span class="v" id="st-fps">测量中…</span></div>
+        <div class="stat"><span class="k">WebGL2 真实 DrawCalls</span><span class="v" id="st-dc">-</span></div>
+        <div class="stat"><span class="k">CDLOD 地形可见块 / 面</span><span class="v" id="st-terrain">-</span></div>
+        <div class="stat"><span class="k">VDM 自然物可见数 / 面</span><span class="v" id="st-vdm">-</span></div>
+        <div class="stat"><span class="k">6 档 CDLOD 块分布</span><span class="v" id="st-lods">-</span></div>
+        <div class="stat"><span class="k">总上屏三角面 / 分辨率</span><span class="v" id="st-tris">-</span></div>
+      </div>
+
+      <div class="btns">
+        <button id="btn-cam-pan" class="active">峡谷全景</button>
+        <button id="btn-cam-closeup">近景蘑菇岩+灌木</button>
+        <button id="btn-cam-seam">高空 CDLOD 接缝</button>
+        <button id="btn-orbit">暂停巡航</button>
+      </div>
+
+      <div class="note">
+        <b>操作：</b>左键拖拽旋转 · 滚轮缩放 · <code>WASD/QE</code> 沿视角自由飞行（Shift 加速）。<br/>
+        <b>原理：</b>地形 1 DC（RG8 16-bit 高度图 + 4-Tap texelFetch 双线性 + Strugar 逐顶点 Morph 0 裂缝）+ VDM 1 DC（统一 117 顶基础球 + 8 层 <code>sampler2DArray</code> 3D 矢量置换 + 配对法线图）。
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { createOneSecondFpsMeter } from '../profiler/OneSecondFpsMeter.js';
+    import {
+      createWebGl2CdlodTerrain,
+      createWebGl2VdmNatureInstancer,
+    } from '../rendering/terrain/ThreeCdlodTerrainAndVdmRenderer.js';
+
+    const canvas = document.getElementById('stage');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.setClearColor(0x000000, 0);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.5, 3600);
+
+    // 1) 创建 2km×2km 纯 WebGL2 1-DC CDLOD 地形（215m 陡峭大峡谷落差）
+    const WORLD_SIZE = 2048;
+    const HEIGHT_SCALE = 215;
+    const terrain = createWebGl2CdlodTerrain({
+      THREE, worldSize: WORLD_SIZE, heightSize: 512, heightScale: HEIGHT_SCALE,
+      seed: 2026, patchGridN: 8, minPatchSize: 16, maxLodLevels: 6,
+      lodRangeMultiplier: 2.6, morphStartRatio: 0.62, maxPatches: 4096,
+    });
+    scene.add(terrain.mesh);
+
+    // 2) 确定性 PRNG 按真实生态群系成簇生成 8 类 VDM 自然物（杜绝均匀保龄球瓶排布）
+    function makeRng(seed) {
+      let s = seed | 0;
+      return () => { s = (s * 1664525 + 1013904223) | 0; return ((s >>> 0) / 4294967296); };
+    }
+    const PALETTES = [
+      [0.64, 0.42, 0.28], // 0: 层状砂岩巨石
+      [0.32, 0.34, 0.40], // 1: 玄武岩棱柱
+      [0.74, 0.44, 0.25], // 2: 悬挑蘑菇风蚀岩
+      [0.54, 0.36, 0.25], // 3: 风蚀斜崖
+      [0.26, 0.42, 0.18], // 4: 荒漠灌木
+      [0.18, 0.36, 0.16], // 5: 阔叶树冠
+      [0.44, 0.31, 0.21], // 6: 扭曲古木桩
+      [0.24, 0.23, 0.29], // 7: 黑曜石陨石岩
+    ];
+
+    function buildNatureInstances(totalCount) {
+      const rand = makeRng(20261224);
+      const list = new Array(totalCount);
+      // 前 24 个在河谷展示台精准排布全部 8 类 VDM 造型（蘑菇岩/玄武岩/灌木/树冠/砂岩/木桩/黑曜石）
+      const heroCenterX = 48, heroCenterZ = -32;
+      for (let i = 0; i < totalCount; i += 1) {
+        let x, z, layer, sx, sy, sz, dispAmp;
+        if (i < 24) {
+          layer = i % 8;
+          const ring = Math.floor(i / 8);
+          const ang = (layer / 8) * Math.PI * 2 + ring * 0.38;
+          const rad = 16 + ring * 13;
+          x = heroCenterX + Math.cos(ang) * rad;
+          z = heroCenterZ + Math.sin(ang) * rad;
+          const baseS = layer === 2 ? 3.8 : (layer === 5 ? 3.4 : (layer === 4 ? 2.2 : 2.9));
+          sx = baseS * (0.9 + ring * 0.12);
+          sy = baseS * (layer === 1 ? 1.55 : (layer === 6 ? 1.25 : (layer === 2 ? 1.32 : 0.88)));
+          sz = baseS * (0.85 + ((i % 3) * 0.12));
+          dispAmp = 1.05;
+        } else {
+          // 有机聚簇采样（让草灌沿河谷绿洲成片分布、巨岩沿崖麓成堆分布）
+          const rx = (rand() - 0.5) * (WORLD_SIZE * 0.92);
+          const rz = (rand() - 0.5) * (WORLD_SIZE * 0.92);
+          const cl = Math.sin(rx * 0.018) * Math.cos(rz * 0.018);
+          x = rx + cl * 24;
+          z = rz - cl * 20;
+          const h = terrain.sampleHeight(x, z) / HEIGHT_SCALE;
+          const r = rand();
+          if (h < 0.22) layer = r < 0.46 ? 4 : (r < 0.78 ? 5 : (r < 0.90 ? 7 : 6));
+          else if (h < 0.54) layer = r < 0.36 ? 0 : (r < 0.58 ? 3 : (r < 0.76 ? 4 : (r < 0.92 ? 1 : 2)));
+          else layer = r < 0.42 ? 2 : (r < 0.78 ? 0 : (r < 0.92 ? 1 : 7));
+          const base = layer === 4 ? (1.0 + rand() * 1.9) : (layer === 5 ? (2.0 + rand() * 3.0) : (1.3 + rand() * 4.4));
+          sx = base * (0.75 + rand() * 0.75);
+          sy = base * (layer === 1 ? (1.0 + rand() * 0.9) : (layer === 6 ? (0.8 + rand() * 0.65) : (layer === 2 ? (1.1 + rand() * 0.55) : (0.55 + rand() * 0.65))));
+          sz = base * (0.75 + rand() * 0.75);
+          dispAmp = 0.85 + rand() * 0.30;
+        }
+        const y = terrain.sampleHeight(x, z) + sy * (layer === 4 || layer === 5 ? 0.35 : 0.26);
+        const pal = PALETTES[layer];
+        const vMul = 0.82 + rand() * 0.34;
+        list[i] = {
+          x, y, z, rotY: rand() * Math.PI * 2,
+          sx, sy, sz, dispAmp, layerIdx: layer,
+          tintR: Math.min(1, pal[0] * vMul),
+          tintG: Math.min(1, pal[1] * vMul),
+          tintB: Math.min(1, pal[2] * vMul),
+        };
+      }
+      return list;
+    }
+
+    const vdmInstancer = createWebGl2VdmNatureInstancer({
+      THREE, maxInstances: 50000, instances: buildNatureInstances(20000),
+      segs: 12, rings: 8, maxDrawDistance: 1200,
+    });
+    scene.add(vdmInstancer.mesh);
+
+    // 3) 相机控制器（预设 + 环绕 + WASD/QE 自由飞行）
+    const camState = {
+      pos: new THREE.Vector3(-120, terrain.sampleHeight(-120, 220) + 95, 220),
+      yaw: 0.38, pitch: -0.26, autoOrbit: true, orbitAngle: 0.42,
+    };
+    const PRESETS = {
+      panorama: () => {
+        camState.autoOrbit = true;
+        camState.pos.set(-120, terrain.sampleHeight(-120, 220) + 95, 220);
+        camState.yaw = 0.38; camState.pitch = -0.26;
+      },
+      closeup: () => {
+        camState.autoOrbit = false;
+        const y = terrain.sampleHeight(48, 12) + 14;
+        camState.pos.set(48, y, 12);
+        camState.yaw = 0.0; camState.pitch = -0.20;
+      },
+      seam: () => {
+        camState.autoOrbit = false;
+        camState.pos.set(0, 360, 320);
+        camState.yaw = 0.0; camState.pitch = -0.78;
+      },
+    };
+    function syncCameraFromState() {
+      camera.position.copy(camState.pos);
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(camState.pitch, camState.yaw, 0, 'YXZ'));
+      camera.quaternion.copy(q);
+      camera.updateMatrixWorld();
+    }
+    syncCameraFromState();
+
+    const keys = new Set();
+    let dragging = false, lastX = 0, lastY = 0;
+    canvas.addEventListener('pointerdown', (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; camState.autoOrbit = false; updateOrbitBtn(); });
+    window.addEventListener('pointerup', () => { dragging = false; });
+    window.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      camState.yaw -= (e.clientX - lastX) * 0.0045;
+      camState.pitch = Math.max(-1.48, Math.min(1.48, camState.pitch - (e.clientY - lastY) * 0.0045));
+      lastX = e.clientX; lastY = e.clientY;
+    });
+    canvas.addEventListener('wheel', (e) => {
+      const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+      camState.pos.addScaledVector(fwd, -e.deltaY * 0.08);
+      camState.autoOrbit = false; updateOrbitBtn();
+    }, { passive: true });
+    window.addEventListener('keydown', (e) => { keys.add(e.code); if (['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE'].includes(e.code)) { camState.autoOrbit = false; updateOrbitBtn(); } });
+    window.addEventListener('keyup', (e) => keys.delete(e.code));
+
+    // 4) UI 绑定
+    const $ = (id) => document.getElementById(id);
+    function setSunElevation(deg) {
+      $('lbl-sun').textContent = `${deg}°`;
+      const rad = (deg * Math.PI) / 180;
+      const dir = new THREE.Vector3(Math.cos(rad) * 0.72, Math.sin(rad), Math.cos(rad) * 0.69).normalize();
+      terrain.uniforms.uSunDir.value.copy(dir);
+      vdmInstancer.uniforms.uSunDir.value.copy(dir);
+    }
+    setSunElevation(36);
+
+    function applyViewMode(mode) {
+      $('sel-mode').value = mode;
+      if (mode === 'lit') { terrain.setViewMode(0); vdmInstancer.setViewMode(0); }
+      else if (mode === 'cdlod') { terrain.setViewMode(1); vdmInstancer.setViewMode(0); }
+      else if (mode === 'vdm') { terrain.setViewMode(0); vdmInstancer.setViewMode(1); }
+      else { terrain.setViewMode(2); vdmInstancer.setViewMode(2); }
+    }
+    $('sel-grid').addEventListener('change', (e) => terrain.setPatchGridN(Number(e.target.value)));
+    $('sel-vdm-count').addEventListener('change', (e) => vdmInstancer.setInstances(buildNatureInstances(Number(e.target.value))));
+    $('sel-mode').addEventListener('change', (e) => applyViewMode(e.target.value));
+    $('rng-sun').addEventListener('input', (e) => setSunElevation(Number(e.target.value)));
+    $('btn-collapse').addEventListener('click', () => {
+      $('hud').classList.toggle('collapsed');
+      $('btn-collapse').textContent = $('hud').classList.contains('collapsed') ? '展开' : '收起';
+    });
+    function setPresetBtn(activeId) {
+      for (const id of ['btn-cam-pan', 'btn-cam-closeup', 'btn-cam-seam']) $(id).classList.toggle('active', id === activeId);
+    }
+    function updateOrbitBtn() { $('btn-orbit').textContent = camState.autoOrbit ? '暂停巡航' : '恢复巡航'; }
+    $('btn-cam-pan').addEventListener('click', () => { PRESETS.panorama(); setPresetBtn('btn-cam-pan'); updateOrbitBtn(); });
+    $('btn-cam-closeup').addEventListener('click', () => { PRESETS.closeup(); setPresetBtn('btn-cam-closeup'); updateOrbitBtn(); });
+    $('btn-cam-seam').addEventListener('click', () => { PRESETS.seam(); setPresetBtn('btn-cam-seam'); updateOrbitBtn(); });
+    $('btn-orbit').addEventListener('click', () => { camState.autoOrbit = !camState.autoOrbit; updateOrbitBtn(); });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight, false);
+    });
+
+    // 5) 严格 1.0s FPS 窗口与主循环
+    const fpsMeter = createOneSecondFpsMeter();
+    let prevT = performance.now();
+    let latestStats = { fps: 0, drawCalls: 0, terrain: null, vdm: null };
+
+    function renderOneFrame(now) {
+      const dt = Math.min(0.05, Math.max(0.0001, (now - prevT) * 0.001));
+      prevT = now;
+
+      if (camState.autoOrbit) {
+        camState.orbitAngle += dt * 0.14;
+        const r = 210;
+        const cx = Math.sin(camState.orbitAngle) * r;
+        const cz = Math.cos(camState.orbitAngle) * r;
+        const groundY = terrain.sampleHeight(cx, cz);
+        camState.pos.set(cx, Math.max(groundY + 46, 118), cz);
+        camera.position.copy(camState.pos);
+        camera.lookAt(30, 56, -24);
+        const eul = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ');
+        camState.yaw = eul.y; camState.pitch = eul.x;
+      } else {
+        const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 160 : 52) * dt;
+        const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+        if (keys.has('KeyW')) camState.pos.addScaledVector(fwd, speed);
+        if (keys.has('KeyS')) camState.pos.addScaledVector(fwd, -speed);
+        if (keys.has('KeyD')) camState.pos.addScaledVector(right, speed);
+        if (keys.has('KeyA')) camState.pos.addScaledVector(right, -speed);
+        if (keys.has('KeyE')) camState.pos.y += speed;
+        if (keys.has('KeyQ')) camState.pos.y -= speed;
+        syncCameraFromState();
+      }
+
+      const t0 = performance.now();
+      const tStats = terrain.update(camera);
+      const vStats = vdmInstancer.update(camera);
+      renderer.info.reset();
+      renderer.render(scene, camera);
+      const cpuMs = performance.now() - t0;
+
+      const report = fpsMeter.tick(now, cpuMs);
+      const snap = fpsMeter.lastReport;
+      latestStats = {
+        fps: snap.fps,
+        frameMsAvg: snap.frameAvgMs,
+        cpuMsAvg: snap.gpuAvgMs,
+        drawCalls: renderer.info.render.calls,
+        triangles: renderer.info.render.triangles,
+        terrain: tStats,
+        vdm: vStats,
+      };
+      if (report) {
+        $('st-fps').textContent = `${report.fps.toFixed(1)} FPS · ${report.frameAvgMs.toFixed(2)}ms (CPU ${report.gpuAvgMs.toFixed(2)}ms)`;
+        $('st-dc').textContent = `${renderer.info.render.calls} DC (地形 1 + VDM 1)`;
+        $('st-terrain').textContent = `${tStats.patchCount} 块 · ${(tStats.triCount / 1000).toFixed(1)}K 面`;
+        $('st-vdm').textContent = `${vStats.visibleCount.toLocaleString()} / ${vStats.totalCount.toLocaleString()} · ${(vStats.triCount / 1000).toFixed(0)}K 面`;
+        $('st-lods').textContent = tStats.lodCounts.map((c, idx) => `L${idx}:${c}`).join(' ');
+        $('st-tris').textContent = `${(renderer.info.render.triangles / 1000).toFixed(0)}K 面 · ${canvas.width}×${canvas.height}`;
+      }
+      requestAnimationFrame(renderOneFrame);
+    }
+    requestAnimationFrame(renderOneFrame);
+
+    window.__FT_DEMO_API__ = {
+      setViewMode: applyViewMode,
+      setPreset(name) {
+        if (PRESETS[name]) PRESETS[name]();
+        camState.autoOrbit = false;
+        syncCameraFromState();
+      },
+      setPatchGridN(n) { $('sel-grid').value = String(n); terrain.setPatchGridN(Number(n)); },
+      setVdmCount(n) { $('sel-vdm-count').value = String(n); vdmInstancer.setInstances(buildNatureInstances(Number(n))); },
+      setAutoOrbit(v) { camState.autoOrbit = Boolean(v); updateOrbitBtn(); },
+      getStats: () => latestStats,
+    };
+  </script>
+</body>
+</html>
