@@ -29,7 +29,7 @@ function createMeshBuilder() {
           const tap = 1 + (taperTop - 1) * hFrac;
           lx *= tap; lz *= tap;
           pos.push(cx + lx, cy + ly, cz + lz);
-          uv.push((ix / f.su) * f.sU * UV_SCALE, (iy / f.sv) * f.sV * UV_SCALE);
+          uv.push((lx * f.u[0] + ly * f.u[1] + lz * f.u[2] + f.sU * 0.5) * UV_SCALE, (lx * f.v[0] + ly * f.v[1] + lz * f.v[2] + f.sV * 0.5) * UV_SCALE);
         }
       }
       const stride = f.su + 1;
@@ -329,21 +329,15 @@ export function buildWastelandCityInstances(archMeta, targetTris = 15_000_000, {
     pushInst(ai, x, y, z, sc, ry, ai === 6 ? 4 : pbrShowcaseMats[i % pbrShowcaseMats.length]);
   }
 
-  // 3. 统一采用规整方形街区网格铺开（与外圈 160m GPU Chunk 方形边界严丝合缝，彻底消除中间圆圈、外围方块的割裂！）
+  // 3. 统一规整方形街区铺开（与 160m Chunk 边界无缝衔接，最小步距防穿插重叠）
   const cityArchetypes = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-  const halfBox = Math.max(160, Math.round(maxRadius / 160) * 160);
   const estInsts = Math.max(64, Math.ceil((targetTris - accTris) / 5200));
-  const gridN = Math.max(8, Math.ceil(Math.sqrt(estInsts * 1.15)));
-  const step = (halfBox * 2) / gridN;
-  const cells = [];
-  for (let gz = 0; gz < gridN; gz += 1) {
-    for (let gx = 0; gx < gridN; gx += 1) {
-      const cx = -halfBox + (gx + 0.5) * step + (rng() - 0.5) * step * 0.65;
-      const cz = -halfBox + (gz + 0.5) * step + (rng() - 0.5) * step * 0.65;
-      // 仅保留中央英雄要塞广场净空（68m×84m 方形广场）
-      if (Math.abs(cx) < 38 && cz > -66 && cz < 24) continue;
-      cells.push([cx, cz, Math.max(Math.abs(cx), Math.abs(cz))]);
-    }
+  const halfBox = Math.max(160, Math.round(maxRadius / 160) * 160, maxRadius >= 1000 ? Math.ceil((Math.sqrt(estInsts * 1.18) * 18.5 * 0.5) / 160) * 160 : 0);
+  const gridN = Math.max(8, Math.ceil(Math.sqrt(estInsts * 1.15))), step = (halfBox * 2) / gridN, cells = [];
+  for (let gz = 0; gz < gridN; gz += 1) for (let gx = 0; gx < gridN; gx += 1) {
+    const cx = -halfBox + (gx + 0.5) * step + (rng() - 0.5) * step * 0.28, cz = -halfBox + (gz + 0.5) * step + (rng() - 0.5) * step * 0.28;
+    if (Math.abs(cx) < 42 && cz > -72 && cz < 28) continue;
+    cells.push([cx, cz, Math.max(Math.abs(cx), Math.abs(cz))]);
   }
   cells.sort((a, b) => a[2] - b[2]);
   for (let i = 0; i < cells.length && accTris < targetTris; i += 1) {
