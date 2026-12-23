@@ -347,7 +347,7 @@ export function buildWastelandCityInstances(archMeta, targetTris = 15_000_000, {
     const ai = edgeD > halfBox * 0.68 && rng() < 0.38
       ? (rng() < 0.6 ? 5 : 10)
       : cityArchetypes[Math.floor(rng() * cityArchetypes.length)];
-    const scale = 0.72 + rng() * (edgeD > halfBox * 0.55 ? 1.15 : 0.72);
+    const scale = 0.88 + rng() * 0.30;
     const matId = (ai === 5 || ai === 10) ? rockMats[i % rockMats.length] : pbrShowcaseMats[Math.floor(rng() * pbrShowcaseMats.length)];
     pushInst(ai, x, 0, z, scale, rng() * Math.PI * 2, matId);
   }

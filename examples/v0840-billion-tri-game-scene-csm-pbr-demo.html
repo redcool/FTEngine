@@ -332,7 +332,7 @@
         shadowFilterMode: curShadowMode === 'off' ? 'power3' : curShadowMode,
         fogDensity: fogOn ? 0.0016 : 0.0,
         impostorDist: curImpDist,
-        maxFramesInFlight: 3,
+        maxFramesInFlight: 4,
         onGpuFrameDone: () => { if (!vsyncOn && usingWebGpu && webgpuRenderer) scheduleOffscreenPump(); },
         csmShadowMapSize: 1024,
         csmSplits: [70, 200, 520],
@@ -387,7 +387,7 @@
         shadowFilterMode: curShadowMode === 'off' ? 'power3' : curShadowMode,
         fogDensity: fogOn ? 0.0016 : 0.0,
         impostorDist: curImpDist,
-        maxFramesInFlight: 3,
+        maxFramesInFlight: 4,
         onGpuFrameDone: () => { if (!vsyncOn && usingWebGpu && webgpuRenderer) scheduleOffscreenPump(); },
         csmShadowMapSize: 1024,
         csmSplits: [58, 185, 480],
@@ -575,6 +575,7 @@
     // 轻量保底心跳（仅防极端休眠断流，0 CPU 忙等！）
     setInterval(() => { if (!vsyncOn && usingWebGpu && webgpuRenderer) scheduleOffscreenPump(); }, 16);
 
+    let lastPresentTs = 0;
     function tick(now) {
       requestAnimationFrame(tick);
       if (usingWebGpu && webgpuRenderer) {
@@ -595,7 +596,9 @@
               if (dtMs > winMaxMs) winMaxMs = dtMs;
             }
           }
-        } else {
+        } else if (now - lastPresentTs >= 16.0) {
+          // 真无锁模式：将交换链 Blit 节流到 60Hz，彻底避免 160Hz/240Hz 高刷屏频繁 ctx.getCurrentTexture() 触发 DXGI VBlank 拖死整条 WebGPU 队列！
+          lastPresentTs = now;
           webgpuRenderer.presentLastFrameToBackbuffer();
         }
       } else if (glFallback) {
