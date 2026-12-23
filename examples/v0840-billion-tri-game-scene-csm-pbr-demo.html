@@ -33,6 +33,7 @@
     #hud h1 {
       margin: 0 0 8px; font-size: 13.4px; color: #fbbf24;
       display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      cursor: move; user-select: none;
     }
     .pill {
       font-family: ui-monospace, Consolas, monospace; font-size: 10.5px;
@@ -149,16 +150,18 @@
         <div class="stat"><span class="k">实时渲染帧率（严格 1.0s 真实完成）</span><span class="v" id="st-fps">初始化烘焙...</span></div>
         <div class="stat"><span class="k">GPU 硬件管线耗时（timestamp-query）</span><span class="v" id="st-ms">--</span></div>
         <div class="stat"><span class="k">全图总源面 / 视锥内真实源面 / 本帧实画三角</span><span class="v" id="st-dc">--</span></div>
-        <div class="stat"><span class="k">可见块 / 三路光栅簇 / Hi-Z 实剔除</span><span class="v" id="st-clu">--</span></div>
+        <div class="stat"><span class="k">三路光栅（HW / SW / 远牌）& 实剔除</span><span class="v" id="st-clu">--</span></div>
+        <div class="stat" style="grid-column:1 / -1;"><span class="k">四级剔除实时漏斗（CPU + GPU L1 块级 / L2 实例级 / L3 簇级）</span><span class="v" id="st-cull" style="font-size:10.5px;line-height:1.5;white-space:pre-line;">--</span></div>
         <div class="stat" style="grid-column:1 / -1;"><span class="k">GPU Demand-Paged 流式页池（驻留页 / 池预算 / GPU 缺页反馈 / 拉页 / LRU 淘汰）</span><span class="v" id="st-stream">--</span></div>
       </div>
 
       <div class="note" id="st-note">
-        纯 4B/px r32uint VisBuffer（砍掉 rgba16float 法线图，带宽直降 67%）+ 齐次裁剪空间解析重心坐标与 ddx/ddy + 8 层 256² Albedo/ORM/Normal Texture2DArray 全 Mip 链 + Power 左上角 3-Tap CSM！
+        左键拖旋转 · 右键/中键拖平移 · WASD自由飞行 · 拖顶栏移面板 · 默认无雾直看380亿~1000亿远景！
       </div>
 
       <div class="btns">
-        <button id="btn-vsync" class="active">🔓 垂直同步: OFF (真无锁跑分)</button>
+        <button id="btn-vsync" class="active">🔓 垂直同步: OFF (真无锁)</button>
+        <button id="btn-fog">🌫️ 大气雾: OFF</button>
         <button id="btn-csm-slice" class="active">⚡ CSM 分帧: ON</button>
         <button id="btn-hiz" class="active">🧱 Hi-Z: ON</button>
         <button id="btn-orbit" class="active">🎥 自动巡航</button>
@@ -210,9 +213,11 @@
     const stMs = document.getElementById('st-ms');
     const stDc = document.getElementById('st-dc');
     const stClu = document.getElementById('st-clu');
+    const stCull = document.getElementById('st-cull');
     const stStream = document.getElementById('st-stream');
     const stNote = document.getElementById('st-note');
     const btnVsync = document.getElementById('btn-vsync');
+    const btnFog = document.getElementById('btn-fog');
     const btnCsmSlice = document.getElementById('btn-csm-slice');
     const btnHiZ = document.getElementById('btn-hiz');
     const btnOrbit = document.getElementById('btn-orbit');
@@ -239,7 +244,8 @@
       hiz:    { target: [0, 6.5, -58], dist: 19, yaw: 0.04, pitch: 0.06 },
     };
     let camState = { ...PRESETS[params.get('cam')] || PRESETS.plaza };
-    let autoOrbit = initOrbit, vsyncOn = initVsyncOn, curShadowMode = initShadow, csmOn = initShadow !== 'off', csmSliceOn = true;
+    let autoOrbit = initOrbit, vsyncOn = initVsyncOn, fogOn = params.get('fog') === '1', curShadowMode = initShadow, csmOn = initShadow !== 'off', csmSliceOn = true;
+    const keysDown = new Set();
     let hiZOn = initHiZ, curScaleKey = initScaleKey, curStreamKey = initStream;
     let curViewMode = initMode, curErrPx = 0.75, sunElevDeg = 38;
     let webgpuRenderer = null, glFallback = null, usingWebGpu = false, lastManifestInfo = null;
@@ -252,6 +258,17 @@
 
     function applyCamera(dt) {
       if (autoOrbit) camState.yaw += dt * 0.14;
+      if (keysDown.size) {
+        const spd = (keysDown.has('ShiftLeft') || keysDown.has('ShiftRight') ? 260 : 90) * dt * Math.max(0.5, camState.dist / 80);
+        const fx = -Math.sin(camState.yaw), fz = -Math.cos(camState.yaw);
+        const rx = Math.cos(camState.yaw), rz = -Math.sin(camState.yaw);
+        if (keysDown.has('KeyW') || keysDown.has('ArrowUp')) { camState.target[0] += fx * spd; camState.target[2] += fz * spd; }
+        if (keysDown.has('KeyS') || keysDown.has('ArrowDown')) { camState.target[0] -= fx * spd; camState.target[2] -= fz * spd; }
+        if (keysDown.has('KeyD') || keysDown.has('ArrowRight')) { camState.target[0] += rx * spd; camState.target[2] += rz * spd; }
+        if (keysDown.has('KeyA') || keysDown.has('ArrowLeft')) { camState.target[0] -= rx * spd; camState.target[2] -= rz * spd; }
+        if (keysDown.has('KeyE')) camState.target[1] += spd * 0.6;
+        if (keysDown.has('KeyQ')) camState.target[1] = Math.max(0, camState.target[1] - spd * 0.6);
+      }
       const cp = Math.cos(camState.pitch), sp = Math.sin(camState.pitch);
       const cx = camState.target[0] + Math.sin(camState.yaw) * cp * camState.dist;
       const cy = Math.max(2.5, camState.target[1] + sp * camState.dist);
@@ -300,6 +317,7 @@
         enableCsm: csmOn,
         csmTimeSlicing: csmSliceOn,
         shadowFilterMode: curShadowMode === 'off' ? 'power3' : curShadowMode,
+        fogDensity: fogOn ? 0.0016 : 0.0,
         csmShadowMapSize: 1024,
         csmSplits: [70, 200, 520],
       });
@@ -321,10 +339,10 @@
       curScaleKey = SCALE_MAP[scaleKey] ? scaleKey : '107m';
       selScale.value = curScaleKey;
       const targetTris = SCALE_MAP[curScaleKey];
-      // >150M（300M / 500M / 1B / 2B / 10B / 38B）保持核心 24M/440m 真实密度精摆城（100% 覆盖 CSM 且 0 溢出）+ 外圈零重叠三级 GPU Chunk 平铺！
+      // >150M（300M~100B）核心采用 320m 方形街区（精确对应 4×4 个 160m 块）+ 外圈方形 Chunk 严丝合缝铺开！
       const isMegaContinent = targetTris > 150_000_000;
       const city = isMegaContinent
-        ? buildWastelandCityInstances(baked.meta, 24_000_000, { maxRadius: 440 })
+        ? buildWastelandCityInstances(baked.meta, 24_000_000, { maxRadius: 320 })
         : buildWastelandCityInstances(baked.meta, targetTris);
 
       webgpuRenderer?.dispose();
@@ -350,6 +368,7 @@
         enableCsm: csmOn,
         csmTimeSlicing: csmSliceOn,
         shadowFilterMode: curShadowMode === 'off' ? 'power3' : curShadowMode,
+        fogDensity: fogOn ? 0.0016 : 0.0,
         csmShadowMapSize: 1024,
         csmSplits: [58, 185, 480],
       });
@@ -406,19 +425,44 @@
       stNote.textContent = `ℹ️ WebGL2 同源 VirtualMesh 保底激活（600 实例演示，完整 10 亿面需 WebGPU 浏览器）。`;
     }
 
-    // 交互控制（拖拽旋转、滚轮缩放）
-    let dragging = false, lx = 0, ly = 0;
-    const onDown = (e) => { if (e.target.closest('#hud')) return; dragging = true; lx = e.clientX; ly = e.clientY; autoOrbit = false; btnOrbit.classList.remove('active'); };
-    const onMove = (e) => {
-      if (!dragging) return;
-      camState.yaw -= (e.clientX - lx) * 0.006;
-      camState.pitch = Math.max(0.05, Math.min(1.25, camState.pitch + (e.clientY - ly) * 0.005));
-      lx = e.clientX; ly = e.clientY;
+    // 交互控制：左键旋转 · 右键/中键自由平移 · WASD自由飞行 · HUD 标题栏自由拖放！
+    let dragMode = null, lx = 0, ly = 0, hudDrag = false, hudOx = 0, hudOy = 0;
+    window.addEventListener('contextmenu', (e) => { if (!e.target.closest('#hud')) e.preventDefault(); });
+    hud.querySelector('h1').addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      hudDrag = true; const r = hud.getBoundingClientRect(); hudOx = e.clientX - r.left; hudOy = e.clientY - r.top;
+      e.preventDefault();
+    });
+    const onDown = (e) => {
+      if (e.target.closest('#hud')) return;
+      dragMode = (e.button === 2 || e.button === 1 || e.shiftKey) ? 'pan' : 'orbit';
+      lx = e.clientX; ly = e.clientY; autoOrbit = false; btnOrbit.classList.remove('active');
     };
-    const onUp = () => { dragging = false; };
+    const onMove = (e) => {
+      if (hudDrag) {
+        hud.style.left = `${Math.max(4, Math.min(window.innerWidth - 120, e.clientX - hudOx))}px`;
+        hud.style.top = `${Math.max(4, Math.min(window.innerHeight - 60, e.clientY - hudOy))}px`;
+        return;
+      }
+      if (!dragMode) return;
+      const dx = e.clientX - lx, dy = e.clientY - ly; lx = e.clientX; ly = e.clientY;
+      if (dragMode === 'pan') {
+        const panScale = Math.max(0.12, camState.dist * 0.0018);
+        const rx = Math.cos(camState.yaw), rz = -Math.sin(camState.yaw);
+        const fx = -Math.sin(camState.yaw), fz = -Math.cos(camState.yaw);
+        camState.target[0] += (-dx * rx + dy * fx) * panScale;
+        camState.target[2] += (-dx * rz + dy * fz) * panScale;
+      } else {
+        camState.yaw -= dx * 0.006;
+        camState.pitch = Math.max(0.05, Math.min(1.25, camState.pitch + dy * 0.005));
+      }
+    };
+    const onUp = () => { dragMode = null; hudDrag = false; };
     window.addEventListener('pointerdown', onDown);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('keydown', (e) => { if (!e.target.closest('input,select')) { keysDown.add(e.code); if (['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE'].includes(e.code)) { autoOrbit = false; btnOrbit.classList.remove('active'); } } });
+    window.addEventListener('keyup', (e) => { keysDown.delete(e.code); });
     window.addEventListener('wheel', (e) => {
       if (e.target.closest('#hud')) return;
       camState.dist = Math.max(12, Math.min(950, camState.dist * (1 + Math.sign(e.deltaY) * 0.12)));
@@ -442,10 +486,16 @@
     rngSun.oninput = () => { sunElevDeg = Number(rngSun.value); lblSun.textContent = `${sunElevDeg}°`; updateSun(); };
     const syncVsyncBtn = () => {
       btnVsync.classList.toggle('active', !vsyncOn);
-      btnVsync.textContent = vsyncOn ? '🔒 垂直同步: ON (屏幕同步)' : '🔓 垂直同步: OFF (真无锁跑分)';
+      btnVsync.textContent = vsyncOn ? '🔒 垂直同步: ON' : '🔓 垂直同步: OFF (真无锁)';
     };
-    syncVsyncBtn();
+    const syncFogBtn = () => {
+      btnFog.classList.toggle('active', fogOn);
+      btnFog.textContent = fogOn ? '🌫️ 大气雾: ON' : '🌫️ 大气雾: OFF';
+      webgpuRenderer?.setFogDensity(fogOn ? 0.0016 : 0.0);
+    };
+    syncVsyncBtn(); syncFogBtn();
     btnVsync.onclick = () => { vsyncOn = !vsyncOn; syncVsyncBtn(); resetFpsWindow(); };
+    btnFog.onclick = () => { fogOn = !fogOn; syncFogBtn(); };
     btnCsmSlice.onclick = () => {
       csmSliceOn = !csmSliceOn; webgpuRenderer?.setCsmTimeSlicing(csmSliceOn);
       btnCsmSlice.classList.toggle('active', csmSliceOn);
@@ -556,7 +606,13 @@
         if (st) {
           const fmtTri = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : `${(n / 1e3).toFixed(1)}k`);
           stDc.textContent = `总${fmtTri(st.sourceSceneLod0Tris)} · 视锥内${fmtTri(st.frustumSourceTris || 0)} · 实画${fmtTri(st.renderedTotalTris || 0)}三角 · ${st.drawCalls}DC`;
-          stClu.textContent = `块${st.visibleChunks || 0}/${st.chunkCount} · HW${(st.hwVisibleClusters || 0).toLocaleString()}/SW${(st.swRasterClusters || 0).toLocaleString()}/牌${(st.impostorCount || 0).toLocaleString()} · HiZ剔${(st.phase1OccludedClusters || 0).toLocaleString()}`;
+          stClu.textContent = `HW${(st.hwVisibleClusters || 0).toLocaleString()} / SW${(st.swRasterClusters || 0).toLocaleString()} / 远牌${(st.impostorCount || 0).toLocaleString()} · P2补${st.phase2RecoveredClusters || 0}`;
+          const ckRate = st.chunkCount > 0 ? ((1 - (st.visibleChunks || 0) / st.chunkCount) * 100).toFixed(1) : '0.0';
+          stCull.textContent =
+            `CPU粗裁: 0ms直通 (纯GPU-Driven; 完整游戏可挂64m BVH流式)\n` +
+            `GPU L1 块级(Compute视锥+块HiZ): ${st.chunkCount.toLocaleString()}块 → 活${(st.visibleChunks || 0).toLocaleString()}块 (剔${ckRate}% · 块HiZ剔${st.chunkHiZCulled || 0})\n` +
+            `GPU L2 实例级(Compute视锥+栋HiZ): 进${(st.frustumInstances || 0).toLocaleString()} → 活${(st.instSurviving || 0).toLocaleString()} (栋HiZ剔${(st.instHiZCulled || 0).toLocaleString()} · 远牌${(st.impostorCount || 0).toLocaleString()})\n` +
+            `GPU L3 簇级(DAG+视锥+背锥+簇HiZ): DAG选${(st.dagTestedClusters || 0).toLocaleString()} → 画${(st.gpuVisibleClusters || 0).toLocaleString()}簇 (簇HiZ剔${(st.phase1OccludedClusters || 0).toLocaleString()})`;
           const sp = st.streaming;
           if (sp) stStream.textContent = `[${sp.streamingMode}] 驻留 ${sp.residentPages}/${sp.totalPages}页(根钉${sp.pinnedRootPages}) · 池 ${(sp.residentBytes / 1048576).toFixed(2)}/${(sp.poolBudgetBytes / 1048576).toFixed(2)}MB · 反馈 ${sp.gpuFeedbackCount} · 拉页 ${sp.range206Requests} · LRU淘汰 ${sp.lruEvictions}`;
         } else {
@@ -598,6 +654,7 @@
       loadScale,
       loadManifestScene,
       setVsync(v) { vsyncOn = Boolean(v); syncVsyncBtn(); resetFpsWindow(); },
+      setFog(v) { fogOn = Boolean(v); syncFogBtn(); },
       setSunElev(deg) { sunElevDeg = Number(deg) || 38; rngSun.value = String(sunElevDeg); lblSun.textContent = `${sunElevDeg}°`; updateSun(); },
       setViewMode(m) { curViewMode = m; selXray.value = m; webgpuRenderer?.setViewMode(m); },
       setShadowFilterMode(m) { curShadowMode = m; selShadow.value = m; csmOn = m !== 'off'; webgpuRenderer?.setCsmEnabled(csmOn); if (csmOn) webgpuRenderer?.setShadowFilterMode(m); },

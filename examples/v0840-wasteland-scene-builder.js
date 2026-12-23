@@ -325,25 +325,30 @@ export function buildWastelandCityInstances(archMeta, targetTris = 15_000_000, {
   ];
   for (const [ai, x, y, z, sc, ry] of heroLandmarks) pushInst(ai, x, y, z, sc, ry);
 
-  // 3. 按同心环城市街区 + 外围工业废土 + 峡谷群山自然铺开，直达目标三角面规模（支持 15M ~ 1.0B！）
+  // 3. 统一采用规整方形街区网格铺开（与外圈 160m GPU Chunk 方形边界严丝合缝，彻底消除中间圆圈、外围方块的割裂！）
   const cityArchetypes = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-  let ringIdx = 0;
-  while (accTris < targetTris) {
-    ringIdx += 1;
-    // 黄金角螺旋均匀铺满 360° 开放大世界（半径 36m ~ 1,180m）
-    const frac = Math.min(1.0, accTris / Math.max(1, targetTris));
-    const radius = 38 + Math.sqrt(frac) * Math.max(120, maxRadius - 38) + (rng() - 0.5) * 18;
-    const angle = ringIdx * 2.39996323 + (rng() - 0.5) * 0.15;
-    const x = Math.cos(angle) * radius;
-    const z = Math.sin(angle) * radius;
-    // 避开中央大道走廊，保持相机视廊通透宏伟
-    if (Math.abs(x) < 13 && z > -48 && z < 38) continue;
-    const ai = radius > 340 && rng() < 0.42
-      ? (rng() < 0.6 ? 5 : 10) // 外环更多峡谷红岩与风化岩群
+  const halfBox = Math.max(160, Math.round(maxRadius / 160) * 160);
+  const estInsts = Math.max(64, Math.ceil((targetTris - accTris) / 5200));
+  const gridN = Math.max(8, Math.ceil(Math.sqrt(estInsts * 1.15)));
+  const step = (halfBox * 2) / gridN;
+  const cells = [];
+  for (let gz = 0; gz < gridN; gz += 1) {
+    for (let gx = 0; gx < gridN; gx += 1) {
+      const cx = -halfBox + (gx + 0.5) * step + (rng() - 0.5) * step * 0.65;
+      const cz = -halfBox + (gz + 0.5) * step + (rng() - 0.5) * step * 0.65;
+      // 仅保留中央英雄要塞广场净空（68m×84m 方形广场）
+      if (Math.abs(cx) < 38 && cz > -66 && cz < 24) continue;
+      cells.push([cx, cz, Math.max(Math.abs(cx), Math.abs(cz))]);
+    }
+  }
+  cells.sort((a, b) => a[2] - b[2]);
+  for (let i = 0; i < cells.length && accTris < targetTris; i += 1) {
+    const [x, z, edgeD] = cells[i];
+    const ai = edgeD > halfBox * 0.68 && rng() < 0.38
+      ? (rng() < 0.6 ? 5 : 10)
       : cityArchetypes[Math.floor(rng() * cityArchetypes.length)];
-    const scale = 0.72 + rng() * (radius > 280 ? 1.45 : 0.78);
-    const rotY = rng() * Math.PI * 2;
-    pushInst(ai, x, 0, z, scale, rotY);
+    const scale = 0.72 + rng() * (edgeD > halfBox * 0.55 ? 1.15 : 0.72);
+    pushInst(ai, x, 0, z, scale, rng() * Math.PI * 2);
   }
   return { instances, sourceSceneLod0Tris: accTris };
 }
