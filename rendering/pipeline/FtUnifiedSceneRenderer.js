@@ -48,6 +48,13 @@ export async function createFtUnifiedSceneRenderer({
   preferredTrack = 'auto',
   enableGpuHiZ = true,
   enableCpuHiZ = true,
+  enableCsm = true,
+  csmTimeSlicing = true,
+  shadowFilterMode = 'power3',
+  vramPagePoolBytes = 64 * 1024 * 1024,
+  streamingMode = 'auto',
+  pbrMaterials = null,
+  sunDirection = [0.58, 0.72, 0.38],
   errorThresholdPx = 1.0,
   maxInstances = 100000,
   cullDistance = 420,
@@ -57,7 +64,7 @@ export async function createFtUnifiedSceneRenderer({
   const spatialIndex = createUnifiedSceneSpatialIndex();
   const fpsMeter = createOneSecondFpsMeter({ windowMs: 1000 });
 
-  // 2. WebGPU VirtualMesh 主力轨（零拷贝注入 @ft/common/gpu-hiz，原生开启 Two-Phase 零闪帧 GPU Hi-Z！）
+  // 2. WebGPU VirtualMesh 主力轨（零拷贝注入 @ft/common/gpu-hiz + Demand-Paged 流式页池 + Power 3-Tap 分帧 CSM）
   let webgpuVm = null;
   const wantWebGpu = (preferredTrack === 'auto' || preferredTrack === SCENE_RENDER_TRACKS.VIRTUAL_MESH)
     && webgpuCanvas && ftvmBuffers.length > 0;
@@ -66,9 +73,16 @@ export async function createFtUnifiedSceneRenderer({
       canvas: webgpuCanvas,
       ftvmBuffers,
       instances,
+      materials: pbrMaterials,
       errorThresholdPx,
+      vramPagePoolBytes,
+      streamingMode,
       createHiZPyramid: createWebGpuHiZPyramid,
       enableHiZ: enableGpuHiZ,
+      enableCsm,
+      csmTimeSlicing,
+      shadowFilterMode,
+      sunDirection,
       navigatorObj: env?.navigator,
     });
     if (res.supported) webgpuVm = res;
@@ -122,6 +136,11 @@ export async function createFtUnifiedSceneRenderer({
     curHiZEnabled = Boolean(flag);
     webgpuVm?.setHiZEnabled(curHiZEnabled);
   }
+  function setCsmEnabled(flag) { webgpuVm?.setCsmEnabled(Boolean(flag)); }
+  function setCsmTimeSlicing(flag) { webgpuVm?.setCsmTimeSlicing(Boolean(flag)); }
+  function setShadowFilterMode(mode) { webgpuVm?.setShadowFilterMode(mode); }
+  function setSunDirection(x, y, z) { webgpuVm?.setSunDirection(x, y, z); }
+  function getStreamingStats() { return webgpuVm?.getStreamingStats?.() || null; }
 
   function setXRayMode(mode) {
     webgpuVm?.setViewMode(mode);
@@ -219,6 +238,11 @@ export async function createFtUnifiedSceneRenderer({
     setOccluderBoxes,
     setInstances,
     setHiZEnabled,
+    setCsmEnabled,
+    setCsmTimeSlicing,
+    setShadowFilterMode,
+    setSunDirection,
+    getStreamingStats,
     setXRayMode,
     setErrorThresholdPx,
     applyOriginShift,

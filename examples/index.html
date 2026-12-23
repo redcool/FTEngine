@@ -139,7 +139,7 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.8.4.0 · 75 个实机页 · 10 亿面完整废土城（两级 GPU VirtualMesh + FT_PBR + SH9 + 3-Cascade CSM 9-Tap PCF + Two-Phase Hi-Z）</span>
+      <span class="badge">v0.8.5.0 · 75 个实机页 · 10 亿面流式废土城（GPU Demand-Paged 页池 + Power 3-Tap 锐利阴影 + 分帧 CSM + 整栋 Hi-Z）</span>
     </header>
 
     <h2>一、全景展示门户与核心渲染架构（决策 #41~111 · 三层零拷贝 `v0.8.1.0` 基线）</h2>
@@ -150,8 +150,8 @@
         <div class="path">examples/showcase.html</div>
       </a>
       <a class="card" href="./v0840-billion-tri-game-scene-csm-pbr-demo.html" target="_blank" style="border-color: rgba(245, 158, 11, 0.85); background: linear-gradient(135deg, rgba(245, 158, 11, 0.18), rgba(19, 31, 54, 0.96));">
-        <div class="card-top"><span class="card-title">★ 10 亿面完整废土游戏城（两级 GPU VirtualMesh + FT_PBR + SH9 GI + 3-Cascade CSM 9-Tap PCF）</span><span class="ver">v0.8.4.0</span></div>
-        <p class="desc">① 12 类废土游戏资产（要塞高塔/断桥/油罐/雷达/碉堡/层状红岩/发光信标/烟囱/涡轮残骸/掩体/岩簇/沙丘地形）全烘焙为 .ftvm v2 Cluster DAG；② Pass 0 GPU 实例粗筛→256 簇 TaskTile + Pass 1 DAG &amp; Two-Phase 零闪帧 GPU Hi-Z + 3-DC CSM 阴影，一键切换 15M / 107M / 300M / 500M / 10 亿源面压测！</p>
+        <div class="card-top"><span class="card-title">★ 10 亿面流式废土游戏城（GPU Demand-Paged 页池 + Power 3-Tap 锐利阴影 + 分帧 CSM + FT_PBR）</span><span class="ver">v0.8.5.0</span></div>
+        <p class="desc">① 12 类废土游戏资产全烘焙为 .ftvm v2 分页 Cluster DAG，接入真 GPU 驱动固定显存 Demand-Paged 流式页池（根页永驻 + 单一前沿层 activeMinLod 零 Z-fighting 回退 + LRU 细页优先淘汰）；② Pass 0 实例级整栋 Hi-Z + Pass 1 亚像素剔除 + 分帧 3-Cascade CSM + Power 左上角 3-Tap/5-Tap/9-Tap 阴影过滤热切，真有头 Chrome 107.5M 实测 1,551 FPS、10 亿面 352 FPS！</p>
         <div class="path">examples/v0840-billion-tri-game-scene-csm-pbr-demo.html</div>
       </a>
       <a class="card" href="./v0810-virtual-mesh-webgpu-visbuffer-demo.html" target="_blank" style="border-color: rgba(168, 85, 247, 0.78); background: linear-gradient(135deg, rgba(168, 85, 247, 0.16), rgba(19, 31, 54, 0.95));">

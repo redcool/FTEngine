@@ -108,12 +108,12 @@ export const SHOWCASE_DOMAINS = Object.freeze([
     features: [
       {
         id: 'virtual-mesh-billion-csm-pbr',
-        title: '10 亿面完整废土城（两级 GPU VirtualMesh + FT_PBR + 3-Cascade CSM PCF）',
-        badge: '10亿面+CSM',
+        title: '10 亿面流式废土城（GPU Demand-Paged 页池 + Power 3-Tap 锐利阴影 + 分帧 CSM）',
+        badge: '流式+Power3Tap',
         href: './v0840-billion-tri-game-scene-csm-pbr-demo.html',
-        summary: '12 类废土游戏建筑/地形全烘焙为 .ftvm v2 Cluster DAG，两级 GPU-Driven 调度（0 workPairsGpu 膨胀）+ Two-Phase GPU Hi-Z + 3-DC CSM 9-Tap 旋转 Poisson PCF 软阴影 + SH9 GI + 完整 FT_PBR 延迟 Resolve，支持 15M→107M→300M→500M→10 亿面实测！',
-        paramsHint: '下拉切换 15M~10 亿源面规模、实时开关 CSM 软阴影与 GPU Hi-Z、拖动太阳高度角观察软影与 X-Ray 级联/LOD 热力。',
-        metrics: ['10亿源面', 'FT_PBR+SH9', '3-DC CSM PCF'],
+        summary: '12 类废土游戏资产全烘焙为 .ftvm v2 分页 Cluster DAG，打通真 GPU 驱动固定显存流式页池（根页永驻 + activeMinLod 零重叠回退 + LRU 淘汰）+ Pass 0 整栋 Hi-Z + 分帧 CSM + Power 左上角 3-Tap/5-Tap/9-Tap 零变体热切！',
+        paramsHint: '可切 15M~10 亿源面、16MB/1.8MB 流式页池（观察实时 LRU 淘汰）、Power 3-Tap/5-Tap/9-Tap 阴影档位与 CSM 分帧开关。',
+        metrics: ['GPU流式页池', 'Power 3-Tap', '107M 1551FPS'],
       },
       {
         id: 'virtual-mesh-webgpu-visbuf',

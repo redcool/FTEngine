@@ -249,7 +249,7 @@ export const WASTELAND_ARCHETYPES = [
 ];
 
 /** 一次性烘焙全部 12 类废土游戏资产为真 .ftvm v2 Cluster DAG Meshlet 资产包。 */
-export function bakeAllWastelandArchetypes({ highDensity = false } = {}) {
+export function bakeAllWastelandArchetypes({ highDensity = false, pageBudgetBytes = 12288 } = {}) {
   const t0 = performance.now();
   const ftvmBuffers = [];
   const meta = [];
@@ -258,7 +258,7 @@ export function bakeAllWastelandArchetypes({ highDensity = false } = {}) {
     const arch = WASTELAND_ARCHETYPES[i];
     const raw = arch.make(highDensity);
     const tris = raw.indices.length / 3;
-    const ftvm = buildVirtualMeshDagToFtvm({ positions: raw.positions, indices: raw.indices });
+    const ftvm = buildVirtualMeshDagToFtvm({ positions: raw.positions, indices: raw.indices, pageBudgetBytes });
     ftvmBuffers.push(ftvm);
     totalUniqueTris += tris;
     meta.push({ index: i, id: arch.id, name: arch.name, materialId: arch.materialId, lod0Tris: tris, ftvmBytes: ftvm.byteLength });
