@@ -231,7 +231,7 @@
 
     // 1. 一次性烘焙全部 12 类废土游戏原型为真 QEM Cluster DAG (.ftvm v2 · 12KB 分页适配流式页池)
     const baked = bakeAllWastelandArchetypes({ highDensity: true, pageBudgetBytes: 12288 });
-    const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.25, 10000);
+    const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.05, 10000);
     const vpMat = new THREE.Matrix4();
     const camPosArr = new Float32Array(3);
     const camFwdVec = new THREE.Vector3();
@@ -260,8 +260,8 @@
       if (autoOrbit) camState.yaw += dt * 0.14;
       const cp0 = Math.cos(camState.pitch), sp0 = Math.sin(camState.pitch);
       if (keysDown.size) {
-        // 严格沿相机 3D 朝向自由飞行（含俯仰高低，贴近任意建筑细节检验！）
-        const spd = (keysDown.has('ShiftLeft') || keysDown.has('ShiftRight') ? 220 : 65) * dt * Math.max(0.25, camState.dist / 65);
+        // 彻底无限制 6-DOF 沿相机朝向自由飞行（可穿墙/钻进 Mesh 内部/潜入地下，方便检查任意内部结构！）
+        const spd = (keysDown.has('ShiftLeft') || keysDown.has('ShiftRight') ? 240 : 60) * dt * Math.max(0.18, camState.dist / 60);
         const fx = -Math.sin(camState.yaw) * cp0, fy = -sp0, fz = -Math.cos(camState.yaw) * cp0;
         const rx = Math.cos(camState.yaw), rz = -Math.sin(camState.yaw);
         if (keysDown.has('KeyW') || keysDown.has('ArrowUp')) { camState.target[0] += fx * spd; camState.target[1] += fy * spd; camState.target[2] += fz * spd; }
@@ -270,11 +270,10 @@
         if (keysDown.has('KeyA') || keysDown.has('ArrowLeft')) { camState.target[0] -= rx * spd; camState.target[2] -= rz * spd; }
         if (keysDown.has('KeyE')) camState.target[1] += spd * 0.7;
         if (keysDown.has('KeyQ')) camState.target[1] -= spd * 0.7;
-        camState.target[1] = Math.max(0.4, camState.target[1]);
       }
       const cp = Math.cos(camState.pitch), sp = Math.sin(camState.pitch);
       const cx = camState.target[0] + Math.sin(camState.yaw) * cp * camState.dist;
-      const cy = Math.max(0.8, camState.target[1] + sp * camState.dist);
+      const cy = camState.target[1] + sp * camState.dist;
       const cz = camState.target[2] + Math.cos(camState.yaw) * cp * camState.dist;
       camera.position.set(cx, cy, cz);
       camera.lookAt(camState.target[0], camState.target[1], camState.target[2]);
@@ -457,7 +456,7 @@
         camState.target[2] += (-dx * rz + dy * fz) * panScale;
       } else {
         camState.yaw -= dx * 0.006;
-        camState.pitch = Math.max(-0.45, Math.min(1.42, camState.pitch + dy * 0.005));
+        camState.pitch = Math.max(-1.52, Math.min(1.52, camState.pitch + dy * 0.005));
       }
     };
     const onUp = () => { dragMode = null; hudDrag = false; };
@@ -468,7 +467,7 @@
     window.addEventListener('keyup', (e) => { keysDown.delete(e.code); });
     window.addEventListener('wheel', (e) => {
       if (e.target.closest('#hud')) return;
-      camState.dist = Math.max(1.5, Math.min(950, camState.dist * (1 + Math.sign(e.deltaY) * 0.12)));
+      camState.dist = Math.max(0.01, Math.min(2500, camState.dist * (1 + Math.sign(e.deltaY) * 0.12)));
     }, { passive: true });
 
     // HUD 事件绑定
