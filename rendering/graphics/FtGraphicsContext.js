@@ -15,7 +15,7 @@ import { createGraphicsTargetsAndPass } from './FtGraphicsTargetsAndPass.js';
 import { FT_GRAPHICS_MAX_TEXTURE_UNITS, createGraphicsResources } from './FtGraphicsResources.js';
 import { COMPUTE_BACKENDS, createGraphicsComputeAndBatch } from './FtGraphicsComputeAndBatch.js';
 
-export const FT_GRAPHICS_VERSION = '0.8.8.0';
+export const FT_GRAPHICS_VERSION = '0.8.9.0';
 export { FT_GRAPHICS_MAX_TEXTURE_UNITS, COMPUTE_BACKENDS };
 
 function detectHonestRenderBackend({ renderer, canvas, preferredBackend, probeResult }) {
