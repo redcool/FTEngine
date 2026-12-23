@@ -144,8 +144,8 @@
       </div>
 
       <div class="grid">
-        <div class="stat"><span class="k">GPU 真实硅片算力（timestamp-query）</span><span class="v" id="st-fps">初始化烘焙...</span></div>
-        <div class="stat"><span class="k">Pass 拆分 & 窗口 DWM 刷新</span><span class="v" id="st-ms">--</span></div>
+        <div class="stat"><span class="k">实时渲染帧率（严格 1.0s 真实完成）</span><span class="v" id="st-fps">初始化烘焙...</span></div>
+        <div class="stat"><span class="k">GPU 硬件管线耗时（timestamp-query）</span><span class="v" id="st-ms">--</span></div>
         <div class="stat"><span class="k">后端 / 总 DrawCalls（含分帧 CSM）</span><span class="v" id="st-dc">--</span></div>
         <div class="stat"><span class="k">源面 / 实例 / TaskTile / 可见簇</span><span class="v" id="st-clu">--</span></div>
         <div class="stat" style="grid-column:1 / -1;"><span class="k">GPU Demand-Paged 流式页池（驻留页 / 池预算 / GPU 缺页反馈 / 拉页 / LRU 淘汰）</span><span class="v" id="st-stream">--</span></div>
@@ -317,9 +317,11 @@
       curScaleKey = SCALE_MAP[scaleKey] ? scaleKey : '107m';
       selScale.value = curScaleKey;
       const targetTris = SCALE_MAP[curScaleKey];
-      // 超过 2B（如 10B / 38B = 380 亿面）时：前景广场保留 107M 真实显式建筑，外圈浩瀚大陆交由三级 GPU Chunk 实时展开！
-      const isMegaContinent = targetTris > 2_000_000_000;
-      const city = buildWastelandCityInstances(baked.meta, isMegaContinent ? 107_480_000 : targetTris);
+      // >150M（300M / 500M / 1B / 2B / 10B / 38B）保持核心 24M/440m 真实密度精摆城（100% 覆盖 CSM 且 0 溢出）+ 外圈零重叠三级 GPU Chunk 平铺！
+      const isMegaContinent = targetTris > 150_000_000;
+      const city = isMegaContinent
+        ? buildWastelandCityInstances(baked.meta, 24_000_000, { maxRadius: 440 })
+        : buildWastelandCityInstances(baked.meta, targetTris);
 
       webgpuRenderer?.dispose();
       webgpuRenderer = null;
@@ -537,15 +539,14 @@
           gpuLatencyMs: st?.gpuLatencyMs || 0, inFlight: st?.inFlightFrames || 0,
         };
         const gt = st?.gpuTiming;
+        const msPerFrame = realFps > 0.1 ? (1000 / realFps) : 0;
         stFps.textContent = vsyncOn
-          ? (gt?.supported && gt.totalGpuMs > 0
-            ? `${realFps.toFixed(0)} FPS(VSync) · 硅片 ${gt.theoreticalGpuFps.toLocaleString()} FPS (${gt.totalGpuMs.toFixed(2)}ms)`
-            : `${realFps.toFixed(1)} FPS (VSync ON)`)
-          : `${realFps.toFixed(0)} 真无锁FPS${gt?.supported && gt.totalGpuMs > 0 ? ` · 硅片 ${gt.totalGpuMs.toFixed(2)}ms (${gt.theoreticalGpuFps.toLocaleString()})` : ''}`;
+          ? `${realFps.toFixed(1)} FPS · ${msPerFrame.toFixed(1)} ms/帧 (VSync 开)`
+          : `${realFps.toFixed(1)} FPS · ${msPerFrame.toFixed(2)} ms/帧 (VSync 关)`;
         stMs.textContent = st
           ? (gt?.supported && gt.totalGpuMs > 0
-            ? `剔${gt.cullMs.toFixed(2)}/栅${gt.visPassMs.toFixed(2)}/解${gt.resolveMs.toFixed(2)}ms · 块${st.chunkCount} · 队${st.inFlightFrames}/${st.maxFramesInFlight}`
-            : `${minM.toFixed(1)} / ${avg.toFixed(1)} / ${winMaxMs.toFixed(1)} · GPU延迟 ${st.gpuLatencyMs.toFixed(1)}ms`)
+            ? `GPU ${gt.totalGpuMs.toFixed(2)}ms (剔${gt.cullMs.toFixed(2)}/栅${gt.visPassMs.toFixed(2)}/解${gt.resolveMs.toFixed(2)}) · 块${st.chunkCount} · 队${st.inFlightFrames}/${st.maxFramesInFlight}`
+            : `帧 ${minM.toFixed(1)}/${avg.toFixed(1)}/${winMaxMs.toFixed(1)}ms · 延迟 ${st.gpuLatencyMs.toFixed(1)}ms`)
           : `${minM.toFixed(2)} / ${avg.toFixed(2)} / ${winMaxMs.toFixed(2)}`;
         if (st) {
           stDc.textContent = `WebGPU 8×8Tile HDR→Gamma(${curShadowMode}) · ${st.drawCalls} DC`;

@@ -290,7 +290,7 @@ function mulberry32(seed) {
  *   - 中央废土要塞大道 + 广场英雄地标（高塔、断桥、油罐、雷达、碉堡、能量信标、岩柱）
  *   - 外环工业城 + 峡谷群山，按 targetTris 精准扩展至 15M / 107M / 300M / 500M / 1.0B（10 亿）源三角面！
  */
-export function buildWastelandCityInstances(archMeta, targetTris = 15_000_000) {
+export function buildWastelandCityInstances(archMeta, targetTris = 15_000_000, { maxRadius = 1120 } = {}) {
   const rng = mulberry32(20261222);
   const instances = [];
   let accTris = 0;
@@ -332,7 +332,7 @@ export function buildWastelandCityInstances(archMeta, targetTris = 15_000_000) {
     ringIdx += 1;
     // 黄金角螺旋均匀铺满 360° 开放大世界（半径 36m ~ 1,180m）
     const frac = Math.min(1.0, accTris / Math.max(1, targetTris));
-    const radius = 38 + Math.sqrt(frac) * 1120 + (rng() - 0.5) * 18;
+    const radius = 38 + Math.sqrt(frac) * Math.max(120, maxRadius - 38) + (rng() - 0.5) * 18;
     const angle = ringIdx * 2.39996323 + (rng() - 0.5) * 0.15;
     const x = Math.cos(angle) * radius;
     const z = Math.sin(angle) * radius;
