@@ -153,8 +153,8 @@ function buildCutoutDitherFragGlsl() {
     'uniform float uAlphaCutout;\nuniform float uDitherOpacity;'
   );
   return withUniform.replace(
-    'vec4 albedoSample = texture(uAlbedoMap, vUv);',
-    `vec4 albedoSample = texture(uAlbedoMap, vUv);
+    'vec4 albedoSample = texture(uAlbedoMap, sampleUv);',
+    `vec4 albedoSample = texture(uAlbedoMap, sampleUv);
   // 独立 ALPHA_CUTOUT_DITHER 变体：唯一允许执行 discard 的片元通道，避免污染不透明通道 Early-Z
   if (uAlphaCutout > 0.001 && albedoSample.a < uAlphaCutout) discard;
   if (uDitherOpacity < 0.999) {

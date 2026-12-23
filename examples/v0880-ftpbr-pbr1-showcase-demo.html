@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.8.8.0 · FT_PBR (pbr1 全能版：3层4S皮肤 / GGX Aniso发丝 / CharlieD布料 / ThinFilm虹彩 / 简单视差)</title>
+  <script type="importmap">
+    { "imports": { "three": "../vendor/three/three.module.js", "@ft/common/": "/@ft-common/" } }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0a101d; color: #e2e8f0; font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; }
+    #stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+    #hud {
+      position: fixed; top: 12px; left: 12px; width: 390px; max-width: calc(100vw - 24px);
+      padding: 12px 14px; border-radius: 10px; z-index: 20;
+      background: rgba(10, 16, 29, 0.88); border: 1px solid rgba(56, 189, 248, 0.45);
+      backdrop-filter: blur(8px); font-size: 12px; line-height: 1.45;
+    }
+    #hud h1 { margin: 0 0 8px; font-size: 13.5px; color: #38bdf8; display: flex; justify-content: space-between; align-items: center; }
+    .pill { font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; padding: 2px 7px; border-radius: 999px; background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.5); color: #34d399; }
+    .row { display: grid; grid-template-columns: 112px 1fr 42px; align-items: center; gap: 8px; margin-bottom: 5px; }
+    .row label { font-size: 11.2px; color: #cbd5e1; }
+    .row span { font-family: ui-monospace, Consolas, monospace; font-size: 11px; text-align: right; color: #7dd3fc; }
+    .labels {
+      position: fixed; left: 0; right: 0; bottom: 16px; display: flex; justify-content: center; gap: 18px;
+      pointer-events: none; z-index: 10; flex-wrap: wrap; padding: 0 16px;
+    }
+    .tag { padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: rgba(15, 23, 42, 0.82); border: 1px solid rgba(148, 163, 184, 0.35); color: #f8fafc; }
+    .stat { margin-top: 8px; padding: 6px 8px; border-radius: 6px; background: rgba(15, 23, 42, 0.82); border: 1px solid rgba(148, 163, 184, 0.22); font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #fde68a; }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="hud">
+    <h1><span>FT_PBR · 对标 pbr1 全能质感台</span><span class="pill">6变体≤10 · v0.8.8.0</span></h1>
+    <div class="row"><label>太阳方位角</label><input id="rng-sun" type="range" min="-180" max="180" value="35" /><span id="v-sun">35°</span></div>
+    <div class="row"><label>3层 4S 皮肤强度</label><input id="rng-sss" type="range" min="0" max="1" step="0.05" value="0.72" /><span id="v-sss">0.72</span></div>
+    <div class="row"><label>GGX Aniso 偏移</label><input id="rng-aniso" type="range" min="-0.6" max="0.6" step="0.05" value="0.15" /><span id="v-aniso">0.15</span></div>
+    <div class="row"><label>Charlie 布料绒光</label><input id="rng-sheen" type="range" min="0" max="2.5" step="0.1" value="1.5" /><span id="v-sheen">1.5</span></div>
+    <div class="row"><label>ThinFilm 虹彩</label><input id="rng-tf" type="range" min="0" max="1" step="0.05" value="0.88" /><span id="v-tf">0.88</span></div>
+    <div class="row"><label>Simple 视差深度</label><input id="rng-par" type="range" min="0" max="0.12" step="0.005" value="0.055" /><span id="v-par">0.055</span></div>
+    <div class="stat" id="st-info">变体统计: 6/10 确定性变体 · Opaque 0-discard · 运行期 Δprograms = 0</div>
+  </div>
+  <div class="labels">
+    <span class="tag">① 3层优化 4S 皮肤（透红+柔化）</span>
+    <span class="tag">② GGX Aniso 发丝/拉丝金属</span>
+    <span class="tag">③ CharlieD 丝绒布料</span>
+    <span class="tag">④ ThinFilm 薄膜虹彩装甲</span>
+    <span class="tag">⑤ Simple Parallax 石砖视差</span>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { createStandaloneFtPbrMaterial } from '../rendering/pbr/FtPbrStandaloneMaterial.js';
+    import { createSharedFtAmbientShUniforms } from '../rendering/pbr/FtPbrMaterialAdapter.js';
+    import { createDiurnalAndInteriorShController, writeShCoeffsToVec3Array16 } from '../rendering/sky/ShThreeBridgeAndPresets.js';
+    import { FT_PBR_VARIANT_CATALOG, FT_PBR_MAX_VARIANT_BUDGET } from '../rendering/pbr/FtPbrVariantMatrix.js';
+
+    const canvas = document.getElementById('stage');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0c1322);
+    const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 120);
+    camera.position.set(0, 2.35, 9.8);
+    camera.lookAt(0, 1.05, 0);
+
+    const shUniforms = createSharedFtAmbientShUniforms({ THREE, enableAmbientSh: true, shMode: '16', shIntensity: 1.05, iblIntensity: 1.15 });
+    const shCtrl = createDiurnalAndInteriorShController();
+    writeShCoeffsToVec3Array16(shCtrl.evaluateInto(11.0, 0.0).sh16, shUniforms.uFtShCoeffs.value, 'SH16_Radiance');
+
+    function makeTexture(size, drawFn) {
+      const data = new Uint8Array(size * size * 4);
+      for (let y = 0; y < size; y += 1) {
+        for (let x = 0; x < size; x += 1) {
+          const [r, g, b, a] = drawFn(x / size, y / size, x, y);
+          const o = (y * size + x) * 4;
+          data[o] = Math.max(0, Math.min(255, Math.round(r * 255)));
+          data[o + 1] = Math.max(0, Math.min(255, Math.round(g * 255)));
+          data[o + 2] = Math.max(0, Math.min(255, Math.round(b * 255)));
+          data[o + 3] = Math.max(0, Math.min(255, Math.round(a * 255)));
+        }
+      }
+      const tex = new THREE.DataTexture(data, size, size);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.needsUpdate = true;
+      return tex;
+    }
+
+    const skinTex = makeTexture(128, (u, v) => {
+      const pore = 0.94 + 0.06 * Math.sin(u * 90) * Math.cos(v * 90);
+      const blush = 0.08 * Math.sin(v * Math.PI);
+      return [0.92 * pore, (0.74 - blush) * pore, (0.64 - blush) * pore, 1];
+    });
+    const hairTex = makeTexture(128, (u, v) => {
+      const strand = 0.72 + 0.28 * Math.sin(u * 140 + Math.sin(v * 18) * 1.4);
+      return [0.36 * strand, 0.24 * strand, 0.16 * strand, 1];
+    });
+    const clothTex = makeTexture(128, (u, v) => {
+      const weave = 0.86 + 0.14 * ((Math.floor(u * 64) + Math.floor(v * 64)) & 1);
+      return [0.58 * weave, 0.14 * weave, 0.22 * weave, 1];
+    });
+    const stoneHeightTex = makeTexture(128, (u, v) => {
+      const row = Math.floor(v * 4);
+      const uu = (u * 4 + (row & 1) * 0.5) % 1, vv = (v * 4) % 1;
+      const mortar = Math.min(uu, 1 - uu) < 0.08 || Math.min(vv, 1 - vv) < 0.10;
+      const h = mortar ? 0.12 : (0.78 + 0.18 * Math.sin(u * 38) * Math.cos(v * 34));
+      const c = mortar ? 0.34 : (0.64 + 0.14 * Math.sin(u * 25 + v * 19));
+      return [c * 1.02, c * 0.96, c * 0.88, h];
+    });
+
+    const floorMat = createStandaloneFtPbrMaterial({ THREE, sharedAmbientShUniforms: shUniforms, color: 0x334155, roughness: 0.78, metalness: 0.12 });
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(24, 14), floorMat.material);
+    floor.rotation.x = -Math.PI / 2;
+    scene.add(floor);
+
+    const commonOpts = { THREE, sharedAmbientShUniforms: shUniforms, brdfTier: 'ggx', sunIntensity: 2.6 };
+    const mSkin = createStandaloneFtPbrMaterial({ ...commonOpts, map: skinTex, color: 0xffffff, roughness: 0.48, metalness: 0.0, sssStrength: 0.72, sssWrap: 0.34, sssBackStrength: 0.85, sssTint: [0.88, 0.28, 0.18] });
+    const mHair = createStandaloneFtPbrMaterial({ ...commonOpts, map: hairTex, color: 0xffffff, pbrMode: 'aniso', anisoRough: -0.26, anisoShift: 0.15, roughness: 0.32, metalness: 0.18 });
+    const mCloth = createStandaloneFtPbrMaterial({ ...commonOpts, map: clothTex, color: 0xffffff, pbrMode: 'charlie', roughness: 0.72, metalness: 0.0, sheenStrength: 1.5, sheenColor: [1.0, 0.82, 0.88] });
+    const mThinFilm = createStandaloneFtPbrMaterial({ ...commonOpts, color: 0x475569, roughness: 0.22, metalness: 0.92, thinFilmStrength: 0.88, thinFilmScale: 1.9, thinFilmOffset: 0.12, thinFilmSaturate: 0.92, thinFilmBrightness: 0.95 });
+    const mParallax = createStandaloneFtPbrMaterial({ ...commonOpts, map: stoneHeightTex, color: 0xffffff, roughness: 0.80, metalness: 0.04, parallaxHeight: 0.055 });
+
+    const allWraps = [floorMat, mSkin, mHair, mCloth, mThinFilm, mParallax];
+    const items = [
+      { x: -4.2, mesh: new THREE.Mesh(new THREE.SphereGeometry(0.95, 48, 36), mSkin.material) },
+      { x: -2.1, mesh: new THREE.Mesh(new THREE.TorusKnotGeometry(0.62, 0.23, 128, 28), mHair.material) },
+      { x: 0.0,  mesh: new THREE.Mesh(new THREE.SphereGeometry(0.95, 48, 36), mCloth.material) },
+      { x: 2.1,  mesh: new THREE.Mesh(new THREE.TorusKnotGeometry(0.62, 0.23, 128, 28), mThinFilm.material) },
+      { x: 4.2,  mesh: new THREE.Mesh(new THREE.BoxGeometry(1.55, 1.55, 1.55), mParallax.material) },
+    ];
+    for (const it of items) { it.mesh.position.set(it.x, 1.15, 0); scene.add(it.mesh); }
+
+    // 增加一盏背光暖点光，清晰展示 3 层 4S 皮肤的逆光透红与 Charlie 布料轮廓绒光
+    for (const w of allWraps) {
+      w.setLocalLightSlot(0, { position: [-4.2, 1.4, -2.1], color: 0xff6b3d, intensity: 4.5, radius: 7.5 });
+      w.setLocalLightSlot(1, { position: [2.1, 2.2, 2.5], color: 0x38bdf8, intensity: 2.6, radius: 8.0 });
+    }
+
+    const bindRange = (id, lblId, fmt, fn) => {
+      const el = document.getElementById(id), lb = document.getElementById(lblId);
+      el.oninput = () => { const v = Number(el.value); lb.textContent = fmt(v); fn(v); };
+    };
+    let sunAzDeg = 35;
+    const syncSun = () => {
+      const rad = (sunAzDeg * Math.PI) / 180;
+      const sx = Math.sin(rad) * 0.72, sy = 0.68, sz = Math.cos(rad) * 0.72;
+      for (const w of allWraps) w.uniforms.uSunDir.value.set(sx, sy, sz);
+    };
+    syncSun();
+    bindRange('rng-sun', 'v-sun', (v) => `${v}°`, (v) => { sunAzDeg = v; syncSun(); });
+    bindRange('rng-sss', 'v-sss', (v) => v.toFixed(2), (v) => { mSkin.uniforms.uSssStrength.value = v; });
+    bindRange('rng-aniso', 'v-aniso', (v) => v.toFixed(2), (v) => { mHair.uniforms.uAnisoParams.value.y = v; });
+    bindRange('rng-sheen', 'v-sheen', (v) => v.toFixed(1), (v) => { mCloth.uniforms.uAnisoParams.value.z = v; });
+    bindRange('rng-tf', 'v-tf', (v) => v.toFixed(2), (v) => { mThinFilm.uniforms.uThinFilmStrength.value = v; });
+    bindRange('rng-par', 'v-par', (v) => v.toFixed(3), (v) => { mParallax.uniforms.uAnisoParams.value.w = v; });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight, false);
+    });
+
+    let t = 0;
+    function tick() {
+      t += 0.016;
+      items[1].mesh.rotation.y = t * 0.45;
+      items[3].mesh.rotation.y = -t * 0.45;
+      items[4].mesh.rotation.y = Math.sin(t * 0.5) * 0.55;
+      for (const w of allWraps) w.syncCameraPosition(camera);
+      renderer.render(scene, camera);
+      const progCount = renderer.info?.programs?.length || 1;
+      document.getElementById('st-info').textContent = `FT_PBR 变体=${FT_PBR_VARIANT_CATALOG.length}/${FT_PBR_MAX_VARIANT_BUDGET} · 实编 Programs=${progCount} · Opaque 0-discard ✓`;
+      requestAnimationFrame(tick);
+    }
+    window.__V0880_PBR1__ = {
+      getStats: () => ({ variantBudget: `${FT_PBR_VARIANT_CATALOG.length}/${FT_PBR_MAX_VARIANT_BUDGET}`, programs: renderer.info?.programs?.length || 0 }),
+    };
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

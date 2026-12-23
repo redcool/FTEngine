@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
   <link rel="icon" href="data:," />
-  <title>FTEngine v0.7.5.0 · 全景展示与八大功能交互测试台</title>
+  <title>FTEngine v0.8.8.0 · 全景展示与八大功能交互测试台</title>
   <style>
     :root {
       --bg: #080d18;
@@ -190,9 +190,9 @@
       <div class="brand">
         <div class="brand-row">
           <h1>FTEngine 全景展示台</h1>
-          <span class="ver-pill">v0.8.1.0</span>
+          <span class="ver-pill">v0.8.8.0</span>
         </div>
-        <p>8 大功能域 · 24 个独立实机调参测试模块</p>
+        <p>8 大功能域 · 29 个独立实机调参测试模块</p>
       </div>
       <div class="nav-controls">
         <button id="btn-overview" class="overview-btn active">
@@ -228,11 +228,12 @@
             底层兼容 <b>WebGL2（SteamDeck/移动端保底）+ WebGPU（桌面高配增强）</b>，内置 <b>6 变体确定性零宏 FT_PBR</b>、SH16/IBL 全局光、GPU 骨骼纹理蒙皮、老头环级防晕摄影机、零拷贝多线程 Worker、以及发包严格 <b>0 B 剥离</b> 的 Unity/UE 双模 FTEditor 2.0 与 MCP 实时 AI 桥接。
           </p>
           <div class="hero-actions">
-            <button class="btn-primary" data-jump="bench-100k-3mode">▶ 100K 球体三轨对比 &amp; X-Ray 透视压测</button>
-            <button class="btn-ghost" data-jump="ftpbr-6variant">6 变体零宏 FT_PBR</button>
-            <button class="btn-ghost" data-jump="sh16-ibl">SH16 + 昼夜 IBL 光照</button>
-            <button class="btn-ghost" data-jump="ue5-feel-gym">UE5 动作手感练功房</button>
-            <button class="btn-ghost" data-jump="fteditor-2">FTEditor 2.0 编辑器</button>
+            <button class="btn-primary" data-jump="virtual-mesh-billion-csm-pbr">🚀 10亿/20亿面 WebGPU VirtualMesh（4B/px VisBuf + 纹理 FT_PBR + Power 阴影）</button>
+            <button class="btn-ghost" data-jump="ftpbr-pbr1-full">FT_PBR (pbr1 全能质感)</button>
+            <button class="btn-ghost" data-jump="ftwater-powerwater">FT_Water (真折射+焦散)</button>
+            <button class="btn-ghost" data-jump="ftfur-wboit-dual">FT_Fur (WBOIT 柔毛对比)</button>
+            <button class="btn-ghost" data-jump="bench-100k-3mode">100K 三轨对比</button>
+            <button class="btn-ghost" data-jump="fteditor-2">FTEditor 2.0</button>
           </div>
         </div>
 

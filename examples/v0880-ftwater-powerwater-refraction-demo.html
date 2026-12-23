@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.8.8.0 · FT_Water（对标 PowerWater 真折射 / 双层焦散 / 防前景穿帮 / 岸边柔边白沫）</title>
+  <script type="importmap">
+    { "imports": { "three": "../vendor/three/three.module.js", "@ft/common/": "/@ft-common/" } }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0b1628; color: #e2e8f0; font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; }
+    #stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+    #hud {
+      position: fixed; top: 12px; left: 12px; width: 392px; max-width: calc(100vw - 24px);
+      padding: 12px 14px; border-radius: 10px; z-index: 20;
+      background: rgba(8, 17, 32, 0.88); border: 1px solid rgba(56, 189, 248, 0.45);
+      backdrop-filter: blur(8px); font-size: 12px; line-height: 1.45;
+    }
+    #hud h1 { margin: 0 0 8px; font-size: 13.5px; color: #38bdf8; display: flex; justify-content: space-between; align-items: center; }
+    .pill { font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; padding: 2px 7px; border-radius: 999px; background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.5); color: #34d399; }
+    .row { display: grid; grid-template-columns: 112px 1fr 44px; align-items: center; gap: 8px; margin-bottom: 5px; }
+    .row label { font-size: 11.2px; color: #cbd5e1; }
+    .row span { font-family: ui-monospace, Consolas, monospace; font-size: 11px; text-align: right; color: #7dd3fc; }
+    button { cursor: pointer; border-radius: 6px; padding: 5px 10px; font-size: 11.4px; border: 1px solid rgba(56, 189, 248, 0.5); background: #0c4a6e; color: #fff; font-weight: 600; margin-top: 4px; }
+    .stat { margin-top: 8px; padding: 6px 8px; border-radius: 6px; background: rgba(15, 23, 42, 0.82); border: 1px solid rgba(148, 163, 184, 0.22); font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #bae6fd; }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="hud">
+    <h1><span>FT_Water · PowerWater 真折射与焦散</span><span class="pill">Water Pass · v0.8.8.0</span></h1>
+    <div class="row"><label>法线折射强度</label><input id="rng-refr" type="range" min="0" max="0.08" step="0.002" value="0.036" /><span id="v-refr">0.036</span></div>
+    <div class="row"><label>双层焦散亮度</label><input id="rng-caus" type="range" min="0" max="2.2" step="0.05" value="1.15" /><span id="v-caus">1.15</span></div>
+    <div class="row"><label>Beer-Lambert 水深</label><input id="rng-depth" type="range" min="1.0" max="10.0" step="0.2" value="4.2" /><span id="v-depth">4.2m</span></div>
+    <div class="row"><label>岸边白沫宽度</label><input id="rng-foam" type="range" min="0.1" max="1.6" step="0.05" value="0.75" /><span id="v-foam">0.75m</span></div>
+    <div class="row"><label>涌浪高度</label><input id="rng-wave" type="range" min="0" max="0.9" step="0.05" value="0.28" /><span id="v-wave">0.28</span></div>
+    <button id="btn-toggle-refr">🌊 真屏幕折射 + 焦散: ON</button>
+    <div class="stat" id="st-water">独立 Water Pass (0 占 Forward 16 槽) · SceneColor + SceneDepth 防前景穿帮 ✓</div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { mountOceanWaterToThree } from '../rendering/water/ThreeOceanWaterMounter.js';
+
+    const canvas = document.getElementById('stage');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x9bcdf0);
+    scene.fog = new THREE.FogExp2(0x9bcdf0, 0.0085);
+
+    const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.3, 320);
+    camera.position.set(0, 6.4, 15.2);
+    camera.lookAt(0, -0.35, -3.5);
+
+    const sun = new THREE.DirectionalLight(0xfff5e0, 2.5);
+    sun.position.set(16, 24, 12);
+    scene.add(sun);
+    scene.add(new THREE.HemisphereLight(0xaad8ff, 0x5c4a32, 0.9));
+
+    // 斜坡海床 + 沙滩 + 高对比棋盘水底石砖（让折射扭曲与双层焦散肉眼极其清晰！）
+    const bedGeo = new THREE.PlaneGeometry(180, 140, 84, 84);
+    bedGeo.rotateX(-Math.PI / 2);
+    const bPos = bedGeo.attributes.position;
+    const bCol = new Float32Array(bPos.count * 3);
+    for (let i = 0; i < bPos.count; i += 1) {
+      const x = bPos.getX(i), z = bPos.getZ(i);
+      const y = -2.2 + (z + 8) * 0.145 + Math.sin(x * 0.22) * 0.28 + Math.cos(z * 0.20) * 0.22;
+      bPos.setY(i, y);
+      const chk = ((Math.floor(x * 0.75) + Math.floor(z * 0.75)) & 1) ? 1.0 : 0.68;
+      const isSand = y > -0.25;
+      bCol[i * 3] = (isSand ? 0.85 : 0.72) * chk;
+      bCol[i * 3 + 1] = (isSand ? 0.75 : 0.65) * chk;
+      bCol[i * 3 + 2] = (isSand ? 0.56 : 0.48) * chk;
+    }
+    bedGeo.setAttribute('color', new THREE.BufferAttribute(bCol, 3));
+    bedGeo.computeVertexNormals();
+    const seabed = new THREE.Mesh(bedGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.90 }));
+    scene.add(seabed);
+
+    // 半淹没石柱 + 水下浅滩亮色礁石与石砖（验证防前景穿帮 + 岸边泡沫包围 + 水下折射变形）
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x6b6258, roughness: 0.86 });
+    const coralMat = new THREE.MeshStandardMaterial({ color: 0xe26b3f, roughness: 0.68 });
+    const ruinMat = new THREE.MeshStandardMaterial({ color: 0xc2b296, roughness: 0.78 });
+    const pillars = [
+      [-5.2, 0.2, -1.8, 1.05, 4.8], [4.6, 0.4, -2.8, 1.15, 5.2], [-1.0, -0.35, -5.8, 1.25, 4.4],
+      [1.9, -0.8, 1.2, 0.85, 3.6], [-7.8, 0.6, 3.5, 1.45, 3.4], [7.2, 0.4, 2.2, 1.35, 3.6],
+    ];
+    for (const [x, y, z, r, h] of pillars) {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.82, r, h, 16), rockMat);
+      m.position.set(x, y, z);
+      scene.add(m);
+    }
+    for (let i = 0; i < 12; i += 1) {
+      const b = new THREE.Mesh(new THREE.DodecahedronGeometry(0.62 + (i % 3) * 0.26, 1), i % 2 === 0 ? coralMat : ruinMat);
+      b.position.set(-7.5 + i * 1.45, -0.85 + (i % 2) * 0.35, -2.2 + Math.sin(i * 1.3) * 3.4);
+      scene.add(b);
+    }
+
+    const water = mountOceanWaterToThree({
+      THREE, scene, enabled: true, resolution: 48, layerCount: 64,
+      planeSize: [240, 220], segments: [96, 96], position: [0, 0, -40],
+      uvScale: 0.085, waveAmp: 0.26,
+      shallowColor: 0x2ec4be, deepColor: 0x062d48, skyReflectColor: 0xaad8fa,
+      refractionStrength: 0.042, depthMax: 5.2, shoreFadeDepth: 0.42, foamDepth: 0.78, causticsDepth: 4.8, causticsIntensity: 1.35,
+    });
+
+    let refrOn = true;
+    const bind = (id, lbId, fmt, fn) => {
+      const el = document.getElementById(id), lb = document.getElementById(lbId);
+      el.oninput = () => { const v = Number(el.value); lb.textContent = fmt(v); fn(v); };
+    };
+    bind('rng-refr', 'v-refr', (v) => v.toFixed(3), (v) => { water.material.uniforms.uRefractionStrength.value = v; });
+    bind('rng-caus', 'v-caus', (v) => v.toFixed(2), (v) => { water.material.uniforms.uCausticsIntensity.value = v; });
+    bind('rng-depth', 'v-depth', (v) => `${v.toFixed(1)}m`, (v) => { water.material.uniforms.uDepthMax.value = v; });
+    bind('rng-foam', 'v-foam', (v) => `${v.toFixed(2)}m`, (v) => { water.material.uniforms.uFoamDepth.value = v; });
+    bind('rng-wave', 'v-wave', (v) => v.toFixed(2), (v) => { water.material.uniforms.uWaveAmp.value = v; });
+
+    document.getElementById('btn-toggle-refr').onclick = (ev) => {
+      refrOn = !refrOn;
+      ev.target.textContent = `🌊 真屏幕折射 + 焦散: ${refrOn ? 'ON' : 'OFF (基础回退)'}`;
+      if (!refrOn) water.setSceneCaptureTextures(null, null);
+    };
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight, false);
+    });
+
+    let lastT = performance.now();
+    function tick(now) {
+      const dt = Math.min(0.05, (now - lastT) / 1000);
+      lastT = now;
+      water.update(dt);
+      if (refrOn) water.renderWithRefraction(renderer, scene, camera);
+      else renderer.render(scene, camera);
+      requestAnimationFrame(tick);
+    }
+    window.__V0880_WATER__ = { getDiagnostics: () => water.getDiagnostics() };
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

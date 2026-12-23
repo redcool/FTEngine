@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
   <link rel="icon" href="data:," />
-  <title>FTEngine v0.8.7.0 · 10 亿面废土城（纯 4B/px VisBuffer + 3×Texture2DArray FT_PBR + 解析 ddx/ddy + Power 3-Tap CSM）</title>
+  <title>FTEngine v0.8.8.0 · 10 亿面废土城（纯 4B/px VisBuffer + 3×Texture2DArray FT_PBR + 解析 ddx/ddy + Power 3-Tap CSM）</title>
   <script type="importmap">
     {
       "imports": {
@@ -80,7 +80,7 @@
     <h1>
       <span>10 亿面废土城 · 4B/px VisBuf + 纹理 FT_PBR + Power 阴影</span>
       <span style="display:flex;gap:5px;align-items:center;">
-        <span class="pill">v0.8.7.0</span>
+        <span class="pill">v0.8.8.0</span>
         <button id="btn-collapse" style="padding:1px 6px;font-size:10px;">收起</button>
       </span>
     </h1>
@@ -93,6 +93,7 @@
           <option value="300m">3 亿面巨城（300.0M 源面 · 全开放大世界）</option>
           <option value="500m">5 亿面超大城（500.0M 源面 · 9.3 万建筑）</option>
           <option value="1b">10 亿面极限（1.00B 源面 · 18.6 万建筑！）</option>
+          <option value="2b">20 亿面超极限（2.00B 源面 · 37.2 万建筑！）</option>
         </select>
       </div>
       <div class="ctrl-row">
@@ -127,8 +128,8 @@
       <div class="ctrl-row">
         <label for="rng-err">DAG 屏幕误差</label>
         <div style="display:flex;align-items:center;gap:8px;">
-          <input id="rng-err" type="range" min="0.5" max="4.0" step="0.25" value="1.0" style="flex:1;" />
-          <span id="lbl-err" style="font-family:ui-monospace,Consolas,monospace;width:44px;text-align:right;">1.00px</span>
+          <input id="rng-err" type="range" min="0.25" max="4.0" step="0.25" value="0.75" style="flex:1;" />
+          <span id="lbl-err" style="font-family:ui-monospace,Consolas,monospace;width:44px;text-align:right;">0.75px</span>
         </div>
       </div>
       <div class="ctrl-row">
@@ -177,7 +178,7 @@
     import { bakeAllWastelandArchetypes, buildWastelandCityInstances } from './v0840-wasteland-scene-builder.js';
 
     const params = new URLSearchParams(location.search);
-    const SCALE_MAP = { '15m': 15_000_000, '107m': 107_480_000, '300m': 300_000_000, '500m': 500_000_000, '1b': 1_000_000_000 };
+    const SCALE_MAP = { '15m': 15_000_000, '107m': 107_480_000, '300m': 300_000_000, '500m': 500_000_000, '1b': 1_000_000_000, '2b': 2_000_000_000 };
     const initScaleKey = SCALE_MAP[params.get('scale')] ? params.get('scale') : '107m';
     const initMode = params.get('mode') || 'lit';
     const initShadow = params.get('shadow') || (params.get('csm') === '0' ? 'off' : 'power3');
@@ -230,7 +231,7 @@
     let camState = { ...PRESETS[params.get('cam')] || PRESETS.plaza };
     let autoOrbit = initOrbit, curShadowMode = initShadow, csmOn = initShadow !== 'off', csmSliceOn = true;
     let hiZOn = initHiZ, curScaleKey = initScaleKey, curStreamKey = initStream;
-    let curViewMode = initMode, curErrPx = 1.0, sunElevDeg = 38;
+    let curViewMode = initMode, curErrPx = 0.75, sunElevDeg = 38;
     let webgpuRenderer = null, glFallback = null, usingWebGpu = false, lastManifestInfo = null;
 
     function updateSun() {

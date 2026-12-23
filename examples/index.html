@@ -139,7 +139,7 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.8.5.0 · 75 个实机页 · 10 亿面流式废土城（GPU Demand-Paged 页池 + Power 3-Tap 锐利阴影 + 分帧 CSM + 整栋 Hi-Z）</span>
+      <span class="badge">v0.8.8.0 · 78 个实机页 · 20 亿面 4B/px VisBuf + pbr1 全能 FT_PBR + PowerWater 真折射 + PowerFur WBOIT</span>
     </header>
 
     <h2>一、全景展示门户与核心渲染架构（决策 #41~111 · 三层零拷贝 `v0.8.1.0` 基线）</h2>
@@ -150,9 +150,24 @@
         <div class="path">examples/showcase.html</div>
       </a>
       <a class="card" href="./v0840-billion-tri-game-scene-csm-pbr-demo.html" target="_blank" style="border-color: rgba(245, 158, 11, 0.85); background: linear-gradient(135deg, rgba(245, 158, 11, 0.18), rgba(19, 31, 54, 0.96));">
-        <div class="card-top"><span class="card-title">★ 10 亿面流式废土游戏城（GPU Demand-Paged 页池 + Power 3-Tap 锐利阴影 + 分帧 CSM + FT_PBR）</span><span class="ver">v0.8.5.0</span></div>
-        <p class="desc">① 12 类废土游戏资产全烘焙为 .ftvm v2 分页 Cluster DAG，接入真 GPU 驱动固定显存 Demand-Paged 流式页池（根页永驻 + 单一前沿层 activeMinLod 零 Z-fighting 回退 + LRU 细页优先淘汰）；② Pass 0 实例级整栋 Hi-Z + Pass 1 亚像素剔除 + 分帧 3-Cascade CSM + Power 左上角 3-Tap/5-Tap/9-Tap 阴影过滤热切，真有头 Chrome 107.5M 实测 1,551 FPS、10 亿面 352 FPS！</p>
+        <div class="card-top"><span class="card-title">★ 20 亿面流式废土城（纯 4B/px VisBuf + 3×Texture2DArray 纹理 FT_PBR + 无突变剪影误差 + Power 3-Tap）</span><span class="ver">v0.8.8.0</span></div>
+        <p class="desc">① 12 类废土资产全烘焙 .ftvm v2（含端到端 UV + 剪影棱角保守 Hausdorff 误差根治 LOD 突变）；② 纯 4B/px r32uint VisBuffer + 齐次解析 ddx/ddy + 8 层 256² Albedo/ORM/Normal Texture2DArray + GPU Demand-Paged 流式页池；③ 开放 15M / 107.5M / 300M / 500M / 1.00B / 2.00B (20 亿面) 一键压测！</p>
         <div class="path">examples/v0840-billion-tri-game-scene-csm-pbr-demo.html</div>
+      </a>
+      <a class="card" href="./v0880-ftpbr-pbr1-showcase-demo.html" target="_blank" style="border-color: rgba(56, 189, 248, 0.8); background: linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(19, 31, 54, 0.96));">
+        <div class="card-top"><span class="card-title">★ FT_PBR 对标 pbr1 全能质感台（3层 4S 皮肤 / GGX Aniso 发丝 / CharlieD 布料 / ThinFilm 虹彩 / 简单视差）</span><span class="ver">v0.8.8.0</span></div>
+        <p class="desc">零新增变体（稳守 6/10 变体预算与 Opaque 0-discard）：纯 Uniform 合入优化 3 层 4S 皮肤（Mip+2.5 柔化+Wrapped+3-ALU 逆光透红）、GGX Aniso 发丝/拉丝金属、CharlieD 绒面布料、ThinFilm HSV 薄膜虹彩与 0 额外纹理槽 Simple Parallax。</p>
+        <div class="path">examples/v0880-ftpbr-pbr1-showcase-demo.html</div>
+      </a>
+      <a class="card" href="./v0880-ftwater-powerwater-refraction-demo.html" target="_blank" style="border-color: rgba(14, 165, 233, 0.8); background: linear-gradient(135deg, rgba(14, 165, 233, 0.16), rgba(19, 31, 54, 0.96));">
+        <div class="card-top"><span class="card-title">★ FT_Water 对标 PowerWater 真屏幕折射（SceneDepth 防前景穿帮 + Beer-Lambert 水深 + 双层焦散 + 岸边柔边白沫）</span><span class="ver">v0.8.8.0</span></div>
+        <p class="desc">独立 Water Pass（0 占用 Forward 16 槽，无水体 0 显存）：融合 64 帧 JONSWAP 法线数组 + 4 组 Gerstner 涌浪 + 真 SceneColor/SceneDepth 折射、防前景石柱拉扯守卫、双层错速水底焦散与岸边柔边拍浪泡沫。</p>
+        <div class="path">examples/v0880-ftwater-powerwater-refraction-demo.html</div>
+      </a>
+      <a class="card" href="./v0880-ftfur-alphatest-vs-wboit-demo.html" target="_blank" style="border-color: rgba(245, 158, 11, 0.78); background: linear-gradient(135deg, rgba(217, 119, 6, 0.16), rgba(19, 31, 54, 0.96));">
+        <div class="card-top"><span class="card-title">★ FT_Fur 对标 PowerFur 多层壳毛发对比（AlphaTest 硬裁 vs WBOIT AlphaBlend 柔毛 vs CharlieD 退化）</span><span class="ver">v0.8.8.0</span></div>
+        <p class="desc">1 DC 实例化多层壳体（4~16 层可调）：同屏对比 AlphaTest 硬裁剪与 WBOIT/AlphaBlend 柔尖毛发（免排序负担），内置 softEdgeAlpha/bottomAlpha 双边缘形态、h³ 重力下垂、FlowMap 毛向梳理与 Rim 逆光轮廓毛边。</p>
+        <div class="path">examples/v0880-ftfur-alphatest-vs-wboit-demo.html</div>
       </a>
       <a class="card" href="./v0810-virtual-mesh-webgpu-visbuffer-demo.html" target="_blank" style="border-color: rgba(168, 85, 247, 0.78); background: linear-gradient(135deg, rgba(168, 85, 247, 0.16), rgba(19, 31, 54, 0.95));">
         <div class="card-top"><span class="card-title">★ 真 WebGPU VirtualMesh（64 独特 Houdini 废墟资产 · 2-DC 硬件 Visibility Buffer vs FT-Instance 192 DC）</span><span class="ver">v0.8.1.0</span></div>

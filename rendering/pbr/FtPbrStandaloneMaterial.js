@@ -9,6 +9,7 @@ import {
   FT_PBR_VERTEX_DRIVERS,
 } from './FtPbrVariantMatrix.js';
 import { createSharedFtAmbientShUniforms, normalizeFtShMode } from './FtPbrMaterialAdapter.js';
+import { normalizeFtPbrMode } from './FtPbrPbr1Snippets.js';
 
 export const FT_PBR_FIXED_LOCAL_LIGHT_SLOTS = 4;
 const FALLBACK_TEX_CACHE = new WeakMap();
@@ -90,6 +91,7 @@ export function createStandaloneFtPbrMaterial(options = {}) {
   const baseRgb = parseColorRgb(options.color ?? 0xc8c0b4, [0.78, 0.75, 0.7]);
   const sunCol = parseColorRgb(options.sunColor ?? 0xfff6e5, [1.0, 0.96, 0.9]);
   const sssCol = parseColorRgb(options.sssTint ?? [0.72, 0.35, 0.26], [0.72, 0.35, 0.26]);
+  const sheenCol = parseColorRgb(options.sheenColor ?? [0.96, 0.92, 0.88], [0.96, 0.92, 0.88]);
   const fogCol = parseColorRgb(options.fogColor ?? 0x9fc2df, [0.62, 0.76, 0.87]);
   const sunDir = Array.isArray(options.sunDirection) ? options.sunDirection : [0.45, 0.82, 0.35];
   const sunInt = options.sunIntensity ?? 2.2;
@@ -122,6 +124,12 @@ export function createStandaloneFtPbrMaterial(options = {}) {
     uSssStrength: { value: clamp01(sanitizeFinite(options.sssStrength, 0.0)) },
     uSssTint: { value: makeVec3(THREE, sssCol[0], sssCol[1], sssCol[2]) },
     uSssWrap: { value: clampScalar(sanitizeFinite(options.sssWrap, 0.32), 0, 0.6) },
+    uSssBackStrength: { value: clampScalar(sanitizeFinite(options.sssBackStrength, 0.55), 0, 2.0) },
+    uPbrMode: { value: normalizeFtPbrMode(options.pbrMode ?? 'standard') },
+    uAnisoParams: { value: makeVec4(THREE, clampScalar(sanitizeFinite(options.anisoRough, 0.0), -0.45, 0.45), clampScalar(sanitizeFinite(options.anisoShift, 0.0), -1.0, 1.0), clampScalar(sanitizeFinite(options.sheenStrength, 1.0), 0, 3.0), clampScalar(sanitizeFinite(options.parallaxHeight, 0.0), 0, 0.2)) },
+    uSheenColor: { value: makeVec3(THREE, sheenCol[0], sheenCol[1], sheenCol[2]) },
+    uThinFilmParams: { value: makeVec4(THREE, clampScalar(sanitizeFinite(options.thinFilmScale, 1.4), 0.1, 8.0), sanitizeFinite(options.thinFilmOffset, 0.0), clamp01(sanitizeFinite(options.thinFilmSaturate, 0.85)), clamp01(sanitizeFinite(options.thinFilmBrightness, 0.95))) },
+    uThinFilmStrength: { value: clamp01(sanitizeFinite(options.thinFilmStrength, 0.0)) },
     uInteriorFloor: { value: clampScalar(sanitizeFinite(options.interiorFloor, 0.0), 0, 0.5) },
     uDitherOpacity: { value: clamp01(sanitizeFinite(options.ditherOpacity, 1.0)) },
     uDitherMinOpacity: { value: clamp01(sanitizeFinite(options.ditherMinOpacity, 0.08)) },
@@ -209,12 +217,18 @@ export function createStandaloneFtPbrMaterial(options = {}) {
     return true;
   }
 
+  function setPbrMode(mode) {
+    const m = normalizeFtPbrMode(mode);
+    uniforms.uPbrMode.value = m;
+    return m;
+  }
+
   function syncCameraPosition(camera) {
     if (camera?.position) uniforms.uCameraPos.value.set(camera.position.x, camera.position.y, camera.position.z);
   }
 
   return {
-    material, uniforms, variant, setLocalLightSlot, setFog, setShMode, setAnimBlendSlot, syncCameraPosition,
+    material, uniforms, variant, setLocalLightSlot, setFog, setShMode, setPbrMode, setAnimBlendSlot, syncCameraPosition,
     dispose: () => material.dispose?.(),
   };
 }

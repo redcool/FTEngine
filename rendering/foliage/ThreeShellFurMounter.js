@@ -7,7 +7,7 @@
 import { QUALITY_TIERS } from '../../quality/QualityContracts.js';
 import { SAFE_BLEND_INTENTS } from '../common/GpuTextureAndBufferTools.js';
 import { createFTGraphicsSync } from '../graphics/FtGraphicsContext.js';
-import { resolveShellFurLayerConfig } from './ShellFurRenderer.js';
+import { resolveShellFurLayerConfig, FUR_ALPHA_MODES, FUR_EDGE_MODES } from './ShellFurRenderer.js';
 
 export const THREE_GLSL3_SHELL_FUR_MOUNT_VERT = /* glsl */ `
 uniform float uTime;
@@ -38,10 +38,12 @@ void main() {
   vec4 worldPos = worldMat * vec4(position, 1.0);
 
   if (uIsShellPass > 0.5) {
+    // PowerFur 柔性 h^3 重力下垂 + 风吹摆动
     float h2 = layerH * layerH;
+    float h3 = h2 * layerH;
     float sway = sin(uTime * 2.4 + worldPos.x * 3.1 + worldPos.z * 2.7) * 0.5 + 0.5;
     vec3 windDisp = uWindVec * (0.65 + 0.35 * sway) * h2;
-    worldPos.xyz += normalWS * (uShellLength * layerH) + vec3(windDisp.x, -uGravityDroop * h2 + windDisp.y, windDisp.z);
+    worldPos.xyz += normalWS * (uShellLength * layerH) + vec3(windDisp.x, -uGravityDroop * h3 + windDisp.y, windDisp.z);
   }
 
   vNormalWS = normalWS;
@@ -65,6 +67,12 @@ uniform float uRootAo;
 uniform float uStrandTiling;
 uniform float uIsShellPass;
 uniform float uCharlieFallback;
+uniform float uAlphaMode;       // 0 = AlphaTest(discard), 1 = AlphaBlend / WBOIT 柔毛
+uniform float uFurEdgeMode;     // 0 = PowerFur bottomAlpha, 1 = PowerFur softEdgeAlpha
+uniform vec2 uThicknessRange;   // x = min, y = max
+uniform float uAlphaCutoff;
+uniform float uRimIntensity;
+uniform vec2 uFlowDir;
 
 out vec4 fragColor;
 
@@ -74,25 +82,53 @@ float ftHashFurStrand(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
+float ftSmoothFurNoise(vec2 uv) {
+  vec2 i = floor(uv);
+  vec2 f = fract(uv);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float a = ftHashFurStrand(i);
+  float b = ftHashFurStrand(i + vec2(1.0, 0.0));
+  float c = ftHashFurStrand(i + vec2(0.0, 1.0));
+  float d = ftHashFurStrand(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
 void main() {
   vec3 N = normalize(vNormalWS);
   vec3 V = normalize(cameraPosition - vWorldPos);
   vec3 L = normalize(uSunDir);
 
+  float outAlpha = 1.0;
   if (uIsShellPass > 0.5) {
-    vec2 cell = floor(vUv * max(8.0, uStrandTiling));
-    float strand = ftHashFurStrand(cell);
-    float radial = length(fract(vUv * max(8.0, uStrandTiling)) - vec2(0.5)) * 1.45;
-    if (strand < vLayerH * 0.86 || radial > (1.0 - vLayerH * 0.45)) discard;
+    vec2 combedUv = vUv + uFlowDir * (0.08 * vLayerH);
+    vec2 scaledUv = combedUv * max(24.0, uStrandTiling);
+    vec2 cellId = floor(scaledUv);
+    vec2 jitter = vec2(ftHashFurStrand(cellId), ftHashFurStrand(cellId + vec2(17.3, 41.7))) * 0.36 - 0.18;
+    float radial = length(fract(scaledUv) - vec2(0.5) - jitter) * 1.95;
+    float tuftTip = clamp(1.0 - smoothstep(0.18, 0.92, radial * (0.68 + 0.55 * vLayerH)), 0.0, 1.0);
+    float clumping = ftSmoothFurNoise(scaledUv * 0.32) * 0.55 + ftSmoothFurNoise(scaledUv * 0.85) * 0.45;
+    float strandMask = clamp(tuftTip * (0.45 + 0.75 * clumping), 0.0, 1.0);
+    float invH = 1.0 - vLayerH;
+    float alphaLayered = invH * invH * invH;
+    float rawAlpha = uFurEdgeMode > 0.5 ? ((0.65 + 1.15 * strandMask) * alphaLayered) : (alphaLayered * 0.65 + strandMask * (1.0 - 0.55 * vLayerH));
+    outAlpha = smoothstep(uThicknessRange.x, max(uThicknessRange.x + 0.02, uThicknessRange.y), rawAlpha);
+    if (vLayerH < 0.08) outAlpha = 1.0;
+    if (uAlphaMode < 0.5) {
+      if (outAlpha < uAlphaCutoff) discard;
+      outAlpha = 1.0;
+    } else if (outAlpha < 0.015) {
+      discard;
+    }
   }
 
   float ndotl = max(dot(N, L), 0.0);
   float ndotv = clamp(dot(N, V), 0.0, 1.0);
-  float rimSheen = pow(1.0 - ndotv, uCharlieFallback > 0.5 ? 2.2 : 3.0) * (uCharlieFallback > 0.5 ? 0.48 : 0.24);
+  float invNv = 1.0 - ndotv;
+  float rimSheen = (invNv * invNv * invNv) * (uCharlieFallback > 0.5 ? (uRimIntensity * 1.35) : uRimIntensity);
   float ao = uIsShellPass > 0.5 ? mix(uRootAo, 1.0, vLayerH) : mix(uRootAo, 0.85, 0.45);
-  vec3 albedo = mix(uBaseColor, uTipColor, vLayerH * 0.85);
-  vec3 col = albedo * (0.32 + 0.68 * ndotl) * ao + uTipColor * rimSheen;
-  fragColor = vec4(col, 1.0);
+  vec3 albedo = mix(uBaseColor, uTipColor, vLayerH * 0.88);
+  vec3 col = albedo * (0.28 + 0.72 * ndotl) * ao + uTipColor * rimSheen;
+  fragColor = vec4(col, outAlpha);
 }
 `;
 
@@ -115,6 +151,13 @@ export function mountShellFurToThree({
   deviceProfile = null,
   qualityTier = QUALITY_TIERS.HIGH,
   shellLayers = 4,
+  alphaMode = FUR_ALPHA_MODES.ALPHA_TEST,
+  edgeMode = FUR_EDGE_MODES.SOFT_EDGE,
+  thicknessRange = [0.14, 0.86],
+  alphaCutoff = 0.28,
+  rimIntensity = 0.42,
+  flowDir = [0.0, 0.0],
+  customGeometry = null,
   radius = 0.65,
   position = [0, 0.75, 0],
   shellLength = 0.055,
@@ -127,6 +170,8 @@ export function mountShellFurToThree({
 } = {}) {
   let isEnabled = Boolean(enabled);
   let currentTier = String(qualityTier || QUALITY_TIERS.HIGH).toLowerCase();
+  let currentAlphaMode = alphaMode === FUR_ALPHA_MODES.ALPHA_BLEND_WBOIT ? FUR_ALPHA_MODES.ALPHA_BLEND_WBOIT : FUR_ALPHA_MODES.ALPHA_TEST;
+  let currentEdgeMode = edgeMode === FUR_EDGE_MODES.BOTTOM_CLUMP ? FUR_EDGE_MODES.BOTTOM_CLUMP : FUR_EDGE_MODES.SOFT_EDGE;
   let requestedLayers = Math.max(1, Math.trunc(Number(shellLayers) || 4));
   let layerCfg = resolveShellFurLayerConfig(currentTier, requestedLayers);
   const pos = [Number(position?.[0]) || 0, Number(position?.[1]) || 0, Number(position?.[2]) || 0];
@@ -134,6 +179,7 @@ export function mountShellFurToThree({
 
   let group = null;
   let geometry = null;
+  let ownsGeometry = !customGeometry;
   let baseMaterial = null;
   let shellMaterial = null;
   let baseMesh = null;
@@ -145,8 +191,9 @@ export function mountShellFurToThree({
   const ownsGraphics = !graphics;
   const gfx = graphics || createFTGraphicsSync({ THREE, deviceProfile });
   const blendPolicy = gfx.resolveBlending(SAFE_BLEND_INTENTS.COLD_IRON_OPAQUE, { deviceProfile });
+  const alphaBlendPolicy = gfx.resolveBlending(SAFE_BLEND_INTENTS.ALPHA, { deviceProfile });
 
-  const maxCapLayers = Math.max(4, Math.min(8, requestedLayers));
+  const maxCapLayers = Math.max(4, Math.min(16, requestedLayers));
 
   function canMountThree() {
     return Boolean(
@@ -159,15 +206,24 @@ export function mountShellFurToThree({
 
   function applyLayerConfigToGpu() {
     layerCfg = resolveShellFurLayerConfig(currentTier, requestedLayers);
+    const isBlend = currentAlphaMode === FUR_ALPHA_MODES.ALPHA_BLEND_WBOIT;
     if (baseMaterial?.uniforms?.uCharlieFallback) {
       baseMaterial.uniforms.uCharlieFallback.value = layerCfg.usesCharlieFallback ? 1.0 : 0.0;
     }
-    if (shellMaterial?.uniforms?.uShellCount) {
+    if (shellMaterial?.uniforms) {
       shellMaterial.uniforms.uShellCount.value = Math.max(1, layerCfg.activeLayerCount);
+      shellMaterial.uniforms.uAlphaMode.value = isBlend ? 1.0 : 0.0;
+      shellMaterial.uniforms.uFurEdgeMode.value = currentEdgeMode;
+      shellMaterial.transparent = isBlend;
+      shellMaterial.depthWrite = !isBlend;
+      shellMaterial.blending = isBlend ? alphaBlendPolicy.blending : blendPolicy.blending;
+      shellMaterial.userData = { ...(shellMaterial.userData || {}), ftTransparentPass: isBlend ? 'wboit' : 'opaque_cutout' };
+      shellMaterial.needsUpdate = true;
     }
     if (shellInstancedMesh) {
       shellInstancedMesh.count = Math.min(maxCapLayers, layerCfg.activeLayerCount);
       shellInstancedMesh.visible = isEnabled && layerCfg.activeLayerCount > 0;
+      shellInstancedMesh.renderOrder = isBlend ? 2 : 0;
     }
     if (baseMesh) {
       baseMesh.visible = isEnabled;
@@ -177,10 +233,12 @@ export function mountShellFurToThree({
   function mountGpuIfNeeded() {
     if (!isEnabled || disposed || group || !canMountThree()) return;
 
-    geometry =
+    geometry = customGeometry || (
       typeof THREE.SphereGeometry === 'function'
-        ? new THREE.SphereGeometry(safeRadius, 24, 16)
-        : new THREE.PlaneGeometry(safeRadius * 2, safeRadius * 2, 8, 8);
+        ? new THREE.SphereGeometry(safeRadius, 28, 20)
+        : new THREE.PlaneGeometry(safeRadius * 2, safeRadius * 2, 8, 8)
+    );
+    const makeVec2 = (x, y) => (THREE?.Vector2 ? new THREE.Vector2(x, y) : { x, y, set(nx, ny) { this.x = nx; this.y = ny; return this; } });
 
     const makeUniforms = (isShell) => ({
       uTime: { value: elapsed },
@@ -190,6 +248,12 @@ export function mountShellFurToThree({
       uWindVec: { value: makeVec3(THREE, windVec[0] || 0, windVec[1] || 0, windVec[2] || 0) },
       uIsShellPass: { value: isShell ? 1.0 : 0.0 },
       uCharlieFallback: { value: layerCfg.usesCharlieFallback ? 1.0 : 0.0 },
+      uAlphaMode: { value: currentAlphaMode === FUR_ALPHA_MODES.ALPHA_BLEND_WBOIT ? 1.0 : 0.0 },
+      uFurEdgeMode: { value: currentEdgeMode },
+      uThicknessRange: { value: makeVec2(Number(thicknessRange?.[0] ?? 0.14), Number(thicknessRange?.[1] ?? 0.86)) },
+      uAlphaCutoff: { value: Math.max(0.05, Math.min(0.95, Number(alphaCutoff) || 0.28)) },
+      uRimIntensity: { value: Math.max(0, Math.min(2.5, Number(rimIntensity) || 0.42)) },
+      uFlowDir: { value: makeVec2(Number(flowDir?.[0]) || 0, Number(flowDir?.[1]) || 0) },
       uBaseColor: { value: makeVec3(THREE, baseColor[0] ?? 0.32, baseColor[1] ?? 0.27, baseColor[2] ?? 0.21) },
       uTipColor: { value: makeVec3(THREE, tipColor[0] ?? 0.68, tipColor[1] ?? 0.58, tipColor[2] ?? 0.44) },
       uSunDir: { value: makeVec3(THREE, 0.45, 0.82, 0.35) },
@@ -242,7 +306,7 @@ export function mountShellFurToThree({
 
   function teardownGpu() {
     if (group && scene && typeof scene.remove === 'function') scene.remove(group);
-    geometry?.dispose?.();
+    if (ownsGeometry) geometry?.dispose?.();
     baseMaterial?.dispose?.();
     shellMaterial?.dispose?.();
     shellInstancedMesh?.dispose?.();
@@ -315,6 +379,20 @@ export function mountShellFurToThree({
     return disposed || !isEnabled ? 0 : memoryBytes;
   }
 
+  function setAlphaMode(nextMode) {
+    if (disposed) return currentAlphaMode;
+    currentAlphaMode = nextMode === FUR_ALPHA_MODES.ALPHA_BLEND_WBOIT ? FUR_ALPHA_MODES.ALPHA_BLEND_WBOIT : FUR_ALPHA_MODES.ALPHA_TEST;
+    applyLayerConfigToGpu();
+    return currentAlphaMode;
+  }
+
+  function setEdgeMode(nextEdge) {
+    if (disposed) return currentEdgeMode;
+    currentEdgeMode = nextEdge === FUR_EDGE_MODES.BOTTOM_CLUMP ? FUR_EDGE_MODES.BOTTOM_CLUMP : FUR_EDGE_MODES.SOFT_EDGE;
+    applyLayerConfigToGpu();
+    return currentEdgeMode;
+  }
+
   function getDiagnostics() {
     return {
       mounterName: 'ThreeShellFurMounter',
@@ -323,6 +401,9 @@ export function mountShellFurToThree({
       enabled: isEnabled,
       mounted: Boolean(group),
       qualityTier: currentTier,
+      alphaMode: currentAlphaMode,
+      edgeMode: currentEdgeMode,
+      transparentPass: currentAlphaMode === FUR_ALPHA_MODES.ALPHA_BLEND_WBOIT ? 'wboit' : 'opaque_cutout',
       activeLayerCount: isEnabled ? layerCfg.activeLayerCount : 0,
       extraDrawCalls: isEnabled && group ? layerCfg.extraDrawCalls : 0,
       usesCharlieFallback: layerCfg.usesCharlieFallback,
@@ -348,6 +429,8 @@ export function mountShellFurToThree({
     get materials() { return { baseMaterial, shellMaterial }; },
     setEnabled,
     setQualityTier,
+    setAlphaMode,
+    setEdgeMode,
     update,
     applyOriginShift,
     getMemoryBytes,

@@ -16,6 +16,8 @@ export const SHOWCASE_DOMAINS = Object.freeze([
     tagline: '确定性 ≤10 变体、零 Three.js 宏重编、硬件压缩纹理与特效材质',
     accent: '#38bdf8',
     features: [
+      { id: 'ftpbr-pbr1-full', title: 'FT_PBR 对标 pbr1 全能质感（3层 4S 皮肤 / GGX Aniso 发丝 / CharlieD 布料 / ThinFilm 虹彩 / 简单视差）', badge: 'pbr1全能·6变体', href: './v0880-ftpbr-pbr1-showcase-demo.html', summary: '零新增变体（稳守 6/10 变体 + Opaque 0-discard）：纯 Uniform 合入 3 层 4S 皮肤、GGX Aniso 发丝/金属、CharlieD 布料、ThinFilm 虹彩与 0 额外槽 Simple Parallax。', paramsHint: '实时调节太阳方位、3层 4S、GGX Aniso 偏移、Charlie 绒光、ThinFilm 虹彩与视差深度。', metrics: ['变体 6/10', 'GGX Aniso+Charlie', 'ThinFilm+3层4S'] },
+      { id: 'ftfur-wboit-dual', title: 'FT_Fur 对标 PowerFur 多层壳毛发（AlphaTest 硬裁 vs WBOIT AlphaBlend 柔毛 vs CharlieD）', badge: 'WBOIT柔毛·1DC', href: './v0880-ftfur-alphatest-vs-wboit-demo.html', summary: '1 DC 实例化多层壳体（4~16 层可调），同屏对比 AlphaTest 硬裁、WBOIT 柔尖毛发（免排序）与 Low 档 CharlieD 0 壳退化，内置 h³ 重力、FlowMap 与 Rim 毛边。', paramsHint: '调节壳层数（4~16）、毛长、重力下垂、边缘形态（softEdge/bottom）与逆光 Rim。', metrics: ['AlphaTest+WBOIT', '4~16层 1 DC', 'h³重力+FlowMap'] },
       {
         id: 'ftpbr-6variant',
         title: '6 变体零宏 FT_PBR + Early-Z 防火墙 + 诚实上屏压测',
@@ -106,15 +108,8 @@ export const SHOWCASE_DOMAINS = Object.freeze([
     tagline: 'GPU-Driven Meshlet、千体 LOD 批裁剪、8 层 RVT 地形与动态水草',
     accent: '#10b981',
     features: [
-      {
-        id: 'virtual-mesh-billion-csm-pbr',
-        title: '10 亿面流式废土城（GPU Demand-Paged 页池 + Power 3-Tap 锐利阴影 + 分帧 CSM）',
-        badge: '流式+Power3Tap',
-        href: './v0840-billion-tri-game-scene-csm-pbr-demo.html',
-        summary: '12 类废土游戏资产全烘焙为 .ftvm v2 分页 Cluster DAG，打通真 GPU 驱动固定显存流式页池（根页永驻 + activeMinLod 零重叠回退 + LRU 淘汰）+ Pass 0 整栋 Hi-Z + 分帧 CSM + Power 左上角 3-Tap/5-Tap/9-Tap 零变体热切！',
-        paramsHint: '可切 15M~10 亿源面、16MB/1.8MB 流式页池（观察实时 LRU 淘汰）、Power 3-Tap/5-Tap/9-Tap 阴影档位与 CSM 分帧开关。',
-        metrics: ['GPU流式页池', 'Power 3-Tap', '107M 1551FPS'],
-      },
+      { id: 'virtual-mesh-billion-csm-pbr', title: '20 亿面流式废土城（纯 4B/px VisBuf + 3×Texture2DArray FT_PBR + 无突变剪影误差 + Power 3-Tap）', badge: '20亿面·4B/px', href: './v0840-billion-tri-game-scene-csm-pbr-demo.html', summary: '12 类废土资产全烘焙含 UV 的 .ftvm v2 Cluster DAG（剪影保守误差根治远景 LOD 突变）+ 纯 4B/px r32uint VisBuffer + 齐次解析 ddx/ddy + 3×256² PBR 纹理数组 + GPU 流式页池 + Power 3-Tap 分帧 CSM！', paramsHint: '开放 15M~2.00B (20 亿面) 一键压测、0.25~4px 亚像素误差、UV/法线/CSM/LOD X-Ray 与 1.8MB 极限流式观察。', metrics: ['4B/px VisBuf', '15M~20亿面', '3×256² PBR贴图'] },
+      { id: 'ftwater-powerwater', title: 'FT_Water 对标 PowerWater 真屏幕折射（SceneDepth 防前景穿帮 + Beer-Lambert 水深 + 双层焦散）', badge: '真折射+焦散', href: './v0880-ftwater-powerwater-refraction-demo.html', summary: '独立 Water Pass（0 占 Forward 16 槽，无水体 0 显存）：64 帧 JONSWAP + 4 组 Gerstner + 真 SceneColor/Depth 折射、防前景穿帮守卫、双层错速焦散与岸边柔边白沫。', paramsHint: '一键开关真折射 AB 对比，调节折射强度、焦散亮度、水深吸收、岸边泡沫与涌浪高度。', metrics: ['0占Forward槽', '防前景穿帮', '双层焦散+岸边柔边'] },
       {
         id: 'virtual-mesh-webgpu-visbuf',
         title: '真 WebGPU VirtualMesh（64 独特 Houdini 资产 · 2-DC 硬件 VisBuffer）',

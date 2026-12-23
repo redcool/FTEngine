@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.8.8.0 · FT_Fur（PowerFur 多层壳毛发：AlphaTest 硬裁剪 vs WBOIT AlphaBlend 柔毛 vs CharlieD 退化）</title>
+  <script type="importmap">
+    { "imports": { "three": "../vendor/three/three.module.js", "@ft/common/": "/@ft-common/" } }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0c1220; color: #e2e8f0; font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; }
+    #stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+    #hud {
+      position: fixed; top: 12px; left: 12px; width: 392px; max-width: calc(100vw - 24px);
+      padding: 12px 14px; border-radius: 10px; z-index: 20;
+      background: rgba(10, 16, 29, 0.88); border: 1px solid rgba(245, 158, 11, 0.45);
+      backdrop-filter: blur(8px); font-size: 12px; line-height: 1.45;
+    }
+    #hud h1 { margin: 0 0 8px; font-size: 13.5px; color: #fbbf24; display: flex; justify-content: space-between; align-items: center; }
+    .pill { font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; padding: 2px 7px; border-radius: 999px; background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.5); color: #34d399; }
+    .row { display: grid; grid-template-columns: 112px 1fr 48px; align-items: center; gap: 8px; margin-bottom: 5px; }
+    .row label { font-size: 11.2px; color: #cbd5e1; }
+    .row span { font-family: ui-monospace, Consolas, monospace; font-size: 11px; text-align: right; color: #fde68a; }
+    select { border-radius: 6px; padding: 4px 8px; background: #0f172a; color: #f8fafc; border: 1px solid rgba(148, 163, 184, 0.35); font-size: 11.2px; }
+    .labels { position: fixed; left: 0; right: 0; bottom: 18px; display: flex; justify-content: center; gap: 36px; pointer-events: none; z-index: 10; }
+    .tag { padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; background: rgba(15, 23, 42, 0.84); border: 1px solid rgba(245, 158, 11, 0.45); color: #f8fafc; }
+    .stat { margin-top: 8px; padding: 6px 8px; border-radius: 6px; background: rgba(15, 23, 42, 0.82); border: 1px solid rgba(148, 163, 184, 0.22); font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #fde68a; }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="hud">
+    <h1><span>FT_Fur · PowerFur 双模式对比台</span><span class="pill">1 DC/球 · v0.8.8.0</span></h1>
+    <div class="row"><label>壳层数 (Ultra)</label><input id="rng-layers" type="range" min="4" max="16" step="1" value="12" /><span id="v-layers">12层</span></div>
+    <div class="row"><label>毛发长度</label><input id="rng-len" type="range" min="0.03" max="0.22" step="0.01" value="0.13" /><span id="v-len">0.13m</span></div>
+    <div class="row"><label>h³ 重力下垂</label><input id="rng-grav" type="range" min="0" max="0.14" step="0.005" value="0.055" /><span id="v-grav">0.055</span></div>
+    <div class="row"><label>逆光 Rim 毛边</label><input id="rng-rim" type="range" min="0" max="1.6" step="0.05" value="0.65" /><span id="v-rim">0.65</span></div>
+    <div class="row"><label>边缘形态</label><select id="sel-edge"><option value="1" selected>softEdgeAlpha（柔尖蓬松）</option><option value="0">bottomAlpha（硬簇毛感）</option></select><span></span></div>
+    <div class="stat" id="st-fur">左=AlphaTest 硬裁(1DC) · 中=WBOIT AlphaBlend 柔毛(1DC·无排序负担) · 右=Low CharlieD(0壳)</div>
+  </div>
+  <div class="labels">
+    <span class="tag">① AlphaTest 硬裁剪（深度写入·极速）</span>
+    <span class="tag">② WBOIT / AlphaBlend 柔毛（蓬松毛尖·免排序）</span>
+    <span class="tag">③ Low 档 CharlieD 0 壳退化（百元机保底）</span>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { mountShellFurToThree } from '../rendering/foliage/ThreeShellFurMounter.js';
+    import { FUR_ALPHA_MODES, FUR_EDGE_MODES } from '../rendering/foliage/ShellFurRenderer.js';
+
+    const canvas = document.getElementById('stage');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0f172a);
+    const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 80);
+    camera.position.set(0, 1.85, 6.2);
+    camera.lookAt(0, 0.95, 0);
+
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 14), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.88 }));
+    floor.rotation.x = -Math.PI / 2;
+    scene.add(floor);
+    scene.add(new THREE.DirectionalLight(0xfff4e0, 1.8));
+    scene.add(new THREE.AmbientLight(0x475569, 0.8));
+
+    const furAlphaTest = mountShellFurToThree({
+      THREE, scene, enabled: true, qualityTier: 'ultra', shellLayers: 12,
+      alphaMode: FUR_ALPHA_MODES.ALPHA_TEST, edgeMode: FUR_EDGE_MODES.SOFT_EDGE,
+      radius: 0.88, position: [-2.35, 1.02, 0], shellLength: 0.13, gravityDroop: 0.055,
+      rootAo: 0.25, strandTiling: 132, rimIntensity: 0.65, flowDir: [0.35, -0.55],
+      baseColor: [0.34, 0.22, 0.13], tipColor: [0.86, 0.70, 0.46],
+    });
+    const furWboitBlend = mountShellFurToThree({
+      THREE, scene, enabled: true, qualityTier: 'ultra', shellLayers: 12,
+      alphaMode: FUR_ALPHA_MODES.ALPHA_BLEND_WBOIT, edgeMode: FUR_EDGE_MODES.SOFT_EDGE,
+      radius: 0.88, position: [0.0, 1.02, 0], shellLength: 0.13, gravityDroop: 0.055,
+      rootAo: 0.25, strandTiling: 132, rimIntensity: 0.65, flowDir: [0.35, -0.55],
+      baseColor: [0.34, 0.22, 0.13], tipColor: [0.90, 0.74, 0.52],
+    });
+    const furLowFallback = mountShellFurToThree({
+      THREE, scene, enabled: true, qualityTier: 'low', shellLayers: 4,
+      radius: 0.88, position: [2.35, 1.02, 0], rimIntensity: 0.72,
+      baseColor: [0.34, 0.22, 0.13], tipColor: [0.82, 0.66, 0.44],
+    });
+
+    const activeFurs = [furAlphaTest, furWboitBlend];
+    const bind = (id, lbId, fmt, fn) => {
+      const el = document.getElementById(id), lb = document.getElementById(lbId);
+      el.oninput = () => { const v = Number(el.value); lb.textContent = fmt(v); fn(v); };
+    };
+    bind('rng-layers', 'v-layers', (v) => `${v}层`, (v) => { for (const f of activeFurs) f.setQualityTier('ultra', v); });
+    bind('rng-len', 'v-len', (v) => `${v.toFixed(2)}m`, (v) => { for (const f of activeFurs) f.materials.shellMaterial.uniforms.uShellLength.value = v; });
+    bind('rng-grav', 'v-grav', (v) => v.toFixed(3), (v) => { for (const f of activeFurs) f.materials.shellMaterial.uniforms.uGravityDroop.value = v; });
+    bind('rng-rim', 'v-rim', (v) => v.toFixed(2), (v) => { for (const f of [...activeFurs, furLowFallback]) { f.materials.shellMaterial.uniforms.uRimIntensity.value = v; f.materials.baseMaterial.uniforms.uRimIntensity.value = v; } });
+    document.getElementById('sel-edge').onchange = (ev) => {
+      const m = Number(ev.target.value);
+      for (const f of activeFurs) f.setEdgeMode(m);
+    };
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight, false);
+    });
+
+    let lastT = performance.now();
+    function tick(now) {
+      const dt = Math.min(0.05, (now - lastT) / 1000);
+      lastT = now;
+      const wind = [Math.sin(now * 0.0018) * 0.045, 0, Math.cos(now * 0.0013) * 0.032];
+      furAlphaTest.update(dt, { windVector: wind });
+      furWboitBlend.update(dt, { windVector: wind });
+      furLowFallback.update(dt, { windVector: wind });
+      renderer.render(scene, camera);
+      requestAnimationFrame(tick);
+    }
+    window.__V0880_FUR__ = {
+      getDiagnostics: () => ({ alphaTest: furAlphaTest.getDiagnostics(), wboitBlend: furWboitBlend.getDiagnostics(), low: furLowFallback.getDiagnostics() }),
+    };
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

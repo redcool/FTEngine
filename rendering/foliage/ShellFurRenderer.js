@@ -8,11 +8,44 @@ import { QUALITY_TIERS } from '../../quality/QualityContracts.js';
 
 export const SHELL_FUR_CONTRACT = Object.freeze({
   maxStandardLayers: 4, // 圆桌 M-20261212-001 定案：High/Medium 封顶 4 层
-  maxUltraLayers: 8,
+  maxUltraLayers: 16,   // Ultra / PC 演示支持最高 16 层 PowerFur 绒毛对比
   drawCallsWhenActive: 1,
   drawCallsOnLowFallback: 0,
   lowFallbackMode: 'charlie_d_single_layer',
 });
+
+export const FUR_ALPHA_MODES = Object.freeze({
+  ALPHA_TEST: 'alpha_test',
+  ALPHA_BLEND_WBOIT: 'alpha_blend_wboit',
+});
+
+export const FUR_EDGE_MODES = Object.freeze({
+  BOTTOM_CLUMP: 0,
+  SOFT_EDGE: 1,
+});
+
+/** CPU 同源 PowerFur 双边缘模式 Alpha 与 WBOIT 权重求值（对齐 PowerFurPass.hlsl）。 */
+export function evaluatePowerFurAlphaCpu({
+  layerH = 0.5,
+  noise = 0.65,
+  edgeMode = FUR_EDGE_MODES.SOFT_EDGE,
+  thicknessMin = 0.15,
+  thicknessMax = 0.85,
+  alphaMode = FUR_ALPHA_MODES.ALPHA_BLEND_WBOIT,
+  cutoff = 0.32,
+} = {}) {
+  const h = clamp01(layerH);
+  const invH = 1 - h;
+  const alphaLayered = invH * invH * invH;
+  const raw = edgeMode === FUR_EDGE_MODES.BOTTOM_CLUMP
+    ? (alphaLayered + noise)
+    : ((1 + noise) * alphaLayered);
+  const t = clamp01((raw - thicknessMin) / Math.max(1e-4, thicknessMax - thicknessMin));
+  const smoothA = t * t * (3 - 2 * t);
+  const alpha = h < 0.1 ? 1.0 : smoothA;
+  const discarded = alphaMode === FUR_ALPHA_MODES.ALPHA_TEST && alpha < cutoff;
+  return { alpha, discarded, alphaLayered, alphaMode, usesWboit: alphaMode === FUR_ALPHA_MODES.ALPHA_BLEND_WBOIT };
+}
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;

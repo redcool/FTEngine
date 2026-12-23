@@ -6,7 +6,10 @@
 //   4. 零多重 onBeforeCompile 冲突、0 额外 SH/Dither 纹理槽、严保非透明材质 depthWrite=true。
 
 import { GLSL300_COMMON_IGN_SNIPPET } from '../common/ShaderLibTools.js';
-import { GLSL300_SH_EVAL_SNIPPET, WGSL_SH_EVAL_SNIPPET } from '../sky/SphericalHarmonicsCore.js';
+import { GLSL300_SH_EVAL_SNIPPET } from '../sky/SphericalHarmonicsCore.js';
+import { GLSL300_FT_PBR1_CORE_SNIPPET, WGSL_FT_PBR_RUNTIME_SHADER } from './FtPbrPbr1Snippets.js';
+
+export { WGSL_FT_PBR_RUNTIME_SHADER };
 
 /**
  * 独立可编译/成对链接的 FT_PBR 运行期顶点着色器（GLSL 300 es，纳入 audit:shaders 真 WebGL2 gl.linkProgram 门禁）。
@@ -63,6 +66,12 @@ uniform float uDetailScale;
 uniform float uSssStrength;
 uniform vec3 uSssTint;
 uniform float uSssWrap;
+uniform float uSssBackStrength;
+uniform float uPbrMode;
+uniform vec4 uAnisoParams;
+uniform vec3 uSheenColor;
+uniform vec4 uThinFilmParams;
+uniform float uThinFilmStrength;
 uniform float uInteriorFloor;
 uniform float uDitherOpacity;
 uniform float uDitherMinOpacity;
@@ -76,6 +85,7 @@ in vec3 vWorldPos; in vec3 vWorldNormal; in vec2 vUv; in vec3 vVertexColor;
 out vec4 fragColor;
 ${GLSL300_COMMON_IGN_SNIPPET}
 ${GLSL300_SH_EVAL_SNIPPET}
+${GLSL300_FT_PBR1_CORE_SNIPPET}
 float ftMinimalistSpec(float ndh, float ldh, float rough) {
   float r = max(0.045, rough); float a = r * r; float a2 = a * a;
   float d = ndh * ndh * (a2 - 1.0) + 1.00001;
@@ -93,26 +103,33 @@ float ftGgxSpec(float ndh, float ndv, float ndl, float rough) {
 
 void main() {
   // 纯不透明通道严禁任何 discard/clip 指令（保移动端 TBDR 100% 硬件 Early-Z；裁剪与屏门 Dither 独立归属 FT_PBR_ALPHA_CUTOUT_DITHER 变体）
-  vec4 albedoSample = texture(uAlbedoMap, vUv);
-  vec3 orm = texture(uOrmMap, vUv).rgb;
-  vec4 dualNorm = texture(uNormalMap, vUv);
+  vec3 N = normalize(vWorldNormal);
+  if (uDoubleSided > 0.5) { N = gl_FrontFacing ? N : -N; }
+  vec3 refUp = abs(N.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+  vec3 T = normalize(cross(refUp, N));
+  vec3 B = cross(N, T);
+  vec3 V = normalize(uCameraPos - vWorldPos);
+
+  vec2 sampleUv = vUv;
+  if (uAnisoParams.w > 0.0004) {
+    vec3 viewDirTS = normalize(vec3(dot(V, T), dot(V, B), dot(V, N)));
+    sampleUv = ftSimpleParallaxUv(uAlbedoMap, vUv, viewDirTS, uAnisoParams.w, 3);
+  }
+
+  vec4 albedoSample = texture(uAlbedoMap, sampleUv);
+  vec3 orm = texture(uOrmMap, sampleUv).rgb;
+  vec4 dualNorm = texture(uNormalMap, sampleUv);
 
   vec3 baseAlbedo = albedoSample.rgb * uBaseColor * vVertexColor;
   float ao = orm.r;
   float roughness = clamp(orm.g * uRoughnessFactor, 0.045, 1.0);
   float metalness = clamp(orm.b * uMetalnessFactor, 0.0, 1.0);
 
-  vec3 N = normalize(vWorldNormal);
-  if (uDoubleSided > 0.5) {
-    N = gl_FrontFacing ? N : -N;
-  }
-
   if (uDetailNormalStrength > 0.001) {
     vec2 detailXY = (dualNorm.ba * 2.0 - 1.0) * uDetailNormalStrength;
-    vec3 refUp = abs(N.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-    vec3 T = normalize(cross(refUp, N));
-    vec3 B = cross(N, T);
     N = normalize(N + (T * detailXY.x + B * detailXY.y) * 0.35);
+    T = normalize(T - N * dot(N, T));
+    B = cross(N, T);
   }
 
   float wet = clamp(uRainWetness, 0.0, 1.0);
@@ -122,7 +139,6 @@ void main() {
   baseAlbedo = mix(baseAlbedo, vec3(0.86, 0.90, 0.95), snowMask);
   roughness = mix(roughness, 0.62, snowMask);
 
-  vec3 V = normalize(uCameraPos - vWorldPos);
   vec3 L = normalize(uSunDir);
   vec3 H = normalize(V + L);
 
@@ -133,10 +149,29 @@ void main() {
 
   vec3 f0 = mix(vec3(0.04), baseAlbedo, metalness);
   vec3 F = f0 + (1.0 - f0) * pow(1.0 - max(dot(H, V), 0.0), 5.0);
-  float specTerm = uBrdfTier > 0.5 ? ftGgxSpec(ndh, ndv, ndl, roughness) : ftMinimalistSpec(ndh, ldh, roughness);
+  vec3 specColor = F;
+  if (uThinFilmStrength > 0.001) {
+    vec3 tf = ftThinFilm(1.0 - ndv, uThinFilmParams);
+    specColor = mix(F, (f0 + vec3(1.0)) * tf, clamp(uThinFilmStrength, 0.0, 1.0));
+  }
+
+  float specTerm = 0.0;
+  vec3 specWeight = specColor;
+  if (uPbrMode < 0.5) {
+    specTerm = uBrdfTier > 0.5 ? ftGgxSpec(ndh, ndv, ndl, roughness) : ftMinimalistSpec(ndh, ldh, roughness);
+  } else if (uPbrMode < 1.5) {
+    // pbr1 GGX Aniso（发丝 / 拉丝金属统一模型）
+    vec3 bShift = normalize(B + N * uAnisoParams.y);
+    float rT = clamp(uAnisoParams.x + 0.5, 0.06, 0.94);
+    specTerm = ftGgxAnisoNoPi(dot(T, H), dot(bShift, H), ndh, rT, 1.0 - rT) * 0.3183099;
+  } else {
+    // pbr1 CharlieD（绒面 / 斗篷 / 普通布料）
+    specTerm = ftCharlieD(roughness, ndh) * max(0.0, uAnisoParams.z);
+    specWeight = mix(uSheenColor, specColor * uSheenColor, clamp(uThinFilmStrength, 0.0, 1.0));
+  }
 
   vec3 diffuse = (1.0 - metalness) * baseAlbedo / 3.14159265;
-  vec3 direct = (diffuse + F * specTerm) * uSunColor * ndl;
+  vec3 direct = (diffuse + specWeight * specTerm) * uSunColor * ndl;
 
   for (int li = 0; li < 4; li++) {
     vec4 lpr = uFtLocalLightsPosRadius[li]; vec4 lci = uFtLocalLightsColorInt[li];
@@ -146,14 +181,15 @@ void main() {
         vec3 lpDir = toL / max(dist, 1e-4); float atten = clamp(1.0 - dist / lpr.w, 0.0, 1.0);
         vec3 lpH = normalize(V + lpDir);
         float lpSpec = ftMinimalistSpec(max(dot(N, lpH), 0.0), max(dot(lpDir, lpH), 0.0), roughness);
-        direct += (diffuse + F * lpSpec) * lci.rgb * (lci.a * atten * atten * max(dot(N, lpDir), 0.0));
+        direct += (diffuse + specColor * lpSpec) * lci.rgb * (lci.a * atten * atten * max(dot(N, lpDir), 0.0));
       }
     }
   }
 
-  float nlWrap = clamp((dot(N, L) + uSssWrap) / (1.0 + uSssWrap), 0.0, 1.0);
-  float wrapDelta = max(0.0, nlWrap - ndl);
-  vec3 sss = baseAlbedo * uSssTint * wrapDelta * uSssStrength * uSunColor;
+  vec3 sss = ftEval3Layer4SSkin(
+    uAlbedoMap, sampleUv, uBaseColor * vVertexColor, N, V, L, uSunColor,
+    uSssTint, uSssStrength, uSssWrap, uSssBackStrength
+  );
 
   // Ambient Probe SH16（默认）/ SH9 漫射 GI 与 Specular IBL 正交耦合（0 额外纹理槽）
   vec3 shDiffuse = uShAmbient;
@@ -167,7 +203,7 @@ void main() {
   }
   float hemiGrad = mix(0.45, 1.0, N.y * 0.5 + 0.5);
   vec3 ambient = (1.0 - metalness) * baseAlbedo * (shDiffuse + vec3(max(0.0, uInteriorFloor) * 0.35 * hemiGrad)) * ao;
-  vec3 iblSpec = F * shDiffuse * max(0.0, uFtIblIntensity) * (1.0 - roughness * 0.55) * ao;
+  vec3 iblSpec = specColor * shDiffuse * max(0.0, uFtIblIntensity) * (1.0 - roughness * 0.55) * ao;
 
   vec3 finalRgb = direct + sss + ambient + iblSpec;
   if (uFtFogColorDensity.a > 0.00001) {
@@ -183,58 +219,7 @@ void main() {
 }
 `;
 
-/**
- * WebGPU WGSL 对等 FT_PBR 运行期核心片段（同源接入 WGSL_SH_EVAL_SNIPPET 支持 SH16 默认/SH9，纳入 audit:shaders 原生编译门禁）。
- */
-export const WGSL_FT_PBR_RUNTIME_SHADER = /* wgsl */ `
-struct FtPbrRuntimeParams {
-  baseColor: vec4<f32>,
-  sunDirAndTier: vec4<f32>,
-  weatherAndSss: vec4<f32>,
-  ditherAndFloor: vec4<f32>,
-  shAndIblControl: vec4<f32>, // x=shEnabled, y=shIntensity, z=iblIntensity, w=metalness
-};
-
-${WGSL_SH_EVAL_SNIPPET}
-
-@group(0) @binding(0) var<uniform> uFtPbr: FtPbrRuntimeParams;
-@group(0) @binding(1) var<uniform> uFtSh: FtShUniforms;
-
-fn ftMinimalistCookTorranceWgsl(ndh: f32, ldh: f32, rough: f32) -> f32 {
-  let r = max(0.045, rough);
-  let a = r * r;
-  let a2 = a * a;
-  let d = ndh * ndh * (a2 - 1.0) + 1.00001;
-  let lh2 = max(0.1, ldh * ldh);
-  return clamp(a2 / ((d * d) * lh2 * (a * 4.0 + 2.0)), 0.0, 32.0);
-}
-
-@fragment
-fn fs_main(@builtin(front_facing) isFront: bool, @location(0) worldNormal: vec3<f32>) -> @location(0) vec4<f32> {
-  let nRaw = normalize(worldNormal);
-  let N = select(-nRaw, nRaw, isFront);
-  let L = normalize(uFtPbr.sunDirAndTier.xyz);
-  let V = vec3<f32>(0.0, 0.35, 0.936);
-  let H = normalize(V + L);
-  let ndl = max(dot(N, L), 0.0);
-  let ndh = max(dot(N, H), 0.0);
-  let ldh = max(dot(L, H), 0.0);
-  let wet = clamp(uFtPbr.weatherAndSss.x, 0.0, 1.0);
-  let rough = mix(0.55, 0.20, wet);
-  let metalness = clamp(uFtPbr.shAndIblControl.w, 0.0, 1.0);
-  let spec = ftMinimalistCookTorranceWgsl(ndh, ldh, rough);
-  let hemiGrad = mix(0.45, 1.0, N.y * 0.5 + 0.5);
-  var shGi = vec3<f32>(0.12 * hemiGrad);
-  if (uFtPbr.shAndIblControl.x > 0.5) {
-    shGi = evaluateFtShEnvironment(N, uFtSh) * max(0.0, uFtPbr.shAndIblControl.y);
-  }
-  let ambient = (1.0 - metalness) * uFtPbr.baseColor.rgb * (shGi + vec3<f32>(max(0.0, uFtPbr.ditherAndFloor.z) * 0.35 * hemiGrad));
-  let f0 = mix(vec3<f32>(0.04), uFtPbr.baseColor.rgb, metalness);
-  let iblSpec = f0 * shGi * max(0.0, uFtPbr.shAndIblControl.z) * (1.0 - rough * 0.5);
-  let rgb = (1.0 - metalness) * uFtPbr.baseColor.rgb * (ndl * 0.85) + ambient + iblSpec + vec3<f32>(spec * 0.04 * ndl);
-  return vec4<f32>(rgb, 1.0);
-}
-`;
+// WGSL_FT_PBR_RUNTIME_SHADER 已拆分至 FtPbrPbr1Snippets.js 并于顶部零拷贝重导出，保持本文件 <= 390L。
 
 /**
  * Three.js 单入口统一 FT_PBR 顶点/片元补丁（严禁在同一材质上叠挂多个冲突 onBeforeCompile）。

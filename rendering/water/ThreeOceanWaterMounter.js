@@ -7,94 +7,13 @@
 import { SAFE_BLEND_INTENTS } from '../common/GpuTextureAndBufferTools.js';
 import { createFTGraphicsSync } from '../graphics/FtGraphicsContext.js';
 import { computeOceanSequenceFrameBlend } from './OceanSequenceWaterSystem.js';
+import {
+  THREE_GLSL3_POWER_WATER_VERT,
+  THREE_GLSL3_POWER_WATER_FRAG,
+} from './PowerWaterRefractionShaders.js';
 
-export const THREE_GLSL3_OCEAN_ARRAY_VERT = /* glsl */ `
-uniform float uTime;
-uniform vec2 uOriginOffset;
-uniform float uWaveAmp;
-
-out vec3 vWorldPos;
-out vec2 vUv;
-out float vWaveCrest;
-
-void main() {
-  vec4 wp = modelMatrix * vec4(position, 1.0);
-  vec2 gxz = wp.xz - uOriginOffset;
-  float h0 = sin(dot(gxz, vec2(0.18, 0.12)) - uTime * 1.45) * 0.16;
-  float h1 = sin(dot(gxz, vec2(0.09, 0.25)) - uTime * 1.85) * 0.10;
-  float h2 = sin(dot(gxz, vec2(-0.22, 0.19)) - uTime * 2.25) * 0.06;
-  float dispY = (h0 + h1 + h2) * uWaveAmp;
-  wp.y += dispY;
-  vWorldPos = wp.xyz;
-  vUv = uv;
-  vWaveCrest = clamp((dispY / max(0.05, uWaveAmp)) * 0.8 + 0.35, 0.0, 1.0);
-  gl_Position = projectionMatrix * viewMatrix * wp;
-}
-`;
-
-export const THREE_GLSL3_OCEAN_ARRAY_FRAG = /* glsl */ `
-precision highp float;
-precision highp sampler2DArray;
-
-in vec3 vWorldPos;
-in vec2 vUv;
-in float vWaveCrest;
-
-uniform sampler2DArray uOceanArrayTex;
-uniform float uLayer0;
-uniform float uLayer1;
-uniform float uLayerBlend;
-uniform vec2 uOriginOffset;
-uniform float uUvScale;
-uniform vec3 uShallowColor;
-uniform vec3 uDeepColor;
-uniform vec3 uSkyReflectColor;
-uniform vec3 uSunDir;
-uniform float uOpacity;
-
-out vec4 fragColor;
-
-vec4 sampleBlendedOcean(vec2 tiledUv) {
-  vec4 s0 = texture(uOceanArrayTex, vec3(tiledUv, uLayer0));
-  vec4 s1 = texture(uOceanArrayTex, vec3(tiledUv, uLayer1));
-  return mix(s0, s1, uLayerBlend);
-}
-
-void main() {
-  vec2 gxz = vWorldPos.xz - uOriginOffset;
-  vec2 uvA = gxz * uUvScale;
-  // 0.37x @ 37° 非整数二次叠加消除宏观平铺重复感，并精确 -37° 反旋法线
-  const float c37 = 0.79863551;
-  const float s37 = 0.60181502;
-  vec2 uvB = vec2(gxz.x * c37 - gxz.y * s37, gxz.x * s37 + gxz.y * c37) * (uUvScale * 0.37);
-
-  vec4 a = sampleBlendedOcean(uvA);
-  vec4 b = sampleBlendedOcean(uvB);
-
-  vec2 nA = a.rg * 2.0 - 1.0;
-  vec2 nBRaw = b.rg * 2.0 - 1.0;
-  vec2 nB = vec2(nBRaw.x * c37 + nBRaw.y * s37, -nBRaw.x * s37 + nBRaw.y * c37);
-  vec2 nXY = (nA * 0.65 + nB * 0.35) * 0.85;
-  vec3 N = normalize(vec3(nXY.x, 1.0, nXY.y));
-
-  vec3 V = normalize(cameraPosition - vWorldPos);
-  vec3 L = normalize(uSunDir);
-  vec3 H = normalize(L + V);
-
-  float depthFactor = clamp(0.25 + 0.65 * (0.5 * a.b + 0.5 * b.b), 0.0, 1.0);
-  vec3 baseCol = mix(uShallowColor, uDeepColor, depthFactor);
-  float fresnel = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 4.0);
-  vec3 col = mix(baseCol, uSkyReflectColor, clamp(fresnel * 0.72 + 0.14, 0.0, 0.88));
-
-  float spec = pow(max(dot(N, H), 0.0), 72.0);
-  col += vec3(1.0, 0.95, 0.84) * spec * 0.78;
-
-  float foam = clamp((a.a * 0.6 + b.a * 0.4) * 0.75 + max(0.0, vWaveCrest - 0.55) * 0.65, 0.0, 0.88);
-  col = mix(col, vec3(0.88, 0.94, 0.98), foam);
-
-  fragColor = vec4(col, clamp(uOpacity * (0.8 + foam * 0.2), 0.35, 0.98));
-}
-`;
+export const THREE_GLSL3_OCEAN_ARRAY_VERT = THREE_GLSL3_POWER_WATER_VERT;
+export const THREE_GLSL3_OCEAN_ARRAY_FRAG = THREE_GLSL3_POWER_WATER_FRAG;
 
 function clamp01(v) {
   return v < 0 ? 0 : v > 1 ? 1 : v;
@@ -165,7 +84,16 @@ export function mountOceanWaterToThree({
   shallowColor = 0x267582,
   deepColor = 0x0a2538,
   skyReflectColor = 0x9ec5e6,
+  foamColor = 0xe4f3fa,
+  causticsColor = 0x9ceeff,
   sunDirection = [0.45, 0.78, 0.38],
+  flowDir = [0.0, 0.0],
+  refractionStrength = 0.032,
+  depthMax = 4.2,
+  shoreFadeDepth = 0.45,
+  foamDepth = 0.72,
+  causticsDepth = 3.6,
+  causticsIntensity = 0.95,
   opacity = 0.92,
   ktx2ArrayData = null,
   commercialMode = 'no-commercial',
@@ -181,6 +109,11 @@ export function mountOceanWaterToThree({
   let geometry = null;
   let material = null;
   let arrayTexture = null;
+  let sceneCaptureTarget = null;
+  let sceneCaptureDepthTex = null;
+  let captureW = 0;
+  let captureH = 0;
+  let fallback1x1Tex = null;
   let textureBytes = 0;
   let dataSource = 'disabled';
   let disposed = false;
@@ -231,6 +164,11 @@ export function mountOceanWaterToThree({
     geometry = new THREE.PlaneGeometry(widthM, depthM, segX, segZ);
     if (typeof geometry.rotateX === 'function') geometry.rotateX(-Math.PI / 2);
 
+    if (typeof THREE.DataTexture === 'function') {
+      fallback1x1Tex = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
+      fallback1x1Tex.needsUpdate = true;
+    }
+
     const glslOpt = THREE.GLSL3 ? { glslVersion: THREE.GLSL3 } : {};
     material = new THREE.ShaderMaterial({
       ...glslOpt,
@@ -243,19 +181,33 @@ export function mountOceanWaterToThree({
         uTime: { value: 0 },
         uWaveAmp: { value: waveAmp },
         uOceanArrayTex: { value: arrayTexture },
+        uSceneColorTex: { value: fallback1x1Tex },
+        uSceneDepthTex: { value: fallback1x1Tex },
+        uHasSceneCapture: { value: 0.0 },
+        uCameraNearFar: { value: makeVec2(THREE, 0.5, 500.0) },
+        uViewportSize: { value: makeVec2(THREE, 1280, 720) },
         uLayer0: { value: 0 },
         uLayer1: { value: 1 },
         uLayerBlend: { value: 0 },
         uOriginOffset: { value: makeVec2(THREE, originAccumX, originAccumZ) },
+        uFlowDir: { value: makeVec2(THREE, Number(flowDir?.[0]) || 0, Number(flowDir?.[1]) || 0) },
         uUvScale: { value: uvScale },
         uShallowColor: { value: makeColor(THREE, shallowColor) },
         uDeepColor: { value: makeColor(THREE, deepColor) },
         uSkyReflectColor: { value: makeColor(THREE, skyReflectColor) },
+        uFoamColor: { value: makeColor(THREE, foamColor) },
+        uCausticsColor: { value: makeColor(THREE, causticsColor) },
         uSunDir: {
           value: typeof THREE.Vector3 === 'function'
             ? new THREE.Vector3(sunDirection[0], sunDirection[1], sunDirection[2])
             : { x: sunDirection[0], y: sunDirection[1], z: sunDirection[2] },
         },
+        uRefractionStrength: { value: refractionStrength },
+        uDepthMax: { value: depthMax },
+        uShoreFadeDepth: { value: shoreFadeDepth },
+        uFoamDepth: { value: foamDepth },
+        uCausticsDepth: { value: causticsDepth },
+        uCausticsIntensity: { value: causticsIntensity },
         uOpacity: { value: opacity },
       },
       vertexShader: THREE_GLSL3_OCEAN_ARRAY_VERT,
@@ -272,12 +224,63 @@ export function mountOceanWaterToThree({
     geometry?.dispose?.();
     material?.dispose?.();
     arrayTexture?.dispose?.();
+    fallback1x1Tex?.dispose?.();
+    sceneCaptureTarget?.dispose?.();
+    sceneCaptureDepthTex?.dispose?.();
     mesh = null;
     geometry = null;
     material = null;
     arrayTexture = null;
+    fallback1x1Tex = null;
+    sceneCaptureTarget = null;
+    sceneCaptureDepthTex = null;
+    captureW = 0; captureH = 0;
     textureBytes = 0;
     dataSource = 'disabled';
+  }
+
+  /** 外部直接绑定不透明 SceneColor + SceneDepth（例如接 ThreePostProcessComposer 零二次渲染）。 */
+  function setSceneCaptureTextures(colorTex, depthTex, nearP = 0.5, farP = 500, vpW = 1280, vpH = 720) {
+    if (!material) return false;
+    const u = material.uniforms;
+    u.uSceneColorTex.value = colorTex || fallback1x1Tex;
+    u.uSceneDepthTex.value = depthTex || fallback1x1Tex;
+    u.uHasSceneCapture.value = (colorTex && depthTex) ? 1.0 : 0.0;
+    u.uCameraNearFar.value.set(Math.max(0.01, Number(nearP) || 0.5), Math.max(1, Number(farP) || 500));
+    u.uViewportSize.value.set(Math.max(1, Number(vpW) || 1280), Math.max(1, Number(vpH) || 720));
+    return Boolean(colorTex && depthTex);
+  }
+
+  /** 独立 Water Pass 真屏幕折射渲染：先抓不透明水底/礁石 Color+Depth，再渲染带折射/焦散/岸边柔边的水面。 */
+  function renderWithRefraction(renderer, targetScene, camera) {
+    if (disposed || !active || !mesh || !renderer || !targetScene || !camera) return false;
+    if (typeof THREE.WebGLRenderTarget !== 'function' || typeof THREE.DepthTexture !== 'function') {
+      renderer.render(targetScene, camera);
+      return false;
+    }
+    const sz = renderer.getDrawingBufferSize ? renderer.getDrawingBufferSize(makeVec2(THREE, 1280, 720)) : { x: 1280, y: 720 };
+    const w = Math.max(1, Math.trunc(sz.x || 1280)), h = Math.max(1, Math.trunc(sz.y || 720));
+    if (!sceneCaptureTarget || captureW !== w || captureH !== h) {
+      sceneCaptureTarget?.dispose?.();
+      sceneCaptureDepthTex?.dispose?.();
+      sceneCaptureDepthTex = new THREE.DepthTexture(w, h);
+      sceneCaptureDepthTex.type = THREE.UnsignedIntType;
+      sceneCaptureTarget = new THREE.WebGLRenderTarget(w, h, {
+        minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+        depthBuffer: true, depthTexture: sceneCaptureDepthTex,
+      });
+      captureW = w; captureH = h;
+    }
+    const prevTarget = renderer.getRenderTarget?.() ?? null;
+    const prevVis = mesh.visible;
+    mesh.visible = false;
+    renderer.setRenderTarget(sceneCaptureTarget);
+    renderer.render(targetScene, camera);
+    renderer.setRenderTarget(prevTarget);
+    mesh.visible = prevVis;
+    setSceneCaptureTextures(sceneCaptureTarget.texture, sceneCaptureDepthTex, camera.near, camera.far, w, h);
+    renderer.render(targetScene, camera);
+    return true;
   }
 
   if (active) allocateGpu();
@@ -336,9 +339,12 @@ export function mountOceanWaterToThree({
   return {
     get mesh() { return mesh; },
     get arrayTexture() { return arrayTexture; },
+    get material() { return material; },
     get enabled() { return active; },
     get graphics() { return gfx; },
     setEnabled,
+    setSceneCaptureTextures,
+    renderWithRefraction,
     update,
     applyOriginShift,
     getMemoryBytes: () => (active ? textureBytes : 0),
