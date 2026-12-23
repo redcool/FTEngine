@@ -37,6 +37,9 @@
 | 8 | 高空俯视实测 | `>450m` 硬截断 32 簇砍掉 LOD2/3 后半簇 + 块球 `0.85×` 略小致高空建筑突现 | 粗簇保守移至 `>900m(48簇)/1650m(24簇)`、块球扩至 `0.98×`、抽稀移至 `>impDist+600m` | 跨 450m 环带 0 突现 |
 | 9 | 160Hz 真机实测 | `MessageChannel` 忙等 + HUD `backdrop-filter` + 160Hz `present` 锁死队列在 `114~152 FPS` | 事件驱动泵帧 + 去毛玻璃 + 无锁 60Hz Blit 节流 + 4 帧在途 | 同视角从 `114` 飙升至 **`295~344 FPS`** |
 | 10 | LOD 热力图实测 | 随机缩放 `0.72~1.87`（2.6× 错位 177m）+ 球合并膨胀导致 LOD 色带锯齿 | 紧致 2×2 成组 + Ritter 最小球 + 缩放收敛至 `0.88~1.18` | `绿→黄→粉→青→橙→紫` 平顺色带 |
+| 11 | 红队 4K 分辨率风暴 (`T1`) | `WGSL_SW_RASTER_CLEAR_COMPUTE` 1D 派发在 `3840×2160` 触发 `129600 > 65535` 整帧 CommandBuffer 报错拒收 | 改为 2D `@workgroup_size(8,8,1)` 派发（原生支持至 16K） | **原生 4K `3840×2160` 38B `9.60ms (~104 FPS)` · `0` 报错** |
+| 12 | 红队 7 视图静态抖动 (`T4`) | `meshlet` 模式哈希每帧 `atomicAdd` 动态分配的 `draw.instanceId`，致程序化建筑每帧闪色 (`392 B`) | 改为哈希确定性世界坐标 `(pos.x, pos.z)` + `clusterId` | **全部 7 视图 + 5 阴影模式 `12/12` 严格 `0 B` 零抖动** |
+| 13 | 红队大世界漂移审计 | `applyOriginShift` 未同步偏移 `chunks` GPU 缓冲且未重置 `hasPrevVp`，漂移首帧块错位/Hi-Z 误剔 | 补齐 `chunkCull.applyOriginShift(sx,sy,sz)` 并重置 `hasPrevVp=false` | 漂移零误剔、零错位 |
 
 ---
 
