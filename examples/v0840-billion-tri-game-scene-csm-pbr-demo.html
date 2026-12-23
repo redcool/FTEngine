@@ -359,7 +359,7 @@
       // >150M（300M~100B）核心采用 320m 方形街区（精确对应 4×4 个 160m 块）+ 外圈方形 Chunk 严丝合缝铺开！
       const isMegaContinent = targetTris > 150_000_000;
       const city = isMegaContinent
-        ? buildWastelandCityInstances(baked.meta, 24_000_000, { maxRadius: 320 })
+        ? buildWastelandCityInstances(baked.meta, 29_500_000, { maxRadius: 320 })
         : buildWastelandCityInstances(baked.meta, targetTris);
 
       webgpuRenderer?.dispose();

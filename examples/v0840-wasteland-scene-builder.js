@@ -63,17 +63,14 @@ function createMeshBuilder() {
         idx.push(a, c, b, b, c, d);
       }
     }
-    // 顶盖
-    const topCenter = pos.length / 3;
-    pos.push(cx, cy + h * 0.5, cz);
-    uv.push(0.5 * rTop * UV_SCALE, 0.5 * rTop * UV_SCALE);
+    const topCenter = pos.length / 3; pos.push(cx, cy + h * 0.5, cz); uv.push(0.5 * rTop * UV_SCALE, 0.5 * rTop * UV_SCALE);
     const ringStart = pos.length / 3;
-    for (let ix = 0; ix <= radSegs; ix += 1) {
-      const ang = (ix / radSegs) * Math.PI * 2;
-      pos.push(cx + Math.cos(ang) * rTop, cy + h * 0.5, cz + Math.sin(ang) * rTop);
-      uv.push((0.5 + 0.5 * Math.cos(ang)) * rTop * 2 * UV_SCALE, (0.5 + 0.5 * Math.sin(ang)) * rTop * 2 * UV_SCALE);
-    }
+    for (let ix = 0; ix <= radSegs; ix += 1) { const ang = (ix / radSegs) * Math.PI * 2; pos.push(cx + Math.cos(ang) * rTop, cy + h * 0.5, cz + Math.sin(ang) * rTop); uv.push((0.5 + 0.5 * Math.cos(ang)) * rTop * 2 * UV_SCALE, (0.5 + 0.5 * Math.sin(ang)) * rTop * 2 * UV_SCALE); }
     for (let ix = 0; ix < radSegs; ix += 1) idx.push(topCenter, ringStart + ix + 1, ringStart + ix);
+    const botCenter = pos.length / 3; pos.push(cx, cy - h * 0.5, cz); uv.push(0.5 * rBot * UV_SCALE, 0.5 * rBot * UV_SCALE);
+    const botRing = pos.length / 3;
+    for (let ix = 0; ix <= radSegs; ix += 1) { const ang = (ix / radSegs) * Math.PI * 2; pos.push(cx + Math.cos(ang) * rBot, cy - h * 0.5, cz + Math.sin(ang) * rBot); uv.push((0.5 + 0.5 * Math.cos(ang)) * rBot * 2 * UV_SCALE, (0.5 + 0.5 * Math.sin(ang)) * rBot * 2 * UV_SCALE); }
+    for (let ix = 0; ix < radSegs; ix += 1) idx.push(botCenter, botRing + ix, botRing + ix + 1);
   }
   function addSculptedRock(cx, cy, cz, rx, ry, rz, segs = 20, rings = 14, seed = 1.0) {
     const base = pos.length / 3;
