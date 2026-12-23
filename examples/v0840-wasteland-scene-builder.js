@@ -323,7 +323,11 @@ export function buildWastelandCityInstances(archMeta, targetTris = 15_000_000, {
     [5, -52, 0, -20, 1.25, 0.4],  [5, 54, 0, -26, 1.35, -0.6], [5, -48, 0, -72, 1.6, 0.9], [5, 52, 0, -76, 1.5, -0.2],
     [10, -22, 0, 20, 1.1, 0.7],   [10, 24, 0, 16, 1.0, -0.9],
   ];
-  for (const [ai, x, y, z, sc, ry] of heroLandmarks) pushInst(ai, x, y, z, sc, ry);
+  const pbrShowcaseMats = [0, 1, 2, 3, 4, 6, 7]; // 金属/原木/粗石/高光塑料/发光陶瓷/古铜/锈铁
+  for (let i = 0; i < heroLandmarks.length; i += 1) {
+    const [ai, x, y, z, sc, ry] = heroLandmarks[i];
+    pushInst(ai, x, y, z, sc, ry, ai === 6 ? 4 : pbrShowcaseMats[i % pbrShowcaseMats.length]);
+  }
 
   // 3. 统一采用规整方形街区网格铺开（与外圈 160m GPU Chunk 方形边界严丝合缝，彻底消除中间圆圈、外围方块的割裂！）
   const cityArchetypes = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
@@ -348,7 +352,8 @@ export function buildWastelandCityInstances(archMeta, targetTris = 15_000_000, {
       ? (rng() < 0.6 ? 5 : 10)
       : cityArchetypes[Math.floor(rng() * cityArchetypes.length)];
     const scale = 0.72 + rng() * (edgeD > halfBox * 0.55 ? 1.15 : 0.72);
-    pushInst(ai, x, 0, z, scale, rng() * Math.PI * 2);
+    const matId = pbrShowcaseMats[Math.floor(rng() * pbrShowcaseMats.length)];
+    pushInst(ai, x, 0, z, scale, rng() * Math.PI * 2, matId);
   }
   return { instances, sourceSceneLod0Tris: accTris };
 }
