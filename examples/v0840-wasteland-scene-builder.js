@@ -324,7 +324,7 @@ export function buildWastelandCityInstances(archMeta, targetTris = 15_000_000, {
     [10, -22, 0, 20, 1.1, 0.7],   [10, 24, 0, 16, 1.0, -0.9],
   ];
   const pbrShowcaseMats = [0, 1, 2, 3, 4, 6, 7]; // 金属/原木/粗石/高光塑料/发光陶瓷/古铜/锈铁
-  const rockMats = [2, 5, 7];
+  const rockMats = [5];
   for (let i = 0; i < heroLandmarks.length; i += 1) {
     const [ai, x, y, z, sc, ry] = heroLandmarks[i];
     const mId = ai === 6 ? 4 : ((ai === 5 || ai === 10) ? rockMats[i % rockMats.length] : pbrShowcaseMats[i % pbrShowcaseMats.length]);
