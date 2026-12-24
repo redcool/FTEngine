@@ -190,9 +190,9 @@
       <div class="brand">
         <div class="brand-row">
           <h1>FTEngine 全景展示台</h1>
-          <span class="ver-pill">v0.8.8.0</span>
+          <span class="ver-pill">v0.9.2.0</span>
         </div>
-        <p>8 大功能域 · 29 个独立实机调参测试模块</p>
+        <p id="brand-count">8 大功能域 · 28 个精选独立实机调参模块</p>
       </div>
       <div class="nav-controls">
         <button id="btn-overview" class="overview-btn active">
@@ -228,11 +228,10 @@
             底层兼容 <b>WebGL2（SteamDeck/移动端保底）+ WebGPU（桌面高配增强）</b>，内置 <b>6 变体确定性零宏 FT_PBR</b>、SH16/IBL 全局光、GPU 骨骼纹理蒙皮、老头环级防晕摄影机、零拷贝多线程 Worker、以及发包严格 <b>0 B 剥离</b> 的 Unity/UE 双模 FTEditor 2.0 与 MCP 实时 AI 桥接。
           </p>
           <div class="hero-actions">
-            <button class="btn-primary" data-jump="virtual-mesh-billion-csm-pbr">🚀 10亿/20亿面 WebGPU VirtualMesh（4B/px VisBuf + 纹理 FT_PBR + Power 阴影）</button>
-            <button class="btn-ghost" data-jump="ftpbr-pbr1-full">FT_PBR (pbr1 全能质感)</button>
-            <button class="btn-ghost" data-jump="ftwater-powerwater">FT_Water (真折射+焦散)</button>
-            <button class="btn-ghost" data-jump="ftfur-wboit-dual">FT_Fur (WBOIT 柔毛对比)</button>
-            <button class="btn-ghost" data-jump="bench-100k-3mode">100K 三轨对比</button>
+            <button class="btn-primary" data-jump="real-nanite-scans-lucy-valley">🌋 真实扫描烤机（Lucy森林 / UE5摄影测量大峡谷 · 8叉BVH）</button>
+            <button class="btn-primary" data-jump="virtual-mesh-billion-csm-pbr">🚀 380亿~1000亿面废土大陆（FT-TSR + FrameGen ×2）</button>
+            <button class="btn-ghost" data-jump="webgl2-2dc-cdlod-vdm">📱 纯 WebGL2 · 2-DC 地形+VDM</button>
+            <button class="btn-ghost" data-jump="ftpbr-pbr1-full">FT_PBR 全能质感</button>
             <button class="btn-ghost" data-jump="fteditor-2">FTEditor 2.0</button>
           </div>
         </div>
@@ -258,7 +257,7 @@
 
         <div class="section-title">
           <span>八大核心能力域（点击任意功能标签立即进入独立交互测试台）</span>
-          <span style="font-size:11.5px;color:#94a3b8;">共 8 域 · 22 个精选独立可测试模块</span>
+          <span id="section-count" style="font-size:11.5px;color:#94a3b8;">共 8 域 · 精选独立可测试模块</span>
         </div>
         <div id="domains-grid" class="domains-grid"></div>
       </section>
@@ -291,6 +290,10 @@
 
     const allFeatures = flattenShowcaseFeatures();
     const featureById = new Map(allFeatures.map((f) => [f.id, f]));
+    const elBrandCnt = document.getElementById('brand-count');
+    const elSecCnt = document.getElementById('section-count');
+    if (elBrandCnt) elBrandCnt.textContent = `${SHOWCASE_DOMAINS.length} 大功能域 · ${allFeatures.length} 个精选独立实机调参模块`;
+    if (elSecCnt) elSecCnt.textContent = `共 ${SHOWCASE_DOMAINS.length} 域 · ${allFeatures.length} 个精选独立可测试模块`;
 
     // 1. 探测真实 GPU 型号与 WebGL2/WebGPU 能力（极小临时画布，用完即刻释放）
     function probeHardware() {

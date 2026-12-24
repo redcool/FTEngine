@@ -70,6 +70,15 @@
 <body>
   <canvas id="stage-webgpu"></canvas>
   <div id="loading">正在加载真实外部高精度 .ftvm 扫描资产（Stanford Lucy / Dragon / Buddha / Armadillo + Poly Haven 68万面摄影测量悬崖）…</div>
+  <script>
+    if (location.protocol === 'file:') {
+      document.getElementById('loading').innerHTML =
+        '<div style="max-width:580px;padding:20px 24px;border-radius:12px;background:#0f172a;border:1px solid #f59e0b;line-height:1.7;text-align:left;">' +
+        '<div style="font-size:16px;color:#fbbf24;font-weight:700;margin-bottom:8px;">⚠️ 请通过本地 HTTP 服务 / 全景展示台打开（浏览器禁止 file:// 加载 ES 模块与 .ftvm）</div>' +
+        '<div style="color:#e2e8f0;font-size:13px;">请直接双击仓库根目录的 <code style="color:#38bdf8;">FTEngine/启动_FTEngine全景展示台_解除60FPS锁.bat</code>，然后在展示台首页点击 <b>「🌋 真实扫描烤机（Lucy森林 / UE5摄影测量大峡谷）」</b> 即可一键流畅运行！</div>' +
+        '</div>';
+    }
+  </script>
 
   <div id="hud">
     <h1>
