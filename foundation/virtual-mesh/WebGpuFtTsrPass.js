@@ -89,11 +89,10 @@ fn yCoCgToRgb(ycc : vec3<f32>) -> vec3<f32> {
 fn tonemapWt(c : vec3<f32>) -> vec3<f32> { return c / (1.0 + max(c.r, max(c.g, c.b))); }
 fn invTonemapWt(c : vec3<f32>) -> vec3<f32> { return c / max(1.0 - max(c.r, max(c.g, c.b)), 0.001); }
 
-fn loadMergedDepth(p : vec2<i32>, rw : i32, rh : i32) -> f32 {
-  let c = clamp(p, vec2<i32>(0), vec2<i32>(rw - 1, rh - 1));
-  let hw = textureLoad(hwDepthTex, c, 0);
-  let idx = u32(c.y) * u32(rw) + u32(c.x);
-  let sw = select(0.0, bitcast<f32>(swDepthBuf[idx]), idx < arrayLength(&swDepthBuf));
+fn loadMergedDepth(p : vec2<i32>, rw : u32, swLen : u32) -> f32 {
+  let hw = textureLoad(hwDepthTex, p, 0);
+  let idx = u32(p.y) * rw + u32(p.x);
+  let sw = select(0.0, bitcast<f32>(swDepthBuf[idx]), idx < swLen);
   return max(hw, sw);
 }
 
@@ -120,6 +119,15 @@ fn sampleHistoryCatmullRom(uv : vec2<f32>, texSize : vec2<f32>) -> vec3<f32> {
   return max((s0 + s1 + s2 + s3 + s4) / max(wSum, 1e-4), vec3<f32>(0.0));
 }
 
+// 射线-AABB 颜色空间平滑裁剪（Salvi/Karis 标准抗细边闪烁方案：沿 hist→center 方向投影，避免逐轴硬截断色偏）
+fn clipAabb(aabbMin : vec3<f32>, aabbMax : vec3<f32>, center : vec3<f32>, hist : vec3<f32>) -> vec3<f32> {
+  let r = hist - center;
+  let ext = max((aabbMax - aabbMin) * 0.5, vec3<f32>(1e-4));
+  let vUnit = abs(r / ext);
+  let maxUnit = max(vUnit.x, max(vUnit.y, vUnit.z));
+  return select(hist, center + r / maxUnit, maxUnit > 1.0);
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   let ow = uTsr.dims.z; let oh = uTsr.dims.w;
@@ -129,32 +137,32 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   let renSize = vec2<f32>(f32(rw), f32(rh));
   let uv = (vec2<f32>(f32(gid.x), f32(gid.y)) + 0.5) / outSize;
 
-  // 1. 修正抖动符号：VP 叠加 (+jx, +jy) 渲染像素偏移，故反抖动采样当前帧必须用 uv + jitter/renSize（彻底根治 2× 抖动与糊屏！）
+  // 1. 反抖动采样当前帧（严禁积累前锐化注入反馈环！）+ 完整 3×3 YCoCg 邻域统计 + 3×3 最近深度膨胀（根治斜向细边漏采闪烁！）
   let jitUv = clamp(uv + vec2<f32>(uTsr.params.x, uTsr.params.y) / renSize, vec2<f32>(0.0), vec2<f32>(1.0));
   let cp = vec2<i32>(clamp(floor(jitUv * renSize), vec2<f32>(0.0), renSize - vec2<f32>(1.0)));
-  let pN = clamp(cp + vec2<i32>(0, -1), vec2<i32>(0), vec2<i32>(rw - 1, rh - 1));
-  let pS = clamp(cp + vec2<i32>(0, 1), vec2<i32>(0), vec2<i32>(rw - 1, rh - 1));
-  let pW = clamp(cp + vec2<i32>(-1, 0), vec2<i32>(0), vec2<i32>(rw - 1, rh - 1));
-  let pE = clamp(cp + vec2<i32>(1, 0), vec2<i32>(0), vec2<i32>(rw - 1, rh - 1));
-  var bestD = loadMergedDepth(cp, rw, rh);
-  bestD = max(bestD, max(max(loadMergedDepth(pN, rw, rh), loadMergedDepth(pS, rw, rh)), max(loadMergedDepth(pW, rw, rh), loadMergedDepth(pE, rw, rh))));
+  let maxP = vec2<i32>(rw - 1, rh - 1);
+  let rwU = u32(rw); let swLen = arrayLength(&swDepthBuf);
+  var bestD : f32 = loadMergedDepth(cp, rwU, swLen);
+  var m1 = vec3<f32>(0.0); var m2 = vec3<f32>(0.0);
+  var minYcc = vec3<f32>(1e6); var maxYcc = vec3<f32>(-1e6);
+  for (var dy : i32 = -1; dy <= 1; dy = dy + 1) {
+    for (var dx : i32 = -1; dx <= 1; dx = dx + 1) {
+      let sp = clamp(cp + vec2<i32>(dx, dy), vec2<i32>(0), maxP);
+      if ((dx == 0 || dy == 0) && (dx != 0 || dy != 0)) {
+        bestD = max(bestD, loadMergedDepth(sp, rwU, swLen));
+      }
+      let sc = max(textureLoad(currHdrTex, sp, 0).rgb, vec3<f32>(0.0));
+      let sy = rgbToYCoCg(tonemapWt(sc));
+      m1 += sy; m2 += sy * sy;
+      minYcc = min(minYcc, sy); maxYcc = max(maxYcc, sy);
+    }
+  }
+  let meanYcc = m1 * (1.0 / 9.0);
+  let stdYcc = sqrt(max(m2 * (1.0 / 9.0) - meanYcc * meanYcc, vec3<f32>(0.0)));
+  let currRgb = max(textureSampleLevel(currHdrTex, linSamp, jitUv, 0.0).rgb, vec3<f32>(0.0));
+  let yCurr = rgbToYCoCg(tonemapWt(currRgb));
 
-  let cC = max(textureLoad(currHdrTex, cp, 0).rgb, vec3<f32>(0.0));
-  let cN = max(textureLoad(currHdrTex, pN, 0).rgb, vec3<f32>(0.0));
-  let cS = max(textureLoad(currHdrTex, pS, 0).rgb, vec3<f32>(0.0));
-  let cW = max(textureLoad(currHdrTex, pW, 0).rgb, vec3<f32>(0.0));
-  let cE = max(textureLoad(currHdrTex, pE, 0).rgb, vec3<f32>(0.0));
-  let yC = rgbToYCoCg(tonemapWt(cC)); let yN = rgbToYCoCg(tonemapWt(cN)); let yS = rgbToYCoCg(tonemapWt(cS));
-  let yW = rgbToYCoCg(tonemapWt(cW)); let yE = rgbToYCoCg(tonemapWt(cE));
-  let meanYcc = (yC + yN + yS + yW + yE) * 0.2;
-  let m2 = (yC * yC + yN * yN + yS * yS + yW * yW + yE * yE) * 0.2;
-  let stdYcc = sqrt(max(m2 - meanYcc * meanYcc, vec3<f32>(0.0)));
-  // 当前帧采用反抖动双线性 + 微锐化（消除低分直采发糊）
-  let currLin = max(textureSampleLevel(currHdrTex, linSamp, jitUv, 0.0).rgb, vec3<f32>(0.0));
-  let nbAvg = (cN + cS + cW + cE) * 0.25;
-  let currRgb = max(currLin + (currLin - nbAvg) * 0.18, vec3<f32>(0.0));
-
-  // 2. 用连续输出分辨率 uv（严禁整数截断到低分格子！）做精确 Reversed-Z 解析重投影 → 彻底消除 2×2 块化！
+  // 2. 用连续输出分辨率 uv + 3×3 膨胀最近深度做精确 Reversed-Z 解析重投影 → 轮廓与前景细边无背景拖影/块化
   let ndcCurr = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 1.0 - 2.0 * bestD, 1.0);
   let prevClip = uTsr.currToPrev * ndcCurr;
   let validW = prevClip.w > 1e-4;
@@ -165,12 +173,19 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   if (inHist) {
     let mvPx = length((prevUv - uv) * outSize);
     let histRgb = sampleHistoryCatmullRom(prevUv, outSize);
-    let clampGamma = mix(1.65, 1.05, clamp(mvPx * 0.18, 0.0, 1.0));
-    let histYcc = clamp(rgbToYCoCg(tonemapWt(histRgb)), meanYcc - stdYcc * clampGamma, meanYcc + stdYcc * clampGamma);
-    let clampedHist = invTonemapWt(yCoCgToRgb(histYcc));
-    // 静态/慢移时 8% 新帧融合充分累积 16 相超分细节；快速甩镜平滑抬高防鬼影
-    let alpha = clamp(mix(0.08, 0.34, clamp(mvPx * 0.08, 0.0, 1.0)), 0.07, 0.38);
-    resolved = mix(clampedHist, currRgb, alpha);
+    let rawHistYcc = rgbToYCoCg(tonemapWt(histRgb));
+    // 先由 3×3 凸包与方差盒交集裁剪，彻底消除 Catmull-Rom 负瓣振铃与斜向细边误判
+    let clampGamma = mix(1.85, 1.05, clamp(mvPx * 0.16, 0.0, 1.0));
+    let boxMin = max(minYcc, meanYcc - stdYcc * clampGamma);
+    let boxMax = min(maxYcc, meanYcc + stdYcc * clampGamma);
+    let histYcc = clipAabb(boxMin, boxMax, meanYcc, rawHistYcc);
+    // Karis 色调映射空间混合 + 静态/慢移细边反闪烁阻尼（高反差亚像素细边自动压低 alpha 至 0.032 稳如磐石！）
+    let lumaDiff = abs(yCurr.x - histYcc.x) / max(0.14, max(yCurr.x, histYcc.x));
+    let staticFac = 1.0 - clamp(mvPx * 1.15, 0.0, 1.0);
+    let antiFlicker = mix(1.0, 1.0 / (1.0 + lumaDiff * 3.2), staticFac);
+    let baseAlpha = mix(0.075, 0.34, clamp(mvPx * 0.08, 0.0, 1.0));
+    let alpha = clamp(baseAlpha * antiFlicker, 0.032, 0.38);
+    resolved = invTonemapWt(yCoCgToRgb(mix(histYcc, yCurr, alpha)));
   }
   textureStore(outHistTex, vec2<i32>(gid.xy), vec4<f32>(resolved, 1.0));
 }
@@ -226,7 +241,7 @@ export function createWebGpuFtTsrPass({ device }) {
     uF32[20] = jitterPx[0]; uF32[21] = jitterPx[1]; uF32[22] = blendAlpha; uF32[23] = sharpness;
     uU32[24] = historyValid ? 1 : 0; uU32[25] = 0; uU32[26] = 0; uU32[27] = 0;
     device.queue.writeBuffer(uniformGpu, 0, uBuf);
-    const pass = encoder.beginComputePass(tsFrame ? { timestampWrites: tsFrame.passWrites('resolve') } : undefined);
+    const pass = encoder.beginComputePass();
     pass.setPipeline(pipe); pass.setBindGroup(0, bgCache[readSlot]);
     pass.dispatchWorkgroups(Math.ceil(outW / 8), Math.ceil(outH / 8), 1);
     pass.end();

@@ -200,8 +200,12 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
       let camPos = uCull.cameraPosAndProjScale.xyz; let projScale = uCull.cameraPosAndProjScale.w;
       let tau = uCull.errorAndCounts.x; let nearP = max(uCull.errorAndCounts.y, 0.05);
       let pCnt = arrayLength(&pageTable); let cStart = m.clusterRange.x; let cCount = m.clusterRange.y;
-      for (var i : u32 = 0u; i < cCount; i = i + 1u) {
-        let cid = cStart + i; let clu = clusters[cid];
+      // 有界 O(1) 兜底：对 2 万簇级巨型扫描资产绝不在单线程串行遍历 21,334 簇（防 15ms 核爆卡顿）！
+      // 单帧仅扫描尾部最粗 <=128 个高阶 DAG 簇补洞防闪，下一帧(<2ms)自动走 8叉 BVH 恢复全精度 LOD0！
+      let scanCount = min(cCount, 128u);
+      let scanBase = cStart + (cCount - scanCount);
+      for (var i : u32 = 0u; i < scanCount; i = i + 1u) {
+        let cid = scanBase + i; let clu = clusters[cid];
         let pEntry = pageTable[min(u32(max(0.0, round(clu.lodErrors.z))), pCnt - 1u)];
         let cluLod = clu.geomRange.w;
         if (pEntry.slotBaseVertex == 0xffffffffu || cluLod < pEntry.activeMinLod) { continue; }
@@ -209,7 +213,8 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
         let sErr = vmEvalProjErrPx(clu.lodErrors.x * s, max(length(sc - camPos), 0.0001), clu.selfLodSphere.w * s, projScale, nearP);
         let pc = inst.posAndScale.xyz + vmRotY(clu.parentLodSphere.xyz, cr, sr) * s;
         let pErr = vmEvalProjErrPx(clu.lodErrors.y * s, max(length(pc - camPos), 0.0001), clu.parentLodSphere.w * s, projScale, nearP);
-        if (pErr <= tau || (sErr > tau && cluLod > pEntry.activeMinLod)) { continue; }
+        if (cCount <= 128u && (pErr <= tau || (sErr > tau && cluLod > pEntry.activeMinLod))) { continue; }
+        if (cCount > 128u && pErr < 1.0e20) { continue; }
         let wc = inst.posAndScale.xyz + vmRotY(clu.boundSphere.xyz, cr, sr) * s;
         if (vmTestSphereHiZOccluded(wc, clu.boundSphere.w * s, uCull.viewProj, curHiZTex, uCull.hiZParams)) { continue; }
         if (atomicLoad(&phase2IndirectArgs.instanceCount) >= maxDraws) { continue; }

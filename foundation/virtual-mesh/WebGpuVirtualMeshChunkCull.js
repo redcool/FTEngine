@@ -261,8 +261,8 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(num_workgroups) numWg 
       }
     }
 
-    // 显式与程序化 3D 实例统一接入 Two-Phase Hi-Z 恢复（被 prevHiZ 剔除仍入 Phase 2 候选池，0 单帧闪洞！）
-    if (vmTestSphereHiZOccluded(wc, wr, uCull.prevViewProj, prevHiZTex, uCull.hiZParams)) {
+    // 显式与程序化 3D 实例统一接入 Two-Phase Hi-Z 恢复（3% 保守球裕量防止 FT-TSR 亚像素抖动误剔边缘实例！）
+    if (vmTestSphereHiZOccluded(wc, wr * 1.03, uCull.prevViewProj, prevHiZTex, uCull.hiZParams)) {
       atomicAdd(&cullFb.instHiZCulled, 1u);
       let oSlot = atomicAdd(&cullFb.occlCount, 1u);
       if (oSlot < maxOccl) {

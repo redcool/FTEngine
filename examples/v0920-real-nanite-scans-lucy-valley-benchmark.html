@@ -496,7 +496,10 @@
       const remappedInsts = built.instances.map((it) => ({ ...it, assetIndex: remap.get(it.assetIndex) }));
 
       const isOriginalCanyon = curSceneKey === 'ue5_canyon_original';
-      const impDistByScene = curSceneKey === 'lucy_forest' ? 520 : (curSceneKey === 'dragon_gallery' ? 720 : 1200);
+      const targetTrisNum = SCALE_MAP[curScaleKey] ?? 0;
+      const baseImpDist = curSceneKey === 'lucy_forest' ? 520 : (curSceneKey === 'dragon_gallery' ? 720 : 1200);
+      // 38B/100B 超大陆外圈开启时，将远景广告牌阈值收敛到 580m，避免越过峡谷边缘时 6000+ 外圈高模瞬间涌入 SW 管线！
+      const impDistByScene = targetTrisNum >= 1e9 ? Math.min(baseImpDist, 580) : baseImpDist;
       const res = await createWebGpuVirtualMeshRenderer({
         canvas: gpuCanvas,
         ftvmBuffers: ftvmSubset,
@@ -623,17 +626,30 @@
       $('btn-orbit').textContent = autoOrbit ? '暂停巡航' : '恢复巡航';
     });
     function setCamPreset(name) {
-      if (name === 'close') {
-        camState = curSceneKey === 'lucy_forest'
-          ? { target: [0, 11.5, -28], dist: 7.2, yaw: 0.15, pitch: 0.08 }
-          : { target: [-14, 5.5, -24], dist: 8.5, yaw: 0.35, pitch: 0.14 };
-      } else if (name === 'high') {
-        camState = { target: [0, 0, -60], dist: 460, yaw: 0.28, pitch: 0.92 };
-      } else {
-        camState = curSceneKey === 'lucy_forest'
-          ? { target: [0, 7, -28], dist: 46, yaw: 0.08, pitch: 0.14 }
-          : { ...PRESETS.eye };
-      }
+      const SCENE_PRESETS = {
+        ue5_canyon_original: {
+          eye:   { target: [-4, 9.5, -88], dist: 42, yaw: 0.03, pitch: 0.17 },
+          close: { target: [-4.2, 6.8, -86], dist: 14.5, yaw: -0.22, pitch: 0.09 },
+          high:  { target: [-4, 0, -80], dist: 340, yaw: 0.28, pitch: 0.88 },
+        },
+        lucy_forest: {
+          eye:   { target: [0, 6.5, -28], dist: 54, yaw: 0.02, pitch: 0.12 },
+          close: { target: [0, 11.5, -28], dist: 7.2, yaw: 0.15, pitch: 0.08 },
+          high:  { target: [0, 0, -28], dist: 380, yaw: 0.28, pitch: 0.90 },
+        },
+        dragon_gallery: {
+          eye:   { target: [0, 4.5, -18], dist: 28, yaw: 0.10, pitch: 0.16 },
+          close: { target: [-22, 4.2, -18], dist: 7.5, yaw: 0.30, pitch: 0.12 },
+          high:  { target: [0, 0, -30], dist: 320, yaw: 0.25, pitch: 0.88 },
+        },
+        ue5_canyon: {
+          eye:   { target: [0, 8, -32], dist: 42, yaw: 0.12, pitch: 0.16 },
+          close: { target: [-14, 5.5, -24], dist: 8.5, yaw: 0.35, pitch: 0.14 },
+          high:  { target: [0, 0, -60], dist: 460, yaw: 0.28, pitch: 0.92 },
+        },
+      };
+      const bank = SCENE_PRESETS[curSceneKey] || SCENE_PRESETS.ue5_canyon;
+      camState = { ...(bank[name] || bank.eye) };
       autoOrbit = false;
       $('btn-orbit').textContent = '恢复巡航';
       for (const [k, id] of [['eye','btn-cam-eye'],['close','btn-cam-close'],['high','btn-cam-high']]) {
@@ -730,6 +746,7 @@
       },
       setForceResolution(w, h) { renderScaleForce = w && h ? [w, h] : null; syncCanvasSize(); resetFpsWindow(); },
       setAutoOrbit(v) { autoOrbit = Boolean(v); },
+      setPassEnabled(name, flag) { return vmRenderer?.setPassEnabled?.(name, flag); },
       getSnapshot: () => latestSnap,
     };
   </script>

@@ -217,7 +217,8 @@ export function buildVirtualMeshDagToFtvm({ positions, indices, uvs = null, page
       }
       let groupSphere = mergeBoundingSpheres(spList[bestA], spList[bestB]);
       for (let i = 0; i < spList.length; i += 1) groupSphere = mergeBoundingSpheres(groupSphere, spList[i]);
-      const groupErr = hasUv ? Math.max(maxChildErr + 1e-4, [0, 0.045, 0.11, 0.24, 0.48, 0.88, 1.45, 2.00, 2.80, 3.80][Math.min(nextLod, 9)]) : Math.max(maxChildErr + 1e-4, maxChildErr + Math.max(rootB.sphere[3] * 0.0018 * Math.pow(1.9, nextLod - 1), Math.min(rootB.sphere[3] * 0.0075 * Math.pow(1.95, nextLod - 1), simp.geometricError)));
+      const localFloor = Math.max(1e-4, groupSphere[3] * 0.0008);
+      const groupErr = hasUv ? Math.max(maxChildErr + 1e-4, [0, 0.045, 0.11, 0.24, 0.48, 0.88, 1.45, 2.00, 2.80, 3.80][Math.min(nextLod, 9)]) : Math.max(maxChildErr + 1e-4, maxChildErr + Math.max(localFloor, simp.geometricError));
       for (const ci of slice) { allClusters[ci].parentErr = groupErr; allClusters[ci].parentLodSphere = groupSphere; }
       const parents = partitionClustersAdjacency(simp.positions, simp.normals, simp.indices, nextLod, groupId, groupErr, rmn, rinv, simp.uvs);
       for (const p of parents) { p.selfLodSphere = groupSphere; p.parentLodSphere = groupSphere; }
