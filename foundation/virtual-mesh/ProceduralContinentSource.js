@@ -28,7 +28,13 @@ fn expandProceduralContinentInstance(ck : VmChunkMeta, localIdx : u32, meshLen :
   let matPick = (hBase >> 8u) % 7u;
   let baseMat = select(matPick, matPick + 1u, matPick >= 5u);
   let matId = select(baseMat, 5u, mid == 5u || mid == 10u);
-  return VmInstanceTrs(vec4<f32>(ck.boundSphere.x + lx, 0.0, ck.boundSphere.z + lz, sc), vec4<f32>(cos(ang), sin(ang), f32(mid), f32(matId)));
+  let halfAng = ang * 0.5;
+  return VmInstanceTrs(
+    vec4<f32>(ck.boundSphere.x + lx, 0.0, ck.boundSphere.z + lz, sc),
+    vec4<f32>(0.0, sin(halfAng), 0.0, cos(halfAng)),
+    vec4<f32>(sc, sc, sc, -1.0),
+    vec4<u32>(mid, matId, 0u, 0u)
+  );
 }
 `;
 

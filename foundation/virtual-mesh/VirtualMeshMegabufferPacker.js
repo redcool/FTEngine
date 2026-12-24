@@ -36,7 +36,7 @@ export function packMaterialsToFloat32(list) {
     out[o] = alb[0]; out[o + 1] = alb[1]; out[o + 2] = alb[2]; out[o + 3] = m.roughness ?? 0.75;
     out[o + 4] = m.metallic ?? 0.05; out[o + 5] = m.ao ?? 0.85; out[o + 6] = m.emissiveStr ?? 0; out[o + 7] = m.pattern ?? 0;
     out[o + 8] = em[0]; out[o + 9] = em[1]; out[o + 10] = em[2]; out[o + 11] = m.detailScale ?? 0.35;
-    out[o + 12] = m.rimFactor ?? 0.15; out[o + 13] = m.dust ?? 0.22; out[o + 14] = 0; out[o + 15] = 0;
+    out[o + 12] = m.rimFactor ?? 0.15; out[o + 13] = m.dust ?? 0.22; out[o + 14] = m.bumpStr ?? 0; out[o + 15] = m.alphaCutoff ?? 0;
   }
   return out;
 }
@@ -85,9 +85,10 @@ export function packFtvmAssetsToGpuMegabuffer(ftvmBuffers) {
       if (cy - cr < minY) minY = cy - cr; if (cy + cr > maxY) maxY = cy + cr;
       if (cz - cr < minZ) minZ = cz - cr; if (cz + cr > maxZ) maxZ = cz + cr;
       const pEntry = pageTable[clusterMetaU32[o + 12]];
+      const triCnt = clusterMetaU32[o + 15] & 0xffff;
       const dec = decodeClusterFromPageBytes(
         raw.subarray(pEntry.byteOffset, pEntry.byteOffset + pEntry.byteLength),
-        clusterMetaU32[o + 13], clusterMetaU32[o + 14], clusterMetaU32[o + 15], header.attrFlags
+        clusterMetaU32[o + 13], clusterMetaU32[o + 14], triCnt, header.attrFlags
       );
       allClusters.push({
         sphere: [cx, cy, cz, cr],

@@ -76,6 +76,7 @@ export function createWebGpuVirtualMeshCsm({
   verticesGpu,
   indicesGpu,
   pageTableGpu,
+  boneTexView,
   dummyHiZView,
   maxTaskTiles = 262144,
   maxShadowDraws = 1048576,
@@ -147,7 +148,7 @@ export function createWebGpuVirtualMeshCsm({
         { binding: 0, resource: { buffer: vu } }, { binding: 1, resource: { buffer: clustersGpu } },
         { binding: 2, resource: { buffer: instancesGpu } }, { binding: 3, resource: { buffer: shadowDrawsGpu } },
         { binding: 4, resource: { buffer: verticesGpu } }, { binding: 5, resource: { buffer: indicesGpu } },
-        { binding: 6, resource: { buffer: pageTableGpu } },
+        { binding: 6, resource: { buffer: pageTableGpu } }, { binding: 7, resource: boneTexView },
       ],
     }));
   }
@@ -238,6 +239,13 @@ export function createWebGpuVirtualMeshCsm({
   }
 
   function setTimeSlicingEnabled(v) { timeSlicingOn = Boolean(v); }
+  function setSplits(s3) {
+    if (Array.isArray(s3) && s3.length >= 3) {
+      curSplits[0] = Math.max(8, Number(s3[0]) || 52);
+      curSplits[1] = Math.max(curSplits[0] + 10, Number(s3[1]) || 165);
+      curSplits[2] = Math.max(curSplits[1] + 20, Number(s3[2]) || 440);
+    }
+  }
   function dispose() {
     if (disposed) return;
     disposed = true;
@@ -247,7 +255,7 @@ export function createWebGpuVirtualMeshCsm({
 
   return {
     csmArrayView, shadowCmpSampler, shadowMapSize: safeSize, splits: curSplits,
-    renderCascades, setTimeSlicingEnabled,
+    renderCascades, setTimeSlicingEnabled, setSplits,
     get isTimeSlicingEnabled() { return timeSlicingOn; },
     get lastRenderedCascades() { return lastRenderedCascades; },
     dispose,

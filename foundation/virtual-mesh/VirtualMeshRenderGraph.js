@@ -121,8 +121,8 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
   renderGraph.addPass({
     name: 'l3_chunk_bvh_dag_cull', stage: VM_GRAPH_STAGES.L3_CULL,
     encode(enc, f) {
-      if (d.dynSlotCount > 0) enc.clearBuffer(d.instanceGpu, d.explicitInstCount * 32, 65536 * 32);
-      enc.clearBuffer(d.visibleDrawsGpu, d.maxVisDraws * 2 * 8, d.maxSwDraws * 8);
+      // 64B VmInstanceTrs 动态近景槽清零；彻底省去每帧 8.3MB visibleDrawsGpu SW 槽 clearBuffer（由 swDepth 按 swCount 自动截断零写！）
+      if (d.dynSlotCount > 0) enc.clearBuffer(d.instanceGpu, d.explicitInstCount * 64, 65536 * 64);
       d.clusterBvh.encodeResetRootQueue(enc);
       d.chunkCull.encodePasses(enc, f.boundHiZView, f.tsFrame);
       d.clusterBvh.encodeTraverse(enc, f.tsFrame);
@@ -159,6 +159,14 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
     },
   });
   renderGraph.addPass({
+    name: 'l5_ss_gtao_contact', stage: VM_GRAPH_STAGES.L4_SHADOW + 2,
+    encode(enc, f) {
+      f.ssAoContactView = d.gtaoPass
+        ? d.gtaoPass.encode(enc, { fullW: f.rtW, fullH: f.rtH, vp16: f.effVp, invVp16: f.invEffVp, camPos3: f.camPos3, sunDir3: f.curSunDir, hwDepthView: f.depthView, swDepthBuf: d.swRaster.getSwDepthBuffer() }, f.tsFrame)
+        : null;
+    },
+  });
+  renderGraph.addPass({
     name: 'l5_tile_pbr_resolve', stage: VM_GRAPH_STAGES.L5_RESOLVE,
     encode(enc, f) {
       f.uploadResolveUniforms(f.csmMats);
@@ -168,7 +176,8 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
         enc.copyBufferToBuffer(d.indirectArgsBGpu, 0, d.readbackGpu, d.offsets.HEADER_BYTES, 16);
         enc.copyBufferToBuffer(d.tileDispatchGpu, 0, d.readbackGpu, d.offsets.HEADER_BYTES + 16, 16);
       }
-      d.tileResolve.encode(enc, f.rtW, f.rtH, { hwVisView: f.visView, swVisBuf: d.swRaster.getSwVisBuffer(), hdrStorageView: d.hdrGammaBlit.getHdrView() }, f.tsFrame);
+      const aoView = f.ssAoContactView || d.gtaoPass?.getWhiteView();
+      d.tileResolve.encode(enc, f.rtW, f.rtH, { hwVisView: f.visView, swVisBuf: d.swRaster.getSwVisBuffer(), hdrStorageView: d.hdrGammaBlit.getHdrView(), ssAoContactView: aoView }, f.tsFrame);
     },
   });
   renderGraph.addPass({

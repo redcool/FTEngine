@@ -68,6 +68,7 @@ export {
   WGSL_VIRTUAL_MESH_HIZ_PHASE2_COMPUTE,
   WGSL_VIRTUAL_MESH_VISBUFFER_VERT,
   WGSL_VIRTUAL_MESH_VISBUFFER_FRAG,
+  WGSL_VIRTUAL_MESH_ALPHATEST_VIS,
   WGSL_VIRTUAL_MESH_RESOLVE_VERT,
   WGSL_VIRTUAL_MESH_RESOLVE_FRAG,
   WGSL_VIRTUAL_MESH_FT_PBR_RESOLVE_FRAG,
@@ -96,6 +97,7 @@ export {
 } from './ThreeVirtualMeshAdapter.js';
 
 export {
+  selectPreferredCompressedPbrFormat,
   generateDefaultWastelandPbrTextureArrayData,
   createWebGpuVirtualMeshPbrTextureArrays,
 } from './VirtualMeshPbrTextureArrayBuilder.js';
@@ -167,12 +169,30 @@ export {
 
 export {
   VM_FB_OFFSET,
+  VM_INSTANCE_STRIDE_BYTES,
+  VM_INSTANCE_STRIDE_F32,
+  packVmInstanceTrsInto,
   WGSL_VM_CULL_UNIFORMS_STRUCT,
   WGSL_VM_CORE_DATA_STRUCTS,
   WGSL_VM_FEEDBACK_STRUCT,
   WGSL_VM_MATH_AND_HIZ_FUNCS,
+  WGSL_VM_SKINNING_HELPER,
   WGSL_VM_DEBUG_PALETTES,
 } from './VmWgslCommon.js';
+
+export {
+  DEFAULT_MAX_SKIN_BONES,
+  DEFAULT_MAX_SKIN_FRAMES,
+  packBoneMatricesRow,
+  buildProceduralHumanoidSkinFrames,
+  createWebGpuVirtualMeshSkinning,
+} from './WebGpuVirtualMeshSkinning.js';
+
+export {
+  WGSL_VM_SS_GTAO_CONTACT_COMPUTE,
+  WGSL_VM_SS_GTAO_BLUR_COMPUTE,
+  createWebGpuScreenSpaceGtaoPass,
+} from './WebGpuScreenSpaceGtaoPass.js';
 
 export { createFrameBudgetGovernor } from './FrameBudgetGovernor.js';
 export { createRenderTargetGenerationPool } from './RenderTargetGenerationPool.js';

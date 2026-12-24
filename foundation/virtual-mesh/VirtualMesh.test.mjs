@@ -26,6 +26,20 @@ import {
   FTVM_ATTR_COLOR3,
   FTVM_ATTR_SKIN4,
   FTVM_ATTR_TANGENT,
+  FTVM_ATTR_MAT_SLOT,
+  VM_INSTANCE_STRIDE_BYTES,
+  VM_INSTANCE_STRIDE_F32,
+  packVmInstanceTrsInto,
+  WGSL_VM_SKINNING_HELPER,
+  WGSL_VIRTUAL_MESH_ALPHATEST_VIS,
+  packBoneMatricesRow,
+  buildProceduralHumanoidSkinFrames,
+  selectPreferredCompressedPbrFormat,
+  createWebGpuVirtualMeshPbrTextureArrays,
+  WGSL_VM_SS_GTAO_CONTACT_COMPUTE,
+  WGSL_VM_SS_GTAO_BLUR_COMPUTE,
+  createVirtualMeshRenderGraph,
+  VM_GRAPH_STAGES,
   computeExtendedAttrStride,
   encodeDagClustersToFtvm,
   parseFtvmHeaderAndTables,
@@ -76,6 +90,7 @@ import {
   WGSL_VIRTUAL_MESH_BVH8_TRAVERSE_COMPUTE,
 } from './index.js';
 import { runRustVirtualMeshBaker } from './bake-virtual-mesh.mjs';
+import { auditFtvmBinaryBuffer } from './fbx-to-ftvm-cli.mjs';
 
 function makeSphereLodMesh(segs, rings, radius = 0.65) {
   const pos = [], idx = [];
@@ -748,4 +763,207 @@ test('TC-VM-21: 游戏工业完整多顶点属性 (.ftvm v3: UV0~3 / Color0~3 / 
     assert.ok(wgsl.includes('extraAttr : vec4<u32>'), '全部管线 WGSL 必须对齐 48B VmPackedVertex.extraAttr');
   }
   assert.ok(WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE.includes('hasAuthoredUv') && WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE.includes('mode == 13u'));
+});
+
+test('TC-VM-22: glTF 2.0 嵌套节点世界矩阵递归 + 多材质 Primitive 按 subMatId 严格分簇隔离 + SW 零 clearBuffer', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-vm-tc22-'));
+  try {
+    // 构造带嵌套节点变换（父节点平移+旋转90°X+缩放2x，子节点再平移）+ 2 个不同 material primitive 的真实 glTF 2.0
+    const pA = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0]);
+    const pB = new Float32Array([4, 0, 0, 5, 0, 0, 4, 1, 0, 5, 1, 0]);
+    const idxA = new Uint16Array([0, 1, 2, 1, 3, 2]);
+    const idxB = new Uint16Array([0, 1, 2, 1, 3, 2]);
+    const chunks = [Buffer.from(pA.buffer), Buffer.from(pB.buffer), Buffer.from(idxA.buffer), Buffer.from(idxB.buffer)];
+    let off = 0;
+    const views = chunks.map((b) => { const v = { buffer: 0, byteOffset: off, byteLength: b.byteLength }; off += b.byteLength; return v; });
+    const binBuf = Buffer.concat(chunks);
+    const binPath = path.join(tmpDir, 'nested_multimat.bin');
+    fs.writeFileSync(binPath, binBuf);
+    const gltfPath = path.join(tmpDir, 'nested_multimat.gltf');
+    const outFtvm = path.join(tmpDir, 'nested_multimat.ftvm');
+    fs.writeFileSync(gltfPath, JSON.stringify({
+      asset: { version: '2.0' },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [
+        { name: 'ParentArmature', translation: [10, 0, 0], scale: [2, 2, 2], children: [1] },
+        { name: 'ChildMesh', translation: [0, 5, 0], mesh: 0 },
+      ],
+      materials: [{ name: 'MatBody' }, { name: 'MatArmor' }],
+      buffers: [{ uri: 'nested_multimat.bin', byteLength: binBuf.byteLength }],
+      bufferViews: views,
+      accessors: [
+        { bufferView: 0, componentType: 5126, count: 4, type: 'VEC3' },
+        { bufferView: 1, componentType: 5126, count: 4, type: 'VEC3' },
+        { bufferView: 2, componentType: 5123, count: 6, type: 'SCALAR' },
+        { bufferView: 3, componentType: 5123, count: 6, type: 'SCALAR' },
+      ],
+      meshes: [{
+        primitives: [
+          { attributes: { POSITION: 0 }, indices: 2, material: 0 },
+          { attributes: { POSITION: 1 }, indices: 3, material: 1 },
+        ],
+      }],
+    }));
+    const rep = runRustVirtualMeshBaker({ mode: 'asset', inputPath: gltfPath, outputPath: outFtvm });
+    assert.equal(rep.ok, true);
+    const raw = fs.readFileSync(outFtvm);
+    const parsed = parseFtvmHeaderAndTables(raw);
+    assert.ok((parsed.header.attrFlags & FTVM_ATTR_MAT_SLOT) !== 0, '多材质资产必须置位 FTVM_ATTR_MAT_SLOT');
+    const subMats = new Set();
+    let maxX = -Infinity, minY = Infinity;
+    for (let c = 0; c < parsed.header.clusterCount; c += 1) {
+      const o = c * FTVM_CLUSTER_META_STRIDE;
+      const packedTri = parsed.clusterMetaU32[o + 15];
+      const triCnt = packedTri & 0xffff;
+      const subMat = (packedTri >>> 16) & 0xffff;
+      subMats.add(subMat);
+      const pEntry = parsed.pageTable[parsed.clusterMetaU32[o + 12]];
+      const dec = decodeClusterFromPageBytes(
+        raw.subarray(pEntry.byteOffset, pEntry.byteOffset + pEntry.byteLength),
+        parsed.clusterMetaU32[o + 13], parsed.clusterMetaU32[o + 14], triCnt, parsed.header.attrFlags
+      );
+      for (let i = 0; i < dec.positions.length; i += 3) {
+        if (dec.positions[i] > maxX) maxX = dec.positions[i];
+        if (dec.positions[i + 1] < minY) minY = dec.positions[i + 1];
+      }
+    }
+    assert.deepEqual([...subMats].sort((a, b) => a - b), [0, 1], '不同 material 的 primitive 必须分入独立 subMatId 簇');
+    // Parent translation (10,0,0) + scale 2 * (Child translation (0,5,0) + pB.x=5) => x=20, y=10
+    assert.ok(maxX >= 19.5 && maxX <= 20.5, `嵌套节点世界矩阵 X 应约为 20.0，实际 ${maxX}`);
+    assert.ok(minY >= 9.5 && minY <= 10.5, `嵌套节点世界矩阵 Y 应约为 10.0，实际 ${minY}`);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+  // 校验 SW 软光栅已绑定 swDisp 并按 activeSwCount 自动零写，彻底消除每帧 8.3MB clearBuffer
+  assert.ok(WGSL_SW_RASTER_DEPTH_COMPUTE.includes('swDisp : SwDispatchRead') && WGSL_SW_RASTER_DEPTH_COMPUTE.includes('activeSwCount'));
+});
+
+test('TC-VM-23: 64B VmInstanceTrs(全3D四元数+非均匀缩放+animRow) + Skin4 boneTex 蒙皮 + AlphaTest Cutout 契约', () => {
+  assert.equal(VM_INSTANCE_STRIDE_BYTES, 64);
+  assert.equal(VM_INSTANCE_STRIDE_F32, 16);
+  const buf = new ArrayBuffer(VM_INSTANCE_STRIDE_BYTES * 2);
+  const f32 = new Float32Array(buf), u32 = new Uint32Array(buf);
+  packVmInstanceTrsInto({ x: 1, y: 2, z: 3, rotation: [0.5, 0.25, -0.3], scale: [2.0, 0.5, 1.5], animRow: 12, materialId: 4 }, 7, 0, f32, u32, 0);
+  packVmInstanceTrsInto({ x: -4, y: 0, z: 8, rotY: Math.PI * 0.5, scale: 3.0 }, 2, 5, f32, u32, 1);
+  // Slot 0: 单位四元数模长=1，boundScale=max(2,0.5,1.5)=2，animRow=12，meshId=7，matId=4，flags bit0=1(animated)
+  const qLen0 = Math.hypot(f32[4], f32[5], f32[6], f32[7]);
+  assert.ok(Math.abs(qLen0 - 1) < 1e-5, `四元数必须归一化: ${qLen0}`);
+  assert.equal(f32[3], 2.0);
+  assert.deepEqual([f32[8], f32[9], f32[10], f32[11]], [2.0, 0.5, 1.5, 12]);
+  assert.equal(u32[12], 7); assert.equal(u32[13], 4); assert.equal(u32[14] & 1, 1);
+  // Slot 1: 向下兼容 rotY + 标量 scale，animRow=-1
+  assert.ok(Math.abs(f32[16 + 5] - Math.SQRT1_2) < 1e-5 && Math.abs(f32[16 + 7] - Math.SQRT1_2) < 1e-5);
+  assert.equal(f32[16 + 11], -1);
+  assert.equal(u32[16 + 13], 5);
+
+  // 校验 Skin4 骨骼纹理行打包与程序化 60 帧人体动画生成
+  const row = packBoneMatricesRow(null, 32);
+  assert.equal(row.length, 32 * 12);
+  assert.equal(row[0], 1); assert.equal(row[5], 1); assert.equal(row[10], 1);
+  const clip = buildProceduralHumanoidSkinFrames({ frameCount: 16, maxBones: 64 });
+  assert.equal(clip.frameCount, 16);
+  assert.equal(clip.data.length, 16 * 64 * 12);
+  // 第 4 帧（sin>0）相对静息单位矩阵必须产生非零脊椎/手臂摆动位移
+  const f4Off = 4 * 64 * 12;
+  let diffSum = 0;
+  for (let i = 0; i < 64 * 12; i += 1) diffSum += Math.abs(clip.data[f4Off + i] - (i % 12 === 0 || i % 12 === 5 || i % 12 === 10 ? 1 : 0));
+  assert.ok(diffSum > 0.5, `程序化骨骼动画帧必须有真实骨骼运动变化: diffSum=${diffSum}`);
+
+  // 校验全 4 几何阶段均含 vmSkinPosNorm + boneTex 且 AlphaTest VisBuffer 含 uniform-safe textureSample + discard
+  assert.ok(WGSL_VM_SKINNING_HELPER.includes('fn vmSkinPosNorm'));
+  for (const wgsl of [WGSL_VIRTUAL_MESH_VISBUFFER_VERT, WGSL_SW_RASTER_DEPTH_COMPUTE, WGSL_VIRTUAL_MESH_SHADOW_VERT, WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE]) {
+    assert.ok(wgsl.includes('vmSkinPosNorm(') && wgsl.includes('boneTex'), '四阶段几何着色器必须统一支持 Skin4 GPU 蒙皮');
+  }
+  assert.ok(WGSL_VIRTUAL_MESH_ALPHATEST_VIS.includes('alphaCutoff') && WGSL_VIRTUAL_MESH_ALPHATEST_VIS.includes('discard;'));
+});
+
+test('TC-VM-24: KTX2 BC7/ASTC 硬件压缩 Texture2DArray 自动探测与无缝 RGBA8 回退', () => {
+  const mkMockDev = (feats) => {
+    const createdTex = [];
+    const writes = [];
+    return {
+      features: new Set(feats),
+      createdTex,
+      writes,
+      createTexture(desc) {
+        createdTex.push(desc);
+        return { createView: () => ({ desc }), destroy() {} };
+      },
+      createSampler: () => ({}),
+      queue: {
+        writeTexture(dst, data, layout, size) { writes.push({ dst, byteLength: data.byteLength, layout, size }); },
+      },
+    };
+  };
+  const bcDev = mkMockDev(['texture-compression-bc']);
+  assert.equal(selectPreferredCompressedPbrFormat(bcDev), 'bc7-rgba-unorm');
+  const astcDev = mkMockDev(['texture-compression-astc']);
+  assert.equal(selectPreferredCompressedPbrFormat(astcDev), 'astc-4x4-unorm');
+  const plainDev = mkMockDev([]);
+  assert.equal(selectPreferredCompressedPbrFormat(plainDev), 'rgba8unorm');
+
+  // 32x32 BC7 单层 = (32/4)*(32/4)*16 = 1024B（压缩率 4:1 vs RGBA8 4096B）
+  const bc7Block = new Uint8Array(1024);
+  const resBc = createWebGpuVirtualMeshPbrTextureArrays(bcDev, {
+    size: 32, layerCount: 2,
+    customTextures: {
+      compressedFormat: 'bc7-rgba-unorm', size: 32,
+      compressedLayers: [
+        { albedoMips: [bc7Block], ormMips: [bc7Block], normalMips: [bc7Block] },
+        { albedoMips: [bc7Block], ormMips: [bc7Block], normalMips: [bc7Block] },
+      ],
+    },
+  });
+  assert.equal(resBc.compressed, true);
+  assert.equal(resBc.format, 'bc7-rgba-unorm');
+  assert.equal(resBc.vramCompressionRatio, 4);
+  assert.equal(bcDev.createdTex[0].format, 'bc7-rgba-unorm');
+  assert.equal(bcDev.writes[0].layout.bytesPerRow, 128);
+
+  // 不支持 BC7 的设备自动无感回退至 RGBA8
+  const resFb = createWebGpuVirtualMeshPbrTextureArrays(plainDev, {
+    size: 32, layerCount: 2,
+    customTextures: { compressedFormat: 'bc7-rgba-unorm', size: 32, compressedLayers: [{ albedoMips: [bc7Block], ormMips: [bc7Block], normalMips: [bc7Block] }] },
+  });
+  assert.equal(resFb.compressed, false);
+  assert.equal(resFb.format, 'rgba8unorm');
+  assert.equal(plainDev.createdTex[0].format, 'rgba8unorm');
+
+  // 校验 fbx-to-ftvm-cli 自动化体检工具（水密闭合四面体 0 开放边 + Skin4 权重归一化）
+  const tetFtvm = encodeDagClustersToFtvm({
+    clusters: [{
+      lod: 0, groupId: 1, selfErr: 0, parentErr: 1e30,
+      aabbMin: [0, 0, 0], aabbMax: [1, 0.816, 0.866],
+      sphere: [0.5, 0.4, 0.4, 0.9], selfLodSphere: [0.5, 0.4, 0.4, 0.9], parentLodSphere: [0.5, 0.4, 0.4, 0.9],
+      cone: [0, 1, 0, 1],
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0.5, 0, 0.866, 0.5, 0.816, 0.289]),
+      normals: new Float32Array([0, -1, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0]),
+      uvs: new Float32Array([0, 0, 0.5, 0, 0.25, 0.5, 0.25, 0.25]),
+      blendIndices: new Uint8Array([0, 1, 0, 0, 1, 2, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0]),
+      blendWeights: new Uint8Array([200, 55, 0, 0, 128, 127, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0]),
+      indices: [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3],
+    }],
+    groupCount: 1, maxLodLevel: 0, totalLod0Tris: 4, rootSphere: [0.5, 0.4, 0.4, 0.9],
+  });
+  const aud = auditFtvmBinaryBuffer(tetFtvm);
+  assert.equal(aud.passed, true);
+  assert.equal(aud.lods[0].open3dEdges, 0);
+  assert.equal(aud.skin4.invalidVerts, 0);
+});
+
+test('TC-VM-25: 半分辨率 GTAO + 4-Step 屏幕空间接触阴影 Compute 契约与 RenderGraph 编排顺序', () => {
+  assert.ok(WGSL_VM_SS_GTAO_CONTACT_COMPUTE.includes('hwDepthTex') && WGSL_VM_SS_GTAO_CONTACT_COMPUTE.includes('swDepthBuf'));
+  assert.ok(WGSL_VM_SS_GTAO_CONTACT_COMPUTE.includes('contactShadow'));
+  assert.ok(WGSL_VM_SS_GTAO_BLUR_COMPUTE.includes('blurOutTex'));
+  assert.ok(WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE.includes('ssAoContactTex') && WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE.includes('ssAoContact'));
+
+  // 验证 RenderGraph 中 l5_ss_gtao_contact 严格位于 L4_SHADOW 之后、L5_RESOLVE 之前
+  const g = createVirtualMeshRenderGraph();
+  const order = [];
+  g.addPass({ name: 'p_resolve', stage: VM_GRAPH_STAGES.L5_RESOLVE, encode: () => order.push('resolve') });
+  g.addPass({ name: 'p_gtao', stage: VM_GRAPH_STAGES.L4_SHADOW + 2, encode: () => order.push('gtao') });
+  g.addPass({ name: 'p_shadow', stage: VM_GRAPH_STAGES.L4_SHADOW, encode: () => order.push('shadow') });
+  g.execute({}, {});
+  assert.deepEqual(order, ['shadow', 'gtao', 'resolve']);
 });

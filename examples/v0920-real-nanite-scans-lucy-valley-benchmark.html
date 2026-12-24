@@ -165,6 +165,8 @@
         <button id="btn-cam-eye" class="active">眼平漫游</button>
         <button id="btn-cam-close">微距细节 3m</button>
         <button id="btn-cam-high">450m 俯瞰</button>
+        <button id="btn-gtao" class="active">GTAO+接触影: 开</button>
+        <button id="btn-skin" class="active">骨骼蒙皮: 开</button>
         <button id="btn-fg">FrameGen ×2: 关</button>
         <button id="btn-hiz" class="active">Hi-Z: 开</button>
         <button id="btn-orbit">暂停巡航</button>
@@ -458,18 +460,21 @@
       }
 
       if (sceneKey === 'jackie_showcase') {
-        // Mixamo Jackie 原厂 FBX -> glTF -> .ftvm 角色真源考场（正面/背面特写 + 多距离 LOD 队列 + 广场地基）
+        // Mixamo Jackie 原厂 FBX -> glTF -> .ftvm 角色真源考场（Skin4 实时骨骼动画 + 3D四元数/非均匀缩放侧岩 + 紧致CSM + GTAO接触阴影）
         out.push({ assetIndex: 9,  materialId: 7,  x: 0, y: 0.0, z: -12, rotY: 0, scale: 1.0 });
-        // 中央主特写：正面 + 背面并排偏右，避开左侧 HUD 面板，零切换同时核验正反面原厂 UV 与法线！
-        out.push({ assetIndex: 11, materialId: 10, x: 0.2, y: 0.12, z: -6.0, rotY: 0.0, scale: 2.2 });
-        out.push({ assetIndex: 11, materialId: 10, x: 3.1, y: 0.12, z: -6.0, rotY: Math.PI, scale: 2.2 });
-        // 两侧与后排多距离 LOD 实测阵列
+        // 广场两侧 3D 任意倾斜旋转 + 非均匀缩放摄影测量巨岩（稳稳嵌合鹅卵石地面 0 悬空，直验 64B VmInstanceTrs 四元数+非均匀缩放）
+        out.push({ assetIndex: 7, materialId: 1, x: -5.6, y: -0.32, z: -7.5, rotation: [0.22, 0.75, -0.18], scale: [0.58, 0.34, 0.48] });
+        out.push({ assetIndex: 7, materialId: 2, x:  6.4, y: -0.45, z: -8.2, rotation: [-0.20, -1.10, 0.24], scale: [0.42, 0.62, 0.38] });
+        // 中央主特写：正面 + 背面并排偏右，避开左侧 HUD 面板，实时 Skin4 骨骼动画 + 动态阴影！
+        out.push({ assetIndex: 11, materialId: 10, x: 0.2, y: 0.12, z: -6.0, rotY: 0.0, scale: 2.2, animRow: 1 });
+        out.push({ assetIndex: 11, materialId: 10, x: 3.1, y: 0.12, z: -6.0, rotY: Math.PI, scale: 2.2, animRow: 16 });
+        // 两侧与后排多距离 LOD 实测阵列（交错动画相位）
         for (let i = 0; i < 6; i += 1) {
           const z = -14 - i * 11;
-          out.push({ assetIndex: 11, materialId: 10, x: -4.5, y: 0.12, z, rotY: 0.25, scale: 2.2 });
-          out.push({ assetIndex: 11, materialId: 10, x:  4.5, y: 0.12, z, rotY: -0.25, scale: 2.2 });
+          out.push({ assetIndex: 11, materialId: 10, x: -4.5, y: 0.12, z, rotY: 0.25, scale: 2.2, animRow: 1 + ((i * 9) % 60) });
+          out.push({ assetIndex: 11, materialId: 10, x:  4.5, y: 0.12, z, rotY: -0.25, scale: 2.2, animRow: 1 + ((i * 9 + 25) % 60) });
         }
-        const usedIds = [9, 11];
+        const usedIds = [7, 9, 11];
         return { assetIndices: usedIds, instances: out, uniqueTris: usedIds.reduce((s, id) => s + ASSET_CATALOG[id].tris, 0) };
       }
 
@@ -586,9 +591,13 @@
     let curBlitAa = resolveTsrAndAa(curTsrUi).aa;
     let frameGenOn = params.get('fg') === '1';
     let hiZOn = params.get('hiz') !== '0';
+    let gtaoOn = params.get('gtao') !== '0';
+    let skinAnimOn = params.get('skin') !== '0';
     let autoOrbit = params.get('orbit') !== '0';
     let curErrPx = Number(params.get('tau') || 1.0);
     let activeUniqueTris = 0;
+    let activeSkinnedMeshIdx = -1;
+    let skinAnimTime = 0, lastSkinFrameTick = -1;
 
     $('sel-scene').value = curSceneKey;
     $('sel-scale').value = curScaleKey;
@@ -632,9 +641,16 @@
       activeUniqueTris = built.uniqueTris;
       const ftvmSubset = built.assetIndices.map((idx) => ftvmCache[idx]);
       const remap = new Map(built.assetIndices.map((origIdx, localIdx) => [origIdx, localIdx]));
-      const remappedInsts = built.instances.map((it) => ({ ...it, assetIndex: remap.get(it.assetIndex) }));
+      activeSkinnedMeshIdx = remap.has(11) ? remap.get(11) : -1;
+      lastSkinFrameTick = -1;
+      const remappedInsts = built.instances.map((it) => ({
+        ...it,
+        assetIndex: remap.get(it.assetIndex),
+        animRow: (it.assetIndex === 11 && !skinAnimOn) ? -1 : it.animRow,
+      }));
 
       const isOriginalCanyon = curSceneKey === 'ue5_canyon_original';
+      const isJackieScene = curSceneKey === 'jackie_showcase';
       const targetTrisNum = SCALE_MAP[curScaleKey] ?? 0;
       const baseImpDist = curSceneKey === 'lucy_forest' ? 520 : (curSceneKey === 'dragon_gallery' ? 720 : 1200);
       // 38B/100B 超大陆外圈开启时，将远景广告牌阈值收敛到 580m，避免越过峡谷边缘时 6000+ 外圈高模瞬间涌入 SW 管线！
@@ -650,8 +666,10 @@
         streamingMode: 'auto',
         createHiZPyramid: createWebGpuHiZPyramid,
         enableHiZ: hiZOn,
+        enableGtao: gtaoOn,
         enableCsm: true,
         csmTimeSlicing: true,
+        csmSplits: isJackieScene ? [18, 64, 240] : [52, 165, 440],
         shadowFilterMode: 'power3',
         csmShadowMapSize: 1024,
         sunDirection: isOriginalCanyon ? [0.76, 0.36, 0.54] : [0.56, 0.68, 0.42],
@@ -735,6 +753,23 @@
       $('hud').classList.toggle('collapsed');
       $('btn-collapse').textContent = $('hud').classList.contains('collapsed') ? '展开' : '收起';
     });
+    $('btn-gtao').classList.toggle('active', gtaoOn);
+    $('btn-gtao').textContent = `GTAO+接触影: ${gtaoOn ? '开' : '关'}`;
+    $('btn-gtao').addEventListener('click', () => {
+      gtaoOn = !gtaoOn;
+      vmRenderer?.setGtaoEnabled(gtaoOn);
+      $('btn-gtao').classList.toggle('active', gtaoOn);
+      $('btn-gtao').textContent = `GTAO+接触影: ${gtaoOn ? '开' : '关'}`;
+    });
+    $('btn-skin').classList.toggle('active', skinAnimOn);
+    $('btn-skin').textContent = `骨骼蒙皮: ${skinAnimOn ? '开' : '关'}`;
+    $('btn-skin').addEventListener('click', () => {
+      skinAnimOn = !skinAnimOn;
+      lastSkinFrameTick = -1;
+      if (!skinAnimOn && activeSkinnedMeshIdx >= 0) vmRenderer?.updateExplicitAnimRows(-1);
+      $('btn-skin').classList.toggle('active', skinAnimOn);
+      $('btn-skin').textContent = `骨骼蒙皮: ${skinAnimOn ? '开' : '关'}`;
+    });
     $('btn-fg').addEventListener('click', () => {
       frameGenOn = !frameGenOn;
       vmRenderer?.setFrameGenEnabled(frameGenOn);
@@ -802,6 +837,14 @@
         const now = performance.now();
         const dt = Math.min(0.02, Math.max(0.0001, (now - prevT) * 0.001));
         prevT = now;
+        if (skinAnimOn && activeSkinnedMeshIdx >= 0) {
+          skinAnimTime += dt;
+          const tick = Math.floor(skinAnimTime * 30) % 60;
+          if (tick !== lastSkinFrameTick) {
+            lastSkinFrameTick = tick;
+            vmRenderer.updateExplicitAnimRows((idx, meshId) => (meshId === activeSkinnedMeshIdx ? (1 + ((tick + idx * 7) % 60)) : -1));
+          }
+        }
         applyCamera(dt);
         const projScale = (gpuCanvas.height * 0.5) / Math.tan((camera.fov * Math.PI) / 360);
         const sub = vmRenderer.renderFrame({
@@ -887,6 +930,21 @@
         $('btn-fg').classList.toggle('active', frameGenOn);
         $('btn-fg').textContent = `FrameGen ×2: ${frameGenOn ? '开' : '关'}`;
         resetFpsWindow();
+      },
+      setGtaoEnabled(v) {
+        gtaoOn = Boolean(v); vmRenderer?.setGtaoEnabled(gtaoOn);
+        $('btn-gtao').classList.toggle('active', gtaoOn);
+        $('btn-gtao').textContent = `GTAO+接触影: ${gtaoOn ? '开' : '关'}`;
+      },
+      setSkinAnimEnabled(v) {
+        skinAnimOn = Boolean(v); lastSkinFrameTick = -1;
+        if (!skinAnimOn && activeSkinnedMeshIdx >= 0) vmRenderer?.updateExplicitAnimRows(-1);
+        $('btn-skin').classList.toggle('active', skinAnimOn);
+        $('btn-skin').textContent = `骨骼蒙皮: ${skinAnimOn ? '开' : '关'}`;
+      },
+      setSkinFrameRow(row) {
+        skinAnimOn = false;
+        if (activeSkinnedMeshIdx >= 0) vmRenderer?.updateExplicitAnimRows((idx, meshId) => (meshId === activeSkinnedMeshIdx ? row : -1));
       },
       setForceResolution(w, h) { renderScaleForce = w && h ? [w, h] : null; syncCanvasSize(); resetFpsWindow(); },
       setAutoOrbit(v) { autoOrbit = Boolean(v); flyCam.setAutoOrbit(autoOrbit); },

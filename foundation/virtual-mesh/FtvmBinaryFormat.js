@@ -392,7 +392,7 @@ export function extractLodMeshFromFtvm(ftvmBuffer, lodLevel = 0) {
     const pEntry = pageTable[pid];
     const dec = decodeClusterFromPageBytes(
       bytes.subarray(pEntry.byteOffset, pEntry.byteOffset + pEntry.byteLength),
-      clusterMetaU32[o + 13], clusterMetaU32[o + 14], clusterMetaU32[o + 15], header.attrFlags
+      clusterMetaU32[o + 13], clusterMetaU32[o + 14], clusterMetaU32[o + 15] & 0xffff, header.attrFlags
     );
     decList.push({ cid: c, dec });
     totalVerts += dec.positions.length / 3;

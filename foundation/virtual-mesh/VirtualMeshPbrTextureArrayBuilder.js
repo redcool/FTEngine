@@ -213,11 +213,21 @@ export function generateDefaultWastelandPbrTextureArrayData({ size = 256, layerC
   return { size: s, layerCount, mipLevels, layers };
 }
 
-/** 将默认或外部传入的 PBR 纹理数组上传为 WebGPU texture_2d_array + 各向异性三线性采样器。 */
+/** 查询当前 WebGPU Device 支持的硬件压缩纹理数组格式（BC7 优先于 ASTC 4×4，无硬件扩展自动回退 rgba8unorm）。 */
+export function selectPreferredCompressedPbrFormat(device) {
+  const feats = device?.features;
+  if (feats?.has?.('texture-compression-bc')) return 'bc7-rgba-unorm';
+  if (feats?.has?.('texture-compression-astc')) return 'astc-4x4-unorm';
+  return 'rgba8unorm';
+}
+
+/** 将默认或外部传入的 PBR 纹理数组（支持 KTX2 BC7/ASTC 硬件压缩直传与 RGBA8 自动回退）上传为 WebGPU texture_2d_array。 */
 export function createWebGpuVirtualMeshPbrTextureArrays(device, { size = 256, layerCount = 8, customTextures = null } = {}) {
   if (customTextures?.albedoArrayView && customTextures?.ormArrayView && customTextures?.normalArrayView && customTextures?.pbrSampler) {
     return {
       ...customTextures,
+      format: customTextures.format || 'external',
+      compressed: customTextures.format ? customTextures.format !== 'rgba8unorm' : Boolean(customTextures.compressed),
       ownsTextures: false,
       layerCount: customTextures.layerCount || layerCount,
       mipLevels: customTextures.mipLevels || 1,
@@ -225,6 +235,55 @@ export function createWebGpuVirtualMeshPbrTextureArrays(device, { size = 256, la
       dispose() {},
     };
   }
+  const pbrSampler = device.createSampler({
+    addressModeU: 'repeat', addressModeV: 'repeat',
+    magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
+    maxAnisotropy: 8,
+  });
+
+  // 支持 KTX2 解包后的硬件压缩块直传（bc7-rgba-unorm / astc-4x4-unorm，4× 显存与带宽压缩！）
+  if (
+    customTextures?.compressedFormat
+    && Array.isArray(customTextures?.compressedLayers)
+    && customTextures.compressedLayers.length > 0
+  ) {
+    const reqFmt = String(customTextures.compressedFormat);
+    const canBc = reqFmt.startsWith('bc') && Boolean(device?.features?.has?.('texture-compression-bc'));
+    const canAstc = reqFmt.startsWith('astc') && Boolean(device?.features?.has?.('texture-compression-astc'));
+    if (canBc || canAstc) {
+      const s = 1 << Math.round(Math.log2(Math.max(32, Math.min(2048, customTextures.size || size))));
+      const cLayers = customTextures.compressedLayers;
+      const mipLevels = Math.max(1, cLayers[0].albedoMips?.length || 1);
+      const usage = (globalThis.GPUTextureUsage?.TEXTURE_BINDING ?? 4) | (globalThis.GPUTextureUsage?.COPY_DST ?? 2);
+      const desc = { size: [s, s, cLayers.length], mipLevelCount: mipLevels, format: reqFmt, usage };
+      const albedoArrayTex = device.createTexture(desc);
+      const ormArrayTex = device.createTexture(desc);
+      const normalArrayTex = device.createTexture(desc);
+      for (let l = 0; l < cLayers.length; l += 1) {
+        const layer = cLayers[l];
+        let w = s;
+        for (let m = 0; m < mipLevels; m += 1) {
+          const blocksX = Math.max(1, Math.ceil(w / 4));
+          const bpr = blocksX * 16; // BC7 & ASTC 4x4 均为 16B / 4x4 块
+          const copyW = blocksX * 4;
+          device.queue.writeTexture({ texture: albedoArrayTex, mipLevel: m, origin: [0, 0, l] }, layer.albedoMips[m], { bytesPerRow: bpr, rowsPerImage: copyW }, [copyW, copyW, 1]);
+          device.queue.writeTexture({ texture: ormArrayTex, mipLevel: m, origin: [0, 0, l] }, layer.ormMips[m], { bytesPerRow: bpr, rowsPerImage: copyW }, [copyW, copyW, 1]);
+          device.queue.writeTexture({ texture: normalArrayTex, mipLevel: m, origin: [0, 0, l] }, layer.normalMips[m], { bytesPerRow: bpr, rowsPerImage: copyW }, [copyW, copyW, 1]);
+          w = Math.max(4, w >> 1);
+        }
+      }
+      return {
+        albedoArrayTex, ormArrayTex, normalArrayTex,
+        albedoArrayView: albedoArrayTex.createView({ dimension: '2d-array' }),
+        ormArrayView: ormArrayTex.createView({ dimension: '2d-array' }),
+        normalArrayView: normalArrayTex.createView({ dimension: '2d-array' }),
+        pbrSampler, ownsTextures: true, format: reqFmt, compressed: true, vramCompressionRatio: 4,
+        size: s, layerCount: cLayers.length, mipLevels,
+        dispose() { albedoArrayTex.destroy(); ormArrayTex.destroy(); normalArrayTex.destroy(); },
+      };
+    }
+  }
+
   let data;
   if (Array.isArray(customTextures?.layers) && customTextures.layers.length > 0 && customTextures.size >= 32) {
     const s = 1 << Math.round(Math.log2(Math.max(32, Math.min(1024, customTextures.size))));
@@ -238,7 +297,7 @@ export function createWebGpuVirtualMeshPbrTextureArrays(device, { size = 256, la
   } else {
     data = generateDefaultWastelandPbrTextureArrayData({ size, layerCount });
   }
-  const usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST;
+  const usage = (globalThis.GPUTextureUsage?.TEXTURE_BINDING ?? 4) | (globalThis.GPUTextureUsage?.COPY_DST ?? 2);
   const desc = { size: [data.size, data.size, data.layerCount], mipLevelCount: data.mipLevels, format: 'rgba8unorm', usage };
   const albedoArrayTex = device.createTexture(desc);
   const ormArrayTex = device.createTexture(desc);
@@ -256,18 +315,12 @@ export function createWebGpuVirtualMeshPbrTextureArrays(device, { size = 256, la
     }
   }
 
-  const pbrSampler = device.createSampler({
-    addressModeU: 'repeat', addressModeV: 'repeat',
-    magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
-    maxAnisotropy: 8,
-  });
-
   return {
     albedoArrayTex, ormArrayTex, normalArrayTex,
     albedoArrayView: albedoArrayTex.createView({ dimension: '2d-array' }),
     ormArrayView: ormArrayTex.createView({ dimension: '2d-array' }),
     normalArrayView: normalArrayTex.createView({ dimension: '2d-array' }),
-    pbrSampler, ownsTextures: true,
+    pbrSampler, ownsTextures: true, format: 'rgba8unorm', compressed: false, vramCompressionRatio: 1,
     size: data.size, layerCount: data.layerCount, mipLevels: data.mipLevels,
     dispose() { albedoArrayTex.destroy(); ormArrayTex.destroy(); normalArrayTex.destroy(); },
   };

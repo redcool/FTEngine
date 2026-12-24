@@ -4,7 +4,7 @@
 //   2. 自动合流 HW VisBuffer 与 Wave B Compute SW 软光栅 VisBuffer（支持 viewMode=6 实时热力图：绿=硬件光栅 / 洋红=Compute 软光栅 / 青=极远距 Impostor！）；
 //   3. 支持 pbr1 全能着色（Standard GGX / GGX Aniso / CharlieD 布料 / ThinFilm 薄膜虹彩 / 3层 4S 皮肤透红）+ 齐次解析重心坐标与 ddx/ddy！
 
-import { WGSL_VM_DEBUG_PALETTES } from './VmWgslCommon.js';
+import { WGSL_VM_DEBUG_PALETTES, WGSL_VM_SKINNING_HELPER } from './VmWgslCommon.js';
 
 export const VIRTUAL_MESH_MATERIAL_ID_COLORS = Object.freeze([
   '#3b82f6', '#f59e0b', '#10b981', '#ef4444', '#a855f7', '#f97316', '#06b6d4', '#ec4899',
@@ -28,7 +28,7 @@ struct VmClusterMeta {
   geomRange : vec4<u32>, selfLodSphere : vec4<f32>, parentLodSphere : vec4<f32>,
 };
 struct VmGpuPageEntry { slotBaseVertex : u32, slotFirstIndex : u32, activeMinLod : u32, missingChildPage : u32, };
-struct VmInstanceTrs { posAndScale : vec4<f32>, rotAndMeta : vec4<f32>, };
+struct VmInstanceTrs { posAndScale : vec4<f32>, quat : vec4<f32>, scaleAndAnim : vec4<f32>, idsAndFlags : vec4<u32>, };
 struct VmPairItem { instanceId : u32, clusterId : u32, };
 struct VmPackedVertex { posAndU : vec4<f32>, normAndV : vec4<f32>, extraAttr : vec4<u32>, };
 struct VmMaterialEntry {
@@ -58,6 +58,8 @@ struct VmMaterialEntry {
 @group(1) @binding(6) var normalArrayTex : texture_2d_array<f32>;
 @group(1) @binding(7) var pbrSampler : sampler;
 @group(1) @binding(8) var hdrOutTex : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(9) var boneTex : texture_2d<f32>;
+@group(1) @binding(10) var ssAoContactTex : texture_2d<f32>;
 
 var<workgroup> wgTileMatMask : atomic<u32>;
 
@@ -67,7 +69,11 @@ const POISSON9 : array<vec2<f32>, 9> = array<vec2<f32>, 9>(
   vec2<f32>(-0.62, 0.71), vec2<f32>(0.42, 0.36), vec2<f32>(-0.41, -0.39)
 );
 
-fn rvRotY(v : vec3<f32>, c : f32, s : f32) -> vec3<f32> { return vec3<f32>(v.x * c + v.z * s, v.y, -v.x * s + v.z * c); }
+fn rvRotQuat(v : vec3<f32>, q : vec4<f32>) -> vec3<f32> {
+  let t = 2.0 * cross(q.xyz, v);
+  return v + q.w * t + cross(q.xyz, t);
+}
+${WGSL_VM_SKINNING_HELPER}
 fn vmDecodeTanOct16(packed : u32) -> vec4<f32> {
   let ox = (f32(packed & 127u) / 127.0) * 2.0 - 1.0;
   let oy = (f32((packed >> 7u) & 127u) / 127.0) * 2.0 - 1.0;
@@ -186,7 +192,8 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
     let dIdx = min(vis >> 7u, arrayLength(&visibleDraws) - 1u);
     draw = visibleDraws[dIdx];
     if (isSw && draw.clusterId > 0u) { draw.clusterId = draw.clusterId - 1u; }
-    matIdx = min(u32(max(0.0, round(instances[draw.instanceId].rotAndMeta.w))), arrayLength(&materials) - 1u);
+    let subMat = (clusters[draw.clusterId].geomRange.w >> 16u) & 0xffffu;
+    matIdx = min(instances[draw.instanceId].idsAndFlags.y + subMat, arrayLength(&materials) - 1u);
     atomicOr(&wgTileMatMask, 1u << (matIdx & 31u));
   }
   workgroupBarrier();
@@ -227,10 +234,16 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
   let idxBase = pEntry.slotFirstIndex + clu.geomRange.x + triId * 3u;
   let vBase = pEntry.slotBaseVertex + clu.geomRange.z;
   let v0 = vertices[vBase + indices[idxBase]]; let v1 = vertices[vBase + indices[idxBase + 1u]]; let v2 = vertices[vBase + indices[idxBase + 2u]];
-  let s = inst.posAndScale.w; let cr = inst.rotAndMeta.x; let sr = inst.rotAndMeta.y;
-  let wp0 = inst.posAndScale.xyz + rvRotY(v0.posAndU.xyz, cr, sr) * s;
-  let wp1 = inst.posAndScale.xyz + rvRotY(v1.posAndU.xyz, cr, sr) * s;
-  let wp2 = inst.posAndScale.xyz + rvRotY(v2.posAndU.xyz, cr, sr) * s;
+  let s = inst.posAndScale.w;
+  let sc3 = inst.scaleAndAnim.xyz;
+  let invSc3 = vec3<f32>(1.0) / max(abs(sc3), vec3<f32>(0.0001));
+  let sgnSc3 = sign(select(vec3<f32>(1.0), sc3, abs(sc3) > vec3<f32>(0.0001)));
+  let sk0 = vmSkinPosNorm(v0.posAndU.xyz, v0.normAndV.xyz, v0.extraAttr, inst.scaleAndAnim.w, boneTex);
+  let sk1 = vmSkinPosNorm(v1.posAndU.xyz, v1.normAndV.xyz, v1.extraAttr, inst.scaleAndAnim.w, boneTex);
+  let sk2 = vmSkinPosNorm(v2.posAndU.xyz, v2.normAndV.xyz, v2.extraAttr, inst.scaleAndAnim.w, boneTex);
+  let wp0 = inst.posAndScale.xyz + rvRotQuat(sk0[0] * sc3, inst.quat);
+  let wp1 = inst.posAndScale.xyz + rvRotQuat(sk1[0] * sc3, inst.quat);
+  let wp2 = inst.posAndScale.xyz + rvRotQuat(sk2[0] * sc3, inst.quat);
 
   let c0 = uRes.viewProj * vec4<f32>(wp0, 1.0); let c1 = uRes.viewProj * vec4<f32>(wp1, 1.0); let c2 = uRes.viewProj * vec4<f32>(wp2, 1.0);
   let e0 = cross(vec3<f32>(c1.x, c1.y, c1.w), vec3<f32>(c2.x, c2.y, c2.w));
@@ -246,7 +259,9 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
   let dBaryDy = select(vec3<f32>(0.0), (dwDy - bary * (dwDy.x + dwDy.y + dwDy.z)) * invSum, validTri);
 
   let wp = wp0 * bary.x + wp1 * bary.y + wp2 * bary.z;
-  let wn0 = rvRotY(v0.normAndV.xyz, cr, sr); let wn1 = rvRotY(v1.normAndV.xyz, cr, sr); let wn2 = rvRotY(v2.normAndV.xyz, cr, sr);
+  let wn0 = rvRotQuat(sk0[1] * invSc3 * sgnSc3, inst.quat);
+  let wn1 = rvRotQuat(sk1[1] * invSc3 * sgnSc3, inst.quat);
+  let wn2 = rvRotQuat(sk2[1] * invSc3 * sgnSc3, inst.quat);
   let nGeom = normalize(wn0 * bary.x + wn1 * bary.y + wn2 * bary.z);
 
   // 2. 8×8 Tile 材质分拣 + 双轨自动 UV（有真实/自动 UV0 时走 1-Tap 原生 UV + 解析 ddx/ddy + TBN；无 UV 巨型地形自动走物体空间 Triplanar！）
@@ -286,7 +301,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
       let t0 = vmDecodeTanOct16(v0.extraAttr.w >> 16u);
       let t1 = vmDecodeTanOct16(v1.extraAttr.w >> 16u);
       let t2 = vmDecodeTanOct16(v2.extraAttr.w >> 16u);
-      let tW = rvRotY(t0.xyz * bary.x + t1.xyz * bary.y + t2.xyz * bary.z, cr, sr);
+      let tW = rvRotQuat(t0.xyz * bary.x + t1.xyz * bary.y + t2.xyz * bary.z, inst.quat);
       let tOrtho = tW - nGeom * dot(nGeom, tW);
       let tLen = length(tOrtho);
       let upF = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(nGeom.y) > 0.92);
@@ -314,8 +329,8 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
       }
     }
   } else {
-    let lp = v0.posAndU.xyz * bary.x + v1.posAndU.xyz * bary.y + v2.posAndU.xyz * bary.z;
-    let lnRaw = v0.normAndV.xyz * bary.x + v1.normAndV.xyz * bary.y + v2.normAndV.xyz * bary.z;
+    let lp = sk0[0] * bary.x + sk1[0] * bary.y + sk2[0] * bary.z;
+    let lnRaw = sk0[1] * bary.x + sk1[1] * bary.y + sk2[1] * bary.z;
     let ln = normalize(select(vec3<f32>(0.0, 1.0, 0.0), lnRaw, length(lnRaw) > 1e-6));
     let uvScale = max(0.08, mat.emissiveAndDetail.w * 1.15);
     let sp = lp * (s * uvScale);
@@ -341,13 +356,17 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
     let nTriX = vec3<f32>(tnX.z * sx, tnX.y + ln.y, tnX.x + ln.z);
     let nTriY = vec3<f32>(tnY.x + ln.x, tnY.z * sy, tnY.y + ln.z);
     let nTriZ = vec3<f32>(tnZ.x + ln.x, tnZ.y + ln.y, tnZ.z * sz);
-    n = normalize(rvRotY(normalize(nTriX * wTri.x + nTriY * wTri.y + nTriZ * wTri.z), cr, sr));
+    n = normalize(rvRotQuat(normalize(nTriX * wTri.x + nTriY * wTri.y + nTriZ * wTri.z) * invSc3 * sgnSc3, inst.quat));
     uvCheckerCol = vmUvCheckerRgb(uvX, 8.0) * wTri.x + vmUvCheckerRgb(uvY, 8.0) * wTri.y + vmUvCheckerRgb(uvZ, 8.0) * wTri.z;
   }
 
   let viewVec = uRes.camPosAndFog.xyz - wp; let viewDist = max(length(viewVec), 0.001); let V = viewVec / viewDist;
   let ndl = max(dot(n, sunDir), 0.0);
-  let shRes = evalFtPbrShadow(wp, nGeom, viewDist, fragXy); let shadow = shRes.x;
+  let shRes = evalFtPbrShadow(wp, nGeom, viewDist, fragXy);
+  let aoDims = textureDimensions(ssAoContactTex);
+  let aoCoord = vec2<i32>(min(i32(gid.x >> 1u), i32(max(1u, aoDims.x)) - 1), min(i32(gid.y >> 1u), i32(max(1u, aoDims.y)) - 1));
+  let ssAoContact = textureLoad(ssAoContactTex, aoCoord, 0);
+  let shadow = min(shRes.x, ssAoContact.g);
   let mode = uRes.resolutionAndMode.z;
 
   // 预计算最终 PBR 材质四通道（严格物理线性空间，供 Lit 与 8~13 PBR 逐层通道排障共用唯一真源！）
@@ -357,10 +376,10 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
   let baseCol = mix(albLin * mix(vec3<f32>(1.0), tintLin * 1.38, 0.55) * vColLin, vec3<f32>(0.36, 0.25, 0.16), dustAmt);
   let rough = clamp(mix(mat.albedoAndRough.a, texOrm.g, 0.52) + dustAmt * 0.16, 0.08, 0.96);
   let metal = clamp(max(texOrm.b, mat.metalAndPattern.x * (0.65 + 0.35 * texOrm.r)) * (1.0 - dustAmt * 0.50), 0.0, 1.0);
-  let ao = mix(1.0, clamp(texOrm.r, 0.25, 1.0), mat.metalAndPattern.y);
+  let ao = mix(1.0, clamp(texOrm.r, 0.25, 1.0), mat.metalAndPattern.y) * ssAoContact.r;
 
   if (mode == 1u) { textureStore(hdrOutTex, coord, vec4<f32>(vmHashRgb((draw.clusterId * 2654435761u) ^ (bitcast<u32>(inst.posAndScale.x) * 73856093u) ^ (bitcast<u32>(inst.posAndScale.z) * 19349663u)) * (0.35 + 0.65 * ndl), 1.0)); return; }
-  if (mode == 2u) { textureStore(hdrOutTex, coord, vec4<f32>(vmLodRgb(clu.geomRange.w) * (0.35 + 0.65 * ndl), 1.0)); return; }
+  if (mode == 2u) { textureStore(hdrOutTex, coord, vec4<f32>(vmLodRgb(clu.geomRange.w & 0xffffu) * (0.35 + 0.65 * ndl), 1.0)); return; }
   if (mode == 3u) { textureStore(hdrOutTex, coord, vec4<f32>(n * 0.5 + vec3<f32>(0.5), 1.0)); return; }
   if (mode == 4u) {
     let cCol = select(select(vec3<f32>(0.2, 0.9, 0.4), vec3<f32>(0.95, 0.8, 0.15), shRes.y > 0.5), vec3<f32>(0.95, 0.25, 0.3), shRes.y > 1.5);
@@ -418,7 +437,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
 /** 创建 8×8 Tile Compute 材质分拣延迟着色器（合流 HW+SW 混合 VisBuffer，直接写入 Linear HDR rgba16float 存储纹理）。 */
 export function createWebGpuTileMaterialResolve({
   device, resolveUniformGpu, clusterMetaGpu, instanceGpu, visibleDrawsGpu, vertexPoolGpu, indexPoolGpu, pageTableGpu, materialGpu,
-  csmArrayView, shadowCmpSampler, pbrTexArrays,
+  csmArrayView, shadowCmpSampler, pbrTexArrays, boneTexView,
 }) {
   const pipe = device.createComputePipeline({
     layout: 'auto',
@@ -433,12 +452,12 @@ export function createWebGpuTileMaterialResolve({
       { binding: 6, resource: { buffer: pageTableGpu } }, { binding: 7, resource: { buffer: materialGpu } },
     ],
   });
-  let bg1 = null, lastKey = null, lastHw = null, lastSw = null, disposed = false;
+  let bg1 = null, lastKey = null, lastHw = null, lastSw = null, lastAo = null, disposed = false;
 
-  function encode(encoder, width, height, { hwVisView, swVisBuf, hdrStorageView }, tsFrame = null) {
-    if (disposed || !hwVisView || !swVisBuf || !hdrStorageView) return;
-    if (lastKey !== hdrStorageView || lastHw !== hwVisView || lastSw !== swVisBuf || !bg1) {
-      lastKey = hdrStorageView; lastHw = hwVisView; lastSw = swVisBuf;
+  function encode(encoder, width, height, { hwVisView, swVisBuf, hdrStorageView, ssAoContactView }, tsFrame = null) {
+    if (disposed || !hwVisView || !swVisBuf || !hdrStorageView || !ssAoContactView) return;
+    if (lastKey !== hdrStorageView || lastHw !== hwVisView || lastSw !== swVisBuf || lastAo !== ssAoContactView || !bg1) {
+      lastKey = hdrStorageView; lastHw = hwVisView; lastSw = swVisBuf; lastAo = ssAoContactView;
       bg1 = device.createBindGroup({
         layout: pipe.getBindGroupLayout(1),
         entries: [
@@ -446,7 +465,8 @@ export function createWebGpuTileMaterialResolve({
           { binding: 2, resource: csmArrayView }, { binding: 3, resource: shadowCmpSampler },
           { binding: 4, resource: pbrTexArrays.albedoArrayView }, { binding: 5, resource: pbrTexArrays.ormArrayView },
           { binding: 6, resource: pbrTexArrays.normalArrayView }, { binding: 7, resource: pbrTexArrays.pbrSampler },
-          { binding: 8, resource: hdrStorageView },
+          { binding: 8, resource: hdrStorageView }, { binding: 9, resource: boneTexView },
+          { binding: 10, resource: ssAoContactView },
         ],
       });
     }

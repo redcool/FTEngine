@@ -4,6 +4,8 @@
 //   - 簇内逐三角形裁剪（近面/2D 背面面积/视口外/0像素亚像素漏筛）+ 两阶段无竞态 32-bit atomicMin 深度/VisID 写入（先与硬件 depth24plus Early-Z 拒绝！）；
 //   - 与 8×8 Tile Compute Resolve 零拷贝合流：逐像素取 min(hwDepth, swDepth)，彻底消除远景微三角硬件 2×2 Quad 75% 算力浪费！
 
+import { WGSL_VM_SKINNING_HELPER } from './VmWgslCommon.js';
+
 const WGSL_SW_COMMON = /* wgsl */ `
 struct SwCamUniforms {
   viewProj : mat4x4<f32>,
@@ -14,14 +16,20 @@ struct VmClusterMeta {
   geomRange : vec4<u32>, selfLodSphere : vec4<f32>, parentLodSphere : vec4<f32>,
 };
 struct VmGpuPageEntry { slotBaseVertex : u32, slotFirstIndex : u32, activeMinLod : u32, missingChildPage : u32, };
-struct VmInstanceTrs { posAndScale : vec4<f32>, rotAndMeta : vec4<f32>, };
+struct VmInstanceTrs { posAndScale : vec4<f32>, quat : vec4<f32>, scaleAndAnim : vec4<f32>, idsAndFlags : vec4<u32>, };
 struct VmPairItem { instanceId : u32, clusterId : u32, };
 struct VmPackedVertex { posAndU : vec4<f32>, normAndV : vec4<f32>, extraAttr : vec4<u32>, };
-struct SwDispatchRead { wgX : u32, wgY : u32, wgZ : u32, swCount : u32, };
+struct SwDispatchRead {
+  _h0 : u32, _h1 : u32, _h2 : u32, _h3 : u32,
+  _h4 : u32, _h5 : u32, _h6 : u32, _h7 : u32,
+  wgX : u32, wgY : u32, wgZ : u32, swCount : u32,
+};
 
-fn swRotY(v : vec3<f32>, c : f32, s : f32) -> vec3<f32> {
-  return vec3<f32>(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
+fn swRotQuat(v : vec3<f32>, q : vec4<f32>) -> vec3<f32> {
+  let t = 2.0 * cross(q.xyz, v);
+  return v + q.w * t + cross(q.xyz, t);
 }
+${WGSL_VM_SKINNING_HELPER}
 fn swEdge(a : vec2<f32>, b : vec2<f32>, p : vec2<f32>) -> f32 {
   return (p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x);
 }
@@ -51,29 +59,35 @@ export const WGSL_SW_RASTER_DEPTH_COMPUTE = /* wgsl */ `${WGSL_SW_COMMON}
 @group(0) @binding(0) var<uniform> uSw : SwCamUniforms;
 @group(0) @binding(1) var<storage, read> clusters : array<VmClusterMeta>;
 @group(0) @binding(2) var<storage, read> instances : array<VmInstanceTrs>;
-@group(0) @binding(3) var<storage, read> swDraws : array<VmPairItem>;
+@group(0) @binding(3) var<storage, read_write> swDraws : array<VmPairItem>;
 @group(0) @binding(4) var<storage, read> vertices : array<VmPackedVertex>;
 @group(0) @binding(5) var<storage, read> indices : array<u32>;
 @group(0) @binding(6) var<storage, read> pageTable : array<VmGpuPageEntry>;
 @group(0) @binding(7) var<storage, read_write> swDepthBuf : array<atomic<u32>>;
 @group(0) @binding(8) var hwDepthTex : texture_depth_2d;
+@group(0) @binding(9) var<storage, read> swDisp : SwDispatchRead;
+@group(0) @binding(10) var boneTex : texture_2d<f32>;
 
 @compute @workgroup_size(64, 1, 1)
 fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(local_invocation_id) lid : vec3<u32>) {
   let wF = f32(uSw.screenAndParams.x); let hF = f32(uSw.screenAndParams.y);
   let wU = uSw.screenAndParams.x; let hU = uSw.screenAndParams.y;
+  let activeSwCount = min(swDisp.swCount, uSw.screenAndParams.w);
   for (var sub : u32 = 0u; sub < 16u; sub = sub + 1u) {
     let swIdx = wgId.x * 16u + sub;
     if (swIdx >= uSw.screenAndParams.w) { break; }
     let drawIdx = uSw.screenAndParams.z + swIdx;
     if (drawIdx >= arrayLength(&swDraws)) { break; }
+    if (swIdx >= activeSwCount) {
+      if (lid.x == 0u) { swDraws[drawIdx].clusterId = 0u; }
+      continue;
+    }
     let draw = swDraws[drawIdx];
     if (draw.clusterId == 0u) { continue; }
     let clu = clusters[draw.clusterId - 1u];
     let pEntry = pageTable[min(u32(max(0.0, round(clu.lodErrors.z))), arrayLength(&pageTable) - 1u)];
     if (pEntry.slotBaseVertex == 0xffffffffu) { continue; }
     let inst = instances[draw.instanceId];
-    let s = inst.posAndScale.w; let cr = inst.rotAndMeta.x; let sr = inst.rotAndMeta.y;
     let triCount = clu.geomRange.y / 3u;
     let vBase = pEntry.slotBaseVertex + clu.geomRange.z;
     let iBase = pEntry.slotFirstIndex + clu.geomRange.x;
@@ -84,9 +98,12 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(local_invocation_id) l
       let v0 = vertices[vBase + indices[iBase + tid * 3u]];
       let v1 = vertices[vBase + indices[iBase + tid * 3u + 1u]];
       let v2 = vertices[vBase + indices[iBase + tid * 3u + 2u]];
-      let wp0 = inst.posAndScale.xyz + swRotY(v0.posAndU.xyz, cr, sr) * s;
-      let wp1 = inst.posAndScale.xyz + swRotY(v1.posAndU.xyz, cr, sr) * s;
-      let wp2 = inst.posAndScale.xyz + swRotY(v2.posAndU.xyz, cr, sr) * s;
+      let p0L = vmSkinPosNorm(v0.posAndU.xyz, v0.normAndV.xyz, v0.extraAttr, inst.scaleAndAnim.w, boneTex)[0];
+      let p1L = vmSkinPosNorm(v1.posAndU.xyz, v1.normAndV.xyz, v1.extraAttr, inst.scaleAndAnim.w, boneTex)[0];
+      let p2L = vmSkinPosNorm(v2.posAndU.xyz, v2.normAndV.xyz, v2.extraAttr, inst.scaleAndAnim.w, boneTex)[0];
+      let wp0 = inst.posAndScale.xyz + swRotQuat(p0L * inst.scaleAndAnim.xyz, inst.quat);
+      let wp1 = inst.posAndScale.xyz + swRotQuat(p1L * inst.scaleAndAnim.xyz, inst.quat);
+      let wp2 = inst.posAndScale.xyz + swRotQuat(p2L * inst.scaleAndAnim.xyz, inst.quat);
       let c0 = uSw.viewProj * vec4<f32>(wp0, 1.0);
       let c1 = uSw.viewProj * vec4<f32>(wp1, 1.0);
       let c2 = uSw.viewProj * vec4<f32>(wp2, 1.0);
@@ -134,6 +151,7 @@ export const WGSL_SW_RASTER_VIS_COMPUTE = /* wgsl */ `${WGSL_SW_COMMON}
 @group(0) @binding(7) var<storage, read> swDepthBuf : array<u32>;
 @group(0) @binding(8) var<storage, read_write> swVisBuf : array<atomic<u32>>;
 @group(0) @binding(9) var hwDepthTex : texture_depth_2d;
+@group(0) @binding(10) var boneTex : texture_2d<f32>;
 
 @compute @workgroup_size(64, 1, 1)
 fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(local_invocation_id) lid : vec3<u32>) {
@@ -150,7 +168,6 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(local_invocation_id) l
     let pEntry = pageTable[min(u32(max(0.0, round(clu.lodErrors.z))), arrayLength(&pageTable) - 1u)];
     if (pEntry.slotBaseVertex == 0xffffffffu) { continue; }
     let inst = instances[draw.instanceId];
-    let s = inst.posAndScale.w; let cr = inst.rotAndMeta.x; let sr = inst.rotAndMeta.y;
     let triCount = clu.geomRange.y / 3u;
     let vBase = pEntry.slotBaseVertex + clu.geomRange.z;
     let iBase = pEntry.slotFirstIndex + clu.geomRange.x;
@@ -161,9 +178,12 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(local_invocation_id) l
       let v0 = vertices[vBase + indices[iBase + tid * 3u]];
       let v1 = vertices[vBase + indices[iBase + tid * 3u + 1u]];
       let v2 = vertices[vBase + indices[iBase + tid * 3u + 2u]];
-      let wp0 = inst.posAndScale.xyz + swRotY(v0.posAndU.xyz, cr, sr) * s;
-      let wp1 = inst.posAndScale.xyz + swRotY(v1.posAndU.xyz, cr, sr) * s;
-      let wp2 = inst.posAndScale.xyz + swRotY(v2.posAndU.xyz, cr, sr) * s;
+      let p0L = vmSkinPosNorm(v0.posAndU.xyz, v0.normAndV.xyz, v0.extraAttr, inst.scaleAndAnim.w, boneTex)[0];
+      let p1L = vmSkinPosNorm(v1.posAndU.xyz, v1.normAndV.xyz, v1.extraAttr, inst.scaleAndAnim.w, boneTex)[0];
+      let p2L = vmSkinPosNorm(v2.posAndU.xyz, v2.normAndV.xyz, v2.extraAttr, inst.scaleAndAnim.w, boneTex)[0];
+      let wp0 = inst.posAndScale.xyz + swRotQuat(p0L * inst.scaleAndAnim.xyz, inst.quat);
+      let wp1 = inst.posAndScale.xyz + swRotQuat(p1L * inst.scaleAndAnim.xyz, inst.quat);
+      let wp2 = inst.posAndScale.xyz + swRotQuat(p2L * inst.scaleAndAnim.xyz, inst.quat);
       let c0 = uSw.viewProj * vec4<f32>(wp0, 1.0);
       let c1 = uSw.viewProj * vec4<f32>(wp1, 1.0);
       let c2 = uSw.viewProj * vec4<f32>(wp2, 1.0);
@@ -199,7 +219,7 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(local_invocation_id) l
 `;
 
 /** 创建原生 WebGPU 亚像素 Compute 软光栅子管线（与硬件 VisBuffer 无缝合流，dispose 零显存泄漏）。 */
-export function createWebGpuVirtualMeshSwRaster({ device, clusterMetaGpu, instanceGpu, visibleDrawsGpu, swDrawOffset = 0, vertexPoolGpu, indexPoolGpu, pageTableGpu, maxSwDraws = 65535 }) {
+export function createWebGpuVirtualMeshSwRaster({ device, clusterMetaGpu, instanceGpu, visibleDrawsGpu, cullFeedbackGpu, boneTexView, swDrawOffset = 0, vertexPoolGpu, indexPoolGpu, pageTableGpu, maxSwDraws = 65535 }) {
   const clearPipe = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: WGSL_SW_RASTER_CLEAR_COMPUTE }), entryPoint: 'main' } });
   const depthPipe = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: WGSL_SW_RASTER_DEPTH_COMPUTE }), entryPoint: 'main' } });
   const visPipe = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: WGSL_SW_RASTER_VIS_COMPUTE }), entryPoint: 'main' } });
@@ -228,7 +248,8 @@ export function createWebGpuVirtualMeshSwRaster({ device, clusterMetaGpu, instan
         { binding: 2, resource: { buffer: instanceGpu } }, { binding: 3, resource: { buffer: visibleDrawsGpu } },
         { binding: 4, resource: { buffer: vertexPoolGpu } }, { binding: 5, resource: { buffer: indexPoolGpu } },
         { binding: 6, resource: { buffer: pageTableGpu } }, { binding: 7, resource: { buffer: swDepthGpu } },
-        { binding: 8, resource: hwDepthView },
+        { binding: 8, resource: hwDepthView }, { binding: 9, resource: { buffer: cullFeedbackGpu } },
+        { binding: 10, resource: boneTexView },
       ],
     });
     visBg = device.createBindGroup({
@@ -239,6 +260,7 @@ export function createWebGpuVirtualMeshSwRaster({ device, clusterMetaGpu, instan
         { binding: 4, resource: { buffer: vertexPoolGpu } }, { binding: 5, resource: { buffer: indexPoolGpu } },
         { binding: 6, resource: { buffer: pageTableGpu } }, { binding: 7, resource: { buffer: swDepthGpu } },
         { binding: 8, resource: { buffer: swVisGpu } }, { binding: 9, resource: hwDepthView },
+        { binding: 10, resource: boneTexView },
       ],
     });
     return true;

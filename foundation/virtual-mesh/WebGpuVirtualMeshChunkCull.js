@@ -5,6 +5,8 @@
 
 import {
   CHUNK_META_STRIDE_BYTES,
+  VM_INSTANCE_STRIDE_BYTES,
+  packVmInstanceTrsInto,
   WGSL_VM_CULL_UNIFORMS_STRUCT,
   WGSL_VM_FEEDBACK_STRUCT,
   WGSL_VM_MATH_AND_HIZ_FUNCS,
@@ -53,7 +55,7 @@ export function buildSpatialChunksFromInstances(instances, meshRanges, { chunkSi
       const it = arr[k];
       const safeIdx = ((Math.trunc(Number(it.assetIndex) || 0) % mrLen) + mrLen) % mrLen;
       const mr = meshRanges[safeIdx];
-      const s = Number(it.scale) || 1;
+      const s = Array.isArray(it.scale) ? Math.max(Math.abs(it.scale[0] || 1), Math.abs(it.scale[1] || 1), Math.abs(it.scale[2] || 1)) : (Number(it.scale) || 1);
       const ix = Number(it.x ?? it.position?.[0]) || 0;
       const iy = Number(it.y ?? it.position?.[1]) || 0;
       const iz = Number(it.z ?? it.position?.[2]) || 0;
@@ -76,22 +78,16 @@ export function buildSpatialChunksFromInstances(instances, meshRanges, { chunkSi
     cIdx += 1;
   }
 
-  // 同时打包紧致 32B/实例 GPU 缓冲
+  // 同时打包 64B/实例 GPU 缓冲（支持完整 3D 四元数姿态 + 非均匀缩放 + 骨骼动画帧行 + 多材质基址）
   const instCount = Math.max(1, orderedInstances.length);
-  const instBytes = new ArrayBuffer(instCount * 32);
+  const instBytes = new ArrayBuffer(instCount * VM_INSTANCE_STRIDE_BYTES);
   const instF32 = new Float32Array(instBytes);
+  const instU32 = new Uint32Array(instBytes);
   for (let i = 0; i < orderedInstances.length; i += 1) {
     const it = orderedInstances[i];
     const safeIdx = ((Math.trunc(Number(it.assetIndex) || 0) % mrLen) + mrLen) % mrLen;
     const mr = meshRanges[safeIdx];
-    const o = i * 8, ry = Number(it.rotY ?? it.rotationY) || 0;
-    instF32[o] = Number(it.x ?? it.position?.[0]) || 0;
-    instF32[o + 1] = Number(it.y ?? it.position?.[1]) || 0;
-    instF32[o + 2] = Number(it.z ?? it.position?.[2]) || 0;
-    instF32[o + 3] = it.scale || 1;
-    instF32[o + 4] = ry === 0 ? 1 : Math.cos(ry); instF32[o + 5] = ry === 0 ? 0 : Math.sin(ry);
-    instF32[o + 6] = mr.assetIndex;
-    instF32[o + 7] = it.materialId != null ? it.materialId : (mr.assetIndex % defaultMaterialCount);
+    packVmInstanceTrsInto(it, mr.assetIndex, mr.assetIndex % defaultMaterialCount, instF32, instU32, i);
   }
 
   return {
@@ -176,7 +172,14 @@ ${WGSL_VM_CULL_UNIFORMS_STRUCT}
 struct VmChunkMeta { boundSphere : vec4<f32>, chunkInfo : vec4<u32>, };
 struct VmInstTile { chunkId : u32, localStart : u32, localCount : u32, flags : u32, };
 struct VmMeshMeta { rootSphere : vec4<f32>, clusterRange : vec4<u32>, };
-struct VmInstanceTrs { posAndScale : vec4<f32>, rotAndMeta : vec4<f32>, };
+struct VmInstanceTrs { posAndScale : vec4<f32>, quat : vec4<f32>, scaleAndAnim : vec4<f32>, idsAndFlags : vec4<u32>, };
+fn vmRotQuat(v : vec3<f32>, q : vec4<f32>) -> vec3<f32> {
+  let t = 2.0 * cross(q.xyz, v);
+  return v + q.w * t + cross(q.xyz, t);
+}
+fn vmTransformPoint(localP : vec3<f32>, inst : VmInstanceTrs) -> vec3<f32> {
+  return inst.posAndScale.xyz + vmRotQuat(localP * inst.scaleAndAnim.xyz, inst.quat);
+}
 struct VmTaskTile { instanceId : u32, clusterStart : u32, clusterCount : u32, _pad : u32, };
 struct VmPairItem { instanceId : u32, clusterId : u32, };
 struct VmDispatchCounter { workgroupsX : atomic<u32>, workgroupsY : u32, workgroupsZ : u32, count : atomic<u32>, };
@@ -221,9 +224,9 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(num_workgroups) numWg 
     }
 
     let s = max(inst.posAndScale.w, 0.0001);
-    let meshId = min(u32(max(0.0, round(inst.rotAndMeta.z))), meshLen - 1u);
+    let meshId = min(inst.idsAndFlags.x, meshLen - 1u);
     let m = meshes[meshId];
-    let wc = inst.posAndScale.xyz + vmRotY(m.rootSphere.xyz, inst.rotAndMeta.x, inst.rotAndMeta.y) * s;
+    let wc = vmTransformPoint(m.rootSphere.xyz, inst);
     let wr = m.rootSphere.w * s;
     var frustumOut : bool = false;
     for (var p : u32 = 0u; p < 6u; p = p + 1u) {

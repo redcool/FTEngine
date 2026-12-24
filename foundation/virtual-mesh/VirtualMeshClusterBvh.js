@@ -159,7 +159,7 @@ struct VmBvhNode {
   errBounds   : vec4<f32>, // x=maxParentErr, y=minSelfErr, z=maxLod, w=minLod
   childRange  : vec4<u32>, // x=firstChild/clusterStart, y=count, z=isLeaf(1/0), w=firstPageId
 };
-struct VmInstanceTrs { posAndScale : vec4<f32>, rotAndMeta : vec4<f32>, };
+struct VmInstanceTrs { posAndScale : vec4<f32>, quat : vec4<f32>, scaleAndAnim : vec4<f32>, idsAndFlags : vec4<u32>, };
 struct VmGpuPageEntry { slotBaseVertex : u32, slotFirstIndex : u32, activeMinLod : u32, missingChildPage : u32, };
 struct VmTaskTile { instanceId : u32, clusterStart : u32, clusterCount : u32, _pad : u32, };
 struct VmDispatchRead { workgroupsX : u32, workgroupsY : u32, workgroupsZ : u32, count : u32, };
@@ -177,12 +177,12 @@ struct VmBvhStepParams { inOffset : u32, outOffset : u32, queueCap : u32, maxLea
 @group(0) @binding(8) var<storage, read_write> leafTaskTiles : array<VmTaskTile>;
 @group(0) @binding(9) var<storage, read_write> leafDispatch : VmDispatchCounter;
 
-fn bvhRotY(v : vec3<f32>, c : f32, s : f32) -> vec3<f32> { return vec3<f32>(v.x * c + v.z * s, v.y, -v.x * s + v.z * c); }
+fn bvhRotQuat(v : vec3<f32>, q : vec4<f32>) -> vec3<f32> { let t = 2.0 * cross(q.xyz, v); return v + q.w * t + cross(q.xyz, t); }
 
 fn bvhNodeSurvives(n : VmBvhNode, inst : VmInstanceTrs, activeMinLod : u32) -> bool {
   if (n.errBounds.z < f32(activeMinLod)) { return false; }
   let s = max(inst.posAndScale.w, 0.0001);
-  let wc = inst.posAndScale.xyz + bvhRotY(n.boundSphere.xyz, inst.rotAndMeta.x, inst.rotAndMeta.y) * s;
+  let wc = inst.posAndScale.xyz + bvhRotQuat(n.boundSphere.xyz * inst.scaleAndAnim.xyz, inst.quat);
   let wr = n.boundSphere.w * s;
   for (var p : u32 = 0u; p < 6u; p = p + 1u) {
     let pl = uCull.frustumPlanes[p];

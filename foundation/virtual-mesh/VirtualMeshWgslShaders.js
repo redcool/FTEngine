@@ -5,6 +5,7 @@ import {
   WGSL_VM_CORE_DATA_STRUCTS,
   WGSL_VM_FEEDBACK_STRUCT,
   WGSL_VM_MATH_AND_HIZ_FUNCS,
+  WGSL_VM_SKINNING_HELPER,
 } from './VmWgslCommon.js';
 
 const WGSL_VM_COMMON_HIZ_AND_MATH = `${WGSL_VM_CULL_UNIFORMS_STRUCT}
@@ -30,12 +31,12 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   let inst = instances[instId];
   if (inst.posAndScale.w <= 0.0) { return; }
   let s = inst.posAndScale.w;
-  let meshId = min(u32(max(0.0, round(inst.rotAndMeta.z))), arrayLength(&meshes) - 1u);
+  let meshId = min(inst.idsAndFlags.x, arrayLength(&meshes) - 1u);
   let m = meshes[meshId];
   // CSM 阴影 Pass 跳过巨幅平坦地表块自投影，彻底根治地面沙丘块状阴影噪点同时省 20% CSM 顶点！
   if (uCull.extraParams.z > 0.5 && m.rootSphere.w >= 24.0) { return; }
 
-  let wc = inst.posAndScale.xyz + vmRotY(m.rootSphere.xyz, inst.rotAndMeta.x, inst.rotAndMeta.y) * s;
+  let wc = vmTransformPoint(m.rootSphere.xyz, inst);
   let wr = m.rootSphere.w * s;
   for (var p : u32 = 0u; p < 6u; p = p + 1u) {
     let pl = uCull.frustumPlanes[p];
@@ -96,7 +97,6 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(num_workgroups) numWg 
     let tile = taskTiles[tileIdx];
     let inst = instances[tile.instanceId];
     let s = max(inst.posAndScale.w, 0.0001);
-    let cr = inst.rotAndMeta.x; let sr = inst.rotAndMeta.y;
 
     for (var k : u32 = 0u; k < 4u; k = k + 1u) {
       let localIdx = lid.x + k * 64u;
@@ -106,18 +106,18 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(num_workgroups) numWg 
 
       let pid = min(u32(max(0.0, round(clu.lodErrors.z))), pageCount - 1u);
       let pEntry = pageTable[pid];
-      let cluLod = clu.geomRange.w;
+      let cluLod = clu.geomRange.w & 0xffffu;
       if (pEntry.slotBaseVertex == 0xffffffffu || cluLod < pEntry.activeMinLod) { continue; }
 
-      let selfCenter = inst.posAndScale.xyz + vmRotY(clu.selfLodSphere.xyz, cr, sr) * s;
+      let selfCenter = vmTransformPoint(clu.selfLodSphere.xyz, inst);
       let selfErrPx = vmEvalProjErrPx(clu.lodErrors.x * s, max(length(selfCenter - camPos), 0.0001), clu.selfLodSphere.w * s, projScale, nearP);
-      let parentCenter = inst.posAndScale.xyz + vmRotY(clu.parentLodSphere.xyz, cr, sr) * s;
+      let parentCenter = vmTransformPoint(clu.parentLodSphere.xyz, inst);
       let parentErrPx = vmEvalProjErrPx(clu.lodErrors.y * s, max(length(parentCenter - camPos), 0.0001), clu.parentLodSphere.w * s, projScale, nearP);
       if (parentErrPx <= tau) { continue; }
       if (selfErrPx > tau && cluLod > pEntry.activeMinLod) { continue; }
       atomicAdd(&cullFb.dagTestedClusters, 1u);
 
-      let worldCenter = inst.posAndScale.xyz + vmRotY(clu.boundSphere.xyz, cr, sr) * s;
+      let worldCenter = vmTransformPoint(clu.boundSphere.xyz, inst);
       let worldRadius = clu.boundSphere.w * s;
       var culled : bool = false;
       for (var p : u32 = 0u; p < 6u; p = p + 1u) {
@@ -132,8 +132,9 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(num_workgroups) numWg 
       if (selfErrPx > tau && cluLod == pEntry.activeMinLod && pEntry.missingChildPage < fbLen) {
         atomicMax(&cullFb.streamingFeedback[pEntry.missingChildPage], clamp(u32(selfErrPx * 100.0), 1u, 1000000u));
       }
-      if (clu.coneAndCutoff.w < 0.995) {
-        if (dot((worldCenter - camPos) / distCam, vmRotY(clu.coneAndCutoff.xyz, cr, sr)) >= clu.coneAndCutoff.w + worldRadius / distCam) { continue; }
+      // 蒙皮动态骨骼角色禁用静态法线锥背面剔除（防动作挥臂时误剔）
+      if (clu.coneAndCutoff.w < 0.995 && inst.scaleAndAnim.w < 0.0) {
+        if (dot((worldCenter - camPos) / distCam, vmRotQuat(clu.coneAndCutoff.xyz, inst.quat)) >= clu.coneAndCutoff.w + worldRadius / distCam) { continue; }
       }
 
       let pair = VmPairItem(tile.instanceId, cid);
@@ -191,11 +192,10 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
     let pair = occludedCandidates[idx];
     let inst = instances[pair.instanceId];
     let s = max(inst.posAndScale.w, 0.0001);
-    let cr = inst.rotAndMeta.x; let sr = inst.rotAndMeta.y;
     if (pair.clusterId == 0xffffffffu) {
-      let meshId = min(u32(max(0.0, round(inst.rotAndMeta.z))), arrayLength(&meshes) - 1u);
+      let meshId = min(inst.idsAndFlags.x, arrayLength(&meshes) - 1u);
       let m = meshes[meshId];
-      let wcInst = inst.posAndScale.xyz + vmRotY(m.rootSphere.xyz, cr, sr) * s;
+      let wcInst = vmTransformPoint(m.rootSphere.xyz, inst);
       if (vmTestSphereHiZOccluded(wcInst, m.rootSphere.w * s, uCull.viewProj, curHiZTex, uCull.hiZParams)) { continue; }
       let camPos = uCull.cameraPosAndProjScale.xyz; let projScale = uCull.cameraPosAndProjScale.w;
       let tau = uCull.errorAndCounts.x; let nearP = max(uCull.errorAndCounts.y, 0.05);
@@ -207,15 +207,15 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
       for (var i : u32 = 0u; i < scanCount; i = i + 1u) {
         let cid = scanBase + i; let clu = clusters[cid];
         let pEntry = pageTable[min(u32(max(0.0, round(clu.lodErrors.z))), pCnt - 1u)];
-        let cluLod = clu.geomRange.w;
+        let cluLod = clu.geomRange.w & 0xffffu;
         if (pEntry.slotBaseVertex == 0xffffffffu || cluLod < pEntry.activeMinLod) { continue; }
-        let sc = inst.posAndScale.xyz + vmRotY(clu.selfLodSphere.xyz, cr, sr) * s;
+        let sc = vmTransformPoint(clu.selfLodSphere.xyz, inst);
         let sErr = vmEvalProjErrPx(clu.lodErrors.x * s, max(length(sc - camPos), 0.0001), clu.selfLodSphere.w * s, projScale, nearP);
-        let pc = inst.posAndScale.xyz + vmRotY(clu.parentLodSphere.xyz, cr, sr) * s;
+        let pc = vmTransformPoint(clu.parentLodSphere.xyz, inst);
         let pErr = vmEvalProjErrPx(clu.lodErrors.y * s, max(length(pc - camPos), 0.0001), clu.parentLodSphere.w * s, projScale, nearP);
         if (cCount <= 128u && (pErr <= tau || (sErr > tau && cluLod > pEntry.activeMinLod))) { continue; }
         if (cCount > 128u && pErr < 1.0e20) { continue; }
-        let wc = inst.posAndScale.xyz + vmRotY(clu.boundSphere.xyz, cr, sr) * s;
+        let wc = vmTransformPoint(clu.boundSphere.xyz, inst);
         if (vmTestSphereHiZOccluded(wc, clu.boundSphere.w * s, uCull.viewProj, curHiZTex, uCull.hiZParams)) { continue; }
         if (atomicLoad(&phase2IndirectArgs.instanceCount) >= maxDraws) { continue; }
         let slot = atomicAdd(&phase2IndirectArgs.instanceCount, 1u);
@@ -225,7 +225,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
       continue;
     }
     let clu = clusters[pair.clusterId];
-    let wc = inst.posAndScale.xyz + vmRotY(clu.boundSphere.xyz, cr, sr) * s;
+    let wc = vmTransformPoint(clu.boundSphere.xyz, inst);
     if (vmTestSphereHiZOccluded(wc, clu.boundSphere.w * s, uCull.viewProj, curHiZTex, uCull.hiZParams)) { continue; }
     if (atomicLoad(&phase2IndirectArgs.instanceCount) >= maxDraws) { continue; }
     let slot = atomicAdd(&phase2IndirectArgs.instanceCount, 1u);
@@ -235,18 +235,18 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
 }
 `;
 
-/** 3. 纯 4B/px 硬件 Visibility Buffer 顶点着色器：零法线/属性插值，仅打包 (globalDrawIdx<<7 | triId) 至 r32uint！ */
+/** 3. 纯 4B/px 硬件 Visibility Buffer 顶点着色器：支持全 3D 四元数/非均匀缩放 + Skin4 GPU 骨骼蒙皮，仅输出 r32uint VisID！ */
 export const WGSL_VIRTUAL_MESH_VISBUFFER_VERT = /* wgsl */ `
 struct VmCamUniforms {
   viewProj : mat4x4<f32>,
-  drawParams : vec4<u32>,              // x = drawBaseOffset (Phase1=0, Phase2=maxVisDraws)
+  drawParams : vec4<u32>,              // x = drawBaseOffset (Phase1=0, Phase2=maxVisDraws), y = maxDrawClamp
 };
 struct VmClusterMeta {
   boundSphere : vec4<f32>, coneAndCutoff : vec4<f32>, lodErrors : vec4<f32>,
   geomRange : vec4<u32>, selfLodSphere : vec4<f32>, parentLodSphere : vec4<f32>,
 };
 struct VmGpuPageEntry { slotBaseVertex : u32, slotFirstIndex : u32, activeMinLod : u32, missingChildPage : u32, };
-struct VmInstanceTrs { posAndScale : vec4<f32>, rotAndMeta : vec4<f32>, };
+struct VmInstanceTrs { posAndScale : vec4<f32>, quat : vec4<f32>, scaleAndAnim : vec4<f32>, idsAndFlags : vec4<u32>, };
 struct VmPairItem { instanceId : u32, clusterId : u32, };
 struct VmPackedVertex { posAndU : vec4<f32>, normAndV : vec4<f32>, extraAttr : vec4<u32>, };
 struct VmVisVertOut {
@@ -261,10 +261,13 @@ struct VmVisVertOut {
 @group(0) @binding(4) var<storage, read> vertices : array<VmPackedVertex>;
 @group(0) @binding(5) var<storage, read> indices : array<u32>;
 @group(0) @binding(6) var<storage, read> pageTable : array<VmGpuPageEntry>;
+@group(0) @binding(7) var boneTex : texture_2d<f32>;
 
-fn vmRotY(v : vec3<f32>, c : f32, s : f32) -> vec3<f32> {
-  return vec3<f32>(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
+fn vmRotQuat(v : vec3<f32>, q : vec4<f32>) -> vec3<f32> {
+  let t = 2.0 * cross(q.xyz, v);
+  return v + q.w * t + cross(q.xyz, t);
 }
+${WGSL_VM_SKINNING_HELPER}
 
 @vertex
 fn main(@builtin(vertex_index) vid : u32, @builtin(instance_index) drawIdx : u32) -> VmVisVertOut {
@@ -286,7 +289,8 @@ fn main(@builtin(vertex_index) vid : u32, @builtin(instance_index) drawIdx : u32
   }
   let v = vertices[pEntry.slotBaseVertex + clu.geomRange.z + indices[pEntry.slotFirstIndex + clu.geomRange.x + vid]];
   let inst = instances[draw.instanceId];
-  let wp = inst.posAndScale.xyz + vmRotY(v.posAndU.xyz, inst.rotAndMeta.x, inst.rotAndMeta.y) * inst.posAndScale.w;
+  let sk = vmSkinPosNorm(v.posAndU.xyz, v.normAndV.xyz, v.extraAttr, inst.scaleAndAnim.w, boneTex);
+  let wp = inst.posAndScale.xyz + vmRotQuat(sk[0] * inst.scaleAndAnim.xyz, inst.quat);
   var clip = uCam.viewProj * vec4<f32>(wp, 1.0);
   // Reversed-Z 32-bit 深度映射 (1.0=近面, 0.0=远面)：500m 精度从 30cm 跃升至 0.03mm，根治相交边 Z-fighting！
   clip.z = (clip.w - clip.z) * 0.5;
@@ -294,6 +298,82 @@ fn main(@builtin(vertex_index) vid : u32, @builtin(instance_index) drawIdx : u32
   let triId = (vid / 3u) & 127u;
   out.packedVisId = ((globalDrawIdx & 0x01ffffffu) << 7u) | triId;
   return out;
+}
+`;
+
+/** 3b. AlphaTest 镂空 VisBuffer 顶点/片元着色器（支持树叶/铁丝网/睫毛按 alphaCutoff 裁切，零影响纯不透明主通路）。 */
+export const WGSL_VIRTUAL_MESH_ALPHATEST_VIS = /* wgsl */ `
+struct VmCamUniforms { viewProj : mat4x4<f32>, drawParams : vec4<u32>, };
+struct VmClusterMeta {
+  boundSphere : vec4<f32>, coneAndCutoff : vec4<f32>, lodErrors : vec4<f32>,
+  geomRange : vec4<u32>, selfLodSphere : vec4<f32>, parentLodSphere : vec4<f32>,
+};
+struct VmGpuPageEntry { slotBaseVertex : u32, slotFirstIndex : u32, activeMinLod : u32, missingChildPage : u32, };
+struct VmInstanceTrs { posAndScale : vec4<f32>, quat : vec4<f32>, scaleAndAnim : vec4<f32>, idsAndFlags : vec4<u32>, };
+struct VmPairItem { instanceId : u32, clusterId : u32, };
+struct VmPackedVertex { posAndU : vec4<f32>, normAndV : vec4<f32>, extraAttr : vec4<u32>, };
+struct VmMatEntry { albedoAndRough : vec4<f32>, metalAndPattern : vec4<f32>, emissiveAndDetail : vec4<f32>, extra : vec4<f32>, };
+struct VmAlphaVisOut {
+  @builtin(position) clipPos : vec4<f32>,
+  @location(0) @interpolate(flat) packedVisId : u32,
+  @location(1) uv0 : vec2<f32>,
+  @location(2) @interpolate(flat) matLayer : u32,
+  @location(3) @interpolate(flat) alphaCutoff : f32,
+};
+
+@group(0) @binding(0) var<uniform> uCam : VmCamUniforms;
+@group(0) @binding(1) var<storage, read> clusters : array<VmClusterMeta>;
+@group(0) @binding(2) var<storage, read> instances : array<VmInstanceTrs>;
+@group(0) @binding(3) var<storage, read> visibleDraws : array<VmPairItem>;
+@group(0) @binding(4) var<storage, read> vertices : array<VmPackedVertex>;
+@group(0) @binding(5) var<storage, read> indices : array<u32>;
+@group(0) @binding(6) var<storage, read> pageTable : array<VmGpuPageEntry>;
+@group(0) @binding(7) var<storage, read> materials : array<VmMatEntry>;
+@group(0) @binding(8) var boneTex : texture_2d<f32>;
+@group(0) @binding(9) var albedoArrayTex : texture_2d_array<f32>;
+@group(0) @binding(10) var pbrSampler : sampler;
+
+fn vmRotQuat(v : vec3<f32>, q : vec4<f32>) -> vec3<f32> {
+  let t = 2.0 * cross(q.xyz, v);
+  return v + q.w * t + cross(q.xyz, t);
+}
+${WGSL_VM_SKINNING_HELPER}
+
+@vertex
+fn vsMain(@builtin(vertex_index) vid : u32, @builtin(instance_index) drawIdx : u32) -> VmAlphaVisOut {
+  var out : VmAlphaVisOut;
+  let globalDrawIdx = uCam.drawParams.x + drawIdx;
+  if ((uCam.drawParams.y > 0u && drawIdx >= uCam.drawParams.y) || globalDrawIdx >= arrayLength(&visibleDraws)) {
+    out.clipPos = vec4<f32>(0.0, 0.0, 2.0, 1.0); out.packedVisId = 0xffffffffu; return out;
+  }
+  let draw = visibleDraws[globalDrawIdx];
+  let clu = clusters[draw.clusterId];
+  let pEntry = pageTable[min(u32(max(0.0, round(clu.lodErrors.z))), arrayLength(&pageTable) - 1u)];
+  if (vid >= clu.geomRange.y || pEntry.slotBaseVertex == 0xffffffffu) {
+    out.clipPos = vec4<f32>(0.0, 0.0, 2.0, 1.0); out.packedVisId = 0xffffffffu; return out;
+  }
+  let v = vertices[pEntry.slotBaseVertex + clu.geomRange.z + indices[pEntry.slotFirstIndex + clu.geomRange.x + vid]];
+  let inst = instances[draw.instanceId];
+  let sk = vmSkinPosNorm(v.posAndU.xyz, v.normAndV.xyz, v.extraAttr, inst.scaleAndAnim.w, boneTex);
+  let wp = inst.posAndScale.xyz + vmRotQuat(sk[0] * inst.scaleAndAnim.xyz, inst.quat);
+  var clip = uCam.viewProj * vec4<f32>(wp, 1.0);
+  clip.z = (clip.w - clip.z) * 0.5;
+  out.clipPos = clip;
+  out.packedVisId = ((globalDrawIdx & 0x01ffffffu) << 7u) | ((vid / 3u) & 127u);
+  out.uv0 = vec2<f32>(v.posAndU.w, v.normAndV.w);
+  let subMat = (clu.geomRange.w >> 16u) & 0xffffu;
+  let matIdx = min(inst.idsAndFlags.y + subMat, arrayLength(&materials) - 1u);
+  out.matLayer = matIdx;
+  out.alphaCutoff = materials[matIdx].extra.w;
+  return out;
+}
+
+@fragment
+fn fsMain(in : VmAlphaVisOut) -> @location(0) u32 {
+  let layerI = i32(min(in.matLayer, max(1u, textureNumLayers(albedoArrayTex)) - 1u));
+  let a = textureSample(albedoArrayTex, pbrSampler, in.uv0, layerI).a;
+  if (in.alphaCutoff > 0.001 && a < in.alphaCutoff) { discard; }
+  return in.packedVisId;
 }
 `;
 

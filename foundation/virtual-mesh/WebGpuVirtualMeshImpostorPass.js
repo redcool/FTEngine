@@ -13,7 +13,7 @@ struct ImpUniforms {
   modeAndPad : vec4<u32>,              // x = viewMode (6=hw/sw/impostor heatmap)
 };
 struct VmMeshMeta { rootSphere : vec4<f32>, clusterRange : vec4<u32>, };
-struct VmInstanceTrs { posAndScale : vec4<f32>, rotAndMeta : vec4<f32>, };
+struct VmInstanceTrs { posAndScale : vec4<f32>, quat : vec4<f32>, scaleAndAnim : vec4<f32>, idsAndFlags : vec4<u32>, };
 struct ImpVsOut {
   @builtin(position) clipPos : vec4<f32>,
   @location(0) uv : vec2<f32>,
@@ -48,8 +48,8 @@ fn vsMain(@builtin(vertex_index) vid : u32, @builtin(instance_index) iid : u32) 
   let instIdx = impPairs[pairIdx].instanceId;
   if (instIdx >= arrayLength(&instances)) { o.clipPos = vec4<f32>(0.0, 0.0, 0.0, 1.0); return o; }
   let inst = instances[instIdx];
-  let meshId = min(u32(max(0.0, round(inst.rotAndMeta.z))), arrayLength(&meshes) - 1u);
-  let matId = min(u32(max(0.0, round(inst.rotAndMeta.w))), arrayLength(&materials) - 1u);
+  let meshId = min(inst.idsAndFlags.x, arrayLength(&meshes) - 1u);
+  let matId = min(inst.idsAndFlags.y, arrayLength(&materials) - 1u);
   let m = meshes[meshId];
   let s = max(inst.posAndScale.w, 0.01);
   let r = max(2.0, m.rootSphere.w * s);

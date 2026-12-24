@@ -71,7 +71,9 @@ export function buildPagedAssetMetadata(ftvmAssets) {
       const lp = clusterMetaU32[o + 12];
       const offsetInPage = clusterMetaU32[o + 13];
       const vCnt = clusterMetaU32[o + 14];
-      const triCnt = clusterMetaU32[o + 15];
+      const packedTriMat = clusterMetaU32[o + 15];
+      const triCnt = packedTriMat & 0xffff;
+      const subMatId = (packedTriMat >>> 16) & 0xffff;
       const idxCnt = triCnt * 3;
       const pRec = pageRecords[pageStart + lp];
       const localBaseVertex = pRec.vertCount;
@@ -80,14 +82,14 @@ export function buildPagedAssetMetadata(ftvmAssets) {
       pRec.indexCount += idxCnt;
       const globalCid = clusterStart + c;
       const lod = Math.round(clusterMetaF32[o + 10]);
-      pRec.clusters.push({ globalCid, offsetInPage, vertCount: vCnt, triCount: triCnt, localBaseVertex, localFirstIndex, lod });
+      pRec.clusters.push({ globalCid, offsetInPage, vertCount: vCnt, triCount: triCnt, localBaseVertex, localFirstIndex, lod, subMatId });
 
       clusterMetaList.push({
         sphere: [cx, cy, cz, cr],
         cone: [clusterMetaF32[o + 4], clusterMetaF32[o + 5], clusterMetaF32[o + 6], clusterMetaF32[o + 7]],
         selfErr: clusterMetaF32[o + 8], parentErr: clusterMetaF32[o + 9],
         globalPageId: pRec.globalPageId, groupId: Math.round(clusterMetaF32[o + 11]),
-        localFirstIndex, indexCount: idxCnt, localBaseVertex, lod,
+        localFirstIndex, indexCount: idxCnt, localBaseVertex, lod, subMatId,
         selfLodSphere: [clusterMetaF32[o + 16], clusterMetaF32[o + 17], clusterMetaF32[o + 18], clusterMetaF32[o + 19]],
         parentLodSphere: [clusterMetaF32[o + 20], clusterMetaF32[o + 21], clusterMetaF32[o + 22], clusterMetaF32[o + 23]],
       });
@@ -131,7 +133,7 @@ export function buildPagedAssetMetadata(ftvmAssets) {
     cmF32[o] = clu.sphere[0]; cmF32[o + 1] = clu.sphere[1]; cmF32[o + 2] = clu.sphere[2]; cmF32[o + 3] = clu.sphere[3];
     cmF32[o + 4] = clu.cone[0]; cmF32[o + 5] = clu.cone[1]; cmF32[o + 6] = clu.cone[2]; cmF32[o + 7] = clu.cone[3];
     cmF32[o + 8] = clu.selfErr; cmF32[o + 9] = clu.parentErr; cmF32[o + 10] = clu.globalPageId; cmF32[o + 11] = clu.groupId;
-    cmU32[o + 12] = clu.localFirstIndex; cmU32[o + 13] = clu.indexCount; cmU32[o + 14] = clu.localBaseVertex; cmU32[o + 15] = clu.lod;
+    cmU32[o + 12] = clu.localFirstIndex; cmU32[o + 13] = clu.indexCount; cmU32[o + 14] = clu.localBaseVertex; cmU32[o + 15] = ((clu.lod & 0xffff) | (((clu.subMatId || 0) & 0xffff) << 16)) >>> 0;
     cmF32[o + 16] = clu.selfLodSphere[0]; cmF32[o + 17] = clu.selfLodSphere[1]; cmF32[o + 18] = clu.selfLodSphere[2]; cmF32[o + 19] = clu.selfLodSphere[3];
     cmF32[o + 20] = clu.parentLodSphere[0]; cmF32[o + 21] = clu.parentLodSphere[1]; cmF32[o + 22] = clu.parentLodSphere[2]; cmF32[o + 23] = clu.parentLodSphere[3];
   }

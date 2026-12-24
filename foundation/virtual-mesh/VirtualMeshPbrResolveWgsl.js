@@ -1,6 +1,8 @@
 // VirtualMeshPbrResolveWgsl.js — VirtualMesh 纯 4B/px VisBuffer 齐次解析重心坐标+解析 ddx/ddy + Albedo/ORM/Normal Texture2DArray FT_PBR + SH9 GI + Power 3/5/9-Tap CSM WGSL（FTCommonTools v0.2.5.0 · <=370L）。
 // 严格遵守 WebGPU 核心底线：Resolve 片元阶段仅绑定 7 个 Storage Buffer（<= 8），零八面体法线损耗、零 2×2 边界接缝伪影！
 
+import { WGSL_VM_SKINNING_HELPER } from './VmWgslCommon.js';
+
 /** 1. GPU-Driven 阴影视锥+粗 DAG 裁剪（每个 CSM 级联仅跑一次 Compute → 1 次 drawIndirect 画完亿级面阴影！）。 */
 export const WGSL_VIRTUAL_MESH_SHADOW_CULL_COMPUTE = /* wgsl */ `
 struct VmShadowCullUniforms {
@@ -14,7 +16,7 @@ struct VmClusterMeta {
   geomRange : vec4<u32>, selfLodSphere : vec4<f32>, parentLodSphere : vec4<f32>,
 };
 struct VmGpuPageEntry { slotBaseVertex : u32, slotFirstIndex : u32, activeMinLod : u32, missingChildPage : u32, };
-struct VmInstanceTrs { posAndScale : vec4<f32>, rotAndMeta : vec4<f32>, };
+struct VmInstanceTrs { posAndScale : vec4<f32>, quat : vec4<f32>, scaleAndAnim : vec4<f32>, idsAndFlags : vec4<u32>, };
 struct VmTaskTile { instanceId : u32, clusterStart : u32, clusterCount : u32, _pad : u32, };
 struct VmPairItem { instanceId : u32, clusterId : u32, };
 struct VmIndirectDrawArgs { vertexCount : u32, instanceCount : atomic<u32>, firstVertex : u32, firstInstance : u32, };
@@ -29,8 +31,9 @@ struct VmDispatchCountRead { wgX : u32, wgY : u32, wgZ : u32, count : u32, };
 @group(0) @binding(6) var<storage, read> pageTable : array<VmGpuPageEntry>;
 @group(0) @binding(7) var<storage, read> tileDispRead : VmDispatchCountRead;
 
-fn smRotY(v : vec3<f32>, c : f32, s : f32) -> vec3<f32> {
-  return vec3<f32>(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
+fn smRotQuat(v : vec3<f32>, q : vec4<f32>) -> vec3<f32> {
+  let t = 2.0 * cross(q.xyz, v);
+  return v + q.w * t + cross(q.xyz, t);
 }
 fn smEvalOrthoErr(wErr : f32, texelsPerMeter : f32) -> f32 {
   if (wErr <= 0.0) { return 0.0; }
@@ -50,19 +53,18 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(num_workgroups) numWg 
     let tile = taskTiles[tileIdx];
     let inst = instances[tile.instanceId];
     let s = max(inst.posAndScale.w, 0.0001);
-    let cr = inst.rotAndMeta.x; let sr = inst.rotAndMeta.y;
     for (var k : u32 = 0u; k < 4u; k = k + 1u) {
       let localIdx = lid.x + k * 64u;
       if (localIdx >= tile.clusterCount) { break; }
       let cid = tile.clusterStart + localIdx;
       let clu = clusters[cid];
       let pEntry = pageTable[min(u32(max(0.0, round(clu.lodErrors.z))), pCnt - 1u)];
-      let cluLod = clu.geomRange.w;
+      let cluLod = clu.geomRange.w & 0xffffu;
       if (pEntry.slotBaseVertex == 0xffffffffu || cluLod < pEntry.activeMinLod) { continue; }
       let selfErr = smEvalOrthoErr(clu.lodErrors.x * s, tpm);
       let parErr = smEvalOrthoErr(clu.lodErrors.y * s, tpm);
       if (parErr <= tau || (selfErr > tau && cluLod > pEntry.activeMinLod)) { continue; }
-      let wc = inst.posAndScale.xyz + smRotY(clu.boundSphere.xyz, cr, sr) * s;
+      let wc = inst.posAndScale.xyz + smRotQuat(clu.boundSphere.xyz * inst.scaleAndAnim.xyz, inst.quat);
       let wr = clu.boundSphere.w * s;
       var culled : bool = false;
       for (var p : u32 = 0u; p < 6u; p = p + 1u) {
@@ -85,7 +87,7 @@ struct VmClusterMeta {
   geomRange : vec4<u32>, selfLodSphere : vec4<f32>, parentLodSphere : vec4<f32>,
 };
 struct VmGpuPageEntry { slotBaseVertex : u32, slotFirstIndex : u32, activeMinLod : u32, missingChildPage : u32, };
-struct VmInstanceTrs { posAndScale : vec4<f32>, rotAndMeta : vec4<f32>, };
+struct VmInstanceTrs { posAndScale : vec4<f32>, quat : vec4<f32>, scaleAndAnim : vec4<f32>, idsAndFlags : vec4<u32>, };
 struct VmPairItem { instanceId : u32, clusterId : u32, };
 struct VmPackedVertex { posAndU : vec4<f32>, normAndV : vec4<f32>, extraAttr : vec4<u32>, };
 
@@ -96,10 +98,13 @@ struct VmPackedVertex { posAndU : vec4<f32>, normAndV : vec4<f32>, extraAttr : v
 @group(0) @binding(4) var<storage, read> vertices : array<VmPackedVertex>;
 @group(0) @binding(5) var<storage, read> indices : array<u32>;
 @group(0) @binding(6) var<storage, read> pageTable : array<VmGpuPageEntry>;
+@group(0) @binding(7) var boneTex : texture_2d<f32>;
 
-fn svRotY(v : vec3<f32>, c : f32, s : f32) -> vec3<f32> {
-  return vec3<f32>(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
+fn svRotQuat(v : vec3<f32>, q : vec4<f32>) -> vec3<f32> {
+  let t = 2.0 * cross(q.xyz, v);
+  return v + q.w * t + cross(q.xyz, t);
 }
+${WGSL_VM_SKINNING_HELPER}
 
 @vertex
 fn main(@builtin(vertex_index) vid : u32, @builtin(instance_index) drawIdx : u32) -> @builtin(position) vec4<f32> {
@@ -110,7 +115,8 @@ fn main(@builtin(vertex_index) vid : u32, @builtin(instance_index) drawIdx : u32
   if (vid >= clu.geomRange.y || pEntry.slotBaseVertex == 0xffffffffu) { return vec4<f32>(0.0, 0.0, 2.0, 1.0); }
   let v = vertices[pEntry.slotBaseVertex + clu.geomRange.z + indices[pEntry.slotFirstIndex + clu.geomRange.x + vid]];
   let inst = instances[draw.instanceId];
-  let wp = inst.posAndScale.xyz + svRotY(v.posAndU.xyz, inst.rotAndMeta.x, inst.rotAndMeta.y) * inst.posAndScale.w;
+  let skP = vmSkinPosNorm(v.posAndU.xyz, v.normAndV.xyz, v.extraAttr, inst.scaleAndAnim.w, boneTex)[0];
+  let wp = inst.posAndScale.xyz + svRotQuat(skP * inst.scaleAndAnim.xyz, inst.quat);
   var clip = uCam.lightViewProj * vec4<f32>(wp, 1.0);
   clip.z = clip.z * 0.5 + clip.w * 0.5;
   return clip;
@@ -136,7 +142,7 @@ struct VmClusterMeta {
   geomRange : vec4<u32>, selfLodSphere : vec4<f32>, parentLodSphere : vec4<f32>,
 };
 struct VmGpuPageEntry { slotBaseVertex : u32, slotFirstIndex : u32, activeMinLod : u32, missingChildPage : u32, };
-struct VmInstanceTrs { posAndScale : vec4<f32>, rotAndMeta : vec4<f32>, };
+struct VmInstanceTrs { posAndScale : vec4<f32>, quat : vec4<f32>, scaleAndAnim : vec4<f32>, idsAndFlags : vec4<u32>, };
 struct VmPairItem { instanceId : u32, clusterId : u32, };
 struct VmPackedVertex { posAndU : vec4<f32>, normAndV : vec4<f32>, extraAttr : vec4<u32>, };
 struct VmMaterialEntry {
@@ -168,8 +174,9 @@ const POISSON9 : array<vec2<f32>, 9> = array<vec2<f32>, 9>(
   vec2<f32>(-0.62, 0.71), vec2<f32>(0.42, 0.36), vec2<f32>(-0.41, -0.39)
 );
 
-fn rvRotY(v : vec3<f32>, c : f32, s : f32) -> vec3<f32> {
-  return vec3<f32>(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
+fn rvRotQuat(v : vec3<f32>, q : vec4<f32>) -> vec3<f32> {
+  let t = 2.0 * cross(q.xyz, v);
+  return v + q.w * t + cross(q.xyz, t);
 }
 fn hash21(p : vec2<f32>) -> f32 {
   return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
@@ -288,11 +295,10 @@ fn main(@builtin(position) fragCoord : vec4<f32>) -> @location(0) vec4<f32> {
   let v1 = vertices[vBase + indices[idxBase + 1u]];
   let v2 = vertices[vBase + indices[idxBase + 2u]];
 
-  let s = inst.posAndScale.w; let cr = inst.rotAndMeta.x; let sr = inst.rotAndMeta.y;
-  let wp0 = inst.posAndScale.xyz + rvRotY(v0.posAndU.xyz, cr, sr) * s;
-  let wp1 = inst.posAndScale.xyz + rvRotY(v1.posAndU.xyz, cr, sr) * s;
-  let wp2 = inst.posAndScale.xyz + rvRotY(v2.posAndU.xyz, cr, sr) * s;
-  let wn0 = rvRotY(v0.normAndV.xyz, cr, sr); let wn1 = rvRotY(v1.normAndV.xyz, cr, sr); let wn2 = rvRotY(v2.normAndV.xyz, cr, sr);
+  let wp0 = inst.posAndScale.xyz + rvRotQuat(v0.posAndU.xyz * inst.scaleAndAnim.xyz, inst.quat);
+  let wp1 = inst.posAndScale.xyz + rvRotQuat(v1.posAndU.xyz * inst.scaleAndAnim.xyz, inst.quat);
+  let wp2 = inst.posAndScale.xyz + rvRotQuat(v2.posAndU.xyz * inst.scaleAndAnim.xyz, inst.quat);
+  let wn0 = rvRotQuat(v0.normAndV.xyz, inst.quat); let wn1 = rvRotQuat(v1.normAndV.xyz, inst.quat); let wn2 = rvRotQuat(v2.normAndV.xyz, inst.quat);
   let uv0 = vec2<f32>(v0.posAndU.w, v0.normAndV.w); let uv1 = vec2<f32>(v1.posAndU.w, v1.normAndV.w); let uv2 = vec2<f32>(v2.posAndU.w, v2.normAndV.w);
 
   // 2. 齐次裁剪空间解析透视正确重心坐标 + 精确解析屏幕导数 ddx/ddy（近裁剪面零失真、三角形边界 0 接缝！）
@@ -314,7 +320,8 @@ fn main(@builtin(position) fragCoord : vec4<f32>) -> @location(0) vec4<f32> {
   let localY = v0.posAndU.y * bary.x + v1.posAndU.y * bary.y + v2.posAndU.y * bary.z;
   let vertAo = clamp(0.55 + 0.45 * clamp(localY * 0.25 + 0.5, 0.0, 1.0), 0.45, 1.0);
 
-  let matIdx = min(u32(max(0.0, round(inst.rotAndMeta.w))), arrayLength(&materials) - 1u);
+  let subMat = (clu.geomRange.w >> 16u) & 0xffffu;
+  let matIdx = min(inst.idsAndFlags.y + subMat, arrayLength(&materials) - 1u);
   let mat = materials[matIdx];
   let uvTile = max(0.25, mat.emissiveAndDetail.w * 2.0);
   let uvCoord = (uv0 * bary.x + uv1 * bary.y + uv2 * bary.z) * uvTile;
@@ -356,7 +363,7 @@ fn main(@builtin(position) fragCoord : vec4<f32>) -> @location(0) vec4<f32> {
   let mode = uRes.resolutionAndMode.z;
 
   if (mode == 1u) { return vec4<f32>(vmHashRgb((draw.clusterId * 2654435761u) ^ (bitcast<u32>(inst.posAndScale.x) * 73856093u) ^ (bitcast<u32>(inst.posAndScale.z) * 19349663u)) * (0.35 + 0.65 * ndl), 1.0); }
-  if (mode == 2u) { return vec4<f32>(vmLodRgb(clu.geomRange.w) * (0.35 + 0.65 * ndl), 1.0); }
+  if (mode == 2u) { return vec4<f32>(vmLodRgb(clu.geomRange.w & 0xffffu) * (0.35 + 0.65 * ndl), 1.0); }
   if (mode == 3u) { return vec4<f32>(n * 0.5 + vec3<f32>(0.5), 1.0); }
   if (mode == 4u) {
     let cCol = select(select(vec3<f32>(0.2, 0.9, 0.4), vec3<f32>(0.95, 0.8, 0.15), shRes.y > 0.5), vec3<f32>(0.95, 0.25, 0.3), shRes.y > 1.5);
