@@ -40,8 +40,14 @@ const engineRootDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.
 const examplesDirectory = path.resolve(engineRootDirectory, 'examples');
 const sharedAssetsDirectory = path.resolve(engineRootDirectory, '../SharedAssets');
 const commonToolsDirectory = path.resolve(engineRootDirectory, '../FTCommonTools');
+const foundationDirectory = path.resolve(engineRootDirectory, 'foundation');
+const FOUNDATION_REDIRECT_MOUNTS = Object.fromEntries(
+  ['anim-texture', 'audio-mixer', 'compute-shader', 'core-math', 'data-memory', 'ft-instance', 'gpu-hiz', 'input-actions', 'net-sync', 'physics-core', 'procedural-audio', 'scene-graph', 'spatial-index', 'virtual-mesh', 'worker-job-system', 'world-streaming']
+    .map((m) => [`/@ft-common/${m}`, path.join(foundationDirectory, m)])
+);
 const virtualMounts = normalizeVirtualMounts(
   {
+    ...FOUNDATION_REDIRECT_MOUNTS,
     '/@ft-common': commonToolsDirectory,
     '/@ft-engine': engineRootDirectory,
   },

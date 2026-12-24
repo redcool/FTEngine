@@ -14,6 +14,7 @@ const ENGINE_ROOT = path.resolve(__dirname, '..');
 const WORKSPACE_ROOT = path.resolve(ENGINE_ROOT, '..');
 const COMMON_TOOLS_ROOT = path.join(WORKSPACE_ROOT, 'FTCommonTools');
 
+const L0_DOMAINS = new Set(['foundation']);
 const L1_DOMAINS = new Set(['core', 'profiler', 'quality']);
 const L2_DOMAINS = new Set(['rendering', 'physics', 'physics-gpu', 'animation', 'ai', 'audio', 'network', 'input', 'ui']);
 const L3_DOMAINS = new Set(['world']); // + 唯一渲染 L3 白名单 rendering/pipeline/*
@@ -40,6 +41,7 @@ function classifyLayer(relPosix) {
   const top = segs[0];
   if (top === 'Plugins') return { layer: 'PLUGIN', domain: 'Plugins' };
   if (top === 'editor' || top === 'ft-editor') return { layer: 'L4', domain: 'editor' };
+  if (L0_DOMAINS.has(top)) return { layer: 'L0', domain: top };
   if (L1_DOMAINS.has(top)) return { layer: 'L1', domain: top };
   if (top === 'rendering' && segs[1] === 'pipeline') return { layer: 'L3', domain: 'rendering/pipeline' };
   if (L3_DOMAINS.has(top)) return { layer: 'L3', domain: top };
@@ -124,7 +126,7 @@ test('R1-2: L0→L4 DAG 自动化防腐审计（全 13 Domain 零逆向依赖、
         if (srcInfo.layer !== 'L4' && (dstInfo.layer === 'L4' || dstInfo.layer === 'PLUGIN')) {
           violations.push(`[FORBIDDEN_EDITOR_OR_PLUGIN] ${srcRel} (${srcInfo.layer}) -> ${dstRel} (${dstInfo.layer})`);
         }
-        if (srcInfo.layer === 'L1' && dstInfo.layer !== 'L1') {
+        if (srcInfo.layer === 'L1' && dstInfo.layer !== 'L1' && dstInfo.layer !== 'L0') {
           violations.push(`[L1_UPWARD_IMPORT] ${srcRel} -> ${dstRel} (${dstInfo.layer})`);
         }
         if (srcInfo.layer === 'L2') {
@@ -348,11 +350,13 @@ test('R1-6: 物理内核零拷贝单一真源校验（FTEngine/physics/core 已�
   ];
   assert.equal(fs.existsSync(path.join(ENGINE_ROOT, 'physics', 'core')), false, 'FTEngine/physics/core 历史镜像目录应已零拷贝软归档至 .trash/');
   for (const fname of coreFiles) {
-    const a = path.join(COMMON_TOOLS_ROOT, 'physics-core', fname);
-    assert.equal(fs.existsSync(a), true, `FTCommonTools/physics-core 唯一真源缺失: ${fname}`);
+    const a = path.join(ENGINE_ROOT, 'foundation', 'physics-core', fname);
+    assert.equal(fs.existsSync(a), true, `FTEngine/foundation/physics-core 唯一真源缺失: ${fname}`);
   }
   const engPhys = await import('../physics/index.js');
+  const foundationPhys = await import('../foundation/physics-core/index.js');
   const commonPhys = await import('@ft/common/physics-core/index.js');
+  assert.strictEqual(engPhys.COLLISION_LAYERS, foundationPhys.COLLISION_LAYERS);
   assert.strictEqual(engPhys.COLLISION_LAYERS, commonPhys.COLLISION_LAYERS);
   assert.strictEqual(engPhys.createXpbdParticleSolver, commonPhys.createXpbdParticleSolver);
 

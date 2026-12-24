@@ -9,11 +9,14 @@
   },
   "scripts": {
     "test": "node --import ../FTCommonTools/static-dev-server/FtWorkspaceLoader.mjs --test tests/*.test.mjs",
+    "test:foundation": "node --import ../FTCommonTools/static-dev-server/FtWorkspaceLoader.mjs --test foundation/*/*.test.mjs",
     "audit:shaders": "node ./tools/audit-shaders.mjs",
     "audit:demos": "node ./tools/audit-demos.mjs"
   },
   "exports": {
     ".": "./index.js",
+    "./foundation": "./foundation/index.js",
+    "./foundation/*": "./foundation/*",
     "./core": "./core/index.js",
     "./core/worker-jobs": "./core/worker-jobs/index.js",
     "./profiler": "./profiler/index.js",

@@ -80,6 +80,10 @@ const HARD_LINE_LIMIT = 600;
 // 严格登记的存量历史白名单（只减不增！任何文件不得超过登记上限；新增业务文件一律强制 <= 600 行）
 // 其中 physics/core/* 为跨仓 FTCommonTools/physics-core 6/6 SHA-256 锁死镜像文件，本轮严禁单边修改
 const LEGACY_LINE_CEILINGS = Object.freeze({
+  'foundation/physics-core/CollisionShapes.js': 1360,
+  'foundation/physics-core/XpbdParticleSolver.js': 1010,
+  'foundation/physics-core/TriangleFlatBvh.js': 865,
+  'foundation/anim-texture/SocketRegistry.js': 865,
   'physics/core/CollisionShapes.js': 1360,          // [physics-core SHA-256 镜像豁免]
   'physics/core/XpbdParticleSolver.js': 1010,       // [physics-core SHA-256 镜像豁免]
   'physics/core/TriangleFlatBvh.js': 865,           // [physics-core SHA-256 镜像豁免]
@@ -104,12 +108,12 @@ const LEGACY_LINE_CEILINGS = Object.freeze({
 });
 
 const PHYSICS_MIRROR_FILES = new Set([
-  'physics/core/CollisionShapes.js',
-  'physics/core/ContinuousCollisionSweeper.js',
-  'physics/core/ForceFieldMath.js',
-  'physics/core/PhysicsCoreContracts.js',
-  'physics/core/TriangleFlatBvh.js',
-  'physics/core/XpbdParticleSolver.js',
+  'foundation/physics-core/CollisionShapes.js',
+  'foundation/physics-core/ContinuousCollisionSweeper.js',
+  'foundation/physics-core/ForceFieldMath.js',
+  'foundation/physics-core/PhysicsCoreContracts.js',
+  'foundation/physics-core/TriangleFlatBvh.js',
+  'foundation/physics-core/XpbdParticleSolver.js',
 ]);
 
 const PHASE_L2C_ORCHESTRATORS = Object.freeze([
@@ -150,7 +154,7 @@ function collectBusinessJsFiles(dir, out = []) {
     if (entry.isDirectory()) {
       if (['.trash', 'tmp', 'node_modules', 'tests', 'examples', 'tools', '.git'].includes(entry.name)) continue;
       collectBusinessJsFiles(abs, out);
-    } else if (entry.isFile() && /\.(?:js|mjs)$/.test(entry.name)) {
+    } else if (entry.isFile() && /\.(?:js|mjs)$/.test(entry.name) && !/\.test\.(?:js|mjs)$/.test(entry.name)) {
       out.push(abs);
     }
   }

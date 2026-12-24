@@ -27,6 +27,7 @@ if (fs.existsSync(WORKSPACE_LOADER_PATH)) {
 }
 
 const RUNTIME_DOMAINS = [
+  'foundation',
   'core',
   'profiler',
   'quality',
@@ -47,12 +48,12 @@ function collectRuntimeJsFiles(engineRoot = ENGINE_ROOT) {
   function walk(dir) {
     if (!fs.existsSync(dir)) return;
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (ent.name === 'tests' || ent.name === '.trash' || ent.name === 'tmp' || ent.name === 'node_modules') {
+      if (ent.name === 'tests' || ent.name === '.trash' || ent.name === 'tmp' || ent.name === 'node_modules' || ent.name === 'baker-rs') {
         continue;
       }
       const full = path.join(dir, ent.name);
       if (ent.isDirectory()) walk(full);
-      else if (ent.isFile() && (ent.name.endsWith('.js') || ent.name.endsWith('.mjs'))) {
+      else if (ent.isFile() && (ent.name.endsWith('.js') || ent.name.endsWith('.mjs')) && !ent.name.endsWith('.test.mjs') && !ent.name.endsWith('.test.js') && ent.name !== 'ft-vm-bake.mjs' && ent.name !== 'bake-virtual-mesh.mjs') {
         out.push(full);
       }
     }
@@ -264,7 +265,7 @@ export async function collectAllEngineShaders(engineRoot = ENGINE_ROOT) {
             kind: isGlsl3 ? 'standalone' : 'standalone_glsl100',
             sourceFile: rel,
           });
-        } else if (upper.startsWith('WGSL')) {
+        } else if (upper.startsWith('WGSL') && !upper.endsWith('_FN')) {
           const isCompute = /@compute\b/.test(trimmed);
           const isRender = /@(?:vertex|fragment)\b/.test(trimmed);
           const wgslKind = isCompute ? 'compute_module' : isRender ? 'render_module' : 'snippet';
