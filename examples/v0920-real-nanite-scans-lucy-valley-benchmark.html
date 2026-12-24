@@ -186,7 +186,7 @@
       </div>
 
       <div class="note" id="st-note">
-        真实外部资产：Stanford Lucy(100K) / Dragon(250K) / Armadillo(100K) / Buddha(99K) + Poly Haven Coastal Cliff(462K) / Coast Rocks(680K) / Boulder(66K) / Gothic(28K) + 8 套真实 CC0 1K 摄影测量 PBR 贴图数组，全经 Rust 18 级 Cluster DAG 烘焙。
+        飞控操作：鼠标左/右键拖拽 = 原地本地转向（非环绕）· WASD 沿视线自由穿模飞行 · EQ 升降 · Shift 加速 / Alt 微速 · 滚轮沿视线推进（拖拽中滚轮调速）。
       </div>
     </div>
   </div>
@@ -195,6 +195,7 @@
     import * as THREE from 'three';
     import { createWebGpuVirtualMeshRenderer, DEFAULT_FT_PBR_MATERIALS } from '@ft/common/virtual-mesh/index.js';
     import { createWebGpuHiZPyramid } from '@ft/common/gpu-hiz/index.js';
+    import { createFlyCameraController } from '../world/camera/FlyCameraController.js';
     import { createOneSecondFpsMeter } from '../profiler/OneSecondFpsMeter.js';
 
     const params = new URLSearchParams(location.search);
@@ -623,7 +624,7 @@
         materials: SCAN_MATERIALS,
         customPbrTextures: realPbrTextures,
         errorThresholdPx: curErrPx,
-        vramPagePoolBytes: 192 * 1024 * 1024,
+        vramPagePoolBytes: 352 * 1024 * 1024,
         streamingMode: 'auto',
         createHiZPyramid: createWebGpuHiZPyramid,
         enableHiZ: hiZOn,
@@ -651,60 +652,37 @@
       vmRenderer.setViewMode(curMode);
       resetFpsWindow();
       if (isOriginalCanyon) {
-        camState = { target: [-4, 9.5, -88], dist: 42, yaw: 0.03, pitch: 0.17 };
+        flyCam.setFromOrbit([-4, 9.5, -88], 42, 0.03, 0.17);
       } else if (curSceneKey === 'lucy_forest') {
-        camState = { target: [0, 6.5, -28], dist: 54, yaw: 0.02, pitch: 0.12 };
+        flyCam.setFromOrbit([0, 6.5, -28], 54, 0.02, 0.12);
       } else if (curSceneKey === 'dragon_gallery') {
-        camState = { target: [0, 4.5, -18], dist: 28, yaw: 0.10, pitch: 0.16 };
+        flyCam.setFromOrbit([0, 4.5, -18], 28, 0.10, 0.16);
       } else {
-        camState = { target: [0, 8, -32], dist: 42, yaw: 0.12, pitch: 0.16 };
+        flyCam.setFromOrbit([0, 8, -32], 42, 0.12, 0.16);
       }
+      flyCam.setAutoOrbit(autoOrbit);
       loadingEl.style.display = 'none';
     }
 
-    // 相机与自由 6-DOF 飞行交互
-    const keysDown = new Set();
-    let dragging = false, lx = 0, ly = 0;
-    gpuCanvas.addEventListener('pointerdown', (e) => { dragging = true; lx = e.clientX; ly = e.clientY; autoOrbit = false; $('btn-orbit').textContent = '恢复巡航'; });
-    window.addEventListener('pointerup', () => { dragging = false; });
-    window.addEventListener('pointermove', (e) => {
-      if (!dragging) return;
-      camState.yaw -= (e.clientX - lx) * 0.005;
-      camState.pitch = Math.max(-1.45, Math.min(1.45, camState.pitch + (e.clientY - ly) * 0.005));
-      lx = e.clientX; ly = e.clientY;
+    // 通用第一人称本地旋转自由飞行相机（鼠标拖拽原地绕自身旋转，WASD 沿视线飞行，EQ 升降，Shift/Alt 调速，滚轮推进/拖拽中调速）
+    const flyCam = createFlyCameraController({
+      domElement: gpuCanvas,
+      windowObj: window,
+      moveSpeed: 38,
+      lookSensitivity: 0.0038,
+      autoOrbit,
+      onUserInteract: () => {
+        autoOrbit = false;
+        $('btn-orbit').textContent = '恢复巡航';
+      },
     });
-    gpuCanvas.addEventListener('wheel', (e) => {
-      camState.dist = Math.max(1.5, Math.min(2400, camState.dist * (1 + e.deltaY * 0.001)));
-    }, { passive: true });
-    window.addEventListener('keydown', (e) => keysDown.add(e.code));
-    window.addEventListener('keyup', (e) => keysDown.delete(e.code));
+    flyCam.setFromOrbit(camState.target, camState.dist, camState.yaw, camState.pitch);
 
     function applyCamera(dt) {
-      if (autoOrbit) camState.yaw += dt * 0.12;
-      const cp0 = Math.cos(camState.pitch), sp0 = Math.sin(camState.pitch);
-      if (keysDown.size) {
-        const spd = (keysDown.has('ShiftLeft') || keysDown.has('ShiftRight') ? 220 : 50) * dt * Math.max(0.15, camState.dist / 50);
-        const fx = -Math.sin(camState.yaw) * cp0, fy = -sp0, fz = -Math.cos(camState.yaw) * cp0;
-        const rx = Math.cos(camState.yaw), rz = -Math.sin(camState.yaw);
-        if (keysDown.has('KeyW')) { camState.target[0] += fx * spd; camState.target[1] += fy * spd; camState.target[2] += fz * spd; }
-        if (keysDown.has('KeyS')) { camState.target[0] -= fx * spd; camState.target[1] -= fy * spd; camState.target[2] -= fz * spd; }
-        if (keysDown.has('KeyD')) { camState.target[0] += rx * spd; camState.target[2] += rz * spd; }
-        if (keysDown.has('KeyA')) { camState.target[0] -= rx * spd; camState.target[2] -= rz * spd; }
-        if (keysDown.has('KeyE')) camState.target[1] += spd * 0.7;
-        if (keysDown.has('KeyQ')) camState.target[1] -= spd * 0.7;
-      }
-      const cp = Math.cos(camState.pitch), sp = Math.sin(camState.pitch);
-      const cx = camState.target[0] + Math.sin(camState.yaw) * cp * camState.dist;
-      const cy = camState.target[1] + sp * camState.dist;
-      const cz = camState.target[2] + Math.cos(camState.yaw) * cp * camState.dist;
-      camera.position.set(cx, cy, cz);
-      camera.lookAt(camState.target[0], camState.target[1], camState.target[2]);
-      camera.updateMatrixWorld();
-      camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+      const st = flyCam.update(dt, camera);
       vpMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-      camPosArr[0] = cx; camPosArr[1] = cy; camPosArr[2] = cz;
-      camera.getWorldDirection(camFwdVec);
-      camFwdArr[0] = camFwdVec.x; camFwdArr[1] = camFwdVec.y; camFwdArr[2] = camFwdVec.z;
+      camPosArr[0] = st.position[0]; camPosArr[1] = st.position[1]; camPosArr[2] = st.position[2];
+      camFwdArr[0] = st.forward[0]; camFwdArr[1] = st.forward[1]; camFwdArr[2] = st.forward[2];
     }
 
     // UI 事件
@@ -747,6 +725,7 @@
     });
     $('btn-orbit').addEventListener('click', () => {
       autoOrbit = !autoOrbit;
+      flyCam.setAutoOrbit(autoOrbit);
       $('btn-orbit').textContent = autoOrbit ? '暂停巡航' : '恢复巡航';
     });
     function setCamPreset(name) {
@@ -773,8 +752,10 @@
         },
       };
       const bank = SCENE_PRESETS[curSceneKey] || SCENE_PRESETS.ue5_canyon;
-      camState = { ...(bank[name] || bank.eye) };
+      const p = bank[name] || bank.eye;
+      flyCam.setFromOrbit(p.target, p.dist, p.yaw, p.pitch);
       autoOrbit = false;
+      flyCam.setAutoOrbit(false);
       $('btn-orbit').textContent = '恢复巡航';
       for (const [k, id] of [['eye','btn-cam-eye'],['close','btn-cam-close'],['high','btn-cam-high']]) {
         $(id).classList.toggle('active', k === name);
@@ -857,9 +838,11 @@
       },
       setPreset: setCamPreset,
       setCameraPose(target, dist, yaw, pitch) {
-        camState = { target: [...target], dist, yaw, pitch };
+        flyCam.setFromOrbit(target, dist, yaw, pitch);
         autoOrbit = false;
+        flyCam.setAutoOrbit(false);
       },
+      getFlyCameraState: () => flyCam.getState(),
       setViewMode(m) { curMode = m; $('sel-mode').value = m; vmRenderer?.setViewMode(m); syncMatLegend(); },
       setTsrMode(m) {
         curTsrUi = m === 'native' ? 'native_halfpx' : m;
@@ -877,7 +860,7 @@
         resetFpsWindow();
       },
       setForceResolution(w, h) { renderScaleForce = w && h ? [w, h] : null; syncCanvasSize(); resetFpsWindow(); },
-      setAutoOrbit(v) { autoOrbit = Boolean(v); },
+      setAutoOrbit(v) { autoOrbit = Boolean(v); flyCam.setAutoOrbit(autoOrbit); },
       setPassEnabled(name, flag) { return vmRenderer?.setPassEnabled?.(name, flag); },
       getSnapshot: () => latestSnap,
     };

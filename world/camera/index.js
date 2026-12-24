@@ -18,3 +18,4 @@ export * from './CameraAxisLagMath.js';
 export * from './CameraModeBlendStack.js';
 export * from './SoulsCameraRig.js';
 export * from './ThirdPersonFollowCamera.js';
+export * from './FlyCameraController.js';
