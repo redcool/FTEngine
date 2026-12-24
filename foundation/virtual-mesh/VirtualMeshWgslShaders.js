@@ -248,7 +248,7 @@ struct VmClusterMeta {
 struct VmGpuPageEntry { slotBaseVertex : u32, slotFirstIndex : u32, activeMinLod : u32, missingChildPage : u32, };
 struct VmInstanceTrs { posAndScale : vec4<f32>, rotAndMeta : vec4<f32>, };
 struct VmPairItem { instanceId : u32, clusterId : u32, };
-struct VmPackedVertex { posAndU : vec4<f32>, normAndV : vec4<f32>, };
+struct VmPackedVertex { posAndU : vec4<f32>, normAndV : vec4<f32>, extraAttr : vec4<u32>, };
 struct VmVisVertOut {
   @builtin(position) clipPos : vec4<f32>,
   @location(0) @interpolate(flat) packedVisId : u32,

@@ -16,6 +16,18 @@ import {
   FTVM_VERSION,
   FTVM_CLUSTER_META_STRIDE,
   FTVM_FLAG_HAS_UV,
+  FTVM_ATTR_UV0,
+  FTVM_ATTR_UV1,
+  FTVM_ATTR_UV2,
+  FTVM_ATTR_UV3,
+  FTVM_ATTR_COLOR0,
+  FTVM_ATTR_COLOR1,
+  FTVM_ATTR_COLOR2,
+  FTVM_ATTR_COLOR3,
+  FTVM_ATTR_SKIN4,
+  FTVM_ATTR_TANGENT,
+  computeExtendedAttrStride,
+  encodeDagClustersToFtvm,
   parseFtvmHeaderAndTables,
   decodeClusterFromPageBytes,
   encodeMultiLodMeshesToFtvm,
@@ -615,4 +627,125 @@ test('TC-VM-14: 8 叉 Cluster-Group BVH 树构建、叶节点满覆盖不变量�
   // 确认 WGSL 严格 <=8 个 storage buffer 绑定，兼容全平台 WebGPU 最小规格
   const storageBindings = (WGSL_VIRTUAL_MESH_BVH8_TRAVERSE_COMPUTE.match(/var<storage,/g) || []).length;
   assert.ok(storageBindings <= 8, `BVH 遍历 WGSL Storage Buffer 绑定数必须 <=8，实测 ${storageBindings}`);
+});
+
+test('TC-VM-21: 游戏工业完整多顶点属性 (.ftvm v3: UV0~3 / Color0~3 / Skin4 / Tangent + Rust glTF 烘焙 + Auto-UV + 48B Resolve 契约)', () => {
+  // 1. JS 编码/解码全属性往返校验（UV0..3 + Color0..3 + Skin4 + Tangent）
+  const allFlags = FTVM_ATTR_UV0 | FTVM_ATTR_UV1 | FTVM_ATTR_UV2 | FTVM_ATTR_UV3
+    | FTVM_ATTR_COLOR0 | FTVM_ATTR_COLOR1 | FTVM_ATTR_COLOR2 | FTVM_ATTR_COLOR3
+    | FTVM_ATTR_SKIN4 | FTVM_ATTR_TANGENT;
+  assert.equal(computeExtendedAttrStride(0), 0);
+  assert.equal(computeExtendedAttrStride(FTVM_ATTR_UV0), 0);
+  assert.equal(computeExtendedAttrStride(allFlags), 3 * 4 + 4 * 4 + 8 + 4);
+
+  const clu = {
+    lod: 0, groupId: 0, selfErr: 0, parentErr: 1e30,
+    aabbMin: [0, 0, 0], aabbMax: [1, 1, 0.01],
+    sphere: [0.5, 0.5, 0, 0.8], selfLodSphere: [0.5, 0.5, 0, 0.8], parentLodSphere: [0.5, 0.5, 0, 0.8],
+    cone: [0, 0, 1, 1],
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    uvSets: [
+      new Float32Array([0.1, 0.2, 0.85, 0.25, 0.15, 0.92]),
+      new Float32Array([0.05, 0.05, 0.45, 0.05, 0.05, 0.45]),
+      new Float32Array([1.5, -0.5, 2.5, -0.5, 1.5, 0.5]),
+      new Float32Array([0.25, 0.75, 0.75, 0.75, 0.25, 0.25]),
+    ],
+    colors: [
+      new Uint8Array([255, 64, 32, 255, 16, 200, 128, 255, 80, 90, 240, 200]),
+      new Uint8Array([10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120]),
+      new Uint8Array([255, 255, 0, 255, 0, 255, 255, 255, 255, 0, 255, 255]),
+      new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]),
+    ],
+    blendIndices: new Uint8Array([0, 1, 2, 3, 4, 5, 0, 0, 7, 8, 9, 10]),
+    blendWeights: new Uint8Array([180, 50, 20, 5, 200, 55, 0, 0, 128, 64, 32, 31]),
+    tangents: new Int8Array([127, 0, 0, 127, 0, 127, 0, -127, 0, 0, 127, 127]),
+    indices: new Uint16Array([0, 1, 2]),
+  };
+  const encoded = encodeDagClustersToFtvm({ clusters: [clu], maxLodLevel: 0, totalLod0Tris: 1 });
+  const parsed = parseFtvmHeaderAndTables(encoded);
+  assert.equal(parsed.header.attrFlags, allFlags);
+  assert.equal(parsed.header.hasUv, true);
+  assert.equal(parsed.header.hasColor0, true);
+  assert.equal(parsed.header.hasSkin4, true);
+  assert.equal(parsed.header.hasTangent, true);
+  const p0 = parsed.pageTable[0];
+  const dec = decodeClusterFromPageBytes(
+    encoded.subarray(p0.byteOffset, p0.byteOffset + p0.byteLength),
+    parsed.clusterMetaU32[13], parsed.clusterMetaU32[14], parsed.clusterMetaU32[15], parsed.header.attrFlags
+  );
+  assert.ok(Math.abs(dec.uvs[2] - 0.85) < 1e-3 && Math.abs(dec.uvSets[1][2] - 0.45) < 1e-3 && Math.abs(dec.uvSets[2][0] - 1.5) < 1e-3);
+  assert.deepEqual(Array.from(dec.colors[0].subarray(0, 4)), [255, 64, 32, 255]);
+  assert.deepEqual(Array.from(dec.colors[3].subarray(8, 12)), [9, 10, 11, 12]);
+  assert.deepEqual(Array.from(dec.blendIndices.subarray(0, 4)), [0, 1, 2, 3]);
+  assert.deepEqual(Array.from(dec.blendWeights.subarray(0, 4)), [180, 50, 20, 5]);
+  assert.equal(dec.tangents[3], 127);
+  assert.equal(dec.tangents[7], -127);
+
+  // 2. Rust 烘焙器原厂 glTF 2.0 多属性 (.gltf + .bin: POSITION/NORMAL/TEXCOORD_0/TEXCOORD_1/COLOR_0/JOINTS_0/WEIGHTS_0/TANGENT) 端到端闭环
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-vm-gltf-'));
+  try {
+    const pos = new Float32Array([0, 0, 0, 2, 0, 0, 2, 2, 0, 0, 2, 0]);
+    const uv0 = new Float32Array([0, 1, 1, 1, 1, 0, 0, 0]);
+    const uv1 = new Float32Array([0.1, 0.9, 0.9, 0.9, 0.9, 0.1, 0.1, 0.1]);
+    const col0 = new Uint8Array([255, 128, 64, 255, 64, 255, 128, 255, 128, 64, 255, 255, 255, 255, 255, 255]);
+    const jnt0 = new Uint8Array([0, 1, 0, 0, 1, 2, 0, 0, 2, 3, 0, 0, 0, 3, 0, 0]);
+    const wgt0 = new Uint8Array([200, 55, 0, 0, 128, 127, 0, 0, 255, 0, 0, 0, 180, 75, 0, 0]);
+    const tan0 = new Float32Array([1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, -1, 1, 0, 0, -1]);
+    const idx = new Uint16Array([0, 1, 2, 0, 2, 3]);
+    const chunks = [
+      Buffer.from(pos.buffer), Buffer.from(uv0.buffer), Buffer.from(uv1.buffer),
+      Buffer.from(col0.buffer), Buffer.from(jnt0.buffer), Buffer.from(wgt0.buffer),
+      Buffer.from(tan0.buffer), Buffer.from(idx.buffer),
+    ];
+    let offset = 0;
+    const views = chunks.map((b) => { const v = { buffer: 0, byteOffset: offset, byteLength: b.length }; offset += b.length; return v; });
+    const binPath = path.join(tmpDir, 'quad.bin');
+    const gltfPath = path.join(tmpDir, 'quad.gltf');
+    const outFtvm = path.join(tmpDir, 'quad.ftvm');
+    fs.writeFileSync(binPath, Buffer.concat(chunks));
+    fs.writeFileSync(gltfPath, JSON.stringify({
+      asset: { version: '2.0' },
+      buffers: [{ uri: 'quad.bin', byteLength: offset }],
+      bufferViews: views,
+      accessors: [
+        { bufferView: 0, componentType: 5126, count: 4, type: 'VEC3' },
+        { bufferView: 1, componentType: 5126, count: 4, type: 'VEC2' },
+        { bufferView: 2, componentType: 5126, count: 4, type: 'VEC2' },
+        { bufferView: 3, componentType: 5121, count: 4, type: 'VEC4', normalized: true },
+        { bufferView: 4, componentType: 5121, count: 4, type: 'VEC4' },
+        { bufferView: 5, componentType: 5121, count: 4, type: 'VEC4', normalized: true },
+        { bufferView: 6, componentType: 5126, count: 4, type: 'VEC4' },
+        { bufferView: 7, componentType: 5123, count: 6, type: 'SCALAR' },
+      ],
+      meshes: [{
+        primitives: [{
+          attributes: { POSITION: 0, TEXCOORD_0: 1, TEXCOORD_1: 2, COLOR_0: 3, JOINTS_0: 4, WEIGHTS_0: 5, TANGENT: 6 },
+          indices: 7,
+        }],
+      }],
+    }));
+    const rep = runRustVirtualMeshBaker({ mode: 'asset', inputPath: gltfPath, outputPath: outFtvm });
+    assert.equal(rep.ok, true);
+    const expectMask = FTVM_ATTR_UV0 | FTVM_ATTR_UV1 | FTVM_ATTR_COLOR0 | FTVM_ATTR_SKIN4 | FTVM_ATTR_TANGENT;
+    assert.equal(rep.attrFlags, expectMask, `Rust glTF 烘焙器必须保留全属性掩码 ${expectMask}，实际 ${rep.attrFlags}`);
+    const fBytes = fs.readFileSync(outFtvm);
+    const fParsed = parseFtvmHeaderAndTables(fBytes);
+    assert.equal(fParsed.header.attrFlags, expectMask);
+    const fp0 = fParsed.pageTable[0];
+    const fDec = decodeClusterFromPageBytes(
+      fBytes.subarray(fp0.byteOffset, fp0.byteOffset + fp0.byteLength),
+      fParsed.clusterMetaU32[13], fParsed.clusterMetaU32[14], fParsed.clusterMetaU32[15], fParsed.header.attrFlags
+    );
+    assert.ok(fDec.uvSets?.[1] && fDec.colors?.[0] && fDec.blendIndices && fDec.blendWeights && fDec.tangents);
+    assert.ok(Array.from(fDec.blendWeights).some((w) => w >= 180), 'Skin4 骨骼权重必须经 Rust->JS 往返无损保留');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 3. 确认 48B VmPackedVertex + 双轨自动 UV + Color0 + mode=13u 契约全管线对齐
+  for (const wgsl of [WGSL_VIRTUAL_MESH_VISBUFFER_VERT, WGSL_SW_RASTER_DEPTH_COMPUTE, WGSL_VIRTUAL_MESH_SHADOW_VERT, WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE]) {
+    assert.ok(wgsl.includes('extraAttr : vec4<u32>'), '全部管线 WGSL 必须对齐 48B VmPackedVertex.extraAttr');
+  }
+  assert.ok(WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE.includes('hasAuthoredUv') && WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE.includes('mode == 13u'));
 });

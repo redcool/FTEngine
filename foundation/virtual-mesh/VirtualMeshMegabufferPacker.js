@@ -87,7 +87,7 @@ export function packFtvmAssetsToGpuMegabuffer(ftvmBuffers) {
       const pEntry = pageTable[clusterMetaU32[o + 12]];
       const dec = decodeClusterFromPageBytes(
         raw.subarray(pEntry.byteOffset, pEntry.byteOffset + pEntry.byteLength),
-        clusterMetaU32[o + 13], clusterMetaU32[o + 14], clusterMetaU32[o + 15], header.hasUv
+        clusterMetaU32[o + 13], clusterMetaU32[o + 14], clusterMetaU32[o + 15], header.attrFlags
       );
       allClusters.push({
         sphere: [cx, cy, cz, cr],

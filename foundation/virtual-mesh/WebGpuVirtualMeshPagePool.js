@@ -49,6 +49,7 @@ export function buildPagedAssetMetadata(ftvmAssets) {
         lodMax: pe.lodMax,
         isRoot,
         hasUv: Boolean(header.hasUv),
+        attrFlags: header.attrFlags >>> 0,
         vertCount: 0,
         indexCount: 0,
         clusters: [], // { globalCid, offsetInPage, vertCount, triCount, localBaseVertex, localFirstIndex, lod }
@@ -159,7 +160,7 @@ export function createWebGpuVirtualMeshPagePool({
 
   const slotVertCap = Math.max(64, maxVertsPerPage);
   const slotIdxCap = Math.max(192, maxIndicesPerPage);
-  const bytesPerSlot = slotVertCap * 32 + slotIdxCap * 4;
+  const bytesPerSlot = slotVertCap * 48 + slotIdxCap * 4;
   const rootCount = pageRecords.reduce((acc, p) => acc + (p.isRoot ? 1 : 0), 0);
   const budgetSlots = Math.floor(Math.max(bytesPerSlot * (rootCount + 2), vramBudgetBytes) / bytesPerSlot);
   const slotCount = Math.min(totalPages, Math.max(rootCount + 2, budgetSlots));
@@ -169,7 +170,7 @@ export function createWebGpuVirtualMeshPagePool({
     ? (hasUrlAssets || slotCount < totalPages ? 'demand' : 'eager')
     : streamingMode;
 
-  const vertexPoolGpu = device.createBuffer({ size: slotCount * slotVertCap * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const vertexPoolGpu = device.createBuffer({ size: slotCount * slotVertCap * 48, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   const indexPoolGpu = device.createBuffer({ size: slotCount * slotIdxCap * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   const pageTableGpu = device.createBuffer({ size: totalPages * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   // 合并头部 128B (Phase1/Phase2/SW/Impostor 各 16B + 独立近/中景分配游标与分层遥测/溢出告警 64B) + 流式缺页反馈数组 (totalPages * 4B)！
@@ -191,7 +192,9 @@ export function createWebGpuVirtualMeshPagePool({
   const slotLastTick = new Uint32Array(slotCount);
   const pageToSlot = new Int32Array(totalPages).fill(-1);
   const inflightPages = new Set();
-  const vertScratch = new Float32Array(slotVertCap * 8);
+  const vertScratchBuf = new ArrayBuffer(slotVertCap * 48);
+  const vertScratchF32 = new Float32Array(vertScratchBuf);
+  const vertScratchU32 = new Uint32Array(vertScratchBuf);
   const idxScratch = new Uint32Array(slotIdxCap);
 
   let lruTick = 0, residentPages = 0, range206Requests = 0, bytesStreamed = 0;
@@ -275,17 +278,43 @@ export function createWebGpuVirtualMeshPagePool({
     const pRec = pageRecords[gpid];
     const slot = allocateSlotForPage(gpid, minProtectTick);
     if (slot < 0) return false;
+    const flagsLow = (pRec.attrFlags >>> 0) & 0xffff;
     for (let i = 0; i < pRec.clusters.length; i += 1) {
       const c = pRec.clusters[i];
-      const dec = decodeClusterFromPageBytes(rawPageBytes, c.offsetInPage, c.vertCount, c.triCount, pRec.hasUv);
+      const dec = decodeClusterFromPageBytes(rawPageBytes, c.offsetInPage, c.vertCount, c.triCount, pRec.attrFlags ?? pRec.hasUv);
+      const cols = dec.colors?.[0] || null;
+      const sIdx = dec.blendIndices;
+      const sWgt = dec.blendWeights;
+      const tans = dec.tangents;
       for (let vi = 0; vi < c.vertCount; vi += 1) {
-        const vo = (c.localBaseVertex + vi) * 8;
-        vertScratch[vo] = dec.positions[vi * 3]; vertScratch[vo + 1] = dec.positions[vi * 3 + 1]; vertScratch[vo + 2] = dec.positions[vi * 3 + 2]; vertScratch[vo + 3] = dec.uvs[vi * 2];
-        vertScratch[vo + 4] = dec.normals[vi * 3]; vertScratch[vo + 5] = dec.normals[vi * 3 + 1]; vertScratch[vo + 6] = dec.normals[vi * 3 + 2]; vertScratch[vo + 7] = dec.uvs[vi * 2 + 1];
+        const vo = (c.localBaseVertex + vi) * 12;
+        vertScratchF32[vo] = dec.positions[vi * 3]; vertScratchF32[vo + 1] = dec.positions[vi * 3 + 1]; vertScratchF32[vo + 2] = dec.positions[vi * 3 + 2]; vertScratchF32[vo + 3] = dec.uvs[vi * 2];
+        vertScratchF32[vo + 4] = dec.normals[vi * 3]; vertScratchF32[vo + 5] = dec.normals[vi * 3 + 1]; vertScratchF32[vo + 6] = dec.normals[vi * 3 + 2]; vertScratchF32[vo + 7] = dec.uvs[vi * 2 + 1];
+        const co = vi * 4;
+        vertScratchU32[vo + 8] = cols
+          ? ((cols[co] | (cols[co + 1] << 8) | (cols[co + 2] << 16) | (cols[co + 3] << 24)) >>> 0)
+          : 0xffffffff;
+        vertScratchU32[vo + 9] = sIdx
+          ? ((sIdx[co] | (sIdx[co + 1] << 8) | (sIdx[co + 2] << 16) | (sIdx[co + 3] << 24)) >>> 0)
+          : 0;
+        vertScratchU32[vo + 10] = sWgt
+          ? ((sWgt[co] | (sWgt[co + 1] << 8) | (sWgt[co + 2] << 16) | (sWgt[co + 3] << 24)) >>> 0)
+          : 0x000000ff;
+        let tanPack = 0;
+        if (tans) {
+          const tx = tans[co], ty = tans[co + 1], tz = tans[co + 2], tw = tans[co + 3];
+          const l1 = Math.abs(tx) + Math.abs(ty) + Math.abs(tz) || 1;
+          let ox = tx / l1, oy = ty / l1;
+          if (tz < 0) { const nx = (1 - Math.abs(oy)) * (ox >= 0 ? 1 : -1), ny = (1 - Math.abs(ox)) * (oy >= 0 ? 1 : -1); ox = nx; oy = ny; }
+          const qx = Math.max(0, Math.min(127, Math.round((ox * 0.5 + 0.5) * 127)));
+          const qy = Math.max(0, Math.min(127, Math.round((oy * 0.5 + 0.5) * 127)));
+          tanPack = (qx | (qy << 7) | (tw < 0 ? (1 << 14) : 0)) & 0x7fff;
+        }
+        vertScratchU32[vo + 11] = (flagsLow | (tanPack << 16)) >>> 0;
       }
       for (let ki = 0; ki < dec.indices.length; ki += 1) idxScratch[c.localFirstIndex + ki] = dec.indices[ki];
     }
-    if (pRec.vertCount > 0) device.queue.writeBuffer(vertexPoolGpu, slot * slotVertCap * 32, vertScratch.subarray(0, pRec.vertCount * 8));
+    if (pRec.vertCount > 0) device.queue.writeBuffer(vertexPoolGpu, slot * slotVertCap * 48, new Uint8Array(vertScratchBuf, 0, pRec.vertCount * 48));
     if (pRec.indexCount > 0) device.queue.writeBuffer(indexPoolGpu, slot * slotIdxCap * 4, idxScratch.subarray(0, pRec.indexCount));
     lruTick += 1;
     slotToPage[slot] = gpid;

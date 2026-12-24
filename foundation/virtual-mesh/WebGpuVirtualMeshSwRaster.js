@@ -16,7 +16,7 @@ struct VmClusterMeta {
 struct VmGpuPageEntry { slotBaseVertex : u32, slotFirstIndex : u32, activeMinLod : u32, missingChildPage : u32, };
 struct VmInstanceTrs { posAndScale : vec4<f32>, rotAndMeta : vec4<f32>, };
 struct VmPairItem { instanceId : u32, clusterId : u32, };
-struct VmPackedVertex { posAndU : vec4<f32>, normAndV : vec4<f32>, };
+struct VmPackedVertex { posAndU : vec4<f32>, normAndV : vec4<f32>, extraAttr : vec4<u32>, };
 struct SwDispatchRead { wgX : u32, wgY : u32, wgZ : u32, swCount : u32, };
 
 fn swRotY(v : vec3<f32>, c : f32, s : f32) -> vec3<f32> {

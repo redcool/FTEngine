@@ -127,7 +127,7 @@ fn vmLodRgb(lod : u32) -> vec3<f32> {
   return vec3<f32>(0.66, 0.33, 0.97);
 }
 fn vmMatIdRgb(mid : u32) -> vec3<f32> {
-  let k = mid & 7u;
+  let k = mid % 10u;
   if (k == 0u) { return vec3<f32>(0.045, 0.225, 0.915); }
   if (k == 1u) { return vec3<f32>(0.915, 0.340, 0.004); }
   if (k == 2u) { return vec3<f32>(0.006, 0.490, 0.220); }
@@ -135,6 +135,8 @@ fn vmMatIdRgb(mid : u32) -> vec3<f32> {
   if (k == 4u) { return vec3<f32>(0.390, 0.090, 0.925); }
   if (k == 5u) { return vec3<f32>(0.950, 0.170, 0.010); }
   if (k == 6u) { return vec3<f32>(0.004, 0.470, 0.660); }
-  return vec3<f32>(0.840, 0.068, 0.320);
+  if (k == 7u) { return vec3<f32>(0.840, 0.068, 0.320); }
+  if (k == 8u) { return vec3<f32>(0.240, 0.780, 0.040); }
+  return vec3<f32>(0.940, 0.720, 0.040);
 }
 `;

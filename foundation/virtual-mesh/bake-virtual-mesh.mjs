@@ -18,6 +18,7 @@ const DEFAULT_TARGET_DIR = path.resolve(__dirname, '..', '..', '..', 'FTCommonTo
  */
 export function runRustVirtualMeshBaker({
   mode = 'asset',
+  inputPath = null,
   inputObjPath = null,
   outputPath = null,
   outDir = null,
@@ -28,6 +29,8 @@ export function runRustVirtualMeshBaker({
   pageBytes = 65536,
   dirtyCx = null,
   dirtyCz = null,
+  autoUv = null,
+  normalizeHeight = null,
   targetDir = DEFAULT_TARGET_DIR,
 } = {}) {
   const exeName = process.platform === 'win32' ? 'ft-virtual-mesh-baker.exe' : 'ft-virtual-mesh-baker';
@@ -51,12 +54,15 @@ export function runRustVirtualMeshBaker({
   }
 
   const cliArgs = ['--mode', String(mode), '--page-bytes', String(pageBytes)];
-  if (inputObjPath) cliArgs.push('--input', inputObjPath);
+  const resolvedInput = inputPath || inputObjPath;
+  if (resolvedInput) cliArgs.push('--input', resolvedInput);
   else cliArgs.push('--subdiv', String(subdiv), '--radius', String(radius), '--displace', String(displace));
   if (outputPath) cliArgs.push('--output', outputPath);
   if (outDir) cliArgs.push('--out-dir', outDir, '--chunk-size', String(chunkSize));
   if (dirtyCx !== null && dirtyCx !== undefined) cliArgs.push('--dirty-cx', String(dirtyCx));
   if (dirtyCz !== null && dirtyCz !== undefined) cliArgs.push('--dirty-cz', String(dirtyCz));
+  if (autoUv) cliArgs.push('--auto-uv', String(autoUv));
+  if (normalizeHeight !== null && normalizeHeight !== undefined) cliArgs.push('--normalize-height', String(normalizeHeight));
 
   const run = spawnSync(exePath, cliArgs, { encoding: 'utf8', shell: false });
   if (run.status !== 0) {
@@ -73,7 +79,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   };
   const stats = runRustVirtualMeshBaker({
     mode: pick('--mode', 'asset'),
-    inputObjPath: pick('--input'),
+    inputPath: pick('--input'),
     outputPath: pick('--output'),
     outDir: pick('--out-dir'),
     subdiv: Number(pick('--subdiv', '4')),
@@ -81,6 +87,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     pageBytes: Number(pick('--page-bytes', '65536')),
     dirtyCx: pick('--dirty-cx') !== null ? Number(pick('--dirty-cx')) : null,
     dirtyCz: pick('--dirty-cz') !== null ? Number(pick('--dirty-cz')) : null,
+    autoUv: pick('--auto-uv'),
+    normalizeHeight: pick('--normalize-height') !== null ? Number(pick('--normalize-height')) : null,
   });
   process.stdout.write(`${JSON.stringify(stats, null, 2)}\n`);
 }

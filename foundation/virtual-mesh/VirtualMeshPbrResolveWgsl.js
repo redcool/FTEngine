@@ -87,7 +87,7 @@ struct VmClusterMeta {
 struct VmGpuPageEntry { slotBaseVertex : u32, slotFirstIndex : u32, activeMinLod : u32, missingChildPage : u32, };
 struct VmInstanceTrs { posAndScale : vec4<f32>, rotAndMeta : vec4<f32>, };
 struct VmPairItem { instanceId : u32, clusterId : u32, };
-struct VmPackedVertex { posAndU : vec4<f32>, normAndV : vec4<f32>, };
+struct VmPackedVertex { posAndU : vec4<f32>, normAndV : vec4<f32>, extraAttr : vec4<u32>, };
 
 @group(0) @binding(0) var<uniform> uCam : VmShadowCam;
 @group(0) @binding(1) var<storage, read> clusters : array<VmClusterMeta>;
@@ -138,7 +138,7 @@ struct VmClusterMeta {
 struct VmGpuPageEntry { slotBaseVertex : u32, slotFirstIndex : u32, activeMinLod : u32, missingChildPage : u32, };
 struct VmInstanceTrs { posAndScale : vec4<f32>, rotAndMeta : vec4<f32>, };
 struct VmPairItem { instanceId : u32, clusterId : u32, };
-struct VmPackedVertex { posAndU : vec4<f32>, normAndV : vec4<f32>, };
+struct VmPackedVertex { posAndU : vec4<f32>, normAndV : vec4<f32>, extraAttr : vec4<u32>, };
 struct VmMaterialEntry {
   albedoAndRough : vec4<f32>,      // rgb = tintColor, a = roughnessScale
   metalAndPattern : vec4<f32>,     // x = metallicScale, y = aoStrength, z = emissiveStr, w = texLayerId

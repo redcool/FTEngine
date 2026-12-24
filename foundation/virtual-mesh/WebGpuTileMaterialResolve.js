@@ -16,7 +16,7 @@ struct VmPbrResolveUniforms {
   lightVP0 : mat4x4<f32>,
   lightVP1 : mat4x4<f32>,
   lightVP2 : mat4x4<f32>,
-  resolutionAndMode : vec4<u32>,   // x=w, y=h, z=mode(0=lit,1=meshlet,2=lod,3=normals,4=csm,5=uv,6=hw_sw_imp,7=matId,8=albedo,9=normalMap,10=metallic,11=roughness,12=ao), w=shadowFilter(0..4)
+  resolutionAndMode : vec4<u32>,   // x=w, y=h, z=mode(0=lit,1=meshlet,2=lod,3=normals,4=csm,5=uv,6=hw_sw_imp,7=matId,8=albedo,9=normalMap,10=metallic,11=roughness,12=ao,13=vertexColor), w=shadowFilter(0..4)
   camPosAndFog : vec4<f32>,
   sunDirAndIntensity : vec4<f32>,
   sunColorAndBias : vec4<f32>,
@@ -30,7 +30,7 @@ struct VmClusterMeta {
 struct VmGpuPageEntry { slotBaseVertex : u32, slotFirstIndex : u32, activeMinLod : u32, missingChildPage : u32, };
 struct VmInstanceTrs { posAndScale : vec4<f32>, rotAndMeta : vec4<f32>, };
 struct VmPairItem { instanceId : u32, clusterId : u32, };
-struct VmPackedVertex { posAndU : vec4<f32>, normAndV : vec4<f32>, };
+struct VmPackedVertex { posAndU : vec4<f32>, normAndV : vec4<f32>, extraAttr : vec4<u32>, };
 struct VmMaterialEntry {
   albedoAndRough : vec4<f32>,      // rgb=tint, a=roughness
   metalAndPattern : vec4<f32>,     // x=metallic, y=aoStr, z=emissiveStr, w=pbr1Flags(0=Std,1=Aniso,2=Charlie,3=ThinFilm,4=4S)
@@ -68,6 +68,16 @@ const POISSON9 : array<vec2<f32>, 9> = array<vec2<f32>, 9>(
 );
 
 fn rvRotY(v : vec3<f32>, c : f32, s : f32) -> vec3<f32> { return vec3<f32>(v.x * c + v.z * s, v.y, -v.x * s + v.z * c); }
+fn vmDecodeTanOct16(packed : u32) -> vec4<f32> {
+  let ox = (f32(packed & 127u) / 127.0) * 2.0 - 1.0;
+  let oy = (f32((packed >> 7u) & 127u) / 127.0) * 2.0 - 1.0;
+  var t = vec3<f32>(ox, oy, 1.0 - abs(ox) - abs(oy));
+  if (t.z < 0.0) {
+    t = vec3<f32>((1.0 - abs(t.y)) * select(-1.0, 1.0, t.x >= 0.0), (1.0 - abs(t.x)) * select(-1.0, 1.0, t.y >= 0.0), t.z);
+  }
+  let sg = select(1.0, -1.0, ((packed >> 14u) & 1u) != 0u);
+  return vec4<f32>(normalize(t), sg);
+}
 fn hash21(p : vec2<f32>) -> f32 { return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715)))); }
 fn ftHsvToRgb(hsv : vec3<f32>) -> vec3<f32> {
   let k = vec4<f32>(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
@@ -223,53 +233,111 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
   let wn0 = rvRotY(v0.normAndV.xyz, cr, sr); let wn1 = rvRotY(v1.normAndV.xyz, cr, sr); let wn2 = rvRotY(v2.normAndV.xyz, cr, sr);
   let nGeom = normalize(wn0 * bary.x + wn1 * bary.y + wn2 * bary.z);
 
-  // 2. 8×8 Tile 材质分拣 + 物体空间解析 Triplanar 采样 & Whiteout 法线混合（根治无 UV 扫描高模 45° 接缝拉伸与切线翻转！）
+  // 2. 8×8 Tile 材质分拣 + 双轨自动 UV（有真实/自动 UV0 时走 1-Tap 原生 UV + 解析 ddx/ddy + TBN；无 UV 巨型地形自动走物体空间 Triplanar！）
   let tileMask = atomicLoad(&wgTileMatMask);
   let mat = materials[matIdx];
-  let lp = v0.posAndU.xyz * bary.x + v1.posAndU.xyz * bary.y + v2.posAndU.xyz * bary.z;
-  let lnRaw = v0.normAndV.xyz * bary.x + v1.normAndV.xyz * bary.y + v2.normAndV.xyz * bary.z;
-  let ln = normalize(select(vec3<f32>(0.0, 1.0, 0.0), lnRaw, length(lnRaw) > 1e-6));
-  let uvScale = max(0.08, mat.emissiveAndDetail.w * 1.15);
-  let sp = lp * (s * uvScale);
-  let dSpDx = clamp((v0.posAndU.xyz * dBaryDx.x + v1.posAndU.xyz * dBaryDx.y + v2.posAndU.xyz * dBaryDx.z) * (s * uvScale), vec3<f32>(-1.5), vec3<f32>(1.5));
-  let dSpDy = clamp((v0.posAndU.xyz * dBaryDy.x + v1.posAndU.xyz * dBaryDy.y + v2.posAndU.xyz * dBaryDy.z) * (s * uvScale), vec3<f32>(-1.5), vec3<f32>(1.5));
-  let wPow = pow(abs(ln), vec3<f32>(6.0));
-  let wTri = wPow / max(wPow.x + wPow.y + wPow.z, 1e-5);
   let layerI = i32(min(matIdx, max(1u, textureNumLayers(albedoArrayTex)) - 1u));
-
-  let uvX = sp.zy; let uvY = sp.xz; let uvZ = sp.xy;
-  let texAlbSrgb = textureSampleGrad(albedoArrayTex, pbrSampler, uvX, layerI, dSpDx.zy, dSpDy.zy).rgb * wTri.x
-    + textureSampleGrad(albedoArrayTex, pbrSampler, uvY, layerI, dSpDx.xz, dSpDy.xz).rgb * wTri.y
-    + textureSampleGrad(albedoArrayTex, pbrSampler, uvZ, layerI, dSpDx.xy, dSpDy.xy).rgb * wTri.z;
-  let texOrm = textureSampleGrad(ormArrayTex, pbrSampler, uvX, layerI, dSpDx.zy, dSpDy.zy) * wTri.x
-    + textureSampleGrad(ormArrayTex, pbrSampler, uvY, layerI, dSpDx.xz, dSpDy.xz) * wTri.y
-    + textureSampleGrad(ormArrayTex, pbrSampler, uvZ, layerI, dSpDx.xy, dSpDy.xy) * wTri.z;
-  let nrX = textureSampleGrad(normalArrayTex, pbrSampler, uvX, layerI, dSpDx.zy, dSpDy.zy).xyz;
-  let nrY = textureSampleGrad(normalArrayTex, pbrSampler, uvY, layerI, dSpDx.xz, dSpDy.xz).xyz;
-  let nrZ = textureSampleGrad(normalArrayTex, pbrSampler, uvZ, layerI, dSpDx.xy, dSpDy.xy).xyz;
-  let texNrmRaw = nrX * wTri.x + nrY * wTri.y + nrZ * wTri.z;
-
   let bumpStr = select(0.85, mat.extra.z, mat.extra.z > 0.01);
-  let tnX = (nrX * 2.0 - vec3<f32>(1.0)) * vec3<f32>(bumpStr, bumpStr, 1.0);
-  let tnY = (nrY * 2.0 - vec3<f32>(1.0)) * vec3<f32>(bumpStr, bumpStr, 1.0);
-  let tnZ = (nrZ * 2.0 - vec3<f32>(1.0)) * vec3<f32>(bumpStr, bumpStr, 1.0);
-  let sx = select(-1.0, 1.0, ln.x >= 0.0); let sy = select(-1.0, 1.0, ln.y >= 0.0); let sz = select(-1.0, 1.0, ln.z >= 0.0);
-  let nTriX = vec3<f32>(tnX.z * sx, tnX.y + ln.y, tnX.x + ln.z);
-  let nTriY = vec3<f32>(tnY.x + ln.x, tnY.z * sy, tnY.y + ln.z);
-  let nTriZ = vec3<f32>(tnZ.x + ln.x, tnZ.y + ln.y, tnZ.z * sz);
-  let n = normalize(rvRotY(normalize(nTriX * wTri.x + nTriY * wTri.y + nTriZ * wTri.z), cr, sr));
-  let uvCoord = select(select(uvZ, uvY, wTri.y >= wTri.x && wTri.y >= wTri.z), uvX, wTri.x >= wTri.y && wTri.x >= wTri.z);
+  let attrFlags = v0.extraAttr.w & 0xffffu;
+  let hasAuthoredUv = (attrFlags & 1u) != 0u;
+  let vColSrgb = unpack4x8unorm(v0.extraAttr.x).rgb * bary.x
+    + unpack4x8unorm(v1.extraAttr.x).rgb * bary.y
+    + unpack4x8unorm(v2.extraAttr.x).rgb * bary.z;
+  let vColLin = pow(max(vColSrgb, vec3<f32>(0.0)), vec3<f32>(2.2));
+
+  var texAlbSrgb : vec3<f32>;
+  var texOrm : vec4<f32>;
+  var texNrmRaw : vec3<f32>;
+  var n : vec3<f32>;
+  var uvCoord : vec2<f32>;
+
+  if (hasAuthoredUv) {
+    let uvTileA = select(1.0, mat.emissiveAndDetail.w, mat.emissiveAndDetail.w > 1.01);
+    let uv0 = vec2<f32>(v0.posAndU.w, v0.normAndV.w) * uvTileA;
+    let uv1 = vec2<f32>(v1.posAndU.w, v1.normAndV.w) * uvTileA;
+    let uv2 = vec2<f32>(v2.posAndU.w, v2.normAndV.w) * uvTileA;
+    uvCoord = uv0 * bary.x + uv1 * bary.y + uv2 * bary.z;
+    let dUvDx = clamp(uv0 * dBaryDx.x + uv1 * dBaryDx.y + uv2 * dBaryDx.z, vec2<f32>(-1.5), vec2<f32>(1.5));
+    let dUvDy = clamp(uv0 * dBaryDy.x + uv1 * dBaryDy.y + uv2 * dBaryDy.z, vec2<f32>(-1.5), vec2<f32>(1.5));
+    texAlbSrgb = textureSampleGrad(albedoArrayTex, pbrSampler, uvCoord, layerI, dUvDx, dUvDy).rgb;
+    texOrm = textureSampleGrad(ormArrayTex, pbrSampler, uvCoord, layerI, dUvDx, dUvDy);
+    texNrmRaw = textureSampleGrad(normalArrayTex, pbrSampler, uvCoord, layerI, dUvDx, dUvDy).xyz;
+    let tn = (texNrmRaw * 2.0 - vec3<f32>(1.0)) * vec3<f32>(bumpStr, bumpStr, 1.0);
+    var T : vec3<f32>;
+    var B : vec3<f32>;
+    if ((attrFlags & 512u) != 0u) {
+      let t0 = vmDecodeTanOct16(v0.extraAttr.w >> 16u);
+      let t1 = vmDecodeTanOct16(v1.extraAttr.w >> 16u);
+      let t2 = vmDecodeTanOct16(v2.extraAttr.w >> 16u);
+      let tW = rvRotY(t0.xyz * bary.x + t1.xyz * bary.y + t2.xyz * bary.z, cr, sr);
+      let tOrtho = tW - nGeom * dot(nGeom, tW);
+      let tLen = length(tOrtho);
+      let upF = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(nGeom.y) > 0.92);
+      T = select(normalize(cross(upF, nGeom)), tOrtho / max(tLen, 1e-6), tLen > 1e-5);
+      B = cross(nGeom, T) * t0.w;
+      n = normalize(T * tn.x + B * tn.y + nGeom * tn.z);
+    } else {
+      let dp1 = wp1 - wp0; let dp2 = wp2 - wp0;
+      let du1 = uv1 - uv0; let du2 = uv2 - uv0;
+      let det = du1.x * du2.y - du2.x * du1.y;
+      if (abs(det) > 1e-8) {
+        let invD = 1.0 / det;
+        let tRaw = (dp1 * du2.y - dp2 * du1.y) * invD;
+        let bRaw = (dp2 * du1.x - dp1 * du2.x) * invD;
+        let tOrtho = tRaw - nGeom * dot(nGeom, tRaw);
+        let bOrtho = bRaw - nGeom * dot(nGeom, bRaw);
+        let tLen = length(tOrtho); let bLen = length(bOrtho);
+        let upF = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(nGeom.y) > 0.92);
+        T = select(normalize(cross(upF, nGeom)), tOrtho / max(tLen, 1e-6), tLen > 1e-5);
+        B = select(cross(nGeom, T), bOrtho / max(bLen, 1e-6), bLen > 1e-5);
+        // glTF/WebGPU v 向下增长而 OpenGL 法线图 +G 向上，故沿 -B 叠加 tn.y
+        n = normalize(T * tn.x - B * tn.y + nGeom * tn.z);
+      } else {
+        n = nGeom;
+      }
+    }
+  } else {
+    let lp = v0.posAndU.xyz * bary.x + v1.posAndU.xyz * bary.y + v2.posAndU.xyz * bary.z;
+    let lnRaw = v0.normAndV.xyz * bary.x + v1.normAndV.xyz * bary.y + v2.normAndV.xyz * bary.z;
+    let ln = normalize(select(vec3<f32>(0.0, 1.0, 0.0), lnRaw, length(lnRaw) > 1e-6));
+    let uvScale = max(0.08, mat.emissiveAndDetail.w * 1.15);
+    let sp = lp * (s * uvScale);
+    let dSpDx = clamp((v0.posAndU.xyz * dBaryDx.x + v1.posAndU.xyz * dBaryDx.y + v2.posAndU.xyz * dBaryDx.z) * (s * uvScale), vec3<f32>(-1.5), vec3<f32>(1.5));
+    let dSpDy = clamp((v0.posAndU.xyz * dBaryDy.x + v1.posAndU.xyz * dBaryDy.y + v2.posAndU.xyz * dBaryDy.z) * (s * uvScale), vec3<f32>(-1.5), vec3<f32>(1.5));
+    let wPow = pow(abs(ln), vec3<f32>(6.0));
+    let wTri = wPow / max(wPow.x + wPow.y + wPow.z, 1e-5);
+    let uvX = sp.zy; let uvY = sp.xz; let uvZ = sp.xy;
+    texAlbSrgb = textureSampleGrad(albedoArrayTex, pbrSampler, uvX, layerI, dSpDx.zy, dSpDy.zy).rgb * wTri.x
+      + textureSampleGrad(albedoArrayTex, pbrSampler, uvY, layerI, dSpDx.xz, dSpDy.xz).rgb * wTri.y
+      + textureSampleGrad(albedoArrayTex, pbrSampler, uvZ, layerI, dSpDx.xy, dSpDy.xy).rgb * wTri.z;
+    texOrm = textureSampleGrad(ormArrayTex, pbrSampler, uvX, layerI, dSpDx.zy, dSpDy.zy) * wTri.x
+      + textureSampleGrad(ormArrayTex, pbrSampler, uvY, layerI, dSpDx.xz, dSpDy.xz) * wTri.y
+      + textureSampleGrad(ormArrayTex, pbrSampler, uvZ, layerI, dSpDx.xy, dSpDy.xy) * wTri.z;
+    let nrX = textureSampleGrad(normalArrayTex, pbrSampler, uvX, layerI, dSpDx.zy, dSpDy.zy).xyz;
+    let nrY = textureSampleGrad(normalArrayTex, pbrSampler, uvY, layerI, dSpDx.xz, dSpDy.xz).xyz;
+    let nrZ = textureSampleGrad(normalArrayTex, pbrSampler, uvZ, layerI, dSpDx.xy, dSpDy.xy).xyz;
+    texNrmRaw = nrX * wTri.x + nrY * wTri.y + nrZ * wTri.z;
+    let tnX = (nrX * 2.0 - vec3<f32>(1.0)) * vec3<f32>(bumpStr, bumpStr, 1.0);
+    let tnY = (nrY * 2.0 - vec3<f32>(1.0)) * vec3<f32>(bumpStr, bumpStr, 1.0);
+    let tnZ = (nrZ * 2.0 - vec3<f32>(1.0)) * vec3<f32>(bumpStr, bumpStr, 1.0);
+    let sx = select(-1.0, 1.0, ln.x >= 0.0); let sy = select(-1.0, 1.0, ln.y >= 0.0); let sz = select(-1.0, 1.0, ln.z >= 0.0);
+    let nTriX = vec3<f32>(tnX.z * sx, tnX.y + ln.y, tnX.x + ln.z);
+    let nTriY = vec3<f32>(tnY.x + ln.x, tnY.z * sy, tnY.y + ln.z);
+    let nTriZ = vec3<f32>(tnZ.x + ln.x, tnZ.y + ln.y, tnZ.z * sz);
+    n = normalize(rvRotY(normalize(nTriX * wTri.x + nTriY * wTri.y + nTriZ * wTri.z), cr, sr));
+    uvCoord = select(select(uvZ, uvY, wTri.y >= wTri.x && wTri.y >= wTri.z), uvX, wTri.x >= wTri.y && wTri.x >= wTri.z);
+  }
 
   let viewVec = uRes.camPosAndFog.xyz - wp; let viewDist = max(length(viewVec), 0.001); let V = viewVec / viewDist;
   let ndl = max(dot(n, sunDir), 0.0);
   let shRes = evalFtPbrShadow(wp, nGeom, viewDist, fragXy); let shadow = shRes.x;
   let mode = uRes.resolutionAndMode.z;
 
-  // 预计算最终 PBR 材质四通道（严格物理线性空间，供 Lit 与 8~12 PBR 逐层通道排障共用唯一真源！）
+  // 预计算最终 PBR 材质四通道（严格物理线性空间，供 Lit 与 8~13 PBR 逐层通道排障共用唯一真源！）
   let dustAmt = smoothstep(0.55, 0.94, n.y) * mat.extra.y;
   let albLin = pow(max(texAlbSrgb, vec3<f32>(0.0)), vec3<f32>(2.2));
   let tintLin = pow(max(mat.albedoAndRough.rgb, vec3<f32>(0.0)), vec3<f32>(2.2));
-  let baseCol = mix(albLin * mix(vec3<f32>(1.0), tintLin * 1.38, 0.55), vec3<f32>(0.36, 0.25, 0.16), dustAmt);
+  let baseCol = mix(albLin * mix(vec3<f32>(1.0), tintLin * 1.38, 0.55) * vColLin, vec3<f32>(0.36, 0.25, 0.16), dustAmt);
   let rough = clamp(mix(mat.albedoAndRough.a, texOrm.g, 0.52) + dustAmt * 0.16, 0.08, 0.96);
   let metal = clamp(max(texOrm.b, mat.metalAndPattern.x * (0.65 + 0.35 * texOrm.r)) * (1.0 - dustAmt * 0.50), 0.0, 1.0);
   let ao = mix(1.0, clamp(texOrm.r, 0.25, 1.0), mat.metalAndPattern.y);
@@ -298,6 +366,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
   if (mode == 10u) { textureStore(hdrOutTex, coord, vec4<f32>(vec3<f32>(metal * metal), 1.0)); return; }
   if (mode == 11u) { textureStore(hdrOutTex, coord, vec4<f32>(vec3<f32>(rough * rough), 1.0)); return; }
   if (mode == 12u) { textureStore(hdrOutTex, coord, vec4<f32>(vec3<f32>(ao * ao), 1.0)); return; }
+  if (mode == 13u) { textureStore(hdrOutTex, coord, vec4<f32>(vColLin, 1.0)); return; }
 
   // 3. FT_PBR pbr1 全能着色（Standard GGX / CharlieD / ThinFilm / 3层 4S）+ SH9 GI + 多瓣天地太阳 IBL + Power 3-Tap CSM
   let H = normalize(sunDir + V);

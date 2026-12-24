@@ -22,7 +22,34 @@ export const FTVG_PAGE_ENTRY_BYTES = 24;
 export const FTVM_CLUSTER_META_BYTES = 96;
 export const FTVG_CLUSTER_META_BYTES = 96;
 export const FTVM_CLUSTER_META_STRIDE = 24; // 96B / 4B = 24 f32/u32
-export const FTVM_FLAG_HAS_UV = 1;          // Header[60..64) bit0: 每顶点携带 2×i16 量化 UV（±16 平铺，1/2048 精度）
+export const FTVM_ATTR_UV0      = 1 << 0;   // 0x0001 主贴图 UV0（2×i16，±16平铺 1/2048精度，与旧版 FTVM_FLAG_HAS_UV 完全等价）
+export const FTVM_ATTR_UV1      = 1 << 1;   // 0x0002 Lightmap / 次级细节 UV1（2×i16）
+export const FTVM_ATTR_UV2      = 1 << 2;   // 0x0004 Trim / 贴花 UV2（2×i16）
+export const FTVM_ATTR_UV3      = 1 << 3;   // 0x0008 特效 / 流场 UV3（2×i16）
+export const FTVM_ATTR_COLOR0   = 1 << 4;   // 0x0010 顶点色 Color0（RGBA8 4B：AO/风场/苔藓/阵营色）
+export const FTVM_ATTR_COLOR1   = 1 << 5;   // 0x0020 顶点色 Color1（RGBA8 4B：Pivot/破损遮罩）
+export const FTVM_ATTR_COLOR2   = 1 << 6;   // 0x0040 顶点色 Color2（RGBA8 4B）
+export const FTVM_ATTR_COLOR3   = 1 << 7;   // 0x0080 顶点色 Color3（RGBA8 4B）
+export const FTVM_ATTR_SKIN4    = 1 << 8;   // 0x0100 4 骨骼蒙皮（4×u8 blendIndices + 4×u8 blendWeights = 8B，直连 anim-texture）
+export const FTVM_ATTR_TANGENT  = 1 << 9;   // 0x0200 烘焙 MikkTSpace 切线 + 副切线手性符号（4×i8 = 4B）
+export const FTVM_ATTR_MAT_SLOT = 1 << 10;  // 0x0400 子材质槽预留标志（多材质单资产合批）
+export const FTVM_ATTR_SKIN_EX8 = 1 << 11;  // 0x0800 8 骨骼 / 16-bit 骨索引扩展预留
+export const FTVM_FLAG_HAS_UV   = FTVM_ATTR_UV0;
+
+/** 根据 attrFlags 计算单个簇内每个顶点的额外 SoA 属性字节数（不含核心 8B Pos+Norm 与 4B UV0）。 */
+export function computeExtendedAttrStride(attrFlags) {
+  let extra = 0;
+  if (attrFlags & FTVM_ATTR_UV1) extra += 4;
+  if (attrFlags & FTVM_ATTR_UV2) extra += 4;
+  if (attrFlags & FTVM_ATTR_UV3) extra += 4;
+  if (attrFlags & FTVM_ATTR_COLOR0) extra += 4;
+  if (attrFlags & FTVM_ATTR_COLOR1) extra += 4;
+  if (attrFlags & FTVM_ATTR_COLOR2) extra += 4;
+  if (attrFlags & FTVM_ATTR_COLOR3) extra += 4;
+  if (attrFlags & FTVM_ATTR_SKIN4) extra += 8;
+  if (attrFlags & FTVM_ATTR_TANGENT) extra += 4;
+  return extra;
+}
 
 /** 为未带显式 UV 的旧版 .ftvm / Rust 烘焙簇合成无畸变主轴盒式 UV，确保所有资产开箱即享真实 Texture2DArray PBR。 */
 export function synthesizeBoxUvs(positions, normals, outUvs = null, uvScale = 0.25) {
@@ -92,7 +119,11 @@ export function parseFtvgHeaderAndTables(buffer) {
     totalLod0Tris: dv.getUint32(24, true), pageBudgetBytes: dv.getUint32(28, true),
     rootSphere: [dv.getFloat32(32, true), dv.getFloat32(36, true), dv.getFloat32(40, true), dv.getFloat32(44, true)],
     pageTableOffset: dv.getUint32(48, true), clusterMetaOffset: dv.getUint32(52, true),
-    pagesDataOffset: dv.getUint32(56, true), flags, hasUv: (flags & FTVM_FLAG_HAS_UV) !== 0,
+    pagesDataOffset: dv.getUint32(56, true), flags, attrFlags: flags,
+    hasUv: (flags & FTVM_ATTR_UV0) !== 0,
+    hasColor0: (flags & FTVM_ATTR_COLOR0) !== 0,
+    hasSkin4: (flags & FTVM_ATTR_SKIN4) !== 0,
+    hasTangent: (flags & FTVM_ATTR_TANGENT) !== 0,
     clusterMetaStride: FTVM_CLUSTER_META_STRIDE,
   };
   if (bytes.byteLength < header.pagesDataOffset) throw new Error(`Incomplete .ftvm metadata prefix (${bytes.byteLength} < ${header.pagesDataOffset})`);
@@ -130,8 +161,10 @@ export function parseFtvgHeaderAndTables(buffer) {
   };
 }
 
-/** 从流式页字节块内解码单个量化簇（16-bit 位置 + Oct8 法线 + 可选 2×i16 量化 UV + u8 局部索引）。 */
-export function decodeClusterFromPageBytes(pageBytes, offsetInPage, vertCount, triCount, hasUv = false) {
+/** 从流式页字节块内解码单个量化簇（核心 16-bit 位置+Oct8法线 + 可选 UV0..UV3 / Color0..Color3 / Skin4 / Tangent + u8 局部索引）。 */
+export function decodeClusterFromPageBytes(pageBytes, offsetInPage, vertCount, triCount, attrFlagsOrHasUv = 0) {
+  const attrFlags = typeof attrFlagsOrHasUv === 'boolean' ? (attrFlagsOrHasUv ? FTVM_ATTR_UV0 : 0) : (attrFlagsOrHasUv >>> 0);
+  const hasUv = (attrFlags & FTVM_ATTR_UV0) !== 0;
   const bytes = toUint8View(pageBytes);
   const dv = new DataView(bytes.buffer, bytes.byteOffset + offsetInPage, bytes.byteLength - offsetInPage);
   const minX = dv.getFloat32(0, true), minY = dv.getFloat32(4, true), minZ = dv.getFloat32(8, true);
@@ -151,14 +184,52 @@ export function decodeClusterFromPageBytes(pageBytes, offsetInPage, vertCount, t
   }
   if (!hasUv) synthesizeBoxUvs(positions, normals, uvs);
 
+  // 可选工业级 SoA 扩展顶点属性流（仅当 attrFlags 对应 bit 置位时读取，零未用属性开销！）
+  const readUvStream = () => {
+    const out = new Float32Array(vertCount * 2);
+    for (let i = 0; i < vertCount; i += 1) { out[i * 2] = dv.getInt16(cursor, true) * inv2048; out[i * 2 + 1] = dv.getInt16(cursor + 2, true) * inv2048; cursor += 4; }
+    return out;
+  };
+  const readRgba8Stream = () => {
+    const out = new Uint8Array(vertCount * 4);
+    out.set(new Uint8Array(bytes.buffer, bytes.byteOffset + offsetInPage + cursor, vertCount * 4));
+    cursor += vertCount * 4;
+    return out;
+  };
+  const uvSets = [
+    uvs,
+    (attrFlags & FTVM_ATTR_UV1) ? readUvStream() : null,
+    (attrFlags & FTVM_ATTR_UV2) ? readUvStream() : null,
+    (attrFlags & FTVM_ATTR_UV3) ? readUvStream() : null,
+  ];
+  const colors = [
+    (attrFlags & FTVM_ATTR_COLOR0) ? readRgba8Stream() : null,
+    (attrFlags & FTVM_ATTR_COLOR1) ? readRgba8Stream() : null,
+    (attrFlags & FTVM_ATTR_COLOR2) ? readRgba8Stream() : null,
+    (attrFlags & FTVM_ATTR_COLOR3) ? readRgba8Stream() : null,
+  ];
+  let blendIndices = null, blendWeights = null, tangents = null;
+  if (attrFlags & FTVM_ATTR_SKIN4) {
+    blendIndices = readRgba8Stream();
+    blendWeights = readRgba8Stream();
+  }
+  if (attrFlags & FTVM_ATTR_TANGENT) {
+    tangents = new Int8Array(vertCount * 4);
+    tangents.set(new Int8Array(bytes.buffer, bytes.byteOffset + offsetInPage + cursor, vertCount * 4));
+    cursor += vertCount * 4;
+  }
+
   const idxCount = triCount * 3;
   const indices = new Uint16Array(idxCount);
   const rawIdx = new Uint8Array(bytes.buffer, bytes.byteOffset + offsetInPage + cursor, idxCount);
   for (let k = 0; k < idxCount; k += 1) indices[k] = rawIdx[k];
-  return { positions, normals, uvs, indices, aabbMin: [minX, minY, minZ], aabbExtent: [extX, extY, extZ] };
+  return {
+    positions, normals, uvs, uvSets, colors, blendIndices, blendWeights, tangents, attrFlags,
+    indices, aabbMin: [minX, minY, minZ], aabbExtent: [extX, extY, extZ],
+  };
 }
 
-/** 将已构建的 Cluster DAG 簇数组统一编码为标准 .ftvm v2 二进制页容器（Rust Baker 字节对等）。 */
+/** 将已构建的 Cluster DAG 簇数组统一编码为标准 .ftvm v2 多属性二进制页容器（与 Rust Baker 逐字节一致）。 */
 export function encodeDagClustersToFtvm({
   clusters,
   groupCount = 1,
@@ -168,18 +239,48 @@ export function encodeDagClustersToFtvm({
   pageBudgetBytes = 65536,
 } = {}) {
   const sorted = clusters.slice().sort((a, b) => (b.lod - a.lod) || ((a.mortonCode || 0) - (b.mortonCode || 0)));
-  const hasUv = sorted.length > 0 && Boolean(sorted[0].uvs && sorted[0].uvs.length >= 2);
+  const c0 = sorted[0] || null;
+  let attrFlags = 0;
+  if (c0) {
+    if (c0.uvs?.length >= 2 || c0.uvSets?.[0]?.length >= 2) attrFlags |= FTVM_ATTR_UV0;
+    if (c0.uvSets?.[1]?.length >= 2) attrFlags |= FTVM_ATTR_UV1;
+    if (c0.uvSets?.[2]?.length >= 2) attrFlags |= FTVM_ATTR_UV2;
+    if (c0.uvSets?.[3]?.length >= 2) attrFlags |= FTVM_ATTR_UV3;
+    if (c0.color0?.length >= 4 || c0.colors?.[0]?.length >= 4) attrFlags |= FTVM_ATTR_COLOR0;
+    if (c0.colors?.[1]?.length >= 4) attrFlags |= FTVM_ATTR_COLOR1;
+    if (c0.colors?.[2]?.length >= 4) attrFlags |= FTVM_ATTR_COLOR2;
+    if (c0.colors?.[3]?.length >= 4) attrFlags |= FTVM_ATTR_COLOR3;
+    if (c0.blendIndices?.length >= 4 && c0.blendWeights?.length >= 4) attrFlags |= FTVM_ATTR_SKIN4;
+    if (c0.tangents?.length >= 4) attrFlags |= FTVM_ATTR_TANGENT;
+  }
+  const hasUv = (attrFlags & FTVM_ATTR_UV0) !== 0;
   const vertBytes = hasUv ? 12 : 8;
+  const extStride = computeExtendedAttrStride(attrFlags);
   const budget = Math.max(4096, pageBudgetBytes);
   const pages = [];
   const placements = [];
   let curChunks = [], curLen = 0, curStart = 0, curCount = 0, lodMin = 999, lodMax = 0;
 
+  const writeUvStream = (dv, uvsArr, vCnt, off) => {
+    for (let i = 0; i < vCnt; i += 1) {
+      dv.setInt16(off, Math.max(-32767, Math.min(32767, Math.round((uvsArr ? uvsArr[i * 2] : 0) * 2048))), true);
+      dv.setInt16(off + 2, Math.max(-32767, Math.min(32767, Math.round((uvsArr ? uvsArr[i * 2 + 1] : 0) * 2048))), true);
+      off += 4;
+    }
+    return off;
+  };
+  const writeU8x4Stream = (u8, arr, vCnt, off, defVal = 255) => {
+    const need = vCnt * 4;
+    if (arr && arr.length >= need) u8.set(arr.subarray ? arr.subarray(0, need) : arr.slice(0, need), off);
+    else u8.fill(defVal, off, off + need);
+    return off + need;
+  };
+
   for (let ci = 0; ci < sorted.length; ci += 1) {
     const c = sorted[ci];
     const vCnt = c.positions.length / 3;
     const idxPad = (c.indices.length + 3) & ~3;
-    const buf = new ArrayBuffer(24 + vCnt * vertBytes + idxPad);
+    const buf = new ArrayBuffer(24 + vCnt * (vertBytes + extStride) + idxPad);
     const dv = new DataView(buf);
     const u8 = new Uint8Array(buf);
     const ex = Math.max(1e-5, c.aabbMax[0] - c.aabbMin[0]);
@@ -187,6 +288,7 @@ export function encodeDagClustersToFtvm({
     const ez = Math.max(1e-5, c.aabbMax[2] - c.aabbMin[2]);
     dv.setFloat32(0, c.aabbMin[0], true); dv.setFloat32(4, c.aabbMin[1], true); dv.setFloat32(8, c.aabbMin[2], true);
     dv.setFloat32(12, ex, true); dv.setFloat32(16, ey, true); dv.setFloat32(20, ez, true);
+    const uv0Src = c.uvs || c.uvSets?.[0] || null;
     let o = 24;
     for (let i = 0; i < vCnt; i += 1) {
       dv.setUint16(o, Math.round(Math.max(0, Math.min(1, (c.positions[i * 3] - c.aabbMin[0]) / ex)) * 65535), true);
@@ -195,18 +297,36 @@ export function encodeDagClustersToFtvm({
       const oct = encodeOctNormalI8(c.normals[i * 3], c.normals[i * 3 + 1], c.normals[i * 3 + 2]);
       u8[o + 6] = oct[0]; u8[o + 7] = oct[1];
       if (hasUv) {
-        const uVal = c.uvs ? c.uvs[i * 2] : 0;
-        const vVal = c.uvs ? c.uvs[i * 2 + 1] : 0;
-        dv.setInt16(o + 8, Math.max(-32767, Math.min(32767, Math.round(uVal * 2048))), true);
-        dv.setInt16(o + 10, Math.max(-32767, Math.min(32767, Math.round(vVal * 2048))), true);
+        dv.setInt16(o + 8, Math.max(-32767, Math.min(32767, Math.round((uv0Src ? uv0Src[i * 2] : 0) * 2048))), true);
+        dv.setInt16(o + 10, Math.max(-32767, Math.min(32767, Math.round((uv0Src ? uv0Src[i * 2 + 1] : 0) * 2048))), true);
       }
       o += vertBytes;
+    }
+    if (attrFlags & FTVM_ATTR_UV1) o = writeUvStream(dv, c.uvSets?.[1], vCnt, o);
+    if (attrFlags & FTVM_ATTR_UV2) o = writeUvStream(dv, c.uvSets?.[2], vCnt, o);
+    if (attrFlags & FTVM_ATTR_UV3) o = writeUvStream(dv, c.uvSets?.[3], vCnt, o);
+    if (attrFlags & FTVM_ATTR_COLOR0) o = writeU8x4Stream(u8, c.color0 || c.colors?.[0], vCnt, o, 255);
+    if (attrFlags & FTVM_ATTR_COLOR1) o = writeU8x4Stream(u8, c.colors?.[1], vCnt, o, 255);
+    if (attrFlags & FTVM_ATTR_COLOR2) o = writeU8x4Stream(u8, c.colors?.[2], vCnt, o, 255);
+    if (attrFlags & FTVM_ATTR_COLOR3) o = writeU8x4Stream(u8, c.colors?.[3], vCnt, o, 255);
+    if (attrFlags & FTVM_ATTR_SKIN4) {
+      o = writeU8x4Stream(u8, c.blendIndices, vCnt, o, 0);
+      o = writeU8x4Stream(u8, c.blendWeights, vCnt, o, 0);
+    }
+    if (attrFlags & FTVM_ATTR_TANGENT) {
+      const need = vCnt * 4;
+      if (c.tangents && c.tangents.length >= need) {
+        for (let k = 0; k < need; k += 1) dv.setInt8(o + k, c.tangents[k]);
+      } else {
+        for (let i = 0; i < vCnt; i += 1) { dv.setInt8(o + i * 4, 127); dv.setInt8(o + i * 4 + 1, 0); dv.setInt8(o + i * 4 + 2, 0); dv.setInt8(o + i * 4 + 3, 127); }
+      }
+      o += need;
     }
     for (let k = 0; k < c.indices.length; k += 1) u8[o + k] = c.indices[k];
 
     if (curCount > 0 && curLen + u8.byteLength > budget) {
       pages.push({ chunks: curChunks, byteLength: curLen, clusterStart: curStart, clusterCount: curCount, lodMin, lodMax });
-      curChunks = []; curLen = 0; curStart = ci; curCount = 0; lodMin = 999; lodMax = 0;
+      curChunks = []; curLen = 0; curStart = ci; curCount = 0; lodMin = 999, lodMax = 0;
     }
     placements.push({ pageId: pages.length, offsetInPage: curLen });
     curChunks.push(u8); curLen += u8.byteLength; curCount += 1;
@@ -231,7 +351,7 @@ export function encodeDagClustersToFtvm({
   dv.setFloat32(32, rootSphere[0], true); dv.setFloat32(36, rootSphere[1], true);
   dv.setFloat32(40, rootSphere[2], true); dv.setFloat32(44, rootSphere[3], true);
   dv.setUint32(48, pageTableOffset, true); dv.setUint32(52, clusterMetaOffset, true); dv.setUint32(56, pagesDataOffset, true);
-  dv.setUint32(60, hasUv ? FTVM_FLAG_HAS_UV : 0, true);
+  dv.setUint32(60, attrFlags, true);
 
   let runOff = pagesDataOffset;
   for (let i = 0; i < pages.length; i += 1) {
@@ -272,7 +392,7 @@ export function extractLodMeshFromFtvm(ftvmBuffer, lodLevel = 0) {
     const pEntry = pageTable[pid];
     const dec = decodeClusterFromPageBytes(
       bytes.subarray(pEntry.byteOffset, pEntry.byteOffset + pEntry.byteLength),
-      clusterMetaU32[o + 13], clusterMetaU32[o + 14], clusterMetaU32[o + 15], header.hasUv
+      clusterMetaU32[o + 13], clusterMetaU32[o + 14], clusterMetaU32[o + 15], header.attrFlags
     );
     decList.push({ cid: c, dec });
     totalVerts += dec.positions.length / 3;

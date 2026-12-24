@@ -118,6 +118,7 @@
           <option value="metallic">10 · PBR 通道：Metallic 金属度（黑0→白1）</option>
           <option value="roughness">11 · PBR 通道：Roughness 粗糙度（黑镜面→白粗糙）</option>
           <option value="occlusion">12 · PBR 通道：Occlusion 环境光遮蔽 AO</option>
+          <option value="vertex_color">13 · PBR 通道：Vertex Color0 顶点色</option>
           <option value="uv">5 · PBR 排障：UV 棋盘格与接缝拉伸</option>
           <option value="normals">6 · 世界法线（最终扰动后 World Normal）</option>
           <option value="lod">2 · 微 LOD 层级热力图</option>
@@ -179,6 +180,8 @@
           <span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#f97316;margin-right:4px;"></i>5 · 犹他红砂岩 (绝壁)</span>
           <span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#06b6d4;margin-right:4px;"></i>6 · 苔藓乱石岩盘 (谷底)</span>
           <span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#ec4899;margin-right:4px;"></i>7 · 古鹅卵石广场 (大道)</span>
+          <span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#84cc16;margin-right:4px;"></i>8 · 哥特石雕原厂UV图集 (gothic)</span>
+          <span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#eab308;margin-right:4px;"></i>9 · 海岸乱石原厂UV图集 (coast)</span>
         </div>
       </div>
 
@@ -209,7 +212,7 @@
       { id: 'lucy_forest_floor',     url: '/tmp/external-nanite-benchmarks/ftvm/lucy_forest_floor.ftvm',     tris: 32768 },
     ];
 
-    // 8 层写实 PBR 材质表（与 Texture2DArray 0..7 严格 1:1 对应；Layer 0 雕塑级卡拉拉大理石 + Layer 3 铸造古青铜）
+    // 10 层写实 PBR 材质表（0..7 无缝通用 PBR + 8..9 Poly Haven 原始资产 1:1 烘焙 UV 图集！）
     const SCAN_MATERIALS = [
       { albedo: [0.95, 0.93, 0.89], roughness: 0.28, metallic: 0.00, ao: 0.88, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.38, dust: 0.00 }, // 0 精雕卡拉拉白大理石（温润半抛光微脉纹）
       { albedo: [0.76, 0.52, 0.36], roughness: 0.84, metallic: 0.00, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.18, dust: 0.12 }, // 1 红褐层理岩崖 (rock_face)
@@ -219,6 +222,8 @@
       { albedo: [0.84, 0.54, 0.36], roughness: 0.86, metallic: 0.00, ao: 0.90, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.10, dust: 0.10 }, // 5 犹他红砂岩绝壁 (rock_face_03)
       { albedo: [0.70, 0.62, 0.52], roughness: 0.84, metallic: 0.00, ao: 0.90, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.18, dust: 0.06 }, // 6 苔藓乱石岩盘 (aerial_rocks_04)
       { albedo: [0.72, 0.70, 0.66], roughness: 0.78, metallic: 0.00, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.30, dust: 0.00 }, // 7 古鹅卵石广场 (cobblestone_05)
+      { albedo: [0.86, 0.85, 0.83], roughness: 0.78, metallic: 0.00, ao: 0.94, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 1.00, dust: 0.00 }, // 8 Poly Haven 哥特石雕原厂 UV 图集 (layer2_gothic_statue)
+      { albedo: [0.86, 0.84, 0.81], roughness: 0.84, metallic: 0.00, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 1.00, dust: 0.04 }, // 9 Poly Haven 海岸乱石原厂 UV 图集 (layer6_coast_rocks_01)
     ];
 
     // 无缝周期噪声辅助：为 Layer 0（卡拉拉白大理石）与 Layer 3（铸造古青铜）生成真 PBR 4 通道贴图，替换原白漆锈点铁皮与灰墙泥批荡！
@@ -329,6 +334,19 @@
           ]);
           layers.push({ albedoRgba, ormRgba, normalRgba });
         }
+        // Layer 8: Poly Haven gothic_statue 原厂 1:1 烘焙 UV 图集 | Layer 9: coast_rocks_01 原厂 1:1 烘焙 UV 图集
+        const extraAtlases = [
+          { diff: 'layer2_gothic_statue_diff.jpg', arm: 'layer2_gothic_statue_arm.jpg', nor: 'layer2_gothic_statue_nor.jpg' },
+          { diff: 'layer6_coast_rocks_01_diff.jpg', arm: 'layer6_coast_rocks_01_arm.jpg', nor: 'layer6_coast_rocks_01_nor.jpg' },
+        ];
+        for (const ex of extraAtlases) {
+          const [albedoRgba, ormRgba, normalRgba] = await Promise.all([
+            decodeToRgba(base + ex.diff, false),
+            decodeToRgba(base + ex.arm, true),
+            decodeToRgba(base + ex.nor, false),
+          ]);
+          layers.push({ albedoRgba, ormRgba, normalRgba });
+        }
         return { size, layers };
       } catch (err) {
         console.warn('[v0920] 外部 PBR 贴图加载失败，回退程序化贴图:', err);
@@ -381,20 +399,20 @@
           });
           if (i % 2 === 0) {
             out.push({
-              assetIndex: 6, materialId: 6,
+              assetIndex: 6, materialId: 9,
               x: bend + (rand() - 0.5) * 14, y: -1.35, z: z,
               rotY: rand() * Math.PI * 2, scale: 0.78 + rand() * 0.35,
             });
           }
         }
-        // 峡谷圣殿门廊：卡拉拉白大理石 Lucy 主像(layer 0) + 岁蚀古铜双龙(layer 3) + 风化灰岩哥特列阵(layer 2)
+        // 峡谷圣殿门廊：卡拉拉白大理石 Lucy 主像(layer 0) + 岁蚀古铜双龙(layer 3) + 原厂 UV 烘焙哥特石雕列阵(layer 8)
         const portalZ = -96;
         const portalX = Math.sin((portalZ + 70) * 0.026) * 22 + Math.cos((portalZ + 70) * 0.011) * 10;
         for (let i = 0; i < 4; i += 1) {
           const z = -28 - i * 20;
           const bx = Math.sin((z + 70) * 0.026) * 22 + Math.cos((z + 70) * 0.011) * 10;
-          out.push({ assetIndex: 4, materialId: 2, x: bx - 12.5, y: 0.2, z, rotY: Math.PI * 0.42, scale: 1.65 });
-          out.push({ assetIndex: 4, materialId: 2, x: bx + 12.5, y: 0.2, z, rotY: -Math.PI * 0.42, scale: 1.65 });
+          out.push({ assetIndex: 4, materialId: 8, x: bx - 12.5, y: 0.2, z, rotY: Math.PI * 0.42, scale: 1.65 });
+          out.push({ assetIndex: 4, materialId: 8, x: bx + 12.5, y: 0.2, z, rotY: -Math.PI * 0.42, scale: 1.65 });
         }
         out.push({ assetIndex: 0, materialId: 0, x: portalX, y: 0.4, z: portalZ, rotY: 0, scale: 4.4 });
         out.push({ assetIndex: 1, materialId: 3, x: portalX - 10.5, y: 0.4, z: portalZ + 18, rotY: 0.48, scale: 2.2 });
@@ -435,16 +453,17 @@
       if (sceneKey === 'dragon_gallery') {
         // 25万面 XYZRGB 飞龙 + Lucy + 佛像 + 犰狳 + 哥特雕塑 精雕阵列（极限测试微鳞片/锐角/空洞拓扑）
         const heroIds = [1, 0, 3, 2, 4];
+        const heroMats = [3, 0, 3, 2, 8];
         for (let i = 0; i < 5; i += 1) {
-          out.push({ assetIndex: i, materialId: i, position: [(i - 2) * 11, 0, -18], rotationY: (i - 2) * -0.18, scale: 1.9 });
+          out.push({ assetIndex: heroIds[i], materialId: heroMats[i], position: [(i - 2) * 11, 0, -18], rotationY: (i - 2) * -0.18, scale: 1.9 });
         }
         for (let gz = -18; gz <= 18; gz += 1) {
           for (let gx = -18; gx <= 18; gx += 1) {
             const x = gx * 14 + (rand() - 0.5) * 4.5;
             const z = gz * 14 - 40 + (rand() - 0.5) * 4.5;
             if (Math.hypot(x, z + 18) < 28) continue;
-            const aIdx = Math.floor(rand() * 5);
-            out.push({ assetIndex: aIdx, materialId: aIdx, position: [x, 0, z], rotationY: rand() * Math.PI * 2, scale: 1.2 + rand() * 2.8 });
+            const slot = Math.floor(rand() * 5);
+            out.push({ assetIndex: heroIds[slot], materialId: heroMats[slot], position: [x, 0, z], rotationY: rand() * Math.PI * 2, scale: 1.2 + rand() * 2.8 });
           }
         }
         const uTris = heroIds.reduce((s, id) => s + ASSET_CATALOG[id].tris, 0);
@@ -486,8 +505,8 @@
       out.push({ assetIndex: 2, materialId: 2, position: [18, 1.0, -46], rotationY: -0.32, scale: 2.5 });
       for (let i = 0; i < 8; i += 1) {
         const z = -12 - i * 18;
-        out.push({ assetIndex: 4, materialId: 4, position: [-24, 1.0, z], rotationY: Math.PI * 0.5, scale: 1.9 });
-        out.push({ assetIndex: 4, materialId: 4, position: [24, 1.0, z], rotationY: -Math.PI * 0.5, scale: 1.9 });
+        out.push({ assetIndex: 4, materialId: 8, position: [-24, 1.0, z], rotationY: Math.PI * 0.5, scale: 1.9 });
+        out.push({ assetIndex: 4, materialId: 8, position: [24, 1.0, z], rotationY: -Math.PI * 0.5, scale: 1.9 });
       }
       // 4) 外围 500m 峡谷荒野散落大量真实岩群与遗迹雕塑
       for (let i = 0; i < 1600; i += 1) {
