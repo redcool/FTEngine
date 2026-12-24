@@ -119,6 +119,15 @@
         </select>
       </div>
       <div class="ctrl-row">
+        <label for="sel-res">输出分辨率</label>
+        <select id="sel-res">
+          <option value="auto" selected>自适应窗口（Auto）</option>
+          <option value="1080p">1080p（1920 × 1080）</option>
+          <option value="1440p">1440p / 2K（2560 × 1440）</option>
+          <option value="2160p">2160p / 4K（3840 × 2160）</option>
+        </select>
+      </div>
+      <div class="ctrl-row">
         <label for="sel-tsr">FT-TSR 超分</label>
         <select id="sel-tsr">
           <option value="native" selected>Native 100%（原生全分辨率）</option>
@@ -465,7 +474,14 @@
     $('sel-scene').addEventListener('change', async (e) => { curSceneKey = e.target.value; await rebuildRenderer(); });
     $('sel-scale').addEventListener('change', async (e) => { curScaleKey = e.target.value; await rebuildRenderer(); });
     $('sel-mode').addEventListener('change', (e) => { curMode = e.target.value; vmRenderer?.setViewMode(curMode); });
-    $('sel-tsr').addEventListener('change', (e) => { curTsr = e.target.value; vmRenderer?.setTsrMode(curTsr); });
+    const RES_PRESETS = { '1080p': [1920, 1080], '1440p': [2560, 1440], '2160p': [3840, 2160] };
+    $('sel-res').addEventListener('change', (e) => {
+      const p = RES_PRESETS[e.target.value];
+      renderScaleForce = p ? [p[0], p[1]] : null;
+      syncCanvasSize();
+      resetFpsWindow();
+    });
+    $('sel-tsr').addEventListener('change', (e) => { curTsr = e.target.value; vmRenderer?.setTsrMode(curTsr); resetFpsWindow(); });
     $('rng-err').addEventListener('input', (e) => { curErrPx = Number(e.target.value); $('lbl-err').textContent = curErrPx.toFixed(1); vmRenderer?.setErrorThresholdPx(curErrPx); });
     $('btn-collapse').addEventListener('click', () => {
       $('hud').classList.toggle('collapsed');

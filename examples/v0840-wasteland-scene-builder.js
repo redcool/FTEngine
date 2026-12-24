@@ -63,13 +63,13 @@ function createMeshBuilder() {
         idx.push(a, c, b, b, c, d);
       }
     }
-    const topCenter = pos.length / 3; pos.push(cx, cy + h * 0.5, cz); uv.push(0.5 * rTop * UV_SCALE, 0.5 * rTop * UV_SCALE);
+    const topCenter = pos.length / 3; pos.push(cx, cy + h * 0.5, cz); uv.push(rTop * UV_SCALE, rTop * UV_SCALE);
     const ringStart = pos.length / 3;
-    for (let ix = 0; ix <= radSegs; ix += 1) { const ang = (ix / radSegs) * Math.PI * 2; pos.push(cx + Math.cos(ang) * rTop, cy + h * 0.5, cz + Math.sin(ang) * rTop); uv.push((0.5 + 0.5 * Math.cos(ang)) * rTop * 2 * UV_SCALE, (0.5 + 0.5 * Math.sin(ang)) * rTop * 2 * UV_SCALE); }
+    for (let ix = 0; ix <= radSegs; ix += 1) { const ang = (ix / radSegs) * Math.PI * 2; pos.push(cx + Math.cos(ang) * rTop, cy + h * 0.5, cz + Math.sin(ang) * rTop); uv.push((1.0 + Math.cos(ang)) * rTop * UV_SCALE, (1.0 + Math.sin(ang)) * rTop * UV_SCALE); }
     for (let ix = 0; ix < radSegs; ix += 1) idx.push(topCenter, ringStart + ix + 1, ringStart + ix);
-    const botCenter = pos.length / 3; pos.push(cx, cy - h * 0.5, cz); uv.push(0.5 * rBot * UV_SCALE, 0.5 * rBot * UV_SCALE);
+    const botCenter = pos.length / 3; pos.push(cx, cy - h * 0.5, cz); uv.push(rBot * UV_SCALE, rBot * UV_SCALE);
     const botRing = pos.length / 3;
-    for (let ix = 0; ix <= radSegs; ix += 1) { const ang = (ix / radSegs) * Math.PI * 2; pos.push(cx + Math.cos(ang) * rBot, cy - h * 0.5, cz + Math.sin(ang) * rBot); uv.push((0.5 + 0.5 * Math.cos(ang)) * rBot * 2 * UV_SCALE, (0.5 + 0.5 * Math.sin(ang)) * rBot * 2 * UV_SCALE); }
+    for (let ix = 0; ix <= radSegs; ix += 1) { const ang = (ix / radSegs) * Math.PI * 2; pos.push(cx + Math.cos(ang) * rBot, cy - h * 0.5, cz + Math.sin(ang) * rBot); uv.push((1.0 + Math.cos(ang)) * rBot * UV_SCALE, (1.0 + Math.sin(ang)) * rBot * UV_SCALE); }
     for (let ix = 0; ix < radSegs; ix += 1) idx.push(botCenter, botRing + ix, botRing + ix + 1);
   }
   function addSculptedRock(cx, cy, cz, rx, ry, rz, segs = 20, rings = 14, seed = 1.0) {
@@ -143,9 +143,9 @@ export const WASTELAND_ARCHETYPES = [
       const b = createMeshBuilder(), s = hi ? 14 : 7;
       b.addBox(-7.2, 4.95, 0, 2.8, 9.9, 4.2, 6, s + 2, 6, 0.88);
       b.addBox(7.2, 4.95, 0, 2.8, 9.9, 4.2, 6, s + 2, 6, 0.88);
-      b.addBox(0, 10.8, 0, 18.8, 1.8, 5.4, s + 10, 4, 8, 1.0);
-      b.addBox(0, 12.22, -2.3, 18.4, 1.0, 0.55, s + 8, 3, 3, 1.0);
-      b.addBox(0, 12.22, 2.3, 18.4, 1.0, 0.55, s + 8, 3, 3, 1.0);
+      b.addBox(0, 10.72, 0, 18.8, 1.8, 5.4, s + 10, 4, 8, 1.0);
+      b.addBox(0, 12.14, -2.3, 18.4, 1.0, 0.55, s + 8, 3, 3, 1.0);
+      b.addBox(0, 12.14, 2.3, 18.4, 1.0, 0.55, s + 8, 3, 3, 1.0);
       return b.build();
     },
   },
@@ -153,8 +153,9 @@ export const WASTELAND_ARCHETYPES = [
     id: 'oil_silo_twin', name: '双联锈蚀油罐', materialId: 1,
     make(hi) {
       const b = createMeshBuilder(), r = hi ? 44 : 24, h = hi ? 24 : 10;
-      b.addCylinder(-3.4, 5.5, 0, 2.9, 2.85, 11.0, r, h, 0);
-      b.addCylinder(3.4, 4.8, 0, 2.9, 2.85, 9.6, r, h, 0);
+      // 严防共面 Z-fighting：油罐底面抬至 Y=1.12（嵌入 1.2m 底座内 0.08m，远离底座 Y=0 底面！）
+      b.addCylinder(-3.4, 6.06, 0, 2.9, 2.85, 9.88, r, h, 0);
+      b.addCylinder(3.4, 5.36, 0, 2.9, 2.85, 8.48, r, h, 0);
       b.addBox(0, 8.6, 0, 6.4, 1.1, 1.6, 10, 4, 4);
       b.addBox(0, 0.6, 0, 12.4, 1.2, 6.8, 12, 4, 8);
       return b.build();
@@ -216,7 +217,7 @@ export const WASTELAND_ARCHETYPES = [
     id: 'turbine_wreck', name: '氧化铜涡轮残骸', materialId: 6,
     make(hi) {
       const b = createMeshBuilder(), r = hi ? 44 : 22;
-      b.addCylinder(0, 2.8, 0, 2.6, 2.1, 5.6, r, 18, 0);
+      b.addCylinder(0, 2.95, 0, 2.6, 2.1, 5.5, r, 18, 0);
       b.addBox(3.8, 4.2, 0, 8.8, 1.2, 2.2, hi ? 16 : 8, 6, 6, 0.65);
       b.addBox(-3.6, 3.0, 2.0, 7.4, 1.0, 1.8, hi ? 14 : 7, 5, 5, 0.7);
       b.addSculptedRock(0, 0, 0, 4.2, 2.2, 4.2, hi ? 36 : 18, hi ? 24 : 12, 5.1);
@@ -227,7 +228,8 @@ export const WASTELAND_ARCHETYPES = [
     id: 'barricade_wall', name: '装甲防线掩体墙', materialId: 1,
     make(hi) {
       const b = createMeshBuilder(), s = hi ? 18 : 8;
-      b.addBox(0, 1.8, 0, 10.6, 3.6, 2.6, s + 6, 10, 6, 0.65);
+      // 错开中央墙体与两侧墩柱底面高度（Y=0.06 vs Y=0.0），彻底消除自交共面底面闪烁
+      b.addBox(0, 1.86, 0, 10.6, 3.6, 2.6, s + 6, 10, 6, 0.65);
       b.addBox(-4.4, 2.2, 0.3, 2.2, 4.4, 3.2, 10, 10, 8, 0.82);
       b.addBox(4.4, 2.2, 0.3, 2.2, 4.4, 3.2, 10, 10, 8, 0.82);
       return b.build();
