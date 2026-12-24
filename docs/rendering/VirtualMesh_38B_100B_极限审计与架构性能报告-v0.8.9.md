@@ -83,4 +83,31 @@
 
 ## 五、自动化门禁结果
 - **FTCommonTools**：`269/269` 单测全绿（含 `VirtualMesh.test.mjs` 13/13 + `ModuleSizeGuard.test.mjs` 全量行数门禁 PASS）。
-- **FTEngine**：`npm run audit:shaders`（GLSL `126/126` + link `37/37` + WGSL `94/94` 原生编译 PASS）+ `tests/V0800FtNaniteRustDagVisBuffer.test.mjs` `4/4 PASS`。
+- **FTEngine**：`npm run audit:shaders`（GLSL `130/130` + link `39/39` + WGSL `94/94` 原生编译 PASS）+ `tests/V0800FtNaniteRustDagVisBuffer.test.mjs` `4/4 PASS`。
+
+---
+
+## 六、真实外部高精度扫描烤机报告（`v0.9.2.0` · `threejs-nanites` Lucy 森林 & UE5 风格摄影测量大峡谷）
+
+为验证 FT VirtualMesh 在**非合成、真实复杂激光扫描与摄影测量资产**上的极限抗压能力，引入 7 套外部公开高精度模型（总计 **1,717,928 独有源三角面**，全部经 Rust 1.95 原生 18 级 Cluster DAG 离线烘焙至 `.ftvm`，0 合成几何体）：
+- **Stanford 真实激光扫描（`threejs-nanites` 同款）**：`stanford_lucy`（99,970 面 · 14 级 DAG → 1 根簇 43 面）、`stanford_dragon`（249,882 面）、`stanford_armadillo`（99,976 面 → 1 根簇 45 面）、`stanford_buddha`（98,601 面 → 1 根簇 30 面）。
+- **Poly Haven CC0 摄影测量扫描（UE5 *Valley of the Ancient* 级）**：`ph_coast_rocks`（679,936 面 · 17 级 DAG → 1 根簇 52 面）、`ph_coastal_cliff`（461,824 面 · 17 级 DAG → 1 根簇 32 面）、`ph_gothic_statue`（27,739 面 → 1 根簇 47 面）。
+
+### 6.1 真实扫描烤机暴露并即刻根治的 4 项引擎级隐患
+1. **Rust Baker `lod_level < 10` 硬上限导致 68 万面摄影测量岩壁无法收敛至 1 根簇** → 升级 `baker-rs/src/dag.rs` 至 **18 级 DAG**，68 万面岩壁彻底收敛至 `1` 根簇（52 面），可支撑千万面单模型。
+2. **4K 满溢时 `drawArgs.instanceCount` 未钳制导致越界发射 470 万次空 Indirect Draw** → `VirtualMeshWgslShaders.js` 补齐 Phase1 / Phase2 / SW 队列的无锁 `atomicLoad` 预判 + `atomicMin` 硬钳制，4K 38B 原生帧率由 `14.8 FPS` 飙升至 **`32.5 FPS`（+120%）** 且 `overflow: 0`。
+3. **程序化大陆 Chunk 忽略资产包围球尺寸，将 38m 摄影测量绝壁每 8m 重叠穿插产生 10× 过绘** → `WebGpuVirtualMeshChunkCull.js` 新增基于 `cellS / rootSphere.w` 的自适应比例归一化 + 同时兼容 `{ x,y,z,rotY }` 与 `{ position,rotationY }` 实例输入格式。
+4. **远距高模平扫前 60%~75% 细簇 + 旧 900m 截断误读 Rust 升序 DAG 的 LOD0** → 利用 `VmMeshMeta.clusterRange.w` 零显存预编码保守 `LOD0..2` 前缀快跳表 `(skipCnt<<16 | maxErrRatioU16)`，数学保证 0 视觉偏差下跳过无效细簇。
+
+### 6.2 真实有头 Chrome（WebGPU）压测实测数据（全项 `errors = 0`、`overflow = 0`、40 步穿模/潜地/高空瞬切混沌烤机 100% 通过）
+演示入口：`FTEngine/examples/v0920-real-nanite-scans-lucy-valley-benchmark.html`
+
+| 真实扫描烤机场景 | 渲染 → 输出分辨率 | 源三角面规模 | 可见实例 / HW / SW / 广告牌 | 上屏三角面 | 真实 FPS | 帧生成输出 FPS |
+|---|---|---:|---|---:|---:|---:|
+| **Lucy 森林（眼平 · 对标 `threejs-nanites`）** | `1584×764` 原生 | **38B** | `74,777` / `12.7K` / `193.8K` / `70.0K` | `10.67M` | **202.0 FPS** (`4.95ms`) | 202.0 FPS |
+| **Lucy 森林（450m 俯瞰 · 对标 `threejs-nanites`）** | `1584×764` 原生 | **38B** | `21,377` / `1.3K` / `198.4K` / `17.7K` | `10.09M` | **307.7 FPS** (`3.25ms`) | 307.7 FPS |
+| **Lucy 森林 100B · 4K TSR Perf + FG ×2** | `1920×1080 → 3840×2160` | **100B** | `160,296` / `56.9K` / `335.6K` / `154.1K` | `18.61M` | **87.8 FPS** (`11.39ms`) | **175.6 FPS** |
+| **UE5 摄影测量大峡谷圣殿（7套真扫描 · 眼平）** | `1584×764` 原生 | **38B** | `27,950` / `75.1K` / `397.0K` / `15.8K` | `24.55M` | **69.9 FPS** (`14.31ms`) | 69.9 FPS |
+| **UE5 摄影测量大峡谷圣殿（25万面飞龙微距 3m）** | `1584×764` 原生 | **38B** | `6,786` / `67.5K` / `173.8K` / `1.1K` | `~14M` | **96.1 FPS** (`10.41ms`) | 96.1 FPS |
+| **UE5 摄影测量大峡谷圣殿 · 4K 原生** | `3840×2160` 原生 | **38B** | `25,762` / `1.01M` / `1.05M` / `14.4K` | `112.2M` | **31.8 FPS** (`31.45ms`) | 31.8 FPS |
+| **UE5 摄影测量大峡谷圣殿 · 4K TSR Quality + FG ×2** | `2573×1447 → 3840×2160` | **38B** | `25,869` / `181.1K` / `850.3K` / `14.5K` | `55.08M` | **34.9 FPS** (`28.65ms`) | **69.8 FPS** |

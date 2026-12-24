@@ -1,0 +1,588 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.9.2.0 · 真实高精度扫描烤机（threejs-nanites 同款 Lucy 森林 + UE5 摄影测量大峡谷 + 25 万面飞龙）</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/three.module.js",
+        "@ft/common/": "/@ft-common/"
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #0b111c; color: #e2e8f0;
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    canvas#stage-webgpu { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+    #hud {
+      position: fixed; top: 12px; left: 12px; width: 455px; max-width: calc(100vw - 24px);
+      max-height: calc(100vh - 24px); overflow-y: auto; padding: 12px 14px; border-radius: 10px;
+      background: rgba(10, 15, 26, 0.92); border: 1px solid rgba(245, 158, 11, 0.48);
+      font-size: 12px; line-height: 1.45; z-index: 20;
+    }
+    #hud.collapsed { width: auto; padding: 8px 12px; }
+    #hud.collapsed .hud-body { display: none; }
+    #hud h1 {
+      margin: 0 0 8px; font-size: 13px; color: #fbbf24;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    }
+    .pill {
+      font-family: ui-monospace, Consolas, monospace; font-size: 10.5px;
+      padding: 2px 7px; border-radius: 999px;
+      background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.5); color: #34d399;
+    }
+    .ctrl-row { display: grid; grid-template-columns: 98px minmax(0, 1fr); align-items: center; gap: 8px; margin-bottom: 6px; }
+    .ctrl-row label { font-size: 11.3px; color: #cbd5e1; font-weight: 600; }
+    select, button, input[type="range"] {
+      width: 100%; border-radius: 6px; padding: 5px 8px; font-size: 11.2px;
+      border: 1px solid rgba(148, 163, 184, 0.35); background: #0f172a; color: #f8fafc;
+    }
+    input[type="range"] { padding: 0; accent-color: #f59e0b; }
+    button { width: auto; cursor: pointer; }
+    button:hover { background: rgba(245, 158, 11, 0.22); border-color: #f59e0b; }
+    button.active { background: #047857; border-color: #34d399; font-weight: 600; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0; }
+    .stat {
+      background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 6px; padding: 5px 8px;
+    }
+    .stat .k { font-size: 10px; color: #94a3b8; display: block; }
+    .stat .v { font-family: ui-monospace, Consolas, monospace; font-size: 11.3px; color: #f8fafc; font-weight: 600; }
+    .btns { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+    .note {
+      margin-top: 7px; padding: 6px 8px; border-radius: 6px; font-size: 10.6px;
+      background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); color: #fde68a;
+    }
+    #loading {
+      position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+      background: rgba(9, 13, 22, 0.88); z-index: 50; font-size: 15px; color: #fbbf24;
+      font-family: ui-monospace, Consolas, monospace;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage-webgpu"></canvas>
+  <div id="loading">正在加载真实外部高精度 .ftvm 扫描资产（Stanford Lucy / Dragon / Buddha / Armadillo + Poly Haven 68万面摄影测量悬崖）…</div>
+
+  <div id="hud">
+    <h1>
+      <span>FT VirtualMesh · 真实扫描烤机台（Lucy森林 / UE5摄影测量峡谷）</span>
+      <span style="display:flex;gap:5px;align-items:center;">
+        <span class="pill" id="st-badge">WebGPU</span>
+        <button id="btn-collapse" style="padding:1px 6px;font-size:10px;">收起</button>
+      </span>
+    </h1>
+    <div class="hud-body">
+      <div class="ctrl-row">
+        <label for="sel-scene">烤机场景</label>
+        <select id="sel-scene">
+          <option value="ue5_valley" selected>A · UE5 摄影测量大峡谷圣殿（7套真扫描 · 172万独面）</option>
+          <option value="lucy_forest">B · threejs-nanites 同款 Lucy 雕塑森林（10万面真扫描）</option>
+          <option value="dragon_gallery">C · 25万面 Stanford 飞龙 + 佛像 + 犰狳精雕烤场</option>
+        </select>
+      </div>
+      <div class="ctrl-row">
+        <label for="sel-scale">源三角面规模</label>
+        <select id="sel-scale">
+          <option value="500m">5 亿源面（显式实景）</option>
+          <option value="1b">10 亿源面（1B）</option>
+          <option value="10b">100 亿源面（10B）</option>
+          <option value="38b" selected>380 亿源面（对标 threejs-nanites 38B）</option>
+          <option value="100b">1,000 亿源面（100B 极限烤机）</option>
+        </select>
+      </div>
+      <div class="ctrl-row">
+        <label for="sel-mode">观察/排障视效</label>
+        <select id="sel-mode">
+          <option value="lit" selected>0 · Lit FT_PBR 写实材质</option>
+          <option value="lod">1 · 微 LOD 层级热力图</option>
+          <option value="meshlet">2 · 128-Tri Cluster 簇着色</option>
+          <option value="hybrid">3 · HW(蓝) / SW软光栅(红) 混合热力</option>
+          <option value="csm">4 · 3-Cascade CSM 阴影级联</option>
+          <option value="normals">5 · 世界法线</option>
+        </select>
+      </div>
+      <div class="ctrl-row">
+        <label for="sel-tsr">FT-TSR 超分</label>
+        <select id="sel-tsr">
+          <option value="native" selected>Native 100%（原生全分辨率）</option>
+          <option value="quality">FT-TSR Quality 67%</option>
+          <option value="performance">FT-TSR Performance 50%</option>
+        </select>
+      </div>
+      <div class="ctrl-row">
+        <label for="rng-err">DAG 误差 τ=<span id="lbl-err">1.0</span>px</label>
+        <input id="rng-err" type="range" min="0.4" max="3.0" step="0.1" value="1.0" />
+      </div>
+
+      <div class="grid">
+        <div class="stat"><span class="k">1s 真实 FPS / 帧生成输出</span><span class="v" id="st-fps">测量中…</span></div>
+        <div class="stat"><span class="k">GPU 硅片耗时 / 分辨率</span><span class="v" id="st-gpu">-</span></div>
+        <div class="stat"><span class="k">源面总规模 / 独有扫描面</span><span class="v" id="st-src">-</span></div>
+        <div class="stat"><span class="k">HW / SW / Impostor 调度</span><span class="v" id="st-sched">-</span></div>
+        <div class="stat"><span class="k">三级 GPU 剔除（Chunk/Inst/Clu）</span><span class="v" id="st-cull">-</span></div>
+        <div class="stat"><span class="k">页池常驻 / 流式状态</span><span class="v" id="st-pool">-</span></div>
+      </div>
+
+      <div class="btns">
+        <button id="btn-cam-eye" class="active">眼平漫游</button>
+        <button id="btn-cam-close">微距细节 3m</button>
+        <button id="btn-cam-high">450m 俯瞰</button>
+        <button id="btn-fg">FrameGen ×2: 关</button>
+        <button id="btn-hiz" class="active">Hi-Z: 开</button>
+        <button id="btn-orbit">暂停巡航</button>
+      </div>
+
+      <div class="note" id="st-note">
+        真实外部资产：Stanford Lucy(100K) / XYZRGB Dragon(250K) / Armadillo(100K) / Happy Buddha(99K) + Poly Haven Coastal Cliff(462K) / Coast Rocks(680K) / Gothic Statue(28K)，全部经 Rust 1.95 原生 18 级 Cluster DAG 烘焙（零合成几何体）。
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { createWebGpuVirtualMeshRenderer, DEFAULT_FT_PBR_MATERIALS } from '@ft/common/virtual-mesh/index.js';
+    import { createWebGpuHiZPyramid } from '@ft/common/gpu-hiz/index.js';
+    import { createOneSecondFpsMeter } from '../profiler/OneSecondFpsMeter.js';
+
+    const params = new URLSearchParams(location.search);
+    const ASSET_CATALOG = [
+      { id: 'stanford_lucy',      url: '/tmp/external-nanite-benchmarks/ftvm/stanford_lucy.ftvm',      tris: 99970 },
+      { id: 'stanford_dragon',    url: '/tmp/external-nanite-benchmarks/ftvm/stanford_dragon.ftvm',    tris: 249882 },
+      { id: 'stanford_armadillo', url: '/tmp/external-nanite-benchmarks/ftvm/stanford_armadillo.ftvm', tris: 99976 },
+      { id: 'stanford_buddha',    url: '/tmp/external-nanite-benchmarks/ftvm/stanford_buddha.ftvm',    tris: 98601 },
+      { id: 'ph_gothic_statue',   url: '/tmp/external-nanite-benchmarks/ftvm/ph_gothic_statue.ftvm',   tris: 27739 },
+      { id: 'ph_coastal_cliff',   url: '/tmp/external-nanite-benchmarks/ftvm/ph_coastal_cliff.ftvm',   tris: 461824 },
+      { id: 'ph_coast_rocks',     url: '/tmp/external-nanite-benchmarks/ftvm/ph_coast_rocks.ftvm',     tris: 679936 },
+    ];
+
+    const SCAN_MATERIALS = [
+      { albedo: [0.88, 0.85, 0.80], roughness: 0.42, metallic: 0.04, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 2, detailScale: 0.48, dust: 0.10 }, // 0 卡拉拉大理石 (Lucy)
+      { albedo: [0.22, 0.48, 0.36], roughness: 0.30, metallic: 0.72, ao: 0.90, emissive: [0, 0, 0], emissiveStr: 0, pattern: 1, detailScale: 0.52, dust: 0.08 }, // 1 翡翠青铜 (Dragon)
+      { albedo: [0.68, 0.50, 0.34], roughness: 0.56, metallic: 0.12, ao: 0.88, emissive: [0, 0, 0], emissiveStr: 0, pattern: 2, detailScale: 0.46, dust: 0.14 }, // 2 陶土砂岩 (Armadillo)
+      { albedo: [0.86, 0.68, 0.34], roughness: 0.24, metallic: 0.92, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 1, detailScale: 0.50, dust: 0.05 }, // 3 鎏金古铜 (Buddha)
+      { albedo: [0.56, 0.54, 0.50], roughness: 0.78, metallic: 0.02, ao: 0.86, emissive: [0, 0, 0], emissiveStr: 0, pattern: 2, detailScale: 0.55, dust: 0.18 }, // 4 风化哥特石雕
+      { albedo: [0.54, 0.34, 0.22], roughness: 0.88, metallic: 0.00, ao: 0.84, emissive: [0, 0, 0], emissiveStr: 0, pattern: 2, detailScale: 0.30, dust: 0.24 }, // 5 大峡谷红褐悬崖
+      { albedo: [0.42, 0.38, 0.34], roughness: 0.84, metallic: 0.02, ao: 0.82, emissive: [0, 0, 0], emissiveStr: 0, pattern: 2, detailScale: 0.35, dust: 0.20 }, // 6 海岸玄武礁岩
+      { albedo: [0.22, 0.24, 0.30], roughness: 0.22, metallic: 0.88, ao: 0.90, emissive: [0, 0, 0], emissiveStr: 0, pattern: 1, detailScale: 0.55, dust: 0.04 }, // 7 抛光黑曜钢
+    ];
+
+    const SCALE_MAP = {
+      '500m': 500_000_000,
+      '1b': 1_000_000_000,
+      '10b': 10_000_000_000,
+      '38b': 38_000_000_000,
+      '100b': 100_000_000_000,
+    };
+
+    const $ = (id) => document.getElementById(id);
+    const gpuCanvas = $('stage-webgpu');
+    const loadingEl = $('loading');
+
+    function makeRng(seed) {
+      let s = seed | 0;
+      return () => { s = (s * 1664525 + 1013904223) | 0; return ((s >>> 0) / 4294967296); };
+    }
+
+    // 构建三套真实扫描烤机场景布局（完全复用真实 .ftvm，0 合成几何体）
+    function buildSceneInstances(sceneKey) {
+      const rand = makeRng(20261224);
+      const out = [];
+      if (sceneKey === 'lucy_forest') {
+        // 严格复刻 VictorZakharov/threejs-nanites "Lucy Forest":
+        // 中央广场环状雕塑 + 周边 1x~3x 密林 + 30m 格 3x~8x 巨像 + 90m 格 12x~20x (60~80m) 摩天 Lucy!
+        for (let i = 0; i < 12; i += 1) {
+          const ang = (i / 12) * Math.PI * 2;
+          out.push({ assetIndex: 0, materialId: i % 8, position: [Math.cos(ang) * 22, 0, -28 + Math.sin(ang) * 22], rotationY: -ang + Math.PI * 0.5, scale: 1.8 });
+        }
+        // 广场主尊 4x Lucy
+        out.push({ assetIndex: 0, materialId: 0, position: [0, 0, -28], rotationY: 0, scale: 3.4 });
+        // 600m x 600m 显式 Lucy 森林（约 3,600 尊显式 + Hybrid Continent 扩展至 38B/100B 源面）
+        for (let gz = -22; gz <= 22; gz += 1) {
+          for (let gx = -22; gx <= 22; gx += 1) {
+            const x = gx * 12 + (rand() - 0.5) * 7.5;
+            const z = gz * 12 - 28 + (rand() - 0.5) * 7.5;
+            if (Math.hypot(x, z + 28) < 26) continue;
+            if (Math.abs(x) < 6.5 && z > -28 && z < 45) continue; // 保留中央大道
+            let sc = 1.0 + rand() * 1.9;
+            if ((Math.abs(gx) % 3 === 0 && Math.abs(gz) % 3 === 0) && rand() < 0.35) sc = 3.2 + rand() * 4.2;
+            if ((Math.abs(gx) % 7 === 0 && Math.abs(gz) % 7 === 0) && rand() < 0.30) sc = 9.0 + rand() * 8.0;
+            out.push({ assetIndex: 0, materialId: Math.floor(rand() * 8), position: [x, 0, z], rotationY: rand() * Math.PI * 2, scale: sc });
+          }
+        }
+        return { assetIndices: [0], instances: out, uniqueTris: ASSET_CATALOG[0].tris };
+      }
+
+      if (sceneKey === 'dragon_gallery') {
+        // 25万面 XYZRGB 飞龙 + Lucy + 佛像 + 犰狳 + 哥特雕塑 精雕阵列（极限测试微鳞片/锐角/空洞拓扑）
+        const heroIds = [1, 0, 3, 2, 4];
+        for (let i = 0; i < 5; i += 1) {
+          out.push({ assetIndex: i, materialId: i, position: [(i - 2) * 11, 0, -18], rotationY: (i - 2) * -0.18, scale: 1.9 });
+        }
+        for (let gz = -18; gz <= 18; gz += 1) {
+          for (let gx = -18; gx <= 18; gx += 1) {
+            const x = gx * 14 + (rand() - 0.5) * 4.5;
+            const z = gz * 14 - 40 + (rand() - 0.5) * 4.5;
+            if (Math.hypot(x, z + 18) < 28) continue;
+            const aIdx = Math.floor(rand() * 5);
+            out.push({ assetIndex: aIdx, materialId: aIdx, position: [x, 0, z], rotationY: rand() * Math.PI * 2, scale: 1.2 + rand() * 2.8 });
+          }
+        }
+        const uTris = heroIds.reduce((s, id) => s + ASSET_CATALOG[id].tris, 0);
+        return { assetIndices: heroIds, instances: out, uniqueTris: uTris };
+      }
+
+      // 默认 Scene A: UE5 Valley of the Ancient / Lumen in the Land of Nanite 摄影测量大峡谷圣殿
+      // 7 套资产全部入场（68万面礁岩 + 46万面悬崖 + 25万面飞龙 + 10万面 Lucy/佛像/犰狳 + 2.8万面哥特雕像）
+      // 1) 峡谷圣殿广场地基（68万面 coast_rocks 铺设岩石台基）
+      for (let gz = -6; gz <= 6; gz += 1) {
+        for (let gx = -6; gx <= 6; gx += 1) {
+          out.push({
+            assetIndex: 6, materialId: 6,
+            position: [gx * 24, -0.8, gz * 24 - 60],
+            rotationY: ((gx * 7 + gz * 13) & 3) * (Math.PI * 0.5),
+            scale: 1.15,
+          });
+        }
+      }
+      // 2) 峡谷两侧高耸摄影测量绝壁（46万面 coastal_cliff 层叠拔高）
+      for (let i = -8; i <= 8; i += 1) {
+        const z = i * 32 - 60;
+        for (let side of [-1, 1]) {
+          for (let tier = 0; tier < 3; tier += 1) {
+            out.push({
+              assetIndex: 5, materialId: 5,
+              position: [side * (36 + tier * 16 + rand() * 8), tier * 11, z + (rand() - 0.5) * 10],
+              rotationY: (side > 0 ? Math.PI * 0.5 : -Math.PI * 0.5) + (rand() - 0.5) * 0.28,
+              scale: 1.2 + tier * 0.45 + rand() * 0.35,
+            });
+          }
+        }
+      }
+      // 3) 圣殿中央史诗雕塑群（Lucy + 25万面飞龙 + 佛像 + 犰狳 + 哥特石雕）
+      out.push({ assetIndex: 0, materialId: 0, position: [0, 1.0, -34], rotationY: 0, scale: 3.2 });
+      out.push({ assetIndex: 1, materialId: 1, position: [-14, 1.0, -24], rotationY: 0.45, scale: 2.3 });
+      out.push({ assetIndex: 1, materialId: 3, position: [14, 1.0, -24], rotationY: -0.45, scale: 2.3 });
+      out.push({ assetIndex: 3, materialId: 3, position: [-18, 1.0, -46], rotationY: 0.32, scale: 2.5 });
+      out.push({ assetIndex: 2, materialId: 2, position: [18, 1.0, -46], rotationY: -0.32, scale: 2.5 });
+      for (let i = 0; i < 8; i += 1) {
+        const z = -12 - i * 18;
+        out.push({ assetIndex: 4, materialId: 4, position: [-24, 1.0, z], rotationY: Math.PI * 0.5, scale: 1.9 });
+        out.push({ assetIndex: 4, materialId: 4, position: [24, 1.0, z], rotationY: -Math.PI * 0.5, scale: 1.9 });
+      }
+      // 4) 外围 500m 峡谷荒野散落大量真实岩群与遗迹雕塑
+      for (let i = 0; i < 1600; i += 1) {
+        const ang = rand() * Math.PI * 2;
+        const rad = 68 + rand() * 320;
+        const x = Math.cos(ang) * rad;
+        const z = -60 + Math.sin(ang) * rad;
+        const r = rand();
+        const aIdx = r < 0.28 ? 5 : (r < 0.54 ? 6 : (r < 0.68 ? 0 : (r < 0.80 ? 1 : (r < 0.90 ? 3 : (r < 0.95 ? 2 : 4)))));
+        const sc = aIdx >= 5 ? (0.8 + rand() * 1.4) : (1.4 + rand() * 4.5);
+        out.push({ assetIndex: aIdx, materialId: aIdx, position: [x, 0, z], rotationY: rand() * Math.PI * 2, scale: sc });
+      }
+      const uTris = ASSET_CATALOG.reduce((s, a) => s + a.tris, 0);
+      return { assetIndices: [0, 1, 2, 3, 4, 5, 6], instances: out, uniqueTris: uTris };
+    }
+
+    // 预拉取全部 7 份真实扫描 .ftvm 到内存（仅加载一次）
+    const ftvmCache = new Array(ASSET_CATALOG.length);
+    await Promise.all(ASSET_CATALOG.map(async (item, idx) => {
+      const resp = await fetch(item.url);
+      if (!resp.ok) throw new Error(`拉取 ${item.url} 失败: HTTP ${resp.status}`);
+      ftvmCache[idx] = new Uint8Array(await resp.arrayBuffer());
+    }));
+    loadingEl.style.display = 'none';
+
+    const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.1, 12000);
+    const vpMat = new THREE.Matrix4();
+    const camPosArr = new Float32Array(3);
+    const camFwdVec = new THREE.Vector3();
+    const camFwdArr = new Float32Array(3);
+
+    const PRESETS = {
+      eye:   { target: [0, 8, -32],  dist: 42,  yaw: 0.12, pitch: 0.16 },
+      close: { target: [-14, 5.5, -24], dist: 8.5, yaw: 0.35, pitch: 0.14 },
+      high:  { target: [0, 0, -60],  dist: 460, yaw: 0.28, pitch: 0.92 },
+    };
+    let camState = { ...PRESETS.eye };
+    let curSceneKey = params.get('scene') || 'ue5_valley';
+    let curScaleKey = params.get('scale') || '38b';
+    let curMode = params.get('mode') || 'lit';
+    let curTsr = params.get('tsr') || 'native';
+    let frameGenOn = params.get('fg') === '1';
+    let hiZOn = params.get('hiz') !== '0';
+    let autoOrbit = params.get('orbit') !== '0';
+    let curErrPx = Number(params.get('tau') || 1.0);
+    let activeUniqueTris = 0;
+
+    $('sel-scene').value = curSceneKey;
+    $('sel-scale').value = curScaleKey;
+    $('sel-mode').value = curMode;
+    $('sel-tsr').value = curTsr;
+    $('rng-err').value = String(curErrPx);
+    $('lbl-err').textContent = curErrPx.toFixed(1);
+
+    let vmRenderer = null;
+    let renderScaleForce = null; // 可由测试脚本强制 4K (3840x2160)
+    let winStart = performance.now(), prevT = winStart, winStartGpuDone = 0, winStartFgDone = 0;
+    let lastPresentTs = 0;
+    let latestSnap = { fps: 0, outputFps: 0, frameMs: 0, gpuMs: 0, stats: null };
+
+    function resetFpsWindow() {
+      winStart = performance.now(); prevT = winStart;
+      const st0 = vmRenderer?.getStats?.();
+      winStartGpuDone = st0?.completedGpuFrames || 0;
+      winStartFgDone = st0?.generatedGpuFrames || 0;
+    }
+
+    function syncCanvasSize() {
+      const w = renderScaleForce ? renderScaleForce[0] : Math.max(1, Math.round(window.innerWidth * Math.min(window.devicePixelRatio || 1, 1.5)));
+      const h = renderScaleForce ? renderScaleForce[1] : Math.max(1, Math.round(window.innerHeight * Math.min(window.devicePixelRatio || 1, 1.5)));
+      if (gpuCanvas.width !== w || gpuCanvas.height !== h) {
+        gpuCanvas.width = w; gpuCanvas.height = h;
+      }
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
+    window.addEventListener('resize', syncCanvasSize);
+    syncCanvasSize();
+
+    async function rebuildRenderer() {
+      loadingEl.style.display = 'flex';
+      loadingEl.textContent = `正在挂载真实扫描场景 [${curSceneKey}] · 目标规模 ${curScaleKey.toUpperCase()} …`;
+      vmRenderer?.dispose();
+      vmRenderer = null;
+
+      const built = buildSceneInstances(curSceneKey);
+      activeUniqueTris = built.uniqueTris;
+      const ftvmSubset = built.assetIndices.map((idx) => ftvmCache[idx]);
+      const remap = new Map(built.assetIndices.map((origIdx, localIdx) => [origIdx, localIdx]));
+      const remappedInsts = built.instances.map((it) => ({ ...it, assetIndex: remap.get(it.assetIndex) }));
+
+      const impDistByScene = curSceneKey === 'lucy_forest' ? 520 : (curSceneKey === 'dragon_gallery' ? 720 : 960);
+      const res = await createWebGpuVirtualMeshRenderer({
+        canvas: gpuCanvas,
+        ftvmBuffers: ftvmSubset,
+        instances: remappedInsts,
+        materials: SCAN_MATERIALS,
+        errorThresholdPx: curErrPx,
+        vramPagePoolBytes: 192 * 1024 * 1024,
+        streamingMode: 'auto',
+        createHiZPyramid: createWebGpuHiZPyramid,
+        enableHiZ: hiZOn,
+        enableCsm: true,
+        csmTimeSlicing: true,
+        shadowFilterMode: 'power3',
+        csmShadowMapSize: 1024,
+        sunDirection: [0.56, 0.68, 0.42],
+        fogDensity: 0.00045,
+        impostorDist: impDistByScene,
+        targetSourceTris: SCALE_MAP[curScaleKey] || 38_000_000_000,
+        tsrMode: curTsr,
+        enableFrameGen: frameGenOn,
+        onGpuFrameDone: () => pumpOffscreenUncapped(),
+      });
+      if (!res.supported) {
+        loadingEl.textContent = `WebGPU 不可用: ${res.reason}`;
+        return;
+      }
+      vmRenderer = res;
+      vmRenderer.setViewMode(curMode);
+      resetFpsWindow();
+      if (curSceneKey === 'lucy_forest') {
+        camState = { target: [0, 7, -28], dist: 46, yaw: 0.08, pitch: 0.14 };
+      } else if (curSceneKey === 'dragon_gallery') {
+        camState = { target: [0, 4.5, -18], dist: 28, yaw: 0.10, pitch: 0.16 };
+      } else {
+        camState = { ...PRESETS.eye };
+      }
+      loadingEl.style.display = 'none';
+    }
+
+    // 相机与自由 6-DOF 飞行交互
+    const keysDown = new Set();
+    let dragging = false, lx = 0, ly = 0;
+    gpuCanvas.addEventListener('pointerdown', (e) => { dragging = true; lx = e.clientX; ly = e.clientY; autoOrbit = false; $('btn-orbit').textContent = '恢复巡航'; });
+    window.addEventListener('pointerup', () => { dragging = false; });
+    window.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      camState.yaw -= (e.clientX - lx) * 0.005;
+      camState.pitch = Math.max(-1.45, Math.min(1.45, camState.pitch + (e.clientY - ly) * 0.005));
+      lx = e.clientX; ly = e.clientY;
+    });
+    gpuCanvas.addEventListener('wheel', (e) => {
+      camState.dist = Math.max(1.5, Math.min(2400, camState.dist * (1 + e.deltaY * 0.001)));
+    }, { passive: true });
+    window.addEventListener('keydown', (e) => keysDown.add(e.code));
+    window.addEventListener('keyup', (e) => keysDown.delete(e.code));
+
+    function applyCamera(dt) {
+      if (autoOrbit) camState.yaw += dt * 0.12;
+      const cp0 = Math.cos(camState.pitch), sp0 = Math.sin(camState.pitch);
+      if (keysDown.size) {
+        const spd = (keysDown.has('ShiftLeft') || keysDown.has('ShiftRight') ? 220 : 50) * dt * Math.max(0.15, camState.dist / 50);
+        const fx = -Math.sin(camState.yaw) * cp0, fy = -sp0, fz = -Math.cos(camState.yaw) * cp0;
+        const rx = Math.cos(camState.yaw), rz = -Math.sin(camState.yaw);
+        if (keysDown.has('KeyW')) { camState.target[0] += fx * spd; camState.target[1] += fy * spd; camState.target[2] += fz * spd; }
+        if (keysDown.has('KeyS')) { camState.target[0] -= fx * spd; camState.target[1] -= fy * spd; camState.target[2] -= fz * spd; }
+        if (keysDown.has('KeyD')) { camState.target[0] += rx * spd; camState.target[2] += rz * spd; }
+        if (keysDown.has('KeyA')) { camState.target[0] -= rx * spd; camState.target[2] -= rz * spd; }
+        if (keysDown.has('KeyE')) camState.target[1] += spd * 0.7;
+        if (keysDown.has('KeyQ')) camState.target[1] -= spd * 0.7;
+      }
+      const cp = Math.cos(camState.pitch), sp = Math.sin(camState.pitch);
+      const cx = camState.target[0] + Math.sin(camState.yaw) * cp * camState.dist;
+      const cy = camState.target[1] + sp * camState.dist;
+      const cz = camState.target[2] + Math.cos(camState.yaw) * cp * camState.dist;
+      camera.position.set(cx, cy, cz);
+      camera.lookAt(camState.target[0], camState.target[1], camState.target[2]);
+      camera.updateMatrixWorld();
+      camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+      vpMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      camPosArr[0] = cx; camPosArr[1] = cy; camPosArr[2] = cz;
+      camera.getWorldDirection(camFwdVec);
+      camFwdArr[0] = camFwdVec.x; camFwdArr[1] = camFwdVec.y; camFwdArr[2] = camFwdVec.z;
+    }
+
+    // UI 事件
+    $('sel-scene').addEventListener('change', async (e) => { curSceneKey = e.target.value; await rebuildRenderer(); });
+    $('sel-scale').addEventListener('change', async (e) => { curScaleKey = e.target.value; await rebuildRenderer(); });
+    $('sel-mode').addEventListener('change', (e) => { curMode = e.target.value; vmRenderer?.setViewMode(curMode); });
+    $('sel-tsr').addEventListener('change', (e) => { curTsr = e.target.value; vmRenderer?.setTsrMode(curTsr); });
+    $('rng-err').addEventListener('input', (e) => { curErrPx = Number(e.target.value); $('lbl-err').textContent = curErrPx.toFixed(1); vmRenderer?.setErrorThresholdPx(curErrPx); });
+    $('btn-collapse').addEventListener('click', () => {
+      $('hud').classList.toggle('collapsed');
+      $('btn-collapse').textContent = $('hud').classList.contains('collapsed') ? '展开' : '收起';
+    });
+    $('btn-fg').addEventListener('click', () => {
+      frameGenOn = !frameGenOn;
+      vmRenderer?.setFrameGenEnabled(frameGenOn);
+      $('btn-fg').classList.toggle('active', frameGenOn);
+      $('btn-fg').textContent = `FrameGen ×2: ${frameGenOn ? '开' : '关'}`;
+    });
+    $('btn-hiz').addEventListener('click', () => {
+      hiZOn = !hiZOn;
+      vmRenderer?.setHiZEnabled(hiZOn);
+      $('btn-hiz').classList.toggle('active', hiZOn);
+      $('btn-hiz').textContent = `Hi-Z: ${hiZOn ? '开' : '关'}`;
+    });
+    $('btn-orbit').addEventListener('click', () => {
+      autoOrbit = !autoOrbit;
+      $('btn-orbit').textContent = autoOrbit ? '暂停巡航' : '恢复巡航';
+    });
+    function setCamPreset(name) {
+      if (name === 'close') {
+        camState = curSceneKey === 'lucy_forest'
+          ? { target: [0, 11.5, -28], dist: 7.2, yaw: 0.15, pitch: 0.08 }
+          : { target: [-14, 5.5, -24], dist: 8.5, yaw: 0.35, pitch: 0.14 };
+      } else if (name === 'high') {
+        camState = { target: [0, 0, -60], dist: 460, yaw: 0.28, pitch: 0.92 };
+      } else {
+        camState = curSceneKey === 'lucy_forest'
+          ? { target: [0, 7, -28], dist: 46, yaw: 0.08, pitch: 0.14 }
+          : { ...PRESETS.eye };
+      }
+      autoOrbit = false;
+      $('btn-orbit').textContent = '恢复巡航';
+      for (const [k, id] of [['eye','btn-cam-eye'],['close','btn-cam-close'],['high','btn-cam-high']]) {
+        $(id).classList.toggle('active', k === name);
+      }
+    }
+    $('btn-cam-eye').addEventListener('click', () => setCamPreset('eye'));
+    $('btn-cam-close').addEventListener('click', () => setCamPreset('close'));
+    $('btn-cam-high').addEventListener('click', () => setCamPreset('high'));
+
+    function pumpOffscreenUncapped() {
+      if (!vmRenderer || vmRenderer.isDisposed || vmRenderer.isDeviceLost) return;
+      while (true) {
+        const stPre = vmRenderer.getStats();
+        if (stPre.inFlightFrames >= stPre.maxFramesInFlight) break;
+        const now = performance.now();
+        const dt = Math.min(0.02, Math.max(0.0001, (now - prevT) * 0.001));
+        prevT = now;
+        applyCamera(dt);
+        const projScale = (gpuCanvas.height * 0.5) / Math.tan((camera.fov * Math.PI) / 360);
+        const sub = vmRenderer.renderFrame({
+          vp16: vpMat.elements, camPos3: camPosArr, camForward3: camFwdArr,
+          projScale, nearPlane: camera.near, width: gpuCanvas.width, height: gpuCanvas.height,
+          presentToBackbuffer: false,
+        });
+        if (!sub?.submitted) break;
+      }
+    }
+
+    await rebuildRenderer();
+    pumpOffscreenUncapped();
+
+    function loop(now) {
+      if (vmRenderer && !vmRenderer.isDisposed && !vmRenderer.isDeviceLost) {
+        pumpOffscreenUncapped();
+        if (now - lastPresentTs >= 15.5) {
+          vmRenderer.presentLastFrameToBackbuffer();
+          lastPresentTs = now;
+        }
+        const st = vmRenderer.getStats();
+        const elapsed = now - winStart;
+        if (elapsed >= 1000) {
+          const dReal = Math.max(0, (st.completedGpuFrames || 0) - winStartGpuDone);
+          const dFg = Math.max(0, (st.generatedGpuFrames || 0) - winStartFgDone);
+          const realFps = Number(((dReal * 1000) / elapsed).toFixed(1));
+          const outFps = Number((((dReal + dFg) * 1000) / elapsed).toFixed(1));
+          const frameMs = realFps > 0 ? Number((1000 / realFps).toFixed(2)) : 0;
+          const gpuMs = Number((st.gpuTiming?.totalMs || st.gpuLatencyMs || 0).toFixed(2));
+          latestSnap = {
+            scene: curSceneKey, scale: curScaleKey,
+            fps: realFps, outputFps: outFps, frameMs, gpuMs,
+            canvasPx: `${st.outputWidth || gpuCanvas.width}×${st.outputHeight || gpuCanvas.height}`,
+            renderPx: `${st.renderWidth || gpuCanvas.width}×${st.renderHeight || gpuCanvas.height}`,
+            stats: st,
+          };
+          $('st-fps').textContent = frameGenOn ? `真 ${realFps.toFixed(1)} → 输出 ${outFps.toFixed(1)} FPS` : `${realFps.toFixed(1)} FPS · ${frameMs.toFixed(2)}ms`;
+          $('st-gpu').textContent = `${gpuMs.toFixed(2)}ms · ${latestSnap.renderPx}→${latestSnap.canvasPx}`;
+          $('st-src').textContent = `${(st.sourceSceneLod0Tris / 1e9).toFixed(1)}B 源面 · ${(activeUniqueTris / 1e6).toFixed(2)}M 独面`;
+          $('st-sched').textContent = `HW:${(st.hwVisibleClusters || 0).toLocaleString()} SW:${(st.swRasterClusters || 0).toLocaleString()} Imp:${(st.impostorCount || 0).toLocaleString()}`;
+          $('st-cull').textContent = `Chk:${st.visibleChunks || 0}/${st.chunkCount || 0} Inst:${(st.instSurviving || 0).toLocaleString()}`;
+          $('st-pool').textContent = `页:${st.streaming?.residentPages || 0}/${st.streaming?.totalPages || 0} 溢:${st.overflowFlags || 0}`;
+          winStart = now;
+          winStartGpuDone = st.completedGpuFrames || 0;
+          winStartFgDone = st.generatedGpuFrames || 0;
+        }
+      }
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+
+    window.__FT_REAL_NANITE_API__ = {
+      async setScene(sceneKey, scaleKey = curScaleKey) {
+        curSceneKey = sceneKey; curScaleKey = scaleKey;
+        $('sel-scene').value = sceneKey; $('sel-scale').value = scaleKey;
+        await rebuildRenderer();
+      },
+      setPreset: setCamPreset,
+      setCameraPose(target, dist, yaw, pitch) {
+        camState = { target: [...target], dist, yaw, pitch };
+        autoOrbit = false;
+      },
+      setViewMode(m) { curMode = m; $('sel-mode').value = m; vmRenderer?.setViewMode(m); },
+      setTsrMode(m) { curTsr = m; $('sel-tsr').value = m; vmRenderer?.setTsrMode(m); resetFpsWindow(); },
+      setFrameGen(v) {
+        frameGenOn = Boolean(v); vmRenderer?.setFrameGenEnabled(frameGenOn);
+        $('btn-fg').classList.toggle('active', frameGenOn);
+        $('btn-fg').textContent = `FrameGen ×2: ${frameGenOn ? '开' : '关'}`;
+        resetFpsWindow();
+      },
+      setForceResolution(w, h) { renderScaleForce = w && h ? [w, h] : null; syncCanvasSize(); resetFpsWindow(); },
+      setAutoOrbit(v) { autoOrbit = Boolean(v); },
+      getSnapshot: () => latestSnap,
+    };
+  </script>
+</body>
+</html>
