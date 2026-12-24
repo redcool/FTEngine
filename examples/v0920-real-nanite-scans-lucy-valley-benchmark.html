@@ -113,11 +113,17 @@
         <select id="sel-mode">
           <option value="lit" selected>0 · Lit FT_PBR 写实材质（真 CC0 摄影测量 8 层贴图）</option>
           <option value="material">1 · 🎨 材质 ID 分色（0~7 对应 3 套 Texture2DArray 同层序号）</option>
+          <option value="albedo">8 · PBR 通道：Albedo 漫反射底色</option>
+          <option value="normal_map">9 · PBR 通道：Normal Map 切线法线贴图</option>
+          <option value="metallic">10 · PBR 通道：Metallic 金属度（黑0→白1）</option>
+          <option value="roughness">11 · PBR 通道：Roughness 粗糙度（黑镜面→白粗糙）</option>
+          <option value="occlusion">12 · PBR 通道：Occlusion 环境光遮蔽 AO</option>
+          <option value="uv">5 · PBR 排障：UV 棋盘格与接缝拉伸</option>
+          <option value="normals">6 · 世界法线（最终扰动后 World Normal）</option>
           <option value="lod">2 · 微 LOD 层级热力图</option>
           <option value="meshlet">3 · 128-Tri Cluster 簇着色</option>
           <option value="hybrid">4 · HW(绿) / SW软光栅(洋红) / 远牌(青) 混合热力</option>
-          <option value="csm">5 · 3-Cascade CSM 阴影级联</option>
-          <option value="normals">6 · 世界法线</option>
+          <option value="csm">7 · 3-Cascade CSM 阴影级联</option>
         </select>
       </div>
       <div class="ctrl-row">
@@ -203,17 +209,95 @@
       { id: 'lucy_forest_floor',     url: '/tmp/external-nanite-benchmarks/ftvm/lucy_forest_floor.ftvm',     tris: 32768 },
     ];
 
-    // 8 层真实 CC0 Poly Haven 1K PBR 贴图数组（matIdx 0..7 与 albedoArrayTex / ormArrayTex / normalArrayTex 严格 1:1 对应！）
+    // 8 层写实 PBR 材质表（与 Texture2DArray 0..7 严格 1:1 对应；Layer 0 雕塑级卡拉拉大理石 + Layer 3 铸造古青铜）
     const SCAN_MATERIALS = [
-      { albedo: [0.92, 0.90, 0.86], roughness: 0.44, metallic: 0.02, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.28, dust: 0.05 }, // 0 卡拉拉白石 (white_plaster_02)
-      { albedo: [0.68, 0.44, 0.30], roughness: 0.88, metallic: 0.00, ao: 0.90, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.14, dust: 0.18 }, // 1 红褐层理岩崖 (rock_face)
-      { albedo: [0.74, 0.70, 0.65], roughness: 0.80, metallic: 0.00, ao: 0.90, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.24, dust: 0.12 }, // 2 风化灰石雕 (rock_boulder_dry)
-      { albedo: [0.72, 0.56, 0.34], roughness: 0.34, metallic: 0.84, ao: 0.90, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.30, dust: 0.08 }, // 3 岁蚀古铜 (rusty_metal_02)
-      { albedo: [0.62, 0.62, 0.60], roughness: 0.90, metallic: 0.00, ao: 0.90, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.12, dust: 0.00 }, // 4 秋日落叶林地 (forest_floor)
-      { albedo: [0.80, 0.48, 0.32], roughness: 0.90, metallic: 0.00, ao: 0.88, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.10, dust: 0.16 }, // 5 犹他红砂岩绝壁 (rock_face_03)
-      { albedo: [0.64, 0.56, 0.48], roughness: 0.88, metallic: 0.00, ao: 0.88, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.14, dust: 0.10 }, // 6 苔藓乱石岩盘 (aerial_rocks_04)
-      { albedo: [0.64, 0.63, 0.61], roughness: 0.82, metallic: 0.00, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.26, dust: 0.00 }, // 7 古鹅卵石广场 (cobblestone_05)
+      { albedo: [0.95, 0.93, 0.89], roughness: 0.28, metallic: 0.00, ao: 0.88, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.38, dust: 0.00 }, // 0 精雕卡拉拉白大理石（温润半抛光微脉纹）
+      { albedo: [0.76, 0.52, 0.36], roughness: 0.84, metallic: 0.00, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.18, dust: 0.12 }, // 1 红褐层理岩崖 (rock_face)
+      { albedo: [0.80, 0.76, 0.70], roughness: 0.74, metallic: 0.00, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.32, dust: 0.06 }, // 2 风化灰石雕 (rock_boulder_dry)
+      { albedo: [0.82, 0.62, 0.34], roughness: 0.26, metallic: 0.92, ao: 0.90, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.45, dust: 0.00 }, // 3 铸造古青铜（高金属度 + 铜绿缝隙包浆）
+      { albedo: [0.68, 0.66, 0.60], roughness: 0.88, metallic: 0.00, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.16, dust: 0.00 }, // 4 秋日落叶林地 (forest_floor)
+      { albedo: [0.84, 0.54, 0.36], roughness: 0.86, metallic: 0.00, ao: 0.90, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.10, dust: 0.10 }, // 5 犹他红砂岩绝壁 (rock_face_03)
+      { albedo: [0.70, 0.62, 0.52], roughness: 0.84, metallic: 0.00, ao: 0.90, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.18, dust: 0.06 }, // 6 苔藓乱石岩盘 (aerial_rocks_04)
+      { albedo: [0.72, 0.70, 0.66], roughness: 0.78, metallic: 0.00, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.30, dust: 0.00 }, // 7 古鹅卵石广场 (cobblestone_05)
     ];
+
+    // 无缝周期噪声辅助：为 Layer 0（卡拉拉白大理石）与 Layer 3（铸造古青铜）生成真 PBR 4 通道贴图，替换原白漆锈点铁皮与灰墙泥批荡！
+    function buildSculptedStatuePbrLayer(kind, size) {
+      const nPx = size * size;
+      const albedoRgba = new Uint8Array(nPx * 4), ormRgba = new Uint8Array(nPx * 4), normalRgba = new Uint8Array(nPx * 4);
+      const height = new Float32Array(nPx);
+      const pHash = (ix, iy, p, seed) => {
+        const x = ((ix % p) + p) % p, y = ((iy % p) + p) % p;
+        let h = (x * 374761393 + y * 668265263 + seed * 1442695041) | 0;
+        h = Math.imul(h ^ (h >>> 13), 1274126177);
+        return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+      };
+      const pNoise = (u, v, freq, seed) => {
+        const x = u * freq, y = v * freq, ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
+        const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+        const a = pHash(ix, iy, freq, seed), b = pHash(ix + 1, iy, freq, seed), c = pHash(ix, iy + 1, freq, seed), d = pHash(ix + 1, iy + 1, freq, seed);
+        return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+      };
+      const fbm = (u, v, f, s) => pNoise(u, v, f, s) * 0.52 + pNoise(u, v, f * 2, s + 11) * 0.28 + pNoise(u, v, f * 4, s + 23) * 0.14 + pNoise(u, v, f * 8, s + 37) * 0.06;
+      const cl01 = (v) => (v < 0 ? 0 : (v > 1 ? 1 : v));
+      for (let y = 0; y < size; y += 1) {
+        const v = y / size;
+        for (let x = 0; x < size; x += 1) {
+          const u = x / size, idx = y * size + x, o = idx * 4;
+          const n1 = fbm(u, v, 4, kind === 'marble' ? 17 : 71);
+          const n2 = fbm(u, v, 16, kind === 'marble' ? 43 : 109);
+          const micro = pNoise(u, v, 64, kind === 'marble' ? 89 : 149);
+          let r, g, b, ao, rough, metal, h;
+          if (kind === 'marble') {
+            // 雕塑级卡拉拉大理石：象牙白结晶底色 + 自然柔和青灰石脉 + 半抛光光泽变化
+            const warp = fbm(u + n1 * 0.22, v - n1 * 0.18, 4, 29);
+            const veinRaw = Math.abs(Math.sin((u * 2.0 + v * 1.0 + warp * 2.4) * Math.PI * 2));
+            const vein = Math.pow(1.0 - cl01(veinRaw), 5.5);
+            const fineVein = Math.pow(1.0 - cl01(Math.abs(Math.sin((u * 4.0 - v * 3.0 + n2 * 1.8) * Math.PI * 2))), 8.0) * 0.45;
+            const vMix = cl01(vein * 0.72 + fineVein);
+            const warm = 0.91 + (n1 - 0.5) * 0.08 + (micro - 0.5) * 0.03;
+            r = cl01(warm * (1 - vMix * 0.34) + vMix * 0.46 * 0.34);
+            g = cl01(warm * 0.98 * (1 - vMix * 0.32) + vMix * 0.49 * 0.32);
+            b = cl01(warm * 0.94 * (1 - vMix * 0.26) + vMix * 0.54 * 0.26);
+            ao = cl01(0.96 - vMix * 0.16 - (1 - n2) * 0.08);
+            rough = cl01(0.22 + vMix * 0.26 + n2 * 0.14 + micro * 0.06);
+            metal = 0.0;
+            h = 0.65 - vMix * 0.18 + n2 * 0.14 + micro * 0.08;
+          } else {
+            // 铸造古青铜雕塑：深暖古铜金属基 + 细锤纹与缝隙铜绿包浆（高金属度 0.92 与低金属包浆自然对比）
+            const patina = cl01((n1 - 0.58) * 3.0 + (n2 - 0.60) * 0.8);
+            const hammer = n2 * 0.65 + micro * 0.35;
+            const brR = 0.68 + hammer * 0.20, brG = 0.48 + hammer * 0.16, brB = 0.24 + hammer * 0.08;
+            const ptR = 0.24 + n2 * 0.10, ptG = 0.46 + n2 * 0.14, ptB = 0.38 + n2 * 0.10;
+            r = cl01(brR * (1 - patina) + ptR * patina);
+            g = cl01(brG * (1 - patina) + ptG * patina);
+            b = cl01(brB * (1 - patina) + ptB * patina);
+            ao = cl01(0.94 - patina * 0.26 - (1 - hammer) * 0.14);
+            rough = cl01(0.20 + hammer * 0.16 + patina * 0.52);
+            metal = cl01(0.94 * (1 - patina * 0.78));
+            h = 0.62 + hammer * 0.28 - patina * 0.22;
+          }
+          albedoRgba[o] = Math.round(r * 255); albedoRgba[o + 1] = Math.round(g * 255); albedoRgba[o + 2] = Math.round(b * 255); albedoRgba[o + 3] = 255;
+          ormRgba[o] = Math.round(ao * 255); ormRgba[o + 1] = Math.round(rough * 255); ormRgba[o + 2] = Math.round(metal * 255); ormRgba[o + 3] = 0;
+          height[idx] = h;
+        }
+      }
+      const mask = size - 1, str = kind === 'marble' ? 1.8 : 3.2;
+      for (let y = 0; y < size; y += 1) {
+        const ym = (y - 1) & mask, yp = (y + 1) & mask;
+        for (let x = 0; x < size; x += 1) {
+          const xm = (x - 1) & mask, xp = (x + 1) & mask, o = (y * size + x) * 4;
+          const dx = (height[y * size + xp] - height[y * size + xm]) * str;
+          const dy = (height[yp * size + x] - height[ym * size + x]) * str;
+          const inv = 1 / Math.hypot(-dx, -dy, 1.0);
+          normalRgba[o] = Math.round((-dx * inv * 0.5 + 0.5) * 255);
+          normalRgba[o + 1] = Math.round((-dy * inv * 0.5 + 0.5) * 255);
+          normalRgba[o + 2] = Math.round((inv * 0.5 + 0.5) * 255);
+          normalRgba[o + 3] = 255;
+        }
+      }
+      return { albedoRgba, ormRgba, normalRgba };
+    }
 
     async function loadRealPolyHavenPbrTextures(size = 512) {
       try {
@@ -231,11 +315,13 @@
           ctx2d.drawImage(bmp, 0, 0, size, size);
           bmp.close?.();
           const data = new Uint8Array(ctx2d.getImageData(0, 0, size, size).data);
-          if (isArm) { for (let i = 3; i < data.length; i += 4) data[i] = 0; } // Emissive mask = 0
+          if (isArm) { for (let i = 3; i < data.length; i += 4) data[i] = 0; }
           return data;
         };
         const layers = [];
         for (const m of manifest) {
+          if (m.layer === 0) { layers.push(buildSculptedStatuePbrLayer('marble', size)); continue; }
+          if (m.layer === 3) { layers.push(buildSculptedStatuePbrLayer('bronze', size)); continue; }
           const [albedoRgba, ormRgba, normalRgba] = await Promise.all([
             decodeToRgba(base + m.diff, false),
             decodeToRgba(base + m.arm, true),

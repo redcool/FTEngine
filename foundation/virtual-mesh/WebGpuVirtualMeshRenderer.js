@@ -373,7 +373,7 @@ export async function createWebGpuVirtualMeshRenderer({
   function setPcfRadius(px) { curPcfRad = Math.max(0.5, Math.min(6, Number(px) || 1.15)); }
   function setShCoeffs9(f32) { if (f32 && f32.length >= 36) resolveF32.set(f32.subarray(0, 36), 84); }
   function resetHiZ() { if (!hiZ || disposed || deviceLost) return; const enc = device.createCommandEncoder(); hiZ.clearToFar(enc); device.queue.submit([enc.finish()]); }
-  function setViewMode(modeName) { const map = { lit: 0, meshlet: 1, lod: 2, normals: 3, csm: 4, uv: 5, hybrid: 6, material: 7 }; curViewMode = typeof modeName === 'number' ? modeName : (map[modeName] ?? 0); }
+  function setViewMode(modeName) { const map = { lit: 0, meshlet: 1, lod: 2, normals: 3, csm: 4, uv: 5, hybrid: 6, material: 7, albedo: 8, normal_map: 9, metallic: 10, roughness: 11, occlusion: 12 }; curViewMode = typeof modeName === 'number' ? modeName : (map[modeName] ?? 0); }
 
   function getStats() {
     const totalRendered = lastPhase1Visible + lastPhase2Recovered + lastSwClusters;

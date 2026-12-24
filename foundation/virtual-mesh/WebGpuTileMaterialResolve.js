@@ -16,7 +16,7 @@ struct VmPbrResolveUniforms {
   lightVP0 : mat4x4<f32>,
   lightVP1 : mat4x4<f32>,
   lightVP2 : mat4x4<f32>,
-  resolutionAndMode : vec4<u32>,   // x=w, y=h, z=mode(0=lit,1=meshlet,2=lod,3=normals,4=csm,5=uv,6=hw_sw_imp), w=shadowFilter(0..4)
+  resolutionAndMode : vec4<u32>,   // x=w, y=h, z=mode(0=lit,1=meshlet,2=lod,3=normals,4=csm,5=uv,6=hw_sw_imp,7=matId,8=albedo,9=normalMap,10=metallic,11=roughness,12=ao), w=shadowFilter(0..4)
   camPosAndFog : vec4<f32>,
   sunDirAndIntensity : vec4<f32>,
   sunColorAndBias : vec4<f32>,
@@ -222,39 +222,57 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
   let wp = wp0 * bary.x + wp1 * bary.y + wp2 * bary.z;
   let wn0 = rvRotY(v0.normAndV.xyz, cr, sr); let wn1 = rvRotY(v1.normAndV.xyz, cr, sr); let wn2 = rvRotY(v2.normAndV.xyz, cr, sr);
   let nGeom = normalize(wn0 * bary.x + wn1 * bary.y + wn2 * bary.z);
-  let uv0 = vec2<f32>(v0.posAndU.w, v0.normAndV.w); let uv1 = vec2<f32>(v1.posAndU.w, v1.normAndV.w); let uv2 = vec2<f32>(v2.posAndU.w, v2.normAndV.w);
 
-  // 2. 8×8 Tile 材质分拣相干读取 + 解析切线空间 + Texture2DArray 硬件各向异性 Mip 采样
+  // 2. 8×8 Tile 材质分拣 + 物体空间解析 Triplanar 采样 & Whiteout 法线混合（根治无 UV 扫描高模 45° 接缝拉伸与切线翻转！）
   let tileMask = atomicLoad(&wgTileMatMask);
   let mat = materials[matIdx];
-  let uvTile = max(0.25, mat.emissiveAndDetail.w * 2.0);
-  let uvCoord = (uv0 * bary.x + uv1 * bary.y + uv2 * bary.z) * uvTile;
-  let duvdx = clamp((uv0 * dBaryDx.x + uv1 * dBaryDx.y + uv2 * dBaryDx.z) * uvTile, vec2<f32>(-1.5), vec2<f32>(1.5));
-  let duvdy = clamp((uv0 * dBaryDy.x + uv1 * dBaryDy.y + uv2 * dBaryDy.z) * uvTile, vec2<f32>(-1.5), vec2<f32>(1.5));
+  let lp = v0.posAndU.xyz * bary.x + v1.posAndU.xyz * bary.y + v2.posAndU.xyz * bary.z;
+  let lnRaw = v0.normAndV.xyz * bary.x + v1.normAndV.xyz * bary.y + v2.normAndV.xyz * bary.z;
+  let ln = normalize(select(vec3<f32>(0.0, 1.0, 0.0), lnRaw, length(lnRaw) > 1e-6));
+  let uvScale = max(0.08, mat.emissiveAndDetail.w * 1.15);
+  let sp = lp * (s * uvScale);
+  let dSpDx = clamp((v0.posAndU.xyz * dBaryDx.x + v1.posAndU.xyz * dBaryDx.y + v2.posAndU.xyz * dBaryDx.z) * (s * uvScale), vec3<f32>(-1.5), vec3<f32>(1.5));
+  let dSpDy = clamp((v0.posAndU.xyz * dBaryDy.x + v1.posAndU.xyz * dBaryDy.y + v2.posAndU.xyz * dBaryDy.z) * (s * uvScale), vec3<f32>(-1.5), vec3<f32>(1.5));
+  let wPow = pow(abs(ln), vec3<f32>(6.0));
+  let wTri = wPow / max(wPow.x + wPow.y + wPow.z, 1e-5);
+  let layerI = i32(min(matIdx, max(1u, textureNumLayers(albedoArrayTex)) - 1u));
 
-  let edge1 = wp1 - wp0; let edge2 = wp2 - wp0; let dUv1 = uv1 - uv0; let dUv2 = uv2 - uv0;
-  let detUv = dUv1.x * dUv2.y - dUv2.x * dUv1.y;
-  var T : vec3<f32>; var B : vec3<f32>;
-  if (abs(detUv) > 1e-7) {
-    let rawT = (edge1 * dUv2.y - edge2 * dUv1.y) / detUv;
-    let orthoT = rawT - nGeom * dot(nGeom, rawT); let tL = length(orthoT);
-    T = select(normalize(cross(select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(nGeom.y) > 0.9), nGeom)), orthoT / tL, tL > 1e-5);
-    B = cross(nGeom, T) * select(-1.0, 1.0, dot(cross(nGeom, T), (edge2 * dUv1.x - edge1 * dUv2.x) / detUv) >= 0.0);
-  } else {
-    T = normalize(cross(select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(nGeom.y) > 0.9), nGeom)); B = cross(nGeom, T);
-  }
+  let uvX = sp.zy; let uvY = sp.xz; let uvZ = sp.xy;
+  let texAlbSrgb = textureSampleGrad(albedoArrayTex, pbrSampler, uvX, layerI, dSpDx.zy, dSpDy.zy).rgb * wTri.x
+    + textureSampleGrad(albedoArrayTex, pbrSampler, uvY, layerI, dSpDx.xz, dSpDy.xz).rgb * wTri.y
+    + textureSampleGrad(albedoArrayTex, pbrSampler, uvZ, layerI, dSpDx.xy, dSpDy.xy).rgb * wTri.z;
+  let texOrm = textureSampleGrad(ormArrayTex, pbrSampler, uvX, layerI, dSpDx.zy, dSpDy.zy) * wTri.x
+    + textureSampleGrad(ormArrayTex, pbrSampler, uvY, layerI, dSpDx.xz, dSpDy.xz) * wTri.y
+    + textureSampleGrad(ormArrayTex, pbrSampler, uvZ, layerI, dSpDx.xy, dSpDy.xy) * wTri.z;
+  let nrX = textureSampleGrad(normalArrayTex, pbrSampler, uvX, layerI, dSpDx.zy, dSpDy.zy).xyz;
+  let nrY = textureSampleGrad(normalArrayTex, pbrSampler, uvY, layerI, dSpDx.xz, dSpDy.xz).xyz;
+  let nrZ = textureSampleGrad(normalArrayTex, pbrSampler, uvZ, layerI, dSpDx.xy, dSpDy.xy).xyz;
+  let texNrmRaw = nrX * wTri.x + nrY * wTri.y + nrZ * wTri.z;
 
-  let layerIdx = min(matIdx, max(1u, textureNumLayers(albedoArrayTex)) - 1u);
-  let texAlbSrgb = textureSampleGrad(albedoArrayTex, pbrSampler, uvCoord, i32(layerIdx), duvdx, duvdy).rgb;
-  let texOrm = textureSampleGrad(ormArrayTex, pbrSampler, uvCoord, i32(layerIdx), duvdx, duvdy);
-  let texNrm = textureSampleGrad(normalArrayTex, pbrSampler, uvCoord, i32(layerIdx), duvdx, duvdy).xyz * 2.0 - vec3<f32>(1.0);
-  let bumpStr = select(0.75, mat.extra.z, mat.extra.z > 0.01);
-  let n = normalize(T * (texNrm.x * bumpStr) + B * (texNrm.y * bumpStr) + nGeom * max(0.15, texNrm.z));
+  let bumpStr = select(0.85, mat.extra.z, mat.extra.z > 0.01);
+  let tnX = (nrX * 2.0 - vec3<f32>(1.0)) * vec3<f32>(bumpStr, bumpStr, 1.0);
+  let tnY = (nrY * 2.0 - vec3<f32>(1.0)) * vec3<f32>(bumpStr, bumpStr, 1.0);
+  let tnZ = (nrZ * 2.0 - vec3<f32>(1.0)) * vec3<f32>(bumpStr, bumpStr, 1.0);
+  let sx = select(-1.0, 1.0, ln.x >= 0.0); let sy = select(-1.0, 1.0, ln.y >= 0.0); let sz = select(-1.0, 1.0, ln.z >= 0.0);
+  let nTriX = vec3<f32>(tnX.z * sx, tnX.y + ln.y, tnX.x + ln.z);
+  let nTriY = vec3<f32>(tnY.x + ln.x, tnY.z * sy, tnY.y + ln.z);
+  let nTriZ = vec3<f32>(tnZ.x + ln.x, tnZ.y + ln.y, tnZ.z * sz);
+  let n = normalize(rvRotY(normalize(nTriX * wTri.x + nTriY * wTri.y + nTriZ * wTri.z), cr, sr));
+  let uvCoord = select(select(uvZ, uvY, wTri.y >= wTri.x && wTri.y >= wTri.z), uvX, wTri.x >= wTri.y && wTri.x >= wTri.z);
 
   let viewVec = uRes.camPosAndFog.xyz - wp; let viewDist = max(length(viewVec), 0.001); let V = viewVec / viewDist;
   let ndl = max(dot(n, sunDir), 0.0);
   let shRes = evalFtPbrShadow(wp, nGeom, viewDist, fragXy); let shadow = shRes.x;
   let mode = uRes.resolutionAndMode.z;
+
+  // 预计算最终 PBR 材质四通道（严格物理线性空间，供 Lit 与 8~12 PBR 逐层通道排障共用唯一真源！）
+  let dustAmt = smoothstep(0.55, 0.94, n.y) * mat.extra.y;
+  let albLin = pow(max(texAlbSrgb, vec3<f32>(0.0)), vec3<f32>(2.2));
+  let tintLin = pow(max(mat.albedoAndRough.rgb, vec3<f32>(0.0)), vec3<f32>(2.2));
+  let baseCol = mix(albLin * mix(vec3<f32>(1.0), tintLin * 1.38, 0.55), vec3<f32>(0.36, 0.25, 0.16), dustAmt);
+  let rough = clamp(mix(mat.albedoAndRough.a, texOrm.g, 0.52) + dustAmt * 0.16, 0.08, 0.96);
+  let metal = clamp(max(texOrm.b, mat.metalAndPattern.x * (0.65 + 0.35 * texOrm.r)) * (1.0 - dustAmt * 0.50), 0.0, 1.0);
+  let ao = mix(1.0, clamp(texOrm.r, 0.25, 1.0), mat.metalAndPattern.y);
 
   if (mode == 1u) { textureStore(hdrOutTex, coord, vec4<f32>(vmHashRgb((draw.clusterId * 2654435761u) ^ (bitcast<u32>(inst.posAndScale.x) * 73856093u) ^ (bitcast<u32>(inst.posAndScale.z) * 19349663u)) * (0.35 + 0.65 * ndl), 1.0)); return; }
   if (mode == 2u) { textureStore(hdrOutTex, coord, vec4<f32>(vmLodRgb(clu.geomRange.w) * (0.35 + 0.65 * ndl), 1.0)); return; }
@@ -274,18 +292,14 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
     let colH = select(mix(baseH, vec3<f32>(1.0, 0.86, 0.2), select(0.20, 0.0, isPureTile)), baseH, isSw);
     textureStore(hdrOutTex, coord, vec4<f32>(colH * (0.42 + 0.58 * ndl), 1.0)); return;
   }
-  if (mode == 7u) {
-    textureStore(hdrOutTex, coord, vec4<f32>(vmMatIdRgb(matIdx) * (0.38 + 0.62 * ndl), 1.0)); return;
-  }
+  if (mode == 7u) { textureStore(hdrOutTex, coord, vec4<f32>(vmMatIdRgb(matIdx) * (0.38 + 0.62 * ndl), 1.0)); return; }
+  if (mode == 8u) { textureStore(hdrOutTex, coord, vec4<f32>(baseCol, 1.0)); return; }
+  if (mode == 9u) { textureStore(hdrOutTex, coord, vec4<f32>(texNrmRaw * texNrmRaw, 1.0)); return; }
+  if (mode == 10u) { textureStore(hdrOutTex, coord, vec4<f32>(vec3<f32>(metal * metal), 1.0)); return; }
+  if (mode == 11u) { textureStore(hdrOutTex, coord, vec4<f32>(vec3<f32>(rough * rough), 1.0)); return; }
+  if (mode == 12u) { textureStore(hdrOutTex, coord, vec4<f32>(vec3<f32>(ao * ao), 1.0)); return; }
 
-  // 3. FT_PBR pbr1 全能着色（Standard GGX / CharlieD / ThinFilm / 3层 4S）+ SH9 GI + 天地 IBL + Power 3-Tap CSM
-  let localY = v0.posAndU.y * bary.x + v1.posAndU.y * bary.y + v2.posAndU.y * bary.z;
-  let vertAo = clamp(0.55 + 0.45 * clamp(localY * 0.25 + 0.5, 0.0, 1.0), 0.45, 1.0);
-  let dustAmt = smoothstep(0.50, 0.92, n.y) * mat.extra.y;
-  let baseCol = mix(texAlbSrgb * texAlbSrgb * mix(vec3<f32>(1.0), mat.albedoAndRough.rgb * 1.65, 0.45), vec3<f32>(0.48, 0.36, 0.25), dustAmt);
-  let rough = clamp(mix(texOrm.g, mat.albedoAndRough.a, 0.25) + dustAmt * 0.18, 0.08, 0.96);
-  let metal = clamp(mix(texOrm.b, mat.metalAndPattern.x, 0.20) * (1.0 - dustAmt * 0.65), 0.0, 1.0);
-
+  // 3. FT_PBR pbr1 全能着色（Standard GGX / CharlieD / ThinFilm / 3层 4S）+ SH9 GI + 多瓣天地太阳 IBL + Power 3-Tap CSM
   let H = normalize(sunDir + V);
   let ndh = max(dot(n, H), 0.0); let ndv = max(dot(n, V), 0.001); let vdh = max(dot(V, H), 0.0);
   let a = rough * rough; let a2 = a * a; let denom = ndh * ndh * (a2 - 1.0) + 1.0;
@@ -301,11 +315,14 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
   let kD = (vec3<f32>(1.0) - F) * (1.0 - metal);
   let directLight = (kD * baseCol * 0.3183099 + specDirect) * (uRes.sunColorAndBias.rgb * uRes.sunDirAndIntensity.w) * ndl * shadow;
 
-  let ao = mix(1.0, vertAo * texOrm.r, mat.metalAndPattern.y);
   let irr = evalSh9Irradiance(n);
   let R = reflect(-V, n);
-  let envSpec = mix(vec3<f32>(0.24, 0.19, 0.15), vec3<f32>(0.42, 0.56, 0.78), clamp(R.y * 0.5 + 0.5, 0.0, 1.0)) * mix(F0, vec3<f32>(1.0), pow(1.0 - ndv, 4.0) * (1.0 - rough)) * (1.15 - rough * 0.75);
-  let ambient = (kD * baseCol * irr + envSpec * 0.65) * ao;
+  let skyRefl = mix(vec3<f32>(0.38, 0.27, 0.19), vec3<f32>(0.48, 0.66, 0.92), smoothstep(-0.2, 0.65, R.y));
+  let horizonGlow = vec3<f32>(0.85, 0.64, 0.44) * exp(-abs(R.y) * 5.5) * 0.45;
+  let sunGlint = uRes.sunColorAndBias.rgb * pow(max(dot(R, sunDir), 0.0), mix(64.0, 4.0, rough)) * (1.0 - rough * 0.75) * 1.15;
+  let envCol = (skyRefl + horizonGlow + sunGlint * (0.35 + 0.65 * shadow));
+  let envSpec = envCol * mix(F0, vec3<f32>(1.0), pow(1.0 - ndv, 4.0) * (1.0 - rough)) * (1.15 - rough * 0.68);
+  let ambient = (kD * baseCol * irr + envSpec * 0.85) * ao;
   let emissive = mat.emissiveAndDetail.rgb * mat.metalAndPattern.z * texOrm.a;
   var color = directLight + ambient + emissive;
   color = mix(color, vec3<f32>(0.46, 0.36, 0.28), clamp(1.0 - exp(-viewDist * uRes.camPosAndFog.w), 0.0, 0.88));
