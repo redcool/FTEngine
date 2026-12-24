@@ -108,6 +108,7 @@
           <option value="hybrid">🔥 混合光栅热力（绿=硬件光栅 / 洋红=SW Compute软光栅 / 青=远距Impostor）</option>
           <option value="csm">CSM 3 级联热力（绿近/黄中/红远 + Power 3-Tap 阴影）</option>
           <option value="lod">连续微 LOD 彩虹热力（近绿 LOD0→黄→红→青）</option>
+          <option value="material">🎨 材质 ID 分色（0~7 · 对应 3 套 Texture2DArray 同层序号）</option>
           <option value="meshlet">VirtualMesh 128-Tri 簇马赛克</option>
           <option value="normals">法线贴图后世界法线 (Tangent-Space Normal Map)</option>
           <option value="uv">真实 UV 棋盘格 & 解析 ddx/ddy 校验</option>
@@ -180,6 +181,19 @@
         <div class="stat" style="grid-column:1 / -1;"><span class="k">GPU Demand-Paged 流式页池（驻留页 / 池预算 / GPU 缺页反馈 / 拉页 / LRU 淘汰）</span><span class="v" id="st-stream">--</span></div>
       </div>
 
+      <div class="note" id="mat-legend" style="display:none;background:rgba(15,23,42,0.92);border-color:rgba(96,165,250,0.45);color:#e2e8f0;">
+        <div style="font-weight:700;color:#93c5fd;margin-bottom:4px;">🎨 材质 ID 映射（matIdx 1:1 索引 Albedo / ORM / Normal 3 套 Texture2DArray 同层）</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:3px 8px;font-size:10.4px;font-family:ui-monospace,Consolas,monospace;">
+          <span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#3b82f6;margin-right:4px;"></i>0 · 拉丝钢板金属</span>
+          <span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#f59e0b;margin-right:4px;"></i>1 · 暖棕原木拼板</span>
+          <span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#10b981;margin-right:4px;"></i>2 · 粗凿花岗石砖</span>
+          <span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#ef4444;margin-right:4px;"></i>3 · 工程橙高光塑料</span>
+          <span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#a855f7;margin-right:4px;"></i>4 · 科幻能量信标</span>
+          <span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#f97316;margin-right:4px;"></i>5 · 荒漠沙波纹地表</span>
+          <span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#06b6d4;margin-right:4px;"></i>6 · 抛光铜绿古铜</span>
+          <span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#ec4899;margin-right:4px;"></i>7 · 锈蚀铆钉重铁甲</span>
+        </div>
+      </div>
       <div class="note" id="st-note">
         左键拖旋转 · 右键/中键拖平移 · WASD自由飞行 · 拖顶栏移面板 · 默认无雾直看380亿~1000亿远景！
       </div>
@@ -528,7 +542,10 @@
       e.target.textContent = hud.classList.contains('collapsed') ? '展开' : '收起';
     };
     selScale.onchange = () => { loadScale(selScale.value); };
-    selXray.onchange = () => { curViewMode = selXray.value; webgpuRenderer?.setViewMode(curViewMode); };
+    const matLegendEl = document.getElementById('mat-legend');
+    const syncMatLegend = () => { if (matLegendEl) matLegendEl.style.display = curViewMode === 'material' ? 'block' : 'none'; };
+    syncMatLegend();
+    selXray.onchange = () => { curViewMode = selXray.value; webgpuRenderer?.setViewMode(curViewMode); syncMatLegend(); };
     selShadow.onchange = () => {
       curShadowMode = selShadow.value;
       csmOn = curShadowMode !== 'off';
