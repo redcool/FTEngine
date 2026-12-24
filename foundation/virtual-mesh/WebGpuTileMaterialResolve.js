@@ -150,6 +150,22 @@ fn vmHashRgb(id : u32) -> vec3<f32> {
   var h : u32 = id * 747796405u + 2891336453u; h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u; h = (h >> 22u) ^ h;
   return mix(vec3<f32>(0.22), vec3<f32>(0.96), vec3<f32>(f32((h >> 16u) & 255u) / 255.0, f32((h >> 8u) & 255u) / 255.0, f32(h & 255u) / 255.0));
 }
+fn vmUvCheckerRgb(uv : vec2<f32>, cellsPerTile : f32) -> vec3<f32> {
+  let g = uv * cellsPerTile;
+  let cell = vec2<i32>(floor(g));
+  let sub = fract(g);
+  let parity = ((cell.x + cell.y) & 1) != 0;
+  let macroQ = ((cell.x >> 2) & 1) + (((cell.y >> 2) & 1) << 1);
+  let tint = select(
+    select(vec3<f32>(0.16, 0.36, 0.68), vec3<f32>(0.14, 0.50, 0.36), macroQ == 1),
+    select(vec3<f32>(0.62, 0.38, 0.14), vec3<f32>(0.54, 0.20, 0.34), macroQ == 3),
+    macroQ >= 2
+  );
+  let tileCol = select(tint * 0.42, mix(vec3<f32>(0.78), tint, 0.28), parity);
+  let border = min(min(sub.x, 1.0 - sub.x), min(sub.y, 1.0 - sub.y));
+  let lineMask = smoothstep(0.03, 0.075, border);
+  return tileCol * (0.35 + 0.65 * lineMask);
+}
 ${WGSL_VM_DEBUG_PALETTES}
 
 @compute @workgroup_size(8, 8, 1)
@@ -249,14 +265,15 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
   var texOrm : vec4<f32>;
   var texNrmRaw : vec3<f32>;
   var n : vec3<f32>;
-  var uvCoord : vec2<f32>;
+  var uvCheckerCol : vec3<f32>;
 
   if (hasAuthoredUv) {
     let uvTileA = select(1.0, mat.emissiveAndDetail.w, mat.emissiveAndDetail.w > 1.01);
     let uv0 = vec2<f32>(v0.posAndU.w, v0.normAndV.w) * uvTileA;
     let uv1 = vec2<f32>(v1.posAndU.w, v1.normAndV.w) * uvTileA;
     let uv2 = vec2<f32>(v2.posAndU.w, v2.normAndV.w) * uvTileA;
-    uvCoord = uv0 * bary.x + uv1 * bary.y + uv2 * bary.z;
+    let uvCoord = uv0 * bary.x + uv1 * bary.y + uv2 * bary.z;
+    uvCheckerCol = vmUvCheckerRgb(uvCoord, 24.0);
     let dUvDx = clamp(uv0 * dBaryDx.x + uv1 * dBaryDx.y + uv2 * dBaryDx.z, vec2<f32>(-1.5), vec2<f32>(1.5));
     let dUvDy = clamp(uv0 * dBaryDy.x + uv1 * dBaryDy.y + uv2 * dBaryDy.z, vec2<f32>(-1.5), vec2<f32>(1.5));
     texAlbSrgb = textureSampleGrad(albedoArrayTex, pbrSampler, uvCoord, layerI, dUvDx, dUvDy).rgb;
@@ -325,7 +342,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
     let nTriY = vec3<f32>(tnY.x + ln.x, tnY.z * sy, tnY.y + ln.z);
     let nTriZ = vec3<f32>(tnZ.x + ln.x, tnZ.y + ln.y, tnZ.z * sz);
     n = normalize(rvRotY(normalize(nTriX * wTri.x + nTriY * wTri.y + nTriZ * wTri.z), cr, sr));
-    uvCoord = select(select(uvZ, uvY, wTri.y >= wTri.x && wTri.y >= wTri.z), uvX, wTri.x >= wTri.y && wTri.x >= wTri.z);
+    uvCheckerCol = vmUvCheckerRgb(uvX, 8.0) * wTri.x + vmUvCheckerRgb(uvY, 8.0) * wTri.y + vmUvCheckerRgb(uvZ, 8.0) * wTri.z;
   }
 
   let viewVec = uRes.camPosAndFog.xyz - wp; let viewDist = max(length(viewVec), 0.001); let V = viewVec / viewDist;
@@ -350,8 +367,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
     textureStore(hdrOutTex, coord, vec4<f32>(cCol * (0.3 + 0.7 * shadow) * (0.35 + 0.65 * ndl), 1.0)); return;
   }
   if (mode == 5u) {
-    let chk = (u32(floor(uvCoord.x * 4.0)) + u32(floor(uvCoord.y * 4.0))) & 1u;
-    textureStore(hdrOutTex, coord, vec4<f32>(mix(vec3<f32>(fract(uvCoord), 0.22), vec3<f32>(0.95, 0.92, 0.85), f32(chk) * 0.35) * (0.4 + 0.6 * ndl), 1.0)); return;
+    textureStore(hdrOutTex, coord, vec4<f32>(uvCheckerCol * (0.45 + 0.55 * ndl), 1.0)); return;
   }
   if (mode == 6u) {
     // 混合光栅 + 8×8 Tile 材质纯度热力图：绿=HW硬件光栅 / 亮洋红=SW Compute软光栅 / 淡金边=HW多材质Tile
