@@ -106,7 +106,7 @@ test('TC-V075-03: 双击 .bat 启动器完备（正常版 + 隔离解锁 60FPS �
 
 test('TC-V075-04: v0.7.5.0 版本对齐 + 新增/改动文件规模与 0 空 catch', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.[78]\.\d+\.\d+$/);
+  assert.match(pkg.version, /^0\.[789]\.\d+\.\d+$/);
   assert.equal(PIPELINE_VERSION, pkg.version);
   assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 

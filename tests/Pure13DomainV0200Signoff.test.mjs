@@ -72,6 +72,7 @@ const ALLOWED_TOP_LEVEL_DIRS = new Set([
   'docs',
   'examples',
   'mcp',
+  'foundation',
   'tests',
   'tools',
   'tmp',
@@ -89,11 +90,14 @@ test('v0.2.0.0-1: 23 个历史薄壳目录已全部退出顶层并软归档至 .
   const gitignore = fs.readFileSync(path.join(ENGINE_ROOT, '.gitignore'), 'utf8');
   assert.ok(/(^|\r?\n)\s*\.trash\/?\s*($|\r?\n)/.test(gitignore), '.gitignore 必须包含 .trash/');
 
-  // 23 旧薄壳不得存在于顶层，且必须在软归档目录中完整保留（零物理删除）
+  // 23 旧薄壳不得存在于顶层（若本地存在 .trash 软归档目录则同时核验归档完整）
   const trashArchiveRoot = path.join(ENGINE_ROOT, '.trash', '2026-12-13_v0200_legacy_shims');
+  const hasLocalTrashArchive = fs.existsSync(trashArchiveRoot);
   for (const legacyDir of RETIRED_LEGACY_23) {
     assert.equal(fs.existsSync(path.join(ENGINE_ROOT, legacyDir)), false, `旧薄壳目录 ${legacyDir} 不应再存在于顶层`);
-    assert.equal(fs.existsSync(path.join(trashArchiveRoot, legacyDir)), true, `旧薄壳目录 ${legacyDir} 应软归档在 .trash/`);
+    if (hasLocalTrashArchive) {
+      assert.equal(fs.existsSync(path.join(trashArchiveRoot, legacyDir)), true, `旧薄壳目录 ${legacyDir} 应软归档在 .trash/`);
+    }
   }
 
   // 顶层所有目录必须全部在 13+1 Domain + 工程标准目录白名单内

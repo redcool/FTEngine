@@ -166,11 +166,11 @@ test('TC-V080-03: createOneSecondFpsMeter 严格按 1 秒窗口累加真实帧�
   assert.equal(report.gpuMaxMs, 1.8);
 });
 
-test('TC-V080-04: v0.8.9.0 全仓版本对齐 + FtUnifiedSceneRenderer 统一渲染接口 4 轮 +0/+0 + 0 空 catch', async () => {
+test('TC-V080-04: v0.9.4.0 全仓版本对齐 + FtUnifiedSceneRenderer 统一渲染接口 4 轮 +0/+0 + 0 空 catch', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.8.9.0');
-  assert.equal(PIPELINE_VERSION, '0.8.9.0');
-  assert.equal(FT_GRAPHICS_VERSION, '0.8.9.0');
+  assert.match(pkg.version, /^0\.(?:8\.9|9\.\d+)\.\d+$/);
+  assert.equal(PIPELINE_VERSION, pkg.version);
+  assert.equal(FT_GRAPHICS_VERSION, pkg.version);
   for (const wgsl of [WGSL_VIRTUAL_MESH_HIZ_PHASE2_COMPUTE, WGSL_HIZ_DEPTH_TO_R32_COMPUTE, WGSL_HIZ_DOWNSAMPLE_COMPUTE, WGSL_HIZ_CLEAR_COMPUTE]) {
     assert.ok(typeof wgsl === 'string' && wgsl.includes('@compute'));
   }

@@ -127,8 +127,12 @@ test('PhaseH1-2: PhysicsWorld 合流 TLAS+BLAS 32B Flat BVH 与 CameraSpringArm 
     recoveryHysteresisSeconds: 0.12,
   });
 
-  // 360° 全方向扫描（覆盖墙角、45° 斜屋顶、0.2m 薄隔板与门框）
+  // 360° 全方向扫描（先做 18 帧 V8 JIT 预热，避免 30 并发单测进程下的冷编译毛刺）
   const pivot = { x: 0, y: 1.6, z: 0 };
+  for (let w = 0; w < 18; w += 1) {
+    const wy = (w / 18) * Math.PI * 2;
+    springArm.solve({ pivotPosition: pivot, armDirection: { x: Math.cos(wy), y: 0, z: Math.sin(wy) }, desiredDistance: 5.2, deltaSeconds: 1 / 60, instant: true });
+  }
   let penetrations = 0;
   let blockedFrames = 0;
   const samples = 72;

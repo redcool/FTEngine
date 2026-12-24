@@ -203,12 +203,16 @@ test('StageR2-2: core/ EngineEventBus + FrameStageScheduler 9 阶段顺序 + Sch
 });
 
 test('StageR2-3: WorkerJobSystem 零 SAB / 禁 bare specifier 静态扫描 + Transferable 归还池 + 主线程回退 + AbortToken', async () => {
-  // 1) 静态扫描规范 Module Worker 脚本（FTCommonTools/worker-job-system 单一真源）与调度器：零 SAB，Worker 内严禁 bare specifier
-  const canonicalWorkerPath = path.resolve(ENGINE_ROOT, '..', 'FTCommonTools', 'worker-job-system', 'WorkerJobPoolWorker.js');
-  const workerSrc = fs.readFileSync(canonicalWorkerPath, 'utf8');
-  assert.equal(/\bSharedArrayBuffer\b/.test(workerSrc), false, 'Worker 脚本严禁依赖 SharedArrayBuffer');
-  assert.equal(/from\s+['"][^.\/]/.test(workerSrc), false, 'Module Worker 严禁使用任何 bare specifier（如 three）');
-  const sysSrc = fs.readFileSync(path.resolve(ENGINE_ROOT, '..', 'FTCommonTools', 'worker-job-system', 'WorkerJobSystem.js'), 'utf8');
+  // 1) 静态扫描规范 Module Worker 脚本（L0 真源 FTEngine/foundation 与 FTCommonTools 兼容壳）：零 SAB、严禁 bare specifier
+  for (const wp of [
+    path.resolve(ENGINE_ROOT, 'foundation', 'worker-job-system', 'WorkerJobPoolWorker.js'),
+    path.resolve(ENGINE_ROOT, '..', 'FTCommonTools', 'worker-job-system', 'WorkerJobPoolWorker.js'),
+  ]) {
+    const workerSrc = fs.readFileSync(wp, 'utf8');
+    assert.equal(/\bSharedArrayBuffer\b/.test(workerSrc), false, `Worker 脚本严禁依赖 SharedArrayBuffer: ${wp}`);
+    assert.equal(/from\s+['"][^.\/]/.test(workerSrc), false, `Module Worker 严禁使用任何 bare specifier（如 three）: ${wp}`);
+  }
+  const sysSrc = fs.readFileSync(path.resolve(ENGINE_ROOT, 'foundation', 'worker-job-system', 'WorkerJobSystem.js'), 'utf8');
   assert.equal(/new\s+SharedArrayBuffer/.test(sysSrc), false, 'WorkerJobSystem 严禁创建 SharedArrayBuffer');
 
   // 2) Node 环境自动回退 main_fallback 并复用 Transferable ArrayBuffer 归还池

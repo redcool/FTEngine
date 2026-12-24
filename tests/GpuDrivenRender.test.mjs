@@ -429,7 +429,7 @@ test('Phase 2: Hi-Z 深度金字塔保守遮挡剔除、两阶段零闪帧补画
   // 验证 BoxRender 集成契约与 WGSL/GLSL WBOIT 合成源码
   const contract = createBoxRenderIntegrationContract({ transparencyMode: 'wboit' });
   assert.equal(contract.passOrder.length, 5);
-  assert.match(WGSL_HIZ_DOWNSAMPLE_COMPUTE, /conservativeMax/);
+  assert.match(WGSL_HIZ_DOWNSAMPLE_COMPUTE, /let\s+conservative\s*=\s*select\(/);
   assert.match(WGSL_WBOIT_COMPOSITE_FRAGMENT, /fn fsWboitComposite/);
   assert.match(GLSL300_WBOIT_COMPOSITE_FRAGMENT, /uWboitAccumTex/);
 

@@ -349,7 +349,12 @@ test('W3-4 [KISS & 跨仓 0 KB 剥离与 Worker 裸说明符审计]: v0.4.2.0 �
       });
       assert.equal(fs.existsSync(path.join(outRoot, 'FTEngine', 'editor', 'FtEditorWorkbench.js')), false, '正式包 editor/ 必须 0 KB 剥离');
       assert.equal(fs.existsSync(path.join(outRoot, 'FTEngine', 'Plugins', 'rapier3d', 'Rapier3dPluginAdapter.js')), false, '正式包未声明 Plugins/ 必须 0 KB 剥离');
-      assert.equal(fs.existsSync(path.join(outRoot, '_ft_common', 'worker-job-system', 'WorkerJobPoolWorker.js')), true, '零拷贝闭包应自动打入规范 WorkerJobPoolWorker.js');
+      assert.equal(
+        fs.existsSync(path.join(outRoot, '_ft_engine', 'foundation', 'worker-job-system', 'WorkerJobPoolWorker.js'))
+          || fs.existsSync(path.join(outRoot, '_ft_common', 'worker-job-system', 'WorkerJobPoolWorker.js')),
+        true,
+        '零拷贝闭包应自动打入规范 WorkerJobPoolWorker.js'
+      );
 
       const report = auditReleaseBundle({ bundleDirectory: outRoot, targetPlatform: 'web' });
       assert.equal(report.passed, true, `ReleaseBundleAuditor 体检应全绿: ${JSON.stringify(report.issues || report)}`);

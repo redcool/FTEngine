@@ -81,10 +81,15 @@ test('StageR4-1: 跨仓只读联调 FTCommonTools QaProbeProtocol（normalizeFtP
 });
 
 test('StageR4-2: 跨仓只读调用 WebBundlePackager + ReleaseBundleAuditor 实证全 12 运行期域保留且 editor/ft-editor/Plugins 严格 0 KB 剥离与 Worker 零 bare specifier', async () => {
-  // 1) 审计规范 Module Worker（FTCommonTools/worker-job-system/WorkerJobPoolWorker.js 单一真源）零裸模块说明符
-  const workerSrc = fs.readFileSync(path.join(WORKSPACE_ROOT, 'FTCommonTools', 'worker-job-system', 'WorkerJobPoolWorker.js'), 'utf8');
-  const bareImportMatch = workerSrc.match(/from\s+['"]([^./][^'"]*)['"]/);
-  assert.equal(bareImportMatch, null, `WorkerJobPoolWorker.js 严禁 bare specifier: ${bareImportMatch?.[1]}`);
+  // 1) 审计规范 Module Worker（L0 真源 FTEngine/foundation 与 FTCommonTools 兼容壳）均零裸模块说明符
+  const workerSrc = fs.readFileSync(path.join(ENGINE_ROOT, 'foundation', 'worker-job-system', 'WorkerJobPoolWorker.js'), 'utf8');
+  for (const [label, src] of [
+    ['FTEngine/foundation/worker-job-system/WorkerJobPoolWorker.js', workerSrc],
+    ['FTCommonTools/worker-job-system/WorkerJobPoolWorker.js', fs.readFileSync(path.join(WORKSPACE_ROOT, 'FTCommonTools', 'worker-job-system', 'WorkerJobPoolWorker.js'), 'utf8')],
+  ]) {
+    const bareImportMatch = src.match(/from\s+['"]([^./][^'"]*)['"]/);
+    assert.equal(bareImportMatch, null, `${label} 严禁 bare specifier: ${bareImportMatch?.[1]}`);
+  }
 
   // 2) 全 13+1 Domain 打包与 ReleaseBundleAuditor 离线复核
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-stage-r4-release-'));
