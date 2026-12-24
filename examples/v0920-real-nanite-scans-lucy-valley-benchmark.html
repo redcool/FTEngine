@@ -96,6 +96,7 @@
           <option value="lucy_forest">B · threejs-nanites 同款 Lucy 森林（秋叶林地 + 鹅卵石大道广场 + 白石雕像）</option>
           <option value="ue5_valley">C · 多资产真扫描 38B~100B 极限混合烤机（188 万独面全压测）</option>
           <option value="dragon_gallery">D · 25万面 Stanford 飞龙 + 佛像 + 犰狳精雕 PBR 材质考场</option>
+          <option value="jackie_showcase">E · Mixamo Jackie 角色验证台（原厂 FBX→.ftvm · UV0+Skin4+MikkT 切线）</option>
         </select>
       </div>
       <div class="ctrl-row">
@@ -182,6 +183,7 @@
           <span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#ec4899;margin-right:4px;"></i>7 · 古鹅卵石广场 (大道)</span>
           <span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#84cc16;margin-right:4px;"></i>8 · 哥特石雕原厂UV图集 (gothic)</span>
           <span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#eab308;margin-right:4px;"></i>9 · 海岸乱石原厂UV图集 (coast)</span>
+          <span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#f472b6;margin-right:4px;"></i>10 · Mixamo Jackie 原厂UV图集</span>
         </div>
       </div>
 
@@ -211,9 +213,10 @@
       { id: 'canyon_gorge_terrain',  url: '/tmp/external-nanite-benchmarks/ftvm/canyon_gorge_terrain.ftvm',  tris: 51200 },
       { id: 'lucy_cobble_plaza',     url: '/tmp/external-nanite-benchmarks/ftvm/lucy_cobble_plaza.ftvm',     tris: 12288 },
       { id: 'lucy_forest_floor',     url: '/tmp/external-nanite-benchmarks/ftvm/lucy_forest_floor.ftvm',     tris: 32768 },
+      { id: 'mixamo_jackie',         url: '/tmp/external-nanite-benchmarks/ftvm/mixamo_jackie.ftvm',         tris: 37018 },
     ];
 
-    // 10 层写实 PBR 材质表（0..7 无缝通用 PBR + 8..9 Poly Haven 原始资产 1:1 烘焙 UV 图集！）
+    // 11 层写实 PBR 材质表（0..7 无缝通用 PBR + 8..10 原厂 1:1 烘焙 UV 图集！）
     const SCAN_MATERIALS = [
       { albedo: [0.95, 0.93, 0.89], roughness: 0.28, metallic: 0.00, ao: 0.88, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.38, dust: 0.00 }, // 0 精雕卡拉拉白大理石（温润半抛光微脉纹）
       { albedo: [0.76, 0.52, 0.36], roughness: 0.84, metallic: 0.00, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.18, dust: 0.12 }, // 1 红褐层理岩崖 (rock_face)
@@ -225,6 +228,7 @@
       { albedo: [0.72, 0.70, 0.66], roughness: 0.78, metallic: 0.00, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.30, dust: 0.00 }, // 7 古鹅卵石广场 (cobblestone_05)
       { albedo: [0.86, 0.85, 0.83], roughness: 0.78, metallic: 0.00, ao: 0.94, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 1.00, dust: 0.00 }, // 8 Poly Haven 哥特石雕原厂 UV 图集 (layer2_gothic_statue)
       { albedo: [0.86, 0.84, 0.81], roughness: 0.84, metallic: 0.00, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 1.00, dust: 0.04 }, // 9 Poly Haven 海岸乱石原厂 UV 图集 (layer6_coast_rocks_01)
+      { albedo: [0.86, 0.86, 0.86], roughness: 0.72, metallic: 0.00, ao: 0.95, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 1.00, dust: 0.00 }, // 10 Mixamo Jackie 原厂 1:1 UV 图集 (Ch29_1001)
     ];
 
     // 无缝周期噪声辅助：为 Layer 0（卡拉拉白大理石）与 Layer 3（铸造古青铜）生成真 PBR 4 通道贴图，替换原白漆锈点铁皮与灰墙泥批荡！
@@ -318,6 +322,7 @@
         const decodeToRgba = async (url, isArm = false) => {
           const r = await fetch(url);
           const bmp = await createImageBitmap(await r.blob());
+          ctx2d.clearRect(0, 0, size, size);
           ctx2d.drawImage(bmp, 0, 0, size, size);
           bmp.close?.();
           const data = new Uint8Array(ctx2d.getImageData(0, 0, size, size).data);
@@ -335,10 +340,11 @@
           ]);
           layers.push({ albedoRgba, ormRgba, normalRgba });
         }
-        // Layer 8: Poly Haven gothic_statue 原厂 1:1 烘焙 UV 图集 | Layer 9: coast_rocks_01 原厂 1:1 烘焙 UV 图集
+        // Layer 8: Poly Haven gothic_statue | Layer 9: coast_rocks_01 | Layer 10: Mixamo Jackie 原厂 1:1 UV 图集
         const extraAtlases = [
           { diff: 'layer2_gothic_statue_diff.jpg', arm: 'layer2_gothic_statue_arm.jpg', nor: 'layer2_gothic_statue_nor.jpg' },
           { diff: 'layer6_coast_rocks_01_diff.jpg', arm: 'layer6_coast_rocks_01_arm.jpg', nor: 'layer6_coast_rocks_01_nor.jpg' },
+          { diff: 'layer10_mixamo_jackie_diff.png', arm: 'layer10_mixamo_jackie_orm.png', nor: 'layer10_mixamo_jackie_nor.png' },
         ];
         for (const ex of extraAtlases) {
           const [albedoRgba, ormRgba, normalRgba] = await Promise.all([
@@ -451,6 +457,22 @@
         return { assetIndices: usedIds, instances: out, uniqueTris: usedIds.reduce((s, id) => s + ASSET_CATALOG[id].tris, 0) };
       }
 
+      if (sceneKey === 'jackie_showcase') {
+        // Mixamo Jackie 原厂 FBX -> glTF -> .ftvm 角色真源考场（正面/背面特写 + 多距离 LOD 队列 + 广场地基）
+        out.push({ assetIndex: 9,  materialId: 7,  x: 0, y: 0.0, z: -12, rotY: 0, scale: 1.0 });
+        // 中央主特写：正面 + 背面并排偏右，避开左侧 HUD 面板，零切换同时核验正反面原厂 UV 与法线！
+        out.push({ assetIndex: 11, materialId: 10, x: 0.2, y: 0.12, z: -6.0, rotY: 0.0, scale: 2.2 });
+        out.push({ assetIndex: 11, materialId: 10, x: 3.1, y: 0.12, z: -6.0, rotY: Math.PI, scale: 2.2 });
+        // 两侧与后排多距离 LOD 实测阵列
+        for (let i = 0; i < 6; i += 1) {
+          const z = -14 - i * 11;
+          out.push({ assetIndex: 11, materialId: 10, x: -4.5, y: 0.12, z, rotY: 0.25, scale: 2.2 });
+          out.push({ assetIndex: 11, materialId: 10, x:  4.5, y: 0.12, z, rotY: -0.25, scale: 2.2 });
+        }
+        const usedIds = [9, 11];
+        return { assetIndices: usedIds, instances: out, uniqueTris: usedIds.reduce((s, id) => s + ASSET_CATALOG[id].tris, 0) };
+      }
+
       if (sceneKey === 'dragon_gallery') {
         // 25万面 XYZRGB 飞龙 + Lucy + 佛像 + 犰狳 + 哥特雕塑 精雕阵列（极限测试微鳞片/锐角/空洞拓扑）
         const heroIds = [1, 0, 3, 2, 4];
@@ -533,7 +555,7 @@
         if (!resp.ok) throw new Error(`拉取 ${item.url} 失败: HTTP ${resp.status}`);
         ftvmCache[idx] = new Uint8Array(await resp.arrayBuffer());
       }),
-      loadRealPolyHavenPbrTextures(512).then((tex) => { realPbrTextures = tex; }),
+      loadRealPolyHavenPbrTextures(1024).then((tex) => { realPbrTextures = tex; }),
     ]);
     loadingEl.style.display = 'none';
 
@@ -657,6 +679,8 @@
         flyCam.setFromOrbit([0, 6.5, -28], 54, 0.02, 0.12);
       } else if (curSceneKey === 'dragon_gallery') {
         flyCam.setFromOrbit([0, 4.5, -18], 28, 0.10, 0.16);
+      } else if (curSceneKey === 'jackie_showcase') {
+        flyCam.setFromOrbit([0.4, 1.9, -6.0], 7.0, 0.0, 0.05);
       } else {
         flyCam.setFromOrbit([0, 8, -32], 42, 0.12, 0.16);
       }
@@ -744,6 +768,11 @@
           eye:   { target: [0, 4.5, -18], dist: 28, yaw: 0.10, pitch: 0.16 },
           close: { target: [-22, 4.2, -18], dist: 7.5, yaw: 0.30, pitch: 0.12 },
           high:  { target: [0, 0, -30], dist: 320, yaw: 0.25, pitch: 0.88 },
+        },
+        jackie_showcase: {
+          eye:   { target: [0.4, 1.9, -6.0], dist: 7.0, yaw: 0.0, pitch: 0.05 },
+          close: { target: [0.2, 2.6, -6.0], dist: 2.5, yaw: 0.06, pitch: 0.02 },
+          high:  { target: [0, 2.0, -28.0], dist: 45, yaw: 0.25, pitch: 0.55 },
         },
         ue5_canyon: {
           eye:   { target: [0, 8, -32], dist: 42, yaw: 0.12, pitch: 0.16 },
