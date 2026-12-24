@@ -80,8 +80,8 @@ test('TC-VM-17: RenderTargetGenerationPool 版本号严格单调递增且 4 轮�
   assert.equal(r3.rtChanged, true);
   assert.equal(r3.rtGeneration, 2);
   assert.equal(r3.outGeneration, 2);
-  assert.equal(created, 4);
-  assert.equal(destroyed, 2);
+  assert.equal(created, 6);
+  assert.equal(destroyed, 3);
 
   pool.dispose();
   assert.equal(destroyed, created, 'All GPU textures must be released cleanly on dispose');

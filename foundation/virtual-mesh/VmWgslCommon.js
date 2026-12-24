@@ -51,7 +51,7 @@ export function packVmInstanceTrsInto(it, meshId, defaultMatId, outF32, outU32, 
   }
   const animRow = typeof it.animRow === 'number' && Number.isFinite(it.animRow) ? it.animRow : -1.0;
   const matId = it.materialId != null ? Math.max(0, Math.trunc(Number(it.materialId))) : defaultMatId;
-  const flags = (animRow >= 0 ? 1 : 0) | (it.alphaTest ? 2 : 0) | ((Number(it.flags) || 0) & ~3);
+  const flags = (animRow >= 0 ? 1 : 0) | (it.alphaTest ? 2 : 0) | (it.windSway ? 4 : 0) | ((Number(it.flags) || 0) & ~7);
   outF32[o] = px; outF32[o + 1] = py; outF32[o + 2] = pz; outF32[o + 3] = boundScale;
   outF32[o + 4] = qx; outF32[o + 5] = qy; outF32[o + 6] = qz; outF32[o + 7] = qw;
   outF32[o + 8] = sx; outF32[o + 9] = sy; outF32[o + 10] = sz; outF32[o + 11] = animRow;
@@ -204,6 +204,14 @@ fn vmSkinPosNorm(localP : vec3<f32>, localN : vec3<f32>, extraAttr : vec4<u32>, 
   let nLen = length(accN);
   let nOut = select(localN, accN / max(nLen, 1e-6), nLen > 1e-5);
   return array<vec3<f32>, 2>(accP * invW, nOut);
+}
+fn vmApplyWpoWind(localP : vec3<f32>, worldBase : vec3<f32>, flags : u32, timeSec : f32) -> vec3<f32> {
+  if ((flags & 4u) == 0u) { return localP; }
+  let h = max(0.0, localP.y);
+  let bend = h * h * 0.035;
+  let ph = timeSec * 2.2 + worldBase.x * 0.37 + worldBase.z * 0.29 + localP.y * 0.9;
+  let gust = sin(ph) + 0.35 * sin(ph * 2.3 + 1.1);
+  return localP + vec3<f32>(gust * bend, 0.0, cos(ph * 0.85) * bend * 0.65);
 }
 `;
 

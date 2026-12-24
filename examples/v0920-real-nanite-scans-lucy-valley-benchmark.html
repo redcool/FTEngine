@@ -167,6 +167,8 @@
         <button id="btn-cam-high">450m 俯瞰</button>
         <button id="btn-gtao" class="active">GTAO+接触影: 开</button>
         <button id="btn-skin" class="active">骨骼蒙皮: 开</button>
+        <button id="btn-lights">动态光源: 关</button>
+        <button id="btn-water">水体折射: 关</button>
         <button id="btn-fg">FrameGen ×2: 关</button>
         <button id="btn-hiz" class="active">Hi-Z: 开</button>
         <button id="btn-orbit">暂停巡航</button>
@@ -197,7 +199,7 @@
 
   <script type="module">
     import * as THREE from 'three';
-    import { createWebGpuVirtualMeshRenderer, DEFAULT_FT_PBR_MATERIALS } from '@ft/common/virtual-mesh/index.js';
+    import { createWebGpuVirtualMeshRenderer, computeDistanceLodAnimRow, DEFAULT_FT_PBR_MATERIALS } from '@ft/common/virtual-mesh/index.js';
     import { createWebGpuHiZPyramid } from '@ft/common/gpu-hiz/index.js';
     import { createFlyCameraController } from '../world/camera/FlyCameraController.js';
     import { createOneSecondFpsMeter } from '../profiler/OneSecondFpsMeter.js';
@@ -593,11 +595,49 @@
     let hiZOn = params.get('hiz') !== '0';
     let gtaoOn = params.get('gtao') !== '0';
     let skinAnimOn = params.get('skin') !== '0';
+    let lightsOn = params.get('lights') === '1';
+    let waterOn = params.get('water') === '1';
     let autoOrbit = params.get('orbit') !== '0';
     let curErrPx = Number(params.get('tau') || 1.0);
     let activeUniqueTris = 0;
     let activeSkinnedMeshIdx = -1;
+    let activeExplicitInsts = [];
     let skinAnimTime = 0, lastSkinFrameTick = -1;
+
+    function buildSceneDynamicLights(sceneKey, t = 0) {
+      const f1 = 0.88 + 0.12 * Math.sin(t * 7.3);
+      const f2 = 0.90 + 0.10 * Math.cos(t * 5.9 + 1.2);
+      if (sceneKey === 'jackie_showcase') {
+        return [
+          { x: -2.2, y: 2.5, z: -4.4, radius: 13, color: [1.0, 0.50, 0.16], intensity: 4.6 * f1 },
+          { x:  4.8, y: 2.6, z: -4.6, radius: 13, color: [0.16, 0.72, 1.0], intensity: 4.8 * f2 },
+          { x:  1.6, y: 3.2, z: -9.8, radius: 15, color: [0.95, 0.28, 0.85], intensity: 4.2 },
+          { x:  1.6, y: 5.8, z: -6.0, radius: 16, color: [1.0, 0.90, 0.72], intensity: 3.2, type: 'spot', direction: [0, -1, 0], coneAngle: 0.65 },
+        ];
+      }
+      // 大峡谷 / 雕塑广场：圣殿暖橙火炬 + 飞龙脚下青蓝魔晶光 + 广场环灯（克制强度防日间大理石过曝）
+      const portalZ = -96;
+      const portalX = Math.sin((portalZ + 70) * 0.026) * 22 + Math.cos((portalZ + 70) * 0.011) * 10;
+      const out = [
+        { x: portalX - 9.0, y: 4.2, z: portalZ + 12, radius: 32, color: [1.0, 0.46, 0.12], intensity: 7.2 * f1 },
+        { x: portalX + 9.0, y: 4.2, z: portalZ + 12, radius: 32, color: [0.16, 0.76, 1.0], intensity: 7.5 * f2 },
+        { x: portalX,       y: 9.0, z: portalZ + 5,  radius: 34, color: [1.0, 0.72, 0.32], intensity: 4.5 },
+      ];
+      for (let i = 0; i < 6; i += 1) {
+        const z = -22 - i * 16;
+        const bx = Math.sin((z + 70) * 0.026) * 22 + Math.cos((z + 70) * 0.011) * 10;
+        out.push({ x: bx - 10, y: 3.5, z, radius: 24, color: [1.0, 0.54, 0.16], intensity: 5.2 * (i & 1 ? f1 : f2) });
+        out.push({ x: bx + 10, y: 3.5, z, radius: 24, color: [0.20, 0.72, 1.0], intensity: 5.2 * (i & 1 ? f2 : f1) });
+      }
+      return out;
+    }
+
+    function getSceneWaterConfig(sceneKey) {
+      if (sceneKey === 'jackie_showcase') {
+        return { enabled: waterOn, waterLevel: 0.24, softEdgeMeters: 0.32, refractStrength: 0.020, shallowColor: [0.18, 0.58, 0.55], deepColor: [0.04, 0.18, 0.28], boundsXZ: [-28, 28, -90, 12] };
+      }
+      return { enabled: waterOn, waterLevel: 0.55, softEdgeMeters: 0.95, refractStrength: 0.026, shallowColor: [0.20, 0.56, 0.50], deepColor: [0.03, 0.14, 0.24], boundsXZ: [-120, 120, -240, 80] };
+    }
 
     $('sel-scene').value = curSceneKey;
     $('sel-scale').value = curScaleKey;
@@ -648,6 +688,7 @@
         assetIndex: remap.get(it.assetIndex),
         animRow: (it.assetIndex === 11 && !skinAnimOn) ? -1 : it.animRow,
       }));
+      activeExplicitInsts = remappedInsts;
 
       const isOriginalCanyon = curSceneKey === 'ue5_canyon_original';
       const isJackieScene = curSceneKey === 'jackie_showcase';
@@ -667,6 +708,8 @@
         createHiZPyramid: createWebGpuHiZPyramid,
         enableHiZ: hiZOn,
         enableGtao: gtaoOn,
+        dynamicLights: lightsOn ? buildSceneDynamicLights(curSceneKey, 0) : [],
+        waterConfig: getSceneWaterConfig(curSceneKey),
         enableCsm: true,
         csmTimeSlicing: true,
         csmSplits: isJackieScene ? [18, 64, 240] : [52, 165, 440],
@@ -770,6 +813,22 @@
       $('btn-skin').classList.toggle('active', skinAnimOn);
       $('btn-skin').textContent = `骨骼蒙皮: ${skinAnimOn ? '开' : '关'}`;
     });
+    const syncLightsUi = () => {
+      $('btn-lights').classList.toggle('active', lightsOn);
+      $('btn-lights').textContent = `动态光源: ${lightsOn ? '开' : '关'}`;
+      vmRenderer?.setDynamicLights(lightsOn ? buildSceneDynamicLights(curSceneKey, skinAnimTime) : []);
+    };
+    const syncWaterUi = () => {
+      $('btn-water').classList.toggle('active', waterOn);
+      $('btn-water').textContent = `水体折射: ${waterOn ? '开' : '关'}`;
+      vmRenderer?.setWaterConfig(getSceneWaterConfig(curSceneKey));
+    };
+    $('btn-lights').classList.toggle('active', lightsOn);
+    $('btn-lights').textContent = `动态光源: ${lightsOn ? '开' : '关'}`;
+    $('btn-lights').addEventListener('click', () => { lightsOn = !lightsOn; syncLightsUi(); });
+    $('btn-water').classList.toggle('active', waterOn);
+    $('btn-water').textContent = `水体折射: ${waterOn ? '开' : '关'}`;
+    $('btn-water').addEventListener('click', () => { waterOn = !waterOn; syncWaterUi(); });
     $('btn-fg').addEventListener('click', () => {
       frameGenOn = !frameGenOn;
       vmRenderer?.setFrameGenEnabled(frameGenOn);
@@ -837,13 +896,19 @@
         const now = performance.now();
         const dt = Math.min(0.02, Math.max(0.0001, (now - prevT) * 0.001));
         prevT = now;
-        if (skinAnimOn && activeSkinnedMeshIdx >= 0) {
-          skinAnimTime += dt;
-          const tick = Math.floor(skinAnimTime * 30) % 60;
-          if (tick !== lastSkinFrameTick) {
-            lastSkinFrameTick = tick;
-            vmRenderer.updateExplicitAnimRows((idx, meshId) => (meshId === activeSkinnedMeshIdx ? (1 + ((tick + idx * 7) % 60)) : -1));
+        skinAnimTime += dt;
+        const tick = Math.floor(skinAnimTime * 30);
+        if (tick !== lastSkinFrameTick) {
+          lastSkinFrameTick = tick;
+          if (skinAnimOn && activeSkinnedMeshIdx >= 0) {
+            vmRenderer.updateExplicitAnimRows((idx, meshId) => {
+              if (meshId !== activeSkinnedMeshIdx) return -1;
+              const it = activeExplicitInsts[idx];
+              const d = it ? Math.hypot((it.x ?? 0) - camPosArr[0], (it.y ?? 0) - camPosArr[1], (it.z ?? 0) - camPosArr[2]) : 0;
+              return computeDistanceLodAnimRow(skinAnimTime, d, idx * 7, 60, 30);
+            });
           }
+          if (lightsOn) vmRenderer.setDynamicLights(buildSceneDynamicLights(curSceneKey, skinAnimTime));
         }
         applyCamera(dt);
         const projScale = (gpuCanvas.height * 0.5) / Math.tan((camera.fov * Math.PI) / 360);
@@ -946,6 +1011,8 @@
         skinAnimOn = false;
         if (activeSkinnedMeshIdx >= 0) vmRenderer?.updateExplicitAnimRows((idx, meshId) => (meshId === activeSkinnedMeshIdx ? row : -1));
       },
+      setLightsEnabled(v) { lightsOn = Boolean(v); syncLightsUi(); },
+      setWaterEnabled(v) { waterOn = Boolean(v); syncWaterUi(); },
       setForceResolution(w, h) { renderScaleForce = w && h ? [w, h] : null; syncCanvasSize(); resetFpsWindow(); },
       setAutoOrbit(v) { autoOrbit = Boolean(v); flyCam.setAutoOrbit(autoOrbit); },
       setPassEnabled(name, flag) { return vmRenderer?.setPassEnabled?.(name, flag); },

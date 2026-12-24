@@ -227,7 +227,8 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(num_workgroups) numWg 
     let meshId = min(inst.idsAndFlags.x, meshLen - 1u);
     let m = meshes[meshId];
     let wc = vmTransformPoint(m.rootSphere.xyz, inst);
-    let wr = m.rootSphere.w * s;
+    let dynPad = select(1.0, 1.35, inst.scaleAndAnim.w >= 0.0 || (inst.idsAndFlags.z & 4u) != 0u);
+    let wr = m.rootSphere.w * s * dynPad;
     var frustumOut : bool = false;
     for (var p : u32 = 0u; p < 6u; p = p + 1u) {
       let pl = uCull.frustumPlanes[p];

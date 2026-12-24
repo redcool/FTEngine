@@ -15,6 +15,8 @@ import { createWebGpuVirtualMeshImpostorPass } from './WebGpuVirtualMeshImpostor
 import { createWebGpuTileMaterialResolve } from './WebGpuTileMaterialResolve.js';
 import { createWebGpuVirtualMeshSkinning } from './WebGpuVirtualMeshSkinning.js';
 import { createWebGpuScreenSpaceGtaoPass } from './WebGpuScreenSpaceGtaoPass.js';
+import { createWebGpuTileLightCuller } from './WebGpuTileLightCuller.js';
+import { createWebGpuVirtualMeshWaterPass } from './WebGpuVirtualMeshWaterPass.js';
 import { FT_TSR_PRESETS, getHaltonJitterPx, applyClipJitterToVp, invertMat4, mulMat4, createWebGpuFtTsrPass } from './WebGpuFtTsrPass.js';
 import { createWebGpuFtFrameGenPass } from './WebGpuFtFrameGenPass.js';
 import { createWebGpuClusterBvhSubsystem } from './VirtualMeshClusterBvh.js';
@@ -37,7 +39,7 @@ export async function createWebGpuVirtualMeshRenderer({
   sunDirection = [0.58, 0.72, 0.38], sunIntensity = 3.1, sunColor = [1.0, 0.93, 0.80], fogDensity = 0.0022,
   impostorDist = 3000, swThresholdPx = 18.0, pcfRadiusTexels = 1.15, pbrTextureSize = 256, customPbrTextures = null,
   maxFramesInFlight = 3, onGpuFrameDone = null, targetSourceTris = 0, chunkSize = 128,
-  enableGtao = true, maxSkinBones = 64, maxSkinFrames = 128,
+  enableGtao = true, maxSkinBones = 64, maxSkinFrames = 128, dynamicLights = null, waterConfig = null,
   tsrMode = 'native', blitAaMode = 'half_pixel', enableFrameGen = false, fetchImpl = null, onDeviceLost = null, navigatorObj = globalThis.navigator,
 } = {}) {
   if (!navigatorObj?.gpu || !canvas) return { supported: false, reason: 'webgpu_unavailable' };
@@ -120,6 +122,9 @@ export async function createWebGpuVirtualMeshRenderer({
   const skinning = createWebGpuVirtualMeshSkinning({ device, maxBones: maxSkinBones, maxFrames: maxSkinFrames });
   const gtaoPass = createWebGpuScreenSpaceGtaoPass({ device });
   gtaoPass.setEnabled(enableGtao);
+  const tileLightCuller = createWebGpuTileLightCuller({ device });
+  if (Array.isArray(dynamicLights) && dynamicLights.length) tileLightCuller.setLights(dynamicLights);
+  const waterPass = createWebGpuVirtualMeshWaterPass({ device, ...(waterConfig || {}) });
   const useAlphaTestVis = Array.isArray(materials) && materials.some((m) => Number(m?.alphaCutoff) > 0.001);
 
   const instanceCullPipeline = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: WGSL_VIRTUAL_MESH_INSTANCE_CULL_COMPUTE }), entryPoint: 'main' } });
@@ -244,11 +249,11 @@ export async function createWebGpuVirtualMeshRenderer({
   registerDefaultVirtualMeshPasses(renderGraph, {
     dynSlotCount, explicitInstCount, instanceGpu, visibleDrawsGpu, maxVisDraws, maxSwDraws,
     clusterBvh, chunkCull, cullPipeline, tileDispatchGpu, visPipeline, visBindGroupA, visBindGroupB,
-    pagePool, offsets: VM_FB_OFFSET, swRaster, hiZ, phase2Pipeline, indirectArgsBGpu, csm, gtaoPass,
-    readbackGpu, tileResolve, hdrGammaBlit, impostorPass, tsrPass, ctx,
+    pagePool, offsets: VM_FB_OFFSET, swRaster, hiZ, phase2Pipeline, indirectArgsBGpu, csm, tileLightCuller, gtaoPass,
+    readbackGpu, tileResolve, hdrGammaBlit, impostorPass, waterPass, tsrPass, ctx,
   });
 
-  function renderFrame({ vp16, camPos3, camForward3 = null, projScale, nearPlane = 0.5, width = canvas.width, height = canvas.height, presentToBackbuffer = true, onGammaOverlay = null }) {
+  function renderFrame({ vp16, camPos3, camForward3 = null, projScale, nearPlane = 0.5, width = canvas.width, height = canvas.height, timeSec = null, presentToBackbuffer = true, onTransparentOverlay = null, onGammaOverlay = null }) {
     if (disposed || deviceLost) return { submitted: false, reason: 'disposed', inFlightFrames };
     if (inFlightFrames >= maxInFlight) { backpressureSkips += 1; return { submitted: false, reason: 'gpu_backpressure', inFlightFrames }; }
     const scale = FT_TSR_PRESETS[curTsrMode] ?? 1.0, tsrOn = scale < 0.99;
@@ -257,8 +262,9 @@ export async function createWebGpuVirtualMeshRenderer({
     const reqRh = tsrOn ? Math.max(64, Math.round(reqOh * scale)) : reqOh;
     ensureTargets(reqRw, reqRh, reqOw, reqOh);
     const rtW = rtPool.rtWidth, rtH = rtPool.rtHeight, outW = rtPool.outWidth, outH = rtPool.outHeight;
-    const visView = rtPool.visView, depthView = rtPool.depthView;
+    const visView = rtPool.visView, depthView = rtPool.depthView, mergedDepthView = rtPool.mergedDepthView;
     frameCounter += 1;
+    const curTimeSec = Number.isFinite(timeSec) ? timeSec : ((typeof performance !== 'undefined' ? performance.now() : frameCounter * 16) * 0.001);
     const effProjScale = projScale * (rtH / Math.max(1, outH));
     const jitterPx = tsrOn ? getHaltonJitterPx(frameCounter) : [0, 0];
     const effVp = tsrOn ? applyClipJitterToVp(vp16, (jitterPx[0] * 2) / rtW, (-jitterPx[1] * 2) / rtH, jitterVpScratch) : vp16;
@@ -291,7 +297,8 @@ export async function createWebGpuVirtualMeshRenderer({
     prevVpCpu.set(vp16, 0); prevHiZVpCpu.set(effVp, 0); hasPrevVp = true;
 
     device.queue.writeBuffer(cullUniformGpu, 0, cullUniformCpu);
-    camUniformAF32.set(effVp, 0); camUniformBF32.set(effVp, 0);
+    camUniformAF32.set(effVp, 0); camUniformAF32[18] = curTimeSec;
+    camUniformBF32.set(effVp, 0); camUniformBF32[18] = curTimeSec;
     device.queue.writeBuffer(camUniformAGpu, 0, camUniformABuf);
     device.queue.writeBuffer(camUniformBGpu, 0, camUniformBBuf);
     device.queue.writeBuffer(tileDispatchGpu, 0, resetDispCpu);
@@ -302,9 +309,10 @@ export async function createWebGpuVirtualMeshRenderer({
     const tsFrame = tsProf.beginFrame(frameCounter);
     const doReadback = !readbackInFlight && (frameCounter % 20 === 2);
     const frameCtx = {
-      rtW, rtH, visView, depthView, effVp, invEffVp, effProjScale, nearPlane, camPos3, camFwdScratch, curSunDir,
+      rtW, rtH, visView, depthView, mergedDepthView, effVp, invEffVp, effProjScale, nearPlane, camPos3, camFwdScratch, curSunDir,
+      sunColor3: sunColor, curSunInt, curFog, timeSec: curTimeSec,
       camMovedFast, hiZEnabled, useHiZThisFrame, csmEnabled, tsrOn, jitterPx, currToPrevScratch, tsFrame,
-      frameCounter, doReadback, presentToBackbuffer, onGammaOverlay,
+      frameCounter, doReadback, presentToBackbuffer, onTransparentOverlay, onGammaOverlay,
       boundHiZView: boundHiZView || dummyHiZView, cullBindGroup, phase2BindGroup,
       csmMats: null, didFeedbackCopy: false,
       uploadResolveUniforms: (csmMats) => {
@@ -315,6 +323,7 @@ export async function createWebGpuVirtualMeshRenderer({
         resolveF32[72] = curSunDir[0]; resolveF32[73] = curSunDir[1]; resolveF32[74] = curSunDir[2]; resolveF32[75] = curSunInt;
         resolveF32[76] = sunColor[0]; resolveF32[77] = sunColor[1]; resolveF32[78] = sunColor[2]; resolveF32[79] = curPcfRad;
         resolveF32[80] = csm.splits[0]; resolveF32[81] = csm.splits[1]; resolveF32[82] = csm.splits[2]; resolveF32[83] = csm.shadowMapSize;
+        resolveF32[87] = curTimeSec; // shCoeffs[0].w 复用传递全局时间（供 WPO 风场使用，零结构体扩容！）
         device.queue.writeBuffer(resolveUniformGpu, 0, resolveBuf);
       },
       impostorParams: { vp16: effVp, camPos3, camRight3: camRightScratch, sunDir3: curSunDir, sunColor3: sunColor, sunIntensity: curSunInt, fogDensity: curFog, impostorDist: curImpDist, viewMode: curViewMode, swVisBuf: swRaster.getSwVisBuffer(), width: rtW },
@@ -403,6 +412,9 @@ export async function createWebGpuVirtualMeshRenderer({
 
   function setGtaoEnabled(flag) { gtaoPass.setEnabled(Boolean(flag)); }
   function setCsmSplits(s3) { csm.setSplits(s3); }
+  function setDynamicLights(lights) { return tileLightCuller.setLights(lights); }
+  function setWaterConfig(patch) { waterPass.setConfig(patch); }
+  function setWaterEnabled(flag) { waterPass.setEnabled(Boolean(flag)); }
   function setTsrMode(mode) { const m = FT_TSR_PRESETS[mode] ? mode : 'native'; if (m !== curTsrMode) { curTsrMode = m; tsrPass.resetHistory(); frameGenPass.reset(); } }
   function setBlitAaMode(mode, strength) { hdrGammaBlit.setAaMode(mode, strength); }
   function setFrameGenEnabled(flag) { curFrameGen = Boolean(flag); hasPendingInterp = false; frameGenPass.reset(); }
@@ -429,6 +441,7 @@ export async function createWebGpuVirtualMeshRenderer({
       backend: 'webgpu_3level_chunk_hw_sw_tile_impostor_hdr_gamma', visBufferBytesPerPixel: 4,
       pbrTextureArray: { size: pbrTexArrays.size, layers: pbrTexArrays.layerCount, mipLevels: pbrTexArrays.mipLevels, compressedFormat: pbrTexArrays.compressed ? pbrTexArrays.format : null },
       gtaoEnabled: gtaoPass.isEnabled, alphaTestEnabled: useAlphaTestVis, skinClipFrames: skinning.clipFrameCount,
+      dynamicLightCount: tileLightCuller.activeLightCount, waterEnabled: waterPass.isEnabled,
       uniqueAssetCount: pagedMeta.meshRanges.length, chunkCount: chunkData.chunkCount, chunkMode: chunkData.mode,
       instanceCount: chunkData.instanceCount, totalWorkPairs: totalPairs, emittedTaskTiles: lastTaskTiles,
       gpuVisibleClusters: totalRendered, hwVisibleClusters: lastPhase1Visible + lastPhase2Recovered,
@@ -453,15 +466,16 @@ export async function createWebGpuVirtualMeshRenderer({
     if (disposed) return;
     disposed = true;
     renderGraph.dispose();
-    hiZ?.dispose(); csm?.dispose(); skinning?.dispose(); gtaoPass?.dispose(); pagePool?.dispose(); pbrTexArrays?.dispose(); tsProf?.dispose(); hdrGammaBlit?.dispose(); chunkCull?.dispose(); clusterBvh?.dispose(); swRaster?.dispose(); impostorPass?.dispose(); tileResolve?.dispose(); tsrPass?.dispose(); frameGenPass?.dispose(); rtPool?.dispose();
+    hiZ?.dispose(); csm?.dispose(); skinning?.dispose(); tileLightCuller?.dispose(); gtaoPass?.dispose(); waterPass?.dispose(); pagePool?.dispose(); pbrTexArrays?.dispose(); tsProf?.dispose(); hdrGammaBlit?.dispose(); chunkCull?.dispose(); clusterBvh?.dispose(); swRaster?.dispose(); impostorPass?.dispose(); tileResolve?.dispose(); tsrPass?.dispose(); frameGenPass?.dispose(); rtPool?.dispose();
     dummyHiZTex?.destroy();
     [meshMetaGpu, clusterMetaGpu, materialGpu, instanceGpu, taskTilesGpu, tileDispatchGpu, visibleDrawsGpu, occludedCandGpu, indirectArgsBGpu, readbackGpu, cullUniformGpu, camUniformAGpu, camUniformBGpu, resolveUniformGpu].forEach((b) => b?.destroy());
     device?.destroy?.();
   }
   return {
     supported: true, renderFrame, presentLastFrameToBackbuffer, applyOriginShift, updateExplicitAnimRows, setErrorThresholdPx, setHiZEnabled, setCsmEnabled, setCsmTimeSlicing, setCsmSplits, setGtaoEnabled,
-    setShadowFilterMode, setSunDirection, setFogDensity, setImpostorDistance, setSwThresholdPx, setPcfRadius, setShCoeffs9, resetHiZ, setViewMode,
+    setDynamicLights, setWaterConfig, setWaterEnabled, setShadowFilterMode, setSunDirection, setFogDensity, setImpostorDistance, setSwThresholdPx, setPcfRadius, setShCoeffs9, resetHiZ, setViewMode,
     setTsrMode, setBlitAaMode, setFrameGenEnabled, uploadBoneFrameMatrices: skinning.uploadBoneFrameMatrices, uploadFromAnimTextureClip: skinning.uploadFromAnimTextureClip,
+    getSceneBuffers: () => ({ hdrView: hdrGammaBlit.getHdrView(), scratchHdrView: hdrGammaBlit.getScratchHdrView(), mergedDepthView: rtPool.mergedDepthView, depthView: rtPool.depthView }),
     setPassEnabled: renderGraph.setPassEnabled, getPassSummary: renderGraph.getPassSummary, getMaterialRegistry: () => materialRegistry, getStreamingStats: () => pagePool.getStats(), getStats, dispose,
     get isDisposed() { return disposed; }, get isDeviceLost() { return deviceLost; },
   };

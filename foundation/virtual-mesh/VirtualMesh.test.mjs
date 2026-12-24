@@ -33,11 +33,17 @@ import {
   WGSL_VM_SKINNING_HELPER,
   WGSL_VIRTUAL_MESH_ALPHATEST_VIS,
   packBoneMatricesRow,
+  computeDistanceLodAnimRow,
   buildProceduralHumanoidSkinFrames,
   selectPreferredCompressedPbrFormat,
   createWebGpuVirtualMeshPbrTextureArrays,
   WGSL_VM_SS_GTAO_CONTACT_COMPUTE,
   WGSL_VM_SS_GTAO_BLUR_COMPUTE,
+  MAX_VM_DYNAMIC_LIGHTS,
+  WGSL_VM_TILE_LIGHT_CULL_COMPUTE,
+  packDynamicLightsToFloat32,
+  WGSL_VM_WATER_PINGPONG_COMPUTE,
+  createRenderTargetGenerationPool,
   createVirtualMeshRenderGraph,
   VM_GRAPH_STAGES,
   computeExtendedAttrStride,
@@ -966,4 +972,61 @@ test('TC-VM-25: 半分辨率 GTAO + 4-Step 屏幕空间接触阴影 Compute 契�
   g.addPass({ name: 'p_shadow', stage: VM_GRAPH_STAGES.L4_SHADOW, encode: () => order.push('shadow') });
   g.execute({}, {});
   assert.deepEqual(order, ['shadow', 'gtao', 'resolve']);
+});
+
+test('TC-VM-26: 统一 32-bit 合流场景深度(mergedDepthTex) + HDR A/B Ping-Pong 零读写竞争契约', () => {
+  const created = [];
+  const mockDev = {
+    createTexture(desc) { created.push(desc); return { desc, createView: () => ({ desc }), destroy() { desc._destroyed = true; } }; },
+  };
+  const pool = createRenderTargetGenerationPool({ device: mockDev });
+  const r1 = pool.ensureSize(1280, 720);
+  assert.equal(r1.rtChanged, true);
+  assert.ok(pool.visView && pool.depthView && pool.mergedDepthView);
+  assert.equal(pool.mergedDepthTex.desc.format, 'r32float', '合流场景深度靶必须为 32-bit r32float');
+  pool.dispose();
+  assert.equal(created.every((d) => d._destroyed), true, 'dispose 必须 100% 销毁 vis/depth/mergedDepth 三张渲染靶');
+});
+
+test('TC-VM-27: 8×8 Tile 动态点光/聚光灯剔除（256 光源、零 Storage Buffer 增量、严守 8/8 底线）', () => {
+  assert.equal(MAX_VM_DYNAMIC_LIGHTS, 256);
+  const { data, count } = packDynamicLightsToFloat32([
+    { x: 1, y: 2, z: 3, radius: 15, color: [1, 0.5, 0.2], intensity: 10 },
+    { x: -4, y: 5, z: -6, radius: 22, color: [0.2, 0.8, 1], intensity: 12, type: 'spot', direction: [0, -1, 0], coneAngle: 0.5 },
+  ]);
+  assert.equal(count, 2);
+  assert.equal(data[3], 15);
+  assert.ok(data[11] <= -1.0, '全向点光 outerCos 必须 <= -1 标识');
+  assert.ok(data[12 + 11] > 0.8 && data[12 + 11] < 0.95, `聚光灯 outerCos 应为 cos(0.5)≈0.877，实际 ${data[12 + 11]}`);
+  assert.ok(WGSL_VM_TILE_LIGHT_CULL_COMPUTE.includes('mergedDepthOutTex') && WGSL_VM_TILE_LIGHT_CULL_COMPUTE.includes('tileLightOutTex'));
+  assert.ok(WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE.includes('lightsTex') && WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE.includes('tileLightTex'));
+  // 严格校验 Tile PBR Resolve 总 Storage Buffer 绑定数仍 <= 8（WebGPU 核心底线）
+  const storageMatches = WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE.match(/var<storage,/g) || [];
+  assert.equal(storageMatches.length, 8, `Tile PBR Resolve 必须严格守住 8/8 Storage Buffers，实测 ${storageMatches.length}`);
+});
+
+test('TC-VM-28: Skinned/WPO 1.35× 保守包围盒扩张 + WPO 风场顶点偏移 + 远景骨骼动画降频 LOD', () => {
+  assert.ok(WGSL_VIRTUAL_MESH_DAG_CULL_COMPUTE.includes('dynPad') && WGSL_VIRTUAL_MESH_CHUNK_INST_CULL_COMPUTE.includes('dynPad'));
+  assert.ok(WGSL_VM_SKINNING_HELPER.includes('fn vmApplyWpoWind'));
+  for (const wgsl of [WGSL_VIRTUAL_MESH_VISBUFFER_VERT, WGSL_SW_RASTER_DEPTH_COMPUTE, WGSL_VIRTUAL_MESH_SHADOW_VERT, WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE]) {
+    assert.ok(wgsl.includes('vmApplyWpoWind('), '全部 4 阶段几何管线必须同步支持 WPO 风场偏移以保阴影同步');
+  }
+  // 打包 windSway 标志位 (bit 2 = 4)
+  const buf = new ArrayBuffer(VM_INSTANCE_STRIDE_BYTES);
+  const f32 = new Float32Array(buf), u32 = new Uint32Array(buf);
+  packVmInstanceTrsInto({ x: 0, y: 0, z: 0, windSway: true }, 0, 0, f32, u32, 0);
+  assert.equal(u32[14] & 4, 4);
+  // 远景骨骼降频验证：近(<25m)逐帧变，远(>65m)每 4 帧才步进一次
+  const near0 = computeDistanceLodAnimRow(1.00, 10, 0, 60, 30);
+  const near1 = computeDistanceLodAnimRow(1.04, 10, 0, 60, 30);
+  const far0 = computeDistanceLodAnimRow(1.00, 90, 0, 60, 30);
+  const far1 = computeDistanceLodAnimRow(1.04, 90, 0, 60, 30);
+  assert.notEqual(near0, near1, '近景 (<25m) 骨骼动画必须全频 30Hz 步进');
+  assert.equal(far0, far1, '远景 (>65m) 骨骼动画必须按 1/4 频量化降频');
+});
+
+test('TC-VM-29: PowerWater 级软岸边折射水体 Pass（合流深度软过渡 + 前景防穿帮守卫 + HDR Ping-Pong）', () => {
+  assert.ok(WGSL_VM_WATER_PINGPONG_COMPUTE.includes('mergedDepthTex') && WGSL_VM_WATER_PINGPONG_COMPUTE.includes('hdrSrcTex') && WGSL_VM_WATER_PINGPONG_COMPUTE.includes('hdrDstTex'));
+  assert.ok(WGSL_VM_WATER_PINGPONG_COMPUTE.includes('shoreAlpha') && WGSL_VM_WATER_PINGPONG_COMPUTE.includes('safeRefUv'));
+  assert.ok(WGSL_VM_WATER_PINGPONG_COMPUTE.includes('foamMask') && WGSL_VM_WATER_PINGPONG_COMPUTE.includes('fresnel'));
 });

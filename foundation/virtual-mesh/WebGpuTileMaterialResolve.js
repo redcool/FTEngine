@@ -60,6 +60,8 @@ struct VmMaterialEntry {
 @group(1) @binding(8) var hdrOutTex : texture_storage_2d<rgba16float, write>;
 @group(1) @binding(9) var boneTex : texture_2d<f32>;
 @group(1) @binding(10) var ssAoContactTex : texture_2d<f32>;
+@group(1) @binding(11) var lightsTex : texture_2d<f32>;
+@group(1) @binding(12) var tileLightTex : texture_2d<u32>;
 
 var<workgroup> wgTileMatMask : atomic<u32>;
 
@@ -241,9 +243,10 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
   let sk0 = vmSkinPosNorm(v0.posAndU.xyz, v0.normAndV.xyz, v0.extraAttr, inst.scaleAndAnim.w, boneTex);
   let sk1 = vmSkinPosNorm(v1.posAndU.xyz, v1.normAndV.xyz, v1.extraAttr, inst.scaleAndAnim.w, boneTex);
   let sk2 = vmSkinPosNorm(v2.posAndU.xyz, v2.normAndV.xyz, v2.extraAttr, inst.scaleAndAnim.w, boneTex);
-  let wp0 = inst.posAndScale.xyz + rvRotQuat(sk0[0] * sc3, inst.quat);
-  let wp1 = inst.posAndScale.xyz + rvRotQuat(sk1[0] * sc3, inst.quat);
-  let wp2 = inst.posAndScale.xyz + rvRotQuat(sk2[0] * sc3, inst.quat);
+  let wTime = uRes.shCoeffs[0].w;
+  let wp0 = inst.posAndScale.xyz + rvRotQuat(vmApplyWpoWind(sk0[0], inst.posAndScale.xyz, inst.idsAndFlags.z, wTime) * sc3, inst.quat);
+  let wp1 = inst.posAndScale.xyz + rvRotQuat(vmApplyWpoWind(sk1[0], inst.posAndScale.xyz, inst.idsAndFlags.z, wTime) * sc3, inst.quat);
+  let wp2 = inst.posAndScale.xyz + rvRotQuat(vmApplyWpoWind(sk2[0], inst.posAndScale.xyz, inst.idsAndFlags.z, wTime) * sc3, inst.quat);
 
   let c0 = uRes.viewProj * vec4<f32>(wp0, 1.0); let c1 = uRes.viewProj * vec4<f32>(wp1, 1.0); let c2 = uRes.viewProj * vec4<f32>(wp2, 1.0);
   let e0 = cross(vec3<f32>(c1.x, c1.y, c1.w), vec3<f32>(c2.x, c2.y, c2.w));
@@ -417,7 +420,53 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
   var specDirect = (D * G * F) / max(4.0 * ndv * ndl, 0.001);
   if (pbrMode == 2u) { specDirect += vec3<f32>(ftCharlieD(rough, ndh) * 0.35); }
   let kD = (vec3<f32>(1.0) - F) * (1.0 - metal);
-  let directLight = (kD * baseCol * 0.3183099 + specDirect) * (uRes.sunColorAndBias.rgb * uRes.sunDirAndIntensity.w) * ndl * shadow;
+  var directLight = (kD * baseCol * 0.3183099 + specDirect) * (uRes.sunColorAndBias.rgb * uRes.sunDirAndIntensity.w) * ndl * shadow;
+
+  // 3b. 8×8 Tile 动态点光/聚光灯着色（零 Storage Buffer 增量：tileLightTex + lightsTex，Lisyarus 平滑物理衰减 + 聚光圆锥！）
+  let tileBaseX = i32((gid.x >> 3u) * 4u);
+  let tileY = i32(gid.y >> 3u);
+  let tl0 = textureLoad(tileLightTex, vec2<i32>(tileBaseX, tileY), 0);
+  let tileLCnt = min(tl0.x, 15u);
+  if (tileLCnt > 0u) {
+    let tl1 = textureLoad(tileLightTex, vec2<i32>(tileBaseX + 1, tileY), 0);
+    let tl2 = textureLoad(tileLightTex, vec2<i32>(tileBaseX + 2, tileY), 0);
+    let tl3 = textureLoad(tileLightTex, vec2<i32>(tileBaseX + 3, tileY), 0);
+    var lIds = array<u32, 15>(
+      tl0.y, tl0.z, tl0.w,
+      tl1.x, tl1.y, tl1.z, tl1.w,
+      tl2.x, tl2.y, tl2.z, tl2.w,
+      tl3.x, tl3.y, tl3.z, tl3.w
+    );
+    for (var li : u32 = 0u; li < tileLCnt; li = li + 1u) {
+      let lRow = i32(lIds[li]);
+      let lPosR = textureLoad(lightsTex, vec2<i32>(0, lRow), 0);
+      let toL = lPosR.xyz - wp;
+      let dist = length(toL);
+      if (dist >= lPosR.w || dist < 0.001) { continue; }
+      let L = toL / dist;
+      let ndlL = max(dot(n, L), 0.0);
+      if (ndlL <= 0.0) { continue; }
+      let lColI = textureLoad(lightsTex, vec2<i32>(1, lRow), 0);
+      let lDirC = textureLoad(lightsTex, vec2<i32>(2, lRow), 0);
+      let s = dist / max(lPosR.w, 0.001);
+      let s2 = s * s;
+      let w0 = max(1.0 - s2, 0.0);
+      var atten = (w0 * w0) / (1.0 + 4.0 * s2);
+      if (lDirC.w > -0.99) {
+        let spotCos = dot(-L, normalize(lDirC.xyz));
+        atten *= smoothstep(lDirC.w, min(0.999, lDirC.w + 0.14), spotCos);
+      }
+      let HL = normalize(L + V);
+      let ndhL = max(dot(n, HL), 0.0);
+      let vdhL = max(dot(V, HL), 0.0);
+      let dL = a2 / max(3.14159265 * pow(ndhL * ndhL * (a2 - 1.0) + 1.0, 2.0), 0.0001);
+      let gL = (ndv / (ndv * (1.0 - k) + k)) * (ndlL / (ndlL * (1.0 - k) + k));
+      let fL = F0 + (vec3<f32>(1.0) - F0) * pow(1.0 - vdhL, 5.0);
+      let specL = (dL * gL * fL) / max(4.0 * ndv * ndlL, 0.001);
+      let kdL = (vec3<f32>(1.0) - fL) * (1.0 - metal);
+      directLight += (kdL * baseCol * 0.3183099 + specL) * (lColI.rgb * lColI.w * atten) * ndlL;
+    }
+  }
 
   let irr = evalSh9Irradiance(n);
   let R = reflect(-V, n);
@@ -452,12 +501,12 @@ export function createWebGpuTileMaterialResolve({
       { binding: 6, resource: { buffer: pageTableGpu } }, { binding: 7, resource: { buffer: materialGpu } },
     ],
   });
-  let bg1 = null, lastKey = null, lastHw = null, lastSw = null, lastAo = null, disposed = false;
+  let bg1 = null, lastKey = null, lastHw = null, lastSw = null, lastAo = null, lastLt = null, lastTl = null, disposed = false;
 
-  function encode(encoder, width, height, { hwVisView, swVisBuf, hdrStorageView, ssAoContactView }, tsFrame = null) {
-    if (disposed || !hwVisView || !swVisBuf || !hdrStorageView || !ssAoContactView) return;
-    if (lastKey !== hdrStorageView || lastHw !== hwVisView || lastSw !== swVisBuf || lastAo !== ssAoContactView || !bg1) {
-      lastKey = hdrStorageView; lastHw = hwVisView; lastSw = swVisBuf; lastAo = ssAoContactView;
+  function encode(encoder, width, height, { hwVisView, swVisBuf, hdrStorageView, ssAoContactView, lightsTexView, tileLightView }, tsFrame = null) {
+    if (disposed || !hwVisView || !swVisBuf || !hdrStorageView || !ssAoContactView || !lightsTexView || !tileLightView) return;
+    if (lastKey !== hdrStorageView || lastHw !== hwVisView || lastSw !== swVisBuf || lastAo !== ssAoContactView || lastLt !== lightsTexView || lastTl !== tileLightView || !bg1) {
+      lastKey = hdrStorageView; lastHw = hwVisView; lastSw = swVisBuf; lastAo = ssAoContactView; lastLt = lightsTexView; lastTl = tileLightView;
       bg1 = device.createBindGroup({
         layout: pipe.getBindGroupLayout(1),
         entries: [
@@ -466,7 +515,8 @@ export function createWebGpuTileMaterialResolve({
           { binding: 4, resource: pbrTexArrays.albedoArrayView }, { binding: 5, resource: pbrTexArrays.ormArrayView },
           { binding: 6, resource: pbrTexArrays.normalArrayView }, { binding: 7, resource: pbrTexArrays.pbrSampler },
           { binding: 8, resource: hdrStorageView }, { binding: 9, resource: boneTexView },
-          { binding: 10, resource: ssAoContactView },
+          { binding: 10, resource: ssAoContactView }, { binding: 11, resource: lightsTexView },
+          { binding: 12, resource: tileLightView },
         ],
       });
     }

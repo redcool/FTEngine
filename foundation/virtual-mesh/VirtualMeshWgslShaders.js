@@ -118,7 +118,9 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(num_workgroups) numWg 
       atomicAdd(&cullFb.dagTestedClusters, 1u);
 
       let worldCenter = vmTransformPoint(clu.boundSphere.xyz, inst);
-      let worldRadius = clu.boundSphere.w * s;
+      // 动态蒙皮 / WPO 风场物体自动保守扩张剔除球 1.35×，杜绝肢体挥动/风摆时在屏幕边缘或 Hi-Z 误剔
+      let dynPad = select(1.0, 1.35, inst.scaleAndAnim.w >= 0.0 || (inst.idsAndFlags.z & 4u) != 0u);
+      let worldRadius = clu.boundSphere.w * s * dynPad;
       var culled : bool = false;
       for (var p : u32 = 0u; p < 6u; p = p + 1u) {
         let pl = uCull.frustumPlanes[p];
@@ -290,7 +292,8 @@ fn main(@builtin(vertex_index) vid : u32, @builtin(instance_index) drawIdx : u32
   let v = vertices[pEntry.slotBaseVertex + clu.geomRange.z + indices[pEntry.slotFirstIndex + clu.geomRange.x + vid]];
   let inst = instances[draw.instanceId];
   let sk = vmSkinPosNorm(v.posAndU.xyz, v.normAndV.xyz, v.extraAttr, inst.scaleAndAnim.w, boneTex);
-  let wp = inst.posAndScale.xyz + vmRotQuat(sk[0] * inst.scaleAndAnim.xyz, inst.quat);
+  let pAnim = vmApplyWpoWind(sk[0], inst.posAndScale.xyz, inst.idsAndFlags.z, bitcast<f32>(uCam.drawParams.z));
+  let wp = inst.posAndScale.xyz + vmRotQuat(pAnim * inst.scaleAndAnim.xyz, inst.quat);
   var clip = uCam.viewProj * vec4<f32>(wp, 1.0);
   // Reversed-Z 32-bit 深度映射 (1.0=近面, 0.0=远面)：500m 精度从 30cm 跃升至 0.03mm，根治相交边 Z-fighting！
   clip.z = (clip.w - clip.z) * 0.5;
@@ -355,7 +358,8 @@ fn vsMain(@builtin(vertex_index) vid : u32, @builtin(instance_index) drawIdx : u
   let v = vertices[pEntry.slotBaseVertex + clu.geomRange.z + indices[pEntry.slotFirstIndex + clu.geomRange.x + vid]];
   let inst = instances[draw.instanceId];
   let sk = vmSkinPosNorm(v.posAndU.xyz, v.normAndV.xyz, v.extraAttr, inst.scaleAndAnim.w, boneTex);
-  let wp = inst.posAndScale.xyz + vmRotQuat(sk[0] * inst.scaleAndAnim.xyz, inst.quat);
+  let pAnim = vmApplyWpoWind(sk[0], inst.posAndScale.xyz, inst.idsAndFlags.z, bitcast<f32>(uCam.drawParams.z));
+  let wp = inst.posAndScale.xyz + vmRotQuat(pAnim * inst.scaleAndAnim.xyz, inst.quat);
   var clip = uCam.viewProj * vec4<f32>(wp, 1.0);
   clip.z = (clip.w - clip.z) * 0.5;
   out.clipPos = clip;

@@ -10,6 +10,7 @@ const WGSL_SW_COMMON = /* wgsl */ `
 struct SwCamUniforms {
   viewProj : mat4x4<f32>,
   screenAndParams : vec4<u32>,         // x=width, y=height, z=swDrawOffset(maxVisDraws*2), w=maxSwDraws
+  timeAndPad : vec4<f32>,              // x=timeSec
 };
 struct VmClusterMeta {
   boundSphere : vec4<f32>, coneAndCutoff : vec4<f32>, lodErrors : vec4<f32>,
@@ -98,9 +99,9 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(local_invocation_id) l
       let v0 = vertices[vBase + indices[iBase + tid * 3u]];
       let v1 = vertices[vBase + indices[iBase + tid * 3u + 1u]];
       let v2 = vertices[vBase + indices[iBase + tid * 3u + 2u]];
-      let p0L = vmSkinPosNorm(v0.posAndU.xyz, v0.normAndV.xyz, v0.extraAttr, inst.scaleAndAnim.w, boneTex)[0];
-      let p1L = vmSkinPosNorm(v1.posAndU.xyz, v1.normAndV.xyz, v1.extraAttr, inst.scaleAndAnim.w, boneTex)[0];
-      let p2L = vmSkinPosNorm(v2.posAndU.xyz, v2.normAndV.xyz, v2.extraAttr, inst.scaleAndAnim.w, boneTex)[0];
+      let p0L = vmApplyWpoWind(vmSkinPosNorm(v0.posAndU.xyz, v0.normAndV.xyz, v0.extraAttr, inst.scaleAndAnim.w, boneTex)[0], inst.posAndScale.xyz, inst.idsAndFlags.z, uSw.timeAndPad.x);
+      let p1L = vmApplyWpoWind(vmSkinPosNorm(v1.posAndU.xyz, v1.normAndV.xyz, v1.extraAttr, inst.scaleAndAnim.w, boneTex)[0], inst.posAndScale.xyz, inst.idsAndFlags.z, uSw.timeAndPad.x);
+      let p2L = vmApplyWpoWind(vmSkinPosNorm(v2.posAndU.xyz, v2.normAndV.xyz, v2.extraAttr, inst.scaleAndAnim.w, boneTex)[0], inst.posAndScale.xyz, inst.idsAndFlags.z, uSw.timeAndPad.x);
       let wp0 = inst.posAndScale.xyz + swRotQuat(p0L * inst.scaleAndAnim.xyz, inst.quat);
       let wp1 = inst.posAndScale.xyz + swRotQuat(p1L * inst.scaleAndAnim.xyz, inst.quat);
       let wp2 = inst.posAndScale.xyz + swRotQuat(p2L * inst.scaleAndAnim.xyz, inst.quat);
@@ -178,9 +179,9 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(local_invocation_id) l
       let v0 = vertices[vBase + indices[iBase + tid * 3u]];
       let v1 = vertices[vBase + indices[iBase + tid * 3u + 1u]];
       let v2 = vertices[vBase + indices[iBase + tid * 3u + 2u]];
-      let p0L = vmSkinPosNorm(v0.posAndU.xyz, v0.normAndV.xyz, v0.extraAttr, inst.scaleAndAnim.w, boneTex)[0];
-      let p1L = vmSkinPosNorm(v1.posAndU.xyz, v1.normAndV.xyz, v1.extraAttr, inst.scaleAndAnim.w, boneTex)[0];
-      let p2L = vmSkinPosNorm(v2.posAndU.xyz, v2.normAndV.xyz, v2.extraAttr, inst.scaleAndAnim.w, boneTex)[0];
+      let p0L = vmApplyWpoWind(vmSkinPosNorm(v0.posAndU.xyz, v0.normAndV.xyz, v0.extraAttr, inst.scaleAndAnim.w, boneTex)[0], inst.posAndScale.xyz, inst.idsAndFlags.z, uSw.timeAndPad.x);
+      let p1L = vmApplyWpoWind(vmSkinPosNorm(v1.posAndU.xyz, v1.normAndV.xyz, v1.extraAttr, inst.scaleAndAnim.w, boneTex)[0], inst.posAndScale.xyz, inst.idsAndFlags.z, uSw.timeAndPad.x);
+      let p2L = vmApplyWpoWind(vmSkinPosNorm(v2.posAndU.xyz, v2.normAndV.xyz, v2.extraAttr, inst.scaleAndAnim.w, boneTex)[0], inst.posAndScale.xyz, inst.idsAndFlags.z, uSw.timeAndPad.x);
       let wp0 = inst.posAndScale.xyz + swRotQuat(p0L * inst.scaleAndAnim.xyz, inst.quat);
       let wp1 = inst.posAndScale.xyz + swRotQuat(p1L * inst.scaleAndAnim.xyz, inst.quat);
       let wp2 = inst.posAndScale.xyz + swRotQuat(p2L * inst.scaleAndAnim.xyz, inst.quat);
@@ -225,8 +226,8 @@ export function createWebGpuVirtualMeshSwRaster({ device, clusterMetaGpu, instan
   const visPipe = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: WGSL_SW_RASTER_VIS_COMPUTE }), entryPoint: 'main' } });
 
   const clrUniformGpu = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const swUniformGpu = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const swUniformBuf = new ArrayBuffer(80), swF32 = new Float32Array(swUniformBuf), swU32 = new Uint32Array(swUniformBuf);
+  const swUniformGpu = device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const swUniformBuf = new ArrayBuffer(96), swF32 = new Float32Array(swUniformBuf), swU32 = new Uint32Array(swUniformBuf);
 
   let curW = 0, curH = 0, swDepthGpu = null, swVisGpu = null;
   let clearBg = null, depthBg = null, visBg = null, lastHwDepthView = null, disposed = false;
@@ -266,10 +267,11 @@ export function createWebGpuVirtualMeshSwRaster({ device, clusterMetaGpu, instan
     return true;
   }
 
-  function encodeDepth(encoder, vp16, swDispatchBuf, swDispatchOffsetBytes, tsFrame = null) {
+  function encodeDepth(encoder, vp16, swDispatchBuf, swDispatchOffsetBytes, tsFrame = null, timeSec = 0) {
     if (disposed || !swDepthGpu) return;
     swF32.set(vp16, 0);
     swU32[16] = curW; swU32[17] = curH; swU32[18] = swDrawOffset; swU32[19] = maxSwDraws;
+    swF32[20] = timeSec; swF32[21] = 0; swF32[22] = 0; swF32[23] = 0;
     device.queue.writeBuffer(swUniformGpu, 0, swUniformBuf);
     const pClr = encoder.beginComputePass();
     pClr.setPipeline(clearPipe); pClr.setBindGroup(0, clearBg); pClr.dispatchWorkgroups(Math.ceil(curW / 8), Math.ceil(curH / 8), 1); pClr.end();

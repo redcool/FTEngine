@@ -5,6 +5,22 @@
 export const DEFAULT_MAX_SKIN_BONES = 128;
 export const DEFAULT_MAX_SKIN_FRAMES = 256;
 
+/**
+ * 远景骨骼动画降频（Animation Tick Rate LOD）：
+ *   - < 25m：全速（baseFps，默认 30Hz）
+ *   - 25..65m：半频（15Hz，每 2 帧步进）
+ *   - > 65m：四分之一频（7.5Hz，每 4 帧步进）
+ * 兼顾千人同屏 GPU BoneTex Cache 命中率与 CPU 更新带宽！
+ */
+export function computeDistanceLodAnimRow(timeSec, distMeters, phaseOffset = 0, frameCount = 60, baseFps = 30) {
+  const safeCount = Math.max(1, Math.trunc(frameCount));
+  const rawTick = Math.floor(Math.max(0, Number(timeSec) || 0) * Math.max(1, Number(baseFps) || 30));
+  const d = Math.max(0, Number(distMeters) || 0);
+  const step = d < 25 ? 1 : (d < 65 ? 2 : 4);
+  const quantized = Math.floor(rawTick / step) * step;
+  return 1 + ((quantized + Math.max(0, Math.trunc(phaseOffset))) % safeCount);
+}
+
 /** 将 N 个列主序 4×4 矩阵（Float32Array, length >= boneCount*16）打包为 3×4 行主序纹素行（length = maxBones * 12）。 */
 export function packBoneMatricesRow(mat4List, maxBones = DEFAULT_MAX_SKIN_BONES, outRow = null) {
   const row = outRow && outRow.length >= maxBones * 12 ? outRow : new Float32Array(maxBones * 12);

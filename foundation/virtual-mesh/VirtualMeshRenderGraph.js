@@ -139,7 +139,7 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
         depthStencilAttachment: { view: f.depthView, depthClearValue: 0.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
       });
       vp1.setPipeline(d.visPipeline); vp1.setBindGroup(0, d.visBindGroupA); vp1.drawIndirect(d.pagePool.cullFeedbackGpu, d.offsets.PHASE1_DRAW); vp1.end();
-      d.swRaster.encodeDepth(enc, f.effVp, d.pagePool.cullFeedbackGpu, d.offsets.SW_DISPATCH, f.tsFrame);
+      d.swRaster.encodeDepth(enc, f.effVp, d.pagePool.cullFeedbackGpu, d.offsets.SW_DISPATCH, f.tsFrame, f.timeSec || 0);
       if (f.hiZEnabled && d.hiZ) {
         d.hiZ.buildFromDepth(enc, f.depthView, f.rtW, f.rtH, d.swRaster.getSwDepthBuffer());
         if (f.useHiZThisFrame) {
@@ -155,7 +155,14 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
   renderGraph.addPass({
     name: 'l4_csm_shadow', stage: VM_GRAPH_STAGES.L4_SHADOW, isActive: (f) => f.csmEnabled,
     encode(enc, f) {
-      f.csmMats = d.csm.renderCascades(enc, { camPos3: f.camPos3, camForward3: f.camFwdScratch, sunDir3: f.curSunDir, projScale: f.effProjScale, nearPlane: f.nearPlane, instanceCount: d.explicitInstCount + (d.dynSlotCount > 0 ? 65536 : 0) });
+      f.csmMats = d.csm.renderCascades(enc, { camPos3: f.camPos3, camForward3: f.camFwdScratch, sunDir3: f.curSunDir, projScale: f.effProjScale, nearPlane: f.nearPlane, instanceCount: d.explicitInstCount + (d.dynSlotCount > 0 ? 65536 : 0), timeSec: f.timeSec || 0 });
+    },
+  });
+  renderGraph.addPass({
+    name: 'l5_tile_depth_lights', stage: VM_GRAPH_STAGES.L4_SHADOW + 1,
+    encode(enc, f) {
+      d.hdrGammaBlit.resetPingPong();
+      d.tileLightCuller?.encode(enc, { width: f.rtW, height: f.rtH, invVp16: f.invEffVp, hwDepthView: f.depthView, swDepthBuf: d.swRaster.getSwDepthBuffer(), mergedDepthView: f.mergedDepthView }, f.tsFrame);
     },
   });
   renderGraph.addPass({
@@ -177,13 +184,30 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
         enc.copyBufferToBuffer(d.tileDispatchGpu, 0, d.readbackGpu, d.offsets.HEADER_BYTES + 16, 16);
       }
       const aoView = f.ssAoContactView || d.gtaoPass?.getWhiteView();
-      d.tileResolve.encode(enc, f.rtW, f.rtH, { hwVisView: f.visView, swVisBuf: d.swRaster.getSwVisBuffer(), hdrStorageView: d.hdrGammaBlit.getHdrView(), ssAoContactView: aoView }, f.tsFrame);
+      d.tileResolve.encode(enc, f.rtW, f.rtH, { hwVisView: f.visView, swVisBuf: d.swRaster.getSwVisBuffer(), hdrStorageView: d.hdrGammaBlit.getHdrView(), ssAoContactView: aoView, lightsTexView: d.tileLightCuller?.lightsTexView, tileLightView: d.tileLightCuller?.tileLightView }, f.tsFrame);
     },
   });
   renderGraph.addPass({
     name: 'l5_far_impostor', stage: VM_GRAPH_STAGES.L5_COMPOSITE,
     encode(enc, f) {
       d.impostorPass.encode(enc, d.hdrGammaBlit.getHdrView(), f.depthView, d.pagePool.cullFeedbackGpu, d.offsets.IMPOSTOR_DRAW, f.impostorParams);
+    },
+  });
+  renderGraph.addPass({
+    name: 'l5_water_transparent', stage: VM_GRAPH_STAGES.L5_COMPOSITE + 2,
+    encode(enc, f) {
+      if (d.waterPass?.isEnabled) {
+        const drew = d.waterPass.encode(enc, {
+          width: f.rtW, height: f.rtH, vp16: f.effVp, invVp16: f.invEffVp, camPos3: f.camPos3,
+          sunDir3: f.curSunDir, sunColor3: f.sunColor3, sunIntensity: f.curSunInt, fogDensity: f.curFog,
+          timeSec: f.timeSec || 0, hdrSrcView: d.hdrGammaBlit.getHdrView(),
+          hdrDstView: d.hdrGammaBlit.getScratchHdrView(), mergedDepthView: f.mergedDepthView,
+        }, f.tsFrame);
+        if (drew) d.hdrGammaBlit.swapHdrPingPong();
+      }
+      if (typeof f.onTransparentOverlay === 'function') {
+        f.onTransparentOverlay(enc, { hdrGammaBlit: d.hdrGammaBlit, mergedDepthView: f.mergedDepthView, depthView: f.depthView, vp16: f.effVp, width: f.rtW, height: f.rtH });
+      }
     },
   });
   renderGraph.addPass({

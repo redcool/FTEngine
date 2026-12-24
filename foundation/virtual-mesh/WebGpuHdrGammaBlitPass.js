@@ -107,9 +107,23 @@ export function createWebGpuHdrGammaBlitPass(device, backbufferFormat, { aaMode 
   });
 
   let rw = 0, rh = 0, ow = 0, oh = 0;
-  let hdrTex = null, hdrView = null, gammaTex = null, gammaView = null;
+  let hdrTex = null, hdrView = null, hdrTexB = null, hdrViewB = null, hdrPingPongIdx = 0;
+  let gammaTex = null, gammaView = null;
   let blitBg = null, hdrBgCache = new WeakMap();
   let disposed = false;
+
+  const hdrTexUsage = (globalThis.GPUTextureUsage?.RENDER_ATTACHMENT ?? 0x10)
+    | (globalThis.GPUTextureUsage?.TEXTURE_BINDING ?? 0x04)
+    | (globalThis.GPUTextureUsage?.STORAGE_BINDING ?? 0x08)
+    | (globalThis.GPUTextureUsage?.COPY_SRC ?? 0x01)
+    | (globalThis.GPUTextureUsage?.COPY_DST ?? 0x02);
+
+  function ensureHdrB() {
+    if (!hdrTexB && rw > 0 && rh > 0 && !disposed) {
+      hdrTexB = device.createTexture({ size: [rw, rh], format: hdrFormat, usage: hdrTexUsage });
+      hdrViewB = hdrTexB.createView();
+    }
+  }
 
   function syncParams(modeOverride = undefined) {
     const effMode = modeOverride !== undefined ? modeOverride : curAaMode;
@@ -129,11 +143,9 @@ export function createWebGpuHdrGammaBlitPass(device, backbufferFormat, { aaMode 
     const tow = Math.max(1, Math.trunc(outW)), toh = Math.max(1, Math.trunc(outH));
     let changed = false;
     if (trw !== rw || trh !== rh || !hdrTex) {
-      hdrTex?.destroy(); rw = trw; rh = trh; changed = true;
-      hdrTex = device.createTexture({
-        size: [rw, rh], format: hdrFormat,
-        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC,
-      });
+      hdrTex?.destroy(); hdrTexB?.destroy(); hdrTexB = null; hdrViewB = null;
+      rw = trw; rh = trh; hdrPingPongIdx = 0; changed = true;
+      hdrTex = device.createTexture({ size: [rw, rh], format: hdrFormat, usage: hdrTexUsage });
       hdrView = hdrTex.createView();
     }
     if (tow !== ow || toh !== oh || !gammaTex) {
@@ -153,7 +165,7 @@ export function createWebGpuHdrGammaBlitPass(device, backbufferFormat, { aaMode 
 
   function encodeHdrToGamma(encoder, onGammaOverlay = null, timestampWrites = undefined, srcHdrView = null, aaModeOverride = undefined) {
     if (disposed || !gammaView) return;
-    const useView = srcHdrView || hdrView;
+    const useView = srcHdrView || (hdrPingPongIdx === 0 ? hdrView : hdrViewB);
     if (!useView) return;
     syncParams(aaModeOverride);
     let bg = hdrBgCache.get(useView);
@@ -189,16 +201,23 @@ export function createWebGpuHdrGammaBlitPass(device, backbufferFormat, { aaMode 
   function dispose() {
     if (disposed) return;
     disposed = true;
-    hdrTex?.destroy(); gammaTex?.destroy(); blitParamGpu.destroy();
-    hdrTex = null; gammaTex = null; hdrView = null; gammaView = null;
+    hdrTex?.destroy(); hdrTexB?.destroy(); gammaTex?.destroy(); blitParamGpu.destroy();
+    hdrTex = null; hdrTexB = null; gammaTex = null; hdrView = null; hdrViewB = null; gammaView = null;
   }
 
   return {
     hdrFormat, gammaFormat,
     ensureSize, setAaMode,
     getAaMode: () => curAaMode,
-    getHdrView: () => hdrView,
-    getHdrTexture: () => hdrTex,
+    /** 每帧开头重置 A/B Ping-Pong 指针至 A 槽，确保不透明 Pass 固定写入 A 槽。 */
+    resetPingPong() { hdrPingPongIdx = 0; },
+    /** 交换 A/B HDR 靶，供折射/水体/后效按「读当前槽 → 写副槽 → swap」零读写竞争流水执行！ */
+    swapHdrPingPong() { ensureHdrB(); hdrPingPongIdx ^= 1; return hdrPingPongIdx; },
+    getHdrView: () => (hdrPingPongIdx === 0 ? hdrView : hdrViewB),
+    getHdrTexture: () => (hdrPingPongIdx === 0 ? hdrTex : hdrTexB),
+    getScratchHdrView: () => { ensureHdrB(); return hdrPingPongIdx === 0 ? hdrViewB : hdrView; },
+    getScratchHdrTexture: () => { ensureHdrB(); return hdrPingPongIdx === 0 ? hdrTexB : hdrTex; },
+    getPingPongIndex: () => hdrPingPongIdx,
     getGammaView: () => gammaView,
     encodeHdrToGamma,
     encodeBlitToBackbuffer,

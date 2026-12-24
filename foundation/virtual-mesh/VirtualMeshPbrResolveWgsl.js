@@ -65,7 +65,8 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(num_workgroups) numWg 
       let parErr = smEvalOrthoErr(clu.lodErrors.y * s, tpm);
       if (parErr <= tau || (selfErr > tau && cluLod > pEntry.activeMinLod)) { continue; }
       let wc = inst.posAndScale.xyz + smRotQuat(clu.boundSphere.xyz * inst.scaleAndAnim.xyz, inst.quat);
-      let wr = clu.boundSphere.w * s;
+      let dynPad = select(1.0, 1.35, inst.scaleAndAnim.w >= 0.0 || (inst.idsAndFlags.z & 4u) != 0u);
+      let wr = clu.boundSphere.w * s * dynPad;
       var culled : bool = false;
       for (var p : u32 = 0u; p < 6u; p = p + 1u) {
         let pl = uSc.frustumPlanes[p];
@@ -81,7 +82,7 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(num_workgroups) numWg 
 
 /** 2. 极薄零片元 CSM 深度顶点着色器（直接从 GPU Page Pool 光栅化至 depth32float 级联层）。 */
 export const WGSL_VIRTUAL_MESH_SHADOW_VERT = /* wgsl */ `
-struct VmShadowCam { lightViewProj : mat4x4<f32>, };
+struct VmShadowCam { lightViewProj : mat4x4<f32>, timeAndPad : vec4<f32>, };
 struct VmClusterMeta {
   boundSphere : vec4<f32>, coneAndCutoff : vec4<f32>, lodErrors : vec4<f32>,
   geomRange : vec4<u32>, selfLodSphere : vec4<f32>, parentLodSphere : vec4<f32>,
@@ -116,7 +117,8 @@ fn main(@builtin(vertex_index) vid : u32, @builtin(instance_index) drawIdx : u32
   let v = vertices[pEntry.slotBaseVertex + clu.geomRange.z + indices[pEntry.slotFirstIndex + clu.geomRange.x + vid]];
   let inst = instances[draw.instanceId];
   let skP = vmSkinPosNorm(v.posAndU.xyz, v.normAndV.xyz, v.extraAttr, inst.scaleAndAnim.w, boneTex)[0];
-  let wp = inst.posAndScale.xyz + svRotQuat(skP * inst.scaleAndAnim.xyz, inst.quat);
+  let pAnim = vmApplyWpoWind(skP, inst.posAndScale.xyz, inst.idsAndFlags.z, uCam.timeAndPad.x);
+  let wp = inst.posAndScale.xyz + svRotQuat(pAnim * inst.scaleAndAnim.xyz, inst.quat);
   var clip = uCam.lightViewProj * vec4<f32>(wp, 1.0);
   clip.z = clip.z * 0.5 + clip.w * 0.5;
   return clip;

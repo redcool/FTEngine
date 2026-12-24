@@ -5,7 +5,7 @@
 export function createRenderTargetGenerationPool({ device }) {
   let rtW = 0, rtH = 0, outW = 0, outH = 0;
   let rtGeneration = 0, outGeneration = 0;
-  let visTex = null, visView = null, depthTex = null, depthView = null;
+  let visTex = null, visView = null, depthTex = null, depthView = null, mergedDepthTex = null, mergedDepthView = null;
   let disposed = false;
 
   /**
@@ -23,13 +23,17 @@ export function createRenderTargetGenerationPool({ device }) {
       outGeneration += 1;
     }
     if (rtChanged) {
-      visTex?.destroy(); depthTex?.destroy();
+      visTex?.destroy(); depthTex?.destroy(); mergedDepthTex?.destroy();
       rtW = nrw; rtH = nrh;
       const texUsage = (globalThis.GPUTextureUsage?.RENDER_ATTACHMENT ?? 0x10) | (globalThis.GPUTextureUsage?.TEXTURE_BINDING ?? 0x04);
+      const storageTexUsage = (globalThis.GPUTextureUsage?.STORAGE_BINDING ?? 0x08) | (globalThis.GPUTextureUsage?.TEXTURE_BINDING ?? 0x04);
       visTex = device.createTexture({ size: [nrw, nrh], format: 'r32uint', usage: texUsage });
       visView = visTex.createView();
       depthTex = device.createTexture({ size: [nrw, nrh], format: 'depth32float', usage: texUsage });
       depthView = depthTex.createView();
+      // 统一 32-bit Reversed-Z 合流场景深度靶（max(hwDepth, swDepth)）：供水体软岸边折射、延迟贴花、软粒子、WBOIT 透明共享！
+      mergedDepthTex = device.createTexture({ size: [nrw, nrh], format: 'r32float', usage: storageTexUsage });
+      mergedDepthView = mergedDepthTex.createView();
       rtGeneration += 1;
     }
     return { rtChanged, outChanged, rtGeneration, outGeneration };
@@ -38,8 +42,8 @@ export function createRenderTargetGenerationPool({ device }) {
   function dispose() {
     if (disposed) return;
     disposed = true;
-    visTex?.destroy(); depthTex?.destroy();
-    visTex = null; visView = null; depthTex = null; depthView = null;
+    visTex?.destroy(); depthTex?.destroy(); mergedDepthTex?.destroy();
+    visTex = null; visView = null; depthTex = null; depthView = null; mergedDepthTex = null; mergedDepthView = null;
   }
 
   return {
@@ -53,5 +57,7 @@ export function createRenderTargetGenerationPool({ device }) {
     get outGeneration() { return outGeneration; },
     get visView() { return visView; },
     get depthView() { return depthView; },
+    get mergedDepthTex() { return mergedDepthTex; },
+    get mergedDepthView() { return mergedDepthView; },
   };
 }

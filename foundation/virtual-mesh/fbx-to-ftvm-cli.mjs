@@ -179,6 +179,7 @@ export function runFbxToFtvmPipeline({
   texSize = 1024,
   autoUv = 'off',
   normalizeHeight = 0,
+  packKtx2 = false,
   blenderBin = process.env.BLENDER_BIN || 'blender',
 } = {}) {
   if (!inputPath || !outDir) throw new Error('必须指定 --input 与 --out-dir');
@@ -213,12 +214,27 @@ export function runFbxToFtvmPipeline({
   if (Number(normalizeHeight) > 0) args.push('--normalize-height', String(normalizeHeight));
   execFileSync(bakerBin, args, { stdio: 'pipe' });
 
+  const ktx2Textures = {};
+  if (packKtx2 && Object.keys(textures).length > 0) {
+    const ktx2Cli = path.resolve(THIS_DIR, '../../../FTCommonTools/ktx2-pipeline/pack-ktx2.mjs');
+    if (fs.existsSync(ktx2Cli)) {
+      const ktxDir = path.join(absOut, 'ktx2');
+      fs.mkdirSync(ktxDir, { recursive: true });
+      execFileSync(process.execPath, [ktx2Cli, '--input-dir', absOut, '--out-dir', ktxDir, '--skip-existing'], { stdio: 'pipe' });
+      for (const [k, pngName] of Object.entries(textures)) {
+        const ktxName = pngName.replace(/\.png$/i, '.ktx2');
+        if (fs.existsSync(path.join(ktxDir, ktxName))) ktx2Textures[k] = `ktx2/${ktxName}`;
+      }
+    }
+  }
+
   const audit = auditFtvmBinaryBuffer(fs.readFileSync(ftvmPath));
   const manifest = {
     schemaVersion: 1,
     assetName: stem,
     ftvmFile: ftvmName,
     textures,
+    ktx2Textures,
     audit,
   };
   fs.writeFileSync(path.join(absOut, 'asset-manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
@@ -236,6 +252,7 @@ function parseCli(argv) {
     else if (a === '--tex-size') o.texSize = Number(argv[++i]) || 1024;
     else if (a === '--auto-uv') o.autoUv = argv[++i];
     else if (a === '--normalize-height') o.normalizeHeight = Number(argv[++i]) || 0;
+    else if (a === '--ktx2') o.packKtx2 = true;
     else if (a === '--blender') o.blenderBin = argv[++i];
   }
   return o;

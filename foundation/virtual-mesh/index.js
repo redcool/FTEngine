@@ -183,6 +183,7 @@ export {
 export {
   DEFAULT_MAX_SKIN_BONES,
   DEFAULT_MAX_SKIN_FRAMES,
+  computeDistanceLodAnimRow,
   packBoneMatricesRow,
   buildProceduralHumanoidSkinFrames,
   createWebGpuVirtualMeshSkinning,
@@ -193,6 +194,19 @@ export {
   WGSL_VM_SS_GTAO_BLUR_COMPUTE,
   createWebGpuScreenSpaceGtaoPass,
 } from './WebGpuScreenSpaceGtaoPass.js';
+
+export {
+  MAX_VM_DYNAMIC_LIGHTS,
+  MAX_LIGHTS_PER_TILE,
+  WGSL_VM_TILE_LIGHT_CULL_COMPUTE,
+  packDynamicLightsToFloat32,
+  createWebGpuTileLightCuller,
+} from './WebGpuTileLightCuller.js';
+
+export {
+  WGSL_VM_WATER_PINGPONG_COMPUTE,
+  createWebGpuVirtualMeshWaterPass,
+} from './WebGpuVirtualMeshWaterPass.js';
 
 export { createFrameBudgetGovernor } from './FrameBudgetGovernor.js';
 export { createRenderTargetGenerationPool } from './RenderTargetGenerationPool.js';

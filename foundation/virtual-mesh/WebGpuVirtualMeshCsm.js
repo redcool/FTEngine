@@ -120,7 +120,7 @@ export function createWebGpuVirtualMeshCsm({
   for (let c = 0; c < CASCADE_COUNT; c += 1) {
     const iu = device.createBuffer({ size: 288, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     const cu = device.createBuffer({ size: 192, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    const vu = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const vu = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     const td = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST });
     const si = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST });
     instUniforms.push(iu); cullUniforms.push(cu); camUniforms.push(vu); tileDispatches.push(td); shadowIndirects.push(si);
@@ -153,7 +153,7 @@ export function createWebGpuVirtualMeshCsm({
     }));
   }
 
-  const instCpu = new Float32Array(72), cullCpu = new Float32Array(48);
+  const instCpu = new Float32Array(72), cullCpu = new Float32Array(48), camCpu = new Float32Array(20);
   const resetTileCpu = new Uint32Array([0, 1, 1, 0]);
   const resetDrawCpu = new Uint32Array([MAX_VERTS_PER_INDIRECT_CLUSTER, 0, 0, 0]);
   const curSplits = [splits[0] || 52, splits[1] || 165, splits[2] || 440];
@@ -164,7 +164,7 @@ export function createWebGpuVirtualMeshCsm({
   let lastRenderedCascades = 3;
   let csmFrame = 0, disposed = false;
 
-  function renderCascades(encoder, { camPos3, camForward3, sunDir3, projScale, nearPlane, instanceCount, shadowErrorTexels = 2.2, forceAll = false }) {
+  function renderCascades(encoder, { camPos3, camForward3, sunDir3, projScale, nearPlane, instanceCount, shadowErrorTexels = 2.2, forceAll = false, timeSec = 0 }) {
     if (disposed || instanceCount <= 0) return cachedMatrices;
     csmFrame += 1;
     const sunChanged = Math.hypot(sunDir3[0] - lastSun[0], sunDir3[1] - lastSun[1], sunDir3[2] - lastSun[2]) > 0.0015;
@@ -204,9 +204,10 @@ export function createWebGpuVirtualMeshCsm({
       cullCpu[43] = c === 0 ? Math.min(1.15, shadowErrorTexels) : (shadowErrorTexels * (1 + c * 1.35));
       cullCpu[44] = orthoTexelsPerMeter; cullCpu[45] = nearPlane; cullCpu[46] = safeDraws; cullCpu[47] = c;
 
+      camCpu.set(matrices[c], 0); camCpu[16] = timeSec; camCpu[17] = 0; camCpu[18] = 0; camCpu[19] = 0;
       device.queue.writeBuffer(instUniforms[c], 0, instCpu);
       device.queue.writeBuffer(cullUniforms[c], 0, cullCpu);
-      device.queue.writeBuffer(camUniforms[c], 0, matrices[c]);
+      device.queue.writeBuffer(camUniforms[c], 0, camCpu);
       device.queue.writeBuffer(tileDispatches[c], 0, resetTileCpu);
       device.queue.writeBuffer(shadowIndirects[c], 0, resetDrawCpu);
     }
