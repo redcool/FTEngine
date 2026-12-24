@@ -90,20 +90,21 @@
     </h1>
     <div class="hud-body">
       <div class="ctrl-row">
-        <label for="sel-scene">烤机场景</label>
+        <label for="sel-scene">烤机 / PBR 场景</label>
         <select id="sel-scene">
-          <option value="ue5_valley" selected>A · UE5 摄影测量大峡谷圣殿（7套真扫描 · 172万独面）</option>
-          <option value="lucy_forest">B · threejs-nanites 同款 Lucy 雕塑森林（10万面真扫描）</option>
-          <option value="dragon_gallery">C · 25万面 Stanford 飞龙 + 佛像 + 犰狳精雕烤场</option>
+          <option value="ue5_canyon_original" selected>A · UE5 大峡谷原始风貌（红岩绝壁峡谷 + 古圣殿 · 考 PBR 光影）</option>
+          <option value="lucy_forest">B · threejs-nanites 原始 Lucy 雕塑森林（大道广场 + 多尺度密林）</option>
+          <option value="ue5_valley">C · 7 套真扫描 38B~100B 极限混合烤机（172 万独面全压测）</option>
+          <option value="dragon_gallery">D · 25万面 Stanford 飞龙 + 佛像 + 犰狳精雕材质考场</option>
         </select>
       </div>
       <div class="ctrl-row">
         <label for="sel-scale">源三角面规模</label>
         <select id="sel-scale">
-          <option value="500m">5 亿源面（显式实景）</option>
-          <option value="1b">10 亿源面（1B）</option>
+          <option value="clean" selected>原始构图（纯手工精摆 · 0 随机杂物 · 考 PBR 写实）</option>
+          <option value="1b">10 亿源面（1B 扩展荒野）</option>
           <option value="10b">100 亿源面（10B）</option>
-          <option value="38b" selected>380 亿源面（对标 threejs-nanites 38B）</option>
+          <option value="38b">380 亿源面（对标 threejs-nanites 38B）</option>
           <option value="100b">1,000 亿源面（100B 极限烤机）</option>
         </select>
       </div>
@@ -181,18 +182,27 @@
       { id: 'ph_coast_rocks',     url: '/tmp/external-nanite-benchmarks/ftvm/ph_coast_rocks.ftvm',     tris: 679936 },
     ];
 
+    // 写实自然石材/红岩/风化古铜/卡拉拉大理石材质表（摒弃艳橙/科幻青条纹，贴合 UE5 Valley of the Ancient 与 threejs-nanites 原版观感！）
     const SCAN_MATERIALS = [
-      { albedo: [0.88, 0.85, 0.80], roughness: 0.42, metallic: 0.04, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 2, detailScale: 0.48, dust: 0.10 }, // 0 卡拉拉大理石 (Lucy)
-      { albedo: [0.22, 0.48, 0.36], roughness: 0.30, metallic: 0.72, ao: 0.90, emissive: [0, 0, 0], emissiveStr: 0, pattern: 1, detailScale: 0.52, dust: 0.08 }, // 1 翡翠青铜 (Dragon)
-      { albedo: [0.68, 0.50, 0.34], roughness: 0.56, metallic: 0.12, ao: 0.88, emissive: [0, 0, 0], emissiveStr: 0, pattern: 2, detailScale: 0.46, dust: 0.14 }, // 2 陶土砂岩 (Armadillo)
-      { albedo: [0.86, 0.68, 0.34], roughness: 0.24, metallic: 0.92, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 1, detailScale: 0.50, dust: 0.05 }, // 3 鎏金古铜 (Buddha)
-      { albedo: [0.56, 0.54, 0.50], roughness: 0.78, metallic: 0.02, ao: 0.86, emissive: [0, 0, 0], emissiveStr: 0, pattern: 2, detailScale: 0.55, dust: 0.18 }, // 4 风化哥特石雕
-      { albedo: [0.54, 0.34, 0.22], roughness: 0.88, metallic: 0.00, ao: 0.84, emissive: [0, 0, 0], emissiveStr: 0, pattern: 2, detailScale: 0.30, dust: 0.24 }, // 5 大峡谷红褐悬崖
-      { albedo: [0.42, 0.38, 0.34], roughness: 0.84, metallic: 0.02, ao: 0.82, emissive: [0, 0, 0], emissiveStr: 0, pattern: 2, detailScale: 0.35, dust: 0.20 }, // 6 海岸玄武礁岩
-      { albedo: [0.22, 0.24, 0.30], roughness: 0.22, metallic: 0.88, ao: 0.90, emissive: [0, 0, 0], emissiveStr: 0, pattern: 1, detailScale: 0.55, dust: 0.04 }, // 7 抛光黑曜钢
+      { albedo: [0.84, 0.81, 0.76], roughness: 0.52, metallic: 0.02, ao: 0.90, emissive: [0, 0, 0], emissiveStr: 0, pattern: 2, detailScale: 0.38, dust: 0.14 }, // 0 卡拉拉温润大理石 (Lucy)
+      { albedo: [0.44, 0.37, 0.26], roughness: 0.36, metallic: 0.82, ao: 0.90, emissive: [0, 0, 0], emissiveStr: 0, pattern: 2, detailScale: 0.42, dust: 0.16 }, // 1 岁蚀古青铜 (Dragon)
+      { albedo: [0.58, 0.46, 0.35], roughness: 0.82, metallic: 0.00, ao: 0.88, emissive: [0, 0, 0], emissiveStr: 0, pattern: 2, detailScale: 0.36, dust: 0.22 }, // 2 暖灰风化砂岩 (Armadillo / 雕像)
+      { albedo: [0.72, 0.56, 0.34], roughness: 0.32, metallic: 0.86, ao: 0.90, emissive: [0, 0, 0], emissiveStr: 0, pattern: 2, detailScale: 0.40, dust: 0.12 }, // 3 暗金古铜 (Buddha)
+      { albedo: [0.50, 0.46, 0.41], roughness: 0.86, metallic: 0.00, ao: 0.86, emissive: [0, 0, 0], emissiveStr: 0, pattern: 2, detailScale: 0.42, dust: 0.26 }, // 4 古神殿风化石雕 (Gothic Statue)
+      { albedo: [0.56, 0.30, 0.19], roughness: 0.90, metallic: 0.00, ao: 0.84, emissive: [0, 0, 0], emissiveStr: 0, pattern: 2, detailScale: 0.22, dust: 0.28 }, // 5 UE5 犹他红岩绝壁 (Coastal Cliff)
+      { albedo: [0.44, 0.34, 0.26], roughness: 0.88, metallic: 0.00, ao: 0.84, emissive: [0, 0, 0], emissiveStr: 0, pattern: 2, detailScale: 0.26, dust: 0.30 }, // 6 峡谷暗褐礁岩地基 (Coast Rocks)
+      { albedo: [0.62, 0.54, 0.46], roughness: 0.72, metallic: 0.04, ao: 0.88, emissive: [0, 0, 0], emissiveStr: 0, pattern: 2, detailScale: 0.38, dust: 0.18 }, // 7 暖陶石灰石 (Lucy 森林变色)
     ];
 
+    // UE5 大峡谷专属暖红岩反光 SH9（模拟红岩峡谷太阳多次反弹 GI，阴影呈温润红棕而非死黑/惨灰！）
+    const CANYON_BOUNCE_SH9 = new Float32Array([
+      0.86, 0.72, 0.58, 0,   0.14, 0.24, 0.38, 0,   0.08, 0.06, 0.04, 0,
+      0.10, 0.06, 0.04, 0,   0.05, 0.03, 0.02, 0,   0.03, 0.03, 0.04, 0,
+      0.04, 0.04, 0.05, 0,   0.07, 0.04, 0.02, 0,   0.03, 0.02, 0.01, 0,
+    ]);
+
     const SCALE_MAP = {
+      'clean': 0,
       '500m': 500_000_000,
       '1b': 1_000_000_000,
       '10b': 10_000_000_000,
@@ -209,30 +219,73 @@
       return () => { s = (s * 1664525 + 1013904223) | 0; return ((s >>> 0) / 4294967296); };
     }
 
-    // 构建三套真实扫描烤机场景布局（完全复用真实 .ftvm，0 合成几何体）
+    // 构建四套真实扫描场景布局（原始写实构图 + 极限混合烤机，全部 0 合成几何体）
     function buildSceneInstances(sceneKey) {
       const rand = makeRng(20261224);
       const out = [];
+      if (sceneKey === 'ue5_canyon_original') {
+        // 忠实致敬 UE5 Valley of the Ancient：狭长蜿蜒红岩绝壁峡谷 + 摄影测量礁岩谷底 + 尽头阳光圣殿雕像门廊（0 随机杂物！）
+        for (let i = 0; i < 12; i += 1) {
+          const z = 24 - i * 24;
+          const bend = Math.sin(i * 0.42) * 14;
+          // 谷底摄影测量天然岩盘（68万面 coast_rocks 走 layer 5 有机岩层纹理，0 人工网格！）
+          for (const ox of [-14, 0, 14]) {
+            out.push({ assetIndex: 6, materialId: 5, x: bend + ox, y: -0.9 + (rand() - 0.5) * 0.4, z, rotY: rand() * Math.PI * 2, scale: 1.05 + rand() * 0.2 });
+          }
+          // 两侧 3 层无缝叠压红岩绝壁（46万面 coastal_cliff 高 4.27m，按 3.6m 层距紧密嵌合，0 悬空缝隙！）
+          for (const side of [-1, 1]) {
+            for (let tier = 0; tier < 3; tier += 1) {
+              const distX = (22 + tier * 6.5 + Math.sin(i * 0.9 + tier) * 2.2) * side;
+              out.push({
+                assetIndex: 5, materialId: 5,
+                x: bend + distX, y: tier * 3.6 - 0.8, z: z + (rand() - 0.5) * 4,
+                rotY: (side > 0 ? -Math.PI * 0.5 : Math.PI * 0.5) + (rand() - 0.5) * 0.16,
+                scale: 1.35 + tier * 0.42,
+              });
+            }
+          }
+        }
+        // 峡谷尽头（Z = -210m）落地红岩巨崖合围
+        for (let k = -2; k <= 2; k += 1) {
+          out.push({ assetIndex: 5, materialId: 5, x: k * 24, y: -0.5, z: -230, rotY: 0, scale: 2.2 });
+          out.push({ assetIndex: 5, materialId: 5, x: k * 24, y: 6.5, z: -236, rotY: 0, scale: 2.6 });
+        }
+        // 峡谷圣殿门廊：成对风化石雕列阵(layer 2 石材) + 沐浴侧逆光的卡拉拉大理石 Lucy 巨像(layer 2) + 岁蚀古铜双龙(layer 6)
+        const portalX = Math.sin(3.5 * 0.42) * 14;
+        for (let i = 0; i < 4; i += 1) {
+          const z = -22 - i * 22;
+          const bx = Math.sin(((24 - z) / 24) * 0.42) * 14;
+          out.push({ assetIndex: 4, materialId: 2, x: bx - 11.5, y: 0.4, z, rotY: Math.PI * 0.45, scale: 1.65 });
+          out.push({ assetIndex: 4, materialId: 2, x: bx + 11.5, y: 0.4, z, rotY: -Math.PI * 0.45, scale: 1.65 });
+        }
+        out.push({ assetIndex: 0, materialId: 2, x: portalX, y: 0.8, z: -96, rotY: 0, scale: 4.2 });
+        out.push({ assetIndex: 1, materialId: 6, x: portalX - 10, y: 0.6, z: -76, rotY: 0.48, scale: 2.1 });
+        out.push({ assetIndex: 1, materialId: 6, x: portalX + 10, y: 0.6, z: -76, rotY: -0.48, scale: 2.1 });
+        out.push({ assetIndex: 3, materialId: 6, x: portalX - 15, y: 0.8, z: -112, rotY: 0.25, scale: 2.8 });
+        out.push({ assetIndex: 2, materialId: 7, x: portalX + 15, y: 0.8, z: -112, rotY: -0.25, scale: 2.8 });
+        const uTris = ASSET_CATALOG.reduce((s, a) => s + a.tris, 0);
+        return { assetIndices: [0, 1, 2, 3, 4, 5, 6], instances: out, uniqueTris: uTris };
+      }
+
       if (sceneKey === 'lucy_forest') {
         // 严格复刻 VictorZakharov/threejs-nanites "Lucy Forest":
-        // 中央广场环状雕塑 + 周边 1x~3x 密林 + 30m 格 3x~8x 巨像 + 90m 格 12x~20x (60~80m) 摩天 Lucy!
+        // 仅选用纯天然石材/砂岩/古铜/暗铁纹理层 (2, 5, 6, 7)，绝无艳橙/科幻青条纹！
+        const lucyMats = [2, 5, 6, 7, 0];
         for (let i = 0; i < 12; i += 1) {
           const ang = (i / 12) * Math.PI * 2;
-          out.push({ assetIndex: 0, materialId: i % 8, position: [Math.cos(ang) * 22, 0, -28 + Math.sin(ang) * 22], rotationY: -ang + Math.PI * 0.5, scale: 1.8 });
+          out.push({ assetIndex: 0, materialId: lucyMats[i % lucyMats.length], x: Math.cos(ang) * 22, y: 0, z: -28 + Math.sin(ang) * 22, rotY: -ang + Math.PI * 0.5, scale: 1.8 });
         }
-        // 广场主尊 4x Lucy
-        out.push({ assetIndex: 0, materialId: 0, position: [0, 0, -28], rotationY: 0, scale: 3.4 });
-        // 600m x 600m 显式 Lucy 森林（约 3,600 尊显式 + Hybrid Continent 扩展至 38B/100B 源面）
+        out.push({ assetIndex: 0, materialId: 0, x: 0, y: 0, z: -28, rotY: 0, scale: 3.4 });
         for (let gz = -22; gz <= 22; gz += 1) {
           for (let gx = -22; gx <= 22; gx += 1) {
             const x = gx * 12 + (rand() - 0.5) * 7.5;
             const z = gz * 12 - 28 + (rand() - 0.5) * 7.5;
             if (Math.hypot(x, z + 28) < 26) continue;
-            if (Math.abs(x) < 6.5 && z > -28 && z < 45) continue; // 保留中央大道
+            if (Math.abs(x) < 6.5 && z > -28 && z < 45) continue;
             let sc = 1.0 + rand() * 1.9;
             if ((Math.abs(gx) % 3 === 0 && Math.abs(gz) % 3 === 0) && rand() < 0.35) sc = 3.2 + rand() * 4.2;
             if ((Math.abs(gx) % 7 === 0 && Math.abs(gz) % 7 === 0) && rand() < 0.30) sc = 9.0 + rand() * 8.0;
-            out.push({ assetIndex: 0, materialId: Math.floor(rand() * 8), position: [x, 0, z], rotationY: rand() * Math.PI * 2, scale: sc });
+            out.push({ assetIndex: 0, materialId: lucyMats[Math.floor(rand() * lucyMats.length)], x, y: 0, z, rotY: rand() * Math.PI * 2, scale: sc });
           }
         }
         return { assetIndices: [0], instances: out, uniqueTris: ASSET_CATALOG[0].tris };
@@ -326,13 +379,13 @@
     const camFwdArr = new Float32Array(3);
 
     const PRESETS = {
-      eye:   { target: [0, 8, -32],  dist: 42,  yaw: 0.12, pitch: 0.16 },
-      close: { target: [-14, 5.5, -24], dist: 8.5, yaw: 0.35, pitch: 0.14 },
-      high:  { target: [0, 0, -60],  dist: 460, yaw: 0.28, pitch: 0.92 },
+      eye:   { target: [10, 9, -76], dist: 62,  yaw: 0.06, pitch: 0.12 },
+      close: { target: [4, 5.5, -76], dist: 9.5, yaw: 0.35, pitch: 0.14 },
+      high:  { target: [0, 0, -90],  dist: 380, yaw: 0.28, pitch: 0.92 },
     };
     let camState = { ...PRESETS.eye };
-    let curSceneKey = params.get('scene') || 'ue5_valley';
-    let curScaleKey = params.get('scale') || '38b';
+    let curSceneKey = params.get('scene') || 'ue5_canyon_original';
+    let curScaleKey = params.get('scale') || (curSceneKey === 'ue5_canyon_original' ? 'clean' : '38b');
     let curMode = params.get('mode') || 'lit';
     let curTsr = params.get('tsr') || 'native';
     let frameGenOn = params.get('fg') === '1';
@@ -385,7 +438,8 @@
       const remap = new Map(built.assetIndices.map((origIdx, localIdx) => [origIdx, localIdx]));
       const remappedInsts = built.instances.map((it) => ({ ...it, assetIndex: remap.get(it.assetIndex) }));
 
-      const impDistByScene = curSceneKey === 'lucy_forest' ? 520 : (curSceneKey === 'dragon_gallery' ? 720 : 960);
+      const isOriginalCanyon = curSceneKey === 'ue5_canyon_original';
+      const impDistByScene = curSceneKey === 'lucy_forest' ? 520 : (curSceneKey === 'dragon_gallery' ? 720 : 1200);
       const res = await createWebGpuVirtualMeshRenderer({
         canvas: gpuCanvas,
         ftvmBuffers: ftvmSubset,
@@ -400,10 +454,12 @@
         csmTimeSlicing: true,
         shadowFilterMode: 'power3',
         csmShadowMapSize: 1024,
-        sunDirection: [0.56, 0.68, 0.42],
-        fogDensity: 0.00045,
+        sunDirection: isOriginalCanyon ? [0.76, 0.36, 0.54] : [0.56, 0.68, 0.42],
+        sunIntensity: isOriginalCanyon ? 3.5 : 3.1,
+        sunColor: isOriginalCanyon ? [1.0, 0.86, 0.68] : [1.0, 0.94, 0.84],
+        fogDensity: isOriginalCanyon ? 0.0011 : 0.00045,
         impostorDist: impDistByScene,
-        targetSourceTris: SCALE_MAP[curScaleKey] || 38_000_000_000,
+        targetSourceTris: SCALE_MAP[curScaleKey] ?? 0,
         tsrMode: curTsr,
         enableFrameGen: frameGenOn,
         onGpuFrameDone: () => pumpOffscreenUncapped(),
@@ -413,14 +469,17 @@
         return;
       }
       vmRenderer = res;
+      if (isOriginalCanyon) vmRenderer.setShCoeffs9(CANYON_BOUNCE_SH9);
       vmRenderer.setViewMode(curMode);
       resetFpsWindow();
-      if (curSceneKey === 'lucy_forest') {
+      if (isOriginalCanyon) {
+        camState = { target: [10, 9, -76], dist: 62, yaw: 0.06, pitch: 0.12 };
+      } else if (curSceneKey === 'lucy_forest') {
         camState = { target: [0, 7, -28], dist: 46, yaw: 0.08, pitch: 0.14 };
       } else if (curSceneKey === 'dragon_gallery') {
         camState = { target: [0, 4.5, -18], dist: 28, yaw: 0.10, pitch: 0.16 };
       } else {
-        camState = { ...PRESETS.eye };
+        camState = { target: [0, 8, -32], dist: 42, yaw: 0.12, pitch: 0.16 };
       }
       loadingEl.style.display = 'none';
     }
@@ -562,17 +621,22 @@
           const realFps = Number(((dReal * 1000) / elapsed).toFixed(1));
           const outFps = Number((((dReal + dFg) * 1000) / elapsed).toFixed(1));
           const frameMs = realFps > 0 ? Number((1000 / realFps).toFixed(2)) : 0;
-          const gpuMs = Number((st.gpuTiming?.totalMs || st.gpuLatencyMs || 0).toFixed(2));
+          // 严格读取真实硬件 timestamp-query (totalGpuMs)，与 3-帧管线延迟 (gpuLatencyMs) 彻底分开标注！
+          const hwGpuMs = Number((st.gpuTiming?.supported && st.gpuTiming?.totalGpuMs > 0 ? st.gpuTiming.totalGpuMs : 0).toFixed(2));
+          const gpuMs = hwGpuMs > 0 ? hwGpuMs : frameMs;
           latestSnap = {
             scene: curSceneKey, scale: curScaleKey,
-            fps: realFps, outputFps: outFps, frameMs, gpuMs,
+            fps: realFps, outputFps: outFps, frameMs, gpuMs, hwGpuMs,
             canvasPx: `${st.outputWidth || gpuCanvas.width}×${st.outputHeight || gpuCanvas.height}`,
             renderPx: `${st.renderWidth || gpuCanvas.width}×${st.renderHeight || gpuCanvas.height}`,
             stats: st,
           };
-          $('st-fps').textContent = frameGenOn ? `真 ${realFps.toFixed(1)} → 输出 ${outFps.toFixed(1)} FPS` : `${realFps.toFixed(1)} FPS · ${frameMs.toFixed(2)}ms`;
-          $('st-gpu').textContent = `${gpuMs.toFixed(2)}ms · ${latestSnap.renderPx}→${latestSnap.canvasPx}`;
-          $('st-src').textContent = `${(st.sourceSceneLod0Tris / 1e9).toFixed(1)}B 源面 · ${(activeUniqueTris / 1e6).toFixed(2)}M 独面`;
+          $('st-fps').textContent = frameGenOn ? `真 ${realFps.toFixed(1)} → 输出 ${outFps.toFixed(1)} FPS` : `${realFps.toFixed(1)} FPS · ${frameMs.toFixed(2)}ms/帧`;
+          $('st-gpu').textContent = hwGpuMs > 0
+            ? `硬件GPU ${hwGpuMs.toFixed(2)}ms · ${latestSnap.renderPx}→${latestSnap.canvasPx}`
+            : `帧均 ${frameMs.toFixed(2)}ms (队延${(st.gpuLatencyMs || 0).toFixed(1)}ms) · ${latestSnap.renderPx}→${latestSnap.canvasPx}`;
+          const srcLabel = st.sourceSceneLod0Tris >= 1e9 ? `${(st.sourceSceneLod0Tris / 1e9).toFixed(1)}B` : `${(st.sourceSceneLod0Tris / 1e6).toFixed(1)}M`;
+          $('st-src').textContent = `${srcLabel} 源面 · ${(activeUniqueTris / 1e6).toFixed(2)}M 独面`;
           $('st-sched').textContent = `HW:${(st.hwVisibleClusters || 0).toLocaleString()} SW:${(st.swRasterClusters || 0).toLocaleString()} Imp:${(st.impostorCount || 0).toLocaleString()}`;
           $('st-cull').textContent = `Chk:${st.visibleChunks || 0}/${st.chunkCount || 0} Inst:${(st.instSurviving || 0).toLocaleString()}`;
           $('st-pool').textContent = `页:${st.streaming?.residentPages || 0}/${st.streaming?.totalPages || 0} 溢:${st.overflowFlags || 0}`;
