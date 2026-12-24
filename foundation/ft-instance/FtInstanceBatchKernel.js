@@ -47,6 +47,7 @@ export function createFtInstanceBatchKernel({
   const hyst = Math.max(0, Math.min(0.25, sanitizeNum(hysteresisRatio, 0.08)));
 
   const matrices = new Float32Array(capacity * 16);
+  const customVec4 = new Float32Array(capacity * 4); // 每实例扩展参数（如 animRow / colorTint / uvRect / phase）
   const centersX = new Float32Array(capacity);
   const centersY = new Float32Array(capacity);
   const centersZ = new Float32Array(capacity);
@@ -106,6 +107,15 @@ export function createFtInstanceBatchKernel({
     const i = Math.trunc(index);
     if (i < 0 || i >= capacity) return false;
     activeFlags[i] = visible ? 1 : 0;
+    return true;
+  }
+
+  function setInstanceCustom4(index, a = 0, b = 0, c = 0, d = 0) {
+    const i = Math.trunc(index);
+    if (i < 0 || i >= capacity) return false;
+    const o = i * 4;
+    customVec4[o] = sanitizeNum(a, 0); customVec4[o + 1] = sanitizeNum(b, 0);
+    customVec4[o + 2] = sanitizeNum(c, 0); customVec4[o + 3] = sanitizeNum(d, 0);
     return true;
   }
 
@@ -179,6 +189,7 @@ export function createFtInstanceBatchKernel({
   return {
     capacity,
     matrices,
+    customVec4,
     centersX,
     centersY,
     centersZ,
@@ -186,10 +197,11 @@ export function createFtInstanceBatchKernel({
     setInstanceTrs,
     setInstanceMatrix16,
     setInstanceVisible,
+    setInstanceCustom4,
     applyOriginShift,
     cull,
     get count() { return count; },
     setCount(n) { count = Math.max(0, Math.min(capacity, Math.trunc(sanitizeNum(n, 0)))); },
-    reset() { count = 0; activeFlags.fill(0); lastLod.fill(255); },
+    reset() { count = 0; activeFlags.fill(0); lastLod.fill(255); customVec4.fill(0); },
   };
 }

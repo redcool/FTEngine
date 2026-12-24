@@ -1,0 +1,659 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.9.6.0 · FT-Instance 全能实战烤机台（CDLOD 地表 Patch + VDM 细节石木 + AnimTexture 群怪 + 3D 实例化特效 + StaticBatch）</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/three.module.js",
+        "@ft/common/": "/@ft-common/"
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #0b111c; color: #e2e8f0;
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+    #hud {
+      position: fixed; top: 12px; left: 12px; width: 448px; max-width: calc(100vw - 24px);
+      max-height: calc(100vh - 24px); overflow-y: auto; padding: 12px 14px; border-radius: 10px;
+      background: rgba(10, 15, 26, 0.92); border: 1px solid rgba(56, 189, 248, 0.48);
+      font-size: 12px; line-height: 1.45; z-index: 20;
+    }
+    #hud.collapsed { width: auto; padding: 8px 12px; }
+    #hud.collapsed .hud-body { display: none; }
+    #hud h1 {
+      margin: 0 0 8px; font-size: 13px; color: #38bdf8;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    }
+    .pill {
+      font-family: ui-monospace, Consolas, monospace; font-size: 10.5px;
+      padding: 2px 7px; border-radius: 999px;
+      background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.5); color: #34d399;
+    }
+    .ctrl-row { display: grid; grid-template-columns: 100px minmax(0, 1fr); align-items: center; gap: 8px; margin-bottom: 6px; }
+    .ctrl-row label { font-size: 11.2px; color: #cbd5e1; font-weight: 600; }
+    select, button {
+      width: 100%; border-radius: 6px; padding: 5px 8px; font-size: 11.2px;
+      border: 1px solid rgba(148, 163, 184, 0.35); background: #0f172a; color: #f8fafc;
+    }
+    button { width: auto; cursor: pointer; }
+    button:hover { background: rgba(56, 189, 248, 0.22); border-color: #38bdf8; }
+    button.active { background: #047857; border-color: #34d399; font-weight: 600; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0; }
+    .stat {
+      background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 6px; padding: 5px 8px;
+    }
+    .stat .k { font-size: 10px; color: #94a3b8; display: block; }
+    .stat .v { font-family: ui-monospace, Consolas, monospace; font-size: 11.3px; color: #f8fafc; font-weight: 600; }
+    .btns { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+    .note {
+      margin-top: 7px; padding: 6px 8px; border-radius: 6px; font-size: 10.6px;
+      background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.35); color: #bae6fd;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="hud">
+    <h1>
+      <span>FT-Instance 全能实战台（地表 / 石木 / AT角色 / 3D特效 / 静态合批）</span>
+      <span style="display:flex;gap:5px;align-items:center;">
+        <span class="pill" id="st-badge">WebGL2</span>
+        <button id="btn-collapse" style="padding:1px 6px;font-size:10px;">收起</button>
+      </span>
+    </h1>
+    <div class="hud-body">
+      <div class="ctrl-row">
+        <label for="sel-preset">压力规模档位</label>
+        <select id="sel-preset">
+          <option value="standard" selected>标准实战（6K 石木 + 600 AT角色 + 2K 3D特效 + 哨站）</option>
+          <option value="heavy">重压战场（14K 石木 + 1800 AT角色 + 5K 3D特效）</option>
+          <option value="extreme">极限烤机（28K 石木 + 4000 AT角色 + 10K 3D特效）</option>
+        </select>
+      </div>
+      <div class="ctrl-row">
+        <label for="sel-mode">观察/排障视效</label>
+        <select id="sel-mode">
+          <option value="0" selected>0 · Lit 写实光照（地表+石木+AT群怪+特效）</option>
+          <option value="1">1 · LOD 层级色带（CDLOD 块级 & 3档网格）</option>
+          <option value="2">2 · 世界法线 / 轮廓检验</option>
+        </select>
+      </div>
+
+      <div class="grid">
+        <div class="stat"><span class="k">1s 真实 FPS / 帧耗时</span><span class="v" id="st-fps">测量中…</span></div>
+        <div class="stat"><span class="k">真实 DrawCall / 三角面</span><span class="v" id="st-dc">-</span></div>
+        <div class="stat"><span class="k">地表 Patch (1 DC)</span><span class="v" id="st-terrain">-</span></div>
+        <div class="stat"><span class="k">石木 VDM (1 DC)</span><span class="v" id="st-vdm">-</span></div>
+        <div class="stat"><span class="k">AT 骨骼角色群 (1 DC)</span><span class="v" id="st-at">-</span></div>
+        <div class="stat"><span class="k">3D 特效 / StaticBatch / PSO</span><span class="v" id="st-vfx">-</span></div>
+      </div>
+
+      <div class="btns">
+        <button id="btn-terrain" class="active">地表Patch: 开</button>
+        <button id="btn-vdm" class="active">细节石木: 开</button>
+        <button id="btn-at" class="active">AT角色群: 开</button>
+        <button id="btn-vfx" class="active">3D特效粒子: 开</button>
+        <button id="btn-static" class="active">StaticBatch哨站: 开</button>
+      </div>
+      <div class="btns">
+        <button id="btn-cam-valley" class="active">战场俯瞰</button>
+        <button id="btn-cam-crowd">AT 群怪近景</button>
+        <button id="btn-cam-outpost">StaticBatch 哨站</button>
+        <button id="btn-orbit">暂停巡航</button>
+      </div>
+
+      <div class="note">
+        飞控操作：鼠标左/右键拖拽原地本地转向 · WASD 沿视线穿模飞行 · EQ 升降 · Shift 加速 / Alt 微速 · 滚轮推进。<br>
+        架构验证：全部 5 类内容由 <b>CDLOD + VDM + AnimTexture + 3D Mesh VFX + 64m 多帧 StaticBatch</b> 协同渲染，总 DrawCall 稳定在 <b>6~12 次</b>！
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import {
+      createFtInstanceBatchKernel,
+      createFtStaticBatchChunkMerger,
+    } from '@ft/common/ft-instance/index.js';
+    import {
+      createWebGl2CdlodTerrain,
+      createWebGl2VdmNatureInstancer,
+    } from '../rendering/terrain/ThreeCdlodTerrainAndVdmRenderer.js';
+    import { createFlyCameraController } from '../world/camera/FlyCameraController.js';
+    import { createOneSecondFpsMeter } from '../profiler/OneSecondFpsMeter.js';
+    import { runPsoMicroDrawWarmup, createProgramRecompileGuard } from '../rendering/pipeline/PsoPrewarmRegistry.js';
+
+    const $ = (id) => document.getElementById(id);
+    const canvas = $('stage');
+    const params = new URLSearchParams(location.search);
+
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x9fb8d4);
+    scene.fog = new THREE.FogExp2(0xc2b097, 0.00052);
+
+    const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.4, 3500);
+    const sunDir = new THREE.Vector3(0.55, 0.62, 0.42).normalize();
+    const sunLight = new THREE.DirectionalLight(0xfff1d6, 2.4);
+    sunLight.position.copy(sunDir).multiplyScalar(300);
+    scene.add(sunLight);
+    scene.add(new THREE.HemisphereLight(0x8ec5ff, 0x5c4632, 0.95));
+
+    function makeRng(seed) {
+      let s = seed | 0;
+      return () => { s = (s * 1664525 + 1013904223) | 0; return ((s >>> 0) / 4294967296); };
+    }
+
+    // 1. CDLOD 1-DC 块实例化地形（2km × 2km，VS 读取高度图）
+    const terrain = createWebGl2CdlodTerrain({
+      THREE, worldSize: 2048, heightSize: 512, heightScale: 110, seed: 20261224,
+      patchGridN: 8, minPatchSize: 16, maxLodLevels: 6, lodRangeMultiplier: 2.5,
+    });
+    scene.add(terrain.mesh);
+
+    // 2. 构建 1-DC GPU AnimTexture 骨骼动画角色群（10 骨骼拟真人形网格 + RGBA Float 骨骼动画纹理 + FtInstanceBatchKernel 视锥/距离裁剪）
+    function buildArticulatedHumanoidGeo() {
+      // 合并头/躯干/左右上臂/左右前臂/左右大腿/左右小腿，每顶点带 boneIdx（0..9）与 localPivot
+      const parts = [
+        // [boneId, w, h, d, ox, oy, oz, r, g, b]
+        [0, 0.46, 0.54, 0.26,  0.00, 1.18, 0.00, 0.24, 0.46, 0.72], // 0 躯干护甲
+        [1, 0.28, 0.28, 0.28,  0.00, 1.62, 0.02, 0.88, 0.74, 0.62], // 1 头部+头盔
+        [2, 0.14, 0.34, 0.14, -0.32, 1.24, 0.00, 0.78, 0.32, 0.24], // 2 左上臂
+        [3, 0.12, 0.32, 0.12, -0.32, 0.92, 0.04, 0.85, 0.72, 0.58], // 3 左前臂
+        [4, 0.14, 0.34, 0.14,  0.32, 1.24, 0.00, 0.78, 0.32, 0.24], // 4 右上臂
+        [5, 0.12, 0.32, 0.12,  0.32, 0.92, 0.04, 0.85, 0.72, 0.58], // 5 右前臂
+        [6, 0.17, 0.46, 0.17, -0.13, 0.68, 0.00, 0.22, 0.26, 0.34], // 6 左大腿
+        [7, 0.14, 0.44, 0.14, -0.13, 0.24, 0.00, 0.18, 0.16, 0.15], // 7 左小腿+靴
+        [8, 0.17, 0.46, 0.17,  0.13, 0.68, 0.00, 0.22, 0.26, 0.34], // 8 右大腿
+        [9, 0.14, 0.44, 0.14,  0.13, 0.24, 0.00, 0.18, 0.16, 0.15], // 9 右小腿+靴
+      ];
+      const pos = [], nrm = [], col = [], bone = [], idx = [];
+      let vOff = 0;
+      for (const [bId, w, h, d, ox, oy, oz, r, g, b] of parts) {
+        const box = new THREE.BoxGeometry(w, h, d);
+        const pa = box.attributes.position.array;
+        const na = box.attributes.normal.array;
+        const ia = box.index.array;
+        const vc = pa.length / 3;
+        for (let i = 0; i < vc; i += 1) {
+          pos.push(pa[i * 3] + ox, pa[i * 3 + 1] + oy, pa[i * 3 + 2] + oz);
+          nrm.push(na[i * 3], na[i * 3 + 1], na[i * 3 + 2]);
+          col.push(r, g, b);
+          bone.push(bId);
+        }
+        for (let k = 0; k < ia.length; k += 1) idx.push(ia[k] + vOff);
+        vOff += vc;
+        box.dispose();
+      }
+      const geo = new THREE.InstancedBufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nrm), 3));
+      geo.setAttribute('aPartColor', new THREE.BufferAttribute(new Float32Array(col), 3));
+      geo.setAttribute('aBoneId', new THREE.BufferAttribute(new Float32Array(bone), 1));
+      geo.setIndex(idx);
+      return geo;
+    }
+
+    // 烘焙 32 帧 × 10 骨 奔跑循环 AnimTexture（RGBA Float，每骨占 3 纹素 = 3×4 仿射矩阵）
+    function bakeAnimTextureHumanoidRun(frames = 32, bones = 10) {
+      const texW = bones * 3;
+      const data = new Float32Array(texW * frames * 4);
+      const writePivotX = (f, b, py, rx, ty = 0, rz = 0) => {
+        const cx = Math.cos(rx), sx = Math.sin(rx);
+        const cz = Math.cos(rz), sz = Math.sin(rz);
+        // R = Rz * Rx
+        const r00 = cz, r01 = -sz * cx, r02 = sz * sx;
+        const r10 = sz, r11 =  cz * cx, r12 = -cz * sx;
+        const r20 = 0,  r21 =  sx,      r22 = cx;
+        const ox = -(r01 * py), oy = py + ty - (r11 * py), oz = -(r21 * py);
+        const base = (f * texW + b * 3) * 4;
+        data[base]     = r00; data[base + 1] = r01; data[base + 2] = r02; data[base + 3] = ox;
+        data[base + 4] = r10; data[base + 5] = r11; data[base + 6] = r12; data[base + 7] = oy;
+        data[base + 8] = r20; data[base + 9] = r21; data[base + 10] = r22; data[base + 11] = oz;
+      };
+      for (let f = 0; f < frames; f += 1) {
+        const ph = (f / frames) * Math.PI * 2;
+        const s = Math.sin(ph), c = Math.cos(ph), bob = Math.abs(s) * 0.11;
+        writePivotX(f, 0, 0.92, 0.14, bob, s * 0.05);        // 躯干前倾+呼吸颠簸
+        writePivotX(f, 1, 1.48, -0.05 + c * 0.06, bob, -s * 0.06); // 头部微摆
+        writePivotX(f, 2, 1.38,  s * 0.82, bob);             // 左臂大摆
+        writePivotX(f, 3, 1.38,  s * 0.82 - 0.35, bob);      // 左前臂弯曲
+        writePivotX(f, 4, 1.38, -s * 0.82, bob);             // 右臂反摆
+        writePivotX(f, 5, 1.38, -s * 0.82 - 0.35, bob);      // 右前臂弯曲
+        writePivotX(f, 6, 0.90, -s * 0.78, bob * 0.4);       // 左大腿迈步
+        writePivotX(f, 7, 0.90, -s * 0.78 + Math.max(0, s) * 0.55, bob * 0.3);
+        writePivotX(f, 8, 0.90,  s * 0.78, bob * 0.4);       // 右大腿迈步
+        writePivotX(f, 9, 0.90,  s * 0.78 + Math.max(0, -s) * 0.55, bob * 0.3);
+      }
+      const tex = new THREE.DataTexture(data, texW, frames, THREE.RGBAFormat, THREE.FloatType);
+      tex.minFilter = THREE.NearestFilter;
+      tex.magFilter = THREE.NearestFilter;
+      tex.generateMipmaps = false;
+      tex.needsUpdate = true;
+      return { tex, frames, bones };
+    }
+
+    const animTexPack = bakeAnimTextureHumanoidRun(32, 10);
+    const atUniforms = {
+      uBoneTex: { value: animTexPack.tex },
+      uTime: { value: 0 },
+      uFrames: { value: animTexPack.frames },
+      uSunDir: { value: sunDir.clone() },
+      uViewMode: { value: 0 },
+    };
+    const atMat = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      uniforms: atUniforms,
+      vertexShader: /* glsl */ `
+        in vec3 aPartColor;
+        in float aBoneId;
+        in vec4 aInstPosYaw;   // xyz=worldPos, w=yaw
+        in vec4 aInstMeta;     // x=scale, y=phase, z=speed, w=hueShift
+        uniform sampler2D uBoneTex;
+        uniform float uTime;
+        uniform float uFrames;
+        out vec3 vNormalW;
+        out vec3 vColor;
+        out float vDist;
+        void main() {
+          int b = clamp(int(round(aBoneId)), 0, 9);
+          float frameF = mod(uTime * aInstMeta.z * 26.0 + aInstMeta.y * uFrames, uFrames);
+          int fRow = clamp(int(floor(frameF)), 0, int(uFrames) - 1);
+          vec4 r0 = texelFetch(uBoneTex, ivec2(b * 3,     fRow), 0);
+          vec4 r1 = texelFetch(uBoneTex, ivec2(b * 3 + 1, fRow), 0);
+          vec4 r2 = texelFetch(uBoneTex, ivec2(b * 3 + 2, fRow), 0);
+          vec4 p4 = vec4(position, 1.0);
+          vec3 lp = vec3(dot(r0, p4), dot(r1, p4), dot(r2, p4)) * aInstMeta.x;
+          vec3 ln = normalize(vec3(dot(r0.xyz, normal), dot(r1.xyz, normal), dot(r2.xyz, normal)));
+          float cy = cos(aInstPosYaw.w), sy = sin(aInstPosYaw.w);
+          vec3 wp = aInstPosYaw.xyz + vec3(lp.x * cy + lp.z * sy, lp.y, -lp.x * sy + lp.z * cy);
+          vNormalW = normalize(vec3(ln.x * cy + ln.z * sy, ln.y, -ln.x * sy + ln.z * cy));
+          vec3 tint = mix(vec3(1.0), vec3(0.85 + 0.3 * sin(aInstMeta.w * 6.28), 0.90, 0.85 + 0.3 * cos(aInstMeta.w * 6.28)), 0.45);
+          vColor = aPartColor * tint;
+          vec4 mv = modelViewMatrix * vec4(wp, 1.0);
+          vDist = -mv.z;
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uSunDir;
+        uniform int uViewMode;
+        in vec3 vNormalW;
+        in vec3 vColor;
+        in float vDist;
+        out vec4 fragColor;
+        void main() {
+          vec3 n = normalize(vNormalW);
+          if (uViewMode == 2) { fragColor = vec4(n * 0.5 + 0.5, 1.0); return; }
+          if (uViewMode == 1) {
+            vec3 lc = vDist < 70.0 ? vec3(0.18, 0.86, 0.45) : (vDist < 180.0 ? vec3(0.96, 0.78, 0.16) : vec3(0.95, 0.28, 0.32));
+            fragColor = vec4(lc * (0.4 + 0.6 * max(dot(n, uSunDir), 0.0)), 1.0); return;
+          }
+          float ndl = max(dot(n, uSunDir), 0.0);
+          vec3 hemi = mix(vec3(0.30, 0.24, 0.18), vec3(0.55, 0.72, 0.95), n.y * 0.5 + 0.5);
+          vec3 col = vColor * (hemi * 0.72 + vec3(1.18, 1.04, 0.86) * ndl * 1.15);
+          float fog = clamp(1.0 - exp(-vDist * 0.00052), 0.0, 0.86);
+          col = mix(col, vec3(0.76, 0.68, 0.58), fog);
+          fragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+
+    // 3. 1-DC 3D 实例化粒子特效（纯 GPU VS 驱动 2K~10K 3D 晶簇火星/弹幕/能量环，单 RT 硬件 Additive Blend 0 闪烁！）
+    const vfxUniforms = { uTime: { value: 0 } };
+    const vfxMat = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      uniforms: vfxUniforms,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      vertexShader: /* glsl */ `
+        in vec4 aVfxOrigin;    // xyz=anchor, w=radius
+        in vec4 aVfxParams;    // x=speed, y=phase, z=scale, w=kind(0=ember,1=tracer,2=crystal)
+        uniform float uTime;
+        out vec3 vCol;
+        void main() {
+          float t = uTime * aVfxParams.x + aVfxParams.y * 6.28318;
+          float ang = t * (aVfxParams.w > 0.5 ? 1.4 : 0.75);
+          float rad = aVfxOrigin.w * (0.45 + 0.55 * fract(aVfxParams.y * 3.17));
+          float lift = fract(t * 0.18 + aVfxParams.y) * 18.0;
+          vec3 center = aVfxOrigin.xyz + vec3(cos(ang) * rad, lift, sin(ang) * rad);
+          float sc = aVfxParams.z * (1.0 - abs(lift / 18.0 - 0.5) * 1.4);
+          float sR = sin(t * 3.0), cR = cos(t * 3.0);
+          vec3 p = position * max(0.08, sc);
+          vec3 rp = vec3(p.x * cR - p.z * sR, p.y, p.x * sR + p.z * cR);
+          vec3 wp = center + rp;
+          vCol = aVfxParams.w < 0.5
+            ? vec3(1.0, 0.48, 0.12)
+            : (aVfxParams.w < 1.5 ? vec3(0.22, 0.85, 1.0) : vec3(0.95, 0.30, 0.88));
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(wp, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        in vec3 vCol;
+        out vec4 fragColor;
+        void main() { fragColor = vec4(vCol * 1.25, 0.88); }
+      `,
+    });
+
+    // 动态构建场景按压力档位
+    const PRESETS = {
+      standard: { vdmCount: 6000,  atCount: 600,  vfxCount: 2000, staticProps: 240 },
+      heavy:    { vdmCount: 14000, atCount: 1800, vfxCount: 5000, staticProps: 400 },
+      extreme:  { vdmCount: 28000, atCount: 4000, vfxCount: 10000, staticProps: 600 },
+    };
+
+    let vdmInstancer = null;
+    let atMesh = null, atKernel = null, atPosYawBuf = null, atMetaBuf = null, atSrcPosYaw = null, atSrcMeta = null, atPosYawAttr = null, atMetaAttr = null;
+    let vfxMesh = null;
+    let staticGroup = null, staticMerger = null, staticChunkMeshes = new Map();
+    const staticMat = new THREE.MeshStandardMaterial({ color: 0xb6a48e, roughness: 0.78, metalness: 0.18 });
+    let curPreset = params.get('preset') || 'standard';
+    let curViewMode = 0;
+    let showTerrain = true, showVdm = true, showAt = true, showVfx = true, showStatic = true;
+    let autoOrbit = params.get('orbit') !== '0';
+    let psoWarmupMs = 0;
+    const recompileGuard = createProgramRecompileGuard({ renderer });
+
+    function teardownDynamic() {
+      if (vdmInstancer) { scene.remove(vdmInstancer.mesh); vdmInstancer.dispose(); vdmInstancer = null; }
+      if (atMesh) { scene.remove(atMesh); atMesh.geometry.dispose(); atMesh = null; atKernel = null; }
+      if (vfxMesh) { scene.remove(vfxMesh); vfxMesh.geometry.dispose(); vfxMesh = null; }
+      if (staticGroup) {
+        scene.remove(staticGroup);
+        for (const m of staticChunkMeshes.values()) m.geometry.dispose();
+        staticChunkMeshes.clear();
+        staticMerger?.clear();
+        staticGroup = null;
+      }
+    }
+
+    function buildPresetScene(presetKey) {
+      teardownDynamic();
+      const cfg = PRESETS[presetKey] || PRESETS.standard;
+      const rand = makeRng(20261224);
+
+      // A. VDM 1-DC 细节自然物（岩石/柱石/树冠/灌木，贴地分布）
+      const vdmList = new Array(cfg.vdmCount);
+      for (let i = 0; i < cfg.vdmCount; i += 1) {
+        const ang = rand() * Math.PI * 2;
+        const rad = 18 + Math.pow(rand(), 0.72) * 580;
+        const x = Math.cos(ang) * rad;
+        const z = Math.sin(ang) * rad;
+        const y = terrain.sampleHeight(x, z);
+        const layer = Math.floor(rand() * 8);
+        const sc = layer >= 5 ? (1.2 + rand() * 2.8) : (0.9 + rand() * 3.8);
+        vdmList[i] = { x, y: y - sc * 0.18, z, rotY: rand() * Math.PI * 2, scale: sc, dispAmp: 0.55 + rand() * 0.45, layer, tint: rand() };
+      }
+      vdmInstancer = createWebGl2VdmNatureInstancer({ THREE, maxInstances: cfg.vdmCount, instances: vdmList, segs: 10, rings: 7, maxDrawDistance: 1200 });
+      vdmInstancer.mesh.visible = showVdm;
+      vdmInstancer.setViewMode(curViewMode);
+      scene.add(vdmInstancer.mesh);
+
+      // B. AnimTexture 1-DC 群怪角色（使用 FtInstanceBatchKernel 实时视锥+距离批裁剪）
+      atKernel = createFtInstanceBatchKernel({ maxInstances: cfg.atCount, lod0Distance: 90, lod1Distance: 220, cullDistance: 520 });
+      atSrcPosYaw = new Float32Array(cfg.atCount * 4);
+      atSrcMeta = new Float32Array(cfg.atCount * 4);
+      atPosYawBuf = new Float32Array(cfg.atCount * 4);
+      atMetaBuf = new Float32Array(cfg.atCount * 4);
+      for (let i = 0; i < cfg.atCount; i += 1) {
+        const ring = 14 + Math.pow(rand(), 0.65) * 185;
+        const ang = rand() * Math.PI * 2;
+        const x = Math.cos(ang) * ring;
+        const z = Math.sin(ang) * ring - 20;
+        const y = terrain.sampleHeight(x, z);
+        const yaw = ang + Math.PI * 0.5;
+        const sc = 1.05 + rand() * 0.45;
+        atKernel.setInstanceTrs(i, x, y + 0.9, z, sc, 1.6);
+        atSrcPosYaw[i * 4] = x; atSrcPosYaw[i * 4 + 1] = y; atSrcPosYaw[i * 4 + 2] = z; atSrcPosYaw[i * 4 + 3] = yaw;
+        atSrcMeta[i * 4] = sc; atSrcMeta[i * 4 + 1] = rand(); atSrcMeta[i * 4 + 2] = 0.85 + rand() * 0.45; atSrcMeta[i * 4 + 3] = rand();
+      }
+      const atGeo = buildArticulatedHumanoidGeo();
+      atPosYawAttr = new THREE.InstancedBufferAttribute(atPosYawBuf, 4);
+      atMetaAttr = new THREE.InstancedBufferAttribute(atMetaBuf, 4);
+      atPosYawAttr.setUsage(THREE.DynamicDrawUsage);
+      atMetaAttr.setUsage(THREE.DynamicDrawUsage);
+      atGeo.setAttribute('aInstPosYaw', atPosYawAttr);
+      atGeo.setAttribute('aInstMeta', atMetaAttr);
+      atGeo.instanceCount = cfg.atCount;
+      atMesh = new THREE.Mesh(atGeo, atMat);
+      atMesh.name = 'FT_Instance_AnimTexture_Crowd';
+      atMesh.frustumCulled = false;
+      atMesh.visible = showAt;
+      scene.add(atMesh);
+
+      // C. 3D 实例化粒子特效（1 DC，纯 GPU VS 驱动 2K~10K 发光晶簇/火星/能量环）
+      const oct = new THREE.OctahedronGeometry(0.24, 0);
+      const vfxGeo = new THREE.InstancedBufferGeometry();
+      vfxGeo.setAttribute('position', oct.attributes.position.clone());
+      vfxGeo.setIndex(oct.index ? oct.index.clone() : null);
+      oct.dispose();
+      const origArr = new Float32Array(cfg.vfxCount * 4);
+      const prmArr = new Float32Array(cfg.vfxCount * 4);
+      for (let i = 0; i < cfg.vfxCount; i += 1) {
+        const cluster = i % 6;
+        const cx = (cluster - 2.5) * 28;
+        const cz = -20 + ((cluster & 1) ? -22 : 18);
+        const cy = terrain.sampleHeight(cx, cz) + 0.5;
+        origArr[i * 4] = cx; origArr[i * 4 + 1] = cy; origArr[i * 4 + 2] = cz; origArr[i * 4 + 3] = 8 + rand() * 26;
+        prmArr[i * 4] = 0.6 + rand() * 1.4; prmArr[i * 4 + 1] = rand(); prmArr[i * 4 + 2] = 0.7 + rand() * 1.4; prmArr[i * 4 + 3] = cluster % 3;
+      }
+      vfxGeo.setAttribute('aVfxOrigin', new THREE.InstancedBufferAttribute(origArr, 4));
+      vfxGeo.setAttribute('aVfxParams', new THREE.InstancedBufferAttribute(prmArr, 4));
+      vfxGeo.instanceCount = cfg.vfxCount;
+      vfxMesh = new THREE.Mesh(vfxGeo, vfxMat);
+      vfxMesh.name = 'FT_Instance_3D_Vfx';
+      vfxMesh.frustumCulled = false;
+      vfxMesh.visible = showVfx;
+      scene.add(vfxMesh);
+
+      // D. FT-StaticBatch 按 64m 空间块多帧静默合批哨站（混合箱子/立柱/路障 3 种异构几何体）
+      staticGroup = new THREE.Group();
+      staticGroup.name = 'FT_StaticBatch_Outpost';
+      staticGroup.visible = showStatic;
+      scene.add(staticGroup);
+      staticMerger = createFtStaticBatchChunkMerger({ chunkSize: 64, cullDistance: 650 });
+      const protoGeos = [
+        new THREE.BoxGeometry(2.2, 2.2, 2.2),
+        new THREE.CylinderGeometry(0.65, 0.85, 6.0, 8),
+        new THREE.BoxGeometry(5.5, 1.4, 0.9),
+      ];
+      for (let i = 0; i < cfg.staticProps; i += 1) {
+        const gx = ((i % 20) - 10) * 14 + (rand() - 0.5) * 4;
+        const gz = Math.floor(i / 20) * 14 - 110 + (rand() - 0.5) * 4;
+        const gy = terrain.sampleHeight(gx, gz);
+        const pg = protoGeos[i % protoGeos.length];
+        staticMerger.addStaticMesh({
+          positions: pg.attributes.position.array,
+          normals: pg.attributes.normal.array,
+          uvs: pg.attributes.uv.array,
+          indices: pg.index.array,
+          x: gx, y: gy + (i % 3 === 1 ? 2.8 : 0.9), z: gz,
+          scale: 0.85 + rand() * 0.55, rotY: rand() * Math.PI * 2,
+          materialKey: 'outpost',
+        });
+      }
+      protoGeos.forEach((g) => g.dispose());
+
+      // 先合 1 块静态哨站入场，确保 32×32 HDR PSO 预热覆盖全部 5 套 Shader，实现运行期严格 0 重编译！
+      const firstChunks = staticMerger.stepMergeBudget({ maxChunksPerFrame: 1, maxBudgetMs: 10 });
+      for (const ch of firstChunks) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(ch.positions, 3));
+        g.setAttribute('normal', new THREE.BufferAttribute(ch.normals, 3));
+        g.setAttribute('uv', new THREE.BufferAttribute(ch.uvs, 2));
+        g.setIndex(new THREE.BufferAttribute(ch.indices, 1));
+        const m = new THREE.Mesh(g, staticMat); m.frustumCulled = false;
+        staticGroup.add(m); staticChunkMeshes.set(ch.key, m);
+      }
+      terrain.update(camera);
+      vdmInstancer.update(camera);
+      const warm = runPsoMicroDrawWarmup({ renderer, scene, camera, THREE, size: 32, includeShadowPass: false });
+      psoWarmupMs = Number(warm.elapsedMs.toFixed(1));
+      recompileGuard.snapshotBaseline();
+    }
+
+    const flyCam = createFlyCameraController({
+      domElement: canvas, windowObj: window, moveSpeed: 48, lookSensitivity: 0.0038, autoOrbit,
+      onUserInteract: () => { autoOrbit = false; $('btn-orbit').textContent = '恢复巡航'; },
+    });
+    const setCam = (name) => {
+      const h0 = terrain.sampleHeight(0, -20);
+      const map = {
+        valley:  { target: [0, h0 + 8, -24],  dist: 76, yaw: 0.18, pitch: 0.32 },
+        crowd:   { target: [0, h0 + 6, -16],  dist: 26, yaw: 0.12, pitch: 0.28 },
+        outpost: { target: [0, terrain.sampleHeight(0, -60) + 6, -60], dist: 58, yaw: -0.25, pitch: 0.30 },
+      };
+      const p = map[name] || map.valley;
+      flyCam.setFromOrbit(p.target, p.dist, p.yaw, p.pitch);
+      for (const [k, id] of [['valley', 'btn-cam-valley'], ['crowd', 'btn-cam-crowd'], ['outpost', 'btn-cam-outpost']]) {
+        $(id).classList.toggle('active', k === name);
+      }
+    };
+    setCam('valley');
+
+    $('sel-preset').value = curPreset;
+    $('sel-preset').addEventListener('change', (e) => { curPreset = e.target.value; buildPresetScene(curPreset); });
+    $('sel-mode').addEventListener('change', (e) => {
+      curViewMode = Number(e.target.value) || 0;
+      terrain.setViewMode(curViewMode);
+      vdmInstancer?.setViewMode(curViewMode);
+      atUniforms.uViewMode.value = curViewMode;
+    });
+    $('btn-collapse').addEventListener('click', () => {
+      $('hud').classList.toggle('collapsed');
+      $('btn-collapse').textContent = $('hud').classList.contains('collapsed') ? '展开' : '收起';
+    });
+    const bindToggle = (id, label, getter, setter) => {
+      $(id).addEventListener('click', () => {
+        const next = !getter(); setter(next);
+        $(id).classList.toggle('active', next);
+        $(id).textContent = `${label}: ${next ? '开' : '关'}`;
+      });
+    };
+    bindToggle('btn-terrain', '地表Patch', () => showTerrain, (v) => { showTerrain = v; terrain.mesh.visible = v; });
+    bindToggle('btn-vdm', '细节石木', () => showVdm, (v) => { showVdm = v; if (vdmInstancer) vdmInstancer.mesh.visible = v; });
+    bindToggle('btn-at', 'AT角色群', () => showAt, (v) => { showAt = v; if (atMesh) atMesh.visible = v; });
+    bindToggle('btn-vfx', '3D特效粒子', () => showVfx, (v) => { showVfx = v; if (vfxMesh) vfxMesh.visible = v; });
+    bindToggle('btn-static', 'StaticBatch哨站', () => showStatic, (v) => { showStatic = v; if (staticGroup) staticGroup.visible = v; });
+    $('btn-cam-valley').addEventListener('click', () => { autoOrbit = false; flyCam.setAutoOrbit(false); $('btn-orbit').textContent = '恢复巡航'; setCam('valley'); });
+    $('btn-cam-crowd').addEventListener('click', () => { autoOrbit = false; flyCam.setAutoOrbit(false); $('btn-orbit').textContent = '恢复巡航'; setCam('crowd'); });
+    $('btn-cam-outpost').addEventListener('click', () => { autoOrbit = false; flyCam.setAutoOrbit(false); $('btn-orbit').textContent = '恢复巡航'; setCam('outpost'); });
+    $('btn-orbit').addEventListener('click', () => { autoOrbit = !autoOrbit; flyCam.setAutoOrbit(autoOrbit); $('btn-orbit').textContent = autoOrbit ? '暂停巡航' : '恢复巡航'; });
+
+    window.addEventListener('resize', () => {
+      renderer.setSize(window.innerWidth, window.innerHeight, false);
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+    });
+
+    buildPresetScene(curPreset);
+
+    const fpsMeter = createOneSecondFpsMeter({ windowMs: 1000 });
+    const vpScratch = new THREE.Matrix4();
+    let prevT = performance.now();
+    let simTime = 0;
+    let latestSnap = { fps: 0, drawCalls: 0, triangles: 0, terrainPatches: 0, vdmVisible: 0, atVisible: 0, vfxCount: 0, staticChunks: 0, psoWarmupMs: 0, recompileDelta: 0 };
+
+    function loop(now) {
+      const dt = Math.min(0.05, Math.max(0.0001, (now - prevT) * 0.001));
+      prevT = now;
+      simTime += dt;
+      flyCam.update(dt, camera);
+      camera.updateMatrixWorld();
+      vpScratch.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+
+      const tStats = showTerrain ? terrain.update(camera) : { patchCount: 0, triCount: 0 };
+      const vStats = (showVdm && vdmInstancer) ? vdmInstancer.update(camera) : { visibleCount: 0, totalCount: 0, triCount: 0 };
+
+      // AT 骨骼角色群：FtInstanceBatchKernel 零 GC 视锥裁剪 + 紧致打包进 GPU 实例缓冲
+      let atVis = 0;
+      if (showAt && atKernel && atMesh) {
+        atUniforms.uTime.value = simTime;
+        const c = atKernel.cull(vpScratch.elements, camera.position.x, camera.position.y, camera.position.z, { enableFrustum: true, singleBucket: true });
+        atVis = c.lodCounts[0];
+        const list = c.lodLists[0];
+        for (let i = 0; i < atVis; i += 1) {
+          const src = list[i] * 4, dst = i * 4;
+          atPosYawBuf[dst] = atSrcPosYaw[src]; atPosYawBuf[dst + 1] = atSrcPosYaw[src + 1]; atPosYawBuf[dst + 2] = atSrcPosYaw[src + 2]; atPosYawBuf[dst + 3] = atSrcPosYaw[src + 3];
+          atMetaBuf[dst] = atSrcMeta[src]; atMetaBuf[dst + 1] = atSrcMeta[src + 1]; atMetaBuf[dst + 2] = atSrcMeta[src + 2]; atMetaBuf[dst + 3] = atSrcMeta[src + 3];
+        }
+        atMesh.geometry.instanceCount = atVis;
+        if (atVis > 0) { atPosYawAttr.needsUpdate = true; atMetaAttr.needsUpdate = true; }
+      }
+
+      if (showVfx) vfxUniforms.uTime.value = simTime;
+
+      // FT-StaticBatch 多帧分片静默合批（每帧最多合 3 块 / 2ms）+ 块级视锥剔除
+      let stVis = 0, stTotal = 0;
+      if (staticMerger && staticGroup) {
+        const built = staticMerger.stepMergeBudget({ maxChunksPerFrame: 3, maxBudgetMs: 2.0 });
+        for (let i = 0; i < built.length; i += 1) {
+          const ch = built[i];
+          const g = new THREE.BufferGeometry();
+          g.setAttribute('position', new THREE.BufferAttribute(ch.positions, 3));
+          g.setAttribute('normal', new THREE.BufferAttribute(ch.normals, 3));
+          g.setAttribute('uv', new THREE.BufferAttribute(ch.uvs, 2));
+          g.setIndex(new THREE.BufferAttribute(ch.indices, 1));
+          const m = new THREE.Mesh(g, staticMat);
+          m.frustumCulled = false;
+          staticGroup.add(m);
+          staticChunkMeshes.set(ch.key, m);
+        }
+        const cs = staticMerger.cullMergedChunks(vpScratch.elements, camera.position.x, camera.position.y, camera.position.z);
+        stVis = cs.visibleChunks; stTotal = cs.totalChunks;
+        for (const ch of staticMerger.getMergedChunks()) {
+          const m = staticChunkMeshes.get(ch.key);
+          if (m) m.visible = ch.visible;
+        }
+      }
+
+      renderer.render(scene, camera);
+      const rep = fpsMeter.tick(now, 0);
+      if (rep) {
+        const dc = renderer.info.render.calls;
+        const tris = renderer.info.render.triangles;
+        const guard = recompileGuard.checkStability('runtime');
+        const avgMs = rep.frameMs?.avg ?? (rep.fps > 0 ? 1000 / rep.fps : 0);
+        latestSnap = {
+          preset: curPreset, fps: rep.fps, frameMs: Number(avgMs.toFixed(2)), drawCalls: dc, triangles: tris,
+          terrainPatches: tStats.patchCount, vdmVisible: vStats.visibleCount, atVisible: atVis,
+          vfxCount: showVfx ? (vfxMesh?.geometry?.instanceCount || 0) : 0,
+          staticChunks: stVis, staticTotalChunks: stTotal, psoWarmupMs, recompileDelta: guard.recompileDelta,
+        };
+        $('st-fps').textContent = `${rep.fps.toFixed(1)} FPS · ${avgMs.toFixed(2)}ms`;
+        $('st-dc').textContent = `DC: ${dc} · ${(tris / 1000).toFixed(1)}K tris`;
+        $('st-terrain').textContent = `${tStats.patchCount} 块 · ${(tStats.triCount / 1000).toFixed(1)}K 面`;
+        $('st-vdm').textContent = `${vStats.visibleCount}/${vStats.totalCount} 实例`;
+        $('st-at').textContent = `${atVis}/${atKernel?.count || 0} 活角色`;
+        $('st-vfx').textContent = `VFX:${latestSnap.vfxCount} 静块:${stVis}/${stTotal} PSO:${psoWarmupMs}ms (重编+${guard.recompileDelta})`;
+      }
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+
+    window.__FT_INSTANCE_SHOWCASE_API__ = {
+      setPreset(k) { curPreset = k; $('sel-preset').value = k; buildPresetScene(k); },
+      setViewMode(m) { curViewMode = m; $('sel-mode').value = String(m); terrain.setViewMode(m); vdmInstancer?.setViewMode(m); atUniforms.uViewMode.value = m; },
+      setCameraPreset(name) { autoOrbit = false; flyCam.setAutoOrbit(false); setCam(name); },
+      getSnapshot: () => latestSnap,
+    };
+  </script>
+</body>
+</html>

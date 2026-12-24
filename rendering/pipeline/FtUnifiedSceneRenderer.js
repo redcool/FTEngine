@@ -165,30 +165,29 @@ export async function createFtUnifiedSceneRenderer({
     return spatialCuller;
   }
 
-  function setHiZEnabled(flag) {
-    curHiZEnabled = Boolean(flag);
-    webgpuVm?.setHiZEnabled(curHiZEnabled);
-  }
-  function setCsmEnabled(flag) { webgpuVm?.setCsmEnabled(Boolean(flag)); }
-  function setCsmTimeSlicing(flag) { webgpuVm?.setCsmTimeSlicing(Boolean(flag)); }
-  function setShadowFilterMode(mode) { webgpuVm?.setShadowFilterMode(mode); }
-  function setSunDirection(x, y, z) { webgpuVm?.setSunDirection(x, y, z); }
-  function setTsrMode(mode) { webgpuVm?.setTsrMode?.(mode); }
-  function setFrameGenEnabled(flag) { webgpuVm?.setFrameGenEnabled?.(Boolean(flag)); }
-  function setPassEnabled(name, flag) { return webgpuVm?.setPassEnabled?.(name, Boolean(flag)) ?? false; }
-  function getPassSummary() { return webgpuVm?.getPassSummary?.() || []; }
-  function getMaterialRegistry() { return webgpuVm?.getMaterialRegistry?.() || null; }
-  function getStreamingStats() { return webgpuVm?.getStreamingStats?.() || null; }
-
-  function setXRayMode(mode) {
-    webgpuVm?.setViewMode(mode);
-    xrayCtrl?.setMode(mode);
-  }
-
-  function setErrorThresholdPx(px) {
-    webgpuVm?.setErrorThresholdPx(px);
-    wglDispatcher?.setErrorThresholdPx?.(px);
-  }
+  const setHiZEnabled = (f) => { curHiZEnabled = Boolean(f); webgpuVm?.setHiZEnabled(curHiZEnabled); };
+  const setCsmEnabled = (f) => webgpuVm?.setCsmEnabled(Boolean(f));
+  const setCsmTimeSlicing = (f) => webgpuVm?.setCsmTimeSlicing(Boolean(f));
+  const setShadowFilterMode = (m) => webgpuVm?.setShadowFilterMode(m);
+  const setSunDirection = (x, y, z) => webgpuVm?.setSunDirection(x, y, z);
+  const setTsrMode = (m) => webgpuVm?.setTsrMode?.(m);
+  const setFrameGenEnabled = (f) => webgpuVm?.setFrameGenEnabled?.(Boolean(f));
+  const setGtaoEnabled = (f) => webgpuVm?.setGtaoEnabled?.(Boolean(f));
+  const setDynamicLights = (l) => webgpuVm?.setDynamicLights?.(l) ?? 0;
+  const setWaterConfig = (p) => webgpuVm?.setWaterConfig?.(p);
+  const setWaterEnabled = (f) => webgpuVm?.setWaterEnabled?.(Boolean(f));
+  const setAutoDrsEnabled = (f) => webgpuVm?.setAutoDrsEnabled?.(Boolean(f));
+  const spawnInstance = (s) => webgpuVm?.spawnInstance?.(s) ?? -1;
+  const despawnInstance = (s) => webgpuVm?.despawnInstance?.(s) ?? false;
+  const updateInstanceTransform = (s, p) => webgpuVm?.updateInstanceTransform?.(s, p) ?? false;
+  const pickAtPixel = (px, py) => webgpuVm?.pickAtPixel?.(px, py) ?? Promise.resolve({ hit: false });
+  const pickAtNormalizedUv = (u, v) => webgpuVm?.pickAtNormalizedUv?.(u, v) ?? Promise.resolve({ hit: false });
+  const setPassEnabled = (n, f) => webgpuVm?.setPassEnabled?.(n, Boolean(f)) ?? false;
+  const getPassSummary = () => webgpuVm?.getPassSummary?.() || [];
+  const getMaterialRegistry = () => webgpuVm?.getMaterialRegistry?.() || null;
+  const getStreamingStats = () => webgpuVm?.getStreamingStats?.() || null;
+  const setXRayMode = (m) => { webgpuVm?.setViewMode(m); xrayCtrl?.setMode(m); };
+  const setErrorThresholdPx = (px) => { webgpuVm?.setErrorThresholdPx(px); wglDispatcher?.setErrorThresholdPx?.(px); };
 
   function applyOriginShift(dx, dy, dz) {
     if (disposed) return;
@@ -275,35 +274,11 @@ export async function createFtUnifiedSceneRenderer({
   }
 
   return {
-    spatialIndex,
-    getCuller: () => spatialCuller,
-    switchCuller,
-    fpsMeter,
-    webgpuVm,
-    wglDispatcher,
-    xrayCtrl,
-    cpuOccluder,
-    registerStaticChunk,
-    setOccluderBoxes,
-    setInstances,
-    setHiZEnabled,
-    setCsmEnabled,
-    setCsmTimeSlicing,
-    setShadowFilterMode,
-    setSunDirection,
-    setTsrMode,
-    setFrameGenEnabled,
-    setPassEnabled,
-    getPassSummary,
-    getMaterialRegistry,
-    getStreamingStats,
-    setXRayMode,
-    setErrorThresholdPx,
-    applyOriginShift,
-    update,
-    getStats,
-    dispose,
-    get activeBackend() { return activeBackend; },
-    get isDisposed() { return disposed; },
+    spatialIndex, getCuller: () => spatialCuller, switchCuller, fpsMeter, webgpuVm, wglDispatcher, xrayCtrl, cpuOccluder,
+    registerStaticChunk, setOccluderBoxes, setInstances, setHiZEnabled, setCsmEnabled, setCsmTimeSlicing, setShadowFilterMode,
+    setSunDirection, setTsrMode, setFrameGenEnabled, setGtaoEnabled, setDynamicLights, setWaterConfig, setWaterEnabled, setAutoDrsEnabled,
+    spawnInstance, despawnInstance, updateInstanceTransform, pickAtPixel, pickAtNormalizedUv, setPassEnabled, getPassSummary,
+    getMaterialRegistry, getStreamingStats, setXRayMode, setErrorThresholdPx, applyOriginShift, update, getStats, dispose,
+    get activeBackend() { return activeBackend; }, get isDisposed() { return disposed; },
   };
 }

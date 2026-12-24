@@ -1,7 +1,11 @@
 // SceneRenderTrackDispatcher.js — L3 统一三轨网格渲染调度器（FTEngine v0.8.1.0 · <=220L）。
 // FTEngine 统一入口，底层按平台能力或手动下拉无缝切换 virtual_mesh(@ft/common/virtual-mesh) / ft_instance(@ft/common/ft-instance) / single_object。
 
-import { createThreeFtInstanceRenderer } from '@ft/common/ft-instance/index.js';
+import {
+  createThreeFtInstanceRenderer,
+  createThreeStaticBatchRenderer,
+  extractFrustumPlanesInto,
+} from '@ft/common/ft-instance/index.js';
 import { createThreeVirtualMeshRenderer } from '@ft/common/virtual-mesh/index.js';
 import { detectGpuDrivenBackendCapabilities } from '../meshlet/GpuDrivenShadersAndTSL.js';
 
@@ -10,6 +14,7 @@ export const SCENE_RENDER_TRACKS = Object.freeze({
   VIRTUAL_MESH: 'ft_nanite',
   FT_NANITE: 'ft_nanite',
   FT_INSTANCE: 'ft_instance',
+  FT_STATIC_BATCH: 'ft_static_batch',
   SINGLE_OBJECT: 'single_object',
 });
 
@@ -24,30 +29,16 @@ export function resolveAutoRenderTrack({
   const caps = detectGpuDrivenBackendCapabilities(env);
   const webgpuReady = Boolean(caps.webgpuAvailable || caps.recommendedBackend === 'webgpu');
 
-  if (pref === SCENE_RENDER_TRACKS.SINGLE_OBJECT) {
-    return { track: SCENE_RENDER_TRACKS.SINGLE_OBJECT, reason: 'explicit_single_object', webgpuReady };
-  }
-  if (pref === SCENE_RENDER_TRACKS.FT_INSTANCE) {
-    return { track: SCENE_RENDER_TRACKS.FT_INSTANCE, reason: 'explicit_ft_instance', webgpuReady };
-  }
+  if (pref === SCENE_RENDER_TRACKS.SINGLE_OBJECT) return { track: SCENE_RENDER_TRACKS.SINGLE_OBJECT, reason: 'explicit_single_object', webgpuReady };
+  if (pref === SCENE_RENDER_TRACKS.FT_STATIC_BATCH) return { track: SCENE_RENDER_TRACKS.FT_STATIC_BATCH, reason: 'explicit_ft_static_batch', webgpuReady };
+  if (pref === SCENE_RENDER_TRACKS.FT_INSTANCE) return { track: SCENE_RENDER_TRACKS.FT_INSTANCE, reason: 'explicit_ft_instance', webgpuReady };
   if (pref === SCENE_RENDER_TRACKS.FT_NANITE || pref === 'virtual_mesh') {
-    if (hasNaniteAsset) {
-      return {
-        track: SCENE_RENDER_TRACKS.FT_NANITE,
-        reason: webgpuReady ? 'explicit_ft_nanite_webgpu' : 'explicit_ft_nanite_webgl2_compat',
-        webgpuReady,
-      };
-    }
-    return { track: SCENE_RENDER_TRACKS.FT_INSTANCE, reason: 'nanite_asset_missing_fallback_ft_instance', webgpuReady };
+    return hasNaniteAsset
+      ? { track: SCENE_RENDER_TRACKS.FT_NANITE, reason: webgpuReady ? 'explicit_ft_nanite_webgpu' : 'explicit_ft_nanite_webgl2_compat', webgpuReady }
+      : { track: SCENE_RENDER_TRACKS.FT_INSTANCE, reason: 'nanite_asset_missing_fallback_ft_instance', webgpuReady };
   }
-
-  // AUTO 自动分级策略：WebGPU + Nanite 资产 -> ft_nanite；多实例(>=2) -> ft_instance；单物体 -> single_object
-  if (webgpuReady && hasNaniteAsset) {
-    return { track: SCENE_RENDER_TRACKS.FT_NANITE, reason: 'auto_webgpu_nanite', webgpuReady };
-  }
-  if (Number(instanceCount) >= 2) {
-    return { track: SCENE_RENDER_TRACKS.FT_INSTANCE, reason: 'auto_ft_instance', webgpuReady };
-  }
+  if (webgpuReady && hasNaniteAsset) return { track: SCENE_RENDER_TRACKS.FT_NANITE, reason: 'auto_webgpu_nanite', webgpuReady };
+  if (Number(instanceCount) >= 2) return { track: SCENE_RENDER_TRACKS.FT_INSTANCE, reason: 'auto_ft_instance', webgpuReady };
   return { track: SCENE_RENDER_TRACKS.SINGLE_OBJECT, reason: 'auto_single_object', webgpuReady };
 }
 
@@ -85,11 +76,11 @@ export function createSceneRenderTrackDispatcher({
 
   let activeTrack = SCENE_RENDER_TRACKS.FT_INSTANCE;
   let requestedTrack = preferredTrack;
-  let singleGroup = null;
-  let singleMeshes = [];
-  let ftInstanceAdapter = null;
-  let ownedNaniteAdapter = null;
+  let singleGroup = null, singleMeshes = [];
+  let staticBatchAdapter = null, ftInstanceAdapter = null, ownedNaniteAdapter = null;
   let disposed = false;
+  const vpMatScratch = typeof THREE.Matrix4 === 'function' ? new THREE.Matrix4() : null;
+  const frustumScratch = new Float32Array(24);
 
   const instanceData = []; // { x, y, z, scale, radius }
 
@@ -117,6 +108,7 @@ export function createSceneRenderTrackDispatcher({
     if (ftInstanceAdapter) ftInstanceAdapter.applyOriginShift(sx, sy, sz);
     if (ownedNaniteAdapter) ownedNaniteAdapter.applyOriginShift(sx, sy, sz);
     if (vmBackend) vmBackend.applyOriginShift?.(sx, sy, sz);
+    if (staticBatchAdapter) staticBatchAdapter.applyOriginShift(sx, sy, sz);
     for (let i = 0; i < singleMeshes.length; i += 1) {
       singleMeshes[i].position.x += sx; singleMeshes[i].position.y += sy; singleMeshes[i].position.z += sz;
     }
@@ -133,9 +125,9 @@ export function createSceneRenderTrackDispatcher({
     }
     if (singleGroup) {
       if (singleGroup.parent) singleGroup.parent.remove(singleGroup);
-      singleMeshes.length = 0;
-      singleGroup = null;
+      singleMeshes.length = 0; singleGroup = null;
     }
+    if (staticBatchAdapter) { staticBatchAdapter.dispose(); staticBatchAdapter = null; }
     vmBackend?.setVisible?.(false);
   }
 
@@ -190,6 +182,12 @@ export function createSceneRenderTrackDispatcher({
       return;
     }
 
+    if (activeTrack === SCENE_RENDER_TRACKS.FT_STATIC_BATCH) {
+      staticBatchAdapter = createThreeStaticBatchRenderer({ THREE, scene, geometry: geometries[0], material: singleMaterial || materials[0], chunkSize: 64, cullDistance });
+      staticBatchAdapter.setInstances(instanceData);
+      return;
+    }
+
     singleGroup = new THREE.Group();
     singleGroup.name = 'FT_SingleObjectTrack';
     const baseGeo = geometries[0];
@@ -223,13 +221,30 @@ export function createSceneRenderTrackDispatcher({
       const stats = ftInstanceAdapter.update(camera, opts);
       return { track: activeTrack, ...(stats || {}) };
     }
-    return {
-      track: activeTrack,
-      totalActive: singleMeshes.length,
-      visibleTotal: singleMeshes.length,
-      culledCount: 0,
-      lodCounts: [singleMeshes.length, 0, 0],
-    };
+    if (activeTrack === SCENE_RENDER_TRACKS.FT_STATIC_BATCH && staticBatchAdapter) {
+      const cStat = staticBatchAdapter.update(camera, opts);
+      return { track: activeTrack, totalActive: instanceData.length, visibleTotal: cStat?.visibleChunks || 0, culledCount: cStat?.culledChunks || 0, pendingChunks: cStat?.pendingChunks || 0, lodCounts: [cStat?.visibleChunks || 0, 0, 0] };
+    }
+    // SingleObject 轨真实 6 平面视锥 + 距离裁剪
+    let visCount = 0, vp16 = null;
+    if (vpMatScratch && camera?.projectionMatrix && camera?.matrixWorldInverse) {
+      camera.updateMatrixWorld?.(); vpMatScratch.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      vp16 = vpMatScratch.elements; extractFrustumPlanesInto(vp16, frustumScratch);
+    }
+    const cx = camera?.position?.x || 0, cy = camera?.position?.y || 0, cz = camera?.position?.z || 0;
+    for (let i = 0; i < singleMeshes.length; i += 1) {
+      const m = singleMeshes[i], d = instanceData[i], r = (d?.radius || 1) * (d?.scale || 1);
+      const dx = m.position.x - cx, dy = m.position.y - cy, dz = m.position.z - cz;
+      let vis = (dx * dx + dy * dy + dz * dz) <= (cullDistance + r) * (cullDistance + r);
+      if (vis && vp16) {
+        for (let p = 0; p < 6; p += 1) {
+          const o = p * 4;
+          if (frustumScratch[o] * m.position.x + frustumScratch[o + 1] * m.position.y + frustumScratch[o + 2] * m.position.z + frustumScratch[o + 3] < -r) { vis = false; break; }
+        }
+      }
+      m.visible = vis; if (vis) visCount += 1;
+    }
+    return { track: activeTrack, totalActive: singleMeshes.length, visibleTotal: visCount, culledCount: Math.max(0, singleMeshes.length - visCount), lodCounts: [visCount, 0, 0] };
   }
 
   function dispose() {
@@ -240,13 +255,7 @@ export function createSceneRenderTrackDispatcher({
   }
 
   return {
-    get activeTrack() { return activeTrack; },
-    get requestedTrack() { return requestedTrack; },
-    get instanceCount() { return instanceData.length; },
-    setInstances,
-    applyOriginShift,
-    setTrack,
-    update,
-    dispose,
+    get activeTrack() { return activeTrack; }, get requestedTrack() { return requestedTrack; }, get instanceCount() { return instanceData.length; },
+    setInstances, applyOriginShift, setTrack, update, dispose,
   };
 }

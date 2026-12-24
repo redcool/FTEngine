@@ -2,6 +2,7 @@
 // 零跨模块 import、稳态零 GC 矩阵打包、支持 1 档或 3 档 LOD InstancedMesh 挂载与 4 轮 +0/+0 释放。
 
 import { createFtInstanceBatchKernel } from './FtInstanceBatchKernel.js';
+import { createFtStaticBatchChunkMerger } from './FtStaticBatchChunkMerger.js';
 
 function packVisibleMatrices(srcMatrices, visibleIndices, visibleCount, dstArray) {
   for (let slot = 0; slot < visibleCount; slot += 1) {
@@ -119,4 +120,69 @@ export function createThreeFtInstanceRenderer({
     getLastStats: () => lastCull,
     dispose,
   };
+}
+
+/** 挂载按 64m 空间块多帧静默合批的 FT-StaticBatch 渲染器到 Three.js 场景（零卡顿分帧合并 + 块级视锥裁剪 + 4轮 +0/+0）。 */
+export function createThreeStaticBatchRenderer({ THREE, scene = null, geometry, material, chunkSize = 64, cullDistance = 420, name = 'FT_StaticBatchTrack' } = {}) {
+  const group = new THREE.Group();
+  group.name = name;
+  const merger = createFtStaticBatchChunkMerger({ chunkSize, cullDistance });
+  const chunkMeshes = new Map();
+  const vpMat = typeof THREE.Matrix4 === 'function' ? new THREE.Matrix4() : null;
+  if (scene) scene.add(group);
+  let disposed = false;
+
+  function setInstances(list = []) {
+    if (disposed) return;
+    for (const m of chunkMeshes.values()) { group.remove(m); m.geometry?.dispose?.(); }
+    chunkMeshes.clear(); merger.clear();
+    const posArr = geometry?.attributes?.position?.array;
+    const nrmArr = geometry?.attributes?.normal?.array || null;
+    const uvArr = geometry?.attributes?.uv?.array || null;
+    const idxArr = geometry?.index?.array || null;
+    if (!posArr) return;
+    for (let i = 0; i < list.length; i += 1) {
+      const d = list[i];
+      merger.addStaticMesh({ positions: posArr, normals: nrmArr, uvs: uvArr, indices: idxArr, matrix16: d.matrix16, x: d.x, y: d.y, z: d.z, scale: d.scale, rotY: d.rotY, materialKey: '0' });
+    }
+  }
+
+  function update(camera, opts = {}) {
+    if (disposed) return null;
+    const built = merger.stepMergeBudget({ maxChunksPerFrame: opts.maxChunksPerFrame ?? 4, maxBudgetMs: opts.maxMergeBudgetMs ?? 2.5 });
+    for (let i = 0; i < built.length; i += 1) {
+      const ch = built[i];
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(ch.positions, 3));
+      g.setAttribute('normal', new THREE.BufferAttribute(ch.normals, 3));
+      g.setAttribute('uv', new THREE.BufferAttribute(ch.uvs, 2));
+      g.setIndex(new THREE.BufferAttribute(ch.indices, 1));
+      const mesh = new THREE.Mesh(g, material);
+      mesh.name = `${name}_${ch.key}`; mesh.frustumCulled = false;
+      group.add(mesh); chunkMeshes.set(ch.key, mesh);
+    }
+    let vp16 = null;
+    if (vpMat && camera?.projectionMatrix && camera?.matrixWorldInverse) {
+      camera.updateMatrixWorld?.(); vpMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); vp16 = vpMat.elements;
+    }
+    const cStat = merger.cullMergedChunks(vp16, camera?.position?.x || 0, camera?.position?.y || 0, camera?.position?.z || 0);
+    for (const ch of merger.getMergedChunks()) { const m = chunkMeshes.get(ch.key); if (m) m.visible = ch.visible; }
+    return { ...cStat, pendingChunks: merger.getStats().pendingChunks };
+  }
+
+  function applyOriginShift(dx, dy, dz) {
+    if (disposed) return;
+    merger.applyOriginShift(dx, dy, dz);
+    group.position.x += Number(dx) || 0; group.position.y += Number(dy) || 0; group.position.z += Number(dz) || 0;
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    if (group.parent) group.parent.remove(group);
+    for (const m of chunkMeshes.values()) m.geometry?.dispose?.();
+    chunkMeshes.clear(); merger.clear();
+  }
+
+  return { group, merger, setInstances, update, applyOriginShift, dispose };
 }

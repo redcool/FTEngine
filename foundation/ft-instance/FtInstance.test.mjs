@@ -12,6 +12,7 @@ import {
   buildBaseDisplacementSphere,
   bakeProceduralVdmArray,
   createVdmInstanceCuller,
+  createFtStaticBatchChunkMerger,
 } from './index.js';
 
 test('FtInstanceBatchKernel: 100,000 实例设置、视锥+3档LOD滞回裁剪与 ±100m 原点漂移', () => {
@@ -190,4 +191,40 @@ test('VdmDisplacementCatalog: 8 类 3D 矢量置换烘焙、配对法线与膨�
   const c2 = culler.cull(vp2, 100, 15, -30);
   assert.equal(c2.visibleCount, 1);
   assert.ok(Math.abs(c2.outPosRot[0] - 100) < 1e-4);
+});
+
+test('FtStaticBatchChunkMerger: 64m 空间分块多帧静默合批、视锥裁剪、原点漂移与 CustomVec4 实例属性', () => {
+  const kernel = createFtInstanceBatchKernel({ maxInstances: 16 });
+  kernel.setInstanceTrs(0, 1, 2, 3, 1, 1);
+  kernel.setInstanceCustom4(0, 12.5, 0.75, 0.5, 1.0);
+  assert.deepEqual(Array.from(kernel.customVec4.subarray(0, 4)), [12.5, 0.75, 0.5, 1.0]);
+
+  const merger = createFtStaticBatchChunkMerger({ chunkSize: 64, cullDistance: 300 });
+  const triPos = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+  const triIdx = new Uint16Array([0, 1, 2]);
+  // 投递分布在 3 个不同 64m 块内的 6 个静止异构网格
+  merger.addStaticMesh({ positions: triPos, indices: triIdx, x: 5, y: 0, z: -40, materialKey: 'stone' });
+  merger.addStaticMesh({ positions: triPos, indices: triIdx, x: 12, y: 0, z: -45, materialKey: 'stone' });
+  merger.addStaticMesh({ positions: triPos, indices: triIdx, x: 140, y: 0, z: -40, materialKey: 'stone' });
+  merger.addStaticMesh({ positions: triPos, indices: triIdx, x: 5, y: 0, z: 150, materialKey: 'stone' });
+  assert.equal(merger.getStats().pendingChunks, 3);
+
+  // 多帧分片：第 1 帧仅合并 1 块，剩余 2 块
+  const step1 = merger.stepMergeBudget({ maxChunksPerFrame: 1, maxBudgetMs: 10 });
+  assert.equal(step1.length, 1);
+  assert.equal(merger.getStats().pendingChunks, 2);
+  // 合并剩余全部块
+  const rest = merger.flushAll();
+  assert.equal(rest.length, 2);
+  assert.equal(merger.getStats().mergedChunkCount, 3);
+
+  // 视锥裁剪：相机在原点朝 -Z 看，z=-40 的块可见，z=+150 背后的块应被剔除
+  const vp = makeLookAtPerspVp(0, 5, 10, 0, 0, -100);
+  const c1 = merger.cullMergedChunks(vp, 0, 5, 10);
+  assert.ok(c1.visibleChunks >= 1 && c1.culledChunks >= 1, `应精准剔除视锥外合并块: ${JSON.stringify(c1)}`);
+
+  // 原点漂移后块球心精确平移
+  const x0 = merger.getMergedChunks()[0].sphere[0];
+  merger.applyOriginShift(100, 0, -50);
+  assert.equal(merger.getMergedChunks()[0].sphere[0], x0 + 100);
 });
