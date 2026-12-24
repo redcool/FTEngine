@@ -139,7 +139,7 @@
         <h1>FTEngine 全模块实机演示大厅（Demo Hub）</h1>
         <p class="sub">零构建原生 WebGL2 / WebGPU 双轨实机验证页 · 本地静态服务端口 <code>4181</code> · 点击卡片直接进入</p>
       </div>
-      <span class="badge">v0.8.8.0 · 78 个实机页 · 20 亿面 4B/px VisBuf + pbr1 全能 FT_PBR + PowerWater 真折射 + PowerFur WBOIT</span>
+      <span class="badge">v0.9.3.0 · 79 个实机页 · 1,000 亿面 8叉BVH VirtualMesh + 真实扫描 PBR + WebGL2 2-DC CDLOD/VDM + 6层架构收口</span>
     </header>
 
     <h2>一、全景展示门户与核心渲染架构（决策 #41~111 · 三层零拷贝 `v0.8.1.0` 基线）</h2>
@@ -148,6 +148,16 @@
         <div class="card-top"><span class="card-title">★ FTEngine 全景展示台（8 大功能域 · 26 个精选独立交互测试入口）</span><span class="ver">v0.8.1.0</span></div>
         <p class="desc">面向不了解 FTEngine 的开发者与外部演示的统一门户：1 分钟引擎全景总览 + 左侧 8 大产品能力域导航树 + 右侧即点即测嵌入式实机视口与专属参数面板 + 诚实真上屏 FPS（rAF）与显卡型号实时探测。</p>
         <div class="path">examples/showcase.html</div>
+      </a>
+      <a class="card" href="./v0920-real-nanite-scans-lucy-valley-benchmark.html" target="_blank" style="border-color: rgba(245, 158, 11, 0.90); background: linear-gradient(135deg, rgba(245, 158, 11, 0.20), rgba(19, 31, 54, 0.96));">
+        <div class="card-top"><span class="card-title">★ 真实扫描烤机台（摄影测量红岩大峡谷 + threejs-nanites 同款 Lucy 森林 + 8 套真 CC0 PBR + 材质 ID）</span><span class="ver">v0.9.3.0</span></div>
+        <p class="desc">真实外部高精度扫描资产（Stanford Lucy/Dragon/Buddha/Armadillo + Poly Haven 68万面礁岩/46万面悬崖/巨岩 + 连续峡谷与鹅卵石秋叶林地），全经 Rust 18 级 Cluster DAG 烘焙 + 8 层 512² 真 CC0 PBR 贴图数组 + 8叉 BVH + FT-TSR/FrameGen + 材质 ID 映射图例！</p>
+        <div class="path">examples/v0920-real-nanite-scans-lucy-valley-benchmark.html</div>
+      </a>
+      <a class="card" href="./v0910-webgl2-cdlod-terrain-vdm-demo.html" target="_blank" style="border-color: rgba(16, 185, 129, 0.85); background: linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(19, 31, 54, 0.96));">
+        <div class="card-top"><span class="card-title">★ 纯 WebGL2 2-DC 地形与生态（L0 CDLOD 四叉树地形 + 8 类 VDM 顶点置换生态 · 5 万棵实测 580 FPS）</span><span class="ver">v0.9.1.0</span></div>
+        <p class="desc">全平台 WebGL2 保底主力方案：RG8 16-bit 高度图 CDLOD 四叉树地形块（1 DC）+ 8 类自然生态 VDM 顶点置换图实例化渲染（1 DC），整景仅 2 DrawCalls 跑通 5,000~50,000 棵树木/巨石/灌木。</p>
+        <div class="path">examples/v0910-webgl2-cdlod-terrain-vdm-demo.html</div>
       </a>
       <a class="card" href="./v0840-billion-tri-game-scene-csm-pbr-demo.html" target="_blank" style="border-color: rgba(245, 158, 11, 0.85); background: linear-gradient(135deg, rgba(245, 158, 11, 0.18), rgba(19, 31, 54, 0.96));">
         <div class="card-top"><span class="card-title">★ 20 亿面流式废土城（纯 4B/px VisBuf + 3×Texture2DArray 纹理 FT_PBR + 无突变剪影误差 + Power 3-Tap）</span><span class="ver">v0.8.8.0</span></div>

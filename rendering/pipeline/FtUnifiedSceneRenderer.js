@@ -9,6 +9,8 @@ import {
   createUnifiedSceneSpatialIndex,
   extractFrustumPlanesFromMatrix,
   SPATIAL_ENTITY_CATEGORIES,
+  SPATIAL_CULLER_TYPES,
+  createSpatialCuller,
 } from '@ft/common/spatial-index/index.js';
 import { createWebGpuHiZPyramid } from '@ft/common/gpu-hiz/index.js';
 import {
@@ -29,6 +31,7 @@ import {
 export {
   SCENE_RENDER_TRACKS,
   SPATIAL_ENTITY_CATEGORIES,
+  SPATIAL_CULLER_TYPES,
   buildVirtualMeshDagToFtvm,
   extractLodMeshFromFtvm,
   loadVirtualMeshSceneFromManifest,
@@ -56,17 +59,28 @@ export async function createFtUnifiedSceneRenderer({
   vramPagePoolBytes = 64 * 1024 * 1024,
   streamingMode = 'auto',
   pbrMaterials = null,
+  customPbrTextures = null,
+  pbrTextureSize = 256,
   sunDirection = [0.58, 0.72, 0.38],
+  fogDensity = 0.0022,
+  impostorDist = 3000,
+  targetSourceTris = 0,
+  tsrMode = 'native',
+  enableFrameGen = false,
+  cullerType = null,
+  cullerOptions = {},
   errorThresholdPx = 1.0,
   maxInstances = 100000,
   cullDistance = 420,
   env = globalThis,
 } = {}) {
-  // 1. CPU 宏观空间索引（StaticFlatBvh + 4m/16m/64m MultiScaleSpatialGrid + ZonePortalGraph）
+  // 1. CPU 宏观空间索引（默认统一底盘；亦可通过 cullerType 一键切换 FlatBVH / Hash3DSpace / CullingGroup / 自定义插件！）
   const spatialIndex = createUnifiedSceneSpatialIndex();
+  let spatialCuller = cullerType ? createSpatialCuller(cullerType, cullerOptions) : null;
+  if (spatialCuller && instances.length > 0) spatialCuller.setItems(instances);
   const fpsMeter = createOneSecondFpsMeter({ windowMs: 1000 });
 
-  // 2. WebGPU VirtualMesh 主力轨（零拷贝注入 @ft/common/gpu-hiz + Demand-Paged 流式页池 + Power 3-Tap 分帧 CSM）
+  // 2. WebGPU VirtualMesh 主力轨（零拷贝注入 @ft/common/gpu-hiz + Demand-Paged 流式页池 + Power 3-Tap 分帧 CSM + FT-TSR/FrameGen）
   let webgpuVm = null;
   const wantWebGpu = (preferredTrack === 'auto' || preferredTrack === SCENE_RENDER_TRACKS.VIRTUAL_MESH)
     && webgpuCanvas && ftvmBuffers.length > 0;
@@ -76,6 +90,8 @@ export async function createFtUnifiedSceneRenderer({
       ftvmBuffers,
       instances,
       materials: pbrMaterials,
+      customPbrTextures,
+      pbrTextureSize,
       errorThresholdPx,
       vramPagePoolBytes,
       streamingMode,
@@ -85,6 +101,11 @@ export async function createFtUnifiedSceneRenderer({
       csmTimeSlicing,
       shadowFilterMode,
       sunDirection,
+      fogDensity,
+      impostorDist,
+      targetSourceTris,
+      tsrMode,
+      enableFrameGen,
       navigatorObj: env?.navigator,
     });
     if (res.supported) webgpuVm = res;
@@ -131,7 +152,17 @@ export async function createFtUnifiedSceneRenderer({
 
   function setInstances(list = []) {
     if (disposed) return;
+    if (spatialCuller) spatialCuller.setItems(list);
     if (wglDispatcher) wglDispatcher.setInstances(list);
+  }
+
+  /** 运行期热切换 CPU 宏观空间剔除策略（flat_bvh / hash_3d_space / culling_group / hybrid_scene / 自定义插件），喂入相同数据无缝切换！ */
+  function switchCuller(type, opts = {}, items = null) {
+    if (disposed) return null;
+    spatialCuller?.dispose();
+    spatialCuller = type ? createSpatialCuller(type, opts) : null;
+    if (spatialCuller && Array.isArray(items)) spatialCuller.setItems(items);
+    return spatialCuller;
   }
 
   function setHiZEnabled(flag) {
@@ -142,6 +173,11 @@ export async function createFtUnifiedSceneRenderer({
   function setCsmTimeSlicing(flag) { webgpuVm?.setCsmTimeSlicing(Boolean(flag)); }
   function setShadowFilterMode(mode) { webgpuVm?.setShadowFilterMode(mode); }
   function setSunDirection(x, y, z) { webgpuVm?.setSunDirection(x, y, z); }
+  function setTsrMode(mode) { webgpuVm?.setTsrMode?.(mode); }
+  function setFrameGenEnabled(flag) { webgpuVm?.setFrameGenEnabled?.(Boolean(flag)); }
+  function setPassEnabled(name, flag) { return webgpuVm?.setPassEnabled?.(name, Boolean(flag)) ?? false; }
+  function getPassSummary() { return webgpuVm?.getPassSummary?.() || []; }
+  function getMaterialRegistry() { return webgpuVm?.getMaterialRegistry?.() || null; }
   function getStreamingStats() { return webgpuVm?.getStreamingStats?.() || null; }
 
   function setXRayMode(mode) {
@@ -157,25 +193,33 @@ export async function createFtUnifiedSceneRenderer({
   function applyOriginShift(dx, dy, dz) {
     if (disposed) return;
     spatialIndex.applyOriginShift(dx, dy, dz);
+    spatialCuller?.applyOriginShift(dx, dy, dz);
     cpuOccluder?.applyOriginShift(dx, dy, dz);
     webgpuVm?.applyOriginShift(dx, dy, dz);
     wglDispatcher?.applyOriginShift(dx, dy, dz);
   }
 
-  /** 执行完整单帧渲染调度：CPU FlatBVH+3D网格粗剔除 → WebGPU Two-Phase Hi-Z Indirect / WebGL2 保底轨。 */
+  /** 执行完整单帧渲染调度：CPU 可插拔空间粗剔除 → WebGPU Two-Phase Hi-Z Indirect / WebGL2 保底轨。 */
   function update(camera, opts = {}) {
     if (disposed || !camera) return null;
     camera.updateMatrixWorld?.();
 
     const vp16 = opts.vp16 || null;
-    // Stage 1: CPU FlatBVH + 3D 空间网格视锥粗剔除（宏观区块与动态体）
+    // Stage 1: CPU 宏观空间视锥粗剔除（支持可插拔 ISpatialCuller 策略或默认 UnifiedSceneSpatialIndex）
     if (vp16) {
       const planes = extractFrustumPlanesFromMatrix(vp16);
-      const vis = spatialIndex.queryRenderVisible(planes, camera.position || { x: 0, y: 0, z: 0 });
-      lastCpuCoarseStats = {
-        staticVisible: vis.stats.totalStaticVisible,
-        dynamicVisible: vis.stats.totalDynamicVisible,
-      };
+      const camPos = camera.position || { x: 0, y: 0, z: 0 };
+      if (spatialCuller) {
+        const res = spatialCuller.queryFrustum(planes, camPos);
+        lastCpuCoarseStats = { culler: spatialCuller.name, visibleCount: res.count, staticVisible: res.count, dynamicVisible: 0 };
+      } else {
+        const vis = spatialIndex.queryRenderVisible(planes, camPos);
+        lastCpuCoarseStats = {
+          culler: 'unified_spatial_index',
+          staticVisible: vis.stats.totalStaticVisible,
+          dynamicVisible: vis.stats.totalDynamicVisible,
+        };
+      }
       if (cpuOccluder && curHiZEnabled && !webgpuVm) {
         cpuOccluder.rasterizeToHiZ(vp16);
       }
@@ -223,6 +267,7 @@ export async function createFtUnifiedSceneRenderer({
   function dispose() {
     if (disposed) return;
     disposed = true;
+    spatialCuller?.dispose();
     webgpuVm?.dispose();
     wglDispatcher?.dispose();
     xrayCtrl?.dispose();
@@ -231,6 +276,8 @@ export async function createFtUnifiedSceneRenderer({
 
   return {
     spatialIndex,
+    getCuller: () => spatialCuller,
+    switchCuller,
     fpsMeter,
     webgpuVm,
     wglDispatcher,
@@ -244,6 +291,11 @@ export async function createFtUnifiedSceneRenderer({
     setCsmTimeSlicing,
     setShadowFilterMode,
     setSunDirection,
+    setTsrMode,
+    setFrameGenEnabled,
+    setPassEnabled,
+    getPassSummary,
+    getMaterialRegistry,
     getStreamingStats,
     setXRayMode,
     setErrorThresholdPx,

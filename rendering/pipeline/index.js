@@ -1,3 +1,4 @@
+export * from './RenderPipelineContracts.js';
 export * from './FtWorldRenderPipeline.js';
 export * from './PsoPrewarmRegistry.js';
 export * from './ShaderWarmupManager.js';
