@@ -142,6 +142,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   let cp = vec2<i32>(clamp(floor(jitUv * renSize), vec2<f32>(0.0), renSize - vec2<f32>(1.0)));
   let maxP = vec2<i32>(rw - 1, rh - 1);
   let rwU = u32(rw); let swLen = arrayLength(&swDepthBuf);
+  // 仅中心 1 次 Storage swDepthBuf 读取 + 5-Tap L1 纹理缓存 hwDepthTex（削减 80% 非缓存 Storage 带宽！）
   var bestD : f32 = loadMergedDepth(cp, rwU, swLen);
   var m1 = vec3<f32>(0.0); var m2 = vec3<f32>(0.0);
   var minYcc = vec3<f32>(1e6); var maxYcc = vec3<f32>(-1e6);
@@ -149,7 +150,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
     for (var dx : i32 = -1; dx <= 1; dx = dx + 1) {
       let sp = clamp(cp + vec2<i32>(dx, dy), vec2<i32>(0), maxP);
       if ((dx == 0 || dy == 0) && (dx != 0 || dy != 0)) {
-        bestD = max(bestD, loadMergedDepth(sp, rwU, swLen));
+        bestD = max(bestD, textureLoad(hwDepthTex, sp, 0));
       }
       let sc = max(textureLoad(currHdrTex, sp, 0).rgb, vec3<f32>(0.0));
       let sy = rgbToYCoCg(tonemapWt(sc));
@@ -162,7 +163,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   let currRgb = max(textureSampleLevel(currHdrTex, linSamp, jitUv, 0.0).rgb, vec3<f32>(0.0));
   let yCurr = rgbToYCoCg(tonemapWt(currRgb));
 
-  // 2. 用连续输出分辨率 uv + 3×3 膨胀最近深度做精确 Reversed-Z 解析重投影 → 轮廓与前景细边无背景拖影/块化
+  // 2. 用连续输出分辨率 uv + 最近深度做精确 Reversed-Z 解析重投影 → 轮廓与前景细边无背景拖影/块化
   let ndcCurr = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 1.0 - 2.0 * bestD, 1.0);
   let prevClip = uTsr.currToPrev * ndcCurr;
   let validW = prevClip.w > 1e-4;
@@ -172,7 +173,12 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   var resolved = currRgb;
   if (inHist) {
     let mvPx = length((prevUv - uv) * outSize);
-    let histRgb = sampleHistoryCatmullRom(prevUv, outSize);
+    // 慢移/静态采用 5-Tap Catmull-Rom 锐利重建；快速甩镜切 1-Tap 硬件双线性省 80% 历史纹理带宽！
+    let histRgb = select(
+      max(textureSampleLevel(prevHistTex, linSamp, prevUv, 0.0).rgb, vec3<f32>(0.0)),
+      sampleHistoryCatmullRom(prevUv, outSize),
+      mvPx < 2.2
+    );
     let rawHistYcc = rgbToYCoCg(tonemapWt(histRgb));
     // 先由 3×3 凸包与方差盒交集裁剪，彻底消除 Catmull-Rom 负瓣振铃与斜向细边误判
     let clampGamma = mix(1.85, 1.05, clamp(mvPx * 0.16, 0.0, 1.0));

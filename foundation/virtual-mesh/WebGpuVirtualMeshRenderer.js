@@ -35,7 +35,7 @@ export async function createWebGpuVirtualMeshRenderer({
   sunDirection = [0.58, 0.72, 0.38], sunIntensity = 3.1, sunColor = [1.0, 0.93, 0.80], fogDensity = 0.0022,
   impostorDist = 3000, swThresholdPx = 18.0, pcfRadiusTexels = 1.15, pbrTextureSize = 256, customPbrTextures = null,
   maxFramesInFlight = 3, onGpuFrameDone = null, targetSourceTris = 0, chunkSize = 128,
-  tsrMode = 'native', enableFrameGen = false, fetchImpl = null, onDeviceLost = null, navigatorObj = globalThis.navigator,
+  tsrMode = 'native', blitAaMode = 'half_pixel', enableFrameGen = false, fetchImpl = null, onDeviceLost = null, navigatorObj = globalThis.navigator,
 } = {}) {
   if (!navigatorObj?.gpu || !canvas) return { supported: false, reason: 'webgpu_unavailable' };
   if (!Array.isArray(ftvmBuffers) || ftvmBuffers.length === 0) return { supported: false, reason: 'empty_ftvm_assets' };
@@ -106,7 +106,7 @@ export async function createWebGpuVirtualMeshRenderer({
   const resolveUniformGpu = device.createBuffer({ size: 480, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const pbrTexArrays = createWebGpuVirtualMeshPbrTextureArrays(device, { size: pbrTextureSize, layerCount: materialRegistry.layerCount, customTextures: customPbrTextures });
   materialRegistry.validateTextureArrays(pbrTexArrays);
-  const hdrGammaBlit = createWebGpuHdrGammaBlitPass(device, format);
+  const hdrGammaBlit = createWebGpuHdrGammaBlitPass(device, format, { aaMode: blitAaMode });
   const clusterBvh = createWebGpuClusterBvhSubsystem({ device, bvhNodeBytes: pagedMeta.bvhNodeBytes, cullUniformGpu, instanceGpu, pageTableGpu: pagePool.pageTableGpu, leafTaskTilesGpu: taskTilesGpu, leafDispatchGpu: tileDispatchGpu, cullFeedbackGpu: pagePool.cullFeedbackGpu, maxQueueItems: maxTaskTiles, maxLeafTiles: maxTaskTiles, maxPasses: Math.max(5, Math.min(8, pagedMeta.bvhMaxDepth || 5)) });
   const chunkCull = createWebGpuChunkCullSubsystem({ device, chunkData, cullUniformGpu, meshMetaGpu, instanceGpu, taskTilesGpu: clusterBvh.rootQueueGpu, tileDispatchGpu: clusterBvh.rootDispatchGpu, occludedCandGpu, cullFeedbackGpu: pagePool.cullFeedbackGpu });
 
@@ -358,6 +358,7 @@ export async function createWebGpuVirtualMeshRenderer({
   }
 
   function setTsrMode(mode) { const m = FT_TSR_PRESETS[mode] ? mode : 'native'; if (m !== curTsrMode) { curTsrMode = m; tsrPass.resetHistory(); frameGenPass.reset(); } }
+  function setBlitAaMode(mode, strength) { hdrGammaBlit.setAaMode(mode, strength); }
   function setFrameGenEnabled(flag) { curFrameGen = Boolean(flag); hasPendingInterp = false; frameGenPass.reset(); }
 
   function setErrorThresholdPx(px) { curErrorPx = Math.max(0.25, Math.min(16, Number(px) || 1.0)); budgetGovernor.reset(); }
@@ -413,7 +414,7 @@ export async function createWebGpuVirtualMeshRenderer({
   return {
     supported: true, renderFrame, presentLastFrameToBackbuffer, applyOriginShift, setErrorThresholdPx, setHiZEnabled, setCsmEnabled, setCsmTimeSlicing,
     setShadowFilterMode, setSunDirection, setFogDensity, setImpostorDistance, setSwThresholdPx, setPcfRadius, setShCoeffs9, resetHiZ, setViewMode,
-    setTsrMode, setFrameGenEnabled, setPassEnabled: renderGraph.setPassEnabled, getPassSummary: renderGraph.getPassSummary, getMaterialRegistry: () => materialRegistry, getStreamingStats: () => pagePool.getStats(), getStats, dispose,
+    setTsrMode, setBlitAaMode, setFrameGenEnabled, setPassEnabled: renderGraph.setPassEnabled, getPassSummary: renderGraph.getPassSummary, getMaterialRegistry: () => materialRegistry, getStreamingStats: () => pagePool.getStats(), getStats, dispose,
     get isDisposed() { return disposed; }, get isDeviceLost() { return deviceLost; },
   };
 }

@@ -186,7 +186,8 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
         if (tsrOut) { finalHdrView = tsrOut.outputView; finalHdrTex = tsrOut.outputTexture; }
       }
       f.onFinalHdr(finalHdrView, finalHdrTex, enc);
-      d.hdrGammaBlit.encodeHdrToGamma(enc, f.onGammaOverlay, undefined, finalHdrView);
+      // Native 自动走 Linear→Half-Pixel AA→Gamma（近免费抗锯齿）；TSR 开启时跳过二次空间滤波防糊
+      d.hdrGammaBlit.encodeHdrToGamma(enc, f.onGammaOverlay, undefined, finalHdrView, f.tsrOn ? 0 : undefined);
       if (f.presentToBackbuffer) d.hdrGammaBlit.encodeBlitToBackbuffer(enc, d.ctx.getCurrentTexture().createView());
     },
   });

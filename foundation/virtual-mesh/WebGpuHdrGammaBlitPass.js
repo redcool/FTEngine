@@ -1,12 +1,21 @@
-// WebGpuHdrGammaBlitPass.js — 现代 3A 离屏三段式渲染靶与 Gamma/UI 后效链路（FTCommonTools v0.2.7.0 · <=165L）。
-// 链路：Linear HDR (rgba16float) -> ToneMap+Gamma Encode -> Gamma/UI Target (rgba8unorm, 供 UI/特效在 Gamma 空间叠加) -> Device Backbuffer Blit！
+// WebGpuHdrGammaBlitPass.js — 现代 3A 离屏三段式渲染靶与线性 Half-Pixel Blit AA → Gamma/UI 后效链路（FTCommonTools v0.3.3.0 · <=190L）。
+// 链路：Linear HDR (rgba16float) -> Half-Pixel Offset Linear AA + ACES ToneMap + Gamma -> Gamma/UI Target (rgba8unorm) -> Device Backbuffer Blit！
 // 核心价值：
-//   1. 彻底解耦主渲染管线与设备交换链格式，支持未来 Bloom/TAA/UI/特效无缝插槽；
-//   2. 配合 VSync OFF 模式，允许完整 GPU 管线在离屏全速跑满 RTX 5090 真实算力，rAF 仅轻量 Blit 最新 Gamma 帧上屏，彻底突破 Windows DWM 60/109Hz 限制！
+//   1. Native 模式下直接在 Linear→Gamma Blit 阶段利用硬件双线性 ±0.5px 偏移完成近免费抗锯齿（0 额外 Pass、0 额外显存、0 时域鬼影闪烁）；
+//   2. 配合 WeakMap 零分配 BindGroup 缓存与 VSync OFF 离屏管线，完整跑满 GPU 真实算力！
+
+export const BLIT_AA_MODES = Object.freeze({ off: 0, half_pixel: 1, half_pixel_full: 2 });
 
 export const WGSL_HDR_TO_GAMMA_PASS = /* wgsl */ `
+struct BlitAaParams {
+  aaMode : u32,       // 0=关闭(1-tap直出), 1=边缘自适应 Half-Pixel 线性AA(默认), 2=纯4-Tap Half-Pixel 线性盒滤AA
+  aaStrength : f32,   // 0..1 抗锯齿混合强度（默认 0.88）
+  _pad0 : f32,
+  _pad1 : f32,
+};
 @group(0) @binding(0) var hdrTex : texture_2d<f32>;
 @group(0) @binding(1) var linSamp : sampler;
+@group(0) @binding(2) var<uniform> uBlit : BlitAaParams;
 struct VsOut { @builtin(position) pos : vec4<f32>, @location(0) uv : vec2<f32>, };
 @vertex
 fn vsMain(@builtin(vertex_index) vid : u32) -> VsOut {
@@ -20,18 +29,33 @@ fn vsMain(@builtin(vertex_index) vid : u32) -> VsOut {
 fn acesToneMap(x : vec3<f32>) -> vec3<f32> {
   return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
 }
+fn karisLuma(c : vec3<f32>) -> f32 {
+  let l = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+  return l / (1.0 + l);
+}
 @fragment
 fn fsMain(in : VsOut) -> @location(0) vec4<f32> {
   let c = max(textureSampleLevel(hdrTex, linSamp, in.uv, 0.0).rgb, vec3<f32>(0.0));
-  let dim = vec2<f32>(textureDimensions(hdrTex));
-  let px = 1.0 / max(dim, vec2<f32>(1.0));
-  let n = max(textureSampleLevel(hdrTex, linSamp, in.uv + vec2<f32>(0.0, -px.y), 0.0).rgb, vec3<f32>(0.0));
-  let s = max(textureSampleLevel(hdrTex, linSamp, in.uv + vec2<f32>(0.0, px.y), 0.0).rgb, vec3<f32>(0.0));
-  let w = max(textureSampleLevel(hdrTex, linSamp, in.uv + vec2<f32>(-px.x, 0.0), 0.0).rgb, vec3<f32>(0.0));
-  let e = max(textureSampleLevel(hdrTex, linSamp, in.uv + vec2<f32>(px.x, 0.0), 0.0).rgb, vec3<f32>(0.0));
-  let hi = c - (n + s + w + e) * 0.25;
-  let sharp = max(c + hi * 0.22, vec3<f32>(0.0));
-  let gammaRgb = pow(acesToneMap(sharp), vec3<f32>(1.0 / 2.2));
+  var linRgb = c;
+  if (uBlit.aaMode != 0u) {
+    // 4-Tap ±0.5px 半像素硬件双线性偏移：仅 4 次硬件采样即在线性 HDR 空间完成 16 纹素帐篷滤波抗锯齿，0 额外 Pass、近 0 开销！
+    let h = 0.5 / max(vec2<f32>(textureDimensions(hdrTex)), vec2<f32>(1.0));
+    let t0 = max(textureSampleLevel(hdrTex, linSamp, in.uv + vec2<f32>(-h.x, -h.y), 0.0).rgb, vec3<f32>(0.0));
+    let t1 = max(textureSampleLevel(hdrTex, linSamp, in.uv + vec2<f32>( h.x, -h.y), 0.0).rgb, vec3<f32>(0.0));
+    let t2 = max(textureSampleLevel(hdrTex, linSamp, in.uv + vec2<f32>(-h.x,  h.y), 0.0).rgb, vec3<f32>(0.0));
+    let t3 = max(textureSampleLevel(hdrTex, linSamp, in.uv + vec2<f32>( h.x,  h.y), 0.0).rgb, vec3<f32>(0.0));
+    let aaLin = (t0 + t1 + t2 + t3) * 0.25;
+    if (uBlit.aaMode == 2u) {
+      linRgb = mix(c, aaLin, uBlit.aaStrength);
+    } else {
+      // 边缘自适应：平坦石面/纹理内部保持 100% 原生锐利不发糊，高反差剪影锯齿边自动启用半像素线性融合！
+      let lC = karisLuma(c); let l0 = karisLuma(t0); let l1 = karisLuma(t1); let l2 = karisLuma(t2); let l3 = karisLuma(t3);
+      let lRange = max(lC, max(max(l0, l1), max(l2, l3))) - min(lC, min(min(l0, l1), min(l2, l3)));
+      let edgeW = smoothstep(0.025, 0.14, lRange) * uBlit.aaStrength;
+      linRgb = mix(c, aaLin, edgeW);
+    }
+  }
+  let gammaRgb = pow(acesToneMap(linRgb), vec3<f32>(1.0 / 2.2));
   return vec4<f32>(gammaRgb, 1.0);
 }
 `;
@@ -55,11 +79,16 @@ fn fsMain(in : VsOut) -> @location(0) vec4<f32> {
 }
 `;
 
-/** 创建离屏 Linear HDR (rgba16float) → Gamma/UI (rgba8unorm) → Backbuffer 三段式 Blit 管理器。 */
-export function createWebGpuHdrGammaBlitPass(device, backbufferFormat) {
+/** 创建离屏 Linear HDR (rgba16float) → Half-Pixel AA + Gamma/UI (rgba8unorm) → Backbuffer 三段式 Blit 管理器。 */
+export function createWebGpuHdrGammaBlitPass(device, backbufferFormat, { aaMode = 'half_pixel', aaStrength = 0.88 } = {}) {
   const hdrFormat = 'rgba16float';
   const gammaFormat = 'rgba8unorm';
   const linSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
+  const blitParamGpu = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const paramBuf = new ArrayBuffer(16), paramU32 = new Uint32Array(paramBuf), paramF32 = new Float32Array(paramBuf);
+  let curAaMode = typeof aaMode === 'number' ? aaMode : (BLIT_AA_MODES[aaMode] ?? 1);
+  let curAaStrength = Math.max(0, Math.min(1, Number(aaStrength) || 0.88));
+  let lastUploadedMode = -1, lastUploadedStr = -1;
 
   const hdrToGammaMod = device.createShaderModule({ code: WGSL_HDR_TO_GAMMA_PASS });
   const hdrToGammaPipe = device.createRenderPipeline({
@@ -79,8 +108,21 @@ export function createWebGpuHdrGammaBlitPass(device, backbufferFormat) {
 
   let rw = 0, rh = 0, ow = 0, oh = 0;
   let hdrTex = null, hdrView = null, gammaTex = null, gammaView = null;
-  let hdrToGammaBg = null, blitBg = null, boundSrcHdrView = null;
+  let blitBg = null, hdrBgCache = new WeakMap();
   let disposed = false;
+
+  function syncParams(modeOverride = undefined) {
+    const effMode = modeOverride !== undefined ? modeOverride : curAaMode;
+    if (effMode === lastUploadedMode && curAaStrength === lastUploadedStr) return;
+    lastUploadedMode = effMode; lastUploadedStr = curAaStrength;
+    paramU32[0] = effMode; paramF32[1] = curAaStrength; paramF32[2] = 0; paramF32[3] = 0;
+    device.queue.writeBuffer(blitParamGpu, 0, paramBuf);
+  }
+
+  function setAaMode(mode, strength = curAaStrength) {
+    curAaMode = typeof mode === 'number' ? mode : (BLIT_AA_MODES[mode] ?? 1);
+    curAaStrength = Math.max(0, Math.min(1, Number(strength) || 0.88));
+  }
 
   function ensureSize(renderW, renderH, outW = renderW, outH = renderH) {
     const trw = Math.max(1, Math.trunc(renderW)), trh = Math.max(1, Math.trunc(renderH));
@@ -92,7 +134,7 @@ export function createWebGpuHdrGammaBlitPass(device, backbufferFormat) {
         size: [rw, rh], format: hdrFormat,
         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC,
       });
-      hdrView = hdrTex.createView(); boundSrcHdrView = null;
+      hdrView = hdrTex.createView();
     }
     if (tow !== ow || toh !== oh || !gammaTex) {
       gammaTex?.destroy(); ow = tow; oh = toh; changed = true;
@@ -109,23 +151,25 @@ export function createWebGpuHdrGammaBlitPass(device, backbufferFormat) {
     return changed;
   }
 
-  function encodeHdrToGamma(encoder, onGammaOverlay = null, timestampWrites = undefined, srcHdrView = null) {
+  function encodeHdrToGamma(encoder, onGammaOverlay = null, timestampWrites = undefined, srcHdrView = null, aaModeOverride = undefined) {
     if (disposed || !gammaView) return;
     const useView = srcHdrView || hdrView;
     if (!useView) return;
-    if (boundSrcHdrView !== useView) {
-      boundSrcHdrView = useView;
-      hdrToGammaBg = device.createBindGroup({
+    syncParams(aaModeOverride);
+    let bg = hdrBgCache.get(useView);
+    if (!bg) {
+      bg = device.createBindGroup({
         layout: hdrToGammaPipe.getBindGroupLayout(0),
-        entries: [{ binding: 0, resource: useView }, { binding: 1, resource: linSampler }],
+        entries: [{ binding: 0, resource: useView }, { binding: 1, resource: linSampler }, { binding: 2, resource: { buffer: blitParamGpu } }],
       });
+      hdrBgCache.set(useView, bg);
     }
     const pass = encoder.beginRenderPass({
       ...(timestampWrites ? { timestampWrites } : {}),
       colorAttachments: [{ view: gammaView, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
     });
     pass.setPipeline(hdrToGammaPipe);
-    pass.setBindGroup(0, hdrToGammaBg);
+    pass.setBindGroup(0, bg);
     pass.draw(3, 1, 0, 0);
     pass.end();
     if (typeof onGammaOverlay === 'function') onGammaOverlay(encoder, gammaView, ow, oh);
@@ -145,13 +189,14 @@ export function createWebGpuHdrGammaBlitPass(device, backbufferFormat) {
   function dispose() {
     if (disposed) return;
     disposed = true;
-    hdrTex?.destroy(); gammaTex?.destroy();
+    hdrTex?.destroy(); gammaTex?.destroy(); blitParamGpu.destroy();
     hdrTex = null; gammaTex = null; hdrView = null; gammaView = null;
   }
 
   return {
     hdrFormat, gammaFormat,
-    ensureSize,
+    ensureSize, setAaMode,
+    getAaMode: () => curAaMode,
     getHdrView: () => hdrView,
     getHdrTexture: () => hdrTex,
     getGammaView: () => gammaView,

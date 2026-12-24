@@ -130,9 +130,11 @@
         </select>
       </div>
       <div class="ctrl-row">
-        <label for="sel-tsr">FT-TSR 超分</label>
+        <label for="sel-tsr">抗锯齿 / 超分</label>
         <select id="sel-tsr">
-          <option value="native" selected>Native 100%（原生全分辨率）</option>
+          <option value="native_halfpx" selected>Native 100% + Half-Pixel 线性AA（默认·近0开销）</option>
+          <option value="native_box">Native 100% + 纯 4-Tap 半像素 Blit AA</option>
+          <option value="native_raw">Native 100%（无 AA · 原始锐利）</option>
           <option value="quality">FT-TSR Quality 67%</option>
           <option value="performance">FT-TSR Performance 50%</option>
         </select>
@@ -444,7 +446,16 @@
     let curSceneKey = params.get('scene') || 'ue5_canyon_original';
     let curScaleKey = params.get('scale') || (curSceneKey === 'ue5_canyon_original' ? 'clean' : '38b');
     let curMode = params.get('mode') || 'lit';
-    let curTsr = params.get('tsr') || 'native';
+    const rawTsrParam = params.get('tsr') || 'native_halfpx';
+    let curTsrUi = rawTsrParam === 'native' ? 'native_halfpx' : rawTsrParam;
+    const resolveTsrAndAa = (uiVal) => {
+      if (uiVal === 'native_raw') return { tsr: 'native', aa: 'off' };
+      if (uiVal === 'native_box') return { tsr: 'native', aa: 'half_pixel_full' };
+      if (uiVal === 'native_halfpx' || uiVal === 'native') return { tsr: 'native', aa: 'half_pixel' };
+      return { tsr: uiVal, aa: 'off' };
+    };
+    let curTsr = resolveTsrAndAa(curTsrUi).tsr;
+    let curBlitAa = resolveTsrAndAa(curTsrUi).aa;
     let frameGenOn = params.get('fg') === '1';
     let hiZOn = params.get('hiz') !== '0';
     let autoOrbit = params.get('orbit') !== '0';
@@ -454,7 +465,7 @@
     $('sel-scene').value = curSceneKey;
     $('sel-scale').value = curScaleKey;
     $('sel-mode').value = curMode;
-    $('sel-tsr').value = curTsr;
+    $('sel-tsr').value = curTsrUi;
     $('rng-err').value = String(curErrPx);
     $('lbl-err').textContent = curErrPx.toFixed(1);
 
@@ -522,6 +533,7 @@
         impostorDist: impDistByScene,
         targetSourceTris: SCALE_MAP[curScaleKey] ?? 0,
         tsrMode: curTsr,
+        blitAaMode: curBlitAa,
         enableFrameGen: frameGenOn,
         onGpuFrameDone: () => pumpOffscreenUncapped(),
       });
@@ -603,7 +615,14 @@
       syncCanvasSize();
       resetFpsWindow();
     });
-    $('sel-tsr').addEventListener('change', (e) => { curTsr = e.target.value; vmRenderer?.setTsrMode(curTsr); resetFpsWindow(); });
+    $('sel-tsr').addEventListener('change', (e) => {
+      curTsrUi = e.target.value;
+      const cfg = resolveTsrAndAa(curTsrUi);
+      curTsr = cfg.tsr; curBlitAa = cfg.aa;
+      vmRenderer?.setTsrMode(curTsr);
+      vmRenderer?.setBlitAaMode(curBlitAa);
+      resetFpsWindow();
+    });
     $('rng-err').addEventListener('input', (e) => { curErrPx = Number(e.target.value); $('lbl-err').textContent = curErrPx.toFixed(1); vmRenderer?.setErrorThresholdPx(curErrPx); });
     $('btn-collapse').addEventListener('click', () => {
       $('hud').classList.toggle('collapsed');
@@ -737,7 +756,15 @@
         autoOrbit = false;
       },
       setViewMode(m) { curMode = m; $('sel-mode').value = m; vmRenderer?.setViewMode(m); syncMatLegend(); },
-      setTsrMode(m) { curTsr = m; $('sel-tsr').value = m; vmRenderer?.setTsrMode(m); resetFpsWindow(); },
+      setTsrMode(m) {
+        curTsrUi = m === 'native' ? 'native_halfpx' : m;
+        const cfg = resolveTsrAndAa(curTsrUi);
+        curTsr = cfg.tsr; curBlitAa = cfg.aa;
+        $('sel-tsr').value = curTsrUi;
+        vmRenderer?.setTsrMode(curTsr);
+        vmRenderer?.setBlitAaMode(curBlitAa);
+        resetFpsWindow();
+      },
       setFrameGen(v) {
         frameGenOn = Boolean(v); vmRenderer?.setFrameGenEnabled(frameGenOn);
         $('btn-fg').classList.toggle('active', frameGenOn);
