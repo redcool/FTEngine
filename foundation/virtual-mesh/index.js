@@ -208,6 +208,16 @@ export {
   createWebGpuVirtualMeshWaterPass,
 } from './WebGpuVirtualMeshWaterPass.js';
 
+export {
+  VM_PICK_RESULT_BYTES,
+  WGSL_VM_VIS_PICK_COMPUTE,
+  decodeVmPickResult,
+  createWebGpuVirtualMeshPicker,
+} from './WebGpuVirtualMeshPicker.js';
+
+export { createVirtualMeshDynamicInstancePool } from './VirtualMeshDynamicInstancePool.js';
+export { createVirtualMeshPageCache } from './VirtualMeshPageCache.js';
+
 export { createFrameBudgetGovernor } from './FrameBudgetGovernor.js';
 export { createRenderTargetGenerationPool } from './RenderTargetGenerationPool.js';
 export { DEFAULT_WASTELAND_MATERIAL_NAMES, createMaterialArrayRegistry } from './MaterialArrayRegistry.js';

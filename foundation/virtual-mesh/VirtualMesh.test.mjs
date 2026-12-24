@@ -43,6 +43,12 @@ import {
   WGSL_VM_TILE_LIGHT_CULL_COMPUTE,
   packDynamicLightsToFloat32,
   WGSL_VM_WATER_PINGPONG_COMPUTE,
+  VM_PICK_RESULT_BYTES,
+  WGSL_VM_VIS_PICK_COMPUTE,
+  decodeVmPickResult,
+  createVirtualMeshDynamicInstancePool,
+  createVirtualMeshPageCache,
+  createFrameBudgetGovernor,
   createRenderTargetGenerationPool,
   createVirtualMeshRenderGraph,
   VM_GRAPH_STAGES,
@@ -96,7 +102,7 @@ import {
   WGSL_VIRTUAL_MESH_BVH8_TRAVERSE_COMPUTE,
 } from './index.js';
 import { runRustVirtualMeshBaker } from './bake-virtual-mesh.mjs';
-import { auditFtvmBinaryBuffer } from './fbx-to-ftvm-cli.mjs';
+import { auditFtvmBinaryBuffer, encodeFtvmAnimClipBuffer, parseFtvmAnimClipBuffer } from './fbx-to-ftvm-cli.mjs';
 
 function makeSphereLodMesh(segs, rings, radius = 0.65) {
   const pos = [], idx = [];
@@ -1029,4 +1035,115 @@ test('TC-VM-29: PowerWater 级软岸边折射水体 Pass（合流深度软过渡
   assert.ok(WGSL_VM_WATER_PINGPONG_COMPUTE.includes('mergedDepthTex') && WGSL_VM_WATER_PINGPONG_COMPUTE.includes('hdrSrcTex') && WGSL_VM_WATER_PINGPONG_COMPUTE.includes('hdrDstTex'));
   assert.ok(WGSL_VM_WATER_PINGPONG_COMPUTE.includes('shoreAlpha') && WGSL_VM_WATER_PINGPONG_COMPUTE.includes('safeRefUv'));
   assert.ok(WGSL_VM_WATER_PINGPONG_COMPUTE.includes('foamMask') && WGSL_VM_WATER_PINGPONG_COMPUTE.includes('fresnel'));
+});
+
+test('TC-VM-30: VisBuffer 1像素 GPU 拾取契约(HW+SW+精确世界坐标) + Rust 同源低模物理碰撞导出', () => {
+  assert.equal(VM_PICK_RESULT_BYTES, 48);
+  assert.ok(WGSL_VM_VIS_PICK_COMPUTE.includes('hwVisTex') && WGSL_VM_VIS_PICK_COMPUTE.includes('swVisBuf') && WGSL_VM_VIS_PICK_COMPUTE.includes('mergedDepthTex'));
+  // 纯函数解码命中/未命中结果
+  const raw = new ArrayBuffer(48);
+  const u32 = new Uint32Array(raw), f32 = new Float32Array(raw);
+  u32[0] = 1; u32[1] = 42; u32[2] = 9001; u32[3] = 2; u32[4] = 10; u32[5] = 133; u32[6] = 17; u32[7] = 1;
+  f32[8] = 1.25; f32[9] = 2.5; f32[10] = -6.0; f32[11] = 0.875;
+  const hit = decodeVmPickResult(u32);
+  assert.equal(hit.hit, true); assert.equal(hit.instanceId, 42); assert.equal(hit.userId, 9001);
+  assert.equal(hit.clusterId, 133); assert.equal(hit.triId, 17); assert.equal(hit.isSw, true);
+  assert.deepEqual(hit.worldPos, [1.25, 2.5, -6]);
+  assert.equal(decodeVmPickResult(new Uint32Array(12)).hit, false);
+
+  // 验证 Rust 烘焙器 --export-collider 导出同源低模碰撞 JSON
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-vm-tc30-'));
+  try {
+    const outFtvm = path.join(tmpDir, 'rock.ftvm');
+    const outCol = path.join(tmpDir, 'rock.collider.json');
+    const rep = runRustVirtualMeshBaker({ mode: 'asset', outputPath: outFtvm, subdiv: 3, extraArgs: ['--export-collider', outCol] });
+    assert.equal(rep.ok, true);
+    assert.equal(fs.existsSync(outCol), true, 'Rust Baker 必须产出同源 .collider.json');
+    const col = JSON.parse(fs.readFileSync(outCol, 'utf8'));
+    assert.ok(col.triCount >= 8 && col.triCount < rep.lod0Tris, `碰撞体应为精简粗层网格 (${col.triCount} vs LOD0 ${rep.lod0Tris})`);
+    assert.equal(col.positions.length, col.vertexCount * 3);
+    assert.equal(col.indices.length, col.triCount * 3);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-VM-31: VirtualMeshDynamicInstancePool O(1) 增删改与局部脏区间 GPU 上传（0 重建）', () => {
+  const instData = new ArrayBuffer(12 * VM_INSTANCE_STRIDE_BYTES);
+  const pool = createVirtualMeshDynamicInstancePool({ instData, baseSlot: 4, capacity: 8, meshCount: 3 });
+  const writes = [];
+  const mockDev = { queue: { writeBuffer(_buf, off, arr) { writes.push({ off, len: arr.byteLength }); } } };
+  const s0 = pool.spawnInstance({ x: 1, y: 2, z: 3, scale: 2.0, userId: 77 });
+  const s1 = pool.spawnInstance({ x: 4, y: 5, z: 6, scale: [1, 2, 3], animRow: 5 });
+  assert.equal(s0, 4); assert.equal(s1, 5);
+  assert.equal(pool.flushToGpu(mockDev, {}), 2 * VM_INSTANCE_STRIDE_BYTES);
+  assert.equal(writes[0].off, 4 * VM_INSTANCE_STRIDE_BYTES);
+  // 无改动二次 flush 严格 0 拷贝
+  assert.equal(pool.flushToGpu(mockDev, {}), 0);
+  // despawn 将 boundScale 置 0 且槽位可 O(1) 复用
+  assert.equal(pool.despawnInstance(s0), true);
+  assert.equal(new Float32Array(instData)[s0 * VM_INSTANCE_STRIDE_F32 + 3], 0);
+  const s2 = pool.spawnInstance({ x: 9, y: 0, z: -2, scale: 1.5 });
+  assert.equal(s2, s0, '释放的槽位应被 O(1) Free-List 立即复用');
+  assert.equal(pool.clearAll(), 2);
+  assert.equal(pool.getStats().activeCount, 0);
+});
+
+test('TC-VM-32: .ftan 真实骨骼动画剪辑二进制编解码 + auditFtvmBinaryBuffer 退化三角质检预警', () => {
+  const boneCount = 8, frameCount = 4;
+  const mat4Data = new Float32Array(boneCount * frameCount * 16);
+  for (let i = 0; i < boneCount * frameCount; i += 1) {
+    mat4Data[i * 16] = 1; mat4Data[i * 16 + 5] = 1; mat4Data[i * 16 + 10] = 1; mat4Data[i * 16 + 15] = 1;
+    mat4Data[i * 16 + 12] = i * 0.1;
+  }
+  const bin = encodeFtvmAnimClipBuffer({ boneCount, frameCount, fps: 30, mat4Data });
+  const dec = parseFtvmAnimClipBuffer(bin);
+  assert.equal(dec.boneCount, boneCount); assert.equal(dec.frameCount, frameCount); assert.equal(dec.fps, 30);
+  assert.ok(Math.abs(dec.mat4Data[12 + 16 * 5] - 0.5) < 1e-5);
+  // 校验退化三角形质检告警
+  const degFtvm = encodeDagClustersToFtvm({
+    clusters: [{
+      lod: 0, groupId: 1, selfErr: 0, parentErr: 1e30,
+      aabbMin: [0, 0, 0], aabbMax: [1, 1, 1],
+      sphere: [0.5, 0.5, 0.5, 1], selfLodSphere: [0.5, 0.5, 0.5, 1], parentLodSphere: [0.5, 0.5, 0.5, 1],
+      cone: [0, 1, 0, 1],
+      positions: new Float32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0]),
+      normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]),
+      indices: [0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2],
+    }],
+    groupCount: 1, maxLodLevel: 0, totalLod0Tris: 5, rootSphere: [0.5, 0.5, 0.5, 1],
+  });
+  const aud = auditFtvmBinaryBuffer(degFtvm);
+  assert.equal(aud.lods[0].degenerateTris, 5);
+  assert.ok(aud.warnings.some((w) => w.includes('退化零面积三角')));
+});
+
+test('TC-VM-33: VirtualMeshPageCache 本地页缓存命中、LRU 淘汰与无 IndexedDB 透明降级', async () => {
+  const cache = createVirtualMeshPageCache({ maxMemoryEntries: 8, indexedDBImpl: null });
+  for (let i = 0; i < 10; i += 1) {
+    await cache.putPage('assetA', i, new Uint8Array([i, i + 1, i + 2]));
+  }
+  const st1 = cache.getStats();
+  assert.equal(st1.backend, 'memory_lru');
+  assert.equal(st1.memoryEntries, 8);
+  assert.equal(st1.evictions, 2);
+  assert.equal(await cache.getPage('assetA', 0), null, '最旧页 0 应已被 LRU 淘汰');
+  const hit = await cache.getPage('assetA', 9);
+  assert.deepEqual(Array.from(hit), [9, 10, 11]);
+  await cache.clear();
+  assert.equal(cache.getStats().memoryEntries, 0);
+});
+
+test('TC-VM-34: FrameBudgetGovernor 闭环 GPU 帧时双级稳帧（τ 优先放宽 → DRS 降分 → 滞回恢复）', () => {
+  const gov = createFrameBudgetGovernor({ maxMultiplier: 2.5 });
+  // 持续超标 (18ms > 14ms)：先放宽 τ 至 1.8x，再开始平滑降 DRS
+  for (let i = 0; i < 15; i += 1) gov.onGpuFrameTimeMs(18.0, 14.0);
+  const high = gov.getState();
+  assert.ok(high.multiplier >= 1.78, `超标时应先放宽 τ 至 ~1.8x，实测 ${high.multiplier}`);
+  assert.ok(high.drsScale < 0.99 && high.drsScale >= 0.72, `τ 触顶后应启动 DRS 平滑降分，实测 ${high.drsScale}`);
+  // 负载回落 (8ms < 0.72*14ms)：先恢复 DRS 至 1.0，再恢复 τ
+  for (let i = 0; i < 40; i += 1) gov.onGpuFrameTimeMs(8.0, 14.0);
+  const low = gov.getState();
+  assert.equal(low.drsScale, 1.0, '负载充裕后 DRS 必须恢复至 1.0');
+  assert.ok(low.multiplier < high.multiplier, 'DRS 恢复后 τ 倍率应开始回落');
 });

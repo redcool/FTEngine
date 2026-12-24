@@ -22,8 +22,9 @@ export { CHUNK_META_STRIDE_BYTES };
  * 将显式实例数组按 128m 空间格子自动分桶重排，产出连续实例数组与 ChunkMeta(32B/块)。
  * 严格保持每个 Chunk 仅包含空间局部实例，确保 Pass -1 一次视锥+Hi-Z 即可整块砍掉视野外/山后实例！
  */
-export function buildSpatialChunksFromInstances(instances, meshRanges, { chunkSize = 128, defaultMaterialCount = 8 } = {}) {
+export function buildSpatialChunksFromInstances(instances, meshRanges, { chunkSize = 128, defaultMaterialCount = 8, dynamicPoolSlots = 0 } = {}) {
   const safeSize = Math.max(16, Number(chunkSize) || 128);
+  const safeDynPool = Math.max(0, Math.trunc(Number(dynamicPoolSlots) || 0));
   const mrLen = Math.max(1, meshRanges.length);
   const buckets = new Map();
 
@@ -40,7 +41,8 @@ export function buildSpatialChunksFromInstances(instances, meshRanges, { chunkSi
   }
 
   const orderedInstances = new Array(instances.length);
-  const chunkCount = Math.max(1, buckets.size);
+  const hasDynChunk = safeDynPool > 0;
+  const chunkCount = Math.max(1, buckets.size) + (hasDynChunk ? 1 : 0);
   const chunkBytes = new ArrayBuffer(chunkCount * CHUNK_META_STRIDE_BYTES);
   const chunkF32 = new Float32Array(chunkBytes);
   const chunkU32 = new Uint32Array(chunkBytes);
@@ -78,8 +80,15 @@ export function buildSpatialChunksFromInstances(instances, meshRanges, { chunkSi
     cIdx += 1;
   }
 
-  // 同时打包 64B/实例 GPU 缓冲（支持完整 3D 四元数姿态 + 非均匀缩放 + 骨骼动画帧行 + 多材质基址）
-  const instCount = Math.max(1, orderedInstances.length);
+  if (hasDynChunk) {
+    const o = cIdx * 8;
+    chunkF32[o] = 0; chunkF32[o + 1] = 0; chunkF32[o + 2] = 0; chunkF32[o + 3] = 1e6;
+    chunkU32[o + 4] = orderedInstances.length; chunkU32[o + 5] = safeDynPool; chunkU32[o + 6] = 0; chunkU32[o + 7] = 0;
+    cIdx += 1;
+  }
+
+  // 同时打包 64B/实例 GPU 缓冲（支持完整 3D 四元数姿态 + 非均匀缩放 + 骨骼动画帧行 + 多材质基址 + 尾部动态实例预留槽）
+  const instCount = Math.max(1, orderedInstances.length + safeDynPool);
   const instBytes = new ArrayBuffer(instCount * VM_INSTANCE_STRIDE_BYTES);
   const instF32 = new Float32Array(instBytes);
   const instU32 = new Uint32Array(instBytes);
@@ -92,7 +101,9 @@ export function buildSpatialChunksFromInstances(instances, meshRanges, { chunkSi
 
   return {
     mode: 'explicit', chunkCount: cIdx, chunkBytes: new Uint8Array(chunkBytes),
-    instanceCount: orderedInstances.length, instanceBytes: new Uint8Array(instBytes),
+    instanceCount: orderedInstances.length + safeDynPool, staticExplicitCount: orderedInstances.length,
+    dynamicPoolBaseSlot: orderedInstances.length, dynamicPoolSlots: safeDynPool,
+    instanceBytes: new Uint8Array(instBytes),
     totalPairs, sourceSceneLod0Tris, proceduralSpec: null,
   };
 }
@@ -100,10 +111,16 @@ export function buildSpatialChunksFromInstances(instances, meshRanges, { chunkSi
 /** 组合入口（向后兼容）：先用通用分桶器构建显式核心块，再交由独立 ProceduralContinentSource 拼接程序化外圈大陆！ */
 export function buildHybridMegaContinentChunks({
   explicitInstances = [], meshRanges = [], targetSourceTris = 38_000_000_000,
-  chunkSize = 160, instancesPerChunk = 256, defaultMaterialCount = 8,
+  chunkSize = 160, instancesPerChunk = 256, defaultMaterialCount = 8, dynamicPoolSlots = 0,
 } = {}) {
-  const baseChunkData = buildSpatialChunksFromInstances(explicitInstances, meshRanges, { chunkSize, defaultMaterialCount });
-  return appendProceduralContinentChunks({ baseChunkData, explicitInstances, meshRanges, targetSourceTris, chunkSize, instancesPerChunk });
+  const baseChunkData = buildSpatialChunksFromInstances(explicitInstances, meshRanges, { chunkSize, defaultMaterialCount, dynamicPoolSlots });
+  const merged = appendProceduralContinentChunks({ baseChunkData, explicitInstances, meshRanges, targetSourceTris, chunkSize, instancesPerChunk });
+  return {
+    ...merged,
+    staticExplicitCount: baseChunkData.staticExplicitCount,
+    dynamicPoolBaseSlot: baseChunkData.dynamicPoolBaseSlot,
+    dynamicPoolSlots: baseChunkData.dynamicPoolSlots,
+  };
 }
 
 /**
@@ -223,7 +240,8 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(num_workgroups) numWg 
       inst = expandProceduralContinentInstance(ck, localIdx, meshLen);
     }
 
-    let s = max(inst.posAndScale.w, 0.0001);
+    if (inst.posAndScale.w <= 0.0001) { continue; }
+    let s = inst.posAndScale.w;
     let meshId = min(inst.idsAndFlags.x, meshLen - 1u);
     let m = meshes[meshId];
     let wc = vmTransformPoint(m.rootSphere.xyz, inst);

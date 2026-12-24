@@ -24,6 +24,8 @@ export function createFrameBudgetGovernor({
   let lastSeq = -1;
   let lastPressure = 0;
   let updates = 0;
+  let drsScale = 1.0;
+  let lastGpuMs = 0;
 
   /** 仅在收到新一轮新鲜 GPU 回读包时调用；重复/过期的 seq 会被严格忽略！ */
   function onReadback({
@@ -49,19 +51,52 @@ export function createFrameBudgetGovernor({
     return multiplier;
   }
 
+  /**
+   * 闭环 GPU 帧时双级稳帧器（τ 误差优先放宽 → 达上限后再平缓降 DRS 分辨率，带滞回防振荡）：
+   *   - 超标 (> targetMs)：先将 τ 倍率缓升至 1.8×；若仍超标则每步降 DRS 3%（底线 0.72×）；
+   *   - 充裕 (< 0.72 * targetMs)：先恢复 DRS 至 1.0×，再恢复 τ 至 minMultiplier。
+   */
+  function onGpuFrameTimeMs(gpuMs, targetMs = 14.0) {
+    const ms = Number(gpuMs) || 0;
+    const tgt = Math.max(4.0, Number(targetMs) || 14.0);
+    if (ms <= 0) return { tauMultiplier: multiplier, drsScale };
+    lastGpuMs = ms;
+    const tauSoftCap = Math.min(maxM, 1.8);
+    if (ms > tgt) {
+      if (multiplier < tauSoftCap - 0.01) {
+        multiplier = Math.min(tauSoftCap, multiplier * 1.06);
+      } else {
+        drsScale = Math.max(0.72, Number((drsScale - 0.03).toFixed(3)));
+      }
+    } else if (ms < tgt * 0.72) {
+      if (drsScale < 0.999) {
+        drsScale = Math.min(1.0, Number((drsScale + 0.025).toFixed(3)));
+      } else if (multiplier > minM) {
+        multiplier = Math.max(minM, multiplier * 0.97);
+      }
+    }
+    return { tauMultiplier: multiplier, drsScale };
+  }
+
   function reset() {
     multiplier = minM;
     lastPressure = 0;
+    drsScale = 1.0;
+    lastGpuMs = 0;
   }
 
   return {
     name: 'deadband_overflow_governor',
     onReadback,
+    onGpuFrameTimeMs,
     reset,
     getMultiplier: () => multiplier,
+    getDrsScale: () => drsScale,
     getEffectiveErrorPx: (baseErrorPx) => Math.max(0.1, Number(baseErrorPx) || 1.0) * multiplier,
     getState: () => ({
       multiplier: Number(multiplier.toFixed(4)),
+      drsScale: Number(drsScale.toFixed(3)),
+      lastGpuMs: Number(lastGpuMs.toFixed(2)),
       lastPressure: Number(lastPressure.toFixed(4)),
       lastSeq,
       updates,

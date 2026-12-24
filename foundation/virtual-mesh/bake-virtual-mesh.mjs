@@ -31,6 +31,8 @@ export function runRustVirtualMeshBaker({
   dirtyCz = null,
   autoUv = null,
   normalizeHeight = null,
+  exportCollider = null,
+  extraArgs = null,
   targetDir = DEFAULT_TARGET_DIR,
 } = {}) {
   const exeName = process.platform === 'win32' ? 'ft-virtual-mesh-baker.exe' : 'ft-virtual-mesh-baker';
@@ -63,6 +65,8 @@ export function runRustVirtualMeshBaker({
   if (dirtyCz !== null && dirtyCz !== undefined) cliArgs.push('--dirty-cz', String(dirtyCz));
   if (autoUv) cliArgs.push('--auto-uv', String(autoUv));
   if (normalizeHeight !== null && normalizeHeight !== undefined) cliArgs.push('--normalize-height', String(normalizeHeight));
+  if (exportCollider) cliArgs.push('--export-collider', String(exportCollider));
+  if (Array.isArray(extraArgs)) cliArgs.push(...extraArgs.map(String));
 
   const run = spawnSync(exePath, cliArgs, { encoding: 'utf8', shell: false });
   if (run.status !== 0) {

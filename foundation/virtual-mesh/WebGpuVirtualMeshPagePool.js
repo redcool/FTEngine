@@ -155,6 +155,7 @@ export function createWebGpuVirtualMeshPagePool({
   maxPagesPerTick = 24,
   feedbackIntervalFrames = 2,
   fetchImpl = null,
+  pageCache = null,
 } = {}) {
   const { meshRanges, pageRecords, maxVertsPerPage, maxIndicesPerPage } = meta;
   const totalPages = Math.max(1, pageRecords.length);
@@ -334,14 +335,18 @@ export function createWebGpuVirtualMeshPagePool({
     inflightPages.add(gpid);
     try {
       let pageSlice = null;
-      if (pRec.url && doFetch) {
+      if (pRec.url && pageCache) {
+        pageSlice = await pageCache.getPage(pRec.url, pRec.localPageId ?? gpid);
+      }
+      if (!pageSlice && pRec.url && doFetch) {
         range206Requests += 1;
         const end = pRec.byteOffset + pRec.byteLength - 1;
         const resp = await doFetch(pRec.url, { headers: { Range: `bytes=${pRec.byteOffset}-${end}` } });
         if (!resp.ok && resp.status !== 206) return;
         const u8 = new Uint8Array(await resp.arrayBuffer());
         pageSlice = resp.status === 206 ? u8 : u8.subarray(pRec.byteOffset, pRec.byteOffset + pRec.byteLength);
-      } else if (pRec.buffer && pRec.byteOffset + pRec.byteLength <= pRec.buffer.byteLength) {
+        if (pageCache) pageCache.putPage(pRec.url, pRec.localPageId ?? gpid, pageSlice);
+      } else if (!pageSlice && pRec.buffer && pRec.byteOffset + pRec.byteLength <= pRec.buffer.byteLength) {
         range206Requests += 1;
         pageSlice = pRec.buffer.subarray(pRec.byteOffset, pRec.byteOffset + pRec.byteLength);
       }

@@ -169,9 +169,14 @@
         <button id="btn-skin" class="active">骨骼蒙皮: 开</button>
         <button id="btn-lights">动态光源: 关</button>
         <button id="btn-water">水体折射: 关</button>
+        <button id="btn-spawn">+ 动态刷怪</button>
+        <button id="btn-despawn">清空动态</button>
         <button id="btn-fg">FrameGen ×2: 关</button>
         <button id="btn-hiz" class="active">Hi-Z: 开</button>
         <button id="btn-orbit">暂停巡航</button>
+      </div>
+      <div class="note" id="st-pick" style="background:rgba(16,185,129,0.12);border-color:rgba(16,185,129,0.4);color:#a7f3d0;">
+        GPU VisBuffer 1像素拾取：双击画布任意物体（或按住 Alt+左键点击）直接 0 射线读回实例/簇/三角与世界坐标！动态池：0/512
       </div>
 
       <div class="note" id="mat-legend" style="display:none;background:rgba(15,23,42,0.94);border-color:rgba(96,165,250,0.5);color:#e2e8f0;">
@@ -829,6 +834,56 @@
     $('btn-water').classList.toggle('active', waterOn);
     $('btn-water').textContent = `水体折射: ${waterOn ? '开' : '关'}`;
     $('btn-water').addEventListener('click', () => { waterOn = !waterOn; syncWaterUi(); });
+
+    const dynSpawnedSlots = [];
+    const updatePickBanner = (text) => {
+      const dp = vmRenderer?.getDynamicPoolStats?.();
+      const tail = dp ? ` ｜ 动态池：${dp.activeCount}/${dp.capacity}` : '';
+      $('st-pick').textContent = `${text}${tail}`;
+    };
+    const spawnDynamicHeroAtFront = () => {
+      if (!vmRenderer) return -1;
+      const dist = curSceneKey === 'jackie_showcase' ? 6.5 : 18.0;
+      const jitterX = ((dynSpawnedSlots.length % 5) - 2) * (curSceneKey === 'jackie_showcase' ? 1.8 : 4.2);
+      const px = camPosArr[0] + camFwdArr[0] * dist + jitterX;
+      const pz = camPosArr[2] + camFwdArr[2] * dist;
+      const isJackie = activeSkinnedMeshIdx >= 0;
+      const slot = vmRenderer.spawnInstance({
+        assetIndex: isJackie ? activeSkinnedMeshIdx : 0,
+        materialId: isJackie ? 10 : (dynSpawnedSlots.length % 4),
+        x: px, y: isJackie ? 0.12 : 0.4, z: pz,
+        rotation: isJackie ? [0, Math.atan2(camPosArr[0] - px, camPosArr[2] - pz), 0] : [0.15, dynSpawnedSlots.length * 0.9, -0.1],
+        scale: isJackie ? 2.2 : [1.8, 2.2, 1.8],
+        animRow: (isJackie && skinAnimOn) ? 1 : -1,
+        userId: 9000 + dynSpawnedSlots.length + 1,
+      });
+      if (slot >= 0) {
+        dynSpawnedSlots.push(slot);
+        updatePickBanner(`动态生成成功：slot=#${slot} (userId=${9000 + dynSpawnedSlots.length}) · 零管线重建`);
+      }
+      return slot;
+    };
+    $('btn-spawn').addEventListener('click', spawnDynamicHeroAtFront);
+    $('btn-despawn').addEventListener('click', () => {
+      const n = vmRenderer?.clearDynamicInstances?.() || 0;
+      dynSpawnedSlots.length = 0;
+      updatePickBanner(`已清空 ${n} 个动态实例（GPU 1周期跳过，0 重建）`);
+    });
+    const runPickAtClient = async (clientX, clientY) => {
+      if (!vmRenderer) return null;
+      const rect = gpuCanvas.getBoundingClientRect();
+      const u = (clientX - rect.left) / Math.max(1, rect.width);
+      const v = (clientY - rect.top) / Math.max(1, rect.height);
+      const res = await vmRenderer.pickAtNormalizedUv(u, v);
+      if (res?.hit) {
+        updatePickBanner(`🎯 GPU命中: inst=#${res.instanceId} (uid=${res.userId}) · mesh=${res.meshId} mat=${res.materialId} · clu=#${res.clusterId} tri=#${res.triId} [${res.isSw ? 'SW软光栅' : 'HW硬光栅'}] · 坐标(${res.worldPos.join(', ')})`);
+      } else {
+        updatePickBanner('未命中几何体（天空/远景）');
+      }
+      return res;
+    };
+    gpuCanvas.addEventListener('dblclick', (ev) => { runPickAtClient(ev.clientX, ev.clientY); });
+    gpuCanvas.addEventListener('pointerdown', (ev) => { if (ev.altKey && ev.button === 0) runPickAtClient(ev.clientX, ev.clientY); });
     $('btn-fg').addEventListener('click', () => {
       frameGenOn = !frameGenOn;
       vmRenderer?.setFrameGenEnabled(frameGenOn);
@@ -1013,6 +1068,9 @@
       },
       setLightsEnabled(v) { lightsOn = Boolean(v); syncLightsUi(); },
       setWaterEnabled(v) { waterOn = Boolean(v); syncWaterUi(); },
+      spawnDynamicAtFront: spawnDynamicHeroAtFront,
+      clearDynamic: () => { dynSpawnedSlots.length = 0; return vmRenderer?.clearDynamicInstances?.() || 0; },
+      pickAtNormalizedUv: (u, v) => vmRenderer?.pickAtNormalizedUv?.(u, v),
       setForceResolution(w, h) { renderScaleForce = w && h ? [w, h] : null; syncCanvasSize(); resetFpsWindow(); },
       setAutoOrbit(v) { autoOrbit = Boolean(v); flyCam.setAutoOrbit(autoOrbit); },
       setPassEnabled(name, flag) { return vmRenderer?.setPassEnabled?.(name, flag); },
