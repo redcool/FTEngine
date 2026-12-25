@@ -13,45 +13,19 @@ import {
   decodeClusterFromPageBytes,
   parseFtvgHeaderAndTables,
 } from './FtvmBinaryFormat.js';
+import {
+  FTAN_MAGIC,
+  FTAN_HEADER_BYTES,
+  encodeFtvmAnimClipBuffer,
+  parseFtvmAnimClipBuffer,
+  parseGlbChunks,
+  bakeGlbSkinAnimationToFtan,
+} from './GlbSkinAnimBaker.js';
+
+export { FTAN_MAGIC, FTAN_HEADER_BYTES, encodeFtvmAnimClipBuffer, parseFtvmAnimClipBuffer };
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const BAKER_CRATE_DIR = path.resolve(THIS_DIR, '../../../FTCommonTools/virtual-mesh/baker-rs');
-
-export const FTAN_MAGIC = 'FTAN';
-export const FTAN_HEADER_BYTES = 16;
-
-/** 将连续骨骼蒙皮矩阵帧 (frameCount × boneCount × 16 f32) 编码为紧凑 .ftan 二进制剪辑。 */
-export function encodeFtvmAnimClipBuffer({ boneCount, frameCount, fps = 30, mat4Data }) {
-  const bCnt = Math.max(1, Math.trunc(boneCount));
-  const fCnt = Math.max(1, Math.trunc(frameCount));
-  const needF32 = bCnt * fCnt * 16;
-  if (!mat4Data || mat4Data.length < needF32) throw new Error(`FTAN mat4Data 长度不足 (${mat4Data?.length || 0} < ${needF32})`);
-  const out = new Uint8Array(FTAN_HEADER_BYTES + needF32 * 4);
-  const dv = new DataView(out.buffer);
-  out[0] = 70; out[1] = 84; out[2] = 65; out[3] = 78; // FTAN
-  dv.setUint32(4, bCnt, true);
-  dv.setUint32(8, fCnt, true);
-  dv.setFloat32(12, Math.max(1, Number(fps) || 30), true);
-  new Float32Array(out.buffer, FTAN_HEADER_BYTES, needF32).set(mat4Data.subarray ? mat4Data.subarray(0, needF32) : mat4Data.slice(0, needF32));
-  return out;
-}
-
-/** 解码 .ftan 二进制骨骼动画剪辑，返回值可直接传入 vmRenderer.uploadFromAnimTextureClip(...)。 */
-export function parseFtvmAnimClipBuffer(rawBytes) {
-  const bytes = rawBytes instanceof Uint8Array ? rawBytes : new Uint8Array(rawBytes);
-  if (bytes.byteLength < FTAN_HEADER_BYTES) throw new Error('Invalid .ftan buffer: too short');
-  const magic = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
-  if (magic !== FTAN_MAGIC) throw new Error(`Invalid .ftan magic "${magic}"`);
-  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const matricesPerFrame = dv.getUint32(4, true);
-  const frameCount = dv.getUint32(8, true);
-  const fps = dv.getFloat32(12, true);
-  const needBytes = matricesPerFrame * frameCount * 64;
-  if (bytes.byteLength < FTAN_HEADER_BYTES + needBytes) throw new Error('Truncated .ftan frame payload');
-  const aligned = new ArrayBuffer(needBytes);
-  new Uint8Array(aligned).set(bytes.subarray(FTAN_HEADER_BYTES, FTAN_HEADER_BYTES + needBytes));
-  return { matricesPerFrame, boneCount: matricesPerFrame, frameCount, fps, mat4Data: new Float32Array(aligned) };
-}
 
 function quantPosKey(x, y, z) {
   return `${Math.round(x * 1000)},${Math.round(y * 1000)},${Math.round(z * 1000)}`;
@@ -190,15 +164,54 @@ function resolveRustBakerBinary() {
 
 function buildBlenderFbxExportPy() {
   return [
-    'import bpy, os, sys',
+    'import bpy, json, math, os, struct, sys',
+    'from mathutils import Matrix',
     'argv = sys.argv[sys.argv.index("--") + 1:]',
     'in_fbx, out_glb, out_dir, name, tex_sz = argv[0], argv[1], argv[2], argv[3], int(argv[4])',
     'bpy.ops.wm.read_factory_settings(use_empty=True)',
-    'bpy.ops.import_scene.fbx(filepath=in_fbx, use_anim=False)',
-    'bpy.ops.export_scene.gltf(filepath=out_glb, export_format="GLB", export_texcoords=True, export_normals=True, export_tangents=True, export_skins=True, export_materials="EXPORT")',
+    'bpy.ops.import_scene.fbx(filepath=in_fbx, use_anim=True)',
+    'bpy.ops.export_scene.gltf(filepath=out_glb, export_format="GLB", export_texcoords=True, export_normals=True, export_tangents=True, export_skins=True, export_animations=True, export_materials="EXPORT")',
     'os.makedirs(out_dir, exist_ok=True)',
+    'arm = next((o for o in bpy.data.objects if o.type == "ARMATURE"), None)',
+    'if arm and arm.animation_data and arm.animation_data.action and os.path.exists(out_glb):',
+    '    raw = open(out_glb, "rb").read()',
+    '    jlen = struct.unpack("<I", raw[12:16])[0]',
+    '    gltf = json.loads(raw[20:20 + jlen].decode("utf-8"))',
+    '    skins = gltf.get("skins") or []',
+    '    if skins:',
+    '        nodes = gltf.get("nodes") or []',
+    '        jnames = [nodes[ji].get("name", "") for ji in skins[0].get("joints", [])]',
+    '        act = arm.animation_data.action',
+    '        f0, f1 = int(round(act.frame_range[0])), int(round(act.frame_range[1]))',
+    '        fcnt = max(1, f1 - f0 + 1)',
+    '        fps = float(bpy.context.scene.render.fps) / max(1e-6, float(bpy.context.scene.render.fps_base))',
+    '        C = Matrix.Rotation(-math.pi * 0.5, 4, "X"); C_inv = C.inverted()',
+    '        arm_w = arm.matrix_world.copy()',
+    '        rest_inv = {b.name: (arm_w @ b.matrix_local).inverted() for b in arm.data.bones}',
+    '        ident = Matrix.Identity(4)',
+    '        buf = bytearray(struct.pack("<4sIIf", b"FTAN", len(jnames), fcnt, fps))',
+    '        for f in range(f0, f1 + 1):',
+    '            bpy.context.scene.frame_set(f)',
+    '            ea = arm.evaluated_get(bpy.context.evaluated_depsgraph_get())',
+    '            ew = ea.matrix_world',
+    '            for bn in jnames:',
+    '                pb = ea.pose.bones.get(bn); ri = rest_inv.get(bn)',
+    '                m = (C @ (ew @ pb.matrix) @ ri @ C_inv) if (pb and ri) else ident',
+    '                for col in range(4):',
+    '                    for row in range(4): buf.extend(struct.pack("<f", float(m[row][col])))',
+    '        open(os.path.join(out_dir, f"{name}.ftan"), "wb").write(buf)',
     'diff_img = nor_img = spec_img = None',
     'for img in bpy.data.images:',
+    '    if img.size[0] <= 0:',
+    '        try: img.reload()',
+    '        except Exception: pass',
+    '    if img.size[0] <= 0 and img.packed_file:',
+    '        try:',
+    '            _t = os.path.join(out_dir, f"__tmp_unpack_{abs(hash(img.name))}.png")',
+    '            open(_t, "wb").write(img.packed_file.data)',
+    '            img = bpy.data.images.load(_t, check_existing=False)',
+    '            os.remove(_t)',
+    '        except Exception: continue',
     '    if img.size[0] <= 0: continue',
     '    ln = img.name.lower()',
     '    if "normal" in ln or "norm" in ln or "_n." in ln: nor_img = nor_img or img',
@@ -256,6 +269,28 @@ export function runFbxToFtvmPipeline({
       if (fs.existsSync(path.join(absOut, `${stem}${suf}`))) textures[k] = `${stem}${suf}`;
     }
   }
+  // 兜底直接从 GLB 内嵌 images bufferView 提取 PNG/JPEG（兼容 Blender 5.x 打包 FBX 贴图与纯 GLB 输入）
+  if (path.extname(bakerInput).toLowerCase() === '.glb' && fs.existsSync(bakerInput) && (!textures.albedo || !textures.normal || !textures.orm)) {
+    try {
+      const { gltf, binBytes: bin } = parseGlbChunks(fs.readFileSync(bakerInput));
+      for (const img of (gltf.images || [])) {
+        if (img.bufferView === undefined) continue;
+        const bv = gltf.bufferViews?.[img.bufferView];
+        if (!bv) continue;
+        const ln = String(img.name || '').toLowerCase();
+        const extImg = String(img.mimeType || '').includes('jpeg') ? '.jpg' : '.png';
+        let slot = null, suf = null;
+        if (!textures.normal && (ln.includes('normal') || ln.includes('norm'))) { slot = 'normal'; suf = `_nor${extImg}`; }
+        else if (!textures.orm && (ln.includes('spec') || ln.includes('gloss') || ln.includes('rough') || ln.includes('metal') || ln.includes('orm'))) { slot = 'orm'; suf = `_orm${extImg}`; }
+        else if (!textures.albedo && (ln.includes('diff') || ln.includes('albedo') || ln.includes('base') || ln.includes('color'))) { slot = 'albedo'; suf = `_diff${extImg}`; }
+        if (slot && suf) {
+          const off = bv.byteOffset || 0;
+          fs.writeFileSync(path.join(absOut, `${stem}${suf}`), bin.subarray(off, off + bv.byteLength));
+          textures[slot] = `${stem}${suf}`;
+        }
+      }
+    } catch { /* non-fatal */ }
+  }
 
   const bakerBin = resolveRustBakerBinary();
   const ftvmName = `${stem}.ftvm`;
@@ -281,11 +316,27 @@ export function runFbxToFtvmPipeline({
     }
   }
 
+  const ftanName = `${stem}.ftan`;
+  const ftanPath = path.join(absOut, ftanName);
+  let animClipMeta = null;
+  if (ext === '.fbx' && fs.existsSync(ftanPath)) {
+    const parsed = parseFtvmAnimClipBuffer(fs.readFileSync(ftanPath));
+    animClipMeta = { file: ftanName, name: 'blender_evaluated', boneCount: parsed.boneCount, frameCount: parsed.frameCount, fps: parsed.fps };
+  } else if (path.extname(bakerInput).toLowerCase() === '.glb' && fs.existsSync(bakerInput)) {
+    const bakedAnim = bakeGlbSkinAnimationToFtan(fs.readFileSync(bakerInput), { fps: 30, rootInPlace: true });
+    if (bakedAnim?.ftanBytes) {
+      fs.writeFileSync(ftanPath, bakedAnim.ftanBytes);
+      animClipMeta = { file: ftanName, name: bakedAnim.name, boneCount: bakedAnim.boneCount, frameCount: bakedAnim.frameCount, fps: bakedAnim.fps };
+    }
+  }
+
   const audit = auditFtvmBinaryBuffer(fs.readFileSync(ftvmPath));
   const manifest = {
     schemaVersion: 1,
     assetName: stem,
     ftvmFile: ftvmName,
+    ftanFile: animClipMeta ? animClipMeta.file : null,
+    animClip: animClipMeta,
     colliderFile: fs.existsSync(colliderPath) ? colliderName : null,
     textures,
     ktx2Textures,

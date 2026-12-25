@@ -1,9 +1,9 @@
-// FtUnifiedSceneRenderer.js — FTEngine 全链路统一场景渲染总接口（FTEngine v0.8.3.0 · <=240L）。
-// 严格落实三层架构（FTCommonTools 通用组件 → FTEngine 统一渲染接口 → 游戏项目一键接入）：
+// FtUnifiedSceneRenderer.js — FTEngine 全链路统一四轨场景渲染总接口（FTEngine v1.0.0 · <=315L）。
+// 严格落实三层架构（L0 foundation/* 通用内核 → L3 FTEngine 统一四轨接口 → 游戏项目一键接入）：
 //   Stage 1 (CPU 宏观粗剔除): @ft/common/spatial-index（StaticFlatBvh + 4m/16m/64m 3D 空间网格 + ZonePortalGraph）
-//   Stage 2A (WebGPU 主力轨): @ft/common/gpu-hiz（Two-Phase 零闪帧保守 Hi-Z）+ @ft/common/virtual-mesh（2D Dispatch + drawIndirect VisBuffer）
-//   Stage 2B (WebGL2 保底轨): CPU 128×64 软光栅 Hi-Z + SceneRenderTrackDispatcher（VirtualMesh WebGL2 / FT-Instance / SingleObject）
-//   辅助监控: 全局 6 档 X-Ray 透视 + 1 秒窗口真实累计 FPS 统计（4 轮创建/销毁严格 +0/+0）。
+//   Stage 2A (WebGPU 主力轨): @ft/common/gpu-hiz（Two-Phase 零闪帧保守 Hi-Z）+ @ft/common/virtual-mesh（HW/SW 混合 VisBuffer + 四轨单靶合流）
+//   Stage 2B (WebGL2 保底轨): CPU 128×64 软光栅 Hi-Z + SceneRenderTrackDispatcher（VirtualMesh / FT-Instance / FT-StaticBatch / SingleObject 四轨）
+//   辅助监控: 全局 X-Ray 透视 + 1 秒窗口真实累计 FPS 统计（4 轮创建/销毁严格 +0/+0）。
 
 import {
   createUnifiedSceneSpatialIndex,
@@ -56,6 +56,9 @@ export async function createFtUnifiedSceneRenderer({
   enableCsm = true,
   csmTimeSlicing = true,
   shadowFilterMode = 'power3',
+  enableScreenSpaceShadow = true,
+  ssShadowHalfRes = false,
+  pcssSoftness = 1.0,
   vramPagePoolBytes = 64 * 1024 * 1024,
   streamingMode = 'auto',
   pbrMaterials = null,
@@ -72,6 +75,7 @@ export async function createFtUnifiedSceneRenderer({
   errorThresholdPx = 1.0,
   maxInstances = 100000,
   cullDistance = 420,
+  chunkSize = 64,
   env = globalThis,
 } = {}) {
   // 1. CPU 宏观空间索引（默认统一底盘；亦可通过 cullerType 一键切换 FlatBVH / Hash3DSpace / CullingGroup / 自定义插件！）
@@ -100,6 +104,9 @@ export async function createFtUnifiedSceneRenderer({
       enableCsm,
       csmTimeSlicing,
       shadowFilterMode,
+      enableScreenSpaceShadow,
+      ssShadowHalfRes,
+      pcssSoftness,
       sunDirection,
       fogDensity,
       impostorDist,
@@ -115,18 +122,24 @@ export async function createFtUnifiedSceneRenderer({
   const cpuOccluder = (!webgpuVm && enableCpuHiZ) ? createSoftwareOccluderRasterizer({ width: 128, height: 64 }) : null;
   if (cpuOccluder && occluderBoxes.length > 0) cpuOccluder.registerOccluderBoxes(occluderBoxes);
 
-  // 3. WebGL2 保底轨（自动衔接 VirtualMesh WebGL2 / FT-Instance / SingleObject + 全局 X-Ray）
+  // 3. WebGL2 保底四轨（自动衔接 VirtualMesh WebGL2 / FT-Instance / FT-StaticBatch / SingleObject + 全局 X-Ray）
   let wglDispatcher = null;
   let xrayCtrl = null;
   if (THREE && scene && (geometries.length > 0 || ftvmBuffers.length > 0)) {
+    const resolvedTrack = preferredTrack === 'auto'
+      ? resolveAutoRenderTrack({
+        env,
+        preferredTrack: 'auto',
+        hasVirtualMeshAsset: Boolean(ftvmBuffers[0]),
+        instanceCount: instances.length,
+      }).track
+      : preferredTrack;
     wglDispatcher = createSceneRenderTrackDispatcher({
       THREE, scene, geometries, materials, singleMaterial,
       ftvmBuffer: ftvmBuffers[0] || null,
-      maxInstances, cullDistance,
+      maxInstances, cullDistance, chunkSize,
       virtualMeshErrorThresholdPx: errorThresholdPx,
-      preferredTrack: preferredTrack === 'auto'
-        ? resolveAutoRenderTrack({ env, hasVirtualMeshAsset: Boolean(ftvmBuffers[0]) })
-        : preferredTrack,
+      preferredTrack: resolvedTrack,
       env,
     });
     if (instances.length > 0) wglDispatcher.setInstances(instances);
@@ -169,7 +182,13 @@ export async function createFtUnifiedSceneRenderer({
   const setCsmEnabled = (f) => webgpuVm?.setCsmEnabled(Boolean(f));
   const setCsmTimeSlicing = (f) => webgpuVm?.setCsmTimeSlicing(Boolean(f));
   const setShadowFilterMode = (m) => webgpuVm?.setShadowFilterMode(m);
+  const setScreenSpaceShadowEnabled = (f) => webgpuVm?.setScreenSpaceShadowEnabled?.(Boolean(f));
+  const setScreenSpaceShadowHalfRes = (f) => webgpuVm?.setScreenSpaceShadowHalfRes?.(Boolean(f));
+  const setPcssSoftness = (v) => webgpuVm?.setPcssSoftness?.(v);
+  const getSceneBuffers = () => webgpuVm?.getSceneBuffers?.() || null;
   const setSunDirection = (x, y, z) => webgpuVm?.setSunDirection(x, y, z);
+  const setEnvironmentColors = (cfg) => webgpuVm?.setEnvironmentColors?.(cfg);
+  const setItemVisible = (id, v) => wglDispatcher?.setItemVisible?.(id, v) ?? null;
   const setTsrMode = (m) => webgpuVm?.setTsrMode?.(m);
   const setFrameGenEnabled = (f) => webgpuVm?.setFrameGenEnabled?.(Boolean(f));
   const setGtaoEnabled = (f) => webgpuVm?.setGtaoEnabled?.(Boolean(f));
@@ -276,7 +295,8 @@ export async function createFtUnifiedSceneRenderer({
   return {
     spatialIndex, getCuller: () => spatialCuller, switchCuller, fpsMeter, webgpuVm, wglDispatcher, xrayCtrl, cpuOccluder,
     registerStaticChunk, setOccluderBoxes, setInstances, setHiZEnabled, setCsmEnabled, setCsmTimeSlicing, setShadowFilterMode,
-    setSunDirection, setTsrMode, setFrameGenEnabled, setGtaoEnabled, setDynamicLights, setWaterConfig, setWaterEnabled, setAutoDrsEnabled,
+    setScreenSpaceShadowEnabled, setScreenSpaceShadowHalfRes, setPcssSoftness, getSceneBuffers,
+    setSunDirection, setEnvironmentColors, setItemVisible, setTsrMode, setFrameGenEnabled, setGtaoEnabled, setDynamicLights, setWaterConfig, setWaterEnabled, setAutoDrsEnabled,
     spawnInstance, despawnInstance, updateInstanceTransform, pickAtPixel, pickAtNormalizedUv, setPassEnabled, getPassSummary,
     getMaterialRegistry, getStreamingStats, setXRayMode, setErrorThresholdPx, applyOriginShift, update, getStats, dispose,
     get activeBackend() { return activeBackend; }, get isDisposed() { return disposed; },

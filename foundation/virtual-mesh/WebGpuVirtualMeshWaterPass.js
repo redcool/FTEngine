@@ -4,6 +4,8 @@
 //   2. Beer-Lambert 水深吸收 + 软岸边渐变 (smoothstep softEdgeMeters) 彻底消灭水面与沙滩/岩石硬切 + 岸边泡沫带；
 //   3. 折射前景防穿帮守卫（refractedDepth > waterDepth 时自动退回未扰动 UV，杜绝站在水里的角色腿部/石柱重影穿帮）+ Schlick Fresnel + 多波叠加太阳高光！
 
+import { WGSL_VM_SAMPLE_SCREEN_SPACE_SHADOW_HELPER } from './WebGpuScreenSpaceShadowPass.js';
+
 export const WGSL_VM_WATER_PINGPONG_COMPUTE = /* wgsl */ `
 struct VmWaterUniforms {
   invViewProj : mat4x4<f32>,
@@ -22,6 +24,9 @@ struct VmWaterUniforms {
 @group(0) @binding(2) var mergedDepthTex : texture_2d<f32>;
 @group(0) @binding(3) var linSampler : sampler;
 @group(0) @binding(4) var hdrDstTex : texture_storage_2d<rgba16float, write>;
+@group(0) @binding(5) var ssShadowTex : texture_2d<f32>;
+
+${WGSL_VM_SAMPLE_SCREEN_SPACE_SHADOW_HELPER}
 
 fn unprojectWaterRevZ(ndcX : f32, ndcY : f32, revD : f32) -> vec3<f32> {
   let ndcZ = 1.0 - 2.0 * revD;
@@ -115,7 +120,9 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   let skyRefl = mix(vec3<f32>(0.48, 0.40, 0.34), vec3<f32>(0.24, 0.48, 0.84), smoothstep(-0.05, 0.65, R.y));
   let sunDir = normalize(uW.sunDirAndTime.xyz);
   let H = normalize(sunDir + V);
-  let spec = uW.sunColAndFog.rgb * pow(max(dot(nW, H), 0.0), 180.0) * 1.45;
+  // 直接按屏幕坐标复用屏幕阴影图快捷方式，无需水体 Pass 再绑定 3 级联 CSM 矩阵与深度图！
+  let waterShadow = vmSampleScreenSpaceShadow(ssShadowTex, gid.xy, vec2<u32>(w, h)).r;
+  let spec = uW.sunColAndFog.rgb * pow(max(dot(nW, H), 0.0), 180.0) * 1.45 * (0.25 + 0.75 * waterShadow);
   var waterCol = mix(underCol, skyRefl, clamp(fresnel * 0.92, 0.04, 0.94)) + spec;
 
   // 柔和岸边浪沫线（仅贴合 0..0.26m 浅水边沿，无硬边界）
@@ -148,6 +155,9 @@ export function createWebGpuVirtualMeshWaterPass({
   const linSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
   const uniGpu = device.createBuffer({ size: 240, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const uniBuf = new ArrayBuffer(240), uniF32 = new Float32Array(uniBuf), uniU32 = new Uint32Array(uniBuf);
+  const whiteShTex = device.createTexture({ size: [1, 1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  device.queue.writeTexture({ texture: whiteShTex }, new Uint8Array([255, 0, 0, 0]), { bytesPerRow: 4 }, [1, 1, 1]);
+  const whiteShView = whiteShTex.createView();
 
   let isEnabled = Boolean(enabled);
   let cfg = {
@@ -158,7 +168,7 @@ export function createWebGpuVirtualMeshWaterPass({
     deepColor: [...deepColor],
     boundsXZ: [...boundsXZ],
   };
-  let bg = null, lastSrc = null, lastDst = null, lastDepth = null, disposed = false;
+  let bg = null, lastSrc = null, lastDst = null, lastDepth = null, lastSh = null, disposed = false;
 
   function setConfig(patch = {}) {
     if (patch.enabled !== undefined) isEnabled = Boolean(patch.enabled);
@@ -170,10 +180,11 @@ export function createWebGpuVirtualMeshWaterPass({
     if (Array.isArray(patch.boundsXZ) && patch.boundsXZ.length >= 4) cfg.boundsXZ = [...patch.boundsXZ];
   }
 
-  function encode(encoder, { width, height, vp16, invVp16, camPos3, sunDir3, sunColor3, sunIntensity, fogDensity, timeSec, hdrSrcView, hdrDstView, mergedDepthView }, tsFrame = null) {
+  function encode(encoder, { width, height, vp16, invVp16, camPos3, sunDir3, sunColor3, sunIntensity, fogDensity, timeSec, hdrSrcView, hdrDstView, mergedDepthView, ssShadowView = null }, tsFrame = null) {
     if (disposed || !isEnabled || !hdrSrcView || !hdrDstView || !mergedDepthView) return false;
-    if (lastSrc !== hdrSrcView || lastDst !== hdrDstView || lastDepth !== mergedDepthView || !bg) {
-      lastSrc = hdrSrcView; lastDst = hdrDstView; lastDepth = mergedDepthView;
+    const boundSh = ssShadowView || whiteShView;
+    if (lastSrc !== hdrSrcView || lastDst !== hdrDstView || lastDepth !== mergedDepthView || lastSh !== boundSh || !bg) {
+      lastSrc = hdrSrcView; lastDst = hdrDstView; lastDepth = mergedDepthView; lastSh = boundSh;
       bg = device.createBindGroup({
         layout: pipe.getBindGroupLayout(0),
         entries: [
@@ -182,6 +193,7 @@ export function createWebGpuVirtualMeshWaterPass({
           { binding: 2, resource: mergedDepthView },
           { binding: 3, resource: linSampler },
           { binding: 4, resource: hdrDstView },
+          { binding: 5, resource: boundSh },
         ],
       });
     }
@@ -208,6 +220,7 @@ export function createWebGpuVirtualMeshWaterPass({
     if (disposed) return;
     disposed = true;
     uniGpu.destroy();
+    whiteShTex.destroy();
   }
 
   return {

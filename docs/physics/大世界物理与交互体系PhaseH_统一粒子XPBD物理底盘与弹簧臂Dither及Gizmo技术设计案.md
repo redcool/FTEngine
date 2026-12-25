@@ -159,7 +159,7 @@ flowchart TD
 
 ## 5. `FTEditor` 3D 箭头直拖 Gizmo 升级设计
 
-升级 [FtEditorViewportController.js](file:///h:/aiworks/openGamePrj/FTEngine/ft-editor/FtEditorViewportController.js) 与 [EditorCameraMath.js](file:///h:/aiworks/openGamePrj/FTEngine/ft-editor/EditorCameraMath.js)，实现完全对齐 Unity/UE 直觉的 3D 操纵柄：
+升级 [FtEditorViewportController.js](../../ft-editor/FtEditorViewportController.js) 与 [EditorCameraMath.js](../../ft-editor/EditorCameraMath.js)，实现完全对齐 Unity/UE 直觉的 3D 操纵柄：
 1. **标准 3D 几何外观**：
    - **Translate 模式**：三轴（`+X 红 / +Y 绿 / +Z 蓝`）细杆 + 末端 **3D 实心圆锥箭头**（12 边锥体）+ 原点附近 3 块半透明 **双轴平移片（`XY / XZ / YZ`）**；
    - **Rotate 模式**：三色正交 3D 圆环（32 段，带旋转起始/当前扇形角度指示）；

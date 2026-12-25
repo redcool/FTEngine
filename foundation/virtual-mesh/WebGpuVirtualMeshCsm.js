@@ -13,7 +13,7 @@ const CASCADE_COUNT = 3;
 function normalize3(x, y, z) { const l = Math.hypot(x, y, z) || 1; return [x / l, y / l, z / l]; }
 function cross3(ax, ay, az, bx, by, bz) { return [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx]; }
 
-/** 计算 3 级联 Texel-Snapped 光源正交 ViewProj 矩阵与 6 视锥平面（列主序 OpenGL NDC Z∈[-1,1]）。 */
+/** 计算 3 级联 Texel-Snapped 光源正交 ViewProj 矩阵、6 视锥平面、世界纹素尺度与物理深度跨度（列主序 OpenGL NDC Z∈[-1,1]）。 */
 export function computeTexelSnappedCsmMatrices(camPos3, camForward3, sunDir3, splits3 = [52, 165, 440], shadowMapSize = 1024) {
   const zAxis = normalize3(sunDir3[0], sunDir3[1], sunDir3[2]);
   const upRef = Math.abs(zAxis[1]) > 0.97 ? [0, 0, 1] : [0, 1, 0];
@@ -25,6 +25,9 @@ export function computeTexelSnappedCsmMatrices(camPos3, camForward3, sunDir3, sp
   const matrices = [new Float32Array(16), new Float32Array(16), new Float32Array(16)];
   const planes = [new Float32Array(24), new Float32Array(24), new Float32Array(24)];
   const halfExtents = [0, 0, 0];
+  const zSpans = [0, 0, 0];
+  const texelWorlds = [0, 0, 0];
+  const snappedOrigins = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
 
   for (let c = 0; c < CASCADE_COUNT; c += 1) {
     const prev = c === 0 ? 0 : splits3[c - 1] * 0.55;
@@ -34,15 +37,20 @@ export function computeTexelSnappedCsmMatrices(camPos3, camForward3, sunDir3, sp
     const fy = camPos3[1] + fwd[1] * focusDist;
     const fz = camPos3[2] + fwd[2] * focusDist;
 
-    const halfExt = Math.max(18, curr * 0.62);
+    // 近景特写支持紧致至 6.2m（人物高密锐影），常规大场景覆盖充裕且由 Bounds 级联无缝衔接 C1/C2 杜绝边缘截断
+    const halfExt = c === 0 ? Math.max(6.2, curr * 0.60) : Math.max(22, curr * 0.68);
     halfExtents[c] = halfExt;
-    const halfDepth = Math.max(300, halfExt * 2.4);
+    const halfDepth = c === 0 ? Math.max(60, Math.min(300, halfExt * 4.5)) : Math.max(260, halfExt * 2.4);
     const texelWorld = (halfExt * 2) / Math.max(64, shadowMapSize);
-    const zStep = Math.max(2.0, texelWorld * 4.0);
+    texelWorlds[c] = texelWorld;
+    // 对齐 4×texelWorld（精确匹配 2 级 Min-Depth 金字塔的 4×4 Mip2 格子！），旋转/移动相机时 Mip0/Mip1/Mip2 100% 世界空间锁死 0 爬行闪烁！
+    const mip2Snap = texelWorld * 4.0;
+    const zStep = Math.max(0.5, mip2Snap);
 
-    const lx = Math.floor((fx * xAxis[0] + fy * xAxis[1] + fz * xAxis[2]) / texelWorld) * texelWorld;
-    const ly = Math.floor((fx * yAxis[0] + fy * yAxis[1] + fz * yAxis[2]) / texelWorld) * texelWorld;
+    const lx = Math.floor((fx * xAxis[0] + fy * xAxis[1] + fz * xAxis[2]) / mip2Snap) * mip2Snap;
+    const ly = Math.floor((fx * yAxis[0] + fy * yAxis[1] + fz * yAxis[2]) / mip2Snap) * mip2Snap;
     const lz = Math.floor((fx * zAxis[0] + fy * zAxis[1] + fz * zAxis[2]) / zStep) * zStep;
+    snappedOrigins[c][0] = lx; snappedOrigins[c][1] = ly; snappedOrigins[c][2] = lz;
     const ex = xAxis[0] * lx + yAxis[0] * ly + zAxis[0] * (lz + halfDepth);
     const ey = xAxis[1] * lx + yAxis[1] * ly + zAxis[1] * (lz + halfDepth);
     const ez = xAxis[2] * lx + yAxis[2] * ly + zAxis[2] * (lz + halfDepth);
@@ -53,7 +61,8 @@ export function computeTexelSnappedCsmMatrices(camPos3, camForward3, sunDir3, sp
 
     const invE = 1 / halfExt;
     const nearZ = 1.0, farZ = halfDepth * 2.1;
-    const invSpanZ = 1 / (farZ - nearZ);
+    zSpans[c] = farZ - nearZ;
+    const invSpanZ = 1 / zSpans[c];
     const sz = -2 * invSpanZ, oz = -(farZ + nearZ) * invSpanZ;
 
     const m = matrices[c];
@@ -63,7 +72,7 @@ export function computeTexelSnappedCsmMatrices(camPos3, camForward3, sunDir3, sp
     m[12] = tx * invE;       m[13] = ty * invE;       m[14] = tz * sz + oz;  m[15] = 1;
     extractFrustumPlanes6Into(m, planes[c]);
   }
-  return { matrices, planes, halfExtents, splits: splits3 };
+  return { matrices, planes, halfExtents, zSpans, texelWorlds, snappedOrigins, splits: splits3 };
 }
 
 /** 创建 3-Cascade GPU-Driven CSM 阴影子管线（支持 C0/C1/C2 级联分帧刷新与 GPU Page Pool 绑定）。 */
@@ -83,6 +92,7 @@ export function createWebGpuVirtualMeshCsm({
   shadowMapSize = 1024,
   splits = [52, 165, 440],
   enableTimeSlicing = true,
+  enableStaticCache = true,
 }) {
   const safeSize = Math.max(256, Math.min(2048, Math.trunc(shadowMapSize)));
   const safeTiles = Math.max(256, Math.trunc(maxTaskTiles));
@@ -107,7 +117,7 @@ export function createWebGpuVirtualMeshCsm({
     layout: 'auto',
     vertex: { module: device.createShaderModule({ code: WGSL_VIRTUAL_MESH_SHADOW_VERT }), entryPoint: 'main' },
     primitive: { topology: 'triangle-list', cullMode: 'back' },
-    depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 3, depthBiasSlopeScale: 2.6 },
+    depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 2, depthBiasSlopeScale: 1.85 },
   });
 
   const shadowTaskTilesGpu = device.createBuffer({ size: safeTiles * 16, usage: GPUBufferUsage.STORAGE });
@@ -158,36 +168,67 @@ export function createWebGpuVirtualMeshCsm({
   const resetDrawCpu = new Uint32Array([MAX_VERTS_PER_INDIRECT_CLUSTER, 0, 0, 0]);
   const curSplits = [splits[0] || 52, splits[1] || 165, splits[2] || 440];
   const cachedMatrices = [new Float32Array(16), new Float32Array(16), new Float32Array(16)];
+  const cachedHalfExtents = [Math.max(6.2, curSplits[0] * 0.60), Math.max(22, curSplits[1] * 0.68), Math.max(22, curSplits[2] * 0.68)];
+  const cachedZSpans = cachedHalfExtents.map((he, c) => (c === 0 ? Math.max(60, Math.min(300, he * 4.5)) : Math.max(260, he * 2.4)) * 2.1 - 1.0);
+  const cachedTexelWorlds = cachedHalfExtents.map((he) => (he * 2) / safeSize);
   const lastSun = new Float32Array([99, 99, 99]);
   const lastCam = new Float32Array([9e9, 9e9, 9e9]), lastFwd = new Float32Array([0, 0, -1]);
+  const cachedSnappedOrigins = [[NaN, NaN, NaN], [NaN, NaN, NaN], [NaN, NaN, NaN]];
   let timeSlicingOn = Boolean(enableTimeSlicing);
-  let lastRenderedCascades = 3;
+  let staticCacheOn = Boolean(enableStaticCache);
+  let dynamicDirty = false;
+  let totalCascadeEvals = 0, cachedCascadeSkips = 0;
+  let lastRenderedCascades = 3, lastActiveMask = 7;
   let csmFrame = 0, disposed = false;
 
-  function renderCascades(encoder, { camPos3, camForward3, sunDir3, projScale, nearPlane, instanceCount, shadowErrorTexels = 2.2, forceAll = false, timeSec = 0 }) {
+  function renderCascades(encoder, { camPos3, camForward3, sunDir3, projScale, nearPlane, instanceCount, shadowErrorTexels = 2.2, forceAll = false, hasDynamicMoving = false, timeSec = 0 }) {
     if (disposed || instanceCount <= 0) return cachedMatrices;
     csmFrame += 1;
     const sunChanged = Math.hypot(sunDir3[0] - lastSun[0], sunDir3[1] - lastSun[1], sunDir3[2] - lastSun[2]) > 0.0015;
-    const camJumped = Math.hypot(camPos3[0] - lastCam[0], camPos3[1] - lastCam[1], camPos3[2] - lastCam[2]) > 10.0;
-    const camTurned = (camForward3[0] * lastFwd[0] + camForward3[1] * lastFwd[1] + camForward3[2] * lastFwd[2]) < 0.96;
+    const camJumped = Math.hypot(camPos3[0] - lastCam[0], camPos3[1] - lastCam[1], camPos3[2] - lastCam[2]) > 6.0;
+    const camTurned = (camForward3[0] * lastFwd[0] + camForward3[1] * lastFwd[1] + camForward3[2] * lastFwd[2]) < 0.992;
     const needAll = forceAll || csmFrame <= 2 || sunChanged || camJumped || camTurned || !timeSlicingOn;
     lastSun[0] = sunDir3[0]; lastSun[1] = sunDir3[1]; lastSun[2] = sunDir3[2];
     lastCam[0] = camPos3[0]; lastCam[1] = camPos3[1]; lastCam[2] = camPos3[2];
     lastFwd[0] = camForward3[0]; lastFwd[1] = camForward3[1]; lastFwd[2] = camForward3[2];
 
-    const { matrices, planes, halfExtents } = computeTexelSnappedCsmMatrices(camPos3, camForward3, sunDir3, curSplits, safeSize);
+    const { matrices, planes, halfExtents, zSpans, texelWorlds, snappedOrigins } = computeTexelSnappedCsmMatrices(camPos3, camForward3, sunDir3, curSplits, safeSize);
     const instWg = Math.ceil(instanceCount / 64);
-    const activeFlags = [
+    const anyDynamic = Boolean(hasDynamicMoving || dynamicDirty);
+    dynamicDirty = false;
+    const baseFlags = [
       true,
       needAll || (csmFrame % 2 === 0),
       needAll || (csmFrame % 4 === 0),
     ];
+    // 动静分离缓存（Stationary CSM Cache）：太阳未动 + 无动态位移/蒙皮 + 级联已对齐同一世界 4×Texel 格 → 跳过重复光栅化（省 60–80% 阴影耗时！）
+    const activeFlags = [false, false, false];
+    for (let c = 0; c < CASCADE_COUNT; c += 1) {
+      totalCascadeEvals += 1;
+      const co = cachedSnappedOrigins[c], no = snappedOrigins[c];
+      const sameSnap = co[0] === no[0] && co[1] === no[1] && co[2] === no[2];
+      const canReuseCache = staticCacheOn && !forceAll && !sunChanged && !anyDynamic && csmFrame > 2 && sameSnap;
+      if (canReuseCache) {
+        cachedCascadeSkips += 1;
+        activeFlags[c] = false;
+      } else {
+        activeFlags[c] = baseFlags[c] || !sameSnap;
+      }
+      if (activeFlags[c]) {
+        co[0] = no[0]; co[1] = no[1]; co[2] = no[2];
+      }
+    }
 
     let renderedCount = 0;
+    let activeMask = 0;
     for (let c = 0; c < CASCADE_COUNT; c += 1) {
       if (!activeFlags[c]) continue;
       renderedCount += 1;
+      activeMask |= (1 << c);
       cachedMatrices[c].set(matrices[c]);
+      cachedHalfExtents[c] = halfExtents[c];
+      cachedZSpans[c] = zSpans[c];
+      cachedTexelWorlds[c] = texelWorlds[c];
       const orthoTexelsPerMeter = safeSize / Math.max(1, halfExtents[c] * 2);
       instCpu.set(matrices[c], 0);
       instCpu.set(matrices[c], 16);
@@ -212,6 +253,7 @@ export function createWebGpuVirtualMeshCsm({
       device.queue.writeBuffer(shadowIndirects[c], 0, resetDrawCpu);
     }
     lastRenderedCascades = renderedCount;
+    lastActiveMask = activeMask;
 
     for (let c = 0; c < CASCADE_COUNT; c += 1) {
       if (!activeFlags[c]) continue;
@@ -240,11 +282,19 @@ export function createWebGpuVirtualMeshCsm({
   }
 
   function setTimeSlicingEnabled(v) { timeSlicingOn = Boolean(v); }
+  function setStaticCacheEnabled(v) {
+    staticCacheOn = Boolean(v);
+    if (!staticCacheOn) {
+      for (let c = 0; c < CASCADE_COUNT; c += 1) cachedSnappedOrigins[c][0] = NaN;
+    }
+  }
+  function markDynamicShadowDirty() { dynamicDirty = true; }
   function setSplits(s3) {
     if (Array.isArray(s3) && s3.length >= 3) {
       curSplits[0] = Math.max(8, Number(s3[0]) || 52);
       curSplits[1] = Math.max(curSplits[0] + 10, Number(s3[1]) || 165);
       curSplits[2] = Math.max(curSplits[1] + 20, Number(s3[2]) || 440);
+      for (let c = 0; c < CASCADE_COUNT; c += 1) cachedSnappedOrigins[c][0] = NaN;
     }
   }
   function dispose() {
@@ -256,9 +306,15 @@ export function createWebGpuVirtualMeshCsm({
 
   return {
     csmArrayView, shadowCmpSampler, shadowMapSize: safeSize, splits: curSplits,
-    renderCascades, setTimeSlicingEnabled, setSplits,
+    renderCascades, setTimeSlicingEnabled, setStaticCacheEnabled, markDynamicShadowDirty, setSplits,
     get isTimeSlicingEnabled() { return timeSlicingOn; },
+    get isStaticCacheEnabled() { return staticCacheOn; },
+    get staticCacheHitRate() { return totalCascadeEvals > 0 ? Number((cachedCascadeSkips / totalCascadeEvals).toFixed(3)) : 0; },
     get lastRenderedCascades() { return lastRenderedCascades; },
+    get lastActiveMask() { return lastActiveMask; },
+    get lastHalfExtents() { return cachedHalfExtents; },
+    get lastZSpans() { return cachedZSpans; },
+    get lastTexelWorlds() { return cachedTexelWorlds; },
     dispose,
   };
 }

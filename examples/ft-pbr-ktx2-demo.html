@@ -730,8 +730,11 @@
       }
     }
 
-    function loop() {
-      renderFrame(1 / 60);
+    let lastLoopTs = performance.now();
+    function loop(now = performance.now()) {
+      const dt = Math.min(0.05, Math.max(0.0001, (now - lastLoopTs) * 0.001));
+      lastLoopTs = now;
+      renderFrame(dt);
       requestAnimationFrame(loop);
     }
 

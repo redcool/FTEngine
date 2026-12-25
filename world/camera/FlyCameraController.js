@@ -47,9 +47,11 @@ export function createFlyCameraController({
   const up = new Float32Array(3);
   const keysDown = new Set();
   let dragging = false;
+  let dragKind = 'look'; // 'look' | 'pan' | 'orbit'
   let activePointerId = null;
   let lastX = 0;
   let lastY = 0;
+  let focusAnim = null;
 
   function recomputeBasis() {
     const cp = Math.cos(curPitch);
@@ -71,8 +73,64 @@ export function createFlyCameraController({
   recomputeBasis();
 
   function notifyInteract(kind) {
+    focusAnim = null;
     if (curAutoOrbit) curAutoOrbit = false;
     onUserInteract?.(kind);
+  }
+
+  function shortestAngleDelta(from, to) {
+    let d = (to - from) % (Math.PI * 2);
+    if (d > Math.PI) d -= Math.PI * 2;
+    if (d < -Math.PI) d += Math.PI * 2;
+    return d;
+  }
+
+  /**
+   * 编辑器标准 F 键平滑聚焦选中目标：沿当前视角退后至合理构图距离并平滑转向目标中心，
+   * 同时将 orbitPivot 锁定到该目标（支持随后 Alt+左键环绕检视），任意键鼠输入随时打断！
+   */
+  function focusTarget(target, distance = 8.0, { durationSec = 0.28 } = {}) {
+    const tx = Number(target?.[0] ?? target?.x) || 0;
+    const ty = Number(target?.[1] ?? target?.y) || 0;
+    const tz = Number(target?.[2] ?? target?.z) || 0;
+    const d = clamp(Number(distance) || 8.0, 1.5, 450);
+    // 沿当前相机朝向向量反推理想观察点；若当前平视/仰视过猛则微抬俯角确保正面清晰俯瞰
+    let vx = -forward[0], vy = -forward[1], vz = -forward[2];
+    const vl = Math.hypot(vx, vy, vz);
+    if (vl < 1e-4) { vx = 0; vy = 0.28; vz = 0.96; }
+    else { vx /= vl; vy /= vl; vz /= vl; }
+    if (vy < 0.10) {
+      vy = 0.24;
+      const hl = Math.hypot(vx, vz) || 1;
+      const hs = Math.sqrt(1 - vy * vy);
+      vx = (vx / hl) * hs;
+      vz = (vz / hl) * hs;
+    }
+    const endPos = [tx + vx * d, ty + vy * d, tz + vz * d];
+    const fx = (tx - endPos[0]) / d, fy = (ty - endPos[1]) / d, fz = (tz - endPos[2]) / d;
+    const endPitch = clamp(Math.asin(clamp(fy, -1, 1)), -HALF_PI_SAFE, HALF_PI_SAFE);
+    const endYaw = Math.atan2(-fx, -fz);
+
+    curAutoOrbit = false;
+    orbitPivot = [tx, ty, tz];
+    orbitRadius = d;
+    const dur = Math.max(0, Number(durationSec) || 0);
+    if (dur <= 1e-4) {
+      focusAnim = null;
+      setPose({ position: endPos, yaw: endYaw, pitch: endPitch });
+      return getState();
+    }
+    focusAnim = {
+      elapsed: 0,
+      duration: dur,
+      startPos: [pos[0], pos[1], pos[2]],
+      endPos,
+      startYaw: curYaw,
+      deltaYaw: shortestAngleDelta(curYaw, endYaw),
+      startPitch: curPitch,
+      deltaPitch: endPitch - curPitch,
+    };
+    return getState();
   }
 
   function setPose({ position: p, yaw: y, pitch: pi } = {}) {
@@ -147,7 +205,18 @@ export function createFlyCameraController({
 
   function update(dt, camera = null) {
     const safeDt = clamp(Number(dt) || 0, 0, 0.1);
-    if (curAutoOrbit && safeDt > 0) {
+    if (focusAnim && safeDt > 0) {
+      focusAnim.elapsed += safeDt;
+      const t = clamp(focusAnim.elapsed / focusAnim.duration, 0, 1);
+      const ease = 1 - Math.pow(1 - t, 3);
+      pos[0] = focusAnim.startPos[0] + (focusAnim.endPos[0] - focusAnim.startPos[0]) * ease;
+      pos[1] = focusAnim.startPos[1] + (focusAnim.endPos[1] - focusAnim.startPos[1]) * ease;
+      pos[2] = focusAnim.startPos[2] + (focusAnim.endPos[2] - focusAnim.startPos[2]) * ease;
+      curYaw = focusAnim.startYaw + focusAnim.deltaYaw * ease;
+      curPitch = clamp(focusAnim.startPitch + focusAnim.deltaPitch * ease, -HALF_PI_SAFE, HALF_PI_SAFE);
+      recomputeBasis();
+      if (t >= 1) focusAnim = null;
+    } else if (curAutoOrbit && safeDt > 0) {
       // 可选演示巡航模式：绕上次预设焦点缓慢公转；一旦鼠标/键盘介入自动切回纯本地自由飞行
       const relX = pos[0] - orbitPivot[0];
       const relZ = pos[2] - orbitPivot[2];
@@ -184,12 +253,16 @@ export function createFlyCameraController({
       up: [up[0], up[1], up[2]],
       moveSpeed: curSpeed,
       autoOrbit: curAutoOrbit,
+      orbitPivot: [...orbitPivot],
+      isFocusing: Boolean(focusAnim),
     };
   }
 
   const onPointerDown = (e) => {
-    if (disposed || (e.button !== undefined && e.button !== 0 && e.button !== 2)) return;
+    if (disposed || (e.button !== undefined && e.button !== 0 && e.button !== 1 && e.button !== 2)) return;
     dragging = true;
+    dragKind = e.button === 1 ? 'pan' : ((e.button === 0 && e.altKey) ? 'orbit' : 'look');
+    if (dragKind === 'pan') e.preventDefault?.();
     activePointerId = e.pointerId ?? null;
     lastX = e.clientX;
     lastY = e.clientY;
@@ -203,7 +276,26 @@ export function createFlyCameraController({
     const dy = e.clientY - lastY;
     lastX = e.clientX;
     lastY = e.clientY;
-    rotateLocal(dx, dy);
+    if (dragKind === 'pan') {
+      const panScale = Math.max(0.01, orbitRadius * 0.0018);
+      pos[0] += (-right[0] * dx + up[0] * dy) * panScale;
+      pos[1] += (-right[1] * dx + up[1] * dy) * panScale;
+      pos[2] += (-right[2] * dx + up[2] * dy) * panScale;
+      orbitPivot[0] += (-right[0] * dx + up[0] * dy) * panScale;
+      orbitPivot[1] += (-right[1] * dx + up[1] * dy) * panScale;
+      orbitPivot[2] += (-right[2] * dx + up[2] * dy) * panScale;
+    } else if (dragKind === 'orbit') {
+      const rx = pos[0] - orbitPivot[0], ry = pos[1] - orbitPivot[1], rz = pos[2] - orbitPivot[2];
+      const dist = Math.max(1.0, Math.hypot(rx, ry, rz));
+      const curO_Pitch = Math.asin(clamp(ry / dist, -0.99, 0.99));
+      const curO_Yaw = Math.atan2(rx, rz);
+      const nYaw = curO_Yaw - dx * lookSensitivity * 1.35;
+      const nPitch = clamp(curO_Pitch + dy * lookSensitivity * 1.35, -HALF_PI_SAFE, HALF_PI_SAFE);
+      const cp = Math.cos(nPitch), sp = Math.sin(nPitch);
+      lookAt([orbitPivot[0] + Math.sin(nYaw) * cp * dist, orbitPivot[1] + sp * dist, orbitPivot[2] + Math.cos(nYaw) * cp * dist], orbitPivot);
+    } else {
+      rotateLocal(dx, dy);
+    }
   };
   const onPointerUp = (e) => {
     if (!dragging) return;
@@ -272,6 +364,7 @@ export function createFlyCameraController({
     setPose,
     lookAt,
     setFromOrbit,
+    focusTarget,
     rotateLocal,
     moveLocal,
     setMoveSpeed(s) { curSpeed = clamp(Number(s) || 32, minSpeed, maxSpeed); },

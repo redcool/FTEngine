@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
-  <title>Phase I-3 · 后效全家桶 + r170 离屏视口/HiDPI 修复 + IGN 真深度 GTAO + DRS 0.75×（FTEngine v0.9.4.0）</title>
+  <title>Phase I-3 · 后效全家桶 + r170 离屏视口/HiDPI 修复 + IGN 真深度 GTAO + DRS 0.75×（FTEngine v0.9.5.0）</title>
   <style>
     * { box-sizing: border-box; }
     html, body {
@@ -325,7 +325,7 @@
 
     // 中景高亮能源柱 + 竖直镜墙（验证 Bloom 光晕与任意法线垂直镜面）
     const emissiveBeaconMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 1.35, 0.45) });
-    const centerBeacon = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 2.8, 16), emissiveBeaconMat);
+    const centerBeacon = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 2.8, 32), emissiveBeaconMat);
     centerBeacon.position.set(0.2, 1.4, -2.5);
     scene.add(centerBeacon);
 
@@ -571,10 +571,13 @@
     renderOnce();
 
     let animRunning = true;
-    function tick() {
+    let lastTickTs = performance.now();
+    function tick(now = performance.now()) {
       if (!animRunning) return;
-      centerBeacon.rotation.y += 0.015;
-      renderOnce(1 / 60);
+      const dt = Math.min(0.05, Math.max(0.0001, (now - lastTickTs) * 0.001));
+      lastTickTs = now;
+      centerBeacon.rotation.y += dt * 0.45;
+      renderOnce(dt);
       requestAnimationFrame(tick);
     }
     requestAnimationFrame(tick);

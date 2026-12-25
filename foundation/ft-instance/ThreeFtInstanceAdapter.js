@@ -1,4 +1,4 @@
-// ThreeFtInstanceAdapter.js — FT-Instance 轻量 Three.js InstancedMesh 挂载适配器（FTCommonTools v0.1.7.0 · <=180L）。
+// ThreeFtInstanceAdapter.js — FT-Instance 轻量 Three.js InstancedMesh / FT-StaticBatch 挂载适配器（L0 foundation/ft-instance · <=290L）。
 // 零跨模块 import、稳态零 GC 矩阵打包、支持 1 档或 3 档 LOD InstancedMesh 挂载与 4 轮 +0/+0 释放。
 
 import { createFtInstanceBatchKernel } from './FtInstanceBatchKernel.js';
@@ -122,29 +122,113 @@ export function createThreeFtInstanceRenderer({
   };
 }
 
-/** 挂载按 64m 空间块多帧静默合批的 FT-StaticBatch 渲染器到 Three.js 场景（零卡顿分帧合并 + 块级视锥裁剪 + 4轮 +0/+0）。 */
-export function createThreeStaticBatchRenderer({ THREE, scene = null, geometry, material, chunkSize = 64, cullDistance = 420, name = 'FT_StaticBatchTrack' } = {}) {
+/**
+ * 挂载按空间块多帧静默合批的 FT-StaticBatch 渲染器到 Three.js 场景（<=160L）：
+ *   - 向后兼容单 `{ geometry, material }` 批注册，亦支持 `addStaticMesh` + `materialsMap` 异构多网格/多材质分桶合批；
+ *   - 暴露 `setItemVisible(itemId, visible)` 并在 `update()` 中自动同步 `ch.indicesDirty`（`geometry.index.needsUpdate = true` + `setDrawRange`）；
+ *   - 4 轮创建/销毁严格 +0/+0，不销毁外部传入材质。
+ */
+export function createThreeStaticBatchRenderer({
+  THREE,
+  scene = null,
+  geometry = null,
+  material = null,
+  materialsMap = null,
+  chunkSize = 64,
+  cullDistance = 420,
+  crossMaterialMerge = false,
+  autoCompact = undefined,
+  compactThreshold = undefined,
+  name = 'FT_StaticBatchTrack',
+} = {}) {
   const group = new THREE.Group();
   group.name = name;
-  const merger = createFtStaticBatchChunkMerger({ chunkSize, cullDistance });
+  const merger = createFtStaticBatchChunkMerger({ chunkSize, cullDistance, crossMaterialMerge, autoCompact, compactThreshold });
   const chunkMeshes = new Map();
+  const materialLookup = new Map();
+  if (materialsMap instanceof Map) {
+    for (const [k, mat] of materialsMap.entries()) materialLookup.set(String(k), mat);
+  } else if (materialsMap && typeof materialsMap === 'object') {
+    for (const [k, mat] of Object.entries(materialsMap)) materialLookup.set(String(k), mat);
+  }
+  if (material && !materialLookup.has('0')) materialLookup.set('0', material);
   const vpMat = typeof THREE.Matrix4 === 'function' ? new THREE.Matrix4() : null;
   if (scene) scene.add(group);
   let disposed = false;
 
+  function syncChunkGpu(ch, mesh) {
+    if (!ch || !mesh) return;
+    if (ch.indicesDirty) {
+      if (mesh.geometry?.index) mesh.geometry.index.needsUpdate = true;
+      mesh.geometry?.setDrawRange?.(0, ch.activeIndexCount);
+      ch.indicesDirty = false;
+    }
+    mesh.visible = ch.visible && ch.visibleItemCount > 0;
+  }
+
+  /** 注册单个静态网格（支持异构 geometry 与独立 material/materialKey，自动按 64m 空间块 × 材质归桶）。 */
+  function addStaticMesh({
+    geometry: itemGeo = geometry,
+    positions = null,
+    normals = null,
+    uvs = null,
+    indices = null,
+    matrix16 = null,
+    x = 0, y = 0, z = 0, scale = 1, rotY = 0,
+    material: itemMat = null,
+    materialKey = '0',
+    materialId = 0,
+    itemId = null,
+  } = {}) {
+    if (disposed) return null;
+    const posArr = positions || itemGeo?.attributes?.position?.array || null;
+    if (!posArr) return null;
+    const nrmArr = normals || itemGeo?.attributes?.normal?.array || null;
+    const uvArr = uvs || itemGeo?.attributes?.uv?.array || null;
+    const idxArr = indices || itemGeo?.index?.array || null;
+    const mKey = String(materialKey ?? '0');
+    if (itemMat) materialLookup.set(mKey, itemMat);
+    return merger.addStaticMesh({
+      positions: posArr, normals: nrmArr, uvs: uvArr, indices: idxArr,
+      matrix16, x, y, z, scale, rotY, materialKey: mKey, materialId, itemId,
+    });
+  }
+
   function setInstances(list = []) {
-    if (disposed) return;
+    if (disposed) return [];
     for (const m of chunkMeshes.values()) { group.remove(m); m.geometry?.dispose?.(); }
     chunkMeshes.clear(); merger.clear();
-    const posArr = geometry?.attributes?.position?.array;
-    const nrmArr = geometry?.attributes?.normal?.array || null;
-    const uvArr = geometry?.attributes?.uv?.array || null;
-    const idxArr = geometry?.index?.array || null;
-    if (!posArr) return;
+    const ids = [];
     for (let i = 0; i < list.length; i += 1) {
       const d = list[i];
-      merger.addStaticMesh({ positions: posArr, normals: nrmArr, uvs: uvArr, indices: idxArr, matrix16: d.matrix16, x: d.x, y: d.y, z: d.z, scale: d.scale, rotY: d.rotY, materialKey: '0' });
+      const id = addStaticMesh({
+        geometry: d.geometry || geometry,
+        positions: d.positions || null,
+        normals: d.normals || null,
+        uvs: d.uvs || null,
+        indices: d.indices || null,
+        matrix16: d.matrix16 || null,
+        x: d.x ?? 0, y: d.y ?? 0, z: d.z ?? 0,
+        scale: d.scale ?? 1, rotY: d.rotY ?? 0,
+        material: d.material || null,
+        materialKey: d.materialKey ?? '0',
+        materialId: d.materialId ?? 0,
+        itemId: d.itemId ?? null,
+      });
+      if (id !== null) ids.push(id);
     }
+    return ids;
+  }
+
+  /** O(1) 单物体显隐开关：同步写入索引退化/紧缩并立即标记 GPU IndexBuffer needsUpdate 与块级 mesh.visible！ */
+  function setItemVisible(itemId, visible) {
+    if (disposed) return null;
+    const res = merger.setItemVisible(itemId, visible);
+    if (res?.chunkKey && res.chunk) {
+      const mesh = chunkMeshes.get(res.chunkKey);
+      if (mesh) syncChunkGpu(res.chunk, mesh);
+    }
+    return res;
   }
 
   function update(camera, opts = {}) {
@@ -157,16 +241,23 @@ export function createThreeStaticBatchRenderer({ THREE, scene = null, geometry, 
       g.setAttribute('normal', new THREE.BufferAttribute(ch.normals, 3));
       g.setAttribute('uv', new THREE.BufferAttribute(ch.uvs, 2));
       g.setIndex(new THREE.BufferAttribute(ch.indices, 1));
-      const mesh = new THREE.Mesh(g, material);
+      g.setDrawRange?.(0, ch.activeIndexCount);
+      const chunkMat = materialLookup.get(ch.materialKey) || material || materialLookup.values().next().value || null;
+      const mesh = new THREE.Mesh(g, chunkMat);
       mesh.name = `${name}_${ch.key}`; mesh.frustumCulled = false;
+      mesh.userData = { ...(mesh.userData || {}), ftStaticChunkKey: ch.key, materialKey: ch.materialKey };
       group.add(mesh); chunkMeshes.set(ch.key, mesh);
+      ch.indicesDirty = false;
     }
     let vp16 = null;
     if (vpMat && camera?.projectionMatrix && camera?.matrixWorldInverse) {
       camera.updateMatrixWorld?.(); vpMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); vp16 = vpMat.elements;
     }
     const cStat = merger.cullMergedChunks(vp16, camera?.position?.x || 0, camera?.position?.y || 0, camera?.position?.z || 0);
-    for (const ch of merger.getMergedChunks()) { const m = chunkMeshes.get(ch.key); if (m) m.visible = ch.visible; }
+    for (const ch of merger.getMergedChunks()) {
+      const m = chunkMeshes.get(ch.key);
+      if (m) syncChunkGpu(ch, m);
+    }
     return { ...cStat, pendingChunks: merger.getStats().pendingChunks };
   }
 
@@ -181,8 +272,8 @@ export function createThreeStaticBatchRenderer({ THREE, scene = null, geometry, 
     disposed = true;
     if (group.parent) group.parent.remove(group);
     for (const m of chunkMeshes.values()) m.geometry?.dispose?.();
-    chunkMeshes.clear(); merger.clear();
+    chunkMeshes.clear(); materialLookup.clear(); merger.clear();
   }
 
-  return { group, merger, setInstances, update, applyOriginShift, dispose };
+  return { group, merger, chunkMeshes, addStaticMesh, setInstances, setItemVisible, update, applyOriginShift, dispose };
 }

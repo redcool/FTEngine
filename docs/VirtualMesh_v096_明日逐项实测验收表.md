@@ -1,6 +1,6 @@
 # FTEngine VirtualMesh v0.9.6 明日逐项实测验收表
 
-> **启动方式**：直接双击仓库根目录 [启动_FTEngine全景展示台_解除60FPS锁.bat](file:///H:/aiworks/openGamePrj/FTEngine/启动_FTEngine全景展示台_解除60FPS锁.bat)，点击大厅卡片 **「🌋 真实扫描烤机（Lucy森林 / UE5摄影测量大峡谷）」**（即 `v0920`）。
+> **启动方式**：直接双击仓库根目录 [启动_FTEngine全景展示台_解除60FPS锁.bat](../启动_FTEngine全景展示台_解除60FPS锁.bat)，点击大厅卡片 **「🌋 真实扫描烤机（Lucy森林 / UE5摄影测量大峡谷）」**（即 `v0920`）。
 
 ---
 
@@ -41,5 +41,5 @@
 
 | 序号 | 测试项 | 命令 | 预期通过标准 | 结果 |
 |---:|---|---|---|---|
-| **T13** | **一键 FBX/GLB → `.ftvm` + `.collider.json` + 自动体检** | `node FTEngine/foundation/virtual-mesh/fbx-to-ftvm-cli.mjs --input tmp/Jackie.fbx --out-dir tmp/test_cli_out --name jackie_cli --blender "H:\Program Files\blender-5.2.0-windows-x64\blender.exe"` | 1 条命令自动产出 `jackie_cli.ftvm`、`jackie_cli.collider.json`、`*_diff/nor/orm.png`、`asset-manifest.json`，输出 JSON `passed: true`、`skin4.invalidVerts: 0` | ☐ |
+| **T13** | **一键 FBX/GLB → `.ftvm` + `.collider.json` + 自动体检** | `node FTEngine/foundation/virtual-mesh/fbx-to-ftvm-cli.mjs --input tmp/Jackie.fbx --out-dir tmp/test_cli_out --name jackie_cli --blender "<BLENDER_EXE_PATH>"` | 1 条命令自动产出 `jackie_cli.ftvm`、`jackie_cli.collider.json`、`*_diff/nor/orm.png`、`asset-manifest.json`，输出 JSON `passed: true`、`skin4.invalidVerts: 0` | ☐ |
 | **T14** | **自动化全量门禁复核** | `cd FTEngine && npm run test:foundation && npm test && npm run audit:shaders && npm run audit:demos`（PowerShell 用 `;` 分隔） | 全部 PASS（Foundation `134/134`、Tests `471/471`、WGSL `146/146`、DemoHub `79/79`） | ☐ |

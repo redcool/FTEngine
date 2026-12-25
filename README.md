@@ -1,77 +1,155 @@
-# FTEngine（`v0.6.1.0` · 三层零拷贝架构 · 决策 #84 Wave 2：GPU AnimTexture 多子网格顶点配对根治 + 摄影机零自动旋/地面门顶防穿透/屋顶平滑 + 艾尔登法环锁怪重构）
+# FTEngine
 
-宽基组件化 Three.js 轻 3A 引擎构件库（**`FTEngine → FTCommonTools(@ft/common/*) → Three.js` 三层严禁拷贝真单源直引**，**WebGL2 保底 + WebGPU 增强双轨**，运行期 12 域与开发期 `editor/` / 按需扩展 `Plugins/` 严格物理隔离；`v0.5.0.0` 彻底软归档 `physics/core/` 6 份历史镜像至 `.trash/2026-12-15_v0500_physics_core_mirrors/`，将 `scene-graph`、`compute-shader`、`worker-job-system` 正式沉淀至 `FTCommonTools v0.1.1.0`，全仓接入 `@ft/common/*` 真零拷贝直引并通过 `SourceCopyGuard` `0 ERROR / 0 WARNING` 守门）。
+**面向桌面与移动端轻 3A 项目的现代化 WebGPU / WebGL2 双轨组件化 3D 游戏引擎**
 
-## 与 `FTCommonTools` 的分层边界（L0 → L4 单向 DAG）
+[![Backend](https://img.shields.io/badge/Backend-WebGPU%20%2B%20WebGL2-0ea5e9)](#核心渲染架构四大统一渲染轨)
+[![Build](https://img.shields.io/badge/Build-Zero--Build%20Native%20ESM-10b981)](#快速体验与全景展示台)
+[![Shader Budget](https://img.shields.io/badge/FT__PBR-6%20Variants%20%E2%89%A4%2010-f59e0b)](#材质光照与后效体系)
+[![Release Strip](https://img.shields.io/badge/Editor%20%2F%20MCP-0%20B%20Release%20Strip-8b5cf6)](#工具链编辑态与-ai-mcp-生态)
 
-- **L0 `../FTCommonTools`（`@ft/common/*` 纯算法零耦合中层底座 · `v0.1.5.2` `[BATTLE_TESTED]`）**：零 DOM、零 Three.js、零跨模块 `import`（`scene-graph`、`compute-shader`、`worker-job-system`、`physics-core`、`core-math`（`v0.1.5.2` 新增 `TwoBoneIkAndDamperMath` 零 GC 双骨解析 IK、临界阻尼弹簧与保单调俯仰曲线）、`world-streaming`、`data-memory`、`anim-texture`、`input-actions`、`audio-mixer`、`net-sync`、`static-dev-server`、`web-release-packager`、`qa-automation-toolkit` 等）。`FTEngine` 严禁物理拷贝 `FTCommonTools` 源码，一律通过 `@ft/common/*` 直接引用（Node 由 `FtWorkspaceLoader.mjs` 解析，浏览器开发期由 `VirtualMountAndImportMap` 注入，发布期由 `WebBundlePackager` 单源归集）。
-- **L1 内核域（`core/`、`profiler/`、`quality/`）**：禁止依赖任何 L2~L4 业务域；`core/IPhysicsQueryContract.js` 解耦 L2 域，`core/AiDebugSnapshotContract.js` 提供零 GC AI 调试快照契约（默认关闭 `0 B`/0 开销）。
-- **L2 独立能力域（`rendering/`[除 `pipeline/`]、`physics/`、`animation/`、`ai/`、`audio/`、`network/`、`input/`、`ui/`）**：严禁兄弟域平级静态循环 `import`。
-- **L3 组合与世界域（`world/` + 唯一渲染白名单 `rendering/pipeline/FtWorldRenderPipeline.js`）**：按需编排 L1/L2，提供 5~10 行统一渲染门面与单段权威相机收口（`world/camera/`）。
-- **L4 开发期专用域（`editor/`）**：正式发包经 `FTCommonTools` `WebBundlePackager` / `ReleaseBundleAuditor` 强制 **`0 KB` 物理剥离**（含 `editor/AiDebugGizmosOverlay.js`）。
-- **随码伴随技术文档（`docs/` · 正式发包 `0 KB` 物理剥离）**：见 [`docs/README.md`](./docs/README.md)（按 13+1 Domain 1:1 收录全部 25 份已确认实现的技术设计案与规范；未实现待审提案与总导航见 `../SimpleFileBrain/EngineDev/Readme.md`）。
-- **按需扩展插件（`Plugins/rapier3d/`）**：严禁被 `FTEngine/index.js` 或任意 L1~L3 域静态 `import`，未启用项目正式包增量严格 **`0 KB`**。
+> 以 **Unity 的组件化开发效率** 与 **Unreal Engine 5 的现代渲染管线** 为标杆，基于零构建原生 ESM 打造的轻量级商业标准 3D 引擎。桌面端以 **WebGPU VirtualMesh（Nanite 级微簇管线）** 支撑 **4K 原生 198+ FPS / 百亿级源面流式场景**，移动端与 WebGL2 平台以 **2-DC CDLOD 地形 + VDM 生态 + 6 变体零宏 FT_PBR** 保障高帧率与低发热。
 
-## 纯净 13+1 标准 Domain 域清单（`v0.2.0.0` 里程碑封版基线）
+---
 
-| 域编号 | 标准目录 | 层级 | 核心职责与已交付子域 | 里程碑状态 |
-| --- | --- | --- | --- | --- |
-| 01 | `core/` | L1 | 零拷贝透传 `sceneGraph`（`@ft/common/scene-graph`）与 `WorkerJobSystem` / `worker-jobs/*`（`@ft/common/worker-job-system`）、`AssetManager.js` + `asset-manager/AssetResourceDisposer.js`、`NumericGuards.js`、`DeviceDispatchTools.js`、`GpuResourceLifecycleContract.js`、`scene-spatial/`、`streaming/`、`IPhysicsQueryContract.js`、`InputActionContract.js`、`NavigationCostContract.js`、`ProxyVolumeContract.js`、`AiDebugSnapshotContract.js`、`EngineEventBus.js`、`FrameStageScheduler.js`、`SchemaMigration.js`、`AssetStreamingScheduler.js` | 已升级（`v0.5.0.0`） |
-| 02 | `profiler/` | L1 | **`FT Statistics`（Unity+UE 混合性能面板与快捷指令台 · `v0.5.2.0` Phase M3）**：`FtConsoleCommandRouter`（20 条 UE `stat`/`r.*`/`anim.*`/`cam.*`/`phys.*`/`editor.Toggle` 指令 + Tab 补全 + `window.__ftConsole`）+ `FtStatisticsOverlay`（零每帧 DOM、多视图 `stat`、`setOverlayAutoCollapsed`、`rigid_procedural` 免误报、`bindRenderer`+`sampleAndUpdate` 零 `--` 空壳）+ `FtProfiler`（含 `anim`/`physics` 零 GC 槽）+ `GpuTimerQueryRing` + `PerfOverlayHud` | 已升级（`v0.5.2.0`） |
-| 03 | `quality/` | L1 | 画质与预分配零重建 DRS 域（`QualityPresetMatrix` `Low/Medium/High/Ultra/Custom` + AF 四档 `1/4/8/16` + ASTC `6×6/8×8/4×4` + `DynamicResolutionScaler` 切档显存 `+0/+0`） | 已封版（`v0.2.0.0`） |
-| 04 | `rendering/` | L2 / L3(`pipeline/`) | **`pbr/`（`v0.6.0.0` 决策 #84 B2 线性光照与 90° 墙角明暗根治：`FtPbrMaterialAdapter` + `FtPbrRuntimeShaders`，全光照/SSS/室内柔和半球补光/闪白/禁Bloom 严守 `<lights_fragment_end>` & `<opaque_fragment>` 线性阶段，0 sRGB后 `max()` 平切、默认 `uFtInteriorFloor=0`/`uFtDetailNormalStrength=0`、`DoubleSide` 防双翻、正交切线+`mat3(viewMatrix)` 细节法线，90° 墙角对比度与 `MeshStandardMaterial` 1:1 对齐）**、`common/`、`device/`、`graphics/`、`water/`、`foliage/`、`meshlet/`、`box-render/`、`sky/`、`terrain/`、`terrain-rvt/`、`interactive-field/`、`vfx/`、`shadows/`、`post-process/`、`reflections/`、`pipeline/`（`FtWorldRenderPipeline` `v0.6.0.0`） | 已升级（`v0.6.0.0`） |
-| 05 | `physics/` | L2 | **CPU 权威物理包（零拷贝直引 `@ft/common/physics-core/*`）**：合流空间宽相 `PhysicsWorld`、`CameraSpringArm` 0 穿面 + `ScreenDoorDither`、16B SoA `XpbdParticleSolver`、`ForceFieldVolume`、`ClothSimulator`、`SoftBodyMetaballSystem`、`PhysicalAnimationBlender`、13 骨 `RagdollController`、`TriggerVolumeManager`、`JointConstraints`、`SleepingBodyManager`、`PhysicsDebugDrawer`、`ThreePhysicsAdapter` | 已升级（`v0.5.0.0`） |
-| 05B | `physics-gpu/` | L2 | **独立 GPU 粒子物理包（`v0.5.3.0` Phase M4，与 `physics/` 彻底分路，零拷贝直引 `@ft/common/{compute-shader,worker-job-system}`）**：`GpuParticlePhysicsWorld`（XPBD 披风布料/爆炸碎块/液滴，按画质分档粒子上限）+ `BoneTextureCapsuleBridge`（WebGPU `@compute` 直接 `textureLoad` 共享 `BoneTexture` 0 CPU 回读，WebGL2 自动走零拷贝降级，直连 `FT Statistics` `stat phys`/`phys.GpuParticles`） | 已交付（`v0.5.3.0`） |
-| 06 | `animation/` | L2 | **`MultiMeshBoneTextureValidator`（`v0.6.1.0` 决策 #84 B3：按骨骼名称校验重映射 `skinIndex` + 烘焙 `bindMatrix` 局部节点差分 + 独立 `boneInverses` 根空间专用图集，Idle/Run/360° Roll 逐顶点误差 `<0.015m`，成熟度 `[ENGINE_READY · 待 GW v0.4.1.0 实战磨练]`）**、`locomotion-feel/`、`action-combat/`、`CharacterAnimationComponent` + `createCharacterAnimationSystem`、`AnimationStateMachine`、`ft-animation/`、`character-camera-rig/`、`character-controller/`、`traversal-optics-kit/` | 已升级（`v0.6.1.0`） |
-| 07 | `ai/` | L2 | `BehaviorTreeAndFsm`、`SquadCompanionAi`、`GridAStarAndFlowField`、模块化 2.5D `HierarchicalFlowField`（`444L` 主调度器 + `ai/flow-field/{FlowFieldGridMath,SectorPortalGraphBuilder,MacroPortalAStarSolver,LocalSectorFlowSolver}.js`）+ 深化 6 件套 + 零开销 `exportDebugSnapshot` 钩子 | 已升级（`v0.2.6.0`） |
-| 08 | `world/` | L3 | **`camera/`（`v0.6.1.0` 决策 #84 B4：默认零自动旋转铁律 + 地面/斜坡/地下室/门顶横梁真物理球体扫掠与 `registerFloorAndDoorHeaderColliders` + 多盒屋顶 `<=0.45m` 缝隙桥接消突变 + 艾尔登法环锁怪相机重构：角速度上限/近身 `<=2.2m` 抗甩头/Boss 身高自适应俯仰/轻推切靶/0跳变脱锁，成熟度 `[ENGINE_READY · 待 GW v0.4.1.0 实战磨练]`）**、`EnvironmentMobilityAssist` + `TouchContextIntentResolver`、`SaveSystem` & `save-system/SaveChecksumAndStorage`、`weather-daytime/`、`prefab-assembly/`、`procedural-assets/`、`story-runtime/` | 已升级（`v0.6.1.0`） |
-| 09 | `audio/` | L2 | `SpatialAudioEngine`（Top-K `<=16` + `±100m` 漂移 + 共享外部 `audioMixer`/`AudioContext` 与总线输出不重复建上下文 + 无头回退）+ `DopplerAndReverbBus`（多普勒 + `ZonePortalGraph` 室内外混响 + Ducking 快照栈） | 已升级（`v0.2.5.0`） |
-| 10 | `network/` | L2 | **工作室唯一权威运行期联机协议真源（`NETWORK_PROTOCOL_AUTHORITY`，Magic `0x4654` 冻结 28B 帧头）**：`NetSnapshotInterpolator`（稳态零 GC 预分配编码 + `protocolVersion u16 + serverTick u32` 非法版本拒收 + 延迟插值 + 预测回滚）+ `AoiAndParallelWorldRouter`（本地渲染偏移 vs 权威 FP64 严格隔离 + AOI + 平行世界 `worldName + QMRT`） | 已升级（`v0.2.5.0`） |
-| 11 | `input/` | L2 | **`PlayerInputComponent`（`v0.5.7.0` 决策 #77 Wave 2：薄透传 `FTCommonTools v0.1.5.0` 6 项 `InputAssistProfile` & `UseItemOrCycle` & `AIM_ZOOM` + 零 GC 亚帧快按锁存 + 严守 `TC-INP-01` 零跨 L2 单向导入 + 控制台 `input.TouchOverlay`/`input.AutoGuard`/`input.AutoJump`）**、`InputSourceAdapter`（16B 二进制 `IControlInput`）+ `InputManager` | 已升级（`v0.5.7.0`） |
-| 12 | `ui/` | L2 | **`TouchOverlayTheme` + `TouchSingleButtonOverlay`（`v0.5.7.0` 决策 #77 Wave 2：废土科幻极简美学（暗钢蚀刻表圈+暖琥珀/冷青弧+纯内联 SVG 0 emoji）+ 固定底板零重排 + `holdTargetFire`/非战斗穿透/战术药钮 + 防 PC 误弹 + 模态隐让 + `z-index<=25` + Pad 锁定双手 + 4 轮 `+0/+0`，成熟度 `[ENGINE_READY · 待 GW/RPG 实战磨练]`）**、`LocalizationManager` & `localization/I18nFormatterAndCharset`、`SdfTextCore` + `SdfTextRenderer`、`splitscreen-ui-timeline/`、`world-overhead-ui/`、`SafeAreaLayoutAdapter` | 已升级（`v0.5.7.0`） |
-| 13 | `editor/` | L4 (`0 KB` 剥离) | **`Unity 风格真 FTEditor 工作台`（`v0.6.0.0` 决策 #84 B1：`EditorTransportBar` 顶部 Play/Pause/Next Frame/Colliders 线框 + `SceneGraphOutlinerPanel` 独立左侧树形交互与显隐/搜索/F聚焦 + `ObjectInspectorPanel`+`ObjectInspectionModel` 独立右侧全属性实时编辑 + `ViewportObjectPicker` 暂停态 3D Raycast 点选与 BoxHelper + `PhysicsColliderWireframeOverlay` + `createUnityEditorWorkspace`，4 轮 `+0/+0/+0 GPU` 且 `--release 0 B` 物理剥离，成熟度 `[ENGINE_READY · 待 GW v0.4.1.0 实战磨练]`）** + `FeelTuningInspectorPanel` + `mountFtDevToolsDefault.js` + `AiDebugGizmosOverlay.js` | 已升级（`v0.6.0.0`） |
-| — | `Plugins/rapier3d/` | 按需插件 (`0 KB`) | `createRapier3dPlugin` + `PhysicsWorld.attachPlugin/detachPlugin` 热插拔 + 无 WASM 优雅回退原生核心 | 已封版（`v0.2.0.0`） |
+## 实机渲染效果（FT-VM · 4K 原生实拍）
 
-## 常用验证命令
+![FTEngine FT-VM 4K 原生实机渲染效果](./docs/FT_VM_Demo.jpg)
 
-```powershell
-# 1. 运行全部纯逻辑、DAG 防腐、零拷贝守门与 Node 单元测试（自动挂载 @ft/common 与 @ft/engine 解析器）
-npm test
+> **实拍配置与真机数据**：原生 **4K（`3840 × 2160`）** · **198.7 FPS（`5.03 ms/帧`，硬件 GPU 硅片仅 `2.38 ms`）** · WebGPU HW(`21,446`) / SW(`7,014`) 混合微簇光栅 · 893 页常驻流式页池（`溢: 0`）· Min-Mip PCSS 屏幕阴影图 + GTAO 接触阴影 + 8×8 Tile 延迟 FT_PBR + 2×2 Quad 解析高光抗锯齿 + 右上角可插拔 3D Gizmos 控件。
 
-# 2. 启动零构建 WebGL2 / WebGPU 浏览器实机验证页（默认端口 4181；自动注入 /@ft-common 与 /@ft-engine Import Map）
-node .\examples\dev-server.mjs
-# 演示导航大厅（全 55 个 Demo 一键直达）：http://127.0.0.1:4181/examples/index.html
+---
 
-# 3. 无头 Chromium 真实 WebGL2 gl.compileShader() + 成对 gl.linkProgram() + WebGPU Dawn/Tint WGSL 全仓着色器编译门禁（决策 #62 Phase L1/L2A）
-node .\tools\audit-shaders.mjs
-npm run audit:shaders
+## 一、设计哲学与分层架构
 
-# 4. 全量 Demo 链接可达性与无头 Chromium 0 报错巡检（ToolsDev 长期承接维护 · 决策 #50）
-node .\tools\audit-demos.mjs
-node .\tools\audit-demos.mjs --chromium --all
+FTEngine 坚持 **「先立架构、零件零耦合、工具接口串联数据流」** 的工程铁律：
+
+- **单向无环分层（L0 → L4）**：16 个核心算法与 GPU 管线模块沉淀于零外部依赖的 `foundation/*`（L0，零静态 Three.js / DOM 导入）；业务渲染、物理、动画、AI 与相机按领域正交拆分，严禁平级循环耦合。
+- **渲染数据流驱动**：场景数据沿 `宏观剔除 → 实例/簇级裁剪 → VisBuffer/实例化绘制 → 阴影与光照合流 → 线性 HDR → 感知抗锯齿/Gamma` 单向流过可插拔 RenderGraph，任一 Pass 可独立开关与耗时归因。
+- **性能与内存红线**：热循环严格 **0 GC**，WebGPU 着色器严守 **`≤ 8` Storage Buffers**，FT_PBR 锁死 **6 变体（0 运行期重编、不透明 `0-discard` 保移动端 Early-Z）**，场景切换严格通过 **4 轮创建/销毁显存 `+0/+0`** 自动化门禁。
+- **开发态 `0 B` 物理剥离**：完整 `FTEditor 2.0` 工作台、`3D Gizmos` 与 `MCP AI Bridge` 隔离在 `editor/` 与 `mcp/`，正式发包经构建审计器验证 **0 KB 残留**。
+
+```mermaid
+flowchart LR
+  L0["L0 · foundation/* (16 零依赖核)<br/>VirtualMesh · FT-Instance/StaticBatch<br/>GPU Hi-Z · AnimTexture · Physics · Worker"]
+  L1["L1 · 引擎底座<br/>core · profiler · quality (DRS)"]
+  L2["L2 · 独立能力域<br/>rendering · physics · animation<br/>ai · audio · input · ui · network"]
+  L3["L3 · 世界与统一管线门面<br/>FtUnifiedSceneRenderer · FtWorldRenderPipeline<br/>world/camera · weather · save"]
+  L4["L4 · 编辑态与 AI 生态 (发包 0 B)<br/>FTEditor 2.0 · Gizmos · MCP Server"]
+
+  L0 --> L1 --> L2 --> L3 --> L4
 ```
 
-### 重点实机验证页速览
-- **决策 #70 Phase M2-A（物理外球体摄影机 `R∈[0.24,0.28]m` + 门口 `±0.3m` Chatter Lock 零抽搐 + 4.2 细栏杆屏门透明 + `cam.DebugSphere 1` 实时遥测）**：`http://127.0.0.1:4181/examples/souls-camera-sphere-corridor-demo.html`
-- **决策 #70 Phase M2-B（锁怪 `1-2` 连线 + `4m` 重甲 Boss 敌我双人同屏 `[-0.78,+0.78]` 安全框 + `<0.85m/>1.15m` 奇点滞回死区 + `cam.LockOnDebug 1`）**：`http://127.0.0.1:4181/examples/souls-camera-lockon-arena-demo.html`
-- **决策 #70 Phase M1-B（三层零拷贝 `@ft/common/*` + Unity 风格 `SceneGraphWorld` 父子变换/`±100m` FP64 漂移零误差 + 真 Module Worker BFS）**：`http://127.0.0.1:4181/examples/phase-m1-zerocopy-scenegraph-demo.html`
-- **决策 #67 引擎底座 6 大根治（Unity Statistics HUD / FTEditor 实时渲染调参 / 弹簧臂反侧过滤+贴顶滑移+地面底线 / 64³ FBM 柔云 / MSAA 4×+真 EdgeLuma FXAA）**：`http://127.0.0.1:4181/examples/decision67-playtest-root-fixes-demo.html`
-- **Phase G-C + J-C 收官（5 行 `FtWorldRenderPipeline.graphics` 直连 + `P2-5` 768 粒子 XPBD 布料/融球 16B SoA Ping-Pong Worker & 爆炸力场 + `390×844×DPR=2×DRS=0.75×` 零裁切）**：`http://127.0.0.1:4181/examples/phase-gc-jc-pipeline-xpbd-demo.html`
-- **Phase G-B + J-B（7 渲染模块收敛 `FTGraphics` 同帧实机 + `P1-3` 9 区块 BVH/`64³` 云噪 + `P1-4` 1,000 体软件遮挡剔除 Ping-Pong）**：`http://127.0.0.1:4181/examples/phase-gb-jb-converged-and-culling-demo.html`
-- **Phase G-A + J-A（`FTGraphics` 薄 RHI 门面 + `WorkerJobSystem` 零拷贝 `P0-1` KTX2 & `P0-2` FlowField Ping-Pong + `390×844 × DPR=2 × DRS 0.75×` 0 裁切）**：`http://127.0.0.1:4181/examples/phase-ga-ja-graphics-worker-demo.html`
-- **Phase L3B 刚需三件套实机（`SaveSystem` 脏档隔离自愈/旧裸档迁移 + `LocalizationManager` 热切直连 `SdfTextRenderer.prewarm()` 1 DC 零缺字 + `AnimationStateMachine` 1D 混合/帧事件/`anyState`）**：`http://127.0.0.1:4181/examples/phase-l3b-save-i18n-anim-fsm-demo.html`
-- **Phase L3A 刚需三件套 + 室内均匀底光修复（`AssetManager` 按 Tag 4 轮 `+0/+0` + `TrailRenderer` 刀光/弹道零 GC 丝带含 `breakStrip`/HDR + `CameraImpulseAndHitstop` 顿帧/屏震 + `ThreePostProcessComposer` `uInteriorBlend` 全屏室内底光）**：`http://127.0.0.1:4181/examples/phase-l3a-trail-hitstop-asset-demo.html`
-- **轨道 B 5 分钟三端真机 WebGPU vs WebGL2 基准对比页（GPU 探测 / 冷启热切计时 / `__ftProfiler` 三槽 / DRS `0.75×` / 可选 Pass `0 VRAM` / 3D SDF `1 DC` / AI Gizmos 4 层 / 触屏手柄态 / 一键导出 JSON）**：`http://127.0.0.1:4181/examples/track-b-device-benchmark.html`
-- **L3 `world/camera` `SoulsCameraRig`（单段式弹簧臂 0 穿面 + Dither 细柱 + RPG 三态 `+0.35m` UI 抬升 + 4 档声明式运镜轨 + 零 GC 位姿快照）**：`http://127.0.0.1:4181/examples/world-camera-rig-demo.html`
-- **3D 动态按需 SDF 恒定像素描边文字（`2m vs 30m` / `70°` 掠射角+墙雾遮蔽 / `1000+` 满槽 1 DC `+0/+0`）**：`http://127.0.0.1:4181/examples/phase-i4-sdf-text-demo.html`
-- **后效全家桶 + WebGPU 任意平面 SSPR / WebGL2 IBL 静默降级 + `DRS 0.75×` 奇数视口防黑边**：`http://127.0.0.1:4181/examples/phase-i3-postprocess-sspr-drs-demo.html`
-- **64 帧海面 + 植被踩草树风 + 4 层短毛 + BoxScan/BoxCloudShadow/BoxDecal + 6 核 VFX**：`http://127.0.0.1:4181/examples/phase-i2-world-water-foliage-box-vfx-demo.html`
-- **贴图与 6+1 材质族对比（AF 四档 / 0 槽 POM 视差 / `RG+BA` 单层双法线 / 单 Pass 三层 4S 皮肤）**：`http://127.0.0.1:4181/examples/phase-i1-pbr-materials-demo.html`
-- **真实 Three.js 重载大场景合体压测（9 块 HLOD + 71 骨机甲 + 双模式 × 双视口 + 4 轮显存 `+0/+0`）**：`http://127.0.0.1:4181/examples/stage-r4-real-world-stress-demo.html`
-- **FTEditor 工作台（`Human` / `Agent >= 80%` 双布局直达）**：`http://127.0.0.1:4181/examples/ft-editor-demo.html?editor=1&layout=agent`
+---
 
-## 维护归属
+## 二、核心渲染架构：四大统一渲染轨
 
-- 引擎核心构件与 13+1 Domain 架构底座：`FTEngineMaster`（FT 引擎开发大师）
-- 演示大厅与全量 Demo 巡检体系（`examples/dev-server.mjs`、`*.bat`、`tools/audit-demos.mjs`）：`ToolsDev` 长期承接维护（决策 #50）
-- 仓库基线：`main` 分支（远程 `https://github.com/redcool/FTEngine.git`）
+通过统一入口 `FtUnifiedSceneRenderer`，FTEngine 为不同几何特征提供四条正交渲染轨道，开发者按物体特性对号入座即可获得接近硬件极限的吞吐：
+
+| 渲染轨 | 核心技术与工作原理 | 典型适用场景 | DrawCall 开销 | 专题手册 |
+| :--- | :--- | :--- | :--- | :--- |
+| **FT-VM** *(VirtualMesh)* | Rust 边界锁 QEM Cluster DAG + **8 叉 Cluster BVH** + Two-Phase 保守 Hi-Z + **HW/SW 混合光栅** + 4B/px `r32uint` VisBuffer + 8×8 Tile 延迟 FT_PBR + Skin4 GPU 骨骼蒙皮 + 1 像素 GPU 拾取 + O(1) 动态刷怪池 | 超高精度扫描资产、大型写实山岩建筑、百亿级源面开放大陆 | **2 ~ 5 DC** | [FT-VM 使用必读手册](./docs/FT_VirtualMesh_使用必读手册.md) |
+| **FT-Instance** *(全场景实例化)* | 0-GC SoA 3 档 LOD 滞回批裁剪 + **1-DC CDLOD 16-bit 零裂缝地形** + **1-DC 8 类 VDM 3D 矢量置换自然物** + **1-DC 4,000+ AnimTexture 群怪** + **1-DC 10,000+ 3D 特效粒子** | 地表地形、森林草木石块、大规模活体群怪、海量化 3D 粒子特效 | **1 DC / 类** *(整景 6~12 DC)* | [FT-Instance 原理与手册](./docs/FTEngine_FT-Instance_工作原理与使用手册.md) |
+| **FT-StaticBatch** *(64m 静默合批)* | 按 `64m` 空间块 × 材质多帧 `2ms/帧` 时间切片静默合批 + 块级视锥剔除 + **独创 O(1) 索引段遮罩开关**（单体隐显不拆 SubMesh、不增 DC、不重建 VB） | 互不相同的静止建筑、掩体、围墙、路障、废土哨站道具 | **1 DC / 64m 块** | [FT-StaticBatch 原理与手册](./docs/FTEngine_FT-StaticBatch_工作原理与使用手册.md) |
+| **FT-SingleObject** *(英雄单物轨)* | 独立材质、独立骨骼/机械动画与自由显隐变换，与静态合批完全隔离、零合批重建与零 PSO 抖动 | 主角、大型 Boss、剧情特写资产、独立可交互机关 | **1 DC / 个** | [v0970 双轨实机页](./examples/v0970-ft-staticbatch-singleobject-demo.html) |
+
+---
+
+## 三、材质、光照与后效体系
+
+- **FT_PBR 全能零宏着色器（6 变体 ≤ 10 预算）**：
+  - 单一着色器通过 Uniform 无缝覆盖 **标准 PBR、3 层 4S 皮肤（次表面散射）、GGX Aniso（发丝/拉丝金属）、CharlieD（绒面布料）、ThinFilm（薄膜虹彩）与 Simple Parallax（0 额外纹理槽视差）**；
+  - 严守不透明材质 **0 `discard`** 保护移动端 TBDR Early-Z；配合 **32×32 HDR PSO 冷预热** 与重编守卫实现运行期 `Δprograms = 0`；
+  - WebGPU Tile Resolve 内置 **2×2 Quad 片上共享法线解析高光抗锯齿（Tokuyoshi/Kaplanyan Specular AA）**，兼顾 4K 镜面锐度与 1080p/1440p 高光金属零闪烁。
+- **水体与毛发专题材质**：
+  - **FT_Water**：独立 HDR Ping-Pong Water Pass（不占 Forward 纹理槽），支持 64 帧 JONSWAP + Gerstner 涌浪、基于 32-bit 合流深度的真屏幕折射（含前景防穿帮守卫）、Beer-Lambert 水深吸收、双层错速焦散与柔边岸沫。
+  - **FT_Fur**：1-DC 实例化多层壳毛发（4~16 层），同屏支持 AlphaTest 硬裁、WBOIT 免排序柔尖毛发与低配 CharlieD 0 壳退化。
+- **现代阴影、全局光与多光源**：
+  - **Min-Mip PCSS + 独立屏幕阴影图**：PCSS 方案 A（3/4-Tap 对称稳定 + 连续双边滤波）融合半分辨率 GTAO 接触阴影输出单张全屏阴影图，着色阶段 1 次采样直出软硬自适应阴影，旋转镜头零边缘抖动与零屏幕边缘截断；
+  - **Bounds-Based 独占 3 级 CSM**：WebGPU 与 WebGL2 双端统一按光空间包围盒独占选层 + 边缘平滑过渡，近/中/远全程 100% 满对比度无漏光；
+  - **8×8 Tile 动态多光源**：256-bit 确定性位图零竞态剔除（支持 256 盏点光/聚光灯，单 8×8 Tile 容纳 60 盏，0 额外显存与 0 块化伪影）；
+  - **SH16/SH9 全局光 + 双份昼夜 PMREM IBL** + 程序化大气天空与 64³ FBM 柔云。
+- **后效、超分与帧生成**：
+  - 三段式离屏链路：**Linear HDR (`rgba16float`) → 逐纹素 ACES + Karis 感知抗锯齿 / FT-TSR 时域超分 → Gamma/UI 靶 → Backbuffer**；
+  - 原生 WebGPU **FT-TSR**（Halton 16 相亚像素抖动 + Reversed-Z 解析重投影 + 5-Tap Catmull-Rom + 静态相机收敛锁）与 **FT-FrameGen ×2**；
+  - **KTX2 硬件压缩管线**：PC (`BC7/BC5`) / 移动 (`ASTC/ETC2`) / `RGBA8` 三轨转码，2K PBR 显存直降 **75%**。
+
+---
+
+## 四、全栈游戏引擎模块一览
+
+| 引擎域 | 目录 | 核心商业级能力 |
+| :--- | :--- | :--- |
+| **角色动画与手感** | `animation/` | FTAT v2 GPU 骨骼纹理蒙皮（71 骨自动 float32 防微颤）、魂系 4 层动作混合（0ms 起手转蓄力）、UE5 标杆运动手感核（PlayRate/Stop 距离匹配、弯道 Lean、单次平滑 Turn-In-Place、主角 Two-Bone Foot IK） |
+| **防眩晕动作相机** | `world/camera/` | 默认零自动旋转铁律、真物理球体扫掠防穿墙/插地/门顶抽搐、细柱屏门透明化、艾尔登法环级软视野走廊锁怪相机（`±15°` 内区零甩头）、通用第一人称 `FlyCameraController`（支持 `F` 聚焦 / `Alt+左键` 环绕 / 中键平移） |
+| **物理与 GPU 粒子** | `physics/` `physics-gpu/` | CPU 权威碰撞（胶囊/15 轴 SAT OBB/高速子步 CCD 防隧穿/13 骨休眠 Ragdoll）+ 独立 WebGPU XPBD 粒子物理（直读共享 `BoneTexture` 0 CPU 回读）+ 按需 `Plugins/rapier3d/` 热插拔 |
+| **AI 与大世界寻路** | `ai/` `foundation/spatial-index/` | 统一空间底盘（SAH 线性 BVH + 4/16/64m 空间哈希 + Portal 图）、2.5D 多层建筑分级流场（支撑 240+ 群怪跨楼梯寻路）、行为树与有限状态机 |
+| **多线程与内存管理** | `foundation/worker-job-system/` `core/` | 16B 对齐 SoA Ping-Pong `ArrayBuffer` 零拷贝 Worker 任务池、带引用计数与 VRAM 硬水位线 LRU 自动淘汰的 `AssetManager`、`FtTime` 多源暂停栈 |
+| **音频、UI、存档与联机** | `audio/` `ui/` `world/` `network/` | 空间音频引擎（手势解锁 + 分类限流抢占 + 混响/多普勒）、1-DC 动态按需 3D SDF 矢量字体、FNV-1a 坏档自愈多槽存档、多语言热切、28B 定长帧头联机快照插值与 AOI 路由 |
+| **编辑器、Gizmos 与 MCP** | `editor/` `mcp/` | Unity/UE 双模 `FTEditor 2.0`（9 分类大纲、Inspector、Console、Undo/Redo）、**零掉帧矢量 SVG 3D Gizmos + 右上角单行通用工具条 `FtGizmoToolbarWidget`**、15 实时工具零依赖 stdio **MCP Server**（支持 AI Agent 直连引擎调参截图），发包严格 `0 B` 物理剥离 |
+
+---
+
+## 五、实机性能指标（真机实测）
+
+> 实测环境：桌面独立 GPU（Chrome WebGPU / WebGL2，解除 60Hz VSync 锁，严格 1 秒真实累计帧数 + GPU Timestamp Query）。
+
+| 测试场景 | 后端与分辨率 | 规模 / 负载 | 实测帧率 / GPU 耗时 | DrawCalls |
+| :--- | :--- | :--- | :--- | :--- |
+| **FT-VM 摄影测量红岩大峡谷（实拍图同景）** | WebGPU · **4K (`3840×2160`)** | 10.8M 源面（1.84M 独有高精度扫描）+ PCSS 屏幕阴影 + GTAO | **198.7 FPS** (`2.38 ms` GPU) | 2~5 DC |
+| **FT-VM 380 亿源面大峡谷烤机** | WebGPU · **1080p (`1920×1080`)** | **38.1B** 源面 + 8 叉 BVH + HW/SW 混合光栅 + Specular AA | **259.5 FPS** (`2.24 ms` GPU) | 2~5 DC |
+| **FT-VM 52 盏重叠动态点光/聚光灯** | WebGPU · **2K (`2384×1234`)** | 52 盏重叠动态光源（60 盏/Tile 确定性剔除，0 块化）+ SVG Gizmo | **454.4 FPS** (`0.80 ms` GPU) | 2~5 DC |
+| **FT-VM Mixamo 65 骨实时蒙皮 + 3D Gizmo** | WebGPU · **2K (`2384×1234`)** | 14 具 Skin4 实时骨骼角色 + PCSS 屏幕阴影 + 旋转/光源 Gizmo 同屏 | **465.7 FPS** (`0.95 ms` GPU) | 2~5 DC |
+| **FT-StaticBatch + FT-SingleObject 对照台** | WebGL2 · 1080p | 348 异构建筑（64m 静默合批，单物 O(1) 开关 0 增 DC）+ 6 独立英雄 | **3,500+ FPS** (`0.29 ms`) | **40 DC** *(未合批 214 DC)* |
+| **纯 WebGL2 2-DC 地形与自然生态** | WebGL2 · 1080p | 2km 16-bit CDLOD 地形 + 20,000 棵 8 类 VDM 生态林 | **1,000+ FPS** | **仅 2 DC** |
+
+---
+
+## 六、快速体验与全景展示台
+
+### 1. 一键启动全景展示台（含 8 大能力域 · 31 个独立交互调参台）
+
+- **Windows 推荐（解除 60 FPS VSync 锁，直测真实极限帧率）**：直接双击仓库内 `启动_FTEngine全景展示台_解除60FPS锁.bat`。
+- **命令行启动**：
+
+```powershell
+# 启动零构建本地开发服务（默认端口 4181）
+node .\examples\dev-server.mjs
+```
+
+打开浏览器访问：
+- **FTEngine 全景展示台（推荐入口）**：`http://127.0.0.1:4181/examples/showcase.html`
+- **全部 81 页实机演示大厅（DemoHub）**：`http://127.0.0.1:4181/examples/index.html`
+
+### 2. 三行接入与离线资产管线
+
+```js
+// 运行期：1 行接入统一渲染器 / 通用右上角 Gizmos 工具条
+import { createFtUnifiedSceneRenderer } from './rendering/pipeline/FtUnifiedSceneRenderer.js';
+import { createFtGizmoToolbarWidget } from './editor/FtGizmoToolbarWidget.js';
+```
+
+```powershell
+# 离线管线：1 条命令完成 FBX/GLB → Blender 评估真值 .ftan + 贴图抽取 + Rust Cluster DAG .ftvm v2 + 自动体检
+node .\foundation\virtual-mesh\fbx-to-ftvm-cli.mjs `
+  --input ..\tmp\Jackie.fbx --out-dir ..\tmp\jackie_out --name jackie
+```
+
+### 3. 自动化质量门禁
+
+```powershell
+npm run test:foundation   # L0 16 个零依赖基础核单元测试
+npm test                  # 全仓 472 项单测、架构 DAG 防腐、KISS 规模与显存 +0/+0 门禁
+npm run audit:shaders     # 无头 Chromium 真实 WebGL2 GLSL + WebGPU Dawn/Tint WGSL 编译门禁
+npm run audit:demos       # 全量 81 个 DemoHub 页面可达性与静态资源零断链巡检
+```
+
+---
+
+## 七、核心文档导航
+
+- **架构总览**：[FTEngine 渲染引擎完整分层架构图谱](./docs/FTEngine渲染引擎完整分层架构图谱.md)
+- **四大渲染轨手册**：
+  - [FT-VM（VirtualMesh）使用必读手册](./docs/FTEngine_FT-VM_使用必读手册.md)
+  - [FT-Instance 工作原理与使用手册](./docs/FTEngine_FT-Instance_工作原理与使用手册.md)
+  - [FT-StaticBatch 工作原理与使用手册](./docs/FTEngine_FT-StaticBatch_工作原理与使用手册.md)
+- **全量技术设计归档**：[docs/README.md](./docs/README.md)

@@ -82,6 +82,32 @@ export {
 } from './WebGpuVirtualMeshCsm.js';
 
 export {
+  WGSL_CSM_MIN_MIP_FROM_DEPTH_COMPUTE,
+  WGSL_CSM_MIN_MIP_DOWNSAMPLE_COMPUTE,
+  WGSL_VM_PCSS_SHADOW_HELPER,
+  computeCsmPenumbraScales,
+  computeAdaptiveCsmBiases,
+  createWebGpuCsmMinMipPass,
+} from './WebGpuCsmMinMipPass.js';
+
+export {
+  FTAN_MAGIC,
+  FTAN_HEADER_BYTES,
+  encodeFtvmAnimClipBuffer,
+  parseFtvmAnimClipBuffer,
+  parseGlbChunks,
+  bakeGlbSkinAnimationToFtan,
+} from './GlbSkinAnimBaker.js';
+
+export {
+  SHADOW_FILTER_MODE_IDS,
+  WGSL_VM_SAMPLE_SCREEN_SPACE_SHADOW_HELPER,
+  WGSL_VM_SCREEN_SPACE_SHADOW_COMPUTE,
+  WGSL_VM_SCREEN_SPACE_SHADOW_BILATERAL_COMPUTE,
+  createWebGpuScreenSpaceShadowPass,
+} from './WebGpuScreenSpaceShadowPass.js';
+
+export {
   buildPagedAssetMetadata,
   createWebGpuVirtualMeshPagePool,
 } from './WebGpuVirtualMeshPagePool.js';
@@ -98,6 +124,8 @@ export {
 
 export {
   selectPreferredCompressedPbrFormat,
+  parseKtx2MipContainer,
+  estimatePbrTextureArrayVramBytes,
   generateDefaultWastelandPbrTextureArrayData,
   createWebGpuVirtualMeshPbrTextureArrays,
 } from './VirtualMeshPbrTextureArrayBuilder.js';
@@ -148,9 +176,43 @@ export {
 } from './WebGpuVirtualMeshSwRaster.js';
 
 export {
+  IMPOSTOR_OCT_GRID,
+  hemiOctEncode,
+  hemiOctDecode,
+  bakeProceduralHemiOctImpostorData,
   WGSL_VIRTUAL_MESH_IMPOSTOR_PASS,
   createWebGpuVirtualMeshImpostorPass,
 } from './WebGpuVirtualMeshImpostorPass.js';
+
+export {
+  VM_SOA_BASE_STRIDE_BYTES,
+  VM_AOS_STANDARD_STRIDE_BYTES,
+  float32ToHalfBits,
+  halfBitsToFloat32,
+  encodeOctNormalU16,
+  decodeOctNormalU16,
+  encodeClusterVerticesSoa,
+  decodeClusterVerticesSoa,
+  WGSL_VM_SOA_VERTEX_DECODE,
+} from './VmVertexSoaCodec.js';
+
+export {
+  VM_MATERIAL_BIN_COUNT,
+  WGSL_VM_TILE_MATERIAL_BIN_COMPUTE,
+  createWebGpuTileMaterialBinner,
+} from './WebGpuTileMaterialBinner.js';
+
+export {
+  WGSL_UNIFIED_HYBRID_SHADER,
+  createWebGpuUnifiedHybridPass,
+} from './WebGpuUnifiedHybridPass.js';
+
+export {
+  DEFAULT_VM_ENV_COLORS,
+  writeVmEnvColorsToUniform,
+  getVmTileCsmFallbackWgsl,
+  WGSL_VM_TILE_PBR1_HELPERS,
+} from './VirtualMeshTileResolveHelpersWgsl.js';
 
 export {
   VIRTUAL_MESH_MATERIAL_ID_COLORS,
@@ -222,4 +284,4 @@ export { createFrameBudgetGovernor } from './FrameBudgetGovernor.js';
 export { createRenderTargetGenerationPool } from './RenderTargetGenerationPool.js';
 export { DEFAULT_WASTELAND_MATERIAL_NAMES, createMaterialArrayRegistry } from './MaterialArrayRegistry.js';
 export { WGSL_PROCEDURAL_CONTINENT_EXPAND_FN, appendProceduralContinentChunks } from './ProceduralContinentSource.js';
-export { VM_GRAPH_STAGES, assertValidVirtualMeshPass, createVirtualMeshRenderGraph } from './VirtualMeshRenderGraph.js';
+export { VM_GRAPH_STAGES, assertValidVirtualMeshPass, createVirtualMeshRenderGraph, registerDefaultVirtualMeshPasses } from './VirtualMeshRenderGraph.js';

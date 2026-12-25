@@ -150,12 +150,29 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
         }
       }
       d.swRaster.encodeVis(enc, d.pagePool.cullFeedbackGpu, d.offsets.SW_DISPATCH, f.tsFrame);
+      // 四轨统一数据流钩子 #1：FT-Instance / FT-StaticBatch / FT-SingleObject 写入同一 32-bit Reversed-Z 深度靶（自动获 GTAO + 屏幕阴影 + 水体软边！）
+      if (typeof f.onHybridDepthPrepass === 'function') {
+        f.onHybridDepthPrepass(enc, {
+          depthView: f.depthView, vp16: f.effVp, prevVp16: f.prevVp16 || f.effVp, camPos3: f.camPos3,
+          planes24: f.frustumPlanes24, hiZView: f.boundHiZView, hiZDims: f.hiZDims, useHiZ: f.useHiZThisFrame,
+          width: f.rtW, height: f.rtH, timeSec: f.timeSec || 0, sunDir3: f.curSunDir, sunColor3: f.sunColor3,
+          sunIntensity: f.curSunInt, fogDensity: f.curFog, viewMode: f.curViewMode || 0,
+        });
+      }
     },
   });
   renderGraph.addPass({
     name: 'l4_csm_shadow', stage: VM_GRAPH_STAGES.L4_SHADOW, isActive: (f) => f.csmEnabled,
     encode(enc, f) {
       f.csmMats = d.csm.renderCascades(enc, { camPos3: f.camPos3, camForward3: f.camFwdScratch, sunDir3: f.curSunDir, projScale: f.effProjScale, nearPlane: f.nearPlane, instanceCount: d.explicitInstCount + (d.dynSlotCount > 0 ? 65536 : 0), timeSec: f.timeSec || 0 });
+      f.csmActiveMask = d.csm.lastActiveMask;
+      f.csmHalfExtents = d.csm.lastHalfExtents;
+    },
+  });
+  renderGraph.addPass({
+    name: 'l4_csm_min_mip', stage: VM_GRAPH_STAGES.L4_SHADOW + 0.5, isActive: (f) => f.csmEnabled && f.needPcssMinMip,
+    encode(enc, f) {
+      f.csmMinMipView = d.csmMinMipPass ? d.csmMinMipPass.encode(enc, f.csmActiveMask ?? 7, f.tsFrame) : null;
     },
   });
   renderGraph.addPass({
@@ -174,6 +191,23 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
     },
   });
   renderGraph.addPass({
+    name: 'l5_ss_shadow_mask', stage: VM_GRAPH_STAGES.L4_SHADOW + 3,
+    encode(enc, f) {
+      const minMipV = f.csmMinMipView || d.csmMinMipPass?.getOutputView();
+      const aoV = f.ssAoContactView || d.gtaoPass?.getWhiteView();
+      f.ssShadowView = d.ssShadowPass
+        ? d.ssShadowPass.encode(enc, {
+          fullW: f.rtW, fullH: f.rtH, invVp16: f.invEffVp, csmMats: f.csmMats,
+          camPos3: f.camPos3, sunDir3: f.curSunDir, splits3: d.csm.splits, shadowMapSize: d.csm.shadowMapSize,
+          pcfRadiusTexels: f.curPcfRad, penumbraScales3: f.penumbraScales3,
+          normalBias3: f.csmBiases?.normalBias, zBias3: f.csmBiases?.zBias,
+          csmEnabled: f.csmEnabled, filterMode: f.curShadowFilter, fuseContact: true,
+          mergedDepthView: f.mergedDepthView, csmMinMipView: minMipV, ssAoContactView: aoV,
+        }, f.tsFrame)
+        : null;
+    },
+  });
+  renderGraph.addPass({
     name: 'l5_tile_pbr_resolve', stage: VM_GRAPH_STAGES.L5_RESOLVE,
     encode(enc, f) {
       f.uploadResolveUniforms(f.csmMats);
@@ -184,12 +218,28 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
         enc.copyBufferToBuffer(d.tileDispatchGpu, 0, d.readbackGpu, d.offsets.HEADER_BYTES + 16, 16);
       }
       const aoView = f.ssAoContactView || d.gtaoPass?.getWhiteView();
-      d.tileResolve.encode(enc, f.rtW, f.rtH, { hwVisView: f.visView, swVisBuf: d.swRaster.getSwVisBuffer(), hdrStorageView: d.hdrGammaBlit.getHdrView(), ssAoContactView: aoView, lightsTexView: d.tileLightCuller?.lightsTexView, tileLightView: d.tileLightCuller?.tileLightView }, f.tsFrame);
+      const minMipView = f.csmMinMipView || d.csmMinMipPass?.getOutputView();
+      const ssShadowView = f.ssShadowView || d.ssShadowPass?.getWhiteView();
+      d.tileResolve.encode(enc, f.rtW, f.rtH, {
+        hwVisView: f.visView, swVisBuf: d.swRaster.getSwVisBuffer(), hdrStorageView: d.hdrGammaBlit.getHdrView(),
+        ssAoContactView: aoView, lightsTexView: d.tileLightCuller?.lightsTexView, tileLightView: d.tileLightCuller?.tileLightView,
+        csmMinMipView: minMipView, ssShadowView,
+      }, f.tsFrame);
     },
   });
   renderGraph.addPass({
     name: 'l5_far_impostor', stage: VM_GRAPH_STAGES.L5_COMPOSITE,
     encode(enc, f) {
+      // 四轨统一数据流钩子 #2：共享同一 Linear HDR + 同一 Reversed-Z 深度 + 同一 ssShadowView 屏幕阴影图完成 PBR 着色
+      if (typeof f.onHybridOpaqueShade === 'function') {
+        f.onHybridOpaqueShade(enc, {
+          hdrView: d.hdrGammaBlit.getHdrView(), depthView: f.depthView,
+          ssShadowView: f.ssShadowView || d.ssShadowPass?.getWhiteView(),
+          ssAoContactView: f.ssAoContactView || d.gtaoPass?.getWhiteView(),
+          vp16: f.effVp, camPos3: f.camPos3, width: f.rtW, height: f.rtH, timeSec: f.timeSec || 0,
+          sunDir3: f.curSunDir, sunColor3: f.sunColor3, sunIntensity: f.curSunInt, fogDensity: f.curFog, viewMode: f.curViewMode || 0,
+        });
+      }
       d.impostorPass.encode(enc, d.hdrGammaBlit.getHdrView(), f.depthView, d.pagePool.cullFeedbackGpu, d.offsets.IMPOSTOR_DRAW, f.impostorParams);
     },
   });
@@ -202,11 +252,16 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
           sunDir3: f.curSunDir, sunColor3: f.sunColor3, sunIntensity: f.curSunInt, fogDensity: f.curFog,
           timeSec: f.timeSec || 0, hdrSrcView: d.hdrGammaBlit.getHdrView(),
           hdrDstView: d.hdrGammaBlit.getScratchHdrView(), mergedDepthView: f.mergedDepthView,
+          ssShadowView: f.ssShadowView || d.ssShadowPass?.getWhiteView(),
         }, f.tsFrame);
         if (drew) d.hdrGammaBlit.swapHdrPingPong();
       }
       if (typeof f.onTransparentOverlay === 'function') {
-        f.onTransparentOverlay(enc, { hdrGammaBlit: d.hdrGammaBlit, mergedDepthView: f.mergedDepthView, depthView: f.depthView, vp16: f.effVp, width: f.rtW, height: f.rtH });
+        f.onTransparentOverlay(enc, {
+          hdrGammaBlit: d.hdrGammaBlit, mergedDepthView: f.mergedDepthView, depthView: f.depthView,
+          ssShadowView: f.ssShadowView || d.ssShadowPass?.getWhiteView(),
+          vp16: f.effVp, width: f.rtW, height: f.rtH,
+        });
       }
     },
   });

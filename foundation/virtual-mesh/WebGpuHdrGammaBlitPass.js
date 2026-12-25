@@ -14,8 +14,7 @@ struct BlitAaParams {
   _pad1 : f32,
 };
 @group(0) @binding(0) var hdrTex : texture_2d<f32>;
-@group(0) @binding(1) var linSamp : sampler;
-@group(0) @binding(2) var<uniform> uBlit : BlitAaParams;
+@group(0) @binding(1) var<uniform> uBlit : BlitAaParams;
 struct VsOut { @builtin(position) pos : vec4<f32>, @location(0) uv : vec2<f32>, };
 @vertex
 fn vsMain(@builtin(vertex_index) vid : u32) -> VsOut {
@@ -35,27 +34,39 @@ fn karisLuma(c : vec3<f32>) -> f32 {
 }
 @fragment
 fn fsMain(in : VsOut) -> @location(0) vec4<f32> {
-  let c = max(textureSampleLevel(hdrTex, linSamp, in.uv, 0.0).rgb, vec3<f32>(0.0));
-  var linRgb = c;
+  let dims = vec2<i32>(textureDimensions(hdrTex));
+  let maxP = max(dims - vec2<i32>(1), vec2<i32>(0));
+  let px = clamp(vec2<i32>(floor(in.uv * vec2<f32>(dims))), vec2<i32>(0), maxP);
+  let cRaw = max(textureLoad(hdrTex, px, 0).rgb, vec3<f32>(0.0));
+  var tmRgb = acesToneMap(cRaw);
   if (uBlit.aaMode != 0u) {
-    // 4-Tap ±0.5px 半像素硬件双线性偏移：仅 4 次硬件采样即在线性 HDR 空间完成 16 纹素帐篷滤波抗锯齿，0 额外 Pass、近 0 开销！
-    let h = 0.5 / max(vec2<f32>(textureDimensions(hdrTex)), vec2<f32>(1.0));
-    let t0 = max(textureSampleLevel(hdrTex, linSamp, in.uv + vec2<f32>(-h.x, -h.y), 0.0).rgb, vec3<f32>(0.0));
-    let t1 = max(textureSampleLevel(hdrTex, linSamp, in.uv + vec2<f32>( h.x, -h.y), 0.0).rgb, vec3<f32>(0.0));
-    let t2 = max(textureSampleLevel(hdrTex, linSamp, in.uv + vec2<f32>(-h.x,  h.y), 0.0).rgb, vec3<f32>(0.0));
-    let t3 = max(textureSampleLevel(hdrTex, linSamp, in.uv + vec2<f32>( h.x,  h.y), 0.0).rgb, vec3<f32>(0.0));
-    let aaLin = (t0 + t1 + t2 + t3) * 0.25;
+    // 严格先逐纹素 textureLoad + ACES ToneMap + Karis 反亮斑加权再融合（绝不走 pre-tonemap 硬件双线性，根治高光亮斑扩成 2×2/3×3 闪烁大块！）
+    let pL = acesToneMap(max(textureLoad(hdrTex, clamp(px + vec2<i32>(-1,  0), vec2<i32>(0), maxP), 0).rgb, vec3<f32>(0.0)));
+    let pR = acesToneMap(max(textureLoad(hdrTex, clamp(px + vec2<i32>( 1,  0), vec2<i32>(0), maxP), 0).rgb, vec3<f32>(0.0)));
+    let pU = acesToneMap(max(textureLoad(hdrTex, clamp(px + vec2<i32>( 0, -1), vec2<i32>(0), maxP), 0).rgb, vec3<f32>(0.0)));
+    let pD = acesToneMap(max(textureLoad(hdrTex, clamp(px + vec2<i32>( 0,  1), vec2<i32>(0), maxP), 0).rgb, vec3<f32>(0.0)));
+    let lC = dot(tmRgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let lL = dot(pL, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let lR = dot(pR, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let lU = dot(pU, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let lD = dot(pD, vec3<f32>(0.2126, 0.7152, 0.0722));
+    // Karis 亮度抑制权重：孤立超亮高光像素权重更低，只柔化边缘且绝不向邻域扩散膨胀！
+    let wC = 2.0 / (1.0 + lC * 2.5);
+    let wL = 1.0 / (1.0 + lL * 2.5);
+    let wR = 1.0 / (1.0 + lR * 2.5);
+    let wU = 1.0 / (1.0 + lU * 2.5);
+    let wD = 1.0 / (1.0 + lD * 2.5);
+    let aaTm = (tmRgb * wC + pL * wL + pR * wR + pU * wU + pD * wD) / max(wC + wL + wR + wU + wD, 1e-4);
     if (uBlit.aaMode == 2u) {
-      linRgb = mix(c, aaLin, uBlit.aaStrength);
+      tmRgb = mix(tmRgb, aaTm, uBlit.aaStrength);
     } else {
-      // 边缘自适应：平坦石面/纹理内部保持 100% 原生锐利不发糊，高反差剪影锯齿边自动启用半像素线性融合！
-      let lC = karisLuma(c); let l0 = karisLuma(t0); let l1 = karisLuma(t1); let l2 = karisLuma(t2); let l3 = karisLuma(t3);
-      let lRange = max(lC, max(max(l0, l1), max(l2, l3))) - min(lC, min(min(l0, l1), min(l2, l3)));
-      let edgeW = smoothstep(0.025, 0.14, lRange) * uBlit.aaStrength;
-      linRgb = mix(c, aaLin, edgeW);
+      let lMin = min(lC, min(min(lL, lR), min(lU, lD)));
+      let lMax = max(lC, max(max(lL, lR), max(lU, lD)));
+      let edgeW = smoothstep(0.035, 0.18, lMax - lMin) * uBlit.aaStrength;
+      tmRgb = mix(tmRgb, aaTm, edgeW);
     }
   }
-  let gammaRgb = pow(acesToneMap(linRgb), vec3<f32>(1.0 / 2.2));
+  let gammaRgb = pow(tmRgb, vec3<f32>(1.0 / 2.2));
   return vec4<f32>(gammaRgb, 1.0);
 }
 `;
@@ -172,7 +183,7 @@ export function createWebGpuHdrGammaBlitPass(device, backbufferFormat, { aaMode 
     if (!bg) {
       bg = device.createBindGroup({
         layout: hdrToGammaPipe.getBindGroupLayout(0),
-        entries: [{ binding: 0, resource: useView }, { binding: 1, resource: linSampler }, { binding: 2, resource: { buffer: blitParamGpu } }],
+        entries: [{ binding: 0, resource: useView }, { binding: 1, resource: { buffer: blitParamGpu } }],
       });
       hdrBgCache.set(useView, bg);
     }

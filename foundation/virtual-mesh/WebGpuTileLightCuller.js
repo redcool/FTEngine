@@ -6,7 +6,7 @@
 //   2. lightsTex(rgba32float) 与 tileLightTex(rgba32uint) 均为只读纹理绑定，完全不占用 Tile Resolve 的 8/8 Storage Buffer 配额！
 
 export const MAX_VM_DYNAMIC_LIGHTS = 256;
-export const MAX_LIGHTS_PER_TILE = 15;
+export const MAX_LIGHTS_PER_TILE = 60;
 
 export const WGSL_VM_TILE_LIGHT_CULL_COMPUTE = /* wgsl */ `
 struct TileLightCullUniforms {
@@ -23,8 +23,8 @@ struct TileLightCullUniforms {
 
 var<workgroup> wgMinD : atomic<u32>;
 var<workgroup> wgMaxD : atomic<u32>;
-var<workgroup> wgLightCount : atomic<u32>;
-var<workgroup> wgLightIds : array<u32, 16>;
+// 256-bit 确定性光源掩码（零 atomicAdd 竞态！彻底杜绝 >15 盏重叠光源时随机 8×8 色块闪烁！）
+var<workgroup> wgLightMask : array<atomic<u32>, 8>;
 
 fn unprojectRevZ(ndcX : f32, ndcY : f32, revD : f32) -> vec3<f32> {
   // Reversed-Z 逆映射: revD = (1 - ndcZ_gl) * 0.5  =>  ndcZ_gl = 1 - 2 * revD
@@ -44,9 +44,8 @@ fn main(
   if (lidx == 0u) {
     atomicStore(&wgMinD, 0xffffffffu);
     atomicStore(&wgMaxD, 0u);
-    atomicStore(&wgLightCount, 0u);
   }
-  if (lidx < 16u) { wgLightIds[lidx] = 0u; }
+  if (lidx < 8u) { atomicStore(&wgLightMask[lidx], 0u); }
   workgroupBarrier();
 
   let w = uTile.dims.x;
@@ -94,24 +93,52 @@ fn main(
     for (var l : u32 = lidx; l < lightCnt; l = l + 64u) {
       let posR = textureLoad(lightsTex, vec2<i32>(0, i32(l)), 0);
       if (posR.w <= 0.001) { continue; }
-      let closest = clamp(posR.xyz, tMin, tMax);
-      let diff = posR.xyz - closest;
-      if (dot(diff, diff) <= posR.w * posR.w) {
-        let slot = atomicAdd(&wgLightCount, 1u);
-        if (slot < 15u) { wgLightIds[slot] = l; }
+      let dirC = textureLoad(lightsTex, vec2<i32>(2, i32(l)), 0);
+      var spCenter = posR.xyz;
+      var spRad = posR.w;
+      // 聚光灯使用圆锥最小外接球紧致剔除（剔除体积缩小 3~5×，背向光锥绝不白占槽位）
+      if (dirC.w > 0.05) {
+        let cosA = clamp(dirC.w, 0.05, 0.999);
+        if (cosA > 0.70710678) {
+          let rCone = posR.w / (2.0 * cosA);
+          spCenter = posR.xyz + dirC.xyz * rCone;
+          spRad = rCone;
+        } else {
+          spCenter = posR.xyz + dirC.xyz * (posR.w * cosA);
+          spRad = posR.w * sqrt(max(0.0, 1.0 - cosA * cosA));
+        }
+      }
+      let closest = clamp(spCenter, tMin, tMax);
+      let diff = spCenter - closest;
+      if (dot(diff, diff) <= spRad * spRad) {
+        atomicOr(&wgLightMask[l >> 5u], 1u << (l & 31u));
       }
     }
   }
   workgroupBarrier();
 
   if (lidx == 0u) {
-    let cnt = min(atomicLoad(&wgLightCount), 15u);
+    // 按光源编号 0..255 严格确定性打包 u8×4：同 4 纹素零显存增量容纳最多 60 盏/Tile（4× 扩容）！
+    var packed : array<u32, 15>;
+    for (var p : u32 = 0u; p < 15u; p = p + 1u) { packed[p] = 0u; }
+    var cnt : u32 = 0u;
+    for (var wIdx : u32 = 0u; wIdx < 8u; wIdx = wIdx + 1u) {
+      var mask = atomicLoad(&wgLightMask[wIdx]);
+      let baseId = wIdx * 32u;
+      while (mask != 0u && cnt < 60u) {
+        let bit = countTrailingZeros(mask);
+        mask = mask & (mask - 1u);
+        let lidVal = baseId + bit;
+        packed[cnt >> 2u] = packed[cnt >> 2u] | ((lidVal & 255u) << ((cnt & 3u) * 8u));
+        cnt = cnt + 1u;
+      }
+    }
     let tx = i32(wgId.x * 4u);
     let ty = i32(wgId.y);
-    textureStore(tileLightOutTex, vec2<i32>(tx,      ty), vec4<u32>(cnt, wgLightIds[0], wgLightIds[1], wgLightIds[2]));
-    textureStore(tileLightOutTex, vec2<i32>(tx + 1,  ty), vec4<u32>(wgLightIds[3], wgLightIds[4], wgLightIds[5], wgLightIds[6]));
-    textureStore(tileLightOutTex, vec2<i32>(tx + 2,  ty), vec4<u32>(wgLightIds[7], wgLightIds[8], wgLightIds[9], wgLightIds[10]));
-    textureStore(tileLightOutTex, vec2<i32>(tx + 3,  ty), vec4<u32>(wgLightIds[11], wgLightIds[12], wgLightIds[13], wgLightIds[14]));
+    textureStore(tileLightOutTex, vec2<i32>(tx,      ty), vec4<u32>(cnt, packed[0], packed[1], packed[2]));
+    textureStore(tileLightOutTex, vec2<i32>(tx + 1,  ty), vec4<u32>(packed[3], packed[4], packed[5], packed[6]));
+    textureStore(tileLightOutTex, vec2<i32>(tx + 2,  ty), vec4<u32>(packed[7], packed[8], packed[9], packed[10]));
+    textureStore(tileLightOutTex, vec2<i32>(tx + 3,  ty), vec4<u32>(packed[11], packed[12], packed[13], packed[14]));
   }
 }
 `;

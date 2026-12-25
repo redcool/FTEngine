@@ -167,21 +167,24 @@
     });
     scene.add(terrain.mesh);
 
-    // 2. 构建 1-DC GPU AnimTexture 骨骼动画角色群（10 骨骼拟真人形网格 + RGBA Float 骨骼动画纹理 + FtInstanceBatchKernel 视锥/距离裁剪）
+    // 2. 构建 1-DC GPU AnimTexture 骨骼动画角色群（10 骨骼父子层级人形网格 + 真实膝肘关节链式运动 + RGBA Float 骨骼动画纹理）
     function buildArticulatedHumanoidGeo() {
-      // 合并头/躯干/左右上臂/左右前臂/左右大腿/左右小腿，每顶点带 boneIdx（0..9）与 localPivot
+      // 关节基准高度（+Z 为角色面朝前方向）：肩 y=1.38、肘 y=1.06、髋 y=0.90、膝 y=0.46、踝 y=0.07
       const parts = [
         // [boneId, w, h, d, ox, oy, oz, r, g, b]
-        [0, 0.46, 0.54, 0.26,  0.00, 1.18, 0.00, 0.24, 0.46, 0.72], // 0 躯干护甲
-        [1, 0.28, 0.28, 0.28,  0.00, 1.62, 0.02, 0.88, 0.74, 0.62], // 1 头部+头盔
-        [2, 0.14, 0.34, 0.14, -0.32, 1.24, 0.00, 0.78, 0.32, 0.24], // 2 左上臂
-        [3, 0.12, 0.32, 0.12, -0.32, 0.92, 0.04, 0.85, 0.72, 0.58], // 3 左前臂
-        [4, 0.14, 0.34, 0.14,  0.32, 1.24, 0.00, 0.78, 0.32, 0.24], // 4 右上臂
-        [5, 0.12, 0.32, 0.12,  0.32, 0.92, 0.04, 0.85, 0.72, 0.58], // 5 右前臂
-        [6, 0.17, 0.46, 0.17, -0.13, 0.68, 0.00, 0.22, 0.26, 0.34], // 6 左大腿
-        [7, 0.14, 0.44, 0.14, -0.13, 0.24, 0.00, 0.18, 0.16, 0.15], // 7 左小腿+靴
-        [8, 0.17, 0.46, 0.17,  0.13, 0.68, 0.00, 0.22, 0.26, 0.34], // 8 右大腿
-        [9, 0.14, 0.44, 0.14,  0.13, 0.24, 0.00, 0.18, 0.16, 0.15], // 9 右小腿+靴
+        [0, 0.44, 0.52, 0.24,  0.00, 1.16, 0.00, 0.24, 0.46, 0.72], // 0 躯干护甲
+        [1, 0.27, 0.27, 0.27,  0.00, 1.59, 0.02, 0.88, 0.74, 0.62], // 1 头部+头盔
+        [1, 0.20, 0.07, 0.08,  0.00, 1.62, 0.14, 0.16, 0.72, 0.92], // 1 护目镜（标示朝向 +Z）
+        [2, 0.13, 0.34, 0.13, -0.30, 1.21, 0.00, 0.78, 0.32, 0.24], // 2 左上臂（肩 1.38 -> 肘 1.06）
+        [3, 0.11, 0.32, 0.11, -0.30, 0.90, 0.00, 0.85, 0.72, 0.58], // 3 左前臂（肘 1.06 -> 腕 0.74）
+        [4, 0.13, 0.34, 0.13,  0.30, 1.21, 0.00, 0.78, 0.32, 0.24], // 4 右上臂
+        [5, 0.11, 0.32, 0.11,  0.30, 0.90, 0.00, 0.85, 0.72, 0.58], // 5 右前臂
+        [6, 0.16, 0.46, 0.16, -0.12, 0.68, 0.00, 0.22, 0.26, 0.34], // 6 左大腿（髋 0.90 -> 膝 0.46）
+        [7, 0.13, 0.42, 0.13, -0.12, 0.26, 0.00, 0.28, 0.24, 0.20], // 7 左小腿（膝 0.46 -> 踝 0.05）
+        [7, 0.14, 0.09, 0.24, -0.12, 0.045, 0.06, 0.16, 0.14, 0.14], // 7 左靴/脚掌（前伸 +Z）
+        [8, 0.16, 0.46, 0.16,  0.12, 0.68, 0.00, 0.22, 0.26, 0.34], // 8 右大腿
+        [9, 0.13, 0.42, 0.13,  0.12, 0.26, 0.00, 0.28, 0.24, 0.20], // 9 右小腿
+        [9, 0.14, 0.09, 0.24,  0.12, 0.045, 0.06, 0.16, 0.14, 0.14], // 9 右靴/脚掌（前伸 +Z）
       ];
       const pos = [], nrm = [], col = [], bone = [], idx = [];
       let vOff = 0;
@@ -210,36 +213,79 @@
       return geo;
     }
 
-    // 烘焙 32 帧 × 10 骨 奔跑循环 AnimTexture（RGBA Float，每骨占 3 纹素 = 3×4 仿射矩阵）
+    // 烘焙 32 帧 × 10 骨 严格父子层级链式奔跑循环 AnimTexture（彻底修正小腿/脚掌膝关节脱节与反向折膝问题！）
+    // 坐标系约定（右手系 +Z 为正前方）：
+    //   - 绕 +X 旋转 rx < 0：向下肢体前摆（抬腿/屈肘向前）；
+    //   - 绕 +X 旋转 rx > 0：向下肢体后摆（蹬地/屈膝向后，人体膝盖只能 rx >= 0 向后弯！）。
     function bakeAnimTextureHumanoidRun(frames = 32, bones = 10) {
       const texW = bones * 3;
       const data = new Float32Array(texW * frames * 4);
-      const writePivotX = (f, b, py, rx, ty = 0, rz = 0) => {
+      const makePivotMat = (px, py, pz, rx, ry = 0, rz = 0, tx = 0, ty = 0, tz = 0) => {
         const cx = Math.cos(rx), sx = Math.sin(rx);
+        const cy = Math.cos(ry), sy = Math.sin(ry);
         const cz = Math.cos(rz), sz = Math.sin(rz);
-        // R = Rz * Rx
-        const r00 = cz, r01 = -sz * cx, r02 = sz * sx;
-        const r10 = sz, r11 =  cz * cx, r12 = -cz * sx;
-        const r20 = 0,  r21 =  sx,      r22 = cx;
-        const ox = -(r01 * py), oy = py + ty - (r11 * py), oz = -(r21 * py);
-        const base = (f * texW + b * 3) * 4;
-        data[base]     = r00; data[base + 1] = r01; data[base + 2] = r02; data[base + 3] = ox;
-        data[base + 4] = r10; data[base + 5] = r11; data[base + 6] = r12; data[base + 7] = oy;
-        data[base + 8] = r20; data[base + 9] = r21; data[base + 10] = r22; data[base + 11] = oz;
+        // R = Rz * Ry * Rx
+        const r00 = cz * cy, r01 = cz * sy * sx - sz * cx, r02 = cz * sy * cx + sz * sx;
+        const r10 = sz * cy, r11 = sz * sy * sx + cz * cx, r12 = sz * sy * cx - cz * sx;
+        const r20 = -sy,     r21 = cy * sx,                r22 = cy * cx;
+        const ox = px + tx - (r00 * px + r01 * py + r02 * pz);
+        const oy = py + ty - (r10 * px + r11 * py + r12 * pz);
+        const oz = pz + tz - (r20 * px + r21 * py + r22 * pz);
+        return [r00, r01, r02, ox, r10, r11, r12, oy, r20, r21, r22, oz];
       };
+      const mul34 = (a, b) => [
+        a[0]*b[0] + a[1]*b[4] + a[2]*b[8],   a[0]*b[1] + a[1]*b[5] + a[2]*b[9],   a[0]*b[2] + a[1]*b[6] + a[2]*b[10],  a[0]*b[3] + a[1]*b[7] + a[2]*b[11] + a[3],
+        a[4]*b[0] + a[5]*b[4] + a[6]*b[8],   a[4]*b[1] + a[5]*b[5] + a[6]*b[9],   a[4]*b[2] + a[5]*b[6] + a[6]*b[10],  a[4]*b[3] + a[5]*b[7] + a[6]*b[11] + a[7],
+        a[8]*b[0] + a[9]*b[4] + a[10]*b[8],  a[8]*b[1] + a[9]*b[5] + a[10]*b[9],  a[8]*b[2] + a[9]*b[6] + a[10]*b[10], a[8]*b[3] + a[9]*b[7] + a[10]*b[11] + a[11],
+      ];
+      const writeBone = (f, b, m) => {
+        const base = (f * texW + b * 3) * 4;
+        for (let k = 0; k < 12; k += 1) data[base + k] = m[k];
+      };
+      const evalLeg = (phase, sideX, mPelvis) => {
+        // 真实跑步步态相位：phase=0 支撑蹬地，phase=π/2 提膝后折，phase=π 前摆落脚
+        const s = Math.sin(phase);
+        const c = Math.cos(phase);
+        // 大腿：前抬为负角(-0.76rad)，后蹬为正角(+0.58rad)
+        const thighRx = -0.09 - s * 0.67;
+        // 膝盖严格只能向后弯曲（正角 >= 0.08rad）：离地折叠期弯至 1.25rad，支撑着地期微屈 0.14rad
+        const swingFold = Math.max(0, c);
+        const driveFlex = Math.max(0, -s);
+        const kneeBend = 0.12 + swingFold * 1.12 + driveFlex * 0.26;
+        const mThigh = mul34(mPelvis, makePivotMat(sideX, 0.90, 0, thighRx));
+        const mShin = mul34(mThigh, makePivotMat(sideX, 0.46, 0, kneeBend));
+        return [mThigh, mShin];
+      };
+      const evalArm = (phase, sideX, mTorso) => {
+        // 与对侧腿同相摆臂，手肘严格只能向前弯曲（负角 <= -0.35rad！）
+        const s = Math.sin(phase);
+        const armRx = s * 0.72;
+        const elbowBend = -(0.55 + Math.max(0, -s) * 0.58);
+        const mUpper = mul34(mTorso, makePivotMat(sideX, 1.38, 0, armRx));
+        const mFore = mul34(mUpper, makePivotMat(sideX, 1.06, 0, elbowBend));
+        return [mUpper, mFore];
+      };
+
       for (let f = 0; f < frames; f += 1) {
         const ph = (f / frames) * Math.PI * 2;
-        const s = Math.sin(ph), c = Math.cos(ph), bob = Math.abs(s) * 0.11;
-        writePivotX(f, 0, 0.92, 0.14, bob, s * 0.05);        // 躯干前倾+呼吸颠簸
-        writePivotX(f, 1, 1.48, -0.05 + c * 0.06, bob, -s * 0.06); // 头部微摆
-        writePivotX(f, 2, 1.38,  s * 0.82, bob);             // 左臂大摆
-        writePivotX(f, 3, 1.38,  s * 0.82 - 0.35, bob);      // 左前臂弯曲
-        writePivotX(f, 4, 1.38, -s * 0.82, bob);             // 右臂反摆
-        writePivotX(f, 5, 1.38, -s * 0.82 - 0.35, bob);      // 右前臂弯曲
-        writePivotX(f, 6, 0.90, -s * 0.78, bob * 0.4);       // 左大腿迈步
-        writePivotX(f, 7, 0.90, -s * 0.78 + Math.max(0, s) * 0.55, bob * 0.3);
-        writePivotX(f, 8, 0.90,  s * 0.78, bob * 0.4);       // 右大腿迈步
-        writePivotX(f, 9, 0.90,  s * 0.78 + Math.max(0, -s) * 0.55, bob * 0.3);
+        // 双步周期重心颠簸（每次蹬地离地最高，支撑最低）
+        const bob = Math.abs(Math.sin(ph)) * 0.09 - 0.03;
+        const hipTwist = Math.sin(ph) * 0.10;
+        const mPelvis = makePivotMat(0, 0.90, 0, 0.04, hipTwist, 0, 0, bob, 0);
+        const mTorso = mul34(mPelvis, makePivotMat(0, 0.96, 0, 0.14, -hipTwist * 1.6, Math.sin(ph) * 0.04));
+        const mHead = mul34(mTorso, makePivotMat(0, 1.44, 0, -0.10, hipTwist * 0.6, 0));
+
+        const [mLArm, mLFore] = evalArm(ph, -0.30, mTorso);
+        const [mRArm, mRFore] = evalArm(ph + Math.PI, 0.30, mTorso);
+        const [mLThigh, mLShin] = evalLeg(ph, -0.12, mPelvis);
+        const [mRThigh, mRShin] = evalLeg(ph + Math.PI, 0.12, mPelvis);
+
+        writeBone(f, 0, mTorso);
+        writeBone(f, 1, mHead);
+        writeBone(f, 2, mLArm);  writeBone(f, 3, mLFore);
+        writeBone(f, 4, mRArm);  writeBone(f, 5, mRFore);
+        writeBone(f, 6, mLThigh); writeBone(f, 7, mLShin);
+        writeBone(f, 8, mRThigh); writeBone(f, 9, mRShin);
       }
       const tex = new THREE.DataTexture(data, texW, frames, THREE.RGBAFormat, THREE.FloatType);
       tex.minFilter = THREE.NearestFilter;

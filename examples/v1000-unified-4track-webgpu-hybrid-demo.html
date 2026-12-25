@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v1.0.0 · 四轨统一 WebGPU 混合渲染架构实战台（共享 RZ 深度 / 屏幕阴影 / Linear HDR）</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #070b12; color: #e2e8f0; font-family: system-ui, "Segoe UI", "Microsoft YaHei", sans-serif; }
+    #c { width: 100%; height: 100%; display: block; cursor: grab; }
+    #c:active { cursor: grabbing; }
+    #hud {
+      position: fixed; top: 12px; left: 12px; width: 356px; max-height: calc(100vh - 24px); overflow-y: auto;
+      background: rgba(9, 14, 24, 0.88); backdrop-filter: blur(10px);
+      border: 1px solid rgba(56, 189, 248, 0.38); border-radius: 11px; padding: 12px 13px; font-size: 11.5px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55); z-index: 20;
+    }
+    h1 { margin: 0 0 6px; font-size: 14px; color: #38bdf8; display: flex; align-items: center; justify-content: space-between; }
+    .tag { font-family: ui-monospace, Consolas, monospace; font-size: 10px; padding: 1px 6px; border-radius: 999px; background: rgba(52, 211, 153, 0.16); border: 1px solid rgba(52, 211, 153, 0.45); color: #34d399; }
+    .sub { color: #94a3b8; font-size: 11px; line-height: 1.45; margin-bottom: 8px; }
+    .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-bottom: 8px; }
+    .stat { background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 7px; padding: 5px 7px; }
+    .stat .k { color: #94a3b8; font-size: 10px; }
+    .stat .v { font-family: ui-monospace, Consolas, monospace; font-size: 12px; font-weight: 700; color: #f8fafc; margin-top: 1px; }
+    .stat .v.ok { color: #34d399; }
+    .stat .v.sky { color: #38bdf8; }
+    .stat .v.amber { color: #fbbf24; }
+    .sec { border-top: 1px solid rgba(148, 163, 184, 0.18); padding-top: 7px; margin-top: 7px; }
+    .sec-title { font-size: 11px; font-weight: 700; color: #7dd3fc; margin-bottom: 5px; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 5px; }
+    button {
+      cursor: pointer; border: 1px solid rgba(148, 163, 184, 0.3); background: rgba(30, 41, 59, 0.85); color: #e2e8f0;
+      border-radius: 6px; padding: 4px 8px; font-size: 11px; transition: 0.12s;
+    }
+    button:hover { border-color: #38bdf8; background: rgba(14, 165, 233, 0.22); }
+    button.active { border-color: #38bdf8; background: #0284c7; color: #fff; font-weight: 600; }
+    button.danger { border-color: rgba(248, 113, 113, 0.55); background: rgba(185, 28, 28, 0.35); color: #fecaca; }
+    label.chk { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; margin-bottom: 4px; cursor: pointer; font-size: 11px; color: #cbd5e1; }
+    .slider-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; font-size: 11px; color: #cbd5e1; }
+    .slider-row input { flex: 1; }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px; font-size: 10.5px; margin-top: 4px; }
+    .dot { width: 9px; height: 9px; border-radius: 2px; display: inline-block; margin-right: 3px; vertical-align: middle; }
+    #err { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: #070b12; color: #fca5a5; font-size: 15px; padding: 24px; text-align: center; z-index: 99; }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div id="err"></div>
+  <div id="hud">
+    <h1><span>四轨统一 WebGPU 混合管线</span><span class="tag">v1.0.0 Unified</span></h1>
+    <div class="sub">
+      <b>单一靶点数据流：</b>FT-VM + FT-Instance (5万 GPU-Driven) + FT-StaticBatch (跨材质 1-DC) + FT-SingleObject 共享同一 <b>32-bit Reversed-Z 深度 · 屏幕 PCSS 阴影 · Linear HDR</b> 与单一真源 <code>FT_PBR</code>！
+    </div>
+
+    <div class="stat-grid">
+      <div class="stat"><div class="k">真实上屏 FPS / GPU</div><div class="v ok" id="st-fps">-- FPS</div></div>
+      <div class="stat"><div class="k">CSM 动静缓存命中率</div><div class="v sky" id="st-csm">--%</div></div>
+      <div class="stat"><div class="k">FT-Instance (GPU剔除)</div><div class="v ok" id="st-inst">50,000 实例 / 3 Indirect</div></div>
+      <div class="stat"><div class="k">FT-StaticBatch (跨材质)</div><div class="v amber" id="st-batch">--</div></div>
+      <div class="stat"><div class="k">8×8 八面体 3D Impostor</div><div class="v sky" id="st-imp">64 视角 (含 90° 天顶)</div></div>
+      <div class="stat"><div class="k">ECS/SoA 顶点压缩</div><div class="v ok" id="st-soa">12B/顶 (4.0× 省存)</div></div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">1. 观察机位（右键拖转 · WASD 飞行 · F 聚焦）</div>
+      <div class="btn-row">
+        <button id="cam-overview" class="active">枢纽全景</button>
+        <button id="cam-zenith">90° 天顶俯视 (验3D Impostor)</button>
+        <button id="cam-plaza">广场四轨同框</button>
+        <button id="cam-focus">F 聚焦英雄</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">2. 四大渲染轨独立开关（实时验合靶遮挡与阴影）</div>
+      <div>
+        <label class="chk"><input type="checkbox" id="chk-vm" checked /> FT-VM 巨岩要塞</label>
+        <label class="chk"><input type="checkbox" id="chk-inst" checked /> FT-Instance (50K)</label>
+        <label class="chk"><input type="checkbox" id="chk-static" checked /> FT-StaticBatch (跨材质1-DC)</label>
+        <label class="chk"><input type="checkbox" id="chk-single" checked /> FT-SingleObject (动态英雄)</label>
+      </div>
+      <div>
+        <label class="chk"><input type="checkbox" id="chk-csm-cache" checked /> CSM 动静分离缓存</label>
+        <label class="chk"><input type="checkbox" id="chk-hiz" checked /> Reversed-Z Hi-Z</label>
+        <label class="chk"><input type="checkbox" id="chk-water" checked /> 软岸边水体</label>
+      </div>
+      <div class="btn-row" style="margin-top:4px;">
+        <button id="mode-lit" class="active">FT_PBR 实景</button>
+        <button id="mode-tracks">四轨分布热力图</button>
+        <button id="mode-ssshadow">共享屏幕阴影图</button>
+      </div>
+      <div class="legend">
+        <span><i class="dot" style="background:#38bdf8"></i>FT-VM(蓝/青)</span>
+        <span><i class="dot" style="background:#2ee86b"></i>FT-Instance(绿)</span>
+        <span><i class="dot" style="background:#faa824"></i>StaticBatch(橙)</span>
+        <span><i class="dot" style="background:#f53d9e"></i>SingleObj(玫红)</span>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">3. FT-StaticBatch 动态隐藏 + 惰性压缩 &amp; Impostor 距离</div>
+      <div class="btn-row">
+        <button id="btn-destroy" class="danger">💥 随机炸毁 18 栋静态建筑</button>
+        <button id="btn-restore">↺ 恢复全部建筑</button>
+      </div>
+      <div class="slider-row">
+        <span>Impostor 切换距离: <b id="lbl-imp">180m</b></span>
+        <input id="rng-imp" type="range" min="70" max="600" step="10" value="180" />
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { createWebGpuHiZPyramid } from '../foundation/gpu-hiz/index.js';
+    import {
+      buildVirtualMeshDagToFtvm,
+      createWebGpuVirtualMeshRenderer,
+      createWebGpuUnifiedHybridPass,
+      encodeClusterVerticesSoa,
+    } from '../foundation/virtual-mesh/index.js';
+    import {
+      createFtStaticBatchChunkMerger,
+      packGpuInstancesFloat32,
+      createWebGpuInstanceCuller,
+    } from '../foundation/ft-instance/index.js';
+    import { createFlyCameraController } from '../world/camera/FlyCameraController.js';
+    import { createFtGizmoToolbarWidget } from '../editor/FtGizmoToolbarWidget.js';
+
+    const canvas = document.getElementById('c');
+    const errBox = document.getElementById('err');
+    const showErr = (m) => { errBox.style.display = 'flex'; errBox.textContent = m; };
+
+    // ─── 1. 零依赖基础几何体生成器（供 VM 烘焙 / GPU Instance LOD / StaticBatch / SingleObject） ───
+    function buildBoxMesh(w = 1, h = 1, d = 1, ox = 0, oy = 0, oz = 0) {
+      const hw = w * 0.5, hh = h * 0.5, hd = d * 0.5;
+      const faces = [
+        { n: [0, 0, 1], c: [[-hw, -hh, hd], [hw, -hh, hd], [hw, hh, hd], [-hw, hh, hd]] },
+        { n: [0, 0, -1], c: [[hw, -hh, -hd], [-hw, -hh, -hd], [-hw, hh, -hd], [hw, hh, -hd]] },
+        { n: [1, 0, 0], c: [[hw, -hh, hd], [hw, -hh, -hd], [hw, hh, -hd], [hw, hh, hd]] },
+        { n: [-1, 0, 0], c: [[-hw, -hh, -hd], [-hw, -hh, hd], [-hw, hh, hd], [-hw, hh, -hd]] },
+        { n: [0, 1, 0], c: [[-hw, hh, hd], [hw, hh, hd], [hw, hh, -hd], [-hw, hh, -hd]] },
+        { n: [0, -1, 0], c: [[-hw, -hh, -hd], [hw, -hh, -hd], [hw, -hh, hd], [-hw, -hh, hd]] },
+      ];
+      const pos = [], norm = [], uv = [], idx = [];
+      for (let f = 0; f < 6; f += 1) {
+        const base = f * 4;
+        const { n, c } = faces[f];
+        const uvs = [[0, 0], [1, 0], [1, 1], [0, 1]];
+        for (let k = 0; k < 4; k += 1) {
+          pos.push(c[k][0] + ox, c[k][1] + oy, c[k][2] + oz);
+          norm.push(n[0], n[1], n[2]);
+          uv.push(uvs[k][0], uvs[k][1]);
+        }
+        idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      }
+      return { positions: new Float32Array(pos), normals: new Float32Array(norm), uvs: new Float32Array(uv), indices: new Uint32Array(idx) };
+    }
+
+    function buildSpireMesh(sides = 8, radius = 0.7, height = 2.6) {
+      const pos = [], norm = [], idx = [];
+      // 锥顶与底环
+      for (let i = 0; i < sides; i += 1) {
+        const a0 = (i / sides) * Math.PI * 2;
+        const a1 = ((i + 1) / sides) * Math.PI * 2;
+        const am = (a0 + a1) * 0.5;
+        const nx = Math.cos(am) * 0.9, ny = 0.42, nz = Math.sin(am) * 0.9;
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        const base = pos.length / 3;
+        pos.push(Math.cos(a0) * radius, 0, Math.sin(a0) * radius);
+        pos.push(Math.cos(a1) * radius, 0, Math.sin(a1) * radius);
+        pos.push(0, height, 0);
+        for (let k = 0; k < 3; k += 1) norm.push(nx / nl, ny / nl, nz / nl);
+        idx.push(base, base + 2, base + 1);
+      }
+      const vCount = pos.length / 3;
+      const interleaved = new Float32Array(vCount * 6);
+      for (let i = 0; i < vCount; i += 1) {
+        interleaved[i * 6] = pos[i * 3]; interleaved[i * 6 + 1] = pos[i * 3 + 1]; interleaved[i * 6 + 2] = pos[i * 3 + 2];
+        interleaved[i * 6 + 3] = norm[i * 3]; interleaved[i * 6 + 4] = norm[i * 3 + 1]; interleaved[i * 6 + 5] = norm[i * 3 + 2];
+      }
+      return { verticesFloat32: interleaved, indicesUint32: new Uint32Array(idx) };
+    }
+
+    function buildTowerGeoForVm(segments = 20, tiers = 6) {
+      const pos = [], norm = [], uv = [], idx = [];
+      for (let t = 0; t <= tiers; t += 1) {
+        const v = t / tiers;
+        const y = v * 16;
+        const rad = (v < 0.35 ? 6.2 : (v < 0.75 ? 4.4 : 2.6)) * (1 + 0.08 * Math.sin(v * 14));
+        for (let s = 0; s <= segments; s += 1) {
+          const u = s / segments;
+          const a = u * Math.PI * 2;
+          const bump = 1 + 0.07 * Math.cos(a * 6 + v * 4);
+          pos.push(Math.cos(a) * rad * bump, y, Math.sin(a) * rad * bump);
+          norm.push(Math.cos(a), 0.25, Math.sin(a));
+          uv.push(u * 4, v * 4);
+        }
+      }
+      const row = segments + 1;
+      for (let t = 0; t < tiers; t += 1) {
+        for (let s = 0; s < segments; s += 1) {
+          const a = t * row + s, b = a + 1, c = a + row, d = c + 1;
+          idx.push(a, c, b, b, c, d);
+        }
+      }
+      // 屋顶圆盖
+      const topCenter = pos.length / 3;
+      pos.push(0, 16.5, 0); norm.push(0, 1, 0); uv.push(0.5, 0.5);
+      const topRing = tiers * row;
+      for (let s = 0; s < segments; s += 1) idx.push(topCenter, topRing + s + 1, topRing + s);
+      return { positions: new Float32Array(pos), normals: new Float32Array(norm), uvs: new Float32Array(uv), indices: new Uint32Array(idx) };
+    }
+
+    function buildGroundPlaneForVm(size = 900, seg = 32) {
+      const pos = [], norm = [], uv = [], idx = [];
+      for (let z = 0; z <= seg; z += 1) {
+        for (let x = 0; x <= seg; x += 1) {
+          const u = x / seg, v = z / seg;
+          const wx = (u - 0.5) * size, wz = (v - 0.5) * size;
+          const dist = Math.hypot(wx, wz);
+          const h = dist < 55 ? 0 : Math.sin(wx * 0.018) * Math.cos(wz * 0.018) * Math.min(18, (dist - 55) * 0.09);
+          pos.push(wx, h - 0.2, wz);
+          norm.push(0, 1, 0);
+          uv.push(u * 32, v * 32);
+        }
+      }
+      const row = seg + 1;
+      for (let z = 0; z < seg; z += 1) {
+        for (let x = 0; x < seg; x += 1) {
+          const a = z * row + x, b = a + 1, c = a + row, d = c + 1;
+          idx.push(a, c, b, b, c, d);
+        }
+      }
+      return { positions: new Float32Array(pos), normals: new Float32Array(norm), uvs: new Float32Array(uv), indices: new Uint32Array(idx) };
+    }
+
+    // ─── 2. 简易列主序透视 + LookAt 矩阵工具 ───
+    function perspectiveMat4(fovRad, aspect, near, far, out = new Float32Array(16)) {
+      const f = 1 / Math.tan(fovRad * 0.5);
+      const nf = 1 / (near - far);
+      out.fill(0);
+      out[0] = f / aspect; out[5] = f; out[10] = (far + near) * nf; out[11] = -1; out[14] = 2 * far * near * nf;
+      return out;
+    }
+    function viewMat4FromPosFwd(pos, fwd, out = new Float32Array(16)) {
+      const fx = fwd[0], fy = fwd[1], fz = fwd[2];
+      const upRef = Math.abs(fy) > 0.985 ? [0, 0, -1] : [0, 1, 0];
+      let rx = fy * upRef[2] - fz * upRef[1], ry = fz * upRef[0] - fx * upRef[2], rz = fx * upRef[1] - fy * upRef[0];
+      const rl = Math.hypot(rx, ry, rz) || 1; rx /= rl; ry /= rl; rz /= rl;
+      const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
+      out[0] = rx; out[1] = ux; out[2] = -fx; out[3] = 0;
+      out[4] = ry; out[5] = uy; out[6] = -fy; out[7] = 0;
+      out[8] = rz; out[9] = uz; out[10] = -fz; out[11] = 0;
+      out[12] = -(rx * pos[0] + ry * pos[1] + rz * pos[2]);
+      out[13] = -(ux * pos[0] + uy * pos[1] + uz * pos[2]);
+      out[14] = (fx * pos[0] + fy * pos[1] + fz * pos[2]);
+      out[15] = 1;
+      return out;
+    }
+    function mulM4(a, b, out = new Float32Array(16)) {
+      for (let c = 0; c < 4; c += 1) {
+        const b0 = b[c * 4], b1 = b[c * 4 + 1], b2 = b[c * 4 + 2], b3 = b[c * 4 + 3];
+        out[c * 4] = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
+        out[c * 4 + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
+        out[c * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
+        out[c * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
+      }
+      return out;
+    }
+
+    async function main() {
+      if (!navigator.gpu) { showErr('当前浏览器不支持 WebGPU，请使用 Chrome/Edge 113+ 并启用硬件加速。'); return; }
+
+      // ─── A. 烘焙 FT-VM 资产 + 实测 SoA 压缩比 ───
+      const towerGeo = buildTowerGeoForVm(22, 7);
+      const groundGeo = buildGroundPlaneForVm(920, 32);
+      const soaBench = encodeClusterVerticesSoa({ positions: towerGeo.positions, normals: towerGeo.normals, uvs: towerGeo.uvs });
+      document.getElementById('st-soa').textContent = `12B/顶 (${soaBench.compressionRatio}× 省存)`;
+
+      const towerFtvm = buildVirtualMeshDagToFtvm(towerGeo, { maxTrisPerCluster: 128 }).buffer;
+      const groundFtvm = buildVirtualMeshDagToFtvm(groundGeo, { maxTrisPerCluster: 128 }).buffer;
+
+      // 布置 FT-VM 地面 + 环绕巨型要塞塔（含 180m~480m 远环用于验证 8×8 八面体 3D Impostor！）
+      const vmInstances = [{ meshId: 1, materialId: 5, x: 0, y: 0, z: 0, scale: 1 }];
+      for (let i = 0; i < 420; i += 1) {
+        const ring = i < 48 ? (68 + (i % 4) * 24) : (155 + (i % 12) * 28);
+        const angle = (i * 2.39996) % (Math.PI * 2);
+        const scale = i < 48 ? (1.1 + (i % 3) * 0.35) : (1.5 + (i % 4) * 0.45);
+        vmInstances.push({
+          meshId: 0,
+          materialId: i % 8,
+          x: Math.cos(angle) * ring,
+          y: -0.5,
+          z: Math.sin(angle) * ring,
+          scale,
+          yaw: angle,
+        });
+      }
+
+      const vmRenderer = await createWebGpuVirtualMeshRenderer({
+        canvas,
+        ftvmBuffers: [towerFtvm, groundFtvm],
+        instances: vmInstances,
+        createHiZPyramid: createWebGpuHiZPyramid,
+        enableHiZ: true,
+        enableCsm: true,
+        csmTimeSlicing: true,
+        shadowFilterMode: 'pcss_min_mip',
+        enableScreenSpaceShadow: true,
+        impostorDist: 180,
+        fogDensity: 0.0014,
+        waterConfig: { enabled: true, waterLevel: -0.9, waveAmp: 0.25 },
+      });
+      if (!vmRenderer.supported) { showErr(`WebGPU 初始化失败: ${vmRenderer.reason}`); return; }
+
+      const { device, hdrFormat } = vmRenderer;
+
+      // ─── B. FT-Instance GPU-Driven Culler（50,000 实例零 CPU 上传） ───
+      const INSTANCE_COUNT = 50000;
+      const instItems = [];
+      let seed = 1337;
+      const rand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+      for (let i = 0; i < INSTANCE_COUNT; i += 1) {
+        const a = rand() * Math.PI * 2;
+        const r = 24 + Math.pow(rand(), 0.72) * 410;
+        const sx = 0.55 + rand() * 1.45, sy = 0.7 + rand() * 2.6, sz = 0.55 + rand() * 1.45;
+        instItems.push({
+          x: Math.cos(a) * r, y: -0.2, z: Math.sin(a) * r,
+          radius: Math.max(sx, sy, sz) * 1.5,
+          yaw: rand() * Math.PI * 2, sx, sy, sz,
+          r: 0.72 + rand() * 0.28, g: 0.68 + rand() * 0.28, b: 0.60 + rand() * 0.35,
+          materialId: i % 6, lod0Dist: 65, lod1Dist: 175, visible: true,
+        });
+      }
+      const lodMeshes = [buildSpireMesh(10, 0.72, 2.8), buildSpireMesh(6, 0.72, 2.8), buildSpireMesh(4, 0.72, 2.8)];
+      const instCuller = createWebGpuInstanceCuller({
+        device,
+        instancesFloat32: packGpuInstancesFloat32(instItems),
+        instanceCount: INSTANCE_COUNT,
+        lodIndexCounts: lodMeshes.map((m) => m.indicesUint32.length),
+        maxDrawDist: 520,
+      });
+
+      // ─── C. FT-StaticBatch 跨材质 1-DC 分块合批（320 栋异构哨站建筑 + 动态隐藏 + 惰性压缩） ───
+      const batchMerger = createFtStaticBatchChunkMerger({
+        chunkSize: 64,
+        crossMaterialMerge: true,
+        autoCompact: true,
+        compactThreshold: 0.30,
+      });
+      const staticItemIds = [];
+      for (let i = 0; i < 320; i += 1) {
+        const ring = 22 + (i % 6) * 14;
+        const a = (i / 320) * Math.PI * 2 * 5 + (i % 6) * 0.3;
+        const bx = Math.cos(a) * ring, bz = Math.sin(a) * ring;
+        const bw = 2.6 + (i % 3) * 1.1, bh = 3.2 + (i % 5) * 1.9, bd = 2.6 + ((i + 1) % 3) * 1.1;
+        const box = buildBoxMesh(bw, bh, bd, 0, bh * 0.5 - 0.2, 0);
+        const id = `outpost_${i}`;
+        staticItemIds.push(id);
+        batchMerger.addStaticMesh({
+          itemId: id,
+          x: bx, y: 0, z: bz,
+          materialKey: `mat_${i % 6}`,
+          materialId: i % 6,
+          positions: box.positions,
+          normals: box.normals,
+          uvs: box.uvs,
+          indices: box.indices,
+        });
+      }
+      batchMerger.flushAll();
+
+      // ─── D. 组装四轨统一 WebGPU 混合渲染 Pass（共享同一 Reversed-Z / 屏幕阴影 / HDR） ───
+      const hybridPass = createWebGpuUnifiedHybridPass({ device, hdrFormat, instanceCuller: instCuller });
+      hybridPass.setInstanceLodMeshes(lodMeshes);
+      for (const ch of batchMerger.getMergedChunks()) {
+        hybridPass.uploadStaticChunk(ch.key, {
+          positions: ch.positions,
+          normals: ch.normals,
+          materialIds: ch.materialIds,
+          indices: ch.indices instanceof Uint32Array ? ch.indices : new Uint32Array(ch.indices),
+          activeIndexCount: ch.activeIndexCount,
+        });
+      }
+
+      // ─── E. FT-SingleObject（广场中央 6 座动态旋转能源核心，每帧实时动画） ───
+      const heroBaseBox = buildBoxMesh(2.2, 6.4, 2.2, 0, 3.2, 0);
+      const HERO_COUNT = 6;
+      const heroVertsPerObj = heroBaseBox.positions.length / 3;
+      const heroInterleaved = new Float32Array(HERO_COUNT * heroVertsPerObj * 7);
+      const heroIndices = new Uint32Array(HERO_COUNT * heroBaseBox.indices.length);
+      for (let h = 0; h < HERO_COUNT; h += 1) {
+        const vOff = h * heroVertsPerObj;
+        const iOff = h * heroBaseBox.indices.length;
+        for (let k = 0; k < heroBaseBox.indices.length; k += 1) heroIndices[iOff + k] = heroBaseBox.indices[k] + vOff;
+      }
+      function updateSingleHeroes(timeSec) {
+        for (let h = 0; h < HERO_COUNT; h += 1) {
+          const ang = (h / HERO_COUNT) * Math.PI * 2 + timeSec * 0.25;
+          const cx = Math.cos(ang) * 11.5, cz = Math.sin(ang) * 11.5;
+          const bobY = 0.8 + Math.sin(timeSec * 2.2 + h * 1.1) * 0.65;
+          const spin = timeSec * (1.1 + h * 0.15);
+          const cs = Math.cos(spin), sn = Math.sin(spin);
+          const matId = h % 2 === 0 ? 4 : 5; // 抛光黄金 + 发光能源晶体
+          for (let v = 0; v < heroVertsPerObj; v += 1) {
+            const p0 = heroBaseBox.positions[v * 3], p1 = heroBaseBox.positions[v * 3 + 1], p2 = heroBaseBox.positions[v * 3 + 2];
+            const n0 = heroBaseBox.normals[v * 3], n1 = heroBaseBox.normals[v * 3 + 1], n2 = heroBaseBox.normals[v * 3 + 2];
+            const o = (h * heroVertsPerObj + v) * 7;
+            heroInterleaved[o] = cx + p0 * cs - p2 * sn;
+            heroInterleaved[o + 1] = bobY + p1;
+            heroInterleaved[o + 2] = cz + p0 * sn + p2 * cs;
+            heroInterleaved[o + 3] = n0 * cs - n2 * sn;
+            heroInterleaved[o + 4] = n1;
+            heroInterleaved[o + 5] = n0 * sn + n2 * cs;
+            heroInterleaved[o + 6] = matId;
+          }
+        }
+        hybridPass.uploadSingleObjectsInterleaved(heroInterleaved, heroIndices);
+      }
+
+      // ─── F. 通用飞行相机 + 右上角单行 Gizmo 工具栏控件 ───
+      const cam = createFlyCameraController({
+        domElement: canvas,
+        position: [0, 34, 86],
+        yaw: 0,
+        pitch: -0.34,
+        moveSpeed: 38,
+      });
+      const gizmoBar = createFtGizmoToolbarWidget({
+        onFocus: () => cam.focusTarget([0, 4, 0], 28),
+      });
+      gizmoBar.setStatus('四轨统一单靶 [0, 4, 0]', true);
+
+      // ─── G. UI 交互绑定 ───
+      let vmVisible = true, curViewMode = 0;
+      const syncBatchHud = () => {
+        const s = batchMerger.getStats();
+        document.getElementById('st-batch').textContent = `${s.visibleItems}/${s.totalSourceItems} 栋 → ${s.activeChunks} DC (压缩 ${s.compactionCount} 次)`;
+      };
+      syncBatchHud();
+
+      document.getElementById('cam-overview').onclick = () => { cam.setPose({ position: [0, 34, 86], yaw: 0, pitch: -0.34 }); };
+      document.getElementById('cam-zenith').onclick = () => { cam.setPose({ position: [0, 290, 6], yaw: 0, pitch: -1.53 }); };
+      document.getElementById('cam-plaza').onclick = () => { cam.setPose({ position: [22, 11, 30], yaw: -0.62, pitch: -0.22 }); };
+      document.getElementById('cam-focus').onclick = () => { cam.focusTarget([0, 4, 0], 26); };
+
+      document.getElementById('chk-vm').onchange = (e) => {
+        vmVisible = e.target.checked;
+        vmRenderer.setPassEnabled('l5_tile_pbr_resolve', vmVisible);
+        vmRenderer.setPassEnabled('l5_far_impostor', vmVisible);
+      };
+      document.getElementById('chk-inst').onchange = (e) => hybridPass.setTracksEnabled({ instance: e.target.checked });
+      document.getElementById('chk-static').onchange = (e) => hybridPass.setTracksEnabled({ staticBatch: e.target.checked });
+      document.getElementById('chk-single').onchange = (e) => hybridPass.setTracksEnabled({ singleObject: e.target.checked });
+      document.getElementById('chk-csm-cache').onchange = (e) => vmRenderer.setCsmStaticCache(e.target.checked);
+      document.getElementById('chk-hiz').onchange = (e) => vmRenderer.setHiZEnabled(e.target.checked);
+      document.getElementById('chk-water').onchange = (e) => vmRenderer.setWaterEnabled(e.target.checked);
+
+      const setModeBtn = (id, mode) => {
+        curViewMode = mode;
+        vmRenderer.setViewMode(mode);
+        ['mode-lit', 'mode-tracks', 'mode-ssshadow'].forEach((b) => document.getElementById(b).classList.toggle('active', b === id));
+      };
+      document.getElementById('mode-lit').onclick = () => setModeBtn('mode-lit', 0);
+      document.getElementById('mode-tracks').onclick = () => setModeBtn('mode-tracks', 6);
+      document.getElementById('mode-ssshadow').onclick = () => setModeBtn('mode-ssshadow', 14);
+
+      const aliveSet = new Set(staticItemIds);
+      document.getElementById('btn-destroy').onclick = () => {
+        const arr = [...aliveSet];
+        const n = Math.min(18, arr.length);
+        const touched = new Set();
+        for (let k = 0; k < n; k += 1) {
+          const id = arr[Math.floor((k * 17) % arr.length)];
+          if (!aliveSet.has(id)) continue;
+          aliveSet.delete(id);
+          const rec = batchMerger.getItemRecord(id);
+          if (rec) touched.add(rec.chunkKey);
+          batchMerger.setItemVisible(id, false);
+        }
+        for (const key of touched) {
+          const ch = batchMerger.getMergedChunks().find((c) => c.key === key);
+          if (ch) hybridPass.updateStaticChunkIndices(key, ch.indices instanceof Uint32Array ? ch.indices : new Uint32Array(ch.indices), ch.activeIndexCount);
+        }
+        syncBatchHud();
+      };
+      document.getElementById('btn-restore').onclick = () => {
+        const touched = new Set();
+        for (const id of staticItemIds) {
+          if (!aliveSet.has(id)) {
+            aliveSet.add(id);
+            const rec = batchMerger.getItemRecord(id);
+            if (rec) touched.add(rec.chunkKey);
+            batchMerger.setItemVisible(id, true);
+          }
+        }
+        for (const key of touched) {
+          const ch = batchMerger.getMergedChunks().find((c) => c.key === key);
+          if (ch) hybridPass.updateStaticChunkIndices(key, ch.indices instanceof Uint32Array ? ch.indices : new Uint32Array(ch.indices), ch.activeIndexCount);
+        }
+        syncBatchHud();
+      };
+
+      const rngImp = document.getElementById('rng-imp');
+      rngImp.oninput = () => {
+        const v = Number(rngImp.value);
+        document.getElementById('lbl-imp').textContent = `${v}m`;
+        vmRenderer.setImpostorDistance(v);
+      };
+
+      window.addEventListener('keydown', (e) => {
+        if (e.code === 'KeyF') cam.focusTarget([0, 4, 0], 28);
+      });
+
+      // ─── H. 主循环（单一 WebGPU Frame 串联 4 轨合靶） ───
+      const projM = new Float32Array(16), viewM = new Float32Array(16), vpM = new Float32Array(16);
+      let lastT = performance.now(), fpsStart = lastT, fpsFrames = 0;
+
+      function resize() {
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const w = Math.max(64, Math.floor(window.innerWidth * dpr));
+        const h = Math.max(64, Math.floor(window.innerHeight * dpr));
+        if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      }
+      resize();
+      window.addEventListener('resize', resize);
+
+      function tick(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastT) * 0.001));
+        lastT = now;
+        cam.update(dt);
+        updateSingleHeroes(now * 0.001);
+
+        const w = canvas.width, h = canvas.height;
+        const fov = (58 * Math.PI) / 180;
+        perspectiveMat4(fov, w / Math.max(1, h), 0.5, 2200, projM);
+        const stCam = cam.getState();
+        const fwd = stCam.forward;
+        const pos = stCam.position;
+        viewMat4FromPosFwd(pos, fwd, viewM);
+        mulM4(projM, viewM, vpM);
+        const projScale = (h * 0.5) / Math.tan(fov * 0.5);
+
+        vmRenderer.renderFrame({
+          vp16: vpM,
+          camPos3: pos,
+          camForward3: fwd,
+          projScale,
+          nearPlane: 0.5,
+          width: w,
+          height: h,
+          timeSec: now * 0.001,
+          onHybridDepthPrepass(enc, f) {
+            instCuller.encodeCull(enc, {
+              vp16: f.vp16, prevVp16: f.prevVp16, camPos3: f.camPos3, planes24: f.planes24,
+              hiZView: f.hiZView, hiZWidth: f.hiZDims?.width || 0, hiZHeight: f.hiZDims?.height || 0,
+              hiZMaxMip: Math.max(0, (f.hiZDims?.mipCount || 1) - 1), useHiZ: f.useHiZ,
+            });
+            hybridPass.encodeDepthPrepass(enc, f);
+          },
+          onHybridOpaqueShade(enc, f) {
+            hybridPass.encodeOpaqueShade(enc, f);
+          },
+        });
+
+        fpsFrames += 1;
+        const wallElapsed = (now - fpsStart) * 0.001;
+        if (wallElapsed >= 0.5) {
+          const fps = Math.round(fpsFrames / wallElapsed);
+          const st = vmRenderer.getStats();
+          const gpuMs = st.gpuTiming?.supported ? `${st.gpuTiming.totalGpuMs.toFixed(2)}ms` : `${st.gpuLatencyMs.toFixed(1)}ms`;
+          document.getElementById('st-fps').textContent = `${fps} FPS · ${gpuMs}`;
+          document.getElementById('st-csm').textContent = `${Math.round((st.csmStaticCacheHitRate || 0) * 100)}% 缓存跳过`;
+          document.getElementById('st-imp').textContent = `${st.impostorOctGrid}×${st.impostorOctGrid} = 64视角 · ${st.impostorCount} 激活`;
+          fpsFrames = 0; fpsStart = now;
+        }
+        requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+
+      window.__FT_HYBRID_BENCH__ = {
+        getStats: () => ({ vm: vmRenderer.getStats(), batch: batchMerger.getStats(), hybrid: hybridPass.getStats(), soaRatio: soaBench.compressionRatio }),
+        setZenith: () => { cam.setPose({ position: [0, 290, 6], yaw: 0, pitch: -1.53 }); },
+        setOverview: () => { cam.setPose({ position: [0, 34, 86], yaw: 0, pitch: -0.34 }); },
+        setTrackHeatmap: () => setModeBtn('mode-tracks', 6),
+        setLitMode: () => setModeBtn('mode-lit', 0),
+        destroyBatch: () => document.getElementById('btn-destroy').click(),
+      };
+    }
+
+    main().catch((e) => showErr(`启动异常: ${e?.stack || e?.message || e}`));
+  </script>
+</body>
+</html>

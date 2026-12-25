@@ -202,9 +202,9 @@ test('FtStaticBatchChunkMerger: 64m 空间分块多帧静默合批、视锥裁�
   const merger = createFtStaticBatchChunkMerger({ chunkSize: 64, cullDistance: 300 });
   const triPos = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
   const triIdx = new Uint16Array([0, 1, 2]);
-  // 投递分布在 3 个不同 64m 块内的 6 个静止异构网格
-  merger.addStaticMesh({ positions: triPos, indices: triIdx, x: 5, y: 0, z: -40, materialKey: 'stone' });
-  merger.addStaticMesh({ positions: triPos, indices: triIdx, x: 12, y: 0, z: -45, materialKey: 'stone' });
+  // 投递分布在 3 个不同 64m 块内的 4 个静止异构网格
+  const idA = merger.addStaticMesh({ positions: triPos, indices: triIdx, x: 5, y: 0, z: -40, materialKey: 'stone' });
+  const idB = merger.addStaticMesh({ positions: triPos, indices: triIdx, x: 12, y: 0, z: -45, materialKey: 'stone' });
   merger.addStaticMesh({ positions: triPos, indices: triIdx, x: 140, y: 0, z: -40, materialKey: 'stone' });
   merger.addStaticMesh({ positions: triPos, indices: triIdx, x: 5, y: 0, z: 150, materialKey: 'stone' });
   assert.equal(merger.getStats().pendingChunks, 3);
@@ -217,6 +217,18 @@ test('FtStaticBatchChunkMerger: 64m 空间分块多帧静默合批、视锥裁�
   const rest = merger.flushAll();
   assert.equal(rest.length, 2);
   assert.equal(merger.getStats().mergedChunkCount, 3);
+
+  // 单物体 O(1) 索引段遮罩开关（不拆 SubMesh、不增 DC、不重建 VB）
+  const hideRes = merger.setItemVisible(idA, false);
+  assert.equal(hideRes.changed, true);
+  assert.equal(hideRes.visibleItemCount, 1);
+  assert.deepEqual(Array.from(hideRes.chunk.indices.subarray(0, 3)), [0, 0, 0], '隐藏物体 A 应仅退化其索引段为 0');
+  assert.deepEqual(Array.from(hideRes.chunk.indices.subarray(3, 6)), [3, 4, 5], '同块物体 B 索引段必须完全不受影响');
+  assert.equal(merger.isItemVisible(idA), false);
+  assert.equal(merger.isItemVisible(idB), true);
+  const showRes = merger.setItemVisible(idA, true);
+  assert.equal(showRes.visibleItemCount, 2);
+  assert.deepEqual(Array.from(showRes.chunk.indices.subarray(0, 3)), [0, 1, 2], '恢复物体 A 应无损还原其原始索引段');
 
   // 视锥裁剪：相机在原点朝 -Z 看，z=-40 的块可见，z=+150 背后的块应被剔除
   const vp = makeLookAtPerspVp(0, 5, 10, 0, 0, -100);

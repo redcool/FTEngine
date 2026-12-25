@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v0.9.7.0 · FT-StaticBatch（64m 静默合批）+ FT-SingleObject（独立英雄实体轨）实机对照台</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/three.module.js",
+        "@ft/common/": "/@ft-common/"
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #09101d; color: #e2e8f0; font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; }
+    #stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+    #hud {
+      position: fixed; top: 12px; left: 12px; width: 392px; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); overflow-y: auto;
+      padding: 12px 14px; border-radius: 12px; background: rgba(9, 15, 28, 0.88);
+      border: 1px solid rgba(56, 189, 248, 0.45); backdrop-filter: blur(10px); font-size: 12px; z-index: 20;
+    }
+    h1 { margin: 0 0 8px; font-size: 14px; color: #38bdf8; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .pill { font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; padding: 2px 7px; border-radius: 999px; background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.45); color: #34d399; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; }
+    .stat { background: rgba(15, 23, 42, 0.84); border: 1px solid rgba(148, 163, 184, 0.22); border-radius: 7px; padding: 5px 8px; }
+    .stat .k { font-size: 10px; color: #94a3b8; display: block; }
+    .stat .v { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: #f8fafc; font-weight: 700; }
+    .sec { margin-top: 8px; padding-top: 7px; border-top: 1px solid rgba(148, 163, 184, 0.18); }
+    .sec-title { font-size: 11px; color: #7dd3fc; font-weight: 700; margin-bottom: 5px; display: flex; justify-content: space-between; }
+    .btns { display: flex; flex-wrap: wrap; gap: 5px; }
+    button {
+      cursor: pointer; border-radius: 7px; padding: 5px 9px; font-size: 11.3px;
+      background: rgba(30, 41, 59, 0.92); border: 1px solid rgba(148, 163, 184, 0.35); color: #e2e8f0;
+    }
+    button:hover { border-color: #38bdf8; color: #fff; }
+    button.active { background: rgba(14, 165, 233, 0.26); border-color: #38bdf8; color: #fff; font-weight: 600; }
+    .note { margin-top: 8px; padding: 6px 8px; border-radius: 7px; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(148, 163, 184, 0.2); font-size: 10.8px; color: #cbd5e1; line-height: 1.5; }
+    .track-table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 10.6px; font-family: ui-monospace, Consolas, monospace; }
+    .track-table th, .track-table td { padding: 3px 5px; border-bottom: 1px solid rgba(148, 163, 184, 0.16); text-align: left; }
+    .track-table th { color: #94a3b8; font-weight: 600; }
+    .ok { color: #34d399; font-weight: 700; }
+    .warn { color: #fbbf24; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div id="hud">
+    <h1>
+      <span>FT-StaticBatch + FT-SingleObject</span>
+      <span class="pill">v0.9.7.0 · 双轨实测</span>
+    </h1>
+    <div class="grid">
+      <div class="stat"><span class="k">1s 真实上屏 FPS</span><span class="v" id="st-fps">测量中…</span></div>
+      <div class="stat"><span class="k">实时 DrawCalls / 三角面</span><span class="v" id="st-dc">-</span></div>
+      <div class="stat"><span class="k">StaticBatch 64m 区块合批</span><span class="v" id="st-sb">-</span></div>
+      <div class="stat"><span class="k">SingleObject 英雄独立轨</span><span class="v" id="st-so">-</span></div>
+      <div class="stat"><span class="k">PSO 预热 / 运行期重编</span><span class="v" id="st-pso">-</span></div>
+      <div class="stat"><span class="k">Bounds-Based 3级 CSM</span><span class="v" id="st-csm">PC 3级 · 2048²</span></div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title"><span>1. FT-StaticBatch（异构静态建筑群 · 64m 多帧静默合批）</span><span id="lbl-sb-mode">已合批</span></div>
+      <div class="btns">
+        <button id="btn-sb-on" class="active">StaticBatch 合并: 开</button>
+        <button id="btn-sb-off">逐物体对照 (关合批)</button>
+        <button id="btn-sb-toggle-items">隐藏前排 30 个静态物 (0增DC)</button>
+        <button id="btn-sb-rebuild">重跑 2ms/帧 静默合批</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title"><span>2. FT-SingleObject（独立英雄实体 · 独立材质/动画/显隐）</span><span id="lbl-so-cnt">6 个英雄</span></div>
+      <div class="btns">
+        <button id="btn-so-toggle" class="active">SingleObject 英雄: 开</button>
+        <button id="btn-so-anim" class="active">英雄动画: 开</button>
+        <button id="btn-so-focus">聚焦英雄群 (F)</button>
+        <button id="btn-so-spawn">+ 生成独立英雄</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title"><span>3. 相机与视角</span></div>
+      <div class="btns">
+        <button id="btn-cam-all" class="active">全域俯瞰</button>
+        <button id="btn-cam-hero">SingleObject 特写</button>
+        <button id="btn-cam-city">StaticBatch 基地</button>
+        <button id="btn-orbit">暂停巡航</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title"><span>FTEngine 四大渲染轨定位一览</span></div>
+      <table class="track-table">
+        <tr><th>渲染轨</th><th>适用对象</th><th>DC 开销</th></tr>
+        <tr><td>FT-VM</td><td>超大规模/百万面高精度扫描</td><td class="ok">2~5 DC</td></tr>
+        <tr><td>FT-Instance</td><td>地表/草木/石/AT 群怪/特效</td><td class="ok">1 DC/类</td></tr>
+        <tr><td><b>FT-StaticBatch</b></td><td>异构静态建筑/路障/道具 (64m 块)</td><td class="ok">1 DC/块</td></tr>
+        <tr><td><b>FT-SingleObject</b></td><td>主角/Boss/独立机关/特写资产</td><td class="warn">1 DC/个</td></tr>
+      </table>
+    </div>
+
+    <div class="note">
+      操作：左/右键拖拽=原地转向 · Alt+左键=绕焦点环绕 · 中键=平移 · WASD/EQ 自由穿模飞行 · F 键平滑聚焦英雄中心。
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { createFtStaticBatchChunkMerger } from '@ft/common/ft-instance/index.js';
+    import { mountCsmShadowsToThree } from '../rendering/shadows/ThreeCsmShadowMounter.js';
+    import { createFlyCameraController } from '../world/camera/FlyCameraController.js';
+    import { createOneSecondFpsMeter } from '../profiler/OneSecondFpsMeter.js';
+    import { runPsoMicroDrawWarmup, createProgramRecompileGuard } from '../rendering/pipeline/PsoPrewarmRegistry.js';
+    import { createFtGizmoToolbarWidget } from '../editor/FtGizmoToolbarWidget.js';
+
+    const $ = (id) => document.getElementById(id);
+    const canvas = $('stage');
+    const params = new URLSearchParams(location.search);
+
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.06;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x94b4d4);
+    scene.fog = new THREE.FogExp2(0x9eb2c6, 0.0022);
+
+    const camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.2, 900);
+    const flyCam = createFlyCameraController({
+      domElement: canvas,
+      windowObj: window,
+      position: [0, 26, 56],
+      moveSpeed: 28,
+      autoOrbit: params.get('orbit') !== '0',
+      autoOrbitSpeed: 0.14,
+      onUserInteract: () => { $('btn-orbit').textContent = '恢复巡航'; },
+    });
+    flyCam.setFromOrbit([0, 3.5, -18], 66, 0.28, 0.34);
+
+    // 1. 环境光 + 升级版 Bounds-Based 3 级独占 CSM 阴影（近/中/远全程 100% 满对比度）
+    scene.add(new THREE.HemisphereLight(0xdbeafe, 0x5c5346, 0.92));
+    const csmRig = mountCsmShadowsToThree({
+      THREE,
+      scene,
+      cascadeCount: 3,
+      maxShadowDistance: 165,
+      shadowMapSize: 2048,
+      shadowFilterMode: 'power5',
+      shadowSoftScale: 1.15,
+      bias: -0.00035,
+      normalBias: 0.028,
+      intensity: 2.55,
+      lightDirection: { x: 0.58, y: 0.72, z: 0.38 },
+    });
+
+    // 地面
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(420, 420),
+      new THREE.MeshStandardMaterial({ color: 0x7a7d72, roughness: 0.90, metalness: 0.04 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // 确定性随机
+    let seed = 20261225;
+    const rand = () => { seed = (seed * 1664525 + 1013904223) | 0; return (seed >>> 0) / 4294967296; };
+
+    // 2. FT-StaticBatch：360 个异构废土基地建筑/围墙/货柜/塔柱/路障，按 64m 空间块多帧静默合批 vs 未合批对照！
+    const STATIC_PROP_COUNT = 360;
+    const staticMatA = new THREE.MeshStandardMaterial({ color: 0x8e9aa8, roughness: 0.72, metalness: 0.18 });
+    const staticMatB = new THREE.MeshStandardMaterial({ color: 0xb08968, roughness: 0.78, metalness: 0.08 });
+    const staticMats = { concrete: staticMatA, rust: staticMatB };
+    const protoGeos = [
+      new THREE.BoxGeometry(2.8, 5.2, 2.8),        // 混凝土堡柱
+      new THREE.BoxGeometry(6.8, 2.0, 1.0),        // 防爆掩体墙
+      new THREE.CylinderGeometry(0.75, 0.95, 7.2, 10), // 通讯塔桩
+      new THREE.BoxGeometry(3.6, 2.2, 2.2),        // 军需货柜
+      new THREE.BoxGeometry(4.4, 0.55, 2.8),       // 顶棚/太阳能板
+    ];
+
+    const batchedGroup = new THREE.Group();
+    batchedGroup.name = 'FT_StaticBatch_MergedGroup';
+    scene.add(batchedGroup);
+
+    const unbatchedGroup = new THREE.Group();
+    unbatchedGroup.name = 'FT_StaticBatch_UnbatchedRef';
+    unbatchedGroup.visible = false;
+    scene.add(unbatchedGroup);
+
+    const propSpecs = [];
+    for (let i = 0; i < STATIC_PROP_COUNT; i += 1) {
+      const gx = ((i % 20) - 9.5) * 9.5 + (rand() - 0.5) * 3.2;
+      const gz = Math.floor(i / 20) * 9.5 - 92 + (rand() - 0.5) * 3.2;
+      // 留出中央广场给 FT-SingleObject 独立英雄实体区
+      if (Math.hypot(gx, gz + 6) < 18) continue;
+      const gIdx = i % protoGeos.length;
+      const matKey = (i % 3 === 0) ? 'rust' : 'concrete';
+      const sc = 0.78 + rand() * 0.55;
+      const rotY = rand() * Math.PI * 2;
+      const hHalf = gIdx === 0 ? 2.6 : (gIdx === 1 ? 1.0 : (gIdx === 2 ? 3.6 : (gIdx === 3 ? 1.1 : 3.2)));
+      propSpecs.push({ gIdx, matKey, x: gx, y: hHalf * sc, z: gz, scale: sc, rotY });
+
+      const rawM = new THREE.Mesh(protoGeos[gIdx], staticMats[matKey]);
+      rawM.position.set(gx, hHalf * sc, gz);
+      rawM.rotation.y = rotY;
+      rawM.scale.setScalar(sc);
+      rawM.castShadow = true;
+      rawM.receiveShadow = true;
+      unbatchedGroup.add(rawM);
+    }
+
+    let staticMerger = null;
+    let useStaticBatch = true;
+    let totalMergeMs = 0;
+    let frontItemsHidden = false;
+    const chunkMeshByKey = new Map();
+    const registeredItemIds = [];
+    function rebuildStaticBatch() {
+      while (batchedGroup.children.length > 0) {
+        const c = batchedGroup.children.pop();
+        c.geometry?.dispose?.();
+      }
+      chunkMeshByKey.clear();
+      registeredItemIds.length = 0;
+      frontItemsHidden = false;
+      totalMergeMs = 0;
+      staticMerger = createFtStaticBatchChunkMerger({ chunkSize: 64, cullDistance: 500 });
+      for (const sp of propSpecs) {
+        const pg = protoGeos[sp.gIdx];
+        const id = staticMerger.addStaticMesh({
+          positions: pg.attributes.position.array,
+          normals: pg.attributes.normal.array,
+          uvs: pg.attributes.uv.array,
+          indices: pg.index.array,
+          x: sp.x, y: sp.y, z: sp.z, scale: sp.scale, rotY: sp.rotY,
+          materialKey: sp.matKey,
+        });
+        if (id != null) registeredItemIds.push(id);
+      }
+      // 先同步合入 2 块确保首帧即见且 PSO 预热覆盖静态材质，剩余区块每帧按 2ms 静默预算合批
+      flushStaticBatchBudget(2, 6);
+    }
+    function flushStaticBatchBudget(maxChunks = 1, maxMs = 2.0) {
+      if (!staticMerger) return;
+      const t0 = performance.now();
+      const chunks = staticMerger.stepMergeBudget({ maxChunksPerFrame: maxChunks, maxBudgetMs: maxMs });
+      if (chunks.length > 0) totalMergeMs += performance.now() - t0;
+      for (const ch of chunks) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(ch.positions, 3));
+        g.setAttribute('normal', new THREE.BufferAttribute(ch.normals, 3));
+        g.setAttribute('uv', new THREE.BufferAttribute(ch.uvs, 2));
+        g.setIndex(new THREE.BufferAttribute(ch.indices, 1));
+        const m = new THREE.Mesh(g, staticMats[ch.materialKey] || staticMatA);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        batchedGroup.add(m);
+        chunkMeshByKey.set(ch.key, m);
+      }
+    }
+    function toggleFrontStaticItems() {
+      frontItemsHidden = !frontItemsHidden;
+      const n = Math.min(30, registeredItemIds.length);
+      for (let i = 0; i < n; i += 1) {
+        const res = staticMerger.setItemVisible(registeredItemIds[i], !frontItemsHidden);
+        if (res?.chunkKey) {
+          const m = chunkMeshByKey.get(res.chunkKey);
+          if (m?.geometry?.index) m.geometry.index.needsUpdate = true;
+        }
+        if (unbatchedGroup.children[i]) unbatchedGroup.children[i].visible = !frontItemsHidden;
+      }
+      $('btn-sb-toggle-items').classList.toggle('active', frontItemsHidden);
+      $('btn-sb-toggle-items').textContent = frontItemsHidden ? '恢复前排 30 个静态物 (0重建VB)' : '隐藏前排 30 个静态物 (0增DC)';
+    }
+    rebuildStaticBatch();
+
+    // 3. FT-SingleObject 独立英雄实体轨（每件独一无二：独立材质、独立骨骼/机械臂动画、可随时增删显隐，绝不触发静态合批重建！）
+    const singleGroup = new THREE.Group();
+    singleGroup.name = 'FT_SingleObject_HeroTrack';
+    scene.add(singleGroup);
+
+    const heroPlaza = new THREE.Mesh(
+      new THREE.CylinderGeometry(14.5, 15.2, 0.25, 48),
+      new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.62, metalness: 0.28 })
+    );
+    heroPlaza.position.set(0, 0.125, -6);
+    heroPlaza.receiveShadow = true;
+    singleGroup.add(heroPlaza);
+
+    const heroEntities = [];
+    function spawnSingleHero(idx, x, z) {
+      const root = new THREE.Group();
+      root.position.set(x, 0.25, z);
+      const hue = (idx * 0.17) % 1;
+      const bodyMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color().setHSL(hue, 0.58, 0.48),
+        roughness: 0.28,
+        metalness: 0.72,
+      });
+      const glowMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color().setHSL((hue + 0.5) % 1, 0.85, 0.62),
+        emissive: new THREE.Color().setHSL((hue + 0.5) % 1, 0.85, 0.45),
+        emissiveIntensity: 1.4,
+        roughness: 0.2,
+      });
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.4, 0.8, 16), bodyMat);
+      base.position.y = 0.4; base.castShadow = true; base.receiveShadow = true;
+      const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.95, 1), glowMat);
+      core.position.y = 2.4; core.castShadow = true;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(1.45, 0.14, 12, 32), bodyMat);
+      ring.position.y = 2.4; ring.castShadow = true;
+      root.add(base, core, ring);
+      singleGroup.add(root);
+      heroEntities.push({ root, core, ring, phase: idx * 1.1 });
+    }
+    const heroCoords = [
+      [-6.5, -10], [0, -11.5], [6.5, -10],
+      [-5.5, -1.5], [0, -2.5], [5.5, -1.5],
+    ];
+    heroCoords.forEach(([x, z], idx) => spawnSingleHero(idx, x, z));
+
+    let singleAnimOn = true;
+
+    // 4. PSO 32×32 HDR 冷预热 + 运行期 0 重编译守卫
+    csmRig.update(camera);
+    const psoWarmup = runPsoMicroDrawWarmup({ THREE, renderer, scene, camera });
+    const recompileGuard = createProgramRecompileGuard({ renderer });
+    recompileGuard.snapshotBaseline();
+
+    // 5. UI 与快捷键绑定
+    function syncUi() {
+      batchedGroup.visible = useStaticBatch;
+      unbatchedGroup.visible = !useStaticBatch;
+      $('btn-sb-on').classList.toggle('active', useStaticBatch);
+      $('btn-sb-off').classList.toggle('active', !useStaticBatch);
+      $('lbl-sb-mode').textContent = useStaticBatch ? '已合批 (64m 块)' : '未合批 (逐物体)';
+      $('btn-so-toggle').classList.toggle('active', singleGroup.visible);
+      $('btn-so-toggle').textContent = `SingleObject 英雄: ${singleGroup.visible ? '开' : '关'}`;
+      $('btn-so-anim').classList.toggle('active', singleAnimOn);
+      $('btn-so-anim').textContent = `英雄动画: ${singleAnimOn ? '开' : '关'}`;
+      $('lbl-so-cnt').textContent = `${heroEntities.length} 个英雄`;
+    }
+    $('btn-sb-on').onclick = () => { useStaticBatch = true; syncUi(); };
+    $('btn-sb-off').onclick = () => { useStaticBatch = false; syncUi(); };
+    $('btn-sb-toggle-items').onclick = () => toggleFrontStaticItems();
+    $('btn-sb-rebuild').onclick = () => { useStaticBatch = true; rebuildStaticBatch(); syncUi(); };
+    // 挂接通用右上角单行 Gizmos 控件（验证任意编辑器/视口 1 行即插即用）
+    const gizmoToolbar = createFtGizmoToolbarWidget({
+      container: document.body,
+      windowObj: window,
+      onFocus: () => { flyCam.focusTarget([0, 2.2, -6], 18, { durationSec: 0.28 }); $('btn-orbit').textContent = '恢复巡航'; gizmoToolbar.setStatus('🎯 已聚焦英雄广场', true); },
+      onClear: () => gizmoToolbar.setStatus('点选物体或按 F 聚焦', false),
+    });
+    gizmoToolbar.setStatus('FT-StaticBatch / SingleObject 就绪', false);
+    $('btn-so-toggle').onclick = () => { singleGroup.visible = !singleGroup.visible; syncUi(); };
+    $('btn-so-anim').onclick = () => { singleAnimOn = !singleAnimOn; syncUi(); };
+    $('btn-so-focus').onclick = () => { flyCam.focusTarget([0, 2.2, -6], 18, { durationSec: 0.30 }); $('btn-orbit').textContent = '恢复巡航'; };
+    $('btn-so-spawn').onclick = () => {
+      const idx = heroEntities.length;
+      const ang = idx * 0.95;
+      const r = 4.5 + (idx % 3) * 3.0;
+      spawnSingleHero(idx, Math.cos(ang) * r, -6 + Math.sin(ang) * r);
+      syncUi();
+    };
+    $('btn-cam-all').onclick = () => { flyCam.setFromOrbit([0, 3.5, -18], 66, 0.28, 0.34); flyCam.setAutoOrbit(false); $('btn-orbit').textContent = '恢复巡航'; };
+    $('btn-cam-hero').onclick = () => { flyCam.focusTarget([0, 2.2, -6], 17, { durationSec: 0.28 }); $('btn-orbit').textContent = '恢复巡航'; };
+    $('btn-cam-city').onclick = () => { flyCam.focusTarget([-28, 6, -54], 42, { durationSec: 0.28 }); $('btn-orbit').textContent = '恢复巡航'; };
+    $('btn-orbit').onclick = () => {
+      const next = !flyCam.getState().autoOrbit;
+      flyCam.setAutoOrbit(next);
+      $('btn-orbit').textContent = next ? '暂停巡航' : '恢复巡航';
+    };
+    window.addEventListener('keydown', (ev) => {
+      if (ev.target && /INPUT|SELECT|TEXTAREA/.test(ev.target.tagName)) return;
+      if (ev.key === 'f' || ev.key === 'F') {
+        ev.preventDefault();
+        flyCam.focusTarget([0, 2.2, -6], 18, { durationSec: 0.28 });
+        $('btn-orbit').textContent = '恢复巡航';
+      }
+    });
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight, false);
+    });
+    syncUi();
+
+    const fpsMeter = createOneSecondFpsMeter();
+    let simT = 0;
+    let lastTs = performance.now();
+    let lastHudTs = 0;
+
+    function tick(now = performance.now()) {
+      const dt = Math.min(0.05, Math.max(0.0001, (now - lastTs) * 0.001));
+      lastTs = now;
+      simT += dt;
+
+      // 多帧按 2ms 预算静默合批剩余 64m 区块（0 掉帧卡顿）
+      flushStaticBatchBudget(1, 2.0);
+
+      if (singleAnimOn) {
+        for (const h of heroEntities) {
+          h.core.rotation.y = simT * 0.95 + h.phase;
+          h.core.position.y = 2.4 + Math.sin(simT * 2.1 + h.phase) * 0.28;
+          h.ring.rotation.x = simT * 0.7 + h.phase;
+          h.ring.rotation.z = Math.cos(simT * 0.55 + h.phase) * 0.65;
+        }
+      }
+
+      flyCam.update(dt, camera);
+      csmRig.update(camera);
+      renderer.render(scene, camera);
+
+      const rep = fpsMeter.tick(now);
+      const fpsSnap = rep || fpsMeter.lastReport;
+      if (now - lastHudTs > 180) {
+        lastHudTs = now;
+        const dc = renderer.info.render.calls;
+        const tris = renderer.info.render.triangles;
+        const guard = recompileGuard.checkStability('frame');
+        $('st-fps').textContent = fpsSnap.ready ? `${fpsSnap.fps.toFixed(1)} FPS · ${fpsSnap.frameAvgMs.toFixed(2)}ms` : '测量中…';
+        $('st-dc').textContent = `${dc} DC · ${(tris / 1000).toFixed(1)}K 面`;
+        $('st-sb').textContent = useStaticBatch
+          ? `${propSpecs.length}物→${batchedGroup.children.length}块 (${totalMergeMs.toFixed(1)}ms)`
+          : `关闭 (${propSpecs.length} 独立 DC)`;
+        $('st-so').textContent = `${heroEntities.length} 英雄 · ${singleGroup.visible ? `${heroEntities.length * 3 + 1} DC` : '已隐藏'}`;
+        $('st-pso').textContent = `${psoWarmup.elapsedMs.toFixed(1)}ms · ΔProg=${guard.recompileDelta}`;
+      }
+      requestAnimationFrame(tick);
+    }
+
+    window.__V0970_STATIC_SINGLE__ = {
+      setStaticBatch: (v) => { useStaticBatch = Boolean(v); syncUi(); },
+      toggleFrontStaticItems,
+      getStats: () => ({
+        useStaticBatch,
+        frontItemsHidden,
+        drawCalls: renderer.info.render.calls,
+        triangles: renderer.info.render.triangles,
+        staticProps: propSpecs.length,
+        mergedChunks: batchedGroup.children.length,
+        heroCount: heroEntities.length,
+        deltaPrograms: recompileGuard.getStats().recompileDelta,
+      }),
+    };
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

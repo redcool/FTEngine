@@ -4,3 +4,4 @@ export * from './ThreeFtInstanceAdapter.js';
 export * from './CdlodTerrainQuadtree.js';
 export * from './VdmDisplacementCatalog.js';
 export * from './FtStaticBatchChunkMerger.js';
+export * from './WebGpuInstanceCuller.js';

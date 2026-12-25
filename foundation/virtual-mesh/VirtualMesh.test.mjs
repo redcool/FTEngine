@@ -994,7 +994,7 @@ test('TC-VM-26: 统一 32-bit 合流场景深度(mergedDepthTex) + HDR A/B Ping-
   assert.equal(created.every((d) => d._destroyed), true, 'dispose 必须 100% 销毁 vis/depth/mergedDepth 三张渲染靶');
 });
 
-test('TC-VM-27: 8×8 Tile 动态点光/聚光灯剔除（256 光源、零 Storage Buffer 增量、严守 8/8 底线）', () => {
+test('TC-VM-27: 8×8 Tile 动态点光/聚光灯剔除（256 光源、确定性 256-bit 掩码 60 盏/Tile 零块化、严守 8/8 底线）', () => {
   assert.equal(MAX_VM_DYNAMIC_LIGHTS, 256);
   const { data, count } = packDynamicLightsToFloat32([
     { x: 1, y: 2, z: 3, radius: 15, color: [1, 0.5, 0.2], intensity: 10 },
@@ -1005,7 +1005,8 @@ test('TC-VM-27: 8×8 Tile 动态点光/聚光灯剔除（256 光源、零 Storag
   assert.ok(data[11] <= -1.0, '全向点光 outerCos 必须 <= -1 标识');
   assert.ok(data[12 + 11] > 0.8 && data[12 + 11] < 0.95, `聚光灯 outerCos 应为 cos(0.5)≈0.877，实际 ${data[12 + 11]}`);
   assert.ok(WGSL_VM_TILE_LIGHT_CULL_COMPUTE.includes('mergedDepthOutTex') && WGSL_VM_TILE_LIGHT_CULL_COMPUTE.includes('tileLightOutTex'));
-  assert.ok(WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE.includes('lightsTex') && WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE.includes('tileLightTex'));
+  assert.ok(WGSL_VM_TILE_LIGHT_CULL_COMPUTE.includes('wgLightMask') && WGSL_VM_TILE_LIGHT_CULL_COMPUTE.includes('countTrailingZeros'), '必须使用 256-bit 确定性位图消除多光源竞态 8×8 块化');
+  assert.ok(WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE.includes('lightsTex') && WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE.includes('tileLightTex') && WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE.includes('min(tl0.x, 60u)'));
   // 严格校验 Tile PBR Resolve 总 Storage Buffer 绑定数仍 <= 8（WebGPU 核心底线）
   const storageMatches = WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE.match(/var<storage,/g) || [];
   assert.equal(storageMatches.length, 8, `Tile PBR Resolve 必须严格守住 8/8 Storage Buffers，实测 ${storageMatches.length}`);

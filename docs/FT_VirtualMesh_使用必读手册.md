@@ -85,7 +85,7 @@ FTEngine VirtualMesh 遵循现代 3A 引擎统一渲染靶规范：
 
 ## 4. 一键美术资产入库 CLI 与红线质检
 
-使用 [fbx-to-ftvm-cli.mjs](file:///H:/aiworks/openGamePrj/FTEngine/foundation/virtual-mesh/fbx-to-ftvm-cli.mjs)（`FTCommonTools` 提供全局 bin `ft-fbx-to-ftvm`）一条命令完成全部转换、拆图、碰撞生成与质检：
+使用 [fbx-to-ftvm-cli.mjs](../foundation/virtual-mesh/fbx-to-ftvm-cli.mjs)（`FTCommonTools` 提供全局 bin `ft-fbx-to-ftvm`）一条命令完成全部转换、拆图、碰撞生成与质检：
 
 ```bash
 node FTEngine/foundation/virtual-mesh/fbx-to-ftvm-cli.mjs \

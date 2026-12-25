@@ -221,6 +221,64 @@ export function selectPreferredCompressedPbrFormat(device) {
   return 'rgba8unorm';
 }
 
+const KTX2_MAGIC = [0xab, 0x4b, 0x54, 0x58, 0x20, 0x32, 0x30, 0xbb, 0x0d, 0x0a, 0x1a, 0x0a];
+const VK_FORMAT_TO_WEBGPU = Object.freeze({
+  145: 'bc7-rgba-unorm',
+  146: 'bc7-rgba-unorm-srgb',
+  157: 'astc-4x4-unorm',
+  158: 'astc-4x4-unorm-srgb',
+  131: 'bc1-rgba-unorm',
+  139: 'bc3-rgba-unorm',
+  37: 'rgba8unorm',
+});
+
+/** 零依赖 KTX2 容器解析器（支持无超压缩的预转码 BC7/ASTC/RGBA8 纹理直传 WebGPU 硬件解码，省 75% 显存）。 */
+export function parseKtx2MipContainer(buffer) {
+  const u8 = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  if (u8.byteLength < 80) throw new Error('KTX2 buffer too small');
+  for (let i = 0; i < 12; i += 1) {
+    if (u8[i] !== KTX2_MAGIC[i]) throw new Error('Invalid KTX2 magic header');
+  }
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  const vkFormat = dv.getUint32(12, true);
+  const width = dv.getUint32(20, true);
+  const height = dv.getUint32(24, true);
+  const layerCount = Math.max(1, dv.getUint32(32, true));
+  const levelCount = Math.max(1, dv.getUint32(40, true));
+  const supercompression = dv.getUint32(44, true);
+  const webgpuFormat = VK_FORMAT_TO_WEBGPU[vkFormat] || null;
+  const levels = [];
+  for (let m = 0; m < levelCount; m += 1) {
+    const off = 80 + m * 24;
+    const byteOffset = Number(dv.getBigUint64(off, true));
+    const byteLength = Number(dv.getBigUint64(off + 8, true));
+    const uncompressedByteLength = Number(dv.getBigUint64(off + 16, true));
+    levels.push({
+      level: m,
+      byteOffset,
+      byteLength,
+      uncompressedByteLength,
+      bytes: u8.subarray(byteOffset, byteOffset + byteLength),
+    });
+  }
+  return { vkFormat, webgpuFormat, width, height, layerCount, levelCount, supercompression, levels };
+}
+
+/** 估算 PBR 纹理阵列（Albedo + ORM + Normal 三组 2D Array 含全 Mip 链）实际显存占用与硬件压缩省存比。 */
+export function estimatePbrTextureArrayVramBytes({ size = 256, layerCount = 8, format = 'rgba8unorm' } = {}) {
+  const s = Math.max(16, Math.trunc(size));
+  const bytesPerTexel = format.startsWith('bc1') ? 0.5 : (format.startsWith('bc') || format.startsWith('astc') ? 1.0 : 4.0);
+  const mipFactor = 4 / 3;
+  const perArrayBytes = Math.round(s * s * bytesPerTexel * mipFactor * Math.max(1, layerCount));
+  const totalBytes = perArrayBytes * 3;
+  const uncompressedBytes = Math.round(s * s * 4.0 * mipFactor * Math.max(1, layerCount) * 3);
+  return {
+    format, totalBytes, uncompressedBytes,
+    savedBytes: Math.max(0, uncompressedBytes - totalBytes),
+    compressionRatio: Number((uncompressedBytes / Math.max(1, totalBytes)).toFixed(2)),
+  };
+}
+
 /** 将默认或外部传入的 PBR 纹理数组（支持 KTX2 BC7/ASTC 硬件压缩直传与 RGBA8 自动回退）上传为 WebGPU texture_2d_array。 */
 export function createWebGpuVirtualMeshPbrTextureArrays(device, { size = 256, layerCount = 8, customTextures = null } = {}) {
   if (customTextures?.albedoArrayView && customTextures?.ormArrayView && customTextures?.normalArrayView && customTextures?.pbrSampler) {

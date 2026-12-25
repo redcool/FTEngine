@@ -6,7 +6,17 @@
 
 import { VM_INSTANCE_STRIDE_BYTES, VM_INSTANCE_STRIDE_F32, packVmInstanceTrsInto } from './VmWgslCommon.js';
 
-/** 创建运行时动态实例池（零 GPU/DOM 静态依赖，100% 可独立单测）。 */
+function quatToEulerXyz(qx, qy, qz, qw) {
+  const sy = Math.max(-1, Math.min(1, 2 * (qx * qz + qw * qy)));
+  const ry = Math.asin(sy);
+  const rx = Math.abs(sy) < 0.99999
+    ? Math.atan2(-2 * (qy * qz - qw * qx), 1 - 2 * (qx * qx + qy * qy))
+    : Math.atan2(2 * (qy * qz + qw * qx), 1 - 2 * (qx * qx + qz * qz));
+  const rz = Math.abs(sy) < 0.99999 ? Math.atan2(-2 * (qx * qy - qw * qz), 1 - 2 * (qy * qy + qz * qz)) : 0;
+  return [rx, ry, rz];
+}
+
+/** 创建运行时动态实例池（零 GPU/DOM 静态依赖，100% 可独立单测，同时支持任意显式/动态实例的 Transform 读取与 64B 局部写入）。 */
 export function createVirtualMeshDynamicInstancePool({
   instData,
   baseSlot = 0,
@@ -147,6 +157,40 @@ export function createVirtualMeshDynamicInstancePool({
     return removed;
   }
 
+  function getAnyInstanceTransform(instanceId, explicitInstCount = baseSlot + safeCap) {
+    const idx = Math.trunc(Number(instanceId));
+    if (!Number.isFinite(idx) || idx < 0 || idx >= explicitInstCount) return null;
+    const o = idx * VM_INSTANCE_STRIDE_F32;
+    if (f32[o + 3] <= 0.0001) return null;
+    return {
+      instanceId: idx,
+      position: [f32[o], f32[o + 1], f32[o + 2]],
+      rotation: quatToEulerXyz(f32[o + 4], f32[o + 5], f32[o + 6], f32[o + 7]),
+      quat: [f32[o + 4], f32[o + 5], f32[o + 6], f32[o + 7]],
+      scale: [f32[o + 8], f32[o + 9], f32[o + 10]],
+      animRow: f32[o + 11], meshId: u32[o + 12], materialId: u32[o + 13], flags: u32[o + 14], userId: u32[o + 15],
+      isDynamic: idx >= baseSlot && idx < baseSlot + safeCap,
+    };
+  }
+
+  function updateAnyInstanceTransform(device, instanceGpu, instanceId, patch = {}, explicitInstCount = baseSlot + safeCap) {
+    const idx = Math.trunc(Number(instanceId));
+    if (!Number.isFinite(idx) || idx < 0 || idx >= explicitInstCount) return false;
+    if (idx >= baseSlot && idx < baseSlot + safeCap) return updateInstanceTransform(idx, patch);
+    const cur = getAnyInstanceTransform(idx, explicitInstCount);
+    if (!cur) return false;
+    packVmInstanceTrsInto({
+      position: patch.position ?? cur.position, rotation: patch.rotation ?? cur.rotation, scale: patch.scale ?? cur.scale,
+      materialId: patch.materialId ?? cur.materialId, animRow: patch.animRow ?? cur.animRow,
+      wpoWind: (cur.flags & 4) !== 0, userId: cur.userId,
+    }, cur.meshId, cur.materialId, f32, u32, idx);
+    if (device && instanceGpu) {
+      const byteOff = idx * VM_INSTANCE_STRIDE_BYTES;
+      device.queue.writeBuffer(instanceGpu, byteOff, new Uint8Array(instData, byteOff, VM_INSTANCE_STRIDE_BYTES));
+    }
+    return true;
+  }
+
   return {
     baseSlot,
     capacity: safeCap,
@@ -154,6 +198,8 @@ export function createVirtualMeshDynamicInstancePool({
     despawnInstance,
     updateInstanceTransform,
     updateInstanceAnimRow,
+    getAnyInstanceTransform,
+    updateAnyInstanceTransform,
     applyOriginShift,
     flushToGpu,
     getActiveSlots,

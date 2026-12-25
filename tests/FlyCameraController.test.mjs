@@ -120,3 +120,44 @@ test('TC-FLYCAM-02: WASD 沿 3D 视线方向自由飞行、EQ 垂直升降、Shi
   assert.ok(Math.abs(appliedRot[1] - sLook.yaw) < 1e-6);
   fly.dispose();
 });
+
+test('TC-FLYCAM-03: F 键平滑聚焦目标 (focusTarget)、Alt+左键绕焦点环绕与中键平移', () => {
+  const dom = createMockTarget();
+  const win = createMockTarget();
+  const fly = createFlyCameraController({
+    domElement: dom,
+    windowObj: win,
+    position: [0, 5, 40],
+    yaw: 0,
+    pitch: 0,
+  });
+
+  // 平滑聚焦到 [30, 4, -20]，目标距离 10m
+  fly.focusTarget([30, 4, -20], 10, { durationSec: 0.25 });
+  assert.equal(fly.getState().isFocusing, true);
+  assert.deepEqual(fly.getState().orbitPivot, [30, 4, -20]);
+  for (let i = 0; i < 6; i += 1) fly.update(0.05);
+  const sDone = fly.getState();
+  assert.equal(sDone.isFocusing, false);
+  const distToTarget = Math.hypot(sDone.position[0] - 30, sDone.position[1] - 4, sDone.position[2] - (-20));
+  assert.ok(Math.abs(distToTarget - 10) < 0.05, `聚焦完成后相机距目标应为 10m，实际 ${distToTarget}`);
+
+  // Alt+左键拖拽应围绕 orbitPivot 保持距离不变地环绕
+  dom.emit('pointerdown', { button: 0, altKey: true, pointerId: 7, clientX: 200, clientY: 200 });
+  win.emit('pointermove', { pointerId: 7, clientX: 280, clientY: 200 });
+  win.emit('pointerup', { pointerId: 7 });
+  const sOrb = fly.getState();
+  const distAfterOrb = Math.hypot(sOrb.position[0] - 30, sOrb.position[1] - 4, sOrb.position[2] - (-20));
+  assert.ok(Math.abs(distAfterOrb - 10) < 0.1, `Alt+左键环绕应保持焦点距离不变，实际 ${distAfterOrb}`);
+  assert.ok(Math.hypot(sOrb.position[0] - sDone.position[0], sOrb.position[2] - sDone.position[2]) > 0.5, 'Alt+左键环绕应实际移动相机位置');
+
+  // 中键拖拽平移应同步移动相机与 orbitPivot
+  const pvBefore = [...sOrb.orbitPivot];
+  dom.emit('pointerdown', { button: 1, pointerId: 8, clientX: 200, clientY: 200, preventDefault() {} });
+  win.emit('pointermove', { pointerId: 8, clientX: 260, clientY: 200 });
+  win.emit('pointerup', { pointerId: 8 });
+  const pvAfter = fly.getState().orbitPivot;
+  assert.ok(Math.hypot(pvAfter[0] - pvBefore[0], pvAfter[2] - pvBefore[2]) > 0.1, '中键平移应带动焦点同步平移');
+
+  fly.dispose();
+});

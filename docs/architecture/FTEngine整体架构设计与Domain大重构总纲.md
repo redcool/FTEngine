@@ -128,7 +128,7 @@ flowchart BT
 | **场景管理** | `32B StaticFlatBvh` + `4m/16m/64m` 三层 3D 空间哈希网格 + `Zone/Portal` + 三环流式 + `±100m` 原点漂移 | 与 WebGL2 共享，且 `StaticFlatBvh` 零拷贝直入 StorageBuffer |
 | **剔除方案** | CPU 视锥 + Portal 剔除 + **CPU `128×64` 软光栅 Hi-Z 遮挡剔除**（Top 20~50 大墙体，0 GPU 回读，后续丢入 `WorkerJobSystem` 主线程近 0 耗时） | CPU 宏观粗剔 + **GPU 二级 Compute 剔除（Flat BVH → Meshlet + GPU Hi-Z + Two-Phase 0 闪帧补画）** |
 | **渲染提交** | `InstancedMesh` + HLOD 合批 + `1 DC` CDLOD Terrain Meshlet + `ProxyVolumeBase`；**废除自由手动 `RenderQueue`**，仅保留固定语义大桶保证极致合批 | **`GPU-Driven Meshlet` + `drawIndirect`**（对齐 Unity BRG 理念）+ `anim-texture` 千人 GPU 蒙皮 + **默认 WBOIT 免排序透明**（预留 `SortedTransparent`） |
-| **地表贴图双档** | `ThreeTerrainAndWaterAdapter` 新增统一开关 `terrainTextureMode`：<br>① **`splat4_orm`（省电默认）**：`BaseMap + 4-Splat(ORM)` + 日式草浪 UV 滚动，`<=6` 次采样、0 额外 RT；<br>② **`rvt`（高配可选）**：[RuntimeVirtualTextureTerrain](file:///h:/aiworks/openGamePrj/FTEngine/terrain-rvt/RuntimeVirtualTextureTerrain.js) 固定页表 + LRU 物理瓦片缓存（6~8 层材质 + 永久弹坑/车辙/脚印按需标脏烘焙），运行期片元严格 **2 次采样**、4 轮跨区显存 `+0/+0`。 | 同源 WGSL，无缝共享 `<=16` 纹理槽预算（实测 `14/16`） |
+| **地表贴图双档** | `ThreeTerrainAndWaterAdapter` 新增统一开关 `terrainTextureMode`：<br>① **`splat4_orm`（省电默认）**：`BaseMap + 4-Splat(ORM)` + 日式草浪 UV 滚动，`<=6` 次采样、0 额外 RT；<br>② **`rvt`（高配可选）**：[RuntimeVirtualTextureTerrain](../../terrain-rvt/RuntimeVirtualTextureTerrain.js) 固定页表 + LRU 物理瓦片缓存（6~8 层材质 + 永久弹坑/车辙/脚印按需标脏烘焙），运行期片元严格 **2 次采样**、4 轮跨区显存 `+0/+0`。 | 同源 WGSL，无缝共享 `<=16` 纹理槽预算（实测 `14/16`） |
 
 ### 5.4 阴影体系（平行光 / 聚光灯 / 高性价比点光阴影）
 1. **平行光**：既有 **事件驱动静动分离 CSM**（太阳静止严格 `0 DrawCall`，仅在跨越时段锚点或太阳转角超阈值时分片刷新静态通道）。

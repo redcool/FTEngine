@@ -434,7 +434,8 @@
       if (zoneName === 'rampIk') {
         bossLocked = false;
         cameraRig.releaseLockOn('zone_switch');
-        // 30° 暖琥珀斜坡中段侧向特写：左脚靠坡上、右脚靠坡下，清晰展示真 Two-Bone Foot IK 贴地与骨盆下沉
+        // 30° 暖琥珀斜坡中段侧向特写：左脚靠坡上、右脚靠坡下，清晰展示真 Two-Bone Foot IK 贴地与骨盆下沉（静态侧视关闭自动 TurnInPlace 防反复转体）
+        proceduralFeelSolver.setFeatureFlags({ enableTurnInPlace: false });
         playerPos.x = ramp30.x; playerPos.z = ramp30.z + 0.1; playerPos.y = sampleGymGroundHeight(playerPos.x, playerPos.z);
         prevGroundY = playerPos.y;
         locomotionKernel.setState({ facingYawRad: Math.PI });
@@ -443,6 +444,7 @@
         cameraRig.setCameraFeelMode(UE5_CAMERA_MODES.EXPLORATION, { instant: true });
         cameraRig.resetLagToTarget(playerPos);
       } else if (zoneName === 'stairs') {
+        proceduralFeelSolver.setFeatureFlags({ enableTurnInPlace: true });
         bossLocked = false;
         cameraRig.releaseLockOn('zone_switch');
         playerPos.x = 0.0; playerPos.z = 5.4; playerPos.y = sampleGymGroundHeight(playerPos.x, playerPos.z);
@@ -452,6 +454,7 @@
         cameraRig.setCameraFeelMode(UE5_CAMERA_MODES.EXPLORATION, { instant: true });
         cameraRig.resetLagToTarget(playerPos);
       } else if (zoneName === 'boss') {
+        proceduralFeelSolver.setFeatureFlags({ enableTurnInPlace: true });
         playerPos.x = 0.0; playerPos.z = -6.2; playerPos.y = 0;
         prevGroundY = 0;
         bossLocked = true;
@@ -462,6 +465,7 @@
         cameraRig.setCameraFeelMode(UE5_CAMERA_MODES.LOCK_ON, { instant: true });
       } else {
         // curve：在开阔冲刺环道高速盘旋压弯 Lean（远离斜坡/台阶，完整呈现全身压弯倾斜身姿）
+        proceduralFeelSolver.setFeatureFlags({ enableTurnInPlace: true });
         bossLocked = false;
         cameraRig.releaseLockOn('zone_switch');
         playerPos.x = 1.5; playerPos.z = -9.2; playerPos.y = 0;
@@ -478,6 +482,7 @@
       if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft'].includes(ev.code)) {
         heldKeys.add(ev.code);
         manualUserActive = true;
+        proceduralFeelSolver.setFeatureFlags({ enableTurnInPlace: true });
       } else if (ev.code === 'Digit1') {
         presetStore.setPreset(FEEL_PRESET_IDS.TACTICAL_LYRA);
       } else if (ev.code === 'Digit2') {
@@ -608,9 +613,13 @@
         groundHeightSampler: sampleGymGroundHeight,
       }, dt);
 
+      // UE5 Turn-In-Place 契约：触发原地转身事件时提交新的角色朝向，rootYawOffsetRad 平滑归零仅转一次，绝不原地死循环狂转！
+      if (procOut.turnInPlaceEvent !== 'none') {
+        locomotionKernel.setState({ facingYawRad: camYawRad });
+      }
       // 将 Phase N3 四件套无痛同步到角色骨架与双腿 IK 可视化
       playerVisual.position.set(playerPos.x, playerPos.y + locOut.visualMeshOffsetY, playerPos.z);
-      playerVisual.rotation.y = locOut.facingYawRad + procOut.rootYawOffsetRad;
+      playerVisual.rotation.y = (procOut.turnInPlaceEvent !== 'none' ? camYawRad : locOut.facingYawRad) + procOut.rootYawOffsetRad;
       applyHeroProceduralFeelToRig({ hips: heroHips, pelvis: heroPelvis, spine: heroSpine }, procOut, 0.94);
 
       const syncLegVisual = (legRig, foot) => {

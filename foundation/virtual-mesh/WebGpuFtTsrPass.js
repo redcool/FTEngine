@@ -180,17 +180,18 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
       mvPx < 2.2
     );
     let rawHistYcc = rgbToYCoCg(tonemapWt(histRgb));
-    // 先由 3×3 凸包与方差盒交集裁剪，彻底消除 Catmull-Rom 负瓣振铃与斜向细边误判
-    let clampGamma = mix(1.85, 1.05, clamp(mvPx * 0.16, 0.0, 1.0));
-    let boxMin = max(minYcc, meanYcc - stdYcc * clampGamma);
-    let boxMax = min(maxYcc, meanYcc + stdYcc * clampGamma);
+    // 静态相机收敛锁（mvPx < 0.04）：略微放宽方差盒并深度阻尼 Halton 16 相亚像素亮度微抖，根治镜头静止时高光金属微像素闪烁！
+    let isStatic = 1.0 - clamp(mvPx * 25.0, 0.0, 1.0);
+    let clampGamma = mix(mix(1.85, 1.05, clamp(mvPx * 0.16, 0.0, 1.0)), 2.35, isStatic);
+    let boxMin = max(minYcc - vec3<f32>(0.012 * isStatic), meanYcc - stdYcc * clampGamma);
+    let boxMax = min(maxYcc + vec3<f32>(0.012 * isStatic), meanYcc + stdYcc * clampGamma);
     let histYcc = clipAabb(boxMin, boxMax, meanYcc, rawHistYcc);
-    // Karis 色调映射空间混合 + 静态/慢移细边反闪烁阻尼（高反差亚像素细边自动压低 alpha 至 0.032 稳如磐石！）
+    // Karis 色调映射空间混合 + 静态/慢移细边反闪烁阻尼（高反差亚像素细边自动压低 alpha 至 0.018 稳如磐石！）
     let lumaDiff = abs(yCurr.x - histYcc.x) / max(0.14, max(yCurr.x, histYcc.x));
     let staticFac = 1.0 - clamp(mvPx * 1.15, 0.0, 1.0);
-    let antiFlicker = mix(1.0, 1.0 / (1.0 + lumaDiff * 3.2), staticFac);
-    let baseAlpha = mix(0.075, 0.34, clamp(mvPx * 0.08, 0.0, 1.0));
-    let alpha = clamp(baseAlpha * antiFlicker, 0.032, 0.38);
+    let antiFlicker = mix(1.0, 1.0 / (1.0 + lumaDiff * 4.5), staticFac);
+    let baseAlpha = mix(mix(0.065, 0.34, clamp(mvPx * 0.08, 0.0, 1.0)), 0.028, isStatic);
+    let alpha = clamp(baseAlpha * antiFlicker, 0.015, 0.38);
     resolved = invTonemapWt(yCoCgToRgb(mix(histYcc, yCurr, alpha)));
   }
   textureStore(outHistTex, vec2<i32>(gid.xy), vec4<f32>(resolved, 1.0));

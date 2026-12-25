@@ -171,8 +171,11 @@
     });
 
     let t = 0;
-    function tick() {
-      t += 0.016;
+    let lastTs = performance.now();
+    function tick(now = performance.now()) {
+      const dt = Math.min(0.05, Math.max(0.0001, (now - lastTs) * 0.001));
+      lastTs = now;
+      t += dt;
       items[1].mesh.rotation.y = t * 0.45;
       items[3].mesh.rotation.y = -t * 0.45;
       items[4].mesh.rotation.y = Math.sin(t * 0.5) * 0.55;

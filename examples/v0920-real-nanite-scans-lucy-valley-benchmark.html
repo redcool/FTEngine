@@ -21,6 +21,16 @@
       font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
     }
     canvas#stage-webgpu { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+    svg#gizmo-overlay { position: fixed; inset: 0; width: 100vw; height: 100vh; display: none; pointer-events: none; z-index: 10; overflow: visible; }
+    .sec {
+      margin-top: 7px; padding: 7px 8px; border-radius: 7px;
+      background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(148, 163, 184, 0.22);
+    }
+    .sec-title {
+      font-size: 10.6px; font-weight: 700; color: #fbbf24; letter-spacing: 0.4px;
+      margin: 0 0 6px; display: flex; justify-content: space-between; align-items: center;
+    }
+    .sec-title span.sub { font-weight: 400; color: #94a3b8; font-family: ui-monospace, Consolas, monospace; font-size: 10px; }
     #hud {
       position: fixed; top: 12px; left: 12px; width: 455px; max-width: calc(100vw - 24px);
       max-height: calc(100vh - 24px); overflow-y: auto; padding: 12px 14px; border-radius: 10px;
@@ -69,6 +79,7 @@
 </head>
 <body>
   <canvas id="stage-webgpu"></canvas>
+  <svg id="gizmo-overlay" xmlns="http://www.w3.org/2000/svg"></svg>
   <div id="loading">正在加载真实外部高精度 .ftvm 扫描资产（Stanford Lucy / Dragon / Buddha / Armadillo + Poly Haven 68万面摄影测量悬崖）…</div>
   <script>
     if (location.protocol === 'file:') {
@@ -112,20 +123,22 @@
       <div class="ctrl-row">
         <label for="sel-mode">观察/排障视效</label>
         <select id="sel-mode">
-          <option value="lit" selected>0 · Lit FT_PBR 写实材质（真 CC0 摄影测量 8 层贴图）</option>
-          <option value="material">1 · 🎨 材质 ID 分色（0~7 对应 3 套 Texture2DArray 同层序号）</option>
+          <option value="lit" selected>0 · Lit FT_PBR 写实材质（真 CC0 摄影测量贴图）</option>
+          <option value="meshlet">1 · 128-Tri Cluster 簇着色</option>
+          <option value="lod">2 · 微 LOD 层级热力图</option>
+          <option value="normals">3 · 世界法线（最终扰动后 World Normal）</option>
+          <option value="csm">4 · 3-Cascade CSM 阴影级联</option>
+          <option value="uv">5 · PBR 排障：UV 棋盘格与接缝拉伸</option>
+          <option value="hybrid">6 · HW(绿) / SW软光栅(洋红) / 远牌(青) 混合热力</option>
+          <option value="material">7 · 🎨 材质 ID 分色（0~10 对应 3 套 Texture2DArray 同层）</option>
           <option value="albedo">8 · PBR 通道：Albedo 漫反射底色</option>
           <option value="normal_map">9 · PBR 通道：Normal Map 切线法线贴图</option>
           <option value="metallic">10 · PBR 通道：Metallic 金属度（黑0→白1）</option>
           <option value="roughness">11 · PBR 通道：Roughness 粗糙度（黑镜面→白粗糙）</option>
           <option value="occlusion">12 · PBR 通道：Occlusion 环境光遮蔽 AO</option>
           <option value="vertex_color">13 · PBR 通道：Vertex Color0 顶点色</option>
-          <option value="uv">5 · PBR 排障：UV 棋盘格与接缝拉伸</option>
-          <option value="normals">6 · 世界法线（最终扰动后 World Normal）</option>
-          <option value="lod">2 · 微 LOD 层级热力图</option>
-          <option value="meshlet">3 · 128-Tri Cluster 簇着色</option>
-          <option value="hybrid">4 · HW(绿) / SW软光栅(洋红) / 远牌(青) 混合热力</option>
-          <option value="csm">7 · 3-Cascade CSM 阴影级联</option>
+          <option value="ss_shadow">14 · 屏幕阴影图（CSM/PCSS+接触影合流 + 青色半影）</option>
+          <option value="contact_shadow">15 · AO 屏幕接触阴影（4-Step Contact Shadow）</option>
         </select>
       </div>
       <div class="ctrl-row">
@@ -135,16 +148,6 @@
           <option value="1080p">1080p（1920 × 1080）</option>
           <option value="1440p">1440p / 2K（2560 × 1440）</option>
           <option value="2160p">2160p / 4K（3840 × 2160）</option>
-        </select>
-      </div>
-      <div class="ctrl-row">
-        <label for="sel-tsr">抗锯齿 / 超分</label>
-        <select id="sel-tsr">
-          <option value="native_halfpx" selected>Native 100% + Half-Pixel 线性AA（默认·近0开销）</option>
-          <option value="native_box">Native 100% + 纯 4-Tap 半像素 Blit AA</option>
-          <option value="native_raw">Native 100%（无 AA · 原始锐利）</option>
-          <option value="quality">FT-TSR Quality 67%</option>
-          <option value="performance">FT-TSR Performance 50%</option>
         </select>
       </div>
       <div class="ctrl-row">
@@ -161,22 +164,83 @@
         <div class="stat"><span class="k">页池常驻 / 流式状态</span><span class="v" id="st-pool">-</span></div>
       </div>
 
-      <div class="btns">
-        <button id="btn-cam-eye" class="active">眼平漫游</button>
-        <button id="btn-cam-close">微距细节 3m</button>
-        <button id="btn-cam-high">450m 俯瞰</button>
-        <button id="btn-gtao" class="active">GTAO+接触影: 开</button>
-        <button id="btn-skin" class="active">骨骼蒙皮: 开</button>
-        <button id="btn-lights">动态光源: 关</button>
-        <button id="btn-water">水体折射: 关</button>
-        <button id="btn-spawn">+ 动态刷怪</button>
-        <button id="btn-despawn">清空动态</button>
-        <button id="btn-fg">FrameGen ×2: 关</button>
-        <button id="btn-hiz" class="active">Hi-Z: 开</button>
-        <button id="btn-orbit">暂停巡航</button>
+      <!-- 1. 阴影区 -->
+      <div class="sec">
+        <div class="sec-title"><span>🌑 阴影区（CSM / PCSS / 接触影 / 屏幕阴影图）</span></div>
+        <div class="ctrl-row">
+          <label for="sel-shadow">主阴影滤波</label>
+          <select id="sel-shadow">
+            <option value="pcss_fast3" selected>PCSS 方案A（3/4-Tap 对称稳定 + H/V 连续双边）</option>
+            <option value="pcss">PCSS 8-Tap（Min-Mip + 固定对称泊松）</option>
+            <option value="power3">Power 左上角 3-Tap（锐利省算力）</option>
+            <option value="power5">Power 十字 5-Tap</option>
+            <option value="pcf9">PCF 9-Tap 旋转泊松</option>
+            <option value="hard">Hard 1-Tap 硬阴影</option>
+            <option value="off">关闭主阴影（仅保留接触影）</option>
+          </select>
+        </div>
+        <div class="ctrl-row">
+          <label for="rng-pcss">PCSS 柔度=<span id="lbl-pcss">1.2</span>×</label>
+          <input id="rng-pcss" type="range" min="0.4" max="2.6" step="0.1" value="1.2" />
+        </div>
+        <div class="btns" style="margin-top:3px;">
+          <button id="btn-gtao" class="active">GTAO+接触影: 开</button>
+          <button id="btn-ss-shadow" class="active">屏幕阴影图: 开</button>
+          <button id="btn-ss-half">阴影半分辨: 关</button>
+        </div>
       </div>
-      <div class="note" id="st-pick" style="background:rgba(16,185,129,0.12);border-color:rgba(16,185,129,0.4);color:#a7f3d0;">
-        GPU VisBuffer 1像素拾取：双击画布任意物体（或按住 Alt+左键点击）直接 0 射线读回实例/簇/三角与世界坐标！动态池：0/512
+
+      <!-- 2. 光源区 -->
+      <div class="sec">
+        <div class="sec-title"><span>💡 光源区（8×8 Tile 动态点光/聚光 + 3D Gizmo 拖拽旋转）</span><span class="sub" id="st-lights">0 盏</span></div>
+        <div class="btns" style="margin-top:0;">
+          <button id="btn-lights">动态光源: 关</button>
+          <button id="btn-light-gizmo" class="active">光源Gizmo: 开</button>
+          <button id="btn-add-point">+ 随机点光</button>
+          <button id="btn-add-spot">+ 随机聚光</button>
+          <button id="btn-clear-lights">清空光源</button>
+        </div>
+      </div>
+
+      <!-- 4. 蒙皮 / 5. 水体 / 6. 怪 -->
+      <div class="sec">
+        <div class="sec-title"><span>🧍 蒙皮 · 🌊 水体 · 👾 动态刷怪</span><span class="sub" id="st-dyn">池 0/512</span></div>
+        <div class="btns" style="margin-top:0;">
+          <button id="btn-skin" class="active">骨骼蒙皮: 开</button>
+          <button id="btn-water">水体折射: 关</button>
+          <button id="btn-spawn">+ 动态刷怪</button>
+          <button id="btn-despawn">清空动态</button>
+        </div>
+      </div>
+
+      <!-- 7. 相机模式 -->
+      <div class="sec">
+        <div class="sec-title"><span>🎥 相机模式（WASD 自由穿模飞控 + 预设视角）</span></div>
+        <div class="btns" style="margin-top:0;">
+          <button id="btn-cam-eye" class="active">眼平漫游</button>
+          <button id="btn-cam-close">微距细节 3m</button>
+          <button id="btn-cam-high">450m 俯瞰</button>
+          <button id="btn-orbit">暂停巡航</button>
+        </div>
+      </div>
+
+      <!-- 8. 帧生成 / 超分 / 剔除 -->
+      <div class="sec">
+        <div class="sec-title"><span>⚡ 帧生成 / 超分 / 抗锯齿 / 剔除</span></div>
+        <div class="ctrl-row">
+          <label for="sel-tsr">抗锯齿/超分</label>
+          <select id="sel-tsr">
+            <option value="native_halfpx" selected>Native 100% + Half-Pixel 线性AA（默认·近0开销）</option>
+            <option value="native_box">Native 100% + 纯 4-Tap 半像素 Blit AA</option>
+            <option value="native_raw">Native 100%（无 AA · 原始锐利）</option>
+            <option value="quality">FT-TSR Quality 67%</option>
+            <option value="performance">FT-TSR Performance 50%</option>
+          </select>
+        </div>
+        <div class="btns" style="margin-top:3px;">
+          <button id="btn-fg">FrameGen ×2: 关</button>
+          <button id="btn-hiz" class="active">Hi-Z: 开</button>
+        </div>
       </div>
 
       <div class="note" id="mat-legend" style="display:none;background:rgba(15,23,42,0.94);border-color:rgba(96,165,250,0.5);color:#e2e8f0;">
@@ -197,17 +261,19 @@
       </div>
 
       <div class="note" id="st-note">
-        飞控操作：鼠标左/右键拖拽 = 原地本地转向（非环绕）· WASD 沿视线自由穿模飞行 · EQ 升降 · Shift 加速 / Alt 微速 · 滚轮沿视线推进（拖拽中滚轮调速）。
+        View 飞控操作：左/右键拖拽=原地转向 · Alt+左键=绕焦点环绕 · 中键=平移 · WASD/EQ 自由穿模飞行 · F 聚焦选中物体 · 1/2/3 移动/旋转/缩放 · L 切世界/本地轴。
       </div>
     </div>
   </div>
 
   <script type="module">
     import * as THREE from 'three';
-    import { createWebGpuVirtualMeshRenderer, computeDistanceLodAnimRow, DEFAULT_FT_PBR_MATERIALS } from '@ft/common/virtual-mesh/index.js';
+    import { createWebGpuVirtualMeshRenderer, computeDistanceLodAnimRow, parseFtvmAnimClipBuffer, DEFAULT_FT_PBR_MATERIALS } from '@ft/common/virtual-mesh/index.js';
     import { createWebGpuHiZPyramid } from '@ft/common/gpu-hiz/index.js';
     import { createFlyCameraController } from '../world/camera/FlyCameraController.js';
     import { createOneSecondFpsMeter } from '../profiler/OneSecondFpsMeter.js';
+    import { createWebGpuGizmo2dOverlay, GIZMO_MODES, GIZMO_SPACES, directionToEulerDeg, eulerDegToDirection } from '../editor/WebGpuGizmo2dOverlay.js';
+    import { createFtGizmoToolbarWidget } from '../editor/FtGizmoToolbarWidget.js';
 
     const params = new URLSearchParams(location.search);
     const ASSET_CATALOG = [
@@ -561,12 +627,17 @@
     // 预拉取全部真实扫描 .ftvm + 8 套 CC0 Poly Haven 1K PBR 贴图数组（仅加载一次）
     const ftvmCache = new Array(ASSET_CATALOG.length);
     let realPbrTextures = null;
+    let jackieAnimClip = null;
     await Promise.all([
       ...ASSET_CATALOG.map(async (item, idx) => {
         const resp = await fetch(item.url);
         if (!resp.ok) throw new Error(`拉取 ${item.url} 失败: HTTP ${resp.status}`);
         ftvmCache[idx] = new Uint8Array(await resp.arrayBuffer());
       }),
+      fetch('/tmp/external-nanite-benchmarks/ftvm/mixamo_jackie.ftan')
+        .then(async (r) => (r.ok ? parseFtvmAnimClipBuffer(new Uint8Array(await r.arrayBuffer())) : null))
+        .then((clip) => { jackieAnimClip = clip; })
+        .catch(() => { jackieAnimClip = null; }),
       loadRealPolyHavenPbrTextures(1024).then((tex) => { realPbrTextures = tex; }),
     ]);
     loadingEl.style.display = 'none';
@@ -599,8 +670,14 @@
     let frameGenOn = params.get('fg') === '1';
     let hiZOn = params.get('hiz') !== '0';
     let gtaoOn = params.get('gtao') !== '0';
+    let curShadowFilter = params.get('shadow') || 'pcss_fast3';
+    let ssShadowOn = params.get('ssShadow') !== '0';
+    let ssShadowHalf = params.get('ssHalf') === '1';
+    let curPcssSoft = Number(params.get('softness') || 1.2);
     let skinAnimOn = params.get('skin') !== '0';
     let lightsOn = params.get('lights') === '1';
+    let showLightGizmos = true;
+    let activeLights = [];
     let waterOn = params.get('water') === '1';
     let autoOrbit = params.get('orbit') !== '0';
     let curErrPx = Number(params.get('tau') || 1.0);
@@ -647,6 +724,9 @@
     $('sel-scene').value = curSceneKey;
     $('sel-scale').value = curScaleKey;
     $('sel-mode').value = curMode;
+    $('sel-shadow').value = curShadowFilter;
+    $('rng-pcss').value = String(curPcssSoft);
+    $('lbl-pcss').textContent = curPcssSoft.toFixed(1);
     $('sel-tsr').value = curTsrUi;
     $('rng-err').value = String(curErrPx);
     $('lbl-err').textContent = curErrPx.toFixed(1);
@@ -681,6 +761,7 @@
       loadingEl.textContent = `正在挂载真实扫描场景 [${curSceneKey}] · 目标规模 ${curScaleKey.toUpperCase()} …`;
       vmRenderer?.dispose();
       vmRenderer = null;
+      activeLights = [];
 
       const built = buildSceneInstances(curSceneKey);
       activeUniqueTris = built.uniqueTris;
@@ -713,14 +794,19 @@
         createHiZPyramid: createWebGpuHiZPyramid,
         enableHiZ: hiZOn,
         enableGtao: gtaoOn,
-        dynamicLights: lightsOn ? buildSceneDynamicLights(curSceneKey, 0) : [],
+        dynamicLights: lightsOn ? activeLights : [],
         waterConfig: getSceneWaterConfig(curSceneKey),
         enableCsm: true,
         csmTimeSlicing: true,
-        csmSplits: isJackieScene ? [18, 64, 240] : [52, 165, 440],
-        shadowFilterMode: 'power3',
-        csmShadowMapSize: 1024,
-        sunDirection: isOriginalCanyon ? [0.76, 0.36, 0.54] : [0.56, 0.68, 0.42],
+        csmSplits: isJackieScene ? [12, 48, 200] : [52, 165, 440],
+        shadowFilterMode: curShadowFilter,
+        enableScreenSpaceShadow: ssShadowOn,
+        ssShadowHalfRes: ssShadowHalf,
+        pcssSoftness: curPcssSoft,
+        csmShadowMapSize: isJackieScene ? 2048 : 1024,
+        maxSkinBones: 128,
+        maxSkinFrames: Math.max(128, (jackieAnimClip?.frameCount || 60) + 4),
+        sunDirection: isOriginalCanyon ? [0.76, 0.36, 0.54] : (isJackieScene ? [0.64, 0.52, 0.56] : [0.56, 0.68, 0.42]),
         sunIntensity: isOriginalCanyon ? 3.5 : 3.1,
         sunColor: isOriginalCanyon ? [1.0, 0.86, 0.68] : [1.0, 0.94, 0.84],
         fogDensity: isOriginalCanyon ? 0.0011 : 0.00045,
@@ -736,6 +822,14 @@
         return;
       }
       vmRenderer = res;
+      if (jackieAnimClip) {
+        vmRenderer.uploadFromAnimTextureClip({
+          startRow: 1,
+          frameCount: jackieAnimClip.frameCount,
+          matricesPerFrame: jackieAnimClip.matricesPerFrame,
+          mat4Data: jackieAnimClip.mat4Data,
+        });
+      }
       if (isOriginalCanyon) vmRenderer.setShCoeffs9(CANYON_BOUNCE_SH9);
       vmRenderer.setViewMode(curMode);
       resetFpsWindow();
@@ -751,6 +845,10 @@
         flyCam.setFromOrbit([0, 8, -32], 42, 0.12, 0.16);
       }
       flyCam.setAutoOrbit(autoOrbit);
+      if (lightsOn && activeLights.length === 0) activeLights = buildSceneDynamicLights(curSceneKey, 0);
+      vmRenderer.setDynamicLights(lightsOn ? activeLights : []);
+      if (typeof syncLightsHudCount === 'function') syncLightsHudCount();
+      if (typeof clearSelection === 'function') clearSelection();
       loadingEl.style.display = 'none';
     }
 
@@ -797,6 +895,27 @@
       resetFpsWindow();
     });
     $('rng-err').addEventListener('input', (e) => { curErrPx = Number(e.target.value); $('lbl-err').textContent = curErrPx.toFixed(1); vmRenderer?.setErrorThresholdPx(curErrPx); });
+    $('sel-shadow').addEventListener('change', (e) => { curShadowFilter = e.target.value; vmRenderer?.setShadowFilterMode(curShadowFilter); resetFpsWindow(); });
+    $('rng-pcss').addEventListener('input', (e) => { curPcssSoft = Number(e.target.value); $('lbl-pcss').textContent = curPcssSoft.toFixed(1); vmRenderer?.setPcssSoftness(curPcssSoft); });
+    const syncSsShadowUi = () => {
+      $('btn-ss-shadow').classList.toggle('active', ssShadowOn);
+      $('btn-ss-shadow').textContent = `屏幕阴影图: ${ssShadowOn ? '开' : '关'}`;
+      $('btn-ss-half').classList.toggle('active', ssShadowHalf);
+      $('btn-ss-half').textContent = `阴影半分辨: ${ssShadowHalf ? '开' : '关'}`;
+    };
+    syncSsShadowUi();
+    $('btn-ss-shadow').addEventListener('click', () => {
+      ssShadowOn = !ssShadowOn;
+      vmRenderer?.setScreenSpaceShadowEnabled(ssShadowOn);
+      syncSsShadowUi();
+      resetFpsWindow();
+    });
+    $('btn-ss-half').addEventListener('click', () => {
+      ssShadowHalf = !ssShadowHalf;
+      vmRenderer?.setScreenSpaceShadowHalfRes(ssShadowHalf);
+      syncSsShadowUi();
+      resetFpsWindow();
+    });
     $('btn-collapse').addEventListener('click', () => {
       $('hud').classList.toggle('collapsed');
       $('btn-collapse').textContent = $('hud').classList.contains('collapsed') ? '展开' : '收起';
@@ -818,29 +937,195 @@
       $('btn-skin').classList.toggle('active', skinAnimOn);
       $('btn-skin').textContent = `骨骼蒙皮: ${skinAnimOn ? '开' : '关'}`;
     });
-    const syncLightsUi = () => {
+    const RANDOM_LIGHT_PALETTE = [
+      [1.0, 0.42, 0.14], [0.16, 0.78, 1.0], [0.98, 0.25, 0.78],
+      [0.24, 0.96, 0.48], [1.0, 0.84, 0.22], [0.64, 0.38, 1.0],
+    ];
+    let lightRandSeed = 20261225;
+    const nextLightRand = () => { lightRandSeed = (lightRandSeed * 1664525 + 1013904223) | 0; return (lightRandSeed >>> 0) / 4294967296; };
+
+    function syncLightsHudCount() {
+      $('st-lights').textContent = `${lightsOn ? activeLights.length : 0} 盏${activeLights.length ? ` (总${activeLights.length})` : ''}`;
       $('btn-lights').classList.toggle('active', lightsOn);
       $('btn-lights').textContent = `动态光源: ${lightsOn ? '开' : '关'}`;
-      vmRenderer?.setDynamicLights(lightsOn ? buildSceneDynamicLights(curSceneKey, skinAnimTime) : []);
+      $('btn-light-gizmo').classList.toggle('active', showLightGizmos);
+      $('btn-light-gizmo').textContent = `光源Gizmo: ${showLightGizmos ? '开' : '关'}`;
+    }
+    function pushLightsToGpu() {
+      vmRenderer?.setDynamicLights(lightsOn ? activeLights : []);
+      syncLightsHudCount();
+    }
+    const syncLightsUi = () => {
+      if (lightsOn && activeLights.length === 0) activeLights = buildSceneDynamicLights(curSceneKey, 0);
+      pushLightsToGpu();
     };
     const syncWaterUi = () => {
       $('btn-water').classList.toggle('active', waterOn);
       $('btn-water').textContent = `水体折射: ${waterOn ? '开' : '关'}`;
       vmRenderer?.setWaterConfig(getSceneWaterConfig(curSceneKey));
     };
-    $('btn-lights').classList.toggle('active', lightsOn);
-    $('btn-lights').textContent = `动态光源: ${lightsOn ? '开' : '关'}`;
+    syncLightsHudCount();
     $('btn-lights').addEventListener('click', () => { lightsOn = !lightsOn; syncLightsUi(); });
+    $('btn-light-gizmo').addEventListener('click', () => { showLightGizmos = !showLightGizmos; syncLightsHudCount(); });
     $('btn-water').classList.toggle('active', waterOn);
     $('btn-water').textContent = `水体折射: ${waterOn ? '开' : '关'}`;
     $('btn-water').addEventListener('click', () => { waterOn = !waterOn; syncWaterUi(); });
 
     const dynSpawnedSlots = [];
-    const updatePickBanner = (text) => {
+    let gizmoToolbar = null;
+    const updatePickBanner = (text, active = true) => {
       const dp = vmRenderer?.getDynamicPoolStats?.();
-      const tail = dp ? ` ｜ 动态池：${dp.activeCount}/${dp.capacity}` : '';
-      $('st-pick').textContent = `${text}${tail}`;
+      $('st-dyn').textContent = dp ? `池 ${dp.activeCount}/${dp.capacity}` : '池 0/512';
+      gizmoToolbar?.setStatus(text, active);
     };
+
+    const RAD_TO_DEG = 180 / Math.PI;
+    const DEG_TO_RAD = Math.PI / 180;
+
+    const gizmoOverlay = createWebGpuGizmo2dOverlay({
+      overlayElement: $('gizmo-overlay'),
+      eventTarget: gpuCanvas,
+      camera,
+      getLights: () => (lightsOn ? activeLights : []),
+      getShowLightGizmos: () => lightsOn && showLightGizmos,
+      onModeChange: () => gizmoToolbar?.syncFromOverlay(),
+      onSpaceChange: () => gizmoToolbar?.syncFromOverlay(),
+      onSelectLight: (idx) => selectLightByIndex(idx),
+      onPickMesh: (u, v) => runPickAtNormalizedUv(u, v),
+      onTransformChange: (sel, next) => {
+        if (!sel) return;
+        if (sel.kind === 'light') {
+          const L = activeLights[sel.id];
+          if (!L) return;
+          L.x = next.position[0]; L.y = next.position[1]; L.z = next.position[2];
+          if (L.type === 'spot') {
+            L.direction = eulerDegToDirection(next.rotationDeg);
+          }
+          const avgScale = Math.max(0.15, (next.scale[0] + next.scale[1] + next.scale[2]) / 3);
+          L.radius = Math.max(2.0, Math.min(120.0, (sel.baseRadius || 16) * avgScale));
+          pushLightsToGpu();
+          updatePickBanner(`💡 光源 #${sel.id} (${L.x.toFixed(1)},${L.y.toFixed(1)},${L.z.toFixed(1)}) R=${L.radius.toFixed(1)}m`);
+        } else if (sel.kind === 'mesh') {
+          vmRenderer?.updateAnyInstanceTransform(sel.id, {
+            position: next.position,
+            rotation: next.rotationDeg.map((d) => d * DEG_TO_RAD),
+            scale: next.scale,
+          });
+          updatePickBanner(`🎯 实例 #${sel.id} (${next.position.map((v) => v.toFixed(1)).join(',')}) 缩(${next.scale.map((v) => v.toFixed(2)).join(',')})`);
+        }
+      },
+    });
+    // 独立右上角单行通用 Gizmos 工具条控件（任意 FTEditor 界面 1 行即插即用）
+    gizmoToolbar = createFtGizmoToolbarWidget({
+      container: document.body,
+      windowObj: window,
+      gizmoOverlay,
+      onFocus: () => focusSelectedTarget(),
+      onClear: () => clearSelection(),
+    });
+
+    function clearSelection() {
+      gizmoOverlay.setSelection(null);
+      updatePickBanner('点选物体或光源', false);
+    }
+
+    function selectLightByIndex(idx) {
+      const L = activeLights[idx];
+      if (!L) return false;
+      const rotDeg = L.type === 'spot' ? directionToEulerDeg(L.direction || [0, -1, 0]) : [0, 0, 0];
+      gizmoOverlay.setSelection({
+        kind: 'light', id: idx,
+        label: L.type === 'spot' ? `聚光 S${idx}` : `点光 P${idx}`,
+        position: [L.x, L.y, L.z],
+        rotationDeg: rotDeg,
+        scale: [1, 1, 1],
+        baseRadius: Math.max(2.0, Number(L.radius) || 16),
+        canScale: true,
+      });
+      updatePickBanner(`💡 已选中光源 #${idx} [${L.type === 'spot' ? '聚光灯 · 可移/旋/缩放半径' : '点光 · 可移/缩放半径'}] 坐标(${L.x.toFixed(1)}, ${L.y.toFixed(1)}, ${L.z.toFixed(1)}) · 按 F 聚焦`);
+      return true;
+    }
+
+    function focusSelectedTarget(durationSec = 0.28) {
+      const sel = gizmoOverlay.getSelection();
+      if (!sel) {
+        updatePickBanner('请先左键点选一个物体或光源，再按 F 聚焦！');
+        return false;
+      }
+      autoOrbit = false;
+      flyCam.setAutoOrbit(false);
+      $('btn-orbit').textContent = '恢复巡航';
+      if (sel.kind === 'light') {
+        const L = activeLights[sel.id];
+        const dist = Math.max(5.5, Math.min(20.0, (L?.radius || 16) * 0.45));
+        flyCam.focusTarget(sel.position, dist, { durationSec });
+        updatePickBanner(`🎯 已聚焦光源 #${sel.id}（距离 ${dist.toFixed(1)}m · Alt+左键可绕焦点环绕）`);
+        return true;
+      }
+      const maxSc = Math.max(Math.abs(sel.scale?.[0] || 1), Math.abs(sel.scale?.[1] || 1), Math.abs(sel.scale?.[2] || 1));
+      const isJackie = curSceneKey === 'jackie_showcase' && sel.meshId === activeSkinnedMeshIdx;
+      const centerY = sel.position[1] + (isJackie ? 0.85 * Math.abs(sel.scale?.[1] || 1) : 0.45 * Math.abs(sel.scale?.[1] || 1));
+      const dist = isJackie ? Math.max(4.2, Math.min(18, maxSc * 2.5)) : Math.max(5.5, Math.min(48, maxSc * 5.2));
+      flyCam.focusTarget([sel.position[0], centerY, sel.position[2]], dist, { durationSec });
+      updatePickBanner(`🎯 已聚焦 ${sel.label}（距离 ${dist.toFixed(1)}m · Alt+左键可绕焦点环绕）`);
+      return true;
+    }
+
+    function selectInstanceById(instanceId, pickInfo = null) {
+      const tr = vmRenderer?.getInstanceTransform?.(instanceId);
+      if (!tr) return false;
+      gizmoOverlay.setSelection({
+        kind: 'mesh', id: tr.instanceId, meshId: tr.meshId,
+        label: `物体 #${tr.instanceId} (m${tr.meshId})`,
+        position: [...tr.position],
+        rotationDeg: tr.rotation.map((r) => r * RAD_TO_DEG),
+        scale: [...tr.scale],
+        canScale: true,
+      });
+      const extra = pickInfo ? ` · clu=#${pickInfo.clusterId} tri=#${pickInfo.triId} [${pickInfo.isSw ? 'SW' : 'HW'}]` : '';
+      updatePickBanner(`🎯 已选中实例 #${tr.instanceId} (mesh=${tr.meshId} mat=${tr.materialId}${extra}) · 1移/2旋/3缩 · 按 F 聚焦`);
+      return true;
+    }
+
+    function addRandomDynamicLight(type = 'point') {
+      lightsOn = true;
+      showLightGizmos = true;
+      const dist = curSceneKey === 'jackie_showcase' ? (4.5 + nextLightRand() * 4.0) : (10 + nextLightRand() * 18);
+      const rightX = -camFwdArr[2], rightZ = camFwdArr[0];
+      const rl = Math.hypot(rightX, rightZ) || 1;
+      const spread = (nextLightRand() - 0.5) * (curSceneKey === 'jackie_showcase' ? 6.0 : 18.0);
+      const lx = camPosArr[0] + camFwdArr[0] * dist + (rightX / rl) * spread;
+      const lz = camPosArr[2] + camFwdArr[2] * dist + (rightZ / rl) * spread;
+      const ly = Math.max(1.8, (curSceneKey === 'jackie_showcase' ? 2.2 : 4.0) + nextLightRand() * (curSceneKey === 'jackie_showcase' ? 2.4 : 6.0));
+      const color = RANDOM_LIGHT_PALETTE[Math.floor(nextLightRand() * RANDOM_LIGHT_PALETTE.length)];
+      const L = type === 'spot'
+        ? {
+          type: 'spot', x: lx, y: ly + 1.5, z: lz,
+          radius: curSceneKey === 'jackie_showcase' ? 18 : 38,
+          color: [...color], intensity: 9.5,
+          direction: [(nextLightRand() - 0.5) * 0.45, -1.0, (nextLightRand() - 0.5) * 0.45],
+          coneAngle: 0.52,
+        }
+        : {
+          type: 'point', x: lx, y: ly, z: lz,
+          radius: curSceneKey === 'jackie_showcase' ? 14 : 30,
+          color: [...color], intensity: 8.5,
+        };
+      activeLights.push(L);
+      pushLightsToGpu();
+      const idx = activeLights.length - 1;
+      selectLightByIndex(idx);
+      return idx;
+    }
+
+    $('btn-add-point').addEventListener('click', () => addRandomDynamicLight('point'));
+    $('btn-add-spot').addEventListener('click', () => addRandomDynamicLight('spot'));
+    $('btn-clear-lights').addEventListener('click', () => {
+      activeLights = [];
+      if (gizmoOverlay.getSelection()?.kind === 'light') clearSelection();
+      pushLightsToGpu();
+    });
+
     const spawnDynamicHeroAtFront = () => {
       if (!vmRenderer) return -1;
       const dist = curSceneKey === 'jackie_showcase' ? 6.5 : 18.0;
@@ -859,7 +1144,7 @@
       });
       if (slot >= 0) {
         dynSpawnedSlots.push(slot);
-        updatePickBanner(`动态生成成功：slot=#${slot} (userId=${9000 + dynSpawnedSlots.length}) · 零管线重建`);
+        selectInstanceById(slot);
       }
       return slot;
     };
@@ -867,23 +1152,21 @@
     $('btn-despawn').addEventListener('click', () => {
       const n = vmRenderer?.clearDynamicInstances?.() || 0;
       dynSpawnedSlots.length = 0;
+      if (gizmoOverlay.getSelection()?.kind === 'mesh') clearSelection();
       updatePickBanner(`已清空 ${n} 个动态实例（GPU 1周期跳过，0 重建）`);
     });
-    const runPickAtClient = async (clientX, clientY) => {
+    const runPickAtNormalizedUv = async (u, v) => {
       if (!vmRenderer) return null;
-      const rect = gpuCanvas.getBoundingClientRect();
-      const u = (clientX - rect.left) / Math.max(1, rect.width);
-      const v = (clientY - rect.top) / Math.max(1, rect.height);
       const res = await vmRenderer.pickAtNormalizedUv(u, v);
       if (res?.hit) {
-        updatePickBanner(`🎯 GPU命中: inst=#${res.instanceId} (uid=${res.userId}) · mesh=${res.meshId} mat=${res.materialId} · clu=#${res.clusterId} tri=#${res.triId} [${res.isSw ? 'SW软光栅' : 'HW硬光栅'}] · 坐标(${res.worldPos.join(', ')})`);
+        if (!selectInstanceById(res.instanceId, res)) {
+          updatePickBanner(`🎯 GPU命中外圈程序实例 #${res.instanceId} · 坐标(${res.worldPos.join(', ')})`);
+        }
       } else {
-        updatePickBanner('未命中几何体（天空/远景）');
+        clearSelection();
       }
       return res;
     };
-    gpuCanvas.addEventListener('dblclick', (ev) => { runPickAtClient(ev.clientX, ev.clientY); });
-    gpuCanvas.addEventListener('pointerdown', (ev) => { if (ev.altKey && ev.button === 0) runPickAtClient(ev.clientX, ev.clientY); });
     $('btn-fg').addEventListener('click', () => {
       frameGenOn = !frameGenOn;
       vmRenderer?.setFrameGenEnabled(frameGenOn);
@@ -952,7 +1235,9 @@
         const dt = Math.min(0.02, Math.max(0.0001, (now - prevT) * 0.001));
         prevT = now;
         skinAnimTime += dt;
-        const tick = Math.floor(skinAnimTime * 30);
+        const clipFps = jackieAnimClip?.fps || 30;
+        const clipFrames = jackieAnimClip?.frameCount || 60;
+        const tick = Math.floor(skinAnimTime * clipFps);
         if (tick !== lastSkinFrameTick) {
           lastSkinFrameTick = tick;
           if (skinAnimOn && activeSkinnedMeshIdx >= 0) {
@@ -960,10 +1245,10 @@
               if (meshId !== activeSkinnedMeshIdx) return -1;
               const it = activeExplicitInsts[idx];
               const d = it ? Math.hypot((it.x ?? 0) - camPosArr[0], (it.y ?? 0) - camPosArr[1], (it.z ?? 0) - camPosArr[2]) : 0;
-              return computeDistanceLodAnimRow(skinAnimTime, d, idx * 7, 60, 30);
+              return computeDistanceLodAnimRow(skinAnimTime, d, idx * 7, clipFrames, clipFps);
             });
           }
-          if (lightsOn) vmRenderer.setDynamicLights(buildSceneDynamicLights(curSceneKey, skinAnimTime));
+          if (lightsOn && activeLights.length > 0) vmRenderer.setDynamicLights(activeLights);
         }
         applyCamera(dt);
         const projScale = (gpuCanvas.height * 0.5) / Math.tan((camera.fov * Math.PI) / 360);
@@ -986,6 +1271,7 @@
           vmRenderer.presentLastFrameToBackbuffer();
           lastPresentTs = now;
         }
+        gizmoOverlay.render();
         const st = vmRenderer.getStats();
         const elapsed = now - winStart;
         if (elapsed >= 1000) {
@@ -1056,6 +1342,23 @@
         $('btn-gtao').classList.toggle('active', gtaoOn);
         $('btn-gtao').textContent = `GTAO+接触影: ${gtaoOn ? '开' : '关'}`;
       },
+      setShadowFilterMode(m) {
+        curShadowFilter = m; $('sel-shadow').value = m;
+        vmRenderer?.setShadowFilterMode(m); resetFpsWindow();
+      },
+      setScreenSpaceShadowEnabled(v) {
+        ssShadowOn = Boolean(v); vmRenderer?.setScreenSpaceShadowEnabled(ssShadowOn);
+        syncSsShadowUi(); resetFpsWindow();
+      },
+      setScreenSpaceShadowHalfRes(v) {
+        ssShadowHalf = Boolean(v); vmRenderer?.setScreenSpaceShadowHalfRes(ssShadowHalf);
+        syncSsShadowUi(); resetFpsWindow();
+      },
+      setPcssSoftness(v) {
+        curPcssSoft = Number(v) || 1.2;
+        $('rng-pcss').value = String(curPcssSoft); $('lbl-pcss').textContent = curPcssSoft.toFixed(1);
+        vmRenderer?.setPcssSoftness(curPcssSoft);
+      },
       setSkinAnimEnabled(v) {
         skinAnimOn = Boolean(v); lastSkinFrameTick = -1;
         if (!skinAnimOn && activeSkinnedMeshIdx >= 0) vmRenderer?.updateExplicitAnimRows(-1);
@@ -1067,6 +1370,17 @@
         if (activeSkinnedMeshIdx >= 0) vmRenderer?.updateExplicitAnimRows((idx, meshId) => (meshId === activeSkinnedMeshIdx ? row : -1));
       },
       setLightsEnabled(v) { lightsOn = Boolean(v); syncLightsUi(); },
+      addRandomPointLight: () => addRandomDynamicLight('point'),
+      addRandomSpotLight: () => addRandomDynamicLight('spot'),
+      clearLights: () => { activeLights = []; if (gizmoOverlay.getSelection()?.kind === 'light') clearSelection(); pushLightsToGpu(); },
+      selectLight: selectLightByIndex,
+      selectInstance: selectInstanceById,
+      setGizmoMode: (m) => gizmoOverlay.setMode(m),
+      setGizmoSpace: (s) => gizmoOverlay.setSpace(s),
+      focusSelected: (dur = 0.28) => focusSelectedTarget(dur),
+      getSelected: () => gizmoOverlay.getSelection(),
+      getCameraState: () => flyCam.getState(),
+      getLightCount: () => activeLights.length,
       setWaterEnabled(v) { waterOn = Boolean(v); syncWaterUi(); },
       spawnDynamicAtFront: spawnDynamicHeroAtFront,
       clearDynamic: () => { dynSpawnedSlots.length = 0; return vmRenderer?.clearDynamicInstances?.() || 0; },

@@ -255,7 +255,9 @@ test('PhaseI4-4: 跨仓只读 WebBundlePackager + ReleaseBundleAuditor 实证 FT
         walk(full);
       } else if (ent.isFile()) {
         const rel = path.relative(ENGINE_ROOT, full).replace(/\\/g, '/');
-        if (forbiddenBinExt.test(ent.name)) binHits.push(rel);
+        // 允许 docs/ 下存放自拍 README 展示截图（发布包 0 KB 剥离），运行期目录依然严禁任何二进制/商业资产/字体入仓
+        const isDocShowcaseImg = rel.startsWith('docs/') && /\.(png|jpg|jpeg|webp)$/i.test(ent.name);
+        if (forbiddenBinExt.test(ent.name) && !isDocShowcaseImg) binHits.push(rel);
         if (ent.name.endsWith('.js') && !rel.startsWith('tests/')) {
           const src = fs.readFileSync(full, 'utf8');
           const wgslAudit = auditJsOfflineWgslReferences(ENGINE_ROOT, rel, src);
