@@ -4,12 +4,16 @@
 //   - 多角度曲面/机甲金属/斜坡反射备选：使用本独立 Hi-Z SSR 组件（默认关闭 enabled = false，粗糙度 > 0.45 严格早退省 70% 算力，失配平滑回退 Box-Projected IBL 探针）。
 // 零 Three.js / 零 DOM 依赖、0 Storage Buffer、严格 HDR A/B Ping-Pong 零闪烁。
 
+import { getDefaultFtConfigRegistry } from '../config-system/index.js';
+
+const _ssrCfg = getDefaultFtConfigRegistry().getDomain('reflections').hizSsr;
+
 export const SSR_DEFAULTS = Object.freeze({
-  maxRoughnessCutoff: 0.45,
-  maxSteps: 16,
-  maxDistanceMeters: 36.0,
-  thicknessMeters: 0.35,
-  intensity: 0.65,
+  maxRoughnessCutoff: _ssrCfg.maxRoughnessCutoff,
+  maxSteps: _ssrCfg.maxSteps,
+  maxDistanceMeters: _ssrCfg.maxDistanceMeters,
+  thicknessMeters: _ssrCfg.thicknessMeters,
+  intensity: _ssrCfg.intensity,
 });
 
 /** 独立可编译 WGSL 辅助函数：局部 Box-Projected Cubemap 反射向量校正（SSR 打空或粗糙表面平滑回退）。 */
@@ -122,20 +126,33 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
 }
 `;
 
-/** 创建独立可开关多角度 Hi-Z SSR 反射组件（默认关闭，关闭时零显存/零耗时）。 */
+/** 创建独立可开关多角度 Hi-Z SSR 反射组件（直连 reflections.json，支持 FTEditor 热修改立即生效，默认关闭零显存）。 */
 export function createWebGpuHiZSsrPass({
   device,
-  enabled = false,
-  intensity = SSR_DEFAULTS.intensity,
-  maxRoughnessCutoff = SSR_DEFAULTS.maxRoughnessCutoff,
-  maxDistanceMeters = SSR_DEFAULTS.maxDistanceMeters,
-  maxSteps = SSR_DEFAULTS.maxSteps,
+  configRegistry = getDefaultFtConfigRegistry(),
+  enabled = undefined,
+  intensity = undefined,
+  maxRoughnessCutoff = undefined,
+  maxDistanceMeters = undefined,
+  maxSteps = undefined,
   skyFallback = [0.22, 0.30, 0.42],
 } = {}) {
+  const cfg0 = configRegistry.getDomain('reflections').hizSsr;
   let pipe = null, uniGpu = null;
   const uF32 = new Float32Array(44);
-  let isOn = Boolean(enabled), curInt = intensity, curRough = maxRoughnessCutoff;
-  let curSteps = maxSteps, curSky = [...skyFallback], disposed = false;
+  let isOn = Boolean(enabled ?? cfg0.enabled);
+  let curInt = Number(intensity ?? cfg0.intensity);
+  let curRough = Number(maxRoughnessCutoff ?? cfg0.maxRoughnessCutoff);
+  let curDist = Number(maxDistanceMeters ?? cfg0.maxDistanceMeters);
+  let curSteps = Number(maxSteps ?? cfg0.maxSteps) | 0;
+  let curSky = [...skyFallback], disposed = false;
+
+  const unsub = configRegistry.onChange(({ domain, values }) => {
+    if (domain !== 'reflections' || !values?.hizSsr) return;
+    const c = values.hizSsr;
+    isOn = Boolean(c.enabled); curInt = Number(c.intensity); curRough = Number(c.maxRoughnessCutoff);
+    curDist = Number(c.maxDistanceMeters); curSteps = Number(c.maxSteps) | 0;
+  });
 
   function ensurePipeline() {
     if (pipe) return;
@@ -150,7 +167,7 @@ export function createWebGpuHiZSsrPass({
     if (disposed || !isOn || !hdrSrcView || !mergedDepthView || !hdrDstView || !vp16 || !invVp16) return false;
     ensurePipeline();
     uF32.set(vp16, 0); uF32.set(invVp16, 16);
-    uF32[32] = camPos3[0]; uF32[33] = camPos3[1]; uF32[34] = camPos3[2]; uF32[35] = maxDistanceMeters;
+    uF32[32] = camPos3[0]; uF32[33] = camPos3[1]; uF32[34] = camPos3[2]; uF32[35] = curDist;
     uF32[36] = width; uF32[37] = height; uF32[38] = curInt; uF32[39] = curRough;
     uF32[40] = curSky[0]; uF32[41] = curSky[1]; uF32[42] = curSky[2]; uF32[43] = curSteps;
     device.queue.writeBuffer(uniGpu, 0, uF32);
@@ -178,7 +195,7 @@ export function createWebGpuHiZSsrPass({
     setMaxSteps: (v) => { curSteps = Math.max(4, Math.min(24, v | 0)); },
     setSkyFallback: (rgb3) => { if (rgb3?.length >= 3) curSky = [rgb3[0], rgb3[1], rgb3[2]]; },
     get isEnabled() { return isOn; },
-    getStats: () => ({ enabled: isOn, intensity: curInt, maxRoughnessCutoff: curRough, maxSteps: curSteps }),
-    dispose: () => { if (disposed) return; disposed = true; uniGpu?.destroy(); },
+    getStats: () => ({ enabled: isOn, intensity: curInt, maxRoughnessCutoff: curRough, maxDistanceMeters: curDist, maxSteps: curSteps }),
+    dispose: () => { if (disposed) return; disposed = true; unsub(); uniGpu?.destroy(); },
   };
 }

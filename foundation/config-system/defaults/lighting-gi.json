@@ -1,0 +1,40 @@
+{
+  "$schemaVersion": "1.0.0",
+  "domain": "lighting-gi",
+  "desc": "FTEngine 动态全局光（SH16/ColorMipmap/Clipmap DDGI/SSRC/SSGI）与 GTAO/接触阴影默认参数",
+  "defaultMode": {
+    "value": "sh16",
+    "type": "enum",
+    "options": ["sh16", "color_mipmap", "clipmap_ddgi", "ssrc", "ssgi"],
+    "desc": "引擎默认 GI 模式（sh16 为 0 额外开销基线）"
+  },
+  "colorMipmap": {
+    "emaAlpha": { "value": 0.08, "type": "number", "min": 0.01, "max": 1.0, "step": 0.01, "desc": "时域 EMA 平滑系数（越小转头越平顺，推荐 0.06~0.12）" },
+    "gain": { "value": 0.24, "type": "number", "min": 0.0, "max": 0.35, "step": 0.01, "desc": "上一帧高Mip动态色溢增益（硬上限 0.35 防止帧间正反馈发白）" },
+    "maxBounceLum": { "value": 1.8, "type": "number", "min": 0.25, "max": 4.0, "step": 0.1, "desc": "单帧反弹亮度钳制上限（防萤火虫闪烁）" },
+    "aoModulation": { "value": 0.72, "type": "number", "min": 0.0, "max": 1.0, "step": 0.05, "desc": "GTAO 死角遮蔽调制强度" }
+  },
+  "clipmapDdgi": {
+    "blendMode": { "value": 0, "type": "enum", "options": [0, 1], "desc": "0=SH底盘叠加反弹增量（推荐）, 1=覆盖并在边界回退SH" },
+    "giIntensity": { "value": 0.48, "type": "number", "min": 0.0, "max": 2.0, "step": 0.02, "desc": "Clipmap DDGI 漫射反弹强度" },
+    "hysteresis": { "value": 0.88, "type": "number", "min": 0.5, "max": 0.98, "step": 0.01, "desc": "探针时域滞回系数（越高越稳）" },
+    "cascade0Spacing": { "value": 2.0, "type": "number", "min": 1.0, "max": 6.0, "step": 0.5, "desc": "近景级联 0 探针间距 (m)" },
+    "cascade1Spacing": { "value": 6.0, "type": "number", "min": 3.0, "max": 16.0, "step": 1.0, "desc": "中景级联 1 探针间距 (m)" },
+    "cascade2Spacing": { "value": 18.0, "type": "number", "min": 8.0, "max": 48.0, "step": 2.0, "desc": "远景级联 2 探针间距 (m)" }
+  },
+  "ssrc": {
+    "intensity": { "value": 0.36, "type": "number", "min": 0.0, "max": 1.5, "step": 0.02, "desc": "4 级屏幕空间辐射级联反弹强度" },
+    "maxBounceLum": { "value": 2.0, "type": "number", "min": 0.25, "max": 4.0, "step": 0.1, "desc": "SSRC 最大反弹亮度钳制" },
+    "depthThickness": { "value": 0.012, "type": "number", "min": 0.002, "max": 0.08, "step": 0.002, "desc": "Reversed-Z 表面厚度命中容差" },
+    "stepCount": { "value": 5, "type": "number", "min": 3, "max": 8, "step": 1, "desc": "单级联确定性步进次数" }
+  },
+  "ssgi": {
+    "intensity": { "value": 0.32, "type": "number", "min": 0.0, "max": 1.5, "step": 0.02, "desc": "SSGI 后处理反弹强度" },
+    "maxRadiusPx": { "value": 28.0, "type": "number", "min": 8.0, "max": 64.0, "step": 2.0, "desc": "屏幕空间最大追踪像素半径" },
+    "maxBounceLum": { "value": 2.2, "type": "number", "min": 0.25, "max": 4.0, "step": 0.1, "desc": "最大反弹亮度钳制" }
+  },
+  "gtao": {
+    "aoRadiusMeters": { "value": 1.15, "type": "number", "min": 0.25, "max": 4.0, "step": 0.05, "desc": "半分辨率 Horizon GTAO 采样半径 (m)" },
+    "contactShadowMaxDist": { "value": 0.55, "type": "number", "min": 0.1, "max": 2.0, "step": 0.05, "desc": "4-Step 屏幕空间接触阴影最大步进距离 (m)" }
+  }
+}

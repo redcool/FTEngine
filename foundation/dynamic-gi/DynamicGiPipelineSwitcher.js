@@ -1,4 +1,4 @@
-// DynamicGiPipelineSwitcher.js — 独立零耦合动态 GI 策略热切换器（默认 sh16 零分配/零开销，L0 foundation/dynamic-gi · <=175L）。
+// DynamicGiPipelineSwitcher.js — 独立零耦合动态 GI 策略热切换器（默认 sh16 零分配/零开销，L0 foundation/dynamic-gi · <=225L）。
 // 践行「默认 SH16/9 基线 0 干扰 + 惰性创建可插拔 GI 零件」：
 //   - sh16         : 默认 SH16/9 基础全局光（零额外 Pass、零显存占用、100% 原始基线帧率）
 //   - color_mipmap : 上一帧 ColorTexture 高级 Mipmap 四象限低频动态色溢（~0.03ms，移动友好）
@@ -6,6 +6,7 @@
 //   - ssrc         : 4 级屏幕空间辐射级联 SSRC（确定性零噪点）
 //   - ssgi         : 6 方向屏幕空间短距反弹光后处理
 
+import { getDefaultFtConfigRegistry } from '../config-system/index.js';
 import {
   DEFAULT_DDGI_CASCADES,
   WGSL_CLIPMAP_DDGI_SAMPLE_HELPER,
@@ -99,12 +100,33 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
 }
 `;
 
-/** 创建惰性动态 GI 模式切换器（默认 sh16 时零显存、零 Pass、零开销；切到任意 GI 模式即实时渲染）。 */
-export function createWebGpuDynamicGiSwitcher({ device, initialMode = DYNAMIC_GI_MODES.SH16 } = {}) {
+/** 创建惰性动态 GI 模式切换器（默认 sh16 时零显存、零 Pass、零开销；自动响应 lighting-gi.json 热改即时生效）。 */
+export function createWebGpuDynamicGiSwitcher({
+  device,
+  initialMode = DYNAMIC_GI_MODES.SH16,
+  configRegistry = getDefaultFtConfigRegistry(),
+} = {}) {
   let mode = Object.values(DYNAMIC_GI_MODES).includes(initialMode) ? initialMode : DYNAMIC_GI_MODES.SH16;
   let colorMipPass = null, ssrcPass = null, ssgiPass = null, ddgiSys = null, ddgiCompPipe = null, ddgiCompUni = null;
   const uDdgiF32 = new Float32Array(36);
   let disposed = false;
+
+  const unsub = configRegistry.onChange(({ domain, values, changedPath }) => {
+    if (domain !== 'lighting-gi' || !values) return;
+    if (changedPath === 'defaultMode' || changedPath === '*') {
+      if (Object.values(DYNAMIC_GI_MODES).includes(values.defaultMode)) mode = values.defaultMode;
+    }
+    if (colorMipPass && values.colorMipmap) colorMipPass.applyConfig?.(values.colorMipmap);
+    if (ssrcPass && values.ssrc) ssrcPass.setIntensity(values.ssrc.intensity);
+    if (ssgiPass && values.ssgi) {
+      ssgiPass.setIntensity(values.ssgi.intensity);
+      ssgiPass.setMaxRadiusPx(values.ssgi.maxRadiusPx);
+    }
+    if (ddgiSys && values.clipmapDdgi) {
+      ddgiSys.setIntensity(values.clipmapDdgi.giIntensity);
+      ddgiSys.setBlendMode(values.clipmapDdgi.blendMode);
+    }
+  });
 
   function ensureDdgiComp() {
     if (ddgiSys) return;
@@ -125,7 +147,7 @@ export function createWebGpuDynamicGiSwitcher({ device, initialMode = DYNAMIC_GI
 
     let drew = false;
     if (mode === DYNAMIC_GI_MODES.COLOR_MIPMAP) {
-      if (!colorMipPass) colorMipPass = createWebGpuColorMipmapGiPass({ device, enabled: true, gain: 0.24 });
+      if (!colorMipPass) colorMipPass = createWebGpuColorMipmapGiPass({ device, enabled: true, configRegistry });
       colorMipPass.setEnabled(true);
       drew = colorMipPass.encode(encoder, {
         width: f.width, height: f.height, invVp16: f.invVp16,
@@ -190,6 +212,7 @@ export function createWebGpuDynamicGiSwitcher({ device, initialMode = DYNAMIC_GI
     dispose() {
       if (disposed) return;
       disposed = true;
+      unsub();
       colorMipPass?.dispose(); ssrcPass?.dispose(); ssgiPass?.dispose(); ddgiSys?.dispose(); ddgiCompUni?.destroy();
     },
   };

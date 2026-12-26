@@ -1,0 +1,14 @@
+{
+  "$schemaVersion": "1.0.0",
+  "domain": "decals",
+  "desc": "跨平台统一 BoxDecal（WebGPU 1-DC 实例化 + WebGL2 发射器）与地形接缝软融合默认参数",
+  "boxDecal": {
+    "capacity": { "value": 512, "type": "number", "min": 8, "max": 4096, "step": 16, "desc": "固定容量环形贴花池上限（0 运行期 GC）" },
+    "defaultOpacity": { "value": 0.9, "type": "number", "min": 0.05, "max": 1.0, "step": 0.05, "desc": "贴花默认不透明度" },
+    "upClipThreshold": { "value": 0.35, "type": "number", "min": 0.0, "max": 0.95, "step": 0.05, "desc": "_BoxUpClip 法线夹角裁剪阈值（杜绝垂直墙面拉丝）" },
+    "verticalFadeStart": { "value": 0.32, "type": "number", "min": 0.05, "max": 0.48, "step": 0.02, "desc": "盒体局部 Y 边缘柔化起始位置" }
+  },
+  "terrainSeamBlend": {
+    "blendHeightMeters": { "value": 0.65, "type": "number", "min": 0.05, "max": 3.0, "step": 0.05, "desc": "岩石/建筑与地表交界处软融合高度带 (m)" }
+  }
+}

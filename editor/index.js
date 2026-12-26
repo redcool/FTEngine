@@ -49,4 +49,6 @@ export * from './ThreeTransformGizmoOverlay.js';
 export * from './EditorConsolePanel.js';
 export * from './FtEngineMcpHandlers.js';
 export * from './FtEngineMcpBridge.js';
+export * from './FtGizmoToolbarWidget.js';
+export * from './FtConfigEditorPanel.js';
 export * from './createUnityEditorWorkspace.js';

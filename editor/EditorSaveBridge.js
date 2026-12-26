@@ -1,5 +1,5 @@
 // EditorSaveBridge.js — FTEditor 声明式 JSON 写回桥接（对接 POST /__ft-editor/save + 离线一键复制/导出 JSON 兜底）。
-// 严守路径白名单：仅允许 content/data/prefabs/*.prefab.json 与 content/data/scenes/*.scene.json，绝不接受绝对盘符与路径穿越。
+// 严守路径白名单：支持全部 12 类声明式 JSON（prefab/scene/story/world/animation/layout/daytime/weather/audio/vfx/material 及 engineConfig：content/data/worlds/engine-config/*.json 与 content/data/engine-config/*.json），绝不接受绝对盘符与路径穿越。
 
 const SAFE_PREFAB_PATH_REGEX = /^content\/data\/prefabs\/[a-zA-Z0-9._/-]+\.prefab\.json$/;
 const SAFE_SCENE_PATH_REGEX = /^content\/data\/scenes\/[a-zA-Z0-9._/-]+\.scene\.json$/;
@@ -12,6 +12,7 @@ const SAFE_WEATHER_PATH_REGEX = /^content\/data\/weather\/[a-zA-Z0-9._/-]+\.weat
 const SAFE_AUDIO_PATH_REGEX = /^content\/data\/audio\/[a-zA-Z0-9._/-]+\.audio\.json$/;
 const SAFE_VFX_PATH_REGEX = /^content\/data\/vfx\/[a-zA-Z0-9._/-]+\.vfx\.json$/;
 const SAFE_MATERIAL_PATH_REGEX = /^content\/data\/materials\/[a-zA-Z0-9._/-]+\.mat\.json$/;
+const SAFE_ENGINE_CONFIG_PATH_REGEX = /^content\/data\/(?:worlds\/engine-config|engine-config)\/[a-zA-Z0-9._/-]+\.json$/;
 
 /**
  * 校验编辑器写回相对路径是否严格处于允许白名单内（对齐 9 类运行期 JSON + editor-layouts 安全白名单）。
@@ -36,6 +37,7 @@ export function validateEditorSavePath(targetPath, kind = 'prefab') {
     audio: SAFE_AUDIO_PATH_REGEX,
     vfx: SAFE_VFX_PATH_REGEX,
     material: SAFE_MATERIAL_PATH_REGEX,
+    engineConfig: SAFE_ENGINE_CONFIG_PATH_REGEX,
   };
   const reasonByKind = {
     prefab: 'prefab 路径必须匹配 content/data/prefabs/<name>.prefab.json',
@@ -49,6 +51,7 @@ export function validateEditorSavePath(targetPath, kind = 'prefab') {
     audio: 'audio 路径必须匹配 content/data/audio/<name>.audio.json',
     vfx: 'vfx 路径必须匹配 content/data/vfx/<name>.vfx.json',
     material: 'material 路径必须匹配 content/data/materials/<name>.mat.json',
+    engineConfig: 'engineConfig 路径必须匹配 content/data/worlds/engine-config/<domain>.json',
   };
   const pattern = regexByKind[kind] || SAFE_PREFAB_PATH_REGEX;
   if (!pattern.test(normalized)) {
@@ -92,7 +95,9 @@ export function createEditorSaveBridge({
           let serverBody = null;
           try {
             serverBody = await res.json();
-          } catch {}
+          } catch (parseErr) {
+            serverBody = { rawParseFailed: String(parseErr?.message || parseErr) };
+          }
           return {
             saved: true,
             mode: 'dev_server',

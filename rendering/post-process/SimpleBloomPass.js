@@ -279,6 +279,7 @@ export function createSimpleBloomPass({
   deviceProfile = null,
   reducedMotionPolicy = null,
   renderTargetFactory = null,
+  configRegistry = null,
 } = {}) {
   const maxW = Math.max(64, Math.trunc(Number(maxWidth) || 1920));
   const maxH = Math.max(64, Math.trunc(Number(maxHeight) || 1080));
@@ -310,6 +311,19 @@ export function createSimpleBloomPass({
   };
 
   let activePreset = clonePreset(stagePreset);
+  let unsubConfig = null;
+  function bindConfigRegistry(reg) {
+    unsubConfig?.(); unsubConfig = null;
+    if (!reg || typeof reg.getDomain !== 'function') return getDiagnostics();
+    const sync = (cfg) => {
+      if (!cfg) return;
+      activePreset = clonePreset({ id: 'json_config', threshold: cfg.threshold, softKnee: cfg.softKnee, intensity: cfg.intensity, bloomClamp: cfg.bloomClamp });
+      if (typeof cfg.enabled === 'boolean') setEnabled(cfg.enabled);
+    };
+    sync(reg.getDomain('atmosphere-post')?.simpleBloom);
+    unsubConfig = reg.onChange?.(({ domain, values }) => { if (domain === 'atmosphere-post') sync(values?.simpleBloom); }) || null;
+    return getDiagnostics();
+  }
 
   // 按需一次性预分配：enabled: false 时严格 0 RT / 0 VRAM；启用时按上限预分配 4 降 + 4 升永不重建
   const maxPyramid = computeSimpleBloomPyramid({
@@ -495,12 +509,16 @@ export function createSimpleBloomPass({
   function dispose() {
     if (disposed) return;
     disposed = true;
+    unsubConfig?.(); unsubConfig = null;
     for (const rt of preallocatedRts) {
       if (rt && typeof rt.dispose === 'function') rt.dispose();
     }
   }
 
+  if (configRegistry) bindConfigRegistry(configRegistry);
+
   return {
+    bindConfigRegistry,
     setEnabled,
     setQualityTier,
     setActiveLevels,

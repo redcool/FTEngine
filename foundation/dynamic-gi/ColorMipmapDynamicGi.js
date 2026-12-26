@@ -1,4 +1,4 @@
-// ColorMipmapDynamicGi.js — 上一帧 ColorTexture 高级 Mipmap / 四象限低频辐照度动态漫射 GI（L0 foundation/dynamic-gi · <=195L）。
+// ColorMipmapDynamicGi.js — 上一帧 ColorTexture 高级 Mipmap / 四象限低频辐照度动态漫射 GI（L0 foundation/dynamic-gi · <=390L）。
 // 零 Three.js / 零 DOM 依赖、0 Storage Buffer、WebGPU(WGSL) & WebGL2(GLSL 300 es) & CPU 同源双栈：
 //   - 源自极低开销动态色溢思想：直接对上一帧 HDR ColorTexture 做高 Mip（8×8/4象限）低频降采样，替代昂贵的 Cubemap->SH 烘焙；
 //   - 内置三大防翻车工业护栏：
@@ -6,12 +6,17 @@
 //     2. 时域 EMA 指数平滑 (emaAlpha ≈ 0.08)：消除相机快速转头时因屏幕 FOV 缺失导致的色溢突变；
 //     3. GTAO 遮蔽调制 + 法线半球偏置：避免高 Mip 缺乏局部深度信息造成的死角发亮，并支持 Box-Volume 单 RT Blend 局部叠加。
 
+import { getDefaultFtConfigRegistry, ENGINE_DEFAULT_CONFIG_SCHEMAS } from '../config-system/index.js';
+
+const _cmCfg = getDefaultFtConfigRegistry().getDomain('lighting-gi').colorMipmap;
+const _cmGainMax = ENGINE_DEFAULT_CONFIG_SCHEMAS['lighting-gi'].colorMipmap.gain.max;
+
 export const COLOR_MIPMAP_GI_DEFAULTS = Object.freeze({
-  emaAlpha: 0.08,
-  maxSafeGain: 0.35,
-  defaultGain: 0.24,
-  maxBounceLum: 1.8,
-  aoModulation: 0.72,
+  emaAlpha: _cmCfg.emaAlpha,
+  maxSafeGain: _cmGainMax,
+  defaultGain: _cmCfg.gain,
+  maxBounceLum: _cmCfg.maxBounceLum,
+  aoModulation: _cmCfg.aoModulation,
 });
 
 /** 独立可编译 WGSL Compute：单 Workgroup 8×8 将上一帧 ColorTexture 归约为 4 象限 + 全局均色并做时域 EMA（0 Storage Buffer）。 */
@@ -124,16 +129,31 @@ function clampRgb(rgb3, maxLum) {
   ];
 }
 
-/** 创建 CPU / WebGL2 通用的上一帧 ColorMipmap 时域平滑求解器（内置能量正反馈上限证明与零抖动 EMA）。 */
+/** 创建 CPU / WebGL2 通用的上一帧 ColorMipmap 时域平滑求解器（直连 lighting-gi.json 真热更新 + 正反馈上限证明）。 */
 export function createColorMipmapGiTemporalSolver({
-  emaAlpha = COLOR_MIPMAP_GI_DEFAULTS.emaAlpha,
-  gain = COLOR_MIPMAP_GI_DEFAULTS.defaultGain,
-  maxBounceLum = COLOR_MIPMAP_GI_DEFAULTS.maxBounceLum,
+  configRegistry = getDefaultFtConfigRegistry(),
+  emaAlpha = undefined,
+  gain = undefined,
+  maxBounceLum = undefined,
+  aoModulation = undefined,
 } = {}) {
-  let alpha = Math.max(0.01, Math.min(1.0, Number(emaAlpha) || 0.08));
-  let safeGain = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain, Number(gain) || 0.24));
-  let lumCap = Math.max(0.25, Number(maxBounceLum) || 1.8);
-  let initialized = false;
+  const cfg0 = configRegistry.getDomain('lighting-gi').colorMipmap;
+  let alpha = Math.max(0.01, Math.min(1.0, Number(emaAlpha ?? cfg0.emaAlpha) || 0.08));
+  let safeGain = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain, Number(gain ?? cfg0.gain) || 0));
+  let lumCap = Math.max(0.25, Number(maxBounceLum ?? cfg0.maxBounceLum) || 1.8);
+  let aoMod = Math.max(0, Math.min(1.0, Number(aoModulation ?? cfg0.aoModulation) || 0.72));
+  let initialized = false, disposed = false;
+
+  function applyConfig(c) {
+    if (!c || disposed) return;
+    if (c.emaAlpha !== undefined) alpha = Math.max(0.01, Math.min(1.0, Number(c.emaAlpha) || 0.08));
+    if (c.gain !== undefined) safeGain = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain, Number(c.gain) || 0));
+    if (c.maxBounceLum !== undefined) lumCap = Math.max(0.25, Number(c.maxBounceLum) || 1.8);
+    if (c.aoModulation !== undefined) aoMod = Math.max(0, Math.min(1.0, Number(c.aoModulation) || 0.72));
+  }
+  const unsubConfig = configRegistry.onChange(({ domain, values }) => {
+    if (domain === 'lighting-gi') applyConfig(values?.colorMipmap);
+  });
   const bands = {
     top: [0, 0, 0],
     bottom: [0, 0, 0],
@@ -177,7 +197,7 @@ export function createColorMipmapGiTemporalSolver({
     const len = Math.hypot(nx, ny, nz) || 1;
     const upW = Math.max(0, Math.min(1, (ny / len) * 0.5 + 0.5));
     const sideW = Math.max(0, Math.min(1, (nx / len) * 0.5 + 0.5));
-    const ao = 0.28 + 0.72 * Math.max(0, Math.min(1, Number(gtao)));
+    const ao = (1 - aoMod) + aoMod * Math.max(0, Math.min(1, Number(gtao)));
     const out = [0, 0, 0];
     for (let i = 0; i < 3; i += 1) {
       const vert = bands.bottom[i] + (bands.top[i] - bands.bottom[i]) * upW;
@@ -191,12 +211,14 @@ export function createColorMipmapGiTemporalSolver({
   return {
     stepFrame,
     evalDiffuse,
+    applyConfig,
     setGain: (g) => { safeGain = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain, Number(g) || 0)); },
     setEmaAlpha: (a) => { alpha = Math.max(0.01, Math.min(1.0, Number(a) || 0.08)); },
     /** 理论帧间递归能量放大系数上界 1/(1-g)，严格有界不发散。 */
     getMaxFeedbackAmplification: () => 1 / Math.max(0.05, 1 - safeGain),
-    getState: () => ({ emaAlpha: alpha, gain: safeGain, maxBounceLum: lumCap, initialized }),
+    getState: () => ({ emaAlpha: alpha, gain: safeGain, maxBounceLum: lumCap, aoModulation: aoMod, initialized, disposed }),
     reset: () => { initialized = false; },
+    dispose: () => { if (disposed) return; disposed = true; unsubConfig(); },
   };
 }
 
@@ -254,35 +276,59 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
 }
 `;
 
-/** 创建独立可开关 WebGPU 上一帧 ColorMipmap 动态漫射 GI Pass（~0.03ms，0 Storage Buffer，默认关闭）。 */
+/** 创建独立可开关 WebGPU 上一帧 ColorMipmap 动态漫射 GI Pass（~0.03ms，0 Storage Buffer，直连 lighting-gi.json 四参真热更新）。 */
 export function createWebGpuColorMipmapGiPass({
-  device,
+  device = null,
+  configRegistry = getDefaultFtConfigRegistry(),
   enabled = false,
-  emaAlpha = COLOR_MIPMAP_GI_DEFAULTS.emaAlpha,
-  gain = COLOR_MIPMAP_GI_DEFAULTS.defaultGain,
-  maxBounceLum = COLOR_MIPMAP_GI_DEFAULTS.maxBounceLum,
+  emaAlpha = undefined,
+  gain = undefined,
+  maxBounceLum = undefined,
+  aoModulation = undefined,
 } = {}) {
-  const downPipe = device.createComputePipeline({
-    layout: 'auto',
-    compute: { module: device.createShaderModule({ code: WGSL_COLOR_MIPMAP_DOWNSAMPLE_COMPUTE }), entryPoint: 'main' },
-  });
-  const compPipe = device.createComputePipeline({
-    layout: 'auto',
-    compute: { module: device.createShaderModule({ code: WGSL_COLOR_MIPMAP_COMPOSITE_COMPUTE }), entryPoint: 'main' },
-  });
-  const downUni = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const compUni = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const cfg0 = configRegistry.getDomain('lighting-gi').colorMipmap;
+  let downPipe = null, compPipe = null, downUni = null, compUni = null;
+  let bandsA = null, bandsB = null, viewA = null, viewB = null;
   const uDown = new Float32Array(4), uComp = new Float32Array(20);
 
-  const bandDesc = { size: [4, 2, 1], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING };
-  const bandsA = device.createTexture(bandDesc), bandsB = device.createTexture(bandDesc);
-  const viewA = bandsA.createView(), viewB = bandsB.createView();
+  let isOn = Boolean(enabled);
+  let curGain = Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain, Math.max(0, Number(gain ?? cfg0.gain) || 0));
+  let curAlpha = Math.max(0.01, Math.min(1.0, Number(emaAlpha ?? cfg0.emaAlpha) || 0.08));
+  let curMaxLum = Math.max(0.25, Number(maxBounceLum ?? cfg0.maxBounceLum) || 1.8);
+  let curAoMod = Math.max(0, Math.min(1.0, Number(aoModulation ?? cfg0.aoModulation) || 0.72));
+  let ping = 0, firstFrame = true, disposed = false;
 
-  let isOn = Boolean(enabled), curGain = Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain, Math.max(0, gain));
-  let curAlpha = emaAlpha, curMaxLum = maxBounceLum, ping = 0, firstFrame = true, disposed = false;
+  function applyConfig(c) {
+    if (!c || disposed) return;
+    if (c.gain !== undefined) curGain = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain, Number(c.gain) || 0));
+    if (c.emaAlpha !== undefined) curAlpha = Math.max(0.01, Math.min(1.0, Number(c.emaAlpha) || 0.08));
+    if (c.maxBounceLum !== undefined) curMaxLum = Math.max(0.25, Number(c.maxBounceLum) || 1.8);
+    if (c.aoModulation !== undefined) curAoMod = Math.max(0, Math.min(1.0, Number(c.aoModulation) || 0.72));
+  }
+  const unsubConfig = configRegistry.onChange(({ domain, values }) => {
+    if (domain === 'lighting-gi') applyConfig(values?.colorMipmap);
+  });
+
+  function ensureGpu() {
+    if (downPipe || !device) return;
+    downPipe = device.createComputePipeline({
+      layout: 'auto',
+      compute: { module: device.createShaderModule({ code: WGSL_COLOR_MIPMAP_DOWNSAMPLE_COMPUTE }), entryPoint: 'main' },
+    });
+    compPipe = device.createComputePipeline({
+      layout: 'auto',
+      compute: { module: device.createShaderModule({ code: WGSL_COLOR_MIPMAP_COMPOSITE_COMPUTE }), entryPoint: 'main' },
+    });
+    downUni = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    compUni = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const bandDesc = { size: [4, 2, 1], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING };
+    bandsA = device.createTexture(bandDesc); bandsB = device.createTexture(bandDesc);
+    viewA = bandsA.createView(); viewB = bandsB.createView();
+  }
 
   function encode(encoder, { width, height, invVp16, hdrSrcView, mergedDepthView, hdrDstView }, tsFrame = null) {
-    if (disposed || !isOn || !hdrSrcView || !mergedDepthView || !hdrDstView || !invVp16) return false;
+    if (disposed || !isOn || !device || !hdrSrcView || !mergedDepthView || !hdrDstView || !invVp16) return false;
+    ensureGpu();
     const prevView = ping === 0 ? viewA : viewB;
     const nextView = ping === 0 ? viewB : viewA;
     uDown[0] = width; uDown[1] = height; uDown[2] = firstFrame ? 1.0 : curAlpha; uDown[3] = curMaxLum;
@@ -324,14 +370,16 @@ export function createWebGpuColorMipmapGiPass({
 
   return {
     encode,
+    applyConfig,
     setEnabled: (v) => { isOn = Boolean(v); if (!isOn) firstFrame = true; },
     setGain: (g) => { curGain = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain, Number(g) || 0)); },
     get isEnabled() { return isOn; },
-    getStats: () => ({ enabled: isOn, gain: curGain, emaAlpha: curAlpha, maxBounceLum: curMaxLum }),
+    getStats: () => ({ enabled: isOn, gain: curGain, emaAlpha: curAlpha, maxBounceLum: curMaxLum, aoModulation: curAoMod, disposed }),
     dispose: () => {
       if (disposed) return;
       disposed = true;
-      downUni.destroy(); compUni.destroy(); bandsA.destroy(); bandsB.destroy();
+      unsubConfig();
+      downUni?.destroy(); compUni?.destroy(); bandsA?.destroy(); bandsB?.destroy();
     },
   };
 }

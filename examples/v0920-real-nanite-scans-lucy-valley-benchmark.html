@@ -286,10 +286,13 @@
     import { createWebGpuVirtualMeshRenderer, computeDistanceLodAnimRow, parseFtvmAnimClipBuffer, DEFAULT_FT_PBR_MATERIALS } from '@ft/common/virtual-mesh/index.js';
     import { createWebGpuHiZPyramid } from '@ft/common/gpu-hiz/index.js';
     import { createWebGpuDynamicGiSwitcher } from '../foundation/dynamic-gi/index.js';
+    import { createFtConfigRegistry } from '../foundation/config-system/index.js';
+    import { createWebGpuSimpleBloomPass, createWebGpuSimpleDofPass } from '../foundation/post-process/index.js';
     import { createFlyCameraController } from '../world/camera/FlyCameraController.js';
     import { createOneSecondFpsMeter } from '../profiler/OneSecondFpsMeter.js';
     import { createWebGpuGizmo2dOverlay, GIZMO_MODES, GIZMO_SPACES, directionToEulerDeg, eulerDegToDirection } from '../editor/WebGpuGizmo2dOverlay.js';
     import { createFtGizmoToolbarWidget } from '../editor/FtGizmoToolbarWidget.js';
+    import { createFtConfigEditorPanel } from '../editor/FtConfigEditorPanel.js';
 
     const params = new URLSearchParams(location.search);
     const ASSET_CATALOG = [
@@ -691,7 +694,19 @@
     let ssShadowHalf = params.get('ssHalf') === '1';
     let curPcssSoft = Number(params.get('softness') || 1.2);
     let curGiMode = params.get('gi') || 'sh16';
-    let giSwitcher = null;
+    let giSwitcher = null, simpleBloomPass = null, simpleDofPass = null;
+    const configRegistry = createFtConfigRegistry();
+    createFtConfigEditorPanel({ configRegistry, initialDomain: 'atmosphere-post', initiallyOpen: false });
+    configRegistry.onChange(({ domain, values }) => {
+      if (domain === 'lighting-gi' && giSwitcher) {
+        curGiMode = giSwitcher.getMode();
+        $('sel-gi').value = curGiMode;
+      }
+      if (domain === 'virtual-mesh' && values?.rendering && vmRenderer) {
+        vmRenderer.setErrorThresholdPx(values.rendering.errorThresholdPx);
+        vmRenderer.setPcssSoftness(values.rendering.pcssSoftness);
+      }
+    });
     let skinAnimOn = params.get('skin') !== '0';
     let lightsOn = params.get('lights') === '1';
     let showLightGizmos = true;
@@ -783,8 +798,9 @@
     async function rebuildRenderer() {
       loadingEl.style.display = 'flex';
       loadingEl.textContent = `正在挂载真实扫描场景 [${curSceneKey}] · 目标规模 ${curScaleKey.toUpperCase()} …`;
-      giSwitcher?.dispose();
-      giSwitcher = null;
+      giSwitcher?.dispose(); giSwitcher = null;
+      simpleBloomPass?.dispose(); simpleBloomPass = null;
+      simpleDofPass?.dispose(); simpleDofPass = null;
       vmRenderer?.dispose();
       vmRenderer = null;
       activeLights = [];
@@ -848,7 +864,9 @@
         return;
       }
       vmRenderer = res;
-      giSwitcher = createWebGpuDynamicGiSwitcher({ device: vmRenderer.device, initialMode: curGiMode });
+      giSwitcher = createWebGpuDynamicGiSwitcher({ device: vmRenderer.device, initialMode: curGiMode, configRegistry });
+      simpleBloomPass = createWebGpuSimpleBloomPass({ device: vmRenderer.device, configRegistry });
+      simpleDofPass = createWebGpuSimpleDofPass({ device: vmRenderer.device, configRegistry });
       if (jackieAnimClip) {
         vmRenderer.uploadFromAnimTextureClip({
           startRow: 1,
@@ -1283,7 +1301,15 @@
           vp16: vpMat.elements, camPos3: camPosArr, camForward3: camFwdArr,
           projScale, nearPlane: camera.near, width: gpuCanvas.width, height: gpuCanvas.height,
           presentToBackbuffer: false,
-          onTransparentOverlay: (enc, f) => giSwitcher?.encodeOverlay(enc, f),
+          onTransparentOverlay: (enc, f) => {
+            giSwitcher?.encodeOverlay(enc, f);
+            if (simpleBloomPass?.isEnabled && simpleBloomPass.encode(enc, { width: f.width, height: f.height, hdrSrcView: f.hdrGammaBlit.getHdrView(), hdrDstView: f.hdrGammaBlit.getScratchHdrView() })) {
+              f.hdrGammaBlit.swapHdrPingPong();
+            }
+            if (simpleDofPass?.isEnabled && simpleDofPass.encode(enc, { width: f.width, height: f.height, hdrSrcView: f.hdrGammaBlit.getHdrView(), mergedDepthView: f.mergedDepthView, hdrDstView: f.hdrGammaBlit.getScratchHdrView() })) {
+              f.hdrGammaBlit.swapHdrPingPong();
+            }
+          },
         });
         if (!sub?.submitted) break;
       }

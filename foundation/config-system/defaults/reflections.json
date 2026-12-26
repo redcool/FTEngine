@@ -1,0 +1,17 @@
+{
+  "$schemaVersion": "1.0.0",
+  "domain": "reflections",
+  "desc": "平面 SSPR（WebGPU atomicMin 3-Pass / WebGL2 IBL 降级）与独立多角度 Hi-Z SSR 反射配置",
+  "sspr": {
+    "holeFillSteps": { "value": 3, "type": "number", "min": 0, "max": 4, "step": 1, "desc": "SSPR CSResolve 邻域补洞步数（修补投影拉扯裂洞）" },
+    "halfRes": { "value": true, "type": "boolean", "desc": "半分辨率运行 SSPR（推荐默认开，~0.12ms）" }
+  },
+  "hizSsr": {
+    "enabled": { "value": false, "type": "boolean", "desc": "开启多角度 Hi-Z SSR 备选反射（移动端建议关闭）" },
+    "intensity": { "value": 0.65, "type": "number", "min": 0.0, "max": 1.5, "step": 0.05, "desc": "SSR 反射合成强度" },
+    "maxRoughnessCutoff": { "value": 0.45, "type": "number", "min": 0.05, "max": 0.85, "step": 0.05, "desc": "粗糙度早退阈值（高于此值跳过步进直接回退探针）" },
+    "maxSteps": { "value": 16, "type": "number", "min": 4, "max": 24, "step": 2, "desc": "屏幕空间最大步进次数" },
+    "maxDistanceMeters": { "value": 36.0, "type": "number", "min": 4.0, "max": 120.0, "step": 2.0, "desc": "SSR 射线最大追踪距离 (m)" },
+    "thicknessMeters": { "value": 0.35, "type": "number", "min": 0.05, "max": 2.0, "step": 0.05, "desc": "深度命中表面厚度容差 (m)" }
+  }
+}

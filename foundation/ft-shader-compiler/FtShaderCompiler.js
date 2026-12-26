@@ -95,8 +95,34 @@ function wgslTypeToGlsl(t) {
     .replace(/\bu32\b/g, 'uint');
 }
 
+function replaceWgslSelectCalls(code) {
+  let out = String(code);
+  let idx = out.search(/\bselect\s*\(/);
+  while (idx >= 0) {
+    const open = out.indexOf('(', idx);
+    let depth = 0, argStart = open + 1, close = -1;
+    const args = [];
+    for (let i = open; i < out.length; i += 1) {
+      const ch = out[i];
+      if (ch === '(') depth += 1;
+      else if (ch === ')') {
+        depth -= 1;
+        if (depth === 0) { args.push(out.slice(argStart, i).trim()); close = i; break; }
+      } else if (ch === ',' && depth === 1) {
+        args.push(out.slice(argStart, i).trim());
+        argStart = i + 1;
+      }
+    }
+    if (close < 0 || args.length !== 3) break;
+    const repl = `((${args[2]}) ? (${args[1]}) : (${args[0]}))`;
+    out = `${out.slice(0, idx)}${repl}${out.slice(close + 1)}`;
+    idx = out.search(/\bselect\s*\(/);
+  }
+  return out;
+}
+
 function wgslExprToGlsl(code) {
-  return String(code)
+  return replaceWgslSelectCalls(String(code)
     .replace(/\bvec([234])<f32>/g, 'vec$1')
     .replace(/\bvec([234])<i32>/g, 'ivec$1')
     .replace(/\bvec([234])<u32>/g, 'uvec$1')
@@ -107,9 +133,9 @@ function wgslExprToGlsl(code) {
     .replace(/\b(\d+)u\b/g, '$1u')
     .replace(/\b(?:let|var)\s+([A-Za-z_]\w*)\s*:\s*([A-Za-z0-9_]+)\s*=/g, '$2 $1 =')
     .replace(/\b(?:let|var)\s+([A-Za-z_]\w*)\s*=/g, '/*auto*/ $1 =')
-    .replace(/\bselect\s*\(([^,]+),([^,]+),([^)]+)\)/g, '(($3) ? ($2) : ($1))')
+    .replace(/\btextureSampleLevel\s*\(\s*([A-Za-z_]\w*)\s*,\s*[A-Za-z_]\w*\s*,/g, 'textureLod($1,')
     .replace(/\bdpdx\s*\(/g, 'dFdx(')
-    .replace(/\bdpdy\s*\(/g, 'dFdy(');
+    .replace(/\bdpdy\s*\(/g, 'dFdy('));
 }
 
 /** 零依赖内置 WGSL -> GLSL 300 es 降级转译器（当本机无 Rust Naga 二进制时用于 WebGL2 / 浏览器端即时产出）。 */

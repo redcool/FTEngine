@@ -129,6 +129,7 @@ export function createSimpleDofPass({
   focusRange = 6.0,
   maxBlurPixels = 3.5,
   drsScale = 1.0,
+  configRegistry = null,
 } = {}) {
   let activeTier = DOF_TIER_TAPS[qualityTier] !== undefined ? qualityTier : QUALITY_TIERS.HIGH;
   let passEnabled = Boolean(enabled);
@@ -141,6 +142,25 @@ export function createSimpleDofPass({
   let rtRebuildCount = 0;
   let lastPassMs = 0;
   let disposed = false;
+  let unsubConfig = null;
+
+  function bindConfigRegistry(reg) {
+    unsubConfig?.(); unsubConfig = null;
+    if (!reg || typeof reg.getDomain !== 'function') return getDiagnostics();
+    const sync = (cfg) => {
+      if (!cfg) return;
+      if (typeof cfg.enabled === 'boolean') passEnabled = cfg.enabled;
+      if (cfg.maxBlurPx !== undefined) curMaxBlurPixels = clamp(Number(cfg.maxBlurPx) || curMaxBlurPixels, 0.5, 12.0);
+      if (cfg.mode !== undefined) {
+        const modeMap = [DOF_MODES.OFF, DOF_MODES.OPTICS_SCOPE, DOF_MODES.CUTSCENE_CLOSEUP];
+        requestedMode = modeMap[Number(cfg.mode) | 0] || DOF_MODES.OFF;
+      }
+    };
+    sync(reg.getDomain('atmosphere-post')?.simpleDof);
+    unsubConfig = reg.onChange?.(({ domain, values }) => { if (domain === 'atmosphere-post') sync(values?.simpleDof); }) || null;
+    return getDiagnostics();
+  }
+  if (configRegistry) bindConfigRegistry(configRegistry);
 
   function resolveEffectiveState() {
     if (disposed || !passEnabled) return { active: false, mode: DOF_MODES.OFF, taps: 0, blockedByCombat: false };
@@ -248,6 +268,7 @@ export function createSimpleDofPass({
 
   function dispose() {
     disposed = true;
+    unsubConfig?.(); unsubConfig = null;
     requestedMode = DOF_MODES.OFF;
   }
 
@@ -257,6 +278,7 @@ export function createSimpleDofPass({
   }
 
   return {
+    bindConfigRegistry,
     setEnabled,
     setCombatState,
     clampDrsUv: (u, v, halfTexel, drsUvMax) => clampDrsUv(u, v, halfTexel, drsUvMax),

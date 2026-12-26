@@ -1,4 +1,4 @@
-// foundation/index.js — FTEngine L0 运行时基础代码库总清单（零 Three.js / 零 DOM / 纯算法与 GPU 内核，v0.9.5.0）。
+// foundation/index.js — FTEngine L0 运行时基础代码库总清单（零 Three.js / 零 DOM / 纯算法与 GPU 内核，v0.9.6.0）。
 // 遵循「运行时基础内核归位 FTEngine L0 + FTCommonTools 专注工作室离线工具链」架构分工：
 //   - L0 foundation/* 严禁反向导入 L1~L4 或 Plugins；
 //   - 所有旧的 @ft/common/<foundation-module>/* 导入均由 FtWorkspaceLoader 与薄转发壳零破坏透明指向此处（=== 单例等价）。
@@ -39,6 +39,7 @@ export * as sceneGraph from './scene-graph/index.js';
 export * as workerJobSystem from './worker-job-system/index.js';
 export * as worldStreaming from './world-streaming/index.js';
 export * as pbrCore from './pbr-core/index.js';
+export * as configSystem from './config-system/index.js';
 export * as ftShaderCompiler from './ft-shader-compiler/index.js';
 export * as dynamicGi from './dynamic-gi/index.js';
 export * as atmosphere from './atmosphere/index.js';

@@ -4,15 +4,19 @@
 //     1. SimpleBloom: 1/4 分辨率高亮软膝阈值提取（bloomClamp=3.5 防烧白）+ 轻量 Dual-Kawase 4-Tap 模糊 + 片元显式求和 col + bloom * intensity（禁用硬件加色混合坑）；
 //     2. SimpleDoF  : 4~8-Tap 单 Pass 弥散圆（战斗默认关，支持望远镜狙击 OPTICS_SCOPE 与剧情特写 CUTSCENE_CLOSEUP）。
 
+import { getDefaultFtConfigRegistry } from '../config-system/index.js';
+
+const _postCfg = getDefaultFtConfigRegistry().getDomain('atmosphere-post');
+
 export const SIMPLE_POST_DEFAULTS = Object.freeze({
-  bloomThreshold: 1.15,
-  bloomSoftKnee: 0.35,
-  bloomIntensity: 0.28,
-  bloomClamp: 3.5,
-  dofFocusDepthRz: 0.15,
-  dofFocusRange: 0.08,
-  dofTapCount: 6,
-  dofMaxBlurPx: 4.0,
+  bloomThreshold: _postCfg.simpleBloom.threshold,
+  bloomSoftKnee: _postCfg.simpleBloom.softKnee,
+  bloomIntensity: _postCfg.simpleBloom.intensity,
+  bloomClamp: _postCfg.simpleBloom.bloomClamp,
+  dofFocusDepthRz: _postCfg.simpleDof.focusDepthRz,
+  dofFocusRange: _postCfg.simpleDof.focusRange,
+  dofTapCount: _postCfg.simpleDof.tapCount,
+  dofMaxBlurPx: _postCfg.simpleDof.maxBlurPx,
 });
 
 /** 独立可编译 WGSL Compute：1/4 分辨率 SimpleBloom 高亮软膝预滤 + 4-Tap 盒采降采样（0 Storage Buffer）。 */
@@ -147,19 +151,38 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
 }
 `;
 
-/** 创建惰性 WebGPU SimpleBloom Pass（1/4 分辨率软膝预滤 + 显式求和，默认关闭零显存）。 */
+/** 创建惰性 WebGPU SimpleBloom Pass（直连 atmosphere-post.json，支持 FTEditor 热修改立即生效，默认关闭零显存）。 */
 export function createWebGpuSimpleBloomPass({
   device,
-  enabled = false,
-  threshold = SIMPLE_POST_DEFAULTS.bloomThreshold,
-  softKnee = SIMPLE_POST_DEFAULTS.bloomSoftKnee,
-  intensity = SIMPLE_POST_DEFAULTS.bloomIntensity,
-  bloomClamp = SIMPLE_POST_DEFAULTS.bloomClamp,
+  configRegistry = getDefaultFtConfigRegistry(),
+  enabled = undefined,
+  threshold = undefined,
+  softKnee = undefined,
+  intensity = undefined,
+  bloomClamp = undefined,
 } = {}) {
+  const cfg0 = configRegistry.getDomain('atmosphere-post').simpleBloom;
   let prePipe = null, compPipe = null, preUni = null, compUni = null, samp = null;
   let qTex = null, qView = null, qW = 0, qH = 0;
   const uPre = new Float32Array(8), uComp = new Float32Array(4);
-  let isOn = Boolean(enabled), curInt = intensity, curThr = threshold, disposed = false;
+  let isOn = Boolean(enabled ?? cfg0.enabled);
+  let curInt = Number(intensity ?? cfg0.intensity);
+  let curThr = Number(threshold ?? cfg0.threshold);
+  let curKnee = Number(softKnee ?? cfg0.softKnee);
+  let curClamp = Number(bloomClamp ?? cfg0.bloomClamp);
+  let disposed = false;
+
+  function applyConfig(c) {
+    if (!c) return;
+    isOn = Boolean(c.enabled);
+    curThr = Math.max(0.2, Number(c.threshold) || curThr);
+    curKnee = Math.max(0.05, Math.min(1.0, Number(c.softKnee) || curKnee));
+    curInt = Math.max(0, Math.min(2.0, Number(c.intensity) ?? curInt));
+    curClamp = Math.max(0.5, Number(c.bloomClamp) || curClamp);
+  }
+  const unsub = configRegistry.onChange(({ domain, values }) => {
+    if (domain === 'atmosphere-post') applyConfig(values?.simpleBloom);
+  });
 
   function ensure(w, h) {
     if (!prePipe) {
@@ -180,8 +203,8 @@ export function createWebGpuSimpleBloomPass({
   function encode(encoder, { width, height, hdrSrcView, hdrDstView }) {
     if (disposed || !isOn || !hdrSrcView || !hdrDstView) return false;
     ensure(width, height);
-    uPre[0] = qW; uPre[1] = qH; uPre[2] = curThr; uPre[3] = softKnee;
-    uPre[4] = width; uPre[5] = height; uPre[6] = bloomClamp; uPre[7] = 0;
+    uPre[0] = qW; uPre[1] = qH; uPre[2] = curThr; uPre[3] = curKnee;
+    uPre[4] = width; uPre[5] = height; uPre[6] = curClamp; uPre[7] = 0;
     device.queue.writeBuffer(preUni, 0, uPre);
     const p1 = encoder.beginComputePass();
     p1.setPipeline(prePipe);
@@ -191,7 +214,7 @@ export function createWebGpuSimpleBloomPass({
     }));
     p1.dispatchWorkgroups(Math.ceil(qW / 8), Math.ceil(qH / 8), 1); p1.end();
 
-    uComp[0] = width; uComp[1] = height; uComp[2] = curInt; uComp[3] = bloomClamp;
+    uComp[0] = width; uComp[1] = height; uComp[2] = curInt; uComp[3] = curClamp;
     device.queue.writeBuffer(compUni, 0, uComp);
     const p2 = encoder.beginComputePass();
     p2.setPipeline(compPipe);
@@ -208,27 +231,50 @@ export function createWebGpuSimpleBloomPass({
 
   return {
     encode,
+    applyConfig,
     setEnabled: (v) => { isOn = Boolean(v); },
     setIntensity: (v) => { curInt = Math.max(0, Math.min(2.0, Number(v) || 0)); },
     setThreshold: (v) => { curThr = Math.max(0.2, Number(v) || 1.15); },
     get isEnabled() { return isOn; },
-    dispose: () => { if (disposed) return; disposed = true; qTex?.destroy(); preUni?.destroy(); compUni?.destroy(); },
+    getStats: () => ({ enabled: isOn, threshold: curThr, softKnee: curKnee, intensity: curInt, bloomClamp: curClamp }),
+    dispose: () => { if (disposed) return; disposed = true; unsub(); qTex?.destroy(); preUni?.destroy(); compUni?.destroy(); },
   };
 }
 
-/** 创建惰性 WebGPU SimpleDoF Pass（4~8-Tap 单 Pass，战斗默认关零开销）。 */
+/** 创建惰性 WebGPU SimpleDoF Pass（直连 atmosphere-post.json，支持 FTEditor 热修改立即生效，战斗默认关零开销）。 */
 export function createWebGpuSimpleDofPass({
   device,
-  enabled = false,
-  mode = 2,
-  tapCount = SIMPLE_POST_DEFAULTS.dofTapCount,
-  focusDepthRz = SIMPLE_POST_DEFAULTS.dofFocusDepthRz,
-  focusRange = SIMPLE_POST_DEFAULTS.dofFocusRange,
-  maxBlurPx = SIMPLE_POST_DEFAULTS.dofMaxBlurPx,
+  configRegistry = getDefaultFtConfigRegistry(),
+  enabled = undefined,
+  mode = undefined,
+  tapCount = undefined,
+  focusDepthRz = undefined,
+  focusRange = undefined,
+  maxBlurPx = undefined,
 } = {}) {
+  const cfg0 = configRegistry.getDomain('atmosphere-post').simpleDof;
   let pipe = null, uniGpu = null;
   const uF32 = new Float32Array(8);
-  let isOn = Boolean(enabled), curMode = mode, curTaps = tapCount, disposed = false;
+  let isOn = Boolean(enabled ?? cfg0.enabled);
+  let curMode = Number(mode ?? cfg0.mode) | 0;
+  let curTaps = Number(tapCount ?? cfg0.tapCount) | 0;
+  let curFocusRz = Number(focusDepthRz ?? cfg0.focusDepthRz);
+  let curFocusRange = Number(focusRange ?? cfg0.focusRange);
+  let curMaxBlur = Number(maxBlurPx ?? cfg0.maxBlurPx);
+  let disposed = false;
+
+  function applyConfig(c) {
+    if (!c) return;
+    isOn = Boolean(c.enabled);
+    curMode = Number(c.mode) | 0;
+    curTaps = Math.max(0, Math.min(8, Number(c.tapCount) | 0));
+    curFocusRz = Math.max(0.001, Math.min(0.99, Number(c.focusDepthRz) || curFocusRz));
+    curFocusRange = Math.max(0.01, Math.min(0.5, Number(c.focusRange) || curFocusRange));
+    curMaxBlur = Math.max(1.0, Math.min(12.0, Number(c.maxBlurPx) || curMaxBlur));
+  }
+  const unsub = configRegistry.onChange(({ domain, values }) => {
+    if (domain === 'atmosphere-post') applyConfig(values?.simpleDof);
+  });
 
   function encode(encoder, { width, height, hdrSrcView, mergedDepthView, hdrDstView }) {
     if (disposed || !isOn || curMode === 0 || curTaps <= 0 || !hdrSrcView || !mergedDepthView || !hdrDstView) return false;
@@ -236,8 +282,8 @@ export function createWebGpuSimpleDofPass({
       pipe = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: WGSL_WEBGPU_SIMPLE_DOF_COMPUTE }), entryPoint: 'main' } });
       uniGpu = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     }
-    uF32[0] = width; uF32[1] = height; uF32[2] = focusDepthRz; uF32[3] = focusRange;
-    uF32[4] = curMode; uF32[5] = curTaps; uF32[6] = maxBlurPx; uF32[7] = 0;
+    uF32[0] = width; uF32[1] = height; uF32[2] = curFocusRz; uF32[3] = curFocusRange;
+    uF32[4] = curMode; uF32[5] = curTaps; uF32[6] = curMaxBlur; uF32[7] = 0;
     device.queue.writeBuffer(uniGpu, 0, uF32);
     const pass = encoder.beginComputePass();
     pass.setPipeline(pipe);
@@ -254,10 +300,12 @@ export function createWebGpuSimpleDofPass({
 
   return {
     encode,
+    applyConfig,
     setEnabled: (v) => { isOn = Boolean(v); },
     setMode: (m) => { curMode = m | 0; },
     setTapCount: (t) => { curTaps = Math.max(0, Math.min(8, t | 0)); },
     get isEnabled() { return isOn; },
-    dispose: () => { if (disposed) return; disposed = true; uniGpu?.destroy(); },
+    getStats: () => ({ enabled: isOn, mode: curMode, tapCount: curTaps, focusDepthRz: curFocusRz, focusRange: curFocusRange, maxBlurPx: curMaxBlur }),
+    dispose: () => { if (disposed) return; disposed = true; unsub(); uniGpu?.destroy(); },
   };
 }

@@ -1,7 +1,11 @@
-// AtmosphericSkyLutSystem.js — 物理大气天空 Sky-View LUT (192×108) + 3D 空气透视 LUT (32³) + 可选 Froxel 体积雾 (80×45×32)（L0 foundation/atmosphere · <=315L）。
+// AtmosphericSkyLutSystem.js — 物理大气天空 Sky-View LUT (192×108) + 3D 空气透视 LUT (32³) + 可选 Froxel 体积雾 (80×45×32)（L0 foundation/atmosphere · <=350L）。
 // 零 Three.js / 零 DOM 依赖、0 Storage Buffer：
 //   - 基于 Hillaire 2020 (UE5 同源) Rayleigh + Mie 物理散射模型：按太阳高度角实时产出太阳光色、天顶/地平线色、SH9 漫射环境球谐，一套参数驱动完整 24h 日夜循环；
 //   - 低/移动端默认走 LUT-Only 模式（~0.04~0.08ms，零重型体积光线步进）；中高端可热切换开启轻量 80×45×32 Froxel 体积光束（支持太阳丁达尔光 + 高度雾）。
+
+import { getDefaultFtConfigRegistry } from '../config-system/index.js';
+
+const _atmoCfg = getDefaultFtConfigRegistry().getDomain('atmosphere-post').atmosphere;
 
 export const ATMOSPHERE_DEFAULTS = Object.freeze({
   skyLutSize: Object.freeze([192, 108]),
@@ -9,7 +13,13 @@ export const ATMOSPHERE_DEFAULTS = Object.freeze({
   froxelGridSize: Object.freeze([80, 45, 32]),
   rayleighScaleHeightKm: 8.0,
   mieScaleHeightKm: 1.2,
-  mieG: 0.78,
+  mieG: _atmoCfg.mieG,
+  sunElevationDeg: _atmoCfg.sunElevationDeg,
+  sunAzimuthDeg: _atmoCfg.sunAzimuthDeg,
+  turbidity: _atmoCfg.turbidity,
+  enableFroxelFog: _atmoCfg.enableFroxelFog,
+  maxFogDistMeters: _atmoCfg.maxFogDistMeters,
+  baseFogDensity: _atmoCfg.baseFogDensity,
   rayleighBeta: Object.freeze([5.8e-3, 13.5e-3, 33.1e-3]), // km^-1
   mieBeta: 21.0e-3,
 });
@@ -188,43 +198,73 @@ vec3 ftApplyAerialPerspective(
 }
 `;
 
-/** 创建独立零耦合 WebGPU 物理大气天空 LUT + 可选 Froxel 体积雾系统（Froxel 默认关、惰性分配）。 */
+/** 创建独立零耦合 WebGPU 物理大气天空 LUT + 可选 Froxel 体积雾系统（直连 atmosphere-post.json 真热更新，Froxel 默认关、惰性分配）。 */
 export function createWebGpuAtmosphericSkyLutSystem({
-  device,
-  enableFroxelFog = false,
-  sunElevationDeg = 32,
-  sunAzimuthDeg = 42,
-  turbidity = 1.0,
-  maxFogDistMeters = 260,
-  baseFogDensity = 0.0022,
+  device = null,
+  configRegistry = getDefaultFtConfigRegistry(),
+  enableFroxelFog = undefined,
+  sunElevationDeg = undefined,
+  sunAzimuthDeg = undefined,
+  turbidity = undefined,
+  mieG = undefined,
+  maxFogDistMeters = undefined,
+  baseFogDensity = undefined,
 } = {}) {
   const [lutW, lutH] = ATMOSPHERE_DEFAULTS.skyLutSize;
   const [fx, fy, fz] = ATMOSPHERE_DEFAULTS.froxelGridSize;
-  const skyPipe = device.createComputePipeline({
-    layout: 'auto',
-    compute: { module: device.createShaderModule({ code: WGSL_ATMOSPHERE_SKY_VIEW_LUT_COMPUTE }), entryPoint: 'main' },
-  });
-  const skyTex = device.createTexture({
-    size: [lutW, lutH, 1],
-    format: 'rgba16float',
-    usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
-  });
-  const skyView = skyTex.createView();
-  const skyUni = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const skyBg = device.createBindGroup({
-    layout: skyPipe.getBindGroupLayout(0),
-    entries: [{ binding: 0, resource: { buffer: skyUni } }, { binding: 1, resource: skyView }],
-  });
-  const uSky = new Float32Array(16);
+  const cfg0 = configRegistry.getDomain('atmosphere-post').atmosphere;
 
-  let froxelOn = Boolean(enableFroxelFog);
+  let skyPipe = null, skyTex = null, skyView = null, skyUni = null, skyBg = null;
+  const uSky = new Float32Array(16);
   let froxelPipe = null, froxelTex = null, froxelView = null, froxelUni = null, froxelBg = null;
   const uFrox = new Float32Array(32);
-  let curEl = sunElevationDeg, curAz = sunAzimuthDeg, curTurb = turbidity, curDens = baseFogDensity;
+
+  let froxelOn = Boolean(enableFroxelFog ?? cfg0.enableFroxelFog);
+  let curEl = Number(sunElevationDeg ?? cfg0.sunElevationDeg);
+  let curAz = Number(sunAzimuthDeg ?? cfg0.sunAzimuthDeg);
+  let curTurb = Number(turbidity ?? cfg0.turbidity);
+  let curMieG = Number(mieG ?? cfg0.mieG);
+  let curMaxFogDist = Number(maxFogDistMeters ?? cfg0.maxFogDistMeters);
+  let curDens = Number(baseFogDensity ?? cfg0.baseFogDensity);
   let dirtySky = true, disposed = false;
 
+  function applyConfig(c) {
+    if (!c || disposed) return;
+    curEl = Number(c.sunElevationDeg ?? curEl);
+    curAz = Number(c.sunAzimuthDeg ?? curAz);
+    curTurb = Number(c.turbidity ?? curTurb);
+    curMieG = Number(c.mieG ?? curMieG);
+    froxelOn = Boolean(c.enableFroxelFog ?? froxelOn);
+    curMaxFogDist = Number(c.maxFogDistMeters ?? curMaxFogDist);
+    curDens = Math.max(0, Number(c.baseFogDensity ?? curDens));
+    dirtySky = true;
+  }
+
+  const unsubConfig = configRegistry.onChange(({ domain, values }) => {
+    if (domain === 'atmosphere-post') applyConfig(values?.atmosphere);
+  });
+
+  function ensureSky() {
+    if (skyPipe || !device) return;
+    skyPipe = device.createComputePipeline({
+      layout: 'auto',
+      compute: { module: device.createShaderModule({ code: WGSL_ATMOSPHERE_SKY_VIEW_LUT_COMPUTE }), entryPoint: 'main' },
+    });
+    skyTex = device.createTexture({
+      size: [lutW, lutH, 1],
+      format: 'rgba16float',
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    skyView = skyTex.createView();
+    skyUni = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    skyBg = device.createBindGroup({
+      layout: skyPipe.getBindGroupLayout(0),
+      entries: [{ binding: 0, resource: { buffer: skyUni } }, { binding: 1, resource: skyView }],
+    });
+  }
+
   function ensureFroxel() {
-    if (froxelPipe) return;
+    if (froxelPipe || !device) return;
     froxelPipe = device.createComputePipeline({
       layout: 'auto',
       compute: { module: device.createShaderModule({ code: WGSL_FROXEL_VOLUMETRIC_FOG_COMPUTE }), entryPoint: 'main' },
@@ -243,39 +283,45 @@ export function createWebGpuAtmosphericSkyLutSystem({
     });
   }
 
+  if (device) ensureSky();
+
   function encode(encoder, { invVp16 = null, camPos3 = [0, 2, 0] } = {}) {
     if (disposed) return null;
     const cycle = evaluateAtmosphereDayCycle({ sunElevationDeg: curEl, sunAzimuthDeg: curAz, turbidity: curTurb });
-    if (dirtySky) {
-      dirtySky = false;
-      uSky[0] = cycle.sunDir[0]; uSky[1] = cycle.sunDir[1]; uSky[2] = cycle.sunDir[2]; uSky[3] = cycle.sunIntensity;
-      uSky[4] = cycle.sunColor[0]; uSky[5] = cycle.sunColor[1]; uSky[6] = cycle.sunColor[2]; uSky[7] = ATMOSPHERE_DEFAULTS.mieG;
-      uSky[8] = cycle.skyZenith[0]; uSky[9] = cycle.skyZenith[1]; uSky[10] = cycle.skyZenith[2]; uSky[11] = curTurb;
-      uSky[12] = lutW; uSky[13] = lutH; uSky[14] = 32; uSky[15] = 0;
-      device.queue.writeBuffer(skyUni, 0, uSky);
-      const p = encoder.beginComputePass();
-      p.setPipeline(skyPipe); p.setBindGroup(0, skyBg);
-      p.dispatchWorkgroups(Math.ceil(lutW / 8), Math.ceil(lutH / 8), 1);
-      p.end();
-    }
-    if (froxelOn && invVp16) {
-      ensureFroxel();
-      uFrox.set(invVp16, 0);
-      uFrox[16] = camPos3[0]; uFrox[17] = camPos3[1]; uFrox[18] = camPos3[2]; uFrox[19] = maxFogDistMeters;
-      uFrox[20] = cycle.sunDir[0]; uFrox[21] = cycle.sunDir[1]; uFrox[22] = cycle.sunDir[2]; uFrox[23] = 0.65;
-      uFrox[24] = cycle.sunColor[0]; uFrox[25] = cycle.sunColor[1]; uFrox[26] = cycle.sunColor[2]; uFrox[27] = curDens;
-      uFrox[28] = fx; uFrox[29] = fy; uFrox[30] = fz; uFrox[31] = 0.035;
-      device.queue.writeBuffer(froxelUni, 0, uFrox);
-      const fp = encoder.beginComputePass();
-      fp.setPipeline(froxelPipe); fp.setBindGroup(0, froxelBg);
-      fp.dispatchWorkgroups(Math.ceil(fx / 8), Math.ceil(fy / 8), 1);
-      fp.end();
+    if (device && encoder) {
+      ensureSky();
+      if (dirtySky && skyPipe) {
+        dirtySky = false;
+        uSky[0] = cycle.sunDir[0]; uSky[1] = cycle.sunDir[1]; uSky[2] = cycle.sunDir[2]; uSky[3] = cycle.sunIntensity;
+        uSky[4] = cycle.sunColor[0]; uSky[5] = cycle.sunColor[1]; uSky[6] = cycle.sunColor[2]; uSky[7] = curMieG;
+        uSky[8] = cycle.skyZenith[0]; uSky[9] = cycle.skyZenith[1]; uSky[10] = cycle.skyZenith[2]; uSky[11] = curTurb;
+        uSky[12] = lutW; uSky[13] = lutH; uSky[14] = 32; uSky[15] = 0;
+        device.queue.writeBuffer(skyUni, 0, uSky);
+        const p = encoder.beginComputePass();
+        p.setPipeline(skyPipe); p.setBindGroup(0, skyBg);
+        p.dispatchWorkgroups(Math.ceil(lutW / 8), Math.ceil(lutH / 8), 1);
+        p.end();
+      }
+      if (froxelOn && invVp16) {
+        ensureFroxel();
+        uFrox.set(invVp16, 0);
+        uFrox[16] = camPos3[0]; uFrox[17] = camPos3[1]; uFrox[18] = camPos3[2]; uFrox[19] = curMaxFogDist;
+        uFrox[20] = cycle.sunDir[0]; uFrox[21] = cycle.sunDir[1]; uFrox[22] = cycle.sunDir[2]; uFrox[23] = 0.65;
+        uFrox[24] = cycle.sunColor[0]; uFrox[25] = cycle.sunColor[1]; uFrox[26] = cycle.sunColor[2]; uFrox[27] = curDens;
+        uFrox[28] = fx; uFrox[29] = fy; uFrox[30] = fz; uFrox[31] = 0.035;
+        device.queue.writeBuffer(froxelUni, 0, uFrox);
+        const fp = encoder.beginComputePass();
+        fp.setPipeline(froxelPipe); fp.setBindGroup(0, froxelBg);
+        fp.dispatchWorkgroups(Math.ceil(fx / 8), Math.ceil(fy / 8), 1);
+        fp.end();
+      }
     }
     return cycle;
   }
 
   return {
     encode,
+    applyConfig,
     setSunAngles(elevDeg, azDeg = curAz) { curEl = elevDeg; curAz = azDeg; dirtySky = true; },
     setTurbidity(t) { curTurb = t; dirtySky = true; },
     setFroxelEnabled(v) { froxelOn = Boolean(v); },
@@ -283,11 +329,16 @@ export function createWebGpuAtmosphericSkyLutSystem({
     getSkyLutView: () => skyView,
     getFroxelView: () => froxelView,
     get isFroxelEnabled() { return froxelOn; },
-    getStats: () => ({ skyLutSize: [lutW, lutH], froxelEnabled: froxelOn, froxelGridSize: [fx, fy, fz], sunElevationDeg: curEl, sunAzimuthDeg: curAz }),
+    getStats: () => ({
+      skyLutSize: [lutW, lutH], froxelEnabled: froxelOn, froxelGridSize: [fx, fy, fz],
+      sunElevationDeg: curEl, sunAzimuthDeg: curAz, turbidity: curTurb, mieG: curMieG,
+      maxFogDistMeters: curMaxFogDist, baseFogDensity: curDens, dirtySky, disposed,
+    }),
     dispose() {
       if (disposed) return;
       disposed = true;
-      skyTex.destroy(); skyUni.destroy(); froxelTex?.destroy(); froxelUni?.destroy();
+      unsubConfig();
+      skyTex?.destroy(); skyUni?.destroy(); froxelTex?.destroy(); froxelUni?.destroy();
     },
   };
 }

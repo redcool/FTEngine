@@ -1,0 +1,29 @@
+{
+  "$schemaVersion": "1.0.0",
+  "domain": "atmosphere-post",
+  "desc": "物理大气天空 LUT、可选 Froxel 体积雾与 PowerPost 轻量 SimpleBloom / SimpleDoF 默认参数",
+  "atmosphere": {
+    "sunElevationDeg": { "value": 32.0, "type": "number", "min": -12.0, "max": 89.5, "step": 0.5, "desc": "太阳初始高度角（度，控制 24h 日夜散射）" },
+    "sunAzimuthDeg": { "value": 42.0, "type": "number", "min": -180.0, "max": 360.0, "step": 1.0, "desc": "太阳方位角（度）" },
+    "turbidity": { "value": 1.0, "type": "number", "min": 0.5, "max": 4.0, "step": 0.1, "desc": "大气浑浊度（Mie 散射强度倍数）" },
+    "mieG": { "value": 0.78, "type": "number", "min": 0.2, "max": 0.92, "step": 0.02, "desc": "Henyey-Greenstein Mie 前向散射各向异性系数" },
+    "enableFroxelFog": { "value": false, "type": "boolean", "desc": "是否开启 80×45×32 轻量 Froxel 体积雾（移动端默认关）" },
+    "maxFogDistMeters": { "value": 260.0, "type": "number", "min": 40.0, "max": 1200.0, "step": 10.0, "desc": "Froxel 体积雾覆盖最远距离 (m)" },
+    "baseFogDensity": { "value": 0.0022, "type": "number", "min": 0.0, "max": 0.05, "step": 0.0002, "desc": "基础高度雾浓度系数" }
+  },
+  "simpleBloom": {
+    "enabled": { "value": false, "type": "boolean", "desc": "开启 1/4 分辨率 Dual-Kawase SimpleBloom（片元显式求和）" },
+    "threshold": { "value": 1.15, "type": "number", "min": 0.5, "max": 3.0, "step": 0.05, "desc": "高亮软膝提取阈值（高阈值防晴天天空烧白）" },
+    "softKnee": { "value": 0.35, "type": "number", "min": 0.05, "max": 1.0, "step": 0.05, "desc": "软膝平滑过渡比" },
+    "intensity": { "value": 0.28, "type": "number", "min": 0.0, "max": 1.5, "step": 0.02, "desc": "辉光合成强度" },
+    "bloomClamp": { "value": 3.5, "type": "number", "min": 1.0, "max": 8.0, "step": 0.25, "desc": "辉光能量硬上限（防爆发过曝）" }
+  },
+  "simpleDof": {
+    "enabled": { "value": false, "type": "boolean", "desc": "开启 4~8-Tap 单 Pass SimpleDoF（战斗默认关闭）" },
+    "mode": { "value": 2, "type": "enum", "options": [0, 1, 2], "desc": "0=关闭, 1=望远镜外缘(OPTICS_SCOPE), 2=剧情特写(CUTSCENE_CLOSEUP)" },
+    "tapCount": { "value": 6, "type": "enum", "options": [0, 4, 6, 8], "desc": "单 Pass 圆盘采样数" },
+    "focusDepthRz": { "value": 0.15, "type": "number", "min": 0.001, "max": 0.99, "step": 0.005, "desc": "Reversed-Z 聚焦深度" },
+    "focusRange": { "value": 0.08, "type": "number", "min": 0.01, "max": 0.5, "step": 0.005, "desc": "清晰焦段深度范围" },
+    "maxBlurPx": { "value": 4.0, "type": "number", "min": 1.0, "max": 12.0, "step": 0.5, "desc": "最大弥散圆模糊像素半径" }
+  }
+}

@@ -139,8 +139,11 @@
       createWebGpuInstanceCuller,
     } from '../foundation/ft-instance/index.js';
     import { createWebGpuDynamicGiSwitcher } from '../foundation/dynamic-gi/index.js';
+    import { createFtConfigRegistry } from '../foundation/config-system/index.js';
+    import { createWebGpuSimpleBloomPass, createWebGpuSimpleDofPass } from '../foundation/post-process/index.js';
     import { createFlyCameraController } from '../world/camera/FlyCameraController.js';
     import { createFtGizmoToolbarWidget } from '../editor/FtGizmoToolbarWidget.js';
+    import { createFtConfigEditorPanel } from '../editor/FtConfigEditorPanel.js';
 
     const canvas = document.getElementById('c');
     const errBox = document.getElementById('err');
@@ -330,8 +333,19 @@
       if (!vmRenderer.supported) { showErr(`WebGPU 初始化失败: ${vmRenderer.reason}`); return; }
 
       const { device, hdrFormat } = vmRenderer;
-      const giSwitcher = createWebGpuDynamicGiSwitcher({ device, initialMode: 'sh16' });
+      const configRegistry = createFtConfigRegistry();
+      const giSwitcher = createWebGpuDynamicGiSwitcher({ device, initialMode: 'sh16', configRegistry });
+      const simpleBloom = createWebGpuSimpleBloomPass({ device, configRegistry });
+      const simpleDof = createWebGpuSimpleDofPass({ device, configRegistry });
       document.getElementById('sel-gi').onchange = (e) => { giSwitcher.setMode(e.target.value); };
+      configRegistry.onChange(({ domain, values }) => {
+        if (domain === 'lighting-gi') document.getElementById('sel-gi').value = giSwitcher.getMode();
+        if (domain === 'virtual-mesh' && values?.rendering) {
+          vmRenderer.setErrorThresholdPx(values.rendering.errorThresholdPx);
+          vmRenderer.setImpostorDistance(values.rendering.impostorDist);
+        }
+      });
+      createFtConfigEditorPanel({ configRegistry, initialDomain: 'atmosphere-post', initiallyOpen: false });
 
       // ─── B. FT-Instance GPU-Driven Culler（50,000 实例零 CPU 上传） ───
       const INSTANCE_COUNT = 50000;
@@ -581,6 +595,12 @@
           },
           onTransparentOverlay(enc, f) {
             giSwitcher.encodeOverlay(enc, f);
+            if (simpleBloom.isEnabled && simpleBloom.encode(enc, { width: f.width, height: f.height, hdrSrcView: f.hdrGammaBlit.getHdrView(), hdrDstView: f.hdrGammaBlit.getScratchHdrView() })) {
+              f.hdrGammaBlit.swapHdrPingPong();
+            }
+            if (simpleDof.isEnabled && simpleDof.encode(enc, { width: f.width, height: f.height, hdrSrcView: f.hdrGammaBlit.getHdrView(), mergedDepthView: f.mergedDepthView, hdrDstView: f.hdrGammaBlit.getScratchHdrView() })) {
+              f.hdrGammaBlit.swapHdrPingPong();
+            }
           },
         });
 

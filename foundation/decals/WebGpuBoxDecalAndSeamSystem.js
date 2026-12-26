@@ -1,8 +1,10 @@
-// WebGpuBoxDecalAndSeamSystem.js — WebGPU 1-DC 实例化 Box-Volume 屏幕空间贴花 + 地形接缝软融合（L0 foundation/decals · <=275L）。
+// WebGpuBoxDecalAndSeamSystem.js — WebGPU 1-DC 实例化 Box-Volume 屏幕空间贴花 + 地形接缝软融合（L0 foundation/decals · <=300L）。
 // 零 Three.js / 零 DOM 依赖、0 额外全屏 RT、严守 <=1 Storage Buffer：
 //   - 践行 Box-Volume 单 RT Blend 思想：画 OBB 代理盒，读合流 Reversed-Z mergedDepthTex 反推盒局部 UV [-0.5..0.5]，
 //     内置 _BoxUpClip 法线防拉丝裁剪，1 次 Instanced DrawCall 即可直接混合进共享 Linear HDR 靶（支持 1024 个环形池战损弹孔/血迹/焦痕/道路车辙）；
 //   - 同步提供 WGSL / GLSL 300 es / CPU 同源地形-物体接缝软融合算子 ftEvalTerrainSeamBlend，彻底消除巨岩/废墟插进地表的生硬切边。
+
+import { getDefaultFtConfigRegistry } from '../config-system/index.js';
 
 export const BOX_DECAL_INSTANCE_STRIDE_F32 = 32; // 128B/实例: model(16) + invModel(16) (简化标准 16B 对齐)
 export const BOX_DECAL_EXTRA_STRIDE_F32 = 8;     // 32B/实例: tintAlpha(4) + uvRectAndClip(4)
@@ -89,14 +91,18 @@ export function createBoxDecalRingPool({ capacity = 512 } = {}) {
   };
 }
 
-/** CPU / WGSL / GLSL 300 es 同源地形-物体接缝软融合系数（消除岩石/建筑插地硬切边）。 */
+/** CPU / WGSL / GLSL 300 es 同源地形-物体接缝软融合系数（默认高度带直读 decals.json，支持传入自定义 configRegistry）。 */
 export function evaluateTerrainSeamBlendCpu({
   worldY = 0,
   terrainHeightY = 0,
-  blendHeightMeters = 0.65,
+  blendHeightMeters = undefined,
+  configRegistry = getDefaultFtConfigRegistry(),
   surfaceNormalY = 1.0,
 } = {}) {
-  const h = Math.max(0.05, Number(blendHeightMeters) || 0.65);
+  const resolvedH = blendHeightMeters !== undefined
+    ? blendHeightMeters
+    : configRegistry.getDomain('decals').terrainSeamBlend.blendHeightMeters;
+  const h = Math.max(0.05, Number(resolvedH) || 0.65);
   const delta = (Number(worldY) || 0) - (Number(terrainHeightY) || 0);
   const t = Math.max(0, Math.min(1, 1 - delta / h));
   const smooth = t * t * (3 - 2 * t);
@@ -214,9 +220,9 @@ fn fsMain(in : VsOut) -> @location(0) vec4<f32> {
 }
 `;
 
-/** 创建 WebGPU 1-DC 实例化 Box-Volume 屏幕贴花 Pass（共享 Linear HDR 单靶 Blend，0 额外全屏 RT）。 */
-export function createWebGpuBoxDecalPass({ device, hdrFormat = 'rgba16float', capacity = 512, atlasView = null } = {}) {
-  const pool = createBoxDecalRingPool({ capacity });
+/** 创建 WebGPU 1-DC 实例化 Box-Volume 屏幕贴花 Pass（共享 Linear HDR 单靶 Blend，0 额外全屏 RT，支持共享统一贴花池）。 */
+export function createWebGpuBoxDecalPass({ device, hdrFormat = 'rgba16float', capacity = 512, atlasView = null, externalPool = null } = {}) {
+  const pool = externalPool || createBoxDecalRingPool({ capacity });
   const mod = device.createShaderModule({ code: WGSL_WEBGPU_BOX_DECAL_RENDER });
   const pipe = device.createRenderPipeline({
     layout: 'auto',

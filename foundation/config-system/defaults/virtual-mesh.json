@@ -1,0 +1,32 @@
+{
+  "$schemaVersion": "1.0.0",
+  "domain": "virtual-mesh",
+  "desc": "FT-VM 虚拟微多边形调度、流式页池与阴影/远景广告牌默认参数",
+  "rendering": {
+    "errorThresholdPx": { "value": 0.75, "type": "number", "min": 0.25, "max": 8.0, "step": 0.05, "desc": "Cluster DAG 屏幕像素误差阈值 τ" },
+    "swThresholdPx": { "value": 18.0, "type": "number", "min": 4.0, "max": 40.0, "step": 1.0, "desc": "亚像素簇切换 SW Compute 软光栅像素阈值" },
+    "impostorDist": { "value": 3000, "type": "number", "min": 120, "max": 10000, "step": 50, "desc": "极远距切换 8×8 八面体 3D Impostor 的距离 (m)" },
+    "impostorOctGrid": { "value": 8, "type": "enum", "options": [4, 8], "desc": "半球八面体多视角贴图网格阶数（8=64 视角含 90° 天顶）" },
+    "chunkSizeMeters": { "value": 128, "type": "number", "min": 32, "max": 512, "step": 16, "desc": "GPU 空间粗剔除 Chunk 格子边长 (m)" },
+    "pcssSoftness": { "value": 1.2, "type": "number", "min": 0.2, "max": 4.0, "step": 0.1, "desc": "Min-Mip PCSS 软阴影半影柔度倍数" },
+    "pcssMaxPenumbraTexels": { "value": 6.0, "type": "number", "min": 1.5, "max": 12.0, "step": 0.5, "desc": "PCSS 最大半影采样半径 (texels)" }
+  },
+  "streaming": {
+    "desktop": {
+      "maxPagesPerFrame": { "value": 8, "type": "number", "min": 1, "max": 32, "step": 1, "desc": "桌面端单帧最大放行流式页数" },
+      "maxBytesPerFrame": { "value": 1048576, "type": "number", "min": 131072, "max": 8388608, "step": 65536, "desc": "桌面端单帧最大流式拉取字节预算 (B)" },
+      "maxInflightBatches": { "value": 4, "type": "number", "min": 1, "max": 16, "step": 1, "desc": "桌面端并发 HTTP/2 Range 206 批次数" },
+      "coalesceMaxGapBytes": { "value": 8192, "type": "number", "min": 0, "max": 65536, "step": 1024, "desc": "相邻页合并为同一次 Range 请求的最大间隙 (B)" },
+      "coalesceMaxSpanBytes": { "value": 524288, "type": "number", "min": 65536, "max": 2097152, "step": 32768, "desc": "单次合并 Range 206 请求最大跨度 (B)" },
+      "prefetchLookAheadSec": { "value": 0.65, "type": "number", "min": 0.0, "max": 2.5, "step": 0.05, "desc": "基于相机速度向量前瞻预取时间窗口 (s)" }
+    },
+    "mobile_thermal": {
+      "maxPagesPerFrame": { "value": 2, "type": "number", "min": 1, "max": 8, "step": 1, "desc": "移动端温控单帧最大页数（防解压与带宽发热）" },
+      "maxBytesPerFrame": { "value": 262144, "type": "number", "min": 65536, "max": 1048576, "step": 32768, "desc": "移动端温控单帧最大字节预算 (B)" },
+      "maxInflightBatches": { "value": 2, "type": "number", "min": 1, "max": 6, "step": 1, "desc": "移动端温控并发 Range 批次数" },
+      "coalesceMaxGapBytes": { "value": 16384, "type": "number", "min": 0, "max": 65536, "step": 1024, "desc": "移动端合并 Range 最大间隙 (B)" },
+      "coalesceMaxSpanBytes": { "value": 262144, "type": "number", "min": 65536, "max": 1048576, "step": 32768, "desc": "移动端单次合并最大跨度 (B)" },
+      "prefetchLookAheadSec": { "value": 0.35, "type": "number", "min": 0.0, "max": 1.5, "step": 0.05, "desc": "移动端前瞻预取窗口 (s)" }
+    }
+  }
+}

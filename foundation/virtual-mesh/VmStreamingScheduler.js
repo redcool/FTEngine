@@ -1,25 +1,29 @@
-// VmStreamingScheduler.js — 独立零耦合 VirtualMesh 流式页调度优化器（相机速度预测预取 + 相邻 Range 206 合并 + 字节/热控节流阀，L0 foundation/virtual-mesh · <=215L）。
+// VmStreamingScheduler.js — 独立零耦合 VirtualMesh 流式页调度优化器（相机速度预测预取 + 相邻 Range 206 合并 + 字节/热控节流阀，L0 foundation/virtual-mesh · <=265L）。
 // 零 Three.js / 零 DOM 依赖，可独立单测，亦可作为插件挂载到 WebGpuVirtualMeshPagePool：
 //   1. 相邻 Range 合并（coalescePageRangeRequests）：将同一 .ftvm 内间隙 <=8KB 的多页合并为 1 次 HTTP/2 Range 206 请求，降 3~6× RTT；
 //   2. 相机速度预测预取（predictPrefetchPages）：沿相机速度向量前瞻 0.35s 提前拉取将入镜细页，消除快速飞行糊边；
 //   3. 双维度带宽+热控节流（planFrameStreamingBatch）：同时限制单帧页数与字节上限（移动端 thermal 模式自动降档防 CPU 解压发热）。
 
+import { getDefaultFtConfigRegistry } from '../config-system/index.js';
+
+const _vmStr = getDefaultFtConfigRegistry().getDomain('virtual-mesh').streaming;
+
 export const VM_STREAMING_PROFILES = Object.freeze({
   desktop: Object.freeze({
-    maxPagesPerFrame: 6,
-    maxBytesPerFrame: 512 * 1024,
-    maxInflightRequests: 6,
-    maxCoalesceGapBytes: 8 * 1024,
-    maxCoalescedSpanBytes: 512 * 1024,
-    lookAheadSec: 0.35,
+    maxPagesPerFrame: _vmStr.desktop.maxPagesPerFrame,
+    maxBytesPerFrame: _vmStr.desktop.maxBytesPerFrame,
+    maxInflightRequests: _vmStr.desktop.maxInflightBatches,
+    maxCoalesceGapBytes: _vmStr.desktop.coalesceMaxGapBytes,
+    maxCoalescedSpanBytes: _vmStr.desktop.coalesceMaxSpanBytes,
+    lookAheadSec: _vmStr.desktop.prefetchLookAheadSec,
   }),
   mobile_thermal: Object.freeze({
-    maxPagesPerFrame: 2,
-    maxBytesPerFrame: 128 * 1024,
-    maxInflightRequests: 2,
-    maxCoalesceGapBytes: 4 * 1024,
-    maxCoalescedSpanBytes: 192 * 1024,
-    lookAheadSec: 0.25,
+    maxPagesPerFrame: _vmStr.mobile_thermal.maxPagesPerFrame,
+    maxBytesPerFrame: _vmStr.mobile_thermal.maxBytesPerFrame,
+    maxInflightRequests: _vmStr.mobile_thermal.maxInflightBatches,
+    maxCoalesceGapBytes: _vmStr.mobile_thermal.coalesceMaxGapBytes,
+    maxCoalescedSpanBytes: _vmStr.mobile_thermal.coalesceMaxSpanBytes,
+    lookAheadSec: _vmStr.mobile_thermal.prefetchLookAheadSec,
   }),
 });
 
@@ -99,19 +103,43 @@ export function predictPrefetchPages({
   return scored.slice(0, Math.max(1, Math.trunc(maxCandidates)));
 }
 
-/** 创建独立流式页调度器（含每帧字节预算、热控降档、相邻 Range 合并与退避防重试风暴）。 */
-export function createVmStreamingScheduler({ profile = 'desktop', overrides = null } = {}) {
-  const base = VM_STREAMING_PROFILES[profile] || VM_STREAMING_PROFILES.desktop;
-  let cfg = { ...base, ...(overrides || {}) };
+function readStreamingProfileFromRegistry(configRegistry, thermal) {
+  const s = configRegistry.getDomain('virtual-mesh').streaming;
+  const p = thermal ? s.mobile_thermal : s.desktop;
+  return {
+    maxPagesPerFrame: p.maxPagesPerFrame,
+    maxBytesPerFrame: p.maxBytesPerFrame,
+    maxInflightRequests: p.maxInflightBatches,
+    maxCoalesceGapBytes: p.coalesceMaxGapBytes,
+    maxCoalescedSpanBytes: p.coalesceMaxSpanBytes,
+    lookAheadSec: p.prefetchLookAheadSec,
+  };
+}
+
+/** 创建独立流式页调度器（含每帧字节预算、热控降档、相邻 Range 合并与 virtual-mesh.json 运行期真热更新）。 */
+export function createVmStreamingScheduler({
+  profile = 'desktop',
+  overrides = null,
+  configRegistry = getDefaultFtConfigRegistry(),
+} = {}) {
   let thermalThrottled = profile === 'mobile_thermal';
+  let cfg = { ...readStreamingProfileFromRegistry(configRegistry, thermalThrottled), ...(overrides || {}) };
+  let disposed = false;
   const cooldownUntil = new Map(); // globalPageId -> timestampMs
   const retryCounts = new Map();
   let totalRawRequests = 0, totalCoalescedRequests = 0, totalBytesScheduled = 0, totalPrefetchScheduled = 0;
 
+  function refreshFromConfig() {
+    cfg = { ...readStreamingProfileFromRegistry(configRegistry, thermalThrottled), ...(overrides || {}) };
+  }
+
+  const unsubConfig = configRegistry.onChange(({ domain }) => {
+    if (!disposed && domain === 'virtual-mesh') refreshFromConfig();
+  });
+
   function setThermalThrottle(flag) {
     thermalThrottled = Boolean(flag);
-    const nextBase = thermalThrottled ? VM_STREAMING_PROFILES.mobile_thermal : VM_STREAMING_PROFILES.desktop;
-    cfg = { ...nextBase, ...(overrides || {}) };
+    refreshFromConfig();
   }
 
   function markPageFailed(globalPageId, nowMs = Date.now()) {
@@ -216,6 +244,14 @@ export function createVmStreamingScheduler({ profile = 'desktop', overrides = nu
       coalesceSavingRatio: totalRawRequests > 0 ? Number((1 - totalCoalescedRequests / totalRawRequests).toFixed(3)) : 0,
       totalBytesScheduled,
       totalPrefetchScheduled,
+      disposed,
     }),
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      unsubConfig();
+      cooldownUntil.clear();
+      retryCounts.clear();
+    },
   };
 }
