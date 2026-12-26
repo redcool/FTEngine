@@ -202,6 +202,21 @@
         </div>
       </div>
 
+      <!-- 3. GI 全局光区 -->
+      <div class="sec">
+        <div class="sec-title"><span>🌐 GI 全局光（默认 SH16/9，零基线开销）</span></div>
+        <div class="ctrl-row" style="margin-bottom:0;">
+          <label for="sel-gi">GI 模式</label>
+          <select id="sel-gi">
+            <option value="sh16" selected>SH16/9 基础全局光（默认 · 0 额外开销）</option>
+            <option value="color_mipmap">ColorMipmap 上一帧高Mip动态色溢（~0.03ms）</option>
+            <option value="clipmap_ddgi">Clipmap DDGI (3级探针) + SH 叠加</option>
+            <option value="ssrc">SSRC 4级屏幕空间辐射级联（确定性零噪点）</option>
+            <option value="ssgi">SSGI 屏幕空间 6向反弹光（后处理）</option>
+          </select>
+        </div>
+      </div>
+
       <!-- 4. 蒙皮 / 5. 水体 / 6. 怪 -->
       <div class="sec">
         <div class="sec-title"><span>🧍 蒙皮 · 🌊 水体 · 👾 动态刷怪</span><span class="sub" id="st-dyn">池 0/512</span></div>
@@ -270,6 +285,7 @@
     import * as THREE from 'three';
     import { createWebGpuVirtualMeshRenderer, computeDistanceLodAnimRow, parseFtvmAnimClipBuffer, DEFAULT_FT_PBR_MATERIALS } from '@ft/common/virtual-mesh/index.js';
     import { createWebGpuHiZPyramid } from '@ft/common/gpu-hiz/index.js';
+    import { createWebGpuDynamicGiSwitcher } from '../foundation/dynamic-gi/index.js';
     import { createFlyCameraController } from '../world/camera/FlyCameraController.js';
     import { createOneSecondFpsMeter } from '../profiler/OneSecondFpsMeter.js';
     import { createWebGpuGizmo2dOverlay, GIZMO_MODES, GIZMO_SPACES, directionToEulerDeg, eulerDegToDirection } from '../editor/WebGpuGizmo2dOverlay.js';
@@ -674,6 +690,8 @@
     let ssShadowOn = params.get('ssShadow') !== '0';
     let ssShadowHalf = params.get('ssHalf') === '1';
     let curPcssSoft = Number(params.get('softness') || 1.2);
+    let curGiMode = params.get('gi') || 'sh16';
+    let giSwitcher = null;
     let skinAnimOn = params.get('skin') !== '0';
     let lightsOn = params.get('lights') === '1';
     let showLightGizmos = true;
@@ -725,6 +743,12 @@
     $('sel-scale').value = curScaleKey;
     $('sel-mode').value = curMode;
     $('sel-shadow').value = curShadowFilter;
+    $('sel-gi').value = curGiMode;
+    $('sel-gi').addEventListener('change', () => {
+      curGiMode = $('sel-gi').value || 'sh16';
+      giSwitcher?.setMode(curGiMode);
+      resetFpsWindow();
+    });
     $('rng-pcss').value = String(curPcssSoft);
     $('lbl-pcss').textContent = curPcssSoft.toFixed(1);
     $('sel-tsr').value = curTsrUi;
@@ -759,6 +783,8 @@
     async function rebuildRenderer() {
       loadingEl.style.display = 'flex';
       loadingEl.textContent = `正在挂载真实扫描场景 [${curSceneKey}] · 目标规模 ${curScaleKey.toUpperCase()} …`;
+      giSwitcher?.dispose();
+      giSwitcher = null;
       vmRenderer?.dispose();
       vmRenderer = null;
       activeLights = [];
@@ -822,6 +848,7 @@
         return;
       }
       vmRenderer = res;
+      giSwitcher = createWebGpuDynamicGiSwitcher({ device: vmRenderer.device, initialMode: curGiMode });
       if (jackieAnimClip) {
         vmRenderer.uploadFromAnimTextureClip({
           startRow: 1,
@@ -1256,6 +1283,7 @@
           vp16: vpMat.elements, camPos3: camPosArr, camForward3: camFwdArr,
           projScale, nearPlane: camera.near, width: gpuCanvas.width, height: gpuCanvas.height,
           presentToBackbuffer: false,
+          onTransparentOverlay: (enc, f) => giSwitcher?.encodeOverlay(enc, f),
         });
         if (!sub?.submitted) break;
       }
@@ -1359,6 +1387,13 @@
         $('rng-pcss').value = String(curPcssSoft); $('lbl-pcss').textContent = curPcssSoft.toFixed(1);
         vmRenderer?.setPcssSoftness(curPcssSoft);
       },
+      setGiMode(m) {
+        curGiMode = m || 'sh16';
+        $('sel-gi').value = curGiMode;
+        giSwitcher?.setMode(curGiMode);
+        resetFpsWindow();
+      },
+      getGiMode: () => curGiMode,
       setSkinAnimEnabled(v) {
         skinAnimOn = Boolean(v); lastSkinFrameTick = -1;
         if (!skinAnimOn && activeSkinnedMeshIdx >= 0) vmRenderer?.updateExplicitAnimRows(-1);

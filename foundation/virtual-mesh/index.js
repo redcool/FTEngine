@@ -279,6 +279,12 @@ export {
 
 export { createVirtualMeshDynamicInstancePool } from './VirtualMeshDynamicInstancePool.js';
 export { createVirtualMeshPageCache } from './VirtualMeshPageCache.js';
+export {
+  VM_STREAMING_PROFILES,
+  coalescePageRangeRequests,
+  predictPrefetchPages,
+  createVmStreamingScheduler,
+} from './VmStreamingScheduler.js';
 
 export { createFrameBudgetGovernor } from './FrameBudgetGovernor.js';
 export { createRenderTargetGenerationPool } from './RenderTargetGenerationPool.js';

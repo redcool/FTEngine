@@ -260,7 +260,8 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
         f.onTransparentOverlay(enc, {
           hdrGammaBlit: d.hdrGammaBlit, mergedDepthView: f.mergedDepthView, depthView: f.depthView,
           ssShadowView: f.ssShadowView || d.ssShadowPass?.getWhiteView(),
-          vp16: f.effVp, width: f.rtW, height: f.rtH,
+          ssAoContactView: f.ssAoContactView || d.gtaoPass?.getWhiteView(),
+          vp16: f.effVp, invVp16: f.invEffVp, camPos3: f.camPos3, sunDir3: f.curSunDir, width: f.rtW, height: f.rtH,
         });
       }
     },

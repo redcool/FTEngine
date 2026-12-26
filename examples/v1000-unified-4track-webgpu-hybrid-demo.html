@@ -109,6 +109,20 @@
         <input id="rng-imp" type="range" min="70" max="600" step="10" value="180" />
       </div>
     </div>
+
+    <div class="sec">
+      <div class="sec-title">4. 🌐 GI 全局光（默认 SH16/9，不干扰基线测试）</div>
+      <div class="slider-row">
+        <span>GI 模式</span>
+        <select id="sel-gi" style="flex:1;border-radius:6px;padding:4px 6px;font-size:11px;border:1px solid rgba(148,163,184,0.35);background:#0f172a;color:#f8fafc;">
+          <option value="sh16" selected>SH16/9 基础全局光（默认 · 0 额外开销）</option>
+          <option value="color_mipmap">ColorMipmap 上一帧高Mip动态色溢（~0.03ms）</option>
+          <option value="clipmap_ddgi">Clipmap DDGI (3级探针) + SH 叠加</option>
+          <option value="ssrc">SSRC 4级屏幕空间辐射级联（确定性零噪点）</option>
+          <option value="ssgi">SSGI 屏幕空间 6向反弹光（后处理）</option>
+        </select>
+      </div>
+    </div>
   </div>
 
   <script type="module">
@@ -124,6 +138,7 @@
       packGpuInstancesFloat32,
       createWebGpuInstanceCuller,
     } from '../foundation/ft-instance/index.js';
+    import { createWebGpuDynamicGiSwitcher } from '../foundation/dynamic-gi/index.js';
     import { createFlyCameraController } from '../world/camera/FlyCameraController.js';
     import { createFtGizmoToolbarWidget } from '../editor/FtGizmoToolbarWidget.js';
 
@@ -315,6 +330,8 @@
       if (!vmRenderer.supported) { showErr(`WebGPU 初始化失败: ${vmRenderer.reason}`); return; }
 
       const { device, hdrFormat } = vmRenderer;
+      const giSwitcher = createWebGpuDynamicGiSwitcher({ device, initialMode: 'sh16' });
+      document.getElementById('sel-gi').onchange = (e) => { giSwitcher.setMode(e.target.value); };
 
       // ─── B. FT-Instance GPU-Driven Culler（50,000 实例零 CPU 上传） ───
       const INSTANCE_COUNT = 50000;
@@ -562,6 +579,9 @@
           onHybridOpaqueShade(enc, f) {
             hybridPass.encodeOpaqueShade(enc, f);
           },
+          onTransparentOverlay(enc, f) {
+            giSwitcher.encodeOverlay(enc, f);
+          },
         });
 
         fpsFrames += 1;
@@ -586,6 +606,8 @@
         setTrackHeatmap: () => setModeBtn('mode-tracks', 6),
         setLitMode: () => setModeBtn('mode-lit', 0),
         destroyBatch: () => document.getElementById('btn-destroy').click(),
+        setGiMode: (m) => { const sel = document.getElementById('sel-gi'); sel.value = m; giSwitcher.setMode(m); },
+        getGiMode: () => giSwitcher.getMode(),
       };
     }
 

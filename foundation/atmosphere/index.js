@@ -1,0 +1,10 @@
+// index.js — FTEngine L0 foundation/atmosphere 物理大气天空 LUT + 可选 Froxel 体积雾统一出口。
+
+export {
+  ATMOSPHERE_DEFAULTS,
+  evaluateAtmosphereDayCycle,
+  WGSL_ATMOSPHERE_SKY_VIEW_LUT_COMPUTE,
+  WGSL_FROXEL_VOLUMETRIC_FOG_COMPUTE,
+  GLSL300_ATMOSPHERE_AERIAL_HELPER,
+  createWebGpuAtmosphericSkyLutSystem,
+} from './AtmosphericSkyLutSystem.js';
