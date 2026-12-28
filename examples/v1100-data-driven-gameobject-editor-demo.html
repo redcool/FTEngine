@@ -71,8 +71,9 @@
   <div id="app">
     <header id="topbar">
       <div class="brand">
-        <span>⚙ FTEngine v1.1.0 · FtGameObject / Component / ScriptBehavior 数据驱动共编台</span>
+        <span>⚙ FTEngine v1.1.0 · FtGameObject × 类 ECS SoA 数据驱动共编台</span>
         <span id="st-stats" class="pill info">Objects: 0 · Undo: 0</span>
+        <span id="st-ecs" class="pill info">ECS SoA: TF=0 · Mesh=0 · Light=0</span>
         <span id="st-script" class="pill">Script: StandardSpinV1</span>
       </div>
       <div class="actions">
@@ -115,8 +116,10 @@
       createFtPrefabLibrary,
       createFtSceneTransactionBus,
     } from '../foundation/scene-graph/index.js';
+    import { createFtSceneGraphRenderBridge } from '../rendering/pipeline/FtSceneGraphRenderBridge.js';
     import { createFtHierarchyTreePanel } from '../editor/FtHierarchyTreePanel.js';
     import { createFtSchemaInspectorPanel } from '../editor/FtSchemaInspectorPanel.js';
+    import { createFtEngineMcpHandlers } from '../editor/FtEngineMcpHandlers.js';
     import { FT_GOM_MCP_TOOL_NAMES, createFtSceneAgentToolExecutor } from '../mcp/FtSceneAgentTools.js';
 
     // 1. 定义可热替换的 FtScriptBehavior 脚本（StandardSpinV1 ↔ TurboSpinV2，保留序列化角度与速度）
@@ -136,12 +139,18 @@
       },
     });
 
+    function applyYawToTransform(comp, angleDeg) {
+      const halfRad = ((Number(angleDeg) || 0) * Math.PI) / 360;
+      comp.transform?.setLocalRotation(0, Math.sin(halfRad), 0, Math.cos(halfRad));
+    }
+
     class StandardSpinV1 extends FtScriptBehavior {
       static componentType = 'TurretSpinScript';
       static schema = TURRET_SPIN_SCHEMA;
       static runInEditMode = true;
       update(dt) {
         this.props.angleDeg = ((Number(this.props.angleDeg) || 0) + (Number(this.props.spinSpeedDeg) || 0) * dt) % 360;
+        applyYawToTransform(this, this.props.angleDeg);
       }
     }
 
@@ -151,6 +160,7 @@
       static runInEditMode = true;
       update(dt) {
         this.props.angleDeg = ((Number(this.props.angleDeg) || 0) + (Number(this.props.spinSpeedDeg) || 0) * dt * 2.5) % 360;
+        applyYawToTransform(this, this.props.angleDeg);
       }
     }
 
@@ -258,6 +268,10 @@
       onPlayStateChange: (playing) => {
         document.getElementById('st-mode').textContent = playing ? 'Mode: Play (运行时仿真中)' : 'Mode: Edit (runInEditMode=true)';
       },
+      onImportJson: () => {
+        hierarchy.refresh();
+        appendLog('human', `已从 JSON 载入场景（Objects=${world.objectCount}）`);
+      },
     });
     const hierarchy = createFtHierarchyTreePanel({
       container: document.getElementById('left-pane'),
@@ -357,19 +371,23 @@
     const boxGeo = new THREE.BoxGeometry(1.15, 1.35, 1.15);
     const cylGeo = new THREE.CylinderGeometry(0.48, 0.62, 1.4, 18);
     const ringGeo = new THREE.TorusGeometry(0.95, 0.06, 10, 32);
-    const visualMap = new Map();
+    const visualByEntity = new Map();
+    const lightByEntity = new Map();
+    const aliveEntities = new Set();
+    const aliveLights = new Set();
     const mat4Scratch = new THREE.Matrix4();
-    const rawMat16 = new Float32Array(16);
+    const ecsBadgeEl = document.getElementById('st-ecs');
 
-    function syncVisuals() {
-      const aliveIds = new Set();
-      const selectedId = hierarchy.getSelectedId();
-      for (const go of world.listAllGameObjects()) {
-        if (go.isDestroyed) continue;
-        aliveIds.add(go.id);
-        let rec = visualMap.get(go.id);
+    // L3 FtSceneGraphRenderBridge：直接经 world.ecs.query 线性读取扁平 SoA 数组（零 OOP 散射）
+    const renderBridge = createFtSceneGraphRenderBridge({
+      world,
+      onMeshEntry(entry) {
+        const eid = entry.entityId;
+        aliveEntities.add(eid);
+        const go = world.findByEntityId(eid);
+        let rec = visualByEntity.get(eid);
         if (!rec) {
-          const isTurret = go.hasTag('Unit.Defense.Turret');
+          const isTurret = Boolean(go?.hasTag?.('Unit.Defense.Turret'));
           const mat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.5, metalness: 0.25 });
           const mesh = new THREE.Mesh(isTurret ? cylGeo : boxGeo, mat);
           mesh.castShadow = true;
@@ -379,39 +397,55 @@
           selRing.position.y = -0.62;
           selRing.visible = false;
           mesh.add(selRing);
-          const light = new THREE.PointLight('#38bdf8', 0, 20);
-          mesh.add(light);
           scene.add(mesh);
-          rec = { mesh, mat, selRing, light };
-          visualMap.set(go.id, rec);
+          rec = { mesh, mat, selRing };
+          visualByEntity.set(eid, rec);
         }
-        rec.mesh.visible = go.activeInHierarchy;
-        go.transform.getWorldMatrix(rawMat16);
-        mat4Scratch.fromArray(rawMat16);
+        rec.mesh.visible = entry.active;
+        mat4Scratch.fromArray(entry.matrix16);
         mat4Scratch.decompose(rec.mesh.position, rec.mesh.quaternion, rec.mesh.scale);
-        const spin = go.getComponent('TurretSpinScript');
-        if (spin) rec.mesh.rotation.y += (Number(spin.props.angleDeg) || 0) * (Math.PI / 180);
-        const mr = go.getComponent('FtMeshRenderer');
-        if (mr) {
-          rec.mat.color.set(mr.props.color || '#94a3b8');
-          rec.mat.roughness = Number(mr.props.roughness ?? 0.5);
-          rec.mat.metalness = Number(mr.props.metallic ?? 0.25);
-          rec.mat.emissive.set(spin ? (spin.props.alertColor || '#000000') : '#000000');
-          rec.mat.emissiveIntensity = spin ? 0.22 : 0.0;
+        rec.mat.color.setRGB(entry.r, entry.g, entry.b);
+        rec.mat.roughness = entry.roughness;
+        rec.mat.metalness = entry.metallic;
+        const spin = go?.getComponent?.('TurretSpinScript');
+        rec.mat.emissive.set(spin ? (spin.props.alertColor || '#000000') : '#000000');
+        rec.mat.emissiveIntensity = spin ? 0.22 : 0.0;
+        rec.selRing.visible = Boolean(go && go.id === hierarchy.getSelectedId());
+      },
+      onLightEntry(lightEntry) {
+        const eid = lightEntry.entityId;
+        aliveLights.add(eid);
+        let light = lightByEntity.get(eid);
+        if (!light) {
+          light = new THREE.PointLight('#38bdf8', 0, 20);
+          scene.add(light);
+          lightByEntity.set(eid, light);
         }
-        const lc = go.getComponent('FtLightComponent');
-        rec.light.intensity = lc ? Number(lc.props.intensity || 0) : 0;
-        if (lc) { rec.light.color.set(lc.props.color || '#38bdf8'); rec.light.distance = Number(lc.props.radius || 20); }
-        rec.selRing.visible = go.id === selectedId;
-      }
-      for (const [id, rec] of visualMap.entries()) {
-        if (!aliveIds.has(id)) {
-          scene.remove(rec.mesh);
-          rec.mat.dispose();
-          visualMap.delete(id);
+        light.position.set(lightEntry.x, lightEntry.y, lightEntry.z);
+        light.color.setRGB(lightEntry.r, lightEntry.g, lightEntry.b);
+        light.intensity = lightEntry.intensity;
+        light.distance = lightEntry.radius;
+      },
+      onFrameEnd() {
+        for (const [eid, rec] of visualByEntity.entries()) {
+          if (!aliveEntities.has(eid)) { scene.remove(rec.mesh); rec.mat.dispose(); visualByEntity.delete(eid); }
         }
-      }
-    }
+        for (const [eid, light] of lightByEntity.entries()) {
+          if (!aliveLights.has(eid)) { scene.remove(light); lightByEntity.delete(eid); }
+        }
+        aliveEntities.clear();
+        aliveLights.clear();
+        const st = renderBridge.getStats();
+        ecsBadgeEl.textContent = `ECS SoA: TF=${st.transformCount} · Mesh=${st.meshCount} · Light=${st.lightCount}`;
+      },
+    });
+
+    const mcpHandlers = createFtEngineMcpHandlers({
+      THREE, scene, camera, renderer, canvas,
+      gomExecutor: agentExecutor,
+      sceneName: 'WastelandOutpost_v1100',
+      renderOnce: () => { renderBridge.sync(); renderer.render(scene, camera); },
+    });
 
     function resize() {
       const rect = canvas.parentElement.getBoundingClientRect();
@@ -435,15 +469,14 @@
         frames = 0; fpsAcc = 0;
       }
       world.stepUpdate(dt);
-      world.flushTransforms();
-      syncVisuals();
+      renderBridge.sync();
       renderer.render(scene, camera);
       requestAnimationFrame(tick);
     }
     requestAnimationFrame(tick);
 
     window.__FT_V1100_API__ = {
-      world, registry, prefabLibrary, bus, agentExecutor, hierarchy, inspector,
+      world, registry, prefabLibrary, bus, agentExecutor, mcpHandlers, renderBridge, hierarchy, inspector,
       runSimulatedAgentCoEdit,
       getActiveScriptVariant: () => activeScriptVariant,
     };

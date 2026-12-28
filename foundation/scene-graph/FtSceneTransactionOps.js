@@ -1,4 +1,4 @@
-// FtSceneTransactionOps.js — FtSceneTransactionBus 的 11 类原子场景命令与可逆 Undo/Redo 实现单元（L0 零 DOM/Three，<=300L）。
+// FtSceneTransactionOps.js — FtSceneTransactionBus 的 11 类原子场景命令与可逆 Undo/Redo 实现单元（L0 零 DOM/Three，<=340L）。
 
 import {
   cloneFieldValue,
@@ -6,6 +6,7 @@ import {
   normalizeGameplayTags,
   validateFieldValue,
 } from './FtComponentSchema.js';
+import { FtDataComponent } from './FtComponentRegistry.js';
 import { restoreSubtreeIntoWorld, serializeGameObjectSubtree } from './FtSceneSerializer.js';
 
 export const FT_TRANSACTION_OPS = Object.freeze({
@@ -47,6 +48,10 @@ export function applyPrimitiveTransactionOp(cmd, { world, registry, prefabLibrar
     if (cmd.id && world.findById(cmd.id)) return { ok: false, code: 'DUPLICATE_ID', message: `对象 ID "${cmd.id}" 已存在` };
     const parentGo = cmd.parentId ? world.findById(cmd.parentId) : null;
     if (cmd.parentId && !parentGo) return { ok: false, code: 'PARENT_NOT_FOUND', message: `父节点 "${cmd.parentId}" 不存在` };
+    const initComps = Array.isArray(cmd.components) ? cmd.components : [];
+    if (initComps.length > 0 && !registry) {
+      return { ok: false, code: 'NO_REGISTRY', message: '事务总线未绑定 FtComponentRegistry，无法挂载 SPAWN 初始组件' };
+    }
     const tf = cmd.transform || {};
     const go = world.createGameObject({
       id: cmd.id || undefined,
@@ -61,10 +66,9 @@ export function applyPrimitiveTransactionOp(cmd, { world, registry, prefabLibrar
       rotation: tf.rotation || [0, 0, 0, 1],
       scale: tf.scale || [1, 1, 1],
     });
-    const initComps = Array.isArray(cmd.components) ? cmd.components : [];
     for (let i = 0; i < initComps.length; i += 1) {
       const cSpec = initComps[i];
-      if (!cSpec?.type || !registry) continue;
+      if (!cSpec?.type) { go.destroy(); return { ok: false, code: 'INVALID_COMPONENT_SPEC', message: `components[${i}] 缺少合法 type` }; }
       const ins = registry.instantiate(cSpec.type, cSpec.props || {}, { enabled: cSpec.enabled !== false });
       if (!ins.ok) { go.destroy(); return ins; }
       registry.ensureRequiredComponents(go, cSpec.type);
@@ -156,7 +160,7 @@ export function applyPrimitiveTransactionOp(cmd, { world, registry, prefabLibrar
     if (!res.ok) return res;
     const autoAdded = registry.ensureRequiredComponents(go, cmd.type);
     go.addComponent(res.component);
-    const addedTypes = [...autoAdded.map((c) => c.componentType), res.component.componentType];
+    let addedInstances = [...autoAdded, res.component];
     return {
       ok: true,
       result: { id: go.id, type: res.component.componentType, autoAdded: autoAdded.map((c) => c.componentType) },
@@ -164,9 +168,18 @@ export function applyPrimitiveTransactionOp(cmd, { world, registry, prefabLibrar
       undo: () => {
         const cur = world.findById(cmd.id);
         if (!cur) return;
-        for (let i = addedTypes.length - 1; i >= 0; i -= 1) { const c = cur.getComponent(addedTypes[i]); if (c) cur.removeComponent(c); }
+        for (let i = addedInstances.length - 1; i >= 0; i -= 1) cur.removeComponent(addedInstances[i]);
+        addedInstances = [];
       },
-      redo: () => applyPrimitiveTransactionOp(cmd, { world, registry, prefabLibrary }),
+      redo: () => {
+        const cur = world.findById(cmd.id);
+        if (!cur) return;
+        const r = registry.instantiate(cmd.type, cmd.props || {}, { enabled: cmd.enabled !== false });
+        if (!r.ok) return;
+        const reAuto = registry.ensureRequiredComponents(cur, cmd.type);
+        cur.addComponent(r.component);
+        addedInstances = [...reAuto, r.component];
+      },
     };
   }
 
@@ -183,9 +196,12 @@ export function applyPrimitiveTransactionOp(cmd, { world, registry, prefabLibrar
       affectedIds: [go.id],
       undo: () => {
         const cur = world.findById(cmd.id);
-        if (!cur || !registry) return;
-        const r = registry.instantiate(saved.type, saved.props, { enabled: saved.enabled, ignoreReadonly: true });
-        if (r.ok) cur.addComponent(r.component);
+        if (!cur) return;
+        if (registry && registry.has(saved.type)) {
+          const r = registry.instantiate(saved.type, saved.props, { enabled: saved.enabled, ignoreReadonly: true });
+          if (r.ok) { cur.addComponent(r.component); return; }
+        }
+        cur.addComponent(new FtDataComponent({ componentType: saved.type, enabled: saved.enabled, props: saved.props }));
       },
       redo: () => { const cur = world.findById(cmd.id); const c = cur?.getComponent(saved.type); if (c) cur.removeComponent(c); },
     };
@@ -285,7 +301,15 @@ export function applyPrimitiveTransactionOp(cmd, { world, registry, prefabLibrar
       undo: () => {
         const cur = world.findById(cmd.id);
         if (cur) cur.prefabLink = prevLink ? cloneFieldValue(prevLink) : null;
-        prefabLibrary.updatePrefabCdoProperty(world, res.prefabId, res.localNodeId, cmd.componentType, cmd.field, res.prevCdoValue);
+        prefabLibrary.updatePrefabCdoProperty(
+          world,
+          res.prefabId,
+          res.localNodeId,
+          cmd.componentType,
+          cmd.field,
+          res.prevCdoValue,
+          { removeExplicitProp: !res.hadExplicitProp },
+        );
       },
       redo: () => { const cur = world.findById(cmd.id); if (cur) prefabLibrary.applyOverrideToPrefab(world, cur, cmd.componentType, cmd.field); },
     };

@@ -1,4 +1,4 @@
-// FtPrefabAsset.js — UE CDO 风格嵌套 Prefab 原型库、UUID 内部引用重映射、稀疏差异覆写与 Revert/Apply 传播（L0 <=370L）。
+// FtPrefabAsset.js — UE CDO 风格嵌套 Prefab 原型库、作用域隔离 UUID 内部引用重映射、稀疏差异覆写与 Revert/Apply 传播（L0 <=390L）。
 
 import {
   FT_FIELD_TYPES,
@@ -147,23 +147,25 @@ export function createFtPrefabLibrary({ registry = null, idGenerator = null } = 
     if (!asset) {
       return { ok: false, code: 'UNKNOWN_PREFAB', message: `未注册的 Prefab "${prefabId}"`, allowedValues: [...prefabs.keys()] };
     }
-    const idMap = new Map();
+    const rootScopeMap = new Map();
     const createdNodes = [];
 
-    const expandNode = (nodeSpec, parentGo, ownerPrefab, isRoot, depth = 0) => {
+    const expandNode = (nodeSpec, parentGo, ownerPrefab, isRoot, depth = 0, scopeMap = rootScopeMap, outerLocalId = null) => {
       if (depth > 16) throw new Error('instantiatePrefab: 检测到嵌套 Prefab 循环引用');
-      // 若子节点指向嵌套子 Prefab，合并其原型并递归展开
+      // 嵌套子 Prefab 使用独立局部 scopeMap，绝不覆盖外层同名的 "root" 键
       if (nodeSpec.nestedPrefabId && prefabs.has(nodeSpec.nestedPrefabId)) {
         const subAsset = prefabs.get(nodeSpec.nestedPrefabId);
         const mergedRoot = cloneFieldValue(subAsset.root);
         if (nodeSpec.name) mergedRoot.name = nodeSpec.name;
         if (nodeSpec.transform) mergedRoot.transform = cloneFieldValue(nodeSpec.transform);
-        if (nodeSpec.localId) mergedRoot.localId = nodeSpec.localId;
-        return expandNode(mergedRoot, parentGo, subAsset, false, depth + 1);
+        const childScopeMap = new Map();
+        const nestedRootGo = expandNode(mergedRoot, parentGo, subAsset, false, depth + 1, childScopeMap, nodeSpec.localId || null);
+        if (nodeSpec.localId) scopeMap.set(String(nodeSpec.localId), nestedRootGo.id);
+        return nestedRootGo;
       }
       const localId = String(nodeSpec.localId || `n_${createdNodes.length}`);
       const goId = nextId();
-      idMap.set(localId, goId);
+      scopeMap.set(localId, goId);
       const baseTf = nodeSpec.transform || {};
       const effTf = isRoot && transform ? {
         position: transform.position ?? baseTf.position ?? [0, 0, 0],
@@ -192,18 +194,18 @@ export function createFtPrefabLibrary({ registry = null, idGenerator = null } = 
           removedComponents: [],
         },
       });
-      createdNodes.push({ go, nodeSpec, localId, ownerPrefab, isRoot });
+      createdNodes.push({ go, nodeSpec, localId, outerLocalId, ownerPrefab, isRoot, scopeMap });
       const children = Array.isArray(nodeSpec.children) ? nodeSpec.children : [];
-      for (let i = 0; i < children.length; i += 1) expandNode(children[i], go, ownerPrefab, false, depth + 1);
+      for (let i = 0; i < children.length; i += 1) expandNode(children[i], go, ownerPrefab, false, depth + 1, scopeMap, null);
       return go;
     };
 
     const parentGo = parentId ? world.findById(parentId) : null;
-    const rootGo = expandNode(asset.root, parentGo, asset, true, 0);
+    const rootGo = expandNode(asset.root, parentGo, asset, true, 0, rootScopeMap, null);
 
-    // Phase B：挂载组件并将子树内部 objectRef localId 自动重映射为新实例 UUID
+    // Phase B：挂载组件并将各 Prefab 作用域内 objectRef localId 自动重映射为对应新实例 UUID
     for (let i = 0; i < createdNodes.length; i += 1) {
-      const { go, nodeSpec, localId, isRoot } = createdNodes[i];
+      const { go, nodeSpec, localId, outerLocalId, isRoot, scopeMap } = createdNodes[i];
       const comps = Array.isArray(nodeSpec.components) ? nodeSpec.components : [];
       for (let c = 0; c < comps.length; c += 1) {
         const cd = comps[c];
@@ -212,8 +214,8 @@ export function createFtPrefabLibrary({ registry = null, idGenerator = null } = 
         const schema = registry?.getSchema?.(cd.type) || null;
         if (schema?.fields) {
           for (const [fKey, spec] of Object.entries(schema.fields)) {
-            if (spec.type === FT_FIELD_TYPES.OBJECT_REF && typeof props[fKey] === 'string' && idMap.has(props[fKey])) {
-              props[fKey] = idMap.get(props[fKey]);
+            if (spec.type === FT_FIELD_TYPES.OBJECT_REF && typeof props[fKey] === 'string' && scopeMap.has(props[fKey])) {
+              props[fKey] = scopeMap.get(props[fKey]);
             }
           }
         }
@@ -222,7 +224,11 @@ export function createFtPrefabLibrary({ registry = null, idGenerator = null } = 
           for (const [ovKey, ovVal] of Object.entries(overrides)) {
             if (isForbiddenPropertyKey(ovKey)) continue;
             const prefix = `${localId}:`;
-            const targetKey = ovKey.startsWith(prefix) ? ovKey.slice(prefix.length) : (isRoot && !ovKey.includes(':') ? ovKey : null);
+            const outerPrefix = outerLocalId ? `${outerLocalId}:` : null;
+            let targetKey = null;
+            if (ovKey.startsWith(prefix)) targetKey = ovKey.slice(prefix.length);
+            else if (outerPrefix && ovKey.startsWith(outerPrefix)) targetKey = ovKey.slice(outerPrefix.length);
+            else if (isRoot && !ovKey.includes(':')) targetKey = ovKey;
             if (!targetKey) continue;
             const dotIdx = targetKey.indexOf('.');
             if (dotIdx <= 0) continue;
@@ -244,7 +250,7 @@ export function createFtPrefabLibrary({ registry = null, idGenerator = null } = 
       }
     }
     world.flushTransforms();
-    return { ok: true, root: rootGo, instances: createdNodes.map((n) => n.go), idMap: Object.fromEntries(idMap.entries()) };
+    return { ok: true, root: rootGo, instances: createdNodes.map((n) => n.go), idMap: Object.fromEntries(rootScopeMap.entries()) };
   }
 
   /** 记录或清除 Prefab 实例单字段覆写增量（若值回到 CDO 默认则自动清理覆写标记）。 */
@@ -278,17 +284,11 @@ export function createFtPrefabLibrary({ registry = null, idGenerator = null } = 
     return { ok: true, prevValue, nextValue: cloneFieldValue(cdoVal) };
   }
 
-  /** 更新 Prefab CDO 属性并自动广播至 world 内所有未覆写该字段的同源实例。 */
-  function updatePrefabCdoProperty(world, prefabId, localNodeId, componentType, field, value) {
+  /** 更新 Prefab CDO 属性并自动广播至 world 内所有未覆写该字段的同源实例（支持继承默认值的无损回退）。 */
+  function updatePrefabCdoProperty(world, prefabId, localNodeId, componentType, field, value, { removeExplicitProp = false } = {}) {
     const prefab = prefabs.get(String(prefabId || ''));
     if (!prefab) return { ok: false, code: 'UNKNOWN_PREFAB', message: `Prefab "${prefabId}" 不存在` };
     const schema = registry?.getSchema?.(componentType) || null;
-    let nextVal = cloneFieldValue(value);
-    if (schema?.fields?.[field]) {
-      const check = validateFieldValue(schema.fields[field], value);
-      if (!check.ok) return check;
-      nextVal = check.value;
-    }
     const node = findNodeInPrefabTree(prefab.root, localNodeId || 'root');
     if (!node) return { ok: false, code: 'NODE_NOT_FOUND', message: `Prefab 节点 "${localNodeId}" 不存在` };
     let compDef = (node.components || []).find((c) => c.type === componentType);
@@ -297,8 +297,25 @@ export function createFtPrefabLibrary({ registry = null, idGenerator = null } = 
       compDef = { type: componentType, enabled: true, props: {} };
       node.components.push(compDef);
     }
-    const prevCdoValue = cloneFieldValue(compDef.props?.[field]);
-    compDef.props[field] = cloneFieldValue(nextVal);
+    if (!compDef.props || typeof compDef.props !== 'object') compDef.props = {};
+    const hadExplicitProp = Object.prototype.hasOwnProperty.call(compDef.props, field);
+    const prevCdoValue = hadExplicitProp
+      ? cloneFieldValue(compDef.props[field])
+      : getCdoDefaultValue(prefab, node.localId, componentType, field, registry);
+
+    let nextVal;
+    if (removeExplicitProp) {
+      delete compDef.props[field];
+      nextVal = getCdoDefaultValue(prefab, node.localId, componentType, field, registry);
+    } else {
+      nextVal = cloneFieldValue(value);
+      if (schema?.fields?.[field]) {
+        const check = validateFieldValue(schema.fields[field], value);
+        if (!check.ok) return check;
+        nextVal = check.value;
+      }
+      compDef.props[field] = cloneFieldValue(nextVal);
+    }
     prefab.version += 1;
 
     const ovKey = makeOverrideKey(componentType, field);
@@ -316,7 +333,15 @@ export function createFtPrefabLibrary({ registry = null, idGenerator = null } = 
         updatedInstances.push({ id: go.id, prevValue: prevInstVal });
       }
     }
-    return { ok: true, prefabId: prefab.prefabId, localNodeId: node.localId, prevCdoValue, nextCdoValue: cloneFieldValue(nextVal), updatedInstances };
+    return {
+      ok: true,
+      prefabId: prefab.prefabId,
+      localNodeId: node.localId,
+      hadExplicitProp,
+      prevCdoValue,
+      nextCdoValue: cloneFieldValue(nextVal),
+      updatedInstances,
+    };
   }
 
   /** 将实例上的单字段覆写写回 Prefab CDO 并自动传播至全场其他未覆写实例。 */

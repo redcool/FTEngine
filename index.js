@@ -38,6 +38,7 @@ export {
   resolveAutoRenderTrack,
   createSceneRenderTrackDispatcher,
 } from './rendering/pipeline/SceneRenderTrackDispatcher.js';
+export { createFtSceneGraphRenderBridge } from './rendering/pipeline/FtSceneGraphRenderBridge.js';
 export { createFtUnifiedSceneRenderer } from './rendering/pipeline/FtUnifiedSceneRenderer.js';
 export {
   XRAY_VIEW_MODES,
@@ -59,9 +60,13 @@ export {
   FtComponent,
   FtScriptBehavior,
   FtSceneGraphWorld,
+  FtEcsComponentPool,
+  FtEcsStorage,
   FT_FIELD_TYPES,
   FT_TRANSACTION_OPS,
   FT_SCENE_DOCUMENT_VERSION,
+  createFtEcsComponentPool,
+  createFtEcsStorage,
   defineComponentSchema,
   createFtComponentRegistry,
   createFtPrefabLibrary,

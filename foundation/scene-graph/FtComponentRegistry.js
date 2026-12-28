@@ -15,6 +15,7 @@ export const BUILTIN_COMPONENT_SCHEMAS = Object.freeze([
     type: 'FtMeshRenderer',
     label: 'Mesh Renderer',
     category: 'Rendering',
+    storage: 'soa',
     description: '标准网格与 PBR 材质渲染组件。',
     fields: {
       assetUrl: { type: FT_FIELD_TYPES.ASSET_REF, label: 'Mesh Asset', default: null },
@@ -29,6 +30,7 @@ export const BUILTIN_COMPONENT_SCHEMAS = Object.freeze([
     type: 'FtRenderTrackBridgeComponent',
     label: 'Render Track Bridge',
     category: 'Rendering',
+    storage: 'soa',
     description: '将数千至数十万级群怪/植被/静态群桥接至 FT-VM / FT-Instance / FT-StaticBatch 四轨管线。',
     fields: {
       track: { type: FT_FIELD_TYPES.ENUM, label: 'Render Track', options: ['auto', 'ft_vm', 'ft_instance', 'ft_static_batch', 'single_object'], default: 'auto' },
@@ -41,6 +43,7 @@ export const BUILTIN_COMPONENT_SCHEMAS = Object.freeze([
     type: 'FtLightComponent',
     label: 'Light',
     category: 'Lighting',
+    storage: 'soa',
     description: '场景点光/聚光/方向光数据组件。',
     fields: {
       lightType: { type: FT_FIELD_TYPES.ENUM, label: 'Light Type', options: ['point', 'spot', 'directional'], default: 'point' },
@@ -54,6 +57,7 @@ export const BUILTIN_COMPONENT_SCHEMAS = Object.freeze([
     type: 'FtCameraComponent',
     label: 'Camera',
     category: 'Camera',
+    storage: 'soa',
     description: '多相机栈节点数据组件。',
     fields: {
       projection: { type: FT_FIELD_TYPES.ENUM, label: 'Projection', options: ['perspective', 'orthographic'], default: 'perspective' },
@@ -67,6 +71,7 @@ export const BUILTIN_COMPONENT_SCHEMAS = Object.freeze([
     type: 'FtAudioSource',
     label: 'Audio Source',
     category: 'Audio',
+    storage: 'soa',
     description: '3D 空间音效源组件。',
     fields: {
       clipRef: { type: FT_FIELD_TYPES.ASSET_REF, label: 'Audio Clip', default: null },
@@ -158,11 +163,12 @@ export function createFtComponentRegistry({ registerBuiltins = true } = {}) {
         componentType: rec.type,
         enabled,
         props: check.props,
+        schema: rec.schema,
         executionOrder: rec.schema.executionOrder,
         runInEditMode: rec.schema.runInEditMode,
         requireComponents: rec.schema.requireComponents,
       })
-      : new FtDataComponent({ componentType: rec.type, enabled, props: check.props });
+      : new FtDataComponent({ componentType: rec.type, enabled, props: check.props, schema: rec.schema });
     return { ok: true, component: comp, clampedFields: check.clampedFields, schema: rec.schema };
   }
 

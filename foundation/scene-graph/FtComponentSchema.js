@@ -148,11 +148,13 @@ export function defineComponentSchema(raw = {}) {
     ? Object.freeze(raw.requireComponents.map((s) => String(s).trim()).filter(Boolean))
     : Object.freeze([]);
   const execOrder = parseStrictFiniteNumber(raw.executionOrder);
+  const storage = raw.storage === 'soa' ? 'soa' : 'object';
   return Object.freeze({
     type,
     label: String(raw.label || type),
     category: String(raw.category || 'General'),
     description: String(raw.description || raw.desc || ''),
+    storage,
     runInEditMode: Boolean(raw.runInEditMode),
     executionOrder: execOrder.ok ? execOrder.value : 0,
     requireComponents: reqs,

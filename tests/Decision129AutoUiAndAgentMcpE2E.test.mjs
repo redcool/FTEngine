@@ -357,11 +357,12 @@ test('D129W3-05: 隔离无头 Chromium 真拍 v1100 双向共编 Demo 双高清�
     }
     await new Promise((r) => setTimeout(r, 600));
 
-    // 图 1：初始人类自动 UI（左侧 Hierarchy + 右侧 Schema Inspector 含 Prefab 蓝条 + 3D 视口）
+    // 图 1：初始人类自动 UI（独立文件名防与 Decision130 并发测试争写同文件竞态）
     const shot1 = await cdp.send('Page.captureScreenshot', { format: 'png' });
-    const shot1Path = path.join(VERIFY_DIR, '01-v1100-human-ui-schema-inspector.png');
-    fs.writeFileSync(shot1Path, Buffer.from(shot1.data, 'base64'));
-    assert.ok(fs.statSync(shot1Path).size > 15000, '图 1 过小疑似异常');
+    const shot1Buf = Buffer.from(shot1.data, 'base64');
+    const shot1Path = path.join(VERIFY_DIR, '01-d129-v1100-human-ui.png');
+    fs.writeFileSync(shot1Path, shot1Buf);
+    assert.ok(shot1Buf.length > 15000, '图 1 过小疑似异常');
 
     // 触发模拟 AI Agent 发送 JSON 事务（Prefab 实例化 + Batch 调参 + 脚本热替换）
     const afterAgent = await cdp.eval(`(() => {
@@ -379,11 +380,12 @@ test('D129W3-05: 隔离无头 Chromium 真拍 v1100 双向共编 Demo 双高清�
     assert.ok(afterAgent.overriddenRows >= 2, 'Schema Inspector 必须高亮 Agent 覆写的蓝条字段');
     assert.ok(afterAgent.agentLogs >= 2, '事务日志必须实时记录 [agent] 事务');
 
-    // 图 2：AI Agent 事务共编后实拍（新紫色炮塔 + 右侧蓝条高亮 + TurboSpinV2 + [agent] 日志）
+    // 图 2：AI Agent 事务共编后实拍（独立文件名防并发写盘竞态）
     const shot2 = await cdp.send('Page.captureScreenshot', { format: 'png' });
-    const shot2Path = path.join(VERIFY_DIR, '02-v1100-agent-transact-live-sync.png');
-    fs.writeFileSync(shot2Path, Buffer.from(shot2.data, 'base64'));
-    assert.ok(fs.statSync(shot2Path).size > 15000, '图 2 过小疑似异常');
+    const shot2Buf = Buffer.from(shot2.data, 'base64');
+    const shot2Path = path.join(VERIFY_DIR, '02-d129-v1100-agent-sync.png');
+    fs.writeFileSync(shot2Path, shot2Buf);
+    assert.ok(shot2Buf.length > 15000, '图 2 过小疑似异常');
 
     assert.deepEqual(cdp.consoleErrors, [], `页面存在 console.error: ${cdp.consoleErrors.join('; ')}`);
     assert.deepEqual(cdp.pageErrors, [], `页面存在异常: ${cdp.pageErrors.join('; ')}`);

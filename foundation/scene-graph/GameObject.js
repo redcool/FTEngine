@@ -49,6 +49,7 @@ export class GameObject {
     });
   }
 
+  get entityId() { return this.transform.soaEntityId; }
   get activeSelf() { return this._activeSelf; }
   get activeInHierarchy() { return this._activeInHierarchy; }
   get isDestroyed() { return this._isDestroyed; }
@@ -95,6 +96,11 @@ export class GameObject {
   /** @internal */
   _attachWorld(world) {
     this._world = world || null;
+    if (world?.ecs) {
+      for (let i = 0; i < this._components.length; i += 1) {
+        this._components[i]._bindToEcs?.(world.ecs, this.entityId);
+      }
+    }
     const children = this.transform.children;
     for (let i = 0; i < children.length; i += 1) {
       if (children[i].gameObject) children[i].gameObject._attachWorld(world);

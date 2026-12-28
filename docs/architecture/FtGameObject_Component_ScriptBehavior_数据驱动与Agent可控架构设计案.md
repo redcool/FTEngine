@@ -1,8 +1,8 @@
 # FtGameObject / Component / ScriptBehavior 100% 数据驱动与 Agent 可控核心对象模型架构设计案
 
-- **文档编号**：`DESIGN-ENG-GOM-001 v1.0`（决策 #129 · Wave 1 设计总案）
-- **归属层域**：`FTEngine`（L0 `foundation/scene-graph/` 纯运行期核心 + L4 `editor/` & `mcp/` 开发期顶层，`--release 0 B` 物理剥离）
-- **状态标签**：`[DESIGN_SPEC]`（Wave 2/3 落地后为 `[ENGINE_READY · 待真实游戏项目实战接入]`）
+- **文档编号**：`DESIGN-ENG-GOM-001 v1.1`（决策 #129~#130 · 核心对象模型 × 底层类 ECS 扁平 SoA 架构总案）
+- **归属层域**：`FTEngine`（L0 `foundation/scene-graph/` 纯运行期核心 + L3 `rendering/pipeline/` SoA 渲染直桥 + L4 `editor/` & `mcp/` 开发期顶层，`--release 0 B` 物理剥离）
+- **状态标签**：`[ENGINE_READY · 待真实游戏项目实战接入]`（Wave 1~3 与决策 #130 底层类 ECS 扁平 SoA 已贯通）
 - **关联规范**：`SPEC-ENG-ROBUSTNESS-001 (R1~R8)`、`SPEC-ENG-KISS-001`（单模块 `<=420L`、0 空 `catch`、0 盘符、L0 零导入副作用）
 
 ---
@@ -16,6 +16,15 @@
 2. **安全与校验基因同源**：全面复用 `foundation/config-system`（决策 #127）已验证的数值安全铁律——拒绝 `null / '' / '   ' / boolean` 经 `Number()` 误判为 `0/1`、严格拦截 `__proto__ / constructor / prototype` 防原型污染、非法数值自动钳制并输出结构化诊断。
 3. **绝对物理分层**：L0 `foundation/scene-graph/` 严格 **零 Three.js、零 DOM、零导入副作用（Import Pure）**，100% 支持 Node 无头运行与 AI Agent 毫秒级仿真；L4 `editor/` 与 `mcp/` 严禁被任何运行期入口反向导入，确保 `ReleaseBundleAuditor --release` **严格 `0 B` 物理剥离**。
 
+### 1.2 底层类 ECS 扁平 SoA 数组 × 上层 `FtGameObject` 薄门面铁律（v1.1 核心定型）
+**核心架构原则：「底层是类 ECS 扁平数组（SoA 连续内存），上层是 `FtGameObject` 面向对象薄门面」**——绝不为迎合上层 OOP 手感牺牲缓存局部性与零拷贝 GPU 通道：
+1. **统一整型 `entityId`（零双号分裂）**：`FtGameObject.entityId` 直接共享 `this.transform.soaEntityId`（随 `SceneGraphWorld` 绑定/迁移保持唯一），世界内通过 `world.findByEntityId(entityId)` 实现 O(1) 双向互查。
+2. **数据组件默认扁平化（`FtEcsComponentPool` / `FtEcsStorage`）**：
+   - `defineComponentSchema` 声明 `storage: 'soa' | 'object'`；全部 5 大内置高频数据组件（`FtMeshRenderer` / `FtRenderTrackBridgeComponent` / `FtLightComponent` / `FtCameraComponent` / `FtAudioSource`）默认启用 `storage: 'soa'`；
+   - 基于 `DenseSoAStore`（16B 对齐连续 TypedArray + SparseSet + O(1) swap-remove）自动编译列池：`number→f32`（32-bit 掩码如 `cullingMask` 自动 `u32`）、`boolean→u8`、`enum→u16`、`vec2/vec3→f32[2/3]`、`color→f32[3]`（0~1 RGB 与 `#rrggbb` 无损互转）；`string / assetRef / objectRef / tags` 驻留并行紧凑引用数组并借 `onSwapMove` 严格 1:1 同步压缩；
+   - `world.ecs` 维护每实体 64-bit 组件存在位掩码（`maskLo/maskHi: Uint32Array`）与最小池驱动的零 GC 线性联合查询 `world.ecs.query(['Transform', 'FtMeshRenderer'], cb)`，并通过 `getFieldArray` / `getBackingBuffer` 向 WebGPU `StorageBuffer`、`WorkerJobSystem` 与四轨渲染管线暴露 16B 对齐连续内存。
+3. **上层薄门面透明双向同步**：`storage: 'soa'` 组件挂载至 `FtGameObject` 时自动分配 `entityId` 槽位，上层 `comp.props` / `setProp` / `FtSceneTransactionBus` 与底层 TypedArray 严格双向同步（直写 TypedArray 立即反映到 `comp.props`；组件移除或 `go.destroy()` 立即 `O(1)` 释放归零）；行为脚本（`FtScriptBehavior`）继续保持轻量 OOP 生命周期与状态隔离。
+
 ```mermaid
 flowchart LR
   subgraph L4["L4 开发与协同顶层 (--release 0 B 剥离)"]
@@ -26,17 +35,19 @@ flowchart LR
     BUS["FtSceneTransactionBus (12 类 JSON 原子命令 + Undo/Redo + Agent 快照)"]
     REG["FtComponentSchema + FtComponentRegistry (UProperty 反射注册表)"]
     SER["FtSceneSerializer + FtPrefabAsset (纯 JSON 往返 + CDO 覆写链)"]
-    WORLD["SceneGraphWorld + FtGameObject + FtScriptBehavior + TransformSoAStore"]
+    WORLD["SceneGraphWorld + FtGameObject + FtScriptBehavior (上层薄门面)"]
+    ECS["FtEcsStorage + FtEcsComponentPool + TransformSoAStore (底层 16B 扁平 SoA + 64-bit 位掩码)"]
   end
   subgraph RENDER["L2/L3 四轨高性能渲染底座"]
-    BRIDGE["FtRenderTrackBridgeComponent -> FT-VM / FT-Instance / FT-StaticBatch / Single"]
+    BRIDGE["FtSceneGraphRenderBridge -> FT-VM / FT-Instance / FT-StaticBatch / Single"]
   end
   UI --> BUS
   MCP --> BUS
   BUS --> REG
   BUS --> SER
   BUS --> WORLD
-  WORLD --> BRIDGE
+  WORLD <--> ECS
+  ECS --> BRIDGE
 ```
 
 ---

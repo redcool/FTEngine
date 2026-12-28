@@ -6,6 +6,7 @@
 
 import { GameObject } from './GameObject.js';
 import { TransformSoAStore } from './TransformSoAStore.js';
+import { FtEcsStorage } from './FtEcsComponentPool.js';
 import { matchGameplayTag } from './FtComponentSchema.js';
 
 function sanitizeFinite(value, fallback = 0) {
@@ -22,8 +23,13 @@ export class SceneGraphWorld {
     this._transformStore = options.transformStore instanceof TransformSoAStore
       ? options.transformStore
       : new TransformSoAStore({ initialCapacity: options.initialTransformCapacity || 64 });
+    this._ecs = new FtEcsStorage({
+      transformStore: this._transformStore,
+      initialEntityCapacity: Math.max(128, (options.initialTransformCapacity || 64) * 2),
+    });
     this._rootObjects = [];
     this._objectsById = new Map();
+    this._objectsByEntityId = new Map();
     this._activeComponentsBuffer = [];
     this._componentCacheDirty = true;
     this._originShiftEpoch = 0;
@@ -43,6 +49,7 @@ export class SceneGraphWorld {
 
   get rootObjects() { return this._rootObjects; }
   get transformStore() { return this._transformStore; }
+  get ecs() { return this._ecs; }
   get objectCount() { return this._objectsById.size; }
   get originShiftEpoch() { return this._originShiftEpoch; }
   get originShiftTotal() { return this._originShiftTotal; }
@@ -101,7 +108,12 @@ export class SceneGraphWorld {
     if (!this._objectsById.has(go.id)) {
       this._objectsById.set(go.id, go);
     }
+    this._objectsByEntityId.set(go.entityId, go);
+    this._ecs.markTransform(go.entityId, true);
     go._world = this;
+    for (let i = 0; i < go.components.length; i += 1) {
+      go.components[i]._bindToEcs?.(this._ecs, go.entityId);
+    }
     const children = go.transform.children;
     for (let i = 0; i < children.length; i += 1) {
       if (children[i].gameObject) this._registerSubtree(children[i].gameObject);
@@ -125,6 +137,10 @@ export class SceneGraphWorld {
     const rootIdx = this._rootObjects.indexOf(go);
     if (rootIdx >= 0) this._rootObjects.splice(rootIdx, 1);
     this._objectsById.delete(go.id);
+    if (this._objectsByEntityId.get(go.entityId) === go) {
+      this._objectsByEntityId.delete(go.entityId);
+    }
+    this._ecs.freeEntity(go.entityId);
     this._componentCacheDirty = true;
   }
 
@@ -170,6 +186,10 @@ export class SceneGraphWorld {
 
   findById(id) {
     return this._objectsById.get(String(id || '')) || null;
+  }
+
+  findByEntityId(entityId) {
+    return this._objectsByEntityId.get(entityId) || null;
   }
 
   findByName(name) {
@@ -364,7 +384,9 @@ export class SceneGraphWorld {
     this._errorListeners.clear();
     this._scriptErrors.length = 0;
     this._objectsById.clear();
+    this._objectsByEntityId.clear();
     this._activeComponentsBuffer.length = 0;
+    this._ecs.clear();
     this._transformStore.clear();
     this._disposed = true;
   }

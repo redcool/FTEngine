@@ -1,7 +1,8 @@
-// FtScriptBehavior.js — Unity MonoBehaviour × UE 安全隔离脚本基类（生命周期 + executionOrder + 托管定时器 + 异常隔离 + 热替换保态，L0 <=230L）。
+// FtScriptBehavior.js — Unity MonoBehaviour × UE 安全隔离脚本基类（生命周期 + executionOrder + 托管定时器 + 异常隔离 + 热替换保态 + SoA 透明双向同步，L0 <=340L）。
 
 import { Component } from './Component.js';
 import {
+  FT_FIELD_TYPES,
   cloneFieldValue,
   isForbiddenPropertyKey,
   parseStrictFiniteNumber,
@@ -34,15 +35,112 @@ export class FtScriptBehavior extends Component {
       : (Array.isArray(ctor?.schema?.requireComponents)
         ? [...ctor.schema.requireComponents]
         : (Array.isArray(ctor?.requireComponents) ? [...ctor.requireComponents] : []));
-    this.props = {};
+    this._schema = config?.schema || ctor?.schema || null;
+    this._propsStore = {};
+    this.props = this._propsStore;
     const initProps = config?.props && typeof config.props === 'object' ? config.props : {};
     for (const [k, v] of Object.entries(initProps)) {
-      if (!isForbiddenPropertyKey(k)) this.props[k] = cloneFieldValue(v);
+      if (!isForbiddenPropertyKey(k)) this._propsStore[k] = cloneFieldValue(v);
     }
+    this._ecsStorage = null;
+    this._ecsPool = null;
+    this._ecsEntityId = -1;
+    this._soaAccessorsInstalled = false;
     this._timers = [];
     this._nextTimerId = 1;
     this._errorCount = 0;
     this._lastError = null;
+  }
+
+  get schema() { return this._schema; }
+  get ecsPool() { return this._ecsPool; }
+  get ecsEntityId() { return this._ecsEntityId; }
+  get isSoaBacked() { return Boolean(this._ecsPool && this._ecsEntityId >= 0); }
+
+  _readLiveProp(fieldName) {
+    if (isForbiddenPropertyKey(fieldName)) return undefined;
+    if (!this._ecsPool || this._ecsEntityId < 0) return this._propsStore[fieldName];
+    const spec = this._schema?.fields?.[fieldName];
+    if (!spec) return this._propsStore[fieldName];
+    const liveVal = this._ecsPool.getField(this._ecsEntityId, fieldName);
+    if (liveVal === undefined) return this._propsStore[fieldName];
+    const cached = this._propsStore[fieldName];
+    if (spec.type === FT_FIELD_TYPES.NUMBER && typeof cached === 'number' && Object.is(liveVal, Math.fround(cached))) {
+      return cached;
+    }
+    if ((spec.type === FT_FIELD_TYPES.VEC2 || spec.type === FT_FIELD_TYPES.VEC3) && Array.isArray(cached) && Array.isArray(liveVal) && cached.length === liveVal.length) {
+      let allMatch = true;
+      for (let i = 0; i < cached.length; i += 1) {
+        if (!Object.is(liveVal[i], Math.fround(Number(cached[i]) || 0))) { allMatch = false; break; }
+      }
+      if (allMatch) return cached;
+    }
+    this._propsStore[fieldName] = liveVal;
+    return liveVal;
+  }
+
+  _writeLiveProp(fieldName, value) {
+    const cloned = cloneFieldValue(value);
+    this._propsStore[fieldName] = cloned;
+    if (this._ecsPool && this._ecsEntityId >= 0 && this._schema?.fields?.[fieldName]) {
+      this._ecsPool.setField(this._ecsEntityId, fieldName, cloned);
+    }
+    return cloned;
+  }
+
+  _installSoaPropAccessors() {
+    if (this._soaAccessorsInstalled || !this._schema?.fields) return;
+    this._soaAccessorsInstalled = true;
+    const proxyObj = {};
+    for (const key of Object.keys(this._schema.fields)) {
+      if (isForbiddenPropertyKey(key)) continue;
+      Object.defineProperty(proxyObj, key, {
+        enumerable: true,
+        configurable: true,
+        get: () => this._readLiveProp(key),
+        set: (val) => { this._writeLiveProp(key, val); },
+      });
+    }
+    this.props = proxyObj;
+  }
+
+  /** @internal 当组件所在 GameObject 绑定至 SceneGraphWorld 时，将 storage==='soa' 组件透明接入底层扁平池。 */
+  _bindToEcs(ecsStorage, entityId) {
+    if (this._isDestroyed || !ecsStorage || !this._schema || this._schema.storage !== 'soa') return false;
+    if (!Number.isInteger(entityId) || entityId < 0) return false;
+    if (this._ecsStorage === ecsStorage && this._ecsEntityId === entityId && this._ecsPool?.has(entityId)) return true;
+    if (this._ecsStorage) this._unbindFromEcs();
+    const pool = ecsStorage.getOrCreatePool(this._schema);
+    ecsStorage.allocate(this.componentType, entityId, this._propsStore, this._schema);
+    this._ecsStorage = ecsStorage;
+    this._ecsPool = pool;
+    this._ecsEntityId = entityId;
+    this._installSoaPropAccessors();
+    return true;
+  }
+
+  /** @internal 解绑并归还底层 SoA 槽位（若同对象上无其他同类型活组件占用则立即 O(1) swap-remove）。 */
+  _unbindFromEcs() {
+    if (!this._ecsStorage || !this._ecsPool || this._ecsEntityId < 0) return false;
+    const prevStorage = this._ecsStorage;
+    const prevEntityId = this._ecsEntityId;
+    if (this._schema?.fields) {
+      for (const k of Object.keys(this._schema.fields)) this._propsStore[k] = this._readLiveProp(k);
+    }
+    this._ecsStorage = null;
+    this._ecsPool = null;
+    this._ecsEntityId = -1;
+    const go = this._gameObject;
+    const stillOwned = go && !go.isDestroyed && go.components.some((c) => c !== this && !c.isDestroyed && c.componentType === this.componentType && c._ecsEntityId === prevEntityId);
+    if (!stillOwned) prevStorage.free(this.componentType, prevEntityId);
+    return true;
+  }
+
+  _attachToGameObject(gameObject) {
+    if (this._schema?.storage === 'soa' && gameObject?._world?.ecs) {
+      this._bindToEcs(gameObject._world.ecs, gameObject.entityId);
+    }
+    super._attachToGameObject(gameObject);
   }
 
   get activeTimerCount() {
@@ -58,21 +156,23 @@ export class FtScriptBehavior extends Component {
 
   getProp(fieldName) {
     if (isForbiddenPropertyKey(fieldName)) return undefined;
-    return this.props[fieldName];
+    return this._readLiveProp(fieldName);
   }
 
   setProp(fieldName, value, schema = null) {
     if (isForbiddenPropertyKey(fieldName)) {
       throw new Error(`FtScriptBehavior.setProp: 禁止非法键名 "${String(fieldName)}"`);
     }
+    const effSchema = schema || this._schema;
     let nextVal = cloneFieldValue(value);
-    if (schema?.fields?.[fieldName]) {
-      const check = validateFieldValue(schema.fields[fieldName], value);
+    if (effSchema?.fields?.[fieldName]) {
+      const check = validateFieldValue(effSchema.fields[fieldName], value);
       if (!check.ok) throw new Error(check.message);
       nextVal = check.value;
     }
-    const prevVal = this.props[fieldName];
-    this.props[fieldName] = nextVal;
+    const prevVal = this._readLiveProp(fieldName);
+    this._writeLiveProp(fieldName, nextVal);
+    if (!this._soaAccessorsInstalled) this.props[fieldName] = this._propsStore[fieldName];
     if (typeof this.onPropertyChanged === 'function') {
       this.onPropertyChanged(fieldName, nextVal, prevVal);
     }
@@ -138,22 +238,25 @@ export class FtScriptBehavior extends Component {
     if (wasActive && !this._isEnabledActive) this.cancelAllTimers();
   }
 
-  /** @internal 覆写以在销毁前自动清理全部定时器。 */
+  /** @internal 覆写以在销毁前自动清理全部定时器并释放底层 SoA 槽位。 */
   _destroyInternal() {
     this.cancelAllTimers();
     super._destroyInternal();
+    this._unbindFromEcs();
   }
 
   serializeProps(schema = null) {
     const out = {};
-    if (schema?.fields) {
-      for (const [k, spec] of Object.entries(schema.fields)) {
-        const val = Object.prototype.hasOwnProperty.call(this.props, k) ? this.props[k] : spec.default;
-        out[k] = cloneFieldValue(val);
+    const effSchema = schema || this._schema;
+    if (effSchema?.fields) {
+      for (const [k, spec] of Object.entries(effSchema.fields)) {
+        const hasVal = Object.prototype.hasOwnProperty.call(this._propsStore, k) || this.isSoaBacked;
+        const val = hasVal ? this._readLiveProp(k) : spec.default;
+        out[k] = cloneFieldValue(val === undefined ? spec.default : val);
       }
       return out;
     }
-    for (const [k, v] of Object.entries(this.props)) {
+    for (const [k, v] of Object.entries(this._propsStore)) {
       if (!isForbiddenPropertyKey(k)) out[k] = cloneFieldValue(v);
     }
     return out;
@@ -197,6 +300,7 @@ export function hotSwapScriptClass(world, componentType, NextScriptClass, { regi
         componentType: type,
         enabled: savedEnabled,
         props: savedProps,
+        schema,
         executionOrder: schema?.executionOrder ?? NextScriptClass.executionOrder,
         runInEditMode: schema?.runInEditMode ?? NextScriptClass.runInEditMode,
       });

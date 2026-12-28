@@ -1,4 +1,4 @@
-// FtEngineMcpHandlers.js — 浏览器端 FTEngine MCP 15 项核心工具主调度核（FTEngine v0.7.1.0 · 决策 #109 · <=220L）。
+// FtEngineMcpHandlers.js — 浏览器端 FTEngine MCP 核心工具主调度核（15 原有 + 5 GOM 事务工具，<=250L）。
 // 严格位于 FTEngine/editor/ 内，--release 物理剥离 0 B；场景/对象/相机拆至 FtEngineMcpSceneAndObjectHandlers.js。
 
 import {
@@ -9,6 +9,13 @@ import {
 
 const DEG_TO_RAD = Math.PI / 180;
 const ALLOWED_CONSOLE_CMD_RE = /^(?:r\.[a-z0-9_]+|stat(?:\s+[a-z0-9_]+)?|cam\.[a-z0-9_]+|feel\.[a-z0-9_]+|input\.[a-z0-9_]+|anim\.[a-z0-9_]+|phys\.[a-z0-9_]+|help|clear)(?:\s+[^\r\n;`$]+)?$/i;
+const GOM_TOOL_SET = new Set([
+  'ftengine.gom.snapshot',
+  'ftengine.gom.schema_list',
+  'ftengine.gom.transact',
+  'ftengine.gom.prefab_instantiate',
+  'ftengine.gom.script_hotswap',
+]);
 
 function readHexColor(c, fallback = '#ffffff') {
   if (!c) return fallback;
@@ -38,6 +45,7 @@ export function createFtEngineMcpHandlers(ctx = {}) {
     engineVersion = '0.7.1.0',
     sceneName = null,
     renderOnce = null,
+    gomExecutor = null,
     logBuffer = [],
   } = ctx;
 
@@ -217,8 +225,17 @@ export function createFtEngineMcpHandlers(ctx = {}) {
   return {
     execute(toolName, args = {}) {
       const fn = handlerMap[toolName];
-      if (!fn) throw new Error(`UNSUPPORTED_TOOL: ${toolName}`);
-      return fn(args);
+      if (fn) return fn(args);
+      if (GOM_TOOL_SET.has(toolName)) {
+        const exec = gomExecutor || unityWorkspace?.gomExecutor || null;
+        if (!exec || typeof exec.executeGomTool !== 'function') {
+          throw new Error(`NO_GOM_EXECUTOR: "${toolName}" requires gomExecutor on FtEngineMcpHandlers`);
+        }
+        const res = exec.executeGomTool(toolName, args);
+        if (res?.ok && toolName !== 'ftengine.gom.snapshot' && toolName !== 'ftengine.gom.schema_list') triggerRender();
+        return res;
+      }
+      throw new Error(`UNSUPPORTED_TOOL: ${toolName}`);
     },
   };
 }

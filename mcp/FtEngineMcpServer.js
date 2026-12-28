@@ -61,13 +61,7 @@ export function createFtEngineMcpServer(options = {}) {
         sessions,
       };
       if (sessions.length > 0) {
-        // 5 项 GOM 场景事务工具：若已挂载本地 gomExecutor 则直连执行，否则转发给已连浏览器会话
-    if (FT_GOM_MCP_TOOL_NAME_SET.has(canonicalName) && gomExecutor && typeof gomExecutor.executeGomTool === 'function') {
-      const localRes = gomExecutor.executeGomTool(canonicalName, args);
-      return buildToolTextResult(localRes, !localRes?.ok);
-    }
-
-    try {
+        try {
           const live = await bridgeHub.dispatchToBrowser(canonicalName, args, {
             sessionId: args.sessionId || null,
             timeoutMs: 4000,
@@ -108,7 +102,8 @@ export function createFtEngineMcpServer(options = {}) {
         });
       }
 
-      return buildToolTextResult({ ok: true, ...(browserRes && typeof browserRes === 'object' ? browserRes : { value: browserRes }) });
+      const merged = { ok: true, ...(browserRes && typeof browserRes === 'object' ? browserRes : { value: browserRes }) };
+      return buildToolTextResult(merged, merged.ok === false);
     } catch (err) {
       return buildToolTextResult({ ok: false, tool: canonicalName, error: err.message }, true);
     }

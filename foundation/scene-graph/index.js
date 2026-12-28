@@ -7,6 +7,14 @@ export {
   createDenseSoAStore,
 } from './DenseSoAStore.js';
 export { TransformSoAStore, createTransformSoAStore } from './TransformSoAStore.js';
+export {
+  FtEcsComponentPool,
+  FtEcsStorage,
+  createFtEcsComponentPool,
+  createFtEcsStorage,
+  parseColorToRgb01,
+  rgb01ToHex,
+} from './FtEcsComponentPool.js';
 export { Transform, createTransform } from './Transform.js';
 export { Component, createComponent } from './Component.js';
 export { GameObject, FtGameObject, createGameObject, createFtGameObject } from './GameObject.js';

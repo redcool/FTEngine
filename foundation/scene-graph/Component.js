@@ -32,6 +32,9 @@ export class Component {
     if (this._isDestroyed || flag === this._enabled) return this;
     this._enabled = flag;
     this._syncActiveEnabledState();
+    if (this._gameObject && this._gameObject._world && typeof this._gameObject._world._markComponentCacheDirty === 'function') {
+      this._gameObject._world._markComponentCacheDirty();
+    }
     return this;
   }
 
