@@ -54,3 +54,20 @@ export {
   createFtUncappedFrameLoop,
   installFtUncappedRafBridge,
 } from './foundation/render-pipeline/index.js';
+export {
+  FtGameObject,
+  FtComponent,
+  FtScriptBehavior,
+  FtSceneGraphWorld,
+  FT_FIELD_TYPES,
+  FT_TRANSACTION_OPS,
+  FT_SCENE_DOCUMENT_VERSION,
+  defineComponentSchema,
+  createFtComponentRegistry,
+  createFtPrefabLibrary,
+  createFtSceneTransactionBus,
+  createFtSceneMigrationRegistry,
+  serializeWorld,
+  deserializeWorld,
+  hotSwapScriptClass,
+} from './foundation/scene-graph/index.js';

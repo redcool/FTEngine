@@ -1,4 +1,4 @@
-// index.js — FTCommonTools/scene-graph 统一聚合导出入口（Unity 风格零 Three 依赖组件化对象层 + Hybrid SoA 连续存储底座）。
+// index.js — FTEngine L0 foundation/scene-graph 统一聚合导出入口（Unity 组件化 × UE 反射/CDO Prefab × AI-First 事务总线 + Hybrid SoA 底座）。
 
 export {
   DenseSoAStore,
@@ -9,5 +9,41 @@ export {
 export { TransformSoAStore, createTransformSoAStore } from './TransformSoAStore.js';
 export { Transform, createTransform } from './Transform.js';
 export { Component, createComponent } from './Component.js';
-export { GameObject, createGameObject } from './GameObject.js';
-export { SceneGraphWorld, createSceneGraphWorld } from './SceneGraphWorld.js';
+export { GameObject, FtGameObject, createGameObject, createFtGameObject } from './GameObject.js';
+export { SceneGraphWorld, FtSceneGraphWorld, createSceneGraphWorld, createFtSceneGraphWorld } from './SceneGraphWorld.js';
+export {
+  FT_FIELD_TYPES,
+  isForbiddenPropertyKey,
+  parseStrictFiniteNumber,
+  normalizeGameplayTags,
+  matchGameplayTag,
+  cloneFieldValue,
+  areFieldValuesEqual,
+  normalizeFieldSpec,
+  defineComponentSchema,
+  validateFieldValue,
+  validateComponentProps,
+} from './FtComponentSchema.js';
+export {
+  FtComponent,
+  FtScriptBehavior,
+  hotSwapScriptClass,
+} from './FtScriptBehavior.js';
+export {
+  BUILTIN_COMPONENT_SCHEMAS,
+  FtDataComponent,
+  createFtComponentRegistry,
+} from './FtComponentRegistry.js';
+export {
+  FT_SCENE_DOCUMENT_VERSION,
+  createFtSceneMigrationRegistry,
+  serializeGameObjectSubtree,
+  restoreSubtreeIntoWorld,
+  serializeWorld,
+  deserializeWorld,
+} from './FtSceneSerializer.js';
+export { createFtPrefabLibrary } from './FtPrefabAsset.js';
+export {
+  FT_TRANSACTION_OPS,
+  createFtSceneTransactionBus,
+} from './FtSceneTransactionBus.js';

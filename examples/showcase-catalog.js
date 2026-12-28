@@ -166,7 +166,8 @@ export const SHOWCASE_DOMAINS = Object.freeze([
     accent: '#818cf8',
     features: [
       { id: 'fteditor-2', title: 'FTEditor 2.0 完整工作台（3D Gizmo / 9 分类大纲 / Console）', badge: '0 B发包剥离', href: './v0680-fteditor2-gizmo-console-seal-demo.html', summary: '默认极简不挡屏、Pause 自动展全套面板：Unity/UE 双控模式、9 分类大纲、InstancedMesh 单实例拾取、Q/W/E/R 3D Gizmo、Ctrl+Z/Y/D 与 Console。', paramsHint: '点 Pause 暂停，点选任意物体或单栋合批建筑，用 W/E/R 拖拽 Gizmo、Ctrl+Z 撤销。', metrics: ['Unity/UE 双模', '单实例拾取', '发布包 0 B'] },
-      { id: 'ftengine-mcp', title: 'FTEngine MCP Server & Live Runtime Bridge（15 实时工具）', badge: 'AI直连引擎', href: './v0710-ftengine-mcp-demo.html', summary: '零外部重依赖纯 Node stdio MCP Server，开箱对接 SimpleMcpServer，让 AI Agent 实时读写场景树、变换物体、调光、抓 HD 截图与执行 Undo。', paramsHint: '展示本地 15 工具桥接状态、实时场景变换同步与受控白名单指令台。', metrics: ['15 核心工具', '0 重型依赖', '原生接 SimpleMcp'] },
+      { id: 'ftengine-mcp', title: 'FTEngine MCP Server & Live Runtime Bridge（20 实时工具）', badge: 'AI直连引擎', href: './v0710-ftengine-mcp-demo.html', summary: '零外部重依赖纯 Node stdio MCP Server，开箱对接 SimpleMcpServer，让 AI Agent 实时读写场景树、变换物体、调光、抓 HD 截图与执行 Undo。', paramsHint: '展示本地 20 工具桥接状态、实时场景变换同步与受控白名单指令台。', metrics: ['20 核心工具', '0 重型依赖', '原生接 SimpleMcp'] },
+      { id: 'gom-data-driven-editor', title: 'v1.1.0 · FtGameObject 数据驱动核心 + 零硬编码自动 UI & AI Agent 共编台', badge: 'v1.1.0·GOM', href: './v1100-data-driven-gameobject-editor-demo.html', summary: '融合 Unity 生命周期 × UE UProperty 反射/CDO 嵌套 Prefab 覆写 × AI-First FtSceneTransactionBus，人类 UI 与 AI Agent 共编同一份 JSON 真源并支持一键热替换脚本与 Ctrl+Z 撤销。', paramsHint: '点击顶部「模拟 AI Agent 发送 JSON 事务」观察左侧大纲、右侧蓝条覆写与 3D 视口毫秒级联动，并体验一键 Ctrl+Z 撤销。', metrics: ['零硬编码自动UI', '5项GOM MCP', 'CDO覆写+热替换'] },
     ],
   },
 ]);

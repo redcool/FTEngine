@@ -6,6 +6,7 @@
 
 import { Transform } from './Transform.js';
 import { Component, createComponent } from './Component.js';
+import { cloneFieldValue, matchGameplayTag, normalizeGameplayTags } from './FtComponentSchema.js';
 
 let nextAutoGameObjectId = 1;
 
@@ -28,8 +29,10 @@ export class GameObject {
     this.id = String(options.id || `go_${nextAutoGameObjectId++}`);
     this.name = String(options.name || this.id);
     this.tag = String(options.tag || 'Untagged');
+    this._tags = new Set(normalizeGameplayTags(options.tags));
     this.layer = Number.isInteger(options.layer) ? options.layer : 0;
     this.editorFolderPath = String(options.editorFolderPath || '');
+    this.prefabLink = options.prefabLink && typeof options.prefabLink === 'object' ? cloneFieldValue(options.prefabLink) : null;
 
     this._activeSelf = options.activeSelf !== false;
     this._activeInHierarchy = this._activeSelf;
@@ -51,6 +54,30 @@ export class GameObject {
   get isDestroyed() { return this._isDestroyed; }
   get world() { return this._world; }
   get components() { return this._components; }
+  get tags() { return [...this._tags]; }
+
+  hasTag(queryTag) {
+    return matchGameplayTag(this._tags, queryTag);
+  }
+
+  addTag(tag) {
+    const clean = typeof tag === 'string' ? tag.trim() : '';
+    if (clean) this._tags.add(clean);
+    return this;
+  }
+
+  removeTag(tag) {
+    const clean = typeof tag === 'string' ? tag.trim() : '';
+    if (clean) this._tags.delete(clean);
+    return this;
+  }
+
+  setTags(tags) {
+    this._tags.clear();
+    const list = normalizeGameplayTags(tags);
+    for (let i = 0; i < list.length; i += 1) this._tags.add(list[i]);
+    return this;
+  }
 
   setEditorFolderPath(folderPath) {
     this.editorFolderPath = String(folderPath || '').trim();
@@ -212,3 +239,5 @@ export class GameObject {
 export function createGameObject(options = {}) {
   return new GameObject(options);
 }
+
+export { GameObject as FtGameObject, createGameObject as createFtGameObject };

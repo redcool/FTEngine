@@ -67,4 +67,6 @@ export * from './FtSceneCameraFrustumOverlay.js';
 export * from './FtGameCameraPreviewPanel.js';
 export * from './FtShaderHotReloadPanel.js';
 export * from './FtInspectorPanel.js';
+export * from './FtHierarchyTreePanel.js';
+export * from './FtSchemaInspectorPanel.js';
 export * from './createUnityEditorWorkspace.js';

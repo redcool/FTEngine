@@ -7,6 +7,7 @@ import {
   normalizeMcpToolName,
   validateMcpToolArgs,
 } from './FtEngineMcpToolsSpec.js';
+import { FT_GOM_MCP_TOOL_NAME_SET } from './FtSceneAgentTools.js';
 
 const PROTOCOL_VERSION = '2024-11-05';
 
@@ -26,6 +27,7 @@ export function createFtEngineMcpServer(options = {}) {
 
   const engineVersion = String(options.engineVersion || '0.7.1.0');
   const stripPrefix = Boolean(options.stripPrefix);
+  const gomExecutor = options.gomExecutor || null;
   const tools = buildExposedMcpTools({ stripPrefix });
   const input = options.input || null;
   const output = options.output || null;
@@ -59,7 +61,13 @@ export function createFtEngineMcpServer(options = {}) {
         sessions,
       };
       if (sessions.length > 0) {
-        try {
+        // 5 项 GOM 场景事务工具：若已挂载本地 gomExecutor 则直连执行，否则转发给已连浏览器会话
+    if (FT_GOM_MCP_TOOL_NAME_SET.has(canonicalName) && gomExecutor && typeof gomExecutor.executeGomTool === 'function') {
+      const localRes = gomExecutor.executeGomTool(canonicalName, args);
+      return buildToolTextResult(localRes, !localRes?.ok);
+    }
+
+    try {
           const live = await bridgeHub.dispatchToBrowser(canonicalName, args, {
             sessionId: args.sessionId || null,
             timeoutMs: 4000,
@@ -70,6 +78,12 @@ export function createFtEngineMcpServer(options = {}) {
         }
       }
       return buildToolTextResult(base);
+    }
+
+    // 5 项 GOM 场景事务工具：若已挂载本地 gomExecutor 则直连执行，否则转发给已连浏览器会话
+    if (FT_GOM_MCP_TOOL_NAME_SET.has(canonicalName) && gomExecutor && typeof gomExecutor.executeGomTool === 'function') {
+      const localRes = gomExecutor.executeGomTool(canonicalName, args);
+      return buildToolTextResult(localRes, !localRes?.ok);
     }
 
     try {

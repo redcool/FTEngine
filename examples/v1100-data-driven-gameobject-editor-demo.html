@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v1.1.0 · FtGameObject / Component / ScriptBehavior 数据驱动 + AI Agent 双向共编台</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/three.module.js",
+        "@ft/common/": "/@ft-common/"
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #09111f; color: #e2e8f0;
+      font: 12px/1.4 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+    }
+    #app { display: grid; grid-template-rows: 46px minmax(0, 1fr); width: 100vw; height: 100vh; }
+    #topbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 14px;
+      background: rgba(11, 18, 32, 0.98); border-bottom: 1px solid rgba(56, 189, 248, 0.34);
+    }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13px; color: #38bdf8; white-space: nowrap; }
+    .pill {
+      padding: 2px 8px; border-radius: 999px; font: 11px ui-monospace, Consolas, monospace;
+      background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(52, 211, 153, 0.45); color: #6ee7b7;
+    }
+    .pill.info { background: rgba(56, 189, 248, 0.14); border-color: rgba(56, 189, 248, 0.42); color: #7dd3fc; }
+    .actions { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+    .top-btn {
+      padding: 5px 10px; border-radius: 6px; border: 1px solid rgba(56, 189, 248, 0.5);
+      background: rgba(14, 165, 233, 0.2); color: #e0f2fe; font-size: 11.5px; font-weight: 600;
+      cursor: pointer; white-space: nowrap;
+    }
+    .top-btn:hover { background: rgba(14, 165, 233, 0.36); }
+    .top-btn.agent { border-color: rgba(168, 85, 247, 0.65); background: rgba(147, 51, 234, 0.28); color: #f3e8ff; }
+    .top-btn.agent:hover { background: rgba(147, 51, 234, 0.44); }
+    .top-btn.warn { border-color: rgba(251, 191, 36, 0.55); background: rgba(245, 158, 11, 0.18); color: #fde68a; }
+    #workspace { display: grid; grid-template-columns: 276px minmax(0, 1fr) 338px; min-height: 0; }
+    #left-pane, #right-pane { min-height: 0; overflow: hidden; }
+    #center-pane { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: #0c1626; }
+    #viewport-wrap { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+    #stage { width: 100%; height: 100%; display: block; }
+    #vp-overlay {
+      position: absolute; top: 10px; left: 10px; display: flex; gap: 6px; flex-wrap: wrap; pointer-events: none;
+    }
+    #tx-log-pane {
+      height: 126px; background: rgba(8, 13, 24, 0.96); border-top: 1px solid rgba(56, 189, 248, 0.28);
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    #tx-log-hdr {
+      display: flex; justify-content: space-between; align-items: center; padding: 4px 10px;
+      background: rgba(15, 23, 42, 0.96); border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+      font-size: 11px; font-weight: 700; color: #93c5fd;
+    }
+    #tx-log-body {
+      flex: 1; overflow-y: auto; padding: 5px 10px;
+      font: 11px/1.45 ui-monospace, Consolas, monospace; color: #cbd5e1;
+    }
+    .tx-line { margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tx-src-agent { color: #d8b4fe; font-weight: 700; }
+    .tx-src-human { color: #7dd3fc; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <div class="brand">
+        <span>⚙ FTEngine v1.1.0 · FtGameObject / Component / ScriptBehavior 数据驱动共编台</span>
+        <span id="st-stats" class="pill info">Objects: 0 · Undo: 0</span>
+        <span id="st-script" class="pill">Script: StandardSpinV1</span>
+      </div>
+      <div class="actions">
+        <button id="btn-agent-demo" class="top-btn agent">🤖 模拟 AI Agent 发送 JSON 事务</button>
+        <button id="btn-agent-undo" class="top-btn warn">↶ 撤销 AI 操作 (Ctrl+Z)</button>
+        <button id="btn-agent-snap" class="top-btn">📋 Agent Snapshot</button>
+      </div>
+    </header>
+    <div id="workspace">
+      <aside id="left-pane"></aside>
+      <main id="center-pane">
+        <div id="viewport-wrap">
+          <canvas id="stage"></canvas>
+          <div id="vp-overlay">
+            <span id="st-fps" class="pill">60 FPS</span>
+            <span id="st-mode" class="pill info">Mode: Edit (runInEditMode=true)</span>
+          </div>
+        </div>
+        <section id="tx-log-pane">
+          <div id="tx-log-hdr">
+            <span>📡 FtSceneTransactionBus 实时事务日志（人类 UI ≡ AI Agent 同源 JSON 命令）</span>
+            <span id="st-tx-count">0 条事务</span>
+          </div>
+          <div id="tx-log-body"></div>
+        </section>
+      </main>
+      <aside id="right-pane"></aside>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import {
+      FT_FIELD_TYPES,
+      FT_TRANSACTION_OPS,
+      FtScriptBehavior,
+      createFtSceneGraphWorld,
+      defineComponentSchema,
+      createFtComponentRegistry,
+      createFtPrefabLibrary,
+      createFtSceneTransactionBus,
+    } from '../foundation/scene-graph/index.js';
+    import { createFtHierarchyTreePanel } from '../editor/FtHierarchyTreePanel.js';
+    import { createFtSchemaInspectorPanel } from '../editor/FtSchemaInspectorPanel.js';
+    import { FT_GOM_MCP_TOOL_NAMES, createFtSceneAgentToolExecutor } from '../mcp/FtSceneAgentTools.js';
+
+    // 1. 定义可热替换的 FtScriptBehavior 脚本（StandardSpinV1 ↔ TurboSpinV2，保留序列化角度与速度）
+    const TURRET_SPIN_SCHEMA = defineComponentSchema({
+      type: 'TurretSpinScript',
+      label: 'Turret Spin Script',
+      category: 'Gameplay',
+      description: '自动哨戒炮塔旋转脚本（支持运行期热替换逻辑同时保留当前旋转角度状态）。',
+      runInEditMode: true,
+      executionOrder: 10,
+      fields: {
+        spinSpeedDeg: { type: FT_FIELD_TYPES.NUMBER, label: 'Spin °/s', default: 28, min: -360, max: 360, step: 2 },
+        angleDeg: { type: FT_FIELD_TYPES.NUMBER, label: 'Angle °', default: 0, min: -36000, max: 36000, step: 1 },
+        fireMode: { type: FT_FIELD_TYPES.ENUM, label: 'Fire Mode', options: ['sentry', 'burst', 'overdrive'], default: 'sentry' },
+        targetRef: { type: FT_FIELD_TYPES.OBJECT_REF, label: 'Target Ref', default: null },
+        alertColor: { type: FT_FIELD_TYPES.COLOR, label: 'Beacon Color', default: '#38bdf8' },
+      },
+    });
+
+    class StandardSpinV1 extends FtScriptBehavior {
+      static componentType = 'TurretSpinScript';
+      static schema = TURRET_SPIN_SCHEMA;
+      static runInEditMode = true;
+      update(dt) {
+        this.props.angleDeg = ((Number(this.props.angleDeg) || 0) + (Number(this.props.spinSpeedDeg) || 0) * dt) % 360;
+      }
+    }
+
+    class TurboSpinV2 extends FtScriptBehavior {
+      static componentType = 'TurretSpinScript';
+      static schema = TURRET_SPIN_SCHEMA;
+      static runInEditMode = true;
+      update(dt) {
+        this.props.angleDeg = ((Number(this.props.angleDeg) || 0) + (Number(this.props.spinSpeedDeg) || 0) * dt * 2.5) % 360;
+      }
+    }
+
+    // 2. 初始化 L0 核心世界、反射注册表、CDO Prefab 库、事务总线与 MCP 执行器
+    const world = createFtSceneGraphWorld({ worldName: 'WastelandOutpost_v1100', isEditMode: true });
+    const registry = createFtComponentRegistry();
+    registry.register(StandardSpinV1);
+    const prefabLibrary = createFtPrefabLibrary({ registry });
+
+    prefabLibrary.registerPrefab({
+      prefabId: 'prefab_turret_mk1',
+      label: 'Wasteland Turret Mk1',
+      root: {
+        localId: 'base',
+        name: 'Turret_Mk1',
+        editorFolderPath: 'Outpost/Defenses',
+        tags: ['Unit.Defense.Turret', 'Interactable.Hackable'],
+        components: [
+          { type: 'FtMeshRenderer', props: { color: '#d97706', roughness: 0.42, metallic: 0.55 } },
+          { type: 'TurretSpinScript', props: { spinSpeedDeg: 34, fireMode: 'sentry', targetRef: 'barrel', alertColor: '#38bdf8' } },
+        ],
+        children: [
+          {
+            localId: 'barrel',
+            name: 'Turret_Barrel',
+            transform: { position: [0, 1.35, 0.72], scale: [0.36, 0.36, 1.55] },
+            components: [{ type: 'FtMeshRenderer', props: { color: '#475569', roughness: 0.35, metallic: 0.75 } }],
+          },
+        ],
+      },
+    });
+
+    prefabLibrary.registerPrefab({
+      prefabId: 'prefab_supply_crate',
+      label: 'Supply Crate',
+      root: {
+        localId: 'crate',
+        name: 'SupplyCrate',
+        editorFolderPath: 'Outpost/Props',
+        tags: ['Prop.Loot.Crate'],
+        transform: { scale: [1.3, 1.0, 1.3] },
+        components: [{ type: 'FtMeshRenderer', props: { color: '#b45309', roughness: 0.72, metallic: 0.15 } }],
+      },
+    });
+
+    const bus = createFtSceneTransactionBus({ world, registry, prefabLibrary });
+    let activeScriptVariant = 'StandardSpinV1';
+    const agentExecutor = createFtSceneAgentToolExecutor({
+      world,
+      registry,
+      prefabLibrary,
+      bus,
+      scriptVariants: { StandardSpinV1, TurboSpinV2 },
+      onScriptHotSwapped: ({ variantId }) => {
+        activeScriptVariant = variantId;
+        document.getElementById('st-script').textContent = `Script: ${variantId}`;
+      },
+    });
+
+    // 初始示范场景（不计入初始撤销栈）
+    const initTurret = prefabLibrary.instantiatePrefab(world, 'prefab_turret_mk1', {
+      name: 'NorthGate_Turret',
+      transform: { position: [-3.2, 0.75, 0.4] },
+      overrides: { 'TurretSpinScript.spinSpeedDeg': 42 },
+    });
+    prefabLibrary.instantiatePrefab(world, 'prefab_supply_crate', { name: 'AmmoCrate_A', transform: { position: [0.2, 0.5, 2.6] } });
+    prefabLibrary.instantiatePrefab(world, 'prefab_supply_crate', { name: 'AmmoCrate_B', transform: { position: [2.2, 0.5, 2.4] } });
+    const beaconGo = world.createGameObject({
+      id: 'go_beacon_01',
+      name: 'Command_Beacon',
+      editorFolderPath: 'Lighting',
+      tags: ['Lighting.Beacon'],
+      position: [0, 3.2, -2.8],
+      scale: [0.85, 2.6, 0.85],
+    });
+    beaconGo.addComponent(registry.instantiate('FtMeshRenderer', { color: '#0ea5e9', roughness: 0.25, metallic: 0.6 }).component);
+    beaconGo.addComponent(registry.instantiate('FtLightComponent', { lightType: 'point', color: '#38bdf8', intensity: 16, radius: 22 }).component);
+
+    // 3. 挂载零硬编码 L4 人类 UI 顶层
+    const txLogBody = document.getElementById('tx-log-body');
+    const txCountEl = document.getElementById('st-tx-count');
+    let txLogCount = 0;
+
+    function appendLog(source, text) {
+      txLogCount += 1;
+      txCountEl.textContent = `${txLogCount} 条事务`;
+      const row = document.createElement('div');
+      row.className = 'tx-line';
+      const tag = document.createElement('span');
+      tag.className = source === 'agent' ? 'tx-src-agent' : 'tx-src-human';
+      tag.textContent = `[${source}] `;
+      const msg = document.createElement('span');
+      msg.textContent = text;
+      row.append(tag, msg);
+      txLogBody.prepend(row);
+      while (txLogBody.children.length > 40) txLogBody.lastChild.remove();
+    }
+
+    const inspector = createFtSchemaInspectorPanel({
+      container: document.getElementById('right-pane'),
+      world,
+      registry,
+      prefabLibrary,
+      bus,
+      onPlayStateChange: (playing) => {
+        document.getElementById('st-mode').textContent = playing ? 'Mode: Play (运行时仿真中)' : 'Mode: Edit (runInEditMode=true)';
+      },
+    });
+    const hierarchy = createFtHierarchyTreePanel({
+      container: document.getElementById('left-pane'),
+      world,
+      bus,
+      prefabLibrary,
+      onSelect: (go) => inspector.setSelection(go),
+    });
+    hierarchy.selectObject(initTurret.root.id);
+
+    bus.onTransaction((ev) => {
+      const stats = bus.getHistoryStats();
+      document.getElementById('st-stats').textContent = `Objects: ${world.objectCount} · Undo: ${stats.undoDepth}`;
+      appendLog(ev.source || 'human', `${ev.kind.toUpperCase()} · op=${ev.op} · label="${ev.label}" · affected=[${(ev.affectedIds || []).join(', ')}]`);
+    });
+    document.getElementById('st-stats').textContent = `Objects: ${world.objectCount} · Undo: 0`;
+    appendLog('human', '场景初始化完成（NorthGate_Turret Prefab + SupplyCrate×2 + Command_Beacon），等待人类或 AI Agent 共编。');
+
+    // 4. AI Agent 一键模拟按钮（真实调用 FtSceneAgentTools 5 项 MCP 接口）
+    let agentWave = 0;
+    function runSimulatedAgentCoEdit() {
+      agentWave += 1;
+      const xPos = 3.2 + (agentWave - 1) * 2.2;
+      const spawned = agentExecutor.executeGomTool(FT_GOM_MCP_TOOL_NAMES.GOM_PREFAB_INSTANTIATE, {
+        prefabId: 'prefab_turret_mk1',
+        name: `Agent_Turret_0${agentWave}`,
+        transform: { position: [xPos, 0.75, -0.4] },
+        overrides: { 'TurretSpinScript.fireMode': 'overdrive', 'FtMeshRenderer.color': '#a855f7' },
+      });
+      if (spawned.ok) {
+        const rootId = spawned.result.rootId;
+        agentExecutor.executeGomTool(FT_GOM_MCP_TOOL_NAMES.GOM_TRANSACT, {
+          command: {
+            op: FT_TRANSACTION_OPS.BATCH,
+            label: `Agent_Tune_Turret_0${agentWave}`,
+            commands: [
+              { op: FT_TRANSACTION_OPS.SET_PROPERTY, id: rootId, componentType: 'TurretSpinScript', field: 'spinSpeedDeg', value: 88 },
+              { op: FT_TRANSACTION_OPS.SET_PROPERTY, id: rootId, componentType: 'TurretSpinScript', field: 'alertColor', value: '#f43f5e' },
+              { op: FT_TRANSACTION_OPS.SET_TAGS, id: rootId, tags: ['Unit.Defense.Turret', 'AI.Spawned.BossGuard'] },
+            ],
+          },
+        });
+        const nextVar = activeScriptVariant === 'TurboSpinV2' ? 'StandardSpinV1' : 'TurboSpinV2';
+        const swapped = agentExecutor.executeGomTool(FT_GOM_MCP_TOOL_NAMES.GOM_SCRIPT_HOTSWAP, {
+          componentType: 'TurretSpinScript',
+          variantId: nextVar,
+        });
+        appendLog('agent', `MCP hotSwapScriptClass -> ${nextVar} (swapped=${swapped.swappedCount}, 保留旋转状态)`);
+        hierarchy.selectObject(rootId);
+      }
+      return spawned;
+    }
+
+    document.getElementById('btn-agent-demo').addEventListener('click', () => runSimulatedAgentCoEdit());
+    document.getElementById('btn-agent-undo').addEventListener('click', () => {
+      agentExecutor.executeGomTool(FT_GOM_MCP_TOOL_NAMES.GOM_TRANSACT, { action: 'undo' });
+    });
+    document.getElementById('btn-agent-snap').addEventListener('click', () => {
+      const snap = agentExecutor.executeGomTool(FT_GOM_MCP_TOOL_NAMES.GOM_SNAPSHOT, { maxObjects: 16 });
+      appendLog('agent', `MCP snapshot -> ${JSON.stringify(snap.snapshot).slice(0, 180)}...`);
+    });
+
+    // 5. Three.js WebGL2 实时视口（100% 镜像 SceneGraphWorld SoA Transform 与组件数据）
+    const canvas = document.getElementById('stage');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#0f1a2c');
+    scene.fog = new THREE.Fog('#0f1a2c', 18, 48);
+
+    const camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.1, 120);
+    camera.position.set(0.6, 8.2, 13.8);
+    camera.lookAt(0.4, 1.1, 0);
+
+    scene.add(new THREE.HemisphereLight('#93c5fd', '#451a03', 0.95));
+    const sun = new THREE.DirectionalLight('#fff2d6', 2.4);
+    sun.position.set(10, 16, 8);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    scene.add(sun);
+
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(60, 60),
+      new THREE.MeshStandardMaterial({ color: '#2b241d', roughness: 0.88, metalness: 0.05 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+    const grid = new THREE.GridHelper(32, 32, '#38bdf8', '#1e293b');
+    grid.position.y = 0.01;
+    scene.add(grid);
+
+    const boxGeo = new THREE.BoxGeometry(1.15, 1.35, 1.15);
+    const cylGeo = new THREE.CylinderGeometry(0.48, 0.62, 1.4, 18);
+    const ringGeo = new THREE.TorusGeometry(0.95, 0.06, 10, 32);
+    const visualMap = new Map();
+    const mat4Scratch = new THREE.Matrix4();
+    const rawMat16 = new Float32Array(16);
+
+    function syncVisuals() {
+      const aliveIds = new Set();
+      const selectedId = hierarchy.getSelectedId();
+      for (const go of world.listAllGameObjects()) {
+        if (go.isDestroyed) continue;
+        aliveIds.add(go.id);
+        let rec = visualMap.get(go.id);
+        if (!rec) {
+          const isTurret = go.hasTag('Unit.Defense.Turret');
+          const mat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.5, metalness: 0.25 });
+          const mesh = new THREE.Mesh(isTurret ? cylGeo : boxGeo, mat);
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          const selRing = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: '#fde047' }));
+          selRing.rotation.x = Math.PI / 2;
+          selRing.position.y = -0.62;
+          selRing.visible = false;
+          mesh.add(selRing);
+          const light = new THREE.PointLight('#38bdf8', 0, 20);
+          mesh.add(light);
+          scene.add(mesh);
+          rec = { mesh, mat, selRing, light };
+          visualMap.set(go.id, rec);
+        }
+        rec.mesh.visible = go.activeInHierarchy;
+        go.transform.getWorldMatrix(rawMat16);
+        mat4Scratch.fromArray(rawMat16);
+        mat4Scratch.decompose(rec.mesh.position, rec.mesh.quaternion, rec.mesh.scale);
+        const spin = go.getComponent('TurretSpinScript');
+        if (spin) rec.mesh.rotation.y += (Number(spin.props.angleDeg) || 0) * (Math.PI / 180);
+        const mr = go.getComponent('FtMeshRenderer');
+        if (mr) {
+          rec.mat.color.set(mr.props.color || '#94a3b8');
+          rec.mat.roughness = Number(mr.props.roughness ?? 0.5);
+          rec.mat.metalness = Number(mr.props.metallic ?? 0.25);
+          rec.mat.emissive.set(spin ? (spin.props.alertColor || '#000000') : '#000000');
+          rec.mat.emissiveIntensity = spin ? 0.22 : 0.0;
+        }
+        const lc = go.getComponent('FtLightComponent');
+        rec.light.intensity = lc ? Number(lc.props.intensity || 0) : 0;
+        if (lc) { rec.light.color.set(lc.props.color || '#38bdf8'); rec.light.distance = Number(lc.props.radius || 20); }
+        rec.selRing.visible = go.id === selectedId;
+      }
+      for (const [id, rec] of visualMap.entries()) {
+        if (!aliveIds.has(id)) {
+          scene.remove(rec.mesh);
+          rec.mat.dispose();
+          visualMap.delete(id);
+        }
+      }
+    }
+
+    function resize() {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const w = Math.max(1, Math.floor(rect.width));
+      const h = Math.max(1, Math.floor(rect.height));
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    let lastTs = performance.now(), frames = 0, fpsAcc = 0;
+    function tick(now) {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) * 0.001));
+      lastTs = now;
+      frames += 1;
+      fpsAcc += dt;
+      if (fpsAcc >= 0.5) {
+        document.getElementById('st-fps').textContent = `${Math.round(frames / fpsAcc)} FPS`;
+        frames = 0; fpsAcc = 0;
+      }
+      world.stepUpdate(dt);
+      world.flushTransforms();
+      syncVisuals();
+      renderer.render(scene, camera);
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+
+    window.__FT_V1100_API__ = {
+      world, registry, prefabLibrary, bus, agentExecutor, hierarchy, inspector,
+      runSimulatedAgentCoEdit,
+      getActiveScriptVariant: () => activeScriptVariant,
+    };
+  </script>
+</body>
+</html>

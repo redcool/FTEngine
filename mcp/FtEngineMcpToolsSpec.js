@@ -1,4 +1,11 @@
-// FtEngineMcpToolsSpec.js — FTEngine MCP 15 项核心工具 JSON Schema 定义、前缀归一化与严格入参校验（FTEngine v0.7.1.0 · 决策 #109 · <=260L）。
+// FtEngineMcpToolsSpec.js — FTEngine MCP 20 项核心工具（原 15 项 + 5 项 GOM 事务工具）JSON Schema 定义、前缀归一化与严格入参校验（<=310L）。
+
+import {
+  FT_GOM_MCP_TOOL_NAMES,
+  FT_GOM_MCP_TOOLS,
+  FT_GOM_MCP_TOOL_NAME_SET,
+  validateGomMcpToolArgs,
+} from './FtSceneAgentTools.js';
 
 export const FTENGINE_MCP_PREFIX = 'ftengine.';
 
@@ -18,6 +25,7 @@ export const FTENGINE_MCP_TOOL_NAMES = Object.freeze({
   PERF_SNAPSHOT: 'ftengine.perf.snapshot',
   SCREENSHOT_CAPTURE: 'ftengine.screenshot.capture',
   PLAYMODE_TOGGLE: 'ftengine.playmode.toggle',
+  ...FT_GOM_MCP_TOOL_NAMES,
 });
 
 const VEC3_SCHEMA = Object.freeze({
@@ -203,6 +211,7 @@ export const FTENGINE_MCP_TOOLS = Object.freeze([
       },
     },
   },
+  ...FT_GOM_MCP_TOOLS,
 ]);
 
 const CANONICAL_NAME_SET = new Set(Object.values(FTENGINE_MCP_TOOL_NAMES));
@@ -275,6 +284,9 @@ export function validateMcpToolArgs(canonicalName, args = {}) {
       return null;
     }
     default:
+      if (FT_GOM_MCP_TOOL_NAME_SET.has(canonicalName)) {
+        return validateGomMcpToolArgs(canonicalName, a);
+      }
       return null;
   }
 }

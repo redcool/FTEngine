@@ -6,6 +6,7 @@
 
 import { GameObject } from './GameObject.js';
 import { TransformSoAStore } from './TransformSoAStore.js';
+import { matchGameplayTag } from './FtComponentSchema.js';
 
 function sanitizeFinite(value, fallback = 0) {
   const n = Number(value);
@@ -30,6 +31,13 @@ export class SceneGraphWorld {
     this._fixedSteps = 0;
     this._updateFrames = 0;
     this._lateUpdateFrames = 0;
+    this._isEditMode = Boolean(options.isEditMode);
+    this._subsystems = new Map();
+    this._subsystemOrder = [];
+    this._scriptErrors = [];
+    this._maxScriptErrors = Math.max(10, Number(options.maxScriptErrors) || 200);
+    this._maxErrorsBeforeDisable = Math.max(1, Number(options.maxErrorsBeforeDisable) || 3);
+    this._errorListeners = new Set();
     this._disposed = false;
   }
 
@@ -38,7 +46,48 @@ export class SceneGraphWorld {
   get objectCount() { return this._objectsById.size; }
   get originShiftEpoch() { return this._originShiftEpoch; }
   get originShiftTotal() { return this._originShiftTotal; }
+  get isEditMode() { return this._isEditMode; }
   get isDisposed() { return this._disposed; }
+
+  setEditMode(flag) {
+    const next = Boolean(flag);
+    if (next !== this._isEditMode) {
+      this._isEditMode = next;
+      this._componentCacheDirty = true;
+    }
+    return this;
+  }
+
+  /** 注册世界级单例服务（WorldSubsystem），销毁世界时按注册逆序自动调用 dispose()。 */
+  registerSubsystem(key, service) {
+    const k = String(key || '').trim();
+    if (!k) throw new Error('SceneGraphWorld.registerSubsystem: key 不能为空');
+    if (!this._subsystems.has(k)) this._subsystemOrder.push(k);
+    this._subsystems.set(k, service);
+    return service;
+  }
+
+  getSubsystem(key) { return this._subsystems.get(String(key || '')) || null; }
+  hasSubsystem(key) { return this._subsystems.has(String(key || '')); }
+
+  unregisterSubsystem(key) {
+    const k = String(key || '');
+    if (!this._subsystems.has(k)) return false;
+    this._subsystems.delete(k);
+    const idx = this._subsystemOrder.indexOf(k);
+    if (idx >= 0) this._subsystemOrder.splice(idx, 1);
+    return true;
+  }
+
+  onScriptError(listener) {
+    if (typeof listener !== 'function') return () => {};
+    this._errorListeners.add(listener);
+    return () => this._errorListeners.delete(listener);
+  }
+
+  getScriptErrors() { return this._scriptErrors.slice(); }
+  clearScriptErrors() { this._scriptErrors.length = 0; }
+  listAllGameObjects() { return [...this._objectsById.values()]; }
 
   _markComponentCacheDirty() {
     this._componentCacheDirty = true;
@@ -140,6 +189,17 @@ export class SceneGraphWorld {
     return out;
   }
 
+  /** 分层 GameplayTags 前缀查询（如 'Unit.Enemy' 同时匹配 'Unit.Enemy.Boss'）。 */
+  findGameObjectsByTag(tagPrefix, out = []) {
+    out.length = 0;
+    const q = String(tagPrefix || '').trim();
+    if (!q) return out;
+    for (const go of this._objectsById.values()) {
+      if (!go.isDestroyed && matchGameplayTag(go._tags, q)) out.push(go);
+    }
+    return out;
+  }
+
   /**
    * 根节点一键 FP64 原点漂移：仅平移 parent === null 的根节点，整棵父子链自动零误差平移（杜绝双倍偏移）。
    */
@@ -164,12 +224,13 @@ export class SceneGraphWorld {
     if (!this._componentCacheDirty) return;
     const buf = this._activeComponentsBuffer;
     buf.length = 0;
+    const editOnly = this._isEditMode;
     const visit = (go) => {
       if (!go || go.isDestroyed || !go.activeInHierarchy) return;
       const comps = go.components;
       for (let i = 0; i < comps.length; i += 1) {
         const c = comps[i];
-        if (c.isActiveAndEnabled) buf.push(c);
+        if (c.isActiveAndEnabled && (!editOnly || c.runInEditMode === true)) buf.push(c);
       }
       const children = go.transform.children;
       for (let i = 0; i < children.length; i += 1) {
@@ -179,7 +240,35 @@ export class SceneGraphWorld {
     for (let i = 0; i < this._rootObjects.length; i += 1) {
       visit(this._rootObjects[i]);
     }
+    if (buf.length > 1) {
+      buf.sort((a, b) => (Number(a.executionOrder) || 0) - (Number(b.executionOrder) || 0));
+    }
     this._componentCacheDirty = false;
+  }
+
+  _recordScriptError(comp, hook, err) {
+    const diag = {
+      scriptId: comp?.componentType || 'UnknownScript',
+      gameObjectId: comp?.gameObject?.id || '',
+      hook,
+      message: String(err?.message || err),
+      timestamp: Date.now(),
+    };
+    this._scriptErrors.push(diag);
+    if (this._scriptErrors.length > this._maxScriptErrors) {
+      this._scriptErrors.splice(0, this._scriptErrors.length - this._maxScriptErrors);
+    }
+    if (comp) {
+      comp._errorCount = (comp._errorCount || 0) + 1;
+      comp._lastError = diag;
+      if (comp._errorCount >= this._maxErrorsBeforeDisable && typeof comp.setEnabled === 'function') {
+        comp.setEnabled(false);
+        this._componentCacheDirty = true;
+      }
+    }
+    for (const fn of this._errorListeners) {
+      try { fn(diag); } catch (cbErr) { console.debug?.('[SceneGraphWorld] errorListener:', cbErr?.message || cbErr); }
+    }
   }
 
   flushPendingStarts() {
@@ -187,7 +276,12 @@ export class SceneGraphWorld {
     const buf = this._activeComponentsBuffer;
     let startedCount = 0;
     for (let i = 0; i < buf.length; i += 1) {
-      if (buf[i]._invokeStartIfNeeded()) startedCount += 1;
+      const comp = buf[i];
+      try {
+        if (comp._invokeStartIfNeeded()) startedCount += 1;
+      } catch (err) {
+        this._recordScriptError(comp, 'start', err);
+      }
     }
     return startedCount;
   }
@@ -200,7 +294,7 @@ export class SceneGraphWorld {
     for (let i = 0; i < buf.length; i += 1) {
       const comp = buf[i];
       if (comp.isActiveAndEnabled && typeof comp.fixedUpdate === 'function') {
-        comp.fixedUpdate(fdt);
+        try { comp.fixedUpdate(fdt); } catch (err) { this._recordScriptError(comp, 'fixedUpdate', err); }
       }
     }
     this._fixedSteps += 1;
@@ -213,8 +307,12 @@ export class SceneGraphWorld {
     const buf = this._activeComponentsBuffer;
     for (let i = 0; i < buf.length; i += 1) {
       const comp = buf[i];
+      if (!comp.isActiveAndEnabled) continue;
+      if (typeof comp._stepTimers === 'function') {
+        try { comp._stepTimers(dt); } catch (err) { this._recordScriptError(comp, 'timer', err); }
+      }
       if (comp.isActiveAndEnabled && typeof comp.update === 'function') {
-        comp.update(dt);
+        try { comp.update(dt); } catch (err) { this._recordScriptError(comp, 'update', err); }
       }
     }
     this._updateFrames += 1;
@@ -228,7 +326,7 @@ export class SceneGraphWorld {
     for (let i = 0; i < buf.length; i += 1) {
       const comp = buf[i];
       if (comp.isActiveAndEnabled && typeof comp.lateUpdate === 'function') {
-        comp.lateUpdate(dt);
+        try { comp.lateUpdate(dt); } catch (err) { this._recordScriptError(comp, 'lateUpdate', err); }
       }
     }
     this._lateUpdateFrames += 1;
@@ -241,6 +339,9 @@ export class SceneGraphWorld {
       rootCount: this._rootObjects.length,
       objectCount: this._objectsById.size,
       activeComponentCount: this._activeComponentsBuffer.length,
+      subsystemCount: this._subsystems.size,
+      scriptErrorCount: this._scriptErrors.length,
+      isEditMode: this._isEditMode,
       originShiftEpoch: this._originShiftEpoch,
       fixedSteps: this._fixedSteps,
       updateFrames: this._updateFrames,
@@ -254,6 +355,14 @@ export class SceneGraphWorld {
     while (this._rootObjects.length > 0) {
       this._rootObjects[this._rootObjects.length - 1].destroy();
     }
+    for (let i = this._subsystemOrder.length - 1; i >= 0; i -= 1) {
+      const svc = this._subsystems.get(this._subsystemOrder[i]);
+      try { svc?.dispose?.(); } catch (err) { console.debug?.('[SceneGraphWorld] subsystem.dispose:', err?.message || err); }
+    }
+    this._subsystems.clear();
+    this._subsystemOrder.length = 0;
+    this._errorListeners.clear();
+    this._scriptErrors.length = 0;
     this._objectsById.clear();
     this._activeComponentsBuffer.length = 0;
     this._transformStore.clear();
@@ -264,3 +373,5 @@ export class SceneGraphWorld {
 export function createSceneGraphWorld(options = {}) {
   return new SceneGraphWorld(options);
 }
+
+export { SceneGraphWorld as FtSceneGraphWorld, createSceneGraphWorld as createFtSceneGraphWorld };

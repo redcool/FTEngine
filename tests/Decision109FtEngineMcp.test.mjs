@@ -95,7 +95,7 @@ test('TC-MCP-01: 纯 Node MCP stdio JSON-RPC 2.0 协议、15工具清单、前�
     assert.equal(responses[0].result.serverInfo.name, 'ftengine-mcp');
     assert.deepEqual(responses[1].result, {});
     assert.equal(responses[2].result.tools.length, FTENGINE_MCP_TOOLS.length);
-    assert.ok(responses[2].result.tools.length >= 14 && responses[2].result.tools.length <= 16);
+    assert.ok(responses[2].result.tools.length >= 15 && responses[2].result.tools.length <= 24);
 
     const healthPayload = JSON.parse(responses[3].result.content[0].text);
     assert.equal(healthPayload.ok, true);
@@ -249,7 +249,7 @@ test('TC-MCP-03: 隔离 Chromium + 真实 FTEngine/mcp/cli.mjs stdio 子进程�
     const initRes = await sendRpc('initialize', { protocolVersion: '2024-11-05' });
     assert.equal(initRes.serverInfo.name, 'ftengine-mcp');
     const listRes = await sendRpc('tools/list');
-    assert.equal(listRes.tools.length, 15);
+    assert.equal(listRes.tools.length, FTENGINE_MCP_TOOLS.length);
 
     const demoUrl = `http://127.0.0.1:${devPort}/examples/v0710-ftengine-mcp-demo.html?ftmcp=1&ftmcpPort=${bridgePort}`;
     browserProc = spawn(
