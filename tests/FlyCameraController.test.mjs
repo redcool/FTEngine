@@ -97,10 +97,10 @@ test('TC-FLYCAM-02: WASD 沿 3D 视线方向自由飞行、EQ 垂直升降、Shi
   dom.emit('wheel', { deltaY: -100 });
   assert.ok(fly.getState().position[2] < zBeforeWheel, '向上滚轮应沿视线前进');
   const spdBefore = fly.getState().moveSpeed;
-  dom.emit('pointerdown', { button: 0, pointerId: 2, clientX: 0, clientY: 0 });
+  dom.emit('pointerdown', { button: 2, pointerId: 2, clientX: 0, clientY: 0 });
   dom.emit('wheel', { deltaY: -100 });
-  win.emit('pointerup', { pointerId: 2 });
-  assert.ok(fly.getState().moveSpeed > spdBefore, '拖拽+滚轮应提升飞行速度');
+  win.emit('pointerup', { button: 2, pointerId: 2 });
+  assert.ok(fly.getState().moveSpeed > spdBefore, '右键拖拽+滚轮应提升飞行速度');
 
   // lookAt 与 setFromOrbit 精准对准且支持 Three.js 相机同步
   fly.lookAt([10, 5, 10], [0, 5, 0]);
@@ -159,5 +159,44 @@ test('TC-FLYCAM-03: F 键平滑聚焦目标 (focusTarget)、Alt+左键绕焦点�
   const pvAfter = fly.getState().orbitPivot;
   assert.ok(Math.hypot(pvAfter[0] - pvBefore[0], pvAfter[2] - pvBefore[2]) > 0.1, '中键平移应带动焦点同步平移');
 
+  fly.dispose();
+});
+
+test('TC-FLYCAM-04: 按住 Alt 同时按右键+左键绝不跳变位置，且 setPose 同步对齐焦点防 Alt+左键瞬移', () => {
+  const dom = createMockTarget();
+  const win = createMockTarget();
+  const fly = createFlyCameraController({
+    domElement: dom,
+    windowObj: win,
+    position: [0, 34, 86],
+    yaw: 0,
+    pitch: -0.34,
+  });
+
+  // setPose 后 orbitPivot 必须正对相机前方，按下 Alt+左键不发生瞬间跳变
+  fly.setPose({ position: [10, 20, 50], yaw: 0.4, pitch: -0.2 });
+  const beforeAlt = fly.getState();
+  dom.emit('pointerdown', { button: 0, altKey: true, pointerId: 11, clientX: 200, clientY: 200, preventDefault() {} });
+  win.emit('pointermove', { pointerId: 11, clientX: 201, clientY: 200 });
+  const afterTinyOrbit = fly.getState();
+  const tinyMove = Math.hypot(
+    afterTinyOrbit.position[0] - beforeAlt.position[0],
+    afterTinyOrbit.position[1] - beforeAlt.position[1],
+    afterTinyOrbit.position[2] - beforeAlt.position[2]
+  );
+  assert.ok(tinyMove < 0.5, `setPose 后轻拖 Alt+左键不应瞬移，实际位移 ${tinyMove}`);
+  win.emit('pointerup', { button: 0, pointerId: 11 });
+
+  // 按住 Alt 先按右键缩放，再同时按下左键，拖拽模式与位置绝不突变
+  const pStart = fly.getState().position;
+  dom.emit('pointerdown', { button: 2, altKey: true, pointerId: 12, clientX: 300, clientY: 300, preventDefault() {} });
+  assert.equal(fly.getDragKind(), 'zoom');
+  dom.emit('pointerdown', { button: 0, altKey: true, pointerId: 13, clientX: 300, clientY: 300, preventDefault() {} });
+  assert.equal(fly.getDragKind(), 'zoom', 'Alt+右键缩放期间同时按左键必须保持 zoom 绝不劫持跳变');
+  win.emit('pointermove', { pointerId: 12, clientX: 305, clientY: 300 });
+  const pAfter = fly.getState().position;
+  assert.ok(Math.hypot(pAfter[0] - pStart[0], pAfter[1] - pStart[1], pAfter[2] - pStart[2]) < 2.0);
+  win.emit('pointerup', { button: 2, pointerId: 12 });
+  assert.equal(fly.getDragKind(), null);
   fly.dispose();
 });

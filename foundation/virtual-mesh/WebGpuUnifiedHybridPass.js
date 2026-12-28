@@ -35,6 +35,7 @@ struct HybridVsOut {
 @group(0) @binding(2) var<storage, read> visibleIds : array<u32>;
 @group(0) @binding(3) var ssShadowTex : texture_2d<f32>;
 @group(0) @binding(4) var ssAoTex : texture_2d<f32>;
+@group(0) @binding(5) var mergedDepthTex : texture_2d<f32>;
 
 ${PBR_CORE_WGSL}
 
@@ -111,10 +112,16 @@ fn fsDepthOnly() {}
 
 @fragment
 fn fsShade(in : HybridVsOut) -> @location(0) vec4<f32> {
-  // 严格在 Uniform 控制流顶部求屏幕导数（WGSL 铁律：dpdx/dpdy 严禁置于非均匀分支后）
+  // 严格在 Uniform 控制流顶部求屏幕导数与合流深度比较（包含 FT-VM SW 软光栅深度，杜绝前后穿透！）
   let n = normalize(in.worldNorm);
   let dndx = dpdx(n);
   let dndy = dpdy(n);
+  let px = vec2<i32>(clamp(i32(in.clipPos.x), 0, max(0, i32(uHyb.screenAndFlags.x) - 1)), clamp(i32(in.clipPos.y), 0, max(0, i32(uHyb.screenAndFlags.y) - 1)));
+  let mDim = textureDimensions(mergedDepthTex);
+  if (mDim.x > 1u && mDim.y > 1u) {
+    let mergedD = textureLoad(mergedDepthTex, min(px, vec2<i32>(i32(mDim.x) - 1, i32(mDim.y) - 1)), 0).r;
+    if (in.clipPos.z + 0.00004 < mergedD) { discard; }
+  }
   let trackId = u32(in.matParams.w + 0.5);
   let vm = uHyb.tierAndStride.z;
   if (vm == 6u) {
@@ -127,7 +134,6 @@ fn fsShade(in : HybridVsOut) -> @location(0) vec4<f32> {
   let rough = ftPbrSpecularAaRoughness(in.matParams.x, dot(dndx, dndx) + dot(dndy, dndy));
   let metal = in.matParams.y;
   let linAlb = in.baseColor * in.baseColor;
-  let px = vec2<i32>(clamp(i32(in.clipPos.x), 0, max(0, i32(uHyb.screenAndFlags.x) - 1)), clamp(i32(in.clipPos.y), 0, max(0, i32(uHyb.screenAndFlags.y) - 1)));
   let shadow = select(1.0, textureLoad(ssShadowTex, px, 0).r, uHyb.screenAndFlags.z > 0.5);
   let aoDim = textureDimensions(ssAoTex);
   let aoPx = vec2<i32>(clamp(px.x * i32(aoDim.x) / max(1, i32(uHyb.screenAndFlags.x)), 0, max(0, i32(aoDim.x) - 1)), clamp(px.y * i32(aoDim.y) / max(1, i32(uHyb.screenAndFlags.y)), 0, max(0, i32(aoDim.y) - 1)));
@@ -160,6 +166,7 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
       { binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
       { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
       { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
+      { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
     ],
   });
   const pipeLayout = device.createPipelineLayout({ bindGroupLayouts: [bgl] });
@@ -186,6 +193,9 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
   const dummyWhiteTex = device.createTexture({ size: [1, 1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   device.queue.writeTexture({ texture: dummyWhiteTex }, new Uint8Array([255, 255, 255, 255]), { bytesPerRow: 4 }, [1, 1, 1]);
   const dummyWhiteView = dummyWhiteTex.createView();
+  const dummyDepthTex = device.createTexture({ size: [1, 1, 1], format: 'r32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  device.queue.writeTexture({ texture: dummyDepthTex }, new Float32Array([0.0]), { bytesPerRow: 4 }, [1, 1, 1]);
+  const dummyDepthView = dummyDepthTex.createView();
   // 5 槽 Uniform（0..2 = Instance LOD0..2, 3 = StaticBatch, 4 = SingleObject）避免同帧 writeBuffer 互相覆盖
   const uniformSlots = Array.from({ length: 5 }, () => device.createBuffer({ size: 144, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
   const uBuf = new ArrayBuffer(144), uF32 = new Float32Array(uBuf), uU32 = new Uint32Array(uBuf);
@@ -194,7 +204,7 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
   const staticChunks = new Map(); // chunkKey -> { vb, ib, indexCount, activeIndexCount }
   let singleMesh = null;      // { vb, ib, indexCount, capacityVerts }
   let enableInstance = true, enableStatic = true, enableSingle = true;
-  let lastShadowView = null, lastAoView = null, slotBgs = [];
+  let lastShadowView = null, lastAoView = null, lastMergedDepthView = null, slotBgs = [];
   let disposed = false;
 
   const makeGpuBuf = (typed, usage) => {
@@ -260,11 +270,12 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
     }
   }
 
-  function ensureBindGroups(ssShadowView, ssAoView) {
+  function ensureBindGroups(ssShadowView, ssAoView, mergedDepthView) {
     const sv = ssShadowView || dummyWhiteView;
     const av = ssAoView || dummyWhiteView;
-    if (lastShadowView === sv && lastAoView === av && slotBgs.length === 5) return;
-    lastShadowView = sv; lastAoView = av;
+    const mdv = mergedDepthView || dummyDepthView;
+    if (lastShadowView === sv && lastAoView === av && lastMergedDepthView === mdv && slotBgs.length === 5) return;
+    lastShadowView = sv; lastAoView = av; lastMergedDepthView = mdv;
     const instBuf = instanceCuller?.instanceGpu || dummyStorage;
     const visBuf = instanceCuller?.visibleIdsGpu || dummyStorage;
     slotBgs = uniformSlots.map((ub) => device.createBindGroup({
@@ -275,6 +286,7 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
         { binding: 2, resource: { buffer: visBuf } },
         { binding: 3, resource: sv },
         { binding: 4, resource: av },
+        { binding: 5, resource: mdv },
       ],
     }));
   }
@@ -326,7 +338,7 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
 
   function encodeDepthPrepass(encoder, f) {
     if (disposed || !f.depthView) return 0;
-    ensureBindGroups(null, null);
+    ensureBindGroups(null, null, null);
     for (let t = 0; t < 3; t += 1) writeSlotUniform(t, f, 0.0, t);
     writeSlotUniform(3, f, 1.0, 0);
     writeSlotUniform(4, f, 2.0, 0);
@@ -341,7 +353,7 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
 
   function encodeOpaqueShade(encoder, f) {
     if (disposed || !f.hdrView || !f.depthView) return 0;
-    ensureBindGroups(f.ssShadowView, f.ssAoContactView);
+    ensureBindGroups(f.ssShadowView, f.ssAoContactView, f.mergedDepthView);
     for (let t = 0; t < 3; t += 1) writeSlotUniform(t, f, 0.0, t);
     writeSlotUniform(3, f, 1.0, 0);
     writeSlotUniform(4, f, 2.0, 0);
@@ -362,7 +374,7 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
     staticChunks.clear();
     singleMesh?.vb?.destroy(); singleMesh?.ib?.destroy();
     uniformSlots.forEach((b) => b.destroy());
-    dummyStorage.destroy(); dummyWhiteTex.destroy();
+    dummyStorage.destroy(); dummyWhiteTex.destroy(); dummyDepthTex.destroy();
   }
 
   return {

@@ -71,11 +71,15 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   if (i32(gid.x) >= wI || i32(gid.y) >= hI) { return; }
 
   let px = vec2<i32>(i32(gid.x), i32(gid.y));
-  let baseCol = textureLoad(hdrSrcTex, px, 0).rgb;
+  let baseSample = textureLoad(hdrSrcTex, px, 0);
+  let baseCol = baseSample.rgb;
+  let surfRough = clamp(baseSample.a, 0.02, 1.0);
   let dC = textureLoad(mergedDepthTex, px, 0).r;
   let intensity = uSsr.dimsAndParams.z;
-  if (dC <= 0.00001 || intensity <= 0.001) {
-    textureStore(hdrDstOut, px, vec4<f32>(baseCol, 1.0));
+  let maxRough = max(0.05, uSsr.dimsAndParams.w);
+  // 真实逐像素粗糙度早退：粗糙度 >= maxRough（如干砂岩 0.86）零射线步进；在 Inspector 调低地表 roughness 立即激活镜面 SSR！
+  if (dC <= 0.00001 || intensity <= 0.001 || surfRough >= maxRough) {
+    textureStore(hdrDstOut, px, baseSample);
     return;
   }
 
@@ -84,45 +88,62 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   let wpR = ssrWorldPos(vec2<i32>(min(wI - 1, px.x + 1), px.y), dims, max(0.00001, textureLoad(mergedDepthTex, vec2<i32>(min(wI - 1, px.x + 1), px.y), 0).r));
   let wpU = ssrWorldPos(vec2<i32>(px.x, max(0, px.y - 1)), dims, max(0.00001, textureLoad(mergedDepthTex, vec2<i32>(px.x, max(0, px.y - 1)), 0).r));
   let nRaw = cross(wpR - wpC, wpU - wpC);
-  let n = normalize(select(vec3<f32>(0.0, 1.0, 0.0), nRaw, dot(nRaw, nRaw) > 1e-10));
+  var n = normalize(select(vec3<f32>(0.0, 1.0, 0.0), nRaw, dot(nRaw, nRaw) > 1e-10));
   let vDir = normalize(uSsr.camPosAndDist.xyz - wpC);
+  if (dot(n, vDir) < 0.0) { n = -n; }
   let ndv = max(dot(n, vDir), 0.0);
-  // Schlick Fresnel 掠射权重 + 仅对中平滑倾角做射线步进（高粗糙/陡角直接早退省算力）
-  let fresnel = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
-  if (fresnel < 0.06 || uSsr.dimsAndParams.w <= 0.01) {
-    textureStore(hdrDstOut, px, vec4<f32>(baseCol, 1.0));
+  let smoothWeight = pow(clamp(1.0 - surfRough / maxRough, 0.0, 1.0), 1.35);
+  let fresnel = 0.04 + 0.96 * pow(1.0 - ndv, 4.5);
+  let reflStrength = clamp(mix(fresnel, 0.28 + 0.72 * fresnel, smoothWeight) * smoothWeight * intensity, 0.0, 0.92);
+  if (reflStrength < 0.015) {
+    textureStore(hdrDstOut, px, baseSample);
     return;
   }
 
   let rDir = reflect(-vDir, n);
-  let maxDist = max(2.0, uSsr.camPosAndDist.w);
-  let steps = clamp(i32(uSsr.skyFallback.w), 4, 24);
+  let maxDist = max(12.0, uSsr.camPosAndDist.w);
+  let steps = clamp(i32(uSsr.skyFallback.w), 8, 28);
   var hitCol = uSsr.skyFallback.rgb;
   var hitWeight : f32 = 0.0;
+  var prevLen : f32 = 0.0;
 
-  for (var s : i32 = 1; s <= 24; s = s + 1) {
+  for (var s : i32 = 1; s <= 28; s = s + 1) {
     if (s > steps) { break; }
     let t = (f32(s) / f32(steps));
-    let rayLen = maxDist * t * t; // 平方递增步长：近场精细、远场快速覆盖
-    let sampleWp = wpC + n * 0.06 + rDir * rayLen;
+    let rayLen = maxDist * t * t;
+    let sampleWp = wpC + n * 0.08 + rDir * rayLen;
     let clip = uSsr.viewProj * vec4<f32>(sampleWp, 1.0);
     if (clip.w <= 0.05) { break; }
     let suv = vec2<f32>(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
-    if (suv.x < 0.01 || suv.x > 0.99 || suv.y < 0.01 || suv.y > 0.99) { break; }
+    if (suv.x < 0.005 || suv.x > 0.995 || suv.y < 0.005 || suv.y > 0.995) { break; }
     let rayRz = clamp((clip.w - clip.z) * 0.5 / clip.w, 0.0, 1.0);
     let spx = clamp(vec2<i32>(suv * dims), vec2<i32>(0), vec2<i32>(wI - 1, hI - 1));
     let sceneRz = textureLoad(mergedDepthTex, spx, 0).r;
-    if (sceneRz > rayRz && (sceneRz - rayRz) < 0.018) {
-      let edge = min(min(suv.x, 1.0 - suv.x), min(suv.y, 1.0 - suv.y));
-      let edgeFade = smoothstep(0.01, 0.12, edge);
-      hitCol = min(textureLoad(hdrSrcTex, spx, 0).rgb, vec3<f32>(3.0));
-      hitWeight = edgeFade * (1.0 - t * 0.45);
+    if (sceneRz > rayRz && (sceneRz - rayRz) < max(0.012, rayRz * 0.85)) {
+      // 3 步二分细化精准落点，消除斜坡与雕像反射阶梯断裂
+      var lo = prevLen; var hi = rayLen; var bestUv = suv;
+      for (var b : i32 = 0; b < 3; b = b + 1) {
+        let mid = (lo + hi) * 0.5;
+        let mClip = uSsr.viewProj * vec4<f32>(wpC + n * 0.08 + rDir * mid, 1.0);
+        if (mClip.w <= 0.05) { break; }
+        let mUv = vec2<f32>(mClip.x / mClip.w * 0.5 + 0.5, 0.5 - mClip.y / mClip.w * 0.5);
+        let mRz = clamp((mClip.w - mClip.z) * 0.5 / mClip.w, 0.0, 1.0);
+        let mPx = clamp(vec2<i32>(mUv * dims), vec2<i32>(0), vec2<i32>(wI - 1, hI - 1));
+        if (textureLoad(mergedDepthTex, mPx, 0).r > mRz) { hi = mid; bestUv = mUv; } else { lo = mid; }
+      }
+      let fPx = clamp(vec2<i32>(bestUv * dims), vec2<i32>(0), vec2<i32>(wI - 1, hI - 1));
+      let edge = min(min(bestUv.x, 1.0 - bestUv.x), min(bestUv.y, 1.0 - bestUv.y));
+      let edgeFade = smoothstep(0.005, 0.10, edge);
+      hitCol = min(textureLoad(hdrSrcTex, fPx, 0).rgb, vec3<f32>(4.0));
+      hitWeight = edgeFade * (1.0 - t * 0.30);
       break;
     }
+    prevLen = rayLen;
   }
 
-  let finalRefl = mix(uSsr.skyFallback.rgb * 0.25, hitCol, hitWeight);
-  textureStore(hdrDstOut, px, vec4<f32>(baseCol + finalRefl * (fresnel * intensity * 0.45), 1.0));
+  let finalRefl = mix(uSsr.skyFallback.rgb * 0.45, hitCol, hitWeight);
+  let outRgb = mix(baseCol, finalRefl, reflStrength);
+  textureStore(hdrDstOut, px, vec4<f32>(outRgb, baseSample.a));
 }
 `;
 

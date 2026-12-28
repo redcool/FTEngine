@@ -192,15 +192,16 @@ fn bvhNodeSurvives(n : VmBvhNode, inst : VmInstanceTrs, activeMinLod : u32) -> b
   let projScale = uCull.cameraPosAndProjScale.w;
   let tau = uCull.errorAndCounts.x;
   let nearP = max(uCull.errorAndCounts.y, 0.05);
+  let isOrtho = uCull.extraParams.w > 0.5;
   let distN = length(wc - camPos);
-  // 严格保守上界：maxPossiblePErr <= tau 则整个子树不可能有任一簇满足 pErr > tau
+  // 严格保守上界：maxPossiblePErr <= tau 则整个子树不可能有任一簇满足 pErr > tau（正交投影恒定像素尺度）
   if (n.errBounds.x < 1.0e20) {
-    let maxPErr = (n.errBounds.x * s * projScale) / max(nearP, distN - wr - 8.0);
+    let maxPErr = select((n.errBounds.x * s * projScale) / max(nearP, distN - wr - 8.0), n.errBounds.x * s * projScale, isOrtho);
     if (maxPErr <= tau) { return false; }
   }
   // 严格保守下界：minPossibleSErr > tau 且子树全高于流式前沿，则整个子树不可能有任一簇满足 sErr <= tau
   if (n.errBounds.y > 0.0 && n.errBounds.w > f32(activeMinLod)) {
-    let minSErr = (n.errBounds.y * s * projScale) / max(nearP, distN + wr);
+    let minSErr = select((n.errBounds.y * s * projScale) / max(nearP, distN + wr), n.errBounds.y * s * projScale, isOrtho);
     if (minSErr > tau) { return false; }
   }
   return true;

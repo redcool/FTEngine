@@ -176,13 +176,14 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   if (i32(gid.x) >= wI || i32(gid.y) >= hI) { return; }
 
   let px = vec2<i32>(i32(gid.x), i32(gid.y));
-  let baseCol = textureLoad(hdrSrcTex, px, 0).rgb;
+  let baseSample = textureLoad(hdrSrcTex, px, 0);
+  let baseCol = baseSample.rgb;
   let depth = textureLoad(mergedDepthTex, px, 0).r;
   let uv = (vec2<f32>(px) + vec2<f32>(0.5)) / vec2<f32>(f32(wI), f32(hI));
   let inBox = uv.x >= uComp.boxUvMinMax.x && uv.y >= uComp.boxUvMinMax.y
     && uv.x <= uComp.boxUvMinMax.z && uv.y <= uComp.boxUvMinMax.w;
   if (depth <= 0.00001 || uComp.params.x <= 0.001 || !inBox) {
-    textureStore(hdrDstOut, px, vec4<f32>(baseCol, 1.0));
+    textureStore(hdrDstOut, px, baseSample);
     return;
   }
 
@@ -200,7 +201,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   let irr = mix(mix(i00, i10, pFrac.x), mix(i01, i11, pFrac.x), pFrac.y);
 
   let bounce = min(irr * uComp.params.x, vec3<f32>(max(0.25, uComp.params.y)));
-  textureStore(hdrDstOut, px, vec4<f32>(baseCol + bounce, 1.0));
+  textureStore(hdrDstOut, px, vec4<f32>(baseCol + bounce, baseSample.a));
 }
 `;
 

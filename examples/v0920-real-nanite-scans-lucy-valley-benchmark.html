@@ -32,8 +32,8 @@
     }
     .sec-title span.sub { font-weight: 400; color: #94a3b8; font-family: ui-monospace, Consolas, monospace; font-size: 10px; }
     #hud {
-      position: fixed; top: 12px; left: 12px; width: 455px; max-width: calc(100vw - 24px);
-      max-height: calc(100vh - 24px); overflow-y: auto; padding: 12px 14px; border-radius: 10px;
+      position: fixed; top: 46px; left: 12px; width: 455px; max-width: calc(100vw - 24px);
+      max-height: calc(100vh - 58px); overflow-y: auto; padding: 12px 14px; border-radius: 10px;
       background: rgba(10, 15, 26, 0.92); border: 1px solid rgba(245, 158, 11, 0.48);
       font-size: 12px; line-height: 1.45; z-index: 20;
     }
@@ -94,10 +94,7 @@
   <div id="hud">
     <h1>
       <span>FT VirtualMesh · 真实扫描烤机台（Lucy森林 / UE5摄影测量峡谷）</span>
-      <span style="display:flex;gap:5px;align-items:center;">
-        <span class="pill" id="st-badge">WebGPU</span>
-        <button id="btn-collapse" style="padding:1px 6px;font-size:10px;">收起</button>
-      </span>
+      <span class="pill" id="st-badge">WebGPU</span>
     </h1>
     <div class="hud-body">
       <div class="ctrl-row">
@@ -205,7 +202,7 @@
       <!-- 3. GI 全局光区 -->
       <div class="sec">
         <div class="sec-title"><span>🌐 GI 全局光（默认 SH16/9，零基线开销）</span></div>
-        <div class="ctrl-row" style="margin-bottom:0;">
+        <div class="ctrl-row" style="margin-bottom:4px;">
           <label for="sel-gi">GI 模式</label>
           <select id="sel-gi">
             <option value="sh16" selected>SH16/9 基础全局光（默认 · 0 额外开销）</option>
@@ -214,6 +211,40 @@
             <option value="ssrc">SSRC 4级屏幕空间辐射级联（确定性零噪点）</option>
             <option value="ssgi">SSGI 屏幕空间 6向反弹光（后处理）</option>
           </select>
+        </div>
+        <div class="ctrl-row" style="margin-bottom:0;">
+          <label for="rng-cm-gain">ColorMip强度=<span id="lbl-cm-gain">0.02</span></label>
+          <input id="rng-cm-gain" type="range" min="0" max="0.35" step="0.01" value="0.02" />
+        </div>
+      </div>
+
+      <!-- 3.5 SFC 扩展图形特性与画质区（全部独立开关 · 默认关 0 基线开销） -->
+      <div class="sec">
+        <div class="sec-title"><span>🎬 SFC 扩展特效与画质（全部默认关 · 0 基线开销）</span><span class="sub" id="st-sfc">SFC 0/7 活跃</span></div>
+        <div class="ctrl-row">
+          <label for="sel-quality">画质档位</label>
+          <select id="sel-quality">
+            <option value="custom" selected>自定义基线（不覆盖当前开关）</option>
+            <option value="mobile_eco">0 · Mobile Eco（移动省电零重后效）</option>
+            <option value="low">1 · Low（入门级）</option>
+            <option value="medium">2 · Medium（中端均衡）</option>
+            <option value="high">3 · High（主机级高画质）</option>
+            <option value="ultra">4 · Ultra（旗舰满血全开）</option>
+          </select>
+        </div>
+        <div class="ctrl-row">
+          <label for="rng-sun-el">24h 太阳高度=<span id="lbl-sun-el">26</span>°</label>
+          <input id="rng-sun-el" type="range" min="-6" max="75" step="1" value="26" />
+        </div>
+        <div class="btns" style="margin-top:3px;">
+          <button id="btn-atmo">大气LUT: 关</button>
+          <button id="btn-froxel">Froxel雾: 关</button>
+          <button id="btn-decals">Box贴花: 关</button>
+          <button id="btn-stamp-decal">+打贴花</button>
+          <button id="btn-particles">软粒子沙尘: 关</button>
+          <button id="btn-ssr">Hi-Z SSR: 关</button>
+          <button id="btn-bloom">SimpleBloom: 关</button>
+          <button id="btn-dof">SimpleDoF: 关</button>
         </div>
       </div>
 
@@ -276,7 +307,7 @@
       </div>
 
       <div class="note" id="st-note">
-        View 飞控操作：左/右键拖拽=原地转向 · Alt+左键=绕焦点环绕 · 中键=平移 · WASD/EQ 自由穿模飞行 · F 聚焦选中物体 · 1/2/3 移动/旋转/缩放 · L 切世界/本地轴。
+        Unity+UE5 操作：左键拖拽=框选 · 点击MainCamera=右下角预览 · Alt+左键=绕焦点环绕 · Alt+右键=推拉/正交缩放 · 中键=平移 · 右键+WASD/QE=UE5飞行 · F=聚焦 · 1/2/3/4=全能Gizmo · Ctrl+Z/Y=撤回重做。
       </div>
     </div>
   </div>
@@ -287,42 +318,70 @@
     import { createWebGpuHiZPyramid } from '@ft/common/gpu-hiz/index.js';
     import { createWebGpuDynamicGiSwitcher } from '../foundation/dynamic-gi/index.js';
     import { createFtConfigRegistry } from '../foundation/config-system/index.js';
-    import { createWebGpuSimpleBloomPass, createWebGpuSimpleDofPass } from '../foundation/post-process/index.js';
+    import { createWebGpuSimpleBloomPass, createWebGpuSimpleDofPass, createWebGpuSoftParticlesPass } from '../foundation/post-process/index.js';
+    import { createWebGpuAtmosphericSkyLutSystem, createWebGpuAtmosphereCompositePass } from '../foundation/atmosphere/index.js';
+    import { createUnifiedBoxDecalSystem, BOX_DECAL_KINDS } from '../foundation/decals/index.js';
+    import { createWebGpuHiZSsrPass } from '../foundation/reflections/index.js';
+    import { createFtQualitySettings } from '../foundation/quality-settings/index.js';
+    import {
+      FT_RT_KEYS,
+      FT_DEFAULT_LAYERS,
+      FT_LAYER_MASK_ALL,
+      FT_CAMERA_ROLES,
+      createFtLayerRegistry,
+      createFtCameraStack,
+      createDefaultFtRenderPipeline,
+    } from '../foundation/render-pipeline/index.js';
     import { createFlyCameraController } from '../world/camera/FlyCameraController.js';
     import { createOneSecondFpsMeter } from '../profiler/OneSecondFpsMeter.js';
     import { createWebGpuGizmo2dOverlay, GIZMO_MODES, GIZMO_SPACES, directionToEulerDeg, eulerDegToDirection } from '../editor/WebGpuGizmo2dOverlay.js';
     import { createFtGizmoToolbarWidget } from '../editor/FtGizmoToolbarWidget.js';
     import { createFtConfigEditorPanel } from '../editor/FtConfigEditorPanel.js';
+    import { createFtPassProfilerOverlay } from '../editor/FtPassProfilerOverlay.js';
+    import { createFtEditorMenuRegistry } from '../editor/FtEditorMenuRegistry.js';
+    import { createFtEditorTopMenuBar } from '../editor/FtEditorTopMenuBar.js';
+    import { createFtFrameDebuggerPanel } from '../editor/FtFrameDebuggerPanel.js';
+    import { createFtSceneOrientationGizmo } from '../editor/FtSceneOrientationGizmo.js';
+    import { createEditorPanelWindowManager } from '../editor/EditorPanelWindowManager.js';
+    import { createFtFloatingWindowsToggleButton } from '../editor/FtFloatingWindowsToggleButton.js';
+    import { createFtEditorViewportSession, EDIT_PLAY_MODES } from '../editor/FtEditorViewportSession.js';
+    import { createFtSceneEditorController } from '../editor/FtSceneEditorController.js';
+    import { createFtViewportMarqueeSelector } from '../editor/FtViewportMarqueeSelector.js';
+    import { createFtSceneCameraFrustumOverlay } from '../editor/FtSceneCameraFrustumOverlay.js';
+    import { createFtGameCameraPreviewPanel } from '../editor/FtGameCameraPreviewPanel.js';
+    import { createFtShaderHotReloadPanel } from '../editor/FtShaderHotReloadPanel.js';
+    import { createFtInspectorPanel } from '../editor/FtInspectorPanel.js';
+    import { createFtLiveShaderRegistry } from '../foundation/ft-shader-compiler/index.js';
 
     const params = new URLSearchParams(location.search);
     const ASSET_CATALOG = [
-      { id: 'stanford_lucy',         url: '/tmp/external-nanite-benchmarks/ftvm/stanford_lucy.ftvm',         tris: 99970 },
-      { id: 'stanford_dragon',       url: '/tmp/external-nanite-benchmarks/ftvm/stanford_dragon.ftvm',       tris: 249882 },
-      { id: 'stanford_armadillo',    url: '/tmp/external-nanite-benchmarks/ftvm/stanford_armadillo.ftvm',    tris: 99976 },
-      { id: 'stanford_buddha',       url: '/tmp/external-nanite-benchmarks/ftvm/stanford_buddha.ftvm',       tris: 98601 },
-      { id: 'ph_gothic_statue',      url: '/tmp/external-nanite-benchmarks/ftvm/ph_gothic_statue.ftvm',      tris: 27739 },
-      { id: 'ph_coastal_cliff',      url: '/tmp/external-nanite-benchmarks/ftvm/ph_coastal_cliff.ftvm',      tris: 461824 },
-      { id: 'ph_coast_rocks',        url: '/tmp/external-nanite-benchmarks/ftvm/ph_coast_rocks.ftvm',        tris: 679936 },
-      { id: 'ph_boulder_01',         url: '/tmp/external-nanite-benchmarks/ftvm/ph_boulder_01.ftvm',         tris: 66122 },
-      { id: 'canyon_gorge_terrain',  url: '/tmp/external-nanite-benchmarks/ftvm/canyon_gorge_terrain.ftvm',  tris: 51200 },
-      { id: 'lucy_cobble_plaza',     url: '/tmp/external-nanite-benchmarks/ftvm/lucy_cobble_plaza.ftvm',     tris: 12288 },
-      { id: 'lucy_forest_floor',     url: '/tmp/external-nanite-benchmarks/ftvm/lucy_forest_floor.ftvm',     tris: 32768 },
-      { id: 'mixamo_jackie',         url: '/tmp/external-nanite-benchmarks/ftvm/mixamo_jackie.ftvm',         tris: 37018 },
+      { id: 'stanford_lucy',         name: 'Lucy_Statue',     url: '/tmp/external-nanite-benchmarks/ftvm/stanford_lucy.ftvm',         tris: 99970 },
+      { id: 'stanford_dragon',       name: 'Bronze_Dragon',   url: '/tmp/external-nanite-benchmarks/ftvm/stanford_dragon.ftvm',       tris: 249882 },
+      { id: 'stanford_armadillo',    name: 'Armadillo_Statue',url: '/tmp/external-nanite-benchmarks/ftvm/stanford_armadillo.ftvm',    tris: 99976 },
+      { id: 'stanford_buddha',       name: 'Buddha_Statue',   url: '/tmp/external-nanite-benchmarks/ftvm/stanford_buddha.ftvm',       tris: 98601 },
+      { id: 'ph_gothic_statue',      name: 'Gothic_Statue',   url: '/tmp/external-nanite-benchmarks/ftvm/ph_gothic_statue.ftvm',      tris: 27739 },
+      { id: 'ph_coastal_cliff',      name: 'Canyon_Cliff',    url: '/tmp/external-nanite-benchmarks/ftvm/ph_coastal_cliff.ftvm',      tris: 461824 },
+      { id: 'ph_coast_rocks',        name: 'Coast_Rock',      url: '/tmp/external-nanite-benchmarks/ftvm/ph_coast_rocks.ftvm',        tris: 679936 },
+      { id: 'ph_boulder_01',         name: 'Canyon_Boulder',  url: '/tmp/external-nanite-benchmarks/ftvm/ph_boulder_01.ftvm',         tris: 66122 },
+      { id: 'canyon_gorge_terrain',  name: 'Terrain',         url: '/tmp/external-nanite-benchmarks/ftvm/canyon_gorge_terrain.ftvm',  tris: 51200 },
+      { id: 'lucy_cobble_plaza',     name: 'Cobble_Plaza',    url: '/tmp/external-nanite-benchmarks/ftvm/lucy_cobble_plaza.ftvm',     tris: 12288 },
+      { id: 'lucy_forest_floor',     name: 'Terrain',         url: '/tmp/external-nanite-benchmarks/ftvm/lucy_forest_floor.ftvm',     tris: 32768 },
+      { id: 'mixamo_jackie',         name: 'Jackie',          url: '/tmp/external-nanite-benchmarks/ftvm/mixamo_jackie.ftvm',         tris: 37018 },
     ];
 
     // 11 层写实 PBR 材质表（0..7 无缝通用 PBR + 8..10 原厂 1:1 烘焙 UV 图集！）
     const SCAN_MATERIALS = [
-      { albedo: [0.95, 0.93, 0.89], roughness: 0.28, metallic: 0.00, ao: 0.88, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.38, dust: 0.00 }, // 0 精雕卡拉拉白大理石（温润半抛光微脉纹）
-      { albedo: [0.76, 0.52, 0.36], roughness: 0.84, metallic: 0.00, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.18, dust: 0.12 }, // 1 红褐层理岩崖 (rock_face)
-      { albedo: [0.80, 0.76, 0.70], roughness: 0.74, metallic: 0.00, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.32, dust: 0.06 }, // 2 风化灰石雕 (rock_boulder_dry)
-      { albedo: [0.82, 0.62, 0.34], roughness: 0.26, metallic: 0.92, ao: 0.90, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.45, dust: 0.00 }, // 3 铸造古青铜（高金属度 + 铜绿缝隙包浆）
-      { albedo: [0.68, 0.66, 0.60], roughness: 0.88, metallic: 0.00, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.16, dust: 0.00 }, // 4 秋日落叶林地 (forest_floor)
-      { albedo: [0.84, 0.54, 0.36], roughness: 0.86, metallic: 0.00, ao: 0.90, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.10, dust: 0.10 }, // 5 犹他红砂岩绝壁 (rock_face_03)
-      { albedo: [0.70, 0.62, 0.52], roughness: 0.84, metallic: 0.00, ao: 0.90, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.18, dust: 0.06 }, // 6 苔藓乱石岩盘 (aerial_rocks_04)
-      { albedo: [0.72, 0.70, 0.66], roughness: 0.78, metallic: 0.00, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.30, dust: 0.00 }, // 7 古鹅卵石广场 (cobblestone_05)
-      { albedo: [0.86, 0.85, 0.83], roughness: 0.78, metallic: 0.00, ao: 0.94, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 1.00, dust: 0.00 }, // 8 Poly Haven 哥特石雕原厂 UV 图集 (layer2_gothic_statue)
-      { albedo: [0.86, 0.84, 0.81], roughness: 0.84, metallic: 0.00, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 1.00, dust: 0.04 }, // 9 Poly Haven 海岸乱石原厂 UV 图集 (layer6_coast_rocks_01)
-      { albedo: [0.86, 0.86, 0.86], roughness: 0.72, metallic: 0.00, ao: 0.95, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 1.00, dust: 0.00 }, // 10 Mixamo Jackie 原厂 1:1 UV 图集 (Ch29_1001)
+      { name: '卡拉拉白大理石', albedo: [0.95, 0.93, 0.89], roughness: 0.28, metallic: 0.00, ao: 0.88, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.38, dust: 0.00 }, // 0
+      { name: '红褐层理岩崖',   albedo: [0.76, 0.52, 0.36], roughness: 0.84, metallic: 0.00, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.18, dust: 0.12 }, // 1
+      { name: '风化灰石雕',     albedo: [0.80, 0.76, 0.70], roughness: 0.74, metallic: 0.00, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.32, dust: 0.06 }, // 2
+      { name: '铸造古青铜',     albedo: [0.82, 0.62, 0.34], roughness: 0.26, metallic: 0.92, ao: 0.90, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.45, dust: 0.00 }, // 3
+      { name: '秋日落叶林地',   albedo: [0.68, 0.66, 0.60], roughness: 0.88, metallic: 0.00, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.16, dust: 0.00 }, // 4
+      { name: '大峡谷红岩地表', albedo: [0.84, 0.54, 0.36], roughness: 0.86, metallic: 0.00, ao: 0.90, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.10, dust: 0.10 }, // 5
+      { name: '苔藓乱石岩盘',   albedo: [0.70, 0.62, 0.52], roughness: 0.84, metallic: 0.00, ao: 0.90, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.18, dust: 0.06 }, // 6
+      { name: '古鹅卵石广场',   albedo: [0.72, 0.70, 0.66], roughness: 0.78, metallic: 0.00, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 0.30, dust: 0.00 }, // 7
+      { name: '哥特石雕图集',   albedo: [0.86, 0.85, 0.83], roughness: 0.78, metallic: 0.00, ao: 0.94, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 1.00, dust: 0.00 }, // 8
+      { name: '海岸乱石图集',   albedo: [0.86, 0.84, 0.81], roughness: 0.84, metallic: 0.00, ao: 0.92, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 1.00, dust: 0.04 }, // 9
+      { name: 'Jackie原厂图集', albedo: [0.86, 0.86, 0.86], roughness: 0.72, metallic: 0.00, ao: 0.95, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 1.00, dust: 0.00 }, // 10
     ];
 
     // 无缝周期噪声辅助：为 Layer 0（卡拉拉白大理石）与 Layer 3（铸造古青铜）生成真 PBR 4 通道贴图，替换原白漆锈点铁皮与灰墙泥批荡！
@@ -661,11 +720,26 @@
     ]);
     loadingEl.style.display = 'none';
 
-    const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.1, 12000);
+    const perspCamera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.1, 12000);
+    const orthoCamera = new THREE.OrthographicCamera(-20, 20, 12, -12, -800, 2400);
+    let isOrthographic = false;
+    let orthoHalfHeight = 24;
+    let camera = perspCamera;
     const vpMat = new THREE.Matrix4();
     const camPosArr = new Float32Array(3);
     const camFwdVec = new THREE.Vector3();
     const camFwdArr = new Float32Array(3);
+
+    function syncProjectionMatrices() {
+      const aspect = Math.max(0.2, gpuCanvas.width / Math.max(1, gpuCanvas.height));
+      perspCamera.aspect = aspect;
+      perspCamera.updateProjectionMatrix();
+      orthoCamera.left = -orthoHalfHeight * aspect;
+      orthoCamera.right = orthoHalfHeight * aspect;
+      orthoCamera.top = orthoHalfHeight;
+      orthoCamera.bottom = -orthoHalfHeight;
+      orthoCamera.updateProjectionMatrix();
+    }
 
     const PRESETS = {
       eye:   { target: [10, 9, -76], dist: 62,  yaw: 0.06, pitch: 0.12 },
@@ -695,17 +769,823 @@
     let curPcssSoft = Number(params.get('softness') || 1.2);
     let curGiMode = params.get('gi') || 'sh16';
     let giSwitcher = null, simpleBloomPass = null, simpleDofPass = null;
+    let atmoSystem = null, atmoCompositePass = null, boxDecalSys = null, softParticlesPass = null, hizSsrPass = null;
+    let atmoOn = false, froxelFogOn = false, boxDecalsOn = false, softParticlesOn = false, hizSsrOn = false, simpleBloomOn = false, simpleDofOn = false;
+    let curSunElevDeg = 21.1, curSunAzDeg = 35.4;
+    let lastAtmoSunColor = [1.0, 0.88, 0.70];
+    let activeInstanceNames = [];
+    let activeInstanceAssetIds = [];
+    function getSceneDefaultSunDir(sceneKey) {
+      if (sceneKey === 'ue5_canyon_original') return [0.76, 0.36, 0.54];
+      if (sceneKey === 'jackie_showcase') return [0.64, 0.52, 0.56];
+      return [0.56, 0.68, 0.42];
+    }
+    function syncSunAnglesFromDir(dir3) {
+      const len = Math.hypot(dir3[0], dir3[1], dir3[2]) || 1;
+      const nx = dir3[0] / len, ny = dir3[1] / len, nz = dir3[2] / len;
+      curSunElevDeg = Number((Math.asin(Math.max(-1, Math.min(1, ny))) * (180 / Math.PI)).toFixed(2));
+      curSunAzDeg = Number((Math.atan2(nz, nx) * (180 / Math.PI)).toFixed(2));
+      const rngEl = $('rng-sun-el');
+      if (rngEl) rngEl.value = String(Math.round(curSunElevDeg));
+      const lblEl = $('lbl-sun-el');
+      if (lblEl) lblEl.textContent = String(Math.round(curSunElevDeg));
+    }
+    function getInstanceDisplayName(instanceId, fallbackMeshId = -1) {
+      const named = activeInstanceNames[instanceId];
+      if (named) return named;
+      const dynIdx = dynSpawnedSlots.indexOf(instanceId);
+      if (dynIdx >= 0) return activeSkinnedMeshIdx >= 0 ? `Jackie_Dyn_${String(dynIdx + 1).padStart(2, '0')}` : `Statue_Dyn_${String(dynIdx + 1).padStart(2, '0')}`;
+      return fallbackMeshId >= 0 ? `Object_${instanceId}` : `Instance_${instanceId}`;
+    }
+    let flyCam = null;
+    let gizmoOverlay = null;
+    let frustumOverlay = null;
+    let cameraPreviewPanel = null;
+    let previewDirty = true;
+    let previewPending = false;
+    let lastPreviewTs = 0;
+    const layerRegistry = createFtLayerRegistry();
+    const cameraStack = createFtCameraStack();
+    function getDefaultGameCameraPose(sceneKey) {
+      if (sceneKey === 'jackie_showcase') return { position: [1.6, 2.2, -1.2], rotationDeg: [-4, 4, 0], fovDeg: 50 };
+      if (sceneKey === 'lucy_forest') return { position: [12, 8.5, 16], rotationDeg: [-6, 14, 0], fovDeg: 54 };
+      if (sceneKey === 'dragon_gallery') return { position: [8, 5.5, 4], rotationDeg: [-6, 16, 0], fovDeg: 52 };
+      return { position: [7.5, 7.2, -68], rotationDeg: [-5, 16, 0], fovDeg: 54 };
+    }
+    cameraStack.registerCamera({
+      id: 'scene_camera',
+      name: 'SceneCamera',
+      role: FT_CAMERA_ROLES.SCENE,
+      depth: -100,
+      fovDeg: 56,
+      near: 0.1,
+      far: 12000,
+      cullingMask: FT_LAYER_MASK_ALL,
+      showFrustum: false,
+    });
+    const initGamePose = getDefaultGameCameraPose(curSceneKey);
+    cameraStack.registerCamera({
+      id: 'main_game_camera',
+      name: 'MainCamera',
+      role: FT_CAMERA_ROLES.GAME,
+      depth: 0,
+      position: initGamePose.position,
+      rotationDeg: initGamePose.rotationDeg,
+      fovDeg: initGamePose.fovDeg,
+      aspect: Math.max(0.2, gpuCanvas.width / Math.max(1, gpuCanvas.height)),
+      near: 0.25,
+      far: 6000,
+      cullingMask: FT_LAYER_MASK_ALL,
+      showFrustum: true,
+    });
+    const gamePerspScratch = new THREE.PerspectiveCamera(54, 16 / 9, 0.25, 6000);
+    const gameOrthoScratch = new THREE.OrthographicCamera(-20, 20, 12, -12, -800, 2400);
+    const gameVpMat = new THREE.Matrix4();
+    const gameCamPosArr = new Float32Array(3);
+    const gameCamFwdArr = new Float32Array(3);
+    const gameEulerScratch = new THREE.Euler(0, 0, 0, 'YXZ');
+    const gameFwdVecScratch = new THREE.Vector3();
+    function computeCameraMatricesFromDescriptor(camDesc, width, height) {
+      const aspect = Math.max(0.2, width / Math.max(1, height));
+      const isOrtho = camDesc.projection === 'orthographic';
+      const camObj = isOrtho ? gameOrthoScratch : gamePerspScratch;
+      if (isOrtho) {
+        const hh = Math.max(1.5, Number(camDesc.orthoHalfHeight) || 20);
+        camObj.left = -hh * aspect; camObj.right = hh * aspect; camObj.top = hh; camObj.bottom = -hh;
+      } else {
+        camObj.fov = Math.max(15, Math.min(130, Number(camDesc.fovDeg) || 54));
+        camObj.aspect = aspect;
+        camObj.near = Math.max(0.05, Number(camDesc.near) || 0.25);
+        camObj.far = Math.max(10, Number(camDesc.far) || 6000);
+      }
+      camObj.updateProjectionMatrix();
+      const pos = camDesc.position || [0, 5, 0];
+      const rot = camDesc.rotationDeg || [0, 0, 0];
+      camObj.position.set(pos[0], pos[1], pos[2]);
+      gameEulerScratch.set(rot[0] * (Math.PI / 180), rot[1] * (Math.PI / 180), rot[2] * (Math.PI / 180), 'YXZ');
+      camObj.quaternion.setFromEuler(gameEulerScratch);
+      camObj.updateMatrixWorld(true);
+      camObj.matrixWorldInverse.copy(camObj.matrixWorld).invert();
+      gameVpMat.multiplyMatrices(camObj.projectionMatrix, camObj.matrixWorldInverse);
+      gameCamPosArr[0] = pos[0]; gameCamPosArr[1] = pos[1]; gameCamPosArr[2] = pos[2];
+      gameFwdVecScratch.set(0, 0, -1).applyQuaternion(camObj.quaternion).normalize();
+      gameCamFwdArr[0] = gameFwdVecScratch.x; gameCamFwdArr[1] = gameFwdVecScratch.y; gameCamFwdArr[2] = gameFwdVecScratch.z;
+      const projScale = isOrtho
+        ? (height / Math.max(0.5, (camDesc.orthoHalfHeight || 20) * 2.0))
+        : ((height * 0.5) / Math.tan((camObj.fov * Math.PI) / 360));
+      return {
+        vp16: gameVpMat.elements,
+        camPos3: gameCamPosArr,
+        camForward3: gameCamFwdArr,
+        projScale,
+        nearPlane: isOrtho ? 0.5 : camObj.near,
+        isOrthographic: isOrtho,
+        cullingMask: (camDesc.cullingMask >>> 0),
+      };
+    }
+    const viewportSession = createFtEditorViewportSession({
+      windowObject: window,
+      initialMode: EDIT_PLAY_MODES.EDIT,
+      onCaptureEditSnapshot: () => ({
+        cameraState: flyCam?.getState?.() || null,
+        lights: activeLights.map((l) => ({ ...l, color: [...(l.color || [1, 1, 1])], direction: l.direction ? [...l.direction] : undefined })),
+        lightsOn,
+        autoOrbit,
+      }),
+      onRestoreEditSnapshot: (snap) => {
+        if (!snap) return;
+        if (snap.cameraState?.position) {
+          flyCam?.setPose?.({ position: snap.cameraState.position, yaw: snap.cameraState.yaw, pitch: snap.cameraState.pitch });
+        }
+        if (Array.isArray(snap.lights)) {
+          activeLights = snap.lights.map((l) => ({ ...l, color: [...(l.color || [1, 1, 1])], direction: l.direction ? [...l.direction] : undefined }));
+          lightsOn = Boolean(snap.lightsOn);
+          if (typeof pushLightsToGpu === 'function') pushLightsToGpu();
+        }
+        autoOrbit = Boolean(snap.autoOrbit);
+        flyCam?.setAutoOrbit?.(autoOrbit);
+      },
+      onEditPlayModeChange: (mode) => {
+        const isPlay = mode === EDIT_PLAY_MODES.PLAY;
+        if (isPlay && typeof clearSelection === 'function') clearSelection();
+        frustumOverlay?.setVisible?.(!isPlay);
+        if (isPlay) cameraPreviewPanel?.setVisible?.(false);
+        if (!viewportSession.isSceneViewWindow()) {
+          autoOrbit = false;
+          flyCam?.setAutoOrbit?.(false);
+          $('btn-orbit').textContent = '恢复巡航';
+        }
+        $('st-badge').textContent = viewportSession.isSceneViewWindow()
+          ? `SceneView · ${isPlay ? 'Play' : 'Edit'}`
+          : (viewportSession.peerConnected ? `GameView · ${isPlay ? 'Play' : 'Edit'}` : (isPlay ? 'GameView · Play (MainCamera)' : 'SceneView · Edit'));
+      },
+      onRemoteTransform: (p) => {
+        if (!p) return;
+        if (p.kind === 'mesh' && vmRenderer) {
+          vmRenderer.updateAnyInstanceTransform(p.id, {
+            position: p.position,
+            rotation: (p.rotationDeg || [0, 0, 0]).map((d) => d * (Math.PI / 180)),
+            scale: p.scale,
+          });
+        } else if (p.kind === 'light' && activeLights[p.id]) {
+          const L = activeLights[p.id];
+          L.x = p.position[0]; L.y = p.position[1]; L.z = p.position[2];
+          if (p.direction) L.direction = [...p.direction];
+          if (Number.isFinite(p.radius)) L.radius = p.radius;
+          if (typeof pushLightsToGpu === 'function') pushLightsToGpu();
+        }
+      },
+      onRemoteSelection: (p) => {
+        if (!p || !p.kind) { if (typeof clearSelection === 'function') clearSelection(false); return; }
+        if (p.kind === 'mesh' && typeof selectInstanceById === 'function') selectInstanceById(p.id, null, false);
+        else if (p.kind === 'light' && typeof selectLightByIndex === 'function') selectLightByIndex(p.id, false);
+      },
+      onRemoteLights: (lights) => {
+        activeLights = Array.isArray(lights) ? lights.map((l) => ({ ...l })) : [];
+        lightsOn = activeLights.length > 0;
+        if (typeof pushLightsToGpu === 'function') pushLightsToGpu(false);
+      },
+      onProvideFullSnapshot: () => ({
+        lightsOn,
+        lights: activeLights.map((l) => ({ ...l })),
+        viewMode: curMode,
+      }),
+      onApplyFullSnapshot: (snap) => {
+        if (!snap) return;
+        if (Array.isArray(snap.lights)) {
+          activeLights = snap.lights.map((l) => ({ ...l }));
+          lightsOn = Boolean(snap.lightsOn);
+          if (typeof pushLightsToGpu === 'function') pushLightsToGpu(false);
+        }
+        if (snap.viewMode && vmRenderer) {
+          curMode = snap.viewMode;
+          $('sel-mode').value = curMode;
+          vmRenderer.setViewMode(curMode);
+        }
+      },
+      onPeerStateChange: ({ role, peerConnected }) => {
+        $('st-badge').textContent = role === 'scene_view'
+          ? `SceneView · ${peerConnected ? '双屏已连' : '独立编辑'}`
+          : (peerConnected ? 'GameView · 双屏已连' : 'WebGPU');
+      },
+    });
+    if (viewportSession.isSceneViewWindow()) {
+      document.title = 'FT Editor · 独立 SceneView 3D 视口（双屏实时同步）';
+      $('st-badge').textContent = 'SceneView · 双屏编辑';
+      autoOrbit = false;
+    }
+
+    const panelWindowManager = createEditorPanelWindowManager({
+      windowObj: window,
+      storageKey: viewportSession.layoutStorageKey,
+      minTopPx: 44,
+    });
+    panelWindowManager.registerPanel('ft_scene_hud', $('hud'), {
+      dragHandleEl: $('hud').querySelector('h1'),
+      bodyEl: $('hud').querySelector('.hud-body'),
+      injectHeaderControls: true,
+      minWidth: 320,
+      minHeight: 180,
+      maxWidth: 680,
+    });
+    const floatingWindowsToggle = createFtFloatingWindowsToggleButton({
+      windowManager: panelWindowManager,
+      container: document.body,
+      windowObject: window,
+    });
+
     const configRegistry = createFtConfigRegistry();
-    createFtConfigEditorPanel({ configRegistry, initialDomain: 'atmosphere-post', initiallyOpen: false });
+    const qualitySettings = createFtQualitySettings({ configRegistry });
+    const liveShaderRegistry = createFtLiveShaderRegistry();
+    const shaderHotReloadPanel = createFtShaderHotReloadPanel({
+      registry: liveShaderRegistry,
+      windowManager: panelWindowManager,
+      container: document.body,
+      initiallyOpen: false,
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'F7') { e.preventDefault(); shaderHotReloadPanel.toggle(); }
+    });
+    const configEditorPanel = createFtConfigEditorPanel({
+      configRegistry,
+      windowManager: panelWindowManager,
+      initialDomain: 'atmosphere-post',
+      initiallyOpen: false,
+      showFloatingToggle: false,
+    });
+    const inspectorPanel = createFtInspectorPanel({
+      container: document.body,
+      windowManager: panelWindowManager,
+      initiallyOpen: false,
+      listQuickTargets: () => {
+        const list = [];
+        const mainCam = cameraStack.getCamera('main_game_camera');
+        if (mainCam) list.push({ kind: 'camera', id: mainCam.id, label: `📷 ${mainCam.name || 'MainCamera'}` });
+        const maxQuick = Math.min(activeExplicitInsts.length, 48);
+        for (let i = 0; i < maxQuick; i += 1) {
+          list.push({ kind: 'mesh', id: i, label: `🧊 ${getInstanceDisplayName(i)}` });
+        }
+        for (let i = 0; i < activeLights.length; i += 1) {
+          const L = activeLights[i];
+          list.push({ kind: 'light', id: i, label: `💡 ${L.type === 'spot' ? 'SpotLight' : 'PointLight'}_${String(i + 1).padStart(2, '0')}` });
+        }
+        return list;
+      },
+      onSelectQuickTarget: (t) => {
+        if (t.kind === 'camera') selectGameCamera(t.id);
+        else if (t.kind === 'light') selectLightByIndex(t.id, true);
+        else selectInstanceById(t.id, null, true);
+      },
+      getMaterial: (matId) => vmRenderer?.getMaterial?.(matId) || null,
+      onMaterialChange: (matId, patch) => {
+        vmRenderer?.updateMaterial?.(matId, patch);
+        previewDirty = true;
+      },
+      onResetMaterial: (matId) => {
+        vmRenderer?.resetMaterial?.(matId);
+        previewDirty = true;
+      },
+      onEnableSsr: () => {
+        if (!hizSsrOn) {
+          hizSsrOn = true;
+          hizSsrPass?.setEnabled(true);
+          sfcPipeline.setFeatureEnabled('hiz_ssr', true);
+          syncSfcHudButtons();
+        }
+      },
+      onTransformChange: (sel, patch) => {
+        if (!sel) return;
+        const pos = patch.position || sel.position;
+        const rot = patch.rotationDeg || sel.rotationDeg || [0, 0, 0];
+        const sc = patch.scale || sel.scale || [1, 1, 1];
+        if (sel.kind === 'camera') {
+          cameraStack.updateCamera(sel.id, { position: pos, rotationDeg: rot });
+          previewDirty = true;
+          cameraPreviewPanel?.refreshMeta?.();
+        } else if (sel.kind === 'light') {
+          const L = activeLights[sel.id];
+          if (L) { L.x = pos[0]; L.y = pos[1]; L.z = pos[2]; if (L.type === 'spot') L.direction = eulerDegToDirection(rot); pushLightsToGpu(true); }
+        } else if (sel.kind === 'mesh') {
+          vmRenderer?.updateAnyInstanceTransform?.(sel.id, { position: pos, rotation: rot.map((d) => d * (Math.PI / 180)), scale: sc });
+        }
+        gizmoOverlay?.setSelection?.({ ...sel, position: [...pos], rotationDeg: [...rot], scale: [...sc] });
+      },
+      onCameraChange: (camId, patch) => {
+        cameraStack.updateCamera(camId, patch);
+        previewDirty = true;
+        cameraPreviewPanel?.refreshMeta?.();
+      },
+      onLightChange: (lightIdx, patch) => {
+        const L = activeLights[lightIdx];
+        if (!L) return;
+        Object.assign(L, patch);
+        pushLightsToGpu(true);
+      },
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.code !== 'KeyI' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      const tag = (e.target?.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (flyCam?.isRightMouseFlying?.()) return;
+      e.preventDefault();
+      inspectorPanel.toggle();
+    });
+
+    const atmoShScratch = new Float32Array(36);
+    const sfcCallbacks = {
+      atmosphere_sky: (ctx) => {
+        if (!atmoSystem || !atmoOn) return;
+        const f = ctx.vmFrame;
+        const cycle = atmoSystem.encode(ctx.encoder, { invVp16: f.invEffVp, camPos3: f.camPos3 });
+        if (cycle && vmRenderer) {
+          lastAtmoSunColor = cycle.sunColor;
+          vmRenderer.setSunDirection(cycle.sunDir[0], cycle.sunDir[1], cycle.sunDir[2]);
+          // 保持大峡谷暖红岩反弹 SH9 与物理大气昼夜因子平滑衔接，开启大气 LUT 时阴影零突变、拉低太阳角平滑入夜
+          if (curSceneKey === 'ue5_canyon_original') {
+            const df = Math.max(0.08, Math.min(1.0, cycle.dayFactor ?? 1.0));
+            for (let i = 0; i < 36; i += 1) {
+              atmoShScratch[i] = CANYON_BOUNCE_SH9[i] * (0.82 * df) + cycle.sh9[i] * 0.25;
+            }
+            vmRenderer.setShCoeffs9(atmoShScratch);
+          } else {
+            vmRenderer.setShCoeffs9(cycle.sh9);
+          }
+          vmRenderer.setEnvironmentColors({
+            skyZenith: cycle.skyZenith,
+            skyHorizon: cycle.horizon,
+            fogColor: cycle.horizon,
+            groundBounce: cycle.groundBounce,
+          });
+          vmRenderer.setFogDensity(froxelFogOn ? 0.0024 : 0.0011);
+        }
+        ctx.blackboard.setExternalTarget(FT_RT_KEYS.ATMOSPHERE_SKY_VIEW_LUT_TEXTURE, atmoSystem.getSkyLutView());
+        ctx.blackboard.setExternalTarget(FT_RT_KEYS.VOLUMETRIC_FOG_FROXEL_TEXTURE, atmoSystem.getFroxelView());
+        if (atmoCompositePass?.isEnabled && atmoCompositePass.encode(ctx.encoder, {
+          width: f.rtW, height: f.rtH, invVp16: f.invEffVp, camPos3: f.camPos3, sunDir3: f.curSunDir,
+          maxFogDistMeters: 260, froxelEnabled: froxelFogOn,
+          hdrSrcView: ctx.blackboard.getCameraColorTextureView(),
+          depthView: ctx.blackboard.getTargetView(FT_RT_KEYS.CAMERA_DEPTH_TEXTURE),
+          skyLutView: atmoSystem.getSkyLutView(),
+          froxelView: atmoSystem.getFroxelView(),
+          hdrDstView: ctx.blackboard.getCameraColorNextAttachmentView(),
+          tsFrame: f.tsFrame,
+        })) ctx.blackboard.swapHdr();
+      },
+      box_decals: (ctx) => {
+        if (!boxDecalSys || !boxDecalsOn) return;
+        const f = ctx.vmFrame;
+        boxDecalSys.encode(ctx.encoder, {
+          width: f.rtW, height: f.rtH, vp16: f.effVp, invVp16: f.invEffVp,
+          hdrView: ctx.blackboard.getCameraColorTextureView(),
+          mergedDepthView: ctx.blackboard.getTargetView(FT_RT_KEYS.CAMERA_DEPTH_TEXTURE),
+        });
+      },
+      soft_particles: (ctx) => {
+        if (!softParticlesPass || !softParticlesOn) return;
+        const f = ctx.vmFrame;
+        softParticlesPass.encode(ctx.encoder, {
+          width: f.rtW, height: f.rtH, vp16: f.effVp, invVp16: f.invEffVp,
+          camPos3: f.camPos3, sunDir3: f.curSunDir, sunColor3: lastAtmoSunColor,
+          timeSec: f.timeSec || skinAnimTime,
+          hdrView: ctx.blackboard.getCameraColorTextureView(),
+          mergedDepthView: ctx.blackboard.getTargetView(FT_RT_KEYS.CAMERA_DEPTH_TEXTURE),
+          ssShadowView: ctx.blackboard.getTargetView(FT_RT_KEYS.SCREEN_SPACE_SHADOWMAP_TEXTURE),
+        });
+      },
+      dynamic_gi: (ctx) => {
+        if (!giSwitcher || curGiMode === 'sh16') return;
+        const f = ctx.vmFrame;
+        giSwitcher.encodeOverlay(ctx.encoder, {
+          hdrGammaBlit: {
+            getHdrView: () => ctx.blackboard.getCameraColorTextureView(),
+            getScratchHdrView: () => ctx.blackboard.getCameraColorNextAttachmentView(),
+            swapHdrPingPong: () => ctx.blackboard.swapHdr(),
+          },
+          mergedDepthView: ctx.blackboard.getTargetView(FT_RT_KEYS.CAMERA_DEPTH_TEXTURE),
+          depthView: ctx.blackboard.getTargetView(FT_RT_KEYS.CAMERA_DEPTH_ATTACHMENT),
+          ssShadowView: ctx.blackboard.getTargetView(FT_RT_KEYS.SCREEN_SPACE_SHADOWMAP_TEXTURE),
+          ssAoContactView: ctx.blackboard.getTargetView(FT_RT_KEYS.SCREEN_SPACE_OCCLUSION_TEXTURE),
+          vp16: f.effVp, invVp16: f.invEffVp, camPos3: f.camPos3, sunDir3: f.curSunDir, width: f.rtW, height: f.rtH,
+        });
+      },
+      hiz_ssr: (ctx) => {
+        if (!hizSsrPass || !hizSsrOn) return;
+        const f = ctx.vmFrame;
+        if (hizSsrPass.encode(ctx.encoder, {
+          width: f.rtW, height: f.rtH, vp16: f.effVp, invVp16: f.invEffVp,
+          camPos3: f.camPos3,
+          hdrSrcView: ctx.blackboard.getCameraColorTextureView(),
+          mergedDepthView: ctx.blackboard.getTargetView(FT_RT_KEYS.CAMERA_DEPTH_TEXTURE),
+          hdrDstView: ctx.blackboard.getCameraColorNextAttachmentView(),
+        })) ctx.blackboard.swapHdr();
+      },
+      simple_bloom: (ctx) => {
+        if (!simpleBloomPass?.isEnabled) return;
+        const f = ctx.vmFrame;
+        if (simpleBloomPass.encode(ctx.encoder, {
+          width: f.rtW, height: f.rtH,
+          hdrSrcView: ctx.blackboard.getCameraColorTextureView(),
+          hdrDstView: ctx.blackboard.getCameraColorNextAttachmentView(),
+        })) ctx.blackboard.swapHdr();
+      },
+      simple_dof: (ctx) => {
+        if (!simpleDofPass?.isEnabled) return;
+        const f = ctx.vmFrame;
+        if (simpleDofPass.encode(ctx.encoder, {
+          width: f.rtW, height: f.rtH,
+          hdrSrcView: ctx.blackboard.getCameraColorTextureView(),
+          mergedDepthView: ctx.blackboard.getTargetView(FT_RT_KEYS.CAMERA_DEPTH_TEXTURE),
+          hdrDstView: ctx.blackboard.getCameraColorNextAttachmentView(),
+        })) ctx.blackboard.swapHdr();
+      },
+    };
+
+    const EXTENSION_SFC_FEATURES = [
+      { id: 'atmosphere_sky', type: 'custom_callback', label: 'L5.5 · 24h 物理大气 Sky LUT + Froxel 雾', enabled: false, backends: ['webgpu'], params: { callbackKey: 'atmosphere_sky' } },
+      { id: 'box_decals', type: 'custom_callback', label: 'L5.5 · Box-Volume 实例化贴花', enabled: false, backends: ['webgpu'], params: { callbackKey: 'box_decals' } },
+      { id: 'soft_particles', type: 'custom_callback', label: 'L5.5 · GPU 软粒子（峡谷风沙/火星）', enabled: false, backends: ['webgpu'], params: { callbackKey: 'soft_particles' } },
+      { id: 'dynamic_gi', type: 'custom_callback', label: 'L5.5 · 动态 GI 全局光', enabled: false, backends: ['webgpu'], params: { callbackKey: 'dynamic_gi' } },
+      { id: 'hiz_ssr', type: 'custom_callback', label: 'L5.5 · Hi-Z 多角度 SSR 反射', enabled: false, backends: ['webgpu'], params: { callbackKey: 'hiz_ssr' } },
+      { id: 'simple_bloom', type: 'custom_callback', label: 'L6.0 · PowerPost SimpleBloom', enabled: false, backends: ['webgpu'], params: { callbackKey: 'simple_bloom' } },
+      { id: 'simple_dof', type: 'custom_callback', label: 'L6.0 · PowerPost SimpleDoF', enabled: false, backends: ['webgpu'], params: { callbackKey: 'simple_dof' } },
+    ];
+
+    let sfcPipeline = createDefaultFtRenderPipeline({
+      recipe: EXTENSION_SFC_FEATURES,
+      backend: 'webgpu',
+      services: { callbacks: sfcCallbacks },
+    }).pipeline;
+    let unsubSfcChange = null;
+    const passProfilerOverlay = createFtPassProfilerOverlay({
+      pipelineControl: sfcPipeline,
+      windowManager: panelWindowManager,
+      initiallyOpen: false,
+      showFloatingToggle: false,
+    });
+    const frameDebuggerPanel = createFtFrameDebuggerPanel({
+      pipelineControl: sfcPipeline,
+      windowManager: panelWindowManager,
+      initiallyOpen: false,
+      onViewModeChange: (modeId) => {
+        curMode = modeId;
+        $('sel-mode').value = modeId;
+        vmRenderer?.setViewMode(modeId);
+        if (typeof syncMatLegend === 'function') syncMatLegend();
+      },
+    });
+
+    const editorMenuRegistry = createFtEditorMenuRegistry();
+    editorMenuRegistry.registerItem('file', {
+      id: 'save_engine_configs', label: '保存引擎 JSON 配置（6份）', shortcut: '',
+      onAction: () => { configEditorPanel.saveAllDomains(); },
+    });
+    editorMenuRegistry.registerItem('file', {
+      id: 'save_pipeline_recipe', label: '保存 SFC 渲染管线配方', shortcut: '',
+      onAction: () => { passProfilerOverlay.savePipelineRecipe(); },
+    });
+    editorMenuRegistry.registerItem('scene', {
+      id: 'toggle_edit_play', label: '切换编辑 / 运行态 (Edit ↔ Play)',
+      getChecked: () => viewportSession.editPlayMode === EDIT_PLAY_MODES.PLAY,
+      onAction: () => { viewportSession.toggleEditPlayMode({ restoreSnapshotOnEdit: true }); },
+    });
+    editorMenuRegistry.registerItem('scene', {
+      id: 'select_main_camera', label: '选中 MainCamera（打开右下角预览）',
+      getChecked: () => gizmoOverlay?.getSelection?.()?.kind === 'camera',
+      onAction: () => { if (typeof selectGameCamera === 'function') selectGameCamera('main_game_camera'); },
+    });
+    editorMenuRegistry.registerItem('scene', {
+      id: 'focus_selected', label: '聚焦选中物体', shortcut: 'F', separatorBefore: true,
+      onAction: () => { if (typeof focusSelectedTarget === 'function') focusSelectedTarget(0.28); },
+    });
+    editorMenuRegistry.registerItem('scene', {
+      id: 'cam_preset_eye', label: '眼平漫游视角', separatorBefore: true,
+      onAction: () => { if (typeof setCamPreset === 'function') setCamPreset('eye'); },
+    });
+    editorMenuRegistry.registerItem('scene', {
+      id: 'cam_preset_close', label: '微距细节视角',
+      onAction: () => { if (typeof setCamPreset === 'function') setCamPreset('close'); },
+    });
+    editorMenuRegistry.registerItem('scene', {
+      id: 'cam_preset_high', label: '450m 高空俯瞰',
+      onAction: () => { if (typeof setCamPreset === 'function') setCamPreset('high'); },
+    });
+    editorMenuRegistry.registerItem('rendering', {
+      id: 'toggle_frame_debugger', label: '帧调试器 Frame Debugger', shortcut: 'F10',
+      getChecked: () => frameDebuggerPanel.isOpen,
+      onAction: () => { frameDebuggerPanel.toggle(); },
+    });
+    editorMenuRegistry.registerItem('rendering', {
+      id: 'toggle_sfc_profiler', label: 'SFC 全帧管线剖面', shortcut: 'F9',
+      getChecked: () => passProfilerOverlay.isOpen,
+      onAction: () => { passProfilerOverlay.toggle(); },
+    });
+    editorMenuRegistry.registerItem('rendering', {
+      id: 'toggle_shader_hotreload', label: 'Shader 即时热编译调试', shortcut: 'F7',
+      getChecked: () => shaderHotReloadPanel.isOpen,
+      onAction: () => { shaderHotReloadPanel.toggle(); },
+    });
+    editorMenuRegistry.registerItem('rendering', {
+      id: 'view_mode_lit', label: 'Lit 写实材质', separatorBefore: true,
+      getChecked: () => curMode === 'lit',
+      onAction: () => { frameDebuggerPanel.setChannelMode('lit'); },
+    });
+    editorMenuRegistry.registerItem('rendering', {
+      id: 'view_mode_shadow', label: '屏幕阴影图',
+      getChecked: () => curMode === 'ss_shadow',
+      onAction: () => { frameDebuggerPanel.setChannelMode('ss_shadow'); },
+    });
+    editorMenuRegistry.registerItem('tools', {
+      id: 'toggle_config_editor', label: 'JSON 配置编辑器', shortcut: 'F8',
+      getChecked: () => configEditorPanel.isOpen(),
+      onAction: () => { configEditorPanel.setOpen(!configEditorPanel.isOpen()); },
+    });
+    editorMenuRegistry.registerItem('tools', {
+      id: 'toggle_scene_hud', label: '展开 / 收起左侧场景面板',
+      getChecked: () => !panelWindowManager.getPanelState('vm_scene_hud')?.collapsed,
+      onAction: () => { panelWindowManager.togglePanelCollapsed('vm_scene_hud'); },
+    });
+    let sceneEditorController = null;
+    editorMenuRegistry.registerItem('view', {
+      id: 'view_toggle_inspector', label: '属性检视器 (Inspector)', shortcut: 'I', order: 10,
+      getChecked: () => inspectorPanel.isOpen,
+      onAction: () => { inspectorPanel.toggle(); },
+    });
+    editorMenuRegistry.registerItem('view', {
+      id: 'view_toggle_scene_hud', label: '场景控制面板 (Scene HUD)', order: 15,
+      getChecked: () => {
+        const st = panelWindowManager.getPanelState('vm_scene_hud');
+        return Boolean(st && !st.hidden && !st.collapsed);
+      },
+      onAction: () => {
+        const st = panelWindowManager.getPanelState('vm_scene_hud');
+        if (st?.hidden) panelWindowManager.setPanelHidden('vm_scene_hud', false);
+        else panelWindowManager.togglePanelCollapsed('vm_scene_hud');
+      },
+    });
+    editorMenuRegistry.registerItem('view', {
+      id: 'view_toggle_frame_debugger', label: '帧调试器 (Frame Debugger)', shortcut: 'F10', order: 20,
+      getChecked: () => frameDebuggerPanel.isOpen,
+      onAction: () => { frameDebuggerPanel.toggle(); },
+    });
+    editorMenuRegistry.registerItem('view', {
+      id: 'view_toggle_sfc_profiler', label: 'SFC 性能剖面 (Profiler)', shortcut: 'F9', order: 25,
+      getChecked: () => passProfilerOverlay.isOpen,
+      onAction: () => { passProfilerOverlay.toggle(); },
+    });
+    editorMenuRegistry.registerItem('view', {
+      id: 'view_toggle_config_editor', label: 'JSON 配置编辑器 (Config)', shortcut: 'F8', order: 30,
+      getChecked: () => configEditorPanel.isOpen(),
+      onAction: () => { configEditorPanel.setOpen(!configEditorPanel.isOpen()); },
+    });
+    editorMenuRegistry.registerItem('view', {
+      id: 'view_toggle_shader_hotreload', label: 'Shader 即时热编译 (Hot-Reload)', shortcut: 'F7', order: 35,
+      getChecked: () => shaderHotReloadPanel.isOpen,
+      onAction: () => { shaderHotReloadPanel.toggle(); },
+    });
+    editorMenuRegistry.registerItem('view', {
+      id: 'view_toggle_undo_history', label: '操作历史记录 (Undo History)', shortcut: 'Ctrl+H', order: 40,
+      getChecked: () => Boolean(sceneEditorController?.historyPanel?.isOpen),
+      onAction: () => { sceneEditorController?.historyPanel?.toggle?.(); },
+    });
+    editorMenuRegistry.registerItem('view', {
+      id: 'view_toggle_camera_preview', label: 'MainCamera 实时预览窗口', order: 45,
+      getChecked: () => Boolean(cameraPreviewPanel?.isVisible?.()),
+      onAction: () => {
+        if (cameraPreviewPanel?.isVisible?.()) clearSelection(true);
+        else selectGameCamera('main_game_camera');
+      },
+    });
+    editorMenuRegistry.registerItem('view', {
+      id: 'toggle_all_floating_windows', label: '显隐全部浮动窗口', shortcut: 'Tab', order: 60, separatorBefore: true,
+      getChecked: () => !panelWindowManager.allPanelsHidden,
+      onAction: () => { floatingWindowsToggle.toggleAllWindows(); },
+    });
+    editorMenuRegistry.registerItem('view', {
+      id: 'reset_all_panel_layouts', label: '还原全部面板默认位置与尺寸', order: 65,
+      onAction: () => { panelWindowManager.resetLayout(); },
+    });
+    editorMenuRegistry.registerItem('view', {
+      id: 'open_scene_view_window', label: '弹出独立 SceneView 窗口（双屏）', order: 70, separatorBefore: true,
+      enabled: !viewportSession.isSceneViewWindow(),
+      onAction: () => { viewportSession.openSceneViewWindow(); },
+    });
+    editorMenuRegistry.registerItem('view', {
+      id: 'close_all_overlays', label: '收起全部调试浮层', order: 75, separatorBefore: true,
+      onAction: () => {
+        inspectorPanel.close();
+        frameDebuggerPanel.close();
+        passProfilerOverlay.close();
+        shaderHotReloadPanel.close();
+        configEditorPanel.setOpen(false);
+        sceneEditorController?.historyPanel?.close?.();
+      },
+    });
+    sceneEditorController = createFtSceneEditorController({
+      windowObject: window,
+      container: document.body,
+      windowManager: panelWindowManager,
+      menuRegistry: editorMenuRegistry,
+      viewportSession,
+      configRegistry,
+      isCameraFlying: () => Boolean(flyCam?.isDragging?.()),
+      sceneAdapter: {
+        getSelection: () => gizmoOverlay?.getSelection?.() || null,
+        getLights: () => activeLights,
+        applyTransform: (kind, id, snap) => {
+          if (kind === 'light') {
+            const L = activeLights[id];
+            if (!L) return;
+            L.x = snap.position[0]; L.y = snap.position[1]; L.z = snap.position[2];
+            if (L.type === 'spot') L.direction = eulerDegToDirection(snap.rotationDeg);
+            pushLightsToGpu(true);
+            viewportSession.syncTransform({ kind: 'light', id, position: [L.x, L.y, L.z], direction: L.direction, radius: L.radius });
+          } else if (kind === 'camera') {
+            cameraStack.updateCamera(id, { position: snap.position, rotationDeg: snap.rotationDeg });
+            previewDirty = true;
+            cameraPreviewPanel?.refreshMeta?.();
+          } else if (kind === 'mesh') {
+            vmRenderer?.updateAnyInstanceTransform?.(id, {
+              position: snap.position,
+              rotation: snap.rotationDeg.map((d) => d * (Math.PI / 180)),
+              scale: snap.scale,
+            });
+            viewportSession.syncTransform({ kind: 'mesh', id, position: snap.position, rotationDeg: snap.rotationDeg, scale: snap.scale });
+          }
+        },
+        selectTarget: (kind, id) => {
+          if (kind === 'light') selectLightByIndex(id, true);
+          else if (kind === 'camera') selectGameCamera(id);
+          else if (kind === 'mesh') selectInstanceById(id, null, true);
+        },
+        clearSelectionIfMatch: (kind, id) => {
+          const cur = gizmoOverlay?.getSelection?.();
+          if (!cur) return;
+          if (cur.kind === kind && (id < 0 || Number(cur.id) === Number(id))) clearSelection(true);
+        },
+        spawnDynamicInstance: (spec) => {
+          const slot = vmRenderer?.spawnInstance?.(spec) ?? -1;
+          if (slot >= 0 && !dynSpawnedSlots.includes(slot)) dynSpawnedSlots.push(slot);
+          return slot;
+        },
+        setInstanceVisible: (slot, visible, transform) => {
+          if (!vmRenderer) return;
+          if (visible) {
+            vmRenderer.updateAnyInstanceTransform(slot, {
+              position: transform.position,
+              rotation: transform.rotationDeg.map((d) => d * (Math.PI / 180)),
+              scale: transform.scale,
+            });
+          } else {
+            vmRenderer.updateAnyInstanceTransform(slot, { scale: [0, 0, 0] });
+          }
+        },
+        purgeInstance: (slot) => vmRenderer?.despawnInstance?.(slot),
+        applyLights: (lights) => {
+          activeLights = lights;
+          lightsOn = activeLights.length > 0;
+          pushLightsToGpu(true);
+        },
+        applyPipelineFeatureEnabled: (featureId, enabled) => {
+          sfcPipeline.setFeatureEnabled(featureId, enabled);
+          syncSfcHudButtons();
+        },
+        onSaveShortcut: () => configEditorPanel.saveAllDomains(),
+      },
+    });
+    createFtEditorTopMenuBar({
+      menuRegistry: editorMenuRegistry,
+      initiallyExpanded: false,
+      brandLabel: viewportSession.isSceneViewWindow() ? 'FT · Scene' : 'FT',
+    });
+
+    function bindUnifiedFullFrameSfc(vmSfc) {
+      unsubSfcChange?.();
+      sfcPipeline = vmSfc;
+      for (const [k, fn] of Object.entries(sfcCallbacks)) sfcPipeline.registerCallback(k, fn);
+      for (const feat of EXTENSION_SFC_FEATURES) {
+        const initEnabled = (feat.id === 'atmosphere_sky' && atmoOn)
+          || (feat.id === 'box_decals' && boxDecalsOn)
+          || (feat.id === 'soft_particles' && softParticlesOn)
+          || (feat.id === 'dynamic_gi' && curGiMode !== 'sh16')
+          || (feat.id === 'hiz_ssr' && hizSsrOn)
+          || (feat.id === 'simple_bloom' && simpleBloomOn)
+          || (feat.id === 'simple_dof' && simpleDofOn);
+        sfcPipeline.insertFeatureBefore('l6_tsr_framegen_blit', { ...feat, enabled: initEnabled });
+      }
+      unsubSfcChange = sfcPipeline.onChange(({ featureId }) => {
+        if (!featureId) return;
+        const f = sfcPipeline.getFeature(featureId);
+        if (!f) return;
+        if (featureId === 'atmosphere_sky') { atmoOn = f.enabled; atmoCompositePass?.setEnabled(atmoOn); if (!atmoOn) restoreSceneDefaultAtmosphere(); }
+        else if (featureId === 'box_decals') { boxDecalsOn = f.enabled; if (boxDecalsOn) seedInitialCanyonDecals(); }
+        else if (featureId === 'soft_particles') { softParticlesOn = f.enabled; softParticlesPass?.setEnabled(f.enabled); }
+        else if (featureId === 'hiz_ssr') { hizSsrOn = f.enabled; hizSsrPass?.setEnabled(f.enabled); }
+        else if (featureId === 'simple_bloom') { simpleBloomOn = f.enabled; simpleBloomPass?.setEnabled(f.enabled); }
+        else if (featureId === 'simple_dof') { simpleDofOn = f.enabled; simpleDofPass?.setEnabled(f.enabled); }
+        else if (featureId === 'dynamic_gi') {
+          if (!f.enabled) { curGiMode = 'sh16'; $('sel-gi').value = 'sh16'; giSwitcher?.setMode('sh16'); }
+          else if (curGiMode === 'sh16') { curGiMode = 'color_mipmap'; $('sel-gi').value = 'color_mipmap'; giSwitcher?.setMode('color_mipmap'); }
+        }
+        syncSfcHudButtons();
+      });
+      passProfilerOverlay.setPipelineControl(sfcPipeline);
+      frameDebuggerPanel.setPipelineControl(sfcPipeline);
+      syncSfcHudButtons();
+    }
+
+    function syncSfcHudButtons() {
+      $('btn-atmo').classList.toggle('active', atmoOn);
+      $('btn-atmo').textContent = `大气LUT: ${atmoOn ? '开' : '关'}`;
+      $('btn-froxel').classList.toggle('active', froxelFogOn);
+      $('btn-froxel').textContent = `Froxel雾: ${froxelFogOn ? '开' : '关'}`;
+      $('btn-decals').classList.toggle('active', boxDecalsOn);
+      $('btn-decals').textContent = `Box贴花: ${boxDecalsOn ? '开' : '关'}`;
+      $('btn-particles').classList.toggle('active', softParticlesOn);
+      $('btn-particles').textContent = `软粒子沙尘: ${softParticlesOn ? '开' : '关'}`;
+      $('btn-ssr').classList.toggle('active', hizSsrOn);
+      $('btn-ssr').textContent = `Hi-Z SSR: ${hizSsrOn ? '开' : '关'}`;
+      $('btn-bloom').classList.toggle('active', simpleBloomOn);
+      $('btn-bloom').textContent = `SimpleBloom: ${simpleBloomOn ? '开' : '关'}`;
+      $('btn-dof').classList.toggle('active', simpleDofOn);
+      $('btn-dof').textContent = `SimpleDoF: ${simpleDofOn ? '开' : '关'}`;
+      const activeN = sfcPipeline.listFeatures().filter((f) => f.enabled).length;
+      $('st-sfc').textContent = `SFC ${activeN}/${sfcPipeline.listFeatures().length} 活跃`;
+    }
+
+    function seedInitialCanyonDecals() {
+      if (!boxDecalSys || boxDecalSys.getActiveDecals().length > 0) return;
+      const kinds = [BOX_DECAL_KINDS.SCORCH, BOX_DECAL_KINDS.BULLET_HOLE, BOX_DECAL_KINDS.OIL_STAIN];
+      const tints = [[0.14, 0.10, 0.08], [0.22, 0.16, 0.12], [0.10, 0.12, 0.14]];
+      const basePts = curSceneKey === 'jackie_showcase'
+        ? [[0.4, 0.2, -5.8], [-1.2, 0.2, -5.2], [2.1, 0.2, -6.5]]
+        : [[-4, 1.5, -86], [2, 1.5, -80], [-10, 1.5, -72], [6, 1.5, -66], [-2, 1.5, -56], [8, 1.5, -92]];
+      for (let i = 0; i < basePts.length; i += 1) {
+        const [x, y, z] = basePts[i];
+        boxDecalSys.spawnDecal({
+          kind: kinds[i % kinds.length],
+          position: [x, y, z],
+          size: curSceneKey === 'jackie_showcase' ? [1.2, 1.5, 1.2] : [4.8, 3.6, 4.8],
+          yaw: i * 0.75,
+          tint: tints[i % tints.length],
+          opacity: 0.88,
+        });
+      }
+    }
+
+    function spawnBoxDecalInFront() {
+      if (!boxDecalSys) return 0;
+      if (!boxDecalsOn) {
+        boxDecalsOn = true;
+        sfcPipeline.setFeatureEnabled('box_decals', true);
+      }
+      const dist = curSceneKey === 'jackie_showcase' ? 3.5 : 14;
+      const px = camPosArr[0] + camFwdArr[0] * dist;
+      const py = Math.max(0.2, camPosArr[1] + camFwdArr[1] * dist - 1.2);
+      const pz = camPosArr[2] + camFwdArr[2] * dist;
+      boxDecalSys.spawnDecal({
+        kind: BOX_DECAL_KINDS.SCORCH,
+        position: [px, py, pz],
+        size: curSceneKey === 'jackie_showcase' ? [1.4, 1.8, 1.4] : [5.2, 4.2, 5.2],
+        yaw: Math.random() * Math.PI * 2,
+        tint: [0.15, 0.11, 0.09],
+        opacity: 0.92,
+      });
+      syncSfcHudButtons();
+      return boxDecalSys.getActiveDecals().length;
+    }
+
+    function restoreSceneDefaultAtmosphere() {
+      if (!vmRenderer) return;
+      const isOriginalCanyon = curSceneKey === 'ue5_canyon_original';
+      const dir = getSceneDefaultSunDir(curSceneKey);
+      syncSunAnglesFromDir(dir);
+      vmRenderer.setSunDirection(dir[0], dir[1], dir[2]);
+      vmRenderer.setFogDensity(isOriginalCanyon ? 0.0011 : 0.00045);
+      if (isOriginalCanyon) vmRenderer.setShCoeffs9(CANYON_BOUNCE_SH9);
+      lastAtmoSunColor = isOriginalCanyon ? [1.0, 0.86, 0.68] : [1.0, 0.94, 0.84];
+    }
+
     configRegistry.onChange(({ domain, values }) => {
       if (domain === 'lighting-gi' && giSwitcher) {
         curGiMode = giSwitcher.getMode();
         $('sel-gi').value = curGiMode;
+        sfcPipeline.setFeatureEnabled('dynamic_gi', curGiMode !== 'sh16');
+      }
+      if (domain === 'atmosphere-post' && values) {
+        simpleBloomOn = Boolean(values.simpleBloom?.enabled);
+        simpleDofOn = Boolean(values.simpleDof?.enabled);
+        sfcPipeline.setFeatureEnabled('simple_bloom', simpleBloomOn);
+        sfcPipeline.setFeatureEnabled('simple_dof', simpleDofOn);
+      }
+      if (domain === 'reflections' && values?.hizSsr) {
+        hizSsrOn = Boolean(values.hizSsr.enabled);
+        sfcPipeline.setFeatureEnabled('hiz_ssr', hizSsrOn);
       }
       if (domain === 'virtual-mesh' && values?.rendering && vmRenderer) {
         vmRenderer.setErrorThresholdPx(values.rendering.errorThresholdPx);
         vmRenderer.setPcssSoftness(values.rendering.pcssSoftness);
       }
+      syncSfcHudButtons();
     });
     let skinAnimOn = params.get('skin') !== '0';
     let lightsOn = params.get('lights') === '1';
@@ -762,8 +1642,114 @@
     $('sel-gi').addEventListener('change', () => {
       curGiMode = $('sel-gi').value || 'sh16';
       giSwitcher?.setMode(curGiMode);
+      sfcPipeline.setFeatureEnabled('dynamic_gi', curGiMode !== 'sh16');
+      syncSfcHudButtons();
       resetFpsWindow();
     });
+    $('rng-cm-gain').addEventListener('input', () => {
+      const g = Number($('rng-cm-gain').value);
+      $('lbl-cm-gain').textContent = g.toFixed(2);
+      giSwitcher?.setColorMipmapGain?.(g);
+    });
+    $('sel-quality').addEventListener('change', () => {
+      const lvl = $('sel-quality').value;
+      if (lvl === 'custom') return;
+      const snap = qualitySettings.setQualityLevel(lvl);
+      qualitySettings.applyToWebGpuPipeline({
+        vmRenderer,
+        giSwitcher,
+        atmosphere: atmoSystem,
+        ssrPass: hizSsrPass,
+        bloomPass: simpleBloomPass,
+        dofPass: simpleDofPass,
+      });
+      curGiMode = giSwitcher ? giSwitcher.getMode() : snap.giMode;
+      $('sel-gi').value = curGiMode;
+      curShadowFilter = snap.shadowFilter || curShadowFilter;
+      $('sel-shadow').value = curShadowFilter;
+      gtaoOn = Boolean(snap.gtaoEnabled);
+      $('btn-gtao').classList.toggle('active', gtaoOn);
+      $('btn-gtao').textContent = `GTAO+接触影: ${gtaoOn ? '开' : '关'}`;
+      ssShadowOn = Boolean(snap.screenSpaceShadow);
+      if (typeof syncSsShadowUi === 'function') syncSsShadowUi();
+      frameGenOn = Boolean(snap.frameGen);
+      $('btn-fg').classList.toggle('active', frameGenOn);
+      $('btn-fg').textContent = `FrameGen ×2: ${frameGenOn ? '开' : '关'}`;
+      atmoOn = lvl !== 'mobile_eco';
+      froxelFogOn = snap.atmosphereMode === 'lut_plus_froxel';
+      atmoSystem?.setFroxelEnabled(froxelFogOn);
+      if (!atmoOn) restoreSceneDefaultAtmosphere();
+      hizSsrOn = snap.reflectionMode === 'hiz_ssr';
+      hizSsrPass?.setEnabled(hizSsrOn);
+      simpleBloomOn = (snap.simpleBloomLevel || 0) > 0;
+      simpleBloomPass?.setEnabled(simpleBloomOn);
+      simpleDofOn = (snap.simpleDofTaps || 0) > 0;
+      simpleDofPass?.setEnabled(simpleDofOn);
+      softParticlesOn = lvl === 'high' || lvl === 'ultra';
+      softParticlesPass?.setEnabled(softParticlesOn);
+      sfcPipeline.setFeatureEnabled('atmosphere_sky', atmoOn);
+      sfcPipeline.setFeatureEnabled('soft_particles', softParticlesOn);
+      sfcPipeline.setFeatureEnabled('dynamic_gi', curGiMode !== 'sh16');
+      sfcPipeline.setFeatureEnabled('hiz_ssr', hizSsrOn);
+      sfcPipeline.setFeatureEnabled('simple_bloom', simpleBloomOn);
+      sfcPipeline.setFeatureEnabled('simple_dof', simpleDofOn);
+      syncSfcHudButtons();
+      resetFpsWindow();
+    });
+    $('rng-sun-el').addEventListener('input', () => {
+      curSunElevDeg = Number($('rng-sun-el').value);
+      $('lbl-sun-el').textContent = String(curSunElevDeg);
+      atmoSystem?.setSunAngles(curSunElevDeg, curSunAzDeg);
+      if (!atmoOn) {
+        atmoOn = true;
+        sfcPipeline.setFeatureEnabled('atmosphere_sky', true);
+        syncSfcHudButtons();
+      }
+    });
+    $('btn-atmo').addEventListener('click', () => {
+      atmoOn = !atmoOn;
+      atmoSystem?.setSunAngles(curSunElevDeg, curSunAzDeg);
+      sfcPipeline.setFeatureEnabled('atmosphere_sky', atmoOn);
+      syncSfcHudButtons();
+    });
+    $('btn-froxel').addEventListener('click', () => {
+      froxelFogOn = !froxelFogOn;
+      atmoSystem?.setFroxelEnabled(froxelFogOn);
+      if (froxelFogOn && !atmoOn) { atmoOn = true; sfcPipeline.setFeatureEnabled('atmosphere_sky', true); }
+      syncSfcHudButtons();
+    });
+    $('btn-decals').addEventListener('click', () => {
+      boxDecalsOn = !boxDecalsOn;
+      if (boxDecalsOn) seedInitialCanyonDecals();
+      sfcPipeline.setFeatureEnabled('box_decals', boxDecalsOn);
+      syncSfcHudButtons();
+    });
+    $('btn-stamp-decal').addEventListener('click', () => spawnBoxDecalInFront());
+    $('btn-particles').addEventListener('click', () => {
+      softParticlesOn = !softParticlesOn;
+      softParticlesPass?.setEnabled(softParticlesOn);
+      sfcPipeline.setFeatureEnabled('soft_particles', softParticlesOn);
+      syncSfcHudButtons();
+    });
+    $('btn-ssr').addEventListener('click', () => {
+      hizSsrOn = !hizSsrOn;
+      hizSsrPass?.setEnabled(hizSsrOn);
+      sfcPipeline.setFeatureEnabled('hiz_ssr', hizSsrOn);
+      syncSfcHudButtons();
+    });
+    $('btn-bloom').addEventListener('click', () => {
+      simpleBloomOn = !simpleBloomOn;
+      simpleBloomPass?.setEnabled(simpleBloomOn);
+      sfcPipeline.setFeatureEnabled('simple_bloom', simpleBloomOn);
+      syncSfcHudButtons();
+    });
+    $('btn-dof').addEventListener('click', () => {
+      simpleDofOn = !simpleDofOn;
+      simpleDofPass?.setEnabled(simpleDofOn);
+      sfcPipeline.setFeatureEnabled('simple_dof', simpleDofOn);
+      syncSfcHudButtons();
+    });
+    syncSfcHudButtons();
     $('rng-pcss').value = String(curPcssSoft);
     $('lbl-pcss').textContent = curPcssSoft.toFixed(1);
     $('sel-tsr').value = curTsrUi;
@@ -771,6 +1757,7 @@
     $('lbl-err').textContent = curErrPx.toFixed(1);
 
     let vmRenderer = null;
+    window.__ftManagesOwnUncappedLoop = true;
     let renderScaleForce = null; // 可由测试脚本强制 4K (3840x2160)
     let winStart = performance.now(), prevT = winStart, winStartGpuDone = 0, winStartFgDone = 0;
     let lastPresentTs = 0;
@@ -789,8 +1776,7 @@
       if (gpuCanvas.width !== w || gpuCanvas.height !== h) {
         gpuCanvas.width = w; gpuCanvas.height = h;
       }
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
+      syncProjectionMatrices();
     }
     window.addEventListener('resize', syncCanvasSize);
     syncCanvasSize();
@@ -801,6 +1787,12 @@
       giSwitcher?.dispose(); giSwitcher = null;
       simpleBloomPass?.dispose(); simpleBloomPass = null;
       simpleDofPass?.dispose(); simpleDofPass = null;
+      atmoSystem?.dispose(); atmoSystem = null;
+      atmoCompositePass?.dispose(); atmoCompositePass = null;
+      boxDecalSys?.dispose(); boxDecalSys = null;
+      softParticlesPass?.dispose(); softParticlesPass = null;
+      hizSsrPass?.dispose(); hizSsrPass = null;
+      unsubSfcChange?.(); unsubSfcChange = null;
       vmRenderer?.dispose();
       vmRenderer = null;
       activeLights = [];
@@ -811,12 +1803,44 @@
       const remap = new Map(built.assetIndices.map((origIdx, localIdx) => [origIdx, localIdx]));
       activeSkinnedMeshIdx = remap.has(11) ? remap.get(11) : -1;
       lastSkinFrameTick = -1;
-      const remappedInsts = built.instances.map((it) => ({
-        ...it,
-        assetIndex: remap.get(it.assetIndex),
-        animRow: (it.assetIndex === 11 && !skinAnimOn) ? -1 : it.animRow,
-      }));
+      const baseNameCounts = new Map();
+      for (const it of built.instances) {
+        const base = it.name || ASSET_CATALOG[it.assetIndex]?.name || `Object_${it.assetIndex}`;
+        baseNameCounts.set(base, (baseNameCounts.get(base) || 0) + 1);
+      }
+      const baseNameSeq = new Map();
+      activeInstanceNames = [];
+      activeInstanceAssetIds = [];
+      const remappedInsts = built.instances.map((it) => {
+        const origAsset = it.assetIndex;
+        const base = it.name || ASSET_CATALOG[origAsset]?.name || `Object_${origAsset}`;
+        const seq = (baseNameSeq.get(base) || 0) + 1;
+        baseNameSeq.set(base, seq);
+        const displayName = (baseNameCounts.get(base) || 1) === 1 ? base : `${base}_${String(seq).padStart(2, '0')}`;
+        activeInstanceNames.push(displayName);
+        activeInstanceAssetIds.push(ASSET_CATALOG[origAsset]?.id || '');
+        const autoLayer = it.layer != null
+          ? it.layer
+          : ((origAsset >= 5 && origAsset <= 10) ? FT_DEFAULT_LAYERS.ENVIRONMENT : FT_DEFAULT_LAYERS.CHARACTER);
+        return {
+          ...it,
+          name: displayName,
+          layer: autoLayer,
+          assetIndex: remap.get(origAsset),
+          animRow: (origAsset === 11 && !skinAnimOn) ? -1 : it.animRow,
+        };
+      });
       activeExplicitInsts = remappedInsts;
+      const defaultSunDir = getSceneDefaultSunDir(curSceneKey);
+      syncSunAnglesFromDir(defaultSunDir);
+      const gPose = getDefaultGameCameraPose(curSceneKey);
+      cameraStack.updateCamera('main_game_camera', {
+        position: gPose.position,
+        rotationDeg: gPose.rotationDeg,
+        fovDeg: gPose.fovDeg,
+        aspect: Math.max(0.2, gpuCanvas.width / Math.max(1, gpuCanvas.height)),
+      });
+      previewDirty = true;
 
       const isOriginalCanyon = curSceneKey === 'ue5_canyon_original';
       const isJackieScene = curSceneKey === 'jackie_showcase';
@@ -848,7 +1872,7 @@
         csmShadowMapSize: isJackieScene ? 2048 : 1024,
         maxSkinBones: 128,
         maxSkinFrames: Math.max(128, (jackieAnimClip?.frameCount || 60) + 4),
-        sunDirection: isOriginalCanyon ? [0.76, 0.36, 0.54] : (isJackieScene ? [0.64, 0.52, 0.56] : [0.56, 0.68, 0.42]),
+        sunDirection: defaultSunDir,
         sunIntensity: isOriginalCanyon ? 3.5 : 3.1,
         sunColor: isOriginalCanyon ? [1.0, 0.86, 0.68] : [1.0, 0.94, 0.84],
         fogDensity: isOriginalCanyon ? 0.0011 : 0.00045,
@@ -865,8 +1889,19 @@
       }
       vmRenderer = res;
       giSwitcher = createWebGpuDynamicGiSwitcher({ device: vmRenderer.device, initialMode: curGiMode, configRegistry });
-      simpleBloomPass = createWebGpuSimpleBloomPass({ device: vmRenderer.device, configRegistry });
-      simpleDofPass = createWebGpuSimpleDofPass({ device: vmRenderer.device, configRegistry });
+      giSwitcher.setColorMipmapGain(Number($('rng-cm-gain')?.value ?? 0.02));
+      simpleBloomPass = createWebGpuSimpleBloomPass({ device: vmRenderer.device, configRegistry, enabled: simpleBloomOn });
+      simpleDofPass = createWebGpuSimpleDofPass({ device: vmRenderer.device, configRegistry, enabled: simpleDofOn });
+      atmoSystem = createWebGpuAtmosphericSkyLutSystem({ device: vmRenderer.device, configRegistry, sunElevationDeg: curSunElevDeg, sunAzimuthDeg: curSunAzDeg, enableFroxelFog: froxelFogOn });
+      atmoCompositePass = createWebGpuAtmosphereCompositePass({ device: vmRenderer.device, enabled: atmoOn });
+      boxDecalSys = createUnifiedBoxDecalSystem({ backend: 'webgpu', device: vmRenderer.device, hdrFormat: vmRenderer.hdrFormat, configRegistry });
+      if (boxDecalsOn) seedInitialCanyonDecals();
+      softParticlesPass = createWebGpuSoftParticlesPass({ device: vmRenderer.device, hdrFormat: vmRenderer.hdrFormat, enabled: softParticlesOn });
+      hizSsrPass = createWebGpuHiZSsrPass({ device: vmRenderer.device, configRegistry, enabled: hizSsrOn });
+      // 全帧单一 SFC 调度器接管：把所有扩展特效插入 vmRenderer 内部统一 SFC 管线的 L6 Blit 之前，F9 实时查看全部 18 个 Pass 与真 GPU 耗时！
+      bindUnifiedFullFrameSfc(vmRenderer.getSfcPipelineControl());
+      for (const t of (vmRenderer.getLiveShaderTargets?.() || [])) liveShaderRegistry.registerShader(t);
+      shaderHotReloadPanel.syncShaderSelect();
       if (jackieAnimClip) {
         vmRenderer.uploadFromAnimTextureClip({
           startRow: 1,
@@ -897,19 +1932,61 @@
       loadingEl.style.display = 'none';
     }
 
-    // 通用第一人称本地旋转自由飞行相机（鼠标拖拽原地绕自身旋转，WASD 沿视线飞行，EQ 升降，Shift/Alt 调速，滚轮推进/拖拽中调速）
-    const flyCam = createFlyCameraController({
+    // Unity SceneView + UE5 Fly 统一飞控（裸左键留给框选/点选；Alt+左=环绕；Alt+右=推拉/正交缩放零抖动；中键=平移；右键+WASD=UE5飞行）
+    flyCam = createFlyCameraController({
       domElement: gpuCanvas,
       windowObj: window,
+      editorInputMode: 'unity_ue',
       moveSpeed: 38,
       lookSensitivity: 0.0038,
       autoOrbit,
+      isOrthographic: () => isOrthographic,
+      getOrthoHalfHeight: () => orthoHalfHeight,
+      onOrthoZoom: (factor) => {
+        orthoHalfHeight = Math.max(1.5, Math.min(600, orthoHalfHeight * (Number(factor) || 1)));
+        syncProjectionMatrices();
+      },
+      isKeyboardFlyAllowed: () => flyCam.isRightMouseFlying() || !gizmoOverlay?.getSelection?.(),
       onUserInteract: () => {
         autoOrbit = false;
         $('btn-orbit').textContent = '恢复巡航';
       },
     });
     flyCam.setFromOrbit(camState.target, camState.dist, camState.yaw, camState.pitch);
+
+    function setOrthographicMode(enabled) {
+      const next = Boolean(enabled);
+      if (next === isOrthographic) return;
+      const st = flyCam.getState();
+      const pivot = gizmoOverlay?.getSelection?.()?.position || st.orbitPivot || [0, 4, -60];
+      const dist = Math.max(3, Math.hypot(st.position[0] - pivot[0], st.position[1] - pivot[1], st.position[2] - pivot[2]));
+      if (next) {
+        orthoHalfHeight = Math.max(1.5, Math.min(600, dist * Math.tan((perspCamera.fov * Math.PI) / 360)));
+      }
+      isOrthographic = next;
+      camera = isOrthographic ? orthoCamera : perspCamera;
+      if (isOrthographic) flyCam.syncOrthoSafeAnchor();
+      syncProjectionMatrices();
+      gizmoOverlay?.setCamera?.(camera);
+      sceneOrientationGizmo?.setOrthographic?.(isOrthographic, { notify: false });
+    }
+
+    function snapCameraToAxisFace({ direction }) {
+      const st = flyCam.getState();
+      const pivot = gizmoOverlay?.getSelection?.()?.position || st.orbitPivot || [0, 4, -60];
+      const dist = Math.max(6, Math.hypot(st.position[0] - pivot[0], st.position[1] - pivot[1], st.position[2] - pivot[2]));
+      const eye = [
+        pivot[0] + direction[0] * dist,
+        pivot[1] + direction[1] * dist,
+        pivot[2] + direction[2] * dist,
+      ];
+      // 顶/底视图略偏 0.001 Z 防正交上向量奇点
+      if (Math.abs(direction[1]) > 0.95) eye[2] += 0.02 * dist;
+      autoOrbit = false;
+      flyCam.setAutoOrbit(false);
+      $('btn-orbit').textContent = '恢复巡航';
+      flyCam.lookAt(eye, pivot);
+    }
 
     function applyCamera(dt) {
       const st = flyCam.update(dt, camera);
@@ -961,10 +2038,6 @@
       syncSsShadowUi();
       resetFpsWindow();
     });
-    $('btn-collapse').addEventListener('click', () => {
-      $('hud').classList.toggle('collapsed');
-      $('btn-collapse').textContent = $('hud').classList.contains('collapsed') ? '展开' : '收起';
-    });
     $('btn-gtao').classList.toggle('active', gtaoOn);
     $('btn-gtao').textContent = `GTAO+接触影: ${gtaoOn ? '开' : '关'}`;
     $('btn-gtao').addEventListener('click', () => {
@@ -996,9 +2069,10 @@
       $('btn-light-gizmo').classList.toggle('active', showLightGizmos);
       $('btn-light-gizmo').textContent = `光源Gizmo: ${showLightGizmos ? '开' : '关'}`;
     }
-    function pushLightsToGpu() {
+    function pushLightsToGpu(broadcast = true) {
       vmRenderer?.setDynamicLights(lightsOn ? activeLights : []);
       syncLightsHudCount();
+      if (broadcast) viewportSession.syncLights(lightsOn ? activeLights : []);
     }
     const syncLightsUi = () => {
       if (lightsOn && activeLights.length === 0) activeLights = buildSceneDynamicLights(curSceneKey, 0);
@@ -1027,16 +2101,23 @@
     const RAD_TO_DEG = 180 / Math.PI;
     const DEG_TO_RAD = Math.PI / 180;
 
-    const gizmoOverlay = createWebGpuGizmo2dOverlay({
+    gizmoOverlay = createWebGpuGizmo2dOverlay({
       overlayElement: $('gizmo-overlay'),
       eventTarget: gpuCanvas,
       camera,
+      initialMode: GIZMO_MODES.UNIVERSAL,
       getLights: () => (lightsOn ? activeLights : []),
       getShowLightGizmos: () => lightsOn && showLightGizmos,
       onModeChange: () => gizmoToolbar?.syncFromOverlay(),
       onSpaceChange: () => gizmoToolbar?.syncFromOverlay(),
       onSelectLight: (idx) => selectLightByIndex(idx),
       onPickMesh: (u, v) => runPickAtNormalizedUv(u, v),
+      onDragEnd: (sel, startTransform, endTransform, dragMode) => {
+        sceneEditorController.commitGizmoDrag(sel, startTransform, endTransform, dragMode);
+      },
+      onDragCancel: () => {
+        sceneEditorController.notifyGizmoDragCancelled();
+      },
       onTransformChange: (sel, next) => {
         if (!sel) return;
         if (sel.kind === 'light') {
@@ -1048,46 +2129,177 @@
           }
           const avgScale = Math.max(0.15, (next.scale[0] + next.scale[1] + next.scale[2]) / 3);
           L.radius = Math.max(2.0, Math.min(120.0, (sel.baseRadius || 16) * avgScale));
-          pushLightsToGpu();
-          updatePickBanner(`💡 光源 #${sel.id} (${L.x.toFixed(1)},${L.y.toFixed(1)},${L.z.toFixed(1)}) R=${L.radius.toFixed(1)}m`);
+          pushLightsToGpu(false);
+          viewportSession.syncTransform({ kind: 'light', id: sel.id, position: [L.x, L.y, L.z], direction: L.direction, radius: L.radius });
+          updatePickBanner(`💡 ${sel.label} (${L.x.toFixed(1)},${L.y.toFixed(1)},${L.z.toFixed(1)}) R=${L.radius.toFixed(1)}m`);
+          inspectorPanel?.setSelection?.({ ...sel, position: [L.x, L.y, L.z], rotationDeg: [...next.rotationDeg], baseRadius: L.radius });
+        } else if (sel.kind === 'camera') {
+          cameraStack.updateCamera(sel.id, {
+            position: next.position,
+            rotationDeg: next.rotationDeg,
+          });
+          previewDirty = true;
+          cameraPreviewPanel?.refreshMeta?.();
+          updatePickBanner(`📷 ${sel.label} (${next.position.map((v) => v.toFixed(1)).join(',')}) 旋(${next.rotationDeg.map((v) => v.toFixed(0)).join('°,')}°)`);
+          inspectorPanel?.setSelection?.({ ...sel, position: [...next.position], rotationDeg: [...next.rotationDeg] });
         } else if (sel.kind === 'mesh') {
           vmRenderer?.updateAnyInstanceTransform(sel.id, {
             position: next.position,
             rotation: next.rotationDeg.map((d) => d * DEG_TO_RAD),
             scale: next.scale,
           });
-          updatePickBanner(`🎯 实例 #${sel.id} (${next.position.map((v) => v.toFixed(1)).join(',')}) 缩(${next.scale.map((v) => v.toFixed(2)).join(',')})`);
+          viewportSession.syncTransform({ kind: 'mesh', id: sel.id, position: next.position, rotationDeg: next.rotationDeg, scale: next.scale });
+          updatePickBanner(`🎯 ${sel.label} (${next.position.map((v) => v.toFixed(1)).join(',')}) 缩(${next.scale.map((v) => v.toFixed(2)).join(',')})`);
+          inspectorPanel?.setSelection?.({ ...sel, position: [...next.position], rotationDeg: [...next.rotationDeg], scale: [...next.scale] });
         }
       },
     });
-    // 独立右上角单行通用 Gizmos 工具条控件（任意 FTEditor 界面 1 行即插即用）
+    // 独立右上角单行通用 TSR / 全能 Gizmos 工具条控件 + 视角球（透视/正交切换）
     gizmoToolbar = createFtGizmoToolbarWidget({
       container: document.body,
       windowObj: window,
       gizmoOverlay,
+      initialMode: GIZMO_MODES.UNIVERSAL,
+      rightOffsetPx: 102,
+      isCameraFlying: () => flyCam.isDragging() || !gizmoOverlay.getSelection(),
       onFocus: () => focusSelectedTarget(),
       onClear: () => clearSelection(),
     });
+    const sceneOrientationGizmo = createFtSceneOrientationGizmo({
+      container: document.body,
+      initialOrthographic: false,
+      onSnapView: (faceInfo) => snapCameraToAxisFace(faceInfo),
+      onToggleProjection: (orthoFlag) => setOrthographicMode(orthoFlag),
+    });
 
-    function clearSelection() {
+    frustumOverlay = createFtSceneCameraFrustumOverlay({
+      container: document.body,
+      visualFarMax: 58,
+      hitRadiusPx: 26,
+    });
+    cameraPreviewPanel = createFtGameCameraPreviewPanel({
+      container: document.body,
+      width: 320,
+      height: 180,
+      layerChips: [
+        { index: FT_DEFAULT_LAYERS.ENVIRONMENT, label: '环境' },
+        { index: FT_DEFAULT_LAYERS.CHARACTER, label: '角色' },
+        { index: FT_DEFAULT_LAYERS.DYNAMIC_PROPS, label: '动态物' },
+      ],
+      onToggleLayer: (cam, layerIdx) => {
+        const bit = (1 << layerIdx) >>> 0;
+        const nextMask = ((cam.cullingMask >>> 0) ^ bit) >>> 0;
+        cameraStack.updateCamera(cam.id, { cullingMask: nextMask });
+        previewDirty = true;
+      },
+      onFocusCamera: (cam) => {
+        if (!cam) return;
+        flyCam.focusTarget(cam.position, 14, { durationSec: 0.25 });
+      },
+      onEnterPlay: () => {
+        if (viewportSession.editPlayMode !== EDIT_PLAY_MODES.PLAY) {
+          viewportSession.toggleEditPlayMode({ restoreSnapshotOnEdit: true });
+        }
+      },
+    });
+    const marqueeSelector = createFtViewportMarqueeSelector({
+      eventTarget: gpuCanvas,
+      windowObject: window,
+      isBlocked: () => viewportSession.isPlayMode() || Boolean(gizmoOverlay?.isDragging) || Boolean(flyCam?.isDragging?.()),
+      getCameraPose: () => ({ position: camPosArr }),
+      getCandidates: () => {
+        const list = [];
+        const vw = window.innerWidth, vh = window.innerHeight;
+        const proj3 = (p) => {
+          const v = new THREE.Vector3(p[0], p[1], p[2]).project(camera);
+          if (v.z < -1 || v.z > 1) return null;
+          return { x: (v.x * 0.5 + 0.5) * vw, y: (0.5 - v.y * 0.5) * vh };
+        };
+        for (const ic of frustumOverlay.getLastIcons()) {
+          list.push({ id: ic.id, kind: 'camera', label: ic.camera?.name || ic.id, screenX: ic.x, screenY: ic.y });
+        }
+        if (lightsOn) {
+          for (let i = 0; i < activeLights.length; i += 1) {
+            const L = activeLights[i];
+            const sp = proj3([L.x, L.y, L.z]);
+            if (sp) list.push({ id: i, kind: 'light', label: `光源 #${i}`, screenX: sp.x, screenY: sp.y });
+          }
+        }
+        const maxScan = Math.min(activeExplicitInsts.length, 400);
+        for (let i = 0; i < maxScan; i += 1) {
+          const tr = vmRenderer?.getInstanceTransform?.(i);
+          if (!tr) continue;
+          const sp = proj3(tr.position);
+          if (sp) list.push({ id: tr.instanceId, kind: 'mesh', label: getInstanceDisplayName(tr.instanceId, tr.meshId), screenX: sp.x, screenY: sp.y });
+        }
+        return list;
+      },
+      onMarqueeSelect: (hits) => {
+        if (!hits || hits.length === 0) {
+          clearSelection();
+          return;
+        }
+        const first = hits[0];
+        if (first.kind === 'camera') selectGameCamera(first.id);
+        else if (first.kind === 'light') selectLightByIndex(first.id);
+        else selectInstanceById(first.id);
+        if (hits.length > 1) {
+          updatePickBanner(`🟦 框选命中 ${hits.length} 个对象（主控：${first.label}）· 按 F 聚焦`);
+        }
+      },
+    });
+
+    function clearSelection(broadcast = true) {
       gizmoOverlay.setSelection(null);
-      updatePickBanner('点选物体或光源', false);
+      cameraPreviewPanel.setSelectedCamera(null);
+      inspectorPanel.setSelection(null);
+      updatePickBanner('左键拖拽框选 · 点选物体/光源/MainCamera', false);
+      if (broadcast) viewportSession.syncSelection(null);
     }
 
-    function selectLightByIndex(idx) {
+    function selectGameCamera(camId = 'main_game_camera') {
+      const cam = cameraStack.getCamera(camId);
+      if (!cam) return false;
+      const selObj = {
+        kind: 'camera',
+        id: cam.id,
+        label: cam.name || 'MainCamera',
+        position: [...cam.position],
+        rotationDeg: [...cam.rotationDeg],
+        scale: [1, 1, 1],
+        fovDeg: cam.fovDeg,
+        projection: cam.projection,
+        canScale: false,
+      };
+      gizmoOverlay.setSelection(selObj);
+      cameraPreviewPanel.setSelectedCamera(cam);
+      inspectorPanel.setSelection(selObj);
+      previewDirty = true;
+      updatePickBanner(`📷 已选中 ${cam.name}（右下角显示实时预览）· 可移动/旋转 · 支持 Ctrl+Z 撤回 · 按 F 聚焦`);
+      return true;
+    }
+
+    function selectLightByIndex(idx, broadcast = true) {
       const L = activeLights[idx];
       if (!L) return false;
+      cameraPreviewPanel.setSelectedCamera(null);
       const rotDeg = L.type === 'spot' ? directionToEulerDeg(L.direction || [0, -1, 0]) : [0, 0, 0];
-      gizmoOverlay.setSelection({
+      const lightName = `${L.type === 'spot' ? 'SpotLight' : 'PointLight'}_${String(idx + 1).padStart(2, '0')}`;
+      const selObj = {
         kind: 'light', id: idx,
-        label: L.type === 'spot' ? `聚光 S${idx}` : `点光 P${idx}`,
+        label: lightName,
+        lightType: L.type || 'point',
+        intensity: Number(L.intensity) || 8.5,
         position: [L.x, L.y, L.z],
         rotationDeg: rotDeg,
         scale: [1, 1, 1],
         baseRadius: Math.max(2.0, Number(L.radius) || 16),
         canScale: true,
-      });
-      updatePickBanner(`💡 已选中光源 #${idx} [${L.type === 'spot' ? '聚光灯 · 可移/旋/缩放半径' : '点光 · 可移/缩放半径'}] 坐标(${L.x.toFixed(1)}, ${L.y.toFixed(1)}, ${L.z.toFixed(1)}) · 按 F 聚焦`);
+      };
+      gizmoOverlay.setSelection(selObj);
+      inspectorPanel.setSelection(selObj);
+      updatePickBanner(`💡 已选中 ${lightName} [${L.type === 'spot' ? '聚光灯' : '点光'}] 坐标(${L.x.toFixed(1)}, ${L.y.toFixed(1)}, ${L.z.toFixed(1)}) · 按 I 打开 Inspector`);
+      if (broadcast) viewportSession.syncSelection({ kind: 'light', id: idx });
       return true;
     }
 
@@ -1100,6 +2312,11 @@
       autoOrbit = false;
       flyCam.setAutoOrbit(false);
       $('btn-orbit').textContent = '恢复巡航';
+      if (sel.kind === 'camera') {
+        flyCam.focusTarget(sel.position, 14, { durationSec });
+        updatePickBanner(`📷 已聚焦 ${sel.label}（距离 14.0m · Alt+左键环绕 · Alt+右键推拉）`);
+        return true;
+      }
       if (sel.kind === 'light') {
         const L = activeLights[sel.id];
         const dist = Math.max(5.5, Math.min(20.0, (L?.radius || 16) * 0.45));
@@ -1116,19 +2333,26 @@
       return true;
     }
 
-    function selectInstanceById(instanceId, pickInfo = null) {
+    function selectInstanceById(instanceId, pickInfo = null, broadcast = true) {
       const tr = vmRenderer?.getInstanceTransform?.(instanceId);
       if (!tr) return false;
-      gizmoOverlay.setSelection({
-        kind: 'mesh', id: tr.instanceId, meshId: tr.meshId,
-        label: `物体 #${tr.instanceId} (m${tr.meshId})`,
+      cameraPreviewPanel.setSelectedCamera(null);
+      const displayName = getInstanceDisplayName(tr.instanceId, tr.meshId);
+      const matName = vmRenderer?.getMaterial?.(tr.materialId)?.name || `Mat #${tr.materialId}`;
+      const selObj = {
+        kind: 'mesh', id: tr.instanceId, meshId: tr.meshId, materialId: tr.materialId,
+        meshName: activeInstanceAssetIds[tr.instanceId] || `mesh_${tr.meshId}`,
+        label: displayName,
         position: [...tr.position],
         rotationDeg: tr.rotation.map((r) => r * RAD_TO_DEG),
         scale: [...tr.scale],
         canScale: true,
-      });
-      const extra = pickInfo ? ` · clu=#${pickInfo.clusterId} tri=#${pickInfo.triId} [${pickInfo.isSw ? 'SW' : 'HW'}]` : '';
-      updatePickBanner(`🎯 已选中实例 #${tr.instanceId} (mesh=${tr.meshId} mat=${tr.materialId}${extra}) · 1移/2旋/3缩 · 按 F 聚焦`);
+      };
+      gizmoOverlay.setSelection(selObj);
+      inspectorPanel.setSelection(selObj);
+      const extra = pickInfo ? ` · clu=#${pickInfo.clusterId} [${pickInfo.isSw ? 'SW' : 'HW'}]` : '';
+      updatePickBanner(`🎯 已选中 ${displayName} (材质:${matName}${extra}) · 按 I 打开 Inspector 调粗糙度/SSR · 按 F 聚焦`);
+      if (broadcast) viewportSession.syncSelection({ kind: 'mesh', id: tr.instanceId });
       return true;
     }
 
@@ -1156,19 +2380,27 @@
           radius: curSceneKey === 'jackie_showcase' ? 14 : 30,
           color: [...color], intensity: 8.5,
         };
-      activeLights.push(L);
-      pushLightsToGpu();
-      const idx = activeLights.length - 1;
-      selectLightByIndex(idx);
+      const beforeLights = activeLights.map((item) => ({ ...item, color: [...(item.color || [1, 1, 1])], direction: item.direction ? [...item.direction] : undefined }));
+      const beforeSelIdx = gizmoOverlay.getSelection()?.kind === 'light' ? Number(gizmoOverlay.getSelection().id) : -1;
+      const afterLights = [...beforeLights, L];
+      const idx = afterLights.length - 1;
+      sceneEditorController.executeLightsChange(
+        type === 'spot' ? `添加聚光灯 #${idx + 1}` : `添加点光源 #${idx + 1}`,
+        beforeLights,
+        afterLights,
+        beforeSelIdx,
+        idx
+      );
       return idx;
     }
 
     $('btn-add-point').addEventListener('click', () => addRandomDynamicLight('point'));
     $('btn-add-spot').addEventListener('click', () => addRandomDynamicLight('spot'));
     $('btn-clear-lights').addEventListener('click', () => {
-      activeLights = [];
-      if (gizmoOverlay.getSelection()?.kind === 'light') clearSelection();
-      pushLightsToGpu();
+      if (activeLights.length === 0) return;
+      const beforeLights = activeLights.map((item) => ({ ...item, color: [...(item.color || [1, 1, 1])], direction: item.direction ? [...item.direction] : undefined }));
+      const beforeSelIdx = gizmoOverlay.getSelection()?.kind === 'light' ? Number(gizmoOverlay.getSelection().id) : -1;
+      sceneEditorController.executeLightsChange(`清空全部 ${beforeLights.length} 盏光源`, beforeLights, [], beforeSelIdx, -1);
     });
 
     const spawnDynamicHeroAtFront = () => {
@@ -1178,20 +2410,18 @@
       const px = camPosArr[0] + camFwdArr[0] * dist + jitterX;
       const pz = camPosArr[2] + camFwdArr[2] * dist;
       const isJackie = activeSkinnedMeshIdx >= 0;
-      const slot = vmRenderer.spawnInstance({
+      const spec = {
         assetIndex: isJackie ? activeSkinnedMeshIdx : 0,
         materialId: isJackie ? 10 : (dynSpawnedSlots.length % 4),
+        layer: FT_DEFAULT_LAYERS.DYNAMIC_PROPS,
         x: px, y: isJackie ? 0.12 : 0.4, z: pz,
         rotation: isJackie ? [0, Math.atan2(camPosArr[0] - px, camPosArr[2] - pz), 0] : [0.15, dynSpawnedSlots.length * 0.9, -0.1],
         scale: isJackie ? 2.2 : [1.8, 2.2, 1.8],
         animRow: (isJackie && skinAnimOn) ? 1 : -1,
         userId: 9000 + dynSpawnedSlots.length + 1,
-      });
-      if (slot >= 0) {
-        dynSpawnedSlots.push(slot);
-        selectInstanceById(slot);
-      }
-      return slot;
+      };
+      previewDirty = true;
+      return sceneEditorController.executeSpawnDynamicInstance(spec, isJackie ? '生成动态 Jackie' : '生成动态雕像');
     };
     $('btn-spawn').addEventListener('click', spawnDynamicHeroAtFront);
     $('btn-despawn').addEventListener('click', () => {
@@ -1202,6 +2432,13 @@
     });
     const runPickAtNormalizedUv = async (u, v) => {
       if (!vmRenderer) return null;
+      if (!viewportSession.isPlayMode()) {
+        const hitCam = frustumOverlay.pickCameraAt(u * window.innerWidth, v * window.innerHeight);
+        if (hitCam) {
+          selectGameCamera(hitCam.id);
+          return { hit: true, kind: 'camera', id: hitCam.id };
+        }
+      }
       const res = await vmRenderer.pickAtNormalizedUv(u, v);
       if (res?.hit) {
         if (!selectInstanceById(res.instanceId, res)) {
@@ -1272,7 +2509,7 @@
     $('btn-cam-high').addEventListener('click', () => setCamPreset('high'));
 
     function pumpOffscreenUncapped() {
-      if (!vmRenderer || vmRenderer.isDisposed || vmRenderer.isDeviceLost) return;
+      if (!vmRenderer || vmRenderer.isDisposed || vmRenderer.isDeviceLost || previewPending) return;
       while (true) {
         const stPre = vmRenderer.getStats();
         if (stPre.inFlightFrames >= stPre.maxFramesInFlight) break;
@@ -1296,21 +2533,32 @@
           if (lightsOn && activeLights.length > 0) vmRenderer.setDynamicLights(activeLights);
         }
         applyCamera(dt);
-        const projScale = (gpuCanvas.height * 0.5) / Math.tan((camera.fov * Math.PI) / 360);
-        const sub = vmRenderer.renderFrame({
-          vp16: vpMat.elements, camPos3: camPosArr, camForward3: camFwdArr,
-          projScale, nearPlane: camera.near, width: gpuCanvas.width, height: gpuCanvas.height,
-          presentToBackbuffer: false,
-          onTransparentOverlay: (enc, f) => {
-            giSwitcher?.encodeOverlay(enc, f);
-            if (simpleBloomPass?.isEnabled && simpleBloomPass.encode(enc, { width: f.width, height: f.height, hdrSrcView: f.hdrGammaBlit.getHdrView(), hdrDstView: f.hdrGammaBlit.getScratchHdrView() })) {
-              f.hdrGammaBlit.swapHdrPingPong();
-            }
-            if (simpleDofPass?.isEnabled && simpleDofPass.encode(enc, { width: f.width, height: f.height, hdrSrcView: f.hdrGammaBlit.getHdrView(), mergedDepthView: f.mergedDepthView, hdrDstView: f.hdrGammaBlit.getScratchHdrView() })) {
-              f.hdrGammaBlit.swapHdrPingPong();
-            }
-          },
-        });
+        const isPlayView = viewportSession.editPlayMode === EDIT_PLAY_MODES.PLAY && !viewportSession.isSceneViewWindow();
+        const sceneCamDesc = cameraStack.getCamera('scene_camera');
+        const mainGameCam = cameraStack.getCamera('main_game_camera');
+        let frameArgs;
+        if (isPlayView && mainGameCam) {
+          const gm = computeCameraMatricesFromDescriptor(mainGameCam, gpuCanvas.width, gpuCanvas.height);
+          frameArgs = {
+            vp16: gm.vp16, camPos3: gm.camPos3, camForward3: gm.camForward3,
+            csmFocusPos3: gm.camPos3, projScale: gm.projScale, nearPlane: gm.nearPlane,
+            isOrthographic: gm.isOrthographic, cullingMask: gm.cullingMask,
+            width: gpuCanvas.width, height: gpuCanvas.height, presentToBackbuffer: false,
+          };
+        } else {
+          const projScale = isOrthographic
+            ? (gpuCanvas.height / Math.max(0.5, orthoHalfHeight * 2.0))
+            : ((gpuCanvas.height * 0.5) / Math.tan((perspCamera.fov * Math.PI) / 360));
+          const flySt = flyCam.getState();
+          frameArgs = {
+            vp16: vpMat.elements, camPos3: camPosArr, camForward3: camFwdArr,
+            csmFocusPos3: isOrthographic ? (flySt.orbitPivot || camPosArr) : camPosArr,
+            projScale, nearPlane: isOrthographic ? 0.5 : perspCamera.near, isOrthographic,
+            cullingMask: sceneCamDesc ? (sceneCamDesc.cullingMask >>> 0) : FT_LAYER_MASK_ALL,
+            width: gpuCanvas.width, height: gpuCanvas.height, presentToBackbuffer: false,
+          };
+        }
+        const sub = vmRenderer.renderFrame(frameArgs);
         if (!sub?.submitted) break;
       }
     }
@@ -1320,12 +2568,77 @@
 
     function loop(now) {
       if (vmRenderer && !vmRenderer.isDisposed && !vmRenderer.isDeviceLost) {
-        pumpOffscreenUncapped();
-        if (now - lastPresentTs >= 15.5) {
-          vmRenderer.presentLastFrameToBackbuffer();
-          lastPresentTs = now;
+        const isPlayView = viewportSession.editPlayMode === EDIT_PLAY_MODES.PLAY && !viewportSession.isSceneViewWindow();
+        const wantPreview = !isPlayView && cameraPreviewPanel.isVisible() && (previewDirty || (now - lastPreviewTs >= 160));
+        if (wantPreview) previewPending = true;
+        let didPresentThisTick = false;
+        if (previewPending) {
+          const stNow = vmRenderer.getStats();
+          if (stNow.inFlightFrames < stNow.maxFramesInFlight) {
+            const mainGameCam = cameraStack.getCamera('main_game_camera');
+            if (mainGameCam) {
+              const gm = computeCameraMatricesFromDescriptor(mainGameCam, gpuCanvas.width, gpuCanvas.height);
+              const pSub = vmRenderer.renderFrame({
+                vp16: gm.vp16, camPos3: gm.camPos3, camForward3: gm.camForward3,
+                csmFocusPos3: gm.camPos3, projScale: gm.projScale, nearPlane: gm.nearPlane,
+                isOrthographic: gm.isOrthographic, cullingMask: gm.cullingMask,
+                preserveHistory: false,
+                width: gpuCanvas.width, height: gpuCanvas.height, presentToBackbuffer: true,
+              });
+              if (pSub?.submitted) {
+                cameraPreviewPanel.captureFromCanvas(gpuCanvas);
+                lastPreviewTs = now;
+                previewDirty = false;
+                previewPending = false;
+                // 立即重绘当前 SceneCamera 并呈现到主画布，确保主视口 0 闪烁且 inFlight 严格受控
+                applyCamera(0);
+                const projScale = isOrthographic
+                  ? (gpuCanvas.height / Math.max(0.5, orthoHalfHeight * 2.0))
+                  : ((gpuCanvas.height * 0.5) / Math.tan((perspCamera.fov * Math.PI) / 360));
+                const flySt = flyCam.getState();
+                const sceneCamDesc = cameraStack.getCamera('scene_camera');
+                vmRenderer.renderFrame({
+                  vp16: vpMat.elements, camPos3: camPosArr, camForward3: camFwdArr,
+                  csmFocusPos3: isOrthographic ? (flySt.orbitPivot || camPosArr) : camPosArr,
+                  projScale, nearPlane: isOrthographic ? 0.5 : perspCamera.near, isOrthographic,
+                  cullingMask: sceneCamDesc ? (sceneCamDesc.cullingMask >>> 0) : FT_LAYER_MASK_ALL,
+                  preserveHistory: true, forceSubmit: true,
+                  width: gpuCanvas.width, height: gpuCanvas.height, presentToBackbuffer: true,
+                });
+                lastPresentTs = now;
+                didPresentThisTick = true;
+              }
+            } else {
+              previewPending = false;
+            }
+          }
         }
-        gizmoOverlay.render();
+        if (!didPresentThisTick) {
+          if (!previewPending) pumpOffscreenUncapped();
+          if (now - lastPresentTs >= 15.5) {
+            vmRenderer.presentLastFrameToBackbuffer();
+            if (frameDebuggerPanel.isOpen) frameDebuggerPanel.capturePreviewFrame(gpuCanvas);
+            lastPresentTs = now;
+            didPresentThisTick = true;
+          }
+        }
+        // 所有 2D/SVG 编辑器覆盖层严格锁定在 60Hz 上屏节拍更新，杜绝无锁 rAF (500~2000Hz) 下全屏 SVG 重绘拖垮主线程与 WebGPU！
+        if (didPresentThisTick) {
+          sceneOrientationGizmo?.update?.(flyCam.getState());
+          if (!isPlayView) {
+            const sel = gizmoOverlay.getSelection();
+            frustumOverlay.render({
+              cameras: cameraStack.listCameras({ role: FT_CAMERA_ROLES.GAME }),
+              selectedCameraId: sel?.kind === 'camera' ? sel.id : null,
+              sceneVp16: vpMat.elements,
+              width: window.innerWidth,
+              height: window.innerHeight,
+            });
+            gizmoOverlay.render();
+          } else {
+            frustumOverlay.render({ cameras: [], sceneVp16: null, width: 0, height: 0 });
+          }
+        }
         const st = vmRenderer.getStats();
         const elapsed = now - winStart;
         if (elapsed >= 1000) {
@@ -1417,9 +2730,23 @@
         curGiMode = m || 'sh16';
         $('sel-gi').value = curGiMode;
         giSwitcher?.setMode(curGiMode);
+        sfcPipeline.setFeatureEnabled('dynamic_gi', curGiMode !== 'sh16');
+        syncSfcHudButtons();
         resetFpsWindow();
       },
       getGiMode: () => curGiMode,
+      setQualityLevel(lvl) { $('sel-quality').value = lvl; $('sel-quality').dispatchEvent(new Event('change')); return qualitySettings.getSettings(); },
+      setAtmosphereEnabled(v) { atmoOn = Boolean(v); sfcPipeline.setFeatureEnabled('atmosphere_sky', atmoOn); syncSfcHudButtons(); },
+      setFroxelFogEnabled(v) { froxelFogOn = Boolean(v); atmoSystem?.setFroxelEnabled(froxelFogOn); syncSfcHudButtons(); },
+      setSunElevation(deg) { curSunElevDeg = Number(deg); $('rng-sun-el').value = String(curSunElevDeg); $('lbl-sun-el').textContent = String(curSunElevDeg); atmoSystem?.setSunAngles(curSunElevDeg, curSunAzDeg); },
+      setBoxDecalsEnabled(v) { boxDecalsOn = Boolean(v); if (boxDecalsOn) seedInitialCanyonDecals(); sfcPipeline.setFeatureEnabled('box_decals', boxDecalsOn); syncSfcHudButtons(); },
+      spawnBoxDecalAtFront: spawnBoxDecalInFront,
+      setSoftParticlesEnabled(v) { softParticlesOn = Boolean(v); softParticlesPass?.setEnabled(softParticlesOn); sfcPipeline.setFeatureEnabled('soft_particles', softParticlesOn); syncSfcHudButtons(); },
+      setHiZSsrEnabled(v) { hizSsrOn = Boolean(v); hizSsrPass?.setEnabled(hizSsrOn); sfcPipeline.setFeatureEnabled('hiz_ssr', hizSsrOn); syncSfcHudButtons(); },
+      setSimpleBloomEnabled(v) { simpleBloomOn = Boolean(v); simpleBloomPass?.setEnabled(simpleBloomOn); sfcPipeline.setFeatureEnabled('simple_bloom', simpleBloomOn); syncSfcHudButtons(); },
+      setSimpleDofEnabled(v) { simpleDofOn = Boolean(v); simpleDofPass?.setEnabled(simpleDofOn); sfcPipeline.setFeatureEnabled('simple_dof', simpleDofOn); syncSfcHudButtons(); },
+      getSfcPipelineRecipe: () => sfcPipeline.exportPipelineRecipe(),
+      getSfcPassTimings: () => sfcPipeline.getPassTimings(),
       setSkinAnimEnabled(v) {
         skinAnimOn = Boolean(v); lastSkinFrameTick = -1;
         if (!skinAnimOn && activeSkinnedMeshIdx >= 0) vmRenderer?.updateExplicitAnimRows(-1);
@@ -1449,6 +2776,59 @@
       setForceResolution(w, h) { renderScaleForce = w && h ? [w, h] : null; syncCanvasSize(); resetFpsWindow(); },
       setAutoOrbit(v) { autoOrbit = Boolean(v); flyCam.setAutoOrbit(autoOrbit); },
       setPassEnabled(name, flag) { return vmRenderer?.setPassEnabled?.(name, flag); },
+      undo: () => sceneEditorController.undo(),
+      redo: () => sceneEditorController.redo(),
+      deleteSelected: () => sceneEditorController.executeDeleteSelected(),
+      markSaved: () => sceneEditorController.markSaved(),
+      openHistoryPanel: () => sceneEditorController.historyPanel.open(),
+      getUndoSummary: () => sceneEditorController.commandStack.getHistorySummary(),
+      getUndoHistory: () => sceneEditorController.commandStack.listHistory(),
+      setOrthographicMode,
+      isOrthographic: () => isOrthographic,
+      getOrthoHalfHeight: () => orthoHalfHeight,
+      zoomOrtho(factor) {
+        orthoHalfHeight = Math.max(1.5, Math.min(600, orthoHalfHeight * (Number(factor) || 1)));
+        flyCam.syncOrthoSafeAnchor();
+        syncProjectionMatrices();
+        return orthoHalfHeight;
+      },
+      selectGameCamera,
+      getGameCamera: (id = 'main_game_camera') => cameraStack.getCamera(id),
+      setGameCameraPose(position, rotationDeg, id = 'main_game_camera') {
+        const res = cameraStack.updateCamera(id, { position, rotationDeg });
+        previewDirty = true;
+        return res;
+      },
+      setGameCameraCullingMask(mask, id = 'main_game_camera') {
+        const res = cameraStack.updateCamera(id, { cullingMask: mask >>> 0 });
+        previewDirty = true;
+        cameraPreviewPanel.refreshMeta();
+        return res;
+      },
+      toggleGameCameraLayer(layerIdx, id = 'main_game_camera') {
+        const cam = cameraStack.getCamera(id);
+        if (!cam) return null;
+        const nextMask = ((cam.cullingMask >>> 0) ^ ((1 << layerIdx) >>> 0)) >>> 0;
+        const res = cameraStack.updateCamera(id, { cullingMask: nextMask });
+        previewDirty = true;
+        cameraPreviewPanel.refreshMeta();
+        return res;
+      },
+      setSceneCullingMask(mask) { return cameraStack.updateCamera('scene_camera', { cullingMask: mask >>> 0 }); },
+      getCameraStackSummary: () => cameraStack.listCameras(),
+      getLayers: () => layerRegistry.listLayers(),
+      isCameraPreviewVisible: () => cameraPreviewPanel.isVisible(),
+      getCameraPreviewRenderCount: () => cameraPreviewPanel.getRenderCount(),
+      setEditPlayMode(mode) { viewportSession.setEditPlayMode(mode, { restoreSnapshotOnEdit: true }); },
+      openShaderHotReload: () => shaderHotReloadPanel.open(),
+      openInspector: () => inspectorPanel.open(),
+      selectInstanceById,
+      getInstanceDisplayName,
+      updateMaterial: (id, patch) => { const ok = vmRenderer?.updateMaterial?.(id, patch); inspectorPanel?.refresh?.(); return ok; },
+      getViewMenuItems: () => editorMenuRegistry.listMenus().find((m) => m.id === 'view')?.items || [],
+      listLiveShaders: () => liveShaderRegistry.listShaders(),
+      recompileLiveShader: (id, code) => liveShaderRegistry.recompileShader(id, code),
+      revertLiveShader: (id) => liveShaderRegistry.revertShader(id),
       getSnapshot: () => latestSnap,
     };
   </script>

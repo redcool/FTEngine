@@ -1,6 +1,8 @@
 // WebGpuScreenSpaceGtaoPass.js — 半分辨率 Reversed-Z 深度 GTAO 环境光遮蔽 + 4-Step 屏幕空间接触阴影独立 Pass（L5 前置增强，<=230L）。
 // 零 Three.js/DOM 依赖；输入 HW depth32float + SW swDepthBuf 合并最近深度，输出 rgba8unorm (R=GTAO, G=ContactShadow) 供 Tile Resolve 零额外 Storage Buffer 采样！
 
+import { compileWebGpuModuleWithDiagnostics } from '../ft-shader-compiler/FtLiveShaderRegistry.js';
+
 export const WGSL_VM_SS_GTAO_CONTACT_COMPUTE = /* wgsl */ `
 struct GtaoUniforms {
   viewProj    : mat4x4<f32>,
@@ -70,7 +72,9 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   );
   let nRaw = cross(wpY, wpX);
   let nLen = length(nRaw);
-  let V = normalize(uG.camPosAndRad.xyz - wpC);
+  // 投影无关视线方向：正交与透视相机均严格指向屏幕外侧，防负近面正交法线翻转产生闪烁噪点
+  let rayDelta = reconstructWorldPos(uv, min(1.0, dC + 0.02)) - reconstructWorldPos(uv, max(0.0, dC - 0.02));
+  let V = select(normalize(uG.camPosAndRad.xyz - wpC), normalize(rayDelta), length(rayDelta) > 1e-5);
   var N = select(V, nRaw / max(nLen, 1e-6), nLen > 1e-6);
   if (dot(N, V) < 0.0) { N = -N; }
 
@@ -100,14 +104,15 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
     }
     occ += maxCos;
   }
-  let distFade = 1.0 - smoothstep(45.0, 140.0, camDist);
+  let edgeFade = smoothstep(0.0, 0.045, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
+  let distFade = (1.0 - smoothstep(45.0, 140.0, camDist)) * edgeFade;
   let gtao = clamp(1.0 - (occ / 6.0) * 0.85 * distFade, 0.35, 1.0);
 
-  // 2. 4-Step 屏幕空间接触阴影（沿太阳方向步进 0.35m 补齐鼻翼/衣领/鞋底/石缝的毫米级接触暗影）
+  // 2. 4-Step 屏幕空间接触阴影（沿太阳方向步进 0.35m 补齐鼻翼/衣领/鞋底/石缝的毫米级接触暗影，屏幕边缘平滑淡出防切边）
   let sunDir = normalize(uG.sunDirAndLen.xyz);
   let maxStepM = min(uG.sunDirAndLen.w, max(0.18, camDist * 0.045));
   var contactLit : f32 = 1.0;
-  if (camDist < 75.0 && dot(N, sunDir) > 0.05) {
+  if (camDist < 75.0 && dot(N, sunDir) > 0.05 && edgeFade > 0.01) {
     let jitter = 0.5 + 0.5 * hash12(vec2<f32>(f32(gid.y) + 7.1, f32(gid.x) + 3.7));
     for (var s : u32 = 1u; s <= 4u; s = s + 1u) {
       let t = (f32(s) - 0.5 + jitter * 0.35) * (maxStepM * 0.25);
@@ -124,13 +129,15 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
         let thick = length(hitWp - sampleWp);
         if (thick > 0.012 && thick < maxStepM * 1.15) {
           let fade = 1.0 - smoothstep(0.55, 1.0, f32(s) * 0.25);
-          contactLit = min(contactLit, mix(1.0, 0.38, fade * (1.0 - smoothstep(35.0, 75.0, camDist))));
+          contactLit = min(contactLit, mix(1.0, 0.38, fade * (1.0 - smoothstep(35.0, 75.0, camDist)) * edgeFade));
           break;
         }
       }
     }
   }
-  textureStore(rawOutTex, vec2<i32>(i32(gid.x), i32(gid.y)), vec4<f32>(gtao, contactLit, clamp(dC, 0.0, 1.0), 1.0));
+  // B 通道改存对数线性视距（0..255m 平滑铺满 8-bit 精度），彻底根治 Reversed-Z 8-bit 量化导致的 GTAO 阶梯切边！
+  let logDistCode = clamp(log2(1.0 + camDist) * 0.125, 0.0, 1.0);
+  textureStore(rawOutTex, vec2<i32>(i32(gid.x), i32(gid.y)), vec4<f32>(gtao, contactLit, logDistCode, 1.0));
 }
 `;
 
@@ -152,7 +159,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
       if (dx == 0 && dy == 0) { continue; }
       let sc = vec2<i32>(clamp(c.x + dx, 0, i32(uB.halfW) - 1), clamp(c.y + dy, 0, i32(uB.halfH) - 1));
       let s = textureLoad(rawInTex, sc, 0);
-      let w = exp(-abs(s.b - center.b) * 180.0);
+      let w = exp(-abs(s.b - center.b) * 42.0);
       sum += s.rg * w;
       wSum += w;
     }
@@ -164,7 +171,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
 
 /** 创建半分辨率 GTAO + 屏幕空间接触阴影独立 RenderGraph 零件（可热开关、零泄漏释放）。 */
 export function createWebGpuScreenSpaceGtaoPass({ device, aoRadiusMeters = 1.15, contactShadowMaxDist = 0.55 } = {}) {
-  const rawPipe = device.createComputePipeline({
+  let rawPipe = device.createComputePipeline({
     layout: 'auto', compute: { module: device.createShaderModule({ code: WGSL_VM_SS_GTAO_CONTACT_COMPUTE }), entryPoint: 'main' },
   });
   const blurPipe = device.createComputePipeline({
@@ -234,8 +241,23 @@ export function createWebGpuScreenSpaceGtaoPass({ device, aoRadiusMeters = 1.15,
     rawTex?.destroy(); outTex?.destroy(); whiteTex.destroy(); uniformGpu.destroy(); blurUniGpu.destroy();
   }
 
+  async function recompileShader(code) {
+    if (disposed) return { ok: false, compileMs: 0, diagnostics: [] };
+    const res = await compileWebGpuModuleWithDiagnostics(device, code);
+    if (!res.ok) return { ok: false, compileMs: res.compileMs, diagnostics: res.diagnostics };
+    try {
+      rawPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: res.module, entryPoint: 'main' } });
+      rawBg = null;
+      return { ok: true, compileMs: res.compileMs, diagnostics: res.diagnostics };
+    } catch (err) {
+      return { ok: false, compileMs: res.compileMs, diagnostics: [{ type: 'error', lineNum: 1, linePos: 1, message: err?.message || String(err) }] };
+    }
+  }
+
   return {
     encode,
+    recompileShader,
+    getShaderSource: () => WGSL_VM_SS_GTAO_CONTACT_COMPUTE,
     setEnabled(flag) { enabled = Boolean(flag); },
     get isEnabled() { return enabled; },
     getOutputView: () => (enabled && outView ? outView : whiteView),

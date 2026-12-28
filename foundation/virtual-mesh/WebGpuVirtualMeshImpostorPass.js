@@ -58,13 +58,19 @@ struct VmMatEntry { albedoAndRough : vec4<f32>, metalAndPattern : vec4<f32>, emi
 @group(0) @binding(4) var impAlbedoArr : texture_2d_array<f32>;
 @group(0) @binding(5) var impNormalArr : texture_2d_array<f32>;
 @group(0) @binding(6) var impSampler : sampler;
-@group(0) @binding(7) var<storage, read> swVisBuf : array<u32>;
+@group(0) @binding(7) var<storage, read> swDepthBuf : array<u32>;
 @group(0) @binding(8) var<storage, read> materials : array<VmMatEntry>;
 
 const QUAD_POS : array<vec2<f32>, 6> = array<vec2<f32>, 6>(
   vec2<f32>(-0.5, -0.5), vec2<f32>(0.5, -0.5), vec2<f32>(0.5, 0.5),
   vec2<f32>(-0.5, -0.5), vec2<f32>(0.5, 0.5), vec2<f32>(-0.5, 0.5)
 );
+
+fn vmRotQuatInv(v : vec3<f32>, q : vec4<f32>) -> vec3<f32> {
+  let qc = vec4<f32>(-q.xyz, q.w);
+  let t = 2.0 * cross(qc.xyz, v);
+  return v + qc.w * t + cross(qc.xyz, t);
+}
 
 fn hemiOctEncodeWgsl(d : vec3<f32>) -> vec2<f32> {
   let y = max(0.0, d.y);
@@ -94,7 +100,8 @@ fn vsMain(@builtin(vertex_index) vid : u32, @builtin(instance_index) iid : u32) 
   let upRef = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), abs(toCam.y) > 0.985);
   let billRight = normalize(cross(upRef, toCam));
   let billUp = cross(toCam, billRight);
-  let wp = centerWp + billRight * (q.x * r * 1.65) + billUp * (q.y * r * 1.65);
+  // 向相机微移 0.14r 防止高空俯视时广告牌下半部斜插进地表深度，同时严格保留前后实例中心深度序
+  let wp = centerWp + toCam * (r * 0.14) + billRight * (q.x * r * 1.65) + billUp * (q.y * r * 1.65);
   var clip = uImp.viewProj * vec4<f32>(wp, 1.0);
   clip.z = (clip.w - clip.z) * 0.5;
   o.clipPos = clip;
@@ -105,7 +112,7 @@ fn vsMain(@builtin(vertex_index) vid : u32, @builtin(instance_index) iid : u32) 
   let linAlb = mt.albedoAndRough.rgb * mt.albedoAndRough.rgb;
   o.matTint = linAlb * 0.85 + mt.emissiveAndDetail.rgb * mt.metalAndPattern.z * 0.45;
   o.matId = matId;
-  o.octUv = hemiOctEncodeWgsl(toCam);
+  o.octUv = hemiOctEncodeWgsl(normalize(vmRotQuatInv(toCam, inst.quat)));
   return o;
 }
 
@@ -113,28 +120,21 @@ ${WGSL_VM_DEBUG_PALETTES}
 
 @fragment
 fn fsMain(in : ImpVsOut) -> @location(0) vec4<f32> {
+  // 严格 Reversed-Z 深度对比 SW 软光栅深度（仅当 SW 三角更近时丢弃，绝不被后方 SW 地表误杀！）
   let swIdx = u32(in.clipPos.y) * uImp.modeAndPad.y + u32(in.clipPos.x);
-  if (swIdx < arrayLength(&swVisBuf) && swVisBuf[swIdx] != 0xffffffffu) { discard; }
+  if (swIdx < arrayLength(&swDepthBuf) && in.clipPos.z < bitcast<f32>(swDepthBuf[swIdx])) { discard; }
   let g = f32(max(1u, uImp.modeAndPad.w));
   let invG = 1.0 / g;
-  let gridCoord = in.octUv * (g - 1.0);
-  let cell0 = floor(gridCoord);
-  let frac = fract(gridCoord);
-  let cell1 = min(vec2<f32>(g - 1.0), cell0 + select(vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 0.0), frac.x > frac.y));
-  let blendW = select(frac.y, frac.x, frac.x > frac.y);
-  let clampedLocal = clamp(in.localUv, vec2<f32>(0.03), vec2<f32>(0.97));
-  let uv0 = (cell0 + clampedLocal) * invG;
-  let uv1 = (cell1 + clampedLocal) * invG;
-  let alb0 = textureSampleLevel(impAlbedoArr, impSampler, uv0, i32(in.layerIdx), 0.0);
-  let alb1 = textureSampleLevel(impAlbedoArr, impSampler, uv1, i32(in.layerIdx), 0.0);
-  let alb = mix(alb0, alb1, blendW);
-  if (alb.a < 0.42) { discard; }
+  // 严格采单格最近八面体视角（round），彻底杜绝双格非对齐混合产生的“双影阶梯重影”，并由 64×64 高清每格图集保证边缘锐利！
+  let cell = clamp(round(in.octUv * (g - 1.0)), vec2<f32>(0.0), vec2<f32>(g - 1.0));
+  let clampedLocal = clamp(in.localUv, vec2<f32>(0.02), vec2<f32>(0.98));
+  let uv = (cell + clampedLocal) * invG;
+  let alb = textureSampleLevel(impAlbedoArr, impSampler, uv, i32(in.layerIdx), 0.0);
+  if (alb.a < 0.45) { discard; }
   if (uImp.modeAndPad.x == 6u) { return vec4<f32>(0.15, 0.88, 0.96, 1.0); }
   if (uImp.modeAndPad.x == 2u) { return vec4<f32>(0.66, 0.33, 0.97, 1.0); }
   if (uImp.modeAndPad.x == 7u) { return vec4<f32>(vmMatIdRgb(in.matId) * 0.85, 1.0); }
-  let n0 = textureSampleLevel(impNormalArr, impSampler, uv0, i32(in.layerIdx), 0.0).xyz * 2.0 - vec3<f32>(1.0);
-  let n1 = textureSampleLevel(impNormalArr, impSampler, uv1, i32(in.layerIdx), 0.0).xyz * 2.0 - vec3<f32>(1.0);
-  let n = normalize(mix(n0, n1, blendW));
+  let n = normalize(textureSampleLevel(impNormalArr, impSampler, uv, i32(in.layerIdx), 0.0).xyz * 2.0 - vec3<f32>(1.0));
   let sunDir = normalize(uImp.sunDirAndInt.xyz);
   let ndl = max(dot(n, sunDir), 0.0);
   let shade = 0.65 + 0.35 * alb.r;
@@ -145,14 +145,13 @@ fn fsMain(in : ImpVsOut) -> @location(0) vec4<f32> {
 }
 `;
 
-/** 3D 解析体积隐式场（供 64 视角八面体正交射线求交烘焙，确保地平线至 90° 天顶屋顶均真实立体）。 */
+/** 3D 解析体积隐式场（供 64 视角八面体正交射线求交烘焙，确保地平线至 90° 天顶屋顶均真实立体且匹配原型轮廓）。 */
 function evalArchetypeSdf3D(shape, px, py, pz) {
   const rXz = Math.hypot(px, pz);
-  if (shape === 0) { // 三层阶梯要塞塔（顶视为三层同心方塔屋顶）
-    const dBase = Math.max(Math.abs(px) - 0.62, Math.abs(pz) - 0.62, Math.abs(py + 0.32) - 0.36);
-    const dMid = Math.max(Math.abs(px) - 0.44, Math.abs(pz) - 0.44, Math.abs(py - 0.14) - 0.32);
-    const dTop = Math.max(rXz - 0.24, Math.abs(py - 0.56) - 0.22);
-    return Math.min(dBase, dMid, dTop);
+  if (shape === 0) { // 阶梯圆锥要塞塔（与 buildTowerGeoForVm 圆塔轮廓一致，0 方块化失真）
+    const hT = Math.max(0, Math.min(1, (py + 0.65) / 1.35));
+    const rad = hT < 0.35 ? 0.56 : (hT < 0.75 ? 0.41 : 0.25);
+    return Math.max(rXz - rad, Math.abs(py - 0.02) - 0.68);
   }
   if (shape === 1) { // 工业储罐/悬挑顶棚
     const dCyl = Math.max(rXz - 0.48, Math.abs(py + 0.05) - 0.58);
@@ -237,7 +236,21 @@ export function bakeProceduralHemiOctImpostorData(archetypeCount, materials, gri
   return { atlasSize, grid, layers, albedos, normals };
 }
 
-/** 创建极远距 8×8 半球八面体 3D Impostor 渲染子管线（2 三角/栋，含 90° 天顶立体屋顶）。 */
+const WGSL_IMPOSTOR_SYNC_MERGED_DEPTH = /* wgsl */ `
+@group(0) @binding(0) var<uniform> uDims : vec4<u32>;
+@group(0) @binding(1) var hwDepthTex : texture_depth_2d;
+@group(0) @binding(2) var<storage, read> swDepthBuf : array<u32>;
+@group(0) @binding(3) var mergedDepthOut : texture_storage_2d<r32float, write>;
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
+  if (gid.x >= uDims.x || gid.y >= uDims.y) { return; }
+  let hwD = textureLoad(hwDepthTex, vec2<i32>(i32(gid.x), i32(gid.y)), 0);
+  let swD = bitcast<f32>(swDepthBuf[gid.y * uDims.x + gid.x]);
+  textureStore(mergedDepthOut, vec2<i32>(i32(gid.x), i32(gid.y)), vec4<f32>(max(hwD, swD), 0.0, 0.0, 1.0));
+}
+`;
+
+/** 创建极远距 8×8 半球八面体 3D Impostor 渲染子管线（2 三角/栋，含 90° 天顶立体屋顶与合流深度同步）。 */
 export function createWebGpuVirtualMeshImpostorPass({ device, hdrFormat, meshMetaGpu, instanceGpu, occludedCandGpu, materialGpu, impPairOffset = 0, archetypeCount, materials, octGrid = IMPOSTOR_OCT_GRID }) {
   const mod = device.createShaderModule({ code: WGSL_VIRTUAL_MESH_IMPOSTOR_PASS });
   const pipe = device.createRenderPipeline({
@@ -247,8 +260,14 @@ export function createWebGpuVirtualMeshImpostorPass({ device, hdrFormat, meshMet
     primitive: { topology: 'triangle-list', cullMode: 'none' },
     depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
   });
+  const syncDepthPipe = device.createComputePipeline({
+    layout: 'auto',
+    compute: { module: device.createShaderModule({ code: WGSL_IMPOSTOR_SYNC_MERGED_DEPTH }), entryPoint: 'main' },
+  });
   const impUniformGpu = device.createBuffer({ size: 144, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const baked = bakeProceduralHemiOctImpostorData(archetypeCount, materials, octGrid, 32);
+  const syncDimsGpu = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const syncDimsCpu = new Uint32Array(4);
+  const baked = bakeProceduralHemiOctImpostorData(archetypeCount, materials, octGrid, 64);
   const albTex = device.createTexture({ size: [baked.atlasSize, baked.atlasSize, baked.layers], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   const nrmTex = device.createTexture({ size: [baked.atlasSize, baked.atlasSize, baked.layers], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   for (let l = 0; l < baked.layers; l += 1) {
@@ -257,13 +276,15 @@ export function createWebGpuVirtualMeshImpostorPass({ device, hdrFormat, meshMet
   }
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
   let bg = null, boundSwBuf = null;
+  let syncBg = null, lastSyncHw = null, lastSyncSw = null, lastSyncOut = null;
   const uBuf = new ArrayBuffer(144), uF32 = new Float32Array(uBuf), uU32 = new Uint32Array(uBuf);
   let disposed = false;
 
-  function encode(encoder, hdrView, depthView, impIndirectBuf, impIndirectOffset, { vp16, camPos3, camRight3, sunDir3, sunColor3, sunIntensity, fogDensity, impostorDist = 560, viewMode = 0, swVisBuf = null, width = 1 }) {
-    if (disposed || !hdrView || !depthView || !swVisBuf) return;
-    if (boundSwBuf !== swVisBuf) {
-      boundSwBuf = swVisBuf;
+  function encode(encoder, hdrView, depthView, impIndirectBuf, impIndirectOffset, { vp16, camPos3, camRight3, sunDir3, sunColor3, sunIntensity, fogDensity, impostorDist = 560, viewMode = 0, swDepthBuf = null, swVisBuf = null, width = 1 }) {
+    const depthBuf = swDepthBuf || swVisBuf;
+    if (disposed || !hdrView || !depthView || !depthBuf) return;
+    if (boundSwBuf !== depthBuf) {
+      boundSwBuf = depthBuf;
       bg = device.createBindGroup({
         layout: pipe.getBindGroupLayout(0),
         entries: [
@@ -271,7 +292,7 @@ export function createWebGpuVirtualMeshImpostorPass({ device, hdrFormat, meshMet
           { binding: 2, resource: { buffer: instanceGpu } }, { binding: 3, resource: { buffer: occludedCandGpu } },
           { binding: 4, resource: albTex.createView({ dimension: '2d-array' }) },
           { binding: 5, resource: nrmTex.createView({ dimension: '2d-array' }) }, { binding: 6, resource: sampler },
-          { binding: 7, resource: { buffer: swVisBuf } }, { binding: 8, resource: { buffer: materialGpu } },
+          { binding: 7, resource: { buffer: depthBuf } }, { binding: 8, resource: { buffer: materialGpu } },
         ],
       });
     }
@@ -291,10 +312,33 @@ export function createWebGpuVirtualMeshImpostorPass({ device, hdrFormat, meshMet
     pass.end();
   }
 
+  /** 将 Impostor 写入的 HW 深度即时合流进 mergedDepthTex，确保后续水体/GI/SSR/大气严格按真实深度遮挡！ */
+  function syncMergedDepth(encoder, width, height, hwDepthView, swDepthBuf, mergedDepthView) {
+    if (disposed || !hwDepthView || !swDepthBuf || !mergedDepthView || width <= 0 || height <= 0) return;
+    if (lastSyncHw !== hwDepthView || lastSyncSw !== swDepthBuf || lastSyncOut !== mergedDepthView || !syncBg) {
+      lastSyncHw = hwDepthView; lastSyncSw = swDepthBuf; lastSyncOut = mergedDepthView;
+      syncBg = device.createBindGroup({
+        layout: syncDepthPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: syncDimsGpu } },
+          { binding: 1, resource: hwDepthView },
+          { binding: 2, resource: { buffer: swDepthBuf } },
+          { binding: 3, resource: mergedDepthView },
+        ],
+      });
+    }
+    syncDimsCpu[0] = width; syncDimsCpu[1] = height;
+    device.queue.writeBuffer(syncDimsGpu, 0, syncDimsCpu);
+    const cp = encoder.beginComputePass();
+    cp.setPipeline(syncDepthPipe); cp.setBindGroup(0, syncBg);
+    cp.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8), 1);
+    cp.end();
+  }
+
   function dispose() {
     if (disposed) return;
     disposed = true;
-    impUniformGpu.destroy(); albTex.destroy(); nrmTex.destroy();
+    impUniformGpu.destroy(); syncDimsGpu.destroy(); albTex.destroy(); nrmTex.destroy();
   }
-  return { encode, octGrid: baked.grid, atlasSize: baked.atlasSize, dispose };
+  return { encode, syncMergedDepth, octGrid: baked.grid, atlasSize: baked.atlasSize, dispose };
 }

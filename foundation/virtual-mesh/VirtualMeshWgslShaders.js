@@ -30,6 +30,8 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   if (instId >= u32(uCull.errorAndCounts.z)) { return; }
   let inst = instances[instId];
   if (inst.posAndScale.w <= 0.0) { return; }
+  let instLayerBit = 1u << ((inst.idsAndFlags.z >> 8u) & 31u);
+  if ((uCull.cullingMaskAndPad.x & instLayerBit) == 0u) { return; }
   let s = inst.posAndScale.w;
   let meshId = min(inst.idsAndFlags.x, arrayLength(&meshes) - 1u);
   let m = meshes[meshId];
@@ -109,10 +111,11 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(num_workgroups) numWg 
       let cluLod = clu.geomRange.w & 0xffffu;
       if (pEntry.slotBaseVertex == 0xffffffffu || cluLod < pEntry.activeMinLod) { continue; }
 
+      let isOrtho = uCull.extraParams.w > 0.5;
       let selfCenter = vmTransformPoint(clu.selfLodSphere.xyz, inst);
-      let selfErrPx = vmEvalProjErrPx(clu.lodErrors.x * s, max(length(selfCenter - camPos), 0.0001), clu.selfLodSphere.w * s, projScale, nearP);
+      let selfErrPx = vmEvalProjErrPxEx(clu.lodErrors.x * s, max(length(selfCenter - camPos), 0.0001), clu.selfLodSphere.w * s, projScale, nearP, isOrtho);
       let parentCenter = vmTransformPoint(clu.parentLodSphere.xyz, inst);
-      let parentErrPx = vmEvalProjErrPx(clu.lodErrors.y * s, max(length(parentCenter - camPos), 0.0001), clu.parentLodSphere.w * s, projScale, nearP);
+      let parentErrPx = vmEvalProjErrPxEx(clu.lodErrors.y * s, max(length(parentCenter - camPos), 0.0001), clu.parentLodSphere.w * s, projScale, nearP, isOrtho);
       if (parentErrPx <= tau) { continue; }
       if (selfErrPx > tau && cluLod > pEntry.activeMinLod) { continue; }
       atomicAdd(&cullFb.dagTestedClusters, 1u);
@@ -128,14 +131,14 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(num_workgroups) numWg 
       }
       if (culled) { continue; }
       let distCam = max(length(worldCenter - camPos), 0.0001);
-      let clusterScreenPx = (worldRadius * 2.0 * projScale) / max(nearP, distCam - worldRadius);
+      let clusterScreenPx = select((worldRadius * 2.0 * projScale) / max(nearP, distCam - worldRadius), worldRadius * 2.0 * projScale, isOrtho);
       if (clusterScreenPx < 0.35 && clu.lodErrors.y < 1.0e18) { continue; }
 
       if (selfErrPx > tau && cluLod == pEntry.activeMinLod && pEntry.missingChildPage < fbLen) {
         atomicMax(&cullFb.streamingFeedback[pEntry.missingChildPage], clamp(u32(selfErrPx * 100.0), 1u, 1000000u));
       }
-      // 蒙皮动态骨骼角色禁用静态法线锥背面剔除（防动作挥臂时误剔）
-      if (clu.coneAndCutoff.w < 0.995 && inst.scaleAndAnim.w < 0.0) {
+      // 蒙皮角色或正交平行投影禁用透视点源法线锥背面剔除（防正交边角与挥臂误剔大块破面；HW/SW 逐三角形绕序精确保底）
+      if (!isOrtho && clu.coneAndCutoff.w < 0.995 && inst.scaleAndAnim.w < 0.0) {
         if (dot((worldCenter - camPos) / distCam, vmRotQuat(clu.coneAndCutoff.xyz, inst.quat)) >= clu.coneAndCutoff.w + worldRadius / distCam) { continue; }
       }
 
@@ -211,10 +214,11 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
         let pEntry = pageTable[min(u32(max(0.0, round(clu.lodErrors.z))), pCnt - 1u)];
         let cluLod = clu.geomRange.w & 0xffffu;
         if (pEntry.slotBaseVertex == 0xffffffffu || cluLod < pEntry.activeMinLod) { continue; }
+        let isOrtho = uCull.extraParams.w > 0.5;
         let sc = vmTransformPoint(clu.selfLodSphere.xyz, inst);
-        let sErr = vmEvalProjErrPx(clu.lodErrors.x * s, max(length(sc - camPos), 0.0001), clu.selfLodSphere.w * s, projScale, nearP);
+        let sErr = vmEvalProjErrPxEx(clu.lodErrors.x * s, max(length(sc - camPos), 0.0001), clu.selfLodSphere.w * s, projScale, nearP, isOrtho);
         let pc = vmTransformPoint(clu.parentLodSphere.xyz, inst);
-        let pErr = vmEvalProjErrPx(clu.lodErrors.y * s, max(length(pc - camPos), 0.0001), clu.parentLodSphere.w * s, projScale, nearP);
+        let pErr = vmEvalProjErrPxEx(clu.lodErrors.y * s, max(length(pc - camPos), 0.0001), clu.parentLodSphere.w * s, projScale, nearP, isOrtho);
         if (cCount <= 128u && (pErr <= tau || (sErr > tau && cluLod > pEntry.activeMinLod))) { continue; }
         if (cCount > 128u && pErr < 1.0e20) { continue; }
         let wc = vmTransformPoint(clu.boundSphere.xyz, inst);

@@ -77,6 +77,7 @@ export const FT_BOX_DECAL_SHADER_SCHEMA = defineFtShaderSchema({
   stage: FT_SHADER_STAGES.FRAGMENT,
   entryPoint: 'fsBoxDecal',
   opaque: false,
+  includes: ['core', 'space_depth', 'fragment_utils'],
   uniforms: [{
     name: 'uDecal',
     structName: 'FtBoxDecalUniforms',
@@ -88,7 +89,7 @@ export const FT_BOX_DECAL_SHADER_SCHEMA = defineFtShaderSchema({
       { name: 'tintAlpha', type: 'vec4<f32>' },
       { name: 'atlasUvRect', type: 'vec4<f32>' },
       { name: 'boxUpAndDepthMode', type: 'vec4<f32>' }, // xyz=boxWorldUp, w=upClipThreshold
-      { name: 'depthFlags', type: 'vec4<f32>' },        // x=isReversedZ (1=WebGPU, 0=WebGL2), y=verticalFadeStart
+      { name: 'depthFlags', type: 'vec4<f32>' },        // x=reserved, y=verticalFadeStart
     ],
   }],
   textures: [
@@ -102,20 +103,16 @@ export const FT_BOX_DECAL_SHADER_SCHEMA = defineFtShaderSchema({
   outputs: [{ name: 'color', type: 'vec4<f32>', location: 0 }],
   bodyWgsl: `
   let rawD : f32 = textureSampleLevel(uDepthTex, uDecalSamp, vScreenUv, 0.0).r;
-  let ndcZ : f32 = mix(rawD * 2.0 - 1.0, 1.0 - rawD * 2.0, clamp(uDecal.depthFlags.x, 0.0, 1.0));
-  let ndc : vec4<f32> = vec4<f32>(vScreenUv.x * 2.0 - 1.0, vScreenUv.y * 2.0 - 1.0, ndcZ, 1.0);
-  let worldH : vec4<f32> = uDecal.invViewProj * ndc;
-  let worldPos : vec3<f32> = worldH.xyz / max(abs(worldH.w), 1e-5);
+  let worldPos : vec3<f32> = ComputeWorldSpacePosition(vScreenUv, rawD, uDecal.invViewProj);
   let lp : vec3<f32> = (uDecal.worldToDecalLocal * vec4<f32>(worldPos, 1.0)).xyz;
-  let nRaw : vec3<f32> = cross(dpdx(worldPos), dpdy(worldPos));
-  let surfN : vec3<f32> = normalize(select(vec3<f32>(0.0, 1.0, 0.0), nRaw, dot(nRaw, nRaw) > 1e-10));
-  let upDot : f32 = abs(dot(surfN, normalize(uDecal.boxUpAndDepthMode.xyz)));
+  let surfN : vec3<f32> = ReconstructWorldNormalFromPosition(worldPos);
+  let upDot : f32 = abs(dot(surfN, SafeNormalize(uDecal.boxUpAndDepthMode.xyz)));
   let clipThr : f32 = uDecal.boxUpAndDepthMode.w;
   let angleFade : f32 = smoothstep(clipThr, min(1.0, clipThr + 0.25), upDot);
   let decalUv : vec2<f32> = clamp(lp.xz + vec2<f32>(0.5), vec2<f32>(0.0), vec2<f32>(1.0));
   let vFade : f32 = 1.0 - smoothstep(uDecal.depthFlags.y, 0.5, abs(lp.y));
   let texel : vec4<f32> = textureSampleLevel(uDecalAtlasTex, uDecalSamp, uDecal.atlasUvRect.xy + decalUv * uDecal.atlasUvRect.zw, 0.0);
-  let inside : bool = abs(lp.x) <= 0.5 && abs(lp.y) <= 0.5 && abs(lp.z) <= 0.5 && upDot >= clipThr;
+  let inside : bool = !IsSkyDepth(rawD) && abs(lp.x) <= 0.5 && abs(lp.y) <= 0.5 && abs(lp.z) <= 0.5 && upDot >= clipThr;
   let alpha : f32 = select(0.0, texel.a * vFade * angleFade * uDecal.tintAlpha.a, inside);
   return vec4<f32>(texel.rgb * uDecal.tintAlpha.rgb, alpha);
 `,

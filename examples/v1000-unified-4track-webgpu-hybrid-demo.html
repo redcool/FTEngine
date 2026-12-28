@@ -63,7 +63,7 @@
     </div>
 
     <div class="sec">
-      <div class="sec-title">1. 观察机位（右键拖转 · WASD 飞行 · F 聚焦）</div>
+      <div class="sec-title">1. 统一 Unity+UE5 相机（Alt+左环绕 · Alt+右缩放 · 中键平移 · 右键+WASD飞行 · F聚焦）</div>
       <div class="btn-row">
         <button id="cam-overview" class="active">枢纽全景</button>
         <button id="cam-zenith">90° 天顶俯视 (验3D Impostor)</button>
@@ -122,6 +122,10 @@
           <option value="ssgi">SSGI 屏幕空间 6向反弹光（后处理）</option>
         </select>
       </div>
+      <div class="slider-row">
+        <span>ColorMipMap 强度: <b id="lbl-cm-gain">0.02</b></span>
+        <input id="rng-cm-gain" type="range" min="0" max="0.35" step="0.01" value="0.02" />
+      </div>
     </div>
   </div>
 
@@ -141,6 +145,7 @@
     import { createWebGpuDynamicGiSwitcher } from '../foundation/dynamic-gi/index.js';
     import { createFtConfigRegistry } from '../foundation/config-system/index.js';
     import { createWebGpuSimpleBloomPass, createWebGpuSimpleDofPass } from '../foundation/post-process/index.js';
+    import { createFtUncappedFrameLoop, FT_LOOP_MODES } from '../foundation/render-pipeline/index.js';
     import { createFlyCameraController } from '../world/camera/FlyCameraController.js';
     import { createFtGizmoToolbarWidget } from '../editor/FtGizmoToolbarWidget.js';
     import { createFtConfigEditorPanel } from '../editor/FtConfigEditorPanel.js';
@@ -231,16 +236,22 @@
     }
 
     function buildGroundPlaneForVm(size = 900, seg = 32) {
-      const pos = [], norm = [], uv = [], idx = [];
+      const pos = [], norm = [], idx = [];
+      const evalH = (wx, wz) => {
+        const dist = Math.hypot(wx, wz);
+        return dist < 55 ? 0 : Math.sin(wx * 0.018) * Math.cos(wz * 0.018) * Math.min(18, (dist - 55) * 0.09);
+      };
       for (let z = 0; z <= seg; z += 1) {
         for (let x = 0; x <= seg; x += 1) {
           const u = x / seg, v = z / seg;
           const wx = (u - 0.5) * size, wz = (v - 0.5) * size;
-          const dist = Math.hypot(wx, wz);
-          const h = dist < 55 ? 0 : Math.sin(wx * 0.018) * Math.cos(wz * 0.018) * Math.min(18, (dist - 55) * 0.09);
+          const h = evalH(wx, wz);
+          const eps = 2.0;
+          const hx = (evalH(wx + eps, wz) - evalH(wx - eps, wz)) / (2 * eps);
+          const hz = (evalH(wx, wz + eps) - evalH(wx, wz - eps)) / (2 * eps);
+          const nl = Math.hypot(-hx, 1, -hz) || 1;
           pos.push(wx, h - 0.2, wz);
-          norm.push(0, 1, 0);
-          uv.push(u * 32, v * 32);
+          norm.push(-hx / nl, 1 / nl, -hz / nl);
         }
       }
       const row = seg + 1;
@@ -250,7 +261,8 @@
           idx.push(a, c, b, b, c, d);
         }
       }
-      return { positions: new Float32Array(pos), normals: new Float32Array(norm), uvs: new Float32Array(uv), indices: new Uint32Array(idx) };
+      // 显式不传 authored uvs，使大跨度地表走世界空间 Triplanar 投影（彻底根治中心广场圆环处 QEM UV 拉伸与接缝！）
+      return { positions: new Float32Array(pos), normals: new Float32Array(norm), indices: new Uint32Array(idx) };
     }
 
     // ─── 2. 简易列主序透视 + LookAt 矩阵工具 ───
@@ -299,23 +311,24 @@
       const towerFtvm = buildVirtualMeshDagToFtvm(towerGeo, { maxTrisPerCluster: 128 }).buffer;
       const groundFtvm = buildVirtualMeshDagToFtvm(groundGeo, { maxTrisPerCluster: 128 }).buffer;
 
-      // 布置 FT-VM 地面 + 环绕巨型要塞塔（含 180m~480m 远环用于验证 8×8 八面体 3D Impostor！）
-      const vmInstances = [{ meshId: 1, materialId: 5, x: 0, y: 0, z: 0, scale: 1 }];
+      // 布置 FT-VM 连续地貌地面(assetIndex=1) + 环绕巨型要塞塔(assetIndex=0，含 180m~480m 远环验证 8×8 八面体 3D Impostor)
+      const vmInstances = [{ assetIndex: 1, materialId: 5, x: 0, y: 0, z: 0, scale: 1 }];
       for (let i = 0; i < 420; i += 1) {
         const ring = i < 48 ? (68 + (i % 4) * 24) : (155 + (i % 12) * 28);
         const angle = (i * 2.39996) % (Math.PI * 2);
         const scale = i < 48 ? (1.1 + (i % 3) * 0.35) : (1.5 + (i % 4) * 0.45);
         vmInstances.push({
-          meshId: 0,
+          assetIndex: 0,
           materialId: i % 8,
           x: Math.cos(angle) * ring,
           y: -0.5,
           z: Math.sin(angle) * ring,
           scale,
-          yaw: angle,
+          rotY: angle,
         });
       }
 
+      let frameLoop = null;
       const vmRenderer = await createWebGpuVirtualMeshRenderer({
         canvas,
         ftvmBuffers: [towerFtvm, groundFtvm],
@@ -328,18 +341,31 @@
         enableScreenSpaceShadow: true,
         impostorDist: 180,
         fogDensity: 0.0014,
-        waterConfig: { enabled: true, waterLevel: -0.9, waveAmp: 0.25 },
+        waterConfig: { enabled: true, waterLevel: -1.2, waveAmp: 0.22, boundsXZ: [-420, 420, -420, 420] },
+        onGpuFrameDone: () => frameLoop?.notifyGpuFrameDone?.(),
       });
       if (!vmRenderer.supported) { showErr(`WebGPU 初始化失败: ${vmRenderer.reason}`); return; }
 
       const { device, hdrFormat } = vmRenderer;
       const configRegistry = createFtConfigRegistry();
       const giSwitcher = createWebGpuDynamicGiSwitcher({ device, initialMode: 'sh16', configRegistry });
+      giSwitcher.setColorMipmapGain(0.02);
       const simpleBloom = createWebGpuSimpleBloomPass({ device, configRegistry });
       const simpleDof = createWebGpuSimpleDofPass({ device, configRegistry });
       document.getElementById('sel-gi').onchange = (e) => { giSwitcher.setMode(e.target.value); };
+      const rngCmGain = document.getElementById('rng-cm-gain');
+      rngCmGain.oninput = () => {
+        const g = giSwitcher.setColorMipmapGain(Number(rngCmGain.value));
+        document.getElementById('lbl-cm-gain').textContent = g.toFixed(2);
+      };
       configRegistry.onChange(({ domain, values }) => {
-        if (domain === 'lighting-gi') document.getElementById('sel-gi').value = giSwitcher.getMode();
+        if (domain === 'lighting-gi') {
+          document.getElementById('sel-gi').value = giSwitcher.getMode();
+          if (values?.colorMipmap?.gain !== undefined) {
+            rngCmGain.value = String(values.colorMipmap.gain);
+            document.getElementById('lbl-cm-gain').textContent = Number(values.colorMipmap.gain).toFixed(2);
+          }
+        }
         if (domain === 'virtual-mesh' && values?.rendering) {
           vmRenderer.setErrorThresholdPx(values.rendering.errorThresholdPx);
           vmRenderer.setImpostorDistance(values.rendering.impostorDist);
@@ -450,14 +476,16 @@
         hybridPass.uploadSingleObjectsInterleaved(heroInterleaved, heroIndices);
       }
 
-      // ─── F. 通用飞行相机 + 右上角单行 Gizmo 工具栏控件 ───
+      // ─── F. 引擎全局统一 Unity+UE5 飞行相机 + 右上角单行 Gizmo 工具栏控件 ───
       const cam = createFlyCameraController({
         domElement: canvas,
+        editorInputMode: 'unity_ue',
         position: [0, 34, 86],
         yaw: 0,
         pitch: -0.34,
         moveSpeed: 38,
       });
+      cam.lookAt([0, 34, 86], [0, 4, 0]);
       const gizmoBar = createFtGizmoToolbarWidget({
         onFocus: () => cam.focusTarget([0, 4, 0], 28),
       });
@@ -471,15 +499,14 @@
       };
       syncBatchHud();
 
-      document.getElementById('cam-overview').onclick = () => { cam.setPose({ position: [0, 34, 86], yaw: 0, pitch: -0.34 }); };
-      document.getElementById('cam-zenith').onclick = () => { cam.setPose({ position: [0, 290, 6], yaw: 0, pitch: -1.53 }); };
-      document.getElementById('cam-plaza').onclick = () => { cam.setPose({ position: [22, 11, 30], yaw: -0.62, pitch: -0.22 }); };
+      document.getElementById('cam-overview').onclick = () => { cam.lookAt([0, 34, 86], [0, 4, 0]); };
+      document.getElementById('cam-zenith').onclick = () => { cam.lookAt([0, 290, 6], [0, 0, 0]); };
+      document.getElementById('cam-plaza').onclick = () => { cam.lookAt([22, 11, 30], [0, 4, 0]); };
       document.getElementById('cam-focus').onclick = () => { cam.focusTarget([0, 4, 0], 26); };
 
       document.getElementById('chk-vm').onchange = (e) => {
         vmVisible = e.target.checked;
-        vmRenderer.setPassEnabled('l5_tile_pbr_resolve', vmVisible);
-        vmRenderer.setPassEnabled('l5_far_impostor', vmVisible);
+        vmRenderer.setPassEnabled('l5_far_impostor', true);
       };
       document.getElementById('chk-inst').onchange = (e) => hybridPass.setTracksEnabled({ instance: e.target.checked });
       document.getElementById('chk-static').onchange = (e) => hybridPass.setTracksEnabled({ staticBatch: e.target.checked });
@@ -544,12 +571,11 @@
         if (e.code === 'KeyF') cam.focusTarget([0, 4, 0], 28);
       });
 
-      // ─── H. 主循环（单一 WebGPU Frame 串联 4 轨合靶） ───
+      // ─── H. 通用无锁帧调度器（统一破除 60Hz/160Hz 显示器刷新率锁 + 60Hz 上屏 + 1s 真实完成帧统计） ───
       const projM = new Float32Array(16), viewM = new Float32Array(16), vpM = new Float32Array(16);
-      let lastT = performance.now(), fpsStart = lastT, fpsFrames = 0;
 
       function resize() {
-        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const dpr = Math.min(1.5, window.devicePixelRatio || 1);
         const w = Math.max(64, Math.floor(window.innerWidth * dpr));
         const h = Math.max(64, Math.floor(window.innerHeight * dpr));
         if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
@@ -557,67 +583,68 @@
       resize();
       window.addEventListener('resize', resize);
 
-      function tick(now) {
-        const dt = Math.min(0.05, Math.max(0.001, (now - lastT) * 0.001));
-        lastT = now;
-        cam.update(dt);
-        updateSingleHeroes(now * 0.001);
-
-        const w = canvas.width, h = canvas.height;
-        const fov = (58 * Math.PI) / 180;
-        perspectiveMat4(fov, w / Math.max(1, h), 0.5, 2200, projM);
-        const stCam = cam.getState();
-        const fwd = stCam.forward;
-        const pos = stCam.position;
-        viewMat4FromPosFwd(pos, fwd, viewM);
-        mulM4(projM, viewM, vpM);
-        const projScale = (h * 0.5) / Math.tan(fov * 0.5);
-
-        vmRenderer.renderFrame({
-          vp16: vpM,
-          camPos3: pos,
-          camForward3: fwd,
-          projScale,
-          nearPlane: 0.5,
-          width: w,
-          height: h,
-          timeSec: now * 0.001,
-          onHybridDepthPrepass(enc, f) {
-            instCuller.encodeCull(enc, {
-              vp16: f.vp16, prevVp16: f.prevVp16, camPos3: f.camPos3, planes24: f.planes24,
-              hiZView: f.hiZView, hiZWidth: f.hiZDims?.width || 0, hiZHeight: f.hiZDims?.height || 0,
-              hiZMaxMip: Math.max(0, (f.hiZDims?.mipCount || 1) - 1), useHiZ: f.useHiZ,
-            });
-            hybridPass.encodeDepthPrepass(enc, f);
-          },
-          onHybridOpaqueShade(enc, f) {
-            hybridPass.encodeOpaqueShade(enc, f);
-          },
-          onTransparentOverlay(enc, f) {
-            giSwitcher.encodeOverlay(enc, f);
-            if (simpleBloom.isEnabled && simpleBloom.encode(enc, { width: f.width, height: f.height, hdrSrcView: f.hdrGammaBlit.getHdrView(), hdrDstView: f.hdrGammaBlit.getScratchHdrView() })) {
-              f.hdrGammaBlit.swapHdrPingPong();
-            }
-            if (simpleDof.isEnabled && simpleDof.encode(enc, { width: f.width, height: f.height, hdrSrcView: f.hdrGammaBlit.getHdrView(), mergedDepthView: f.mergedDepthView, hdrDstView: f.hdrGammaBlit.getScratchHdrView() })) {
-              f.hdrGammaBlit.swapHdrPingPong();
-            }
-          },
-        });
-
-        fpsFrames += 1;
-        const wallElapsed = (now - fpsStart) * 0.001;
-        if (wallElapsed >= 0.5) {
-          const fps = Math.round(fpsFrames / wallElapsed);
+      frameLoop = createFtUncappedFrameLoop({
+        mode: FT_LOOP_MODES.OFFSCREEN_PUMP,
+        uncapped: true,
+        canPumpMore: () => {
+          if (vmRenderer.isDisposed || vmRenderer.isDeviceLost) return false;
           const st = vmRenderer.getStats();
-          const gpuMs = st.gpuTiming?.supported ? `${st.gpuTiming.totalGpuMs.toFixed(2)}ms` : `${st.gpuLatencyMs.toFixed(1)}ms`;
-          document.getElementById('st-fps').textContent = `${fps} FPS · ${gpuMs}`;
+          return st.inFlightFrames < st.maxFramesInFlight;
+        },
+        getCompletedGpuFrames: () => vmRenderer.getStats().completedGpuFrames || 0,
+        onRenderFrame: (dt, now) => {
+          cam.update(dt);
+          updateSingleHeroes(now * 0.001);
+          const w = canvas.width, h = canvas.height;
+          const fov = (58 * Math.PI) / 180;
+          perspectiveMat4(fov, w / Math.max(1, h), 0.5, 2200, projM);
+          const stCam = cam.getState();
+          viewMat4FromPosFwd(stCam.position, stCam.forward, viewM);
+          mulM4(projM, viewM, vpM);
+          const projScale = (h * 0.5) / Math.tan(fov * 0.5);
+          return vmRenderer.renderFrame({
+            vp16: vpM,
+            camPos3: stCam.position,
+            camForward3: stCam.forward,
+            projScale,
+            nearPlane: 0.5,
+            cullingMask: vmVisible ? 0xffffffff : 0,
+            width: w,
+            height: h,
+            timeSec: now * 0.001,
+            presentToBackbuffer: false,
+            onHybridDepthPrepass(enc, f) {
+              instCuller.encodeCull(enc, {
+                vp16: f.vp16, prevVp16: f.prevVp16, camPos3: f.camPos3, planes24: f.planes24,
+                hiZView: f.hiZView, hiZWidth: f.hiZDims?.width || 0, hiZHeight: f.hiZDims?.height || 0,
+                hiZMaxMip: Math.max(0, (f.hiZDims?.mipCount || 1) - 1), useHiZ: f.useHiZ,
+              });
+              hybridPass.encodeDepthPrepass(enc, f);
+            },
+            onHybridOpaqueShade(enc, f) { hybridPass.encodeOpaqueShade(enc, f); },
+            onTransparentOverlay(enc, f) {
+              giSwitcher.encodeOverlay(enc, f);
+              if (simpleBloom.isEnabled && simpleBloom.encode(enc, { width: f.width, height: f.height, hdrSrcView: f.hdrGammaBlit.getHdrView(), hdrDstView: f.hdrGammaBlit.getScratchHdrView() })) {
+                f.hdrGammaBlit.swapHdrPingPong();
+              }
+              if (simpleDof.isEnabled && simpleDof.encode(enc, { width: f.width, height: f.height, hdrSrcView: f.hdrGammaBlit.getHdrView(), mergedDepthView: f.mergedDepthView, hdrDstView: f.hdrGammaBlit.getScratchHdrView() })) {
+                f.hdrGammaBlit.swapHdrPingPong();
+              }
+            },
+          });
+        },
+        onPresent: () => vmRenderer.presentLastFrameToBackbuffer(),
+        onStats1s: (rep) => {
+          const st = vmRenderer.getStats();
+          const gpuMs = st.gpuTiming?.supported && st.gpuTiming.totalGpuMs > 0
+            ? `硬件GPU ${st.gpuTiming.totalGpuMs.toFixed(2)}ms`
+            : `帧均 ${rep.frameMs.toFixed(2)}ms`;
+          document.getElementById('st-fps').textContent = `${rep.fps.toFixed(1)} FPS · ${gpuMs}`;
           document.getElementById('st-csm').textContent = `${Math.round((st.csmStaticCacheHitRate || 0) * 100)}% 缓存跳过`;
           document.getElementById('st-imp').textContent = `${st.impostorOctGrid}×${st.impostorOctGrid} = 64视角 · ${st.impostorCount} 激活`;
-          fpsFrames = 0; fpsStart = now;
-        }
-        requestAnimationFrame(tick);
-      }
-      requestAnimationFrame(tick);
+        },
+      });
+      frameLoop.start();
 
       window.__FT_HYBRID_BENCH__ = {
         getStats: () => ({ vm: vmRenderer.getStats(), batch: batchMerger.getStats(), hybrid: hybridPass.getStats(), soaRatio: soaBench.compressionRatio }),

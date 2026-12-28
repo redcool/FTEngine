@@ -47,23 +47,40 @@ fn sphereOutsideFrustum(c : vec3<f32>, r : f32) -> bool {
 
 fn isOccludedByHiZ(c : vec3<f32>, r : f32) -> bool {
   if (uCull.hiZMipAndPad.y == 0u || uCull.countsAndFlags.z == 0u) { return false; }
-  let clip = uCull.prevViewProj * vec4<f32>(c, 1.0);
-  if (clip.w <= r + 0.5) { return false; }
-  let ndc = clip.xyz / clip.w;
-  let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-  if (uv.x < 0.02 || uv.x > 0.98 || uv.y < 0.02 || uv.y > 0.98) { return false; }
-  let zNearApprox = clamp((clip.w - (clip.z - r * 0.5)) * 0.5 / max(1e-4, clip.w - r * 0.5), 0.0, 1.0);
-  let w = f32(uCull.countsAndFlags.z);
-  let h = f32(uCull.countsAndFlags.w);
-  let pxRadius = max(1.0, (r / max(0.5, clip.w)) * h);
-  let mip = min(uCull.hiZMipAndPad.x, u32(max(0.0, ceil(log2(pxRadius)))));
+  // 严格使用当前帧 viewProj 匹配同帧刚构建的 Reversed-Z Hi-Z 金字塔 + 8 角点保守包围盒 + 4 角点最小深度，根治移动时误剔突变！
+  var minU : f32 = 1e6; var maxU : f32 = -1e6;
+  var minV : f32 = 1e6; var maxV : f32 = -1e6;
+  var maxD : f32 = 0.0;
+  for (var mask : u32 = 0u; mask < 8u; mask = mask + 1u) {
+    let sx = select(-1.0, 1.0, (mask & 1u) != 0u);
+    let sy = select(-1.0, 1.0, (mask & 2u) != 0u);
+    let sz = select(-1.0, 1.0, (mask & 4u) != 0u);
+    let wp = c + vec3<f32>(sx, sy, sz) * r;
+    let clip = uCull.viewProj * vec4<f32>(wp, 1.0);
+    if (clip.w <= 0.1) { return false; }
+    let invW = 1.0 / clip.w;
+    let u = clip.x * invW * 0.5 + 0.5;
+    let v = 0.5 - clip.y * invW * 0.5;
+    let dRev = clamp((clip.w - clip.z) * 0.5 * invW, 0.0, 1.0);
+    if (dRev >= 1.0) { return false; }
+    minU = min(minU, u); maxU = max(maxU, u);
+    minV = min(minV, v); maxV = max(maxV, v);
+    maxD = max(maxD, dRev);
+  }
+  if (minU < 0.0 || maxU > 1.0 || minV < 0.0 || maxV > 1.0) { return false; }
+  let hiZW = f32(uCull.countsAndFlags.z);
+  let hiZH = f32(uCull.countsAndFlags.w);
+  let spanPx = max(1.0, max((maxU - minU) * hiZW, (maxV - minV) * hiZH));
+  let mip = min(uCull.hiZMipAndPad.x, u32(ceil(log2(spanPx))));
   let mipW = max(1u, uCull.countsAndFlags.z >> mip);
   let mipH = max(1u, uCull.countsAndFlags.w >> mip);
-  let tx = clamp(i32(uv.x * f32(mipW)), 0, i32(mipW) - 1);
-  let ty = clamp(i32(uv.y * f32(mipH)), 0, i32(mipH) - 1);
-  let hiZDepth = textureLoad(hiZTex, vec2<i32>(tx, ty), i32(mip)).r;
-  // Reversed-Z: 越近深度越大；若包围球最近点深度仍小于保守 Hi-Z 深度则必被遮挡
-  return zNearApprox + 0.0008 < hiZDepth;
+  let x0 = min(mipW - 1u, u32(minU * f32(mipW))); let x1 = min(mipW - 1u, u32(maxU * f32(mipW)));
+  let y0 = min(mipH - 1u, u32(minV * f32(mipH))); let y1 = min(mipH - 1u, u32(maxV * f32(mipH)));
+  let d00 = textureLoad(hiZTex, vec2<i32>(i32(x0), i32(y0)), i32(mip)).r;
+  let d10 = textureLoad(hiZTex, vec2<i32>(i32(x1), i32(y0)), i32(mip)).r;
+  let d01 = textureLoad(hiZTex, vec2<i32>(i32(x0), i32(y1)), i32(mip)).r;
+  let d11 = textureLoad(hiZTex, vec2<i32>(i32(x1), i32(y1)), i32(mip)).r;
+  return maxD < min(min(d00, d10), min(d01, d11)) * 0.9985;
 }
 
 @compute @workgroup_size(64, 1, 1)
@@ -74,10 +91,11 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   if (inst.lodAndFlags.z < 0.5) { return; }
   let maxS = max(inst.yawAndScale.y, max(inst.yawAndScale.z, inst.yawAndScale.w));
   let radius = max(0.2, inst.posAndRadius.w * maxS);
-  let d = length(inst.posAndRadius.xyz - uCull.camPosAndMaxDist.xyz);
+  let boundCenter = inst.posAndRadius.xyz + vec3<f32>(0.0, radius * 0.5, 0.0);
+  let d = length(boundCenter - uCull.camPosAndMaxDist.xyz);
   if (d - radius > uCull.camPosAndMaxDist.w) { return; }
-  if (sphereOutsideFrustum(inst.posAndRadius.xyz, radius)) { return; }
-  if (isOccludedByHiZ(inst.posAndRadius.xyz, radius)) { return; }
+  if (sphereOutsideFrustum(boundCenter, radius)) { return; }
+  if (isOccludedByHiZ(boundCenter, radius)) { return; }
   var tier : u32 = 0u;
   if (d >= inst.lodAndFlags.y) { tier = 2u; }
   else if (d >= inst.lodAndFlags.x) { tier = 1u; }

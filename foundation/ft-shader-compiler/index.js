@@ -13,3 +13,23 @@ export {
   transpileSchemaToGlsl300Builtin,
   createFtShaderCompiler,
 } from './FtShaderCompiler.js';
+
+export {
+  compileWebGpuModuleWithDiagnostics,
+  buildCompactShaderDiff,
+  createFtLiveShaderRegistry,
+} from './FtLiveShaderRegistry.js';
+
+export * as shaderLibrary from './shader-library/index.js';
+export {
+  SHADER_LIBRARY_MODULES,
+  SHADER_PLATFORM_PROFILES,
+  resolveShaderPlatformProfile,
+  resolveShaderLibraryModule,
+  expandShaderLibraryIncludes,
+} from './shader-library/index.js';
+export {
+  SHADER_LIBRARY_AUDIT_SCHEMA,
+  WGSL_SHADER_LIBRARY_INTEGRATION_FRAG,
+  GLSL300_SHADER_LIBRARY_INTEGRATION_FRAG,
+} from './shader-library/ShaderLibraryAuditFixture.js';

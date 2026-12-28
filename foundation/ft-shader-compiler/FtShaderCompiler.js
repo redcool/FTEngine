@@ -6,13 +6,18 @@
 
 import { FT_SHADER_STAGES, FT_SHADER_TARGETS, defineFtShaderSchema, validateFtShaderSchema } from './FtShaderSchema.js';
 import { buildFtPbrCoreWgsl } from '../pbr-core/FtPbrCoreMath.js';
+import {
+  resolveShaderLibraryModule,
+  expandShaderLibraryIncludes,
+  resolveShaderPlatformProfile,
+} from './shader-library/index.js';
 
 const BUILTIN_WGSL_INCLUDES = Object.freeze({
   ft_pbr_core: () => buildFtPbrCoreWgsl(),
 });
 
 /** 将 FT Shader Schema 确定性编译为标准 WGSL 源码（可直接喂给 WebGPU device.createShaderModule 与 Rust Naga）。 */
-export function compileSchemaToWgsl(rawSchema, { extraIncludes = null } = {}) {
+export function compileSchemaToWgsl(rawSchema, { extraIncludes = null, platformProfile = null } = {}) {
   const schema = rawSchema?.schemaVersion ? rawSchema : defineFtShaderSchema(rawSchema);
   const check = validateFtShaderSchema(schema);
   if (!check.valid) {
@@ -36,10 +41,13 @@ export function compileSchemaToWgsl(rawSchema, { extraIncludes = null } = {}) {
     lines.push(`@group(${sp.group}) @binding(${sp.binding}) var ${sp.name} : ${sp.type};`);
   }
 
-  for (const incName of schema.includes) {
+  const resolvedProfile = resolveShaderPlatformProfile('wgsl', platformProfile);
+  for (const incName of expandShaderLibraryIncludes(schema.includes)) {
     const custom = extraIncludes?.[incName];
+    const libCode = resolveShaderLibraryModule(incName, { target: 'wgsl', platformProfile: resolvedProfile });
     const fn = typeof custom === 'function' ? custom : BUILTIN_WGSL_INCLUDES[incName];
     if (typeof custom === 'string') lines.push(custom);
+    else if (typeof libCode === 'string') lines.push(libCode);
     else if (typeof fn === 'function') lines.push(fn());
   }
   if (schema.helpersWgsl.trim()) lines.push(schema.helpersWgsl.trim());
@@ -139,11 +147,12 @@ function wgslExprToGlsl(code) {
 }
 
 /** 零依赖内置 WGSL -> GLSL 300 es 降级转译器（当本机无 Rust Naga 二进制时用于 WebGL2 / 浏览器端即时产出）。 */
-export function transpileSchemaToGlsl300Builtin(schema, { extraIncludes = null } = {}) {
+export function transpileSchemaToGlsl300Builtin(schema, { extraIncludes = null, platformProfile = null } = {}) {
   const s = schema?.schemaVersion ? schema : defineFtShaderSchema(schema);
   if (s.stage === FT_SHADER_STAGES.COMPUTE) {
     throw new Error('GLSL 300 es (WebGL2) does not support compute shaders');
   }
+  const resolvedProfile = resolveShaderPlatformProfile('glsl300', platformProfile);
   const lines = [
     '#version 300 es',
     'precision highp float;',
@@ -169,8 +178,11 @@ export function transpileSchemaToGlsl300Builtin(schema, { extraIncludes = null }
     const prefix = s.stage === FT_SHADER_STAGES.FRAGMENT ? `layout(location = ${out.location}) out` : 'out';
     lines.push(`${prefix} ${wgslTypeToGlsl(out.type)} ftOut_${out.name};`);
   }
-  for (const incName of s.includes) {
-    if (incName === 'ft_pbr_core' && typeof extraIncludes?.ft_pbr_core_glsl === 'string') {
+  for (const incName of expandShaderLibraryIncludes(s.includes)) {
+    const libCode = resolveShaderLibraryModule(incName, { target: 'glsl300', platformProfile: resolvedProfile });
+    if (typeof libCode === 'string') {
+      lines.push(libCode);
+    } else if (incName === 'ft_pbr_core' && typeof extraIncludes?.ft_pbr_core_glsl === 'string') {
       lines.push(extraIncludes.ft_pbr_core_glsl);
     }
   }
@@ -188,9 +200,14 @@ export function transpileSchemaToGlsl300Builtin(schema, { extraIncludes = null }
 export function createFtShaderCompiler({ nagaInvoker = null, extraIncludes = null } = {}) {
   const cache = new Map();
 
-  function compile(rawSchema, { targets = [FT_SHADER_TARGETS.WGSL, FT_SHADER_TARGETS.GLSL300], preferNaga = true } = {}) {
-    const { wgsl, schema, validation } = compileSchemaToWgsl(rawSchema, { extraIncludes });
-    const cacheKey = `${schema.name}|${targets.join(',')}|${preferNaga ? 'n' : 'b'}|${wgsl.length}`;
+  function compile(rawSchema, {
+    targets = [FT_SHADER_TARGETS.WGSL, FT_SHADER_TARGETS.GLSL300],
+    preferNaga = true,
+    platformProfile = null,
+  } = {}) {
+    const { wgsl, schema, validation } = compileSchemaToWgsl(rawSchema, { extraIncludes, platformProfile });
+    const profTag = platformProfile ? JSON.stringify(platformProfile) : 'default';
+    const cacheKey = `${schema.name}|${targets.join(',')}|${preferNaga ? 'n' : 'b'}|${profTag}|${wgsl.length}`;
     if (cache.has(cacheKey)) return cache.get(cacheKey);
 
     const outputs = {};
@@ -213,7 +230,7 @@ export function createFtShaderCompiler({ nagaInvoker = null, extraIncludes = nul
         if (res?.error) diagnostics.push(`naga(${target}) fallback: ${res.error}`);
       }
       if (target === FT_SHADER_TARGETS.GLSL300) {
-        outputs.glsl300 = transpileSchemaToGlsl300Builtin(schema, { extraIncludes });
+        outputs.glsl300 = transpileSchemaToGlsl300Builtin(schema, { extraIncludes, platformProfile });
         backends.glsl300 = 'builtin_js';
       } else {
         diagnostics.push(`target "${target}" requires Rust Naga backend (nagaInvoker not configured)`);
@@ -227,7 +244,7 @@ export function createFtShaderCompiler({ nagaInvoker = null, extraIncludes = nul
 
   return {
     compile,
-    compileToWgsl: (s) => compileSchemaToWgsl(s, { extraIncludes }),
+    compileToWgsl: (s, opts = {}) => compileSchemaToWgsl(s, { extraIncludes, ...opts }),
     clearCache: () => cache.clear(),
     get cacheSize() { return cache.size; },
   };

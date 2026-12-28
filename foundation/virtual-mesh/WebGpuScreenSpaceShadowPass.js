@@ -152,9 +152,11 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   let fragXy = vec2<f32>(f32(fc.x) + 0.5, f32(fc.y) + 0.5);
   let uv = fragXy / fullRes;
   let wp = ssReconstructWp(uv, dC);
-  let viewVec = uS.camPosAndPcf.xyz - wp;
-  let viewDist = max(length(viewVec), 0.001);
-  let V = viewVec / viewDist;
+  // 投影无关真视线方向（同时精确支持透视与负近面正交投影，杜绝正交相机下法线反相导致的阴影破面与自遮挡闪烁）
+  let rayNear = ssReconstructWp(uv, min(1.0, dC + 0.02));
+  let rayFar = ssReconstructWp(uv, max(0.0, dC - 0.02));
+  let rayDelta = rayNear - rayFar;
+  let V = select(normalize(uS.camPosAndPcf.xyz - wp), normalize(rayDelta), length(rayDelta) > 1e-5);
 
   // 最小深度差分估几何法线（防跨物体边缘法线飞边）
   let dR = ssLoadDepth(fc + vec2<i32>(stepI, 0));

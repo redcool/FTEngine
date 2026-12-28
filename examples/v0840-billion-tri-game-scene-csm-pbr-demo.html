@@ -605,6 +605,7 @@
       winMinMs = Infinity; winMaxMs = 0; winSumMs = 0;
     }
 
+    window.__ftManagesOwnUncappedLoop = true;
     function pumpOffscreenUncapped() {
       if (!usingWebGpu || !webgpuRenderer || vsyncOn) return;
       while (true) {

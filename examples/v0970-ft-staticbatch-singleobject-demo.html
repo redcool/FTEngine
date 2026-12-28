@@ -103,7 +103,7 @@
     </div>
 
     <div class="note">
-      操作：左/右键拖拽=原地转向 · Alt+左键=绕焦点环绕 · 中键=平移 · WASD/EQ 自由穿模飞行 · F 键平滑聚焦英雄中心。
+      统一 Unity+UE5 操控：Alt+左键环绕 · Alt+右键缩放 · 中键平移 · 右键+WASD/EQ 飞行 · F 键聚焦（默认通用无锁帧调度器破除 60/160Hz 锁）。
     </div>
   </div>
 
@@ -112,7 +112,7 @@
     import { createFtStaticBatchChunkMerger } from '@ft/common/ft-instance/index.js';
     import { mountCsmShadowsToThree } from '../rendering/shadows/ThreeCsmShadowMounter.js';
     import { createFlyCameraController } from '../world/camera/FlyCameraController.js';
-    import { createOneSecondFpsMeter } from '../profiler/OneSecondFpsMeter.js';
+    import { createFtUncappedFrameLoop, FT_LOOP_MODES } from '../foundation/render-pipeline/index.js';
     import { runPsoMicroDrawWarmup, createProgramRecompileGuard } from '../rendering/pipeline/PsoPrewarmRegistry.js';
     import { createFtGizmoToolbarWidget } from '../editor/FtGizmoToolbarWidget.js';
 
@@ -394,49 +394,39 @@
     });
     syncUi();
 
-    const fpsMeter = createOneSecondFpsMeter();
     let simT = 0;
-    let lastTs = performance.now();
-    let lastHudTs = 0;
 
-    function tick(now = performance.now()) {
-      const dt = Math.min(0.05, Math.max(0.0001, (now - lastTs) * 0.001));
-      lastTs = now;
-      simT += dt;
-
-      // 多帧按 2ms 预算静默合批剩余 64m 区块（0 掉帧卡顿）
-      flushStaticBatchBudget(1, 2.0);
-
-      if (singleAnimOn) {
-        for (const h of heroEntities) {
-          h.core.rotation.y = simT * 0.95 + h.phase;
-          h.core.position.y = 2.4 + Math.sin(simT * 2.1 + h.phase) * 0.28;
-          h.ring.rotation.x = simT * 0.7 + h.phase;
-          h.ring.rotation.z = Math.cos(simT * 0.55 + h.phase) * 0.65;
+    const frameLoop = createFtUncappedFrameLoop({
+      mode: FT_LOOP_MODES.CHANNEL_UNCAPPED,
+      uncapped: params.get('vsync') !== '1',
+      onRenderFrame: (dt) => {
+        simT += dt;
+        flushStaticBatchBudget(1, 2.0);
+        if (singleAnimOn) {
+          for (const h of heroEntities) {
+            h.core.rotation.y = simT * 0.95 + h.phase;
+            h.core.position.y = 2.4 + Math.sin(simT * 2.1 + h.phase) * 0.28;
+            h.ring.rotation.x = simT * 0.7 + h.phase;
+            h.ring.rotation.z = Math.cos(simT * 0.55 + h.phase) * 0.65;
+          }
         }
-      }
-
-      flyCam.update(dt, camera);
-      csmRig.update(camera);
-      renderer.render(scene, camera);
-
-      const rep = fpsMeter.tick(now);
-      const fpsSnap = rep || fpsMeter.lastReport;
-      if (now - lastHudTs > 180) {
-        lastHudTs = now;
+        flyCam.update(dt, camera);
+        csmRig.update(camera);
+        renderer.render(scene, camera);
+      },
+      onStats1s: (rep) => {
         const dc = renderer.info.render.calls;
         const tris = renderer.info.render.triangles;
         const guard = recompileGuard.checkStability('frame');
-        $('st-fps').textContent = fpsSnap.ready ? `${fpsSnap.fps.toFixed(1)} FPS · ${fpsSnap.frameAvgMs.toFixed(2)}ms` : '测量中…';
+        $('st-fps').textContent = `${rep.fps.toFixed(1)} FPS · ${rep.frameMs.toFixed(2)}ms (无锁)`;
         $('st-dc').textContent = `${dc} DC · ${(tris / 1000).toFixed(1)}K 面`;
         $('st-sb').textContent = useStaticBatch
           ? `${propSpecs.length}物→${batchedGroup.children.length}块 (${totalMergeMs.toFixed(1)}ms)`
           : `关闭 (${propSpecs.length} 独立 DC)`;
         $('st-so').textContent = `${heroEntities.length} 英雄 · ${singleGroup.visible ? `${heroEntities.length * 3 + 1} DC` : '已隐藏'}`;
         $('st-pso').textContent = `${psoWarmup.elapsedMs.toFixed(1)}ms · ΔProg=${guard.recompileDelta}`;
-      }
-      requestAnimationFrame(tick);
-    }
+      },
+    });
 
     window.__V0970_STATIC_SINGLE__ = {
       setStaticBatch: (v) => { useStaticBatch = Boolean(v); syncUi(); },
@@ -452,7 +442,7 @@
         deltaPrograms: recompileGuard.getStats().recompileDelta,
       }),
     };
-    requestAnimationFrame(tick);
+    frameLoop.start();
   </script>
 </body>
 </html>

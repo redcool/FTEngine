@@ -73,7 +73,9 @@ export function parseLayoutPresetFromUrl(searchOrHref = '') {
     const val = (params.get('layout') || params.get('ftLayout') || '').trim().toLowerCase();
     if (val === EDITOR_LAYOUT_PRESETS.AGENT) return EDITOR_LAYOUT_PRESETS.AGENT;
     if (val === EDITOR_LAYOUT_PRESETS.HUMAN) return EDITOR_LAYOUT_PRESETS.HUMAN;
-  } catch {}
+  } catch (err) {
+    console.debug?.('[EditorLayoutManager] parseLayoutPresetFromUrl:', err?.message || err);
+  }
   return null;
 }
 

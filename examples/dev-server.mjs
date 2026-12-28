@@ -2,6 +2,7 @@
 // 支持只读挂载同级 ../SharedAssets（/shared-assets/*）与 --no-commercial 干净降级验收模式。
 
 import http from 'node:http';
+import { readdirSync } from 'node:fs';
 import { access, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,9 +42,12 @@ const examplesDirectory = path.resolve(engineRootDirectory, 'examples');
 const sharedAssetsDirectory = path.resolve(engineRootDirectory, '../SharedAssets');
 const commonToolsDirectory = path.resolve(engineRootDirectory, '../FTCommonTools');
 const foundationDirectory = path.resolve(engineRootDirectory, 'foundation');
+// 自动扫描 FTEngine/foundation/* 全部子目录：浏览器经 /@ft-common/<mod>/* 加载时，
+// 模块内部相对跳转至兄弟基础库（如 ../pbr-core、../config-system、../render-pipeline）同样自动命中真源，永不因新增基础核而漏配 404。
 const FOUNDATION_REDIRECT_MOUNTS = Object.fromEntries(
-  ['anim-texture', 'audio-mixer', 'compute-shader', 'core-math', 'data-memory', 'ft-instance', 'gpu-hiz', 'input-actions', 'net-sync', 'physics-core', 'procedural-audio', 'scene-graph', 'spatial-index', 'virtual-mesh', 'worker-job-system', 'world-streaming']
-    .map((m) => [`/@ft-common/${m}`, path.join(foundationDirectory, m)])
+  readdirSync(foundationDirectory, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => [`/@ft-common/${entry.name}`, path.join(foundationDirectory, entry.name)])
 );
 const virtualMounts = normalizeVirtualMounts(
   {
@@ -251,7 +255,18 @@ const server = http.createServer(async (request, response) => {
     const extension = path.extname(resolvedPath).toLowerCase();
     if (extension === '.html' && injectedImportMap) {
       const rawHtml = await readFile(resolvedPath, 'utf8');
-      const mergedHtml = injectOrMergeImportMapIntoHtml(rawHtml, injectedImportMap);
+      let mergedHtml = injectOrMergeImportMapIntoHtml(rawHtml, injectedImportMap);
+      // 统一为所有示例 HTML 显式挂载无锁帧桥接器（默认尊重 VSync defaultUncapped=false，仅 ?uncapped=1 或 Alt+U 开启无锁；L0 模块本身零导入副作用）
+      if (
+        decodedPathname.startsWith('/examples/') &&
+        !mergedHtml.includes('FtUncappedRafBridge.js') &&
+        mergedHtml.includes('</head>')
+      ) {
+        mergedHtml = mergedHtml.replace(
+          '</head>',
+          `  <script type="module">import { installFtUncappedRafBridge } from '/@ft-engine/foundation/render-pipeline/FtUncappedRafBridge.js'; installFtUncappedRafBridge(window, { defaultUncapped: false });</script>\n</head>`
+        );
+      }
       response.writeHead(200, {
         'Content-Type': MIME_TYPE_BY_EXTENSION['.html'],
         'Cache-Control': 'no-store',

@@ -4,7 +4,7 @@ title FTEngine 全景展示台与 100K 压测 [解除 60Hz VSync 锁 · 真上�
 cd /d "%~dp0"
 
 set "PORT=4181"
-set "TARGET_URL=http://127.0.0.1:%PORT%/examples/showcase.html?feature=bench-100k-3mode"
+set "TARGET_URL=http://127.0.0.1:%PORT%/examples/showcase.html?feature=bench-100k-3mode&uncapped=1"
 set "ISOLATED_PROFILE=%TEMP%\ftengine-uncapped-%RANDOM%%RANDOM%"
 
 where node >nul 2>nul

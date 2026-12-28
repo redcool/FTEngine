@@ -113,8 +113,8 @@
       </div>
 
       <div class="note">
-        飞控操作：鼠标左/右键拖拽原地本地转向 · WASD 沿视线穿模飞行 · EQ 升降 · Shift 加速 / Alt 微速 · 滚轮推进。<br>
-        架构验证：全部 5 类内容由 <b>CDLOD + VDM + AnimTexture + 3D Mesh VFX + 64m 多帧 StaticBatch</b> 协同渲染，总 DrawCall 稳定在 <b>6~12 次</b>！
+        统一 Unity+UE5 操控：Alt+左键环绕 · Alt+右键缩放 · 中键平移 · 右键+WASD/QE 穿模飞行 · Shift 加速 · 滚轮推进。<br>
+        架构验证：全部 5 类内容由 <b>CDLOD + VDM + AnimTexture + 3D Mesh VFX + 64m 多帧 StaticBatch</b> 协同渲染，总 DrawCall 稳定在 <b>6~12 次</b>（默认通用无锁帧调度器破除 60/160Hz 锁）！
       </div>
     </div>
   </div>
@@ -130,7 +130,7 @@
       createWebGl2VdmNatureInstancer,
     } from '../rendering/terrain/ThreeCdlodTerrainAndVdmRenderer.js';
     import { createFlyCameraController } from '../world/camera/FlyCameraController.js';
-    import { createOneSecondFpsMeter } from '../profiler/OneSecondFpsMeter.js';
+    import { createFtUncappedFrameLoop, FT_LOOP_MODES } from '../foundation/render-pipeline/index.js';
     import { runPsoMicroDrawWarmup, createProgramRecompileGuard } from '../rendering/pipeline/PsoPrewarmRegistry.js';
 
     const $ = (id) => document.getElementById(id);
@@ -611,88 +611,85 @@
 
     buildPresetScene(curPreset);
 
-    const fpsMeter = createOneSecondFpsMeter({ windowMs: 1000 });
     const vpScratch = new THREE.Matrix4();
-    let prevT = performance.now();
     let simTime = 0;
     let latestSnap = { fps: 0, drawCalls: 0, triangles: 0, terrainPatches: 0, vdmVisible: 0, atVisible: 0, vfxCount: 0, staticChunks: 0, psoWarmupMs: 0, recompileDelta: 0 };
+    let lastTStats = { patchCount: 0, triCount: 0 }, lastVStats = { visibleCount: 0, totalCount: 0, triCount: 0 }, lastAtVis = 0, lastStVis = 0, lastStTotal = 0;
 
-    function loop(now) {
-      const dt = Math.min(0.05, Math.max(0.0001, (now - prevT) * 0.001));
-      prevT = now;
-      simTime += dt;
-      flyCam.update(dt, camera);
-      camera.updateMatrixWorld();
-      vpScratch.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const frameLoop = createFtUncappedFrameLoop({
+      mode: FT_LOOP_MODES.CHANNEL_UNCAPPED,
+      uncapped: params.get('vsync') !== '1',
+      onRenderFrame: (dt) => {
+        simTime += dt;
+        flyCam.update(dt, camera);
+        camera.updateMatrixWorld();
+        vpScratch.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
 
-      const tStats = showTerrain ? terrain.update(camera) : { patchCount: 0, triCount: 0 };
-      const vStats = (showVdm && vdmInstancer) ? vdmInstancer.update(camera) : { visibleCount: 0, totalCount: 0, triCount: 0 };
+        lastTStats = showTerrain ? terrain.update(camera) : { patchCount: 0, triCount: 0 };
+        lastVStats = (showVdm && vdmInstancer) ? vdmInstancer.update(camera) : { visibleCount: 0, totalCount: 0, triCount: 0 };
 
-      // AT 骨骼角色群：FtInstanceBatchKernel 零 GC 视锥裁剪 + 紧致打包进 GPU 实例缓冲
-      let atVis = 0;
-      if (showAt && atKernel && atMesh) {
-        atUniforms.uTime.value = simTime;
-        const c = atKernel.cull(vpScratch.elements, camera.position.x, camera.position.y, camera.position.z, { enableFrustum: true, singleBucket: true });
-        atVis = c.lodCounts[0];
-        const list = c.lodLists[0];
-        for (let i = 0; i < atVis; i += 1) {
-          const src = list[i] * 4, dst = i * 4;
-          atPosYawBuf[dst] = atSrcPosYaw[src]; atPosYawBuf[dst + 1] = atSrcPosYaw[src + 1]; atPosYawBuf[dst + 2] = atSrcPosYaw[src + 2]; atPosYawBuf[dst + 3] = atSrcPosYaw[src + 3];
-          atMetaBuf[dst] = atSrcMeta[src]; atMetaBuf[dst + 1] = atSrcMeta[src + 1]; atMetaBuf[dst + 2] = atSrcMeta[src + 2]; atMetaBuf[dst + 3] = atSrcMeta[src + 3];
+        let atVis = 0;
+        if (showAt && atKernel && atMesh) {
+          atUniforms.uTime.value = simTime;
+          const c = atKernel.cull(vpScratch.elements, camera.position.x, camera.position.y, camera.position.z, { enableFrustum: true, singleBucket: true });
+          atVis = c.lodCounts[0];
+          const list = c.lodLists[0];
+          for (let i = 0; i < atVis; i += 1) {
+            const src = list[i] * 4, dst = i * 4;
+            atPosYawBuf[dst] = atSrcPosYaw[src]; atPosYawBuf[dst + 1] = atSrcPosYaw[src + 1]; atPosYawBuf[dst + 2] = atSrcPosYaw[src + 2]; atPosYawBuf[dst + 3] = atSrcPosYaw[src + 3];
+            atMetaBuf[dst] = atSrcMeta[src]; atMetaBuf[dst + 1] = atSrcMeta[src + 1]; atMetaBuf[dst + 2] = atSrcMeta[src + 2]; atMetaBuf[dst + 3] = atSrcMeta[src + 3];
+          }
+          atMesh.geometry.instanceCount = atVis;
+          if (atVis > 0) { atPosYawAttr.needsUpdate = true; atMetaAttr.needsUpdate = true; }
         }
-        atMesh.geometry.instanceCount = atVis;
-        if (atVis > 0) { atPosYawAttr.needsUpdate = true; atMetaAttr.needsUpdate = true; }
-      }
+        lastAtVis = atVis;
 
-      if (showVfx) vfxUniforms.uTime.value = simTime;
+        if (showVfx) vfxUniforms.uTime.value = simTime;
 
-      // FT-StaticBatch 多帧分片静默合批（每帧最多合 3 块 / 2ms）+ 块级视锥剔除
-      let stVis = 0, stTotal = 0;
-      if (staticMerger && staticGroup) {
-        const built = staticMerger.stepMergeBudget({ maxChunksPerFrame: 3, maxBudgetMs: 2.0 });
-        for (let i = 0; i < built.length; i += 1) {
-          const ch = built[i];
-          const g = new THREE.BufferGeometry();
-          g.setAttribute('position', new THREE.BufferAttribute(ch.positions, 3));
-          g.setAttribute('normal', new THREE.BufferAttribute(ch.normals, 3));
-          g.setAttribute('uv', new THREE.BufferAttribute(ch.uvs, 2));
-          g.setIndex(new THREE.BufferAttribute(ch.indices, 1));
-          const m = new THREE.Mesh(g, staticMat);
-          m.frustumCulled = false;
-          staticGroup.add(m);
-          staticChunkMeshes.set(ch.key, m);
+        let stVis = 0, stTotal = 0;
+        if (staticMerger && staticGroup) {
+          const built = staticMerger.stepMergeBudget({ maxChunksPerFrame: 3, maxBudgetMs: 2.0 });
+          for (let i = 0; i < built.length; i += 1) {
+            const ch = built[i];
+            const g = new THREE.BufferGeometry();
+            g.setAttribute('position', new THREE.BufferAttribute(ch.positions, 3));
+            g.setAttribute('normal', new THREE.BufferAttribute(ch.normals, 3));
+            g.setAttribute('uv', new THREE.BufferAttribute(ch.uvs, 2));
+            g.setIndex(new THREE.BufferAttribute(ch.indices, 1));
+            const m = new THREE.Mesh(g, staticMat);
+            m.frustumCulled = false;
+            staticGroup.add(m);
+            staticChunkMeshes.set(ch.key, m);
+          }
+          const cs = staticMerger.cullMergedChunks(vpScratch.elements, camera.position.x, camera.position.y, camera.position.z);
+          stVis = cs.visibleChunks; stTotal = cs.totalChunks;
+          for (const ch of staticMerger.getMergedChunks()) {
+            const m = staticChunkMeshes.get(ch.key);
+            if (m) m.visible = ch.visible;
+          }
         }
-        const cs = staticMerger.cullMergedChunks(vpScratch.elements, camera.position.x, camera.position.y, camera.position.z);
-        stVis = cs.visibleChunks; stTotal = cs.totalChunks;
-        for (const ch of staticMerger.getMergedChunks()) {
-          const m = staticChunkMeshes.get(ch.key);
-          if (m) m.visible = ch.visible;
-        }
-      }
-
-      renderer.render(scene, camera);
-      const rep = fpsMeter.tick(now, 0);
-      if (rep) {
+        lastStVis = stVis; lastStTotal = stTotal;
+        renderer.render(scene, camera);
+      },
+      onStats1s: (rep) => {
         const dc = renderer.info.render.calls;
         const tris = renderer.info.render.triangles;
         const guard = recompileGuard.checkStability('runtime');
-        const avgMs = rep.frameMs?.avg ?? (rep.fps > 0 ? 1000 / rep.fps : 0);
         latestSnap = {
-          preset: curPreset, fps: rep.fps, frameMs: Number(avgMs.toFixed(2)), drawCalls: dc, triangles: tris,
-          terrainPatches: tStats.patchCount, vdmVisible: vStats.visibleCount, atVisible: atVis,
+          preset: curPreset, fps: rep.fps, frameMs: rep.frameMs, drawCalls: dc, triangles: tris,
+          terrainPatches: lastTStats.patchCount, vdmVisible: lastVStats.visibleCount, atVisible: lastAtVis,
           vfxCount: showVfx ? (vfxMesh?.geometry?.instanceCount || 0) : 0,
-          staticChunks: stVis, staticTotalChunks: stTotal, psoWarmupMs, recompileDelta: guard.recompileDelta,
+          staticChunks: lastStVis, staticTotalChunks: lastStTotal, psoWarmupMs, recompileDelta: guard.recompileDelta,
         };
-        $('st-fps').textContent = `${rep.fps.toFixed(1)} FPS · ${avgMs.toFixed(2)}ms`;
+        $('st-fps').textContent = `${rep.fps.toFixed(1)} FPS · ${rep.frameMs.toFixed(2)}ms (无锁)`;
         $('st-dc').textContent = `DC: ${dc} · ${(tris / 1000).toFixed(1)}K tris`;
-        $('st-terrain').textContent = `${tStats.patchCount} 块 · ${(tStats.triCount / 1000).toFixed(1)}K 面`;
-        $('st-vdm').textContent = `${vStats.visibleCount}/${vStats.totalCount} 实例`;
-        $('st-at').textContent = `${atVis}/${atKernel?.count || 0} 活角色`;
-        $('st-vfx').textContent = `VFX:${latestSnap.vfxCount} 静块:${stVis}/${stTotal} PSO:${psoWarmupMs}ms (重编+${guard.recompileDelta})`;
-      }
-      requestAnimationFrame(loop);
-    }
-    requestAnimationFrame(loop);
+        $('st-terrain').textContent = `${lastTStats.patchCount} 块 · ${(lastTStats.triCount / 1000).toFixed(1)}K 面`;
+        $('st-vdm').textContent = `${lastVStats.visibleCount}/${lastVStats.totalCount} 实例`;
+        $('st-at').textContent = `${lastAtVis}/${atKernel?.count || 0} 活角色`;
+        $('st-vfx').textContent = `VFX:${latestSnap.vfxCount} 静块:${lastStVis}/${lastStTotal} PSO:${psoWarmupMs}ms (重编+${guard.recompileDelta})`;
+      },
+    });
+    frameLoop.start();
 
     window.__FT_INSTANCE_SHOWCASE_API__ = {
       setPreset(k) { curPreset = k; $('sel-preset').value = k; buildPresetScene(k); },

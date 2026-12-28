@@ -8,6 +8,7 @@ import { WGSL_VM_DEBUG_PALETTES, WGSL_VM_SKINNING_HELPER } from './VmWgslCommon.
 import { WGSL_VM_PCSS_SHADOW_HELPER } from './WebGpuCsmMinMipPass.js';
 import { WGSL_VM_SAMPLE_SCREEN_SPACE_SHADOW_HELPER } from './WebGpuScreenSpaceShadowPass.js';
 import { getVmTileCsmFallbackWgsl, WGSL_VM_TILE_PBR1_HELPERS } from './VirtualMeshTileResolveHelpersWgsl.js';
+import { compileWebGpuModuleWithDiagnostics } from '../ft-shader-compiler/FtLiveShaderRegistry.js';
 
 export const VIRTUAL_MESH_MATERIAL_ID_COLORS = Object.freeze([
   '#3b82f6', '#f59e0b', '#10b981', '#ef4444', '#a855f7', '#f97316', '#06b6d4', '#ec4899',
@@ -244,13 +245,17 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
   }
   workgroupBarrier();
   if (!inScreen) { return; }
+  let isOrthoCam = uRes.envReflGround.w > 0.5;
+  let camFwdRaw = vec3<f32>(uRes.envSkyZenith.w, uRes.envSkyHorizon.w, uRes.envGroundAlbedo.w);
+  let camFwdW = select(vec3<f32>(0.0, 0.0, -1.0), normalize(camFwdRaw), length(camFwdRaw) > 1e-4);
   if (vis == 0xffffffffu) {
     let ndcBg = vec2<f32>(screenUv.x * 2.0 - 1.0, 1.0 - screenUv.y * 2.0);
     let r0 = vec3<f32>(uRes.viewProj[0].x, uRes.viewProj[1].x, uRes.viewProj[2].x);
     let r1 = vec3<f32>(uRes.viewProj[0].y, uRes.viewProj[1].y, uRes.viewProj[2].y);
     let r3 = vec3<f32>(uRes.viewProj[0].w, uRes.viewProj[1].w, uRes.viewProj[2].w);
     let rayRaw = cross(r0 - ndcBg.x * r3, r1 - ndcBg.y * r3);
-    let rayDir = normalize(select(-rayRaw, rayRaw, dot(rayRaw, r3) > 0.0));
+    let perspRay = normalize(select(-rayRaw, rayRaw, dot(rayRaw, r3) > 0.0));
+    let rayDir = select(perspRay, camFwdW, isOrthoCam);
     let horizonCol = uRes.envSkyHorizon.rgb;
     var bgCol = mix(horizonCol, uRes.envSkyZenith.rgb, pow(clamp(rayDir.y * 2.2, 0.0, 1.0), 0.72));
     if (rayDir.y < -0.0005 && uRes.camPosAndFog.y > 0.0) {
@@ -270,7 +275,11 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
   let dnqY = select(vec3<f32>(0.0), nQuadV - n, dot(nQuadV, nQuadV) > 0.5);
   let quadNormVar = dot(dnqX, dnqX) + dot(dnqY, dnqY);
 
-  let viewVec = uRes.camPosAndFog.xyz - wp; let viewDist = max(length(viewVec), 0.001); let V = viewVec / viewDist;
+  let viewVec = uRes.camPosAndFog.xyz - wp;
+  let radialDist = max(length(viewVec), 0.001);
+  // 正交模式下严格使用平行视线 -camForward 与沿视线平面深度，彻底根治贴近地面时掠射角 Fresnel 爆白假光源与球状雾失真！
+  let V = select(viewVec / radialDist, -camFwdW, isOrthoCam);
+  let viewDist = select(radialDist, max(0.001, dot(wp - uRes.camPosAndFog.xyz, camFwdW)), isOrthoCam);
   let ndl = max(dot(n, sunDir), 0.0);
   let aoDims = textureDimensions(ssAoContactTex);
   let aoCoord = vec2<i32>(min(i32(gid.x >> 1u), i32(max(1u, aoDims.x)) - 1), min(i32(gid.y >> 1u), i32(max(1u, aoDims.y)) - 1));
@@ -289,7 +298,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
   let albLin = pow(max(texAlbSrgb, vec3<f32>(0.0)), vec3<f32>(2.2));
   let tintLin = pow(max(mat.albedoAndRough.rgb, vec3<f32>(0.0)), vec3<f32>(2.2));
   let baseCol = mix(albLin * mix(vec3<f32>(1.0), tintLin * 1.38, 0.55) * vColLin, uRes.envDustColor.rgb, dustAmt);
-  let rough = clamp(mix(mat.albedoAndRough.a, texOrm.g, 0.52) + dustAmt * 0.16, 0.08, 0.96);
+  let rough = clamp(mat.albedoAndRough.a * mix(0.68, 1.24, texOrm.g) + dustAmt * 0.12 * mat.albedoAndRough.a, 0.03, 0.98);
   let metal = clamp(max(texOrm.b, mat.metalAndPattern.x * (0.65 + 0.35 * texOrm.r)) * (1.0 - dustAmt * 0.50), 0.0, 1.0);
   let ao = mix(1.0, clamp(texOrm.r, 0.25, 1.0), mat.metalAndPattern.y) * ssAoContact.r;
 
@@ -374,7 +383,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
   let emissive = mat.emissiveAndDetail.rgb * mat.metalAndPattern.z * texOrm.a;
   var color = directLight + ambient + emissive;
   color = mix(color, uRes.envFogColor.rgb, clamp(1.0 - exp(-viewDist * uRes.camPosAndFog.w), 0.0, 0.88));
-  textureStore(hdrOutTex, coord, vec4<f32>(color, 1.0));
+  textureStore(hdrOutTex, coord, vec4<f32>(color, rough));
 }
 `;
 
@@ -383,12 +392,12 @@ export function createWebGpuTileMaterialResolve({
   device, resolveUniformGpu, clusterMetaGpu, instanceGpu, visibleDrawsGpu, vertexPoolGpu, indexPoolGpu, pageTableGpu, materialGpu,
   csmArrayView, shadowCmpSampler, pbrTexArrays, boneTexView,
 }) {
-  const pipe = device.createComputePipeline({
+  let pipe = device.createComputePipeline({
     layout: 'auto',
     compute: { module: device.createShaderModule({ code: WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE }), entryPoint: 'main' },
   });
-  const bg0 = device.createBindGroup({
-    layout: pipe.getBindGroupLayout(0),
+  const makeBg0 = (p) => device.createBindGroup({
+    layout: p.getBindGroupLayout(0),
     entries: [
       { binding: 0, resource: { buffer: resolveUniformGpu } }, { binding: 1, resource: { buffer: clusterMetaGpu } },
       { binding: 2, resource: { buffer: instanceGpu } }, { binding: 3, resource: { buffer: visibleDrawsGpu } },
@@ -396,7 +405,19 @@ export function createWebGpuTileMaterialResolve({
       { binding: 6, resource: { buffer: pageTableGpu } }, { binding: 7, resource: { buffer: materialGpu } },
     ],
   });
+  let bg0 = makeBg0(pipe);
   let bg1 = null, lastKey = null, lastHw = null, lastSw = null, lastAo = null, lastLt = null, lastTl = null, lastMm = null, lastSs = null, disposed = false;
+
+  async function recompileShader(code) {
+    if (disposed) return { ok: false, compileMs: 0, diagnostics: [] };
+    const r = await compileWebGpuModuleWithDiagnostics(device, code);
+    if (!r.ok) return { ok: false, compileMs: r.compileMs, diagnostics: r.diagnostics };
+    try {
+      pipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: r.module, entryPoint: 'main' } });
+      bg0 = makeBg0(pipe); bg1 = null;
+      return { ok: true, compileMs: r.compileMs, diagnostics: r.diagnostics };
+    } catch (err) { return { ok: false, compileMs: r.compileMs, diagnostics: [{ type: 'error', lineNum: 1, linePos: 1, message: err?.message || String(err) }] }; }
+  }
 
   function encode(encoder, width, height, { hwVisView, swVisBuf, hdrStorageView, ssAoContactView, lightsTexView, tileLightView, csmMinMipView, ssShadowView }, tsFrame = null) {
     if (disposed || !hwVisView || !swVisBuf || !hdrStorageView || !ssAoContactView || !lightsTexView || !tileLightView || !csmMinMipView || !ssShadowView) return;
@@ -424,5 +445,5 @@ export function createWebGpuTileMaterialResolve({
     pass.end();
   }
 
-  return { encode, dispose: () => { disposed = true; } };
+  return { encode, recompileShader, getShaderSource: () => WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE, dispose: () => { disposed = true; } };
 }

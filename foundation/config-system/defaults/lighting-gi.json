@@ -10,7 +10,7 @@
   },
   "colorMipmap": {
     "emaAlpha": { "value": 0.08, "type": "number", "min": 0.01, "max": 1.0, "step": 0.01, "desc": "时域 EMA 平滑系数（越小转头越平顺，推荐 0.06~0.12）" },
-    "gain": { "value": 0.24, "type": "number", "min": 0.0, "max": 0.35, "step": 0.01, "desc": "上一帧高Mip动态色溢增益（硬上限 0.35 防止帧间正反馈发白）" },
+    "gain": { "value": 0.02, "type": "number", "min": 0.0, "max": 0.35, "step": 0.01, "desc": "上一帧高Mip动态色溢增益（默认 0.02，硬上限 0.35 防止帧间正反馈发白）" },
     "maxBounceLum": { "value": 1.8, "type": "number", "min": 0.25, "max": 4.0, "step": 0.1, "desc": "单帧反弹亮度钳制上限（防萤火虫闪烁）" },
     "aoModulation": { "value": 0.72, "type": "number", "min": 0.0, "max": 1.0, "step": 0.05, "desc": "GTAO 死角遮蔽调制强度" }
   },

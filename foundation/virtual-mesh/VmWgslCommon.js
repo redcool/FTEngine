@@ -51,7 +51,11 @@ export function packVmInstanceTrsInto(it, meshId, defaultMatId, outF32, outU32, 
   }
   const animRow = typeof it.animRow === 'number' && Number.isFinite(it.animRow) ? it.animRow : -1.0;
   const matId = it.materialId != null ? Math.max(0, Math.trunc(Number(it.materialId))) : defaultMatId;
-  const flags = (animRow >= 0 ? 1 : 0) | (it.alphaTest ? 2 : 0) | (it.windSway ? 4 : 0) | ((Number(it.flags) || 0) & ~7);
+  const rawFlags = Number(it.flags) || 0;
+  const baseFlags = (animRow >= 0 ? 1 : 0) | (it.alphaTest ? 2 : 0) | (it.windSway ? 4 : 0) | (rawFlags & ~7);
+  const flags = it.layer != null
+    ? ((baseFlags & ~(31 << 8)) | ((Math.max(0, Math.min(31, Math.trunc(Number(it.layer) || 0))) & 31) << 8))
+    : baseFlags;
   outF32[o] = px; outF32[o + 1] = py; outF32[o + 2] = pz; outF32[o + 3] = boundScale;
   outF32[o + 4] = qx; outF32[o + 5] = qy; outF32[o + 6] = qz; outF32[o + 7] = qw;
   outF32[o + 8] = sx; outF32[o + 9] = sy; outF32[o + 10] = sz; outF32[o + 11] = animRow;
@@ -67,6 +71,7 @@ struct VmCullUniforms {
   frustumPlanes : array<vec4<f32>, 6>,
   hiZParams : vec4<f32>,
   extraParams : vec4<f32>,
+  cullingMaskAndPad : vec4<u32>,
 };
 `;
 
@@ -135,6 +140,12 @@ export const WGSL_VM_MATH_AND_HIZ_FUNCS = /* wgsl */ `
 fn vmEvalProjErrPx(worldErr : f32, dist : f32, radius : f32, projScale : f32, nearPlane : f32) -> f32 {
   if (worldErr <= 0.0) { return 0.0; }
   if (worldErr >= 1.0e20) { return 1.0e30; }
+  return (worldErr * projScale) / max(nearPlane, dist - radius);
+}
+fn vmEvalProjErrPxEx(worldErr : f32, dist : f32, radius : f32, projScale : f32, nearPlane : f32, isOrtho : bool) -> f32 {
+  if (worldErr <= 0.0) { return 0.0; }
+  if (worldErr >= 1.0e20) { return 1.0e30; }
+  if (isOrtho) { return worldErr * projScale; }
   return (worldErr * projScale) / max(nearPlane, dist - radius);
 }
 fn vmTestSphereHiZOccluded(worldCenter : vec3<f32>, worldRadius : f32, vp : mat4x4<f32>, hiZTex : texture_2d<f32>, hiZParams : vec4<f32>) -> bool {

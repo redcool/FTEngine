@@ -163,7 +163,9 @@ export function simplifyGroupBoundaryLocked(inPos, inIdx, targetTris, inUvs = nu
       const dx = d === u || d === v ? nx : pos[d * 3], dy = d === u || d === v ? ny : pos[d * 3 + 1], dz = d === u || d === v ? nz : pos[d * 3 + 2];
       const e1x = bx - ax, e1y = by - ay, e1z = bz - az, e2x = dx - ax, e2y = dy - ay, e2z = dz - az;
       const cnx = e1y * e2z - e1z * e2y, cny = e1z * e2x - e1x * e2z, cnz = e1x * e2y - e1y * e2x, nl = Math.hypot(cnx, cny, cnz);
-      if (nl < 1e-6 || (cnx * faceNormals[o] + cny * faceNormals[o + 1] + cnz * faceNormals[o + 2]) / nl < 0.45) return true;
+      const e3x = dx - bx, e3y = dy - by, e3z = dz - bz;
+      const perimSq = e1x * e1x + e1y * e1y + e1z * e1z + e2x * e2x + e2y * e2y + e2z * e2z + e3x * e3x + e3y * e3y + e3z * e3z;
+      if (nl < Math.max(1e-6, perimSq * 0.0025) || (cnx * faceNormals[o] + cny * faceNormals[o + 1] + cnz * faceNormals[o + 2]) / nl < 0.45) return true;
       if (uv) {
         const ua = a === u || a === v ? nu : uv[a * 2], va = a === u || a === v ? nv : uv[a * 2 + 1];
         const ub = b === u || b === v ? nu : uv[b * 2], vb = b === u || b === v ? nv : uv[b * 2 + 1];

@@ -239,9 +239,9 @@ ${WGSL_COLOR_MIPMAP_GI_SAMPLE_HELPER}
 
 fn mipGiWorldPos(px : vec2<i32>, dims : vec2<f32>, rzDepth : f32) -> vec3<f32> {
   let uv = (vec2<f32>(px) + vec2<f32>(0.5)) / dims;
-  let clip = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 1.0 - rzDepth * 2.0, 1.0);
+  let clip = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, rzDepth, 1.0);
   let wp = uComp.invViewProj * clip;
-  return wp.xyz / max(abs(wp.w), 1e-5);
+  return wp.xyz / select(max(wp.w, 1e-6), min(wp.w, -1e-6), wp.w < 0.0);
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -251,11 +251,12 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   if (i32(gid.x) >= wI || i32(gid.y) >= hI) { return; }
 
   let px = vec2<i32>(i32(gid.x), i32(gid.y));
-  let baseCol = textureLoad(hdrSrcTex, px, 0).rgb;
+  let baseSample = textureLoad(hdrSrcTex, px, 0);
+  let baseCol = baseSample.rgb;
   let dC = textureLoad(mergedDepthTex, px, 0).r;
   let gain = uComp.dimsAndParams.z;
   if (dC <= 0.00001 || gain <= 0.001) {
-    textureStore(hdrDstOut, px, vec4<f32>(baseCol, 1.0));
+    textureStore(hdrDstOut, px, baseSample);
     return;
   }
 
@@ -272,7 +273,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   let rightCol = textureLoad(bandsTex, vec2<i32>(3, 0), 0).rgb;
   let centerCol = textureLoad(bandsTex, vec2<i32>(0, 1), 0).rgb;
   let bounce = ftEvalColorMipmapDiffuseGi(n, 0.85, topCol, botCol, leftCol, rightCol, centerCol, gain, uComp.dimsAndParams.w);
-  textureStore(hdrDstOut, px, vec4<f32>(baseCol + bounce, 1.0));
+  textureStore(hdrDstOut, px, vec4<f32>(baseCol + bounce, baseSample.a));
 }
 `;
 
@@ -347,7 +348,11 @@ export function createWebGpuColorMipmapGiPass({
     const p1 = encoder.beginComputePass(tsFrame ? { timestampWrites: tsFrame.passWrites('color_mip_gi') } : undefined);
     p1.setPipeline(downPipe); p1.setBindGroup(0, bgDown); p1.dispatchWorkgroups(1, 1, 1); p1.end();
 
-    uComp.set(invVp16, 0);
+    for (let i = 0; i < 8; i += 1) uComp[i] = invVp16[i];
+    for (let r = 0; r < 4; r += 1) {
+      uComp[8 + r] = -2.0 * invVp16[8 + r];
+      uComp[12 + r] = invVp16[8 + r] + invVp16[12 + r];
+    }
     uComp[16] = width; uComp[17] = height; uComp[18] = curGain; uComp[19] = curMaxLum;
     device.queue.writeBuffer(compUni, 0, uComp);
     const bgComp = device.createBindGroup({

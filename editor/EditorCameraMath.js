@@ -13,6 +13,7 @@ export const GIZMO_MODES = Object.freeze({
   TRANSLATE: 'translate',
   ROTATE: 'rotate',
   SCALE: 'scale',
+  UNIVERSAL: 'universal',
 });
 
 export const GIZMO_SPACES = Object.freeze({

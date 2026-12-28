@@ -414,7 +414,10 @@ export function extractLodMeshFromFtvm(ftvmBuffer, lodLevel = 0) {
     for (let t = 0; t < dec.indices.length; t += 1) indices[iOff + t] = dec.indices[t] + vOff;
     vOff += vc; iOff += dec.indices.length;
   }
-  return { positions, normals, uvs, clusterIds, indices, lodLevel: targetLod, clusterCount: decList.length, triCount: totalIdx / 3 };
+  return {
+    positions, normals, uvs, hasUv: Boolean(header.hasUv), attrFlags: header.attrFlags,
+    clusterIds, indices, lodLevel: targetLod, clusterCount: decList.length, triCount: totalIdx / 3,
+  };
 }
 
 /** 兼容多档手工输入打包为 .ftvm v2（推荐使用真 QEM Cluster DAG 烘焙器 buildVirtualMeshDagToFtvm 或 Rust Baker）。 */

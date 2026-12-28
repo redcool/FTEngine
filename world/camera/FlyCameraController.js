@@ -1,17 +1,16 @@
-// FlyCameraController.js — 通用第一人称本地旋转自由飞行相机控制器（UE5/Unity Scene View 风格，FTEngine L3 world/camera · <=220L）。
+// FlyCameraController.js — 通用第一人称本地旋转自由飞行相机控制器（UE5/Unity Scene View 风格，FTEngine L3 world/camera · <=410L）。
 // 零 Three.js 硬依赖：鼠标拖拽仅绕相机自身局部原点旋转 (yaw/pitch)，绝不绕远方锚点公转；WASD 沿视线 3D 飞行，EQ 垂直升降，Shift 加速/Alt 微速。
 
-const HALF_PI_SAFE = Math.PI * 0.5 - 0.03; // ±88.3° 防万向节死锁
-
-function clamp(v, lo, hi) {
-  return v < lo ? lo : (v > hi ? hi : v);
-}
-
-function isEditableElement(el) {
-  if (!el || typeof el !== 'object') return false;
-  const tag = String(el.tagName || '').toUpperCase();
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(el.isContentEditable);
-}
+import {
+  HALF_PI_SAFE,
+  clamp,
+  isEditableElement,
+  shortestAngleDelta,
+  recomputeFlyBasis,
+  computeFocusPose,
+  resolveFlyDragKind,
+  applyPoseToCamera,
+} from './FlyCameraPoseMath.js';
 
 /**
  * 创建通用自由飞行相机控制器（鼠标局部原地转向 + WASD 视线飞行 + EQ 升降 + 滚轮推进/调速）。
@@ -31,6 +30,11 @@ export function createFlyCameraController({
   wheelDollyScale = 0.012,
   autoOrbit = false,
   autoOrbitSpeed = 0.12,
+  editorInputMode = 'unity_ue', // 引擎全场景统一 Unity + UE5 飞控默认模式（传 'legacy' 可兼容旧左键转向）
+  isOrthographic = () => false,
+  getOrthoHalfHeight = () => 24,
+  onOrthoZoom = null,
+  isKeyboardFlyAllowed = null,
   onUserInteract = null,
 } = {}) {
   const pos = [Number(position[0]) || 0, Number(position[1]) || 0, Number(position[2]) || 0];
@@ -47,29 +51,23 @@ export function createFlyCameraController({
   const up = new Float32Array(3);
   const keysDown = new Set();
   let dragging = false;
-  let dragKind = 'look'; // 'look' | 'pan' | 'orbit'
+  let dragKind = 'look'; // 'look' | 'pan' | 'orbit' | 'zoom'
   let activePointerId = null;
+  let activeButton = -1;
   let lastX = 0;
   let lastY = 0;
   let focusAnim = null;
 
-  function recomputeBasis() {
-    const cp = Math.cos(curPitch);
-    const sp = Math.sin(curPitch);
-    const sy = Math.sin(curYaw);
-    const cy = Math.cos(curYaw);
-    // 右手系标准 YXZ：yaw=0 朝向 -Z，pitch>0 抬头 (+Y)，pitch<0 低头 (-Y)
-    forward[0] = -sy * cp;
-    forward[1] = sp;
-    forward[2] = -cy * cp;
-    right[0] = cy;
-    right[1] = 0;
-    right[2] = -sy;
-    // up = right × forward
-    up[0] = right[1] * forward[2] - right[2] * forward[1];
-    up[1] = right[2] * forward[0] - right[0] * forward[2];
-    up[2] = right[0] * forward[1] - right[1] * forward[0];
+  function syncOrthoSafeAnchor() {
+    if (!isOrthographic()) return;
+    const safeDist = Math.max(180, (Number(getOrthoHalfHeight?.()) || 24) * 3.5);
+    orbitRadius = safeDist;
+    pos[0] = orbitPivot[0] - forward[0] * safeDist;
+    pos[1] = orbitPivot[1] - forward[1] * safeDist;
+    pos[2] = orbitPivot[2] - forward[2] * safeDist;
   }
+
+  const recomputeBasis = () => recomputeFlyBasis(curYaw, curPitch, forward, right, up);
   recomputeBasis();
 
   function notifyInteract(kind) {
@@ -78,42 +76,15 @@ export function createFlyCameraController({
     onUserInteract?.(kind);
   }
 
-  function shortestAngleDelta(from, to) {
-    let d = (to - from) % (Math.PI * 2);
-    if (d > Math.PI) d -= Math.PI * 2;
-    if (d < -Math.PI) d += Math.PI * 2;
-    return d;
-  }
-
   /**
    * 编辑器标准 F 键平滑聚焦选中目标：沿当前视角退后至合理构图距离并平滑转向目标中心，
    * 同时将 orbitPivot 锁定到该目标（支持随后 Alt+左键环绕检视），任意键鼠输入随时打断！
    */
   function focusTarget(target, distance = 8.0, { durationSec = 0.28 } = {}) {
-    const tx = Number(target?.[0] ?? target?.x) || 0;
-    const ty = Number(target?.[1] ?? target?.y) || 0;
-    const tz = Number(target?.[2] ?? target?.z) || 0;
-    const d = clamp(Number(distance) || 8.0, 1.5, 450);
-    // 沿当前相机朝向向量反推理想观察点；若当前平视/仰视过猛则微抬俯角确保正面清晰俯瞰
-    let vx = -forward[0], vy = -forward[1], vz = -forward[2];
-    const vl = Math.hypot(vx, vy, vz);
-    if (vl < 1e-4) { vx = 0; vy = 0.28; vz = 0.96; }
-    else { vx /= vl; vy /= vl; vz /= vl; }
-    if (vy < 0.10) {
-      vy = 0.24;
-      const hl = Math.hypot(vx, vz) || 1;
-      const hs = Math.sqrt(1 - vy * vy);
-      vx = (vx / hl) * hs;
-      vz = (vz / hl) * hs;
-    }
-    const endPos = [tx + vx * d, ty + vy * d, tz + vz * d];
-    const fx = (tx - endPos[0]) / d, fy = (ty - endPos[1]) / d, fz = (tz - endPos[2]) / d;
-    const endPitch = clamp(Math.asin(clamp(fy, -1, 1)), -HALF_PI_SAFE, HALF_PI_SAFE);
-    const endYaw = Math.atan2(-fx, -fz);
-
+    const { pivot, radius, endPos, endYaw, endPitch } = computeFocusPose(target, distance, forward);
     curAutoOrbit = false;
-    orbitPivot = [tx, ty, tz];
-    orbitRadius = d;
+    orbitPivot = pivot;
+    orbitRadius = radius;
     const dur = Math.max(0, Number(durationSec) || 0);
     if (dur <= 1e-4) {
       focusAnim = null;
@@ -133,6 +104,13 @@ export function createFlyCameraController({
     return getState();
   }
 
+  function syncOrbitPivotAhead() {
+    const r = Math.max(1.0, orbitRadius);
+    orbitPivot[0] = pos[0] + forward[0] * r;
+    orbitPivot[1] = pos[1] + forward[1] * r;
+    orbitPivot[2] = pos[2] + forward[2] * r;
+  }
+
   function setPose({ position: p, yaw: y, pitch: pi } = {}) {
     if (p && p.length >= 3) {
       pos[0] = Number(p[0]) || 0;
@@ -142,6 +120,7 @@ export function createFlyCameraController({
     if (typeof y === 'number' && Number.isFinite(y)) curYaw = y;
     if (typeof pi === 'number' && Number.isFinite(pi)) curPitch = clamp(pi, -HALF_PI_SAFE, HALF_PI_SAFE);
     recomputeBasis();
+    syncOrbitPivotAhead();
   }
 
   /** 将相机放到 eye 位置并精确对准 target，内部转换为本地 (position, yaw, pitch)，后续旋转均原地绕 eye。 */
@@ -180,6 +159,7 @@ export function createFlyCameraController({
     curYaw -= deltaX * lookSensitivity;
     curPitch = clamp(curPitch - deltaY * lookSensitivity, -HALF_PI_SAFE, HALF_PI_SAFE);
     recomputeBasis();
+    syncOrbitPivotAhead();
   }
 
   function moveLocal(forwardDelta, rightDelta, worldUpDelta = 0) {
@@ -188,20 +168,7 @@ export function createFlyCameraController({
     pos[2] += forward[2] * forwardDelta + right[2] * rightDelta;
   }
 
-  function applyToCamera(camera) {
-    if (!camera) return;
-    camera.position?.set?.(pos[0], pos[1], pos[2]);
-    if (camera.rotation && typeof camera.rotation.set === 'function') {
-      camera.rotation.order = 'YXZ';
-      camera.rotation.set(curPitch, curYaw, 0);
-    } else if (typeof camera.lookAt === 'function') {
-      camera.lookAt(pos[0] + forward[0], pos[1] + forward[1], pos[2] + forward[2]);
-    }
-    camera.updateMatrixWorld?.(true);
-    if (camera.matrixWorldInverse && camera.matrixWorld) {
-      camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
-    }
-  }
+  const applyToCamera = (camera) => applyPoseToCamera(camera, pos, curYaw, curPitch, forward);
 
   function update(dt, camera = null) {
     const safeDt = clamp(Number(dt) || 0, 0, 0.1);
@@ -225,7 +192,7 @@ export function createFlyCameraController({
       const nx = orbitPivot[0] + relX * ca + relZ * sa;
       const nz = orbitPivot[2] - relX * sa + relZ * ca;
       lookAt([nx, pos[1], nz], orbitPivot);
-    } else if (keysDown.size > 0 && safeDt > 0) {
+    } else if (keysDown.size > 0 && safeDt > 0 && (typeof isKeyboardFlyAllowed !== 'function' || isKeyboardFlyAllowed())) {
       const mul = (keysDown.has('ShiftLeft') || keysDown.has('ShiftRight'))
         ? boostMultiplier
         : ((keysDown.has('AltLeft') || keysDown.has('AltRight') || keysDown.has('ControlLeft') || keysDown.has('ControlRight')) ? slowMultiplier : 1.0);
@@ -237,7 +204,25 @@ export function createFlyCameraController({
       if (keysDown.has('KeyA') || keysDown.has('ArrowLeft')) rgt -= step;
       if (keysDown.has('KeyE') || keysDown.has('Space')) upMove += step * 0.8;
       if (keysDown.has('KeyQ') || keysDown.has('KeyC')) upMove -= step * 0.8;
-      if (fwd !== 0 || rgt !== 0 || upMove !== 0) moveLocal(fwd, rgt, upMove);
+      if (isOrthographic()) {
+        if (fwd !== 0) {
+          onOrthoZoom?.(Math.exp(-fwd * 0.025));
+          syncOrthoSafeAnchor();
+        }
+        if (rgt !== 0 || upMove !== 0) {
+          const panUnit = Math.max(0.25, (Number(getOrthoHalfHeight?.()) || 24) * 0.045);
+          const dxW = right[0] * rgt * panUnit + up[0] * upMove * panUnit;
+          const dyW = right[1] * rgt * panUnit + up[1] * upMove * panUnit;
+          const dzW = right[2] * rgt * panUnit + up[2] * upMove * panUnit;
+          orbitPivot[0] += dxW; orbitPivot[1] += dyW; orbitPivot[2] += dzW;
+          syncOrthoSafeAnchor();
+        }
+      } else if (fwd !== 0 || rgt !== 0 || upMove !== 0) {
+        moveLocal(fwd, rgt, upMove);
+        orbitPivot[0] += forward[0] * fwd + right[0] * rgt;
+        orbitPivot[1] += forward[1] * fwd + upMove;
+        orbitPivot[2] += forward[2] * fwd + right[2] * rgt;
+      }
     }
     if (camera) applyToCamera(camera);
     return getState();
@@ -258,36 +243,59 @@ export function createFlyCameraController({
     };
   }
 
+  const resolveDragKind = (button, altKey) => resolveFlyDragKind(editorInputMode, button, altKey);
+
   const onPointerDown = (e) => {
     if (disposed || (e.button !== undefined && e.button !== 0 && e.button !== 1 && e.button !== 2)) return;
+    const btn = e.button ?? 0;
+    // 防多键同时按下冲突（如按住 Alt 时同时按右键+左键）：保持当前活跃拖拽，绝不中途劫持模式导致相机跳变！
+    if (dragging && activeButton >= 0 && activeButton !== btn) {
+      e.preventDefault?.();
+      return;
+    }
+    const nextKind = resolveDragKind(btn, Boolean(e.altKey));
+    if (!nextKind) return;
     dragging = true;
-    dragKind = e.button === 1 ? 'pan' : ((e.button === 0 && e.altKey) ? 'orbit' : 'look');
-    if (dragKind === 'pan') e.preventDefault?.();
+    dragKind = nextKind;
+    activeButton = btn;
+    if (dragKind === 'pan' || dragKind === 'zoom' || dragKind === 'orbit') e.preventDefault?.();
     activePointerId = e.pointerId ?? null;
     lastX = e.clientX;
     lastY = e.clientY;
-    try { domElement?.setPointerCapture?.(e.pointerId); } catch { /* synthetic event */ }
+    try { domElement?.setPointerCapture?.(e.pointerId); } catch (err) { console.debug?.('[FlyCam] setPointerCapture:', err?.message || err); }
     notifyInteract('pointer');
   };
   const onPointerMove = (e) => {
     if (disposed || !dragging) return;
     if (activePointerId !== null && e.pointerId !== undefined && e.pointerId !== activePointerId) return;
-    const dx = e.clientX - lastX;
-    const dy = e.clientY - lastY;
+    const dx = clamp(e.clientX - lastX, -120, 120);
+    const dy = clamp(e.clientY - lastY, -120, 120);
     lastX = e.clientX;
     lastY = e.clientY;
     if (dragKind === 'pan') {
-      const panScale = Math.max(0.01, orbitRadius * 0.0018);
-      pos[0] += (-right[0] * dx + up[0] * dy) * panScale;
-      pos[1] += (-right[1] * dx + up[1] * dy) * panScale;
-      pos[2] += (-right[2] * dx + up[2] * dy) * panScale;
-      orbitPivot[0] += (-right[0] * dx + up[0] * dy) * panScale;
-      orbitPivot[1] += (-right[1] * dx + up[1] * dy) * panScale;
-      orbitPivot[2] += (-right[2] * dx + up[2] * dy) * panScale;
+      const panScale = isOrthographic()
+        ? Math.max(0.005, (Number(getOrthoHalfHeight?.()) || 24) * 0.0024)
+        : Math.max(0.01, orbitRadius * 0.0018);
+      const mx = (-right[0] * dx + up[0] * dy) * panScale;
+      const my = (-right[1] * dx + up[1] * dy) * panScale;
+      const mz = (-right[2] * dx + up[2] * dy) * panScale;
+      pos[0] += mx; pos[1] += my; pos[2] += mz;
+      orbitPivot[0] += mx; orbitPivot[1] += my; orbitPivot[2] += mz;
+    } else if (dragKind === 'zoom') {
+      // Unity Alt + 右键拖拽：平滑缩放（绝不旋转、绝不抖动）
+      const zoomDelta = dx - dy;
+      if (isOrthographic()) {
+        onOrthoZoom?.(Math.exp(-zoomDelta * 0.0055));
+        syncOrthoSafeAnchor();
+      } else {
+        const dolly = zoomDelta * Math.max(0.04, orbitRadius * 0.0045);
+        moveLocal(dolly, 0, 0);
+        orbitRadius = Math.max(1.0, Math.hypot(pos[0] - orbitPivot[0], pos[1] - orbitPivot[1], pos[2] - orbitPivot[2]));
+      }
     } else if (dragKind === 'orbit') {
       const rx = pos[0] - orbitPivot[0], ry = pos[1] - orbitPivot[1], rz = pos[2] - orbitPivot[2];
-      const dist = Math.max(1.0, Math.hypot(rx, ry, rz));
-      const curO_Pitch = Math.asin(clamp(ry / dist, -0.99, 0.99));
+      const dist = isOrthographic() ? Math.max(180, (Number(getOrthoHalfHeight?.()) || 24) * 3.5) : Math.max(1.0, Math.hypot(rx, ry, rz));
+      const curO_Pitch = Math.asin(clamp(ry / Math.max(1e-4, Math.hypot(rx, ry, rz)), -0.99, 0.99));
       const curO_Yaw = Math.atan2(rx, rz);
       const nYaw = curO_Yaw - dx * lookSensitivity * 1.35;
       const nPitch = clamp(curO_Pitch + dy * lookSensitivity * 1.35, -HALF_PI_SAFE, HALF_PI_SAFE);
@@ -295,25 +303,30 @@ export function createFlyCameraController({
       lookAt([orbitPivot[0] + Math.sin(nYaw) * cp * dist, orbitPivot[1] + sp * dist, orbitPivot[2] + Math.cos(nYaw) * cp * dist], orbitPivot);
     } else {
       rotateLocal(dx, dy);
+      if (isOrthographic()) syncOrthoSafeAnchor();
     }
   };
   const onPointerUp = (e) => {
     if (!dragging) return;
     if (activePointerId !== null && e?.pointerId !== undefined && e.pointerId !== activePointerId) return;
+    if (e?.button !== undefined && activeButton >= 0 && e.button !== activeButton) return;
     dragging = false;
     activePointerId = null;
+    activeButton = -1;
   };
   const onContextMenu = (e) => { e.preventDefault?.(); };
   const onWheel = (e) => {
     if (disposed) return;
     notifyInteract('wheel');
-    if (dragging) {
-      // 按住鼠标拖拽时滚轮调节飞行速度（UE5 / Unity Scene View 标准手感）
+    if (dragging && dragKind === 'look') {
       curSpeed = clamp(curSpeed * (e.deltaY < 0 ? 1.2 : 0.83), minSpeed, maxSpeed);
+    } else if (isOrthographic()) {
+      onOrthoZoom?.(e.deltaY > 0 ? 1.12 : 0.89);
+      syncOrthoSafeAnchor();
     } else {
-      // 直接滚轮沿相机自身视线前进/后退（绝不环绕公转）
       const dolly = -e.deltaY * curSpeed * wheelDollyScale;
       moveLocal(dolly, 0, 0);
+      orbitRadius = Math.max(1.0, Math.hypot(pos[0] - orbitPivot[0], pos[1] - orbitPivot[1], pos[2] - orbitPivot[2]));
     }
   };
   const onKeyDown = (e) => {
@@ -370,8 +383,12 @@ export function createFlyCameraController({
     setMoveSpeed(s) { curSpeed = clamp(Number(s) || 32, minSpeed, maxSpeed); },
     setAutoOrbit(flag) { curAutoOrbit = Boolean(flag); },
     applyToCamera,
+    syncOrthoSafeAnchor,
     update,
     getState,
+    isDragging: () => dragging,
+    isRightMouseFlying: () => dragging && dragKind === 'look',
+    getDragKind: () => (dragging ? dragKind : null),
     dispose,
     get isDisposed() { return disposed; },
   };

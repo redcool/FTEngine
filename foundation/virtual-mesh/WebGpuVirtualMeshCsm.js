@@ -128,7 +128,7 @@ export function createWebGpuVirtualMeshCsm({
   const instUniforms = [], cullUniforms = [], camUniforms = [], tileDispatches = [], shadowIndirects = [];
   const instBindGroups = [], cullBindGroups = [], renderBindGroups = [];
   for (let c = 0; c < CASCADE_COUNT; c += 1) {
-    const iu = device.createBuffer({ size: 288, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const iu = device.createBuffer({ size: 304, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     const cu = device.createBuffer({ size: 192, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     const vu = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     const td = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST });
@@ -163,7 +163,8 @@ export function createWebGpuVirtualMeshCsm({
     }));
   }
 
-  const instCpu = new Float32Array(72), cullCpu = new Float32Array(48), camCpu = new Float32Array(20);
+  const instBuf = new ArrayBuffer(304), instCpu = new Float32Array(instBuf), instU32 = new Uint32Array(instBuf);
+  const cullCpu = new Float32Array(48), camCpu = new Float32Array(20);
   const resetTileCpu = new Uint32Array([0, 1, 1, 0]);
   const resetDrawCpu = new Uint32Array([MAX_VERTS_PER_INDIRECT_CLUSTER, 0, 0, 0]);
   const curSplits = [splits[0] || 52, splits[1] || 165, splits[2] || 440];
@@ -237,6 +238,7 @@ export function createWebGpuVirtualMeshCsm({
       instCpu.set(planes[c], 40);
       instCpu[64] = 0; instCpu[65] = 0; instCpu[66] = 0; instCpu[67] = safeTiles;
       instCpu[68] = 0; instCpu[69] = 0; instCpu[70] = 1.0; instCpu[71] = 0; // extraParams.z = 1 标识 CSM 阴影 Pass
+      instU32[72] = 0xffffffff; instU32[73] = 0; instU32[74] = 0; instU32[75] = 0;
 
       cullCpu.set(matrices[c], 0);
       cullCpu.set(planes[c], 16);

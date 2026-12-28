@@ -35,7 +35,17 @@ export function createMaterialArrayRegistry({
   }
 
   const palette = (Array.isArray(colors) && colors.length >= layerCount) ? colors : VIRTUAL_MESH_MATERIAL_ID_COLORS;
-  const entries = srcList.map((mat, index) => ({
+  const mutableList = srcList.map((mat) => ({
+    ...mat,
+    albedo: Array.isArray(mat?.albedo) ? [...mat.albedo] : [0.58, 0.55, 0.50],
+    emissive: Array.isArray(mat?.emissive) ? [...mat.emissive] : [0, 0, 0],
+  }));
+  const defaultSnapshots = mutableList.map((mat) => ({
+    ...mat,
+    albedo: [...mat.albedo],
+    emissive: [...mat.emissive],
+  }));
+  const entries = mutableList.map((mat, index) => ({
     id: index,
     layerIndex: index,
     name: names?.[index] || mat?.name || DEFAULT_WASTELAND_MATERIAL_NAMES[index] || `Material #${index}`,
@@ -51,8 +61,48 @@ export function createMaterialArrayRegistry({
     return { ok, materialCount: layerCount, textureLayerCount: texLayers, reason };
   }
 
+  function clamp01(v, lo = 0, hi = 1) {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : lo;
+  }
+
+  function updateMaterial(matIdx, patch) {
+    const idx = Math.trunc(Number(matIdx));
+    if (!Number.isFinite(idx) || idx < 0 || idx >= layerCount || !patch || typeof patch !== 'object') return false;
+    const m = mutableList[idx];
+    if (Array.isArray(patch.albedo) && patch.albedo.length >= 3) {
+      m.albedo = [clamp01(patch.albedo[0]), clamp01(patch.albedo[1]), clamp01(patch.albedo[2])];
+    }
+    if (patch.roughness != null) m.roughness = clamp01(patch.roughness, 0.02, 1.0);
+    if (patch.metallic != null) m.metallic = clamp01(patch.metallic, 0.0, 1.0);
+    if (patch.ao != null) m.ao = clamp01(patch.ao, 0.0, 1.0);
+    if (patch.dust != null) m.dust = clamp01(patch.dust, 0.0, 1.0);
+    if (patch.emissiveStr != null) m.emissiveStr = clamp01(patch.emissiveStr, 0.0, 8.0);
+    if (Array.isArray(patch.emissive) && patch.emissive.length >= 3) {
+      m.emissive = [clamp01(patch.emissive[0]), clamp01(patch.emissive[1]), clamp01(patch.emissive[2])];
+    }
+    if (patch.detailScale != null) m.detailScale = clamp01(patch.detailScale, 0.05, 8.0);
+    if (patch.bumpStr != null) m.bumpStr = clamp01(patch.bumpStr, 0.0, 2.5);
+    return true;
+  }
+
+  function resetMaterial(matIdx) {
+    const idx = Math.trunc(Number(matIdx));
+    if (!Number.isFinite(idx) || idx < 0 || idx >= layerCount) return false;
+    const def = defaultSnapshots[idx];
+    mutableList[idx] = { ...def, albedo: [...def.albedo], emissive: [...def.emissive] };
+    entries[idx].material = mutableList[idx];
+    return true;
+  }
+
+  function getMaterialSnapshot(matIdx) {
+    const idx = Math.max(0, Math.min(layerCount - 1, Math.trunc(Number(matIdx) || 0)));
+    const m = mutableList[idx];
+    return { id: idx, name: entries[idx].name, ...m, albedo: [...m.albedo], emissive: [...m.emissive] };
+  }
+
   function packFloat32() {
-    return packMaterialsToFloat32(srcList);
+    return packMaterialsToFloat32(mutableList);
   }
 
   function getLegendEntries() {
@@ -73,8 +123,11 @@ export function createMaterialArrayRegistry({
 
   return {
     layerCount,
-    materials: srcList,
+    materials: mutableList,
     validateTextureArrays,
+    updateMaterial,
+    resetMaterial,
+    getMaterialSnapshot,
     packFloat32,
     getLegendEntries,
     getEntry,

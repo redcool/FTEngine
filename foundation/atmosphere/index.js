@@ -8,3 +8,8 @@ export {
   GLSL300_ATMOSPHERE_AERIAL_HELPER,
   createWebGpuAtmosphericSkyLutSystem,
 } from './AtmosphericSkyLutSystem.js';
+
+export {
+  WGSL_WEBGPU_ATMOSPHERE_COMPOSITE_COMPUTE,
+  createWebGpuAtmosphereCompositePass,
+} from './WebGpuAtmosphereCompositePass.js';

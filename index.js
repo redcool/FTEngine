@@ -1,6 +1,7 @@
 // index.js — FTEngine v0.4.0.0 根级纯净运行期 12 域聚合导出入口（按需解耦导入，严禁静态引入 L4 开发期 editor/ 与按需扩展 Plugins/）。
 
-// ─── 纯净 12 大运行期标准域（13+1 Domain 架构；第 13 域 editor/ 与 Plugins/ 严禁静态导入） ───
+// ─── 纯净 12 大运行期标准域 + L0 运行期基础库（13+1 Domain 架构；第 13 域 editor/ 与 Plugins/ 严禁静态导入） ───
+export * as foundation from './foundation/index.js';
 export * as core from './core/index.js';
 export * as profiler from './profiler/index.js';
 export * as quality from './quality/index.js';
@@ -43,3 +44,13 @@ export {
   createSceneXRayViewModeController,
 } from './rendering/common/SceneXRayViewModeController.js';
 export { createFtEngineLite } from './rendering/pipeline/createFtEngineLite.js';
+export {
+  FT_RT_KEYS,
+  FT_DRAW_TRACKS,
+  FT_LOOP_MODES,
+  DEFAULT_SFC_PIPELINE_RECIPE,
+  createDefaultFtRenderPipeline,
+  createFtGraphicsBootstrap,
+  createFtUncappedFrameLoop,
+  installFtUncappedRafBridge,
+} from './foundation/render-pipeline/index.js';

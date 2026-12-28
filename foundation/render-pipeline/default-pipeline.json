@@ -1,0 +1,173 @@
+{
+  "$schemaVersion": "1.0.0",
+  "name": "FTEngine Default SFC Render Pipeline",
+  "description": "FTEngine 标准数据驱动 SFC 有序管线配方：按几何四轨 → 物理大气/体积雾 → 贴花与软粒子 → 动态 GI → 屏幕空间反射 → 轻量后效 → 终帧输出顺序单向流转；所有新增可选扩展默认 enabled:false，保证基线场景零开销回归。",
+  "features": [
+    {
+      "id": "draw_vm_opaque",
+      "type": "draw_objects",
+      "label": "DrawObjects · FT-VM 虚拟几何不透明",
+      "enabled": true,
+      "interrupt": false,
+      "frameInterval": 0,
+      "backends": ["webgpu"],
+      "params": {
+        "renderTrack": "ft_vm",
+        "queue": "opaque",
+        "sortMode": "front_to_back",
+        "depthWrite": true
+      }
+    },
+    {
+      "id": "draw_instance_opaque",
+      "type": "draw_objects",
+      "label": "DrawObjects · FT-Instance 实例化不透明",
+      "enabled": true,
+      "interrupt": false,
+      "frameInterval": 0,
+      "backends": ["webgpu", "webgl2"],
+      "params": {
+        "renderTrack": "ft_instance",
+        "queue": "opaque",
+        "sortMode": "front_to_back",
+        "depthWrite": true
+      }
+    },
+    {
+      "id": "draw_static_batch_opaque",
+      "type": "draw_objects",
+      "label": "DrawObjects · FT-StaticBatch 静态合批",
+      "enabled": true,
+      "interrupt": false,
+      "frameInterval": 0,
+      "backends": ["webgpu", "webgl2"],
+      "params": {
+        "renderTrack": "ft_static_batch",
+        "queue": "opaque",
+        "sortMode": "none",
+        "depthWrite": true
+      }
+    },
+    {
+      "id": "draw_single_opaque",
+      "type": "draw_objects",
+      "label": "DrawObjects · FT-SingleObject 单体绘制",
+      "enabled": true,
+      "interrupt": false,
+      "frameInterval": 0,
+      "backends": ["webgpu", "webgl2"],
+      "params": {
+        "renderTrack": "ft_single_object",
+        "queue": "opaque",
+        "sortMode": "front_to_back",
+        "depthWrite": true
+      }
+    },
+    {
+      "id": "atmosphere_sky",
+      "type": "custom_callback",
+      "label": "24h 物理大气 LUT + Froxel 体积雾",
+      "enabled": false,
+      "interrupt": false,
+      "frameInterval": 0,
+      "backends": ["webgpu"],
+      "params": {
+        "callbackKey": "atmosphere_sky",
+        "passType": "compute"
+      }
+    },
+    {
+      "id": "box_decals",
+      "type": "custom_callback",
+      "label": "Box 体积实例化贴花（零 Z-Fight）",
+      "enabled": false,
+      "interrupt": false,
+      "frameInterval": 0,
+      "backends": ["webgpu", "webgl2"],
+      "params": {
+        "callbackKey": "box_decals",
+        "passType": "render"
+      }
+    },
+    {
+      "id": "soft_particles",
+      "type": "custom_callback",
+      "label": "WebGPU GPU 软粒子（峡谷风沙/火星）",
+      "enabled": false,
+      "interrupt": false,
+      "frameInterval": 0,
+      "backends": ["webgpu"],
+      "params": {
+        "callbackKey": "soft_particles",
+        "passType": "render"
+      }
+    },
+    {
+      "id": "dynamic_gi",
+      "type": "custom_callback",
+      "label": "动态 GI（SH / ColorMip / DDGI / SSGI / SSRC）",
+      "enabled": false,
+      "interrupt": false,
+      "frameInterval": 0,
+      "backends": ["webgpu"],
+      "params": {
+        "callbackKey": "dynamic_gi",
+        "passType": "compute"
+      }
+    },
+    {
+      "id": "hiz_ssr",
+      "type": "custom_callback",
+      "label": "Hi-Z 多角度屏幕空间反射（SSR）",
+      "enabled": false,
+      "interrupt": false,
+      "frameInterval": 0,
+      "backends": ["webgpu"],
+      "params": {
+        "callbackKey": "hiz_ssr",
+        "passType": "compute"
+      }
+    },
+    {
+      "id": "simple_bloom",
+      "type": "custom_callback",
+      "label": "PowerPost 轻量 SimpleBloom",
+      "enabled": false,
+      "interrupt": false,
+      "frameInterval": 0,
+      "backends": ["webgpu"],
+      "params": {
+        "callbackKey": "simple_bloom",
+        "passType": "compute"
+      }
+    },
+    {
+      "id": "simple_dof",
+      "type": "custom_callback",
+      "label": "PowerPost 轻量 SimpleDoF",
+      "enabled": false,
+      "interrupt": false,
+      "frameInterval": 0,
+      "backends": ["webgpu"],
+      "params": {
+        "callbackKey": "simple_dof",
+        "passType": "compute"
+      }
+    },
+    {
+      "id": "final_gamma_blit",
+      "type": "blit_to_target",
+      "label": "HDR -> Gamma 终帧 Blit",
+      "enabled": true,
+      "interrupt": false,
+      "frameInterval": 0,
+      "backends": ["webgpu", "webgl2"],
+      "params": {
+        "sourceName": "_CameraColorTexture",
+        "targetName": "_BackBufferTexture",
+        "blitToNextPostTarget": false,
+        "callbackKey": "final_gamma_blit"
+      }
+    }
+  ]
+}

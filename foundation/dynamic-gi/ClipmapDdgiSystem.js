@@ -49,12 +49,13 @@ fn ftDdgiOctEncode(dirIn : vec3<f32>) -> vec2<f32> {
   return p * 0.5 + vec2<f32>(0.5);
 }
 
-fn ftDdgiChebyshevWeight(distToProbe : f32, meanAndMeanSq : vec2<f32>) -> f32 {
+fn ftDdgiChebyshevWeight(distToProbe : f32, meanAndMeanSq : vec2<f32>, spacing : f32) -> f32 {
   if (distToProbe <= meanAndMeanSq.x) { return 1.0; }
-  let variance = max(0.0004, meanAndMeanSq.y - meanAndMeanSq.x * meanAndMeanSq.x);
+  let minVar = max(0.08, spacing * spacing * 0.18);
+  let variance = max(minVar, meanAndMeanSq.y - meanAndMeanSq.x * meanAndMeanSq.x);
   let diff = distToProbe - meanAndMeanSq.x;
   let cheb = variance / (variance + diff * diff);
-  return clamp(cheb * cheb * cheb, 0.04, 1.0);
+  return clamp(cheb * cheb, 0.12, 1.0);
 }
 
 fn ftSampleDdgiCascade(
@@ -97,15 +98,17 @@ fn ftSampleDdgiCascade(
     let pxIdx = pCoord.z * dims.x + pCoord.x;
     let pyIdx = pCoord.y;
     let cellUv = (vec2<f32>(f32(pxIdx), f32(pyIdx)) + vec2<f32>(0.125) + octUv * 0.75) / vec2<f32>(f32(probesPerRow), f32(max(1, dims.y)));
-    let meanDepth = textureSampleLevel(depthTex, atlasSamp, cellUv, cascadeIdx, 0.0).rg;
-    let visW = ftDdgiChebyshevWeight(dist, meanDepth);
+    let visOctUv = ftDdgiOctEncode(-dirToProbe);
+    let visUv = (vec2<f32>(f32(pxIdx), f32(pyIdx)) + vec2<f32>(0.125) + visOctUv * 0.75) / vec2<f32>(f32(probesPerRow), f32(max(1, dims.y)));
+    let meanDepth = textureSampleLevel(depthTex, atlasSamp, visUv, cascadeIdx, 0.0).rg;
+    let visW = ftDdgiChebyshevWeight(dist, meanDepth, spacing);
     let w = max(1e-5, triW * backW * visW);
     let irr = textureSampleLevel(irrTex, atlasSamp, cellUv, cascadeIdx, 0.0).rgb;
     sumIrr += irr * w;
     sumW += w;
   }
   let edgeDist = min(min(min(rel.x, maxCoord.x - rel.x), min(rel.y, maxCoord.y - rel.y)), min(rel.z, maxCoord.z - rel.z));
-  let coverage = clamp(edgeDist, 0.0, 1.0);
+  let coverage = smoothstep(0.0, 1.25, edgeDist);
   return vec4<f32>(sumIrr / max(sumW, 1e-4), coverage);
 }
 
@@ -210,38 +213,42 @@ export function createWebGpuClipmapDdgiSystem({
   const irrTexB = device.createTexture({ size: [atlasW, atlasH, count], format: 'rgba16float', usage: texUsage });
   const depthTex = device.createTexture({ size: [atlasW, atlasH, count], format: 'rgba16float', usage: texUsage });
   const atlasSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
-  const uniformGpu = device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const uniformSlots = Array.from({ length: count }, () => device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
 
   const viewIrrA = irrTexA.createView({ dimension: '2d-array' });
   const viewIrrB = irrTexB.createView({ dimension: '2d-array' });
   const viewDepth = depthTex.createView({ dimension: '2d-array' });
-  const bgAB = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uniformGpu } }, { binding: 1, resource: viewIrrA }, { binding: 2, resource: viewIrrB }, { binding: 3, resource: viewDepth }] });
-  const bgBA = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uniformGpu } }, { binding: 1, resource: viewIrrB }, { binding: 2, resource: viewIrrA }, { binding: 3, resource: viewDepth }] });
+  const bgABList = uniformSlots.map((u) => device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: u } }, { binding: 1, resource: viewIrrA }, { binding: 2, resource: viewIrrB }, { binding: 3, resource: viewDepth }] }));
+  const bgBAList = uniformSlots.map((u) => device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: u } }, { binding: 1, resource: viewIrrB }, { binding: 2, resource: viewIrrA }, { binding: 3, resource: viewDepth }] }));
 
   const origins = cascadeList.map(() => [0, 0, 0]);
   const uBuf = new ArrayBuffer(96), uF32 = new Float32Array(uBuf), uU32 = new Uint32Array(uBuf);
   let ping = 0, frameIdx = 0, isOn = Boolean(enabled), curMode = blendMode, curIntensity = giIntensity, disposed = false;
 
-  function encodeUpdate(encoder, { camPos3, sunDir3 = [0.58, 0.72, 0.38], sunColor3 = [1, 0.93, 0.8], sunIntensity = 3.1, groundBounceTint = [0.55, 0.44, 0.32], skyZenithColor = [0.22, 0.42, 0.72], groundHeightY = 0 } = {}) {
+  function encodeUpdate(encoder, { camPos3, sunDir3 = [0.58, 0.72, 0.38], sunColor3 = [1, 0.93, 0.8], sunIntensity = 3.1, groundBounceTint = [0.58, 0.46, 0.34], skyZenithColor = [0.28, 0.36, 0.48], groundHeightY = 0 } = {}) {
     if (disposed || !isOn) return false;
-    // 分帧轮流更新 3 级 Clipmap（每帧仅更新 1 级，极致控制 GPU 耗时 < 0.15ms！）
-    const c = frameIdx % count;
+    // 同帧同步刷新全部 3 级极轻探针图集（512×32×3 <0.06ms），彻底消除双缓冲翻转时未更新级联残影导致的相机拉近/拉远突变！
+    const isInitFrame = frameIdx === 0;
     frameIdx += 1;
-    const sc = updateClipmapCascadeScroll(camPos3, cascadeList[c].spacing, cascadeList[c].dims, origins[c]);
-    origins[c] = sc.origin;
-
-    uF32[0] = sc.origin[0]; uF32[1] = sc.origin[1]; uF32[2] = sc.origin[2]; uF32[3] = cascadeList[c].spacing;
-    uU32[4] = cascadeList[c].dims[0]; uU32[5] = cascadeList[c].dims[1]; uU32[6] = cascadeList[c].dims[2]; uU32[7] = c;
-    uF32[8] = sunDir3[0]; uF32[9] = sunDir3[1]; uF32[10] = sunDir3[2]; uF32[11] = sunIntensity;
-    uF32[12] = sunColor3[0]; uF32[13] = sunColor3[1]; uF32[14] = sunColor3[2]; uF32[15] = sc.dirty ? 0.25 : hysteresis;
-    uF32[16] = groundBounceTint[0]; uF32[17] = groundBounceTint[1]; uF32[18] = groundBounceTint[2]; uF32[19] = groundHeightY;
-    uF32[20] = skyZenithColor[0]; uF32[21] = skyZenithColor[1]; uF32[22] = skyZenithColor[2]; uF32[23] = curIntensity;
-    device.queue.writeBuffer(uniformGpu, 0, uBuf);
-
+    const wgX = Math.ceil(atlasW / 8), wgY = Math.ceil(atlasH / 8);
+    const bgs = ping === 0 ? bgABList : bgBAList;
+    for (let c = 0; c < count; c += 1) {
+      const sc = updateClipmapCascadeScroll(camPos3, cascadeList[c].spacing, cascadeList[c].dims, origins[c]);
+      origins[c] = sc.origin;
+      uF32[0] = sc.origin[0]; uF32[1] = sc.origin[1]; uF32[2] = sc.origin[2]; uF32[3] = cascadeList[c].spacing;
+      uU32[4] = cascadeList[c].dims[0]; uU32[5] = cascadeList[c].dims[1]; uU32[6] = cascadeList[c].dims[2]; uU32[7] = c;
+      uF32[8] = sunDir3[0]; uF32[9] = sunDir3[1]; uF32[10] = sunDir3[2]; uF32[11] = sunIntensity;
+      uF32[12] = sunColor3[0]; uF32[13] = sunColor3[1]; uF32[14] = sunColor3[2]; uF32[15] = (isInitFrame || sc.dirty) ? 0.0 : hysteresis;
+      uF32[16] = groundBounceTint[0]; uF32[17] = groundBounceTint[1]; uF32[18] = groundBounceTint[2]; uF32[19] = groundHeightY;
+      uF32[20] = skyZenithColor[0]; uF32[21] = skyZenithColor[1]; uF32[22] = skyZenithColor[2]; uF32[23] = curIntensity;
+      device.queue.writeBuffer(uniformSlots[c], 0, uBuf);
+    }
     const pass = encoder.beginComputePass();
     pass.setPipeline(pipe);
-    pass.setBindGroup(0, ping === 0 ? bgAB : bgBA);
-    pass.dispatchWorkgroups(Math.ceil(atlasW / 8), Math.ceil(atlasH / 8), 1);
+    for (let c = 0; c < count; c += 1) {
+      pass.setBindGroup(0, bgs[c]);
+      pass.dispatchWorkgroups(wgX, wgY, 1);
+    }
     pass.end();
     ping ^= 1;
     return true;
@@ -258,7 +265,7 @@ export function createWebGpuClipmapDdgiSystem({
     get isEnabled() { return isOn; },
     get blendMode() { return curMode; },
     getStats: () => ({ enabled: isOn, blendMode: curMode, giIntensity: curIntensity, cascadeCount: count, atlasSize: [atlasW, atlasH], origins: origins.map((o) => [...o]) }),
-    dispose: () => { if (disposed) return; disposed = true; irrTexA.destroy(); irrTexB.destroy(); depthTex.destroy(); uniformGpu.destroy(); },
+    dispose: () => { if (disposed) return; disposed = true; irrTexA.destroy(); irrTexB.destroy(); depthTex.destroy(); uniformSlots.forEach((u) => u.destroy()); },
   };
 }
 

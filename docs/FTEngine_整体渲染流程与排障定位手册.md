@@ -127,3 +127,22 @@ flowchart LR
 | **四轨之间前后遮挡穿帮或静态建筑隐藏不生效** | 切 `viewMode=6`（四轨热力图）；检查 `indicesDirty` | `l4_hw_sw_hiz_raster` / `l5_far_impostor` | `WebGpuUnifiedHybridPass.js` / `ThreeFtInstanceAdapter.js` |
 | **动态 GI 薄墙漏光或亮度跳变** | 开关 `l5_clipmap_ddgi_update` 与 `l5_ssgi_post`；切换 `blendMode` | `l5_clipmap_ddgi_update` / `l5_ssgi_post` | `ClipmapDdgiSystem.js` / `WebGpuSsgiPostPass.js` |
 | **GPU 帧率突然腰斩（CPU 不高）** | 打开 GPU Timestamp 分阶段耗时；用 `setPassEnabled(name, false)` 二分定位 | 按 `getPassSummary()` 逐 Pass 二分 | `WebGpuTimestampProfiler.js` / `VirtualMeshRenderGraph.js` |
+
+---
+
+## 7. SFC 数据驱动渲染调度架构（`foundation/render-pipeline/`）
+
+借鉴 Unity SRP `SRPRenderFeatureControl`（SFC）设计理念，FTEngine 已将高层渲染流程抽象为**极轻、数据驱动的有序 Pass 列表**，同一套调度器无缝驱动 WebGPU 与 WebGL2：
+
+| 核心组件 | 职责说明 | 关键 API / 文件 |
+| :--- | :--- | :--- |
+| **`FtRenderPipelineControl`** | 整帧唯一主调度器（已完全接管 `VirtualMeshRenderGraph`）：每帧顺序遍历 JSON Pass 列表，支持 `onBeforeFrame` / `onAfterFrame` / `onBeforePass` / `onAfterPass` / `addPassHook(passId)` 项目回调钩子、动态重排、分帧、首帧诊断与单步断点 | `loadPipelineRecipe` / `moveFeature` / `insertFeatureBefore` / `addPassHook` / `setFeatureInterrupt` / `getStartupReport` |
+| **`createFtGraphicsBootstrap`** | 游戏项目 1 行极简启动门面（已由根入口 `FTEngine/index.js` 直接导出）：一键装配 JSON 配置中心 + 5 档画质 + SFC 管线与回调钩子 | `FTEngine/index.js` → `createFtGraphicsBootstrap({ backend, device, recipe, callbacks, passHooks })` |
+| **`FtRenderTargetBlackboard`** | 全管线命名 RT 与共享资源黑板（Unity 规范全称：`_CameraColorAttachmentA/B` / `_CameraColorTexture` / `_CameraDepthAttachment` / `_CameraDepthTexture` / `_MainLightShadowmapTexture` / `_ScreenSpaceShadowmapTexture`），内建 HDR A/B 自动乒乓与分辨率自适应重建 | `declareTarget` / `setExternalTarget` / `bindExternalHdrPingPong` / `swapHdr` |
+| **`FtCommandBuffer`** | 轻量双端命令编码封装，对上层 Pass 屏蔽底层 WebGPU/WebGL2 录制细节，自动统计 DrawCall / Dispatch / Blit | `setRenderTarget` / `dispatchCompute` / `drawInstanced` / `blitToTarget` |
+| **`FtBuiltinSfcPasses`** | 内置 5 类标准 Pass：`create_render_target`、`set_render_target`、**`draw_objects`**（按 JSON `renderTrack` 选轨 `ft_vm / ft_instance / ft_static_batch / ft_single_object`）、`blit_to_target`（含 `isBlitOnce` 与 HDR 乒乓）、`custom_callback` | `registerBuiltinSfcPasses` / `default-pipeline.json` |
+| **`WebGpuAtmosphereCompositePass`** | 物理大气 `192×108` Sky-View LUT 天空实景合成 + `80×45×32` 3D Froxel 体积雾叠加（0 Storage Buffer、复用 `ShaderLibrary`） | `foundation/atmosphere/WebGpuAtmosphereCompositePass.js` |
+| **`WebGpuSoftParticlesPass`** | 1-DC GPU 软粒子（峡谷风沙/火星）：0 Storage Buffer、0-discard、读 `_CameraDepthTexture` 软深度羽化 + `_ScreenSpaceShadowmapTexture` 接收阴影，默认关闭 0 显存 | `foundation/post-process/WebGpuSoftParticlesPass.js` |
+| **`FtPassProfilerOverlay (F9)`** | 全帧 SFC 管线瀑布条与交互调度浮层：按 **`F9`** 查看逐 Pass **真硬件 GPU ms + CPU ms**，行内一键热开关、打单步 **`interrupt` 断点**（画面实时冻结在中间 RT）、`↑/↓` 动态重排，并支持 **「💾 保存管线 JSON」** 一键落盘 | `editor/FtPassProfilerOverlay.js`（已接管大峡谷 `v0920` 全帧 18 Pass） |
+| **`ShaderLibrary`（跨平台着色器抽象层）** | 对标 Unity `Core/SpaceTransforms/Color/Lighting.hlsl`（无 `ft` 前缀·驼峰命名）：自动屏蔽 WebGPU(Reversed-Z/UV向下) 与 WebGL2(正Z/UV向上) 语义差异，提供 `ComputeWorldSpacePosition` / `LinearEyeDepth` / `IsSkyDepth` / `SafeNormalize` / `ACESToneMapping` / `ComputeDirectionalPbr` 等全端等价原语 | `foundation/ft-shader-compiler/shader-library/`（`includes: ['core', 'space_depth', 'color', 'lighting', 'fragment_utils']`） |
+

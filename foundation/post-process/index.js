@@ -8,3 +8,9 @@ export {
   createWebGpuSimpleBloomPass,
   createWebGpuSimpleDofPass,
 } from './WebGpuSimplePostPasses.js';
+
+export {
+  SOFT_PARTICLES_DEFAULTS,
+  WGSL_WEBGPU_SOFT_PARTICLES_RENDER,
+  createWebGpuSoftParticlesPass,
+} from './WebGpuSoftParticlesPass.js';

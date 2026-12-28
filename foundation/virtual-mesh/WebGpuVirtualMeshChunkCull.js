@@ -55,7 +55,7 @@ export function buildSpatialChunksFromInstances(instances, meshRanges, { chunkSi
     let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
     for (let k = 0; k < arr.length; k += 1) {
       const it = arr[k];
-      const safeIdx = ((Math.trunc(Number(it.assetIndex) || 0) % mrLen) + mrLen) % mrLen;
+      const safeIdx = ((Math.trunc(Number(it.assetIndex ?? it.meshId) || 0) % mrLen) + mrLen) % mrLen;
       const mr = meshRanges[safeIdx];
       const s = Array.isArray(it.scale) ? Math.max(Math.abs(it.scale[0] || 1), Math.abs(it.scale[1] || 1), Math.abs(it.scale[2] || 1)) : (Number(it.scale) || 1);
       const ix = Number(it.x ?? it.position?.[0]) || 0;
@@ -241,6 +241,8 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(num_workgroups) numWg 
     }
 
     if (inst.posAndScale.w <= 0.0001) { continue; }
+    let instLayerBit = 1u << ((inst.idsAndFlags.z >> 8u) & 31u);
+    if ((uCull.cullingMaskAndPad.x & instLayerBit) == 0u) { continue; }
     let s = inst.posAndScale.w;
     let meshId = min(inst.idsAndFlags.x, meshLen - 1u);
     let m = meshes[meshId];

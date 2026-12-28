@@ -92,12 +92,28 @@
     .sidebar-foot a:hover { text-decoration: underline; }
 
     /* 右侧主展示区 */
-    .main { display: flex; flex-direction: column; height: 100vh; overflow: hidden; background: var(--bg); }
+    .main { display: flex; flex-direction: column; height: 100vh; overflow: hidden; background: var(--bg); position: relative; }
     .topbar {
       display: flex; align-items: center; justify-content: space-between; gap: 12px;
       padding: 8px 16px; border-bottom: 1px solid var(--border); background: rgba(14, 22, 39, 0.92);
       font-size: 11.5px;
     }
+    .main.top-collapsed .topbar, .main.top-collapsed .feature-bar { display: none; }
+    .top-collapse-btn {
+      cursor: pointer; border-radius: 6px; padding: 3px 9px; font-size: 11px; font-weight: 600;
+      background: rgba(15, 23, 42, 0.88); border: 1px solid rgba(56, 189, 248, 0.42); color: #7dd3fc;
+      white-space: nowrap;
+    }
+    .top-collapse-btn:hover { background: rgba(14, 165, 233, 0.25); color: #fff; }
+    .top-restore-tab {
+      position: absolute; top: 10px; left: 62px; z-index: 90;
+      display: none; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 7px;
+      background: rgba(10, 16, 30, 0.88); border: 1px solid rgba(56, 189, 248, 0.48);
+      color: #7dd3fc; font-size: 11px; font-weight: 600; cursor: pointer;
+      backdrop-filter: blur(8px); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+    }
+    .top-restore-tab:hover { background: rgba(14, 165, 233, 0.3); color: #fff; }
+    .main.top-collapsed .top-restore-tab { display: inline-flex; }
     .hw-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .chip {
       font-family: ui-monospace, Consolas, monospace; font-size: 11px;
@@ -208,15 +224,17 @@
       </div>
     </aside>
 
-    <main class="main">
+    <main id="main-area" class="main">
+      <button id="btn-top-restore" class="top-restore-tab" type="button" title="展开展示台顶栏与模块说明">▾ 展开顶栏</button>
       <header class="topbar">
         <div class="hw-pills">
           <span class="chip gpu" id="hw-gpu">GPU: 探测中...</span>
           <span class="chip ok" id="hw-api">WebGL2: --</span>
           <span class="chip" id="hw-fps">真实上屏: -- FPS (rAF)</span>
         </div>
-        <div style="color:#94a3b8;font-size:11px;">
-          提示：解除 60Hz VSync 锁请双击 <code style="color:#7dd3fc;">启动_FTEngine全景展示台_解除60FPS锁.bat</code>
+        <div style="display:flex;align-items:center;gap:10px;color:#94a3b8;font-size:11px;">
+          <span>提示：解除 60Hz VSync 锁请双击 <code style="color:#7dd3fc;">启动_FTEngine全景展示台_解除60FPS锁.bat</code></span>
+          <button id="btn-top-collapse" class="top-collapse-btn" type="button" title="折叠顶栏与说明条，释放更大 3D 视口">▴ 折叠顶栏</button>
         </div>
       </header>
 
@@ -474,6 +492,23 @@
       if (jumpBtn) selectFeature(jumpBtn.getAttribute('data-jump'));
     });
 
+    const mainArea = document.getElementById('main-area');
+    const btnTopCollapse = document.getElementById('btn-top-collapse');
+    const btnTopRestore = document.getElementById('btn-top-restore');
+    const TOP_COLLAPSE_KEY = 'ft_showcase_top_collapsed_v1';
+    function setTopChromeCollapsed(collapsed, { persist = true } = {}) {
+      const next = Boolean(collapsed);
+      mainArea?.classList.toggle('top-collapsed', next);
+      if (persist) {
+        try { localStorage.setItem(TOP_COLLAPSE_KEY, next ? '1' : '0'); } catch (err) { console.debug?.('[Showcase] 保存顶栏折叠态失败:', err?.message || err); }
+      }
+    }
+    try {
+      if (localStorage.getItem(TOP_COLLAPSE_KEY) === '1') setTopChromeCollapsed(true, { persist: false });
+    } catch (err) { console.debug?.('[Showcase] 读取顶栏折叠态失败:', err?.message || err); }
+    btnTopCollapse?.addEventListener('click', () => setTopChromeCollapsed(true));
+    btnTopRestore?.addEventListener('click', () => setTopChromeCollapsed(false));
+
     renderSidebar('');
     const initFeature = new URLSearchParams(window.location.search).get('feature') || window.location.hash.replace(/^#/, '');
     if (initFeature && featureById.has(initFeature)) selectFeature(initFeature);
@@ -484,6 +519,7 @@
       featureCount: allFeatures.length,
       selectFeature,
       showOverview,
+      setTopChromeCollapsed,
       getActiveFeatureId: () => activeFeatureId,
     };
   </script>

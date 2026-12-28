@@ -55,9 +55,10 @@ ${WGSL_CLIPMAP_DDGI_SAMPLE_HELPER}
 
 fn ddgiPostWorldPos(px : vec2<i32>, dims : vec2<f32>, rzDepth : f32) -> vec3<f32> {
   let uv = (vec2<f32>(px) + vec2<f32>(0.5)) / dims;
-  let clip = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 1.0 - rzDepth * 2.0, 1.0);
+  // uDp.invViewProj 已在 CPU FP64 预乘 Reversed-Z 变换矩阵，彻底杜绝 1.0 - 2*rz 在 f32 中的有效位灾难性抵消与深度色带！
+  let clip = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, rzDepth, 1.0);
   let wp = uDp.invViewProj * clip;
-  return wp.xyz / max(abs(wp.w), 1e-5);
+  return wp.xyz / select(max(wp.w, 1e-6), min(wp.w, -1e-6), wp.w < 0.0);
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -67,36 +68,47 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   if (i32(gid.x) >= wI || i32(gid.y) >= hI) { return; }
 
   let px = vec2<i32>(i32(gid.x), i32(gid.y));
-  let baseCol = textureLoad(hdrSrcTex, px, 0).rgb;
+  let baseSample = textureLoad(hdrSrcTex, px, 0);
+  let baseCol = baseSample.rgb;
   let dC = textureLoad(mergedDepthTex, px, 0).r;
   let intensity = uDp.dimsAndInt.z;
   if (dC <= 0.00001 || intensity <= 0.001) {
-    textureStore(hdrDstOut, px, vec4<f32>(baseCol, 1.0));
+    textureStore(hdrDstOut, px, baseSample);
     return;
   }
 
   let dims = vec2<f32>(f32(wI), f32(hI));
   let wpC = ddgiPostWorldPos(px, dims, dC);
-  let wpR = ddgiPostWorldPos(vec2<i32>(min(wI - 1, px.x + 1), px.y), dims, max(0.00001, textureLoad(mergedDepthTex, vec2<i32>(min(wI - 1, px.x + 1), px.y), 0).r));
-  let wpU = ddgiPostWorldPos(vec2<i32>(px.x, max(0, px.y - 1)), dims, max(0.00001, textureLoad(mergedDepthTex, vec2<i32>(px.x, max(0, px.y - 1)), 0).r));
-  let nRaw = cross(wpR - wpC, wpU - wpC);
-  let n = normalize(select(vec3<f32>(0.0, 1.0, 0.0), nRaw, dot(nRaw, nRaw) > 1e-10));
+  let dR = max(0.00001, textureLoad(mergedDepthTex, vec2<i32>(min(wI - 1, px.x + 1), px.y), 0).r);
+  let dL = max(0.00001, textureLoad(mergedDepthTex, vec2<i32>(max(0, px.x - 1), px.y), 0).r);
+  let dU = max(0.00001, textureLoad(mergedDepthTex, vec2<i32>(px.x, max(0, px.y - 1)), 0).r);
+  let dD = max(0.00001, textureLoad(mergedDepthTex, vec2<i32>(px.x, min(hI - 1, px.y + 1)), 0).r);
+  let dxVec = select(wpC - ddgiPostWorldPos(vec2<i32>(max(0, px.x - 1), px.y), dims, dL), ddgiPostWorldPos(vec2<i32>(min(wI - 1, px.x + 1), px.y), dims, dR) - wpC, abs(dR - dC) <= abs(dC - dL));
+  let dyVec = select(wpC - ddgiPostWorldPos(vec2<i32>(px.x, min(hI - 1, px.y + 1)), dims, dD), ddgiPostWorldPos(vec2<i32>(px.x, max(0, px.y - 1)), dims, dU) - wpC, abs(dU - dC) <= abs(dC - dD));
+  let nRaw = cross(dxVec, dyVec);
   let v = normalize(uDp.camPosAndPad.xyz - wpC);
+  var n = normalize(select(vec3<f32>(0.0, 1.0, 0.0), nRaw, dot(nRaw, nRaw) > 1e-12));
+  if (dot(n, v) < 0.0) { n = -n; }
   let gDims = vec3<i32>(8, 4, 8);
 
-  var ddgi = ftSampleDdgiCascade(ddgiIrrTex, ddgiDepthTex, atlasSamp, 0, wpC, n, v, uDp.c0OrigSpace.xyz, uDp.c0OrigSpace.w, gDims);
-  if (ddgi.a < 0.85) {
-    let d1 = ftSampleDdgiCascade(ddgiIrrTex, ddgiDepthTex, atlasSamp, 1, wpC, n, v, uDp.c1OrigSpace.xyz, uDp.c1OrigSpace.w, gDims);
-    ddgi = vec4<f32>(mix(d1.rgb, ddgi.rgb, ddgi.a), max(ddgi.a, d1.a));
-  }
-  if (ddgi.a < 0.85) {
-    let d2 = ftSampleDdgiCascade(ddgiIrrTex, ddgiDepthTex, atlasSamp, 2, wpC, n, v, uDp.c2OrigSpace.xyz, uDp.c2OrigSpace.w, gDims);
-    ddgi = vec4<f32>(mix(d2.rgb, ddgi.rgb, ddgi.a), max(ddgi.a, d2.a));
-  }
+  // 从外到内（Cascade 2 → Cascade 1 → Cascade 0）嵌套混合，确保覆盖区内 cov 严格连续无台阶色带！
+  let d2 = ftSampleDdgiCascade(ddgiIrrTex, ddgiDepthTex, atlasSamp, 2, wpC, n, v, uDp.c2OrigSpace.xyz, uDp.c2OrigSpace.w, gDims);
+  let d1 = ftSampleDdgiCascade(ddgiIrrTex, ddgiDepthTex, atlasSamp, 1, wpC, n, v, uDp.c1OrigSpace.xyz, uDp.c1OrigSpace.w, gDims);
+  let d0 = ftSampleDdgiCascade(ddgiIrrTex, ddgiDepthTex, atlasSamp, 0, wpC, n, v, uDp.c0OrigSpace.xyz, uDp.c0OrigSpace.w, gDims);
+  let w2 = smoothstep(0.0, 1.0, d2.a);
+  let w1 = smoothstep(0.0, 1.0, d1.a);
+  let w0 = smoothstep(0.0, 1.0, d0.a);
+  var ddgiCol = d2.rgb;
+  var ddgiCov = w2;
+  ddgiCol = mix(ddgiCol, d1.rgb, w1);
+  ddgiCov = max(ddgiCov, w1);
+  ddgiCol = mix(ddgiCol, d0.rgb, w0);
+  ddgiCov = max(ddgiCov, w0);
 
-  let delta = max(ddgi.rgb - vec3<f32>(0.18), vec3<f32>(0.0)) * (ddgi.a * intensity);
-  let clamped = min(delta, vec3<f32>(max(0.25, uDp.dimsAndInt.w)));
-  textureStore(hdrDstOut, px, vec4<f32>(baseCol + clamped, 1.0));
+  // 保持 R/G/B 白平衡的柔和漫射反弹增量（移除导致蓝偏色带的硬减 0.18 截断）
+  let bounce = max(ddgiCol, vec3<f32>(0.0)) * (ddgiCov * intensity * 0.28);
+  let clamped = min(bounce, vec3<f32>(max(0.25, uDp.dimsAndInt.w)));
+  textureStore(hdrDstOut, px, vec4<f32>(baseCol + clamped, baseSample.a));
 }
 `;
 
@@ -170,7 +182,12 @@ export function createWebGpuDynamicGiSwitcher({
       ensureDdgiComp();
       ddgiSys.encodeUpdate(encoder, { camPos3: f.camPos3, sunDir3: f.sunDir3 });
       const orig = ddgiSys.getStats().origins;
-      uDdgiF32.set(f.invVp16, 0);
+      // FP64 预乘 Reversed-Z 逆映射矩阵（col2 = -2*col2, col3 = col2 + col3），彻底消除 GPU f32 深度反投影色带！
+      for (let i = 0; i < 8; i += 1) uDdgiF32[i] = f.invVp16[i];
+      for (let r = 0; r < 4; r += 1) {
+        uDdgiF32[8 + r] = -2.0 * f.invVp16[8 + r];
+        uDdgiF32[12 + r] = f.invVp16[8 + r] + f.invVp16[12 + r];
+      }
       uDdgiF32[16] = f.width; uDdgiF32[17] = f.height; uDdgiF32[18] = 0.42; uDdgiF32[19] = 1.6;
       uDdgiF32[20] = f.camPos3[0]; uDdgiF32[21] = f.camPos3[1]; uDdgiF32[22] = f.camPos3[2]; uDdgiF32[23] = 0;
       for (let c = 0; c < 3; c += 1) {
@@ -209,6 +226,15 @@ export function createWebGpuDynamicGiSwitcher({
       return mode;
     },
     getMode: () => mode,
+    setColorMipmapGain(gain) {
+      const g = Math.max(0, Math.min(0.35, Number(gain) || 0));
+      colorMipPass?.setGain?.(g);
+      configRegistry?.setValue?.('lighting-gi', 'colorMipmap.gain', g);
+      return g;
+    },
+    getColorMipmapGain() {
+      return colorMipPass?.getStats?.().gain ?? configRegistry?.getDomain?.('lighting-gi')?.colorMipmap?.gain ?? 0.02;
+    },
     dispose() {
       if (disposed) return;
       disposed = true;

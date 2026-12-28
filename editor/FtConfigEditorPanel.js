@@ -61,8 +61,11 @@ export function createFtConfigEditorPanel({
   saveBasePath = DEFAULT_ENGINE_CONFIG_BASE_PATH,
   container = typeof document !== 'undefined' ? document.body : null,
   windowObj = typeof window !== 'undefined' ? window : null,
+  windowManager = null,
+  panelId = 'ft_config_editor',
   initialDomain = 'atmosphere-post',
   initiallyOpen = false,
+  showFloatingToggle = true,
   enableHotkeyF8 = true,
   onAfterSave = null,
 } = {}) {
@@ -239,8 +242,13 @@ export function createFtConfigEditorPanel({
 
   function syncOpen() {
     if (!wrap) return;
-    btnToggle.style.display = isOpen ? 'none' : 'inline-block';
+    if (isOpen && windowManager?.allPanelsHidden) windowManager.setAllPanelsHidden(false);
+    btnToggle.style.display = (!isOpen && showFloatingToggle) ? 'inline-block' : 'none';
     panel.style.display = isOpen ? 'flex' : 'none';
+    if (windowManager && !showFloatingToggle) {
+      wrap.style.display = isOpen ? 'block' : 'none';
+      if (isOpen) windowManager.bringToFront?.(panelId);
+    }
     if (isOpen) { renderTabs(); renderEntries(); }
   }
 
@@ -292,9 +300,24 @@ export function createFtConfigEditorPanel({
     btnSaveAll.addEventListener('click', () => { saveAllDomains(); });
     foot.append(btnReset, btnSave, btnSaveAll);
 
-    panel.append(head, tabsEl, bodyEl, msgEl, foot);
+    const contentWrap = doc.createElement('div');
+    contentWrap.style.cssText = 'display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden;';
+    contentWrap.append(tabsEl, bodyEl, msgEl, foot);
+    panel.append(head, contentWrap);
     wrap.append(btnToggle, panel);
     container.appendChild(wrap);
+    if (windowManager && typeof windowManager.registerPanel === 'function') {
+      wrap.style.width = '372px';
+      panel.style.width = '100%';
+      panel.style.height = '100%';
+      windowManager.registerPanel(panelId, wrap, {
+        dragHandleEl: head,
+        bodyEl: contentWrap,
+        injectHeaderControls: true,
+        minWidth: 300,
+        minHeight: 220,
+      });
+    }
     windowObj?.addEventListener?.('keydown', onKeyDown);
     syncOpen();
   }
@@ -316,6 +339,7 @@ export function createFtConfigEditorPanel({
       if (disposed) return;
       disposed = true;
       unsubRegistry();
+      windowManager?.unregisterPanel?.(panelId);
       windowObj?.removeEventListener?.('keydown', onKeyDown);
       wrap?.remove?.();
     },

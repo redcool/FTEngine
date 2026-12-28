@@ -5,6 +5,7 @@
 //   3. 折射前景防穿帮守卫（refractedDepth > waterDepth 时自动退回未扰动 UV，杜绝站在水里的角色腿部/石柱重影穿帮）+ Schlick Fresnel + 多波叠加太阳高光！
 
 import { WGSL_VM_SAMPLE_SCREEN_SPACE_SHADOW_HELPER } from './WebGpuScreenSpaceShadowPass.js';
+import { compileWebGpuModuleWithDiagnostics } from '../ft-shader-compiler/FtLiveShaderRegistry.js';
 
 export const WGSL_VM_WATER_PINGPONG_COMPUTE = /* wgsl */ `
 struct VmWaterUniforms {
@@ -68,7 +69,8 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   if (tHit <= 0.15 || tHit > 1200.0) { textureStore(hdrDstTex, coord, srcCol); return; }
 
   let hitP = camPos + rayDir * tHit;
-  if (hitP.x < uW.boundsXZ.x || hitP.x > uW.boundsXZ.y || hitP.z < uW.boundsXZ.z || hitP.z > uW.boundsXZ.w) {
+  let edgeDist = min(min(hitP.x - uW.boundsXZ.x, uW.boundsXZ.y - hitP.x), min(hitP.z - uW.boundsXZ.z, uW.boundsXZ.w - hitP.z));
+  if (edgeDist <= 0.0) {
     textureStore(hdrDstTex, coord, srcCol);
     return;
   }
@@ -83,7 +85,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
     return;
   }
 
-  // 真实水深（垂直深度 + 视线光程深度），驱动软岸边过渡与 Beer-Lambert 吸收！
+  // 真实水深（垂直深度 + 视线光程深度），驱动软岸边过渡、边界柔化与 Beer-Lambert 吸收（根治拉远方形切边！）
   var vertDepth : f32 = 8.0;
   var opticalDist : f32 = 10.0;
   if (sceneRevZ > 0.00002) {
@@ -92,7 +94,9 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
     opticalDist = max(0.0, length(scenePos - camPos) - tHit);
   }
   let softEdge = max(0.08, uW.shallowColAndEdge.w);
-  let shoreAlpha = smoothstep(0.0, softEdge, vertDepth);
+  let boundsFade = smoothstep(0.0, max(8.0, softEdge * 10.0), edgeDist);
+  let farDistFade = 1.0 - smoothstep(880.0, 1180.0, tHit);
+  let shoreAlpha = smoothstep(0.0, softEdge, vertDepth) * boundsFade * farDistFade;
   if (shoreAlpha <= 0.002) {
     textureStore(hdrDstTex, coord, srcCol);
     return;
@@ -148,7 +152,7 @@ export function createWebGpuVirtualMeshWaterPass({
   deepColor = [0.03, 0.14, 0.22],
   boundsXZ = [-120, 120, -260, 120],
 } = {}) {
-  const pipe = device.createComputePipeline({
+  let pipe = device.createComputePipeline({
     layout: 'auto',
     compute: { module: device.createShaderModule({ code: WGSL_VM_WATER_PINGPONG_COMPUTE }), entryPoint: 'main' },
   });
@@ -223,8 +227,23 @@ export function createWebGpuVirtualMeshWaterPass({
     whiteShTex.destroy();
   }
 
+  async function recompileShader(code) {
+    if (disposed) return { ok: false, compileMs: 0, diagnostics: [] };
+    const res = await compileWebGpuModuleWithDiagnostics(device, code);
+    if (!res.ok) return { ok: false, compileMs: res.compileMs, diagnostics: res.diagnostics };
+    try {
+      pipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: res.module, entryPoint: 'main' } });
+      bg = null;
+      return { ok: true, compileMs: res.compileMs, diagnostics: res.diagnostics };
+    } catch (err) {
+      return { ok: false, compileMs: res.compileMs, diagnostics: [{ type: 'error', lineNum: 1, linePos: 1, message: err?.message || String(err) }] };
+    }
+  }
+
   return {
     encode,
+    recompileShader,
+    getShaderSource: () => WGSL_VM_WATER_PINGPONG_COMPUTE,
     setConfig,
     setEnabled(flag) { isEnabled = Boolean(flag); },
     get isEnabled() { return isEnabled; },

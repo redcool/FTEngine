@@ -1,7 +1,12 @@
-// VirtualMeshRenderGraph.js — 轻量显式数据流编排器与统一 IVirtualMeshPass 契约（架构串联层，FTCommonTools v0.3.2.0 · <=145L）。
-// 践行「架构 + 独立零件 + 接口串联成流」铁律：
-//   - 严格按 L3(Cull) → L4(Raster/Shadow) → L5(Resolve/Composite) → L6(Post/Present) 单向流执行；
-//   - 支持运行期按 Pass 名一键开关做 A/B 性能归因（Profile GPU），且 dispose() 自动按逆序零泄漏释放！
+// VirtualMeshRenderGraph.js — 由 SFC FtRenderPipelineControl 统一驱动的 VirtualMesh 渲染图门面（L0 foundation/virtual-mesh · <=275L）。
+// 彻底消灭旧版双调度器并存：底层 100% 委托给 FtRenderPipelineControl 执行，整帧所有内/外部 Pass 共享同一份有序 SFC 清单、同一张 Unity 规范 RT 黑板与 F9 单步断点！
+
+import {
+  FT_RT_KEYS,
+  createFtRenderPassRegistry,
+  registerBuiltinSfcPasses,
+  createFtRenderPipelineControl,
+} from '../render-pipeline/index.js';
 
 export const VM_GRAPH_STAGES = Object.freeze({
   L3_CULL: 30,
@@ -13,6 +18,21 @@ export const VM_GRAPH_STAGES = Object.freeze({
   L6_PRESENT: 65,
 });
 
+const PRE_RESOLVE_INTERRUPT_VIEW_MODE = Object.freeze({
+  l3_chunk_bvh_dag_cull: 2,
+  l4_hw_sw_hiz_raster: 1,
+  l4_csm_shadow: 4,
+  l4_csm_min_mip: 14,
+  l5_tile_depth_lights: 3,
+  l5_ss_gtao_contact: 15,
+  l5_ss_shadow_mask: 14,
+});
+
+export function resolveInterruptedPassViewMode(interruptedAtId, currentViewMode) {
+  if (!Object.prototype.hasOwnProperty.call(PRE_RESOLVE_INTERRUPT_VIEW_MODE, interruptedAtId)) return null;
+  return currentViewMode !== 0 ? currentViewMode : PRE_RESOLVE_INTERRUPT_VIEW_MODE[interruptedAtId];
+}
+
 /** 校验任意 Pass 零件是否符合 IVirtualMeshPass 最小契约。 */
 export function assertValidVirtualMeshPass(pass) {
   if (!pass || typeof pass !== 'object') throw new TypeError('IVirtualMeshPass: must be an object');
@@ -22,86 +42,107 @@ export function assertValidVirtualMeshPass(pass) {
 }
 
 /**
- * 创建轻量声明式 VirtualMesh 数据流渲染图（零 GPU/DOM 静态依赖，100% 可独立单测）。
+ * 创建由 SFC FtRenderPipelineControl 统一接管的渲染图（100% 兼容原有 addPass/setPassEnabled/execute/getPassSummary，同时暴露 getSfcPipelineControl 供整帧编排与 F9 断点调试）。
  */
-export function createVirtualMeshRenderGraph() {
-  const passes = []; // { name, stage, order, enabled, encode, isActive?, dispose? }
-  const byName = new Map();
+export function createVirtualMeshRenderGraph({ backend = 'webgpu', device = null } = {}) {
+  const registry = registerBuiltinSfcPasses(createFtRenderPassRegistry());
+  const sfcPipeline = createFtRenderPipelineControl({ passRegistry: registry, backend, device });
+  const metaByName = new Map(); // name -> { stage, order, runCount, dispose, isActive }
   let insertOrder = 0;
-  let sorted = true;
-  let executedCount = 0;
   let disposed = false;
 
   function addPass(passSpec) {
     assertValidVirtualMeshPass(passSpec);
-    if (byName.has(passSpec.name)) {
+    if (metaByName.has(passSpec.name)) {
       throw new Error(`VirtualMeshRenderGraph: duplicate pass name "${passSpec.name}"`);
     }
-    const node = {
+    const stage = Number.isFinite(passSpec.stage) ? passSpec.stage : VM_GRAPH_STAGES.L5_RESOLVE;
+    const meta = {
       name: passSpec.name,
-      stage: Number.isFinite(passSpec.stage) ? passSpec.stage : VM_GRAPH_STAGES.L5_RESOLVE,
+      stage,
       order: insertOrder++,
-      enabled: passSpec.enabled !== false,
-      isActive: typeof passSpec.isActive === 'function' ? passSpec.isActive : null,
-      encode: passSpec.encode,
-      dispose: typeof passSpec.dispose === 'function' ? passSpec.dispose : null,
       runCount: 0,
+      dispose: typeof passSpec.dispose === 'function' ? passSpec.dispose : null,
+      isActive: typeof passSpec.isActive === 'function' ? passSpec.isActive : null,
     };
-    passes.push(node);
-    byName.set(node.name, node);
-    sorted = false;
-    return node;
-  }
+    metaByName.set(passSpec.name, meta);
 
-  function ensureSorted() {
-    if (sorted) return;
-    passes.sort((a, b) => (a.stage - b.stage) || (a.order - b.order));
-    sorted = true;
+    sfcPipeline.registerCallback(passSpec.name, {
+      canExecute: (ctx) => (!meta.isActive || Boolean(meta.isActive(ctx.vmFrame))),
+      onExecute: (ctx) => {
+        passSpec.encode(ctx.encoder, ctx.vmFrame);
+        meta.runCount += 1;
+      },
+      onDestroy: () => {
+        meta.dispose?.();
+      },
+    });
+
+    // 即时按 stage 找插入点（绝不延迟重排覆盖外部 insertFeatureBefore / moveFeature 顺序！）
+    const curList = sfcPipeline.listFeatures();
+    let insertIdx = curList.length;
+    for (let i = 0; i < curList.length; i += 1) {
+      const existingMeta = metaByName.get(curList[i].id);
+      if (existingMeta && existingMeta.stage > stage) {
+        insertIdx = i;
+        break;
+      }
+    }
+
+    sfcPipeline.addFeature({
+      id: passSpec.name,
+      type: 'custom_callback',
+      label: passSpec.label || passSpec.name,
+      enabled: passSpec.enabled !== false,
+      backends: ['webgpu', 'webgl2'],
+      params: { callbackKey: passSpec.name, stage, ownsHandler: true },
+    }, insertIdx);
+    return meta;
   }
 
   function setPassEnabled(name, flag) {
-    const node = byName.get(String(name));
-    if (!node) return false;
-    node.enabled = Boolean(flag);
-    return true;
+    return sfcPipeline.setFeatureEnabled(String(name), Boolean(flag));
   }
 
   function isPassEnabled(name) {
-    return Boolean(byName.get(String(name))?.enabled);
+    return Boolean(sfcPipeline.getFeature(String(name))?.enabled);
   }
 
-  /** 按 L3→L4→L5→L6 单向数据流依次执行所有激活 Pass。 */
+  /** 由统一 SFC 调度器按序执行整帧所有激活 Pass，自动同步硬件 GPU 耗时与中断断点画面预览。 */
   function execute(encoder, frameCtx) {
     if (disposed) return 0;
-    ensureSorted();
-    let ran = 0;
-    for (let i = 0; i < passes.length; i += 1) {
-      const p = passes[i];
-      if (!p.enabled) continue;
-      if (p.isActive && !p.isActive(frameCtx)) continue;
-      p.encode(encoder, frameCtx);
-      p.runCount += 1;
-      ran += 1;
+    const res = sfcPipeline.executeFrame({
+      encoder,
+      backend,
+      width: frameCtx?.rtW || 0,
+      height: frameCtx?.rtH || 0,
+      frameData: { vmFrame: frameCtx },
+      gpuTimingsByPassId: frameCtx?.gpuTimingsByPassId || null,
+    });
+    // 若开发者在 F9 对某个中间 Pass 打了单步断点（跳过 l6_tsr_framegen_blit），仍将当前 _CameraColorTexture 渲染到 Gamma 以便肉眼检视中间结果！
+    if (res.interruptedAtId && res.interruptedAtId !== 'l6_tsr_framegen_blit' && frameCtx?.onInterruptedPresent) {
+      frameCtx.onInterruptedPresent(encoder, res.interruptedAtId);
     }
-    executedCount += 1;
-    return ran;
+    return res.executedCount;
   }
 
   function getPassSummary() {
-    ensureSorted();
-    return passes.map((p) => ({ name: p.name, stage: p.stage, enabled: p.enabled, runCount: p.runCount }));
+    return sfcPipeline.listFeatures().map((f) => {
+      const m = metaByName.get(f.id);
+      return {
+        name: f.id,
+        stage: m?.stage ?? f.params?.stage ?? VM_GRAPH_STAGES.L5_COMPOSITE,
+        enabled: f.enabled,
+        runCount: m?.runCount ?? 0,
+      };
+    });
   }
 
-  /** 严格按执行逆序释放所有挂接的 Pass 资源，防残留依赖。 */
   function dispose() {
     if (disposed) return;
     disposed = true;
-    ensureSorted();
-    for (let i = passes.length - 1; i >= 0; i -= 1) {
-      passes[i].dispose?.();
-    }
-    passes.length = 0;
-    byName.clear();
+    sfcPipeline.dispose();
+    metaByName.clear();
   }
 
   return {
@@ -110,18 +151,23 @@ export function createVirtualMeshRenderGraph() {
     isPassEnabled,
     execute,
     getPassSummary,
-    get frameExecutions() { return executedCount; },
-    get passCount() { return passes.length; },
+    getSfcPipelineControl: () => sfcPipeline,
+    get frameExecutions() { return sfcPipeline.frameCount; },
+    get passCount() { return sfcPipeline.listFeatures().length; },
     dispose,
   };
 }
 
-/** 串联工具：按 L3→L4→L5→L6 标准顺序将 VirtualMesh 六大独立零件注册入 RenderGraph。 */
+/** 串联工具：按 L3→L4→L5→L6 标准顺序将 VirtualMesh 全套独立零件注册进统一 SFC 管线，并挂载 Unity 规范 RT 黑板。 */
 export function registerDefaultVirtualMeshPasses(renderGraph, d) {
+  const bb = renderGraph.getSfcPipelineControl().blackboard;
   renderGraph.addPass({
-    name: 'l3_chunk_bvh_dag_cull', stage: VM_GRAPH_STAGES.L3_CULL,
+    name: 'l3_chunk_bvh_dag_cull', label: 'L3 · Chunk/BVH/DAG 视锥与 Hi-Z 剔除', stage: VM_GRAPH_STAGES.L3_CULL,
     encode(enc, f) {
-      // 64B VmInstanceTrs 动态近景槽清零；彻底省去每帧 8.3MB visibleDrawsGpu SW 槽 clearBuffer（由 swDepth 按 swCount 自动截断零写！）
+      bb.bindExternalHdrPingPong(d.hdrGammaBlit);
+      bb.setExternalTarget(FT_RT_KEYS.CAMERA_VISIBILITY_BUFFER_TEXTURE, f.visView);
+      bb.setExternalTarget(FT_RT_KEYS.CAMERA_DEPTH_ATTACHMENT, f.depthView);
+      bb.setExternalTarget(FT_RT_KEYS.CAMERA_DEPTH_TEXTURE, f.mergedDepthView);
       if (d.dynSlotCount > 0) enc.clearBuffer(d.instanceGpu, d.explicitInstCount * 64, 65536 * 64);
       d.clusterBvh.encodeResetRootQueue(enc);
       d.chunkCull.encodePasses(enc, f.boundHiZView, f.tsFrame);
@@ -131,7 +177,7 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
     },
   });
   renderGraph.addPass({
-    name: 'l4_hw_sw_hiz_raster', stage: VM_GRAPH_STAGES.L4_RASTER,
+    name: 'l4_hw_sw_hiz_raster', label: 'L4 · HW+SW 混合光栅与 Hi-Z 遮挡回补', stage: VM_GRAPH_STAGES.L4_RASTER,
     encode(enc, f) {
       const vp1 = enc.beginRenderPass({
         ...(f.tsFrame ? { timestampWrites: f.tsFrame.passWrites('vis') } : {}),
@@ -150,7 +196,6 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
         }
       }
       d.swRaster.encodeVis(enc, d.pagePool.cullFeedbackGpu, d.offsets.SW_DISPATCH, f.tsFrame);
-      // 四轨统一数据流钩子 #1：FT-Instance / FT-StaticBatch / FT-SingleObject 写入同一 32-bit Reversed-Z 深度靶（自动获 GTAO + 屏幕阴影 + 水体软边！）
       if (typeof f.onHybridDepthPrepass === 'function') {
         f.onHybridDepthPrepass(enc, {
           depthView: f.depthView, vp16: f.effVp, prevVp16: f.prevVp16 || f.effVp, camPos3: f.camPos3,
@@ -162,36 +207,38 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
     },
   });
   renderGraph.addPass({
-    name: 'l4_csm_shadow', stage: VM_GRAPH_STAGES.L4_SHADOW, isActive: (f) => f.csmEnabled,
+    name: 'l4_csm_shadow', label: 'L4 · 3-Cascade 太阳 CSM 阴影', stage: VM_GRAPH_STAGES.L4_SHADOW, isActive: (f) => f.csmEnabled,
     encode(enc, f) {
-      f.csmMats = d.csm.renderCascades(enc, { camPos3: f.camPos3, camForward3: f.camFwdScratch, sunDir3: f.curSunDir, projScale: f.effProjScale, nearPlane: f.nearPlane, instanceCount: d.explicitInstCount + (d.dynSlotCount > 0 ? 65536 : 0), timeSec: f.timeSec || 0 });
+      f.csmMats = d.csm.renderCascades(enc, { camPos3: f.csmFocusPos3 || f.camPos3, camForward3: f.camFwdScratch, sunDir3: f.curSunDir, projScale: f.effProjScale, nearPlane: f.nearPlane, instanceCount: d.explicitInstCount + (d.dynSlotCount > 0 ? 65536 : 0), timeSec: f.timeSec || 0 });
       f.csmActiveMask = d.csm.lastActiveMask;
       f.csmHalfExtents = d.csm.lastHalfExtents;
     },
   });
   renderGraph.addPass({
-    name: 'l4_csm_min_mip', stage: VM_GRAPH_STAGES.L4_SHADOW + 0.5, isActive: (f) => f.csmEnabled && f.needPcssMinMip,
+    name: 'l4_csm_min_mip', label: 'L4 · PCSS Min-Mip 阻挡物金字塔', stage: VM_GRAPH_STAGES.L4_SHADOW + 0.5, isActive: (f) => f.csmEnabled && f.needPcssMinMip,
     encode(enc, f) {
       f.csmMinMipView = d.csmMinMipPass ? d.csmMinMipPass.encode(enc, f.csmActiveMask ?? 7, f.tsFrame) : null;
+      bb.setExternalTarget(FT_RT_KEYS.MAIN_LIGHT_SHADOW_MIN_MIP_TEXTURE, f.csmMinMipView);
     },
   });
   renderGraph.addPass({
-    name: 'l5_tile_depth_lights', stage: VM_GRAPH_STAGES.L4_SHADOW + 1,
+    name: 'l5_tile_depth_lights', label: 'L5 · 合流深度与 8×8 Tile 动态光剔除', stage: VM_GRAPH_STAGES.L4_SHADOW + 1,
     encode(enc, f) {
       d.hdrGammaBlit.resetPingPong();
       d.tileLightCuller?.encode(enc, { width: f.rtW, height: f.rtH, invVp16: f.invEffVp, hwDepthView: f.depthView, swDepthBuf: d.swRaster.getSwDepthBuffer(), mergedDepthView: f.mergedDepthView }, f.tsFrame);
     },
   });
   renderGraph.addPass({
-    name: 'l5_ss_gtao_contact', stage: VM_GRAPH_STAGES.L4_SHADOW + 2,
+    name: 'l5_ss_gtao_contact', label: 'L5 · GTAO 与 4-Step 屏幕接触阴影', stage: VM_GRAPH_STAGES.L4_SHADOW + 2,
     encode(enc, f) {
       f.ssAoContactView = d.gtaoPass
         ? d.gtaoPass.encode(enc, { fullW: f.rtW, fullH: f.rtH, vp16: f.effVp, invVp16: f.invEffVp, camPos3: f.camPos3, sunDir3: f.curSunDir, hwDepthView: f.depthView, swDepthBuf: d.swRaster.getSwDepthBuffer() }, f.tsFrame)
         : null;
+      bb.setExternalTarget(FT_RT_KEYS.SCREEN_SPACE_OCCLUSION_TEXTURE, f.ssAoContactView || d.gtaoPass?.getWhiteView());
     },
   });
   renderGraph.addPass({
-    name: 'l5_ss_shadow_mask', stage: VM_GRAPH_STAGES.L4_SHADOW + 3,
+    name: 'l5_ss_shadow_mask', label: 'L5 · 屏幕空间阴影图合成（PCSS+接触影）', stage: VM_GRAPH_STAGES.L4_SHADOW + 3,
     encode(enc, f) {
       const minMipV = f.csmMinMipView || d.csmMinMipPass?.getOutputView();
       const aoV = f.ssAoContactView || d.gtaoPass?.getWhiteView();
@@ -205,10 +252,11 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
           mergedDepthView: f.mergedDepthView, csmMinMipView: minMipV, ssAoContactView: aoV,
         }, f.tsFrame)
         : null;
+      bb.setExternalTarget(FT_RT_KEYS.SCREEN_SPACE_SHADOWMAP_TEXTURE, f.ssShadowView || d.ssShadowPass?.getWhiteView());
     },
   });
   renderGraph.addPass({
-    name: 'l5_tile_pbr_resolve', stage: VM_GRAPH_STAGES.L5_RESOLVE,
+    name: 'l5_tile_pbr_resolve', label: 'L5 · 8×8 Tile FT_PBR 材质着色 Resolve', stage: VM_GRAPH_STAGES.L5_RESOLVE,
     encode(enc, f) {
       f.uploadResolveUniforms(f.csmMats);
       f.didFeedbackCopy = d.pagePool.recordFeedbackCopy(enc, f.frameCounter);
@@ -228,12 +276,11 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
     },
   });
   renderGraph.addPass({
-    name: 'l5_far_impostor', stage: VM_GRAPH_STAGES.L5_COMPOSITE,
+    name: 'l5_far_impostor', label: 'L5 · 混合四轨着色与远景八面体广告牌', stage: VM_GRAPH_STAGES.L5_COMPOSITE,
     encode(enc, f) {
-      // 四轨统一数据流钩子 #2：共享同一 Linear HDR + 同一 Reversed-Z 深度 + 同一 ssShadowView 屏幕阴影图完成 PBR 着色
       if (typeof f.onHybridOpaqueShade === 'function') {
         f.onHybridOpaqueShade(enc, {
-          hdrView: d.hdrGammaBlit.getHdrView(), depthView: f.depthView,
+          hdrView: d.hdrGammaBlit.getHdrView(), depthView: f.depthView, mergedDepthView: f.mergedDepthView,
           ssShadowView: f.ssShadowView || d.ssShadowPass?.getWhiteView(),
           ssAoContactView: f.ssAoContactView || d.gtaoPass?.getWhiteView(),
           vp16: f.effVp, camPos3: f.camPos3, width: f.rtW, height: f.rtH, timeSec: f.timeSec || 0,
@@ -241,10 +288,11 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
         });
       }
       d.impostorPass.encode(enc, d.hdrGammaBlit.getHdrView(), f.depthView, d.pagePool.cullFeedbackGpu, d.offsets.IMPOSTOR_DRAW, f.impostorParams);
+      d.impostorPass.syncMergedDepth?.(enc, f.rtW, f.rtH, f.depthView, d.swRaster.getSwDepthBuffer(), f.mergedDepthView);
     },
   });
   renderGraph.addPass({
-    name: 'l5_water_transparent', stage: VM_GRAPH_STAGES.L5_COMPOSITE + 2,
+    name: 'l5_water_transparent', label: 'L5 · 软岸边折射水体与透明叠层', stage: VM_GRAPH_STAGES.L5_COMPOSITE + 2,
     encode(enc, f) {
       if (d.waterPass?.isEnabled) {
         const drew = d.waterPass.encode(enc, {
@@ -267,7 +315,7 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
     },
   });
   renderGraph.addPass({
-    name: 'l6_tsr_framegen_blit', stage: VM_GRAPH_STAGES.L6_POST,
+    name: 'l6_tsr_framegen_blit', label: 'L6 · FT-TSR / FrameGen / HDR→Gamma Blit', stage: VM_GRAPH_STAGES.L6_POST,
     encode(enc, f) {
       let finalHdrView = d.hdrGammaBlit.getHdrView(), finalHdrTex = d.hdrGammaBlit.getHdrTexture();
       if (f.tsrOn) {
@@ -275,7 +323,6 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
         if (tsrOut) { finalHdrView = tsrOut.outputView; finalHdrTex = tsrOut.outputTexture; }
       }
       f.onFinalHdr(finalHdrView, finalHdrTex, enc);
-      // Native 自动走 Linear→Half-Pixel AA→Gamma（近免费抗锯齿）；TSR 开启时跳过二次空间滤波防糊
       d.hdrGammaBlit.encodeHdrToGamma(enc, f.onGammaOverlay, undefined, finalHdrView, f.tsrOn ? 0 : undefined);
       if (f.presentToBackbuffer) d.hdrGammaBlit.encodeBlitToBackbuffer(enc, d.ctx.getCurrentTexture().createView());
     },

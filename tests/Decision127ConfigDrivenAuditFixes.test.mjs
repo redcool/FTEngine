@@ -126,7 +126,7 @@ test('D127-03 [P1]: FtConfigRegistry 根治空串/null/bool 误判为 0、防原
   // 1. 空串 / 空白串 / null / boolean 绝不可经 Number() 静默变为 0 或 1
   for (const badVal of ['', '   ', null, false, true]) {
     const res = reg.setParam('lighting-gi', 'colorMipmap.gain', badVal);
-    assert.equal(res.value, 0.24, `非法数值 ${JSON.stringify(badVal)} 必须回退默认值 0.24 而非 ${res.value}`);
+    assert.equal(res.value, 0.02, `非法数值 ${JSON.stringify(badVal)} 必须回退默认值 0.02 而非 ${res.value}`);
     assert.equal(res.clamped, true);
   }
 
