@@ -272,7 +272,7 @@ test('W3-3 [Phase J-C Dual-Track]: WebGPU Compute (FTGraphics.dispatchCompute) �
 
 test('W3-4 [KISS & 跨仓 0 KB 剥离与 Worker 裸说明符审计]: v0.4.2.0 对齐、不撑胖旧核、2 段闭包零膨胀与正式包体检', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.[4-9]\.\d+\.\d+$/);
+  assert.match(pkg.version, /^0\.(?:[4-9]|[1-9]\d+)\.\d+\.\d+$/);
   assert.equal(PIPELINE_VERSION, pkg.version);
   assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 

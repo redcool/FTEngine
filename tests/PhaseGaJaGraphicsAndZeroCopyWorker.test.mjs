@@ -63,7 +63,7 @@ function countLines(rel) {
 
 test('W1-1 [条款#2/#4]: KTX2 下沉 common 零循环 + 0 向上 ../ + 全文件 <=450L + v0.4.0.0 版本对齐', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.[4-9]\.\d+\.\d+$/);
+  assert.match(pkg.version, /^0\.(?:[4-9]|[1-9]\d+)\.\d+\.\d+$/);
   assert.equal(PIPELINE_VERSION, pkg.version);
   assert.equal(FT_GRAPHICS_VERSION, pkg.version);
   assert.equal(pkg.exports['./rendering/graphics'], './rendering/graphics/index.js');

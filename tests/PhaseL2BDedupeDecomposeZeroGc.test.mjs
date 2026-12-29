@@ -340,7 +340,7 @@ test('PhaseL2B-4: SpatialAudioEngine 共享外部 audioMixer / AudioContext（�
 
 test('PhaseL2B-5: 版本对齐 + physics/core 6/6 SHA-256 镜像一致性 + editor/workbench/* 与 Plugins/ 0 KB 剥离', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.[2-9]\.\d+\.\d+$/);
+  assert.match(pkg.version, /^0\.(?:[2-9]|[1-9]\d+)\.\d+\.\d+$/);
 
   // 核实 physics/core/ 6 历史镜像已软归档且 FTCommonTools/physics-core/ 6/6 唯一真源完好
   const mirrorFiles = [

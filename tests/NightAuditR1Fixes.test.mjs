@@ -703,7 +703,7 @@ test('R1-DEF-14: TrailRenderer supports #RRGGBB, HDR emissiveGain, breakStrip ze
 // 11. R1-DEF-15 + 版本一致性校验 (>= v0.3.2.0)
 test('R1-DEF-15 & v0.3.2.0: package.json, pipelineVersion, DemoHub 44 Demos & L3B demo registered', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.[3-9]\.\d+\.\d+$/);
+  assert.match(pkg.version, /^0\.(?:[3-9]|[1-9]\d+)\.\d+\.\d+$/);
   const pipeline = createFtWorldRenderPipeline({
     terrainRecipe: { worldWidthMeters: 16, worldDepthMeters: 16, gridWidth: 9, gridHeight: 9 },
     interactiveFieldOptions: { resolution: 16, worldSizeMeters: 8 },

@@ -381,7 +381,7 @@ test('KISS-Guard-4: SoulsController / Camera / VfxPool / Pipeline 核心子单�
 
 test('KISS-Guard-5: v0.2.6.0 对齐 + physics/core 6/6 SHA-256 锁死 + 跨仓实证 editor/viewport/* 严格 0 KB 剥离', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.[2-9]\.\d+\.\d+$/);
+  assert.match(pkg.version, /^0\.(?:[2-9]|[1-9]\d+)\.\d+\.\d+$/);
   assert.equal(PIPELINE_VERSION, pkg.version);
 
   const pipe = createFtWorldRenderPipeline({ enablePostProcess: false });

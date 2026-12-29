@@ -313,7 +313,7 @@ test('D67-6: ThreePostProcessComposer MSAA 4× + 真 EdgeLuma FXAA + 390×844 DP
 
   // 版本对齐 & KISS 规模守门
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.[4-9]\.\d+\.\d+$/);
+  assert.match(pkg.version, /^0\.(?:[4-9]|[1-9]\d+)\.\d+\.\d+$/);
   assert.equal(PIPELINE_VERSION, pkg.version);
   assert.equal(FT_GRAPHICS_VERSION, pkg.version);
   const lc = (rel) => fs.readFileSync(path.join(ENGINE_ROOT, rel), 'utf8').split(/\r?\n/).length;

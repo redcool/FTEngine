@@ -33,6 +33,7 @@ const MIME_TYPE_BY_EXTENSION = Object.freeze({
   '.ogg': 'audio/ogg',
   '.wav': 'audio/wav',
   '.bin': 'application/octet-stream',
+  '.ftaud': 'application/octet-stream',
   '.ftvg': 'application/octet-stream',
   '.ftvm': 'application/octet-stream',
 });
@@ -115,8 +116,13 @@ const server = http.createServer(async (request, response) => {
         sharedAssetsDirectory,
         'hlod/wasteland-grid-3x3/hlod-grid-manifest.json'
       );
+      const soulsSliceManifestPath = path.resolve(
+        sharedAssetsDirectory,
+        'glb/souls-dark-slice/manifest.json'
+      );
       const hasRigMap = !noCommercialMode && (await fileExists(rigMapFullPath));
       const hasHlodGrid = !noCommercialMode && (await fileExists(hlodGridFullPath));
+      const hasSoulsSlice = !noCommercialMode && (await fileExists(soulsSliceManifestPath));
       const nanite5120Path = path.resolve(engineRootDirectory, 'tmp/v0810-assets/rock-5120.ftvm');
       const nanite20480Path = path.resolve(engineRootDirectory, 'tmp/v0800-assets/rock-sphere-20480.ftvg');
       const chunksManifestPath = path.resolve(engineRootDirectory, 'tmp/v0810-assets/scene-chunks/chunk-manifest.json');
@@ -125,7 +131,9 @@ const server = http.createServer(async (request, response) => {
       const hasChunksManifest = await fileExists(chunksManifestPath);
       const payload = JSON.stringify({
         noCommercialMode,
-        sharedAssetsAvailable: hasRigMap || hasHlodGrid,
+        sharedAssetsAvailable: hasRigMap || hasHlodGrid || hasSoulsSlice,
+        soulsDarkSliceAvailable: hasSoulsSlice,
+        soulsDarkSliceManifestPath: hasSoulsSlice ? '/shared-assets/glb/souls-dark-slice/manifest.json' : null,
         rigMap71Path: hasRigMap ? '/shared-assets/reports/synty-mech-71bone-rig-map.json' : null,
         hlodGridAvailable: hasHlodGrid,
         hlodGridManifestPath: hasHlodGrid

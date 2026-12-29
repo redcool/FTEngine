@@ -256,7 +256,7 @@ test('TC-FEEL-10 (Phase N3): 全核 1,000 帧 0 GC + 面板 4轮+0/+0 + --releas
 
   // 4) 版本号、设计案随码归仓单一真源（原档已迁 .trash/）、规模红线与 0 空 catch 审计
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.(?:5\.9|[6-9]\.\d+)\.\d+$/);
+  assert.match(pkg.version, /^0\.(?:5\.9|(?:[6-9]|[1-9]\d+)\.\d+)\.\d+$/);
   assert.equal(PIPELINE_VERSION, pkg.version);
   assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 

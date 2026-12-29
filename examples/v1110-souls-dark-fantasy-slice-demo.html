@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v1.1.1 · 暗黑奇幻老头环 3 分钟垂直切片（宁姆格福黄金构图 + ECS/SoA 四轨 + 2.3×重甲快慢刀Boss）</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/three.module.js"
+      }
+    }
+  </script>
+  <style>
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #080b10;
+    }
+    canvas#souls-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="souls-canvas"></canvas>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from '/vendor/jsm/loaders/GLTFLoader.js';
+    import { EffectComposer } from '/vendor/jsm/postprocessing/EffectComposer.js';
+    import { RenderPass } from '/vendor/jsm/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from '/vendor/jsm/postprocessing/UnrealBloomPass.js';
+    import { OutputPass } from '/vendor/jsm/postprocessing/OutputPass.js';
+    import {
+      SOULS_THEME_IDS,
+      createSoulsThemeController,
+    } from './souls-dark-slice/SoulsThemeConfigs.js';
+    import { assembleSoulsDarkSliceScene } from './souls-dark-slice/SoulsSceneAssembler.js';
+    import { createSoulsVfxAndAudioDriver } from './souls-dark-slice/SoulsVfxAndAudioDriver.js';
+    import { createSoulsMinimalHud } from './souls-dark-slice/SoulsMinimalHud.js';
+
+    const params = new URLSearchParams(window.location.search);
+    const forceNoCommercial = params.get('noCommercial') === '1' || params.get('mode') === 'no-commercial';
+    const initThemeParam = params.get('theme') || SOULS_THEME_IDS.DARK_FANTASY;
+
+    const canvas = document.getElementById('souls-canvas');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / Math.max(1, window.innerHeight), 0.2, 650);
+
+    const composer = new EffectComposer(renderer);
+    const renderPass = new RenderPass(scene, camera);
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.34,
+      0.56,
+      0.78
+    );
+    const outputPass = new OutputPass();
+    composer.addPass(renderPass);
+    composer.addPass(bloomPass);
+    composer.addPass(outputPass);
+
+    let slice = null;
+    let vfxDriver = null;
+    let paused = false;
+
+    const themeController = createSoulsThemeController({
+      initialTheme: initThemeParam,
+      onThemeChange: (theme) => {
+        renderer.toneMappingExposure = theme.post.toneMappingExposure;
+        bloomPass.strength = theme.post.bloomStrength;
+        bloomPass.radius = theme.post.bloomRadius;
+        bloomPass.threshold = theme.post.bloomThreshold;
+        slice?.applyTheme(theme);
+        vfxDriver?.applyTheme(theme);
+      },
+    });
+    renderer.toneMappingExposure = themeController.getTheme().post.toneMappingExposure;
+
+    const hud = createSoulsMinimalHud({
+      mountTarget: document.body,
+      onToggleTheme: () => themeController.toggleTheme(),
+      onRespawn: () => {
+        hud.clearBanner();
+        slice?.heroScript.respawnAtBonfire();
+      },
+      onResume: () => { paused = false; },
+    });
+
+    const gltfLoader = new GLTFLoader();
+    const textureLoader = new THREE.TextureLoader();
+
+    slice = await assembleSoulsDarkSliceScene({
+      THREE,
+      scene,
+      gltfLoader,
+      themeController,
+      forceNoCommercial,
+      onCombatEvent: (ev) => {
+        vfxDriver?.handleCombatEvent(ev, themeController.getTheme());
+        if (ev.type === 'boss_hit') hud.notifyBossDamage(ev.damage);
+        if (ev.type === 'hero_died') hud.showBanner('dead', 'YOU DIED', '于赐福重生 [E]');
+        if (ev.type === 'boss_felled') hud.showBanner('victory', 'GREAT ENEMY FELLED');
+        if (ev.type === 'bonfire_rest') hud.clearBanner();
+      },
+    });
+
+    vfxDriver = createSoulsVfxAndAudioDriver({
+      THREE,
+      scene,
+      gltfLoader,
+      textureLoader,
+      commercialAvailable: slice.commercialAvailable,
+      bonfirePos: slice.bonfirePosExact,
+      brazierPositions: slice.brazierPositions,
+    });
+    vfxDriver.applyTheme(themeController.getTheme());
+    vfxDriver.loadCommercialVfx();
+
+    // 零眩晕第三人称相机状态（初始对准高台哥特残拱开阔俯瞰赐福篝火、草海广场与完整 76.5m 暗金王城巨塔尖顶！）
+    const camOrbit = { yaw: 0.04, pitch: -0.18, distance: 4.35 };
+    const camFocus = new THREE.Vector3();
+    const lockProjScratch = new THREE.Vector3();
+    let pointerOrbitActive = false;
+    let lastPointerX = 0;
+    let lastPointerY = 0;
+    const keysDown = new Set();
+
+    function syncKeyboardInput() {
+      const mx = (keysDown.has('KeyD') || keysDown.has('ArrowRight') ? 1 : 0)
+        - (keysDown.has('KeyA') || keysDown.has('ArrowLeft') ? 1 : 0);
+      const mz = (keysDown.has('KeyW') || keysDown.has('ArrowUp') ? 1 : 0)
+        - (keysDown.has('KeyS') || keysDown.has('ArrowDown') ? 1 : 0);
+      slice.combatInput.moveX = mx;
+      slice.combatInput.moveZ = mz;
+      slice.combatInput.cameraYaw = camOrbit.yaw;
+    }
+
+    window.addEventListener('contextmenu', (ev) => ev.preventDefault());
+    canvas.addEventListener('pointerdown', (ev) => {
+      vfxDriver.ensureAudioUnlocked();
+      if (paused) return;
+      if (ev.button === 0) {
+        if (!ev.altKey) slice.heroScript.triggerAction('attack_light');
+        pointerOrbitActive = true;
+        lastPointerX = ev.clientX;
+        lastPointerY = ev.clientY;
+      } else if (ev.button === 2) {
+        slice.heroScript.triggerAction('attack_heavy');
+      } else if (ev.button === 1) {
+        slice.heroScript.triggerAction('lock_toggle');
+      }
+    });
+
+    window.addEventListener('pointermove', (ev) => {
+      if (paused) return;
+      const dx = document.pointerLockElement === canvas
+        ? ev.movementX
+        : (pointerOrbitActive ? ev.clientX - lastPointerX : 0);
+      const dy = document.pointerLockElement === canvas
+        ? ev.movementY
+        : (pointerOrbitActive ? ev.clientY - lastPointerY : 0);
+      lastPointerX = ev.clientX;
+      lastPointerY = ev.clientY;
+      if (dx !== 0 || dy !== 0) {
+        if (!slice.heroScript.props.lockedOn) camOrbit.yaw -= dx * 0.0042;
+        camOrbit.pitch = Math.max(-0.26, Math.min(0.82, camOrbit.pitch + dy * 0.0034));
+      }
+    });
+    window.addEventListener('pointerup', () => { pointerOrbitActive = false; });
+    canvas.addEventListener('wheel', (ev) => {
+      camOrbit.distance = Math.max(3.0, Math.min(8.6, camOrbit.distance + ev.deltaY * 0.0032));
+    }, { passive: true });
+
+    window.addEventListener('keydown', (ev) => {
+      vfxDriver.ensureAudioUnlocked();
+      keysDown.add(ev.code);
+      if (ev.code === 'Escape') {
+        paused = !paused;
+        return;
+      }
+      if (ev.code === 'KeyT' && !ev.repeat) {
+        themeController.toggleTheme();
+        return;
+      }
+      if (paused) return;
+      if (ev.code === 'Space' && !ev.repeat) {
+        ev.preventDefault();
+        syncKeyboardInput();
+        const fwdX = -Math.sin(camOrbit.yaw);
+        const fwdZ = -Math.cos(camOrbit.yaw);
+        const rgtX = Math.cos(camOrbit.yaw);
+        const rgtZ = -Math.sin(camOrbit.yaw);
+        const wx = rgtX * slice.combatInput.moveX + fwdX * slice.combatInput.moveZ;
+        const wz = rgtZ * slice.combatInput.moveX + fwdZ * slice.combatInput.moveZ;
+        slice.heroScript.triggerAction('roll', Math.hypot(wx, wz) > 0.1 ? [wx, wz] : null);
+      } else if ((ev.code === 'KeyQ' || ev.code === 'Tab') && !ev.repeat) {
+        ev.preventDefault();
+        slice.heroScript.triggerAction('lock_toggle');
+      } else if (ev.code === 'KeyR' && !ev.repeat) {
+        slice.heroScript.triggerAction('heal');
+      } else if ((ev.code === 'KeyE' || ev.code === 'Enter') && !ev.repeat) {
+        slice.heroScript.triggerAction('interact');
+      }
+    });
+    window.addEventListener('keyup', (ev) => keysDown.delete(ev.code));
+    window.addEventListener('blur', () => keysDown.clear());
+
+    let lastGroundClearance = 2.0;
+    function updateCameraRig(dt, shakeOffset) {
+      const hp = slice.heroGo.transform.localPosition;
+      const bp = slice.bossGo.transform.localPosition;
+      const locked = slice.heroScript.props.lockedOn && slice.bossScript.props.hp > 0;
+
+      if (locked) {
+        // 锁怪软视野走廊：将相机平滑引导至主角身后看向 4.19m 重甲 Boss（限速防甩头）
+        const desiredYaw = Math.atan2(hp[0] - bp[0], hp[2] - bp[2]);
+        let diff = desiredYaw - camOrbit.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        if (Math.abs(diff) > 0.12) {
+          const maxStep = 2.85 * dt;
+          camOrbit.yaw += Math.max(-maxStep, Math.min(maxStep, diff * Math.min(1, 5.5 * dt)));
+        }
+        camFocus.set(hp[0] * 0.68 + bp[0] * 0.32, hp[1] * 0.65 + bp[1] * 0.35 + 1.55, hp[2] * 0.68 + bp[2] * 0.32);
+      } else {
+        camFocus.set(hp[0], hp[1] + 1.48, hp[2]);
+      }
+
+      const effDist = locked ? Math.max(camOrbit.distance, 5.35) : camOrbit.distance;
+      const cosP = Math.cos(camOrbit.pitch);
+      const desiredX = hp[0] + Math.sin(camOrbit.yaw) * cosP * effDist;
+      const desiredZ = hp[2] + Math.cos(camOrbit.yaw) * cosP * effDist;
+      const desiredY = hp[1] + 1.48 + Math.sin(camOrbit.pitch) * effDist;
+
+      const resolved = slice.heightfield.resolveCameraPosition({
+        focusX: hp[0],
+        focusY: hp[1] + 1.45,
+        focusZ: hp[2],
+        desiredX,
+        desiredY,
+        desiredZ,
+        minClearance: 0.62,
+      });
+      lastGroundClearance = resolved.groundClearance;
+      if (!locked && resolved.y > desiredY) {
+        camFocus.y += (resolved.y - desiredY) * 0.55;
+      }
+
+      camera.position.set(
+        resolved.x + shakeOffset[0],
+        resolved.y + shakeOffset[1],
+        resolved.z + shakeOffset[2]
+      );
+      camera.lookAt(camFocus);
+    }
+
+    let fpsAccum = 0;
+    let fpsFrames = 0;
+    let displayFps = 60;
+    let lastFrameCalls = 0;
+    let lastFrameTris = 0;
+
+    function executeSingleFrame(rawDt) {
+      if (keysDown.size > 0) syncKeyboardInput();
+      else slice.combatInput.cameraYaw = camOrbit.yaw;
+
+      const { simDt, shakeOffset } = vfxDriver.step(paused ? 0 : rawDt, camera);
+      slice.stepFrame(paused ? 0 : simDt, paused ? 0 : rawDt, camera);
+      updateCameraRig(rawDt, shakeOffset);
+
+      renderer.info.autoReset = false;
+      renderer.info.reset();
+      composer.render(rawDt);
+      lastFrameCalls = renderer.info.render.calls;
+      lastFrameTris = renderer.info.render.triangles;
+
+      const hp = slice.heroGo.transform.localPosition;
+      const bf = slice.bonfirePosExact;
+      const nearBonfire = Math.hypot(hp[0] - bf[0], hp[2] - bf[2]) <= 4.35;
+
+      let lockScreenXY = null;
+      if (slice.heroScript.props.lockedOn && slice.bossScript.props.hp > 0) {
+        const bp = slice.bossGo.transform.localPosition;
+        lockProjScratch.set(bp[0], bp[1] + 2.15, bp[2]).project(camera);
+        if (lockProjScratch.z < 1) {
+          lockScreenXY = {
+            visible: true,
+            x: (lockProjScratch.x * 0.5 + 0.5) * window.innerWidth,
+            y: (-lockProjScratch.y * 0.5 + 0.5) * window.innerHeight,
+          };
+        }
+      }
+
+      hud.update({
+        dt: rawDt,
+        hero: slice.heroScript.props,
+        boss: slice.bossScript.props,
+        nearBonfire,
+        paused,
+        fps: displayFps,
+        drawCalls: lastFrameCalls,
+        ecsObjectCount: slice.world.objectCount,
+        themeShortLabel: themeController.getTheme().shortLabel,
+        lockScreenXY,
+      });
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight, false);
+      composer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // 暴露完整自动化控制与只读遥测接口供 Wave 3 FTEngineQA (T-20261229-003) 红军压测与 4 连拍
+    window.__FT_SOULS_SLICE_API__ = {
+      ready: true,
+      version: 'v1.1.1-decision132',
+      world: slice.world,
+      registry: slice.registry,
+      renderBridge: slice.renderBridge,
+      themeController,
+      heightfield: slice.heightfield,
+      getSnapshot: () => {
+        const hp = slice.heroGo.transform.localPosition;
+        const bp = slice.bossGo.transform.localPosition;
+        const bs = slice.bossGo.transform.localScale;
+        return {
+          themeId: themeController.getThemeId(),
+          commercialLoaded: slice.commercialAvailable,
+          paused,
+          fps: Math.round(displayFps),
+          drawCalls: lastFrameCalls,
+          triangles: lastFrameTris,
+          ecsStats: slice.world.getStats(),
+          bridgeStats: slice.renderBridge.getStats(),
+          hero: {
+            pos: [hp[0], hp[1], hp[2]],
+            yaw: slice.heroScript.yaw,
+            hp: slice.heroScript.props.hp,
+            maxHp: slice.heroScript.props.maxHp,
+            stamina: slice.heroScript.props.stamina,
+            flasks: slice.heroScript.props.flasks,
+            lockedOn: slice.heroScript.props.lockedOn,
+            state: slice.heroScript.props.state,
+            invulnerable: slice.heroScript.isInvulnerable,
+            weaponWorldPos: slice.heroRig.getWeaponWorldPos(),
+          },
+          boss: {
+            pos: [bp[0], bp[1], bp[2]],
+            scale: [bs[0], bs[1], bs[2]],
+            yaw: slice.bossScript.yaw,
+            hp: slice.bossScript.props.hp,
+            maxHp: slice.bossScript.props.maxHp,
+            poise: slice.bossScript.props.poise,
+            maxPoise: slice.bossScript.props.maxPoise,
+            phase: slice.bossScript.props.phase,
+            aggro: slice.bossScript.props.aggro,
+            state: slice.bossScript.props.state,
+            riposteOpen: slice.bossScript.isRiposteOpen,
+            weaponWorldPos: slice.bossRig.getWeaponWorldPos(),
+          },
+          camera: {
+            pos: [camera.position.x, camera.position.y, camera.position.z],
+            orbit: { ...camOrbit },
+            groundClearance: lastGroundClearance,
+          },
+          hud: hud.getSnapshot(),
+          audio: vfxDriver.getBgmState(),
+        };
+      },
+      toggleTheme: () => themeController.toggleTheme(),
+      setTheme: (id) => themeController.setTheme(id),
+      setCameraOrbit: ({ yaw, pitch, distance } = {}) => {
+        if (Number.isFinite(yaw)) camOrbit.yaw = yaw;
+        if (Number.isFinite(pitch)) camOrbit.pitch = pitch;
+        if (Number.isFinite(distance)) camOrbit.distance = distance;
+        executeSingleFrame(1 / 60);
+      },
+      teleportHero: (x, z, yawRad = null) => {
+        const y = slice.heightfield.sampleHeight(x, z);
+        if (Number.isFinite(yawRad)) slice.heroScript.yaw = yawRad;
+        const half = slice.heroScript.yaw * 0.5;
+        slice.heroGo.transform.setLocalPosition(x, y, z);
+        slice.heroGo.transform.setLocalRotation(0, Math.sin(half), 0, Math.cos(half));
+        executeSingleFrame(1 / 60);
+      },
+      setMoveInput: (mx = 0, mz = 0) => {
+        slice.combatInput.moveX = mx;
+        slice.combatInput.moveZ = mz;
+      },
+      performHeroAction: (action, dirHint = null) => slice.heroScript.triggerAction(action, dirHint),
+      triggerBossAggro: () => slice.bossScript.triggerAggro(),
+      damageBoss: (damage = 60, poiseDamage = 20, heavy = false) =>
+        slice.bossScript.receiveHeroHit({ damage, poiseDamage, heavy }),
+      forceBossPhase2: () => {
+        if (!slice.bossScript.props.aggro) slice.bossScript.triggerAggro();
+        const targetDmg = Math.max(10, slice.bossScript.props.hp - Math.floor(slice.bossScript.props.maxHp * 0.46));
+        slice.bossScript.receiveHeroHit({ damage: targetDmg, poiseDamage: 15, heavy: true });
+      },
+      forceBossStagger: () => {
+        if (!slice.bossScript.props.aggro) slice.bossScript.triggerAggro();
+        slice.bossScript.receiveHeroHit({ damage: 35, poiseDamage: 999, heavy: true });
+      },
+      damageHero: (amount = 35) => {
+        const bp = slice.bossGo.transform.localPosition;
+        return slice.heroScript.receiveDamage(amount, bp[0], bp[2]);
+      },
+      respawnAtGrace: () => {
+        hud.clearBanner();
+        slice.heroScript.respawnAtBonfire();
+        executeSingleFrame(1 / 60);
+      },
+      stepFrames: (count = 1, dt = 1 / 60) => {
+        const n = Math.max(1, Math.min(600, Math.trunc(count)));
+        for (let i = 0; i < n; i += 1) executeSingleFrame(dt);
+        return window.__FT_SOULS_SLICE_API__.getSnapshot();
+      },
+    };
+
+    // 首帧预推进 2 帧确保骨骼/武器矩阵与阴影贴图完全就绪
+    executeSingleFrame(1 / 60);
+    executeSingleFrame(1 / 60);
+
+    let prevNow = performance.now();
+    function rafLoop(now) {
+      const rawDt = Math.min(0.05, Math.max(0.001, (now - prevNow) * 0.001));
+      prevNow = now;
+      fpsAccum += rawDt;
+      fpsFrames += 1;
+      if (fpsAccum >= 0.5) {
+        displayFps = fpsFrames / fpsAccum;
+        fpsAccum = 0;
+        fpsFrames = 0;
+      }
+      executeSingleFrame(rawDt);
+      requestAnimationFrame(rafLoop);
+    }
+    requestAnimationFrame(rafLoop);
+  </script>
+</body>
+</html>

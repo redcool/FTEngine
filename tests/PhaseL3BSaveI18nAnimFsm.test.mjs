@@ -457,7 +457,7 @@ test('PhaseL3B-5: SPEC-ENG-KISS-001 <=600L + 零反向导入 + v0.3.1.0 对齐 +
 
   // 版本号 >= 0.3.1.0 对齐
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.[3-9]\.\d+\.\d+$/);
+  assert.match(pkg.version, /^0\.(?:[3-9]|[1-9]\d+)\.\d+\.\d+$/);
   assert.equal(PIPELINE_VERSION, pkg.version);
   const pipe = createFtWorldRenderPipeline({ enablePostProcess: false });
   assert.equal(pipe.getDiagnostics().pipelineVersion, pkg.version);

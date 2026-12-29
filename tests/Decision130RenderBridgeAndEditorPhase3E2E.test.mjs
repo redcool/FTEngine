@@ -134,6 +134,24 @@ test('D130W2-01: FtSceneGraphRenderBridge 零 OOP 散射直读 SoA 同步 SceneR
     const sStatic = bridge.sync();
     assert.equal(sStatic.dispatcherUpdated, false, '稳态未变动帧不应重复 rebuildActiveTrack');
 
+    // 回归断言（决策#132 Wave 3）：不动 Transform，仅改 color / metallic / castShadow / assetUrl 必须自动触发 dispatcherUpdated === true
+    const g1Mesh = g1.getComponent('FtMeshRenderer');
+    g1Mesh.props.color = '#e11d48';
+    const sColor = bridge.sync();
+    assert.equal(sColor.dispatcherUpdated, true, '仅修改 FtMeshRenderer.color 应自动触发 dispatcherUpdated === true');
+    assert.equal(bridge.getActiveEntries()[0].colorHex, '#e11d48');
+    assert.equal(bridge.sync().dispatcherUpdated, false, 'color 稳定后下一帧应恢复 false');
+
+    g1Mesh.props.metallic = 0.88;
+    assert.equal(bridge.sync().dispatcherUpdated, true, '仅修改 FtMeshRenderer.metallic 应自动触发 dispatcherUpdated === true');
+
+    g1Mesh.props.castShadow = false;
+    assert.equal(bridge.sync().dispatcherUpdated, true, '仅修改 FtMeshRenderer.castShadow 应自动触发 dispatcherUpdated === true');
+
+    g1Mesh.props.assetUrl = 'shared-assets/glb/souls-dark-slice/souls_hero_knight.glb';
+    assert.equal(bridge.sync().dispatcherUpdated, true, '仅修改 FtMeshRenderer.assetUrl 应自动触发 dispatcherUpdated === true');
+    assert.equal(bridge.sync().dispatcherUpdated, false, '所有字段稳定后下一帧应恢复 false');
+
     // 隐藏 g1 后重新同步：dispatcher 实例数立刻减为 1
     g1.setActive(false);
     const sHidden = bridge.sync();

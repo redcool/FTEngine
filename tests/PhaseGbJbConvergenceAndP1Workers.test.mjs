@@ -377,7 +377,7 @@ test('W2-4 [Phase J-B P1-4]: 千体软件视锥+深度缓冲遮挡剔除 Ping-Po
 
 test('W2-5: v0.4.1.0 版本对齐 + 2 段子域 core/worker-jobs 闭包零膨胀校验', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.version, /^0\.[4-9]\.\d+\.\d+$/);
+  assert.match(pkg.version, /^0\.(?:[4-9]|[1-9]\d+)\.\d+\.\d+$/);
   assert.equal(PIPELINE_VERSION, pkg.version);
   assert.equal(FT_GRAPHICS_VERSION, pkg.version);
 

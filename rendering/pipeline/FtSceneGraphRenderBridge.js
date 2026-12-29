@@ -10,6 +10,12 @@ function copyMat16(src, offset, dst) {
   for (let i = 0; i < 16; i += 1) dst[i] = src[offset + i];
 }
 
+function hashStringFnv1a(h, str) {
+  let out = Math.imul(h ^ (str.length >>> 0), 16777619) >>> 0;
+  for (let i = 0; i < str.length; i += 1) out = Math.imul(out ^ str.charCodeAt(i), 16777619) >>> 0;
+  return out;
+}
+
 function estimateBoundingRadiusFromScale(sx, sy, sz) {
   const m = Math.max(Math.abs(sx) || 1, Math.abs(sy) || 1, Math.abs(sz) || 1);
   return Math.max(0.25, m * 0.8660254);
@@ -45,48 +51,22 @@ export function createFtSceneGraphRenderBridge({
   // 预分配复用实例槽位与 16 元矩阵缓冲（稳态 0 GC）
   const entryPool = [];
   const activeEntries = [];
+  let lightHexR = 1; let lightHexG = 1; let lightHexB = 1;
   const lightScratch = {
-    entityId: -1,
-    x: 0, y: 0, z: 0,
-    lightTypeIndex: 0,
-    lightType: 'point',
-    r: 1, g: 1, b: 1,
-    colorHex: '#ffffff',
-    intensity: 0,
-    radius: 20,
-    castShadow: false,
+    entityId: -1, x: 0, y: 0, z: 0, lightTypeIndex: 0, lightType: 'point',
+    r: 1, g: 1, b: 1, colorHex: '#ffffff', intensity: 0, radius: 20, castShadow: false,
   };
   const bridgeScratch = {
-    entityId: -1,
-    x: 0, y: 0, z: 0,
-    trackIndex: 0,
-    track: 'auto',
-    assetRef: null,
-    instanceCount: 1,
-    cullingMask: 4294967295,
+    entityId: -1, x: 0, y: 0, z: 0, trackIndex: 0, track: 'auto', assetRef: null, instanceCount: 1, cullingMask: 4294967295,
   };
 
   function acquireEntrySlot(slotIndex) {
     while (entryPool.length <= slotIndex) {
       entryPool.push({
-        entityId: -1,
-        itemId: -1,
-        x: 0, y: 0, z: 0,
-        scale: 1,
-        rotY: 0,
-        radius: 1,
-        matrix16: new Float32Array(16),
-        materialId: 0,
-        materialKey: '0',
-        r: 1, g: 1, b: 1,
-        colorHex: '#ffffff',
-        roughness: 0.65,
-        metallic: 0.05,
-        castShadow: true,
-        assetUrl: null,
-        active: true,
-        geometry: null,
-        material: null,
+        entityId: -1, itemId: -1, x: 0, y: 0, z: 0, scale: 1, rotY: 0, radius: 1,
+        matrix16: new Float32Array(16), materialId: 0, materialKey: '0',
+        r: 1, g: 1, b: 1, _hexR: 1, _hexG: 1, _hexB: 1, colorHex: '#ffffff',
+        roughness: 0.65, metallic: 0.05, castShadow: true, assetUrl: null, active: true, geometry: null, material: null,
       });
     }
     return entryPool[slotIndex];
@@ -144,12 +124,14 @@ export function createFtSceneGraphRenderBridge({
         const sz = worldScaleArr[pOff + 2];
         slot.scale = Math.max(Math.abs(sx) || 1, Math.abs(sy) || 1, Math.abs(sz) || 1);
         slot.radius = estimateBoundingRadiusFromScale(sx, sy, sz);
-        slot.materialId = Math.trunc(matIdArr[md] || 0);
-        slot.materialKey = String(slot.materialId);
-        slot.r = colorArr[cOff];
-        slot.g = colorArr[cOff + 1];
-        slot.b = colorArr[cOff + 2];
-        slot.colorHex = rgb01ToHex(slot.r, slot.g, slot.b);
+        const nextMatId = Math.trunc(matIdArr[md] || 0);
+        if (nextMatId !== slot.materialId) { slot.materialId = nextMatId; slot.materialKey = String(nextMatId); }
+        const nr = colorArr[cOff]; const ng = colorArr[cOff + 1]; const nb = colorArr[cOff + 2];
+        slot.r = nr; slot.g = ng; slot.b = nb;
+        if (nr !== slot._hexR || ng !== slot._hexG || nb !== slot._hexB) {
+          slot._hexR = nr; slot._hexG = ng; slot._hexB = nb;
+          slot.colorHex = rgb01ToHex(nr, ng, nb);
+        }
         slot.roughness = roughArr[md];
         slot.metallic = metalArr[md];
         slot.castShadow = shadowArr[md] !== 0;
@@ -160,11 +142,17 @@ export function createFtSceneGraphRenderBridge({
 
         activeEntries.push(slot);
 
-        // 轻量 FNV-1a 脏签名（实体号 + 世界矩阵版本 + 材质号 + 颜色/粗糙度位）
+        // 轻量 FNV-1a 脏签名（实体号 + 世界矩阵版本 + 材质号 + 颜色/粗糙度/金属度/阴影/资产路径）
         hash = Math.imul(hash ^ (entityId >>> 0), 16777619) >>> 0;
         hash = Math.imul(hash ^ (worldRevArr[td] >>> 0), 16777619) >>> 0;
         hash = Math.imul(hash ^ (slot.materialId >>> 0), 16777619) >>> 0;
         hash = Math.imul(hash ^ Math.round(slot.roughness * 1000), 16777619) >>> 0;
+        hash = Math.imul(hash ^ Math.round(nr * 1000), 16777619) >>> 0;
+        hash = Math.imul(hash ^ Math.round(ng * 1000), 16777619) >>> 0;
+        hash = Math.imul(hash ^ Math.round(nb * 1000), 16777619) >>> 0;
+        hash = Math.imul(hash ^ Math.round(slot.metallic * 1000), 16777619) >>> 0;
+        hash = Math.imul(hash ^ (slot.castShadow ? 1 : 0), 16777619) >>> 0;
+        if (slot.assetUrl) hash = hashStringFnv1a(hash, slot.assetUrl);
 
         if (onMeshEntry) onMeshEntry(slot, entityId, td, md);
       });
@@ -193,10 +181,12 @@ export function createFtSceneGraphRenderBridge({
         lightScratch.z = worldPosArr[pOff + 2];
         lightScratch.lightTypeIndex = lTypeArr[ld];
         lightScratch.lightType = lightTypeOptions[lTypeArr[ld]] || 'point';
-        lightScratch.r = lColorArr[cOff];
-        lightScratch.g = lColorArr[cOff + 1];
-        lightScratch.b = lColorArr[cOff + 2];
-        lightScratch.colorHex = rgb01ToHex(lightScratch.r, lightScratch.g, lightScratch.b);
+        const lr = lColorArr[cOff]; const lg = lColorArr[cOff + 1]; const lb = lColorArr[cOff + 2];
+        lightScratch.r = lr; lightScratch.g = lg; lightScratch.b = lb;
+        if (lr !== lightHexR || lg !== lightHexG || lb !== lightHexB) {
+          lightHexR = lr; lightHexG = lg; lightHexB = lb;
+          lightScratch.colorHex = rgb01ToHex(lr, lg, lb);
+        }
         lightScratch.intensity = lIntArr[ld];
         lightScratch.radius = lRadArr[ld];
         lightScratch.castShadow = lShdArr[ld] !== 0;
