@@ -72,4 +72,5 @@ export * from './FtSceneOutlinerPanel.js';
 export * from './FtHierarchyTreePanel.js';
 export * from './FtSchemaInspectorPanel.js';
 export * from './FtAssetPalettePanel.js';
+export * from './FtEcsSoaMemoryInspectorPanel.js';
 export * from './createUnityEditorWorkspace.js';

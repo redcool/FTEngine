@@ -21,6 +21,8 @@
     .top-btn:hover { background: rgba(14, 165, 233, 0.36); }
     .top-btn.play { border-color: rgba(74, 222, 128, 0.58); background: rgba(34, 197, 94, 0.22); color: #dcfce7; }
     .top-btn.agent { border-color: rgba(168, 85, 247, 0.65); background: rgba(147, 51, 234, 0.28); color: #f3e8ff; }
+    .top-btn.soa { border-color: rgba(52, 211, 153, 0.65); background: rgba(16, 185, 129, 0.22); color: #d1fae5; }
+    .top-btn.soa.active { border-color: #34d399; background: rgba(16, 185, 129, 0.44); color: #ffffff; box-shadow: 0 0 10px rgba(52, 211, 153, 0.35); }
     .top-btn.warn { border-color: rgba(251, 191, 36, 0.55); background: rgba(245, 158, 11, 0.18); color: #fde68a; }
     #workspace { display: grid; grid-template-columns: 292px minmax(0, 1fr) 342px; min-height: 0; }
     #left-pane { display: grid; grid-template-rows: minmax(0, 52%) minmax(0, 48%); min-height: 0; overflow: hidden; }
@@ -51,6 +53,7 @@
         <span id="st-script" class="pill">Script: StandardSpinV1</span>
       </div>
       <div class="actions">
+        <button id="btn-soa-inspector" class="top-btn soa">🧬 GO ↔ SoA 内存透视</button>
         <button id="btn-play-toggle" class="top-btn play">▶ Play 运行关卡</button>
         <button id="btn-agent-demo" class="top-btn agent">🤖 模拟 AI Agent 发送 JSON 事务</button>
         <button id="btn-agent-undo" class="top-btn warn">↶ 撤销 AI 操作 (Ctrl+Z)</button>
@@ -104,6 +107,8 @@
     import { createFtHierarchyTreePanel } from '../editor/FtHierarchyTreePanel.js';
     import { createFtSchemaInspectorPanel, quatToEulerDeg } from '../editor/FtSchemaInspectorPanel.js';
     import { createFtAssetPalettePanel } from '../editor/FtAssetPalettePanel.js';
+    import { createEditorPanelWindowManager } from '../editor/EditorPanelWindowManager.js';
+    import { createFtEcsSoaMemoryInspectorPanel } from '../editor/FtEcsSoaMemoryInspectorPanel.js';
     import { createFtEngineMcpHandlers } from '../editor/FtEngineMcpHandlers.js';
     import { FT_GOM_MCP_TOOL_NAMES, createFtSceneAgentToolExecutor } from '../mcp/FtSceneAgentTools.js';
     import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
@@ -221,6 +226,7 @@
     beaconGo.addComponent(registry.instantiate('FtLightComponent', { lightType: 'point', color: '#38bdf8', intensity: 16, radius: 22 }).component);
     beaconGo.addComponent(registry.instantiate('FtCameraComponent', { projection: 'perspective', fovDeg: 54 }).component);
     beaconGo.addComponent(registry.instantiate('FtRenderTrackBridgeComponent', { track: 'ft_instance', instanceCount: 64 }).component);
+    beaconGo.addComponent(registry.instantiate('FtGiVolume', { priority: 10, boundsSize: [14, 7, 14], blendDistance: 2.5, skyVisibility: 0.24, sh16PresetId: 'indoor_vault', iblCubemapId: 'ibl_indoor_stone' }).component);
 
     // 3. 挂载 L4 零硬编码 UI 三件套：大纲树 + 轻量资产组装调色板 + Schema 检视器
     const txLogBody = document.getElementById('tx-log-body'), txCountEl = document.getElementById('st-tx-count');
@@ -234,11 +240,12 @@
       while (txLogBody.children.length > 40) txLogBody.lastChild.remove();
     }
 
-    const selBadgeEl = document.getElementById('st-sel'), topPlayBtn = document.getElementById('btn-play-toggle');
-    let hierarchy = null, inspector = null;
+    const selBadgeEl = document.getElementById('st-sel'), topPlayBtn = document.getElementById('btn-play-toggle'), btnSoaEl = document.getElementById('btn-soa-inspector');
+    let hierarchy = null, inspector = null, soaMemoryInspector = null;
     function syncSelectionTargets(go) {
       inspector?.setSelection(go);
       vp?.gizmoBridge?.setSelectedObject(go, { notify: false });
+      soaMemoryInspector?.setSelectedObject(go, { notify: false });
       if (selBadgeEl) selBadgeEl.textContent = go ? `选中: ${go.name}` : '选中: (无)';
     }
 
@@ -285,6 +292,14 @@
       onSpawned: (go, item) => { if (go) { hierarchy.selectObject(go.id); appendLog('human', `🧰 组装台置入 "${item.label}" -> ${go.name}`); } },
     });
     await palette.loadAssetVaultManifest({ noCommercial: forceNoCommercial });
+
+    const windowManager = createEditorPanelWindowManager({ persistLayout: false });
+    soaMemoryInspector = createFtEcsSoaMemoryInspectorPanel({
+      world, bus, registry, windowManager, defaultOpen: false,
+      onSelectGameObject: (go) => { if (go) hierarchy.selectObject(go.id); },
+      onOpenChange: (open) => btnSoaEl.classList.toggle('active', open),
+    });
+    btnSoaEl.addEventListener('click', () => soaMemoryInspector.toggle());
 
     hierarchy.selectObject(initTurret.root.id);
     syncGizmoToolbarUi();
@@ -355,9 +370,16 @@
     });
 
     window.__FT_V1100_API__ = {
-      world, registry, prefabLibrary, bus, agentExecutor, mcpHandlers,
-      renderBridge: vp.renderBridge, hierarchy, inspector, palette,
+      world, registry, prefabLibrary, bus, agentExecutor, mcpHandlers, windowManager,
+      renderBridge: vp.renderBridge, hierarchy, inspector, palette, soaMemoryInspector,
       camBinder: vp.camBinder, gizmoBridge: vp.gizmoBridge,
+      openSoaMemoryInspector: (poolType) => {
+        if (poolType) soaMemoryInspector.setActivePool(poolType);
+        soaMemoryInspector.open();
+        return soaMemoryInspector.getSnapshot();
+      },
+      closeSoaMemoryInspector: () => soaMemoryInspector.close(),
+      toggleSoaMemoryInspector: () => soaMemoryInspector.toggle(),
       runSimulatedAgentCoEdit,
       getActiveScriptVariant: () => activeScriptVariant,
       setPlayMode: (flag) => inspector.setPlayMode(flag),

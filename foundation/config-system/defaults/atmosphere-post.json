@@ -12,8 +12,8 @@
     "baseFogDensity": { "value": 0.0022, "type": "number", "min": 0.0, "max": 0.05, "step": 0.0002, "desc": "基础高度雾浓度系数" }
   },
   "simpleBloom": {
-    "enabled": { "value": false, "type": "boolean", "desc": "开启 1/4 分辨率 Dual-Kawase SimpleBloom（片元显式求和）" },
-    "autoHalfRes4k": { "value": true, "type": "boolean", "desc": "2K/4K (>=1440p) 下自动使用半分辨提取与原位加法合成（省 1 次 4K Ping-Pong）" },
+    "enabled": { "value": false, "type": "boolean", "desc": "开启 Jimenez 13-Tap + 4 级 Tent 上采金字塔 SimpleBloom（丝滑无远景色块）" },
+    "autoHalfRes4k": { "value": true, "type": "boolean", "desc": "2K/4K (>=1440p) 下自动使用 1/2→1/16 金字塔与原位加法合成（省 1 次 4K Ping-Pong）" },
     "threshold": { "value": 1.15, "type": "number", "min": 0.5, "max": 3.0, "step": 0.05, "desc": "高亮软膝提取阈值（高阈值防晴天天空烧白）" },
     "softKnee": { "value": 0.35, "type": "number", "min": 0.05, "max": 1.0, "step": 0.05, "desc": "软膝平滑过渡比" },
     "intensity": { "value": 0.28, "type": "number", "min": 0.0, "max": 1.5, "step": 0.02, "desc": "辉光合成强度" },
