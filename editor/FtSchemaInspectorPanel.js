@@ -93,7 +93,7 @@ export function createFtSchemaInspectorPanel({
   onImportJson = null,
 } = {}) {
   if (!world || !registry || !bus) throw new Error('createFtSchemaInspectorPanel: 需要 world、registry 与 bus');
-  let selectedId = null, playSnapshotDoc = null, isPlaying = false, disposed = false;
+  let selectedId = null, playSnapshotDoc = null, playSavedUndoDepth = 0, isPlaying = false, disposed = false;
   let root = null, bodyEl = null, btnPlay = null, btnUndo = null, btnRedo = null, historyBadge = null;
 
   function setPlayMode(nextPlay) {
@@ -101,6 +101,7 @@ export function createFtSchemaInspectorPanel({
     if (flag === isPlaying) return isPlaying;
     if (flag) {
       playSnapshotDoc = serializeWorld(world, { registry, prefabLibrary });
+      playSavedUndoDepth = bus.getHistoryStats?.().undoDepth ?? 0;
       world.setEditMode(false);
       isPlaying = true;
     } else {
@@ -110,6 +111,8 @@ export function createFtSchemaInspectorPanel({
         deserializeWorld(playSnapshotDoc, { world, registry, prefabLibrary, clearExisting: true });
         playSnapshotDoc = null;
       }
+      bus.truncateHistoryTo?.(playSavedUndoDepth);
+      if (selectedId && !world.findById(selectedId)) selectedId = world.rootObjects[0]?.id || null;
     }
     onPlayStateChange?.(isPlaying);
     refresh();
@@ -165,7 +168,7 @@ export function createFtSchemaInspectorPanel({
 
     if (spec.type === FT_FIELD_TYPES.NUMBER) {
       const num = Number.isFinite(Number(curVal)) ? Number(curVal) : Number(spec.default || 0);
-      if (spec.min !== null && spec.max !== null) {
+      if (spec.min !== null && spec.max !== null && (spec.max - spec.min) <= 1000000) {
         const rng = Object.assign(mkEl('input'), { type: 'range', min: String(spec.min), max: String(spec.max), step: String(spec.step || 0.05), value: String(num), disabled: spec.readonly });
         rng.style.cssText = 'flex:1 1 36px;min-width:36px;margin:0;';
         const numBox = Object.assign(mkEl('input', 'ft-sinsp-inp'), { type: 'number', step: String(spec.step || 0.05), value: String(Number(num.toFixed(3))), disabled: spec.readonly });

@@ -8,79 +8,9 @@ import {
   validateComponentProps,
 } from './FtComponentSchema.js';
 import { FtScriptBehavior, hotSwapScriptClass } from './FtScriptBehavior.js';
+import { BUILTIN_COMPONENT_SCHEMAS } from './FtBuiltinComponentSchemas.js';
 
-/** 内置数据驱动标准组件 Schema 清单（供编辑器与 AI Agent 开箱即用）。 */
-export const BUILTIN_COMPONENT_SCHEMAS = Object.freeze([
-  defineComponentSchema({
-    type: 'FtMeshRenderer',
-    label: 'Mesh Renderer',
-    category: 'Rendering',
-    storage: 'soa',
-    description: '标准网格与 PBR 材质渲染组件。',
-    fields: {
-      assetUrl: { type: FT_FIELD_TYPES.ASSET_REF, label: 'Mesh Asset', default: null },
-      materialId: { type: FT_FIELD_TYPES.NUMBER, label: 'Material ID', default: 0, min: 0, max: 64, step: 1 },
-      color: { type: FT_FIELD_TYPES.COLOR, label: 'Base Color', default: '#d4a373' },
-      roughness: { type: FT_FIELD_TYPES.NUMBER, label: 'Roughness', default: 0.65, min: 0.02, max: 1.0, step: 0.01 },
-      metallic: { type: FT_FIELD_TYPES.NUMBER, label: 'Metallic', default: 0.05, min: 0.0, max: 1.0, step: 0.01 },
-      castShadow: { type: FT_FIELD_TYPES.BOOLEAN, label: 'Cast Shadow', default: true },
-    },
-  }),
-  defineComponentSchema({
-    type: 'FtRenderTrackBridgeComponent',
-    label: 'Render Track Bridge',
-    category: 'Rendering',
-    storage: 'soa',
-    description: '将数千至数十万级群怪/植被/静态群桥接至 FT-VM / FT-Instance / FT-StaticBatch 四轨管线。',
-    fields: {
-      track: { type: FT_FIELD_TYPES.ENUM, label: 'Render Track', options: ['auto', 'ft_vm', 'ft_instance', 'ft_static_batch', 'single_object'], default: 'auto' },
-      assetRef: { type: FT_FIELD_TYPES.ASSET_REF, label: 'Batch Asset', default: null },
-      instanceCount: { type: FT_FIELD_TYPES.NUMBER, label: 'Instance Count', default: 1, min: 1, max: 500000, step: 1 },
-      cullingMask: { type: FT_FIELD_TYPES.NUMBER, label: 'Culling Mask', default: 4294967295, min: 0, max: 4294967295, step: 1 },
-    },
-  }),
-  defineComponentSchema({
-    type: 'FtLightComponent',
-    label: 'Light',
-    category: 'Lighting',
-    storage: 'soa',
-    description: '场景点光/聚光/方向光数据组件。',
-    fields: {
-      lightType: { type: FT_FIELD_TYPES.ENUM, label: 'Light Type', options: ['point', 'spot', 'directional'], default: 'point' },
-      color: { type: FT_FIELD_TYPES.COLOR, label: 'Color', default: '#ffdfa8' },
-      intensity: { type: FT_FIELD_TYPES.NUMBER, label: 'Intensity', default: 8.0, min: 0, max: 100, step: 0.5 },
-      radius: { type: FT_FIELD_TYPES.NUMBER, label: 'Radius (m)', default: 20, min: 0.5, max: 200, step: 0.5 },
-      castShadow: { type: FT_FIELD_TYPES.BOOLEAN, label: 'Cast Shadow', default: false },
-    },
-  }),
-  defineComponentSchema({
-    type: 'FtCameraComponent',
-    label: 'Camera',
-    category: 'Camera',
-    storage: 'soa',
-    description: '多相机栈节点数据组件。',
-    fields: {
-      projection: { type: FT_FIELD_TYPES.ENUM, label: 'Projection', options: ['perspective', 'orthographic'], default: 'perspective' },
-      fovDeg: { type: FT_FIELD_TYPES.NUMBER, label: 'FOV (°)', default: 56, min: 15, max: 120, step: 1 },
-      near: { type: FT_FIELD_TYPES.NUMBER, label: 'Near', default: 0.1, min: 0.01, max: 100, step: 0.05 },
-      far: { type: FT_FIELD_TYPES.NUMBER, label: 'Far', default: 2000, min: 1, max: 50000, step: 10 },
-      depth: { type: FT_FIELD_TYPES.NUMBER, label: 'Stack Depth', default: 0, min: -100, max: 100, step: 1 },
-    },
-  }),
-  defineComponentSchema({
-    type: 'FtAudioSource',
-    label: 'Audio Source',
-    category: 'Audio',
-    storage: 'soa',
-    description: '3D 空间音效源组件。',
-    fields: {
-      clipRef: { type: FT_FIELD_TYPES.ASSET_REF, label: 'Audio Clip', default: null },
-      volume: { type: FT_FIELD_TYPES.NUMBER, label: 'Volume', default: 0.8, min: 0, max: 1, step: 0.05 },
-      loop: { type: FT_FIELD_TYPES.BOOLEAN, label: 'Loop', default: false },
-      spatialRange: { type: FT_FIELD_TYPES.NUMBER, label: 'Range (m)', default: 30, min: 1, max: 300, step: 1 },
-    },
-  }),
-]);
+export { BUILTIN_COMPONENT_SCHEMAS };
 
 /** 纯数据组件默认宿主（无需手写子类即可挂载到 FtGameObject 上）。 */
 export class FtDataComponent extends FtScriptBehavior {

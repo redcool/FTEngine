@@ -139,6 +139,11 @@ export function createFtSceneTransactionBus({
     canRedo: () => redoStack.length > 0,
     getHistoryStats: () => ({ undoDepth: undoStack.length, redoDepth: redoStack.length, maxHistory: historyLimit }),
     clearHistory: () => { undoStack.length = 0; redoStack.length = 0; },
+    truncateHistoryTo: (depth = 0) => {
+      const target = Math.max(0, Math.trunc(Number(depth) || 0));
+      if (undoStack.length > target) undoStack.length = target;
+      redoStack.length = 0;
+    },
     onTransaction(listener) {
       if (typeof listener !== 'function') return () => {};
       listeners.add(listener);

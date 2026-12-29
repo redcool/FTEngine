@@ -42,6 +42,13 @@ export class FtScriptBehavior extends Component {
     for (const [k, v] of Object.entries(initProps)) {
       if (!isForbiddenPropertyKey(k)) this._propsStore[k] = cloneFieldValue(v);
     }
+    if (this._schema?.fields?.enabled?.type === FT_FIELD_TYPES.BOOLEAN) {
+      if (config?.enabled !== undefined && initProps.enabled === undefined) {
+        this._propsStore.enabled = Boolean(this._enabled);
+      } else if (typeof this._propsStore.enabled === 'boolean') {
+        this._enabled = this._propsStore.enabled;
+      }
+    }
     this._ecsStorage = null;
     this._ecsPool = null;
     this._ecsEntityId = -1;
@@ -79,11 +86,23 @@ export class FtScriptBehavior extends Component {
     return liveVal;
   }
 
+  setEnabled(nextEnabled) {
+    const flag = Boolean(nextEnabled);
+    super.setEnabled(flag);
+    if (!this._isDestroyed && this._schema?.fields?.enabled?.type === FT_FIELD_TYPES.BOOLEAN) {
+      if (this._readLiveProp('enabled') !== flag) this._writeLiveProp('enabled', flag);
+    }
+    return this;
+  }
+
   _writeLiveProp(fieldName, value) {
     const cloned = cloneFieldValue(value);
     this._propsStore[fieldName] = cloned;
     if (this._ecsPool && this._ecsEntityId >= 0 && this._schema?.fields?.[fieldName]) {
       this._ecsPool.setField(this._ecsEntityId, fieldName, cloned);
+    }
+    if (fieldName === 'enabled' && this._schema?.fields?.enabled?.type === FT_FIELD_TYPES.BOOLEAN && Boolean(cloned) !== this._enabled) {
+      super.setEnabled(Boolean(cloned));
     }
     return cloned;
   }

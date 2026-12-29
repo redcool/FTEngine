@@ -38,7 +38,20 @@ export {
   hotSwapScriptClass,
 } from './FtScriptBehavior.js';
 export {
+  FT_COLLIDER_SHAPES,
+  FT_MESH_RENDERER_SCHEMA,
+  FT_RENDER_TRACK_BRIDGE_SCHEMA,
+  FT_LIGHT_COMPONENT_SCHEMA,
+  FT_CAMERA_COMPONENT_SCHEMA,
+  FT_AUDIO_SOURCE_SCHEMA,
+  FT_COLLIDER_SCHEMA,
+  FT_ANIMATOR_SCHEMA,
+  FT_PARTICLE_EMITTER_SCHEMA,
   BUILTIN_COMPONENT_SCHEMAS,
+  stepFtAnimatorsSoa,
+  raycastFtCollidersSoa,
+} from './FtBuiltinComponentSchemas.js';
+export {
   FtDataComponent,
   createFtComponentRegistry,
 } from './FtComponentRegistry.js';

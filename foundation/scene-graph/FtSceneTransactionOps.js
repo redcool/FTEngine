@@ -168,7 +168,14 @@ export function applyPrimitiveTransactionOp(cmd, { world, registry, prefabLibrar
       undo: () => {
         const cur = world.findById(cmd.id);
         if (!cur) return;
-        for (let i = addedInstances.length - 1; i >= 0; i -= 1) cur.removeComponent(addedInstances[i]);
+        for (let i = addedInstances.length - 1; i >= 0; i -= 1) {
+          const inst = addedInstances[i];
+          if (cur.components.includes(inst)) cur.removeComponent(inst);
+          else {
+            const byType = [...cur.components].reverse().find((c) => c && !c.isDestroyed && c.componentType === inst.componentType);
+            if (byType) cur.removeComponent(byType);
+          }
+        }
         addedInstances = [];
       },
       redo: () => {

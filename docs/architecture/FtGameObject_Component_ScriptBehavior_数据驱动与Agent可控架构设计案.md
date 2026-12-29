@@ -1,8 +1,8 @@
 # FtGameObject / Component / ScriptBehavior 100% 数据驱动与 Agent 可控核心对象模型架构设计案
 
-- **文档编号**：`DESIGN-ENG-GOM-001 v1.1`（决策 #129~#130 · 核心对象模型 × 底层类 ECS 扁平 SoA 架构总案）
+- **文档编号**：`DESIGN-ENG-GOM-001 v1.2`（决策 #129~#130 & #139 · 核心对象模型 × 底层类 ECS 扁平 SoA × 8 大生产级标准组件与轻量关卡组装台架构总案；演进历史：`v1.0` → `DESIGN-ENG-GOM-001 v1.1` → `DESIGN-ENG-GOM-001 v1.2`）
 - **归属层域**：`FTEngine`（L0 `foundation/scene-graph/` 纯运行期核心 + L3 `rendering/pipeline/` SoA 渲染直桥 + L4 `editor/` & `mcp/` 开发期顶层，`--release 0 B` 物理剥离）
-- **状态标签**：`[ENGINE_READY · 待真实游戏项目实战接入]`（Wave 1~3 与决策 #130 底层类 ECS 扁平 SoA 已贯通）
+- **状态标签**：`[ENGINE_READY · 待真实游戏项目实战接入]`（Wave 1~3、决策 #130 底层类 ECS 扁平 SoA 与决策 #139 Phase 3 生产级 8 大组件 + 关卡组装台已全链贯通）
 - **关联规范**：`SPEC-ENG-ROBUSTNESS-001 (R1~R8)`、`SPEC-ENG-KISS-001`（单模块 `<=420L`、0 空 `catch`、0 盘符、L0 零导入副作用）
 
 ---
@@ -19,8 +19,11 @@
 ### 1.2 底层类 ECS 扁平 SoA 数组 × 上层 `FtGameObject` 薄门面铁律（v1.1 核心定型）
 **核心架构原则：「底层是类 ECS 扁平数组（SoA 连续内存），上层是 `FtGameObject` 面向对象薄门面」**——绝不为迎合上层 OOP 手感牺牲缓存局部性与零拷贝 GPU 通道：
 1. **统一整型 `entityId`（零双号分裂）**：`FtGameObject.entityId` 直接共享 `this.transform.soaEntityId`（随 `SceneGraphWorld` 绑定/迁移保持唯一），世界内通过 `world.findByEntityId(entityId)` 实现 O(1) 双向互查。
-2. **数据组件默认扁平化（`FtEcsComponentPool` / `FtEcsStorage`）**：
-   - `defineComponentSchema` 声明 `storage: 'soa' | 'object'`；全部 5 大内置高频数据组件（`FtMeshRenderer` / `FtRenderTrackBridgeComponent` / `FtLightComponent` / `FtCameraComponent` / `FtAudioSource`）默认启用 `storage: 'soa'`；
+2. **数据组件默认扁平化（`FtEcsComponentPool` / `FtEcsStorage` · 8 大生产级标准组件）**：
+   - `defineComponentSchema` 声明 `storage: 'soa' | 'object'`；全部 **8 大内置高频生产级数据组件**（`FtMeshRenderer` / `FtRenderTrackBridgeComponent` / `FtLightComponent` / `FtCameraComponent` / `FtAudioSource` + v1.2 新增 `FtCollider` / `FtAnimator` / `FtParticleEmitter`）默认启用 `storage: 'soa'`；
+   - **`FtCollider`**（`Physics`）：`shape`（`box/sphere/capsule/mesh`→`u16`）、`center`（`f32[3]`）、`size`（`f32[3]`）、`radius`（`f32`）、`height`（`f32`）、`isTrigger`（`u8`）、`layerMask`（`u32`）、`enabled`（`u8`，与 `Component.enabled` 双向原子同步），直连零 OOP 散射 `raycastFtCollidersSoa` 物理空间查询；
+   - **`FtAnimator`**（`Animation`）：`clipName`（紧凑引用列）、`speed`（`f32`）、`normalizedTime`（`f32`）、`loop`（`u8`）、`useGpuVat`（`u8`，默认 `true` 直连 GPU AnimTexture）、`blendDuration`（`f32`）、`rootMotionEnabled`（`u8`）、`playing`（`u8`），支持 `stepFtAnimatorsSoa` 零 GC 批量推进；
+   - **`FtParticleEmitter`**（`VFX`）：`presetId`（`assetRef` 紧凑引用列）、`emitRate`（`f32`）、`maxParticles`（`f32`）、`lifetime`（`f32`）、`startSize`（`f32`）、`startColor`（`f32[3]` RGB01）、`worldSpace`（`u8`）、`autoPlay`（`u8`），直连 GPU / Instanced 粒子特效池；
    - 基于 `DenseSoAStore`（16B 对齐连续 TypedArray + SparseSet + O(1) swap-remove）自动编译列池：`number→f32`（32-bit 掩码如 `cullingMask` 自动 `u32`）、`boolean→u8`、`enum→u16`、`vec2/vec3→f32[2/3]`、`color→f32[3]`（0~1 RGB 与 `#rrggbb` 无损互转）；`string / assetRef / objectRef / tags` 驻留并行紧凑引用数组并借 `onSwapMove` 严格 1:1 同步压缩；
    - `world.ecs` 维护每实体 64-bit 组件存在位掩码（`maskLo/maskHi: Uint32Array`）与最小池驱动的零 GC 线性联合查询 `world.ecs.query(['Transform', 'FtMeshRenderer'], cb)`，并通过 `getFieldArray` / `getBackingBuffer` 向 WebGPU `StorageBuffer`、`WorkerJobSystem` 与四轨渲染管线暴露 16B 对齐连续内存。
 3. **上层薄门面透明双向同步**：`storage: 'soa'` 组件挂载至 `FtGameObject` 时自动分配 `entityId` 槽位，上层 `comp.props` / `setProp` / `FtSceneTransactionBus` 与底层 TypedArray 严格双向同步（直写 TypedArray 立即反映到 `comp.props`；组件移除或 `go.destroy()` 立即 `O(1)` 释放归零）；行为脚本（`FtScriptBehavior`）继续保持轻量 OOP 生命周期与状态隔离。
@@ -144,8 +147,9 @@ flowchart LR
 
 ### 4.1 L4 零硬编码自动 UI 顶层（`FTEngine/editor/`）
 1. **`FtHierarchyTreePanel.js`**：按 `editorFolderPath` 虚拟目录 + 父子层级渲染树，支持关键字与 `GameplayTag` 前缀过滤、一键新建物体/Prefab 实例化/删除/显隐切换，订阅 `bus.onTransaction()` 实现 AI 修改后毫秒级 UI 自动同步。
-2. **`FtSchemaInspectorPanel.js`**：100% 读取 `FtComponentRegistry.getSchema(type)` 自动生成属性控件（`number`→范围滑块+数值框、`boolean`→开关、`enum`→下拉、`vec2/vec3`→多轴输入、`color`→取色器、`tags`→徽章编辑器、`objectRef`→对象选择器），内置 `+ 添加/移除组件`、Prefab 覆写字段蓝色左边框高亮 + 一键 `Revert / Apply`、Edit/Play 态快照回滚及 `Ctrl+Z / Ctrl+Y`。
-3. **安全铁律**：全部 DOM 文本一律经 `textContent` 构建（绝不拼接动态 `innerHTML`），杜绝 `<LOD0>` 等资产名破坏 DOM 或触发 XSS；随 `editor/` 在 `--release` 构建中 **0 B 物理剥离**。
+2. **`FtSchemaInspectorPanel.js`**：100% 读取 `FtComponentRegistry.getSchema(type)` 自动生成属性控件（`number`→范围滑块+数值框、`boolean`→开关、`enum`→下拉、`vec2/vec3`→多轴输入、`color`→取色器、`tags`→徽章编辑器、`objectRef`→对象选择器），内置 `+ 添加/移除组件`、Prefab 覆写字段蓝色左边框高亮 + 一键 `Revert / Apply`、Edit/Play 态快照回滚（`Stop` 自动清退 Play 期临时事务与动态生成物并无损复原 Edit 快照）及 `Ctrl+Z / Ctrl+Y`。
+3. **`FtAssetPalettePanel.js`（v1.2 轻量级关卡组装台，`<=280L`）**：提供内置预制体/8 组件复合构件调色板与 `AssetVault` 清单 JSON（如 `souls-dark-slice/manifest.json`）零拷贝挂载（`--no-commercial` 模式下严格 `0` 次 `/shared-assets/*` 请求、`0` 404），支持点击或 HTML5 拖拽至 3D 视口落点射线求交，经 `FtSceneTransactionBus` 一键原子生成带 `Transform + FtMeshRenderer + FtCollider (+ FtAnimator / FtParticleEmitter)` 的实体或 Prefab 实例。
+4. **安全铁律**：全部 DOM 文本一律经 `textContent` 构建（绝不拼接动态 `innerHTML`），杜绝 `<LOD0>` 等资产名破坏 DOM 或触发 XSS；随 `editor/` 在 `--release` 构建中 **0 B 物理剥离**。
 
 ### 4.2 AI Agent MCP 工具扩展（`FTEngine/mcp/FtSceneAgentTools.js`）
 在 100% 保留既有 15 项 MCP 工具的前提下，新增 5 项 GOM 一等工具并统一接入 `FtEngineMcpToolsSpec.js` & `FtEngineMcpServer.js`：

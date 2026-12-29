@@ -1,0 +1,373 @@
+// V1100WorkbenchRuntime.js — 决策 #139 v1100 轻量级关卡组装台 3D 视口、8 大 SoA 组件可视化（Collider线框/GPU粒子/Animator巡逻）与拖拽落点求交运行时（<=380L）。
+// 严守：严格零 innerHTML、0 空 catch、0 盘符，每帧经 world.ecs.query 零 OOP 散射直读 16B 对齐 SoA 缓冲。
+
+import { stepFtAnimatorsSoa, raycastFtCollidersSoa } from '../../foundation/scene-graph/index.js';
+import { createFtSceneGraphRenderBridge } from '../../rendering/pipeline/FtSceneGraphRenderBridge.js';
+import { quatToEulerDeg } from '../../editor/FtSchemaInspectorPanel.js';
+import { createFtSceneGraphGizmoBridge } from '../../editor/FtSceneGraphGizmoBridge.js';
+import { bindFtShowcaseCamera } from '../common/FtShowcaseCameraBinder.js';
+
+const MAX_VFX_INSTANCES = 192;
+
+export function createV1100ViewportRuntime({
+  THREE,
+  canvas,
+  viewportWrap,
+  world,
+  bus,
+  hierarchy,
+  bindCameraFn = bindFtShowcaseCamera,
+  ecsBadgeEl,
+  fpsBadgeEl,
+  onSyncToolbar,
+}) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.15;
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color('#0f1a2c');
+  scene.fog = new THREE.Fog('#0f1a2c', 20, 54);
+
+  const camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.1, 140);
+  camera.position.set(0.8, 8.6, 14.4);
+  camera.lookAt(0.4, 1.1, 0);
+
+  scene.add(new THREE.HemisphereLight('#93c5fd', '#451a03', 0.96));
+  const sun = new THREE.DirectionalLight('#fff2d6', 2.45);
+  sun.position.set(10, 16, 8);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  scene.add(sun);
+
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(64, 64),
+    new THREE.MeshStandardMaterial({ color: '#28221c', roughness: 0.88, metalness: 0.05 })
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  scene.add(ground);
+  const grid = new THREE.GridHelper(34, 34, '#38bdf8', '#1e293b');
+  grid.position.y = 0.01;
+  scene.add(grid);
+
+  const boxGeo = new THREE.BoxGeometry(1.0, 1.0, 1.0);
+  const cylGeo = new THREE.CylinderGeometry(0.48, 0.62, 1.38, 18);
+  const capGeo = typeof THREE.CapsuleGeometry === 'function' ? new THREE.CapsuleGeometry(0.42, 0.95, 6, 14) : cylGeo;
+  const ringGeo = new THREE.TorusGeometry(0.95, 0.055, 10, 32);
+
+  const wireBoxEdges = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1));
+  const wireSphereGeo = new THREE.SphereGeometry(1, 14, 10);
+  const wireSolidMat = new THREE.LineBasicMaterial({ color: '#34d399', transparent: true, opacity: 0.82 });
+  const wireTriggerMat = new THREE.LineBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.78 });
+  const wireSphereSolidMat = new THREE.MeshBasicMaterial({ color: '#34d399', wireframe: true, transparent: true, opacity: 0.45 });
+  const wireSphereTrigMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', wireframe: true, transparent: true, opacity: 0.45 });
+
+  // 零分配单 DrawCall GPU/Instanced 粒子池（直连 FtParticleEmitter SoA 列池）
+  const ptcGeo = new THREE.OctahedronGeometry(0.5, 0);
+  const ptcMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.9 });
+  const ptcInstMesh = new THREE.InstancedMesh(ptcGeo, ptcMat, MAX_VFX_INSTANCES);
+  ptcInstMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  ptcInstMesh.count = 0;
+  ptcInstMesh.frustumCulled = false;
+  ptcInstMesh.userData = { ftEditorHelper: true, ftNonPickable: true };
+  scene.add(ptcInstMesh);
+
+  const visualByEntity = new Map();
+  const lightByEntity = new Map();
+  const colliderWireByEntity = new Map();
+  const aliveEntities = new Set();
+  const aliveLights = new Set();
+  const aliveColliders = new Set();
+  const mat4Scratch = new THREE.Matrix4();
+  const ptcDummy = new THREE.Object3D();
+  const ptcColorScratch = new THREE.Color();
+  let vfxClock = 0;
+  let showColliderGizmos = true;
+
+  const renderBridge = createFtSceneGraphRenderBridge({
+    world,
+    onMeshEntry(entry) {
+      const eid = entry.entityId;
+      aliveEntities.add(eid);
+      const go = world.findByEntityId(eid);
+      let rec = visualByEntity.get(eid);
+      if (!rec) {
+        const isTurret = Boolean(go?.hasTag?.('Unit.Defense.Turret'));
+        const isChar = Boolean(go?.hasTag?.('Unit.Character') || world.ecs.hasBit(eid, 'FtAnimator'));
+        const mat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.5, metalness: 0.25 });
+        const mesh = new THREE.Mesh(isTurret ? cylGeo : (isChar ? capGeo : boxGeo), mat);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        mesh.userData.ftEntityId = eid;
+        const selRing = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: '#fde047' }));
+        selRing.userData = { ftEditorHelper: true, ftNonPickable: true };
+        selRing.rotation.x = Math.PI / 2;
+        selRing.position.y = -0.52;
+        selRing.visible = false;
+        mesh.add(selRing);
+        scene.add(mesh);
+        rec = { mesh, mat, selRing };
+        visualByEntity.set(eid, rec);
+      }
+      rec.mesh.userData.ftEntityId = eid;
+      rec.mesh.visible = entry.active;
+      mat4Scratch.fromArray(entry.matrix16);
+      mat4Scratch.decompose(rec.mesh.position, rec.mesh.quaternion, rec.mesh.scale);
+
+      // FtAnimator SoA 驱动视觉呼吸/战斗摆动预览
+      const animPool = world.ecs.getPool('FtAnimator');
+      const animDense = animPool ? animPool.getDenseIndex(eid) : -1;
+      if (animDense >= 0 && !world.isEditMode) {
+        const normT = animPool.getFieldArray('normalizedTime')[animDense];
+        rec.mesh.position.y += Math.abs(Math.sin(normT * Math.PI * 2)) * 0.18;
+      }
+
+      rec.mat.color.setRGB(entry.r, entry.g, entry.b);
+      rec.mat.roughness = entry.roughness;
+      rec.mat.metalness = entry.metallic;
+      const spin = go?.getComponent?.('TurretSpinScript');
+      rec.mat.emissive.set(spin ? (spin.props.alertColor || '#000000') : '#000000');
+      rec.mat.emissiveIntensity = spin ? 0.22 : 0.0;
+      rec.selRing.visible = Boolean(go && go.id === hierarchy.getSelectedId());
+    },
+    onLightEntry(lightEntry) {
+      const eid = lightEntry.entityId;
+      aliveLights.add(eid);
+      let light = lightByEntity.get(eid);
+      if (!light) {
+        light = new THREE.PointLight('#38bdf8', 0, 20);
+        scene.add(light);
+        lightByEntity.set(eid, light);
+      }
+      light.position.set(lightEntry.x, lightEntry.y, lightEntry.z);
+      light.color.setRGB(lightEntry.r, lightEntry.g, lightEntry.b);
+      light.intensity = lightEntry.intensity;
+      light.distance = lightEntry.radius;
+    },
+    onFrameEnd() {
+      for (const [eid, rec] of visualByEntity.entries()) {
+        if (!aliveEntities.has(eid)) { scene.remove(rec.mesh); rec.mat.dispose(); visualByEntity.delete(eid); }
+      }
+      for (const [eid, light] of lightByEntity.entries()) {
+        if (!aliveLights.has(eid)) { scene.remove(light); lightByEntity.delete(eid); }
+      }
+      aliveEntities.clear();
+      aliveLights.clear();
+      syncColliderAndParticleSoaVisuals();
+      updateEcsHudBadge();
+    },
+  });
+
+  function syncColliderAndParticleSoaVisuals() {
+    const tfStore = world.transformStore;
+    const wPos = tfStore.getFieldArray('worldPosition');
+    const wScl = tfStore.getFieldArray('worldScale');
+
+    // 1) FtCollider SoA 线框可视化
+    const colPool = world.ecs.getPool('FtCollider');
+    if (colPool && colPool.count > 0 && showColliderGizmos) {
+      const shapeArr = colPool.getFieldArray('shape');
+      const centerArr = colPool.getFieldArray('center');
+      const sizeArr = colPool.getFieldArray('size');
+      const radArr = colPool.getFieldArray('radius');
+      const hgtArr = colPool.getFieldArray('height');
+      const trigArr = colPool.getFieldArray('isTrigger');
+      const enArr = colPool.getFieldArray('enabled');
+
+      world.ecs.query(['Transform', 'FtCollider'], (eid, dIdx) => {
+        const td = dIdx[0], cd = dIdx[1];
+        if (enArr[cd] === 0) return;
+        const go = world.findByEntityId(eid);
+        if (go && !go.activeInHierarchy) return;
+        aliveColliders.add(eid);
+        const isSphere = shapeArr[cd] === 1;
+        const isCap = shapeArr[cd] === 2;
+        const isTrig = trigArr[cd] !== 0;
+        let rec = colliderWireByEntity.get(eid);
+        if (!rec || rec.isSphere !== isSphere) {
+          if (rec) scene.remove(rec.obj);
+          const obj = isSphere
+            ? new THREE.Mesh(wireSphereGeo, isTrig ? wireSphereTrigMat : wireSphereSolidMat)
+            : new THREE.LineSegments(wireBoxEdges, isTrig ? wireTriggerMat : wireSolidMat);
+          obj.userData = { ftEditorHelper: true, ftNonPickable: true };
+          scene.add(obj);
+          rec = { obj, isSphere };
+          colliderWireByEntity.set(eid, rec);
+        }
+        rec.obj.material = isSphere ? (isTrig ? wireSphereTrigMat : wireSphereSolidMat) : (isTrig ? wireTriggerMat : wireSolidMat);
+        const sx = Math.abs(wScl[td * 3]) || 1, sy = Math.abs(wScl[td * 3 + 1]) || 1, sz = Math.abs(wScl[td * 3 + 2]) || 1;
+        rec.obj.position.set(
+          wPos[td * 3] + centerArr[cd * 3] * sx,
+          wPos[td * 3 + 1] + centerArr[cd * 3 + 1] * sy,
+          wPos[td * 3 + 2] + centerArr[cd * 3 + 2] * sz
+        );
+        if (isSphere) {
+          const r = radArr[cd] * Math.max(sx, sy, sz);
+          rec.obj.scale.set(r, r, r);
+        } else if (isCap) {
+          const d = radArr[cd] * 2 * Math.max(sx, sz);
+          rec.obj.scale.set(d, Math.max(d, hgtArr[cd] * sy), d);
+        } else {
+          rec.obj.scale.set(sizeArr[cd * 3] * sx * 1.02, sizeArr[cd * 3 + 1] * sy * 1.02, sizeArr[cd * 3 + 2] * sz * 1.02);
+        }
+      });
+    }
+    for (const [eid, rec] of colliderWireByEntity.entries()) {
+      if (!aliveColliders.has(eid)) { scene.remove(rec.obj); colliderWireByEntity.delete(eid); }
+    }
+    aliveColliders.clear();
+
+    // 2) FtParticleEmitter SoA 单 DrawCall 3D 粒子喷泉可视化
+    let written = 0;
+    const ptcPool = world.ecs.getPool('FtParticleEmitter');
+    if (ptcPool && ptcPool.count > 0) {
+      const rateArr = ptcPool.getFieldArray('emitRate');
+      const lifeArr = ptcPool.getFieldArray('lifetime');
+      const sizeArr = ptcPool.getFieldArray('startSize');
+      const colArr = ptcPool.getFieldArray('startColor');
+      const autoArr = ptcPool.getFieldArray('autoPlay');
+
+      world.ecs.query(['Transform', 'FtParticleEmitter'], (eid, dIdx) => {
+        if (written >= MAX_VFX_INSTANCES) return;
+        const td = dIdx[0], pd = dIdx[1];
+        if (autoArr[pd] === 0) return;
+        const go = world.findByEntityId(eid);
+        if (go && !go.activeInHierarchy) return;
+        const bx = wPos[td * 3], by = wPos[td * 3 + 1], bz = wPos[td * 3 + 2];
+        const count = Math.min(28, Math.max(4, Math.round(rateArr[pd] * 0.55)));
+        const life = Math.max(0.25, lifeArr[pd]);
+        const pSize = Math.max(0.05, sizeArr[pd]);
+        ptcColorScratch.setRGB(colArr[pd * 3], colArr[pd * 3 + 1], colArr[pd * 3 + 2]);
+
+        for (let k = 0; k < count && written < MAX_VFX_INSTANCES; k += 1) {
+          const seed = eid * 13.7 + k * 7.31;
+          const phase = ((vfxClock / life) + (k / count)) % 1.0;
+          const spread = 0.25 + phase * 0.85;
+          ptcDummy.position.set(
+            bx + Math.cos(seed + vfxClock * 1.7) * spread,
+            by + 0.35 + phase * (1.5 + life * 0.55),
+            bz + Math.sin(seed * 1.3 - vfxClock * 1.5) * spread
+          );
+          const s = pSize * (1.0 - phase * 0.72);
+          ptcDummy.scale.set(s, s, s);
+          ptcDummy.rotation.set(phase * 3.1, seed, phase * 2.4);
+          ptcDummy.updateMatrix();
+          ptcInstMesh.setMatrixAt(written, ptcDummy.matrix);
+          ptcInstMesh.setColorAt(written, ptcColorScratch);
+          written += 1;
+        }
+      });
+    }
+    ptcInstMesh.count = written;
+    ptcInstMesh.instanceMatrix.needsUpdate = true;
+    if (ptcInstMesh.instanceColor) ptcInstMesh.instanceColor.needsUpdate = true;
+  }
+
+  function updateEcsHudBadge() {
+    const st = renderBridge.getStats();
+    const colN = world.ecs.getPool('FtCollider')?.count || 0;
+    const animN = world.ecs.getPool('FtAnimator')?.count || 0;
+    const ptcN = world.ecs.getPool('FtParticleEmitter')?.count || 0;
+    if (ecsBadgeEl) {
+      ecsBadgeEl.textContent = `ECS SoA: TF=${st.transformCount} · Mesh=${st.meshCount} · Col=${colN} · Anim=${animN} · Ptc=${ptcN}`;
+    }
+  }
+
+  const camBinder = bindCameraFn({
+    domElement: canvas,
+    windowObj: window,
+    camera,
+    target: [0.4, 1.1, 0],
+    moveSpeed: 16,
+    hintContainer: viewportWrap,
+    hintBottomPx: 8,
+    isKeyboardFlyAllowed: (fc) => fc.isRightMouseFlying(),
+    getFocusTarget: () => {
+      const p = gizmoBridge?.getSelectedWorldPosition?.();
+      return p ? { target: p, distance: 7.5 } : { target: [0.4, 1.1, 0], distance: 12 };
+    },
+  });
+
+  const gizmoBridge = createFtSceneGraphGizmoBridge({
+    THREE, world, bus, scene, camera, canvas, windowObj: window,
+    getPickableMeshes: () => Array.from(visualByEntity.values(), (r) => r.mesh),
+    isCameraFlying: () => camBinder.flyCam.isRightMouseFlying(),
+    onSelectObject: (go) => { if (go) hierarchy.selectObject(go.id); },
+    onModeChange: () => onSyncToolbar?.(),
+    onSpaceChange: () => onSyncToolbar?.(),
+    onLivePreview: (go) => {
+      const spin = go?.getComponent?.('TurretSpinScript');
+      if (go && spin && gizmoBridge.gizmo.mode === 'rotate') {
+        spin.props.angleDeg = quatToEulerDeg(go.transform.localRotation)[1];
+      }
+      renderBridge.sync();
+    },
+  });
+
+  const raycaster = new THREE.Raycaster();
+  const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const hitVec = new THREE.Vector3();
+
+  function resolveDropPosition(clientX, clientY, item) {
+    const rect = canvas.getBoundingClientRect();
+    const ndcX = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+    const ndcY = -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+    raycaster.setFromCamera({ x: ndcX, y: ndcY }, camera);
+    const baseY = Number(item?.baseY ?? 0.65);
+    if (raycaster.ray.intersectPlane(groundPlane, hitVec)) {
+      const clampC = (v) => Math.max(-18, Math.min(18, Number(v.toFixed(2))));
+      return [clampC(hitVec.x), baseY, clampC(hitVec.z)];
+    }
+    return [0, baseY, 0];
+  }
+
+  function resize() {
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const w = Math.max(1, Math.floor(rect.width)), h = Math.max(1, Math.floor(rect.height));
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  let lastTs = performance.now(), frames = 0, fpsAcc = 0;
+  function renderOnce() {
+    renderBridge.sync();
+    gizmoBridge.update();
+    renderer.render(scene, camera);
+  }
+
+  function tick(now) {
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) * 0.001));
+    lastTs = now;
+    vfxClock += world.isEditMode ? dt * 0.55 : dt * 1.35;
+    frames += 1; fpsAcc += dt;
+    if (fpsAcc >= 0.5) {
+      if (fpsBadgeEl) fpsBadgeEl.textContent = `${Math.round(frames / fpsAcc)} FPS`;
+      frames = 0; fpsAcc = 0;
+    }
+    camBinder.update(dt);
+    if (!gizmoBridge.isDragging()) {
+      world.stepUpdate(dt);
+      if (!world.isEditMode) stepFtAnimatorsSoa(world, dt);
+    }
+    renderOnce();
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+
+  return {
+    renderer, scene, camera, renderBridge, camBinder, gizmoBridge,
+    resolveDropPosition, renderOnce,
+    raycastColliderFromCamera(ndcX = 0, ndcY = 0) {
+      raycaster.setFromCamera({ x: ndcX, y: ndcY }, camera);
+      const o = raycaster.ray.origin, d = raycaster.ray.direction;
+      return raycastFtCollidersSoa(world, [o.x, o.y, o.z], [d.x, d.y, d.z]);
+    },
+    setColliderGizmosVisible(v) { showColliderGizmos = Boolean(v); renderBridge.sync(); },
+  };
+}
