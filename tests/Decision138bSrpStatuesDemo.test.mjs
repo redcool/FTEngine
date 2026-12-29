@@ -176,6 +176,6 @@ test('D138B-04: v1130 全景展示台/DemoHub 登记与文件预算/卫生红线
 
   const demoSrc = await readFile(path.join(ROOT_DIR, 'examples/v1130-ft-srp-batcher-statues-demo.html'), 'utf8');
   const runtimeSrc = await readFile(path.join(ROOT_DIR, 'examples/srp-statues/SrpStatuesDemoRuntime.js'), 'utf8');
-  assert.ok(demoSrc.includes('FtShowcaseCameraBinder.js'), 'v1130 必须接入统一 FT-VM 相机操控');
+  assert.ok(demoSrc.includes('FtShowcaseCameraBinder.js') || demoSrc.includes('FtShowcaseHost.js'), 'v1130 必须接入统一 FT-VM 相机操控');
   assert.ok(runtimeSrc.includes('__FT_SRP_STATUES_API__'), 'v1130 运行时必须暴露 __FT_SRP_STATUES_API__');
 });

@@ -84,11 +84,12 @@
     import { createDiurnalAndInteriorShController, writeShCoeffsToVec3Array16 } from '../rendering/sky/ShThreeBridgeAndPresets.js';
     import { readGpuRendererName, runPresentedRafBenchmarkAsync, runUncappedGpuBenchmarkAsync } from '../profiler/UncappedGpuBenchmark.js';
     import { createGpuTimerQueryRing } from '../profiler/GpuTimerQueryRing.js';
-    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
+    import { createFtShowcaseHost, FT_LOOP_MODES } from './common/FtShowcaseHost.js';
 
+    window.__ftManagesOwnUncappedLoop = true;
     const canvas = document.getElementById('stage');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
@@ -205,9 +206,11 @@
     scene.add(ground);
 
     const pillarMat = createMat({ vertexDriver: 'static', alphaMode: 'opaque', color: 0xa69b8d, roughness: 0.62, metalness: 0.22 });
+    let pillarIdx = 0;
     for (const [x, h, z] of [[-9.5, 6.2, -6], [0, 5.2, -8.5], [9.5, 7.2, -6]]) {
       const m = new THREE.Mesh(new THREE.BoxGeometry(3.2, h, 3.2), pillarMat.material);
       m.position.set(x, h / 2, z);
+      m.userData.ftShowcaseMeta = { name: `建筑承重柱 #${pillarIdx++}`, kind: '变体1 · STATIC+OPAQUE', track: 'FT_PBR (6变体)', material: 'static:opaque', extra: { 'Early-Z': '100% 0-discard' } };
       scene.add(m);
     }
 
@@ -218,11 +221,14 @@
     });
     const ditherArch = new THREE.Mesh(new THREE.TorusGeometry(2.1, 0.26, 12, 28), ditherArchMat.material);
     ditherArch.position.set(-5.8, 2.4, 3.8);
+    ditherArch.userData.ftShowcaseMeta = { name: '屏门 Dither 圆环门框', kind: '变体2 · STATIC+CUTOUT', track: 'FT_PBR (6变体)', material: 'static:alpha_cutout_dither', extra: { 'Dither 透明度': '0.56' } };
     scene.add(ditherArch);
 
     // 变体 3：INSTANCED + OPAQUE（200 个合批废土钢箱，1 DC，100% Early-Z）
     const instOpaqueMat = createMat({ vertexDriver: 'instanced', alphaMode: 'opaque', color: 0x9ca3af, roughness: 0.44, metalness: 0.62 });
     const crates = new THREE.InstancedMesh(new THREE.BoxGeometry(0.95, 0.95, 0.95), instOpaqueMat.material, 200);
+    crates.userData.ftShowcaseMeta = { kind: '变体3 · INSTANCED+OPAQUE', track: 'FT-Instance', material: 'instanced:opaque', extra: { 'Early-Z': '100% 0-discard', '合批规模': '200 钢箱 1-DC' } };
+    crates.userData.ftShowcaseInstanceMeta = (id) => ({ name: `合批废土钢箱 #${id}` });
     const dummy = new THREE.Object3D();
     for (let i = 0; i < 200; i += 1) {
       const ring = 9.5 + (i % 6) * 2.1;
@@ -241,6 +247,8 @@
       map: foliageTex, color: 0x98c97d, roughness: 0.78, metalness: 0.0, alphaCutout: 0.45, doubleSided: true,
     });
     const shrubs = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.4, 1.5), instCutoutMat.material, 120);
+    shrubs.userData.ftShowcaseMeta = { kind: '变体4 · INSTANCED+CUTOUT', track: 'FT-Instance', material: 'instanced:alpha_cutout_dither', extra: { 'AlphaCutout': '0.45', '合批规模': '120 灌木 1-DC' } };
+    shrubs.userData.ftShowcaseInstanceMeta = (id) => ({ name: `AlphaCutout 灌木 #${id}` });
     for (let i = 0; i < 120; i += 1) {
       const r = 6.2 + (i % 5) * 1.9;
       const a = (i / 120) * Math.PI * 2 + 0.15;
@@ -261,6 +269,7 @@
     for (let i = 0; i < 4; i += 1) {
       const bot = new THREE.Mesh(botGeo, animOpaqueMat.material);
       bot.position.set((i - 1.5) * 2.9, 0, -0.5);
+      bot.userData.ftShowcaseMeta = { name: `GPU 骨骼蒙皮机器人 #${i}`, kind: '变体5 · ANIM_TEX+OPAQUE', track: 'FT_PBR (AT)', material: 'gpu_anim_tex:opaque', extra: { '骨骼纹理': '4骨×16帧 FTAT v2', 'Early-Z': '100% 0-discard' } };
       scene.add(bot);
     }
 
@@ -273,6 +282,7 @@
     for (let i = 0; i < 2; i += 1) {
       const bot = new THREE.Mesh(botGeo, animCutoutMat.material);
       bot.position.set(4.5 + i * 2.2, 0, 3.2);
+      bot.userData.ftShowcaseMeta = { name: `屏门淡化蒙皮机器人 #${i}`, kind: '变体6 · ANIM_TEX+CUTOUT', track: 'FT_PBR (AT)', material: 'gpu_anim_tex:alpha_cutout_dither', extra: { 'Dither 透明度': '0.62' } };
       scene.add(bot);
     }
 
@@ -359,32 +369,29 @@
 
     let t = 0;
     let userCamActive = false;
-    const camBinder = bindFtShowcaseCamera({
-      domElement: canvas,
-      camera,
-      target: [0, 2.0, -1.0],
-      moveSpeed: 14,
-      onUserInteract: () => { userCamActive = true; },
-    });
-    function startRafLoop() {
-      if (rafHandle) return;
-      rafRunning = true;
-      liveLastTs = performance.now();
-      const step = (ts) => {
-        if (!rafRunning) { rafHandle = 0; return; }
-        const dtMs = Math.max(0.05, ts - liveLastTs);
-        liveLastTs = ts;
+    const host = createFtShowcaseHost({
+      THREE, renderer, scene, camera,
+      loopMode: FT_LOOP_MODES.CHANNEL_UNCAPPED,
+      maxDpr: 1.5,
+      autoUpdateCamera: false,
+      autoStart: false,
+      cameraOptions: {
+        target: [0, 2.0, -1.0], moveSpeed: 14,
+        onUserInteract: () => { userCamActive = true; },
+      },
+      ignorePredicate: (obj) => obj === ground,
+      onFrame: (stepDt) => {
+        const dtMs = stepDt * 1000;
         liveFrameCount += 1;
         liveSmoothDtMs = liveFrameCount === 1 ? dtMs : liveSmoothDtMs * 0.88 + dtMs * 0.12;
         livePresentedFps = Number((1000 / Math.max(0.05, liveSmoothDtMs)).toFixed(1));
-        const stepDt = Math.min(0.05, dtMs * 0.001);
         t += stepDt;
         advanceAnim(t * 40.0);
         if (!userCamActive) {
           camera.position.x = Math.sin(t * 0.22) * 3.8;
           camera.lookAt(0, 2.0, -1.0);
         } else {
-          camBinder.update(stepDt);
+          host.camBinder.update(stepDt);
         }
         for (let i = 0; i < managedMats.length; i += 1) managedMats[i].syncCameraPosition(camera);
         liveTimerRing.beginFrameQuery();
@@ -392,15 +399,10 @@
         liveTimerRing.endFrameQuery();
         liveTimerRing.pollCompletedMs();
         if (liveFrameCount % 8 === 0) updateHud();
-        rafHandle = requestAnimationFrame(step);
-      };
-      rafHandle = requestAnimationFrame(step);
-    }
-
-    function stopRafLoop() {
-      rafRunning = false;
-      if (rafHandle) { cancelAnimationFrame(rafHandle); rafHandle = 0; }
-    }
+      },
+    });
+    function startRafLoop() { host.start(); }
+    function stopRafLoop() { host.stop(); }
 
     async function runHonestPresentedBench(durationMs = 1000) {
       stopRafLoop();
@@ -460,7 +462,9 @@
       earlyZAllPass,
       variantCount: FT_PBR_VARIANT_CATALOG.length,
       variantBudget: FT_PBR_MAX_VARIANT_BUDGET,
-      getBaselineReport: () => ({ warmRes, earlyZAllPass, livePresentedFps, liveGpuMs: liveTimerRing.lastGpuMs, gpuRenderer: gpuRendererName, stab: warmupMgr.checkProgramStability('baseline') }),
+      setThermalPacing: (m) => host.setThermalPacing(m),
+      getThermalPacing: () => host.getThermalPacing(),
+      getBaselineReport: () => ({ warmRes, earlyZAllPass, livePresentedFps, liveGpuMs: liveTimerRing.lastGpuMs, gpuRenderer: gpuRendererName, thermalPacing: host.getThermalPacing(), stab: warmupMgr.checkProgramStability('baseline') }),
       runFullStressBenchmark: async () => {
         if (!stressActive) applyStressAndLateSpawn();
         const presented1s = await runHonestPresentedBench(1000);
@@ -479,12 +483,6 @@
         };
       },
     };
-
-    window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight, false);
-    });
   </script>
 </body>
 </html>

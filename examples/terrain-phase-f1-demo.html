@@ -129,7 +129,7 @@
     .badge-ab {
       position: fixed;
       right: 12px;
-      bottom: 12px;
+      bottom: 52px;
       padding: 8px 12px;
       border-radius: 8px;
       background: var(--panel);
@@ -178,6 +178,7 @@
       <div class="btns">
         <button id="btnBombOpen">轰击开放区弹坑</button>
         <button id="btnBombSafe">轰击钢骨村安全区(必拦截)</button>
+        <button id="btnClickBombMode">点击轰坑模式: 关</button>
         <button id="btnResetDelta">resetHeightDelta清场</button>
       </div>
     </div>
@@ -216,7 +217,7 @@
       GLSL300_TERRAIN_MESHLET_VERT,
     } from '../rendering/terrain/index.js';
     import { createGpuDrivenTerrainMeshletPass } from '../rendering/meshlet/index.js';
-    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
+    import { createFtShowcaseHost } from './common/FtShowcaseHost.js';
 
     const canvas = document.getElementById('glCanvas');
     const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
@@ -596,7 +597,10 @@
     let sceneMode = 'tier_ab_splines_wind'; // 'tier_ab_splines_wind' | 'deform_safezone_hole' | 'wading_and_meshlet_lod'
     let qualityTier = TERRAIN_QUALITY_TIERS.PERFORMANCE;
     let lodVizMode = false;
+    let clickBombMode = false;
+    let lastCraterPos = { x: 48, z: 82 };
     let simTime = 0;
+    let host = null;
     const MODE_CAM_POSES = {
       tier_ab_splines_wind: { eye: [24, 34, 108], target: [64, 2.0, 54] },
       deform_safezone_hole: { eye: [10, 34, 128], target: [36, 1.5, 78] },
@@ -604,16 +608,6 @@
     };
     let camEyeObj = { x: 24, y: 34, z: 108 };
     let camTargetObj = { x: 64, y: 2.0, z: 54 };
-    const camBinder = bindFtShowcaseCamera({
-      domElement: canvas,
-      eye: MODE_CAM_POSES.tier_ab_splines_wind.eye,
-      target: MODE_CAM_POSES.tier_ab_splines_wind.target,
-      moveSpeed: 36,
-      onApplyPose: (p) => {
-        camEyeObj = { x: p.position[0], y: p.position[1], z: p.position[2] };
-        camTargetObj = { x: p.target[0], y: p.target[1], z: p.target[2] };
-      },
-    });
 
     // 定位浅滩涉水对比点（~0.65m 水深）与深水阻挡点
     let wadingSpot = { x: 60.5, z: 64 };
@@ -628,7 +622,10 @@
     function setSceneMode(mode) {
       sceneMode = mode;
       const pose = MODE_CAM_POSES[mode] || MODE_CAM_POSES.tier_ab_splines_wind;
-      camBinder.lookAt(pose.eye, pose.target);
+      camEyeObj = { x: pose.eye[0], y: pose.eye[1], z: pose.eye[2] };
+      camTargetObj = { x: pose.target[0], y: pose.target[1], z: pose.target[2] };
+      host?.clearSelection?.();
+      host?.camBinder?.lookAt(pose.eye, pose.target);
       document.getElementById('btnSceneAB').classList.toggle('active', mode === 'tier_ab_splines_wind');
       document.getElementById('btnSceneDeform').classList.toggle('active', mode === 'deform_safezone_hole');
       document.getElementById('btnSceneWading').classList.toggle('active', mode === 'wading_and_meshlet_lod');
@@ -640,6 +637,7 @@
     function triggerBombOpen() {
       deform.applyDeformStamp({ x: 48, z: 82, radius: 6.5, depth: 2.6, rimHeight: 0.65, profile: DEFORM_PROFILES.CRATER });
       deform.applyDeformStamp({ x: 38, z: 76, radius: 5.2, depth: 2.1, rimHeight: 0.5, profile: DEFORM_PROFILES.CRATER });
+      lastCraterPos = { x: 48, z: 82 };
       syncHeightDeltaTexture();
     }
 
@@ -668,12 +666,36 @@
     });
     document.getElementById('btnBombOpen').addEventListener('click', triggerBombOpen);
     document.getElementById('btnBombSafe').addEventListener('click', triggerBombSafe);
+    const btnClickBombEl = document.getElementById('btnClickBombMode');
+    btnClickBombEl.addEventListener('click', () => {
+      clickBombMode = !clickBombMode;
+      btnClickBombEl.classList.toggle('active', clickBombMode);
+      btnClickBombEl.textContent = clickBombMode ? '点击轰坑模式: 开 (点击地面落弹)' : '点击轰坑模式: 关';
+      if (clickBombMode) host?.clearSelection?.();
+    });
+    canvas.addEventListener('click', (ev) => {
+      if (!clickBombMode || ev.altKey || ev.ctrlKey || ev.metaKey || !host?.picker) return;
+      const ray = host.picker.computeRayAtClientPoint(ev.clientX, ev.clientY);
+      const [ox, oy, oz] = ray.rayOrigin;
+      const [dx, dy, dz] = ray.rayDir;
+      for (let t = 2; t <= 280; t += 2.0) {
+        const px = ox + dx * t, py = oy + dy * t, pz = oz + dz * t;
+        if (px < 0 || px > terrain.worldWidthMeters || pz < 0 || pz > terrain.worldDepthMeters) continue;
+        const surf = deform.sampleTerrainSurface(px, pz);
+        if (py <= surf.groundY + 0.35) {
+          deform.applyDeformStamp({ x: px, z: pz, radius: 5.8, depth: 2.3, rimHeight: 0.55, profile: DEFORM_PROFILES.CRATER });
+          lastCraterPos = { x: px, z: pz };
+          syncHeightDeltaTexture();
+          renderFrame(0);
+          break;
+        }
+      }
+    });
     document.getElementById('btnResetDelta').addEventListener('click', triggerResetDelta);
 
     function renderFrame(dt = 1 / 60) {
       simTime += dt;
-      if (dt > 0) camBinder.update(dt);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = host ? host.getDpr() : Math.min(window.devicePixelRatio || 1, 1.5);
       const w = Math.floor(window.innerWidth * dpr);
       const h = Math.floor(window.innerHeight * dpr);
       if (canvas.width !== w || canvas.height !== h) {
@@ -789,14 +811,6 @@
       };
     }
 
-    let lastLoopTs = performance.now();
-    function loop(now = performance.now()) {
-      const dt = Math.min(0.05, Math.max(0.0001, (now - lastLoopTs) * 0.001));
-      lastLoopTs = now;
-      renderFrame(dt);
-      requestAnimationFrame(loop);
-    }
-
     window.__phaseF1Demo = {
       setSceneMode(m) { setSceneMode(m); renderFrame(1 / 60); },
       triggerBombOpen() { triggerBombOpen(); renderFrame(1 / 60); },
@@ -807,7 +821,71 @@
     };
 
     renderFrame(1 / 60);
-    requestAnimationFrame(loop);
+    host = createFtShowcaseHost({
+      canvas,
+      fovDeg: 54,
+      maxDpr: 1.5,
+      loopMode: 'channel_uncapped',
+      selectionHudBottomPx: 92,
+      canPick: () => !clickBombMode,
+      cameraOptions: {
+        eye: MODE_CAM_POSES.tier_ab_splines_wind.eye,
+        target: MODE_CAM_POSES.tier_ab_splines_wind.target,
+        fovDeg: 54,
+        moveSpeed: 36,
+        onApplyPose: (p) => {
+          camEyeObj = { x: p.position[0], y: p.position[1], z: p.position[2] };
+          camTargetObj = { x: p.target[0], y: p.target[1], z: p.target[2] };
+        },
+      },
+      getPickables: () => {
+        const sw = deform.sampleTerrainSurface(wadingSpot.x, wadingSpot.z);
+        const safeY = deform.sampleTerrainSurface(35, 46).groundY;
+        const holeY = deform.sampleTerrainSurface(24, 104).groundY;
+        const craterY = deform.sampleTerrainSurface(lastCraterPos.x, lastCraterPos.z).groundY;
+        const list = [
+          {
+            id: 'exo_meng', name: '3.35m 猛号外骨骼涉水体', kind: 'Exoskeleton Unit', track: 'Wading Navigation (deepWater=block)',
+            position: [wadingSpot.x, sw.groundY + 1.675, wadingSpot.z + 2.2],
+            bounds: { min: [wadingSpot.x - 0.7, sw.groundY, wadingSpot.z + 1.6], max: [wadingSpot.x + 0.7, sw.groundY + 3.35, wadingSpot.z + 2.8] },
+            material: '正典涉水移速标定',
+          },
+          {
+            id: 'hero_foot', name: '1.75m 徒步英雄涉水体', kind: 'On-Foot Hero', track: 'Wading Navigation (RPG/GW)',
+            position: [wadingSpot.x, sw.groundY + 0.875, wadingSpot.z - 2.0],
+            bounds: { min: [wadingSpot.x - 0.4, sw.groundY, wadingSpot.z - 2.35], max: [wadingSpot.x + 0.4, sw.groundY + 1.75, wadingSpot.z - 1.65] },
+            material: `水深 ${sw.waterDepth.toFixed(2)}m`,
+          },
+          {
+            id: 'safe_zone', name: '钢骨村 B01~B05 禁炸安全区', kind: 'NoDeform SafeZone', track: 'DeformableHeightField',
+            position: [35, safeY + 1.2, 46],
+            bounds: { min: [26, safeY - 0.5, 38], max: [44, safeY + 3.5, 54] },
+            material: '24B 弹坑自动拦截保护',
+          },
+          {
+            id: 'cave_hole', name: '1-bit 洞穴入口整块剔除区', kind: 'Terrain Hole Rect', track: 'CDLOD Meshlet (0 绘制)',
+            position: [24, holeY + 1.0, 104],
+            bounds: { min: [16, holeY - 1.5, 96], max: [32, holeY + 3.0, 112] },
+            material: 'holeCulled Meshlet',
+          },
+          {
+            id: 'ash_river', name: 'Ash River 样条涉水河道', kind: 'RiverSpline Ribbon', track: 'SemanticTerrain',
+            position: [64, 0.25, 64], radius: 8.5, material: '流动水纹带状网格',
+          },
+        ];
+        if (deform.getDiagnostics().appliedStampCount > 0) {
+          list.unshift({
+            id: 'live_crater', name: '24B DeformStamp 实时弹坑', kind: 'Dynamic Crater', track: 'RGBA8 双字节 heightDelta',
+            position: [lastCraterPos.x, craterY + 0.8, lastCraterPos.z], radius: 6.2,
+            material: `累计 ${deform.getDiagnostics().appliedStampCount} 弹坑`,
+          });
+        }
+        return list;
+      },
+      onFrame: (dt) => {
+        renderFrame(Math.min(0.05, Math.max(0.0001, dt)));
+      },
+    });
   </script>
 </body>
 </html>

@@ -80,7 +80,7 @@
     .ok { color: #34d399; font-weight: 700; }
     .warn { color: #fbbf24; font-weight: 700; }
     #bar {
-      position: fixed; left: 12px; bottom: 10px; z-index: 30;
+      position: fixed; left: 12px; bottom: 48px; z-index: 30;
       display: flex; gap: 6px; flex-wrap: wrap;
     }
     #bar button {
@@ -133,6 +133,7 @@
     import { convertSceneToFtPbr } from '../rendering/pbr/index.js';
     import { createSoulsCameraRig, registerFloorAndDoorHeaderColliders } from '../world/camera/index.js';
     import { mountFtDevToolsDefault } from '../editor/index.js';
+    import { createFtShowcaseHost } from './common/FtShowcaseHost.js';
     const { createSceneGraphWorld, Component } = sceneGraph;
 
     const params = new URLSearchParams(window.location.search);
@@ -154,10 +155,10 @@
     document.getElementById('btnShot1').onclick = () => { window.location.search = '?shot=1'; };
     document.getElementById('btnShot2').onclick = () => { window.location.search = '?shot=2'; };
 
-    const vw = Math.max(320, Math.trunc(window.innerWidth));
-    const vh = Math.max(240, Math.trunc(window.innerHeight));
+    let vw = Math.max(320, Math.trunc(window.innerWidth));
+    let vh = Math.max(240, Math.trunc(window.innerHeight));
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1));
     renderer.setSize(vw, vh, false);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -470,15 +471,33 @@
     }
 
     renderFrame();
-    let lastRafMs = 0;
-    function loop(nowMs) {
-      if (nowMs - lastRafMs >= 48) {
-        lastRafMs = nowMs;
+    createFtShowcaseHost({
+      canvas,
+      THREE,
+      renderer,
+      scene,
+      camera,
+      cameraMode: 'native',
+      pickingMode: 'disabled',
+      showSelectionHud: false,
+      maxDpr: 1.5,
+      autoResizeThree: false,
+      initialResize: false,
+      onResize: ({ width, height, dpr }) => {
+        vw = Math.max(320, Math.trunc(width));
+        vh = Math.max(240, Math.trunc(height));
+        camera.aspect = vw / vh;
+        camera.updateProjectionMatrix();
+        renderer.setPixelRatio(dpr);
+        renderer.setSize(vw, vh, false);
+        composer.setViewportSize(vw, vh, dpr);
+        if (splitRt) splitRt.setSize(vw, vh);
+        if (splitMat?.uniforms?.uHalfTexel) splitMat.uniforms.uHalfTexel.value.set(0.5 / vw, 0.5 / vh);
+      },
+      onFrame: () => {
         renderFrame();
-      }
-      requestAnimationFrame(loop);
-    }
-    requestAnimationFrame(loop);
+      },
+    });
   </script>
 </body>
 </html>

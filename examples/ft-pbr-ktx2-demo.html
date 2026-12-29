@@ -115,7 +115,7 @@
     input[type="range"] { width: 100%; margin: 4px 0; accent-color: var(--cyan); }
     .specimen-labels {
       position: fixed;
-      bottom: 18px;
+      bottom: 48px;
       left: 396px;
       right: 16px;
       z-index: 15;
@@ -240,7 +240,7 @@
       createTextureArrayAndMipStreamer,
       reconstructNormalFromXy,
     } from '../rendering/pbr/index.js';
-    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
+    import { createFtShowcaseHost } from './common/FtShowcaseHost.js';
 
     const canvas = document.getElementById('viewportCanvas');
     const gl = canvas.getContext('webgl2', { antialias: true, preserveDrawingBuffer: true });
@@ -645,11 +645,11 @@
 
     // 5 个展品置于画布右侧安全开阔区，避免与左侧 372px HUD 任何重叠
     const specimens = [
-      { x: -4.2, y: 1.05, z: 0, matId: matIds.stdSteel, prog: progStatic, normStrength: 0.45 },
-      { x: -2.1, y: 1.05, z: 0, matId: matIds.anisoArmor, prog: progStatic, normStrength: 0.25 },
-      { x:  0.0, y: 1.05, z: 0, matId: matIds.charlieCloak, prog: progStatic, normStrength: 0.35 },
-      { x:  2.1, y: 1.05, z: 0, matId: matIds.thinFilmBarrel, prog: progStatic, normStrength: 0.30 },
-      { x:  4.2, y: 1.05, z: 0, matId: matIds.weatheredMech, prog: progWeathering, normStrength: 0.50 },
+      { x: -4.2, y: 1.05, z: 0, matId: matIds.stdSteel, prog: progStatic, normStrength: 0.45, name: '#1 标准废土钢球', materialName: 'std_steel (STATIC_PBR)' },
+      { x: -2.1, y: 1.05, z: 0, matId: matIds.anisoArmor, prog: progStatic, normStrength: 0.25, name: '#2 各向异性拉丝护甲球', materialName: 'aniso_armor (ANISO)' },
+      { x:  0.0, y: 1.05, z: 0, matId: matIds.charlieCloak, prog: progStatic, normStrength: 0.35, name: '#3 Charlie 丝绒斗篷球', materialName: 'charlie_cloak (CHARLIE)' },
+      { x:  2.1, y: 1.05, z: 0, matId: matIds.thinFilmBarrel, prog: progStatic, normStrength: 0.30, name: '#4 薄膜干涉炫彩油桶球', materialName: 'thinfilm_barrel (ThinFilm)' },
+      { x:  4.2, y: 1.05, z: 0, matId: matIds.weatheredMech, prog: progWeathering, normStrength: 0.50, name: '#5 四参做旧+独立闪白机甲球', materialName: 'weathered_mech (WEATHERING)' },
     ];
 
     let animTime = 0;
@@ -689,20 +689,10 @@
 
     let camEye = [-1.95, 2.95, 11.6];
     let camTarget = [-1.95, 0.85, 0.0];
-    const camBinder = bindFtShowcaseCamera({
-      domElement: canvas,
-      eye: camEye,
-      target: camTarget,
-      moveSpeed: 12,
-      onApplyPose: (p) => {
-        camEye = p.position;
-        camTarget = p.target;
-      },
-    });
+    let host = null;
 
     function renderFrame(dt = 1 / 60) {
-      if (dt > 0) camBinder.update(dt);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = host ? host.getDpr() : Math.min(window.devicePixelRatio || 1, 1.5);
       const w = Math.floor(window.innerWidth * dpr);
       const h = Math.floor(window.innerHeight * dpr);
       if (canvas.width !== w || canvas.height !== h) {
@@ -745,14 +735,6 @@
       }
     }
 
-    let lastLoopTs = performance.now();
-    function loop(now = performance.now()) {
-      const dt = Math.min(0.05, Math.max(0.0001, (now - lastLoopTs) * 0.001));
-      lastLoopTs = now;
-      renderFrame(dt);
-      requestAnimationFrame(loop);
-    }
-
     window.__ftPbrDemo = {
       setBrdfTier(tier) {
         setBrdfTier(tier);
@@ -790,7 +772,40 @@
     };
 
     renderFrame(0);
-    requestAnimationFrame(loop);
+    host = createFtShowcaseHost({
+      canvas,
+      fovDeg: 44,
+      maxDpr: 1.5,
+      loopMode: 'channel_uncapped',
+      selectionHudBottomPx: 112,
+      cameraOptions: {
+        eye: camEye,
+        target: camTarget,
+        fovDeg: 44,
+        moveSpeed: 12,
+        onApplyPose: (p) => {
+          camEye = p.position;
+          camTarget = p.target;
+        },
+      },
+      getPickables: () => specimens.map((s, idx) => ({
+        id: `specimen_${idx + 1}`,
+        name: s.name,
+        kind: 'FT_PBR 材质球',
+        track: '64B MaterialTable (GLSL 300 es)',
+        position: [s.x, s.y, s.z],
+        radius: 0.96,
+        material: s.materialName,
+        extra: {
+          matId: s.matId,
+          BRDF: activeBrdfTier === 0 ? 'Minimalist' : 'GGX+Smith',
+          KTX2: lastTranscodeSummary.albedoFormat,
+        },
+      })),
+      onFrame: (dt) => {
+        renderFrame(Math.min(0.05, Math.max(0.0001, dt)));
+      },
+    });
   </script>
 </body>
 </html>

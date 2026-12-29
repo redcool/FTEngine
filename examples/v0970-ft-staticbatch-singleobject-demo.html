@@ -116,8 +116,7 @@
     import * as THREE from 'three';
     import { createFtStaticBatchChunkMerger } from '@ft/common/ft-instance/index.js';
     import { mountCsmShadowsToThree } from '../rendering/shadows/ThreeCsmShadowMounter.js';
-    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
-    import { createFtUncappedFrameLoop, FT_LOOP_MODES, FT_THERMAL_PACING_MODES } from '../foundation/render-pipeline/index.js';
+    import { createFtShowcaseHost, FT_LOOP_MODES, FT_THERMAL_PACING_MODES } from './common/FtShowcaseHost.js';
     import { runPsoMicroDrawWarmup, createProgramRecompileGuard } from '../rendering/pipeline/PsoPrewarmRegistry.js';
     import { createFtSrpSingleObjectBatcher } from '../rendering/pipeline/FtSrpSingleObjectBatcher.js';
     import { createFtGizmoToolbarWidget } from '../editor/FtGizmoToolbarWidget.js';
@@ -140,20 +139,8 @@
     scene.fog = new THREE.FogExp2(0x9eb2c6, 0.0022);
 
     const camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.2, 900);
-    const camBinder = bindFtShowcaseCamera({
-      domElement: canvas,
-      windowObj: window,
-      camera,
-      eye: [0, 26, 56],
-      focusTarget: [0, 2.2, -6],
-      focusDistance: 18,
-      moveSpeed: 28,
-      autoOrbit: params.get('orbit') !== '0',
-      autoOrbitSpeed: 0.14,
-      onUserInteract: () => { $('btn-orbit').textContent = '恢复巡航'; },
-    });
-    const flyCam = camBinder.flyCam;
-    camBinder.setFromOrbit([0, 3.5, -18], 66, 0.28, 0.34);
+    camera.position.set(17.2, 25.0, 40.4);
+    camera.lookAt(0, 3.5, -18);
 
     // 1. 环境光 + 升级版 Bounds-Based 3 级独占 CSM 阴影（近/中/远全程 100% 满对比度）
     scene.add(new THREE.HemisphereLight(0xdbeafe, 0x5c5346, 0.92));
@@ -345,66 +332,81 @@
     const recompileGuard = createProgramRecompileGuard({ renderer });
     recompileGuard.snapshotBaseline();
 
-    // 5. UI 与快捷键绑定
-    function syncUi() {
-      batchedGroup.visible = useStaticBatch;
-      unbatchedGroup.visible = !useStaticBatch;
-      $('btn-sb-on').classList.toggle('active', useStaticBatch);
-      $('btn-sb-off').classList.toggle('active', !useStaticBatch);
-      $('lbl-sb-mode').textContent = useStaticBatch ? '已合批 (64m 块)' : '未合批 (逐物体)';
-      $('btn-so-toggle').classList.toggle('active', singleGroup.visible);
-      $('btn-so-toggle').textContent = `SingleObject 英雄: ${singleGroup.visible ? '开' : '关'}`;
-      $('btn-so-anim').classList.toggle('active', singleAnimOn);
-      $('btn-so-anim').textContent = `英雄动画: ${singleAnimOn ? '开' : '关'}`;
-      $('lbl-so-cnt').textContent = `${heroEntities.length} 个英雄`;
+    const PROP_KIND_NAMES = ['混凝土堡柱', '防爆掩体墙', '通讯塔桩', '军需货柜', '太阳能顶棚'];
+    function pickStaticAndSingle({ rayOrigin, rayDir, intersectRayAabb }) {
+      let best = null, bestT = Infinity;
+      if (singleGroup.visible) {
+        for (let i = 0; i < heroEntities.length; i += 1) {
+          const h = heroEntities[i];
+          const mn = [h.x - 1.5, 0.2, h.z - 1.5], mx = [h.x + 1.5, 3.8, h.z + 1.5];
+          const t = intersectRayAabb(rayOrigin, rayDir, mn, mx);
+          if (t >= 0 && t < bestT) {
+            bestT = t;
+            best = {
+              id: `srp_hero_${i}`, name: `SRP 英雄实体 #${i}`, kind: '256B 持久化 Per-Object 缓冲',
+              track: 'FT-SingleObject (SRP)', position: [h.x, 2.0, h.z], bounds: { min: mn, max: mx },
+              material: 'FT_PBR 双变体桶 (Opaque+Cutout)', extra: { '动画状态': singleAnimOn ? '实时旋转' : '静止 0B 上传' }, distance: t,
+            };
+          }
+        }
+      }
+      for (let i = 0; i < propSpecs.length; i += 1) {
+        if (frontItemsHidden && i < 30) continue;
+        const sp = propSpecs[i], hw = 1.8 * sp.scale, hh = sp.y;
+        const mn = [sp.x - hw, 0, sp.z - hw], mx = [sp.x + hw, sp.y + hh, sp.z + hw];
+        const t = intersectRayAabb(rayOrigin, rayDir, mn, mx);
+        if (t >= 0 && t < bestT) {
+          bestT = t;
+          const itemId = registeredItemIds[i];
+          const rec = itemId != null ? staticMerger?.getItemRecord?.(itemId) : null;
+          best = {
+            id: `static_prop_${i}`, name: `${PROP_KIND_NAMES[sp.gIdx]} #${i}`,
+            kind: useStaticBatch ? '64m 空间分块合批子网格' : '未合批独立 Mesh',
+            track: 'FT-StaticBatch', position: [sp.x, sp.y, sp.z], bounds: { min: mn, max: mx },
+            material: sp.matKey === 'rust' ? 'Rust Metal' : 'Concrete',
+            extra: { '所属分块': rec?.chunkKey || 'unbatched', '缩放': `${sp.scale.toFixed(2)}×` }, distance: t,
+          };
+        }
+      }
+      return best;
     }
-    $('btn-sb-on').onclick = () => { useStaticBatch = true; syncUi(); };
-    $('btn-sb-off').onclick = () => { useStaticBatch = false; syncUi(); };
-    $('btn-sb-toggle-items').onclick = () => toggleFrontStaticItems();
-    $('btn-sb-rebuild').onclick = () => { useStaticBatch = true; rebuildStaticBatch(); syncUi(); };
-    // 挂接通用右上角单行 Gizmos 控件（验证任意编辑器/视口 1 行即插即用）
-    const gizmoToolbar = createFtGizmoToolbarWidget({
-      container: document.body,
-      windowObj: window,
-      onFocus: () => { flyCam.focusTarget([0, 2.2, -6], 18, { durationSec: 0.28 }); $('btn-orbit').textContent = '恢复巡航'; gizmoToolbar.setStatus('🎯 已聚焦英雄广场', true); },
-      onClear: () => gizmoToolbar.setStatus('点选物体或按 F 聚焦', false),
-    });
-    gizmoToolbar.setStatus('FT-StaticBatch / SingleObject 就绪', false);
-    $('btn-so-toggle').onclick = () => { singleGroup.visible = !singleGroup.visible; syncUi(); };
-    $('btn-so-anim').onclick = () => { singleAnimOn = !singleAnimOn; syncUi(); };
-    $('btn-so-focus').onclick = () => { flyCam.focusTarget([0, 2.2, -6], 18, { durationSec: 0.30 }); $('btn-orbit').textContent = '恢复巡航'; };
-    $('btn-so-spawn').onclick = () => {
-      const idx = heroEntities.length;
-      const ang = idx * 0.95;
-      const r = 4.5 + (idx % 3) * 3.0;
-      spawnSingleHero(idx, Math.cos(ang) * r, -6 + Math.sin(ang) * r);
-      syncUi();
-    };
-    $('btn-cam-all').onclick = () => { flyCam.setFromOrbit([0, 3.5, -18], 66, 0.28, 0.34); flyCam.setAutoOrbit(false); $('btn-orbit').textContent = '恢复巡航'; };
-    $('btn-cam-hero').onclick = () => { flyCam.focusTarget([0, 2.2, -6], 17, { durationSec: 0.28 }); $('btn-orbit').textContent = '恢复巡航'; };
-    $('btn-cam-city').onclick = () => { flyCam.focusTarget([-28, 6, -54], 42, { durationSec: 0.28 }); $('btn-orbit').textContent = '恢复巡航'; };
-    $('btn-orbit').onclick = () => {
-      const next = !flyCam.getState().autoOrbit;
-      flyCam.setAutoOrbit(next);
-      $('btn-orbit').textContent = next ? '暂停巡航' : '恢复巡航';
-    };
-    window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight, false);
-    });
-    syncUi();
-
-    let simT = 0;
 
     window.__ftManagesOwnUncappedLoop = true;
     const initialThermalPacing = (params.get('uncapped') === '1' || params.get('fps') === '0')
       ? FT_THERMAL_PACING_MODES.UNCAPPED
       : (params.get('fps') === '120' ? FT_THERMAL_PACING_MODES.PACED_120 : FT_THERMAL_PACING_MODES.VSYNC_60);
-    const frameLoop = createFtUncappedFrameLoop({
-      mode: FT_LOOP_MODES.CHANNEL_UNCAPPED,
+
+    let simT = 0;
+    const syncPaceUi = (m) => {
+      for (const b of document.querySelectorAll('#grp-pace button')) b.classList.toggle('active', b.dataset.pace === m);
+    };
+
+    const gizmoToolbar = createFtGizmoToolbarWidget({
+      container: document.body,
+      windowObj: window,
+      onFocus: () => { host.focusSelected(); $('btn-orbit').textContent = '恢复巡航'; },
+      onClear: () => host.clearSelection(),
+    });
+    gizmoToolbar.setStatus('左键点选建筑/英雄 · F 聚焦', false);
+
+    const host = createFtShowcaseHost({
+      THREE, renderer, scene, camera,
+      loopMode: FT_LOOP_MODES.CHANNEL_UNCAPPED,
       thermalPacing: initialThermalPacing,
-      onRenderFrame: (dt) => {
+      maxDpr: 1.5,
+      autoStart: false,
+      cameraOptions: {
+        eye: [0, 26, 56], focusTarget: [0, 2.2, -6], focusDistance: 18, moveSpeed: 28,
+        autoOrbit: params.get('orbit') !== '0', autoOrbitSpeed: 0.14,
+        onUserInteract: () => { $('btn-orbit').textContent = '恢复巡航'; },
+      },
+      ignorePredicate: (obj) => obj === ground,
+      pickProvider: pickStaticAndSingle,
+      onSelectionChange: (sel) => {
+        gizmoToolbar.setStatus(sel ? `🎯 ${sel.track} · ${sel.name}` : '左键点选建筑/英雄 · F 聚焦', Boolean(sel));
+      },
+      onPacingChange: (m) => syncPaceUi(m),
+      onFrame: (dt) => {
         simT += dt;
         flushStaticBatchBudget(1, 2.0);
         if (singleAnimOn) {
@@ -419,7 +421,6 @@
             heroSrpBatcher.updateObject(h.ringId, { matrix16: srpMat4.elements });
           }
         }
-        camBinder.update(dt);
         const lastSrp = heroSrpBatcher.update(camera);
         csmRig.update(camera);
         renderer.render(scene, camera);
@@ -442,20 +443,56 @@
         $('st-pso').textContent = `${psoWarmup.elapsedMs.toFixed(1)}ms · ΔProg=${guard.recompileDelta}`;
       },
     });
+    const camBinder = host.camBinder;
+    const flyCam = camBinder.flyCam;
+    camBinder.setFromOrbit([0, 3.5, -18], 66, 0.28, 0.34);
 
-    const syncPaceUi = () => {
-      const m = frameLoop.getThermalPacing();
-      for (const b of document.querySelectorAll('#grp-pace button')) b.classList.toggle('active', b.dataset.pace === m);
+    // 5. UI 与快捷键绑定
+    function syncUi() {
+      batchedGroup.visible = useStaticBatch;
+      unbatchedGroup.visible = !useStaticBatch;
+      $('btn-sb-on').classList.toggle('active', useStaticBatch);
+      $('btn-sb-off').classList.toggle('active', !useStaticBatch);
+      $('lbl-sb-mode').textContent = useStaticBatch ? '已合批 (64m 块)' : '未合批 (逐物体)';
+      $('btn-so-toggle').classList.toggle('active', singleGroup.visible);
+      $('btn-so-toggle').textContent = `SingleObject 英雄: ${singleGroup.visible ? '开' : '关'}`;
+      $('btn-so-anim').classList.toggle('active', singleAnimOn);
+      $('btn-so-anim').textContent = `英雄动画: ${singleAnimOn ? '开' : '关'}`;
+      $('lbl-so-cnt').textContent = `${heroEntities.length} 个英雄`;
+    }
+    $('btn-sb-on').onclick = () => { useStaticBatch = true; syncUi(); };
+    $('btn-sb-off').onclick = () => { useStaticBatch = false; syncUi(); };
+    $('btn-sb-toggle-items').onclick = () => toggleFrontStaticItems();
+    $('btn-sb-rebuild').onclick = () => { useStaticBatch = true; rebuildStaticBatch(); syncUi(); };
+    $('btn-so-toggle').onclick = () => { singleGroup.visible = !singleGroup.visible; syncUi(); };
+    $('btn-so-anim').onclick = () => { singleAnimOn = !singleAnimOn; syncUi(); };
+    $('btn-so-focus').onclick = () => { flyCam.focusTarget([0, 2.2, -6], 18, { durationSec: 0.30 }); $('btn-orbit').textContent = '恢复巡航'; };
+    $('btn-so-spawn').onclick = () => {
+      const idx = heroEntities.length;
+      const ang = idx * 0.95;
+      const r = 4.5 + (idx % 3) * 3.0;
+      spawnSingleHero(idx, Math.cos(ang) * r, -6 + Math.sin(ang) * r);
+      syncUi();
     };
-    const setThermalPacing = (mode) => { frameLoop.setThermalPacing(mode); syncPaceUi(); return frameLoop.getThermalPacing(); };
+    $('btn-cam-all').onclick = () => { flyCam.setFromOrbit([0, 3.5, -18], 66, 0.28, 0.34); flyCam.setAutoOrbit(false); $('btn-orbit').textContent = '恢复巡航'; };
+    $('btn-cam-hero').onclick = () => { flyCam.focusTarget([0, 2.2, -6], 17, { durationSec: 0.28 }); $('btn-orbit').textContent = '恢复巡航'; };
+    $('btn-cam-city').onclick = () => { flyCam.focusTarget([-28, 6, -54], 42, { durationSec: 0.28 }); $('btn-orbit').textContent = '恢复巡航'; };
+    $('btn-orbit').onclick = () => {
+      const next = !flyCam.getState().autoOrbit;
+      flyCam.setAutoOrbit(next);
+      $('btn-orbit').textContent = next ? '暂停巡航' : '恢复巡航';
+    };
+    syncUi();
+
+    const setThermalPacing = (mode) => { host.setThermalPacing(mode); syncPaceUi(host.getThermalPacing()); return host.getThermalPacing(); };
     $('grp-pace')?.addEventListener('click', (e) => { const p = e.target.closest('button')?.dataset?.pace; if (p) setThermalPacing(p); });
-    syncPaceUi();
+    syncPaceUi(host.getThermalPacing());
 
     window.__V0970_STATIC_SINGLE__ = {
       setStaticBatch: (v) => { useStaticBatch = Boolean(v); syncUi(); },
       toggleFrontStaticItems,
       setThermalPacing,
-      getThermalPacing: () => frameLoop.getThermalPacing(),
+      getThermalPacing: () => host.getThermalPacing(),
       getStats: () => ({
         useStaticBatch,
         frontItemsHidden,
@@ -466,10 +503,10 @@
         heroCount: heroEntities.length,
         srpStats: heroSrpBatcher.getStats(),
         deltaPrograms: recompileGuard.getStats().recompileDelta,
-        thermalPacing: frameLoop.getThermalPacing(),
+        thermalPacing: host.getThermalPacing(),
       }),
     };
-    frameLoop.start();
+    host.start();
   </script>
 </body>
 </html>

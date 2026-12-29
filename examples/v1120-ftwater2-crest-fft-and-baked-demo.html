@@ -99,19 +99,20 @@
       loadFtPowerTextures,
       mountFtWater2ToThree,
     } from '../rendering/water/index.js';
-    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
+    import { createFtShowcaseHost, FT_LOOP_MODES } from './common/FtShowcaseHost.js';
     import {
       BENCHMARK_CUTAWAY_BOX,
       WATER2_CAMERA_PRESETS,
       buildWater2BenchmarkEnvironment,
     } from './water2-benchmark/Water2BenchmarkScene.js';
 
+    window.__ftManagesOwnUncappedLoop = true;
     const urlParams = new URLSearchParams(location.search);
     const forceNoCommercial = urlParams.get('mode') === 'no-commercial' || urlParams.get('noCommercial') === '1';
 
     const canvas = document.getElementById('stage');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.02;
@@ -194,17 +195,38 @@
     }
 
     let activeCameraPreset = urlParams.get('cam') || 'powerwater_top';
-    let cutawayEnabled = BENCHMARK_CUTAWAY_BOX.enabled;
+    let cutawayEnabled = BENCHMARK_CUTAWAY_BOX.enabled, liveFps = 60, manualPaused = false;
     const initPreset = WATER2_CAMERA_PRESETS[activeCameraPreset] || WATER2_CAMERA_PRESETS.powerwater_top;
     camera.position.set(...initPreset.pos);
     camera.lookAt(...initPreset.look);
-    const camBinder = bindFtShowcaseCamera({
-      domElement: canvas,
-      camera,
-      eye: initPreset.pos,
-      target: initPreset.look,
-      moveSpeed: 26,
+
+    function pickWaterSurfaceFallback({ rayOrigin, rayDir }) {
+      if (Math.abs(rayDir[1]) < 1e-4) return null;
+      const t = (0 - rayOrigin[1]) / rayDir[1];
+      if (t <= 0.2 || t > 900) return null;
+      const hx = rayOrigin[0] + rayDir[0] * t, hz = rayOrigin[2] + rayDir[2] * t;
+      return {
+        id: `water_patch_${Math.round(hx)}_${Math.round(hz)}`, name: 'FTWater 2.0 海洋波面',
+        kind: waterCtrl.activeTrack === 'fft_webgpu' ? 'Crest Clipmap + 3级联 FFT' : (waterCtrl.activeTrack === 'blender_baked' ? 'Blender 64帧零发热烘焙' : 'Gerstner 保底波'),
+        track: 'FTWater 2.0', position: [hx, 0, hz], radius: 3.5, material: 'PowerWater 4频碎闪+折射+Windwaker泡沫',
+        extra: { '水体轨道': waterCtrl.activeTrack, '断面箱': cutawayEnabled ? '开启' : '关闭' }, distance: t,
+      };
+    }
+
+    const host = createFtShowcaseHost({
+      THREE, renderer, scene, camera,
+      loopMode: FT_LOOP_MODES.CHANNEL_UNCAPPED,
+      maxDpr: 1.5, autoUpdateCamera: false, autoStart: false,
+      cameraOptions: { eye: initPreset.pos, target: initPreset.look, moveSpeed: 26 },
+      ignorePredicate: (obj) => obj === sky1Dome.mesh || obj === waterMounter.mesh || obj === waterMounter.sideMesh,
+      pickProvider: pickWaterSurfaceFallback,
+      onFrame: (dt) => {
+        if (manualPaused) return;
+        renderSingleStep(dt);
+      },
+      onStats1s: (rep) => { liveFps = Math.round(rep.fps) || 60; updateStatusHud(); },
     });
+    const camBinder = host.camBinder;
 
     function syncCutawayBtn() {
       const btn = document.getElementById('btn-cutaway');
@@ -280,14 +302,6 @@
     bindSlider('rng-abs', 'v-abs', '×', (v) => waterMounter.setOpticalParams({ absorptionScale: v }));
     bindSlider('rng-cld', 'v-cld', '', (v) => sky1Dome.setParams({ cloudCoverage: v }));
 
-    window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight, false);
-    });
-
-    let lastTs = performance.now(), fpsFrames = 0, fpsTimer = 0, liveFps = 60, manualPaused = false;
-
     function renderSingleStep(dt) {
       if (!manualPaused && dt > 0) camBinder.update(dt);
       sky1Dome.update(dt, camera.position);
@@ -340,7 +354,9 @@
         updateStatusHud();
         return window.__FT_WATER2_API__.getStats();
       },
-      resumeLive: () => { manualPaused = false; lastTs = performance.now(); },
+      resumeLive: () => { manualPaused = false; },
+      setThermalPacing: (m) => host.setThermalPacing(m),
+      getThermalPacing: () => host.getThermalPacing(),
       getStats: () => {
         const d = waterMounter.getDiagnostics();
         return {
@@ -363,21 +379,12 @@
           memoryBytes: d.controller.memoryBytes,
           fetch404Count: d.controller.oceanSeq.fetch404Count,
           cameraPreset: activeCameraPreset,
+          thermalPacing: host.getThermalPacing(),
           fps: liveFps,
         };
       },
     };
-
-    function tick(now) {
-      requestAnimationFrame(tick);
-      if (manualPaused) return;
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) * 0.001));
-      lastTs = now;
-      renderSingleStep(dt);
-      fpsFrames += 1; fpsTimer += dt;
-      if (fpsTimer >= 0.5) { liveFps = Math.round(fpsFrames / fpsTimer); fpsFrames = 0; fpsTimer = 0; updateStatusHud(); }
-    }
-    requestAnimationFrame(tick);
+    host.start();
   </script>
 </body>
 </html>

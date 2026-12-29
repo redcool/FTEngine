@@ -5,7 +5,7 @@ import { stepFtAnimatorsSoa, raycastFtCollidersSoa } from '../../foundation/scen
 import { createFtSceneGraphRenderBridge } from '../../rendering/pipeline/FtSceneGraphRenderBridge.js';
 import { quatToEulerDeg } from '../../editor/FtSchemaInspectorPanel.js';
 import { createFtSceneGraphGizmoBridge } from '../../editor/FtSceneGraphGizmoBridge.js';
-import { bindFtShowcaseCamera } from '../common/FtShowcaseCameraBinder.js';
+import { createFtShowcaseHost } from '../common/FtShowcaseHost.js';
 
 const MAX_VFX_INSTANCES = 192;
 
@@ -16,13 +16,13 @@ export function createV1100ViewportRuntime({
   world,
   bus,
   hierarchy,
-  bindCameraFn = bindFtShowcaseCamera,
+  createHostFn = createFtShowcaseHost,
   ecsBadgeEl,
   fpsBadgeEl,
   onSyncToolbar,
 }) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.shadowMap.enabled = true;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.15;
@@ -276,22 +276,49 @@ export function createV1100ViewportRuntime({
     }
   }
 
-  const camBinder = bindCameraFn({
-    domElement: canvas,
-    windowObj: window,
-    camera,
-    target: [0.4, 1.1, 0],
-    moveSpeed: 16,
-    hintContainer: viewportWrap,
-    hintBottomPx: 8,
-    isKeyboardFlyAllowed: (fc) => fc.isRightMouseFlying(),
-    getFocusTarget: () => {
-      const p = gizmoBridge?.getSelectedWorldPosition?.();
-      return p ? { target: p, distance: 7.5 } : { target: [0.4, 1.1, 0], distance: 12 };
+  let gizmoBridge = null, host = null;
+
+  function resize() {
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const w = Math.max(1, Math.floor(rect.width)), h = Math.max(1, Math.floor(rect.height));
+    renderer.setPixelRatio(host ? host.getDpr() : Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+
+  function renderOnce() {
+    renderBridge.sync();
+    gizmoBridge?.update();
+    renderer.render(scene, camera);
+  }
+
+  host = createHostFn({
+    canvas, container: viewportWrap, THREE, renderer, scene, camera,
+    maxDpr: 1.5, autoResizeThree: false, pickingMode: 'disabled', showSelectionHud: false, controlBarBottomPx: 130,
+    cameraOptions: {
+      target: [0.4, 1.1, 0], fovDeg: 48, moveSpeed: 16,
+      isKeyboardFlyAllowed: (fc) => fc.isRightMouseFlying(),
+      getFocusTarget: () => {
+        const p = gizmoBridge?.getSelectedWorldPosition?.();
+        return p ? { target: p, distance: 7.5 } : { target: [0.4, 1.1, 0], distance: 12 };
+      },
+    },
+    onResize: () => resize(),
+    onStats1s: (st) => { if (fpsBadgeEl) fpsBadgeEl.textContent = `${Math.round(st.fps)} FPS`; },
+    onFrame: (rawDt) => {
+      const dt = Math.min(0.05, Math.max(0.001, rawDt));
+      vfxClock += world.isEditMode ? dt * 0.55 : dt * 1.35;
+      if (!gizmoBridge?.isDragging?.()) {
+        world.stepUpdate(dt);
+        if (!world.isEditMode) stepFtAnimatorsSoa(world, dt);
+      }
+      renderOnce();
     },
   });
+  const camBinder = host.camBinder;
 
-  const gizmoBridge = createFtSceneGraphGizmoBridge({
+  gizmoBridge = createFtSceneGraphGizmoBridge({
     THREE, world, bus, scene, camera, canvas, windowObj: window,
     getPickableMeshes: () => Array.from(visualByEntity.values(), (r) => r.mesh),
     isCameraFlying: () => camBinder.flyCam.isRightMouseFlying(),
@@ -324,44 +351,8 @@ export function createV1100ViewportRuntime({
     return [0, baseY, 0];
   }
 
-  function resize() {
-    const rect = canvas.parentElement.getBoundingClientRect();
-    const w = Math.max(1, Math.floor(rect.width)), h = Math.max(1, Math.floor(rect.height));
-    renderer.setSize(w, h, false);
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
-  }
-  window.addEventListener('resize', resize);
-  resize();
-
-  let lastTs = performance.now(), frames = 0, fpsAcc = 0;
-  function renderOnce() {
-    renderBridge.sync();
-    gizmoBridge.update();
-    renderer.render(scene, camera);
-  }
-
-  function tick(now) {
-    const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) * 0.001));
-    lastTs = now;
-    vfxClock += world.isEditMode ? dt * 0.55 : dt * 1.35;
-    frames += 1; fpsAcc += dt;
-    if (fpsAcc >= 0.5) {
-      if (fpsBadgeEl) fpsBadgeEl.textContent = `${Math.round(frames / fpsAcc)} FPS`;
-      frames = 0; fpsAcc = 0;
-    }
-    camBinder.update(dt);
-    if (!gizmoBridge.isDragging()) {
-      world.stepUpdate(dt);
-      if (!world.isEditMode) stepFtAnimatorsSoa(world, dt);
-    }
-    renderOnce();
-    requestAnimationFrame(tick);
-  }
-  requestAnimationFrame(tick);
-
   return {
-    renderer, scene, camera, renderBridge, camBinder, gizmoBridge,
+    renderer, scene, camera, renderBridge, camBinder, gizmoBridge, host,
     resolveDropPosition, renderOnce,
     raycastColliderFromCamera(ndcX = 0, ndcY = 0) {
       raycaster.setFromCamera({ x: ndcX, y: ndcY }, camera);

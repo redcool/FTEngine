@@ -149,7 +149,9 @@
     import { createGpuTimerQueryRing } from '../profiler/GpuTimerQueryRing.js';
     import { readGpuRendererName, runPresentedRafBenchmarkAsync } from '../profiler/UncappedGpuBenchmark.js';
     import { createOneSecondFpsMeter } from '../profiler/OneSecondFpsMeter.js';
-    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
+    import { createFtShowcaseHost, FT_LOOP_MODES } from './common/FtShowcaseHost.js';
+
+    window.__ftManagesOwnUncappedLoop = true;
 
     const canvas = document.getElementById('stage');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -231,6 +233,10 @@
     });
     const cutoutRing = new THREE.Mesh(new THREE.TorusGeometry(6.5, 0.55, 12, 32), cutoutRingMat.material);
     cutoutRing.position.set(0, 8.5, 42);
+    cutoutRing.userData.ftShowcaseMeta = {
+      id: 'earlyz_cutout_ring', name: 'AlphaCutout 对照圆环', kind: 'Dither Cutout (含 discard)',
+      track: 'Early-Z 对照', material: 'FT_PBR Cutout Dither', extra: { 'Early-Z 状态': '含 discard (X-Ray 标红)' },
+    };
     scene.add(cutoutRing);
 
     // 确定性生成 100,000 个球体坐标（覆盖 440m × 440m 废土球阵），并按距前景视觉中心 (0, 4, 20) 的距离从近到远排序：
@@ -349,34 +355,40 @@
     const elDc = document.getElementById('st-dc');
     const elVis = document.getElementById('st-vis');
 
-    let rafId = 0, running = true, orbitPaused = false, userTookControl = false, frameCount = 0, lastTs = performance.now(), angle = 0;
+    let orbitPaused = false, userTookControl = false, frameCount = 0, angle = 0;
     const fpsMeter = createOneSecondFpsMeter({ windowMs: 1000 });
-    const camBinder = bindFtShowcaseCamera({
-      domElement: canvas,
-      camera,
-      eye: [0, 34, 106],
-      target: [0, 4, -20],
-      moveSpeed: 48,
-      onUserInteract: () => {
-        userTookControl = true;
-        orbitPaused = true;
-        document.getElementById('btn-pause-orbit').textContent = '▶ 继续相机环绕';
-      },
-    });
 
-    document.getElementById('btn-pause-orbit').addEventListener('click', (ev) => {
-      orbitPaused = !orbitPaused;
-      if (!orbitPaused) userTookControl = false;
-      ev.currentTarget.textContent = orbitPaused ? '▶ 继续相机环绕' : '⏸ 暂停相机环绕（定帧对比）';
-    });
+    function pickSphereArray({ rayOrigin, rayDir, intersectRaySphere }) {
+      const track = document.getElementById('sel-track').value;
+      const effectiveCount = (track === 'single_object' && currentRequestedCount > 10000 && !allowUnsafe100kSingle) ? 10000 : currentRequestedCount;
+      let best = null, bestT = Infinity;
+      for (let i = 0; i < effectiveCount; i += 1) {
+        const sp = allSphereList[i];
+        const dx = sp.x - rayOrigin[0], dz = sp.z - rayOrigin[2];
+        if (dx * dx + dz * dz > 260 * 260) continue;
+        const r = 0.85 * sp.scale, cy = sp.y + 0.55 * sp.scale;
+        const t = intersectRaySphere(rayOrigin, rayDir, [sp.x, cy, sp.z], r);
+        if (t >= 0 && t < bestT) {
+          bestT = t;
+          const trkLabel = track === 'ft_instance' ? 'FT-Instance (3LOD)' : (track === 'ft_nanite' ? 'VirtualMesh (QEM DAG)' : 'FT-SingleObject');
+          best = {
+            id: `ruin_pillar_${i}`, name: `雕凿废土石柱 #${i}`, kind: `同源 .ftvm (${ruinDagMaxLod + 1}级LOD)`,
+            track: trkLabel, instanceId: i, position: [sp.x, cy, sp.z], radius: r,
+            material: 'FT_PBR Opaque (0-discard Early-Z)',
+            extra: { 'LOD 距离档': t < 65 ? 'LOD0 (<65m)' : (t < 155 ? 'LOD1 (65~155m)' : 'LOD2 (>155m)') }, distance: t,
+          };
+        }
+      }
+      return best;
+    }
 
-    function renderOneFrame(dtSec) {
+    function renderOneFrame(dtSec, camAlreadyUpdated = false) {
       if (!userTookControl) {
         if (!orbitPaused) angle += dtSec * 0.16;
         camera.position.set(Math.sin(angle) * 58, 34, 88 + Math.cos(angle) * 18);
         camera.lookAt(0, 4, -20);
-      } else {
-        camBinder.update(dtSec);
+      } else if (!camAlreadyUpdated) {
+        host?.camBinder?.update(dtSec);
       }
       matStatic.syncCameraPosition(camera);
       matInstLod0.syncCameraPosition(camera);
@@ -401,7 +413,7 @@
     function updateHud(secReport = fpsMeter.lastReport) {
       if (secReport && secReport.ready) {
         const vsyncLocked = secReport.fps >= 57.5 && secReport.fps <= 62.5 && secReport.gpuAvgMs > 0 && secReport.gpuAvgMs < 10.0;
-        const lockBadge = secReport.fps > 66 ? ' 🔓无锁' : vsyncLocked ? ' 🔒60Hz锁' : '';
+        const lockBadge = secReport.fps > 66 ? ' 🔓无锁' : vsyncLocked ? ' 🔒60Hz护温' : '';
         elFps.textContent = `${secReport.fps.toFixed(1)} FPS (${secReport.framesInWindow}f/1s)${lockBadge}`;
         const gpuPart = secReport.gpuSamples > 0 ? ` · GPU ${secReport.gpuAvgMs.toFixed(2)}ms` : '';
         elGpu.textContent = `${secReport.frameMinMs}/${secReport.frameAvgMs}/${secReport.frameMaxMs}ms${gpuPart}`;
@@ -414,29 +426,38 @@
       }
     }
 
-    function startLoop() {
-      if (rafId) return;
-      running = true;
-      lastTs = performance.now();
-      fpsMeter.reset(lastTs);
-      const tick = (ts) => {
-        if (!running) { rafId = 0; return; }
-        const dtMs = Math.max(0.05, ts - lastTs);
-        lastTs = ts;
+    const host = createFtShowcaseHost({
+      THREE, renderer, scene, camera,
+      loopMode: FT_LOOP_MODES.CHANNEL_UNCAPPED,
+      maxDpr: 1.5,
+      autoStart: false,
+      cameraOptions: {
+        eye: [0, 34, 106], target: [0, 4, -20], moveSpeed: 48,
+        onUserInteract: () => {
+          userTookControl = true;
+          orbitPaused = true;
+          document.getElementById('btn-pause-orbit').textContent = '▶ 继续相机环绕';
+        },
+      },
+      pickTargets: [cutoutRing],
+      pickProvider: pickSphereArray,
+      onFrame: (dt, now) => {
         frameCount += 1;
-        renderOneFrame(Math.min(0.05, dtMs * 0.001));
-        const sec = fpsMeter.tick(ts, gpuTimer.lastGpuMs);
+        renderOneFrame(dt, true);
+        const sec = fpsMeter.tick(now, gpuTimer.lastGpuMs);
         if (sec) updateHud(sec);
         else if (frameCount % 20 === 0) updateHud();
-        rafId = requestAnimationFrame(tick);
-      };
-      rafId = requestAnimationFrame(tick);
-    }
+      },
+    });
 
-    function stopLoop() {
-      running = false;
-      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
-    }
+    document.getElementById('btn-pause-orbit').addEventListener('click', (ev) => {
+      orbitPaused = !orbitPaused;
+      if (!orbitPaused) userTookControl = false;
+      ev.currentTarget.textContent = orbitPaused ? '▶ 继续相机环绕' : '⏸ 暂停相机环绕（定帧对比）';
+    });
+
+    function startLoop() { fpsMeter.reset(performance.now()); host.start(); }
+    function stopLoop() { host.stop(); }
 
     async function runThreeTrackComparison(compareCount = 10000) {
       stopLoop();
@@ -473,19 +494,24 @@
       const tbl = document.getElementById('cmp-table');
       const body = document.getElementById('cmp-body');
       tbl.style.display = 'table';
-      body.innerHTML = results.map((r) => {
-        const gpuEq = r.hardwareGpuAvgMs > 0 ? Math.round(1000 / Math.max(0.02, r.hardwareGpuAvgMs)) : '--';
-        return `
-        <tr>
-          <td>${r.label}</td>
-          <td>${(r.count / 1000).toFixed(0)}K</td>
-          <td style="color:#34d399;font-weight:700;">${r.presentedFps}</td>
-          <td>${r.presentedAvgMs}</td>
-          <td>${r.hardwareGpuAvgMs > 0 ? r.hardwareGpuAvgMs : '--'}</td>
-          <td style="color:#38bdf8;font-weight:700;">${gpuEq}</td>
-          <td>${r.drawCalls}</td>
-        </tr>`;
-      }).join('');
+      while (body.firstChild) body.removeChild(body.firstChild);
+      for (const r of results) {
+        const gpuEq = r.hardwareGpuAvgMs > 0 ? String(Math.round(1000 / Math.max(0.02, r.hardwareGpuAvgMs))) : '--';
+        const tr = document.createElement('tr');
+        const cells = [
+          [r.label, ''], [`${(r.count / 1000).toFixed(0)}K`, ''],
+          [String(r.presentedFps), 'color:#34d399;font-weight:700;'], [String(r.presentedAvgMs), ''],
+          [r.hardwareGpuAvgMs > 0 ? String(r.hardwareGpuAvgMs) : '--', ''],
+          [gpuEq, 'color:#38bdf8;font-weight:700;'], [String(r.drawCalls), ''],
+        ];
+        for (const [txt, css] of cells) {
+          const td = document.createElement('td');
+          if (css) td.style.cssText = css;
+          td.textContent = txt;
+          tr.appendChild(td);
+        }
+        body.appendChild(tr);
+      }
       return results;
     }
 
@@ -501,6 +527,8 @@
       setXRay: (m) => { document.getElementById('sel-xray').value = m; xrayCtrl.setMode(m); },
       setAngle: (a) => { userTookControl = false; angle = Number(a) || 0; renderOneFrame(0); updateHud(); },
       setOrbitPaused: (p) => { orbitPaused = Boolean(p); if (!orbitPaused) userTookControl = false; },
+      setThermalPacing: (m) => host.setThermalPacing(m),
+      getThermalPacing: () => host.getThermalPacing(),
       runThreeTrackComparison,
       getState: () => ({
         track: dispatcher.activeTrack,
@@ -509,15 +537,10 @@
         stats: lastStats,
         drawCalls: renderer.info.render.calls,
         triangles: renderer.info.render.triangles,
+        thermalPacing: host.getThermalPacing(),
         gpuName,
       }),
     };
-
-    window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight, false);
-    });
   </script>
 </body>
 </html>

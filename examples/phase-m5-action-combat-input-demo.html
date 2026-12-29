@@ -46,7 +46,7 @@
     .kv .ok { color: #34d399; }
     .kv .amber { color: #fbbf24; }
     #quickBar {
-      position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 950;
+      position: fixed; bottom: 48px; left: 50%; transform: translateX(-50%); z-index: 950;
       display: flex; align-items: center; gap: 6px; padding: 6px 10px;
       border-radius: 999px; background: rgba(9, 17, 31, 0.90);
       border: 1px solid rgba(56, 189, 248, 0.44); backdrop-filter: blur(8px);
@@ -109,6 +109,7 @@
     import { createTouchContextIntentResolver, createEnvironmentMobilityAssist } from '../world/index.js';
     import { convertSceneToFtPbr } from '../rendering/pbr/index.js';
     import { mountFtDevToolsDefault } from '../editor/index.js';
+    import { createFtShowcaseHost } from './common/FtShowcaseHost.js';
 
     const params = new URLSearchParams(window.location.search);
     let activeShot = params.get('shot') === '2' ? 2 : 1;
@@ -119,7 +120,7 @@
     const vh = Math.max(240, Math.trunc(window.innerHeight));
 
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1));
     renderer.setSize(vw, vh, false);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -722,27 +723,38 @@
       };
     }
 
-    let prevMs = performance.now();
-    function frame(nowMs) {
-      const dt = Math.min(0.05, Math.max(0.001, (nowMs - prevMs) / 1000));
-      prevMs = nowMs;
-      updateVisualPose(dt);
-      renderer.render(scene, camera);
-      devTools.statisticsOverlay.sampleAndUpdate(dt);
-      requestAnimationFrame(frame);
-    }
     updateVisualPose(1 / 60);
     renderer.render(scene, camera);
     devTools.statisticsOverlay.sampleAndUpdate(1 / 60);
-    requestAnimationFrame(frame);
 
-    window.addEventListener('resize', () => {
-      const w = Math.max(320, Math.trunc(window.innerWidth));
-      const h = Math.max(240, Math.trunc(window.innerHeight));
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h, false);
-      touchOverlay.setViewportSize(w, h);
+    createFtShowcaseHost({
+      canvas,
+      THREE,
+      renderer,
+      scene,
+      camera,
+      cameraMode: 'native',
+      pickingMode: 'disabled',
+      showSelectionHud: false,
+      showControlBar: !touchSimMode,
+      maxDpr: 1.5,
+      autoResizeThree: false,
+      initialResize: false,
+      onResize: ({ width, height, dpr }) => {
+        const w = Math.max(320, Math.trunc(width));
+        const h = Math.max(240, Math.trunc(height));
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setPixelRatio(dpr);
+        renderer.setSize(w, h, false);
+        touchOverlay.setViewportSize(w, h);
+      },
+      onFrame: (rawDt) => {
+        const dt = Math.min(0.05, Math.max(0.001, rawDt));
+        updateVisualPose(dt);
+        renderer.render(scene, camera);
+        devTools.statisticsOverlay.sampleAndUpdate(dt);
+      },
     });
   </script>
 </body>

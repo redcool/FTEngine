@@ -186,8 +186,7 @@
     import { createFtSceneGraphWorld, createFtComponentRegistry } from '../foundation/scene-graph/index.js';
     import { createFtConfigRegistry } from '../foundation/config-system/index.js';
     import { createWebGpuSimpleBloomPass, createWebGpuSimpleDofPass } from '../foundation/post-process/index.js';
-    import { createFtUncappedFrameLoop, FT_LOOP_MODES, FT_THERMAL_PACING_MODES } from '../foundation/render-pipeline/index.js';
-    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
+    import { createFtShowcaseHost, FT_LOOP_MODES, FT_THERMAL_PACING_MODES } from './common/FtShowcaseHost.js';
     import { createFtGizmoToolbarWidget } from '../editor/FtGizmoToolbarWidget.js';
     import { createFtConfigEditorPanel } from '../editor/FtConfigEditorPanel.js';
 
@@ -516,6 +515,7 @@
         compactThreshold: 0.30,
       });
       const staticItemIds = [];
+      const staticPickSpecs = [];
       for (let i = 0; i < 320; i += 1) {
         const ring = 22 + (i % 6) * 14;
         const a = (i / 320) * Math.PI * 2 * 5 + (i % 6) * 0.3;
@@ -525,6 +525,7 @@
         const box = buildBoxMesh(bw, bh, bd, 0, bh * 0.5 - 0.2, 0);
         const id = `outpost_${i}`;
         staticItemIds.push(id);
+        staticPickSpecs.push({ id, name: `哨站合批建筑 #${i}`, x: bx, y: bh * 0.5 - 0.2, z: bz, hw: bw * 0.5, hh: bh * 0.5, hd: bd * 0.5, matId: i % 6 });
         batchMerger.addStaticMesh({
           itemId: id,
           x: bx, y: 0, z: bz,
@@ -538,13 +539,14 @@
       }
       // 附加 GIVolume 室内石殿暗房顶盖、三面围墙与高饱和 Soft-Reinhard 熔岩发光火盆 (materialId=11)
       const roomParts = [
-        { id: 'darkroom_roof', x: 0, y: 8.6, z: -24, box: buildBoxMesh(18, 1.0, 18), mat: 2 },
-        { id: 'darkroom_back', x: 0, y: 4.1, z: -32.6, box: buildBoxMesh(18, 8.4, 1.0), mat: 0 },
-        { id: 'darkroom_left', x: -8.6, y: 4.1, z: -24, box: buildBoxMesh(1.0, 8.4, 18), mat: 1 },
-        { id: 'darkroom_right', x: 8.6, y: 4.1, z: -24, box: buildBoxMesh(1.0, 8.4, 18), mat: 1 },
-        { id: 'darkroom_brazier', x: -3.2, y: 1.9, z: -26.5, box: buildBoxMesh(2.2, 3.8, 2.2), mat: 11 },
+        { id: 'darkroom_roof', label: 'GIVolume 石殿顶盖', w: 18, h: 1.0, d: 18, x: 0, y: 8.6, z: -24, box: buildBoxMesh(18, 1.0, 18), mat: 2 },
+        { id: 'darkroom_back', label: 'GIVolume 石殿北墙', w: 18, h: 8.4, d: 1.0, x: 0, y: 4.1, z: -32.6, box: buildBoxMesh(18, 8.4, 1.0), mat: 0 },
+        { id: 'darkroom_left', label: 'GIVolume 石殿西墙', w: 1.0, h: 8.4, d: 18, x: -8.6, y: 4.1, z: -24, box: buildBoxMesh(1.0, 8.4, 18), mat: 1 },
+        { id: 'darkroom_right', label: 'GIVolume 石殿东墙', w: 1.0, h: 8.4, d: 18, x: 8.6, y: 4.1, z: -24, box: buildBoxMesh(1.0, 8.4, 18), mat: 1 },
+        { id: 'darkroom_brazier', label: 'Soft-Reinhard 熔岩火盆', w: 2.2, h: 3.8, d: 2.2, x: -3.2, y: 1.9, z: -26.5, box: buildBoxMesh(2.2, 3.8, 2.2), mat: 11 },
       ];
       for (const rp of roomParts) {
+        staticPickSpecs.push({ id: rp.id, name: rp.label, x: rp.x, y: rp.y, z: rp.z, hw: rp.w * 0.5, hh: rp.h * 0.5, hd: rp.d * 0.5, matId: rp.mat, alwaysAlive: true });
         batchMerger.addStaticMesh({
           itemId: rp.id, x: rp.x, y: rp.y, z: rp.z,
           materialKey: `mat_${rp.mat}`, materialId: rp.mat,
@@ -569,6 +571,7 @@
       // ─── E. FT-SingleObject（广场中央 6 座动态旋转能源核心，每帧实时动画） ───
       const heroBaseBox = buildBoxMesh(2.2, 6.4, 2.2, 0, 3.2, 0);
       const HERO_COUNT = 6;
+      const heroLiveCenters = Array.from({ length: HERO_COUNT }, () => [0, 4.0, 0]);
       const heroVertsPerObj = heroBaseBox.positions.length / 3;
       const heroInterleaved = new Float32Array(HERO_COUNT * heroVertsPerObj * 7);
       const heroIndices = new Uint32Array(HERO_COUNT * heroBaseBox.indices.length);
@@ -582,6 +585,7 @@
           const ang = (h / HERO_COUNT) * Math.PI * 2 + timeSec * 0.25;
           const cx = Math.cos(ang) * 11.5, cz = Math.sin(ang) * 11.5;
           const bobY = 0.8 + Math.sin(timeSec * 2.2 + h * 1.1) * 0.65;
+          heroLiveCenters[h][0] = cx; heroLiveCenters[h][1] = bobY + 3.2; heroLiveCenters[h][2] = cz;
           const spin = timeSec * (1.1 + h * 0.15);
           const cs = Math.cos(spin), sn = Math.sin(spin);
           const matId = h % 2 === 0 ? 4 : 5; // 抛光黄金 + 发光能源晶体
@@ -601,33 +605,194 @@
         hybridPass.uploadSingleObjectsInterleaved(heroInterleaved, heroIndices);
       }
 
-      // ─── F. 引擎全局统一 Unity+UE5 飞行相机 + 右上角单行 Gizmo 工具栏控件 ───
-      const camBinder = bindFtShowcaseCamera({
-        domElement: canvas,
-        eye: [0, 34, 86],
-        target: [0, 4, 0],
-        focusTarget: [0, 4, 0],
-        focusDistance: 28,
-        moveSpeed: 38,
-      });
-      const cam = camBinder.flyCam;
-      const gizmoBar = createFtGizmoToolbarWidget({
-        onFocus: () => camBinder.focus([0, 4, 0], 28),
-      });
-      gizmoBar.setStatus('四轨统一单靶 [0, 4, 0]', true);
-
-      // ─── G. UI 交互绑定 ───
+      // ─── F. 全站统一 FtShowcaseHost（FT-VM 相机 + 真60Hz护温 + DPR<=1.5 + 四轨通用点选/高亮/F聚焦） ───
+      window.__ftManagesOwnUncappedLoop = true;
+      const urlParams = new URLSearchParams(location.search);
+      const initialThermalPacing = (urlParams.get('uncapped') === '1' || urlParams.get('fps') === '0')
+        ? FT_THERMAL_PACING_MODES.UNCAPPED
+        : (urlParams.get('fps') === '120' ? FT_THERMAL_PACING_MODES.PACED_120 : FT_THERMAL_PACING_MODES.VSYNC_60);
+      const projM = new Float32Array(16), viewM = new Float32Array(16), vpM = new Float32Array(16);
+      let cam = null;
+      const aliveSet = new Set(staticItemIds);
       let vmVisible = true, curViewMode = 0;
+
+      const gizmoBar = createFtGizmoToolbarWidget({
+        onFocus: () => host.focusSelected(),
+        onClear: () => host.clearSelection(),
+      });
+      gizmoBar.setStatus('左键点选四轨物体 · F 聚焦', true);
+
+      function pickHybridFourTracks({ rayOrigin, rayDir, intersectRayAabb, intersectRaySphere }) {
+        let best = null, bestT = Infinity;
+        if (document.getElementById('chk-single').checked) {
+          for (let h = 0; h < HERO_COUNT; h += 1) {
+            const c = heroLiveCenters[h];
+            const mn = [c[0] - 1.2, c[1] - 3.2, c[2] - 1.2], mx = [c[0] + 1.2, c[1] + 3.2, c[2] + 1.2];
+            const t = intersectRayAabb(rayOrigin, rayDir, mn, mx);
+            if (t >= 0 && t < bestT) {
+              bestT = t;
+              best = {
+                id: `hero_core_${h}`, name: `动态能源核心 #${h}`, kind: '动态旋转实体', track: 'FT-SingleObject',
+                position: [...c], bounds: { min: mn, max: mx }, material: h % 2 === 0 ? 'FT_PBR 抛光黄金 (#4)' : 'FT_PBR 能源晶体 (#5)',
+                distance: t, getLiveBounds: () => { const lc = heroLiveCenters[h]; return { min: [lc[0] - 1.2, lc[1] - 3.2, lc[2] - 1.2], max: [lc[0] + 1.2, lc[1] + 3.2, lc[2] + 1.2] }; },
+              };
+            }
+          }
+        }
+        if (document.getElementById('chk-static').checked) {
+          for (let i = 0; i < staticPickSpecs.length; i += 1) {
+            const sp = staticPickSpecs[i];
+            if (!sp.alwaysAlive && !aliveSet.has(sp.id)) continue;
+            const mn = [sp.x - sp.hw, sp.y - sp.hh, sp.z - sp.hd], mx = [sp.x + sp.hw, sp.y + sp.hh, sp.z + sp.hd];
+            const t = intersectRayAabb(rayOrigin, rayDir, mn, mx);
+            if (t >= 0 && t < bestT) {
+              bestT = t;
+              best = {
+                id: sp.id, name: sp.name, kind: '64m 跨材质合批块', track: 'FT-StaticBatch',
+                position: [sp.x, sp.y, sp.z], bounds: { min: mn, max: mx }, material: `FT_PBR mat_${sp.matId}`,
+                extra: { '合批块': batchMerger.getItemRecord(sp.id)?.chunkKey || 'chunk_0' }, distance: t,
+              };
+            }
+          }
+        }
+        if (vmVisible) {
+          for (let i = 1; i < vmInstances.length; i += 1) {
+            const vm = vmInstances[i], r = 5.4 * vm.scale, h = 16.5 * vm.scale;
+            const mn = [vm.x - r, vm.y, vm.z - r], mx = [vm.x + r, vm.y + h, vm.z + r];
+            const t = intersectRayAabb(rayOrigin, rayDir, mn, mx);
+            if (t >= 0 && t < bestT) {
+              bestT = t;
+              const distCam = Math.hypot(vm.x - rayOrigin[0], vm.z - rayOrigin[2]);
+              const impDist = Number(document.getElementById('rng-imp').value) || 180;
+              best = {
+                id: `ftvm_tower_${i}`, name: `要塞巨塔 #${i}`, kind: distCam >= impDist ? '8×8 八面体 Impostor' : 'DAG 微多边形簇',
+                track: 'FT-VM', position: [vm.x, vm.y + h * 0.5, vm.z], bounds: { min: mn, max: mx },
+                material: `FT_PBR #${vm.materialId}`, extra: { '缩放': `${vm.scale.toFixed(2)}×`, '距离': `${distCam.toFixed(0)}m` }, distance: t,
+              };
+            }
+          }
+        }
+        if (document.getElementById('chk-inst').checked) {
+          for (let i = 0; i < instItems.length; i += 1) {
+            const it = instItems[i];
+            const dx = it.x - rayOrigin[0], dz = it.z - rayOrigin[2];
+            if (dx * dx + dz * dz > 260 * 260) continue;
+            const cy = it.y + 1.4 * it.sy;
+            const t = intersectRaySphere(rayOrigin, rayDir, [it.x, cy, it.z], Math.max(0.85, it.sx * 0.95));
+            if (t >= 0 && t < bestT) {
+              bestT = t;
+              const mn = [it.x - 0.75 * it.sx, it.y, it.z - 0.75 * it.sz], mx = [it.x + 0.75 * it.sx, it.y + 2.8 * it.sy, it.z + 0.75 * it.sz];
+              best = {
+                id: `spire_inst_${i}`, name: `晶簇尖塔实例 #${i}`, kind: 'GPU Indirect 裁剪实例', track: 'FT-Instance',
+                instanceId: i, position: [it.x, cy, it.z], bounds: { min: mn, max: mx }, material: `FT_PBR #${it.materialId}`,
+                extra: { 'LOD 档': t < 65 ? 'LOD0 (10边)' : (t < 175 ? 'LOD1 (6边)' : 'LOD2 (4边)') }, distance: t,
+              };
+            }
+          }
+        }
+        return best;
+      }
+
       const syncBatchHud = () => {
         const s = batchMerger.getStats();
         document.getElementById('st-batch').textContent = `${s.visibleItems}/${s.totalSourceItems} 栋 → ${s.activeChunks} DC (压缩 ${s.compactionCount} 次)`;
       };
       syncBatchHud();
 
+      const syncPaceUi = (m) => {
+        for (const b of document.querySelectorAll('#grp-pace button')) b.classList.toggle('active', b.dataset.pace === m);
+      };
+
+      const host = createFtShowcaseHost({
+        canvas,
+        loopMode: FT_LOOP_MODES.OFFSCREEN_PUMP,
+        thermalPacing: initialThermalPacing,
+        maxDpr: 1.5,
+        fovDeg: 58,
+        autoStart: false,
+        cameraOptions: {
+          eye: [0, 34, 86], target: [0, 4, 0], focusTarget: [0, 4, 0], focusDistance: 28, moveSpeed: 38, fovDeg: 58,
+        },
+        pickProvider: pickHybridFourTracks,
+        onSelectionChange: (sel) => {
+          gizmoBar.setStatus(sel ? `🎯 ${sel.track} · ${sel.name}` : '左键点选四轨物体 · F 聚焦', Boolean(sel));
+        },
+        onResize: ({ width, height, dpr }) => {
+          const w = Math.max(64, Math.floor(width * dpr)), h = Math.max(64, Math.floor(height * dpr));
+          if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+        },
+        onPacingChange: (m) => syncPaceUi(m),
+        canPumpMore: () => {
+          if (vmRenderer.isDisposed || vmRenderer.isDeviceLost) return false;
+          const st = vmRenderer.getStats();
+          return st.inFlightFrames < st.maxFramesInFlight;
+        },
+        getCompletedGpuFrames: () => vmRenderer.getStats().completedGpuFrames || 0,
+        onFrame: (dt, now, meta) => {
+          updateSingleHeroes(now * 0.001);
+          const w = canvas.width, h = canvas.height;
+          const fov = (58 * Math.PI) / 180;
+          perspectiveMat4(fov, w / Math.max(1, h), 0.5, 2200, projM);
+          const stCam = meta.camState || cam.getState();
+          if (giVolumeEnabled) {
+            const ev = evaluateGiVolumesFromEcsWorld(giWorld, stCam.position, canyonBaseline, giVolEvalScratch);
+            if (ev.activeVolumeCount > 0) vmRenderer.applyGiVolumeEval(ev);
+            else vmRenderer.applyGiVolumeEval(null);
+          }
+          viewMat4FromPosFwd(stCam.position, stCam.forward, viewM);
+          mulM4(projM, viewM, vpM);
+          const projScale = (h * 0.5) / Math.tan(fov * 0.5);
+          return vmRenderer.renderFrame({
+            vp16: vpM, camPos3: stCam.position, camForward3: stCam.forward, projScale, nearPlane: 0.5,
+            cullingMask: vmVisible ? 0xffffffff : 0, width: w, height: h, timeSec: now * 0.001,
+            presentToBackbuffer: !meta?.isOffscreenPump,
+            onHybridDepthPrepass(enc, f) {
+              instCuller.encodeCull(enc, {
+                vp16: f.vp16, prevVp16: f.prevVp16, camPos3: f.camPos3, planes24: f.planes24,
+                hiZView: f.hiZView, hiZWidth: f.hiZDims?.width || 0, hiZHeight: f.hiZDims?.height || 0,
+                hiZMaxMip: Math.max(0, (f.hiZDims?.mipCount || 1) - 1), useHiZ: f.useHiZ,
+              });
+              hybridPass.encodeDepthPrepass(enc, f);
+            },
+            onHybridOpaqueShade(enc, f) { hybridPass.encodeOpaqueShade(enc, f); },
+            onTransparentOverlay(enc, f) {
+              giSwitcher.encodeOverlay(enc, f);
+              if (simpleBloom.isEnabled && simpleBloom.encode(enc, { width: f.width, height: f.height, hdrSrcView: f.hdrGammaBlit.getHdrView(), hdrDstView: f.hdrGammaBlit.getScratchHdrView() })) {
+                f.hdrGammaBlit.swapHdrPingPong();
+              }
+              if (simpleDof.isEnabled && simpleDof.encode(enc, { width: f.width, height: f.height, hdrSrcView: f.hdrGammaBlit.getHdrView(), mergedDepthView: f.mergedDepthView, hdrDstView: f.hdrGammaBlit.getScratchHdrView() })) {
+                f.hdrGammaBlit.swapHdrPingPong();
+              }
+            },
+          });
+        },
+        onPresent: () => {
+          if (host.getThermalPacing() !== FT_THERMAL_PACING_MODES.VSYNC_60) vmRenderer.presentLastFrameToBackbuffer();
+        },
+        onStats1s: (rep) => {
+          const st = vmRenderer.getStats();
+          const gpuMs = st.gpuTiming?.supported && st.gpuTiming.totalGpuMs > 0
+            ? `硬件GPU ${st.gpuTiming.totalGpuMs.toFixed(2)}ms`
+            : `帧均 ${rep.frameMs.toFixed(2)}ms`;
+          const paceTag = rep.thermalPacing === FT_THERMAL_PACING_MODES.VSYNC_60 ? '护温60' : (rep.thermalPacing === FT_THERMAL_PACING_MODES.PACED_120 ? '120Hz' : '无锁');
+          document.getElementById('st-fps').textContent = `${rep.fps.toFixed(1)} FPS · ${gpuMs} (${paceTag})`;
+          document.getElementById('st-csm').textContent = `${Math.round((st.csmStaticCacheHitRate || 0) * 100)}% 缓存跳过`;
+          document.getElementById('st-imp').textContent = `${st.impostorOctGrid}×${st.impostorOctGrid} = 64视角 · ${st.impostorCount} 激活`;
+          const stGiEl = document.getElementById('st-givol');
+          if (stGiEl) {
+            stGiEl.textContent = giVolumeEnabled && giVolEvalScratch.activeVolumeCount > 0
+              ? `暗房体积 ${Math.round(giVolEvalScratch.dominantVolumeWeight * 100)}% · 天光 ${Math.round(giVolEvalScratch.skyVisibility * 100)}%`
+              : '室外天光 100%';
+          }
+        },
+      });
+      frameLoop = host.loop;
+      cam = host.camBinder.flyCam;
+
       document.getElementById('cam-overview').onclick = () => { cam.lookAt([0, 34, 86], [0, 4, 0]); };
       document.getElementById('cam-zenith').onclick = () => { cam.lookAt([0, 290, 6], [0, 0, 0]); };
       document.getElementById('cam-plaza').onclick = () => { cam.lookAt([22, 11, 30], [0, 4, 0]); };
-      document.getElementById('cam-focus').onclick = () => { cam.focusTarget([0, 4, 0], 26); };
+      document.getElementById('cam-focus').onclick = () => { host.focusSelected(); };
       document.getElementById('btn-cam-darkroom').onclick = () => {
         cam.lookAt([3.8, 3.6, -17.5], [-2.5, 2.2, -27.5]);
         if (giSwitcher.getMode() === 'sh16') {
@@ -637,10 +802,7 @@
         }
       };
 
-      document.getElementById('chk-vm').onchange = (e) => {
-        vmVisible = e.target.checked;
-        vmRenderer.setPassEnabled('l5_far_impostor', true);
-      };
+      document.getElementById('chk-vm').onchange = (e) => { vmVisible = e.target.checked; vmRenderer.setPassEnabled('l5_far_impostor', true); };
       document.getElementById('chk-inst').onchange = (e) => hybridPass.setTracksEnabled({ instance: e.target.checked });
       document.getElementById('chk-static').onchange = (e) => hybridPass.setTracksEnabled({ staticBatch: e.target.checked });
       document.getElementById('chk-single').onchange = (e) => hybridPass.setTracksEnabled({ singleObject: e.target.checked });
@@ -657,7 +819,6 @@
       document.getElementById('mode-tracks').onclick = () => setModeBtn('mode-tracks', 6);
       document.getElementById('mode-ssshadow').onclick = () => setModeBtn('mode-ssshadow', 14);
 
-      const aliveSet = new Set(staticItemIds);
       document.getElementById('btn-destroy').onclick = () => {
         const arr = [...aliveSet];
         const n = Math.min(18, arr.length);
@@ -700,109 +861,13 @@
         vmRenderer.setImpostorDistance(v);
       };
 
-      // ─── H. 通用护温/无锁帧调度器（默认 VSync 60 静音护温避免空泵烧卡，支持 120 FPS / 无上限烤机热切） ───
-      window.__ftManagesOwnUncappedLoop = true;
-      const urlParams = new URLSearchParams(location.search);
-      const initialThermalPacing = (urlParams.get('uncapped') === '1' || urlParams.get('fps') === '0')
-        ? FT_THERMAL_PACING_MODES.UNCAPPED
-        : (urlParams.get('fps') === '120' ? FT_THERMAL_PACING_MODES.PACED_120 : FT_THERMAL_PACING_MODES.VSYNC_60);
-      const projM = new Float32Array(16), viewM = new Float32Array(16), vpM = new Float32Array(16);
-
-      function resize() {
-        const dpr = Math.min(1.5, window.devicePixelRatio || 1);
-        const w = Math.max(64, Math.floor(window.innerWidth * dpr));
-        const h = Math.max(64, Math.floor(window.innerHeight * dpr));
-        if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-      }
-      resize();
-      window.addEventListener('resize', resize);
-
-      frameLoop = createFtUncappedFrameLoop({
-        mode: FT_LOOP_MODES.OFFSCREEN_PUMP,
-        thermalPacing: initialThermalPacing,
-        canPumpMore: () => {
-          if (vmRenderer.isDisposed || vmRenderer.isDeviceLost) return false;
-          const st = vmRenderer.getStats();
-          return st.inFlightFrames < st.maxFramesInFlight;
-        },
-        getCompletedGpuFrames: () => vmRenderer.getStats().completedGpuFrames || 0,
-        onRenderFrame: (dt, now, meta) => {
-          camBinder.update(dt);
-          updateSingleHeroes(now * 0.001);
-          const w = canvas.width, h = canvas.height;
-          const fov = (58 * Math.PI) / 180;
-          perspectiveMat4(fov, w / Math.max(1, h), 0.5, 2200, projM);
-          const stCam = cam.getState();
-          if (giVolumeEnabled) {
-            const ev = evaluateGiVolumesFromEcsWorld(giWorld, stCam.position, canyonBaseline, giVolEvalScratch);
-            if (ev.activeVolumeCount > 0) vmRenderer.applyGiVolumeEval(ev);
-            else vmRenderer.applyGiVolumeEval(null);
-          }
-          viewMat4FromPosFwd(stCam.position, stCam.forward, viewM);
-          mulM4(projM, viewM, vpM);
-          const projScale = (h * 0.5) / Math.tan(fov * 0.5);
-          return vmRenderer.renderFrame({
-            vp16: vpM,
-            camPos3: stCam.position,
-            camForward3: stCam.forward,
-            projScale,
-            nearPlane: 0.5,
-            cullingMask: vmVisible ? 0xffffffff : 0,
-            width: w,
-            height: h,
-            timeSec: now * 0.001,
-            presentToBackbuffer: !meta?.isOffscreenPump,
-            onHybridDepthPrepass(enc, f) {
-              instCuller.encodeCull(enc, {
-                vp16: f.vp16, prevVp16: f.prevVp16, camPos3: f.camPos3, planes24: f.planes24,
-                hiZView: f.hiZView, hiZWidth: f.hiZDims?.width || 0, hiZHeight: f.hiZDims?.height || 0,
-                hiZMaxMip: Math.max(0, (f.hiZDims?.mipCount || 1) - 1), useHiZ: f.useHiZ,
-              });
-              hybridPass.encodeDepthPrepass(enc, f);
-            },
-            onHybridOpaqueShade(enc, f) { hybridPass.encodeOpaqueShade(enc, f); },
-            onTransparentOverlay(enc, f) {
-              giSwitcher.encodeOverlay(enc, f);
-              if (simpleBloom.isEnabled && simpleBloom.encode(enc, { width: f.width, height: f.height, hdrSrcView: f.hdrGammaBlit.getHdrView(), hdrDstView: f.hdrGammaBlit.getScratchHdrView() })) {
-                f.hdrGammaBlit.swapHdrPingPong();
-              }
-              if (simpleDof.isEnabled && simpleDof.encode(enc, { width: f.width, height: f.height, hdrSrcView: f.hdrGammaBlit.getHdrView(), mergedDepthView: f.mergedDepthView, hdrDstView: f.hdrGammaBlit.getScratchHdrView() })) {
-                f.hdrGammaBlit.swapHdrPingPong();
-              }
-            },
-          });
-        },
-        onPresent: () => {
-          if (frameLoop.getThermalPacing() !== FT_THERMAL_PACING_MODES.VSYNC_60) vmRenderer.presentLastFrameToBackbuffer();
-        },
-        onStats1s: (rep) => {
-          const st = vmRenderer.getStats();
-          const gpuMs = st.gpuTiming?.supported && st.gpuTiming.totalGpuMs > 0
-            ? `硬件GPU ${st.gpuTiming.totalGpuMs.toFixed(2)}ms`
-            : `帧均 ${rep.frameMs.toFixed(2)}ms`;
-          const paceTag = rep.thermalPacing === FT_THERMAL_PACING_MODES.VSYNC_60 ? '护温60' : (rep.thermalPacing === FT_THERMAL_PACING_MODES.PACED_120 ? '120Hz' : '无锁');
-          document.getElementById('st-fps').textContent = `${rep.fps.toFixed(1)} FPS · ${gpuMs} (${paceTag})`;
-          document.getElementById('st-csm').textContent = `${Math.round((st.csmStaticCacheHitRate || 0) * 100)}% 缓存跳过`;
-          document.getElementById('st-imp').textContent = `${st.impostorOctGrid}×${st.impostorOctGrid} = 64视角 · ${st.impostorCount} 激活`;
-          const stGiEl = document.getElementById('st-givol');
-          if (stGiEl) {
-            stGiEl.textContent = giVolumeEnabled && giVolEvalScratch.activeVolumeCount > 0
-              ? `暗房体积 ${Math.round(giVolEvalScratch.dominantVolumeWeight * 100)}% · 天光 ${Math.round(giVolEvalScratch.skyVisibility * 100)}%`
-              : '室外天光 100%';
-          }
-        },
-      });
-      const syncPaceUi = () => {
-        const m = frameLoop.getThermalPacing();
-        for (const b of document.querySelectorAll('#grp-pace button')) b.classList.toggle('active', b.dataset.pace === m);
-      };
-      const setThermalPacing = (mode) => { frameLoop.setThermalPacing(mode); syncPaceUi(); return frameLoop.getThermalPacing(); };
+      const setThermalPacing = (mode) => { host.setThermalPacing(mode); syncPaceUi(host.getThermalPacing()); return host.getThermalPacing(); };
       document.getElementById('grp-pace')?.addEventListener('click', (e) => {
         const p = e.target.closest('button')?.dataset?.pace;
         if (p) setThermalPacing(p);
       });
-      syncPaceUi();
-      frameLoop.start();
+      syncPaceUi(host.getThermalPacing());
+      host.start();
 
       window.__FT_HYBRID_BENCH__ = {
         getStats: () => ({ vm: vmRenderer.getStats(), batch: batchMerger.getStats(), hybrid: hybridPass.getStats(), soaRatio: soaBench.compressionRatio, thermalPacing: frameLoop.getThermalPacing(), loopStats: frameLoop.getStats() }),

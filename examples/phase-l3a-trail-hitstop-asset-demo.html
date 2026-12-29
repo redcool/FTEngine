@@ -133,7 +133,7 @@
       createCameraImpulseRig,
       createHitstopController,
     } from '../world/camera/index.js';
-    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
+    import { createFtShowcaseHost } from './common/FtShowcaseHost.js';
 
     const params = new URLSearchParams(window.location.search);
     let viewMode = params.get('mode') === 'interior' ? 'interior' : 'combat';
@@ -171,18 +171,7 @@
     camera.position.copy(baseCamPos);
     camera.lookAt(baseCamTarget);
     let userCamActive = false;
-    const camBinder = bindFtShowcaseCamera({
-      domElement: canvas,
-      eye: [0, 3.8, 10.6],
-      target: [0, 1.65, 0],
-      moveSpeed: 12,
-      onApplyPose: (p) => {
-        if (!userCamActive) return;
-        baseCamPos.set(p.position[0], p.position[1], p.position[2]);
-        baseCamTarget.set(p.target[0], p.target[1], p.target[2]);
-      },
-      onUserInteract: () => { userCamActive = true; },
-    });
+    let host = null;
 
     // 1. 统一后效与室内均匀底光管线（ThreePostProcessComposer v0.3.0.0）
     const pipeline = createFtWorldRenderPipeline({
@@ -220,9 +209,11 @@
       new THREE.MeshStandardMaterial({ color: 0x2a3748, roughness: 0.85, metalness: 0.1 })
     );
     floorMesh.rotation.x = -Math.PI / 2;
+    floorMesh.userData.ftNonPickable = true;
     combatScene.add(floorMesh);
     const grid = new THREE.GridHelper(28, 28, 0x38bdf8, 0x1e293b);
     grid.position.y = 0.01;
+    grid.userData.ftNonPickable = true;
     combatScene.add(grid);
 
     // 中心机甲躯干桩 + 重刃臂
@@ -232,6 +223,7 @@
       new THREE.MeshStandardMaterial({ color: 0x5c6d80, roughness: 0.55, metalness: 0.65 })
     );
     torso.position.y = 1.6;
+    torso.userData.ftShowcaseMeta = { id: 'mech_torso', name: '中心机甲躯干桩', kind: 'Combat Dummy', track: 'Phase L3A 战斗舞台', material: '废土合金装甲' };
     mechGroup.add(torso);
     const bladePivot = new THREE.Group();
     bladePivot.position.set(0, 1.85, 0);
@@ -240,6 +232,7 @@
       new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0x92400e, emissiveIntensity: 0.65, metalness: 0.8, roughness: 0.25 })
     );
     bladeMesh.position.z = 2.05;
+    bladeMesh.userData.ftShowcaseMeta = { id: 'heavy_blade', name: '重刃臂刀体 (双锚点刀光发射源)', kind: 'Weapon Blade', track: 'TrailRenderer (BLADE)', material: 'HDR 炽热刀锋' };
     bladePivot.add(bladeMesh);
     mechGroup.add(bladePivot);
     combatScene.add(mechGroup);
@@ -248,6 +241,7 @@
       new THREE.SphereGeometry(0.18, 14, 14),
       new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 1.1 })
     );
+    shellMesh.userData.ftShowcaseMeta = { id: 'energy_shell', name: '高速能量弹丸 (Billboard 拖尾源)', kind: 'Projectile', track: 'TrailRenderer (PROJECTILE)', material: 'Cyan HDR Core' };
     combatScene.add(shellMesh);
 
     const deviceProfile = detectRuntimeDeviceProfile({ isMobile: false, prefersReducedMotion: false });
@@ -282,6 +276,8 @@
     });
     const bladeMount = mountTrailRendererToThree({ THREE, scene: combatScene, trailRenderer: bladeTrail });
     const projMount = mountTrailRendererToThree({ THREE, scene: combatScene, trailRenderer: projectileTrail });
+    if (bladeMount?.mesh) bladeMount.mesh.userData.ftNonPickable = true;
+    if (projMount?.mesh) projMount.mesh.userData.ftNonPickable = true;
 
     // 3. 室内均匀底光验证舞台（完全左右+上下对称的暗室 + 四角标定柱，目检 uInteriorBlend=1.0 四角均匀无左下象限偏亮）
     const interiorScene = new THREE.Scene();
@@ -294,21 +290,26 @@
     const wallMat = new THREE.MeshStandardMaterial({ color: 0x243042, roughness: 0.9, metalness: 0.05 });
     const roomFloor = new THREE.Mesh(new THREE.PlaneGeometry(18, 18), wallMat);
     roomFloor.rotation.x = -Math.PI / 2;
+    roomFloor.userData.ftNonPickable = true;
     interiorScene.add(roomFloor);
     const roomCeil = new THREE.Mesh(new THREE.PlaneGeometry(18, 18), wallMat);
     roomCeil.rotation.x = Math.PI / 2;
     roomCeil.position.y = 5.7;
+    roomCeil.userData.ftNonPickable = true;
     interiorScene.add(roomCeil);
     const backWall = new THREE.Mesh(new THREE.PlaneGeometry(18, 5.7), wallMat);
     backWall.position.set(0, 2.85, -6.5);
+    backWall.userData.ftNonPickable = true;
     interiorScene.add(backWall);
     const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(18, 5.7), wallMat);
     leftWall.rotation.y = Math.PI / 2;
     leftWall.position.set(-7.5, 2.85, 0);
+    leftWall.userData.ftNonPickable = true;
     interiorScene.add(leftWall);
     const rightWall = new THREE.Mesh(new THREE.PlaneGeometry(18, 5.7), wallMat);
     rightWall.rotation.y = -Math.PI / 2;
     rightWall.position.set(7.5, 2.85, 0);
+    rightWall.userData.ftNonPickable = true;
     interiorScene.add(rightWall);
 
     // 四角完全对称的标定块（距正中吊灯与相机完全等距），校验四角亮度一致无左下象限硬编码偏亮
@@ -319,9 +320,17 @@
       [4.2, 4.55, -4.6],
     ];
     const pillarMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.72, metalness: 0.15 });
-    for (const [cx, cy, cz] of cornerPositions) {
+    for (let idx = 0; idx < cornerPositions.length; idx += 1) {
+      const [cx, cy, cz] = cornerPositions[idx];
       const box = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.5, 0.7), pillarMat);
       box.position.set(cx, cy, cz);
+      box.userData.ftShowcaseMeta = {
+        id: `calib_pillar_${idx + 1}`,
+        name: `室内四角均匀底光标定块 #${idx + 1}`,
+        kind: 'Calibration Pillar',
+        track: 'Interior Ambient Floor (uInteriorBlend=1.0)',
+        material: '对称灰阶标定材质',
+      };
       interiorScene.add(box);
     }
 
@@ -368,13 +377,15 @@
     btnCombat.addEventListener('click', () => {
       viewMode = 'combat';
       userCamActive = false;
-      camBinder.lookAt([0, 3.8, 10.6], [0, 1.65, 0]);
+      host?.clearSelection?.();
+      host?.camBinder?.lookAt([0, 3.8, 10.6], [0, 1.65, 0]);
       syncModeButtons();
     });
     btnInterior.addEventListener('click', () => {
       viewMode = 'interior';
       userCamActive = false;
-      camBinder.lookAt([0, 2.85, 4.8], [0, 2.85, -4.6]);
+      host?.clearSelection?.();
+      host?.camBinder?.lookAt([0, 2.85, 4.8], [0, 2.85, -4.6]);
       syncModeButtons();
     });
     btnHeavyHit.addEventListener('click', () => {
@@ -465,9 +476,7 @@
     }
 
     let lastCorners = null;
-    function tick(now) {
-      const rawDt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
-      lastTs = now;
+    function stepFrame(rawDt) {
       frameCount += 1;
 
       const hs = hitstop.step(rawDt);
@@ -504,9 +513,9 @@
         baseCamPos.set(0, 2.85, 4.8);
         baseCamTarget.set(0, 2.85, -4.6);
       }
-      if (userCamActive) camBinder.update(rawDt);
+      if (userCamActive) host?.camBinder?.update(rawDt);
 
-      const imp = impulseRig.update(rawDt);
+      impulseRig.update(rawDt);
       impulseRig.applyToPose(baseCamPos, baseCamTarget, camPosOut, camTargetOut);
       camera.position.set(camPosOut.x, camPosOut.y, camPosOut.z);
       camera.lookAt(camTargetOut.x, camTargetOut.y, camTargetOut.z);
@@ -551,11 +560,44 @@
           corners: lastCorners,
         };
       }
-
-      requestAnimationFrame(tick);
     }
 
-    requestAnimationFrame(tick);
+    host = createFtShowcaseHost({
+      canvas,
+      THREE,
+      renderer,
+      camera,
+      getScene: () => (viewMode === 'interior' ? interiorScene : combatScene),
+      maxDpr: 1.5,
+      autoResizeThree: false,
+      initialResize: false,
+      autoUpdateCamera: false,
+      cameraOptions: {
+        eye: viewMode === 'interior' ? [0, 2.85, 4.8] : [0, 3.8, 10.6],
+        target: viewMode === 'interior' ? [0, 2.85, -4.6] : [0, 1.65, 0],
+        fovDeg: 52,
+        moveSpeed: 12,
+        onApplyPose: (p) => {
+          if (!userCamActive) return;
+          baseCamPos.set(p.position[0], p.position[1], p.position[2]);
+          baseCamTarget.set(p.target[0], p.target[1], p.target[2]);
+        },
+        onUserInteract: () => { userCamActive = true; },
+      },
+      onSelectionChange: (sel) => {
+        if (sel) userCamActive = true;
+      },
+      onResize: ({ width, height }) => {
+        renderer.setPixelRatio(1);
+        renderer.setSize(width, height, false);
+        camera.aspect = width / Math.max(1, height);
+        camera.updateProjectionMatrix();
+        pipeline.setViewportSize(width, height);
+      },
+      onFrame: (dt) => {
+        stepFrame(Math.min(0.05, Math.max(0.001, dt)));
+      },
+    });
   </script>
 </body>
 </html>

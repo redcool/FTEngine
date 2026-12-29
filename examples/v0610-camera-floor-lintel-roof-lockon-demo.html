@@ -52,7 +52,7 @@
     .ok { color: #34d399; font-weight: 700; }
     .amber { color: #fbbf24; font-weight: 700; }
     #bar {
-      position: fixed; bottom: 12px; left: 12px; z-index: 35; display: flex; gap: 6px;
+      position: fixed; bottom: 48px; left: 12px; z-index: 35; display: flex; gap: 6px;
       padding: 6px 9px; border-radius: 8px; background: rgba(11, 17, 29, 0.90);
       border: 1px solid rgba(148, 163, 184, 0.35);
     }
@@ -93,6 +93,7 @@
       mountFtDevToolsDefault,
       createPhysicsColliderWireframeOverlay,
     } from '../editor/index.js';
+    import { createFtShowcaseHost } from './common/FtShowcaseHost.js';
 
     const params = new URLSearchParams(window.location.search);
     const shotMode = (params.get('shot') === '2' || params.get('shot') === 'lockon') ? 2 : 1;
@@ -106,10 +107,10 @@
     document.getElementById('btnShot1').onclick = () => { window.location.search = '?shot=1'; };
     document.getElementById('btnShot2').onclick = () => { window.location.search = '?shot=2'; };
 
-    const vw = Math.max(320, Math.trunc(window.innerWidth));
-    const vh = Math.max(240, Math.trunc(window.innerHeight));
+    let vw = Math.max(320, Math.trunc(window.innerWidth));
+    let vh = Math.max(240, Math.trunc(window.innerHeight));
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1));
     renderer.setSize(vw, vh, false);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -348,11 +349,27 @@
 
       devTools.statisticsOverlay.sampleAndUpdate(16.6);
       renderer.render(scene, camera);
-      requestAnimationFrame(animate);
     }
 
     devTools.statisticsOverlay.bindRenderer(renderer, null, { getTextureSlots: () => 2 });
-    requestAnimationFrame(animate);
+    createFtShowcaseHost({
+      canvas,
+      THREE,
+      renderer,
+      scene,
+      camera,
+      cameraMode: 'native',
+      pickingMode: 'disabled',
+      showSelectionHud: false,
+      maxDpr: 1.5,
+      onResize: ({ width, height }) => {
+        vw = Math.max(320, Math.trunc(width));
+        vh = Math.max(240, Math.trunc(height));
+      },
+      onFrame: () => {
+        animate();
+      },
+    });
   </script>
 </body>
 </html>

@@ -280,7 +280,7 @@
       HFF_CELL_WALKABLE_DEFAULT,
       createHierarchicalFlowField,
     } from '../ai/index.js';
-    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
+    import { createFtShowcaseHost } from './common/FtShowcaseHost.js';
 
     function createRng(seed) {
       let s = seed >>> 0;
@@ -498,6 +498,8 @@
     let userControlledCam = false;
     let customCamEye = { x: -55, y: 12, z: 0 };
     let customCamTarget = { x: 165, y: 8, z: 26 };
+    let selectedMapItem = null;
+    let host = null;
 
     function getPresetCameraConfig() {
       const ox = originShiftTotal.x;
@@ -530,7 +532,8 @@
       document.getElementById('btnCamOutOpen').classList.toggle('active', preset === 'out_open');
       document.getElementById('btnCamBunker').classList.toggle('active', preset === 'bunker');
       const cfg = getPresetCameraConfig();
-      camBinder?.lookAt([cfg.eye.x, cfg.eye.y, cfg.eye.z], [cfg.target.x, cfg.target.y, cfg.target.z]);
+      host?.clearSelection?.();
+      host?.camBinder?.lookAt([cfg.eye.x, cfg.eye.y, cfg.eye.z], [cfg.target.x, cfg.target.y, cfg.target.z]);
     }
 
     function toggleNorthGate() {
@@ -570,9 +573,9 @@
       }
       hffTarget.x += dx;
       hffTarget.z += dz;
-      if (userControlledCam && camBinder) {
-        const st = camBinder.getState();
-        camBinder.lookAt([st.position[0] + dx, st.position[1], st.position[2] + dz], [st.orbitPivot[0] + dx, st.orbitPivot[1], st.orbitPivot[2] + dz]);
+      if (userControlledCam && host?.camBinder) {
+        const st = host.camBinder.getState();
+        host.camBinder.lookAt([st.position[0] + dx, st.position[1], st.position[2] + dz], [st.orbitPivot[0] + dx, st.orbitPivot[1], st.orbitPivot[2] + dz]);
       }
 
       const hitAfter = spatial.raycastPick(
@@ -604,17 +607,6 @@
     const hffCanvas = document.getElementById('hffCanvas');
     const sCtx = spatialCanvas.getContext('2d');
     const hCtx = hffCanvas.getContext('2d');
-    var camBinder = bindFtShowcaseCamera({
-      domElement: spatialCanvas,
-      eye: [-55, 12, 0],
-      target: [165, 8, 26],
-      moveSpeed: 85,
-      onApplyPose: (p) => {
-        customCamEye = { x: p.position[0], y: p.position[1], z: p.position[2] };
-        customCamTarget = { x: p.target[0], y: p.target[1], z: p.target[2] };
-      },
-      onUserInteract: () => { userControlledCam = true; },
-    });
 
     hffCanvas.addEventListener('click', (ev) => {
       const rect = hffCanvas.getBoundingClientRect();
@@ -630,7 +622,7 @@
     });
 
     function resizeCanvases() {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = host ? host.getDpr() : Math.min(window.devicePixelRatio || 1, 1.5);
       for (const c of [spatialCanvas, hffCanvas]) {
         const r = c.parentElement.getBoundingClientRect();
         const w = Math.max(100, Math.floor(r.width * dpr));
@@ -644,13 +636,13 @@
 
     function stepSimulation(dt = 1 / 60) {
       if (userControlledCam) {
-        camBinder.update(dt);
+        host?.camBinder?.update(dt);
       } else {
         if (cameraPreset === 'out_closed') {
           camYaw = Math.sin(performance.now() * 0.00045) * 0.55;
         }
         const cfg = getPresetCameraConfig();
-        camBinder.lookAt([cfg.eye.x, cfg.eye.y, cfg.eye.z], [cfg.target.x, cfg.target.y, cfg.target.z], false);
+        host?.camBinder?.lookAt([cfg.eye.x, cfg.eye.y, cfg.eye.z], [cfg.target.x, cfg.target.y, cfg.target.z], false);
       }
 
       // 1. 1,000 动态体移动更新计时
@@ -798,6 +790,15 @@
 
       sCtx.fillStyle = '#ffffff';
       sCtx.beginPath(); sCtx.arc(camSx, camSy, 4.5, 0, Math.PI * 2); sCtx.fill();
+
+      if (selectedMapItem && Array.isArray(selectedMapItem.position)) {
+        const selSx = toSx(selectedMapItem.position[0]);
+        const selSy = toSy(selectedMapItem.position[2]);
+        const radPx = Math.max(8, (Number(selectedMapItem.radius) || 12) * scale);
+        sCtx.strokeStyle = '#fde047';
+        sCtx.lineWidth = 2.2;
+        sCtx.strokeRect(selSx - radPx, selSy - radPx, radPx * 2, radPx * 2);
+      }
     }
 
     function renderHffCanvas() {
@@ -932,15 +933,6 @@
       document.getElementById('statShiftErr').textContent = `${lastShiftError.toFixed(6)} m`;
     }
 
-    function frame() {
-      resizeCanvases();
-      stepSimulation(1 / 60);
-      renderSpatialCanvas();
-      renderHffCanvas();
-      updateHud();
-      requestAnimationFrame(frame);
-    }
-
     // 暴露自动化测试与目检探针
     window.__phaseADemo = {
       setCameraPreset(p) {
@@ -1001,7 +993,78 @@
 
     resizeCanvases();
     for (let i = 0; i < 40; i += 1) stepSimulation(1 / 60);
-    requestAnimationFrame(frame);
+
+    host = createFtShowcaseHost({
+      canvas: spatialCanvas,
+      maxDpr: 1.5,
+      loopMode: 'channel_uncapped',
+      autoUpdateCamera: false,
+      controlBarBottomPx: 42,
+      selectionHudBottomPx: 86,
+      cameraOptions: {
+        eye: [-55, 12, 0],
+        target: [165, 8, 26],
+        moveSpeed: 85,
+        getCameraBasis: () => null,
+        onApplyPose: (p) => {
+          customCamEye = { x: p.position[0], y: p.position[1], z: p.position[2] };
+          customCamTarget = { x: p.target[0], y: p.target[1], z: p.target[2] };
+        },
+        onUserInteract: () => { userControlledCam = true; },
+      },
+      pickProvider: ({ clientX, clientY }) => {
+        const rect = spatialCanvas.getBoundingClientRect();
+        const dpr = spatialCanvas.width / Math.max(1, rect.width);
+        const px = (clientX - rect.left) * dpr;
+        const py = (clientY - rect.top) * dpr;
+        const pad = 24, span = 1000;
+        const scale = Math.min(spatialCanvas.width - pad * 2, spatialCanvas.height - pad * 2) / span;
+        const ox = originShiftTotal.x, oz = originShiftTotal.z;
+        const wx = ox + (px - spatialCanvas.width * 0.5) / Math.max(1e-4, scale);
+        const wz = oz + (py - spatialCanvas.height * 0.5) / Math.max(1e-4, scale);
+        const relX = wx - ox, relZ = wz - oz;
+        if (relX >= 40 && relX <= 115 && relZ >= -35 && relZ <= 35) {
+          return { id: 'zone_b01', name: 'B01 室内建筑区 (Portal 门洞剔除)', kind: 'ZONE_INTERIOR', track: 'Zone & Portal Graph', position: [ox + 77.5, 8, oz], radius: 38, material: 'door_b01 门洞视锥裁剪' };
+        }
+        if (relX >= -200 && relX <= -110 && relZ >= -160 && relZ <= -80) {
+          return { id: 'zone_bunker', name: '地下掩体区 (occludesExterior=true)', kind: 'ZONE_UNDERGROUND', track: 'Zone & Portal Graph', position: [ox - 155, -9, oz - 120], radius: 45, material: '进入自动关停室外地表渲染' };
+        }
+        let bestDyn = -1, bestDynDist = 26;
+        for (let i = 0; i < dynCount; i += 1) {
+          const d = Math.hypot(dynX[i] - wx, dynZ[i] - wz);
+          if (d < bestDynDist) { bestDynDist = d; bestDyn = i; }
+        }
+        if (bestDyn >= 0) {
+          const tier = dynTier[bestDyn];
+          const tierLabel = tier === 2 ? 'Large (64m格)' : tier === 1 ? 'Medium (16m格)' : 'Small (4m格)';
+          return { id: `dyn_${bestDyn}`, name: `动态空间实体 #${bestDyn} (${tierLabel})`, kind: 'Dynamic Entity', track: 'MultiScaleSpatialGrid', position: [dynX[bestDyn], 1.5, dynZ[bestDyn]], radius: tier === 2 ? 22 : tier === 1 ? 8 : 6, distance: bestDynDist };
+        }
+        let bestSt = -1, bestStDist = 28;
+        for (let i = 0; i < staticItems.length; i += 1) {
+          const it = staticItems[i];
+          const cx = ox + (it.minX + it.maxX) * 0.5, cz = oz + (it.minZ + it.maxZ) * 0.5;
+          const d = Math.hypot(cx - wx, cz - wz);
+          if (d < bestStDist) { bestStDist = d; bestSt = i; }
+        }
+        if (bestSt >= 0) {
+          const it = staticItems[bestSt];
+          return { id: it.id, name: `32B Flat BVH 静态建筑 #${bestSt}`, kind: 'Static BVH Leaf', track: bvhVisibleSet[bestSt] ? 'StaticFlatBvh (当前视锥可见)' : 'StaticFlatBvh (当前已剪枝)', position: [ox + (it.minX + it.maxX) * 0.5, it.maxY * 0.5, oz + (it.minZ + it.maxZ) * 0.5], radius: 12, distance: bestStDist };
+        }
+        return null;
+      },
+      onSelectionChange: (sel) => {
+        selectedMapItem = sel;
+        if (sel) userControlledCam = true;
+        renderSpatialCanvas();
+      },
+      onFrame: (dt) => {
+        resizeCanvases();
+        stepSimulation(Math.min(0.05, Math.max(0.001, dt)));
+        renderSpatialCanvas();
+        renderHffCanvas();
+        updateHud();
+      },
+    });
   </script>
 </body>
 </html>

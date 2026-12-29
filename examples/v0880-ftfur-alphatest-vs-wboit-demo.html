@@ -24,7 +24,7 @@
     .row label { font-size: 11.2px; color: #cbd5e1; }
     .row span { font-family: ui-monospace, Consolas, monospace; font-size: 11px; text-align: right; color: #fde68a; }
     select { border-radius: 6px; padding: 4px 8px; background: #0f172a; color: #f8fafc; border: 1px solid rgba(148, 163, 184, 0.35); font-size: 11.2px; }
-    .labels { position: fixed; left: 0; right: 0; bottom: 18px; display: flex; justify-content: center; gap: 36px; pointer-events: none; z-index: 10; }
+    .labels { position: fixed; left: 0; right: 0; bottom: 48px; display: flex; justify-content: center; gap: 36px; pointer-events: none; z-index: 10; }
     .tag { padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; background: rgba(15, 23, 42, 0.84); border: 1px solid rgba(245, 158, 11, 0.45); color: #f8fafc; }
     .stat { margin-top: 8px; padding: 6px 8px; border-radius: 6px; background: rgba(15, 23, 42, 0.82); border: 1px solid rgba(148, 163, 184, 0.22); font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #fde68a; }
   </style>
@@ -50,11 +50,12 @@
     import * as THREE from 'three';
     import { mountShellFurToThree } from '../rendering/foliage/ThreeShellFurMounter.js';
     import { FUR_ALPHA_MODES, FUR_EDGE_MODES } from '../rendering/foliage/ShellFurRenderer.js';
-    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
+    import { createFtShowcaseHost, FT_LOOP_MODES } from './common/FtShowcaseHost.js';
 
+    window.__ftManagesOwnUncappedLoop = true;
     const canvas = document.getElementById('stage');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
 
@@ -63,7 +64,6 @@
     const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 80);
     camera.position.set(0, 1.85, 6.2);
     camera.lookAt(0, 0.95, 0);
-    const camBinder = bindFtShowcaseCamera({ domElement: canvas, camera, target: [0, 0.95, 0], moveSpeed: 10 });
 
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 14), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.88 }));
     floor.rotation.x = -Math.PI / 2;
@@ -105,28 +105,31 @@
       for (const f of activeFurs) f.setEdgeMode(m);
     };
 
-    window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight, false);
+    const furPickables = [
+      { id: 'fur_alphatest', name: '① AlphaTest 硬裁剪毛球', kind: '深度写入 · 1-DC 实例化壳层', track: 'FT_Fur (PowerFur)', position: [-2.35, 1.02, 0], radius: 1.0, material: 'ShellFur AlphaTest', extra: { '壳层档位': 'Ultra 12层', '排序开销': '0 (硬件深度)' } },
+      { id: 'fur_wboit', name: '② WBOIT AlphaBlend 柔毛球', kind: '免排序柔尖混合 · 1-DC', track: 'FT_Fur (PowerFur)', position: [0.0, 1.02, 0], radius: 1.0, material: 'ShellFur WBOIT Blend', extra: { '壳层档位': 'Ultra 12层', '边缘形态': 'softEdgeAlpha' } },
+      { id: 'fur_charlie_low', name: '③ Low 档 CharlieD 退化球', kind: '0 壳百元机保底', track: 'FT_Fur (Low Tier)', position: [2.35, 1.02, 0], radius: 0.92, material: 'CharlieD Rim 0-Shell', extra: { '壳层数': '0 壳 (纯单遍基网)' } },
+    ];
+    const host = createFtShowcaseHost({
+      THREE, renderer, scene, camera,
+      loopMode: FT_LOOP_MODES.CHANNEL_UNCAPPED,
+      maxDpr: 1.5,
+      cameraOptions: { target: [0, 0.95, 0], moveSpeed: 10 },
+      ignorePredicate: () => true,
+      getPickables: () => furPickables,
+      onFrame: (dt, now) => {
+        const wind = [Math.sin(now * 0.0018) * 0.045, 0, Math.cos(now * 0.0013) * 0.032];
+        furAlphaTest.update(dt, { windVector: wind });
+        furWboitBlend.update(dt, { windVector: wind });
+        furLowFallback.update(dt, { windVector: wind });
+        renderer.render(scene, camera);
+      },
     });
-
-    let lastT = performance.now();
-    function tick(now) {
-      const dt = Math.min(0.05, (now - lastT) / 1000);
-      lastT = now;
-      camBinder.update(dt);
-      const wind = [Math.sin(now * 0.0018) * 0.045, 0, Math.cos(now * 0.0013) * 0.032];
-      furAlphaTest.update(dt, { windVector: wind });
-      furWboitBlend.update(dt, { windVector: wind });
-      furLowFallback.update(dt, { windVector: wind });
-      renderer.render(scene, camera);
-      requestAnimationFrame(tick);
-    }
     window.__V0880_FUR__ = {
-      getDiagnostics: () => ({ alphaTest: furAlphaTest.getDiagnostics(), wboitBlend: furWboitBlend.getDiagnostics(), low: furLowFallback.getDiagnostics() }),
+      setThermalPacing: (m) => host.setThermalPacing(m),
+      getThermalPacing: () => host.getThermalPacing(),
+      getDiagnostics: () => ({ alphaTest: furAlphaTest.getDiagnostics(), wboitBlend: furWboitBlend.getDiagnostics(), low: furLowFallback.getDiagnostics(), thermalPacing: host.getThermalPacing() }),
     };
-    requestAnimationFrame(tick);
   </script>
 </body>
 </html>

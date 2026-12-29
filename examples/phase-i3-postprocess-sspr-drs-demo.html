@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
-  <title>Phase I-3 · 后效全家桶 + r170 离屏视口/HiDPI 修复 + IGN 真深度 GTAO + DRS 0.75×（FTEngine v0.11.2.0）</title>
+  <title>Phase I-3 · 后效全家桶 + r170 离屏视口/HiDPI 修复 + IGN 真深度 GTAO + DRS 0.75×（FTEngine v0.11.3.0）</title>
   <style>
     * { box-sizing: border-box; }
     html, body {
@@ -121,14 +121,14 @@
       COLOR_GRADING_LUT_PRESETS,
       TONE_MAP_PRESETS,
     } from '../rendering/post-process/index.js';
-    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
+    import { createFtShowcaseHost } from './common/FtShowcaseHost.js';
 
     const params = new URLSearchParams(window.location.search);
     const assetMode = params.get('mode') === 'no-commercial' ? 'no-commercial' : 'default';
     const requestedBackend = params.get('backend') === 'webgpu' ? 'webgpu' : 'webgl2';
     const initialStage = params.get('stage') === 'dusk' ? 'dusk' : 'morning';
     const initialDrs = Math.min(1.0, Math.max(0.5, Number(params.get('drs')) || 1.0));
-    const requestedDpr = Math.min(2, Math.max(1, Number(params.get('dpr')) || 1));
+    const requestedDpr = Math.min(1.5, Math.max(1, Number(params.get('dpr')) || 1));
     const enableShadows = params.get('shadows') === '1';
     const initialTierParam = (params.get('tier') || 'high').toLowerCase();
     const initialTier = Object.values(QUALITY_TIERS).includes(initialTierParam) ? initialTierParam : QUALITY_TIERS.HIGH;
@@ -142,8 +142,8 @@
     const btnDof = document.getElementById('btnDof');
     const btnSoak = document.getElementById('btnSoak');
 
-    const viewportW = Math.max(64, Math.round(window.innerWidth || 1280));
-    const viewportH = Math.max(64, Math.round(window.innerHeight || 800));
+    let viewportW = Math.max(64, Math.round(window.innerWidth || 1280));
+    let viewportH = Math.max(64, Math.round(window.innerHeight || 800));
 
     const renderer = new THREE.WebGLRenderer({
       canvas,
@@ -166,7 +166,6 @@
     const camera = new THREE.PerspectiveCamera(54, viewportW / viewportH, 0.1, 220);
     camera.position.set(0, 3.6, 12.2);
     camera.lookAt(0, 2.0, -6);
-    const camBinder = bindFtShowcaseCamera({ domElement: canvas, camera, target: [0, 2.0, -6], moveSpeed: 16 });
 
     // 核心并轨管道（一键启用 ThreePostProcessComposer 真 GPU 后效 + SSPR/IBL + FtProfiler v2，关闭默认地形/水体避免与专题地坪重叠）
     const pipeline = createFtWorldRenderPipeline({
@@ -267,6 +266,7 @@
       new THREE.MeshBasicMaterial({ color: 0x9ec5e6, side: THREE.DoubleSide })
     );
     skyBackdrop.position.set(0, 34, -95);
+    skyBackdrop.userData.ftNonPickable = true;
     scene.add(skyBackdrop);
 
     const silhouetteTower = new THREE.Mesh(
@@ -274,6 +274,7 @@
       new THREE.MeshStandardMaterial({ color: 0x263241, roughness: 0.85, metalness: 0.25 })
     );
     silhouetteTower.position.set(0, 17, -86);
+    silhouetteTower.userData.ftShowcaseMeta = { id: 'silhouette_tower', name: '90m 远景废土钢塔剪影', kind: 'Silhouette Tower', track: 'SimpleBloom 高阈值防烧白校验' };
     scene.add(silhouetteTower);
 
     // 地面 + 钢骨村前哨外墙（明亮浅灰墙验证清晨高阈值不烧白）
@@ -283,6 +284,7 @@
     );
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = enableShadows;
+    ground.userData.ftNonPickable = true;
     scene.add(ground);
 
     const brightWall = new THREE.Mesh(
@@ -292,24 +294,29 @@
     brightWall.position.set(4.5, 2.2, -5.5);
     brightWall.castShadow = enableShadows;
     brightWall.receiveShadow = enableShadows;
+    brightWall.userData.ftShowcaseMeta = { id: 'bright_wall', name: '钢骨村前哨浅灰外墙', kind: 'Outpost Wall', track: '清晨高阈值曝光标定 (th=1.19)' };
     scene.add(brightWall);
 
     // 左侧暗室掩体（检验 interiorMinAmbientFloor >= 0.26 进屋不压死黑）
     const bunkerMat = new THREE.MeshStandardMaterial({ color: 0x2a313b, roughness: 0.9, metalness: 0.15 });
     const bunkerBack = new THREE.Mesh(new THREE.BoxGeometry(5.6, 4.0, 0.5), bunkerMat);
     bunkerBack.position.set(-4.8, 2.0, -7.2);
+    bunkerBack.userData.ftShowcaseMeta = { id: 'bunker_back', name: '暗室掩体后墙', kind: 'Interior Bunker', track: 'interiorMinAmbientFloor >= 0.26' };
     scene.add(bunkerBack);
     const bunkerRoof = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.45, 5.2), bunkerMat);
     bunkerRoof.position.set(-4.8, 4.0, -4.8);
+    bunkerRoof.userData.ftShowcaseMeta = { id: 'bunker_roof', name: '暗室掩体顶盖', kind: 'Interior Bunker', track: 'interiorMinAmbientFloor >= 0.26' };
     scene.add(bunkerRoof);
     const bunkerSide = new THREE.Mesh(new THREE.BoxGeometry(0.45, 4.0, 5.2), bunkerMat);
     bunkerSide.position.set(-7.5, 2.0, -4.8);
+    bunkerSide.userData.ftShowcaseMeta = { id: 'bunker_side', name: '暗室掩体侧墙', kind: 'Interior Bunker', track: 'interiorMinAmbientFloor >= 0.26' };
     scene.add(bunkerSide);
     const interiorCrate = new THREE.Mesh(
       new THREE.BoxGeometry(1.4, 1.3, 1.4),
       new THREE.MeshStandardMaterial({ color: 0x5c6878, roughness: 0.75 })
     );
     interiorCrate.position.set(-4.8, 0.65, -4.8);
+    interiorCrate.userData.ftShowcaseMeta = { id: 'interior_crate', name: '暗室掩体物资箱', kind: 'Supply Crate', track: 'IGN 真深度 GTAO 接触阴影' };
     scene.add(interiorCrate);
 
     // 前景反射水洼/镜面地板（WebGL2 静默降级至 Box-Projected IBL 环境反射）
@@ -323,12 +330,14 @@
     const reflPool = new THREE.Mesh(new THREE.PlaneGeometry(11, 6.2), reflPoolMat);
     reflPool.rotation.x = -Math.PI / 2;
     reflPool.position.set(0.2, 0.03, 1.8);
+    reflPool.userData.ftShowcaseMeta = { id: 'refl_pool', name: '前景镜面反射水洼', kind: 'Planar Reflector', track: 'SSPR / Box-Projected IBL' };
     scene.add(reflPool);
 
     // 中景高亮能源柱 + 竖直镜墙（验证 Bloom 光晕与任意法线垂直镜面）
     const emissiveBeaconMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 1.35, 0.45) });
     const centerBeacon = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 2.8, 32), emissiveBeaconMat);
     centerBeacon.position.set(0.2, 1.4, -2.5);
+    centerBeacon.userData.ftShowcaseMeta = { id: 'center_beacon', name: '中景 HDR 发光能源柱', kind: 'Emissive Beacon', track: 'SimpleBloom 光晕源' };
     scene.add(centerBeacon);
 
     const verticalMirror = new THREE.Mesh(
@@ -337,6 +346,7 @@
     );
     verticalMirror.position.set(2.3, 1.7, -1.6);
     verticalMirror.rotation.y = -0.35;
+    verticalMirror.userData.ftShowcaseMeta = { id: 'vertical_mirror', name: '任意法线竖直镜墙', kind: 'Vertical Mirror', track: '高金属度镜面反射' };
     scene.add(verticalMirror);
 
     // 关键硬验收道具：画面最右侧与最底侧 4px 边缘高亮光源条（绑定相机近平面，精确覆盖右边缘与底边缘校验 DRS 0.75× 零黑边零溢光）
@@ -347,6 +357,9 @@
     const bottomEdgeMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), bottomEdgeLightMat);
     rightEdgeMesh.renderOrder = 999;
     bottomEdgeMesh.renderOrder = 999;
+    rightEdgeMesh.userData.ftNonPickable = true;
+    bottomEdgeMesh.userData.ftNonPickable = true;
+    edgeLightGroup.userData.ftNonPickable = true;
     edgeLightGroup.add(rightEdgeMesh);
     edgeLightGroup.add(bottomEdgeMesh);
     camera.add(edgeLightGroup);
@@ -572,18 +585,36 @@
     syncButtons();
     renderOnce();
 
-    let animRunning = true;
-    let lastTickTs = performance.now();
-    function tick(now = performance.now()) {
-      if (!animRunning) return;
-      const dt = Math.min(0.05, Math.max(0.0001, (now - lastTickTs) * 0.001));
-      lastTickTs = now;
-      camBinder.update(dt);
-      centerBeacon.rotation.y += dt * 0.45;
-      renderOnce(dt);
-      requestAnimationFrame(tick);
-    }
-    requestAnimationFrame(tick);
+    createFtShowcaseHost({
+      canvas,
+      THREE,
+      renderer,
+      scene,
+      camera,
+      maxDpr: requestedDpr,
+      autoResizeThree: false,
+      initialResize: false,
+      cameraOptions: {
+        target: [0, 2.0, -6],
+        fovDeg: 54,
+        moveSpeed: 16,
+      },
+      onResize: ({ width, height, dpr }) => {
+        viewportW = width;
+        viewportH = height;
+        renderer.setPixelRatio(dpr);
+        renderer.setSize(width, height, false);
+        camera.aspect = width / Math.max(1, height);
+        camera.updateProjectionMatrix();
+        pipeline.setViewportSize(width, height);
+        alignEdgeBeaconsToViewport();
+      },
+      onFrame: (rawDt) => {
+        const dt = Math.min(0.05, Math.max(0.0001, rawDt));
+        centerBeacon.rotation.y += dt * 0.45;
+        renderOnce(dt);
+      },
+    });
   </script>
 </body>
 </html>

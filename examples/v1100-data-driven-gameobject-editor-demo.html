@@ -111,7 +111,7 @@
     import { createFtEcsSoaMemoryInspectorPanel } from '../editor/FtEcsSoaMemoryInspectorPanel.js';
     import { createFtEngineMcpHandlers } from '../editor/FtEngineMcpHandlers.js';
     import { FT_GOM_MCP_TOOL_NAMES, createFtSceneAgentToolExecutor } from '../mcp/FtSceneAgentTools.js';
-    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
+    import { createFtShowcaseHost } from './common/FtShowcaseHost.js';
     import { createV1100ViewportRuntime } from './gom-workbench/V1100WorkbenchRuntime.js';
 
     const urlParams = new URLSearchParams(location.search);
@@ -282,7 +282,7 @@
     };
     vp = createV1100ViewportRuntime({
       THREE, canvas, viewportWrap: document.getElementById('viewport-wrap'), world, bus, hierarchy,
-      bindCameraFn: bindFtShowcaseCamera,
+      createHostFn: createFtShowcaseHost,
       ecsBadgeEl: document.getElementById('st-ecs'), fpsBadgeEl: document.getElementById('st-fps'), onSyncToolbar: syncGizmoToolbarUi,
     });
 

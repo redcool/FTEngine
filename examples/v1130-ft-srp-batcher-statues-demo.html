@@ -134,10 +134,10 @@
 
   <script type="module">
     import * as THREE from 'three';
-    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
+    import { createFtShowcaseHost } from './common/FtShowcaseHost.js';
     import { bootSrpStatuesDemo } from './srp-statues/SrpStatuesDemoRuntime.js';
 
-    await bootSrpStatuesDemo({ THREE, bindFtShowcaseCamera });
+    await bootSrpStatuesDemo({ THREE, createFtShowcaseHost });
   </script>
 </body>
 </html>

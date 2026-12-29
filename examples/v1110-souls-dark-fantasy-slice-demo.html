@@ -45,6 +45,7 @@
     import { assembleSoulsDarkSliceScene } from './souls-dark-slice/SoulsSceneAssembler.js';
     import { createSoulsVfxAndAudioDriver } from './souls-dark-slice/SoulsVfxAndAudioDriver.js';
     import { createSoulsMinimalHud } from './souls-dark-slice/SoulsMinimalHud.js';
+    import { createFtShowcaseHost } from './common/FtShowcaseHost.js';
 
     const params = new URLSearchParams(window.location.search);
     const forceNoCommercial = params.get('noCommercial') === '1' || params.get('mode') === 'no-commercial';
@@ -52,7 +53,7 @@
 
     const canvas = document.getElementById('souls-canvas');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -321,13 +322,6 @@
       });
     }
 
-    window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight, false);
-      composer.setSize(window.innerWidth, window.innerHeight);
-    });
-
     // 暴露完整自动化控制与只读遥测接口供 Wave 3 FTEngineQA (T-20261229-003) 红军压测与 4 连拍
     window.__FT_SOULS_SLICE_API__ = {
       ready: true,
@@ -438,21 +432,38 @@
     executeSingleFrame(1 / 60);
     executeSingleFrame(1 / 60);
 
-    let prevNow = performance.now();
-    function rafLoop(now) {
-      const rawDt = Math.min(0.05, Math.max(0.001, (now - prevNow) * 0.001));
-      prevNow = now;
-      fpsAccum += rawDt;
-      fpsFrames += 1;
-      if (fpsAccum >= 0.5) {
-        displayFps = fpsFrames / fpsAccum;
-        fpsAccum = 0;
-        fpsFrames = 0;
-      }
-      executeSingleFrame(rawDt);
-      requestAnimationFrame(rafLoop);
-    }
-    requestAnimationFrame(rafLoop);
+    createFtShowcaseHost({
+      canvas,
+      THREE,
+      renderer,
+      scene,
+      camera,
+      cameraMode: 'native',
+      pickingMode: 'disabled',
+      showSelectionHud: false,
+      controlBarBottomPx: 6,
+      maxDpr: 1.5,
+      autoResizeThree: false,
+      initialResize: false,
+      onResize: ({ width, height, dpr }) => {
+        camera.aspect = width / Math.max(1, height);
+        camera.updateProjectionMatrix();
+        renderer.setPixelRatio(dpr);
+        renderer.setSize(width, height, false);
+        composer.setSize(width, height);
+      },
+      onFrame: (dt) => {
+        const rawDt = Math.min(0.05, Math.max(0.001, dt));
+        fpsAccum += rawDt;
+        fpsFrames += 1;
+        if (fpsAccum >= 0.5) {
+          displayFps = fpsFrames / fpsAccum;
+          fpsAccum = 0;
+          fpsFrames = 0;
+        }
+        executeSingleFrame(rawDt);
+      },
+    });
   </script>
 </body>
 </html>

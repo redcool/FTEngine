@@ -193,7 +193,7 @@
     } from '../editor/index.js';
     // 按需显式加载 Plugins/rapier3d（FTEngine/index.js 与 physics/index.js 严禁静态导入）
     import { createRapier3dPlugin } from '../Plugins/rapier3d/index.js';
-    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
+    import { createFtShowcaseHost } from './common/FtShowcaseHost.js';
 
     // =========================================================================
     // 0. 轻量矩阵工具与 WebGL2 着色器
@@ -530,13 +530,7 @@
     };
     let camEye = [...SHOT_CAM_POSES.ragdoll.eye];
     let camTarget = [...SHOT_CAM_POSES.ragdoll.target];
-    const camBinder = bindFtShowcaseCamera({
-      domElement: canvas,
-      eye: camEye,
-      target: camTarget,
-      moveSpeed: 10,
-      onApplyPose: (p) => { camEye = p.position; camTarget = p.target; },
-    });
+    let host = null;
 
     function stepSimulation(dt = 1 / 60) {
       simClock += dt;
@@ -573,7 +567,7 @@
     }
 
     function renderFrame() {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = host ? host.getDpr() : Math.min(window.devicePixelRatio || 1, 1.5);
       const w = Math.max(2, Math.floor(canvas.clientWidth * dpr));
       const h = Math.max(2, Math.floor(canvas.clientHeight * dpr));
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
@@ -750,7 +744,10 @@
     function setShot(shot) {
       activeShot = shot;
       const pose = SHOT_CAM_POSES[shot] || SHOT_CAM_POSES.ragdoll;
-      camBinder.lookAt(pose.eye, pose.target);
+      camEye = [...pose.eye];
+      camTarget = [...pose.target];
+      host?.clearSelection?.();
+      host?.camBinder?.lookAt(pose.eye, pose.target);
       document.querySelectorAll('.tabs .btn').forEach((b) => b.classList.toggle('active', b.dataset.shot === shot));
       if (shot === 'ragdoll') {
         rdAnimated.resetToAnimatedPose([-1.85, 0, 0]);
@@ -792,13 +789,74 @@
     };
 
     setShot('ragdoll');
-    function loop() {
-      camBinder.update(1 / 60);
-      stepSimulation(1 / 60);
-      renderFrame();
-      requestAnimationFrame(loop);
+    const H3_FOV_DEG = (0.75 * 180) / Math.PI;
+    function ragdollBounds(rd, id, label) {
+      const c = rd.packedCapsules;
+      let minX = 1e9, minY = 1e9, minZ = 1e9, maxX = -1e9, maxY = -1e9, maxZ = -1e9;
+      for (let i = 0; i < STANDARD_13_BONE_TOPOLOGY.length; i += 1) {
+        const bx = c[i * 4], by = c[i * 4 + 1], bz = c[i * 4 + 2], r = Math.max(0.12, c[i * 4 + 3]);
+        if (bx - r < minX) minX = bx - r; if (bx + r > maxX) maxX = bx + r;
+        if (by - r < minY) minY = by - r; if (by + r > maxY) maxY = by + r;
+        if (bz - r < minZ) minZ = bz - r; if (bz + r > maxZ) maxZ = bz + r;
+      }
+      return {
+        id, name: label, kind: '13-Bone Ragdoll', track: `RagdollController (${rd.state})`,
+        position: [0.5 * (minX + maxX), 0.5 * (minY + maxY), 0.5 * (minZ + maxZ)],
+        bounds: { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] },
+        material: rd.state === RAGDOLL_STATES.SLEEPING_BAKED ? '休眠烘焙 (0求解开销)' : 'ConeTwist + Hinge',
+      };
     }
-    requestAnimationFrame(loop);
+    host = createFtShowcaseHost({
+      canvas,
+      fovDeg: H3_FOV_DEG,
+      maxDpr: 1.5,
+      loopMode: 'channel_uncapped',
+      controlBarBottomPx: 92,
+      selectionHudBottomPx: 136,
+      cameraOptions: {
+        eye: camEye,
+        target: camTarget,
+        fovDeg: H3_FOV_DEG,
+        moveSpeed: 10,
+        onApplyPose: (p) => { camEye = p.position; camTarget = p.target; },
+      },
+      getPickables: () => {
+        if (activeShot === 'ragdoll') {
+          return [
+            ragdollBounds(rdAnimated, 'rd_anim', '左：13骨站立布娃娃 (ANIMATED)'),
+            ragdollBounds(rdActive, 'rd_active', `中：13骨受击布娃娃 (${rdActive.state})`),
+            ragdollBounds(rdSleeping, 'rd_sleep', '右：13骨休眠烘焙布娃娃 (SLEEPING_BAKED)'),
+          ];
+        }
+        if (activeShot === 'trigger_joint') {
+          const actorX = -1.75 + Math.sin(simClock * 1.4) * 1.1;
+          const leaf = joints.getBody('door_leaf');
+          const signBoard = joints.getBody('sign_board');
+          const weld = joints.getJoint('weld_sign');
+          const items = [
+            { id: 'trig_alpha', name: 'checkpoint_alpha 盒触发器', kind: 'TriggerVolume (BOX)', track: 'TriggerManager', position: [-1.75, 0.85, 0.0], bounds: { min: [-2.7, 0.0, -0.95], max: [-0.8, 1.7, 0.95] }, material: 'onEnter / onExit 监测' },
+            { id: 'scout_01', name: 'scout_01 巡逻探测球', kind: 'Trigger Actor', track: 'TriggerManager', position: [actorX, 0.65, 0.0], radius: 0.32, material: '动态进出触发器' },
+            { id: 'hinge_door', name: 'iron_gate_hinge 电机铰链门', kind: 'HingeJoint Body', track: 'JointSystem', position: leaf ? [leaf.position[0] * 0.5, 0.9, leaf.position[2] * 0.5] : [0.5, 0.9, 0], radius: 0.85, material: 'Motor + Angle Limit' },
+          ];
+          if (signBoard) {
+            items.push({ id: 'weld_sign', name: `weld_sign 可断裂吊牌 (${weld?.broken ? '已断裂' : '完整'})`, kind: 'FixedJoint Body', track: 'JointSystem (breakForce=35)', position: [...signBoard.position], bounds: { min: [signBoard.position[0] - 0.38, signBoard.position[1] - 0.2, signBoard.position[2] - 0.12], max: [signBoard.position[0] + 0.38, signBoard.position[1] + 0.2, signBoard.position[2] + 0.12] } });
+          }
+          for (const b of sleepers.listBodies()) {
+            items.push({ id: b.id, name: `${b.id} 休眠刚体堆叠箱`, kind: 'SleepingBody', track: `SleepingBodyManager (${b.sleeping ? 'SLEEPING' : 'AWAKE'})`, position: [...b.position], bounds: { min: [b.position[0] - 0.32, b.position[1] - 0.32, b.position[2] - 0.32], max: [b.position[0] + 0.32, b.position[1] + 0.32, b.position[2] + 0.32] } });
+          }
+          return items;
+        }
+        return [
+          { id: 'dbg_wall', name: '静态碰撞墙体 AABB', kind: 'StaticCollider', track: 'PhysicsDebugOverlay', position: [-3.05, 1.2, -0.5], bounds: { min: [-3.4, 0.12, -2.2], max: [-2.7, 2.3, 1.2] } },
+          { id: 'dbg_blast', name: 'dbg_blast 径向爆炸力场球', kind: 'Radial ForceField', track: 'ForceFieldSystem', position: [1.65, 1.05, 0.3], radius: 1.65 },
+          { id: 'dbg_arm', name: '弹簧臂防穿墙探针轨迹', kind: 'SpringArm SphereCast', track: 'PhysicsDebugOverlay', position: [0.0, 1.75, 1.55], radius: 0.9 },
+        ];
+      },
+      onFrame: (dt) => {
+        stepSimulation(Math.min(0.05, Math.max(0.001, dt)));
+        renderFrame();
+      },
+    });
   </script>
 </body>
 </html>

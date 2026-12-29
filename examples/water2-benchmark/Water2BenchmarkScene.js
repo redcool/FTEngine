@@ -150,6 +150,8 @@ export function buildWater2BenchmarkEnvironment(THREE, scene, sunDir) {
     { scale: 0.20, clipUniform: cutawayClipUniform }
   );
   const seabedMesh = new THREE.Mesh(bedGeo, seabedMat);
+  seabedMesh.name = '孔雀青浅海床与斜坡岩壁';
+  seabedMesh.userData.ftShowcaseMeta = { name: '孔雀青浅海床与斜坡岩壁', track: 'FTWater 2.0', kind: '三平面海床地形', material: 'Triplanar Granite' };
   scene.add(seabedMesh);
 
   const rockMat = attachWorldTriplanarRockShader(
@@ -193,16 +195,24 @@ export function buildWater2BenchmarkEnvironment(THREE, scene, sunDir) {
   scene.add(cutawayRockGroup);
 
   // 左中景浅浸水椭圆礁石丘（顶面浸于水面下 ~20cm，透出深灰礁体纹理并激起 Windwaker 蕾丝水沫，1:1 对标标杆图 2 & 3！）
-  addSculptedRock(-4.8, -0.66, 3.6, 2.35, 0.45, 1.82, 7.4, rockMat);
+  const shoalRock = addSculptedRock(-4.8, -0.66, 3.6, 2.35, 0.45, 1.82, 7.4, rockMat);
+  shoalRock.name = '浅浸水蕾丝水沫暗礁丘';
+  shoalRock.userData.ftShowcaseMeta = { name: '浅浸水蕾丝水沫暗礁丘', track: 'FTWater 2.0', kind: '波沫交互礁石', material: 'Triplanar Granite' };
 
   // 中央半浸水卵石围栏方台（底板浸于水面下 ~20cm，蕾丝水沫自然漫入台心）
   const islandGroup = new THREE.Group();
   const baseSlab = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.85, 6.8), slabMat);
+  baseSlab.name = '水下石堰方台底板';
+  baseSlab.userData.ftShowcaseMeta = { name: '水下石堰方台底板', track: 'FTWater 2.0', kind: '半浸水石台基座', material: 'Triplanar Slate' };
   baseSlab.position.set(0, -0.64, 0);
   islandGroup.add(baseSlab);
+  let rockIdx = 0;
   for (const t of [-2.55, -1.28, 0.0, 1.28, 2.55]) {
     for (const [bx, bz] of [[t, -2.65], [t, 2.65], [-2.65, t], [2.65, t]]) {
+      rockIdx += 1;
       const b = new THREE.Mesh(new THREE.IcosahedronGeometry(0.66, 3), rockMat);
+      b.name = `半浸水卵石围堰 #${rockIdx}`;
+      b.userData.ftShowcaseMeta = { name: `半浸水卵石围堰 #${rockIdx}`, track: 'FTWater 2.0', kind: '岸线波沫卵石', material: 'Triplanar Granite' };
       b.scale.set(1.06, 0.76, 1.06);
       b.position.set(bx, 0.16, bz);
       islandGroup.add(b);

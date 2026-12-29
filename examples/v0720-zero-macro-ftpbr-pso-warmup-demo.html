@@ -78,11 +78,12 @@
     import { createPsoPrewarmRegistry } from '../rendering/pipeline/PsoPrewarmRegistry.js';
     import { createShaderWarmupManager } from '../rendering/pipeline/ShaderWarmupManager.js';
     import { createDiurnalAndInteriorShController, writeShCoeffsToVec3Array16 } from '../rendering/sky/ShThreeBridgeAndPresets.js';
-    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
+    import { createFtShowcaseHost, FT_LOOP_MODES } from './common/FtShowcaseHost.js';
 
+    window.__ftManagesOwnUncappedLoop = true;
     const canvas = document.getElementById('stage');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
@@ -100,7 +101,7 @@
     writeShCoeffsToVec3Array16(shPreset.sh16, sharedSh.uFtShCoeffs.value);
 
     const managedMaterials = [];
-    function addZeroMacroMesh(geo, opts, pos) {
+    function addZeroMacroMesh(geo, opts, pos, meta = null) {
       const wrap = createStandaloneFtPbrMaterial({
         THREE,
         sharedAmbientShUniforms: sharedSh,
@@ -110,6 +111,7 @@
       });
       const mesh = new THREE.Mesh(geo, wrap.material);
       mesh.position.set(pos[0], pos[1], pos[2]);
+      if (meta) mesh.userData.ftShowcaseMeta = meta;
       scene.add(mesh);
       managedMaterials.push(wrap);
       return { mesh, wrap };
@@ -126,15 +128,17 @@
     // 5 颗粗糙度/金属度梯度球体 + 两侧建筑柱
     const colors = [0xd4a373, 0x94a3b8, 0xc87d55, 0x7dd3fc, 0xe2e8f0];
     for (let i = 0; i < 5; i += 1) {
+      const r = 0.15 + i * 0.18, m = i % 2 === 0 ? 0.82 : 0.12;
       addZeroMacroMesh(
         new THREE.SphereGeometry(1.15, 28, 20),
-        { color: colors[i], roughness: 0.15 + i * 0.18, metalness: i % 2 === 0 ? 0.82 : 0.12 },
-        [(i - 2) * 3.1, 1.35, 1.5]
+        { color: colors[i], roughness: r, metalness: m },
+        [(i - 2) * 3.1, 1.35, 1.5],
+        { name: `零宏 FT_PBR 梯度球 #${i + 1}`, kind: 'Three宏=0 独立PBR', track: 'PSO 预热台', material: 'ft_pbr_zero_macro', extra: { '粗糙度': r.toFixed(2), '金属度': m.toFixed(2) } }
       );
     }
-    addZeroMacroMesh(new THREE.BoxGeometry(3.2, 6.4, 3.2), { color: 0xb7a99a, roughness: 0.72, metalness: 0.08 }, [-7.5, 3.2, -4.5]);
-    addZeroMacroMesh(new THREE.BoxGeometry(3.6, 7.6, 3.6), { color: 0x8d99ae, roughness: 0.58, metalness: 0.28 }, [7.5, 3.8, -4.5]);
-    addZeroMacroMesh(new THREE.BoxGeometry(4.4, 4.8, 2.8), { color: 0xa68a64, roughness: 0.65, metalness: 0.15 }, [0, 2.4, -6.5]);
+    addZeroMacroMesh(new THREE.BoxGeometry(3.2, 6.4, 3.2), { color: 0xb7a99a, roughness: 0.72, metalness: 0.08 }, [-7.5, 3.2, -4.5], { name: '西侧混凝土方柱', kind: '静态 0-Macro Mesh', track: 'PSO 预热台', material: 'ft_pbr_zero_macro' });
+    addZeroMacroMesh(new THREE.BoxGeometry(3.6, 7.6, 3.6), { color: 0x8d99ae, roughness: 0.58, metalness: 0.28 }, [7.5, 3.8, -4.5], { name: '东侧钢混方柱', kind: '静态 0-Macro Mesh', track: 'PSO 预热台', material: 'ft_pbr_zero_macro' });
+    addZeroMacroMesh(new THREE.BoxGeometry(4.4, 4.8, 2.8), { color: 0xa68a64, roughness: 0.65, metalness: 0.15 }, [0, 2.4, -6.5], { name: '北侧砂岩纪念碑', kind: '静态 0-Macro Mesh', track: 'PSO 预热台', material: 'ft_pbr_zero_macro' });
 
     // 1. PSO 全链路预热（原型注册表 + compileAsync + 32x32 HDR 离屏微绘制）
     const psoRegistry = createPsoPrewarmRegistry();
@@ -181,7 +185,8 @@
       addZeroMacroMesh(
         new THREE.ConeGeometry(0.95, 2.4, 14),
         { color: 0xf97316, roughness: 0.35, metalness: 0.45, doubleSided: true },
-        [x, 1.2, z]
+        [x, 1.2, z],
+        { name: `动态晚生锥体 #${idx + 1}`, kind: '运行期动态加载 0重编', track: 'PSO 预热台', material: 'ft_pbr_zero_macro', extra: { 'PSO ΔProg': '0 (命中预热池)' } }
       );
       applyEnvToAll();
     }
@@ -207,35 +212,38 @@
     }
 
     let t = 0;
-    let lastTs = performance.now();
     let userCamActive = false;
-    const camBinder = bindFtShowcaseCamera({
-      domElement: canvas,
-      camera,
-      target: [0, 2.2, -1.0],
-      moveSpeed: 14,
-      onUserInteract: () => { userCamActive = true; },
+    updateHud();
+    const host = createFtShowcaseHost({
+      THREE, renderer, scene, camera,
+      loopMode: FT_LOOP_MODES.CHANNEL_UNCAPPED,
+      maxDpr: 1.5,
+      autoUpdateCamera: false,
+      cameraOptions: {
+        target: [0, 2.2, -1.0], moveSpeed: 14,
+        onUserInteract: () => { userCamActive = true; },
+      },
+      ignorePredicate: (obj) => obj === ground.mesh,
+      onFrame: (dt) => {
+        t += dt;
+        if (!userCamActive) {
+          camera.position.x = Math.sin(t * 0.25) * 4.5;
+          camera.lookAt(0, 2.2, -1.0);
+        } else {
+          host.camBinder.update(dt);
+        }
+        for (let i = 0; i < managedMaterials.length; i += 1) {
+          managedMaterials[i].syncCameraPosition(camera);
+        }
+        renderer.render(scene, camera);
+        updateHud();
+      },
     });
-    function tick(ts) {
-      const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
-      lastTs = ts;
-      t += dt;
-      if (!userCamActive) {
-        camera.position.x = Math.sin(t * 0.25) * 4.5;
-        camera.lookAt(0, 2.2, -1.0);
-      } else {
-        camBinder.update(dt);
-      }
-      for (let i = 0; i < managedMaterials.length; i += 1) {
-        managedMaterials[i].syncCameraPosition(camera);
-      }
-      renderer.render(scene, camera);
-      updateHud();
-      requestAnimationFrame(tick);
-    }
 
     window.__v0720Demo = {
       warmRes,
+      setThermalPacing: (m) => host.setThermalPacing(m),
+      getThermalPacing: () => host.getThermalPacing(),
       toggleAllDynamic: () => {
         localLightsOn = true;
         fogOn = true;
@@ -249,15 +257,6 @@
       },
       getStability: () => warmupMgr.checkProgramStability('query'),
     };
-
-    window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight, false);
-    });
-
-    updateHud();
-    requestAnimationFrame(tick);
   </script>
 </body>
 </html>

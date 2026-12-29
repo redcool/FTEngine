@@ -134,8 +134,7 @@
       createWebGl2CdlodTerrain,
       createWebGl2VdmNatureInstancer,
     } from '../rendering/terrain/ThreeCdlodTerrainAndVdmRenderer.js';
-    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
-    import { createFtUncappedFrameLoop, FT_LOOP_MODES, FT_THERMAL_PACING_MODES } from '../foundation/render-pipeline/index.js';
+    import { createFtShowcaseHost, FT_LOOP_MODES, FT_THERMAL_PACING_MODES } from './common/FtShowcaseHost.js';
     import { runPsoMicroDrawWarmup, createProgramRecompileGuard } from '../rendering/pipeline/PsoPrewarmRegistry.js';
 
     const $ = (id) => document.getElementById(id);
@@ -410,7 +409,9 @@
       extreme:  { vdmCount: 28000, atCount: 4000, vfxCount: 10000, staticProps: 600 },
     };
 
-    let vdmInstancer = null;
+    let vdmInstancer = null, curVdmList = [], curStaticSpecs = [];
+    const VDM_NAMES = ['风蚀蘑菇巨岩', '玄武岩六棱柱', '高地层理奇石', '荒原砾石簇', '风化赤岩', '阔叶古树', '高地松柏', '灌木丛'];
+    const STATIC_NAMES = ['军需补给箱', '哨站警戒塔柱', '混凝土防爆掩体'];
     let atMesh = null, atKernel = null, atPosYawBuf = null, atMetaBuf = null, atSrcPosYaw = null, atSrcMeta = null, atPosYawAttr = null, atMetaAttr = null;
     let vfxMesh = null;
     let staticGroup = null, staticMerger = null, staticChunkMeshes = new Map();
@@ -442,6 +443,8 @@
 
       // A. VDM 1-DC 细节自然物（岩石/柱石/树冠/灌木，贴地分布）
       const vdmList = new Array(cfg.vdmCount);
+      curVdmList = vdmList;
+      curStaticSpecs = [];
       for (let i = 0; i < cfg.vdmCount; i += 1) {
         const ang = rand() * Math.PI * 2;
         const rad = 18 + Math.pow(rand(), 0.72) * 580;
@@ -530,13 +533,15 @@
         const gz = Math.floor(i / 20) * 14 - 110 + (rand() - 0.5) * 4;
         const gy = terrain.sampleHeight(gx, gz);
         const pg = protoGeos[i % protoGeos.length];
+        const sy = gy + (i % 3 === 1 ? 2.8 : 0.9), sc = 0.85 + rand() * 0.55;
+        curStaticSpecs.push({ idx: i, kindIdx: i % 3, x: gx, y: sy, z: gz, scale: sc });
         staticMerger.addStaticMesh({
           positions: pg.attributes.position.array,
           normals: pg.attributes.normal.array,
           uvs: pg.attributes.uv.array,
           indices: pg.index.array,
-          x: gx, y: gy + (i % 3 === 1 ? 2.8 : 0.9), z: gz,
-          scale: 0.85 + rand() * 0.55, rotY: rand() * Math.PI * 2,
+          x: gx, y: sy, z: gz,
+          scale: sc, rotY: rand() * Math.PI * 2,
           materialKey: 'outpost',
         });
       }
@@ -560,78 +565,97 @@
       recompileGuard.snapshotBaseline();
     }
 
-    const camBinder = bindFtShowcaseCamera({
-      domElement: canvas, windowObj: window, camera, moveSpeed: 48, lookSensitivity: 0.0038, autoOrbit,
-      onUserInteract: () => { autoOrbit = false; $('btn-orbit').textContent = '恢复巡航'; },
-    });
-    const flyCam = camBinder.flyCam;
-    const setCam = (name) => {
-      const h0 = terrain.sampleHeight(0, -20);
-      const map = {
-        valley:  { target: [0, h0 + 8, -24],  dist: 76, yaw: 0.18, pitch: 0.32 },
-        crowd:   { target: [0, h0 + 6, -16],  dist: 26, yaw: 0.12, pitch: 0.28 },
-        outpost: { target: [0, terrain.sampleHeight(0, -60) + 6, -60], dist: 58, yaw: -0.25, pitch: 0.30 },
-      };
-      const p = map[name] || map.valley;
-      camBinder.setFromOrbit(p.target, p.dist, p.yaw, p.pitch);
-      for (const [k, id] of [['valley', 'btn-cam-valley'], ['crowd', 'btn-cam-crowd'], ['outpost', 'btn-cam-outpost']]) {
-        $(id).classList.toggle('active', k === name);
+    window.__ftManagesOwnUncappedLoop = true;
+    const initialThermalPacing = (params.get('uncapped') === '1' || params.get('fps') === '0')
+      ? FT_THERMAL_PACING_MODES.UNCAPPED
+      : (params.get('fps') === '120' ? FT_THERMAL_PACING_MODES.PACED_120 : FT_THERMAL_PACING_MODES.VSYNC_60);
+
+    function pickInstanceScene({ rayOrigin, rayDir, intersectRaySphere }) {
+      let best = null, bestT = Infinity;
+      if (showAt && atSrcPosYaw && atSrcMeta) {
+        const n = atSrcPosYaw.length >>> 2;
+        for (let i = 0; i < n; i += 1) {
+          const x = atSrcPosYaw[i * 4], y = atSrcPosYaw[i * 4 + 1] + 0.9, z = atSrcPosYaw[i * 4 + 2], sc = atSrcMeta[i * 4];
+          const t = intersectRaySphere(rayOrigin, rayDir, [x, y, z], 0.95 * sc);
+          if (t >= 0 && t < bestT) {
+            bestT = t;
+            best = {
+              id: `at_unit_${i}`, name: `AnimTexture 战士 #${i}`, kind: '10骨骼 GPU 动画纹理', track: 'FT-Instance (AT)',
+              instanceId: i, position: [x, y, z], radius: 0.95 * sc, material: 'RGBA32F AnimTexture',
+              extra: { '动作倍速': `${atSrcMeta[i * 4 + 2].toFixed(2)}×`, '缩放': `${sc.toFixed(2)}×` }, distance: t,
+            };
+          }
+        }
       }
-    };
-    setCam('valley');
-
-    $('sel-preset').value = curPreset;
-    $('sel-preset').addEventListener('change', (e) => { curPreset = e.target.value; buildPresetScene(curPreset); });
-    $('sel-mode').addEventListener('change', (e) => {
-      curViewMode = Number(e.target.value) || 0;
-      terrain.setViewMode(curViewMode);
-      vdmInstancer?.setViewMode(curViewMode);
-      atUniforms.uViewMode.value = curViewMode;
-    });
-    $('btn-collapse').addEventListener('click', () => {
-      $('hud').classList.toggle('collapsed');
-      $('btn-collapse').textContent = $('hud').classList.contains('collapsed') ? '展开' : '收起';
-    });
-    const bindToggle = (id, label, getter, setter) => {
-      $(id).addEventListener('click', () => {
-        const next = !getter(); setter(next);
-        $(id).classList.toggle('active', next);
-        $(id).textContent = `${label}: ${next ? '开' : '关'}`;
-      });
-    };
-    bindToggle('btn-terrain', '地表Patch', () => showTerrain, (v) => { showTerrain = v; terrain.mesh.visible = v; });
-    bindToggle('btn-vdm', '细节石木', () => showVdm, (v) => { showVdm = v; if (vdmInstancer) vdmInstancer.mesh.visible = v; });
-    bindToggle('btn-at', 'AT角色群', () => showAt, (v) => { showAt = v; if (atMesh) atMesh.visible = v; });
-    bindToggle('btn-vfx', '3D特效粒子', () => showVfx, (v) => { showVfx = v; if (vfxMesh) vfxMesh.visible = v; });
-    bindToggle('btn-static', 'StaticBatch哨站', () => showStatic, (v) => { showStatic = v; if (staticGroup) staticGroup.visible = v; });
-    $('btn-cam-valley').addEventListener('click', () => { autoOrbit = false; flyCam.setAutoOrbit(false); $('btn-orbit').textContent = '恢复巡航'; setCam('valley'); });
-    $('btn-cam-crowd').addEventListener('click', () => { autoOrbit = false; flyCam.setAutoOrbit(false); $('btn-orbit').textContent = '恢复巡航'; setCam('crowd'); });
-    $('btn-cam-outpost').addEventListener('click', () => { autoOrbit = false; flyCam.setAutoOrbit(false); $('btn-orbit').textContent = '恢复巡航'; setCam('outpost'); });
-    $('btn-orbit').addEventListener('click', () => { autoOrbit = !autoOrbit; flyCam.setAutoOrbit(autoOrbit); $('btn-orbit').textContent = autoOrbit ? '暂停巡航' : '恢复巡航'; });
-
-    window.addEventListener('resize', () => {
-      renderer.setSize(window.innerWidth, window.innerHeight, false);
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-    });
-
-    buildPresetScene(curPreset);
+      if (showStatic) {
+        for (let i = 0; i < curStaticSpecs.length; i += 1) {
+          const sp = curStaticSpecs[i], r = (sp.kindIdx === 1 ? 2.4 : 1.7) * sp.scale;
+          const t = intersectRaySphere(rayOrigin, rayDir, [sp.x, sp.y, sp.z], r);
+          if (t >= 0 && t < bestT) {
+            bestT = t;
+            best = {
+              id: `outpost_prop_${sp.idx}`, name: `${STATIC_NAMES[sp.kindIdx]} #${sp.idx}`, kind: '64m 空间分块静默合批',
+              track: 'FT-StaticBatch', position: [sp.x, sp.y, sp.z], radius: r, material: 'MeshStandard (Outpost)', distance: t,
+            };
+          }
+        }
+      }
+      if (showVdm) {
+        for (let i = 0; i < curVdmList.length; i += 1) {
+          const v = curVdmList[i];
+          if ((v.x - rayOrigin[0]) ** 2 + (v.z - rayOrigin[2]) ** 2 > 420 * 420) continue;
+          const r = v.scale * 1.05, cy = v.y + r * 0.65;
+          const t = intersectRaySphere(rayOrigin, rayDir, [v.x, cy, v.z], r);
+          if (t >= 0 && t < bestT) {
+            bestT = t;
+            best = {
+              id: `vdm_${i}`, name: `${VDM_NAMES[v.layer] || 'VDM自然物'} #${i}`, kind: '1-DC VDM 向量置换',
+              track: 'FT-Instance (VDM)', instanceId: i, position: [v.x, cy, v.z], radius: r, material: `VDM Layer ${v.layer}`, distance: t,
+            };
+          }
+        }
+      }
+      if (!best && showTerrain) {
+        for (let step = 6; step <= 480; step += 6) {
+          const px = rayOrigin[0] + rayDir[0] * step, py = rayOrigin[1] + rayDir[1] * step, pz = rayOrigin[2] + rayDir[2] * step;
+          const h = terrain.sampleHeight(px, pz);
+          if (py <= h) {
+            best = {
+              id: `cdlod_${Math.round(px)}_${Math.round(pz)}`, name: 'CDLOD 地形区块', kind: '1-DC 四叉树实例化地表',
+              track: 'FT-Instance (CDLOD)', position: [px, h, pz], radius: 8.0, material: 'Triplanar Heightmap',
+              extra: { '海拔高度': `${h.toFixed(1)} m` }, distance: step,
+            };
+            break;
+          }
+        }
+      }
+      return best;
+    }
 
     const vpScratch = new THREE.Matrix4();
     let simTime = 0;
     let latestSnap = { fps: 0, drawCalls: 0, triangles: 0, terrainPatches: 0, vdmVisible: 0, atVisible: 0, vfxCount: 0, staticChunks: 0, psoWarmupMs: 0, recompileDelta: 0 };
     let lastTStats = { patchCount: 0, triCount: 0 }, lastVStats = { visibleCount: 0, totalCount: 0, triCount: 0 }, lastAtVis = 0, lastStVis = 0, lastStTotal = 0;
 
-    window.__ftManagesOwnUncappedLoop = true;
-    const initialThermalPacing = (params.get('uncapped') === '1' || params.get('fps') === '0')
-      ? FT_THERMAL_PACING_MODES.UNCAPPED
-      : (params.get('fps') === '120' ? FT_THERMAL_PACING_MODES.PACED_120 : FT_THERMAL_PACING_MODES.VSYNC_60);
-    const frameLoop = createFtUncappedFrameLoop({
-      mode: FT_LOOP_MODES.CHANNEL_UNCAPPED,
+    const syncPaceUi = (m) => {
+      for (const b of document.querySelectorAll('#grp-pace button')) b.classList.toggle('active', b.dataset.pace === m);
+    };
+
+    const host = createFtShowcaseHost({
+      THREE, renderer, scene, camera,
+      loopMode: FT_LOOP_MODES.CHANNEL_UNCAPPED,
       thermalPacing: initialThermalPacing,
-      onRenderFrame: (dt) => {
+      maxDpr: 1.5,
+      autoStart: false,
+      cameraOptions: {
+        moveSpeed: 48, lookSensitivity: 0.0038, autoOrbit,
+        onUserInteract: () => { autoOrbit = false; $('btn-orbit').textContent = '恢复巡航'; },
+      },
+      ignorePredicate: () => true,
+      pickProvider: pickInstanceScene,
+      onPacingChange: (m) => syncPaceUi(m),
+      onFrame: (dt) => {
         simTime += dt;
-        camBinder.update(dt);
         camera.updateMatrixWorld();
         vpScratch.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
 
@@ -700,22 +724,66 @@
         $('st-vfx').textContent = `VFX:${latestSnap.vfxCount} 静块:${lastStVis}/${lastStTotal} PSO:${psoWarmupMs}ms (重编+${guard.recompileDelta})`;
       },
     });
-    const syncPaceUi = () => {
-      const m = frameLoop.getThermalPacing();
-      for (const b of document.querySelectorAll('#grp-pace button')) b.classList.toggle('active', b.dataset.pace === m);
+    const camBinder = host.camBinder;
+    const flyCam = camBinder.flyCam;
+    const setCam = (name) => {
+      const h0 = terrain.sampleHeight(0, -20);
+      const map = {
+        valley:  { target: [0, h0 + 8, -24],  dist: 76, yaw: 0.18, pitch: 0.32 },
+        crowd:   { target: [0, h0 + 6, -16],  dist: 26, yaw: 0.12, pitch: 0.28 },
+        outpost: { target: [0, terrain.sampleHeight(0, -60) + 6, -60], dist: 58, yaw: -0.25, pitch: 0.30 },
+      };
+      const p = map[name] || map.valley;
+      camBinder.setFromOrbit(p.target, p.dist, p.yaw, p.pitch);
+      for (const [k, id] of [['valley', 'btn-cam-valley'], ['crowd', 'btn-cam-crowd'], ['outpost', 'btn-cam-outpost']]) {
+        $(id).classList.toggle('active', k === name);
+      }
     };
-    const setThermalPacing = (mode) => { frameLoop.setThermalPacing(mode); syncPaceUi(); return frameLoop.getThermalPacing(); };
+    setCam('valley');
+
+    $('sel-preset').value = curPreset;
+    $('sel-preset').addEventListener('change', (e) => { curPreset = e.target.value; buildPresetScene(curPreset); });
+    $('sel-mode').addEventListener('change', (e) => {
+      curViewMode = Number(e.target.value) || 0;
+      terrain.setViewMode(curViewMode);
+      vdmInstancer?.setViewMode(curViewMode);
+      atUniforms.uViewMode.value = curViewMode;
+    });
+    $('btn-collapse').addEventListener('click', () => {
+      $('hud').classList.toggle('collapsed');
+      $('btn-collapse').textContent = $('hud').classList.contains('collapsed') ? '展开' : '收起';
+    });
+    const bindToggle = (id, label, getter, setter) => {
+      $(id).addEventListener('click', () => {
+        const next = !getter(); setter(next);
+        $(id).classList.toggle('active', next);
+        $(id).textContent = `${label}: ${next ? '开' : '关'}`;
+      });
+    };
+    bindToggle('btn-terrain', '地表Patch', () => showTerrain, (v) => { showTerrain = v; terrain.mesh.visible = v; });
+    bindToggle('btn-vdm', '细节石木', () => showVdm, (v) => { showVdm = v; if (vdmInstancer) vdmInstancer.mesh.visible = v; });
+    bindToggle('btn-at', 'AT角色群', () => showAt, (v) => { showAt = v; if (atMesh) atMesh.visible = v; });
+    bindToggle('btn-vfx', '3D特效粒子', () => showVfx, (v) => { showVfx = v; if (vfxMesh) vfxMesh.visible = v; });
+    bindToggle('btn-static', 'StaticBatch哨站', () => showStatic, (v) => { showStatic = v; if (staticGroup) staticGroup.visible = v; });
+    $('btn-cam-valley').addEventListener('click', () => { autoOrbit = false; flyCam.setAutoOrbit(false); $('btn-orbit').textContent = '恢复巡航'; setCam('valley'); });
+    $('btn-cam-crowd').addEventListener('click', () => { autoOrbit = false; flyCam.setAutoOrbit(false); $('btn-orbit').textContent = '恢复巡航'; setCam('crowd'); });
+    $('btn-cam-outpost').addEventListener('click', () => { autoOrbit = false; flyCam.setAutoOrbit(false); $('btn-orbit').textContent = '恢复巡航'; setCam('outpost'); });
+    $('btn-orbit').addEventListener('click', () => { autoOrbit = !autoOrbit; flyCam.setAutoOrbit(autoOrbit); $('btn-orbit').textContent = autoOrbit ? '暂停巡航' : '恢复巡航'; });
+
+    buildPresetScene(curPreset);
+
+    const setThermalPacing = (mode) => { host.setThermalPacing(mode); syncPaceUi(host.getThermalPacing()); return host.getThermalPacing(); };
     $('grp-pace')?.addEventListener('click', (e) => { const p = e.target.closest('button')?.dataset?.pace; if (p) setThermalPacing(p); });
-    syncPaceUi();
-    frameLoop.start();
+    syncPaceUi(host.getThermalPacing());
+    host.start();
 
     window.__FT_INSTANCE_SHOWCASE_API__ = {
       setPreset(k) { curPreset = k; $('sel-preset').value = k; buildPresetScene(k); },
       setViewMode(m) { curViewMode = m; $('sel-mode').value = String(m); terrain.setViewMode(m); vdmInstancer?.setViewMode(m); atUniforms.uViewMode.value = m; },
       setCameraPreset(name) { autoOrbit = false; flyCam.setAutoOrbit(false); setCam(name); },
       setThermalPacing,
-      getThermalPacing: () => frameLoop.getThermalPacing(),
-      getSnapshot: () => ({ ...latestSnap, thermalPacing: frameLoop.getThermalPacing() }),
+      getThermalPacing: () => host.getThermalPacing(),
+      getSnapshot: () => ({ ...latestSnap, thermalPacing: host.getThermalPacing() }),
     };
   </script>
 </body>

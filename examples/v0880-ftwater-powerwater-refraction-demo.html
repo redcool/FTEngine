@@ -50,12 +50,13 @@
   <script type="module">
     import * as THREE from 'three';
     import { mountOceanWaterToThree } from '../rendering/water/ThreeOceanWaterMounter.js';
-    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
+    import { createFtShowcaseHost, FT_LOOP_MODES } from './common/FtShowcaseHost.js';
 
+    window.__ftManagesOwnUncappedLoop = true;
     const params = new URLSearchParams(location.search);
     const canvas = document.getElementById('stage');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.02;
@@ -76,7 +77,6 @@
     };
     setCam(params.get('cam') || 'wide');
     const initPreset = CAM_PRESETS[params.get('cam')] || CAM_PRESETS.wide;
-    const camBinder = bindFtShowcaseCamera({ domElement: canvas, camera, target: initPreset.look, moveSpeed: 18 });
 
     const sunDir = [0.42, 0.62, -0.66];
     const sun = new THREE.DirectionalLight(0xfff4dd, 2.4);
@@ -127,12 +127,15 @@
     }
     bedGeo.setAttribute('color', new THREE.BufferAttribute(bCol, 3));
     bedGeo.computeVertexNormals();
-    scene.add(new THREE.Mesh(bedGeo, new THREE.MeshStandardMaterial({ map: sandTex, vertexColors: true, roughness: 0.92 })));
+    const sandBedMesh = new THREE.Mesh(bedGeo, new THREE.MeshStandardMaterial({ map: sandTex, vertexColors: true, roughness: 0.92 }));
+    sandBedMesh.userData.ftShowcaseMeta = { name: '海岸湿沙渐变海床', kind: '湿沙浸润+焦散接收面', track: 'FT_Water 海岸', material: 'Procedural Wet Sand', radius: 6.0 };
+    scene.add(sandBedMesh);
 
     // 自然风化海岸礁石 + 浅滩水下卵石（光滑细分球体雕塑，自然受光）
     const rockMat = new THREE.MeshStandardMaterial({ color: 0x8a8278, roughness: 0.84 });
     const warmStoneMat = new THREE.MeshStandardMaterial({ color: 0xc2ab8d, roughness: 0.78 });
     const coralMat = new THREE.MeshStandardMaterial({ color: 0xd9734a, roughness: 0.68 });
+    let rockIdx = 0;
     function addRock(x, y, z, sx, sy, sz, mat, seed) {
       const g = new THREE.SphereGeometry(1.0, 24, 18);
       const p = g.attributes.position;
@@ -144,6 +147,14 @@
       g.computeVertexNormals();
       const m = new THREE.Mesh(g, mat);
       m.position.set(x, y, z);
+      const isCoral = mat === coralMat;
+      m.userData.ftShowcaseMeta = {
+        name: `${isCoral ? '浅滩珊瑚礁' : (y < -0.2 ? '水下折射卵石' : '海岸风化礁石')} #${rockIdx++}`,
+        kind: y < 0 ? '水下真折射+焦散受光体' : '海岸礁石',
+        track: 'FT_Water 海岸',
+        material: isCoral ? 'Coral Stone' : 'Coastal Rock',
+        extra: { '水深': y < 0 ? `${(-y).toFixed(2)} m` : '水线之上' },
+      };
       scene.add(m);
     }
     addRock(-6.4, 0.35, -1.2, 2.2, 1.45, 1.8, rockMat, 1.1);
@@ -187,24 +198,36 @@
     document.getElementById('btn-cam-wide').onclick = () => setCam('wide');
     document.getElementById('btn-cam-shore').onclick = () => setCam('shore');
 
-    window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight, false);
+    const host = createFtShowcaseHost({
+      THREE, renderer, scene, camera,
+      loopMode: FT_LOOP_MODES.CHANNEL_UNCAPPED,
+      maxDpr: 1.5,
+      cameraOptions: { target: initPreset.look, moveSpeed: 18 },
+      ignorePredicate: (obj) => obj === water.mesh || obj === sandBedMesh,
+      pickProvider: ({ rayOrigin, rayDir }) => {
+        if (Math.abs(rayDir[1]) < 1e-4) return null;
+        const t = (0 - rayOrigin[1]) / rayDir[1];
+        if (t <= 0.2 || t > 260) return null;
+        const hx = rayOrigin[0] + rayDir[0] * t, hz = rayOrigin[2] + rayDir[2] * t;
+        if (hz > 2.2) return { id: 'shore_sand', name: '海岸湿沙渐变浅滩', kind: '水岸融沙过渡带', track: 'FT_Water 海岸', position: [hx, 0.05, hz], radius: 2.2, material: 'Procedural Wet Sand', distance: t };
+        return {
+          id: 'powerwater_surface', name: 'PowerWater 折射海面', kind: 'Beer-Lambert 吸收+焦散+融沙',
+          track: 'FT_Water', position: [hx, 0, hz], radius: 2.6, material: 'OceanWater Shader',
+          extra: { '真折射': refrOn ? 'ON' : 'OFF' }, distance: t + 2.5,
+        };
+      },
+      onFrame: (dt) => {
+        water.update(dt);
+        if (refrOn) water.renderWithRefraction(renderer, scene, camera);
+        else renderer.render(scene, camera);
+      },
     });
-
-    let lastT = performance.now();
-    function tick(now) {
-      const dt = Math.min(0.05, (now - lastT) / 1000);
-      lastT = now;
-      camBinder.update(dt);
-      water.update(dt);
-      if (refrOn) water.renderWithRefraction(renderer, scene, camera);
-      else renderer.render(scene, camera);
-      requestAnimationFrame(tick);
-    }
-    window.__V0880_WATER__ = { setCam, getDiagnostics: () => water.getDiagnostics() };
-    requestAnimationFrame(tick);
+    window.__V0880_WATER__ = {
+      setCam,
+      setThermalPacing: (m) => host.setThermalPacing(m),
+      getThermalPacing: () => host.getThermalPacing(),
+      getDiagnostics: () => ({ ...water.getDiagnostics(), thermalPacing: host.getThermalPacing() }),
+    };
   </script>
 </body>
 </html>

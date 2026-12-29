@@ -206,7 +206,7 @@
       <div class="brand">
         <div class="brand-row">
           <h1>FTEngine 全景展示台</h1>
-          <span class="ver-pill">v1.0.0.0</span>
+          <span class="ver-pill">v0.11.2.0</span>
         </div>
         <p id="brand-count">8 大功能域 · 30 个精选独立实机调参模块</p>
       </div>
@@ -257,7 +257,7 @@
             <button class="btn-ghost" data-jump="fteditor-2">🛠 FTEditor 2.0</button>
           </div>
           <div style="margin-top:12px;font-size:11.5px;color:#7dd3fc;">
-            🎥 <b>全站观察型展示台统一 FT-VM 相机操控</b>：Alt+左键 环绕 · Alt+右键 缩放 · 中键 平移 · 右键+WASD/QE 飞行 · 滚轮 推进 · F 聚焦（角色动作/实战玩法页保留各自原生玩法键位）
+            🛡️ <b>全站 36/36 (100%) 展示台已统一接入 <code>FtShowcaseHost</code> 托管底座</b>：统一 <b>FT-VM 相机</b>（Alt+左键环绕 · Alt+右键缩放 · 中键平移 · 右键+WASD/QE飞行 · 滚轮推进 · F聚焦）· 统一<b>裸左键点选物体/3D包围盒高亮/属性浮卡/Esc取消</b> · 统一<b>真 60Hz 护温节流 + DPR≤1.5 + 后台零渲染挂起</b>（动作实战页保留原生键位并共享 60Hz 护温底栏）
           </div>
         </div>
 
@@ -354,7 +354,14 @@
       if (!d || d.type !== 'ft_demo_fps' || !activeFeatureId) return;
       lastDemoFpsTs = performance.now();
       const gStr = d.gpuMs > 0 ? ` · GPU ${Number(d.gpuMs).toFixed(2)}ms` : '';
-      elFps.textContent = `Demo 实测: ${Number(d.fps).toFixed(1)} FPS${gStr} (${d.vsyncOn ? 'VSync开' : 'VSync关'})`;
+      const pacingLabel = d.thermalPacing === 'vsync_60'
+        ? '60Hz护温'
+        : d.thermalPacing === 'paced_120'
+          ? '120Hz限帧'
+          : d.thermalPacing === 'uncapped'
+            ? '无上限压测'
+            : (d.vsyncOn ? 'VSync开' : 'VSync关');
+      elFps.textContent = `Demo 实测: ${Number(d.fps).toFixed(1)} FPS${gStr} (${pacingLabel})`;
     });
     let rafWinStart = performance.now();
     let rafWinFrames = 0;

@@ -87,7 +87,7 @@
     import { createSaveSystem } from '../world/index.js';
     import { createLocalizationManager, SDF_TEXT_PRESETS } from '../ui/index.js';
     import { createAnimationStateMachine, CONDITION_OPS } from '../animation/index.js';
-    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
+    import { createFtShowcaseHost } from './common/FtShowcaseHost.js';
 
     const params = new URLSearchParams(window.location.search);
     const initialLocale = params.get('locale') === 'en-US' ? 'en-US' : 'zh-CN';
@@ -95,8 +95,8 @@
     const canvas = document.getElementById('stage');
     const metricsEl = document.getElementById('metrics');
     const verTagEl = document.getElementById('verTag');
-    const viewportW = Math.max(64, Math.round(window.innerWidth || 1280));
-    const viewportH = Math.max(64, Math.round(window.innerHeight || 800));
+    let viewportW = Math.max(64, Math.round(window.innerWidth || 1280));
+    let viewportH = Math.max(64, Math.round(window.innerHeight || 800));
 
     const renderer = new THREE.WebGLRenderer({
       canvas, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: true,
@@ -111,7 +111,6 @@
     const camera = new THREE.PerspectiveCamera(48, viewportW / viewportH, 0.1, 160);
     camera.position.set(1.2, 2.5, 6.2);
     camera.lookAt(0.4, 1.55, -1.6);
-    const camBinder = bindFtShowcaseCamera({ domElement: canvas, camera, target: [0.4, 1.55, -1.6], moveSpeed: 12 });
 
     const pipeline = createFtWorldRenderPipeline({
       THREE, scene, canvas, renderer,
@@ -138,19 +137,34 @@
       new THREE.MeshStandardMaterial({ color: 0x273446, roughness: 0.88, metalness: 0.08 })
     );
     floor.rotation.x = -Math.PI / 2;
+    floor.userData.ftNonPickable = true;
     scene.add(floor);
-    scene.add(new THREE.GridHelper(24, 24, 0x38bdf8, 0x1e3248));
+    const gridHelper = new THREE.GridHelper(24, 24, 0x38bdf8, 0x1e3248);
+    gridHelper.userData.ftNonPickable = true;
+    scene.add(gridHelper);
 
     const signBackplate = new THREE.Mesh(
       new THREE.BoxGeometry(3.8, 1.55, 0.12),
       new THREE.MeshStandardMaterial({ color: 0x1e2c3e, roughness: 0.6, metalness: 0.35 })
     );
     signBackplate.position.set(-1.35, 2.0, -2.6);
+    signBackplate.userData.ftShowcaseMeta = {
+      id: 'sdf_signpost',
+      name: '钢骨哨站双语 SDF 路牌 (1-DC 图集预热)',
+      kind: 'SDF Text Signpost',
+      track: 'LocalizationManager + SdfTextRenderer',
+    };
     scene.add(signBackplate);
 
     // 3D 骨架代理角色（受 AnimationStateMachine 驱动）
     const actorRoot = new THREE.Group();
     actorRoot.position.set(1.65, 0, -1.5);
+    actorRoot.userData.ftShowcaseMeta = {
+      id: 'fsm_actor',
+      name: '钢骨哨兵 3D 状态机角色',
+      kind: 'AnimationStateMachine Actor',
+      track: '1D Blend + Frame Events + AnyState',
+    };
     const torso = new THREE.Mesh(
       new THREE.BoxGeometry(0.75, 1.15, 0.45),
       new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.45, metalness: 0.35 })
@@ -170,6 +184,12 @@
       new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0x9a3412, emissiveIntensity: 0.6 })
     );
     blade.position.set(0, 0, 0.72);
+    blade.userData.ftShowcaseMeta = {
+      id: 'fsm_blade',
+      name: '重击火焰战刃 (帧事件 hitbox_on 源)',
+      kind: 'Weapon Blade',
+      track: 'AnimationStateMachine (ATTACK_LIGHT)',
+    };
     rightArmPivot.add(blade);
     actorRoot.add(rightArmPivot);
     const leftLeg = new THREE.Mesh(
@@ -341,72 +361,90 @@
     document.getElementById('btnAttack').addEventListener('click', () => fsm.setTrigger('attack'));
     document.getElementById('btnHit').addEventListener('click', () => fsm.setTrigger('hit'));
 
-    let lastTs = performance.now();
     let frameCount = 0;
     let simTime = 0;
 
-    function tick(now) {
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
-      lastTs = now;
-      frameCount += 1;
-      simTime += dt;
+    createFtShowcaseHost({
+      canvas,
+      THREE,
+      renderer,
+      scene,
+      camera,
+      maxDpr: 1.5,
+      autoResizeThree: false,
+      initialResize: false,
+      cameraOptions: {
+        target: [0.4, 1.55, -1.6],
+        fovDeg: 48,
+        moveSpeed: 12,
+      },
+      onResize: ({ width, height }) => {
+        viewportW = width;
+        viewportH = height;
+        renderer.setPixelRatio(1);
+        renderer.setSize(width, height, false);
+        camera.aspect = width / Math.max(1, height);
+        camera.updateProjectionMatrix();
+        pipeline.setViewportSize?.(width, height);
+      },
+      onFrame: (rawDt) => {
+        const dt = Math.min(0.05, Math.max(0.001, rawDt));
+        frameCount += 1;
+        simTime += dt;
 
-      const fsmOut = fsm.evaluate(dt);
-      if (fsmOut.eventCount > 0) {
-        lastEventName = fsmOut.events[fsmOut.eventCount - 1];
-      }
-      const st = fsmOut.stateId;
-      const nt = fsmOut.normalizedTime;
-      if (st === 'ATTACK_LIGHT') {
-        rightArmPivot.rotation.x = -Math.sin(nt * Math.PI) * 1.9;
-        torso.rotation.y = Math.sin(nt * Math.PI) * 0.45;
-      } else if (st === 'HIT_REACT') {
-        torso.rotation.x = -Math.sin(nt * Math.PI) * 0.35;
-        rightArmPivot.rotation.x = 0.25;
-      } else {
-        const spd = fsm.getParam('speed') || 0;
-        const swing = Math.sin(simTime * (3 + spd * 8)) * (0.1 + spd * 0.65);
-        leftLeg.rotation.x = swing;
-        rightLeg.rotation.x = -swing;
-        rightArmPivot.rotation.x = -swing * 0.55;
-        torso.rotation.x = 0;
-        torso.rotation.y = Math.sin(simTime * 1.4) * 0.12;
-      }
+        const fsmOut = fsm.evaluate(dt);
+        if (fsmOut.eventCount > 0) {
+          lastEventName = fsmOut.events[fsmOut.eventCount - 1];
+        }
+        const st = fsmOut.stateId;
+        const nt = fsmOut.normalizedTime;
+        if (st === 'ATTACK_LIGHT') {
+          rightArmPivot.rotation.x = -Math.sin(nt * Math.PI) * 1.9;
+          torso.rotation.y = Math.sin(nt * Math.PI) * 0.45;
+        } else if (st === 'HIT_REACT') {
+          torso.rotation.x = -Math.sin(nt * Math.PI) * 0.35;
+          rightArmPivot.rotation.x = 0.25;
+        } else {
+          const spd = fsm.getParam('speed') || 0;
+          const swing = Math.sin(simTime * (3 + spd * 8)) * (0.1 + spd * 0.65);
+          leftLeg.rotation.x = swing;
+          rightLeg.rotation.x = -swing;
+          rightArmPivot.rotation.x = -swing * 0.55;
+          torso.rotation.x = 0;
+          torso.rotation.y = Math.sin(simTime * 1.4) * 0.12;
+        }
 
-      if (frameCount % 20 === 0) {
-        refreshWorldSdfText(st, lastEventName);
-      }
+        if (frameCount % 20 === 0) {
+          refreshWorldSdfText(st, lastEventName);
+        }
 
-      camBinder.update(dt);
-      pipeline.update(dt, { isInterior: false, camera });
-      pipeline.render(scene, camera);
+        pipeline.update(dt, { isInterior: false, camera });
+        pipeline.render(scene, camera);
 
-      if (frameCount % 12 === 0 || frameCount === 2) {
-        const sdfDiag = sdfRenderer.getDiagnostics();
-        const i18nDiag = i18n.getDiagnostics();
-        metricsEl.textContent = [
-          `Version: v${runtimeVersion} | Locale: ${i18nDiag.activeLocale} | Prewarmed: ${lastPrewarmedCount} | SDF DC=${sdfDiag.drawCalls} Glyphs=${sdfDiag.activeInstanceCount}`,
-          `SaveSystem: op=${saveSummary.lastOp} | recovered=${saveSummary.recovered} | quarantined=${saveSummary.quarantined} | hp=${saveSummary.hp}`,
-          `AnimFSM: state=${st} normT=${nt.toFixed(2)} fadeW=${fsmOut.fadeWeight.toFixed(2)} lastEv=${lastEventName}`,
-          `WebGL2 Memory: geometries=${renderer.info.memory.geometries} textures=${renderer.info.memory.textures}`,
-        ].join('\n');
+        if (frameCount % 12 === 0 || frameCount === 2) {
+          const sdfDiag = sdfRenderer.getDiagnostics();
+          const i18nDiag = i18n.getDiagnostics();
+          metricsEl.textContent = [
+            `Version: v${runtimeVersion} | Locale: ${i18nDiag.activeLocale} | Prewarmed: ${lastPrewarmedCount} | SDF DC=${sdfDiag.drawCalls} Glyphs=${sdfDiag.activeInstanceCount}`,
+            `SaveSystem: op=${saveSummary.lastOp} | recovered=${saveSummary.recovered} | quarantined=${saveSummary.quarantined} | hp=${saveSummary.hp}`,
+            `AnimFSM: state=${st} normT=${nt.toFixed(2)} fadeW=${fsmOut.fadeWeight.toFixed(2)} lastEv=${lastEventName}`,
+            `WebGL2 Memory: geometries=${renderer.info.memory.geometries} textures=${renderer.info.memory.textures}`,
+          ].join('\n');
 
-        window.__phaseL3bState = {
-          version: runtimeVersion,
-          frameCount,
-          locale: i18nDiag.activeLocale,
-          prewarmedCount: lastPrewarmedCount,
-          sdfDrawCalls: sdfDiag.drawCalls,
-          sdfActiveGlyphs: sdfDiag.activeInstanceCount,
-          save: saveSummary,
-          fsmState: st,
-          lastEventName,
-        };
-      }
-
-      requestAnimationFrame(tick);
-    }
-    requestAnimationFrame(tick);
+          window.__phaseL3bState = {
+            version: runtimeVersion,
+            frameCount,
+            locale: i18nDiag.activeLocale,
+            prewarmedCount: lastPrewarmedCount,
+            sdfDrawCalls: sdfDiag.drawCalls,
+            sdfActiveGlyphs: sdfDiag.activeInstanceCount,
+            save: saveSummary,
+            fsmState: st,
+            lastEventName,
+          };
+        }
+      },
+    });
   </script>
 </body>
 </html>

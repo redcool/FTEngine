@@ -22,7 +22,7 @@
     }
     #stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
     #mcp-hud {
-      position: fixed; bottom: 14px; left: 14px; width: 344px; max-width: calc(100vw - 28px);
+      position: fixed; bottom: 52px; left: 14px; width: 344px; max-width: calc(100vw - 28px);
       padding: 10px 12px; border-radius: 10px;
       background: rgba(11, 18, 30, 0.86); border: 1px solid rgba(56, 189, 248, 0.42);
       backdrop-filter: blur(8px); font-size: 11.5px; line-height: 1.48; z-index: 15;
@@ -55,7 +55,7 @@
     import { createTimeManager } from '../core/TimeManager.js';
     import { convertSceneToFtPbr } from '../rendering/pbr/FtPbrMaterialAdapter.js';
     import { mountFtDevToolsDefault } from '../editor/mountFtDevToolsDefault.js';
-    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
+    import { createFtShowcaseHost } from './common/FtShowcaseHost.js';
 
     const params = new URLSearchParams(location.search);
     const hasExplicitMcp = params.has('ftmcp') || params.has('ftmcpPort');
@@ -63,7 +63,7 @@
 
     const canvas = document.getElementById('stage');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -102,6 +102,7 @@
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     ground.userData.isGroundPlane = true;
+    ground.userData.ftNonPickable = true;
     scene.add(ground);
 
     // 核心建筑：B01_Watchtower（供 MCP object.inspect / object.transform / undo 实时验收）
@@ -114,6 +115,7 @@
     watchtower.castShadow = true;
     watchtower.receiveShadow = true;
     watchtower.userData.isBuilding = true;
+    watchtower.userData.ftShowcaseMeta = { id: 'B01_Watchtower', name: 'B01_Watchtower (MCP 实时变换目标)', kind: 'Outpost Tower', track: 'FTEngine MCP Live Bridge' };
     scene.add(watchtower);
 
     // 侧翼堡垒：B02_Workshop
@@ -126,6 +128,7 @@
     workshop.castShadow = true;
     workshop.receiveShadow = true;
     workshop.userData.isBuilding = true;
+    workshop.userData.ftShowcaseMeta = { id: 'B02_Workshop', name: 'B02_Workshop 侧翼工坊', kind: 'Outpost Workshop', track: 'FTEngine MCP Live Bridge' };
     scene.add(workshop);
 
     // 角色占位：Hero_Linchuan
@@ -137,6 +140,7 @@
     hero.position.set(4.2, 1.05, 5.2);
     hero.castShadow = true;
     hero.receiveShadow = true;
+    hero.userData.ftShowcaseMeta = { id: 'Hero_Linchuan', name: 'Hero_Linchuan 主角占位体', kind: 'Hero Proxy', track: 'FTEngine MCP Live Bridge' };
     scene.add(hero);
 
     // 交互道具：SupplyCrate_01
@@ -148,6 +152,7 @@
     crate.position.set(5.6, 0.6, 2.5);
     crate.castShadow = true;
     crate.receiveShadow = true;
+    crate.userData.ftShowcaseMeta = { id: 'SupplyCrate_01', name: 'SupplyCrate_01 物资补给箱', kind: 'Interactive Prop', track: 'FTEngine MCP Live Bridge' };
     scene.add(crate);
 
     // InstancedMesh 远景岗哨群（验证 MCP 单实例 inspect/transform/set_visibility）
@@ -157,6 +162,7 @@
       6
     );
     outposts.name = 'OuterHouses_Instanced';
+    outposts.userData.ftShowcaseMeta = { kind: 'InstancedMesh (MCP 单实例控制)', track: 'FTEngine MCP Live Bridge' };
     outposts.castShadow = true;
     outposts.receiveShadow = true;
     const dummy = new THREE.Object3D();
@@ -198,51 +204,50 @@
     const elStatus = document.getElementById('mcp-status');
     const elEndpoint = document.getElementById('mcp-endpoint');
     const elTele = document.getElementById('mcp-telemetry');
-    const camBinder = bindFtShowcaseCamera({
-      domElement: canvas,
-      camera,
-      target: [0, 3.2, 0],
-      moveSpeed: 18,
-      isActive: () => !devTools?.unityWorkspace?.isPaused?.(),
-    });
-
-    let lastTs = performance.now();
-    function tick(ts) {
-      const rawDt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
-      lastTs = ts;
-      const simDt = devTools.consumeSimulationDelta(rawDt);
-      timeManager.beginFrame(simDt);
-      camBinder.update(rawDt);
-      devTools.updateEditorVisuals(rawDt);
-      devTools.sampleStatistics(rawDt * 1000);
-      renderOnce();
-
-      const bridge = devTools.mcpBridge;
-      if (bridge?.connected) {
-        elStatus.textContent = 'MCP CONNECTED';
-        elStatus.classList.remove('offline');
-      } else if (bridge?.enabled) {
-        elStatus.textContent = 'WAITING HUB';
-        elStatus.classList.add('offline');
-      } else {
-        elStatus.textContent = 'ADD ?ftmcp=1';
-        elStatus.classList.add('offline');
-      }
-      elEndpoint.textContent = `Bridge: 127.0.0.1:${mcpPort} | Scene: ${scene.name}`;
-      elTele.textContent = `B01=[${watchtower.position.x.toFixed(1)},${watchtower.position.y.toFixed(1)},${watchtower.position.z.toFixed(1)}] | Sun=${sunLight.intensity.toFixed(2)} | Cam=[${camera.position.x.toFixed(1)},${camera.position.y.toFixed(1)},${camera.position.z.toFixed(1)}]`;
-      requestAnimationFrame(tick);
-    }
+    const isEditorFree = () => !devTools?.unityWorkspace?.isPaused?.() && !devTools?.unityWorkspace?.transportBar?.pickMode;
 
     window.__v0710McpDemo = { scene, camera, renderer, devTools, watchtower, sunLight, outposts, renderOnce };
 
-    window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight, false);
-    });
-
     renderOnce();
-    requestAnimationFrame(tick);
+    const host = createFtShowcaseHost({
+      canvas,
+      THREE,
+      renderer,
+      scene,
+      camera,
+      maxDpr: 1.5,
+      selectionHudBottomPx: 128,
+      canPick: isEditorFree,
+      cameraOptions: {
+        target: [0, 3.2, 0],
+        fovDeg: 52,
+        moveSpeed: 18,
+        isActive: () => !devTools?.unityWorkspace?.isPaused?.(),
+      },
+      onFrame: (dt) => {
+        const rawDt = Math.min(0.05, Math.max(0.001, dt));
+        if (!isEditorFree() && host.getSelected()) host.clearSelection();
+        const simDt = devTools.consumeSimulationDelta(rawDt);
+        timeManager.beginFrame(simDt);
+        devTools.updateEditorVisuals(rawDt);
+        devTools.sampleStatistics(rawDt * 1000);
+        renderOnce();
+
+        const bridge = devTools.mcpBridge;
+        if (bridge?.connected) {
+          elStatus.textContent = 'MCP CONNECTED';
+          elStatus.classList.remove('offline');
+        } else if (bridge?.enabled) {
+          elStatus.textContent = 'WAITING HUB';
+          elStatus.classList.add('offline');
+        } else {
+          elStatus.textContent = 'ADD ?ftmcp=1';
+          elStatus.classList.add('offline');
+        }
+        elEndpoint.textContent = `Bridge: 127.0.0.1:${mcpPort} | Scene: ${scene.name}`;
+        elTele.textContent = `B01=[${watchtower.position.x.toFixed(1)},${watchtower.position.y.toFixed(1)},${watchtower.position.z.toFixed(1)}] | Sun=${sunLight.intensity.toFixed(2)} | Cam=[${camera.position.x.toFixed(1)},${camera.position.y.toFixed(1)},${camera.position.z.toFixed(1)}]`;
+      },
+    });
   </script>
 </body>
 </html>

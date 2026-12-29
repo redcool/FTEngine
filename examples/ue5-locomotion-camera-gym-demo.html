@@ -42,7 +42,7 @@
     .kv .amber { color: #E5A23C; }
     .kv .ok { color: #34d399; }
     #quickBar {
-      position: fixed; bottom: 12px; left: 12px; z-index: 40;
+      position: fixed; bottom: 48px; left: 12px; z-index: 40;
       display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px;
       border-radius: 8px; background: rgba(18, 22, 27, 0.90);
       border: 1px solid rgba(148, 163, 175, 0.34); backdrop-filter: blur(8px);
@@ -101,6 +101,7 @@
       mountFtDevToolsDefault,
       createFeelTuningInspectorPanel,
     } from '../editor/index.js';
+    import { createFtShowcaseHost } from './common/FtShowcaseHost.js';
 
     const params = new URLSearchParams(window.location.search);
     const shotParam = params.get('shot') || '1';
@@ -112,7 +113,7 @@
     const vh = Math.max(240, Math.trunc(window.innerHeight));
 
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1));
     renderer.setSize(vw, vh, false);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -668,27 +669,37 @@
       };
     }
 
-    let prevMs = performance.now();
-    function frame(nowMs) {
-      const dt = Math.min(0.05, Math.max(0.001, (nowMs - prevMs) / 1000));
-      prevMs = nowMs;
-      stepSimulation(dt);
-      renderer.render(scene, camera);
-      devTools.statisticsOverlay.sampleAndUpdate(dt);
-      requestAnimationFrame(frame);
-    }
     for (let i = 0; i < 20; i += 1) stepSimulation(1 / 60);
     renderer.render(scene, camera);
     devTools.statisticsOverlay.sampleAndUpdate(1 / 60);
-    requestAnimationFrame(frame);
 
-    window.addEventListener('resize', () => {
-      const w = Math.max(320, Math.trunc(window.innerWidth));
-      const h = Math.max(240, Math.trunc(window.innerHeight));
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h, false);
-      cameraRig.setProjection({ aspect: w / h });
+    createFtShowcaseHost({
+      canvas,
+      THREE,
+      renderer,
+      scene,
+      camera,
+      cameraMode: 'native',
+      pickingMode: 'disabled',
+      showSelectionHud: false,
+      maxDpr: 1.5,
+      autoResizeThree: false,
+      initialResize: false,
+      onResize: ({ width, height, dpr }) => {
+        const w = Math.max(320, Math.trunc(width));
+        const h = Math.max(240, Math.trunc(height));
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setPixelRatio(dpr);
+        renderer.setSize(w, h, false);
+        cameraRig.setProjection({ aspect: w / h });
+      },
+      onFrame: (rawDt) => {
+        const dt = Math.min(0.05, Math.max(0.001, rawDt));
+        stepSimulation(dt);
+        renderer.render(scene, camera);
+        devTools.statisticsOverlay.sampleAndUpdate(dt);
+      },
     });
   </script>
 </body>

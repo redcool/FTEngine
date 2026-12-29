@@ -80,7 +80,7 @@ export function createSoulsMinimalHud({
   const bossWrap = el(
     doc,
     'div',
-    'position:absolute;bottom:26px;left:50%;transform:translateX(-50%);width:min(620px,72vw);padding:9px 26px 12px;border-radius:4px;background:linear-gradient(90deg,transparent 0%,rgba(6,7,10,0.88) 12%,rgba(6,7,10,0.92) 88%,transparent 100%);opacity:0;transition:opacity 0.25s ease;'
+    'position:absolute;bottom:38px;left:50%;transform:translateX(-50%);width:min(620px,72vw);padding:9px 26px 12px;border-radius:4px;background:linear-gradient(90deg,transparent 0%,rgba(6,7,10,0.88) 12%,rgba(6,7,10,0.92) 88%,transparent 100%);opacity:0;transition:opacity 0.25s ease;'
   );
   const bossHeader = el(doc, 'div', 'display:flex;justify-content:space-between;align-items:baseline;margin-bottom:5px;padding:0 2px;');
   const bossNameEl = el(

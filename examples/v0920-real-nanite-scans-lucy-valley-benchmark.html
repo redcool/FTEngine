@@ -3064,6 +3064,7 @@
     else pumpOffscreenUncapped();
 
     function loop(now) {
+      if (document.hidden) { requestAnimationFrame(loop); return; }
       if (vmRenderer && !vmRenderer.isDisposed && !vmRenderer.isDeviceLost) {
         const isPlayView = viewportSession.editPlayMode === EDIT_PLAY_MODES.PLAY && !viewportSession.isSceneViewWindow();
         const wantPreview = !isPlayView && cameraPreviewPanel.isVisible() && (previewDirty || (now - lastPreviewTs >= 160));
@@ -3112,7 +3113,7 @@
         }
         if (!didPresentThisTick) {
           if (curThermalPacing === FT_THERMAL_PACING_MODES.VSYNC_60) {
-            if (!previewPending && now - lastPresentTs >= 15.5) {
+            if (!previewPending && now - lastPresentTs >= 15.06) {
               if (submitSingleSceneFrame(now, true)) {
                 if (frameDebuggerPanel.isOpen) frameDebuggerPanel.capturePreviewFrame(gpuCanvas);
                 lastPresentTs = now;

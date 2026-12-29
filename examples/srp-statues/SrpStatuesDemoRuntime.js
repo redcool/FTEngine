@@ -1,38 +1,20 @@
 // SrpStatuesDemoRuntime.js — FT-SRPBatcher 雕像逐物渲染演示台运行期控制器（真逐物 DrawCall + SRP ON/OFF A/B + 硬件 UBO · <=310L）。
 // 绝不伪装成 Instancing 或 StaticBatch：全部 240/1,000/2,000 尊雕像均走 FtSrpSingleObjectBatcher 独立单物体 DrawCall。
 
-import { createFtUncappedFrameLoop, FT_LOOP_MODES, FT_THERMAL_PACING_MODES } from '../../foundation/render-pipeline/FtUncappedFrameLoop.js';
-import {
-  createFtSrpSingleObjectBatcher,
-  FT_SRP_PER_OBJECT_PAYLOAD_BYTES,
-  FT_SRP_PER_OBJECT_PAYLOAD_FLOATS,
-} from '../../rendering/pipeline/FtSrpSingleObjectBatcher.js';
-import {
-  SRP_STATUE_ARCHETYPES,
-  SRP_VARIANT_BUCKET_META,
-  loadSrpStatueArchetypeMeshes,
-  buildSrpStatuePlazaDescriptors,
-  countNaiveScatteredPipelineSwitches,
-} from './SrpStatuesSceneBuilder.js';
-import {
-  SRP_UBO_BINDING_INDEX,
-  createSrpStatueVariantMaterials,
-  bindSrpUboOnCompiledPrograms,
-  createSrpPlazaEnvironment,
-} from './SrpStatuesShaderMaterials.js';
+import { FT_LOOP_MODES, FT_THERMAL_PACING_MODES } from '../../foundation/render-pipeline/FtUncappedFrameLoop.js';
+import { createFtShowcaseHost as defaultCreateShowcaseHost } from '../common/FtShowcaseHost.js';
+import { createFtSrpSingleObjectBatcher, FT_SRP_PER_OBJECT_PAYLOAD_BYTES, FT_SRP_PER_OBJECT_PAYLOAD_FLOATS } from '../../rendering/pipeline/FtSrpSingleObjectBatcher.js';
+import { SRP_STATUE_ARCHETYPES, SRP_VARIANT_BUCKET_META, loadSrpStatueArchetypeMeshes, buildSrpStatuePlazaDescriptors, countNaiveScatteredPipelineSwitches } from './SrpStatuesSceneBuilder.js';
+import { SRP_UBO_BINDING_INDEX, createSrpStatueVariantMaterials, bindSrpUboOnCompiledPrograms, createSrpPlazaEnvironment } from './SrpStatuesShaderMaterials.js';
 
 const CAM_PRESETS = Object.freeze({
   plaza_overview: { eye: [-2.4, 9.4, 27.2], target: [-1.4, 3.3, -22.0] },
   hero_closeup: { eye: [1.6, 3.4, 18.8], target: [2.2, 2.2, 8.2] },
   aerial_buckets: { eye: [-2.0, 62.0, 44.0], target: [-1.0, 2.5, -42.0] },
 });
+const formatBytes = (b) => (b <= 0 ? '0 B' : (b < 1024 ? `${b} B` : `${(b / 1024).toFixed(1)} KB`));
 
-function formatBytes(bytes) {
-  if (bytes <= 0) return '0 B';
-  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
-}
-
-export async function bootSrpStatuesDemo({ THREE, bindFtShowcaseCamera, win = window, doc = document }) {
+export async function bootSrpStatuesDemo({ THREE, createFtShowcaseHost = defaultCreateShowcaseHost, win = window, doc = document }) {
   win.__ftManagesOwnUncappedLoop = true;
   const urlParams = new URLSearchParams(win.location.search);
   const forceNoCommercial = urlParams.get('mode') === 'no-commercial' || urlParams.get('noCommercial') === '1';
@@ -40,26 +22,20 @@ export async function bootSrpStatuesDemo({ THREE, bindFtShowcaseCamera, win = wi
 
   const canvas = doc.getElementById('stage');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(win.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(win.devicePixelRatio || 1, 1.5));
   renderer.setSize(win.innerWidth, win.innerHeight);
   const gl = renderer.getContext();
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(52, win.innerWidth / Math.max(1, win.innerHeight), 0.25, 720);
-  const camBinder = bindFtShowcaseCamera({
-    domElement: canvas, windowObj: win, camera,
-    eye: CAM_PRESETS.plaza_overview.eye, target: CAM_PRESETS.plaza_overview.target,
-    moveSpeed: 28, maxSpeed: 320, hintBottomPx: 10,
-  });
+  let host = null, camBinder = null;
 
   const env = createSrpPlazaEnvironment(THREE, scene);
   const variantMaterials = createSrpStatueVariantMaterials(THREE);
   const boundPrograms = new Set();
 
   const uboAlign = Math.max(256, Number(gl.getParameter(gl.UNIFORM_BUFFER_OFFSET_ALIGNMENT)) || 256);
-  const batcher = createFtSrpSingleObjectBatcher({
-    THREE, scene, gl, slotAlignmentBytes: uboAlign, initialCapacity: 2048, cullDistance: 520, baseRenderOrder: 10,
-  });
+  const batcher = createFtSrpSingleObjectBatcher({ THREE, scene, gl, slotAlignmentBytes: uboAlign, initialCapacity: 2048, cullDistance: 520, baseRenderOrder: 10 });
   const slotStrideBytes = batcher.slotStrideBytes, slotStrideFloats = slotStrideBytes >>> 2;
 
   const naiveScratchUbo = gl.createBuffer();
@@ -90,8 +66,7 @@ export async function bootSrpStatuesDemo({ THREE, bindFtShowcaseCamera, win = wi
   let srpEnabled = true, viewMode = 'pbr', dynamicRotation = false, statueCount = 1000, simTimeSec = 0;
   let measuredPipeSwitches = 0, measuredUploadBytes = 0, measuredUploadRanges = 0, naiveVisibleSwitches = 0;
   let latestLoopStats = { fps: 60, frameMs: 16.67 };
-  const visibleScratch = new Uint8Array(4096);
-  const dummyObj = new THREE.Object3D();
+  const visibleScratch = new Uint8Array(4096), dummyObj = new THREE.Object3D();
 
   function applyDrawOrderMode() {
     const grp = batcher.group;
@@ -115,26 +90,19 @@ export async function bootSrpStatuesDemo({ THREE, bindFtShowcaseCamera, win = wi
       const d = descriptors[i];
       if (d.isDynamicMover) dynamicIndices.push(i);
       specs[i] = { ...d, geometry: statueGeometries[d.statueTypeIndex], material: variantMaterials[d.variantIndex], radius: archetypeLoadResult.archetypes[d.statueTypeIndex].boundingRadius };
-      dummyObj.position.set(d.x, 0, d.z);
-      dummyObj.scale.set(d.scale * 0.96, d.plinthHeight, d.scale * 0.96);
-      dummyObj.rotation.set(0, d.rotY, 0);
-      dummyObj.updateMatrix();
-      plinthInstancedMesh.setMatrixAt(i, dummyObj.matrix);
+      dummyObj.position.set(d.x, 0, d.z); dummyObj.scale.set(d.scale * 0.96, d.plinthHeight, d.scale * 0.96); dummyObj.rotation.set(0, d.rotY, 0);
+      dummyObj.updateMatrix(); plinthInstancedMesh.setMatrixAt(i, dummyObj.matrix);
     }
     plinthInstancedMesh.instanceMatrix.needsUpdate = true;
     scene.add(plinthInstancedMesh);
-
-    batcher.setInstances(specs);
-    batcher.flushDirtyRanges();
+    batcher.setInstances(specs); batcher.flushDirtyRanges();
 
     let activeFrameId = -1, lastVariantInFrame = -1;
     const children = batcher.group.children;
     for (let sortedIdx = 0; sortedIdx < children.length; sortedIdx += 1) {
-      const mesh = children[sortedIdx], slot = mesh.userData.ftSrpSlot, desc = descriptors[slot];
+      const mesh = children[sortedIdx], slot = mesh.userData.ftSrpSlot, desc = descriptors[slot], vIdx = desc ? desc.variantIndex : 0;
       mesh.frustumCulled = false; mesh.matrixAutoUpdate = false;
-      mesh.userData.ftSrpSortedOrder = sortedIdx;
-      mesh.userData.ftOriginalIndex = desc ? desc.index : slot;
-      const vIdx = desc ? desc.variantIndex : 0;
+      mesh.userData.ftSrpSortedOrder = sortedIdx; mesh.userData.ftOriginalIndex = desc ? desc.index : slot;
       mesh.onBeforeRender = () => {
         if (renderer.info.programs.length !== boundPrograms.size) bindSrpUboOnCompiledPrograms(gl, renderer, boundPrograms, SRP_UBO_BINDING_INDEX);
         const rFrame = renderer.info.render.frame;
@@ -156,9 +124,9 @@ export async function bootSrpStatuesDemo({ THREE, bindFtShowcaseCamera, win = wi
     applyDrawOrderMode();
   }
 
-  function renderSingleFrame(dtSec) {
+  function renderSingleFrame(dtSec, camAlreadyUpdated = false) {
     if (disposed) return;
-    camBinder.update(dtSec);
+    if (!camAlreadyUpdated) camBinder?.update(dtSec);
     if (dynamicRotation && dynamicIndices.length > 0) {
       simTimeSec += dtSec;
       const deltaAngle = simTimeSec * 1.65;
@@ -167,9 +135,7 @@ export async function bootSrpStatuesDemo({ THREE, bindFtShowcaseCamera, win = wi
         batcher.updateObject(d.itemId, { rotY: d.baseRotY + deltaAngle });
       }
     }
-    const bStats = batcher.update(camera);
-    const bucketVis = [0, 0, 0, 0, 0, 0];
-    const children = batcher.group.children;
+    const bStats = batcher.update(camera), bucketVis = [0, 0, 0, 0, 0, 0], children = batcher.group.children;
     for (let i = 0; i < children.length; i += 1) {
       const m = children[i], idx = m.userData.ftOriginalIndex ?? i, v = m.visible ? 1 : 0;
       visibleScratch[idx] = v;
@@ -204,13 +170,39 @@ export async function bootSrpStatuesDemo({ THREE, bindFtShowcaseCamera, win = wi
     doc.getElementById('st-tris').textContent = `模板 ${tplTris.toLocaleString()} 面`;
   }
 
-  const frameLoop = createFtUncappedFrameLoop({
-    mode: FT_LOOP_MODES.CHANNEL_UNCAPPED,
+  function pickStatueByRay({ rayOrigin, rayDir, intersectRayAabb }) {
+    let best = null, bestT = Infinity;
+    for (let i = 0; i < descriptors.length; i += 1) {
+      const d = descriptors[i], arch = SRP_STATUE_ARCHETYPES[d.statueTypeIndex] || SRP_STATUE_ARCHETYPES[0];
+      const r = 0.88 * d.scale, h = 2.65 * d.scale, mn = [d.x - r, d.plinthHeight, d.z - r], mx = [d.x + r, d.plinthHeight + h, d.z + r];
+      const t = intersectRayAabb(rayOrigin, rayDir, mn, mx);
+      if (t >= 0 && t < bestT) {
+        bestT = t;
+        const bMeta = SRP_VARIANT_BUCKET_META[d.variantIndex] || SRP_VARIANT_BUCKET_META[0];
+        best = {
+          id: d.itemId, name: `${arch.shortLabel} #${d.index}`, kind: `SRP 变体桶 B${d.variantIndex}`, track: 'FT-SingleObject (SRP)',
+          position: [d.x, d.plinthHeight + h * 0.5, d.z], bounds: { min: mn, max: mx }, material: bMeta.shortName, distance: t,
+          extra: { 'UBO 槽位': `#${d.index} (${d.index * slotStrideBytes}B)`, 'PBR': `R=${d.roughness.toFixed(2)} M=${d.metallic.toFixed(2)}`, '动态槽': d.isDynamicMover ? '10% 旋转' : '静止 0B' },
+        };
+      }
+    }
+    return best;
+  }
+
+  const syncBtn = (id, attr, val) => { for (const b of doc.getElementById(id).querySelectorAll('button')) b.classList.toggle('active', b.getAttribute(attr) === String(val)); };
+  host = createFtShowcaseHost({
+    THREE, renderer, scene, camera, windowObj: win, docObj: doc, loopMode: FT_LOOP_MODES.CHANNEL_UNCAPPED,
     thermalPacing: initialUncapped ? FT_THERMAL_PACING_MODES.UNCAPPED : FT_THERMAL_PACING_MODES.VSYNC_60,
-    onRenderFrame: (dt) => { renderSingleFrame(dt); },
+    maxDpr: 1.5, autoStart: false,
+    cameraOptions: { eye: CAM_PRESETS.plaza_overview.eye, target: CAM_PRESETS.plaza_overview.target, moveSpeed: 28, maxSpeed: 320 },
+    ignorePredicate: () => true, pickProvider: pickStatueByRay,
+    onPacingChange: (m) => syncBtn('grp-pace', 'data-pace', m),
+    onFrame: (dt) => { renderSingleFrame(dt, true); },
     onUiOverlay: () => { refreshHudText(); },
     onStats1s: (st) => { latestLoopStats = st; refreshHudText(); },
   });
+  camBinder = host.camBinder;
+  const frameLoop = host.loop;
 
   archetypeLoadResult = await loadSrpStatueArchetypeMeshes({ noCommercial: forceNoCommercial, targetMaxTris: 6500 });
   statueGeometries = archetypeLoadResult.archetypes.map((m) => {
@@ -228,9 +220,8 @@ export async function bootSrpStatuesDemo({ THREE, bindFtShowcaseCamera, win = wi
 
   rebuildPlaza(1000);
   renderSingleFrame(0.016); renderSingleFrame(0.016); refreshHudText();
-  frameLoop.start();
+  host.start();
 
-  const syncBtn = (id, attr, val) => { for (const b of doc.getElementById(id).querySelectorAll('button')) b.classList.toggle('active', b.getAttribute(attr) === String(val)); };
   const api = {
     ready: true,
     waitUntilReady: async () => api.getStats(),
@@ -257,7 +248,7 @@ export async function bootSrpStatuesDemo({ THREE, bindFtShowcaseCamera, win = wi
       renderSingleFrame(0.016); refreshHudText(); return api.getStats();
     },
     setDynamicTenPercent(flag) { return api.setDynamicRotation(flag); },
-    setThermalPacing(mode) { frameLoop.setThermalPacing(mode); syncBtn('grp-pace', 'data-pace', frameLoop.getThermalPacing()); refreshHudText(); return api.getStats(); },
+    setThermalPacing(mode) { host.setThermalPacing(mode); syncBtn('grp-pace', 'data-pace', host.getThermalPacing()); refreshHudText(); return api.getStats(); },
     setCameraPreset(id) {
       const p = CAM_PRESETS[id] || CAM_PRESETS.plaza_overview;
       camBinder.lookAt(p.eye, p.target, true); syncBtn('grp-cam', 'data-cam', CAM_PRESETS[id] ? id : 'plaza_overview');
@@ -281,8 +272,8 @@ export async function bootSrpStatuesDemo({ THREE, bindFtShowcaseCamera, win = wi
     dispose() {
       if (disposed) return;
       disposed = true;
-      win.removeEventListener('resize', onResize); win.removeEventListener('beforeunload', onBeforeUnload);
-      frameLoop.dispose(); camBinder.dispose(); batcher.dispose(); env.dispose();
+      win.removeEventListener('beforeunload', onBeforeUnload);
+      frameLoop.dispose(); camBinder.dispose(); host.dispose(); batcher.dispose(); env.dispose();
       if (plinthInstancedMesh) { scene.remove(plinthInstancedMesh); plinthInstancedMesh.dispose(); plinthInstancedMesh = null; }
       plinthGeo.dispose(); plinthMat.dispose();
       statueGeometries.forEach((g) => g.dispose()); variantMaterials.forEach((m) => m.dispose());
@@ -301,8 +292,7 @@ export async function bootSrpStatuesDemo({ THREE, bindFtShowcaseCamera, win = wi
   doc.getElementById('grp-pace').addEventListener('click', (e) => { const p = e.target.closest('button')?.dataset?.pace; if (p) api.setThermalPacing(p); });
   doc.getElementById('grp-cam').addEventListener('click', (e) => { const c = e.target.closest('button')?.dataset?.cam; if (c) api.setCameraPreset(c); });
   if (initialUncapped) syncBtn('grp-pace', 'data-pace', 'uncapped');
-  const onResize = () => { camera.aspect = win.innerWidth / Math.max(1, win.innerHeight); camera.updateProjectionMatrix(); renderer.setSize(win.innerWidth, win.innerHeight); };
   const onBeforeUnload = () => api.dispose();
-  win.addEventListener('resize', onResize); win.addEventListener('beforeunload', onBeforeUnload);
+  win.addEventListener('beforeunload', onBeforeUnload);
   win.__FT_SRP_STATUES_API__ = api; return api;
 }

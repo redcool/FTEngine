@@ -104,7 +104,7 @@
       createDayTimeSystem,
       createWeatherSystem,
     } from '../world/weather-daytime/index.js';
-    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
+    import { createFtShowcaseHost } from './common/FtShowcaseHost.js';
 
     // ─── 1. 初始化真实运行期模块 ───
     const sky = createProceduralSkyAndClouds({
@@ -456,29 +456,19 @@
     }
     const texBlueNoise = createTex2D(64, 64, bnRgba);
 
-    // ─── 3. 三种实拍对比模式渲染 + 统一 FT-VM 相机操控 ───
+    // ─── 3. 三种实拍对比模式渲染 + 统一 FT-VM 相机操控与点选 ───
     let activeShot = 'sky3';
     let simTime = 1.6;
     let glslCamPos = [0.0, 1.8, 0.0];
     let glslCamRight = [1.0, 0.0, 0.0];
     let glslCamUp = [0.0, 1.0, 0.0];
     let glslCamFwd = [0.0, 0.0, 1.0];
+    let host = null;
     const applyShotDefaultCamera = (shot) => {
-      if (shot === 'fog3') camBinder.lookAt([0, 13.5, 18.5], [0, 13.5, 0]);
-      else camBinder.lookAt([0, 1.8, 0], [0, 1.8, -14]);
+      host?.clearSelection?.();
+      if (shot === 'fog3') host?.camBinder?.lookAt([0, 13.5, 18.5], [0, 13.5, 0]);
+      else host?.camBinder?.lookAt([0, 1.8, 0], [0, 1.8, -14]);
     };
-    const camBinder = bindFtShowcaseCamera({
-      domElement: canvas,
-      eye: [0, 1.8, 0],
-      target: [0, 1.8, -14],
-      moveSpeed: 16,
-      onApplyPose: (st) => {
-        glslCamPos = [st.position[0], Math.max(0.35, st.position[1]), -st.position[2]];
-        glslCamRight = [st.right[0], st.right[1], -st.right[2]];
-        glslCamUp = [st.up[0], st.up[1], -st.up[2]];
-        glslCamFwd = [st.forward[0], st.forward[1], -st.forward[2]];
-      },
-    });
     const splitLabels = document.getElementById('splitLabels');
     const singleHud = document.getElementById('singleHud');
     const card1 = document.getElementById('card1');
@@ -591,11 +581,11 @@
     }
 
     function renderFrame(dt = 1 / 60) {
-      if (dt > 0) camBinder.update(dt);
       simTime += dt;
       sky.step(dt);
-      const w = canvas.clientWidth || 1280;
-      const h = canvas.clientHeight || 636;
+      const dpr = host ? host.getDpr() : Math.min(window.devicePixelRatio || 1, 1.5);
+      const w = Math.max(1, Math.floor((canvas.clientWidth || 1280) * dpr));
+      const h = Math.max(1, Math.floor((canvas.clientHeight || 636) * dpr));
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w; canvas.height = h;
       }
@@ -638,15 +628,54 @@
       };
     };
 
+    host = createFtShowcaseHost({
+      canvas,
+      fovDeg: 58,
+      maxDpr: 1.5,
+      loopMode: 'channel_uncapped',
+      controlBarBottomPx: 92,
+      selectionHudBottomPx: 136,
+      cameraOptions: {
+        eye: [0, 1.8, 0],
+        target: [0, 1.8, -14],
+        fovDeg: 58,
+        moveSpeed: 16,
+        onApplyPose: (st) => {
+          glslCamPos = [st.position[0], Math.max(0.35, st.position[1]), -st.position[2]];
+          glslCamRight = [st.right[0], st.right[1], -st.right[2]];
+          glslCamUp = [st.up[0], st.up[1], -st.up[2]];
+          glslCamFwd = [st.forward[0], st.forward[1], -st.forward[2]];
+        },
+      },
+      getViewportRect: ({ clientX, rect }) => {
+        if (activeShot !== 'sky3' && activeShot !== 'fog3') return rect;
+        const colW = rect.width / 3;
+        const idx = Math.max(0, Math.min(2, Math.floor((clientX - rect.left) / Math.max(1, colW))));
+        return { left: rect.left + idx * colW, top: rect.top, width: colW, height: rect.height };
+      },
+      getPickables: () => {
+        if (activeShot === 'fog3') {
+          return [
+            { id: 'fog_lan', name: '暖色体积雾提灯光源', kind: 'Volumetric Lantern', track: 'BoxSceneFog (4/13/18 taps)', position: [0, 13.5, 0], radius: 3.2, material: 'AdvectDecay + BlueNoise' },
+            { id: 'fog_corridor', name: '弯曲劈雾通道 (密度<=0.25)', kind: 'Carved Fog Corridor', track: 'AdvectDecay 64×64 RGBA8', position: [0, 10.5, 4], radius: 4.5, material: 'DualTiling / Raymarch' },
+          ];
+        }
+        if (activeShot === 'storm') {
+          return [
+            { id: 'storm_clouds', name: '雷雨 32³ 3D 远景乌云层', kind: '3D Cloud Dome', track: 'ProceduralSkyAndClouds (THUNDER)', position: [0, 6.2, -16], radius: 5.5, material: '1-Tap TEXTURE_3D (128KB)' },
+            { id: 'storm_canyon', name: '雷雨峡谷劈雾走廊', kind: 'DualTiling Fog Volume', track: 'BoxSceneFog (4 taps/px)', position: [0, 1.6, -11], radius: 3.8, material: 'SphereFog 地平线对齐' },
+          ];
+        }
+        return [
+          { id: 'sky_sun', name: 'Sky1 双步散射天体与银边云幕', kind: 'Celestial & Cloud Dome', track: 'ProceduralSkyAndClouds (0.032/0.06)', position: [0, 4.6, -15], radius: 4.8, material: 'TEXTURE_3D 远景云' },
+          { id: 'sky_horizon', name: '地平线 SphereFog 无缝色带', kind: 'Horizon Fog Sync', track: 'SphereFogSystem', position: [0, 0.9, -16], radius: 3.6, material: 'Noon / Dusk / Night' },
+        ];
+      },
+      onFrame: (dt) => {
+        renderFrame(Math.min(0.05, Math.max(0.0001, dt)));
+      },
+    });
     renderFrame(0.016);
-    let lastLoopTs = performance.now();
-    function loop(now = performance.now()) {
-      const dt = Math.min(0.05, Math.max(0.0001, (now - lastLoopTs) * 0.001));
-      lastLoopTs = now;
-      renderFrame(dt);
-      requestAnimationFrame(loop);
-    }
-    requestAnimationFrame(loop);
   </script>
 </body>
 </html>

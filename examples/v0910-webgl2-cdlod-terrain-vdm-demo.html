@@ -138,16 +138,16 @@
 
   <script type="module">
     import * as THREE from 'three';
-    import { createOneSecondFpsMeter } from '../profiler/OneSecondFpsMeter.js';
-    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
+    import { createFtShowcaseHost, FT_LOOP_MODES } from './common/FtShowcaseHost.js';
     import {
       createWebGl2CdlodTerrain,
       createWebGl2VdmNatureInstancer,
     } from '../rendering/terrain/ThreeCdlodTerrainAndVdmRenderer.js';
 
+    window.__ftManagesOwnUncappedLoop = true;
     const canvas = document.getElementById('stage');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     renderer.setClearColor(0x000000, 0);
 
@@ -180,9 +180,12 @@
       [0.24, 0.23, 0.29], // 7: 黑曜石陨石岩
     ];
 
+    const NATURE_LABELS = ['层状砂岩巨石', '玄武岩六棱柱', '悬挑蘑菇风蚀岩', '风蚀斜崖', '荒漠灌木', '阔叶树冠', '扭曲古木桩', '黑曜石陨石岩'];
+    let curNatureList = [];
     function buildNatureInstances(totalCount) {
       const rand = makeRng(20261224);
       const list = new Array(totalCount);
+      curNatureList = list;
       // 前 24 个在河谷展示台精准排布全部 8 类 VDM 造型（蘑菇岩/玄武岩/灌木/树冠/砂岩/木桩/黑曜石）
       const heroCenterX = 48, heroCenterZ = -32;
       for (let i = 0; i < totalCount; i += 1) {
@@ -237,24 +240,95 @@
     });
     scene.add(vdmInstancer.mesh);
 
-    // 3) 统一 FT-VM 相机控制器（预设 + 自动环绕巡航 + Alt+鼠 / 右键+WASD/QE / F 聚焦）
+    // 3) 全站统一 FtShowcaseHost（FT-VM 相机 + 真60Hz护温 + DPR<=1.5 + 严格 2-DC VDM/地形射线拾取）
     const $ = (id) => document.getElementById(id);
     let autoOrbit = true;
     const initPanY = terrain.sampleHeight(-120, 220) + 95;
-    const camBinder = bindFtShowcaseCamera({
-      domElement: canvas,
-      windowObj: window,
-      camera,
-      eye: [-120, initPanY, 220],
-      target: [30, 56, -24],
-      moveSpeed: 56,
-      autoOrbit: true,
-      autoOrbitSpeed: 0.14,
-      onUserInteract: () => {
-        autoOrbit = false;
-        updateOrbitBtn();
+    let latestStats = { fps: 0, drawCalls: 0, terrain: null, vdm: null };
+    let lastTStats = { patchCount: 0, triCount: 0, lodCounts: [] }, lastVStats = { visibleCount: 0, totalCount: 0, triCount: 0 }, cpuMsAcc = 0, cpuFrames = 0;
+
+    function pickCdlodAndVdm({ rayOrigin, rayDir, intersectRayAabb }) {
+      let best = null, bestT = Infinity;
+      for (let i = 0; i < curNatureList.length; i += 1) {
+        const it = curNatureList[i];
+        if ((it.x - rayOrigin[0]) ** 2 + (it.z - rayOrigin[2]) ** 2 > 460 * 460) continue;
+        const mn = [it.x - it.sx * 0.85, it.y - it.sy * 0.55, it.z - it.sz * 0.85];
+        const mx = [it.x + it.sx * 0.85, it.y + it.sy * 0.95, it.z + it.sz * 0.85];
+        const t = intersectRayAabb(rayOrigin, rayDir, mn, mx);
+        if (t >= 0 && t < bestT) {
+          bestT = t;
+          best = {
+            id: `vdm_nature_${i}`, name: `${NATURE_LABELS[it.layerIdx] || 'VDM自然物'} #${i}`,
+            kind: '1-DC 向量置换自然物', track: 'FT-Instance (VDM)',
+            instanceId: i, position: [it.x, it.y + it.sy * 0.2, it.z], bounds: { min: mn, max: mx },
+            material: `VDM Layer #${it.layerIdx}`, extra: { '置换振幅': it.dispAmp.toFixed(2) }, distance: t,
+          };
+        }
+      }
+      if (!best) {
+        for (let step = 6; step <= 520; step += 6) {
+          const px = rayOrigin[0] + rayDir[0] * step, py = rayOrigin[1] + rayDir[1] * step, pz = rayOrigin[2] + rayDir[2] * step;
+          const h = terrain.sampleHeight(px, pz);
+          if (py <= h) {
+            best = {
+              id: `cdlod_patch_${Math.round(px)}_${Math.round(pz)}`, name: 'CDLOD 大峡谷地表',
+              kind: '1-DC 四叉树实例化地形', track: 'FT-Instance (CDLOD)',
+              position: [px, h, pz], radius: 9.0, material: 'Procedural Canyon Triplanar',
+              extra: { '高程': `${h.toFixed(1)} m` }, distance: step,
+            };
+            break;
+          }
+        }
+      }
+      return best;
+    }
+
+    const host = createFtShowcaseHost({
+      THREE, renderer, scene, camera,
+      loopMode: FT_LOOP_MODES.CHANNEL_UNCAPPED,
+      maxDpr: 1.5,
+      autoStart: false,
+      cameraOptions: {
+        eye: [-120, initPanY, 220], target: [30, 56, -24], moveSpeed: 56,
+        autoOrbit: true, autoOrbitSpeed: 0.14,
+        onUserInteract: () => { autoOrbit = false; updateOrbitBtn(); },
+      },
+      ignorePredicate: () => true,
+      pickProvider: pickCdlodAndVdm,
+      onFrame: () => {
+        if (autoOrbit) {
+          const minY = Math.max(terrain.sampleHeight(camera.position.x, camera.position.z) + 46, 118);
+          if (camera.position.y < minY) {
+            host.camBinder.lookAt([camera.position.x, minY, camera.position.z], [30, 56, -24], false);
+          }
+        }
+        const t0 = performance.now();
+        lastTStats = terrain.update(camera);
+        lastVStats = vdmInstancer.update(camera);
+        renderer.info.reset();
+        renderer.render(scene, camera);
+        cpuMsAcc += performance.now() - t0;
+        cpuFrames += 1;
+        latestStats = {
+          fps: host.getStats().fps, frameMsAvg: host.getStats().frameMs,
+          cpuMsAvg: cpuFrames > 0 ? cpuMsAcc / cpuFrames : 0,
+          drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles,
+          terrain: lastTStats, vdm: lastVStats,
+        };
+      },
+      onStats1s: (rep) => {
+        const cpuAvg = cpuFrames > 0 ? (cpuMsAcc / cpuFrames) : 0;
+        cpuMsAcc = 0; cpuFrames = 0;
+        latestStats.fps = rep.fps; latestStats.frameMsAvg = rep.frameMs; latestStats.cpuMsAvg = cpuAvg;
+        $('st-fps').textContent = `${rep.fps.toFixed(1)} FPS · ${rep.frameMs.toFixed(2)}ms (CPU ${cpuAvg.toFixed(2)}ms)`;
+        $('st-dc').textContent = `${renderer.info.render.calls} DC (地形 1 + VDM 1)`;
+        $('st-terrain').textContent = `${lastTStats.patchCount} 块 · ${(lastTStats.triCount / 1000).toFixed(1)}K 面`;
+        $('st-vdm').textContent = `${lastVStats.visibleCount.toLocaleString()} / ${lastVStats.totalCount.toLocaleString()} · ${(lastVStats.triCount / 1000).toFixed(0)}K 面`;
+        $('st-lods').textContent = lastTStats.lodCounts.map((c, idx) => `L${idx}:${c}`).join(' ');
+        $('st-tris').textContent = `${(renderer.info.render.triangles / 1000).toFixed(0)}K 面 · ${canvas.width}×${canvas.height}`;
       },
     });
+    const camBinder = host.camBinder;
     const PRESETS = {
       panorama: () => {
         autoOrbit = true;
@@ -307,60 +381,7 @@
     $('btn-cam-closeup').addEventListener('click', () => { PRESETS.closeup(); setPresetBtn('btn-cam-closeup'); updateOrbitBtn(); });
     $('btn-cam-seam').addEventListener('click', () => { PRESETS.seam(); setPresetBtn('btn-cam-seam'); updateOrbitBtn(); });
     $('btn-orbit').addEventListener('click', () => { autoOrbit = !autoOrbit; camBinder.setAutoOrbit(autoOrbit); updateOrbitBtn(); });
-
-    window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight, false);
-    });
-
-    // 5) 严格 1.0s FPS 窗口与主循环
-    const fpsMeter = createOneSecondFpsMeter();
-    let prevT = performance.now();
-    let latestStats = { fps: 0, drawCalls: 0, terrain: null, vdm: null };
-
-    function renderOneFrame(now) {
-      const dt = Math.min(0.05, Math.max(0.0001, (now - prevT) * 0.001));
-      prevT = now;
-
-      camBinder.setAutoOrbit(autoOrbit);
-      camBinder.update(dt);
-      if (autoOrbit) {
-        const minY = Math.max(terrain.sampleHeight(camera.position.x, camera.position.z) + 46, 118);
-        if (camera.position.y < minY) {
-          camBinder.lookAt([camera.position.x, minY, camera.position.z], [30, 56, -24], false);
-        }
-      }
-
-      const t0 = performance.now();
-      const tStats = terrain.update(camera);
-      const vStats = vdmInstancer.update(camera);
-      renderer.info.reset();
-      renderer.render(scene, camera);
-      const cpuMs = performance.now() - t0;
-
-      const report = fpsMeter.tick(now, cpuMs);
-      const snap = fpsMeter.lastReport;
-      latestStats = {
-        fps: snap.fps,
-        frameMsAvg: snap.frameAvgMs,
-        cpuMsAvg: snap.gpuAvgMs,
-        drawCalls: renderer.info.render.calls,
-        triangles: renderer.info.render.triangles,
-        terrain: tStats,
-        vdm: vStats,
-      };
-      if (report) {
-        $('st-fps').textContent = `${report.fps.toFixed(1)} FPS · ${report.frameAvgMs.toFixed(2)}ms (CPU ${report.gpuAvgMs.toFixed(2)}ms)`;
-        $('st-dc').textContent = `${renderer.info.render.calls} DC (地形 1 + VDM 1)`;
-        $('st-terrain').textContent = `${tStats.patchCount} 块 · ${(tStats.triCount / 1000).toFixed(1)}K 面`;
-        $('st-vdm').textContent = `${vStats.visibleCount.toLocaleString()} / ${vStats.totalCount.toLocaleString()} · ${(vStats.triCount / 1000).toFixed(0)}K 面`;
-        $('st-lods').textContent = tStats.lodCounts.map((c, idx) => `L${idx}:${c}`).join(' ');
-        $('st-tris').textContent = `${(renderer.info.render.triangles / 1000).toFixed(0)}K 面 · ${canvas.width}×${canvas.height}`;
-      }
-      requestAnimationFrame(renderOneFrame);
-    }
-    requestAnimationFrame(renderOneFrame);
+    host.start();
 
     window.__FT_DEMO_API__ = {
       setViewMode: applyViewMode,

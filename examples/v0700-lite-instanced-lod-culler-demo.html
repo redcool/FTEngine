@@ -82,11 +82,11 @@
     import * as THREE from 'three';
     import { createFtEngineLite } from '../index.js';
     import { createThreeInstancedLodCuller } from '../rendering/meshlet/ThreeInstancedLodCuller.js';
-    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
+    import { createFtShowcaseHost } from './common/FtShowcaseHost.js';
 
     const canvas = document.getElementById('stage');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -109,6 +109,7 @@
     );
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
+    ground.userData.ftNonPickable = true;
     scene.add(ground);
 
     // 3 档色标区分的真实 InstancedMesh（LOD0 精细多段圆柱塔 / LOD1 中模八棱柱 / LOD2 简盒）
@@ -118,16 +119,22 @@
       new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.42, metalness: 0.25 }),
       TOTAL
     );
+    lod0Mesh.name = 'LOD0 近景精细圆柱塔';
+    lod0Mesh.userData.ftShowcaseMeta = { kind: 'InstancedMesh (16段精模)', track: 'LOD0 (<42m · FT-Instance)' };
     const lod1Mesh = new THREE.InstancedMesh(
       new THREE.CylinderGeometry(1.1, 1.35, 6.2, 7),
       new THREE.MeshStandardMaterial({ color: 0x34d399, roughness: 0.55, metalness: 0.15 }),
       TOTAL
     );
+    lod1Mesh.name = 'LOD1 中景八棱柱塔';
+    lod1Mesh.userData.ftShowcaseMeta = { kind: 'InstancedMesh (7段中模)', track: 'LOD1 (42~98m · FT-Instance)' };
     const lod2Mesh = new THREE.InstancedMesh(
       new THREE.BoxGeometry(2.3, 6.2, 2.3),
       new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.75, metalness: 0.05 }),
       TOTAL
     );
+    lod2Mesh.name = 'LOD2 远景简盒塔';
+    lod2Mesh.userData.ftShowcaseMeta = { kind: 'InstancedMesh (远景简盒)', track: 'LOD2 (98~185m · FT-Instance)' };
     for (const m of [lod0Mesh, lod1Mesh, lod2Mesh]) {
       m.castShadow = true;
       m.receiveShadow = true;
@@ -182,15 +189,14 @@
     let viewMode = 'close';
     let pausedManual = false;
     let simTime = 0;
-    let lastTs = performance.now();
     let userCamActive = false;
-    const camBinder = bindFtShowcaseCamera({
-      domElement: canvas,
-      camera,
-      target: [0, 3.5, -48],
-      moveSpeed: 32,
-      onUserInteract: () => { userCamActive = true; },
-    });
+    let host = null;
+    const activateUserCam = () => {
+      if (!userCamActive) {
+        userCamActive = true;
+        host?.camBinder?.syncFromCamera?.();
+      }
+    };
 
     function applyCameraPose(t) {
       if (viewMode === 'pan') {
@@ -235,9 +241,9 @@
       ground.position.z += 100;
       camera.position.x -= 100;
       camera.position.z += 100;
-      if (userCamActive) {
-        const st = camBinder.getState();
-        camBinder.lookAt([st.position[0] - 100, st.position[1], st.position[2] + 100], [st.orbitPivot[0] - 100, st.orbitPivot[1], st.orbitPivot[2] + 100]);
+      if (userCamActive && host?.camBinder) {
+        const st = host.camBinder.getState();
+        host.camBinder.lookAt([st.position[0] - 100, st.position[1], st.position[2] + 100], [st.orbitPivot[0] - 100, st.orbitPivot[1], st.orbitPivot[2] + 100]);
       }
       eng.csmShadows?.applyOriginShift(-100, 0, 100);
     });
@@ -246,19 +252,6 @@
       if (pausedManual) eng.time.pushPause?.('demo_btn');
       else eng.time.popPause?.('demo_btn');
     });
-
-    function animate(ts) {
-      const rawDt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
-      lastTs = ts;
-      const stepInfo = eng.step(rawDt);
-      simTime += stepInfo.simDt;
-      if (!userCamActive) applyCameraPose(simTime);
-      else camBinder.update(rawDt);
-      const stats = culler.update(camera);
-      renderer.render(scene, camera);
-      updateHud(stats, stepInfo);
-      requestAnimationFrame(animate);
-    }
 
     window.__v0700Demo = {
       eng,
@@ -278,18 +271,40 @@
       getStats: () => ({ lite: eng.getDiagnostics(), culler: culler.getStats() }),
     };
 
-    window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight, false);
-    });
-
     applyCameraPose(0);
     const firstStats = culler.update(camera);
     const firstStep = eng.step(1 / 60);
     renderer.render(scene, camera);
     updateHud(firstStats, firstStep);
-    requestAnimationFrame(animate);
+
+    host = createFtShowcaseHost({
+      canvas,
+      THREE,
+      renderer,
+      scene,
+      camera,
+      maxDpr: 1.5,
+      autoUpdateCamera: false,
+      cameraOptions: {
+        target: [0, 3.5, -48],
+        fovDeg: 56,
+        moveSpeed: 32,
+        onUserInteract: activateUserCam,
+      },
+      onSelectionChange: (sel) => {
+        if (sel) activateUserCam();
+      },
+      onFrame: (dt) => {
+        const rawDt = Math.min(0.05, Math.max(0.001, dt));
+        const stepInfo = eng.step(rawDt);
+        simTime += stepInfo.simDt;
+        if (!userCamActive) applyCameraPose(simTime);
+        else host?.camBinder?.update(rawDt);
+        const stats = culler.update(camera);
+        renderer.render(scene, camera);
+        updateHud(stats, stepInfo);
+      },
+    });
   </script>
 </body>
 </html>

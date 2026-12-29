@@ -1,4 +1,4 @@
-// FtUncappedFrameLoop.js — 全引擎通用无锁与护温帧调度器（统一破除 60Hz/120Hz/160Hz rAF 锁 + VSync 60 / 120 FPS 护温限帧 + 1s 真实完成帧 FPS 统计，L0 foundation/render-pipeline · <=295L）。
+// FtUncappedFrameLoop.js — 全引擎通用无锁与护温帧调度器（统一破除 60Hz/120Hz/160Hz rAF 锁 + 真时间戳 VSync 60 / 120 FPS 护温闸门 + 1s 真实完成帧 FPS 统计，L0 foundation/render-pipeline · <=320L）。
 // 零 Three.js / 零 DOM 强依赖：一套调度器同时覆盖 WebGPU 离屏队列泵（offscreen_pump）、护温限帧（60/120）与 WebGL2 零延迟通道泵（channel_uncapped）！
 
 export const FT_LOOP_MODES = Object.freeze({
@@ -56,6 +56,8 @@ export function createFtUncappedFrameLoop({
   let paceTimerId = 0;
   let channelScheduled = false;
   let prevStepTs = nowFn();
+  let prevRafTickTs = -Infinity;
+  let nextPacedRafTs = -Infinity;
   let lastPumpSubmitTs = 0;
   let lastPresentTs = 0;
   let needsCompositorYield = false;
@@ -177,6 +179,29 @@ export function createFtUncappedFrameLoop({
     rafId = 0;
     if (!running || disposed) return;
     const now = Number.isFinite(ts) ? ts : nowFn();
+    if (isHidden()) {
+      prevStepTs = now;
+      prevRafTickTs = now;
+      nextPacedRafTs = -Infinity;
+      flushStatsIfReady(now);
+      rafId = rafFn(onRafTick);
+      return;
+    }
+    const rafDt = Number.isFinite(prevRafTickTs) ? Math.max(0, now - prevRafTickTs) : Infinity;
+    prevRafTickTs = now;
+    if (!isUncapped && curFpsCap > 0 && !(activeMode === FT_LOOP_MODES.OFFSCREEN_PUMP && curFpsCap > 60)) {
+      const targetMs = 1000 / curFpsCap;
+      if (Number.isFinite(nextPacedRafTs) && now < nextPacedRafTs - 1.6) {
+        flushStatsIfReady(now);
+        rafId = rafFn(onRafTick);
+        return;
+      }
+      if (!Number.isFinite(nextPacedRafTs) || rafDt >= targetMs - 1.6 || now > nextPacedRafTs + targetMs) {
+        nextPacedRafTs = now + targetMs;
+      } else {
+        nextPacedRafTs += targetMs;
+      }
+    }
     if (activeMode === FT_LOOP_MODES.OFFSCREEN_PUMP) {
       if (isUncapped || curFpsCap > 60) {
         pumpOffscreen();
@@ -206,6 +231,8 @@ export function createFtUncappedFrameLoop({
     const now = nowFn();
     winStartTs = now;
     prevStepTs = now;
+    prevRafTickTs = -Infinity;
+    nextPacedRafTs = -Infinity;
     winRenderedFrames = 0;
     winPresentFrames = 0;
     if (typeof getCompletedGpuFrames === 'function') winStartGpuDone = Number(getCompletedGpuFrames()) || 0;

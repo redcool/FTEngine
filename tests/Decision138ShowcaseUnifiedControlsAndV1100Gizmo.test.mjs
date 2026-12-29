@@ -208,6 +208,7 @@ describe('Decision #138 · 全站观察展示台统一 FT-VM 操控 + FTWater 2.
       } else {
         observationCount += 1;
         const hasUnifiedFtVmCam = html.includes('FtShowcaseCameraBinder.js')
+          || html.includes('FtShowcaseHost.js')
           || (cleanRel === 'examples/v0920-real-nanite-scans-lucy-valley-benchmark.html' && html.includes('createFlyCameraController'));
         assert.ok(hasUnifiedFtVmCam, `观察型展示页 ${cleanRel} 必须接入统一 FT-VM 相机操控`);
       }
