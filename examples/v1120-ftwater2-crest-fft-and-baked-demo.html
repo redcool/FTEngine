@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
   <link rel="icon" href="data:," />
-  <title>FTEngine v1.1.2 · FTWater 2.0 双轨水体（Crest 同心环 Clipmap + WebGPU 3级联 FFT ∥ Blender 64帧零发热烘焙 + 统一光学着色）</title>
+  <title>FTEngine v1.1.4 · FTWater 2.0 × PowerWater 顶/侧双面水体 + Sky1 真实透视云幕标杆演示台</title>
   <script type="importmap">
     { "imports": { "three": "../vendor/three/three.module.js", "@ft/common/": "/@ft-common/" } }
   </script>
@@ -13,53 +13,57 @@
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #091829; color: #e2e8f0; font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; }
     #stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
     #hud {
-      position: fixed; top: 12px; left: 12px; width: 386px; max-width: calc(100vw - 24px);
-      border-radius: 11px; z-index: 20;
+      position: fixed; top: 12px; left: 12px; width: 402px; max-width: calc(100vw - 24px);
+      max-height: calc(100vh - 54px); overflow-y: auto; border-radius: 11px; z-index: 20;
       background: rgba(7, 16, 30, 0.86); border: 1px solid rgba(56, 189, 248, 0.42);
-      backdrop-filter: blur(9px); font-size: 12px; line-height: 1.45;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+      backdrop-filter: blur(9px); font-size: 12px; line-height: 1.45; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
     }
     .hud-head {
       display: flex; justify-content: space-between; align-items: center; gap: 8px;
-      padding: 10px 13px; cursor: pointer; user-select: none;
-      border-bottom: 1px solid rgba(56, 189, 248, 0.22);
+      padding: 9px 13px; cursor: pointer; user-select: none; border-bottom: 1px solid rgba(56, 189, 248, 0.22);
     }
     #hud.collapsed .hud-body { display: none; }
     #hud.collapsed .hud-head { border-bottom-color: transparent; }
     .hud-title { font-size: 13px; font-weight: 700; color: #38bdf8; }
     .pill { font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; padding: 2px 7px; border-radius: 999px; background: rgba(16, 185, 129, 0.18); border: 1px solid rgba(16, 185, 129, 0.55); color: #34d399; }
-    .hud-body { padding: 10px 13px 12px; }
-    .row { display: grid; grid-template-columns: 106px 1fr 48px; align-items: center; gap: 7px; margin-bottom: 5px; }
+    .hud-body { padding: 9px 13px 11px; }
+    .sec-lbl { font-size: 10.8px; font-weight: 700; color: #7dd3fc; margin: 6px 0 4px; display: flex; justify-content: space-between; }
+    .row { display: grid; grid-template-columns: 106px 1fr 48px; align-items: center; gap: 7px; margin-bottom: 4px; }
     .row.wide { grid-template-columns: 106px 1fr; }
     .row label { font-size: 11.2px; color: #cbd5e1; }
     .row span { font-family: ui-monospace, Consolas, monospace; font-size: 10.8px; text-align: right; color: #7dd3fc; }
     select, input[type="range"] { width: 100%; accent-color: #06b6d4; }
-    select {
-      background: #0f1f36; color: #f1f5f9; border: 1px solid rgba(56, 189, 248, 0.45);
-      border-radius: 5px; padding: 3px 6px; font-size: 11.2px;
-    }
-    .btns { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 7px; }
-    button {
-      cursor: pointer; border-radius: 6px; padding: 5px 8px; font-size: 11px;
-      border: 1px solid rgba(56, 189, 248, 0.48); background: #0e4f73; color: #fff; font-weight: 600;
-    }
+    select { background: #0f1f36; color: #f1f5f9; border: 1px solid rgba(56, 189, 248, 0.45); border-radius: 5px; padding: 3px 6px; font-size: 11.2px; }
+    .btns { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 5px; }
+    button { cursor: pointer; border-radius: 6px; padding: 5px 8px; font-size: 11px; border: 1px solid rgba(56, 189, 248, 0.48); background: #0e4f73; color: #fff; font-weight: 600; }
     button.alt { background: #17253a; border-color: rgba(148, 163, 184, 0.36); color: #cbd5e1; }
     button.active { background: #0891b2; border-color: #67e8f9; color: #fff; }
-    .stat {
-      margin-top: 8px; padding: 6px 8px; border-radius: 6px;
-      background: rgba(11, 22, 39, 0.88); border: 1px solid rgba(148, 163, 184, 0.22);
-      font-family: ui-monospace, Consolas, monospace; font-size: 10.6px; color: #bae6fd;
-    }
+    .stat { margin-top: 7px; padding: 6px 8px; border-radius: 6px; background: rgba(11, 22, 39, 0.88); border: 1px solid rgba(148, 163, 184, 0.22); font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; color: #bae6fd; }
   </style>
 </head>
 <body>
   <canvas id="stage"></canvas>
   <div id="hud">
     <div class="hud-head" id="hud-toggle" title="点击折叠/展开控制面板">
-      <span class="hud-title">FTWater 2.0 · Crest Clipmap 双轨海洋</span>
-      <span class="pill" id="pill-track">v1.1.2 · FFT</span>
+      <span class="hud-title">PowerWater 顶/侧水体 + Sky1 云幕</span>
+      <span class="pill" id="pill-track">v1.1.4 · FFT</span>
     </div>
     <div class="hud-body">
+      <div class="sec-lbl"><span>Unity 三大标杆一键对照机位</span><span id="st-tex-src">探测贴图…</span></div>
+      <div class="btns" id="grp-bench-cam">
+        <button type="button" data-cam="sky1_clouds" class="alt">① Sky1 云幕仰视</button>
+        <button type="button" data-cam="powerwater_top" class="active">② PowerWater 顶视碎波孔雀青</button>
+        <button type="button" data-cam="powerwater_side" class="alt">③ PowerWater 侧面水体断面</button>
+      </div>
+      <div class="btns" id="grp-extra-cam">
+        <button type="button" data-cam="vista" class="alt">🌅 无限海全景</button>
+        <button type="button" data-cam="baked_cove" class="alt">🏝 烘焙海湾</button>
+        <button type="button" data-cam="shoreline_closeup" class="alt">🪨 近岸防穿帮</button>
+        <button type="button" id="btn-cutaway" class="active">🧊 水体侧面断面箱：开</button>
+        <button type="button" id="btn-wire" class="alt">🕸 网格</button>
+      </div>
+
+      <div class="sec-lbl"><span>双轨波浪计算与海况档位</span></div>
       <div class="row wide">
         <label for="sel-track">计算轨道</label>
         <select id="sel-track">
@@ -75,30 +79,32 @@
           <option value="open_ocean">Open Ocean (256²×64 · 32 MB 深海重浪)</option>
         </select>
       </div>
-      <div class="row"><label>海面风速 U10</label><input id="rng-wind" type="range" min="3.0" max="22.0" step="0.5" value="13.5" /><span id="v-wind">13.5m/s</span></div>
-      <div class="row"><label>涌浪总波高</label><input id="rng-amp" type="range" min="0.10" max="1.45" step="0.03" value="0.62" /><span id="v-amp">0.62</span></div>
-      <div class="row"><label>浪尖陡峭度</label><input id="rng-chop" type="range" min="0.20" max="1.80" step="0.05" value="1.22" /><span id="v-chop">1.22</span></div>
-      <div class="row"><label>波峰翡翠 SSS</label><input id="rng-sss" type="range" min="0.0" max="2.6" step="0.05" value="1.45" /><span id="v-sss">1.45</span></div>
-      <div class="row"><label>色散焦散强度</label><input id="rng-caus" type="range" min="0.0" max="2.5" step="0.05" value="1.35" /><span id="v-caus">1.35</span></div>
-      <div class="row"><label>光谱水深吸收</label><input id="rng-abs" type="range" min="0.35" max="2.40" step="0.05" value="1.00" /><span id="v-abs">1.00×</span></div>
-      <div class="btns">
-        <button id="btn-cam-vista" class="active">🌅 涌浪SSS全景</button>
-        <button id="btn-cam-cove" class="alt">🏝 烘焙海湾中景</button>
-        <button id="btn-cam-shore" class="alt">🪨 岸边礁柱防穿帮</button>
-        <button id="btn-wire" class="alt">🕸 Clipmap网格</button>
-      </div>
-      <div class="stat" id="st-water">初始化 Crest 7环同心 Clipmap 与双轨水体...</div>
+
+      <div class="sec-lbl"><span>PowerWater 光学 &amp; Sky1 云幕实时参数</span></div>
+      <div class="row"><label>海面风速 U10</label><input id="rng-wind" type="range" min="3.0" max="22.0" step="0.5" value="12.5" /><span id="v-wind">12.5m/s</span></div>
+      <div class="row"><label>涌浪总波高</label><input id="rng-amp" type="range" min="0.10" max="1.45" step="0.03" value="0.78" /><span id="v-amp">0.78</span></div>
+      <div class="row"><label>4频太阳碎闪</label><input id="rng-spk" type="range" min="0.20" max="3.00" step="0.05" value="1.45" /><span id="v-spk">1.45</span></div>
+      <div class="row"><label>孔雀青吸收度</label><input id="rng-abs" type="range" min="0.35" max="2.40" step="0.05" value="1.00" /><span id="v-abs">1.00×</span></div>
+      <div class="row"><label>Sky1 云层覆盖</label><input id="rng-cld" type="range" min="0.15" max="0.90" step="0.02" value="0.50" /><span id="v-cld">0.50</span></div>
+      <div class="stat" id="st-water">初始化 Sky1 透视云幕 + PowerWater 顶/侧双面水体...</div>
     </div>
   </div>
 
   <script type="module">
     import * as THREE from 'three';
+    import { createFtSky1CloudDome } from '../foundation/atmosphere/index.js';
     import {
       FT_WATER2_TRACKS,
       FT_WATER2_BAKED_TIERS,
+      loadFtPowerTextures,
       mountFtWater2ToThree,
     } from '../rendering/water/index.js';
     import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
+    import {
+      BENCHMARK_CUTAWAY_BOX,
+      WATER2_CAMERA_PRESETS,
+      buildWater2BenchmarkEnvironment,
+    } from './water2-benchmark/Water2BenchmarkScene.js';
 
     const urlParams = new URLSearchParams(location.search);
     const forceNoCommercial = urlParams.get('mode') === 'no-commercial' || urlParams.get('noCommercial') === '1';
@@ -108,211 +114,35 @@
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.04;
+    renderer.toneMappingExposure = 1.02;
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0xb8d4eb, 0.0014);
+    const camera = new THREE.PerspectiveCamera(46, window.innerWidth / Math.max(1, window.innerHeight), 0.25, 2400);
 
-    const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.25, 2200);
-    const CAMERA_PRESETS = {
-      vista: { pos: [0.6, 3.35, 13.8], look: [-0.8, 0.35, -24.0] },
-      baked_cove: { pos: [5.4, 4.15, 15.2], look: [-1.6, 0.10, -20.0] },
-      shoreline_closeup: { pos: [-2.8, 2.05, 9.2], look: [0.9, -0.35, 0.8] },
-    };
-    let activeCameraPreset = urlParams.get('cam') || 'vista';
-
-    function applyCameraPreset(presetKey) {
-      const alias = presetKey === '01' ? 'vista' : presetKey === '02' ? 'baked_cove' : presetKey === '03' ? 'shoreline_closeup' : presetKey;
-      const p = CAMERA_PRESETS[alias] || CAMERA_PRESETS.vista;
-      activeCameraPreset = CAMERA_PRESETS[alias] ? alias : 'vista';
-      camera.position.set(p.pos[0], p.pos[1], p.pos[2]);
-      camera.lookAt(p.look[0], p.look[1], p.look[2]);
-      camera.updateMatrixWorld(true);
-      document.getElementById('btn-cam-vista').className = activeCameraPreset === 'vista' ? 'active' : 'alt';
-      document.getElementById('btn-cam-cove').className = activeCameraPreset === 'baked_cove' ? 'active' : 'alt';
-      document.getElementById('btn-cam-shore').className = activeCameraPreset === 'shoreline_closeup' ? 'active' : 'alt';
-    }
-    applyCameraPreset(activeCameraPreset);
-
-    // 低角暖金斜阳 + 海岸沙滩漫射补光（消除背光礁岩死黑，同时逆光打亮浪尖翡翠 SSS）
-    const sunVec = new THREE.Vector3(0.32, 0.25, -0.914).normalize();
+    // 阳向方位与俯仰调校：使顶视左半深海呈现跃动碎金波光，右半浅海呈现通透孔雀青折射
+    const sunVec = new THREE.Vector3(-0.34, 0.56, -0.754).normalize();
     const sunDir = [sunVec.x, sunVec.y, sunVec.z];
-    const dirLight = new THREE.DirectionalLight(0xffe8c2, 2.85);
-    dirLight.position.set(sunDir[0] * 120, sunDir[1] * 120, sunDir[2] * 120);
-    scene.add(dirLight);
-    const bounceFill = new THREE.DirectionalLight(0xf6dfc0, 1.05);
-    bounceFill.position.set(-28, 36, 85);
-    scene.add(bounceFill);
-    scene.add(new THREE.HemisphereLight(0x9ed0ff, 0x9c8260, 1.08));
+    const benchEnv = buildWater2BenchmarkEnvironment(THREE, scene, sunDir);
 
-    // 真实多频大气天空穹顶（0.53° 物理太阳视直径 + 柔和米氏日冕，与水体反射天空严格同源）
-    const skyGeo = new THREE.SphereGeometry(1600, 40, 24);
-    const skyMat = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      uniforms: { uSunDir: { value: sunVec } },
-      vertexShader: `varying vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-      fragmentShader: `
-        varying vec3 vDir;
-        uniform vec3 uSunDir;
-        vec3 skyAces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
-        void main() {
-          vec3 d = normalize(vDir);
-          vec3 L = normalize(uSunDir);
-          float up = clamp(d.y, 0.0, 1.0);
-          vec3 horizon = vec3(0.46, 0.68, 0.88);
-          vec3 zenith = vec3(0.06, 0.21, 0.54);
-          vec3 col = mix(horizon, zenith, pow(up, 0.52));
-          float mu = max(dot(d, L), 0.0);
-          col += vec3(1.0, 0.72, 0.40) * pow(mu, 14.0) * (1.0 - up * 0.65) * 0.34;
-          col += vec3(1.0, 0.88, 0.68) * pow(mu, 220.0) * 0.95;
-          col += vec3(1.0, 0.97, 0.88) * smoothstep(0.99982, 0.99995, dot(d, L)) * 6.0;
-          gl_FragColor = vec4(pow(skyAces(col), vec3(1.0 / 2.2)), 1.0);
-        }
-      `,
+    // 零拷贝加载 SharedAssets/powerTextures 五联噪声贴图（--no-commercial 零请求零 404 程序化回退）
+    const powerTexPack = await loadFtPowerTextures({ THREE, noCommercial: forceNoCommercial });
+    document.getElementById('st-tex-src').textContent = powerTexPack.source === 'shared_power_textures'
+      ? 'powerTextures 5/5 真源'
+      : '程序化无缝贴图 (0 404)';
+
+    // Sky1 高空球壳透视双层层积/卷云天幕
+    const sky1Dome = createFtSky1CloudDome({
+      THREE,
+      scene,
+      fractalSimplexTex: powerTexPack.textures.fractalSimplex,
+      noise4LayersTex: powerTexPack.textures.noise4layers,
+      params: { sunDirection: sunDir, cloudCoverage: 0.50, cloudDensity: 0.84, cirrusAmount: 0.30 },
     });
-    scene.add(new THREE.Mesh(skyGeo, skyMat));
 
-    // 黄金海岸海湾地形（前景暖白细沙滩 -> 清澈浅滩焦散带 -> 外海深蓝海沟）
-    const SEABED_SHAPE = [6.2, 0.165, 1.55, 1.0];
-    function evalSeabedHeight(x, z) {
-      const cove = Math.sin(x * 0.075) * SEABED_SHAPE[2] + Math.cos(x * 0.032) * (SEABED_SHAPE[2] * 0.65);
-      const base = (z - SEABED_SHAPE[0] + cove) * SEABED_SHAPE[1];
-      const dropOff = Math.min(0, z + 4.5) * 0.34;
-      const ripple = Math.sin(x * 0.42 + z * 0.31) * 0.08 + Math.cos(x * 0.19 - z * 0.27) * 0.11;
-      return base + dropOff + ripple;
-    }
-
-    const sandRes = 256;
-    const sandData = new Uint8Array(sandRes * sandRes * 4);
-    for (let y = 0; y < sandRes; y += 1) {
-      for (let x = 0; x < sandRes; x += 1) {
-        const wave = Math.sin(y * 0.48 + Math.sin(x * 0.14) * 1.6) * 0.045;
-        const grain = ((((x * 2971 + y * 8191) ^ (x * y)) & 255) / 255 - 0.5) * 0.07;
-        const k = 0.91 + wave + grain;
-        const o = (y * sandRes + x) * 4;
-        sandData[o] = Math.min(255, Math.round(224 * k));
-        sandData[o + 1] = Math.min(255, Math.round(201 * k));
-        sandData[o + 2] = Math.min(255, Math.round(162 * k));
-        sandData[o + 3] = 255;
-      }
-    }
-    const sandTex = new THREE.DataTexture(sandData, sandRes, sandRes);
-    sandTex.wrapS = sandTex.wrapT = THREE.RepeatWrapping;
-    sandTex.repeat.set(68, 68);
-    sandTex.colorSpace = THREE.SRGBColorSpace;
-    sandTex.generateMipmaps = true;
-    sandTex.minFilter = THREE.LinearMipmapLinearFilter;
-    sandTex.needsUpdate = true;
-
-    const bedGeo = new THREE.PlaneGeometry(340, 300, 150, 140);
-    bedGeo.rotateX(-Math.PI / 2);
-    bedGeo.translate(0, 0, -70);
-    const bPos = bedGeo.attributes.position;
-    const bCol = new Float32Array(bPos.count * 3);
-    for (let i = 0; i < bPos.count; i += 1) {
-      const x = bPos.getX(i), z = bPos.getZ(i);
-      const y = evalSeabedHeight(x, z);
-      bPos.setY(i, y);
-      const wet = 1.0 - 0.23 * Math.exp(-Math.max(0, y + 0.14) * 3.6);
-      const abyss = Math.max(0.45, 1.0 + Math.min(0, y) * 0.045);
-      bCol[i * 3] = wet * abyss;
-      bCol[i * 3 + 1] = wet * Math.min(1.0, abyss * 1.03);
-      bCol[i * 3 + 2] = wet * Math.min(1.0, abyss * 1.08);
-    }
-    bedGeo.setAttribute('color', new THREE.BufferAttribute(bCol, 3));
-    bedGeo.computeVertexNormals();
-    scene.add(new THREE.Mesh(bedGeo, new THREE.MeshStandardMaterial({ map: sandTex, vertexColors: true, roughness: 0.90 })));
-
-    // 程序化海岸风化花岗岩纹理 + 遗迹石灰岩纹理（细腻表面法线颗粒，告别单色低模感）
-    const rockRes = 128;
-    const rockData = new Uint8Array(rockRes * rockRes * 4);
-    for (let y = 0; y < rockRes; y += 1) {
-      for (let x = 0; x < rockRes; x += 1) {
-        const strata = Math.sin(y * 0.32 + Math.sin(x * 0.18) * 1.4) * 0.10;
-        const mott = Math.cos(x * 0.41 - y * 0.37) * 0.06;
-        const spk = ((((x * 3571 + y * 6151) ^ (x * 13 + y * 7)) & 255) / 255 - 0.5) * 0.14;
-        const k = Math.max(0.55, Math.min(1.25, 0.92 + strata + mott + spk));
-        const o = (y * rockRes + x) * 4;
-        rockData[o] = Math.min(255, Math.round(168 * k));
-        rockData[o + 1] = Math.min(255, Math.round(154 * k));
-        rockData[o + 2] = Math.min(255, Math.round(135 * k));
-        rockData[o + 3] = 255;
-      }
-    }
-    const rockTex = new THREE.DataTexture(rockData, rockRes, rockRes);
-    rockTex.wrapS = rockTex.wrapT = THREE.RepeatWrapping;
-    rockTex.repeat.set(3, 3);
-    rockTex.colorSpace = THREE.SRGBColorSpace;
-    rockTex.generateMipmaps = true;
-    rockTex.needsUpdate = true;
-
-    const cliffMat = new THREE.MeshStandardMaterial({ map: rockTex, color: 0xa69b8c, roughness: 0.84, metalness: 0.03 });
-    const ruinPillarMat = new THREE.MeshStandardMaterial({ map: rockTex, color: 0xd8cab2, roughness: 0.68, metalness: 0.05 });
-    const reefStoneMat = new THREE.MeshStandardMaterial({ map: rockTex, color: 0xb5a48b, roughness: 0.78 });
-
-    function addSculptedRock(x, y, z, sx, sy, sz, mat, seed) {
-      const g = new THREE.SphereGeometry(1.0, 36, 26);
-      const p = g.attributes.position;
-      for (let i = 0; i < p.count; i += 1) {
-        const vx = p.getX(i), vy = p.getY(i), vz = p.getZ(i);
-        const d = 1.0
-          + 0.16 * Math.sin(vx * 2.7 + seed) * Math.cos(vz * 2.9 - seed)
-          + 0.09 * Math.cos(vy * 4.1 + seed * 1.7)
-          + 0.04 * Math.sin((vx + vz) * 6.5 + seed);
-        p.setXYZ(i, vx * sx * d, vy * sy * d, vz * sz * d);
-      }
-      g.computeVertexNormals();
-      const m = new THREE.Mesh(g, mat);
-      m.position.set(x, y, z);
-      scene.add(m);
-    }
-
-    function addRuinPillar(x, baseY, z, radius, height, tiltX = 0, tiltZ = 0) {
-      const grp = new THREE.Group();
-      const g = new THREE.CylinderGeometry(radius * 0.90, radius * 1.02, height, 28, 8);
-      const p = g.attributes.position;
-      for (let i = 0; i < p.count; i += 1) {
-        const vx = p.getX(i), vy = p.getY(i), vz = p.getZ(i);
-        const flute = 1.0 - 0.042 * Math.cos(Math.atan2(vz, vx) * 14.0);
-        p.setXYZ(i, vx * flute, vy, vz * flute);
-      }
-      g.computeVertexNormals();
-      grp.add(new THREE.Mesh(g, ruinPillarMat));
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(radius * 2.35, radius * 0.45, radius * 2.35), ruinPillarMat);
-      cap.position.y = height * 0.5 + radius * 0.18;
-      grp.add(cap);
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(radius * 2.5, radius * 0.55, radius * 2.5), ruinPillarMat);
-      plinth.position.y = -height * 0.5 + radius * 0.2;
-      grp.add(plinth);
-      grp.position.set(x, baseY + height * 0.5, z);
-      grp.rotation.set(tiltX, 0.35, tiltZ);
-      scene.add(grp);
-    }
-
-    // 近岸遗迹石柱与两侧海岸礁岬（留出中央开阔涌浪视野展示 3D 波峰翡翠 SSS）
-    addRuinPillar(0.95, -1.35, 1.25, 0.40, 3.05, 0.04, -0.04);
-    addRuinPillar(-1.45, -1.55, -0.25, 0.35, 2.45, -0.06, 0.05);
-    addRuinPillar(5.8, -2.60, -3.6, 0.52, 4.40, 0.03, 0.05);
-    addSculptedRock(-9.6, 0.65, -2.6, 3.0, 2.05, 2.4, cliffMat, 1.3);
-    addSculptedRock(10.4, 0.95, -5.8, 3.6, 2.45, 2.8, cliffMat, 2.7);
-    addSculptedRock(-18.5, 2.1, -18.5, 5.6, 4.2, 4.6, cliffMat, 4.1);
-    addSculptedRock(19.5, 2.4, -22.0, 6.2, 4.6, 5.0, cliffMat, 5.5);
-    addSculptedRock(2.15, 0.12, 4.55, 0.92, 0.55, 0.80, reefStoneMat, 6.4);
-    addSculptedRock(-3.25, 0.10, 4.15, 0.85, 0.50, 0.74, reefStoneMat, 7.9);
-    addSculptedRock(0.35, 0.08, 4.85, 0.72, 0.42, 0.64, reefStoneMat, 9.1);
-    for (let i = 0; i < 12; i += 1) {
-      const rx = -7.5 + i * 1.35;
-      const rz = -6.0 - (i % 4) * 2.2;
-      const ry = evalSeabedHeight(rx, rz) - 0.35;
-      addSculptedRock(rx, ry, rz, 0.48 + (i % 3) * 0.18, 0.24 + (i % 2) * 0.10, 0.44 + (i % 3) * 0.16, reefStoneMat, i * 1.9);
-    }
-
-    // 探测原生 WebGPU Compute（高配轨同时在 GPU 运行真实 128²×3 2D Stockham Butterfly IFFT）
     let webgpuDevice = null;
     if (navigator.gpu && !forceNoCommercial) {
       try {
-        const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+        const adapter = await navigator.gpu.requestAdapter();
         if (adapter) webgpuDevice = await adapter.requestDevice();
       } catch (err) {
         console.warn('[FTWater2] WebGPU adapter fallback:', err?.message || err);
@@ -328,18 +158,22 @@
       THREE,
       scene,
       enabled: true,
+      powerTextures: powerTexPack.textures,
+      cutawayBox: BENCHMARK_CUTAWAY_BOX,
       waterLevelY: 0.0,
-      waveAmp: 0.62,
-      choppiness: 1.22,
+      waveAmp: 0.78,
+      choppiness: 1.24,
       sunDirection: sunDir,
-      sssIntensity: 1.45,
-      refractionStrength: 0.036,
-      causticsIntensity: 1.35,
-      causticsDepth: 5.8,
-      shoreFadeDepth: 0.22,
-      foamDepth: 0.88,
-      shallowDampDepth: 2.3,
-      seabedShape: SEABED_SHAPE,
+      sssIntensity: 1.15,
+      refractionStrength: 0.038,
+      causticsIntensity: 1.05,
+      causticsDepth: 5.5,
+      shoreFadeDepth: 0.14,
+      foamDepth: 0.54,
+      shallowDampDepth: 2.2,
+      sparkleIntensity: 1.55,
+      microNormalStrength: 1.05,
+      seabedShape: [6.2, 0.165, 1.55, 0.0],
       controllerOptions: {
         preferredTrack: defaultTrack,
         bakedTier: urlParams.get('tier') || FT_WATER2_BAKED_TIERS.CALM_COASTAL,
@@ -348,111 +182,127 @@
         fftResolution: 128,
         liveCpuFftBridgeResolution: 64,
         windSpeed: 13.5,
-        choppiness: 1.22,
-        clipmapConfig: { ringCount: 7, halfCells: 32, baseStepMeters: 0.35 },
+        choppiness: 1.24,
+        clipmapConfig: { ringCount: 7, halfCells: 96, baseStepMeters: 0.35 },
       },
     });
     const waterCtrl = waterMounter.controller;
 
-    // 预探能力并在非 --no-commercial 下预热默认 8MB Calm Coastal 零发热烘焙序列，确保切轨 0ms 无缝
     await waterCtrl.probeCapabilitiesAndLoadBaked(waterCtrl.activeBakedTier);
     if (defaultTrack === FT_WATER2_TRACKS.BLENDER_BAKED) {
       await waterCtrl.setTrack(FT_WATER2_TRACKS.BLENDER_BAKED);
     }
 
+    let activeCameraPreset = urlParams.get('cam') || 'powerwater_top';
+    let cutawayEnabled = BENCHMARK_CUTAWAY_BOX.enabled;
+    const initPreset = WATER2_CAMERA_PRESETS[activeCameraPreset] || WATER2_CAMERA_PRESETS.powerwater_top;
+    camera.position.set(...initPreset.pos);
+    camera.lookAt(...initPreset.look);
+    const camBinder = bindFtShowcaseCamera({
+      domElement: canvas,
+      camera,
+      eye: initPreset.pos,
+      target: initPreset.look,
+      moveSpeed: 26,
+    });
+
+    function syncCutawayBtn() {
+      const btn = document.getElementById('btn-cutaway');
+      btn.className = cutawayEnabled ? 'active' : 'alt';
+      btn.textContent = `🧊 水体侧面断面箱：${cutawayEnabled ? '开' : '关'}`;
+    }
+
+    function setSideVolumeEnabled(flag) {
+      cutawayEnabled = Boolean(flag);
+      waterMounter.setCutawayBox({ enabled: cutawayEnabled });
+      benchEnv.setCutawayClipEnabled(cutawayEnabled);
+      syncCutawayBtn();
+      return cutawayEnabled;
+    }
+
+    function applyCameraPreset(rawKey) {
+      const aliasMap = {
+        '01': 'vista', '02': 'baked_cove', '03': 'shoreline_closeup',
+        benchmark_1: 'sky1_clouds', benchmark_2: 'powerwater_top', benchmark_3: 'powerwater_side',
+      };
+      const key = aliasMap[rawKey] || rawKey;
+      const p = WATER2_CAMERA_PRESETS[key] || WATER2_CAMERA_PRESETS.powerwater_top;
+      activeCameraPreset = WATER2_CAMERA_PRESETS[key] ? key : 'powerwater_top';
+      setSideVolumeEnabled(p.cutaway);
+      camBinder.lookAt(p.pos, p.look, true);
+      for (const b of document.querySelectorAll('[data-cam]')) {
+        b.className = b.dataset.cam === activeCameraPreset ? 'active' : 'alt';
+      }
+      return activeCameraPreset;
+    }
+    applyCameraPreset(activeCameraPreset);
+
     const selTrack = document.getElementById('sel-track');
     const selTier = document.getElementById('sel-tier');
     const pillTrack = document.getElementById('pill-track');
     const stWater = document.getElementById('st-water');
-    selTrack.value = waterCtrl.activeTrack;
-    selTier.value = waterCtrl.activeBakedTier;
-
-    // 统一 FT-VM 相机控制器（Alt+左环绕 · Alt+右缩放 · 中键平移 · 右键+WASD飞行 · 滚轮推进 · F聚焦）
-    const initCamPreset = CAMERA_PRESETS[activeCameraPreset] || CAMERA_PRESETS.vista;
-    const camBinder = bindFtShowcaseCamera({
-      domElement: canvas,
-      camera,
-      target: initCamPreset.look,
-      moveSpeed: 28,
-    });
-
-    document.getElementById('hud-toggle').addEventListener('click', () => {
-      document.getElementById('hud').classList.toggle('collapsed');
-    });
 
     function syncBadge() {
       const trk = waterCtrl.activeTrack;
       const label = trk === 'fft_webgpu' ? 'FFT·3级联' : trk === 'blender_baked' ? `Baked·${waterCtrl.activeBakedTier === 'open_ocean' ? '32MB' : '8MB'}` : 'Gerstner';
-      pillTrack.textContent = `v1.1.2 · ${label}`;
+      pillTrack.textContent = `v1.1.4 · ${label}`;
       selTrack.value = trk;
       selTier.value = waterCtrl.activeBakedTier;
     }
     syncBadge();
 
-    selTrack.addEventListener('change', async () => {
-      await waterCtrl.setTrack(selTrack.value);
-      syncBadge();
-    });
-    selTier.addEventListener('change', async () => {
-      await waterCtrl.setBakedTier(selTier.value);
-      syncBadge();
-    });
-
-    function bindSlider(id, valId, suffix, onVal) {
-      const el = document.getElementById(id), vEl = document.getElementById(valId);
-      el.addEventListener('input', () => {
-        const v = Number(el.value);
-        vEl.textContent = `${v.toFixed(2)}${suffix}`;
-        onVal(v);
+    document.getElementById('hud-toggle').addEventListener('click', () => document.getElementById('hud').classList.toggle('collapsed'));
+    selTrack.addEventListener('change', async () => { await waterCtrl.setTrack(selTrack.value); syncBadge(); });
+    selTier.addEventListener('change', async () => { await waterCtrl.setBakedTier(selTier.value); syncBadge(); });
+    for (const grpId of ['grp-bench-cam', 'grp-extra-cam']) {
+      document.getElementById(grpId).addEventListener('click', (e) => {
+        const camKey = e.target.closest('button')?.dataset?.cam;
+        if (camKey) { applyCameraPreset(camKey); renderSingleStep(0.0); }
       });
     }
-    bindSlider('rng-wind', 'v-wind', 'm/s', (v) => waterMounter.setOpticalParams({ windSpeed: v }));
-    bindSlider('rng-amp', 'v-amp', '', (v) => waterMounter.setOpticalParams({ waveAmplitude: v }));
-    bindSlider('rng-chop', 'v-chop', '', (v) => waterMounter.setOpticalParams({ choppiness: v }));
-    bindSlider('rng-sss', 'v-sss', '', (v) => waterMounter.setOpticalParams({ sssIntensity: v }));
-    bindSlider('rng-caus', 'v-caus', '', (v) => waterMounter.setOpticalParams({ causticsIntensity: v }));
-    bindSlider('rng-abs', 'v-abs', '×', (v) => waterMounter.setOpticalParams({ absorptionScale: v }));
-
-    document.getElementById('btn-cam-vista').addEventListener('click', () => applyCameraPreset('vista'));
-    document.getElementById('btn-cam-cove').addEventListener('click', () => applyCameraPreset('baked_cove'));
-    document.getElementById('btn-cam-shore').addEventListener('click', () => applyCameraPreset('shoreline_closeup'));
+    document.getElementById('btn-cutaway').addEventListener('click', () => { setSideVolumeEnabled(!cutawayEnabled); renderSingleStep(0.0); });
 
     let wireOn = false;
     document.getElementById('btn-wire').addEventListener('click', (e) => {
       wireOn = !wireOn;
       if (waterMounter.material) waterMounter.material.wireframe = wireOn;
+      if (waterMounter.sideMaterial) waterMounter.sideMaterial.wireframe = wireOn;
       e.currentTarget.className = wireOn ? 'active' : 'alt';
     });
 
+    function bindSlider(id, valId, suffix, onVal) {
+      const el = document.getElementById(id), vEl = document.getElementById(valId);
+      el.addEventListener('input', () => { const v = Number(el.value); vEl.textContent = `${v.toFixed(2)}${suffix}`; onVal(v); });
+    }
+    bindSlider('rng-wind', 'v-wind', 'm/s', (v) => waterMounter.setOpticalParams({ windSpeed: v }));
+    bindSlider('rng-amp', 'v-amp', '', (v) => waterMounter.setOpticalParams({ waveAmplitude: v }));
+    bindSlider('rng-spk', 'v-spk', '', (v) => waterMounter.setOpticalParams({ sparkleIntensity: v }));
+    bindSlider('rng-abs', 'v-abs', '×', (v) => waterMounter.setOpticalParams({ absorptionScale: v }));
+    bindSlider('rng-cld', 'v-cld', '', (v) => sky1Dome.setParams({ cloudCoverage: v }));
+
     window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight, false);
     });
 
-    let lastTs = performance.now();
-    let fpsFrames = 0, fpsTimer = 0, liveFps = 60;
-    let manualPaused = false;
+    let lastTs = performance.now(), fpsFrames = 0, fpsTimer = 0, liveFps = 60, manualPaused = false;
 
     function renderSingleStep(dt) {
       if (!manualPaused && dt > 0) camBinder.update(dt);
+      sky1Dome.update(dt, camera.position);
       let gpuEnc = null;
-      if (webgpuDevice && waterCtrl.activeTrack === FT_WATER2_TRACKS.FFT_WEBGPU) {
-        gpuEnc = webgpuDevice.createCommandEncoder();
-      }
+      if (webgpuDevice && waterCtrl.activeTrack === FT_WATER2_TRACKS.FFT_WEBGPU) gpuEnc = webgpuDevice.createCommandEncoder();
       waterMounter.update(dt, camera, gpuEnc);
       if (gpuEnc) webgpuDevice.queue.submit([gpuEnc.finish()]);
       waterMounter.renderWithRefraction(renderer, scene, camera);
     }
-
-    // 预先跑 1 帧确保首屏就绪
     renderSingleStep(0.016);
 
     function updateStatusHud() {
-      const d = waterMounter.getDiagnostics();
-      const cd = d.controller;
+      const d = waterMounter.getDiagnostics(), cd = d.controller;
       const mb = (cd.memoryBytes / (1024 * 1024)).toFixed(2);
-      stWater.textContent = `轨:${cd.activeTrack} | Clipmap:${cd.clipmap.ringCount}环(${cd.clipmap.maxExtentMeters.toFixed(0)}m, 1-DC) | 显存:${mb}MB | WebGPU-FFT:${cd.webgpuFft ? cd.webgpuFft.dispatchCount : 0}次 | ${liveFps} FPS`;
+      stWater.textContent = `轨:${cd.activeTrack} | 顶面:1-DC + 侧面断面:${d.sideVolumeDrawCalls}-DC | 贴图:${powerTexPack.source === 'shared_power_textures' ? '真源5张' : '程序化'} | 显存:${mb}MB | ${liveFps} FPS`;
     }
     updateStatusHud();
 
@@ -460,46 +310,29 @@
       ready: true,
       waitUntilReady: async () => true,
       getTrack: () => waterCtrl.activeTrack,
-      setTrack: async (track) => {
-        const res = await waterCtrl.setTrack(track);
-        syncBadge();
-        renderSingleStep(0.016);
-        updateStatusHud();
-        return res;
-      },
-      setBakedTier: async (tier) => {
-        const res = await waterCtrl.setBakedTier(tier);
-        syncBadge();
-        renderSingleStep(0.016);
-        updateStatusHud();
-        return res;
-      },
-      setCameraPreset: (name) => {
-        applyCameraPreset(name);
-        renderSingleStep(0.0);
-        return activeCameraPreset;
-      },
+      setTrack: async (track) => { const res = await waterCtrl.setTrack(track); syncBadge(); renderSingleStep(0.016); updateStatusHud(); return res; },
+      setBakedTier: async (tier) => { const res = await waterCtrl.setBakedTier(tier); syncBadge(); renderSingleStep(0.016); updateStatusHud(); return res; },
+      setCameraPreset: (name) => { applyCameraPreset(name); renderSingleStep(0.0); return activeCameraPreset; },
+      setSideVolumeEnabled: (flag) => { const r = setSideVolumeEnabled(flag); renderSingleStep(0.0); return r; },
       setCameraPose: (pos, look) => {
-        if (Array.isArray(pos) && pos.length >= 3) camera.position.set(pos[0], pos[1], pos[2]);
-        if (Array.isArray(look) && look.length >= 3) camera.lookAt(look[0], look[1], look[2]);
-        camera.updateMatrixWorld(true);
+        if (Array.isArray(pos) && pos.length >= 3 && Array.isArray(look) && look.length >= 3) camBinder.lookAt(pos, look, true);
         renderSingleStep(0.0);
       },
-      setHudCollapsed: (collapsed) => {
-        document.getElementById('hud').classList.toggle('collapsed', Boolean(collapsed));
-      },
+      setHudCollapsed: (collapsed) => document.getElementById('hud').classList.toggle('collapsed', Boolean(collapsed)),
       setParams: (p = {}) => {
         waterMounter.setOpticalParams(p);
-        if (typeof p.wireframe === 'boolean' && waterMounter.material) waterMounter.material.wireframe = p.wireframe;
+        sky1Dome.setParams(p);
+        if (typeof p.sideVolumeEnabled === 'boolean') setSideVolumeEnabled(p.sideVolumeEnabled);
+        if (typeof p.wireframe === 'boolean') {
+          if (waterMounter.material) waterMounter.material.wireframe = p.wireframe;
+          if (waterMounter.sideMaterial) waterMounter.sideMaterial.wireframe = p.wireframe;
+        }
         renderSingleStep(0.0);
       },
       applyOriginShift: (dx, dy, dz) => {
         waterMounter.applyOriginShift(dx, dy, dz);
-        camera.position.x += Number(dx) || 0;
-        camera.position.y += Number(dy) || 0;
-        camera.position.z += Number(dz) || 0;
-        camBinder.syncFromCamera();
-        renderSingleStep(0.0);
+        camera.position.x += Number(dx) || 0; camera.position.y += Number(dy) || 0; camera.position.z += Number(dz) || 0;
+        camBinder.syncFromCamera(); renderSingleStep(0.0);
       },
       stepDeterministic: (dt = 1 / 30, steps = 1) => {
         manualPaused = true;
@@ -517,6 +350,10 @@
           noCommercial: d.controller.noCommercial,
           bakedServerAvailable: d.controller.bakedServerAvailable,
           hasBakedGpuTextures: d.hasBakedGpuTextures,
+          powerTexturesSource: powerTexPack.source,
+          powerTexturesLoadedCount: powerTexPack.loadedRealCount,
+          sideVolumeEnabled: d.sideVolumeEnabled,
+          sideVolumeDrawCalls: d.sideVolumeDrawCalls,
           hasWebGpuDevice: Boolean(webgpuDevice),
           webgpuFftDispatches: d.controller.webgpuFft ? d.controller.webgpuFft.dispatchCount : 0,
           clipmapRings: d.controller.clipmap.ringCount,
@@ -537,14 +374,8 @@
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) * 0.001));
       lastTs = now;
       renderSingleStep(dt);
-      fpsFrames += 1;
-      fpsTimer += dt;
-      if (fpsTimer >= 0.5) {
-        liveFps = Math.round(fpsFrames / fpsTimer);
-        fpsFrames = 0;
-        fpsTimer = 0;
-        updateStatusHud();
-      }
+      fpsFrames += 1; fpsTimer += dt;
+      if (fpsTimer >= 0.5) { liveFps = Math.round(fpsFrames / fpsTimer); fpsFrames = 0; fpsTimer = 0; updateStatusHud(); }
     }
     requestAnimationFrame(tick);
   </script>

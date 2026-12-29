@@ -1,4 +1,4 @@
-// dev-server.mjs — FTEngine/examples 零依赖静态验证服务器（仅用于本地浏览器实机验收 · <=370L）。
+// dev-server.mjs — FTEngine/examples 零依赖静态验证服务器（仅用于本地浏览器实机验收 · <=390L）。
 // 支持只读挂载同级 ../SharedAssets（/shared-assets/*）与 --no-commercial 干净降级验收模式。
 
 import http from 'node:http';
@@ -128,6 +128,30 @@ const server = http.createServer(async (request, response) => {
       const hasHlodGrid = !noCommercialMode && (await fileExists(hlodGridFullPath));
       const hasSoulsSlice = !noCommercialMode && (await fileExists(soulsSliceManifestPath));
       const hasWater2Baked = !noCommercialMode && (await fileExists(water2BakedManifestPath));
+      const powerTexMap = {
+        noise4layers: 'powerTextures/noise4layers.png',
+        noise3layers: 'powerTextures/noise3layers.png',
+        fractalSimplex: 'powerTextures/Fractal_Simplex_grayscale.png',
+        flowSpeedNoise: 'powerTextures/Flow Speed Noise.png',
+        windwakerFoam: 'powerTextures/WindwakerFoam.png',
+      };
+      let hasPowerTextures = !noCommercialMode;
+      if (hasPowerTextures) {
+        for (const rel of Object.values(powerTexMap)) {
+          if (!(await fileExists(path.resolve(sharedAssetsDirectory, rel)))) {
+            hasPowerTextures = false;
+            break;
+          }
+        }
+      }
+      const powerTextureUrls = hasPowerTextures
+        ? Object.fromEntries(
+            Object.entries(powerTexMap).map(([k, rel]) => [
+              k,
+              `/shared-assets/${rel.split('/').map(encodeURIComponent).join('/')}`,
+            ])
+          )
+        : null;
       const nanite5120Path = path.resolve(engineRootDirectory, 'tmp/v0810-assets/rock-5120.ftvm');
       const nanite20480Path = path.resolve(engineRootDirectory, 'tmp/v0800-assets/rock-sphere-20480.ftvg');
       const chunksManifestPath = path.resolve(engineRootDirectory, 'tmp/v0810-assets/scene-chunks/chunk-manifest.json');
@@ -155,11 +179,13 @@ const server = http.createServer(async (request, response) => {
         : null;
       const payload = JSON.stringify({
         noCommercialMode,
-        sharedAssetsAvailable: hasRigMap || hasHlodGrid || hasSoulsSlice || hasWater2Baked,
+        sharedAssetsAvailable: hasRigMap || hasHlodGrid || hasSoulsSlice || hasWater2Baked || hasPowerTextures,
         soulsDarkSliceAvailable: hasSoulsSlice,
         soulsDarkSliceManifestPath: hasSoulsSlice ? '/shared-assets/glb/souls-dark-slice/manifest.json' : null,
         water2BakedAvailable: hasWater2Baked,
         water2BakedManifestPath: hasWater2Baked ? '/shared-assets/water/blender-ocean-baked/manifest.json' : null,
+        powerTexturesAvailable: hasPowerTextures,
+        powerTextureUrls,
         rigMap71Path: hasRigMap ? '/shared-assets/reports/synty-mech-71bone-rig-map.json' : null,
         hlodGridAvailable: hasHlodGrid,
         hlodGridManifestPath: hasHlodGrid

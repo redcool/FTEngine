@@ -307,6 +307,7 @@ export function dispatchComputeOrFallback(registry, descriptor, outResult = null
       wgsl: descriptor.wgsl,
       entryPoint: descriptor.entryPoint || 'main',
       definesHash: descriptor.definesHash || '',
+      layout: descriptor.layout || 'auto',
     });
 
     if (pipeline) {

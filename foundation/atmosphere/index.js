@@ -13,3 +13,13 @@ export {
   WGSL_WEBGPU_ATMOSPHERE_COMPOSITE_COMPUTE,
   createWebGpuAtmosphereCompositePass,
 } from './WebGpuAtmosphereCompositePass.js';
+
+export {
+  FT_SKY1_DEFAULTS,
+  projectSky1CloudShellUv,
+  evaluateFtSky1CloudDomeCpu,
+  THREE_GLSL3_FT_SKY1_VERT,
+  THREE_GLSL3_FT_SKY1_FRAG,
+  WGSL_FT_SKY1_CLOUD_DOME_SHADER,
+  createFtSky1CloudDome,
+} from './FtSky1CloudDome.js';
