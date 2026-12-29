@@ -204,7 +204,7 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
   const staticChunks = new Map(); // chunkKey -> { vb, ib, indexCount, activeIndexCount }
   let singleMesh = null;      // { vb, ib, indexCount, capacityVerts }
   let enableInstance = true, enableStatic = true, enableSingle = true;
-  let lastShadowView = null, lastAoView = null, lastMergedDepthView = null, slotBgs = [];
+  let lastShadowView = null, lastAoView = null, lastMergedDepthView = null, depthSlotBgs = [], shadeSlotBgs = [];
   let disposed = false;
 
   const makeGpuBuf = (typed, usage) => {
@@ -270,15 +270,10 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
     }
   }
 
-  function ensureBindGroups(ssShadowView, ssAoView, mergedDepthView) {
-    const sv = ssShadowView || dummyWhiteView;
-    const av = ssAoView || dummyWhiteView;
-    const mdv = mergedDepthView || dummyDepthView;
-    if (lastShadowView === sv && lastAoView === av && lastMergedDepthView === mdv && slotBgs.length === 5) return;
-    lastShadowView = sv; lastAoView = av; lastMergedDepthView = mdv;
+  function makeBindGroupSet(sv, av, mdv) {
     const instBuf = instanceCuller?.instanceGpu || dummyStorage;
     const visBuf = instanceCuller?.visibleIdsGpu || dummyStorage;
-    slotBgs = uniformSlots.map((ub) => device.createBindGroup({
+    return uniformSlots.map((ub) => device.createBindGroup({
       layout: bgl,
       entries: [
         { binding: 0, resource: { buffer: ub } },
@@ -291,6 +286,21 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
     }));
   }
 
+  function ensureDepthBindGroups() {
+    if (depthSlotBgs.length !== 5) depthSlotBgs = makeBindGroupSet(dummyWhiteView, dummyWhiteView, dummyDepthView);
+    return depthSlotBgs;
+  }
+
+  function ensureShadeBindGroups(ssShadowView, ssAoView, mergedDepthView) {
+    const sv = ssShadowView || dummyWhiteView;
+    const av = ssAoView || dummyWhiteView;
+    const mdv = mergedDepthView || dummyDepthView;
+    if (lastShadowView === sv && lastAoView === av && lastMergedDepthView === mdv && shadeSlotBgs.length === 5) return shadeSlotBgs;
+    lastShadowView = sv; lastAoView = av; lastMergedDepthView = mdv;
+    shadeSlotBgs = makeBindGroupSet(sv, av, mdv);
+    return shadeSlotBgs;
+  }
+
   function writeSlotUniform(slotIdx, f, modeFlag, tierIdx = 0) {
     uF32.set(f.vp16, 0);
     uF32[16] = f.camPos3[0]; uF32[17] = f.camPos3[1]; uF32[18] = f.camPos3[2]; uF32[19] = f.fogDensity ?? 0.002;
@@ -301,13 +311,13 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
     device.queue.writeBuffer(uniformSlots[slotIdx], 0, uBuf);
   }
 
-  function drawTracks(pass, isDepthOnly) {
+  function drawTracks(pass, isDepthOnly, bgs) {
     let drawCalls = 0;
     if (enableInstance && instanceCuller && instLodMeshes.length > 0) {
       pass.setPipeline(isDepthOnly ? instPipes.depth : instPipes.shade);
       const tiers = Math.min(3, instLodMeshes.length);
       for (let t = 0; t < tiers; t += 1) {
-        pass.setBindGroup(0, slotBgs[t]);
+        pass.setBindGroup(0, bgs[t]);
         pass.setVertexBuffer(0, instLodMeshes[t].vb);
         pass.setIndexBuffer(instLodMeshes[t].ib, 'uint32');
         pass.drawIndexedIndirect(instanceCuller.indirectArgsGpu, instanceCuller.getIndirectOffsetBytes(t));
@@ -316,7 +326,7 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
     }
     if (enableStatic && staticChunks.size > 0) {
       pass.setPipeline(isDepthOnly ? staticPipes.depth : staticPipes.shade);
-      pass.setBindGroup(0, slotBgs[3]);
+      pass.setBindGroup(0, bgs[3]);
       for (const ch of staticChunks.values()) {
         if (ch.activeIndexCount <= 0) continue;
         pass.setVertexBuffer(0, ch.vb);
@@ -327,7 +337,7 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
     }
     if (enableSingle && singleMesh && singleMesh.indexCount > 0) {
       pass.setPipeline(isDepthOnly ? staticPipes.depth : staticPipes.shade);
-      pass.setBindGroup(0, slotBgs[4]);
+      pass.setBindGroup(0, bgs[4]);
       pass.setVertexBuffer(0, singleMesh.vb);
       pass.setIndexBuffer(singleMesh.ib, 'uint32');
       pass.drawIndexed(singleMesh.indexCount);
@@ -338,7 +348,7 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
 
   function encodeDepthPrepass(encoder, f) {
     if (disposed || !f.depthView) return 0;
-    ensureBindGroups(null, null, null);
+    const bgs = ensureDepthBindGroups();
     for (let t = 0; t < 3; t += 1) writeSlotUniform(t, f, 0.0, t);
     writeSlotUniform(3, f, 1.0, 0);
     writeSlotUniform(4, f, 2.0, 0);
@@ -346,14 +356,14 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
       colorAttachments: [],
       depthStencilAttachment: { view: f.depthView, depthLoadOp: 'load', depthStoreOp: 'store' },
     });
-    const dc = drawTracks(pass, true);
+    const dc = drawTracks(pass, true, bgs);
     pass.end();
     return dc;
   }
 
   function encodeOpaqueShade(encoder, f) {
     if (disposed || !f.hdrView || !f.depthView) return 0;
-    ensureBindGroups(f.ssShadowView, f.ssAoContactView, f.mergedDepthView);
+    const bgs = ensureShadeBindGroups(f.ssShadowView, f.ssAoContactView, f.mergedDepthView);
     for (let t = 0; t < 3; t += 1) writeSlotUniform(t, f, 0.0, t);
     writeSlotUniform(3, f, 1.0, 0);
     writeSlotUniform(4, f, 2.0, 0);
@@ -361,7 +371,7 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
       colorAttachments: [{ view: f.hdrView, loadOp: 'load', storeOp: 'store' }],
       depthStencilAttachment: { view: f.depthView, depthLoadOp: 'load', depthStoreOp: 'store' },
     });
-    const dc = drawTracks(pass, false);
+    const dc = drawTracks(pass, false, bgs);
     pass.end();
     return dc;
   }

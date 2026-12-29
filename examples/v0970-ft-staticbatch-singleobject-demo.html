@@ -82,12 +82,17 @@
     </div>
 
     <div class="sec">
-      <div class="sec-title"><span>3. 相机与视角</span></div>
+      <div class="sec-title"><span>3. 相机视角 &amp; 护温限帧</span></div>
       <div class="btns">
         <button id="btn-cam-all" class="active">全域俯瞰</button>
         <button id="btn-cam-hero">SingleObject 特写</button>
         <button id="btn-cam-city">StaticBatch 基地</button>
         <button id="btn-orbit">暂停巡航</button>
+      </div>
+      <div class="btns" id="grp-pace" style="margin-top:5px;">
+        <button id="btn-pace-60" data-pace="vsync_60" class="active">VSync 60 (护温)</button>
+        <button id="btn-pace-120" data-pace="paced_120">120 FPS</button>
+        <button id="btn-pace-uncap" data-pace="uncapped">无上限烤机</button>
       </div>
     </div>
 
@@ -103,7 +108,7 @@
     </div>
 
     <div class="note">
-      统一 Unity+UE5 操控：Alt+左键环绕 · Alt+右键缩放 · 中键平移 · 右键+WASD/EQ 飞行 · F 键聚焦（默认通用无锁帧调度器破除 60/160Hz 锁）。
+      统一 Unity+UE5 操控：Alt+左键环绕 · Alt+右键缩放 · 中键平移 · 右键+WASD/EQ 飞行 · F 键聚焦（默认 VSync 60 护温限帧，支持 120 FPS / 无上限烤机或 <code>?uncapped=1</code>）。
     </div>
   </div>
 
@@ -112,7 +117,7 @@
     import { createFtStaticBatchChunkMerger } from '@ft/common/ft-instance/index.js';
     import { mountCsmShadowsToThree } from '../rendering/shadows/ThreeCsmShadowMounter.js';
     import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
-    import { createFtUncappedFrameLoop, FT_LOOP_MODES } from '../foundation/render-pipeline/index.js';
+    import { createFtUncappedFrameLoop, FT_LOOP_MODES, FT_THERMAL_PACING_MODES } from '../foundation/render-pipeline/index.js';
     import { runPsoMicroDrawWarmup, createProgramRecompileGuard } from '../rendering/pipeline/PsoPrewarmRegistry.js';
     import { createFtSrpSingleObjectBatcher } from '../rendering/pipeline/FtSrpSingleObjectBatcher.js';
     import { createFtGizmoToolbarWidget } from '../editor/FtGizmoToolbarWidget.js';
@@ -392,9 +397,13 @@
 
     let simT = 0;
 
+    window.__ftManagesOwnUncappedLoop = true;
+    const initialThermalPacing = (params.get('uncapped') === '1' || params.get('fps') === '0')
+      ? FT_THERMAL_PACING_MODES.UNCAPPED
+      : (params.get('fps') === '120' ? FT_THERMAL_PACING_MODES.PACED_120 : FT_THERMAL_PACING_MODES.VSYNC_60);
     const frameLoop = createFtUncappedFrameLoop({
       mode: FT_LOOP_MODES.CHANNEL_UNCAPPED,
-      uncapped: params.get('vsync') !== '1',
+      thermalPacing: initialThermalPacing,
       onRenderFrame: (dt) => {
         simT += dt;
         flushStaticBatchBudget(1, 2.0);
@@ -420,7 +429,8 @@
         const dc = renderer.info.render.calls;
         const tris = renderer.info.render.triangles;
         const guard = recompileGuard.checkStability('frame');
-        $('st-fps').textContent = `${rep.fps.toFixed(1)} FPS · ${rep.frameMs.toFixed(2)}ms (无锁)`;
+        const paceTag = rep.thermalPacing === FT_THERMAL_PACING_MODES.VSYNC_60 ? '护温60' : (rep.thermalPacing === FT_THERMAL_PACING_MODES.PACED_120 ? '120Hz' : '无锁');
+        $('st-fps').textContent = `${rep.fps.toFixed(1)} FPS · ${rep.frameMs.toFixed(2)}ms (${paceTag})`;
         $('st-dc').textContent = `${dc} DC · ${(tris / 1000).toFixed(1)}K 面`;
         $('st-sb').textContent = useStaticBatch
           ? `${propSpecs.length}物→${batchedGroup.children.length}块 (${totalMergeMs.toFixed(1)}ms)`
@@ -433,9 +443,19 @@
       },
     });
 
+    const syncPaceUi = () => {
+      const m = frameLoop.getThermalPacing();
+      for (const b of document.querySelectorAll('#grp-pace button')) b.classList.toggle('active', b.dataset.pace === m);
+    };
+    const setThermalPacing = (mode) => { frameLoop.setThermalPacing(mode); syncPaceUi(); return frameLoop.getThermalPacing(); };
+    $('grp-pace')?.addEventListener('click', (e) => { const p = e.target.closest('button')?.dataset?.pace; if (p) setThermalPacing(p); });
+    syncPaceUi();
+
     window.__V0970_STATIC_SINGLE__ = {
       setStaticBatch: (v) => { useStaticBatch = Boolean(v); syncUi(); },
       toggleFrontStaticItems,
+      setThermalPacing,
+      getThermalPacing: () => frameLoop.getThermalPacing(),
       getStats: () => ({
         useStaticBatch,
         frontItemsHidden,
@@ -446,6 +466,7 @@
         heroCount: heroEntities.length,
         srpStats: heroSrpBatcher.getStats(),
         deltaPrograms: recompileGuard.getStats().recompileDelta,
+        thermalPacing: frameLoop.getThermalPacing(),
       }),
     };
     frameLoop.start();

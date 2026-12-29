@@ -111,10 +111,15 @@
         <button id="btn-cam-outpost">StaticBatch 哨站</button>
         <button id="btn-orbit">暂停巡航</button>
       </div>
+      <div class="btns" id="grp-pace">
+        <button id="btn-pace-60" data-pace="vsync_60" class="active">VSync 60 (护温)</button>
+        <button id="btn-pace-120" data-pace="paced_120">120 FPS</button>
+        <button id="btn-pace-uncap" data-pace="uncapped">无上限烤机</button>
+      </div>
 
       <div class="note">
         统一 Unity+UE5 操控：Alt+左键环绕 · Alt+右键缩放 · 中键平移 · 右键+WASD/QE 穿模飞行 · Shift 加速 · 滚轮推进。<br>
-        架构验证：全部 5 类内容由 <b>CDLOD + VDM + AnimTexture + 3D Mesh VFX + 64m 多帧 StaticBatch</b> 协同渲染，总 DrawCall 稳定在 <b>6~12 次</b>（默认通用无锁帧调度器破除 60/160Hz 锁）！
+        架构验证：全部 5 类内容由 <b>CDLOD + VDM + AnimTexture + 3D Mesh VFX + 64m 多帧 StaticBatch</b> 协同渲染，总 DrawCall 稳定在 <b>6~12 次</b>（默认 VSync 60 护温，支持 120 FPS / 无上限烤机或 <code>?uncapped=1</code>）！
       </div>
     </div>
   </div>
@@ -130,7 +135,7 @@
       createWebGl2VdmNatureInstancer,
     } from '../rendering/terrain/ThreeCdlodTerrainAndVdmRenderer.js';
     import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
-    import { createFtUncappedFrameLoop, FT_LOOP_MODES } from '../foundation/render-pipeline/index.js';
+    import { createFtUncappedFrameLoop, FT_LOOP_MODES, FT_THERMAL_PACING_MODES } from '../foundation/render-pipeline/index.js';
     import { runPsoMicroDrawWarmup, createProgramRecompileGuard } from '../rendering/pipeline/PsoPrewarmRegistry.js';
 
     const $ = (id) => document.getElementById(id);
@@ -617,9 +622,13 @@
     let latestSnap = { fps: 0, drawCalls: 0, triangles: 0, terrainPatches: 0, vdmVisible: 0, atVisible: 0, vfxCount: 0, staticChunks: 0, psoWarmupMs: 0, recompileDelta: 0 };
     let lastTStats = { patchCount: 0, triCount: 0 }, lastVStats = { visibleCount: 0, totalCount: 0, triCount: 0 }, lastAtVis = 0, lastStVis = 0, lastStTotal = 0;
 
+    window.__ftManagesOwnUncappedLoop = true;
+    const initialThermalPacing = (params.get('uncapped') === '1' || params.get('fps') === '0')
+      ? FT_THERMAL_PACING_MODES.UNCAPPED
+      : (params.get('fps') === '120' ? FT_THERMAL_PACING_MODES.PACED_120 : FT_THERMAL_PACING_MODES.VSYNC_60);
     const frameLoop = createFtUncappedFrameLoop({
       mode: FT_LOOP_MODES.CHANNEL_UNCAPPED,
-      uncapped: params.get('vsync') !== '1',
+      thermalPacing: initialThermalPacing,
       onRenderFrame: (dt) => {
         simTime += dt;
         camBinder.update(dt);
@@ -682,7 +691,8 @@
           vfxCount: showVfx ? (vfxMesh?.geometry?.instanceCount || 0) : 0,
           staticChunks: lastStVis, staticTotalChunks: lastStTotal, psoWarmupMs, recompileDelta: guard.recompileDelta,
         };
-        $('st-fps').textContent = `${rep.fps.toFixed(1)} FPS · ${rep.frameMs.toFixed(2)}ms (无锁)`;
+        const paceTag = rep.thermalPacing === FT_THERMAL_PACING_MODES.VSYNC_60 ? '护温60' : (rep.thermalPacing === FT_THERMAL_PACING_MODES.PACED_120 ? '120Hz' : '无锁');
+        $('st-fps').textContent = `${rep.fps.toFixed(1)} FPS · ${rep.frameMs.toFixed(2)}ms (${paceTag})`;
         $('st-dc').textContent = `DC: ${dc} · ${(tris / 1000).toFixed(1)}K tris`;
         $('st-terrain').textContent = `${lastTStats.patchCount} 块 · ${(lastTStats.triCount / 1000).toFixed(1)}K 面`;
         $('st-vdm').textContent = `${lastVStats.visibleCount}/${lastVStats.totalCount} 实例`;
@@ -690,13 +700,22 @@
         $('st-vfx').textContent = `VFX:${latestSnap.vfxCount} 静块:${lastStVis}/${lastStTotal} PSO:${psoWarmupMs}ms (重编+${guard.recompileDelta})`;
       },
     });
+    const syncPaceUi = () => {
+      const m = frameLoop.getThermalPacing();
+      for (const b of document.querySelectorAll('#grp-pace button')) b.classList.toggle('active', b.dataset.pace === m);
+    };
+    const setThermalPacing = (mode) => { frameLoop.setThermalPacing(mode); syncPaceUi(); return frameLoop.getThermalPacing(); };
+    $('grp-pace')?.addEventListener('click', (e) => { const p = e.target.closest('button')?.dataset?.pace; if (p) setThermalPacing(p); });
+    syncPaceUi();
     frameLoop.start();
 
     window.__FT_INSTANCE_SHOWCASE_API__ = {
       setPreset(k) { curPreset = k; $('sel-preset').value = k; buildPresetScene(k); },
       setViewMode(m) { curViewMode = m; $('sel-mode').value = String(m); terrain.setViewMode(m); vdmInstancer?.setViewMode(m); atUniforms.uViewMode.value = m; },
       setCameraPreset(name) { autoOrbit = false; flyCam.setAutoOrbit(false); setCam(name); },
-      getSnapshot: () => latestSnap,
+      setThermalPacing,
+      getThermalPacing: () => frameLoop.getThermalPacing(),
+      getSnapshot: () => ({ ...latestSnap, thermalPacing: frameLoop.getThermalPacing() }),
     };
   </script>
 </body>
