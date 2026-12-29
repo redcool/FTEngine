@@ -111,19 +111,25 @@
     </div>
 
     <div class="sec">
-      <div class="sec-title">4. 🌐 GI 全局光（默认 SH16/9，不干扰基线测试）</div>
+      <div class="sec-title">4. 🌐 GI 全局光（高/中/低三档漫射标准 · 默认低档 SH16 零开销）</div>
+      <div class="btn-row" style="margin-bottom:5px;">
+        <button id="btn-gi-tier-low" class="active">低 · 纯SH16</button>
+        <button id="btn-gi-tier-med">中 · +ColorMapMip</button>
+        <button id="btn-gi-tier-high">高 · +1次漫射弹射</button>
+      </div>
       <div class="slider-row">
         <span>GI 模式</span>
         <select id="sel-gi" style="flex:1;border-radius:6px;padding:4px 6px;font-size:11px;border:1px solid rgba(148,163,184,0.35);background:#0f172a;color:#f8fafc;">
-          <option value="sh16" selected>SH16/9 基础全局光（默认 · 0 额外开销）</option>
-          <option value="color_mipmap">ColorMipmap 1-Bounce GI（试验 · 1次环境色/亮度漫射反弹）</option>
+          <option value="sh16" selected>【低档】SH16/9 基础全局光（默认 · 0 额外开销）</option>
+          <option value="color_mipmap_global">【中档】SH16 + ColorMapMip（极轻量全局低频色带）</option>
+          <option value="color_mipmap">【高档】SH16 + ColorMapMip + 1-Bounce（1次漫射反弹）</option>
           <option value="clipmap_ddgi">Clipmap DDGI（1px八面体Gutter + 3级平滑）</option>
           <option value="ssrc">SSRC 4级屏幕空间辐射级联（确定性零噪点）</option>
           <option value="ssgi">SSGI（备用/实验 · 留档）</option>
         </select>
       </div>
       <div class="slider-row">
-        <button id="btn-cm-1bounce-ab" style="width:100%;text-align:center;">ColorMip 1-Bounce GI：OFF (纯SH16)</button>
+        <button id="btn-cm-1bounce-ab" style="width:100%;text-align:center;">ColorMipmap 1-Bounce GI：OFF (纯SH16)</button>
       </div>
       <div class="slider-row">
         <span>ColorMip 1-Bounce 强度: <b id="lbl-cm-gain">0.22</b></span>
@@ -145,7 +151,7 @@
       packGpuInstancesFloat32,
       createWebGpuInstanceCuller,
     } from '../foundation/ft-instance/index.js';
-    import { createWebGpuDynamicGiSwitcher } from '../foundation/dynamic-gi/index.js';
+    import { createWebGpuDynamicGiSwitcher, DIFFUSE_GI_QUALITY_TIERS, applyDiffuseGiQualityTier } from '../foundation/dynamic-gi/index.js';
     import { createFtConfigRegistry } from '../foundation/config-system/index.js';
     import { createWebGpuSimpleBloomPass, createWebGpuSimpleDofPass } from '../foundation/post-process/index.js';
     import { createFtUncappedFrameLoop, FT_LOOP_MODES } from '../foundation/render-pipeline/index.js';
@@ -357,12 +363,21 @@
       const simpleDof = createWebGpuSimpleDofPass({ device, configRegistry });
       const btnCmAb = document.getElementById('btn-cm-1bounce-ab');
       const syncCmAbBtn = () => {
-        if (!btnCmAb) return;
-        const on = giSwitcher.getMode() === 'color_mipmap';
-        btnCmAb.classList.toggle('active', on);
-        btnCmAb.textContent = on ? 'ColorMip 1-Bounce GI：ON (1次漫射试验)' : 'ColorMip 1-Bounce GI：OFF (纯SH16)';
+        const curM = giSwitcher.getMode();
+        if (btnCmAb) {
+          const on = curM === 'color_mipmap';
+          btnCmAb.classList.toggle('active', on);
+          btnCmAb.textContent = on ? 'ColorMip 1-Bounce GI：ON (1次漫射试验)' : 'ColorMip 1-Bounce GI：OFF (纯SH16)';
+        }
+        document.getElementById('btn-gi-tier-low')?.classList.toggle('active', curM === 'sh16');
+        document.getElementById('btn-gi-tier-med')?.classList.toggle('active', curM === 'color_mipmap_global');
+        document.getElementById('btn-gi-tier-high')?.classList.toggle('active', curM === 'color_mipmap');
       };
       document.getElementById('sel-gi').onchange = (e) => { giSwitcher.setMode(e.target.value); syncCmAbBtn(); };
+      for (const [bId, tKey] of [['btn-gi-tier-low', DIFFUSE_GI_QUALITY_TIERS.LOW], ['btn-gi-tier-med', DIFFUSE_GI_QUALITY_TIERS.MEDIUM], ['btn-gi-tier-high', DIFFUSE_GI_QUALITY_TIERS.HIGH]]) {
+        const bEl = document.getElementById(bId);
+        if (bEl) bEl.onclick = () => { applyDiffuseGiQualityTier(giSwitcher, tKey); document.getElementById('sel-gi').value = giSwitcher.getMode(); syncCmAbBtn(); };
+      }
       if (btnCmAb) {
         btnCmAb.onclick = () => {
           const on = giSwitcher.toggleColorMipmapOneBounce();
@@ -674,6 +689,8 @@
         destroyBatch: () => document.getElementById('btn-destroy').click(),
         setGiMode: (m) => { const sel = document.getElementById('sel-gi'); sel.value = m; giSwitcher.setMode(m); syncCmAbBtn(); },
         getGiMode: () => giSwitcher.getMode(),
+        setGiQualityTier: (tier) => { const sp = applyDiffuseGiQualityTier(giSwitcher, tier); document.getElementById('sel-gi').value = giSwitcher.getMode(); syncCmAbBtn(); return sp; },
+        getGiQualityTier: () => giSwitcher.getQualityTier(),
         setColorMip1Bounce: (on) => { giSwitcher.setColorMipmapOneBounceActive(Boolean(on)); document.getElementById('sel-gi').value = giSwitcher.getMode(); syncCmAbBtn(); return giSwitcher.isColorMipmapOneBounceActive(); },
         toggleColorMip1Bounce: () => { const on = giSwitcher.toggleColorMipmapOneBounce(); document.getElementById('sel-gi').value = giSwitcher.getMode(); syncCmAbBtn(); return on; },
         setPseudoSsrEnabled: (v) => giSwitcher.setPseudoSsrEnabled(v),

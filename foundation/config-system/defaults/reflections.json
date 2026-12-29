@@ -8,6 +8,7 @@
   },
   "hizSsr": {
     "enabled": { "value": false, "type": "boolean", "desc": "开启多角度 Hi-Z SSR 备选反射（移动端建议关闭）" },
+    "autoHalfRes4k": { "value": true, "type": "boolean", "desc": "2K/4K (>=1440p) 下自动启用 0.5× 半分辨射线追踪 + 双线性上采合成（降耗 65%+）" },
     "intensity": { "value": 0.65, "type": "number", "min": 0.0, "max": 1.5, "step": 0.05, "desc": "SSR 反射合成强度" },
     "maxRoughnessCutoff": { "value": 0.45, "type": "number", "min": 0.05, "max": 0.85, "step": 0.05, "desc": "粗糙度早退阈值（高于此值跳过步进直接回退探针）" },
     "maxSteps": { "value": 16, "type": "number", "min": 4, "max": 24, "step": 2, "desc": "屏幕空间最大步进次数" },

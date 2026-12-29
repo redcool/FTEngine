@@ -1,4 +1,4 @@
-// ColorMipmapGiShaders.js — 决策 #134 Wave 2.5 ColorMipmap 简洁 1-Bounce 屏幕空间法线 3-Tap 锥采漫射 GI 着色器核（WGSL + GLSL 300 es 同源 · L0 · <=380L）。
+// ColorMipmapGiShaders.js — 决策 #134/#137 ColorMipmap 漫射 GI 着色器核（支持 medium 全局色带 & high 1-Bounce 锥采 + 4K 半分辨合成 · L0 · <=410L）。
 // 严守 0 Storage Buffer、零 DOM/Three 依赖；默认仅跑 1 次确定性法线锥环境漫射反弹（2-Bounce 与伪 SSR 辅助函数留档兼容、默认 0 开销早退）。
 
 export const WGSL_COLOR_MIPMAP_DOWNSAMPLE_COMPUTE = /* wgsl */ `
@@ -293,8 +293,7 @@ struct ColorMipCompUniforms {
 
 ${WGSL_COLOR_MIPMAP_GI_SAMPLE_HELPER}
 
-fn mipGiWorldPos(px : vec2<i32>, dims : vec2<f32>, rzDepth : f32) -> vec3<f32> {
-  let uv = (vec2<f32>(px) + vec2<f32>(0.5)) / dims;
+fn mipGiWorldPosUv(uv : vec2<f32>, rzDepth : f32) -> vec3<f32> {
   let clip = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, rzDepth, 1.0);
   let wp = uComp.invViewProj * clip;
   return wp.xyz / select(max(wp.w, 1e-6), min(wp.w, -1e-6), wp.w < 0.0);
@@ -306,28 +305,35 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   let hI = i32(uComp.dimsAndParams.y);
   if (i32(gid.x) >= wI || i32(gid.y) >= hI) { return; }
   let px = vec2<i32>(i32(gid.x), i32(gid.y));
-  let baseSample = textureLoad(hdrSrcTex, px, 0);
-  let dC = textureLoad(mergedDepthTex, px, 0).r;
+  let modeCode = uComp.ssrAndAoParams.w; // <0: globalOnly(中档无3-tap), abs>1.5: 半分辨仅输出反弹增量
+  let isGlobalOnly = modeCode < 0.0;
+  let isIrrOnly = abs(modeCode) > 1.5;
+  let fullDimsI = vec2<i32>(textureDimensions(mergedDepthTex));
+  let fullDims = max(vec2<f32>(fullDimsI), vec2<f32>(1.0));
+  let dims = vec2<f32>(f32(wI), f32(hI));
+  let uv = (vec2<f32>(px) + vec2<f32>(0.5)) / dims;
+  let fPx = select(px, clamp(vec2<i32>(uv * fullDims), vec2<i32>(0), fullDimsI - vec2<i32>(1)), isIrrOnly);
+  let baseSample = select(textureLoad(hdrSrcTex, px, 0), vec4<f32>(0.0, 0.0, 0.0, 1.0), isIrrOnly);
+  let dC = textureLoad(mergedDepthTex, fPx, 0).r;
   let g1 = uComp.dimsAndParams.z;
   let g2 = uComp.camAndBounce2.w;
   let ssrInt = uComp.ssrAndAoParams.y;
   if (dC <= 0.00001 || (g1 <= 0.0005 && g2 <= 0.0005 && ssrInt <= 0.0005)) {
-    textureStore(hdrDstOut, px, baseSample);
+    textureStore(hdrDstOut, px, select(baseSample, vec4<f32>(0.0), isIrrOnly));
     return;
   }
-  let dims = vec2<f32>(f32(wI), f32(hI));
-  let uv = (vec2<f32>(px) + vec2<f32>(0.5)) / dims;
-  let wpC = mipGiWorldPos(px, dims, dC);
-  let pxR = vec2<i32>(min(wI - 1, px.x + 1), px.y);
-  let pxL = vec2<i32>(max(0, px.x - 1), px.y);
-  let pxU = vec2<i32>(px.x, max(0, px.y - 1));
-  let pxD = vec2<i32>(px.x, min(hI - 1, px.y + 1));
+  let stepPx = select(1, 2, isIrrOnly);
+  let wpC = mipGiWorldPosUv((vec2<f32>(fPx) + 0.5) / fullDims, dC);
+  let pxR = vec2<i32>(min(fullDimsI.x - 1, fPx.x + stepPx), fPx.y);
+  let pxL = vec2<i32>(max(0, fPx.x - stepPx), fPx.y);
+  let pxU = vec2<i32>(fPx.x, max(0, fPx.y - stepPx));
+  let pxD = vec2<i32>(fPx.x, min(fullDimsI.y - 1, fPx.y + stepPx));
   let dR = max(0.00001, textureLoad(mergedDepthTex, pxR, 0).r);
   let dL = max(0.00001, textureLoad(mergedDepthTex, pxL, 0).r);
   let dU = max(0.00001, textureLoad(mergedDepthTex, pxU, 0).r);
   let dD = max(0.00001, textureLoad(mergedDepthTex, pxD, 0).r);
-  let dxVec = select(wpC - mipGiWorldPos(pxL, dims, dL), mipGiWorldPos(pxR, dims, dR) - wpC, abs(dR - dC) <= abs(dC - dL));
-  let dyVec = select(wpC - mipGiWorldPos(pxD, dims, dD), mipGiWorldPos(pxU, dims, dU) - wpC, abs(dU - dC) <= abs(dC - dD));
+  let dxVec = select(wpC - mipGiWorldPosUv((vec2<f32>(pxL) + 0.5) / fullDims, dL), mipGiWorldPosUv((vec2<f32>(pxR) + 0.5) / fullDims, dR) - wpC, abs(dR - dC) <= abs(dC - dL));
+  let dyVec = select(wpC - mipGiWorldPosUv((vec2<f32>(pxD) + 0.5) / fullDims, dD), mipGiWorldPosUv((vec2<f32>(pxU) + 0.5) / fullDims, dU) - wpC, abs(dU - dC) <= abs(dC - dD));
   let nRaw = cross(dxVec, dyVec);
   let vDir = normalize(uComp.camAndBounce2.xyz - wpC);
   var n = normalize(select(vec3<f32>(0.0, 1.0, 0.0), nRaw, dot(nRaw, nRaw) > 1e-10));
@@ -337,28 +343,57 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   let aoPx = clamp(vec2<i32>(uv * vec2<f32>(f32(aoDim.x), f32(aoDim.y))), vec2<i32>(0), aoDim - vec2<i32>(1));
   let gtao = clamp(textureLoad(ssAoTex, aoPx, 0).r, 0.0, 1.0);
 
-  let coneCol = ftSampleColorPyramid1BounceCone(
-    colorPyramidTex, pyrSamp, mergedDepthTex, uComp.viewProj,
-    wpC, n, uComp.camAndBounce2.xyz, uv, dC, uComp.dimsAndParams.w
-  );
-  var bTop = vec3<f32>(0.0); var bBot = vec3<f32>(0.0);
-  var bLft = vec3<f32>(0.0); var bRgt = vec3<f32>(0.0); var bCtr = vec3<f32>(0.0);
-  if (g2 > 0.0005) {
-    bTop = textureLoad(bandsTex, vec2<i32>(0, 0), 0).rgb; bBot = textureLoad(bandsTex, vec2<i32>(1, 0), 0).rgb;
-    bLft = textureLoad(bandsTex, vec2<i32>(2, 0), 0).rgb; bRgt = textureLoad(bandsTex, vec2<i32>(3, 0), 0).rgb;
-    bCtr = textureLoad(bandsTex, vec2<i32>(0, 1), 0).rgb;
+  var diffGi = vec3<f32>(0.0);
+  if (isGlobalOnly) {
+    let bTop = textureLoad(bandsTex, vec2<i32>(0, 0), 0).rgb; let bBot = textureLoad(bandsTex, vec2<i32>(1, 0), 0).rgb;
+    let bLft = textureLoad(bandsTex, vec2<i32>(2, 0), 0).rgb; let bRgt = textureLoad(bandsTex, vec2<i32>(3, 0), 0).rgb;
+    let bCtr = textureLoad(bandsTex, vec2<i32>(0, 1), 0).rgb;
+    let aoFactor = mix(1.0 - clamp(uComp.ssrAndAoParams.x, 0.0, 1.0), 1.0, gtao);
+    diffGi = ftEvalColorMipmapDiffuseGi(n, 1.0, bTop, bBot, bLft, bRgt, bCtr, g1, uComp.dimsAndParams.w) * aoFactor;
+  } else {
+    let coneCol = ftSampleColorPyramid1BounceCone(
+      colorPyramidTex, pyrSamp, mergedDepthTex, uComp.viewProj,
+      wpC, n, uComp.camAndBounce2.xyz, uv, dC, uComp.dimsAndParams.w
+    );
+    var bTop = vec3<f32>(0.0); var bBot = vec3<f32>(0.0);
+    var bLft = vec3<f32>(0.0); var bRgt = vec3<f32>(0.0); var bCtr = vec3<f32>(0.0);
+    if (g2 > 0.0005) {
+      bTop = textureLoad(bandsTex, vec2<i32>(0, 0), 0).rgb; bBot = textureLoad(bandsTex, vec2<i32>(1, 0), 0).rgb;
+      bLft = textureLoad(bandsTex, vec2<i32>(2, 0), 0).rgb; bRgt = textureLoad(bandsTex, vec2<i32>(3, 0), 0).rgb;
+      bCtr = textureLoad(bandsTex, vec2<i32>(0, 1), 0).rgb;
+    }
+    diffGi = ftEvalColorMipmapDiffuseGiV2(
+      n, gtao, uComp.ssrAndAoParams.x, coneCol, bTop, bBot, bLft, bRgt, bCtr, g1, g2, uComp.dimsAndParams.w
+    );
   }
-  let diffGi = ftEvalColorMipmapDiffuseGiV2(
-    n, gtao, uComp.ssrAndAoParams.x, coneCol, bTop, bBot, bLft, bRgt, bCtr, g1, g2, uComp.dimsAndParams.w
-  );
   var specGi = vec3<f32>(0.0);
-  if (ssrInt > 0.001) {
-    let surfRough = clamp(uComp.ssrAndAoParams.w - clamp(n.y, 0.0, 1.0) * 0.14, 0.08, 0.92);
+  if (!isGlobalOnly && ssrInt > 0.001) {
+    let surfRough = clamp(0.36 - clamp(n.y, 0.0, 1.0) * 0.14, 0.08, 0.92);
     specGi = ftEvalColorPyramidSpecularGi(
       colorPyramidTex, pyrSamp, mergedDepthTex, uComp.viewProj,
       wpC, n, vDir, surfRough, uComp.ssrAndAoParams.z, ssrInt, uComp.dimsAndParams.w
     );
   }
-  textureStore(hdrDstOut, px, vec4<f32>(baseSample.rgb + diffGi + specGi, baseSample.a));
+  let bounceOut = diffGi + specGi;
+  textureStore(hdrDstOut, px, select(vec4<f32>(baseSample.rgb + bounceOut, baseSample.a), vec4<f32>(bounceOut, 1.0), isIrrOnly));
+}
+`;
+
+export const WGSL_COLOR_MIPMAP_HALFRES_UPSAMPLE_COMPUTE = /* wgsl */ `
+struct GiUpUni { dims : vec4<f32>, };
+@group(0) @binding(0) var<uniform> uGu : GiUpUni;
+@group(0) @binding(1) var hdrSrcTex : texture_2d<f32>;
+@group(0) @binding(2) var giHalfTex : texture_2d<f32>;
+@group(0) @binding(3) var linSamp   : sampler;
+@group(0) @binding(4) var hdrDstOut : texture_storage_2d<rgba16float, write>;
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
+  let wI = i32(uGu.dims.x); let hI = i32(uGu.dims.y);
+  if (i32(gid.x) >= wI || i32(gid.y) >= hI) { return; }
+  let px = vec2<i32>(i32(gid.x), i32(gid.y));
+  let base = textureLoad(hdrSrcTex, px, 0);
+  let uv = (vec2<f32>(px) + vec2<f32>(0.5)) / vec2<f32>(f32(wI), f32(hI));
+  let gi = textureSampleLevel(giHalfTex, linSamp, uv, 0.0).rgb;
+  textureStore(hdrDstOut, px, vec4<f32>(base.rgb + gi, base.a));
 }
 `;

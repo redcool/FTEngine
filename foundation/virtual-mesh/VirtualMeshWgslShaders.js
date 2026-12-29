@@ -1,4 +1,4 @@
-// VirtualMeshWgslShaders.js — VirtualMesh 两级 GPU-Driven 调度 + 纯 4B/px r32uint Visibility Buffer WGSL（Pass 0 整栋 Hi-Z → 256 簇 TaskTile → Pass 1 Demand-Paged 流式页表+亚像素剔除+Two-Phase Hi-Z → 纯 4B/px VisBuffer，FTCommonTools v0.2.5.0 · <=345L）。
+// VirtualMeshWgslShaders.js — VirtualMesh 两级 GPU-Driven 调度 + 纯 4B/px r32uint Visibility Buffer WGSL（前景槽位保护 + 簇级稳定 Hi-Z · <=420L）。
 
 import {
   WGSL_VM_CULL_UNIFORMS_STRUCT,
@@ -44,8 +44,9 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
     let pl = uCull.frustumPlanes[p];
     if (dot(pl.xyz, wc) + pl.w < -wr) { return; }
   }
-  // Pass 0 整栋级 Prev-Hi-Z 遮挡剔除（严格用 prevViewProj 重投影查上一帧 Hi-Z；若候选池已满则保守放行绝不静默丢弃！）
-  if (vmTestSphereHiZOccluded(wc, wr, uCull.prevViewProj, prevHiZTex, uCull.hiZParams)) {
+  // Pass 0 整栋级 Prev-Hi-Z 遮挡剔除（仅对距相机 >max(48m, wr*3.5) 远景启用，1.14× 球裕量防旋转相机时近景雕像整尊闪退根 LOD！）
+  let distInst = length(wc - uCull.cameraPosAndProjScale.xyz);
+  if (distInst > max(48.0, wr * 3.5) && vmTestSphereHiZOccluded(wc, wr * 1.14, uCull.prevViewProj, prevHiZTex, uCull.hiZParams)) {
     let oSlot = atomicAdd(&cullFb.occlCount, 1u);
     if (oSlot < u32(uCull.errorAndCounts.w)) {
       occludedCandidates[oSlot] = VmPairItem(instId, 0xffffffffu);
@@ -112,10 +113,8 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(num_workgroups) numWg 
       if (pEntry.slotBaseVertex == 0xffffffffu || cluLod < pEntry.activeMinLod) { continue; }
 
       let isOrtho = uCull.extraParams.w > 0.5;
-      let selfCenter = vmTransformPoint(clu.selfLodSphere.xyz, inst);
-      let selfErrPx = vmEvalProjErrPxEx(clu.lodErrors.x * s, max(length(selfCenter - camPos), 0.0001), clu.selfLodSphere.w * s, projScale, nearP, isOrtho);
-      let parentCenter = vmTransformPoint(clu.parentLodSphere.xyz, inst);
-      let parentErrPx = vmEvalProjErrPxEx(clu.lodErrors.y * s, max(length(parentCenter - camPos), 0.0001), clu.parentLodSphere.w * s, projScale, nearP, isOrtho);
+      let selfErrPx = vmEvalLodGroupErrPx(clu.selfLodSphere, clu.lodErrors.x, inst, camPos, projScale, nearP, isOrtho);
+      let parentErrPx = vmEvalLodGroupErrPx(clu.parentLodSphere, clu.lodErrors.y, inst, camPos, projScale, nearP, isOrtho);
       if (parentErrPx <= tau) { continue; }
       if (selfErrPx > tau && cluLod > pEntry.activeMinLod) { continue; }
       atomicAdd(&cullFb.dagTestedClusters, 1u);
@@ -143,7 +142,7 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(num_workgroups) numWg 
       }
 
       let pair = VmPairItem(tile.instanceId, cid);
-      if (vmTestSphereHiZOccluded(worldCenter, worldRadius, uCull.prevViewProj, prevHiZTex, uCull.hiZParams)) {
+      if (vmTestSphereHiZOccluded(worldCenter, worldRadius * 1.06, uCull.prevViewProj, prevHiZTex, uCull.hiZParams)) {
         let oSlot = atomicAdd(&cullFb.occlCount, 1u);
         if (oSlot < maxDraws) {
           occludedCandidates[oSlot] = pair;
@@ -151,11 +150,14 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(num_workgroups) numWg 
           continue;
         }
       }
-      // 亚像素/微簇(<=swThresholdPx 默认18px)走 32-bit Reversed-Z 确定性 SW 软光栅（16簇/WG = 1,048,560 槽！满溢自动回落 HW 零丢簇！）
+      // 前景/显式近景实例槽位保护：顶层 16% HW/SW 槽位专供显式场景与 <48m 前景，O(1) 独立配额计数严格单调零回退零争用！
+      let isPriority = (tile.instanceId < u32(uCull.errorAndCounts.z)) || (distCam < 48.0);
+      let swQuota = (maxSwSlots * 84u) / 100u;
+      let hwQuota = (maxDraws * 84u) / 100u;
       let triCnt = clu.geomRange.y / 3u;
-      let swPx = max(4.0, uCull.extraParams.y);
-      if (clusterScreenPx <= swPx) {
-        if (atomicLoad(&cullFb.swCount) < maxSwSlots) {
+      if (clusterScreenPx <= max(4.0, uCull.extraParams.y)) {
+        let allowSw = isPriority || (atomicLoad(&cullFb.nonPriSwAlloc) < swQuota && atomicAdd(&cullFb.nonPriSwAlloc, 1u) < swQuota);
+        if (allowSw && atomicLoad(&cullFb.swCount) < maxSwSlots) {
           let swSlot = atomicAdd(&cullFb.swCount, 1u);
           if (swSlot < maxSwSlots) {
             visibleDraws[maxDraws * 2u + swSlot] = VmPairItem(tile.instanceId, cid + 1u);
@@ -166,10 +168,15 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(num_workgroups) numWg 
           atomicMin(&cullFb.swCount, maxSwSlots);
         }
       }
-      if (atomicLoad(&cullFb.drawInstanceCount) >= maxDraws) { atomicOr(&cullFb.overflowFlags, 32u); continue; }
+      let allowHw = isPriority || (atomicLoad(&cullFb.nonPriHwAlloc) < hwQuota && atomicAdd(&cullFb.nonPriHwAlloc, 1u) < hwQuota);
+      if (!allowHw) { continue; }
+      if (atomicLoad(&cullFb.drawInstanceCount) >= maxDraws) {
+        if (isPriority) { atomicOr(&cullFb.overflowFlags, 32u); }
+        continue;
+      }
       let slot = atomicAdd(&cullFb.drawInstanceCount, 1u);
       if (slot < maxDraws) { visibleDraws[slot] = pair; atomicAdd(&cullFb.renderedHwTris, triCnt); }
-      else { atomicMin(&cullFb.drawInstanceCount, maxDraws); atomicOr(&cullFb.overflowFlags, 32u); }
+      else { atomicMin(&cullFb.drawInstanceCount, maxDraws); if (isPriority) { atomicOr(&cullFb.overflowFlags, 32u); } }
     }
   }
 }
@@ -215,10 +222,8 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
         let cluLod = clu.geomRange.w & 0xffffu;
         if (pEntry.slotBaseVertex == 0xffffffffu || cluLod < pEntry.activeMinLod) { continue; }
         let isOrtho = uCull.extraParams.w > 0.5;
-        let sc = vmTransformPoint(clu.selfLodSphere.xyz, inst);
-        let sErr = vmEvalProjErrPxEx(clu.lodErrors.x * s, max(length(sc - camPos), 0.0001), clu.selfLodSphere.w * s, projScale, nearP, isOrtho);
-        let pc = vmTransformPoint(clu.parentLodSphere.xyz, inst);
-        let pErr = vmEvalProjErrPxEx(clu.lodErrors.y * s, max(length(pc - camPos), 0.0001), clu.parentLodSphere.w * s, projScale, nearP, isOrtho);
+        let sErr = vmEvalLodGroupErrPx(clu.selfLodSphere, clu.lodErrors.x, inst, camPos, projScale, nearP, isOrtho);
+        let pErr = vmEvalLodGroupErrPx(clu.parentLodSphere, clu.lodErrors.y, inst, camPos, projScale, nearP, isOrtho);
         if (cCount <= 128u && (pErr <= tau || (sErr > tau && cluLod > pEntry.activeMinLod))) { continue; }
         if (cCount > 128u && pErr < 1.0e20) { continue; }
         let wc = vmTransformPoint(clu.boundSphere.xyz, inst);

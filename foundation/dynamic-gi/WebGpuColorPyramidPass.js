@@ -109,8 +109,8 @@ export function buildCpuColorPyramid6(srcRgbaF32, srcWidth, srcHeight, maxLum = 
 /** 创建可共享 WebGPU 6 级 HDR Color Pyramid Pass（单帧同源自动去重，稳态零 BindGroup 重建）。 */
 export function createWebGpuColorPyramidPass({ device = null, maxLum = 4.0 } = {}) {
   let mip0Pipe = null, downPipe = null, linearSampler = null, pyramidTex = null, fullPyramidView = null;
-  const mipViews = [], levelUnis = [], downBindGroups = [];
-  let bgMip0 = null, cachedSrcView = null, allocSrcW = 0, allocSrcH = 0;
+  const mipViews = [], levelUnis = [], downBindGroups = [], mip0BgCache = [];
+  let allocSrcW = 0, allocSrcH = 0;
   let curMaxLum = Math.max(0.25, Number(maxLum) || 4.0);
   let buildCount = 0, lastBuiltSrc = null, lastBuiltTag = -1, disposed = false;
   const mipDims = Array.from({ length: COLOR_PYRAMID_MIP_COUNT }, () => [1, 1]);
@@ -119,8 +119,7 @@ export function createWebGpuColorPyramidPass({ device = null, maxLum = 4.0 } = {
   function destroyPyramidTex() {
     pyramidTex?.destroy();
     pyramidTex = null; fullPyramidView = null;
-    mipViews.length = 0; downBindGroups.length = 0;
-    bgMip0 = null; cachedSrcView = null;
+    mipViews.length = 0; downBindGroups.length = 0; mip0BgCache.length = 0;
   }
 
   function ensurePipelines() {
@@ -177,8 +176,11 @@ export function createWebGpuColorPyramidPass({ device = null, maxLum = 4.0 } = {
       device.queue.writeBuffer(levelUnis[i], 0, uScratch);
       srcW = dstW; srcH = dstH;
     }
-    if (cachedSrcView !== hdrSrcView || !bgMip0) {
-      cachedSrcView = hdrSrcView;
+    let bgMip0 = null;
+    for (let i = 0; i < mip0BgCache.length; i += 1) {
+      if (mip0BgCache[i].src === hdrSrcView) { bgMip0 = mip0BgCache[i].bg; break; }
+    }
+    if (!bgMip0) {
       bgMip0 = device.createBindGroup({
         layout: mip0Pipe.getBindGroupLayout(0),
         entries: [
@@ -188,6 +190,8 @@ export function createWebGpuColorPyramidPass({ device = null, maxLum = 4.0 } = {
           { binding: 3, resource: mipViews[0] },
         ],
       });
+      if (mip0BgCache.length >= 4) mip0BgCache.shift();
+      mip0BgCache.push({ src: hdrSrcView, bg: bgMip0 });
     }
     const pass = encoder.beginComputePass();
     pass.setPipeline(mip0Pipe); pass.setBindGroup(0, bgMip0);

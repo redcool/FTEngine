@@ -1,6 +1,7 @@
-// WebGpuScreenSpaceGtaoPass.js — 半分辨率 Reversed-Z 深度 GTAO 环境光遮蔽 + 4-Step 屏幕空间接触阴影独立 Pass（L5 前置增强，<=230L）。
+// WebGpuScreenSpaceGtaoPass.js — 半分辨率 Reversed-Z 深度 GTAO 环境光遮蔽 + 4-Step 屏幕空间接触阴影独立 Pass（L5 前置增强，<=295L）。
 // 零 Three.js/DOM 依赖；输入 HW depth32float + SW swDepthBuf 合并最近深度，输出 rgba8unorm (R=GTAO, G=ContactShadow) 供 Tile Resolve 零额外 Storage Buffer 采样！
 
+import { getDefaultFtConfigRegistry } from '../config-system/index.js';
 import { compileWebGpuModuleWithDiagnostics } from '../ft-shader-compiler/FtLiveShaderRegistry.js';
 
 export const WGSL_VM_SS_GTAO_CONTACT_COMPUTE = /* wgsl */ `
@@ -169,8 +170,12 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
 }
 `;
 
-/** 创建半分辨率 GTAO + 屏幕空间接触阴影独立 RenderGraph 零件（可热开关、零泄漏释放）。 */
-export function createWebGpuScreenSpaceGtaoPass({ device, aoRadiusMeters = 1.15, contactShadowMaxDist = 0.55 } = {}) {
+/** 创建半分辨率 GTAO + 屏幕空间接触阴影独立 RenderGraph 零件（可热开关、直连 lighting-gi.json 热更、独立 ss_gtao 计时桶）。 */
+export function createWebGpuScreenSpaceGtaoPass({ device, configRegistry = null, aoRadiusMeters = undefined, contactShadowMaxDist = undefined } = {}) {
+  const reg = configRegistry || getDefaultFtConfigRegistry();
+  const initGtao = reg?.getDomain?.('lighting-gi')?.gtao;
+  let curAoRadius = Math.max(0.25, Math.min(4.0, Number(aoRadiusMeters ?? initGtao?.aoRadiusMeters) || 1.15));
+  let curContactDist = Math.max(0.1, Math.min(2.0, Number(contactShadowMaxDist ?? initGtao?.contactShadowMaxDist) || 0.55));
   let rawPipe = device.createComputePipeline({
     layout: 'auto', compute: { module: device.createShaderModule({ code: WGSL_VM_SS_GTAO_CONTACT_COMPUTE }), entryPoint: 'main' },
   });
@@ -189,6 +194,12 @@ export function createWebGpuScreenSpaceGtaoPass({ device, aoRadiusMeters = 1.15,
   let curW = 0, curH = 0, rawTex = null, rawView = null, outTex = null, outView = null;
   let rawBg = null, blurBg = null, lastDepth = null, lastSw = null;
   let enabled = true, disposed = false;
+
+  const unsubConfig = reg?.onChange ? reg.onChange(({ domain, values }) => {
+    if (disposed || domain !== 'lighting-gi' || !values?.gtao) return;
+    curAoRadius = Math.max(0.25, Math.min(4.0, Number(values.gtao.aoRadiusMeters) || curAoRadius));
+    curContactDist = Math.max(0.1, Math.min(2.0, Number(values.gtao.contactShadowMaxDist) || curContactDist));
+  }) : () => {};
 
   function ensureSize(fullW, fullH, hwDepthView, swDepthBuf) {
     const hw = Math.max(1, fullW >> 1), hh = Math.max(1, fullH >> 1);
@@ -224,11 +235,12 @@ export function createWebGpuScreenSpaceGtaoPass({ device, aoRadiusMeters = 1.15,
     ensureSize(fullW, fullH, hwDepthView, swDepthBuf);
     uF32.set(vp16, 0);
     uF32.set(invVp16, 16);
-    uF32[32] = camPos3[0]; uF32[33] = camPos3[1]; uF32[34] = camPos3[2]; uF32[35] = aoRadiusMeters;
-    uF32[36] = sunDir3[0]; uF32[37] = sunDir3[1]; uF32[38] = sunDir3[2]; uF32[39] = contactShadowMaxDist;
+    uF32[32] = camPos3[0]; uF32[33] = camPos3[1]; uF32[34] = camPos3[2]; uF32[35] = curAoRadius;
+    uF32[36] = sunDir3[0]; uF32[37] = sunDir3[1]; uF32[38] = sunDir3[2]; uF32[39] = curContactDist;
     uU32[40] = curW; uU32[41] = curH; uU32[42] = fullW; uU32[43] = fullH;
     device.queue.writeBuffer(uniformGpu, 0, uBuf);
-    const p1 = encoder.beginComputePass(tsFrame ? { timestampWrites: tsFrame.passWrites('resolve') } : undefined);
+    const tsW = tsFrame?.passWrites?.('ss_gtao');
+    const p1 = encoder.beginComputePass(tsW ? { timestampWrites: tsW } : undefined);
     p1.setPipeline(rawPipe); p1.setBindGroup(0, rawBg); p1.dispatchWorkgroups(Math.ceil(curW / 8), Math.ceil(curH / 8), 1); p1.end();
     const p2 = encoder.beginComputePass();
     p2.setPipeline(blurPipe); p2.setBindGroup(0, blurBg); p2.dispatchWorkgroups(Math.ceil(curW / 8), Math.ceil(curH / 8), 1); p2.end();
@@ -238,6 +250,7 @@ export function createWebGpuScreenSpaceGtaoPass({ device, aoRadiusMeters = 1.15,
   function dispose() {
     if (disposed) return;
     disposed = true;
+    unsubConfig();
     rawTex?.destroy(); outTex?.destroy(); whiteTex.destroy(); uniformGpu.destroy(); blurUniGpu.destroy();
   }
 
@@ -259,6 +272,11 @@ export function createWebGpuScreenSpaceGtaoPass({ device, aoRadiusMeters = 1.15,
     recompileShader,
     getShaderSource: () => WGSL_VM_SS_GTAO_CONTACT_COMPUTE,
     setEnabled(flag) { enabled = Boolean(flag); },
+    setParams({ aoRadiusMeters: r, contactShadowMaxDist: d } = {}) {
+      if (Number.isFinite(r)) curAoRadius = Math.max(0.25, Math.min(4.0, r));
+      if (Number.isFinite(d)) curContactDist = Math.max(0.1, Math.min(2.0, d));
+    },
+    getStats: () => ({ enabled, aoRadiusMeters: curAoRadius, contactShadowMaxDist: curContactDist }),
     get isEnabled() { return enabled; },
     getOutputView: () => (enabled && outView ? outView : whiteView),
     getWhiteView: () => whiteView,

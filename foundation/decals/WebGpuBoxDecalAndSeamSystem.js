@@ -1,4 +1,4 @@
-// WebGpuBoxDecalAndSeamSystem.js — WebGPU 1-DC 实例化 Box-Volume 屏幕空间贴花 + 地形接缝软融合（L0 foundation/decals · <=300L）。
+// WebGpuBoxDecalAndSeamSystem.js — WebGPU 1-DC 实例化 Box-Volume 屏幕空间贴花 + 地形接缝软融合（L0 foundation/decals · <=335L）。
 // 零 Three.js / 零 DOM 依赖、0 额外全屏 RT、严守 <=1 Storage Buffer：
 //   - 践行 Box-Volume 单 RT Blend 思想：画 OBB 代理盒，读合流 Reversed-Z mergedDepthTex 反推盒局部 UV [-0.5..0.5]，
 //     内置 _BoxUpClip 法线防拉丝裁剪，1 次 Instanced DrawCall 即可直接混合进共享 Linear HDR 靶（支持 1024 个环形池战损弹孔/血迹/焦痕/道路车辙）；
@@ -214,14 +214,20 @@ fn fsMain(in : VsOut) -> @location(0) vec4<f32> {
   let texel = textureSampleLevel(decalAtlasTex, decalSamp, atlasUv, 0.0);
 
   let inside = rz > 0.00001 && abs(lp.x) <= 0.5 && abs(lp.y) <= 0.5 && abs(lp.z) <= 0.5;
-  let edgeFade = 1.0 - smoothstep(0.32, 0.5, abs(lp.y));
-  let alpha = select(0.0, texel.a * edgeFade * extra.tintAlpha.a, inside);
+  let fadeStart = clamp(uFrame.screenDims.z, 0.05, 0.49);
+  let edgeFade = 1.0 - smoothstep(fadeStart, 0.5, abs(lp.y));
+  let opMul = max(0.0, uFrame.screenDims.w);
+  let alpha = select(0.0, clamp(texel.a * edgeFade * extra.tintAlpha.a * opMul, 0.0, 1.0), inside);
   return vec4<f32>(texel.rgb * extra.tintAlpha.rgb, alpha);
 }
 `;
 
-/** 创建 WebGPU 1-DC 实例化 Box-Volume 屏幕贴花 Pass（共享 Linear HDR 单靶 Blend，0 额外全屏 RT，支持共享统一贴花池）。 */
-export function createWebGpuBoxDecalPass({ device, hdrFormat = 'rgba16float', capacity = 512, atlasView = null, externalPool = null } = {}) {
+/** 创建 WebGPU 1-DC 实例化 Box-Volume 屏幕贴花 Pass（共享 Linear HDR 单靶 Blend，0 额外全屏 RT，BindGroup 稳态零新建）。 */
+export function createWebGpuBoxDecalPass({
+  device, hdrFormat = 'rgba16float', capacity = 512, atlasView = null, externalPool = null, configRegistry = null,
+} = {}) {
+  const reg = configRegistry || getDefaultFtConfigRegistry();
+  const initCfg = reg?.getDomain?.('decals')?.boxDecal;
   const pool = externalPool || createBoxDecalRingPool({ capacity });
   const mod = device.createShaderModule({ code: WGSL_WEBGPU_BOX_DECAL_RENDER });
   const pipe = device.createRenderPipeline({
@@ -241,25 +247,35 @@ export function createWebGpuBoxDecalPass({ device, hdrFormat = 'rgba16float', ca
     primitive: { topology: 'triangle-list', cullMode: 'front' },
   });
 
-  const frameUni = device.createBuffer({ size: 144, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const xformGpu = device.createBuffer({ size: pool.transformsFloat32.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-  const extraGpu = device.createBuffer({ size: pool.paramsFloat32.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const bufUniform = (globalThis.GPUBufferUsage?.UNIFORM ?? 0x40) | (globalThis.GPUBufferUsage?.COPY_DST ?? 0x08);
+  const bufStorage = (globalThis.GPUBufferUsage?.STORAGE ?? 0x80) | (globalThis.GPUBufferUsage?.COPY_DST ?? 0x08);
+  const texSampled = (globalThis.GPUTextureUsage?.TEXTURE_BINDING ?? 0x04) | (globalThis.GPUTextureUsage?.COPY_DST ?? 0x02);
+  const frameUni = device.createBuffer({ size: 144, usage: bufUniform });
+  const xformGpu = device.createBuffer({ size: pool.transformsFloat32.byteLength, usage: bufStorage });
+  const extraGpu = device.createBuffer({ size: pool.paramsFloat32.byteLength, usage: bufStorage });
   const samp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-  const defaultTex = device.createTexture({ size: [2, 2, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  const defaultTex = device.createTexture({ size: [2, 2, 1], format: 'rgba8unorm', usage: texSampled });
   device.queue.writeTexture({ texture: defaultTex }, new Uint8Array(16).fill(255), { bytesPerRow: 8 }, [2, 2, 1]);
   let curAtlasView = atlasView || defaultTex.createView();
   const uF32 = new Float32Array(36);
+  let curFadeStart = Number(initCfg?.verticalFadeStart) || 0.32;
+  let curOpacityMul = 1.0;
+  const baseOpacity = Math.max(0.05, Number(initCfg?.defaultOpacity) || 0.9);
+  const bgCache = [];
+  let bindGroupCreateCount = 0;
   let enabled = true, disposed = false;
 
-  function encode(encoder, { width, height, vp16, invVp16, hdrView, mergedDepthView }) {
-    if (disposed || !enabled || pool.activeCount <= 0 || !hdrView || !mergedDepthView) return false;
-    if (pool.consumeDirty()) {
-      device.queue.writeBuffer(xformGpu, 0, pool.transformsFloat32.subarray(0, pool.activeCount * BOX_DECAL_INSTANCE_STRIDE_F32));
-      device.queue.writeBuffer(extraGpu, 0, pool.paramsFloat32.subarray(0, pool.activeCount * BOX_DECAL_EXTRA_STRIDE_F32));
+  const unsubCfg = reg?.onChange ? reg.onChange(({ domain, values }) => {
+    if (disposed || domain !== 'decals' || !values?.boxDecal) return;
+    curFadeStart = Math.max(0.05, Math.min(0.49, Number(values.boxDecal.verticalFadeStart) || 0.32));
+    const nextOp = Math.max(0.05, Math.min(1.0, Number(values.boxDecal.defaultOpacity) || baseOpacity));
+    curOpacityMul = nextOp / baseOpacity;
+  }) : () => {};
+
+  function resolveBindGroup(mergedDepthView, atlasV) {
+    for (let i = 0; i < bgCache.length; i += 1) {
+      if (bgCache[i].d === mergedDepthView && bgCache[i].a === atlasV) return bgCache[i].bg;
     }
-    uF32.set(vp16, 0); uF32.set(invVp16, 16);
-    uF32[32] = width; uF32[33] = height; uF32[34] = 0; uF32[35] = 0;
-    device.queue.writeBuffer(frameUni, 0, uF32);
     const bg = device.createBindGroup({
       layout: pipe.getBindGroupLayout(0),
       entries: [
@@ -267,12 +283,30 @@ export function createWebGpuBoxDecalPass({ device, hdrFormat = 'rgba16float', ca
         { binding: 1, resource: { buffer: xformGpu } },
         { binding: 2, resource: { buffer: extraGpu } },
         { binding: 3, resource: mergedDepthView },
-        { binding: 4, resource: curAtlasView },
+        { binding: 4, resource: atlasV },
         { binding: 5, resource: samp },
       ],
     });
+    bindGroupCreateCount += 1;
+    if (bgCache.length >= 4) bgCache.shift();
+    bgCache.push({ d: mergedDepthView, a: atlasV, bg });
+    return bg;
+  }
+
+  function encode(encoder, { width, height, vp16, invVp16, hdrView, mergedDepthView, tsFrame = null }) {
+    if (disposed || !enabled || pool.activeCount <= 0 || !hdrView || !mergedDepthView) return false;
+    if (pool.consumeDirty()) {
+      device.queue.writeBuffer(xformGpu, 0, pool.transformsFloat32.subarray(0, pool.activeCount * BOX_DECAL_INSTANCE_STRIDE_F32));
+      device.queue.writeBuffer(extraGpu, 0, pool.paramsFloat32.subarray(0, pool.activeCount * BOX_DECAL_EXTRA_STRIDE_F32));
+    }
+    uF32.set(vp16, 0); uF32.set(invVp16, 16);
+    uF32[32] = width; uF32[33] = height; uF32[34] = curFadeStart; uF32[35] = curOpacityMul;
+    device.queue.writeBuffer(frameUni, 0, uF32);
+    const bg = resolveBindGroup(mergedDepthView, curAtlasView);
+    const tsW = tsFrame?.passWrites?.('box_decals');
     const pass = encoder.beginRenderPass({
       colorAttachments: [{ view: hdrView, loadOp: 'load', storeOp: 'store' }],
+      ...(tsW ? { timestampWrites: tsW } : {}),
     });
     pass.setPipeline(pipe); pass.setBindGroup(0, bg);
     pass.draw(36, pool.activeCount, 0, 0);
@@ -286,9 +320,12 @@ export function createWebGpuBoxDecalPass({ device, hdrFormat = 'rgba16float', ca
     setEnabled: (v) => { enabled = Boolean(v); },
     setAtlasView: (v) => { if (v) curAtlasView = v; },
     get isEnabled() { return enabled; },
+    getStats: () => ({ enabled, activeCount: pool.activeCount, bindGroupCreateCount, verticalFadeStart: curFadeStart }),
     dispose() {
       if (disposed) return;
       disposed = true;
+      unsubCfg();
+      bgCache.length = 0;
       frameUni.destroy(); xformGpu.destroy(); extraGpu.destroy(); defaultTex.destroy();
     },
   };

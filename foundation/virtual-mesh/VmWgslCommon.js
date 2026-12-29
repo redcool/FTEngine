@@ -1,4 +1,4 @@
-// VmWgslCommon.js — VirtualMesh 全管线 WGSL 单一真源（SSOT：共享结构体、Named 字节偏移常量、Hi-Z 遮挡查询、LOD 单调误差、Reversed-Z 与线性 Debug 配色，FTCommonTools v0.3.1.0 · <=170L）。
+// VmWgslCommon.js — VirtualMesh 全管线 WGSL 单一真源（SSOT：共享结构体、Named 字节偏移常量、Hi-Z 遮挡查询、LOD 单调误差、Reversed-Z 与单调感知 Debug 配色，<=270L）。
 // 彻底消灭 6 处 WGSL 结构体/公式复制粘贴，任一数学契约修复 1 处自动同步全部 GPU Pass！
 
 /** 统一间接参数与反馈缓冲命名偏移表（零魔数硬编码，全 Pass 共享唯一布局定义）。 */
@@ -112,6 +112,21 @@ fn vmTransformNormal(localN : vec3<f32>, inst : VmInstanceTrs) -> vec3<f32> {
   let sgn = sign(select(vec3<f32>(1.0), inst.scaleAndAnim.xyz, abs(inst.scaleAndAnim.xyz) > vec3<f32>(0.0001)));
   return normalize(vmRotQuat(localN * invS * sgn, inst.quat));
 }
+fn vmEvalLodGroupErrPx(lodSphere : vec4<f32>, rawErr : f32, inst : VmInstanceTrs, camPos : vec3<f32>, projScale : f32, nearPlane : f32, isOrtho : bool) -> f32 {
+  if (rawErr <= 0.0) { return 0.0; }
+  if (rawErr >= 1.0e20) { return 1.0e30; }
+  let scale3 = max(abs(inst.scaleAndAnim.xyz), vec3<f32>(0.0001));
+  let center = vmTransformPoint(lodSphere.xyz, inst);
+  let toCam = camPos - center;
+  let rawDist = max(length(toCam), 0.0001);
+  let dirL = abs(vmRotQuat(toCam / rawDist, vec4<f32>(-inst.quat.xyz, inst.quat.w)));
+  let effS = dot(dirL, scale3) / max(dirL.x + dirL.y + dirL.z, 1e-4);
+  if (isOrtho) { return rawErr * effS * projScale; }
+  let effDist = max(nearPlane, rawDist - lodSphere.w * effS);
+  let qStep = max(0.02, effDist * 0.015);
+  let qDist = max(nearPlane, floor(effDist / qStep + 0.5) * qStep);
+  return (rawErr * effS * projScale) / qDist;
+}
 struct VmTaskTile { instanceId : u32, clusterStart : u32, clusterCount : u32, _pad : u32, };
 struct VmPairItem { instanceId : u32, clusterId : u32, };
 struct VmIndirectDrawArgs { vertexCount : u32, instanceCount : atomic<u32>, firstVertex : u32, firstInstance : u32, };
@@ -131,7 +146,7 @@ struct VmCullFeedbackBuf {
   inFrustumInsts : atomic<u32>, renderedHwTris : atomic<u32>, renderedSwTris : atomic<u32>, visibleChunks : atomic<u32>,
   nearDynAlloc : atomic<u32>, midDynAlloc : atomic<u32>, instSurviving : atomic<u32>, instHiZCulled : atomic<u32>,
   dagTestedClusters : atomic<u32>, overflowFlags : atomic<u32>, instTileCount : atomic<u32>, taskTileCount : atomic<u32>,
-  _r0 : u32, _r1 : u32, _r2 : u32, _r3 : u32,
+  nonPriSwAlloc : atomic<u32>, nonPriHwAlloc : atomic<u32>, _r2 : u32, _r3 : u32,
   streamingFeedback : array<atomic<u32>>,
 };
 `;
@@ -228,12 +243,12 @@ fn vmApplyWpoWind(localP : vec3<f32>, worldBase : vec3<f32>, flags : u32, timeSe
 
 export const WGSL_VM_DEBUG_PALETTES = /* wgsl */ `
 fn vmLodRgb(lod : u32) -> vec3<f32> {
-  if (lod == 0u) { return vec3<f32>(0.22, 0.88, 0.48); }
-  if (lod == 1u) { return vec3<f32>(0.96, 0.78, 0.16); }
-  if (lod == 2u) { return vec3<f32>(0.96, 0.30, 0.32); }
-  if (lod == 3u) { return vec3<f32>(0.20, 0.83, 0.92); }
-  if (lod == 4u) { return vec3<f32>(0.98, 0.45, 0.09); }
-  return vec3<f32>(0.66, 0.33, 0.97);
+  if (lod == 0u) { return vec3<f32>(0.12, 0.88, 0.44); } // L0 · 翠绿（最高精近景）
+  if (lod == 1u) { return vec3<f32>(0.58, 0.90, 0.18); } // L1 · 黄绿
+  if (lod == 2u) { return vec3<f32>(0.98, 0.80, 0.14); } // L2 · 金黄
+  if (lod == 3u) { return vec3<f32>(0.98, 0.44, 0.14); } // L3 · 橙红
+  if (lod == 4u) { return vec3<f32>(0.88, 0.20, 0.62); } // L4 · 品红
+  return vec3<f32>(0.44, 0.20, 0.84);                    // L5+ · 深紫（远景粗阶）
 }
 fn vmMatIdRgb(mid : u32) -> vec3<f32> {
   let k = mid % 10u;

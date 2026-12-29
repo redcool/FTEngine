@@ -1,22 +1,10 @@
-// WebGpuScreenSpaceShadowPass.js — 独立可开关「屏幕空间合流阴影图」RenderGraph 零件（CSM/优化PCSS + AO接触阴影单趟合流 + 深度保边双边滤波，<=260L）。
-// 架构优势（对比“主阴影RT + 二次Blit合成”双趟方案）：
-//   1. 单趟 Compute 从统一 32-bit 合流深度 (mergedDepthTex) 反推世界坐标与保边法线，直接采样 CSM（含 6 档滤波：off/hard/power3/power5/pcf9/pcss）
-//      并与 GTAO 接触阴影 (ssAoContactTex.g) 当场 min() 合流，省掉整张中间 RT 写读带宽与二次 Blit Pass！
-//   2. 输出通用 rgba8unorm 屏幕阴影图 (R=最终合成太阳阴影[0..1], G=级联序号0/0.5/1, B=PCSS半影宽度, A=深度键)，
-//      支持全分辨率（1:1 锐利）与半分辨率（1/4 算力 + 3×3 深度保边双边滤波平滑 IGN 噪点）；
-//   3. 快捷方式契约：下游 Tile PBR Resolve、水体折射、Box 体积/贴花、后效体积光只需按屏幕坐标 1 次 textureLoad 即可拿到完整阴影，
-//      彻底免去再绑定 3 级联矩阵、CSM 深度数组与接触阴影图的全部负担！
+// WebGpuScreenSpaceShadowPass.js — 独立可开关「屏幕空间合流阴影图」RenderGraph 零件（CSM/优化PCSS + AO接触阴影单趟合流 + 深度保边双边滤波，<=415L）。
+// 单趟从合流深度反推坐标采样 CSM 并与 GTAO 接触阴影 min() 合流，输出 rgba8unorm 屏幕阴影图，独立 ss_shadow 计时桶，下游按屏幕坐标 1 次读取。
 
 import { WGSL_VM_PCSS_SHADOW_HELPER } from './WebGpuCsmMinMipPass.js';
 
 export const SHADOW_FILTER_MODE_IDS = Object.freeze({
-  off: 0,
-  hard: 1,
-  power3: 2,
-  power5: 3,
-  pcf9: 4,
-  pcss: 5,
-  pcss_fast3: 6,
+  off: 0, hard: 1, power3: 2, power5: 3, pcf9: 4, pcss: 5, pcss_fast3: 6,
 });
 
 /** 通用下游快捷读取函数（1 行按屏幕坐标取最终合流阴影：兼容全分辨率 / 半分辨率 / 1×1 白回退纹理，零越界！）。 */
@@ -365,11 +353,7 @@ export function createWebGpuScreenSpaceShadowPass({
     ensureSize(fullW, fullH, mergedDepthView, csmMinMipView, ssAoContactView);
 
     uF32.set(invVp16, 0);
-    if (csmMats) {
-      uF32.set(csmMats[0], 16);
-      uF32.set(csmMats[1], 32);
-      uF32.set(csmMats[2], 48);
-    }
+    if (csmMats) { uF32.set(csmMats[0], 16); uF32.set(csmMats[1], 32); uF32.set(csmMats[2], 48); }
     uF32[64] = camPos3[0]; uF32[65] = camPos3[1]; uF32[66] = camPos3[2]; uF32[67] = pcfRadiusTexels;
     uF32[68] = sunDir3[0]; uF32[69] = sunDir3[1]; uF32[70] = sunDir3[2]; uF32[71] = maxPen;
     uF32[72] = splits3[0]; uF32[73] = splits3[1]; uF32[74] = splits3[2]; uF32[75] = shadowMapSize;
@@ -380,7 +364,8 @@ export function createWebGpuScreenSpaceShadowPass({
     uU32[92] = filterMode; uU32[93] = fuseContact ? 1 : 0; uU32[94] = useHalfRes ? 2 : 1; uU32[95] = 0;
     device.queue.writeBuffer(uniGpu, 0, uniBuf);
 
-    const p1 = encoder.beginComputePass(tsFrame ? { timestampWrites: tsFrame.passWrites('resolve') } : undefined);
+    const tsW = tsFrame?.passWrites?.('ss_shadow');
+    const p1 = encoder.beginComputePass(tsW ? { timestampWrites: tsW } : undefined);
     p1.setPipeline(rawPipe); p1.setBindGroup(0, rawBg);
     p1.dispatchWorkgroups(Math.ceil(curW / 8), Math.ceil(curH / 8), 1);
     p1.end();

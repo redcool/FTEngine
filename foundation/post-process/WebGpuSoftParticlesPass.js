@@ -1,8 +1,10 @@
-// WebGpuSoftParticlesPass.js — WebGPU 1-DC GPU 软粒子管线（峡谷风沙/浮尘/火星，L0 foundation/post-process · <=320L）。
+// WebGpuSoftParticlesPass.js — WebGPU 1-DC GPU 软粒子管线（峡谷风沙/浮尘/火星，L0 foundation/post-process · <=345L）。
 // 零 Three.js / 零 DOM 依赖、0 Storage Buffer、0 额外全屏 RT、0-discard 硬件 Blend 直接混入共享 Linear HDR 靶：
 //   - 读合流 Reversed-Z 深度靶（_MergedDepth）经 invViewProj 精确还原世界距离差，实现柔和深度羽化（杜绝烟尘插入岩壁/地面硬切缝）；
 //   - 读屏幕空间阴影图（_SsShadow）让浮尘/沙雾天然接收太阳阴影并叠加太阳前向 Mie 散射高光；
-//   - 严格惰性 GPU 分配：默认 enabled=false 时零 Pipeline / 零 Buffer 显存开销，打开瞬间即时编译生效。
+//   - 直连 atmosphere-post.json softParticles Schema 热更 + 严格惰性 GPU 分配。
+
+import { getDefaultFtConfigRegistry } from '../config-system/index.js';
 
 export const SOFT_PARTICLES_DEFAULTS = Object.freeze({
   particleCount: 220,
@@ -161,28 +163,46 @@ function finiteOr(v, fallback) {
   return Number.isFinite(n) ? n : fallback;
 }
 
-/** 创建 WebGPU 1-DC 软粒子渲染 Pass（默认关闭、严格惰性 GPU 分配、0 Storage Buffer、零额外全屏 RT）。 */
+/** 创建 WebGPU 1-DC 软粒子渲染 Pass（默认关闭、严格惰性 GPU 分配、0 Storage Buffer、直连 atmosphere-post.json 热更新）。 */
 export function createWebGpuSoftParticlesPass({
   device = null,
+  configRegistry = null,
   hdrFormat = 'rgba16float',
-  enabled = false,
-  particleCount = SOFT_PARTICLES_DEFAULTS.particleCount,
-  spawnRadiusMeters = SOFT_PARTICLES_DEFAULTS.spawnRadiusMeters,
+  enabled = undefined,
+  particleCount = undefined,
+  spawnRadiusMeters = undefined,
   spawnHeightMeters = SOFT_PARTICLES_DEFAULTS.spawnHeightMeters,
-  softRangeMeters = SOFT_PARTICLES_DEFAULTS.softRangeMeters,
-  intensity = SOFT_PARTICLES_DEFAULTS.intensity,
-  particleSizeMeters = SOFT_PARTICLES_DEFAULTS.particleSizeMeters,
-  windSpeed = SOFT_PARTICLES_DEFAULTS.windSpeed,
+  softRangeMeters = undefined,
+  intensity = undefined,
+  particleSizeMeters = undefined,
+  windSpeed = undefined,
 } = {}) {
-  let isEnabled = Boolean(enabled);
-  let count = Math.max(16, Math.min(2048, Math.trunc(finiteOr(particleCount, SOFT_PARTICLES_DEFAULTS.particleCount))));
-  let curRadius = Math.max(4, finiteOr(spawnRadiusMeters, SOFT_PARTICLES_DEFAULTS.spawnRadiusMeters));
+  const reg = configRegistry || getDefaultFtConfigRegistry();
+  const cfg0 = reg?.getDomain?.('atmosphere-post')?.softParticles;
+  let isEnabled = Boolean(enabled ?? cfg0?.enabled ?? false);
+  let count = Math.max(16, Math.min(2048, Math.trunc(finiteOr(particleCount ?? cfg0?.particleCount, SOFT_PARTICLES_DEFAULTS.particleCount))));
+  let curRadius = Math.max(4, finiteOr(spawnRadiusMeters ?? cfg0?.spawnRadiusMeters, SOFT_PARTICLES_DEFAULTS.spawnRadiusMeters));
   let curHeight = Math.max(2, finiteOr(spawnHeightMeters, SOFT_PARTICLES_DEFAULTS.spawnHeightMeters));
-  let curSoftRange = Math.max(0.15, finiteOr(softRangeMeters, SOFT_PARTICLES_DEFAULTS.softRangeMeters));
-  let curIntensity = Math.max(0, Math.min(2.5, finiteOr(intensity, SOFT_PARTICLES_DEFAULTS.intensity)));
-  let curSize = Math.max(0.1, finiteOr(particleSizeMeters, SOFT_PARTICLES_DEFAULTS.particleSizeMeters));
-  let curWind = Math.max(-10, Math.min(10, finiteOr(windSpeed, SOFT_PARTICLES_DEFAULTS.windSpeed)));
+  let curSoftRange = Math.max(0.15, finiteOr(softRangeMeters ?? cfg0?.softRangeMeters, SOFT_PARTICLES_DEFAULTS.softRangeMeters));
+  let curIntensity = Math.max(0, Math.min(2.5, finiteOr(intensity ?? cfg0?.intensity, SOFT_PARTICLES_DEFAULTS.intensity)));
+  let curSize = Math.max(0.1, finiteOr(particleSizeMeters ?? cfg0?.particleSizeMeters, SOFT_PARTICLES_DEFAULTS.particleSizeMeters));
+  let curWind = Math.max(-10, Math.min(10, finiteOr(windSpeed ?? cfg0?.windSpeed, SOFT_PARTICLES_DEFAULTS.windSpeed)));
+  let bindGroupCreateCount = 0;
   let disposed = false;
+
+  function applyConfig(c, syncEnabled = true) {
+    if (!c) return;
+    if (syncEnabled) isEnabled = Boolean(c.enabled);
+    count = Math.max(16, Math.min(2048, Math.trunc(finiteOr(c.particleCount, count))));
+    curRadius = Math.max(4, Math.min(200, finiteOr(c.spawnRadiusMeters, curRadius)));
+    curSoftRange = Math.max(0.15, Math.min(20, finiteOr(c.softRangeMeters, curSoftRange)));
+    curIntensity = Math.max(0, Math.min(2.5, finiteOr(c.intensity, curIntensity)));
+    curSize = Math.max(0.1, Math.min(10, finiteOr(c.particleSizeMeters, curSize)));
+    curWind = Math.max(-10, Math.min(10, finiteOr(c.windSpeed, curWind)));
+  }
+  const unsubConfig = reg?.onChange ? reg.onChange(({ domain, values, changedPath }) => {
+    if (!disposed && domain === 'atmosphere-post') applyConfig(values?.softParticles, !changedPath || changedPath === '*' || changedPath === 'softParticles.enabled');
+  }) : () => {};
 
   let pipe = null, uniBuf = null, fallbackShadowTex = null, fallbackShadowView = null;
   let cachedBg = null, cachedDepthView = null, cachedShadowView = null;
@@ -233,6 +253,7 @@ export function createWebGpuSoftParticlesPass({
     hdrView = null,
     mergedDepthView = null,
     ssShadowView = null,
+    tsFrame = null,
   } = {}) {
     if (disposed || !isEnabled || curIntensity <= 0.001 || !hdrView || !mergedDepthView || !vp16 || !invVp16) return false;
     if (!ensureGpuResources()) return false;
@@ -260,9 +281,12 @@ export function createWebGpuSoftParticlesPass({
           { binding: 2, resource: effectiveShadowView },
         ],
       });
+      bindGroupCreateCount += 1;
     }
+    const tsW = tsFrame?.passWrites?.('soft_particles');
     const pass = encoder.beginRenderPass({
       colorAttachments: [{ view: hdrView, loadOp: 'load', storeOp: 'store' }],
+      ...(tsW ? { timestampWrites: tsW } : {}),
     });
     pass.setPipeline(pipe);
     pass.setBindGroup(0, cachedBg);
@@ -273,25 +297,31 @@ export function createWebGpuSoftParticlesPass({
 
   return {
     encode,
+    applyConfig,
     setEnabled: (v) => { isEnabled = Boolean(v); },
     setIntensity: (v) => { curIntensity = Math.max(0, Math.min(2.5, finiteOr(v, curIntensity))); },
     setSoftRange: (v) => { curSoftRange = Math.max(0.15, Math.min(20, finiteOr(v, curSoftRange))); },
     setParticleCount: (n) => { count = Math.max(16, Math.min(2048, Math.trunc(finiteOr(n, count)))); },
     setParticleSize: (s) => { curSize = Math.max(0.1, Math.min(10, finiteOr(s, curSize))); },
     setWindSpeed: (w) => { curWind = Math.max(-10, Math.min(10, finiteOr(w, curWind))); },
+    setSpawnRadius: (r) => { curRadius = Math.max(4, Math.min(200, finiteOr(r, curRadius))); },
     get isEnabled() { return isEnabled; },
     get isGpuAllocated() { return Boolean(pipe); },
     getStats: () => ({
       enabled: isEnabled,
       gpuAllocated: Boolean(pipe),
       particleCount: count,
+      spawnRadiusMeters: curRadius,
       softRangeMeters: curSoftRange,
+      particleSizeMeters: curSize,
       intensity: curIntensity,
       windSpeed: curWind,
+      bindGroupCreateCount,
     }),
     dispose() {
       if (disposed) return;
       disposed = true;
+      unsubConfig();
       uniBuf?.destroy?.();
       fallbackShadowTex?.destroy?.();
       pipe = null; uniBuf = null; fallbackShadowTex = null; fallbackShadowView = null;

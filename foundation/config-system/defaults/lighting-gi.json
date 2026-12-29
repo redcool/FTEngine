@@ -1,15 +1,22 @@
 {
-  "$schemaVersion": "1.2.0",
+  "$schemaVersion": "1.3.0",
   "domain": "lighting-gi",
-  "desc": "FTEngine 动态全局光（SH16 默认基线 / ColorMipmap 1-Bounce 试验 / Clipmap DDGI / SSRC / SSGI 备用实验）与 GTAO 参数",
+  "desc": "FTEngine 动态全局光（高/中/低三档漫射 GI 标准：low=SH16 / medium=SH16+ColorMapMip / high=SH16+ColorMapMip+1Bounce + DDGI / SSRC / SSGI备用）与 GTAO 参数",
+  "diffuseGiTier": {
+    "value": "low",
+    "type": "enum",
+    "options": ["low", "medium", "high"],
+    "desc": "三档漫射 GI 标准预设：low=纯SH16(0开销), medium=SH16+ColorMapMip全局低频色带, high=SH16+ColorMapMip+1次漫射弹射"
+  },
   "defaultMode": {
     "value": "sh16",
     "type": "enum",
-    "options": ["sh16", "color_mipmap", "clipmap_ddgi", "ssrc", "ssgi"],
-    "desc": "引擎默认 GI 模式（sh16 为 0 额外开销纯净基线；ssgi 为备用/实验留档）"
+    "options": ["sh16", "color_mipmap_global", "color_mipmap", "clipmap_ddgi", "ssrc", "ssgi"],
+    "desc": "引擎默认 GI 模式（sh16=低端基线；color_mipmap_global=中端全局Mip；color_mipmap=高端1次弹射；ssgi=备用/实验留档）"
   },
   "colorMipmap": {
     "enabled": { "value": false, "type": "boolean", "desc": "ColorMipmap 1-Bounce 漫射反弹试验一键 A/B 开关（默认 false 保持纯 SH16 基线）" },
+    "autoHalfRes4k": { "value": true, "type": "boolean", "desc": "2K/4K (>=1440p) 下自动启用 0.5× 半分辨漫射反弹计算与双线性合成降耗" },
     "emaAlpha": { "value": 0.08, "type": "number", "min": 0.01, "max": 1.0, "step": 0.01, "desc": "时域 EMA 平滑系数（仅在可选第 2 弹射启用时生效）" },
     "gain": { "value": 0.22, "type": "number", "min": 0.0, "max": 0.35, "step": 0.01, "desc": "1 次屏幕空间法线 3-tap 锥采环境漫射反弹增益（默认甜点 0.22，硬上限 0.35 严格收敛不发白）" },
     "secondBounceGain": { "value": 0.0, "type": "number", "min": 0.0, "max": 0.18, "step": 0.01, "desc": "【可选备用】第 2 次全局低频 EMA 漫射弹射增益（默认 0 关闭，仅跑简洁 1 次反弹）" },

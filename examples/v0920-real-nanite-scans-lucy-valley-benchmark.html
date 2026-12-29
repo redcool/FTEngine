@@ -70,6 +70,26 @@
       margin-top: 7px; padding: 6px 8px; border-radius: 6px; font-size: 10.6px;
       background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); color: #fde68a;
     }
+    #ft-top-quickbar {
+      position: fixed; top: 8px; left: 96px; z-index: 10005; display: flex; align-items: center; gap: 6px;
+      pointer-events: auto;
+    }
+    #ft-top-quickbar button {
+      padding: 4px 10px; border-radius: 7px; font-size: 11.3px; font-weight: 600;
+      background: rgba(15, 23, 42, 0.93); border: 1px solid rgba(56, 189, 248, 0.48); color: #7dd3fc;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
+    }
+    #ft-top-quickbar button.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    .gear-btn {
+      padding: 3px 6px !important; font-size: 11px !important; border-color: rgba(56, 189, 248, 0.42) !important;
+      background: rgba(14, 165, 233, 0.14) !important; color: #7dd3fc !important;
+    }
+    .pass-strip {
+      margin: 4px 0 7px; padding: 6px 8px; border-radius: 6px; background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(56, 189, 248, 0.28); font: 10.4px/1.45 ui-monospace, Consolas, monospace; color: #cbd5e1;
+    }
+    .pass-strip-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px 8px; margin-top: 3px; }
+    .pass-strip-grid b { color: #38bdf8; }
     #loading {
       position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
       background: rgba(9, 13, 22, 0.88); z-index: 50; font-size: 15px; color: #fbbf24;
@@ -80,6 +100,11 @@
 <body>
   <canvas id="stage-webgpu"></canvas>
   <svg id="gizmo-overlay" xmlns="http://www.w3.org/2000/svg"></svg>
+  <div id="ft-top-quickbar">
+    <button id="btn-top-outliner" type="button" title="打开/收起 Hierarchy 场景大纲树 (快捷键 O)">📋 大纲 (O)</button>
+    <button id="btn-top-inspector" type="button" title="打开/收起 Inspector 属性与后效检视器 (快捷键 I)">🎛 检视器 (I)</button>
+    <button id="btn-top-jsoncfg" type="button" title="打开/收起 6 大域引擎 JSON 配置编辑器 (快捷键 F8)">⚙ JSON配置 (F8)</button>
+  </div>
   <div id="loading">正在加载真实外部高精度 .ftvm 扫描资产（Stanford Lucy / Dragon / Buddha / Armadillo + Poly Haven 68万面摄影测量悬崖）…</div>
   <script>
     if (location.protocol === 'file:') {
@@ -161,9 +186,33 @@
         <div class="stat"><span class="k">页池常驻 / 流式状态</span><span class="v" id="st-pool">-</span></div>
       </div>
 
+      <div class="btns" style="margin:2px 0 5px;align-items:center;">
+        <span style="font-size:10.8px;color:#94a3b8;font-weight:600;">🌡 帧率护温档:</span>
+        <button id="btn-pace-60" class="active" title="锁定显示器 60Hz VSync 单拍渲染，0 丢弃帧，4K 日常编辑静音省电">VSync 60 (静音省电)</button>
+        <button id="btn-pace-120" title="限帧 120 FPS 顺滑漫游，大幅降低无意义空烧功耗">120 FPS (顺滑低热)</button>
+        <button id="btn-pace-uncap" title="解除一切帧锁极限压测 GPU 理论吞吐上限">无上限 (极限烤机)</button>
+      </div>
+      <div id="st-thermal-warn" class="note" style="display:none;margin:2px 0 5px;padding:4px 8px;border-color:rgba(248,113,113,0.55);background:rgba(239,68,68,0.14);color:#fecaca;">
+        🔥 GPU 持续高负载 (&gt;85%) 且处于无上限烤机档 · 日常调参建议切回 <b>VSync 60 / 120 FPS</b> 护温省电！
+      </div>
+
+      <div class="pass-strip" id="st-pass-strip">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span style="color:#93c5fd;font-weight:700;">⏱ Per-Pass GPU 耗时拆解</span>
+          <span id="st-halfres-badge" style="color:#34d399;font-size:10px;">1080p 原生</span>
+        </div>
+        <div class="pass-strip-grid" id="st-pass-breakdown">
+          <span>VM光栅: <b>-</b></span><span>阴影+AO: <b>-</b></span><span>大气+雾: <b>-</b></span>
+          <span>漫射GI: <b>-</b></span><span>Hi-Z SSR: <b>-</b></span><span>Bloom+DoF: <b>-</b></span>
+        </div>
+      </div>
+
       <!-- 1. 阴影区 -->
       <div class="sec">
-        <div class="sec-title"><span>🌑 阴影区（CSM / PCSS / 接触影 / 屏幕阴影图）</span></div>
+        <div class="sec-title">
+          <span>🌑 阴影区（CSM / PCSS / 接触影 / 屏幕阴影图）</span>
+          <button type="button" class="gear-btn" data-inspect-post="csm_pcss" title="在 Inspector 中检视阴影参数">⚙ 阴影调参</button>
+        </div>
         <div class="ctrl-row">
           <label for="sel-shadow">主阴影滤波</label>
           <select id="sel-shadow">
@@ -182,6 +231,7 @@
         </div>
         <div class="btns" style="margin-top:3px;">
           <button id="btn-gtao" class="active">GTAO+接触影: 开</button>
+          <button type="button" class="gear-btn" data-inspect-post="gtao_contact" title="检视 GTAO 与接触阴影半径">⚙</button>
           <button id="btn-ss-shadow" class="active">屏幕阴影图: 开</button>
           <button id="btn-ss-half">阴影半分辨: 关</button>
         </div>
@@ -201,19 +251,28 @@
 
       <!-- 3. GI 全局光区 -->
       <div class="sec">
-        <div class="sec-title"><span>🌐 GI 全局光（默认 SH16/9，零基线开销）</span></div>
+        <div class="sec-title">
+          <span>🌐 漫射 GI（固化高/中/低三档 · 默认低档 SH16 零开销）</span>
+          <button type="button" class="gear-btn" data-inspect-post="color_mipmap_gi" title="在 Inspector 中检视 GI 参数">⚙ GI调参</button>
+        </div>
+        <div class="btns" style="margin:0 0 5px;">
+          <button id="btn-gi-tier-low" class="active">低 · 纯SH16</button>
+          <button id="btn-gi-tier-med">中 · +ColorMapMip</button>
+          <button id="btn-gi-tier-high">高 · +1次漫射弹射</button>
+        </div>
         <div class="ctrl-row" style="margin-bottom:4px;">
           <label for="sel-gi">GI 模式</label>
           <select id="sel-gi">
-            <option value="sh16" selected>SH16/9 基础全局光（默认 · 0 额外开销）</option>
-            <option value="color_mipmap">ColorMipmap 1-Bounce GI（试验 · 1次环境色/亮度漫射反弹）</option>
+            <option value="sh16" selected>【低档】SH16/9 基础全局光（默认 · 0 额外开销）</option>
+            <option value="color_mipmap_global">【中档】SH16 + ColorMapMip（极轻量全局低频色带）</option>
+            <option value="color_mipmap">【高档】SH16 + ColorMapMip + 1-Bounce（1次漫射反弹）</option>
             <option value="clipmap_ddgi">Clipmap DDGI（1px八面体Gutter + 3级平滑）</option>
             <option value="ssrc">SSRC 4级屏幕空间辐射级联（确定性零噪点）</option>
             <option value="ssgi">SSGI（备用/实验 · 留档）</option>
           </select>
         </div>
         <div class="ctrl-row" style="margin-bottom:4px;">
-          <button id="btn-cm-1bounce-ab" style="width:100%;">ColorMip 1-Bounce GI：OFF (纯SH16)</button>
+          <button id="btn-cm-1bounce-ab" style="width:100%;">ColorMipmap 1-Bounce GI：OFF (纯SH16)</button>
         </div>
         <div class="ctrl-row" style="margin-bottom:0;">
           <label for="rng-cm-gain">ColorMip强度=<span id="lbl-cm-gain">0.22</span></label>
@@ -221,9 +280,9 @@
         </div>
       </div>
 
-      <!-- 3.5 SFC 扩展图形特性与画质区（全部独立开关 · 默认关 0 基线开销） -->
+      <!-- 3.5 SFC 扩展图形特性与画质区（全部独立开关 · 默认关 0 基线开销 · 点 ⚙ 直达 Inspector） -->
       <div class="sec">
-        <div class="sec-title"><span>🎬 SFC 扩展特效与画质（全部默认关 · 0 基线开销）</span><span class="sub" id="st-sfc">SFC 0/7 活跃</span></div>
+        <div class="sec-title"><span>🎬 SFC 扩展特效与画质（点 ⚙ 直达 Inspector 调参）</span><span class="sub" id="st-sfc">扩展 0/7 · 核心 9</span></div>
         <div class="ctrl-row">
           <label for="sel-quality">画质档位</label>
           <select id="sel-quality">
@@ -240,14 +299,14 @@
           <input id="rng-sun-el" type="range" min="-6" max="75" step="1" value="26" />
         </div>
         <div class="btns" style="margin-top:3px;">
-          <button id="btn-atmo">大气LUT: 关</button>
-          <button id="btn-froxel">Froxel雾: 关</button>
-          <button id="btn-decals">Box贴花: 关</button>
+          <button id="btn-atmo">大气LUT: 关</button><button type="button" class="gear-btn" data-inspect-post="atmosphere_sky" title="检视大气参数">⚙</button>
+          <button id="btn-froxel">Froxel雾: 关</button><button type="button" class="gear-btn" data-inspect-post="froxel_fog" title="检视体积雾参数">⚙</button>
+          <button id="btn-decals">Box贴花: 关</button><button type="button" class="gear-btn" data-inspect-post="box_decals" title="检视贴花参数">⚙</button>
           <button id="btn-stamp-decal">+打贴花</button>
-          <button id="btn-particles">软粒子沙尘: 关</button>
-          <button id="btn-ssr">Hi-Z SSR: 关</button>
-          <button id="btn-bloom">SimpleBloom: 关</button>
-          <button id="btn-dof">SimpleDoF: 关</button>
+          <button id="btn-particles">软粒子沙尘: 关</button><button type="button" class="gear-btn" data-inspect-post="soft_particles" title="检视软粒子参数">⚙</button>
+          <button id="btn-ssr">Hi-Z SSR: 关</button><button type="button" class="gear-btn" data-inspect-post="hiz_ssr" title="检视 SSR 参数">⚙</button>
+          <button id="btn-bloom">SimpleBloom: 关</button><button type="button" class="gear-btn" data-inspect-post="simple_bloom" title="检视 Bloom 参数">⚙</button>
+          <button id="btn-dof">SimpleDoF: 关</button><button type="button" class="gear-btn" data-inspect-post="simple_dof" title="检视 DoF 参数">⚙</button>
         </div>
       </div>
 
@@ -292,6 +351,18 @@
         </div>
       </div>
 
+      <div class="note" id="lod-legend" style="display:none;position:fixed;bottom:16px;left:56%;transform:translateX(-50%);z-index:1600;padding:8px 14px;border-radius:10px;background:rgba(15,23,42,0.95);border:1px solid rgba(52,211,153,0.6);box-shadow:0 10px 28px rgba(0,0,0,0.58);color:#e2e8f0;pointer-events:none;">
+        <div style="font-weight:700;color:#6ee7b7;margin-bottom:4px;">🌡 微 LOD 层级单调热力图例（严格单层唯一 DAG 割集 · 近→远单调过渡）</div>
+        <div style="display:grid;grid-template-columns:repeat(3,auto);gap:4px 14px;font-size:10.8px;font-family:ui-monospace,Consolas,monospace;">
+          <span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#1fe070;margin-right:4px;"></i>LOD0 · 翠绿 (最高精)</span>
+          <span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#94e62e;margin-right:4px;"></i>LOD1 · 黄绿 (近景)</span>
+          <span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#facc24;margin-right:4px;"></i>LOD2 · 金黄 (中近)</span>
+          <span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#fa7024;margin-right:4px;"></i>LOD3 · 橙红 (中景)</span>
+          <span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#e0339e;margin-right:4px;"></i>LOD4 · 品红 (中远)</span>
+          <span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#7033d6;margin-right:4px;"></i>LOD5+ · 深紫 (远景)</span>
+        </div>
+      </div>
+
       <div class="note" id="mat-legend" style="display:none;background:rgba(15,23,42,0.94);border-color:rgba(96,165,250,0.5);color:#e2e8f0;">
         <div style="font-weight:700;color:#93c5fd;margin-bottom:4px;">🎨 材质 ID 映射（matIdx 1:1 索引 Albedo / ORM / Normal 三套 Texture2DArray 同层）</div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:3px 8px;font-size:10.3px;font-family:ui-monospace,Consolas,monospace;">
@@ -319,7 +390,7 @@
     import * as THREE from 'three';
     import { createWebGpuVirtualMeshRenderer, computeDistanceLodAnimRow, parseFtvmAnimClipBuffer, DEFAULT_FT_PBR_MATERIALS } from '@ft/common/virtual-mesh/index.js';
     import { createWebGpuHiZPyramid } from '@ft/common/gpu-hiz/index.js';
-    import { createWebGpuDynamicGiSwitcher } from '../foundation/dynamic-gi/index.js';
+    import { createWebGpuDynamicGiSwitcher, DIFFUSE_GI_QUALITY_TIERS, applyDiffuseGiQualityTier } from '../foundation/dynamic-gi/index.js';
     import { createFtConfigRegistry } from '../foundation/config-system/index.js';
     import { createWebGpuSimpleBloomPass, createWebGpuSimpleDofPass, createWebGpuSoftParticlesPass } from '../foundation/post-process/index.js';
     import { createWebGpuAtmosphericSkyLutSystem, createWebGpuAtmosphereCompositePass } from '../foundation/atmosphere/index.js';
@@ -331,6 +402,7 @@
       FT_DEFAULT_LAYERS,
       FT_LAYER_MASK_ALL,
       FT_CAMERA_ROLES,
+      FT_THERMAL_PACING_MODES,
       createFtLayerRegistry,
       createFtCameraStack,
       createDefaultFtRenderPipeline,
@@ -354,6 +426,8 @@
     import { createFtGameCameraPreviewPanel } from '../editor/FtGameCameraPreviewPanel.js';
     import { createFtShaderHotReloadPanel } from '../editor/FtShaderHotReloadPanel.js';
     import { createFtInspectorPanel } from '../editor/FtInspectorPanel.js';
+    import { POST_PROCESS_EFFECT_SPECS, ORDERED_POST_EFFECT_IDS } from '../editor/FtPostProcessInspectorView.js';
+    import { createFtSceneOutlinerPanel } from '../editor/FtSceneOutlinerPanel.js';
     import { createFtLiveShaderRegistry } from '../foundation/ft-shader-compiler/index.js';
 
     const params = new URLSearchParams(location.search);
@@ -769,6 +843,11 @@
     let curShadowFilter = params.get('shadow') || 'pcss_fast3';
     let ssShadowOn = params.get('ssShadow') !== '0';
     let ssShadowHalf = params.get('ssHalf') === '1';
+    let ssShadowHalfUserTouched = params.has('ssHalf');
+    let curThermalPacing = (params.get('uncapped') === '1' || params.get('fps') === '0')
+      ? FT_THERMAL_PACING_MODES.UNCAPPED
+      : (params.get('fps') === '120' ? FT_THERMAL_PACING_MODES.PACED_120 : FT_THERMAL_PACING_MODES.VSYNC_60);
+    let lastPacedSubmitTs = 0, paceTimerId = 0;
     let curPcssSoft = Number(params.get('softness') || 1.2);
     let curGiMode = params.get('gi') || 'sh16';
     let giSwitcher = null, simpleBloomPass = null, simpleDofPass = null;
@@ -1016,12 +1095,97 @@
       initiallyOpen: false,
       showFloatingToggle: false,
     });
+    let outlinerPanel = null;
+    const syncTopQuickBar = () => {
+      $('btn-top-outliner')?.classList.toggle('active', Boolean(outlinerPanel?.isOpen));
+      $('btn-top-inspector')?.classList.toggle('active', Boolean(inspectorPanel?.isOpen));
+      $('btn-top-jsoncfg')?.classList.toggle('active', Boolean(configEditorPanel?.isOpen?.()));
+    };
+    const syncRightColumnDock = () => {
+      const inspEl = inspectorPanel?.rootElement;
+      if (!inspEl) return;
+      const st = panelWindowManager.getPanelState('ft_inspector');
+      if (st?.userDragged) return;
+      const outOpen = Boolean(outlinerPanel?.isOpen);
+      const topPx = outOpen ? 474 : 144;
+      inspEl.style.top = `${topPx}px`;
+      if (!st?.userResized && !st?.collapsed) inspEl.style.maxHeight = `calc(100vh - ${topPx + 14}px)`;
+    };
+    const getPostEffectEnabledState = (effectId) => {
+      if (effectId === 'simple_bloom') return simpleBloomOn;
+      if (effectId === 'simple_dof') return simpleDofOn;
+      if (effectId === 'hiz_ssr') return hizSsrOn;
+      if (effectId === 'froxel_fog') return froxelFogOn;
+      if (effectId === 'atmosphere_sky') return atmoOn;
+      if (effectId === 'color_mipmap_gi') return curGiMode !== 'sh16';
+      if (effectId === 'gtao_contact') return gtaoOn;
+      if (effectId === 'csm_pcss') return ssShadowOn;
+      if (effectId === 'box_decals') return boxDecalsOn;
+      if (effectId === 'soft_particles') return softParticlesOn;
+      return true;
+    };
+    const setPostEffectEnabledState = (effectId, flag) => {
+      const on = Boolean(flag);
+      if (effectId === 'simple_bloom') { simpleBloomOn = on; simpleBloomPass?.setEnabled(on); sfcPipeline.setFeatureEnabled('simple_bloom', on); }
+      else if (effectId === 'simple_dof') { simpleDofOn = on; simpleDofPass?.setEnabled(on); sfcPipeline.setFeatureEnabled('simple_dof', on); }
+      else if (effectId === 'hiz_ssr') { hizSsrOn = on; hizSsrPass?.setEnabled(on); sfcPipeline.setFeatureEnabled('hiz_ssr', on); }
+      else if (effectId === 'froxel_fog') { froxelFogOn = on; atmoSystem?.setFroxelEnabled(on); if (on && !atmoOn) { atmoOn = true; atmoCompositePass?.setEnabled(true); sfcPipeline.setFeatureEnabled('atmosphere_sky', true); } }
+      else if (effectId === 'atmosphere_sky') { atmoOn = on; atmoCompositePass?.setEnabled(on); atmoSystem?.setSunAngles(curSunElevDeg, curSunAzDeg); sfcPipeline.setFeatureEnabled('atmosphere_sky', on); if (!on) restoreSceneDefaultAtmosphere(); }
+      else if (effectId === 'color_mipmap_gi') { const nextM = on ? (curGiMode === 'sh16' ? 'color_mipmap' : curGiMode) : 'sh16'; curGiMode = nextM; $('sel-gi').value = nextM; giSwitcher?.setMode(nextM); sfcPipeline.setFeatureEnabled('dynamic_gi', nextM !== 'sh16'); if (typeof syncV0920CmAbBtn === 'function') syncV0920CmAbBtn(); }
+      else if (effectId === 'gtao_contact') { gtaoOn = on; vmRenderer?.setGtaoEnabled(on); $('btn-gtao').classList.toggle('active', on); $('btn-gtao').textContent = `GTAO+接触影: ${on ? '开' : '关'}`; }
+      else if (effectId === 'csm_pcss') { ssShadowOn = on; vmRenderer?.setScreenSpaceShadowEnabled(on); if (typeof syncSsShadowUi === 'function') syncSsShadowUi(); }
+      else if (effectId === 'box_decals') { boxDecalsOn = on; if (on) seedInitialCanyonDecals(); sfcPipeline.setFeatureEnabled('box_decals', on); }
+      else if (effectId === 'soft_particles') { softParticlesOn = on; softParticlesPass?.setEnabled(on); sfcPipeline.setFeatureEnabled('soft_particles', on); }
+      syncSfcHudButtons();
+      outlinerPanel?.refresh?.();
+    };
+    const inspectPostEffect = (effectId = 'postprocess_volume') => {
+      const sp = POST_PROCESS_EFFECT_SPECS[effectId] || POST_PROCESS_EFFECT_SPECS.postprocess_volume;
+      gizmoOverlay?.setSelection?.(null);
+      cameraPreviewPanel?.setSelectedCamera?.(null);
+      inspectorPanel.setSelection({ kind: 'postprocess', id: sp.id, label: sp.label });
+      inspectorPanel.open();
+      outlinerPanel?.setSelection?.({ kind: 'postprocess', id: sp.id });
+      syncRightColumnDock();
+      syncTopQuickBar();
+      return sp;
+    };
+
     const inspectorPanel = createFtInspectorPanel({
       container: document.body,
       windowManager: panelWindowManager,
+      configRegistry,
       initiallyOpen: false,
+      onOpenStateChange: () => { syncRightColumnDock(); syncTopQuickBar(); },
+      onOpenJsonConfig: (domain) => {
+        if (domain) configEditorPanel.setActiveDomain(domain);
+        configEditorPanel.setOpen(true);
+        syncTopQuickBar();
+      },
+      postProcessAdapter: {
+        getEffectEnabled: getPostEffectEnabledState,
+        setEffectEnabled: setPostEffectEnabledState,
+        onSelectEffect: (id) => inspectPostEffect(id),
+        setGiTier: (tier) => { applyGiTierInV0920(tier); },
+        getShadowHalfRes: () => ssShadowHalf,
+        setShadowHalfRes: (v) => { ssShadowHalfUserTouched = true; ssShadowHalf = Boolean(v); vmRenderer?.setScreenSpaceShadowHalfRes(ssShadowHalf); if (typeof syncSsShadowUi === 'function') syncSsShadowUi(); },
+        onConfigParamChanged: (domain, pathKey, val) => {
+          if (domain === 'atmosphere-post' && pathKey === 'atmosphere.sunElevationDeg') {
+            curSunElevDeg = Number(val); $('rng-sun-el').value = String(Math.round(curSunElevDeg)); $('lbl-sun-el').textContent = String(Math.round(curSunElevDeg));
+            if (!atmoOn) setPostEffectEnabledState('atmosphere_sky', true);
+          } else if (domain === 'lighting-gi' && pathKey === 'colorMipmap.gain') {
+            $('rng-cm-gain').value = String(val); $('lbl-cm-gain').textContent = Number(val).toFixed(2);
+          } else if (domain === 'virtual-mesh' && pathKey === 'rendering.pcssSoftness') {
+            curPcssSoft = Number(val); $('rng-pcss').value = String(curPcssSoft); $('lbl-pcss').textContent = curPcssSoft.toFixed(1);
+          }
+          outlinerPanel?.refresh?.();
+        },
+      },
       listQuickTargets: () => {
-        const list = [];
+        const list = [{ kind: 'postprocess', id: 'postprocess_volume', label: '🎬 PostProcessVolume（后效与环境总表）' }];
+        for (const pid of ORDERED_POST_EFFECT_IDS) {
+          list.push({ kind: 'postprocess', id: pid, label: POST_PROCESS_EFFECT_SPECS[pid].label });
+        }
         const mainCam = cameraStack.getCamera('main_game_camera');
         if (mainCam) list.push({ kind: 'camera', id: mainCam.id, label: `📷 ${mainCam.name || 'MainCamera'}` });
         const maxQuick = Math.min(activeExplicitInsts.length, 48);
@@ -1035,7 +1199,8 @@
         return list;
       },
       onSelectQuickTarget: (t) => {
-        if (t.kind === 'camera') selectGameCamera(t.id);
+        if (t.kind === 'postprocess') inspectPostEffect(t.id);
+        else if (t.kind === 'camera') selectGameCamera(t.id);
         else if (t.kind === 'light') selectLightByIndex(t.id, true);
         else selectInstanceById(t.id, null, true);
       },
@@ -1085,13 +1250,89 @@
         pushLightsToGpu(true);
       },
     });
+    outlinerPanel = createFtSceneOutlinerPanel({
+      container: document.body,
+      windowObj: window,
+      windowManager: panelWindowManager,
+      initiallyOpen: false,
+      isCameraFlying: () => Boolean(flyCam?.isRightMouseFlying?.()),
+      onOpenStateChange: () => { syncRightColumnDock(); syncTopQuickBar(); },
+      getSceneSnapshot: () => {
+        const postEffects = {};
+        for (const pid of ORDERED_POST_EFFECT_IDS) postEffects[pid] = getPostEffectEnabledState(pid);
+        const objects = [];
+        const maxOutl = Math.min(activeExplicitInsts.length, 160);
+        for (let i = 0; i < maxOutl; i += 1) {
+          const nm = getInstanceDisplayName(i);
+          const cat = activeInstanceAssetIds[i] || nm.replace(/_\d+$/, '');
+          const matId = activeExplicitInsts[i]?.materialId;
+          objects.push({ id: i, label: nm, category: cat, materialName: SCAN_MATERIALS[matId]?.name || `Mat#${matId ?? 0}` });
+        }
+        for (let k = 0; k < dynSpawnedSlots.length; k += 1) {
+          const slot = dynSpawnedSlots[k];
+          objects.push({ id: slot, label: getInstanceDisplayName(slot), category: 'DynamicSpawn', materialName: '动态池' });
+        }
+        const lights = activeLights.map((L, idx) => ({
+          id: idx, type: L.type || 'point',
+          label: `${L.type === 'spot' ? 'SpotLight' : 'PointLight'}_${String(idx + 1).padStart(2, '0')}`,
+        }));
+        return {
+          postEffects,
+          sunElevationDeg: curSunElevDeg,
+          lightsEnabled: lightsOn,
+          cameras: [
+            { id: 'scene_camera', label: 'SceneCamera（编辑视口）', role: 'Scene', previewActive: false },
+            { id: 'main_game_camera', label: 'MainCamera（主游戏相机）', role: 'Game', previewActive: Boolean(cameraPreviewPanel?.isVisible?.()) },
+          ],
+          lights,
+          objects,
+        };
+      },
+      onSelectNode: (node) => {
+        if (!node) return;
+        if (node.kind === 'postprocess') { inspectPostEffect(node.id); return; }
+        if (node.kind === 'camera') {
+          if (node.id === 'main_game_camera') selectGameCamera('main_game_camera');
+          else clearSelection(true);
+        } else if (node.kind === 'light') {
+          selectLightByIndex(Number(node.id), true);
+        } else if (node.kind === 'mesh') {
+          selectInstanceById(Number(node.id), null, true);
+        }
+        if (!inspectorPanel.isOpen) inspectorPanel.open();
+        syncRightColumnDock();
+        syncTopQuickBar();
+      },
+      onFocusNode: (node) => {
+        if (!node || node.kind === 'postprocess') return;
+        focusSelectedTarget(0.26);
+      },
+      onTogglePostEffect: (effectId, flag) => {
+        setPostEffectEnabledState(effectId, flag);
+        if (inspectorPanel.isOpen) inspectorPanel.refresh();
+      },
+      onAddLight: (type) => addRandomDynamicLight(type),
+    });
+
+    $('btn-top-outliner').addEventListener('click', () => { outlinerPanel.toggle(); syncTopQuickBar(); });
+    $('btn-top-inspector').addEventListener('click', () => { inspectorPanel.toggle(); syncTopQuickBar(); });
+    $('btn-top-jsoncfg').addEventListener('click', () => { configEditorPanel.setOpen(!configEditorPanel.isOpen()); syncTopQuickBar(); });
+    for (const gearBtn of document.querySelectorAll('[data-inspect-post]')) {
+      gearBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        inspectPostEffect(gearBtn.getAttribute('data-inspect-post'));
+      });
+    }
+
     window.addEventListener('keydown', (e) => {
+      if (e.code === 'F8') { setTimeout(syncTopQuickBar, 0); return; }
       if (e.code !== 'KeyI' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       const tag = (e.target?.tagName || '').toUpperCase();
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (flyCam?.isRightMouseFlying?.()) return;
       e.preventDefault();
       inspectorPanel.toggle();
+      syncTopQuickBar();
     });
 
     const atmoShScratch = new Float32Array(36);
@@ -1141,6 +1382,7 @@
           width: f.rtW, height: f.rtH, vp16: f.effVp, invVp16: f.invEffVp,
           hdrView: ctx.blackboard.getCameraColorTextureView(),
           mergedDepthView: ctx.blackboard.getTargetView(FT_RT_KEYS.CAMERA_DEPTH_TEXTURE),
+          tsFrame: f.tsFrame,
         });
       },
       soft_particles: (ctx) => {
@@ -1153,6 +1395,7 @@
           hdrView: ctx.blackboard.getCameraColorTextureView(),
           mergedDepthView: ctx.blackboard.getTargetView(FT_RT_KEYS.CAMERA_DEPTH_TEXTURE),
           ssShadowView: ctx.blackboard.getTargetView(FT_RT_KEYS.SCREEN_SPACE_SHADOWMAP_TEXTURE),
+          tsFrame: f.tsFrame,
         });
       },
       dynamic_gi: (ctx) => {
@@ -1170,6 +1413,7 @@
           ssAoContactView: ctx.blackboard.getTargetView(FT_RT_KEYS.SCREEN_SPACE_OCCLUSION_TEXTURE),
           vp16: f.effVp, prevVp16: f.prevVp16 || f.effVp, frameCounter: f.frameCounter,
           invVp16: f.invEffVp, camPos3: f.camPos3, sunDir3: f.curSunDir, width: f.rtW, height: f.rtH,
+          tsFrame: f.tsFrame,
         });
       },
       hiz_ssr: (ctx) => {
@@ -1181,16 +1425,21 @@
           hdrSrcView: ctx.blackboard.getCameraColorTextureView(),
           mergedDepthView: ctx.blackboard.getTargetView(FT_RT_KEYS.CAMERA_DEPTH_TEXTURE),
           hdrDstView: ctx.blackboard.getCameraColorNextAttachmentView(),
+          tsFrame: f.tsFrame,
         })) ctx.blackboard.swapHdr();
       },
       simple_bloom: (ctx) => {
         if (!simpleBloomPass?.isEnabled) return;
         const f = ctx.vmFrame;
-        if (simpleBloomPass.encode(ctx.encoder, {
+        const curHdr = ctx.blackboard.getCameraColorTextureView();
+        const res = simpleBloomPass.encode(ctx.encoder, {
           width: f.rtW, height: f.rtH,
-          hdrSrcView: ctx.blackboard.getCameraColorTextureView(),
-          hdrDstView: ctx.blackboard.getCameraColorNextAttachmentView(),
-        })) ctx.blackboard.swapHdr();
+          hdrSrcView: curHdr,
+          hdrDstView: curHdr,
+          inPlaceAdditive: true,
+          tsFrame: f.tsFrame,
+        });
+        if (res && res !== 'in_place') ctx.blackboard.swapHdr();
       },
       simple_dof: (ctx) => {
         if (!simpleDofPass?.isEnabled) return;
@@ -1200,6 +1449,7 @@
           hdrSrcView: ctx.blackboard.getCameraColorTextureView(),
           mergedDepthView: ctx.blackboard.getTargetView(FT_RT_KEYS.CAMERA_DEPTH_TEXTURE),
           hdrDstView: ctx.blackboard.getCameraColorNextAttachmentView(),
+          tsFrame: f.tsFrame,
         })) ctx.blackboard.swapHdr();
       },
     };
@@ -1305,25 +1555,28 @@
     });
     editorMenuRegistry.registerItem('tools', {
       id: 'toggle_scene_hud', label: '展开 / 收起左侧场景面板',
-      getChecked: () => !panelWindowManager.getPanelState('vm_scene_hud')?.collapsed,
-      onAction: () => { panelWindowManager.togglePanelCollapsed('vm_scene_hud'); },
+      getChecked: () => !panelWindowManager.getPanelState('ft_scene_hud')?.collapsed,
+      onAction: () => { panelWindowManager.togglePanelCollapsed('ft_scene_hud'); },
     });
     let sceneEditorController = null;
     editorMenuRegistry.registerItem('view', {
+      id: 'view_toggle_outliner', label: '场景大纲树 (Hierarchy)', shortcut: 'O', order: 5,
+      getChecked: () => Boolean(outlinerPanel?.isOpen),
+      onAction: () => { outlinerPanel.toggle(); syncTopQuickBar(); },
+    });
+    editorMenuRegistry.registerItem('view', {
       id: 'view_toggle_inspector', label: '属性检视器 (Inspector)', shortcut: 'I', order: 10,
       getChecked: () => inspectorPanel.isOpen,
-      onAction: () => { inspectorPanel.toggle(); },
+      onAction: () => { inspectorPanel.toggle(); syncTopQuickBar(); },
     });
     editorMenuRegistry.registerItem('view', {
       id: 'view_toggle_scene_hud', label: '场景控制面板 (Scene HUD)', order: 15,
       getChecked: () => {
-        const st = panelWindowManager.getPanelState('vm_scene_hud');
+        const st = panelWindowManager.getPanelState('ft_scene_hud');
         return Boolean(st && !st.hidden && !st.collapsed);
       },
       onAction: () => {
-        const st = panelWindowManager.getPanelState('vm_scene_hud');
-        if (st?.hidden) panelWindowManager.setPanelHidden('vm_scene_hud', false);
-        else panelWindowManager.togglePanelCollapsed('vm_scene_hud');
+        panelWindowManager.togglePanelCollapsed('ft_scene_hud');
       },
     });
     editorMenuRegistry.registerItem('view', {
@@ -1376,12 +1629,14 @@
     editorMenuRegistry.registerItem('view', {
       id: 'close_all_overlays', label: '收起全部调试浮层', order: 75, separatorBefore: true,
       onAction: () => {
+        outlinerPanel?.close?.();
         inspectorPanel.close();
         frameDebuggerPanel.close();
         passProfilerOverlay.close();
         shaderHotReloadPanel.close();
         configEditorPanel.setOpen(false);
         sceneEditorController?.historyPanel?.close?.();
+        syncTopQuickBar();
       },
     });
     sceneEditorController = createFtSceneEditorController({
@@ -1480,22 +1735,28 @@
         if (!featureId) return;
         const f = sfcPipeline.getFeature(featureId);
         if (!f) return;
+        const syncCfgBool = (dom, p, val) => { if (Boolean(configRegistry.getParam(dom, p)) !== Boolean(val)) configRegistry.setParam(dom, p, Boolean(val)); };
         if (featureId === 'atmosphere_sky') { atmoOn = f.enabled; atmoCompositePass?.setEnabled(atmoOn); if (!atmoOn) restoreSceneDefaultAtmosphere(); }
         else if (featureId === 'box_decals') { boxDecalsOn = f.enabled; if (boxDecalsOn) seedInitialCanyonDecals(); }
-        else if (featureId === 'soft_particles') { softParticlesOn = f.enabled; softParticlesPass?.setEnabled(f.enabled); }
-        else if (featureId === 'hiz_ssr') { hizSsrOn = f.enabled; hizSsrPass?.setEnabled(f.enabled); }
-        else if (featureId === 'simple_bloom') { simpleBloomOn = f.enabled; simpleBloomPass?.setEnabled(f.enabled); }
-        else if (featureId === 'simple_dof') { simpleDofOn = f.enabled; simpleDofPass?.setEnabled(f.enabled); }
+        else if (featureId === 'soft_particles') { softParticlesOn = f.enabled; softParticlesPass?.setEnabled(f.enabled); syncCfgBool('atmosphere-post', 'softParticles.enabled', f.enabled); }
+        else if (featureId === 'hiz_ssr') { hizSsrOn = f.enabled; hizSsrPass?.setEnabled(f.enabled); syncCfgBool('reflections', 'hizSsr.enabled', f.enabled); }
+        else if (featureId === 'simple_bloom') { simpleBloomOn = f.enabled; simpleBloomPass?.setEnabled(f.enabled); syncCfgBool('atmosphere-post', 'simpleBloom.enabled', f.enabled); }
+        else if (featureId === 'simple_dof') { simpleDofOn = f.enabled; simpleDofPass?.setEnabled(f.enabled); syncCfgBool('atmosphere-post', 'simpleDof.enabled', f.enabled); }
         else if (featureId === 'dynamic_gi') {
           if (!f.enabled) { curGiMode = 'sh16'; $('sel-gi').value = 'sh16'; giSwitcher?.setMode('sh16'); }
           else if (curGiMode === 'sh16') { curGiMode = 'color_mipmap'; $('sel-gi').value = 'color_mipmap'; giSwitcher?.setMode('color_mipmap'); }
         }
         syncSfcHudButtons();
+        outlinerPanel?.refresh?.();
       });
       passProfilerOverlay.setPipelineControl(sfcPipeline);
       frameDebuggerPanel.setPipelineControl(sfcPipeline);
       syncSfcHudButtons();
     }
+
+    let vmRenderer = null;
+    let lastPerPassTimings = { supported: false, mode: 'cpu_encode', vmCoreMs: 0, shadowAoMs: 0, atmoFogMs: 0, giMs: 0, ssrMs: 0, postMs: 0, rawBuckets: {} };
+    const cpuPassEwma = {};
 
     function syncSfcHudButtons() {
       $('btn-atmo').classList.toggle('active', atmoOn);
@@ -1512,8 +1773,24 @@
       $('btn-bloom').textContent = `SimpleBloom: ${simpleBloomOn ? '开' : '关'}`;
       $('btn-dof').classList.toggle('active', simpleDofOn);
       $('btn-dof').textContent = `SimpleDoF: ${simpleDofOn ? '开' : '关'}`;
-      const activeN = sfcPipeline.listFeatures().filter((f) => f.enabled).length;
-      $('st-sfc').textContent = `SFC ${activeN}/${sfcPipeline.listFeatures().length} 活跃`;
+      const allFeats = sfcPipeline.listFeatures();
+      const extFeats = allFeats.filter((f) => !f.params?.isBuiltinVmPass);
+      const coreFeats = allFeats.filter((f) => Boolean(f.params?.isBuiltinVmPass));
+      const extActive = extFeats.filter((f) => f.enabled).length;
+      const coreActive = coreFeats.filter((f) => {
+        if (!f.enabled) return false;
+        if (f.id === 'l5_water_transparent') return Boolean(waterOn);
+        if (f.id === 'l5_far_impostor') return Boolean((SCALE_MAP[curScaleKey] ?? 0) > 0 || (vmRenderer?.getStats?.()?.impostorCount || 0) > 0);
+        if (f.id === 'l5_ss_gtao_contact') return Boolean(gtaoOn);
+        if (f.id === 'l5_ss_shadow_mask') return Boolean(ssShadowOn);
+        if (f.id === 'l4_csm_min_mip') return Boolean(curShadowFilter === 'pcss' || curShadowFilter === 'pcss_fast3');
+        return true;
+      }).length;
+      $('st-sfc').textContent = `扩展 ${extActive}/${extFeats.length} · 核心 ${coreActive}`;
+      outlinerPanel?.refresh?.();
+      if (typeof updatePerPassTimingStrip === 'function' && vmRenderer && !vmRenderer.isDisposed) {
+        updatePerPassTimingStrip(vmRenderer.getStats());
+      }
     }
 
     function seedInitialCanyonDecals() {
@@ -1569,25 +1846,39 @@
       lastAtmoSunColor = isOriginalCanyon ? [1.0, 0.86, 0.68] : [1.0, 0.94, 0.84];
     }
 
-    configRegistry.onChange(({ domain, values }) => {
-      if (domain === 'lighting-gi' && giSwitcher) {
-        curGiMode = giSwitcher.getMode();
-        $('sel-gi').value = curGiMode;
-        sfcPipeline.setFeatureEnabled('dynamic_gi', curGiMode !== 'sh16');
+    configRegistry.onChange(({ domain, values, changedPath }) => {
+      const isAll = !changedPath || changedPath === '*';
+      if (domain === 'lighting-gi') {
+        if (giSwitcher) {
+          curGiMode = giSwitcher.getMode();
+          $('sel-gi').value = curGiMode;
+          sfcPipeline.setFeatureEnabled('dynamic_gi', curGiMode !== 'sh16');
+          if (typeof syncV0920CmAbBtn === 'function') syncV0920CmAbBtn();
+        }
+        if (values?.gtao && vmRenderer) {
+          vmRenderer.setGtaoParams?.(values.gtao);
+        }
       }
       if (domain === 'atmosphere-post' && values) {
-        simpleBloomOn = Boolean(values.simpleBloom?.enabled);
-        simpleDofOn = Boolean(values.simpleDof?.enabled);
-        sfcPipeline.setFeatureEnabled('simple_bloom', simpleBloomOn);
-        sfcPipeline.setFeatureEnabled('simple_dof', simpleDofOn);
+        if (isAll || changedPath === 'simpleBloom.enabled') { simpleBloomOn = Boolean(values.simpleBloom?.enabled); sfcPipeline.setFeatureEnabled('simple_bloom', simpleBloomOn); }
+        if (isAll || changedPath === 'simpleDof.enabled') { simpleDofOn = Boolean(values.simpleDof?.enabled); sfcPipeline.setFeatureEnabled('simple_dof', simpleDofOn); }
+        if (isAll || changedPath === 'softParticles.enabled') { softParticlesOn = Boolean(values.softParticles?.enabled); sfcPipeline.setFeatureEnabled('soft_particles', softParticlesOn); }
+        if (isAll || changedPath === 'atmosphere.enableFroxelFog') { froxelFogOn = Boolean(values.atmosphere?.enableFroxelFog); atmoSystem?.setFroxelEnabled(froxelFogOn); }
+        if (Number.isFinite(values.atmosphere?.sunElevationDeg)) {
+          curSunElevDeg = Number(values.atmosphere.sunElevationDeg);
+          $('rng-sun-el').value = String(Math.round(curSunElevDeg));
+          $('lbl-sun-el').textContent = String(Math.round(curSunElevDeg));
+        }
+        if (Number.isFinite(values.atmosphere?.sunAzimuthDeg)) curSunAzDeg = Number(values.atmosphere.sunAzimuthDeg);
       }
-      if (domain === 'reflections' && values?.hizSsr) {
+      if (domain === 'reflections' && values?.hizSsr && (isAll || changedPath === 'hizSsr.enabled')) {
         hizSsrOn = Boolean(values.hizSsr.enabled);
         sfcPipeline.setFeatureEnabled('hiz_ssr', hizSsrOn);
       }
       if (domain === 'virtual-mesh' && values?.rendering && vmRenderer) {
         vmRenderer.setErrorThresholdPx(values.rendering.errorThresholdPx);
         vmRenderer.setPcssSoftness(values.rendering.pcssSoftness);
+        vmRenderer.setPcssMaxPenumbraTexels?.(values.rendering.pcssMaxPenumbraTexels);
       }
       syncSfcHudButtons();
     });
@@ -1644,11 +1935,28 @@
     $('sel-shadow').value = curShadowFilter;
     const syncV0920CmAbBtn = () => {
       const btn = $('btn-cm-1bounce-ab');
-      if (!btn) return;
-      const on = curGiMode === 'color_mipmap';
-      btn.classList.toggle('active', on);
-      btn.textContent = on ? 'ColorMip 1-Bounce GI：ON (1次漫射试验)' : 'ColorMip 1-Bounce GI：OFF (纯SH16)';
+      if (btn) {
+        const on = curGiMode === 'color_mipmap';
+        btn.classList.toggle('active', on);
+        btn.textContent = on ? 'ColorMip 1-Bounce GI：ON (1次漫射试验)' : 'ColorMip 1-Bounce GI：OFF (纯SH16)';
+      }
+      $('btn-gi-tier-low')?.classList.toggle('active', curGiMode === 'sh16');
+      $('btn-gi-tier-med')?.classList.toggle('active', curGiMode === 'color_mipmap_global');
+      $('btn-gi-tier-high')?.classList.toggle('active', curGiMode === 'color_mipmap');
     };
+    const applyGiTierInV0920 = (tier) => {
+      const spec = giSwitcher ? applyDiffuseGiQualityTier(giSwitcher, tier) : applyDiffuseGiQualityTier(configRegistry, tier);
+      curGiMode = spec.mode;
+      $('sel-gi').value = curGiMode;
+      sfcPipeline.setFeatureEnabled('dynamic_gi', curGiMode !== 'sh16');
+      syncV0920CmAbBtn();
+      syncSfcHudButtons();
+      resetFpsWindow();
+      return spec;
+    };
+    for (const [bId, tKey] of [['btn-gi-tier-low', DIFFUSE_GI_QUALITY_TIERS.LOW], ['btn-gi-tier-med', DIFFUSE_GI_QUALITY_TIERS.MEDIUM], ['btn-gi-tier-high', DIFFUSE_GI_QUALITY_TIERS.HIGH]]) {
+      $(bId)?.addEventListener('click', () => applyGiTierInV0920(tKey));
+    }
     $('sel-gi').value = curGiMode;
     syncV0920CmAbBtn();
     $('sel-gi').addEventListener('change', () => {
@@ -1676,6 +1984,8 @@
     window.__FT_GI_DEBUG__ = {
       setMode: (m) => { curGiMode = m; $('sel-gi').value = m; giSwitcher?.setMode(m); sfcPipeline.setFeatureEnabled('dynamic_gi', m !== 'sh16'); syncV0920CmAbBtn(); syncSfcHudButtons(); },
       getMode: () => curGiMode,
+      setQualityTier: (t) => applyGiTierInV0920(t),
+      getQualityTier: () => giSwitcher?.getQualityTier?.() || 'low',
       setColorMip1Bounce: (on) => { const next = on ? 'color_mipmap' : 'sh16'; window.__FT_GI_DEBUG__.setMode(next); return Boolean(on); },
       toggleColorMip1Bounce: () => window.__FT_GI_DEBUG__.setColorMip1Bounce(curGiMode !== 'color_mipmap'),
       getStats: () => giSwitcher?.getStats?.() || null,
@@ -1785,7 +2095,6 @@
     $('rng-err').value = String(curErrPx);
     $('lbl-err').textContent = curErrPx.toFixed(1);
 
-    let vmRenderer = null;
     window.__ftManagesOwnUncappedLoop = true;
     let renderScaleForce = null; // 可由测试脚本强制 4K (3840x2160)
     let winStart = performance.now(), prevT = winStart, winStartGpuDone = 0, winStartFgDone = 0;
@@ -1799,11 +2108,44 @@
       winStartFgDone = st0?.generatedGpuFrames || 0;
     }
 
+    function syncThermalPacingUi() {
+      $('btn-pace-60')?.classList.toggle('active', curThermalPacing === FT_THERMAL_PACING_MODES.VSYNC_60);
+      $('btn-pace-120')?.classList.toggle('active', curThermalPacing === FT_THERMAL_PACING_MODES.PACED_120);
+      $('btn-pace-uncap')?.classList.toggle('active', curThermalPacing === FT_THERMAL_PACING_MODES.UNCAPPED);
+      if (curThermalPacing !== FT_THERMAL_PACING_MODES.UNCAPPED && $('st-thermal-warn')) {
+        $('st-thermal-warn').style.display = 'none';
+      }
+    }
+    function setThermalPacing(mode) {
+      const m = Object.values(FT_THERMAL_PACING_MODES).includes(mode) ? mode : FT_THERMAL_PACING_MODES.VSYNC_60;
+      curThermalPacing = m;
+      if (paceTimerId) { clearTimeout(paceTimerId); paceTimerId = 0; }
+      lastPacedSubmitTs = 0;
+      syncThermalPacingUi();
+      resetFpsWindow();
+      if (curThermalPacing !== FT_THERMAL_PACING_MODES.VSYNC_60) pumpOffscreenUncapped();
+      return curThermalPacing;
+    }
+    $('btn-pace-60')?.addEventListener('click', () => setThermalPacing(FT_THERMAL_PACING_MODES.VSYNC_60));
+    $('btn-pace-120')?.addEventListener('click', () => setThermalPacing(FT_THERMAL_PACING_MODES.PACED_120));
+    $('btn-pace-uncap')?.addEventListener('click', () => setThermalPacing(FT_THERMAL_PACING_MODES.UNCAPPED));
+    syncThermalPacingUi();
+
     function syncCanvasSize() {
       const w = renderScaleForce ? renderScaleForce[0] : Math.max(1, Math.round(window.innerWidth * Math.min(window.devicePixelRatio || 1, 1.5)));
       const h = renderScaleForce ? renderScaleForce[1] : Math.max(1, Math.round(window.innerHeight * Math.min(window.devicePixelRatio || 1, 1.5)));
       if (gpuCanvas.width !== w || gpuCanvas.height !== h) {
         gpuCanvas.width = w; gpuCanvas.height = h;
+      }
+      // 2K/4K (>=1440p 或像素 >=3.6M) 自动开启屏幕阴影图半分辨与后效智能半分辨降耗（用户未手动覆写时）
+      const isHighRes = w >= 2560 || h >= 1440 || (w * h) >= 3600000;
+      if (!ssShadowHalfUserTouched && ssShadowHalf !== isHighRes) {
+        ssShadowHalf = isHighRes;
+        vmRenderer?.setScreenSpaceShadowHalfRes(ssShadowHalf);
+        if (typeof syncSsShadowUi === 'function') syncSsShadowUi();
+      }
+      if ($('st-halfres-badge')) {
+        $('st-halfres-badge').textContent = isHighRes ? `${w}×${h} · 4K智能半分辨已启用` : `${w}×${h} 原生全分辨`;
       }
       syncProjectionMatrices();
     }
@@ -1874,11 +2216,12 @@
       const isOriginalCanyon = curSceneKey === 'ue5_canyon_original';
       const isJackieScene = curSceneKey === 'jackie_showcase';
       const targetTrisNum = SCALE_MAP[curScaleKey] ?? 0;
-      const baseImpDist = curSceneKey === 'lucy_forest' ? 520 : (curSceneKey === 'dragon_gallery' ? 720 : 1200);
-      // 38B/100B 超大陆外圈开启时，将远景广告牌阈值收敛到 580m，避免越过峡谷边缘时 6000+ 外圈高模瞬间涌入 SW 管线！
-      const impDistByScene = targetTrisNum >= 1e9 ? Math.min(baseImpDist, 580) : baseImpDist;
+      const baseImpDist = isJackieScene ? 320 : (curSceneKey === 'lucy_forest' ? 520 : (curSceneKey === 'dragon_gallery' ? 720 : 1200));
+      // 38B/100B 超大陆外圈开启时，1.7m 人型场景收敛到 210m、巨崖场景收敛到 540m，配合 GPU 包络投影半径阈值实现 0 溢出！
+      const impDistByScene = targetTrisNum >= 1e9 ? (isJackieScene ? 210 : Math.min(baseImpDist, 540)) : baseImpDist;
       const res = await createWebGpuVirtualMeshRenderer({
         canvas: gpuCanvas,
+        configRegistry,
         ftvmBuffers: ftvmSubset,
         instances: remappedInsts,
         materials: SCAN_MATERIALS,
@@ -1923,10 +2266,10 @@
       simpleBloomPass = createWebGpuSimpleBloomPass({ device: vmRenderer.device, configRegistry, enabled: simpleBloomOn });
       simpleDofPass = createWebGpuSimpleDofPass({ device: vmRenderer.device, configRegistry, enabled: simpleDofOn });
       atmoSystem = createWebGpuAtmosphericSkyLutSystem({ device: vmRenderer.device, configRegistry, sunElevationDeg: curSunElevDeg, sunAzimuthDeg: curSunAzDeg, enableFroxelFog: froxelFogOn });
-      atmoCompositePass = createWebGpuAtmosphereCompositePass({ device: vmRenderer.device, enabled: atmoOn });
+      atmoCompositePass = createWebGpuAtmosphereCompositePass({ device: vmRenderer.device, configRegistry, enabled: atmoOn });
       boxDecalSys = createUnifiedBoxDecalSystem({ backend: 'webgpu', device: vmRenderer.device, hdrFormat: vmRenderer.hdrFormat, configRegistry });
       if (boxDecalsOn) seedInitialCanyonDecals();
-      softParticlesPass = createWebGpuSoftParticlesPass({ device: vmRenderer.device, hdrFormat: vmRenderer.hdrFormat, enabled: softParticlesOn });
+      softParticlesPass = createWebGpuSoftParticlesPass({ device: vmRenderer.device, configRegistry, hdrFormat: vmRenderer.hdrFormat, enabled: softParticlesOn });
       hizSsrPass = createWebGpuHiZSsrPass({ device: vmRenderer.device, configRegistry, enabled: hizSsrOn });
       // 全帧单一 SFC 调度器接管：把所有扩展特效插入 vmRenderer 内部统一 SFC 管线的 L6 Blit 之前，F9 实时查看全部 18 个 Pass 与真 GPU 耗时！
       bindUnifiedFullFrameSfc(vmRenderer.getSfcPipelineControl());
@@ -2026,7 +2369,10 @@
     }
 
     // UI 事件
-    const syncMatLegend = () => { $('mat-legend').style.display = curMode === 'material' ? 'block' : 'none'; };
+    const syncMatLegend = () => {
+      $('mat-legend').style.display = curMode === 'material' ? 'block' : 'none';
+      if ($('lod-legend')) $('lod-legend').style.display = curMode === 'lod' ? 'block' : 'none';
+    };
     syncMatLegend();
     $('sel-scene').addEventListener('change', async (e) => { curSceneKey = e.target.value; await rebuildRenderer(); });
     $('sel-scale').addEventListener('change', async (e) => { curScaleKey = e.target.value; await rebuildRenderer(); });
@@ -2063,6 +2409,7 @@
       resetFpsWindow();
     });
     $('btn-ss-half').addEventListener('click', () => {
+      ssShadowHalfUserTouched = true;
       ssShadowHalf = !ssShadowHalf;
       vmRenderer?.setScreenSpaceShadowHalfRes(ssShadowHalf);
       syncSsShadowUi();
@@ -2283,6 +2630,7 @@
       gizmoOverlay.setSelection(null);
       cameraPreviewPanel.setSelectedCamera(null);
       inspectorPanel.setSelection(null);
+      outlinerPanel?.setSelection?.(null);
       updatePickBanner('左键拖拽框选 · 点选物体/光源/MainCamera', false);
       if (broadcast) viewportSession.syncSelection(null);
     }
@@ -2304,6 +2652,7 @@
       gizmoOverlay.setSelection(selObj);
       cameraPreviewPanel.setSelectedCamera(cam);
       inspectorPanel.setSelection(selObj);
+      outlinerPanel?.setSelection?.({ kind: 'camera', id: cam.id });
       previewDirty = true;
       updatePickBanner(`📷 已选中 ${cam.name}（右下角显示实时预览）· 可移动/旋转 · 支持 Ctrl+Z 撤回 · 按 F 聚焦`);
       return true;
@@ -2328,6 +2677,7 @@
       };
       gizmoOverlay.setSelection(selObj);
       inspectorPanel.setSelection(selObj);
+      outlinerPanel?.setSelection?.({ kind: 'light', id: idx });
       updatePickBanner(`💡 已选中 ${lightName} [${L.type === 'spot' ? '聚光灯' : '点光'}] 坐标(${L.x.toFixed(1)}, ${L.y.toFixed(1)}, ${L.z.toFixed(1)}) · 按 I 打开 Inspector`);
       if (broadcast) viewportSession.syncSelection({ kind: 'light', id: idx });
       return true;
@@ -2380,6 +2730,7 @@
       };
       gizmoOverlay.setSelection(selObj);
       inspectorPanel.setSelection(selObj);
+      outlinerPanel?.setSelection?.({ kind: 'mesh', id: tr.instanceId });
       const extra = pickInfo ? ` · clu=#${pickInfo.clusterId} [${pickInfo.isSw ? 'SW' : 'HW'}]` : '';
       updatePickBanner(`🎯 已选中 ${displayName} (材质:${matName}${extra}) · 按 I 打开 Inspector 调粗糙度/SSR · 按 F 聚焦`);
       if (broadcast) viewportSession.syncSelection({ kind: 'mesh', id: tr.instanceId });
@@ -2538,63 +2889,130 @@
     $('btn-cam-close').addEventListener('click', () => setCamPreset('close'));
     $('btn-cam-high').addEventListener('click', () => setCamPreset('high'));
 
+    function submitSingleSceneFrame(now, presentDirect = false) {
+      if (!vmRenderer || vmRenderer.isDisposed || vmRenderer.isDeviceLost) return false;
+      const stPre = vmRenderer.getStats();
+      if (stPre.inFlightFrames >= stPre.maxFramesInFlight) return false;
+      const dt = Math.min(0.02, Math.max(0.0001, (now - prevT) * 0.001));
+      prevT = now;
+      skinAnimTime += dt;
+      const clipFps = jackieAnimClip?.fps || 30;
+      const clipFrames = jackieAnimClip?.frameCount || 60;
+      const tick = Math.floor(skinAnimTime * clipFps);
+      if (tick !== lastSkinFrameTick) {
+        lastSkinFrameTick = tick;
+        if (skinAnimOn && activeSkinnedMeshIdx >= 0) {
+          vmRenderer.updateExplicitAnimRows((idx, meshId) => {
+            if (meshId !== activeSkinnedMeshIdx) return -1;
+            const it = activeExplicitInsts[idx];
+            const d = it ? Math.hypot((it.x ?? 0) - camPosArr[0], (it.y ?? 0) - camPosArr[1], (it.z ?? 0) - camPosArr[2]) : 0;
+            return computeDistanceLodAnimRow(skinAnimTime, d, idx * 7, clipFrames, clipFps);
+          });
+        }
+        if (lightsOn && activeLights.length > 0) vmRenderer.setDynamicLights(activeLights);
+      }
+      applyCamera(dt);
+      const isPlayView = viewportSession.editPlayMode === EDIT_PLAY_MODES.PLAY && !viewportSession.isSceneViewWindow();
+      const sceneCamDesc = cameraStack.getCamera('scene_camera');
+      const mainGameCam = cameraStack.getCamera('main_game_camera');
+      let frameArgs;
+      if (isPlayView && mainGameCam) {
+        const gm = computeCameraMatricesFromDescriptor(mainGameCam, gpuCanvas.width, gpuCanvas.height);
+        frameArgs = {
+          vp16: gm.vp16, camPos3: gm.camPos3, camForward3: gm.camForward3,
+          csmFocusPos3: gm.camPos3, projScale: gm.projScale, nearPlane: gm.nearPlane,
+          isOrthographic: gm.isOrthographic, cullingMask: gm.cullingMask,
+          width: gpuCanvas.width, height: gpuCanvas.height, presentToBackbuffer: presentDirect,
+        };
+      } else {
+        const projScale = isOrthographic
+          ? (gpuCanvas.height / Math.max(0.5, orthoHalfHeight * 2.0))
+          : ((gpuCanvas.height * 0.5) / Math.tan((perspCamera.fov * Math.PI) / 360));
+        const flySt = flyCam.getState();
+        frameArgs = {
+          vp16: vpMat.elements, camPos3: camPosArr, camForward3: camFwdArr,
+          csmFocusPos3: isOrthographic ? (flySt.orbitPivot || camPosArr) : camPosArr,
+          projScale, nearPlane: isOrthographic ? 0.5 : perspCamera.near, isOrthographic,
+          cullingMask: sceneCamDesc ? (sceneCamDesc.cullingMask >>> 0) : FT_LAYER_MASK_ALL,
+          width: gpuCanvas.width, height: gpuCanvas.height, presentToBackbuffer: presentDirect,
+        };
+      }
+      const sub = vmRenderer.renderFrame(frameArgs);
+      if (sub?.submitted) lastPacedSubmitTs = now;
+      return Boolean(sub?.submitted);
+    }
+
     function pumpOffscreenUncapped() {
       if (!vmRenderer || vmRenderer.isDisposed || vmRenderer.isDeviceLost || previewPending) return;
-      while (true) {
-        const stPre = vmRenderer.getStats();
-        if (stPre.inFlightFrames >= stPre.maxFramesInFlight) break;
+      // VSync 60 护温档：严格由 rAF 单拍驱动 1 帧上屏，彻底消灭离屏空烧 70~90% 丢弃帧！
+      if (curThermalPacing === FT_THERMAL_PACING_MODES.VSYNC_60) return;
+      if (curThermalPacing === FT_THERMAL_PACING_MODES.PACED_120) {
         const now = performance.now();
-        const dt = Math.min(0.02, Math.max(0.0001, (now - prevT) * 0.001));
-        prevT = now;
-        skinAnimTime += dt;
-        const clipFps = jackieAnimClip?.fps || 30;
-        const clipFrames = jackieAnimClip?.frameCount || 60;
-        const tick = Math.floor(skinAnimTime * clipFps);
-        if (tick !== lastSkinFrameTick) {
-          lastSkinFrameTick = tick;
-          if (skinAnimOn && activeSkinnedMeshIdx >= 0) {
-            vmRenderer.updateExplicitAnimRows((idx, meshId) => {
-              if (meshId !== activeSkinnedMeshIdx) return -1;
-              const it = activeExplicitInsts[idx];
-              const d = it ? Math.hypot((it.x ?? 0) - camPosArr[0], (it.y ?? 0) - camPosArr[1], (it.z ?? 0) - camPosArr[2]) : 0;
-              return computeDistanceLodAnimRow(skinAnimTime, d, idx * 7, clipFrames, clipFps);
-            });
-          }
-          if (lightsOn && activeLights.length > 0) vmRenderer.setDynamicLights(activeLights);
+        const remain = 8.15 - (now - lastPacedSubmitTs);
+        if (lastPacedSubmitTs > 0 && remain > 0.3) {
+          if (!paceTimerId) paceTimerId = setTimeout(() => { paceTimerId = 0; pumpOffscreenUncapped(); }, Math.ceil(remain));
+          return;
         }
-        applyCamera(dt);
-        const isPlayView = viewportSession.editPlayMode === EDIT_PLAY_MODES.PLAY && !viewportSession.isSceneViewWindow();
-        const sceneCamDesc = cameraStack.getCamera('scene_camera');
-        const mainGameCam = cameraStack.getCamera('main_game_camera');
-        let frameArgs;
-        if (isPlayView && mainGameCam) {
-          const gm = computeCameraMatricesFromDescriptor(mainGameCam, gpuCanvas.width, gpuCanvas.height);
-          frameArgs = {
-            vp16: gm.vp16, camPos3: gm.camPos3, camForward3: gm.camForward3,
-            csmFocusPos3: gm.camPos3, projScale: gm.projScale, nearPlane: gm.nearPlane,
-            isOrthographic: gm.isOrthographic, cullingMask: gm.cullingMask,
-            width: gpuCanvas.width, height: gpuCanvas.height, presentToBackbuffer: false,
-          };
-        } else {
-          const projScale = isOrthographic
-            ? (gpuCanvas.height / Math.max(0.5, orthoHalfHeight * 2.0))
-            : ((gpuCanvas.height * 0.5) / Math.tan((perspCamera.fov * Math.PI) / 360));
-          const flySt = flyCam.getState();
-          frameArgs = {
-            vp16: vpMat.elements, camPos3: camPosArr, camForward3: camFwdArr,
-            csmFocusPos3: isOrthographic ? (flySt.orbitPivot || camPosArr) : camPosArr,
-            projScale, nearPlane: isOrthographic ? 0.5 : perspCamera.near, isOrthographic,
-            cullingMask: sceneCamDesc ? (sceneCamDesc.cullingMask >>> 0) : FT_LAYER_MASK_ALL,
-            width: gpuCanvas.width, height: gpuCanvas.height, presentToBackbuffer: false,
-          };
+        submitSingleSceneFrame(now, false);
+        return;
+      }
+      while (true) {
+        const now = performance.now();
+        if (!submitSingleSceneFrame(now, false)) break;
+      }
+    }
+
+    function updatePerPassTimingStrip(st) {
+      const bk = st?.gpuTiming?.byBucket || {};
+      const supported = Boolean(st?.gpuTiming?.supported);
+      const sfcMap = {};
+      for (const t of (sfcPipeline?.getPassTimings?.() || [])) {
+        if (t.status === 'executed') {
+          const prev = cpuPassEwma[t.id];
+          cpuPassEwma[t.id] = prev === undefined ? t.cpuMs : (prev * 0.8 + t.cpuMs * 0.2);
+          sfcMap[t.id] = cpuPassEwma[t.id];
         }
-        const sub = vmRenderer.renderFrame(frameArgs);
-        if (!sub?.submitted) break;
+      }
+      const sumCpu = (...ids) => ids.reduce((s, id) => s + (sfcMap[id] || 0), 0);
+      const vmCoreMs = Number((supported
+        ? ((st?.gpuTiming?.cullMs || 0) + (st?.gpuTiming?.visPassMs || 0) + (st?.gpuTiming?.resolveMs || 0))
+        : sumCpu('l3_chunk_bvh_dag_cull', 'l4_hw_sw_hiz_raster', 'l5_tile_material_resolve')).toFixed(2));
+      const shadowAoMs = Number((supported
+        ? ((bk.ss_shadow || 0) + (bk.ss_gtao || 0) + (bk.csm_min_mip || 0))
+        : sumCpu('l4_csm_shadow', 'l4_csm_min_mip', 'l5_ss_gtao_contact', 'l5_ss_shadow_mask')).toFixed(2));
+      const atmoFogMs = Number((supported ? (bk.atmosphere_sky || 0) : sumCpu('atmosphere_sky')).toFixed(2));
+      const giMs = Number((supported ? (bk.color_mip_gi || 0) : sumCpu('dynamic_gi')).toFixed(2));
+      const ssrMs = Number((supported ? (bk.hiz_ssr || 0) : sumCpu('hiz_ssr')).toFixed(2));
+      const postMs = Number((supported
+        ? ((bk.simple_bloom || 0) + (bk.simple_dof || 0) + (bk.box_decals || 0) + (bk.soft_particles || 0))
+        : sumCpu('simple_bloom', 'simple_dof', 'box_decals', 'soft_particles')).toFixed(2));
+      lastPerPassTimings = { supported, mode: supported ? 'gpu_timestamp' : 'cpu_encode', vmCoreMs, shadowAoMs, atmoFogMs, giMs, ssrMs, postMs, rawBuckets: { ...bk } };
+      const el = $('st-pass-breakdown');
+      if (!el) return;
+      const hdrSpan = $('st-pass-strip')?.querySelector?.('span');
+      if (hdrSpan) hdrSpan.textContent = supported ? '⏱ Per-Pass GPU 耗时' : '⏱ Per-Pass 耗时 (CPU编码)';
+      while (el.firstChild) el.removeChild(el.firstChild);
+      const entries = [
+        ['VM光栅', `${vmCoreMs.toFixed(2)}ms`],
+        ['阴影+AO', (ssShadowOn || gtaoOn) ? `${shadowAoMs.toFixed(2)}ms` : 'OFF'],
+        ['大气+雾', atmoOn ? `${atmoFogMs.toFixed(2)}ms` : 'OFF'],
+        ['漫射GI', curGiMode !== 'sh16' ? `${giMs.toFixed(2)}ms` : 'SH16(0ms)'],
+        ['Hi-Z SSR', hizSsrOn ? `${ssrMs.toFixed(2)}ms` : 'OFF'],
+        ['Bloom+DoF', (simpleBloomOn || simpleDofOn || boxDecalsOn || softParticlesOn) ? `${postMs.toFixed(2)}ms` : 'OFF'],
+      ];
+      for (const [k, v] of entries) {
+        const sp = document.createElement('span');
+        sp.textContent = `${k}: `;
+        const b = document.createElement('b');
+        b.textContent = v;
+        sp.appendChild(b);
+        el.appendChild(sp);
       }
     }
 
     await rebuildRenderer();
-    pumpOffscreenUncapped();
+    if (curThermalPacing === FT_THERMAL_PACING_MODES.VSYNC_60) submitSingleSceneFrame(performance.now(), true);
+    else pumpOffscreenUncapped();
 
     function loop(now) {
       if (vmRenderer && !vmRenderer.isDisposed && !vmRenderer.isDeviceLost) {
@@ -2644,12 +3062,23 @@
           }
         }
         if (!didPresentThisTick) {
-          if (!previewPending) pumpOffscreenUncapped();
-          if (now - lastPresentTs >= 15.5) {
-            vmRenderer.presentLastFrameToBackbuffer();
-            if (frameDebuggerPanel.isOpen) frameDebuggerPanel.capturePreviewFrame(gpuCanvas);
-            lastPresentTs = now;
-            didPresentThisTick = true;
+          if (curThermalPacing === FT_THERMAL_PACING_MODES.VSYNC_60) {
+            if (!previewPending && now - lastPresentTs >= 15.5) {
+              if (submitSingleSceneFrame(now, true)) {
+                if (frameDebuggerPanel.isOpen) frameDebuggerPanel.capturePreviewFrame(gpuCanvas);
+                lastPresentTs = now;
+                didPresentThisTick = true;
+              }
+            }
+          } else {
+            if (!previewPending) pumpOffscreenUncapped();
+            const minPresentGap = curThermalPacing === FT_THERMAL_PACING_MODES.PACED_120 ? 8.0 : 15.5;
+            if (now - lastPresentTs >= minPresentGap) {
+              vmRenderer.presentLastFrameToBackbuffer();
+              if (frameDebuggerPanel.isOpen) frameDebuggerPanel.capturePreviewFrame(gpuCanvas);
+              lastPresentTs = now;
+              didPresentThisTick = true;
+            }
           }
         }
         // 所有 2D/SVG 编辑器覆盖层严格锁定在 60Hz 上屏节拍更新，杜绝无锁 rAF (500~2000Hz) 下全屏 SVG 重绘拖垮主线程与 WebGPU！
@@ -2696,6 +3125,12 @@
           $('st-sched').textContent = `HW:${(st.hwVisibleClusters || 0).toLocaleString()} SW:${(st.swRasterClusters || 0).toLocaleString()} Imp:${(st.impostorCount || 0).toLocaleString()}`;
           $('st-cull').textContent = `Chk:${st.visibleChunks || 0}/${st.chunkCount || 0} Inst:${(st.instSurviving || 0).toLocaleString()}`;
           $('st-pool').textContent = `页:${st.streaming?.residentPages || 0}/${st.streaming?.totalPages || 0} 溢:${st.overflowFlags || 0} τ×${(st.autoTauMul || 1).toFixed(2)}`;
+          updatePerPassTimingStrip(st);
+          if ($('st-thermal-warn')) {
+            const gpuUtil = hwGpuMs > 0 && realFps > 0 ? (hwGpuMs * realFps) / 1000 : 0;
+            const highLoad = curThermalPacing === FT_THERMAL_PACING_MODES.UNCAPPED && (gpuUtil > 0.85 || hwGpuMs >= 5.2 || gpuCanvas.width >= 2560);
+            $('st-thermal-warn').style.display = highLoad ? 'block' : 'none';
+          }
           winStart = now;
           winStartGpuDone = st.completedGpuFrames || 0;
           winStartFgDone = st.generatedGpuFrames || 0;
@@ -2767,7 +3202,7 @@
       getGiMode: () => curGiMode,
       setQualityLevel(lvl) { $('sel-quality').value = lvl; $('sel-quality').dispatchEvent(new Event('change')); return qualitySettings.getSettings(); },
       setAtmosphereEnabled(v) { atmoOn = Boolean(v); sfcPipeline.setFeatureEnabled('atmosphere_sky', atmoOn); syncSfcHudButtons(); },
-      setFroxelFogEnabled(v) { froxelFogOn = Boolean(v); atmoSystem?.setFroxelEnabled(froxelFogOn); syncSfcHudButtons(); },
+      setFroxelFogEnabled(v) { froxelFogOn = Boolean(v); atmoSystem?.setFroxelEnabled(froxelFogOn); configRegistry.setParam('atmosphere-post', 'atmosphere.enableFroxelFog', froxelFogOn); syncSfcHudButtons(); },
       setSunElevation(deg) { curSunElevDeg = Number(deg); $('rng-sun-el').value = String(curSunElevDeg); $('lbl-sun-el').textContent = String(curSunElevDeg); atmoSystem?.setSunAngles(curSunElevDeg, curSunAzDeg); },
       setBoxDecalsEnabled(v) { boxDecalsOn = Boolean(v); if (boxDecalsOn) seedInitialCanyonDecals(); sfcPipeline.setFeatureEnabled('box_decals', boxDecalsOn); syncSfcHudButtons(); },
       spawnBoxDecalAtFront: spawnBoxDecalInFront,
@@ -2851,7 +3286,27 @@
       getCameraPreviewRenderCount: () => cameraPreviewPanel.getRenderCount(),
       setEditPlayMode(mode) { viewportSession.setEditPlayMode(mode, { restoreSnapshotOnEdit: true }); },
       openShaderHotReload: () => shaderHotReloadPanel.open(),
-      openInspector: () => inspectorPanel.open(),
+      openInspector: () => { inspectorPanel.open(); syncRightColumnDock(); syncTopQuickBar(); },
+      closeInspector: () => { inspectorPanel.close(); syncTopQuickBar(); },
+      openOutliner: () => { outlinerPanel.open(); syncRightColumnDock(); syncTopQuickBar(); },
+      closeOutliner: () => { outlinerPanel.close(); syncRightColumnDock(); syncTopQuickBar(); },
+      selectOutlinerNode: (kind, id, opts) => outlinerPanel.selectNode(kind, id, opts),
+      inspectPostEffect,
+      setThermalPacing,
+      getThermalPacing: () => curThermalPacing,
+      setGiQualityTier: applyGiTierInV0920,
+      getGiQualityTier: () => giSwitcher?.getQualityTier?.() || 'low',
+      getPerPassGpuTimings: () => ({ ...lastPerPassTimings }),
+      getPostEffectsStats: () => ({
+        ssShadowHalfRes: ssShadowHalf,
+        ssr: hizSsrPass?.getStats?.() || null,
+        bloom: simpleBloomPass?.getStats?.() || null,
+        dof: simpleDofPass?.getStats?.() || null,
+        gi: giSwitcher?.getStats?.() || null,
+        atmoComposite: atmoCompositePass?.getStats?.() || null,
+        softParticles: softParticlesPass?.getStats?.() || null,
+        boxDecals: boxDecalSys?.getDiagnostics?.() || null,
+      }),
       selectInstanceById,
       getInstanceDisplayName,
       updateMaterial: (id, patch) => { const ok = vmRenderer?.updateMaterial?.(id, patch); inspectorPanel?.refresh?.(); return ok; },

@@ -1,8 +1,9 @@
-// WebGpuAtmosphereCompositePass.js — 物理大气 192×108 Sky-View LUT 与 80×45×32 3D Froxel 体积雾实景合成 Pass（L0 foundation/atmosphere · <=195L）。
-// 零 Three.js / 零 DOM 依赖、0 Storage Buffer、严格复写自跨平台 ShaderLibrary（无 ft 前缀驼峰：ComputeWorldSpacePosition / IsSkyDepth / SafeNormalize）：
+// WebGpuAtmosphereCompositePass.js — 物理大气 192×108 Sky-View LUT 与 80×45×32 3D Froxel 体积雾实景合成 Pass（L0 foundation/atmosphere · <=225L）。
+// 零 Three.js / 零 DOM 依赖、0 Storage Buffer、4 槽视图键缓存 GPUBindGroup（稳态 0.00/帧）：
 //   - 天空像素（IsSkyDepth）：直接采样 Hillaire 2020 非线性仰角 Sky-View LUT 渲染真实日夜天空穹顶与太阳 Mie 光晕；
 //   - 几何像素：开启 Froxel 雾时采样 3D Froxel 网格叠加体积散射与透射率（丁达尔光束），LUT-Only 时以近零开销叠加空气透视。
 
+import { getDefaultFtConfigRegistry } from '../config-system/index.js';
 import { buildCoreShaderWgsl, buildSpaceDepthShaderWgsl } from '../ft-shader-compiler/shader-library/index.js';
 
 /** 独立可编译 WGSL Compute：物理大气 Sky-View LUT 天空合成 + 3D Froxel 体积雾实景叠加（0 Storage Buffer）。 */
@@ -86,20 +87,33 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
 }
 `;
 
-/** 创建物理大气 Sky LUT + 3D Froxel 体积雾实景合成 Pass（严格惰性分配、0 Storage Buffer、HDR 乒乓零闪烁）。 */
+/** 创建物理大气 Sky LUT + 3D Froxel 体积雾实景合成 Pass（严格惰性分配、0 Storage Buffer、BindGroup 稳态零新建、支持配置热更）。 */
 export function createWebGpuAtmosphereCompositePass({
   device = null,
+  configRegistry = null,
   enabled = false,
   blendStrength = 1.0,
   aerialStrength = 1.0,
 } = {}) {
+  const reg = configRegistry || getDefaultFtConfigRegistry();
+  const initAtmo = reg?.getDomain?.('atmosphere-post')?.atmosphere;
   let isEnabled = Boolean(enabled);
   let curStrength = Math.max(0, Math.min(1.5, Number(blendStrength) || 1.0));
   let curAerial = Math.max(0, Math.min(3.0, Number(aerialStrength) || 1.0));
+  let cfgMaxFogDist = Number(initAtmo?.maxFogDistMeters) || 260;
+  let cfgFroxelOn = Boolean(initAtmo?.enableFroxelFog);
+  let bindGroupCreateCount = 0;
   let disposed = false;
 
   let pipe = null, uniBuf = null, linearSamp = null, fallbackFroxelTex = null, fallbackFroxelView = null;
+  const bgCache = []; // 4 槽环缓存兼容 HDR A/B Ping-Pong 与双视角预览，稳态 0.00/帧新建
   const uF32 = new Float32Array(28); // mat4(16) + 3*vec4(12) = 28 f32 = 112B
+
+  const unsubConfig = reg?.onChange ? reg.onChange(({ domain, values }) => {
+    if (disposed || domain !== 'atmosphere-post' || !values?.atmosphere) return;
+    cfgMaxFogDist = Math.max(20, Number(values.atmosphere.maxFogDistMeters) || cfgMaxFogDist);
+    cfgFroxelOn = Boolean(values.atmosphere.enableFroxelFog);
+  }) : () => {};
 
   function ensureGpu() {
     if (pipe || !device || disposed) return Boolean(pipe);
@@ -116,14 +130,37 @@ export function createWebGpuAtmosphereCompositePass({
     return true;
   }
 
+  function resolveBindGroup(hdrSrcView, depthView, skyLutView, effFroxelView, hdrDstView) {
+    for (let i = 0; i < bgCache.length; i += 1) {
+      const e = bgCache[i];
+      if (e.s === hdrSrcView && e.d === depthView && e.k === skyLutView && e.f === effFroxelView && e.o === hdrDstView) return e.bg;
+    }
+    const bg = device.createBindGroup({
+      layout: pipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: uniBuf } },
+        { binding: 1, resource: hdrSrcView },
+        { binding: 2, resource: depthView },
+        { binding: 3, resource: skyLutView },
+        { binding: 4, resource: effFroxelView },
+        { binding: 5, resource: linearSamp },
+        { binding: 6, resource: hdrDstView },
+      ],
+    });
+    bindGroupCreateCount += 1;
+    if (bgCache.length >= 4) bgCache.shift();
+    bgCache.push({ s: hdrSrcView, d: depthView, k: skyLutView, f: effFroxelView, o: hdrDstView, bg });
+    return bg;
+  }
+
   function encode(encoder, {
     width = 1,
     height = 1,
     invVp16,
     camPos3 = [0, 2, 0],
     sunDir3 = [0.5, 0.7, 0.5],
-    maxFogDistMeters = 240,
-    froxelEnabled = false,
+    maxFogDistMeters = undefined,
+    froxelEnabled = undefined,
     hdrSrcView = null,
     depthView = null,
     skyLutView = null,
@@ -134,24 +171,16 @@ export function createWebGpuAtmosphereCompositePass({
     if (disposed || !isEnabled || !hdrSrcView || !depthView || !skyLutView || !hdrDstView || !invVp16) return false;
     if (!ensureGpu()) return false;
 
+    const useFroxel = (froxelEnabled !== undefined ? Boolean(froxelEnabled) : cfgFroxelOn) && Boolean(froxelView);
+    const effFogDist = Number(maxFogDistMeters ?? cfgMaxFogDist) || 260;
     uF32.set(invVp16, 0);
-    uF32[16] = camPos3[0] || 0; uF32[17] = camPos3[1] || 0; uF32[18] = camPos3[2] || 0; uF32[19] = Number(maxFogDistMeters) || 240;
-    uF32[20] = Math.max(1, width); uF32[21] = Math.max(1, height); uF32[22] = froxelEnabled && froxelView ? 1.0 : 0.0; uF32[23] = curStrength;
+    uF32[16] = camPos3[0] || 0; uF32[17] = camPos3[1] || 0; uF32[18] = camPos3[2] || 0; uF32[19] = effFogDist;
+    uF32[20] = Math.max(1, width); uF32[21] = Math.max(1, height); uF32[22] = useFroxel ? 1.0 : 0.0; uF32[23] = curStrength;
     uF32[24] = sunDir3[0] || 0.5; uF32[25] = sunDir3[1] || 0.7; uF32[26] = sunDir3[2] || 0.5; uF32[27] = curAerial;
     device.queue.writeBuffer(uniBuf, 0, uF32);
 
-    const bg = device.createBindGroup({
-      layout: pipe.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: uniBuf } },
-        { binding: 1, resource: hdrSrcView },
-        { binding: 2, resource: depthView },
-        { binding: 3, resource: skyLutView },
-        { binding: 4, resource: (froxelEnabled && froxelView) ? froxelView : fallbackFroxelView },
-        { binding: 5, resource: linearSamp },
-        { binding: 6, resource: hdrDstView },
-      ],
-    });
+    const effFroxelView = useFroxel ? froxelView : fallbackFroxelView;
+    const bg = resolveBindGroup(hdrSrcView, depthView, skyLutView, effFroxelView, hdrDstView);
     const tsW = tsFrame?.passWrites?.('atmosphere_sky');
     const pass = encoder.beginComputePass(tsW ? { timestampWrites: tsW } : undefined);
     pass.setPipeline(pipe);
@@ -168,9 +197,12 @@ export function createWebGpuAtmosphereCompositePass({
     setAerialStrength: (v) => { curAerial = Math.max(0, Math.min(3.0, Number(v) || 0)); },
     get isEnabled() { return isEnabled; },
     get isGpuAllocated() { return Boolean(pipe); },
+    getStats: () => ({ enabled: isEnabled, blendStrength: curStrength, aerialStrength: curAerial, maxFogDistMeters: cfgMaxFogDist, bindGroupCreateCount }),
     dispose() {
       if (disposed) return;
       disposed = true;
+      unsubConfig();
+      bgCache.length = 0;
       uniBuf?.destroy?.();
       fallbackFroxelTex?.destroy?.();
       pipe = null; uniBuf = null; fallbackFroxelTex = null; fallbackFroxelView = null;

@@ -1,20 +1,16 @@
-// ColorMipmapDynamicGi.js — 决策 #134 Wave 2.5 ColorMipmap 简洁 1-Bounce 漫射反弹 GI（默认关 2-Bounce & 伪 SSR，支持一键 A/B 对比，L0 · <=375L）。
-// 零 Three.js / 零 DOM 依赖、0 Storage Buffer、直连 lighting-gi.json 9 参真热更新；secondBounceGain===0 时自动跳过 EMA 下采样 Pass。
+// ColorMipmapDynamicGi.js — 决策 #134/#137 ColorMipmap GI（支持中档全局色带 & 高档 1-Bounce + 4K 半分辨 + BindGroup 零分配，L0 · <=418L）。
+// 零 Three.js / 零 DOM 依赖、0 Storage Buffer、直连 lighting-gi.json 真热更新；globalOnly 时跳过 6 级金字塔与 3-Tap 步进。
 
 import { getDefaultFtConfigRegistry, ENGINE_DEFAULT_CONFIG_SCHEMAS } from '../config-system/index.js';
 import { createWebGpuColorPyramidPass } from './WebGpuColorPyramidPass.js';
 import {
-  WGSL_COLOR_MIPMAP_DOWNSAMPLE_COMPUTE,
-  WGSL_COLOR_MIPMAP_GI_SAMPLE_HELPER,
-  GLSL300_COLOR_MIPMAP_GI_HELPER,
-  WGSL_COLOR_MIPMAP_COMPOSITE_COMPUTE,
+  WGSL_COLOR_MIPMAP_DOWNSAMPLE_COMPUTE, WGSL_COLOR_MIPMAP_GI_SAMPLE_HELPER,
+  GLSL300_COLOR_MIPMAP_GI_HELPER, WGSL_COLOR_MIPMAP_COMPOSITE_COMPUTE, WGSL_COLOR_MIPMAP_HALFRES_UPSAMPLE_COMPUTE,
 } from './ColorMipmapGiShaders.js';
 
 export {
-  WGSL_COLOR_MIPMAP_DOWNSAMPLE_COMPUTE,
-  WGSL_COLOR_MIPMAP_GI_SAMPLE_HELPER,
-  GLSL300_COLOR_MIPMAP_GI_HELPER,
-  WGSL_COLOR_MIPMAP_COMPOSITE_COMPUTE,
+  WGSL_COLOR_MIPMAP_DOWNSAMPLE_COMPUTE, WGSL_COLOR_MIPMAP_GI_SAMPLE_HELPER,
+  GLSL300_COLOR_MIPMAP_GI_HELPER, WGSL_COLOR_MIPMAP_COMPOSITE_COMPUTE, WGSL_COLOR_MIPMAP_HALFRES_UPSAMPLE_COMPUTE,
 };
 
 const _cmSchema = ENGINE_DEFAULT_CONFIG_SCHEMAS['lighting-gi'].colorMipmap;
@@ -57,14 +53,8 @@ function smoothstepCpu(e0, e1, x) {
 /** 创建 CPU / WebGL2 同源 ColorMipmap 1-Bounce 法线锥漫射 GI 求解器（保留可选 2-Bounce/伪 SSR 兼容）。 */
 export function createColorMipmapGiTemporalSolver({
   configRegistry = getDefaultFtConfigRegistry(),
-  emaAlpha = undefined,
-  gain = undefined,
-  secondBounceGain = undefined,
-  maxBounceLum = undefined,
-  aoModulation = undefined,
-  pseudoSsrEnabled = undefined,
-  pseudoSsrIntensity = undefined,
-  pseudoSsrMaxRoughness = undefined,
+  emaAlpha = undefined, gain = undefined, secondBounceGain = undefined, maxBounceLum = undefined,
+  aoModulation = undefined, pseudoSsrEnabled = undefined, pseudoSsrIntensity = undefined, pseudoSsrMaxRoughness = undefined,
 } = {}) {
   const cfg0 = configRegistry.getDomain('lighting-gi').colorMipmap;
   let alpha = Math.max(0.01, Math.min(1.0, numOr(emaAlpha ?? cfg0.emaAlpha, 0.08)));
@@ -203,29 +193,26 @@ export function createColorMipmapGiTemporalSolver({
   };
 }
 
-/** 创建独立可开关 WebGPU ColorMipmap 1-Bounce GI Pass（默认仅跑简洁 1 次漫射反弹，跳过冗余 2-Bounce 下采样与伪 SSR）。 */
+/** 创建独立可开关 WebGPU ColorMipmap GI Pass（支持 globalOnly 中端低频色带 / 高端 1-Bounce 锥采 + 4K 半分辨 + BindGroup 零新建）。 */
 export function createWebGpuColorMipmapGiPass({
-  device = null,
-  configRegistry = getDefaultFtConfigRegistry(),
-  colorPyramidPass = null,
-  enabled = undefined,
-  emaAlpha = undefined,
-  gain = undefined,
-  secondBounceGain = undefined,
-  maxBounceLum = undefined,
-  aoModulation = undefined,
-  pseudoSsrEnabled = undefined,
-  pseudoSsrIntensity = undefined,
-  pseudoSsrMaxRoughness = undefined,
+  device = null, configRegistry = getDefaultFtConfigRegistry(), colorPyramidPass = null,
+  enabled = undefined, globalOnly = false, autoHalfRes4k = undefined,
+  emaAlpha = undefined, gain = undefined, secondBounceGain = undefined, maxBounceLum = undefined,
+  aoModulation = undefined, pseudoSsrEnabled = undefined, pseudoSsrIntensity = undefined, pseudoSsrMaxRoughness = undefined,
 } = {}) {
   const cfg0 = configRegistry.getDomain('lighting-gi').colorMipmap;
   const ownsPyramid = !colorPyramidPass;
   const pyramid = colorPyramidPass || createWebGpuColorPyramidPass({ device });
-  let downPipe = null, compPipe = null, downUni = null, compUni = null;
-  let bandsA = null, bandsB = null, viewA = null, viewB = null, whiteAoTex = null, whiteAoView = null;
-  const uDown = new Float32Array(4), uComp = new Float32Array(44);
+  let downPipe = null, compPipe = null, upPipe = null, downUni = null, compUni = null, upUni = null, linSamp = null;
+  let bandsA = null, bandsB = null, viewA = null, viewB = null, whiteAoTex = null, whiteAoView = null, fallbackPyrTex = null, fallbackPyrView = null;
+  let halfTex = null, halfView = null, halfW = 0, halfH = 0, lastHalfActive = false;
+  const uDown = new Float32Array(4), uComp = new Float32Array(44), uUp = new Float32Array(4);
+  const downBgCache = [], compBgCache = [], upBgCache = [];
+  let bindGroupCreateCount = 0;
 
   let isOn = Boolean(enabled ?? cfg0.enabled ?? false);
+  let isGlobalOnly = Boolean(globalOnly);
+  let curAutoHalf4k = Boolean(autoHalfRes4k ?? cfg0.autoHalfRes4k ?? true);
   let curGain = Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain, Math.max(0, numOr(gain ?? cfg0.gain, 0.22)));
   let curGain2 = Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeSecondBounceGain, Math.max(0, numOr(secondBounceGain ?? cfg0.secondBounceGain, 0)));
   let curAlpha = Math.max(0.01, Math.min(1.0, numOr(emaAlpha ?? cfg0.emaAlpha, 0.08)));
@@ -234,11 +221,29 @@ export function createWebGpuColorMipmapGiPass({
   let curSsrOn = Boolean(pseudoSsrEnabled ?? cfg0.pseudoSsrEnabled ?? false);
   let curSsrInt = Math.max(0, Math.min(1.0, numOr(pseudoSsrIntensity ?? cfg0.pseudoSsrIntensity, 0)));
   let curSsrMaxR = Math.max(0.1, Math.min(1.0, numOr(pseudoSsrMaxRoughness ?? cfg0.pseudoSsrMaxRoughness, 0.78)));
-  let ping = 0, firstFrame = true, frameCounter = 0, downPassExecCount = 0, disposed = false;
+  let ping = 0, firstFrame = true, frameCounter = 0, downPassExecCount = 0, pyramidExecCount = 0, disposed = false;
+
+  function releaseHalfTex() {
+    if (halfTex) { halfTex.destroy(); halfTex = null; halfView = null; halfW = 0; halfH = 0; }
+    compBgCache.length = 0; upBgCache.length = 0;
+  }
+
+  function getCachedBg(cache, pipe, entries, k1, k2, k3, k4, k5, k6 = null) {
+    for (let i = 0; i < cache.length; i += 1) {
+      const c = cache[i];
+      if (c.k1 === k1 && c.k2 === k2 && c.k3 === k3 && c.k4 === k4 && c.k5 === k5 && c.k6 === k6) return c.bg;
+    }
+    const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries });
+    bindGroupCreateCount += 1;
+    if (cache.length >= 8) cache.shift();
+    cache.push({ k1, k2, k3, k4, k5, k6, bg });
+    return bg;
+  }
 
   function applyConfig(c) {
     if (!c || disposed) return;
     if (c.enabled !== undefined) { isOn = Boolean(c.enabled); if (!isOn) firstFrame = true; }
+    if (c.autoHalfRes4k !== undefined) { curAutoHalf4k = Boolean(c.autoHalfRes4k); if (!curAutoHalf4k) releaseHalfTex(); }
     if (c.gain !== undefined) curGain = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain, numOr(c.gain, 0)));
     if (c.secondBounceGain !== undefined) curGain2 = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeSecondBounceGain, numOr(c.secondBounceGain, 0)));
     if (c.emaAlpha !== undefined) curAlpha = Math.max(0.01, Math.min(1.0, numOr(c.emaAlpha, 0.08)));
@@ -252,55 +257,87 @@ export function createWebGpuColorMipmapGiPass({
     if (domain === 'lighting-gi') applyConfig(values?.colorMipmap);
   });
 
-  function ensureGpu() {
-    if (compPipe || !device) return;
-    downPipe = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: WGSL_COLOR_MIPMAP_DOWNSAMPLE_COMPUTE }), entryPoint: 'main' } });
-    compPipe = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: WGSL_COLOR_MIPMAP_COMPOSITE_COMPUTE }), entryPoint: 'main' } });
-    downUni = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    compUni = device.createBuffer({ size: 176, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    const bandDesc = { size: [4, 2, 1], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING };
-    bandsA = device.createTexture(bandDesc); bandsB = device.createTexture(bandDesc);
-    viewA = bandsA.createView(); viewB = bandsB.createView();
-    whiteAoTex = device.createTexture({ size: [1, 1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-    device.queue.writeTexture({ texture: whiteAoTex }, new Uint8Array([255, 255, 255, 255]), { bytesPerRow: 4 }, [1, 1, 1]);
-    whiteAoView = whiteAoTex.createView();
+  function ensureGpu(wantHalf, w, h) {
+    const bufUsage = (globalThis.GPUBufferUsage?.UNIFORM ?? 0x40) | (globalThis.GPUBufferUsage?.COPY_DST ?? 0x8);
+    const texBind = globalThis.GPUTextureUsage?.TEXTURE_BINDING ?? 4;
+    const texStore = globalThis.GPUTextureUsage?.STORAGE_BINDING ?? 8;
+    const texCopy = globalThis.GPUTextureUsage?.COPY_DST ?? 2;
+    if (!compPipe && device) {
+      downPipe = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: WGSL_COLOR_MIPMAP_DOWNSAMPLE_COMPUTE }), entryPoint: 'main' } });
+      compPipe = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: WGSL_COLOR_MIPMAP_COMPOSITE_COMPUTE }), entryPoint: 'main' } });
+      downUni = device.createBuffer({ size: 16, usage: bufUsage });
+      compUni = device.createBuffer({ size: 176, usage: bufUsage });
+      linSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+      const bandDesc = { size: [4, 2, 1], format: 'rgba16float', usage: texBind | texStore };
+      bandsA = device.createTexture(bandDesc); bandsB = device.createTexture(bandDesc);
+      viewA = bandsA.createView(); viewB = bandsB.createView();
+      whiteAoTex = device.createTexture({ size: [1, 1, 1], format: 'rgba8unorm', usage: texBind | texCopy });
+      device.queue.writeTexture({ texture: whiteAoTex }, new Uint8Array([255, 255, 255, 255]), { bytesPerRow: 4 }, [1, 1, 1]);
+      whiteAoView = whiteAoTex.createView();
+      fallbackPyrTex = device.createTexture({ size: [1, 1, 1], format: 'rgba16float', usage: texBind });
+      fallbackPyrView = fallbackPyrTex.createView();
+    }
+    if (wantHalf) {
+      if (!upPipe) {
+        upPipe = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: WGSL_COLOR_MIPMAP_HALFRES_UPSAMPLE_COMPUTE }), entryPoint: 'main' } });
+        upUni = device.createBuffer({ size: 16, usage: bufUsage });
+      }
+      const nw = Math.max(2, Math.ceil(w / 2)), nh = Math.max(2, Math.ceil(h / 2));
+      if (!halfTex || halfW !== nw || halfH !== nh) {
+        releaseHalfTex();
+        halfW = nw; halfH = nh;
+        halfTex = device.createTexture({ size: [nw, nh, 1], format: 'rgba16float', usage: texBind | texStore });
+        halfView = halfTex.createView();
+      }
+    } else if (halfTex) {
+      releaseHalfTex();
+    }
   }
 
-  function encode(encoder, { width, height, vp16 = null, invVp16, camPos3 = [0, 5, 0], hdrSrcView, mergedDepthView, ssAoContactView = null, hdrDstView, frameTag = -1 }, tsFrame = null) {
+  function encode(encoder, { width, height, vp16 = null, invVp16, camPos3 = [0, 5, 0], hdrSrcView, mergedDepthView, ssAoContactView = null, hdrDstView, halfResScale = undefined, frameTag = -1 }, tsFrame = null) {
     if (disposed || !isOn || !device || !hdrSrcView || !mergedDepthView || !hdrDstView || !invVp16) return false;
-    ensureGpu();
+    const isHighRes = width >= 2560 || height >= 1440 || (width * height) >= 3600000;
+    const useHalf = halfResScale === 0.5 || (halfResScale === undefined && curAutoHalf4k && isHighRes);
+    lastHalfActive = useHalf;
+    ensureGpu(useHalf, width, height);
     frameCounter += 1;
     const tag = frameTag >= 0 ? frameTag : frameCounter;
-    const pyrView = pyramid.encodeBuild(encoder, { width, height, hdrSrcView, frameTag: tag, maxLumOverride: curMaxLum });
-    if (!pyrView) return false;
+
+    // medium 档 (isGlobalOnly) 彻底跳过 6 级 Color Pyramid 重建，仅采样 64 样本更新 4×2 低频方向色带！
+    let pyrView = fallbackPyrView;
+    if (!isGlobalOnly) {
+      pyrView = pyramid.encodeBuild(encoder, { width, height, hdrSrcView, frameTag: tag, maxLumOverride: curMaxLum });
+      if (!pyrView) return false;
+      pyramidExecCount += 1;
+    }
 
     let activeBandsView = viewA;
-    if (curGain2 > 0.0005) {
+    const needBands = isGlobalOnly || curGain2 > 0.0005;
+    const tsW = tsFrame?.passWrites?.('color_mip_gi');
+    if (needBands) {
       const prevView = ping === 0 ? viewA : viewB, nextView = ping === 0 ? viewB : viewA;
-      const mip3Src = pyramid.getMipView(Math.min(3, pyramid.getMipCount() - 1));
-      const mip3Scale = 1 << Math.min(4, pyramid.getMipCount());
-      uDown[0] = Math.max(1, Math.floor(width / mip3Scale));
-      uDown[1] = Math.max(1, Math.floor(height / mip3Scale));
+      const downSrc = (!isGlobalOnly && pyramid.getMipCount() > 0) ? (pyramid.getMipView(Math.min(3, pyramid.getMipCount() - 1)) || hdrSrcView) : hdrSrcView;
+      const srcScale = isGlobalOnly ? 1 : (1 << Math.min(4, Math.max(1, pyramid.getMipCount())));
+      uDown[0] = Math.max(1, Math.floor(width / srcScale));
+      uDown[1] = Math.max(1, Math.floor(height / srcScale));
       uDown[2] = firstFrame ? 1.0 : curAlpha;
       uDown[3] = curMaxLum;
       firstFrame = false;
       device.queue.writeBuffer(downUni, 0, uDown);
-      const bgDown = device.createBindGroup({
-        layout: downPipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: downUni } },
-          { binding: 1, resource: mip3Src || hdrSrcView },
-          { binding: 2, resource: prevView },
-          { binding: 3, resource: nextView },
-        ],
-      });
-      const p1 = encoder.beginComputePass(tsFrame ? { timestampWrites: tsFrame.passWrites('color_mip_gi') } : undefined);
+      const bgDown = getCachedBg(downBgCache, downPipe, [
+        { binding: 0, resource: { buffer: downUni } }, { binding: 1, resource: downSrc },
+        { binding: 2, resource: prevView }, { binding: 3, resource: nextView },
+      ], downSrc, prevView, nextView, null, null);
+      const p1 = encoder.beginComputePass(tsW ? { timestampWrites: tsW } : undefined);
       p1.setPipeline(downPipe); p1.setBindGroup(0, bgDown); p1.dispatchWorkgroups(1, 1, 1); p1.end();
       activeBandsView = nextView;
       ping ^= 1;
       downPassExecCount += 1;
     }
 
+    const compW = useHalf ? halfW : width, compH = useHalf ? halfH : height;
+    const compOutView = useHalf ? halfView : hdrDstView;
+    const modeCode = isGlobalOnly ? (useHalf ? -2.0 : -1.0) : (useHalf ? 2.0 : 0.36);
     for (let i = 0; i < 8; i += 1) uComp[i] = invVp16[i];
     for (let r = 0; r < 4; r += 1) {
       uComp[8 + r] = -2.0 * invVp16[8 + r];
@@ -308,51 +345,68 @@ export function createWebGpuColorMipmapGiPass({
     }
     if (vp16 && vp16.length >= 16) uComp.set(vp16.subarray ? vp16.subarray(0, 16) : vp16.slice(0, 16), 16);
     else { uComp.fill(0, 16, 32); uComp[16] = 1; uComp[21] = 1; uComp[26] = 1; uComp[31] = 1; }
-    uComp[32] = width; uComp[33] = height; uComp[34] = curGain; uComp[35] = curMaxLum;
+    uComp[32] = compW; uComp[33] = compH; uComp[34] = curGain; uComp[35] = curMaxLum;
     uComp[36] = camPos3[0] || 0; uComp[37] = camPos3[1] || 0; uComp[38] = camPos3[2] || 0; uComp[39] = curGain2;
-    uComp[40] = curAoMod; uComp[41] = (curSsrOn && vp16) ? curSsrInt : 0.0; uComp[42] = curSsrMaxR; uComp[43] = 0.36;
+    uComp[40] = curAoMod; uComp[41] = (!isGlobalOnly && curSsrOn && vp16) ? curSsrInt : 0.0; uComp[42] = curSsrMaxR; uComp[43] = modeCode;
     device.queue.writeBuffer(compUni, 0, uComp);
 
-    const bgComp = device.createBindGroup({
-      layout: compPipe.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: compUni } },
-        { binding: 1, resource: hdrSrcView },
-        { binding: 2, resource: mergedDepthView },
-        { binding: 3, resource: activeBandsView },
-        { binding: 4, resource: pyrView },
-        { binding: 5, resource: pyramid.getSampler() },
-        { binding: 6, resource: ssAoContactView || whiteAoView },
-        { binding: 7, resource: hdrDstView },
-      ],
-    });
-    const p2 = encoder.beginComputePass(curGain2 <= 0.0005 && tsFrame ? { timestampWrites: tsFrame.passWrites('color_mip_gi') } : undefined);
+    const effAo = ssAoContactView || whiteAoView;
+    const effSamp = (!isGlobalOnly && pyramid.getSampler?.()) ? pyramid.getSampler() : linSamp;
+    const bgComp = getCachedBg(compBgCache, compPipe, [
+      { binding: 0, resource: { buffer: compUni } }, { binding: 1, resource: hdrSrcView },
+      { binding: 2, resource: mergedDepthView }, { binding: 3, resource: activeBandsView },
+      { binding: 4, resource: pyrView }, { binding: 5, resource: effSamp },
+      { binding: 6, resource: effAo }, { binding: 7, resource: compOutView },
+    ], hdrSrcView, mergedDepthView, activeBandsView, pyrView, compOutView, effAo);
+    const tsW2 = tsFrame?.passWrites?.('color_mip_gi');
+    const p2 = encoder.beginComputePass(tsW2 ? { timestampWrites: tsW2 } : undefined);
     p2.setPipeline(compPipe); p2.setBindGroup(0, bgComp);
-    p2.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8), 1);
+    p2.dispatchWorkgroups(Math.ceil(compW / 8), Math.ceil(compH / 8), 1);
     p2.end();
+
+    if (useHalf) {
+      uUp[0] = width; uUp[1] = height; uUp[2] = 0; uUp[3] = 0;
+      device.queue.writeBuffer(upUni, 0, uUp);
+      const bgUp = getCachedBg(upBgCache, upPipe, [
+        { binding: 0, resource: { buffer: upUni } }, { binding: 1, resource: hdrSrcView },
+        { binding: 2, resource: halfView }, { binding: 3, resource: linSamp }, { binding: 4, resource: hdrDstView },
+      ], hdrSrcView, halfView, hdrDstView, null, null);
+      const tsW3 = tsFrame?.passWrites?.('color_mip_gi');
+      const p3 = encoder.beginComputePass(tsW3 ? { timestampWrites: tsW3 } : undefined);
+      p3.setPipeline(upPipe); p3.setBindGroup(0, bgUp);
+      p3.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8), 1);
+      p3.end();
+    }
     return true;
   }
 
   return {
     encode, applyConfig, getColorPyramid: () => pyramid,
     setEnabled: (v) => { isOn = Boolean(v); if (!isOn) firstFrame = true; },
+    setGlobalOnly: (v) => { isGlobalOnly = Boolean(v); },
+    get isGlobalOnly() { return isGlobalOnly; },
+    setAutoHalfRes4k: (v) => { curAutoHalf4k = Boolean(v); if (!curAutoHalf4k) releaseHalfTex(); },
     setGain: (g) => { curGain = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain, numOr(g, 0))); },
     setSecondBounceGain: (g) => { curGain2 = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeSecondBounceGain, numOr(g, 0))); },
     setPseudoSsrEnabled: (v) => { curSsrOn = Boolean(v); },
     setPseudoSsrIntensity: (v) => { curSsrInt = Math.max(0, Math.min(1.0, numOr(v, 0))); },
     get isEnabled() { return isOn; },
     getStats: () => ({
-      enabled: isOn, gain: curGain, secondBounceGain: curGain2, emaAlpha: curAlpha,
+      enabled: isOn, globalOnly: isGlobalOnly, autoHalfRes4k: curAutoHalf4k, halfResActive: lastHalfActive,
+      halfResSize: halfTex ? [halfW, halfH] : null, bindGroupCreateCount,
+      gain: curGain, secondBounceGain: curGain2, emaAlpha: curAlpha,
       maxBounceLum: curMaxLum, aoModulation: curAoMod,
       pseudoSsrEnabled: curSsrOn, pseudoSsrIntensity: curSsrInt, pseudoSsrMaxRoughness: curSsrMaxR,
-      downPassExecCount, disposed,
+      downPassExecCount, pyramidExecCount, disposed,
     }),
     dispose: () => {
       if (disposed) return;
       disposed = true;
       unsubConfig();
+      releaseHalfTex(); downBgCache.length = 0;
       if (ownsPyramid) pyramid.dispose();
-      downUni?.destroy(); compUni?.destroy(); bandsA?.destroy(); bandsB?.destroy(); whiteAoTex?.destroy();
+      downUni?.destroy(); compUni?.destroy(); upUni?.destroy();
+      bandsA?.destroy(); bandsB?.destroy(); whiteAoTex?.destroy(); fallbackPyrTex?.destroy();
     },
   };
 }

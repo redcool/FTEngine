@@ -46,7 +46,7 @@ export async function createWebGpuVirtualMeshRenderer({
   impostorDist = 3000, swThresholdPx = 18.0, pcfRadiusTexels = 1.15, pbrTextureSize = 256, customPbrTextures = null,
   maxFramesInFlight = 3, onGpuFrameDone = null, targetSourceTris = 0, chunkSize = 128,
   enableGtao = true, maxSkinBones = 128, maxSkinFrames = 128, dynamicLights = null, waterConfig = null,
-  dynamicPoolSlots = 512, enablePageCache = false, autoDrs = false, targetGpuFrameMs = 14.0,
+  dynamicPoolSlots = 512, enablePageCache = false, autoDrs = false, targetGpuFrameMs = 14.0, configRegistry = null,
   tsrMode = 'native', blitAaMode = 'half_pixel', enableFrameGen = false, fetchImpl = null, onDeviceLost = null, navigatorObj = globalThis.navigator,
 } = {}) {
   if (!Array.isArray(ftvmBuffers) || ftvmBuffers.length === 0) return { supported: false, reason: 'empty_ftvm_assets' };
@@ -99,7 +99,7 @@ export async function createWebGpuVirtualMeshRenderer({
   const chunkCull = createWebGpuChunkCullSubsystem({ device, chunkData, cullUniformGpu, meshMetaGpu, instanceGpu, taskTilesGpu: clusterBvh.rootQueueGpu, tileDispatchGpu: clusterBvh.rootDispatchGpu, occludedCandGpu, cullFeedbackGpu: pagePool.cullFeedbackGpu });
 
   const skinning = createWebGpuVirtualMeshSkinning({ device, maxBones: maxSkinBones, maxFrames: maxSkinFrames });
-  const gtaoPass = createWebGpuScreenSpaceGtaoPass({ device });
+  const gtaoPass = createWebGpuScreenSpaceGtaoPass({ device, configRegistry });
   gtaoPass.setEnabled(enableGtao);
   const tileLightCuller = createWebGpuTileLightCuller({ device });
   if (Array.isArray(dynamicLights) && dynamicLights.length) tileLightCuller.setLights(dynamicLights);
@@ -170,7 +170,7 @@ export async function createWebGpuVirtualMeshRenderer({
   writeVmEnvColorsToUniform(resolveF32, curEnvColors, 120);
 
   let curErrorPx = Math.max(0.25, Number(errorThresholdPx) || 1.0);
-  const budgetGovernor = createFrameBudgetGovernor();
+  const budgetGovernor = createFrameBudgetGovernor({ triggerPressure: 0.78, relaxPressure: 0.54, rampUpFactor: 1.18, relaxDownFactor: 0.96, maxMultiplier: 6.0 });
   const rb = createVmReadbackCounters();
   let curViewMode = 0, hiZEnabled = Boolean(enableHiZ && hiZ), csmEnabled = Boolean(enableCsm);
   let curShadowFilter = SHADOW_FILTER_MAP[shadowFilterMode] ?? 2; // 默认 Power 3-Tap
@@ -244,11 +244,14 @@ export async function createWebGpuVirtualMeshRenderer({
 
     const enc = device.createCommandEncoder();
     const tsFrame = preserveHistory ? tsProf.beginFrame(frameCounter) : null;
-    const doReadback = preserveHistory && !readbackInFlight && (frameCounter % 20 === 2);
+    const rbInterval = (rb.lastOverflowFlags !== 0 || budgetGovernor.getMultiplier() > 1.01) ? 6 : 20;
+    const doReadback = preserveHistory && !readbackInFlight && (frameCounter % rbInterval === 2);
+    const camOriginDist = Math.hypot(camPos3[0] || 0, camPos3[1] || 0, camPos3[2] || 0);
+    const impostorPassActive = dynSlotCount > 0 || rb.lastImpostors > 0 || camOriginDist > curImpDist * 0.65;
     const csmBiases = computeAdaptiveCsmBiases(csm.lastHalfExtents, csm.shadowMapSize, csm.lastZSpans);
     const frameCtx = {
       rtW, rtH, visView, depthView, mergedDepthView, effVp, prevVp16: cullUniformCpu.subarray(16, 32), invEffVp, frustumPlanes24: frustumScratch, hiZDims, effProjScale, nearPlane: safeNearPlane, isOrthographic: orthoFlag, cullingMask: (cullingMask >>> 0), camPos3, csmFocusPos3: csmFocusPos3 || camPos3, camFwdScratch, curSunDir,
-      sunColor3: sunColor, curSunInt, curFog, curPcfRad, curShadowFilter, curViewMode, timeSec: curTimeSec,
+      sunColor3: sunColor, curSunInt, curFog, curPcfRad, curShadowFilter, curViewMode, timeSec: curTimeSec, impostorPassActive,
       camMovedFast, hiZEnabled: preserveHistory && hiZEnabled, useHiZThisFrame, csmEnabled, needPcssMinMip: (curShadowFilter === 5 || curShadowFilter === 6) && csmMinMipPass.isEnabled,
       penumbraScales3: computeCsmPenumbraScales(csm.lastHalfExtents, csm.shadowMapSize, curPcssSoftness, csm.lastZSpans),
       csmBiases,
@@ -367,7 +370,7 @@ export async function createWebGpuVirtualMeshRenderer({
   }
   function setAutoDrsEnabled(flag) { autoDrsEnabled = Boolean(flag); if (!autoDrsEnabled) budgetGovernor.reset(); }
 
-  const setGtaoEnabled = (f) => gtaoPass.setEnabled(Boolean(f)), setScreenSpaceShadowEnabled = (f) => ssShadowPass.setEnabled(Boolean(f));
+  const setGtaoEnabled = (f) => gtaoPass.setEnabled(Boolean(f)), setGtaoParams = (p) => gtaoPass.setParams(p), setScreenSpaceShadowEnabled = (f) => ssShadowPass.setEnabled(Boolean(f));
   const setScreenSpaceShadowHalfRes = (f) => ssShadowPass.setHalfRes(Boolean(f)), setScreenSpaceShadowBilateral = (f) => ssShadowPass.setBilateralBlur(Boolean(f));
   const setPcssMinMipEnabled = (f) => csmMinMipPass.setEnabled(Boolean(f)), setCsmSplits = (s3) => csm.setSplits(s3);
   const setDynamicLights = (l) => tileLightCuller.setLights(l), setWaterConfig = (p) => waterPass.setConfig(p), setWaterEnabled = (f) => waterPass.setEnabled(Boolean(f));
@@ -390,7 +393,7 @@ export async function createWebGpuVirtualMeshRenderer({
     writeVmEnvColorsToUniform(resolveF32, curEnvColors, 120);
   }
   function setFogDensity(d) { curFog = Math.max(0, Math.min(0.05, Number(d) || 0)); }
-  function setImpostorDistance(m) { curImpDist = Math.max(200, Math.min(10000, Number(m) || 3000)); }
+  function setImpostorDistance(m) { curImpDist = Math.max(140, Math.min(10000, Number(m) || 3000)); }
   function setSwThresholdPx(px) { curSwPx = Math.max(4, Math.min(40, Number(px) || 18)); }
   function setPcfRadius(px) { curPcfRad = Math.max(0.5, Math.min(6, Number(px) || 1.15)); }
   function setShCoeffs9(f32) { if (f32 && f32.length >= 36) resolveF32.set(f32.subarray(0, 36), 84); }
@@ -415,7 +418,7 @@ export async function createWebGpuVirtualMeshRenderer({
     device?.destroy?.();
   }
   return {
-    supported: true, device, hdrFormat: hdrGammaBlit.hdrFormat, renderFrame, presentLastFrameToBackbuffer, applyOriginShift, updateExplicitAnimRows, setErrorThresholdPx, setHiZEnabled, setCsmEnabled, setCsmTimeSlicing, setCsmStaticCache, setCsmSplits, setGtaoEnabled,
+    supported: true, device, hdrFormat: hdrGammaBlit.hdrFormat, renderFrame, presentLastFrameToBackbuffer, applyOriginShift, updateExplicitAnimRows, setErrorThresholdPx, setHiZEnabled, setCsmEnabled, setCsmTimeSlicing, setCsmStaticCache, setCsmSplits, setGtaoEnabled, setGtaoParams,
     setScreenSpaceShadowEnabled, setScreenSpaceShadowHalfRes, setScreenSpaceShadowBilateral, setPcssMinMipEnabled, setPcssSoftness, setPcssMaxPenumbraTexels,
     setDynamicLights, setWaterConfig, setWaterEnabled, setAutoDrsEnabled, pickAtPixel, pickAtNormalizedUv,
     spawnInstance: dynamicPool.spawnInstance, despawnInstance: dynamicPool.despawnInstance, updateInstanceTransform: dynamicPool.updateInstanceTransform, updateInstanceAnimRow: dynamicPool.updateInstanceAnimRow, clearDynamicInstances: dynamicPool.clearAll, getDynamicPoolStats: dynamicPool.getStats,

@@ -13,6 +13,7 @@
   },
   "simpleBloom": {
     "enabled": { "value": false, "type": "boolean", "desc": "开启 1/4 分辨率 Dual-Kawase SimpleBloom（片元显式求和）" },
+    "autoHalfRes4k": { "value": true, "type": "boolean", "desc": "2K/4K (>=1440p) 下自动使用半分辨提取与原位加法合成（省 1 次 4K Ping-Pong）" },
     "threshold": { "value": 1.15, "type": "number", "min": 0.5, "max": 3.0, "step": 0.05, "desc": "高亮软膝提取阈值（高阈值防晴天天空烧白）" },
     "softKnee": { "value": 0.35, "type": "number", "min": 0.05, "max": 1.0, "step": 0.05, "desc": "软膝平滑过渡比" },
     "intensity": { "value": 0.28, "type": "number", "min": 0.0, "max": 1.5, "step": 0.02, "desc": "辉光合成强度" },
@@ -20,10 +21,20 @@
   },
   "simpleDof": {
     "enabled": { "value": false, "type": "boolean", "desc": "开启 4~8-Tap 单 Pass SimpleDoF（战斗默认关闭）" },
+    "autoHalfRes4k": { "value": true, "type": "boolean", "desc": "2K/4K (>=1440p) 下自动启用 0.5× 半分辨弥散圆计算 + 焦内原生锐利合成" },
     "mode": { "value": 2, "type": "enum", "options": [0, 1, 2], "desc": "0=关闭, 1=望远镜外缘(OPTICS_SCOPE), 2=剧情特写(CUTSCENE_CLOSEUP)" },
     "tapCount": { "value": 6, "type": "enum", "options": [0, 4, 6, 8], "desc": "单 Pass 圆盘采样数" },
     "focusDepthRz": { "value": 0.15, "type": "number", "min": 0.001, "max": 0.99, "step": 0.005, "desc": "Reversed-Z 聚焦深度" },
     "focusRange": { "value": 0.08, "type": "number", "min": 0.01, "max": 0.5, "step": 0.005, "desc": "清晰焦段深度范围" },
     "maxBlurPx": { "value": 4.0, "type": "number", "min": 1.0, "max": 12.0, "step": 0.5, "desc": "最大弥散圆模糊像素半径" }
+  },
+  "softParticles": {
+    "enabled": { "value": false, "type": "boolean", "desc": "开启 1-DC 实例化风沙/火星 GPU 软粒子（Reversed-Z 软深度羽化 + 太阳阴影接收）" },
+    "particleCount": { "value": 220, "type": "number", "min": 16, "max": 2048, "step": 16, "desc": "环绕相机软粒子数量" },
+    "softRangeMeters": { "value": 2.2, "type": "number", "min": 0.15, "max": 12.0, "step": 0.1, "desc": "贴近地面/岩壁软深度渐隐距离 (m)" },
+    "intensity": { "value": 0.72, "type": "number", "min": 0.0, "max": 2.5, "step": 0.04, "desc": "软粒子整体亮度/不透明度增益" },
+    "particleSizeMeters": { "value": 1.85, "type": "number", "min": 0.1, "max": 8.0, "step": 0.05, "desc": "风沙粒子世界尺寸半径 (m)" },
+    "windSpeed": { "value": 1.4, "type": "number", "min": -8.0, "max": 8.0, "step": 0.1, "desc": "三维风沙漂移风速倍数" },
+    "spawnRadiusMeters": { "value": 42.0, "type": "number", "min": 8.0, "max": 160.0, "step": 2.0, "desc": "环绕相机包裹盒水平生成半径 (m)" }
   }
 }

@@ -1,4 +1,4 @@
-// VirtualMeshClusterBvh.js — UE5 Nanite 同款 8叉 Cluster-Group BVH 树构建器 + 零死锁 WebGPU 多级间接 Compute 遍历器（FTCommonTools v0.3.0.0 · <=235L）。
+// VirtualMeshClusterBvh.js — UE5 Nanite 同款 8叉 Cluster-Group BVH 树构建器 + 零死锁 WebGPU 多级间接 Compute 遍历器（前景显式实例槽位优先保留 · <=350L）。
 // 零 Three.js/DOM 静态依赖、零 .ftvm 格式破坏、严格 <=8 Storage Buffer 兼容全平台 WebGPU 最小规格：
 //   - 按 LOD 分组 + 3D Morton 空间局部性将每资产簇重排为 <=64 簇/叶（100% 满载 Pass 1 64-lane Warp），向上建 8 叉树（48B/节点）；
 //   - GPU 逐级剪枝：视锥 6 平面 + 精确保守 maxParentErr <= tau + 精确保守 minSelfErr > tau + 流式 activeMinLod 前沿，
@@ -194,14 +194,16 @@ fn bvhNodeSurvives(n : VmBvhNode, inst : VmInstanceTrs, activeMinLod : u32) -> b
   let nearP = max(uCull.errorAndCounts.y, 0.05);
   let isOrtho = uCull.extraParams.w > 0.5;
   let distN = length(wc - camPos);
-  // 严格保守上界：maxPossiblePErr <= tau 则整个子树不可能有任一簇满足 pErr > tau（正交投影恒定像素尺度）
+  let scale3 = max(abs(inst.scaleAndAnim.xyz), vec3<f32>(0.0001));
+  let minS = min(scale3.x, min(scale3.y, scale3.z));
+  // 严格保守上界：兼容非均匀缩放 [minS, s] 与 1.5% 视距量化迟滞步长，绝不误剪任何存活簇
   if (n.errBounds.x < 1.0e20) {
-    let maxPErr = select((n.errBounds.x * s * projScale) / max(nearP, distN - wr - 8.0), n.errBounds.x * s * projScale, isOrtho);
+    let maxPErr = select((n.errBounds.x * s * projScale) / max(nearP, distN * 0.98 - wr - 8.0), n.errBounds.x * s * projScale, isOrtho);
     if (maxPErr <= tau) { return false; }
   }
   // 严格保守下界：minPossibleSErr > tau 且子树全高于流式前沿，则整个子树不可能有任一簇满足 sErr <= tau
   if (n.errBounds.y > 0.0 && n.errBounds.w > f32(activeMinLod)) {
-    let minSErr = select((n.errBounds.y * s * projScale) / max(nearP, distN + wr), n.errBounds.y * s * projScale, isOrtho);
+    let minSErr = select((n.errBounds.y * minS * projScale) / max(nearP, (distN + wr) * 1.02 + 0.05), n.errBounds.y * minS * projScale, isOrtho);
     if (minSErr > tau) { return false; }
   }
   return true;
@@ -222,16 +224,16 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
     let node = bvhNodes[nodeIdx];
     let inst = instances[instId];
     let activeMinLod = pageTable[min(node.childRange.w, pageLen - 1u)].activeMinLod;
+    let isPriority = instId < u32(uCull.errorAndCounts.z);
+    let effLeafCap = select((uStep.maxLeafTiles * 85u) / 100u, uStep.maxLeafTiles, isPriority);
 
     if (node.childRange.z == 1u) {
-      if (bvhNodeSurvives(node, inst, activeMinLod)) {
-        if (atomicLoad(&leafDispatch.count) < uStep.maxLeafTiles) {
-          let lSlot = atomicAdd(&leafDispatch.count, 1u);
-          if (lSlot < uStep.maxLeafTiles) {
-            leafTaskTiles[lSlot] = VmTaskTile(instId, node.childRange.x, node.childRange.y, 0u);
-            atomicMax(&leafDispatch.workgroupsX, min(65535u, lSlot + 1u));
-          } else { atomicMin(&leafDispatch.count, uStep.maxLeafTiles); }
-        }
+      if (bvhNodeSurvives(node, inst, activeMinLod) && atomicLoad(&leafDispatch.count) < effLeafCap) {
+        let lSlot = atomicAdd(&leafDispatch.count, 1u);
+        if (lSlot < uStep.maxLeafTiles) {
+          leafTaskTiles[lSlot] = VmTaskTile(instId, node.childRange.x, node.childRange.y, 0u);
+          atomicMax(&leafDispatch.workgroupsX, min(65535u, lSlot + 1u));
+        } else { atomicMin(&leafDispatch.count, uStep.maxLeafTiles); }
       }
       continue;
     }
@@ -244,7 +246,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups)
       let ch = bvhNodes[cid];
       if (!bvhNodeSurvives(ch, inst, activeMinLod)) { continue; }
       if (ch.childRange.z == 1u) {
-        if (atomicLoad(&leafDispatch.count) < uStep.maxLeafTiles) {
+        if (atomicLoad(&leafDispatch.count) < effLeafCap) {
           let lSlot = atomicAdd(&leafDispatch.count, 1u);
           if (lSlot < uStep.maxLeafTiles) {
             leafTaskTiles[lSlot] = VmTaskTile(instId, ch.childRange.x, ch.childRange.y, 0u);

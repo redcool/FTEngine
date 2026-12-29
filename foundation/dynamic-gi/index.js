@@ -55,7 +55,10 @@ export {
 
 export {
   DYNAMIC_GI_MODES,
+  DIFFUSE_GI_QUALITY_TIERS,
+  DIFFUSE_GI_TIER_SPECS,
   DYNAMIC_GI_MODE_OPTIONS,
   WGSL_DDGI_POST_COMPOSITE_COMPUTE,
+  applyDiffuseGiQualityTier,
   createWebGpuDynamicGiSwitcher,
 } from './DynamicGiPipelineSwitcher.js';

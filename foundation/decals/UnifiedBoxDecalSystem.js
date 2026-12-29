@@ -299,7 +299,7 @@ export function createUnifiedBoxDecalSystem({
   };
 
   const webgpuPass = (backend === 'webgpu' && device)
-    ? createWebGpuBoxDecalPass({ device, hdrFormat, capacity: cap, atlasView, externalPool: sharedPoolView })
+    ? createWebGpuBoxDecalPass({ device, hdrFormat, capacity: cap, atlasView, externalPool: sharedPoolView, configRegistry })
     : null;
   const compiledShaders = nagaInvoker ? compileUnifiedBoxDecalShaders({ nagaInvoker, preferNaga: true }) : _defaultCompiled;
 
@@ -334,6 +334,7 @@ export function createUnifiedBoxDecalSystem({
       gpuInstanceBufferBytes: disposed ? 0 : gpuInstanceBuffer.byteLength,
       originOffset: { x: originShiftX, y: originShiftY, z: originShiftZ },
       decalConfig: { ...liveDecalCfg },
+      webgpuBindGroupCreates: webgpuPass?.getStats?.()?.bindGroupCreateCount ?? 0,
       shaderBackends: compiledShaders.backends, disposed,
     }),
     shaders: {

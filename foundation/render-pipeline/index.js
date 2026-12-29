@@ -74,6 +74,7 @@ export {
 
 export {
   FT_LOOP_MODES,
+  FT_THERMAL_PACING_MODES,
   createFtUncappedFrameLoop,
 } from './FtUncappedFrameLoop.js';
 

@@ -1,4 +1,4 @@
-// WebGpuVirtualMeshChunkCull.js — 三级 GPU 空间格子剔除底座（Pass -1: 128m Chunk 视锥+Prev-Hi-Z → Pass 0: 仅展开可见 Chunk 的实例，支撑 380 亿~千亿源面 O(1) 单屏渲染，FTCommonTools v0.2.7.0 · <=285L）。
+// WebGpuVirtualMeshChunkCull.js — 三级 GPU 空间格子剔除底座（Pass -1: 128m Chunk 视锥+Prev-Hi-Z → Pass 0: 仅展开可见 Chunk 实例 + 包络自适应 Impostor 分流，<=405L）。
 // 支持双模式：
 //   1. 真实显式实例模式：自动将任意实例数组按 128m 空间格子分桶重排并紧致打包 ChunkMeta(32B/格)，Pass -1 秒剔 95%+ 视野外格子；
 //   2. 超亿级程序化大陆 Chunk 模式（10B / 38B = 380 亿源面）：每 128m 格子携带 (seed, count, flags=1)，Pass 0 在 GPU 寄存器按需实时展开可见格子的实例，0 CPU 内存爆栈、瞬时秒载 380 亿面！
@@ -257,36 +257,46 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(num_workgroups) numWg 
     if (frustumOut) { continue; }
     let distToCam = length(wc - uCull.cameraPosAndProjScale.xyz);
     let maxDist = f32(max(1850u, ck.chunkInfo.z >> 16u));
-    let impDist = max(200.0, uCull.extraParams.x);
-    let isFarImp = (distToCam > impDist && m.rootSphere.w < 24.0);
+    let impDist = max(140.0, uCull.extraParams.x);
+    let isOrtho = uCull.extraParams.w > 0.5;
+    // 按资产世界包络半径与屏幕投影直径自适应切换远景 64 视角 3D Impostor：1.7m 人型/小型物体远景 (<18px) 及时转 Impostor，巨岩悬崖保持远距实模！
+    let radiusScale = clamp(wr / 6.5, 0.24, 1.15);
+    let effImpDist = select(max(115.0, impDist * radiusScale), impDist, itile.flags == 0u && distToCam < 180.0);
+    let projDiamPx = select((wr * 2.0 * uCull.cameraPosAndProjScale.w) / max(0.5, distToCam), wr * 2.0 * uCull.cameraPosAndProjScale.w, isOrtho);
+    let isFarImp = (m.rootSphere.w < 24.0) && ((distToCam > effImpDist) || (itile.flags == 1u && distToCam > 90.0 && projDiamPx < 18.0));
 
     if (itile.flags == 1u) {
       if (distToCam - wr > maxDist) { continue; }
-      let thinD1 = max(impDist + 600.0, 3600.0); let thinD2 = max(impDist + 1800.0, 4800.0);
+      if (distToCam > 620.0 && projDiamPx < 1.45) { continue; } // 极远亚像素地平线尘点直接裁剪，防 38B/100B 远牌池无意义满溢
+      let thinD1 = max(effImpDist + 450.0, 1400.0); let thinD2 = max(effImpDist + 1200.0, 2600.0);
       if ((distToCam > thinD1 && (localIdx & 1u) != 0u) || (distToCam > thinD2 && (localIdx & 3u) != 0u)) { continue; }
       let dynCap = arrayLength(&instances) - explicitCount; if (dynCap <= 458752u) { continue; }
       if (isFarImp) {
-        if (vmTestSphereHiZOccluded(wc, wr, uCull.prevViewProj, prevHiZTex, uCull.hiZParams)) { atomicAdd(&cullFb.instHiZCulled, 1u); continue; }
+        if (vmTestSphereHiZOccluded(wc, wr * 1.12, uCull.prevViewProj, prevHiZTex, uCull.hiZParams)) { atomicAdd(&cullFb.instHiZCulled, 1u); continue; }
+        let maxFarSlots = dynCap - 458752u;
+        if (atomicLoad(&cullFb.impInstanceCount) >= maxFarSlots) { continue; }
         let farSlot = atomicAdd(&cullFb.impInstanceCount, 1u);
-        if (farSlot >= (dynCap - 458752u)) { atomicOr(&cullFb.overflowFlags, 8u); continue; }
+        if (farSlot >= maxFarSlots) { atomicMin(&cullFb.impInstanceCount, maxFarSlots); continue; }
         outInstId = explicitCount + 458752u + farSlot; instances[outInstId] = inst; atomicAdd(&cullFb.instSurviving, 1u);
         if ((maxOccl + farSlot) < arrayLength(&occludedCandidates)) { occludedCandidates[maxOccl + farSlot] = VmPairItem(outInstId, meshId); }
         continue;
       }
       // 独立专槽零碰撞：nearDynAlloc(<=480m CSM 65536槽) / midDynAlloc(480..impDist 393216槽)，支撑 38B~100B 3km 实模零溢出！
       if (distToCam <= 480.0) {
+        if (atomicLoad(&cullFb.nearDynAlloc) >= 65536u) { continue; }
         let nearIdx = atomicAdd(&cullFb.nearDynAlloc, 1u);
-        if (nearIdx >= 65536u) { atomicOr(&cullFb.overflowFlags, 2u); continue; }
+        if (nearIdx >= 65536u) { atomicMin(&cullFb.nearDynAlloc, 65536u); continue; }
         outInstId = explicitCount + nearIdx; instances[outInstId] = inst;
       } else {
+        if (atomicLoad(&cullFb.midDynAlloc) >= 393216u) { continue; }
         let midIdx = atomicAdd(&cullFb.midDynAlloc, 1u);
-        if (midIdx >= 393216u) { atomicOr(&cullFb.overflowFlags, 4u); continue; }
+        if (midIdx >= 393216u) { atomicMin(&cullFb.midDynAlloc, 393216u); continue; }
         outInstId = explicitCount + 65536u + midIdx; instances[outInstId] = inst;
       }
     }
 
-    // 显式与程序化 3D 实例统一接入 Two-Phase Hi-Z 恢复（3% 保守球裕量防止 FT-TSR 亚像素抖动误剔边缘实例！）
-    if (vmTestSphereHiZOccluded(wc, wr * 1.03, uCull.prevViewProj, prevHiZTex, uCull.hiZParams)) {
+    // 仅对中远景 (>max(48m, wr*3.5)) 启用整栋 Prev-Hi-Z 粗剔（球裕量放宽至 1.14）；近中景雕像一律走 8叉 BVH 簇级精准 LOD，彻底根治旋转相机整尊闪退根 LOD！
+    if (distToCam > max(48.0, wr * 3.5) && vmTestSphereHiZOccluded(wc, wr * 1.14, uCull.prevViewProj, prevHiZTex, uCull.hiZParams)) {
       atomicAdd(&cullFb.instHiZCulled, 1u);
       let oSlot = atomicAdd(&cullFb.occlCount, 1u);
       if (oSlot < maxOccl) {
