@@ -1,16 +1,12 @@
-// FtBuiltinComponentSchemas.js — L0 8 大标准内置数据驱动 SoA + UProperty Schema 组件定义与零 GC SoA 批处理算子（<=275L）。
-// 严守：零 DOM、零 Three.js、Import Pure；全部 8 大高频内置组件默认启用 storage: 'soa' 驻留 16B 对齐 DenseSoAStore。
+// FtBuiltinComponentSchemas.js — L0 9 大标准内置数据驱动 SoA + UProperty Schema 组件定义与零 GC SoA 批处理算子（<=275L）。
+// 严守：零 DOM、零 Three.js、Import Pure；全部 9 大高频内置组件默认启用 storage: 'soa' 驻留 16B 对齐 DenseSoAStore。
 
 import { FT_FIELD_TYPES, defineComponentSchema } from './FtComponentSchema.js';
 
 export const FT_COLLIDER_SHAPES = Object.freeze(['box', 'sphere', 'capsule', 'mesh']);
 
 export const FT_MESH_RENDERER_SCHEMA = defineComponentSchema({
-  type: 'FtMeshRenderer',
-  label: 'Mesh Renderer',
-  category: 'Rendering',
-  storage: 'soa',
-  description: '标准网格与 PBR 材质渲染组件。',
+  type: 'FtMeshRenderer', label: 'Mesh Renderer', category: 'Rendering', storage: 'soa', description: '标准网格与 PBR 材质渲染组件。',
   fields: {
     assetUrl: { type: FT_FIELD_TYPES.ASSET_REF, label: 'Mesh Asset', default: null },
     materialId: { type: FT_FIELD_TYPES.NUMBER, label: 'Material ID', default: 0, min: 0, max: 64, step: 1 },
@@ -22,10 +18,7 @@ export const FT_MESH_RENDERER_SCHEMA = defineComponentSchema({
 });
 
 export const FT_RENDER_TRACK_BRIDGE_SCHEMA = defineComponentSchema({
-  type: 'FtRenderTrackBridgeComponent',
-  label: 'Render Track Bridge',
-  category: 'Rendering',
-  storage: 'soa',
+  type: 'FtRenderTrackBridgeComponent', label: 'Render Track Bridge', category: 'Rendering', storage: 'soa',
   description: '将数千至数十万级群怪/植被/静态群桥接至 FT-VM / FT-Instance / FT-StaticBatch 四轨管线。',
   fields: {
     track: { type: FT_FIELD_TYPES.ENUM, label: 'Render Track', options: ['auto', 'ft_vm', 'ft_instance', 'ft_static_batch', 'single_object'], default: 'auto' },
@@ -36,11 +29,7 @@ export const FT_RENDER_TRACK_BRIDGE_SCHEMA = defineComponentSchema({
 });
 
 export const FT_LIGHT_COMPONENT_SCHEMA = defineComponentSchema({
-  type: 'FtLightComponent',
-  label: 'Light',
-  category: 'Lighting',
-  storage: 'soa',
-  description: '场景点光/聚光/方向光数据组件。',
+  type: 'FtLightComponent', label: 'Light', category: 'Lighting', storage: 'soa', description: '场景点光/聚光/方向光数据组件。',
   fields: {
     lightType: { type: FT_FIELD_TYPES.ENUM, label: 'Light Type', options: ['point', 'spot', 'directional'], default: 'point' },
     color: { type: FT_FIELD_TYPES.COLOR, label: 'Color', default: '#ffdfa8' },
@@ -51,11 +40,7 @@ export const FT_LIGHT_COMPONENT_SCHEMA = defineComponentSchema({
 });
 
 export const FT_CAMERA_COMPONENT_SCHEMA = defineComponentSchema({
-  type: 'FtCameraComponent',
-  label: 'Camera',
-  category: 'Camera',
-  storage: 'soa',
-  description: '多相机栈节点数据组件。',
+  type: 'FtCameraComponent', label: 'Camera', category: 'Camera', storage: 'soa', description: '多相机栈节点数据组件。',
   fields: {
     projection: { type: FT_FIELD_TYPES.ENUM, label: 'Projection', options: ['perspective', 'orthographic'], default: 'perspective' },
     fovDeg: { type: FT_FIELD_TYPES.NUMBER, label: 'FOV (°)', default: 56, min: 15, max: 120, step: 1 },
@@ -66,11 +51,7 @@ export const FT_CAMERA_COMPONENT_SCHEMA = defineComponentSchema({
 });
 
 export const FT_AUDIO_SOURCE_SCHEMA = defineComponentSchema({
-  type: 'FtAudioSource',
-  label: 'Audio Source',
-  category: 'Audio',
-  storage: 'soa',
-  description: '3D 空间音效源组件。',
+  type: 'FtAudioSource', label: 'Audio Source', category: 'Audio', storage: 'soa', description: '3D 空间音效源组件。',
   fields: {
     clipRef: { type: FT_FIELD_TYPES.ASSET_REF, label: 'Audio Clip', default: null },
     volume: { type: FT_FIELD_TYPES.NUMBER, label: 'Volume', default: 0.8, min: 0, max: 1, step: 0.05 },
@@ -133,7 +114,29 @@ export const FT_PARTICLE_EMITTER_SCHEMA = defineComponentSchema({
   },
 });
 
-/** 8 大标准内置 SoA + UProperty Schema 组件清单。 */
+export const FT_GI_VOLUME_SCHEMA = defineComponentSchema({
+  type: 'FtGiVolume',
+  label: 'GI Volume (SH16 + IBL)',
+  category: 'Lighting',
+  storage: 'soa',
+  description: '空间全局光与反射探针体积组件（同时托管室内外 SH16 球谐、skyVisibility 天光遮蔽与 PMREM IBL Cubemap 权重混合）。',
+  fields: {
+    center: { type: FT_FIELD_TYPES.VEC3, label: 'Center (m)', default: [0, 0, 0], step: 0.1 },
+    boundsSize: { type: FT_FIELD_TYPES.VEC3, label: 'Bounds Size (m)', default: [12, 6, 12], min: 0.1, max: 10000, step: 0.25 },
+    blendDistance: { type: FT_FIELD_TYPES.NUMBER, label: 'Blend Distance (m)', default: 2.5, min: 0, max: 500, step: 0.1 },
+    priority: { type: FT_FIELD_TYPES.NUMBER, label: 'Priority', default: 0, min: -1000, max: 1000, step: 1 },
+    enabled: { type: FT_FIELD_TYPES.BOOLEAN, label: 'Enabled', default: true },
+    sh16PresetId: { type: FT_FIELD_TYPES.STRING, label: 'SH16 Preset ID', default: 'indoor_dark_room' },
+    sh16Tint: { type: FT_FIELD_TYPES.COLOR, label: 'SH16 Tint', default: '#ffffff' },
+    sh16Intensity: { type: FT_FIELD_TYPES.NUMBER, label: 'SH16 Intensity', default: 1.0, min: 0, max: 10, step: 0.05 },
+    skyVisibility: { type: FT_FIELD_TYPES.NUMBER, label: 'Sky Visibility', default: 0.15, min: 0, max: 1, step: 0.02 },
+    iblCubemapId: { type: FT_FIELD_TYPES.ASSET_REF, label: 'IBL Cubemap ID', default: 'ibl_indoor_dark_room' },
+    iblIntensity: { type: FT_FIELD_TYPES.NUMBER, label: 'IBL Intensity', default: 1.0, min: 0, max: 10, step: 0.05 },
+    iblRoughnessBias: { type: FT_FIELD_TYPES.NUMBER, label: 'IBL Roughness Bias', default: 0.0, min: -0.5, max: 0.8, step: 0.02 },
+  },
+});
+
+/** 9 大标准内置 SoA + UProperty Schema 组件清单。 */
 export const BUILTIN_COMPONENT_SCHEMAS = Object.freeze([
   FT_MESH_RENDERER_SCHEMA,
   FT_RENDER_TRACK_BRIDGE_SCHEMA,
@@ -143,6 +146,7 @@ export const BUILTIN_COMPONENT_SCHEMAS = Object.freeze([
   FT_COLLIDER_SCHEMA,
   FT_ANIMATOR_SCHEMA,
   FT_PARTICLE_EMITTER_SCHEMA,
+  FT_GI_VOLUME_SCHEMA,
 ]);
 
 /** 零 GC 批量推进全世界活跃 FtAnimator 的 normalizedTime（直扫连续 TypedArray）。 */

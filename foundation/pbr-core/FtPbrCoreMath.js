@@ -9,8 +9,18 @@ export const FT_PBR_CONSTANTS = Object.freeze({
   MAX_ROUGHNESS: 0.96,
   SPEC_PEAK_CLAMP: 10.0,
   SPEC_AA_VARIANCE_SCALE: 0.48,
-  SPEC_AA_VARIANCE_MAX: 0.45,
+  SPEC_AA_VARIANCE_MAX: 0.18,
 });
+
+/** CPU 同源可热配屏幕法线方差 Specular AA 粗糙度抬升求值：roughness = sqrt(r*r + clamp(var * strength, 0.0, 0.18))。 */
+export function evalFtPbrSpecularAaRoughnessCpu(rough, normVar = 0, { enabled = true, strength = 1.0, maxVariance = 0.18 } = {}) {
+  const C = FT_PBR_CONSTANTS;
+  const r = Math.max(0.03, Math.min(0.98, Number(rough) || 0.5));
+  if (!enabled) return r;
+  const capV = Math.max(0.02, Math.min(0.45, Number(maxVariance) || C.SPEC_AA_VARIANCE_MAX));
+  const v = Math.min(capV, Math.max(0, Number(normVar) || 0) * C.SPEC_AA_VARIANCE_SCALE * Math.max(0, Number(strength) ?? 1.0));
+  return Math.sqrt(Math.max(0.03 * 0.03, Math.min(0.98 * 0.98, r * r + v)));
+}
 
 /** 生成 WGSL 版 FT_PBR 核心 BRDF 与 Specular AA / ACES 函数库（供 WebGPU FT-VM / 统一混合渲染管线直接拼装）。 */
 export function buildFtPbrCoreWgsl() {

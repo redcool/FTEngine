@@ -1,14 +1,15 @@
-// WebGpuColorPyramidPass.js — 决策 #134 共享 6 级 Karis/Kawase 抗闪烁 HDR Color Pyramid（L0 foundation/dynamic-gi · <=255L）。
+// WebGpuColorPyramidPass.js — 决策 #134/#141 共享 6 级保色 Soft-Reinhard + Karis/Kawase HDR Color Pyramid（L0 · <=260L）。
 // 零 Three.js / 零 DOM 依赖、0 Storage Buffer：
-//   - Mip 0 采用 9-tap Karis 亮度逆加权 w = 1/(1+luma) + maxLum 萤火虫钳制，扼杀亚像素高光闪烁；
-//   - Mip 1..5 采用 5-tap Dual-Kawase 平滑下采样，一鱼两吃同步服务 ColorMipmap GI v2 与 SSGI。
+//   - Mip 0 采用人类拍板的亮度保色改良 Reinhard：L = max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 1e-4); c_out = c * (maxIntensity / (L + 1.0))
+//     + 9-tap Karis 亮度逆加权 w = 1/(1+luma)，C∞ 平滑渐近上界 < maxIntensity 防爆防萤火虫，完整保留超 1.0 自发光火盆/熔岩/霓虹饱和色相与渗色能量；
+//   - Mip 1..5 采用 5-tap Dual-Kawase 平滑下采样，单帧自动去重同步服务 ColorMipmap GI、微 Lumen 与 SSGI。
 
 export const COLOR_PYRAMID_MIP_COUNT = 6;
 
 export const WGSL_COLOR_PYRAMID_MIP0_KARIS_COMPUTE = /* wgsl */ `
 struct PyramidLevelUniforms {
   dimsAndClamp : vec4<f32>, // x=dstW, y=dstH, z=invSrcW, w=invSrcH
-  extraParams  : vec4<f32>, // x=maxLum
+  extraParams  : vec4<f32>, // x=maxIntensity (emissiveMaxIntensity)
 };
 
 @group(0) @binding(0) var<uniform> uPyr : PyramidLevelUniforms;
@@ -18,10 +19,14 @@ struct PyramidLevelUniforms {
 
 fn pyrLuma(c : vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)); }
 
-fn sampleClampedKaris(uv : vec2<f32>, maxLum : f32) -> vec4<f32> {
+fn ftSoftReinhardHuePreserve(c : vec3<f32>, maxIntensity : f32) -> vec3<f32> {
+  let L = max(dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)), 1e-4);
+  return c * (maxIntensity / (L + 1.0));
+}
+
+fn sampleClampedKaris(uv : vec2<f32>, maxIntensity : f32) -> vec4<f32> {
   let raw = max(textureSampleLevel(srcHdrTex, linSamp, clamp(uv, vec2<f32>(0.001), vec2<f32>(0.999)), 0.0).rgb, vec3<f32>(0.0));
-  let lum = pyrLuma(raw);
-  let c = raw * select(1.0, maxLum / max(lum, 1e-5), lum > maxLum);
+  let c = ftSoftReinhardHuePreserve(raw, maxIntensity);
   let w = 1.0 / (1.0 + pyrLuma(c));
   return vec4<f32>(c * w, w);
 }
@@ -33,7 +38,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   if (i32(gid.x) >= dstW || i32(gid.y) >= dstH) { return; }
   let uv = (vec2<f32>(f32(gid.x), f32(gid.y)) + vec2<f32>(0.5)) / vec2<f32>(f32(dstW), f32(dstH));
   let t = vec2<f32>(uPyr.dimsAndClamp.z, uPyr.dimsAndClamp.w);
-  let m = max(0.25, uPyr.extraParams.x);
+  let m = clamp(uPyr.extraParams.x, 0.5, 6.0);
   var acc = sampleClampedKaris(uv, m) * 4.0;
   acc += sampleClampedKaris(uv + vec2<f32>(-t.x, -t.y), m) + sampleClampedKaris(uv + vec2<f32>(t.x, -t.y), m);
   acc += sampleClampedKaris(uv + vec2<f32>(-t.x,  t.y), m) + sampleClampedKaris(uv + vec2<f32>(t.x,  t.y), m);
@@ -72,9 +77,20 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
 }
 `;
 
-/** 纯 CPU 同源 6 级 Karis/Kawase Color Pyramid 参考构建器（供无头单测校验萤火虫抑制与 Mip 链收敛）。 */
-export function buildCpuColorPyramid6(srcRgbaF32, srcWidth, srcHeight, maxLum = 4.0) {
-  const safeMaxLum = Math.max(0.25, Number(maxLum) || 4.0);
+/** CPU 同源保色改良 Soft-Reinhard：c_out = c * (maxIntensity / (max(L, 1e-4) + 1.0))（严格保色相比例且 luma(c_out) < maxIntensity）。 */
+export function softReinhardHuePreserveCpu(rgb3, maxIntensity = 2.4) {
+  const m = Math.max(0.5, Math.min(6.0, Number(maxIntensity) || 2.4));
+  const r = Math.max(0, Number(rgb3?.[0]) || 0);
+  const g = Math.max(0, Number(rgb3?.[1]) || 0);
+  const b = Math.max(0, Number(rgb3?.[2]) || 0);
+  const L = Math.max(0.2126 * r + 0.7152 * g + 0.0722 * b, 1e-4);
+  const s = m / (L + 1.0);
+  return [r * s, g * s, b * s];
+}
+
+/** 纯 CPU 同源 6 级 Soft-Reinhard + Karis/Kawase Color Pyramid 参考构建器（Mip 0 保色限幅+Karis，Mip 1..5 线性下采样）。 */
+export function buildCpuColorPyramid6(srcRgbaF32, srcWidth, srcHeight, maxIntensity = 2.4) {
+  const safeMax = Math.max(0.5, Math.min(6.0, Number(maxIntensity) || 2.4));
   const levels = [];
   let prevW = Math.max(1, Math.trunc(srcWidth)), prevH = Math.max(1, Math.trunc(srcHeight)), prevData = srcRgbaF32;
   const readPx = (buf, w, h, x, y) => {
@@ -90,9 +106,7 @@ export function buildCpuColorPyramid6(srcRgbaF32, srcWidth, srcHeight, maxLum = 
         const taps = [readPx(prevData, prevW, prevH, sx, sy), readPx(prevData, prevW, prevH, sx + 1, sy), readPx(prevData, prevW, prevH, sx, sy + 1), readPx(prevData, prevW, prevH, sx + 1, sy + 1)];
         let rS = 0, gS = 0, bS = 0, wS = 0;
         for (let k = 0; k < 4; k += 1) {
-          let [r, g, b] = taps[k];
-          const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-          if (lum > safeMaxLum) { const s = safeMaxLum / lum; r *= s; g *= s; b *= s; }
+          const [r, g, b] = mip === 0 ? softReinhardHuePreserveCpu(taps[k], safeMax) : taps[k];
           const w = mip === 0 ? (1 / (1 + (0.2126 * r + 0.7152 * g + 0.0722 * b))) : 1.0;
           rS += r * w; gS += g * w; bS += b * w; wS += w;
         }
@@ -106,15 +120,22 @@ export function buildCpuColorPyramid6(srcRgbaF32, srcWidth, srcHeight, maxLum = 
   return { mipCount: COLOR_PYRAMID_MIP_COUNT, levels };
 }
 
-/** 创建可共享 WebGPU 6 级 HDR Color Pyramid Pass（单帧同源自动去重，稳态零 BindGroup 重建）。 */
-export function createWebGpuColorPyramidPass({ device = null, maxLum = 4.0 } = {}) {
+/** 创建可共享 WebGPU 6 级保色 Soft-Reinhard HDR Color Pyramid Pass（单帧同源自动去重，稳态零 BindGroup 重建）。 */
+export function createWebGpuColorPyramidPass({ device = null, maxLum = undefined, emissiveMaxIntensity = undefined, configRegistry = null } = {}) {
   let mip0Pipe = null, downPipe = null, linearSampler = null, pyramidTex = null, fullPyramidView = null;
   const mipViews = [], levelUnis = [], downBindGroups = [], mip0BgCache = [];
   let allocSrcW = 0, allocSrcH = 0;
-  let curMaxLum = Math.max(0.25, Number(maxLum) || 4.0);
+  const initCfgMax = configRegistry?.getDomain?.('lighting-gi')?.colorMipmap?.emissiveMaxIntensity;
+  let curMaxLum = Math.max(0.5, Math.min(6.0, Number(emissiveMaxIntensity ?? maxLum ?? initCfgMax) || 2.4));
   let buildCount = 0, lastBuiltSrc = null, lastBuiltTag = -1, disposed = false;
   const mipDims = Array.from({ length: COLOR_PYRAMID_MIP_COUNT }, () => [1, 1]);
   const uScratch = new Float32Array(8);
+
+  const unsubCfg = configRegistry?.onChange ? configRegistry.onChange(({ domain, values }) => {
+    if (disposed || domain !== 'lighting-gi' || values?.colorMipmap?.emissiveMaxIntensity === undefined) return;
+    const v = Number(values.colorMipmap.emissiveMaxIntensity);
+    if (Number.isFinite(v)) curMaxLum = Math.max(0.5, Math.min(6.0, v));
+  }) : () => {};
 
   function destroyPyramidTex() {
     pyramidTex?.destroy();
@@ -166,7 +187,7 @@ export function createWebGpuColorPyramidPass({ device = null, maxLum = 4.0 } = {
     }
     ensurePipelines();
     ensurePyramidTexture(Math.trunc(width), Math.trunc(height));
-    const effMaxLum = Math.max(0.25, Number(maxLumOverride ?? curMaxLum) || 4.0);
+    const effMaxLum = Math.max(0.5, Math.min(6.0, Number(maxLumOverride ?? curMaxLum) || 2.4));
     const activeMips = mipViews.length;
     let srcW = width, srcH = height;
     for (let i = 0; i < activeMips; i += 1) {
@@ -210,15 +231,17 @@ export function createWebGpuColorPyramidPass({ device = null, maxLum = 4.0 } = {
 
   return {
     encodeBuild,
-    setMaxLum: (v) => { curMaxLum = Math.max(0.25, Number(v) || 4.0); },
+    setMaxLum: (v) => { curMaxLum = Math.max(0.5, Math.min(6.0, Number(v) || 2.4)); return curMaxLum; },
+    setEmissiveMaxIntensity: (v) => { curMaxLum = Math.max(0.5, Math.min(6.0, Number(v) || 2.4)); return curMaxLum; },
     getPyramidView: () => fullPyramidView,
     getMipView: (lvl = 0) => mipViews[Math.max(0, Math.min(mipViews.length - 1, lvl))] || null,
     getSampler: () => { ensurePipelines(); return linearSampler; },
     getMipCount: () => mipViews.length,
-    getStats: () => ({ mipCount: mipViews.length, srcSize: [allocSrcW, allocSrcH], buildCount, maxLum: curMaxLum, disposed }),
+    getStats: () => ({ mipCount: mipViews.length, srcSize: [allocSrcW, allocSrcH], buildCount, maxLum: curMaxLum, emissiveMaxIntensity: curMaxLum, disposed }),
     dispose: () => {
       if (disposed) return;
       disposed = true;
+      unsubCfg();
       destroyPyramidTex();
       levelUnis.forEach((b) => b.destroy());
       levelUnis.length = 0;

@@ -13,7 +13,7 @@ import { buildSpatialChunksFromInstances, buildHybridMegaContinentChunks, create
 import { createWebGpuVirtualMeshSwRaster } from './WebGpuVirtualMeshSwRaster.js';
 import { createWebGpuVirtualMeshImpostorPass } from './WebGpuVirtualMeshImpostorPass.js';
 import { createWebGpuTileMaterialResolve } from './WebGpuTileMaterialResolve.js';
-import { DEFAULT_VM_ENV_COLORS, writeVmEnvColorsToUniform } from './VirtualMeshTileResolveHelpersWgsl.js';
+import { DEFAULT_VM_ENV_COLORS, writeVmEnvColorsToUniform, createVmGiVolumeAndSpecAaBridge } from './VirtualMeshTileResolveHelpersWgsl.js';
 import { createWebGpuVirtualMeshSkinning } from './WebGpuVirtualMeshSkinning.js';
 import { createWebGpuScreenSpaceGtaoPass } from './WebGpuScreenSpaceGtaoPass.js';
 import { createWebGpuTileLightCuller } from './WebGpuTileLightCuller.js';
@@ -163,11 +163,12 @@ export async function createWebGpuVirtualMeshRenderer({
   const resetIndirectCpu = new Uint32Array([MAX_VERTS_PER_INDIRECT_CLUSTER, 0, 0, 0]);
   const resetCullFbHeadCpu = new Uint32Array([MAX_VERTS_PER_INDIRECT_CLUSTER, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
   const resetDispCpu = new Uint32Array([0, 1, 1, 0]);
-  const resolveBuf = new ArrayBuffer(608);
+  const resolveBuf = new ArrayBuffer(720);
   const resolveF32 = new Float32Array(resolveBuf), resolveU32 = new Uint32Array(resolveBuf);
   resolveF32.set(DEFAULT_DAYLIGHT_SH9, 84);
   const curEnvColors = { ...DEFAULT_VM_ENV_COLORS, ...(environmentColors || {}) };
   writeVmEnvColorsToUniform(resolveF32, curEnvColors, 120);
+  const giAaBridge = createVmGiVolumeAndSpecAaBridge({ resolveF32, curEnvColors, defaultSh9: DEFAULT_DAYLIGHT_SH9, configRegistry });
 
   let curErrorPx = Math.max(0.25, Number(errorThresholdPx) || 1.0);
   const budgetGovernor = createFrameBudgetGovernor({ triggerPressure: 0.78, relaxPressure: 0.54, rampUpFactor: 1.18, relaxDownFactor: 0.96, maxMultiplier: 6.0 });
@@ -264,6 +265,9 @@ export async function createWebGpuVirtualMeshRenderer({
         rtW, rtH, curViewMode, csmEnabled, curShadowFilter, camPos3, curFog, curSunDir, curSunInt,
         sunColor, curPcfRad, curTimeSec, ssShadowEnabled: ssShadowPass.isEnabled,
         curPcssSoftness, curPcssMaxPen, camFwdScratch, orthoFlag,
+        bentNormalStrength: gtaoPass.getEffectiveBentNormalStrength(),
+        specularAaStrength: giAaBridge.state.specAaEnabled ? giAaBridge.state.specAaStr : 0.0, specularAaMaxVar: giAaBridge.state.specAaMaxVar,
+        giVolumeSkyVis: giAaBridge.state.skyVis, giVolumeIblInt: giAaBridge.state.iblInt, giVolumeIblRoughBias: giAaBridge.state.iblRoughBias, giVolumeActive: giAaBridge.state.active,
       }),
       impostorParams: { vp16: effVp, camPos3, camRight3: camRightScratch, sunDir3: curSunDir, sunColor3: sunColor, sunIntensity: curSunInt, fogDensity: curFog, impostorDist: curImpDist, viewMode: curViewMode, swDepthBuf: swRaster.getSwDepthBuffer(), width: rtW },
       onFinalHdr: (finalHdrView, finalHdrTex, e2) => {
@@ -371,6 +375,7 @@ export async function createWebGpuVirtualMeshRenderer({
   function setAutoDrsEnabled(flag) { autoDrsEnabled = Boolean(flag); if (!autoDrsEnabled) budgetGovernor.reset(); }
 
   const setGtaoEnabled = (f) => gtaoPass.setEnabled(Boolean(f)), setGtaoParams = (p) => gtaoPass.setParams(p), setScreenSpaceShadowEnabled = (f) => ssShadowPass.setEnabled(Boolean(f));
+  const setBentNormalEnabled = (f) => gtaoPass.setBentNormalEnabled(Boolean(f)), setSpecularAaParams = giAaBridge.setSpecularAaParams;
   const setScreenSpaceShadowHalfRes = (f) => ssShadowPass.setHalfRes(Boolean(f)), setScreenSpaceShadowBilateral = (f) => ssShadowPass.setBilateralBlur(Boolean(f));
   const setPcssMinMipEnabled = (f) => csmMinMipPass.setEnabled(Boolean(f)), setCsmSplits = (s3) => csm.setSplits(s3);
   const setDynamicLights = (l) => tileLightCuller.setLights(l), setWaterConfig = (p) => waterPass.setConfig(p), setWaterEnabled = (f) => waterPass.setEnabled(Boolean(f));
@@ -396,12 +401,12 @@ export async function createWebGpuVirtualMeshRenderer({
   function setImpostorDistance(m) { curImpDist = Math.max(140, Math.min(10000, Number(m) || 3000)); }
   function setSwThresholdPx(px) { curSwPx = Math.max(4, Math.min(40, Number(px) || 18)); }
   function setPcfRadius(px) { curPcfRad = Math.max(0.5, Math.min(6, Number(px) || 1.15)); }
-  function setShCoeffs9(f32) { if (f32 && f32.length >= 36) resolveF32.set(f32.subarray(0, 36), 84); }
+  const setShCoeffs9 = giAaBridge.setShCoeffs9, applyGiVolumeEval = giAaBridge.applyGiVolumeEval;
   function resetHiZ() { if (!hiZ || disposed || deviceLost) return; const enc = device.createCommandEncoder(); hiZ.clearToFar(enc); device.queue.submit([enc.finish()]); }
   function setViewMode(modeName) { const map = { lit: 0, meshlet: 1, lod: 2, normals: 3, csm: 4, uv: 5, hybrid: 6, material: 7, albedo: 8, normal_map: 9, metallic: 10, roughness: 11, occlusion: 12, vertex_color: 13, ss_shadow: 14, contact_shadow: 15 }; curViewMode = typeof modeName === 'number' ? modeName : (map[modeName] ?? 0); }
 
   const getStats = () => buildVmRendererStats({
-    ...rb, avgInstLod0Tris, pbrTexArrays, gtaoPass, useAlphaTestVis, skinning, tileLightCuller, waterPass,
+    ...rb, avgInstLod0Tris, pbrTexArrays, gtaoPass, specularAaEnabled: giAaBridge.state.specAaEnabled, useAlphaTestVis, skinning, tileLightCuller, waterPass,
     supportsSubgroups, autoDrsEnabled, budgetGovernor, dynamicPool, pagedMeta, chunkData, totalPairs,
     hiZEnabled, hiZ, csmEnabled, csm, impostorPass, csmMinMipPass, ssShadowPass, curPcssSoftness, curShadowFilter,
     sourceSceneLod0Tris, curErrorPx, inFlightFrames, maxInFlight, completedGpuFrames, generatedGpuFrames,
@@ -411,6 +416,7 @@ export async function createWebGpuVirtualMeshRenderer({
   function dispose() {
     if (disposed) return;
     disposed = true;
+    giAaBridge.dispose();
     renderGraph.dispose();
     hiZ?.dispose(); csm?.dispose(); csmMinMipPass?.dispose(); ssShadowPass?.dispose(); skinning?.dispose(); tileLightCuller?.dispose(); gtaoPass?.dispose(); waterPass?.dispose(); picker?.dispose(); pagePool?.dispose(); pbrTexArrays?.dispose(); tsProf?.dispose(); hdrGammaBlit?.dispose(); chunkCull?.dispose(); clusterBvh?.dispose(); swRaster?.dispose(); impostorPass?.dispose(); tileResolve?.dispose(); tsrPass?.dispose(); frameGenPass?.dispose(); rtPool?.dispose();
     dummyHiZTex?.destroy();
@@ -418,7 +424,7 @@ export async function createWebGpuVirtualMeshRenderer({
     device?.destroy?.();
   }
   return {
-    supported: true, device, hdrFormat: hdrGammaBlit.hdrFormat, renderFrame, presentLastFrameToBackbuffer, applyOriginShift, updateExplicitAnimRows, setErrorThresholdPx, setHiZEnabled, setCsmEnabled, setCsmTimeSlicing, setCsmStaticCache, setCsmSplits, setGtaoEnabled, setGtaoParams,
+    supported: true, device, hdrFormat: hdrGammaBlit.hdrFormat, renderFrame, presentLastFrameToBackbuffer, applyOriginShift, updateExplicitAnimRows, setErrorThresholdPx, setHiZEnabled, setCsmEnabled, setCsmTimeSlicing, setCsmStaticCache, setCsmSplits, setGtaoEnabled, setGtaoParams, setBentNormalEnabled, setSpecularAaParams, applyGiVolumeEval,
     setScreenSpaceShadowEnabled, setScreenSpaceShadowHalfRes, setScreenSpaceShadowBilateral, setPcssMinMipEnabled, setPcssSoftness, setPcssMaxPenumbraTexels,
     setDynamicLights, setWaterConfig, setWaterEnabled, setAutoDrsEnabled, pickAtPixel, pickAtNormalizedUv,
     spawnInstance: dynamicPool.spawnInstance, despawnInstance: dynamicPool.despawnInstance, updateInstanceTransform: dynamicPool.updateInstanceTransform, updateInstanceAnimRow: dynamicPool.updateInstanceAnimRow, clearDynamicInstances: dynamicPool.clearAll, getDynamicPoolStats: dynamicPool.getStats,

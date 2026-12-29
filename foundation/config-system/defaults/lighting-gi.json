@@ -1,23 +1,25 @@
 {
-  "$schemaVersion": "1.3.0",
+  "$schemaVersion": "1.4.0",
   "domain": "lighting-gi",
-  "desc": "FTEngine 动态全局光（高/中/低三档漫射 GI 标准：low=SH16 / medium=SH16+ColorMapMip / high=SH16+ColorMapMip+1Bounce + DDGI / SSRC / SSGI备用）与 GTAO 参数",
+  "desc": "FTEngine 动态全局光（四档漫射 GI 标准：low=SH16 / medium=SH16+ColorMapMip / high=SH16+ColorMapMip+1Bounce / ultra_micro_lumen=近场1Bounce+远场屏外DDGI + GIVolume + GTAO BentNormal + SpecularAA）",
   "diffuseGiTier": {
     "value": "low",
     "type": "enum",
-    "options": ["low", "medium", "high"],
-    "desc": "三档漫射 GI 标准预设：low=纯SH16(0开销), medium=SH16+ColorMapMip全局低频色带, high=SH16+ColorMapMip+1次漫射弹射"
+    "options": ["low", "medium", "high", "ultra_micro_lumen"],
+    "desc": "四档漫射 GI 标准预设：low=纯SH16(0开销), medium=SH16+ColorMapMip全局低频色带, high=SH16+ColorMapMip+1次漫射弹射, ultra_micro_lumen=微Lumen近场1Bounce+屏外远场DDGI轻融合"
   },
   "defaultMode": {
     "value": "sh16",
     "type": "enum",
-    "options": ["sh16", "color_mipmap_global", "color_mipmap", "clipmap_ddgi", "ssrc", "ssgi"],
-    "desc": "引擎默认 GI 模式（sh16=低端基线；color_mipmap_global=中端全局Mip；color_mipmap=高端1次弹射；ssgi=备用/实验留档）"
+    "options": ["sh16", "color_mipmap_global", "color_mipmap", "micro_lumen", "clipmap_ddgi", "ssrc", "ssgi"],
+    "desc": "引擎默认 GI 模式（sh16=低端基线；color_mipmap_global=中端全局Mip；color_mipmap=高端1次弹射；micro_lumen=超高端微Lumen轻融合；ssgi=备用/实验留档）"
   },
   "colorMipmap": {
     "enabled": { "value": false, "type": "boolean", "desc": "ColorMipmap 1-Bounce 漫射反弹试验一键 A/B 开关（默认 false 保持纯 SH16 基线）" },
     "autoHalfRes4k": { "value": true, "type": "boolean", "desc": "2K/4K (>=1440p) 下自动启用 0.5× 半分辨漫射反弹计算与双线性合成降耗" },
-    "emaAlpha": { "value": 0.08, "type": "number", "min": 0.01, "max": 1.0, "step": 0.01, "desc": "时域 EMA 平滑系数（仅在可选第 2 弹射启用时生效）" },
+    "emissiveMaxIntensity": { "value": 2.4, "type": "number", "min": 0.5, "max": 6.0, "step": 0.1, "desc": "Color Pyramid Mip 0 保色改良 Soft-Reinhard 渐近上界 maxIntensity (c * (maxIntensity / (L + 1.0)))" },
+    "edgeFallbackMix": { "value": 0.85, "type": "number", "min": 0.0, "max": 1.0, "step": 0.05, "desc": "1-Bounce 3-Tap 落出视口边缘或遇深度断崖时平滑回退至 EMA 全局方向环境色带的混合权重" },
+    "emaAlpha": { "value": 0.08, "type": "number", "min": 0.01, "max": 1.0, "step": 0.01, "desc": "时域 EMA 平滑系数（驱动全局环境色带与 1-Bounce 屏边回退记忆）" },
     "gain": { "value": 0.22, "type": "number", "min": 0.0, "max": 0.35, "step": 0.01, "desc": "1 次屏幕空间法线 3-tap 锥采环境漫射反弹增益（默认甜点 0.22，硬上限 0.35 严格收敛不发白）" },
     "secondBounceGain": { "value": 0.0, "type": "number", "min": 0.0, "max": 0.18, "step": 0.01, "desc": "【可选备用】第 2 次全局低频 EMA 漫射弹射增益（默认 0 关闭，仅跑简洁 1 次反弹）" },
     "maxBounceLum": { "value": 1.8, "type": "number", "min": 0.25, "max": 4.0, "step": 0.1, "desc": "单帧反弹亮度钳制上限（防萤火虫闪烁）" },
@@ -33,6 +35,11 @@
     "cascade0Spacing": { "value": 2.0, "type": "number", "min": 1.0, "max": 6.0, "step": 0.5, "desc": "近景级联 0 探针间距 (m)" },
     "cascade1Spacing": { "value": 6.0, "type": "number", "min": 3.0, "max": 16.0, "step": 1.0, "desc": "中景级联 1 探针间距 (m)" },
     "cascade2Spacing": { "value": 18.0, "type": "number", "min": 8.0, "max": 48.0, "step": 2.0, "desc": "远景级联 2 探针间距 (m)" }
+  },
+  "microLumen": {
+    "nearDistanceMeters": { "value": 32.0, "type": "number", "min": 6.0, "max": 120.0, "step": 1.0, "desc": "微 Lumen 近场 1-Bounce ColorMip 主导距离 (m)" },
+    "farBlendSpanMeters": { "value": 24.0, "type": "number", "min": 4.0, "max": 80.0, "step": 1.0, "desc": "近场 ColorMip 向远场/屏外零条带 Clipmap DDGI 过渡的羽化跨度 (m)" },
+    "ddgiFallbackWeight": { "value": 0.92, "type": "number", "min": 0.0, "max": 1.5, "step": 0.05, "desc": "屏幕外/背面/远场未命中处回退至 Clipmap DDGI 的反弹强度权重" }
   },
   "ssrc": {
     "intensity": { "value": 0.36, "type": "number", "min": 0.0, "max": 1.5, "step": 0.02, "desc": "4 级屏幕空间辐射级联反弹强度" },
@@ -50,6 +57,13 @@
   },
   "gtao": {
     "aoRadiusMeters": { "value": 1.15, "type": "number", "min": 0.25, "max": 4.0, "step": 0.05, "desc": "半分辨率 Horizon GTAO 采样半径 (m)" },
-    "contactShadowMaxDist": { "value": 0.55, "type": "number", "min": 0.1, "max": 2.0, "step": 0.05, "desc": "4-Step 屏幕空间接触阴影最大步进距离 (m)" }
+    "contactShadowMaxDist": { "value": 0.55, "type": "number", "min": 0.1, "max": 2.0, "step": 0.05, "desc": "4-Step 屏幕空间接触阴影最大步进距离 (m)" },
+    "bentNormalEnabled": { "value": true, "type": "boolean", "desc": "启用 GTAO 零显存增量输出 Bent Normal (rgb=bentNormal*0.5+0.5, a=ao) 驱动 SH16 球谐漫射" },
+    "bentNormalStrength": { "value": 1.0, "type": "number", "min": 0.0, "max": 1.0, "step": 0.05, "desc": "GTAO Bent Normal 替代几何法线采样 SH16 的混合强度" }
+  },
+  "specularAa": {
+    "enabled": { "value": true, "type": "boolean", "desc": "启用主 FT_PBR 屏幕空间几何法线方差 Specular AA 源头抗高频高光闪烁" },
+    "strength": { "value": 1.0, "type": "number", "min": 0.0, "max": 2.0, "step": 0.05, "desc": "屏幕法线方差抬升有效粗糙度缩放强度" },
+    "maxVariance": { "value": 0.18, "type": "number", "min": 0.02, "max": 0.45, "step": 0.01, "desc": "Specular AA 粗糙度方差抬升上限 clamp(var, 0.0, 0.18)" }
   }
 }

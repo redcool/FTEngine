@@ -1,9 +1,21 @@
-// index.js — FTEngine L0 foundation/dynamic-gi 独立动态全局光子系统统一出口（决策 #134 共享 6 级 Color Pyramid + ColorMipmap v2 双弹射/伪SSR + Clipmap DDGI 1px Gutter + SSGI v2 降噪）。
+// index.js — FTEngine L0 foundation/dynamic-gi 独立动态全局光子系统统一出口（决策 #141 四档漫射 GI + GIVolume + Soft-Reinhard ColorPyramid + DDGI + 微 Lumen）。
+
+export {
+  FT_GI_VOLUME_SH16_PRESETS,
+  FT_GI_VOLUME_IBL_PRESETS,
+  DEFAULT_GI_GLOBAL_BASELINE,
+  createGiVolumeEvalResult,
+  computeGiVolumeBoxWeight,
+  evaluateGiVolumesAtPoint,
+  evaluateSh16VolumeIrradianceCpu,
+  evaluateGiVolumesFromEcsWorld,
+} from './FtGiVolumeSystem.js';
 
 export {
   COLOR_PYRAMID_MIP_COUNT,
   WGSL_COLOR_PYRAMID_MIP0_KARIS_COMPUTE,
   WGSL_COLOR_PYRAMID_DOWNSAMPLE_COMPUTE,
+  softReinhardHuePreserveCpu,
   buildCpuColorPyramid6,
   createWebGpuColorPyramidPass,
 } from './WebGpuColorPyramidPass.js';
@@ -48,10 +60,17 @@ export {
   WGSL_COLOR_MIPMAP_DOWNSAMPLE_COMPUTE,
   WGSL_COLOR_MIPMAP_GI_SAMPLE_HELPER,
   WGSL_COLOR_MIPMAP_COMPOSITE_COMPUTE,
+  WGSL_COLOR_MIPMAP_HALFRES_UPSAMPLE_COMPUTE,
   GLSL300_COLOR_MIPMAP_GI_HELPER,
   createColorMipmapGiTemporalSolver,
   createWebGpuColorMipmapGiPass,
 } from './ColorMipmapDynamicGi.js';
+
+export {
+  WGSL_MICRO_LUMEN_COMPOSITE_COMPUTE,
+  evaluateMicroLumenFusionCpu,
+  createWebGpuMicroLumenPass,
+} from './MicroLumenCompositePass.js';
 
 export {
   DYNAMIC_GI_MODES,

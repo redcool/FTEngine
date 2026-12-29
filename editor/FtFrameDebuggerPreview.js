@@ -1,4 +1,4 @@
-// FtFrameDebuggerPreview.js — Frame Debugger 帧缓存实时预览画布、Pass 目标 RT 元数据与材质 ID 色卡辅助（FTEngine v1.0.7.0 · <=120L）。
+// FtFrameDebuggerPreview.js — Frame Debugger 帧缓存实时预览画布、Pass 目标 RT 元数据与材质 ID 色卡辅助（FTEngine v1.0.7.0 · <=125L）。
 // 零 Three.js 依赖、兼容 Node 无头单测；供 FtFrameDebuggerPanel 组合使用。
 
 export const PASS_FRAMEBUFFER_DESCRIPTORS = Object.freeze({
@@ -7,7 +7,7 @@ export const PASS_FRAMEBUFFER_DESCRIPTORS = Object.freeze({
   l4_csm_shadow: { rtName: '_MainLightShadowmapTexture (depth32float × 3 Cascade)', defaultChannel: 'ss_shadow' },
   l4_csm_min_mip: { rtName: '_MainLightShadowMinMipTexture (rg32float Mip 金字塔)', defaultChannel: 'ss_shadow' },
   l5_tile_depth_lights: { rtName: '_CameraDepthTexture (r32float 合流深度) + 8×8 Tile 光列表', defaultChannel: 'normals' },
-  l5_ss_gtao_contact: { rtName: '_ScreenSpaceOcclusionTexture (rgba8unorm · R=GTAO G=接触影)', defaultChannel: 'contact_shadow' },
+  l5_ss_gtao_contact: { rtName: '_ScreenSpaceOcclusionTexture (rgba8unorm · RGB=BentNormal A=AO)', defaultChannel: 'contact_shadow' },
   l5_ss_shadow_mask: { rtName: '_ScreenSpaceShadowmapTexture (rgba8unorm · PCSS+接触影)', defaultChannel: 'ss_shadow' },
   l5_tile_pbr_resolve: { rtName: '_CameraColorAttachmentA (rgba16float Linear HDR · PBR着色)', defaultChannel: 'lit' },
   l5_far_impostor: { rtName: '_CameraColorAttachmentA (含四轨混合着色与八面体 Impostor)', defaultChannel: 'lit' },

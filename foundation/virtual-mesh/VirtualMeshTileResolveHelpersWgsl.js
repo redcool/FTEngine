@@ -1,4 +1,4 @@
-// VirtualMeshTileResolveHelpersWgsl.js — Tile 延迟着色器独立 WGSL 辅助库（抽离内联 CSM Fallback + PBR1 5 模式全能着色 + 粗糙金属多散射能量补偿 + 可配环境色默认表，L0 foundation/virtual-mesh · <=215L）。
+// VirtualMeshTileResolveHelpersWgsl.js — Tile 延迟着色器独立 WGSL 辅助库（抽离内联 CSM Fallback + PBR1 5 模式全能着色 + BentNormal 驱动 SH16 + 可热配 Specular AA，L0 · <=280L）。
 // 零 Three.js / 零 DOM 依赖；严格对齐 WebGL2 FtPbrPbr1Snippets.js（Standard / GGX Aniso / CharlieD 含动态光 / ThinFilm / 3-Layer 4S + Fdez-Agüera 粗糙金属多散射）。
 
 /** 默认环境配色表（保持露西峡谷/废土现有暖沙色调零退化，支持雪山/夜景/室内/科幻任意场景通过 Uniform 动态换色）。 */
@@ -13,7 +13,7 @@ export const DEFAULT_VM_ENV_COLORS = Object.freeze({
   fogColor: [0.46, 0.36, 0.28],
 });
 
-/** 将环境配色补丁写入 Resolve Uniform 尾段（offsetF32 = 120，占 8 × vec4<f32> = 128B，总长 608B）。 */
+/** 将环境配色补丁写入 Resolve Uniform 尾段（offsetF32 = 120，占 8 × vec4<f32> = 128B）。 */
 export function writeVmEnvColorsToUniform(f32, cfg = {}, offsetF32 = 120) {
   const pick = (k) => (Array.isArray(cfg?.[k]) && cfg[k].length >= 3 ? cfg[k] : DEFAULT_VM_ENV_COLORS[k]);
   const keys = ['skyZenith', 'skyHorizon', 'groundAlbedo', 'reflGround', 'reflSky', 'horizonGlow', 'dustColor', 'fogColor'];
@@ -25,6 +25,49 @@ export function writeVmEnvColorsToUniform(f32, cfg = {}, offsetF32 = 120) {
     f32[o + 2] = Number(c[2]) || 0;
     f32[o + 3] = 1.0;
   }
+}
+
+/** 创建 VM Tile Resolve 的 Specular AA 与 GIVolume 球谐/IBL 状态桥接器（精简主渲染器行数）。 */
+export function createVmGiVolumeAndSpecAaBridge({ resolveF32, curEnvColors, defaultSh9, configRegistry }) {
+  const initAa = configRegistry?.getDomain?.('lighting-gi')?.specularAa;
+  const state = {
+    specAaEnabled: initAa?.enabled ?? true,
+    specAaStr: Number(initAa?.strength ?? 1.0),
+    specAaMaxVar: Number(initAa?.maxVariance ?? 0.18),
+    skyVis: 1.0, iblInt: 1.0, iblRoughBias: 0.0, active: false,
+  };
+  const unsub = configRegistry?.onChange ? configRegistry.onChange(({ domain, values }) => {
+    if (domain !== 'lighting-gi' || !values?.specularAa) return;
+    if (values.specularAa.enabled !== undefined) state.specAaEnabled = Boolean(values.specularAa.enabled);
+    if (Number.isFinite(Number(values.specularAa.strength))) state.specAaStr = Math.max(0, Math.min(2.0, Number(values.specularAa.strength)));
+    if (Number.isFinite(Number(values.specularAa.maxVariance))) state.specAaMaxVar = Math.max(0.02, Math.min(0.45, Number(values.specularAa.maxVariance)));
+  }) : () => {};
+  return {
+    state,
+    setSpecularAaParams({ enabled: en, strength: st, maxVariance: mv } = {}) {
+      if (en !== undefined) state.specAaEnabled = Boolean(en);
+      if (Number.isFinite(Number(st))) state.specAaStr = Math.max(0, Math.min(2.0, Number(st)));
+      if (Number.isFinite(Number(mv))) state.specAaMaxVar = Math.max(0.02, Math.min(0.45, Number(mv)));
+      return { enabled: state.specAaEnabled, strength: state.specAaStr, maxVariance: state.specAaMaxVar };
+    },
+    setShCoeffs9(f32) {
+      if (f32 && f32.length >= 36) { resolveF32.set(f32.subarray(0, 36), 84); resolveF32.fill(0, 152, 180); state.active = false; }
+    },
+    applyGiVolumeEval(ev) {
+      if (!ev) {
+        resolveF32.set(defaultSh9, 84); resolveF32.fill(0, 152, 180); state.active = false;
+        writeVmEnvColorsToUniform(resolveF32, curEnvColors, 120); return;
+      }
+      if (ev.sh9Vec4?.length >= 36) resolveF32.set(ev.sh9Vec4.subarray(0, 36), 84);
+      if (ev.sh16Band3Vec4?.length >= 28) resolveF32.set(ev.sh16Band3Vec4.subarray(0, 28), 152);
+      state.skyVis = ev.skyVisibility ?? 1.0; state.iblInt = ev.iblIntensity ?? 1.0;
+      state.iblRoughBias = ev.iblRoughnessBias ?? 0.0; state.active = true;
+      if (ev.reflSky && ev.reflGround && ev.horizonGlow) {
+        writeVmEnvColorsToUniform(resolveF32, { ...curEnvColors, reflSky: Array.from(ev.reflSky), reflGround: Array.from(ev.reflGround), horizonGlow: Array.from(ev.horizonGlow) }, 120);
+      }
+    },
+    dispose: unsub,
+  };
 }
 
 /** 返回内联 CSM / PCSS 回退采样片段（屏幕阴影图关闭时合入主 Tile Resolve 着色器，经主着色器全量原生 WGSL 编译校验）。 */
@@ -111,8 +154,30 @@ fn evalFtPbrShadow(wp : vec3<f32>, n : vec3<f32>, viewDist : f32, fragXy : vec2<
 `;
 }
 
-/** 对齐 PBR1 全 5 材质模型（Standard / GGX Aniso / CharlieD+可见度 / ThinFilm / 3-Layer 4S）+ 粗糙金属多散射补偿 + 通用工具函数。 */
+/** 对齐 PBR1 全 5 材质模型 + GTAO BentNormal 驱动 16 阶球谐 SH16 + 可热配 Specular AA + 粗糙金属多散射补偿 + 通用工具函数。 */
 export const WGSL_VM_TILE_PBR1_HELPERS = /* wgsl */ `
+fn ftDecodeTileGtaoBentNormal(aoSample : vec4<f32>, geomN : vec3<f32>, bentStrength : f32) -> vec3<f32> {
+  let rawBn = aoSample.rgb * 2.0 - vec3<f32>(1.0);
+  let lenSq = dot(rawBn, rawBn);
+  if (bentStrength <= 0.001 || lenSq < 0.05) { return geomN; }
+  return normalize(mix(geomN, rawBn * inverseSqrt(lenSq), clamp(bentStrength, 0.0, 1.0)));
+}
+fn ftEvalTileSpecularAaRoughness(rough : f32, normVar : f32, aaStrength : f32, maxVariance : f32) -> f32 {
+  let capV = select(0.18, clamp(maxVariance, 0.02, 0.45), maxVariance > 0.005);
+  let v = clamp(max(normVar, 0.0) * max(aaStrength, 0.0), 0.0, capV);
+  return sqrt(clamp(rough * rough + v, 0.03 * 0.03, 0.98 * 0.98));
+}
+fn ftEvalTileSh16Irradiance(n : vec3<f32>, sh0_8 : array<vec4<f32>, 9>, sh9_15 : array<vec4<f32>, 7>) -> vec3<f32> {
+  let xx = n.x * n.x; let yy = n.y * n.y; let zz = n.z * n.z;
+  var irr = sh0_8[0].rgb * 0.282095 + sh0_8[1].rgb * (0.488603 * n.y) + sh0_8[2].rgb * (0.488603 * n.z) + sh0_8[3].rgb * (0.488603 * n.x);
+  irr += sh0_8[4].rgb * (1.092548 * n.x * n.y) + sh0_8[5].rgb * (1.092548 * n.y * n.z) + sh0_8[6].rgb * (0.315392 * (3.0 * zz - 1.0));
+  irr += sh0_8[7].rgb * (1.092548 * n.x * n.z) + sh0_8[8].rgb * (0.546274 * (xx - yy));
+  irr += sh9_15[0].rgb * (0.590044 * (3.0 * xx - zz) * n.z) + sh9_15[1].rgb * (2.890611 * n.x * n.z * n.y);
+  irr += sh9_15[2].rgb * (0.457046 * n.z * (4.0 * yy - xx - zz)) + sh9_15[3].rgb * (0.373176 * n.y * (2.0 * yy - 3.0 * xx - 3.0 * zz));
+  irr += sh9_15[4].rgb * (0.457046 * n.x * (4.0 * yy - xx - zz)) + sh9_15[5].rgb * (1.445306 * (xx - zz) * n.y);
+  irr += sh9_15[6].rgb * (0.590044 * (xx - 3.0 * zz) * n.x);
+  return max(irr, vec3<f32>(0.015, 0.018, 0.024));
+}
 fn vmDecodeTanOct16(packed : u32) -> vec4<f32> {
   let ox = (f32(packed & 127u) / 127.0) * 2.0 - 1.0;
   let oy = (f32((packed >> 7u) & 127u) / 127.0) * 2.0 - 1.0;

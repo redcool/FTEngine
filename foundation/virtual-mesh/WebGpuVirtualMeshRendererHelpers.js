@@ -1,4 +1,4 @@
-// WebGpuVirtualMeshRendererHelpers.js — WebGpuVirtualMeshRenderer 的设备/缓冲/管线初始化、Uniform 打包、回读计数解析与统计快照纯辅助子模块（<=400L）。
+// WebGpuVirtualMeshRendererHelpers.js — WebGpuVirtualMeshRenderer 的设备/缓冲/管线初始化、Uniform 打包、回读计数解析与统计快照纯辅助子模块（<=420L）。
 // 独立于管线生命周期，便于单测与保持主渲染器文件严格 <=450L。
 
 import { extractFrustumPlanes6Into } from './VirtualMeshDagSelector.js';
@@ -31,7 +31,7 @@ export function createVmGpuBuffers({
     cullUniformGpu: device.createBuffer({ size: 304, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
     camUniformAGpu: device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
     camUniformBGpu: device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
-    resolveUniformGpu: device.createBuffer({ size: 608, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
+    resolveUniformGpu: device.createBuffer({ size: 720, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
   };
 }
 
@@ -201,6 +201,8 @@ export function writeVmResolveUniforms({
   effVp, csmMats, csm, rtW, rtH, curViewMode, csmEnabled, curShadowFilter,
   camPos3, curFog, curSunDir, curSunInt, sunColor, curPcfRad, curTimeSec,
   ssShadowEnabled, curPcssSoftness, curPcssMaxPen, camFwdScratch, orthoFlag,
+  bentNormalStrength = 1.0, specularAaStrength = 1.0, specularAaMaxVar = 0.18,
+  giVolumeSkyVis = 1.0, giVolumeIblInt = 1.0, giVolumeIblRoughBias = 0.0, giVolumeActive = false,
 }) {
   const penScales = computeCsmPenumbraScales(csm.lastHalfExtents, csm.shadowMapSize, curPcssSoftness, csm.lastZSpans);
   const biases = computeAdaptiveCsmBiases(csm.lastHalfExtents, csm.shadowMapSize, csm.lastZSpans);
@@ -242,6 +244,13 @@ export function writeVmResolveUniforms({
   resolveF32[127] = camFwdScratch[1];
   resolveF32[131] = camFwdScratch[2];
   resolveF32[135] = orthoFlag ? 1.0 : 0.0;
+  resolveF32[155] = bentNormalStrength;
+  resolveF32[159] = specularAaStrength;
+  resolveF32[163] = giVolumeSkyVis;
+  resolveF32[167] = giVolumeIblInt;
+  resolveF32[171] = giVolumeIblRoughBias;
+  resolveF32[175] = specularAaMaxVar;
+  resolveF32[179] = giVolumeActive ? 1.0 : 0.0;
   device.queue.writeBuffer(resolveUniformGpu, 0, resolveBuf);
 }
 
@@ -325,6 +334,8 @@ export function buildVmRendererStats(s) {
       compressedFormat: s.pbrTexArrays.compressed ? s.pbrTexArrays.format : null,
     },
     gtaoEnabled: s.gtaoPass.isEnabled,
+    bentNormalEnabled: Boolean(s.gtaoPass.isBentNormalEnabled),
+    specularAaEnabled: s.specularAaEnabled !== false,
     alphaTestEnabled: s.useAlphaTestVis,
     skinClipFrames: s.skinning.clipFrameCount,
     dynamicLightCount: s.tileLightCuller.activeLightCount,

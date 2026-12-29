@@ -167,9 +167,12 @@ test('D134-01 [P0]: 共享 6 级 Karis/Kawase Color Pyramid 单帧去重 + Color
   const hdrSrc = { id: 'hdrSrc' }, depthV = { id: 'depth' }, hdrDst = { id: 'hdrDst' };
   const enc = mock.createEncoder();
   assert.equal(cmPass.encode(enc, { width: 640, height: 360, vp16: idMat, invVp16: idMat, hdrSrcView: hdrSrc, mergedDepthView: depthV, hdrDstView: hdrDst, frameTag: 77 }), true);
-  assert.equal(cmPass.getStats().downPassExecCount, 0, '默认 secondBounceGain=0 时必须直接跳过 EMA 下采样 Pass');
+  assert.equal(cmPass.getStats().downPassExecCount, 1, '默认 edgeFallbackMix=0.85 时应更新 4×2 EMA 屏边回退色带');
   assert.equal(ssgiPass.encode(enc, { width: 640, height: 360, vp16: idMat, prevVp16: idMat, invVp16: idMat, hdrSrcView: hdrSrc, mergedDepthView: depthV, hdrDstView: hdrDst, frameTag: 77 }), true);
   assert.equal(sharedPyr.getStats().buildCount, 1, '同帧同源共享 Color Pyramid 必须只构建 1 次');
+  cmPass.setEdgeFallbackMix(0);
+  cmPass.encode(enc, { width: 640, height: 360, vp16: idMat, invVp16: idMat, hdrSrcView: hdrSrc, mergedDepthView: depthV, hdrDstView: hdrDst, frameTag: 78 });
+  assert.equal(cmPass.getStats().downPassExecCount, 1, '当 secondBounceGain=0 且 edgeFallbackMix=0 时跳过 EMA 下采样 Pass');
   cmPass.dispose(); ssgiPass.dispose(); sharedPyr.dispose();
 });
 

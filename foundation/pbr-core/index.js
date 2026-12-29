@@ -11,6 +11,7 @@ export {
 
 export {
   FT_PBR_CONSTANTS,
+  evalFtPbrSpecularAaRoughnessCpu,
   buildFtPbrCoreWgsl,
   buildFtPbrCoreGlsl300,
   evalFtPbrDirectCpu,

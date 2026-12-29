@@ -359,7 +359,8 @@ test('D134QA-03: 隔离无头 Chromium 真实 WebGPU 实拍 3 张 GI 高清对�
     assert.equal(stCm.colorMipmap?.secondBounceGain, 0);
     assert.equal(stCm.colorMipmap?.pseudoSsrEnabled, false);
     assert.equal(stCm.colorMipmap?.pseudoSsrIntensity, 0);
-    assert.equal(stCm.colorMipmap?.downPassExecCount, 0);
+    assert.equal(stCm.colorMipmap?.edgeFallbackMix, 0.85);
+    assert.ok((stCm.colorMipmap?.downPassExecCount || 0) >= 1);
     assert.ok((stCm.colorPyramid?.mipCount || 0) >= 5);
     const onShotBuf = await captureShot('02b_colormip_1bounce_on.png');
     const abDiff = computeViewportRgbDiff(decodePngRgbUnfiltered(offShotBuf), decodePngRgbUnfiltered(onShotBuf));

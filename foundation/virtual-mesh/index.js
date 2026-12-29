@@ -252,6 +252,11 @@ export {
 } from './WebGpuVirtualMeshSkinning.js';
 
 export {
+  WGSL_GTAO_BENT_NORMAL_DECODE_HELPER,
+  GLSL300_GTAO_BENT_NORMAL_DECODE_HELPER,
+  evaluateHorizonGtaoBentNormalCpu,
+  packGtaoBentNormalRgba8Cpu,
+  unpackGtaoBentNormalRgba8Cpu,
   WGSL_VM_SS_GTAO_CONTACT_COMPUTE,
   WGSL_VM_SS_GTAO_BLUR_COMPUTE,
   createWebGpuScreenSpaceGtaoPass,

@@ -1,4 +1,4 @@
-// WebGpuScreenSpaceShadowPass.js — 独立可开关「屏幕空间合流阴影图」RenderGraph 零件（CSM/优化PCSS + AO接触阴影单趟合流 + 深度保边双边滤波，<=415L）。
+// WebGpuScreenSpaceShadowPass.js — 独立可开关「屏幕空间合流阴影图」RenderGraph 零件（CSM/优化PCSS + AO接触阴影单趟合流 + 深度保边双边滤波，<=420L）。
 // 单趟从合流深度反推坐标采样 CSM 并与 GTAO 接触阴影 min() 合流，输出 rgba8unorm 屏幕阴影图，独立 ss_shadow 计时桶，下游按屏幕坐标 1 次读取。
 
 import { WGSL_VM_PCSS_SHADOW_HELPER } from './WebGpuCsmMinMipPass.js';
@@ -209,13 +209,22 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
     }
   }
 
-  // 单趟合流 AO 屏幕接触阴影（免二次 Blit Pass！关闭 GTAO 时 ssAoContactTex 为 1×1 白纹理，g=1.0 零干扰）
+  // 单趟合流 GTAO + Bent Normal 方向性接触微阴影（关闭 GTAO 时 ssAoContactTex 为 [128,128,128,255] 中性纹理，a=1.0 零干扰）
   if (uS.flags.y != 0u) {
     let aoDims = textureDimensions(ssAoContactTex);
     let aoX = min((u32(fc.x) * aoDims.x) / max(uS.dimsAndMode.z, 1u), max(aoDims.x, 1u) - 1u);
     let aoY = min((u32(fc.y) * aoDims.y) / max(uS.dimsAndMode.w, 1u), max(aoDims.y, 1u) - 1u);
-    let contact = textureLoad(ssAoContactTex, vec2<i32>(i32(aoX), i32(aoY)), 0).g;
-    shLit = min(shLit, contact);
+    let aoSample = textureLoad(ssAoContactTex, vec2<i32>(i32(aoX), i32(aoY)), 0);
+    let aoVal = clamp(aoSample.a, 0.0, 1.0);
+    if (aoVal < 0.995) {
+      let rawBn = aoSample.rgb * 2.0 - vec3<f32>(1.0);
+      let bnLenSq = dot(rawBn, rawBn);
+      let bn = select(N, rawBn * inverseSqrt(max(bnLenSq, 1e-4)), bnLenSq >= 0.05);
+      let sunDirN = normalize(uS.sunDirAndMaxPen.xyz);
+      let coneVis = clamp((dot(bn, sunDirN) + aoVal) / max(0.35, 1.0 + aoVal), 0.38, 1.0);
+      let contact = mix(1.0, min(coneVis, clamp(0.38 + 0.62 * aoVal, 0.38, 1.0)), clamp((1.0 - aoVal) * 1.35, 0.0, 1.0));
+      shLit = min(shLit, contact);
+    }
   }
 
   textureStore(rawShadowOutTex, vec2<i32>(i32(gid.x), i32(gid.y)), vec4<f32>(clamp(shLit, 0.0, 1.0), cascNorm, clamp(penNorm, 0.0, 1.0), clamp(dC, 0.0, 1.0)));

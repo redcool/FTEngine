@@ -1,5 +1,5 @@
-// ColorMipmapGiShaders.js — 决策 #134/#137 ColorMipmap 漫射 GI 着色器核（支持 medium 全局色带 & high 1-Bounce 锥采 + 4K 半分辨合成 · L0 · <=410L）。
-// 严守 0 Storage Buffer、零 DOM/Three 依赖；默认仅跑 1 次确定性法线锥环境漫射反弹（2-Bounce 与伪 SSR 辅助函数留档兼容、默认 0 开销早退）。
+// ColorMipmapGiShaders.js — 决策 #134/#137/#141 ColorMipmap 漫射 GI 着色器核（支持 medium 全局色带 & high 1-Bounce 锥采 + 屏边/断崖 EMA 回退 + GTAO .a/BentNormal + 4K 半分辨 · L0 · <=420L）。
+// 严守 0 Storage Buffer、零 DOM/Three 依赖；3-Tap 落出视口边缘或遇深度断崖时按 (1 - hitConfidence) * edgeFallbackMix 平滑回退至 EMA 全局环境色带。
 
 export const WGSL_COLOR_MIPMAP_DOWNSAMPLE_COMPUTE = /* wgsl */ `
 struct ColorMipGiUniforms {
@@ -20,7 +20,9 @@ fn main(@builtin(local_invocation_id) lid : vec3<u32>, @builtin(local_invocation
   let maxLum = max(0.25, uMipGi.dimsAndParams.w);
   let uv = (vec2<f32>(f32(lid.x), f32(lid.y)) + vec2<f32>(0.5)) / vec2<f32>(8.0, 8.0);
   let px = clamp(vec2<i32>(uv * vec2<f32>(wF, hF)), vec2<i32>(0), vec2<i32>(i32(wF) - 1, i32(hF) - 1));
-  shBandRgb[lidx] = min(max(textureLoad(prevColorTex, px, 0).rgb, vec3<f32>(0.0)), vec3<f32>(maxLum));
+  let raw = max(textureLoad(prevColorTex, px, 0).rgb, vec3<f32>(0.0));
+  let L = max(dot(raw, vec3<f32>(0.2126, 0.7152, 0.0722)), 1e-4);
+  shBandRgb[lidx] = raw * (maxLum / (L + 1.0));
   workgroupBarrier();
 
   if (lidx < 5u) {
@@ -42,23 +44,29 @@ fn main(@builtin(local_invocation_id) lid : vec3<u32>, @builtin(local_invocation
 `;
 
 export const WGSL_COLOR_MIPMAP_GI_SAMPLE_HELPER = /* wgsl */ `
+fn ftEvalColorMipmapGlobalBandDir(
+  worldNormal : vec3<f32>, topCol : vec3<f32>, bottomCol : vec3<f32>, leftCol : vec3<f32>, rightCol : vec3<f32>, centerCol : vec3<f32>
+) -> vec3<f32> {
+  let n = normalize(worldNormal);
+  return mix(bottomCol, topCol, clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) * 0.45
+    + mix(leftCol, rightCol, clamp(n.x * 0.5 + 0.5, 0.0, 1.0)) * 0.30 + centerCol * 0.25;
+}
+
 fn ftEvalColorMipmapDiffuseGi(
   worldNormal : vec3<f32>, gtao : f32,
   topCol : vec3<f32>, bottomCol : vec3<f32>, leftCol : vec3<f32>, rightCol : vec3<f32>, centerCol : vec3<f32>,
   gain : f32, maxBounceLum : f32
 ) -> vec3<f32> {
-  let n = normalize(worldNormal);
-  let directional = mix(bottomCol, topCol, clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) * 0.45
-    + mix(leftCol, rightCol, clamp(n.x * 0.5 + 0.5, 0.0, 1.0)) * 0.30 + centerCol * 0.25;
+  let directional = ftEvalColorMipmapGlobalBandDir(worldNormal, topCol, bottomCol, leftCol, rightCol, centerCol);
   return min(directional * clamp(gain, 0.0, 0.35) * mix(0.28, 1.0, clamp(gtao, 0.0, 1.0)), vec3<f32>(max(0.25, maxBounceLum)));
 }
 
-/** 简洁 1-Bounce 屏幕空间法线 3-Tap 锥采（Mip 2.5 / 3.5 / 4.5 + 剔天空 + 深度防自照/防断崖 + 边缘柔淡，0 噪点 0 拖影）。 */
-fn ftSampleColorPyramid1BounceCone(
+/** 1-Bounce 屏幕空间法线 3-Tap 锥采（返回 rgb=命中局部反弹色, a=hitConfidence [0..1] 供屏边/断崖回退与微 Lumen 轻融合共享！）。 */
+fn ftSampleColorPyramid1BounceConeWithHit(
   colorPyramidTex : texture_2d<f32>, pyrSamp : sampler, mergedDepthTex : texture_2d<f32>,
   vpMat : mat4x4<f32>, worldPos : vec3<f32>, worldNormal : vec3<f32>, camPos : vec3<f32>,
   centerUv : vec2<f32>, centerRz : f32, maxBounceLum : f32
-) -> vec3<f32> {
+) -> vec4<f32> {
   let n = normalize(worldNormal);
   let upRef = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs(n.y) < 0.92);
   let tAxis = normalize(cross(upRef, n));
@@ -67,16 +75,11 @@ fn ftSampleColorPyramid1BounceCone(
   let dimsI = vec2<i32>(textureDimensions(mergedDepthTex));
   let dimsF = vec2<f32>(max(1.0, f32(dimsI.x)), max(1.0, f32(dimsI.y)));
   let lumCap = vec3<f32>(max(0.25, maxBounceLum));
-  let dirs = array<vec3<f32>, 3>(
-    normalize(n * 0.84 + bAxis * 0.54),
-    normalize(n * 0.80 - tAxis * 0.47 - bAxis * 0.37),
-    normalize(n * 0.76 + tAxis * 0.50 - bAxis * 0.41)
-  );
+  let dirs = array<vec3<f32>, 3>(normalize(n * 0.84 + bAxis * 0.54), normalize(n * 0.80 - tAxis * 0.47 - bAxis * 0.37), normalize(n * 0.76 + tAxis * 0.50 - bAxis * 0.41));
   let dists = array<f32, 3>(stepBase * 0.85, stepBase * 2.15, stepBase * 4.30);
   let mips = array<f32, 3>(2.5, 3.5, 4.5);
   let baseWs = array<f32, 3>(0.42, 0.34, 0.24);
-  var accCol = vec3<f32>(0.0);
-  var accW : f32 = 0.0;
+  var accCol = vec3<f32>(0.0); var accW : f32 = 0.0;
   for (var k : u32 = 0u; k < 3u; k = k + 1u) {
     let clip = vpMat * vec4<f32>(worldPos + dirs[k] * dists[k], 1.0);
     if (clip.w <= 0.05) { continue; }
@@ -98,7 +101,17 @@ fn ftSampleColorPyramid1BounceCone(
     accCol += sampleCol * w;
     accW += w;
   }
-  return accCol * (smoothstep(0.0, 0.25, accW) / max(accW, 1e-4));
+  let hitConfidence = clamp(smoothstep(0.02, 0.72, accW), 0.0, 1.0);
+  let coneCol = accCol * (smoothstep(0.0, 0.25, accW) / max(accW, 1e-4));
+  return vec4<f32>(coneCol, hitConfidence);
+}
+
+fn ftSampleColorPyramid1BounceCone(
+  colorPyramidTex : texture_2d<f32>, pyrSamp : sampler, mergedDepthTex : texture_2d<f32>,
+  vpMat : mat4x4<f32>, worldPos : vec3<f32>, worldNormal : vec3<f32>, camPos : vec3<f32>,
+  centerUv : vec2<f32>, centerRz : f32, maxBounceLum : f32
+) -> vec3<f32> {
+  return ftSampleColorPyramid1BounceConeWithHit(colorPyramidTex, pyrSamp, mergedDepthTex, vpMat, worldPos, worldNormal, camPos, centerUv, centerRz, maxBounceLum).rgb;
 }
 
 fn ftEvalColorMipmapDiffuseGiV2(
@@ -106,7 +119,6 @@ fn ftEvalColorMipmapDiffuseGiV2(
   topCol : vec3<f32>, bottomCol : vec3<f32>, leftCol : vec3<f32>, rightCol : vec3<f32>, centerCol : vec3<f32>,
   firstBounceGain : f32, secondBounceGain : f32, maxBounceLum : f32
 ) -> vec3<f32> {
-  let n = normalize(worldNormal);
   let g1 = clamp(firstBounceGain, 0.0, 0.35);
   let g2 = clamp(secondBounceGain, 0.0, 0.18);
   let energyScale = min(1.0, 0.35 / max(1e-5, g1 + g2 * 0.5));
@@ -114,8 +126,7 @@ fn ftEvalColorMipmapDiffuseGiV2(
   let bounce1 = max(localPyramidMip34Col, vec3<f32>(0.0)) * g1;
   var bounce2 = vec3<f32>(0.0);
   if (g2 > 0.0005) {
-    let globalBand = mix(bottomCol, topCol, clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) * 0.45
-      + mix(leftCol, rightCol, clamp(n.x * 0.5 + 0.5, 0.0, 1.0)) * 0.30 + centerCol * 0.25;
+    let globalBand = ftEvalColorMipmapGlobalBandDir(worldNormal, topCol, bottomCol, leftCol, rightCol, centerCol);
     bounce2 = max(globalBand + bounce1 * 0.5, vec3<f32>(0.0)) * g2;
   }
   return min((bounce1 + bounce2) * (energyScale * aoFactor), vec3<f32>(max(0.25, maxBounceLum)));
@@ -174,7 +185,7 @@ vec3 ftEvalColorMipmapDiffuseGi(
   return min(directional * clamp(gain, 0.0, 0.35) * mix(0.28, 1.0, clamp(gtao, 0.0, 1.0)), vec3(max(0.25, maxBounceLum)));
 }
 
-vec3 ftSampleColorPyramid1BounceCone(
+vec4 ftSampleColorPyramid1BounceConeWithHit(
   sampler2D colorPyramidTex, sampler2D mergedDepthTex, mat4 vpMat,
   vec3 worldPos, vec3 worldNormal, vec3 camPos, vec2 centerUv, float centerRz, float maxBounceLum
 ) {
@@ -184,15 +195,11 @@ vec3 ftSampleColorPyramid1BounceCone(
   vec3 bAxis = cross(n, tAxis);
   float stepBase = clamp(length(camPos - worldPos) * 0.048, 0.55, 7.5);
   vec3 lumCap = vec3(max(0.25, maxBounceLum));
-  vec3 dirs[3];
-  dirs[0] = normalize(n * 0.84 + bAxis * 0.54);
-  dirs[1] = normalize(n * 0.80 - tAxis * 0.47 - bAxis * 0.37);
-  dirs[2] = normalize(n * 0.76 + tAxis * 0.50 - bAxis * 0.41);
+  vec3 dirs[3]; dirs[0] = normalize(n * 0.84 + bAxis * 0.54); dirs[1] = normalize(n * 0.80 - tAxis * 0.47 - bAxis * 0.37); dirs[2] = normalize(n * 0.76 + tAxis * 0.50 - bAxis * 0.41);
   float dists[3]; dists[0] = stepBase * 0.85; dists[1] = stepBase * 2.15; dists[2] = stepBase * 4.30;
   float mips[3]; mips[0] = 2.5; mips[1] = 3.5; mips[2] = 4.5;
   float baseWs[3]; baseWs[0] = 0.42; baseWs[1] = 0.34; baseWs[2] = 0.24;
-  vec3 accCol = vec3(0.0);
-  float accW = 0.0;
+  vec3 accCol = vec3(0.0); float accW = 0.0;
   for (int k = 0; k < 3; k++) {
     vec4 clip = vpMat * vec4(worldPos + dirs[k] * dists[k], 1.0);
     if (clip.w <= 0.05) { continue; }
@@ -212,7 +219,14 @@ vec3 ftSampleColorPyramid1BounceCone(
     accCol += min(max(textureLod(colorPyramidTex, tapUv, mips[k]).rgb, vec3(0.0)), lumCap) * w;
     accW += w;
   }
-  return accCol * (smoothstep(0.0, 0.25, accW) / max(accW, 1e-4));
+  return vec4(accCol * (smoothstep(0.0, 0.25, accW) / max(accW, 1e-4)), clamp(smoothstep(0.02, 0.72, accW), 0.0, 1.0));
+}
+
+vec3 ftSampleColorPyramid1BounceCone(
+  sampler2D colorPyramidTex, sampler2D mergedDepthTex, mat4 vpMat,
+  vec3 worldPos, vec3 worldNormal, vec3 camPos, vec2 centerUv, float centerRz, float maxBounceLum
+) {
+  return ftSampleColorPyramid1BounceConeWithHit(colorPyramidTex, mergedDepthTex, vpMat, worldPos, worldNormal, camPos, centerUv, centerRz, maxBounceLum).rgb;
 }
 
 vec3 ftEvalColorMipmapDiffuseGiV2(
@@ -279,7 +293,8 @@ struct ColorMipCompUniforms {
   viewProj      : mat4x4<f32>,
   dimsAndParams : vec4<f32>, // x=width, y=height, z=firstGain, w=maxBounceLum
   camAndBounce2 : vec4<f32>, // xyz=camPos, w=secondBounceGain
-  ssrAndAoParams: vec4<f32>, // x=aoModulation, y=ssrIntensity, z=ssrMaxRoughness, w=defaultRoughness
+  ssrAndAoParams: vec4<f32>, // x=aoModulation, y=ssrIntensity, z=ssrMaxRoughness, w=modeCode
+  extraGiParams : vec4<f32>, // x=edgeFallbackMix, y=bentNormalStrength, z=0, w=0
 };
 
 @group(0) @binding(0) var<uniform> uComp : ColorMipCompUniforms;
@@ -305,7 +320,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   let hI = i32(uComp.dimsAndParams.y);
   if (i32(gid.x) >= wI || i32(gid.y) >= hI) { return; }
   let px = vec2<i32>(i32(gid.x), i32(gid.y));
-  let modeCode = uComp.ssrAndAoParams.w; // <0: globalOnly(中档无3-tap), abs>1.5: 半分辨仅输出反弹增量
+  let modeCode = uComp.ssrAndAoParams.w;
   let isGlobalOnly = modeCode < 0.0;
   let isIrrOnly = abs(modeCode) > 1.5;
   let fullDimsI = vec2<i32>(textureDimensions(mergedDepthTex));
@@ -341,29 +356,29 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
 
   let aoDim = vec2<i32>(textureDimensions(ssAoTex));
   let aoPx = clamp(vec2<i32>(uv * vec2<f32>(f32(aoDim.x), f32(aoDim.y))), vec2<i32>(0), aoDim - vec2<i32>(1));
-  let gtao = clamp(textureLoad(ssAoTex, aoPx, 0).r, 0.0, 1.0);
+  let aoSample = textureLoad(ssAoTex, aoPx, 0);
+  let gtao = clamp(aoSample.a, 0.0, 1.0);
+  let rawBn = aoSample.rgb * 2.0 - vec3<f32>(1.0);
+  let bnLenSq = dot(rawBn, rawBn);
+  let giDir = select(n, normalize(mix(n, rawBn * inverseSqrt(max(bnLenSq, 1e-4)), clamp(uComp.extraGiParams.y, 0.0, 1.0))), bnLenSq >= 0.05 && uComp.extraGiParams.y > 0.001);
 
   var diffGi = vec3<f32>(0.0);
+  let bTop = textureLoad(bandsTex, vec2<i32>(0, 0), 0).rgb; let bBot = textureLoad(bandsTex, vec2<i32>(1, 0), 0).rgb;
+  let bLft = textureLoad(bandsTex, vec2<i32>(2, 0), 0).rgb; let bRgt = textureLoad(bandsTex, vec2<i32>(3, 0), 0).rgb;
+  let bCtr = textureLoad(bandsTex, vec2<i32>(0, 1), 0).rgb;
   if (isGlobalOnly) {
-    let bTop = textureLoad(bandsTex, vec2<i32>(0, 0), 0).rgb; let bBot = textureLoad(bandsTex, vec2<i32>(1, 0), 0).rgb;
-    let bLft = textureLoad(bandsTex, vec2<i32>(2, 0), 0).rgb; let bRgt = textureLoad(bandsTex, vec2<i32>(3, 0), 0).rgb;
-    let bCtr = textureLoad(bandsTex, vec2<i32>(0, 1), 0).rgb;
     let aoFactor = mix(1.0 - clamp(uComp.ssrAndAoParams.x, 0.0, 1.0), 1.0, gtao);
-    diffGi = ftEvalColorMipmapDiffuseGi(n, 1.0, bTop, bBot, bLft, bRgt, bCtr, g1, uComp.dimsAndParams.w) * aoFactor;
+    diffGi = ftEvalColorMipmapDiffuseGi(giDir, 1.0, bTop, bBot, bLft, bRgt, bCtr, g1, uComp.dimsAndParams.w) * aoFactor;
   } else {
-    let coneCol = ftSampleColorPyramid1BounceCone(
+    let coneRes = ftSampleColorPyramid1BounceConeWithHit(
       colorPyramidTex, pyrSamp, mergedDepthTex, uComp.viewProj,
-      wpC, n, uComp.camAndBounce2.xyz, uv, dC, uComp.dimsAndParams.w
+      wpC, giDir, uComp.camAndBounce2.xyz, uv, dC, uComp.dimsAndParams.w
     );
-    var bTop = vec3<f32>(0.0); var bBot = vec3<f32>(0.0);
-    var bLft = vec3<f32>(0.0); var bRgt = vec3<f32>(0.0); var bCtr = vec3<f32>(0.0);
-    if (g2 > 0.0005) {
-      bTop = textureLoad(bandsTex, vec2<i32>(0, 0), 0).rgb; bBot = textureLoad(bandsTex, vec2<i32>(1, 0), 0).rgb;
-      bLft = textureLoad(bandsTex, vec2<i32>(2, 0), 0).rgb; bRgt = textureLoad(bandsTex, vec2<i32>(3, 0), 0).rgb;
-      bCtr = textureLoad(bandsTex, vec2<i32>(0, 1), 0).rgb;
-    }
+    let edgeMix = clamp(uComp.extraGiParams.x, 0.0, 1.0);
+    let globalBand = ftEvalColorMipmapGlobalBandDir(giDir, bTop, bBot, bLft, bRgt, bCtr);
+    let coneWithFallback = mix(coneRes.rgb, globalBand, (1.0 - coneRes.a) * edgeMix);
     diffGi = ftEvalColorMipmapDiffuseGiV2(
-      n, gtao, uComp.ssrAndAoParams.x, coneCol, bTop, bBot, bLft, bRgt, bCtr, g1, g2, uComp.dimsAndParams.w
+      giDir, gtao, uComp.ssrAndAoParams.x, coneWithFallback, bTop, bBot, bLft, bRgt, bCtr, g1, g2, uComp.dimsAndParams.w
     );
   }
   var specGi = vec3<f32>(0.0);

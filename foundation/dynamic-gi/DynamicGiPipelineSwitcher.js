@@ -1,9 +1,9 @@
-// DynamicGiPipelineSwitcher.js — 独立零耦合动态 GI 策略热切换器（正式固化高/中/低三档漫射 GI 标准 + 共享 6 级 Color Pyramid，L0 · <=380L）。
-// 正式固化人类拍板的三档漫射 GI 标准：
-//   - low    (低端) : sh16               (纯 SH16/9 基础全局光，0 额外 Pass，0 显存占用)
-//   - medium (中端) : color_mipmap_global (SH16 + ColorMapMip 极轻量全局低频环境色带，跳过 3-Tap 步进与 6 级金字塔重算)
-//   - high   (高端) : color_mipmap        (SH16 + ColorMapMip + 1 次漫射弹射 3-Tap 法线锥反弹，默认 gain=0.22)
-// 同时兼容扩展档：clipmap_ddgi (1px 八面体 Gutter) / ssrc (4 级辐射级联) / ssgi (备用实验留档)。
+// DynamicGiPipelineSwitcher.js — 独立零耦合动态 GI 策略热切换器（四档漫射 GI 标准：low / medium / high / ultra_micro_lumen + 共享 Soft-Reinhard 6 级 Color Pyramid，L0 · <=410L）。
+// 正式固化人类拍板的四档漫射 GI 标准：
+//   - low               (低端)   : sh16               (纯 SH16/9 基础全局光，0 额外 Pass，0 显存占用)
+//   - medium            (中端)   : color_mipmap_global (SH16 + ColorMapMip 极轻量全局低频环境色带，跳过 3-Tap 与 6 级金字塔重算)
+//   - high              (高端)   : color_mipmap        (SH16 + ColorMapMip + 1 次漫射弹射 3-Tap 法线锥反弹 + 屏边 EMA 回退)
+//   - ultra_micro_lumen (超高端) : micro_lumen         (近场 1-Bounce ColorMip + 屏外/远场零条带 Clipmap DDGI 轻融合，0 Surface Cache！)
 
 import { getDefaultFtConfigRegistry } from '../config-system/index.js';
 import { createWebGpuColorPyramidPass } from './WebGpuColorPyramidPass.js';
@@ -15,11 +15,15 @@ import {
 import { createWebGpuSsgiPostPass } from './WebGpuSsgiPostPass.js';
 import { createWebGpuRadianceCascadesPass } from './WebGpuRadianceCascadesPass.js';
 import { createWebGpuColorMipmapGiPass } from './ColorMipmapDynamicGi.js';
+import { WGSL_MICRO_LUMEN_COMPOSITE_COMPUTE, createWebGpuMicroLumenPass } from './MicroLumenCompositePass.js';
+
+export { WGSL_MICRO_LUMEN_COMPOSITE_COMPUTE };
 
 export const DYNAMIC_GI_MODES = Object.freeze({
   SH16: 'sh16',
   COLOR_MIPMAP_GLOBAL: 'color_mipmap_global',
   COLOR_MIPMAP: 'color_mipmap',
+  MICRO_LUMEN: 'micro_lumen',
   CLIPMAP_DDGI: 'clipmap_ddgi',
   SSRC: 'ssrc',
   SSGI: 'ssgi',
@@ -29,18 +33,21 @@ export const DIFFUSE_GI_QUALITY_TIERS = Object.freeze({
   LOW: 'low',
   MEDIUM: 'medium',
   HIGH: 'high',
+  ULTRA_MICRO_LUMEN: 'ultra_micro_lumen',
 });
 
 export const DIFFUSE_GI_TIER_SPECS = Object.freeze({
   low: Object.freeze({ tier: 'low', mode: 'sh16', label: '低档 · 纯 SH16（0 额外开销）' }),
   medium: Object.freeze({ tier: 'medium', mode: 'color_mipmap_global', label: '中档 · SH16 + ColorMapMip（全局低频色带）' }),
   high: Object.freeze({ tier: 'high', mode: 'color_mipmap', label: '高档 · SH16 + ColorMapMip + 1次漫射弹射' }),
+  ultra_micro_lumen: Object.freeze({ tier: 'ultra_micro_lumen', mode: 'micro_lumen', label: '微Lumen · 近场1-Bounce + 屏外/远场DDGI轻融合' }),
 });
 
 export const DYNAMIC_GI_MODE_OPTIONS = Object.freeze([
   Object.freeze({ value: 'sh16', label: '【低档】SH16/9 基础全局光（默认 · 0 额外开销）' }),
   Object.freeze({ value: 'color_mipmap_global', label: '【中档】SH16 + ColorMapMip（极轻量全局低频环境色带）' }),
-  Object.freeze({ value: 'color_mipmap', label: '【高档】SH16 + ColorMapMip + 1-Bounce（1次漫射反弹）' }),
+  Object.freeze({ value: 'color_mipmap', label: '【高档】SH16 + ColorMapMip + 1-Bounce（1次漫射反弹+屏边回退）' }),
+  Object.freeze({ value: 'micro_lumen', label: '【微Lumen】近场1-Bounce ColorMip + 屏外/远场零条带DDGI轻融合' }),
   Object.freeze({ value: 'clipmap_ddgi', label: 'Clipmap DDGI（1px八面体Gutter + 3级平滑过渡）' }),
   Object.freeze({ value: 'ssrc', label: 'SSRC 4级屏幕空间辐射级联（确定性零噪点）' }),
   Object.freeze({ value: 'ssgi', label: 'SSGI（备用/实验 · 留档）' }),
@@ -58,7 +65,7 @@ export function applyDiffuseGiQualityTier(targetOrTier, maybeTier = undefined) {
     if (reg?.setParam) {
       reg.setParam('lighting-gi', 'diffuseGiTier', normTier);
       reg.setParam('lighting-gi', 'defaultMode', spec.mode);
-      reg.setParam('lighting-gi', 'colorMipmap.enabled', normTier === 'high');
+      reg.setParam('lighting-gi', 'colorMipmap.enabled', normTier === 'high' || normTier === 'ultra_micro_lumen');
     }
     if (sw?.setMode) sw.setMode(spec.mode);
   }
@@ -138,14 +145,14 @@ export function createWebGpuDynamicGiSwitcher({
   configRegistry = getDefaultFtConfigRegistry(),
 } = {}) {
   let mode = Object.values(DYNAMIC_GI_MODES).includes(initialMode) ? initialMode : DYNAMIC_GI_MODES.SH16;
-  let sharedPyramid = null, colorMipPass = null, ssrcPass = null, ssgiPass = null;
+  let sharedPyramid = null, colorMipPass = null, microLumenPass = null, ssrcPass = null, ssgiPass = null;
   let ddgiSys = null, ddgiCompPipe = null, ddgiCompUni = null;
   const ddgiBgCache = [];
   const uDdgiF32 = new Float32Array(36);
   let overlaySeq = 0, isSyncingTier = false, disposed = false;
 
   const ensureSharedPyramid = () => {
-    if (!sharedPyramid && device) sharedPyramid = createWebGpuColorPyramidPass({ device });
+    if (!sharedPyramid && device) sharedPyramid = createWebGpuColorPyramidPass({ device, configRegistry });
     return sharedPyramid;
   };
 
@@ -153,6 +160,7 @@ export function createWebGpuDynamicGiSwitcher({
     if (m === DYNAMIC_GI_MODES.SH16) return DIFFUSE_GI_QUALITY_TIERS.LOW;
     if (m === DYNAMIC_GI_MODES.COLOR_MIPMAP_GLOBAL) return DIFFUSE_GI_QUALITY_TIERS.MEDIUM;
     if (m === DYNAMIC_GI_MODES.COLOR_MIPMAP) return DIFFUSE_GI_QUALITY_TIERS.HIGH;
+    if (m === DYNAMIC_GI_MODES.MICRO_LUMEN) return DIFFUSE_GI_QUALITY_TIERS.ULTRA_MICRO_LUMEN;
     return null;
   };
 
@@ -175,8 +183,8 @@ export function createWebGpuDynamicGiSwitcher({
   });
 
   function ensureDdgiComp() {
-    if (ddgiSys || !device) return;
-    ddgiSys = createWebGpuClipmapDdgiSystem({ device, enabled: true, configRegistry });
+    if (ddgiCompPipe || !device) return;
+    if (!ddgiSys) ddgiSys = createWebGpuClipmapDdgiSystem({ device, enabled: true, configRegistry });
     ddgiCompPipe = device.createComputePipeline({
       layout: 'auto',
       compute: { module: device.createShaderModule({ code: WGSL_DDGI_POST_COMPOSITE_COMPUTE }), entryPoint: 'main' },
@@ -220,6 +228,15 @@ export function createWebGpuDynamicGiSwitcher({
         width: f.width, height: f.height, vp16: f.vp16, prevVp16: f.prevVp16, invVp16: f.invVp16,
         hdrSrcView, mergedDepthView: f.mergedDepthView, hdrDstView, frameTag,
       });
+    } else if (mode === DYNAMIC_GI_MODES.MICRO_LUMEN && f.invVp16 && f.camPos3) {
+      if (!ddgiSys && device) ddgiSys = createWebGpuClipmapDdgiSystem({ device, enabled: true, configRegistry });
+      if (!microLumenPass && device) {
+        microLumenPass = createWebGpuMicroLumenPass({ device, configRegistry, colorPyramidPass: ensureSharedPyramid(), ddgiSystem: ddgiSys });
+      }
+      drew = Boolean(microLumenPass?.encode(encoder, {
+        width: f.width, height: f.height, vp16: f.vp16, invVp16: f.invVp16, camPos3: f.camPos3, sunDir3: f.sunDir3,
+        hdrSrcView, mergedDepthView: f.mergedDepthView, ssAoContactView: f.ssAoContactView, hdrDstView, frameTag,
+      }, f.tsFrame || null));
     } else if (mode === DYNAMIC_GI_MODES.CLIPMAP_DDGI && f.invVp16 && f.camPos3) {
       ensureDdgiComp();
       if (ddgiSys) {
@@ -293,7 +310,7 @@ export function createWebGpuDynamicGiSwitcher({
         try {
           configRegistry.setParam('lighting-gi', 'diffuseGiTier', norm);
           configRegistry.setParam('lighting-gi', 'defaultMode', spec.mode);
-          configRegistry.setParam('lighting-gi', 'colorMipmap.enabled', norm === 'high');
+          configRegistry.setParam('lighting-gi', 'colorMipmap.enabled', norm === 'high' || norm === 'ultra_micro_lumen');
         } finally {
           isSyncingTier = false;
         }
@@ -352,6 +369,7 @@ export function createWebGpuDynamicGiSwitcher({
       qualityTier: resolveTierFromMode(mode) || 'custom',
       colorPyramid: sharedPyramid?.getStats?.() || null,
       colorMipmap: colorMipPass?.getStats?.() || null,
+      microLumen: microLumenPass?.getStats?.() || null,
       clipmapDdgi: ddgiSys?.getStats?.() || null,
       ssgi: ssgiPass?.getStats?.() || null,
       disposed,
@@ -361,7 +379,7 @@ export function createWebGpuDynamicGiSwitcher({
       disposed = true;
       unsub();
       ddgiBgCache.length = 0;
-      colorMipPass?.dispose(); ssrcPass?.dispose(); ssgiPass?.dispose(); ddgiSys?.dispose();
+      colorMipPass?.dispose(); microLumenPass?.dispose(); ssrcPass?.dispose(); ssgiPass?.dispose(); ddgiSys?.dispose();
       ddgiCompUni?.destroy(); sharedPyramid?.dispose();
     },
   };

@@ -1,4 +1,4 @@
-// WebGpuUnifiedHybridPass.js — 四轨统一 WebGPU 混合渲染 Pass（FT-Instance GPU-Driven + FT-StaticBatch 跨材质 1-DC + FT-SingleObject，L0 foundation/virtual-mesh · <=295L）。
+// WebGpuUnifiedHybridPass.js — 四轨统一 WebGPU 混合渲染 Pass（FT-Instance GPU-Driven + FT-StaticBatch 跨材质 1-DC + FT-SingleObject，L0 foundation/virtual-mesh · <=420L）。
 // 严格落实「单一数据流多轨合靶」架构：
 //   1. Depth Prepass 写入与 FT-VM 完全一致的 32-bit Reversed-Z 深度缓冲 → 自动参与 GTAO 接触阴影、屏幕阴影图与水体深度混合；
 //   2. Opaque Shade Pass 与 FT-VM 共享同一 Linear HDR 目标、同一 ssShadowView 屏幕阴影图、同一 Single-Source FT_PBR 核心方程（来自 foundation/pbr-core/FtPbrCoreMath.js）！
@@ -137,12 +137,19 @@ fn fsShade(in : HybridVsOut) -> @location(0) vec4<f32> {
   let shadow = select(1.0, textureLoad(ssShadowTex, px, 0).r, uHyb.screenAndFlags.z > 0.5);
   let aoDim = textureDimensions(ssAoTex);
   let aoPx = vec2<i32>(clamp(px.x * i32(aoDim.x) / max(1, i32(uHyb.screenAndFlags.x)), 0, max(0, i32(aoDim.x) - 1)), clamp(px.y * i32(aoDim.y) / max(1, i32(uHyb.screenAndFlags.y)), 0, max(0, i32(aoDim.y) - 1)));
-  let ao = clamp(textureLoad(ssAoTex, aoPx, 0).r, 0.25, 1.0);
+  let aoSample = textureLoad(ssAoTex, aoPx, 0);
+  let ao = clamp(aoSample.a, 0.25, 1.0);
+  let rawBn = aoSample.rgb * 2.0 - vec3<f32>(1.0);
+  let bnLenSq = dot(rawBn, rawBn);
+  let shDir = select(n, normalize(mix(n, rawBn * inverseSqrt(max(bnLenSq, 1e-4)), f32(uHyb.tierAndStride.w == 0u))), bnLenSq >= 0.05);
   let direct = ftPbrEvalDirect(n, v, l, linAlb, rough, metal, 0u, 0.0) * (uHyb.sunColorAndTime.rgb * uHyb.sunDirAndInt.w);
-  let hemiSky = mix(vec3<f32>(0.24, 0.19, 0.15), vec3<f32>(0.42, 0.56, 0.78), n.y * 0.5 + 0.5);
+  let hemiSky = mix(vec3<f32>(0.24, 0.19, 0.15), vec3<f32>(0.42, 0.56, 0.78), shDir.y * 0.5 + 0.5);
   let amb = linAlb * (1.0 - metal * 0.65) * hemiSky * 0.42 * ao + mix(vec3<f32>(0.04), linAlb, metal) * hemiSky * (1.0 - rough * 0.65) * 0.28 * ao;
   var col = direct * shadow + amb;
-  if (u32(in.matParams.z + 0.5) % 6u == 5u) {
+  if (u32(in.matParams.z + 0.5) == 11u) {
+    let fire = 0.85 + 0.15 * sin(uHyb.sunColorAndTime.w * 4.2 + in.worldPos.y * 1.3);
+    col = col + vec3<f32>(3.6, 0.72, 0.14) * fire;
+  } else if (u32(in.matParams.z + 0.5) % 6u == 5u) {
     let pulse = 0.75 + 0.25 * sin(uHyb.sunColorAndTime.w * 3.0 + in.worldPos.y * 0.5);
     col = col + vec3<f32>(0.18, 0.82, 1.0) * 1.15 * pulse;
   }
@@ -191,7 +198,7 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
 
   const dummyStorage = device.createBuffer({ size: 64, usage: GPUBufferUsage.STORAGE });
   const dummyWhiteTex = device.createTexture({ size: [1, 1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-  device.queue.writeTexture({ texture: dummyWhiteTex }, new Uint8Array([255, 255, 255, 255]), { bytesPerRow: 4 }, [1, 1, 1]);
+  device.queue.writeTexture({ texture: dummyWhiteTex }, new Uint8Array([128, 128, 128, 255]), { bytesPerRow: 4 }, [1, 1, 1]);
   const dummyWhiteView = dummyWhiteTex.createView();
   const dummyDepthTex = device.createTexture({ size: [1, 1, 1], format: 'r32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   device.queue.writeTexture({ texture: dummyDepthTex }, new Float32Array([0.0]), { bytesPerRow: 4 }, [1, 1, 1]);

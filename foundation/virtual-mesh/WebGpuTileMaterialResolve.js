@@ -34,6 +34,7 @@ struct VmPbrResolveUniforms {
   envHorizonGlow : vec4<f32>,
   envDustColor : vec4<f32>,
   envFogColor : vec4<f32>,
+  sh16Band3 : array<vec4<f32>, 7>, // rgb=SH16 L3(Y9..Y15), [0].w=bentStr, [1].w=specAaStr, [2].w=skyVis, [3].w=iblInt, [4].w=iblRoughBias, [5].w=specAaMaxVar
 };
 struct VmClusterMeta {
   boundSphere : vec4<f32>, coneAndCutoff : vec4<f32>, lodErrors : vec4<f32>,
@@ -82,12 +83,6 @@ var<workgroup> wgTileNorm : array<vec3<f32>, 64>;
 fn rvRotQuat(v : vec3<f32>, q : vec4<f32>) -> vec3<f32> {
   let t = 2.0 * cross(q.xyz, v);
   return v + q.w * t + cross(q.xyz, t);
-}
-fn evalSh9Irradiance(n : vec3<f32>) -> vec3<f32> {
-  var irr = uRes.shCoeffs[0].rgb * 0.282095 + uRes.shCoeffs[1].rgb * (0.488603 * n.y) + uRes.shCoeffs[2].rgb * (0.488603 * n.z) + uRes.shCoeffs[3].rgb * (0.488603 * n.x);
-  irr += uRes.shCoeffs[4].rgb * (1.092548 * n.x * n.y) + uRes.shCoeffs[5].rgb * (1.092548 * n.y * n.z) + uRes.shCoeffs[6].rgb * (0.315392 * (3.0 * n.z * n.z - 1.0));
-  irr += uRes.shCoeffs[7].rgb * (1.092548 * n.x * n.z) + uRes.shCoeffs[8].rgb * (0.546274 * (n.x * n.x - n.y * n.y));
-  return max(irr, vec3<f32>(0.04, 0.045, 0.055));
 }
 ${WGSL_VM_SKINNING_HELPER}
 ${WGSL_VM_PCSS_SHADOW_HELPER}
@@ -290,7 +285,8 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
     shadow = ssS.r; cascadeVis = ssS.g * 2.0; penumbraVis = ssS.b;
   } else {
     let shRes = evalFtPbrShadow(wp, nGeom, viewDist, fragXy);
-    shadow = min(shRes.x, ssAoContact.g); cascadeVis = shRes.y;
+    let contactOcc = mix(1.0, clamp(0.38 + 0.62 * ssAoContact.a, 0.38, 1.0), 1.0 - clamp(ssAoContact.a, 0.0, 1.0));
+    shadow = min(shRes.x, contactOcc); cascadeVis = shRes.y;
   }
   let mode = uRes.resolutionAndMode.z;
 
@@ -300,7 +296,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
   let baseCol = mix(albLin * mix(vec3<f32>(1.0), tintLin * 1.38, 0.55) * vColLin, uRes.envDustColor.rgb, dustAmt);
   let rough = clamp(mat.albedoAndRough.a * mix(0.68, 1.24, texOrm.g) + dustAmt * 0.12 * mat.albedoAndRough.a, 0.03, 0.98);
   let metal = clamp(max(texOrm.b, mat.metalAndPattern.x * (0.65 + 0.35 * texOrm.r)) * (1.0 - dustAmt * 0.50), 0.0, 1.0);
-  let ao = mix(1.0, clamp(texOrm.r, 0.25, 1.0), mat.metalAndPattern.y) * ssAoContact.r;
+  let ao = mix(1.0, clamp(texOrm.r, 0.25, 1.0), mat.metalAndPattern.y) * clamp(ssAoContact.a, 0.0, 1.0);
 
   if (mode == 1u) { textureStore(hdrOutTex, coord, vec4<f32>(vmHashRgb((draw.clusterId * 2654435761u) ^ (bitcast<u32>(inst.posAndScale.x) * 73856093u) ^ (bitcast<u32>(inst.posAndScale.z) * 19349663u)) * (0.35 + 0.65 * ndl), 1.0)); return; }
   if (mode == 2u) { textureStore(hdrOutTex, coord, vec4<f32>(vmLodRgb(clu.geomRange.w & 0xffffu) * (0.35 + 0.65 * ndl), 1.0)); return; }
@@ -327,15 +323,15 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
     textureStore(hdrOutTex, coord, vec4<f32>(mix(vec3<f32>(shadow * shadow), vec3<f32>(0.10, 0.86, 0.96), clamp(penEdge * 0.75, 0.0, 0.75)), 1.0)); return;
   }
   if (mode == 15u) {
-    let cLit = clamp(ssAoContact.g, 0.0, 1.0);
+    let cLit = clamp(ssAoContact.a, 0.0, 1.0);
     textureStore(hdrOutTex, coord, vec4<f32>(mix(vec3<f32>(0.06, 0.08, 0.14), vec3<f32>(0.96, 0.95, 0.92), cLit * cLit), 1.0)); return;
   }
 
-  // FT_PBR pbr1 五模型 + Tokuyoshi Specular AA + 粗糙金属多散射补偿（太阳光与 60 盏 Tile 光共用 ftEvalPbr1DirectLight！）
+  // FT_PBR pbr1 五模型 + 可热配屏幕几何法线方差 Specular AA + 粗糙金属多散射补偿（太阳光与 60 盏 Tile 光共用 ftEvalPbr1DirectLight！）
   let dnDx = wn0 * dBaryDx.x + wn1 * dBaryDx.y + wn2 * dBaryDx.z;
   let dnDy = wn0 * dBaryDy.x + wn1 * dBaryDy.y + wn2 * dBaryDy.z;
-  let geoSpecVar = min(0.45, max(0.50 * (dot(dnDx, dnDx) + dot(dnDy, dnDy)), 0.48 * quadNormVar));
-  let roughAa = sqrt(clamp(rough * rough + geoSpecVar, 0.08 * 0.08, 0.96 * 0.96));
+  let rawSpecVar = max(0.50 * (dot(dnDx, dnDx) + dot(dnDy, dnDy)), 0.48 * quadNormVar);
+  let roughAa = ftEvalTileSpecularAaRoughness(rough, rawSpecVar, uRes.sh16Band3[1].w, uRes.sh16Band3[5].w);
   let ndv = max(dot(n, V), 0.001);
   let a = roughAa * roughAa; let a2 = a * a; let k = ((roughAa + 1.0) * (roughAa + 1.0)) * 0.125;
   var F0 = mix(vec3<f32>(0.04), baseCol, metal);
@@ -370,15 +366,19 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
     }
   }
 
-  let irr = evalSh9Irradiance(n);
+  let shDir = ftDecodeTileGtaoBentNormal(ssAoContact, n, uRes.sh16Band3[0].w);
+  let irr = ftEvalTileSh16Irradiance(shDir, uRes.shCoeffs, uRes.sh16Band3);
+  let skyVis = clamp(select(1.0, uRes.sh16Band3[2].w, uRes.sh16Band3[6].w > 0.5), 0.0, 1.0);
+  let iblInt = select(1.0, max(0.0, uRes.sh16Band3[3].w), uRes.sh16Band3[6].w > 0.5);
+  let roughIbl = clamp(roughAa + uRes.sh16Band3[4].w, 0.03, 0.98);
   let R = reflect(-V, n);
-  let skyRefl = mix(uRes.envReflGround.rgb, uRes.envReflSky.rgb, smoothstep(-0.2, 0.65, R.y));
-  let horizonGlow = uRes.envHorizonGlow.rgb * exp(-abs(R.y) * 5.5) * 0.45;
-  let sunGlint = uRes.sunColorAndBias.rgb * pow(max(dot(R, sunDir), 0.0), mix(56.0, 4.0, roughAa)) * (1.0 - roughAa * 0.78) * 1.12;
-  let envCol = skyRefl + horizonGlow + sunGlint * (0.35 + 0.65 * shadow);
-  let fEnv = mix(F0, vec3<f32>(1.0), pow(1.0 - ndv, 4.0) * (1.0 - roughAa));
+  let skyRefl = mix(uRes.envReflGround.rgb, uRes.envReflSky.rgb * mix(0.22, 1.0, skyVis), smoothstep(-0.2, 0.65, R.y));
+  let horizonGlow = uRes.envHorizonGlow.rgb * exp(-abs(R.y) * 5.5) * (0.45 * mix(0.25, 1.0, skyVis));
+  let sunGlint = uRes.sunColorAndBias.rgb * pow(max(dot(R, sunDir), 0.0), mix(56.0, 4.0, roughIbl)) * (1.0 - roughIbl * 0.78) * (1.12 * skyVis);
+  let envCol = (skyRefl + horizonGlow + sunGlint * (0.35 + 0.65 * shadow)) * iblInt;
+  let fEnv = mix(F0, vec3<f32>(1.0), pow(1.0 - ndv, 4.0) * (1.0 - roughIbl));
   let kDEnv = (vec3<f32>(1.0) - fEnv) * (1.0 - metal);
-  let envSpec = envCol * fEnv * msGain * (1.12 - roughAa * 0.68);
+  let envSpec = envCol * fEnv * msGain * (1.12 - roughIbl * 0.68);
   let ambient = (kDEnv * baseCol * irr + envSpec * 0.85) * ao;
   let emissive = mat.emissiveAndDetail.rgb * mat.metalAndPattern.z * texOrm.a;
   var color = directLight + ambient + emissive;

@@ -81,6 +81,7 @@ uniform float uDoubleSided;
 uniform vec4 uFtLocalLightsPosRadius[4];
 uniform vec4 uFtLocalLightsColorInt[4];
 uniform vec4 uFtFogColorDensity;
+uniform vec4 uFtBentNormalAndSpecAa; // xyz=bentNormal(len>0.05启用), w=specAaMode(0=默认1.0启用, <0关闭, >0显式强度)
 in vec3 vWorldPos; in vec3 vWorldNormal; in vec2 vUv; in vec3 vVertexColor;
 out vec4 fragColor;
 ${GLSL300_COMMON_IGN_SNIPPET}
@@ -138,6 +139,9 @@ void main() {
   float snowMask = clamp((N.y - 0.35) * 2.4, 0.0, 1.0) * clamp(uSnowAmount, 0.0, 1.0);
   baseAlbedo = mix(baseAlbedo, vec3(0.86, 0.90, 0.95), snowMask);
   roughness = mix(roughness, 0.62, snowMask);
+  float specAaStr = uFtBentNormalAndSpecAa.w < -0.5 ? 0.0 : (uFtBentNormalAndSpecAa.w > 0.001 ? uFtBentNormalAndSpecAa.w : 1.0);
+  vec3 dNdx = dFdx(N); vec3 dNdy = dFdy(N);
+  roughness = clamp(sqrt(roughness * roughness + clamp((dot(dNdx, dNdx) + dot(dNdy, dNdy)) * 0.5 * specAaStr, 0.0, 0.18)), 0.045, 1.0);
 
   vec3 L = normalize(uSunDir);
   vec3 H = normalize(V + L);
@@ -196,7 +200,8 @@ void main() {
   if (uFtShEnabled > 0.5) {
     if (uFtShMode >= -0.5) {
       int shModeInt = uFtShMode > 0.5 ? 1 : 0;
-      shDiffuse = evaluateFtShEnvironment(N, uFtShCoeffs, shModeInt) * max(0.0, uFtShIntensity);
+      vec3 shSampleN = dot(uFtBentNormalAndSpecAa.xyz, uFtBentNormalAndSpecAa.xyz) > 0.05 ? normalize(uFtBentNormalAndSpecAa.xyz) : N;
+      shDiffuse = evaluateFtShEnvironment(shSampleN, uFtShCoeffs, shModeInt) * max(0.0, uFtShIntensity);
     } else {
       shDiffuse = vec3(0.0);
     }

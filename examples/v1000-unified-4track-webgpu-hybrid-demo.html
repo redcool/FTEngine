@@ -111,18 +111,20 @@
     </div>
 
     <div class="sec">
-      <div class="sec-title">4. 🌐 GI 全局光（高/中/低三档漫射标准 · 默认低档 SH16 零开销）</div>
+      <div class="sec-title">4. 🌐 漫射 GI 四档 &amp; GIVolume / BentNormal / Soft-Reinhard（决策 #141）</div>
       <div class="btn-row" style="margin-bottom:5px;">
         <button id="btn-gi-tier-low" class="active">低 · 纯SH16</button>
         <button id="btn-gi-tier-med">中 · +ColorMapMip</button>
-        <button id="btn-gi-tier-high">高 · +1次漫射弹射</button>
+        <button id="btn-gi-tier-high">高 · +1次弹射</button>
+        <button id="btn-gi-tier-lumen">微Lumen · +远场DDGI</button>
       </div>
       <div class="slider-row">
         <span>GI 模式</span>
         <select id="sel-gi" style="flex:1;border-radius:6px;padding:4px 6px;font-size:11px;border:1px solid rgba(148,163,184,0.35);background:#0f172a;color:#f8fafc;">
           <option value="sh16" selected>【低档】SH16/9 基础全局光（默认 · 0 额外开销）</option>
           <option value="color_mipmap_global">【中档】SH16 + ColorMapMip（极轻量全局低频色带）</option>
-          <option value="color_mipmap">【高档】SH16 + ColorMapMip + 1-Bounce（1次漫射反弹）</option>
+          <option value="color_mipmap">【高档】SH16 + ColorMapMip + 1-Bounce（1次漫射反弹+屏边回退）</option>
+          <option value="micro_lumen">【微Lumen】近场1-Bounce + 屏外/远场零条带DDGI轻融合</option>
           <option value="clipmap_ddgi">Clipmap DDGI（1px八面体Gutter + 3级平滑）</option>
           <option value="ssrc">SSRC 4级屏幕空间辐射级联（确定性零噪点）</option>
           <option value="ssgi">SSGI（备用/实验 · 留档）</option>
@@ -131,9 +133,22 @@
       <div class="slider-row">
         <button id="btn-cm-1bounce-ab" style="width:100%;text-align:center;">ColorMipmap 1-Bounce GI：OFF (纯SH16)</button>
       </div>
+      <div class="btn-row">
+        <button id="btn-cam-darkroom">🏛 进入 GIVolume 室内暗房+火盆渗色</button>
+        <span id="st-givol" style="font-size:10.5px;color:#34d399;align-self:center;">室外天光 100%</span>
+      </div>
+      <div>
+        <label class="chk"><input type="checkbox" id="chk-givolv" checked /> GIVolume(SH16+IBL)</label>
+        <label class="chk"><input type="checkbox" id="chk-bent-normal" checked /> GTAO BentNormal→SH16</label>
+        <label class="chk"><input type="checkbox" id="chk-spec-aa" checked /> Specular AA</label>
+      </div>
       <div class="slider-row">
         <span>ColorMip 1-Bounce 强度: <b id="lbl-cm-gain">0.22</b></span>
         <input id="rng-cm-gain" type="range" min="0" max="0.35" step="0.01" value="0.22" />
+      </div>
+      <div class="slider-row">
+        <span>Soft-Reinhard 发光上界: <b id="lbl-reinhard-max">2.4</b></span>
+        <input id="rng-reinhard-max" type="range" min="0.5" max="6.0" step="0.1" value="2.4" />
       </div>
     </div>
 
@@ -160,7 +175,15 @@
       packGpuInstancesFloat32,
       createWebGpuInstanceCuller,
     } from '../foundation/ft-instance/index.js';
-    import { createWebGpuDynamicGiSwitcher, DIFFUSE_GI_QUALITY_TIERS, applyDiffuseGiQualityTier } from '../foundation/dynamic-gi/index.js';
+    import {
+      createWebGpuDynamicGiSwitcher,
+      DIFFUSE_GI_QUALITY_TIERS,
+      applyDiffuseGiQualityTier,
+      createGiVolumeEvalResult,
+      evaluateGiVolumesFromEcsWorld,
+      DEFAULT_GI_GLOBAL_BASELINE,
+    } from '../foundation/dynamic-gi/index.js';
+    import { createFtSceneGraphWorld, createFtComponentRegistry } from '../foundation/scene-graph/index.js';
     import { createFtConfigRegistry } from '../foundation/config-system/index.js';
     import { createWebGpuSimpleBloomPass, createWebGpuSimpleDofPass } from '../foundation/post-process/index.js';
     import { createFtUncappedFrameLoop, FT_LOOP_MODES, FT_THERMAL_PACING_MODES } from '../foundation/render-pipeline/index.js';
@@ -347,6 +370,7 @@
       }
 
       let frameLoop = null;
+      const configRegistry = createFtConfigRegistry();
       const vmRenderer = await createWebGpuVirtualMeshRenderer({
         canvas,
         ftvmBuffers: [towerFtvm, groundFtvm],
@@ -359,17 +383,33 @@
         enableScreenSpaceShadow: true,
         impostorDist: 180,
         fogDensity: 0.0014,
+        configRegistry,
         waterConfig: { enabled: true, waterLevel: -1.2, waveAmp: 0.22, boundsXZ: [-420, 420, -420, 420] },
         onGpuFrameDone: () => frameLoop?.notifyGpuFrameDone?.(),
       });
       if (!vmRenderer.supported) { showErr(`WebGPU 初始化失败: ${vmRenderer.reason}`); return; }
 
       const { device, hdrFormat } = vmRenderer;
-      const configRegistry = createFtConfigRegistry();
       const giSwitcher = createWebGpuDynamicGiSwitcher({ device, initialMode: 'sh16', configRegistry });
       giSwitcher.setColorMipmapGain(0.22);
       const simpleBloom = createWebGpuSimpleBloomPass({ device, configRegistry });
       const simpleDof = createWebGpuSimpleDofPass({ device, configRegistry });
+
+      // 搭建真实 ECS SoA FtGiVolume 室内暗房空间体积（第 9 内置 SoA 组件，进房自动平滑压暗天光并切换室内 SH16+IBL）
+      const gomReg = createFtComponentRegistry();
+      const giWorld = createFtSceneGraphWorld({ worldName: 'V1000_GiVolumeWorld' });
+      const darkRoomGo = giWorld.createGameObject('DarkRoom_GiVolume');
+      darkRoomGo.transform.setLocalPosition(0, 4.5, -24);
+      const giVolInst = gomReg.instantiate('FtGiVolume', {
+        center: [0, 0, 0], boundsSize: [18, 10, 18], blendDistance: 5.5, priority: 10, enabled: true,
+        sh16PresetId: 'indoor_dark_room', sh16Tint: '#dbeafe', sh16Intensity: 0.95,
+        skyVisibility: 0.14, iblCubemapId: 'ibl_indoor_dark_room', iblIntensity: 0.58, iblRoughnessBias: 0.10,
+      });
+      if (giVolInst.ok) darkRoomGo.addComponent(giVolInst.component);
+      const giVolEvalScratch = createGiVolumeEvalResult();
+      const canyonBaseline = { ...DEFAULT_GI_GLOBAL_BASELINE, sh16PresetId: 'canyon_overlook' };
+      let giVolumeEnabled = true;
+
       const btnCmAb = document.getElementById('btn-cm-1bounce-ab');
       const syncCmAbBtn = () => {
         const curM = giSwitcher.getMode();
@@ -381,9 +421,15 @@
         document.getElementById('btn-gi-tier-low')?.classList.toggle('active', curM === 'sh16');
         document.getElementById('btn-gi-tier-med')?.classList.toggle('active', curM === 'color_mipmap_global');
         document.getElementById('btn-gi-tier-high')?.classList.toggle('active', curM === 'color_mipmap');
+        document.getElementById('btn-gi-tier-lumen')?.classList.toggle('active', curM === 'micro_lumen');
       };
       document.getElementById('sel-gi').onchange = (e) => { giSwitcher.setMode(e.target.value); syncCmAbBtn(); };
-      for (const [bId, tKey] of [['btn-gi-tier-low', DIFFUSE_GI_QUALITY_TIERS.LOW], ['btn-gi-tier-med', DIFFUSE_GI_QUALITY_TIERS.MEDIUM], ['btn-gi-tier-high', DIFFUSE_GI_QUALITY_TIERS.HIGH]]) {
+      for (const [bId, tKey] of [
+        ['btn-gi-tier-low', DIFFUSE_GI_QUALITY_TIERS.LOW],
+        ['btn-gi-tier-med', DIFFUSE_GI_QUALITY_TIERS.MEDIUM],
+        ['btn-gi-tier-high', DIFFUSE_GI_QUALITY_TIERS.HIGH],
+        ['btn-gi-tier-lumen', DIFFUSE_GI_QUALITY_TIERS.ULTRA_MICRO_LUMEN],
+      ]) {
         const bEl = document.getElementById(bId);
         if (bEl) bEl.onclick = () => { applyDiffuseGiQualityTier(giSwitcher, tKey); document.getElementById('sel-gi').value = giSwitcher.getMode(); syncCmAbBtn(); };
       }
@@ -399,6 +445,24 @@
       rngCmGain.oninput = () => {
         const g = giSwitcher.setColorMipmapGain(Number(rngCmGain.value));
         document.getElementById('lbl-cm-gain').textContent = g.toFixed(2);
+      };
+      const rngReinhard = document.getElementById('rng-reinhard-max');
+      rngReinhard.oninput = () => {
+        const v = Number(rngReinhard.value);
+        configRegistry.setParam('lighting-gi', 'colorMipmap.emissiveMaxIntensity', v);
+        document.getElementById('lbl-reinhard-max').textContent = v.toFixed(1);
+      };
+      document.getElementById('chk-givolv').onchange = (e) => {
+        giVolumeEnabled = e.target.checked;
+        if (!giVolumeEnabled) vmRenderer.applyGiVolumeEval(null);
+      };
+      document.getElementById('chk-bent-normal').onchange = (e) => {
+        vmRenderer.setBentNormalEnabled(e.target.checked);
+        configRegistry.setParam('lighting-gi', 'gtao.bentNormalEnabled', e.target.checked);
+      };
+      document.getElementById('chk-spec-aa').onchange = (e) => {
+        vmRenderer.setSpecularAaParams({ enabled: e.target.checked });
+        configRegistry.setParam('lighting-gi', 'specularAa.enabled', e.target.checked);
       };
       configRegistry.onChange(({ domain, values }) => {
         if (domain === 'lighting-gi') {
@@ -425,8 +489,10 @@
         const a = rand() * Math.PI * 2;
         const r = 24 + Math.pow(rand(), 0.72) * 410;
         const sx = 0.55 + rand() * 1.45, sy = 0.7 + rand() * 2.6, sz = 0.55 + rand() * 1.45;
+        let ix = Math.cos(a) * r, iz = Math.sin(a) * r;
+        if (Math.abs(ix) < 11.5 && iz > -35.0 && iz < -13.0) iz -= 26.0;
         instItems.push({
-          x: Math.cos(a) * r, y: -0.2, z: Math.sin(a) * r,
+          x: ix, y: -0.2, z: iz,
           radius: Math.max(sx, sy, sz) * 1.5,
           yaw: rand() * Math.PI * 2, sx, sy, sz,
           r: 0.72 + rand() * 0.28, g: 0.68 + rand() * 0.28, b: 0.60 + rand() * 0.35,
@@ -454,6 +520,7 @@
         const ring = 22 + (i % 6) * 14;
         const a = (i / 320) * Math.PI * 2 * 5 + (i % 6) * 0.3;
         const bx = Math.cos(a) * ring, bz = Math.sin(a) * ring;
+        if (Math.abs(bx) < 12.5 && bz > -36.0 && bz < -12.0) continue; // 留出北侧 GIVolume 室内石殿暗房净空
         const bw = 2.6 + (i % 3) * 1.1, bh = 3.2 + (i % 5) * 1.9, bd = 2.6 + ((i + 1) % 3) * 1.1;
         const box = buildBoxMesh(bw, bh, bd, 0, bh * 0.5 - 0.2, 0);
         const id = `outpost_${i}`;
@@ -467,6 +534,21 @@
           normals: box.normals,
           uvs: box.uvs,
           indices: box.indices,
+        });
+      }
+      // 附加 GIVolume 室内石殿暗房顶盖、三面围墙与高饱和 Soft-Reinhard 熔岩发光火盆 (materialId=11)
+      const roomParts = [
+        { id: 'darkroom_roof', x: 0, y: 8.6, z: -24, box: buildBoxMesh(18, 1.0, 18), mat: 2 },
+        { id: 'darkroom_back', x: 0, y: 4.1, z: -32.6, box: buildBoxMesh(18, 8.4, 1.0), mat: 0 },
+        { id: 'darkroom_left', x: -8.6, y: 4.1, z: -24, box: buildBoxMesh(1.0, 8.4, 18), mat: 1 },
+        { id: 'darkroom_right', x: 8.6, y: 4.1, z: -24, box: buildBoxMesh(1.0, 8.4, 18), mat: 1 },
+        { id: 'darkroom_brazier', x: -3.2, y: 1.9, z: -26.5, box: buildBoxMesh(2.2, 3.8, 2.2), mat: 11 },
+      ];
+      for (const rp of roomParts) {
+        batchMerger.addStaticMesh({
+          itemId: rp.id, x: rp.x, y: rp.y, z: rp.z,
+          materialKey: `mat_${rp.mat}`, materialId: rp.mat,
+          positions: rp.box.positions, normals: rp.box.normals, uvs: rp.box.uvs, indices: rp.box.indices,
         });
       }
       batchMerger.flushAll();
@@ -546,6 +628,14 @@
       document.getElementById('cam-zenith').onclick = () => { cam.lookAt([0, 290, 6], [0, 0, 0]); };
       document.getElementById('cam-plaza').onclick = () => { cam.lookAt([22, 11, 30], [0, 4, 0]); };
       document.getElementById('cam-focus').onclick = () => { cam.focusTarget([0, 4, 0], 26); };
+      document.getElementById('btn-cam-darkroom').onclick = () => {
+        cam.lookAt([3.8, 3.6, -17.5], [-2.5, 2.2, -27.5]);
+        if (giSwitcher.getMode() === 'sh16') {
+          applyDiffuseGiQualityTier(giSwitcher, DIFFUSE_GI_QUALITY_TIERS.ULTRA_MICRO_LUMEN);
+          document.getElementById('sel-gi').value = giSwitcher.getMode();
+          syncCmAbBtn();
+        }
+      };
 
       document.getElementById('chk-vm').onchange = (e) => {
         vmVisible = e.target.checked;
@@ -643,6 +733,11 @@
           const fov = (58 * Math.PI) / 180;
           perspectiveMat4(fov, w / Math.max(1, h), 0.5, 2200, projM);
           const stCam = cam.getState();
+          if (giVolumeEnabled) {
+            const ev = evaluateGiVolumesFromEcsWorld(giWorld, stCam.position, canyonBaseline, giVolEvalScratch);
+            if (ev.activeVolumeCount > 0) vmRenderer.applyGiVolumeEval(ev);
+            else vmRenderer.applyGiVolumeEval(null);
+          }
           viewMat4FromPosFwd(stCam.position, stCam.forward, viewM);
           mulM4(projM, viewM, vpM);
           const projScale = (h * 0.5) / Math.tan(fov * 0.5);
@@ -689,6 +784,12 @@
           document.getElementById('st-fps').textContent = `${rep.fps.toFixed(1)} FPS · ${gpuMs} (${paceTag})`;
           document.getElementById('st-csm').textContent = `${Math.round((st.csmStaticCacheHitRate || 0) * 100)}% 缓存跳过`;
           document.getElementById('st-imp').textContent = `${st.impostorOctGrid}×${st.impostorOctGrid} = 64视角 · ${st.impostorCount} 激活`;
+          const stGiEl = document.getElementById('st-givol');
+          if (stGiEl) {
+            stGiEl.textContent = giVolumeEnabled && giVolEvalScratch.activeVolumeCount > 0
+              ? `暗房体积 ${Math.round(giVolEvalScratch.dominantVolumeWeight * 100)}% · 天光 ${Math.round(giVolEvalScratch.skyVisibility * 100)}%`
+              : '室外天光 100%';
+          }
         },
       });
       const syncPaceUi = () => {
@@ -720,6 +821,11 @@
         toggleColorMip1Bounce: () => { const on = giSwitcher.toggleColorMipmapOneBounce(); document.getElementById('sel-gi').value = giSwitcher.getMode(); syncCmAbBtn(); return on; },
         setPseudoSsrEnabled: (v) => giSwitcher.setPseudoSsrEnabled(v),
         setSecondBounceGain: (g) => giSwitcher.setSecondBounceGain(g),
+        enterGiVolumeDarkRoom: () => { document.getElementById('btn-cam-darkroom').click(); return cam.getState(); },
+        evaluateGiVolumeAt: (p3) => evaluateGiVolumesFromEcsWorld(giWorld, p3, canyonBaseline),
+        setBentNormalEnabled: (on) => { const f = Boolean(on); document.getElementById('chk-bent-normal').checked = f; vmRenderer.setBentNormalEnabled(f); configRegistry.setParam('lighting-gi', 'gtao.bentNormalEnabled', f); return f; },
+        setSpecularAaEnabled: (on) => { const f = Boolean(on); document.getElementById('chk-spec-aa').checked = f; vmRenderer.setSpecularAaParams({ enabled: f }); configRegistry.setParam('lighting-gi', 'specularAa.enabled', f); return f; },
+        setEmissiveMaxIntensity: (v) => { configRegistry.setParam('lighting-gi', 'colorMipmap.emissiveMaxIntensity', Number(v)); return configRegistry.getParam('lighting-gi', 'colorMipmap.emissiveMaxIntensity'); },
         getGiStats: () => giSwitcher.getStats(),
       };
       window.__FT_GI_DEBUG__ = {

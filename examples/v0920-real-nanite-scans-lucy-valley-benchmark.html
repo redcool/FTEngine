@@ -259,17 +259,24 @@
           <button id="btn-gi-tier-low" class="active">低 · 纯SH16</button>
           <button id="btn-gi-tier-med">中 · +ColorMapMip</button>
           <button id="btn-gi-tier-high">高 · +1次漫射弹射</button>
+          <button id="btn-gi-tier-lumen">微Lumen · +DDGI</button>
         </div>
         <div class="ctrl-row" style="margin-bottom:4px;">
           <label for="sel-gi">GI 模式</label>
           <select id="sel-gi">
             <option value="sh16" selected>【低档】SH16/9 基础全局光（默认 · 0 额外开销）</option>
             <option value="color_mipmap_global">【中档】SH16 + ColorMapMip（极轻量全局低频色带）</option>
-            <option value="color_mipmap">【高档】SH16 + ColorMapMip + 1-Bounce（1次漫射反弹）</option>
+            <option value="color_mipmap">【高档】SH16 + ColorMapMip + 1-Bounce（1次漫射反弹+屏边回退）</option>
+            <option value="micro_lumen">【微Lumen】近场1-Bounce + 屏外/远场零条带DDGI轻融合</option>
             <option value="clipmap_ddgi">Clipmap DDGI（1px八面体Gutter + 3级平滑）</option>
             <option value="ssrc">SSRC 4级屏幕空间辐射级联（确定性零噪点）</option>
             <option value="ssgi">SSGI（备用/实验 · 留档）</option>
           </select>
+        </div>
+        <div class="btns" style="margin:0 0 4px;">
+          <button id="btn-bent-normal" class="active">BentNormal→SH16: 开</button>
+          <button id="btn-spec-aa" class="active">SpecularAA: 开</button>
+          <button id="btn-givol-darkroom">GIVolume暗房: 关</button>
         </div>
         <div class="ctrl-row" style="margin-bottom:4px;">
           <button id="btn-cm-1bounce-ab" style="width:100%;">ColorMipmap 1-Bounce GI：OFF (纯SH16)</button>
@@ -390,7 +397,13 @@
     import * as THREE from 'three';
     import { createWebGpuVirtualMeshRenderer, computeDistanceLodAnimRow, parseFtvmAnimClipBuffer, DEFAULT_FT_PBR_MATERIALS } from '@ft/common/virtual-mesh/index.js';
     import { createWebGpuHiZPyramid } from '@ft/common/gpu-hiz/index.js';
-    import { createWebGpuDynamicGiSwitcher, DIFFUSE_GI_QUALITY_TIERS, applyDiffuseGiQualityTier } from '../foundation/dynamic-gi/index.js';
+    import {
+      createWebGpuDynamicGiSwitcher,
+      DIFFUSE_GI_QUALITY_TIERS,
+      applyDiffuseGiQualityTier,
+      evaluateGiVolumesAtPoint,
+      DEFAULT_GI_GLOBAL_BASELINE,
+    } from '../foundation/dynamic-gi/index.js';
     import { createFtConfigRegistry } from '../foundation/config-system/index.js';
     import { createWebGpuSimpleBloomPass, createWebGpuSimpleDofPass, createWebGpuSoftParticlesPass } from '../foundation/post-process/index.js';
     import { createWebGpuAtmosphericSkyLutSystem, createWebGpuAtmosphereCompositePass } from '../foundation/atmosphere/index.js';
@@ -1943,6 +1956,7 @@
       $('btn-gi-tier-low')?.classList.toggle('active', curGiMode === 'sh16');
       $('btn-gi-tier-med')?.classList.toggle('active', curGiMode === 'color_mipmap_global');
       $('btn-gi-tier-high')?.classList.toggle('active', curGiMode === 'color_mipmap');
+      $('btn-gi-tier-lumen')?.classList.toggle('active', curGiMode === 'micro_lumen');
     };
     const applyGiTierInV0920 = (tier) => {
       const spec = giSwitcher ? applyDiffuseGiQualityTier(giSwitcher, tier) : applyDiffuseGiQualityTier(configRegistry, tier);
@@ -1954,9 +1968,44 @@
       resetFpsWindow();
       return spec;
     };
-    for (const [bId, tKey] of [['btn-gi-tier-low', DIFFUSE_GI_QUALITY_TIERS.LOW], ['btn-gi-tier-med', DIFFUSE_GI_QUALITY_TIERS.MEDIUM], ['btn-gi-tier-high', DIFFUSE_GI_QUALITY_TIERS.HIGH]]) {
+    for (const [bId, tKey] of [
+      ['btn-gi-tier-low', DIFFUSE_GI_QUALITY_TIERS.LOW],
+      ['btn-gi-tier-med', DIFFUSE_GI_QUALITY_TIERS.MEDIUM],
+      ['btn-gi-tier-high', DIFFUSE_GI_QUALITY_TIERS.HIGH],
+      ['btn-gi-tier-lumen', DIFFUSE_GI_QUALITY_TIERS.ULTRA_MICRO_LUMEN],
+    ]) {
       $(bId)?.addEventListener('click', () => applyGiTierInV0920(tKey));
     }
+    let v0920BentOn = true, v0920SpecAaOn = true, v0920DarkRoomOn = false;
+    $('btn-bent-normal')?.addEventListener('click', () => {
+      v0920BentOn = !v0920BentOn;
+      $('btn-bent-normal').classList.toggle('active', v0920BentOn);
+      $('btn-bent-normal').textContent = `BentNormal→SH16: ${v0920BentOn ? '开' : '关'}`;
+      vmRenderer?.setBentNormalEnabled?.(v0920BentOn);
+      configRegistry.setParam('lighting-gi', 'gtao.bentNormalEnabled', v0920BentOn);
+    });
+    $('btn-spec-aa')?.addEventListener('click', () => {
+      v0920SpecAaOn = !v0920SpecAaOn;
+      $('btn-spec-aa').classList.toggle('active', v0920SpecAaOn);
+      $('btn-spec-aa').textContent = `SpecularAA: ${v0920SpecAaOn ? '开' : '关'}`;
+      vmRenderer?.setSpecularAaParams?.({ enabled: v0920SpecAaOn });
+      configRegistry.setParam('lighting-gi', 'specularAa.enabled', v0920SpecAaOn);
+    });
+    $('btn-givol-darkroom')?.addEventListener('click', () => {
+      v0920DarkRoomOn = !v0920DarkRoomOn;
+      $('btn-givol-darkroom').classList.toggle('active', v0920DarkRoomOn);
+      $('btn-givol-darkroom').textContent = `GIVolume暗房: ${v0920DarkRoomOn ? '开' : '关'}`;
+      if (v0920DarkRoomOn) {
+        const ev = evaluateGiVolumesAtPoint([0, 0, 0], [{
+          center: [0, 0, 0], boundsSize: [100, 100, 100], blendDistance: 5, priority: 10, enabled: true,
+          sh16PresetId: 'indoor_dark_room', sh16Tint: '#dbeafe', sh16Intensity: 0.95,
+          skyVisibility: 0.14, iblCubemapId: 'ibl_indoor_dark_room', iblIntensity: 0.58, iblRoughnessBias: 0.10,
+        }], DEFAULT_GI_GLOBAL_BASELINE);
+        vmRenderer?.applyGiVolumeEval?.(ev);
+      } else {
+        vmRenderer?.applyGiVolumeEval?.(null);
+      }
+    });
     $('sel-gi').value = curGiMode;
     syncV0920CmAbBtn();
     $('sel-gi').addEventListener('change', () => {

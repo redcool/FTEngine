@@ -162,7 +162,9 @@ fn fs_main(@builtin(front_facing) isFront: bool, @location(0) worldNormal: vec3<
   let ndl = max(dot(N, L), 0.0); let ndv = max(dot(N, V), 1e-4);
   let ndh = max(dot(N, H), 0.0); let ldh = max(dot(L, H), 0.0);
   let wet = clamp(uFtPbr.weatherAndSss.x, 0.0, 1.0);
-  let rough = mix(0.55, 0.20, wet);
+  let baseRough = mix(0.55, 0.20, wet);
+  let dNdx = dpdx(N); let dNdy = dpdy(N);
+  let rough = clamp(sqrt(baseRough * baseRough + clamp((dot(dNdx, dNdx) + dot(dNdy, dNdy)) * 0.5, 0.0, 0.18)), 0.045, 1.0);
   let metalness = clamp(uFtPbr.shAndIblControl.w, 0.0, 1.0);
   let refUp = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs(N.y) < 0.99);
   let T = normalize(cross(refUp, N)); let B = cross(N, T);
