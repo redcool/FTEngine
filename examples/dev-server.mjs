@@ -1,4 +1,4 @@
-// dev-server.mjs — FTEngine/examples 零依赖静态验证服务器（仅用于本地浏览器实机验收）。
+// dev-server.mjs — FTEngine/examples 零依赖静态验证服务器（仅用于本地浏览器实机验收 · <=370L）。
 // 支持只读挂载同级 ../SharedAssets（/shared-assets/*）与 --no-commercial 干净降级验收模式。
 
 import http from 'node:http';
@@ -131,9 +131,28 @@ const server = http.createServer(async (request, response) => {
       const nanite5120Path = path.resolve(engineRootDirectory, 'tmp/v0810-assets/rock-5120.ftvm');
       const nanite20480Path = path.resolve(engineRootDirectory, 'tmp/v0800-assets/rock-sphere-20480.ftvg');
       const chunksManifestPath = path.resolve(engineRootDirectory, 'tmp/v0810-assets/scene-chunks/chunk-manifest.json');
-      const hasNanite5120 = await fileExists(nanite5120Path);
-      const hasNanite20480 = await fileExists(nanite20480Path);
-      const hasChunksManifest = await fileExists(chunksManifestPath);
+      const hasNanite5120 = !noCommercialMode && (await fileExists(nanite5120Path));
+      const hasNanite20480 = !noCommercialMode && (await fileExists(nanite20480Path));
+      const hasChunksManifest = !noCommercialMode && (await fileExists(chunksManifestPath));
+      const srpStatueRelMap = {
+        stanford_lucy: 'tmp/external-nanite-benchmarks/ftvm/stanford_lucy.ftvm',
+        stanford_dragon: 'tmp/external-nanite-benchmarks/ftvm/stanford_dragon.ftvm',
+        stanford_buddha: 'tmp/external-nanite-benchmarks/ftvm/stanford_buddha.ftvm',
+        stanford_armadillo: 'tmp/external-nanite-benchmarks/ftvm/stanford_armadillo.ftvm',
+        ph_gothic_statue: 'tmp/external-nanite-benchmarks/ftvm/ph_gothic_statue.ftvm',
+      };
+      let hasSrpStatues = !noCommercialMode;
+      if (hasSrpStatues) {
+        for (const rel of Object.values(srpStatueRelMap)) {
+          if (!(await fileExists(path.resolve(engineRootDirectory, rel)))) {
+            hasSrpStatues = false;
+            break;
+          }
+        }
+      }
+      const srpStatueUrls = hasSrpStatues
+        ? Object.fromEntries(Object.entries(srpStatueRelMap).map(([k, rel]) => [k, `/${rel}`]))
+        : null;
       const payload = JSON.stringify({
         noCommercialMode,
         sharedAssetsAvailable: hasRigMap || hasHlodGrid || hasSoulsSlice || hasWater2Baked,
@@ -146,6 +165,8 @@ const server = http.createServer(async (request, response) => {
         hlodGridManifestPath: hasHlodGrid
           ? '/shared-assets/hlod/wasteland-grid-3x3/hlod-grid-manifest.json'
           : null,
+        srpStatuesAvailable: hasSrpStatues,
+        srpStatueUrls,
         naniteRock5120Url: hasNanite5120 ? '/tmp/v0810-assets/rock-5120.ftvm' : null,
         virtualMeshRock5120Url: hasNanite5120 ? '/tmp/v0810-assets/rock-5120.ftvm' : null,
         virtualMeshChunksManifestUrl: hasChunksManifest ? '/tmp/v0810-assets/scene-chunks/chunk-manifest.json' : null,

@@ -1,4 +1,4 @@
-// showcase-catalog.js — FTEngine v0.9.7.0 八大产品功能域与 29 个精选独立可测试模块单一真源（<=260L）。
+// showcase-catalog.js — FTEngine v0.10.6.0 八大产品功能域与 30 个精选独立可测试模块单一真源（<=260L）。
 // 全景规划逻辑：01 四大统一渲染轨(FT-VM/Instance/StaticBatch/SingleObject) → 02 材质水体毛发 → 03 光照阴影后效 → 04 地形与交互生态 → 05 动画手感 → 06 防晕相机 → 07 物理/多线程/AI → 08 编辑器与 MCP。
 
 export const SHOWCASE_ENGINE_STATS = Object.freeze([
@@ -42,6 +42,15 @@ export const SHOWCASE_DOMAINS = Object.freeze([
         summary: 'GPU 实例化全家族一站式验证：1-DC 地表高度图 Patch + 1-DC 8 类 VDM 石木 + 1-DC 4000 AnimTexture 奔跑群怪 + 1-DC 10K 3D 粒子特效 + 64m StaticBatch 哨站，全场景仅 6~12 DC。',
         paramsHint: '一键切换 标准/重压/极限规模，逐层开关 5 大实例化子系统，实测 DrawCall 与 PSO 0 重编译。',
         metrics: ['6~12 总 DC', '4000 AT 角色', '10K 3D 特效'],
+      },
+      {
+        id: 'ft-srp-batcher-statues',
+        title: 'v1.1.3 · FT-SRPBatcher 雕像逐物渲染台（5种真扫描雕像×6变体真逐物DrawCall + SRP ON/OFF实时A/B + 静止0B上传）',
+        badge: 'v1.1.3·SRP逐物',
+        href: './v1130-ft-srp-batcher-statues-demo.html',
+        summary: '对标 Unity SRP Batcher 真逐个物体渲染（绝非假 Instancing/静态合批）：240/1,000/2,000 尊异构扫描雕像（Lucy/飞龙/佛像/犰狳/哥特石雕）独立 PBR 参数与 DrawCall，按 6 个 FT_PBR 变体分桶将状态切换锁死 <=6（降幅 >99%），持久化 WebGL2 UBO 静止帧 0 B 上传、局部旋转合并脏段上传！',
+        paramsHint: '一键 A/B 切换 SRP ON (<=6 次切管线/静止 0 B) vs 传统直画 OFF、切换 240/1K/2K 规模、6 变体分桶热力色与 10% 动态局部脏上传。',
+        metrics: ['真逐物 1K~2K DC', '切管线 ≤6 (-99%)', '持久化UBO 静止0B'],
       },
       {
         id: 'ft-staticbatch-singleobject',

@@ -144,6 +144,11 @@
 
     <h2>一、全景展示门户与核心渲染架构（决策 #41~111 · 三层零拷贝 `v0.8.1.0` 基线）</h2>
     <div class="grid">
+      <a class="card" href="./v1130-ft-srp-batcher-statues-demo.html" target="_blank" style="border-color: rgba(56, 189, 248, 0.95); background: linear-gradient(135deg, rgba(14, 165, 233, 0.26), rgba(16, 185, 129, 0.14), rgba(15, 23, 42, 0.96));">
+        <div class="card-top"><span class="card-title">★ FT-SRPBatcher 雕像逐物渲染演示台（5种真扫描雕像 × 6变体真逐物 DrawCall + SRP ON/OFF 实时A/B + 静止 0 B 上传）</span><span class="ver">v1.1.3</span></div>
+        <p class="desc">对标 Unity SRP Batcher 真逐物渲染：Stanford Lucy/飞龙/佛像/犰狳 + 哥特石雕 5 类真扫描网格（--no-commercial 零 404 程序化降级），240 / 1,000 / 2,000 尊异构单物体独立 PBR 参数与真 DrawCall，按 6 个 FT_PBR 变体分桶将 pipelineSwitches 锁死 &le; 6（降幅 &gt;99%），持久化 WebGL2 UBO 静止帧 0 B 上传、局部旋转连续脏段合并上传。</p>
+        <div class="path">examples/v1130-ft-srp-batcher-statues-demo.html</div>
+      </a>
       <a class="card" href="./v1120-ftwater2-crest-fft-and-baked-demo.html" target="_blank" style="border-color: rgba(14, 165, 233, 0.94); background: linear-gradient(135deg, rgba(6, 182, 212, 0.24), rgba(15, 23, 42, 0.96));">
         <div class="card-top"><span class="card-title">★ FTWater 2.0 双轨水体（Crest 7环零缝 Clipmap + WebGPU 3级联 JONSWAP FFT ∥ Blender 64帧零发热烘焙 + 浪尖翡翠SSS）</span><span class="ver">v1.1.2</span></div>
         <p class="desc">高配轨 Crest 动态同心环 Clipmap + WebGPU Compute 3 级联 Stockham Butterfly IFFT ∥ 全设备保底轨 Blender 5.2 离线烘焙 64 帧 .ftwater.bin（FTW2 64B 零拷贝 + 1.0×+0.37×@37° 去重），统一共享迎光波峰翡翠 SSS、RGB 色散水底焦散、Beer-Lambert 光谱吸收、防前景穿帮折射与粗 SSR。</p>
