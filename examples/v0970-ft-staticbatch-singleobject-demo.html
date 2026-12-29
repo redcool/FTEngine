@@ -114,6 +114,7 @@
     import { createFlyCameraController } from '../world/camera/FlyCameraController.js';
     import { createFtUncappedFrameLoop, FT_LOOP_MODES } from '../foundation/render-pipeline/index.js';
     import { runPsoMicroDrawWarmup, createProgramRecompileGuard } from '../rendering/pipeline/PsoPrewarmRegistry.js';
+    import { createFtSrpSingleObjectBatcher } from '../rendering/pipeline/FtSrpSingleObjectBatcher.js';
     import { createFtGizmoToolbarWidget } from '../editor/FtGizmoToolbarWidget.js';
 
     const $ = (id) => document.getElementById(id);
@@ -283,10 +284,13 @@
     }
     rebuildStaticBatch();
 
-    // 3. FT-SingleObject 独立英雄实体轨（每件独一无二：独立材质、独立骨骼/机械臂动画、可随时增删显隐，绝不触发静态合批重建！）
+    // 3. FT-SingleObject SRP Batcher 独立英雄实体轨（按 Shader 变体分桶 + 256B 持久化扁平缓冲，静止 0 B 上传！）
     const singleGroup = new THREE.Group();
     singleGroup.name = 'FT_SingleObject_HeroTrack';
     scene.add(singleGroup);
+    const heroSrpBatcher = createFtSrpSingleObjectBatcher({
+      THREE, scene: singleGroup, cullDistance: 500, groupName: 'FT_SrpHeroBuckets',
+    });
 
     const heroPlaza = new THREE.Mesh(
       new THREE.CylinderGeometry(14.5, 15.2, 0.25, 48),
@@ -296,31 +300,27 @@
     heroPlaza.receiveShadow = true;
     singleGroup.add(heroPlaza);
 
+    const heroBaseGeo = new THREE.CylinderGeometry(1.15, 1.4, 0.8, 16);
+    const heroCoreGeo = new THREE.OctahedronGeometry(0.95, 1);
+    const heroRingGeo = new THREE.TorusGeometry(1.45, 0.14, 12, 32);
     const heroEntities = [];
+    const srpMat4 = new THREE.Matrix4(), srpQuat = new THREE.Quaternion(), srpEuler = new THREE.Euler(), srpPos = new THREE.Vector3(), srpScale = new THREE.Vector3(1, 1, 1);
     function spawnSingleHero(idx, x, z) {
-      const root = new THREE.Group();
-      root.position.set(x, 0.25, z);
       const hue = (idx * 0.17) % 1;
-      const bodyMat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color().setHSL(hue, 0.58, 0.48),
-        roughness: 0.28,
-        metalness: 0.72,
-      });
+      const bodyCol = new THREE.Color().setHSL(hue, 0.58, 0.48);
+      const glowCol = new THREE.Color().setHSL((hue + 0.5) % 1, 0.85, 0.62);
+      const bodyMat = new THREE.MeshStandardMaterial({ color: bodyCol, roughness: 0.28, metalness: 0.72 });
+      bodyMat.userData.ftShaderVariantKey = 'ft_pbr_standalone_zero_macro_v1';
       const glowMat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color().setHSL((hue + 0.5) % 1, 0.85, 0.62),
-        emissive: new THREE.Color().setHSL((hue + 0.5) % 1, 0.85, 0.45),
-        emissiveIntensity: 1.4,
-        roughness: 0.2,
+        color: glowCol, emissive: new THREE.Color().setHSL((hue + 0.5) % 1, 0.85, 0.45), emissiveIntensity: 1.4, roughness: 0.2,
       });
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.4, 0.8, 16), bodyMat);
-      base.position.y = 0.4; base.castShadow = true; base.receiveShadow = true;
-      const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.95, 1), glowMat);
-      core.position.y = 2.4; core.castShadow = true;
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(1.45, 0.14, 12, 32), bodyMat);
-      ring.position.y = 2.4; ring.castShadow = true;
-      root.add(base, core, ring);
-      singleGroup.add(root);
-      heroEntities.push({ root, core, ring, phase: idx * 1.1 });
+      glowMat.userData.ftShaderVariantKey = 'ft_pbr_standalone_static_cutout_v1';
+      const baseId = `hero_${idx}_base`, coreId = `hero_${idx}_core`, ringId = `hero_${idx}_ring`;
+      heroSrpBatcher.registerObject({ itemId: baseId, geometry: heroBaseGeo, material: bodyMat, x, y: 0.65, z, r: bodyCol.r, g: bodyCol.g, b: bodyCol.b, roughness: 0.28, metallic: 0.72 });
+      heroSrpBatcher.registerObject({ itemId: coreId, geometry: heroCoreGeo, material: glowMat, x, y: 2.65, z, r: glowCol.r, g: glowCol.g, b: glowCol.b, roughness: 0.2, metallic: 0.1 });
+      heroSrpBatcher.registerObject({ itemId: ringId, geometry: heroRingGeo, material: bodyMat, x, y: 2.65, z, r: bodyCol.r, g: bodyCol.g, b: bodyCol.b, roughness: 0.28, metallic: 0.72 });
+      for (const m of heroSrpBatcher.group.children.slice(-3)) { m.castShadow = true; m.receiveShadow = true; }
+      heroEntities.push({ x, z, coreId, ringId, phase: idx * 1.1 });
     }
     const heroCoords = [
       [-6.5, -10], [0, -11.5], [6.5, -10],
@@ -404,15 +404,21 @@
         flushStaticBatchBudget(1, 2.0);
         if (singleAnimOn) {
           for (const h of heroEntities) {
-            h.core.rotation.y = simT * 0.95 + h.phase;
-            h.core.position.y = 2.4 + Math.sin(simT * 2.1 + h.phase) * 0.28;
-            h.ring.rotation.x = simT * 0.7 + h.phase;
-            h.ring.rotation.z = Math.cos(simT * 0.55 + h.phase) * 0.65;
+            srpPos.set(h.x, 2.65 + Math.sin(simT * 2.1 + h.phase) * 0.28, h.z);
+            srpQuat.setFromEuler(srpEuler.set(0, simT * 0.95 + h.phase, 0));
+            srpMat4.compose(srpPos, srpQuat, srpScale);
+            heroSrpBatcher.updateObject(h.coreId, { matrix16: srpMat4.elements });
+            srpPos.set(h.x, 2.65, h.z);
+            srpQuat.setFromEuler(srpEuler.set(simT * 0.7 + h.phase, 0, Math.cos(simT * 0.55 + h.phase) * 0.65));
+            srpMat4.compose(srpPos, srpQuat, srpScale);
+            heroSrpBatcher.updateObject(h.ringId, { matrix16: srpMat4.elements });
           }
         }
         flyCam.update(dt, camera);
+        const lastSrp = heroSrpBatcher.update(camera);
         csmRig.update(camera);
         renderer.render(scene, camera);
+        window.__LAST_SRP_STATS__ = lastSrp;
       },
       onStats1s: (rep) => {
         const dc = renderer.info.render.calls;
@@ -423,7 +429,10 @@
         $('st-sb').textContent = useStaticBatch
           ? `${propSpecs.length}物→${batchedGroup.children.length}块 (${totalMergeMs.toFixed(1)}ms)`
           : `关闭 (${propSpecs.length} 独立 DC)`;
-        $('st-so').textContent = `${heroEntities.length} 英雄 · ${singleGroup.visible ? `${heroEntities.length * 3 + 1} DC` : '已隐藏'}`;
+        const srpSt = window.__LAST_SRP_STATS__ || heroSrpBatcher.getStats();
+        $('st-so').textContent = singleGroup.visible
+          ? `${heroEntities.length}英雄 · ${srpSt.pipelineSwitches}桶切 · 脏传${srpSt.dirtyUploadBytes}B`
+          : '已隐藏';
         $('st-pso').textContent = `${psoWarmup.elapsedMs.toFixed(1)}ms · ΔProg=${guard.recompileDelta}`;
       },
     });
@@ -439,6 +448,7 @@
         staticProps: propSpecs.length,
         mergedChunks: batchedGroup.children.length,
         heroCount: heroEntities.length,
+        srpStats: heroSrpBatcher.getStats(),
         deltaPrograms: recompileGuard.getStats().recompileDelta,
       }),
     };

@@ -34,6 +34,16 @@ export {
   STANDALONE_6_PSO_ARCHETYPES,
 } from './rendering/pipeline/PsoPrewarmRegistry.js';
 export {
+  FT_SRP_PER_OBJECT_PAYLOAD_BYTES,
+  FT_SRP_PER_OBJECT_PAYLOAD_FLOATS,
+  FT_SRP_DEFAULT_ALIGN_BYTES,
+  WGSL_FT_SRP_SINGLE_OBJECT_SHADER,
+  computeSrpNormalMatrix3x4Into,
+  resolveSrpShaderVariantKey,
+  createFtSrpPerObjectBuffer,
+  createFtSrpSingleObjectBatcher,
+} from './rendering/pipeline/FtSrpSingleObjectBatcher.js';
+export {
   SCENE_RENDER_TRACKS,
   resolveAutoRenderTrack,
   createSceneRenderTrackDispatcher,

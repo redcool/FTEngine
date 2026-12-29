@@ -1,13 +1,13 @@
-// SceneRenderTrackDispatcher.js — L3 统一四轨网格渲染调度器（FTEngine v1.0.0 · <=260L）。
-// FTEngine 统一入口，底层按平台能力或手动指定无缝切换 virtual_mesh / ft_instance / ft_static_batch / single_object 四轨。
+// SceneRenderTrackDispatcher.js — L3 统一四轨网格渲染调度器（FTEngine v1.0.2 · <=260L）。
+// FTEngine 统一入口，底层按平台能力或手动指定无缝切换 virtual_mesh / ft_instance / ft_static_batch / single_object (Unity SRP Batcher) 四轨。
 
 import {
   createThreeFtInstanceRenderer,
   createThreeStaticBatchRenderer,
-  extractFrustumPlanesInto,
 } from '@ft/common/ft-instance/index.js';
 import { createThreeVirtualMeshRenderer } from '@ft/common/virtual-mesh/index.js';
 import { detectGpuDrivenBackendCapabilities } from '../meshlet/GpuDrivenShadersAndTSL.js';
+import { createFtSrpSingleObjectBatcher, FT_SRP_DEFAULT_ALIGN_BYTES } from './FtSrpSingleObjectBatcher.js';
 
 export const SCENE_RENDER_TRACKS = Object.freeze({
   AUTO: 'auto',
@@ -47,12 +47,13 @@ export function resolveAutoRenderTrack({
   return { track: SCENE_RENDER_TRACKS.SINGLE_OBJECT, reason: 'auto_single_object', webgpuReady };
 }
 
-/** 创建统一四轨场景网格调度器（VirtualMesh / FT-Instance / FT-StaticBatch / SingleObject 四轨切换，4 轮 +0/+0）。 */
+/** 创建统一四轨场景网格调度器（VirtualMesh / FT-Instance / FT-StaticBatch / SingleObject SRP Batcher 四轨切换，4 轮 +0/+0）。 */
 export function createSceneRenderTrackDispatcher({
   THREE, scene, geometries = [], materials = [], singleMaterial = null,
   maxInstances = 100000, lod0Distance = 45, lod1Distance = 120, cullDistance = 420, chunkSize = 64,
   naniteBackend = null, virtualMeshBackend = null, ftvmBuffer = null, ftvgBuffer = null,
   naniteAssetUrl = null, virtualMeshAssetUrl = null, naniteErrorThresholdPx = 1.5, virtualMeshErrorThresholdPx = null,
+  device = null, gl = null, srpSlotAlignmentBytes = FT_SRP_DEFAULT_ALIGN_BYTES, onSrpUploadRange = null,
   preferredTrack = SCENE_RENDER_TRACKS.AUTO, env = globalThis,
 } = {}) {
   if (!THREE || !scene || !geometries.length || !materials.length) {
@@ -67,16 +68,12 @@ export function createSceneRenderTrackDispatcher({
   let activeTrack = SCENE_RENDER_TRACKS.FT_INSTANCE;
   let requestedTrack = (preferredTrack && typeof preferredTrack === 'object' && typeof preferredTrack.track === 'string')
     ? preferredTrack.track : preferredTrack;
-  let singleGroup = null, singleMeshes = [];
-  let staticBatchAdapter = null, ftInstanceAdapter = null, ownedNaniteAdapter = null;
+  let srpSingleBatcher = null, staticBatchAdapter = null, ftInstanceAdapter = null, ownedNaniteAdapter = null;
   let disposed = false;
-  const vpMatScratch = typeof THREE.Matrix4 === 'function' ? new THREE.Matrix4() : null;
-  const frustumScratch = new Float32Array(24);
-  const singleHiddenIds = new Set();
   const instanceData = [];
 
-  function setInstances(list) {
-    instanceData.length = 0; singleHiddenIds.clear();
+  function normalizeInstanceList(list) {
+    instanceData.length = 0;
     for (let i = 0; i < list.length; i += 1) {
       const it = list[i], m16 = it.matrix16 || null;
       instanceData.push({
@@ -84,11 +81,46 @@ export function createSceneRenderTrackDispatcher({
         y: m16 ? (Number(m16[13]) || 0) : (Number(it.y) || 0),
         z: m16 ? (Number(m16[14]) || 0) : (Number(it.z) || 0),
         scale: Number(it.scale) || 1, rotY: Number(it.rotY) || 0, radius: Number(it.radius) || 1,
-        matrix16: m16, itemId: it.itemId ?? i, geometry: it.geometry || null,
-        material: it.material || null, materialKey: it.materialKey ?? '0', materialId: it.materialId ?? 0,
+        matrix16: m16, itemId: it.itemId ?? i, geometry: it.geometry || null, geometryKey: it.geometryKey,
+        material: it.material || null, materialKey: it.materialKey ?? '0', materialBindGroupKey: it.materialBindGroupKey,
+        materialId: it.materialId ?? 0, shaderVariantKey: it.shaderVariantKey, variantIndex: it.variantIndex,
+        r: it.r ?? 1, g: it.g ?? 1, b: it.b ?? 1, a: it.a ?? 1,
+        roughness: it.roughness ?? 0.65, metallic: it.metallic ?? 0.05, castShadow: it.castShadow !== false,
+        pbrParams8: it.pbrParams8 || null, visible: it.visible !== false,
       });
     }
+  }
+
+  function ensureSrpBatcher() {
+    if (!srpSingleBatcher) {
+      srpSingleBatcher = createFtSrpSingleObjectBatcher({
+        THREE, scene, device, gl, onUploadRange: onSrpUploadRange,
+        defaultGeometry: geometries[0], defaultMaterial: singleMaterial || materials[0],
+        initialCapacity: Math.max(16, instanceData.length), slotAlignmentBytes: srpSlotAlignmentBytes,
+        cullDistance, groupName: 'FT_SingleObjectTrack',
+      });
+    }
+    return srpSingleBatcher;
+  }
+
+  function setInstances(list) {
+    normalizeInstanceList(list);
     rebuildActiveTrack();
+  }
+
+  /** 增量同步实例（SINGLE_OBJECT SRP 轨道原地做脏槽比对与位图合并上传，静止槽 0 B 上传、0 Mesh 重建）。 */
+  function syncInstances(list) {
+    if (disposed) return 0;
+    normalizeInstanceList(list);
+    const hasVm = Boolean(vmBackend || vmBuf);
+    const targetTrack = resolveAutoRenderTrack({
+      env, preferredTrack: requestedTrack, hasVirtualMeshAsset: hasVm, hasNaniteAsset: hasVm, instanceCount: instanceData.length,
+    }).track;
+    if (targetTrack === SCENE_RENDER_TRACKS.SINGLE_OBJECT && activeTrack === SCENE_RENDER_TRACKS.SINGLE_OBJECT && srpSingleBatcher) {
+      return srpSingleBatcher.syncObjects(instanceData);
+    }
+    rebuildActiveTrack();
+    return instanceData.length;
   }
 
   function applyOriginShift(dx, dy, dz) {
@@ -103,24 +135,27 @@ export function createSceneRenderTrackDispatcher({
     ownedNaniteAdapter?.applyOriginShift(sx, sy, sz);
     vmBackend?.applyOriginShift?.(sx, sy, sz);
     staticBatchAdapter?.applyOriginShift(sx, sy, sz);
-    for (let i = 0; i < singleMeshes.length; i += 1) {
-      singleMeshes[i].position.x += sx; singleMeshes[i].position.y += sy; singleMeshes[i].position.z += sz;
-    }
+    srpSingleBatcher?.applyOriginShift(sx, sy, sz);
   }
 
   function teardownTracks() {
     if (ftInstanceAdapter) { ftInstanceAdapter.dispose({ disposeGeometries: false, disposeMaterials: false }); ftInstanceAdapter = null; }
     if (ownedNaniteAdapter) { ownedNaniteAdapter.dispose({ disposeMaterial: false }); ownedNaniteAdapter = null; }
-    if (singleGroup) { singleGroup.parent?.remove(singleGroup); singleMeshes.length = 0; singleGroup = null; }
+    if (srpSingleBatcher) { srpSingleBatcher.dispose(); srpSingleBatcher = null; }
     if (staticBatchAdapter) { staticBatchAdapter.dispose(); staticBatchAdapter = null; }
     vmBackend?.setVisible?.(false);
   }
 
   function rebuildActiveTrack() {
     if (disposed) return;
-    teardownTracks();
     const hasVm = Boolean(vmBackend || vmBuf);
-    activeTrack = resolveAutoRenderTrack({ env, preferredTrack: requestedTrack, hasVirtualMeshAsset: hasVm, hasNaniteAsset: hasVm, instanceCount: instanceData.length }).track;
+    const nextTrack = resolveAutoRenderTrack({ env, preferredTrack: requestedTrack, hasVirtualMeshAsset: hasVm, hasNaniteAsset: hasVm, instanceCount: instanceData.length }).track;
+    if (nextTrack === SCENE_RENDER_TRACKS.SINGLE_OBJECT && activeTrack === SCENE_RENDER_TRACKS.SINGLE_OBJECT && srpSingleBatcher) {
+      srpSingleBatcher.setInstances(instanceData);
+      return;
+    }
+    teardownTracks();
+    activeTrack = nextTrack;
 
     if (activeTrack === SCENE_RENDER_TRACKS.FT_NANITE && hasVm) {
       if (vmBackend) { vmBackend.setVisible?.(true); vmBackend.syncInstances?.(instanceData); }
@@ -154,40 +189,13 @@ export function createSceneRenderTrackDispatcher({
       return;
     }
 
-    singleGroup = new THREE.Group();
-    singleGroup.name = 'FT_SingleObjectTrack';
-    const baseGeo = geometries[0], baseMat = singleMaterial || materials[0];
-    for (let i = 0; i < instanceData.length; i += 1) {
-      const d = instanceData[i];
-      const m = new THREE.Mesh(d.geometry || baseGeo, d.material || baseMat);
-      if (d.matrix16) {
-        if (vpMatScratch?.fromArray && typeof vpMatScratch.decompose === 'function' && m.quaternion && m.scale) {
-          vpMatScratch.fromArray(d.matrix16);
-          vpMatScratch.decompose(m.position, m.quaternion, m.scale);
-        } else {
-          m.position.set(d.matrix16[12], d.matrix16[13], d.matrix16[14]);
-          m.scale.setScalar(d.scale);
-        }
-      } else {
-        m.position.set(d.x, d.y, d.z); m.scale.setScalar(d.scale);
-        if (d.rotY && m.rotation) m.rotation.y = d.rotY;
-      }
-      m.userData = { ftLodTier: 0, ftItemId: d.itemId };
-      singleGroup.add(m); singleMeshes.push(m);
-    }
-    scene.add(singleGroup);
+    ensureSrpBatcher().setInstances(instanceData);
   }
 
   function setItemVisible(itemId, visible) {
     if (disposed) return null;
     if (activeTrack === SCENE_RENDER_TRACKS.FT_STATIC_BATCH && staticBatchAdapter) return staticBatchAdapter.setItemVisible(itemId, visible);
-    if (activeTrack === SCENE_RENDER_TRACKS.SINGLE_OBJECT) {
-      const nextVis = Boolean(visible);
-      if (nextVis) singleHiddenIds.delete(itemId); else singleHiddenIds.add(itemId);
-      for (let i = 0; i < singleMeshes.length; i += 1) {
-        if (instanceData[i]?.itemId === itemId || i === itemId) { singleMeshes[i].visible = nextVis; return { changed: true, itemId, visible: nextVis }; }
-      }
-    }
+    if (activeTrack === SCENE_RENDER_TRACKS.SINGLE_OBJECT && srpSingleBatcher) return srpSingleBatcher.setItemVisible(itemId, visible);
     return null;
   }
 
@@ -208,27 +216,7 @@ export function createSceneRenderTrackDispatcher({
       const cStat = staticBatchAdapter.update(camera, opts);
       return { track: activeTrack, totalActive: instanceData.length, visibleTotal: cStat?.visibleChunks || 0, culledCount: cStat?.culledChunks || 0, pendingChunks: cStat?.pendingChunks || 0, lodCounts: [cStat?.visibleChunks || 0, 0, 0] };
     }
-    let visCount = 0, vp16 = null;
-    if (vpMatScratch && camera?.projectionMatrix && camera?.matrixWorldInverse) {
-      camera.updateMatrixWorld?.(); vpMatScratch.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-      vp16 = vpMatScratch.elements; extractFrustumPlanesInto(vp16, frustumScratch);
-    }
-    const cx = camera?.position?.x || 0, cy = camera?.position?.y || 0, cz = camera?.position?.z || 0;
-    for (let i = 0; i < singleMeshes.length; i += 1) {
-      const m = singleMeshes[i], d = instanceData[i];
-      if (singleHiddenIds.has(d?.itemId) || singleHiddenIds.has(i)) { m.visible = false; continue; }
-      const r = (d?.radius || 1) * (d?.scale || 1);
-      const dx = m.position.x - cx, dy = m.position.y - cy, dz = m.position.z - cz;
-      let vis = (dx * dx + dy * dy + dz * dz) <= (cullDistance + r) * (cullDistance + r);
-      if (vis && vp16) {
-        for (let p = 0; p < 6; p += 1) {
-          const o = p * 4;
-          if (frustumScratch[o] * m.position.x + frustumScratch[o + 1] * m.position.y + frustumScratch[o + 2] * m.position.z + frustumScratch[o + 3] < -r) { vis = false; break; }
-        }
-      }
-      m.visible = vis; if (vis) visCount += 1;
-    }
-    return { track: activeTrack, totalActive: singleMeshes.length, visibleTotal: visCount, culledCount: Math.max(0, singleMeshes.length - visCount), lodCounts: [visCount, 0, 0] };
+    return srpSingleBatcher ? srpSingleBatcher.update(camera, opts) : null;
   }
 
   function dispose() {
@@ -238,7 +226,7 @@ export function createSceneRenderTrackDispatcher({
 
   return {
     get activeTrack() { return activeTrack; }, get requestedTrack() { return requestedTrack; }, get instanceCount() { return instanceData.length; },
-    get chunkSize() { return safeChunkSize; }, get staticBatchAdapter() { return staticBatchAdapter; },
-    setInstances, setItemVisible, applyOriginShift, setTrack, update, dispose,
+    get chunkSize() { return safeChunkSize; }, get staticBatchAdapter() { return staticBatchAdapter; }, get srpSingleBatcher() { return srpSingleBatcher; },
+    setInstances, syncInstances, setItemVisible, applyOriginShift, setTrack, update, dispose,
   };
 }

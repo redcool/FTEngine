@@ -34,6 +34,7 @@ export function createFtSceneGraphRenderBridge({
   onFrameEnd = null,
   resolveGeometry = null,
   resolveMaterial = null,
+  resolveVariantKey = null,
   skipInactive = true,
 } = {}) {
   if (!world || !world.ecs || !world.transformStore) {
@@ -64,7 +65,7 @@ export function createFtSceneGraphRenderBridge({
     while (entryPool.length <= slotIndex) {
       entryPool.push({
         entityId: -1, itemId: -1, x: 0, y: 0, z: 0, scale: 1, rotY: 0, radius: 1,
-        matrix16: new Float32Array(16), materialId: 0, materialKey: '0',
+        matrix16: new Float32Array(16), materialId: 0, materialKey: '0', shaderVariantKey: undefined, variantIndex: 0,
         r: 1, g: 1, b: 1, _hexR: 1, _hexG: 1, _hexB: 1, colorHex: '#ffffff',
         roughness: 0.65, metallic: 0.05, castShadow: true, assetUrl: null, active: true, geometry: null, material: null,
       });
@@ -126,6 +127,8 @@ export function createFtSceneGraphRenderBridge({
         slot.radius = estimateBoundingRadiusFromScale(sx, sy, sz);
         const nextMatId = Math.trunc(matIdArr[md] || 0);
         if (nextMatId !== slot.materialId) { slot.materialId = nextMatId; slot.materialKey = String(nextMatId); }
+        slot.variantIndex = nextMatId;
+        slot.shaderVariantKey = resolveVariantKey ? resolveVariantKey(slot, go) : undefined;
         const nr = colorArr[cOff]; const ng = colorArr[cOff + 1]; const nb = colorArr[cOff + 2];
         slot.r = nr; slot.g = ng; slot.b = nb;
         if (nr !== slot._hexR || ng !== slot._hexG || nb !== slot._hexB) {
@@ -226,7 +229,11 @@ export function createFtSceneGraphRenderBridge({
 
     let dispatcherUpdated = false;
     if (dispatcher && (force || dirtyFlag || hash !== lastDispatcherHash || meshSlot !== lastMeshCount)) {
-      dispatcher.setInstances(activeEntries);
+      if (lastDispatcherHash !== -1 && !force && typeof dispatcher.syncInstances === 'function') {
+        dispatcher.syncInstances(activeEntries);
+      } else {
+        dispatcher.setInstances(activeEntries);
+      }
       lastDispatcherHash = hash;
       dirtyFlag = false;
       dispatcherUpdated = true;
