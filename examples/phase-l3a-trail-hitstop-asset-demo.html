@@ -133,6 +133,7 @@
       createCameraImpulseRig,
       createHitstopController,
     } from '../world/camera/index.js';
+    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
 
     const params = new URLSearchParams(window.location.search);
     let viewMode = params.get('mode') === 'interior' ? 'interior' : 'combat';
@@ -169,6 +170,19 @@
     const baseCamTarget = new THREE.Vector3(0, 1.6, 0);
     camera.position.copy(baseCamPos);
     camera.lookAt(baseCamTarget);
+    let userCamActive = false;
+    const camBinder = bindFtShowcaseCamera({
+      domElement: canvas,
+      eye: [0, 3.8, 10.6],
+      target: [0, 1.65, 0],
+      moveSpeed: 12,
+      onApplyPose: (p) => {
+        if (!userCamActive) return;
+        baseCamPos.set(p.position[0], p.position[1], p.position[2]);
+        baseCamTarget.set(p.target[0], p.target[1], p.target[2]);
+      },
+      onUserInteract: () => { userCamActive = true; },
+    });
 
     // 1. 统一后效与室内均匀底光管线（ThreePostProcessComposer v0.3.0.0）
     const pipeline = createFtWorldRenderPipeline({
@@ -353,10 +367,14 @@
 
     btnCombat.addEventListener('click', () => {
       viewMode = 'combat';
+      userCamActive = false;
+      camBinder.lookAt([0, 3.8, 10.6], [0, 1.65, 0]);
       syncModeButtons();
     });
     btnInterior.addEventListener('click', () => {
       viewMode = 'interior';
+      userCamActive = false;
+      camBinder.lookAt([0, 2.85, 4.8], [0, 2.85, -4.6]);
       syncModeButtons();
     });
     btnHeavyHit.addEventListener('click', () => {
@@ -478,12 +496,15 @@
         projectileTrail.update(rawDt, camera.position);
         projMount.sync();
 
-        baseCamPos.set(0, 3.8, 10.6);
-        baseCamTarget.set(0, 1.65, 0);
-      } else {
+        if (!userCamActive) {
+          baseCamPos.set(0, 3.8, 10.6);
+          baseCamTarget.set(0, 1.65, 0);
+        }
+      } else if (!userCamActive) {
         baseCamPos.set(0, 2.85, 4.8);
         baseCamTarget.set(0, 2.85, -4.6);
       }
+      if (userCamActive) camBinder.update(rawDt);
 
       const imp = impulseRig.update(rawDt);
       impulseRig.applyToPose(baseCamPos, baseCamTarget, camPosOut, camTargetOut);

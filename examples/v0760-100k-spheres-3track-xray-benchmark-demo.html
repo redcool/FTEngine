@@ -149,6 +149,7 @@
     import { createGpuTimerQueryRing } from '../profiler/GpuTimerQueryRing.js';
     import { readGpuRendererName, runPresentedRafBenchmarkAsync } from '../profiler/UncappedGpuBenchmark.js';
     import { createOneSecondFpsMeter } from '../profiler/OneSecondFpsMeter.js';
+    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
 
     const canvas = document.getElementById('stage');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -348,18 +349,35 @@
     const elDc = document.getElementById('st-dc');
     const elVis = document.getElementById('st-vis');
 
-    let rafId = 0, running = true, orbitPaused = false, frameCount = 0, lastTs = performance.now(), angle = 0;
+    let rafId = 0, running = true, orbitPaused = false, userTookControl = false, frameCount = 0, lastTs = performance.now(), angle = 0;
     const fpsMeter = createOneSecondFpsMeter({ windowMs: 1000 });
+    const camBinder = bindFtShowcaseCamera({
+      domElement: canvas,
+      camera,
+      eye: [0, 34, 106],
+      target: [0, 4, -20],
+      moveSpeed: 48,
+      onUserInteract: () => {
+        userTookControl = true;
+        orbitPaused = true;
+        document.getElementById('btn-pause-orbit').textContent = '▶ 继续相机环绕';
+      },
+    });
 
     document.getElementById('btn-pause-orbit').addEventListener('click', (ev) => {
       orbitPaused = !orbitPaused;
+      if (!orbitPaused) userTookControl = false;
       ev.currentTarget.textContent = orbitPaused ? '▶ 继续相机环绕' : '⏸ 暂停相机环绕（定帧对比）';
     });
 
     function renderOneFrame(dtSec) {
-      if (!orbitPaused) angle += dtSec * 0.16;
-      camera.position.set(Math.sin(angle) * 58, 34, 88 + Math.cos(angle) * 18);
-      camera.lookAt(0, 4, -20);
+      if (!userTookControl) {
+        if (!orbitPaused) angle += dtSec * 0.16;
+        camera.position.set(Math.sin(angle) * 58, 34, 88 + Math.cos(angle) * 18);
+        camera.lookAt(0, 4, -20);
+      } else {
+        camBinder.update(dtSec);
+      }
       matStatic.syncCameraPosition(camera);
       matInstLod0.syncCameraPosition(camera);
       matInstLod1.syncCameraPosition(camera);
@@ -481,8 +499,8 @@
       setTrack: (t) => { document.getElementById('sel-track').value = t; rebuildSceneState(); },
       setCount: (n) => { document.getElementById('sel-count').value = String(n); rebuildSceneState(); },
       setXRay: (m) => { document.getElementById('sel-xray').value = m; xrayCtrl.setMode(m); },
-      setAngle: (a) => { angle = Number(a) || 0; renderOneFrame(0); updateHud(); },
-      setOrbitPaused: (p) => { orbitPaused = Boolean(p); },
+      setAngle: (a) => { userTookControl = false; angle = Number(a) || 0; renderOneFrame(0); updateHud(); },
+      setOrbitPaused: (p) => { orbitPaused = Boolean(p); if (!orbitPaused) userTookControl = false; },
       runThreeTrackComparison,
       getState: () => ({
         track: dispatcher.activeTrack,

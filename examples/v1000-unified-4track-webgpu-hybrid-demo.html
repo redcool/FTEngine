@@ -155,7 +155,7 @@
     import { createFtConfigRegistry } from '../foundation/config-system/index.js';
     import { createWebGpuSimpleBloomPass, createWebGpuSimpleDofPass } from '../foundation/post-process/index.js';
     import { createFtUncappedFrameLoop, FT_LOOP_MODES } from '../foundation/render-pipeline/index.js';
-    import { createFlyCameraController } from '../world/camera/FlyCameraController.js';
+    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
     import { createFtGizmoToolbarWidget } from '../editor/FtGizmoToolbarWidget.js';
     import { createFtConfigEditorPanel } from '../editor/FtConfigEditorPanel.js';
 
@@ -511,17 +511,17 @@
       }
 
       // ─── F. 引擎全局统一 Unity+UE5 飞行相机 + 右上角单行 Gizmo 工具栏控件 ───
-      const cam = createFlyCameraController({
+      const camBinder = bindFtShowcaseCamera({
         domElement: canvas,
-        editorInputMode: 'unity_ue',
-        position: [0, 34, 86],
-        yaw: 0,
-        pitch: -0.34,
+        eye: [0, 34, 86],
+        target: [0, 4, 0],
+        focusTarget: [0, 4, 0],
+        focusDistance: 28,
         moveSpeed: 38,
       });
-      cam.lookAt([0, 34, 86], [0, 4, 0]);
+      const cam = camBinder.flyCam;
       const gizmoBar = createFtGizmoToolbarWidget({
-        onFocus: () => cam.focusTarget([0, 4, 0], 28),
+        onFocus: () => camBinder.focus([0, 4, 0], 28),
       });
       gizmoBar.setStatus('四轨统一单靶 [0, 4, 0]', true);
 
@@ -601,10 +601,6 @@
         vmRenderer.setImpostorDistance(v);
       };
 
-      window.addEventListener('keydown', (e) => {
-        if (e.code === 'KeyF') cam.focusTarget([0, 4, 0], 28);
-      });
-
       // ─── H. 通用无锁帧调度器（统一破除 60Hz/160Hz 显示器刷新率锁 + 60Hz 上屏 + 1s 真实完成帧统计） ───
       const projM = new Float32Array(16), viewM = new Float32Array(16), vpM = new Float32Array(16);
 
@@ -627,7 +623,7 @@
         },
         getCompletedGpuFrames: () => vmRenderer.getStats().completedGpuFrames || 0,
         onRenderFrame: (dt, now) => {
-          cam.update(dt);
+          camBinder.update(dt);
           updateSingleHeroes(now * 0.001);
           const w = canvas.width, h = canvas.height;
           const fov = (58 * Math.PI) / 180;

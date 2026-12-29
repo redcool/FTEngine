@@ -30,6 +30,7 @@
     import { createTimeManager } from '../core/TimeManager.js';
     import { mountFtDevToolsDefault } from '../editor/mountFtDevToolsDefault.js';
     import { createInstancedElementPickProxy } from '../editor/InstancedPickProxyHelper.js';
+    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
 
     const canvas = document.getElementById('gl-canvas');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -114,6 +115,13 @@
       getPostProcess: () => composer.getDiagnostics()?.lastRender || null,
       getTextureSlots: () => pbrAdapter.maxTextureSlotsUsed || 6,
     });
+    const camBinder = bindFtShowcaseCamera({
+      domElement: canvas,
+      camera,
+      target: [0, 1.8, -1.0],
+      moveSpeed: 16,
+      isActive: () => !devTools?.unityWorkspace?.isPaused?.(),
+    });
 
     const cp = devTools.unityWorkspace.consolePanel;
     cp.pushLog('info', 'FTEditor v0.6.8.0 已就绪（Q/W/E/R 变换 · Ctrl+D 复制 · Del 软删 · Ctrl+Z/Y 撤销）', 'FTEditor');
@@ -126,6 +134,7 @@
       const rawDt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
       lastTs = now;
       devTools.consumeSimulationDelta(rawDt);
+      camBinder.update(rawDt);
       devTools.updateEditorVisuals(rawDt);
       composer.render(scene, camera);
       devTools.sampleStatistics(rawDt * 1000);

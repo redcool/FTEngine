@@ -192,7 +192,12 @@ export function createFlyCameraController({
       const nx = orbitPivot[0] + relX * ca + relZ * sa;
       const nz = orbitPivot[2] - relX * sa + relZ * ca;
       lookAt([nx, pos[1], nz], orbitPivot);
-    } else if (keysDown.size > 0 && safeDt > 0 && (typeof isKeyboardFlyAllowed !== 'function' || isKeyboardFlyAllowed())) {
+    } else if (
+      keysDown.size > 0
+      && safeDt > 0
+      && !isEditableElement(windowObj?.document?.activeElement)
+      && (typeof isKeyboardFlyAllowed !== 'function' || isKeyboardFlyAllowed())
+    ) {
       const mul = (keysDown.has('ShiftLeft') || keysDown.has('ShiftRight'))
         ? boostMultiplier
         : ((keysDown.has('AltLeft') || keysDown.has('AltRight') || keysDown.has('ControlLeft') || keysDown.has('ControlRight')) ? slowMultiplier : 1.0);
@@ -330,7 +335,8 @@ export function createFlyCameraController({
     }
   };
   const onKeyDown = (e) => {
-    if (disposed || isEditableElement(e.target)) return;
+    if (disposed || isEditableElement(e?.target) || isEditableElement(windowObj?.document?.activeElement)) return;
+    if ((e?.ctrlKey || e?.metaKey) && e?.code !== 'ControlLeft' && e?.code !== 'ControlRight') return;
     keysDown.add(e.code);
     if (e.code === 'KeyW' || e.code === 'KeyS' || e.code === 'KeyA' || e.code === 'KeyD' || e.code === 'KeyQ' || e.code === 'KeyE') {
       notifyInteract('key');

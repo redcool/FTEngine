@@ -87,6 +87,7 @@
     import { createSaveSystem } from '../world/index.js';
     import { createLocalizationManager, SDF_TEXT_PRESETS } from '../ui/index.js';
     import { createAnimationStateMachine, CONDITION_OPS } from '../animation/index.js';
+    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
 
     const params = new URLSearchParams(window.location.search);
     const initialLocale = params.get('locale') === 'en-US' ? 'en-US' : 'zh-CN';
@@ -110,6 +111,7 @@
     const camera = new THREE.PerspectiveCamera(48, viewportW / viewportH, 0.1, 160);
     camera.position.set(1.2, 2.5, 6.2);
     camera.lookAt(0.4, 1.55, -1.6);
+    const camBinder = bindFtShowcaseCamera({ domElement: canvas, camera, target: [0.4, 1.55, -1.6], moveSpeed: 12 });
 
     const pipeline = createFtWorldRenderPipeline({
       THREE, scene, canvas, renderer,
@@ -375,6 +377,7 @@
         refreshWorldSdfText(st, lastEventName);
       }
 
+      camBinder.update(dt);
       pipeline.update(dt, { isInterior: false, camera });
       pipeline.render(scene, camera);
 

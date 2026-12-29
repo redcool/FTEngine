@@ -111,7 +111,7 @@
     import * as THREE from 'three';
     import { createFtStaticBatchChunkMerger } from '@ft/common/ft-instance/index.js';
     import { mountCsmShadowsToThree } from '../rendering/shadows/ThreeCsmShadowMounter.js';
-    import { createFlyCameraController } from '../world/camera/FlyCameraController.js';
+    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
     import { createFtUncappedFrameLoop, FT_LOOP_MODES } from '../foundation/render-pipeline/index.js';
     import { runPsoMicroDrawWarmup, createProgramRecompileGuard } from '../rendering/pipeline/PsoPrewarmRegistry.js';
     import { createFtSrpSingleObjectBatcher } from '../rendering/pipeline/FtSrpSingleObjectBatcher.js';
@@ -135,16 +135,20 @@
     scene.fog = new THREE.FogExp2(0x9eb2c6, 0.0022);
 
     const camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.2, 900);
-    const flyCam = createFlyCameraController({
+    const camBinder = bindFtShowcaseCamera({
       domElement: canvas,
       windowObj: window,
-      position: [0, 26, 56],
+      camera,
+      eye: [0, 26, 56],
+      focusTarget: [0, 2.2, -6],
+      focusDistance: 18,
       moveSpeed: 28,
       autoOrbit: params.get('orbit') !== '0',
       autoOrbitSpeed: 0.14,
       onUserInteract: () => { $('btn-orbit').textContent = '恢复巡航'; },
     });
-    flyCam.setFromOrbit([0, 3.5, -18], 66, 0.28, 0.34);
+    const flyCam = camBinder.flyCam;
+    camBinder.setFromOrbit([0, 3.5, -18], 66, 0.28, 0.34);
 
     // 1. 环境光 + 升级版 Bounds-Based 3 级独占 CSM 阴影（近/中/远全程 100% 满对比度）
     scene.add(new THREE.HemisphereLight(0xdbeafe, 0x5c5346, 0.92));
@@ -379,14 +383,6 @@
       flyCam.setAutoOrbit(next);
       $('btn-orbit').textContent = next ? '暂停巡航' : '恢复巡航';
     };
-    window.addEventListener('keydown', (ev) => {
-      if (ev.target && /INPUT|SELECT|TEXTAREA/.test(ev.target.tagName)) return;
-      if (ev.key === 'f' || ev.key === 'F') {
-        ev.preventDefault();
-        flyCam.focusTarget([0, 2.2, -6], 18, { durationSec: 0.28 });
-        $('btn-orbit').textContent = '恢复巡航';
-      }
-    });
     window.addEventListener('resize', () => {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
@@ -414,7 +410,7 @@
             heroSrpBatcher.updateObject(h.ringId, { matrix16: srpMat4.elements });
           }
         }
-        flyCam.update(dt, camera);
+        camBinder.update(dt);
         const lastSrp = heroSrpBatcher.update(camera);
         csmRig.update(camera);
         renderer.render(scene, camera);

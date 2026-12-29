@@ -193,6 +193,7 @@
     } from '../editor/index.js';
     // 按需显式加载 Plugins/rapier3d（FTEngine/index.js 与 physics/index.js 严禁静态导入）
     import { createRapier3dPlugin } from '../Plugins/rapier3d/index.js';
+    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
 
     // =========================================================================
     // 0. 轻量矩阵工具与 WebGL2 着色器
@@ -522,6 +523,20 @@
     let activeShot = 'ragdoll';
     let simClock = 0;
     let lastDebugSnap = null;
+    const SHOT_CAM_POSES = {
+      ragdoll: { eye: [0.0, 2.45, 5.45], target: [0.0, 0.85, 0.0] },
+      trigger_joint: { eye: [0.25, 2.55, 5.55], target: [0.2, 0.9, -0.1] },
+      debug_overlay: { eye: [0.4, 3.25, 6.45], target: [0.0, 0.9, -0.3] },
+    };
+    let camEye = [...SHOT_CAM_POSES.ragdoll.eye];
+    let camTarget = [...SHOT_CAM_POSES.ragdoll.target];
+    const camBinder = bindFtShowcaseCamera({
+      domElement: canvas,
+      eye: camEye,
+      target: camTarget,
+      moveSpeed: 10,
+      onApplyPose: (p) => { camEye = p.position; camTarget = p.target; },
+    });
 
     function stepSimulation(dt = 1 / 60) {
       simClock += dt;
@@ -570,15 +585,15 @@
       const proj = mat4Perspective(0.75, w / h, 0.1, 80);
 
       if (activeShot === 'ragdoll') {
-        const camPos = [0.0, 2.45, 5.45];
-        const vp = mat4Multiply(proj, mat4LookAt(camPos, [0.0, 0.85, 0.0]));
+        const camPos = camEye;
+        const vp = mat4Multiply(proj, mat4LookAt(camPos, camTarget));
         drawLit(floorMesh, vp, mat4TRS([0, -0.05, 0]), camPos, [0.10, 0.15, 0.23], { grid: 1 });
         drawRagdollVisual(rdAnimated, vp, camPos);
         drawRagdollVisual(rdActive, vp, camPos);
         drawRagdollVisual(rdSleeping, vp, camPos);
       } else if (activeShot === 'trigger_joint') {
-        const camPos = [0.25, 2.55, 5.55];
-        const vp = mat4Multiply(proj, mat4LookAt(camPos, [0.2, 0.9, -0.1]));
+        const camPos = camEye;
+        const vp = mat4Multiply(proj, mat4LookAt(camPos, camTarget));
         drawLit(floorMesh, vp, mat4TRS([0, -0.05, 0]), camPos, [0.10, 0.15, 0.23], { grid: 1 });
 
         // 1. TriggerVolume 线框 + 角色球
@@ -611,8 +626,8 @@
           drawLit(boxMesh, vp, mat4TRS(b.position, 0, [0.62, 0.62, 0.62]), camPos, b.sleeping ? [0.50, 0.56, 0.64] : [0.98, 0.80, 0.22]);
         }
       } else {
-        const camPos = [0.4, 3.25, 6.45];
-        const vp = mat4Multiply(proj, mat4LookAt(camPos, [0.0, 0.9, -0.3]));
+        const camPos = camEye;
+        const vp = mat4Multiply(proj, mat4LookAt(camPos, camTarget));
         drawLit(floorMesh, vp, mat4TRS([0, -0.05, 0]), camPos, [0.07, 0.10, 0.15], { grid: 1 });
         if (lastDebugSnap && lastDebugSnap.segmentCount > 0) {
           drawColoredLines(lastDebugSnap.positionsSubarray, lastDebugSnap.colorsSubarray, vp);
@@ -734,6 +749,8 @@
 
     function setShot(shot) {
       activeShot = shot;
+      const pose = SHOT_CAM_POSES[shot] || SHOT_CAM_POSES.ragdoll;
+      camBinder.lookAt(pose.eye, pose.target);
       document.querySelectorAll('.tabs .btn').forEach((b) => b.classList.toggle('active', b.dataset.shot === shot));
       if (shot === 'ragdoll') {
         rdAnimated.resetToAnimatedPose([-1.85, 0, 0]);
@@ -776,6 +793,7 @@
 
     setShot('ragdoll');
     function loop() {
+      camBinder.update(1 / 60);
       stepSimulation(1 / 60);
       renderFrame();
       requestAnimationFrame(loop);

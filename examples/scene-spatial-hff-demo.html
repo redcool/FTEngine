@@ -280,6 +280,7 @@
       HFF_CELL_WALKABLE_DEFAULT,
       createHierarchicalFlowField,
     } from '../ai/index.js';
+    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
 
     function createRng(seed) {
       let s = seed >>> 0;
@@ -494,8 +495,11 @@
     let originShiftTotal = { x: 0, z: 0 };
     let lastShiftError = 0;
     let wallViolations = 0;
+    let userControlledCam = false;
+    let customCamEye = { x: -55, y: 12, z: 0 };
+    let customCamTarget = { x: 165, y: 8, z: 26 };
 
-    function getCameraConfig() {
+    function getPresetCameraConfig() {
       const ox = originShiftTotal.x;
       const oz = originShiftTotal.z;
       if (cameraPreset === 'bunker') {
@@ -513,13 +517,20 @@
       };
     }
 
+    function getCameraConfig() {
+      return userControlledCam ? { eye: customCamEye, target: customCamTarget } : getPresetCameraConfig();
+    }
+
     function setCameraPreset(preset) {
       cameraPreset = preset;
+      userControlledCam = false;
       spatial.zoneGraph.setPortalOpen('door_b01', preset === 'out_open');
       spatial.zoneGraph.setPortalOpen('blast_bunker', false);
       document.getElementById('btnCamOutClosed').classList.toggle('active', preset === 'out_closed');
       document.getElementById('btnCamOutOpen').classList.toggle('active', preset === 'out_open');
       document.getElementById('btnCamBunker').classList.toggle('active', preset === 'bunker');
+      const cfg = getPresetCameraConfig();
+      camBinder?.lookAt([cfg.eye.x, cfg.eye.y, cfg.eye.z], [cfg.target.x, cfg.target.y, cfg.target.z]);
     }
 
     function toggleNorthGate() {
@@ -559,6 +570,10 @@
       }
       hffTarget.x += dx;
       hffTarget.z += dz;
+      if (userControlledCam && camBinder) {
+        const st = camBinder.getState();
+        camBinder.lookAt([st.position[0] + dx, st.position[1], st.position[2] + dz], [st.orbitPivot[0] + dx, st.orbitPivot[1], st.orbitPivot[2] + dz]);
+      }
 
       const hitAfter = spatial.raycastPick(
         { x: probeOrig.x + dx, y: probeOrig.y, z: probeOrig.z + dz },
@@ -589,6 +604,17 @@
     const hffCanvas = document.getElementById('hffCanvas');
     const sCtx = spatialCanvas.getContext('2d');
     const hCtx = hffCanvas.getContext('2d');
+    var camBinder = bindFtShowcaseCamera({
+      domElement: spatialCanvas,
+      eye: [-55, 12, 0],
+      target: [165, 8, 26],
+      moveSpeed: 85,
+      onApplyPose: (p) => {
+        customCamEye = { x: p.position[0], y: p.position[1], z: p.position[2] };
+        customCamTarget = { x: p.target[0], y: p.target[1], z: p.target[2] };
+      },
+      onUserInteract: () => { userControlledCam = true; },
+    });
 
     hffCanvas.addEventListener('click', (ev) => {
       const rect = hffCanvas.getBoundingClientRect();
@@ -617,8 +643,14 @@
     }
 
     function stepSimulation(dt = 1 / 60) {
-      if (cameraPreset === 'out_closed') {
-        camYaw = Math.sin(performance.now() * 0.00045) * 0.55;
+      if (userControlledCam) {
+        camBinder.update(dt);
+      } else {
+        if (cameraPreset === 'out_closed') {
+          camYaw = Math.sin(performance.now() * 0.00045) * 0.55;
+        }
+        const cfg = getPresetCameraConfig();
+        camBinder.lookAt([cfg.eye.x, cfg.eye.y, cfg.eye.z], [cfg.target.x, cfg.target.y, cfg.target.z], false);
       }
 
       // 1. 1,000 动态体移动更新计时

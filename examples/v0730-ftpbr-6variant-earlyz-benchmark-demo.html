@@ -84,6 +84,7 @@
     import { createDiurnalAndInteriorShController, writeShCoeffsToVec3Array16 } from '../rendering/sky/ShThreeBridgeAndPresets.js';
     import { readGpuRendererName, runPresentedRafBenchmarkAsync, runUncappedGpuBenchmarkAsync } from '../profiler/UncappedGpuBenchmark.js';
     import { createGpuTimerQueryRing } from '../profiler/GpuTimerQueryRing.js';
+    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
 
     const canvas = document.getElementById('stage');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -357,6 +358,14 @@
     const elDetail = document.getElementById('st-detail');
 
     let t = 0;
+    let userCamActive = false;
+    const camBinder = bindFtShowcaseCamera({
+      domElement: canvas,
+      camera,
+      target: [0, 2.0, -1.0],
+      moveSpeed: 14,
+      onUserInteract: () => { userCamActive = true; },
+    });
     function startRafLoop() {
       if (rafHandle) return;
       rafRunning = true;
@@ -368,10 +377,15 @@
         liveFrameCount += 1;
         liveSmoothDtMs = liveFrameCount === 1 ? dtMs : liveSmoothDtMs * 0.88 + dtMs * 0.12;
         livePresentedFps = Number((1000 / Math.max(0.05, liveSmoothDtMs)).toFixed(1));
-        t += Math.min(0.05, dtMs * 0.001);
+        const stepDt = Math.min(0.05, dtMs * 0.001);
+        t += stepDt;
         advanceAnim(t * 40.0);
-        camera.position.x = Math.sin(t * 0.22) * 3.8;
-        camera.lookAt(0, 2.0, -1.0);
+        if (!userCamActive) {
+          camera.position.x = Math.sin(t * 0.22) * 3.8;
+          camera.lookAt(0, 2.0, -1.0);
+        } else {
+          camBinder.update(stepDt);
+        }
         for (let i = 0; i < managedMats.length; i += 1) managedMats[i].syncCameraPosition(camera);
         liveTimerRing.beginFrameQuery();
         renderer.render(scene, camera);

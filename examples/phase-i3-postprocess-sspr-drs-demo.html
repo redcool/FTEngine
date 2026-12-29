@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
-  <title>Phase I-3 · 后效全家桶 + r170 离屏视口/HiDPI 修复 + IGN 真深度 GTAO + DRS 0.75×（FTEngine v0.10.4.0）</title>
+  <title>Phase I-3 · 后效全家桶 + r170 离屏视口/HiDPI 修复 + IGN 真深度 GTAO + DRS 0.75×（FTEngine v0.10.5.0）</title>
   <style>
     * { box-sizing: border-box; }
     html, body {
@@ -121,6 +121,7 @@
       COLOR_GRADING_LUT_PRESETS,
       TONE_MAP_PRESETS,
     } from '../rendering/post-process/index.js';
+    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
 
     const params = new URLSearchParams(window.location.search);
     const assetMode = params.get('mode') === 'no-commercial' ? 'no-commercial' : 'default';
@@ -165,6 +166,7 @@
     const camera = new THREE.PerspectiveCamera(54, viewportW / viewportH, 0.1, 220);
     camera.position.set(0, 3.6, 12.2);
     camera.lookAt(0, 2.0, -6);
+    const camBinder = bindFtShowcaseCamera({ domElement: canvas, camera, target: [0, 2.0, -6], moveSpeed: 16 });
 
     // 核心并轨管道（一键启用 ThreePostProcessComposer 真 GPU 后效 + SSPR/IBL + FtProfiler v2，关闭默认地形/水体避免与专题地坪重叠）
     const pipeline = createFtWorldRenderPipeline({
@@ -576,6 +578,7 @@
       if (!animRunning) return;
       const dt = Math.min(0.05, Math.max(0.0001, (now - lastTickTs) * 0.001));
       lastTickTs = now;
+      camBinder.update(dt);
       centerBeacon.rotation.y += dt * 0.45;
       renderOnce(dt);
       requestAnimationFrame(tick);

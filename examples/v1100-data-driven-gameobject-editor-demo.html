@@ -20,18 +20,18 @@
       background: #09111f; color: #e2e8f0;
       font: 12px/1.4 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
     }
-    #app { display: grid; grid-template-rows: 46px minmax(0, 1fr); width: 100vw; height: 100vh; }
+    #app { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 46px minmax(0, 1fr); width: 100vw; height: 100vh; overflow: hidden; }
     #topbar {
-      display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 14px;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 12px; min-width: 0; overflow-x: auto;
       background: rgba(11, 18, 32, 0.98); border-bottom: 1px solid rgba(56, 189, 248, 0.34);
     }
-    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13px; color: #38bdf8; white-space: nowrap; }
+    .brand { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 12.5px; color: #38bdf8; white-space: nowrap; min-width: 0; overflow: hidden; }
     .pill {
       padding: 2px 8px; border-radius: 999px; font: 11px ui-monospace, Consolas, monospace;
       background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(52, 211, 153, 0.45); color: #6ee7b7;
     }
     .pill.info { background: rgba(56, 189, 248, 0.14); border-color: rgba(56, 189, 248, 0.42); color: #7dd3fc; }
-    .actions { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+    .actions { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; flex-shrink: 0; }
     .top-btn {
       padding: 5px 10px; border-radius: 6px; border: 1px solid rgba(56, 189, 248, 0.5);
       background: rgba(14, 165, 233, 0.2); color: #e0f2fe; font-size: 11.5px; font-weight: 600;
@@ -47,8 +47,21 @@
     #viewport-wrap { position: relative; flex: 1; min-height: 0; overflow: hidden; }
     #stage { width: 100%; height: 100%; display: block; }
     #vp-overlay {
-      position: absolute; top: 10px; left: 10px; display: flex; gap: 6px; flex-wrap: wrap; pointer-events: none;
+      position: absolute; top: 10px; left: 10px; right: 10px;
+      display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; pointer-events: none;
     }
+    .vp-left, .gizmo-bar { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+    .gizmo-bar {
+      pointer-events: auto; padding: 3px 6px; border-radius: 8px;
+      background: rgba(10, 16, 29, 0.84); border: 1px solid rgba(56, 189, 248, 0.36);
+      backdrop-filter: blur(6px);
+    }
+    .gz-btn {
+      padding: 3px 8px; border-radius: 5px; border: 1px solid rgba(148, 163, 184, 0.3);
+      background: rgba(15, 23, 42, 0.9); color: #cbd5e1; font-size: 11px; font-weight: 600; cursor: pointer;
+    }
+    .gz-btn:hover { border-color: #38bdf8; color: #f8fafc; }
+    .gz-btn.active { background: rgba(14, 165, 233, 0.34); border-color: #38bdf8; color: #fff; }
     #tx-log-pane {
       height: 126px; background: rgba(8, 13, 24, 0.96); border-top: 1px solid rgba(56, 189, 248, 0.28);
       display: flex; flex-direction: column; overflow: hidden;
@@ -88,8 +101,19 @@
         <div id="viewport-wrap">
           <canvas id="stage"></canvas>
           <div id="vp-overlay">
-            <span id="st-fps" class="pill">60 FPS</span>
-            <span id="st-mode" class="pill info">Mode: Edit (runInEditMode=true)</span>
+            <div class="vp-left">
+              <span id="st-fps" class="pill">60 FPS</span>
+              <span id="st-mode" class="pill info">Mode: Edit (runInEditMode=true)</span>
+              <span id="st-sel" class="pill info">选中: NorthGate_Turret</span>
+            </div>
+            <div class="gizmo-bar" id="gizmo-toolbar">
+              <button type="button" class="gz-btn" data-gz-mode="view" title="观察/纯点选 (Q)">Q 观察</button>
+              <button type="button" class="gz-btn active" data-gz-mode="translate" title="3D 平移 Gizmo (W)">W 平移</button>
+              <button type="button" class="gz-btn" data-gz-mode="rotate" title="3D 旋转 Gizmo (E)">E 旋转</button>
+              <button type="button" class="gz-btn" data-gz-mode="scale" title="3D 缩放 Gizmo (R)">R 缩放</button>
+              <button type="button" class="gz-btn" id="btn-gz-space" title="切换 世界 / 局部 坐标系 (X)">🌐 世界 (X)</button>
+              <button type="button" class="gz-btn" id="btn-gz-focus" title="聚焦当前选中对象 (F)">🎯 聚焦 (F)</button>
+            </div>
           </div>
         </div>
         <section id="tx-log-pane">
@@ -118,9 +142,11 @@
     } from '../foundation/scene-graph/index.js';
     import { createFtSceneGraphRenderBridge } from '../rendering/pipeline/FtSceneGraphRenderBridge.js';
     import { createFtHierarchyTreePanel } from '../editor/FtHierarchyTreePanel.js';
-    import { createFtSchemaInspectorPanel } from '../editor/FtSchemaInspectorPanel.js';
+    import { createFtSchemaInspectorPanel, quatToEulerDeg } from '../editor/FtSchemaInspectorPanel.js';
+    import { createFtSceneGraphGizmoBridge } from '../editor/FtSceneGraphGizmoBridge.js';
     import { createFtEngineMcpHandlers } from '../editor/FtEngineMcpHandlers.js';
     import { FT_GOM_MCP_TOOL_NAMES, createFtSceneAgentToolExecutor } from '../mcp/FtSceneAgentTools.js';
+    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
 
     // 1. 定义可热替换的 FtScriptBehavior 脚本（StandardSpinV1 ↔ TurboSpinV2，保留序列化角度与速度）
     const TURRET_SPIN_SCHEMA = defineComponentSchema({
@@ -273,18 +299,35 @@
         appendLog('human', `已从 JSON 载入场景（Objects=${world.objectCount}）`);
       },
     });
+    let gizmoBridge = null;
+    const selBadgeEl = document.getElementById('st-sel');
+    function syncSelectionTargets(go) {
+      inspector.setSelection(go);
+      gizmoBridge?.setSelectedObject(go, { notify: false });
+      if (selBadgeEl) selBadgeEl.textContent = go ? `选中: ${go.name}` : '选中: (无)';
+    }
+
     const hierarchy = createFtHierarchyTreePanel({
       container: document.getElementById('left-pane'),
       world,
       bus,
       prefabLibrary,
-      onSelect: (go) => inspector.setSelection(go),
+      onSelect: (go) => syncSelectionTargets(go),
     });
     hierarchy.selectObject(initTurret.root.id);
 
     bus.onTransaction((ev) => {
       const stats = bus.getHistoryStats();
       document.getElementById('st-stats').textContent = `Objects: ${world.objectCount} · Undo: ${stats.undoDepth}`;
+      if (ev.op === FT_TRANSACTION_OPS.SET_PROPERTY || ev.op === FT_TRANSACTION_OPS.BATCH) {
+        for (const aid of (ev.affectedIds || [])) {
+          const go = world.findById(aid);
+          const spin = go?.getComponent?.('TurretSpinScript');
+          if (go && spin) spin.props.angleDeg = quatToEulerDeg(go.transform.localRotation)[1];
+        }
+      }
+      const curSel = hierarchy.getSelectedId() ? world.findById(hierarchy.getSelectedId()) : null;
+      if (selBadgeEl) selBadgeEl.textContent = curSel ? `选中: ${curSel.name}` : '选中: (无)';
       appendLog(ev.source || 'human', `${ev.kind.toUpperCase()} · op=${ev.op} · label="${ev.label}" · affected=[${(ev.affectedIds || []).join(', ')}]`);
     });
     document.getElementById('st-stats').textContent = `Objects: ${world.objectCount} · Undo: 0`;
@@ -392,7 +435,9 @@
           const mesh = new THREE.Mesh(isTurret ? cylGeo : boxGeo, mat);
           mesh.castShadow = true;
           mesh.receiveShadow = true;
+          mesh.userData.ftEntityId = eid;
           const selRing = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: '#fde047' }));
+          selRing.userData = { ftEditorHelper: true, ftNonPickable: true };
           selRing.rotation.x = Math.PI / 2;
           selRing.position.y = -0.62;
           selRing.visible = false;
@@ -401,6 +446,7 @@
           rec = { mesh, mat, selRing };
           visualByEntity.set(eid, rec);
         }
+        rec.mesh.userData.ftEntityId = eid;
         rec.mesh.visible = entry.active;
         mat4Scratch.fromArray(entry.matrix16);
         mat4Scratch.decompose(rec.mesh.position, rec.mesh.quaternion, rec.mesh.scale);
@@ -440,11 +486,66 @@
       },
     });
 
+    // 6. 统一 FT-VM 相机操控 + 3D 视口拾取 + 3D Gizmo (Q/W/E/R/X) 直连 FtSceneTransactionBus
+    const camBinder = bindFtShowcaseCamera({
+      domElement: canvas,
+      windowObj: window,
+      camera,
+      target: [0.4, 1.1, 0],
+      moveSpeed: 16,
+      hintContainer: document.getElementById('viewport-wrap'),
+      hintBottomPx: 8,
+      isKeyboardFlyAllowed: (fc) => fc.isRightMouseFlying(),
+      getFocusTarget: () => {
+        const p = gizmoBridge?.getSelectedWorldPosition?.();
+        return p ? { target: p, distance: 7.5 } : { target: [0.4, 1.1, 0], distance: 12 };
+      },
+    });
+
+    const syncGizmoToolbarUi = () => {
+      if (!gizmoBridge) return;
+      document.querySelectorAll('[data-gz-mode]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.gzMode === gizmoBridge.gizmo.mode);
+      });
+      const spBtn = document.getElementById('btn-gz-space');
+      if (spBtn) spBtn.textContent = gizmoBridge.gizmo.space === 'local' ? '📐 局部 (X)' : '🌐 世界 (X)';
+    };
+
+    gizmoBridge = createFtSceneGraphGizmoBridge({
+      THREE,
+      world,
+      bus,
+      scene,
+      camera,
+      canvas,
+      windowObj: window,
+      getPickableMeshes: () => Array.from(visualByEntity.values(), (r) => r.mesh),
+      isCameraFlying: () => camBinder.flyCam.isRightMouseFlying(),
+      onSelectObject: (go) => { if (go) hierarchy.selectObject(go.id); },
+      onModeChange: () => syncGizmoToolbarUi(),
+      onSpaceChange: () => syncGizmoToolbarUi(),
+      onLivePreview: (go) => {
+        const spin = go?.getComponent?.('TurretSpinScript');
+        if (go && spin && gizmoBridge?.gizmo.mode === 'rotate') {
+          spin.props.angleDeg = quatToEulerDeg(go.transform.localRotation)[1];
+        }
+        renderBridge.sync();
+      },
+    });
+    gizmoBridge.setSelectedObject(initTurret.root);
+    syncGizmoToolbarUi();
+
+    document.querySelectorAll('[data-gz-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => gizmoBridge.setMode(btn.dataset.gzMode));
+    });
+    document.getElementById('btn-gz-space').addEventListener('click', () => gizmoBridge.toggleSpace());
+    document.getElementById('btn-gz-focus').addEventListener('click', () => camBinder.focus());
+
     const mcpHandlers = createFtEngineMcpHandlers({
       THREE, scene, camera, renderer, canvas,
       gomExecutor: agentExecutor,
       sceneName: 'WastelandOutpost_v1100',
-      renderOnce: () => { renderBridge.sync(); renderer.render(scene, camera); },
+      renderOnce: () => { renderBridge.sync(); gizmoBridge.update(); renderer.render(scene, camera); },
     });
 
     function resize() {
@@ -468,8 +569,12 @@
         document.getElementById('st-fps').textContent = `${Math.round(frames / fpsAcc)} FPS`;
         frames = 0; fpsAcc = 0;
       }
-      world.stepUpdate(dt);
+      camBinder.update(dt);
+      if (!gizmoBridge.isDragging()) {
+        world.stepUpdate(dt);
+      }
       renderBridge.sync();
+      gizmoBridge.update();
       renderer.render(scene, camera);
       requestAnimationFrame(tick);
     }
@@ -477,6 +582,7 @@
 
     window.__FT_V1100_API__ = {
       world, registry, prefabLibrary, bus, agentExecutor, mcpHandlers, renderBridge, hierarchy, inspector,
+      camBinder, gizmoBridge,
       runSimulatedAgentCoEdit,
       getActiveScriptVariant: () => activeScriptVariant,
     };

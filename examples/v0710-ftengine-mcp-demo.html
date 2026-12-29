@@ -55,6 +55,7 @@
     import { createTimeManager } from '../core/TimeManager.js';
     import { convertSceneToFtPbr } from '../rendering/pbr/FtPbrMaterialAdapter.js';
     import { mountFtDevToolsDefault } from '../editor/mountFtDevToolsDefault.js';
+    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
 
     const params = new URLSearchParams(location.search);
     const hasExplicitMcp = params.has('ftmcp') || params.has('ftmcpPort');
@@ -197,6 +198,13 @@
     const elStatus = document.getElementById('mcp-status');
     const elEndpoint = document.getElementById('mcp-endpoint');
     const elTele = document.getElementById('mcp-telemetry');
+    const camBinder = bindFtShowcaseCamera({
+      domElement: canvas,
+      camera,
+      target: [0, 3.2, 0],
+      moveSpeed: 18,
+      isActive: () => !devTools?.unityWorkspace?.isPaused?.(),
+    });
 
     let lastTs = performance.now();
     function tick(ts) {
@@ -204,6 +212,7 @@
       lastTs = ts;
       const simDt = devTools.consumeSimulationDelta(rawDt);
       timeManager.beginFrame(simDt);
+      camBinder.update(rawDt);
       devTools.updateEditorVisuals(rawDt);
       devTools.sampleStatistics(rawDt * 1000);
       renderOnce();

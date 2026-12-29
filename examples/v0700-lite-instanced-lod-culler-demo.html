@@ -82,6 +82,7 @@
     import * as THREE from 'three';
     import { createFtEngineLite } from '../index.js';
     import { createThreeInstancedLodCuller } from '../rendering/meshlet/ThreeInstancedLodCuller.js';
+    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
 
     const canvas = document.getElementById('stage');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -182,6 +183,14 @@
     let pausedManual = false;
     let simTime = 0;
     let lastTs = performance.now();
+    let userCamActive = false;
+    const camBinder = bindFtShowcaseCamera({
+      domElement: canvas,
+      camera,
+      target: [0, 3.5, -48],
+      moveSpeed: 32,
+      onUserInteract: () => { userCamActive = true; },
+    });
 
     function applyCameraPose(t) {
       if (viewMode === 'pan') {
@@ -210,11 +219,13 @@
 
     document.getElementById('btn-view-close').addEventListener('click', () => {
       viewMode = 'close';
+      userCamActive = false;
       document.getElementById('btn-view-close').classList.add('active');
       document.getElementById('btn-view-pan').classList.remove('active');
     });
     document.getElementById('btn-view-pan').addEventListener('click', () => {
       viewMode = 'pan';
+      userCamActive = false;
       document.getElementById('btn-view-pan').classList.add('active');
       document.getElementById('btn-view-close').classList.remove('active');
     });
@@ -224,6 +235,10 @@
       ground.position.z += 100;
       camera.position.x -= 100;
       camera.position.z += 100;
+      if (userCamActive) {
+        const st = camBinder.getState();
+        camBinder.lookAt([st.position[0] - 100, st.position[1], st.position[2] + 100], [st.orbitPivot[0] - 100, st.orbitPivot[1], st.orbitPivot[2] + 100]);
+      }
       eng.csmShadows?.applyOriginShift(-100, 0, 100);
     });
     document.getElementById('btn-pause').addEventListener('click', () => {
@@ -237,7 +252,8 @@
       lastTs = ts;
       const stepInfo = eng.step(rawDt);
       simTime += stepInfo.simDt;
-      applyCameraPose(simTime);
+      if (!userCamActive) applyCameraPose(simTime);
+      else camBinder.update(rawDt);
       const stats = culler.update(camera);
       renderer.render(scene, camera);
       updateHud(stats, stepInfo);
@@ -250,6 +266,7 @@
       warmupRes,
       setViewMode: (m) => {
         viewMode = m;
+        userCamActive = false;
         document.getElementById('btn-view-close').classList.toggle('active', m === 'close');
         document.getElementById('btn-view-pan').classList.toggle('active', m === 'pan');
         applyCameraPose(simTime);

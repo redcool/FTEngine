@@ -216,6 +216,7 @@
       GLSL300_TERRAIN_MESHLET_VERT,
     } from '../rendering/terrain/index.js';
     import { createGpuDrivenTerrainMeshletPass } from '../rendering/meshlet/index.js';
+    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
 
     const canvas = document.getElementById('glCanvas');
     const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
@@ -596,6 +597,23 @@
     let qualityTier = TERRAIN_QUALITY_TIERS.PERFORMANCE;
     let lodVizMode = false;
     let simTime = 0;
+    const MODE_CAM_POSES = {
+      tier_ab_splines_wind: { eye: [24, 34, 108], target: [64, 2.0, 54] },
+      deform_safezone_hole: { eye: [10, 34, 128], target: [36, 1.5, 78] },
+      wading_and_meshlet_lod: { eye: [40, 14, 86], target: [64, 1.5, 62] },
+    };
+    let camEyeObj = { x: 24, y: 34, z: 108 };
+    let camTargetObj = { x: 64, y: 2.0, z: 54 };
+    const camBinder = bindFtShowcaseCamera({
+      domElement: canvas,
+      eye: MODE_CAM_POSES.tier_ab_splines_wind.eye,
+      target: MODE_CAM_POSES.tier_ab_splines_wind.target,
+      moveSpeed: 36,
+      onApplyPose: (p) => {
+        camEyeObj = { x: p.position[0], y: p.position[1], z: p.position[2] };
+        camTargetObj = { x: p.target[0], y: p.target[1], z: p.target[2] };
+      },
+    });
 
     // 定位浅滩涉水对比点（~0.65m 水深）与深水阻挡点
     let wadingSpot = { x: 60.5, z: 64 };
@@ -609,6 +627,8 @@
 
     function setSceneMode(mode) {
       sceneMode = mode;
+      const pose = MODE_CAM_POSES[mode] || MODE_CAM_POSES.tier_ab_splines_wind;
+      camBinder.lookAt(pose.eye, pose.target);
       document.getElementById('btnSceneAB').classList.toggle('active', mode === 'tier_ab_splines_wind');
       document.getElementById('btnSceneDeform').classList.toggle('active', mode === 'deform_safezone_hole');
       document.getElementById('btnSceneWading').classList.toggle('active', mode === 'wading_and_meshlet_lod');
@@ -652,6 +672,7 @@
 
     function renderFrame(dt = 1 / 60) {
       simTime += dt;
+      if (dt > 0) camBinder.update(dt);
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const w = Math.floor(window.innerWidth * dpr);
       const h = Math.floor(window.innerHeight * dpr);
@@ -660,17 +681,8 @@
         canvas.height = h;
       }
 
-      let eye, target;
-      if (sceneMode === 'deform_safezone_hole') {
-        eye = { x: 10, y: 34, z: 128 };
-        target = { x: 36, y: 1.5, z: 78 };
-      } else if (sceneMode === 'wading_and_meshlet_lod') {
-        eye = { x: 40, y: 14, z: 86 };
-        target = { x: 64, y: 1.5, z: 62 };
-      } else {
-        eye = { x: 24, y: 34, z: 108 };
-        target = { x: 64, y: 2.0, z: 54 };
-      }
+      const eye = camEyeObj;
+      const target = camTargetObj;
 
       const vp = mat4Mul(mat4Persp(54, w / Math.max(1, h), 0.25, 360), mat4LookAt(eye, target));
       const submission = gpuPass.executePass({ position: eye, viewProjectionMatrix: vp });

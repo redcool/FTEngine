@@ -79,6 +79,7 @@
     } from '@ft/engine/physics-gpu/index.js';
     import { convertSceneToFtPbr } from '@ft/engine/rendering/pbr/index.js';
     import { mountFtDevToolsDefault } from '@ft/engine/editor/index.js';
+    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
 
     const params = new URLSearchParams(window.location.search);
     const shotMode = params.get('shot') || '1';
@@ -382,6 +383,13 @@
       getAnimStats: () => animSystem.getStats(),
       getPhysicsStats: () => gpuPhysWorld.getStats(),
     });
+    const camBinder = bindFtShowcaseCamera({
+      domElement: canvas,
+      camera,
+      target: activeView === '2' ? [0.0, 0.95, -0.35] : [0.1, 2.3, -0.8],
+      moveSpeed: 14,
+      isActive: () => !devTools?.unityWorkspace?.isPaused?.(),
+    });
 
     if (shotMode === '2') {
       devTools.execCommand('stat phys');
@@ -476,6 +484,7 @@
         capsuleMeshes[c].position.set(mx, my, mz);
       }
 
+      camBinder.update(dt);
       renderer.render(scene, camera);
       const snap = devTools.statisticsOverlay.sampleAndUpdate(dt * 1000);
 

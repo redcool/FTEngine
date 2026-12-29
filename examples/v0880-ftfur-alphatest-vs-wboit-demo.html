@@ -50,6 +50,7 @@
     import * as THREE from 'three';
     import { mountShellFurToThree } from '../rendering/foliage/ThreeShellFurMounter.js';
     import { FUR_ALPHA_MODES, FUR_EDGE_MODES } from '../rendering/foliage/ShellFurRenderer.js';
+    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
 
     const canvas = document.getElementById('stage');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -62,6 +63,7 @@
     const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 80);
     camera.position.set(0, 1.85, 6.2);
     camera.lookAt(0, 0.95, 0);
+    const camBinder = bindFtShowcaseCamera({ domElement: canvas, camera, target: [0, 0.95, 0], moveSpeed: 10 });
 
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 14), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.88 }));
     floor.rotation.x = -Math.PI / 2;
@@ -113,6 +115,7 @@
     function tick(now) {
       const dt = Math.min(0.05, (now - lastT) / 1000);
       lastT = now;
+      camBinder.update(dt);
       const wind = [Math.sin(now * 0.0018) * 0.045, 0, Math.cos(now * 0.0013) * 0.032];
       furAlphaTest.update(dt, { windVector: wind });
       furWboitBlend.update(dt, { windVector: wind });

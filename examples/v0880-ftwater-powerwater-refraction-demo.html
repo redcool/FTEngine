@@ -50,6 +50,7 @@
   <script type="module">
     import * as THREE from 'three';
     import { mountOceanWaterToThree } from '../rendering/water/ThreeOceanWaterMounter.js';
+    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
 
     const params = new URLSearchParams(location.search);
     const canvas = document.getElementById('stage');
@@ -74,6 +75,8 @@
       camera.lookAt(p.look[0], p.look[1], p.look[2]);
     };
     setCam(params.get('cam') || 'wide');
+    const initPreset = CAM_PRESETS[params.get('cam')] || CAM_PRESETS.wide;
+    const camBinder = bindFtShowcaseCamera({ domElement: canvas, camera, target: initPreset.look, moveSpeed: 18 });
 
     const sunDir = [0.42, 0.62, -0.66];
     const sun = new THREE.DirectionalLight(0xfff4dd, 2.4);
@@ -194,6 +197,7 @@
     function tick(now) {
       const dt = Math.min(0.05, (now - lastT) / 1000);
       lastT = now;
+      camBinder.update(dt);
       water.update(dt);
       if (refrOn) water.renderWithRefraction(renderer, scene, camera);
       else renderer.render(scene, camera);

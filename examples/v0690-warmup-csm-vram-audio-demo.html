@@ -88,6 +88,7 @@
     import { createSpatialAudioEngine, AUDIO_BUS_IDS } from '../audio/index.js';
     import { convertSceneToFtPbr } from '../rendering/pbr/FtPbrMaterialAdapter.js';
     import { createProceduralSkyAndClouds, attachSkyDomeCameraSync } from '../rendering/sky/ProceduralSkyAndClouds.js';
+    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
 
     const params = new URLSearchParams(location.search);
     const initialMode = params.get('mode') === 'mobile' ? 'mobile' : 'pc';
@@ -281,14 +282,26 @@
 
     let t = 0;
     let lastTs = performance.now();
+    let userCamActive = false;
+    const camBinder = bindFtShowcaseCamera({
+      domElement: canvas,
+      camera,
+      target: [0, 3.0, -16],
+      moveSpeed: 22,
+      onUserInteract: () => { userCamActive = true; },
+    });
     function animate(ts) {
       const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
       lastTs = ts;
       t += dt;
 
-      camera.position.x = 16 * Math.cos(t * 0.22);
-      camera.position.z = 22 + 5 * Math.sin(t * 0.22);
-      camera.lookAt(0, 3.0, -16);
+      if (!userCamActive) {
+        camera.position.x = 16 * Math.cos(t * 0.22);
+        camera.position.z = 22 + 5 * Math.sin(t * 0.22);
+        camera.lookAt(0, 3.0, -16);
+      } else {
+        camBinder.update(dt);
+      }
 
       for (let i = 0; i < dynamicProps.length; i += 1) {
         dynamicProps[i].position.x = -5 + i * 5 + Math.sin(t * 1.4 + i) * 2.2;

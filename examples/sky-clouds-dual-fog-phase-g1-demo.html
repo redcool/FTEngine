@@ -104,6 +104,7 @@
       createDayTimeSystem,
       createWeatherSystem,
     } from '../world/weather-daytime/index.js';
+    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
 
     // ─── 1. 初始化真实运行期模块 ───
     const sky = createProceduralSkyAndClouds({
@@ -181,6 +182,10 @@
       uniform vec3 uCloudMinColor;
       uniform float uAspect;
       uniform int uDrawFogOverlay;
+      uniform vec3 uCamPos;
+      uniform vec3 uCamRight;
+      uniform vec3 uCamUp;
+      uniform vec3 uCamFwd;
       uniform sampler2D uFogMainTex;
       uniform sampler2D uFogDetailTex;
       uniform sampler2D uClearFieldTex;
@@ -271,13 +276,13 @@
 
       void main() {
         vec2 ndc = vUv * 2.0 - 1.0;
-        vec3 ray = normalize(vec3(ndc.x * uAspect * 0.78, ndc.y * 0.78 + 0.20, 1.0));
+        vec3 ray = normalize(uCamRight * (ndc.x * uAspect * 0.78) + uCamUp * (ndc.y * 0.78 + 0.20) + uCamFwd);
         vec3 col = evalSky(ray);
 
         // 下方废土荒原 + SphereFog 同步地平线色无缝衔接
         if (ray.y < 0.02) {
-          float dist = min(220.0, 1.8 / max(0.006, 0.02 - ray.y));
-          vec2 wp = ray.xz * dist;
+          float dist = min(220.0, max(0.2, uCamPos.y) / max(0.006, 0.02 - ray.y));
+          vec2 wp = uCamPos.xz + ray.xz * dist;
           float checker = 0.5 + 0.5 * sin(wp.x * 0.65) * cos(wp.y * 0.65);
           vec3 terrainCol = mix(vec3(0.18, 0.16, 0.13), vec3(0.26, 0.22, 0.17), checker) * (uSunDir.y < 0.0 ? 0.35 : 0.95);
           float sphereFogT = clamp(smoothstep(18.0, 170.0, dist), 0.0, 0.96);
@@ -312,6 +317,10 @@
       uniform sampler2D uBlueNoiseTex;
       uniform int uAlgoMode; // 0=DualTiling, 1=HybridRaymarch, 2=ClassicRaymarch
       uniform float uTime;
+      uniform vec3 uCamPos;
+      uniform vec3 uCamRight;
+      uniform vec3 uCamUp;
+      uniform vec3 uCamFwd;
       out vec4 outColor;
 
       float fbmBillow(vec2 p, float t) {
@@ -327,10 +336,10 @@
       }
 
       void main() {
-        // 俯斜视角观察 48m×48m 浓雾峡谷与中央劈雾通道 + 随身提灯暖光
+        // 俯斜视角观察 48m×48m 浓雾峡谷与中央劈雾通道 + 随身提灯暖光（支持统一 FT-VM 自由操控）
         vec2 ndc = vUv * 2.0 - 1.0;
-        vec3 camPos = vec3(0.0, 13.5, -18.5);
-        vec3 rayDir = normalize(vec3(ndc.x * 0.72, ndc.y * 0.58 - 0.52, 1.0));
+        vec3 camPos = uCamPos;
+        vec3 rayDir = normalize(uCamRight * (ndc.x * 0.72) + uCamUp * (ndc.y * 0.58 - 0.52) + uCamFwd);
         float tGround = -camPos.y / min(-0.05, rayDir.y);
         vec3 hitW = camPos + rayDir * tGround;
 
@@ -447,9 +456,29 @@
     }
     const texBlueNoise = createTex2D(64, 64, bnRgba);
 
-    // ─── 3. 三种实拍对比模式渲染 ───
+    // ─── 3. 三种实拍对比模式渲染 + 统一 FT-VM 相机操控 ───
     let activeShot = 'sky3';
     let simTime = 1.6;
+    let glslCamPos = [0.0, 1.8, 0.0];
+    let glslCamRight = [1.0, 0.0, 0.0];
+    let glslCamUp = [0.0, 1.0, 0.0];
+    let glslCamFwd = [0.0, 0.0, 1.0];
+    const applyShotDefaultCamera = (shot) => {
+      if (shot === 'fog3') camBinder.lookAt([0, 13.5, 18.5], [0, 13.5, 0]);
+      else camBinder.lookAt([0, 1.8, 0], [0, 1.8, -14]);
+    };
+    const camBinder = bindFtShowcaseCamera({
+      domElement: canvas,
+      eye: [0, 1.8, 0],
+      target: [0, 1.8, -14],
+      moveSpeed: 16,
+      onApplyPose: (st) => {
+        glslCamPos = [st.position[0], Math.max(0.35, st.position[1]), -st.position[2]];
+        glslCamRight = [st.right[0], st.right[1], -st.right[2]];
+        glslCamUp = [st.up[0], st.up[1], -st.up[2]];
+        glslCamFwd = [st.forward[0], st.forward[1], -st.forward[2]];
+      },
+    });
     const splitLabels = document.getElementById('splitLabels');
     const singleHud = document.getElementById('singleHud');
     const card1 = document.getElementById('card1');
@@ -491,6 +520,10 @@
       gl.uniform3fv(gl.getUniformLocation(progSky, 'uCloudMinColor'), u.cloudMinColor);
       gl.uniform1f(gl.getUniformLocation(progSky, 'uAspect'), vw / Math.max(1, vh));
       gl.uniform1i(gl.getUniformLocation(progSky, 'uDrawFogOverlay'), drawFogOverlay);
+      gl.uniform3fv(gl.getUniformLocation(progSky, 'uCamPos'), glslCamPos);
+      gl.uniform3fv(gl.getUniformLocation(progSky, 'uCamRight'), glslCamRight);
+      gl.uniform3fv(gl.getUniformLocation(progSky, 'uCamUp'), glslCamUp);
+      gl.uniform3fv(gl.getUniformLocation(progSky, 'uCamFwd'), glslCamFwd);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
 
@@ -509,6 +542,10 @@
       gl.uniform1i(gl.getUniformLocation(progFog, 'uBlueNoiseTex'), 3);
       gl.uniform1i(gl.getUniformLocation(progFog, 'uAlgoMode'), algoMode);
       gl.uniform1f(gl.getUniformLocation(progFog, 'uTime'), simTime);
+      gl.uniform3fv(gl.getUniformLocation(progFog, 'uCamPos'), glslCamPos);
+      gl.uniform3fv(gl.getUniformLocation(progFog, 'uCamRight'), glslCamRight);
+      gl.uniform3fv(gl.getUniformLocation(progFog, 'uCamUp'), glslCamUp);
+      gl.uniform3fv(gl.getUniformLocation(progFog, 'uCamFwd'), glslCamFwd);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
 
@@ -554,6 +591,7 @@
     }
 
     function renderFrame(dt = 1 / 60) {
+      if (dt > 0) camBinder.update(dt);
       simTime += dt;
       sky.step(dt);
       const w = canvas.clientWidth || 1280;
@@ -582,12 +620,14 @@
     document.querySelectorAll('[data-shot]').forEach((btn) => {
       btn.addEventListener('click', () => {
         activeShot = btn.dataset.shot;
+        applyShotDefaultCamera(activeShot);
         renderFrame(0.016);
       });
     });
 
     window.__switchPhaseG1Shot = (shotName) => {
       activeShot = shotName;
+      applyShotDefaultCamera(activeShot);
       renderFrame(0.05);
       return {
         shot: activeShot,

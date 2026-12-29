@@ -129,7 +129,7 @@
       createWebGl2CdlodTerrain,
       createWebGl2VdmNatureInstancer,
     } from '../rendering/terrain/ThreeCdlodTerrainAndVdmRenderer.js';
-    import { createFlyCameraController } from '../world/camera/FlyCameraController.js';
+    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
     import { createFtUncappedFrameLoop, FT_LOOP_MODES } from '../foundation/render-pipeline/index.js';
     import { runPsoMicroDrawWarmup, createProgramRecompileGuard } from '../rendering/pipeline/PsoPrewarmRegistry.js';
 
@@ -555,10 +555,11 @@
       recompileGuard.snapshotBaseline();
     }
 
-    const flyCam = createFlyCameraController({
-      domElement: canvas, windowObj: window, moveSpeed: 48, lookSensitivity: 0.0038, autoOrbit,
+    const camBinder = bindFtShowcaseCamera({
+      domElement: canvas, windowObj: window, camera, moveSpeed: 48, lookSensitivity: 0.0038, autoOrbit,
       onUserInteract: () => { autoOrbit = false; $('btn-orbit').textContent = '恢复巡航'; },
     });
+    const flyCam = camBinder.flyCam;
     const setCam = (name) => {
       const h0 = terrain.sampleHeight(0, -20);
       const map = {
@@ -567,7 +568,7 @@
         outpost: { target: [0, terrain.sampleHeight(0, -60) + 6, -60], dist: 58, yaw: -0.25, pitch: 0.30 },
       };
       const p = map[name] || map.valley;
-      flyCam.setFromOrbit(p.target, p.dist, p.yaw, p.pitch);
+      camBinder.setFromOrbit(p.target, p.dist, p.yaw, p.pitch);
       for (const [k, id] of [['valley', 'btn-cam-valley'], ['crowd', 'btn-cam-crowd'], ['outpost', 'btn-cam-outpost']]) {
         $(id).classList.toggle('active', k === name);
       }
@@ -621,7 +622,7 @@
       uncapped: params.get('vsync') !== '1',
       onRenderFrame: (dt) => {
         simTime += dt;
-        flyCam.update(dt, camera);
+        camBinder.update(dt);
         camera.updateMatrixWorld();
         vpScratch.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
 

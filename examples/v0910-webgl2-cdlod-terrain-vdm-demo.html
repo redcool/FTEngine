@@ -130,7 +130,7 @@
       </div>
 
       <div class="note">
-        <b>操作：</b>左键拖拽旋转 · 滚轮缩放 · <code>WASD/QE</code> 沿视角自由飞行（Shift 加速）。<br/>
+        <b>统一 FT-VM 操控：</b><code>Alt+左键</code>环绕 · <code>Alt+右键</code>缩放 · <code>中键</code>平移 · <code>右键+WASD/QE</code>飞行（Shift 加速）· 滚轮推进 · <code>F</code>聚焦。<br/>
         <b>原理：</b>地形 1 DC（RG8 16-bit 高度图 + 4-Tap texelFetch 双线性 + Strugar 逐顶点 Morph 0 裂缝）+ VDM 1 DC（统一 117 顶基础球 + 8 层 <code>sampler2DArray</code> 3D 矢量置换 + 配对法线图）。
       </div>
     </div>
@@ -139,6 +139,7 @@
   <script type="module">
     import * as THREE from 'three';
     import { createOneSecondFpsMeter } from '../profiler/OneSecondFpsMeter.js';
+    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
     import {
       createWebGl2CdlodTerrain,
       createWebGl2VdmNatureInstancer,
@@ -236,57 +237,44 @@
     });
     scene.add(vdmInstancer.mesh);
 
-    // 3) 相机控制器（预设 + 环绕 + WASD/QE 自由飞行）
-    const camState = {
-      pos: new THREE.Vector3(-120, terrain.sampleHeight(-120, 220) + 95, 220),
-      yaw: 0.38, pitch: -0.26, autoOrbit: true, orbitAngle: 0.42,
-    };
+    // 3) 统一 FT-VM 相机控制器（预设 + 自动环绕巡航 + Alt+鼠 / 右键+WASD/QE / F 聚焦）
+    const $ = (id) => document.getElementById(id);
+    let autoOrbit = true;
+    const initPanY = terrain.sampleHeight(-120, 220) + 95;
+    const camBinder = bindFtShowcaseCamera({
+      domElement: canvas,
+      windowObj: window,
+      camera,
+      eye: [-120, initPanY, 220],
+      target: [30, 56, -24],
+      moveSpeed: 56,
+      autoOrbit: true,
+      autoOrbitSpeed: 0.14,
+      onUserInteract: () => {
+        autoOrbit = false;
+        updateOrbitBtn();
+      },
+    });
     const PRESETS = {
       panorama: () => {
-        camState.autoOrbit = true;
-        camState.pos.set(-120, terrain.sampleHeight(-120, 220) + 95, 220);
-        camState.yaw = 0.38; camState.pitch = -0.26;
+        autoOrbit = true;
+        camBinder.setAutoOrbit(true);
+        camBinder.lookAt([-120, terrain.sampleHeight(-120, 220) + 95, 220], [30, 56, -24]);
       },
       closeup: () => {
-        camState.autoOrbit = false;
+        autoOrbit = false;
+        camBinder.setAutoOrbit(false);
         const y = terrain.sampleHeight(48, 12) + 14;
-        camState.pos.set(48, y, 12);
-        camState.yaw = 0.0; camState.pitch = -0.20;
+        camBinder.lookAt([48, y, 12], [48, y - 5.2, -14]);
       },
       seam: () => {
-        camState.autoOrbit = false;
-        camState.pos.set(0, 360, 320);
-        camState.yaw = 0.0; camState.pitch = -0.78;
+        autoOrbit = false;
+        camBinder.setAutoOrbit(false);
+        camBinder.lookAt([0, 360, 320], [0, 42, 0]);
       },
     };
-    function syncCameraFromState() {
-      camera.position.copy(camState.pos);
-      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(camState.pitch, camState.yaw, 0, 'YXZ'));
-      camera.quaternion.copy(q);
-      camera.updateMatrixWorld();
-    }
-    syncCameraFromState();
-
-    const keys = new Set();
-    let dragging = false, lastX = 0, lastY = 0;
-    canvas.addEventListener('pointerdown', (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; camState.autoOrbit = false; updateOrbitBtn(); });
-    window.addEventListener('pointerup', () => { dragging = false; });
-    window.addEventListener('pointermove', (e) => {
-      if (!dragging) return;
-      camState.yaw -= (e.clientX - lastX) * 0.0045;
-      camState.pitch = Math.max(-1.48, Math.min(1.48, camState.pitch - (e.clientY - lastY) * 0.0045));
-      lastX = e.clientX; lastY = e.clientY;
-    });
-    canvas.addEventListener('wheel', (e) => {
-      const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
-      camState.pos.addScaledVector(fwd, -e.deltaY * 0.08);
-      camState.autoOrbit = false; updateOrbitBtn();
-    }, { passive: true });
-    window.addEventListener('keydown', (e) => { keys.add(e.code); if (['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE'].includes(e.code)) { camState.autoOrbit = false; updateOrbitBtn(); } });
-    window.addEventListener('keyup', (e) => keys.delete(e.code));
 
     // 4) UI 绑定
-    const $ = (id) => document.getElementById(id);
     function setSunElevation(deg) {
       $('lbl-sun').textContent = `${deg}°`;
       const rad = (deg * Math.PI) / 180;
@@ -314,11 +302,11 @@
     function setPresetBtn(activeId) {
       for (const id of ['btn-cam-pan', 'btn-cam-closeup', 'btn-cam-seam']) $(id).classList.toggle('active', id === activeId);
     }
-    function updateOrbitBtn() { $('btn-orbit').textContent = camState.autoOrbit ? '暂停巡航' : '恢复巡航'; }
+    function updateOrbitBtn() { $('btn-orbit').textContent = autoOrbit ? '暂停巡航' : '恢复巡航'; }
     $('btn-cam-pan').addEventListener('click', () => { PRESETS.panorama(); setPresetBtn('btn-cam-pan'); updateOrbitBtn(); });
     $('btn-cam-closeup').addEventListener('click', () => { PRESETS.closeup(); setPresetBtn('btn-cam-closeup'); updateOrbitBtn(); });
     $('btn-cam-seam').addEventListener('click', () => { PRESETS.seam(); setPresetBtn('btn-cam-seam'); updateOrbitBtn(); });
-    $('btn-orbit').addEventListener('click', () => { camState.autoOrbit = !camState.autoOrbit; updateOrbitBtn(); });
+    $('btn-orbit').addEventListener('click', () => { autoOrbit = !autoOrbit; camBinder.setAutoOrbit(autoOrbit); updateOrbitBtn(); });
 
     window.addEventListener('resize', () => {
       camera.aspect = window.innerWidth / window.innerHeight;
@@ -335,28 +323,13 @@
       const dt = Math.min(0.05, Math.max(0.0001, (now - prevT) * 0.001));
       prevT = now;
 
-      if (camState.autoOrbit) {
-        camState.orbitAngle += dt * 0.14;
-        const r = 210;
-        const cx = Math.sin(camState.orbitAngle) * r;
-        const cz = Math.cos(camState.orbitAngle) * r;
-        const groundY = terrain.sampleHeight(cx, cz);
-        camState.pos.set(cx, Math.max(groundY + 46, 118), cz);
-        camera.position.copy(camState.pos);
-        camera.lookAt(30, 56, -24);
-        const eul = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ');
-        camState.yaw = eul.y; camState.pitch = eul.x;
-      } else {
-        const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 160 : 52) * dt;
-        const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
-        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
-        if (keys.has('KeyW')) camState.pos.addScaledVector(fwd, speed);
-        if (keys.has('KeyS')) camState.pos.addScaledVector(fwd, -speed);
-        if (keys.has('KeyD')) camState.pos.addScaledVector(right, speed);
-        if (keys.has('KeyA')) camState.pos.addScaledVector(right, -speed);
-        if (keys.has('KeyE')) camState.pos.y += speed;
-        if (keys.has('KeyQ')) camState.pos.y -= speed;
-        syncCameraFromState();
+      camBinder.setAutoOrbit(autoOrbit);
+      camBinder.update(dt);
+      if (autoOrbit) {
+        const minY = Math.max(terrain.sampleHeight(camera.position.x, camera.position.z) + 46, 118);
+        if (camera.position.y < minY) {
+          camBinder.lookAt([camera.position.x, minY, camera.position.z], [30, 56, -24], false);
+        }
       }
 
       const t0 = performance.now();
@@ -393,12 +366,13 @@
       setViewMode: applyViewMode,
       setPreset(name) {
         if (PRESETS[name]) PRESETS[name]();
-        camState.autoOrbit = false;
-        syncCameraFromState();
+        autoOrbit = false;
+        camBinder.setAutoOrbit(false);
+        updateOrbitBtn();
       },
       setPatchGridN(n) { $('sel-grid').value = String(n); terrain.setPatchGridN(Number(n)); },
       setVdmCount(n) { $('sel-vdm-count').value = String(n); vdmInstancer.setInstances(buildNatureInstances(Number(n))); },
-      setAutoOrbit(v) { camState.autoOrbit = Boolean(v); updateOrbitBtn(); },
+      setAutoOrbit(v) { autoOrbit = Boolean(v); camBinder.setAutoOrbit(autoOrbit); updateOrbitBtn(); },
       getStats: () => latestStats,
     };
   </script>

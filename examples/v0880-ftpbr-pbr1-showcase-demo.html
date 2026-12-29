@@ -57,6 +57,7 @@
     import { createSharedFtAmbientShUniforms } from '../rendering/pbr/FtPbrMaterialAdapter.js';
     import { createDiurnalAndInteriorShController, writeShCoeffsToVec3Array16 } from '../rendering/sky/ShThreeBridgeAndPresets.js';
     import { FT_PBR_VARIANT_CATALOG, FT_PBR_MAX_VARIANT_BUDGET } from '../rendering/pbr/FtPbrVariantMatrix.js';
+    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
 
     const canvas = document.getElementById('stage');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -70,6 +71,7 @@
     const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 120);
     camera.position.set(0, 2.35, 9.8);
     camera.lookAt(0, 1.05, 0);
+    const camBinder = bindFtShowcaseCamera({ domElement: canvas, camera, target: [0, 1.05, 0], moveSpeed: 12 });
 
     const shUniforms = createSharedFtAmbientShUniforms({ THREE, enableAmbientSh: true, shMode: '16', shIntensity: 1.05, iblIntensity: 1.15 });
     const shCtrl = createDiurnalAndInteriorShController();
@@ -176,6 +178,7 @@
       const dt = Math.min(0.05, Math.max(0.0001, (now - lastTs) * 0.001));
       lastTs = now;
       t += dt;
+      camBinder.update(dt);
       items[1].mesh.rotation.y = t * 0.45;
       items[3].mesh.rotation.y = -t * 0.45;
       items[4].mesh.rotation.y = Math.sin(t * 0.5) * 0.55;

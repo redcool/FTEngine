@@ -98,6 +98,7 @@
       FT_WATER2_BAKED_TIERS,
       mountFtWater2ToThree,
     } from '../rendering/water/index.js';
+    import { bindFtShowcaseCamera } from './common/FtShowcaseCameraBinder.js';
 
     const urlParams = new URLSearchParams(location.search);
     const forceNoCommercial = urlParams.get('mode') === 'no-commercial' || urlParams.get('noCommercial') === '1';
@@ -366,26 +367,14 @@
     selTrack.value = waterCtrl.activeTrack;
     selTier.value = waterCtrl.activeBakedTier;
 
-    // 简单左键环绕 / 滚轮推拉交互
-    let dragging = false, lastX = 0, lastY = 0;
-    const lookTarget = new THREE.Vector3(0, 0, -10);
-    canvas.addEventListener('pointerdown', (e) => { if (e.button === 0) { dragging = true; lastX = e.clientX; lastY = e.clientY; } });
-    window.addEventListener('pointerup', () => { dragging = false; });
-    window.addEventListener('pointermove', (e) => {
-      if (!dragging) return;
-      const dx = (e.clientX - lastX) * 0.0045, dy = (e.clientY - lastY) * 0.0035;
-      lastX = e.clientX; lastY = e.clientY;
-      const off = camera.position.clone().sub(lookTarget);
-      off.applyAxisAngle(new THREE.Vector3(0, 1, 0), -dx);
-      off.y = Math.max(0.65, Math.min(45, off.y + dy * off.length() * 0.4));
-      camera.position.copy(lookTarget).add(off);
-      camera.lookAt(lookTarget);
+    // 统一 FT-VM 相机控制器（Alt+左环绕 · Alt+右缩放 · 中键平移 · 右键+WASD飞行 · 滚轮推进 · F聚焦）
+    const initCamPreset = CAMERA_PRESETS[activeCameraPreset] || CAMERA_PRESETS.vista;
+    const camBinder = bindFtShowcaseCamera({
+      domElement: canvas,
+      camera,
+      target: initCamPreset.look,
+      moveSpeed: 28,
     });
-    canvas.addEventListener('wheel', (e) => {
-      const dir = camera.position.clone().sub(lookTarget);
-      const len = Math.max(2.5, Math.min(180, dir.length() * (1 + Math.sign(e.deltaY) * 0.09)));
-      camera.position.copy(lookTarget).add(dir.normalize().multiplyScalar(len));
-    }, { passive: true });
 
     document.getElementById('hud-toggle').addEventListener('click', () => {
       document.getElementById('hud').classList.toggle('collapsed');
@@ -446,6 +435,7 @@
     let manualPaused = false;
 
     function renderSingleStep(dt) {
+      if (!manualPaused && dt > 0) camBinder.update(dt);
       let gpuEnc = null;
       if (webgpuDevice && waterCtrl.activeTrack === FT_WATER2_TRACKS.FFT_WEBGPU) {
         gpuEnc = webgpuDevice.createCommandEncoder();
@@ -508,6 +498,7 @@
         camera.position.x += Number(dx) || 0;
         camera.position.y += Number(dy) || 0;
         camera.position.z += Number(dz) || 0;
+        camBinder.syncFromCamera();
         renderSingleStep(0.0);
       },
       stepDeterministic: (dt = 1 / 30, steps = 1) => {
