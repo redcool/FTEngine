@@ -1,4 +1,11 @@
-// index.js — FTEngine L2 渲染子域 rendering/water/ 统一导出入口（Phase I-2 64 帧 Texture2DArray 烘焙海面水体 + v0.3.3.0 真 GPU 挂载器）。
+// index.js — FTEngine L2 渲染子域 rendering/water/ 统一导出入口（FTWater 2.0 双轨水体：Crest Clipmap + WebGPU 3 级联 JONSWAP FFT + Blender 64 帧零发热烘焙 + 统一物理光学着色）。
 export * from './OceanSequenceWaterSystem.js';
 export * from './PowerWaterRefractionShaders.js';
 export * from './ThreeOceanWaterMounter.js';
+export * from './FtCrestClipmapGrid.js';
+export * from './OceanJonswapStockhamMath.js';
+export * from './WebGpuOceanFftCompute.js';
+export * from './FtWater2DualTrackController.js';
+export * from './FtWater2OpticsMath.js';
+export * from './FtWater2OpticalShaders.js';
+export * from './FtWater2ThreeMounter.js';

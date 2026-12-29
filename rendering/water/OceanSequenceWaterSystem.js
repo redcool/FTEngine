@@ -1,10 +1,8 @@
-// OceanSequenceWaterSystem.js — Phase I-2 64 帧 Texture2DArray 烘焙海面水体系统（FTEngine v0.1.7.0）。
-// 核心能力（严格走独立 Water Pass 重绑定，不挤占 Forward PBR 16 槽）：
-//   1. 消费 Ktx2RuntimeTranscoder 解析原生 layerCount=64 逐层独立 Mip 海面序列（ocean_jonswap_64f_{128,256}_*.ktx2），彻底根治 8×8 整图跨帧 Mip 渗色；
-//   2. RG=切线法线 XY / B=归一化波高 / A=Jacobian 折浪白沫，支持相邻帧平滑插值 mix(layer0, layer1, frac) + 双非整数缩放（1.0× + 0.37× @ 37° 且法线精确 -37° 反旋）+ 4 组解析 Gerstner 大浪 + 联动 LocalInteractiveField2D 水波；
-//   3. 按需关闭实现严格 0 显存占用（enabled=false -> memoryBytes=0, waterTextureUnits=0），护航无大海域地图；
-//   4. --no-commercial 零 404 兜底：无本地商业 .ktx2 时严禁 fetch('/shared-assets/...')，纯解析 4 组 Gerstner + 交互场零报错运行；
-//   5. ±100m 三连原点漂移严格 0.000000m 误差（双精度世界相位累加锚点）。
+// OceanSequenceWaterSystem.js — 64 帧 Texture2DArray 烘焙海面水体系统（支持 FTW2 64B 零拷贝容器与 KTX2 双源，决策 #136 Wave 2 · <=400L）。
+// 核心契约：
+//   1. 支持 Wave 1 Blender 5.2 离线烘焙 .ftwater.bin（FTW2 64B 小端固定头 + RGBA8 64 层零拷贝 Uint8Array 直传）与 KTX2 64 层序列；
+//   2. 相邻帧线性插值 mix(layer0, layer1, frac) + 双非整数缩放（1.0x @ 0° + 0.37x @ 37° 且法线/水平位移精确 -37° 反旋）彻底消除无限海面平铺周期感；
+//   3. 按需关闭严格 0 显存，--no-commercial 严格 0 次 fetch / 0 条 404 回退解析 Gerstner，±100m 原点漂移严格 0.000000m 误差。
 
 import {
   parseKtx2HeaderAndMetadata,
@@ -14,11 +12,13 @@ import {
 const TWO_PI = Math.PI * 2;
 const COS_37 = 0.79863551;
 const SIN_37 = 0.60181502;
+export const FTW2_MAGIC_U32 = 0x32575446; // Little-Endian "FTW2"
+export const FTW2_CHANNEL_PACK = Object.freeze({ DISP_FOAM: 1, NORMAL_HEIGHT: 2 });
 
 export const OCEAN_WATER_PASS_BUDGET = Object.freeze({
   passBucket: 'water',
-  forwardSlotDelta: 0, // 独立 Water Pass 重绑定，绝不挤占 Forward PBR 16 槽
-  maxWaterTextureUnits: 4, // 1x OceanArray(64层) + 1x InteractiveField + 1x SceneDepth + 1x SceneColor/Env
+  forwardSlotDelta: 0,
+  maxWaterTextureUnits: 4,
 });
 
 export const DEFAULT_GERSTNER_SWELL_WAVES = Object.freeze([
@@ -28,169 +28,151 @@ export const DEFAULT_GERSTNER_SWELL_WAVES = Object.freeze([
   Object.freeze({ dirX: 0.94, dirZ: -0.34, steepness: 0.08, wavelength: 6.4, speedScale: 1.31 }),
 ]);
 
-function clamp01(v) {
-  return v < 0 ? 0 : v > 1 ? 1 : v;
+function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+function fract(v) { return v - Math.floor(v); }
+function sanitizeFinite(v, fb = 0) { const n = Number(v); return Number.isFinite(n) ? n : fb; }
+
+/** 解析 FTW2 (.ftwater.bin) 64 字节固定头并返回零拷贝 RGBA8 64 层像素视图（0 解压发热）。 */
+export function parseFtw2BinaryContainer(inputBuffer) {
+  const isView = ArrayBuffer.isView(inputBuffer);
+  const ab = isView ? inputBuffer.buffer : inputBuffer;
+  const baseOffset = isView ? inputBuffer.byteOffset : 0;
+  const byteLength = isView ? inputBuffer.byteLength : ab?.byteLength || 0;
+  if (!(ab instanceof ArrayBuffer) || byteLength < 64) {
+    throw new Error(`FTW2 容器长度不足 64 字节（实际 ${byteLength}）`);
+  }
+  const dv = new DataView(ab, baseOffset, byteLength);
+  const magicU32 = dv.getUint32(0, true);
+  if (magicU32 !== FTW2_MAGIC_U32) throw new Error(`FTW2 魔数校验失败: 0x${magicU32.toString(16)}`);
+  const version = dv.getUint32(4, true);
+  if (version !== 1) throw new Error(`不支持的 FTW2 版本: ${version}`);
+  const width = dv.getUint32(8, true);
+  const height = dv.getUint32(12, true);
+  const layerCount = dv.getUint32(16, true);
+  const channelPackId = dv.getUint32(20, true);
+  const tileMeters = dv.getFloat32(24, true);
+  const loopPeriodSec = dv.getFloat32(28, true);
+  const minDisp = [dv.getFloat32(32, true), dv.getFloat32(36, true), dv.getFloat32(40, true)];
+  const maxDisp = [dv.getFloat32(44, true), dv.getFloat32(48, true), dv.getFloat32(52, true)];
+  const headerBytes = dv.getUint32(56, true);
+  const payloadBytes = dv.getUint32(60, true);
+  const expectedBytes = width * height * layerCount * 4;
+  if (headerBytes !== 64 || payloadBytes !== expectedBytes || byteLength < headerBytes + payloadBytes) {
+    throw new Error(`FTW2 负载尺寸失配: header=${headerBytes}, payload=${payloadBytes}, expected=${expectedBytes}`);
+  }
+  return {
+    magic: 'FTW2', version, width, height, layerCount, channelPackId, tileMeters, loopPeriodSec,
+    minDisp, maxDisp, headerBytes, payloadBytes,
+    pixels: new Uint8Array(ab, baseOffset + 64, payloadBytes),
+  };
 }
 
-function fract(v) {
-  return v - Math.floor(v);
+/** 构造确定性合成 FTW2 二进制容器（供无外部商业资产环境单测零磁盘校验）。 */
+export function buildSyntheticFtw2Buffer({
+  width = 16, height = 16, layerCount = 64, channelPackId = 1,
+  tileMeters = 32.0, loopPeriodSec = 8.0,
+  minDisp = [-0.65, -0.78, -0.31], maxDisp = [0.65, 0.78, 0.31],
+} = {}) {
+  const payloadBytes = width * height * layerCount * 4;
+  const ab = new ArrayBuffer(64 + payloadBytes);
+  const dv = new DataView(ab);
+  dv.setUint32(0, FTW2_MAGIC_U32, true);
+  dv.setUint32(4, 1, true);
+  dv.setUint32(8, width, true);
+  dv.setUint32(12, height, true);
+  dv.setUint32(16, layerCount, true);
+  dv.setUint32(20, channelPackId, true);
+  dv.setFloat32(24, tileMeters, true);
+  dv.setFloat32(28, loopPeriodSec, true);
+  for (let i = 0; i < 3; i += 1) { dv.setFloat32(32 + i * 4, minDisp[i], true); dv.setFloat32(44 + i * 4, maxDisp[i], true); }
+  dv.setUint32(56, 64, true);
+  dv.setUint32(60, payloadBytes, true);
+  const px = new Uint8Array(ab, 64, payloadBytes);
+  for (let lv = 0; lv < layerCount; lv += 1) {
+    const ph = (lv / layerCount) * TWO_PI;
+    const base = lv * width * height * 4;
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const u = (x / width) * TWO_PI, v = (y / height) * TWO_PI;
+        const h = 0.5 + 0.28 * Math.sin(u + ph) + 0.18 * Math.cos(v - ph);
+        const o = base + (y * width + x) * 4;
+        px[o] = Math.round(clamp01(0.5 + 0.22 * Math.cos(u + ph)) * 255);
+        px[o + 1] = Math.round(clamp01(channelPackId === 1 ? h : 0.5 - 0.22 * Math.sin(v - ph)) * 255);
+        px[o + 2] = Math.round(clamp01(channelPackId === 1 ? 0.5 + 0.18 * Math.sin(v - ph) : h) * 255);
+        px[o + 3] = Math.round(clamp01((h - 0.64) * 2.6) * 255);
+      }
+    }
+  }
+  return ab;
 }
 
-function sanitizeFinite(v, fallback = 0) {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
-}
-
-/**
- * 4 组非谐波解析 Gerstner 海浪求值（同时用于宏观涌浪叠加与 --no-commercial 零 404 纯解析回退）。
- */
+/** 4 组非谐波解析 Gerstner 海浪求值（用于宏观涌浪叠加与 --no-commercial 零 404 纯解析回退）。 */
 export function evaluateAnalyticalGerstner4Cpu(worldX, worldZ, timeSeconds, waves = DEFAULT_GERSTNER_SWELL_WAVES) {
-  let dispX = 0;
-  let dispY = 0;
-  let dispZ = 0;
-  let tx = 1;
-  let ty = 0;
-  let tz = 0;
-  let bx = 0;
-  let by = 0;
-  let bz = 1;
-  let crestAccum = 0;
-
+  let dispX = 0, dispY = 0, dispZ = 0, tx = 1, ty = 0, tz = 0, bx = 0, by = 0, bz = 1, crestAccum = 0;
   for (let i = 0; i < waves.length; i += 1) {
     const w = waves[i];
     const len = Math.hypot(w.dirX, w.dirZ) || 1;
-    const dx = w.dirX / len;
-    const dz = w.dirZ / len;
+    const dx = w.dirX / len, dz = w.dirZ / len;
     const steep = Math.min(0.25, Math.max(0, w.steepness));
-    const wl = Math.max(0.5, w.wavelength);
-    const k = TWO_PI / wl;
-    const c = Math.sqrt(9.8 / k);
-    const phase = k * (dx * worldX + dz * worldZ) - c * timeSeconds * (w.speedScale ?? 1.0);
-    const a = steep / k;
-    const sinP = Math.sin(phase);
-    const cosP = Math.cos(phase);
-
-    dispX += dx * a * cosP;
-    dispY += a * sinP;
-    dispZ += dz * a * cosP;
-
-    tx += -dx * dx * steep * sinP;
-    ty += dx * steep * cosP;
-    tz += -dx * dz * steep * sinP;
-
-    bx += -dx * dz * steep * sinP;
-    by += dz * steep * cosP;
-    bz += -dz * dz * steep * sinP;
-
+    const k = TWO_PI / Math.max(0.5, w.wavelength);
+    const phase = k * (dx * worldX + dz * worldZ) - Math.sqrt(9.8 * k) * timeSeconds * (w.speedScale ?? 1.0);
+    const a = steep / k, sinP = Math.sin(phase), cosP = Math.cos(phase);
+    dispX += dx * a * cosP; dispY += a * sinP; dispZ += dz * a * cosP;
+    tx += -dx * dx * steep * sinP; ty += dx * steep * cosP; tz += -dx * dz * steep * sinP;
+    bx += -dx * dz * steep * sinP; by += dz * steep * cosP; bz += -dz * dz * steep * sinP;
     crestAccum += Math.max(0, sinP) * steep;
   }
-
-  // N = normalize(cross(B, T))
-  const nx = by * tz - bz * ty;
-  const ny = bz * tx - bx * tz;
-  const nz = bx * ty - by * tx;
-  const nLen = Math.hypot(nx, ny, nz) || 1;
-  const normal = ny < 0
-    ? { x: -nx / nLen, y: -ny / nLen, z: -nz / nLen }
-    : { x: nx / nLen, y: ny / nLen, z: nz / nLen };
-
+  const nx = by * tz - bz * ty, ny = bz * tx - bx * tz, nz = bx * ty - by * tx;
+  const s = (ny < 0 ? -1 : 1) / (Math.hypot(nx, ny, nz) || 1);
   return {
     displacement: { x: dispX, y: dispY, z: dispZ },
-    normal,
+    normal: { x: nx * s, y: ny * s, z: nz * s },
     foam: clamp01((crestAccum - 0.18) * 1.6),
   };
 }
 
-/**
- * 64 帧 Texture2DArray 相邻帧插值索引计算（保证 64 帧首尾无缝循环）。
- */
+/** 64 帧 Texture2DArray 相邻帧插值索引计算（保证 frame[63]->frame[0] 无缝闭环）。 */
 export function computeOceanSequenceFrameBlend(timeSeconds, loopPeriodSeconds = 8.0, layerCount = 64) {
   const safeLayers = Math.max(1, Math.floor(layerCount));
   const safePeriod = Math.max(0.25, sanitizeFinite(loopPeriodSeconds, 8.0));
   const phase = fract(sanitizeFinite(timeSeconds, 0) / safePeriod);
   const f = phase * safeLayers;
   const layer0 = Math.floor(f) % safeLayers;
-  const layer1 = (layer0 + 1) % safeLayers;
-  const blend = f - Math.floor(f);
-  return { layer0, layer1, blend, phase };
+  return { layer0, layer1: (layer0 + 1) % safeLayers, blend: f - Math.floor(f), phase };
 }
 
-/**
- * 结合双非整数缩放（1.0x + 0.37x @ 37° 且法线精确 -37° 反旋）解码 64 帧海面 RGBA 样本。
- */
+/** 双非整数缩放（1.0x @ 0° + 0.37x @ 37° 且法线精确 -37° 反旋）解码 64 帧海面样本。 */
 export function decodeDualScaleOceanSample(sampleA, sampleB, dualWeight = 0.55) {
-  const wB = clamp01(dualWeight);
-  const wA = 1.0 - wB * 0.32;
-  const nAx = sampleA[0] * 2 - 1;
-  const nAy = sampleA[1] * 2 - 1;
-  const nBxLocal = sampleB[0] * 2 - 1;
-  const nByLocal = sampleB[1] * 2 - 1;
-  // 逆旋转 -37° 对齐回世界 XZ 切线基
-  const nBx = COS_37 * nBxLocal + SIN_37 * nByLocal;
-  const nBy = -SIN_37 * nBxLocal + COS_37 * nByLocal;
-
-  const mx = nAx * wA + nBx * wB;
-  const mz = nAy * wA + nBy * wB;
+  const wB = clamp01(dualWeight), wA = 1.0 - wB * 0.32;
+  const nAx = sampleA[0] * 2 - 1, nAy = sampleA[1] * 2 - 1;
+  const nBxL = sampleB[0] * 2 - 1, nByL = sampleB[1] * 2 - 1;
+  const mx = nAx * wA + (COS_37 * nBxL + SIN_37 * nByL) * wB;
+  const mz = nAy * wA + (-SIN_37 * nBxL + COS_37 * nByL) * wB;
   const my = Math.sqrt(Math.max(0.04, 1.0 - Math.min(0.96, mx * mx + mz * mz)));
   const invLen = 1 / Math.hypot(mx, my, mz);
-
-  const height = ((sampleA[2] - 0.5) * 2 * wA) + ((sampleB[2] - 0.5) * 2 * wB);
-  const foam = clamp01(Math.max(sampleA[3], sampleB[3] * 0.85));
-
   return {
     normal: { x: mx * invLen, y: my * invLen, z: mz * invLen },
-    signedHeight: height,
-    foam,
+    signedHeight: (sampleA[2] - 0.5) * 2 * wA + (sampleB[2] - 0.5) * 2 * wB,
+    foam: clamp01(Math.max(sampleA[3], sampleB[3] * 0.85)),
   };
 }
 
-/**
- * WebGL2 GLSL 300 es 64 帧 Texture2DArray 烘焙海面 + 双非整数去重 + 4 组 Gerstner 核心片段。
- */
 export const GLSL300_OCEAN_SEQUENCE_ARRAY_SNIPPET = /* glsl */ `
 precision highp sampler2DArray;
-
-vec4 sampleOceanSequenceLayerBlend(
-  sampler2DArray oceanArrayTex,
-  vec2 uv,
-  float layer0,
-  float layer1,
-  float frameFrac
-) {
-  vec4 s0 = texture(oceanArrayTex, vec3(uv, layer0));
-  vec4 s1 = texture(oceanArrayTex, vec3(uv, layer1));
-  return mix(s0, s1, frameFrac);
+vec4 sampleOceanSequenceLayerBlend(sampler2DArray oceanArrayTex, vec2 uv, float layer0, float layer1, float frameFrac) {
+  return mix(texture(oceanArrayTex, vec3(uv, layer0)), texture(oceanArrayTex, vec3(uv, layer1)), frameFrac);
 }
-
 void evaluateDualScaleOceanArray(
-  sampler2DArray oceanArrayTex,
-  vec2 worldXZ,
-  float macroScale,
-  float microScale,
-  float layer0A,
-  float layer1A,
-  float fracA,
-  float layer0B,
-  float layer1B,
-  float fracB,
-  out vec3 outNormalWS,
-  out float outHeight,
-  out float outFoam
+  sampler2DArray oceanArrayTex, vec2 worldXZ, float macroScale, float microScale,
+  float l0A, float l1A, float fA, float l0B, float l1B, float fB,
+  out vec3 outNormalWS, out float outHeight, out float outFoam
 ) {
-  vec2 uvA = worldXZ * macroScale;
-  const float c37 = 0.79863551;
-  const float s37 = 0.60181502;
+  const float c37 = 0.79863551; const float s37 = 0.60181502;
   vec2 rotXZ = vec2(c37 * worldXZ.x - s37 * worldXZ.y, s37 * worldXZ.x + c37 * worldXZ.y);
-  vec2 uvB = rotXZ * microScale + vec2(0.17, 0.43);
-
-  vec4 sA = sampleOceanSequenceLayerBlend(oceanArrayTex, uvA, layer0A, layer1A, fracA);
-  vec4 sB = sampleOceanSequenceLayerBlend(oceanArrayTex, uvB, layer0B, layer1B, fracB);
-
-  vec2 nA = sA.rg * 2.0 - 1.0;
-  vec2 nBL = sB.rg * 2.0 - 1.0;
-  vec2 nB = vec2(c37 * nBL.x + s37 * nBL.y, -s37 * nBL.x + c37 * nBL.y);
-
-  vec2 mergedXZ = nA * 0.82 + nB * 0.52;
+  vec4 sA = sampleOceanSequenceLayerBlend(oceanArrayTex, worldXZ * macroScale, l0A, l1A, fA);
+  vec4 sB = sampleOceanSequenceLayerBlend(oceanArrayTex, rotXZ * microScale + vec2(0.17, 0.43), l0B, l1B, fB);
+  vec2 nA = sA.rg * 2.0 - 1.0; vec2 nBL = sB.rg * 2.0 - 1.0;
+  vec2 mergedXZ = nA * 0.82 + vec2(c37 * nBL.x + s37 * nBL.y, -s37 * nBL.x + c37 * nBL.y) * 0.52;
   float ny = sqrt(max(0.04, 1.0 - min(0.96, dot(mergedXZ, mergedXZ))));
   outNormalWS = normalize(vec3(mergedXZ.x, ny, mergedXZ.y));
   outHeight = (sA.b - 0.5) * 1.64 + (sB.b - 0.5) * 1.04;
@@ -198,159 +180,98 @@ void evaluateDualScaleOceanArray(
 }
 `;
 
-/**
- * WebGPU WGSL 同源 64 帧 texture_2d_array 海面采样片段。
- */
 export const WGSL_OCEAN_SEQUENCE_ARRAY_SNIPPET = /* wgsl */ `
-struct OceanSampleResult {
-  normalWS: vec3<f32>,
-  signedHeight: f32,
-  foam: f32,
-};
-
+struct OceanSampleResult { normalWS: vec3<f32>, signedHeight: f32, foam: f32 };
 fn evaluateDualScaleOceanArray(
-  oceanArrayTex: texture_2d_array<f32>,
-  oceanSampler: sampler,
-  worldXZ: vec2<f32>,
-  macroScale: f32,
-  microScale: f32,
-  layer0A: i32,
-  layer1A: i32,
-  fracA: f32,
-  layer0B: i32,
-  layer1B: i32,
-  fracB: f32
+  oceanArrayTex: texture_2d_array<f32>, oceanSampler: sampler, worldXZ: vec2<f32>,
+  macroScale: f32, microScale: f32, l0A: i32, l1A: i32, fA: f32, l0B: i32, l1B: i32, fB: f32
 ) -> OceanSampleResult {
-  let c37 = 0.79863551;
-  let s37 = 0.60181502;
+  let c37 = 0.79863551; let s37 = 0.60181502;
   let uvA = worldXZ * macroScale;
-  let rotXZ = vec2<f32>(c37 * worldXZ.x - s37 * worldXZ.y, s37 * worldXZ.x + c37 * worldXZ.y);
-  let uvB = rotXZ * microScale + vec2<f32>(0.17, 0.43);
-
-  let sA = mix(
-    textureSample(oceanArrayTex, oceanSampler, uvA, layer0A),
-    textureSample(oceanArrayTex, oceanSampler, uvA, layer1A),
-    fracA
-  );
-  let sB = mix(
-    textureSample(oceanArrayTex, oceanSampler, uvB, layer0B),
-    textureSample(oceanArrayTex, oceanSampler, uvB, layer1B),
-    fracB
-  );
-
-  let nA = sA.rg * 2.0 - 1.0;
-  let nBL = sB.rg * 2.0 - 1.0;
-  let nB = vec2<f32>(c37 * nBL.x + s37 * nBL.y, -s37 * nBL.x + c37 * nBL.y);
-  let mergedXZ = nA * 0.82 + nB * 0.52;
-  let ny = sqrt(max(0.04, 1.0 - min(0.96, dot(mergedXZ, mergedXZ))));
-
+  let uvB = vec2<f32>(c37 * worldXZ.x - s37 * worldXZ.y, s37 * worldXZ.x + c37 * worldXZ.y) * microScale + vec2<f32>(0.17, 0.43);
+  let sA = mix(textureSample(oceanArrayTex, oceanSampler, uvA, l0A), textureSample(oceanArrayTex, oceanSampler, uvA, l1A), fA);
+  let sB = mix(textureSample(oceanArrayTex, oceanSampler, uvB, l0B), textureSample(oceanArrayTex, oceanSampler, uvB, l1B), fB);
+  let nA = sA.rg * 2.0 - 1.0; let nBL = sB.rg * 2.0 - 1.0;
+  let mergedXZ = nA * 0.82 + vec2<f32>(c37 * nBL.x + s37 * nBL.y, -s37 * nBL.x + c37 * nBL.y) * 0.52;
   var out: OceanSampleResult;
-  out.normalWS = normalize(vec3<f32>(mergedXZ.x, ny, mergedXZ.y));
+  out.normalWS = normalize(vec3<f32>(mergedXZ.x, sqrt(max(0.04, 1.0 - min(0.96, dot(mergedXZ, mergedXZ)))), mergedXZ.y));
   out.signedHeight = (sA.b - 0.5) * 1.64 + (sB.b - 0.5) * 1.04;
   out.foam = clamp(max(sA.a, sB.a * 0.85), 0.0, 1.0);
   return out;
 }
 `;
 
-/**
- * 创建 64 帧 Texture2DArray 烘焙海面水体控制器（支持按需关闭 0 显存、--no-commercial 零 404 纯 Gerstner 回退、±100m 漂移零误差）。
- */
+/** 创建 64 帧海面水体控制器（支持 FTW2 .ftwater.bin 与 KTX2 双源、关闭 0 显存、--no-commercial 零 404）。 */
 export function createOceanSequenceWaterSystem({
-  enabled = true,
-  noCommercial = false,
-  loopPeriodSeconds = 8.0,
-  spatialSizeMeters = 50.0,
-  macroScale = 0.02, // 1 / 50m
-  microScale = 0.054, // 非整数次级缩放
-  heightScale = 0.45,
-  interactiveField = null,
-  capabilities = null,
+  enabled = true, noCommercial = false, loopPeriodSeconds = 8.0, spatialSizeMeters = 32.0,
+  macroScale = 0.03125, microScale = 0.08446, heightScale = 0.45, interactiveField = null, capabilities = null,
 } = {}) {
   let isEnabled = Boolean(enabled);
-  let mode = noCommercial ? 'gerstner_fallback' : 'gerstner_fallback';
-  let elapsedSeconds = 0;
-  // 双精度原点漂移累加器：保证 ±100m 三连漂移后海浪相位连续 0.000000m 误差
-  let originAccumX = 0;
-  let originAccumY = 0;
-  let originAccumZ = 0;
-
-  let loadedMeta = null;
-  let level0LayerBytes = null;
-  let layerStrideBytes = 0;
-  let gpuMemoryBytes = 0;
-  let fetchAttemptCount = 0;
-  let fetch404Count = 0;
-  let disposed = false;
-
+  let mode = 'gerstner_fallback';
+  let elapsedSeconds = 0, originAccumX = 0, originAccumY = 0, originAccumZ = 0;
+  let loadedMeta = null, level0LayerBytes = null, ftw2Disp = null, ftw2Norm = null;
+  let layerStrideBytes = 0, gpuMemoryBytes = 0, fetchAttemptCount = 0, fetch404Count = 0, disposed = false;
   const transcoder = createKtx2RuntimeTranscoder({ capabilities });
 
   function setEnabled(nextEnabled) {
     isEnabled = Boolean(nextEnabled);
     if (!isEnabled) {
-      // 按需关闭释放海面数组数据，实现严格 0 显存占用
-      loadedMeta = null;
-      level0LayerBytes = null;
-      layerStrideBytes = 0;
-      gpuMemoryBytes = 0;
-      mode = 'disabled';
+      loadedMeta = null; level0LayerBytes = null; ftw2Disp = null; ftw2Norm = null;
+      layerStrideBytes = 0; gpuMemoryBytes = 0; mode = 'disabled';
     } else if (!loadedMeta) {
       mode = 'gerstner_fallback';
     }
     return isEnabled;
   }
 
-  /**
-   * 载入并转码 KTX2 layerCount=64 海面数组缓冲（直接由 Ktx2RuntimeTranscoder 解码，零跨帧 Mip 渗色）。
-   */
+  function loadFtw2OceanBuffers(dispFoamBuffer, normalHeightBuffer = null) {
+    if (!isEnabled || disposed) return { loaded: false, mode: 'disabled', memoryBytes: 0 };
+    const disp = parseFtw2BinaryContainer(dispFoamBuffer);
+    const norm = normalHeightBuffer ? parseFtw2BinaryContainer(normalHeightBuffer) : null;
+    ftw2Disp = disp; ftw2Norm = norm;
+    loopPeriodSeconds = disp.loopPeriodSec || loopPeriodSeconds;
+    spatialSizeMeters = disp.tileMeters || spatialSizeMeters;
+    macroScale = 1 / Math.max(1, spatialSizeMeters);
+    microScale = 1 / Math.max(0.5, spatialSizeMeters * 0.37);
+    loadedMeta = {
+      container: 'FTW2', width: disp.width, height: disp.height, layerCount: disp.layerCount,
+      tileMeters: disp.tileMeters, loopPeriodSec: disp.loopPeriodSec,
+      minDisp: [...disp.minDisp], maxDisp: [...disp.maxDisp],
+    };
+    level0LayerBytes = (norm || disp).pixels;
+    layerStrideBytes = disp.width * disp.height * 4;
+    gpuMemoryBytes = disp.payloadBytes + (norm ? norm.payloadBytes : 0);
+    mode = 'blender_baked_ftw2_array64';
+    return { loaded: true, mode, meta: { ...loadedMeta }, memoryBytes: gpuMemoryBytes, dispPack: disp, normPack: norm };
+  }
+
   async function loadKtx2OceanBuffer(arrayBuffer, options = {}) {
-    if (!isEnabled || disposed) {
-      return { loaded: false, mode: 'disabled', memoryBytes: 0 };
-    }
+    if (!isEnabled || disposed) return { loaded: false, mode: 'disabled', memoryBytes: 0 };
     const parsed = parseKtx2HeaderAndMetadata(arrayBuffer);
-    if (parsed.layerCount < 2) {
-      throw new Error(`海面序列需要 Texture2DArray (layerCount >= 2)，实际收到 layerCount=${parsed.layerCount}`);
-    }
+    if (parsed.layerCount < 2) throw new Error(`海面序列需要 layerCount >= 2，实际 ${parsed.layerCount}`);
     const decoded = await transcoder.transcodeKtx2(arrayBuffer, {
       preferredAstcBlock: options.preferredAstcBlock || parsed.astcBlockSize || '6x6',
-      minMipLevel: 0,
-      maxMipLevel: 0,
-      forceFallbackRgba8: Boolean(options.forceFallbackRgba8),
+      minMipLevel: 0, maxMipLevel: 0, forceFallbackRgba8: Boolean(options.forceFallbackRgba8),
     });
+    ftw2Disp = null; ftw2Norm = null;
     loadedMeta = {
-      width: decoded.width,
-      height: decoded.height,
-      layerCount: decoded.layerCount,
-      levelCount: parsed.levelCount,
-      targetFormat: decoded.targetFormat,
-      astcBlockSize: parsed.astcBlockSize,
-      channelLayout: decoded.channelLayout,
-      usedFallbackRgba8: decoded.usedFallbackRgba8,
+      width: decoded.width, height: decoded.height, layerCount: decoded.layerCount,
+      levelCount: parsed.levelCount, targetFormat: decoded.targetFormat,
+      astcBlockSize: parsed.astcBlockSize, channelLayout: decoded.channelLayout, usedFallbackRgba8: decoded.usedFallbackRgba8,
     };
     level0LayerBytes = decoded.levels[0]?.data || null;
     layerStrideBytes = level0LayerBytes ? Math.floor(level0LayerBytes.byteLength / decoded.layerCount) : 0;
     gpuMemoryBytes = decoded.totalGpuBytes;
     mode = 'baked_ktx2_array64';
-    return {
-      loaded: true,
-      mode,
-      meta: { ...loadedMeta },
-      memoryBytes: gpuMemoryBytes,
-    };
+    return { loaded: true, mode, meta: { ...loadedMeta }, memoryBytes: gpuMemoryBytes };
   }
 
-  /**
-   * 从清单 URL 异步加载（--no-commercial 模式下严格 0 次 fetch、0 条 404，直接走 4 组解析 Gerstner）。
-   */
-  async function loadFromManifestUrl(manifestUrl, { tier = 'mobile', fetchImpl = globalThis.fetch } = {}) {
-    if (!isEnabled || disposed) {
-      return { loaded: false, mode: 'disabled', fetchAttemptCount, fetch404Count };
-    }
+  async function loadFromManifestUrl(manifestUrl, { tier = 'calm_coastal', fetchImpl = globalThis.fetch } = {}) {
+    if (!isEnabled || disposed) return { loaded: false, mode: 'disabled', fetchAttemptCount, fetch404Count };
     if (noCommercial || !manifestUrl || typeof fetchImpl !== 'function') {
-      mode = 'gerstner_fallback';
-      gpuMemoryBytes = 0;
+      mode = 'gerstner_fallback'; gpuMemoryBytes = 0;
       return { loaded: false, mode, fetchAttemptCount, fetch404Count };
     }
-
     fetchAttemptCount += 1;
     try {
       const resp = await fetchImpl(manifestUrl);
@@ -360,189 +281,115 @@ export function createOceanSequenceWaterSystem({
         return { loaded: false, mode, fetchAttemptCount, fetch404Count };
       }
       const manifest = await resp.json();
-      const entry =
-        (manifest.entries || []).find((e) => e.tier === tier) ||
-        (manifest.entries || [])[0];
-      if (!entry || !entry.file) {
-        mode = 'gerstner_fallback';
-        return { loaded: false, mode, fetchAttemptCount, fetch404Count };
+      if (Array.isArray(manifest.tiers) && manifest.tiers.length > 0) {
+        const t = manifest.tiers.find((x) => x.id === tier) || manifest.tiers[0];
+        const dispUrl = t?.files?.dispFoam?.url;
+        const normUrl = t?.files?.normalHeight?.url;
+        if (!dispUrl) { mode = 'gerstner_fallback'; return { loaded: false, mode, fetchAttemptCount, fetch404Count }; }
+        fetchAttemptCount += normUrl ? 2 : 1;
+        const [dResp, nResp] = await Promise.all([fetchImpl(dispUrl), normUrl ? fetchImpl(normUrl) : Promise.resolve(null)]);
+        if (!dResp?.ok || (normUrl && !nResp?.ok)) {
+          if (dResp?.status === 404 || nResp?.status === 404) fetch404Count += 1;
+          mode = 'gerstner_fallback';
+          return { loaded: false, mode, fetchAttemptCount, fetch404Count };
+        }
+        const [dBuf, nBuf] = await Promise.all([dResp.arrayBuffer(), nResp ? nResp.arrayBuffer() : Promise.resolve(null)]);
+        return loadFtw2OceanBuffers(dBuf, nBuf);
       }
+      const entry = (manifest.entries || []).find((e) => e.tier === tier) || (manifest.entries || [])[0];
+      if (!entry?.file) { mode = 'gerstner_fallback'; return { loaded: false, mode, fetchAttemptCount, fetch404Count }; }
       const baseDir = manifestUrl.slice(0, manifestUrl.lastIndexOf('/') + 1);
       fetchAttemptCount += 1;
       const binResp = await fetchImpl(`${baseDir}${entry.file}`);
-      if (!binResp || !binResp.ok) {
+      if (!binResp?.ok) {
         if (binResp?.status === 404) fetch404Count += 1;
         mode = 'gerstner_fallback';
         return { loaded: false, mode, fetchAttemptCount, fetch404Count };
       }
-      const buf = await binResp.arrayBuffer();
-      return await loadKtx2OceanBuffer(buf, { preferredAstcBlock: entry.astcBlockSize });
-    } catch {
+      return await loadKtx2OceanBuffer(await binResp.arrayBuffer(), { preferredAstcBlock: entry.astcBlockSize });
+    } catch (err) {
       mode = 'gerstner_fallback';
-      return { loaded: false, mode, fetchAttemptCount, fetch404Count };
+      return { loaded: false, mode, error: err?.message || String(err), fetchAttemptCount, fetch404Count };
     }
   }
 
-  function sampleLoadedLayerRgba(layerIndex, u, v) {
-    if (!loadedMeta || !level0LayerBytes || !loadedMeta.usedFallbackRgba8) {
-      // 确定性解析合成近似像素（硬件压缩负载未在 CPU 解包时提供一致 CPU 采样）
-      const phase = (layerIndex / Math.max(1, loadedMeta?.layerCount || 64)) * TWO_PI;
-      const h = Math.sin(u * TWO_PI + phase) * 0.25 + Math.cos(v * TWO_PI - phase * 2) * 0.2 + 0.5;
-      const nx = Math.cos(u * TWO_PI + phase) * 0.22 + 0.5;
-      const ny = -Math.sin(v * TWO_PI - phase * 2) * 0.22 + 0.5;
-      const foam = clamp01((h - 0.65) * 3.0);
-      return [nx, ny, clamp01(h), foam];
+  function sampleBytesLayer(bytes, w, h, stride, layerIndex, u, v) {
+    if (!bytes) {
+      const ph = (layerIndex / Math.max(1, loadedMeta?.layerCount || 64)) * TWO_PI;
+      const hh = Math.sin(u * TWO_PI + ph) * 0.25 + Math.cos(v * TWO_PI - ph * 2) * 0.2 + 0.5;
+      return [Math.cos(u * TWO_PI + ph) * 0.22 + 0.5, -Math.sin(v * TWO_PI - ph * 2) * 0.22 + 0.5, clamp01(hh), clamp01((hh - 0.65) * 3.0)];
     }
-    const w = loadedMeta.width;
-    const h = loadedMeta.height;
     const x = Math.min(w - 1, Math.max(0, Math.floor(fract(u) * w)));
     const y = Math.min(h - 1, Math.max(0, Math.floor(fract(v) * h)));
-    const offset = layerIndex * layerStrideBytes + (y * w + x) * 4;
-    if (offset + 3 >= level0LayerBytes.byteLength) return [0.5, 0.5, 0.5, 0];
-    return [
-      level0LayerBytes[offset] / 255,
-      level0LayerBytes[offset + 1] / 255,
-      level0LayerBytes[offset + 2] / 255,
-      level0LayerBytes[offset + 3] / 255,
-    ];
+    const o = layerIndex * stride + (y * w + x) * 4;
+    return o + 3 >= bytes.byteLength ? [0.5, 0.5, 0.5, 0] : [bytes[o] / 255, bytes[o + 1] / 255, bytes[o + 2] / 255, bytes[o + 3] / 255];
   }
 
-  function update(deltaSeconds = 1 / 60) {
-    if (!isEnabled || disposed) return;
-    elapsedSeconds += Math.max(0, sanitizeFinite(deltaSeconds, 0));
+  function sampleBlendedPack(bytes, w, h, stride, fb, u, v) {
+    const a = sampleBytesLayer(bytes, w, h, stride, fb.layer0, u, v);
+    const b = sampleBytesLayer(bytes, w, h, stride, fb.layer1, u, v);
+    return [a[0] + (b[0] - a[0]) * fb.blend, a[1] + (b[1] - a[1]) * fb.blend, a[2] + (b[2] - a[2]) * fb.blend, a[3] + (b[3] - a[3]) * fb.blend];
   }
 
-  /**
-   * 大世界整格原点漂移（双精度世界坐标不变性：±100m 三连漂移严格 0.000000m 误差）。
-   */
-  function applyOriginShift(dx, dy, dz) {
-    originAccumX += sanitizeFinite(dx, 0);
-    originAccumY += sanitizeFinite(dy, 0);
-    originAccumZ += sanitizeFinite(dz, 0);
-  }
+  function update(dt = 1 / 60) { if (isEnabled && !disposed) elapsedSeconds += Math.max(0, sanitizeFinite(dt, 0)); }
+  function applyOriginShift(dx, dy, dz) { originAccumX += sanitizeFinite(dx, 0); originAccumY += sanitizeFinite(dy, 0); originAccumZ += sanitizeFinite(dz, 0); }
 
-  /**
-   * 采样世界局部坐标 (localX, localZ) 处的合成波高、法线与白沫（叠加 64 帧海面 + 4 组 Gerstner + 局部交互水波）。
-   */
   function sampleOceanSurfaceAt(localX, localZ, timeOverride = null) {
-    if (!isEnabled) {
-      return {
-        enabled: false,
-        height: 0,
-        normal: { x: 0, y: 1, z: 0 },
-        foam: 0,
-        interactiveRipple: 0,
-      };
-    }
+    if (!isEnabled) return { enabled: false, height: 0, displacement: { x: 0, y: 0, z: 0 }, normal: { x: 0, y: 1, z: 0 }, foam: 0, interactiveRipple: 0 };
     const t = timeOverride !== null ? sanitizeFinite(timeOverride, elapsedSeconds) : elapsedSeconds;
-    // 还原全局连续坐标，彻底免疫 ±100m 原点漂移
-    const gx = sanitizeFinite(localX, 0) - originAccumX;
-    const gz = sanitizeFinite(localZ, 0) - originAccumZ;
-
+    const gx = sanitizeFinite(localX, 0) - originAccumX, gz = sanitizeFinite(localZ, 0) - originAccumZ;
     const gerstner = evaluateAnalyticalGerstner4Cpu(gx, gz, t);
-    let totalHeight = gerstner.displacement.y;
-    let nx = gerstner.normal.x;
-    let ny = gerstner.normal.y;
-    let nz = gerstner.normal.z;
-    let foam = gerstner.foam;
+    let dx = gerstner.displacement.x, dy = gerstner.displacement.y, dz = gerstner.displacement.z;
+    let nx = gerstner.normal.x, ny = gerstner.normal.y, nz = gerstner.normal.z, foam = gerstner.foam;
 
-    if (mode === 'baked_ktx2_array64' && loadedMeta) {
+    if ((mode === 'baked_ktx2_array64' || mode === 'blender_baked_ftw2_array64') && loadedMeta) {
       const fbA = computeOceanSequenceFrameBlend(t, loopPeriodSeconds, loadedMeta.layerCount);
-      const fbB = computeOceanSequenceFrameBlend(t * 1.13 + loopPeriodSeconds * 0.37, loopPeriodSeconds, loadedMeta.layerCount);
-      const uvAx = gx * macroScale;
-      const uvAz = gz * macroScale;
-      const rx = COS_37 * gx - SIN_37 * gz;
-      const rz = SIN_37 * gx + COS_37 * gz;
-      const uvBx = rx * microScale + 0.17;
-      const uvBz = rz * microScale + 0.43;
-
-      const sA0 = sampleLoadedLayerRgba(fbA.layer0, uvAx, uvAz);
-      const sA1 = sampleLoadedLayerRgba(fbA.layer1, uvAx, uvAz);
-      const sA = [
-        sA0[0] + (sA1[0] - sA0[0]) * fbA.blend,
-        sA0[1] + (sA1[1] - sA0[1]) * fbA.blend,
-        sA0[2] + (sA1[2] - sA0[2]) * fbA.blend,
-        sA0[3] + (sA1[3] - sA0[3]) * fbA.blend,
-      ];
-      const sB0 = sampleLoadedLayerRgba(fbB.layer0, uvBx, uvBz);
-      const sB1 = sampleLoadedLayerRgba(fbB.layer1, uvBx, uvBz);
-      const sB = [
-        sB0[0] + (sB1[0] - sB0[0]) * fbB.blend,
-        sB0[1] + (sB1[1] - sB0[1]) * fbB.blend,
-        sB0[2] + (sB1[2] - sB0[2]) * fbB.blend,
-        sB0[3] + (sB1[3] - sB0[3]) * fbB.blend,
-      ];
-      const baked = decodeDualScaleOceanSample(sA, sB, 0.55);
-      totalHeight += baked.signedHeight * heightScale;
-      nx += baked.normal.x * 0.7;
-      ny += baked.normal.y * 0.7;
-      nz += baked.normal.z * 0.7;
-      foam = clamp01(Math.max(foam, baked.foam));
+      const fbB = computeOceanSequenceFrameBlend(t * 1.0 + loopPeriodSeconds * 0.37, loopPeriodSeconds, loadedMeta.layerCount);
+      const rx = COS_37 * gx - SIN_37 * gz, rz = SIN_37 * gx + COS_37 * gz;
+      const w = loadedMeta.width, h = loadedMeta.height;
+      const srcBytes = mode === 'baked_ktx2_array64' && !loadedMeta.usedFallbackRgba8 ? null : level0LayerBytes;
+      const sA = sampleBlendedPack(srcBytes, w, h, layerStrideBytes, fbA, gx * macroScale, gz * macroScale);
+      const sB = sampleBlendedPack(srcBytes, w, h, layerStrideBytes, fbB, rx * microScale + 0.17, rz * microScale + 0.43);
+      if (ftw2Disp) {
+        const dA = sampleBlendedPack(ftw2Disp.pixels, w, h, layerStrideBytes, fbA, gx * macroScale, gz * macroScale);
+        const dB = sampleBlendedPack(ftw2Disp.pixels, w, h, layerStrideBytes, fbB, rx * microScale + 0.17, rz * microScale + 0.43);
+        const dec = (s, i) => ftw2Disp.minDisp[i] + (ftw2Disp.maxDisp[i] - ftw2Disp.minDisp[i]) * s[i];
+        const bxL = dec(dB, 0) * 0.37, bzL = dec(dB, 2) * 0.37;
+        dx = dec(dA, 0) + (COS_37 * bxL + SIN_37 * bzL);
+        dy = dec(dA, 1) + dec(dB, 1) * 0.37;
+        dz = dec(dA, 2) + (-SIN_37 * bxL + COS_37 * bzL);
+        const bakedN = decodeDualScaleOceanSample(sA, sB, 0.37);
+        nx = bakedN.normal.x; ny = bakedN.normal.y; nz = bakedN.normal.z;
+        foam = clamp01(Math.max(dA[3], dB[3] * 0.78));
+      } else {
+        const baked = decodeDualScaleOceanSample(sA, sB, 0.55);
+        dy += baked.signedHeight * heightScale;
+        nx += baked.normal.x * 0.7; ny += baked.normal.y * 0.7; nz += baked.normal.z * 0.7;
+        foam = clamp01(Math.max(foam, baked.foam));
+      }
     }
-
     let interactiveRipple = 0;
     if (interactiveField && typeof interactiveField.sampleAtWorld === 'function') {
       const fSample = interactiveField.sampleAtWorld(localX, localZ);
       interactiveRipple = sanitizeFinite(fSample?.r ?? fSample?.value ?? 0, 0);
-      totalHeight += interactiveRipple * 0.18;
-      foam = clamp01(foam + Math.abs(interactiveRipple) * 0.65);
+      dy += interactiveRipple * 0.18; foam = clamp01(foam + Math.abs(interactiveRipple) * 0.65);
     }
-
     const invN = 1 / (Math.hypot(nx, ny, nz) || 1);
-    return {
-      enabled: true,
-      mode,
-      height: totalHeight + originAccumY,
-      normal: { x: nx * invN, y: ny * invN, z: nz * invN },
-      foam,
-      interactiveRipple,
-    };
-  }
-
-  function getWaterTextureUnitCount() {
-    if (!isEnabled) return 0;
-    return mode === 'baked_ktx2_array64' ? 4 : 3;
-  }
-
-  function getMemoryBytes() {
-    return isEnabled ? gpuMemoryBytes : 0;
-  }
-
-  function getDiagnostics() {
-    return {
-      enabled: isEnabled,
-      mode: isEnabled ? mode : 'disabled',
-      noCommercial: Boolean(noCommercial),
-      spatialSizeMeters,
-      loopPeriodSeconds,
-      waterTextureUnits: getWaterTextureUnitCount(),
-      forwardTextureSlotDelta: 0,
-      drawCalls: isEnabled ? 1 : 0,
-      memoryBytes: getMemoryBytes(),
-      loadedMeta: loadedMeta ? { ...loadedMeta } : null,
-      fetchAttemptCount,
-      fetch404Count,
-      originAccum: [originAccumX, originAccumY, originAccumZ],
-      disposed,
-    };
-  }
-
-  function dispose() {
-    if (disposed) return;
-    disposed = true;
-    setEnabled(false);
+    return { enabled: true, mode, height: dy + originAccumY, displacement: { x: dx, y: dy, z: dz }, normal: { x: nx * invN, y: ny * invN, z: nz * invN }, foam, interactiveRipple };
   }
 
   return {
-    setEnabled,
-    loadKtx2OceanBuffer,
-    loadFromManifestUrl,
-    update,
-    applyOriginShift,
-    sampleOceanSurfaceAt,
-    getWaterTextureUnitCount,
-    getMemoryBytes,
-    getDiagnostics,
-    dispose,
+    setEnabled, loadFtw2OceanBuffers, loadKtx2OceanBuffer, loadFromManifestUrl, update, applyOriginShift, sampleOceanSurfaceAt,
+    getFtw2Packs: () => ({ dispPack: ftw2Disp, normPack: ftw2Norm }),
+    getWaterTextureUnitCount: () => (!isEnabled ? 0 : (mode === 'gerstner_fallback' ? 3 : 4)),
+    getMemoryBytes: () => (isEnabled ? gpuMemoryBytes : 0),
+    getDiagnostics: () => ({
+      enabled: isEnabled, mode: isEnabled ? mode : 'disabled', noCommercial: Boolean(noCommercial),
+      spatialSizeMeters, loopPeriodSeconds, waterTextureUnits: !isEnabled ? 0 : (mode === 'gerstner_fallback' ? 3 : 4),
+      forwardTextureSlotDelta: 0, drawCalls: isEnabled ? 1 : 0, memoryBytes: isEnabled ? gpuMemoryBytes : 0,
+      loadedMeta: loadedMeta ? { ...loadedMeta } : null, fetchAttemptCount, fetch404Count,
+      originAccum: [originAccumX, originAccumY, originAccumZ], disposed,
+    }),
+    dispose() { if (!disposed) { disposed = true; setEnabled(false); } },
   };
 }

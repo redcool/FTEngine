@@ -120,9 +120,14 @@ const server = http.createServer(async (request, response) => {
         sharedAssetsDirectory,
         'glb/souls-dark-slice/manifest.json'
       );
+      const water2BakedManifestPath = path.resolve(
+        sharedAssetsDirectory,
+        'water/blender-ocean-baked/manifest.json'
+      );
       const hasRigMap = !noCommercialMode && (await fileExists(rigMapFullPath));
       const hasHlodGrid = !noCommercialMode && (await fileExists(hlodGridFullPath));
       const hasSoulsSlice = !noCommercialMode && (await fileExists(soulsSliceManifestPath));
+      const hasWater2Baked = !noCommercialMode && (await fileExists(water2BakedManifestPath));
       const nanite5120Path = path.resolve(engineRootDirectory, 'tmp/v0810-assets/rock-5120.ftvm');
       const nanite20480Path = path.resolve(engineRootDirectory, 'tmp/v0800-assets/rock-sphere-20480.ftvg');
       const chunksManifestPath = path.resolve(engineRootDirectory, 'tmp/v0810-assets/scene-chunks/chunk-manifest.json');
@@ -131,9 +136,11 @@ const server = http.createServer(async (request, response) => {
       const hasChunksManifest = await fileExists(chunksManifestPath);
       const payload = JSON.stringify({
         noCommercialMode,
-        sharedAssetsAvailable: hasRigMap || hasHlodGrid || hasSoulsSlice,
+        sharedAssetsAvailable: hasRigMap || hasHlodGrid || hasSoulsSlice || hasWater2Baked,
         soulsDarkSliceAvailable: hasSoulsSlice,
         soulsDarkSliceManifestPath: hasSoulsSlice ? '/shared-assets/glb/souls-dark-slice/manifest.json' : null,
+        water2BakedAvailable: hasWater2Baked,
+        water2BakedManifestPath: hasWater2Baked ? '/shared-assets/water/blender-ocean-baked/manifest.json' : null,
         rigMap71Path: hasRigMap ? '/shared-assets/reports/synty-mech-71bone-rig-map.json' : null,
         hlodGridAvailable: hasHlodGrid,
         hlodGridManifestPath: hasHlodGrid

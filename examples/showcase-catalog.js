@@ -85,9 +85,10 @@ export const SHOWCASE_DOMAINS = Object.freeze([
     id: 'materials-shaders',
     index: '02',
     name: '材质、着色与水体毛发',
-    tagline: '6 变体零宏 FT_PBR、PowerWater 真折射、PowerFur 壳毛发、PSO 预热与 KTX2 压缩',
+    tagline: '6 变体零宏 FT_PBR、FTWater 2.0 双轨海面、PowerFur 壳毛发、PSO 预热与 KTX2 压缩',
     accent: '#0ea5e9',
     features: [
+      { id: 'ftwater2-dual-track', title: 'v1.1.2 · FTWater 2.0 双轨海洋（Crest 7环 Clipmap + WebGPU 3级联 FFT ∥ Blender 64帧零发热 + 波峰翡翠SSS）', badge: 'v1.1.2·FTWater2', href: './v1120-ftwater2-crest-fft-and-baked-demo.html', summary: '高配轨 Crest 同心环零裂缝 Clipmap + WebGPU 3 级联 JONSWAP Stockham FFT ∥ 全设备保底轨 Blender 5.2 离线 64 帧零拷贝 .ftwater.bin（1.0×+0.37×@37° 去重），共享浪尖翡翠 SSS、色散焦散、防穿帮折射与粗 SSR。', paramsHint: '一键热切 WebGPU FFT / Blender 64帧零发热 (8MB/32MB) / Gerstner 保底，调节风速、浪高、波峰翡翠 SSS 与三机位特写。', metrics: ['Crest零缝Clipmap', '3级联FFT∥64帧0热', '翡翠SSS+色散焦散'] },
       { id: 'ftpbr-pbr1-full', title: 'FT_PBR 对标 pbr1 全能质感（3层 4S 皮肤 / GGX Aniso / CharlieD / ThinFilm / 视差）', badge: 'pbr1全能·6变体', href: './v0880-ftpbr-pbr1-showcase-demo.html', summary: '零新增变体（稳守 6/10 变体 + Opaque 0-discard）：纯 Uniform 合入 3 层 4S 皮肤、GGX Aniso 发丝/金属、CharlieD 布料、ThinFilm 虹彩与 0 额外槽 Simple Parallax。', paramsHint: '实时调节太阳方位、3层 4S、GGX Aniso 偏移、Charlie 绒光、ThinFilm 虹彩与视差深度。', metrics: ['变体 6/10', 'GGX Aniso+Charlie', 'ThinFilm+3层4S'] },
       { id: 'ftwater-powerwater', title: 'FT_Water 对标 PowerWater 真屏幕折射（SceneDepth 防前景穿帮 + 双层焦散）', badge: '真折射+焦散', href: './v0880-ftwater-powerwater-refraction-demo.html', summary: '独立 Water Pass（0 占 Forward 16 槽，无水体 0 显存）：64 帧 JONSWAP + 4 组 Gerstner + 真 SceneColor/Depth 折射、防前景穿帮守卫、双层错速焦散与岸边柔边白沫。', paramsHint: '一键开关真折射 AB 对比，调节折射强度、焦散亮度、水深吸收、岸边泡沫与涌浪高度。', metrics: ['0占Forward槽', '防前景穿帮', '双层焦散+柔边'] },
       { id: 'ftfur-wboit-dual', title: 'FT_Fur 对标 PowerFur 多层壳毛发（AlphaTest 硬裁 vs WBOIT 柔毛 vs CharlieD）', badge: 'WBOIT柔毛·1DC', href: './v0880-ftfur-alphatest-vs-wboit-demo.html', summary: '1 DC 实例化多层壳体（4~16 层可调），同屏对比 AlphaTest 硬裁、WBOIT 柔尖毛发（免排序）与 Low 档 CharlieD 0 壳退化，内置 h³ 重力、FlowMap 与 Rim 毛边。', paramsHint: '调节壳层数（4~16）、毛长、重力下垂、边缘形态（softEdge/bottom）与逆光 Rim。', metrics: ['AlphaTest+WBOIT', '4~16层 1 DC', 'h³重力+FlowMap'] },
