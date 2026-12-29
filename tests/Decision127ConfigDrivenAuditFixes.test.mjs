@@ -11,7 +11,11 @@ import {
 } from '../foundation/config-system/index.js';
 import { createVmStreamingScheduler } from '../foundation/virtual-mesh/VmStreamingScheduler.js';
 import { createWebGpuAtmosphericSkyLutSystem } from '../foundation/atmosphere/AtmosphericSkyLutSystem.js';
-import { createColorMipmapGiTemporalSolver, createWebGpuColorMipmapGiPass } from '../foundation/dynamic-gi/ColorMipmapDynamicGi.js';
+import {
+  COLOR_MIPMAP_GI_DEFAULTS,
+  createColorMipmapGiTemporalSolver,
+  createWebGpuColorMipmapGiPass,
+} from '../foundation/dynamic-gi/ColorMipmapDynamicGi.js';
 import { createUnifiedBoxDecalSystem, evaluateTerrainSeamBlendCpu } from '../foundation/decals/index.js';
 import { createFtConfigEditorPanel } from '../editor/FtConfigEditorPanel.js';
 import { createEditorSaveBridge, validateEditorSavePath } from '../editor/EditorSaveBridge.js';
@@ -126,7 +130,7 @@ test('D127-03 [P1]: FtConfigRegistry 根治空串/null/bool 误判为 0、防原
   // 1. 空串 / 空白串 / null / boolean 绝不可经 Number() 静默变为 0 或 1
   for (const badVal of ['', '   ', null, false, true]) {
     const res = reg.setParam('lighting-gi', 'colorMipmap.gain', badVal);
-    assert.equal(res.value, 0.02, `非法数值 ${JSON.stringify(badVal)} 必须回退默认值 0.02 而非 ${res.value}`);
+    assert.equal(res.value, COLOR_MIPMAP_GI_DEFAULTS.defaultGain, `非法数值 ${JSON.stringify(badVal)} 必须回退默认值 ${COLOR_MIPMAP_GI_DEFAULTS.defaultGain} 而非 ${res.value}`);
     assert.equal(res.clamped, true);
   }
 

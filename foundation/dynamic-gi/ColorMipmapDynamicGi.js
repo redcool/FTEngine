@@ -1,390 +1,358 @@
-// ColorMipmapDynamicGi.js — 上一帧 ColorTexture 高级 Mipmap / 四象限低频辐照度动态漫射 GI（L0 foundation/dynamic-gi · <=390L）。
-// 零 Three.js / 零 DOM 依赖、0 Storage Buffer、WebGPU(WGSL) & WebGL2(GLSL 300 es) & CPU 同源双栈：
-//   - 源自极低开销动态色溢思想：直接对上一帧 HDR ColorTexture 做高 Mip（8×8/4象限）低频降采样，替代昂贵的 Cubemap->SH 烘焙；
-//   - 内置三大防翻车工业护栏：
-//     1. 亮度钳制 + 增益上限 (gain <= 0.35)：严格保证帧间正反馈级数收敛 <= 1/(1-g)，永不无限过曝发白；
-//     2. 时域 EMA 指数平滑 (emaAlpha ≈ 0.08)：消除相机快速转头时因屏幕 FOV 缺失导致的色溢突变；
-//     3. GTAO 遮蔽调制 + 法线半球偏置：避免高 Mip 缺乏局部深度信息造成的死角发亮，并支持 Box-Volume 单 RT Blend 局部叠加。
+// ColorMipmapDynamicGi.js — 决策 #134 Wave 2.5 ColorMipmap 简洁 1-Bounce 漫射反弹 GI（默认关 2-Bounce & 伪 SSR，支持一键 A/B 对比，L0 · <=375L）。
+// 零 Three.js / 零 DOM 依赖、0 Storage Buffer、直连 lighting-gi.json 9 参真热更新；secondBounceGain===0 时自动跳过 EMA 下采样 Pass。
 
 import { getDefaultFtConfigRegistry, ENGINE_DEFAULT_CONFIG_SCHEMAS } from '../config-system/index.js';
+import { createWebGpuColorPyramidPass } from './WebGpuColorPyramidPass.js';
+import {
+  WGSL_COLOR_MIPMAP_DOWNSAMPLE_COMPUTE,
+  WGSL_COLOR_MIPMAP_GI_SAMPLE_HELPER,
+  GLSL300_COLOR_MIPMAP_GI_HELPER,
+  WGSL_COLOR_MIPMAP_COMPOSITE_COMPUTE,
+} from './ColorMipmapGiShaders.js';
 
-const _cmCfg = getDefaultFtConfigRegistry().getDomain('lighting-gi').colorMipmap;
-const _cmGainMax = ENGINE_DEFAULT_CONFIG_SCHEMAS['lighting-gi'].colorMipmap.gain.max;
-
-export const COLOR_MIPMAP_GI_DEFAULTS = Object.freeze({
-  emaAlpha: _cmCfg.emaAlpha,
-  maxSafeGain: _cmGainMax,
-  defaultGain: _cmCfg.gain,
-  maxBounceLum: _cmCfg.maxBounceLum,
-  aoModulation: _cmCfg.aoModulation,
-});
-
-/** 独立可编译 WGSL Compute：单 Workgroup 8×8 将上一帧 ColorTexture 归约为 4 象限 + 全局均色并做时域 EMA（0 Storage Buffer）。 */
-export const WGSL_COLOR_MIPMAP_DOWNSAMPLE_COMPUTE = /* wgsl */ `
-struct ColorMipGiUniforms {
-  dimsAndParams : vec4<f32>, // x=srcW, y=srcH, z=emaAlpha, w=maxBounceLum
+export {
+  WGSL_COLOR_MIPMAP_DOWNSAMPLE_COMPUTE,
+  WGSL_COLOR_MIPMAP_GI_SAMPLE_HELPER,
+  GLSL300_COLOR_MIPMAP_GI_HELPER,
+  WGSL_COLOR_MIPMAP_COMPOSITE_COMPUTE,
 };
 
-@group(0) @binding(0) var<uniform> uMipGi : ColorMipGiUniforms;
-@group(0) @binding(1) var prevColorTex : texture_2d<f32>;
-@group(0) @binding(2) var prevBandsTex : texture_2d<f32>; // 4x2 rgba16float 上一帧平滑结果
-@group(0) @binding(3) var dstBandsOut  : texture_storage_2d<rgba16float, write>;
+const _cmSchema = ENGINE_DEFAULT_CONFIG_SCHEMAS['lighting-gi'].colorMipmap;
+const _cmCfg = getDefaultFtConfigRegistry().getDomain('lighting-gi').colorMipmap;
 
-var<workgroup> shBandRgb : array<vec3<f32>, 64>;
+export const COLOR_MIPMAP_GI_DEFAULTS = Object.freeze({
+  enabled: Boolean(_cmCfg.enabled ?? false),
+  emaAlpha: _cmCfg.emaAlpha,
+  maxSafeGain: _cmSchema.gain.max,
+  maxSafeSecondBounceGain: _cmSchema.secondBounceGain?.max ?? 0.18,
+  defaultGain: _cmCfg.gain,
+  secondBounceGain: _cmCfg.secondBounceGain ?? 0.0,
+  maxBounceLum: _cmCfg.maxBounceLum,
+  aoModulation: _cmCfg.aoModulation,
+  pseudoSsrEnabled: Boolean(_cmCfg.pseudoSsrEnabled ?? false),
+  pseudoSsrIntensity: _cmCfg.pseudoSsrIntensity ?? 0.0,
+  pseudoSsrMaxRoughness: _cmCfg.pseudoSsrMaxRoughness ?? 0.78,
+});
 
-@compute @workgroup_size(8, 8, 1)
-fn main(@builtin(local_invocation_id) lid : vec3<u32>, @builtin(local_invocation_index) lidx : u32) {
-  let wF = max(1.0, uMipGi.dimsAndParams.x);
-  let hF = max(1.0, uMipGi.dimsAndParams.y);
-  let maxLum = max(0.25, uMipGi.dimsAndParams.w);
-  let uv = (vec2<f32>(f32(lid.x), f32(lid.y)) + vec2<f32>(0.5)) / vec2<f32>(8.0, 8.0);
-  let px = clamp(vec2<i32>(uv * vec2<f32>(wF, hF)), vec2<i32>(0), vec2<i32>(i32(wF) - 1, i32(hF) - 1));
-  let rawCol = min(max(textureLoad(prevColorTex, px, 0).rgb, vec3<f32>(0.0)), vec3<f32>(maxLum));
-  shBandRgb[lidx] = rawCol;
-  workgroupBarrier();
-
-  // 线程 0..4 分别汇总：0=顶半屏(天空/天花), 1=底半屏(地面反弹), 2=左半屏, 3=右半屏, 4=全屏均色
-  if (lidx < 5u) {
-    var acc = vec3<f32>(0.0);
-    var cnt : f32 = 0.0;
-    for (var y : u32 = 0u; y < 8u; y = y + 1u) {
-      for (var x : u32 = 0u; x < 8u; x = x + 1u) {
-        let take = (lidx == 0u && y < 4u)
-          || (lidx == 1u && y >= 4u)
-          || (lidx == 2u && x < 4u)
-          || (lidx == 3u && x >= 4u)
-          || (lidx == 4u);
-        if (take) {
-          acc += shBandRgb[y * 8u + x];
-          cnt += 1.0;
-        }
-      }
-    }
-    let curAvg = acc / max(cnt, 1.0);
-    let outPx = vec2<i32>(i32(lidx % 4u), i32(lidx / 4u));
-    let prevAvg = textureLoad(prevBandsTex, outPx, 0).rgb;
-    let alpha = clamp(uMipGi.dimsAndParams.z, 0.01, 1.0);
-    let smoothed = mix(prevAvg, curAvg, alpha);
-    textureStore(dstBandsOut, outPx, vec4<f32>(smoothed, 1.0));
-  }
+function numOr(val, def) {
+  if (val === undefined || val === null) return def;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : def;
 }
-`;
-
-/** 独立可编译 WGSL 采样辅助函数：将低频四象限 ColorMipmap 转为法线感知 + GTAO 调制的安全动态漫射 GI。 */
-export const WGSL_COLOR_MIPMAP_GI_SAMPLE_HELPER = /* wgsl */ `
-fn ftEvalColorMipmapDiffuseGi(
-  worldNormal : vec3<f32>,
-  gtao : f32,
-  topCol : vec3<f32>,
-  bottomCol : vec3<f32>,
-  leftCol : vec3<f32>,
-  rightCol : vec3<f32>,
-  centerCol : vec3<f32>,
-  gain : f32,
-  maxBounceLum : f32
-) -> vec3<f32> {
-  let n = normalize(worldNormal);
-  let upW = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
-  let sideW = clamp(n.x * 0.5 + 0.5, 0.0, 1.0);
-  let vertIrr = mix(bottomCol, topCol, upW);
-  let horizIrr = mix(leftCol, rightCol, sideW);
-  let directional = vertIrr * 0.45 + horizIrr * 0.30 + centerCol * 0.25;
-  let safeGain = clamp(gain, 0.0, 0.35);
-  let aoFactor = mix(0.28, 1.0, clamp(gtao, 0.0, 1.0));
-  return min(directional * safeGain * aoFactor, vec3<f32>(max(0.25, maxBounceLum)));
-}
-`;
-
-/** WebGL2 / 移动端 GLSL 300 es 等价实现（可直接嵌入 PBR 片元着色器或 Box-Volume Additive Blend 体积光片元）。 */
-export const GLSL300_COLOR_MIPMAP_GI_HELPER = /* glsl */ `
-vec3 ftEvalColorMipmapDiffuseGi(
-  vec3 worldNormal,
-  float gtao,
-  vec3 topCol,
-  vec3 bottomCol,
-  vec3 leftCol,
-  vec3 rightCol,
-  vec3 centerCol,
-  float gain,
-  float maxBounceLum
-) {
-  vec3 n = normalize(worldNormal);
-  float upW = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
-  float sideW = clamp(n.x * 0.5 + 0.5, 0.0, 1.0);
-  vec3 vertIrr = mix(bottomCol, topCol, upW);
-  vec3 horizIrr = mix(leftCol, rightCol, sideW);
-  vec3 directional = vertIrr * 0.45 + horizIrr * 0.30 + centerCol * 0.25;
-  float safeGain = clamp(gain, 0.0, 0.35);
-  float aoFactor = mix(0.28, 1.0, clamp(gtao, 0.0, 1.0));
-  return min(directional * safeGain * aoFactor, vec3(max(0.25, maxBounceLum)));
-}
-`;
 
 function clampRgb(rgb3, maxLum) {
-  const m = Math.max(0.25, Number(maxLum) || COLOR_MIPMAP_GI_DEFAULTS.maxBounceLum);
+  const m = Math.max(0.25, numOr(maxLum, COLOR_MIPMAP_GI_DEFAULTS.maxBounceLum));
   return [
-    Math.min(m, Math.max(0, Number(rgb3?.[0]) || 0)),
-    Math.min(m, Math.max(0, Number(rgb3?.[1]) || 0)),
-    Math.min(m, Math.max(0, Number(rgb3?.[2]) || 0)),
+    Math.min(m, Math.max(0, numOr(rgb3?.[0], 0))),
+    Math.min(m, Math.max(0, numOr(rgb3?.[1], 0))),
+    Math.min(m, Math.max(0, numOr(rgb3?.[2], 0))),
   ];
 }
 
-/** 创建 CPU / WebGL2 通用的上一帧 ColorMipmap 时域平滑求解器（直连 lighting-gi.json 真热更新 + 正反馈上限证明）。 */
+function smoothstepCpu(e0, e1, x) {
+  const t = Math.max(0, Math.min(1, (x - e0) / Math.max(1e-6, e1 - e0)));
+  return t * t * (3 - 2 * t);
+}
+
+/** 创建 CPU / WebGL2 同源 ColorMipmap 1-Bounce 法线锥漫射 GI 求解器（保留可选 2-Bounce/伪 SSR 兼容）。 */
 export function createColorMipmapGiTemporalSolver({
   configRegistry = getDefaultFtConfigRegistry(),
   emaAlpha = undefined,
   gain = undefined,
+  secondBounceGain = undefined,
   maxBounceLum = undefined,
   aoModulation = undefined,
+  pseudoSsrEnabled = undefined,
+  pseudoSsrIntensity = undefined,
+  pseudoSsrMaxRoughness = undefined,
 } = {}) {
   const cfg0 = configRegistry.getDomain('lighting-gi').colorMipmap;
-  let alpha = Math.max(0.01, Math.min(1.0, Number(emaAlpha ?? cfg0.emaAlpha) || 0.08));
-  let safeGain = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain, Number(gain ?? cfg0.gain) || 0));
-  let lumCap = Math.max(0.25, Number(maxBounceLum ?? cfg0.maxBounceLum) || 1.8);
-  let aoMod = Math.max(0, Math.min(1.0, Number(aoModulation ?? cfg0.aoModulation) || 0.72));
+  let alpha = Math.max(0.01, Math.min(1.0, numOr(emaAlpha ?? cfg0.emaAlpha, 0.08)));
+  let safeGain = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain, numOr(gain ?? cfg0.gain, 0.22)));
+  let safeGain2 = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeSecondBounceGain, numOr(secondBounceGain ?? cfg0.secondBounceGain, 0)));
+  let lumCap = Math.max(0.25, numOr(maxBounceLum ?? cfg0.maxBounceLum, 1.8));
+  let aoMod = Math.max(0, Math.min(1.0, numOr(aoModulation ?? cfg0.aoModulation, 0.72)));
+  let ssrOn = Boolean(pseudoSsrEnabled ?? cfg0.pseudoSsrEnabled ?? false);
+  let ssrInt = Math.max(0, Math.min(1.0, numOr(pseudoSsrIntensity ?? cfg0.pseudoSsrIntensity, 0)));
+  let ssrMaxR = Math.max(0.1, Math.min(1.0, numOr(pseudoSsrMaxRoughness ?? cfg0.pseudoSsrMaxRoughness, 0.78)));
   let initialized = false, disposed = false;
 
   function applyConfig(c) {
     if (!c || disposed) return;
-    if (c.emaAlpha !== undefined) alpha = Math.max(0.01, Math.min(1.0, Number(c.emaAlpha) || 0.08));
-    if (c.gain !== undefined) safeGain = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain, Number(c.gain) || 0));
-    if (c.maxBounceLum !== undefined) lumCap = Math.max(0.25, Number(c.maxBounceLum) || 1.8);
-    if (c.aoModulation !== undefined) aoMod = Math.max(0, Math.min(1.0, Number(c.aoModulation) || 0.72));
+    if (c.emaAlpha !== undefined) alpha = Math.max(0.01, Math.min(1.0, numOr(c.emaAlpha, 0.08)));
+    if (c.gain !== undefined) safeGain = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain, numOr(c.gain, 0)));
+    if (c.secondBounceGain !== undefined) safeGain2 = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeSecondBounceGain, numOr(c.secondBounceGain, 0)));
+    if (c.maxBounceLum !== undefined) lumCap = Math.max(0.25, numOr(c.maxBounceLum, 1.8));
+    if (c.aoModulation !== undefined) aoMod = Math.max(0, Math.min(1.0, numOr(c.aoModulation, 0.72)));
+    if (c.pseudoSsrEnabled !== undefined) ssrOn = Boolean(c.pseudoSsrEnabled);
+    if (c.pseudoSsrIntensity !== undefined) ssrInt = Math.max(0, Math.min(1.0, numOr(c.pseudoSsrIntensity, 0)));
+    if (c.pseudoSsrMaxRoughness !== undefined) ssrMaxR = Math.max(0.1, Math.min(1.0, numOr(c.pseudoSsrMaxRoughness, 0.78)));
   }
   const unsubConfig = configRegistry.onChange(({ domain, values }) => {
     if (domain === 'lighting-gi') applyConfig(values?.colorMipmap);
   });
-  const bands = {
-    top: [0, 0, 0],
-    bottom: [0, 0, 0],
-    left: [0, 0, 0],
-    right: [0, 0, 0],
-    center: [0, 0, 0],
-  };
+  const bands = { top: [0, 0, 0], bottom: [0, 0, 0], left: [0, 0, 0], right: [0, 0, 0], center: [0, 0, 0] };
 
   function blendInto(dst, src, a) {
-    dst[0] = dst[0] + (src[0] - dst[0]) * a;
-    dst[1] = dst[1] + (src[1] - dst[1]) * a;
-    dst[2] = dst[2] + (src[2] - dst[2]) * a;
+    dst[0] += (src[0] - dst[0]) * a; dst[1] += (src[1] - dst[1]) * a; dst[2] += (src[2] - dst[2]) * a;
   }
 
-  /** 输入当前帧高 Mip（如 8×8 / Mip 6-7）四象限与全局均色，返回防闪烁时域平滑后的 5 通道辐照度。 */
   function stepFrame({ topRgb, bottomRgb, leftRgb, rightRgb, centerRgb } = {}) {
-    const t = clampRgb(topRgb, lumCap);
-    const b = clampRgb(bottomRgb, lumCap);
-    const l = clampRgb(leftRgb, lumCap);
-    const r = clampRgb(rightRgb, lumCap);
+    const t = clampRgb(topRgb, lumCap), b = clampRgb(bottomRgb, lumCap);
+    const l = clampRgb(leftRgb, lumCap), r = clampRgb(rightRgb, lumCap);
     const c = clampRgb(centerRgb || [(t[0] + b[0]) * 0.5, (t[1] + b[1]) * 0.5, (t[2] + b[2]) * 0.5], lumCap);
     const a = initialized ? alpha : 1.0;
     initialized = true;
-    blendInto(bands.top, t, a);
-    blendInto(bands.bottom, b, a);
-    blendInto(bands.left, l, a);
-    blendInto(bands.right, r, a);
-    blendInto(bands.center, c, a);
-    return {
-      top: [...bands.top],
-      bottom: [...bands.bottom],
-      left: [...bands.left],
-      right: [...bands.right],
-      center: [...bands.center],
-    };
+    blendInto(bands.top, t, a); blendInto(bands.bottom, b, a);
+    blendInto(bands.left, l, a); blendInto(bands.right, r, a); blendInto(bands.center, c, a);
+    return { top: [...bands.top], bottom: [...bands.bottom], left: [...bands.left], right: [...bands.right], center: [...bands.center] };
   }
 
-  /** 与 WGSL/GLSL 100% 数值等价的漫射 GI 评估函数。 */
-  function evalDiffuse(normal3 = [0, 1, 0], gtao = 1.0) {
-    const nx = Number(normal3[0]) || 0, ny = Number(normal3[1]) || 0, nz = Number(normal3[2]) || 0;
+  function evalGlobalBand(normal3 = [0, 1, 0]) {
+    const nx = numOr(normal3[0], 0), ny = numOr(normal3[1], 0), nz = numOr(normal3[2], 0);
     const len = Math.hypot(nx, ny, nz) || 1;
     const upW = Math.max(0, Math.min(1, (ny / len) * 0.5 + 0.5));
     const sideW = Math.max(0, Math.min(1, (nx / len) * 0.5 + 0.5));
-    const ao = (1 - aoMod) + aoMod * Math.max(0, Math.min(1, Number(gtao)));
-    const out = [0, 0, 0];
-    for (let i = 0; i < 3; i += 1) {
+    return [0, 1, 2].map((i) => {
       const vert = bands.bottom[i] + (bands.top[i] - bands.bottom[i]) * upW;
       const horiz = bands.left[i] + (bands.right[i] - bands.left[i]) * sideW;
-      const dir = vert * 0.45 + horiz * 0.30 + bands.center[i] * 0.25;
-      out[i] = Math.min(lumCap, dir * safeGain * ao);
+      return vert * 0.45 + horiz * 0.30 + bands.center[i] * 0.25;
+    });
+  }
+
+  function evalDiffuse(normal3 = [0, 1, 0], gtao = 1.0) {
+    const ao = (1 - aoMod) + aoMod * Math.max(0, Math.min(1, numOr(gtao, 1)));
+    return evalGlobalBand(normal3).map((v) => Math.min(lumCap, v * safeGain * ao));
+  }
+
+  /** CPU 同源 1-Bounce 3-Tap 法线方向锥采评估器（剔除天空 d<=1e-5、防自照、防深度跳崖、边缘柔淡）。 */
+  function evalOneBounceCone({ centerUv = [0.5, 0.5], centerRz = 0.05, tapSamples = [], gtao = 1.0 } = {}) {
+    const baseWs = [0.42, 0.34, 0.24];
+    const accCol = [0, 0, 0];
+    let accW = 0;
+    for (let k = 0; k < Math.min(3, tapSamples.length); k += 1) {
+      const tap = tapSamples[k];
+      const u = numOr(tap?.uv?.[0], -1), v = numOr(tap?.uv?.[1], -1);
+      const edgeDist = Math.min(u, 1 - u, v, 1 - v);
+      if (edgeDist <= 0.004) continue;
+      const tapRz = numOr(tap?.sceneRz, 0);
+      if (tapRz <= 0.00001) continue;
+      const rayRevZ = Math.max(0, Math.min(1, numOr(tap?.rayRevZ, tapRz)));
+      const relCliff = Math.abs(tapRz - centerRz) / Math.max(centerRz, tapRz, 0.0005);
+      const cliffW = 1 - smoothstepCpu(0.48, 0.92, relCliff);
+      const frontT = smoothstepCpu(-0.25, 0.05, (tapRz - rayRevZ) / Math.max(rayRevZ, 0.0005));
+      const frontW = 0.52 + 0.48 * frontT;
+      const uvDist = Math.hypot(u - centerUv[0], v - centerUv[1]);
+      const antiSelfW = smoothstepCpu(0.002, 0.014, uvDist);
+      const w = (tap?.baseWeight ?? baseWs[k]) * smoothstepCpu(0.004, 0.075, edgeDist) * cliffW * frontW * antiSelfW;
+      if (w <= 1e-4) continue;
+      const col = clampRgb(tap.pyramidRgb, lumCap);
+      accCol[0] += col[0] * w; accCol[1] += col[1] * w; accCol[2] += col[2] * w;
+      accW += w;
     }
-    return out;
+    const normW = smoothstepCpu(0, 0.25, accW) / Math.max(accW, 1e-4);
+    const coneCol = [accCol[0] * normW, accCol[1] * normW, accCol[2] * normW];
+    const ao = (1 - aoMod) + aoMod * Math.max(0, Math.min(1, numOr(gtao, 1)));
+    return coneCol.map((c) => Math.min(lumCap, c * safeGain * ao));
+  }
+
+  function evalDiffuseV2(normal3 = [0, 1, 0], localPyramidMip34Rgb = [0, 0, 0], gtao = 1.0) {
+    const ao = (1 - aoMod) + aoMod * Math.max(0, Math.min(1, numOr(gtao, 1)));
+    const localClamped = clampRgb(localPyramidMip34Rgb, lumCap);
+    const energyScale = Math.min(1.0, COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain / Math.max(1e-5, safeGain + safeGain2 * 0.5));
+    const globalBand = safeGain2 > 0.0005 ? evalGlobalBand(normal3) : [0, 0, 0];
+    return [0, 1, 2].map((i) => {
+      const b1 = localClamped[i] * safeGain;
+      const b2 = safeGain2 > 0.0005 ? (globalBand[i] + b1 * 0.5) * safeGain2 : 0;
+      return Math.min(lumCap, (b1 + b2) * energyScale * ao);
+    });
+  }
+
+  function evalSpecularPseudoSsr({ roughness = 0.2, ndv = 0.5, hitUv = [0.5, 0.5], samplePyramidAtMip = null } = {}) {
+    const r = Math.max(0, Math.min(1, numOr(roughness, 0)));
+    const mipLod = Math.max(0, Math.min(5, r * 5.0));
+    if (!ssrOn || ssrInt <= 0.001 || r >= ssrMaxR) return { mipLod, weight: 0, color: [0, 0, 0] };
+    const edgeDist = Math.min(hitUv[0], 1 - hitUv[0], hitUv[1], 1 - hitUv[1]);
+    if (edgeDist <= 0.01) return { mipLod, weight: 0, color: [0, 0, 0] };
+    const borderFade = smoothstepCpu(0.01, 0.14, edgeDist);
+    const roughFade = 1 - smoothstepCpu(ssrMaxR * 0.58, ssrMaxR, r);
+    const fresnel = 0.04 + 0.96 * Math.pow(1 - Math.max(0, Math.min(1, ndv)), 5);
+    const weight = ssrInt * borderFade * roughFade * (0.35 + 0.65 * fresnel);
+    const rawCol = typeof samplePyramidAtMip === 'function' ? samplePyramidAtMip(hitUv[0], hitUv[1], mipLod) : bands.center;
+    const clamped = clampRgb(rawCol, lumCap);
+    return { mipLod, weight, color: clamped.map((c) => c * weight) };
   }
 
   return {
-    stepFrame,
-    evalDiffuse,
-    applyConfig,
-    setGain: (g) => { safeGain = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain, Number(g) || 0)); },
-    setEmaAlpha: (a) => { alpha = Math.max(0.01, Math.min(1.0, Number(a) || 0.08)); },
-    /** 理论帧间递归能量放大系数上界 1/(1-g)，严格有界不发散。 */
-    getMaxFeedbackAmplification: () => 1 / Math.max(0.05, 1 - safeGain),
-    getState: () => ({ emaAlpha: alpha, gain: safeGain, maxBounceLum: lumCap, aoModulation: aoMod, initialized, disposed }),
+    stepFrame, evalDiffuse, evalOneBounceCone, evalDiffuseV2, evalSpecularPseudoSsr, applyConfig,
+    setGain: (g) => { safeGain = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain, numOr(g, 0))); },
+    setSecondBounceGain: (g) => { safeGain2 = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeSecondBounceGain, numOr(g, 0))); },
+    setPseudoSsrEnabled: (v) => { ssrOn = Boolean(v); },
+    setPseudoSsrIntensity: (v) => { ssrInt = Math.max(0, Math.min(1.0, numOr(v, 0))); },
+    setEmaAlpha: (a) => { alpha = Math.max(0.01, Math.min(1.0, numOr(a, 0.08))); },
+    getMaxFeedbackAmplification: () => {
+      const effFeedbackRatio = Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain, safeGain + safeGain2 * 0.5);
+      return 1 / Math.max(0.05, 1 - effFeedbackRatio);
+    },
+    getState: () => ({
+      emaAlpha: alpha, gain: safeGain, secondBounceGain: safeGain2, maxBounceLum: lumCap, aoModulation: aoMod,
+      pseudoSsrEnabled: ssrOn, pseudoSsrIntensity: ssrInt, pseudoSsrMaxRoughness: ssrMaxR, initialized, disposed,
+    }),
     reset: () => { initialized = false; },
     dispose: () => { if (disposed) return; disposed = true; unsubConfig(); },
   };
 }
 
-/** 独立可编译 WGSL Compute：将 4×2 时域平滑四象限辐照度按屏幕法线与 GTAO 调制叠加至 HDR 靶（0 Storage Buffer）。 */
-export const WGSL_COLOR_MIPMAP_COMPOSITE_COMPUTE = /* wgsl */ `
-struct ColorMipCompUniforms {
-  invViewProj   : mat4x4<f32>,
-  dimsAndParams : vec4<f32>, // x=width, y=height, z=gain, w=maxBounceLum
-};
-
-@group(0) @binding(0) var<uniform> uComp : ColorMipCompUniforms;
-@group(0) @binding(1) var hdrSrcTex : texture_2d<f32>;
-@group(0) @binding(2) var mergedDepthTex : texture_2d<f32>;
-@group(0) @binding(3) var bandsTex : texture_2d<f32>;
-@group(0) @binding(4) var hdrDstOut : texture_storage_2d<rgba16float, write>;
-
-${WGSL_COLOR_MIPMAP_GI_SAMPLE_HELPER}
-
-fn mipGiWorldPos(px : vec2<i32>, dims : vec2<f32>, rzDepth : f32) -> vec3<f32> {
-  let uv = (vec2<f32>(px) + vec2<f32>(0.5)) / dims;
-  let clip = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, rzDepth, 1.0);
-  let wp = uComp.invViewProj * clip;
-  return wp.xyz / select(max(wp.w, 1e-6), min(wp.w, -1e-6), wp.w < 0.0);
-}
-
-@compute @workgroup_size(8, 8, 1)
-fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
-  let wI = i32(uComp.dimsAndParams.x);
-  let hI = i32(uComp.dimsAndParams.y);
-  if (i32(gid.x) >= wI || i32(gid.y) >= hI) { return; }
-
-  let px = vec2<i32>(i32(gid.x), i32(gid.y));
-  let baseSample = textureLoad(hdrSrcTex, px, 0);
-  let baseCol = baseSample.rgb;
-  let dC = textureLoad(mergedDepthTex, px, 0).r;
-  let gain = uComp.dimsAndParams.z;
-  if (dC <= 0.00001 || gain <= 0.001) {
-    textureStore(hdrDstOut, px, baseSample);
-    return;
-  }
-
-  let dims = vec2<f32>(f32(wI), f32(hI));
-  let wpC = mipGiWorldPos(px, dims, dC);
-  let wpR = mipGiWorldPos(vec2<i32>(min(wI - 1, px.x + 1), px.y), dims, max(0.00001, textureLoad(mergedDepthTex, vec2<i32>(min(wI - 1, px.x + 1), px.y), 0).r));
-  let wpU = mipGiWorldPos(vec2<i32>(px.x, max(0, px.y - 1)), dims, max(0.00001, textureLoad(mergedDepthTex, vec2<i32>(px.x, max(0, px.y - 1)), 0).r));
-  let nRaw = cross(wpR - wpC, wpU - wpC);
-  let n = normalize(select(vec3<f32>(0.0, 1.0, 0.0), nRaw, dot(nRaw, nRaw) > 1e-10));
-
-  let topCol = textureLoad(bandsTex, vec2<i32>(0, 0), 0).rgb;
-  let botCol = textureLoad(bandsTex, vec2<i32>(1, 0), 0).rgb;
-  let leftCol = textureLoad(bandsTex, vec2<i32>(2, 0), 0).rgb;
-  let rightCol = textureLoad(bandsTex, vec2<i32>(3, 0), 0).rgb;
-  let centerCol = textureLoad(bandsTex, vec2<i32>(0, 1), 0).rgb;
-  let bounce = ftEvalColorMipmapDiffuseGi(n, 0.85, topCol, botCol, leftCol, rightCol, centerCol, gain, uComp.dimsAndParams.w);
-  textureStore(hdrDstOut, px, vec4<f32>(baseCol + bounce, baseSample.a));
-}
-`;
-
-/** 创建独立可开关 WebGPU 上一帧 ColorMipmap 动态漫射 GI Pass（~0.03ms，0 Storage Buffer，直连 lighting-gi.json 四参真热更新）。 */
+/** 创建独立可开关 WebGPU ColorMipmap 1-Bounce GI Pass（默认仅跑简洁 1 次漫射反弹，跳过冗余 2-Bounce 下采样与伪 SSR）。 */
 export function createWebGpuColorMipmapGiPass({
   device = null,
   configRegistry = getDefaultFtConfigRegistry(),
-  enabled = false,
+  colorPyramidPass = null,
+  enabled = undefined,
   emaAlpha = undefined,
   gain = undefined,
+  secondBounceGain = undefined,
   maxBounceLum = undefined,
   aoModulation = undefined,
+  pseudoSsrEnabled = undefined,
+  pseudoSsrIntensity = undefined,
+  pseudoSsrMaxRoughness = undefined,
 } = {}) {
   const cfg0 = configRegistry.getDomain('lighting-gi').colorMipmap;
+  const ownsPyramid = !colorPyramidPass;
+  const pyramid = colorPyramidPass || createWebGpuColorPyramidPass({ device });
   let downPipe = null, compPipe = null, downUni = null, compUni = null;
-  let bandsA = null, bandsB = null, viewA = null, viewB = null;
-  const uDown = new Float32Array(4), uComp = new Float32Array(20);
+  let bandsA = null, bandsB = null, viewA = null, viewB = null, whiteAoTex = null, whiteAoView = null;
+  const uDown = new Float32Array(4), uComp = new Float32Array(44);
 
-  let isOn = Boolean(enabled);
-  let curGain = Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain, Math.max(0, Number(gain ?? cfg0.gain) || 0));
-  let curAlpha = Math.max(0.01, Math.min(1.0, Number(emaAlpha ?? cfg0.emaAlpha) || 0.08));
-  let curMaxLum = Math.max(0.25, Number(maxBounceLum ?? cfg0.maxBounceLum) || 1.8);
-  let curAoMod = Math.max(0, Math.min(1.0, Number(aoModulation ?? cfg0.aoModulation) || 0.72));
-  let ping = 0, firstFrame = true, disposed = false;
+  let isOn = Boolean(enabled ?? cfg0.enabled ?? false);
+  let curGain = Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain, Math.max(0, numOr(gain ?? cfg0.gain, 0.22)));
+  let curGain2 = Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeSecondBounceGain, Math.max(0, numOr(secondBounceGain ?? cfg0.secondBounceGain, 0)));
+  let curAlpha = Math.max(0.01, Math.min(1.0, numOr(emaAlpha ?? cfg0.emaAlpha, 0.08)));
+  let curMaxLum = Math.max(0.25, numOr(maxBounceLum ?? cfg0.maxBounceLum, 1.8));
+  let curAoMod = Math.max(0, Math.min(1.0, numOr(aoModulation ?? cfg0.aoModulation, 0.72)));
+  let curSsrOn = Boolean(pseudoSsrEnabled ?? cfg0.pseudoSsrEnabled ?? false);
+  let curSsrInt = Math.max(0, Math.min(1.0, numOr(pseudoSsrIntensity ?? cfg0.pseudoSsrIntensity, 0)));
+  let curSsrMaxR = Math.max(0.1, Math.min(1.0, numOr(pseudoSsrMaxRoughness ?? cfg0.pseudoSsrMaxRoughness, 0.78)));
+  let ping = 0, firstFrame = true, frameCounter = 0, downPassExecCount = 0, disposed = false;
 
   function applyConfig(c) {
     if (!c || disposed) return;
-    if (c.gain !== undefined) curGain = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain, Number(c.gain) || 0));
-    if (c.emaAlpha !== undefined) curAlpha = Math.max(0.01, Math.min(1.0, Number(c.emaAlpha) || 0.08));
-    if (c.maxBounceLum !== undefined) curMaxLum = Math.max(0.25, Number(c.maxBounceLum) || 1.8);
-    if (c.aoModulation !== undefined) curAoMod = Math.max(0, Math.min(1.0, Number(c.aoModulation) || 0.72));
+    if (c.enabled !== undefined) { isOn = Boolean(c.enabled); if (!isOn) firstFrame = true; }
+    if (c.gain !== undefined) curGain = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain, numOr(c.gain, 0)));
+    if (c.secondBounceGain !== undefined) curGain2 = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeSecondBounceGain, numOr(c.secondBounceGain, 0)));
+    if (c.emaAlpha !== undefined) curAlpha = Math.max(0.01, Math.min(1.0, numOr(c.emaAlpha, 0.08)));
+    if (c.maxBounceLum !== undefined) curMaxLum = Math.max(0.25, numOr(c.maxBounceLum, 1.8));
+    if (c.aoModulation !== undefined) curAoMod = Math.max(0, Math.min(1.0, numOr(c.aoModulation, 0.72)));
+    if (c.pseudoSsrEnabled !== undefined) curSsrOn = Boolean(c.pseudoSsrEnabled);
+    if (c.pseudoSsrIntensity !== undefined) curSsrInt = Math.max(0, Math.min(1.0, numOr(c.pseudoSsrIntensity, 0)));
+    if (c.pseudoSsrMaxRoughness !== undefined) curSsrMaxR = Math.max(0.1, Math.min(1.0, numOr(c.pseudoSsrMaxRoughness, 0.78)));
   }
   const unsubConfig = configRegistry.onChange(({ domain, values }) => {
     if (domain === 'lighting-gi') applyConfig(values?.colorMipmap);
   });
 
   function ensureGpu() {
-    if (downPipe || !device) return;
-    downPipe = device.createComputePipeline({
-      layout: 'auto',
-      compute: { module: device.createShaderModule({ code: WGSL_COLOR_MIPMAP_DOWNSAMPLE_COMPUTE }), entryPoint: 'main' },
-    });
-    compPipe = device.createComputePipeline({
-      layout: 'auto',
-      compute: { module: device.createShaderModule({ code: WGSL_COLOR_MIPMAP_COMPOSITE_COMPUTE }), entryPoint: 'main' },
-    });
+    if (compPipe || !device) return;
+    downPipe = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: WGSL_COLOR_MIPMAP_DOWNSAMPLE_COMPUTE }), entryPoint: 'main' } });
+    compPipe = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: WGSL_COLOR_MIPMAP_COMPOSITE_COMPUTE }), entryPoint: 'main' } });
     downUni = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    compUni = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    compUni = device.createBuffer({ size: 176, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     const bandDesc = { size: [4, 2, 1], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING };
     bandsA = device.createTexture(bandDesc); bandsB = device.createTexture(bandDesc);
     viewA = bandsA.createView(); viewB = bandsB.createView();
+    whiteAoTex = device.createTexture({ size: [1, 1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    device.queue.writeTexture({ texture: whiteAoTex }, new Uint8Array([255, 255, 255, 255]), { bytesPerRow: 4 }, [1, 1, 1]);
+    whiteAoView = whiteAoTex.createView();
   }
 
-  function encode(encoder, { width, height, invVp16, hdrSrcView, mergedDepthView, hdrDstView }, tsFrame = null) {
+  function encode(encoder, { width, height, vp16 = null, invVp16, camPos3 = [0, 5, 0], hdrSrcView, mergedDepthView, ssAoContactView = null, hdrDstView, frameTag = -1 }, tsFrame = null) {
     if (disposed || !isOn || !device || !hdrSrcView || !mergedDepthView || !hdrDstView || !invVp16) return false;
     ensureGpu();
-    const prevView = ping === 0 ? viewA : viewB;
-    const nextView = ping === 0 ? viewB : viewA;
-    uDown[0] = width; uDown[1] = height; uDown[2] = firstFrame ? 1.0 : curAlpha; uDown[3] = curMaxLum;
-    firstFrame = false;
-    device.queue.writeBuffer(downUni, 0, uDown);
+    frameCounter += 1;
+    const tag = frameTag >= 0 ? frameTag : frameCounter;
+    const pyrView = pyramid.encodeBuild(encoder, { width, height, hdrSrcView, frameTag: tag, maxLumOverride: curMaxLum });
+    if (!pyrView) return false;
 
-    const bgDown = device.createBindGroup({
-      layout: downPipe.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: downUni } },
-        { binding: 1, resource: hdrSrcView },
-        { binding: 2, resource: prevView },
-        { binding: 3, resource: nextView },
-      ],
-    });
-    const p1 = encoder.beginComputePass(tsFrame ? { timestampWrites: tsFrame.passWrites('color_mip_gi') } : undefined);
-    p1.setPipeline(downPipe); p1.setBindGroup(0, bgDown); p1.dispatchWorkgroups(1, 1, 1); p1.end();
+    let activeBandsView = viewA;
+    if (curGain2 > 0.0005) {
+      const prevView = ping === 0 ? viewA : viewB, nextView = ping === 0 ? viewB : viewA;
+      const mip3Src = pyramid.getMipView(Math.min(3, pyramid.getMipCount() - 1));
+      const mip3Scale = 1 << Math.min(4, pyramid.getMipCount());
+      uDown[0] = Math.max(1, Math.floor(width / mip3Scale));
+      uDown[1] = Math.max(1, Math.floor(height / mip3Scale));
+      uDown[2] = firstFrame ? 1.0 : curAlpha;
+      uDown[3] = curMaxLum;
+      firstFrame = false;
+      device.queue.writeBuffer(downUni, 0, uDown);
+      const bgDown = device.createBindGroup({
+        layout: downPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: downUni } },
+          { binding: 1, resource: mip3Src || hdrSrcView },
+          { binding: 2, resource: prevView },
+          { binding: 3, resource: nextView },
+        ],
+      });
+      const p1 = encoder.beginComputePass(tsFrame ? { timestampWrites: tsFrame.passWrites('color_mip_gi') } : undefined);
+      p1.setPipeline(downPipe); p1.setBindGroup(0, bgDown); p1.dispatchWorkgroups(1, 1, 1); p1.end();
+      activeBandsView = nextView;
+      ping ^= 1;
+      downPassExecCount += 1;
+    }
 
     for (let i = 0; i < 8; i += 1) uComp[i] = invVp16[i];
     for (let r = 0; r < 4; r += 1) {
       uComp[8 + r] = -2.0 * invVp16[8 + r];
       uComp[12 + r] = invVp16[8 + r] + invVp16[12 + r];
     }
-    uComp[16] = width; uComp[17] = height; uComp[18] = curGain; uComp[19] = curMaxLum;
+    if (vp16 && vp16.length >= 16) uComp.set(vp16.subarray ? vp16.subarray(0, 16) : vp16.slice(0, 16), 16);
+    else { uComp.fill(0, 16, 32); uComp[16] = 1; uComp[21] = 1; uComp[26] = 1; uComp[31] = 1; }
+    uComp[32] = width; uComp[33] = height; uComp[34] = curGain; uComp[35] = curMaxLum;
+    uComp[36] = camPos3[0] || 0; uComp[37] = camPos3[1] || 0; uComp[38] = camPos3[2] || 0; uComp[39] = curGain2;
+    uComp[40] = curAoMod; uComp[41] = (curSsrOn && vp16) ? curSsrInt : 0.0; uComp[42] = curSsrMaxR; uComp[43] = 0.36;
     device.queue.writeBuffer(compUni, 0, uComp);
+
     const bgComp = device.createBindGroup({
       layout: compPipe.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: { buffer: compUni } },
         { binding: 1, resource: hdrSrcView },
         { binding: 2, resource: mergedDepthView },
-        { binding: 3, resource: nextView },
-        { binding: 4, resource: hdrDstView },
+        { binding: 3, resource: activeBandsView },
+        { binding: 4, resource: pyrView },
+        { binding: 5, resource: pyramid.getSampler() },
+        { binding: 6, resource: ssAoContactView || whiteAoView },
+        { binding: 7, resource: hdrDstView },
       ],
     });
-    const p2 = encoder.beginComputePass();
+    const p2 = encoder.beginComputePass(curGain2 <= 0.0005 && tsFrame ? { timestampWrites: tsFrame.passWrites('color_mip_gi') } : undefined);
     p2.setPipeline(compPipe); p2.setBindGroup(0, bgComp);
     p2.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8), 1);
     p2.end();
-    ping ^= 1;
     return true;
   }
 
   return {
-    encode,
-    applyConfig,
+    encode, applyConfig, getColorPyramid: () => pyramid,
     setEnabled: (v) => { isOn = Boolean(v); if (!isOn) firstFrame = true; },
-    setGain: (g) => { curGain = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain, Number(g) || 0)); },
+    setGain: (g) => { curGain = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeGain, numOr(g, 0))); },
+    setSecondBounceGain: (g) => { curGain2 = Math.max(0, Math.min(COLOR_MIPMAP_GI_DEFAULTS.maxSafeSecondBounceGain, numOr(g, 0))); },
+    setPseudoSsrEnabled: (v) => { curSsrOn = Boolean(v); },
+    setPseudoSsrIntensity: (v) => { curSsrInt = Math.max(0, Math.min(1.0, numOr(v, 0))); },
     get isEnabled() { return isOn; },
-    getStats: () => ({ enabled: isOn, gain: curGain, emaAlpha: curAlpha, maxBounceLum: curMaxLum, aoModulation: curAoMod, disposed }),
+    getStats: () => ({
+      enabled: isOn, gain: curGain, secondBounceGain: curGain2, emaAlpha: curAlpha,
+      maxBounceLum: curMaxLum, aoModulation: curAoMod,
+      pseudoSsrEnabled: curSsrOn, pseudoSsrIntensity: curSsrInt, pseudoSsrMaxRoughness: curSsrMaxR,
+      downPassExecCount, disposed,
+    }),
     dispose: () => {
       if (disposed) return;
       disposed = true;
       unsubConfig();
-      downUni?.destroy(); compUni?.destroy(); bandsA?.destroy(); bandsB?.destroy();
+      if (ownsPyramid) pyramid.dispose();
+      downUni?.destroy(); compUni?.destroy(); bandsA?.destroy(); bandsB?.destroy(); whiteAoTex?.destroy();
     },
   };
 }

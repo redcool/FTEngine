@@ -1,4 +1,4 @@
-// VirtualMeshRenderGraph.js — 由 SFC FtRenderPipelineControl 统一驱动的 VirtualMesh 渲染图门面（L0 foundation/virtual-mesh · <=275L）。
+// VirtualMeshRenderGraph.js — 由 SFC FtRenderPipelineControl 统一驱动的 VirtualMesh 渲染图门面（L0 foundation/virtual-mesh · <=335L）。
 // 彻底消灭旧版双调度器并存：底层 100% 委托给 FtRenderPipelineControl 执行，整帧所有内/外部 Pass 共享同一份有序 SFC 清单、同一张 Unity 规范 RT 黑板与 F9 单步断点！
 
 import {
@@ -309,7 +309,8 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
           hdrGammaBlit: d.hdrGammaBlit, mergedDepthView: f.mergedDepthView, depthView: f.depthView,
           ssShadowView: f.ssShadowView || d.ssShadowPass?.getWhiteView(),
           ssAoContactView: f.ssAoContactView || d.gtaoPass?.getWhiteView(),
-          vp16: f.effVp, invVp16: f.invEffVp, camPos3: f.camPos3, sunDir3: f.curSunDir, width: f.rtW, height: f.rtH,
+          vp16: f.effVp, prevVp16: f.prevVp16 || f.effVp, frameCounter: f.frameCounter,
+          invVp16: f.invEffVp, camPos3: f.camPos3, sunDir3: f.curSunDir, width: f.rtW, height: f.rtH,
         });
       }
     },

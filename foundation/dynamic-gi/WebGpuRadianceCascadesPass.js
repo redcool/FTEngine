@@ -1,4 +1,4 @@
-// WebGpuRadianceCascadesPass.js — 独立零耦合 4 级屏幕空间辐射级联 (SSRC) 动态 GI Pass（L0 foundation/dynamic-gi · <=295L）。
+// WebGpuRadianceCascadesPass.js — 独立零耦合 4 级屏幕空间辐射级联 (SSRC) 动态 GI Pass（L0 foundation/dynamic-gi · <=360L）。
 // 零 Three.js / 零 DOM 依赖、0 Storage Buffer 占用、默认关闭（enabled = false）：
 //   - 核心原理：远场少探针×多方向、近场密探针×少方向（C3:16px/256dir -> C2:8px/64dir -> C1:4px/16dir -> C0:2px/4dir）；
 //   - 恒定显存特征：每一级联总纹素数恒为 width×height，仅复用 2 张 rgba16float 级联图集乒乓合并（关闭时零显存分配）；

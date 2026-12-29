@@ -1,12 +1,13 @@
-// DynamicGiPipelineSwitcher.js — 独立零耦合动态 GI 策略热切换器（默认 sh16 零分配/零开销，L0 foundation/dynamic-gi · <=225L）。
-// 践行「默认 SH16/9 基线 0 干扰 + 惰性创建可插拔 GI 零件」：
+// DynamicGiPipelineSwitcher.js — 独立零耦合动态 GI 策略热切换器（默认 sh16 零分配/零开销，共享 6 级 Color Pyramid，L0 · <=310L）。
+// 践行「默认 SH16/9 基线 0 干扰 + ColorMipmap 简洁 1-Bounce 一键 A/B 试验 + SSGI 明确归为备用/实验留档」：
 //   - sh16         : 默认 SH16/9 基础全局光（零额外 Pass、零显存占用、100% 原始基线帧率）
-//   - color_mipmap : 上一帧 ColorTexture 高级 Mipmap 四象限低频动态色溢（~0.03ms，移动友好）
-//   - clipmap_ddgi : 3 级嵌套环形 Clipmap DDGI 探针 + SH 叠加（无漏光动态漫射）
+//   - color_mipmap : ColorMipmap 1-Bounce GI（试验 · 屏幕空间法线 3-Tap 锥采 1 次环境色/亮度漫射反弹）
+//   - clipmap_ddgi : 3 级嵌套环形 Clipmap DDGI（6×6+1px 八面体 Gutter + 3 级平滑过渡消条带）
 //   - ssrc         : 4 级屏幕空间辐射级联 SSRC（确定性零噪点）
-//   - ssgi         : 6 方向屏幕空间短距反弹光后处理
+//   - ssgi         : SSGI（备用/实验 · 留档）
 
 import { getDefaultFtConfigRegistry } from '../config-system/index.js';
+import { createWebGpuColorPyramidPass } from './WebGpuColorPyramidPass.js';
 import {
   DEFAULT_DDGI_CASCADES,
   WGSL_CLIPMAP_DDGI_SAMPLE_HELPER,
@@ -26,13 +27,13 @@ export const DYNAMIC_GI_MODES = Object.freeze({
 
 export const DYNAMIC_GI_MODE_OPTIONS = Object.freeze([
   Object.freeze({ value: 'sh16', label: 'SH16/9 基础全局光（默认 · 0 额外开销）' }),
-  Object.freeze({ value: 'color_mipmap', label: 'ColorMipmap 上一帧高Mip动态色溢（~0.03ms）' }),
-  Object.freeze({ value: 'clipmap_ddgi', label: 'Clipmap DDGI (3级探针) + SH 叠加' }),
+  Object.freeze({ value: 'color_mipmap', label: 'ColorMipmap 1-Bounce GI（试验 · 1次环境色/亮度漫射反弹）' }),
+  Object.freeze({ value: 'clipmap_ddgi', label: 'Clipmap DDGI（1px八面体Gutter + 3级平滑过渡）' }),
   Object.freeze({ value: 'ssrc', label: 'SSRC 4级屏幕空间辐射级联（确定性零噪点）' }),
-  Object.freeze({ value: 'ssgi', label: 'SSGI 屏幕空间 6向反弹光（后处理）' }),
+  Object.freeze({ value: 'ssgi', label: 'SSGI（备用/实验 · 留档）' }),
 ]);
 
-/** 独立可编译 WGSL Compute：将 3 级 Clipmap DDGI 探针图集按合流深度重建世界坐标后叠加至 HDR 靶（0 Storage Buffer）。 */
+/** 独立可编译 WGSL Compute：将 3 级 Clipmap DDGI 探针图集按合流深度重建世界坐标后平滑叠加至 HDR 靶（0 Storage Buffer）。 */
 export const WGSL_DDGI_POST_COMPOSITE_COMPUTE = /* wgsl */ `
 struct DdgiPostUniforms {
   invViewProj  : mat4x4<f32>,
@@ -55,7 +56,6 @@ ${WGSL_CLIPMAP_DDGI_SAMPLE_HELPER}
 
 fn ddgiPostWorldPos(px : vec2<i32>, dims : vec2<f32>, rzDepth : f32) -> vec3<f32> {
   let uv = (vec2<f32>(px) + vec2<f32>(0.5)) / dims;
-  // uDp.invViewProj 已在 CPU FP64 预乘 Reversed-Z 变换矩阵，彻底杜绝 1.0 - 2*rz 在 f32 中的有效位灾难性抵消与深度色带！
   let clip = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, rzDepth, 1.0);
   let wp = uDp.invViewProj * clip;
   return wp.xyz / select(max(wp.w, 1e-6), min(wp.w, -1e-6), wp.w < 0.0);
@@ -69,7 +69,6 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
 
   let px = vec2<i32>(i32(gid.x), i32(gid.y));
   let baseSample = textureLoad(hdrSrcTex, px, 0);
-  let baseCol = baseSample.rgb;
   let dC = textureLoad(mergedDepthTex, px, 0).r;
   let intensity = uDp.dimsAndInt.z;
   if (dC <= 0.00001 || intensity <= 0.001) {
@@ -89,51 +88,45 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   let v = normalize(uDp.camPosAndPad.xyz - wpC);
   var n = normalize(select(vec3<f32>(0.0, 1.0, 0.0), nRaw, dot(nRaw, nRaw) > 1e-12));
   if (dot(n, v) < 0.0) { n = -n; }
-  let gDims = vec3<i32>(8, 4, 8);
 
-  // 从外到内（Cascade 2 → Cascade 1 → Cascade 0）嵌套混合，确保覆盖区内 cov 严格连续无台阶色带！
-  let d2 = ftSampleDdgiCascade(ddgiIrrTex, ddgiDepthTex, atlasSamp, 2, wpC, n, v, uDp.c2OrigSpace.xyz, uDp.c2OrigSpace.w, gDims);
-  let d1 = ftSampleDdgiCascade(ddgiIrrTex, ddgiDepthTex, atlasSamp, 1, wpC, n, v, uDp.c1OrigSpace.xyz, uDp.c1OrigSpace.w, gDims);
-  let d0 = ftSampleDdgiCascade(ddgiIrrTex, ddgiDepthTex, atlasSamp, 0, wpC, n, v, uDp.c0OrigSpace.xyz, uDp.c0OrigSpace.w, gDims);
-  let w2 = smoothstep(0.0, 1.0, d2.a);
-  let w1 = smoothstep(0.0, 1.0, d1.a);
-  let w0 = smoothstep(0.0, 1.0, d0.a);
-  var ddgiCol = d2.rgb;
-  var ddgiCov = w2;
-  ddgiCol = mix(ddgiCol, d1.rgb, w1);
-  ddgiCov = max(ddgiCov, w1);
-  ddgiCol = mix(ddgiCol, d0.rgb, w0);
-  ddgiCov = max(ddgiCov, w0);
-
-  // 保持 R/G/B 白平衡的柔和漫射反弹增量（移除导致蓝偏色带的硬减 0.18 截断）
-  let bounce = max(ddgiCol, vec3<f32>(0.0)) * (ddgiCov * intensity * 0.28);
+  let ddgi = ftSampleClipmapDdgi3Cascades(
+    ddgiIrrTex, ddgiDepthTex, atlasSamp, wpC, n, v,
+    uDp.c0OrigSpace, uDp.c1OrigSpace, uDp.c2OrigSpace, vec3<i32>(8, 4, 8)
+  );
+  let bounce = max(ddgi.rgb, vec3<f32>(0.0)) * (ddgi.a * intensity * 0.28);
   let clamped = min(bounce, vec3<f32>(max(0.25, uDp.dimsAndInt.w)));
-  textureStore(hdrDstOut, px, vec4<f32>(baseCol + clamped, baseSample.a));
+  textureStore(hdrDstOut, px, vec4<f32>(baseSample.rgb + clamped, baseSample.a));
 }
 `;
 
-/** 创建惰性动态 GI 模式切换器（默认 sh16 时零显存、零 Pass、零开销；自动响应 lighting-gi.json 热改即时生效）。 */
+/** 创建惰性动态 GI 模式切换器（默认 sh16 时零显存、零 Pass、零开销；自动共享 6 级 Color Pyramid 并响应 lighting-gi.json 热改）。 */
 export function createWebGpuDynamicGiSwitcher({
   device,
   initialMode = DYNAMIC_GI_MODES.SH16,
   configRegistry = getDefaultFtConfigRegistry(),
 } = {}) {
   let mode = Object.values(DYNAMIC_GI_MODES).includes(initialMode) ? initialMode : DYNAMIC_GI_MODES.SH16;
-  let colorMipPass = null, ssrcPass = null, ssgiPass = null, ddgiSys = null, ddgiCompPipe = null, ddgiCompUni = null;
+  let sharedPyramid = null, colorMipPass = null, ssrcPass = null, ssgiPass = null;
+  let ddgiSys = null, ddgiCompPipe = null, ddgiCompUni = null;
   const uDdgiF32 = new Float32Array(36);
-  let disposed = false;
+  let overlaySeq = 0, disposed = false;
+
+  const ensureSharedPyramid = () => {
+    if (!sharedPyramid && device) sharedPyramid = createWebGpuColorPyramidPass({ device });
+    return sharedPyramid;
+  };
 
   const unsub = configRegistry.onChange(({ domain, values, changedPath }) => {
-    if (domain !== 'lighting-gi' || !values) return;
+    if (domain !== 'lighting-gi' || !values || disposed) return;
     if (changedPath === 'defaultMode' || changedPath === '*') {
       if (Object.values(DYNAMIC_GI_MODES).includes(values.defaultMode)) mode = values.defaultMode;
     }
+    if (changedPath === 'colorMipmap.enabled' && values.colorMipmap) {
+      mode = values.colorMipmap.enabled ? DYNAMIC_GI_MODES.COLOR_MIPMAP : DYNAMIC_GI_MODES.SH16;
+    }
     if (colorMipPass && values.colorMipmap) colorMipPass.applyConfig?.(values.colorMipmap);
     if (ssrcPass && values.ssrc) ssrcPass.setIntensity(values.ssrc.intensity);
-    if (ssgiPass && values.ssgi) {
-      ssgiPass.setIntensity(values.ssgi.intensity);
-      ssgiPass.setMaxRadiusPx(values.ssgi.maxRadiusPx);
-    }
+    if (ssgiPass && values.ssgi) ssgiPass.applyConfig?.(values.ssgi);
     if (ddgiSys && values.clipmapDdgi) {
       ddgiSys.setIntensity(values.clipmapDdgi.giIntensity);
       ddgiSys.setBlendMode(values.clipmapDdgi.blendMode);
@@ -141,8 +134,8 @@ export function createWebGpuDynamicGiSwitcher({
   });
 
   function ensureDdgiComp() {
-    if (ddgiSys) return;
-    ddgiSys = createWebGpuClipmapDdgiSystem({ device, enabled: true, giIntensity: 0.48 });
+    if (ddgiSys || !device) return;
+    ddgiSys = createWebGpuClipmapDdgiSystem({ device, enabled: true, configRegistry });
     ddgiCompPipe = device.createComputePipeline({
       layout: 'auto',
       compute: { module: device.createShaderModule({ code: WGSL_DDGI_POST_COMPOSITE_COMPUTE }), entryPoint: 'main' },
@@ -150,20 +143,24 @@ export function createWebGpuDynamicGiSwitcher({
     ddgiCompUni = device.createBuffer({ size: 144, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   }
 
-  /** 直接挂入 WebGpuVirtualMeshRenderer.renderFrame({ onTransparentOverlay }) 即可无侵入生效！ */
+  /** 直接挂入 WebGpuVirtualMeshRenderer.renderFrame({ onTransparentOverlay }) 或 SFC dynamic_gi 节点即可无侵入生效！ */
   function encodeOverlay(encoder, f) {
     if (disposed || mode === DYNAMIC_GI_MODES.SH16 || !f?.hdrGammaBlit) return false;
     const hdrSrcView = f.hdrGammaBlit.getHdrView();
     const hdrDstView = f.hdrGammaBlit.getScratchHdrView();
     if (!hdrSrcView || !hdrDstView || !f.mergedDepthView) return false;
 
+    overlaySeq += 1;
+    const frameTag = Number.isFinite(f.frameCounter) ? f.frameCounter : overlaySeq;
     let drew = false;
     if (mode === DYNAMIC_GI_MODES.COLOR_MIPMAP) {
-      if (!colorMipPass) colorMipPass = createWebGpuColorMipmapGiPass({ device, enabled: true, configRegistry });
+      if (!colorMipPass) {
+        colorMipPass = createWebGpuColorMipmapGiPass({ device, enabled: true, configRegistry, colorPyramidPass: ensureSharedPyramid() });
+      }
       colorMipPass.setEnabled(true);
       drew = colorMipPass.encode(encoder, {
-        width: f.width, height: f.height, invVp16: f.invVp16,
-        hdrSrcView, mergedDepthView: f.mergedDepthView, hdrDstView,
+        width: f.width, height: f.height, vp16: f.vp16, invVp16: f.invVp16, camPos3: f.camPos3,
+        hdrSrcView, mergedDepthView: f.mergedDepthView, ssAoContactView: f.ssAoContactView, hdrDstView, frameTag,
       });
     } else if (mode === DYNAMIC_GI_MODES.SSRC) {
       if (!ssrcPass) ssrcPass = createWebGpuRadianceCascadesPass({ device, enabled: true, intensity: 0.34 });
@@ -172,47 +169,50 @@ export function createWebGpuDynamicGiSwitcher({
         width: f.width, height: f.height, hdrSrcView, mergedDepthView: f.mergedDepthView, hdrDstView,
       });
     } else if (mode === DYNAMIC_GI_MODES.SSGI) {
-      if (!ssgiPass) ssgiPass = createWebGpuSsgiPostPass({ device, enabled: true, intensity: 0.32 });
+      if (!ssgiPass) {
+        ssgiPass = createWebGpuSsgiPostPass({ device, enabled: true, configRegistry, colorPyramidPass: ensureSharedPyramid() });
+      }
       ssgiPass.setEnabled(true);
       drew = ssgiPass.encode(encoder, {
-        width: f.width, height: f.height, invVp16: f.invVp16,
-        hdrSrcView, mergedDepthView: f.mergedDepthView, hdrDstView,
+        width: f.width, height: f.height, vp16: f.vp16, prevVp16: f.prevVp16, invVp16: f.invVp16,
+        hdrSrcView, mergedDepthView: f.mergedDepthView, hdrDstView, frameTag,
       });
     } else if (mode === DYNAMIC_GI_MODES.CLIPMAP_DDGI && f.invVp16 && f.camPos3) {
       ensureDdgiComp();
-      ddgiSys.encodeUpdate(encoder, { camPos3: f.camPos3, sunDir3: f.sunDir3 });
-      const orig = ddgiSys.getStats().origins;
-      // FP64 预乘 Reversed-Z 逆映射矩阵（col2 = -2*col2, col3 = col2 + col3），彻底消除 GPU f32 深度反投影色带！
-      for (let i = 0; i < 8; i += 1) uDdgiF32[i] = f.invVp16[i];
-      for (let r = 0; r < 4; r += 1) {
-        uDdgiF32[8 + r] = -2.0 * f.invVp16[8 + r];
-        uDdgiF32[12 + r] = f.invVp16[8 + r] + f.invVp16[12 + r];
+      if (ddgiSys) {
+        ddgiSys.encodeUpdate(encoder, { camPos3: f.camPos3, sunDir3: f.sunDir3 });
+        const st = ddgiSys.getStats();
+        for (let i = 0; i < 8; i += 1) uDdgiF32[i] = f.invVp16[i];
+        for (let r = 0; r < 4; r += 1) {
+          uDdgiF32[8 + r] = -2.0 * f.invVp16[8 + r];
+          uDdgiF32[12 + r] = f.invVp16[8 + r] + f.invVp16[12 + r];
+        }
+        uDdgiF32[16] = f.width; uDdgiF32[17] = f.height; uDdgiF32[18] = st.giIntensity; uDdgiF32[19] = 1.6;
+        uDdgiF32[20] = f.camPos3[0]; uDdgiF32[21] = f.camPos3[1]; uDdgiF32[22] = f.camPos3[2]; uDdgiF32[23] = 0;
+        for (let c = 0; c < 3; c += 1) {
+          const o = st.origins[c] || [0, 0, 0];
+          uDdgiF32[24 + c * 4] = o[0]; uDdgiF32[25 + c * 4] = o[1]; uDdgiF32[26 + c * 4] = o[2];
+          uDdgiF32[27 + c * 4] = st.spacings?.[c] ?? DEFAULT_DDGI_CASCADES[c].spacing;
+        }
+        device.queue.writeBuffer(ddgiCompUni, 0, uDdgiF32);
+        const bg = device.createBindGroup({
+          layout: ddgiCompPipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: ddgiCompUni } },
+            { binding: 1, resource: hdrSrcView },
+            { binding: 2, resource: f.mergedDepthView },
+            { binding: 3, resource: ddgiSys.getIrradianceView() },
+            { binding: 4, resource: ddgiSys.getDepthView() },
+            { binding: 5, resource: ddgiSys.atlasSampler },
+            { binding: 6, resource: hdrDstView },
+          ],
+        });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(ddgiCompPipe); pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(Math.ceil(f.width / 8), Math.ceil(f.height / 8), 1);
+        pass.end();
+        drew = true;
       }
-      uDdgiF32[16] = f.width; uDdgiF32[17] = f.height; uDdgiF32[18] = 0.42; uDdgiF32[19] = 1.6;
-      uDdgiF32[20] = f.camPos3[0]; uDdgiF32[21] = f.camPos3[1]; uDdgiF32[22] = f.camPos3[2]; uDdgiF32[23] = 0;
-      for (let c = 0; c < 3; c += 1) {
-        const o = orig[c] || [0, 0, 0];
-        uDdgiF32[24 + c * 4] = o[0]; uDdgiF32[25 + c * 4] = o[1]; uDdgiF32[26 + c * 4] = o[2];
-        uDdgiF32[27 + c * 4] = DEFAULT_DDGI_CASCADES[c].spacing;
-      }
-      device.queue.writeBuffer(ddgiCompUni, 0, uDdgiF32);
-      const bg = device.createBindGroup({
-        layout: ddgiCompPipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: ddgiCompUni } },
-          { binding: 1, resource: hdrSrcView },
-          { binding: 2, resource: f.mergedDepthView },
-          { binding: 3, resource: ddgiSys.getIrradianceView() },
-          { binding: 4, resource: ddgiSys.getDepthView() },
-          { binding: 5, resource: ddgiSys.atlasSampler },
-          { binding: 6, resource: hdrDstView },
-        ],
-      });
-      const pass = encoder.beginComputePass();
-      pass.setPipeline(ddgiCompPipe); pass.setBindGroup(0, bg);
-      pass.dispatchWorkgroups(Math.ceil(f.width / 8), Math.ceil(f.height / 8), 1);
-      pass.end();
-      drew = true;
     }
 
     if (drew) f.hdrGammaBlit.swapHdrPingPong();
@@ -222,24 +222,74 @@ export function createWebGpuDynamicGiSwitcher({
   return {
     encodeOverlay,
     setMode(nextMode) {
-      if (Object.values(DYNAMIC_GI_MODES).includes(nextMode)) mode = nextMode;
+      if (Object.values(DYNAMIC_GI_MODES).includes(nextMode)) {
+        if (nextMode !== mode) ssgiPass?.resetHistory?.();
+        mode = nextMode;
+      }
       return mode;
     },
     getMode: () => mode,
+    isColorMipmapOneBounceActive: () => mode === DYNAMIC_GI_MODES.COLOR_MIPMAP,
+    setColorMipmapOneBounceActive(active) {
+      const on = Boolean(active);
+      mode = on ? DYNAMIC_GI_MODES.COLOR_MIPMAP : DYNAMIC_GI_MODES.SH16;
+      configRegistry?.setParam?.('lighting-gi', 'colorMipmap.enabled', on);
+      return on;
+    },
+    toggleColorMipmapOneBounce() {
+      const next = mode !== DYNAMIC_GI_MODES.COLOR_MIPMAP;
+      mode = next ? DYNAMIC_GI_MODES.COLOR_MIPMAP : DYNAMIC_GI_MODES.SH16;
+      configRegistry?.setParam?.('lighting-gi', 'colorMipmap.enabled', next);
+      return next;
+    },
+    getColorPyramidPass: () => sharedPyramid,
     setColorMipmapGain(gain) {
-      const g = Math.max(0, Math.min(0.35, Number(gain) || 0));
+      const g = Math.max(0, Math.min(0.35, Number.isFinite(Number(gain)) ? Number(gain) : 0.22));
       colorMipPass?.setGain?.(g);
-      configRegistry?.setValue?.('lighting-gi', 'colorMipmap.gain', g);
+      configRegistry?.setParam?.('lighting-gi', 'colorMipmap.gain', g);
       return g;
     },
     getColorMipmapGain() {
-      return colorMipPass?.getStats?.().gain ?? configRegistry?.getDomain?.('lighting-gi')?.colorMipmap?.gain ?? 0.02;
+      return colorMipPass?.getStats?.().gain ?? configRegistry?.getDomain?.('lighting-gi')?.colorMipmap?.gain ?? 0.22;
     },
+    setSecondBounceGain(gain2) {
+      const g2 = Math.max(0, Math.min(0.18, Number(gain2) || 0));
+      colorMipPass?.setSecondBounceGain?.(g2);
+      configRegistry?.setParam?.('lighting-gi', 'colorMipmap.secondBounceGain', g2);
+      return g2;
+    },
+    getSecondBounceGain() {
+      return colorMipPass?.getStats?.().secondBounceGain ?? configRegistry?.getDomain?.('lighting-gi')?.colorMipmap?.secondBounceGain ?? 0;
+    },
+    setPseudoSsrEnabled(flag) {
+      const on = Boolean(flag);
+      colorMipPass?.setPseudoSsrEnabled?.(on);
+      configRegistry?.setParam?.('lighting-gi', 'colorMipmap.pseudoSsrEnabled', on);
+      return on;
+    },
+    setPseudoSsrIntensity(intensity) {
+      const v = Math.max(0, Math.min(1.0, Number(intensity) || 0));
+      colorMipPass?.setPseudoSsrIntensity?.(v);
+      configRegistry?.setParam?.('lighting-gi', 'colorMipmap.pseudoSsrIntensity', v);
+      return v;
+    },
+    getPseudoSsrEnabled() {
+      return colorMipPass?.getStats?.().pseudoSsrEnabled ?? configRegistry?.getDomain?.('lighting-gi')?.colorMipmap?.pseudoSsrEnabled ?? false;
+    },
+    getStats: () => ({
+      mode,
+      colorPyramid: sharedPyramid?.getStats?.() || null,
+      colorMipmap: colorMipPass?.getStats?.() || null,
+      clipmapDdgi: ddgiSys?.getStats?.() || null,
+      ssgi: ssgiPass?.getStats?.() || null,
+      disposed,
+    }),
     dispose() {
       if (disposed) return;
       disposed = true;
       unsub();
-      colorMipPass?.dispose(); ssrcPass?.dispose(); ssgiPass?.dispose(); ddgiSys?.dispose(); ddgiCompUni?.destroy();
+      colorMipPass?.dispose(); ssrcPass?.dispose(); ssgiPass?.dispose(); ddgiSys?.dispose();
+      ddgiCompUni?.destroy(); sharedPyramid?.dispose();
     },
   };
 }

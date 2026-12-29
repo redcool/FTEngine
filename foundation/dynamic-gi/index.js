@@ -1,9 +1,22 @@
-// index.js — FTEngine L0 foundation/dynamic-gi 独立动态全局光子系统统一出口（Clipmap DDGI + SSRC 辐射级联 + ColorMipmap 低频动态 GI + 可开关 SSGI）。
+// index.js — FTEngine L0 foundation/dynamic-gi 独立动态全局光子系统统一出口（决策 #134 共享 6 级 Color Pyramid + ColorMipmap v2 双弹射/伪SSR + Clipmap DDGI 1px Gutter + SSGI v2 降噪）。
+
+export {
+  COLOR_PYRAMID_MIP_COUNT,
+  WGSL_COLOR_PYRAMID_MIP0_KARIS_COMPUTE,
+  WGSL_COLOR_PYRAMID_DOWNSAMPLE_COMPUTE,
+  buildCpuColorPyramid6,
+  createWebGpuColorPyramidPass,
+} from './WebGpuColorPyramidPass.js';
 
 export {
   DDGI_BLEND_MODES,
   DEFAULT_DDGI_CASCADES,
   updateClipmapCascadeScroll,
+  octEncodeDdgiCpu,
+  octDecodeDdgiCpu,
+  resolveDdgiGutterSourceCoordCpu,
+  mapDdgiProbeAtlasUvCpu,
+  evaluateDdgi3CascadesCpu,
   WGSL_CLIPMAP_DDGI_SAMPLE_HELPER,
   WGSL_CLIPMAP_DDGI_UPDATE_COMPUTE,
   createWebGpuClipmapDdgiSystem,
@@ -11,7 +24,12 @@ export {
 } from './ClipmapDdgiSystem.js';
 
 export {
+  WGSL_WEBGPU_SSGI_TRACE_COMPUTE,
+  WGSL_WEBGPU_SSGI_TEMPORAL_COMPUTE,
+  WGSL_WEBGPU_SSGI_BILATERAL_COMPOSITE_COMPUTE,
   WGSL_WEBGPU_SSGI_POST_COMPUTE,
+  varianceClampTemporalGiCpu,
+  bilateralFilterSsgiCpu,
   createWebGpuSsgiPostPass,
   createSsgiRenderGraphPass,
 } from './WebGpuSsgiPostPass.js';

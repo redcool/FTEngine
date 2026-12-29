@@ -1,18 +1,23 @@
 {
-  "$schemaVersion": "1.0.0",
+  "$schemaVersion": "1.2.0",
   "domain": "lighting-gi",
-  "desc": "FTEngine 动态全局光（SH16/ColorMipmap/Clipmap DDGI/SSRC/SSGI）与 GTAO/接触阴影默认参数",
+  "desc": "FTEngine 动态全局光（SH16 默认基线 / ColorMipmap 1-Bounce 试验 / Clipmap DDGI / SSRC / SSGI 备用实验）与 GTAO 参数",
   "defaultMode": {
     "value": "sh16",
     "type": "enum",
     "options": ["sh16", "color_mipmap", "clipmap_ddgi", "ssrc", "ssgi"],
-    "desc": "引擎默认 GI 模式（sh16 为 0 额外开销基线）"
+    "desc": "引擎默认 GI 模式（sh16 为 0 额外开销纯净基线；ssgi 为备用/实验留档）"
   },
   "colorMipmap": {
-    "emaAlpha": { "value": 0.08, "type": "number", "min": 0.01, "max": 1.0, "step": 0.01, "desc": "时域 EMA 平滑系数（越小转头越平顺，推荐 0.06~0.12）" },
-    "gain": { "value": 0.02, "type": "number", "min": 0.0, "max": 0.35, "step": 0.01, "desc": "上一帧高Mip动态色溢增益（默认 0.02，硬上限 0.35 防止帧间正反馈发白）" },
+    "enabled": { "value": false, "type": "boolean", "desc": "ColorMipmap 1-Bounce 漫射反弹试验一键 A/B 开关（默认 false 保持纯 SH16 基线）" },
+    "emaAlpha": { "value": 0.08, "type": "number", "min": 0.01, "max": 1.0, "step": 0.01, "desc": "时域 EMA 平滑系数（仅在可选第 2 弹射启用时生效）" },
+    "gain": { "value": 0.22, "type": "number", "min": 0.0, "max": 0.35, "step": 0.01, "desc": "1 次屏幕空间法线 3-tap 锥采环境漫射反弹增益（默认甜点 0.22，硬上限 0.35 严格收敛不发白）" },
+    "secondBounceGain": { "value": 0.0, "type": "number", "min": 0.0, "max": 0.18, "step": 0.01, "desc": "【可选备用】第 2 次全局低频 EMA 漫射弹射增益（默认 0 关闭，仅跑简洁 1 次反弹）" },
     "maxBounceLum": { "value": 1.8, "type": "number", "min": 0.25, "max": 4.0, "step": 0.1, "desc": "单帧反弹亮度钳制上限（防萤火虫闪烁）" },
-    "aoModulation": { "value": 0.72, "type": "number", "min": 0.0, "max": 1.0, "step": 0.05, "desc": "GTAO 死角遮蔽调制强度" }
+    "aoModulation": { "value": 0.72, "type": "number", "min": 0.0, "max": 1.0, "step": 0.05, "desc": "GTAO 死角遮蔽调制强度" },
+    "pseudoSsrEnabled": { "value": false, "type": "boolean", "desc": "【可选备用】伪 SSR 镜面 GI 开关（默认 false 关闭，ColorMipmap 专注简洁 1 次漫射反弹）" },
+    "pseudoSsrIntensity": { "value": 0.0, "type": "number", "min": 0.0, "max": 1.0, "step": 0.02, "desc": "【可选备用】伪 SSR 镜面反射强度（默认 0 关闭）" },
+    "pseudoSsrMaxRoughness": { "value": 0.78, "type": "number", "min": 0.1, "max": 1.0, "step": 0.02, "desc": "【可选备用】参与伪 SSR 的最大粗糙度阈值" }
   },
   "clipmapDdgi": {
     "blendMode": { "value": 0, "type": "enum", "options": [0, 1], "desc": "0=SH底盘叠加反弹增量（推荐）, 1=覆盖并在边界回退SH" },
@@ -29,9 +34,12 @@
     "stepCount": { "value": 5, "type": "number", "min": 3, "max": 8, "step": 1, "desc": "单级联确定性步进次数" }
   },
   "ssgi": {
-    "intensity": { "value": 0.32, "type": "number", "min": 0.0, "max": 1.5, "step": 0.02, "desc": "SSGI 后处理反弹强度" },
-    "maxRadiusPx": { "value": 28.0, "type": "number", "min": 8.0, "max": 64.0, "step": 2.0, "desc": "屏幕空间最大追踪像素半径" },
-    "maxBounceLum": { "value": 2.2, "type": "number", "min": 0.25, "max": 4.0, "step": 0.1, "desc": "最大反弹亮度钳制" }
+    "intensity": { "value": 0.32, "type": "number", "min": 0.0, "max": 1.5, "step": 0.02, "desc": "【备用/实验 · 留档】SSGI 后处理反弹强度" },
+    "maxRadiusPx": { "value": 28.0, "type": "number", "min": 8.0, "max": 64.0, "step": 2.0, "desc": "【备用/实验 · 留档】屏幕空间最大追踪像素半径" },
+    "maxBounceLum": { "value": 2.2, "type": "number", "min": 0.25, "max": 4.0, "step": 0.1, "desc": "【备用/实验 · 留档】最大反弹亮度钳制" },
+    "thickness": { "value": 0.45, "type": "number", "min": 0.05, "max": 3.0, "step": 0.05, "desc": "【备用/实验 · 留档】屏幕空间深度厚度校验容差 (m)" },
+    "temporalAlpha": { "value": 0.12, "type": "number", "min": 0.02, "max": 1.0, "step": 0.02, "desc": "【备用/实验 · 留档】SSGI 时域重投影 EMA 混合系数" },
+    "bilateralDepthSigma": { "value": 18.0, "type": "number", "min": 2.0, "max": 80.0, "step": 2.0, "desc": "【备用/实验 · 留档】双边保边空间降噪深度截止权重" }
   },
   "gtao": {
     "aoRadiusMeters": { "value": 1.15, "type": "number", "min": 0.25, "max": 4.0, "step": 0.05, "desc": "半分辨率 Horizon GTAO 采样半径 (m)" },

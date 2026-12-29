@@ -51,8 +51,8 @@ flowchart TD
     P3["四轨混合不透明 PBR 着色 (共享 RZ Depth / ssShadow / Linear HDR)<br/>WebGpuUnifiedHybridPass.js"]
     P4["极远距 8x8 半球八面体 64视角 3D Impostor (含 90° 天顶立体屋顶)<br/>WebGpuVirtualMeshImpostorPass.js"]
     P5["软岸边真折射水体 (读 mergedDepth + hdrA -> 写 hdrB -> Swap Ping-Pong)<br/>WebGpuVirtualMeshWaterPass.js"]
-    P6["[独立可开关后处理] SSGI / 4级 SSRC 辐射级联 (HDR Ping-Pong / 可选Box遮罩)<br/>WebGpuSsgiPostPass.js + WebGpuRadianceCascadesPass.js"]
-    P7["[独立极低开销GI] 上一帧 ColorMipmap 四象限动态色溢 (WebGPU+WebGL2双栈)<br/>ColorMipmapDynamicGi.js"]
+    P6["[独立可开关后处理] 4级 SSRC 辐射级联 / SSGI (备用/实验·留档)<br/>WebGpuRadianceCascadesPass.js + WebGpuSsgiPostPass.js"]
+    P7["[独立简洁 1-Bounce GI 试验] ColorMipmap 法线 3-Tap 锥采一次漫射反弹 (默认关 · 一键 A/B 切换)<br/>ColorMipmapDynamicGi.js"]
     P1 --> P2 --> P3 --> P4 --> P5 --> P6 --> P7
   end
 
@@ -84,9 +84,9 @@ flowchart TD
 | `50` | `l5_tile_pbr_resolve` | `foundation/virtual-mesh/WebGpuTileMaterialResolve.js` | `hwVisTex`, `swVisBuf`, `ssShadowTex`, `tileLightTex`, `3×PBR Array` | `hdrA(rgba16float)` | `0.25 ~ 0.60 ms` |
 | `55` | `l5_far_impostor` + Hybrid Shade | `WebGpuUnifiedHybridPass.js` + `WebGpuVirtualMeshImpostorPass.js` | `hdrA`, `depth32float`, `ssShadowTex`, `8×8 Oct Atlas` | `hdrA(rgba16float)` | `0.10 ~ 0.25 ms` |
 | `57` | `l5_water_transparent` | `foundation/virtual-mesh/WebGpuVirtualMeshWaterPass.js` | `hdrA`, `mergedDepthTex`, `ssShadowTex` | `hdrB` → Swap Ping-Pong | `0.08 ~ 0.18 ms` |
-| `58` | `l5_ssgi_post` *(默认关)* | `foundation/dynamic-gi/WebGpuSsgiPostPass.js` | `hdrSrc`, `mergedDepthTex` | `hdrDst` → Swap Ping-Pong | `0.20 ~ 0.35 ms` |
+| `58` | `l5_ssgi_post` *(默认关 · 备用/实验留档)* | `foundation/dynamic-gi/WebGpuSsgiPostPass.js` | `colorPyramidTex`, `mergedDepthTex` | `hdrDst` → Swap Ping-Pong | `0.20 ~ 0.35 ms` |
 | `58.5` | `l5_ssrc_gi` *(默认关 · 4级辐射级联)* | `foundation/dynamic-gi/WebGpuRadianceCascadesPass.js` | `hdrSrc`, `mergedDepthTex`（2张级联图集乒乓） | `hdrDst` → Swap Ping-Pong（支持 Box 遮罩） | `0.25 ~ 0.45 ms` |
-| `58.8` | `l5_color_mipmap_gi` *(可选 · 移动端/低端机友好)* | `foundation/dynamic-gi/ColorMipmapDynamicGi.js` | 上一帧 `prevColorTex` 高 Mip + EMA | `4×2` 四象限低频辐照度（零额外全屏 RT） | `0.02 ~ 0.04 ms` |
+| `58.8` | `l5_color_mipmap_gi` *(默认关 · 简洁 1-Bounce 漫射反弹试验，一键 A/B 切换)* | `foundation/dynamic-gi/ColorMipmapDynamicGi.js` | 共享 6 级 `ColorPyramid` Mip 2.5/3.5/4.5 + 法线 3-Tap 锥采 | `hdrDst` → Swap Ping-Pong（0 噪点 0 拖影） | `0.03 ~ 0.06 ms` |
 | `58.9` | `l5_box_decals` *(可选 · 1-DC 实例化贴花)* | `foundation/decals/WebGpuBoxDecalAndSeamSystem.js` | `mergedDepthTex`, `decalAtlasTex` | 直接 Blend 合写 `hdrA`（0 额外全屏 RT） | `0.04 ~ 0.10 ms` |
 | `59.0` | `l5_atmo_sky_froxel` *(物理大气 LUT + 可选 Froxel)* | `foundation/atmosphere/AtmosphericSkyLutSystem.js` | 太阳高度/浑浊度 + `invViewProj` | `skyLut(192×108)` + 可选 `froxel(80×45×32)` | `0.04 ~ 0.16 ms` |
 | `59.2` | `l5_reflections` *(平面 SSPR / 备选 Hi-Z SSR)* | `rendering/reflections/SsprPlanarReflectionPass.js` + `foundation/reflections/WebGpuHiZSsrPass.js` | `hdrSrc`, `mergedDepthTex` | 平面 `atomicMin` 反射 / 多角度 SSR + Box 探针回退 | `0.12 ~ 0.30 ms` |

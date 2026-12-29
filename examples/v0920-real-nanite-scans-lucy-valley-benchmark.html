@@ -206,15 +206,18 @@
           <label for="sel-gi">GI 模式</label>
           <select id="sel-gi">
             <option value="sh16" selected>SH16/9 基础全局光（默认 · 0 额外开销）</option>
-            <option value="color_mipmap">ColorMipmap 上一帧高Mip动态色溢（~0.03ms）</option>
-            <option value="clipmap_ddgi">Clipmap DDGI (3级探针) + SH 叠加</option>
+            <option value="color_mipmap">ColorMipmap 1-Bounce GI（试验 · 1次环境色/亮度漫射反弹）</option>
+            <option value="clipmap_ddgi">Clipmap DDGI（1px八面体Gutter + 3级平滑）</option>
             <option value="ssrc">SSRC 4级屏幕空间辐射级联（确定性零噪点）</option>
-            <option value="ssgi">SSGI 屏幕空间 6向反弹光（后处理）</option>
+            <option value="ssgi">SSGI（备用/实验 · 留档）</option>
           </select>
         </div>
+        <div class="ctrl-row" style="margin-bottom:4px;">
+          <button id="btn-cm-1bounce-ab" style="width:100%;">ColorMip 1-Bounce GI：OFF (纯SH16)</button>
+        </div>
         <div class="ctrl-row" style="margin-bottom:0;">
-          <label for="rng-cm-gain">ColorMip强度=<span id="lbl-cm-gain">0.02</span></label>
-          <input id="rng-cm-gain" type="range" min="0" max="0.35" step="0.01" value="0.02" />
+          <label for="rng-cm-gain">ColorMip强度=<span id="lbl-cm-gain">0.22</span></label>
+          <input id="rng-cm-gain" type="range" min="0" max="0.35" step="0.01" value="0.22" />
         </div>
       </div>
 
@@ -1165,7 +1168,8 @@
           depthView: ctx.blackboard.getTargetView(FT_RT_KEYS.CAMERA_DEPTH_ATTACHMENT),
           ssShadowView: ctx.blackboard.getTargetView(FT_RT_KEYS.SCREEN_SPACE_SHADOWMAP_TEXTURE),
           ssAoContactView: ctx.blackboard.getTargetView(FT_RT_KEYS.SCREEN_SPACE_OCCLUSION_TEXTURE),
-          vp16: f.effVp, invVp16: f.invEffVp, camPos3: f.camPos3, sunDir3: f.curSunDir, width: f.rtW, height: f.rtH,
+          vp16: f.effVp, prevVp16: f.prevVp16 || f.effVp, frameCounter: f.frameCounter,
+          invVp16: f.invEffVp, camPos3: f.camPos3, sunDir3: f.curSunDir, width: f.rtW, height: f.rtH,
         });
       },
       hiz_ssr: (ctx) => {
@@ -1638,11 +1642,29 @@
     $('sel-scale').value = curScaleKey;
     $('sel-mode').value = curMode;
     $('sel-shadow').value = curShadowFilter;
+    const syncV0920CmAbBtn = () => {
+      const btn = $('btn-cm-1bounce-ab');
+      if (!btn) return;
+      const on = curGiMode === 'color_mipmap';
+      btn.classList.toggle('active', on);
+      btn.textContent = on ? 'ColorMip 1-Bounce GI：ON (1次漫射试验)' : 'ColorMip 1-Bounce GI：OFF (纯SH16)';
+    };
     $('sel-gi').value = curGiMode;
+    syncV0920CmAbBtn();
     $('sel-gi').addEventListener('change', () => {
       curGiMode = $('sel-gi').value || 'sh16';
       giSwitcher?.setMode(curGiMode);
       sfcPipeline.setFeatureEnabled('dynamic_gi', curGiMode !== 'sh16');
+      syncV0920CmAbBtn();
+      syncSfcHudButtons();
+      resetFpsWindow();
+    });
+    $('btn-cm-1bounce-ab')?.addEventListener('click', () => {
+      curGiMode = curGiMode === 'color_mipmap' ? 'sh16' : 'color_mipmap';
+      $('sel-gi').value = curGiMode;
+      giSwitcher?.setColorMipmapOneBounceActive?.(curGiMode === 'color_mipmap');
+      sfcPipeline.setFeatureEnabled('dynamic_gi', curGiMode !== 'sh16');
+      syncV0920CmAbBtn();
       syncSfcHudButtons();
       resetFpsWindow();
     });
@@ -1651,6 +1673,13 @@
       $('lbl-cm-gain').textContent = g.toFixed(2);
       giSwitcher?.setColorMipmapGain?.(g);
     });
+    window.__FT_GI_DEBUG__ = {
+      setMode: (m) => { curGiMode = m; $('sel-gi').value = m; giSwitcher?.setMode(m); sfcPipeline.setFeatureEnabled('dynamic_gi', m !== 'sh16'); syncV0920CmAbBtn(); syncSfcHudButtons(); },
+      getMode: () => curGiMode,
+      setColorMip1Bounce: (on) => { const next = on ? 'color_mipmap' : 'sh16'; window.__FT_GI_DEBUG__.setMode(next); return Boolean(on); },
+      toggleColorMip1Bounce: () => window.__FT_GI_DEBUG__.setColorMip1Bounce(curGiMode !== 'color_mipmap'),
+      getStats: () => giSwitcher?.getStats?.() || null,
+    };
     $('sel-quality').addEventListener('change', () => {
       const lvl = $('sel-quality').value;
       if (lvl === 'custom') return;
@@ -1889,7 +1918,8 @@
       }
       vmRenderer = res;
       giSwitcher = createWebGpuDynamicGiSwitcher({ device: vmRenderer.device, initialMode: curGiMode, configRegistry });
-      giSwitcher.setColorMipmapGain(Number($('rng-cm-gain')?.value ?? 0.02));
+      giSwitcher.setColorMipmapGain(Number($('rng-cm-gain')?.value ?? 0.22));
+      syncV0920CmAbBtn();
       simpleBloomPass = createWebGpuSimpleBloomPass({ device: vmRenderer.device, configRegistry, enabled: simpleBloomOn });
       simpleDofPass = createWebGpuSimpleDofPass({ device: vmRenderer.device, configRegistry, enabled: simpleDofOn });
       atmoSystem = createWebGpuAtmosphericSkyLutSystem({ device: vmRenderer.device, configRegistry, sunElevationDeg: curSunElevDeg, sunAzimuthDeg: curSunAzDeg, enableFroxelFog: froxelFogOn });
