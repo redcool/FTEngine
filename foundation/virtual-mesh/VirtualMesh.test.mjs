@@ -1003,7 +1003,9 @@ test('TC-VM-27: 8×8 Tile 动态点光/聚光灯剔除（256 光源、确定性 
   assert.equal(count, 2);
   assert.equal(data[3], 15);
   assert.ok(data[11] <= -1.0, '全向点光 outerCos 必须 <= -1 标识');
-  assert.ok(data[12 + 11] > 0.8 && data[12 + 11] < 0.95, `聚光灯 outerCos 应为 cos(0.5)≈0.877，实际 ${data[12 + 11]}`);
+  assert.equal(data[12], 4.0, '默认 Lisyarus falloff 必须为 4.0');
+  assert.ok(data[16 + 11] > 0.8 && data[16 + 11] < 0.95, `聚光灯 outerCos 应为 cos(0.5)≈0.877，实际 ${data[16 + 11]}`);
+  assert.ok(data[16 + 13] >= data[16 + 11], '聚光灯 innerCos 必须 >= outerCos');
   assert.ok(WGSL_VM_TILE_LIGHT_CULL_COMPUTE.includes('mergedDepthOutTex') && WGSL_VM_TILE_LIGHT_CULL_COMPUTE.includes('tileLightOutTex'));
   assert.ok(WGSL_VM_TILE_LIGHT_CULL_COMPUTE.includes('wgLightMask') && WGSL_VM_TILE_LIGHT_CULL_COMPUTE.includes('countTrailingZeros'), '必须使用 256-bit 确定性位图消除多光源竞态 8×8 块化');
   assert.ok(WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE.includes('lightsTex') && WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE.includes('tileLightTex') && WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE.includes('min(tl0.x, 60u)'));

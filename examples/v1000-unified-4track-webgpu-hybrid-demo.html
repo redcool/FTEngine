@@ -153,6 +153,35 @@
     </div>
 
     <div class="sec">
+      <div class="sec-title">4B. 💡 BoxLight 局部光 + 聚光/双聚光实时阴影（四轨同源受光 · 决策 #145）</div>
+      <div class="btn-row">
+        <button id="btn-local-shadow-preset">✨ 开启聚光+双聚光阴影预设</button>
+        <button id="btn-clear-local-lights">关闭局部灯</button>
+        <button id="btn-pause-heroes">⏸ 静止英雄(验静态0重绘)</button>
+      </div>
+      <div>
+        <label class="chk"><input type="checkbox" id="chk-spot-shadow" checked /> 聚光实时阴影 (1层)</label>
+        <label class="chk"><input type="checkbox" id="chk-dual-point-shadow" checked /> 点光双聚光阴影 (2层)</label>
+      </div>
+      <div class="slider-row">
+        <span>Lisyarus Falloff: <b id="lbl-light-falloff">6.0</b></span>
+        <input id="rng-light-falloff" type="range" min="0" max="24" step="0.5" value="6.0" />
+      </div>
+      <div class="slider-row">
+        <span>Spot Outer°: <b id="lbl-spot-outer">62°</b></span>
+        <input id="rng-spot-outer" type="range" min="15" max="150" step="1" value="62" />
+      </div>
+      <div class="slider-row">
+        <span>Spot Inner°: <b id="lbl-spot-inner">36°</b></span>
+        <input id="rng-spot-inner" type="range" min="5" max="145" step="1" value="36" />
+      </div>
+      <div class="slider-row">
+        <span>拖动预设灯位偏移 X: <b id="lbl-light-offset">0.0m</b></span>
+        <input id="rng-light-offset" type="range" min="-18" max="18" step="0.5" value="0" />
+      </div>
+    </div>
+
+    <div class="sec">
       <div class="sec-title">5. 🌡 护温限帧调度（默认 VSync 60 静音护温 · ?uncapped=1 可压测）</div>
       <div class="btn-row" id="grp-pace">
         <button id="btn-pace-60" data-pace="vsync_60" class="active">VSync 60 (护温)</button>
@@ -605,6 +634,41 @@
         hybridPass.uploadSingleObjectsInterleaved(heroInterleaved, heroIndices);
       }
 
+      let heroesAnimating = true;
+      let lastHeroTimeSec = 0;
+      let hybridLocalLights = [];
+      let localLightState = { enabled: false, falloff: 6.0, outerAngleDeg: 62, innerAngleDeg: 36, spotShadow: true, pointDualShadow: true, offsetX: 0 };
+
+      function rebuildHybridLocalLights() {
+        if (!localLightState.enabled) {
+          hybridLocalLights = [];
+          vmRenderer.setDynamicLights([]);
+          return hybridLocalLights;
+        }
+        const ox = localLightState.offsetX;
+        hybridLocalLights = [
+          {
+            id: 'plaza_spot_01', name: '广场金辉聚光灯 (1层阴影)',
+            type: 'spot', x: -12.5 + ox, y: 13.5, z: 14.0,
+            radius: 48, color: [1.0, 0.78, 0.32], intensity: 22.0,
+            falloff: localLightState.falloff,
+            direction: [0.48, -0.74, -0.47],
+            outerAngleDeg: localLightState.outerAngleDeg,
+            innerAngleDeg: Math.min(localLightState.outerAngleDeg, localLightState.innerAngleDeg),
+            castShadow: localLightState.spotShadow, shadowStrength: 1.0, isStatic: true,
+          },
+          {
+            id: 'plaza_dual_point_01', name: '广场冰青双聚光点光 (2层阴影)',
+            type: 'point', x: 11.5 + ox, y: 7.2, z: 8.5,
+            radius: 40, color: [0.20, 0.84, 1.0], intensity: 17.5,
+            falloff: localLightState.falloff, dualSpotFovDeg: 148,
+            castShadow: localLightState.pointDualShadow, shadowStrength: 1.0, isStatic: true,
+          },
+        ];
+        vmRenderer.setDynamicLights(hybridLocalLights);
+        return hybridLocalLights;
+      }
+
       // ─── F. 全站统一 FtShowcaseHost（FT-VM 相机 + 真60Hz护温 + DPR<=1.5 + 四轨通用点选/高亮/F聚焦） ───
       window.__ftManagesOwnUncappedLoop = true;
       const urlParams = new URLSearchParams(location.search);
@@ -624,6 +688,19 @@
 
       function pickHybridFourTracks({ rayOrigin, rayDir, intersectRayAabb, intersectRaySphere }) {
         let best = null, bestT = Infinity;
+        for (let li = 0; li < hybridLocalLights.length; li += 1) {
+          const L = hybridLocalLights[li];
+          const t = intersectRaySphere(rayOrigin, rayDir, [L.x, L.y, L.z], 1.15);
+          if (t >= 0 && t < bestT) {
+            bestT = t;
+            best = {
+              id: L.id, name: L.name, kind: L.type === 'spot' ? 'BoxLight 双锥聚光灯' : 'BoxLight 双聚光点光源', track: 'BoxLight (四轨共享)',
+              position: [L.x, L.y, L.z], bounds: { min: [L.x - 1.1, L.y - 1.1, L.z - 1.1], max: [L.x + 1.1, L.y + 1.1, L.z + 1.1] },
+              material: `Falloff=${L.falloff.toFixed(1)} · R=${L.radius}m`,
+              extra: { '实时阴影': L.castShadow ? (L.type === 'spot' ? 'csmTex 1层 4-Tap PCF' : '双聚光 2层 4-Tap PCF') : '关闭' }, distance: t,
+            };
+          }
+        }
         if (document.getElementById('chk-single').checked) {
           for (let h = 0; h < HERO_COUNT; h += 1) {
             const c = heroLiveCenters[h];
@@ -729,7 +806,7 @@
         },
         getCompletedGpuFrames: () => vmRenderer.getStats().completedGpuFrames || 0,
         onFrame: (dt, now, meta) => {
-          updateSingleHeroes(now * 0.001);
+          if (heroesAnimating) { lastHeroTimeSec = now * 0.001; updateSingleHeroes(lastHeroTimeSec); }
           const w = canvas.width, h = canvas.height;
           const fov = (58 * Math.PI) / 180;
           perspectiveMat4(fov, w / Math.max(1, h), 0.5, 2200, projM);
@@ -742,10 +819,15 @@
           viewMat4FromPosFwd(stCam.position, stCam.forward, viewM);
           mulM4(projM, viewM, vpM);
           const projScale = (h * 0.5) / Math.tan(fov * 0.5);
+          const dynSingleActive = heroesAnimating && document.getElementById('chk-single').checked;
           return vmRenderer.renderFrame({
             vp16: vpM, camPos3: stCam.position, camForward3: stCam.forward, projScale, nearPlane: 0.5,
             cullingMask: vmVisible ? 0xffffffff : 0, width: w, height: h, timeSec: now * 0.001,
             presentToBackbuffer: !meta?.isOffscreenPump,
+            hasDynamicMoving: dynSingleActive,
+            onAdditionalShadowRaster(depthPass, sliceInfo) {
+              hybridPass.encodeAdditionalShadowCasters(depthPass, sliceInfo);
+            },
             onHybridDepthPrepass(enc, f) {
               instCuller.encodeCull(enc, {
                 vp16: f.vp16, prevVp16: f.prevVp16, camPos3: f.camPos3, planes24: f.planes24,
@@ -861,6 +943,60 @@
         vmRenderer.setImpostorDistance(v);
       };
 
+      updateSingleHeroes(0);
+
+      const syncLocalLightUi = () => {
+        document.getElementById('btn-local-shadow-preset')?.classList.toggle('active', localLightState.enabled);
+        const pBtn = document.getElementById('btn-pause-heroes');
+        if (pBtn) {
+          pBtn.classList.toggle('active', !heroesAnimating);
+          pBtn.textContent = heroesAnimating ? '⏸ 静止英雄(验静态0重绘)' : '▶ 恢复英雄旋转';
+        }
+        document.getElementById('chk-spot-shadow').checked = localLightState.spotShadow;
+        document.getElementById('chk-dual-point-shadow').checked = localLightState.pointDualShadow;
+        document.getElementById('rng-light-falloff').value = String(localLightState.falloff);
+        document.getElementById('lbl-light-falloff').textContent = localLightState.falloff.toFixed(1);
+        document.getElementById('rng-spot-outer').value = String(localLightState.outerAngleDeg);
+        document.getElementById('lbl-spot-outer').textContent = `${Math.round(localLightState.outerAngleDeg)}°`;
+        document.getElementById('rng-spot-inner').value = String(localLightState.innerAngleDeg);
+        document.getElementById('lbl-spot-inner').textContent = `${Math.round(localLightState.innerAngleDeg)}°`;
+        document.getElementById('rng-light-offset').value = String(localLightState.offsetX);
+        document.getElementById('lbl-light-offset').textContent = `${localLightState.offsetX.toFixed(1)}m`;
+      };
+      document.getElementById('btn-local-shadow-preset').onclick = () => {
+        localLightState.enabled = true;
+        localLightState.spotShadow = true;
+        localLightState.pointDualShadow = true;
+        rebuildHybridLocalLights();
+        syncLocalLightUi();
+        cam.lookAt([22, 13, 32], [0, 3.5, 4]);
+      };
+      document.getElementById('btn-clear-local-lights').onclick = () => {
+        localLightState.enabled = false;
+        rebuildHybridLocalLights();
+        syncLocalLightUi();
+      };
+      document.getElementById('btn-pause-heroes').onclick = () => {
+        heroesAnimating = !heroesAnimating;
+        syncLocalLightUi();
+      };
+      document.getElementById('chk-spot-shadow').onchange = (e) => { localLightState.spotShadow = e.target.checked; rebuildHybridLocalLights(); syncLocalLightUi(); };
+      document.getElementById('chk-dual-point-shadow').onchange = (e) => { localLightState.pointDualShadow = e.target.checked; rebuildHybridLocalLights(); syncLocalLightUi(); };
+      document.getElementById('rng-light-falloff').oninput = (e) => { localLightState.falloff = Number(e.target.value); rebuildHybridLocalLights(); syncLocalLightUi(); };
+      document.getElementById('rng-spot-outer').oninput = (e) => {
+        localLightState.outerAngleDeg = Number(e.target.value);
+        if (localLightState.innerAngleDeg > localLightState.outerAngleDeg) localLightState.innerAngleDeg = localLightState.outerAngleDeg;
+        rebuildHybridLocalLights(); syncLocalLightUi();
+      };
+      document.getElementById('rng-spot-inner').oninput = (e) => {
+        localLightState.innerAngleDeg = Math.min(localLightState.outerAngleDeg, Number(e.target.value));
+        rebuildHybridLocalLights(); syncLocalLightUi();
+      };
+      document.getElementById('rng-light-offset').oninput = (e) => {
+        localLightState.offsetX = Number(e.target.value);
+        rebuildHybridLocalLights(); syncLocalLightUi();
+      };
+
       const setThermalPacing = (mode) => { host.setThermalPacing(mode); syncPaceUi(host.getThermalPacing()); return host.getThermalPacing(); };
       document.getElementById('grp-pace')?.addEventListener('click', (e) => {
         const p = e.target.closest('button')?.dataset?.pace;
@@ -892,6 +1028,12 @@
         setSpecularAaEnabled: (on) => { const f = Boolean(on); document.getElementById('chk-spec-aa').checked = f; vmRenderer.setSpecularAaParams({ enabled: f }); configRegistry.setParam('lighting-gi', 'specularAa.enabled', f); return f; },
         setEmissiveMaxIntensity: (v) => { configRegistry.setParam('lighting-gi', 'colorMipmap.emissiveMaxIntensity', Number(v)); return configRegistry.getParam('lighting-gi', 'colorMipmap.emissiveMaxIntensity'); },
         getGiStats: () => giSwitcher.getStats(),
+        enableLocalShadowPreset: () => { document.getElementById('btn-local-shadow-preset').click(); return hybridLocalLights; },
+        clearLocalLights: () => { document.getElementById('btn-clear-local-lights').click(); return hybridLocalLights; },
+        setLocalLightParams: (patch = {}) => { Object.assign(localLightState, patch); rebuildHybridLocalLights(); syncLocalLightUi(); return { ...localLightState }; },
+        setHeroesAnimating: (on) => { heroesAnimating = Boolean(on); syncLocalLightUi(); return heroesAnimating; },
+        getLocalLights: () => hybridLocalLights.map((l) => ({ ...l })),
+        getAdditionalShadowStats: () => vmRenderer.getStats().additionalShadowStats || null,
       };
       window.__FT_GI_DEBUG__ = {
         setMode: (m) => window.__FT_HYBRID_BENCH__.setGiMode(m),

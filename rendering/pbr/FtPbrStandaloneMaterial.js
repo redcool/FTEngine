@@ -10,6 +10,7 @@ import {
 } from './FtPbrVariantMatrix.js';
 import { createSharedFtAmbientShUniforms, normalizeFtShMode } from './FtPbrMaterialAdapter.js';
 import { normalizeFtPbrMode } from './FtPbrPbr1Snippets.js';
+import { createFtPbrLocalLightUniforms, writeFtPbrLocalLightSlot } from './FtPbrLocalLightsSnippet.js';
 
 export const FT_PBR_FIXED_LOCAL_LIGHT_SLOTS = 4;
 const FALLBACK_TEX_CACHE = new WeakMap();
@@ -95,8 +96,9 @@ export function createStandaloneFtPbrMaterial(options = {}) {
   const fogCol = parseColorRgb(options.fogColor ?? 0x9fc2df, [0.62, 0.76, 0.87]);
   const sunDir = Array.isArray(options.sunDirection) ? options.sunDirection : [0.45, 0.82, 0.35];
   const sunInt = options.sunIntensity ?? 2.2;
-  const localPosRadius = Array.from({ length: FT_PBR_FIXED_LOCAL_LIGHT_SLOTS }, () => makeVec4(THREE, 0, 0, 0, 0));
-  const localColorInt = Array.from({ length: FT_PBR_FIXED_LOCAL_LIGHT_SLOTS }, () => makeVec4(THREE, 1, 0.8, 0.5, 0));
+  const localLightU = createFtPbrLocalLightUniforms({
+    THREE, slotCount: FT_PBR_FIXED_LOCAL_LIGHT_SLOTS, fallbackWhiteTex: fallbacks.whiteAlbedo,
+  });
 
   const uniforms = {
     uAlbedoMap: { value: options.map || fallbacks.whiteAlbedo },
@@ -136,8 +138,7 @@ export function createStandaloneFtPbrMaterial(options = {}) {
     uHitFlash: { value: 0.0 },
     uBloomMask: { value: options.noBloom ? 0.0 : 1.0 },
     uDoubleSided: { value: options.doubleSided ? 1.0 : 0.0 },
-    uFtLocalLightsPosRadius: { value: localPosRadius },
-    uFtLocalLightsColorInt: { value: localColorInt },
+    ...localLightU,
     uFtFogColorDensity: { value: makeVec4(THREE, fogCol[0], fogCol[1], fogCol[2], clampScalar(sanitizeFinite(options.fogDensity, 0.0), 0, 0.2)) },
   };
 
@@ -189,13 +190,15 @@ export function createStandaloneFtPbrMaterial(options = {}) {
     ftPbrUniforms: uniforms,
   };
 
-  function setLocalLightSlot(slotIndex, { position = [0, 0, 0], color = 0xffaa55, intensity = 0, radius = 10 } = {}) {
-    const idx = Math.trunc(Number(slotIndex));
-    if (idx < 0 || idx >= FT_PBR_FIXED_LOCAL_LIGHT_SLOTS) return false;
-    const rgb = parseColorRgb(color, [1, 0.7, 0.4]);
-    localPosRadius[idx].set(sanitizeFinite(position[0], 0), sanitizeFinite(position[1], 0), sanitizeFinite(position[2], 0), Math.max(0, sanitizeFinite(radius, 10)));
-    localColorInt[idx].set(rgb[0], rgb[1], rgb[2], Math.max(0, sanitizeFinite(intensity, 0)));
-    return true;
+  function setLocalLightSlot(slotIndex, spec = {}) {
+    return writeFtPbrLocalLightSlot(uniforms, slotIndex, spec, parseColorRgb);
+  }
+
+  function bindAdditionalShadowAtlas(atlasOrTexture) {
+    const tex = atlasOrTexture?.getAtlasTexture ? atlasOrTexture.getAtlasTexture() : (atlasOrTexture || fallbacks.whiteAlbedo);
+    uniforms.uFtAddLightsShadowAtlas.value = tex;
+    if (atlasOrTexture?.syncToFtPbrMaterials) atlasOrTexture.syncToFtPbrMaterials([uniforms]);
+    return tex;
   }
 
   function setFog({ color = null, density = 0 } = {}) {
@@ -228,7 +231,7 @@ export function createStandaloneFtPbrMaterial(options = {}) {
   }
 
   return {
-    material, uniforms, variant, setLocalLightSlot, setFog, setShMode, setPbrMode, setAnimBlendSlot, syncCameraPosition,
+    material, uniforms, variant, setLocalLightSlot, bindAdditionalShadowAtlas, setFog, setShMode, setPbrMode, setAnimBlendSlot, syncCameraPosition,
     dispose: () => material.dispose?.(),
   };
 }

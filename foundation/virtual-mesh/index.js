@@ -77,9 +77,23 @@ export {
 } from './VirtualMeshWgslShaders.js';
 
 export {
+  CSM_CASCADE_COUNT,
+  ADDITIONAL_SHADOW_LAYER_COUNT,
+  TOTAL_SHADOW_ARRAY_LAYERS,
   computeTexelSnappedCsmMatrices,
   createWebGpuVirtualMeshCsm,
 } from './WebGpuVirtualMeshCsm.js';
+
+export {
+  CSM_BASE_SHADOW_LAYERS,
+  MAX_ADDITIONAL_SHADOW_SLICES,
+  DEFAULT_DUAL_SPOT_FOV_DEG,
+  buildPerspectiveLightViewProj,
+  computeDualSpotAxes,
+  allocateAdditionalLightShadowSlices,
+  WGSL_ADDITIONAL_LIGHT_SHADOW_HELPER,
+  createWebGpuAdditionalLightShadowPass,
+} from './WebGpuAdditionalLightShadowPass.js';
 
 export {
   WGSL_CSM_MIN_MIP_FROM_DEPTH_COMPUTE,
@@ -204,6 +218,7 @@ export {
 
 export {
   WGSL_UNIFIED_HYBRID_SHADER,
+  WGSL_UNIFIED_HYBRID_LOCAL_SHADOW_SHADER,
   createWebGpuUnifiedHybridPass,
 } from './WebGpuUnifiedHybridPass.js';
 
@@ -265,6 +280,7 @@ export {
 export {
   MAX_VM_DYNAMIC_LIGHTS,
   MAX_LIGHTS_PER_TILE,
+  DYNAMIC_LIGHT_STRIDE_F32,
   WGSL_VM_TILE_LIGHT_CULL_COMPUTE,
   packDynamicLightsToFloat32,
   createWebGpuTileLightCuller,

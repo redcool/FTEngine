@@ -8,6 +8,7 @@ export * from './SphereFogSystem.js';
 export * from './HybridForwardNormalPass.js';
 export * from './StandardMaterialDitherInjector.js';
 export * from './FtPbrPbr1Snippets.js';
+export * from './FtPbrLocalLightsSnippet.js';
 export * from './FtPbrRuntimeShaders.js';
 export * from './FtPbrVariantMatrix.js';
 export * from './FtPbrMaterialAdapter.js';

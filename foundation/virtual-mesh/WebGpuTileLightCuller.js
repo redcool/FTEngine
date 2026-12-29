@@ -5,8 +5,15 @@
 //      (b) 片上 workgroup 计算该 8×8 Tile 的精确 [minZ, maxZ] 世界空间 AABB，将最多 256 盏点光/聚光灯裁剪出最多 15 盏/Tile 写入 tileLightTex(rgba32uint)！
 //   2. lightsTex(rgba32float) 与 tileLightTex(rgba32uint) 均为只读纹理绑定，完全不占用 Tile Resolve 的 8/8 Storage Buffer 配额！
 
+import {
+  DEFAULT_BOX_LIGHT_FALLOFF,
+  POINT_LIGHT_OUTER_COS_SENTINEL,
+  resolveLightSpotCosines,
+} from '../pbr-core/FtUnifiedLightMath.js';
+
 export const MAX_VM_DYNAMIC_LIGHTS = 256;
 export const MAX_LIGHTS_PER_TILE = 60;
+export const DYNAMIC_LIGHT_STRIDE_F32 = 16;
 
 export const WGSL_VM_TILE_LIGHT_CULL_COMPUTE = /* wgsl */ `
 struct TileLightCullUniforms {
@@ -143,19 +150,22 @@ fn main(
 }
 `;
 
-/** 将动态光源数组打包为 [3 × MAX_VM_DYNAMIC_LIGHTS] rgba32float 浮点缓冲。 */
-export function packDynamicLightsToFloat32(lights = [], outF32 = null) {
-  const buf = outF32 && outF32.length >= MAX_VM_DYNAMIC_LIGHTS * 12 ? outF32 : new Float32Array(MAX_VM_DYNAMIC_LIGHTS * 12);
+/** 将动态光源数组打包为 [4 × MAX_VM_DYNAMIC_LIGHTS] rgba32float 浮点缓冲（Row3 = falloff, innerCos, shadowLayerIdx, shadowModeAndStrength）。 */
+export function packDynamicLightsToFloat32(lights = [], outF32 = null, shadowAssignments = null) {
+  const buf = outF32 && outF32.length >= MAX_VM_DYNAMIC_LIGHTS * DYNAMIC_LIGHT_STRIDE_F32
+    ? outF32
+    : new Float32Array(MAX_VM_DYNAMIC_LIGHTS * DYNAMIC_LIGHT_STRIDE_F32);
   buf.fill(0);
   const count = Math.min(MAX_VM_DYNAMIC_LIGHTS, Array.isArray(lights) ? lights.length : 0);
+  const activeLights = [];
   for (let i = 0; i < count; i += 1) {
     const L = lights[i];
-    if (!L) continue;
-    const o = i * 12;
+    if (!L) { activeLights.push(null); continue; }
+    const o = i * DYNAMIC_LIGHT_STRIDE_F32;
     const px = Number(L.x ?? L.position?.[0]) || 0;
     const py = Number(L.y ?? L.position?.[1]) || 0;
     const pz = Number(L.z ?? L.position?.[2]) || 0;
-    const radius = Math.max(0, Number(L.radius) || 0);
+    const radius = Math.max(0, Number(L.radius ?? L.range) || 0);
     const cr = Number(L.color?.[0] ?? L.r ?? 1);
     const cg = Number(L.color?.[1] ?? L.g ?? 0.9);
     const cb = Number(L.color?.[2] ?? L.b ?? 0.75);
@@ -165,15 +175,26 @@ export function packDynamicLightsToFloat32(lights = [], outF32 = null) {
     let dz = Number(L.direction?.[2] ?? 0);
     const dl = Math.hypot(dx, dy, dz) || 1;
     dx /= dl; dy /= dl; dz /= dl;
-    const isSpot = L.type === 'spot' || (typeof L.outerCos === 'number' && L.outerCos > -0.98) || (typeof L.coneAngle === 'number' && L.coneAngle > 0);
-    const outerCos = isSpot
-      ? (typeof L.outerCos === 'number' ? L.outerCos : Math.cos(Math.max(0.05, Math.min(Math.PI * 0.49, Number(L.coneAngle) || 0.6))))
-      : -2.0; // <= -0.99 标识全向点光
+    const isSpot = L.type === 'spot' || L.lightType === 'spot'
+      || (typeof L.outerCos === 'number' && L.outerCos > -0.98)
+      || (typeof L.coneAngle === 'number' && L.coneAngle > 0)
+      || (typeof L.outerAngleDeg === 'number' && L.outerAngleDeg > 0);
+    const { outerCos, innerCos } = isSpot
+      ? resolveLightSpotCosines({ ...L, type: 'spot' })
+      : { outerCos: POINT_LIGHT_OUTER_COS_SENTINEL, innerCos: 0.0 };
+    const falloff = Number.isFinite(Number(L.falloff))
+      ? Math.max(0.0, Math.min(64.0, Number(L.falloff)))
+      : DEFAULT_BOX_LIGHT_FALLOFF;
+    const shAssign = shadowAssignments ? shadowAssignments[i] : null;
     buf[o] = px; buf[o + 1] = py; buf[o + 2] = pz; buf[o + 3] = radius;
     buf[o + 4] = cr; buf[o + 5] = cg; buf[o + 6] = cb; buf[o + 7] = intensity;
     buf[o + 8] = dx; buf[o + 9] = dy; buf[o + 10] = dz; buf[o + 11] = outerCos;
+    buf[o + 12] = falloff; buf[o + 13] = innerCos;
+    buf[o + 14] = shAssign && Number.isFinite(shAssign.layerIndex) ? shAssign.layerIndex : -1.0;
+    buf[o + 15] = shAssign && Number.isFinite(shAssign.packedModeStrength) ? shAssign.packedModeStrength : 0.0;
+    activeLights.push(L);
   }
-  return { data: buf, count };
+  return { data: buf, count, activeLights };
 }
 
 /** 创建 8×8 深度合流 + 动态光源 Tile 剔除独立 RenderGraph 零件（零泄漏释放）。 */
@@ -185,30 +206,53 @@ export function createWebGpuTileLightCuller({ device } = {}) {
   const uniGpu = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const uniBuf = new ArrayBuffer(80), uniF32 = new Float32Array(uniBuf), uniU32 = new Uint32Array(uniBuf);
   const lightsTex = device.createTexture({
-    size: [3, MAX_VM_DYNAMIC_LIGHTS, 1],
+    size: [4, MAX_VM_DYNAMIC_LIGHTS, 1],
     format: 'rgba32float',
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
   });
   const lightsTexView = lightsTex.createView();
-  const lightsCpu = new Float32Array(MAX_VM_DYNAMIC_LIGHTS * 12);
+  const lightsCpu = new Float32Array(MAX_VM_DYNAMIC_LIGHTS * DYNAMIC_LIGHT_STRIDE_F32);
 
   let activeLightCount = 0;
+  let activeLightsList = [];
   let curTx = 0, curTy = 0, tileLightTex = null, tileLightView = null;
   let bg = null, lastHw = null, lastSw = null, lastMd = null, disposed = false;
 
+  function uploadLightsRows(rowCount) {
+    if (rowCount <= 0) return;
+    device.queue.writeTexture(
+      { texture: lightsTex, origin: [0, 0, 0] },
+      lightsCpu,
+      { bytesPerRow: 4 * 16, rowsPerImage: rowCount },
+      [4, rowCount, 1]
+    );
+  }
+
   function setLights(lights) {
     if (disposed) return 0;
-    const { count } = packDynamicLightsToFloat32(lights, lightsCpu);
+    const { count, activeLights } = packDynamicLightsToFloat32(lights, lightsCpu);
     activeLightCount = count;
-    if (count > 0) {
-      device.queue.writeTexture(
-        { texture: lightsTex, origin: [0, 0, 0] },
-        lightsCpu,
-        { bytesPerRow: 3 * 16, rowsPerImage: count },
-        [3, count, 1]
-      );
-    }
+    activeLightsList = activeLights;
+    uploadLightsRows(count);
     return count;
+  }
+
+  function applyShadowSliceAssignments(assignments = []) {
+    if (disposed || activeLightCount <= 0) return false;
+    let changed = false;
+    for (let i = 0; i < activeLightCount; i += 1) {
+      const o = i * DYNAMIC_LIGHT_STRIDE_F32;
+      const a = assignments[i];
+      const nextLayer = a && Number.isFinite(a.layerIndex) ? a.layerIndex : -1.0;
+      const nextPacked = a && Number.isFinite(a.packedModeStrength) ? a.packedModeStrength : 0.0;
+      if (Math.abs(lightsCpu[o + 14] - nextLayer) > 1e-5 || Math.abs(lightsCpu[o + 15] - nextPacked) > 1e-5) {
+        lightsCpu[o + 14] = nextLayer;
+        lightsCpu[o + 15] = nextPacked;
+        changed = true;
+      }
+    }
+    if (changed) uploadLightsRows(activeLightCount);
+    return changed;
   }
 
   function ensureSize(w, h, hwDepthView, swDepthBuf, mergedDepthView) {
@@ -261,6 +305,8 @@ export function createWebGpuTileLightCuller({ device } = {}) {
 
   return {
     setLights,
+    applyShadowSliceAssignments,
+    getActiveLights: () => activeLightsList,
     encode,
     get lightsTexView() { return lightsTexView; },
     get tileLightView() { return tileLightView; },

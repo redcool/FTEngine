@@ -8,6 +8,7 @@
 import { GLSL300_COMMON_IGN_SNIPPET } from '../common/ShaderLibTools.js';
 import { GLSL300_SH_EVAL_SNIPPET } from '../sky/SphericalHarmonicsCore.js';
 import { GLSL300_FT_PBR1_CORE_SNIPPET, WGSL_FT_PBR_RUNTIME_SHADER } from './FtPbrPbr1Snippets.js';
+import { GLSL300_FT_PBR_LOCAL_LIGHTS_SNIPPET } from './FtPbrLocalLightsSnippet.js';
 
 export { WGSL_FT_PBR_RUNTIME_SHADER };
 
@@ -78,8 +79,6 @@ uniform float uDitherMinOpacity;
 uniform float uHitFlash;
 uniform float uBloomMask;
 uniform float uDoubleSided;
-uniform vec4 uFtLocalLightsPosRadius[4];
-uniform vec4 uFtLocalLightsColorInt[4];
 uniform vec4 uFtFogColorDensity;
 uniform vec4 uFtBentNormalAndSpecAa; // xyz=bentNormal(len>0.05启用), w=specAaMode(0=默认1.0启用, <0关闭, >0显式强度)
 in vec3 vWorldPos; in vec3 vWorldNormal; in vec2 vUv; in vec3 vVertexColor;
@@ -87,6 +86,7 @@ out vec4 fragColor;
 ${GLSL300_COMMON_IGN_SNIPPET}
 ${GLSL300_SH_EVAL_SNIPPET}
 ${GLSL300_FT_PBR1_CORE_SNIPPET}
+${GLSL300_FT_PBR_LOCAL_LIGHTS_SNIPPET}
 float ftMinimalistSpec(float ndh, float ldh, float rough) {
   float r = max(0.045, rough); float a = r * r; float a2 = a * a;
   float d = ndh * ndh * (a2 - 1.0) + 1.00001;
@@ -180,12 +180,18 @@ void main() {
   for (int li = 0; li < 4; li++) {
     vec4 lpr = uFtLocalLightsPosRadius[li]; vec4 lci = uFtLocalLightsColorInt[li];
     if (lci.a > 0.001 && lpr.w > 0.001) {
-      vec3 toL = lpr.xyz - vWorldPos; float dist = length(toL);
-      if (dist < lpr.w) {
-        vec3 lpDir = toL / max(dist, 1e-4); float atten = clamp(1.0 - dist / lpr.w, 0.0, 1.0);
-        vec3 lpH = normalize(V + lpDir);
-        float lpSpec = ftMinimalistSpec(max(dot(N, lpH), 0.0), max(dot(lpDir, lpH), 0.0), roughness);
-        direct += (diffuse + specColor * lpSpec) * lci.rgb * (lci.a * atten * atten * max(dot(N, lpDir), 0.0));
+      vec3 toL = lpr.xyz - vWorldPos; float distSq = dot(toL, toL);
+      vec4 lSpot = uFtLocalLightsSpotDirOuter[li]; vec4 lExt = uFtLocalLightsExtShadow[li];
+      bool uninit = dot(lSpot.xyz, lSpot.xyz) < 1e-4;
+      float atten = ftEvalUnifiedLocalLightAtten(toL, lpr.w, lci.a, uninit ? 4.0 : lExt.x, uninit ? vec3(0.0, -1.0, 0.0) : lSpot.xyz, uninit ? -2.0 : lSpot.w, lExt.y);
+      if (atten > 0.0005 && distSq > 1e-6) {
+        vec3 lpDir = toL * inversesqrt(distSq);
+        float locVis = uninit ? 1.0 : ftEvalAdditionalLightShadowGlsl(vWorldPos, N, lpDir, lExt);
+        if (locVis > 0.001) {
+          vec3 lpH = normalize(V + lpDir);
+          float lpSpec = ftMinimalistSpec(max(dot(N, lpH), 0.0), max(dot(lpDir, lpH), 0.0), roughness);
+          direct += (diffuse + specColor * lpSpec) * lci.rgb * (atten * locVis * max(dot(N, lpDir), 0.0));
+        }
       }
     }
   }

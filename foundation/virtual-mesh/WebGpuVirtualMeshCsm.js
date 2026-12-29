@@ -8,7 +8,10 @@ import {
 } from './VirtualMeshPbrResolveWgsl.js';
 
 const MAX_VERTS_PER_INDIRECT_CLUSTER = 128 * 3;
-const CASCADE_COUNT = 3;
+export const CSM_CASCADE_COUNT = 3;
+export const ADDITIONAL_SHADOW_LAYER_COUNT = 8;
+export const TOTAL_SHADOW_ARRAY_LAYERS = CSM_CASCADE_COUNT + ADDITIONAL_SHADOW_LAYER_COUNT;
+const CASCADE_COUNT = CSM_CASCADE_COUNT;
 
 function normalize3(x, y, z) { const l = Math.hypot(x, y, z) || 1; return [x / l, y / l, z / l]; }
 function cross3(ax, ay, az, bx, by, bz) { return [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx]; }
@@ -90,21 +93,27 @@ export function createWebGpuVirtualMeshCsm({
   maxTaskTiles = 262144,
   maxShadowDraws = 1048576,
   shadowMapSize = 1024,
+  additionalShadowLayers = ADDITIONAL_SHADOW_LAYER_COUNT,
   splits = [52, 165, 440],
   enableTimeSlicing = true,
   enableStaticCache = true,
 }) {
   const safeSize = Math.max(256, Math.min(2048, Math.trunc(shadowMapSize)));
+  const safeAddLayers = Math.max(0, Math.min(16, Math.trunc(Number(additionalShadowLayers) ?? ADDITIONAL_SHADOW_LAYER_COUNT)));
+  const totalArrayLayers = CASCADE_COUNT + safeAddLayers;
   const safeTiles = Math.max(256, Math.trunc(maxTaskTiles));
   const safeDraws = Math.max(1024, Math.trunc(maxShadowDraws));
 
   const csmTex = device.createTexture({
-    size: [safeSize, safeSize, CASCADE_COUNT],
+    size: [safeSize, safeSize, totalArrayLayers],
     format: 'depth32float',
     usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
   });
-  const csmArrayView = csmTex.createView({ dimension: '2d-array', baseArrayLayer: 0, arrayLayerCount: CASCADE_COUNT });
+  const csmArrayView = csmTex.createView({ dimension: '2d-array', baseArrayLayer: 0, arrayLayerCount: totalArrayLayers });
   const csmLayerViews = [0, 1, 2].map((layer) => csmTex.createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1 }));
+  const additionalLayerViews = Array.from({ length: safeAddLayers }, (_, i) => csmTex.createView({
+    dimension: '2d', baseArrayLayer: CASCADE_COUNT + i, arrayLayerCount: 1,
+  }));
   const shadowCmpSampler = device.createSampler({
     compare: 'less', magFilter: 'linear', minFilter: 'linear',
     addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge',
@@ -307,7 +316,8 @@ export function createWebGpuVirtualMeshCsm({
   }
 
   return {
-    csmArrayView, shadowCmpSampler, shadowMapSize: safeSize, splits: curSplits,
+    csmTex, csmArrayView, additionalLayerViews, totalArrayLayers, shadowCmpSampler,
+    shadowCullPipeline, shadowRenderPipeline, shadowMapSize: safeSize, splits: curSplits,
     renderCascades, setTimeSlicingEnabled, setStaticCacheEnabled, markDynamicShadowDirty, setSplits,
     get isTimeSlicingEnabled() { return timeSlicingOn; },
     get isStaticCacheEnabled() { return staticCacheOn; },

@@ -239,13 +239,30 @@
 
       <!-- 2. 光源区 -->
       <div class="sec">
-        <div class="sec-title"><span>💡 光源区（8×8 Tile 动态点光/聚光 + 3D Gizmo 拖拽旋转）</span><span class="sub" id="st-lights">0 盏</span></div>
+        <div class="sec-title"><span>💡 光源区（BoxLight Lisyarus 衰减 + 聚光/双聚光实时阴影）</span><span class="sub" id="st-lights">0 盏</span></div>
         <div class="btns" style="margin-top:0;">
           <button id="btn-lights">动态光源: 关</button>
           <button id="btn-light-gizmo" class="active">光源Gizmo: 开</button>
+          <button id="btn-preset-local-shadows" title="一键布置可拖 Gizmo 的高对比聚光灯(1层) + 双聚光点光源(2层)实时阴影演示">✨ 聚光+双聚光阴影预设</button>
+        </div>
+        <div class="btns">
           <button id="btn-add-point">+ 随机点光</button>
           <button id="btn-add-spot">+ 随机聚光</button>
+          <button id="btn-spot-shadow" class="active">聚光阴影: 开</button>
+          <button id="btn-point-dual-shadow" class="active">双聚光点光影: 开</button>
           <button id="btn-clear-lights">清空光源</button>
+        </div>
+        <div class="ctrl-row" style="margin-top:5px;">
+          <label for="rng-light-falloff">Lisyarus Falloff <b id="lbl-light-falloff">6.0</b></label>
+          <input id="rng-light-falloff" type="range" min="0" max="24" step="0.5" value="6.0" />
+        </div>
+        <div class="ctrl-row">
+          <label for="rng-spot-outer">Spot Outer° <b id="lbl-spot-outer">58°</b></label>
+          <input id="rng-spot-outer" type="range" min="15" max="150" step="1" value="58" />
+        </div>
+        <div class="ctrl-row">
+          <label for="rng-spot-inner">Spot Inner° <b id="lbl-spot-inner">34°</b></label>
+          <input id="rng-spot-inner" type="range" min="5" max="145" step="1" value="34" />
         </div>
       </div>
 
@@ -1260,6 +1277,7 @@
         const L = activeLights[lightIdx];
         if (!L) return;
         Object.assign(L, patch);
+        if (typeof syncLocalLightControlsFromLight === 'function') syncLocalLightControlsFromLight(L);
         pushLightsToGpu(true);
       },
     });
@@ -2488,12 +2506,44 @@
     let lightRandSeed = 20261225;
     const nextLightRand = () => { lightRandSeed = (lightRandSeed * 1664525 + 1013904223) | 0; return (lightRandSeed >>> 0) / 4294967296; };
 
+    let spotShadowEnabled = true;
+    let pointDualShadowEnabled = true;
+    let curLightFalloff = 6.0;
+    let curSpotOuterDeg = 58;
+    let curSpotInnerDeg = 34;
+
+    function syncLocalLightControlsFromLight(L) {
+      if (!L) return;
+      if (Number.isFinite(Number(L.falloff))) {
+        curLightFalloff = Number(L.falloff);
+        $('rng-light-falloff').value = String(curLightFalloff);
+        $('lbl-light-falloff').textContent = curLightFalloff.toFixed(1);
+      }
+      if (L.type === 'spot') {
+        if (Number.isFinite(Number(L.outerAngleDeg))) {
+          curSpotOuterDeg = Number(L.outerAngleDeg);
+          $('rng-spot-outer').value = String(curSpotOuterDeg);
+          $('lbl-spot-outer').textContent = `${Math.round(curSpotOuterDeg)}°`;
+        }
+        if (Number.isFinite(Number(L.innerAngleDeg))) {
+          curSpotInnerDeg = Number(L.innerAngleDeg);
+          $('rng-spot-inner').value = String(curSpotInnerDeg);
+          $('lbl-spot-inner').textContent = `${Math.round(curSpotInnerDeg)}°`;
+        }
+      }
+    }
+
     function syncLightsHudCount() {
-      $('st-lights').textContent = `${lightsOn ? activeLights.length : 0} 盏${activeLights.length ? ` (总${activeLights.length})` : ''}`;
+      const shCnt = lightsOn ? activeLights.filter((l) => l?.castShadow).length : 0;
+      $('st-lights').textContent = `${lightsOn ? activeLights.length : 0} 盏${shCnt > 0 ? ` · ${shCnt}投影` : ''}`;
       $('btn-lights').classList.toggle('active', lightsOn);
       $('btn-lights').textContent = `动态光源: ${lightsOn ? '开' : '关'}`;
       $('btn-light-gizmo').classList.toggle('active', showLightGizmos);
       $('btn-light-gizmo').textContent = `光源Gizmo: ${showLightGizmos ? '开' : '关'}`;
+      $('btn-spot-shadow').classList.toggle('active', spotShadowEnabled);
+      $('btn-spot-shadow').textContent = `聚光阴影: ${spotShadowEnabled ? '开' : '关'}`;
+      $('btn-point-dual-shadow').classList.toggle('active', pointDualShadowEnabled);
+      $('btn-point-dual-shadow').textContent = `双聚光点光影: ${pointDualShadowEnabled ? '开' : '关'}`;
     }
     function pushLightsToGpu(broadcast = true) {
       vmRenderer?.setDynamicLights(lightsOn ? activeLights : []);
@@ -2718,12 +2768,17 @@
         label: lightName,
         lightType: L.type || 'point',
         intensity: Number(L.intensity) || 8.5,
+        falloff: Number.isFinite(Number(L.falloff)) ? Number(L.falloff) : 4.0,
+        outerAngleDeg: Number(L.outerAngleDeg) || 60,
+        innerAngleDeg: Number(L.innerAngleDeg) || 36,
+        castShadow: Boolean(L.castShadow),
         position: [L.x, L.y, L.z],
         rotationDeg: rotDeg,
         scale: [1, 1, 1],
         baseRadius: Math.max(2.0, Number(L.radius) || 16),
         canScale: true,
       };
+      syncLocalLightControlsFromLight(L);
       gizmoOverlay.setSelection(selObj);
       inspectorPanel.setSelection(selObj);
       outlinerPanel?.setSelection?.({ kind: 'light', id: idx });
@@ -2800,15 +2855,17 @@
       const L = type === 'spot'
         ? {
           type: 'spot', x: lx, y: ly + 1.5, z: lz,
-          radius: curSceneKey === 'jackie_showcase' ? 18 : 38,
-          color: [...color], intensity: 9.5,
+          radius: curSceneKey === 'jackie_showcase' ? 20 : 42,
+          color: [...color], intensity: 14.0, falloff: curLightFalloff,
           direction: [(nextLightRand() - 0.5) * 0.45, -1.0, (nextLightRand() - 0.5) * 0.45],
-          coneAngle: 0.52,
+          outerAngleDeg: curSpotOuterDeg, innerAngleDeg: curSpotInnerDeg,
+          castShadow: spotShadowEnabled, shadowStrength: 1.0,
         }
         : {
           type: 'point', x: lx, y: ly, z: lz,
-          radius: curSceneKey === 'jackie_showcase' ? 14 : 30,
-          color: [...color], intensity: 8.5,
+          radius: curSceneKey === 'jackie_showcase' ? 16 : 32,
+          color: [...color], intensity: 11.5, falloff: curLightFalloff,
+          castShadow: pointDualShadowEnabled, shadowStrength: 1.0,
         };
       const beforeLights = activeLights.map((item) => ({ ...item, color: [...(item.color || [1, 1, 1])], direction: item.direction ? [...item.direction] : undefined }));
       const beforeSelIdx = gizmoOverlay.getSelection()?.kind === 'light' ? Number(gizmoOverlay.getSelection().id) : -1;
@@ -2823,6 +2880,94 @@
       );
       return idx;
     }
+
+    function activateLocalShadowDemoPreset() {
+      lightsOn = true;
+      showLightGizmos = true;
+      spotShadowEnabled = true;
+      pointDualShadowEnabled = true;
+      const isJackie = curSceneKey === 'jackie_showcase';
+      const fwdDist = isJackie ? 6.2 : 16.5;
+      const focusX = camPosArr[0] + camFwdArr[0] * fwdDist;
+      const focusZ = camPosArr[2] + camFwdArr[2] * fwdDist;
+      const rightX = -camFwdArr[2], rightZ = camFwdArr[0];
+      const rl = Math.hypot(rightX, rightZ) || 1;
+      const rx = rightX / rl, rz = rightZ / rl;
+      const spotPos = [focusX - rx * (isJackie ? 3.4 : 7.5), (isJackie ? 5.2 : 9.5), focusZ + (isJackie ? 2.6 : 5.5)];
+      const sdx = focusX - spotPos[0], sdy = 0.6 - spotPos[1], sdz = focusZ - spotPos[2];
+      const sl = Math.hypot(sdx, sdy, sdz) || 1;
+      const pointPos = [focusX + rx * (isJackie ? 3.0 : 6.8), (isJackie ? 3.4 : 5.6), focusZ - (isJackie ? 1.8 : 4.2)];
+
+      const beforeLights = activeLights.map((item) => ({ ...item, color: [...(item.color || [1, 1, 1])], direction: item.direction ? [...item.direction] : undefined }));
+      const beforeSelIdx = gizmoOverlay.getSelection()?.kind === 'light' ? Number(gizmoOverlay.getSelection().id) : -1;
+      const presetLights = [
+        {
+          type: 'spot', x: spotPos[0], y: spotPos[1], z: spotPos[2],
+          radius: isJackie ? 22 : 46, color: [1.0, 0.78, 0.34], intensity: 18.0,
+          falloff: curLightFalloff, direction: [sdx / sl, sdy / sl, sdz / sl],
+          outerAngleDeg: curSpotOuterDeg, innerAngleDeg: curSpotInnerDeg,
+          castShadow: true, shadowStrength: 1.0, isStatic: true,
+        },
+        {
+          type: 'point', x: pointPos[0], y: pointPos[1], z: pointPos[2],
+          radius: isJackie ? 18 : 36, color: [0.22, 0.82, 1.0], intensity: 14.5,
+          falloff: curLightFalloff, dualSpotFovDeg: 148,
+          castShadow: true, shadowStrength: 1.0, isStatic: true,
+        },
+      ];
+      sceneEditorController.executeLightsChange('启用聚光+双聚光实时阴影预设', beforeLights, presetLights, beforeSelIdx, 0);
+      selectLightByIndex(0, true);
+      return presetLights;
+    }
+
+    function applyLocalLightParamPatch(patch = {}) {
+      if (patch.falloff !== undefined) {
+        curLightFalloff = Math.max(0, Math.min(24, Number(patch.falloff) || 0));
+        $('rng-light-falloff').value = String(curLightFalloff);
+        $('lbl-light-falloff').textContent = curLightFalloff.toFixed(1);
+      }
+      if (patch.outerAngleDeg !== undefined) {
+        curSpotOuterDeg = Math.max(10, Math.min(160, Number(patch.outerAngleDeg) || 58));
+        $('rng-spot-outer').value = String(curSpotOuterDeg);
+        $('lbl-spot-outer').textContent = `${Math.round(curSpotOuterDeg)}°`;
+      }
+      if (patch.innerAngleDeg !== undefined) {
+        curSpotInnerDeg = Math.max(0, Math.min(curSpotOuterDeg, Number(patch.innerAngleDeg) || 34));
+        $('rng-spot-inner').value = String(curSpotInnerDeg);
+        $('lbl-spot-inner').textContent = `${Math.round(curSpotInnerDeg)}°`;
+      }
+      const sel = gizmoOverlay.getSelection();
+      const targets = (sel?.kind === 'light' && activeLights[sel.id]) ? [activeLights[sel.id]] : activeLights;
+      for (const L of targets) {
+        if (!L) continue;
+        if (patch.falloff !== undefined) L.falloff = curLightFalloff;
+        if (L.type === 'spot') {
+          if (patch.outerAngleDeg !== undefined) L.outerAngleDeg = curSpotOuterDeg;
+          if (patch.innerAngleDeg !== undefined) L.innerAngleDeg = curSpotInnerDeg;
+        }
+      }
+      if (sel?.kind === 'light' && activeLights[sel.id]) selectLightByIndex(sel.id, false);
+      pushLightsToGpu(true);
+    }
+
+    $('btn-preset-local-shadows').addEventListener('click', activateLocalShadowDemoPreset);
+    $('btn-spot-shadow').addEventListener('click', () => {
+      spotShadowEnabled = !spotShadowEnabled;
+      for (const L of activeLights) if (L?.type === 'spot') L.castShadow = spotShadowEnabled;
+      const sel = gizmoOverlay.getSelection();
+      if (sel?.kind === 'light' && activeLights[sel.id]) selectLightByIndex(sel.id, false);
+      pushLightsToGpu(true);
+    });
+    $('btn-point-dual-shadow').addEventListener('click', () => {
+      pointDualShadowEnabled = !pointDualShadowEnabled;
+      for (const L of activeLights) if (L && L.type !== 'spot') L.castShadow = pointDualShadowEnabled;
+      const sel = gizmoOverlay.getSelection();
+      if (sel?.kind === 'light' && activeLights[sel.id]) selectLightByIndex(sel.id, false);
+      pushLightsToGpu(true);
+    });
+    $('rng-light-falloff').addEventListener('input', (e) => applyLocalLightParamPatch({ falloff: Number(e.target.value) }));
+    $('rng-spot-outer').addEventListener('input', (e) => applyLocalLightParamPatch({ outerAngleDeg: Number(e.target.value), innerAngleDeg: Math.min(curSpotInnerDeg, Number(e.target.value)) }));
+    $('rng-spot-inner').addEventListener('input', (e) => applyLocalLightParamPatch({ innerAngleDeg: Math.min(curSpotOuterDeg, Number(e.target.value)) }));
 
     $('btn-add-point').addEventListener('click', () => addRandomDynamicLight('point'));
     $('btn-add-spot').addEventListener('click', () => addRandomDynamicLight('spot'));
@@ -2958,19 +3103,19 @@
             return computeDistanceLodAnimRow(skinAnimTime, d, idx * 7, clipFrames, clipFps);
           });
         }
-        if (lightsOn && activeLights.length > 0) vmRenderer.setDynamicLights(activeLights);
       }
       applyCamera(dt);
       const isPlayView = viewportSession.editPlayMode === EDIT_PLAY_MODES.PLAY && !viewportSession.isSceneViewWindow();
       const sceneCamDesc = cameraStack.getCamera('scene_camera');
       const mainGameCam = cameraStack.getCamera('main_game_camera');
+      const hasSkinnedAnimMoving = Boolean(skinAnimOn && activeSkinnedMeshIdx >= 0);
       let frameArgs;
       if (isPlayView && mainGameCam) {
         const gm = computeCameraMatricesFromDescriptor(mainGameCam, gpuCanvas.width, gpuCanvas.height);
         frameArgs = {
           vp16: gm.vp16, camPos3: gm.camPos3, camForward3: gm.camForward3,
           csmFocusPos3: gm.camPos3, projScale: gm.projScale, nearPlane: gm.nearPlane,
-          isOrthographic: gm.isOrthographic, cullingMask: gm.cullingMask,
+          isOrthographic: gm.isOrthographic, cullingMask: gm.cullingMask, hasDynamicMoving: hasSkinnedAnimMoving,
           width: gpuCanvas.width, height: gpuCanvas.height, presentToBackbuffer: presentDirect,
         };
       } else {
@@ -2981,7 +3126,7 @@
         frameArgs = {
           vp16: vpMat.elements, camPos3: camPosArr, camForward3: camFwdArr,
           csmFocusPos3: isOrthographic ? (flySt.orbitPivot || camPosArr) : camPosArr,
-          projScale, nearPlane: isOrthographic ? 0.5 : perspCamera.near, isOrthographic,
+          projScale, nearPlane: isOrthographic ? 0.5 : perspCamera.near, isOrthographic, hasDynamicMoving: hasSkinnedAnimMoving,
           cullingMask: sceneCamDesc ? (sceneCamDesc.cullingMask >>> 0) : FT_LAYER_MASK_ALL,
           width: gpuCanvas.width, height: gpuCanvas.height, presentToBackbuffer: presentDirect,
         };
@@ -3273,6 +3418,12 @@
         if (activeSkinnedMeshIdx >= 0) vmRenderer?.updateExplicitAnimRows((idx, meshId) => (meshId === activeSkinnedMeshIdx ? row : -1));
       },
       setLightsEnabled(v) { lightsOn = Boolean(v); syncLightsUi(); },
+      activateLocalShadowPreset: activateLocalShadowDemoPreset,
+      setLocalLightParams: applyLocalLightParamPatch,
+      setSpotShadowEnabled(v) { spotShadowEnabled = Boolean(v); for (const L of activeLights) if (L?.type === 'spot') L.castShadow = spotShadowEnabled; pushLightsToGpu(); return spotShadowEnabled; },
+      setPointDualShadowEnabled(v) { pointDualShadowEnabled = Boolean(v); for (const L of activeLights) if (L && L.type !== 'spot') L.castShadow = pointDualShadowEnabled; pushLightsToGpu(); return pointDualShadowEnabled; },
+      getActiveLights: () => activeLights.map((l) => ({ ...l })),
+      getAdditionalShadowStats: () => vmRenderer?.getStats?.()?.additionalShadowStats || null,
       addRandomPointLight: () => addRandomDynamicLight('point'),
       addRandomSpotLight: () => addRandomDynamicLight('spot'),
       clearLights: () => { activeLights = []; if (gizmoOverlay.getSelection()?.kind === 'light') clearSelection(); pushLightsToGpu(); },

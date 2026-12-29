@@ -1,4 +1,4 @@
-// FtBuiltinComponentSchemas.js — L0 9 大标准内置数据驱动 SoA + UProperty Schema 组件定义与零 GC SoA 批处理算子（<=275L）。
+// FtBuiltinComponentSchemas.js — L0 9 大标准内置数据驱动 SoA + UProperty Schema 组件定义与零 GC SoA 批处理算子（<=280L）。
 // 严守：零 DOM、零 Three.js、Import Pure；全部 9 大高频内置组件默认启用 storage: 'soa' 驻留 16B 对齐 DenseSoAStore。
 
 import { FT_FIELD_TYPES, defineComponentSchema } from './FtComponentSchema.js';
@@ -29,13 +29,18 @@ export const FT_RENDER_TRACK_BRIDGE_SCHEMA = defineComponentSchema({
 });
 
 export const FT_LIGHT_COMPONENT_SCHEMA = defineComponentSchema({
-  type: 'FtLightComponent', label: 'Light', category: 'Lighting', storage: 'soa', description: '场景点光/聚光/方向光数据组件。',
+  type: 'FtLightComponent', label: 'Light', category: 'Lighting', storage: 'soa', description: '场景点光/聚光/方向光数据组件（对齐 BoxLight Lisyarus 衰减与双锥聚光）。',
   fields: {
     lightType: { type: FT_FIELD_TYPES.ENUM, label: 'Light Type', options: ['point', 'spot', 'directional'], default: 'point' },
     color: { type: FT_FIELD_TYPES.COLOR, label: 'Color', default: '#ffdfa8' },
     intensity: { type: FT_FIELD_TYPES.NUMBER, label: 'Intensity', default: 8.0, min: 0, max: 100, step: 0.5 },
     radius: { type: FT_FIELD_TYPES.NUMBER, label: 'Radius (m)', default: 20, min: 0.5, max: 200, step: 0.5 },
+    falloff: { type: FT_FIELD_TYPES.NUMBER, label: 'Falloff (Lisyarus)', default: 4.0, min: 0.0, max: 32.0, step: 0.25 },
+    outerAngleDeg: { type: FT_FIELD_TYPES.NUMBER, label: 'Spot Outer (°)', default: 60, min: 2, max: 175, step: 1 },
+    innerAngleDeg: { type: FT_FIELD_TYPES.NUMBER, label: 'Spot Inner (°)', default: 38, min: 0, max: 175, step: 1 },
+    direction: { type: FT_FIELD_TYPES.VEC3, label: 'Direction', default: [0, -1, 0], step: 0.05 },
     castShadow: { type: FT_FIELD_TYPES.BOOLEAN, label: 'Cast Shadow', default: false },
+    shadowStrength: { type: FT_FIELD_TYPES.NUMBER, label: 'Shadow Strength', default: 1.0, min: 0.0, max: 1.0, step: 0.05 },
   },
 });
 

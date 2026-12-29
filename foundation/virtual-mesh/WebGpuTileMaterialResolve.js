@@ -8,6 +8,8 @@ import { WGSL_VM_DEBUG_PALETTES, WGSL_VM_SKINNING_HELPER } from './VmWgslCommon.
 import { WGSL_VM_PCSS_SHADOW_HELPER } from './WebGpuCsmMinMipPass.js';
 import { WGSL_VM_SAMPLE_SCREEN_SPACE_SHADOW_HELPER } from './WebGpuScreenSpaceShadowPass.js';
 import { getVmTileCsmFallbackWgsl, WGSL_VM_TILE_PBR1_HELPERS } from './VirtualMeshTileResolveHelpersWgsl.js';
+import { buildFtUnifiedLightWgsl } from '../pbr-core/FtUnifiedLightMath.js';
+import { WGSL_ADDITIONAL_LIGHT_SHADOW_HELPER } from './WebGpuAdditionalLightShadowPass.js';
 import { compileWebGpuModuleWithDiagnostics } from '../ft-shader-compiler/FtLiveShaderRegistry.js';
 
 export const VIRTUAL_MESH_MATERIAL_ID_COLORS = Object.freeze([
@@ -16,25 +18,12 @@ export const VIRTUAL_MESH_MATERIAL_ID_COLORS = Object.freeze([
 
 export const WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE = /* wgsl */ `
 struct VmPbrResolveUniforms {
-  viewProj : mat4x4<f32>,
-  lightVP0 : mat4x4<f32>,
-  lightVP1 : mat4x4<f32>,
-  lightVP2 : mat4x4<f32>,
-  resolutionAndMode : vec4<u32>,   // x=w, y=h, z=mode(0..15), w=shadowFilter(0..6)
-  camPosAndFog : vec4<f32>,
-  sunDirAndIntensity : vec4<f32>,
-  sunColorAndBias : vec4<f32>,
-  cascadeSplits : vec4<f32>,
-  shCoeffs : array<vec4<f32>, 9>,
-  envSkyZenith : vec4<f32>,        // 可配环境配色 Uniform 段（解除沙漠硬编码，默认暖沙兼容）
-  envSkyHorizon : vec4<f32>,
-  envGroundAlbedo : vec4<f32>,
-  envReflGround : vec4<f32>,
-  envReflSky : vec4<f32>,
-  envHorizonGlow : vec4<f32>,
-  envDustColor : vec4<f32>,
-  envFogColor : vec4<f32>,
-  sh16Band3 : array<vec4<f32>, 7>, // rgb=SH16 L3(Y9..Y15), [0].w=bentStr, [1].w=specAaStr, [2].w=skyVis, [3].w=iblInt, [4].w=iblRoughBias, [5].w=specAaMaxVar
+  viewProj : mat4x4<f32>, lightVP0 : mat4x4<f32>, lightVP1 : mat4x4<f32>, lightVP2 : mat4x4<f32>,
+  resolutionAndMode : vec4<u32>, camPosAndFog : vec4<f32>, sunDirAndIntensity : vec4<f32>,
+  sunColorAndBias : vec4<f32>, cascadeSplits : vec4<f32>, shCoeffs : array<vec4<f32>, 9>,
+  envSkyZenith : vec4<f32>, envSkyHorizon : vec4<f32>, envGroundAlbedo : vec4<f32>, envReflGround : vec4<f32>,
+  envReflSky : vec4<f32>, envHorizonGlow : vec4<f32>, envDustColor : vec4<f32>, envFogColor : vec4<f32>,
+  sh16Band3 : array<vec4<f32>, 7>, addShadowVPs : array<mat4x4<f32>, 8>, addShadowParams : array<vec4<f32>, 8>,
 };
 struct VmClusterMeta {
   boundSphere : vec4<f32>, coneAndCutoff : vec4<f32>, lodErrors : vec4<f32>,
@@ -88,6 +77,8 @@ ${WGSL_VM_SKINNING_HELPER}
 ${WGSL_VM_PCSS_SHADOW_HELPER}
 ${WGSL_VM_SAMPLE_SCREEN_SPACE_SHADOW_HELPER}
 ${WGSL_VM_TILE_PBR1_HELPERS}
+${buildFtUnifiedLightWgsl()}
+${WGSL_ADDITIONAL_LIGHT_SHADOW_HELPER}
 ${getVmTileCsmFallbackWgsl()}
 ${WGSL_VM_DEBUG_PALETTES}
 
@@ -353,16 +344,21 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
     var pk = array<u32, 15>(tl0.y, tl0.z, tl0.w, tl1.x, tl1.y, tl1.z, tl1.w, tl2.x, tl2.y, tl2.z, tl2.w, tl3.x, tl3.y, tl3.z, tl3.w);
     for (var li : u32 = 0u; li < tileLCnt; li = li + 1u) {
       let lRow = i32((pk[li >> 2u] >> ((li & 3u) * 8u)) & 255u);
-      let lPosR = textureLoad(lightsTex, vec2<i32>(0, lRow), 0);
-      let toL = lPosR.xyz - wp; let dist = length(toL);
-      if (dist >= lPosR.w || dist < 0.001) { continue; }
-      let L = toL / dist;
-      let lColI = textureLoad(lightsTex, vec2<i32>(1, lRow), 0);
-      let lDirC = textureLoad(lightsTex, vec2<i32>(2, lRow), 0);
-      let s = dist / max(lPosR.w, 0.001); let s2 = s * s; let w0 = max(1.0 - s2, 0.0);
-      var atten = (w0 * w0) / (1.0 + 4.0 * s2);
-      if (lDirC.w > -0.99) { atten *= smoothstep(lDirC.w, min(0.999, lDirC.w + 0.14), dot(-L, normalize(lDirC.xyz))); }
-      directLight += ftEvalPbr1DirectLight(n, surfT, surfB, V, L, baseCol, F0, msGain, roughAa, a2, k, metal, pbrMode, extraStr, lColI.rgb * lColI.w * atten);
+      let lPosR = textureLoad(lightsTex, vec2<i32>(0, lRow), 0); let lColI = textureLoad(lightsTex, vec2<i32>(1, lRow), 0);
+      let lDirC = textureLoad(lightsTex, vec2<i32>(2, lRow), 0); let lExt = textureLoad(lightsTex, vec2<i32>(3, lRow), 0);
+      let toL = lPosR.xyz - wp; let distSq = dot(toL, toL);
+      let atten = ftEvalUnifiedLocalLightAtten(toL, lPosR.w, lColI.w, lExt.x, lDirC.xyz, lDirC.w, lExt.y);
+      if (atten <= 0.0005 || distSq <= 1e-6) { continue; }
+      let L = toL * inverseSqrt(distSq);
+      var locVis : f32 = 1.0;
+      if (lExt.w > 0.001 && lExt.z >= 3.0) {
+        let lay0 = i32(round(lExt.z)); let sl0 = clamp(lay0 - 3, 0, 7); let dual = lExt.w > 1.5;
+        let s0 = ftSamplePerspectiveSlice4Tap(csmTex, shadowCmpSampler, wp, nGeom, L, lay0, uRes.addShadowVPs[sl0], uRes.addShadowParams[sl0]);
+        var s1 = vec2<f32>(1.0, 0.0);
+        if (dual && sl0 < 7) { s1 = ftSamplePerspectiveSlice4Tap(csmTex, shadowCmpSampler, wp, nGeom, L, lay0 + 1, uRes.addShadowVPs[sl0 + 1], uRes.addShadowParams[sl0 + 1]); }
+        locVis = ftResolveLocalShadowFactor(s0, s1, dual, select(lExt.w, lExt.w - 2.0, dual));
+      }
+      if (locVis > 0.001) { directLight += ftEvalPbr1DirectLight(n, surfT, surfB, V, L, baseCol, F0, msGain, roughAa, a2, k, metal, pbrMode, extraStr, lColI.rgb * (atten * locVis)); }
     }
   }
 
@@ -438,11 +434,8 @@ export function createWebGpuTileMaterialResolve({
       });
     }
     const pass = encoder.beginComputePass(tsFrame ? { timestampWrites: tsFrame.passWrites('resolve') } : undefined);
-    pass.setPipeline(pipe);
-    pass.setBindGroup(0, bg0);
-    pass.setBindGroup(1, bg1);
-    pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8), 1);
-    pass.end();
+    pass.setPipeline(pipe); pass.setBindGroup(0, bg0); pass.setBindGroup(1, bg1);
+    pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8), 1); pass.end();
   }
 
   return { encode, recompileShader, getShaderSource: () => WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE, dispose: () => { disposed = true; } };

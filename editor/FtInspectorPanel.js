@@ -279,9 +279,26 @@ export function createFtInspectorPanel({
     }
     if (curSelection.kind === 'light') {
       const lSec = el('div', 'ft-insp-sec');
-      lSec.appendChild(createSecHeader('Light 光源组件', curSelection.lightType || 'point'));
-      appendSlider(lSec, 'Intensity 强度', curSelection.intensity ?? 8.5, 0.5, 40.0, 0.5, (v) => { curSelection = { ...curSelection, intensity: v }; onLightChange?.(curSelection.id, { intensity: v }); });
-      appendSlider(lSec, 'Radius 半径m', curSelection.baseRadius ?? 20, 2.0, 100.0, 0.5, (v) => { curSelection = { ...curSelection, baseRadius: v }; onLightChange?.(curSelection.id, { radius: v }); });
+      const isSpot = curSelection.lightType === 'spot';
+      lSec.appendChild(createSecHeader('Light · BoxLight 组件', isSpot ? 'Spot (双锥+1层影)' : 'Point (双聚光2层影)'));
+      appendSlider(lSec, 'Intensity 强度', curSelection.intensity ?? 8.5, 0.5, 50.0, 0.5, (v) => { curSelection = { ...curSelection, intensity: v }; onLightChange?.(curSelection.id, { intensity: v }); });
+      appendSlider(lSec, 'Radius 半径m', curSelection.baseRadius ?? 20, 2.0, 120.0, 0.5, (v) => { curSelection = { ...curSelection, baseRadius: v }; onLightChange?.(curSelection.id, { radius: v }); });
+      appendSlider(lSec, 'Falloff 斜率', curSelection.falloff ?? 4.0, 0.0, 24.0, 0.25, (v) => { curSelection = { ...curSelection, falloff: v }; onLightChange?.(curSelection.id, { falloff: v }); });
+      if (isSpot) {
+        appendSlider(lSec, 'Outer 外锥°', curSelection.outerAngleDeg ?? 60, 10, 155, 1, (v) => { curSelection = { ...curSelection, outerAngleDeg: v }; onLightChange?.(curSelection.id, { outerAngleDeg: v }); });
+        appendSlider(lSec, 'Inner 内锥°', curSelection.innerAngleDeg ?? 38, 2, 150, 1, (v) => { curSelection = { ...curSelection, innerAngleDeg: v }; onLightChange?.(curSelection.id, { innerAngleDeg: v }); });
+      }
+      const shRow = el('div', 'ft-insp-btns');
+      const castOn = Boolean(curSelection.castShadow);
+      const btnSh = el('button', `ft-insp-btn${castOn ? '' : ' warn'}`, castOn ? (isSpot ? '🌑 聚光实时阴影: 开' : '🌑 双聚光点光影: 开') : '⚪ 局部实时阴影: 关');
+      btnSh.addEventListener('click', () => {
+        const next = !curSelection.castShadow;
+        curSelection = { ...curSelection, castShadow: next };
+        onLightChange?.(curSelection.id, { castShadow: next });
+        renderBody();
+      });
+      shRow.appendChild(btnSh);
+      lSec.appendChild(shRow);
       bodyEl.appendChild(lSec);
     }
   }

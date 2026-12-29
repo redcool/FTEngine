@@ -4,6 +4,7 @@
 import { DEFAULT_FT_PBR_MATERIALS, DEFAULT_DAYLIGHT_SH9, packFtvmAssetsToGpuMegabuffer } from './VirtualMeshMegabufferPacker.js';
 import { buildPagedAssetMetadata, createWebGpuVirtualMeshPagePool } from './WebGpuVirtualMeshPagePool.js';
 import { createWebGpuVirtualMeshCsm } from './WebGpuVirtualMeshCsm.js';
+import { createWebGpuAdditionalLightShadowPass } from './WebGpuAdditionalLightShadowPass.js';
 import { computeCsmPenumbraScales, computeAdaptiveCsmBiases, createWebGpuCsmMinMipPass } from './WebGpuCsmMinMipPass.js';
 import { SHADOW_FILTER_MODE_IDS, createWebGpuScreenSpaceShadowPass } from './WebGpuScreenSpaceShadowPass.js';
 import { createWebGpuVirtualMeshPbrTextureArrays } from './VirtualMeshPbrTextureArrayBuilder.js';
@@ -118,6 +119,7 @@ export async function createWebGpuVirtualMeshRenderer({
 
   const hiZ = typeof createHiZPyramid === 'function' ? createHiZPyramid({ device, reverseZ: true, maxBaseWidth: 1024, maxBaseHeight: 512 }) : null;
   const csm = createWebGpuVirtualMeshCsm({ device, instanceCullPipeline, meshesGpu: meshMetaGpu, instancesGpu: instanceGpu, clustersGpu: clusterMetaGpu, verticesGpu: pagePool.vertexPoolGpu, indicesGpu: pagePool.indexPoolGpu, pageTableGpu: pagePool.pageTableGpu, boneTexView: skinning.boneTexView, dummyHiZView, maxTaskTiles, maxShadowDraws: Math.min(maxVisDraws, 1048576), shadowMapSize: csmShadowMapSize, splits: csmSplits, enableTimeSlicing: csmTimeSlicing });
+  const additionalShadowPass = createWebGpuAdditionalLightShadowPass({ device, csm, instanceCullPipeline, meshesGpu: meshMetaGpu, instancesGpu: instanceGpu, clustersGpu: clusterMetaGpu, verticesGpu: pagePool.vertexPoolGpu, indicesGpu: pagePool.indexPoolGpu, pageTableGpu: pagePool.pageTableGpu, boneTexView: skinning.boneTexView, dummyHiZView, maxTaskTiles: Math.min(maxTaskTiles, 131072), maxShadowDraws: Math.min(maxVisDraws, 262144) });
   const csmMinMipPass = createWebGpuCsmMinMipPass({ device, csmArrayView: csm.csmArrayView, shadowMapSize: csm.shadowMapSize, enabled: true });
   const ssShadowPass = createWebGpuScreenSpaceShadowPass({ device, csmArrayView: csm.csmArrayView, shadowCmpSampler: csm.shadowCmpSampler, enabled: enableScreenSpaceShadow, halfRes: ssShadowHalfRes, bilateralBlur: ssShadowBilateral, maxPenumbraTexels: pcssMaxRadiusTexels });
   const swRaster = createWebGpuVirtualMeshSwRaster({ device, clusterMetaGpu, instanceGpu, visibleDrawsGpu, cullFeedbackGpu: pagePool.cullFeedbackGpu, boneTexView: skinning.boneTexView, swDrawOffset: maxVisDraws * 2, vertexPoolGpu: pagePool.vertexPoolGpu, indexPoolGpu: pagePool.indexPoolGpu, pageTableGpu: pagePool.pageTableGpu, maxSwDraws });
@@ -163,7 +165,7 @@ export async function createWebGpuVirtualMeshRenderer({
   const resetIndirectCpu = new Uint32Array([MAX_VERTS_PER_INDIRECT_CLUSTER, 0, 0, 0]);
   const resetCullFbHeadCpu = new Uint32Array([MAX_VERTS_PER_INDIRECT_CLUSTER, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
   const resetDispCpu = new Uint32Array([0, 1, 1, 0]);
-  const resolveBuf = new ArrayBuffer(720);
+  const resolveBuf = new ArrayBuffer(1360);
   const resolveF32 = new Float32Array(resolveBuf), resolveU32 = new Uint32Array(resolveBuf);
   resolveF32.set(DEFAULT_DAYLIGHT_SH9, 84);
   const curEnvColors = { ...DEFAULT_VM_ENV_COLORS, ...(environmentColors || {}) };
@@ -186,11 +188,11 @@ export async function createWebGpuVirtualMeshRenderer({
   registerDefaultVirtualMeshPasses(renderGraph, {
     dynSlotCount, explicitInstCount, instanceGpu, visibleDrawsGpu, maxVisDraws, maxSwDraws,
     clusterBvh, chunkCull, cullPipeline, tileDispatchGpu, visPipeline, visBindGroupA, visBindGroupB,
-    pagePool, offsets: VM_FB_OFFSET, swRaster, hiZ, phase2Pipeline, indirectArgsBGpu, csm, csmMinMipPass, ssShadowPass, tileLightCuller, gtaoPass,
+    pagePool, offsets: VM_FB_OFFSET, swRaster, hiZ, phase2Pipeline, indirectArgsBGpu, csm, additionalShadowPass, csmMinMipPass, ssShadowPass, tileLightCuller, gtaoPass,
     readbackGpu, tileResolve, hdrGammaBlit, impostorPass, waterPass, tsrPass, ctx,
   });
 
-  function renderFrame({ vp16, camPos3, camForward3 = null, csmFocusPos3 = null, projScale, nearPlane = 0.5, isOrthographic = null, cullingMask = 0xffffffff, preserveHistory = true, forceSubmit = false, width = canvas.width, height = canvas.height, timeSec = null, presentToBackbuffer = true, onHybridDepthPrepass = null, onHybridOpaqueShade = null, onTransparentOverlay = null, onGammaOverlay = null }) {
+  function renderFrame({ vp16, camPos3, camForward3 = null, csmFocusPos3 = null, projScale, nearPlane = 0.5, isOrthographic = null, cullingMask = 0xffffffff, preserveHistory = true, forceSubmit = false, width = canvas.width, height = canvas.height, timeSec = null, presentToBackbuffer = true, hasDynamicMoving = false, onAdditionalShadowRaster = null, onHybridDepthPrepass = null, onHybridOpaqueShade = null, onTransparentOverlay = null, onGammaOverlay = null }) {
     if (disposed || deviceLost) return { submitted: false, reason: 'disposed', inFlightFrames };
     if (!forceSubmit && inFlightFrames >= maxInFlight) { backpressureSkips += 1; return { submitted: false, reason: 'gpu_backpressure', inFlightFrames }; }
     const orthoFlag = typeof isOrthographic === 'boolean' ? isOrthographic
@@ -257,7 +259,7 @@ export async function createWebGpuVirtualMeshRenderer({
       penumbraScales3: computeCsmPenumbraScales(csm.lastHalfExtents, csm.shadowMapSize, curPcssSoftness, csm.lastZSpans),
       csmBiases,
       tsrOn, jitterPx, currToPrevScratch, tsFrame,
-      frameCounter, doReadback, presentToBackbuffer, onHybridDepthPrepass, onHybridOpaqueShade, onTransparentOverlay, onGammaOverlay,
+      frameCounter, doReadback, presentToBackbuffer, hasDynamicMoving, onAdditionalShadowRaster, onHybridDepthPrepass, onHybridOpaqueShade, onTransparentOverlay, onGammaOverlay,
       boundHiZView: boundHiZView || dummyHiZView, cullBindGroup, phase2BindGroup,
       csmMats: null, csmActiveMask: 7, csmHalfExtents: csm.lastHalfExtents, csmMinMipView: null, ssShadowView: null, didFeedbackCopy: false,
       uploadResolveUniforms: (csmMats) => writeVmResolveUniforms({
@@ -268,6 +270,7 @@ export async function createWebGpuVirtualMeshRenderer({
         bentNormalStrength: gtaoPass.getEffectiveBentNormalStrength(),
         specularAaStrength: giAaBridge.state.specAaEnabled ? giAaBridge.state.specAaStr : 0.0, specularAaMaxVar: giAaBridge.state.specAaMaxVar,
         giVolumeSkyVis: giAaBridge.state.skyVis, giVolumeIblInt: giAaBridge.state.iblInt, giVolumeIblRoughBias: giAaBridge.state.iblRoughBias, giVolumeActive: giAaBridge.state.active,
+        addShadowVPs: additionalShadowPass.vpFloat32, addShadowParams: additionalShadowPass.paramsFloat32,
       }),
       impostorParams: { vp16: effVp, camPos3, camRight3: camRightScratch, sunDir3: curSunDir, sunColor3: sunColor, sunIntensity: curSunInt, fogDensity: curFog, impostorDist: curImpDist, viewMode: curViewMode, swDepthBuf: swRaster.getSwDepthBuffer(), width: rtW },
       onFinalHdr: (finalHdrView, finalHdrTex, e2) => {
@@ -358,7 +361,7 @@ export async function createWebGpuVirtualMeshRenderer({
   }
 
   const getInstanceTransform = (id) => dynamicPool.getAnyInstanceTransform(id, explicitInstCount);
-  const updateAnyInstanceTransform = (id, patch) => (!disposed && !deviceLost ? dynamicPool.updateAnyInstanceTransform(device, instanceGpu, id, patch, explicitInstCount) : false);
+  const updateAnyInstanceTransform = (id, patch) => (!disposed && !deviceLost ? (additionalShadowPass.markDynamicDirty(), dynamicPool.updateAnyInstanceTransform(device, instanceGpu, id, patch, explicitInstCount)) : false);
   const updateMaterial = (id, patch) => (!disposed && !deviceLost && materialRegistry.updateMaterial(id, patch) ? (device.queue.writeBuffer(materialGpu, 0, materialRegistry.packFloat32()), true) : false);
   const resetMaterial = (id) => (!disposed && !deviceLost && materialRegistry.resetMaterial(id) ? (device.queue.writeBuffer(materialGpu, 0, materialRegistry.packFloat32()), true) : false);
 
@@ -408,7 +411,7 @@ export async function createWebGpuVirtualMeshRenderer({
   const getStats = () => buildVmRendererStats({
     ...rb, avgInstLod0Tris, pbrTexArrays, gtaoPass, specularAaEnabled: giAaBridge.state.specAaEnabled, useAlphaTestVis, skinning, tileLightCuller, waterPass,
     supportsSubgroups, autoDrsEnabled, budgetGovernor, dynamicPool, pagedMeta, chunkData, totalPairs,
-    hiZEnabled, hiZ, csmEnabled, csm, impostorPass, csmMinMipPass, ssShadowPass, curPcssSoftness, curShadowFilter,
+    hiZEnabled, hiZ, csmEnabled, csm, additionalShadowPass, impostorPass, csmMinMipPass, ssShadowPass, curPcssSoftness, curShadowFilter,
     sourceSceneLod0Tris, curErrorPx, inFlightFrames, maxInFlight, completedGpuFrames, generatedGpuFrames,
     curTsrMode, curFrameGen, rtPool, lastGpuLatencyMs, backpressureSkips, tsProf, pagePool, deviceLost,
   });
@@ -418,7 +421,7 @@ export async function createWebGpuVirtualMeshRenderer({
     disposed = true;
     giAaBridge.dispose();
     renderGraph.dispose();
-    hiZ?.dispose(); csm?.dispose(); csmMinMipPass?.dispose(); ssShadowPass?.dispose(); skinning?.dispose(); tileLightCuller?.dispose(); gtaoPass?.dispose(); waterPass?.dispose(); picker?.dispose(); pagePool?.dispose(); pbrTexArrays?.dispose(); tsProf?.dispose(); hdrGammaBlit?.dispose(); chunkCull?.dispose(); clusterBvh?.dispose(); swRaster?.dispose(); impostorPass?.dispose(); tileResolve?.dispose(); tsrPass?.dispose(); frameGenPass?.dispose(); rtPool?.dispose();
+    hiZ?.dispose(); csm?.dispose(); additionalShadowPass?.dispose(); csmMinMipPass?.dispose(); ssShadowPass?.dispose(); skinning?.dispose(); tileLightCuller?.dispose(); gtaoPass?.dispose(); waterPass?.dispose(); picker?.dispose(); pagePool?.dispose(); pbrTexArrays?.dispose(); tsProf?.dispose(); hdrGammaBlit?.dispose(); chunkCull?.dispose(); clusterBvh?.dispose(); swRaster?.dispose(); impostorPass?.dispose(); tileResolve?.dispose(); tsrPass?.dispose(); frameGenPass?.dispose(); rtPool?.dispose();
     dummyHiZTex?.destroy();
     [meshMetaGpu, clusterMetaGpu, materialGpu, instanceGpu, taskTilesGpu, tileDispatchGpu, visibleDrawsGpu, occludedCandGpu, indirectArgsBGpu, readbackGpu, cullUniformGpu, camUniformAGpu, camUniformBGpu, resolveUniformGpu].forEach((b) => b?.destroy());
     device?.destroy?.();

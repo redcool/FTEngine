@@ -1,4 +1,4 @@
-// index.js — FTEngine L0 foundation/pbr-core 单一真源材质描述符与 WGSL/GLSL 双端 BRDF 生成器统一导出。
+// index.js — FTEngine L0 foundation/pbr-core 单一真源材质描述符、BoxLight 统一衰减与 WGSL/GLSL 双端 BRDF 生成器统一导出。
 
 export {
   FT_PBR_SHADING_MODES,
@@ -16,3 +16,24 @@ export {
   buildFtPbrCoreGlsl300,
   evalFtPbrDirectCpu,
 } from './FtPbrCoreMath.js';
+
+export {
+  FT_LIGHT_TYPES,
+  FT_LOCAL_SHADOW_MODES,
+  DEFAULT_BOX_LIGHT_FALLOFF,
+  DEFAULT_SPOT_OUTER_ANGLE_DEG,
+  DEFAULT_SPOT_INNER_ANGLE_DEG,
+  POINT_LIGHT_OUTER_COS_SENTINEL,
+  spotConeAnglesDegToCos,
+  boxLinearSpotAnglesDegToCos,
+  resolveLightSpotCosines,
+  evalLisyarusFalloffCpu,
+  evalLisyarusDistanceAttenCpu,
+  evalBoxSpotAngleAttenCpu,
+  evalUnifiedLocalLightAttenCpu,
+  evalUnifiedLightSampleCpu,
+  buildFtUnifiedLightWgsl,
+  buildFtUnifiedLightGlsl300,
+  WGSL_FT_UNIFIED_LIGHT_SNIPPET,
+  GLSL300_FT_UNIFIED_LIGHT_SNIPPET,
+} from './FtUnifiedLightMath.js';

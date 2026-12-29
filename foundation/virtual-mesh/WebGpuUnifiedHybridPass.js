@@ -1,168 +1,21 @@
-// WebGpuUnifiedHybridPass.js — 四轨统一 WebGPU 混合渲染 Pass（FT-Instance GPU-Driven + FT-StaticBatch 跨材质 1-DC + FT-SingleObject，L0 foundation/virtual-mesh · <=420L）。
-// 严格落实「单一数据流多轨合靶」架构：
-//   1. Depth Prepass 写入与 FT-VM 完全一致的 32-bit Reversed-Z 深度缓冲 → 自动参与 GTAO 接触阴影、屏幕阴影图与水体深度混合；
-//   2. Opaque Shade Pass 与 FT-VM 共享同一 Linear HDR 目标、同一 ssShadowView 屏幕阴影图、同一 Single-Source FT_PBR 核心方程（来自 foundation/pbr-core/FtPbrCoreMath.js）！
+// WebGpuUnifiedHybridPass.js — 四轨统一 WebGPU 混合渲染 Pass（FT-Instance GPU-Driven + FT-StaticBatch 跨材质 1-DC + FT-SingleObject，L0 · <=340L）。
+// 严格落实「单一数据流多轨合靶」架构与决策 #140B/#145 零 BindGroup 抖动 + 四轨同源 BoxLight 受光投影：
+//   1. Depth Prepass 写入与 FT-VM 完全一致的 32-bit Reversed-Z 深度缓冲（独立缓存 depthSlotBgs，稳态 0 createBindGroup/帧）；
+//   2. encodeAdditionalShadowCasters 向主光复借 csmTex Layer 3..10 投射实时聚光/双聚光阴影（惰性缓存 localShadowBgs，稳态 0 分配）；
+//   3. Opaque Shade Pass 与 FT-VM 共享同一 Linear HDR、屏幕阴影图、8×8 Tile BoxLight 与 11 层局部光实时阴影（独立缓存 shadeSlotBgs）！
 
-import { buildFtPbrCoreWgsl } from '../pbr-core/FtPbrCoreMath.js';
+import { MAX_ADDITIONAL_SHADOW_SLICES } from './WebGpuAdditionalLightShadowPass.js';
+import {
+  WGSL_UNIFIED_HYBRID_SHADER,
+  WGSL_UNIFIED_HYBRID_LOCAL_SHADOW_SHADER,
+} from './WebGpuUnifiedHybridShaders.js';
 
-const PBR_CORE_WGSL = buildFtPbrCoreWgsl();
+export { WGSL_UNIFIED_HYBRID_SHADER, WGSL_UNIFIED_HYBRID_LOCAL_SHADOW_SHADER };
 
-export const WGSL_UNIFIED_HYBRID_SHADER = /* wgsl */ `
-struct HybridUniforms {
-  viewProj : mat4x4<f32>,
-  camPosAndFog : vec4<f32>,         // xyz = camPos, w = fogDensity
-  sunDirAndInt : vec4<f32>,         // xyz = sunDir, w = sunIntensity
-  sunColorAndTime : vec4<f32>,      // rgb = sunColor, w = timeSec
-  screenAndFlags : vec4<f32>,       // x = width, y = height, z = ssShadowOn, w = mode (0=inst, 1=static, 2=single)
-  tierAndStride : vec4<u32>,        // x = tierIdx, y = maxPerTier, z = viewMode, w = 0
-};
-struct GpuInstanceItem {
-  posAndRadius : vec4<f32>,
-  yawAndScale : vec4<f32>,
-  colorAndMat : vec4<f32>,
-  lodAndFlags : vec4<f32>,
-};
-struct HybridVsOut {
-  @builtin(position) clipPos : vec4<f32>,
-  @location(0) worldPos : vec3<f32>,
-  @location(1) worldNorm : vec3<f32>,
-  @location(2) baseColor : vec3<f32>,
-  @location(3) matParams : vec4<f32>, // x = roughness, y = metallic, z = matId, w = trackId (1=inst,2=static,3=single)
-};
-
-@group(0) @binding(0) var<uniform> uHyb : HybridUniforms;
-@group(0) @binding(1) var<storage, read> instances : array<GpuInstanceItem>;
-@group(0) @binding(2) var<storage, read> visibleIds : array<u32>;
-@group(0) @binding(3) var ssShadowTex : texture_2d<f32>;
-@group(0) @binding(4) var ssAoTex : texture_2d<f32>;
-@group(0) @binding(5) var mergedDepthTex : texture_2d<f32>;
-
-${PBR_CORE_WGSL}
-
-fn resolveMaterialStyle(matId : u32, tint : vec3<f32>) -> vec3<f32> {
-  let id = matId % 6u;
-  if (id == 0u) { return tint * vec3<f32>(0.92, 0.88, 0.82); } // 金属钢甲
-  if (id == 1u) { return tint * vec3<f32>(0.76, 0.52, 0.34); } // 荒漠原木/陶土
-  if (id == 2u) { return tint * vec3<f32>(0.68, 0.44, 0.32); } // 峡谷红砂岩
-  if (id == 3u) { return tint * vec3<f32>(0.96, 0.50, 0.16); } // 工程涂装
-  if (id == 4u) { return tint * vec3<f32>(0.95, 0.78, 0.36); } // 抛光金铜
-  return tint * vec3<f32>(0.36, 0.86, 0.96);                   // 能源晶体
-}
-
-fn resolveRoughMetal(matId : u32) -> vec2<f32> {
-  let id = matId % 6u;
-  if (id == 0u) { return vec2<f32>(0.26, 0.92); }
-  if (id == 1u) { return vec2<f32>(0.66, 0.04); }
-  if (id == 2u) { return vec2<f32>(0.84, 0.02); }
-  if (id == 3u) { return vec2<f32>(0.24, 0.08); }
-  if (id == 4u) { return vec2<f32>(0.22, 0.94); }
-  return vec2<f32>(0.18, 0.35);
-}
-
-@vertex
-fn vsInstanced(
-  @location(0) pos : vec3<f32>,
-  @location(1) norm : vec3<f32>,
-  @builtin(instance_index) iid : u32
-) -> HybridVsOut {
-  var o : HybridVsOut;
-  let slot = uHyb.tierAndStride.x * uHyb.tierAndStride.y + iid;
-  let instIdx = select(0u, visibleIds[slot], slot < arrayLength(&visibleIds));
-  let inst = instances[min(instIdx, max(1u, arrayLength(&instances)) - 1u)];
-  let cy = cos(inst.yawAndScale.x);
-  let sy = sin(inst.yawAndScale.x);
-  let sp = pos * inst.yawAndScale.yzw;
-  let rp = vec3<f32>(sp.x * cy - sp.z * sy, sp.y, sp.x * sy + sp.z * cy);
-  let wp = inst.posAndRadius.xyz + rp;
-  let wn = normalize(vec3<f32>(norm.x * cy - norm.z * sy, norm.y, norm.x * sy + norm.z * cy));
-  var clip = uHyb.viewProj * vec4<f32>(wp, 1.0);
-  clip.z = (clip.w - clip.z) * 0.5;
-  o.clipPos = clip;
-  o.worldPos = wp;
-  o.worldNorm = wn;
-  let matId = u32(max(0.0, inst.colorAndMat.w));
-  o.baseColor = resolveMaterialStyle(matId, inst.colorAndMat.rgb);
-  let rm = resolveRoughMetal(matId);
-  o.matParams = vec4<f32>(rm.x, rm.y, f32(matId), 1.0);
-  return o;
-}
-
-@vertex
-fn vsStaticOrSingle(
-  @location(0) pos : vec3<f32>,
-  @location(1) norm : vec3<f32>,
-  @location(2) matIdF : f32
-) -> HybridVsOut {
-  var o : HybridVsOut;
-  let wp = pos;
-  var clip = uHyb.viewProj * vec4<f32>(wp, 1.0);
-  clip.z = (clip.w - clip.z) * 0.5;
-  o.clipPos = clip;
-  o.worldPos = wp;
-  o.worldNorm = normalize(norm);
-  let matId = u32(max(0.0, matIdF));
-  o.baseColor = resolveMaterialStyle(matId, vec3<f32>(1.0));
-  let rm = resolveRoughMetal(matId);
-  o.matParams = vec4<f32>(rm.x, rm.y, f32(matId), select(2.0, 3.0, uHyb.screenAndFlags.w > 1.5));
-  return o;
-}
-
-@fragment
-fn fsDepthOnly() {}
-
-@fragment
-fn fsShade(in : HybridVsOut) -> @location(0) vec4<f32> {
-  // 严格在 Uniform 控制流顶部求屏幕导数与合流深度比较（包含 FT-VM SW 软光栅深度，杜绝前后穿透！）
-  let n = normalize(in.worldNorm);
-  let dndx = dpdx(n);
-  let dndy = dpdy(n);
-  let px = vec2<i32>(clamp(i32(in.clipPos.x), 0, max(0, i32(uHyb.screenAndFlags.x) - 1)), clamp(i32(in.clipPos.y), 0, max(0, i32(uHyb.screenAndFlags.y) - 1)));
-  let mDim = textureDimensions(mergedDepthTex);
-  if (mDim.x > 1u && mDim.y > 1u) {
-    let mergedD = textureLoad(mergedDepthTex, min(px, vec2<i32>(i32(mDim.x) - 1, i32(mDim.y) - 1)), 0).r;
-    if (in.clipPos.z + 0.00004 < mergedD) { discard; }
-  }
-  let trackId = u32(in.matParams.w + 0.5);
-  let vm = uHyb.tierAndStride.z;
-  if (vm == 6u) {
-    if (trackId == 1u) { return vec4<f32>(0.18, 0.92, 0.42, 1.0); } // FT-Instance = 翠绿
-    if (trackId == 2u) { return vec4<f32>(0.98, 0.68, 0.14, 1.0); } // FT-StaticBatch = 琥珀橙
-    return vec4<f32>(0.96, 0.24, 0.62, 1.0);                         // FT-SingleObject = 玫红
-  }
-  let v = normalize(uHyb.camPosAndFog.xyz - in.worldPos);
-  let l = normalize(uHyb.sunDirAndInt.xyz);
-  let rough = ftPbrSpecularAaRoughness(in.matParams.x, dot(dndx, dndx) + dot(dndy, dndy));
-  let metal = in.matParams.y;
-  let linAlb = in.baseColor * in.baseColor;
-  let shadow = select(1.0, textureLoad(ssShadowTex, px, 0).r, uHyb.screenAndFlags.z > 0.5);
-  let aoDim = textureDimensions(ssAoTex);
-  let aoPx = vec2<i32>(clamp(px.x * i32(aoDim.x) / max(1, i32(uHyb.screenAndFlags.x)), 0, max(0, i32(aoDim.x) - 1)), clamp(px.y * i32(aoDim.y) / max(1, i32(uHyb.screenAndFlags.y)), 0, max(0, i32(aoDim.y) - 1)));
-  let aoSample = textureLoad(ssAoTex, aoPx, 0);
-  let ao = clamp(aoSample.a, 0.25, 1.0);
-  let rawBn = aoSample.rgb * 2.0 - vec3<f32>(1.0);
-  let bnLenSq = dot(rawBn, rawBn);
-  let shDir = select(n, normalize(mix(n, rawBn * inverseSqrt(max(bnLenSq, 1e-4)), f32(uHyb.tierAndStride.w == 0u))), bnLenSq >= 0.05);
-  let direct = ftPbrEvalDirect(n, v, l, linAlb, rough, metal, 0u, 0.0) * (uHyb.sunColorAndTime.rgb * uHyb.sunDirAndInt.w);
-  let hemiSky = mix(vec3<f32>(0.24, 0.19, 0.15), vec3<f32>(0.42, 0.56, 0.78), shDir.y * 0.5 + 0.5);
-  let amb = linAlb * (1.0 - metal * 0.65) * hemiSky * 0.42 * ao + mix(vec3<f32>(0.04), linAlb, metal) * hemiSky * (1.0 - rough * 0.65) * 0.28 * ao;
-  var col = direct * shadow + amb;
-  if (u32(in.matParams.z + 0.5) == 11u) {
-    let fire = 0.85 + 0.15 * sin(uHyb.sunColorAndTime.w * 4.2 + in.worldPos.y * 1.3);
-    col = col + vec3<f32>(3.6, 0.72, 0.14) * fire;
-  } else if (u32(in.matParams.z + 0.5) % 6u == 5u) {
-    let pulse = 0.75 + 0.25 * sin(uHyb.sunColorAndTime.w * 3.0 + in.worldPos.y * 0.5);
-    col = col + vec3<f32>(0.18, 0.82, 1.0) * 1.15 * pulse;
-  }
-  let dist = length(uHyb.camPosAndFog.xyz - in.worldPos);
-  let fogF = 1.0 - exp(-dist * uHyb.camPosAndFog.w);
-  col = mix(col, vec3<f32>(0.46, 0.36, 0.28), clamp(fogF, 0.0, 0.85));
-  return vec4<f32>(col, 1.0);
-}
-`;
-
-/** 创建四轨统一 WebGPU 混合渲染子管线（与 FT-VM 共享同一 Reversed-Z 深度、同一屏幕阴影图与同一 Linear HDR）。 */
-export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float', instanceCuller = null }) {
+/** 创建四轨统一 WebGPU 混合渲染子管线（与 FT-VM 共享同一 Reversed-Z 深度、屏幕阴影、8×8 Tile BoxLight 与 11 层局部阴影）。 */
+export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float', instanceCuller = null } = {}) {
   const mod = device.createShaderModule({ code: WGSL_UNIFIED_HYBRID_SHADER });
+  const localShadowMod = device.createShaderModule({ code: WGSL_UNIFIED_HYBRID_LOCAL_SHADOW_SHADER });
   const instVbl = [{ arrayStride: 24, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }] }];
   const staticVbl = [{ arrayStride: 28, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32' }] }];
 
@@ -174,14 +27,28 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
       { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
       { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
       { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
+      { binding: 6, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
+      { binding: 7, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'uint' } },
+      { binding: 8, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth', viewDimension: '2d-array' } },
+      { binding: 9, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'comparison' } },
     ],
   });
   const pipeLayout = device.createPipelineLayout({ bindGroupLayouts: [bgl] });
+
+  const lsBgl = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: 'uniform' } },
+      { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+      { binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+    ],
+  });
+  const lsPipeLayout = device.createPipelineLayout({ bindGroupLayouts: [lsBgl] });
 
   const makePipes = (entry, buffers) => ({
     depth: device.createRenderPipeline({
       layout: pipeLayout,
       vertex: { module: mod, entryPoint: entry, buffers },
+      fragment: { module: mod, entryPoint: 'fsDepthOnly', targets: [] },
       primitive: { topology: 'triangle-list', cullMode: 'back' },
       depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
     }),
@@ -195,6 +62,16 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
   });
   const instPipes = makePipes('vsInstanced', instVbl);
   const staticPipes = makePipes('vsStaticOrSingle', staticVbl);
+  const instLocalShadowPipe = device.createRenderPipeline({
+    layout: lsPipeLayout, vertex: { module: localShadowMod, entryPoint: 'vsInstLocalShadow', buffers: instVbl },
+    primitive: { topology: 'triangle-list', cullMode: 'back' },
+    depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 2, depthBiasSlopeScale: 2.0 },
+  });
+  const batchLocalShadowPipe = device.createRenderPipeline({
+    layout: lsPipeLayout, vertex: { module: localShadowMod, entryPoint: 'vsBatchLocalShadow', buffers: staticVbl },
+    primitive: { topology: 'triangle-list', cullMode: 'back' },
+    depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 2, depthBiasSlopeScale: 2.0 },
+  });
 
   const dummyStorage = device.createBuffer({ size: 64, usage: GPUBufferUsage.STORAGE });
   const dummyWhiteTex = device.createTexture({ size: [1, 1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
@@ -203,15 +80,33 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
   const dummyDepthTex = device.createTexture({ size: [1, 1, 1], format: 'r32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   device.queue.writeTexture({ texture: dummyDepthTex }, new Float32Array([0.0]), { bytesPerRow: 4 }, [1, 1, 1]);
   const dummyDepthView = dummyDepthTex.createView();
-  // 5 槽 Uniform（0..2 = Instance LOD0..2, 3 = StaticBatch, 4 = SingleObject）避免同帧 writeBuffer 互相覆盖
-  const uniformSlots = Array.from({ length: 5 }, () => device.createBuffer({ size: 144, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
-  const uBuf = new ArrayBuffer(144), uF32 = new Float32Array(uBuf), uU32 = new Uint32Array(uBuf);
+  const dummyLightsTex = device.createTexture({ size: [4, 1, 1], format: 'rgba32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  const dummyLightsView = dummyLightsTex.createView();
+  const dummyTileTex = device.createTexture({ size: [4, 1, 1], format: 'rgba32uint', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  const dummyTileView = dummyTileTex.createView();
+  const dummyCsmTex = device.createTexture({ size: [1, 1, 11], format: 'depth32float', usage: GPUTextureUsage.TEXTURE_BINDING | (GPUTextureUsage.RENDER_ATTACHMENT || 0) });
+  const dummyCsmView = dummyCsmTex.createView({ dimension: '2d-array', baseArrayLayer: 0, arrayLayerCount: 11 });
+  const dummyCmpSampler = typeof device.createSampler === 'function'
+    ? device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' })
+    : { isFallbackCmpSampler: true };
 
-  const instLodMeshes = [];   // [{ vb, ib, indexCount }]
-  const staticChunks = new Map(); // chunkKey -> { vb, ib, indexCount, activeIndexCount }
-  let singleMesh = null;      // { vb, ib, indexCount, capacityVerts }
+  // 5 槽 Uniform（0..2 = Instance LOD0..2, 3 = StaticBatch, 4 = SingleObject；144B header + 640B addShadow = 784B）
+  const UNI_BYTES = 784;
+  const uniformSlots = Array.from({ length: 5 }, () => device.createBuffer({ size: UNI_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
+  const uBuf = new ArrayBuffer(UNI_BYTES), uF32 = new Float32Array(uBuf), uU32 = new Uint32Array(uBuf);
+
+  // 惰性按需分配局部光阴影投射 Uniform/BindGroup（8 层 × 2 tier = 16 槽，首帧未投局部影时 0 createBindGroup，投射后永久复用！）
+  const lsUniCpu = new ArrayBuffer(80), lsF32 = new Float32Array(lsUniCpu), lsU32 = new Uint32Array(lsUniCpu);
+  const lsUniforms = [];
+  const lsBindGroups = [];
+
+  const instLodMeshes = [];
+  const staticChunks = new Map();
+  let singleMesh = null;
   let enableInstance = true, enableStatic = true, enableSingle = true;
-  let lastShadowView = null, lastAoView = null, lastMergedDepthView = null, depthSlotBgs = [], shadeSlotBgs = [];
+  let lastShadowView = null, lastAoView = null, lastMergedDepthView = null;
+  let lastLightsView = null, lastTileView = null, lastCsmView = null, lastCmpSampler = null;
+  let depthSlotBgs = [], shadeSlotBgs = [];
   let disposed = false;
 
   const makeGpuBuf = (typed, usage) => {
@@ -277,7 +172,7 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
     }
   }
 
-  function makeBindGroupSet(sv, av, mdv) {
+  function makeBindGroupSet(sv, av, mdv, lv, tv, cv, cs) {
     const instBuf = instanceCuller?.instanceGpu || dummyStorage;
     const visBuf = instanceCuller?.visibleIdsGpu || dummyStorage;
     return uniformSlots.map((ub) => device.createBindGroup({
@@ -289,23 +184,55 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
         { binding: 3, resource: sv },
         { binding: 4, resource: av },
         { binding: 5, resource: mdv },
+        { binding: 6, resource: lv },
+        { binding: 7, resource: tv },
+        { binding: 8, resource: cv },
+        { binding: 9, resource: cs },
       ],
     }));
   }
 
   function ensureDepthBindGroups() {
-    if (depthSlotBgs.length !== 5) depthSlotBgs = makeBindGroupSet(dummyWhiteView, dummyWhiteView, dummyDepthView);
+    if (depthSlotBgs.length === 5) return depthSlotBgs;
+    depthSlotBgs = makeBindGroupSet(dummyWhiteView, dummyWhiteView, dummyDepthView, dummyLightsView, dummyTileView, dummyCsmView, dummyCmpSampler);
     return depthSlotBgs;
   }
 
-  function ensureShadeBindGroups(ssShadowView, ssAoView, mergedDepthView) {
+  function ensureShadeBindGroups(ssShadowView, ssAoView, mergedDepthView, lightsView, tileView, csmView, cmpSamp) {
     const sv = ssShadowView || dummyWhiteView;
     const av = ssAoView || dummyWhiteView;
     const mdv = mergedDepthView || dummyDepthView;
-    if (lastShadowView === sv && lastAoView === av && lastMergedDepthView === mdv && shadeSlotBgs.length === 5) return shadeSlotBgs;
+    const lv = lightsView || dummyLightsView;
+    const tv = tileView || dummyTileView;
+    const cv = csmView || dummyCsmView;
+    const cs = cmpSamp || dummyCmpSampler;
+    if (lastShadowView === sv && lastAoView === av && lastMergedDepthView === mdv
+        && lastLightsView === lv && lastTileView === tv && lastCsmView === cv && lastCmpSampler === cs
+        && shadeSlotBgs.length === 5) {
+      return shadeSlotBgs;
+    }
     lastShadowView = sv; lastAoView = av; lastMergedDepthView = mdv;
-    shadeSlotBgs = makeBindGroupSet(sv, av, mdv);
+    lastLightsView = lv; lastTileView = tv; lastCsmView = cv; lastCmpSampler = cs;
+    shadeSlotBgs = makeBindGroupSet(sv, av, mdv, lv, tv, cv, cs);
     return shadeSlotBgs;
+  }
+
+  function ensureLocalShadowSlot(keyIdx) {
+    if (!lsBindGroups[keyIdx]) {
+      const ub = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      const instBuf = instanceCuller?.instanceGpu || dummyStorage;
+      const visBuf = instanceCuller?.visibleIdsGpu || dummyStorage;
+      lsUniforms[keyIdx] = ub;
+      lsBindGroups[keyIdx] = device.createBindGroup({
+        layout: lsBgl,
+        entries: [
+          { binding: 0, resource: { buffer: ub } },
+          { binding: 1, resource: { buffer: instBuf } },
+          { binding: 2, resource: { buffer: visBuf } },
+        ],
+      });
+    }
+    return { ub: lsUniforms[keyIdx], bg: lsBindGroups[keyIdx] };
   }
 
   function writeSlotUniform(slotIdx, f, modeFlag, tierIdx = 0) {
@@ -315,6 +242,8 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
     uF32[24] = f.sunColor3?.[0] ?? 1.0; uF32[25] = f.sunColor3?.[1] ?? 0.93; uF32[26] = f.sunColor3?.[2] ?? 0.80; uF32[27] = f.timeSec ?? 0;
     uF32[28] = f.width; uF32[29] = f.height; uF32[30] = f.ssShadowView ? 1.0 : 0.0; uF32[31] = modeFlag;
     uU32[32] = tierIdx; uU32[33] = instanceCuller?.maxPerTier || 1; uU32[34] = f.viewMode || 0; uU32[35] = 0;
+    if (f.addShadowVPs && f.addShadowVPs.length >= 128) uF32.set(f.addShadowVPs.subarray(0, 128), 36); else uF32.fill(0, 36, 164);
+    if (f.addShadowParams && f.addShadowParams.length >= 32) uF32.set(f.addShadowParams.subarray(0, 32), 164); else uF32.fill(0, 164, 196);
     device.queue.writeBuffer(uniformSlots[slotIdx], 0, uBuf);
   }
 
@@ -336,19 +265,15 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
       pass.setBindGroup(0, bgs[3]);
       for (const ch of staticChunks.values()) {
         if (ch.activeIndexCount <= 0) continue;
-        pass.setVertexBuffer(0, ch.vb);
-        pass.setIndexBuffer(ch.ib, 'uint32');
-        pass.drawIndexed(ch.activeIndexCount);
-        drawCalls += 1;
+        pass.setVertexBuffer(0, ch.vb); pass.setIndexBuffer(ch.ib, 'uint32');
+        pass.drawIndexed(ch.activeIndexCount); drawCalls += 1;
       }
     }
     if (enableSingle && singleMesh && singleMesh.indexCount > 0) {
       pass.setPipeline(isDepthOnly ? staticPipes.depth : staticPipes.shade);
       pass.setBindGroup(0, bgs[4]);
-      pass.setVertexBuffer(0, singleMesh.vb);
-      pass.setIndexBuffer(singleMesh.ib, 'uint32');
-      pass.drawIndexed(singleMesh.indexCount);
-      drawCalls += 1;
+      pass.setVertexBuffer(0, singleMesh.vb); pass.setIndexBuffer(singleMesh.ib, 'uint32');
+      pass.drawIndexed(singleMesh.indexCount); drawCalls += 1;
     }
     return drawCalls;
   }
@@ -368,9 +293,47 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
     return dc;
   }
 
+  function encodeAdditionalShadowCasters(depthPass, sliceInfo) {
+    if (disposed || !depthPass || !sliceInfo) return 0;
+    const s = Math.max(0, Math.min(MAX_ADDITIONAL_SHADOW_SLICES - 1, sliceInfo.sliceIndex | 0));
+    let dc = 0;
+    if (enableInstance && instanceCuller && instLodMeshes.length > 0) {
+      depthPass.setPipeline(instLocalShadowPipe);
+      const tiers = Math.min(2, instLodMeshes.length);
+      for (let t = 0; t < tiers; t += 1) {
+        const slot = ensureLocalShadowSlot(s * 3 + t);
+        lsF32.set(sliceInfo.vp16, 0);
+        lsU32[16] = t; lsU32[17] = instanceCuller.maxPerTier || 1; lsU32[18] = 0; lsU32[19] = 0;
+        device.queue.writeBuffer(slot.ub, 0, lsUniCpu);
+        depthPass.setBindGroup(0, slot.bg);
+        depthPass.setVertexBuffer(0, instLodMeshes[t].vb);
+        depthPass.setIndexBuffer(instLodMeshes[t].ib, 'uint32');
+        depthPass.drawIndexedIndirect(instanceCuller.indirectArgsGpu, instanceCuller.getIndirectOffsetBytes(t));
+        dc += 1;
+      }
+    }
+    const batchSlot = ensureLocalShadowSlot(s * 3 + 2);
+    lsF32.set(sliceInfo.vp16, 0); lsU32[16] = 0; lsU32[17] = 1; lsU32[18] = 0; lsU32[19] = 0;
+    device.queue.writeBuffer(batchSlot.ub, 0, lsUniCpu);
+    if (enableStatic && staticChunks.size > 0) {
+      depthPass.setPipeline(batchLocalShadowPipe);
+      depthPass.setBindGroup(0, batchSlot.bg);
+      for (const ch of staticChunks.values()) {
+        if (ch.activeIndexCount > 0) { depthPass.setVertexBuffer(0, ch.vb); depthPass.setIndexBuffer(ch.ib, 'uint32'); depthPass.drawIndexed(ch.activeIndexCount); dc += 1; }
+      }
+    }
+    if (enableSingle && singleMesh && singleMesh.indexCount > 0) {
+      depthPass.setPipeline(batchLocalShadowPipe);
+      depthPass.setBindGroup(0, batchSlot.bg);
+      depthPass.setVertexBuffer(0, singleMesh.vb); depthPass.setIndexBuffer(singleMesh.ib, 'uint32');
+      depthPass.drawIndexed(singleMesh.indexCount); dc += 1;
+    }
+    return dc;
+  }
+
   function encodeOpaqueShade(encoder, f) {
     if (disposed || !f.hdrView || !f.depthView) return 0;
-    const bgs = ensureShadeBindGroups(f.ssShadowView, f.ssAoContactView, f.mergedDepthView);
+    const bgs = ensureShadeBindGroups(f.ssShadowView, f.ssAoContactView, f.mergedDepthView, f.lightsTexView, f.tileLightView, f.csmArrayView, f.shadowCmpSampler);
     for (let t = 0; t < 3; t += 1) writeSlotUniform(t, f, 0.0, t);
     writeSlotUniform(3, f, 1.0, 0);
     writeSlotUniform(4, f, 2.0, 0);
@@ -391,12 +354,13 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
     staticChunks.clear();
     singleMesh?.vb?.destroy(); singleMesh?.ib?.destroy();
     uniformSlots.forEach((b) => b.destroy());
-    dummyStorage.destroy(); dummyWhiteTex.destroy(); dummyDepthTex.destroy();
+    lsUniforms.forEach((b) => b?.destroy());
+    [dummyStorage, dummyWhiteTex, dummyDepthTex, dummyLightsTex, dummyTileTex, dummyCsmTex].forEach((r) => r.destroy());
   }
 
   return {
     setInstanceLodMeshes, uploadStaticChunk, updateStaticChunkIndices, uploadSingleObjectsInterleaved,
-    encodeDepthPrepass, encodeOpaqueShade, dispose,
+    encodeDepthPrepass, encodeAdditionalShadowCasters, encodeOpaqueShade, dispose,
     setTracksEnabled({ instance, staticBatch, singleObject } = {}) {
       if (instance !== undefined) enableInstance = Boolean(instance);
       if (staticBatch !== undefined) enableStatic = Boolean(staticBatch);

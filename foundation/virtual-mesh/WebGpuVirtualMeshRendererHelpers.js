@@ -31,7 +31,7 @@ export function createVmGpuBuffers({
     cullUniformGpu: device.createBuffer({ size: 304, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
     camUniformAGpu: device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
     camUniformBGpu: device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
-    resolveUniformGpu: device.createBuffer({ size: 720, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
+    resolveUniformGpu: device.createBuffer({ size: 1360, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
   };
 }
 
@@ -203,6 +203,7 @@ export function writeVmResolveUniforms({
   ssShadowEnabled, curPcssSoftness, curPcssMaxPen, camFwdScratch, orthoFlag,
   bentNormalStrength = 1.0, specularAaStrength = 1.0, specularAaMaxVar = 0.18,
   giVolumeSkyVis = 1.0, giVolumeIblInt = 1.0, giVolumeIblRoughBias = 0.0, giVolumeActive = false,
+  addShadowVPs = null, addShadowParams = null,
 }) {
   const penScales = computeCsmPenumbraScales(csm.lastHalfExtents, csm.shadowMapSize, curPcssSoftness, csm.lastZSpans);
   const biases = computeAdaptiveCsmBiases(csm.lastHalfExtents, csm.shadowMapSize, csm.lastZSpans);
@@ -251,6 +252,8 @@ export function writeVmResolveUniforms({
   resolveF32[171] = giVolumeIblRoughBias;
   resolveF32[175] = specularAaMaxVar;
   resolveF32[179] = giVolumeActive ? 1.0 : 0.0;
+  if (addShadowVPs && addShadowVPs.length >= 128) resolveF32.set(addShadowVPs.subarray(0, 128), 180); else resolveF32.fill(0, 180, 308);
+  if (addShadowParams && addShadowParams.length >= 32) resolveF32.set(addShadowParams.subarray(0, 32), 308); else resolveF32.fill(0, 308, 340);
   device.queue.writeBuffer(resolveUniformGpu, 0, resolveBuf);
 }
 
@@ -339,6 +342,7 @@ export function buildVmRendererStats(s) {
     alphaTestEnabled: s.useAlphaTestVis,
     skinClipFrames: s.skinning.clipFrameCount,
     dynamicLightCount: s.tileLightCuller.activeLightCount,
+    additionalShadowStats: s.additionalShadowPass ? s.additionalShadowPass.getStats() : null,
     waterEnabled: s.waterPass.isEnabled,
     supportsSubgroups: s.supportsSubgroups,
     autoDrsEnabled: s.autoDrsEnabled,
