@@ -14,6 +14,7 @@ export const FT_ASYNC_STRATEGY_IDS = Object.freeze({
   VELOCITY_VM_PREFETCH: 'velocity_vm_prefetch',
   TIERED_LAZY: 'tiered_lazy',
   FIFO_BASELINE: 'fifo_baseline',
+  INDEXEDDB_PERSISTENT_CACHE: 'indexeddb_persistent_cache',
 });
 
 const clamp = (v, lo, hi) => (v < lo ? lo : (v > hi ? hi : v));
@@ -140,12 +141,25 @@ export const FifoBaselineStrategy = Object.freeze({
   },
 });
 
+/** 策略 6：IndexedDB 本地持久化热缓存策略（命中本地 512MB 有界 LRU 缓存时直接提权至毫秒级本地解压轨，跳过网络往返）。 */
+export const IndexedDbPersistentCacheStrategy = Object.freeze({
+  id: FT_ASYNC_STRATEGY_IDS.INDEXEDDB_PERSISTENT_CACHE,
+  label: 'IndexedDB 持久化热缓存优先',
+  score(task, cam) {
+    if (!task || task.bypassIndexedDb || task.preferPersistentCache === false) return 0;
+    const key = String(task.persistentKey || task.cacheKey || '');
+    const isWarmHit = Boolean(task.idbCached || task.persistentCacheHit || (key && typeof cam?.hasPersistentCacheKey === 'function' && cam.hasPersistentCacheKey(key)));
+    return isWarmHit ? 180.0 : 0;
+  },
+});
+
 export const BUILTIN_ASYNC_STRATEGIES = Object.freeze({
   [FT_ASYNC_STRATEGY_IDS.CAMERA_PROXIMITY]: CameraProximityStrategy,
   [FT_ASYNC_STRATEGY_IDS.FRUSTUM_CONE]: FrustumConeStrategy,
   [FT_ASYNC_STRATEGY_IDS.VELOCITY_VM_PREFETCH]: VelocityAndVmClusterPrefetchStrategy,
   [FT_ASYNC_STRATEGY_IDS.TIERED_LAZY]: TieredLazyStrategy,
   [FT_ASYNC_STRATEGY_IDS.FIFO_BASELINE]: FifoBaselineStrategy,
+  [FT_ASYNC_STRATEGY_IDS.INDEXEDDB_PERSISTENT_CACHE]: IndexedDbPersistentCacheStrategy,
 });
 
 /** 组合多个策略为加权策略链（自动区分加性策略与视锥乘性加权策略）。 */
@@ -183,13 +197,14 @@ export function createStrategyChain(entries = [], { name = 'custom_chain' } = {}
   });
 }
 
-/** 构造引擎默认推荐策略链：相机周围距离 + 视锥前方 2.5~3× 加权 + 速度/VM 簇预测 + 分层懒加载。 */
+/** 构造引擎默认推荐策略链：相机周围距离 + 视锥前方 2.5~3× 加权 + 速度/VM 簇预测 + 分层懒加载 + IndexedDB 持久化热缓存。 */
 export function createDefaultCameraStreamingStrategies() {
   return createStrategyChain([
     { strategy: CameraProximityStrategy, weight: 1.0 },
     { strategy: FrustumConeStrategy, weight: 1.0 },
     { strategy: VelocityAndVmClusterPrefetchStrategy, weight: 1.0 },
     { strategy: TieredLazyStrategy, weight: 1.0 },
+    { strategy: IndexedDbPersistentCacheStrategy, weight: 1.0 },
   ], { name: 'camera_frustum_velocity_vm_default' });
 }
 

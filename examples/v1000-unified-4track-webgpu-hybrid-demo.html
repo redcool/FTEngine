@@ -260,7 +260,8 @@
     import { createWebGpuSimpleBloomPass, createWebGpuSimpleDofPass } from '../foundation/post-process/index.js';
     import { createWebGpuAtmosphericSkyLutSystem, createWebGpuAtmosphereCompositePass, deriveSky1EnvironmentFromMainLight } from '../foundation/atmosphere/index.js';
     import { createFtShowcaseHost, FT_LOOP_MODES, FT_THERMAL_PACING_MODES } from './common/FtShowcaseHost.js';
-    import { injectFtEditorTheme, createFtThemeSelector, createFtContextMenu, buildStandardEntityMenuItems, mountFtEditorMenuWithPublishLauncher } from '../editor/index.js';
+    import { injectFtEditorTheme, createFtThemeSelector, createFtLoadingFlowOverlay, createFtContextMenu, buildStandardEntityMenuItems, mountFtEditorMenuWithPublishLauncher } from '../editor/index.js';
+    import { createFtLoadingFlowChannel, FT_LOADING_MODES, FT_LOADING_STAGES } from '../foundation/loading/index.js';
     import { createFtGizmoToolbarWidget } from '../editor/FtGizmoToolbarWidget.js';
     import { createFtConfigEditorPanel } from '../editor/FtConfigEditorPanel.js';
 
@@ -269,9 +270,20 @@
     v1000ThemeMount.style.cssText = 'position:fixed;top:10px;right:12px;z-index:10005;';
     document.body.appendChild(v1000ThemeMount);
     const v1000ThemeSel = createFtThemeSelector({ doc: document, win: window, container: v1000ThemeMount, compact: true });
+    const loadingChannel = createFtLoadingFlowChannel({ flowId: 'v1000_boot', mode: FT_LOADING_MODES.COLD_BOOT, initialMessage: 'Stage 0 · 正在初始化四轨统一 WebGPU 骨架…' });
+    const loadingOverlay = createFtLoadingFlowOverlay({
+      channel: loadingChannel, container: document.body, doc: document, windowObj: window,
+      onRecoveryAction: (act) => {
+        if (act === 'retry') location.reload();
+        else if (act === 'webgl2') location.href = './v0910-webgl2-cdlod-terrain-vdm-demo.html';
+      },
+    });
     const canvas = document.getElementById('c');
     const errBox = document.getElementById('err');
-    const showErr = (m) => { errBox.style.display = 'flex'; errBox.textContent = m; };
+    const showErr = (m) => {
+      loadingChannel.fail({ code: 'WEBGPU_INIT_FAIL', message: m, actions: ['retry', 'webgl2'] });
+      errBox.style.display = 'flex'; errBox.textContent = m;
+    };
 
     // ─── 1. 零依赖基础几何体生成器（供 VM 烘焙 / GPU Instance LOD / StaticBatch / SingleObject） ───
     function buildBoxMesh(w = 1, h = 1, d = 1, ox = 0, oy = 0, oz = 0) {
@@ -419,7 +431,9 @@
     }
 
     async function main() {
+      loadingChannel.setCapability({ backend: navigator.gpu ? 'webgpu' : 'webgl2', degraded: !navigator.gpu, reason: navigator.gpu ? '' : '未检测到 WebGPU 适配器' });
       if (!navigator.gpu) { showErr('当前浏览器不支持 WebGPU，请使用 Chrome/Edge 113+ 并启用硬件加速。'); return; }
+      loadingChannel.setStage(FT_LOADING_STAGES.PSO_WARMUP, { progress: 0.28, message: 'Stage 2 · 正在构建 FT-VM DAG 与四轨统一 WebGPU 管线…' });
 
       // ─── A. 烘焙 FT-VM 资产 + 实测 SoA 压缩比 ───
       const towerGeo = buildTowerGeoForVm(22, 7);
@@ -466,6 +480,7 @@
         onGpuFrameDone: () => frameLoop?.notifyGpuFrameDone?.(),
       });
       if (!vmRenderer.supported) { showErr(`WebGPU 初始化失败: ${vmRenderer.reason}`); return; }
+      loadingChannel.setStage(FT_LOADING_STAGES.PSO_WARMUP, { progress: 0.72, message: 'Stage 2 · 正在装配 50K Instance / StaticBatch 与 GI/后效管线…' });
 
       const { device, hdrFormat } = vmRenderer;
       const giSwitcher = createWebGpuDynamicGiSwitcher({ device, initialMode: 'sh16', configRegistry });
@@ -1213,6 +1228,8 @@
       });
       syncPaceUi(host.getThermalPacing());
       host.start();
+      loadingChannel.complete('四轨统一 WebGPU 单靶管线就绪');
+      window.__FT_V1000_LOADING__ = { loadingChannel, loadingOverlay };
 
       window.__FT_HYBRID_BENCH__ = {
         getStats: () => ({ vm: vmRenderer.getStats(), batch: batchMerger.getStats(), hybrid: hybridPass.getStats(), soaRatio: soaBench.compressionRatio, thermalPacing: frameLoop.getThermalPacing(), loopStats: frameLoop.getStats() }),

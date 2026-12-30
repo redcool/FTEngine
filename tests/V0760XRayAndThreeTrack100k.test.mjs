@@ -163,10 +163,15 @@ test('TC-V076-03: 全仓全部 .bat 批处理脚本强制严格 CRLF（0 处裸 
   const gitattrs = fs.readFileSync(path.join(ENGINE_ROOT, '.gitattributes'), 'utf8');
   assert.match(gitattrs, /\*\.bat\s+text\s+eol=crlf/);
 
-  const batFiles = fs.readdirSync(ENGINE_ROOT).filter((f) => f.toLowerCase().endsWith('.bat'));
-  assert.ok(batFiles.length >= 7, `应包含全部 .bat 启动器，实际 ${batFiles.length}`);
-  for (const name of batFiles) {
-    const raw = fs.readFileSync(path.join(ENGINE_ROOT, name), 'utf8');
+  const rootBats = fs.readdirSync(ENGINE_ROOT).filter((f) => f.toLowerCase().endsWith('.bat')).map((f) => ({ name: f, full: path.join(ENGINE_ROOT, f) }));
+  const legacyDir = path.join(ENGINE_ROOT, 'tools', 'legacy-launchers');
+  const legacyBats = fs.existsSync(legacyDir)
+    ? fs.readdirSync(legacyDir).filter((f) => f.toLowerCase().endsWith('.bat')).map((f) => ({ name: `tools/legacy-launchers/${f}`, full: path.join(legacyDir, f) }))
+    : [];
+  const batFiles = [...rootBats, ...legacyBats];
+  assert.ok(batFiles.length >= 7, `应包含全部 .bat 启动器（根目录+归档），实际 ${batFiles.length}`);
+  for (const { name, full } of batFiles) {
+    const raw = fs.readFileSync(full, 'utf8');
     const bareLf = (raw.match(/(?<!\r)\n/g) || []).length;
     const crlf = (raw.match(/\r\n/g) || []).length;
     assert.equal(bareLf, 0, `${name} 发现 ${bareLf} 处裸 LF，Windows cmd.exe 会解析异常！`);

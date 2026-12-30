@@ -135,9 +135,30 @@
   <script type="module">
     import * as THREE from 'three';
     import { createFtShowcaseHost } from './common/FtShowcaseHost.js';
+    import { injectFtUiTokens, bindFtUiThemeSync, createFtLoadingFlowOverlay } from '../editor/ui-core/index.js';
+    import { createFtLoadingFlowChannel, FT_LOADING_MODES, FT_LOADING_STAGES } from '../foundation/loading/index.js';
     import { bootSrpStatuesDemo } from './srp-statues/SrpStatuesDemoRuntime.js';
 
-    await bootSrpStatuesDemo({ THREE, createFtShowcaseHost });
+    injectFtUiTokens(document);
+    bindFtUiThemeSync({ doc: document, win: window });
+    const loadingChannel = createFtLoadingFlowChannel({ flowId: 'v1130_boot', mode: FT_LOADING_MODES.COLD_BOOT, initialMessage: 'Stage 0 · 正在初始化 FT-SRPBatcher 雕像逐物渲染台…' });
+    const loadingOverlay = createFtLoadingFlowOverlay({
+      channel: loadingChannel, container: document.body, doc: document, windowObj: window,
+      onRecoveryAction: (act) => {
+        if (act === 'retry') location.reload();
+        else if (act === 'no-commercial') location.search = '?noCommercial=1';
+      },
+    });
+    loadingChannel.setCapability({ backend: 'webgl2', degraded: false, reason: '' });
+    loadingChannel.setStage(FT_LOADING_STAGES.PSO_WARMUP, { progress: 0.35, message: 'Stage 2 · 正在加载 5 类真扫描雕像 .ftvm 与 6 变体 UBO 管线…' });
+    try {
+      await bootSrpStatuesDemo({ THREE, createFtShowcaseHost });
+      loadingChannel.complete('FT-SRPBatcher 5 类雕像与 6 变体 UBO 就绪');
+      window.__FT_V1130_LOADING__ = { loadingChannel, loadingOverlay };
+    } catch (err) {
+      loadingChannel.fail({ code: 'SRP_BOOT_FAIL', message: String(err?.message || err), actions: ['retry', 'no-commercial'] });
+      throw err;
+    }
   </script>
 </body>
 </html>

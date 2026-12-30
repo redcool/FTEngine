@@ -1,2 +1,2 @@
-// WorkerJobSystem.js — 中层 FTCommonTools/worker-job-system 零拷贝薄重导出（Phase M1-B 过渡兼容壳）
-export * from '@ft/common/worker-job-system/WorkerJobSystem.js';
+// WorkerJobSystem.js — L1 核心域 WorkerJobSystem 单一真源直连重导出（0 bare specifier，100% 向后兼容）。
+export * from '../foundation/worker-job-system/WorkerJobSystem.js';

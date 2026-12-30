@@ -1,10 +1,10 @@
 @echo off
 chcp 65001 >nul
-title FTEngine 本地演示服务与大厅 127.0.0.1:4181
-cd /d "%~dp0"
+title FTEngine 魂系第三人称相机与角色控制器 Demo 127.0.0.1:4181
+cd /d "%~dp0..\.."
 
 set "PORT=4181"
-set "TARGET_URL=http://127.0.0.1:%PORT%/examples/index.html"
+set "TARGET_URL=http://127.0.0.1:%PORT%/examples/souls-controller-demo.html"
 
 where node >nul 2>nul
 if errorlevel 1 goto :no_node
@@ -17,7 +17,7 @@ powershell -NoProfile -Command "for ($i=0; $i -lt 30; $i++) { try { $c = New-Obj
 :server_ready
 
 echo ========================================================
-echo   FTEngine 本地演示服务与大厅 127.0.0.1:4181
+echo   FTEngine 魂系第三人称相机与角色控制器 Demo 127.0.0.1:4181
 echo ========================================================
 if "%FT_BAT_DRY_RUN%"=="1" exit /b 0
 start "" "%TARGET_URL%"

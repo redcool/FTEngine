@@ -129,6 +129,7 @@ export function createV1150StreamingDemoRuntime({ canvas, loadingChannel = null,
 
   let strategyMode = 'default', uploadBudgetMs = 1.5, maxFrameMs = 0, lastFrameMs = 0, lastUploadMs = 0;
   let readyOrderSeq = 0, disposed = false, flyDemoTimer = 0, flyDemoPhase = 0, frameCount = 0;
+  let coldStartActive = false, coldStartBeginMs = 0, lastColdStartMs = 0;
   const prevEye = new THREE.Vector3().copy(camera.position), tmpFwd = new THREE.Vector3(), curVel = [0, 0, 0];
 
   function applyChunkState(chunk, nextState) {
@@ -153,8 +154,9 @@ export function createV1150StreamingDemoRuntime({ canvas, loadingChannel = null,
   }
 
   const loader = createFtAsyncAssetLoader({
-    concurrency: 3, uploadBudgetMs, maxUploadBytesPerFrame: 6 * 1024 * 1024,
-    maxCacheBytes: FULL_CACHE_BYTES, noCommercialMode,
+    concurrency: 3, uploadBudgetMs, maxUploadBytesPerFrame: 6 * 1024 * 1024, maxCacheBytes: FULL_CACHE_BYTES, noCommercialMode,
+    enableIndexedDbCache: true, indexedDbName: 'ftengine_v1150_stream_cache_v1', indexedDbSchemaVersion: 1,
+    enableJobBatchBridge: true, jobBatchOptions: { maxWorkers: 2, chunkSliceBytes: 32 * 1024 },
     loadingChannel, loadingTaskId: 'v1150_vm_stream', loadingLabel: 'VM 64 区块流式加载',
     autoCompleteLoadingChannel: false, baseUrl: typeof location !== 'undefined' ? location.href : '',
     onTaskStateChange: (ev) => { const ch = chunkMap.get(ev.id); if (ch && ev.state) applyChunkState(ch, ev.state); },
@@ -189,7 +191,8 @@ export function createV1150StreamingDemoRuntime({ canvas, loadingChannel = null,
       const ch = chunks[i];
       if (!keepCache || ch.state !== 'ready') { ch.readyOrder = -1; applyChunkState(ch, 'unloaded'); }
       reqs.push({
-        id: ch.id, label: `区块 R${ch.row}C${ch.col}`, url: ch.url, decodeType: 'ftvm_cluster', priority,
+        id: ch.id, label: `区块 R${ch.row}C${ch.col}`, url: ch.url, cacheKey: `ftvm://v1150/${ch.id}`, etag: 'v1150-v2',
+        decodeType: 'ftvm_cluster', priority, useJobBatch: true,
         boundsCenter: ch.center, boundsRadius: ch.radius, isVmCluster: true, lodLevel: ch.lodLevel,
         neighborCluster: Math.abs(ch.row - 4) <= 1 && Math.abs(ch.col - 4) <= 1,
         tag: 'v1150_grid', estimatedUploadMs: 0.55,
@@ -229,7 +232,7 @@ export function createV1150StreamingDemoRuntime({ canvas, loadingChannel = null,
       const ch = chunks[i];
       applyChunkState(ch, 'unloaded');
       loader.enqueue({
-        id: ch.id, url: ch.url, cacheKey: `${ch.id}_fly_${Date.now()}`, decodeType: 'ftvm_cluster',
+        id: ch.id, url: ch.url, cacheKey: `${ch.id}_fly_${Date.now()}`, decodeType: 'ftvm_cluster', bypassIndexedDb: true,
         priority: FT_ASYNC_PRIORITIES.PREFETCH, boundsCenter: ch.center, boundsRadius: ch.radius,
         isVmCluster: true, lodLevel: 1, tag: 'v1150_fly_prefetch', estimatedUploadMs: 0.6,
         onUpload: (dec) => ({ ...dec, checksum: runCalibratedUploadWork(dec?.buffer, 0.45) }),
@@ -249,11 +252,24 @@ export function createV1150StreamingDemoRuntime({ canvas, loadingChannel = null,
     return counts;
   }
 
+  async function simulateColdStartFromIdb() {
+    await loader.flushPersistentWrites();
+    loader.cancel('v1150_grid'); loader.cancel('v1150_fly_prefetch'); loader.resetNetworkFetchCounter();
+    coldStartActive = true; coldStartBeginMs = performance.now(); lastColdStartMs = 0; maxFrameMs = 0;
+    syncCameraToLoader(0.016, [0, 0, 0]);
+    enqueueAllChunks({ priority: FT_ASYNC_PRIORITIES.NORMAL, keepCache: false });
+    return true;
+  }
+  async function clearIndexedDbCache() { await loader.flushPersistentWrites(); await loader.clearPersistentCache(); loader.resetNetworkFetchCounter(); return true; }
+  const setIndexedDbEnabled = (v) => loader.setIndexedDbEnabled(Boolean(v));
+
   function getTelemetry() {
+    const counts = getStateCounts();
+    if (coldStartActive && counts.ready >= chunks.length) { coldStartActive = false; lastColdStartMs = Number((performance.now() - coldStartBeginMs).toFixed(1)); }
     return {
-      ...loader.getTelemetry(), strategyMode, uploadBudgetMs,
+      ...loader.getTelemetry(), strategyMode, uploadBudgetMs, lastColdStartMs,
       maxFrameMs: Number(maxFrameMs.toFixed(2)), lastFrameMs: Number(lastFrameMs.toFixed(2)),
-      lastUploadMs: Number(lastUploadMs.toFixed(2)), chunkCounts: getStateCounts(), totalChunks: chunks.length,
+      lastUploadMs: Number(lastUploadMs.toFixed(2)), chunkCounts: counts, totalChunks: chunks.length,
     };
   }
 
@@ -315,7 +331,7 @@ export function createV1150StreamingDemoRuntime({ canvas, loadingChannel = null,
   return {
     renderer, scene, camera, pickTargets, chunks, loader,
     setStrategy, setUploadBudgetMs, resetAndReplay, runFlyTurnDemo, triggerLruEvict,
-    getTelemetry, getStateCounts,
+    simulateColdStartFromIdb, clearIndexedDbCache, setIndexedDbEnabled, getTelemetry, getStateCounts,
     getChunkReadyOrder: () => chunks.map((c) => ({ id: c.id, row: c.row, col: c.col, center: c.center, state: c.state, readyOrder: c.readyOrder })),
     update, resize, dispose,
   };

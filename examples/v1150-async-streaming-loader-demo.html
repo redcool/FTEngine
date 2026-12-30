@@ -96,6 +96,11 @@
             <button id="btn-replay-cache" class="ft-btn" type="button"><span>保留缓存热重载 (验证 LRU 命中)</span><span class="mono">Hit</span></button>
             <button id="btn-fly-turn" class="ft-btn gold" type="button"><span>高速前飞 + 180° 急转自动取消预取</span><span class="mono">P3</span></button>
             <button id="btn-lru-evict" class="ft-btn" type="button"><span>触发有界内存 LRU 淘汰回收</span><span class="mono">LRU</span></button>
+            <button id="btn-idb-cold" class="ft-btn play" type="button"><span>模拟二次冷启动 (IDB 0网络热命中)</span><span class="mono">IDB</span></button>
+            <div class="btn-row">
+              <button id="btn-idb-toggle" class="ft-btn compact active" type="button">IDB 热缓存：开</button>
+              <button id="btn-idb-clear" class="ft-btn compact" type="button">清空 IDB 缓存</button>
+            </div>
           </div>
         </section>
 
@@ -108,6 +113,8 @@
             <div class="stat-card"><span class="stat-k">已取消 / 过时 P3 取消</span><span class="stat-v" id="st-cancel">-</span></div>
             <div class="stat-card"><span class="stat-k">LRU 命中率 / 淘汰数</span><span class="stat-v hi" id="st-lru">-</span></div>
             <div class="stat-card"><span class="stat-k">队列待解码 / 上传队列</span><span class="stat-v" id="st-queue">-</span></div>
+            <div class="stat-card"><span class="stat-k">JobSystem 批次 / 分块</span><span class="stat-v gold" id="st-job">-</span></div>
+            <div class="stat-card"><span class="stat-k">IDB 命中率 / 已用 / 淘汰</span><span class="stat-v ok" id="st-idb">-</span></div>
           </div>
         </section>
 
@@ -169,6 +176,9 @@
     const elStCancel = document.getElementById('st-cancel');
     const elStLru = document.getElementById('st-lru');
     const elStQueue = document.getElementById('st-queue');
+    const elStJob = document.getElementById('st-job');
+    const elStIdb = document.getElementById('st-idb');
+    const btnIdbToggle = document.getElementById('btn-idb-toggle');
     let lastHudUpdate = 0;
 
     function updateTelemetryDom(t, force = false) {
@@ -192,6 +202,11 @@
       elStCancel.textContent = `${t.canceledCount} / 过时 ${t.stalePrefetchCanceled}`;
       elStLru.textContent = `${Math.round((c.hitRate || 0) * 100)}% / 淘汰 ${c.evictions || 0}`;
       elStQueue.textContent = `${t.queuedCount} / 上传 ${uq.pendingCount || 0}`;
+      const jb = t.jobSystem || {};
+      elStJob.textContent = `${jb.jobBatchesDispatched || 0}批/${jb.jobChunksProcessed || 0}块 (${(jb.jobWorkerAvgMs || 0).toFixed(1)}ms)`;
+      const idb = t.indexedDb || {};
+      const idbMb = ((idb.bytesUsed || 0) / (1024 * 1024)).toFixed(2);
+      elStIdb.textContent = idb.degradedMode ? `降级 (${idb.degradedReason || 'off'})` : `${Math.round((idb.hitRate || 0) * 100)}% / ${idbMb}MB / 淘${idb.idbEvictions || 0} (网${t.networkFetches || 0})`;
       if ((cc.ready || 0) >= (t.totalChunks || 64) && loadingChannel.getSnapshot().stage < FT_LOADING_STAGES.READY) {
         loadingChannel.complete('64 VM 簇流式加载完成');
       }
@@ -272,6 +287,22 @@
       runtime.triggerLruEvict();
       updateTelemetryDom(runtime.getTelemetry(), true);
     });
+    document.getElementById('btn-idb-cold').addEventListener('click', async () => {
+      loadingChannel.setStage(FT_LOADING_STAGES.STREAMING_VISIBLE, { message: '二次冷启动 · IndexedDB 毫秒级热命中中', progress: 0.2 });
+      await runtime.simulateColdStartFromIdb();
+      updateTelemetryDom(runtime.getTelemetry(), true);
+    });
+    btnIdbToggle.addEventListener('click', () => {
+      const next = !(runtime.getTelemetry().indexedDb?.enabled);
+      runtime.setIndexedDbEnabled(next);
+      btnIdbToggle.classList.toggle('active', next);
+      btnIdbToggle.textContent = `IDB 热缓存：${next ? '开' : '关'}`;
+      updateTelemetryDom(runtime.getTelemetry(), true);
+    });
+    document.getElementById('btn-idb-clear').addEventListener('click', async () => {
+      await runtime.clearIndexedDbCache();
+      updateTelemetryDom(runtime.getTelemetry(), true);
+    });
 
     window.addEventListener('keydown', (e) => {
       if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -293,6 +324,9 @@
       resetAndReplay: (opts) => { runtime.resetAndReplay(opts); updateTelemetryDom(runtime.getTelemetry(), true); },
       runFlyTurnDemo: () => { runtime.runFlyTurnDemo(); updateTelemetryDom(runtime.getTelemetry(), true); },
       triggerLruEvict: () => { const n = runtime.triggerLruEvict(); updateTelemetryDom(runtime.getTelemetry(), true); return n; },
+      simulateColdStartFromIdb: async () => { await runtime.simulateColdStartFromIdb(); updateTelemetryDom(runtime.getTelemetry(), true); },
+      clearIndexedDbCache: async () => { await runtime.clearIndexedDbCache(); updateTelemetryDom(runtime.getTelemetry(), true); },
+      setIndexedDbEnabled: (v) => { const on = runtime.setIndexedDbEnabled(v); btnIdbToggle.classList.toggle('active', on); btnIdbToggle.textContent = `IDB 热缓存：${on ? '开' : '关'}`; updateTelemetryDom(runtime.getTelemetry(), true); return on; },
       setTheme: (id) => themeSelector.setThemeId(id),
       getTheme: () => themeSelector.getThemeId(),
       getLoadingState: () => loadingChannel.getSnapshot(),

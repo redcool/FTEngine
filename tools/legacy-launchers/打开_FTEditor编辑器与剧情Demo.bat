@@ -1,13 +1,11 @@
 @echo off
 chcp 65001 >nul
-title FTEngine 大世界架构 Phase A~D 实机演示 127.0.0.1:4181
-cd /d "%~dp0"
+title FTEngine FTEditor 编辑器与剧情引擎 Demo 127.0.0.1:4181
+cd /d "%~dp0..\.."
 
 set "PORT=4181"
-set "URL_A=http://127.0.0.1:%PORT%/examples/scene-spatial-hff-demo.html"
-set "URL_B=http://127.0.0.1:%PORT%/examples/ft-pbr-ktx2-demo.html"
-set "URL_C=http://127.0.0.1:%PORT%/examples/world-scale-phase-c-demo.html"
-set "URL_D=http://127.0.0.1:%PORT%/examples/world-scale-phase-d-demo.html"
+set "URL_ED=http://127.0.0.1:%PORT%/examples/ft-editor-demo.html"
+set "URL_ST=http://127.0.0.1:%PORT%/examples/ft-story-editor-demo.html"
 
 where node >nul 2>nul
 if errorlevel 1 goto :no_node
@@ -20,13 +18,11 @@ powershell -NoProfile -Command "for ($i=0; $i -lt 30; $i++) { try { $c = New-Obj
 :server_ready
 
 echo ========================================================
-echo   FTEngine 大世界架构 Phase A~D 实机演示 127.0.0.1:4181
+echo   FTEngine FTEditor 编辑器与剧情引擎 Demo 127.0.0.1:4181
 echo ========================================================
 if "%FT_BAT_DRY_RUN%"=="1" exit /b 0
-start "" "%URL_A%"
-start "" "%URL_B%"
-start "" "%URL_C%"
-start "" "%URL_D%"
+start "" "%URL_ED%"
+start "" "%URL_ST%"
 timeout /t 2 /nobreak >nul
 exit /b 0
 
