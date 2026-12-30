@@ -326,12 +326,17 @@
           <input id="rng-sun-az" type="range" min="-180" max="180" step="2" value="35" style="max-width:74px;" />
         </div>
         <div class="ctrl-row">
-          <label for="sel-sky-mode">主光联动天空</label>
+          <label for="sel-sky-mode">天空分层</label>
           <select id="sel-sky-mode">
             <option value="off" selected>Off（默认背景）</option>
-            <option value="sky1">Sky1 物理云天（太阳/月亮HG+流动云层 · 推荐）</option>
-            <option value="sky_lut">SkyLUT 24h 大气表</option>
+            <option value="sky1">Sky1 基础天空盒（太阳/月亮+流动云层 · 全设备推荐）</option>
+            <option value="sky_lut">Pure SkyLUT（纯物理散射表 · 调试对照）</option>
           </select>
+        </div>
+        <div class="ctrl-row">
+          <button id="btn-skylut-detail" title="中低端默认关（0 LUT开销）；高配可叠加地平线散射/远山空气透视且保留Sky1太阳与云层">叠加SkyLUT细节: 关</button>
+          <label for="rng-skylut-detail">强度=<span id="lbl-skylut-detail">0.45</span></label>
+          <input id="rng-skylut-detail" type="range" min="0" max="1" step="0.05" value="0.45" style="max-width:86px;" />
         </div>
         <div class="ctrl-row">
           <label for="sel-fog-mode">雾效三模对比</label>
@@ -477,7 +482,7 @@
     import { createFtInspectorPanel } from '../editor/FtInspectorPanel.js';
     import { POST_PROCESS_EFFECT_SPECS, ORDERED_POST_EFFECT_IDS } from '../editor/FtPostProcessInspectorView.js';
     import { createFtSceneOutlinerPanel } from '../editor/FtSceneOutlinerPanel.js';
-    import { injectFtEditorTheme, createFtContextMenu, buildStandardEntityMenuItems } from '../editor/index.js';
+    import { injectFtEditorTheme, createFtContextMenu, buildStandardEntityMenuItems, createFtEditorPublishAndDebugLauncher } from '../editor/index.js';
     import { createFtShowcaseHelpModal } from './common/FtShowcaseHelpModal.js';
     import { createFtLiveShaderRegistry } from '../foundation/ft-shader-compiler/index.js';
 
@@ -907,6 +912,8 @@
     let atmoSystem = null, atmoCompositePass = null, boxDecalSys = null, softParticlesPass = null, hizSsrPass = null;
     let curSkyMode = ['off', 'sky1', 'sky_lut'].includes(params.get('sky')) ? params.get('sky') : 'off';
     let curFogMode = ['off', 'sphere_fog', 'froxel_3d'].includes(params.get('fog')) ? params.get('fog') : 'off';
+    let skyLutDetailOn = params.get('lutDetail') === '1';
+    let skyLutDetailStrength = Math.max(0, Math.min(1, Number(params.get('lutDetailStr') ?? 0.45)));
     let atmoOn = curSkyMode !== 'off' || curFogMode !== 'off', froxelFogOn = curFogMode === 'froxel_3d';
     let boxDecalsOn = false, softParticlesOn = false, hizSsrOn = false, simpleBloomOn = false, simpleDofOn = false, simpleDofDebugOn = false;
     let curSunElevDeg = 21.1, curSunAzDeg = 35.4;
@@ -1643,12 +1650,22 @@
       syncSfcHudButtons();
       return curFogMode;
     }
+    function setSkyLutDetailInV0920(enabled, strength = skyLutDetailStrength) {
+      skyLutDetailOn = Boolean(enabled);
+      if (Number.isFinite(Number(strength))) skyLutDetailStrength = Math.max(0, Math.min(1, Number(strength)));
+      configRegistry.setParam('atmosphere-post', 'atmosphere.enableSkyLutDetail', skyLutDetailOn);
+      configRegistry.setParam('atmosphere-post', 'atmosphere.skyLutDetailStrength', skyLutDetailStrength);
+      atmoCompositePass?.setSkyLutDetailEnabled?.(skyLutDetailOn);
+      atmoCompositePass?.setSkyLutDetailStrength?.(skyLutDetailStrength);
+      syncSfcHudButtons();
+      return { enabled: skyLutDetailOn, strength: skyLutDetailStrength };
+    }
     const sfcCallbacks = {
       atmosphere_sky: (ctx) => {
         if (!atmoSystem || !atmoCompositePass || (!atmoOn && curSkyMode === 'off' && curFogMode === 'off')) return;
         const f = ctx.vmFrame;
         const effSun = getEffectiveMainLight();
-        if (curSkyMode === 'sky_lut' || curFogMode === 'froxel_3d') {
+        if (curSkyMode === 'sky_lut' || curFogMode === 'froxel_3d' || (curSkyMode === 'sky1' && skyLutDetailOn)) {
           const cycle = atmoSystem.encode(ctx.encoder, { invVp16: f.invEffVp, camPos3: f.camPos3, mainLight: effSun });
           if (cycle && vmRenderer && curSkyMode === 'sky_lut') {
             lastAtmoSunColor = effSun.enabled ? cycle.sunColor : [0, 0, 0];
@@ -1667,6 +1684,7 @@
         if (atmoCompositePass.isEnabled && atmoCompositePass.encode(ctx.encoder, {
           width: f.rtW, height: f.rtH, invVp16: f.invEffVp, camPos3: f.camPos3,
           mainLight: effSun, skyMode: curSkyMode, fogMode: curFogMode,
+          skyLutDetailEnabled: skyLutDetailOn, skyLutDetailStrength,
           timeSec: f.timeSec || skinAnimTime, nearPlane: f.nearPlane, farPlane: f.isOrthographic ? 2400 : perspCamera.far,
           maxFogDistMeters: configRegistry.getParam('atmosphere-post', 'atmosphere.maxFogDistMeters') || 260,
           hdrSrcView: ctx.blackboard.getCameraColorTextureView(),
@@ -2018,7 +2036,13 @@
         onSaveShortcut: () => configEditorPanel.saveAllDomains(),
       },
     });
-    createFtEditorTopMenuBar({
+    const publishLauncher = createFtEditorPublishAndDebugLauncher({
+      menuRegistry: editorMenuRegistry,
+      container: document.body,
+      windowObject: window,
+      currentScenePath: 'examples/v0920-real-nanite-scans-lucy-valley-benchmark.html',
+    });
+    const topMenuBar = createFtEditorTopMenuBar({
       menuRegistry: editorMenuRegistry,
       initiallyExpanded: false,
       brandLabel: viewportSession.isSceneViewWindow() ? 'FT · Scene' : 'FT',
@@ -2081,7 +2105,13 @@
       }
       if ($('sel-sky-mode')) $('sel-sky-mode').value = curSkyMode;
       if ($('sel-fog-mode')) $('sel-fog-mode').value = curFogMode;
-      const skyLabel = curSkyMode === 'sky1' ? 'Sky1云天: 开' : (curSkyMode === 'sky_lut' ? 'SkyLUT: 开' : 'Sky1云天: 关');
+      if ($('btn-skylut-detail')) {
+        $('btn-skylut-detail').classList.toggle('active', skyLutDetailOn);
+        $('btn-skylut-detail').textContent = `叠加SkyLUT细节: ${skyLutDetailOn ? '开' : '关'}`;
+      }
+      if ($('rng-skylut-detail')) $('rng-skylut-detail').value = String(skyLutDetailStrength);
+      if ($('lbl-skylut-detail')) $('lbl-skylut-detail').textContent = skyLutDetailStrength.toFixed(2);
+      const skyLabel = curSkyMode === 'sky1' ? (skyLutDetailOn ? 'Sky1+LUT细节: 开' : 'Sky1云天: 开') : (curSkyMode === 'sky_lut' ? 'Pure SkyLUT: 开' : 'Sky1云天: 关');
       $('btn-atmo').classList.toggle('active', curSkyMode !== 'off');
       $('btn-atmo').textContent = skyLabel;
       const fogLabel = curFogMode === 'sphere_fog' ? 'SphereFog: 开' : (curFogMode === 'froxel_3d' ? 'Froxel雾: 开' : '雾效: 关');
@@ -2206,6 +2236,14 @@
           curFogMode = froxelFogOn ? 'froxel_3d' : (curFogMode === 'froxel_3d' ? 'off' : curFogMode);
           atmoSystem?.setFroxelEnabled(froxelFogOn);
           atmoCompositePass?.setFogMode(curFogMode);
+        }
+        if (isAll || changedPath === 'atmosphere.enableSkyLutDetail') {
+          skyLutDetailOn = Boolean(values.atmosphere?.enableSkyLutDetail);
+          atmoCompositePass?.setSkyLutDetailEnabled?.(skyLutDetailOn);
+        }
+        if (isAll || changedPath === 'atmosphere.skyLutDetailStrength') {
+          skyLutDetailStrength = Math.max(0, Math.min(1, Number(values.atmosphere?.skyLutDetailStrength ?? 0.45)));
+          atmoCompositePass?.setSkyLutDetailStrength?.(skyLutDetailStrength);
         }
         if (changedPath?.startsWith('sky1.')) syncMainLightToRenderer();
       }
@@ -2368,6 +2406,7 @@
         vmRenderer,
         giSwitcher,
         atmosphere: atmoSystem,
+        atmosphereComposite: atmoCompositePass,
         ssrPass: hizSsrPass,
         bloomPass: simpleBloomPass,
         dofPass: simpleDofPass,
@@ -2385,11 +2424,17 @@
       $('btn-fg').classList.toggle('active', frameGenOn);
       $('btn-fg').textContent = `FrameGen ×2: ${frameGenOn ? '开' : '关'}`;
       curSkyMode = lvl !== 'mobile_eco' ? 'sky1' : 'off';
+      skyLutDetailOn = Boolean(snap.enableSkyLutDetail);
+      skyLutDetailStrength = Math.max(0, Math.min(1, Number(snap.skyLutDetailStrength ?? 0.45)));
       curFogMode = snap.atmosphereMode === 'lut_plus_froxel' ? 'froxel_3d' : (lvl === 'low' || lvl === 'medium' ? 'sphere_fog' : 'off');
       froxelFogOn = curFogMode === 'froxel_3d';
       atmoOn = curSkyMode !== 'off' || curFogMode !== 'off';
+      configRegistry.setParam('atmosphere-post', 'atmosphere.enableSkyLutDetail', skyLutDetailOn);
+      configRegistry.setParam('atmosphere-post', 'atmosphere.skyLutDetailStrength', skyLutDetailStrength);
       atmoSystem?.setFroxelEnabled(froxelFogOn);
       atmoCompositePass?.setSkyMode(curSkyMode);
+      atmoCompositePass?.setSkyLutDetailEnabled?.(skyLutDetailOn);
+      atmoCompositePass?.setSkyLutDetailStrength?.(skyLutDetailStrength);
       atmoCompositePass?.setFogMode(curFogMode);
       atmoCompositePass?.setEnabled(atmoOn);
       syncMainLightToRenderer();
@@ -2421,6 +2466,14 @@
       applyMainDirectionalLight({ azimuthDeg: Number($('rng-sun-az').value) });
     });
     $('sel-sky-mode').addEventListener('change', (e) => setSkyModeInV0920(e.target.value));
+    $('btn-skylut-detail')?.addEventListener('click', () => {
+      const next = !skyLutDetailOn;
+      if (next && curSkyMode === 'off') setSkyModeInV0920('sky1');
+      setSkyLutDetailInV0920(next, skyLutDetailStrength);
+    });
+    $('rng-skylut-detail')?.addEventListener('input', (e) => {
+      setSkyLutDetailInV0920(skyLutDetailOn, Number(e.target.value));
+    });
     $('sel-fog-mode').addEventListener('change', (e) => setFogModeInV0920(e.target.value));
     $('btn-atmo').addEventListener('click', () => {
       setSkyModeInV0920(curSkyMode === 'off' ? 'sky1' : 'off');
@@ -2650,7 +2703,7 @@
       simpleBloomPass = createWebGpuSimpleBloomPass({ device: vmRenderer.device, configRegistry, enabled: simpleBloomOn });
       simpleDofPass = createWebGpuSimpleDofPass({ device: vmRenderer.device, configRegistry, enabled: simpleDofOn });
       atmoSystem = createWebGpuAtmosphericSkyLutSystem({ device: vmRenderer.device, configRegistry, sunElevationDeg: curSunElevDeg, sunAzimuthDeg: curSunAzDeg, enableFroxelFog: froxelFogOn });
-      atmoCompositePass = createWebGpuAtmosphereCompositePass({ device: vmRenderer.device, configRegistry, enabled: atmoOn, skyMode: curSkyMode, fogMode: curFogMode });
+      atmoCompositePass = createWebGpuAtmosphereCompositePass({ device: vmRenderer.device, configRegistry, enabled: atmoOn, skyMode: curSkyMode, fogMode: curFogMode, skyLutDetailEnabled: skyLutDetailOn, skyLutDetailStrength });
       syncMainLightToRenderer();
       boxDecalSys = createUnifiedBoxDecalSystem({ backend: 'webgpu', device: vmRenderer.device, hdrFormat: vmRenderer.hdrFormat, configRegistry });
       if (boxDecalsOn) seedInitialCanyonDecals();
@@ -4064,6 +4117,13 @@
       helpModal: showcaseHelpModal,
       setSkyMode: setSkyModeInV0920,
       getSkyMode: () => curSkyMode,
+      setSkyLutDetailEnabled: (on) => setSkyLutDetailInV0920(on, skyLutDetailStrength),
+      setSkyLutDetailStrength: (s) => setSkyLutDetailInV0920(skyLutDetailOn, s),
+      getSkyLayerState: () => ({ skyMode: curSkyMode, enableSkyLutDetail: skyLutDetailOn, skyLutDetailStrength, atmoComposite: atmoCompositePass?.getStats?.() || null, atmoSystem: atmoSystem?.getStats?.() || null }),
+      openPublishModal: () => publishLauncher.openPublishModal(),
+      openRemoteDebuggerModal: () => publishLauncher.openRemoteDebuggerModal(),
+      closeLauncherModal: () => publishLauncher.closeModal(),
+      publishLauncher, editorMenuRegistry, topMenuBar,
       setFogMode: setFogModeInV0920,
       getFogMode: () => curFogMode,
       setFroxelMieG(g) {

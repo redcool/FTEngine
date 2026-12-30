@@ -7,17 +7,16 @@ import { getDefaultFtConfigRegistry } from '../config-system/index.js';
 import { buildCoreShaderWgsl, buildSpaceDepthShaderWgsl } from '../ft-shader-compiler/shader-library/index.js';
 import { buildFtSphereFogWgsl, FT_FOG_MODES, FT_SPHERE_FOG_DEFAULTS } from './FtSphereFogMath.js';
 import {
-  buildFtSky1ProceduralWgsl,
-  FT_SKY1_PROCEDURAL_DEFAULTS,
-  FT_SKY_MODES,
-  normalizeMainDirectionalLight,
+  buildFtSky1ProceduralWgsl, FT_SKY1_PROCEDURAL_DEFAULTS, FT_SKY_MODES, normalizeMainDirectionalLight,
 } from './FtSky1ProceduralWgsl.js';
+import { buildFtSkyLutDetailBlendWgsl, FT_SKY_LUT_DETAIL_DEFAULTS } from './FtSkyLayerBlendMath.js';
 
-/** 独立可编译 WGSL Compute：Sky1 / Sky-View LUT 天空三模 + Off / SphereFog / Froxel 3D 雾效三模实景合成（0 Storage Buffer）。 */
+/** 独立可编译 WGSL Compute：Sky1 基础天空盒 (+可选 SkyLUT 细节叠加) + Off/SphereFog/Froxel 3D 三模雾效合成（0 Storage Buffer）。 */
 export const WGSL_WEBGPU_ATMOSPHERE_COMPOSITE_COMPUTE = /* wgsl */ `
 ${buildCoreShaderWgsl()}
 ${buildSpaceDepthShaderWgsl()}
 ${buildFtSky1ProceduralWgsl()}
+${buildFtSkyLutDetailBlendWgsl()}
 ${buildFtSphereFogWgsl()}
 
 struct AtmoCompositeUniforms {
@@ -26,7 +25,7 @@ struct AtmoCompositeUniforms {
   dimsAndModes     : vec4<f32>, // x=width, y=height, z=skyMode(0=off,1=sky1,2=sky_lut), w=fogMode(0=off,1=sphere,2=froxel)
   lightDirAndInt   : vec4<f32>, // xyz=mainLightDir, w=mainLightIntensity
   lightColAndAct   : vec4<f32>, // xyz=mainLightColor, w=mainLightActive(0/1)
-  blendAndAerial   : vec4<f32>, // x=blendStrength, y=aerialStrength, z=timeSec, w=0
+  blendAndAerial   : vec4<f32>, // x=blendStrength, y=aerialStrength, z=timeSec, w=skyLutDetailStrength(0=关闭)
   sky1MainParams   : vec4<f32>, // x=thickness, y=exposure, z=sunSizeMin, w=moonSizeMin
   sky1CloudA       : vec4<f32>, // x=cloudOn(0/1), y=scale, z=speed, w=cloudIntensity
   sky1CloudB       : vec4<f32>, // x=distMin, y=distMax, z=disappearH, w=timeSec
@@ -88,13 +87,19 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   let distM = length(toPoint);
   let viewDir = SafeNormalize(toPoint);
 
+  let detailStr = Saturate(uAtmoComp.blendAndAerial.w);
   var skyCol = baseCol;
+  var lutCol = vec3<f32>(0.0);
   if (skyMode == 1) {
     skyCol = ftEvalPowerSky1(
       viewDir, uAtmoComp.lightDirAndInt, uAtmoComp.lightColAndAct,
       uAtmoComp.sky1MainParams, uAtmoComp.sky1CloudA, uAtmoComp.sky1CloudB,
       uAtmoComp.sky1Tint.xyz, uAtmoComp.sky1Ground.xyz
     );
+    if (detailStr > 0.001) {
+      lutCol = SampleSkyViewLut(viewDir);
+      skyCol = ftOverlaySkyLutDetail(skyCol, lutCol, viewDir, uAtmoComp.lightDirAndInt, uAtmoComp.lightColAndAct.w, detailStr);
+    }
   } else if (skyMode == 2) {
     skyCol = SampleSkyViewLut(viewDir);
   }
@@ -122,8 +127,9 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
     let fogged = baseCol * tr + frox.rgb * (1.0 - tr) * 2.2;
     outCol = mix(baseCol, fogged, strength);
   } else if (skyMode != 0 && uAtmoComp.blendAndAerial.y > 0.01) {
-    let aerial = Saturate(1.0 - exp(-distM * 0.0008 * uAtmoComp.blendAndAerial.y)) * 0.38 * strength;
-    outCol = mix(baseCol, skyCol, aerial);
+    let aerialCol = select(skyCol, mix(skyCol, lutCol, detailStr * 0.55), skyMode == 1 && detailStr > 0.001);
+    let aerial = Saturate(1.0 - exp(-distM * (0.0008 + detailStr * 0.0009) * uAtmoComp.blendAndAerial.y)) * (0.38 + detailStr * 0.22) * strength;
+    outCol = mix(baseCol, aerialCol, aerial);
   }
   textureStore(hdrDstOut, px, vec4<f32>(ClampHdr(outCol, 64.0), baseSample.a));
 }
@@ -131,19 +137,16 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
 
 /** 创建 Sky1 / SkyLUT 天空三模 + Off / SphereFog / Froxel 3D 雾效三模实景合成 Pass（0 Storage Buffer，稳态 0.00 BindGroup/帧）。 */
 export function createWebGpuAtmosphereCompositePass({
-  device = null,
-  configRegistry = null,
-  enabled = false,
-  skyMode = undefined,
-  fogMode = undefined,
-  blendStrength = 1.0,
-  aerialStrength = 0.65,
+  device = null, configRegistry = null, enabled = false, skyMode = undefined, fogMode = undefined,
+  enableSkyLutDetail = undefined, skyLutDetailStrength = undefined, blendStrength = 1.0, aerialStrength = 0.65,
 } = {}) {
   const reg = configRegistry || getDefaultFtConfigRegistry();
   const dom = reg?.getDomain?.('atmosphere-post') || {};
   let isEnabled = Boolean(enabled);
   let curSkyMode = String(skyMode ?? dom.atmosphere?.skyMode ?? FT_SKY_MODES.SKY1);
   let curFogMode = String(fogMode ?? dom.atmosphere?.fogMode ?? (dom.atmosphere?.enableFroxelFog ? FT_FOG_MODES.FROXEL_3D : FT_FOG_MODES.OFF));
+  let curLutDetailOn = Boolean(enableSkyLutDetail ?? dom.atmosphere?.enableSkyLutDetail ?? FT_SKY_LUT_DETAIL_DEFAULTS.enabled);
+  let curLutDetailStr = Math.max(0, Math.min(1, Number(skyLutDetailStrength ?? dom.atmosphere?.skyLutDetailStrength ?? FT_SKY_LUT_DETAIL_DEFAULTS.strength)));
   let curStrength = Math.max(0, Math.min(1.5, Number(blendStrength) || 1.0));
   let curAerial = Math.max(0, Math.min(3.0, Number.isFinite(Number(aerialStrength)) ? Number(aerialStrength) : 0.65));
   let cfgMaxFogDist = Number(dom.atmosphere?.maxFogDistMeters) || 260;
@@ -180,6 +183,8 @@ export function createWebGpuAtmosphereCompositePass({
     if (at) {
       cfgMaxFogDist = Math.max(20, Number(at.maxFogDistMeters) || cfgMaxFogDist);
       if (at.skyMode) curSkyMode = String(at.skyMode);
+      if (at.enableSkyLutDetail !== undefined) curLutDetailOn = Boolean(at.enableSkyLutDetail);
+      if (at.skyLutDetailStrength !== undefined && Number.isFinite(Number(at.skyLutDetailStrength))) curLutDetailStr = Math.max(0, Math.min(1, Number(at.skyLutDetailStrength)));
       if (at.fogMode) curFogMode = String(at.fogMode);
       else if (at.enableFroxelFog !== undefined && curFogMode !== FT_FOG_MODES.SPHERE_FOG) {
         curFogMode = at.enableFroxelFog ? FT_FOG_MODES.FROXEL_3D : FT_FOG_MODES.OFF;
@@ -187,33 +192,26 @@ export function createWebGpuAtmosphereCompositePass({
     }
     if (values.sky1) {
       const s = values.sky1;
-      if (s.atmosphereThickness !== undefined) sky1State.atmosphereThickness = Number(s.atmosphereThickness);
-      if (s.exposure !== undefined) sky1State.exposure = Number(s.exposure);
+      for (const [k, t] of [['atmosphereThickness', 0], ['exposure', 0], ['cloudScale', 0], ['cloudSpeed', 0], ['cloudIntensity', 0], ['cloudDisappearHeight', 0]]) {
+        if (s[k] !== undefined) sky1State[k] = Number(s[k]);
+      }
       if (s.sunSizeMin !== undefined) sky1State.sunSizeRange = [Number(s.sunSizeMin), 1.0];
       if (s.moonSizeMin !== undefined) sky1State.moonSizeRange = [Number(s.moonSizeMin), 1.0];
       if (s.cloudEnabled !== undefined) sky1State.cloudEnabled = Boolean(s.cloudEnabled);
-      if (s.cloudScale !== undefined) sky1State.cloudScale = Number(s.cloudScale);
-      if (s.cloudSpeed !== undefined) sky1State.cloudSpeed = Number(s.cloudSpeed);
       if (s.cloudDistMin !== undefined || s.cloudDistMax !== undefined) {
         sky1State.cloudDistribution = [Number(s.cloudDistMin ?? sky1State.cloudDistribution[0]), Number(s.cloudDistMax ?? sky1State.cloudDistribution[1])];
       }
-      if (s.cloudIntensity !== undefined) sky1State.cloudIntensity = Number(s.cloudIntensity);
-      if (s.cloudDisappearHeight !== undefined) sky1State.cloudDisappearHeight = Number(s.cloudDisappearHeight);
     }
     if (values.sphereFog) {
       const f = values.sphereFog;
+      for (const k of ['fogNear', 'fogFar', 'heightFogMin', 'heightFogMax', 'noiseIntensity', 'noiseStartRate']) {
+        if (f[k] !== undefined) sfState[k] = Number(f[k]);
+      }
       if (f.globalIntensity !== undefined) sfState.globalFogIntensity = Number(f.globalIntensity);
-      if (f.fogNear !== undefined) sfState.fogNear = Number(f.fogNear);
-      if (f.fogFar !== undefined) sfState.fogFar = Number(f.fogFar);
       if (f.heightFogEnabled !== undefined) sfState.heightFogEnabled = Boolean(f.heightFogEnabled);
-      if (f.heightFogMin !== undefined) sfState.heightFogMin = Number(f.heightFogMin);
-      if (f.heightFogMax !== undefined) sfState.heightFogMax = Number(f.heightFogMax);
       if (f.noiseEnabled !== undefined) sfState.noiseEnabled = Boolean(f.noiseEnabled);
-      if (f.noiseIntensity !== undefined) sfState.noiseIntensity = Number(f.noiseIntensity);
-      if (f.noiseStartRate !== undefined) sfState.noiseStartRate = Number(f.noiseStartRate);
       if (f.noiseScale !== undefined || f.noiseSpeed !== undefined) {
-        const sc = Number(f.noiseScale ?? sfState.noiseTilingOffset[0]);
-        const sp = Number(f.noiseSpeed ?? sfState.noiseTilingOffset[2]);
+        const sc = Number(f.noiseScale ?? sfState.noiseTilingOffset[0]), sp = Number(f.noiseSpeed ?? sfState.noiseTilingOffset[2]);
         sfState.noiseTilingOffset = [sc, sc, sp, sp * 0.65];
       }
     }
@@ -244,13 +242,9 @@ export function createWebGpuAtmosphereCompositePass({
     const bg = device.createBindGroup({
       layout: pipe.getBindGroupLayout(0),
       entries: [
-        { binding: 0, resource: { buffer: uniBuf } },
-        { binding: 1, resource: hdrSrcView },
-        { binding: 2, resource: depthView },
-        { binding: 3, resource: effSkyView },
-        { binding: 4, resource: effFroxelView },
-        { binding: 5, resource: linearSamp },
-        { binding: 6, resource: hdrDstView },
+        { binding: 0, resource: { buffer: uniBuf } }, { binding: 1, resource: hdrSrcView },
+        { binding: 2, resource: depthView }, { binding: 3, resource: effSkyView },
+        { binding: 4, resource: effFroxelView }, { binding: 5, resource: linearSamp }, { binding: 6, resource: hdrDstView },
       ],
     });
     bindGroupCreateCount += 1;
@@ -259,11 +253,12 @@ export function createWebGpuAtmosphereCompositePass({
     return bg;
   }
 
-  let lastMainLightActive = true, lastEncodedSkyMode = null, lastEncodedFogMode = null;
+  let lastMainLightActive = true, lastEncodedSkyMode = null, lastEncodedFogMode = null, lastEncodedLutDetail = 0;
   function encode(encoder, {
     width = 1, height = 1, invVp16, camPos3 = [0, 2, 0],
     mainLight = undefined, sunDir3 = [0.5, 0.7, 0.5], sunColor3 = [1.0, 0.94, 0.84], sunIntensity = 3.1, mainLightEnabled = true,
     skyMode: reqSkyMode = undefined, fogMode: reqFogMode = undefined, froxelEnabled = undefined,
+    skyLutDetailEnabled: reqLutDetailOn = undefined, skyLutDetailStrength: reqLutDetailStr = undefined,
     maxFogDistMeters = undefined, timeSec = 0,
     hdrSrcView = null, depthView = null, skyLutView = null, froxelView = null, hdrDstView = null, tsFrame = null,
   } = {}) {
@@ -280,9 +275,14 @@ export function createWebGpuAtmosphereCompositePass({
     const ml = mainLight !== undefined
       ? normalizeMainDirectionalLight(mainLight)
       : normalizeMainDirectionalLight({ enabled: mainLightEnabled, direction: sunDir3, color: sunColor3, intensity: sunIntensity });
+    const effLutDetailOn = reqLutDetailOn !== undefined ? Boolean(reqLutDetailOn) : curLutDetailOn;
+    const effLutDetailStr = skyModeCode === 1 && effLutDetailOn && skyLutView
+      ? Math.max(0, Math.min(1, Number(reqLutDetailStr ?? curLutDetailStr) || 0))
+      : 0;
     lastMainLightActive = ml.active;
     lastEncodedSkyMode = effSkyStr;
     lastEncodedFogMode = effFogStr;
+    lastEncodedLutDetail = effLutDetailStr;
     const effFogDist = Number(maxFogDistMeters ?? cfgMaxFogDist) || 260;
     const tSec = Number(timeSec) || 0;
 
@@ -291,7 +291,7 @@ export function createWebGpuAtmosphereCompositePass({
     uF32[20] = Math.max(1, width); uF32[21] = Math.max(1, height); uF32[22] = skyModeCode; uF32[23] = fogModeCode;
     uF32[24] = ml.direction[0]; uF32[25] = ml.direction[1]; uF32[26] = ml.direction[2]; uF32[27] = ml.intensity;
     uF32[28] = ml.color[0]; uF32[29] = ml.color[1]; uF32[30] = ml.color[2]; uF32[31] = ml.active ? 1.0 : 0.0;
-    uF32[32] = curStrength; uF32[33] = curAerial; uF32[34] = tSec; uF32[35] = 0;
+    uF32[32] = curStrength; uF32[33] = curAerial; uF32[34] = tSec; uF32[35] = effLutDetailStr;
     uF32[36] = sky1State.atmosphereThickness; uF32[37] = sky1State.exposure; uF32[38] = sky1State.sunSizeRange[0]; uF32[39] = sky1State.moonSizeRange[0];
     uF32[40] = sky1State.cloudEnabled ? 1.0 : 0.0; uF32[41] = sky1State.cloudScale; uF32[42] = sky1State.cloudSpeed; uF32[43] = sky1State.cloudIntensity;
     uF32[44] = sky1State.cloudDistribution[0]; uF32[45] = sky1State.cloudDistribution[1]; uF32[46] = sky1State.cloudDisappearHeight; uF32[47] = tSec;
@@ -331,6 +331,10 @@ export function createWebGpuAtmosphereCompositePass({
     setEnabled: (v) => { isEnabled = Boolean(v); },
     setSkyMode: (m) => { if (m === 'sky1' || m === 'sky_lut' || m === 'off') curSkyMode = m; },
     getSkyMode: () => curSkyMode,
+    setSkyLutDetailEnabled: (v) => { curLutDetailOn = Boolean(v); },
+    isSkyLutDetailEnabled: () => curLutDetailOn,
+    setSkyLutDetailStrength: (v) => { if (Number.isFinite(Number(v))) curLutDetailStr = Math.max(0, Math.min(1, Number(v))); },
+    getSkyLutDetailStrength: () => curLutDetailStr,
     setFogMode: (m) => { if (m === 'off' || m === 'sphere_fog' || m === 'froxel_3d') curFogMode = m; },
     getFogMode: () => curFogMode,
     setSky1Params: (patch = {}) => { Object.assign(sky1State, patch); },
@@ -341,18 +345,14 @@ export function createWebGpuAtmosphereCompositePass({
     get isGpuAllocated() { return Boolean(pipe); },
     getStats: () => ({
       enabled: isEnabled, skyMode: lastEncodedSkyMode || curSkyMode, fogMode: lastEncodedFogMode || curFogMode,
-      mainLightActive: lastMainLightActive,
-      blendStrength: curStrength, aerialStrength: curAerial, maxFogDistMeters: cfgMaxFogDist,
-      sky1: { ...sky1State }, sphereFog: { ...sfState }, bindGroupCreateCount,
+      skyLutDetailEnabled: curLutDetailOn, skyLutDetailStrength: curLutDetailStr, lastEncodedLutDetail,
+      mainLightActive: lastMainLightActive, blendStrength: curStrength, aerialStrength: curAerial,
+      maxFogDistMeters: cfgMaxFogDist, sky1: { ...sky1State }, sphereFog: { ...sfState }, bindGroupCreateCount,
     }),
     dispose() {
       if (disposed) return;
-      disposed = true;
-      unsubConfig();
-      bgCache.length = 0;
-      uniBuf?.destroy?.();
-      fallbackSkyTex?.destroy?.();
-      fallbackFroxelTex?.destroy?.();
+      disposed = true; unsubConfig(); bgCache.length = 0;
+      uniBuf?.destroy?.(); fallbackSkyTex?.destroy?.(); fallbackFroxelTex?.destroy?.();
       pipe = null; uniBuf = null; fallbackSkyTex = null; fallbackSkyView = null; fallbackFroxelTex = null; fallbackFroxelView = null;
     },
   };

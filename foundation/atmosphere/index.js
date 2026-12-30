@@ -43,6 +43,13 @@ export {
 } from './FtSky1ProceduralWgsl.js';
 
 export {
+  FT_SKY_LUT_DETAIL_DEFAULTS,
+  blendSky1WithLutDetailCpu,
+  buildFtSkyLutDetailBlendWgsl,
+  WGSL_FT_SKY_LUT_DETAIL_BLEND_SNIPPET,
+} from './FtSkyLayerBlendMath.js';
+
+export {
   FT_SKY1_DEFAULTS,
   projectSky1CloudShellUv,
   evaluateFtSky1CloudDomeCpu,

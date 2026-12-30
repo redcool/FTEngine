@@ -3,7 +3,9 @@
   "domain": "atmosphere-post",
   "desc": "PowerLit Sky1 / Sky-View LUT 主光联动天空、SphereFog / Froxel 体积雾与 PowerPost SimpleBloom / SimpleDoF 参数",
   "atmosphere": {
-    "skyMode": { "value": "sky1", "type": "enum", "options": ["sky1", "sky_lut", "off"], "desc": "天空模式：sky1=PowerLit Sky1物理云天(太阳/月亮/流动云层), sky_lut=24h Sky-View LUT, off=关闭" },
+    "skyMode": { "value": "sky1", "type": "enum", "options": ["sky1", "sky_lut", "off"], "desc": "基础天空盒模式：sky1=PowerLit Sky1物理云天(全设备推荐), sky_lut=纯Sky-View LUT调试对照, off=关闭" },
+    "enableSkyLutDetail": { "value": false, "type": "boolean", "desc": "在 Sky1 基础天空盒之上叠加 192×108 SkyLUT 物理大气细节（保留太阳与流动云层；Low/Medium 中低端机默认关闭）" },
+    "skyLutDetailStrength": { "value": 0.45, "type": "number", "min": 0.0, "max": 1.0, "step": 0.05, "desc": "SkyLUT 物理大气细节叠加融合强度（平滑增强地平线多散射色带与远山空气透视）" },
     "fogMode": { "value": "off", "type": "enum", "options": ["off", "sphere_fog", "froxel_3d"], "desc": "雾效模式：off=关闭, sphere_fog=PowerXXX球形距离+高度双色雾, froxel_3d=80×45×32体积雾" },
     "sunElevationDeg": { "value": 32.0, "type": "number", "min": -12.0, "max": 89.5, "step": 0.5, "desc": "太阳高度角（度，兼容离线预览；实景以主方向光为唯一权威）" },
     "sunAzimuthDeg": { "value": 42.0, "type": "number", "min": -180.0, "max": 360.0, "step": 1.0, "desc": "太阳方位角（度）" },

@@ -100,6 +100,7 @@ export function createFtQualitySettings({
     giSwitcher = null,
     ssrPass = null,
     atmosphere = null,
+    atmosphereComposite = null,
     bloomPass = null,
     dofPass = null,
     streamingScheduler = null,
@@ -119,6 +120,8 @@ export function createFtQualitySettings({
     giSwitcher?.setMode?.(q.giMode);
     ssrPass?.setEnabled?.(q.reflectionMode === 'hiz_ssr');
     atmosphere?.setFroxelEnabled?.(q.atmosphereMode === 'lut_plus_froxel');
+    atmosphereComposite?.setSkyLutDetailEnabled?.(Boolean(q.enableSkyLutDetail));
+    atmosphereComposite?.setSkyLutDetailStrength?.(Number(q.skyLutDetailStrength ?? 0.45));
     bloomPass?.setEnabled?.(q.simpleBloomLevel > 0);
     dofPass?.setEnabled?.(q.simpleDofTaps > 0);
     streamingScheduler?.setThermalThrottle?.(q.streamingProfile === 'mobile_thermal');

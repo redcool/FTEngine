@@ -11,7 +11,7 @@
     #c { width: 100%; height: 100%; display: block; cursor: grab; }
     #c:active { cursor: grabbing; }
     #hud {
-      position: fixed; top: 12px; left: 12px; width: 356px; max-height: calc(100vh - 24px); overflow-y: auto;
+      position: fixed; top: 46px; left: 12px; width: 356px; max-height: calc(100vh - 58px); overflow-y: auto;
       background: rgba(9, 14, 24, 0.88); backdrop-filter: blur(10px);
       border: 1px solid rgba(56, 189, 248, 0.38); border-radius: 11px; padding: 12px 13px; font-size: 11.5px;
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55); z-index: 20;
@@ -182,14 +182,19 @@
     </div>
 
     <div class="sec">
-      <div class="sec-title">4C. 🌅 主方向光联动 Sky1云天 &amp; SphereFog/Froxel &amp; SimpleDOF（决策 #147）</div>
+      <div class="sec-title">4C. 🌅 天空分层 (Sky1基础+SkyLUT细节叠加) &amp; SphereFog/Froxel &amp; SimpleDOF</div>
       <div class="btn-row" style="margin-bottom:4px;">
         <button id="btn-main-sun" class="active">☀ 主平行光: 开</button>
         <select id="sel-sky-mode" style="flex:1;border-radius:6px;padding:3px 5px;font-size:11px;border:1px solid rgba(148,163,184,0.35);background:#0f172a;color:#f8fafc;">
-          <option value="sky1" selected>Sky1 物理云天 (太阳/月亮HG+流动云层)</option>
-          <option value="sky_lut">SkyLUT 24h 物理大气表</option>
+          <option value="sky1" selected>Sky1 基础天空盒 (太阳/月亮+流动云层 · 全设备)</option>
+          <option value="sky_lut">Pure SkyLUT (纯物理散射表 · 调试对照)</option>
           <option value="off">Off（关闭天空Pass）</option>
         </select>
+      </div>
+      <div class="slider-row">
+        <label class="chk" style="margin:0;"><input type="checkbox" id="chk-skylut-detail" /> 叠加 SkyLUT 细节 (中低端默认关)</label>
+        <span><b id="lbl-skylut-detail">0.45</b></span>
+        <input id="rng-skylut-detail" type="range" min="0" max="1" step="0.05" value="0.45" style="max-width:74px;" />
       </div>
       <div class="slider-row">
         <span>主光高度/方位: <b id="lbl-sun-angles">42° / 33°</b></span>
@@ -255,7 +260,7 @@
     import { createWebGpuSimpleBloomPass, createWebGpuSimpleDofPass } from '../foundation/post-process/index.js';
     import { createWebGpuAtmosphericSkyLutSystem, createWebGpuAtmosphereCompositePass, deriveSky1EnvironmentFromMainLight } from '../foundation/atmosphere/index.js';
     import { createFtShowcaseHost, FT_LOOP_MODES, FT_THERMAL_PACING_MODES } from './common/FtShowcaseHost.js';
-    import { injectFtEditorTheme, createFtContextMenu, buildStandardEntityMenuItems } from '../editor/index.js';
+    import { injectFtEditorTheme, createFtContextMenu, buildStandardEntityMenuItems, mountFtEditorMenuWithPublishLauncher } from '../editor/index.js';
     import { createFtGizmoToolbarWidget } from '../editor/FtGizmoToolbarWidget.js';
     import { createFtConfigEditorPanel } from '../editor/FtConfigEditorPanel.js';
 
@@ -464,8 +469,12 @@
       const simpleBloom = createWebGpuSimpleBloomPass({ device, configRegistry });
       const simpleDof = createWebGpuSimpleDofPass({ device, configRegistry });
       const atmoSystem = createWebGpuAtmosphericSkyLutSystem({ device, configRegistry, enableFroxelFog: false });
-      const atmoComposite = createWebGpuAtmosphereCompositePass({ device, configRegistry, enabled: true, skyMode: 'sky1', fogMode: 'off' });
-      let curSkyMode = 'sky1', curFogMode = 'off';
+      let curSkyMode = 'sky1', curFogMode = 'off', skyLutDetailOn = false, skyLutDetailStrength = 0.45;
+      const atmoComposite = createWebGpuAtmosphereCompositePass({ device, configRegistry, enabled: true, skyMode: curSkyMode, fogMode: curFogMode, skyLutDetailEnabled: skyLutDetailOn, skyLutDetailStrength });
+      const ftEditorMenu = mountFtEditorMenuWithPublishLauncher({
+        container: document.body, windowObject: window, currentScenePath: 'examples/v1000-unified-4track-webgpu-hybrid-demo.html',
+        extraMenuItems: [{ groupId: 'scene', id: 'v1000_overview', label: '重置枢纽全景视角', onAction: () => document.getElementById('cam-overview')?.click() }],
+      });
       const mainLightState = { exists: true, enabled: true, elevationDeg: 42, azimuthDeg: 33, direction: [0.62, 0.67, 0.41], color: [1.0, 0.93, 0.82], intensity: 3.1 };
       const syncHybridMainLight = (patch = {}) => {
         if (patch.exists !== undefined) mainLightState.exists = Boolean(patch.exists);
@@ -517,6 +526,18 @@
         syncHybridMainLight();
         return curFogMode;
       };
+      const setHybridSkyLutDetail = (enabled, strength = skyLutDetailStrength) => {
+        skyLutDetailOn = Boolean(enabled);
+        if (Number.isFinite(Number(strength))) skyLutDetailStrength = Math.max(0, Math.min(1, Number(strength)));
+        configRegistry.setParam('atmosphere-post', 'atmosphere.enableSkyLutDetail', skyLutDetailOn);
+        configRegistry.setParam('atmosphere-post', 'atmosphere.skyLutDetailStrength', skyLutDetailStrength);
+        atmoComposite.setSkyLutDetailEnabled(skyLutDetailOn);
+        atmoComposite.setSkyLutDetailStrength(skyLutDetailStrength);
+        if (document.getElementById('chk-skylut-detail')) document.getElementById('chk-skylut-detail').checked = skyLutDetailOn;
+        if (document.getElementById('rng-skylut-detail')) document.getElementById('rng-skylut-detail').value = String(skyLutDetailStrength);
+        if (document.getElementById('lbl-skylut-detail')) document.getElementById('lbl-skylut-detail').textContent = skyLutDetailStrength.toFixed(2);
+        return { enabled: skyLutDetailOn, strength: skyLutDetailStrength };
+      };
       syncHybridMainLight();
       configRegistry.setParam('atmosphere-post', 'simpleDof.focusDistance', 55);
       configRegistry.setParam('atmosphere-post', 'simpleDof.depthRange', 16);
@@ -524,6 +545,8 @@
       document.getElementById('rng-sun-el').oninput = (e) => syncHybridMainLight({ elevationDeg: Number(e.target.value) });
       document.getElementById('rng-sun-az').oninput = (e) => syncHybridMainLight({ azimuthDeg: Number(e.target.value) });
       document.getElementById('sel-sky-mode').onchange = (e) => setHybridSkyMode(e.target.value);
+      document.getElementById('chk-skylut-detail').onchange = (e) => setHybridSkyLutDetail(e.target.checked, skyLutDetailStrength);
+      document.getElementById('rng-skylut-detail').oninput = (e) => setHybridSkyLutDetail(skyLutDetailOn, Number(e.target.value));
       document.getElementById('sel-fog-mode').onchange = (e) => setHybridFogMode(e.target.value);
       document.getElementById('rng-fog-mieg').oninput = (e) => {
         const g = Number(e.target.value);
@@ -1004,12 +1027,13 @@
             onTransparentOverlay(enc, f) {
               const effMainLight = { ...mainLightState, enabled: Boolean(mainLightState.exists && mainLightState.enabled), intensity: (mainLightState.exists && mainLightState.enabled) ? mainLightState.intensity : 0 };
               if (curSkyMode !== 'off' || curFogMode !== 'off') {
-                if (curSkyMode === 'sky_lut' || curFogMode === 'froxel_3d') {
+                if (curSkyMode === 'sky_lut' || curFogMode === 'froxel_3d' || (curSkyMode === 'sky1' && skyLutDetailOn)) {
                   atmoSystem.encode(enc, { invVp16: f.invVp16, camPos3: f.camPos3, mainLight: effMainLight });
                 }
                 if (atmoComposite.isEnabled && atmoComposite.encode(enc, {
                   width: f.width, height: f.height, invVp16: f.invVp16, camPos3: f.camPos3,
                   mainLight: effMainLight, skyMode: curSkyMode, fogMode: curFogMode,
+                  skyLutDetailEnabled: skyLutDetailOn, skyLutDetailStrength,
                   timeSec: now * 0.001, nearPlane: 0.5, farPlane: 2200,
                   maxFogDistMeters: configRegistry.getParam('atmosphere-post', 'atmosphere.maxFogDistMeters') || 260,
                   hdrSrcView: f.hdrGammaBlit.getHdrView(), depthView: f.mergedDepthView,
@@ -1222,6 +1246,13 @@
         getMainDirectionalLight: () => ({ ...mainLightState, direction: [...mainLightState.direction], color: [...mainLightState.color], rendererSun: vmRenderer.getSunLight() }),
         setSkyMode: setHybridSkyMode,
         getSkyMode: () => curSkyMode,
+        setSkyLutDetailEnabled: (on) => setHybridSkyLutDetail(on, skyLutDetailStrength),
+        setSkyLutDetailStrength: (s) => setHybridSkyLutDetail(skyLutDetailOn, s),
+        getSkyLayerState: () => ({ skyMode: curSkyMode, enableSkyLutDetail: skyLutDetailOn, skyLutDetailStrength, atmoComposite: atmoComposite.getStats(), atmoSystem: atmoSystem.getStats() }),
+        openPublishModal: () => ftEditorMenu.openPublishModal(),
+        openRemoteDebuggerModal: () => ftEditorMenu.openRemoteDebuggerModal(),
+        closeLauncherModal: () => ftEditorMenu.closeModal(),
+        ftEditorMenu,
         setFogMode: setHybridFogMode,
         getFogMode: () => curFogMode,
         setFroxelMieG: (g) => { const res = configRegistry.setParam('atmosphere-post', 'atmosphere.mieG', Number(g)); atmoSystem.setMieG(res.value); document.getElementById('rng-fog-mieg').value = String(res.value); document.getElementById('lbl-fog-mieg').textContent = res.value.toFixed(2); return res.value; },

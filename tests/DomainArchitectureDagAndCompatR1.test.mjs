@@ -40,7 +40,9 @@ function classifyLayer(relPosix) {
   const segs = relPosix.split('/');
   const top = segs[0];
   if (top === 'Plugins') return { layer: 'PLUGIN', domain: 'Plugins' };
-  if (top === 'editor' || top === 'ft-editor') return { layer: 'L4', domain: 'editor' };
+  if (top === 'editor' || top === 'ft-editor' || top === 'build-deploy' || top === 'remote-debugger') {
+    return { layer: 'L4', domain: top === 'ft-editor' ? 'editor' : top };
+  }
   if (L0_DOMAINS.has(top)) return { layer: 'L0', domain: top };
   if (L1_DOMAINS.has(top)) return { layer: 'L1', domain: top };
   if (top === 'rendering' && segs[1] === 'pipeline') return { layer: 'L3', domain: 'rendering/pipeline' };

@@ -56,6 +56,7 @@ export * from './FtConfigEditorPanel.js';
 export * from './FtPassProfilerOverlay.js';
 export * from './FtEditorMenuRegistry.js';
 export * from './FtEditorTopMenuBar.js';
+export * from './FtEditorPublishAndDebugLauncher.js';
 export * from './FtFrameDebuggerPanel.js';
 export * from './FtFloatingWindowsToggleButton.js';
 export * from './FtEditorViewportSession.js';
