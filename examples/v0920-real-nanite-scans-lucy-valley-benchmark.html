@@ -481,6 +481,7 @@
     import { createFtSceneOutlinerPanel } from '../editor/FtSceneOutlinerPanel.js';
     import { injectFtEditorTheme, createFtThemeSelector, createFtLoadingFlowOverlay, createFtContextMenu, buildStandardEntityMenuItems, createFtEditorPublishAndDebugLauncher } from '../editor/index.js';
     import { createFtLoadingFlowChannel, FT_LOADING_MODES, FT_LOADING_STAGES } from '../foundation/loading/index.js';
+    import { createFtAsyncAssetLoader, FT_ASYNC_PRIORITIES } from '../async-loader/index.js';
     import { createFtShowcaseHelpModal } from './common/FtShowcaseHelpModal.js';
     import { createFtLiveShaderRegistry } from '../foundation/ft-shader-compiler/index.js';
 
@@ -619,11 +620,13 @@
         cv.width = size; cv.height = size;
         const ctx2d = cv.getContext('2d', { willReadFrequently: true });
         const decodeToRgba = async (url, isArm = false) => {
-          const r = await fetch(url);
-          const bmp = await createImageBitmap(await r.blob());
+          const dec = await vmAsyncLoader.enqueue({
+            url, decodeType: 'image_bitmap', priority: FT_ASYNC_PRIORITIES.HIGH, tag: 'vm_pbr_tex', bypassCache: true,
+          });
+          let bmp = dec?.imageBitmap || null;
+          if (!bmp && dec?.buffer) bmp = await createImageBitmap(new Blob([dec.buffer]));
           ctx2d.clearRect(0, 0, size, size);
-          ctx2d.drawImage(bmp, 0, 0, size, size);
-          bmp.close?.();
+          if (bmp) { ctx2d.drawImage(bmp, 0, 0, size, size); bmp.close?.(); }
           const data = new Uint8Array(ctx2d.getImageData(0, 0, size, size).data);
           if (isArm) { for (let i = 3; i < data.length; i += 4) data[i] = 0; }
           return data;
@@ -848,24 +851,34 @@
       return { assetIndices: [0, 1, 2, 3, 4, 5, 6], instances: out, uniqueTris: uTris };
     }
 
-    // 预拉取全部真实扫描 .ftvm + 8 套 CC0 Poly Haven 1K PBR 贴图数组（仅加载一次，并向 FtLoadingFlowChannel 汇报真实计数进度）
+    // 独立核心异步流式加载器（Worker 池零拷贝解码 + 相机周围/视锥优先 + 1.5ms/帧上传预算 + FtLoadingFlowChannel 联动）
+    const vmAsyncLoader = createFtAsyncAssetLoader({
+      concurrency: 3, uploadBudgetMs: 1.5, maxCacheBytes: 192 * 1024 * 1024,
+      loadingChannel, loadingTaskId: 'ftvm', loadingLabel: '扫描 .ftvm 资产 (Worker 流式)',
+      baseUrl: location.href,
+    });
+    const VM_SCAN_ANCHORS = [
+      [-4, 10, -88], [6, 9, -76], [-18, 9, -68], [18, 9, -68], [-24, 9, -56], [0, 8, -96], [10, 8, -110], [2, 3, -52],
+    ];
+    vmAsyncLoader.updateCameraState({ eye: [-4, 16, -46], forward: [0, -0.15, -0.98], velocity: [0, 0, 0], fovDeg: 56 });
     const ftvmCache = new Array(ASSET_CATALOG.length);
     let realPbrTextures = null;
     let jackieAnimClip = null;
-    let ftvmLoadedCount = 0;
-    loadingChannel.updateSubTask('ftvm', { label: '扫描 .ftvm 资产', done: 0, total: ASSET_CATALOG.length, stage: FT_LOADING_STAGES.PSO_WARMUP, message: '正在并行加载真实外部高精度扫描资产…' });
     try {
       await Promise.all([
         ...ASSET_CATALOG.map(async (item, idx) => {
-          const resp = await fetch(item.url);
-          if (!resp.ok) throw new Error(`拉取 ${item.url} 失败: HTTP ${resp.status}`);
-          ftvmCache[idx] = new Uint8Array(await resp.arrayBuffer());
-          ftvmLoadedCount += 1;
-          loadingChannel.updateSubTask('ftvm', { label: '扫描 .ftvm 资产', done: ftvmLoadedCount, total: ASSET_CATALOG.length, stage: FT_LOADING_STAGES.PSO_WARMUP });
+          const anchor = VM_SCAN_ANCHORS[idx] || [0, 8, -80];
+          const dec = await vmAsyncLoader.enqueue({
+            id: `vm_scan_${item.id}`, label: item.name, url: item.url,
+            decodeType: 'ftvm_cluster', priority: idx < 4 ? FT_ASYNC_PRIORITIES.HIGH : FT_ASYNC_PRIORITIES.NORMAL,
+            boundsCenter: anchor, boundsRadius: 12, isVmCluster: true, lodLevel: 0, tag: 'vm_scan_ftvm',
+          });
+          ftvmCache[idx] = new Uint8Array(dec.buffer);
         }),
-        fetch('/tmp/external-nanite-benchmarks/ftvm/mixamo_jackie.ftan')
-          .then(async (r) => (r.ok ? parseFtvmAnimClipBuffer(new Uint8Array(await r.arrayBuffer())) : null))
-          .then((clip) => { jackieAnimClip = clip; })
+        vmAsyncLoader.enqueue({
+          id: 'vm_jackie_anim', label: 'Jackie 骨骼动画', url: '/tmp/external-nanite-benchmarks/ftvm/mixamo_jackie.ftan',
+          decodeType: 'arraybuffer', priority: FT_ASYNC_PRIORITIES.PREFETCH, tag: 'vm_anim_clip',
+        }).then((dec) => { jackieAnimClip = dec?.buffer ? parseFtvmAnimClipBuffer(new Uint8Array(dec.buffer)) : null; })
           .catch(() => { jackieAnimClip = null; }),
         loadRealPolyHavenPbrTextures(1024).then((tex) => { realPbrTextures = tex; }),
       ]);
@@ -3931,8 +3944,17 @@
     if (curThermalPacing === FT_THERMAL_PACING_MODES.VSYNC_60) submitSingleSceneFrame(performance.now(), true);
     else pumpOffscreenUncapped();
 
+    let prevAsyncCamPos = [0, 0, 0], lastAsyncCamTick = 0;
     function loop(now) {
       if (document.hidden) { requestAnimationFrame(loop); return; }
+      const camDt = lastAsyncCamTick > 0 ? Math.max(0.004, (now - lastAsyncCamTick) * 0.001) : 0.016;
+      const vx = (camPosArr[0] - prevAsyncCamPos[0]) / camDt;
+      const vy = (camPosArr[1] - prevAsyncCamPos[1]) / camDt;
+      const vz = (camPosArr[2] - prevAsyncCamPos[2]) / camDt;
+      prevAsyncCamPos[0] = camPosArr[0]; prevAsyncCamPos[1] = camPosArr[1]; prevAsyncCamPos[2] = camPosArr[2];
+      lastAsyncCamTick = now;
+      vmAsyncLoader.updateCameraState({ eye: camPosArr, forward: camFwdArr, velocity: [vx, vy, vz], fovDeg: perspCamera.fov });
+      vmAsyncLoader.pumpMainThreadUploads(1.5);
       if (vmRenderer && !vmRenderer.isDisposed && !vmRenderer.isDeviceLost) {
         const isPlayView = viewportSession.editPlayMode === EDIT_PLAY_MODES.PLAY && !viewportSession.isSceneViewWindow();
         const wantPreview = !isPlayView && cameraPreviewPanel.isVisible() && (previewDirty || (now - lastPreviewTs >= 160));
@@ -4286,8 +4308,11 @@
       listLiveShaders: () => liveShaderRegistry.listShaders(),
       recompileLiveShader: (id, code) => liveShaderRegistry.recompileShader(id, code),
       revertLiveShader: (id) => liveShaderRegistry.revertShader(id),
+      getAsyncLoaderTelemetry: () => vmAsyncLoader.getTelemetry(),
+      asyncLoader: vmAsyncLoader,
       getSnapshot: () => latestSnap,
     };
+    window.addEventListener('pagehide', () => vmAsyncLoader.dispose());
   </script>
 </body>
 </html>

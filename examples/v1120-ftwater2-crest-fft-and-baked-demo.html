@@ -18,12 +18,8 @@
       background: rgba(7, 16, 30, 0.86); border: 1px solid rgba(56, 189, 248, 0.42);
       backdrop-filter: blur(9px); font-size: 12px; line-height: 1.45; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
     }
-    .hud-head {
-      display: flex; justify-content: space-between; align-items: center; gap: 8px;
-      padding: 9px 13px; cursor: pointer; user-select: none; border-bottom: 1px solid rgba(56, 189, 248, 0.22);
-    }
-    #hud.collapsed .hud-body { display: none; }
-    #hud.collapsed .hud-head { border-bottom-color: transparent; }
+    .hud-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 9px 13px; cursor: pointer; user-select: none; border-bottom: 1px solid rgba(56, 189, 248, 0.22); }
+    #hud.collapsed .hud-body { display: none; } #hud.collapsed .hud-head { border-bottom-color: transparent; }
     .hud-title { font-size: 13px; font-weight: 700; color: #38bdf8; }
     .pill { font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; padding: 2px 7px; border-radius: 999px; background: rgba(16, 185, 129, 0.18); border: 1px solid rgba(16, 185, 129, 0.55); color: #34d399; }
     .hud-body { padding: 9px 13px 11px; }
@@ -95,6 +91,7 @@
     import { createFtSky1CloudDome } from '../foundation/atmosphere/index.js';
     import { createFtLoadingFlowChannel, FT_LOADING_MODES, FT_LOADING_STAGES } from '../foundation/loading/index.js';
     import { createFtLoadingFlowOverlay } from '../editor/ui-core/FtLoadingFlowOverlay.js';
+    import { createFtAsyncAssetLoader, FT_ASYNC_PRIORITIES } from '../async-loader/index.js';
     import {
       FT_WATER2_TRACKS, FT_WATER2_BAKED_TIERS,
       createProceduralPowerTexturePack, loadFtPowerTextures, mountFtWater2ToThree,
@@ -107,8 +104,12 @@
     const urlParams = new URLSearchParams(location.search);
     const forceNoCommercial = urlParams.get('mode') === 'no-commercial' || urlParams.get('noCommercial') === '1';
 
-    const loadingChannel = createFtLoadingFlowChannel({ flowId: 'ftwater2', mode: FT_LOADING_MODES.SHOWCASE, initialMessage: '首帧水体就绪，后台加载真源贴图...' });
+    const loadingChannel = createFtLoadingFlowChannel({ flowId: 'ftwater2', mode: FT_LOADING_MODES.SHOWCASE, initialMessage: '首帧水体就绪，后台 Worker 加载真源贴图...' });
     const loadingOverlay = createFtLoadingFlowOverlay({ channel: loadingChannel, container: document.body });
+    const waterAsyncLoader = createFtAsyncAssetLoader({
+      concurrency: 2, uploadBudgetMs: 1.5, maxCacheBytes: 96 * 1024 * 1024, noCommercialMode: forceNoCommercial,
+      loadingChannel, loadingTaskId: 'water2_async', loadingLabel: 'FTWater 2.0 贴图/烘焙流', baseUrl: location.href,
+    });
 
     const canvas = document.getElementById('stage');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -242,20 +243,35 @@
     }
     syncBadge();
 
+    async function loadBakedTierViaAsyncLoader(tier) {
+      if (forceNoCommercial || !waterCtrl.getDiagnostics().bakedServerAvailable) return false;
+      const base = '/shared-assets/water/blender-ocean-baked/';
+      const man = await waterAsyncLoader.enqueue({ id: 'water2_manifest', url: `${base}manifest.json`, decodeType: 'json', priority: FT_ASYNC_PRIORITIES.HIGH, tier: 'active' });
+      const tiers = man?.data?.tiers;
+      const info = Array.isArray(tiers) ? tiers.find((t) => t?.id === tier) : tiers?.[tier];
+      const dispUrl = info?.files?.dispFoam?.url || (info?.dispFile ? base + info.dispFile : '');
+      const normUrl = info?.files?.normalHeight?.url || (info?.normFile ? base + info.normFile : '');
+      if (!dispUrl) return false;
+      const [disp, norm] = await Promise.all([
+        waterAsyncLoader.enqueue({ id: `water2_disp_${tier}`, tag: 'water_baked_bin', url: dispUrl, decodeType: 'ftwater_bin', priority: FT_ASYNC_PRIORITIES.PREFETCH, tier: 'inactive_track' }),
+        normUrl ? waterAsyncLoader.enqueue({ id: `water2_norm_${tier}`, tag: 'water_baked_bin', url: normUrl, decodeType: 'ftwater_bin', priority: FT_ASYNC_PRIORITIES.PREFETCH, tier: 'inactive_track' }) : Promise.resolve(null),
+      ]);
+      if (disp?.buffer) waterCtrl.loadBakedBuffersDirect(disp.buffer, norm?.buffer || null, tier);
+      return Boolean(disp?.buffer);
+    }
     async function switchTrackWithFeedback(nextTrack) {
-      const needsLazyBaked = nextTrack === FT_WATER2_TRACKS.BLENDER_BAKED && !waterCtrl.oceanSeq.getFtw2Packs().dispPack;
-      if (needsLazyBaked) {
-        loadingChannel.setStage(FT_LOADING_STAGES.STREAMING_VISIBLE, { message: '按需加载 Blender 64帧烘焙包 (.ftwater.bin)...', progress: 0.45 });
-      }
+      if (nextTrack !== FT_WATER2_TRACKS.BLENDER_BAKED) waterAsyncLoader.cancel('water_baked_bin');
+      const needsLazy = nextTrack === FT_WATER2_TRACKS.BLENDER_BAKED && !waterCtrl.oceanSeq.getFtw2Packs().dispPack;
+      if (needsLazy) { loadingChannel.setStage(FT_LOADING_STAGES.STREAMING_VISIBLE, { message: 'Worker 按需拉取 Blender 64帧烘焙包 (.ftwater.bin)...', progress: 0.45 }); await loadBakedTierViaAsyncLoader(waterCtrl.activeBakedTier).catch(() => false); }
       const res = await waterCtrl.setTrack(nextTrack);
       syncBadge(); renderSingleStep(0.016); updateStatusHud();
-      if (needsLazyBaked) loadingChannel.complete('Blender 烘焙轨就绪');
+      if (needsLazy) loadingChannel.complete('Blender 烘焙轨就绪');
       return res;
     }
-
     async function switchBakedTierWithFeedback(nextTier) {
-      loadingChannel.setStage(FT_LOADING_STAGES.STREAMING_VISIBLE, { message: `按需切换海况档位 (${nextTier})...`, progress: 0.5 });
-      const res = await waterCtrl.setBakedTier(nextTier);
+      loadingChannel.setStage(FT_LOADING_STAGES.STREAMING_VISIBLE, { message: `Worker/LRU 切换海况档位 (${nextTier})...`, progress: 0.5 });
+      const loaded = await loadBakedTierViaAsyncLoader(nextTier).catch(() => false);
+      const res = loaded ? nextTier : await waterCtrl.setBakedTier(nextTier);
       syncBadge(); renderSingleStep(0.016); updateStatusHud();
       loadingChannel.complete('海况烘焙档就绪');
       return res;
@@ -292,6 +308,7 @@
 
     function renderSingleStep(dt) {
       if (!manualPaused && dt > 0) camBinder.update(dt);
+      waterAsyncLoader.pumpMainThreadUploads(1.5);
       sky1Dome.update(dt, camera.position);
       let gpuEnc = null;
       if (webgpuDevice && waterCtrl.activeTrack === FT_WATER2_TRACKS.FFT_WEBGPU) gpuEnc = webgpuDevice.createCommandEncoder();
@@ -349,8 +366,8 @@
         return window.__FT_WATER2_API__.getStats();
       },
       resumeLive: () => { manualPaused = false; },
-      setThermalPacing: (m) => host.setThermalPacing(m),
-      getThermalPacing: () => host.getThermalPacing(),
+      setThermalPacing: (m) => host.setThermalPacing(m), getThermalPacing: () => host.getThermalPacing(),
+      getAsyncLoaderTelemetry: () => waterAsyncLoader.getTelemetry(),
       getStats: () => {
         const d = waterMounter.getDiagnostics();
         return {
@@ -375,7 +392,7 @@
     } else {
       loadingChannel.setStage(FT_LOADING_STAGES.STREAMING_VISIBLE, { message: '后台异步热加载 5 联水体贴图...', progress: 0.35 });
       Promise.all([
-        loadFtPowerTextures({ THREE, noCommercial: false }),
+        loadFtPowerTextures({ THREE, noCommercial: false, asyncLoader: waterAsyncLoader, useBudgetUpload: true }),
         (async () => {
           if (!navigator.gpu) return null;
           try { const a = await navigator.gpu.requestAdapter(); return a ? await a.requestDevice() : null; }
@@ -385,26 +402,16 @@
         waterCtrl.applyServerCapabilities(nextPack?.capabilities);
         if (gpuDev) { webgpuDevice = gpuDev; waterCtrl.attachWebGpuDevice(gpuDev); }
         if (nextPack && nextPack.loadedRealCount > 0) {
-          const prevPack = powerTexPack;
-          powerTexPack = nextPack;
-          waterMounter.setPowerTextures(powerTexPack.textures);
-          sky1Dome.setTextures(powerTexPack.textures);
-          prevPack.dispose();
-        } else if (nextPack) {
-          nextPack.dispose();
-        }
+          const prevPack = powerTexPack; powerTexPack = nextPack;
+          waterMounter.setPowerTextures(powerTexPack.textures); sky1Dome.setTextures(powerTexPack.textures); prevPack.dispose();
+        } else if (nextPack) nextPack.dispose();
         texturesUpgraded = true;
-        document.getElementById('st-tex-src').textContent = powerTexPack.source === 'shared_power_textures'
-          ? 'powerTextures 5/5 真源' : '程序化无缝贴图 (0 404)';
+        document.getElementById('st-tex-src').textContent = powerTexPack.source === 'shared_power_textures' ? 'powerTextures 5/5 Worker真源' : '程序化无缝贴图 (0 404)';
         if (defaultTrack === FT_WATER2_TRACKS.BLENDER_BAKED) await switchTrackWithFeedback(FT_WATER2_TRACKS.BLENDER_BAKED);
-        renderSingleStep(0.0); syncBadge(); updateStatusHud();
-        apiReady = true; loadingChannel.complete('就绪'); readyResolve?.(true);
-      }).catch((err) => {
-        console.warn('[FTWater2] async asset upgrade fallback:', err?.message || err);
-        apiReady = true; loadingChannel.complete('程序化保底就绪'); readyResolve?.(true);
-      });
+        renderSingleStep(0.0); syncBadge(); updateStatusHud(); apiReady = true; loadingChannel.complete('就绪'); readyResolve?.(true);
+      }).catch((err) => { console.warn('[FTWater2] async asset upgrade fallback:', err?.message || err); apiReady = true; loadingChannel.complete('程序化保底就绪'); readyResolve?.(true); });
     }
-    window.addEventListener('pagehide', () => { loadingOverlay.dispose(); loadingChannel.dispose(); });
+    window.addEventListener('pagehide', () => { waterAsyncLoader.dispose(); loadingOverlay.dispose(); loadingChannel.dispose(); });
   </script>
 </body>
 </html>

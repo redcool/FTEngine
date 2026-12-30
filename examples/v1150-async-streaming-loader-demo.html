@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="zh-CN" data-ft-theme="song_dunhuang">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v1.1.5 · 异步流式加载多策略可视化压测台（Worker 零拷贝 + 1.5ms 帧预算）</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/three.module.js",
+        "@ft/common/": "/@ft-common/",
+        "@ft/engine/": "/@ft-engine/"
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: var(--ft-bg-0, #111214); color: var(--ft-text-1, #DED9CE); font: 12px/1.45 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+    #app { display: grid; grid-template-rows: 42px minmax(0, 1fr); width: 100vw; height: 100vh; overflow: hidden; }
+    #topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 12px; background: var(--ft-bg-1, #17191C); border-bottom: 1px solid var(--ft-border, rgba(222,217,206,0.13)); }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13px; color: var(--ft-text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .badge { padding: 2px 8px; border-radius: 999px; font: 600 10.8px ui-monospace, Consolas, monospace; background: var(--ft-accent-bg); border: 1px solid var(--ft-border-focus); color: var(--ft-accent-hi); flex-shrink: 0; }
+    .top-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    #workspace { display: grid; grid-template-columns: 312px minmax(0, 1fr); min-height: 0; overflow: hidden; }
+    #workspace.collapsed { grid-template-columns: 0 minmax(0, 1fr); }
+    #panel { display: flex; flex-direction: column; gap: 10px; padding: 10px 11px 56px; overflow-y: auto; background: var(--ft-bg-1); border-right: 1px solid var(--ft-border); min-width: 0; }
+    #workspace.collapsed #panel { display: none; }
+    .sec { display: flex; flex-direction: column; gap: 7px; padding: 9px 10px; border-radius: 7px; background: var(--ft-bg-2); border: 1px solid var(--ft-border-subtle); }
+    .sec-title { font-size: 11.2px; font-weight: 700; letter-spacing: 0.02em; color: var(--ft-gold); display: flex; align-items: center; justify-content: space-between; }
+    .btn-col { display: flex; flex-direction: column; gap: 5px; }
+    .btn-row { display: flex; gap: 6px; flex-wrap: wrap; }
+    .ft-btn { height: 29px; padding: 0 10px; border-radius: 5px; border: 1px solid var(--ft-border); background: var(--ft-bg-3); color: var(--ft-text-1); font-size: 11.5px; font-weight: 600; cursor: pointer; text-align: left; display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .ft-btn:hover { background: var(--ft-bg-4); border-color: var(--ft-border-focus); }
+    .ft-btn.active { background: var(--ft-accent-bg); border-color: var(--ft-border-focus); color: var(--ft-text-1); }
+    .ft-btn.gold { background: var(--ft-gold-bg); border-color: var(--ft-gold); color: var(--ft-gold); }
+    .ft-btn.play { background: var(--ft-play-bg); border-color: var(--ft-play); color: var(--ft-play-hi); }
+    .ft-btn.compact { height: 26px; padding: 0 8px; font-size: 11px; }
+    .slider-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.2px; color: var(--ft-text-2); }
+    .slider-row input[type="range"] { width: 100%; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-variant-numeric: tabular-nums; }
+    .stat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+    .stat-card { padding: 6px 8px; border-radius: 5px; background: var(--ft-bg-1); border: 1px solid var(--ft-border-subtle); display: flex; flex-direction: column; gap: 2px; }
+    .stat-k { font-size: 10.2px; color: var(--ft-text-2); }
+    .stat-v { font: 700 12.2px ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; color: var(--ft-text-1); }
+    .stat-v.hi { color: var(--ft-accent-hi); }
+    .stat-v.gold { color: var(--ft-gold); }
+    .stat-v.ok { color: var(--ft-play-hi); }
+    .legend { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 8px; font-size: 10.8px; color: var(--ft-text-2); }
+    .leg-item { display: flex; align-items: center; gap: 6px; }
+    .dot { width: 9px; height: 9px; border-radius: 2px; flex-shrink: 0; border: 1px solid rgba(255,255,255,0.18); }
+    #viewport-wrap { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--ft-bg-0); }
+    #stage { width: 100%; height: 100%; display: block; }
+    #vp-hud { position: absolute; top: 10px; left: 10px; pointer-events: none; display: flex; flex-direction: column; gap: 4px; padding: 7px 10px; border-radius: 6px; background: var(--ft-surface); border: 1px solid var(--ft-border); max-width: 440px; }
+    .hud-title { font-weight: 700; font-size: 11.8px; color: var(--ft-accent-hi); }
+    .hud-sub { font-size: 10.8px; color: var(--ft-text-2); }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <div class="brand">
+        <button id="btn-toggle-panel" class="ft-btn compact" type="button" title="折叠/展开左侧策略调参栏">控制栏</button>
+        <span>FTEngine v1.1.5 · 异步流式加载多策略可视化压测台</span>
+        <span class="badge" id="badge-worker">Worker 探测中</span>
+      </div>
+      <div class="top-right" id="top-right"></div>
+    </header>
+
+    <main id="workspace">
+      <aside id="panel">
+        <section class="sec">
+          <div class="sec-title"><span>1. 调度策略 A/B 实时切换</span><span class="mono" id="lbl-strategy">default</span></div>
+          <div class="btn-col">
+            <button class="ft-btn active" type="button" data-strategy="default"><span>相机周围 + 视锥 3× + 速度预测</span><span class="mono">推荐</span></button>
+            <button class="ft-btn" type="button" data-strategy="proximity"><span>纯相机距离优先</span><span class="mono">Proximity</span></button>
+            <button class="ft-btn" type="button" data-strategy="fifo"><span>传统顺序基线 (远角逐行对照)</span><span class="mono">FIFO</span></button>
+          </div>
+        </section>
+
+        <section class="sec">
+          <div class="sec-title"><span>2. 主线程分帧上传闸门</span><span class="mono" id="lbl-budget">1.5 ms/帧</span></div>
+          <div class="slider-row">
+            <input id="rng-budget" type="range" min="0.5" max="4.0" step="0.1" value="1.5" />
+          </div>
+          <div class="btn-row">
+            <button id="btn-budget-safe" class="ft-btn compact active" type="button">1.5ms 平滑防冻</button>
+            <button id="btn-budget-unlim" class="ft-btn compact gold" type="button">50ms 无限制冻结对照</button>
+          </div>
+        </section>
+
+        <section class="sec">
+          <div class="sec-title"><span>3. 一键实机压测与流式动作</span></div>
+          <div class="btn-col">
+            <button id="btn-replay" class="ft-btn play" type="button"><span>重置并重新流式加载 (64 VM 簇)</span><span class="mono">R</span></button>
+            <button id="btn-replay-cache" class="ft-btn" type="button"><span>保留缓存热重载 (验证 LRU 命中)</span><span class="mono">Hit</span></button>
+            <button id="btn-fly-turn" class="ft-btn gold" type="button"><span>高速前飞 + 180° 急转自动取消预取</span><span class="mono">P3</span></button>
+            <button id="btn-lru-evict" class="ft-btn" type="button"><span>触发有界内存 LRU 淘汰回收</span><span class="mono">LRU</span></button>
+          </div>
+        </section>
+
+        <section class="sec">
+          <div class="sec-title"><span>4. 实时流式遥测</span><span class="mono" id="lbl-progress">0/64</span></div>
+          <div class="stat-grid">
+            <div class="stat-card"><span class="stat-k">Worker 池模式/活跃</span><span class="stat-v hi" id="st-worker">-</span></div>
+            <div class="stat-card"><span class="stat-k">主线程峰值/本帧上传</span><span class="stat-v gold" id="st-frame">-</span></div>
+            <div class="stat-card"><span class="stat-k">已零拷贝传输 / 速率</span><span class="stat-v ok" id="st-bytes">-</span></div>
+            <div class="stat-card"><span class="stat-k">已取消 / 过时 P3 取消</span><span class="stat-v" id="st-cancel">-</span></div>
+            <div class="stat-card"><span class="stat-k">LRU 命中率 / 淘汰数</span><span class="stat-v hi" id="st-lru">-</span></div>
+            <div class="stat-card"><span class="stat-k">队列待解码 / 上传队列</span><span class="stat-v" id="st-queue">-</span></div>
+          </div>
+        </section>
+
+        <section class="sec">
+          <div class="sec-title"><span>5. 空间区块流式着色图例</span></div>
+          <div class="legend">
+            <span class="leg-item"><i class="dot" style="background:#2E333A"></i>未加载 (玄墨灰)</span>
+            <span class="leg-item"><i class="dot" style="background:#465361"></i>已入队 (浅黛灰)</span>
+            <span class="leg-item"><i class="dot" style="background:#C49B5C"></i>Worker 解码 (泥金)</span>
+            <span class="leg-item"><i class="dot" style="background:#C68B4E"></i>分帧上传 (秋香赭)</span>
+            <span class="leg-item"><i class="dot" style="background:#5A8FA3"></i>驻留就绪 (汝窑青)</span>
+            <span class="leg-item"><i class="dot" style="background:#8A4C48"></i>LRU 回收 (暗朱砂)</span>
+          </div>
+        </section>
+      </aside>
+
+      <section id="viewport-wrap">
+        <canvas id="stage"></canvas>
+        <div id="vp-hud">
+          <div class="hud-title">FT-VM 异步流式加载器 · 8×8 = 64 空间簇实时可视化</div>
+          <div class="hud-sub">青色圆环 = 相机周围优先圈 · 扇区 = 视锥 3× 加权 · 泥金菱标 = 1.5s 速度预测靶点 · 裸左键点选区块 / F 聚焦 / 右键+WASD 飞行</div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { createFtLoadingFlowChannel, FT_LOADING_STAGES } from '../foundation/loading/FtLoadingFlowChannel.js';
+    import { injectFtUiTokens, applyFtUiTheme, createFtThemeSelector, FT_UI_DEFAULT_THEME_ID } from '../editor/ui-core/FtUiTokens.js';
+    import { createFtLoadingFlowOverlay } from '../editor/ui-core/FtLoadingFlowOverlay.js';
+    import { createFtShowcaseHost } from './common/FtShowcaseHost.js';
+    import { createV1150StreamingDemoRuntime } from './async-streaming/V1150StreamingDemoRuntime.js';
+
+    // 1. 宋韵敦煌默认多主题 + 顶栏主题下拉选单
+    injectFtUiTokens(document);
+    applyFtUiTheme(FT_UI_DEFAULT_THEME_ID, { doc: document, win: window, persist: false, broadcast: false });
+    const topRight = document.getElementById('top-right');
+    const themeSelector = createFtThemeSelector({ doc: document, win: window, container: topRight, compact: true });
+
+    // 2. 5 阶段渐进加载通道 + 覆盖层（启动秒进 Stage 3 角落微进度胶囊）
+    const params = new URLSearchParams(location.search);
+    const noCommercialMode = params.get('mode') === 'no-commercial' || params.get('noCommercial') === '1';
+    const loadingChannel = createFtLoadingFlowChannel({ sceneId: 'v1150-async-streaming' });
+    const loadingOverlay = createFtLoadingFlowOverlay({ channel: loadingChannel, container: document.body });
+    loadingChannel.setCapability({ backend: 'webgl2', degraded: false, reason: 'Worker + 1.5ms 分帧流式验证就绪' });
+    loadingChannel.setStage(FT_LOADING_STAGES.STREAMING_VISIBLE, { message: '64 VM 簇后台 Worker 流式加载中', progress: 0.25 });
+
+    // 3. 3D 场景与异步流式加载核心
+    const viewportWrap = document.getElementById('viewport-wrap');
+    const canvas = document.getElementById('stage');
+    const elBadgeWorker = document.getElementById('badge-worker');
+    const elLblStrategy = document.getElementById('lbl-strategy');
+    const elLblBudget = document.getElementById('lbl-budget');
+    const elLblProgress = document.getElementById('lbl-progress');
+    const elStWorker = document.getElementById('st-worker');
+    const elStFrame = document.getElementById('st-frame');
+    const elStBytes = document.getElementById('st-bytes');
+    const elStCancel = document.getElementById('st-cancel');
+    const elStLru = document.getElementById('st-lru');
+    const elStQueue = document.getElementById('st-queue');
+    let lastHudUpdate = 0;
+
+    function updateTelemetryDom(t, force = false) {
+      const now = performance.now();
+      if (!force && now - lastHudUpdate < 110) return;
+      lastHudUpdate = now;
+      const wp = t.workerPool || {};
+      const c = t.cache || {};
+      const uq = t.uploadQueue || {};
+      const cc = t.chunkCounts || {};
+      const modeTag = wp.mode === 'worker' ? `真 Worker×${wp.concurrency}` : '降级主线程';
+      elBadgeWorker.textContent = `${modeTag} · Transferable`;
+      elLblStrategy.textContent = t.strategyMode;
+      elLblBudget.textContent = `${t.uploadBudgetMs.toFixed(1)} ms/帧`;
+      elLblProgress.textContent = `${cc.ready || 0}/${t.totalChunks || 64} 就绪`;
+      elStWorker.textContent = `${wp.mode || '-'} (${wp.activeWorkers ?? wp.activeJobs ?? 0}/${wp.concurrency || 0})`;
+      elStFrame.textContent = `${t.maxFrameMs.toFixed(1)}ms / ${t.lastUploadMs.toFixed(2)}ms`;
+      const mb = (t.totalBytesLoaded / (1024 * 1024)).toFixed(2);
+      const mbps = (t.bytesPerSec / (1024 * 1024)).toFixed(1);
+      elStBytes.textContent = `${mb} MB (${mbps} MB/s)`;
+      elStCancel.textContent = `${t.canceledCount} / 过时 ${t.stalePrefetchCanceled}`;
+      elStLru.textContent = `${Math.round((c.hitRate || 0) * 100)}% / 淘汰 ${c.evictions || 0}`;
+      elStQueue.textContent = `${t.queuedCount} / 上传 ${uq.pendingCount || 0}`;
+      if ((cc.ready || 0) >= (t.totalChunks || 64) && loadingChannel.getSnapshot().stage < FT_LOADING_STAGES.READY) {
+        loadingChannel.complete('64 VM 簇流式加载完成');
+      }
+    }
+
+    const runtime = createV1150StreamingDemoRuntime({
+      canvas, loadingChannel, noCommercialMode,
+      onTelemetry: (t) => updateTelemetryDom(t, false),
+    });
+
+    function syncViewportSize(dpr = Math.min(1.5, window.devicePixelRatio || 1)) {
+      const rect = viewportWrap.getBoundingClientRect();
+      runtime.resize(Math.max(320, rect.width), Math.max(240, rect.height), dpr);
+    }
+    syncViewportSize();
+
+    // 4. 全站统一 FtShowcaseHost（FT-VM 相机 + 60Hz 护温 + 点选/高亮/F 聚焦 + 居中帮助弹窗）
+    const host = createFtShowcaseHost({
+      canvas, THREE, renderer: runtime.renderer, scene: runtime.scene, camera: runtime.camera,
+      autoResizeThree: false, pickTargets: runtime.pickTargets,
+      cameraOptions: { target: [0, 2, -6], moveSpeed: 34, minDistance: 8, maxDistance: 240 },
+      helpInfo: {
+        title: 'v1.1.5 · 异步流式加载多策略可视化压测台',
+        summary: '独立一等核心引擎组件 FTEngine/async-loader/ 实战压测台：演示相机周围+视锥 3×+1.5s 速度预测 vs 纯距离 vs FIFO 差异、真 Web Worker 零拷贝 Transferable 解码、1.5ms/帧防冻结上传闸门与有界 LRU 回收。',
+        shortcuts: ['右键拖 + WASD/QE：FT-VM 自由飞行', '裸左键：点选 3D 区块并高亮', 'F 键：平滑聚焦选中区块', 'R 键：重置并重新流式加载'],
+      },
+      onResize: (info) => syncViewportSize(info.dpr),
+      onFrame: (dt) => runtime.update(dt),
+    });
+
+    // 5. 交互绑定（0 innerHTML）
+    const workspace = document.getElementById('workspace');
+    document.getElementById('btn-toggle-panel').addEventListener('click', () => {
+      workspace.classList.toggle('collapsed');
+      requestAnimationFrame(() => syncViewportSize());
+    });
+
+    const strategyBtns = Array.from(document.querySelectorAll('[data-strategy]'));
+    function selectStrategy(mode, replay = true) {
+      runtime.setStrategy(mode);
+      for (const b of strategyBtns) b.classList.toggle('active', b.dataset.strategy === mode);
+      if (replay) {
+        loadingChannel.setStage(FT_LOADING_STAGES.STREAMING_VISIBLE, { message: `策略 ${mode} 流式重放中`, progress: 0.15 });
+        runtime.resetAndReplay({ keepCache: false });
+      }
+      updateTelemetryDom(runtime.getTelemetry(), true);
+    }
+    for (const b of strategyBtns) b.addEventListener('click', () => selectStrategy(b.dataset.strategy, true));
+
+    const rngBudget = document.getElementById('rng-budget');
+    const btnSafe = document.getElementById('btn-budget-safe');
+    const btnUnlim = document.getElementById('btn-budget-unlim');
+    function applyBudget(ms) {
+      const v = runtime.setUploadBudgetMs(ms);
+      rngBudget.value = String(Math.min(4.0, Math.max(0.5, v)));
+      btnSafe.classList.toggle('active', v <= 4.0);
+      btnUnlim.classList.toggle('active', v > 4.0);
+      updateTelemetryDom(runtime.getTelemetry(), true);
+    }
+    rngBudget.addEventListener('input', () => applyBudget(Number(rngBudget.value)));
+    btnSafe.addEventListener('click', () => applyBudget(1.5));
+    btnUnlim.addEventListener('click', () => { applyBudget(50.0); runtime.resetAndReplay({ keepCache: false }); });
+
+    document.getElementById('btn-replay').addEventListener('click', () => {
+      loadingChannel.setStage(FT_LOADING_STAGES.STREAMING_VISIBLE, { message: '重新流式加载 64 VM 簇', progress: 0.1 });
+      runtime.resetAndReplay({ keepCache: false });
+      updateTelemetryDom(runtime.getTelemetry(), true);
+    });
+    document.getElementById('btn-replay-cache').addEventListener('click', () => {
+      runtime.resetAndReplay({ keepCache: true });
+      updateTelemetryDom(runtime.getTelemetry(), true);
+    });
+    document.getElementById('btn-fly-turn').addEventListener('click', () => {
+      runtime.runFlyTurnDemo();
+      updateTelemetryDom(runtime.getTelemetry(), true);
+    });
+    document.getElementById('btn-lru-evict').addEventListener('click', () => {
+      runtime.triggerLruEvict();
+      updateTelemetryDom(runtime.getTelemetry(), true);
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const tag = document.activeElement?.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') runtime.resetAndReplay({ keepCache: false });
+      }
+    });
+
+    // 首帧立即启动默认策略流式加载
+    runtime.resetAndReplay({ keepCache: false });
+    updateTelemetryDom(runtime.getTelemetry(), true);
+
+    window.__FT_V1150_API__ = {
+      getTelemetry: () => runtime.getTelemetry(),
+      getStateCounts: () => runtime.getStateCounts(),
+      getChunkReadyOrder: () => runtime.getChunkReadyOrder(),
+      setStrategy: (m, replay = true) => selectStrategy(m, replay),
+      setUploadBudgetMs: (ms) => applyBudget(ms),
+      resetAndReplay: (opts) => { runtime.resetAndReplay(opts); updateTelemetryDom(runtime.getTelemetry(), true); },
+      runFlyTurnDemo: () => { runtime.runFlyTurnDemo(); updateTelemetryDom(runtime.getTelemetry(), true); },
+      triggerLruEvict: () => { const n = runtime.triggerLruEvict(); updateTelemetryDom(runtime.getTelemetry(), true); return n; },
+      setTheme: (id) => themeSelector.setThemeId(id),
+      getTheme: () => themeSelector.getThemeId(),
+      getLoadingState: () => loadingChannel.getSnapshot(),
+      getHostState: () => host.getState(),
+    };
+
+    window.addEventListener('pagehide', () => {
+      host.dispose();
+      runtime.dispose();
+      loadingOverlay.dispose();
+      themeSelector.dispose();
+      loadingChannel.dispose();
+    });
+  </script>
+</body>
+</html>

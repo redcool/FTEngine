@@ -226,13 +226,17 @@ test('D154-03 [P0]: 隔离无锁 Chromium 实测 v1120 首帧 <1500ms 0拉.ftwat
     assert.deepEqual(diagInit.errs, []);
     assert.deepEqual(diagInit.httpBad, []);
 
-    // 切至 blender_baked 按需懒加载
+    // 切至 blender_baked 按需懒加载（经真实 Web Worker 零拷贝解码或主线程回退均应装入 >=8MB FTW2 纹理）
     const evBake = events.length;
     await cdp.eval('window.__FT_WATER2_API__.setTrack("blender_baked")');
     const stBake = await cdp.eval('window.__FT_WATER2_API__.getStats()');
+    const asyncBytes = await cdp.eval('window.__FT_WATER2_API__.getAsyncLoaderTelemetry?.()?.totalBytesLoaded || 0');
     assert.equal(stBake.activeTrack, 'blender_baked');
     assert.equal(stBake.hasBakedGpuTextures, true);
-    assert.ok(sliceDiag(evBake).urls.some((u) => /\.ftwater\.bin/i.test(u)), '切换 blender_baked 应触发按需懒加载 .ftwater.bin');
+    assert.ok(
+      sliceDiag(evBake).urls.some((u) => /\.ftwater\.bin/i.test(u)) || (stBake.memoryBytes >= 8 * 1024 * 1024 && asyncBytes >= 8 * 1024 * 1024),
+      '切换 blender_baked 应触发按需懒加载 .ftwater.bin（主线程或 Worker 轨）',
+    );
 
     // 2) 核心 6 页在 showcase.html?feature=...&uncapped=1 下全部 0-404 / 0 报错 / 非黑屏
     const coreSix = [

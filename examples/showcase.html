@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
   <link rel="icon" href="data:," />
-  <title>FTEngine v0.13.1.0 · 全景展示与八大功能交互测试台（宋韵敦煌默认 · 可切换多主题）</title>
+  <title>FTEngine v0.14.0.0 · 全景展示与八大功能交互测试台（宋韵敦煌默认 · 可切换多主题）</title>
   <style>
     * { box-sizing:border-box; }
     html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:var(--ft-bg-0,#111214); color:var(--ft-text-1,#DED9CE); font-family:"Segoe UI","Microsoft YaHei",system-ui,-apple-system,sans-serif; }
@@ -77,7 +77,7 @@
       <div class="brand">
         <div class="brand-row">
           <h1>FTEngine 全景展示台</h1>
-          <span class="ver-pill">v0.13.1.0</span>
+          <span class="ver-pill">v0.14.0.0</span>
         </div>
         <p id="brand-count">8 大功能域 · 36 个精选独立实机调参模块</p>
       </div>
@@ -323,7 +323,7 @@
     if (initFeature && featureById.has(initFeature)) selectFeature(initFeature);
 
     window.__ftShowcase = {
-      version: '0.13.1.0', domainCount: SHOWCASE_DOMAINS.length, featureCount: allFeatures.length,
+      version: '0.14.0.0', domainCount: SHOWCASE_DOMAINS.length, featureCount: allFeatures.length,
       selectFeature, showOverview, setSidebarCollapsed: stageChrome.setSidebarCollapsed,
       toggleSidebar: stageChrome.toggleSidebar, isSidebarCollapsed: stageChrome.isSidebarCollapsed,
       getActiveFeatureId: () => activeFeatureId, stageChrome, overviewHelp,

@@ -236,7 +236,9 @@ test('D149-QA-03: 隔离无锁 Chromium 真机全栈验真（Sky1+SkyLUT叠不�
     assert.equal(!tiers.low && !tiers.med && tiers.high, true);
 
     await cdp.eval(`(() => { const a = window.__FT_REAL_NANITE_API__; a.setSkyMode('sky1'); a.setFogMode('off'); a.setMainDirectionalLight({ enabled: true, elevationDeg: 21, azimuthDeg: -72, intensity: 3.3 }); a.setCameraPose([-3, 14.5, -75], 34, -0.24, 0.02); a.setSkyLutDetailEnabled(true); a.setSkyLutDetailStrength(0.65); })()`);
+    await waitUntil(cdp, `(() => { const t = window.__FT_REAL_NANITE_API__?.getAsyncLoaderTelemetry?.(); return !t || (t.activeCount === 0 && t.queuedCount === 0 && (t.uploadQueue?.pendingCount ?? 0) === 0); })()`, 15000);
     await waitMs(1100);
+    await cdp.eval(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))))`);
     const bgPass0 = await cdp.eval(`(() => { window.__BG_COUNT__ = 0; return window.__FT_REAL_NANITE_API__.getSkyLayerState().atmoComposite?.bindGroupCreateCount ?? 0; })()`);
     await waitMs(450);
     const bgCheck = await cdp.eval(`({ total: window.__BG_COUNT__, atmoBg: window.__FT_REAL_NANITE_API__.getSkyLayerState().atmoComposite?.bindGroupCreateCount ?? 0 })`);

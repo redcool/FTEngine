@@ -148,6 +148,8 @@ export async function loadFtPowerTextures({
   fallbackSize = 128,
   capabilitiesUrl = '/__demo-capabilities.json',
   fetchImpl = globalThis.fetch,
+  asyncLoader = null,
+  useBudgetUpload = false,
 } = {}) {
   if (!THREE) throw new Error('loadFtPowerTextures requires THREE namespace');
   const basePack = createProceduralPowerTexturePack({ THREE, size: fallbackSize });
@@ -177,21 +179,28 @@ export async function loadFtPowerTextures({
     if (!url || disposed) return;
     try {
       sharedRequests += 1;
+      const mountBmp = (bmp) => {
+        if (!bmp) return;
+        if (disposed) { bmp.close?.(); return; }
+        const prev = textures[key];
+        textures[key] = configureNoiseTex(THREE, new THREE.Texture(bmp));
+        prev?.dispose?.();
+        loadedRealCount += 1;
+      };
+      if (asyncLoader && typeof asyncLoader.enqueue === 'function' && typeof THREE.Texture === 'function') {
+        const dec = await asyncLoader.enqueue({
+          id: `power_tex_${key}`, label: `水体贴图 ${key}`, url, decodeType: 'image_bitmap', priority: 1,
+          bitmapOptions: { premultiplyAlpha: 'none', imageOrientation: 'none' }, tag: 'water_power_tex', bypassCache: true,
+          ...(useBudgetUpload ? { estimatedUploadMs: 0.4, onUpload: (d) => { mountBmp(d?.imageBitmap); return d; } } : {}),
+        });
+        if (!useBudgetUpload) { if (dec?.imageBitmap) mountBmp(dec.imageBitmap); else if (dec?.buffer) loadedRealCount += 1; }
+        return;
+      }
       const resp = await fetchImpl(url);
       if (!resp?.ok || disposed) return;
       if (typeof createImageBitmap === 'function' && typeof THREE.Texture === 'function') {
-        // 使用 premultiplyAlpha:'none' + imageOrientation:'none' + flipY=false + NoColorSpace：杜绝 WebGL2 UNPACK_FLIP_Y 告警与 Alpha 预乘污染
-        const bmp = await createImageBitmap(await resp.blob(), { premultiplyAlpha: 'none', imageOrientation: 'none' });
-        if (disposed) { bmp.close?.(); return; }
-        const prev = textures[key];
-        const hwTex = configureNoiseTex(THREE, new THREE.Texture(bmp));
-        textures[key] = hwTex;
-        prev?.dispose?.();
-        loadedRealCount += 1;
-      } else {
-        await resp.arrayBuffer();
-        loadedRealCount += 1;
-      }
+        mountBmp(await createImageBitmap(await resp.blob(), { premultiplyAlpha: 'none', imageOrientation: 'none' }));
+      } else { await resp.arrayBuffer(); loadedRealCount += 1; }
     } catch (err) {
       console.warn?.(`[FtPowerTexturesLoader] fallback on ${key}:`, err?.message || err);
     }

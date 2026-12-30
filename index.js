@@ -3,6 +3,7 @@
 // ─── 纯净 12 大运行期标准域 + L0 运行期基础库（13+1 Domain 架构；第 13 域 editor/ 与 Plugins/ 严禁静态导入） ───
 export * as foundation from './foundation/index.js';
 export * as core from './core/index.js';
+export * as asyncLoader from './async-loader/index.js';
 export * as profiler from './profiler/index.js';
 export * as quality from './quality/index.js';
 export * as rendering from './rendering/index.js';
@@ -65,6 +66,11 @@ export {
   createFtUncappedFrameLoop,
   installFtUncappedRafBridge,
 } from './foundation/render-pipeline/index.js';
+export {
+  FT_ASYNC_PRIORITIES,
+  FT_ASYNC_STRATEGY_IDS,
+  createFtAsyncAssetLoader,
+} from './async-loader/index.js';
 export {
   FtGameObject,
   FtComponent,

@@ -160,9 +160,10 @@ export const SHOWCASE_DOMAINS = Object.freeze([
     id: 'physics-ai-systems',
     index: '07',
     name: '物理内核、多线程与 AI/基础系统',
-    tagline: 'CCD/布娃娃、零拷贝 Worker XPBD、2.5D 分级流场寻路与坏档自愈存档',
+    tagline: '异步流式加载器、CCD/布娃娃、零拷贝 Worker XPBD、2.5D 分级流场寻路与坏档自愈存档',
     accent: '#fb923c',
     features: [
+      { id: 'async-streaming-loader', title: 'v1.1.5 · 异步流式加载多策略可视化压测台（Worker 零拷贝 + 相机/视锥/速度预测 + 1.5ms 防冻上传）', badge: 'v1.1.5·流式加载', href: './v1150-async-streaming-loader-demo.html', summary: '独立核心组件 FTEngine/async-loader/ 实战压测台（宋韵敦煌默认主题）：64 空间 VM 簇区块实时着色展示未加载→Worker 解码(泥金)→分帧上传(秋香赭)→驻留就绪(汝窑青)→LRU 回收(暗朱砂)，同屏 A/B 对比 相机周围+视锥 3×+速度预测 vs 纯距离 vs FIFO，演示 180° 急转自动取消过时预取与 1.5ms 帧预算零冻结。', paramsHint: '一键切换三大流式策略对比波纹差异、拉动 0.5~4ms / 50ms 上传预算对照主线程峰值帧、触发 180° 急转自动取消 P3 预取与 LRU 淘汰。', metrics: ['真Worker零拷贝', '5大可组合策略', '1.5ms防冻+LRU'] },
       { id: 'physics-ragdoll', title: '物理套件（CCD 防隧穿 / 关节约束 / 13 骨休眠 Ragdoll）', badge: 'CCD+Ragdoll', href: './physics-phase-h3-demo.html', summary: '胶囊/15 轴 SAT OBB/高速子步 CCD 防穿薄墙，13 骨 Ragdoll 休眠烘焙 0 求解开销，触发器体积与零 DOM 物理线框。', paramsHint: '触发高速撞击、切换 Ragdoll 倒地休眠与碰撞体线框叠加显示。', metrics: ['120km/h 0隧穿', '休眠 0 开销', '0 第三方强依赖'] },
       { id: 'worker-xpbd', title: 'FTGraphics 薄 RHI + 零拷贝 WorkerJobSystem XPBD 粒子', badge: '0拷贝Worker', href: './phase-gc-jc-pipeline-xpbd-demo.html', summary: '5 行直连 pipeline.graphics 统一封装 WebGL2/WebGPU，配合 16B SoA Ping-Pong ArrayBuffer 零拷贝 Worker 与 WebGPU Compute 双轨 XPBD。', paramsHint: '切换粒子数（512~1024）与主线程/Worker 模式，实时验证 copiedBytes === 0。', metrics: ['copiedBytes=0', '5 行直连 RHI', 'Compute/Worker 双轨'] },
       { id: 'hff-spatial', title: '统一空间底盘 + 2.5D 多层建筑分级流场寻路', badge: '240+群怪', href: './scene-spatial-hff-demo.html', summary: 'SAH 线性 BVH + 4m/16m/64m 三尺度空间网格 + 室内外门洞 Portal 图，支撑 240+ 群怪跨楼梯寻路与群体分离。', paramsHint: '点击放置目标点或障碍物，实时观察宏观 Portal 路径与局部流场重算。', metrics: ['240+ 群怪流场', '2.5D 多层楼梯', '六方复用索引'] },
