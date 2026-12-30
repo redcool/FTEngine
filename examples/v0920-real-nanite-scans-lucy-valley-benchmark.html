@@ -477,8 +477,12 @@
     import { createFtInspectorPanel } from '../editor/FtInspectorPanel.js';
     import { POST_PROCESS_EFFECT_SPECS, ORDERED_POST_EFFECT_IDS } from '../editor/FtPostProcessInspectorView.js';
     import { createFtSceneOutlinerPanel } from '../editor/FtSceneOutlinerPanel.js';
+    import { injectFtEditorTheme, createFtContextMenu, buildStandardEntityMenuItems } from '../editor/index.js';
+    import { createFtShowcaseHelpModal } from './common/FtShowcaseHelpModal.js';
     import { createFtLiveShaderRegistry } from '../foundation/ft-shader-compiler/index.js';
 
+    injectFtEditorTheme(document);
+    const showcaseHelpModal = createFtShowcaseHelpModal({ doc: document, windowObj: window, parent: document.body, bottomPx: 10, rightPx: 14 });
     const params = new URLSearchParams(location.search);
     const ASSET_CATALOG = [
       { id: 'stanford_lucy',         name: 'Lucy_Statue',     url: '/tmp/external-nanite-benchmarks/ftvm/stanford_lucy.ftvm',         tris: 99970 },
@@ -907,7 +911,71 @@
     let boxDecalsOn = false, softParticlesOn = false, hizSsrOn = false, simpleBloomOn = false, simpleDofOn = false, simpleDofDebugOn = false;
     let curSunElevDeg = 21.1, curSunAzDeg = 35.4;
     let lastAtmoSunColor = [1.0, 0.88, 0.70];
-    const mainLightState = { enabled: true, elevationDeg: 21.1, azimuthDeg: 35.4, direction: [0.76, 0.36, 0.54], color: [1.0, 0.86, 0.68], intensity: 3.5 };
+    const mainLightState = {
+      id: 'main_directional_light',
+      label: 'DirectionalLight (Main Sun)',
+      exists: true,
+      enabled: true,
+      position: [0, 26, -70],
+      elevationDeg: 21.1,
+      azimuthDeg: 35.4,
+      direction: [0.76, 0.36, 0.54],
+      color: [1.0, 0.86, 0.68],
+      temperatureK: 5400,
+      intensity: 3.5,
+      castShadow: true,
+      shadowSoftness: curPcssSoft,
+    };
+    const isMainLightActive = () => Boolean(mainLightState.exists && mainLightState.enabled);
+    const getEffectiveMainLight = () => ({
+      ...mainLightState,
+      enabled: isMainLightActive(),
+      intensity: isMainLightActive() ? mainLightState.intensity : 0,
+    });
+    let sceneAudioSources = [
+      { id: 'audio_canyon_wind', label: 'Canyon_Wind_Ambience', clipName: 'canyon_wind_loop.ftaud', position: [-6, 11, -72], volume: 0.78, minDistance: 4.0, maxDistance: 65.0, loop: true, muted: false, spatial: true, previewCount: 0 },
+      { id: 'audio_shrine_brazier', label: 'Shrine_Brazier_Fire', clipName: 'sfx_bonfire_loop.ftaud', position: [8, 3.2, -56], volume: 0.85, minDistance: 2.5, maxDistance: 36.0, loop: true, muted: false, spatial: true, previewCount: 0 },
+    ];
+    let sceneGiVolumes = [
+      { id: 'givol_canyon_alcove', label: 'Canyon_Alcove_GiVolume', position: [-4, 8.5, -86], boundsSize: [44, 24, 44], blendDistance: 8.0, priority: 10, enabled: false, skyVisibility: 0.16, sh16PresetId: 'indoor_dark_room', sh16Tint: '#dbeafe', sh16Intensity: 0.96, iblCubemapId: 'ibl_indoor_dark_room', iblIntensity: 0.60 },
+    ];
+    let audioPreviewCtx = null;
+    function triggerAudioSourcePreview(audioObj) {
+      if (!audioObj) return false;
+      audioObj.previewCount = (audioObj.previewCount || 0) + 1;
+      if (!audioObj.muted && typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext)) {
+        try {
+          const Ctx = window.AudioContext || window.webkitAudioContext;
+          audioPreviewCtx = audioPreviewCtx || new Ctx();
+          const osc = audioPreviewCtx.createOscillator(), gain = audioPreviewCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.value = String(audioObj.clipName || '').includes('bonfire') ? 220 : 396;
+          gain.gain.setValueAtTime(Math.min(0.18, Math.max(0.01, Number(audioObj.volume ?? 0.8) * 0.14)), audioPreviewCtx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, audioPreviewCtx.currentTime + 0.16);
+          osc.connect(gain); gain.connect(audioPreviewCtx.destination);
+          osc.start(); osc.stop(audioPreviewCtx.currentTime + 0.16);
+        } catch (err) {
+          console.debug?.('[v0920] WebAudio preview skipped:', err?.message || err);
+        }
+      }
+      return true;
+    }
+    function syncSceneGiVolumesToRenderer() {
+      if (!vmRenderer) return null;
+      const activeVols = sceneGiVolumes.filter((g) => g && g.enabled !== false).map((g) => ({ ...g, center: g.position || [0, 0, 0] }));
+      v0920DarkRoomOn = activeVols.length > 0;
+      if ($('btn-givol-darkroom')) {
+        $('btn-givol-darkroom').classList.toggle('active', v0920DarkRoomOn);
+        $('btn-givol-darkroom').textContent = `GIVolume暗房: ${v0920DarkRoomOn ? '开' : '关'}`;
+      }
+      if (activeVols.length === 0) {
+        vmRenderer.applyGiVolumeEval?.(null);
+        return null;
+      }
+      const ev = evaluateGiVolumesAtPoint([camPosArr[0], camPosArr[1], camPosArr[2]], activeVols, DEFAULT_GI_GLOBAL_BASELINE);
+      vmRenderer.applyGiVolumeEval?.(ev.activeVolumeCount > 0 ? ev : null);
+      return ev;
+    }
     let activeInstanceNames = [];
     let activeInstanceAssetIds = [];
     function getSceneDefaultSunDir(sceneKey) {
@@ -1167,7 +1235,7 @@
       const st = panelWindowManager.getPanelState('ft_inspector');
       if (st?.userDragged) return;
       const outOpen = Boolean(outlinerPanel?.isOpen);
-      const topPx = outOpen ? 474 : 144;
+      const topPx = outOpen ? 494 : 144;
       inspEl.style.top = `${topPx}px`;
       if (!st?.userResized && !st?.collapsed) inspEl.style.maxHeight = `calc(100vh - ${topPx + 14}px)`;
     };
@@ -1242,12 +1310,19 @@
         },
       },
       listQuickTargets: () => {
-        const list = [{ kind: 'postprocess', id: 'postprocess_volume', label: '🎬 PostProcessVolume（后效与环境总表）' }];
+        const list = [];
+        if (mainLightState.exists) list.push({ kind: 'directional_light', id: mainLightState.id, label: `☀ ${mainLightState.label}` });
+        else list.push({ kind: 'directional_light_missing', id: 'no_main_light', label: '⚪ 场景无主方向光 (点击可新建)' });
+        list.push({ kind: 'postprocess', id: 'postprocess_volume', label: '🎬 PostProcessVolume（后效与环境总表）' });
         for (const pid of ORDERED_POST_EFFECT_IDS) {
           list.push({ kind: 'postprocess', id: pid, label: POST_PROCESS_EFFECT_SPECS[pid].label });
         }
         const mainCam = cameraStack.getCamera('main_game_camera');
         if (mainCam) list.push({ kind: 'camera', id: mainCam.id, label: `📷 ${mainCam.name || 'MainCamera'}` });
+        const sceneCam = cameraStack.getCamera('scene_camera');
+        if (sceneCam) list.push({ kind: 'camera', id: sceneCam.id, label: `📷 ${sceneCam.name || 'SceneCamera'}` });
+        for (const a of sceneAudioSources) list.push({ kind: 'audio', id: a.id, label: `🔊 ${a.label}` });
+        for (const g of sceneGiVolumes) list.push({ kind: 'gi_volume', id: g.id, label: `📦 ${g.label}` });
         const maxQuick = Math.min(activeExplicitInsts.length, 48);
         for (let i = 0; i < maxQuick; i += 1) {
           list.push({ kind: 'mesh', id: i, label: `🧊 ${getInstanceDisplayName(i)}` });
@@ -1260,7 +1335,11 @@
       },
       onSelectQuickTarget: (t) => {
         if (t.kind === 'postprocess') inspectPostEffect(t.id);
-        else if (t.kind === 'camera') selectGameCamera(t.id);
+        else if (t.kind === 'directional_light') selectDirectionalLight();
+        else if (t.kind === 'directional_light_missing') { inspectorPanel.setSelection(t); inspectorPanel.open(); }
+        else if (t.kind === 'camera') selectCameraById(t.id);
+        else if (t.kind === 'audio') selectAudioSourceById(t.id);
+        else if (t.kind === 'gi_volume') selectGiVolumeById(t.id);
         else if (t.kind === 'light') selectLightByIndex(t.id, true);
         else selectInstanceById(t.id, null, true);
       },
@@ -1283,13 +1362,28 @@
       },
       onTransformChange: (sel, patch) => {
         if (!sel) return;
-        const pos = patch.position || sel.position;
+        const pos = patch.position || sel.position || [0, 0, 0];
         const rot = patch.rotationDeg || sel.rotationDeg || [0, 0, 0];
         const sc = patch.scale || sel.scale || [1, 1, 1];
-        if (sel.kind === 'camera') {
-          cameraStack.updateCamera(sel.id, { position: pos, rotationDeg: rot });
-          previewDirty = true;
-          cameraPreviewPanel?.refreshMeta?.();
+        if (sel.kind === 'directional_light') {
+          mainLightState.position = [...pos];
+          if (patch.rotationDeg) {
+            applyMainDirectionalLight({ elevationDeg: Math.max(-10, Math.min(85, -rot[0])), azimuthDeg: rot[1] });
+          }
+        } else if (sel.kind === 'camera') {
+          if (sel.id === 'scene_camera') {
+            flyCam?.setPose?.({ position: pos, yaw: rot[1] * (Math.PI / 180), pitch: rot[0] * (Math.PI / 180) });
+          } else {
+            cameraStack.updateCamera(sel.id, { position: pos, rotationDeg: rot });
+            previewDirty = true;
+            cameraPreviewPanel?.refreshMeta?.();
+          }
+        } else if (sel.kind === 'audio') {
+          const a = sceneAudioSources.find((x) => x.id === sel.id);
+          if (a) a.position = [...pos];
+        } else if (sel.kind === 'gi_volume') {
+          const g = sceneGiVolumes.find((x) => x.id === sel.id);
+          if (g) { g.position = [...pos]; syncSceneGiVolumesToRenderer(); }
         } else if (sel.kind === 'light') {
           const L = activeLights[sel.id];
           if (L) { L.x = pos[0]; L.y = pos[1]; L.z = pos[2]; if (L.type === 'spot') L.direction = eulerDegToDirection(rot); pushLightsToGpu(true); }
@@ -1298,10 +1392,31 @@
         }
         gizmoOverlay?.setSelection?.({ ...sel, position: [...pos], rotationDeg: [...rot], scale: [...sc] });
       },
+      onDirectionalLightChange: (_id, patch) => {
+        applyMainDirectionalLight(patch);
+        const curSel = gizmoOverlay?.getSelection?.();
+        if (curSel?.kind === 'directional_light') {
+          gizmoOverlay.setSelection({ ...curSel, ...mainLightState, rotationDeg: [-mainLightState.elevationDeg, mainLightState.azimuthDeg, 0] });
+        }
+        outlinerPanel?.refresh?.();
+      },
       onCameraChange: (camId, patch) => {
-        cameraStack.updateCamera(camId, patch);
-        previewDirty = true;
-        cameraPreviewPanel?.refreshMeta?.();
+        if (camId === 'scene_camera') {
+          if (patch.projection !== undefined) setOrthographicMode(patch.projection === 'orthographic');
+          if (patch.fovDeg !== undefined) { perspCamera.fov = Number(patch.fovDeg) || 56; syncProjectionMatrices(); }
+          if (patch.near !== undefined) { perspCamera.near = Math.max(0.05, Number(patch.near) || 0.1); syncProjectionMatrices(); }
+          if (patch.far !== undefined) { perspCamera.far = Math.max(100, Number(patch.far) || 12000); syncProjectionMatrices(); }
+          cameraStack.updateCamera('scene_camera', patch);
+        } else {
+          if (patch.previewActive !== undefined) {
+            const cam = cameraStack.getCamera(camId);
+            cameraPreviewPanel?.setSelectedCamera?.(patch.previewActive ? cam : null);
+          }
+          cameraStack.updateCamera(camId, patch);
+          previewDirty = true;
+          cameraPreviewPanel?.refreshMeta?.();
+        }
+        outlinerPanel?.refresh?.();
       },
       onLightChange: (lightIdx, patch) => {
         const L = activeLights[lightIdx];
@@ -1309,8 +1424,27 @@
         Object.assign(L, patch);
         if (typeof syncLocalLightControlsFromLight === 'function') syncLocalLightControlsFromLight(L);
         pushLightsToGpu(true);
+        outlinerPanel?.refresh?.();
       },
+      onAudioChange: (audioId, patch) => {
+        const a = sceneAudioSources.find((x) => x.id === audioId);
+        if (!a) return;
+        if (patch.triggerPreview) { triggerAudioSourcePreview(a); updatePickBanner(`🔊 正在试听 3D 声源 ${a.label} (${a.clipName})`); return; }
+        Object.assign(a, patch);
+        outlinerPanel?.refresh?.();
+      },
+      onGiVolumeChange: (volId, patch) => {
+        const g = sceneGiVolumes.find((x) => x.id === volId);
+        if (!g) return;
+        Object.assign(g, patch);
+        syncSceneGiVolumesToRenderer();
+        outlinerPanel?.refresh?.();
+      },
+      onFocusEntity: (entity) => focusEntityNode(entity, 0.26),
+      onDeleteEntity: (entity) => deleteSceneEntity(entity),
+      onCreateDirectionalLight: () => createMainDirectionalLight(),
     });
+    let editorContextMenu = null;
     outlinerPanel = createFtSceneOutlinerPanel({
       container: document.body,
       windowObj: window,
@@ -1334,13 +1468,16 @@
           objects.push({ id: slot, label: getInstanceDisplayName(slot), category: 'DynamicSpawn', materialName: '动态池' });
         }
         const lights = activeLights.map((L, idx) => ({
-          id: idx, type: L.type || 'point',
+          id: idx, type: L.type || 'point', enabled: L.enabled !== false, castShadow: Boolean(L.castShadow),
           label: `${L.type === 'spot' ? 'SpotLight' : 'PointLight'}_${String(idx + 1).padStart(2, '0')}`,
+          position: [L.x, L.y, L.z],
         }));
         return {
           postEffects,
-          sunElevationDeg: curSunElevDeg,
+          directionalLight: mainLightState.exists ? { ...mainLightState } : null,
           lightsEnabled: lightsOn,
+          audioSources: sceneAudioSources.map((a) => ({ ...a, position: [...a.position] })),
+          giVolumes: sceneGiVolumes.map((g) => ({ ...g, position: [...g.position], boundsSize: [...g.boundsSize] })),
           cameras: [
             { id: 'scene_camera', label: 'SceneCamera（编辑视口）', role: 'Scene', previewActive: false },
             { id: 'main_game_camera', label: 'MainCamera（主游戏相机）', role: 'Game', previewActive: Boolean(cameraPreviewPanel?.isVisible?.()) },
@@ -1352,27 +1489,44 @@
       onSelectNode: (node) => {
         if (!node) return;
         if (node.kind === 'postprocess') { inspectPostEffect(node.id); return; }
-        if (node.kind === 'camera') {
-          if (node.id === 'main_game_camera') selectGameCamera('main_game_camera');
-          else clearSelection(true);
-        } else if (node.kind === 'light') {
-          selectLightByIndex(Number(node.id), true);
-        } else if (node.kind === 'mesh') {
-          selectInstanceById(Number(node.id), null, true);
-        }
+        if (node.kind === 'directional_light') selectDirectionalLight();
+        else if (node.kind === 'directional_light_missing') { gizmoOverlay?.setSelection?.(null); inspectorPanel.setSelection(node); }
+        else if (node.kind === 'camera') selectCameraById(node.id);
+        else if (node.kind === 'audio') selectAudioSourceById(node.id);
+        else if (node.kind === 'gi_volume') selectGiVolumeById(node.id);
+        else if (node.kind === 'light') selectLightByIndex(Number(node.id), true);
+        else if (node.kind === 'mesh') selectInstanceById(Number(node.id), null, true);
         if (!inspectorPanel.isOpen) inspectorPanel.open();
         syncRightColumnDock();
         syncTopQuickBar();
       },
       onFocusNode: (node) => {
-        if (!node || node.kind === 'postprocess') return;
-        focusSelectedTarget(0.26);
+        if (!node || node.kind === 'postprocess' || node.kind === 'directional_light_missing') return;
+        focusEntityNode(node, 0.26);
       },
       onTogglePostEffect: (effectId, flag) => {
         setPostEffectEnabledState(effectId, flag);
         if (inspectorPanel.isOpen) inspectorPanel.refresh();
       },
-      onAddLight: (type) => addRandomDynamicLight(type),
+      onToggleNodeEnabled: (kind, id, nextOn) => {
+        if (kind === 'directional_light') applyMainDirectionalLight({ enabled: nextOn });
+        else if (kind === 'audio') {
+          const a = sceneAudioSources.find((x) => x.id === id);
+          if (a) { a.muted = !nextOn; if (inspectorPanel.getSelection()?.id === id) inspectorPanel.setSelection({ ...inspectorPanel.getSelection(), muted: a.muted }); }
+        } else if (kind === 'gi_volume') {
+          const g = sceneGiVolumes.find((x) => x.id === id);
+          if (g) { g.enabled = nextOn; syncSceneGiVolumesToRenderer(); if (inspectorPanel.getSelection()?.id === id) inspectorPanel.setSelection({ ...inspectorPanel.getSelection(), enabled: g.enabled }); }
+        }
+      },
+      onAddLight: (type) => (type === 'directional_light' ? createMainDirectionalLight() : addRandomDynamicLight(type)),
+      onAddEntity: (type) => {
+        if (type === 'directional_light') createMainDirectionalLight();
+        else if (type === 'point' || type === 'spot') addRandomDynamicLight(type);
+        else if (type === 'audio') addSceneAudioSource();
+        else if (type === 'gi_volume') addSceneGiVolume();
+      },
+      onNodeContextMenu: (node, ev) => openEntityContextMenuAt(ev.clientX, ev.clientY, gizmoOverlay?.getSelection?.() || node),
+      onBlankContextMenu: (ev) => openEntityContextMenuAt(ev.clientX, ev.clientY, { kind: 'blank' }),
     });
 
     $('btn-top-outliner').addEventListener('click', () => { outlinerPanel.toggle(); syncTopQuickBar(); });
@@ -1399,9 +1553,17 @@
     const atmoShScratch = new Float32Array(36);
     function syncMainLightToRenderer() {
       if (!vmRenderer) return;
-      vmRenderer.setSunLight(mainLightState);
+      const effSun = getEffectiveMainLight();
+      vmRenderer.setSunLight(effSun);
+      vmRenderer.setCsmEnabled(Boolean(effSun.enabled && mainLightState.castShadow !== false));
+      if (Number.isFinite(Number(mainLightState.shadowSoftness))) {
+        curPcssSoft = Number(mainLightState.shadowSoftness);
+        vmRenderer.setPcssSoftness(curPcssSoft);
+        if ($('rng-pcss')) $('rng-pcss').value = String(curPcssSoft);
+        if ($('lbl-pcss')) $('lbl-pcss').textContent = curPcssSoft.toFixed(1);
+      }
       const sky1Cfg = configRegistry.getDomain('atmosphere-post')?.sky1 || {};
-      const env = deriveSky1EnvironmentFromMainLight(mainLightState, sky1Cfg);
+      const env = deriveSky1EnvironmentFromMainLight(effSun, sky1Cfg);
       lastAtmoSunColor = env.mainLightEnabled ? [...env.sunColor] : [0, 0, 0];
       if (curSceneKey === 'ue5_canyon_original') {
         const df = env.mainLightEnabled ? Math.max(0.06, Math.min(1.0, env.dayFactor ?? 1.0)) : 0.03;
@@ -1415,9 +1577,14 @@
     }
     function applyMainDirectionalLight(patch = {}) {
       if (!patch || typeof patch !== 'object') return { ...mainLightState, direction: [...mainLightState.direction], color: [...mainLightState.color] };
+      if (patch.exists !== undefined) mainLightState.exists = Boolean(patch.exists);
       if (patch.enabled !== undefined) mainLightState.enabled = Boolean(patch.enabled);
+      if (patch.castShadow !== undefined) mainLightState.castShadow = Boolean(patch.castShadow);
+      if (patch.shadowSoftness !== undefined && Number.isFinite(Number(patch.shadowSoftness))) mainLightState.shadowSoftness = Number(patch.shadowSoftness);
+      if (patch.temperatureK !== undefined && Number.isFinite(Number(patch.temperatureK))) mainLightState.temperatureK = Number(patch.temperatureK);
       if (patch.intensity !== undefined && Number.isFinite(Number(patch.intensity))) mainLightState.intensity = Math.max(0, Number(patch.intensity));
       if (Array.isArray(patch.color) && patch.color.length >= 3) mainLightState.color = patch.color.slice(0, 3).map((v) => Math.max(0, Number(v) || 0));
+      if (Array.isArray(patch.position) && patch.position.length >= 3) mainLightState.position = patch.position.slice(0, 3).map((v) => Number(v) || 0);
       if (Array.isArray(patch.direction) && patch.direction.length >= 3) {
         syncSunAnglesFromDir(patch.direction);
       } else if (patch.elevationDeg !== undefined || patch.azimuthDeg !== undefined) {
@@ -1428,6 +1595,28 @@
       syncMainLightToRenderer();
       syncSfcHudButtons();
       return { ...mainLightState, direction: [...mainLightState.direction], color: [...mainLightState.color] };
+    }
+    function deleteMainDirectionalLight() {
+      mainLightState.exists = false;
+      mainLightState.enabled = false;
+      syncMainLightToRenderer();
+      syncSfcHudButtons();
+      if (gizmoOverlay?.getSelection?.()?.kind === 'directional_light') gizmoOverlay.setSelection(null);
+      if (inspectorPanel?.getSelection?.()?.kind === 'directional_light') {
+        inspectorPanel.setSelection({ kind: 'directional_light_missing', id: 'no_main_light', label: '场景无主方向光' });
+      }
+      outlinerPanel?.refresh?.();
+      updatePickBanner('🌑 已移除场景主方向光（平行光强度归零 sunIntensity=0，右键或点 +主光 可重新放置）', false);
+      return getEffectiveMainLight();
+    }
+    function createMainDirectionalLight(patch = {}) {
+      mainLightState.exists = true;
+      mainLightState.enabled = true;
+      if (mainLightState.intensity <= 0) mainLightState.intensity = curSceneKey === 'ue5_canyon_original' ? 3.5 : 3.1;
+      applyMainDirectionalLight(patch);
+      selectDirectionalLight();
+      outlinerPanel?.refresh?.();
+      return getEffectiveMainLight();
     }
     function setSkyModeInV0920(mode) {
       curSkyMode = ['off', 'sky1', 'sky_lut'].includes(mode) ? mode : 'off';
@@ -1458,12 +1647,13 @@
       atmosphere_sky: (ctx) => {
         if (!atmoSystem || !atmoCompositePass || (!atmoOn && curSkyMode === 'off' && curFogMode === 'off')) return;
         const f = ctx.vmFrame;
+        const effSun = getEffectiveMainLight();
         if (curSkyMode === 'sky_lut' || curFogMode === 'froxel_3d') {
-          const cycle = atmoSystem.encode(ctx.encoder, { invVp16: f.invEffVp, camPos3: f.camPos3, mainLight: mainLightState });
+          const cycle = atmoSystem.encode(ctx.encoder, { invVp16: f.invEffVp, camPos3: f.camPos3, mainLight: effSun });
           if (cycle && vmRenderer && curSkyMode === 'sky_lut') {
-            lastAtmoSunColor = cycle.sunColor;
+            lastAtmoSunColor = effSun.enabled ? cycle.sunColor : [0, 0, 0];
             if (curSceneKey === 'ue5_canyon_original') {
-              const df = mainLightState.enabled ? Math.max(0.06, Math.min(1.0, cycle.dayFactor ?? 1.0)) : 0.03;
+              const df = effSun.enabled ? Math.max(0.06, Math.min(1.0, cycle.dayFactor ?? 1.0)) : 0.03;
               for (let i = 0; i < 36; i += 1) atmoShScratch[i] = CANYON_BOUNCE_SH9[i] * (0.82 * df) + cycle.sh9[i] * 0.25;
               vmRenderer.setShCoeffs9(atmoShScratch);
             } else {
@@ -1476,7 +1666,7 @@
         ctx.blackboard.setExternalTarget(FT_RT_KEYS.VOLUMETRIC_FOG_FROXEL_TEXTURE, atmoSystem.getFroxelView());
         if (atmoCompositePass.isEnabled && atmoCompositePass.encode(ctx.encoder, {
           width: f.rtW, height: f.rtH, invVp16: f.invEffVp, camPos3: f.camPos3,
-          mainLight: mainLightState, skyMode: curSkyMode, fogMode: curFogMode,
+          mainLight: effSun, skyMode: curSkyMode, fogMode: curFogMode,
           timeSec: f.timeSec || skinAnimTime, nearPlane: f.nearPlane, farPlane: f.isOrthographic ? 2400 : perspCamera.far,
           maxFogDistMeters: configRegistry.getParam('atmosphere-post', 'atmosphere.maxFogDistMeters') || 260,
           hdrSrcView: ctx.blackboard.getCameraColorTextureView(),
@@ -1785,10 +1975,14 @@
           }
         },
         selectTarget: (kind, id) => {
-          if (kind === 'light') selectLightByIndex(id, true);
-          else if (kind === 'camera') selectGameCamera(id);
+          if (kind === 'directional_light') selectDirectionalLight();
+          else if (kind === 'light') selectLightByIndex(id, true);
+          else if (kind === 'camera') selectCameraById(id);
+          else if (kind === 'audio') selectAudioSourceById(id);
+          else if (kind === 'gi_volume') selectGiVolumeById(id);
           else if (kind === 'mesh') selectInstanceById(id, null, true);
         },
+        deleteCustomEntity: (sel) => deleteSceneEntity(sel),
         clearSelectionIfMatch: (kind, id) => {
           const cur = gizmoOverlay?.getSelection?.();
           if (!cur) return;
@@ -1881,8 +2075,9 @@
 
     function syncSfcHudButtons() {
       if ($('btn-main-sun')) {
-        $('btn-main-sun').classList.toggle('active', mainLightState.enabled);
-        $('btn-main-sun').textContent = `☀ 主平行光: ${mainLightState.enabled ? '开' : '关(零主光)'}`;
+        const sunActive = isMainLightActive();
+        $('btn-main-sun').classList.toggle('active', sunActive);
+        $('btn-main-sun').textContent = !mainLightState.exists ? '☀ 主平行光: 无(已删)' : `☀ 主平行光: ${mainLightState.enabled ? '开' : '关(零主光)'}`;
       }
       if ($('sel-sky-mode')) $('sel-sky-mode').value = curSkyMode;
       if ($('sel-fog-mode')) $('sel-fog-mode').value = curFogMode;
@@ -2122,18 +2317,14 @@
       configRegistry.setParam('lighting-gi', 'specularAa.enabled', v0920SpecAaOn);
     });
     $('btn-givol-darkroom')?.addEventListener('click', () => {
-      v0920DarkRoomOn = !v0920DarkRoomOn;
-      $('btn-givol-darkroom').classList.toggle('active', v0920DarkRoomOn);
-      $('btn-givol-darkroom').textContent = `GIVolume暗房: ${v0920DarkRoomOn ? '开' : '关'}`;
-      if (v0920DarkRoomOn) {
-        const ev = evaluateGiVolumesAtPoint([0, 0, 0], [{
-          center: [0, 0, 0], boundsSize: [100, 100, 100], blendDistance: 5, priority: 10, enabled: true,
-          sh16PresetId: 'indoor_dark_room', sh16Tint: '#dbeafe', sh16Intensity: 0.95,
-          skyVisibility: 0.14, iblCubemapId: 'ibl_indoor_dark_room', iblIntensity: 0.58, iblRoughnessBias: 0.10,
-        }], DEFAULT_GI_GLOBAL_BASELINE);
-        vmRenderer?.applyGiVolumeEval?.(ev);
-      } else {
-        vmRenderer?.applyGiVolumeEval?.(null);
+      if (sceneGiVolumes.length === 0) addSceneGiVolume();
+      else {
+        sceneGiVolumes[0].enabled = !sceneGiVolumes[0].enabled;
+        syncSceneGiVolumesToRenderer();
+        outlinerPanel?.refresh?.();
+        if (inspectorPanel?.getSelection?.()?.id === sceneGiVolumes[0].id) {
+          inspectorPanel.setSelection({ ...inspectorPanel.getSelection(), enabled: sceneGiVolumes[0].enabled });
+        }
       }
     });
     $('sel-gi').value = curGiMode;
@@ -2220,7 +2411,8 @@
       resetFpsWindow();
     });
     $('btn-main-sun').addEventListener('click', () => {
-      applyMainDirectionalLight({ enabled: !mainLightState.enabled });
+      if (!mainLightState.exists) createMainDirectionalLight();
+      else applyMainDirectionalLight({ enabled: !mainLightState.enabled });
     });
     $('rng-sun-el').addEventListener('input', () => {
       applyMainDirectionalLight({ elevationDeg: Number($('rng-sun-el').value) });
@@ -2559,6 +2751,7 @@
       vpMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       camPosArr[0] = st.position[0]; camPosArr[1] = st.position[1]; camPosArr[2] = st.position[2];
       camFwdArr[0] = st.forward[0]; camFwdArr[1] = st.forward[1]; camFwdArr[2] = st.forward[2];
+      if (v0920DarkRoomOn) syncSceneGiVolumesToRenderer();
     }
 
     // UI 事件
@@ -2722,7 +2915,25 @@
       },
       onTransformChange: (sel, next) => {
         if (!sel) return;
-        if (sel.kind === 'light') {
+        if (sel.kind === 'directional_light') {
+          mainLightState.position = [...next.position];
+          applyMainDirectionalLight({ elevationDeg: Math.max(-10, Math.min(85, -next.rotationDeg[0])), azimuthDeg: next.rotationDeg[1] });
+          updatePickBanner(`☀ ${sel.label} 高度=${mainLightState.elevationDeg.toFixed(1)}° 方位=${mainLightState.azimuthDeg.toFixed(1)}°`);
+          inspectorPanel?.setSelection?.({ ...sel, ...mainLightState, position: [...next.position], rotationDeg: [-mainLightState.elevationDeg, mainLightState.azimuthDeg, 0] });
+        } else if (sel.kind === 'audio') {
+          const a = sceneAudioSources.find((x) => x.id === sel.id);
+          if (!a) return;
+          a.position = [...next.position];
+          updatePickBanner(`🔊 ${sel.label} (${next.position.map((v) => v.toFixed(1)).join(',')}) 半径=${a.maxDistance}m`);
+          inspectorPanel?.setSelection?.({ ...sel, ...a, position: [...next.position] });
+        } else if (sel.kind === 'gi_volume') {
+          const g = sceneGiVolumes.find((x) => x.id === sel.id);
+          if (!g) return;
+          g.position = [...next.position];
+          syncSceneGiVolumesToRenderer();
+          updatePickBanner(`📦 ${sel.label} (${next.position.map((v) => v.toFixed(1)).join(',')}) SkyVis=${(g.skyVisibility * 100).toFixed(0)}%`);
+          inspectorPanel?.setSelection?.({ ...sel, ...g, position: [...next.position] });
+        } else if (sel.kind === 'light') {
           const L = activeLights[sel.id];
           if (!L) return;
           L.x = next.position[0]; L.y = next.position[1]; L.z = next.position[2];
@@ -2860,6 +3071,52 @@
       if (broadcast) viewportSession.syncSelection(null);
     }
 
+    function selectDirectionalLight() {
+      if (!mainLightState.exists) return false;
+      cameraPreviewPanel.setSelectedCamera(null);
+      const selObj = {
+        ...mainLightState,
+        kind: 'directional_light',
+        position: [...(mainLightState.position || [0, 26, -70])],
+        rotationDeg: [-mainLightState.elevationDeg, mainLightState.azimuthDeg, 0],
+        scale: [1, 1, 1],
+        canScale: false,
+      };
+      gizmoOverlay.setSelection(selObj);
+      inspectorPanel.setSelection(selObj);
+      outlinerPanel?.setSelection?.({ kind: 'directional_light', id: mainLightState.id });
+      updatePickBanner(`☀ 已选中 ${mainLightState.label}（旋转实时联动 Sky1/SkyLUT 与 CSM 阴影 · 禁用或删除即诚实零平行光）`);
+      return true;
+    }
+
+    function selectCameraById(camId = 'main_game_camera') {
+      if (camId === 'scene_camera') {
+        const st = flyCam.getState();
+        cameraPreviewPanel.setSelectedCamera(null);
+        const selObj = {
+          kind: 'camera',
+          id: 'scene_camera',
+          label: 'SceneCamera（编辑视口）',
+          position: [...st.position],
+          rotationDeg: [Number((st.pitch * RAD_TO_DEG).toFixed(1)), Number((st.yaw * RAD_TO_DEG).toFixed(1)), 0],
+          scale: [1, 1, 1],
+          fovDeg: perspCamera.fov,
+          near: perspCamera.near,
+          far: perspCamera.far,
+          projection: isOrthographic ? 'orthographic' : 'perspective',
+          previewActive: false,
+          canScale: false,
+          deletable: false,
+        };
+        gizmoOverlay.setSelection(null);
+        inspectorPanel.setSelection(selObj);
+        outlinerPanel?.setSelection?.({ kind: 'camera', id: 'scene_camera' });
+        updatePickBanner('📷 已检视 SceneCamera（可在 Inspector 调整透视/正交、FOV 与近远裁剪面）');
+        return true;
+      }
+      return selectGameCamera(camId);
+    }
+
     function selectGameCamera(camId = 'main_game_camera') {
       const cam = cameraStack.getCamera(camId);
       if (!cam) return false;
@@ -2871,8 +3128,12 @@
         rotationDeg: [...cam.rotationDeg],
         scale: [1, 1, 1],
         fovDeg: cam.fovDeg,
+        near: cam.near,
+        far: cam.far,
         projection: cam.projection,
+        previewActive: true,
         canScale: false,
+        deletable: false,
       };
       gizmoOverlay.setSelection(selObj);
       cameraPreviewPanel.setSelectedCamera(cam);
@@ -2881,6 +3142,127 @@
       previewDirty = true;
       updatePickBanner(`📷 已选中 ${cam.name}（右下角显示实时预览）· 可移动/旋转 · 支持 Ctrl+Z 撤回 · 按 F 聚焦`);
       return true;
+    }
+
+    function selectAudioSourceById(audioId) {
+      const a = sceneAudioSources.find((x) => x.id === audioId);
+      if (!a) return false;
+      cameraPreviewPanel.setSelectedCamera(null);
+      const selObj = { ...a, kind: 'audio', position: [...a.position], rotationDeg: [0, 0, 0], scale: [1, 1, 1], canScale: false };
+      gizmoOverlay.setSelection(selObj);
+      inspectorPanel.setSelection(selObj);
+      outlinerPanel?.setSelection?.({ kind: 'audio', id: a.id });
+      updatePickBanner(`🔊 已选中 3D 声源 ${a.label} (${a.clipName}) · 衰减 ${a.minDistance}m~${a.maxDistance}m`);
+      return true;
+    }
+
+    function addSceneAudioSource(custom = {}) {
+      const idx = sceneAudioSources.length + 1;
+      const pos = custom.position || [camPosArr[0] + camFwdArr[0] * 10, Math.max(1.5, camPosArr[1] + camFwdArr[1] * 10), camPosArr[2] + camFwdArr[2] * 10];
+      const item = {
+        id: custom.id || `audio_source_${idx}`,
+        label: custom.label || `AudioSource_${String(idx).padStart(2, '0')}`,
+        clipName: custom.clipName || 'canyon_echo_loop.ftaud',
+        position: [...pos],
+        volume: custom.volume ?? 0.8,
+        minDistance: custom.minDistance ?? 3.0,
+        maxDistance: custom.maxDistance ?? 42.0,
+        loop: custom.loop !== false,
+        muted: Boolean(custom.muted),
+        spatial: true,
+        previewCount: 0,
+      };
+      sceneAudioSources.push(item);
+      outlinerPanel?.refresh?.();
+      selectAudioSourceById(item.id);
+      return item;
+    }
+
+    function selectGiVolumeById(volId) {
+      const g = sceneGiVolumes.find((x) => x.id === volId);
+      if (!g) return false;
+      cameraPreviewPanel.setSelectedCamera(null);
+      const selObj = { ...g, kind: 'gi_volume', position: [...g.position], boundsSize: [...g.boundsSize], rotationDeg: [0, 0, 0], scale: [1, 1, 1], canScale: false };
+      gizmoOverlay.setSelection(selObj);
+      inspectorPanel.setSelection(selObj);
+      outlinerPanel?.setSelection?.({ kind: 'gi_volume', id: g.id });
+      updatePickBanner(`📦 已选中 ${g.label} (优先级 P${g.priority} · 天光率 ${(g.skyVisibility * 100).toFixed(0)}%)`);
+      return true;
+    }
+
+    function addSceneGiVolume(custom = {}) {
+      const idx = sceneGiVolumes.length + 1;
+      const pos = custom.position || [camPosArr[0] + camFwdArr[0] * 12, Math.max(3.5, camPosArr[1] + camFwdArr[1] * 12), camPosArr[2] + camFwdArr[2] * 12];
+      const item = {
+        id: custom.id || `gi_volume_${idx}`,
+        label: custom.label || `GiVolume_${String(idx).padStart(2, '0')}`,
+        position: [...pos],
+        boundsSize: custom.boundsSize ? [...custom.boundsSize] : [28, 16, 28],
+        blendDistance: custom.blendDistance ?? 6.0,
+        priority: custom.priority ?? (10 + idx),
+        enabled: custom.enabled !== undefined ? Boolean(custom.enabled) : true,
+        skyVisibility: custom.skyVisibility ?? 0.22,
+        sh16PresetId: 'indoor_dark_room',
+        sh16Tint: '#dbeafe',
+        sh16Intensity: custom.sh16Intensity ?? 1.0,
+        iblCubemapId: 'ibl_indoor_dark_room',
+        iblIntensity: custom.iblIntensity ?? 0.65,
+      };
+      sceneGiVolumes.push(item);
+      syncSceneGiVolumesToRenderer();
+      outlinerPanel?.refresh?.();
+      selectGiVolumeById(item.id);
+      return item;
+    }
+
+    function deleteSceneEntity(entity) {
+      const sel = entity || gizmoOverlay.getSelection() || inspectorPanel.getSelection();
+      if (!sel) return false;
+      if (sel.kind === 'directional_light') {
+        deleteMainDirectionalLight();
+        return true;
+      }
+      if (sel.kind === 'audio') {
+        const idx = sceneAudioSources.findIndex((x) => x.id === sel.id);
+        if (idx < 0) return false;
+        sceneAudioSources.splice(idx, 1);
+        clearSelection(false);
+        outlinerPanel?.refresh?.();
+        return true;
+      }
+      if (sel.kind === 'gi_volume') {
+        const idx = sceneGiVolumes.findIndex((x) => x.id === sel.id);
+        if (idx < 0) return false;
+        sceneGiVolumes.splice(idx, 1);
+        syncSceneGiVolumesToRenderer();
+        clearSelection(false);
+        outlinerPanel?.refresh?.();
+        return true;
+      }
+      if (sel.kind === 'light' || sel.kind === 'mesh') {
+        return sceneEditorController.executeDeleteSelected();
+      }
+      return false;
+    }
+
+    function focusEntityNode(node, durationSec = 0.26) {
+      if (!node) return false;
+      if (node.kind === 'directional_light') { selectDirectionalLight(); return focusSelectedTarget(durationSec); }
+      if (node.kind === 'camera') {
+        if (node.id === 'scene_camera') {
+          const st = flyCam.getState();
+          autoOrbit = false; flyCam.setAutoOrbit(false); $('btn-orbit').textContent = '恢复巡航';
+          flyCam.focusTarget(st.orbitPivot || [0, 6, -70], 28, { durationSec });
+          return true;
+        }
+        selectGameCamera(node.id);
+        return focusSelectedTarget(durationSec);
+      }
+      if (node.kind === 'audio') { selectAudioSourceById(node.id); return focusSelectedTarget(durationSec); }
+      if (node.kind === 'gi_volume') { selectGiVolumeById(node.id); return focusSelectedTarget(durationSec); }
+      if (node.kind === 'light') { selectLightByIndex(Number(node.id), true); return focusSelectedTarget(durationSec); }
+      if (node.kind === 'mesh') { selectInstanceById(Number(node.id), null, true); return focusSelectedTarget(durationSec); }
+      return false;
     }
 
     function selectLightByIndex(idx, broadcast = true) {
@@ -2922,6 +3304,21 @@
       autoOrbit = false;
       flyCam.setAutoOrbit(false);
       $('btn-orbit').textContent = '恢复巡航';
+      if (sel.kind === 'directional_light') {
+        flyCam.focusTarget(sel.position || [0, 26, -70], 22, { durationSec });
+        updatePickBanner(`☀ 已定位至主方向光枢轴 (${(sel.position || [0, 26, -70]).map((n) => n.toFixed(1)).join(',')}) · 可拖旋转环实时驱动太阳与天空`);
+        return true;
+      }
+      if (sel.kind === 'audio') {
+        flyCam.focusTarget(sel.position, 12, { durationSec });
+        updatePickBanner(`🔊 已聚焦 3D 声源 ${sel.label}（距离 12.0m）`);
+        return true;
+      }
+      if (sel.kind === 'gi_volume') {
+        flyCam.focusTarget(sel.position, 24, { durationSec });
+        updatePickBanner(`📦 已聚焦 ${sel.label}（距离 24.0m）`);
+        return true;
+      }
       if (sel.kind === 'camera') {
         flyCam.focusTarget(sel.position, 14, { durationSec });
         updatePickBanner(`📷 已聚焦 ${sel.label}（距离 14.0m · Alt+左键环绕 · Alt+右键推拉）`);
@@ -3131,6 +3528,123 @@
       if (gizmoOverlay.getSelection()?.kind === 'mesh') clearSelection();
       updatePickBanner(`已清空 ${n} 个动态实例（GPU 1周期跳过，0 重建）`);
     });
+    const hiddenMeshSlots = new Map();
+    const buildV0920MenuActions = () => ({
+      onFocus: (ent) => focusEntityNode(ent, 0.26),
+      onInspect: (ent) => {
+        if (!inspectorPanel.isOpen) inspectorPanel.open();
+        if (ent?.kind) outlinerPanel?.selectNode?.(ent.kind, ent.id);
+        syncRightColumnDock(); syncTopQuickBar();
+      },
+      onSetGizmoMode: (m) => gizmoOverlay.setMode(m),
+      onMakeMirrorTest: (ent) => {
+        if (ent?.materialId != null) {
+          vmRenderer?.updateMaterial?.(ent.materialId, { roughness: 0.06, metallic: 0.12, dust: 0.0 });
+          if (!hizSsrOn) { hizSsrOn = true; hizSsrPass?.setEnabled(true); sfcPipeline.setFeatureEnabled('hiz_ssr', true); syncSfcHudButtons(); }
+          inspectorPanel?.refresh?.();
+        }
+      },
+      onToggleVisible: (ent) => {
+        if (ent?.kind !== 'mesh') return;
+        if (hiddenMeshSlots.has(ent.id)) {
+          const prevSc = hiddenMeshSlots.get(ent.id);
+          hiddenMeshSlots.delete(ent.id);
+          vmRenderer?.updateAnyInstanceTransform?.(ent.id, { scale: prevSc });
+        } else {
+          const tr = vmRenderer?.getInstanceTransform?.(ent.id);
+          hiddenMeshSlots.set(ent.id, tr ? [...tr.scale] : [1, 1, 1]);
+          vmRenderer?.updateAnyInstanceTransform?.(ent.id, { scale: [0, 0, 0] });
+        }
+      },
+      onToggleEnabled: (ent) => {
+        if (ent.kind === 'directional_light') applyMainDirectionalLight({ enabled: !mainLightState.enabled });
+        else if (ent.kind === 'light' && activeLights[ent.id]) { activeLights[ent.id].enabled = activeLights[ent.id].enabled === false; pushLightsToGpu(true); }
+        else if (ent.kind === 'gi_volume') {
+          const g = sceneGiVolumes.find((x) => x.id === ent.id);
+          if (g) { g.enabled = !g.enabled; syncSceneGiVolumesToRenderer(); }
+        }
+        outlinerPanel?.refresh?.(); inspectorPanel?.refresh?.();
+      },
+      onToggleShadow: (ent) => {
+        if (ent.kind === 'directional_light') applyMainDirectionalLight({ castShadow: mainLightState.castShadow === false });
+        else if (ent.kind === 'light' && activeLights[ent.id]) { activeLights[ent.id].castShadow = !activeLights[ent.id].castShadow; pushLightsToGpu(true); }
+        inspectorPanel?.refresh?.();
+      },
+      onPreviewAudio: (ent) => {
+        const a = sceneAudioSources.find((x) => x.id === ent.id);
+        if (a) triggerAudioSourcePreview(a);
+      },
+      onToggleMute: (ent) => {
+        const a = sceneAudioSources.find((x) => x.id === ent.id);
+        if (a) { a.muted = !a.muted; outlinerPanel?.refresh?.(); inspectorPanel?.refresh?.(); }
+      },
+      onToggleCameraPreview: (ent) => {
+        if (ent.id === 'main_game_camera') {
+          const cam = cameraStack.getCamera('main_game_camera');
+          cameraPreviewPanel.setSelectedCamera(cameraPreviewPanel.isVisible() ? null : cam);
+          outlinerPanel?.refresh?.();
+        }
+      },
+      onCopyCoords: (ent) => {
+        if (Array.isArray(ent?.position)) navigator.clipboard?.writeText?.(ent.position.map((v) => Number(v).toFixed(2)).join(', '));
+      },
+      onDelete: (ent) => deleteSceneEntity(ent),
+      onCreateDirectionalLight: () => createMainDirectionalLight(),
+      onCreatePointLight: () => addRandomDynamicLight('point'),
+      onCreateSpotLight: () => addRandomDynamicLight('spot'),
+      onCreateAudioSource: () => addSceneAudioSource(),
+      onCreateGiVolume: () => addSceneGiVolume(),
+      onToggleOutliner: () => { outlinerPanel.toggle(); syncTopQuickBar(); },
+      onToggleInspector: () => { inspectorPanel.toggle(); syncTopQuickBar(); },
+      onResetCamera: () => setCamPreset('eye'),
+    });
+
+    function openEntityContextMenuAt(clientX, clientY, entityOrBlank) {
+      const ent = entityOrBlank || { kind: 'blank' };
+      if (ent.kind === 'mesh') ent.visible = !hiddenMeshSlots.has(ent.id);
+      const title = ent.kind && ent.kind !== 'blank' ? (ent.label || `${ent.kind}:${ent.id}`) : 'FTEditor 场景上下文菜单';
+      return editorContextMenu.openWithItems(clientX, clientY, buildStandardEntityMenuItems(ent, buildV0920MenuActions()), title);
+    }
+
+    editorContextMenu = createFtContextMenu({
+      doc: document,
+      windowObj: window,
+      parent: document.body,
+      targetElement: gpuCanvas,
+      dragThresholdPx: 5,
+      resolveContextItems: async ({ clientX, clientY }) => {
+        if (!vmRenderer || viewportSession.isPlayMode()) return null;
+        const hitCam = frustumOverlay.pickCameraAt(clientX, clientY);
+        if (hitCam) {
+          selectGameCamera(hitCam.id);
+          const sel = gizmoOverlay.getSelection();
+          return { title: `📷 ${sel.label}`, items: buildStandardEntityMenuItems(sel, buildV0920MenuActions()) };
+        }
+        const vw = Math.max(1, window.innerWidth), vh = Math.max(1, window.innerHeight);
+        const projDist = (p3) => {
+          const v = new THREE.Vector3(p3[0], p3[1], p3[2]).project(camera);
+          if (v.z < -1 || v.z > 1) return Infinity;
+          return Math.hypot((v.x * 0.5 + 0.5) * vw - clientX, (0.5 - v.y * 0.5) * vh - clientY);
+        };
+        if (lightsOn && showLightGizmos) {
+          for (let i = 0; i < activeLights.length; i += 1) {
+            const L = activeLights[i];
+            if (projDist([L.x, L.y, L.z]) <= 24) {
+              selectLightByIndex(i, true);
+              const sel = gizmoOverlay.getSelection();
+              return { title: `💡 ${sel.label}`, items: buildStandardEntityMenuItems(sel, buildV0920MenuActions()) };
+            }
+          }
+        }
+        const res = await vmRenderer.pickAtNormalizedUv(clientX / vw, clientY / vh);
+        if (res?.hit && selectInstanceById(res.instanceId, res, true)) {
+          const sel = { ...gizmoOverlay.getSelection(), visible: !hiddenMeshSlots.has(res.instanceId) };
+          return { title: `🧊 ${sel.label}`, items: buildStandardEntityMenuItems(sel, buildV0920MenuActions()) };
+        }
+        return { title: 'FTEditor 场景上下文菜单', items: buildStandardEntityMenuItems({ kind: 'blank' }, buildV0920MenuActions()) };
+      },
+    });
+
     const runPickAtNormalizedUv = async (u, v) => {
       if (!vmRenderer) return null;
       if (!viewportSession.isPlayMode()) {
@@ -3526,7 +4040,28 @@
       setFroxelFogEnabled(v) { return setFogModeInV0920(v ? 'froxel_3d' : 'off'); },
       setSunElevation(deg) { return applyMainDirectionalLight({ elevationDeg: Number(deg) }); },
       setMainDirectionalLight: applyMainDirectionalLight,
-      getMainDirectionalLight: () => ({ ...mainLightState, direction: [...mainLightState.direction], color: [...mainLightState.color], rendererSun: vmRenderer?.getSunLight?.() || null }),
+      selectDirectionalLight,
+      deleteMainDirectionalLight,
+      createMainDirectionalLight,
+      getMainDirectionalLight: () => ({ ...mainLightState, enabled: isMainLightActive(), effectiveIntensity: getEffectiveMainLight().intensity, direction: [...mainLightState.direction], color: [...mainLightState.color], rendererSun: vmRenderer?.getSunLight?.() || null }),
+      getAudioSources: () => sceneAudioSources.map((a) => ({ ...a, position: [...a.position] })),
+      selectAudioSource: selectAudioSourceById,
+      addAudioSource: addSceneAudioSource,
+      getGiVolumes: () => sceneGiVolumes.map((g) => ({ ...g, position: [...g.position], boundsSize: [...g.boundsSize] })),
+      selectGiVolume: selectGiVolumeById,
+      addGiVolume: addSceneGiVolume,
+      selectCameraById,
+      focusEntityNode,
+      deleteSceneEntity,
+      openContextMenuAt: (x, y) => editorContextMenu.openAt(x, y),
+      openEntityContextMenuAt,
+      closeContextMenu: () => editorContextMenu.close(),
+      getContextMenuState: () => ({
+        isOpen: editorContextMenu.isOpen,
+        blockedCount: editorContextMenu.getBlockedCount(),
+        items: Array.from(editorContextMenu.menuElement?.querySelectorAll?.('[data-ctx-action]') || []).map((b) => b.dataset.ctxAction),
+      }),
+      helpModal: showcaseHelpModal,
       setSkyMode: setSkyModeInV0920,
       getSkyMode: () => curSkyMode,
       setFogMode: setFogModeInV0920,

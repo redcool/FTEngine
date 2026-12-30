@@ -2,13 +2,16 @@
 // 严格零 innerHTML：全部内容经 createElement + textContent + replaceChildren 安全构造，所有写入统一经 FtSceneTransactionBus，--release 0 B 物理剥离。
 
 import { FT_FIELD_TYPES, FT_TRANSACTION_OPS, serializeWorld, deserializeWorld } from '../foundation/scene-graph/index.js';
+import { injectFtEditorTheme } from './FtEditorTheme.js';
 
 const STYLE_ID = 'ft-gom-inspector-style-v1';
 const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
 
 function injectSchemaInspectorStyles() {
-  if (typeof document === 'undefined' || document.getElementById(STYLE_ID)) return;
+  if (typeof document === 'undefined') return;
+  injectFtEditorTheme(document);
+  if (document.getElementById(STYLE_ID)) return;
   const st = document.createElement('style');
   st.id = STYLE_ID;
   st.textContent = `.ft-sinsp-root{display:flex;flex-direction:column;height:100%;background:rgba(10,16,28,.94);color:#e2e8f0;font:12px/1.4 system-ui,"Segoe UI","Microsoft YaHei",sans-serif;border-left:1px solid rgba(56,189,248,.28);}

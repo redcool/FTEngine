@@ -6,6 +6,7 @@ import { bindFtShowcaseCamera } from './FtShowcaseCameraBinder.js';
 import { createFtShowcaseObjectPicker } from './FtShowcaseObjectPicker.js';
 import { createFtShowcaseSelectionHud } from './FtShowcaseSelectionHud.js';
 import { createFtShowcaseControlBar } from './FtShowcaseControlBar.js';
+import { createFtShowcaseHelpModal } from './FtShowcaseHelpModal.js';
 import { isEditableElement } from '../../world/camera/FlyCameraPoseMath.js';
 
 export { FT_LOOP_MODES, FT_THERMAL_PACING_MODES };
@@ -31,7 +32,8 @@ export function createFtShowcaseHost({
   autoResizeThree = true, initialResize = true, onResize = null, loopMode = null, thermalPacing = null,
   canPumpMore = null, getCompletedGpuFrames = null, presentIntervalMs = 15.5, maxPumpBurst = 4,
   onFrame = null, onPresent = null, onUiOverlay = null, onStats1s = null, onPacingChange = null,
-  mountUi = true, showControlBar = true, showSelectionHud = true, controlBarBottomPx = 10,
+  mountUi = true, showControlBar = true, showSelectionHud = true, showHelpButton = true, helpInfo = null,
+  blockNativeContextMenu = true, onContextShortPress = null, controlBarBottomPx = 10,
   selectionHudBottomPx = 54, selectionHudTopPx = null, autoStart = true,
   nowFn = undefined, rafFn = undefined, cancelRafFn = undefined,
 } = {}) {
@@ -40,7 +42,7 @@ export function createFtShowcaseHost({
   const uiParent = container || doc?.body || null;
   const initPacing = resolveInitialPacing(windowObj, thermalPacing);
   const resolvedLoopMode = loopMode || (renderer ? FT_LOOP_MODES.CHANNEL_UNCAPPED : FT_LOOP_MODES.OFFSCREEN_PUMP);
-  let disposed = false, resizeRafId = 0, picker = null, camBinder = null, selectionHud = null, controlBar = null, loop = null;
+  let disposed = false, resizeRafId = 0, picker = null, camBinder = null, selectionHud = null, controlBar = null, helpModal = null, loop = null;
 
   function getClampedDpr() {
     return Math.min(Math.max(1, Number(windowObj?.devicePixelRatio) || 1), Math.max(1, Number(maxDpr) || 1.5));
@@ -114,8 +116,30 @@ export function createFtShowcaseHost({
       onPacingChange: (m) => applyThermalPacing(m, true), onFocusSelected: focusSelected,
     });
   }
+  if (mountUi && showHelpButton) {
+    helpModal = createFtShowcaseHelpModal({
+      doc, windowObj, parent: uiParent, cameraMode, helpInfo, bottomPx: controlBarBottomPx, rightPx: 14,
+    });
+  }
 
-  let ptrDown = null;
+  let ptrDown = null, rmbDown = null;
+  const onNativeContextMenu = (e) => {
+    if (!disposed && blockNativeContextMenu && e && !isEditableElement(e.target)) e.preventDefault?.();
+  };
+  const onRmbDown = (e) => {
+    if (disposed || !onContextShortPress || e?.button !== 2 || isEditableElement(e.target)) { rmbDown = null; return; }
+    rmbDown = { x: Number(e.clientX) || 0, y: Number(e.clientY) || 0, moved: false };
+  };
+  const onRmbMove = (e) => {
+    if (rmbDown && !rmbDown.moved && Math.hypot((Number(e.clientX) || 0) - rmbDown.x, (Number(e.clientY) || 0) - rmbDown.y) > dragThresholdPx) rmbDown.moved = true;
+  };
+  const onRmbUp = (e) => {
+    if (!rmbDown || e?.button !== 2) return;
+    const snap = rmbDown; rmbDown = null;
+    if (!disposed && !snap.moved && typeof onContextShortPress === 'function' && Math.hypot((Number(e.clientX) || 0) - snap.x, (Number(e.clientY) || 0) - snap.y) <= dragThresholdPx) {
+      onContextShortPress({ clientX: Number(e.clientX) || 0, clientY: Number(e.clientY) || 0, event: e, selected: picker?.getSelected?.() || null });
+    }
+  };
   const onPointerDown = (e) => {
     if (disposed || !picker) return;
     if (typeof canPick === 'function' && !canPick(e)) { ptrDown = null; return; }
@@ -154,6 +178,12 @@ export function createFtShowcaseHost({
   if (windowObj && typeof windowObj.addEventListener === 'function') {
     windowObj.addEventListener('keydown', onKeyDownEsc);
     windowObj.addEventListener('resize', onWinResize);
+    windowObj.addEventListener('contextmenu', onNativeContextMenu);
+    if (onContextShortPress) {
+      windowObj.addEventListener('pointerdown', onRmbDown);
+      windowObj.addEventListener('pointermove', onRmbMove);
+      windowObj.addEventListener('pointerup', onRmbUp);
+    }
   }
 
   if (initialResize) performResize();
@@ -182,7 +212,7 @@ export function createFtShowcaseHost({
   });
 
   const api = {
-    loop, camBinder, picker, selectionHud, controlBar,
+    loop, camBinder, picker, selectionHud, controlBar, helpModal,
     start: () => loop.start(), stop: () => loop.stop(), resize: performResize, getDpr: getClampedDpr,
     notifyGpuFrameDone: () => loop.notifyGpuFrameDone(), setPumpPaused: (f) => loop.setPumpPaused(f),
     setThermalPacing: (m) => applyThermalPacing(m, true), getThermalPacing: () => loop.getThermalPacing(),
@@ -203,8 +233,14 @@ export function createFtShowcaseHost({
       if (windowObj && typeof windowObj.removeEventListener === 'function') {
         windowObj.removeEventListener('keydown', onKeyDownEsc);
         windowObj.removeEventListener('resize', onWinResize);
+        windowObj.removeEventListener('contextmenu', onNativeContextMenu);
+        if (onContextShortPress) {
+          windowObj.removeEventListener('pointerdown', onRmbDown);
+          windowObj.removeEventListener('pointermove', onRmbMove);
+          windowObj.removeEventListener('pointerup', onRmbUp);
+        }
       }
-      loop.dispose(); picker?.dispose(); selectionHud?.dispose(); controlBar?.dispose(); camBinder?.dispose();
+      loop.dispose(); picker?.dispose(); selectionHud?.dispose(); controlBar?.dispose(); helpModal?.dispose(); camBinder?.dispose();
       if (windowObj && windowObj.__FT_SHOWCASE_HOST__ === api) delete windowObj.__FT_SHOWCASE_HOST__;
     },
     get isDisposed() { return disposed; },

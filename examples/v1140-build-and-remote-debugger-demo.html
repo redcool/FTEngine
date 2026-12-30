@@ -64,11 +64,13 @@
 
   <script type="module">
     import { createFtShowcaseHost } from './common/FtShowcaseHost.js';
+    import { injectFtEditorTheme, createFtContextMenu, buildStandardEntityMenuItems } from '../editor/index.js';
     import { createFtBuildSettingsPanel } from '../build-deploy/index.js';
     import { createFtRemoteDebuggerPanel } from '../remote-debugger/index.js';
     import { createV1140TargetDeviceScene } from './build-debug-workbench/V1140SceneAndProbe.js';
 
     const params = new URLSearchParams(window.location.search);
+    injectFtEditorTheme(document);
     const isDeviceOnly = params.get('deviceOnly') === '1';
 
     const mainSplit = document.getElementById('main-split');
@@ -113,6 +115,13 @@
       getViewportRect: () => stageCanvas.getBoundingClientRect(),
       cameraOptions: { eye: [0, 5.5, 13.5], target: [0, 1.8, 0], fovDeg: 52 },
       onResize: syncViewportSize,
+      onContextShortPress: ({ clientX, clientY }) => {
+        const hit = hostRef?.pickAtClientPoint?.(clientX, clientY) || hostRef?.getSelected?.() || null;
+        v1140ContextMenu.openWithItems(clientX, clientY, buildStandardEntityMenuItems(
+          hit ? { kind: 'mesh', id: hit.id, label: hit.name, position: hit.position } : { kind: 'blank' },
+          { onFocus: () => hostRef?.focusSelected?.(), onResetCamera: () => hostRef?.camBinder?.flyCam?.lookAt?.([0, 5.5, 13.5], [0, 1.8, 0]) },
+        ), hit ? `🎯 ${hit.name}` : '目标设备 3D 视口');
+      },
       onFrame: (dt) => {
         targetScene.stepFrame(dt);
         probePill.textContent = targetScene.debugClient.isConnected()
@@ -121,6 +130,7 @@
       },
     });
     hostRef = host;
+    const v1140ContextMenu = createFtContextMenu({ doc: document, windowObj: window, parent: document.body, targetElement: null, blockNativeContextMenu: false });
     syncViewportSize();
 
     let debuggerPanel = null;

@@ -3,6 +3,7 @@
 //           3) 接入 EditorPanelWindowManager 浮动拖拽缩放，随 editor/ 在 --release 构建中严格 0 B 物理剥离。
 
 import { FT_TRANSACTION_OPS } from '../foundation/scene-graph/index.js';
+import { injectFtEditorTheme } from './FtEditorTheme.js';
 import {
   SOA_MEMORY_POOL_TABS,
   formatEntityMask64,
@@ -38,6 +39,7 @@ export function createFtEcsSoaMemoryInspectorPanel({
 } = {}) {
   if (!world) throw new Error('createFtEcsSoaMemoryInspectorPanel: 需要 world');
   const doc = documentObject;
+  if (doc) injectFtEditorTheme(doc);
   let activePool = String(defaultPoolType || 'Transform');
   let selectedId = world.rootObjects[0]?.id || null;
   let isOpen = Boolean(defaultOpen);

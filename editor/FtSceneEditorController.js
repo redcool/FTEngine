@@ -192,6 +192,9 @@ export function createFtSceneEditorController({
       historyPanel.showToast(`已删除 ${selection.label || `物体 #${slotId}`}（Ctrl+Z 可恢复）`);
       return true;
     }
+    if (typeof sceneAdapter.deleteCustomEntity === 'function') {
+      return Boolean(sceneAdapter.deleteCustomEntity(selection));
+    }
     return false;
   }
 

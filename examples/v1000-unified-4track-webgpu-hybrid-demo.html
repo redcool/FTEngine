@@ -255,9 +255,11 @@
     import { createWebGpuSimpleBloomPass, createWebGpuSimpleDofPass } from '../foundation/post-process/index.js';
     import { createWebGpuAtmosphericSkyLutSystem, createWebGpuAtmosphereCompositePass, deriveSky1EnvironmentFromMainLight } from '../foundation/atmosphere/index.js';
     import { createFtShowcaseHost, FT_LOOP_MODES, FT_THERMAL_PACING_MODES } from './common/FtShowcaseHost.js';
+    import { injectFtEditorTheme, createFtContextMenu, buildStandardEntityMenuItems } from '../editor/index.js';
     import { createFtGizmoToolbarWidget } from '../editor/FtGizmoToolbarWidget.js';
     import { createFtConfigEditorPanel } from '../editor/FtConfigEditorPanel.js';
 
+    injectFtEditorTheme(document);
     const canvas = document.getElementById('c');
     const errBox = document.getElementById('err');
     const showErr = (m) => { errBox.style.display = 'flex'; errBox.textContent = m; };
@@ -464,8 +466,9 @@
       const atmoSystem = createWebGpuAtmosphericSkyLutSystem({ device, configRegistry, enableFroxelFog: false });
       const atmoComposite = createWebGpuAtmosphereCompositePass({ device, configRegistry, enabled: true, skyMode: 'sky1', fogMode: 'off' });
       let curSkyMode = 'sky1', curFogMode = 'off';
-      const mainLightState = { enabled: true, elevationDeg: 42, azimuthDeg: 33, direction: [0.62, 0.67, 0.41], color: [1.0, 0.93, 0.82], intensity: 3.1 };
+      const mainLightState = { exists: true, enabled: true, elevationDeg: 42, azimuthDeg: 33, direction: [0.62, 0.67, 0.41], color: [1.0, 0.93, 0.82], intensity: 3.1 };
       const syncHybridMainLight = (patch = {}) => {
+        if (patch.exists !== undefined) mainLightState.exists = Boolean(patch.exists);
         if (patch.enabled !== undefined) mainLightState.enabled = Boolean(patch.enabled);
         if (patch.intensity !== undefined && Number.isFinite(Number(patch.intensity))) mainLightState.intensity = Math.max(0, Number(patch.intensity));
         if (Array.isArray(patch.color) && patch.color.length >= 3) mainLightState.color = patch.color.slice(0, 3).map((v) => Math.max(0, Number(v) || 0));
@@ -480,13 +483,14 @@
           const el = mainLightState.elevationDeg * (Math.PI / 180), az = mainLightState.azimuthDeg * (Math.PI / 180), ce = Math.cos(el);
           mainLightState.direction = [ce * Math.cos(az), Math.sin(el), ce * Math.sin(az)];
         }
-        vmRenderer.setSunLight(mainLightState);
-        const env = deriveSky1EnvironmentFromMainLight(mainLightState, configRegistry.getDomain('atmosphere-post')?.sky1 || {});
+        const effSun = { ...mainLightState, enabled: Boolean(mainLightState.exists && mainLightState.enabled), intensity: (mainLightState.exists && mainLightState.enabled) ? mainLightState.intensity : 0 };
+        vmRenderer.setSunLight(effSun);
+        const env = deriveSky1EnvironmentFromMainLight(effSun, configRegistry.getDomain('atmosphere-post')?.sky1 || {});
         vmRenderer.setShCoeffs9(env.sh9);
         vmRenderer.setEnvironmentColors({ skyZenith: env.skyZenith, skyHorizon: env.horizon, fogColor: env.horizon, groundBounce: env.groundBounce });
         vmRenderer.setFogDensity(curFogMode === 'off' ? 0.0012 : 0.0);
         const btnSun = document.getElementById('btn-main-sun');
-        if (btnSun) { btnSun.classList.toggle('active', mainLightState.enabled); btnSun.textContent = `☀ 主平行光: ${mainLightState.enabled ? '开' : '关(零主光)'}`; }
+        if (btnSun) { btnSun.classList.toggle('active', effSun.enabled); btnSun.textContent = `☀ 主平行光: ${!mainLightState.exists ? '已删(零主光)' : (mainLightState.enabled ? '开' : '关(零主光)')}`; }
         if (document.getElementById('rng-sun-el')) document.getElementById('rng-sun-el').value = String(Math.round(mainLightState.elevationDeg));
         if (document.getElementById('rng-sun-az')) document.getElementById('rng-sun-az').value = String(Math.round(mainLightState.azimuthDeg));
         if (document.getElementById('lbl-sun-angles')) document.getElementById('lbl-sun-angles').textContent = `${Math.round(mainLightState.elevationDeg)}° / ${Math.round(mainLightState.azimuthDeg)}°`;
@@ -516,7 +520,7 @@
       syncHybridMainLight();
       configRegistry.setParam('atmosphere-post', 'simpleDof.focusDistance', 55);
       configRegistry.setParam('atmosphere-post', 'simpleDof.depthRange', 16);
-      document.getElementById('btn-main-sun').onclick = () => syncHybridMainLight({ enabled: !mainLightState.enabled });
+      document.getElementById('btn-main-sun').onclick = () => syncHybridMainLight(!mainLightState.exists ? { exists: true, enabled: true } : { enabled: !mainLightState.enabled });
       document.getElementById('rng-sun-el').oninput = (e) => syncHybridMainLight({ elevationDeg: Number(e.target.value) });
       document.getElementById('rng-sun-az').oninput = (e) => syncHybridMainLight({ azimuthDeg: Number(e.target.value) });
       document.getElementById('sel-sky-mode').onchange = (e) => setHybridSkyMode(e.target.value);
@@ -904,6 +908,7 @@
         for (const b of document.querySelectorAll('#grp-pace button')) b.classList.toggle('active', b.dataset.pace === m);
       };
 
+      const hybridContextMenu = createFtContextMenu({ doc: document, windowObj: window, parent: document.body, blockNativeContextMenu: false });
       const host = createFtShowcaseHost({
         canvas,
         loopMode: FT_LOOP_MODES.OFFSCREEN_PUMP,
@@ -915,6 +920,41 @@
           eye: [0, 34, 86], target: [0, 4, 0], focusTarget: [0, 4, 0], focusDistance: 28, moveSpeed: 38, fovDeg: 58,
         },
         pickProvider: pickHybridFourTracks,
+        onContextShortPress: ({ clientX, clientY }) => {
+          const hit = host.pickAtClientPoint(clientX, clientY);
+          if (hit) {
+            const items = buildStandardEntityMenuItems(
+              { kind: 'mesh', id: hit.id, label: hit.name, position: hit.position, deletable: hit.track === 'FT-StaticBatch' && aliveSet.has(hit.id) },
+              {
+                onFocus: () => host.focusSelected(),
+                onCopyCoords: () => navigator.clipboard?.writeText?.(hit.position.map((n) => Number(n).toFixed(2)).join(', ')),
+                onDelete: () => {
+                  if (!aliveSet.has(hit.id)) return;
+                  aliveSet.delete(hit.id);
+                  const rec = batchMerger.getItemRecord(hit.id);
+                  batchMerger.setItemVisible(hit.id, false);
+                  if (rec) {
+                    const ch = batchMerger.getMergedChunks().find((c) => c.key === rec.chunkKey);
+                    if (ch) hybridPass.updateStaticChunkIndices(rec.chunkKey, ch.indices instanceof Uint32Array ? ch.indices : new Uint32Array(ch.indices), ch.activeIndexCount);
+                  }
+                  host.clearSelection();
+                  syncBatchHud();
+                },
+              },
+            );
+            hybridContextMenu.openWithItems(clientX, clientY, items, `🎯 ${hit.track} · ${hit.name}`);
+          } else {
+            const items = buildStandardEntityMenuItems({ kind: 'blank' }, {
+              onCreateDirectionalLight: () => syncHybridMainLight({ exists: true, enabled: true }),
+              onCreatePointLight: () => document.getElementById('btn-local-shadow-preset')?.click(),
+              onResetCamera: () => cam?.lookAt?.([0, 34, 86], [0, 4, 0]),
+            });
+            if (mainLightState.exists) {
+              items.push({ separator: true }, { id: 'del_dir_light', label: '🗑️ 移除主方向光 (诚实零平行光)', danger: true, onClick: () => syncHybridMainLight({ exists: false, enabled: false }) });
+            }
+            hybridContextMenu.openWithItems(clientX, clientY, items, 'FTEditor 四轨场景菜单');
+          }
+        },
         onSelectionChange: (sel) => {
           gizmoBar.setStatus(sel ? `🎯 ${sel.track} · ${sel.name}` : '左键点选四轨物体 · F 聚焦', Boolean(sel));
         },
@@ -962,13 +1002,14 @@
             },
             onHybridOpaqueShade(enc, f) { hybridPass.encodeOpaqueShade(enc, f); },
             onTransparentOverlay(enc, f) {
+              const effMainLight = { ...mainLightState, enabled: Boolean(mainLightState.exists && mainLightState.enabled), intensity: (mainLightState.exists && mainLightState.enabled) ? mainLightState.intensity : 0 };
               if (curSkyMode !== 'off' || curFogMode !== 'off') {
                 if (curSkyMode === 'sky_lut' || curFogMode === 'froxel_3d') {
-                  atmoSystem.encode(enc, { invVp16: f.invVp16, camPos3: f.camPos3, mainLight: mainLightState });
+                  atmoSystem.encode(enc, { invVp16: f.invVp16, camPos3: f.camPos3, mainLight: effMainLight });
                 }
                 if (atmoComposite.isEnabled && atmoComposite.encode(enc, {
                   width: f.width, height: f.height, invVp16: f.invVp16, camPos3: f.camPos3,
-                  mainLight: mainLightState, skyMode: curSkyMode, fogMode: curFogMode,
+                  mainLight: effMainLight, skyMode: curSkyMode, fogMode: curFogMode,
                   timeSec: now * 0.001, nearPlane: 0.5, farPlane: 2200,
                   maxFogDistMeters: configRegistry.getParam('atmosphere-post', 'atmosphere.maxFogDistMeters') || 260,
                   hdrSrcView: f.hdrGammaBlit.getHdrView(), depthView: f.mergedDepthView,
@@ -1175,6 +1216,9 @@
         getLocalLights: () => hybridLocalLights.map((l) => ({ ...l })),
         getAdditionalShadowStats: () => vmRenderer.getStats().additionalShadowStats || null,
         setMainDirectionalLight: syncHybridMainLight,
+        deleteMainDirectionalLight: () => syncHybridMainLight({ exists: false, enabled: false }),
+        createMainDirectionalLight: () => syncHybridMainLight({ exists: true, enabled: true }),
+        contextMenu: hybridContextMenu,
         getMainDirectionalLight: () => ({ ...mainLightState, direction: [...mainLightState.direction], color: [...mainLightState.color], rendererSun: vmRenderer.getSunLight() }),
         setSkyMode: setHybridSkyMode,
         getSkyMode: () => curSkyMode,

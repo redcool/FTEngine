@@ -50,7 +50,7 @@ export function createFtShowcaseControlBar({
   const bar = doc.createElement('div');
   bar.dataset.ftShowcaseControlBar = '1';
   if (cameraMode === 'ft_vm') bar.dataset.ftShowcaseCamHud = '1';
-  bar.style.cssText = `position:${posMode};bottom:${Math.max(4, Number(bottomPx) || 10)}px;left:50%;transform:translateX(-50%);z-index:1200;display:inline-flex;align-items:center;gap:8px;max-width:calc(100vw - 20px);padding:4px 10px;border-radius:999px;background:rgba(10,16,29,0.84);border:1px solid rgba(56,189,248,0.38);box-shadow:0 6px 22px rgba(0,0,0,0.48);backdrop-filter:blur(7px);color:#cbd5e1;font:11px/1.35 system-ui,"Segoe UI","Microsoft YaHei",sans-serif;white-space:nowrap;pointer-events:auto;user-select:none;`;
+  bar.style.cssText = `position:${posMode};bottom:${Math.max(4, Number(bottomPx) || 10)}px;left:50%;transform:translateX(-50%);z-index:1200;display:inline-flex;align-items:center;gap:8px;max-width:${posMode === 'absolute' ? 'calc(100% - 196px)' : 'calc(100vw - 196px)'};overflow:hidden;padding:4px 10px;border-radius:999px;background:rgba(10,16,29,0.84);border:1px solid rgba(56,189,248,0.38);box-shadow:0 6px 22px rgba(0,0,0,0.48);backdrop-filter:blur(7px);color:#cbd5e1;font:11px/1.35 system-ui,"Segoe UI","Microsoft YaHei",sans-serif;white-space:nowrap;pointer-events:auto;user-select:none;`;
 
   const toggleBtn = doc.createElement('button');
   toggleBtn.type = 'button';

@@ -3,6 +3,7 @@
 
 import { createFtBuildProfileModel, FT_BUILD_PROFILE_CATALOG } from './FtBuildProfileModel.js';
 import { createFtBuildReportView } from './FtBuildReportView.js';
+import { injectFtEditorTheme } from '../editor/FtEditorTheme.js';
 
 function el(doc, tag, styleText = '', text = '') {
   const node = doc.createElement(tag);
@@ -19,6 +20,7 @@ function clearChildren(node) {
 export function createFtBuildSettingsPanel(options = {}) {
   const doc = options.doc || options.container?.ownerDocument || (typeof document !== 'undefined' ? document : null);
   if (!doc) throw new Error('createFtBuildSettingsPanel 需要有效的 document 对象');
+  injectFtEditorTheme(doc);
   const fetchFn = options.fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
   const apiBase = String(options.apiBaseUrl || '').replace(/\/+$/, '');
   const ownsModel = !options.model;

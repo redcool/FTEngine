@@ -4,13 +4,10 @@
 import { renderQrSvg } from '@ft/common/cross-platform-shell/FtQrSvgGenerator.js';
 import { createFtProfilerChartView } from './FtProfilerChartView.js';
 import { createFtRemoteDebuggerTabs } from './FtRemoteDebuggerTabs.js';
-
+import { injectFtEditorTheme } from '../editor/FtEditorTheme.js';
 const TAB_DEFS = Object.freeze([
-  { id: 'profiler', label: '📊 Profiler' },
-  { id: 'console', label: '📜 Console' },
-  { id: 'hierarchy', label: '🌳 Hierarchy' },
-  { id: 'tuning', label: '🎛️ Live Tuning' },
-  { id: 'capture', label: '📸 Capture' },
+  { id: 'profiler', label: '📊 Profiler' }, { id: 'console', label: '📜 Console' },
+  { id: 'hierarchy', label: '🌳 Hierarchy' }, { id: 'tuning', label: '🎛️ Live Tuning' }, { id: 'capture', label: '📸 Capture' },
 ]);
 
 function el(doc, tag, css = '', text = '') {
@@ -28,6 +25,7 @@ function clearChildren(node) {
 export function createFtRemoteDebuggerPanel(options = {}) {
   const doc = options.doc || options.container?.ownerDocument || (typeof document !== 'undefined' ? document : null);
   if (!doc) throw new Error('createFtRemoteDebuggerPanel 需要有效的 document 对象');
+  injectFtEditorTheme(doc);
   const globalObj = options.globalObject || (typeof globalThis !== 'undefined' ? globalThis : {});
   const WsCtor = options.WebSocketImpl !== undefined ? options.WebSocketImpl : globalObj.WebSocket;
   const fetchFn = options.fetchImpl !== undefined ? options.fetchImpl : (typeof globalObj.fetch === 'function' ? globalObj.fetch.bind(globalObj) : null);

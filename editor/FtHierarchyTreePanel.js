@@ -2,11 +2,14 @@
 // 严格零动态 innerHTML：全部文本经 textContent 安全写入，与 AI Agent 共享 FtSceneTransactionBus，--release 0 B 物理剥离。
 
 import { FT_TRANSACTION_OPS } from '../foundation/scene-graph/index.js';
+import { injectFtEditorTheme } from './FtEditorTheme.js';
 
 const STYLE_ID = 'ft-gom-hierarchy-style-v1';
 
 function injectHierarchyStyles() {
-  if (typeof document === 'undefined' || document.getElementById(STYLE_ID)) return;
+  if (typeof document === 'undefined') return;
+  injectFtEditorTheme(document);
+  if (document.getElementById(STYLE_ID)) return;
   const st = document.createElement('style');
   st.id = STYLE_ID;
   st.textContent = `
@@ -51,6 +54,9 @@ export function createFtHierarchyTreePanel({
   bus,
   prefabLibrary = null,
   onSelect = null,
+  onFocus = null,
+  onNodeContextMenu = null,
+  onBlankContextMenu = null,
 } = {}) {
   if (!world || !bus) throw new Error('createFtHierarchyTreePanel: 需要 world 与 bus');
   let selectedId = null;
@@ -125,6 +131,13 @@ export function createFtHierarchyTreePanel({
     }
 
     row.addEventListener('click', () => selectObject(go.id));
+    row.addEventListener('dblclick', () => { selectObject(go.id); onFocus?.(go); });
+    row.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      selectObject(go.id);
+      onNodeContextMenu?.(go, ev);
+    });
     treeEl.appendChild(row);
 
     for (const ch of go.transform.children) {
@@ -214,6 +227,9 @@ export function createFtHierarchyTreePanel({
 
     actBar.append(btnSpawn, prefabSel, btnDel);
     treeEl = mkEl('div', 'ft-hier-tree');
+    treeEl.addEventListener('contextmenu', (ev) => {
+      if (ev.target === treeEl) { ev.preventDefault?.(); onBlankContextMenu?.(ev); }
+    });
     root.append(hdr, searchBar, actBar, treeEl);
     container.appendChild(root);
   }

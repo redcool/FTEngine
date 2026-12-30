@@ -66,7 +66,7 @@ export function createFtGameCameraPreviewPanel({
     root = document.createElement('div');
     root.setAttribute('data-ft-camera-preview-panel', '1');
     root.style.cssText = [
-      'position:fixed;right:16px;bottom:16px;z-index:12500;display:none;flex-direction:column;',
+      'position:fixed;right:16px;bottom:46px;z-index:12500;display:none;flex-direction:column;',
       `width:${safeW + 12}px;padding:6px;border-radius:10px;`,
       'background:rgba(9,13,24,0.92);border:1px solid rgba(56,189,248,0.52);',
       'box-shadow:0 12px 32px rgba(2,6,23,0.68);backdrop-filter:blur(10px);',

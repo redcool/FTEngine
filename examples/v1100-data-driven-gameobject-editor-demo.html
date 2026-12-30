@@ -105,6 +105,7 @@
       createFtPrefabLibrary, createFtSceneTransactionBus,
     } from '../foundation/scene-graph/index.js';
     import { createFtHierarchyTreePanel } from '../editor/FtHierarchyTreePanel.js';
+    import { injectFtEditorTheme, createFtContextMenu, buildStandardEntityMenuItems } from '../editor/index.js';
     import { createFtSchemaInspectorPanel, quatToEulerDeg } from '../editor/FtSchemaInspectorPanel.js';
     import { createFtAssetPalettePanel } from '../editor/FtAssetPalettePanel.js';
     import { createEditorPanelWindowManager } from '../editor/EditorPanelWindowManager.js';
@@ -115,6 +116,7 @@
     import { createV1100ViewportRuntime } from './gom-workbench/V1100WorkbenchRuntime.js';
 
     const urlParams = new URLSearchParams(location.search);
+    injectFtEditorTheme(document);
     const forceNoCommercial = urlParams.get('mode') === 'no-commercial' || urlParams.get('noCommercial') === '1';
 
     // 1. 脚本定义：TurretSpinScript (runInEditMode=true 热替换演示) + SentinelPatrolScript (runInEditMode=false 仅 Play 态巡逻，Stop 无损回滚！)
@@ -269,12 +271,36 @@
       },
     });
 
+    let contextMenu = null;
+    const buildGoMenu = (go) => buildStandardEntityMenuItems(
+      go ? { kind: 'mesh', id: go.id, label: go.name, visible: go.activeSelf, position: [...go.transform.localPosition] } : { kind: 'blank' },
+      {
+        onFocus: () => vp?.camBinder?.focus?.(),
+        onSetGizmoMode: (m) => vp?.gizmoBridge?.setMode?.(m),
+        onToggleVisible: () => go && bus.execute({ op: FT_TRANSACTION_OPS.SET_ACTIVE, id: go.id, activeSelf: !go.activeSelf }, { source: 'human' }),
+        onDelete: () => go && bus.execute({ op: FT_TRANSACTION_OPS.DESTROY, id: go.id }, { source: 'human' }),
+        onCreatePointLight: () => { const r = bus.execute({ op: FT_TRANSACTION_OPS.SPAWN, name: `PointLight_${world.objectCount + 1}`, editorFolderPath: 'Lighting', transform: { position: [0, 2.4, 0] }, components: [{ type: 'FtLightComponent', props: { lightType: 'point', color: '#ff922b', intensity: 14, radius: 18 } }] }, { source: 'human' }); if (r.ok) hierarchy.selectObject(r.result.id); },
+        onCreateAudioSource: () => { const r = bus.execute({ op: FT_TRANSACTION_OPS.SPAWN, name: `AudioSource_${world.objectCount + 1}`, editorFolderPath: 'Audio', transform: { position: [0, 1.2, 0] }, components: [{ type: 'FtAudioSource', props: { clipRef: 'sfx_bonfire_loop.ftaud', volume: 0.8, loop: true } }] }, { source: 'human' }); if (r.ok) hierarchy.selectObject(r.result.id); },
+        onCreateGiVolume: () => { const r = bus.execute({ op: FT_TRANSACTION_OPS.SPAWN, name: `GiVolume_${world.objectCount + 1}`, editorFolderPath: 'Lighting', transform: { position: [0, 2.0, 0] }, components: [{ type: 'FtGiVolume', props: { priority: 10, boundsSize: [14, 7, 14], skyVisibility: 0.2 } }] }, { source: 'human' }); if (r.ok) hierarchy.selectObject(r.result.id); },
+        onResetCamera: () => vp?.camBinder?.flyCam?.lookAt?.([0.8, 8.6, 14.4], [0.4, 1.1, 0]),
+      },
+    );
     hierarchy = createFtHierarchyTreePanel({
       container: document.getElementById('hier-slot'), world, bus, prefabLibrary,
       onSelect: (go) => syncSelectionTargets(go),
+      onFocus: () => vp?.camBinder?.focus?.(),
+      onNodeContextMenu: (go, ev) => contextMenu?.openWithItems(ev.clientX, ev.clientY, buildGoMenu(go), `🧊 ${go.name}`),
+      onBlankContextMenu: (ev) => contextMenu?.openWithItems(ev.clientX, ev.clientY, buildGoMenu(null), 'FTEditor 场景新建'),
     });
 
     const canvas = document.getElementById('stage');
+    contextMenu = createFtContextMenu({
+      doc: document, windowObj: window, parent: document.body, targetElement: canvas, dragThresholdPx: 5,
+      resolveContextItems: () => {
+        const curGo = hierarchy.getSelectedId() ? world.findById(hierarchy.getSelectedId()) : null;
+        return { title: curGo ? `🧊 ${curGo.name}` : 'FTEditor 场景菜单', items: buildGoMenu(curGo) };
+      },
+    });
     const syncGizmoToolbarUi = () => {
       if (!vp) return;
       document.querySelectorAll('[data-gz-mode]').forEach((b) => b.classList.toggle('active', b.dataset.gzMode === vp.gizmoBridge.gizmo.mode));
