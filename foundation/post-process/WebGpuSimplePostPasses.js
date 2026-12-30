@@ -1,4 +1,4 @@
-// WebGpuSimplePostPasses.js — PowerPost 多级丝滑 SimpleBloom (Jimenez 13-Tap + 4级 Tent 上采金字塔) + SimpleDoF 的 WebGPU L0 组件（<=415L）。
+// WebGpuSimplePostPasses.js — PowerPost 多级丝滑 SimpleBloom (Jimenez 13-Tap + 4级 Tent 上采金字塔) + SimpleDOF 门面（<=300L）。
 // 零 Three.js / 零 DOM 依赖、0 Storage Buffer、默认均关闭（enabled = false），直连 atmosphere-post.json 实时热更新，稳态 0.00 BindGroup/帧。
 
 import { getDefaultFtConfigRegistry } from '../config-system/index.js';
@@ -17,12 +17,19 @@ import {
   computeSimpleBloomPyramidSizes,
   evaluateSimpleBloomPyramidCpu,
 } from './SimpleBloomPyramidMath.js';
+import {
+  reconstructLinearEyeDepthCpu,
+  evaluatePowerSimpleDofRateCpu,
+  evaluatePowerSimpleDofPixelCpu,
+  createWebGpuSimpleDofPass,
+} from './WebGpuSimpleDofPass.js';
 
 export {
   SIMPLE_BLOOM_PYRAMID_LEVELS, SIMPLE_BLOOM_DEFAULT_SCATTER,
   WGSL_WEBGPU_SIMPLE_BLOOM_PREFILTER, WGSL_WEBGPU_SIMPLE_BLOOM_DOWNSAMPLE, WGSL_WEBGPU_SIMPLE_BLOOM_UPSAMPLE_TENT,
   WGSL_WEBGPU_SIMPLE_BLOOM_COMPOSITE, WGSL_WEBGPU_SIMPLE_BLOOM_INPLACE_ADD, WGSL_WEBGPU_SIMPLE_DOF_COMPUTE, WGSL_WEBGPU_SIMPLE_DOF_UPSAMPLE,
   computeSimpleBloomPyramidSizes, evaluateSimpleBloomPyramidCpu,
+  reconstructLinearEyeDepthCpu, evaluatePowerSimpleDofRateCpu, evaluatePowerSimpleDofPixelCpu, createWebGpuSimpleDofPass,
 };
 
 const _postCfg = getDefaultFtConfigRegistry().getDomain('atmosphere-post');
@@ -34,6 +41,11 @@ export const SIMPLE_POST_DEFAULTS = Object.freeze({
   bloomClamp: _postCfg.simpleBloom.bloomClamp,
   bloomPyramidLevels: SIMPLE_BLOOM_PYRAMID_LEVELS,
   bloomScatter: SIMPLE_BLOOM_DEFAULT_SCATTER,
+  dofFocusDistance: _postCfg.simpleDof.focusDistance,
+  dofDepthRange: _postCfg.simpleDof.depthRange,
+  dofTransitionMeters: _postCfg.simpleDof.transitionMeters,
+  dofBlurSize: _postCfg.simpleDof.blurSize,
+  dofDebugMode: _postCfg.simpleDof.debugMode,
   dofFocusDepthRz: _postCfg.simpleDof.focusDepthRz,
   dofFocusRange: _postCfg.simpleDof.focusRange,
   dofTapCount: _postCfg.simpleDof.tapCount,
@@ -128,10 +140,7 @@ export function createWebGpuSimpleBloomPass({
           module: mod, entryPoint: 'fsMain',
           targets: [{
             format: hdrFormat,
-            blend: {
-              color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
-              alpha: { srcFactor: 'zero', dstFactor: 'one', operation: 'add' },
-            },
+            blend: { color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }, alpha: { srcFactor: 'zero', dstFactor: 'one', operation: 'add' } },
           }],
         },
         primitive: { topology: 'triangle-list' },
@@ -154,12 +163,7 @@ export function createWebGpuSimpleBloomPass({
       for (let i = 1; i < SIMPLE_BLOOM_PYRAMID_LEVELS; i += 1) {
         downStaticBgs.push(device.createBindGroup({
           layout: downPipe.getBindGroupLayout(0),
-          entries: [
-            { binding: 0, resource: { buffer: downUnis[i - 1] } },
-            { binding: 1, resource: downViews[i - 1] },
-            { binding: 2, resource: samp },
-            { binding: 3, resource: downViews[i] },
-          ],
+          entries: [{ binding: 0, resource: { buffer: downUnis[i - 1] } }, { binding: 1, resource: downViews[i - 1] }, { binding: 2, resource: samp }, { binding: 3, resource: downViews[i] }],
         }));
         bgCnt.n += 1;
       }
@@ -168,13 +172,7 @@ export function createWebGpuSimpleBloomPass({
         const lowView = s === 0 ? downViews[SIMPLE_BLOOM_PYRAMID_LEVELS - 1] : upViews[dstLv + 1];
         upStaticBgs.push(device.createBindGroup({
           layout: upPipe.getBindGroupLayout(0),
-          entries: [
-            { binding: 0, resource: { buffer: upUnis[s] } },
-            { binding: 1, resource: lowView },
-            { binding: 2, resource: downViews[dstLv] },
-            { binding: 3, resource: samp },
-            { binding: 4, resource: upViews[dstLv] },
-          ],
+          entries: [{ binding: 0, resource: { buffer: upUnis[s] } }, { binding: 1, resource: lowView }, { binding: 2, resource: downViews[dstLv] }, { binding: 3, resource: samp }, { binding: 4, resource: upViews[dstLv] }],
         }));
         bgCnt.n += 1;
       }
@@ -211,8 +209,7 @@ export function createWebGpuSimpleBloomPass({
     const p1 = encoder.beginComputePass(tsW ? { timestampWrites: tsW } : undefined);
     p1.setPipeline(prePipe);
     p1.setBindGroup(0, lookupBgCache(device, preBgCache, prePipe, [
-      { binding: 0, resource: { buffer: preUni } }, { binding: 1, resource: hdrSrcView },
-      { binding: 2, resource: samp }, { binding: 3, resource: downViews[0] },
+      { binding: 0, resource: { buffer: preUni } }, { binding: 1, resource: hdrSrcView }, { binding: 2, resource: samp }, { binding: 3, resource: downViews[0] },
     ], hdrSrcView, downViews[0], null, bgCnt));
     p1.dispatchWorkgroups(Math.ceil(m0W / 8), Math.ceil(m0H / 8), 1);
 
@@ -255,8 +252,7 @@ export function createWebGpuSimpleBloomPass({
   }
 
   return {
-    encode,
-    applyConfig,
+    encode, applyConfig,
     setEnabled: (v) => { isOn = Boolean(v); },
     setAutoHalfRes4k: (v) => { curAutoHalf4k = Boolean(v); },
     setIntensity: (v) => { curInt = Math.max(0, Math.min(2.0, numOr(v, curInt))); },
@@ -265,11 +261,9 @@ export function createWebGpuSimpleBloomPass({
     get isEnabled() { return isOn; },
     getStats: () => ({
       enabled: isOn, autoHalfRes4k: curAutoHalf4k, halfResActive: lastHalfActive,
-      pyramidLevels: SIMPLE_BLOOM_PYRAMID_LEVELS,
-      pyramidSizes: pyramidSizes.map((s) => [s[0], s[1]]),
+      pyramidLevels: SIMPLE_BLOOM_PYRAMID_LEVELS, pyramidSizes: pyramidSizes.map((s) => [s[0], s[1]]),
       bloomSize: pyramidSizes.length > 0 ? [pyramidSizes[0][0], pyramidSizes[0][1]] : null,
-      bindGroupCreateCount: bgCnt.n,
-      threshold: curThr, softKnee: curKnee, intensity: curInt, bloomClamp: curClamp, scatter: curScatter,
+      bindGroupCreateCount: bgCnt.n, threshold: curThr, softKnee: curKnee, intensity: curInt, bloomClamp: curClamp, scatter: curScatter,
     }),
     dispose: () => {
       if (disposed) return;
@@ -281,131 +275,5 @@ export function createWebGpuSimpleBloomPass({
       for (let i = 0; i < upUnis.length; i += 1) upUnis[i].destroy();
       downUnis.length = 0; upUnis.length = 0;
     },
-  };
-}
-
-/** 创建惰性 WebGPU SimpleDoF Pass（直连 atmosphere-post.json，2K/4K 自动 0.5x 半分辨弥散圆 + 焦内原生锐度合成，BindGroup 零新建）。 */
-export function createWebGpuSimpleDofPass({
-  device,
-  configRegistry = getDefaultFtConfigRegistry(),
-  enabled = undefined,
-  autoHalfRes4k = undefined,
-  mode = undefined,
-  tapCount = undefined,
-  focusDepthRz = undefined,
-  focusRange = undefined,
-  maxBlurPx = undefined,
-} = {}) {
-  const cfg0 = configRegistry.getDomain('atmosphere-post').simpleDof;
-  let pipe = null, upPipe = null, uniGpu = null, upUniGpu = null, linSamp = null;
-  let halfTex = null, halfView = null, hW = 0, hH = 0, lastHalfActive = false;
-  const uF32 = new Float32Array(8), uUpF32 = new Float32Array(4);
-  const fullBgCache = [], halfBgCache = [], upBgCache = [], bgCnt = { n: 0 };
-  let isOn = Boolean(enabled ?? cfg0.enabled);
-  let curAutoHalf4k = Boolean(autoHalfRes4k ?? cfg0.autoHalfRes4k ?? true);
-  let curMode = Number(mode ?? cfg0.mode) | 0;
-  let curTaps = Number(tapCount ?? cfg0.tapCount) | 0;
-  let curFocusRz = Number(focusDepthRz ?? cfg0.focusDepthRz);
-  let curFocusRange = Number(focusRange ?? cfg0.focusRange);
-  let curMaxBlur = Number(maxBlurPx ?? cfg0.maxBlurPx);
-  let disposed = false;
-
-  function releaseHalfTex() {
-    if (halfTex) { halfTex.destroy(); halfTex = null; halfView = null; hW = 0; hH = 0; }
-    halfBgCache.length = 0; upBgCache.length = 0;
-  }
-
-  function applyConfig(c, syncEnabled = true) {
-    if (!c) return;
-    if (syncEnabled) isOn = Boolean(c.enabled);
-    if (c.autoHalfRes4k !== undefined) curAutoHalf4k = Boolean(c.autoHalfRes4k);
-    curMode = numOr(c.mode, curMode) | 0;
-    curTaps = Math.max(0, Math.min(8, numOr(c.tapCount, curTaps) | 0));
-    curFocusRz = Math.max(0.001, Math.min(0.99, numOr(c.focusDepthRz, curFocusRz)));
-    curFocusRange = Math.max(0.01, Math.min(0.5, numOr(c.focusRange, curFocusRange)));
-    curMaxBlur = Math.max(1.0, Math.min(12.0, numOr(c.maxBlurPx, curMaxBlur)));
-  }
-  const unsub = configRegistry.onChange(({ domain, values, changedPath }) => {
-    if (domain === 'atmosphere-post') applyConfig(values?.simpleDof, !changedPath || changedPath === '*' || changedPath === 'simpleDof.enabled');
-  });
-
-  function encode(encoder, { width, height, hdrSrcView, mergedDepthView, hdrDstView, halfResScale = undefined, tsFrame = null }) {
-    if (disposed || !isOn || !device || curMode === 0 || curTaps <= 0 || !hdrSrcView || !mergedDepthView || !hdrDstView) return false;
-    const bufUsage = (globalThis.GPUBufferUsage?.UNIFORM ?? 0x40) | (globalThis.GPUBufferUsage?.COPY_DST ?? 0x8);
-    if (!pipe) {
-      pipe = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: WGSL_WEBGPU_SIMPLE_DOF_COMPUTE }), entryPoint: 'main' } });
-      uniGpu = device.createBuffer({ size: 32, usage: bufUsage });
-    }
-    const isHighRes = width >= 2560 || height >= 1440 || (width * height) >= 3600000;
-    const useHalf = halfResScale === 0.5 || (halfResScale === undefined && curAutoHalf4k && isHighRes);
-    lastHalfActive = useHalf;
-    const tsW = tsFrame?.passWrites?.('simple_dof');
-
-    if (useHalf) {
-      if (!upPipe) {
-        upPipe = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: WGSL_WEBGPU_SIMPLE_DOF_UPSAMPLE }), entryPoint: 'main' } });
-        upUniGpu = device.createBuffer({ size: 16, usage: bufUsage });
-        linSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-      }
-      const nw = Math.max(2, Math.ceil(width / 2)), nh = Math.max(2, Math.ceil(height / 2));
-      if (!halfTex || hW !== nw || hH !== nh) {
-        releaseHalfTex();
-        const texUsage = (globalThis.GPUTextureUsage?.STORAGE_BINDING ?? 8) | (globalThis.GPUTextureUsage?.TEXTURE_BINDING ?? 4);
-        hW = nw; hH = nh;
-        halfTex = device.createTexture({ size: [nw, nh, 1], format: 'rgba16float', usage: texUsage });
-        halfView = halfTex.createView();
-      }
-      uF32[0] = hW; uF32[1] = hH; uF32[2] = curFocusRz; uF32[3] = curFocusRange;
-      uF32[4] = curMode; uF32[5] = curTaps; uF32[6] = curMaxBlur * 0.5; uF32[7] = 2.0;
-      device.queue.writeBuffer(uniGpu, 0, uF32);
-      const p1 = encoder.beginComputePass(tsW ? { timestampWrites: tsW } : undefined);
-      p1.setPipeline(pipe);
-      p1.setBindGroup(0, lookupBgCache(device, halfBgCache, pipe, [
-        { binding: 0, resource: { buffer: uniGpu } }, { binding: 1, resource: hdrSrcView },
-        { binding: 2, resource: mergedDepthView }, { binding: 3, resource: halfView },
-      ], hdrSrcView, mergedDepthView, halfView, bgCnt));
-      p1.dispatchWorkgroups(Math.ceil(hW / 8), Math.ceil(hH / 8), 1); p1.end();
-
-      uUpF32[0] = width; uUpF32[1] = height; uUpF32[2] = 0; uUpF32[3] = 0;
-      device.queue.writeBuffer(upUniGpu, 0, uUpF32);
-      const tsWUp = tsFrame?.passWrites?.('simple_dof');
-      const p2 = encoder.beginComputePass(tsWUp ? { timestampWrites: tsWUp } : undefined);
-      p2.setPipeline(upPipe);
-      p2.setBindGroup(0, lookupBgCache(device, upBgCache, upPipe, [
-        { binding: 0, resource: { buffer: upUniGpu } }, { binding: 1, resource: hdrSrcView },
-        { binding: 2, resource: halfView }, { binding: 3, resource: linSamp }, { binding: 4, resource: hdrDstView },
-      ], hdrSrcView, halfView, hdrDstView, bgCnt));
-      p2.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8), 1); p2.end();
-      return true;
-    }
-
-    if (halfTex) releaseHalfTex();
-    uF32[0] = width; uF32[1] = height; uF32[2] = curFocusRz; uF32[3] = curFocusRange;
-    uF32[4] = curMode; uF32[5] = curTaps; uF32[6] = curMaxBlur; uF32[7] = 1.0;
-    device.queue.writeBuffer(uniGpu, 0, uF32);
-    const pass = encoder.beginComputePass(tsW ? { timestampWrites: tsW } : undefined);
-    pass.setPipeline(pipe);
-    pass.setBindGroup(0, lookupBgCache(device, fullBgCache, pipe, [
-      { binding: 0, resource: { buffer: uniGpu } }, { binding: 1, resource: hdrSrcView },
-      { binding: 2, resource: mergedDepthView }, { binding: 3, resource: hdrDstView },
-    ], hdrSrcView, mergedDepthView, hdrDstView, bgCnt));
-    pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8), 1); pass.end();
-    return true;
-  }
-
-  return {
-    encode,
-    applyConfig,
-    setEnabled: (v) => { isOn = Boolean(v); },
-    setAutoHalfRes4k: (v) => { curAutoHalf4k = Boolean(v); if (!curAutoHalf4k) releaseHalfTex(); },
-    setMode: (m) => { curMode = m | 0; },
-    setTapCount: (t) => { curTaps = Math.max(0, Math.min(8, t | 0)); },
-    get isEnabled() { return isOn; },
-    getStats: () => ({
-      enabled: isOn, autoHalfRes4k: curAutoHalf4k, halfResActive: lastHalfActive,
-      halfResSize: halfTex ? [hW, hH] : null, bindGroupCreateCount: bgCnt.n,
-      mode: curMode, tapCount: curTaps, focusDepthRz: curFocusRz, focusRange: curFocusRange, maxBlurPx: curMaxBlur,
-    }),
-    dispose: () => { if (disposed) return; disposed = true; unsub(); releaseHalfTex(); fullBgCache.length = 0; uniGpu?.destroy(); upUniGpu?.destroy(); },
   };
 }

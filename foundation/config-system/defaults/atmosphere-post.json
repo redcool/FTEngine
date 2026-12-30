@@ -1,15 +1,43 @@
 {
-  "$schemaVersion": "1.0.0",
+  "$schemaVersion": "1.1.0",
   "domain": "atmosphere-post",
-  "desc": "物理大气天空 LUT、可选 Froxel 体积雾与 PowerPost 轻量 SimpleBloom / SimpleDoF 默认参数",
+  "desc": "PowerLit Sky1 / Sky-View LUT 主光联动天空、SphereFog / Froxel 体积雾与 PowerPost SimpleBloom / SimpleDoF 参数",
   "atmosphere": {
-    "sunElevationDeg": { "value": 32.0, "type": "number", "min": -12.0, "max": 89.5, "step": 0.5, "desc": "太阳初始高度角（度，控制 24h 日夜散射）" },
+    "skyMode": { "value": "sky1", "type": "enum", "options": ["sky1", "sky_lut", "off"], "desc": "天空模式：sky1=PowerLit Sky1物理云天(太阳/月亮/流动云层), sky_lut=24h Sky-View LUT, off=关闭" },
+    "fogMode": { "value": "off", "type": "enum", "options": ["off", "sphere_fog", "froxel_3d"], "desc": "雾效模式：off=关闭, sphere_fog=PowerXXX球形距离+高度双色雾, froxel_3d=80×45×32体积雾" },
+    "sunElevationDeg": { "value": 32.0, "type": "number", "min": -12.0, "max": 89.5, "step": 0.5, "desc": "太阳高度角（度，兼容离线预览；实景以主方向光为唯一权威）" },
     "sunAzimuthDeg": { "value": 42.0, "type": "number", "min": -180.0, "max": 360.0, "step": 1.0, "desc": "太阳方位角（度）" },
     "turbidity": { "value": 1.0, "type": "number", "min": 0.5, "max": 4.0, "step": 0.1, "desc": "大气浑浊度（Mie 散射强度倍数）" },
-    "mieG": { "value": 0.78, "type": "number", "min": 0.2, "max": 0.92, "step": 0.02, "desc": "Henyey-Greenstein Mie 前向散射各向异性系数" },
+    "mieG": { "value": 0.78, "type": "number", "min": -0.85, "max": 0.92, "step": 0.02, "desc": "Henyey-Greenstein Mie 相位各向异性系数（<0后向散射, 0均匀, >0前向丁达尔）" },
     "enableFroxelFog": { "value": false, "type": "boolean", "desc": "是否开启 80×45×32 轻量 Froxel 体积雾（移动端默认关）" },
     "maxFogDistMeters": { "value": 260.0, "type": "number", "min": 40.0, "max": 1200.0, "step": 10.0, "desc": "Froxel 体积雾覆盖最远距离 (m)" },
     "baseFogDensity": { "value": 0.0022, "type": "number", "min": 0.0, "max": 0.05, "step": 0.0002, "desc": "基础高度雾浓度系数" }
+  },
+  "sky1": {
+    "atmosphereThickness": { "value": 0.95, "type": "number", "min": 0.05, "max": 4.0, "step": 0.05, "desc": "PowerLit Sky1 大气光学厚度 _AtmosphereThickness" },
+    "exposure": { "value": 1.15, "type": "number", "min": 0.1, "max": 4.0, "step": 0.05, "desc": "Sky1 天空曝光强度 _Exposure" },
+    "sunSizeMin": { "value": 0.988, "type": "number", "min": 0.88, "max": 0.9998, "step": 0.001, "desc": "太阳圆盘与日晕余弦下界 _SunSizeRange.x" },
+    "moonSizeMin": { "value": 0.9985, "type": "number", "min": 0.95, "max": 0.9999, "step": 0.0005, "desc": "反方向月亮圆盘余弦下界 _MoonSizeRange.x" },
+    "cloudEnabled": { "value": true, "type": "boolean", "desc": "开启 SkyLib CalcCloud2 双层透视流动云层 _CloudOn" },
+    "cloudScale": { "value": 0.22, "type": "number", "min": 0.02, "max": 2.0, "step": 0.02, "desc": "云层空间缩放 _Scale" },
+    "cloudSpeed": { "value": 0.018, "type": "number", "min": 0.0, "max": 0.4, "step": 0.005, "desc": "云层随风流动速度 _Speed" },
+    "cloudDistMin": { "value": 0.28, "type": "number", "min": 0.0, "max": 0.95, "step": 0.02, "desc": "云层覆盖率下界 _Distribution.x" },
+    "cloudDistMax": { "value": 0.66, "type": "number", "min": 0.05, "max": 1.0, "step": 0.02, "desc": "云层羽化上界 _Distribution.y" },
+    "cloudIntensity": { "value": 1.05, "type": "number", "min": 0.0, "max": 3.0, "step": 0.05, "desc": "云层亮度增益 _CloudIntensity" },
+    "cloudDisappearHeight": { "value": 0.04, "type": "number", "min": -0.5, "max": 0.8, "step": 0.02, "desc": "地平线云层消隐高度 _CloudDisappearHeight" }
+  },
+  "sphereFog": {
+    "globalIntensity": { "value": 1.0, "type": "number", "min": 0.0, "max": 2.0, "step": 0.05, "desc": "PowerXXX SphereFog 全局雾强 _GlobalFogIntensity" },
+    "fogNear": { "value": 18.0, "type": "number", "min": 0.0, "max": 500.0, "step": 2.0, "desc": "球形距离雾起始半径 _FogDistance.x (m)" },
+    "fogFar": { "value": 340.0, "type": "number", "min": 10.0, "max": 3000.0, "step": 10.0, "desc": "球形距离雾满浓半径 _FogDistance.y (m)" },
+    "heightFogEnabled": { "value": true, "type": "boolean", "desc": "启用双色高度雾 _HeightFogOn" },
+    "heightFogMin": { "value": -4.0, "type": "number", "min": -100.0, "max": 200.0, "step": 1.0, "desc": "高度雾底界 _HeightFogMin (m)" },
+    "heightFogMax": { "value": 42.0, "type": "number", "min": -50.0, "max": 600.0, "step": 2.0, "desc": "高度雾顶界 _HeightFogMax (m)" },
+    "noiseEnabled": { "value": true, "type": "boolean", "desc": "启用流动梯度雾噪声 _FogNoiseOn" },
+    "noiseIntensity": { "value": 0.24, "type": "number", "min": 0.0, "max": 1.0, "step": 0.02, "desc": "雾气流动噪声强度 _FogNoiseIntensity" },
+    "noiseStartRate": { "value": 0.12, "type": "number", "min": 0.0, "max": 0.99, "step": 0.02, "desc": "噪声生效起始深度比 _FogNoiseStartRate" },
+    "noiseScale": { "value": 0.025, "type": "number", "min": 0.001, "max": 0.5, "step": 0.002, "desc": "噪声世界空间平铺频率" },
+    "noiseSpeed": { "value": 0.35, "type": "number", "min": 0.0, "max": 4.0, "step": 0.05, "desc": "噪声随风流动速率" }
   },
   "simpleBloom": {
     "enabled": { "value": false, "type": "boolean", "desc": "开启 Jimenez 13-Tap + 4 级 Tent 上采金字塔 SimpleBloom（丝滑无远景色块）" },
@@ -20,12 +48,17 @@
     "bloomClamp": { "value": 3.5, "type": "number", "min": 1.0, "max": 8.0, "step": 0.25, "desc": "辉光能量硬上限（防爆发过曝）" }
   },
   "simpleDof": {
-    "enabled": { "value": false, "type": "boolean", "desc": "开启 4~8-Tap 单 Pass SimpleDoF（战斗默认关闭）" },
-    "autoHalfRes4k": { "value": true, "type": "boolean", "desc": "2K/4K (>=1440p) 下自动启用 0.5× 半分辨弥散圆计算 + 焦内原生锐利合成" },
-    "mode": { "value": 2, "type": "enum", "options": [0, 1, 2], "desc": "0=关闭, 1=望远镜外缘(OPTICS_SCOPE), 2=剧情特写(CUTSCENE_CLOSEUP)" },
-    "tapCount": { "value": 6, "type": "enum", "options": [0, 4, 6, 8], "desc": "单 Pass 圆盘采样数" },
-    "focusDepthRz": { "value": 0.15, "type": "number", "min": 0.001, "max": 0.99, "step": 0.005, "desc": "Reversed-Z 聚焦深度" },
-    "focusRange": { "value": 0.08, "type": "number", "min": 0.01, "max": 0.5, "step": 0.005, "desc": "清晰焦段深度范围" },
+    "enabled": { "value": false, "type": "boolean", "desc": "开启 PowerPost 线性深度两头平滑模糊 SimpleDOF（战斗默认关闭）" },
+    "autoHalfRes4k": { "value": true, "type": "boolean", "desc": "2K/4K (>=1440p) 下自动启用 0.5× 双线性预模糊 _BlurRT + 焦内原生锐利合成" },
+    "mode": { "value": 2, "type": "enum", "options": [0, 1, 2], "desc": "0=关闭, 1=望远镜外缘(OPTICS_SCOPE), 2=线性深度两头模糊(POWER_LINEAR_DOF)" },
+    "tapCount": { "value": 6, "type": "enum", "options": [0, 4, 6, 8], "desc": "双轴 BoxBlur 采样阶数" },
+    "focusDistance": { "value": 26.0, "type": "number", "min": 0.5, "max": 800.0, "step": 0.5, "desc": "PowerPost 清晰焦点中心距离 _Distance (米)" },
+    "depthRange": { "value": 7.0, "type": "number", "min": 0.0, "max": 300.0, "step": 0.5, "desc": "PowerPost 中间清晰焦段半宽 _DepthRange (米，前景与背景两头平滑模糊)" },
+    "transitionMeters": { "value": 12.0, "type": "number", "min": 0.5, "max": 200.0, "step": 0.5, "desc": "清晰带向前景/远景平滑模糊过渡带宽 (米)" },
+    "blurSize": { "value": 2.4, "type": "number", "min": 1.0, "max": 8.0, "step": 0.1, "desc": "PowerPost 双向 BoxBlur 模糊尺寸 _BlurSize" },
+    "debugMode": { "value": false, "type": "boolean", "desc": "PowerPost _Debug 焦段可视化模式（模糊区域叠加鲜明半透红/暗化，清晰带保持原色）" },
+    "focusDepthRz": { "value": 0.15, "type": "number", "min": 0.001, "max": 0.99, "step": 0.005, "desc": "兼容旧版 Reversed-Z 聚焦深度（保留向后兼容）" },
+    "focusRange": { "value": 0.08, "type": "number", "min": 0.01, "max": 0.5, "step": 0.005, "desc": "兼容旧版焦段范围（保留向后兼容）" },
     "maxBlurPx": { "value": 4.0, "type": "number", "min": 1.0, "max": 12.0, "step": 0.5, "desc": "最大弥散圆模糊像素半径" }
   },
   "softParticles": {

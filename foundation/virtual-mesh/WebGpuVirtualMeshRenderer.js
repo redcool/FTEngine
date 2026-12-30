@@ -58,11 +58,8 @@ export async function createWebGpuVirtualMeshRenderer({
   const tsProf = createWebGpuTimestampProfiler(device);
 
   // 1. 解析多资产元数据并建立固定显存 Demand-Paged GPU Page Pool（根页永驻 0 破洞）
-  const pagedMeta = buildPagedAssetMetadata(ftvmBuffers);
-  const pageCache = enablePageCache ? createVirtualMeshPageCache() : null;
-  const pagePool = createWebGpuVirtualMeshPagePool({
-    device, meta: pagedMeta, vramBudgetBytes: vramPagePoolBytes, streamingMode, fetchImpl, pageCache,
-  });
+  const pagedMeta = buildPagedAssetMetadata(ftvmBuffers), pageCache = enablePageCache ? createVirtualMeshPageCache() : null;
+  const pagePool = createWebGpuVirtualMeshPagePool({ device, meta: pagedMeta, vramBudgetBytes: vramPagePoolBytes, streamingMode, fetchImpl, pageCache });
   const materialRegistry = createMaterialArrayRegistry({ materials });
 
   // 2. 三级 GPU 空间格子分桶（Pass -1 Chunk → Pass 0 仅展开可见 Chunk 实例 → Pass 1 Cluster DAG）
@@ -70,18 +67,14 @@ export async function createWebGpuVirtualMeshRenderer({
   const chunkData = Number(targetSourceTris) > 0
     ? buildHybridMegaContinentChunks({ explicitInstances: instances, meshRanges: pagedMeta.meshRanges, targetSourceTris: Number(targetSourceTris), chunkSize: Math.max(128, chunkSize), defaultMaterialCount: DEFAULT_FT_PBR_MATERIALS.length, dynamicPoolSlots: safeDynPool })
     : buildSpatialChunksFromInstances(instances, pagedMeta.meshRanges, { chunkSize, defaultMaterialCount: DEFAULT_FT_PBR_MATERIALS.length, dynamicPoolSlots: safeDynPool });
-  const explicitInstCount = chunkData.explicitInstanceCount ?? chunkData.instanceCount;
-  const staticExplicitCount = chunkData.staticExplicitCount ?? explicitInstCount;
-  const dynSlotCount = chunkData.mode === 'hybrid_continent' ? 1048576 : 0; // 65k近CSM + 393k中3D(3km实模) + 589k远牌
-  const totalInstSlots = Math.max(1, explicitInstCount + dynSlotCount);
+  const explicitInstCount = chunkData.explicitInstanceCount ?? chunkData.instanceCount, staticExplicitCount = chunkData.staticExplicitCount ?? explicitInstCount;
+  const dynSlotCount = chunkData.mode === 'hybrid_continent' ? 1048576 : 0, totalInstSlots = Math.max(1, explicitInstCount + dynSlotCount);
   const instData = new ArrayBuffer(totalInstSlots * VM_INSTANCE_STRIDE_BYTES);
   new Uint8Array(instData).set(chunkData.instanceBytes, 0);
-  const instF32 = new Float32Array(instData);
-  const instU32 = new Uint32Array(instData);
+  const instF32 = new Float32Array(instData), instU32 = new Uint32Array(instData);
   const dynamicPool = createVirtualMeshDynamicInstancePool({
-    instData, baseSlot: chunkData.dynamicPoolBaseSlot ?? staticExplicitCount,
-    capacity: chunkData.dynamicPoolSlots ?? 0, meshCount: pagedMeta.meshRanges.length,
-    defaultMaterialCount: DEFAULT_FT_PBR_MATERIALS.length,
+    instData, baseSlot: chunkData.dynamicPoolBaseSlot ?? staticExplicitCount, capacity: chunkData.dynamicPoolSlots ?? 0,
+    meshCount: pagedMeta.meshRanges.length, defaultMaterialCount: DEFAULT_FT_PBR_MATERIALS.length,
   });
   const totalPairs = chunkData.totalPairs, sourceSceneLod0Tris = chunkData.sourceSceneLod0Tris;
   const avgInstLod0Tris = chunkData.avgLod0Tris || (sourceSceneLod0Tris / Math.max(1, chunkData.instanceCount));
@@ -178,7 +171,11 @@ export async function createWebGpuVirtualMeshRenderer({
   let curViewMode = 0, hiZEnabled = Boolean(enableHiZ && hiZ), csmEnabled = Boolean(enableCsm);
   let curShadowFilter = SHADOW_FILTER_MAP[shadowFilterMode] ?? 2; // 默认 Power 3-Tap
   let curSunDir = [sunDirection[0], sunDirection[1], sunDirection[2]];
-  let curSunInt = Number(sunIntensity) || 3.1, curFog = Math.max(0, Number(fogDensity ?? 0.0022)), curPcfRad = Number(pcfRadiusTexels) || 1.15;
+  let curSunColor = [sunColor[0], sunColor[1], sunColor[2]];
+  let baseSunInt = Number.isFinite(Number(sunIntensity)) ? Math.max(0, Number(sunIntensity)) : 3.1;
+  let mainSunEnabled = baseSunInt > 1e-5;
+  let curSunInt = mainSunEnabled ? baseSunInt : 0;
+  let curFog = Math.max(0, Number(fogDensity ?? 0.0022)), curPcfRad = Number(pcfRadiusTexels) || 1.15;
   let curPcssSoftness = Math.max(0.1, Math.min(4.0, Number(pcssSoftness) || 1.0)), curPcssMaxPen = Math.max(1.5, Math.min(12, Number(pcssMaxRadiusTexels) || 6.0));
   let curImpDist = Math.max(200, Number(impostorDist) || 3000), curSwPx = Math.max(4, Number(swThresholdPx) || 18.0);
   let readbackInFlight = false, frameCounter = 0, disposed = false;
@@ -252,27 +249,27 @@ export async function createWebGpuVirtualMeshRenderer({
     const camOriginDist = Math.hypot(camPos3[0] || 0, camPos3[1] || 0, camPos3[2] || 0);
     const impostorPassActive = dynSlotCount > 0 || rb.lastImpostors > 0 || camOriginDist > curImpDist * 0.65;
     const csmBiases = computeAdaptiveCsmBiases(csm.lastHalfExtents, csm.shadowMapSize, csm.lastZSpans);
+    const effCsmOn = Boolean(csmEnabled && mainSunEnabled && curSunInt > 1e-4);
     const frameCtx = {
       rtW, rtH, visView, depthView, mergedDepthView, effVp, prevVp16: cullUniformCpu.subarray(16, 32), invEffVp, frustumPlanes24: frustumScratch, hiZDims, effProjScale, nearPlane: safeNearPlane, isOrthographic: orthoFlag, cullingMask: (cullingMask >>> 0), camPos3, csmFocusPos3: csmFocusPos3 || camPos3, camFwdScratch, curSunDir,
-      sunColor3: sunColor, curSunInt, curFog, curPcfRad, curShadowFilter, curViewMode, timeSec: curTimeSec, impostorPassActive,
-      camMovedFast, hiZEnabled: preserveHistory && hiZEnabled, useHiZThisFrame, csmEnabled, needPcssMinMip: (curShadowFilter === 5 || curShadowFilter === 6) && csmMinMipPass.isEnabled,
-      penumbraScales3: computeCsmPenumbraScales(csm.lastHalfExtents, csm.shadowMapSize, curPcssSoftness, csm.lastZSpans),
-      csmBiases,
+      sunColor3: curSunColor, curSunInt, curFog, curPcfRad, curShadowFilter, curViewMode, timeSec: curTimeSec, impostorPassActive,
+      camMovedFast, hiZEnabled: preserveHistory && hiZEnabled, useHiZThisFrame, csmEnabled: effCsmOn, needPcssMinMip: (curShadowFilter === 5 || curShadowFilter === 6) && csmMinMipPass.isEnabled,
+      penumbraScales3: computeCsmPenumbraScales(csm.lastHalfExtents, csm.shadowMapSize, curPcssSoftness, csm.lastZSpans), csmBiases,
       tsrOn, jitterPx, currToPrevScratch, tsFrame,
       frameCounter, doReadback, presentToBackbuffer, hasDynamicMoving, onAdditionalShadowRaster, onHybridDepthPrepass, onHybridOpaqueShade, onTransparentOverlay, onGammaOverlay,
       boundHiZView: boundHiZView || dummyHiZView, cullBindGroup, phase2BindGroup,
       csmMats: null, csmActiveMask: 7, csmHalfExtents: csm.lastHalfExtents, csmMinMipView: null, ssShadowView: null, didFeedbackCopy: false,
       uploadResolveUniforms: (csmMats) => writeVmResolveUniforms({
         device, resolveUniformGpu, resolveBuf, resolveF32, resolveU32, effVp, csmMats, csm,
-        rtW, rtH, curViewMode, csmEnabled, curShadowFilter, camPos3, curFog, curSunDir, curSunInt,
-        sunColor, curPcfRad, curTimeSec, ssShadowEnabled: ssShadowPass.isEnabled,
+        rtW, rtH, curViewMode, csmEnabled: effCsmOn, curShadowFilter, camPos3, curFog, curSunDir, curSunInt,
+        sunColor: curSunColor, curPcfRad, curTimeSec, ssShadowEnabled: ssShadowPass.isEnabled,
         curPcssSoftness, curPcssMaxPen, camFwdScratch, orthoFlag,
         bentNormalStrength: gtaoPass.getEffectiveBentNormalStrength(),
         specularAaStrength: giAaBridge.state.specAaEnabled ? giAaBridge.state.specAaStr : 0.0, specularAaMaxVar: giAaBridge.state.specAaMaxVar,
         giVolumeSkyVis: giAaBridge.state.skyVis, giVolumeIblInt: giAaBridge.state.iblInt, giVolumeIblRoughBias: giAaBridge.state.iblRoughBias, giVolumeActive: giAaBridge.state.active,
         addShadowVPs: additionalShadowPass.vpFloat32, addShadowParams: additionalShadowPass.paramsFloat32,
       }),
-      impostorParams: { vp16: effVp, camPos3, camRight3: camRightScratch, sunDir3: curSunDir, sunColor3: sunColor, sunIntensity: curSunInt, fogDensity: curFog, impostorDist: curImpDist, viewMode: curViewMode, swDepthBuf: swRaster.getSwDepthBuffer(), width: rtW },
+      impostorParams: { vp16: effVp, camPos3, camRight3: camRightScratch, sunDir3: curSunDir, sunColor3: curSunColor, sunIntensity: curSunInt, fogDensity: curFog, impostorDist: curImpDist, viewMode: curViewMode, swDepthBuf: swRaster.getSwDepthBuffer(), width: rtW },
       onFinalHdr: (finalHdrView, finalHdrTex, e2) => {
         if (!preserveHistory) return;
         lastFinalHdrView = finalHdrView;
@@ -365,16 +362,11 @@ export async function createWebGpuVirtualMeshRenderer({
   const updateMaterial = (id, patch) => (!disposed && !deviceLost && materialRegistry.updateMaterial(id, patch) ? (device.queue.writeBuffer(materialGpu, 0, materialRegistry.packFloat32()), true) : false);
   const resetMaterial = (id) => (!disposed && !deviceLost && materialRegistry.resetMaterial(id) ? (device.queue.writeBuffer(materialGpu, 0, materialRegistry.packFloat32()), true) : false);
 
-  function pickAtPixel(px, py) {
-    return picker.pickAtPixel({
-      px, py, width: rtPool.rtWidth, height: rtPool.rtHeight,
-      invVp16: invEffVpScratch, hwVisView: rtPool.visView,
-      swVisBuf: swRaster.getSwVisBuffer(), mergedDepthView: rtPool.mergedDepthView,
-    });
-  }
-  function pickAtNormalizedUv(u, v) {
-    return pickAtPixel(Math.max(0, Math.min(1, Number(u) || 0)) * rtPool.rtWidth, Math.max(0, Math.min(1, Number(v) || 0)) * rtPool.rtHeight);
-  }
+  const pickAtPixel = (px, py) => picker.pickAtPixel({
+    px, py, width: rtPool.rtWidth, height: rtPool.rtHeight,
+    invVp16: invEffVpScratch, hwVisView: rtPool.visView, swVisBuf: swRaster.getSwVisBuffer(), mergedDepthView: rtPool.mergedDepthView,
+  });
+  const pickAtNormalizedUv = (u, v) => pickAtPixel(Math.max(0, Math.min(1, Number(u) || 0)) * rtPool.rtWidth, Math.max(0, Math.min(1, Number(v) || 0)) * rtPool.rtHeight);
   function setAutoDrsEnabled(flag) { autoDrsEnabled = Boolean(flag); if (!autoDrsEnabled) budgetGovernor.reset(); }
 
   const setGtaoEnabled = (f) => gtaoPass.setEnabled(Boolean(f)), setGtaoParams = (p) => gtaoPass.setParams(p), setScreenSpaceShadowEnabled = (f) => ssShadowPass.setEnabled(Boolean(f));
@@ -395,11 +387,17 @@ export async function createWebGpuVirtualMeshRenderer({
   function setCsmStaticCache(flag) { csm.setStaticCacheEnabled(Boolean(flag)); }
   function setShadowFilterMode(name) { curShadowFilter = typeof name === 'number' ? name : (SHADOW_FILTER_MAP[name] ?? 2); }
   function setSunDirection(x, y, z) { const l = Math.hypot(x, y, z) || 1; curSunDir = [x / l, y / l, z / l]; }
-  function setEnvironmentColors(patch = {}) {
-    if (!patch || typeof patch !== 'object') return;
-    Object.assign(curEnvColors, patch);
-    writeVmEnvColorsToUniform(resolveF32, curEnvColors, 120);
+  function setSunLight(patch = {}) {
+    if (!patch || typeof patch !== 'object') return getSunLight();
+    if (Array.isArray(patch.direction) && patch.direction.length >= 3) setSunDirection(patch.direction[0], patch.direction[1], patch.direction[2]);
+    if (Array.isArray(patch.color) && patch.color.length >= 3) curSunColor = [0, 1, 2].map((i) => Math.max(0, Number(patch.color[i]) || 0));
+    if (patch.intensity !== undefined && Number.isFinite(Number(patch.intensity))) baseSunInt = Math.max(0, Number(patch.intensity));
+    if (patch.enabled !== undefined) mainSunEnabled = Boolean(patch.enabled);
+    curSunInt = mainSunEnabled ? baseSunInt : 0;
+    return getSunLight();
   }
+  const getSunLight = () => ({ enabled: mainSunEnabled && curSunInt > 1e-5, direction: [...curSunDir], color: [...curSunColor], intensity: curSunInt, baseIntensity: baseSunInt });
+  function setEnvironmentColors(patch = {}) { if (patch && typeof patch === 'object') { Object.assign(curEnvColors, patch); writeVmEnvColorsToUniform(resolveF32, curEnvColors, 120); } }
   function setFogDensity(d) { curFog = Math.max(0, Math.min(0.05, Number(d) || 0)); }
   function setImpostorDistance(m) { curImpDist = Math.max(140, Math.min(10000, Number(m) || 3000)); }
   function setSwThresholdPx(px) { curSwPx = Math.max(4, Math.min(40, Number(px) || 18)); }
@@ -432,7 +430,7 @@ export async function createWebGpuVirtualMeshRenderer({
     setDynamicLights, setWaterConfig, setWaterEnabled, setAutoDrsEnabled, pickAtPixel, pickAtNormalizedUv,
     spawnInstance: dynamicPool.spawnInstance, despawnInstance: dynamicPool.despawnInstance, updateInstanceTransform: dynamicPool.updateInstanceTransform, updateInstanceAnimRow: dynamicPool.updateInstanceAnimRow, clearDynamicInstances: dynamicPool.clearAll, getDynamicPoolStats: dynamicPool.getStats,
     getInstanceTransform, updateAnyInstanceTransform, updateMaterial, resetMaterial, getMaterial: (id) => materialRegistry.getMaterialSnapshot(id),
-    setShadowFilterMode, setSunDirection, setEnvironmentColors, setFogDensity, setImpostorDistance, setSwThresholdPx, setPcfRadius, setShCoeffs9, resetHiZ, setViewMode,
+    setShadowFilterMode, setSunDirection, setSunLight, getSunLight, setEnvironmentColors, setFogDensity, setImpostorDistance, setSwThresholdPx, setPcfRadius, setShCoeffs9, resetHiZ, setViewMode,
     setTsrMode, setBlitAaMode, setFrameGenEnabled, uploadBoneFrameMatrices: skinning.uploadBoneFrameMatrices, uploadFromAnimTextureClip: skinning.uploadFromAnimTextureClip,
     getSceneBuffers: () => ({ hdrView: hdrGammaBlit.getHdrView(), scratchHdrView: hdrGammaBlit.getScratchHdrView(), mergedDepthView: rtPool.mergedDepthView, depthView: rtPool.depthView, ssShadowView: ssShadowPass.getOutputView(), ssShadowEnabled: ssShadowPass.isEnabled, csmMinMipView: csmMinMipPass.getOutputView() }),
     getLiveShaderTargets: () => [

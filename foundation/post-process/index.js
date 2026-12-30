@@ -13,6 +13,9 @@ export {
   WGSL_WEBGPU_SIMPLE_DOF_UPSAMPLE,
   computeSimpleBloomPyramidSizes,
   evaluateSimpleBloomPyramidCpu,
+  reconstructLinearEyeDepthCpu,
+  evaluatePowerSimpleDofRateCpu,
+  evaluatePowerSimpleDofPixelCpu,
   createWebGpuSimpleBloomPass,
   createWebGpuSimpleDofPass,
 } from './WebGpuSimplePostPasses.js';

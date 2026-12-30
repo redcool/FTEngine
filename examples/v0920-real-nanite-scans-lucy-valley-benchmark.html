@@ -319,18 +319,37 @@
           </select>
         </div>
         <div class="ctrl-row">
-          <label for="rng-sun-el">24h 太阳高度=<span id="lbl-sun-el">26</span>°</label>
-          <input id="rng-sun-el" type="range" min="-6" max="75" step="1" value="26" />
+          <button id="btn-main-sun" class="active" style="padding:3px 7px;">☀ 主平行光: 开</button>
+          <label for="rng-sun-el">高度=<span id="lbl-sun-el">26</span>°</label>
+          <input id="rng-sun-el" type="range" min="-6" max="80" step="1" value="26" style="max-width:74px;" />
+          <label for="rng-sun-az">方位=<span id="lbl-sun-az">35</span>°</label>
+          <input id="rng-sun-az" type="range" min="-180" max="180" step="2" value="35" style="max-width:74px;" />
+        </div>
+        <div class="ctrl-row">
+          <label for="sel-sky-mode">主光联动天空</label>
+          <select id="sel-sky-mode">
+            <option value="off" selected>Off（默认背景）</option>
+            <option value="sky1">Sky1 物理云天（太阳/月亮HG+流动云层 · 推荐）</option>
+            <option value="sky_lut">SkyLUT 24h 大气表</option>
+          </select>
+        </div>
+        <div class="ctrl-row">
+          <label for="sel-fog-mode">雾效三模对比</label>
+          <select id="sel-fog-mode">
+            <option value="off" selected>Off（关）</option>
+            <option value="sphere_fog">Power SphereFog（双色距离+高度+噪声 · 省电）</option>
+            <option value="froxel_3d">Froxel 3D 体积光束（实调 mieG）</option>
+          </select>
         </div>
         <div class="btns" style="margin-top:3px;">
-          <button id="btn-atmo">大气LUT: 关</button><button type="button" class="gear-btn" data-inspect-post="atmosphere_sky" title="检视大气参数">⚙</button>
-          <button id="btn-froxel">Froxel雾: 关</button><button type="button" class="gear-btn" data-inspect-post="froxel_fog" title="检视体积雾参数">⚙</button>
+          <button id="btn-atmo">Sky1云天: 关</button><button type="button" class="gear-btn" data-inspect-post="atmosphere_sky" title="检视主光天空参数">⚙</button>
+          <button id="btn-froxel">雾效: 关</button><button type="button" class="gear-btn" data-inspect-post="froxel_fog" title="检视 SphereFog / Froxel 参数">⚙</button>
           <button id="btn-decals">Box贴花: 关</button><button type="button" class="gear-btn" data-inspect-post="box_decals" title="检视贴花参数">⚙</button>
           <button id="btn-stamp-decal">+打贴花</button>
           <button id="btn-particles">软粒子沙尘: 关</button><button type="button" class="gear-btn" data-inspect-post="soft_particles" title="检视软粒子参数">⚙</button>
           <button id="btn-ssr">Hi-Z SSR: 关</button><button type="button" class="gear-btn" data-inspect-post="hiz_ssr" title="检视 SSR 参数">⚙</button>
           <button id="btn-bloom">SimpleBloom: 关</button><button type="button" class="gear-btn" data-inspect-post="simple_bloom" title="检视 Bloom 参数">⚙</button>
-          <button id="btn-dof">SimpleDoF: 关</button><button type="button" class="gear-btn" data-inspect-post="simple_dof" title="检视 DoF 参数">⚙</button>
+          <button id="btn-dof">SimpleDOF: 关</button><button id="btn-dof-debug" title="开启红色焦段可视化 (_Debug)">DOF调试: 关</button><button type="button" class="gear-btn" data-inspect-post="simple_dof" title="检视 PowerPost SimpleDOF 参数">⚙</button>
         </div>
       </div>
 
@@ -423,7 +442,7 @@
     } from '../foundation/dynamic-gi/index.js';
     import { createFtConfigRegistry } from '../foundation/config-system/index.js';
     import { createWebGpuSimpleBloomPass, createWebGpuSimpleDofPass, createWebGpuSoftParticlesPass } from '../foundation/post-process/index.js';
-    import { createWebGpuAtmosphericSkyLutSystem, createWebGpuAtmosphereCompositePass } from '../foundation/atmosphere/index.js';
+    import { createWebGpuAtmosphericSkyLutSystem, createWebGpuAtmosphereCompositePass, deriveSky1EnvironmentFromMainLight } from '../foundation/atmosphere/index.js';
     import { createUnifiedBoxDecalSystem, BOX_DECAL_KINDS } from '../foundation/decals/index.js';
     import { createWebGpuHiZSsrPass } from '../foundation/reflections/index.js';
     import { createFtQualitySettings } from '../foundation/quality-settings/index.js';
@@ -882,9 +901,13 @@
     let curGiMode = params.get('gi') || 'sh16';
     let giSwitcher = null, simpleBloomPass = null, simpleDofPass = null;
     let atmoSystem = null, atmoCompositePass = null, boxDecalSys = null, softParticlesPass = null, hizSsrPass = null;
-    let atmoOn = false, froxelFogOn = false, boxDecalsOn = false, softParticlesOn = false, hizSsrOn = false, simpleBloomOn = false, simpleDofOn = false;
+    let curSkyMode = ['off', 'sky1', 'sky_lut'].includes(params.get('sky')) ? params.get('sky') : 'off';
+    let curFogMode = ['off', 'sphere_fog', 'froxel_3d'].includes(params.get('fog')) ? params.get('fog') : 'off';
+    let atmoOn = curSkyMode !== 'off' || curFogMode !== 'off', froxelFogOn = curFogMode === 'froxel_3d';
+    let boxDecalsOn = false, softParticlesOn = false, hizSsrOn = false, simpleBloomOn = false, simpleDofOn = false, simpleDofDebugOn = false;
     let curSunElevDeg = 21.1, curSunAzDeg = 35.4;
     let lastAtmoSunColor = [1.0, 0.88, 0.70];
+    const mainLightState = { enabled: true, elevationDeg: 21.1, azimuthDeg: 35.4, direction: [0.76, 0.36, 0.54], color: [1.0, 0.86, 0.68], intensity: 3.5 };
     let activeInstanceNames = [];
     let activeInstanceAssetIds = [];
     function getSceneDefaultSunDir(sceneKey) {
@@ -892,15 +915,22 @@
       if (sceneKey === 'jackie_showcase') return [0.64, 0.52, 0.56];
       return [0.56, 0.68, 0.42];
     }
+    function directionFromSunAngles(elevDeg, azDeg) {
+      const el = (Number(elevDeg) || 0) * (Math.PI / 180), az = (Number(azDeg) || 0) * (Math.PI / 180), ce = Math.cos(el);
+      return [ce * Math.cos(az), Math.sin(el), ce * Math.sin(az)];
+    }
     function syncSunAnglesFromDir(dir3) {
       const len = Math.hypot(dir3[0], dir3[1], dir3[2]) || 1;
       const nx = dir3[0] / len, ny = dir3[1] / len, nz = dir3[2] / len;
       curSunElevDeg = Number((Math.asin(Math.max(-1, Math.min(1, ny))) * (180 / Math.PI)).toFixed(2));
       curSunAzDeg = Number((Math.atan2(nz, nx) * (180 / Math.PI)).toFixed(2));
-      const rngEl = $('rng-sun-el');
-      if (rngEl) rngEl.value = String(Math.round(curSunElevDeg));
-      const lblEl = $('lbl-sun-el');
-      if (lblEl) lblEl.textContent = String(Math.round(curSunElevDeg));
+      mainLightState.direction = [nx, ny, nz];
+      mainLightState.elevationDeg = curSunElevDeg;
+      mainLightState.azimuthDeg = curSunAzDeg;
+      if ($('rng-sun-el')) $('rng-sun-el').value = String(Math.round(curSunElevDeg));
+      if ($('lbl-sun-el')) $('lbl-sun-el').textContent = String(Math.round(curSunElevDeg));
+      if ($('rng-sun-az')) $('rng-sun-az').value = String(Math.round(curSunAzDeg));
+      if ($('lbl-sun-az')) $('lbl-sun-az').textContent = String(Math.round(curSunAzDeg));
     }
     function getInstanceDisplayName(instanceId, fallbackMeshId = -1) {
       const named = activeInstanceNames[instanceId];
@@ -1145,8 +1175,8 @@
       if (effectId === 'simple_bloom') return simpleBloomOn;
       if (effectId === 'simple_dof') return simpleDofOn;
       if (effectId === 'hiz_ssr') return hizSsrOn;
-      if (effectId === 'froxel_fog') return froxelFogOn;
-      if (effectId === 'atmosphere_sky') return atmoOn;
+      if (effectId === 'froxel_fog') return curFogMode !== 'off';
+      if (effectId === 'atmosphere_sky') return curSkyMode !== 'off';
       if (effectId === 'color_mipmap_gi') return curGiMode !== 'sh16';
       if (effectId === 'gtao_contact') return gtaoOn;
       if (effectId === 'csm_pcss') return ssShadowOn;
@@ -1159,8 +1189,8 @@
       if (effectId === 'simple_bloom') { simpleBloomOn = on; simpleBloomPass?.setEnabled(on); sfcPipeline.setFeatureEnabled('simple_bloom', on); }
       else if (effectId === 'simple_dof') { simpleDofOn = on; simpleDofPass?.setEnabled(on); sfcPipeline.setFeatureEnabled('simple_dof', on); }
       else if (effectId === 'hiz_ssr') { hizSsrOn = on; hizSsrPass?.setEnabled(on); sfcPipeline.setFeatureEnabled('hiz_ssr', on); }
-      else if (effectId === 'froxel_fog') { froxelFogOn = on; atmoSystem?.setFroxelEnabled(on); if (on && !atmoOn) { atmoOn = true; atmoCompositePass?.setEnabled(true); sfcPipeline.setFeatureEnabled('atmosphere_sky', true); } }
-      else if (effectId === 'atmosphere_sky') { atmoOn = on; atmoCompositePass?.setEnabled(on); atmoSystem?.setSunAngles(curSunElevDeg, curSunAzDeg); sfcPipeline.setFeatureEnabled('atmosphere_sky', on); if (!on) restoreSceneDefaultAtmosphere(); }
+      else if (effectId === 'froxel_fog') { setFogModeInV0920(on ? (curFogMode === 'off' ? 'sphere_fog' : curFogMode) : 'off'); }
+      else if (effectId === 'atmosphere_sky') { setSkyModeInV0920(on ? (curSkyMode === 'off' ? 'sky1' : curSkyMode) : 'off'); }
       else if (effectId === 'color_mipmap_gi') { const nextM = on ? (curGiMode === 'sh16' ? 'color_mipmap' : curGiMode) : 'sh16'; curGiMode = nextM; $('sel-gi').value = nextM; giSwitcher?.setMode(nextM); sfcPipeline.setFeatureEnabled('dynamic_gi', nextM !== 'sh16'); if (typeof syncV0920CmAbBtn === 'function') syncV0920CmAbBtn(); }
       else if (effectId === 'gtao_contact') { gtaoOn = on; vmRenderer?.setGtaoEnabled(on); $('btn-gtao').classList.toggle('active', on); $('btn-gtao').textContent = `GTAO+接触影: ${on ? '开' : '关'}`; }
       else if (effectId === 'csm_pcss') { ssShadowOn = on; vmRenderer?.setScreenSpaceShadowEnabled(on); if (typeof syncSsShadowUi === 'function') syncSsShadowUi(); }
@@ -1367,37 +1397,88 @@
     });
 
     const atmoShScratch = new Float32Array(36);
+    function syncMainLightToRenderer() {
+      if (!vmRenderer) return;
+      vmRenderer.setSunLight(mainLightState);
+      const sky1Cfg = configRegistry.getDomain('atmosphere-post')?.sky1 || {};
+      const env = deriveSky1EnvironmentFromMainLight(mainLightState, sky1Cfg);
+      lastAtmoSunColor = env.mainLightEnabled ? [...env.sunColor] : [0, 0, 0];
+      if (curSceneKey === 'ue5_canyon_original') {
+        const df = env.mainLightEnabled ? Math.max(0.06, Math.min(1.0, env.dayFactor ?? 1.0)) : 0.03;
+        for (let i = 0; i < 36; i += 1) atmoShScratch[i] = CANYON_BOUNCE_SH9[i] * (0.82 * df) + env.sh9[i] * 0.25;
+        vmRenderer.setShCoeffs9(atmoShScratch);
+      } else {
+        vmRenderer.setShCoeffs9(env.sh9);
+      }
+      vmRenderer.setEnvironmentColors({ skyZenith: env.skyZenith, skyHorizon: env.horizon, fogColor: env.horizon, groundBounce: env.groundBounce });
+      vmRenderer.setFogDensity(curFogMode === 'off' ? (curSceneKey === 'ue5_canyon_original' ? 0.0011 : 0.00045) : 0.0);
+    }
+    function applyMainDirectionalLight(patch = {}) {
+      if (!patch || typeof patch !== 'object') return { ...mainLightState, direction: [...mainLightState.direction], color: [...mainLightState.color] };
+      if (patch.enabled !== undefined) mainLightState.enabled = Boolean(patch.enabled);
+      if (patch.intensity !== undefined && Number.isFinite(Number(patch.intensity))) mainLightState.intensity = Math.max(0, Number(patch.intensity));
+      if (Array.isArray(patch.color) && patch.color.length >= 3) mainLightState.color = patch.color.slice(0, 3).map((v) => Math.max(0, Number(v) || 0));
+      if (Array.isArray(patch.direction) && patch.direction.length >= 3) {
+        syncSunAnglesFromDir(patch.direction);
+      } else if (patch.elevationDeg !== undefined || patch.azimuthDeg !== undefined) {
+        const el = patch.elevationDeg !== undefined ? Number(patch.elevationDeg) : curSunElevDeg;
+        const az = patch.azimuthDeg !== undefined ? Number(patch.azimuthDeg) : curSunAzDeg;
+        syncSunAnglesFromDir(directionFromSunAngles(el, az));
+      }
+      syncMainLightToRenderer();
+      syncSfcHudButtons();
+      return { ...mainLightState, direction: [...mainLightState.direction], color: [...mainLightState.color] };
+    }
+    function setSkyModeInV0920(mode) {
+      curSkyMode = ['off', 'sky1', 'sky_lut'].includes(mode) ? mode : 'off';
+      atmoOn = curSkyMode !== 'off' || curFogMode !== 'off';
+      configRegistry.setParam('atmosphere-post', 'atmosphere.skyMode', curSkyMode);
+      atmoCompositePass?.setSkyMode(curSkyMode);
+      atmoCompositePass?.setEnabled(atmoOn);
+      sfcPipeline.setFeatureEnabled('atmosphere_sky', atmoOn);
+      syncMainLightToRenderer();
+      syncSfcHudButtons();
+      return curSkyMode;
+    }
+    function setFogModeInV0920(mode) {
+      curFogMode = ['off', 'sphere_fog', 'froxel_3d'].includes(mode) ? mode : 'off';
+      froxelFogOn = curFogMode === 'froxel_3d';
+      atmoOn = curSkyMode !== 'off' || curFogMode !== 'off';
+      configRegistry.setParam('atmosphere-post', 'atmosphere.fogMode', curFogMode);
+      configRegistry.setParam('atmosphere-post', 'atmosphere.enableFroxelFog', froxelFogOn);
+      atmoSystem?.setFroxelEnabled(froxelFogOn);
+      atmoCompositePass?.setFogMode(curFogMode);
+      atmoCompositePass?.setEnabled(atmoOn);
+      sfcPipeline.setFeatureEnabled('atmosphere_sky', atmoOn);
+      syncMainLightToRenderer();
+      syncSfcHudButtons();
+      return curFogMode;
+    }
     const sfcCallbacks = {
       atmosphere_sky: (ctx) => {
-        if (!atmoSystem || !atmoOn) return;
+        if (!atmoSystem || !atmoCompositePass || (!atmoOn && curSkyMode === 'off' && curFogMode === 'off')) return;
         const f = ctx.vmFrame;
-        const cycle = atmoSystem.encode(ctx.encoder, { invVp16: f.invEffVp, camPos3: f.camPos3 });
-        if (cycle && vmRenderer) {
-          lastAtmoSunColor = cycle.sunColor;
-          vmRenderer.setSunDirection(cycle.sunDir[0], cycle.sunDir[1], cycle.sunDir[2]);
-          // 保持大峡谷暖红岩反弹 SH9 与物理大气昼夜因子平滑衔接，开启大气 LUT 时阴影零突变、拉低太阳角平滑入夜
-          if (curSceneKey === 'ue5_canyon_original') {
-            const df = Math.max(0.08, Math.min(1.0, cycle.dayFactor ?? 1.0));
-            for (let i = 0; i < 36; i += 1) {
-              atmoShScratch[i] = CANYON_BOUNCE_SH9[i] * (0.82 * df) + cycle.sh9[i] * 0.25;
+        if (curSkyMode === 'sky_lut' || curFogMode === 'froxel_3d') {
+          const cycle = atmoSystem.encode(ctx.encoder, { invVp16: f.invEffVp, camPos3: f.camPos3, mainLight: mainLightState });
+          if (cycle && vmRenderer && curSkyMode === 'sky_lut') {
+            lastAtmoSunColor = cycle.sunColor;
+            if (curSceneKey === 'ue5_canyon_original') {
+              const df = mainLightState.enabled ? Math.max(0.06, Math.min(1.0, cycle.dayFactor ?? 1.0)) : 0.03;
+              for (let i = 0; i < 36; i += 1) atmoShScratch[i] = CANYON_BOUNCE_SH9[i] * (0.82 * df) + cycle.sh9[i] * 0.25;
+              vmRenderer.setShCoeffs9(atmoShScratch);
+            } else {
+              vmRenderer.setShCoeffs9(cycle.sh9);
             }
-            vmRenderer.setShCoeffs9(atmoShScratch);
-          } else {
-            vmRenderer.setShCoeffs9(cycle.sh9);
+            vmRenderer.setEnvironmentColors({ skyZenith: cycle.skyZenith, skyHorizon: cycle.horizon, fogColor: cycle.horizon, groundBounce: cycle.groundBounce });
           }
-          vmRenderer.setEnvironmentColors({
-            skyZenith: cycle.skyZenith,
-            skyHorizon: cycle.horizon,
-            fogColor: cycle.horizon,
-            groundBounce: cycle.groundBounce,
-          });
-          vmRenderer.setFogDensity(froxelFogOn ? 0.0024 : 0.0011);
         }
         ctx.blackboard.setExternalTarget(FT_RT_KEYS.ATMOSPHERE_SKY_VIEW_LUT_TEXTURE, atmoSystem.getSkyLutView());
         ctx.blackboard.setExternalTarget(FT_RT_KEYS.VOLUMETRIC_FOG_FROXEL_TEXTURE, atmoSystem.getFroxelView());
-        if (atmoCompositePass?.isEnabled && atmoCompositePass.encode(ctx.encoder, {
-          width: f.rtW, height: f.rtH, invVp16: f.invEffVp, camPos3: f.camPos3, sunDir3: f.curSunDir,
-          maxFogDistMeters: 260, froxelEnabled: froxelFogOn,
+        if (atmoCompositePass.isEnabled && atmoCompositePass.encode(ctx.encoder, {
+          width: f.rtW, height: f.rtH, invVp16: f.invEffVp, camPos3: f.camPos3,
+          mainLight: mainLightState, skyMode: curSkyMode, fogMode: curFogMode,
+          timeSec: f.timeSec || skinAnimTime, nearPlane: f.nearPlane, farPlane: f.isOrthographic ? 2400 : perspCamera.far,
+          maxFogDistMeters: configRegistry.getParam('atmosphere-post', 'atmosphere.maxFogDistMeters') || 260,
           hdrSrcView: ctx.blackboard.getCameraColorTextureView(),
           depthView: ctx.blackboard.getTargetView(FT_RT_KEYS.CAMERA_DEPTH_TEXTURE),
           skyLutView: atmoSystem.getSkyLutView(),
@@ -1477,6 +1558,7 @@
         const f = ctx.vmFrame;
         if (simpleDofPass.encode(ctx.encoder, {
           width: f.rtW, height: f.rtH,
+          nearPlane: f.nearPlane, farPlane: f.isOrthographic ? 2400 : perspCamera.far,
           hdrSrcView: ctx.blackboard.getCameraColorTextureView(),
           mergedDepthView: ctx.blackboard.getTargetView(FT_RT_KEYS.CAMERA_DEPTH_TEXTURE),
           hdrDstView: ctx.blackboard.getCameraColorNextAttachmentView(),
@@ -1767,7 +1849,15 @@
         const f = sfcPipeline.getFeature(featureId);
         if (!f) return;
         const syncCfgBool = (dom, p, val) => { if (Boolean(configRegistry.getParam(dom, p)) !== Boolean(val)) configRegistry.setParam(dom, p, Boolean(val)); };
-        if (featureId === 'atmosphere_sky') { atmoOn = f.enabled; atmoCompositePass?.setEnabled(atmoOn); if (!atmoOn) restoreSceneDefaultAtmosphere(); }
+        if (featureId === 'atmosphere_sky') {
+          atmoOn = f.enabled;
+          if (!atmoOn) { curSkyMode = 'off'; curFogMode = 'off'; froxelFogOn = false; }
+          else if (curSkyMode === 'off' && curFogMode === 'off') { curSkyMode = 'sky1'; }
+          atmoCompositePass?.setSkyMode(curSkyMode);
+          atmoCompositePass?.setFogMode(curFogMode);
+          atmoCompositePass?.setEnabled(atmoOn);
+          syncMainLightToRenderer();
+        }
         else if (featureId === 'box_decals') { boxDecalsOn = f.enabled; if (boxDecalsOn) seedInitialCanyonDecals(); }
         else if (featureId === 'soft_particles') { softParticlesOn = f.enabled; softParticlesPass?.setEnabled(f.enabled); syncCfgBool('atmosphere-post', 'softParticles.enabled', f.enabled); }
         else if (featureId === 'hiz_ssr') { hizSsrOn = f.enabled; hizSsrPass?.setEnabled(f.enabled); syncCfgBool('reflections', 'hizSsr.enabled', f.enabled); }
@@ -1790,10 +1880,18 @@
     const cpuPassEwma = {};
 
     function syncSfcHudButtons() {
-      $('btn-atmo').classList.toggle('active', atmoOn);
-      $('btn-atmo').textContent = `大气LUT: ${atmoOn ? '开' : '关'}`;
-      $('btn-froxel').classList.toggle('active', froxelFogOn);
-      $('btn-froxel').textContent = `Froxel雾: ${froxelFogOn ? '开' : '关'}`;
+      if ($('btn-main-sun')) {
+        $('btn-main-sun').classList.toggle('active', mainLightState.enabled);
+        $('btn-main-sun').textContent = `☀ 主平行光: ${mainLightState.enabled ? '开' : '关(零主光)'}`;
+      }
+      if ($('sel-sky-mode')) $('sel-sky-mode').value = curSkyMode;
+      if ($('sel-fog-mode')) $('sel-fog-mode').value = curFogMode;
+      const skyLabel = curSkyMode === 'sky1' ? 'Sky1云天: 开' : (curSkyMode === 'sky_lut' ? 'SkyLUT: 开' : 'Sky1云天: 关');
+      $('btn-atmo').classList.toggle('active', curSkyMode !== 'off');
+      $('btn-atmo').textContent = skyLabel;
+      const fogLabel = curFogMode === 'sphere_fog' ? 'SphereFog: 开' : (curFogMode === 'froxel_3d' ? 'Froxel雾: 开' : '雾效: 关');
+      $('btn-froxel').classList.toggle('active', curFogMode !== 'off');
+      $('btn-froxel').textContent = fogLabel;
       $('btn-decals').classList.toggle('active', boxDecalsOn);
       $('btn-decals').textContent = `Box贴花: ${boxDecalsOn ? '开' : '关'}`;
       $('btn-particles').classList.toggle('active', softParticlesOn);
@@ -1803,7 +1901,12 @@
       $('btn-bloom').classList.toggle('active', simpleBloomOn);
       $('btn-bloom').textContent = `SimpleBloom: ${simpleBloomOn ? '开' : '关'}`;
       $('btn-dof').classList.toggle('active', simpleDofOn);
-      $('btn-dof').textContent = `SimpleDoF: ${simpleDofOn ? '开' : '关'}`;
+      $('btn-dof').textContent = `SimpleDOF: ${simpleDofOn ? '开' : '关'}`;
+      if ($('btn-dof-debug')) {
+        simpleDofDebugOn = Boolean(configRegistry.getParam('atmosphere-post', 'simpleDof.debugMode'));
+        $('btn-dof-debug').classList.toggle('active', simpleDofDebugOn);
+        $('btn-dof-debug').textContent = `DOF调试: ${simpleDofDebugOn ? '开' : '关'}`;
+      }
       const allFeats = sfcPipeline.listFeatures();
       const extFeats = allFeats.filter((f) => !f.params?.isBuiltinVmPass);
       const coreFeats = allFeats.filter((f) => Boolean(f.params?.isBuiltinVmPass));
@@ -1868,13 +1971,7 @@
 
     function restoreSceneDefaultAtmosphere() {
       if (!vmRenderer) return;
-      const isOriginalCanyon = curSceneKey === 'ue5_canyon_original';
-      const dir = getSceneDefaultSunDir(curSceneKey);
-      syncSunAnglesFromDir(dir);
-      vmRenderer.setSunDirection(dir[0], dir[1], dir[2]);
-      vmRenderer.setFogDensity(isOriginalCanyon ? 0.0011 : 0.00045);
-      if (isOriginalCanyon) vmRenderer.setShCoeffs9(CANYON_BOUNCE_SH9);
-      lastAtmoSunColor = isOriginalCanyon ? [1.0, 0.86, 0.68] : [1.0, 0.94, 0.84];
+      syncMainLightToRenderer();
     }
 
     configRegistry.onChange(({ domain, values, changedPath }) => {
@@ -1894,13 +1991,28 @@
         if (isAll || changedPath === 'simpleBloom.enabled') { simpleBloomOn = Boolean(values.simpleBloom?.enabled); sfcPipeline.setFeatureEnabled('simple_bloom', simpleBloomOn); }
         if (isAll || changedPath === 'simpleDof.enabled') { simpleDofOn = Boolean(values.simpleDof?.enabled); sfcPipeline.setFeatureEnabled('simple_dof', simpleDofOn); }
         if (isAll || changedPath === 'softParticles.enabled') { softParticlesOn = Boolean(values.softParticles?.enabled); sfcPipeline.setFeatureEnabled('soft_particles', softParticlesOn); }
-        if (isAll || changedPath === 'atmosphere.enableFroxelFog') { froxelFogOn = Boolean(values.atmosphere?.enableFroxelFog); atmoSystem?.setFroxelEnabled(froxelFogOn); }
-        if (Number.isFinite(values.atmosphere?.sunElevationDeg)) {
-          curSunElevDeg = Number(values.atmosphere.sunElevationDeg);
-          $('rng-sun-el').value = String(Math.round(curSunElevDeg));
-          $('lbl-sun-el').textContent = String(Math.round(curSunElevDeg));
+        if (isAll || changedPath === 'atmosphere.skyMode') {
+          if (['off', 'sky1', 'sky_lut'].includes(values.atmosphere?.skyMode)) curSkyMode = values.atmosphere.skyMode;
+          atmoOn = curSkyMode !== 'off' || curFogMode !== 'off';
+          atmoCompositePass?.setEnabled(atmoOn);
+          sfcPipeline.setFeatureEnabled('atmosphere_sky', atmoOn);
         }
-        if (Number.isFinite(values.atmosphere?.sunAzimuthDeg)) curSunAzDeg = Number(values.atmosphere.sunAzimuthDeg);
+        if (isAll || changedPath === 'atmosphere.fogMode') {
+          if (['off', 'sphere_fog', 'froxel_3d'].includes(values.atmosphere?.fogMode)) curFogMode = values.atmosphere.fogMode;
+          froxelFogOn = curFogMode === 'froxel_3d';
+          atmoSystem?.setFroxelEnabled(froxelFogOn);
+          atmoOn = curSkyMode !== 'off' || curFogMode !== 'off';
+          atmoCompositePass?.setEnabled(atmoOn);
+          sfcPipeline.setFeatureEnabled('atmosphere_sky', atmoOn);
+          syncMainLightToRenderer();
+        }
+        if (changedPath === 'atmosphere.enableFroxelFog') {
+          froxelFogOn = Boolean(values.atmosphere?.enableFroxelFog);
+          curFogMode = froxelFogOn ? 'froxel_3d' : (curFogMode === 'froxel_3d' ? 'off' : curFogMode);
+          atmoSystem?.setFroxelEnabled(froxelFogOn);
+          atmoCompositePass?.setFogMode(curFogMode);
+        }
+        if (changedPath?.startsWith('sky1.')) syncMainLightToRenderer();
       }
       if (domain === 'reflections' && values?.hizSsr && (isAll || changedPath === 'hizSsr.enabled')) {
         hizSsrOn = Boolean(values.hizSsr.enabled);
@@ -2081,10 +2193,15 @@
       frameGenOn = Boolean(snap.frameGen);
       $('btn-fg').classList.toggle('active', frameGenOn);
       $('btn-fg').textContent = `FrameGen ×2: ${frameGenOn ? '开' : '关'}`;
-      atmoOn = lvl !== 'mobile_eco';
-      froxelFogOn = snap.atmosphereMode === 'lut_plus_froxel';
+      curSkyMode = lvl !== 'mobile_eco' ? 'sky1' : 'off';
+      curFogMode = snap.atmosphereMode === 'lut_plus_froxel' ? 'froxel_3d' : (lvl === 'low' || lvl === 'medium' ? 'sphere_fog' : 'off');
+      froxelFogOn = curFogMode === 'froxel_3d';
+      atmoOn = curSkyMode !== 'off' || curFogMode !== 'off';
       atmoSystem?.setFroxelEnabled(froxelFogOn);
-      if (!atmoOn) restoreSceneDefaultAtmosphere();
+      atmoCompositePass?.setSkyMode(curSkyMode);
+      atmoCompositePass?.setFogMode(curFogMode);
+      atmoCompositePass?.setEnabled(atmoOn);
+      syncMainLightToRenderer();
       hizSsrOn = snap.reflectionMode === 'hiz_ssr';
       hizSsrPass?.setEnabled(hizSsrOn);
       simpleBloomOn = (snap.simpleBloomLevel || 0) > 0;
@@ -2102,27 +2219,23 @@
       syncSfcHudButtons();
       resetFpsWindow();
     });
-    $('rng-sun-el').addEventListener('input', () => {
-      curSunElevDeg = Number($('rng-sun-el').value);
-      $('lbl-sun-el').textContent = String(curSunElevDeg);
-      atmoSystem?.setSunAngles(curSunElevDeg, curSunAzDeg);
-      if (!atmoOn) {
-        atmoOn = true;
-        sfcPipeline.setFeatureEnabled('atmosphere_sky', true);
-        syncSfcHudButtons();
-      }
+    $('btn-main-sun').addEventListener('click', () => {
+      applyMainDirectionalLight({ enabled: !mainLightState.enabled });
     });
+    $('rng-sun-el').addEventListener('input', () => {
+      applyMainDirectionalLight({ elevationDeg: Number($('rng-sun-el').value) });
+    });
+    $('rng-sun-az').addEventListener('input', () => {
+      applyMainDirectionalLight({ azimuthDeg: Number($('rng-sun-az').value) });
+    });
+    $('sel-sky-mode').addEventListener('change', (e) => setSkyModeInV0920(e.target.value));
+    $('sel-fog-mode').addEventListener('change', (e) => setFogModeInV0920(e.target.value));
     $('btn-atmo').addEventListener('click', () => {
-      atmoOn = !atmoOn;
-      atmoSystem?.setSunAngles(curSunElevDeg, curSunAzDeg);
-      sfcPipeline.setFeatureEnabled('atmosphere_sky', atmoOn);
-      syncSfcHudButtons();
+      setSkyModeInV0920(curSkyMode === 'off' ? 'sky1' : 'off');
     });
     $('btn-froxel').addEventListener('click', () => {
-      froxelFogOn = !froxelFogOn;
-      atmoSystem?.setFroxelEnabled(froxelFogOn);
-      if (froxelFogOn && !atmoOn) { atmoOn = true; sfcPipeline.setFeatureEnabled('atmosphere_sky', true); }
-      syncSfcHudButtons();
+      const nextFog = curFogMode === 'off' ? 'sphere_fog' : (curFogMode === 'sphere_fog' ? 'froxel_3d' : 'off');
+      setFogModeInV0920(nextFog);
     });
     $('btn-decals').addEventListener('click', () => {
       boxDecalsOn = !boxDecalsOn;
@@ -2153,6 +2266,16 @@
       simpleDofOn = !simpleDofOn;
       simpleDofPass?.setEnabled(simpleDofOn);
       sfcPipeline.setFeatureEnabled('simple_dof', simpleDofOn);
+      syncSfcHudButtons();
+    });
+    $('btn-dof-debug').addEventListener('click', () => {
+      simpleDofDebugOn = !Boolean(configRegistry.getParam('atmosphere-post', 'simpleDof.debugMode'));
+      configRegistry.setParam('atmosphere-post', 'simpleDof.debugMode', simpleDofDebugOn);
+      if (simpleDofDebugOn && !simpleDofOn) {
+        simpleDofOn = true;
+        simpleDofPass?.setEnabled(true);
+        sfcPipeline.setFeatureEnabled('simple_dof', true);
+      }
       syncSfcHudButtons();
     });
     syncSfcHudButtons();
@@ -2330,10 +2453,13 @@
       giSwitcher = createWebGpuDynamicGiSwitcher({ device: vmRenderer.device, initialMode: curGiMode, configRegistry });
       giSwitcher.setColorMipmapGain(Number($('rng-cm-gain')?.value ?? 0.22));
       syncV0920CmAbBtn();
+      mainLightState.intensity = isOriginalCanyon ? 3.5 : 3.1;
+      mainLightState.color = isOriginalCanyon ? [1.0, 0.86, 0.68] : [1.0, 0.94, 0.84];
       simpleBloomPass = createWebGpuSimpleBloomPass({ device: vmRenderer.device, configRegistry, enabled: simpleBloomOn });
       simpleDofPass = createWebGpuSimpleDofPass({ device: vmRenderer.device, configRegistry, enabled: simpleDofOn });
       atmoSystem = createWebGpuAtmosphericSkyLutSystem({ device: vmRenderer.device, configRegistry, sunElevationDeg: curSunElevDeg, sunAzimuthDeg: curSunAzDeg, enableFroxelFog: froxelFogOn });
-      atmoCompositePass = createWebGpuAtmosphereCompositePass({ device: vmRenderer.device, configRegistry, enabled: atmoOn });
+      atmoCompositePass = createWebGpuAtmosphereCompositePass({ device: vmRenderer.device, configRegistry, enabled: atmoOn, skyMode: curSkyMode, fogMode: curFogMode });
+      syncMainLightToRenderer();
       boxDecalSys = createUnifiedBoxDecalSystem({ backend: 'webgpu', device: vmRenderer.device, hdrFormat: vmRenderer.hdrFormat, configRegistry });
       if (boxDecalsOn) seedInitialCanyonDecals();
       softParticlesPass = createWebGpuSoftParticlesPass({ device: vmRenderer.device, configRegistry, hdrFormat: vmRenderer.hdrFormat, enabled: softParticlesOn });
@@ -3396,15 +3522,35 @@
       },
       getGiMode: () => curGiMode,
       setQualityLevel(lvl) { $('sel-quality').value = lvl; $('sel-quality').dispatchEvent(new Event('change')); return qualitySettings.getSettings(); },
-      setAtmosphereEnabled(v) { atmoOn = Boolean(v); sfcPipeline.setFeatureEnabled('atmosphere_sky', atmoOn); syncSfcHudButtons(); },
-      setFroxelFogEnabled(v) { froxelFogOn = Boolean(v); atmoSystem?.setFroxelEnabled(froxelFogOn); configRegistry.setParam('atmosphere-post', 'atmosphere.enableFroxelFog', froxelFogOn); syncSfcHudButtons(); },
-      setSunElevation(deg) { curSunElevDeg = Number(deg); $('rng-sun-el').value = String(curSunElevDeg); $('lbl-sun-el').textContent = String(curSunElevDeg); atmoSystem?.setSunAngles(curSunElevDeg, curSunAzDeg); },
+      setAtmosphereEnabled(v) { return setSkyModeInV0920(v ? (curSkyMode === 'off' ? 'sky1' : curSkyMode) : 'off'); },
+      setFroxelFogEnabled(v) { return setFogModeInV0920(v ? 'froxel_3d' : 'off'); },
+      setSunElevation(deg) { return applyMainDirectionalLight({ elevationDeg: Number(deg) }); },
+      setMainDirectionalLight: applyMainDirectionalLight,
+      getMainDirectionalLight: () => ({ ...mainLightState, direction: [...mainLightState.direction], color: [...mainLightState.color], rendererSun: vmRenderer?.getSunLight?.() || null }),
+      setSkyMode: setSkyModeInV0920,
+      getSkyMode: () => curSkyMode,
+      setFogMode: setFogModeInV0920,
+      getFogMode: () => curFogMode,
+      setFroxelMieG(g) {
+        const res = configRegistry.setParam('atmosphere-post', 'atmosphere.mieG', Number(g));
+        atmoSystem?.setMieG?.(res.value);
+        return res.value;
+      },
       setBoxDecalsEnabled(v) { boxDecalsOn = Boolean(v); if (boxDecalsOn) seedInitialCanyonDecals(); sfcPipeline.setFeatureEnabled('box_decals', boxDecalsOn); syncSfcHudButtons(); },
       spawnBoxDecalAtFront: spawnBoxDecalInFront,
       setSoftParticlesEnabled(v) { softParticlesOn = Boolean(v); softParticlesPass?.setEnabled(softParticlesOn); sfcPipeline.setFeatureEnabled('soft_particles', softParticlesOn); syncSfcHudButtons(); },
       setHiZSsrEnabled(v) { hizSsrOn = Boolean(v); hizSsrPass?.setEnabled(hizSsrOn); sfcPipeline.setFeatureEnabled('hiz_ssr', hizSsrOn); syncSfcHudButtons(); },
       setSimpleBloomEnabled(v) { simpleBloomOn = Boolean(v); simpleBloomPass?.setEnabled(simpleBloomOn); sfcPipeline.setFeatureEnabled('simple_bloom', simpleBloomOn); syncSfcHudButtons(); },
       setSimpleDofEnabled(v) { simpleDofOn = Boolean(v); simpleDofPass?.setEnabled(simpleDofOn); sfcPipeline.setFeatureEnabled('simple_dof', simpleDofOn); syncSfcHudButtons(); },
+      setSimpleDofParams(patch = {}) {
+        if (patch.enabled !== undefined) { simpleDofOn = Boolean(patch.enabled); simpleDofPass?.setEnabled(simpleDofOn); sfcPipeline.setFeatureEnabled('simple_dof', simpleDofOn); }
+        for (const k of ['debugMode', 'focusDistance', 'depthRange', 'transitionMeters', 'blurSize', 'tapCount', 'mode']) {
+          if (patch[k] !== undefined) configRegistry.setParam('atmosphere-post', `simpleDof.${k}`, patch[k]);
+        }
+        simpleDofPass?.setParams?.(patch);
+        syncSfcHudButtons();
+        return simpleDofPass?.getStats?.() || null;
+      },
       getSfcPipelineRecipe: () => sfcPipeline.exportPipelineRecipe(),
       getSfcPassTimings: () => sfcPipeline.getPassTimings(),
       setSkinAnimEnabled(v) {

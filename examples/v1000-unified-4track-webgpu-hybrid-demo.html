@@ -182,6 +182,44 @@
     </div>
 
     <div class="sec">
+      <div class="sec-title">4C. 🌅 主方向光联动 Sky1云天 &amp; SphereFog/Froxel &amp; SimpleDOF（决策 #147）</div>
+      <div class="btn-row" style="margin-bottom:4px;">
+        <button id="btn-main-sun" class="active">☀ 主平行光: 开</button>
+        <select id="sel-sky-mode" style="flex:1;border-radius:6px;padding:3px 5px;font-size:11px;border:1px solid rgba(148,163,184,0.35);background:#0f172a;color:#f8fafc;">
+          <option value="sky1" selected>Sky1 物理云天 (太阳/月亮HG+流动云层)</option>
+          <option value="sky_lut">SkyLUT 24h 物理大气表</option>
+          <option value="off">Off（关闭天空Pass）</option>
+        </select>
+      </div>
+      <div class="slider-row">
+        <span>主光高度/方位: <b id="lbl-sun-angles">42° / 33°</b></span>
+        <input id="rng-sun-el" type="range" min="-6" max="80" step="1" value="42" style="width:72px;" />
+        <input id="rng-sun-az" type="range" min="-180" max="180" step="2" value="33" style="width:72px;" />
+      </div>
+      <div class="slider-row">
+        <span>雾效对比</span>
+        <select id="sel-fog-mode" style="flex:1;border-radius:6px;padding:3px 5px;font-size:11px;border:1px solid rgba(148,163,184,0.35);background:#0f172a;color:#f8fafc;">
+          <option value="off" selected>Off（无雾）</option>
+          <option value="sphere_fog">Power SphereFog（双色球形+高度+噪声）</option>
+          <option value="froxel_3d">Froxel 3D 体积雾（实调 mieG）</option>
+        </select>
+      </div>
+      <div class="slider-row">
+        <span>Froxel mieG: <b id="lbl-fog-mieg">0.76</b></span>
+        <input id="rng-fog-mieg" type="range" min="-0.85" max="0.92" step="0.02" value="0.76" />
+      </div>
+      <div>
+        <label class="chk"><input type="checkbox" id="chk-simple-dof" /> PowerPost SimpleDOF</label>
+        <label class="chk"><input type="checkbox" id="chk-dof-debug" /> _Debug 红色焦段可视化</label>
+      </div>
+      <div class="slider-row">
+        <span>焦距/清晰带: <b id="lbl-dof-focus">55m ±16m</b></span>
+        <input id="rng-dof-dist" type="range" min="4" max="240" step="2" value="55" style="width:72px;" />
+        <input id="rng-dof-range" type="range" min="0" max="80" step="2" value="16" style="width:72px;" />
+      </div>
+    </div>
+
+    <div class="sec">
       <div class="sec-title">5. 🌡 护温限帧调度（默认 VSync 60 静音护温 · ?uncapped=1 可压测）</div>
       <div class="btn-row" id="grp-pace">
         <button id="btn-pace-60" data-pace="vsync_60" class="active">VSync 60 (护温)</button>
@@ -215,6 +253,7 @@
     import { createFtSceneGraphWorld, createFtComponentRegistry } from '../foundation/scene-graph/index.js';
     import { createFtConfigRegistry } from '../foundation/config-system/index.js';
     import { createWebGpuSimpleBloomPass, createWebGpuSimpleDofPass } from '../foundation/post-process/index.js';
+    import { createWebGpuAtmosphericSkyLutSystem, createWebGpuAtmosphereCompositePass, deriveSky1EnvironmentFromMainLight } from '../foundation/atmosphere/index.js';
     import { createFtShowcaseHost, FT_LOOP_MODES, FT_THERMAL_PACING_MODES } from './common/FtShowcaseHost.js';
     import { createFtGizmoToolbarWidget } from '../editor/FtGizmoToolbarWidget.js';
     import { createFtConfigEditorPanel } from '../editor/FtConfigEditorPanel.js';
@@ -422,6 +461,91 @@
       giSwitcher.setColorMipmapGain(0.22);
       const simpleBloom = createWebGpuSimpleBloomPass({ device, configRegistry });
       const simpleDof = createWebGpuSimpleDofPass({ device, configRegistry });
+      const atmoSystem = createWebGpuAtmosphericSkyLutSystem({ device, configRegistry, enableFroxelFog: false });
+      const atmoComposite = createWebGpuAtmosphereCompositePass({ device, configRegistry, enabled: true, skyMode: 'sky1', fogMode: 'off' });
+      let curSkyMode = 'sky1', curFogMode = 'off';
+      const mainLightState = { enabled: true, elevationDeg: 42, azimuthDeg: 33, direction: [0.62, 0.67, 0.41], color: [1.0, 0.93, 0.82], intensity: 3.1 };
+      const syncHybridMainLight = (patch = {}) => {
+        if (patch.enabled !== undefined) mainLightState.enabled = Boolean(patch.enabled);
+        if (patch.intensity !== undefined && Number.isFinite(Number(patch.intensity))) mainLightState.intensity = Math.max(0, Number(patch.intensity));
+        if (Array.isArray(patch.color) && patch.color.length >= 3) mainLightState.color = patch.color.slice(0, 3).map((v) => Math.max(0, Number(v) || 0));
+        if (Array.isArray(patch.direction) && patch.direction.length >= 3) {
+          const d = patch.direction, l = Math.hypot(d[0], d[1], d[2]) || 1;
+          mainLightState.direction = [d[0] / l, d[1] / l, d[2] / l];
+          mainLightState.elevationDeg = Number((Math.asin(Math.max(-1, Math.min(1, mainLightState.direction[1]))) * (180 / Math.PI)).toFixed(1));
+          mainLightState.azimuthDeg = Number((Math.atan2(mainLightState.direction[2], mainLightState.direction[0]) * (180 / Math.PI)).toFixed(1));
+        } else if (patch.elevationDeg !== undefined || patch.azimuthDeg !== undefined) {
+          if (patch.elevationDeg !== undefined) mainLightState.elevationDeg = Number(patch.elevationDeg);
+          if (patch.azimuthDeg !== undefined) mainLightState.azimuthDeg = Number(patch.azimuthDeg);
+          const el = mainLightState.elevationDeg * (Math.PI / 180), az = mainLightState.azimuthDeg * (Math.PI / 180), ce = Math.cos(el);
+          mainLightState.direction = [ce * Math.cos(az), Math.sin(el), ce * Math.sin(az)];
+        }
+        vmRenderer.setSunLight(mainLightState);
+        const env = deriveSky1EnvironmentFromMainLight(mainLightState, configRegistry.getDomain('atmosphere-post')?.sky1 || {});
+        vmRenderer.setShCoeffs9(env.sh9);
+        vmRenderer.setEnvironmentColors({ skyZenith: env.skyZenith, skyHorizon: env.horizon, fogColor: env.horizon, groundBounce: env.groundBounce });
+        vmRenderer.setFogDensity(curFogMode === 'off' ? 0.0012 : 0.0);
+        const btnSun = document.getElementById('btn-main-sun');
+        if (btnSun) { btnSun.classList.toggle('active', mainLightState.enabled); btnSun.textContent = `☀ 主平行光: ${mainLightState.enabled ? '开' : '关(零主光)'}`; }
+        if (document.getElementById('rng-sun-el')) document.getElementById('rng-sun-el').value = String(Math.round(mainLightState.elevationDeg));
+        if (document.getElementById('rng-sun-az')) document.getElementById('rng-sun-az').value = String(Math.round(mainLightState.azimuthDeg));
+        if (document.getElementById('lbl-sun-angles')) document.getElementById('lbl-sun-angles').textContent = `${Math.round(mainLightState.elevationDeg)}° / ${Math.round(mainLightState.azimuthDeg)}°`;
+        return { ...mainLightState, direction: [...mainLightState.direction], color: [...mainLightState.color], rendererSun: vmRenderer.getSunLight() };
+      };
+      const setHybridSkyMode = (mode) => {
+        curSkyMode = ['off', 'sky1', 'sky_lut'].includes(mode) ? mode : 'off';
+        configRegistry.setParam('atmosphere-post', 'atmosphere.skyMode', curSkyMode);
+        atmoComposite.setSkyMode(curSkyMode);
+        atmoComposite.setEnabled(curSkyMode !== 'off' || curFogMode !== 'off');
+        if (document.getElementById('sel-sky-mode')) document.getElementById('sel-sky-mode').value = curSkyMode;
+        syncHybridMainLight();
+        return curSkyMode;
+      };
+      const setHybridFogMode = (mode) => {
+        curFogMode = ['off', 'sphere_fog', 'froxel_3d'].includes(mode) ? mode : 'off';
+        const froxOn = curFogMode === 'froxel_3d';
+        configRegistry.setParam('atmosphere-post', 'atmosphere.fogMode', curFogMode);
+        configRegistry.setParam('atmosphere-post', 'atmosphere.enableFroxelFog', froxOn);
+        atmoSystem.setFroxelEnabled(froxOn);
+        atmoComposite.setFogMode(curFogMode);
+        atmoComposite.setEnabled(curSkyMode !== 'off' || curFogMode !== 'off');
+        if (document.getElementById('sel-fog-mode')) document.getElementById('sel-fog-mode').value = curFogMode;
+        syncHybridMainLight();
+        return curFogMode;
+      };
+      syncHybridMainLight();
+      configRegistry.setParam('atmosphere-post', 'simpleDof.focusDistance', 55);
+      configRegistry.setParam('atmosphere-post', 'simpleDof.depthRange', 16);
+      document.getElementById('btn-main-sun').onclick = () => syncHybridMainLight({ enabled: !mainLightState.enabled });
+      document.getElementById('rng-sun-el').oninput = (e) => syncHybridMainLight({ elevationDeg: Number(e.target.value) });
+      document.getElementById('rng-sun-az').oninput = (e) => syncHybridMainLight({ azimuthDeg: Number(e.target.value) });
+      document.getElementById('sel-sky-mode').onchange = (e) => setHybridSkyMode(e.target.value);
+      document.getElementById('sel-fog-mode').onchange = (e) => setHybridFogMode(e.target.value);
+      document.getElementById('rng-fog-mieg').oninput = (e) => {
+        const g = Number(e.target.value);
+        document.getElementById('lbl-fog-mieg').textContent = g.toFixed(2);
+        configRegistry.setParam('atmosphere-post', 'atmosphere.mieG', g);
+        atmoSystem.setMieG(g);
+      };
+      const syncDofHud = () => {
+        const fd = configRegistry.getParam('atmosphere-post', 'simpleDof.focusDistance');
+        const dr = configRegistry.getParam('atmosphere-post', 'simpleDof.depthRange');
+        document.getElementById('lbl-dof-focus').textContent = `${Math.round(fd)}m ±${Math.round(dr)}m`;
+        document.getElementById('chk-simple-dof').checked = Boolean(simpleDof.isEnabled);
+        document.getElementById('chk-dof-debug').checked = Boolean(configRegistry.getParam('atmosphere-post', 'simpleDof.debugMode'));
+      };
+      document.getElementById('chk-simple-dof').onchange = (e) => {
+        configRegistry.setParam('atmosphere-post', 'simpleDof.enabled', e.target.checked);
+        simpleDof.setEnabled(e.target.checked);
+        syncDofHud();
+      };
+      document.getElementById('chk-dof-debug').onchange = (e) => {
+        configRegistry.setParam('atmosphere-post', 'simpleDof.debugMode', e.target.checked);
+        if (e.target.checked && !simpleDof.isEnabled) { configRegistry.setParam('atmosphere-post', 'simpleDof.enabled', true); simpleDof.setEnabled(true); }
+        syncDofHud();
+      };
+      document.getElementById('rng-dof-dist').oninput = (e) => { configRegistry.setParam('atmosphere-post', 'simpleDof.focusDistance', Number(e.target.value)); syncDofHud(); };
+      document.getElementById('rng-dof-range').oninput = (e) => { configRegistry.setParam('atmosphere-post', 'simpleDof.depthRange', Number(e.target.value)); syncDofHud(); };
 
       // 搭建真实 ECS SoA FtGiVolume 室内暗房空间体积（第 9 内置 SoA 组件，进房自动平滑压暗天光并切换室内 SH16+IBL）
       const gomReg = createFtComponentRegistry();
@@ -838,11 +962,27 @@
             },
             onHybridOpaqueShade(enc, f) { hybridPass.encodeOpaqueShade(enc, f); },
             onTransparentOverlay(enc, f) {
+              if (curSkyMode !== 'off' || curFogMode !== 'off') {
+                if (curSkyMode === 'sky_lut' || curFogMode === 'froxel_3d') {
+                  atmoSystem.encode(enc, { invVp16: f.invVp16, camPos3: f.camPos3, mainLight: mainLightState });
+                }
+                if (atmoComposite.isEnabled && atmoComposite.encode(enc, {
+                  width: f.width, height: f.height, invVp16: f.invVp16, camPos3: f.camPos3,
+                  mainLight: mainLightState, skyMode: curSkyMode, fogMode: curFogMode,
+                  timeSec: now * 0.001, nearPlane: 0.5, farPlane: 2200,
+                  maxFogDistMeters: configRegistry.getParam('atmosphere-post', 'atmosphere.maxFogDistMeters') || 260,
+                  hdrSrcView: f.hdrGammaBlit.getHdrView(), depthView: f.mergedDepthView,
+                  skyLutView: atmoSystem.getSkyLutView(), froxelView: atmoSystem.getFroxelView(),
+                  hdrDstView: f.hdrGammaBlit.getScratchHdrView(),
+                })) {
+                  f.hdrGammaBlit.swapHdrPingPong();
+                }
+              }
               giSwitcher.encodeOverlay(enc, f);
               if (simpleBloom.isEnabled && simpleBloom.encode(enc, { width: f.width, height: f.height, hdrSrcView: f.hdrGammaBlit.getHdrView(), hdrDstView: f.hdrGammaBlit.getScratchHdrView() })) {
                 f.hdrGammaBlit.swapHdrPingPong();
               }
-              if (simpleDof.isEnabled && simpleDof.encode(enc, { width: f.width, height: f.height, hdrSrcView: f.hdrGammaBlit.getHdrView(), mergedDepthView: f.mergedDepthView, hdrDstView: f.hdrGammaBlit.getScratchHdrView() })) {
+              if (simpleDof.isEnabled && simpleDof.encode(enc, { width: f.width, height: f.height, nearPlane: 0.5, farPlane: 2200, hdrSrcView: f.hdrGammaBlit.getHdrView(), mergedDepthView: f.mergedDepthView, hdrDstView: f.hdrGammaBlit.getScratchHdrView() })) {
                 f.hdrGammaBlit.swapHdrPingPong();
               }
             },
@@ -1034,6 +1174,23 @@
         setHeroesAnimating: (on) => { heroesAnimating = Boolean(on); syncLocalLightUi(); return heroesAnimating; },
         getLocalLights: () => hybridLocalLights.map((l) => ({ ...l })),
         getAdditionalShadowStats: () => vmRenderer.getStats().additionalShadowStats || null,
+        setMainDirectionalLight: syncHybridMainLight,
+        getMainDirectionalLight: () => ({ ...mainLightState, direction: [...mainLightState.direction], color: [...mainLightState.color], rendererSun: vmRenderer.getSunLight() }),
+        setSkyMode: setHybridSkyMode,
+        getSkyMode: () => curSkyMode,
+        setFogMode: setHybridFogMode,
+        getFogMode: () => curFogMode,
+        setFroxelMieG: (g) => { const res = configRegistry.setParam('atmosphere-post', 'atmosphere.mieG', Number(g)); atmoSystem.setMieG(res.value); document.getElementById('rng-fog-mieg').value = String(res.value); document.getElementById('lbl-fog-mieg').textContent = res.value.toFixed(2); return res.value; },
+        setSimpleDofParams: (patch = {}) => {
+          if (patch.enabled !== undefined) { configRegistry.setParam('atmosphere-post', 'simpleDof.enabled', Boolean(patch.enabled)); simpleDof.setEnabled(Boolean(patch.enabled)); }
+          for (const k of ['debugMode', 'focusDistance', 'depthRange', 'transitionMeters', 'blurSize', 'tapCount', 'mode']) {
+            if (patch[k] !== undefined) configRegistry.setParam('atmosphere-post', `simpleDof.${k}`, patch[k]);
+          }
+          simpleDof.setParams(patch);
+          syncDofHud();
+          return simpleDof.getStats();
+        },
+        getAtmosphereAndDofStats: () => ({ atmoSystem: atmoSystem.getStats(), atmoComposite: atmoComposite.getStats(), simpleDof: simpleDof.getStats() }),
       };
       window.__FT_GI_DEBUG__ = {
         setMode: (m) => window.__FT_HYBRID_BENCH__.setGiMode(m),
