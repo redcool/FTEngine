@@ -172,10 +172,11 @@ export const SHOWCASE_DOMAINS = Object.freeze([
   {
     id: 'editor-mcp',
     index: '08',
-    name: 'FTEditor 2.0 与 AI MCP 生态',
-    tagline: 'Unity/UE 双模编辑器、3D Gizmo、撤销重做、FT Statistics 与 15 工具 MCP',
+    name: 'FTEditor 2.0、跨端发布与远程真机调试',
+    tagline: 'Unity/UE 双模编辑器、5平台 Build Profiles、远程设备 Debugger 与 20 工具 MCP',
     accent: '#818cf8',
     features: [
+      { id: 'build-deploy-remote-debugger', title: 'v1.1.4 · Unity风格跨端打包发布 (5平台 Build Profiles) + 远程真机 Debugger 5标签工作台', badge: 'v1.1.4·发布&真机调试', href: './v1140-build-and-remote-debugger-demo.html', summary: '两大完全解耦独立引擎组件同屏实战：Unity 6 Build Profiles 三栏界面（5平台切换/Scenes排序/包体构成条形图/离线SVG二维码与ADB部署，Release严格0B剥离）+ 零依赖 RFC 6455 WebSocket 远程真机 Debugger（Profiler多轨曲线/Console远程指令/Hierarchy/Live Tuning毫秒调参/Capture远程抓帧）！', paramsHint: '切换远程 Debugger 5大标签实时调控左侧 3D 真机视口、远程抓帧或拉取场景树；切换至 Build Profiles 一键打包并生成局域网扫码 SVG 二维码。', metrics: ['5平台Build+离线QR', '5标签远程真机调试', 'Release 0B物理剥离'] },
       { id: 'fteditor-2', title: 'FTEditor 2.0 完整工作台（3D Gizmo / 9 分类大纲 / Console）', badge: '0 B发包剥离', href: './v0680-fteditor2-gizmo-console-seal-demo.html', summary: '默认极简不挡屏、Pause 自动展全套面板：Unity/UE 双控模式、9 分类大纲、InstancedMesh 单实例拾取、Q/W/E/R 3D Gizmo、Ctrl+Z/Y/D 与 Console。', paramsHint: '点 Pause 暂停，点选任意物体或单栋合批建筑，用 W/E/R 拖拽 Gizmo、Ctrl+Z 撤销。', metrics: ['Unity/UE 双模', '单实例拾取', '发布包 0 B'] },
       { id: 'ftengine-mcp', title: 'FTEngine MCP Server & Live Runtime Bridge（20 实时工具）', badge: 'AI直连引擎', href: './v0710-ftengine-mcp-demo.html', summary: '零外部重依赖纯 Node stdio MCP Server，开箱对接 SimpleMcpServer，让 AI Agent 实时读写场景树、变换物体、调光、抓 HD 截图与执行 Undo。', paramsHint: '展示本地 20 工具桥接状态、实时场景变换同步与受控白名单指令台。', metrics: ['20 核心工具', '0 重型依赖', '原生接 SimpleMcp'] },
       { id: 'gom-data-driven-editor', title: 'v1.1.0 · FtGameObject 数据驱动核心 + 零硬编码自动 UI & AI Agent 共编台', badge: 'v1.1.0·GOM', href: './v1100-data-driven-gameobject-editor-demo.html', summary: '融合 Unity 生命周期 × UE UProperty 反射/CDO 嵌套 Prefab 覆写 × AI-First FtSceneTransactionBus，人类 UI 与 AI Agent 共编同一份 JSON 真源并支持一键热替换脚本与 Ctrl+Z 撤销。', paramsHint: '点击顶部「模拟 AI Agent 发送 JSON 事务」观察左侧大纲、右侧蓝条覆写与 3D 视口毫秒级联动，并体验一键 Ctrl+Z 撤销。', metrics: ['零硬编码自动UI', '5项GOM MCP', 'CDO覆写+热替换'] },

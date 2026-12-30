@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v1.1.4 · Unity风格跨端打包发布 (Build Profiles) + 远程真机 Debugger 综合演练台</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/three.module.js",
+        "@ft/common/": "/@ft-common/",
+        "@ft/engine/": "/@ft-engine/"
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #070d17; color: #e2e8f0; font: 12px/1.4 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+    #app { display: grid; grid-template-rows: 46px minmax(0, 1fr); width: 100vw; height: 100vh; overflow: hidden; }
+    #topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 12px; background: #0d1626; border-bottom: 1px solid #24364d; overflow-x: auto; }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13px; color: #38bdf8; white-space: nowrap; }
+    .pill { padding: 2px 8px; border-radius: 999px; font: 11px ui-monospace, Consolas, monospace; background: rgba(52, 211, 153, 0.14); border: 1px solid rgba(52, 211, 153, 0.45); color: #34d399; }
+    .actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .mode-btn { padding: 5px 10px; border-radius: 6px; border: 1px solid #334155; background: #132036; color: #cbd5e1; font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    .mode-btn.active { border-color: #38bdf8; background: rgba(14, 165, 233, 0.26); color: #ffffff; }
+    .mode-btn.accent { border-color: rgba(52, 211, 153, 0.55); background: rgba(16, 185, 129, 0.18); color: #a7f3d0; }
+    #main-split { display: grid; grid-template-columns: minmax(300px, 0.78fr) minmax(560px, 1.45fr); min-height: 0; overflow: hidden; }
+    #main-split.device-only { grid-template-columns: 1fr; }
+    #viewport-wrap { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: #070e1a; }
+    #stage { width: 100%; height: 100%; display: block; }
+    #vp-badge { position: absolute; top: 10px; left: 10px; padding: 4px 10px; border-radius: 6px; background: rgba(9, 16, 28, 0.84); border: 1px solid rgba(56, 189, 248, 0.36); font-size: 11px; color: #bae6fd; pointer-events: none; }
+    #workbench-dock { display: grid; grid-template-rows: minmax(0, 1fr); gap: 8px; padding: 8px; background: #09101d; border-left: 1px solid #1e293b; min-height: 0; overflow: hidden; }
+    #workbench-dock.split-both { grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+    .dock-slot { min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <div class="brand">
+        <span>🚀 FTEngine v1.1.4 · 跨端打包发布 &amp; 远程真机 Debugger 演练台</span>
+        <span id="probe-pill" class="pill">探针连接中...</span>
+      </div>
+      <div class="actions">
+        <button id="btn-mode-debugger" class="mode-btn active" type="button">📡 远程设备 Debugger (5标签)</button>
+        <button id="btn-mode-build" class="mode-btn" type="button">🛠️ 打包与发布到设备 (Build Profiles)</button>
+        <button id="btn-mode-split" class="mode-btn" type="button">⚡ 双组件并排联调</button>
+        <button id="btn-sim-log" class="mode-btn" type="button">🧪 触发设备测试告警</button>
+        <button id="btn-open-sim-device" class="mode-btn accent" type="button">📱 打开独立真机模拟窗口</button>
+      </div>
+    </header>
+    <main id="main-split">
+      <section id="viewport-wrap">
+        <canvas id="stage"></canvas>
+        <div id="vp-badge">🎯 目标设备实时 3D 视口（支持裸左键点选 / F 聚焦 / Alt+左键环绕 · 已挂载 FtRemoteDebugClient 探针）</div>
+      </section>
+      <aside id="workbench-dock">
+        <div id="slot-debugger" class="dock-slot"></div>
+        <div id="slot-build" class="dock-slot" style="display:none;"></div>
+      </aside>
+    </main>
+  </div>
+
+  <script type="module">
+    import { createFtShowcaseHost } from './common/FtShowcaseHost.js';
+    import { createFtBuildSettingsPanel } from '../build-deploy/index.js';
+    import { createFtRemoteDebuggerPanel } from '../remote-debugger/index.js';
+    import { createV1140TargetDeviceScene } from './build-debug-workbench/V1140SceneAndProbe.js';
+
+    const params = new URLSearchParams(window.location.search);
+    const isDeviceOnly = params.get('deviceOnly') === '1';
+
+    const mainSplit = document.getElementById('main-split');
+    const viewportWrap = document.getElementById('viewport-wrap');
+    const stageCanvas = document.getElementById('stage');
+    const workbenchDock = document.getElementById('workbench-dock');
+    const slotDebugger = document.getElementById('slot-debugger');
+    const slotBuild = document.getElementById('slot-build');
+    const probePill = document.getElementById('probe-pill');
+
+    if (isDeviceOnly) {
+      mainSplit.classList.add('device-only');
+      workbenchDock.style.display = 'none';
+    }
+
+    let hostRef = null;
+    const targetScene = createV1140TargetDeviceScene({
+      canvas: stageCanvas,
+      getThermalPacing: () => hostRef?.getThermalPacing?.() || 'vsync_60',
+      setThermalPacing: (mode) => hostRef?.setThermalPacing?.(mode),
+    });
+
+    function syncViewportSize() {
+      const dpr = Math.min(1.5, Math.max(1, window.devicePixelRatio || 1));
+      const w = Math.max(1, Math.floor(viewportWrap.clientWidth || window.innerWidth));
+      const h = Math.max(1, Math.floor(viewportWrap.clientHeight || window.innerHeight));
+      targetScene.renderer.setPixelRatio(dpr);
+      targetScene.renderer.setSize(w, h, false);
+      targetScene.camera.aspect = w / Math.max(1, h);
+      targetScene.camera.updateProjectionMatrix();
+    }
+
+    const host = createFtShowcaseHost({
+      canvas: stageCanvas,
+      container: viewportWrap,
+      THREE: targetScene.THREE,
+      renderer: targetScene.renderer,
+      scene: targetScene.scene,
+      camera: targetScene.camera,
+      pickTargets: targetScene.pickTargets,
+      autoResizeThree: false,
+      getViewportRect: () => stageCanvas.getBoundingClientRect(),
+      cameraOptions: { eye: [0, 5.5, 13.5], target: [0, 1.8, 0], fovDeg: 52 },
+      onResize: syncViewportSize,
+      onFrame: (dt) => {
+        targetScene.stepFrame(dt);
+        probePill.textContent = targetScene.debugClient.isConnected()
+          ? `🟢 探针在线 (${targetScene.debugClient.deviceId})`
+          : `⚪ 探针重连中 (${targetScene.debugClient.getTransport()})`;
+      },
+    });
+    hostRef = host;
+    syncViewportSize();
+
+    let debuggerPanel = null;
+    let buildPanel = null;
+    let workspaceMode = 'debugger';
+
+    if (!isDeviceOnly) {
+      debuggerPanel = createFtRemoteDebuggerPanel({
+        container: slotDebugger,
+        targetScenePath: '/examples/v1140-build-and-remote-debugger-demo.html',
+      });
+      buildPanel = createFtBuildSettingsPanel({
+        container: slotBuild,
+        currentScenePath: 'examples/v1110-souls-dark-fantasy-slice-demo.html',
+      });
+    }
+
+    function switchWorkspaceMode(mode) {
+      workspaceMode = mode;
+      document.getElementById('btn-mode-debugger').classList.toggle('active', mode === 'debugger');
+      document.getElementById('btn-mode-build').classList.toggle('active', mode === 'build');
+      document.getElementById('btn-mode-split').classList.toggle('active', mode === 'split');
+      workbenchDock.classList.toggle('split-both', mode === 'split');
+      slotDebugger.style.display = mode === 'debugger' || mode === 'split' ? 'flex' : 'none';
+      slotBuild.style.display = mode === 'build' || mode === 'split' ? 'flex' : 'none';
+      syncViewportSize();
+    }
+
+    document.getElementById('btn-mode-debugger').addEventListener('click', () => switchWorkspaceMode('debugger'));
+    document.getElementById('btn-mode-build').addEventListener('click', () => switchWorkspaceMode('build'));
+    document.getElementById('btn-mode-split').addEventListener('click', () => switchWorkspaceMode('split'));
+    document.getElementById('btn-sim-log').addEventListener('click', () => {
+      console.warn('[TargetDevice] 模拟移动真机 GPU 温度预警：已自动维持 VSync 60Hz 护温档位');
+    });
+    document.getElementById('btn-open-sim-device').addEventListener('click', () => {
+      window.open('./v1140-build-and-remote-debugger-demo.html?deviceOnly=1', '_blank', 'noopener,width=900,height=620');
+    });
+
+    window.__FT_V1140_API__ = {
+      host,
+      targetScene,
+      debugClient: targetScene.debugClient,
+      debuggerPanel,
+      buildPanel,
+      switchWorkspaceMode,
+      getWorkspaceMode: () => workspaceMode,
+    };
+  </script>
+</body>
+</html>

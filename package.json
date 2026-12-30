@@ -1,6 +1,6 @@
 {
   "name": "ft-engine",
-  "version": "0.11.4.0",
+  "version": "0.12.0.0",
   "description": "宽基组件化 Three.js 轻 3A 引擎构件库（纯净 13+1 Domain 架构，WebGL2 保底 + WebGPU 增强双轨，运行期与开发期严格物理隔离）",
   "type": "module",
   "main": "./index.js",
@@ -38,6 +38,8 @@
     "./input": "./input/index.js",
     "./ui": "./ui/index.js",
     "./editor": "./editor/index.js",
+    "./build-deploy": "./build-deploy/index.js",
+    "./remote-debugger": "./remote-debugger/index.js",
     "./plugins/rapier3d": "./Plugins/rapier3d/index.js"
   },
   "private": true

@@ -69,6 +69,8 @@ const PURE_13_PLUS_1_DOMAINS = Object.freeze([
 
 const ALLOWED_TOP_LEVEL_DIRS = new Set([
   ...PURE_13_PLUS_1_DOMAINS,
+  'build-deploy',
+  'remote-debugger',
   'docs',
   'examples',
   'mcp',
