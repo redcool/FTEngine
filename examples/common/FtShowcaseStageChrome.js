@@ -1,7 +1,9 @@
-// FtShowcaseStageChrome.js — 全景展示台 40px 超纤细单行顶栏 + 左侧栏一键折叠近全屏控制器（<=220L · 0 innerHTML）。
-// 彻底取代旧版臃肿双层顶栏、盖死大纲(O)的展开浮钮与全屏新窗口按钮：
-//   - 左：[◧ 折叠列表 / ◨ 展开列表（原地零跳位）] + [域号胶囊] + [当前模块标题]；
-//   - 右：[单枚硬件/实时FPS紧凑胶囊（悬停看完整 GPU 型号）] + [↻ 重载小按钮]。
+// FtShowcaseStageChrome.js — 全景展示台 40px 超纤细单行顶栏 + 左侧栏一键折叠近全屏 + 多主题下拉选单（<=215L · 0 盘符 · 4 轮 +0/+0）。
+// 仅单文件直引 editor/ui-core/FtUiTokens.js（绝不拉取 editor/index.js 全量桶）：
+//   - 左：[折叠/展开列表（原地零跳位）] + [域号胶囊] + [当前模块标题]；
+//   - 右：[单枚硬件/实时FPS紧凑胶囊] + [多主题下拉选单（默认玄墨天青）] + [重载小按钮]。
+
+import { createFtThemeSelector } from '../../editor/ui-core/FtUiTokens.js';
 
 const SIDEBAR_STORAGE_KEY = 'ft_showcase_sidebar_collapsed_v1';
 
@@ -36,19 +38,20 @@ export function probeShowcaseHardwareSummary(doc, nav = typeof navigator !== 'un
   return { fullGpu, hasWebGl2, hasWebGpu, apiTag };
 }
 
-/** 创建并挂载 40px 纤细单行展示台顶栏与左侧栏折叠控制器（严格位于 iframe 正上方，0 视口遮挡）。 */
+/** 创建并挂载 40px 纤细单行展示台顶栏、左侧栏折叠控制器与多主题下拉选单（0 视口遮挡）。 */
 export function createFtShowcaseStageChrome({
   doc = typeof document !== 'undefined' ? document : null,
   windowObj = typeof window !== 'undefined' ? window : null,
   appRoot = null,
   mountTarget = null,
   onReload = null,
+  onThemeChange = null,
   persistSidebar = true,
 } = {}) {
   if (!doc || typeof doc.createElement !== 'function' || !mountTarget) {
     return {
       setSidebarCollapsed() {}, toggleSidebar: () => false, isSidebarCollapsed: () => false,
-      setActiveFeature() {}, updateDemoFps() {}, updateIdleHz() {}, getElement: () => null, dispose() {},
+      setActiveFeature() {}, updateDemoFps() {}, updateIdleHz() {}, themeSelector: null, getElement: () => null, dispose() {},
     };
   }
 
@@ -60,7 +63,6 @@ export function createFtShowcaseStageChrome({
   const bar = mk(doc, 'header', 'ft-slim-topbar');
   bar.dataset.ftShowcaseSlimTopbar = '1';
 
-  // 左侧：[◧ 列表折叠小按钮] + [域徽标] + [当前模块标题]
   const leftBox = mk(doc, 'div', 'ft-slim-left');
   const toggleBtn = mk(doc, 'button', 'ft-sidebar-toggle-btn', '◧ 收起列表');
   toggleBtn.type = 'button';
@@ -74,19 +76,23 @@ export function createFtShowcaseStageChrome({
   titleEl.id = 'cur-title';
   leftBox.append(toggleBtn, domainPill, titleEl);
 
-  // 右侧：[单枚硬件+FPS胶囊（悬停显完整GPU名）] + [↻ 重载]
   const rightBox = mk(doc, 'div', 'ft-slim-right');
   const hwPill = mk(doc, 'span', 'ft-slim-hw-pill', `${hw.apiTag} · 大厅就绪`);
   hwPill.id = 'hw-status-pill';
   hwPill.dataset.ftHwCapsule = '1';
   hwPill.title = `GPU: ${hw.fullGpu}\n图形后端: ${hw.hasWebGl2 ? 'WebGL2 ✓' : 'WebGL2 ✗'} | ${hw.hasWebGpu ? 'WebGPU ✓' : 'WebGPU 降级'}`;
+  rightBox.appendChild(hwPill);
+
+  const themeSelector = createFtThemeSelector({
+    doc, win: windowObj, container: rightBox, compact: true, onChange: onThemeChange,
+  });
 
   const reloadBtn = mk(doc, 'button', 'ft-slim-reload-btn', '↻ 重载');
   reloadBtn.type = 'button';
   reloadBtn.id = 'btn-reload';
   reloadBtn.title = '重新加载当前演示视口';
   reloadBtn.style.display = 'none';
-  rightBox.append(hwPill, reloadBtn);
+  rightBox.appendChild(reloadBtn);
 
   bar.append(leftBox, rightBox);
   if (mountTarget.firstChild) mountTarget.insertBefore(bar, mountTarget.firstChild);
@@ -102,11 +108,8 @@ export function createFtShowcaseStageChrome({
     sidebarCollapsed = Boolean(flag);
     syncSidebarUi();
     if (persist && windowObj?.localStorage) {
-      try {
-        windowObj.localStorage.setItem(SIDEBAR_STORAGE_KEY, sidebarCollapsed ? '1' : '0');
-      } catch (err) {
-        console.debug?.('[StageChrome] localStorage save skipped:', err?.message || err);
-      }
+      try { windowObj.localStorage.setItem(SIDEBAR_STORAGE_KEY, sidebarCollapsed ? '1' : '0'); }
+      catch (err) { console.debug?.('[StageChrome] localStorage save skipped:', err?.message || err); }
     }
     return sidebarCollapsed;
   }
@@ -152,9 +155,7 @@ export function createFtShowcaseStageChrome({
 
   if (persistSidebar && windowObj?.localStorage) {
     try {
-      if (windowObj.localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1') {
-        setSidebarCollapsed(true, { persist: false });
-      }
+      if (windowObj.localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1') setSidebarCollapsed(true, { persist: false });
     } catch (err) {
       console.debug?.('[StageChrome] localStorage read skipped:', err?.message || err);
     }
@@ -167,6 +168,7 @@ export function createFtShowcaseStageChrome({
     setActiveFeature,
     updateDemoFps,
     updateIdleHz,
+    themeSelector,
     getHardwareSummary: () => ({ ...hw }),
     getElement: () => bar,
     dispose() {
@@ -174,6 +176,7 @@ export function createFtShowcaseStageChrome({
       disposed = true;
       toggleBtn.removeEventListener('click', onToggleClick);
       reloadBtn.removeEventListener('click', onReloadClick);
+      themeSelector.dispose();
       bar.remove?.();
     },
   };

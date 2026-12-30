@@ -108,6 +108,7 @@ export function createFtSceneTransactionBus({
         name: go.name,
         parentId: go.transform.parent?.gameObject?.id || null,
         active: go.activeInHierarchy,
+        locked: go.editorLocked ? true : undefined,
         folder: go.editorFolderPath || undefined,
         tags: go.tags.length > 0 ? go.tags : undefined,
         pos: [round3(p[0]), round3(p[1]), round3(p[2])],

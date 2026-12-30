@@ -32,6 +32,7 @@ export class GameObject {
     this._tags = new Set(normalizeGameplayTags(options.tags));
     this.layer = Number.isInteger(options.layer) ? options.layer : 0;
     this.editorFolderPath = String(options.editorFolderPath || '');
+    this._editorLocked = Boolean(options.editorLocked);
     this.prefabLink = options.prefabLink && typeof options.prefabLink === 'object' ? cloneFieldValue(options.prefabLink) : null;
 
     this._activeSelf = options.activeSelf !== false;
@@ -50,6 +51,8 @@ export class GameObject {
   }
 
   get entityId() { return this.transform.soaEntityId; }
+  get editorLocked() { return this._editorLocked; }
+  set editorLocked(nextLocked) { this._editorLocked = Boolean(nextLocked); }
   get activeSelf() { return this._activeSelf; }
   get activeInHierarchy() { return this._activeInHierarchy; }
   get isDestroyed() { return this._isDestroyed; }
@@ -82,6 +85,11 @@ export class GameObject {
 
   setEditorFolderPath(folderPath) {
     this.editorFolderPath = String(folderPath || '').trim();
+    return this;
+  }
+
+  setEditorLocked(nextLocked) {
+    this._editorLocked = Boolean(nextLocked);
     return this;
   }
 

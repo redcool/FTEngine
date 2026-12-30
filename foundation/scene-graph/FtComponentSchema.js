@@ -98,36 +98,42 @@ function defaultForFieldType(type, options) {
   return '';
 }
 
-/** 归一化并冻结单个 UProperty 字段描述。 */
+function sanitizePureUiMeta(rawUi) {
+  if (!rawUi || typeof rawUi !== 'object' || Array.isArray(rawUi)) return null;
+  const clean = (val) => {
+    if (val === null || typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') return val;
+    if (Array.isArray(val)) return Object.freeze(val.filter((v) => v !== undefined && typeof v !== 'function' && typeof v !== 'symbol').map(clean));
+    if (typeof val === 'object') {
+      const obj = {};
+      for (const k of Object.keys(val)) {
+        if (isForbiddenPropertyKey(k)) continue;
+        const v = val[k];
+        if (v !== undefined && typeof v !== 'function' && typeof v !== 'symbol') obj[k] = clean(v);
+      }
+      return Object.freeze(obj);
+    }
+    return undefined;
+  };
+  return clean(rawUi);
+}
+
+/** 归一化并冻结单个 UProperty 字段描述（无损透传可选纯数据 ui 呈现字典并剥离原型污染键）。 */
 export function normalizeFieldSpec(fieldName, rawSpec = {}) {
-  if (isForbiddenPropertyKey(fieldName)) {
-    throw new Error(`FtComponentSchema: 非法字段名 "${String(fieldName)}"`);
-  }
+  if (isForbiddenPropertyKey(fieldName)) throw new Error(`FtComponentSchema: 非法字段名 "${String(fieldName)}"`);
   const type = String(rawSpec?.type || FT_FIELD_TYPES.STRING);
-  if (!VALID_FIELD_TYPE_SET.has(type)) {
-    throw new Error(`FtComponentSchema("${fieldName}"): 不支持的字段类型 "${type}"`);
-  }
-  const options = type === FT_FIELD_TYPES.ENUM && Array.isArray(rawSpec.options)
-    ? Object.freeze(rawSpec.options.map((v) => String(v)))
-    : null;
+  if (!VALID_FIELD_TYPE_SET.has(type)) throw new Error(`FtComponentSchema("${fieldName}"): 不支持的字段类型 "${type}"`);
+  const options = type === FT_FIELD_TYPES.ENUM && Array.isArray(rawSpec.options) ? Object.freeze(rawSpec.options.map((v) => String(v))) : null;
   const minParsed = parseStrictFiniteNumber(rawSpec.min);
   const maxParsed = parseStrictFiniteNumber(rawSpec.max);
   const stepParsed = parseStrictFiniteNumber(rawSpec.step);
   const spec = {
-    name: fieldName,
-    type,
-    label: String(rawSpec.label || fieldName),
-    desc: String(rawSpec.desc || rawSpec.description || ''),
-    category: String(rawSpec.category || 'General'),
-    readonly: Boolean(rawSpec.readonly),
-    nullable: rawSpec.nullable !== undefined
-      ? Boolean(rawSpec.nullable)
-      : (type === FT_FIELD_TYPES.ASSET_REF || type === FT_FIELD_TYPES.OBJECT_REF),
-    min: minParsed.ok ? minParsed.value : null,
-    max: maxParsed.ok ? maxParsed.value : null,
-    step: stepParsed.ok && stepParsed.value > 0 ? stepParsed.value : null,
-    options,
+    name: fieldName, type, label: String(rawSpec.label || fieldName), desc: String(rawSpec.desc || rawSpec.description || ''),
+    category: String(rawSpec.category || 'General'), readonly: Boolean(rawSpec.readonly),
+    nullable: rawSpec.nullable !== undefined ? Boolean(rawSpec.nullable) : (type === FT_FIELD_TYPES.ASSET_REF || type === FT_FIELD_TYPES.OBJECT_REF),
+    min: minParsed.ok ? minParsed.value : null, max: maxParsed.ok ? maxParsed.value : null,
+    step: stepParsed.ok && stepParsed.value > 0 ? stepParsed.value : null, options,
     default: rawSpec.default !== undefined ? cloneFieldValue(rawSpec.default) : defaultForFieldType(type, options),
+    ui: sanitizePureUiMeta(rawSpec.ui),
   };
   return Object.freeze(spec);
 }

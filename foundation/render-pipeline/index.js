@@ -82,6 +82,14 @@ export {
   installFtUncappedRafBridge,
 } from './FtUncappedRafBridge.js';
 
+export {
+  FT_LOADING_STATE_SCHEMA,
+  FT_LOADING_STAGES,
+  FT_LOADING_MODES,
+  FT_LOADING_PRESENTATIONS,
+  createFtLoadingFlowChannel,
+} from '../loading/index.js';
+
 /** 一键创建装载内置 5 类 SFC Pass 与标准默认管线配方的 FtRenderPipelineControl 实例。 */
 export function createDefaultFtRenderPipeline({
   recipe = DEFAULT_SFC_PIPELINE_RECIPE,

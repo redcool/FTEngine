@@ -76,7 +76,7 @@ export function createFtShowcaseHelpModal({
   const helpBtn = mk(
     doc,
     'button',
-    `position:${posMode};right:${Math.max(8, Number(rightPx) || 14)}px;bottom:${Math.max(6, Number(bottomPx) || 10)}px;z-index:1220;height:28px;padding:0 11px;border-radius:999px;border:1px solid rgba(148,163,184,0.34);background:rgba(13,19,32,0.88);color:#e2e8f0;font:600 11.5px/26px system-ui,"Segoe UI","Microsoft YaHei",sans-serif;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,0.46);backdrop-filter:blur(8px);white-space:nowrap;user-select:none;`,
+    `position:${posMode};right:${Math.max(8, Number(rightPx) || 14)}px;bottom:${Math.max(6, Number(bottomPx) || 10)}px;z-index:1220;height:28px;padding:0 11px;border-radius:999px;border:1px solid var(--ft-border,rgba(222,217,206,0.22));background:var(--ft-surface,rgba(23,25,28,0.92));color:var(--ft-text-1,#DED9CE);font:600 11.5px/26px system-ui,"Segoe UI","Microsoft YaHei",sans-serif;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,0.46);backdrop-filter:blur(8px);white-space:nowrap;user-select:none;`,
     '？ 帮助',
   );
   helpBtn.type = 'button';
@@ -86,14 +86,14 @@ export function createFtShowcaseHelpModal({
   const backdrop = mk(
     doc,
     'div',
-    'position:fixed;inset:0;z-index:22000;display:none;align-items:center;justify-content:center;padding:20px;background:rgba(5,9,18,0.72);backdrop-filter:blur(6px);',
+    'position:fixed;inset:0;z-index:22000;display:none;align-items:center;justify-content:center;padding:20px;background:rgba(10,11,13,0.68);backdrop-filter:blur(6px);',
   );
   backdrop.dataset.ftShowcaseHelpModal = '1';
 
   const card = mk(
     doc,
     'div',
-    'width:min(560px,calc(100vw - 32px));max-height:min(78vh,640px);overflow-y:auto;padding:18px 20px;border-radius:12px;background:rgba(13,19,32,0.98);border:1px solid rgba(75,119,245,0.45);box-shadow:0 22px 54px rgba(0,0,0,0.72);color:#e2e8f0;font:12.5px/1.55 system-ui,"Segoe UI","Microsoft YaHei",sans-serif;',
+    'width:min(560px,calc(100vw - 32px));max-height:min(78vh,640px);overflow-y:auto;padding:18px 20px;border-radius:12px;background:var(--ft-surface-menu,rgba(23,25,28,0.97));border:1px solid var(--ft-border-focus,rgba(90,143,163,0.55));box-shadow:0 22px 54px rgba(0,0,0,0.72);color:var(--ft-text-1,#DED9CE);font:12.5px/1.55 system-ui,"Segoe UI","Microsoft YaHei",sans-serif;',
   );
   backdrop.appendChild(card);
 
@@ -101,12 +101,12 @@ export function createFtShowcaseHelpModal({
     clearEl(card);
     const topRow = mk(doc, 'div', 'display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:10px;');
     const titleBox = mk(doc, 'div', 'min-width:0;flex:1;');
-    const badgeEl = mk(doc, 'span', 'display:inline-block;padding:2px 8px;margin-bottom:6px;border-radius:999px;background:rgba(75,119,245,0.18);border:1px solid rgba(75,119,245,0.45);color:#93c5fd;font:600 10.5px/1.3 ui-monospace,Consolas,monospace;', curInfo.badge);
-    const h3 = mk(doc, 'h3', 'margin:0;font-size:15.5px;line-height:1.35;color:#f8fafc;', curInfo.title);
+    const badgeEl = mk(doc, 'span', 'display:inline-block;padding:2px 8px;margin-bottom:6px;border-radius:999px;background:var(--ft-accent-bg,rgba(90,143,163,0.18));border:1px solid var(--ft-border-focus,rgba(90,143,163,0.55));color:var(--ft-accent-hi,#72A6B9);font:600 10.5px/1.3 ui-monospace,Consolas,monospace;', curInfo.badge);
+    const h3 = mk(doc, 'h3', 'margin:0;font-size:15.5px;line-height:1.35;color:var(--ft-text-1,#DED9CE);', curInfo.title);
     titleBox.appendChild(badgeEl);
     titleBox.appendChild(h3);
 
-    const closeBtn = mk(doc, 'button', 'padding:4px 10px;border-radius:6px;border:1px solid rgba(148,163,184,0.28);background:#162033;color:#cbd5e1;font-size:11.5px;cursor:pointer;flex-shrink:0;', '✕ 关闭 (Esc)');
+    const closeBtn = mk(doc, 'button', 'padding:4px 10px;border-radius:6px;border:1px solid var(--ft-border,rgba(222,217,206,0.18));background:var(--ft-bg-3,#24282D);color:var(--ft-text-1,#DED9CE);font-size:11.5px;cursor:pointer;flex-shrink:0;', '✕ 关闭 (Esc)');
     closeBtn.type = 'button';
     closeBtn.dataset.ftHelpClose = '1';
     closeBtn.addEventListener('click', () => close());
@@ -117,28 +117,28 @@ export function createFtShowcaseHelpModal({
     if (Array.isArray(curInfo.metrics) && curInfo.metrics.length > 0) {
       const chips = mk(doc, 'div', 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;');
       for (const m of curInfo.metrics) {
-        chips.appendChild(mk(doc, 'span', 'padding:2px 8px;border-radius:999px;background:rgba(16,185,129,0.14);border:1px solid rgba(52,211,153,0.4);color:#6ee7b7;font:600 10.8px/1.35 ui-monospace,Consolas,monospace;', m));
+        chips.appendChild(mk(doc, 'span', 'padding:2px 8px;border-radius:999px;background:var(--ft-play-bg,rgba(90,148,120,0.18));border:1px solid rgba(90,148,120,0.45);color:var(--ft-play-hi,#70AE90);font:600 10.8px/1.35 ui-monospace,Consolas,monospace;', m));
       }
       card.appendChild(chips);
     }
 
-    const secSummary = mk(doc, 'div', 'padding:10px 12px;margin-bottom:10px;border-radius:8px;background:rgba(19,28,46,0.86);border:1px solid rgba(148,163,184,0.16);');
-    secSummary.appendChild(mk(doc, 'div', 'font-size:11px;font-weight:700;color:#93c5fd;margin-bottom:4px;', '模块简介'));
-    secSummary.appendChild(mk(doc, 'div', 'color:#cbd5e1;', curInfo.summary));
+    const secSummary = mk(doc, 'div', 'padding:10px 12px;margin-bottom:10px;border-radius:8px;background:var(--ft-bg-2,#1D2024);border:1px solid var(--ft-border-subtle,rgba(222,217,206,0.1));');
+    secSummary.appendChild(mk(doc, 'div', 'font-size:11px;font-weight:700;color:var(--ft-accent-hi,#72A6B9);margin-bottom:4px;', '模块简介'));
+    secSummary.appendChild(mk(doc, 'div', 'color:var(--ft-text-2,#9A968D);', curInfo.summary));
     card.appendChild(secSummary);
 
-    const secHint = mk(doc, 'div', 'padding:10px 12px;margin-bottom:10px;border-radius:8px;background:rgba(19,28,46,0.86);border:1px solid rgba(148,163,184,0.16);');
-    secHint.appendChild(mk(doc, 'div', 'font-size:11px;font-weight:700;color:#fbbf24;margin-bottom:4px;', '实机操作与调参指南'));
-    secHint.appendChild(mk(doc, 'div', 'color:#e2e8f0;', curInfo.paramsHint));
+    const secHint = mk(doc, 'div', 'padding:10px 12px;margin-bottom:10px;border-radius:8px;background:var(--ft-bg-2,#1D2024);border:1px solid var(--ft-border-subtle,rgba(222,217,206,0.1));');
+    secHint.appendChild(mk(doc, 'div', 'font-size:11px;font-weight:700;color:var(--ft-gold,#C49B5C);margin-bottom:4px;', '实机操作与调参指南'));
+    secHint.appendChild(mk(doc, 'div', 'color:var(--ft-text-1,#DED9CE);', curInfo.paramsHint));
     card.appendChild(secHint);
 
     if (Array.isArray(curInfo.shortcuts) && curInfo.shortcuts.length > 0) {
-      const secKeys = mk(doc, 'div', 'padding:10px 12px;border-radius:8px;background:rgba(19,28,46,0.86);border:1px solid rgba(148,163,184,0.16);');
-      secKeys.appendChild(mk(doc, 'div', 'font-size:11px;font-weight:700;color:#7dd3fc;margin-bottom:6px;', '统一交互快捷键速查'));
+      const secKeys = mk(doc, 'div', 'padding:10px 12px;border-radius:8px;background:var(--ft-bg-2,#1D2024);border:1px solid var(--ft-border-subtle,rgba(222,217,206,0.1));');
+      secKeys.appendChild(mk(doc, 'div', 'font-size:11px;font-weight:700;color:var(--ft-accent-hi,#72A6B9);margin-bottom:6px;', '统一交互快捷键速查'));
       for (const [k, desc] of curInfo.shortcuts) {
-        const r = mk(doc, 'div', 'display:flex;justify-content:space-between;gap:12px;padding:3px 0;border-bottom:1px dashed rgba(148,163,184,0.12);font-size:11.8px;');
-        r.appendChild(mk(doc, 'span', 'font-family:ui-monospace,Consolas,monospace;color:#f8fafc;font-weight:600;', k));
-        r.appendChild(mk(doc, 'span', 'color:#94a3b8;text-align:right;', desc));
+        const r = mk(doc, 'div', 'display:flex;justify-content:space-between;gap:12px;padding:3px 0;border-bottom:1px dashed var(--ft-border-subtle,rgba(222,217,206,0.1));font-size:11.8px;');
+        r.appendChild(mk(doc, 'span', 'font-family:ui-monospace,Consolas,monospace;color:var(--ft-text-1,#DED9CE);font-weight:600;', k));
+        r.appendChild(mk(doc, 'span', 'color:var(--ft-text-2,#9A968D);text-align:right;', desc));
         secKeys.appendChild(r);
       }
       card.appendChild(secKeys);

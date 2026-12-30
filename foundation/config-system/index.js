@@ -5,8 +5,10 @@ export {
   MAX_CONFIG_AUDIT_LOGS,
   ENGINE_CONFIG_DOMAINS,
   ENGINE_DEFAULT_CONFIG_SCHEMAS,
+  FT_LOOKDEV_PRESET_SCHEMA,
   isParamDescriptor,
   clampAndValidateParam,
   createFtConfigRegistry,
   getDefaultFtConfigRegistry,
 } from './FtConfigRegistry.js';
+export { planPresetPatchOperations } from './FtConfigPresetPatcher.js';

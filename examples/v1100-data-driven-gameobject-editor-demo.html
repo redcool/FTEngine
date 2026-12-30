@@ -10,34 +10,34 @@
   </script>
   <style>
     * { box-sizing: border-box; }
-    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #09111f; color: #e2e8f0; font: 12px/1.4 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: var(--ft-bg-0, #111214); color: var(--ft-text-1, #DED9CE); font: 12px/1.4 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif; }
     #app { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 46px minmax(0, 1fr); width: 100vw; height: 100vh; overflow: hidden; }
-    #topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 12px 0 60px; min-width: 0; overflow-x: auto; background: rgba(11, 18, 32, 0.98); border-bottom: 1px solid rgba(56, 189, 248, 0.34); }
-    .brand { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 12.5px; color: #38bdf8; white-space: nowrap; min-width: 0; overflow: hidden; }
-    .pill { padding: 2px 8px; border-radius: 999px; font: 11px ui-monospace, Consolas, monospace; background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(52, 211, 153, 0.45); color: #6ee7b7; }
-    .pill.info { background: rgba(56, 189, 248, 0.14); border-color: rgba(56, 189, 248, 0.42); color: #7dd3fc; }
+    #topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 12px 0 60px; min-width: 0; overflow-x: auto; background: var(--ft-bg-1, #17191C); border-bottom: 1px solid var(--ft-border, rgba(222, 217, 206, 0.14)); }
+    .brand { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 12.5px; color: var(--ft-accent-hi, #72A6B9); white-space: nowrap; min-width: 0; overflow: hidden; }
+    .pill { padding: 2px 8px; border-radius: 999px; font: 11px ui-monospace, Consolas, monospace; background: var(--ft-play-bg, rgba(90, 148, 120, 0.18)); border: 1px solid rgba(90, 148, 120, 0.45); color: var(--ft-play-hi, #70AE90); }
+    .pill.info { background: var(--ft-accent-bg, rgba(90, 143, 163, 0.18)); border-color: var(--ft-border-focus, rgba(90, 143, 163, 0.5)); color: var(--ft-accent-hi, #72A6B9); }
     .actions { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; flex-shrink: 0; }
-    .top-btn { padding: 5px 10px; border-radius: 6px; border: 1px solid rgba(56, 189, 248, 0.5); background: rgba(14, 165, 233, 0.2); color: #e0f2fe; font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-    .top-btn:hover { background: rgba(14, 165, 233, 0.36); }
-    .top-btn.play { border-color: rgba(74, 222, 128, 0.58); background: rgba(34, 197, 94, 0.22); color: #dcfce7; }
-    .top-btn.agent { border-color: rgba(168, 85, 247, 0.65); background: rgba(147, 51, 234, 0.28); color: #f3e8ff; }
-    .top-btn.soa { border-color: rgba(52, 211, 153, 0.65); background: rgba(16, 185, 129, 0.22); color: #d1fae5; }
-    .top-btn.soa.active { border-color: #34d399; background: rgba(16, 185, 129, 0.44); color: #ffffff; box-shadow: 0 0 10px rgba(52, 211, 153, 0.35); }
-    .top-btn.warn { border-color: rgba(251, 191, 36, 0.55); background: rgba(245, 158, 11, 0.18); color: #fde68a; }
+    .top-btn { padding: 5px 10px; border-radius: 6px; border: 1px solid var(--ft-border-focus, rgba(90, 143, 163, 0.5)); background: var(--ft-accent-bg, rgba(90, 143, 163, 0.18)); color: var(--ft-text-1, #DED9CE); font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    .top-btn:hover { background: var(--ft-bg-4, #2D3238); }
+    .top-btn.play { border-color: rgba(90, 148, 120, 0.58); background: var(--ft-play-bg, rgba(90, 148, 120, 0.22)); color: var(--ft-text-1, #DED9CE); }
+    .top-btn.agent { border-color: rgba(196, 155, 92, 0.6); background: var(--ft-gold-bg, rgba(196, 155, 92, 0.18)); color: var(--ft-text-1, #DED9CE); }
+    .top-btn.soa { border-color: rgba(90, 148, 120, 0.58); background: var(--ft-play-bg, rgba(90, 148, 120, 0.18)); color: var(--ft-text-1, #DED9CE); }
+    .top-btn.soa.active { border-color: var(--ft-play, #5A9478); background: var(--ft-play, #5A9478); color: #111214; }
+    .top-btn.warn { border-color: rgba(198, 139, 78, 0.55); background: rgba(198, 139, 78, 0.18); color: var(--ft-text-1, #DED9CE); }
     #workspace { display: grid; grid-template-columns: 292px minmax(0, 1fr) 342px; min-height: 0; }
     #left-pane { display: grid; grid-template-rows: minmax(0, 52%) minmax(0, 48%); min-height: 0; overflow: hidden; }
     #hier-slot, #palette-slot, #right-pane { min-height: 0; overflow: hidden; }
-    #center-pane { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: #0c1626; }
+    #center-pane { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--ft-bg-0, #111214); }
     #viewport-wrap { position: relative; flex: 1; min-height: 0; overflow: hidden; }
     #stage { width: 100%; height: 100%; display: block; }
     #vp-overlay { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; pointer-events: none; }
     .vp-left, .gizmo-bar { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-    .gizmo-bar { pointer-events: auto; padding: 3px 6px; border-radius: 8px; background: rgba(10, 16, 29, 0.84); border: 1px solid rgba(56, 189, 248, 0.36); backdrop-filter: blur(6px); }
-    .gz-btn { padding: 3px 8px; border-radius: 5px; border: 1px solid rgba(148, 163, 184, 0.3); background: rgba(15, 23, 42, 0.9); color: #cbd5e1; font-size: 11px; font-weight: 600; cursor: pointer; }
-    .gz-btn.active { background: rgba(14, 165, 233, 0.34); border-color: #38bdf8; color: #fff; }
-    #tx-log-pane { height: 122px; background: rgba(8, 13, 24, 0.96); border-top: 1px solid rgba(56, 189, 248, 0.28); display: flex; flex-direction: column; overflow: hidden; }
-    #tx-log-hdr { display: flex; justify-content: space-between; align-items: center; padding: 4px 10px; background: rgba(15, 23, 42, 0.96); border-bottom: 1px solid rgba(148, 163, 184, 0.18); font-size: 11px; font-weight: 700; color: #93c5fd; }
-    #tx-log-body { flex: 1; overflow-y: auto; padding: 5px 10px; font: 11px/1.45 ui-monospace, Consolas, monospace; color: #cbd5e1; }
+    .gizmo-bar { pointer-events: auto; padding: 3px 6px; border-radius: 8px; background: var(--ft-surface, rgba(23, 25, 28, 0.92)); border: 1px solid var(--ft-border, rgba(222, 217, 206, 0.16)); backdrop-filter: blur(6px); }
+    .gz-btn { padding: 3px 8px; border-radius: 5px; border: 1px solid var(--ft-border, rgba(222, 217, 206, 0.16)); background: var(--ft-bg-2, #1D2024); color: var(--ft-text-2, #9A968D); font-size: 11px; font-weight: 600; cursor: pointer; }
+    .gz-btn.active { background: var(--ft-accent-bg, rgba(90, 143, 163, 0.24)); border-color: var(--ft-border-focus, rgba(90, 143, 163, 0.62)); color: var(--ft-text-1, #DED9CE); }
+    #tx-log-pane { height: 122px; background: var(--ft-bg-1, #17191C); border-top: 1px solid var(--ft-border, rgba(222, 217, 206, 0.14)); display: flex; flex-direction: column; overflow: hidden; }
+    #tx-log-hdr { display: flex; justify-content: space-between; align-items: center; padding: 4px 10px; background: var(--ft-bg-2, #1D2024); border-bottom: 1px solid var(--ft-border-subtle, rgba(222, 217, 206, 0.08)); font-size: 11px; font-weight: 700; color: var(--ft-accent-hi, #72A6B9); }
+    #tx-log-body { flex: 1; overflow-y: auto; padding: 5px 10px; font: 11px/1.45 ui-monospace, Consolas, monospace; color: var(--ft-text-2, #9A968D); }
     .tx-line { margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .tx-src-agent { color: #d8b4fe; font-weight: 700; }
     .tx-src-human { color: #7dd3fc; font-weight: 700; }
@@ -105,7 +105,7 @@
       createFtPrefabLibrary, createFtSceneTransactionBus,
     } from '../foundation/scene-graph/index.js';
     import { createFtHierarchyTreePanel } from '../editor/FtHierarchyTreePanel.js';
-    import { injectFtEditorTheme, createFtContextMenu, buildStandardEntityMenuItems, mountFtEditorMenuWithPublishLauncher } from '../editor/index.js';
+    import { injectFtEditorTheme, createFtThemeSelector, createFtContextMenu, buildStandardEntityMenuItems, mountFtEditorMenuWithPublishLauncher } from '../editor/index.js';
     import { createFtSchemaInspectorPanel, quatToEulerDeg } from '../editor/FtSchemaInspectorPanel.js';
     import { createFtAssetPalettePanel } from '../editor/FtAssetPalettePanel.js';
     import { createEditorPanelWindowManager } from '../editor/EditorPanelWindowManager.js';
@@ -117,6 +117,7 @@
 
     const urlParams = new URLSearchParams(location.search);
     injectFtEditorTheme(document);
+    const v1100ThemeSel = createFtThemeSelector({ doc: document, win: window, container: document.querySelector('#topbar .actions'), compact: true });
     const ftEditorMenu = mountFtEditorMenuWithPublishLauncher({ container: document.body, windowObject: window, currentScenePath: 'examples/v1100-data-driven-gameobject-editor-demo.html' });
     const forceNoCommercial = urlParams.get('mode') === 'no-commercial' || urlParams.get('noCommercial') === '1';
 
@@ -274,11 +275,12 @@
 
     let contextMenu = null;
     const buildGoMenu = (go) => buildStandardEntityMenuItems(
-      go ? { kind: 'mesh', id: go.id, label: go.name, visible: go.activeSelf, position: [...go.transform.localPosition] } : { kind: 'blank' },
+      go ? { kind: 'mesh', id: go.id, label: go.name, visible: go.activeSelf, locked: Boolean(go.editorLocked), position: [...go.transform.localPosition] } : { kind: 'blank' },
       {
         onFocus: () => vp?.camBinder?.focus?.(),
         onSetGizmoMode: (m) => vp?.gizmoBridge?.setMode?.(m),
         onToggleVisible: () => go && bus.execute({ op: FT_TRANSACTION_OPS.SET_ACTIVE, id: go.id, activeSelf: !go.activeSelf }, { source: 'human' }),
+        onToggleLocked: () => go && bus.execute({ op: FT_TRANSACTION_OPS.SET_EDITOR_LOCKED, id: go.id, editorLocked: !go.editorLocked }, { source: 'human' }),
         onDelete: () => go && bus.execute({ op: FT_TRANSACTION_OPS.DESTROY, id: go.id }, { source: 'human' }),
         onCreatePointLight: () => { const r = bus.execute({ op: FT_TRANSACTION_OPS.SPAWN, name: `PointLight_${world.objectCount + 1}`, editorFolderPath: 'Lighting', transform: { position: [0, 2.4, 0] }, components: [{ type: 'FtLightComponent', props: { lightType: 'point', color: '#ff922b', intensity: 14, radius: 18 } }] }, { source: 'human' }); if (r.ok) hierarchy.selectObject(r.result.id); },
         onCreateAudioSource: () => { const r = bus.execute({ op: FT_TRANSACTION_OPS.SPAWN, name: `AudioSource_${world.objectCount + 1}`, editorFolderPath: 'Audio', transform: { position: [0, 1.2, 0] }, components: [{ type: 'FtAudioSource', props: { clipRef: 'sfx_bonfire_loop.ftaud', volume: 0.8, loop: true } }] }, { source: 'human' }); if (r.ok) hierarchy.selectObject(r.result.id); },

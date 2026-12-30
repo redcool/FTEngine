@@ -7,37 +7,37 @@
   <title>FTEngine v1.0.0 · 四轨统一 WebGPU 混合渲染架构实战台（共享 RZ 深度 / 屏幕阴影 / Linear HDR）</title>
   <style>
     * { box-sizing: border-box; }
-    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #070b12; color: #e2e8f0; font-family: system-ui, "Segoe UI", "Microsoft YaHei", sans-serif; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: var(--ft-bg-0, #111214); color: var(--ft-text-1, #DED9CE); font-family: system-ui, "Segoe UI", "Microsoft YaHei", sans-serif; }
     #c { width: 100%; height: 100%; display: block; cursor: grab; }
     #c:active { cursor: grabbing; }
     #hud {
       position: fixed; top: 46px; left: 12px; width: 356px; max-height: calc(100vh - 58px); overflow-y: auto;
-      background: rgba(9, 14, 24, 0.88); backdrop-filter: blur(10px);
-      border: 1px solid rgba(56, 189, 248, 0.38); border-radius: 11px; padding: 12px 13px; font-size: 11.5px;
+      background: var(--ft-surface, rgba(23, 25, 28, 0.94)); backdrop-filter: blur(10px);
+      border: 1px solid var(--ft-border, rgba(222, 217, 206, 0.16)); border-radius: 11px; padding: 12px 13px; font-size: 11.5px;
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55); z-index: 20;
     }
-    h1 { margin: 0 0 6px; font-size: 14px; color: #38bdf8; display: flex; align-items: center; justify-content: space-between; }
-    .tag { font-family: ui-monospace, Consolas, monospace; font-size: 10px; padding: 1px 6px; border-radius: 999px; background: rgba(52, 211, 153, 0.16); border: 1px solid rgba(52, 211, 153, 0.45); color: #34d399; }
-    .sub { color: #94a3b8; font-size: 11px; line-height: 1.45; margin-bottom: 8px; }
+    h1 { margin: 0 0 6px; font-size: 14px; color: var(--ft-accent-hi, #72A6B9); display: flex; align-items: center; justify-content: space-between; }
+    .tag { font-family: ui-monospace, Consolas, monospace; font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--ft-play-bg, rgba(90, 148, 120, 0.18)); border: 1px solid rgba(90, 148, 120, 0.45); color: var(--ft-play-hi, #70AE90); }
+    .sub { color: var(--ft-text-2, #9A968D); font-size: 11px; line-height: 1.45; margin-bottom: 8px; }
     .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-bottom: 8px; }
-    .stat { background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 7px; padding: 5px 7px; }
-    .stat .k { color: #94a3b8; font-size: 10px; }
-    .stat .v { font-family: ui-monospace, Consolas, monospace; font-size: 12px; font-weight: 700; color: #f8fafc; margin-top: 1px; }
-    .stat .v.ok { color: #34d399; }
-    .stat .v.sky { color: #38bdf8; }
-    .stat .v.amber { color: #fbbf24; }
-    .sec { border-top: 1px solid rgba(148, 163, 184, 0.18); padding-top: 7px; margin-top: 7px; }
-    .sec-title { font-size: 11px; font-weight: 700; color: #7dd3fc; margin-bottom: 5px; }
+    .stat { background: var(--ft-bg-2, #1D2024); border: 1px solid var(--ft-border-subtle, rgba(222, 217, 206, 0.1)); border-radius: 7px; padding: 5px 7px; }
+    .stat .k { color: var(--ft-text-2, #9A968D); font-size: 10px; }
+    .stat .v { font-family: ui-monospace, Consolas, monospace; font-size: 12px; font-weight: 700; color: var(--ft-text-1, #DED9CE); margin-top: 1px; }
+    .stat .v.ok { color: var(--ft-play-hi, #70AE90); }
+    .stat .v.sky { color: var(--ft-accent-hi, #72A6B9); }
+    .stat .v.amber { color: var(--ft-gold, #C49B5C); }
+    .sec { border-top: 1px solid var(--ft-border-subtle, rgba(222, 217, 206, 0.1)); padding-top: 7px; margin-top: 7px; }
+    .sec-title { font-size: 11px; font-weight: 700; color: var(--ft-gold, #C49B5C); margin-bottom: 5px; }
     .btn-row { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 5px; }
     button {
-      cursor: pointer; border: 1px solid rgba(148, 163, 184, 0.3); background: rgba(30, 41, 59, 0.85); color: #e2e8f0;
+      cursor: pointer; border: 1px solid var(--ft-border, rgba(222, 217, 206, 0.16)); background: var(--ft-bg-3, #24282D); color: var(--ft-text-1, #DED9CE);
       border-radius: 6px; padding: 4px 8px; font-size: 11px; transition: 0.12s;
     }
-    button:hover { border-color: #38bdf8; background: rgba(14, 165, 233, 0.22); }
-    button.active { border-color: #38bdf8; background: #0284c7; color: #fff; font-weight: 600; }
-    button.danger { border-color: rgba(248, 113, 113, 0.55); background: rgba(185, 28, 28, 0.35); color: #fecaca; }
-    label.chk { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; margin-bottom: 4px; cursor: pointer; font-size: 11px; color: #cbd5e1; }
-    .slider-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; font-size: 11px; color: #cbd5e1; }
+    button:hover { border-color: var(--ft-border-focus, rgba(90, 143, 163, 0.62)); background: var(--ft-bg-4, #2D3238); }
+    button.active { border-color: var(--ft-border-focus, rgba(90, 143, 163, 0.65)); background: var(--ft-accent-bg, rgba(90, 143, 163, 0.28)); color: var(--ft-text-1, #DED9CE); font-weight: 600; }
+    button.danger { border-color: rgba(182, 91, 82, 0.55); background: rgba(182, 91, 82, 0.22); color: #F0C6C1; }
+    label.chk { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; margin-bottom: 4px; cursor: pointer; font-size: 11px; color: var(--ft-text-2, #9A968D); }
+    .slider-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; font-size: 11px; color: var(--ft-text-2, #9A968D); }
     .slider-row input { flex: 1; }
     .legend { display: flex; flex-wrap: wrap; gap: 6px; font-size: 10.5px; margin-top: 4px; }
     .dot { width: 9px; height: 9px; border-radius: 2px; display: inline-block; margin-right: 3px; vertical-align: middle; }
@@ -260,11 +260,15 @@
     import { createWebGpuSimpleBloomPass, createWebGpuSimpleDofPass } from '../foundation/post-process/index.js';
     import { createWebGpuAtmosphericSkyLutSystem, createWebGpuAtmosphereCompositePass, deriveSky1EnvironmentFromMainLight } from '../foundation/atmosphere/index.js';
     import { createFtShowcaseHost, FT_LOOP_MODES, FT_THERMAL_PACING_MODES } from './common/FtShowcaseHost.js';
-    import { injectFtEditorTheme, createFtContextMenu, buildStandardEntityMenuItems, mountFtEditorMenuWithPublishLauncher } from '../editor/index.js';
+    import { injectFtEditorTheme, createFtThemeSelector, createFtContextMenu, buildStandardEntityMenuItems, mountFtEditorMenuWithPublishLauncher } from '../editor/index.js';
     import { createFtGizmoToolbarWidget } from '../editor/FtGizmoToolbarWidget.js';
     import { createFtConfigEditorPanel } from '../editor/FtConfigEditorPanel.js';
 
     injectFtEditorTheme(document);
+    const v1000ThemeMount = document.createElement('div');
+    v1000ThemeMount.style.cssText = 'position:fixed;top:10px;right:12px;z-index:10005;';
+    document.body.appendChild(v1000ThemeMount);
+    const v1000ThemeSel = createFtThemeSelector({ doc: document, win: window, container: v1000ThemeMount, compact: true });
     const canvas = document.getElementById('c');
     const errBox = document.getElementById('err');
     const showErr = (m) => { errBox.style.display = 'flex'; errBox.textContent = m; };

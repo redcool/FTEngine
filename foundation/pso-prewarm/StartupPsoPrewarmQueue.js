@@ -15,7 +15,9 @@ export function createStartupPsoPrewarmQueue({
   device = null,
   maxConcurrency = 4,
   onProgress = null,
+  loadingChannel = null,
 } = {}) {
+  const psoLoadingCb = loadingChannel?.createPsoProgressHandler ? loadingChannel.createPsoProgressHandler() : null;
   const safeConc = Math.max(1, Math.min(16, maxConcurrency | 0));
   const pending = [];
   const cache = new Map();
@@ -59,15 +61,17 @@ export function createStartupPsoPrewarmQueue({
     }
     const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     timingsMs.set(item.key, Number(Math.max(0, t1 - t0).toFixed(2)));
-    if (typeof onProgress === 'function') {
+    if (typeof onProgress === 'function' || typeof psoLoadingCb === 'function') {
       const done = completed + failed;
-      onProgress({
+      const payload = {
         key: item.key,
         completed,
         failed,
         total: totalEnqueued,
         progress: totalEnqueued > 0 ? done / totalEnqueued : 1,
-      });
+      };
+      onProgress?.(payload);
+      psoLoadingCb?.(payload);
     }
   }
 

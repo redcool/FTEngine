@@ -14,6 +14,7 @@ export const FT_TRANSACTION_OPS = Object.freeze({
   DESTROY: 'destroy',
   REPARENT: 'reparent',
   SET_ACTIVE: 'setActive',
+  SET_EDITOR_LOCKED: 'setEditorLocked',
   SET_TAGS: 'setTags',
   ADD_COMPONENT: 'addComponent',
   REMOVE_COMPONENT: 'removeComponent',
@@ -39,6 +40,8 @@ function writeTransformField(tf, field, val) {
   return { ok: false, code: 'INVALID_TRANSFORM_FIELD', message: `未知或长度不足的 Transform 字段 "${field}"`, allowedValues: ['position', 'rotation', 'scale'] };
 }
 
+const checkLocked = (go, cmd) => (go.editorLocked && !cmd.force ? { ok: false, code: 'OBJECT_LOCKED', message: `对象 "${go.id}" 已锁定 (editorLocked=true)，禁止修改或删除` } : null);
+
 /** 执行单条非 batch 原子事务命令，返回结果与精确可逆 undo/redo 闭包。 */
 export function applyPrimitiveTransactionOp(cmd, { world, registry, prefabLibrary }) {
   if (!cmd || typeof cmd !== 'object') return { ok: false, code: 'INVALID_COMMAND', message: '命令必须为对象' };
@@ -62,6 +65,7 @@ export function applyPrimitiveTransactionOp(cmd, { world, registry, prefabLibrar
       tags: normalizeGameplayTags(cmd.tags),
       layer: Number.isInteger(cmd.layer) ? cmd.layer : 0,
       editorFolderPath: cmd.editorFolderPath || '',
+      editorLocked: Boolean(cmd.editorLocked),
       position: tf.position || [0, 0, 0],
       rotation: tf.rotation || [0, 0, 0, 1],
       scale: tf.scale || [1, 1, 1],
@@ -88,6 +92,7 @@ export function applyPrimitiveTransactionOp(cmd, { world, registry, prefabLibrar
   if (op === FT_TRANSACTION_OPS.DESTROY) {
     const go = world.findById(cmd.id);
     if (!go) return { ok: false, code: 'OBJECT_NOT_FOUND', message: `对象 "${cmd.id}" 不存在` };
+    const lk = checkLocked(go, cmd); if (lk) return lk;
     const snapshot = serializeGameObjectSubtree(go, { registry, includeRootParentId: true });
     const affectedIds = snapshot.map((o) => o.id);
     const targetId = go.id;
@@ -104,6 +109,7 @@ export function applyPrimitiveTransactionOp(cmd, { world, registry, prefabLibrar
   if (op === FT_TRANSACTION_OPS.REPARENT) {
     const go = world.findById(cmd.id);
     if (!go) return { ok: false, code: 'OBJECT_NOT_FOUND', message: `对象 "${cmd.id}" 不存在` };
+    const lk = checkLocked(go, cmd); if (lk) return lk;
     const newParent = cmd.newParentId ? world.findById(cmd.newParentId) : null;
     if (cmd.newParentId && !newParent) return { ok: false, code: 'PARENT_NOT_FOUND', message: `父节点 "${cmd.newParentId}" 不存在` };
     const oldParentId = go.transform.parent?.gameObject?.id || null;
@@ -137,17 +143,21 @@ export function applyPrimitiveTransactionOp(cmd, { world, registry, prefabLibrar
   if (op === FT_TRANSACTION_OPS.SET_ACTIVE) {
     const go = world.findById(cmd.id);
     if (!go) return { ok: false, code: 'OBJECT_NOT_FOUND', message: `对象 "${cmd.id}" 不存在` };
-    const prev = go.activeSelf;
-    const next = Boolean(cmd.activeSelf);
+    const prev = go.activeSelf, next = Boolean(cmd.activeSelf);
     go.setActive(next);
     return { ok: true, result: { id: go.id, activeSelf: next }, affectedIds: [go.id], undo: () => world.findById(cmd.id)?.setActive(prev), redo: () => world.findById(cmd.id)?.setActive(next) };
   }
-
+  if (op === FT_TRANSACTION_OPS.SET_EDITOR_LOCKED) {
+    const go = world.findById(cmd.id);
+    if (!go) return { ok: false, code: 'OBJECT_NOT_FOUND', message: `对象 "${cmd.id}" 不存在` };
+    const prev = go.editorLocked, next = Boolean(cmd.editorLocked);
+    go.setEditorLocked(next);
+    return { ok: true, result: { id: go.id, editorLocked: next }, affectedIds: [go.id], undo: () => world.findById(cmd.id)?.setEditorLocked(prev), redo: () => world.findById(cmd.id)?.setEditorLocked(next) };
+  }
   if (op === FT_TRANSACTION_OPS.SET_TAGS) {
     const go = world.findById(cmd.id);
     if (!go) return { ok: false, code: 'OBJECT_NOT_FOUND', message: `对象 "${cmd.id}" 不存在` };
-    const prevTags = go.tags;
-    const nextTags = normalizeGameplayTags(cmd.tags);
+    const prevTags = go.tags, nextTags = normalizeGameplayTags(cmd.tags);
     go.setTags(nextTags);
     return { ok: true, result: { id: go.id, tags: nextTags }, affectedIds: [go.id], undo: () => world.findById(cmd.id)?.setTags(prevTags), redo: () => world.findById(cmd.id)?.setTags(nextTags) };
   }
@@ -217,6 +227,7 @@ export function applyPrimitiveTransactionOp(cmd, { world, registry, prefabLibrar
   if (op === FT_TRANSACTION_OPS.SET_PROPERTY) {
     const go = world.findById(cmd.id);
     if (!go) return { ok: false, code: 'OBJECT_NOT_FOUND', message: `对象 "${cmd.id}" 不存在` };
+    const lk = checkLocked(go, cmd); if (lk) return lk;
     const field = String(cmd.field || '');
     if (isForbiddenPropertyKey(field)) return { ok: false, code: 'FORBIDDEN_KEY', message: `禁止非法字段 "${field}"` };
     if (cmd.componentType === 'Transform') {

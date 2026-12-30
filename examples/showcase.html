@@ -1,77 +1,74 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-ft-theme="song_dunhuang">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
   <link rel="icon" href="data:," />
-  <title>FTEngine v0.12.3.1 · 全景展示与八大功能交互测试台（统一 FT-VM 操控）</title>
+  <title>FTEngine v0.13.0.0 · 全景展示与八大功能交互测试台（宋韵敦煌默认 · 可切换多主题）</title>
   <style>
-    :root { --bg:#080d18; --bg-panel:#0d1424; --bg-card:#121c31; --bg-hover:#1a2742; --border:rgba(148,163,184,0.18); --border-hi:rgba(75,119,245,0.62); --text:#e2e8f0; --muted:#94a3b8; --accent:#4b77f5; --cyan:#38bdf8; --ok:#34d399; }
-    * { box-sizing:border-box; scrollbar-width:thin; scrollbar-color:#2a3754 #0f1219; }
-    ::-webkit-scrollbar { width:10px; height:10px; } ::-webkit-scrollbar-track { background:#0f1219; border-radius:99px; }
-    ::-webkit-scrollbar-thumb { background:#2a3754; border-radius:99px; border:2px solid #0f1219; } ::-webkit-scrollbar-thumb:hover { background:#3e5380; } ::-webkit-scrollbar-thumb:active { background:#4b77f5; }
-    html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:var(--bg); color:var(--text); font-family:"Segoe UI","Microsoft YaHei",system-ui,-apple-system,sans-serif; }
+    * { box-sizing:border-box; }
+    html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:var(--ft-bg-0,#111214); color:var(--ft-text-1,#DED9CE); font-family:"Segoe UI","Microsoft YaHei",system-ui,-apple-system,sans-serif; }
     .app { display:grid; grid-template-columns:304px minmax(0,1fr); width:100vw; height:100vh; transition:grid-template-columns .18s ease; }
     .app.sidebar-collapsed { grid-template-columns:0px minmax(0,1fr); }
     .app.sidebar-collapsed .sidebar { border-right:0; pointer-events:none; opacity:0; }
-    .sidebar { display:flex; flex-direction:column; height:100vh; min-width:0; background:var(--bg-panel); border-right:1px solid var(--border); overflow:hidden; transition:opacity .14s ease; }
-    .brand { padding:12px 14px 10px; border-bottom:1px solid var(--border); background:linear-gradient(135deg,rgba(75,119,245,.14),rgba(15,23,42,.4)); }
+    .sidebar { display:flex; flex-direction:column; height:100vh; min-width:0; background:var(--ft-bg-1,#17191C); border-right:1px solid var(--ft-border,rgba(222,217,206,.13)); overflow:hidden; transition:opacity .14s ease; }
+    .brand { padding:12px 14px 10px; border-bottom:1px solid var(--ft-border,rgba(222,217,206,.13)); background:var(--ft-bg-2,#1D2024); }
     .brand-row { display:flex; align-items:center; justify-content:space-between; gap:8px; }
-    .brand h1 { margin:0; font-size:15px; color:#f8fafc; white-space:nowrap; }
-    .ver-pill { font:700 10.5px ui-monospace,Consolas,monospace; padding:1px 7px; border-radius:999px; color:var(--ok); background:rgba(16,185,129,.14); border:1px solid rgba(16,185,129,.42); }
-    .brand p { margin:4px 0 0; font-size:11px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    .nav-controls { padding:8px 10px; border-bottom:1px solid var(--border); display:flex; flex-direction:column; gap:7px; }
-    .overview-btn { width:100%; text-align:left; cursor:pointer; padding:7px 10px; border-radius:7px; font-size:12px; font-weight:600; color:#f8fafc; background:rgba(75,119,245,.14); border:1px solid rgba(75,119,245,.42); display:flex; align-items:center; justify-content:space-between; }
-    .overview-btn.active { background:rgba(75,119,245,.3); border-color:var(--accent); }
-    .search-box { width:100%; padding:6px 9px; border-radius:6px; font-size:11.8px; background:#090e1a; border:1px solid var(--border); color:var(--text); outline:none; }
-    .search-box:focus { border-color:var(--accent); }
+    .brand h1 { margin:0; font-size:15px; color:var(--ft-text-1,#DED9CE); white-space:nowrap; }
+    .ver-pill { font:700 10.5px ui-monospace,Consolas,monospace; padding:1px 7px; border-radius:999px; color:var(--ft-play-hi,#70AE90); background:var(--ft-play-bg,rgba(90,148,120,.18)); border:1px solid rgba(90,148,120,.45); }
+    .brand p { margin:4px 0 0; font-size:11px; color:var(--ft-text-2,#9A968D); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .nav-controls { padding:8px 10px; border-bottom:1px solid var(--ft-border-subtle,rgba(222,217,206,.08)); display:flex; flex-direction:column; gap:7px; }
+    .overview-btn { width:100%; text-align:left; cursor:pointer; padding:7px 10px; border-radius:7px; font-size:12px; font-weight:600; color:var(--ft-text-1,#DED9CE); background:var(--ft-accent-bg,rgba(90,143,163,.18)); border:1px solid var(--ft-border-focus,rgba(90,143,163,.55)); display:flex; align-items:center; justify-content:space-between; }
+    .overview-btn.active { background:var(--ft-accent-bg,rgba(90,143,163,.26)); border-color:var(--ft-accent-hi,#72A6B9); }
+    .search-box { width:100%; padding:6px 9px; border-radius:6px; font-size:11.8px; background:var(--ft-bg-0,#111214); border:1px solid var(--ft-border,rgba(222,217,206,.13)); color:var(--ft-text-1,#DED9CE); outline:none; }
+    .search-box:focus { border-color:var(--ft-accent,#5A8FA3); }
     .nav-tree { flex:1; overflow-y:auto; padding:7px 8px 14px; }
     .domain-group { margin-bottom:8px; }
-    .domain-hdr { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:5px 8px; border-radius:6px; cursor:pointer; user-select:none; font-size:11.3px; font-weight:700; color:#cbd5e1; background:rgba(24,34,54,.65); }
-    .domain-hdr:hover { background:rgba(34,48,76,.85); }
-    .domain-idx { font:10.5px ui-monospace,Consolas,monospace; padding:1px 5px; border-radius:4px; background:rgba(11,17,30,.85); margin-right:6px; }
+    .domain-hdr { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:5px 8px; border-radius:6px; cursor:pointer; user-select:none; font-size:11.3px; font-weight:700; color:var(--ft-text-1,#DED9CE); background:var(--ft-bg-2,#1D2024); }
+    .domain-hdr:hover { background:var(--ft-bg-3,#24282D); }
+    .domain-idx { font:10.5px ui-monospace,Consolas,monospace; padding:1px 5px; border-radius:4px; background:var(--ft-bg-0,#111214); margin-right:6px; }
     .domain-items { margin-top:3px; display:flex; flex-direction:column; gap:2px; padding-left:3px; }
     .domain-group.collapsed .domain-items { display:none; }
-    .feat-btn { width:100%; text-align:left; cursor:pointer; padding:6px 8px; border-radius:6px; background:transparent; border:1px solid transparent; color:var(--text); display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:11.8px; }
-    .feat-btn:hover { background:var(--bg-hover); border-color:rgba(148,163,184,.2); }
-    .feat-btn.active { background:rgba(75,119,245,.24); border-color:var(--border-hi); color:#fff; }
+    .feat-btn { width:100%; text-align:left; cursor:pointer; padding:6px 8px; border-radius:6px; background:transparent; border:1px solid transparent; color:var(--ft-text-1,#DED9CE); display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:11.8px; }
+    .feat-btn:hover { background:var(--ft-bg-3,#24282D); border-color:var(--ft-border-subtle,rgba(222,217,206,.08)); }
+    .feat-btn.active { background:var(--ft-accent-bg,rgba(90,143,163,.22)); border-color:var(--ft-border-focus,rgba(90,143,163,.62)); }
     .feat-title { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    .feat-badge { font:9.8px ui-monospace,Consolas,monospace; white-space:nowrap; padding:1px 6px; border-radius:999px; background:rgba(11,17,30,.88); border:1px solid rgba(148,163,184,.24); color:#93c5fd; }
-    .sidebar-foot { padding:8px 12px; border-top:1px solid var(--border); background:#090e19; display:flex; align-items:center; justify-content:space-between; font-size:11px; color:var(--muted); white-space:nowrap; }
-    .sidebar-foot a { color:var(--cyan); text-decoration:none; font-weight:600; } .sidebar-foot a:hover { text-decoration:underline; }
-    .main { display:flex; flex-direction:column; height:100vh; min-width:0; overflow:hidden; background:var(--bg); position:relative; }
-    .ft-slim-topbar { height:40px; min-height:40px; max-height:40px; flex-shrink:0; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:0 12px; background:#0c1322; border-bottom:1px solid var(--border); font-size:12px; user-select:none; }
+    .feat-badge { font:9.8px ui-monospace,Consolas,monospace; white-space:nowrap; padding:1px 6px; border-radius:999px; background:var(--ft-bg-0,#111214); border:1px solid var(--ft-border,rgba(222,217,206,.13)); color:var(--ft-accent-hi,#72A6B9); }
+    .sidebar-foot { padding:8px 12px; border-top:1px solid var(--ft-border,rgba(222,217,206,.13)); background:var(--ft-bg-0,#111214); display:flex; align-items:center; justify-content:space-between; font-size:11px; color:var(--ft-text-2,#9A968D); white-space:nowrap; }
+    .sidebar-foot a { color:var(--ft-accent-hi,#72A6B9); text-decoration:none; font-weight:600; } .sidebar-foot a:hover { text-decoration:underline; }
+    .main { display:flex; flex-direction:column; height:100vh; min-width:0; overflow:hidden; background:var(--ft-bg-0,#111214); position:relative; }
+    .ft-slim-topbar { height:40px; min-height:40px; max-height:40px; flex-shrink:0; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:0 12px; background:var(--ft-bg-1,#17191C); border-bottom:1px solid var(--ft-border,rgba(222,217,206,.13)); font-size:12px; user-select:none; }
     .ft-slim-left { display:flex; align-items:center; gap:8px; min-width:0; flex:1; }
-    .ft-sidebar-toggle-btn { height:26px; padding:0 9px; border-radius:6px; cursor:pointer; flex-shrink:0; border:1px solid rgba(75,119,245,.45); background:rgba(75,119,245,.16); color:#dbeafe; font-size:11.2px; font-weight:600; white-space:nowrap; }
-    .ft-sidebar-toggle-btn:hover { background:rgba(75,119,245,.32); color:#fff; }
-    .ft-slim-domain-pill { padding:2px 7px; border-radius:999px; flex-shrink:0; font:600 10.5px/1.3 ui-monospace,Consolas,monospace; background:rgba(56,189,248,.14); border:1px solid rgba(56,189,248,.38); color:#7dd3fc; }
-    .ft-slim-title { font-weight:600; font-size:12.4px; color:#f8fafc; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+    .ft-sidebar-toggle-btn { height:26px; padding:0 9px; border-radius:6px; cursor:pointer; flex-shrink:0; border:1px solid var(--ft-border-focus,rgba(90,143,163,.55)); background:var(--ft-accent-bg,rgba(90,143,163,.18)); color:var(--ft-text-1,#DED9CE); font-size:11.2px; font-weight:600; white-space:nowrap; }
+    .ft-sidebar-toggle-btn:hover { background:var(--ft-bg-4,#2D3238); }
+    .ft-slim-domain-pill { padding:2px 7px; border-radius:999px; flex-shrink:0; font:600 10.5px/1.3 ui-monospace,Consolas,monospace; background:var(--ft-accent-bg,rgba(90,143,163,.18)); border:1px solid var(--ft-border-focus,rgba(90,143,163,.5)); color:var(--ft-accent-hi,#72A6B9); }
+    .ft-slim-title { font-weight:600; font-size:12.4px; color:var(--ft-text-1,#DED9CE); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
     .ft-slim-right { display:flex; align-items:center; gap:7px; flex-shrink:0; }
-    .ft-slim-hw-pill { height:24px; display:inline-flex; align-items:center; padding:0 9px; border-radius:999px; font:600 10.8px/1 ui-monospace,Consolas,monospace; background:#09101d; border:1px solid rgba(52,211,153,.38); color:var(--ok); white-space:nowrap; cursor:help; }
-    .ft-slim-reload-btn { height:26px; align-items:center; padding:0 9px; border-radius:6px; cursor:pointer; border:1px solid var(--border); background:#131d32; color:#e2e8f0; font-size:11.2px; font-weight:600; }
-    .ft-slim-reload-btn:hover { border-color:var(--cyan); color:#fff; }
+    .ft-slim-hw-pill { height:24px; display:inline-flex; align-items:center; padding:0 9px; border-radius:999px; font:600 10.8px/1 ui-monospace,Consolas,monospace; font-variant-numeric:tabular-nums; background:var(--ft-play-bg,rgba(90,148,120,.16)); border:1px solid rgba(90,148,120,.45); color:var(--ft-play-hi,#70AE90); white-space:nowrap; cursor:help; }
+    .ft-slim-reload-btn { height:26px; align-items:center; padding:0 9px; border-radius:6px; cursor:pointer; border:1px solid var(--ft-border,rgba(222,217,206,.13)); background:var(--ft-bg-3,#24282D); color:var(--ft-text-1,#DED9CE); font-size:11.2px; font-weight:600; }
+    .ft-slim-reload-btn:hover { border-color:var(--ft-accent-hi,#72A6B9); }
     .overview-pane { flex:1; overflow-y:auto; padding:20px 24px 44px; } .overview-pane.hidden { display:none; }
-    .hero { padding:20px 22px; border-radius:12px; margin-bottom:18px; background:radial-gradient(circle at 88% 18%,rgba(75,119,245,.18),transparent 45%),linear-gradient(135deg,#111b30,#0b1221); border:1px solid rgba(75,119,245,.36); }
-    .hero h2 { margin:0 0 8px; font-size:20px; color:#f8fafc; } .hero p { margin:0 0 13px; font-size:13px; line-height:1.6; color:#cbd5e1; max-width:920px; }
+    .hero { padding:20px 22px; border-radius:12px; margin-bottom:18px; background:var(--ft-bg-1,#17191C); border:1px solid var(--ft-border-focus,rgba(90,143,163,.42)); }
+    .hero h2 { margin:0 0 8px; font-size:20px; color:var(--ft-text-1,#DED9CE); } .hero p { margin:0 0 13px; font-size:13px; line-height:1.6; color:var(--ft-text-2,#9A968D); max-width:920px; }
     .hero-actions { display:flex; flex-wrap:wrap; gap:7px; }
     .btn-primary, .btn-ghost { cursor:pointer; border-radius:7px; padding:6px 13px; font-size:12px; font-weight:600; }
-    .btn-primary { background:#2563eb; border:1px solid #4b77f5; color:#fff; } .btn-primary:hover { background:#1d4ed8; }
-    .btn-ghost { background:rgba(15,23,42,.85); border:1px solid var(--border); color:#e2e8f0; } .btn-ghost:hover { border-color:var(--cyan); color:#fff; }
+    .btn-primary { background:var(--ft-accent-bg,rgba(90,143,163,.24)); border:1px solid var(--ft-border-focus,rgba(90,143,163,.62)); color:var(--ft-text-1,#DED9CE); } .btn-primary:hover { background:var(--ft-bg-4,#2D3238); }
+    .btn-ghost { background:var(--ft-bg-2,#1D2024); border:1px solid var(--ft-border,rgba(222,217,206,.13)); color:var(--ft-text-1,#DED9CE); } .btn-ghost:hover { border-color:var(--ft-accent-hi,#72A6B9); }
     .stats-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:11px; margin-bottom:18px; }
-    .stat-card { padding:12px 14px; border-radius:9px; background:var(--bg-card); border:1px solid var(--border); }
-    .stat-card .k { font-size:11px; color:var(--muted); } .stat-card .v { font:700 17px ui-monospace,Consolas,monospace; color:#f8fafc; margin:3px 0; } .stat-card .s { font-size:11px; color:#93c5fd; }
-    .arch-strip { display:grid; grid-template-columns:1fr auto 1fr auto 1fr; align-items:center; gap:10px; padding:13px 16px; border-radius:9px; background:var(--bg-panel); border:1px solid var(--border); margin-bottom:18px; }
-    .arch-box { padding:9px 11px; border-radius:7px; background:#0a111f; border:1px solid var(--border); }
-    .arch-box b { display:block; font-size:12px; color:var(--cyan); margin-bottom:3px; } .arch-box span { font-size:11.2px; color:var(--muted); line-height:1.45; } .arch-arrow { font-size:15px; color:var(--cyan); font-weight:700; }
-    .section-title { margin:0 0 10px; font-size:14px; color:#f8fafc; display:flex; align-items:center; justify-content:space-between; }
+    .stat-card { padding:12px 14px; border-radius:9px; background:var(--ft-bg-2,#1D2024); border:1px solid var(--ft-border,rgba(222,217,206,.13)); }
+    .stat-card .k { font-size:11px; color:var(--ft-text-2,#9A968D); } .stat-card .v { font:700 17px ui-monospace,Consolas,monospace; color:var(--ft-text-1,#DED9CE); margin:3px 0; } .stat-card .s { font-size:11px; color:var(--ft-accent-hi,#72A6B9); }
+    .arch-strip { display:grid; grid-template-columns:1fr auto 1fr auto 1fr; align-items:center; gap:10px; padding:13px 16px; border-radius:9px; background:var(--ft-bg-1,#17191C); border:1px solid var(--ft-border,rgba(222,217,206,.13)); margin-bottom:18px; }
+    .arch-box { padding:9px 11px; border-radius:7px; background:var(--ft-bg-0,#111214); border:1px solid var(--ft-border-subtle,rgba(222,217,206,.08)); }
+    .arch-box b { display:block; font-size:12px; color:var(--ft-accent-hi,#72A6B9); margin-bottom:3px; } .arch-box span { font-size:11.2px; color:var(--ft-text-2,#9A968D); line-height:1.45; } .arch-arrow { font-size:15px; color:var(--ft-gold,#C49B5C); font-weight:700; }
+    .section-title { margin:0 0 10px; font-size:14px; color:var(--ft-text-1,#DED9CE); display:flex; align-items:center; justify-content:space-between; }
     .domains-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(305px,1fr)); gap:11px; }
-    .dom-card { padding:13px 14px; border-radius:9px; background:var(--bg-card); border:1px solid var(--border); display:flex; flex-direction:column; gap:7px; }
-    .dom-card-hdr { display:flex; align-items:center; justify-content:space-between; gap:8px; } .dom-card-hdr h3 { margin:0; font-size:13.5px; color:#f8fafc; }
-    .dom-card p { margin:0; font-size:11.8px; color:var(--muted); line-height:1.45; } .dom-links { display:flex; flex-wrap:wrap; gap:5px; margin-top:2px; }
-    .dom-chip-btn { cursor:pointer; border-radius:6px; padding:3.5px 8px; font-size:11px; background:#0b1323; border:1px solid rgba(75,119,245,.34); color:#e2e8f0; }
-    .dom-chip-btn:hover { background:rgba(75,119,245,.25); border-color:var(--accent); color:#fff; }
+    .dom-card { padding:13px 14px; border-radius:9px; background:var(--ft-bg-2,#1D2024); border:1px solid var(--ft-border,rgba(222,217,206,.13)); display:flex; flex-direction:column; gap:7px; }
+    .dom-card-hdr { display:flex; align-items:center; justify-content:space-between; gap:8px; } .dom-card-hdr h3 { margin:0; font-size:13.5px; color:var(--ft-text-1,#DED9CE); }
+    .dom-card p { margin:0; font-size:11.8px; color:var(--ft-text-2,#9A968D); line-height:1.45; } .dom-links { display:flex; flex-wrap:wrap; gap:5px; margin-top:2px; }
+    .dom-chip-btn { cursor:pointer; border-radius:6px; padding:3.5px 8px; font-size:11px; background:var(--ft-bg-0,#111214); border:1px solid var(--ft-border,rgba(222,217,206,.13)); color:var(--ft-text-1,#DED9CE); }
+    .dom-chip-btn:hover { background:var(--ft-accent-bg,rgba(90,143,163,.22)); border-color:var(--ft-border-focus,rgba(90,143,163,.62)); }
     .stage-pane { flex:1; display:none; flex-direction:column; min-height:0; overflow:hidden; } .stage-pane.visible { display:flex; }
-    .viewport-wrap { flex:1; min-height:0; position:relative; background:#050911; } iframe#demo-frame { width:100%; height:100%; border:0; display:block; background:#080d18; }
+    .viewport-wrap { flex:1; min-height:0; position:relative; background:var(--ft-bg-0,#111214); } iframe#demo-frame { width:100%; height:100%; border:0; display:block; background:var(--ft-bg-0,#111214); }
   </style>
 </head>
 <body>
@@ -80,14 +77,14 @@
       <div class="brand">
         <div class="brand-row">
           <h1>FTEngine 全景展示台</h1>
-          <span class="ver-pill">v0.12.3.1</span>
+          <span class="ver-pill">v0.13.0.0</span>
         </div>
         <p id="brand-count">8 大功能域 · 36 个精选独立实机调参模块</p>
       </div>
       <div class="nav-controls">
         <button id="btn-overview" class="overview-btn active" type="button">
-          <span>✦ 1 分钟引擎全景总览</span>
-          <span style="font-size:10.5px;color:#93c5fd;">Overview</span>
+          <span>1 分钟引擎全景总览</span>
+          <span style="font-size:10.5px;color:var(--ft-accent-hi,#72A6B9);">Overview</span>
         </button>
         <input id="search-input" class="search-box" type="search" placeholder="筛选功能：VM / Sky1 / SphereFog / PBR / CSM / MCP..." />
       </div>
@@ -103,18 +100,18 @@
         <div class="hero">
           <h2>FTEngine — 面向多平台 Web 轻 3A 游戏的组件化引擎</h2>
           <p>
-            以 Unity 组件化思维与 UE 工具链体验为标杆，构建在 <b>Three.js → FTCommonTools → FTEngine</b> 三层零拷贝架构之上：
-            底层兼容 <b>WebGL2（SteamDeck/移动端保底）+ WebGPU（桌面高配增强）</b>，内置 <b>6 变体确定性零宏 FT_PBR</b>、主光联动 Sky1 云天与双轨雾效、GPU 骨骼纹理蒙皮、老头环级防晕摄影机、以及发包严格 <b>0 B 剥离</b> 的 FTEditor 与远程真机 Debugger。
+            以 Unity 6 组件化思维与 UE5 工具链体验为标杆，默认采用宋韵敦煌「玄墨天青」中低饱和护眼暗色并支持顶栏下拉切换多套样式：
+            底层兼容 <b>WebGL2 + WebGPU</b>，内置 <b>6 变体确定性零宏 FT_PBR</b>、主光联动 Sky1 云天与双轨雾效、GPU 骨骼纹理蒙皮、老头环级防晕摄影机，以及发包严格 <b>0 B 剥离</b> 的 FTEditor 与远程真机 Debugger。
           </p>
           <div class="hero-actions">
-            <button class="btn-primary" data-jump="unified-4track-webgpu-hybrid">🚀 v1.0.0 四轨统一 WebGPU 混合单靶实战台</button>
-            <button class="btn-primary" data-jump="real-nanite-scans-lucy-valley">🌋 FT-VM 真扫描烤机（大峡谷 / 主光Sky1 / 全对象大纲）</button>
-            <button class="btn-primary" data-jump="ftwater2-dual-track">🌊 v1.1.2 FTWater 2.0 双轨水体（FFT + 烘焙零发热）</button>
-            <button class="btn-primary" data-jump="gom-data-driven-editor">🧬 v1.1.0 数据驱动对象模型 &amp; 3D Gizmo 事务闭环</button>
-            <button class="btn-primary" data-jump="build-deploy-and-remote-debugger">🛠️ v1.1.4 5平台打包发布 &amp; 远程真机 Debugger</button>
-            <button class="btn-ghost" data-jump="ft-instance-all-in-one">🌿 FT-Instance 全能台</button>
-            <button class="btn-ghost" data-jump="ft-staticbatch-singleobject">🧱 StaticBatch &amp; SingleObject</button>
-            <button class="btn-ghost" data-jump="ftpbr-pbr1-full">🎨 FT_PBR 全能质感</button>
+            <button class="btn-primary" data-jump="unified-4track-webgpu-hybrid">v1.0.0 四轨统一 WebGPU 混合单靶实战台</button>
+            <button class="btn-primary" data-jump="real-nanite-scans-lucy-valley">FT-VM 真扫描烤机（大峡谷 / 主光 Sky1 / 全对象大纲）</button>
+            <button class="btn-primary" data-jump="ftwater2-dual-track">v1.1.2 FTWater 2.0 双轨水体（FFT + 烘焙零发热）</button>
+            <button class="btn-primary" data-jump="gom-data-driven-editor">v1.1.0 数据驱动对象模型 &amp; 3D Gizmo 事务闭环</button>
+            <button class="btn-primary" data-jump="build-deploy-remote-debugger">v1.1.4 5 平台打包发布 &amp; 远程真机 Debugger</button>
+            <button class="btn-ghost" data-jump="ft-instance-all-in-one">FT-Instance 全能台</button>
+            <button class="btn-ghost" data-jump="ft-staticbatch-singleobject">StaticBatch &amp; SingleObject</button>
+            <button class="btn-ghost" data-jump="ftpbr-pbr1-full">FT_PBR 全能质感</button>
           </div>
         </div>
 
@@ -122,8 +119,8 @@
 
         <div class="arch-strip">
           <div class="arch-box">
-            <b>L0 · FTEngine/foundation/*（16 零依赖核）</b>
-            <span>VirtualMesh(8叉BVH/PCSS/VisBuf)、Sky1/SphereFog、FT-Instance/StaticBatch、GPU Hi-Z 与 ECS SoA</span>
+            <b>L0 · FTEngine/foundation/*（零依赖核）</b>
+            <span>VirtualMesh(8叉BVH/PCSS/VisBuf)、Sky1/SphereFog、FT-Instance/StaticBatch、LoadingFlow 与 ECS SoA</span>
           </div>
           <div class="arch-arrow">→</div>
           <div class="arch-box">
@@ -133,13 +130,13 @@
           <div class="arch-arrow">→</div>
           <div class="arch-box">
             <b>L3~L4 · 大世界、编辑态(0 B) 与跨端调试</b>
-            <span>FTEditor 全对象大纲/Inspector + 全局右键菜单 + Build Profiles + 远程 Debugger（发包严格 0 B 剥离）</span>
+            <span>FTEditor 3.0 多主题工作台 + 全局右键菜单 + Build Profiles + 远程 Debugger（发包严格 0 B 剥离）</span>
           </div>
         </div>
 
         <div class="section-title">
-          <span>八大核心能力域（点击任意模块进入实机视口，顶栏最左按钮一键折叠目录近全屏）</span>
-          <span id="section-count" style="font-size:11.5px;color:#94a3b8;">共 8 域</span>
+          <span>八大核心能力域（点击任意模块进入实机视口，顶栏最左一键折叠目录，右侧下拉切换主题）</span>
+          <span id="section-count" style="font-size:11.5px;color:var(--ft-text-2,#9A968D);">共 8 域</span>
         </div>
         <div id="domains-grid" class="domains-grid"></div>
       </section>
@@ -154,12 +151,18 @@
 
   <script type="module">
     import { SHOWCASE_DOMAINS, SHOWCASE_ENGINE_STATS, flattenShowcaseFeatures } from './showcase-catalog.js';
-    import { injectFtEditorTheme, installGlobalContextMenuBlocker } from '../editor/index.js';
+    import { injectFtUiTokens, bindFtUiThemeSync, getActiveFtUiTheme, FT_UI_THEME_MSG_TYPE } from '../editor/ui-core/FtUiTokens.js';
     import { createFtShowcaseStageChrome } from './common/FtShowcaseStageChrome.js';
     import { createFtShowcaseHelpModal } from './common/FtShowcaseHelpModal.js';
 
-    injectFtEditorTheme(document);
-    installGlobalContextMenuBlocker({ windowObj: window, docObj: document });
+    injectFtUiTokens(document);
+    bindFtUiThemeSync({ doc: document, win: window });
+    window.addEventListener('contextmenu', (ev) => {
+      const t = ev?.target;
+      const tag = String(t?.tagName || '').toUpperCase();
+      if (t?.isContentEditable || tag === 'TEXTAREA' || (tag === 'INPUT' && !['button', 'checkbox', 'range'].includes(String(t.type || 'text').toLowerCase()))) return;
+      ev.preventDefault?.();
+    });
 
     const allFeatures = flattenShowcaseFeatures();
     const featureById = new Map(allFeatures.map((f) => [f.id, f]));
@@ -182,12 +185,19 @@
     const btnOverview = document.getElementById('btn-overview');
     const navTree = document.getElementById('nav-tree');
 
+    const syncThemeToFrame = () => {
+      try { demoFrame.contentWindow?.postMessage?.({ type: FT_UI_THEME_MSG_TYPE, themeId: getActiveFtUiTheme(window, document).id }, '*'); }
+      catch (err) { console.debug?.('[Showcase] frame theme sync:', err?.message || err); }
+    };
+    demoFrame.addEventListener('load', syncThemeToFrame);
+
     const stageChrome = createFtShowcaseStageChrome({
       doc: document,
       windowObj: window,
       appRoot: document.getElementById('showcase-app'),
       mountTarget: document.getElementById('main-area'),
       onReload: (feat) => { if (feat) demoFrame.src = feat.href; },
+      onThemeChange: syncThemeToFrame,
     });
 
     const overviewHelp = createFtShowcaseHelpModal({
@@ -197,9 +207,9 @@
       helpInfo: {
         title: 'FTEngine 全景展示与八大功能交互测试台',
         badge: 'Showcase · 统一托管底座 FtShowcaseHost',
-        summary: '左侧目录收纳 8 大核心能力域共 36 个独立实机模块。点击顶栏最左侧「◧ 收起列表」即可一键折叠目录获得原地近全屏视野，彻底消除顶栏遮挡。',
-        metrics: ['40px 纤细单行顶栏', '◧ 左侧栏一键折叠', '全站右下角纯粹帮助弹窗'],
-        paramsHint: '进入任意子模块后，可使用右下角「？帮助」随时查阅该模块的调参说明与快捷键；在编辑场景右键短按可唤出上下文操作菜单。',
+        summary: '左侧目录收纳 8 大核心能力域共 36 个独立实机模块。顶栏最左一键折叠目录，右侧下拉选单可随时切换「玄墨天青·宋韵敦煌 / 极夜蓝 / 青岚素墨」并跨子页面同步。',
+        metrics: ['40px 纤细单行顶栏', '3 套可切换护眼暗色主题', '右下角纯粹帮助弹窗'],
+        paramsHint: '进入任意子模块后，可使用右下角「？帮助」查阅该模块的调参说明与快捷键；在编辑场景右键短按可唤出上下文操作菜单。',
       },
     });
 
@@ -222,7 +232,6 @@
     }
     requestAnimationFrame(tickPresentedFps);
 
-    // 渲染总览指标卡与 8 大能力域卡片（0 innerHTML）
     const statsGrid = document.getElementById('stats-grid');
     for (const s of SHOWCASE_ENGINE_STATS) {
       const card = mk('div', 'stat-card');
@@ -243,9 +252,7 @@
       const links = mk('div', 'dom-links');
       for (const f of dom.features) {
         const b = mk('button', 'dom-chip-btn', `${f.title.split('（')[0].split('+')[0].trim()} · ${f.badge}`);
-        b.type = 'button';
-        b.dataset.jump = f.id;
-        links.appendChild(b);
+        b.type = 'button'; b.dataset.jump = f.id; links.appendChild(b);
       }
       card.append(hdr, mk('p', '', dom.tagline), links);
       domainsGrid.appendChild(card);
@@ -264,34 +271,26 @@
         idx.style.color = dom.accent;
         left.append(idx, mk('span', '', dom.name));
         const cnt = mk('span', '', String(matched.length));
-        cnt.style.cssText = 'color:#64748b;font-size:10px;';
+        cnt.style.cssText = 'color:var(--ft-text-3,#6D6A63);font-size:10px;';
         hdr.append(left, cnt);
         hdr.addEventListener('click', () => grp.classList.toggle('collapsed'));
         grp.appendChild(hdr);
-
         const list = mk('div', 'domain-items');
         for (const f of matched) {
           const btn = mk('button', `feat-btn${activeFeatureId === f.id ? ' active' : ''}`);
-          btn.type = 'button';
-          btn.dataset.featId = f.id;
-          btn.title = `${f.title}\n${f.summary}`;
+          btn.type = 'button'; btn.dataset.featId = f.id; btn.title = `${f.title}\n${f.summary}`;
           btn.append(mk('span', 'feat-title', f.title), mk('span', 'feat-badge', f.badge));
           btn.addEventListener('click', () => selectFeature(f.id));
           list.appendChild(btn);
         }
-        grp.appendChild(list);
-        navTree.appendChild(grp);
+        grp.appendChild(list); navTree.appendChild(grp);
       }
     }
 
     function showOverview() {
       activeFeatureId = null; lastDemoFpsTs = 0;
-      btnOverview.classList.add('active');
-      overviewPane.classList.remove('hidden');
-      stagePane.classList.remove('visible');
-      demoFrame.removeAttribute('src');
-      stageChrome.setActiveFeature(null);
-      overviewHelp.getButtonElement().style.display = '';
+      btnOverview.classList.add('active'); overviewPane.classList.remove('hidden'); stagePane.classList.remove('visible');
+      demoFrame.removeAttribute('src'); stageChrome.setActiveFeature(null); overviewHelp.getButtonElement().style.display = '';
       for (const b of navTree.querySelectorAll('.feat-btn')) b.classList.remove('active');
       if (history.replaceState) history.replaceState(null, '', window.location.pathname);
     }
@@ -300,13 +299,9 @@
       const feat = featureById.get(id);
       if (!feat) { showOverview(); return; }
       activeFeatureId = feat.id; lastDemoFpsTs = 0;
-      btnOverview.classList.remove('active');
-      overviewPane.classList.add('hidden');
-      stagePane.classList.add('visible');
-      overviewHelp.close();
-      overviewHelp.getButtonElement().style.display = 'none';
-      stageChrome.setActiveFeature(feat);
-      demoFrame.src = feat.href;
+      btnOverview.classList.remove('active'); overviewPane.classList.add('hidden'); stagePane.classList.add('visible');
+      overviewHelp.close(); overviewHelp.getButtonElement().style.display = 'none';
+      stageChrome.setActiveFeature(feat); demoFrame.src = feat.href;
       for (const b of navTree.querySelectorAll('.feat-btn')) b.classList.toggle('active', b.dataset.featId === feat.id);
       if (history.replaceState) history.replaceState(null, '', `${window.location.pathname}?feature=${encodeURIComponent(feat.id)}`);
     }
@@ -323,17 +318,10 @@
     if (initFeature && featureById.has(initFeature)) selectFeature(initFeature);
 
     window.__ftShowcase = {
-      version: '0.12.3.1',
-      domainCount: SHOWCASE_DOMAINS.length,
-      featureCount: allFeatures.length,
-      selectFeature,
-      showOverview,
-      setSidebarCollapsed: stageChrome.setSidebarCollapsed,
-      toggleSidebar: stageChrome.toggleSidebar,
-      isSidebarCollapsed: stageChrome.isSidebarCollapsed,
-      getActiveFeatureId: () => activeFeatureId,
-      stageChrome,
-      overviewHelp,
+      version: '0.13.0.0', domainCount: SHOWCASE_DOMAINS.length, featureCount: allFeatures.length,
+      selectFeature, showOverview, setSidebarCollapsed: stageChrome.setSidebarCollapsed,
+      toggleSidebar: stageChrome.toggleSidebar, isSidebarCollapsed: stageChrome.isSidebarCollapsed,
+      getActiveFeatureId: () => activeFeatureId, stageChrome, overviewHelp,
     };
   </script>
 </body>

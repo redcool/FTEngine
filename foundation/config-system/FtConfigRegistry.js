@@ -1,7 +1,7 @@
-// FtConfigRegistry.js — FTEngine 全 JSON 数据驱动配置中枢（L0 foundation/config-system · <=350L）。
+// FtConfigRegistry.js — FTEngine 全 JSON 数据驱动配置中枢（L0 foundation/config-system · <=360L）。
 // 零 Three.js / 零 DOM 依赖、浏览器与 Node 双端直读 FTEngine/foundation/config-system/defaults/*.json 唯一真源：
-//   - 完整支持「项目独立整套小 JSON + 引擎新增字段缺省兜底 + 越界数值/非法类型自动钳回并告警日志」；
-//   - 原生面向 FTEditor 可视化调参：getSchemaEntries() 自动产出滑块/下拉框/中文提示元数据，setParam()/resetDomain() 热修改立即生效，exportDomainJson() 一键保存写回 JSON！
+//   - 完整支持「项目独立整套小 JSON + 引擎新增字段缺省兜底 + 越界数值/非法类型自动钳回并告警日志 + 跨多域原子预设补丁 applyPresetPatch」；
+//   - 原生面向 FTEditor 可视化调参：getSchemaEntries() 自动产出滑块/下拉框/中文提示元数据，setParam()/resetDomain()/applyPresetPatch() 热修改立即生效！
 
 import qualityDefaults from './defaults/quality.json' with { type: 'json' };
 import virtualMeshDefaults from './defaults/virtual-mesh.json' with { type: 'json' };
@@ -9,6 +9,9 @@ import lightingGiDefaults from './defaults/lighting-gi.json' with { type: 'json'
 import atmospherePostDefaults from './defaults/atmosphere-post.json' with { type: 'json' };
 import reflectionsDefaults from './defaults/reflections.json' with { type: 'json' };
 import decalsDefaults from './defaults/decals.json' with { type: 'json' };
+import { FT_LOOKDEV_PRESET_SCHEMA, executePresetPatchTransaction } from './FtConfigPresetPatcher.js';
+
+export { FT_LOOKDEV_PRESET_SCHEMA };
 
 /** 引擎配置前后端统一默认相对路径（同时对齐 loadProjectConfigsFromHttp 与 FtConfigEditorPanel.saveBasePath）。 */
 export const DEFAULT_ENGINE_CONFIG_BASE_PATH = 'content/data/worlds/engine-config';
@@ -229,9 +232,18 @@ export function createFtConfigRegistry({
     rebuildDomain(d, projectConfigs?.[d] || null);
   }
 
-  function notify(domain, changedPath) {
-    const snap = frozenValues[domain];
-    for (const fn of listeners) fn({ domain, values: snap, changedPath });
+  function notify(domain, changedPath, extra = null) {
+    const snap = domain === '*' ? { ...frozenValues } : frozenValues[domain];
+    const payload = extra ? { domain, values: snap, changedPath, ...extra } : { domain, values: snap, changedPath };
+    for (const fn of listeners) fn(payload);
+  }
+
+  /** 原子批量校验并应用跨多域 Preset 补丁（防原型污染/防半写回滚），仅合并触发 1 次 onChange 通知。 */
+  function applyPresetPatch(presetSchema, { strict = true } = {}) {
+    return executePresetPatchTransaction(presetSchema, {
+      schemas, mutableValues, frozenValues, schemaEntries,
+      findDescriptorAndTarget, clampAndValidateParam, deepFreeze, emitLog, notify, strict,
+    });
   }
 
   /** 应用整套项目 JSON 配置（覆盖对应域，缺省新键自动回落引擎默认并日志提示，越界值自动钳回告警）。 */
@@ -317,22 +329,12 @@ export function createFtConfigRegistry({
     domains: Object.freeze([...domainNames]),
     getDomain: (domain) => frozenValues[domain],
     getAllValues: () => ({ ...frozenValues }),
-    getParam,
-    setParam,
-    resetDomain,
+    getParam, setParam, resetDomain, applyPresetPatch,
     getSchemaEntries: (domain) => (domain ? (schemaEntries[domain] || []) : domainNames.flatMap((d) => schemaEntries[d])),
-    applyProjectConfigs,
-    loadProjectConfigsFromHttp,
-    exportDomainObject,
-    exportDomainJson,
-    exportAllDomainsJson,
-    getAuditLogs: () => [...auditLogs],
-    clearAuditLogs: () => { auditLogs.length = 0; },
+    applyProjectConfigs, loadProjectConfigsFromHttp, exportDomainObject, exportDomainJson, exportAllDomainsJson,
+    getAuditLogs: () => [...auditLogs], clearAuditLogs: () => { auditLogs.length = 0; },
     get listenerCount() { return listeners.size; },
-    onChange(cb) {
-      if (typeof cb === 'function') listeners.add(cb);
-      return () => listeners.delete(cb);
-    },
+    onChange(cb) { if (typeof cb === 'function') listeners.add(cb); return () => listeners.delete(cb); },
   };
 }
 
