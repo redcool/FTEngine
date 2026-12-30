@@ -1,8 +1,12 @@
 # DESIGN-TA-FTEDITOR-UX-001 · FTEditor 与演示页面体系整体重构设计、加载流程与「数据交集」契约总案
 
-- **文档编号**：`DESIGN-TA-FTEDITOR-UX-001` | **版本**：`v1.0`（决策 #150 · TechArt 首秀纯设计蓝图）
-- **核心标杆**：**Unity 6**（组件/场景/运行态/Build Profiles 高效心智）× **Unreal Engine 5**（极简暗色 Slate / 视口内嵌栏 / `Content Drawer` / 强过滤 `Details`）× **WebAG 暗色极简风格**
-- **协作铁律（以数据为交集）**：`TechArt` 负责顶层视觉、交互体验、加载流与编辑器/展示壳前端；`FTEngineMaster` 负责 `foundation/*` 底层架构、渲染管线与核心数据真源；二者唯一交集为标准 JSON Schema / State Snapshot / Transaction Bus。严守 **0 动态 `.innerHTML`**、**`0 px²` 重叠** 与 **`--release 0 B` 物理剥离**。
+- **文档编号**：`DESIGN-TA-FTEDITOR-UX-001` | **版本**：`v1.1`（决策 #150 + 决策 #151 宋韵敦煌色盘定调与双轨交付规范）
+- **核心标杆**：**Unity 6**（组件/场景/运行态/Build Profiles 高效心智）× **Unreal Engine 5**（极简暗色 Slate / 视口内嵌栏 / `Content Drawer` / 强过滤 `Details`）× **宋韵敦煌「玄墨天青」中低饱和护眼暗色体系**（辅以 `Studio Slate` 经典暗蓝备选切换，保留 WebAG 同款 10px 圆角滚动条）
+- **协作铁律（以数据为交集 · 双轨交付）**：
+  1. `TechArt` 负责顶层视觉、交互体验、加载流与编辑器/展示壳前端；`FTEngineMaster` 负责 `foundation/*` 底层架构、渲染管线与核心数据真源；二者唯一交集为标准 JSON Schema / State Snapshot / Transaction Bus。严守 **0 动态 `.innerHTML`**、**`0 px²` 重叠** 与 **`--release 0 B` 物理剥离**。
+  2. **双轨交付永久铁律（给 Agent 看 JSON 契约，给人类看高清视觉演示图）**：凡涉及视觉/界面/交互重构立项前，须同步交付 `1920×1080` 高清视觉展板与单文件离线可点原型（仅存 `tmp/` 严禁入 Git）并经人类主理人看图拍板后再动业务代码。本案视觉审定件位于 `FTEngine/tmp/d151-song-dunhuang-ux-preview/`：
+     - 可交互离线原型页：`fteditor-song-dunhuang-preview.html`（嵌入真实 `v0920` 3D 峡谷背景，支持双主题一键切换、`Play` 态、`Ctrl+Space` 抽屉、`Ctrl+K` 命令、`Modified Only` 与 5 阶段加载流模拟）；
+     - 3 张 `1920×1080` 高清演示展板：`01_fteditor_song_dunhuang_workbench.png`、`02_showcase_loadingflow_and_drawer.png`、`03_palette_tokens_and_ab_compare.png`。
 
 ---
 
@@ -55,7 +59,7 @@ flowchart TB
 - **Unity 6 × UE5 核心交互细则**：
   - **运行态视觉反馈（Unity 6）**：进入 `Play` 态时顶栏居中播控钮高亮 `--state-play` 且 3D 视口四周浮现 `2px` 蓝绿微光描边 + `PLAYING` 角标，防止误将运行态临时修改当成编辑态持久化；
   - **Unified Hierarchy 行列规范（UE5 Outliner）**：每行固定 `[展开箭头 | 16px SVG 类型图标 | 名称 + Prefab 蓝标 | 显隐 Eye | 锁定 Lock]`，支持虚拟目录、按名称/`GameplayTag` 实时过滤与双击 `F` 飞镜定位；
-  - **Details / Inspector 顶栏与组件操作（Unity 6 × UE5）**：顶部常驻 `[搜索框 | 分类胶囊 | 仅看已改 (Modified Only) 开关]`；每个组件卡片配折叠头 + 右侧**齿轮菜单**（`Reset to Default / Copy Component / Paste Values / Remove`），Prefab 覆写字段左缘高亮 `3px #38bdf8` 蓝条并支持单项回退。
+  - **Details / Inspector 顶栏与组件操作（Unity 6 × UE5）**：顶部常驻 `[搜索框 | 分类胶囊 | 仅看已改 (Modified Only) 开关]`；每个组件卡片配折叠头 + 右侧**齿轮菜单**（`Reset to Default / Copy Component / Paste Values / Remove`），Prefab 覆写字段左缘高亮 `3px` 敦煌泥金（`#C49B5C`，Studio Slate 主题为 `#38BDF8`）竖条并支持单项回退。
 
 ### 2.2 确定性 7 层 Z-Index 分层契约（禁止组件硬编码任意值）
 | Token | Z-Index | 归属层与行为约束 |
@@ -78,12 +82,20 @@ flowchart TB
 | **编辑与运行** | `Ctrl+Z / Y` · `Ctrl+D` · `Del` · `Ctrl+S` · `Ctrl+P` | 事务撤销/重做 · 复制 · 删除 · 保存 JSON（清除标题 `*` 脏标记）· Play/Stop（无损回滚） |
 | **全局效率** | `Ctrl+Space` · `Ctrl+K` · `Ctrl+Shift+B` · `F8 / F10` · `Esc` | 滑出 `Content Drawer` · 全局命令面板 · 打包发布 · Config / FrameDebugger · 逐级关闭浮层 |
 
-### 2.4 WebAG 暗色极简 Design Tokens 与工程 UI 红线
-- **语义色彩阶梯（全通过 WCAG AA `>=4.5:1` 正文、`>=3:1` 图标对比度）**：
-  `--bg-canvas: #080d18` · `--bg-shell: #0c1322` · `--bg-surface: rgba(13,19,32,0.96)` · `--bg-card: #121c31` · `--bg-hover: #1a2742` · `--border-subtle: rgba(148,163,184,0.16)` · `--border-focus: #4b77f5` · `--text-primary: #e2e8f0` (`13.8:1`) · `--text-secondary: #94a3b8` (`5.6:1`) · `--accent-primary: #4b77f5`（WebAG 蓝）· `--accent-override: #38bdf8`（Prefab 蓝条）· `--state-play: #34d399` · `--state-warn: #fbbf24` · `--state-danger: #f87171`。
-- **WebAG 同款滚动条**：`width/height: 10px`、槽 `#0f1219`、`border-radius: 99px`、拇指 `#2a3754`（悬停 `#3e5380` / 拖拽 `#4b77f5`）。
-- **字体与图标铁律**：UI 正文 `12px/1.4`、辅助标签 `11px`、数值/坐标/FPS 强制 `font-variant-numeric: tabular-nums` 等宽防抖动；**100% 内联 `16px / 1.5px stroke` 单色 SVG 符号表**（`FtIconRegistry`），全面禁绝 Emoji 充当结构图标。
-- **交互与安全底线**：微动效 `150~240ms ease-out`（尊重 `prefers-reduced-motion`）、可见 `2px` Focus Ring、未保存脏标记 `*`、Toast（3~5s 自动消）与 Modal（`rgba(5,9,18,0.72)` 遮罩）严格分级；全量 `createElement + textContent`（**0 动态 `.innerHTML`**）；所有编辑器与调试面板物理位于 `editor/`、`build-deploy/`、`remote-debugger/`，保证 **`--release 0 B` 物理剥离**。
+### 2.4 宋韵敦煌「玄墨天青」默认 Design Tokens 与工程 UI 红线
+> 骨子里 100% Unity 6 × UE5 现代极简工业工具（**0 古风花边 / 0 毛笔字体 / 0 宣纸噪点 / 0 Emoji 图标**）；气韵上取宋代五色墨阶 + 宣纸月白柔字 + 敦煌千年风化矿彩中低饱和语义色，长时间盯屏零蓝光刺眼；同时内置 `Studio Slate（极夜蓝）` 备选主题一键切换。
+
+| 语义层级 | 美学意象（默认：`song_dunhuang`） | 默认色值 | 备选对照（`studio_slate`） | 用途与人因对比度 |
+| :--- | :--- | :---: | :---: | :--- |
+| **五级底色阶梯** | 玄墨 / 砚台灰 / 素墨 / 浅墨 / 烟墨 | `#111214 / #17191C / #1D2024 / #24282D / #2D3238` | `#080D18 ~ #1E2D4A` | 极低纯度微暖墨灰，靠细腻明度分层 |
+| **文字层级** | 宣纸月白 / 烟青灰 / 淡墨灰 | `#DED9CE / #9A968D / #6D6A63` | `#E2E8F0 / #94A3B8` | 在 `#17191C` 上 `12.6:1 AAA` / `6.1:1 AA`，去纯白眩光 |
+| **细边与聚焦** | 淡墨细线 / 天青聚焦 | `rgba(222,217,206,0.10)` / `rgba(90,143,163,0.62)` | `rgba(148,163,184,0.16)` / `#4B77F5` | 克制留白，可见 `2px` Focus Ring |
+| **主强调 / 选中** | 汝窑天青 · 淡石青 | `#5A8FA3`（亮 `#72A6B9`） | `#4B77F5` | 沉静清雅选中与主按钮，替代荧光蓝 |
+| **Play 运行 / 正常** | 敦煌石绿 · 苍翠 | `#5A9478`（亮 `#70AE90`） | `#34D399` | 温润护眼，Play 态 `2px` 视口微边晕 |
+| **覆写 / 告警 / 危险** | 敦煌泥金 / 秋香暖赭 / 暗朱砂 | `#C49B5C` / `#C68B4E` / `#B65B52` | `#38BDF8 / #FBBF24 / #F87171` | Prefab 3px 覆写条 / 脏标 `*` / 删除告警 |
+| **WebAG 10px 滚动条** | 玄墨槽 + 素青拇指 | 槽 `#121417` · 常 `#313B42` · 悬 `#455863` · 拽 `#5A8FA3` | `#0F1219 / #2A3754 / #4B77F5` | 保持 `10px` 纤细圆角 WebAG 形态 |
+
+- **字体、图标与安全底线**：UI 正文 `12px/1.4`、数值/坐标/FPS 强制 `tabular-nums` 等宽防抖动；**100% 内联 `16px / 1.5px stroke` 单色 SVG 符号表**（`FtIconRegistry`）；微动效 `150~240ms ease-out`（尊重 `prefers-reduced-motion`）、Toast（3~5s `aria-live="polite"`）与 Modal 严格分级；全量 `createElement + textContent`（**0 动态 `.innerHTML`**），物理位于 `editor/`、`build-deploy/`、`remote-debugger/`，保证 **`--release 0 B` 物理剥离**。
 
 ---
 
@@ -135,6 +147,7 @@ flowchart TB
 ```json
 {
   "$schema": "ft.editor.layout/v1",
+  "theme": "song_dunhuang | studio_slate",
   "preset": "default | compact | lookdev | play_focus | agent",
   "docks": {
     "left":   { "widthPx": 260, "collapsed": false, "activeTab": "hierarchy", "tabs": ["hierarchy"] },
