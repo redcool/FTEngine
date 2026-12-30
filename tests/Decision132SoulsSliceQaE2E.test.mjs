@@ -59,51 +59,9 @@ async function waitHttpOk(url, timeoutMs = 15000) {
   throw new Error(`HTTP timeout: ${url} (${lastErr?.message || 'no response'})`);
 }
 
-class QaCdpClient {
-  constructor(wsUrl) {
-    this.id = 1;
-    this.pending = new Map();
-    this.consoleErrors = [];
-    this.pageErrors = [];
-    this.httpErrors = [];
-    this.ws = new WebSocket(wsUrl);
-    this.ready = new Promise((res, rej) => {
-      this.ws.addEventListener('open', res, { once: true });
-      this.ws.addEventListener('error', rej, { once: true });
-    });
-    this.ws.addEventListener('message', (ev) => {
-      const m = JSON.parse(String(ev.data));
-      if (m.id && this.pending.has(m.id)) {
-        const { res, rej } = this.pending.get(m.id);
-        this.pending.delete(m.id);
-        if (m.error) rej(new Error(m.error.message || JSON.stringify(m.error)));
-        else res(m.result);
-      } else if (m.method === 'Runtime.exceptionThrown') {
-        this.pageErrors.push(m.params?.exceptionDetails?.text || 'exception');
-      } else if (m.method === 'Console.messageAdded' && m.params?.message?.level === 'error') {
-        this.consoleErrors.push(m.params.message.text || 'console.error');
-      } else if (m.method === 'Network.responseReceived') {
-        const st = Number(m.params?.response?.status || 0);
-        if (st >= 400) this.httpErrors.push(`${st} ${m.params?.response?.url || ''}`);
-      }
-    });
-  }
-  send(method, params = {}) {
-    const id = this.id++;
-    return new Promise((res, rej) => {
-      this.pending.set(id, { res, rej });
-      this.ws.send(JSON.stringify({ id, method, params }));
-    });
-  }
-  async eval(expression) {
-    const r = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-    if (r.exceptionDetails) throw new Error(r.exceptionDetails.text || 'eval error');
-    return r.result?.value;
-  }
-  close() {
-    try { this.ws.close(); } catch (err) { console.debug?.('[d132-qa-cdp] close:', err?.message || err); }
-  }
-}
+import { SafeCdpClient, safeCloseBrowserAndServer } from './_shared/FtTestCdpHelper.mjs';
+
+const QaCdpClient = SafeCdpClient;
 
 async function withIsolatedSoulsPage({ noCommercial = false, width = 1440, height = 810 }, fn) {
   const browserExe = findIsolatedBrowserExe();
@@ -157,14 +115,7 @@ async function withIsolatedSoulsPage({ noCommercial = false, width = 1440, heigh
     await new Promise((r) => setTimeout(r, 350));
     return await fn(cdp);
   } finally {
-    try { if (cdp) await Promise.race([cdp.send('Browser.close'), new Promise((r) => setTimeout(r, 1500))]); }
-    catch (err) { console.debug?.('[d132-qa] Browser.close:', err?.message || err); }
-    cdp?.close();
-    try { browserProc?.kill(); } catch (err) { console.debug?.('[d132-qa] browser kill:', err?.message || err); }
-    try { devProc?.kill(); } catch (err) { console.debug?.('[d132-qa] dev kill:', err?.message || err); }
-    await new Promise((r) => setTimeout(r, 250));
-    try { fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 120 }); }
-    catch (err) { console.debug?.('[d132-qa] rm profile:', err?.message || err); }
+    await safeCloseBrowserAndServer({ cdp, chromeProc: browserProc, devServerProc: devProc, userDataDir: profileDir });
   }
 }
 

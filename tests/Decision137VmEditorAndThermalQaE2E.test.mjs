@@ -12,6 +12,7 @@ import os from 'node:os';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { SafeCdpClient, safeCloseBrowserAndServer } from './_shared/FtTestCdpHelper.mjs';
 
 import { createFtConfigRegistry } from '../foundation/config-system/index.js';
 import { createWebGpuSimpleBloomPass, createWebGpuSimpleDofPass, createWebGpuSoftParticlesPass } from '../foundation/post-process/index.js';
@@ -281,25 +282,12 @@ test('D137-QA-04 [P0]: 隔离无头 Chromium 真 WebGPU E2E（v0920 大纲/后�
         let s = ''; res.on('data', (c) => s += c); res.on('end', () => resolve(JSON.parse(s)));
       }).on('error', reject);
     });
-    ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl);
-    const pending = new Map(); let seq = 1;
-    const errors = [], badHttp = [];
-    await new Promise((res, rej) => { ws.addEventListener('open', res, { once: true }); ws.addEventListener('error', rej, { once: true }); });
-    ws.addEventListener('message', (ev) => {
-      const msg = JSON.parse(String(ev.data));
-      if (msg.id && pending.has(msg.id)) {
-        const { resolve, reject } = pending.get(msg.id); pending.delete(msg.id);
-        if (msg.error) reject(new Error(msg.error.message)); else resolve(msg.result);
-      } else if (msg.method === 'Runtime.exceptionThrown') errors.push(msg.params?.exceptionDetails?.text || 'exception');
-      else if (msg.method === 'Runtime.consoleAPICalled' && msg.params?.type === 'error') errors.push((msg.params?.args || []).map((a) => a.value || a.description).join(' '));
-      else if (msg.method === 'Network.responseReceived' && msg.params?.response?.status >= 400) badHttp.push(`${msg.params.response.status} ${msg.params.response.url}`);
-    });
-    const send = (method, params = {}) => new Promise((resolve, reject) => { const id = seq++; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
-    const evalJs = async (expression) => {
-      const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
-      if (r.exceptionDetails) throw new Error(r.exceptionDetails.text || 'eval error');
-      return r.result?.value;
-    };
+    const cdp = new SafeCdpClient(targets.find((t) => t.type === 'page').webSocketDebuggerUrl);
+    ws = cdp;
+    await cdp.ready;
+    const send = (method, params = {}) => cdp.send(method, params);
+    const evalJs = (expression) => cdp.eval(expression);
+    const errors = cdp.consoleErrors, badHttp = cdp.httpErrors;
 
     await send('Page.enable'); await send('Runtime.enable'); await send('Network.enable');
     await send('Page.addScriptToEvaluateOnNewDocument', {
@@ -360,14 +348,9 @@ test('D137-QA-04 [P0]: 隔离无头 Chromium 真 WebGPU E2E（v0920 大纲/后�
     assert.equal(jSt.ov, 0, 'Jackie 38B 必须严格 overflowFlags === 0');
     assert.ok(jSt.src >= 37_000_000_000);
     assert.ok(jSt.vis < 4.0, `Jackie 38B L4 HW+SW 耗时必须显著低于 9.36ms，实测 ${jSt.vis}ms`);
-    assert.deepEqual(errors, [], `控制台零报错: ${errors.join('; ')}`);
+    assert.deepEqual([...errors, ...cdp.pageErrors], [], `控制台零报错: ${[...errors, ...cdp.pageErrors].join('; ')}`);
     assert.deepEqual(badHttp, [], `零 HTTP>=400: ${badHttp.join('; ')}`);
-
-    await send('Browser.close').catch((err) => { console.debug(err?.message || err); });
   } finally {
-    try { ws?.close(); } catch (err) { console.debug(err?.message || err); }
-    if (chrome && !chrome.killed) { await sleep(300); try { chrome.kill(); } catch (err) { console.debug(err?.message || err); } }
-    try { srv.kill(); } catch (err) { console.debug(err?.message || err); }
-    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch (err) { console.debug(err?.message || err); }
+    await safeCloseBrowserAndServer({ cdp: ws, chromeProc: chrome, devServerProc: srv, userDataDir });
   }
 });

@@ -75,7 +75,7 @@ export function attachFtRemoteDebugClient(options = {}) {
       gpu: String(options.gpuRenderer || 'WebGPU / WebGL2'),
       resolution: `${w}x${h}`,
       dpr: Number((Number(globalObj.devicePixelRatio) || 1).toFixed(2)),
-      version: String(options.version || '0.12.3.0'),
+      version: String(options.version || '0.12.3.1'),
       url: String(globalObj.location?.href || ''),
     };
   }

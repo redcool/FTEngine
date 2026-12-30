@@ -12,6 +12,7 @@ import os from 'node:os';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { SafeCdpClient, safeCloseBrowserAndServer } from './_shared/FtTestCdpHelper.mjs';
 
 import {
   FT_FIELD_TYPES, FtScriptBehavior, defineComponentSchema,
@@ -274,28 +275,14 @@ test('D139-QA-04 [P0]: 靶点 C 双 1440x810 高清图留档 + 隔离无头 Chro
     const targets = await new Promise((resolve, reject) => {
       http.get(`http://127.0.0.1:${dbgPort}/json`, (r) => { let s = ''; r.on('data', (c) => s += c); r.on('end', () => resolve(JSON.parse(s))); }).on('error', reject);
     });
-    ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl);
-    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
-
-    let nextId = 1;
-    const pending = new Map(), events = [];
-    ws.onmessage = (ev) => {
-      const msg = JSON.parse(String(ev.data));
-      if (msg.id && pending.has(msg.id)) {
-        const { resolve, reject } = pending.get(msg.id);
-        pending.delete(msg.id);
-        if (msg.error) reject(new Error(msg.error.message)); else resolve(msg.result);
-      } else if (msg.method) events.push(msg);
-    };
-    const send = (method, params = {}) => new Promise((resolve, reject) => {
-      const id = nextId++; pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
+    const events = [];
+    const cdp = new SafeCdpClient(targets.find((t) => t.type === 'page').webSocketDebuggerUrl, {
+      onEvent: (msg) => { if (msg.method) events.push(msg); },
     });
-    const evalJs = async (expression) => {
-      const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
-      if (r.exceptionDetails) throw new Error(r.exceptionDetails.text);
-      return r.result?.value;
-    };
+    ws = cdp;
+    await cdp.ready;
+    const send = (method, params = {}) => cdp.send(method, params);
+    const evalJs = (expression) => cdp.eval(expression);
     await send('Page.enable'); await send('Runtime.enable'); await send('Network.enable');
 
     const collectNet = (from) => {
@@ -355,11 +342,7 @@ test('D139-QA-04 [P0]: 靶点 C 双 1440x810 高清图留档 + 隔离无头 Chro
     assert.deepEqual(d2.httpBad, [], `--no-commercial HTTP 错误: ${JSON.stringify(d2.httpBad)}`);
     assert.deepEqual(d2.errors, [], `--no-commercial 控制台报错: ${JSON.stringify(d2.errors)}`);
   } finally {
-    try { if (ws && ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify({ id: 999999, method: 'Browser.close' })); await sleep(120); ws.close(); } } catch (err) { console.error(err); }
-    try { if (chrome && !chrome.killed) chrome.kill(); } catch (err) { console.error(err); }
-    try { comm.srv.kill(); } catch (err) { console.error(err); }
-    try { nocomm.srv.kill(); } catch (err) { console.error(err); }
-    await sleep(200);
-    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch (err) { console.error(err); }
+    await safeCloseBrowserAndServer({ cdp: ws, chromeProc: chrome, devServerProc: comm.srv, userDataDir });
+    try { nocomm.srv.kill(); nocomm.srv.unref?.(); } catch (err) { void err; }
   }
 });

@@ -50,26 +50,9 @@ async function waitHttpOk(url, timeoutMs = 15000) {
   throw new Error(`HTTP timeout: ${url}`);
 }
 
-class MiniCdp {
-  constructor(wsUrl) {
-    this.id = 1; this.pending = new Map();
-    this.consoleErrors = []; this.pageErrors = []; this.httpErrors = [];
-    this.ws = new WebSocket(wsUrl);
-    this.ready = new Promise((res, rej) => { this.ws.addEventListener('open', res, { once: true }); this.ws.addEventListener('error', rej, { once: true }); });
-    this.ws.addEventListener('message', (ev) => {
-      const m = JSON.parse(String(ev.data));
-      if (m.id && this.pending.has(m.id)) {
-        const { res, rej } = this.pending.get(m.id); this.pending.delete(m.id);
-        if (m.error) rej(new Error(m.error.message || JSON.stringify(m.error))); else res(m.result);
-      } else if (m.method === 'Runtime.exceptionThrown') this.pageErrors.push(m.params?.exceptionDetails?.text || 'exception');
-      else if (m.method === 'Console.messageAdded' && m.params?.message?.level === 'error') this.consoleErrors.push(m.params.message.text || 'console.error');
-      else if (m.method === 'Network.responseReceived' && Number(m.params?.response?.status || 0) >= 400) this.httpErrors.push(`${m.params.response.status} ${m.params?.response?.url || ''}`);
-    });
-  }
-  send(method, params = {}) { const id = this.id++; return new Promise((res, rej) => { this.pending.set(id, { res, rej }); this.ws.send(JSON.stringify({ id, method, params })); }); }
-  async eval(expression) { const r = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text || 'eval error'); return r.result?.value; }
-  close() { try { this.ws.close(); } catch (e) { void e; } }
-}
+import { SafeCdpClient, safeCloseBrowserAndServer } from './_shared/FtTestCdpHelper.mjs';
+
+const MiniCdp = SafeCdpClient;
 
 async function waitUntil(cdp, expr, maxMs = 15000) {
   const t0 = Date.now();
@@ -291,6 +274,7 @@ test('D146-QA-03: 隔离无锁 Chromium 真双页 WebSocket 联调（上线/Prof
     assert.equal(await waitUntil(cdpB, `Array.from(document.querySelectorAll('[data-ft-remote-debugger-panel="1"] select option')).some((o) => o.value === 'qa_phone_e2e')`, 12000), true);
     await cdpB.eval(`window.__FT_V1140_API__.debuggerPanel.selectDevice('qa_phone_e2e');`);
     assert.equal(await waitUntil(cdpB, `window.__FT_V1140_API__.debuggerPanel.profilerView.getSamples().length >= 3`, 12000), true);
+    assert.equal(await waitUntil(cdpB, `/FPS/.test(Array.from(document.querySelectorAll('[data-ft-remote-debugger-panel="1"] select option')).find((o) => o.value === 'qa_phone_e2e')?.textContent || '')`, 12000), true);
     const optText = await cdpB.eval(`Array.from(document.querySelectorAll('[data-ft-remote-debugger-panel="1"] select option')).find((o) => o.value === 'qa_phone_e2e')?.textContent || ''`);
     assert.ok(/FPS/.test(optText) && /\d+x\d+/.test(optText), `设备下拉栏须显示真实 GPU/分辨率/FPS，实际: ${optText}`);
 
@@ -324,11 +308,6 @@ test('D146-QA-03: 隔离无锁 Chromium 真双页 WebSocket 联调（上线/Prof
     assert.deepEqual(cdpA.pageErrors, []);
     assert.deepEqual(cdpA.httpErrors, []);
   } finally {
-    if (cdpA) { try { cdpA.close(); } catch (e) { void e; } }
-    if (cdpB) { try { await cdpB.send('Browser.close'); } catch (e) { void e; } cdpB.close(); }
-    try { browserProc?.kill(); } catch (e) { void e; }
-    try { devProc?.kill(); } catch (e) { void e; }
-    await waitMs(350);
-    try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch (e) { void e; }
+    await safeCloseBrowserAndServer({ cdps: [cdpB, cdpA], chromeProc: browserProc, devServerProc: devProc, userDataDir: profileDir });
   }
 });

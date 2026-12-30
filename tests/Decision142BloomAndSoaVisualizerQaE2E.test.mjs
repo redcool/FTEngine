@@ -83,29 +83,9 @@ function createMiniDom() {
   return { doc: { head, body, createElement: mkNode, getElementById: (id) => byId.get(id) || null }, body, walk };
 }
 
-class QaCdp {
-  constructor(wsUrl) {
-    this.id = 1; this.pending = new Map(); this.consoleErrors = []; this.gpuWarnings = []; this.pageErrors = []; this.httpErrors = [];
-    this.ws = new WebSocket(wsUrl);
-    this.ready = new Promise((res, rej) => { this.ws.addEventListener('open', res, { once: true }); this.ws.addEventListener('error', rej, { once: true }); });
-    this.ws.addEventListener('message', (ev) => {
-      const m = JSON.parse(String(ev.data));
-      if (m.id && this.pending.has(m.id)) {
-        const { res, rej } = this.pending.get(m.id); this.pending.delete(m.id);
-        if (m.error) rej(new Error(m.error.message || JSON.stringify(m.error))); else res(m.result);
-      } else if (m.method === 'Runtime.exceptionThrown') this.pageErrors.push(m.params?.exceptionDetails?.text || 'exception');
-      else if (m.method === 'Console.messageAdded') {
-        if (m.params?.message?.level === 'error') this.consoleErrors.push(m.params.message.text || 'console.error');
-        else if (m.params?.message?.level === 'warning' && /webgpu|dawn|validation|wgpu/i.test(m.params.message.text || '')) this.gpuWarnings.push(m.params.message.text);
-      } else if (m.method === 'Network.responseReceived' && Number(m.params?.response?.status || 0) >= 400) {
-        this.httpErrors.push(`${m.params.response.status} ${m.params?.response?.url || ''}`);
-      }
-    });
-  }
-  send(method, params = {}) { const id = this.id++; return new Promise((res, rej) => { this.pending.set(id, { res, rej }); this.ws.send(JSON.stringify({ id, method, params })); }); }
-  async eval(expression) { const r = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text || 'eval error'); return r.result?.value; }
-  close() { try { this.ws.close(); } catch (err) { console.debug?.('[d142-qa] ws close:', err?.message || err); } }
-}
+import { SafeCdpClient, safeCloseBrowserAndServer } from './_shared/FtTestCdpHelper.mjs';
+
+const QaCdp = SafeCdpClient;
 
 test('D142-QA-01 [P0]: 靶点A — SimpleBloom/DoF applyConfig 防 undefined→NaN 与合法 0 保护 + 4轮奇偶变分辨率 +0/+0 + 双高清图留档', () => {
   const env = createMockWebGpuEnv();
@@ -347,10 +327,6 @@ test('D142-QA-03 [P0]: 隔离无头 Chromium 实机 Dawn WebGPU — v0920 Simple
     assert.equal(r1100.after, r1100.before - 1); assert.equal(r1100.undoOk, true); assert.equal(r1100.restored, r1100.before);
     assert.deepEqual(cdp.consoleErrors, []); assert.deepEqual(cdp.pageErrors, []); assert.deepEqual(cdp.httpErrors, []);
   } finally {
-    if (cdp) { try { await cdp.send('Browser.close'); } catch (err) { console.debug?.('[d142-qa] Browser.close:', err?.message || err); } cdp.close(); }
-    try { browserProc?.kill(); } catch (err) { console.debug?.('[d142-qa] browserProc.kill:', err?.message || err); }
-    try { devProc?.kill(); } catch (err) { console.debug?.('[d142-qa] devProc.kill:', err?.message || err); }
-    await new Promise((r) => setTimeout(r, 300));
-    try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch (err) { console.debug?.('[d142-qa] rmSync:', err?.message || err); }
+    await safeCloseBrowserAndServer({ cdp, chromeProc: browserProc, devServerProc: devProc, userDataDir: profileDir });
   }
 });

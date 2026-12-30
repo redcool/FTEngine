@@ -11,6 +11,7 @@ import os from 'node:os';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { SafeCdpClient, safeCloseBrowserAndServer } from './_shared/FtTestCdpHelper.mjs';
 
 import { createWebGpuUnifiedHybridPass } from '../foundation/virtual-mesh/WebGpuUnifiedHybridPass.js';
 
@@ -139,29 +140,14 @@ test('D140B-03 [P0]: 隔离无头 Chromium 实机验证 v1000 默认护温 + 0 B
     const targets = await new Promise((resolve, reject) => {
       http.get(`http://127.0.0.1:${dbgPort}/json`, (r) => { let s = ''; r.on('data', (c) => s += c); r.on('end', () => resolve(JSON.parse(s))); }).on('error', reject);
     });
-    ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl);
-    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
-
-    let nextId = 1;
-    const pending = new Map();
     const events = [];
-    ws.onmessage = (ev) => {
-      const msg = JSON.parse(String(ev.data));
-      if (msg.id && pending.has(msg.id)) {
-        const { resolve, reject } = pending.get(msg.id);
-        pending.delete(msg.id);
-        if (msg.error) reject(new Error(msg.error.message)); else resolve(msg.result);
-      } else if (msg.method) events.push(msg);
-    };
-    const send = (method, params = {}) => new Promise((resolve, reject) => {
-      const id = nextId++; pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
+    const cdp = new SafeCdpClient(targets.find((t) => t.type === 'page').webSocketDebuggerUrl, {
+      onEvent: (msg) => { if (msg.method) events.push(msg); },
     });
-    const evalJs = async (expression) => {
-      const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
-      if (r.exceptionDetails) throw new Error(r.exceptionDetails.text);
-      return r.result?.value;
-    };
+    ws = cdp;
+    await cdp.ready;
+    const send = (method, params = {}) => cdp.send(method, params);
+    const evalJs = (expression) => cdp.eval(expression);
     await send('Page.enable'); await send('Runtime.enable'); await send('Network.enable');
     await send('Page.addScriptToEvaluateOnNewDocument', {
       source: `(() => {
@@ -277,10 +263,6 @@ test('D140B-03 [P0]: 隔离无头 Chromium 实机验证 v1000 默认护温 + 0 B
     assert.deepEqual(e3.httpBad, [], `v0970 HTTP 错误: ${JSON.stringify(e3.httpBad)}`);
     assert.deepEqual(v0970Pace, { def: 'vsync_60', s1: 'uncapped', s2: 'vsync_60' });
   } finally {
-    try { if (ws && ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify({ id: 999999, method: 'Browser.close' })); await sleep(120); ws.close(); } } catch (err) { console.error(err); }
-    try { if (chrome && !chrome.killed) chrome.kill(); } catch (err) { console.error(err); }
-    try { srv.kill(); } catch (err) { console.error(err); }
-    await sleep(200);
-    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch (err) { console.error(err); }
+    await safeCloseBrowserAndServer({ cdp: ws, chromeProc: chrome, devServerProc: srv, userDataDir });
   }
 });

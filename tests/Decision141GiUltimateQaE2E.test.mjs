@@ -97,25 +97,9 @@ function createMockWebGpuEnv() {
   return { device, encoder, get liveBuffers() { return liveBuffers; }, get liveTextures() { return liveTextures; }, get bindGroups() { return bindGroups; }, resetBindGroups() { bindGroups = 0; } };
 }
 
-class QaCdpClient {
-  constructor(wsUrl) {
-    this.id = 1; this.pending = new Map(); this.consoleErrors = []; this.pageErrors = []; this.httpErrors = [];
-    this.ws = new WebSocket(wsUrl);
-    this.ready = new Promise((res, rej) => { this.ws.addEventListener('open', res, { once: true }); this.ws.addEventListener('error', rej, { once: true }); });
-    this.ws.addEventListener('message', (ev) => {
-      const m = JSON.parse(String(ev.data));
-      if (m.id && this.pending.has(m.id)) {
-        const { res, rej } = this.pending.get(m.id); this.pending.delete(m.id);
-        if (m.error) rej(new Error(m.error.message || JSON.stringify(m.error))); else res(m.result);
-      } else if (m.method === 'Runtime.exceptionThrown') this.pageErrors.push(m.params?.exceptionDetails?.text || 'exception');
-      else if (m.method === 'Console.messageAdded' && m.params?.message?.level === 'error') this.consoleErrors.push(m.params.message.text || 'console.error');
-      else if (m.method === 'Network.responseReceived' && Number(m.params?.response?.status || 0) >= 400) this.httpErrors.push(`${m.params.response.status} ${m.params?.response?.url || ''}`);
-    });
-  }
-  send(method, params = {}) { const id = this.id++; return new Promise((res, rej) => { this.pending.set(id, { res, rej }); this.ws.send(JSON.stringify({ id, method, params })); }); }
-  async eval(expression) { const r = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text || 'eval error'); return r.result?.value; }
-  close() { try { this.ws.close(); } catch (err) { console.debug?.('[d141-qa] ws close:', err?.message || err); } }
-}
+import { SafeCdpClient, safeCloseBrowserAndServer } from './_shared/FtTestCdpHelper.mjs';
+
+const QaCdpClient = SafeCdpClient;
 
 test('D141-QA-01 [P0]: 靶点A/C 静态红军审计 — GTAO 正交防NaN + 全仓0处.r误读 + MicroLumen depV键 + 3张1440×810高清图留档', () => {
   assert.ok(WGSL_VM_SS_GTAO_CONTACT_COMPUTE.includes('let orthoDown = cross(N, tRight);'));
@@ -359,10 +343,6 @@ test('D141-QA-04 [P0]: 隔离无头 Chromium 实机 WebGPU — micro_lumen 稳�
     const gpuErrors = await cdp.eval(`window.__GPU_ERRORS__ || []`);
     assert.deepEqual(cdp.consoleErrors, []); assert.deepEqual(cdp.pageErrors, []); assert.deepEqual(gpuErrors, []); assert.deepEqual(cdp.httpErrors, []);
   } finally {
-    if (cdp) { try { await cdp.send('Browser.close'); } catch (err) { console.debug?.('[d141-qa] Browser.close:', err?.message || err); } cdp.close(); }
-    try { browserProc?.kill(); } catch (err) { console.debug?.('[d141-qa] browserProc.kill:', err?.message || err); }
-    try { devProc?.kill(); } catch (err) { console.debug?.('[d141-qa] devProc.kill:', err?.message || err); }
-    await new Promise((r) => setTimeout(r, 300));
-    try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch (err) { console.debug?.('[d141-qa] rmSync:', err?.message || err); }
+    await safeCloseBrowserAndServer({ cdp, chromeProc: browserProc, devServerProc: devProc, userDataDir: profileDir });
   }
 });

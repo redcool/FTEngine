@@ -12,6 +12,7 @@ import os from 'node:os';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { SafeCdpClient, safeCloseBrowserAndServer } from './_shared/FtTestCdpHelper.mjs';
 
 const ENGINE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RUNTIME_FILE = path.join(ENGINE_ROOT, 'examples', 'srp-statues', 'SrpStatuesDemoRuntime.js');
@@ -125,32 +126,13 @@ async function createIsolatedCdpSession(chromeBin) {
       let s = ''; r.on('data', (c) => s += c); r.on('end', () => resolve(JSON.parse(s)));
     }).on('error', reject);
   });
-  const ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
-
-  let nextId = 1;
-  const pending = new Map();
   const events = [];
-  ws.onmessage = (ev) => {
-    const msg = JSON.parse(String(ev.data));
-    if (msg.id && pending.has(msg.id)) {
-      const { resolve, reject } = pending.get(msg.id);
-      pending.delete(msg.id);
-      if (msg.error) reject(new Error(msg.error.message)); else resolve(msg.result);
-    } else if (msg.method) {
-      events.push(msg);
-    }
-  };
-  const send = (method, params = {}) => new Promise((resolve, reject) => {
-    const id = nextId++;
-    pending.set(id, { resolve, reject });
-    ws.send(JSON.stringify({ id, method, params }));
+  const cdp = new SafeCdpClient(targets.find((t) => t.type === 'page').webSocketDebuggerUrl, {
+    onEvent: (msg) => { if (msg.method) events.push(msg); },
   });
-  const evalJs = async (expression) => {
-    const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
-    if (r.exceptionDetails) throw new Error(r.exceptionDetails.text);
-    return r.result?.value;
-  };
+  await cdp.ready;
+  const send = (method, params = {}) => cdp.send(method, params);
+  const evalJs = (expression) => cdp.eval(expression);
   await send('Page.enable');
   await send('Runtime.enable');
   await send('Network.enable');
@@ -173,18 +155,7 @@ async function createIsolatedCdpSession(chromeBin) {
     return { errors, httpBad, reqUrls };
   };
 
-  const close = async () => {
-    try {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ id: 999999, method: 'Browser.close' }));
-        await sleep(120);
-        ws.close();
-      }
-    } catch (err) { console.error(err); }
-    try { if (!chrome.killed) chrome.kill(); } catch (err) { console.error(err); }
-    await sleep(200);
-    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch (err) { console.error(err); }
-  };
+  const close = () => safeCloseBrowserAndServer({ cdp, chromeProc: chrome, userDataDir });
 
   return { send, evalJs, events, collectNet, close };
 }

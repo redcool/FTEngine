@@ -39,31 +39,9 @@ async function waitHttpOk(url, timeoutMs = 15000) {
   throw new Error(`HTTP timeout: ${url}`);
 }
 
-class MiniCdp {
-  constructor(wsUrl) {
-    this.id = 1; this.pending = new Map();
-    this.consoleErrors = []; this.gpuWarnings = []; this.pageErrors = []; this.httpErrors = []; this.requestedUrls = [];
-    this.ws = new WebSocket(wsUrl);
-    this.ready = new Promise((res, rej) => { this.ws.addEventListener('open', res, { once: true }); this.ws.addEventListener('error', rej, { once: true }); });
-    this.ws.addEventListener('message', (ev) => {
-      const m = JSON.parse(String(ev.data));
-      if (m.id && this.pending.has(m.id)) {
-        const { res, rej } = this.pending.get(m.id); this.pending.delete(m.id);
-        if (m.error) rej(new Error(m.error.message || JSON.stringify(m.error))); else res(m.result);
-      } else if (m.method === 'Runtime.exceptionThrown') this.pageErrors.push(m.params?.exceptionDetails?.text || 'exception');
-      else if (m.method === 'Console.messageAdded') {
-        const msg = m.params?.message || {};
-        if (msg.level === 'error') this.consoleErrors.push(msg.text || 'console.error');
-        else if (msg.level === 'warning' && /webgpu|dawn|validation|wgpu/i.test(msg.text || '')) this.gpuWarnings.push(msg.text);
-      } else if (m.method === 'Network.requestWillBeSent' && m.params?.request?.url) this.requestedUrls.push(m.params.request.url);
-      else if (m.method === 'Network.responseReceived' && Number(m.params?.response?.status || 0) >= 400) this.httpErrors.push(`${m.params.response.status} ${m.params?.response?.url || ''}`);
-    });
-  }
-  send(method, params = {}) { const id = this.id++; return new Promise((res, rej) => { this.pending.set(id, { res, rej }); this.ws.send(JSON.stringify({ id, method, params })); }); }
-  async eval(expression) { const r = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text || 'eval error'); return r.result?.value; }
-  resetErrors() { this.consoleErrors = []; this.gpuWarnings = []; this.pageErrors = []; this.httpErrors = []; this.requestedUrls = []; }
-  close() { try { this.ws.close(); } catch (e) { void e; } }
-}
+import { SafeCdpClient, safeCloseBrowserAndServer } from './_shared/FtTestCdpHelper.mjs';
+
+const MiniCdp = SafeCdpClient;
 
 async function waitUntil(cdp, expr, maxMs = 35000) {
   const t0 = Date.now();
@@ -303,10 +281,6 @@ test('D149-QA-03: 隔离无锁 Chromium 真机全栈验真（Sky1+SkyLUT叠不�
       assert.deepEqual([...cdp.consoleErrors, ...cdp.pageErrors, ...cdp.httpErrors], []);
     }
   } finally {
-    if (cdp) { try { await cdp.send('Browser.close'); } catch (e) { void e; } cdp.close(); }
-    try { browserProc?.kill(); } catch (e) { void e; }
-    try { devProc?.kill(); } catch (e) { void e; }
-    await waitMs(350);
-    try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch (e) { void e; }
+    await safeCloseBrowserAndServer({ cdp, chromeProc: browserProc, devServerProc: devProc, userDataDir: profileDir });
   }
 });

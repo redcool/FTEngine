@@ -73,21 +73,9 @@ async function waitHttpOk(url, timeoutMs = 15000) {
   throw new Error(`HTTP timeout: ${url} (${lastErr?.message || 'no response'})`);
 }
 
-class MiniCdp {
-  constructor(wsUrl) {
-    this.id = 1; this.pending = new Map(); this.consoleErrors = []; this.pageErrors = []; this.ws = new WebSocket(wsUrl);
-    this.ready = new Promise((res, rej) => { this.ws.addEventListener('open', res, { once: true }); this.ws.addEventListener('error', rej, { once: true }); });
-    this.ws.addEventListener('message', (ev) => {
-      const m = JSON.parse(String(ev.data));
-      if (m.id && this.pending.has(m.id)) { const { res, rej } = this.pending.get(m.id); this.pending.delete(m.id); if (m.error) rej(new Error(m.error.message || JSON.stringify(m.error))); else res(m.result); }
-      else if (m.method === 'Runtime.exceptionThrown') this.pageErrors.push(m.params?.exceptionDetails?.text || 'exception');
-      else if (m.method === 'Console.messageAdded' && m.params?.message?.level === 'error') this.consoleErrors.push(m.params.message.text || 'console.error');
-    });
-  }
-  send(method, params = {}) { const id = this.id++; return new Promise((res, rej) => { this.pending.set(id, { res, rej }); this.ws.send(JSON.stringify({ id, method, params })); }); }
-  async eval(expression) { const r = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.text || 'eval error'); return r.result?.value; }
-  close() { try { this.ws.close(); } catch (err) { console.debug?.('[d130w2-cdp] close:', err?.message || err); } }
-}
+import { SafeCdpClient, safeCloseBrowserAndServer } from './_shared/FtTestCdpHelper.mjs';
+
+const MiniCdp = SafeCdpClient;
 
 test('D130W2-01: FtSceneGraphRenderBridge 零 OOP 散射直读 SoA 同步 SceneRenderTrackDispatcher + 显隐/漂移 + 4 轮 +0/+0', () => {
   // 源码级契约：严禁在 FtSceneGraphRenderBridge.js 内调用 listAllGameObjects 或 getComponent OOP 散射
@@ -414,11 +402,6 @@ test('D130W2-04: 隔离无头 Chromium 实拍升级版 v1100 Demo（Rotation 行
     assert.deepEqual(cdp.consoleErrors, [], `页面存在 console.error: ${cdp.consoleErrors.join('; ')}`);
     assert.deepEqual(cdp.pageErrors, [], `页面存在异常: ${cdp.pageErrors.join('; ')}`);
   } finally {
-    try { if (cdp) await Promise.race([cdp.send('Browser.close'), new Promise((r) => setTimeout(r, 1500))]); } catch (err) { console.debug?.('[d130w2-e2e] Browser.close:', err?.message || err); }
-    cdp?.close();
-    try { browserProc?.kill(); } catch (err) { console.debug?.('[d130w2-e2e] browser kill:', err?.message || err); }
-    try { devProc?.kill(); } catch (err) { console.debug?.('[d130w2-e2e] dev kill:', err?.message || err); }
-    await new Promise((r) => setTimeout(r, 250));
-    try { fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 120 }); } catch (err) { console.debug?.('[d130w2-e2e] rm profile:', err?.message || err); }
+    await safeCloseBrowserAndServer({ cdp, chromeProc: browserProc, devServerProc: devProc, userDataDir: profileDir });
   }
 });

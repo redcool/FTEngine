@@ -90,34 +90,9 @@ async function waitHttpOk(url, timeoutMs = 15000) {
   throw new Error(`HTTP timeout: ${url} (${lastErr?.message || 'no response'})`);
 }
 
-class MiniCdp {
-  constructor(wsUrl) {
-    this.id = 1; this.pending = new Map(); this.consoleErrors = []; this.pageErrors = [];
-    this.ws = new WebSocket(wsUrl);
-    this.ready = new Promise((r, j) => { this.ws.addEventListener('open', r); this.ws.addEventListener('error', j); });
-    this.ws.addEventListener('message', (ev) => {
-      const m = JSON.parse(String(ev.data));
-      if (m.id && this.pending.has(m.id)) {
-        const { r, j } = this.pending.get(m.id); this.pending.delete(m.id);
-        m.error ? j(new Error(m.error.message)) : r(m.result);
-      } else if (m.method === 'Runtime.consoleAPICalled' && m.params?.type === 'error') {
-        this.consoleErrors.push(m.params.args?.map((a) => a.value ?? a.description).join(' ') || 'console.error');
-      } else if (m.method === 'Runtime.exceptionThrown') {
-        this.pageErrors.push(m.params?.exceptionDetails?.exception?.description || m.params?.exceptionDetails?.text || 'exception');
-      }
-    });
-  }
-  send(method, params = {}) {
-    const id = this.id++;
-    return new Promise((r, j) => { this.pending.set(id, { r, j }); this.ws.send(JSON.stringify({ id, method, params })); });
-  }
-  async eval(expr) {
-    const res = await this.send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
-    if (res?.exceptionDetails) throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text);
-    return res?.result?.value;
-  }
-  close() { try { this.ws.close(); } catch (err) { console.debug?.('[v1100-cdp] close:', err?.message || err); } }
-}
+import { SafeCdpClient, safeCloseBrowserAndServer } from './_shared/FtTestCdpHelper.mjs';
+
+const MiniCdp = SafeCdpClient;
 
 test('D129W3-01: FtHierarchyTreePanel + FtSchemaInspectorPanel 零硬编码自动 UI、XSS 安全、Prefab 覆写蓝条、Edit/Play 回滚与 Ctrl+Z 撤销 AI 事务', () => {
   const prevDoc = globalThis.document;
@@ -390,11 +365,6 @@ test('D129W3-05: 隔离无头 Chromium 真拍 v1100 双向共编 Demo 双高清�
     assert.deepEqual(cdp.consoleErrors, [], `页面存在 console.error: ${cdp.consoleErrors.join('; ')}`);
     assert.deepEqual(cdp.pageErrors, [], `页面存在异常: ${cdp.pageErrors.join('; ')}`);
   } finally {
-    try { if (cdp) await Promise.race([cdp.send('Browser.close'), new Promise((r) => setTimeout(r, 1500))]); } catch (err) { console.debug?.('[v1100-e2e] Browser.close:', err?.message || err); }
-    cdp?.close();
-    try { browserProc?.kill(); } catch (err) { console.debug?.('[v1100-e2e] browser kill:', err?.message || err); }
-    try { devProc?.kill(); } catch (err) { console.debug?.('[v1100-e2e] dev kill:', err?.message || err); }
-    await new Promise((r) => setTimeout(r, 250));
-    try { fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 120 }); } catch (err) { console.debug?.('[v1100-e2e] rm profile:', err?.message || err); }
+    await safeCloseBrowserAndServer({ cdp, chromeProc: browserProc, devServerProc: devProc, userDataDir: profileDir });
   }
 });

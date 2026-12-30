@@ -12,6 +12,7 @@ import os from 'node:os';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { SafeCdpClient, safeCloseBrowserAndServer } from './_shared/FtTestCdpHelper.mjs';
 
 import {
   FT_TRANSACTION_OPS,
@@ -257,19 +258,12 @@ test('D138-QA-04 [P0]: 隔离无头 Chromium 跨 9 代表展示页巡检（0报�
     const targets = await new Promise((res, rej) => {
       http.get(`http://127.0.0.1:${dbgPort}/json`, (r) => { let s = ''; r.on('data', (c) => s += c); r.on('end', () => res(JSON.parse(s))); }).on('error', rej);
     });
-    ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl);
-    const pending = new Map(); let seq = 1;
-    const errors = [], badHttp = [];
-    await new Promise((res, rej) => { ws.addEventListener('open', res, { once: true }); ws.addEventListener('error', rej, { once: true }); });
-    ws.addEventListener('message', (ev) => {
-      const m = JSON.parse(String(ev.data));
-      if (m.id && pending.has(m.id)) { const { resolve, reject } = pending.get(m.id); pending.delete(m.id); if (m.error) reject(new Error(m.error.message)); else resolve(m.result); }
-      else if (m.method === 'Runtime.exceptionThrown') errors.push(m.params?.exceptionDetails?.text || 'exception');
-      else if (m.method === 'Runtime.consoleAPICalled' && m.params?.type === 'error') errors.push((m.params?.args || []).map((a) => a.value || a.description).join(' '));
-      else if (m.method === 'Network.responseReceived' && m.params?.response?.status >= 400) badHttp.push(`${m.params.response.status} ${m.params.response.url}`);
-    });
-    const send = (method, params = {}) => new Promise((resolve, reject) => { const id = seq++; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
-    const evalJs = async (expression) => { const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.text || 'eval error'); return r.result?.value; };
+    const cdp = new SafeCdpClient(targets.find((t) => t.type === 'page').webSocketDebuggerUrl);
+    ws = cdp;
+    await cdp.ready;
+    const send = (method, params = {}) => cdp.send(method, params);
+    const evalJs = (expression) => cdp.eval(expression);
+    const errors = cdp.consoleErrors, badHttp = cdp.httpErrors;
     await send('Page.enable'); await send('Runtime.enable'); await send('Network.enable');
 
     const probePages = [
@@ -365,13 +359,9 @@ test('D138-QA-04 [P0]: 隔离无头 Chromium 跨 9 代表展示页巡检（0报�
     assert.equal(v1100Ok.u0, 0);
     assert.equal(v1100Ok.uRedo, 1);
     assert.equal(v1100Ok.reverted, true);
-    assert.deepEqual(errors, [], `跨 9 展示页控制台零报错: ${errors.join('; ')}`);
+    assert.deepEqual([...errors, ...cdp.pageErrors], [], `跨 9 展示页控制台零报错: ${[...errors, ...cdp.pageErrors].join('; ')}`);
     assert.deepEqual(badHttp, [], `跨 9 展示页零 HTTP>=400: ${badHttp.join('; ')}`);
-    await send('Browser.close').catch((err) => { console.debug(err?.message || err); });
   } finally {
-    try { ws?.close(); } catch (err) { console.debug(err?.message || err); }
-    if (chrome && !chrome.killed) { await sleep(300); try { chrome.kill(); } catch (err) { console.debug(err?.message || err); } }
-    try { srv.kill(); } catch (err) { console.debug(err?.message || err); }
-    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch (err) { console.debug(err?.message || err); }
+    await safeCloseBrowserAndServer({ cdp: ws, chromeProc: chrome, devServerProc: srv, userDataDir });
   }
 });
