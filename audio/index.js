@@ -3,3 +3,7 @@ export * from './AudioContracts.js';
 export * from './AudioUnlockAndVoicePool.js';
 export * from './SpatialAudioEngine.js';
 export * from './DopplerAndReverbBus.js';
+export * from './FtAudioOcclusionAndReverb.js';
+export * from './FtAudioMixerSnapshots.js';
+export * from './FtSoundCueLibrary.js';
+export * from './FtAudioSourceSoaPool.js';

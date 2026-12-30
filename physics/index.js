@@ -19,3 +19,4 @@ export * from './JointConstraints.js';
 export * from './SleepingBodyManager.js';
 export * from './PhysicsDebugDrawer.js';
 export * from './ThreePhysicsAdapter.js';
+export * from './FtVehicleSuspensionPhysics.js';

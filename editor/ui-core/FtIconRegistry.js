@@ -45,6 +45,17 @@ export const FT_ICON_SPECS = Object.freeze({
   plus: [['path', { d: 'M8 3v10M3 8h10' }]],
   sliders: [['path', { d: 'M2.5 4.5h11M2.5 8h11M2.5 11.5h11' }], ['circle', { cx: '5.5', cy: '4.5', r: '1.3', fill: 'currentColor' }], ['circle', { cx: '10.5', cy: '8', r: '1.3', fill: 'currentColor' }], ['circle', { cx: '6.5', cy: '11.5', r: '1.3', fill: 'currentColor' }]],
   spark: [['path', { d: 'M8 2v3.2M8 10.8V14M2 8h3.2M10.8 8H14M4 4l2 2M10 10l2 2M12 4l-2 2M6 10l-2 2' }]],
+  filter: [['path', { d: 'M2.2 3.2h11.6L9.4 8.2v4.1l-2.8 1.2V8.2L2.2 3.2z' }]],
+  save: [['path', { d: 'M3 2.5h8.2l2.3 2.3v8.7a1 1 0 01-1 1h-9a1 1 0 01-1-1v-10a1 1 0 011-1z' }], ['path', { d: 'M5 2.5v3.5h5.5V2.5M5 13.5V9.5h6v4' }]],
+  refresh: [['path', { d: 'M13.2 8a5.2 5.2 0 11-1.5-3.7' }], ['path', { d: 'M13.2 2.4v2.9h-2.9' }]],
+  undo: [['path', { d: 'M4.5 6.2H10a3.2 3.2 0 110 6.4H7.2' }], ['path', { d: 'M6.6 3.8L4.2 6.2l2.4 2.4' }]],
+  redo: [['path', { d: 'M11.5 6.2H6a3.2 3.2 0 100 6.4h2.8' }], ['path', { d: 'M9.4 3.8l2.4 2.4-2.4 2.4' }]],
+  stop: [['rect', { x: '3.8', y: '3.8', width: '8.4', height: '8.4', rx: '1.2', fill: 'currentColor', stroke: 'none' }]],
+  command: [['path', { d: 'M5.5 5.5v5M10.5 5.5v5M5.5 5.5h5M5.5 10.5h5' }], ['circle', { cx: '4.1', cy: '4.1', r: '1.4' }], ['circle', { cx: '11.9', cy: '4.1', r: '1.4' }], ['circle', { cx: '4.1', cy: '11.9', r: '1.4' }], ['circle', { cx: '11.9', cy: '11.9', r: '1.4' }]],
+  bug: [['rect', { x: '5.2', y: '5.4', width: '5.6', height: '7.4', rx: '2.8' }], ['path', { d: 'M6.3 5.4V4a1.7 1.7 0 013.4 0v1.4M2.8 7.5h2.4M10.8 7.5h2.4M2.8 10.5h2.4M10.8 10.5h2.4' }]],
+  cube: [['path', { d: 'M8 2l5.2 3v6L8 14 2.8 11V5L8 2z' }], ['path', { d: 'M2.8 5L8 8l5.2-3M8 8v6' }]],
+  box: [['rect', { x: '2.5', y: '3.2', width: '11', height: '9.6', rx: '1.4' }], ['path', { d: 'M2.5 6.4h11' }]],
+  code: [['path', { d: 'M5.8 4.8L2.6 8l3.2 3.2M10.2 4.8L13.4 8l-3.2 3.2M8.8 3.6l-1.6 8.8' }]],
 });
 
 const ENTITY_KIND_TO_ICON = Object.freeze({

@@ -3,3 +3,4 @@
 export * from './FtIconRegistry.js';
 export * from './FtUiTokens.js';
 export * from './FtLoadingFlowOverlay.js';
+export * from './FtSafeDom.js';

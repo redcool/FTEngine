@@ -76,7 +76,7 @@ export const SHOWCASE_CURATED_DOMAINS = Object.freeze([
     tagline: 'UE5 标杆运动手感练功房、0 自动旋转防晕球体相机与 CCD/13 骨休眠 Ragdoll',
     items: Object.freeze([
       Object.freeze({ id: 'ue5-feel-gym', shortTitle: 'UE5 标杆运动手感练功房', tag: 'UE5手感', sub: 'Lyra/Souls 0ms 热切 · Foot IK / Lean / TurnInPlace', loadLabel: '450ms', heavy: false, editorCapability: 'inspect', autoCollapseSidebar: false }),
-      Object.freeze({ id: 'camera-sphere-lockon', shortTitle: '物理球体防晕相机与锁怪', tag: '0自动旋', sub: '0 眩晕防穿门框横梁 + 老头环 4m Boss 双人框', loadLabel: '337ms', heavy: false, editorCapability: 'none', autoCollapseSidebar: false }),
+      Object.freeze({ id: 'multi-camera-stack-pip-splitscreen', shortTitle: 'v1.1.6 多相机栈 · PiP / 4P 分屏', tag: '多相机栈', sub: 'Base+Overlay 防穿墙 · 30Hz 双 PiP · 4P 共享单次 CSM', loadLabel: '240ms', heavy: false, editorCapability: 'inspect', autoCollapseSidebar: false }),
       Object.freeze({ id: 'physics-ragdoll', shortTitle: '物理套件 (CCD / 13 骨 Ragdoll)', tag: 'CCD', sub: '120km/h 零隧穿子步 + 休眠 0 开销 + 关节约束', loadLabel: '328ms', heavy: false, editorCapability: 'none', autoCollapseSidebar: false }),
     ]),
   }),
@@ -119,6 +119,7 @@ export const SHOWCASE_LEGACY_ARCHIVE = Object.freeze([
   Object.freeze({ id: 'water-foliage', ver: 'F2', group: '光照与世界', reason: '一场三用踩草涟漪交互生态专项台' }),
   Object.freeze({ id: 'gpu-animtex', ver: 'M4', group: '动画与内核', reason: 'FTAT v2 GPU 骨骼纹理与骨骼胶囊粒子专项台' }),
   Object.freeze({ id: 'action-combat', ver: 'M5', group: '动画与内核', reason: '魂系 4 层战斗原型（已被 v1110 独立切片吸收）' }),
+  Object.freeze({ id: 'camera-sphere-lockon', ver: 'v0610', group: '动画与内核', reason: '物理球体防晕相机与锁怪（域 04 旗舰位升级纳入 v1160 多相机栈）' }),
   Object.freeze({ id: 'fttime-soft-lockon', ver: 'v0620', group: '动画与内核', reason: 'FtTime 暂停模糊与禁右键（已全站底座化）' }),
   Object.freeze({ id: 'worker-xpbd', ver: 'GC/JC', group: '动画与内核', reason: '零拷贝 Worker XPBD 与薄 RHI 专项台' }),
   Object.freeze({ id: 'hff-spatial', ver: 'HFF', group: '动画与内核', reason: '2.5D 分级流场 240+ 群怪寻路专项台', autoCollapseSidebar: true }),

@@ -105,8 +105,8 @@
       createFtPrefabLibrary, createFtSceneTransactionBus,
     } from '../foundation/scene-graph/index.js';
     import { createFtHierarchyTreePanel } from '../editor/FtHierarchyTreePanel.js';
-    import { injectFtEditorTheme, createFtThemeSelector, createFtContextMenu, buildStandardEntityMenuItems, mountFtEditorMenuWithPublishLauncher } from '../editor/index.js';
-    import { createFtSchemaInspectorPanel, quatToEulerDeg } from '../editor/FtSchemaInspectorPanel.js';
+    import { injectFtEditorTheme, createFtThemeSelector, createFtContextMenu, buildStandardEntityMenuItems, mountFtEditorMenuWithPublishLauncher, createFtDetailsInspector, mountFtEditorPhase2Kit } from '../editor/index.js';
+    import { quatToEulerDeg } from '../editor/FtSchemaInspectorPanel.js';
     import { createFtAssetPalettePanel } from '../editor/FtAssetPalettePanel.js';
     import { createEditorPanelWindowManager } from '../editor/EditorPanelWindowManager.js';
     import { createFtEcsSoaMemoryInspectorPanel } from '../editor/FtEcsSoaMemoryInspectorPanel.js';
@@ -253,7 +253,7 @@
       if (selBadgeEl) selBadgeEl.textContent = go ? `选中: ${go.name}` : '选中: (无)';
     }
 
-    inspector = createFtSchemaInspectorPanel({
+    inspector = createFtDetailsInspector({
       container: document.getElementById('right-pane'), world, registry, prefabLibrary, bus,
       onPlayStateChange: (playing) => {
         document.getElementById('st-mode').textContent = playing ? 'Mode: Play (运行时物理/Animator/粒子仿真中)' : 'Mode: Edit (已无损还原组装快照)';
@@ -393,13 +393,15 @@
       colGizmoOn = !colGizmoOn; vp.setColliderGizmosVisible(colGizmoOn); e.currentTarget.classList.toggle('active', colGizmoOn);
     });
 
-    const mcpHandlers = createFtEngineMcpHandlers({
-      THREE, scene: vp.scene, camera: vp.camera, renderer: vp.renderer, canvas,
-      gomExecutor: agentExecutor, sceneName: 'WastelandOutpost_v1100', renderOnce: () => vp.renderOnce(),
+    const mcpHandlers = createFtEngineMcpHandlers({ THREE, scene: vp.scene, camera: vp.camera, renderer: vp.renderer, canvas, gomExecutor: agentExecutor, sceneName: 'WastelandOutpost_v1100', renderOnce: () => vp.renderOnce() });
+    const phase2Kit = mountFtEditorPhase2Kit({
+      doc: document, windowObject: window, triggerContainer: document.querySelector('#topbar .actions'),
+      drawerItems: palette.getItems().map((it) => ({ id: it.id, category: it.kind === 'prefab' ? 'preset' : 'model', icon: it.kind === 'prefab' ? 'prefab' : 'cube', label: it.label, subtitle: it.subtitle })),
+      onSelectDrawerItem: (it) => palette.spawnItem(it.id),
+      commandHandlers: { openPublish: () => ftEditorMenu.openPublishModal(), openDebugger: () => ftEditorMenu.openRemoteDebuggerModal(), focusSelection: () => vp.camBinder.focus(), setGizmoMode: (m) => vp.gizmoBridge.setMode(m), saveScene: () => inspector.exportSceneJson(), togglePlay: () => inspector.setPlayMode(!inspector.isPlaying()) },
     });
-
     window.__FT_V1100_API__ = {
-      world, registry, prefabLibrary, bus, agentExecutor, mcpHandlers, windowManager, ftEditorMenu,
+      world, registry, prefabLibrary, bus, agentExecutor, mcpHandlers, windowManager, ftEditorMenu, phase2Kit, drawer: phase2Kit.drawer, commandPalette: phase2Kit.palette,
       renderBridge: vp.renderBridge, hierarchy, inspector, palette, soaMemoryInspector, camBinder: vp.camBinder, gizmoBridge: vp.gizmoBridge,
       openPublishModal: () => ftEditorMenu.openPublishModal(),
       openRemoteDebuggerModal: () => ftEditorMenu.openRemoteDebuggerModal(),

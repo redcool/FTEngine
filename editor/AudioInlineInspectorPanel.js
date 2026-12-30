@@ -5,6 +5,8 @@
 //   3. 输出 Scene 内 3D 衰减球体线框 Gizmo 描述（内圈 refDist 青色 / 外圈 maxDist 琥珀色）+ 内联波形预览 + 无头安全试听；
 //   4. 经 EditorSaveBridge 原子保存至 content/data/audio/*.audio.json。
 
+import { clearDomChildren, createDomEl, createSvgEl } from './ui-core/FtSafeDom.js';
+
 export const AUDIO_BUS_OPTIONS = Object.freeze(['BGM', 'SFX', 'Ambient', 'Voice']);
 
 function clamp(v, lo, hi) {
@@ -130,7 +132,9 @@ export function createAudioInlineInspectorState({
         audioMixer.playCue(cue.cueId, { bus: cue.bus, volume: cue.volume, pitch: pitchSample });
         lastAuditionInfo = { played: true, mode: 'audio_mixer', cueId: cue.cueId, bus: cue.bus, pitch: Number(pitchSample.toFixed(3)) };
         return lastAuditionInfo;
-      } catch {}
+      } catch (err) {
+        console.debug?.('[AudioInlineInspectorPanel] audition fallback:', err?.message || err);
+      }
     }
     lastAuditionInfo = {
       played: true,
@@ -178,68 +182,96 @@ export function createAudioInlineInspectorState({
  */
 export function renderAudioInlineInspectorPanel(container, audioState, { onChange = null } = {}) {
   if (!container || !audioState) return;
+  const doc = container.ownerDocument || (typeof document !== 'undefined' ? document : null);
+  if (!doc || typeof doc.createElement !== 'function') return;
+  const el = (tag, attrs, ...ch) => createDomEl(tag, { _doc: doc, ...(attrs || {}) }, ...ch);
+  const svg = (tag, attrs, ...ch) => createSvgEl(tag, { _doc: doc, ...(attrs || {}) }, ...ch);
   const cue = audioState.getCue();
   const bars = buildInlineWaveformBars(cue.cueId, 28);
   const lastAud = audioState.getLastAuditionInfo();
-
-  const barsSvg = bars
-    .map((amp, i) => {
-      const h = Math.max(4, Math.round(amp * 34));
-      const y = 36 - h;
-      return `<rect x="${i * 9 + 2}" y="${y}" width="6" height="${h}" rx="2" fill="#38bdf8" opacity="${(0.55 + amp * 0.45).toFixed(2)}" />`;
-    })
-    .join('');
-
-  container.innerHTML = `
-    <div class="ft-audio-inline" data-inline-audio="true">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-        <span style="font-weight:700;color:#7dd3fc;">🔊 音频小编辑器（Inspector 内联）</span>
-        <span style="font-size:10px;color:#34d399;">零独立大窗</span>
-      </div>
-      <div style="background:#0c1118;border:1px solid #263244;border-radius:6px;padding:6px;margin-bottom:7px;">
-        <svg width="256" height="38" viewBox="0 0 256 38" style="display:block;width:100%;height:38px;">${barsSvg}</svg>
-        <div style="display:flex;gap:6px;margin-top:5px;align-items:center;">
-          <button class="ft-ed-btn green" data-au-play>▶ 试听 Cue</button>
-          <span style="font-size:10.5px;color:#94a3b8;font-family:monospace;">${lastAud ? `已试听 pitch=${lastAud.pitch}` : `${cue.bus} · ${cue.cueId}`}</span>
-        </div>
-      </div>
-      <div class="insp-kv"><span>cueId</span><input data-au-field="cueId" value="${cue.cueId}" style="width:146px;background:#0d131c;color:#e2e8f0;border:1px solid #334155;border-radius:3px;padding:1px 5px;font-size:11px;" /></div>
-      <div class="insp-kv">
-        <span>混音总线 Bus</span>
-        <select data-au-field="bus" style="width:146px;background:#0d131c;color:#e2e8f0;border:1px solid #334155;border-radius:3px;padding:1px 4px;font-size:11px;">
-          ${AUDIO_BUS_OPTIONS.map((b) => `<option value="${b}" ${cue.bus === b ? 'selected' : ''}>${b}</option>`).join('')}
-        </select>
-      </div>
-      <div class="insp-kv"><span>音量 (${cue.volume.toFixed(2)})</span><input type="range" min="0" max="1.5" step="0.02" value="${cue.volume}" data-au-field="volume" style="width:136px;" /></div>
-      <div class="insp-kv"><span>音高抖动</span><span style="color:#bae6fd;">[${cue.pitchJitter[0].toFixed(2)}, ${cue.pitchJitter[1].toFixed(2)}]</span></div>
-      <div class="insp-kv"><span>3D 内圈 refDist (${cue.spatial3d.refDist}m)</span><input type="range" min="1" max="16" step="0.5" value="${cue.spatial3d.refDist}" data-au-field="refDist" style="width:110px;" /></div>
-      <div class="insp-kv"><span>3D 外圈 maxDist (${cue.spatial3d.maxDist}m)</span><input type="range" min="4" max="48" step="1" value="${cue.spatial3d.maxDist}" data-au-field="maxDist" style="width:110px;" /></div>
-      <button class="ft-ed-btn amber" data-au-save style="width:100%;margin-top:7px;padding:5px;">💾 保存 content/data/audio/${cue.cueId}.audio.json</button>
-    </div>
-  `;
-
   const emit = () => {
     renderAudioInlineInspectorPanel(container, audioState, { onChange });
     if (typeof onChange === 'function') onChange();
   };
 
-  container.querySelector('[data-au-play]')?.addEventListener('click', () => {
-    audioState.audition();
-    emit();
-  });
-  container.querySelector('[data-au-save]')?.addEventListener('click', () => {
-    audioState.saveAudioCue();
-  });
-  container.querySelectorAll('[data-au-field]').forEach((el) => {
-    const field = el.getAttribute('data-au-field');
-    const evName = el.tagName === 'SELECT' || el.type === 'text' ? 'change' : 'input';
-    el.addEventListener(evName, (ev) => {
-      const val = ev.target.value;
-      if (field === 'cueId' || field === 'bus') audioState.updateCue({ [field]: val });
-      else if (field === 'volume') audioState.updateCue({ volume: Number(val) });
-      else if (field === 'refDist') audioState.updateCue({ spatial3d: { refDist: Number(val) } });
-      else if (field === 'maxDist') audioState.updateCue({ spatial3d: { maxDist: Number(val) } });
-      emit();
-    });
-  });
+  const waveSvg = svg(
+    'svg',
+    { width: '256', height: '38', viewBox: '0 0 256 38', style: 'display:block;width:100%;height:38px;' },
+    bars.map((amp, i) => {
+      const h = Math.max(4, Math.round(amp * 34));
+      return svg('rect', {
+        x: String(i * 9 + 2), y: String(36 - h), width: '6', height: String(h),
+        rx: '2', fill: '#38bdf8', opacity: (0.55 + amp * 0.45).toFixed(2),
+      });
+    }),
+  );
+
+  const root = el('div', { className: 'ft-audio-inline', 'data-inline-audio': 'true' },
+    el('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;' },
+      el('span', { style: 'font-weight:700;color:#7dd3fc;' }, '🔊 音频小编辑器（Inspector 内联）'),
+      el('span', { style: 'font-size:10px;color:#34d399;' }, '零独立大窗'),
+    ),
+    el('div', { style: 'background:#0c1118;border:1px solid #263244;border-radius:6px;padding:6px;margin-bottom:7px;' },
+      waveSvg,
+      el('div', { style: 'display:flex;gap:6px;margin-top:5px;align-items:center;' },
+        el('button', {
+          type: 'button', className: 'ft-ed-btn green', 'data-au-play': '',
+          onclick: () => { audioState.audition(); emit(); },
+        }, '▶ 试听 Cue'),
+        el('span', { style: 'font-size:10.5px;color:#94a3b8;font-family:monospace;' }, lastAud ? `已试听 pitch=${lastAud.pitch}` : `${cue.bus} · ${cue.cueId}`),
+      ),
+    ),
+    el('div', { className: 'insp-kv' },
+      el('span', null, 'cueId'),
+      el('input', {
+        type: 'text', 'data-au-field': 'cueId', value: cue.cueId,
+        style: 'width:146px;background:#0d131c;color:#e2e8f0;border:1px solid #334155;border-radius:3px;padding:1px 5px;font-size:11px;',
+        onchange: (ev) => { audioState.updateCue({ cueId: ev.target.value }); emit(); },
+      }),
+    ),
+    el('div', { className: 'insp-kv' },
+      el('span', null, '混音总线 Bus'),
+      el('select', {
+        'data-au-field': 'bus',
+        style: 'width:146px;background:#0d131c;color:#e2e8f0;border:1px solid #334155;border-radius:3px;padding:1px 4px;font-size:11px;',
+        onchange: (ev) => { audioState.updateCue({ bus: ev.target.value }); emit(); },
+      }, AUDIO_BUS_OPTIONS.map((b) => el('option', { value: b, selected: cue.bus === b }, b))),
+    ),
+    el('div', { className: 'insp-kv' },
+      el('span', null, `音量 (${cue.volume.toFixed(2)})`),
+      el('input', {
+        type: 'range', min: '0', max: '1.5', step: '0.02', value: String(cue.volume),
+        'data-au-field': 'volume', style: 'width:136px;',
+        oninput: (ev) => { audioState.updateCue({ volume: Number(ev.target.value) }); emit(); },
+      }),
+    ),
+    el('div', { className: 'insp-kv' },
+      el('span', null, '音高抖动'),
+      el('span', { style: 'color:#bae6fd;' }, `[${cue.pitchJitter[0].toFixed(2)}, ${cue.pitchJitter[1].toFixed(2)}]`),
+    ),
+    el('div', { className: 'insp-kv' },
+      el('span', null, `3D 内圈 refDist (${cue.spatial3d.refDist}m)`),
+      el('input', {
+        type: 'range', min: '1', max: '16', step: '0.5', value: String(cue.spatial3d.refDist),
+        'data-au-field': 'refDist', style: 'width:110px;',
+        oninput: (ev) => { audioState.updateCue({ spatial3d: { refDist: Number(ev.target.value) } }); emit(); },
+      }),
+    ),
+    el('div', { className: 'insp-kv' },
+      el('span', null, `3D 外圈 maxDist (${cue.spatial3d.maxDist}m)`),
+      el('input', {
+        type: 'range', min: '4', max: '48', step: '1', value: String(cue.spatial3d.maxDist),
+        'data-au-field': 'maxDist', style: 'width:110px;',
+        oninput: (ev) => { audioState.updateCue({ spatial3d: { maxDist: Number(ev.target.value) } }); emit(); },
+      }),
+    ),
+    el('button', {
+      type: 'button', className: 'ft-ed-btn amber', 'data-au-save': '',
+      style: 'width:100%;margin-top:7px;padding:5px;',
+      onclick: () => { audioState.saveAudioCue(); },
+    }, `💾 保存 content/data/audio/${cue.cueId}.audio.json`),
+  );
+
+  clearDomChildren(container);
+  if (root) container.appendChild(root);
 }

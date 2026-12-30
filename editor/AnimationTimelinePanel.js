@@ -10,6 +10,7 @@ import {
 } from '../animation/ft-animation/FtAnimationClip.js';
 import { createFtAnimationEvaluator } from '../animation/ft-animation/FtAnimationEvaluator.js';
 import { createFtAnimationPlayer } from '../animation/ft-animation/FtAnimationPlayer.js';
+import { clearDomChildren, createDomEl, createSvgEl } from './ui-core/FtSafeDom.js';
 
 function deepClone(v) {
   return JSON.parse(JSON.stringify(v));
@@ -213,96 +214,99 @@ export function createAnimationTimelineState({
  */
 export function renderAnimationTimelinePanel(container, timelineState, { onChange = null } = {}) {
   if (!container || !timelineState) return;
+  const doc = container.ownerDocument || (typeof document !== 'undefined' ? document : null);
+  const h = (tag, attrs, ...ch) => createDomEl(tag, { _doc: doc, ...(attrs || {}) }, ...ch);
   const clip = timelineState.getClipData();
   const pState = timelineState.player.getState();
   const selTrackIdx = timelineState.getSelectedTrackIndex();
   const curve = timelineState.sampleTrackCurveSvgPoints(selTrackIdx, 36, 210, 52);
-
-  const trackRowsHtml = clip.tracks
-    .map((tr, ti) => {
-      const isSel = ti === selTrackIdx;
-      const diamonds = tr.keyframes
-        .map((kf, ki) => {
-          const pct = Math.max(0, Math.min(100, (kf.time / Math.max(0.01, clip.duration)) * 100));
-          return `<span class="ft-tl-kf" data-track="${ti}" data-kf="${ki}" title="t=${kf.time.toFixed(2)}s" style="left:${pct.toFixed(1)}%;"></span>`;
-        })
-        .join('');
-      return `
-        <div class="ft-tl-row ${isSel ? 'selected' : ''}" data-select-track="${ti}">
-          <div class="ft-tl-label">${tr.targetPath} <span class="ft-tl-interp">${tr.interpolation}</span></div>
-          <div class="ft-tl-lane">${diamonds}<span class="ft-tl-playhead" style="left:${((pState.currentTime / Math.max(0.01, clip.duration)) * 100).toFixed(1)}%;"></span></div>
-        </div>
-      `;
-    })
-    .join('');
-
-  container.innerHTML = `
-    <div class="ft-tl-bar">
-      <button class="ft-ed-btn" data-tl-action="toggle-play">${pState.playing ? '⏸ Pause' : '▶ Play'}</button>
-      <button class="ft-ed-btn" data-tl-action="stop">⏹ Stop</button>
-      <input type="range" min="0" max="${clip.duration}" step="0.02" value="${pState.currentTime.toFixed(2)}" data-tl-action="scrub" style="width:160px;" />
-      <span class="ft-tl-time">${pState.currentTime.toFixed(2)}s / ${clip.duration.toFixed(2)}s</span>
-      <select class="ft-tl-select" data-tl-action="interp">
-        ${Object.values(FT_ANIMATION_INTERPOLATIONS)
-          .map((m) => `<option value="${m}" ${clip.tracks[selTrackIdx]?.interpolation === m ? 'selected' : ''}>${m}</option>`)
-          .join('')}
-      </select>
-      <button class="ft-ed-btn" data-tl-action="add-kf">+ Keyframe</button>
-      <button class="ft-ed-btn amber" data-tl-action="save-anim">💾 Save .anim.json</button>
-    </div>
-    <div class="ft-tl-body">
-      <div class="ft-tl-tracks">${trackRowsHtml}</div>
-      <div class="ft-tl-curve">
-        <div class="ft-tl-curve-title">${curve.trackPath} [${curve.minValue}..${curve.maxValue}]</div>
-        <svg width="210" height="52" viewBox="0 0 210 52">
-          <polyline fill="none" stroke="#38bdf8" stroke-width="2" points="${curve.polylinePoints}" />
-        </svg>
-      </div>
-    </div>
-  `;
+  const durSafe = Math.max(0.01, clip.duration);
+  const playheadPct = ((pState.currentTime / durSafe) * 100).toFixed(1);
 
   const emit = () => {
     renderAnimationTimelinePanel(container, timelineState, { onChange });
     if (typeof onChange === 'function') onChange();
   };
 
-  container.querySelector('[data-tl-action="toggle-play"]')?.addEventListener('click', () => {
-    if (timelineState.player.getState().playing) timelineState.player.pause();
-    else timelineState.player.play();
-    emit();
-  });
-  container.querySelector('[data-tl-action="stop"]')?.addEventListener('click', () => {
-    timelineState.player.stop();
-    emit();
-  });
-  container.querySelector('[data-tl-action="scrub"]')?.addEventListener('input', (ev) => {
-    timelineState.player.seek(Number(ev.target.value), { fireEvents: false });
-    emit();
-  });
-  container.querySelector('[data-tl-action="interp"]')?.addEventListener('change', (ev) => {
-    timelineState.setTrackInterpolation(selTrackIdx, ev.target.value);
-    emit();
-  });
-  container.querySelector('[data-tl-action="add-kf"]')?.addEventListener('click', () => {
-    const tr = clip.tracks[selTrackIdx];
-    const nowT = Number(timelineState.player.getState().currentTime.toFixed(2));
-    const slot = timelineState.player.outputSlots[selTrackIdx];
-    const val =
-      tr.valueType === 'vec3' || tr.valueType === 'color'
-        ? [slot.vec3[0], slot.vec3[1], slot.vec3[2]]
-        : tr.valueType === 'bool'
-          ? slot.bool
-          : Number(slot.scalar.toFixed(3));
-    timelineState.addOrUpdateKeyframe(selTrackIdx, { time: nowT, value: val });
-    emit();
-  });
-  container.querySelector('[data-tl-action="save-anim"]')?.addEventListener('click', () => {
-    timelineState.saveAnimation();
-  });
-  container.querySelectorAll('[data-select-track]').forEach((row) => {
-    row.addEventListener('click', () => {
-      timelineState.setSelectedTrackIndex(Number(row.getAttribute('data-select-track')));
-      emit();
+  const trackRows = clip.tracks.map((tr, ti) => {
+    const isSel = ti === selTrackIdx;
+    const diamonds = tr.keyframes.map((kf, ki) => {
+      const pct = Math.max(0, Math.min(100, (kf.time / durSafe) * 100));
+      return h('span', {
+        className: 'ft-tl-kf',
+        'data-track': ti,
+        'data-kf': ki,
+        dataset: { track: ti, kf: ki },
+        title: `t=${kf.time.toFixed(2)}s`,
+        style: `left:${pct.toFixed(1)}%;`,
+      });
     });
+    return h('div', {
+      className: `ft-tl-row ${isSel ? 'selected' : ''}`,
+      'data-select-track': ti,
+      dataset: { selectTrack: ti },
+      onClick: () => { timelineState.setSelectedTrackIndex(ti); emit(); },
+    },
+    h('div', { className: 'ft-tl-label' }, `${tr.targetPath} `, h('span', { className: 'ft-tl-interp' }, tr.interpolation)),
+    h('div', { className: 'ft-tl-lane' }, diamonds, h('span', { className: 'ft-tl-playhead', style: `left:${playheadPct}%;` }))
+    );
   });
+
+  clearDomChildren(container);
+  const bar = h('div', { className: 'ft-tl-bar' },
+    h('button', {
+      className: 'ft-ed-btn', 'data-tl-action': 'toggle-play',
+      onClick: () => {
+        if (timelineState.player.getState().playing) timelineState.player.pause();
+        else timelineState.player.play();
+        emit();
+      },
+    }, pState.playing ? '⏸ Pause' : '▶ Play'),
+    h('button', {
+      className: 'ft-ed-btn', 'data-tl-action': 'stop',
+      onClick: () => { timelineState.player.stop(); emit(); },
+    }, '⏹ Stop'),
+    h('input', {
+      type: 'range', min: 0, max: clip.duration, step: 0.02, value: pState.currentTime.toFixed(2),
+      'data-tl-action': 'scrub', style: 'width:160px;',
+      onInput: (ev) => { timelineState.player.seek(Number(ev.target.value), { fireEvents: false }); emit(); },
+    }),
+    h('span', { className: 'ft-tl-time' }, `${pState.currentTime.toFixed(2)}s / ${clip.duration.toFixed(2)}s`),
+    h('select', {
+      className: 'ft-tl-select', 'data-tl-action': 'interp',
+      onChange: (ev) => { timelineState.setTrackInterpolation(selTrackIdx, ev.target.value); emit(); },
+    }, Object.values(FT_ANIMATION_INTERPOLATIONS).map((m) => h('option', {
+      value: m, selected: clip.tracks[selTrackIdx]?.interpolation === m,
+    }, m))),
+    h('button', {
+      className: 'ft-ed-btn', 'data-tl-action': 'add-kf',
+      onClick: () => {
+        const tr = clip.tracks[selTrackIdx];
+        const nowT = Number(timelineState.player.getState().currentTime.toFixed(2));
+        const slot = timelineState.player.outputSlots[selTrackIdx];
+        const val = tr.valueType === 'vec3' || tr.valueType === 'color'
+          ? [slot.vec3[0], slot.vec3[1], slot.vec3[2]]
+          : tr.valueType === 'bool' ? slot.bool : Number(slot.scalar.toFixed(3));
+        timelineState.addOrUpdateKeyframe(selTrackIdx, { time: nowT, value: val });
+        emit();
+      },
+    }, '+ Keyframe'),
+    h('button', {
+      className: 'ft-ed-btn amber', 'data-tl-action': 'save-anim',
+      onClick: () => { timelineState.saveAnimation(); },
+    }, '💾 Save .anim.json')
+  );
+
+  const svg = createSvgEl('svg', { _doc: doc, width: '210', height: '52', viewBox: '0 0 210 52' },
+    createSvgEl('polyline', { _doc: doc, fill: 'none', stroke: '#38bdf8', 'stroke-width': '2', points: curve.polylinePoints })
+  );
+  const body = h('div', { className: 'ft-tl-body' },
+    h('div', { className: 'ft-tl-tracks' }, trackRows),
+    h('div', { className: 'ft-tl-curve' },
+      h('div', { className: 'ft-tl-curve-title' }, `${curve.trackPath} [${curve.minValue}..${curve.maxValue}]`),
+      svg
+    )
+  );
+  if (bar) container.appendChild(bar);
+  if (body) container.appendChild(body);
 }

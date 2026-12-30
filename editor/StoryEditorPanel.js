@@ -2,6 +2,7 @@
 // 严守 KISS 原则：采用清晰竖向卡片流（严禁重型连线节点图），支持 📍场景拾点 与 实时 StorySchemaValidator 绿/红标。
 
 import { STORY_STEP_TYPES } from '../world/story-runtime/StorySchemaValidator.js';
+import { clearDomChildren, createDomEl } from './ui-core/FtSafeDom.js';
 
 const STEP_TYPE_BADGE = Object.freeze({
   dialogue: { label: 'DIALOGUE', color: '#38bdf8', bg: '#0c2d42' },
@@ -13,12 +14,30 @@ const STEP_TYPE_BADGE = Object.freeze({
   parallel: { label: 'PARALLEL', color: '#c084fc', bg: '#2e1645' },
 });
 
-function escapeHtml(text) {
-  return String(text ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+const ADD_STEP_BUTTONS = Object.freeze([
+  ['dialogue', '+ 台词'],
+  ['actor_move', '+ 走位'],
+  ['parallel', '+ 并行轨'],
+  ['cue', '+ 演出'],
+  ['choice', '+ 分支'],
+  ['state', '+ 状态'],
+  ['wait', '+ 等待'],
+]);
+
+function mkH(container) {
+  const doc = container?.ownerDocument || (typeof document !== 'undefined' ? document : null);
+  return (tag, attrs, ...ch) => createDomEl(tag, { _doc: doc, ...(attrs || {}) }, ...ch);
+}
+
+function setDom(container, ...nodes) {
+  clearDomChildren(container);
+  for (const n of nodes) {
+    if (n) container.appendChild(n);
+  }
+}
+
+function mkRow(h, label, ctrl) {
+  return h('div', { className: 'ft-ed-row' }, h('span', null, label), ctrl);
 }
 
 function summarizeStep(step) {
@@ -56,47 +75,32 @@ function summarizeStep(step) {
 }
 
 export function renderStoryLeftPane({ container, storyStage, onChanged }) {
+  const h = mkH(container);
   const stories = storyStage.getStories();
   const sel = storyStage.getSelection();
 
-  container.innerHTML = `
-    <div class="ft-ed-panel-header">
-      <span>Story 剧本列表</span>
-      <span style="display:flex;gap:4px;">
-        <button class="ft-ed-icon-btn on" data-sact="new-story">+ 新建</button>
-        <button class="ft-ed-icon-btn" data-sact="dup-story">复制</button>
-      </span>
-    </div>
-    <div id="ftEdStoryListBody"></div>
-  `;
+  const listBody = h('div', { id: 'ftEdStoryListBody' },
+    stories.map((story) => h('div', {
+      className: `ft-ed-tree-row ${story.id === sel.activeStoryId ? 'selected' : ''}`,
+      style: 'flex-direction:column;align-items:flex-start;gap:2px;',
+      onClick: () => { storyStage.selectStory(story.id); onChanged(`已切换剧本：${story.title}`); },
+    },
+    h('div', { style: 'font-weight:700;font-size:11px;' }, story.title),
+    h('div', { style: 'font-size:10px;color:#94a3b8;' }, `${story.id} · ${story.steps.length} 步`),
+    h('div', { style: 'font-size:10px;color:#38bdf8;' }, `trigger: ${story.trigger?.type || 'manual'} ${story.trigger?.npcId ? `(${story.trigger.npcId})` : ''}`)
+    ))
+  );
 
-  container.querySelector('[data-sact="new-story"]')?.addEventListener('click', () => {
-    storyStage.createStory();
-    onChanged('已新建空白剧情剧本');
-  });
-  container.querySelector('[data-sact="dup-story"]')?.addEventListener('click', () => {
-    storyStage.duplicateActiveStory();
-    onChanged('已复制当前剧本副本');
-  });
-
-  const body = container.querySelector('#ftEdStoryListBody');
-  stories.forEach((story) => {
-    const row = document.createElement('div');
-    row.className = `ft-ed-tree-row ${story.id === sel.activeStoryId ? 'selected' : ''}`;
-    row.style.flexDirection = 'column';
-    row.style.alignItems = 'flex-start';
-    row.style.gap = '2px';
-    row.innerHTML = `
-      <div style="font-weight:700;font-size:11px;">${escapeHtml(story.title)}</div>
-      <div style="font-size:10px;color:#94a3b8;">${escapeHtml(story.id)} · ${story.steps.length} 步</div>
-      <div style="font-size:10px;color:#38bdf8;">trigger: ${escapeHtml(story.trigger?.type || 'manual')} ${story.trigger?.npcId ? `(${escapeHtml(story.trigger.npcId)})` : ''}</div>
-    `;
-    row.addEventListener('click', () => {
-      storyStage.selectStory(story.id);
-      onChanged(`已切换剧本：${story.title}`);
-    });
-    body.appendChild(row);
-  });
+  setDom(container,
+    h('div', { className: 'ft-ed-panel-header' },
+      h('span', null, 'Story 剧本列表'),
+      h('span', { style: 'display:flex;gap:4px;' },
+        h('button', { className: 'ft-ed-icon-btn on', 'data-sact': 'new-story', onClick: () => { storyStage.createStory(); onChanged('已新建空白剧情剧本'); } }, '+ 新建'),
+        h('button', { className: 'ft-ed-icon-btn', 'data-sact': 'dup-story', onClick: () => { storyStage.duplicateActiveStory(); onChanged('已复制当前剧本副本'); } }, '复制')
+      )
+    ),
+    listBody
+  );
 }
 
 export function renderStoryCardStream({
@@ -109,96 +113,52 @@ export function renderStoryCardStream({
   const story = storyStage.getActiveStory();
   const sel = storyStage.getSelection();
   if (!story) {
-    container.innerHTML = '';
+    clearDomChildren(container);
     return;
   }
 
+  const h = mkH(container);
   const runningIdx =
     runnerSnapshot && runnerSnapshot.activeStoryId === story.id && runnerSnapshot.state === 'running'
       ? runnerSnapshot.currentStepIndex
       : -1;
 
-  container.innerHTML = `
-    <div class="ft-ed-story-stream-bar">
-      <span style="font-weight:700;color:#93c5fd;">竖向指令卡片流（${story.steps.length} 步）</span>
-      <span style="display:flex;gap:4px;flex-wrap:wrap;">
-        <button class="ft-ed-btn" data-add="dialogue">+ 台词</button>
-        <button class="ft-ed-btn" data-add="actor_move">+ 走位</button>
-        <button class="ft-ed-btn" data-add="parallel">+ 并行轨</button>
-        <button class="ft-ed-btn" data-add="cue">+ 演出</button>
-        <button class="ft-ed-btn" data-add="choice">+ 分支</button>
-        <button class="ft-ed-btn" data-add="state">+ 状态</button>
-        <button class="ft-ed-btn" data-add="wait">+ 等待</button>
-      </span>
-    </div>
-    <div class="ft-ed-story-cards" id="ftEdStoryCards"></div>
-  `;
-
-  container.querySelectorAll('button[data-add]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const idx = storyStage.insertStep(btn.dataset.add);
-      onChanged(`已在 #${idx} 插入 ${btn.dataset.add} 指令`);
-    });
-  });
-
-  const cardsWrap = container.querySelector('#ftEdStoryCards');
-  story.steps.forEach((step, idx) => {
+  const cards = story.steps.map((step, idx) => {
     const badge = STEP_TYPE_BADGE[step.type] || STEP_TYPE_BADGE.wait;
     const isSelected = idx === sel.selectedStepIndex;
     const isRunning = idx === runningIdx;
-    const card = document.createElement('div');
-    card.className = `ft-ed-story-card ${isSelected ? 'selected' : ''} ${isRunning ? 'running' : ''}`;
-    card.innerHTML = `
-      <div style="display:flex;align-items:center;gap:6px;min-width:0;">
-        <span style="color:#64748b;font-family:monospace;font-size:10px;width:20px;">#${idx}</span>
-        <span style="padding:1px 6px;border-radius:3px;font-size:10px;font-weight:700;color:${badge.color};background:${badge.bg};border:1px solid ${badge.color}44;">${badge.label}</span>
-        <span style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(summarizeStep(step))}</span>
-      </div>
-      <div style="display:flex;gap:3px;flex-shrink:0;">
-        <button class="ft-ed-icon-btn on" data-play="${idx}" title="从此步试演">▶</button>
-        <button class="ft-ed-icon-btn" data-up="${idx}" ${idx === 0 ? 'disabled' : ''}>↑</button>
-        <button class="ft-ed-icon-btn" data-down="${idx}" ${idx === story.steps.length - 1 ? 'disabled' : ''}>↓</button>
-        <button class="ft-ed-icon-btn" data-dup="${idx}">复</button>
-        <button class="ft-ed-icon-btn" data-del="${idx}" ${story.steps.length <= 1 ? 'disabled' : ''}>删</button>
-      </div>
-    `;
+    const stopAct = (fn) => (e) => { e.stopPropagation(); fn(); };
 
-    card.addEventListener('click', (e) => {
-      if (e.target.dataset.play !== undefined) {
-        e.stopPropagation();
-        storyStage.selectStep(idx, 0);
-        onPlayFromStep?.(idx);
-        return;
-      }
-      if (e.target.dataset.up !== undefined) {
-        e.stopPropagation();
-        storyStage.moveStep(idx, idx - 1);
-        onChanged(`已上移指令 #${idx}`);
-        return;
-      }
-      if (e.target.dataset.down !== undefined) {
-        e.stopPropagation();
-        storyStage.moveStep(idx, idx + 1);
-        onChanged(`已下移指令 #${idx}`);
-        return;
-      }
-      if (e.target.dataset.dup !== undefined) {
-        e.stopPropagation();
-        storyStage.duplicateStep(idx);
-        onChanged(`已复制指令 #${idx}`);
-        return;
-      }
-      if (e.target.dataset.del !== undefined) {
-        e.stopPropagation();
-        storyStage.deleteStep(idx);
-        onChanged(`已删除指令 #${idx}`);
-        return;
-      }
-      storyStage.selectStep(idx, 0);
-      onChanged();
-    });
-    cardsWrap.appendChild(card);
+    return h('div', {
+      className: `ft-ed-story-card ${isSelected ? 'selected' : ''} ${isRunning ? 'running' : ''}`,
+      onClick: () => { storyStage.selectStep(idx, 0); onChanged(); },
+    },
+    h('div', { style: 'display:flex;align-items:center;gap:6px;min-width:0;' },
+      h('span', { style: 'color:#64748b;font-family:monospace;font-size:10px;width:20px;' }, `#${idx}`),
+      h('span', { style: `padding:1px 6px;border-radius:3px;font-size:10px;font-weight:700;color:${badge.color};background:${badge.bg};border:1px solid ${badge.color}44;` }, badge.label),
+      h('span', { style: 'font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, summarizeStep(step))
+    ),
+    h('div', { style: 'display:flex;gap:3px;flex-shrink:0;' },
+      h('button', { className: 'ft-ed-icon-btn on', 'data-play': idx, dataset: { play: idx }, title: '从此步试演', onClick: stopAct(() => { storyStage.selectStep(idx, 0); onPlayFromStep?.(idx); }) }, '▶'),
+      h('button', { className: 'ft-ed-icon-btn', 'data-up': idx, dataset: { up: idx }, disabled: idx === 0, onClick: stopAct(() => { if (idx > 0) { storyStage.moveStep(idx, idx - 1); onChanged(`已上移指令 #${idx}`); } }) }, '↑'),
+      h('button', { className: 'ft-ed-icon-btn', 'data-down': idx, dataset: { down: idx }, disabled: idx === story.steps.length - 1, onClick: stopAct(() => { if (idx < story.steps.length - 1) { storyStage.moveStep(idx, idx + 1); onChanged(`已下移指令 #${idx}`); } }) }, '↓'),
+      h('button', { className: 'ft-ed-icon-btn', 'data-dup': idx, dataset: { dup: idx }, onClick: stopAct(() => { storyStage.duplicateStep(idx); onChanged(`已复制指令 #${idx}`); }) }, '复'),
+      h('button', { className: 'ft-ed-icon-btn', 'data-del': idx, dataset: { del: idx }, disabled: story.steps.length <= 1, onClick: stopAct(() => { if (story.steps.length > 1) { storyStage.deleteStep(idx); onChanged(`已删除指令 #${idx}`); } }) }, '删')
+    ));
   });
+
+  setDom(container,
+    h('div', { className: 'ft-ed-story-stream-bar' },
+      h('span', { style: 'font-weight:700;color:#93c5fd;' }, `竖向指令卡片流（${story.steps.length} 步）`),
+      h('span', { style: 'display:flex;gap:4px;flex-wrap:wrap;' },
+        ADD_STEP_BUTTONS.map(([type, label]) => h('button', {
+          className: 'ft-ed-btn', 'data-add': type, dataset: { add: type },
+          onClick: () => { const idx = storyStage.insertStep(type); onChanged(`已在 #${idx} 插入 ${type} 指令`); },
+        }, label))
+      )
+    ),
+    h('div', { className: 'ft-ed-story-cards', id: 'ftEdStoryCards' }, cards)
+  );
 }
 
 export function renderStoryInspector({
@@ -211,13 +171,14 @@ export function renderStoryInspector({
   onExportJson,
   onChanged,
 }) {
+  const h = mkH(container);
   const story = storyStage.getActiveStory();
   const sel = storyStage.getSelection();
   const validation = storyStage.validateActiveStory();
   const step = story?.steps?.[sel.selectedStepIndex] || null;
 
   if (!story || !step) {
-    container.innerHTML = '<div class="ft-ed-panel-header"><span>FTInspector · Story</span></div>';
+    setDom(container, h('div', { className: 'ft-ed-panel-header' }, h('span', null, 'FTInspector · Story')));
     return;
   }
 
@@ -225,150 +186,114 @@ export function renderStoryInspector({
   const subTracks = isParallel && Array.isArray(step.tracks) ? step.tracks : [];
   const editingTarget = isParallel ? subTracks[sel.selectedSubTrackIndex] || subTracks[0] : step;
   const subTrackIdxForEdit = isParallel ? sel.selectedSubTrackIndex : null;
-
-  let fieldsHtml = '';
-  if (editingTarget?.type === STORY_STEP_TYPES.DIALOGUE) {
-    fieldsHtml = `
-      <div class="ft-ed-row"><span>模式 mode</span>
-        <select class="ft-ed-num" style="width:120px;" id="stDlgMode">
-          <option value="bark" ${editingTarget.mode !== 'modal' ? 'selected' : ''}>bark (非阻塞气泡)</option>
-          <option value="modal" ${editingTarget.mode === 'modal' ? 'selected' : ''}>modal (模态框)</option>
-        </select>
-      </div>
-      <div class="ft-ed-row"><span>说话人</span><input class="ft-ed-num" style="width:155px;" id="stDlgSpeaker" value="${escapeHtml(editingTarget.speaker || '')}" /></div>
-      <div class="ft-ed-row"><span>角色 ID</span><input class="ft-ed-num" style="width:155px;" id="stDlgActor" value="${escapeHtml(editingTarget.actor || '')}" /></div>
-      <div class="ft-ed-row"><span>时长 (s)</span><input class="ft-ed-num" style="width:90px;" type="number" step="0.2" id="stDlgDur" value="${editingTarget.durationSec ?? 2.4}" /></div>
-      <div style="margin-top:4px;"><label style="color:#94a3b8;font-size:10px;">台词内容</label>
-        <textarea class="ft-ed-num" id="stDlgText" rows="3" style="margin-top:3px;resize:vertical;">${escapeHtml(editingTarget.text || '')}</textarea>
-      </div>
-    `;
-  } else if (editingTarget?.type === STORY_STEP_TYPES.ACTOR_MOVE) {
-    const toVal = Array.isArray(editingTarget.to) ? editingTarget.to.join(', ') : String(editingTarget.to || '');
-    fieldsHtml = `
-      <div class="ft-ed-row"><span>角色 actor</span><input class="ft-ed-num" style="width:155px;" id="stMoveActor" value="${escapeHtml(editingTarget.actor || '')}" /></div>
-      <div class="ft-ed-row"><span>速度 speed</span><input class="ft-ed-num" style="width:120px;" id="stMoveSpeed" value="${escapeHtml(editingTarget.speed || 'walk')}" /></div>
-      <div class="ft-ed-row"><span>目标 to</span><input class="ft-ed-num" style="width:155px;" id="stMoveTo" value="${escapeHtml(toVal)}" placeholder="锚点名 或 x, y, z" /></div>
-      <div class="ft-ed-row"><span>跟随 follow</span><input class="ft-ed-num" style="width:155px;" id="stMoveFollow" value="${escapeHtml(editingTarget.follow || '')}" placeholder="可选领队 actorId" /></div>
-      <div class="ft-ed-row" style="margin-top:6px;">
-        <button class="ft-ed-btn ${pickModeActive ? 'active' : 'amber'}" id="btnStoryPickPoint" style="width:100%;">
-          ${pickModeActive ? '📍 拾点中：请在 3D 地面点击目标坐标...' : '📍 场景拾点（点击 3D 地面填入坐标）'}
-        </button>
-      </div>
-    `;
-  } else if (editingTarget?.type === STORY_STEP_TYPES.STATE) {
-    fieldsHtml = `
-      <div class="ft-ed-row"><span>推进任务</span><input class="ft-ed-num" style="width:155px;" id="stStateQuest" value="${escapeHtml(editingTarget.questAdvance || '')}" /></div>
-      <div style="margin-top:4px;"><label style="color:#94a3b8;font-size:10px;">setFlags (JSON)</label>
-        <textarea class="ft-ed-num" id="stStateFlags" rows="3" style="margin-top:3px;">${escapeHtml(JSON.stringify(editingTarget.setFlags || {}))}</textarea>
-      </div>
-    `;
-  } else if (editingTarget?.type === STORY_STEP_TYPES.CUE) {
-    fieldsHtml = `
-      <div class="ft-ed-row"><span>角色 actor</span><input class="ft-ed-num" style="width:155px;" id="stCueActor" value="${escapeHtml(editingTarget.actor || '')}" /></div>
-      <div class="ft-ed-row"><span>动作 anim</span><input class="ft-ed-num" style="width:155px;" id="stCueAnim" value="${escapeHtml(editingTarget.anim || '')}" /></div>
-      <div class="ft-ed-row"><span>时长 (s)</span><input class="ft-ed-num" style="width:90px;" type="number" step="0.1" id="stCueDur" value="${editingTarget.durationSec ?? 1.0}" /></div>
-    `;
-  } else if (editingTarget?.type === STORY_STEP_TYPES.WAIT) {
-    fieldsHtml = `
-      <div class="ft-ed-row"><span>等待时长 (s)</span><input class="ft-ed-num" style="width:95px;" type="number" step="0.2" id="stWaitDur" value="${editingTarget.durationSec ?? 1.0}" /></div>
-      <div class="ft-ed-row"><span>或等待 Flag</span><input class="ft-ed-num" style="width:140px;" id="stWaitFlag" value="${escapeHtml(editingTarget.untilFlag || '')}" /></div>
-    `;
-  } else if (editingTarget?.type === STORY_STEP_TYPES.CHOICE) {
-    fieldsHtml = `
-      <div class="ft-ed-row"><span>提示 prompt</span><input class="ft-ed-num" style="width:165px;" id="stChoicePrompt" value="${escapeHtml(editingTarget.prompt || '')}" /></div>
-      <div style="font-size:10px;color:#94a3b8;">选项数：${(editingTarget.options || []).length}（${(editingTarget.options || []).map((o) => escapeHtml(o.label)).join(' / ')}）</div>
-    `;
-  }
-
-  container.innerHTML = `
-    <div class="ft-ed-panel-header">
-      <span>FTInspector · Story #${sel.selectedStepIndex}</span>
-      <span class="${validation.valid ? 'ft-ed-badge-ok' : 'ft-ed-badge-err'}">${validation.valid ? 'Schema PASS' : `ERR (${validation.errors.length})`}</span>
-    </div>
-    ${
-      !validation.valid
-        ? `<div class="ft-ed-section" style="background:#2b1114;color:#fca5a5;font-size:10px;">${validation.errors.map((e) => `• ${escapeHtml(e)}`).join('<br/>')}</div>`
-        : ''
-    }
-    ${
-      isParallel
-        ? `
-      <div class="ft-ed-section">
-        <div class="ft-ed-section-title"><span>Parallel 子轨 (${subTracks.length}) · waitMode=${escapeHtml(step.waitMode || 'all')}</span></div>
-        <div style="display:flex;flex-wrap:wrap;gap:4px;">
-          ${subTracks
-            .map(
-              (tr, ti) =>
-                `<button class="ft-ed-btn ${ti === sel.selectedSubTrackIndex ? 'active' : ''}" data-subtrack="${ti}">#${ti} ${escapeHtml(tr.type)} (${escapeHtml(tr.actor || tr.speaker || '')})</button>`
-            )
-            .join('')}
-        </div>
-      </div>
-    `
-        : ''
-    }
-    <div class="ft-ed-section">
-      <div class="ft-ed-section-title"><span>指令属性 · ${escapeHtml(editingTarget?.type || '')}</span></div>
-      ${fieldsHtml}
-    </div>
-    <div class="ft-ed-section">
-      <div class="ft-ed-section-title"><span>.story.json 单一真源写回</span></div>
-      <div style="font-size:10px;color:#94a3b8;margin-bottom:6px;">content/data/stories/${escapeHtml(story.id)}.story.json</div>
-      <div class="ft-ed-row" style="justify-content:flex-start;gap:6px;">
-        <button class="ft-ed-btn amber" id="btnStorySave">Ctrl+S 保存</button>
-        <button class="ft-ed-btn" id="btnStoryCopy">复制 JSON</button>
-        <button class="ft-ed-btn" id="btnStoryExport">导出文件</button>
-      </div>
-    </div>
-  `;
-
-  container.querySelectorAll('button[data-subtrack]').forEach((b) => {
-    b.addEventListener('click', () => {
-      storyStage.selectStep(sel.selectedStepIndex, Number(b.dataset.subtrack));
-      onChanged();
-    });
-  });
-
   const commitPatch = (patch) => {
     storyStage.updateStep(sel.selectedStepIndex, patch, subTrackIdxForEdit);
     onChanged('已更新剧情指令属性');
   };
 
-  container.querySelector('#stDlgMode')?.addEventListener('change', (e) => commitPatch({ mode: e.target.value }));
-  container.querySelector('#stDlgSpeaker')?.addEventListener('change', (e) => commitPatch({ speaker: e.target.value }));
-  container.querySelector('#stDlgActor')?.addEventListener('change', (e) => commitPatch({ actor: e.target.value }));
-  container.querySelector('#stDlgDur')?.addEventListener('change', (e) => commitPatch({ durationSec: Math.max(0.2, Number(e.target.value) || 2.0) }));
-  container.querySelector('#stDlgText')?.addEventListener('change', (e) => commitPatch({ text: e.target.value }));
+  const fields = [];
+  if (editingTarget?.type === STORY_STEP_TYPES.DIALOGUE) {
+    fields.push(
+      mkRow(h, '模式 mode', h('select', { className: 'ft-ed-num', style: 'width:120px;', id: 'stDlgMode', onChange: (e) => commitPatch({ mode: e.target.value }) },
+        h('option', { value: 'bark', selected: editingTarget.mode !== 'modal' }, 'bark (非阻塞气泡)'),
+        h('option', { value: 'modal', selected: editingTarget.mode === 'modal' }, 'modal (模态框)')
+      )),
+      mkRow(h, '说话人', h('input', { className: 'ft-ed-num', style: 'width:155px;', id: 'stDlgSpeaker', value: editingTarget.speaker || '', onChange: (e) => commitPatch({ speaker: e.target.value }) })),
+      mkRow(h, '角色 ID', h('input', { className: 'ft-ed-num', style: 'width:155px;', id: 'stDlgActor', value: editingTarget.actor || '', onChange: (e) => commitPatch({ actor: e.target.value }) })),
+      mkRow(h, '时长 (s)', h('input', { className: 'ft-ed-num', style: 'width:90px;', type: 'number', step: '0.2', id: 'stDlgDur', value: editingTarget.durationSec ?? 2.4, onChange: (e) => commitPatch({ durationSec: Math.max(0.2, Number(e.target.value) || 2.0) }) })),
+      h('div', { style: 'margin-top:4px;' },
+        h('label', { style: 'color:#94a3b8;font-size:10px;' }, '台词内容'),
+        h('textarea', { className: 'ft-ed-num', id: 'stDlgText', rows: 3, style: 'margin-top:3px;resize:vertical;', value: editingTarget.text || '', onChange: (e) => commitPatch({ text: e.target.value }) }, editingTarget.text || '')
+      )
+    );
+  } else if (editingTarget?.type === STORY_STEP_TYPES.ACTOR_MOVE) {
+    const toVal = Array.isArray(editingTarget.to) ? editingTarget.to.join(', ') : String(editingTarget.to || '');
+    fields.push(
+      mkRow(h, '角色 actor', h('input', { className: 'ft-ed-num', style: 'width:155px;', id: 'stMoveActor', value: editingTarget.actor || '', onChange: (e) => commitPatch({ actor: e.target.value }) })),
+      mkRow(h, '速度 speed', h('input', { className: 'ft-ed-num', style: 'width:120px;', id: 'stMoveSpeed', value: editingTarget.speed || 'walk', onChange: (e) => commitPatch({ speed: e.target.value }) })),
+      mkRow(h, '目标 to', h('input', {
+        className: 'ft-ed-num', style: 'width:155px;', id: 'stMoveTo', value: toVal, placeholder: '锚点名 或 x, y, z',
+        onChange: (e) => {
+          const raw = e.target.value.trim();
+          const parts = raw.split(',').map((n) => Number(n.trim()));
+          commitPatch({ to: parts.length === 3 && parts.every((n) => Number.isFinite(n)) ? parts : raw || undefined });
+        },
+      })),
+      mkRow(h, '跟随 follow', h('input', { className: 'ft-ed-num', style: 'width:155px;', id: 'stMoveFollow', value: editingTarget.follow || '', placeholder: '可选领队 actorId', onChange: (e) => commitPatch({ follow: e.target.value.trim() || undefined }) })),
+      h('div', { className: 'ft-ed-row', style: 'margin-top:6px;' },
+        h('button', {
+          className: `ft-ed-btn ${pickModeActive ? 'active' : 'amber'}`, id: 'btnStoryPickPoint', style: 'width:100%;',
+          onClick: () => onTogglePickMode?.(),
+        }, pickModeActive ? '📍 拾点中：请在 3D 地面点击目标坐标...' : '📍 场景拾点（点击 3D 地面填入坐标）')
+      )
+    );
+  } else if (editingTarget?.type === STORY_STEP_TYPES.STATE) {
+    const flagsStr = JSON.stringify(editingTarget.setFlags || {});
+    fields.push(
+      mkRow(h, '推进任务', h('input', { className: 'ft-ed-num', style: 'width:155px;', id: 'stStateQuest', value: editingTarget.questAdvance || '', onChange: (e) => commitPatch({ questAdvance: e.target.value }) })),
+      h('div', { style: 'margin-top:4px;' },
+        h('label', { style: 'color:#94a3b8;font-size:10px;' }, 'setFlags (JSON)'),
+        h('textarea', {
+          className: 'ft-ed-num', id: 'stStateFlags', rows: 3, style: 'margin-top:3px;', value: flagsStr,
+          onChange: (e) => {
+            try {
+              const parsed = JSON.parse(e.target.value);
+              if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) commitPatch({ setFlags: parsed });
+            } catch (err) {
+              console.warn?.('[StoryEditorPanel] invalid setFlags JSON:', err?.message || err);
+            }
+          },
+        }, flagsStr)
+      )
+    );
+  } else if (editingTarget?.type === STORY_STEP_TYPES.CUE) {
+    fields.push(
+      mkRow(h, '角色 actor', h('input', { className: 'ft-ed-num', style: 'width:155px;', id: 'stCueActor', value: editingTarget.actor || '', onChange: (e) => commitPatch({ actor: e.target.value }) })),
+      mkRow(h, '动作 anim', h('input', { className: 'ft-ed-num', style: 'width:155px;', id: 'stCueAnim', value: editingTarget.anim || '', onChange: (e) => commitPatch({ anim: e.target.value }) })),
+      mkRow(h, '时长 (s)', h('input', { className: 'ft-ed-num', style: 'width:90px;', type: 'number', step: '0.1', id: 'stCueDur', value: editingTarget.durationSec ?? 1.0, onChange: (e) => commitPatch({ durationSec: Math.max(0, Number(e.target.value) || 0) }) }))
+    );
+  } else if (editingTarget?.type === STORY_STEP_TYPES.WAIT) {
+    fields.push(
+      mkRow(h, '等待时长 (s)', h('input', { className: 'ft-ed-num', style: 'width:95px;', type: 'number', step: '0.2', id: 'stWaitDur', value: editingTarget.durationSec ?? 1.0, onChange: (e) => commitPatch({ durationSec: Math.max(0.1, Number(e.target.value) || 1.0) }) })),
+      mkRow(h, '或等待 Flag', h('input', { className: 'ft-ed-num', style: 'width:140px;', id: 'stWaitFlag', value: editingTarget.untilFlag || '', onChange: (e) => commitPatch({ untilFlag: e.target.value.trim() || undefined }) }))
+    );
+  } else if (editingTarget?.type === STORY_STEP_TYPES.CHOICE) {
+    fields.push(
+      mkRow(h, '提示 prompt', h('input', { className: 'ft-ed-num', style: 'width:165px;', id: 'stChoicePrompt', value: editingTarget.prompt || '', onChange: (e) => commitPatch({ prompt: e.target.value }) })),
+      h('div', { style: 'font-size:10px;color:#94a3b8;' }, `选项数：${(editingTarget.options || []).length}（${(editingTarget.options || []).map((o) => o.label).join(' / ')}）`)
+    );
+  }
 
-  container.querySelector('#stMoveActor')?.addEventListener('change', (e) => commitPatch({ actor: e.target.value }));
-  container.querySelector('#stMoveSpeed')?.addEventListener('change', (e) => commitPatch({ speed: e.target.value }));
-  container.querySelector('#stMoveFollow')?.addEventListener('change', (e) => commitPatch({ follow: e.target.value.trim() || undefined }));
-  container.querySelector('#stMoveTo')?.addEventListener('change', (e) => {
-    const raw = e.target.value.trim();
-    const parts = raw.split(',').map((n) => Number(n.trim()));
-    if (parts.length === 3 && parts.every((n) => Number.isFinite(n))) {
-      commitPatch({ to: parts });
-    } else {
-      commitPatch({ to: raw || undefined });
-    }
-  });
-  container.querySelector('#btnStoryPickPoint')?.addEventListener('click', () => onTogglePickMode?.());
-
-  container.querySelector('#stStateQuest')?.addEventListener('change', (e) => commitPatch({ questAdvance: e.target.value }));
-  container.querySelector('#stStateFlags')?.addEventListener('change', (e) => {
-    try {
-      const parsed = JSON.parse(e.target.value);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) commitPatch({ setFlags: parsed });
-    } catch {}
-  });
-  container.querySelector('#stCueActor')?.addEventListener('change', (e) => commitPatch({ actor: e.target.value }));
-  container.querySelector('#stCueAnim')?.addEventListener('change', (e) => commitPatch({ anim: e.target.value }));
-  container.querySelector('#stCueDur')?.addEventListener('change', (e) => commitPatch({ durationSec: Math.max(0, Number(e.target.value) || 0) }));
-  container.querySelector('#stWaitDur')?.addEventListener('change', (e) => commitPatch({ durationSec: Math.max(0.1, Number(e.target.value) || 1.0) }));
-  container.querySelector('#stWaitFlag')?.addEventListener('change', (e) => commitPatch({ untilFlag: e.target.value.trim() || undefined }));
-  container.querySelector('#stChoicePrompt')?.addEventListener('change', (e) => commitPatch({ prompt: e.target.value }));
-
-  container.querySelector('#btnStorySave')?.addEventListener('click', () => onSaveStory?.());
-  container.querySelector('#btnStoryCopy')?.addEventListener('click', () => onCopyJson?.());
-  container.querySelector('#btnStoryExport')?.addEventListener('click', () => onExportJson?.());
+  setDom(container,
+    h('div', { className: 'ft-ed-panel-header' },
+      h('span', null, `FTInspector · Story #${sel.selectedStepIndex}`),
+      h('span', { className: validation.valid ? 'ft-ed-badge-ok' : 'ft-ed-badge-err' }, validation.valid ? 'Schema PASS' : `ERR (${validation.errors.length})`)
+    ),
+    !validation.valid ? h('div', { className: 'ft-ed-section', style: 'background:#2b1114;color:#fca5a5;font-size:10px;' },
+      validation.errors.flatMap((err, i) => (i > 0 ? [h('br'), `• ${err}`] : [`• ${err}`]))
+    ) : null,
+    isParallel ? h('div', { className: 'ft-ed-section' },
+      h('div', { className: 'ft-ed-section-title' }, h('span', null, `Parallel 子轨 (${subTracks.length}) · waitMode=${step.waitMode || 'all'}`)),
+      h('div', { style: 'display:flex;flex-wrap:wrap;gap:4px;' },
+        subTracks.map((tr, ti) => h('button', {
+          className: `ft-ed-btn ${ti === sel.selectedSubTrackIndex ? 'active' : ''}`,
+          'data-subtrack': ti, dataset: { subtrack: ti },
+          onClick: () => { storyStage.selectStep(sel.selectedStepIndex, ti); onChanged(); },
+        }, `#${ti} ${tr.type} (${tr.actor || tr.speaker || ''})`))
+      )
+    ) : null,
+    h('div', { className: 'ft-ed-section' },
+      h('div', { className: 'ft-ed-section-title' }, h('span', null, `指令属性 · ${editingTarget?.type || ''}`)),
+      fields
+    ),
+    h('div', { className: 'ft-ed-section' },
+      h('div', { className: 'ft-ed-section-title' }, h('span', null, '.story.json 单一真源写回')),
+      h('div', { style: 'font-size:10px;color:#94a3b8;margin-bottom:6px;' }, `content/data/stories/${story.id}.story.json`),
+      h('div', { className: 'ft-ed-row', style: 'justify-content:flex-start;gap:6px;' },
+        h('button', { className: 'ft-ed-btn amber', id: 'btnStorySave', onClick: () => onSaveStory?.() }, 'Ctrl+S 保存'),
+        h('button', { className: 'ft-ed-btn', id: 'btnStoryCopy', onClick: () => onCopyJson?.() }, '复制 JSON'),
+        h('button', { className: 'ft-ed-btn', id: 'btnStoryExport', onClick: () => onExportJson?.() }, '导出文件')
+      )
+    )
+  );
 }

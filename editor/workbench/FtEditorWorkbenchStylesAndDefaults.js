@@ -1,6 +1,7 @@
 // FtEditorWorkbenchStylesAndDefaults.js — FTEditor 工作台样式注入、DOM 三栏骨架与内置默认演示数据（L4 开发期专用，正式包 0 KB 剥离）。
 
 import { COLLIDER_TYPES, PREFAB_CATEGORIES } from '../../world/prefab-assembly/PrefabValidator.js';
+import { createDomEl } from '../ui-core/FtSafeDom.js';
 
 export const STYLE_ELEMENT_ID = 'ft-editor-workbench-styles';
 
@@ -335,37 +336,42 @@ export function ensureStylesInjected() {
  * 构建三栏 DOM 骨架（中栏支持 Story 模式上 3D 视口 + 下竖向卡片流）。
  */
 export function createWorkbenchDomSkeleton(container) {
-  const root = document.createElement('div');
-  root.className = 'ft-ed-root';
-  root.innerHTML = `
-    <header class="ft-ed-topbar" id="ftEdTopbar"></header>
-    <aside class="ft-ed-panel ft-ed-left" id="ftEdLeft"></aside>
-    <div class="ft-ed-center-col">
-      <main class="ft-ed-viewport-wrap">
-        <canvas class="ft-ed-canvas" id="ftEdCanvas"></canvas>
-        <div class="ft-ed-vp-badge" id="ftEdVpBadge">Three.js Y-Up · +X红 / +Y绿 / -Z蓝前</div>
-        <div class="ft-ed-subtitle-banner" id="ftEdSubtitle"></div>
-      </main>
-      <section class="ft-ed-story-stream" id="ftEdStoryStream"></section>
-    </div>
-    <aside class="ft-ed-panel ft-ed-right" id="ftEdRight"></aside>
-    <footer class="ft-ed-footer">
-      <span>快捷键：左键循环选 | F 聚焦 | 右键+WASD/QE 漫游 | Alt+左键 轨道 | 中键平移 | Q/W/E/R Gizmo | Ctrl+Z/Y | Ctrl+S</span>
-      <span class="ft-ed-toast" id="ftEdToast"></span>
-    </footer>
-  `;
-  (container || document.body).appendChild(root);
+  const doc = container?.ownerDocument || (typeof document !== 'undefined' ? document : null);
+  const h = (tag, attrs, ...ch) => createDomEl(tag, { _doc: doc, ...(attrs || {}) }, ...ch);
+  const topbarEl = h('header', { className: 'ft-ed-topbar', id: 'ftEdTopbar' });
+  const leftEl = h('aside', { className: 'ft-ed-panel ft-ed-left', id: 'ftEdLeft' });
+  const canvasEl = h('canvas', { className: 'ft-ed-canvas', id: 'ftEdCanvas' });
+  const vpBadgeEl = h('div', { className: 'ft-ed-vp-badge', id: 'ftEdVpBadge' }, 'Three.js Y-Up · +X红 / +Y绿 / -Z蓝前');
+  const subtitleEl = h('div', { className: 'ft-ed-subtitle-banner', id: 'ftEdSubtitle' });
+  const storyStreamEl = h('section', { className: 'ft-ed-story-stream', id: 'ftEdStoryStream' });
+  const rightEl = h('aside', { className: 'ft-ed-panel ft-ed-right', id: 'ftEdRight' });
+  const toastEl = h('span', { className: 'ft-ed-toast', id: 'ftEdToast' });
+  const root = h('div', { className: 'ft-ed-root' },
+    topbarEl,
+    leftEl,
+    h('div', { className: 'ft-ed-center-col' },
+      h('main', { className: 'ft-ed-viewport-wrap' }, canvasEl, vpBadgeEl, subtitleEl),
+      storyStreamEl
+    ),
+    rightEl,
+    h('footer', { className: 'ft-ed-footer' },
+      h('span', null, '快捷键：左键循环选 | F 聚焦 | 右键+WASD/QE 漫游 | Alt+左键 轨道 | 中键平移 | Q/W/E/R Gizmo | Ctrl+Z/Y | Ctrl+S'),
+      toastEl
+    )
+  );
+  const host = container || doc?.body;
+  if (root && host) host.appendChild(root);
 
   return {
     root,
-    topbarEl: root.querySelector('#ftEdTopbar'),
-    leftEl: root.querySelector('#ftEdLeft'),
-    rightEl: root.querySelector('#ftEdRight'),
-    canvasEl: root.querySelector('#ftEdCanvas'),
-    vpBadgeEl: root.querySelector('#ftEdVpBadge'),
-    subtitleEl: root.querySelector('#ftEdSubtitle'),
-    storyStreamEl: root.querySelector('#ftEdStoryStream'),
-    toastEl: root.querySelector('#ftEdToast'),
+    topbarEl,
+    leftEl,
+    rightEl,
+    canvasEl,
+    vpBadgeEl,
+    subtitleEl,
+    storyStreamEl,
+    toastEl,
   };
 }
 

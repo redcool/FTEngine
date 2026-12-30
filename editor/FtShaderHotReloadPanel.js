@@ -1,5 +1,7 @@
-// FtShaderHotReloadPanel.js — Unity 风格毫秒级在线 Shader 热修改调试浮动面板（独立零件 · <=210L）。
+// FtShaderHotReloadPanel.js — Unity 风格毫秒级在线 Shader 热修改调试浮动面板（独立零件 · <=240L）。
 // 支持即时改 WGSL/GLSL、Ctrl+Enter 毫秒热替换生效（报错保活旧管线并标行号）、关键词跳转、一键还原与复制临时 Diff！
+
+import { clearDomChildren } from './ui-core/FtSafeDom.js';
 
 /** 创建可拖动/缩放/折叠的 Shader 即时热编译浮动面板。 */
 export function createFtShaderHotReloadPanel({
@@ -8,17 +10,18 @@ export function createFtShaderHotReloadPanel({
   container = typeof document !== 'undefined' ? document.body : null,
   initiallyOpen = false,
 } = {}) {
+  const doc = container?.ownerDocument || (typeof document !== 'undefined' ? document : null);
   let root = null, bodyEl = null, selEl = null, searchEl = null, editorEl = null, statusEl = null, diagEl = null;
   let open = Boolean(initiallyOpen);
   let activeId = '';
 
   function syncShaderSelect() {
-    if (!selEl || !registry) return;
+    if (!selEl || !registry || !doc || typeof doc.createElement !== 'function') return;
     const list = registry.listShaders();
     const prev = activeId || selEl.value;
-    selEl.innerHTML = '';
+    clearDomChildren(selEl);
     for (const s of list) {
-      const opt = document.createElement('option');
+      const opt = doc.createElement('option');
       opt.value = s.id;
       opt.textContent = `${s.dirty ? '● ' : ''}${s.label} [${s.language.toUpperCase()}]`;
       selEl.appendChild(opt);
@@ -27,7 +30,7 @@ export function createFtShaderHotReloadPanel({
       const chosen = list.find((s) => s.id === prev) || list[0];
       activeId = chosen.id;
       selEl.value = activeId;
-      if (editorEl && document.activeElement !== editorEl) editorEl.value = chosen.currentSource;
+      if (editorEl && doc.activeElement !== editorEl) editorEl.value = chosen.currentSource;
       renderDiagnostics(chosen.lastOk, chosen.lastCompileMs, chosen.lastDiagnostics, chosen.revision);
     }
   }
@@ -83,8 +86,8 @@ export function createFtShaderHotReloadPanel({
     if (open) syncShaderSelect();
   }
 
-  if (container && typeof document !== 'undefined') {
-    root = document.createElement('div');
+  if (container && doc && typeof doc.createElement === 'function') {
+    root = doc.createElement('div');
     root.setAttribute('data-ft-shader-hotreload-panel', '1');
     root.style.cssText = [
       'position:fixed;top:52px;right:18px;width:540px;height:520px;z-index:13500;',
@@ -94,24 +97,24 @@ export function createFtShaderHotReloadPanel({
       'font-family:system-ui,-apple-system,sans-serif;color:#e2e8f0;font-size:12px;',
     ].join('');
 
-    const header = document.createElement('div');
+    const header = doc.createElement('div');
     header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;background:rgba(15,23,42,0.92);border-bottom:1px solid rgba(148,163,184,0.22);cursor:move;user-select:none;';
-    const title = document.createElement('strong');
+    const title = doc.createElement('strong');
     title.style.cssText = 'color:#fbbf24;font-size:12px;';
     title.textContent = '⚡ Shader 即时热编译调试 (Unity 级热更)';
-    const closeBtn = document.createElement('button');
+    const closeBtn = doc.createElement('button');
     closeBtn.type = 'button';
     closeBtn.textContent = '×';
     closeBtn.style.cssText = 'padding:1px 7px;border-radius:4px;border:1px solid rgba(148,163,184,0.35);background:rgba(30,41,59,0.85);color:#e2e8f0;cursor:pointer;';
     closeBtn.addEventListener('click', () => setOpen(false));
     header.append(title, closeBtn);
 
-    bodyEl = document.createElement('div');
+    bodyEl = doc.createElement('div');
     bodyEl.style.cssText = 'display:flex;flex-direction:column;gap:6px;padding:8px 10px;flex:1;min-height:0;';
 
-    const bar = document.createElement('div');
+    const bar = doc.createElement('div');
     bar.style.cssText = 'display:flex;gap:6px;align-items:center;flex-wrap:wrap;';
-    selEl = document.createElement('select');
+    selEl = doc.createElement('select');
     selEl.style.cssText = 'flex:1;min-width:190px;padding:4px 6px;border-radius:6px;border:1px solid rgba(148,163,184,0.35);background:#0f172a;color:#f8fafc;font-size:11px;';
     selEl.addEventListener('change', () => {
       activeId = selEl.value;
@@ -120,14 +123,14 @@ export function createFtShaderHotReloadPanel({
       if (cur) renderDiagnostics(cur.lastOk, cur.lastCompileMs, cur.lastDiagnostics, cur.revision);
     });
 
-    searchEl = document.createElement('input');
+    searchEl = doc.createElement('input');
     searchEl.type = 'text';
     searchEl.placeholder = '定位关键词 (如 fog/gtao)…';
     searchEl.style.cssText = 'width:150px;padding:4px 6px;border-radius:6px;border:1px solid rgba(148,163,184,0.35);background:#0f172a;color:#f8fafc;font-size:11px;';
     searchEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') jumpToSearch(searchEl.value); });
 
     const mkBtn = (text, bg, onClick) => {
-      const b = document.createElement('button');
+      const b = doc.createElement('button');
       b.type = 'button';
       b.textContent = text;
       b.style.cssText = `padding:4px 8px;border-radius:6px;border:1px solid rgba(148,163,184,0.38);background:${bg};color:#f8fafc;font-size:11px;font-weight:600;cursor:pointer;`;
@@ -143,7 +146,7 @@ export function createFtShaderHotReloadPanel({
     });
     bar.append(selEl, searchEl, btnApply, btnRevert, btnDiff);
 
-    editorEl = document.createElement('textarea');
+    editorEl = doc.createElement('textarea');
     editorEl.spellcheck = false;
     editorEl.style.cssText = 'flex:1;min-height:180px;width:100%;resize:none;padding:8px;border-radius:6px;border:1px solid rgba(148,163,184,0.28);background:#020617;color:#e2e8f0;font-family:ui-monospace,Consolas,monospace;font-size:11.5px;line-height:1.45;tab-size:2;outline:none;';
     editorEl.addEventListener('keydown', (e) => {
@@ -156,11 +159,11 @@ export function createFtShaderHotReloadPanel({
       }
     });
 
-    statusEl = document.createElement('div');
+    statusEl = doc.createElement('div');
     statusEl.style.cssText = 'font-size:11px;font-family:ui-monospace,Consolas,monospace;color:#94a3b8;';
     statusEl.textContent = '就绪：修改代码后按 Ctrl+Enter 毫秒级热替换 GPU 管线';
 
-    diagEl = document.createElement('pre');
+    diagEl = doc.createElement('pre');
     diagEl.style.cssText = 'display:none;margin:0;padding:6px 8px;max-height:92px;overflow:auto;border-radius:6px;background:rgba(127,29,29,0.45);border:1px solid rgba(248,113,113,0.5);color:#fecaca;font-size:10.5px;white-space:pre-wrap;';
 
     bodyEl.append(bar, editorEl, statusEl, diagEl);

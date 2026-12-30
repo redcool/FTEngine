@@ -12,6 +12,7 @@ import {
   createNavigationGrid,
   findGridAStarPath,
 } from '../ai/index.js';
+import { clearDomChildren, createDomEl } from './ui-core/FtSafeDom.js';
 
 export const NAV_OVERLAY_CELL_KINDS = Object.freeze({
   WALKABLE: 'walkable',
@@ -376,6 +377,8 @@ export function createAiNavAndFlowFieldEditorState({
  */
 export function mountAiNavAndFlowFieldPanel({ container, aiNavState, onUpdated = null } = {}) {
   if (!container || !aiNavState) return { render: () => {}, dispose: () => {} };
+  const doc = container.ownerDocument || (typeof document !== 'undefined' ? document : null);
+  const h = (tag, attrs, ...ch) => createDomEl(tag, { _doc: doc, ...(attrs || {}) }, ...ch);
 
   function render() {
     const snap = aiNavState.getOverlaySnapshot();
@@ -383,59 +386,64 @@ export function mountAiNavAndFlowFieldPanel({ container, aiNavState, onUpdated =
     const roadCount = snap.cells.filter((c) => c.kind === NAV_OVERLAY_CELL_KINDS.ROAD).length;
     const waterCount = snap.cells.filter((c) => c.kind === NAV_OVERLAY_CELL_KINDS.SHALLOW_WATER).length;
     const astar = snap.lastAStarResult;
-
-    container.innerHTML = `
-      <div style="display:flex;flex-direction:column;gap:6px;font-size:11px;color:#e5eef8;">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <strong style="color:#6ee7b7;">🧭 AI 2.5D 导航与群体流场</strong>
-          <div style="display:flex;gap:4px;">
-            ${snap.floorIds.map((fid) => `
-              <button data-nav-floor="${fid}" style="background:${fid === snap.activeFloorId ? '#2a9d8f' : '#243447'};color:#fff;border:0;border-radius:4px;padding:2px 7px;cursor:pointer;">F${fid}</button>
-            `).join('')}
-          </div>
-        </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#0b131e;border:1px solid #223247;border-radius:4px;padding:5px;font-family:monospace;font-size:10px;">
-          <span style="color:#ef4444;">■ 障碍格: ${blockedCount}</span>
-          <span style="color:#4ade80;">■ 道路绿格: ${roadCount}</span>
-          <span style="color:#facc15;">■ 浅水黄格: ${waterCount}</span>
-          <span style="color:#38bdf8;">↗ 流场箭头: ${snap.flowVectors.length}</span>
-          <span style="color:#c084fc;">⇅ 跨层Portal: ${snap.verticalPortals.length}</span>
-          <span style="color:#f472b6;">◈ 巡逻/刷怪: ${snap.patrolSplines.length}/${snap.spawnVolumes.length}</span>
-        </div>
-        <div style="background:#101926;border:1px solid #223247;border-radius:4px;padding:5px;font-size:10px;">
-          活体 A* 实测: <strong style="color:${astar?.found ? '#6ee7b7' : '#f87171'};">${astar?.found ? `FOUND (${astar.waypoints.length} 拐点${astar.crossFloor ? ' · 跨层' : ''})` : 'BLOCKED'}</strong>
-        </div>
-        <div style="display:flex;gap:4px;flex-wrap:wrap;">
-          <button data-nav-drag-obs style="background:#d97706;color:#fff;border:0;border-radius:4px;padding:3px 7px;cursor:pointer;">拖拽移动障碍并重算 A*</button>
-          <button data-nav-cross-floor style="background:#7c3aed;color:#fff;border:0;border-radius:4px;padding:3px 7px;cursor:pointer;">跨层 F0→F1 寻路</button>
-        </div>
-      </div>
-    `;
-
-    container.querySelectorAll('[data-nav-floor]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        aiNavState.setFloorOverlay(Number(btn.dataset.navFloor));
-        render();
-        if (typeof onUpdated === 'function') onUpdated(aiNavState.getOverlaySnapshot());
-      });
-    });
-    container.querySelector('[data-nav-drag-obs]')?.addEventListener('click', () => {
-      aiNavState.addOrMoveObstacle({ id: 'dragged_barricade', floorId: 0, minX: -1, maxX: 2.5, minZ: -4.5, maxZ: 3.5 });
+    const notify = () => {
       render();
       if (typeof onUpdated === 'function') onUpdated(aiNavState.getOverlaySnapshot());
-    });
-    container.querySelector('[data-nav-cross-floor]')?.addEventListener('click', () => {
-      aiNavState.testAStarPath({ x: -8, z: -8, floorId: 0 }, { x: 6, z: 6, floorId: 1 });
-      render();
-      if (typeof onUpdated === 'function') onUpdated(aiNavState.getOverlaySnapshot());
-    });
+    };
+
+    clearDomChildren(container);
+    const root = h('div', { style: 'display:flex;flex-direction:column;gap:6px;font-size:11px;color:#e5eef8;' },
+      h('div', { style: 'display:flex;justify-content:space-between;align-items:center;' },
+        h('strong', { style: 'color:#6ee7b7;' }, '🧭 AI 2.5D 导航与群体流场'),
+        h('div', { style: 'display:flex;gap:4px;' },
+          snap.floorIds.map((fid) => h('button', {
+            'data-nav-floor': fid,
+            dataset: { navFloor: fid },
+            style: `background:${fid === snap.activeFloorId ? '#2a9d8f' : '#243447'};color:#fff;border:0;border-radius:4px;padding:2px 7px;cursor:pointer;`,
+            onClick: () => { aiNavState.setFloorOverlay(Number(fid)); notify(); },
+          }, `F${fid}`))
+        )
+      ),
+      h('div', { style: 'display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#0b131e;border:1px solid #223247;border-radius:4px;padding:5px;font-family:monospace;font-size:10px;' },
+        h('span', { style: 'color:#ef4444;' }, `■ 障碍格: ${blockedCount}`),
+        h('span', { style: 'color:#4ade80;' }, `■ 道路绿格: ${roadCount}`),
+        h('span', { style: 'color:#facc15;' }, `■ 浅水黄格: ${waterCount}`),
+        h('span', { style: 'color:#38bdf8;' }, `↗ 流场箭头: ${snap.flowVectors.length}`),
+        h('span', { style: 'color:#c084fc;' }, `⇅ 跨层Portal: ${snap.verticalPortals.length}`),
+        h('span', { style: 'color:#f472b6;' }, `◈ 巡逻/刷怪: ${snap.patrolSplines.length}/${snap.spawnVolumes.length}`)
+      ),
+      h('div', { style: 'background:#101926;border:1px solid #223247;border-radius:4px;padding:5px;font-size:10px;' },
+        '活体 A* 实测: ',
+        h('strong', { style: `color:${astar?.found ? '#6ee7b7' : '#f87171'};` },
+          astar?.found ? `FOUND (${astar.waypoints.length} 拐点${astar.crossFloor ? ' · 跨层' : ''})` : 'BLOCKED')
+      ),
+      h('div', { style: 'display:flex;gap:4px;flex-wrap:wrap;' },
+        h('button', {
+          'data-nav-drag-obs': '',
+          style: 'background:#d97706;color:#fff;border:0;border-radius:4px;padding:3px 7px;cursor:pointer;',
+          onClick: () => {
+            aiNavState.addOrMoveObstacle({ id: 'dragged_barricade', floorId: 0, minX: -1, maxX: 2.5, minZ: -4.5, maxZ: 3.5 });
+            notify();
+          },
+        }, '拖拽移动障碍并重算 A*'),
+        h('button', {
+          'data-nav-cross-floor': '',
+          style: 'background:#7c3aed;color:#fff;border:0;border-radius:4px;padding:3px 7px;cursor:pointer;',
+          onClick: () => {
+            aiNavState.testAStarPath({ x: -8, z: -8, floorId: 0 }, { x: 6, z: 6, floorId: 1 });
+            notify();
+          },
+        }, '跨层 F0→F1 寻路')
+      )
+    );
+    if (root) container.appendChild(root);
   }
 
   render();
   return {
     render,
     dispose: () => {
-      container.innerHTML = '';
+      clearDomChildren(container);
     },
   };
 }

@@ -15,8 +15,49 @@ import {
   applyGizmoAxisDragDelta,
 } from './GizmoAxisPicker.js';
 import { buildGizmoOverlaySvgMarkup } from './WebGpuGizmo2dSvgRenderer.js';
+import { clearDomChildren, createSvgEl } from './ui-core/FtSafeDom.js';
 
-export { GIZMO_MODES, GIZMO_SPACES, GIZMO_HANDLES };
+export { GIZMO_MODES, GIZMO_SPACES, GIZMO_HANDLES, buildGizmoOverlaySvgMarkup };
+
+const ALLOWED_SVG_TAGS = new Set(['line', 'polygon', 'circle', 'rect', 'path', 'text', 'g']);
+const unescapeXmlText = (s) => String(s)
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+
+function mountSvgPrimitives(svgEl, markup) {
+  clearDomChildren(svgEl);
+  if (!markup) return;
+  const doc = svgEl.ownerDocument || (typeof document !== 'undefined' ? document : null);
+  if (!doc || typeof doc.createElementNS !== 'function') return;
+  const frag = typeof doc.createDocumentFragment === 'function' ? doc.createDocumentFragment() : svgEl;
+  const stack = [frag];
+  const tokenRe = /<(\/?)([a-zA-Z]+)([^>]*?)(\/?)>|([^<]+)/g;
+  let m;
+  while ((m = tokenRe.exec(markup)) !== null) {
+    const [, closing, rawTag, rawAttrs, selfClose, textChunk] = m;
+    if (textChunk !== undefined) {
+      const parent = stack[stack.length - 1];
+      if (parent && parent !== frag && textChunk) parent.textContent = (parent.textContent || '') + unescapeXmlText(textChunk);
+      continue;
+    }
+    const tag = rawTag.toLowerCase();
+    if (closing) {
+      if (ALLOWED_SVG_TAGS.has(tag) && stack.length > 1) stack.pop();
+      continue;
+    }
+    if (!ALLOWED_SVG_TAGS.has(tag)) continue;
+    const attrs = { _doc: doc };
+    const attrRe = /([a-zA-Z0-9_-]+)="([^"]*)"/g;
+    let am;
+    while ((am = attrRe.exec(rawAttrs)) !== null) {
+      if (!am[1].toLowerCase().startsWith('on')) attrs[am[1]] = unescapeXmlText(am[2]);
+    }
+    const node = createSvgEl(tag, attrs);
+    if (!node) continue;
+    stack[stack.length - 1].appendChild(node);
+    if (!selfClose) stack.push(node);
+  }
+  if (frag !== svgEl) svgEl.appendChild(frag);
+}
 
 const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
@@ -308,7 +349,7 @@ export function createWebGpuGizmo2dOverlay({
     if (!hasAnything) {
       if (lastRenderKey !== 'EMPTY') {
         lastRenderKey = 'EMPTY';
-        svgEl.innerHTML = '';
+        clearDomChildren(svgEl);
         svgEl.style.display = 'none';
       }
       return;
@@ -335,9 +376,9 @@ export function createWebGpuGizmo2dOverlay({
 
     if (svgEl.style.display === 'none') svgEl.style.display = 'block';
     svgEl.setAttribute('viewBox', `0 0 ${w} ${h}`);
-    svgEl.innerHTML = buildGizmoOverlaySvgMarkup({
+    mountSvgPrimitives(svgEl, buildGizmoOverlaySvgMarkup({
       lights, selection, camPose, w, h, mode, space, activeH, activeHoverId, hoveredLabel, hoveredLightIdx, dragState,
-    });
+    }));
   }
 
   return {

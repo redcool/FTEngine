@@ -15,3 +15,4 @@ export * as shadows from './shadows/index.js';
 export * as foliage from './foliage/index.js';
 export * as postProcess from './post-process/index.js';
 export * as reflections from './reflections/index.js';
+export * as cameraStack from './camera-stack/index.js';

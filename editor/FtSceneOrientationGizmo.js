@@ -3,6 +3,8 @@
 //   - 实时同步相机旋转姿态绘制 X(红)/Y(绿)/Z(蓝) 正负六向轴球，严格状态指纹脏检查（静止 0 DOM 写入）；
 //   - 点击任意轴一键对齐六向标准视角（右/左/顶/底/前/后）；点击中心方块或底部徽标一键切换「透视 Persp ↔ 正交 Iso」。
 
+import { clearDomChildren, createSvgEl } from './ui-core/FtSafeDom.js';
+
 const STYLE_ELEMENT_ID = 'ft-scene-orientation-gizmo-style';
 
 export const SCENE_VIEW_FACES = Object.freeze([
@@ -121,37 +123,54 @@ export function createFtSceneOrientationGizmo({
       point: projectAxisToOrientationGizmo(face.direction, cameraBasis, 38, 27),
     })).sort((a, b) => a.point.depth - b.point.depth);
 
-    const svgParts = ['<circle cx="38" cy="38" r="34" fill="rgba(15,23,42,0.55)" stroke="rgba(148,163,184,0.22)" stroke-width="1"/>'];
+    clearDomChildren(svgElement);
+    if (!documentObject || typeof documentObject.createElementNS !== 'function') return;
+    const svg = (tag, attrs, ...children) => createSvgEl(tag, { _doc: documentObject, ...attrs }, ...children);
+    const nodes = [
+      svg('circle', { cx: 38, cy: 38, r: 34, fill: 'rgba(15,23,42,0.55)', stroke: 'rgba(148,163,184,0.22)', 'stroke-width': 1 }),
+    ];
     for (const item of projected) {
       if (item.positive) {
-        svgParts.push(`<line x1="38" y1="38" x2="${item.point.x}" y2="${item.point.y}" stroke="${item.color}" stroke-width="2.2" stroke-linecap="round"/>`);
+        nodes.push(svg('line', {
+          x1: 38, y1: 38, x2: item.point.x, y2: item.point.y,
+          stroke: item.color, 'stroke-width': 2.2, 'stroke-linecap': 'round',
+        }));
       }
       const radius = item.positive ? 8.5 : 5.2;
-      svgParts.push(
-        `<g class="ft-orient-axis" data-face="${item.id}">` +
-        `<circle cx="${item.point.x}" cy="${item.point.y}" r="${radius}" fill="${item.color}" stroke="${item.positive ? '#f8fafc' : 'rgba(226,232,240,0.45)'}" stroke-width="1.1"/>` +
-        (item.positive ? `<text x="${item.point.x}" y="${(item.point.y + 3.4).toFixed(1)}" text-anchor="middle" fill="#fff" font-size="9.2" font-weight="700" font-family="ui-monospace,Consolas,monospace">${item.label}</text>` : '') +
-        '</g>'
-      );
+      nodes.push(svg(
+        'g',
+        { class: 'ft-orient-axis', 'data-face': item.id },
+        svg('circle', {
+          cx: item.point.x, cy: item.point.y, r: radius, fill: item.color,
+          stroke: item.positive ? '#f8fafc' : 'rgba(226,232,240,0.45)', 'stroke-width': 1.1,
+        }),
+        item.positive
+          ? svg('text', {
+            x: item.point.x, y: (item.point.y + 3.4).toFixed(1), 'text-anchor': 'middle',
+            fill: '#fff', 'font-size': 9.2, 'font-weight': 700, 'font-family': 'ui-monospace,Consolas,monospace',
+          }, item.label)
+          : null,
+      ));
     }
-    svgParts.push(
-      '<g class="ft-orient-axis" data-face="__toggle_proj__">' +
-      `<rect x="31" y="31" width="14" height="14" rx="3" fill="${isOrthographic ? '#f59e0b' : '#38bdf8'}" stroke="#0f172a" stroke-width="1.3"/>` +
-      '</g>'
-    );
-    svgElement.innerHTML = svgParts.join('');
+    nodes.push(svg(
+      'g',
+      { class: 'ft-orient-axis', 'data-face': '__toggle_proj__' },
+      svg('rect', {
+        x: 31, y: 31, width: 14, height: 14, rx: 3,
+        fill: isOrthographic ? '#f59e0b' : '#38bdf8', stroke: '#0f172a', 'stroke-width': 1.3,
+      }),
+    ));
+    for (const n of nodes) { if (n) svgElement.appendChild(n); }
   }
 
-  if (documentObject && container) {
+  if (documentObject && typeof documentObject.createElement === 'function' && container) {
     ensureOrientationStyles(documentObject);
     wrapperElement = documentObject.createElement('div');
     wrapperElement.className = 'ft-orient-wrap';
     wrapperElement.id = 'ft-scene-orientation-gizmo';
 
-    svgElement = documentObject.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svgElement.setAttribute('viewBox', '0 0 76 76');
-    svgElement.setAttribute('class', 'ft-orient-svg');
-    svgElement.addEventListener('click', (event) => {
+    svgElement = createSvgEl('svg', { _doc: documentObject, viewBox: '0 0 76 76', class: 'ft-orient-svg' });
+    svgElement?.addEventListener?.('click', (event) => {
       const group = event.target?.closest?.('[data-face]');
       const faceId = group?.getAttribute?.('data-face');
       if (!faceId) return;
@@ -164,7 +183,8 @@ export function createFtSceneOrientationGizmo({
     modeButton.className = 'ft-orient-mode';
     modeButton.addEventListener('click', () => toggleProjection());
 
-    wrapperElement.append(svgElement, modeButton);
+    if (svgElement) wrapperElement.appendChild(svgElement);
+    wrapperElement.appendChild(modeButton);
     container.appendChild(wrapperElement);
     syncModeButton();
     update(lastCameraBasis);

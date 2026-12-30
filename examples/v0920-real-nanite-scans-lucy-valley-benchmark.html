@@ -479,7 +479,7 @@
     import { createFtInspectorPanel } from '../editor/FtInspectorPanel.js';
     import { POST_PROCESS_EFFECT_SPECS, ORDERED_POST_EFFECT_IDS } from '../editor/FtPostProcessInspectorView.js';
     import { createFtSceneOutlinerPanel } from '../editor/FtSceneOutlinerPanel.js';
-    import { injectFtEditorTheme, createFtThemeSelector, createFtLoadingFlowOverlay, createFtContextMenu, buildStandardEntityMenuItems, createFtEditorPublishAndDebugLauncher } from '../editor/index.js';
+    import { injectFtEditorTheme, createFtThemeSelector, createFtLoadingFlowOverlay, createFtContextMenu, buildStandardEntityMenuItems, createFtEditorPublishAndDebugLauncher, mountFtEditorPhase2Kit } from '../editor/index.js';
     import { createFtLoadingFlowChannel, FT_LOADING_MODES, FT_LOADING_STAGES } from '../foundation/loading/index.js';
     import { createFtAsyncAssetLoader, FT_ASYNC_PRIORITIES } from '../async-loader/index.js';
     import { createFtShowcaseHelpModal } from './common/FtShowcaseHelpModal.js';
@@ -3700,7 +3700,16 @@
       const title = ent.kind && ent.kind !== 'blank' ? (ent.label || `${ent.kind}:${ent.id}`) : 'FTEditor 场景上下文菜单';
       return editorContextMenu.openWithItems(clientX, clientY, buildStandardEntityMenuItems(ent, buildV0920MenuActions()), title);
     }
-    window.__FT_V0920_UX__ = { loadingChannel, loadingOverlay, themeSelector: v0920ThemeSelector, lockedEntityKeys };
+    const v0920Phase2Kit = mountFtEditorPhase2Kit({
+      doc: document, windowObject: window, triggerContainer: document.getElementById('ft-top-quickbar'),
+      commandHandlers: {
+        openPublish: () => publishAndDebugLauncher?.openPublishModal?.(),
+        openDebugger: () => publishAndDebugLauncher?.openRemoteDebuggerModal?.(),
+        focusSelection: () => setCamPreset('eye'),
+        setGizmoMode: (m) => gizmoOverlay?.setMode?.(m),
+      },
+    });
+    window.__FT_V0920_UX__ = { loadingChannel, loadingOverlay, themeSelector: v0920ThemeSelector, lockedEntityKeys, phase2Kit: v0920Phase2Kit, drawer: v0920Phase2Kit.drawer, commandPalette: v0920Phase2Kit.palette };
 
     editorContextMenu = createFtContextMenu({
       doc: document,

@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="zh-CN" data-ft-theme="song_dunhuang">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v1.1.6 · 多相机渲染栈综合演示台（Base+Overlay / 30Hz PiP / 1P~4P 分屏共享 CSM）</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/three.module.js",
+        "@ft/common/": "/@ft-common/",
+        "@ft/engine/": "/@ft-engine/"
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: var(--ft-bg-0, #111214); color: var(--ft-text-1, #DED9CE); font: 12px/1.45 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+    #app { display: grid; grid-template-rows: 42px minmax(0, 1fr); width: 100vw; height: 100vh; overflow: hidden; }
+    #topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 12px; background: var(--ft-bg-1, #17191C); border-bottom: 1px solid var(--ft-border, rgba(222,217,206,0.13)); }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13px; color: var(--ft-text-1); white-space: nowrap; }
+    .badge { padding: 2px 8px; border-radius: 999px; font: 600 10.8px ui-monospace, Consolas, monospace; background: var(--ft-accent-bg); border: 1px solid var(--ft-border-focus); color: var(--ft-accent-hi); }
+    .top-right { display: flex; align-items: center; gap: 8px; }
+    #workspace { display: grid; grid-template-columns: 310px minmax(0, 1fr); min-height: 0; overflow: hidden; }
+    #workspace.collapsed { grid-template-columns: 0 minmax(0, 1fr); }
+    #panel { display: flex; flex-direction: column; gap: 9px; padding: 10px 11px 56px; overflow-y: auto; background: var(--ft-bg-1); border-right: 1px solid var(--ft-border); }
+    #workspace.collapsed #panel { display: none; }
+    .sec { display: flex; flex-direction: column; gap: 6px; padding: 9px 10px; border-radius: 7px; background: var(--ft-bg-2); border: 1px solid var(--ft-border-subtle); }
+    .sec-title { font-size: 11.2px; font-weight: 700; color: var(--ft-gold); display: flex; align-items: center; justify-content: space-between; }
+    .btn-col { display: flex; flex-direction: column; gap: 5px; }
+    .btn-row { display: flex; gap: 6px; flex-wrap: wrap; }
+    .ft-btn { height: 28px; padding: 0 10px; border-radius: 5px; border: 1px solid var(--ft-border); background: var(--ft-bg-3); color: var(--ft-text-1); font-size: 11.4px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .ft-btn:hover { background: var(--ft-bg-4); border-color: var(--ft-border-focus); }
+    .ft-btn.active { background: var(--ft-accent-bg); border-color: var(--ft-border-focus); color: var(--ft-text-1); }
+    .ft-btn.gold { background: var(--ft-gold-bg); border-color: var(--ft-gold); color: var(--ft-gold); }
+    .ft-btn.compact { height: 25px; padding: 0 8px; font-size: 11px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-variant-numeric: tabular-nums; }
+    .mask-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 8px; }
+    .mask-chk { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 4px; background: var(--ft-bg-1); border: 1px solid var(--ft-border-subtle); font-size: 11px; cursor: pointer; user-select: none; }
+    .stat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+    .stat-card { padding: 6px 8px; border-radius: 5px; background: var(--ft-bg-1); border: 1px solid var(--ft-border-subtle); display: flex; flex-direction: column; gap: 2px; }
+    .stat-k { font-size: 10.2px; color: var(--ft-text-2); }
+    .stat-v { font: 700 12px ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; color: var(--ft-text-1); }
+    .stat-v.hi { color: var(--ft-accent-hi); }
+    .stat-v.gold { color: var(--ft-gold); }
+    .stat-v.ok { color: var(--ft-play-hi); }
+    #viewport-wrap { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--ft-bg-0); }
+    #stage { width: 100%; height: 100%; display: block; }
+    #vp-hud { padding: 7px 9px; border-radius: 6px; background: var(--ft-bg-2); border: 1px solid var(--ft-border-subtle); }
+    .hud-title { font-weight: 700; font-size: 11.2px; color: var(--ft-accent-hi); }
+    .hud-sub { font-size: 10.6px; color: var(--ft-text-2); margin-top: 2px; line-height: 1.4; }
+    #slot-labels { position: absolute; inset: 0; pointer-events: none; }
+    .slot-tag { position: absolute; padding: 2px 7px; border-radius: 4px; background: rgba(17, 18, 20, 0.82); border: 1px solid var(--ft-border-focus); color: var(--ft-text-1); font: 600 10.5px ui-monospace, Consolas, monospace; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <div class="brand">
+        <button id="btn-toggle-panel" class="ft-btn compact" type="button">控制栏</button>
+        <span>FTEngine v1.1.6 · 多相机渲染栈综合演示台 (FtCameraStack)</span>
+        <span class="badge" id="badge-csm">CSM 共享 1 次/帧</span>
+      </div>
+      <div class="top-right" id="top-right"></div>
+    </header>
+
+    <main id="workspace">
+      <aside id="panel">
+        <section class="sec">
+          <div class="sec-title"><span>1. 四大多相机生产模式一键热切</span><span class="mono" id="lbl-mode">overlay</span></div>
+          <div class="btn-col">
+            <button class="ft-btn active" type="button" data-mode="overlay_viewmodel"><span>Base + Overlay 1P 武器防穿墙</span><span class="mono">Mode 1</span></button>
+            <button class="ft-btn" type="button" data-mode="pip_dual_rt"><span>Base + 30Hz 后视镜 + 20Hz 小地图</span><span class="mono">Mode 2</span></button>
+            <button class="ft-btn" type="button" data-mode="split_2p"><span>2P 本地分屏共享单份 CSM 阴影</span><span class="mono">Mode 3</span></button>
+            <button class="ft-btn" type="button" data-mode="split_4p"><span>4P 2×2 分屏共享单份 CSM 阴影</span><span class="mono">Mode 4</span></button>
+          </div>
+        </section>
+
+        <section class="sec">
+          <div class="sec-title"><span>2. 模式专属对照与参数</span></div>
+          <div class="btn-row">
+            <button id="btn-overlay-ab" class="ft-btn compact active" type="button">Overlay 清深防穿墙：开</button>
+            <button id="btn-pip-hz" class="ft-btn compact" type="button">PiP 降频：30/20Hz</button>
+          </div>
+          <div class="btn-row">
+            <button class="ft-btn compact active" type="button" data-split="2p_horizontal">2P 左右</button>
+            <button class="ft-btn compact" type="button" data-split="2p_vertical">2P 上下</button>
+            <button class="ft-btn compact" type="button" data-split="3p_top_wide">3P 顶宽</button>
+            <button class="ft-btn compact" type="button" data-split="4p_grid">4P 2×2</button>
+          </div>
+        </section>
+
+        <section class="sec">
+          <div class="sec-title"><span>3. 32-bit CullingMask 实时图层过滤</span><span class="mono" id="lbl-mask">0x00000039</span></div>
+          <div class="mask-grid" id="mask-grid">
+            <label class="mask-chk"><input type="checkbox" data-bit="0" checked /><span>WORLD (bit 0)</span></label>
+            <label class="mask-chk"><input type="checkbox" data-bit="1" /><span>VIEWMODEL (bit 1)</span></label>
+            <label class="mask-chk"><input type="checkbox" data-bit="2" /><span>MINIMAP (bit 2)</span></label>
+            <label class="mask-chk"><input type="checkbox" data-bit="3" checked /><span>WATER (bit 3)</span></label>
+            <label class="mask-chk"><input type="checkbox" data-bit="4" checked /><span>VFX (bit 4)</span></label>
+            <label class="mask-chk"><input type="checkbox" data-bit="5" checked /><span>UI3D (bit 5)</span></label>
+          </div>
+        </section>
+
+        <section class="sec">
+          <div class="sec-title"><span>4. 多相机栈实时遥测</span><span class="mono" id="lbl-cams">2 Cams</span></div>
+          <div class="stat-grid">
+            <div class="stat-card"><span class="stat-k">主光 CSM 阴影 / 节省</span><span class="stat-v ok" id="st-csm">1 / 省 1</span></div>
+            <div class="stat-card"><span class="stat-k">本帧渲染 Base / Overlay</span><span class="stat-v hi" id="st-cams">1 / 1</span></div>
+            <div class="stat-card"><span class="stat-k">PiP 渲染 / 降频跳过</span><span class="stat-v gold" id="st-pip">0 / 0</span></div>
+            <div class="stat-card"><span class="stat-k">PiP 节省耗时 / 活跃 RT</span><span class="stat-v ok" id="st-save">0.0ms / 2</span></div>
+          </div>
+        </section>
+        <div id="vp-hud">
+          <div class="hud-title" id="hud-title">Mode 1 · Base + Overlay 1P 武器防穿墙</div>
+          <div class="hud-sub" id="hud-sub">右侧枪管紧贴石堡柱 0.45m：Overlay 仅清深不清色，1P 武器永不穿模；点击「Overlay 清深防穿墙」可 A/B 对比穿墙。</div>
+        </div>
+      </aside>
+
+      <section id="viewport-wrap">
+        <canvas id="stage"></canvas>
+        <div id="slot-labels"></div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { injectFtUiTokens, applyFtUiTheme, createFtThemeSelector, FT_UI_DEFAULT_THEME_ID } from '../editor/ui-core/FtUiTokens.js';
+    import { createFtShowcaseHost } from './common/FtShowcaseHost.js';
+    import { createV1160MultiCameraRuntime, V1160_MODES } from './multi-camera/V1160MultiCameraRuntime.js';
+
+    injectFtUiTokens(document);
+    applyFtUiTheme(FT_UI_DEFAULT_THEME_ID, { doc: document, win: window, persist: false, broadcast: false });
+    const themeSelector = createFtThemeSelector({ doc: document, win: window, container: document.getElementById('top-right'), compact: true });
+
+    const viewportWrap = document.getElementById('viewport-wrap');
+    const canvas = document.getElementById('stage');
+    const slotLabelsEl = document.getElementById('slot-labels');
+    const elBadgeCsm = document.getElementById('badge-csm');
+    const elLblMode = document.getElementById('lbl-mode');
+    const elLblMask = document.getElementById('lbl-mask');
+    const elLblCams = document.getElementById('lbl-cams');
+    const elStCsm = document.getElementById('st-csm');
+    const elStCams = document.getElementById('st-cams');
+    const elStPip = document.getElementById('st-pip');
+    const elStSave = document.getElementById('st-save');
+    const elHudTitle = document.getElementById('hud-title');
+    const elHudSub = document.getElementById('hud-sub');
+
+    const MODE_DESC = {
+      [V1160_MODES.OVERLAY_VIEWMODEL]: ['Mode 1 · Base + Overlay 1P 武器独立清深防穿墙', '相机紧贴前景石墙 0.55m：Overlay 相机仅清深不清色，1P 武器永不穿模；点击「Overlay 清深防穿墙」可实时 A/B 对照穿墙。'],
+      [V1160_MODES.PIP_DUAL_RT]: ['Mode 2 · Base + 30Hz 后视镜 (mirrorX) + 20Hz 俯视小地图双 RT', '顶中为 30Hz 镜像后视镜，右下为 20Hz 俯视小地图（仅小地图相机渲染 LAYER_MINIMAP_ICON 发光图标），零回读 GPU 合成。'],
+      [V1160_MODES.SPLIT_2P]: ['Mode 3 · 2P 本地分屏共享单份 CSM 主光阴影', '双独立视口自动按宽高比补偿垂直 FOV 并启用 Scissor 裁剪，单帧严格共享 1 次主光 CSM 阴影渲染。'],
+      [V1160_MODES.SPLIT_4P]: ['Mode 4 · 4P 2×2 四分屏共享单份 CSM 主光阴影', '四路独立视角同屏渲染（含顶视战术视角），整帧主光 CSM 仅渲染 1 次（节省 3 次全场景阴影遍历）。'],
+    };
+
+    let lastHudMs = 0, lastSlotKey = '';
+    function renderSlotBadges(mode, layout) {
+      const key = `${mode}:${layout?.preset}:${layout?.slots?.length || 0}`;
+      if (key === lastSlotKey) return;
+      lastSlotKey = key;
+      while (slotLabelsEl.firstChild) slotLabelsEl.removeChild(slotLabelsEl.firstChild);
+      if (mode === V1160_MODES.PIP_DUAL_RT) {
+        const specs = [
+          { txt: '30Hz 后视镜 RT (512×256 · mirrorX)', left: '22%', top: '3%' },
+          { txt: '20Hz 俯视小地图 RT (256×256 · MINIMAP层)', right: '2%', bottom: '45%' },
+        ];
+        for (const s of specs) {
+          const el = document.createElement('div');
+          el.className = 'slot-tag'; el.textContent = s.txt;
+          if (s.left) el.style.left = s.left;
+          if (s.right) el.style.right = s.right;
+          if (s.top) el.style.top = s.top;
+          if (s.bottom) el.style.bottom = s.bottom;
+          slotLabelsEl.appendChild(el);
+        }
+        return;
+      }
+      if (!layout || layout.slots.length <= 1) return;
+      for (const s of layout.slots) {
+        const el = document.createElement('div');
+        el.className = 'slot-tag';
+        el.textContent = `${s.label} · FOV ${s.compensatedFovDeg}°`;
+        el.style.left = `${(s.viewport.x * 100 + 1).toFixed(1)}%`;
+        el.style.top = `${((1 - s.viewport.y - s.viewport.h) * 100 + 1.5).toFixed(1)}%`;
+        slotLabelsEl.appendChild(el);
+      }
+    }
+
+    function updateHud(t, force = false) {
+      const now = performance.now();
+      if (!force && now - lastHudMs < 110) return;
+      lastHudMs = now;
+      elBadgeCsm.textContent = `CSM ${t.csmPassesThisFrame} 次/帧 · 省 ${t.savedShadowPassesThisFrame} 次`;
+      elLblMode.textContent = t.mode;
+      elLblMask.textContent = `0x${(t.baseCullingMask >>> 0).toString(16).padStart(8, '0').toUpperCase()}`;
+      elLblCams.textContent = `${t.camerasRenderedThisFrame} Cams`;
+      elStCsm.textContent = `${t.csmPassesThisFrame} 次 / 省 ${t.savedShadowPassesThisFrame}`;
+      elStCams.textContent = `${t.baseCamerasRendered} / ${t.overlayCamerasRendered}`;
+      const p = t.pip || {};
+      elStPip.textContent = `${p.totalRendered || 0} / 跳 ${p.totalSkipped || 0}`;
+      elStSave.textContent = `${(p.estimatedSavedMs || 0).toFixed(1)}ms / ${p.activeRenderTargets || 0} RT`;
+      renderSlotBadges(t.mode, t.layout);
+    }
+
+    const runtime = createV1160MultiCameraRuntime({ canvas, onTelemetry: (t) => updateHud(t, false) });
+    function syncSize(dpr = Math.min(1.5, window.devicePixelRatio || 1)) {
+      const rect = viewportWrap.getBoundingClientRect();
+      runtime.resize(Math.max(320, rect.width), Math.max(240, rect.height), dpr);
+    }
+    syncSize();
+
+    const host = createFtShowcaseHost({
+      canvas, THREE, renderer: runtime.renderer, scene: runtime.scene, camera: runtime.camera,
+      autoResizeThree: false, pickTargets: runtime.pickTargets,
+      cameraOptions: { eye: [0.22, 2.35, 13.78], target: [0.32, 2.25, 0.0], moveSpeed: 18, minDistance: 2, maxDistance: 120 },
+      helpInfo: {
+        title: 'v1.1.6 · 多相机渲染栈综合演示台 (FtCameraStack)',
+        summary: '展示 Unity URP 级 Base+Overlay 武器独立清深防穿墙、30Hz/20Hz 离屏 PiP RenderTarget 池（后视镜镜像+俯视小地图）、1P~4P 分屏自适应 FOV 单帧共享 1 次主光 CSM 阴影与 32-bit CullingMask 实时过滤。',
+        shortcuts: ['右键拖 + WASD/QE：FT-VM 飞行观察', '左键点选物体 / F 聚焦', '1/2/3/4 键：一键热切四大多相机模式'],
+      },
+      onResize: (info) => syncSize(info.dpr),
+      onFrame: (dt) => runtime.update(dt),
+    });
+
+    const modeBtns = Array.from(document.querySelectorAll('[data-mode]'));
+    const splitBtns = Array.from(document.querySelectorAll('[data-split]'));
+    function switchMode(m) {
+      const applied = runtime.setMode(m, host.camBinder);
+      for (const b of modeBtns) b.classList.toggle('active', b.dataset.mode === applied);
+      const [title, sub] = MODE_DESC[applied] || MODE_DESC[V1160_MODES.OVERLAY_VIEWMODEL];
+      elHudTitle.textContent = title; elHudSub.textContent = sub;
+      updateHud({ ...runtime.getState().stack, ...runtime.getState() }, true);
+      return applied;
+    }
+    for (const b of modeBtns) b.addEventListener('click', () => switchMode(b.dataset.mode));
+    for (const b of splitBtns) b.addEventListener('click', () => {
+      runtime.setSplitPreset(b.dataset.split);
+      for (const x of splitBtns) x.classList.toggle('active', x === b);
+      if (b.dataset.split === '4p_grid') switchMode(V1160_MODES.SPLIT_4P);
+      else switchMode(V1160_MODES.SPLIT_2P);
+    });
+
+    const btnOverlayAb = document.getElementById('btn-overlay-ab');
+    btnOverlayAb.addEventListener('click', () => {
+      const next = !runtime.getState().overlayClearDepthEnabled;
+      runtime.setOverlayClearDepth(next);
+      btnOverlayAb.classList.toggle('active', next);
+      btnOverlayAb.textContent = `Overlay 清深防穿墙：${next ? '开' : '关 (穿墙对照)'}`;
+    });
+
+    let pipLowHz = true;
+    const btnPipHz = document.getElementById('btn-pip-hz');
+    btnPipHz.addEventListener('click', () => {
+      pipLowHz = !pipLowHz;
+      runtime.setPipHz(pipLowHz ? 30 : 60, pipLowHz ? 20 : 60);
+      btnPipHz.textContent = pipLowHz ? 'PiP 降频：30/20Hz' : 'PiP 全帧：60/60Hz';
+    });
+
+    document.getElementById('mask-grid').addEventListener('change', (ev) => {
+      const inp = ev.target?.closest?.('input[data-bit]');
+      if (!inp) return;
+      const bit = Number(inp.dataset.bit);
+      runtime.setLayerBit((1 << bit) >>> 0, inp.checked);
+      updateHud({ ...runtime.getState().stack, ...runtime.getState() }, true);
+    });
+
+    const workspace = document.getElementById('workspace');
+    document.getElementById('btn-toggle-panel').addEventListener('click', () => {
+      workspace.classList.toggle('collapsed');
+      requestAnimationFrame(() => syncSize());
+    });
+
+    window.addEventListener('keydown', (e) => {
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.key === '1') switchMode(V1160_MODES.OVERLAY_VIEWMODEL);
+      else if (e.key === '2') switchMode(V1160_MODES.PIP_DUAL_RT);
+      else if (e.key === '3') switchMode(V1160_MODES.SPLIT_2P);
+      else if (e.key === '4') switchMode(V1160_MODES.SPLIT_4P);
+    });
+
+    window.__FT_V1160_API__ = {
+      setMode: (m) => switchMode(m),
+      setOverlayClearDepth: (f) => { const v = runtime.setOverlayClearDepth(f); btnOverlayAb.classList.toggle('active', v); btnOverlayAb.textContent = `Overlay 清深防穿墙：${v ? '开' : '关 (穿墙对照)'}`; return v; },
+      setSplitPreset: (p) => runtime.setSplitPreset(p),
+      setLayerBit: (mask, on) => runtime.setLayerBit(mask, on),
+      setPipHz: (a, b) => runtime.setPipHz(a, b),
+      getState: () => runtime.getState(),
+      getTheme: () => themeSelector.getThemeId(),
+      setTheme: (id) => themeSelector.setThemeId(id),
+    };
+
+    window.addEventListener('pagehide', () => { host.dispose(); runtime.dispose(); themeSelector.dispose(); });
+  </script>
+</body>
+</html>

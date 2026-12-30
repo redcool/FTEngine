@@ -144,6 +144,11 @@
 
     <h2>一、全景展示门户与核心渲染架构（决策 #41~111 · 三层零拷贝 `v0.8.1.0` 基线）</h2>
     <div class="grid">
+      <a class="card" href="./v1160-multi-camera-stack-pip-splitscreen-demo.html" target="_blank" style="border-color: rgba(196, 155, 92, 0.92); background: linear-gradient(135deg, rgba(90, 143, 163, 0.24), rgba(196, 155, 92, 0.2), rgba(23, 25, 28, 0.96));">
+        <div class="card-top"><span class="card-title">★ 多相机渲染栈综合演示台（Base+Overlay 武器防穿墙 / 30Hz PiP / 1P~4P 分屏共享 CSM）</span><span class="ver">v1.1.6</span></div>
+        <p class="desc">Unity URP 级 FtCameraStack 实机台（宋韵敦煌默认主题）：一键切换 4 大生产模式，实测 Base+Overlay 独立清深防 1P 武器穿墙、30Hz 镜像后视镜 + 20Hz 俯视小地图 GPU 零回读双 RT、1P~4P 分屏自适应 FOV 整帧共享 1 次主光 CSM 阴影与 32-bit CullingMask 过滤。</p>
+        <div class="path">examples/v1160-multi-camera-stack-pip-splitscreen-demo.html</div>
+      </a>
       <a class="card" href="./v1150-async-streaming-loader-demo.html" target="_blank" style="border-color: rgba(90, 143, 163, 0.95); background: linear-gradient(135deg, rgba(90, 143, 163, 0.24), rgba(196, 155, 92, 0.16), rgba(23, 25, 28, 0.96));">
         <div class="card-top"><span class="card-title">★ 异步流式加载多策略可视化压测台（Worker 零拷贝 + 相机/视锥/速度预测 + 1.5ms 防冻上传）</span><span class="ver">v1.1.5</span></div>
         <p class="desc">独立一等核心引擎组件 FTEngine/async-loader/ 可视化压测台（宋韵敦煌默认主题）：64 空间 VM 簇实时着色展示 Worker 零拷贝解码、1.5ms/帧防冻结上传闸门、相机周围+视锥 3×+1.5s 速度预测 vs 纯距离 vs FIFO 实时 A/B 对比、180° 急转自动取消过时 P3 预取与有界 LRU 回收。</p>

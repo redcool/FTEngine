@@ -148,10 +148,11 @@ export const SHOWCASE_DOMAINS = Object.freeze([
   {
     id: 'camera-input',
     index: '06',
-    name: '第三人称相机与防眩晕操控',
-    tagline: '物理球体防穿墙、零眩晕 0 自动旋转与艾尔登法环软视野走廊锁怪',
+    name: '多相机渲染栈、第三人称相机与防眩晕操控',
+    tagline: 'Base+Overlay 防穿墙、30Hz PiP 与 1P~4P 分屏共享 CSM、物理球体防穿墙与软视野走廊锁怪',
     accent: '#f472b6',
     features: [
+      { id: 'multi-camera-stack-pip-splitscreen', title: 'v1.1.6 · 多相机渲染栈综合演示台（Base+Overlay 武器防穿墙 / 30Hz PiP / 1P~4P 分屏共享 CSM）', badge: 'v1.1.6·多相机栈', href: './v1160-multi-camera-stack-pip-splitscreen-demo.html', summary: '对标 Unity URP Camera Stack：Base+Overlay 独立清深彻底防止 1P 武器穿墙、30Hz 镜像后视镜 + 20Hz 俯视小地图零回读 GPU 双 RT、1P~4P 分屏自适应 FOV 整帧共享 1 次主光 CSM 阴影与 32-bit CullingMask 实时过滤。', paramsHint: '按 1/2/3/4 一键热切四大模式，A/B 切换 Overlay 清深防穿墙与 PiP 降频，勾选 32-bit 图层掩码并核验 4P 单帧 csm=1。', metrics: ['Base+Overlay防穿墙', '30Hz/20Hz双PiP', '4P共享1次CSM'] },
       { id: 'camera-sphere-lockon', title: '物理球体相机 + 室内防插地钻顶 + 老头环锁怪', badge: '0自动旋防晕', href: './v0610-camera-floor-lintel-roof-lockon-demo.html', summary: '默认严守 0 自动旋转防 3D 眩晕，地面/斜坡/门顶横梁真物理球体扫掠防穿面，大型遮挡贴角色侧、小型物自动屏门透明化。', paramsHint: '切换室内低顶/门框/4m Boss 锁怪场景，开关碰撞球调试线框。', metrics: ['0 自动漂移', '门口零抽搐', '4m Boss 双人框'] },
       { id: 'fttime-soft-lockon', title: 'FtTime 暂停模糊 + PointerLock 禁右键 + 软走廊锁怪', badge: '±15°零旋', href: './v0620-fttime-dual-editor-soft-lockon-demo.html', summary: 'ESC 多源暂停栈 + BoxBlur 柔和模糊（Editor 暂停自动豁免），PC 鼠标直控禁浏览器右键菜单，锁怪 ±15° 内区严格 Δyaw=0°。', paramsHint: '按 ESC 体验暂停模糊、移动目标观察 ±15° 软安全走廊零旋转响应。', metrics: ['BoxBlur 暂停', '全局禁右键', '±15° 零旋转'] },
     ],

@@ -6,6 +6,7 @@ import {
   getDefaultFtConfigRegistry,
 } from '../foundation/config-system/index.js';
 import { createEditorSaveBridge } from './EditorSaveBridge.js';
+import { clearDomChildren } from './ui-core/FtSafeDom.js';
 
 const STYLE_ID = 'ft-config-editor-panel-style';
 
@@ -161,8 +162,8 @@ export function createFtConfigEditorPanel({
   }
 
   function renderTabs() {
-    if (!tabsEl || !doc) return;
-    tabsEl.innerHTML = '';
+    if (!tabsEl || !doc || typeof doc.createElement !== 'function') return;
+    clearDomChildren(tabsEl);
     for (const d of domains) {
       const b = doc.createElement('button');
       b.type = 'button';
@@ -174,8 +175,8 @@ export function createFtConfigEditorPanel({
   }
 
   function renderEntries() {
-    if (!bodyEl || !doc) return;
-    bodyEl.innerHTML = '';
+    if (!bodyEl || !doc || typeof doc.createElement !== 'function') return;
+    clearDomChildren(bodyEl);
     const entries = configRegistry.getSchemaEntries(activeDomain);
     for (const e of entries) {
       const row = doc.createElement('div');
@@ -266,7 +267,7 @@ export function createFtConfigEditorPanel({
     if (ev.key === 'F8') { ev.preventDefault?.(); isOpen = !isOpen; syncOpen(); }
   }
 
-  if (doc && container) {
+  if (doc && typeof doc.createElement === 'function' && container) {
     ensurePanelStyles(doc);
     wrap = doc.createElement('div');
     wrap.className = 'ft-cfg-wrap';

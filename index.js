@@ -72,6 +72,46 @@ export {
   createFtAsyncAssetLoader,
 } from './async-loader/index.js';
 export {
+  LAYER_WORLD,
+  LAYER_VIEWMODEL,
+  LAYER_MINIMAP_ICON,
+  LAYER_WATER,
+  LAYER_VFX,
+  LAYER_UI3D,
+  FT_CAMERA_LAYERS,
+  FT_CAMERA_TYPES,
+  FT_SPLIT_PRESETS,
+  createFtRenderCameraStack,
+  createFtPipRenderTargetPool,
+  computeSplitScreenLayout,
+  computeCompensatedVerticalFov,
+} from './rendering/camera-stack/index.js';
+export {
+  FT_OCCLUSION_CURVE,
+  FT_REVERB_ZONE_PROFILES,
+  FT_MIXER_BUS_IDS,
+  FT_AUDIO_MIXER_SNAPSHOTS,
+  FT_DEFAULT_DUCKING_RULES,
+  FT_AUDIO_SOURCE_FLAGS,
+  FtAudioOcclusionSolver,
+  createFtAudioOcclusionSolver,
+  FtReverbZoneManager,
+  createFtReverbZoneManager,
+  FtAudioMixerSnapshots,
+  createFtAudioMixerSnapshots,
+  FtSoundCueLibrary,
+  createFtSoundCueLibrary,
+  FtAudioSourceSoaPool,
+  createFtAudioSourceSoaPool,
+} from './audio/index.js';
+export {
+  FT_VEHICLE_SURFACE_TYPES,
+  FT_VEHICLE_SURFACE_PROFILES,
+  FT_DEFAULT_VEHICLE_CONFIG,
+  FtVehicleSuspensionSystem,
+  createFtVehicleSuspensionSystem,
+} from './physics/index.js';
+export {
   FtGameObject,
   FtComponent,
   FtScriptBehavior,

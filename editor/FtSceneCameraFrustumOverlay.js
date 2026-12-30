@@ -2,8 +2,8 @@
 // 零渲染器耦合：纯投影数学 + 2D Cohen-Sutherland 视口裁剪 + SVG 线框渲染 + 点击命中检测（防近平面超大坐标虚线引发 Skia 光栅卡顿）。
 
 import { computeCameraFrustumCornersWorld } from '../foundation/render-pipeline/FtCameraStack.js';
+import { clearDomChildren, createSvgEl } from './ui-core/FtSafeDom.js';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 const FRUSTUM_EDGES = Object.freeze([
   [0, 1], [1, 2], [2, 3], [3, 0], // near quad
   [4, 5], [5, 6], [6, 7], [7, 4], // far quad
@@ -108,14 +108,14 @@ export function createFtSceneCameraFrustumOverlay({
   visualNearMin = 3.2,
   hitRadiusPx = 22,
 } = {}) {
+  const doc = container?.ownerDocument || (typeof document !== 'undefined' ? document : null);
   let svg = null;
   let visible = true;
   let lastIcons = [];
   let lastRenderKey = '';
 
-  if (container && typeof document !== 'undefined') {
-    svg = document.createElementNS(SVG_NS, 'svg');
-    svg.setAttribute('data-ft-camera-frustum-overlay', '1');
+  if (container && doc && typeof doc.createElementNS === 'function') {
+    svg = createSvgEl('svg', { _doc: doc, 'data-ft-camera-frustum-overlay': '1' });
     svg.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:1100;overflow:hidden;';
     container.appendChild(svg);
   }
@@ -124,54 +124,70 @@ export function createFtSceneCameraFrustumOverlay({
     lastIcons = [];
     if (!svg) return;
     if (!visible || !sceneVp16 || width <= 0 || height <= 0 || !cameras.length) {
-      if (lastRenderKey !== '') { svg.innerHTML = ''; lastRenderKey = ''; }
+      if (lastRenderKey !== '') { clearDomChildren(svg); lastRenderKey = ''; }
       return;
     }
 
-    const parts = [];
+    const drawList = [];
+    const keyParts = [];
     for (const cam of cameras) {
       if (!cam || cam.enabled === false || cam.showFrustum === false) continue;
       const proj = projectCameraFrustum2d(cam, sceneVp16, width, height, { visualFarMax, visualNearMin });
       if (!proj) continue;
       const isSel = selectedCameraId != null && cam.id === selectedCameraId;
+      let icon = null;
+      if (proj.iconScreen) {
+        const [ix, iy] = proj.iconScreen;
+        if (ix >= -40 && ix <= width + 40 && iy >= -40 && iy <= height + 40) {
+          lastIcons.push({ id: cam.id, x: ix, y: iy, camera: cam });
+          icon = { ix, iy };
+        }
+      }
+      const segKey = proj.segments.map((s) => `${s.a[0].toFixed(1)},${s.a[1].toFixed(1)},${s.b[0].toFixed(1)},${s.b[1].toFixed(1)},${s.kind}`).join(';');
+      keyParts.push(`${cam.id}|${proj.name}|${isSel ? 1 : 0}|${icon ? `${icon.ix.toFixed(1)},${icon.iy.toFixed(1)}` : ''}|${segKey}`);
+      drawList.push({ cam, proj, isSel, icon });
+    }
+
+    const renderKey = keyParts.join('#');
+    if (renderKey === lastRenderKey) return;
+    lastRenderKey = renderKey;
+    clearDomChildren(svg);
+    if (!doc || typeof doc.createElementNS !== 'function') return;
+
+    const elSvg = (tag, attrs, ...children) => createSvgEl(tag, { _doc: doc, ...attrs }, ...children);
+    const frag = typeof doc.createDocumentFragment === 'function' ? doc.createDocumentFragment() : svg;
+    for (const { cam, proj, isSel, icon } of drawList) {
       // 全部使用纯直线实线（禁用虚线）：近裁平面始终清晰可见，未选中低调半透明、选中高亮青/金
       const stroke = isSel ? 'rgba(56,189,248,0.95)' : 'rgba(226,232,240,0.44)';
       const apexStroke = isSel ? 'rgba(125,211,252,0.72)' : 'rgba(203,213,225,0.34)';
       const nearStroke = isSel ? 'rgba(250,204,21,0.98)' : 'rgba(241,245,249,0.88)';
       const swNear = isSel ? '2.2' : '1.6';
       const swFar = isSel ? '1.5' : '1';
-
-      parts.push(`<g data-camera-id="${cam.id}">`);
+      const children = [];
       for (const seg of proj.segments) {
         const col = seg.isNear ? nearStroke : (seg.kind === 'apex' ? apexStroke : stroke);
-        const sw = seg.isNear ? swNear : swFar;
-        parts.push(
-          `<line x1="${seg.a[0].toFixed(1)}" y1="${seg.a[1].toFixed(1)}" x2="${seg.b[0].toFixed(1)}" y2="${seg.b[1].toFixed(1)}" stroke="${col}" stroke-width="${sw}"/>`
+        children.push(elSvg('line', {
+          x1: seg.a[0].toFixed(1), y1: seg.a[1].toFixed(1),
+          x2: seg.b[0].toFixed(1), y2: seg.b[1].toFixed(1),
+          stroke: col, 'stroke-width': seg.isNear ? swNear : swFar,
+        }));
+      }
+      if (icon) {
+        const { ix, iy } = icon;
+        const fill = isSel ? 'rgba(14,165,233,0.92)' : 'rgba(15,23,42,0.82)';
+        const stCol = isSel ? '#fde047' : '#cbd5e1';
+        const triFill = isSel ? '#38bdf8' : '#94a3b8';
+        const txt = isSel ? `${proj.name} [选中]` : proj.name;
+        children.push(
+          elSvg('rect', { x: (ix - 11).toFixed(1), y: (iy - 8).toFixed(1), width: '16', height: '14', rx: '3', fill, stroke: stCol, 'stroke-width': isSel ? '1.8' : '1.2' }),
+          elSvg('polygon', { points: `${(ix + 5).toFixed(1)},${(iy - 4).toFixed(1)} ${(ix + 12).toFixed(1)},${(iy - 7).toFixed(1)} ${(ix + 12).toFixed(1)},${(iy + 5).toFixed(1)} ${(ix + 5).toFixed(1)},${(iy + 2).toFixed(1)}`, fill: triFill, stroke: stCol, 'stroke-width': '1' }),
+          elSvg('text', { x: ix.toFixed(1), y: (iy - 13).toFixed(1), 'text-anchor': 'middle', 'font-size': '11', 'font-family': 'system-ui,sans-serif', 'font-weight': isSel ? '700' : '500', fill: isSel ? '#fde047' : '#e2e8f0', stroke: 'rgba(2,6,23,0.85)', 'stroke-width': '3', 'paint-order': 'stroke' }, txt),
         );
       }
-
-      if (proj.iconScreen) {
-        const [ix, iy] = proj.iconScreen;
-        if (ix >= -40 && ix <= width + 40 && iy >= -40 && iy <= height + 40) {
-          lastIcons.push({ id: cam.id, x: ix, y: iy, camera: cam });
-          const fill = isSel ? 'rgba(14,165,233,0.92)' : 'rgba(15,23,42,0.82)';
-          const stCol = isSel ? '#fde047' : '#cbd5e1';
-          const triFill = isSel ? '#38bdf8' : '#94a3b8';
-          const txt = isSel ? `${proj.name} [选中]` : proj.name;
-          parts.push(
-            `<rect x="${(ix - 11).toFixed(1)}" y="${(iy - 8).toFixed(1)}" width="16" height="14" rx="3" fill="${fill}" stroke="${stCol}" stroke-width="${isSel ? '1.8' : '1.2'}"/>`,
-            `<polygon points="${(ix + 5).toFixed(1)},${(iy - 4).toFixed(1)} ${(ix + 12).toFixed(1)},${(iy - 7).toFixed(1)} ${(ix + 12).toFixed(1)},${(iy + 5).toFixed(1)} ${(ix + 5).toFixed(1)},${(iy + 2).toFixed(1)}" fill="${triFill}" stroke="${stCol}" stroke-width="1"/>`,
-            `<text x="${ix.toFixed(1)}" y="${(iy - 13).toFixed(1)}" text-anchor="middle" font-size="11" font-family="system-ui,sans-serif" font-weight="${isSel ? '700' : '500'}" fill="${isSel ? '#fde047' : '#e2e8f0'}" stroke="rgba(2,6,23,0.85)" stroke-width="3" paint-order="stroke">${txt}</text>`
-          );
-        }
-      }
-      parts.push('</g>');
+      const g = elSvg('g', { 'data-camera-id': cam.id }, children);
+      if (g) frag.appendChild(g);
     }
-    const html = parts.join('');
-    if (html !== lastRenderKey) {
-      svg.innerHTML = html;
-      lastRenderKey = html;
-    }
+    if (frag !== svg) svg.appendChild(frag);
   }
 
   /** 检测屏幕像素坐标是否点中任意相机图标（用于 SceneView 直接点选 MainCamera）。 */

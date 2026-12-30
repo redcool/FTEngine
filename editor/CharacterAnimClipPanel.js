@@ -4,6 +4,8 @@
 //   2. 支持 footstep / hitFrame / vfxTrigger 关键事件帧标记与确定性 seek(t) / 区间回放触发；
 //   3. 导出对齐 FTEngine/ft-animation 与 HumanoidAnimationClipPlayer 的 content/data/animations/*.anim.json。
 
+import { clearDomChildren, createDomEl } from './ui-core/FtSafeDom.js';
+
 export const CHAR_ANIM_EVENT_KINDS = Object.freeze(['footstep', 'hitFrame', 'vfxTrigger']);
 
 function sanitizeFinite(v, fallback) {
@@ -236,6 +238,8 @@ export function createCharacterAnimClipEditorState({
  */
 export function mountCharacterAnimClipPanel({ container, charAnimState, onChanged = null } = {}) {
   if (!container || !charAnimState) return { render: () => {}, dispose: () => {} };
+  const doc = container.ownerDocument || (typeof document !== 'undefined' ? document : null);
+  const h = (tag, attrs, ...ch) => createDomEl(tag, { _doc: doc, ...(attrs || {}) }, ...ch);
 
   function render() {
     const st = charAnimState.getState();
@@ -247,35 +251,38 @@ export function mountCharacterAnimClipPanel({ container, charAnimState, onChange
     const eventDots = c.events.map((ev) => {
       const left = (ev.timeSec / c.rawDurationSec) * 100;
       const color = ev.kind === 'hitFrame' ? '#ef4444' : ev.kind === 'vfxTrigger' ? '#f59e0b' : '#38bdf8';
-      return `<span title="${ev.kind} @ ${ev.timeSec.toFixed(2)}s" style="position:absolute;left:${left.toFixed(1)}%;top:2px;width:8px;height:14px;margin-left:-4px;background:${color};border-radius:2px;"></span>`;
-    }).join('');
+      return h('span', {
+        title: `${ev.kind} @ ${ev.timeSec.toFixed(2)}s`,
+        style: `position:absolute;left:${left.toFixed(1)}%;top:2px;width:8px;height:14px;margin-left:-4px;background:${color};border-radius:2px;`,
+      });
+    });
 
-    container.innerHTML = `
-      <div style="display:flex;flex-direction:column;gap:5px;font-size:11px;color:#e5eef8;">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <strong style="color:#fbbf24;">🎬 角色动作裁剪 (${c.clipId})</strong>
-          <span style="font-family:monospace;color:#93c5fd;">[${c.trimStartSec.toFixed(2)}s ~ ${c.trimEndSec.toFixed(2)}s] ×${c.playbackSpeed.toFixed(2)}</span>
-        </div>
-        <div style="position:relative;height:20px;background:#0a111a;border:1px solid #24354a;border-radius:4px;overflow:hidden;">
-          <div style="position:absolute;left:${startPct.toFixed(1)}%;width:${widthPct.toFixed(1)}%;top:0;bottom:0;background:rgba(56,189,248,0.22);border-left:2px solid #38bdf8;border-right:2px solid #38bdf8;"></div>
-          ${eventDots}
-          <div style="position:absolute;left:${playheadPct.toFixed(1)}%;top:0;bottom:0;width:2px;background:#ffffff;"></div>
-        </div>
-        <div style="display:flex;gap:8px;font-size:10px;color:#cbd5e1;flex-wrap:wrap;">
-          <span><b style="color:#38bdf8;">■</b> footstep</span>
-          <span><b style="color:#ef4444;">■</b> hitFrame</span>
-          <span><b style="color:#f59e0b;">■</b> vfxTrigger</span>
-          <span style="margin-left:auto;color:#6ee7b7;">不改 .glb · 仅存 .anim.json</span>
-        </div>
-      </div>
-    `;
+    clearDomChildren(container);
+    const root = h('div', { style: 'display:flex;flex-direction:column;gap:5px;font-size:11px;color:#e5eef8;' },
+      h('div', { style: 'display:flex;justify-content:space-between;align-items:center;' },
+        h('strong', { style: 'color:#fbbf24;' }, `🎬 角色动作裁剪 (${c.clipId})`),
+        h('span', { style: 'font-family:monospace;color:#93c5fd;' }, `[${c.trimStartSec.toFixed(2)}s ~ ${c.trimEndSec.toFixed(2)}s] ×${c.playbackSpeed.toFixed(2)}`)
+      ),
+      h('div', { style: 'position:relative;height:20px;background:#0a111a;border:1px solid #24354a;border-radius:4px;overflow:hidden;' },
+        h('div', { style: `position:absolute;left:${startPct.toFixed(1)}%;width:${widthPct.toFixed(1)}%;top:0;bottom:0;background:rgba(56,189,248,0.22);border-left:2px solid #38bdf8;border-right:2px solid #38bdf8;` }),
+        eventDots,
+        h('div', { style: `position:absolute;left:${playheadPct.toFixed(1)}%;top:0;bottom:0;width:2px;background:#ffffff;` })
+      ),
+      h('div', { style: 'display:flex;gap:8px;font-size:10px;color:#cbd5e1;flex-wrap:wrap;' },
+        h('span', null, h('b', { style: 'color:#38bdf8;' }, '■'), ' footstep'),
+        h('span', null, h('b', { style: 'color:#ef4444;' }, '■'), ' hitFrame'),
+        h('span', null, h('b', { style: 'color:#f59e0b;' }, '■'), ' vfxTrigger'),
+        h('span', { style: 'margin-left:auto;color:#6ee7b7;' }, '不改 .glb · 仅存 .anim.json')
+      )
+    );
+    if (root) container.appendChild(root);
   }
 
   render();
   return {
     render,
     dispose: () => {
-      container.innerHTML = '';
+      clearDomChildren(container);
     },
   };
 }

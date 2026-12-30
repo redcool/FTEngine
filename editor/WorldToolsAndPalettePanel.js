@@ -7,6 +7,7 @@
 import { FT_PBR_UBER_FAMILIES, FT_PBR_UBER_FAMILY_LIST } from '../rendering/pbr/index.js';
 import { SH_MODES, createEnvironmentProbeSystem } from '../rendering/sky/index.js';
 import { BOX_SCENE_FOG_ALGORITHMS } from '../rendering/box-render/BoxSceneFog.js';
+import { clearDomChildren, createDomEl } from './ui-core/FtSafeDom.js';
 
 export const OFFLINE_FALLBACK_ASSET_CATALOG = Object.freeze({
   schemaVersion: '1.0.0',
@@ -399,85 +400,87 @@ export function mountWorldToolsAndPalettePanels({
   worldToolsState,
   onChanged = null,
 } = {}) {
+  const mkH = (el) => {
+    const doc = el?.ownerDocument || (typeof document !== 'undefined' ? document : null);
+    return (tag, attrs, ...ch) => createDomEl(tag, { _doc: doc, ...(attrs || {}) }, ...ch);
+  };
+  const notify = () => {
+    render();
+    if (typeof onChanged === 'function') onChanged();
+  };
+
   function render() {
     const snap = worldToolsState.getWorldToolsSnapshot();
     const assets = worldToolsState.getFilteredAssets();
     const matInfo = worldToolsState.inspectMaterial({});
 
     if (paletteContainer) {
-      paletteContainer.innerHTML = `
-        <div style="display:flex;flex-direction:column;gap:5px;font-size:11px;color:#e5eef8;">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-            <strong style="color:#93c5fd;">📦 Asset Palette (catalog.json)</strong>
-            <div style="display:flex;gap:4px;align-items:center;">
-              <button data-pal-nocomm style="background:${snap.noCommercialMode ? '#d97706' : '#2a9d8f'};color:#fff;border:0;border-radius:4px;padding:2px 7px;cursor:pointer;">
-                ${snap.noCommercialMode ? '--no-commercial 兜底预览' : '商业资产模式'}
-              </button>
-              <button data-pal-spawn style="background:#2563eb;color:#fff;border:0;border-radius:4px;padding:2px 7px;cursor:pointer;">+ 放入 Scene</button>
-            </div>
-          </div>
-          <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:5px;">
-            ${assets.map((a) => `
-              <div data-pal-card="${a.id}" style="background:${a.id === snap.selectedAssetId ? '#1e3a5f' : '#0f1722'};border:1px solid ${a.id === snap.selectedAssetId ? '#60a5fa' : '#243447'};border-radius:5px;padding:5px;cursor:pointer;">
-                <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${a.name}</div>
-                <div style="font-size:10px;color:#94a3b8;">${a.category} · <span style="color:${a.effectiveSource === 'procedural_fallback' ? '#fbbf24' : '#6ee7b7'};">${a.effectiveSource === 'procedural_fallback' ? 'Procedural' : 'GLB'}</span></div>
-              </div>
-            `).join('')}
-          </div>
-        </div>
-      `;
-      paletteContainer.querySelector('[data-pal-nocomm]')?.addEventListener('click', () => {
-        worldToolsState.setNoCommercialMode(!snap.noCommercialMode);
-        render();
-        if (typeof onChanged === 'function') onChanged();
-      });
-      paletteContainer.querySelector('[data-pal-spawn]')?.addEventListener('click', () => {
-        worldToolsState.instantiateSelectedAsset({ position: { x: 2, y: 0, z: -2 } });
-        render();
-        if (typeof onChanged === 'function') onChanged();
-      });
-      paletteContainer.querySelectorAll('[data-pal-card]').forEach((el) => {
-        el.addEventListener('click', () => {
-          worldToolsState.selectAsset(el.dataset.palCard);
-          render();
-          if (typeof onChanged === 'function') onChanged();
-        });
-      });
+      const h = mkH(paletteContainer);
+      clearDomChildren(paletteContainer);
+      const palRoot = h('div', { style: 'display:flex;flex-direction:column;gap:5px;font-size:11px;color:#e5eef8;' },
+        h('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:6px;' },
+          h('strong', { style: 'color:#93c5fd;' }, '📦 Asset Palette (catalog.json)'),
+          h('div', { style: 'display:flex;gap:4px;align-items:center;' },
+            h('button', {
+              'data-pal-nocomm': '',
+              style: `background:${snap.noCommercialMode ? '#d97706' : '#2a9d8f'};color:#fff;border:0;border-radius:4px;padding:2px 7px;cursor:pointer;`,
+              onClick: () => { worldToolsState.setNoCommercialMode(!snap.noCommercialMode); notify(); },
+            }, snap.noCommercialMode ? '--no-commercial 兜底预览' : '商业资产模式'),
+            h('button', {
+              'data-pal-spawn': '',
+              style: 'background:#2563eb;color:#fff;border:0;border-radius:4px;padding:2px 7px;cursor:pointer;',
+              onClick: () => { worldToolsState.instantiateSelectedAsset({ position: { x: 2, y: 0, z: -2 } }); notify(); },
+            }, '+ 放入 Scene')
+          )
+        ),
+        h('div', { style: 'display:grid;grid-template-columns:repeat(4,1fr);gap:5px;' },
+          assets.map((a) => h('div', {
+            'data-pal-card': a.id,
+            dataset: { palCard: a.id },
+            style: `background:${a.id === snap.selectedAssetId ? '#1e3a5f' : '#0f1722'};border:1px solid ${a.id === snap.selectedAssetId ? '#60a5fa' : '#243447'};border-radius:5px;padding:5px;cursor:pointer;`,
+            onClick: () => { worldToolsState.selectAsset(a.id); notify(); },
+          },
+          h('div', { style: 'font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' }, a.name),
+          h('div', { style: 'font-size:10px;color:#94a3b8;' },
+            `${a.category} · `,
+            h('span', { style: `color:${a.effectiveSource === 'procedural_fallback' ? '#fbbf24' : '#6ee7b7'};` },
+              a.effectiveSource === 'procedural_fallback' ? 'Procedural' : 'GLB')
+          )))
+        )
+      );
+      if (palRoot) paletteContainer.appendChild(palRoot);
     }
 
     if (materialContainer) {
+      const h = mkH(materialContainer);
       const m = matInfo.material;
       const ps = matInfo.previewSphere;
       const specGlow = Math.round((1 - ps.effectiveRoughness) * 75 + 15);
-      materialContainer.innerHTML = `
-        <div style="display:flex;flex-direction:column;gap:5px;font-size:11px;color:#e5eef8;">
-          <strong style="color:#f472b6;">🎨 FT_PBR 材质与废土做旧</strong>
-          <div style="display:flex;gap:8px;align-items:center;">
-            <div style="width:54px;height:54px;border-radius:50%;flex:none;border:1px solid #334155;background:radial-gradient(circle at 32% 28%, rgba(255,255,255,${(specGlow / 100).toFixed(2)}), ${m.baseColor} 48%, #1a1714 100%);box-shadow:inset -6px -8px 14px rgba(0,0,0,0.65);"></div>
-            <div style="font-size:10px;line-height:1.45;font-family:monospace;">
-              <div>族: <b>${m.shaderFamily}</b></div>
-              <div>ORM: <b>${m.ormTier}</b> · effRough: <b>${ps.effectiveRoughness}</b></div>
-              <div>四参: 锈${m.weathering.rustAmount} 尘${m.weathering.dustAmount} 磨${m.weathering.edgeWear} 灼${m.weathering.damageBurn}</div>
-            </div>
-          </div>
-          <label style="font-size:10px;">湿润 Wetness (${m.wetness.toFixed(2)})
-            <input data-mat-wet type="range" min="0" max="1" step="0.05" value="${m.wetness}" style="width:100%;" />
-          </label>
-          <label style="font-size:10px;">锈蚀 Rust (${m.weathering.rustAmount.toFixed(2)})
-            <input data-mat-rust type="range" min="0" max="1" step="0.05" value="${m.weathering.rustAmount}" style="width:100%;" />
-          </label>
-        </div>
-      `;
-      materialContainer.querySelector('[data-mat-wet]')?.addEventListener('input', (e) => {
-        worldToolsState.inspectMaterial({ wetness: Number(e.target.value) });
-        render();
-        if (typeof onChanged === 'function') onChanged();
-      });
-      materialContainer.querySelector('[data-mat-rust]')?.addEventListener('input', (e) => {
-        worldToolsState.inspectMaterial({ weathering: { rustAmount: Number(e.target.value) } });
-        render();
-        if (typeof onChanged === 'function') onChanged();
-      });
+      clearDomChildren(materialContainer);
+      const matRoot = h('div', { style: 'display:flex;flex-direction:column;gap:5px;font-size:11px;color:#e5eef8;' },
+        h('strong', { style: 'color:#f472b6;' }, '🎨 FT_PBR 材质与废土做旧'),
+        h('div', { style: 'display:flex;gap:8px;align-items:center;' },
+          h('div', { style: `width:54px;height:54px;border-radius:50%;flex:none;border:1px solid #334155;background:radial-gradient(circle at 32% 28%, rgba(255,255,255,${(specGlow / 100).toFixed(2)}), ${m.baseColor} 48%, #1a1714 100%);box-shadow:inset -6px -8px 14px rgba(0,0,0,0.65);` }),
+          h('div', { style: 'font-size:10px;line-height:1.45;font-family:monospace;' },
+            h('div', null, '族: ', h('b', null, m.shaderFamily)),
+            h('div', null, 'ORM: ', h('b', null, m.ormTier), ' · effRough: ', h('b', null, ps.effectiveRoughness)),
+            h('div', null, `四参: 锈${m.weathering.rustAmount} 尘${m.weathering.dustAmount} 磨${m.weathering.edgeWear} 灼${m.weathering.damageBurn}`)
+          )
+        ),
+        h('label', { style: 'font-size:10px;' }, `湿润 Wetness (${m.wetness.toFixed(2)})`,
+          h('input', {
+            'data-mat-wet': '', type: 'range', min: 0, max: 1, step: 0.05, value: m.wetness, style: 'width:100%;',
+            onInput: (e) => { worldToolsState.inspectMaterial({ wetness: Number(e.target.value) }); notify(); },
+          })
+        ),
+        h('label', { style: 'font-size:10px;' }, `锈蚀 Rust (${m.weathering.rustAmount.toFixed(2)})`,
+          h('input', {
+            'data-mat-rust': '', type: 'range', min: 0, max: 1, step: 0.05, value: m.weathering.rustAmount, style: 'width:100%;',
+            onInput: (e) => { worldToolsState.inspectMaterial({ weathering: { rustAmount: Number(e.target.value) } }); notify(); },
+          })
+        )
+      );
+      if (matRoot) materialContainer.appendChild(matRoot);
     }
   }
 
@@ -485,8 +488,8 @@ export function mountWorldToolsAndPalettePanels({
   return {
     render,
     dispose: () => {
-      if (paletteContainer) paletteContainer.innerHTML = '';
-      if (materialContainer) materialContainer.innerHTML = '';
+      if (paletteContainer) clearDomChildren(paletteContainer);
+      if (materialContainer) clearDomChildren(materialContainer);
     },
   };
 }
