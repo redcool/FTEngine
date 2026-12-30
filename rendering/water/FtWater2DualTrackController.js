@@ -16,20 +16,9 @@ import {
   evaluateAnalyticalGerstner4Cpu,
 } from './OceanSequenceWaterSystem.js';
 
-export const FT_WATER2_TRACKS = Object.freeze({
-  FFT_WEBGPU: 'fft_webgpu',
-  BLENDER_BAKED: 'blender_baked',
-  GERSTNER_FALLBACK: 'gerstner_fallback',
-});
-
-export const FT_WATER2_BAKED_TIERS = Object.freeze({
-  CALM_COASTAL: 'calm_coastal',
-  OPEN_OCEAN: 'open_ocean',
-});
-
-function clamp01(v) {
-  return v < 0 ? 0 : v > 1 ? 1 : v;
-}
+export const FT_WATER2_TRACKS = Object.freeze({ FFT_WEBGPU: 'fft_webgpu', BLENDER_BAKED: 'blender_baked', GERSTNER_FALLBACK: 'gerstner_fallback' });
+export const FT_WATER2_BAKED_TIERS = Object.freeze({ CALM_COASTAL: 'calm_coastal', OPEN_OCEAN: 'open_ocean' });
+const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 function sampleRgbaArrayBilinear(bytes, N, layer, u, v, out4) {
   const fx = (u - Math.floor(u)) * N - 0.5;
@@ -58,12 +47,8 @@ export function resolveRecommendedWater2Track({
   noCommercial = false,
   bakedAvailable = true,
 } = {}) {
-  if (hasWebGpuCompute && !isMobileOrIntegrated && !batterySaver) {
-    return FT_WATER2_TRACKS.FFT_WEBGPU;
-  }
-  if (!noCommercial && bakedAvailable) {
-    return FT_WATER2_TRACKS.BLENDER_BAKED;
-  }
+  if (hasWebGpuCompute && !isMobileOrIntegrated && !batterySaver) return FT_WATER2_TRACKS.FFT_WEBGPU;
+  if (!noCommercial && bakedAvailable) return FT_WATER2_TRACKS.BLENDER_BAKED;
   return FT_WATER2_TRACKS.GERSTNER_FALLBACK;
 }
 
@@ -152,6 +137,24 @@ export function createFtWater2DualTrackController({
   const sampleScratchN = new Float32Array(4);
   let liveFftDirty = true;
 
+  function applyServerCapabilities(cap) {
+    if (!cap || disposed) return false;
+    if (cap.noCommercialMode || cap.water2BakedAvailable === false) {
+      commercialDisabled = Boolean(cap.noCommercialMode);
+      bakedServerAvailable = false;
+      if (activeTrack === FT_WATER2_TRACKS.BLENDER_BAKED) activeTrack = FT_WATER2_TRACKS.GERSTNER_FALLBACK;
+      return false;
+    }
+    if (cap.water2BakedAvailable) bakedServerAvailable = true;
+    return bakedServerAvailable;
+  }
+
+  function attachWebGpuDevice(dev) {
+    if (disposed || !isEnabled || !dev || webgpuFft) return Boolean(webgpuFft);
+    webgpuFft = createWebGpuOceanFftCompute(dev, { resolution: fftResolution, windSpeed: curWindSpeed, windDir, choppiness: curChoppiness, foamThreshold: curFoamThreshold });
+    return true;
+  }
+
   async function probeCapabilitiesAndLoadBaked(targetTier = activeBakedTier) {
     if (!isEnabled || disposed) return { loaded: false, track: 'disabled' };
     activeBakedTier = targetTier === FT_WATER2_BAKED_TIERS.OPEN_OCEAN ? FT_WATER2_BAKED_TIERS.OPEN_OCEAN : FT_WATER2_BAKED_TIERS.CALM_COASTAL;
@@ -163,24 +166,13 @@ export function createFtWater2DualTrackController({
     if (capabilitiesUrl) {
       try {
         const capResp = await fetchImpl(capabilitiesUrl);
-        if (capResp?.ok) {
-          const cap = await capResp.json();
-          if (cap.noCommercialMode || cap.water2BakedAvailable === false) {
-            commercialDisabled = Boolean(cap.noCommercialMode);
-            bakedServerAvailable = false;
-            if (activeTrack === FT_WATER2_TRACKS.BLENDER_BAKED) activeTrack = FT_WATER2_TRACKS.GERSTNER_FALLBACK;
-            return { loaded: false, track: activeTrack, reason: 'capability_disabled' };
-          }
+        if (capResp?.ok && !applyServerCapabilities(await capResp.json())) {
+          return { loaded: false, track: activeTrack, reason: 'capability_disabled' };
         }
-      } catch (err) {
-        // 单测或纯静态环境无能力端点时继续按清单加载
-        void err;
-      }
+      } catch (err) { void err; }
     }
     const res = await oceanSeq.loadFromManifestUrl(bakedManifestUrl, { tier: activeBakedTier, fetchImpl });
-    if (!res.loaded && activeTrack === FT_WATER2_TRACKS.BLENDER_BAKED) {
-      activeTrack = FT_WATER2_TRACKS.GERSTNER_FALLBACK;
-    }
+    if (!res.loaded && activeTrack === FT_WATER2_TRACKS.BLENDER_BAKED) activeTrack = FT_WATER2_TRACKS.GERSTNER_FALLBACK;
     return { loaded: res.loaded, track: activeTrack, tier: activeBakedTier, memoryBytes: oceanSeq.getMemoryBytes() };
   }
 
@@ -326,15 +318,13 @@ export function createFtWater2DualTrackController({
     get activeBakedTier() { return activeBakedTier; },
     getLiveFftBridgeBuffers: () => ({ resolution: bridgeN, cascadeLengths: liveSpec.cascadeLengths, dispRgba: liveFftDispRgba, normRgba: liveFftNormRgba, maxRange: liveFftMaxRange }),
     getWebGpuFft: () => webgpuFft,
+    applyServerCapabilities,
+    attachWebGpuDevice,
     probeCapabilitiesAndLoadBaked,
     loadBakedBuffersDirect,
     setTrack,
     setBakedTier: async (tier) => probeCapabilitiesAndLoadBaked(tier),
-    setWaveParams,
-    setEnabled,
-    update,
-    sampleSurfaceCpu,
-    applyOriginShift,
+    setWaveParams, setEnabled, update, sampleSurfaceCpu, applyOriginShift,
     getMemoryBytes: () => (!isEnabled ? 0 : oceanSeq.getMemoryBytes() + (webgpuFft ? webgpuFft.getDiagnostics().vramBytes : 0)),
     getDiagnostics: () => ({
       enabled: isEnabled,

@@ -113,6 +113,34 @@ function configureNoiseTex(THREE, tex) {
   return tex;
 }
 
+/** 零网络即时创建 5 联程序化周期噪声贴图包（用于首帧 <100ms 瞬开，后台再无缝热换真源 PNG）。 */
+export function createProceduralPowerTexturePack({ THREE, size = 64 } = {}) {
+  if (!THREE) throw new Error('createProceduralPowerTexturePack requires THREE namespace');
+  const proc = buildProceduralPowerTextureBuffers(size);
+  const textures = {};
+  for (const key of POWER_TEXTURE_KEYS) {
+    const dt = new THREE.DataTexture(proc[key], proc.size, proc.size, THREE.RGBAFormat, THREE.UnsignedByteType);
+    textures[key] = configureNoiseTex(THREE, dt);
+  }
+  let disposed = false;
+  return {
+    source: 'procedural_fallback',
+    loadedRealCount: 0,
+    sharedRequests: 0,
+    capabilities: null,
+    textures,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      for (const key of POWER_TEXTURE_KEYS) {
+        const t = textures[key];
+        if (t?.image && typeof t.image.close === 'function') t.image.close();
+        t?.dispose?.();
+      }
+    },
+  };
+}
+
 /** 创建并异步零拷贝升级 SharedAssets/powerTextures 五联噪声贴图包（--no-commercial 零 404 即时回退）。 */
 export async function loadFtPowerTextures({
   THREE,
@@ -122,25 +150,13 @@ export async function loadFtPowerTextures({
   fetchImpl = globalThis.fetch,
 } = {}) {
   if (!THREE) throw new Error('loadFtPowerTextures requires THREE namespace');
-  const proc = buildProceduralPowerTextureBuffers(fallbackSize);
-  const textures = {};
-  for (const key of POWER_TEXTURE_KEYS) {
-    const dt = new THREE.DataTexture(proc[key], proc.size, proc.size, THREE.RGBAFormat, THREE.UnsignedByteType);
-    textures[key] = configureNoiseTex(THREE, dt);
-  }
+  const basePack = createProceduralPowerTexturePack({ THREE, size: fallbackSize });
+  const { textures, dispose } = basePack;
   let disposed = false;
-  const dispose = () => {
-    if (disposed) return;
-    disposed = true;
-    for (const key of POWER_TEXTURE_KEYS) {
-      const t = textures[key];
-      if (t?.image && typeof t.image.close === 'function') t.image.close();
-      t?.dispose?.();
-    }
-  };
+  const wrappedDispose = () => { disposed = true; dispose(); };
 
   if (noCommercial || typeof fetchImpl !== 'function') {
-    return { source: 'procedural_fallback', loadedRealCount: 0, sharedRequests: 0, textures, dispose };
+    return { source: 'procedural_fallback', loadedRealCount: 0, sharedRequests: 0, capabilities: null, textures, dispose: wrappedDispose };
   }
 
   let cap = null;
@@ -151,7 +167,7 @@ export async function loadFtPowerTextures({
     console.debug?.('[FtPowerTexturesLoader] capability probe fallback:', err?.message || err);
   }
   if (!cap || cap.noCommercialMode || !cap.powerTexturesAvailable || !cap.powerTextureUrls) {
-    return { source: 'procedural_fallback', loadedRealCount: 0, sharedRequests: 0, textures, dispose };
+    return { source: 'procedural_fallback', loadedRealCount: 0, sharedRequests: 0, capabilities: cap, textures, dispose: wrappedDispose };
   }
 
   let sharedRequests = 0, loadedRealCount = 0;
@@ -185,7 +201,8 @@ export async function loadFtPowerTextures({
     source: loadedRealCount === POWER_TEXTURE_KEYS.length ? 'shared_power_textures' : (loadedRealCount > 0 ? 'hybrid_power_textures' : 'procedural_fallback'),
     loadedRealCount,
     sharedRequests,
+    capabilities: cap,
     textures,
-    dispose,
+    dispose: wrappedDispose,
   };
 }

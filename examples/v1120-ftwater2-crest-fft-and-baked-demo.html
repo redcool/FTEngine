@@ -93,22 +93,22 @@
   <script type="module">
     import * as THREE from 'three';
     import { createFtSky1CloudDome } from '../foundation/atmosphere/index.js';
+    import { createFtLoadingFlowChannel, FT_LOADING_MODES, FT_LOADING_STAGES } from '../foundation/loading/index.js';
+    import { createFtLoadingFlowOverlay } from '../editor/ui-core/FtLoadingFlowOverlay.js';
     import {
-      FT_WATER2_TRACKS,
-      FT_WATER2_BAKED_TIERS,
-      loadFtPowerTextures,
-      mountFtWater2ToThree,
+      FT_WATER2_TRACKS, FT_WATER2_BAKED_TIERS,
+      createProceduralPowerTexturePack, loadFtPowerTextures, mountFtWater2ToThree,
     } from '../rendering/water/index.js';
     import { createFtShowcaseHost, FT_LOOP_MODES } from './common/FtShowcaseHost.js';
-    import {
-      BENCHMARK_CUTAWAY_BOX,
-      WATER2_CAMERA_PRESETS,
-      buildWater2BenchmarkEnvironment,
-    } from './water2-benchmark/Water2BenchmarkScene.js';
+    import { BENCHMARK_CUTAWAY_BOX, WATER2_CAMERA_PRESETS, buildWater2BenchmarkEnvironment } from './water2-benchmark/Water2BenchmarkScene.js';
 
+    const bootT0 = performance.now();
     window.__ftManagesOwnUncappedLoop = true;
     const urlParams = new URLSearchParams(location.search);
     const forceNoCommercial = urlParams.get('mode') === 'no-commercial' || urlParams.get('noCommercial') === '1';
+
+    const loadingChannel = createFtLoadingFlowChannel({ flowId: 'ftwater2', mode: FT_LOADING_MODES.SHOWCASE, initialMessage: '首帧水体就绪，后台加载真源贴图...' });
+    const loadingOverlay = createFtLoadingFlowOverlay({ channel: loadingChannel, container: document.body });
 
     const canvas = document.getElementById('stage');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -125,30 +125,18 @@
     const sunDir = [sunVec.x, sunVec.y, sunVec.z];
     const benchEnv = buildWater2BenchmarkEnvironment(THREE, scene, sunDir);
 
-    // 零拷贝加载 SharedAssets/powerTextures 五联噪声贴图（--no-commercial 零请求零 404 程序化回退）
-    const powerTexPack = await loadFtPowerTextures({ THREE, noCommercial: forceNoCommercial });
-    document.getElementById('st-tex-src').textContent = powerTexPack.source === 'shared_power_textures'
-      ? 'powerTextures 5/5 真源'
-      : '程序化无缝贴图 (0 404)';
+    // 首帧 <300ms 瞬开：先用轻量程序化 5 联贴图立即出画面，后台异步无阻塞热换 SharedAssets/powerTextures 真源
+    let powerTexPack = createProceduralPowerTexturePack({ THREE, size: 64 });
+    let texturesUpgraded = forceNoCommercial;
+    let webgpuDevice = null;
+    document.getElementById('st-tex-src').textContent = forceNoCommercial ? '程序化无缝贴图 (0 404)' : '程序化瞬开 · 真源热加载中…';
 
-    // Sky1 高空球壳透视双层层积/卷云天幕
     const sky1Dome = createFtSky1CloudDome({
-      THREE,
-      scene,
+      THREE, scene,
       fractalSimplexTex: powerTexPack.textures.fractalSimplex,
       noise4LayersTex: powerTexPack.textures.noise4layers,
       params: { sunDirection: sunDir, cloudCoverage: 0.50, cloudDensity: 0.84, cirrusAmount: 0.30 },
     });
-
-    let webgpuDevice = null;
-    if (navigator.gpu && !forceNoCommercial) {
-      try {
-        const adapter = await navigator.gpu.requestAdapter();
-        if (adapter) webgpuDevice = await adapter.requestDevice();
-      } catch (err) {
-        console.warn('[FTWater2] WebGPU adapter fallback:', err?.message || err);
-      }
-    }
 
     const initialTrackParam = urlParams.get('track');
     const defaultTrack = initialTrackParam && Object.values(FT_WATER2_TRACKS).includes(initialTrackParam)
@@ -156,43 +144,24 @@
       : (forceNoCommercial ? FT_WATER2_TRACKS.GERSTNER_FALLBACK : FT_WATER2_TRACKS.FFT_WEBGPU);
 
     const waterMounter = mountFtWater2ToThree({
-      THREE,
-      scene,
-      enabled: true,
+      THREE, scene, enabled: true,
       powerTextures: powerTexPack.textures,
       cutawayBox: BENCHMARK_CUTAWAY_BOX,
-      waterLevelY: 0.0,
-      waveAmp: 0.78,
-      choppiness: 1.24,
-      sunDirection: sunDir,
-      sssIntensity: 1.15,
-      refractionStrength: 0.038,
-      causticsIntensity: 1.05,
-      causticsDepth: 5.5,
-      shoreFadeDepth: 0.14,
-      foamDepth: 0.54,
-      shallowDampDepth: 2.2,
-      sparkleIntensity: 1.55,
-      microNormalStrength: 1.05,
-      seabedShape: [6.2, 0.165, 1.55, 0.0],
+      waterLevelY: 0.0, waveAmp: 0.78, choppiness: 1.24, sunDirection: sunDir,
+      sssIntensity: 1.15, refractionStrength: 0.038, causticsIntensity: 1.05, causticsDepth: 5.5,
+      shoreFadeDepth: 0.14, foamDepth: 0.54, shallowDampDepth: 2.2,
+      sparkleIntensity: 1.55, microNormalStrength: 1.05, seabedShape: [6.2, 0.165, 1.55, 0.0],
       controllerOptions: {
         preferredTrack: defaultTrack,
         bakedTier: urlParams.get('tier') || FT_WATER2_BAKED_TIERS.CALM_COASTAL,
         noCommercial: forceNoCommercial,
-        webgpuDevice,
-        fftResolution: 128,
-        liveCpuFftBridgeResolution: 64,
-        windSpeed: 13.5,
-        choppiness: 1.24,
+        webgpuDevice: null,
+        fftResolution: 128, liveCpuFftBridgeResolution: 64,
+        windSpeed: 13.5, choppiness: 1.24,
         clipmapConfig: { ringCount: 7, halfCells: 96, baseStepMeters: 0.35 },
       },
     });
     const waterCtrl = waterMounter.controller;
-
-    await waterCtrl.probeCapabilitiesAndLoadBaked(waterCtrl.activeBakedTier);
-    if (defaultTrack === FT_WATER2_TRACKS.BLENDER_BAKED) {
-      await waterCtrl.setTrack(FT_WATER2_TRACKS.BLENDER_BAKED);
-    }
 
     let activeCameraPreset = urlParams.get('cam') || 'powerwater_top';
     let cutawayEnabled = BENCHMARK_CUTAWAY_BOX.enabled, liveFps = 60, manualPaused = false;
@@ -273,9 +242,28 @@
     }
     syncBadge();
 
+    async function switchTrackWithFeedback(nextTrack) {
+      const needsLazyBaked = nextTrack === FT_WATER2_TRACKS.BLENDER_BAKED && !waterCtrl.oceanSeq.getFtw2Packs().dispPack;
+      if (needsLazyBaked) {
+        loadingChannel.setStage(FT_LOADING_STAGES.STREAMING_VISIBLE, { message: '按需加载 Blender 64帧烘焙包 (.ftwater.bin)...', progress: 0.45 });
+      }
+      const res = await waterCtrl.setTrack(nextTrack);
+      syncBadge(); renderSingleStep(0.016); updateStatusHud();
+      if (needsLazyBaked) loadingChannel.complete('Blender 烘焙轨就绪');
+      return res;
+    }
+
+    async function switchBakedTierWithFeedback(nextTier) {
+      loadingChannel.setStage(FT_LOADING_STAGES.STREAMING_VISIBLE, { message: `按需切换海况档位 (${nextTier})...`, progress: 0.5 });
+      const res = await waterCtrl.setBakedTier(nextTier);
+      syncBadge(); renderSingleStep(0.016); updateStatusHud();
+      loadingChannel.complete('海况烘焙档就绪');
+      return res;
+    }
+
     document.getElementById('hud-toggle').addEventListener('click', () => document.getElementById('hud').classList.toggle('collapsed'));
-    selTrack.addEventListener('change', async () => { await waterCtrl.setTrack(selTrack.value); syncBadge(); });
-    selTier.addEventListener('change', async () => { await waterCtrl.setBakedTier(selTier.value); syncBadge(); });
+    selTrack.addEventListener('change', () => { void switchTrackWithFeedback(selTrack.value); });
+    selTier.addEventListener('change', () => { void switchBakedTierWithFeedback(selTier.value); });
     for (const grpId of ['grp-bench-cam', 'grp-extra-cam']) {
       document.getElementById(grpId).addEventListener('click', (e) => {
         const camKey = e.target.closest('button')?.dataset?.cam;
@@ -312,20 +300,27 @@
       waterMounter.renderWithRefraction(renderer, scene, camera);
     }
     renderSingleStep(0.016);
+    const firstFrameMs = Math.max(1, Math.round(performance.now() - bootT0));
 
     function updateStatusHud() {
       const d = waterMounter.getDiagnostics(), cd = d.controller;
       const mb = (cd.memoryBytes / (1024 * 1024)).toFixed(2);
-      stWater.textContent = `轨:${cd.activeTrack} | 顶面:1-DC + 侧面断面:${d.sideVolumeDrawCalls}-DC | 贴图:${powerTexPack.source === 'shared_power_textures' ? '真源5张' : '程序化'} | 显存:${mb}MB | ${liveFps} FPS`;
+      stWater.textContent = `轨:${cd.activeTrack} | 首帧:${firstFrameMs}ms | 顶:1-DC+侧:${d.sideVolumeDrawCalls}-DC | 贴图:${powerTexPack.source === 'shared_power_textures' ? '真源5张' : '程序化'} | 显存:${mb}MB | ${liveFps} FPS`;
     }
     updateStatusHud();
 
+    let apiReady = forceNoCommercial;
+    let readyResolve = null;
+    const readyPromise = forceNoCommercial ? Promise.resolve(true) : new Promise((r) => { readyResolve = r; });
+
     window.__FT_WATER2_API__ = {
-      ready: true,
-      waitUntilReady: async () => true,
+      get ready() { return apiReady; },
+      firstFrameReady: true,
+      firstFrameMs,
+      waitUntilReady: () => readyPromise,
       getTrack: () => waterCtrl.activeTrack,
-      setTrack: async (track) => { const res = await waterCtrl.setTrack(track); syncBadge(); renderSingleStep(0.016); updateStatusHud(); return res; },
-      setBakedTier: async (tier) => { const res = await waterCtrl.setBakedTier(tier); syncBadge(); renderSingleStep(0.016); updateStatusHud(); return res; },
+      setTrack: (track) => switchTrackWithFeedback(track),
+      setBakedTier: (tier) => switchBakedTierWithFeedback(tier),
       setCameraPreset: (name) => { applyCameraPreset(name); renderSingleStep(0.0); return activeCameraPreset; },
       setSideVolumeEnabled: (flag) => { const r = setSideVolumeEnabled(flag); renderSingleStep(0.0); return r; },
       setCameraPose: (pos, look) => {
@@ -334,8 +329,7 @@
       },
       setHudCollapsed: (collapsed) => document.getElementById('hud').classList.toggle('collapsed', Boolean(collapsed)),
       setParams: (p = {}) => {
-        waterMounter.setOpticalParams(p);
-        sky1Dome.setParams(p);
+        waterMounter.setOpticalParams(p); sky1Dome.setParams(p);
         if (typeof p.sideVolumeEnabled === 'boolean') setSideVolumeEnabled(p.sideVolumeEnabled);
         if (typeof p.wireframe === 'boolean') {
           if (waterMounter.material) waterMounter.material.wireframe = p.wireframe;
@@ -360,31 +354,57 @@
       getStats: () => {
         const d = waterMounter.getDiagnostics();
         return {
-          ready: true,
-          activeTrack: d.controller.activeTrack,
-          activeBakedTier: d.controller.activeBakedTier,
-          noCommercial: d.controller.noCommercial,
-          bakedServerAvailable: d.controller.bakedServerAvailable,
-          hasBakedGpuTextures: d.hasBakedGpuTextures,
-          powerTexturesSource: powerTexPack.source,
-          powerTexturesLoadedCount: powerTexPack.loadedRealCount,
-          sideVolumeEnabled: d.sideVolumeEnabled,
-          sideVolumeDrawCalls: d.sideVolumeDrawCalls,
-          hasWebGpuDevice: Boolean(webgpuDevice),
+          ready: apiReady, firstFrameReady: true, firstFrameMs, texturesUpgraded,
+          loadingStage: loadingChannel.getSnapshot().stage,
+          activeTrack: d.controller.activeTrack, activeBakedTier: d.controller.activeBakedTier,
+          noCommercial: d.controller.noCommercial, bakedServerAvailable: d.controller.bakedServerAvailable,
+          hasBakedGpuTextures: d.hasBakedGpuTextures, powerTexturesSource: powerTexPack.source,
+          powerTexturesLoadedCount: powerTexPack.loadedRealCount, sideVolumeEnabled: d.sideVolumeEnabled,
+          sideVolumeDrawCalls: d.sideVolumeDrawCalls, hasWebGpuDevice: Boolean(webgpuDevice),
           webgpuFftDispatches: d.controller.webgpuFft ? d.controller.webgpuFft.dispatchCount : 0,
-          clipmapRings: d.controller.clipmap.ringCount,
-          clipmapMaxExtentMeters: d.controller.clipmap.maxExtentMeters,
-          clipmapTriangles: d.controller.clipmap.triangleCount,
-          drawCalls: d.drawCalls,
-          memoryBytes: d.controller.memoryBytes,
-          fetch404Count: d.controller.oceanSeq.fetch404Count,
-          cameraPreset: activeCameraPreset,
-          thermalPacing: host.getThermalPacing(),
-          fps: liveFps,
+          clipmapRings: d.controller.clipmap.ringCount, clipmapMaxExtentMeters: d.controller.clipmap.maxExtentMeters,
+          clipmapTriangles: d.controller.clipmap.triangleCount, drawCalls: d.drawCalls,
+          memoryBytes: d.controller.memoryBytes, fetch404Count: d.controller.oceanSeq.fetch404Count,
+          cameraPreset: activeCameraPreset, thermalPacing: host.getThermalPacing(), fps: liveFps,
         };
       },
     };
     host.start();
+    if (forceNoCommercial) {
+      loadingChannel.complete('程序化首帧就绪');
+    } else {
+      loadingChannel.setStage(FT_LOADING_STAGES.STREAMING_VISIBLE, { message: '后台异步热加载 5 联水体贴图...', progress: 0.35 });
+      Promise.all([
+        loadFtPowerTextures({ THREE, noCommercial: false }),
+        (async () => {
+          if (!navigator.gpu) return null;
+          try { const a = await navigator.gpu.requestAdapter(); return a ? await a.requestDevice() : null; }
+          catch (err) { console.debug?.('[FTWater2] WebGPU adapter fallback:', err?.message || err); return null; }
+        })(),
+      ]).then(async ([nextPack, gpuDev]) => {
+        waterCtrl.applyServerCapabilities(nextPack?.capabilities);
+        if (gpuDev) { webgpuDevice = gpuDev; waterCtrl.attachWebGpuDevice(gpuDev); }
+        if (nextPack && nextPack.loadedRealCount > 0) {
+          const prevPack = powerTexPack;
+          powerTexPack = nextPack;
+          waterMounter.setPowerTextures(powerTexPack.textures);
+          sky1Dome.setTextures(powerTexPack.textures);
+          prevPack.dispose();
+        } else if (nextPack) {
+          nextPack.dispose();
+        }
+        texturesUpgraded = true;
+        document.getElementById('st-tex-src').textContent = powerTexPack.source === 'shared_power_textures'
+          ? 'powerTextures 5/5 真源' : '程序化无缝贴图 (0 404)';
+        if (defaultTrack === FT_WATER2_TRACKS.BLENDER_BAKED) await switchTrackWithFeedback(FT_WATER2_TRACKS.BLENDER_BAKED);
+        renderSingleStep(0.0); syncBadge(); updateStatusHud();
+        apiReady = true; loadingChannel.complete('就绪'); readyResolve?.(true);
+      }).catch((err) => {
+        console.warn('[FTWater2] async asset upgrade fallback:', err?.message || err);
+        apiReady = true; loadingChannel.complete('程序化保底就绪'); readyResolve?.(true);
+      });
+    }
+    window.addEventListener('pagehide', () => { loadingOverlay.dispose(); loadingChannel.dispose(); });
   </script>
 </body>
 </html>

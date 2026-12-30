@@ -2,7 +2,7 @@
 // 支持只读挂载 ../SharedAssets（/shared-assets/*）、--no-commercial 降级模式、/__ft_build/* 打包发布与 /__ft_debug_ws 远程 Debugger 中继。
 
 import http from 'node:http';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { access, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,19 +26,33 @@ const MIME_TYPE_BY_EXTENSION = Object.freeze({
   '.ftaud': 'application/octet-stream', '.ftvg': 'application/octet-stream', '.ftvm': 'application/octet-stream',
 });
 
-const engineRootDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const devServerFilePath = fileURLToPath(import.meta.url);
+const devServerMtimeMs = Math.round(statSync(devServerFilePath).mtimeMs);
+const engineRootDirectory = path.resolve(path.dirname(devServerFilePath), '..');
+const engineVersion = (() => {
+  try {
+    return String(JSON.parse(readFileSync(path.join(engineRootDirectory, 'package.json'), 'utf8')).version || '0.0.0');
+  } catch (err) {
+    return err ? '0.0.0' : '0.0.0';
+  }
+})();
 const workspaceRootDirectory = path.resolve(engineRootDirectory, '..');
 const examplesDirectory = path.resolve(engineRootDirectory, 'examples');
 const sharedAssetsDirectory = path.resolve(engineRootDirectory, '../SharedAssets');
 const commonToolsDirectory = path.resolve(engineRootDirectory, '../FTCommonTools');
 const foundationDirectory = path.resolve(engineRootDirectory, 'foundation');
-const FOUNDATION_REDIRECT_MOUNTS = Object.fromEntries(
-  readdirSync(foundationDirectory, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => [`/@ft-common/${entry.name}`, path.join(foundationDirectory, entry.name)])
-);
+function listFoundationDirs() {
+  try {
+    return readdirSync(foundationDirectory, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+  } catch (err) {
+    return err ? [] : [];
+  }
+}
 const virtualMounts = normalizeVirtualMounts(
-  { ...FOUNDATION_REDIRECT_MOUNTS, '/@ft-common': commonToolsDirectory, '/@ft-engine': engineRootDirectory },
+  { '/@ft-common': commonToolsDirectory, '/@ft-engine': engineRootDirectory },
   engineRootDirectory
 );
 const injectedImportMap = buildInjectedImportMapEntries(true, virtualMounts);
@@ -98,6 +112,9 @@ const buildDeployService = createFtBuildDeployService({
 
 const server = http.createServer(async (request, response) => {
   try {
+    if (/(?:^|\/)(?:\.\.|%2e%2e)(?:\/|$|%2f|%5c)/i.test(String(request.url || '/').split('?')[0])) {
+      response.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }); response.end('Forbidden'); return;
+    }
     const requestUrl = new URL(request.url || '/', `http://127.0.0.1:${listenPort}`);
     if (requestUrl.pathname === '/favicon.ico') {
       response.writeHead(204);
@@ -106,6 +123,22 @@ const server = http.createServer(async (request, response) => {
     }
     if (await remoteDebugHub.handleHttpRequest(request, response, requestUrl)) return;
     if (await buildDeployService.handleHttpRequest(request, response, requestUrl)) return;
+
+    if (requestUrl.pathname === '/__ft_health') {
+      const payload = JSON.stringify({
+        ok: true,
+        service: 'ftengine-dev-server',
+        engineVersion,
+        devServerMtimeMs,
+        foundationDirs: listFoundationDirs(),
+        dynamicCommonMount: true,
+        noCommercialMode,
+        pid: process.pid,
+      });
+      response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      response.end(payload);
+      return;
+    }
 
     if (requestUrl.pathname === '/__demo-capabilities.json') {
       const hasRigMap = !noCommercialMode && (await fileExists(path.resolve(sharedAssetsDirectory, 'reports/synty-mech-71bone-rig-map.json')));
@@ -221,6 +254,23 @@ const server = http.createServer(async (request, response) => {
     }
 
     const decodedPathname = decodeURIComponent(requestUrl.pathname);
+    if (decodedPathname.startsWith('/@ft-common/')) {
+      const commonRel = decodedPathname.slice('/@ft-common/'.length);
+      const foundationCandidate = path.resolve(foundationDirectory, commonRel);
+      if (!isPathWithinDirectory(foundationCandidate, foundationDirectory)) {
+        response.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        response.end('Forbidden');
+        return;
+      }
+      const firstSeg = commonRel.split('/')[0];
+      if (firstSeg && (await fileExists(path.join(foundationDirectory, firstSeg)))) {
+        const fileBytes = await readFile(foundationCandidate);
+        const extension = path.extname(foundationCandidate).toLowerCase();
+        response.writeHead(200, { 'Content-Type': MIME_TYPE_BY_EXTENSION[extension] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+        response.end(fileBytes);
+        return;
+      }
+    }
     const virtualMatch = resolveVirtualMountFilePath(decodedPathname, virtualMounts);
     if (virtualMatch.matched) {
       if (virtualMatch.forbidden) {

@@ -3,17 +3,17 @@ chcp 65001 >nul
 title FTEngine 全景展示与八大功能测试台 127.0.0.1:4181
 cd /d "%~dp0"
 
-set "PORT=4181"
+if not defined PORT set "PORT=4181"
 set "TARGET_URL=http://127.0.0.1:%PORT%/examples/showcase.html"
 
 where node >nul 2>nul
 if errorlevel 1 goto :no_node
 
-powershell -NoProfile -Command "try { $c = New-Object Net.Sockets.TcpClient('127.0.0.1', %PORT%); $c.Close(); exit 0 } catch { exit 1 }"
+powershell -NoProfile -Command "$p=%PORT%; $pkg=(Get-Content -Raw 'package.json'|ConvertFrom-Json).version; $mt=[long][Math]::Round(((Get-Item 'examples\dev-server.mjs').LastWriteTimeUtc-[datetime]'1970-01-01T00:00:00Z').TotalMilliseconds); $ok=$false; try { $h=Invoke-RestMethod -Uri ('http://127.0.0.1:'+$p+'/__ft_health') -TimeoutSec 2; if ($h.ok -and $h.dynamicCommonMount -and $h.engineVersion -eq $pkg -and [Math]::Abs([double]$h.devServerMtimeMs - $mt) -le 2000) { $ok=$true } } catch { $ok=$false }; if ($ok) { exit 0 }; $conn=Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1; if ($conn) { $proc=Get-CimInstance Win32_Process -Filter ('ProcessId='+$conn.OwningProcess) -ErrorAction SilentlyContinue; if ($proc -and $proc.Name -ieq 'node.exe' -and $proc.CommandLine -like '*dev-server.mjs*') { Write-Host ('[信息] 检测到陈旧 dev-server (PID='+$proc.ProcessId+')，正在精准重启...'); Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500 } }; exit 1"
 if %errorlevel% equ 0 goto :server_ready
-echo [信息] 正在后台启动 FTEngine 本地服务 127.0.0.1:%PORT% ...
-start "FTEngine DevServer %PORT%" /min node examples\dev-server.mjs
-powershell -NoProfile -Command "for ($i=0; $i -lt 30; $i++) { try { $c = New-Object Net.Sockets.TcpClient('127.0.0.1', %PORT%); $c.Close(); exit 0 } catch { Start-Sleep -Milliseconds 200 } }; exit 1"
+echo [信息] 正在后台启动最新 FTEngine 本地服务 127.0.0.1:%PORT% ...
+start "FTEngine DevServer %PORT%" /min node examples\dev-server.mjs --port %PORT%
+powershell -NoProfile -Command "$p=%PORT%; for ($i=0; $i -lt 30; $i++) { try { $h=Invoke-RestMethod -Uri ('http://127.0.0.1:'+$p+'/__ft_health') -TimeoutSec 1; if ($h.ok) { exit 0 } } catch { Start-Sleep -Milliseconds 200 } }; exit 1"
 :server_ready
 
 echo ========================================================
