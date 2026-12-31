@@ -478,6 +478,8 @@
     import { createOneSecondFpsMeter } from '../profiler/OneSecondFpsMeter.js';
     import { createWebGpuGizmo2dOverlay, GIZMO_MODES, GIZMO_SPACES, directionToEulerDeg, eulerDegToDirection } from '../editor/WebGpuGizmo2dOverlay.js';
     import { createFtGizmoToolbarWidget } from '../editor/FtGizmoToolbarWidget.js';
+    import { createFtGizmoSettingsStore } from '../editor/FtGizmoSettingsStore.js';
+    import { createFtGizmoSettingsPanel } from '../editor/FtGizmoSettingsPanel.js';
     import { createFtConfigEditorPanel } from '../editor/FtConfigEditorPanel.js';
     import { createFtPassProfilerOverlay } from '../editor/FtPassProfilerOverlay.js';
     import * as ftMenuRegistryMod from '../editor/FtEditorMenuRegistry.js';
@@ -509,11 +511,18 @@
     import { getSceneDefaultSunGizmoPosition, buildV0920GizmoLightList, dispatchV0920GizmoLightPick } from './v0920-helper/V0920LightGizmoBridge.js';
     import { FT_LIGHT_TYPES, createV0920UnifiedLightsStore, directionFromSunAngles, sunAnglesFromDirection } from './v0920-helper/V0920UnifiedLightsStore.js';
     import { buildPrimitiveFtvmBank, createV0920PrimitiveSpawner } from './v0920-helper/V0920PrimitiveSpawner.js';
+    import { FT_HIERARCHY_IDS, FT_STANDARD_TAGS, FT_ADDABLE_COMPONENTS, createV0920HierarchyTreeAdapter } from './v0920-helper/V0920HierarchyTreeAdapter.js';
+    import { createV0920GizmoSettingsStore, mountV0920GizmoSettingsPanel } from './v0920-helper/V0920GizmoSettingsBridge.js';
 
     const primitiveFtvmBank = buildPrimitiveFtvmBank(encodeMultiLodMeshesToFtvm);
     let primitiveAssetIndexMap = {};
     let primitiveSpawner = null;
+    let hierarchyAdapter = null;
+    let gizmoSettingsPanel = null;
+    let sceneOrientationGizmo = null;
     const dynHiddenSlots = new Set();
+    const hierarchyHiddenMeshScales = new Map();
+    const gizmoSettingsStore = createV0920GizmoSettingsStore({ externalFactory: createFtGizmoSettingsStore || ftEditorMod.createFtGizmoSettingsStore || null });
 
     const bootTracker = createV0920BootTracker({ windowObj: window });
     injectFtEditorTheme(document);
@@ -1019,7 +1028,10 @@
     }
     function syncSceneGiVolumesToRenderer() {
       if (!vmRenderer) return null;
-      const activeVols = sceneGiVolumes.filter((g) => g && g.enabled !== false).map((g) => ({ ...g, center: g.position || [0, 0, 0] }));
+      const volsOn = !hierarchyAdapter || hierarchyAdapter.isNodeActiveInHierarchy(FT_HIERARCHY_IDS.VOLUMES);
+      const activeVols = volsOn
+        ? sceneGiVolumes.filter((g) => g && g.enabled !== false && (!hierarchyAdapter || hierarchyAdapter.isNodeActiveInHierarchy(g.id))).map((g) => ({ ...g, center: g.position || [0, 0, 0] }))
+        : [];
       v0920DarkRoomOn = activeVols.length > 0;
       if ($('btn-givol-darkroom')) {
         $('btn-givol-darkroom').classList.toggle('active', v0920DarkRoomOn);
@@ -1275,12 +1287,25 @@
     const syncRightColumnDock = () => {
       const rightBusy = Boolean(outlinerPanel?.isOpen || inspectorPanel?.isOpen || passProfilerOverlay?.isOpen);
       statisticsPanel?.dockForRightSidebar?.(rightBusy);
+      const orientCollapsed = Boolean(sceneOrientationGizmo?.isCollapsed?.());
+      const statsEl = statisticsPanel?.rootElement;
+      if (statsEl && !rightBusy && !panelWindowManager.getPanelState('ft_quick_statistics')?.userDragged) {
+        statsEl.style.top = orientCollapsed ? '90px' : '170px';
+        statsEl.style.right = '12px';
+      }
+      const gzpEl = gizmoSettingsPanel?.rootElement;
+      if (gzpEl && !panelWindowManager.getPanelState('ft_gizmo_settings')?.userDragged) {
+        gzpEl.style.left = 'auto';
+        gzpEl.style.top = '48px';
+        gzpEl.style.right = rightBusy ? '348px' : (orientCollapsed ? '48px' : '108px');
+      }
       const inspEl = inspectorPanel?.rootElement;
       if (!inspEl) return;
       const st = panelWindowManager.getPanelState('ft_inspector');
       if (st?.userDragged) return;
       const outOpen = Boolean(outlinerPanel?.isOpen);
-      const topPx = outOpen ? 494 : 144;
+      const outRect = outOpen ? outlinerPanel?.rootElement?.getBoundingClientRect?.() : null;
+      const topPx = outOpen ? Math.max(494, Math.ceil((outRect && outRect.bottom > 100 ? outRect.bottom : 526) + 8)) : 144;
       inspEl.style.top = `${topPx}px`;
       if (!st?.userResized && !st?.collapsed) inspEl.style.maxHeight = `calc(100vh - ${topPx + 14}px)`;
     };
@@ -1508,6 +1533,19 @@
       onFocusEntity: (entity) => focusEntityNode(entity, 0.26),
       onDeleteEntity: (entity) => deleteSceneEntity(entity),
       onCreateDirectionalLight: () => addDirectionalLightInScene(),
+      onToggleActive: (entity, activeSelf) => setHierarchyNodeActive(hierarchyAdapter?.getNodeIdForSelection?.(entity) || entity?.nodeId || entity?.id, activeSelf),
+      onGameObjectChange: (entity, patch) => updateHierarchyNodeMeta(hierarchyAdapter?.getNodeIdForSelection?.(entity) || entity?.nodeId || entity?.id, patch),
+      onRenameEntity: (entity, newName) => updateHierarchyNodeMeta(hierarchyAdapter?.getNodeIdForSelection?.(entity) || entity?.nodeId || entity?.id, { name: newName }),
+      onMetaChange: (entity, patch) => updateHierarchyNodeMeta(hierarchyAdapter?.getNodeIdForSelection?.(entity) || entity?.nodeId || entity?.id, patch),
+      onAddComponent: (entity, compSpecOrType, props) => {
+        const compType = typeof compSpecOrType === 'string' ? compSpecOrType : (compSpecOrType?.type || compSpecOrType?.id || 'BoxCollider');
+        const extraProps = (compSpecOrType && typeof compSpecOrType === 'object' && compSpecOrType.props) ? { ...compSpecOrType.props, ...(props || {}) } : (props || {});
+        return addHierarchyComponent(hierarchyAdapter?.getNodeIdForSelection?.(entity) || entity?.nodeId || entity?.id, compType, extraProps);
+      },
+      onRemoveComponent: (entity, compIdOrSpec) => {
+        const cid = typeof compIdOrSpec === 'string' ? compIdOrSpec : (compIdOrSpec?.id || compIdOrSpec?.type);
+        return removeHierarchyComponent(hierarchyAdapter?.getNodeIdForSelection?.(entity) || entity?.nodeId || entity?.id, cid);
+      },
     });
     let editorContextMenu = null;
     outlinerPanel = createFtSceneOutlinerPanel({
@@ -1555,12 +1593,17 @@
           position: [L.x, L.y, L.z],
         }));
         const lights = [...extraDirs, ...localLightItems];
+        const treeSnap = buildSceneHierarchySnapshot();
         return {
+          schema: treeSnap?.$schema || 'ft.editor.hierarchy-node/v1',
+          hierarchyTree: treeSnap?.roots || [],
+          rootNode: treeSnap?.root || null,
+          nodes: treeSnap?.flatNodes || [],
           postEffects,
-          directionalLight: primaryDir ? { ...primaryDir } : null,
-          lightsEnabled: lightsOn,
-          audioSources: sceneAudioSources.map((a) => ({ ...a, position: [...a.position] })),
-          giVolumes: sceneGiVolumes.map((g) => ({ ...g, position: [...g.position], boundsSize: [...g.boundsSize] })),
+          directionalLight: primaryDir ? { ...primaryDir, activeSelf: primaryDir.enabled !== false, activeInHierarchy: hierarchyAdapter ? hierarchyAdapter.isNodeActiveInHierarchy(primaryDir.id) : primaryDir.enabled !== false } : null,
+          lightsEnabled: lightsOn && (!hierarchyAdapter || hierarchyAdapter.isNodeActiveInHierarchy(FT_HIERARCHY_IDS.LIGHTING)),
+          audioSources: sceneAudioSources.map((a) => ({ ...a, position: [...a.position], activeInHierarchy: hierarchyAdapter ? hierarchyAdapter.isNodeActiveInHierarchy(a.id) : !a.muted })),
+          giVolumes: sceneGiVolumes.map((g) => ({ ...g, position: [...g.position], boundsSize: [...g.boundsSize], activeInHierarchy: hierarchyAdapter ? hierarchyAdapter.isNodeActiveInHierarchy(g.id) : g.enabled !== false })),
           cameras: [
             { id: 'scene_camera', label: 'SceneCamera（编辑视口）', role: 'Scene', previewActive: false },
             { id: 'main_game_camera', label: 'MainCamera（主游戏相机）', role: 'Game', previewActive: Boolean(cameraPreviewPanel?.isVisible?.()) },
@@ -1569,23 +1612,34 @@
           objects,
         };
       },
+      onToggleActive: (nodeId, nextOn) => setHierarchyNodeActive(nodeId, nextOn),
+      onReparentNode: (nodeId, newParentId) => {
+        if (hierarchyAdapter?.reparentNode?.(nodeId, newParentId)) {
+          syncHierarchyStateToRuntime();
+          outlinerPanel?.refresh?.();
+        }
+      },
       onSelectNode: (node) => {
         if (!node) return;
-        if (node.kind === 'postprocess') { inspectPostEffect(node.id); return; }
-        if (node.kind === 'directional_light') selectDirectionalLight(node.id);
-        else if (node.kind === 'directional_light_missing') { gizmoOverlay?.setSelection?.(null); inspectorPanel.setSelection(node); }
-        else if (node.kind === 'camera') selectCameraById(node.id);
-        else if (node.kind === 'audio') selectAudioSourceById(node.id);
-        else if (node.kind === 'gi_volume') selectGiVolumeById(node.id);
-        else if (node.kind === 'light') {
-          if (node.type === 'directional' || lightStore.getById(node.id)?.type === FT_LIGHT_TYPES.DIRECTIONAL) {
-            selectDirectionalLight(node.id);
+        const kind = node.kind || node.nodeKind;
+        const refId = node.refId !== undefined ? node.refId : node.id;
+        if (kind === 'scene' || kind === 'folder') { selectHierarchyFolderById(node.id); }
+        else if (kind === 'postprocess') { inspectPostEffect(refId); return; }
+        else if (kind === 'directional_light') selectDirectionalLight(refId);
+        else if (kind === 'directional_light_missing') { gizmoOverlay?.setSelection?.(null); inspectorPanel.setSelection(node); }
+        else if (kind === 'camera') selectCameraById(refId);
+        else if (kind === 'audio') selectAudioSourceById(refId);
+        else if (kind === 'gi_volume') selectGiVolumeById(refId);
+        else if (kind === 'light' || kind === 'point_light' || kind === 'spot_light') {
+          if (node.type === 'directional' || lightStore.getById(refId)?.type === FT_LIGHT_TYPES.DIRECTIONAL) {
+            selectDirectionalLight(refId);
           } else {
-            selectLightByIndex(Number(node.id), true);
+            const lIdx = Number.isInteger(Number(refId)) ? Number(refId) : activeLights.findIndex((x) => String(x.id) === String(node.id));
+            if (lIdx >= 0) selectLightByIndex(lIdx, true);
           }
-        } else if (node.kind === 'empty' || (node.kind === 'mesh' && primitiveSpawner?.getEmptyNode?.(node.id))) {
-          selectEmptyNodeById(node.id);
-        } else if (node.kind === 'mesh') selectInstanceById(Number(node.id), null, true);
+        } else if (kind === 'empty' || (kind === 'mesh' && primitiveSpawner?.getEmptyNode?.(refId))) {
+          selectEmptyNodeById(refId);
+        } else if (kind === 'mesh') selectInstanceById(Number(refId), null, true);
         if (!inspectorPanel.isOpen) inspectorPanel.open();
         syncRightColumnDock();
         syncTopQuickBar();
@@ -1598,7 +1652,12 @@
         setPostEffectEnabledState(effectId, flag);
         if (inspectorPanel.isOpen) inspectorPanel.refresh();
       },
-      onToggleNodeEnabled: (kind, id, nextOn) => {
+      onToggleNodeEnabled: (kind, id, nextOn, raw) => {
+        const nodeId = raw?.id || (kind === 'mesh' ? `mesh_${id}` : id);
+        if (kind === 'scene' || kind === 'folder' || kind === 'mesh' || kind === 'empty' || hierarchyAdapter?.getNodeById?.(nodeId)) {
+          setHierarchyNodeActive(nodeId, nextOn);
+          return;
+        }
         if (kind === 'directional_light') updateDirectionalLightById(id, { enabled: nextOn });
         else if (kind === 'light') {
           const byId = lightStore.getById(id);
@@ -1608,15 +1667,19 @@
             lightStore.updateLight(L.id, { enabled: nextOn });
             pushLightsToGpu(true);
             const curInsp = inspectorPanel?.getSelection?.();
-            if (curInsp?.kind === 'light' && Number(curInsp.id) === Number(id)) inspectorPanel.setSelection({ ...curInsp, enabled: L.enabled !== false });
+            if (curInsp?.kind === 'light' && Number(curInsp.id) === Number(id)) inspectorPanel.setSelection(enrichSelectionForInspector({ ...curInsp, enabled: L.enabled !== false }));
           }
         } else if (kind === 'audio') {
           const a = sceneAudioSources.find((x) => x.id === id);
-          if (a) { a.muted = !nextOn; if (inspectorPanel.getSelection()?.id === id) inspectorPanel.setSelection({ ...inspectorPanel.getSelection(), muted: a.muted }); }
+          if (a) { a.muted = !nextOn; if (inspectorPanel.getSelection()?.id === id) inspectorPanel.setSelection(enrichSelectionForInspector({ ...inspectorPanel.getSelection(), muted: a.muted })); }
         } else if (kind === 'gi_volume') {
           const g = sceneGiVolumes.find((x) => x.id === id);
-          if (g) { g.enabled = nextOn; syncSceneGiVolumesToRenderer(); if (inspectorPanel.getSelection()?.id === id) inspectorPanel.setSelection({ ...inspectorPanel.getSelection(), enabled: g.enabled }); }
+          if (g) { g.enabled = nextOn; syncSceneGiVolumesToRenderer(); if (inspectorPanel.getSelection()?.id === id) inspectorPanel.setSelection(enrichSelectionForInspector({ ...inspectorPanel.getSelection(), enabled: g.enabled })); }
         }
+      },
+      onToggleNodeLocked: (kind, id, nextLocked, raw) => {
+        const nodeId = raw?.id || (kind === 'mesh' ? `mesh_${id}` : id);
+        updateHierarchyNodeMeta(nodeId, { locked: Boolean(nextLocked) });
       },
       onAddLight: (type) => (type === 'directional_light' ? addDirectionalLightInScene() : addRandomDynamicLight(type)),
       onAddEntity: (type) => {
@@ -1660,9 +1723,12 @@
     const atmoShScratch = new Float32Array(36);
     function syncMainLightToRenderer() {
       if (!vmRenderer) return;
-      const effSun = lightStore.resolveActiveSunLight();
+      const lightingActive = !hierarchyAdapter || (hierarchyAdapter.isNodeActiveInHierarchy(FT_HIERARCHY_IDS.ROOT) && hierarchyAdapter.isNodeActiveInHierarchy(FT_HIERARCHY_IDS.LIGHTING));
+      const rawSun = lightStore.resolveActiveSunLight();
+      const effSun = lightingActive ? rawSun : { ...rawSun, enabled: false, intensity: 0, castShadow: false };
       vmRenderer.setSunLight(effSun);
-      vmRenderer.setAdditionalDirectionalLights?.(lightStore.resolveAdditionalDirectionalLights(3));
+      if (lightingActive) vmRenderer.setAdditionalDirectionalLights?.(lightStore.resolveAdditionalDirectionalLights(3));
+      else vmRenderer.setAdditionalDirectionalLights?.([]);
       vmRenderer.setCsmEnabled(Boolean(effSun.enabled && effSun.castShadow !== false));
       if (effSun.enabled && Number.isFinite(Number(effSun.shadowSoftness))) {
         curPcssSoft = Number(effSun.shadowSoftness);
@@ -2015,8 +2081,16 @@
       isSfcProfilerOpen: () => Boolean(passProfilerOverlay?.isOpen),
       toggleStatistics: () => { statisticsPanel.toggle(); syncTopQuickBar(); },
       isStatisticsOpen: () => Boolean(statisticsPanel?.isOpen),
-      toggleLightGizmo: () => { showLightGizmos = !showLightGizmos; syncLightsHudCount(); },
-      isLightGizmoOn: () => Boolean(showLightGizmos),
+      toggleLightGizmo: () => {
+        showLightGizmos = !showLightGizmos;
+        gizmoSettingsStore.updateSettings({ enabled: showLightGizmos });
+        syncLightsHudCount();
+      },
+      isLightGizmoOn: () => Boolean(showLightGizmos && gizmoSettingsStore.getSettings().enabled),
+      toggleGizmoSettings: () => { gizmoSettingsPanel?.toggle?.(); syncRightColumnDock(); },
+      isGizmoSettingsOpen: () => Boolean(gizmoSettingsPanel?.isOpen),
+      toggleOrientationGizmoCollapse: () => { sceneOrientationGizmo?.toggleCollapsed?.(); syncRightColumnDock(); },
+      isOrientationGizmoCollapsed: () => Boolean(sceneOrientationGizmo?.isCollapsed?.()),
       toggleThermal60Hz: () => { setThermalPacing(curThermalPacing === FT_THERMAL_PACING_MODES.VSYNC_60 ? FT_THERMAL_PACING_MODES.UNCAPPED : FT_THERMAL_PACING_MODES.VSYNC_60); },
       isThermal60Hz: () => curThermalPacing === FT_THERMAL_PACING_MODES.VSYNC_60,
       toggleFrameDebugger: () => { frameDebuggerPanel.toggle(); },
@@ -2158,6 +2232,125 @@
         onSaveShortcut: () => configEditorPanel.saveAllDomains(),
       },
     });
+    hierarchyAdapter = createV0920HierarchyTreeAdapter({
+      sceneName: 'Canyon_Valley_Main',
+      commandStack: sceneEditorController.commandStack,
+    });
+    function buildSceneHierarchySnapshot() {
+      if (!hierarchyAdapter) return null;
+      const meshes = [];
+      const maxOutl = Math.min(activeExplicitInsts.length, 160);
+      for (let i = 0; i < maxOutl; i += 1) {
+        const matId = activeExplicitInsts[i]?.materialId;
+        meshes.push({ id: i, label: getInstanceDisplayName(i), assetId: activeInstanceAssetIds[i] || '', materialId: matId, materialName: SCAN_MATERIALS[matId]?.name || `Mat#${matId ?? 0}`, isDynamic: false });
+      }
+      for (const slot of dynSpawnedSlots) {
+        if (dynHiddenSlots.has(slot)) continue;
+        const trMat = vmRenderer?.getInstanceTransform?.(slot)?.materialId;
+        meshes.push({ id: slot, label: getInstanceDisplayName(slot), assetId: activeInstanceAssetIds[slot] || '', materialId: trMat ?? 0, materialName: SCAN_MATERIALS[trMat]?.name || '动态池', isDynamic: true });
+      }
+      const allLights = lightStore.listAllLights().map((L) => ({
+        ...L, localIdx: L.type === FT_LIGHT_TYPES.DIRECTIONAL ? -1 : activeLights.findIndex((a) => String(a.id) === String(L.id)),
+      }));
+      const postEffects = {};
+      for (const pid of ORDERED_POST_EFFECT_IDS) postEffects[pid] = getPostEffectEnabledState(pid);
+      return hierarchyAdapter.buildHierarchyTree({
+        sceneName: curSceneKey === 'ue5_canyon_original' ? 'Canyon_Valley_Main' : curSceneKey,
+        lights: allLights, meshes, emptyNodes: primitiveSpawner?.listEmptyNodes?.() || [],
+        cameras: [
+          { id: 'main_game_camera', label: 'MainCamera', role: 'Game', ...(cameraStack.getCamera('main_game_camera') || {}) },
+          { id: 'scene_camera', label: 'SceneCamera', role: 'Scene' },
+        ],
+        audioSources: sceneAudioSources, giVolumes: sceneGiVolumes, postEffects,
+      });
+    }
+    function syncHierarchyMeshesToGpu() {
+      if (!hierarchyAdapter || !vmRenderer) return;
+      const snap = buildSceneHierarchySnapshot();
+      for (const n of (snap?.flatNodes || [])) {
+        if (n.nodeKind !== 'mesh') continue;
+        const slot = Number(n.refId);
+        if (!Number.isInteger(slot) || slot < 0 || dynHiddenSlots.has(slot)) continue;
+        if (!n.activeInHierarchy) {
+          if (!hierarchyHiddenMeshScales.has(slot)) {
+            const tr = vmRenderer.getInstanceTransform?.(slot);
+            hierarchyHiddenMeshScales.set(slot, tr?.scale ? [...tr.scale] : [1, 1, 1]);
+          }
+          vmRenderer.updateAnyInstanceTransform?.(slot, { scale: [0, 0, 0] });
+        } else if (hierarchyHiddenMeshScales.has(slot)) {
+          const prevSc = hierarchyHiddenMeshScales.get(slot);
+          hierarchyHiddenMeshScales.delete(slot);
+          if (!hiddenMeshSlots.has(slot)) vmRenderer.updateAnyInstanceTransform?.(slot, { scale: prevSc });
+        }
+      }
+    }
+    function syncHierarchyStateToRuntime() {
+      buildSceneHierarchySnapshot();
+      syncMainLightToRenderer();
+      pushLightsToGpu(false);
+      syncHierarchyMeshesToGpu();
+      syncSceneGiVolumesToRenderer();
+      const volActive = !hierarchyAdapter || (hierarchyAdapter.isNodeActiveInHierarchy(FT_HIERARCHY_IDS.VOLUMES) && hierarchyAdapter.isNodeActiveInHierarchy('postprocess_volume'));
+      simpleBloomPass?.setEnabled?.(Boolean(volActive && simpleBloomOn));
+      simpleDofPass?.setEnabled?.(Boolean(volActive && simpleDofOn));
+      hizSsrPass?.setEnabled?.(Boolean(volActive && hizSsrOn));
+      atmoCompositePass?.setEnabled?.(Boolean(volActive && atmoOn));
+      outlinerPanel?.refresh?.();
+      const curInsp = inspectorPanel?.getSelection?.();
+      if (curInsp) inspectorPanel.setSelection(enrichSelectionForInspector(curInsp));
+    }
+    function enrichSelectionForInspector(sel) {
+      if (!sel || !hierarchyAdapter) return sel;
+      buildSceneHierarchySnapshot();
+      const enriched = hierarchyAdapter.enrichSelection(sel);
+      return { ...enriched, availableTags: FT_STANDARD_TAGS, addableComponents: Object.keys(FT_ADDABLE_COMPONENTS) };
+    }
+    function setHierarchyNodeActive(nodeId, activeSelf, opts = {}) {
+      if (!hierarchyAdapter || nodeId == null) return null;
+      const k = String(nodeId);
+      const lightMatch = lightStore.getById(k);
+      if (lightMatch) lightStore.updateLight(k, { enabled: Boolean(activeSelf) });
+      const audMatch = sceneAudioSources.find((a) => a.id === k);
+      if (audMatch) audMatch.muted = !activeSelf;
+      const giMatch = sceneGiVolumes.find((g) => g.id === k);
+      if (giMatch) giMatch.enabled = Boolean(activeSelf);
+      const res = hierarchyAdapter.setNodeActive(k, activeSelf, opts);
+      syncHierarchyStateToRuntime();
+      return res;
+    }
+    function updateHierarchyNodeMeta(nodeId, patch = {}, opts = {}) {
+      if (!hierarchyAdapter || nodeId == null) return null;
+      const k = String(nodeId);
+      if (patch.name && lightStore.getById(k)) lightStore.updateLight(k, { label: patch.name });
+      if (patch.name && k.startsWith('mesh_')) { const slot = Number(k.slice(5)); if (Number.isInteger(slot)) activeInstanceNames[slot] = String(patch.name).trim(); }
+      if (patch.activeSelf !== undefined) setHierarchyNodeActive(k, patch.activeSelf, opts);
+      const node = hierarchyAdapter.updateNodeMetadata(k, patch, opts);
+      syncHierarchyStateToRuntime();
+      return node;
+    }
+    function addHierarchyComponent(nodeId, compType, props = {}) {
+      if (!hierarchyAdapter || !nodeId) return null;
+      const comp = hierarchyAdapter.addComponent(nodeId, compType, props, { recordUndo: true });
+      syncHierarchyStateToRuntime();
+      return comp;
+    }
+    function removeHierarchyComponent(nodeId, compId) {
+      if (!hierarchyAdapter || !nodeId) return false;
+      const ok = hierarchyAdapter.removeComponent(nodeId, compId, { recordUndo: true });
+      if (ok) syncHierarchyStateToRuntime();
+      return ok;
+    }
+    function selectHierarchyFolderById(nodeId) {
+      buildSceneHierarchySnapshot();
+      const node = hierarchyAdapter?.getNodeById?.(nodeId);
+      if (!node) return false;
+      gizmoOverlay?.setSelection?.(null);
+      cameraPreviewPanel?.setSelectedCamera?.(null);
+      inspectorPanel.setSelection(enrichSelectionForInspector({ kind: node.nodeKind, id: node.id, nodeId: node.id, label: node.name, position: [0, 0, 0], rotationDeg: [0, 0, 0], scale: [1, 1, 1] }));
+      outlinerPanel?.setSelection?.({ kind: node.nodeKind, id: node.id });
+      updatePickBanner(`已选中分组 ${node.name}（切换 Active 可级联启禁整棵子树）`);
+      return true;
+    }
     primitiveSpawner = createV0920PrimitiveSpawner({
       getCameraPose: () => ({ position: [camPosArr[0], camPosArr[1], camPosArr[2]], forward: [camFwdArr[0], camFwdArr[1], camFwdArr[2]], sceneKey: curSceneKey }),
       getPrimitiveAssetIndex: (k) => (Number.isInteger(primitiveAssetIndexMap[k]) ? primitiveAssetIndexMap[k] : -1),
@@ -2736,7 +2929,9 @@
       primitiveFtvmBank.keys.forEach((k, i) => { primitiveAssetIndexMap[k] = primBaseIdx + i; });
       dynSpawnedSlots.length = 0;
       dynHiddenSlots.clear();
+      hierarchyHiddenMeshScales.clear();
       primitiveSpawner?.resetSession?.();
+      hierarchyAdapter?.resetSession?.();
       const remap = new Map(built.assetIndices.map((origIdx, localIdx) => [origIdx, localIdx]));
       activeSkinnedMeshIdx = remap.has(11) ? remap.get(11) : -1;
       lastSkinFrameTick = -1;
@@ -3066,9 +3261,10 @@
       $('btn-point-dual-shadow').textContent = `双聚光点光影: ${pointDualShadowEnabled ? '开' : '关'}`;
     }
     function pushLightsToGpu(broadcast = true) {
-      const enabledLocals = lightsOn ? activeLights.filter((L) => L && L.enabled !== false) : [];
+      const lightingActive = !hierarchyAdapter || (hierarchyAdapter.isNodeActiveInHierarchy(FT_HIERARCHY_IDS.ROOT) && hierarchyAdapter.isNodeActiveInHierarchy(FT_HIERARCHY_IDS.LIGHTING));
+      const enabledLocals = (lightsOn && lightingActive) ? activeLights.filter((L) => L && L.enabled !== false) : [];
       vmRenderer?.setDynamicLights(enabledLocals);
-      vmRenderer?.setAdditionalDirectionalLights?.(lightStore.getAdditionalDirectionalLights(3));
+      vmRenderer?.setAdditionalDirectionalLights?.(lightingActive ? lightStore.getAdditionalDirectionalLights(3) : []);
       syncLightsHudCount();
       if (broadcast) viewportSession.syncLights(enabledLocals);
     }
@@ -3086,7 +3282,11 @@
     };
     syncLightsHudCount();
     $('btn-lights').addEventListener('click', () => { lightsOn = !lightsOn; syncLightsUi(); });
-    $('btn-light-gizmo').addEventListener('click', () => { showLightGizmos = !showLightGizmos; syncLightsHudCount(); });
+    $('btn-light-gizmo').addEventListener('click', () => {
+      showLightGizmos = !showLightGizmos;
+      gizmoSettingsStore.updateSettings({ enabled: showLightGizmos });
+      syncLightsHudCount();
+    });
     $('btn-water').classList.toggle('active', waterOn);
     $('btn-water').textContent = `水体折射: ${waterOn ? '开' : '关'}`;
     $('btn-water').addEventListener('click', () => { waterOn = !waterOn; syncWaterUi(); });
@@ -3102,17 +3302,23 @@
     const RAD_TO_DEG = 180 / Math.PI;
     const DEG_TO_RAD = Math.PI / 180;
 
-    const getV0920GizmoLights = () => buildV0920GizmoLightList({
-      sceneLights: lightStore.listAllLights(), lightsOn, showLightGizmos, sceneKey: curSceneKey,
-      primarySunId: lightStore.resolveActiveSunLight().id,
-    });
+    const getV0920GizmoLights = () => {
+      const gSnap = gizmoSettingsStore.getSettings();
+      if (hierarchyAdapter && (!hierarchyAdapter.isNodeActiveInHierarchy(FT_HIERARCHY_IDS.ROOT) || !hierarchyAdapter.isNodeActiveInHierarchy(FT_HIERARCHY_IDS.LIGHTING))) return [];
+      return buildV0920GizmoLightList({
+        sceneLights: lightStore.listAllLights(), lightsOn, showLightGizmos: Boolean(showLightGizmos && gSnap.enabled), sceneKey: curSceneKey,
+        primarySunId: lightStore.resolveActiveSunLight().id, gizmoSettings: gSnap,
+      });
+    };
     gizmoOverlay = createWebGpuGizmo2dOverlay({
       overlayElement: $('gizmo-overlay'),
       eventTarget: gpuCanvas,
       camera,
       initialMode: GIZMO_MODES.UNIVERSAL,
+      gizmoSettingsStore,
+      getGizmoSettings: () => gizmoSettingsStore.getSettings(),
       getLights: getV0920GizmoLights,
-      getShowLightGizmos: () => showLightGizmos,
+      getShowLightGizmos: () => Boolean(showLightGizmos && gizmoSettingsStore.getSettings().enabled),
       onModeChange: () => gizmoToolbar?.syncFromOverlay(),
       onSpaceChange: () => gizmoToolbar?.syncFromOverlay(),
       onSelectLight: (idx) => dispatchV0920GizmoLightPick(getV0920GizmoLights(), idx, {
@@ -3191,29 +3397,62 @@
         }
       },
     });
-    // 独立右上角单行通用 TSR / 全能 Gizmos 工具条控件 + 视角球（透视/正交切换）
+    // 独立右上角单行通用 TSR / 全能 Gizmos 工具条控件 + 视角球（透视/正交切换）+ Gizmos 设置浮窗
     gizmoToolbar = createFtGizmoToolbarWidget({
       container: document.body,
       windowObj: window,
       gizmoOverlay,
+      gizmoSettingsStore,
       initialMode: GIZMO_MODES.UNIVERSAL,
       rightOffsetPx: 102,
       isCameraFlying: () => flyCam.isDragging() || !gizmoOverlay.getSelection(),
       onFocus: () => focusSelectedTarget(),
       onClear: () => clearSelection(),
+      onToggleGizmos: (enabled) => { showLightGizmos = Boolean(enabled); syncLightsHudCount(); },
+      onToggleGizmoSettings: () => { gizmoSettingsPanel?.toggle?.(); syncRightColumnDock(); },
     });
-    const sceneOrientationGizmo = createFtSceneOrientationGizmo({
+    gizmoSettingsPanel = mountV0920GizmoSettingsPanel({
+      store: gizmoSettingsStore,
+      doc: document,
+      windowObj: window,
       container: document.body,
+      windowManager: panelWindowManager,
+      toolbarEl: gizmoToolbar?.rootElement || document.getElementById('ft-gizmo-toolbar'),
+      externalPanelFactory: createFtGizmoSettingsPanel || ftEditorMod.createFtGizmoSettingsPanel || null,
+      isHotkeyBlocked: () => Boolean(flyCam?.isRightMouseFlying?.()),
+      onOpenChange: () => syncRightColumnDock(),
+    });
+    const applyGizmoSettingsToViewport = (snap) => {
+      if (!snap) return;
+      showLightGizmos = Boolean(snap.enabled);
+      syncLightsHudCount();
+      gizmoOverlay?.setGizmoSettings?.(snap);
+      const ovEl = $('gizmo-overlay');
+      if (ovEl && typeof gizmoOverlay?.setGizmoSettings !== 'function') {
+        ovEl.style.opacity = snap.enabled ? String(snap.lineOpacity ?? 0.78) : '0';
+      }
+      frustumOverlay?.setGizmoSettings?.(snap);
+      frustumOverlay?.setVisible?.(Boolean(snap.enabled && snap.categories?.camera?.visible !== false && !viewportSession.isPlayMode()));
+      gizmoOverlay?.render?.();
+    };
+    const unsubGizmoSettings = gizmoSettingsStore.subscribe(applyGizmoSettingsToViewport);
+    sceneOrientationGizmo = createFtSceneOrientationGizmo({
+      container: document.body,
+      windowObj: window,
       initialOrthographic: false,
       onSnapView: (faceInfo) => snapCameraToAxisFace(faceInfo),
       onToggleProjection: (orthoFlag) => setOrthographicMode(orthoFlag),
+      onCollapsedChange: () => syncRightColumnDock(),
     });
+    sceneOrientationGizmo?.element?.addEventListener?.('click', () => setTimeout(syncRightColumnDock, 20));
+    syncRightColumnDock();
 
     frustumOverlay = createFtSceneCameraFrustumOverlay({
       container: document.body,
       visualFarMax: 58,
       hitRadiusPx: 26,
     });
+    applyGizmoSettingsToViewport(gizmoSettingsStore.getSettings());
     cameraPreviewPanel = createFtGameCameraPreviewPanel({
       container: document.body,
       width: 320,
@@ -3314,7 +3553,7 @@
         canScale: false,
       };
       gizmoOverlay.setSelection(selObj);
-      inspectorPanel.setSelection(selObj);
+      inspectorPanel.setSelection(enrichSelectionForInspector(selObj));
       outlinerPanel?.setSelection?.({ kind: 'directional_light', id: d.id });
       const sunTag = selObj.isEffectivePrimarySun ? (selObj.isPrimarySun ? '手动主太阳' : '最亮自动主太阳') : '附加投影平行光';
       updatePickBanner(`已选中 ${d.label}（${sunTag} · 4 平行光全投影联动）`);
@@ -3330,7 +3569,7 @@
         position: [...node.position], rotationDeg: [...node.rotationDeg], scale: [...node.scale], canScale: true,
       };
       gizmoOverlay.setSelection(selObj);
-      inspectorPanel.setSelection(selObj);
+      inspectorPanel.setSelection(enrichSelectionForInspector(selObj));
       outlinerPanel?.setSelection?.({ kind: 'mesh', id: node.id });
       updatePickBanner(`已选中空物体 ${node.label} (${node.position.map((v) => v.toFixed(1)).join(',')}) · 支持 Gizmo / Ctrl+Z`);
       return true;
@@ -3364,7 +3603,7 @@
           deletable: false,
         };
         gizmoOverlay.setSelection(null);
-        inspectorPanel.setSelection(selObj);
+        inspectorPanel.setSelection(enrichSelectionForInspector(selObj));
         outlinerPanel?.setSelection?.({ kind: 'camera', id: 'scene_camera' });
         updatePickBanner('📷 已检视 SceneCamera（可在 Inspector 调整透视/正交、FOV 与近远裁剪面）');
         return true;
@@ -3392,7 +3631,7 @@
       };
       gizmoOverlay.setSelection(selObj);
       cameraPreviewPanel.setSelectedCamera(cam);
-      inspectorPanel.setSelection(selObj);
+      inspectorPanel.setSelection(enrichSelectionForInspector(selObj));
       outlinerPanel?.setSelection?.({ kind: 'camera', id: cam.id });
       previewDirty = true;
       updatePickBanner(`📷 已选中 ${cam.name}（右下角显示实时预览）· 可移动/旋转 · 支持 Ctrl+Z 撤回 · 按 F 聚焦`);
@@ -3405,7 +3644,7 @@
       cameraPreviewPanel.setSelectedCamera(null);
       const selObj = { ...a, kind: 'audio', position: [...a.position], rotationDeg: [0, 0, 0], scale: [1, 1, 1], canScale: false };
       gizmoOverlay.setSelection(selObj);
-      inspectorPanel.setSelection(selObj);
+      inspectorPanel.setSelection(enrichSelectionForInspector(selObj));
       outlinerPanel?.setSelection?.({ kind: 'audio', id: a.id });
       updatePickBanner(`🔊 已选中 3D 声源 ${a.label} (${a.clipName}) · 衰减 ${a.minDistance}m~${a.maxDistance}m`);
       return true;
@@ -3439,7 +3678,7 @@
       cameraPreviewPanel.setSelectedCamera(null);
       const selObj = { ...g, kind: 'gi_volume', position: [...g.position], boundsSize: [...g.boundsSize], rotationDeg: [0, 0, 0], scale: [1, 1, 1], canScale: false };
       gizmoOverlay.setSelection(selObj);
-      inspectorPanel.setSelection(selObj);
+      inspectorPanel.setSelection(enrichSelectionForInspector(selObj));
       outlinerPanel?.setSelection?.({ kind: 'gi_volume', id: g.id });
       updatePickBanner(`📦 已选中 ${g.label} (优先级 P${g.priority} · 天光率 ${(g.skyVisibility * 100).toFixed(0)}%)`);
       return true;
@@ -3559,7 +3798,7 @@
       };
       syncLocalLightControlsFromLight(L);
       gizmoOverlay.setSelection(selObj);
-      inspectorPanel.setSelection(selObj);
+      inspectorPanel.setSelection(enrichSelectionForInspector(selObj));
       outlinerPanel?.setSelection?.({ kind: 'light', id: idx });
       updatePickBanner(`💡 已选中 ${lightName} [${L.type === 'spot' ? '聚光灯' : '点光'}] 坐标(${L.x.toFixed(1)}, ${L.y.toFixed(1)}, ${L.z.toFixed(1)}) · 按 I 打开 Inspector`);
       if (broadcast) viewportSession.syncSelection({ kind: 'light', id: idx });
@@ -3632,7 +3871,7 @@
         canScale: true,
       };
       gizmoOverlay.setSelection(selObj);
-      inspectorPanel.setSelection(selObj);
+      inspectorPanel.setSelection(enrichSelectionForInspector(selObj));
       outlinerPanel?.setSelection?.({ kind: 'mesh', id: tr.instanceId });
       const extra = pickInfo ? ` · clu=#${pickInfo.clusterId} [${pickInfo.isSw ? 'SW' : 'HW'}]` : '';
       updatePickBanner(`🎯 已选中 ${displayName} (材质:${matName}${extra}) · 按 I 打开 Inspector 调粗糙度/SSR · 按 F 聚焦`);
@@ -3900,6 +4139,7 @@
       phase2Kit: v0920Phase2Kit, drawer: v0920Phase2Kit.drawer, commandPalette: v0920Phase2Kit.palette,
       layoutManager: v0920Phase2Kit.layoutManager, shortcutModal: v0920Phase2Kit.shortcutModal,
       statisticsPanel, hudControlFrame, topMenuBar, bootTracker,
+      hierarchyAdapter, gizmoSettingsStore, gizmoSettingsPanel, sceneOrientationGizmo,
     };
 
     editorContextMenu = createFtContextMenu({
@@ -4232,12 +4472,14 @@
           sceneOrientationGizmo?.update?.(flyCam.getState());
           if (!isPlayView) {
             const sel = gizmoOverlay.getSelection();
+            const gSnap = gizmoSettingsStore.getSettings();
             frustumOverlay.render({
-              cameras: cameraStack.listCameras({ role: FT_CAMERA_ROLES.GAME }),
+              cameras: (gSnap.enabled && gSnap.categories?.camera?.visible !== false) ? cameraStack.listCameras({ role: FT_CAMERA_ROLES.GAME }) : [],
               selectedCameraId: sel?.kind === 'camera' ? sel.id : null,
               sceneVp16: vpMat.elements,
               width: window.innerWidth,
               height: window.innerHeight,
+              gizmoSettings: gSnap,
             });
             gizmoOverlay.render();
           } else {
@@ -4396,6 +4638,20 @@
       spawnPrimitive: spawnPrimitiveInScene,
       getEmptyNodes: () => primitiveSpawner?.listEmptyNodes?.() || [],
       selectEmptyNode: selectEmptyNodeById,
+      getHierarchyTree: buildSceneHierarchySnapshot,
+      setHierarchyNodeActive,
+      updateHierarchyNodeMeta,
+      addHierarchyComponent,
+      removeHierarchyComponent,
+      selectHierarchyFolder: selectHierarchyFolderById,
+      getGizmoSettings: () => gizmoSettingsStore.getSettings(),
+      updateGizmoSettings: (patch) => gizmoSettingsStore.updateSettings(patch),
+      setGizmoCategoryVisible: (k, v) => gizmoSettingsStore.setCategoryVisible(k, v),
+      setGizmoCategoryColor: (k, c) => gizmoSettingsStore.setCategoryColor(k, c),
+      resetGizmoSettings: () => gizmoSettingsStore.resetDefaults(),
+      toggleGizmoSettingsPanel: () => gizmoSettingsPanel?.toggle?.(),
+      getOrientationGizmoState: () => ({ collapsed: Boolean(sceneOrientationGizmo?.isCollapsed?.()) }),
+      toggleOrientationGizmoCollapsed: () => { const r = sceneOrientationGizmo?.toggleCollapsed?.(); syncRightColumnDock(); return r; },
       addDirectionalLight: (patch = {}) => addDirectionalLightInScene(patch),
       addSceneLight: (spec = {}) => {
         if (spec?.type === FT_LIGHT_TYPES.DIRECTIONAL || spec?.type === 'directional_light') return addDirectionalLightInScene(spec);
@@ -4600,7 +4856,7 @@
       getGizmoLights: getV0920GizmoLights,
       getSnapshot: () => latestSnap,
     };
-    window.addEventListener('pagehide', () => { topBarOverlapGuard.dispose(); hudControlFrame.dispose(); statisticsPanel.dispose(); vmAsyncLoader.dispose(); unbindV0920ThemeSync?.(); });
+    window.addEventListener('pagehide', () => { unsubGizmoSettings?.(); gizmoSettingsPanel?.dispose?.(); topBarOverlapGuard.dispose(); hudControlFrame.dispose(); statisticsPanel.dispose(); vmAsyncLoader.dispose(); unbindV0920ThemeSync?.(); });
   </script>
 </body>
 </html>

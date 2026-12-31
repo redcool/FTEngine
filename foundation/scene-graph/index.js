@@ -69,3 +69,20 @@ export {
   FT_TRANSACTION_OPS,
   createFtSceneTransactionBus,
 } from './FtSceneTransactionBus.js';
+export {
+  FT_HIERARCHY_NODE_SCHEMA,
+  FT_HIERARCHY_NODE_KINDS,
+  inferFtHierarchyNodeKind,
+  computeActiveInHierarchyMap,
+  buildFtHierarchyTreeSnapshot,
+  flattenFtHierarchySnapshot,
+} from './FtHierarchyNodeSnapshot.js';
+export {
+  FT_GIZMO_SETTINGS_SCHEMA,
+  FT_GIZMO_CATEGORY_KEYS,
+  FT_GIZMO_COLOR_MODES,
+  FT_GIZMO_SETTINGS_LIMITS,
+  createDefaultFtGizmoSettings,
+  normalizeFtGizmoSettings,
+  resolveFtGizmoCategoryStyle,
+} from './FtGizmoSettingsSpec.js';

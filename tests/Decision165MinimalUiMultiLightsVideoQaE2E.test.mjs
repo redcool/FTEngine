@@ -82,7 +82,7 @@ function makeFakeDoc() {
       remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter((x) => x !== this); },
       addEventListener(k, fn) { (this.listeners[k] ||= []).push(fn); },
       removeEventListener(k, fn) { if (this.listeners[k]) this.listeners[k] = this.listeners[k].filter((f) => f !== fn); },
-      querySelectorAll(sel) { const out = []; const w = (n) => { for (const ch of (n.children || [])) { if (sel === '.ft-outl-pill' && String(ch.className).includes('ft-outl-pill')) out.push(ch); w(ch); } }; w(this); return out; },
+      querySelectorAll(sel) { const out = []; const w = (n) => { for (const ch of (n.children || [])) { if (sel === '.ft-htree-row' && String(ch.className).includes('ft-htree-row')) out.push(ch); if (sel === '.ft-outl-pill' && String(ch.className).includes('ft-outl-pill')) out.push(ch); w(ch); } }; w(this); return out; },
     };
   };
   const head = makeEl('head'), body = makeEl('body'), documentElement = makeEl('html');
@@ -106,8 +106,9 @@ test('D165-QA-01: Outliner 第2+平行光药丸 + Helper 别名 + 0 innerHTML + 
       lightsEnabled: true, audioSources: [], giVolumes: [], cameras: [], meshes: [], postEffects: {},
     }),
   });
-  const pills = doc.body.querySelectorAll('.ft-outl-pill').map((n) => n.textContent);
-  assert.ok(pills.includes('平行光') && pills.includes('点光') && pills.includes('聚光'), `Outliner 药丸异常: ${JSON.stringify(pills)}`);
+  const rows = doc.body.querySelectorAll('.ft-htree-row').map((n) => (n.children || []).map((c) => c.textContent).join(''));
+  const pills = doc.body.querySelectorAll('.ft-outl-pill');
+  assert.ok(rows.some((t) => t.includes('Directional Light (2)')) && rows.some((t) => t.includes('PointLight_01')) && rows.some((t) => t.includes('SpotLight_01')) && pills.length === 0, `Outliner 多级层次节点异常: ${JSON.stringify(rows)}`);
   outl.dispose();
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-d165-alias-'));
@@ -283,8 +284,8 @@ test('D165-QA-02: 隔离无锁 Chromium 全功能实操录屏（3 支 1440×810 
     assert.ok(thTxt.includes('GPU') && thTxt.includes('%'), `护温栏缺 GPU 使用率 %: ${thTxt}`);
     const base1 = await p2(3);
 
-    const d2 = await cdp.eval(`(() => { const a = window.__FT_REAL_NANITE_API__; a.addDirectionalLight({ label: 'Directional Light (SkyFill)', elevationDeg: 42, azimuthDeg: -135, color: [0.25, 0.72, 1.0], intensity: 4.8 }); return { extra: a.getAdditionalDirectionalLights().length, pills: Array.from(document.querySelectorAll('.ft-outl-pill')).map((n) => n.textContent) }; })()`);
-    assert.ok(d2.extra === 1 && d2.pills.includes('平行光'), `第 2 盏平行光同步或药丸异常: ${JSON.stringify(d2)}`);
+    const d2 = await cdp.eval(`(() => { const a = window.__FT_REAL_NANITE_API__; a.addDirectionalLight({ label: 'Directional Light (SkyFill)', elevationDeg: 42, azimuthDeg: -135, color: [0.25, 0.72, 1.0], intensity: 4.8 }); return { extra: a.getAdditionalDirectionalLights().length, rows: Array.from(document.querySelectorAll('.ft-htree-row')).map((n) => n.textContent), pills: document.querySelectorAll('.ft-outl-pill').length }; })()`);
+    assert.ok(d2.extra === 1 && d2.rows.some((t) => t.includes('Directional Light (SkyFill)')) && d2.pills === 0, `第 2 盏平行光同步异常: ${JSON.stringify(d2)}`);
     await waitRaf(4);
     const twoDir = await p2(3);
     assert.ok(roiDiffStats(decodePngRgb(base1), decodePngRgb(twoDir)).mean > 3.0, '第 2 盏平行光未产生像素级真实照明');

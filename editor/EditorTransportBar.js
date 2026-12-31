@@ -44,7 +44,7 @@ export function createEditorTransportBar({
   let btnRenderDebug = null, btnConsole = null, btnResetLayout = null, btnCamMode = null, statusBadgeEl = null;
   let mounted = false, disposed = false;
 
-  function styleBtn(btn, active, accentColor = '#38bdf8') {
+  function styleBtn(btn, active, accentColor = '#72A6B9') {
     if (!btn) return;
     Object.assign(btn.style, {
       padding: '3px 6px',
@@ -63,9 +63,9 @@ export function createEditorTransportBar({
   function syncUi() {
     styleBtn(btnPlay, !paused, '#34d399');
     styleBtn(btnPause, paused, '#f59e0b');
-    styleBtn(btnStep, pendingStepFrames > 0, '#38bdf8');
-    styleBtn(btnUndo, undoRedoState.canUndo, '#38bdf8');
-    styleBtn(btnRedo, undoRedoState.canRedo, '#38bdf8');
+    styleBtn(btnStep, pendingStepFrames > 0, '#72A6B9');
+    styleBtn(btnUndo, undoRedoState.canUndo, '#72A6B9');
+    styleBtn(btnRedo, undoRedoState.canRedo, '#72A6B9');
     if (btnUndo) {
       btnUndo.disabled = !undoRedoState.canUndo;
       btnUndo.style.opacity = undoRedoState.canUndo ? '1' : '0.45';
@@ -80,13 +80,13 @@ export function createEditorTransportBar({
     }
     styleBtn(btnColliders, collidersVisible, '#22d3ee');
     styleBtn(btnPick, paused || pickMode, '#fbbf24');
-    styleBtn(btnGizmo, gizmoMode !== 'view', '#38bdf8');
+    styleBtn(btnGizmo, gizmoMode !== 'view', '#72A6B9');
     if (btnGizmo) {
       const mLbl = gizmoMode === 'rotate' ? 'E:旋' : (gizmoMode === 'scale' ? 'R:缩' : (gizmoMode === 'view' ? 'Q:选' : 'W:移'));
       btnGizmo.textContent = `⌖${mLbl}`;
       btnGizmo.title = `3D 变换 Gizmo（当前 ${mLbl} · ${gizmoSpace === 'local' ? 'Local' : 'World'}）：点击轮切 Q/W/E/R，快捷键 Q/W/E/R 与 X 切坐标，按住 Ctrl 吸附`;
     }
-    styleBtn(btnOutliner, outlinerOpen, '#38bdf8');
+    styleBtn(btnOutliner, outlinerOpen, '#72A6B9');
     styleBtn(btnInspector, inspectorOpen, '#72A6B9');
     styleBtn(btnRenderDebug, renderDebugOpen, '#34d399');
     styleBtn(btnConsole, consoleOpen, '#fbbf24');

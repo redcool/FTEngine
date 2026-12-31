@@ -5,7 +5,7 @@ import { STORY_STEP_TYPES } from '../world/story-runtime/StorySchemaValidator.js
 import { clearDomChildren, createDomEl } from './ui-core/FtSafeDom.js';
 
 const STEP_TYPE_BADGE = Object.freeze({
-  dialogue: { label: 'DIALOGUE', color: '#38bdf8', bg: '#0c2d42' },
+  dialogue: { label: 'DIALOGUE', color: '#72A6B9', bg: '#0c2d42' },
   actor_move: { label: 'MOVE', color: '#34d399', bg: '#0b3426' },
   choice: { label: 'CHOICE', color: '#f472b6', bg: '#3f152c' },
   cue: { label: 'CUE', color: '#fbbf24', bg: '#3d2c0a' },
@@ -87,7 +87,7 @@ export function renderStoryLeftPane({ container, storyStage, onChanged }) {
     },
     h('div', { style: 'font-weight:700;font-size:11px;' }, story.title),
     h('div', { style: 'font-size:10px;color:#94a3b8;' }, `${story.id} · ${story.steps.length} 步`),
-    h('div', { style: 'font-size:10px;color:#38bdf8;' }, `trigger: ${story.trigger?.type || 'manual'} ${story.trigger?.npcId ? `(${story.trigger.npcId})` : ''}`)
+    h('div', { style: 'font-size:10px;color:#72A6B9;' }, `trigger: ${story.trigger?.type || 'manual'} ${story.trigger?.npcId ? `(${story.trigger.npcId})` : ''}`)
     ))
   );
 

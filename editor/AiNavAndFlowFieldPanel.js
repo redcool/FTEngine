@@ -408,7 +408,7 @@ export function mountAiNavAndFlowFieldPanel({ container, aiNavState, onUpdated =
         h('span', { style: 'color:#ef4444;' }, `■ 障碍格: ${blockedCount}`),
         h('span', { style: 'color:#4ade80;' }, `■ 道路绿格: ${roadCount}`),
         h('span', { style: 'color:#facc15;' }, `■ 浅水黄格: ${waterCount}`),
-        h('span', { style: 'color:#38bdf8;' }, `↗ 流场箭头: ${snap.flowVectors.length}`),
+        h('span', { style: 'color:#72A6B9;' }, `↗ 流场箭头: ${snap.flowVectors.length}`),
         h('span', { style: 'color:#c084fc;' }, `⇅ 跨层Portal: ${snap.verticalPortals.length}`),
         h('span', { style: 'color:#f472b6;' }, `◈ 巡逻/刷怪: ${snap.patrolSplines.length}/${snap.spawnVolumes.length}`)
       ),

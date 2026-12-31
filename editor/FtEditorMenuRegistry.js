@@ -1,9 +1,9 @@
 // FtEditorMenuRegistry.js — FTEditor 顶层菜单栏数据注册中心（零 DOM / 零 Three.js / 支持级联二级菜单 · <=180L）。
 // 统一管理固定 6 大主菜单（文件 / 编辑 / 场景 / 渲染 / 工具 / 视图），并重导出 CANONICAL_FT_MENU_SPEC 与 populateCanonicalFtEditorMenu。
 
-import { CANONICAL_FT_MENU_GROUPS, CANONICAL_FT_MENU_SPEC, CANONICAL_SPAWN_OBJECT_SUBMENU, populateCanonicalFtEditorMenu } from './FtCanonicalEditorMenu.js';
+import { CANONICAL_FT_MENU_GROUPS, CANONICAL_FT_MENU_SPEC, CANONICAL_SPAWN_OBJECT_SUBMENU, CANONICAL_THEME_SUBMENU, populateCanonicalFtEditorMenu } from './FtCanonicalEditorMenu.js';
 
-export { CANONICAL_FT_MENU_GROUPS, CANONICAL_FT_MENU_SPEC, CANONICAL_SPAWN_OBJECT_SUBMENU, populateCanonicalFtEditorMenu };
+export { CANONICAL_FT_MENU_GROUPS, CANONICAL_FT_MENU_SPEC, CANONICAL_SPAWN_OBJECT_SUBMENU, CANONICAL_THEME_SUBMENU, populateCanonicalFtEditorMenu };
 export const DEFAULT_EDITOR_MENU_GROUPS = CANONICAL_FT_MENU_GROUPS;
 
 /** 创建 FTEditor 菜单项注册表（支持级联 children 子菜单、动态增删、勾选态同步、禁用态与变更订阅）。 */

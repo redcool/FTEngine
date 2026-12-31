@@ -254,7 +254,7 @@ test('D148-QA-03: 隔离无锁 Chromium 真机全栈验真（v0920/v1000/v1100 �
       api.selectOutlinerNode('mesh', 1); const fMesh = fieldsOf().length;
 
       const cam0 = api.getCameraState().position;
-      Array.from(document.querySelectorAll('.ft-outl-item')).find((e) => e.textContent.includes('Spot') || e.textContent.includes('风'))?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+      Array.from(document.querySelectorAll('.ft-htree-row, .ft-outl-item')).find((e) => e.textContent.includes('Spot') || e.textContent.includes('风'))?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
       await new Promise((r) => setTimeout(r, 450));
       const cam1 = api.getCameraState().position;
       const focusDist = Math.hypot(cam1[0] - cam0[0], cam1[1] - cam0[1], cam1[2] - cam0[2]);

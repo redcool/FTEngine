@@ -44,7 +44,7 @@ export const WORKBENCH_CSS = `
   }
   .ft-ed-brand {
     font-weight: 700;
-    color: #38bdf8;
+    color: #72A6B9;
     margin-right: 4px;
     white-space: nowrap;
     font-size: 12px;
@@ -66,10 +66,10 @@ export const WORKBENCH_CSS = `
     font-size: 11px;
     white-space: nowrap;
   }
-  .ft-ed-btn:hover { border-color: #38bdf8; }
+  .ft-ed-btn:hover { border-color: #72A6B9; }
   .ft-ed-btn.active {
     background: #0f3a52;
-    border-color: #38bdf8;
+    border-color: #72A6B9;
     color: #ffffff;
   }
   .ft-ed-btn.green.active {
@@ -111,7 +111,7 @@ export const WORKBENCH_CSS = `
     font-size: 11px;
     outline: none;
   }
-  .ft-ed-search:focus { border-color: #38bdf8; }
+  .ft-ed-search:focus { border-color: #72A6B9; }
   .ft-ed-group-title {
     padding: 5px 10px 3px;
     font-size: 10px;
@@ -130,7 +130,7 @@ export const WORKBENCH_CSS = `
   .ft-ed-tree-row:hover { background: #1e2632; }
   .ft-ed-tree-row.selected {
     background: #153247;
-    border-left-color: #38bdf8;
+    border-left-color: #72A6B9;
     color: #ffffff;
   }
   .ft-ed-tree-actions { display: flex; gap: 4px; }
@@ -143,7 +143,7 @@ export const WORKBENCH_CSS = `
     padding: 1px 5px;
     font-size: 10px;
   }
-  .ft-ed-icon-btn.on { color: #38bdf8; border-color: #38bdf8; }
+  .ft-ed-icon-btn.on { color: #72A6B9; border-color: #72A6B9; }
   .ft-ed-center-col {
     display: flex;
     flex-direction: column;
@@ -168,7 +168,7 @@ export const WORKBENCH_CSS = `
     padding: 7px 14px;
     border-radius: 6px;
     background: rgba(12, 18, 28, 0.92);
-    border: 1px solid #38bdf8;
+    border: 1px solid #72A6B9;
     color: #f8fafc;
     font-size: 13px;
     line-height: 1.4;
@@ -219,7 +219,7 @@ export const WORKBENCH_CSS = `
   .ft-ed-story-card:hover { border-color: #4b617e; }
   .ft-ed-story-card.selected {
     background: #163046;
-    border-color: #38bdf8;
+    border-color: #72A6B9;
   }
   .ft-ed-story-card.running {
     border-color: #34d399;
@@ -277,7 +277,7 @@ export const WORKBENCH_CSS = `
     font-size: 11px;
     font-variant-numeric: tabular-nums;
   }
-  .ft-ed-num:focus { border-color: #38bdf8; outline: none; }
+  .ft-ed-num:focus { border-color: #72A6B9; outline: none; }
   .ft-ed-row {
     display: flex;
     align-items: center;

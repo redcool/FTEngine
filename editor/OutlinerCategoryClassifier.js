@@ -3,7 +3,7 @@
 
 export const OUTLINER_CATEGORIES = Object.freeze([
   Object.freeze({ key: 'characters', label: '角色与生物', color: '#f472b6', icon: '👤' }),
-  Object.freeze({ key: 'buildings_terrain', label: '场景建筑与地形', color: '#38bdf8', icon: '🏛' }),
+  Object.freeze({ key: 'buildings_terrain', label: '场景建筑与地形', color: '#72A6B9', icon: '🏛' }),
   Object.freeze({ key: 'props', label: '场景道具与交互物', color: '#72A6B9', icon: '📦' }),
   Object.freeze({ key: 'lighting', label: '光照与氛围', color: '#fbbf24', icon: '☀' }),
   Object.freeze({ key: 'cameras', label: '相机与视口', color: '#34d399', icon: '🎥' }),
@@ -24,7 +24,7 @@ export function classifySceneNodeBadge(node) {
   if (node.isInstancedElementProxy || node.userData?.ftIsInstanceProxy || node.userData?.ftIsInstancedElementProxy) return { tag: 'INS#', color: '#f59e0b' };
   if (node.isSkinnedMesh) return { tag: 'SKN', color: '#f472b6' };
   if (node.isInstancedMesh) return { tag: 'INS', color: '#c084fc' };
-  if (node.isMesh) return { tag: 'MSH', color: '#38bdf8' };
+  if (node.isMesh) return { tag: 'MSH', color: '#72A6B9' };
   if (node.isLight) return { tag: 'LGT', color: '#fbbf24' };
   if (node.isCamera) return { tag: 'CAM', color: '#34d399' };
   if (node.isPoints) return { tag: 'VFX', color: '#fb923c' };

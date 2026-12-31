@@ -117,6 +117,9 @@ export function createWebGpuGizmo2dOverlay({
   initialMode = GIZMO_MODES.TRANSLATE,
   getLights = () => [],
   getShowLightGizmos = () => true,
+  gizmoSettingsStore = null,
+  getGizmoSettings = null,
+  getThemeAccent = () => '#72A6B9',
   onSelectLight = null,
   onPickMesh = null,
   onTransformChange = null,
@@ -141,6 +144,9 @@ export function createWebGpuGizmo2dOverlay({
   let cachedRect = null;
   let rectDirty = true;
   let disposed = false;
+  let overrideSettings = null;
+  const readGizmoSettings = () => overrideSettings || gizmoSettingsStore?.getSettings?.() || (typeof getGizmoSettings === 'function' ? getGizmoSettings() : null);
+  const unsubGizmoSettings = gizmoSettingsStore?.subscribe?.(() => { lastRenderKey = ''; }) || (() => {});
 
   const markRectDirty = () => { rectDirty = true; };
   window.addEventListener('resize', markRectDirty);
@@ -155,12 +161,15 @@ export function createWebGpuGizmo2dOverlay({
   }
 
   function pickLightGizmoAt(px, py, camPose, w, h) {
-    if (!getShowLightGizmos()) return -1;
+    const gSet = readGizmoSettings();
+    if (!getShowLightGizmos() || gSet?.enabled === false) return -1;
     const lights = getLights() || [];
     let bestIdx = -1, bestDist = 20;
     for (let i = 0; i < lights.length; i += 1) {
       const L = lights[i];
       if (!L) continue;
+      const catId = L.type === 'directional' ? 'directionalLight' : (L.type === 'spot' ? 'spotLight' : 'pointLight');
+      if (gSet?.categories?.[catId]?.visible === false) continue;
       const sp = projectWorldToScreenPx({ x: L.x, y: L.y, z: L.z }, camPose, w, h);
       if (!sp || !sp.visible) continue;
       const hitRad = L.type === 'directional' ? 22 : 18;
@@ -353,7 +362,8 @@ export function createWebGpuGizmo2dOverlay({
 
   function render() {
     if (disposed || !svgEl) return;
-    const showLights = getShowLightGizmos();
+    const gizmoSettings = readGizmoSettings();
+    const showLights = getShowLightGizmos() && gizmoSettings?.enabled !== false;
     const lights = showLights ? (getLights() || []) : [];
     const hasAnything = Boolean(selection) || lights.length > 0;
     if (!hasAnything) {
@@ -382,7 +392,10 @@ export function createWebGpuGizmo2dOverlay({
       ? `${selection.kind}:${selection.id}:${selection.position.map(f2).join(',')}:${selection.rotationDeg.map(f1).join(',')}:${selection.scale.map(f2).join(',')}:${mode}:${space}:${activeH}:${activeHoverId}:${dragState?.liveDeltaText || ''}`
       : '';
     const cKey = `${f2(camPose.position.x)},${f2(camPose.position.y)},${f2(camPose.position.z)},${f2(camPose.forward.x)},${f2(camPose.forward.y)},${f2(camPose.forward.z)},${f2(camPose.right.x)},${camPose.isOrthographic ? f2(camPose.orthoHalfHeight) : 'P'},${Math.round(w)}x${Math.round(h)}`;
-    const renderKey = `${cKey}|${sKey}|${hoveredLightIdx}|${lKey}`;
+    const gKey = gizmoSettings
+      ? (gizmoSettingsStore && !overrideSettings ? `v${gizmoSettingsStore.getVersion()}` : JSON.stringify(gizmoSettings))
+      : '';
+    const renderKey = `${cKey}|${sKey}|${hoveredLightIdx}|${lKey}|${gKey}`;
     if (renderKey === lastRenderKey) return;
     lastRenderKey = renderKey;
 
@@ -390,6 +403,7 @@ export function createWebGpuGizmo2dOverlay({
     svgEl.setAttribute('viewBox', `0 0 ${w} ${h}`);
     mountSvgPrimitives(svgEl, buildGizmoOverlaySvgMarkup({
       lights, selection, camPose, w, h, mode, space, activeH, activeHoverId, hoveredLabel, hoveredLightIdx, dragState,
+      gizmoSettings, themeAccent: getThemeAccent?.() || '#72A6B9',
     }));
   }
 
@@ -405,9 +419,11 @@ export function createWebGpuGizmo2dOverlay({
     getMode: () => mode,
     setSpace(s) { space = s === GIZMO_SPACES.LOCAL ? GIZMO_SPACES.LOCAL : GIZMO_SPACES.WORLD; onSpaceChange?.(space); },
     getSpace: () => space,
+    setGizmoSettings(next) { overrideSettings = next || null; lastRenderKey = ''; },
     dispose() {
       if (disposed) return;
       disposed = true;
+      unsubGizmoSettings();
       window.removeEventListener('resize', markRectDirty);
       eventTarget.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('pointermove', onPointerMove, true);

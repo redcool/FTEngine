@@ -250,7 +250,7 @@ export function mountCharacterAnimClipPanel({ container, charAnimState, onChange
 
     const eventDots = c.events.map((ev) => {
       const left = (ev.timeSec / c.rawDurationSec) * 100;
-      const color = ev.kind === 'hitFrame' ? '#ef4444' : ev.kind === 'vfxTrigger' ? '#f59e0b' : '#38bdf8';
+      const color = ev.kind === 'hitFrame' ? '#ef4444' : ev.kind === 'vfxTrigger' ? '#f59e0b' : '#72A6B9';
       return h('span', {
         title: `${ev.kind} @ ${ev.timeSec.toFixed(2)}s`,
         style: `position:absolute;left:${left.toFixed(1)}%;top:2px;width:8px;height:14px;margin-left:-4px;background:${color};border-radius:2px;`,
@@ -264,12 +264,12 @@ export function mountCharacterAnimClipPanel({ container, charAnimState, onChange
         h('span', { style: 'font-family:monospace;color:#93c5fd;' }, `[${c.trimStartSec.toFixed(2)}s ~ ${c.trimEndSec.toFixed(2)}s] ×${c.playbackSpeed.toFixed(2)}`)
       ),
       h('div', { style: 'position:relative;height:20px;background:#0a111a;border:1px solid #24354a;border-radius:4px;overflow:hidden;' },
-        h('div', { style: `position:absolute;left:${startPct.toFixed(1)}%;width:${widthPct.toFixed(1)}%;top:0;bottom:0;background:rgba(56,189,248,0.22);border-left:2px solid #38bdf8;border-right:2px solid #38bdf8;` }),
+        h('div', { style: `position:absolute;left:${startPct.toFixed(1)}%;width:${widthPct.toFixed(1)}%;top:0;bottom:0;background:rgba(56,189,248,0.22);border-left:2px solid #72A6B9;border-right:2px solid #72A6B9;` }),
         eventDots,
         h('div', { style: `position:absolute;left:${playheadPct.toFixed(1)}%;top:0;bottom:0;width:2px;background:#ffffff;` })
       ),
       h('div', { style: 'display:flex;gap:8px;font-size:10px;color:#cbd5e1;flex-wrap:wrap;' },
-        h('span', null, h('b', { style: 'color:#38bdf8;' }, '■'), ' footstep'),
+        h('span', null, h('b', { style: 'color:#72A6B9;' }, '■'), ' footstep'),
         h('span', null, h('b', { style: 'color:#ef4444;' }, '■'), ' hitFrame'),
         h('span', null, h('b', { style: 'color:#f59e0b;' }, '■'), ' vfxTrigger'),
         h('span', { style: 'margin-left:auto;color:#6ee7b7;' }, '不改 .glb · 仅存 .anim.json')

@@ -298,7 +298,7 @@ export function renderAnimationTimelinePanel(container, timelineState, { onChang
   );
 
   const svg = createSvgEl('svg', { _doc: doc, width: '210', height: '52', viewBox: '0 0 210 52' },
-    createSvgEl('polyline', { _doc: doc, fill: 'none', stroke: '#38bdf8', 'stroke-width': '2', points: curve.polylinePoints })
+    createSvgEl('polyline', { _doc: doc, fill: 'none', stroke: '#72A6B9', 'stroke-width': '2', points: curve.polylinePoints })
   );
   const body = h('div', { className: 'ft-tl-body' },
     h('div', { className: 'ft-tl-tracks' }, trackRows),

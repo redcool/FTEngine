@@ -243,7 +243,7 @@ export function createRenderDebugInspectorPanel({
     bodyEl = doc.createElement('div');
     Object.assign(bodyEl.style, { flex: '1', minHeight: '0', overflowY: 'auto', padding: '7px 9px 14px', display: 'flex', flexDirection: 'column', gap: '6px' });
 
-    const createSection = (secKey, label, color = '#38bdf8') => {
+    const createSection = (secKey, label, color = '#72A6B9') => {
       const card = doc.createElement('div');
       card.setAttribute('data-ft-render-section', secKey);
       Object.assign(card.style, { borderRadius: '6px', background: 'rgba(15, 23, 42, 0.72)', border: '1px solid rgba(148,163,184,0.2)', padding: '5px 7px' });
@@ -289,7 +289,7 @@ export function createRenderDebugInspectorPanel({
     };
 
     // 1) 抗锯齿与后效（默认展开）
-    const aaSec = createSection('aaPost', '抗锯齿 & 后效 (MSAA默认关)', '#38bdf8');
+    const aaSec = createSection('aaPost', '抗锯齿 & 后效 (MSAA默认关)', '#72A6B9');
     addToggle(aaSec, 'postProcessEnabled', 'PostProcess 后效总开关');
     addToggle(aaSec, 'aaEdgeLumaEnabled', 'Half-Pixel FXAA (0额外RT)');
     addToggle(aaSec, 'bloomEnabled', 'Bloom 辉光');

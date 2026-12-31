@@ -158,7 +158,7 @@ export function renderDayTimeEditorPanel(container, editorState, { onChange = nu
   );
 
   const rowSky = el('div', { className: 'ft-s2-row', style: 'gap:8px;margin-top:4px;font-size:11px;flex-wrap:wrap;' },
-    el('span', { style: 'color:#38bdf8;font-weight:600;' }, '☁ 天空与 1-Tap 远景云：'),
+    el('span', { style: 'color:#72A6B9;font-weight:600;' }, '☁ 天空与 1-Tap 远景云：'),
     el('label', null,
       `大气厚度 (${snap.skyAndClouds.atmosphereThickness.toFixed(2)}) `,
       el('input', {

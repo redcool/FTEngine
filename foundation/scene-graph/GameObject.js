@@ -10,6 +10,15 @@ import { cloneFieldValue, matchGameplayTag, normalizeGameplayTags } from './FtCo
 
 let nextAutoGameObjectId = 1;
 
+function clampLayer(value) {
+  const n = Math.trunc(Number(value));
+  return Number.isFinite(n) ? Math.max(0, Math.min(31, n)) : 0;
+}
+
+function normalizeTagString(value) {
+  return typeof value === 'string' && value.trim() ? value.trim() : 'Untagged';
+}
+
 function matchesComponentQuery(component, typeOrName) {
   if (!component || component.isDestroyed) return false;
   if (typeof typeOrName === 'string') {
@@ -28,9 +37,10 @@ export class GameObject {
   constructor(options = {}) {
     this.id = String(options.id || `go_${nextAutoGameObjectId++}`);
     this.name = String(options.name || this.id);
-    this.tag = String(options.tag || 'Untagged');
+    this._tag = normalizeTagString(options.tag);
     this._tags = new Set(normalizeGameplayTags(options.tags));
-    this.layer = Number.isInteger(options.layer) ? options.layer : 0;
+    this._layer = clampLayer(options.layer ?? 0);
+    this._isStatic = Boolean(options.isStatic);
     this.editorFolderPath = String(options.editorFolderPath || '');
     this._editorLocked = Boolean(options.editorLocked);
     this.prefabLink = options.prefabLink && typeof options.prefabLink === 'object' ? cloneFieldValue(options.prefabLink) : null;
@@ -51,6 +61,12 @@ export class GameObject {
   }
 
   get entityId() { return this.transform.soaEntityId; }
+  get tag() { return this._tag; }
+  set tag(v) { this._tag = normalizeTagString(v); }
+  get layer() { return this._layer; }
+  set layer(v) { this._layer = clampLayer(v); }
+  get isStatic() { return this._isStatic; }
+  set isStatic(v) { this._isStatic = Boolean(v); }
   get editorLocked() { return this._editorLocked; }
   set editorLocked(nextLocked) { this._editorLocked = Boolean(nextLocked); }
   get activeSelf() { return this._activeSelf; }
@@ -60,37 +76,39 @@ export class GameObject {
   get components() { return this._components; }
   get tags() { return [...this._tags]; }
 
-  hasTag(queryTag) {
-    return matchGameplayTag(this._tags, queryTag);
+  setTag(nextTag) { this.tag = nextTag; return this; }
+  setLayer(nextLayer) { this.layer = nextLayer; return this; }
+  setStatic(nextStatic) { this.isStatic = nextStatic; return this; }
+  hasTag(queryTag) { return matchGameplayTag(this._tags, queryTag); }
+  addTag(tag) { const clean = typeof tag === 'string' ? tag.trim() : ''; if (clean) this._tags.add(clean); return this; }
+  removeTag(tag) { const clean = typeof tag === 'string' ? tag.trim() : ''; if (clean) this._tags.delete(clean); return this; }
+  setTags(tags) { this._tags.clear(); const list = normalizeGameplayTags(tags); for (let i = 0; i < list.length; i += 1) this._tags.add(list[i]); return this; }
+  setEditorFolderPath(folderPath) { this.editorFolderPath = String(folderPath || '').trim(); return this; }
+  setEditorLocked(nextLocked) { this._editorLocked = Boolean(nextLocked); return this; }
+
+  toJSON() {
+    const p = this.transform.localPosition, r = this.transform.localRotation, s = this.transform.localScale;
+    return {
+      id: this.id, name: this.name, parentId: this.transform.parent?.gameObject?.id || null,
+      activeSelf: this._activeSelf, activeInHierarchy: this._activeInHierarchy,
+      tag: this._tag, tags: this.tags, layer: this._layer, isStatic: this._isStatic,
+      editorFolderPath: this.editorFolderPath, editorLocked: this._editorLocked,
+      transform: { position: [p[0], p[1], p[2]], rotation: [r[0], r[1], r[2], r[3]], scale: [s[0], s[1], s[2]] },
+      prefabLink: this.prefabLink ? cloneFieldValue(this.prefabLink) : null,
+    };
   }
 
-  addTag(tag) {
-    const clean = typeof tag === 'string' ? tag.trim() : '';
-    if (clean) this._tags.add(clean);
-    return this;
-  }
-
-  removeTag(tag) {
-    const clean = typeof tag === 'string' ? tag.trim() : '';
-    if (clean) this._tags.delete(clean);
-    return this;
-  }
-
-  setTags(tags) {
-    this._tags.clear();
-    const list = normalizeGameplayTags(tags);
-    for (let i = 0; i < list.length; i += 1) this._tags.add(list[i]);
-    return this;
-  }
-
-  setEditorFolderPath(folderPath) {
-    this.editorFolderPath = String(folderPath || '').trim();
-    return this;
-  }
-
-  setEditorLocked(nextLocked) {
-    this._editorLocked = Boolean(nextLocked);
-    return this;
+  static fromJSON(json = {}, options = {}) {
+    const rec = json && typeof json === 'object' ? json : {};
+    const tf = rec.transform && typeof rec.transform === 'object' ? rec.transform : {};
+    return new GameObject({
+      ...options, id: rec.id, name: rec.name, activeSelf: rec.activeSelf !== false,
+      tag: rec.tag, tags: rec.tags, layer: rec.layer, isStatic: Boolean(rec.isStatic),
+      editorFolderPath: rec.editorFolderPath, editorLocked: Boolean(rec.editorLocked), prefabLink: rec.prefabLink,
+      position: Array.isArray(tf.position) ? tf.position : options.position,
+      rotation: Array.isArray(tf.rotation) ? tf.rotation : options.rotation,
+      scale: Array.isArray(tf.scale) ? tf.scale : options.scale,
+    });
   }
 
   setActive(nextActive) {
@@ -171,9 +189,7 @@ export class GameObject {
 
   getComponent(typeOrName) {
     for (let i = 0; i < this._components.length; i += 1) {
-      if (matchesComponentQuery(this._components[i], typeOrName)) {
-        return this._components[i];
-      }
+      if (matchesComponentQuery(this._components[i], typeOrName)) return this._components[i];
     }
     return null;
   }
@@ -181,9 +197,7 @@ export class GameObject {
   getComponents(typeOrName, out = []) {
     out.length = 0;
     for (let i = 0; i < this._components.length; i += 1) {
-      if (matchesComponentQuery(this._components[i], typeOrName)) {
-        out.push(this._components[i]);
-      }
+      if (matchesComponentQuery(this._components[i], typeOrName)) out.push(this._components[i]);
     }
     return out;
   }
@@ -191,17 +205,12 @@ export class GameObject {
   getComponentsInChildren(typeOrName, includeInactive = false, out = []) {
     out.length = 0;
     const visit = (go) => {
-      if (!go || go._isDestroyed) return;
-      if (!includeInactive && !go._activeInHierarchy) return;
+      if (!go || go._isDestroyed || (!includeInactive && !go._activeInHierarchy)) return;
       for (let i = 0; i < go._components.length; i += 1) {
-        if (matchesComponentQuery(go._components[i], typeOrName)) {
-          out.push(go._components[i]);
-        }
+        if (matchesComponentQuery(go._components[i], typeOrName)) out.push(go._components[i]);
       }
       const children = go.transform.children;
-      for (let i = 0; i < children.length; i += 1) {
-        if (children[i].gameObject) visit(children[i].gameObject);
-      }
+      for (let i = 0; i < children.length; i += 1) { if (children[i].gameObject) visit(children[i].gameObject); }
     };
     visit(this);
     return out;
@@ -212,46 +221,27 @@ export class GameObject {
     if (idx < 0) return false;
     this._components.splice(idx, 1);
     componentInstance._destroyInternal();
-    if (this._world && typeof this._world._markComponentCacheDirty === 'function') {
-      this._world._markComponentCacheDirty();
-    }
+    this._world?._markComponentCacheDirty?.();
     return true;
   }
 
   destroy() {
     if (this._isDestroyed) return;
-    this._isDestroyed = true;
-    this._activeSelf = false;
-    this._activeInHierarchy = false;
-
+    this._isDestroyed = true; this._activeSelf = false; this._activeInHierarchy = false;
     // 先销毁子孙节点，保证父节点仍处于合法链上完成清理且绝不因拆父误触发 onEnable
     while (this.transform.children.length > 0) {
       const childTf = this.transform.children[this.transform.children.length - 1];
-      if (childTf.gameObject) {
-        childTf.gameObject.destroy();
-      } else {
-        childTf.setParent(null, false);
-      }
+      if (childTf.gameObject) childTf.gameObject.destroy();
+      else childTf.setParent(null, false);
     }
-    if (this.transform.parent) {
-      this.transform.setParent(null, false);
-    }
+    if (this.transform.parent) this.transform.setParent(null, false);
     this.transform.dispose();
-
-    for (let i = this._components.length - 1; i >= 0; i -= 1) {
-      this._components[i]._destroyInternal();
-    }
+    for (let i = this._components.length - 1; i >= 0; i -= 1) this._components[i]._destroyInternal();
     this._components.length = 0;
-
-    if (this._world && typeof this._world._onGameObjectDestroyed === 'function') {
-      this._world._onGameObjectDestroyed(this);
-    }
+    this._world?._onGameObjectDestroyed?.(this);
     this._world = null;
   }
 }
 
-export function createGameObject(options = {}) {
-  return new GameObject(options);
-}
-
+export function createGameObject(options = {}) { return new GameObject(options); }
 export { GameObject as FtGameObject, createGameObject as createFtGameObject };

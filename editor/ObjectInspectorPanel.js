@@ -263,7 +263,7 @@ export function createObjectInspectorPanel({
     }
 
     if (titleEl) titleEl.textContent = `Inspector · ${snap.identity.name}`;
-    renderCollapsibleSection('identity', `Identity (${snap.identity.type})`, '#38bdf8', () => {
+    renderCollapsibleSection('identity', `Identity (${snap.identity.type})`, '#72A6B9', () => {
       const nameInp = documentObj.createElement('input');
       nameInp.type = 'text'; nameInp.value = snap.identity.name;
       nameInp.setAttribute('data-ft-inspector-field', 'name');

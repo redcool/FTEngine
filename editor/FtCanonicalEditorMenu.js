@@ -1,5 +1,5 @@
 // FtCanonicalEditorMenu.js — FTEditor 跨页 100% 一致的固定 6 大主菜单与级联子菜单规格（零 DOM / 零 Three / <=160L / --release 0 B）。
-// 铁律：绝不做按页面删减的自适应菜单！无回调项按原位保留并置灰（enabled: false），确保 v0920/v1000/v1100 菜单结构 100% 一致。
+// 铁律：绝不做按页面删减的自适应菜单！无回调项按原位保留并置灰（enabled: false），保持顶层 37 项固定契约跨页 100% 一致。
 
 export const CANONICAL_FT_MENU_GROUPS = Object.freeze([
   Object.freeze({ id: 'file', label: '文件', order: 10 }),
@@ -18,6 +18,13 @@ export const CANONICAL_SPAWN_OBJECT_SUBMENU = Object.freeze([
   Object.freeze({ id: 'scene_spawn_capsule', label: '胶囊体 (Capsule)', shortcut: '', order: 40 }),
   Object.freeze({ id: 'scene_spawn_cylinder', label: '圆柱体 (Cylinder)', shortcut: '', order: 50 }),
   Object.freeze({ id: 'scene_spawn_plane', label: '平面 (Plane)', shortcut: '', order: 60 }),
+]);
+
+/** 视图 → 界面主题 ▸ 3 套护眼主题级联二级菜单（向后兼容全部 view_theme_* 触发 ID）。 */
+export const CANONICAL_THEME_SUBMENU = Object.freeze([
+  Object.freeze({ id: 'view_theme_song_dunhuang', label: '主题：玄墨天青（默认）', shortcut: '', order: 10 }),
+  Object.freeze({ id: 'view_theme_studio_slate', label: '主题：极夜蓝', shortcut: '', order: 20 }),
+  Object.freeze({ id: 'view_theme_celadon_mist', label: '主题：青岚素墨', shortcut: '', order: 30 }),
 ]);
 
 export const CANONICAL_FT_MENU_SPEC = Object.freeze([
@@ -57,9 +64,9 @@ export const CANONICAL_FT_MENU_SPEC = Object.freeze([
   Object.freeze({ groupId: 'view', id: 'view_layout_default', label: '标准布局', shortcut: '', order: 10 }),
   Object.freeze({ groupId: 'view', id: 'view_layout_wide', label: '宽屏编辑', shortcut: '', order: 20 }),
   Object.freeze({ groupId: 'view', id: 'view_layout_profiler', label: '性能剖析布局', shortcut: '', order: 30 }),
-  Object.freeze({ groupId: 'view', id: 'view_theme_song_dunhuang', label: '主题：玄墨天青（默认）', shortcut: '', order: 40, separatorBefore: true }),
-  Object.freeze({ groupId: 'view', id: 'view_theme_studio_slate', label: '主题：极夜蓝', shortcut: '', order: 50 }),
-  Object.freeze({ groupId: 'view', id: 'view_theme_celadon_mist', label: '主题：青岚素墨', shortcut: '', order: 60 }),
+  Object.freeze({ groupId: 'view', id: 'view_theme_menu', label: '界面主题', shortcut: '', order: 40, separatorBefore: true, children: CANONICAL_THEME_SUBMENU }),
+  Object.freeze({ groupId: 'view', id: 'view_gizmos_settings', label: 'Gizmos 设置...', shortcut: 'Shift+G', order: 50, separatorBefore: true }),
+  Object.freeze({ groupId: 'view', id: 'view_orientation_gizmo_collapse', label: '收缩 / 展开相机视角球', shortcut: '', order: 55 }),
   Object.freeze({ groupId: 'view', id: 'view_shortcut_help', label: '快捷键速查', shortcut: 'Ctrl+/', order: 70, separatorBefore: true }),
   Object.freeze({ groupId: 'view', id: 'toggle_all_floating_windows', label: '显隐全部浮动窗口', shortcut: 'Tab', order: 80, separatorBefore: true }),
   Object.freeze({ groupId: 'view', id: 'reset_all_panel_layouts', label: '还原全部面板默认位置与尺寸', shortcut: '', order: 85 }),

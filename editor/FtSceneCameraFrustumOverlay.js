@@ -3,6 +3,7 @@
 
 import { computeCameraFrustumCornersWorld } from '../foundation/render-pipeline/FtCameraStack.js';
 import { clearDomChildren, createSvgEl } from './ui-core/FtSafeDom.js';
+import { hexToRgbaCss, resolveGizmoCategoryStyle } from './FtGizmoSettingsStore.js';
 
 const FRUSTUM_EDGES = Object.freeze([
   [0, 1], [1, 2], [2, 3], [3, 0], // near quad
@@ -120,10 +121,11 @@ export function createFtSceneCameraFrustumOverlay({
     container.appendChild(svg);
   }
 
-  function render({ cameras = [], selectedCameraId = null, sceneVp16 = null, width = 0, height = 0 } = {}) {
+  function render({ cameras = [], selectedCameraId = null, sceneVp16 = null, width = 0, height = 0, gizmoSettings = null, themeAccent = '#72A6B9' } = {}) {
     lastIcons = [];
     if (!svg) return;
-    if (!visible || !sceneVp16 || width <= 0 || height <= 0 || !cameras.length) {
+    const camStyle = gizmoSettings ? resolveGizmoCategoryStyle(gizmoSettings, 'camera', { themeAccent }) : null;
+    if (!visible || (camStyle && !camStyle.visible) || !sceneVp16 || width <= 0 || height <= 0 || !cameras.length) {
       if (lastRenderKey !== '') { clearDomChildren(svg); lastRenderKey = ''; }
       return;
     }
@@ -148,7 +150,8 @@ export function createFtSceneCameraFrustumOverlay({
       drawList.push({ cam, proj, isSel, icon });
     }
 
-    const renderKey = keyParts.join('#');
+    const styleKey = camStyle ? `${camStyle.colorHex}|${camStyle.lineOpacity}|${camStyle.lineWidthPx}|${camStyle.iconScale}|${camStyle.showLabels ? 1 : 0}` : '';
+    const renderKey = `${keyParts.join('#')}@${styleKey}`;
     if (renderKey === lastRenderKey) return;
     lastRenderKey = renderKey;
     clearDomChildren(svg);
@@ -156,13 +159,17 @@ export function createFtSceneCameraFrustumOverlay({
 
     const elSvg = (tag, attrs, ...children) => createSvgEl(tag, { _doc: doc, ...attrs }, ...children);
     const frag = typeof doc.createDocumentFragment === 'function' ? doc.createDocumentFragment() : svg;
+    const ws = camStyle ? camStyle.widthScale : 1;
+    const isc = camStyle ? camStyle.iconScale : 1;
+    const showLbl = !camStyle || camStyle.showLabels;
     for (const { cam, proj, isSel, icon } of drawList) {
-      // 全部使用纯直线实线（禁用虚线）：近裁平面始终清晰可见，未选中低调半透明、选中高亮青/金
-      const stroke = isSel ? 'rgba(56,189,248,0.95)' : 'rgba(226,232,240,0.44)';
-      const apexStroke = isSel ? 'rgba(125,211,252,0.72)' : 'rgba(203,213,225,0.34)';
-      const nearStroke = isSel ? 'rgba(250,204,21,0.98)' : 'rgba(241,245,249,0.88)';
-      const swNear = isSel ? '2.2' : '1.6';
-      const swFar = isSel ? '1.5' : '1';
+      const baseHex = camStyle ? camStyle.colorHex : '#72A6B9';
+      const op = camStyle ? camStyle.lineOpacity : 0.85;
+      const stroke = isSel ? hexToRgbaCss(baseHex, Math.min(1, op * 1.15)) : hexToRgbaCss(baseHex, op * 0.56);
+      const apexStroke = isSel ? hexToRgbaCss(baseHex, op * 0.85) : hexToRgbaCss(baseHex, op * 0.42);
+      const nearStroke = isSel ? hexToRgbaCss('#C49B5C', Math.min(1, op * 1.2)) : hexToRgbaCss('#DED9CE', op * 0.92);
+      const swNear = ((isSel ? 2.2 : 1.6) * ws).toFixed(2);
+      const swFar = ((isSel ? 1.5 : 1.0) * ws).toFixed(2);
       const children = [];
       for (const seg of proj.segments) {
         const col = seg.isNear ? nearStroke : (seg.kind === 'apex' ? apexStroke : stroke);
@@ -174,15 +181,17 @@ export function createFtSceneCameraFrustumOverlay({
       }
       if (icon) {
         const { ix, iy } = icon;
-        const fill = isSel ? 'rgba(14,165,233,0.92)' : 'rgba(15,23,42,0.82)';
-        const stCol = isSel ? '#fde047' : '#cbd5e1';
-        const triFill = isSel ? '#38bdf8' : '#94a3b8';
+        const fill = isSel ? hexToRgbaCss(baseHex, 0.92) : 'rgba(23,25,28,0.88)';
+        const stCol = isSel ? '#C49B5C' : '#DED9CE';
+        const triFill = isSel ? baseHex : '#9A968D';
         const txt = isSel ? `${proj.name} [选中]` : proj.name;
         children.push(
-          elSvg('rect', { x: (ix - 11).toFixed(1), y: (iy - 8).toFixed(1), width: '16', height: '14', rx: '3', fill, stroke: stCol, 'stroke-width': isSel ? '1.8' : '1.2' }),
-          elSvg('polygon', { points: `${(ix + 5).toFixed(1)},${(iy - 4).toFixed(1)} ${(ix + 12).toFixed(1)},${(iy - 7).toFixed(1)} ${(ix + 12).toFixed(1)},${(iy + 5).toFixed(1)} ${(ix + 5).toFixed(1)},${(iy + 2).toFixed(1)}`, fill: triFill, stroke: stCol, 'stroke-width': '1' }),
-          elSvg('text', { x: ix.toFixed(1), y: (iy - 13).toFixed(1), 'text-anchor': 'middle', 'font-size': '11', 'font-family': 'system-ui,sans-serif', 'font-weight': isSel ? '700' : '500', fill: isSel ? '#fde047' : '#e2e8f0', stroke: 'rgba(2,6,23,0.85)', 'stroke-width': '3', 'paint-order': 'stroke' }, txt),
+          elSvg('rect', { x: (ix - 11 * isc).toFixed(1), y: (iy - 8 * isc).toFixed(1), width: (16 * isc).toFixed(1), height: (14 * isc).toFixed(1), rx: '3', fill, stroke: stCol, 'stroke-width': ((isSel ? 1.8 : 1.2) * ws).toFixed(2) }),
+          elSvg('polygon', { points: `${(ix + 5 * isc).toFixed(1)},${(iy - 4 * isc).toFixed(1)} ${(ix + 12 * isc).toFixed(1)},${(iy - 7 * isc).toFixed(1)} ${(ix + 12 * isc).toFixed(1)},${(iy + 5 * isc).toFixed(1)} ${(ix + 5 * isc).toFixed(1)},${(iy + 2 * isc).toFixed(1)}`, fill: triFill, stroke: stCol, 'stroke-width': (1 * ws).toFixed(2) }),
         );
+        if (showLbl) {
+          children.push(elSvg('text', { x: ix.toFixed(1), y: (iy - 13 * isc).toFixed(1), 'text-anchor': 'middle', 'font-size': (11 * Math.max(0.8, isc)).toFixed(1), 'font-family': 'system-ui,sans-serif', 'font-weight': isSel ? '700' : '500', fill: isSel ? '#C49B5C' : '#DED9CE', stroke: 'rgba(17,18,20,0.9)', 'stroke-width': '3', 'paint-order': 'stroke' }, txt));
+        }
       }
       const g = elSvg('g', { 'data-camera-id': cam.id }, children);
       if (g) frag.appendChild(g);

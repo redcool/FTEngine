@@ -283,7 +283,7 @@ export function createSceneGraphOutlinerPanel({
     Object.assign(header.style, {
       display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px', padding: '6px 8px',
       background: 'rgba(15, 23, 42, 0.96)', borderBottom: '1px solid rgba(148,163,184,0.22)',
-      fontSize: '11px', fontWeight: '700', color: '#38bdf8',
+      fontSize: '11px', fontWeight: '700', color: '#72A6B9',
     });
     const titleWrap = documentObj.createElement('span');
     titleWrap.textContent = 'Outliner ';

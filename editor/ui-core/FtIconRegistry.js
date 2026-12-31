@@ -62,6 +62,11 @@ export const FT_ICON_SPECS = Object.freeze({
   history: [['path', { d: 'M2.8 8a5.2 5.2 0 101.4-3.6L2.5 6' }], ['path', { d: 'M2.5 3.1V6h2.9M8 5v3.2l2.1 1.4' }]],
   'chevron-right': [['path', { d: 'M6 3.5L10.5 8 6 12.5' }]],
   terminal: [['rect', { x: '2', y: '3', width: '12', height: '10', rx: '1.5' }], ['path', { d: 'M4.8 6.2L7 8 4.8 9.8M8.4 9.8h2.8' }]],
+  'minimize-2': [['path', { d: 'M10 2.5V6h3.5M6 13.5V10H2.5M13.5 2.5L10 6M2.5 13.5L6 10' }]],
+  'axis-3d': [['path', { d: 'M8 8V2.5M8 8l4.8 2.8M8 8l-4.8 2.8' }], ['circle', { cx: '8', cy: '2.5', r: '1.1', fill: 'currentColor', stroke: 'none' }], ['circle', { cx: '12.8', cy: '10.8', r: '1.1', fill: 'currentColor', stroke: 'none' }], ['circle', { cx: '3.2', cy: '10.8', r: '1.1', fill: 'currentColor', stroke: 'none' }]],
+  gizmo: [['circle', { cx: '8', cy: '8', r: '5.5' }], ['path', { d: 'M8 2.5v11M2.5 8h11' }], ['circle', { cx: '8', cy: '8', r: '1.4', fill: 'currentColor', stroke: 'none' }]],
+  bounds: [['path', { d: 'M2.5 5.5V2.5h3M13.5 5.5V2.5h-3M2.5 10.5v3h3M13.5 10.5v3h-3' }]],
+  grid: [['rect', { x: '2.2', y: '2.2', width: '11.6', height: '11.6', rx: '1.2' }], ['path', { d: 'M2.2 6.1h11.6M2.2 9.9h11.6M6.1 2.2v11.6M9.9 2.2v11.6' }]],
 });
 
 const ENTITY_KIND_TO_ICON = Object.freeze({

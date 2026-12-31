@@ -58,7 +58,7 @@ export function buildAudioAttenuationGizmo(entity, audioCue = null) {
     innerSphere: {
       role: 'refDist',
       radius: cue.spatial3d.refDist,
-      colorHex: '#38bdf8',
+      colorHex: '#72A6B9',
       label: `refDist ${cue.spatial3d.refDist}m`,
     },
     outerSphere: {
@@ -201,7 +201,7 @@ export function renderAudioInlineInspectorPanel(container, audioState, { onChang
       const h = Math.max(4, Math.round(amp * 34));
       return svg('rect', {
         x: String(i * 9 + 2), y: String(36 - h), width: '6', height: String(h),
-        rx: '2', fill: '#38bdf8', opacity: (0.55 + amp * 0.45).toFixed(2),
+        rx: '2', fill: '#72A6B9', opacity: (0.55 + amp * 0.45).toFixed(2),
       });
     }),
   );

@@ -1,25 +1,42 @@
-// WebGpuGizmo2dSvgRenderer.js — WebGPU 视口 3D 变换 Gizmo 与 Unity 对齐动态光源 SVG 矢量渲染原语（零 DOM 状态，<=340L）。
+// WebGpuGizmo2dSvgRenderer.js — WebGPU 视口 3D 变换 Gizmo 与 Unity 对齐动态光源 SVG 矢量渲染原语（零 DOM 状态 · 消费 FtGizmoSettingsStore · <=380L）。
 // 光源 Gizmo 全面对齐 Unity：平行光太阳图标 + 8 条平行射线与主箭头、点光 XY/YZ/XZ 三轴正交大圆 + 中心辐射符号、聚光内外双角锥 + 主轴箭头。
 
 import { GIZMO_MODES } from './EditorCameraMath.js';
 import { computeGizmoScreenScale, computeGizmoAxesWorld, projectWorldToScreenPx } from './GizmoAxisPicker.js';
 import { UNIVERSAL_GIZMO_LAYOUT } from './UniversalGizmoMath.js';
+import { hexToRgbaCss, resolveGizmoCategoryStyle } from './FtGizmoSettingsStore.js';
 
 const DEG_TO_RAD = Math.PI / 180;
 const AXIS_HEX = Object.freeze({ x: '#ef4444', y: '#22c55e', z: '#3b82f6', xy: '#60a5fa', xz: '#4ade80', yz: '#f87171', uniform: '#f8fafc', hover: '#fde047' });
 
 const f1 = (v) => Number(v).toFixed(1);
+const f2 = (v) => Number(v).toFixed(2);
 const escXml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 function rgbCss(c = [1, 0.85, 0.45], alpha = 1) {
   const r = Math.round(Math.max(0, Math.min(1, c[0] ?? 1)) * 255);
   const g = Math.round(Math.max(0, Math.min(1, c[1] ?? 0.85)) * 255);
   const b = Math.round(Math.max(0, Math.min(1, c[2] ?? 0.45)) * 255);
-  return `rgba(${r},${g},${b},${alpha})`;
+  return `rgba(${r},${g},${b},${Math.max(0.02, Math.min(1, alpha)).toFixed(3)})`;
+}
+
+function resolveLightVisual(L, categoryId, gizmoSettings, themeAccent, fallbackRgb) {
+  if (!gizmoSettings) {
+    return {
+      visible: true, useOriginalRgb: true, colorHex: null, opacity: 1, widthScale: 1, iconScale: 1, showLabels: true,
+      rgba: (alpha) => rgbCss(L.color || fallbackRgb, alpha),
+    };
+  }
+  const st = resolveGizmoCategoryStyle(gizmoSettings, categoryId, { originalColor: L.color || fallbackRgb, themeAccent });
+  return {
+    visible: st.visible, useOriginalRgb: false, colorHex: st.colorHex, opacity: st.lineOpacity,
+    widthScale: st.widthScale, iconScale: st.iconScale, showLabels: st.showLabels,
+    rgba: (alpha) => hexToRgbaCss(st.colorHex, Math.max(0.04, Math.min(1, alpha * st.lineOpacity))),
+  };
 }
 
 function pushLine(out, a, b, color, width = 2.5, extra = '') {
-  if (a && b) out.push(`<line x1="${f1(a.x)}" y1="${f1(a.y)}" x2="${f1(b.x)}" y2="${f1(b.y)}" stroke="${color}" stroke-width="${width}" stroke-linecap="round"${extra}/>`);
+  if (a && b) out.push(`<line x1="${f1(a.x)}" y1="${f1(a.y)}" x2="${f1(b.x)}" y2="${f1(b.y)}" stroke="${color}" stroke-width="${f2(width)}" stroke-linecap="round"${extra}/>`);
 }
 
 function pushArrow(out, a, b, color, sz = 11) {
@@ -49,45 +66,44 @@ function pushProjectedCircle(out, { cx, cy, cz, u, v, radius, segs, camPose, w, 
     dPath += `${started ? 'L' : 'M'}${f1(p.x)} ${f1(p.y)} `;
     started = true;
   }
-  if (dPath) out.push(`<path d="${dPath}" fill="none" stroke="${stroke}" stroke-width="${width}"${dash ? ` stroke-dasharray="${dash}"` : ''}${extra}/>`);
+  if (dPath) out.push(`<path d="${dPath}" fill="none" stroke="${stroke}" stroke-width="${f2(width)}"${dash ? ` stroke-dasharray="${dash}"` : ''}${extra}/>`);
 }
 
-function renderDirectionalLightGizmo(out, { L, sp, i, isSel, isHov, camPose, w, h }) {
+function renderDirectionalLightGizmo(out, { L, sp, i, isSel, isHov, camPose, w, h, vis }) {
   const { dx, dy, dz, ux, uy, uz, vx, vy, vz } = computeLightBasis(L.direction || [0.35, -0.82, -0.45]);
   const cW = { x: L.x, y: L.y, z: L.z };
   const gs = camPose.isOrthographic ? Math.max(0.5, Math.min(28, (camPose.orthoHalfHeight || 12) * 0.22)) : computeGizmoScreenScale(camPose.position, cW);
   const ringR = Math.max(0.45, (Number(L.ringRadius) || 0.56) * gs);
   const rayLen = Math.max(1.2, (Number(L.rayLength) || 2.25) * gs);
-  const col = isSel ? '#fde047' : rgbCss(L.color || [1, 0.9, 0.55], isHov ? 0.98 : 0.88);
-  const rayCol = isSel ? 'rgba(253,224,71,0.92)' : rgbCss(L.color || [1, 0.9, 0.55], isHov ? 0.86 : 0.68);
+  const ws = vis.widthScale, isc = vis.iconScale;
+  const col = isSel ? '#fde047' : vis.rgba(isHov ? 0.98 : 0.92);
+  const rayCol = isSel ? hexToRgbaCss('#FDE047', 0.92 * vis.opacity) : vis.rgba(isHov ? 0.88 : 0.72);
 
-  // 起始圆盘 + 8 条沿主光照射方向延伸的 Unity 标准平行射线
-  pushProjectedCircle(out, { cx: L.x, cy: L.y, cz: L.z, u: [ux, uy, uz], v: [vx, vy, vz], radius: ringR, segs: 20, camPose, w, h, stroke: rayCol, width: isSel ? 1.8 : 1.3, extra: ' data-gizmo-light="directional" data-dir-ring="1"' });
+  pushProjectedCircle(out, { cx: L.x, cy: L.y, cz: L.z, u: [ux, uy, uz], v: [vx, vy, vz], radius: ringR, segs: 20, camPose, w, h, stroke: rayCol, width: (isSel ? 1.8 : 1.3) * ws, extra: ' data-gizmo-light="directional" data-dir-ring="1"' });
   for (let k = 0; k < 8; k += 1) {
     const a = (k / 8) * Math.PI * 2, ca = Math.cos(a) * ringR, sa = Math.sin(a) * ringR;
     const ox = L.x + ux * ca + vx * sa, oy = L.y + uy * ca + vy * sa, oz = L.z + uz * ca + vz * sa;
     const p0 = projectWorldToScreenPx({ x: ox, y: oy, z: oz }, camPose, w, h);
     const p1 = projectWorldToScreenPx({ x: ox + dx * rayLen, y: oy + dy * rayLen, z: oz + dz * rayLen }, camPose, w, h);
-    pushLine(out, p0, p1, rayCol, isSel ? 1.7 : 1.25, ` data-gizmo-light="directional" data-dir-ray="${k}"`);
+    pushLine(out, p0, p1, rayCol, (isSel ? 1.7 : 1.25) * ws, ` data-gizmo-light="directional" data-dir-ray="${k}"`);
   }
-  // 中心主光方向射线 + 箭头
   const mainTip = projectWorldToScreenPx({ x: L.x + dx * rayLen * 1.18, y: L.y + dy * rayLen * 1.18, z: L.z + dz * rayLen * 1.18 }, camPose, w, h);
-  pushLine(out, sp, mainTip, col, isSel ? 2.6 : 2.0, ' data-gizmo-light="directional" data-dir-main-ray="1"');
-  pushArrow(out, sp, mainTip, col, isSel ? 11 : 9.5);
+  pushLine(out, sp, mainTip, col, (isSel ? 2.6 : 2.0) * ws, ' data-gizmo-light="directional" data-dir-main-ray="1"');
+  pushArrow(out, sp, mainTip, col, (isSel ? 11 : 9.5) * isc);
 
-  // 中心太阳图标与短辐条
-  const rPx = isSel ? 9 : (isHov ? 8 : 7);
-  out.push(`<circle cx="${f1(sp.x)}" cy="${f1(sp.y)}" r="${rPx + 4}" fill="${rgbCss(L.color || [1, 0.9, 0.55], isSel ? 0.34 : 0.20)}" data-gizmo-light="directional"/>`);
-  out.push(`<circle cx="${f1(sp.x)}" cy="${f1(sp.y)}" r="${rPx}" fill="${col}" stroke="${isSel ? '#ffffff' : '#fef08a'}" stroke-width="${isSel ? 2.0 : 1.4}" data-gizmo-light="directional"/>`);
+  const rPx = (isSel ? 9 : (isHov ? 8 : 7)) * isc;
+  out.push(`<circle cx="${f1(sp.x)}" cy="${f1(sp.y)}" r="${f1(rPx + 4 * isc)}" fill="${vis.rgba(isSel ? 0.34 : 0.20)}" data-gizmo-light="directional"/>`);
+  out.push(`<circle cx="${f1(sp.x)}" cy="${f1(sp.y)}" r="${f1(rPx)}" fill="${col}" stroke="${isSel ? '#ffffff' : '#fef08a'}" stroke-width="${f2((isSel ? 2.0 : 1.4) * ws)}" data-gizmo-light="directional"/>`);
   for (let k = 0; k < 8; k += 1) {
-    const a = (k / 8) * Math.PI * 2;
-    const s0 = rPx + 2.2, s1 = rPx + 5.4;
-    out.push(`<line x1="${f1(sp.x + Math.cos(a) * s0)}" y1="${f1(sp.y + Math.sin(a) * s0)}" x2="${f1(sp.x + Math.cos(a) * s1)}" y2="${f1(sp.y + Math.sin(a) * s1)}" stroke="${col}" stroke-width="1.3" stroke-linecap="round"/>`);
+    const a = (k / 8) * Math.PI * 2, s0 = rPx + 2.2 * isc, s1 = rPx + 5.4 * isc;
+    out.push(`<line x1="${f1(sp.x + Math.cos(a) * s0)}" y1="${f1(sp.y + Math.sin(a) * s0)}" x2="${f1(sp.x + Math.cos(a) * s1)}" y2="${f1(sp.y + Math.sin(a) * s1)}" stroke="${col}" stroke-width="${f2(1.3 * ws)}" stroke-linecap="round"/>`);
   }
-  out.push(`<text x="${f1(sp.x + rPx + 7)}" y="${f1(sp.y + 3.5)}" fill="${isSel ? '#fde047' : '#fef9c3'}" font-size="10" font-weight="700" font-family="ui-monospace,Consolas,monospace">${escXml(L.shortLabel || `D${i}`)}</text>`);
+  if (vis.showLabels) {
+    out.push(`<text x="${f1(sp.x + rPx + 7)}" y="${f1(sp.y + 3.5)}" fill="${isSel ? '#fde047' : '#fef9c3'}" font-size="${f1(10 * Math.max(0.8, isc))}" font-weight="700" font-family="ui-monospace,Consolas,monospace">${escXml(L.shortLabel || `D${i}`)}</text>`);
+  }
 }
 
-function renderSpotLightGizmo(out, { L, sp, i, isSel, isHov, camPose, w, h }) {
+function renderSpotLightGizmo(out, { L, sp, i, isSel, isHov, camPose, w, h, vis }) {
   const { dx, dy, dz, ux, uy, uz, vx, vy, vz } = computeLightBasis(L.direction || [0, -1, 0]);
   const coneLen = Math.min(8.5, Math.max(2.6, (L.radius || 12) * 0.35));
   const outerAng = Math.min(1.15, Math.max(0.12, Number(L.coneAngle) || 0.55));
@@ -95,34 +111,36 @@ function renderSpotLightGizmo(out, { L, sp, i, isSel, isHov, camPose, w, h }) {
   const outerRad = coneLen * Math.tan(outerAng), innerRad = coneLen * Math.tan(innerAng);
   const tip = { x: L.x + dx * coneLen, y: L.y + dy * coneLen, z: L.z + dz * coneLen };
   const tip2 = projectWorldToScreenPx(tip, camPose, w, h);
-  const col = rgbCss(L.color, 0.95), hiCol = isSel ? '#fde047' : col;
+  const ws = vis.widthScale, isc = vis.iconScale;
+  const col = vis.rgba(0.95), hiCol = isSel ? '#fde047' : col;
 
-  // 主方向轴箭头 + 外角锥与内角锥双锥
-  pushLine(out, sp, tip2, hiCol, isSel ? 2.4 : 1.7, ' data-gizmo-light="spot"');
-  pushArrow(out, sp, tip2, hiCol, 10);
-  pushProjectedCircle(out, { cx: tip.x, cy: tip.y, cz: tip.z, u: [ux, uy, uz], v: [vx, vy, vz], radius: outerRad, segs: 18, camPose, w, h, stroke: rgbCss(L.color, isSel ? 0.90 : 0.52), width: isSel ? 1.6 : 1.25, extra: ' data-gizmo-light="spot" data-spot-cone="outer"' });
-  pushProjectedCircle(out, { cx: tip.x, cy: tip.y, cz: tip.z, u: [ux, uy, uz], v: [vx, vy, vz], radius: innerRad, segs: 16, camPose, w, h, stroke: rgbCss(L.color, isSel ? 0.72 : 0.36), width: 1.1, dash: '3 3', extra: ' data-gizmo-light="spot" data-spot-cone="inner"' });
+  pushLine(out, sp, tip2, hiCol, (isSel ? 2.4 : 1.7) * ws, ' data-gizmo-light="spot"');
+  pushArrow(out, sp, tip2, hiCol, 10 * isc);
+  pushProjectedCircle(out, { cx: tip.x, cy: tip.y, cz: tip.z, u: [ux, uy, uz], v: [vx, vy, vz], radius: outerRad, segs: 18, camPose, w, h, stroke: vis.rgba(isSel ? 0.92 : 0.56), width: (isSel ? 1.6 : 1.25) * ws, extra: ' data-gizmo-light="spot" data-spot-cone="outer"' });
+  pushProjectedCircle(out, { cx: tip.x, cy: tip.y, cz: tip.z, u: [ux, uy, uz], v: [vx, vy, vz], radius: innerRad, segs: 16, camPose, w, h, stroke: vis.rgba(isSel ? 0.74 : 0.40), width: 1.1 * ws, dash: '3 3', extra: ' data-gizmo-light="spot" data-spot-cone="inner"' });
   for (let k = 0; k < 4; k += 1) {
     const a = (k / 4) * Math.PI * 2;
     const pOut = projectWorldToScreenPx({ x: tip.x + (ux * Math.cos(a) + vx * Math.sin(a)) * outerRad, y: tip.y + (uy * Math.cos(a) + vy * Math.sin(a)) * outerRad, z: tip.z + (uz * Math.cos(a) + vz * Math.sin(a)) * outerRad }, camPose, w, h);
     const pIn = projectWorldToScreenPx({ x: tip.x + (ux * Math.cos(a) + vx * Math.sin(a)) * innerRad, y: tip.y + (uy * Math.cos(a) + vy * Math.sin(a)) * innerRad, z: tip.z + (uz * Math.cos(a) + vz * Math.sin(a)) * innerRad }, camPose, w, h);
-    pushLine(out, sp, pOut, rgbCss(L.color, isSel ? 0.74 : 0.42), 1.2);
-    pushLine(out, sp, pIn, rgbCss(L.color, isSel ? 0.48 : 0.26), 1.0, ' stroke-dasharray="3 3"');
+    pushLine(out, sp, pOut, vis.rgba(isSel ? 0.76 : 0.44), 1.2 * ws);
+    pushLine(out, sp, pIn, vis.rgba(isSel ? 0.50 : 0.28), 1.0 * ws, ' stroke-dasharray="3 3"');
   }
-  const rPx = isSel ? 9 : (isHov ? 8 : 6.5);
-  out.push(`<circle cx="${f1(sp.x)}" cy="${f1(sp.y)}" r="${rPx + 4}" fill="${rgbCss(L.color, isSel ? 0.35 : 0.22)}"/>`);
-  out.push(`<circle cx="${f1(sp.x)}" cy="${f1(sp.y)}" r="${rPx}" fill="${col}" stroke="${isSel ? '#fde047' : '#ffffff'}" stroke-width="${isSel ? 2.2 : 1.4}"/>`);
-  out.push(`<text x="${f1(sp.x + rPx + 4)}" y="${f1(sp.y + 3)}" fill="${isSel ? '#fde047' : '#f8fafc'}" font-size="10" font-weight="700" font-family="ui-monospace,Consolas,monospace">${escXml(L.shortLabel || `S${i}`)}</text>`);
+  const rPx = (isSel ? 9 : (isHov ? 8 : 6.5)) * isc;
+  out.push(`<circle cx="${f1(sp.x)}" cy="${f1(sp.y)}" r="${f1(rPx + 4 * isc)}" fill="${vis.rgba(isSel ? 0.35 : 0.22)}"/>`);
+  out.push(`<circle cx="${f1(sp.x)}" cy="${f1(sp.y)}" r="${f1(rPx)}" fill="${col}" stroke="${isSel ? '#fde047' : '#ffffff'}" stroke-width="${f2((isSel ? 2.2 : 1.4) * ws)}"/>`);
+  if (vis.showLabels) {
+    out.push(`<text x="${f1(sp.x + rPx + 4)}" y="${f1(sp.y + 3)}" fill="${isSel ? '#fde047' : '#f8fafc'}" font-size="${f1(10 * Math.max(0.8, isc))}" font-weight="700" font-family="ui-monospace,Consolas,monospace">${escXml(L.shortLabel || `S${i}`)}</text>`);
+  }
 }
 
-function renderPointLightGizmo(out, { L, sp, i, isSel, isHov, camPose, w, h }) {
-  const col = rgbCss(L.color, 0.95);
+function renderPointLightGizmo(out, { L, sp, i, isSel, isHov, camPose, w, h, vis }) {
+  const ws = vis.widthScale, isc = vis.iconScale;
+  const col = vis.rgba(0.95);
   const rShow = Math.min(12, Math.max(1.8, (Number(L.radius) || 10) * 0.30));
-  const ringAlpha = isSel ? 0.88 : (isHov ? 0.68 : 0.34);
-  const ringW = isSel ? 1.55 : (isHov ? 1.3 : 1.05);
-  const ringCol = isSel ? 'rgba(253,224,71,0.88)' : rgbCss(L.color, ringAlpha);
+  const ringAlpha = isSel ? 0.88 : (isHov ? 0.68 : 0.38);
+  const ringW = (isSel ? 1.55 : (isHov ? 1.3 : 1.05)) * ws;
+  const ringCol = isSel ? hexToRgbaCss('#FDE047', 0.88 * vis.opacity) : vis.rgba(ringAlpha);
 
-  // Unity 标准点光源 XY / YZ / XZ 三轴正交大圆
   const rings = [
     { key: 'xz', u: [1, 0, 0], v: [0, 0, 1], dash: '' },
     { key: 'xy', u: [1, 0, 0], v: [0, 1, 0], dash: isSel ? '' : '4 3' },
@@ -134,18 +152,20 @@ function renderPointLightGizmo(out, { L, sp, i, isSel, isHov, camPose, w, h }) {
       stroke: ringCol, width: ringW, dash: rg.dash, extra: ` data-gizmo-light="point" data-light-ring="${rg.key}"`,
     });
   }
-  // 中心灯泡辐射符号 + 编号
-  const rPx = isSel ? 8.5 : (isHov ? 7.5 : 6.2);
-  out.push(`<circle cx="${f1(sp.x)}" cy="${f1(sp.y)}" r="${rPx + 4}" fill="${rgbCss(L.color, isSel ? 0.34 : 0.20)}" data-gizmo-light="point"/>`);
-  out.push(`<circle cx="${f1(sp.x)}" cy="${f1(sp.y)}" r="${rPx}" fill="${col}" stroke="${isSel ? '#fde047' : '#ffffff'}" stroke-width="${isSel ? 2.1 : 1.35}" data-gizmo-light="point" data-point-bulb="1"/>`);
+  const rPx = (isSel ? 8.5 : (isHov ? 7.5 : 6.2)) * isc;
+  out.push(`<circle cx="${f1(sp.x)}" cy="${f1(sp.y)}" r="${f1(rPx + 4 * isc)}" fill="${vis.rgba(isSel ? 0.34 : 0.20)}" data-gizmo-light="point"/>`);
+  out.push(`<circle cx="${f1(sp.x)}" cy="${f1(sp.y)}" r="${f1(rPx)}" fill="${col}" stroke="${isSel ? '#fde047' : '#ffffff'}" stroke-width="${f2((isSel ? 2.1 : 1.35) * ws)}" data-gizmo-light="point" data-point-bulb="1"/>`);
   for (let k = 0; k < 6; k += 1) {
     const a = (k / 6) * Math.PI * 2;
-    out.push(`<line x1="${f1(sp.x + Math.cos(a) * (rPx + 2))}" y1="${f1(sp.y + Math.sin(a) * (rPx + 2))}" x2="${f1(sp.x + Math.cos(a) * (rPx + 4.8))}" y2="${f1(sp.y + Math.sin(a) * (rPx + 4.8))}" stroke="${isSel ? '#fde047' : col}" stroke-width="1.15" stroke-linecap="round"/>`);
+    out.push(`<line x1="${f1(sp.x + Math.cos(a) * (rPx + 2 * isc))}" y1="${f1(sp.y + Math.sin(a) * (rPx + 2 * isc))}" x2="${f1(sp.x + Math.cos(a) * (rPx + 4.8 * isc))}" y2="${f1(sp.y + Math.sin(a) * (rPx + 4.8 * isc))}" stroke="${isSel ? '#fde047' : col}" stroke-width="${f2(1.15 * ws)}" stroke-linecap="round"/>`);
   }
-  out.push(`<text x="${f1(sp.x + rPx + 6)}" y="${f1(sp.y + 3)}" fill="${isSel ? '#fde047' : '#f8fafc'}" font-size="10" font-weight="700" font-family="ui-monospace,Consolas,monospace">${escXml(L.shortLabel || `P${i}`)}</text>`);
+  if (vis.showLabels) {
+    out.push(`<text x="${f1(sp.x + rPx + 6)}" y="${f1(sp.y + 3)}" fill="${isSel ? '#fde047' : '#f8fafc'}" font-size="${f1(10 * Math.max(0.8, isc))}" font-weight="700" font-family="ui-monospace,Consolas,monospace">${escXml(L.shortLabel || `P${i}`)}</text>`);
+  }
 }
 
-function renderLightGizmos(out, { lights, selection, hoveredLightIdx, camPose, w, h }) {
+function renderLightGizmos(out, { lights, selection, hoveredLightIdx, camPose, w, h, gizmoSettings, themeAccent }) {
+  if (gizmoSettings && gizmoSettings.enabled === false) return;
   const list = Array.isArray(lights) ? [...lights] : [];
   const hasDir = list.some((l) => l && l.type === 'directional');
   if (!hasDir && selection?.kind === 'directional_light' && Array.isArray(selection.position)) {
@@ -157,13 +177,16 @@ function renderLightGizmos(out, { lights, selection, hoveredLightIdx, camPose, w
   for (let i = 0; i < list.length; i += 1) {
     const L = list[i];
     if (!L) continue;
+    const catId = L.type === 'directional' ? 'directionalLight' : (L.type === 'spot' ? 'spotLight' : 'pointLight');
+    const vis = resolveLightVisual(L, catId, gizmoSettings, themeAccent, [1, 0.85, 0.45]);
+    if (!vis.visible) continue;
     const sp = projectWorldToScreenPx({ x: L.x, y: L.y, z: L.z }, camPose, w, h);
     if (!sp || !sp.visible) continue;
     const isSel = Boolean(L._syntheticSelected) || (selection?.kind === 'light' && selection.id === i) || (L.type === 'directional' && selection?.kind === 'directional_light');
     const isHov = !L._syntheticSelected && hoveredLightIdx === i;
-    if (L.type === 'directional') renderDirectionalLightGizmo(out, { L, sp, i, isSel, isHov, camPose, w, h });
-    else if (L.type === 'spot') renderSpotLightGizmo(out, { L, sp, i, isSel, isHov, camPose, w, h });
-    else renderPointLightGizmo(out, { L, sp, i, isSel, isHov, camPose, w, h });
+    if (L.type === 'directional') renderDirectionalLightGizmo(out, { L, sp, i, isSel, isHov, camPose, w, h, vis });
+    else if (L.type === 'spot') renderSpotLightGizmo(out, { L, sp, i, isSel, isHov, camPose, w, h, vis });
+    else renderPointLightGizmo(out, { L, sp, i, isSel, isHov, camPose, w, h, vis });
   }
 }
 
@@ -267,12 +290,13 @@ function renderTranslateOrScaleGizmo(out, { effMode, cW, c2, gs, axes, activeH, 
   if (effMode === GIZMO_MODES.SCALE) out.push(`<rect x="${f1(c2.x - 6)}" y="${f1(c2.y - 6)}" width="12" height="12" fill="${activeH === 'uniform' ? AXIS_HEX.hover : AXIS_HEX.uniform}"/>`);
 }
 
-/** 生成当前帧完整 3D 变换 Gizmo + Unity 对齐动态光源 SVG 片段字符串。 */
+/** 生成当前帧完整 3D 变换 Gizmo + Unity 对齐动态光源 SVG 片段字符串（支持 gizmoSettings 实时过滤、透明、着色与缩放）。 */
 export function buildGizmoOverlaySvgMarkup({
   lights, selection, camPose, w, h, mode, space, activeH, activeHoverId, hoveredLabel, hoveredLightIdx, dragState,
+  gizmoSettings = null, themeAccent = '#72A6B9',
 }) {
   const out = [];
-  renderLightGizmos(out, { lights, selection, hoveredLightIdx, camPose, w, h });
+  renderLightGizmos(out, { lights, selection, hoveredLightIdx, camPose, w, h, gizmoSettings, themeAccent });
   if (selection) {
     const cW = { x: selection.position[0], y: selection.position[1], z: selection.position[2] };
     const c2 = projectWorldToScreenPx(cW, camPose, w, h);
@@ -284,13 +308,15 @@ export function buildGizmoOverlaySvgMarkup({
       else if (effMode === GIZMO_MODES.ROTATE) renderRotateGizmo(out, { cW, c2, gs, axes, activeH, dragState, camPose, w, h });
       else renderTranslateOrScaleGizmo(out, { effMode, cW, c2, gs, axes, activeH, camPose, w, h });
 
-      const hoverHint = (!dragState && hoveredLabel) ? ` · [${hoveredLabel}]` : '';
-      const deltaHint = dragState?.liveDeltaText ? ` | ${dragState.liveDeltaText}` : hoverHint;
-      const badge = `${selection.label} · (${selection.position.map((v) => v.toFixed(1)).join(', ')})${deltaHint}`;
-      const tw = badge.length * 6.8 + 18;
-      out.push(`<circle cx="${f1(c2.x)}" cy="${f1(c2.y)}" r="4.2" fill="#fde047"/>`);
-      out.push(`<rect x="${f1(c2.x + 12)}" y="${f1(c2.y - 26)}" width="${f1(tw)}" height="18" rx="3" fill="rgba(10,15,26,0.88)" stroke="rgba(250,204,21,0.78)" stroke-width="1"/>`);
-      out.push(`<text x="${f1(c2.x + 18)}" y="${f1(c2.y - 13)}" fill="#fde68a" font-size="11" font-weight="700" font-family="ui-monospace,Consolas,monospace">${escXml(badge)}</text>`);
+      if (!gizmoSettings || (gizmoSettings.enabled !== false && gizmoSettings.showLabels !== false)) {
+        const hoverHint = (!dragState && hoveredLabel) ? ` · [${hoveredLabel}]` : '';
+        const deltaHint = dragState?.liveDeltaText ? ` | ${dragState.liveDeltaText}` : hoverHint;
+        const badge = `${selection.label} · (${selection.position.map((v) => v.toFixed(1)).join(', ')})${deltaHint}`;
+        const tw = badge.length * 6.8 + 18;
+        out.push(`<circle cx="${f1(c2.x)}" cy="${f1(c2.y)}" r="4.2" fill="#C49B5C"/>`);
+        out.push(`<rect x="${f1(c2.x + 12)}" y="${f1(c2.y - 26)}" width="${f1(tw)}" height="18" rx="3" fill="rgba(17,18,20,0.90)" stroke="rgba(196,155,92,0.72)" stroke-width="1"/>`);
+        out.push(`<text x="${f1(c2.x + 18)}" y="${f1(c2.y - 13)}" fill="#DED9CE" font-size="11" font-weight="700" font-family="ui-monospace,Consolas,monospace">${escXml(badge)}</text>`);
+      }
     }
   }
   return out.join('');

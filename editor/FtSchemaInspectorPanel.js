@@ -15,13 +15,13 @@ function injectSchemaInspectorStyles() {
   const st = document.createElement('style');
   st.id = STYLE_ID;
   st.textContent = `.ft-sinsp-root{display:flex;flex-direction:column;height:100%;background:rgba(10,16,28,.94);color:#e2e8f0;font:12px/1.4 system-ui,"Segoe UI","Microsoft YaHei",sans-serif;border-left:1px solid rgba(56,189,248,.28);}
-.ft-sinsp-hdr{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px 10px;background:rgba(15,23,42,.96);border-bottom:1px solid rgba(56,189,248,.22);font-weight:700;color:#38bdf8;}
+.ft-sinsp-hdr{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px 10px;background:rgba(15,23,42,.96);border-bottom:1px solid rgba(56,189,248,.22);font-weight:700;color:#72A6B9;}
 .ft-sinsp-bar{display:flex;flex-wrap:wrap;gap:4px;padding:6px 8px;border-bottom:1px solid rgba(148,163,184,.16);}
 .ft-sinsp-body{flex:1;overflow-y:auto;padding:8px;display:flex;flex-direction:column;gap:8px;}
 .ft-sinsp-sec{background:rgba(15,23,42,.74);border:1px solid rgba(148,163,184,.2);border-radius:7px;padding:7px 8px;}
 .ft-sinsp-sec-t{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;font-size:11.5px;font-weight:700;color:#93c5fd;}
 .ft-sinsp-row{display:grid;grid-template-columns:76px minmax(0,1fr);align-items:center;gap:5px;padding:3px 4px;border-radius:4px;margin-bottom:3px;}
-.ft-sinsp-row.ft-gom-overridden{border-left:3px solid #38bdf8;background:rgba(56,189,248,.10);padding-left:6px;}
+.ft-sinsp-row.ft-gom-overridden{border-left:3px solid #72A6B9;background:rgba(56,189,248,.10);padding-left:6px;}
 .ft-sinsp-row label{font-size:11px;color:#cbd5e1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .ft-sinsp-ctrl{display:flex;align-items:center;gap:3px;min-width:0;overflow:hidden;}
 .ft-sinsp-inp,.ft-sinsp-sel{width:100%;min-width:0;padding:3px 4px;border-radius:4px;border:1px solid var(--ft-border,rgba(222,217,206,.18));background:var(--ft-bg-0,#111214);color:var(--ft-text-1,#DED9CE);font:11px ui-monospace,Consolas,monospace;box-sizing:border-box;}

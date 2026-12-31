@@ -174,7 +174,7 @@ export function mountFtDevToolsDefault(options = {}) {
     capsuleEl.title = '点击或按 F1 打开/收起 Render & Lighting 渲染与全局 FT_PBR 调试面板（按 ` 呼出 UE 控制台）';
     Object.assign(capsuleEl.style, {
       position: 'fixed', top: '10px', left: '10px', zIndex: '9992', padding: '5px 11px',
-      borderRadius: '999px', background: 'rgba(11, 17, 29, 0.92)', color: '#38bdf8',
+      borderRadius: '999px', background: 'rgba(11, 17, 29, 0.92)', color: '#72A6B9',
       border: '1px solid rgba(56, 189, 248, 0.55)', fontFamily: 'ui-monospace, Consolas, monospace',
       fontSize: '11px', fontWeight: '700', cursor: 'pointer', boxShadow: '0 4px 16px rgba(0,0,0,0.45)',
     });

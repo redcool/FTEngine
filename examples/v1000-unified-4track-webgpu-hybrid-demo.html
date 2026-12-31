@@ -896,6 +896,7 @@
         onFocus: () => host.focusSelected(),
         onClear: () => host.clearSelection(),
       });
+      if (gizmoBar.element?.style) gizmoBar.element.style.top = '46px';
       gizmoBar.setStatus('左键点选四轨物体 · F 聚焦', true);
 
       function pickHybridFourTracks({ rayOrigin, rayDir, intersectRayAabb, intersectRaySphere }) {

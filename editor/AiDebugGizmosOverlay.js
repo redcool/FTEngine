@@ -15,7 +15,7 @@ export const AI_GIZMO_LAYER_IDS = Object.freeze({
 
 // Okabe-Ito 派系色盲友好编码表（严禁任何黄色 #eab308/#facc15/#ffff00 及问号 ? 符号）
 export const AI_GIZMO_COLORBLIND_PALETTE = Object.freeze({
-  perceptionCone: '#38BDF8',      // 天蓝实线
+  perceptionCone: '#72A6B9',      // 天蓝实线
   perceptionAlert: '#EA580C',     // 朱红虚线（非黄！）
   soundRipple: '#0EA5E9',         // 亮青圆环
   lkpDiamond: '#F97316',          // 橙红菱形（非问号）

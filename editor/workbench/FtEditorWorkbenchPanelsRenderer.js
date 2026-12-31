@@ -396,7 +396,7 @@ export function createWorkbenchPanelsRenderer(ctx) {
         ),
         (obj.colliders || []).map((c, idx) => h('div', { className: 'ft-ed-collider-card' },
           h('div', { className: 'ft-ed-row' },
-            h('strong', { style: `color:${c.type === COLLIDER_TYPES.WALKABLE_PLATFORM ? '#38bdf8' : '#6ee7b7'};` }, `#${idx} ${c.type}`),
+            h('strong', { style: `color:${c.type === COLLIDER_TYPES.WALKABLE_PLATFORM ? '#72A6B9' : '#6ee7b7'};` }, `#${idx} ${c.type}`),
             h('button', { className: 'ft-ed-icon-btn', 'data-del-scol': idx, dataset: { delScol: idx }, onClick: () => { obj.colliders.splice(idx, 1); renderInspector(); } }, '删')
           ),
           c.size
