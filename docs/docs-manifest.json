@@ -1,8 +1,8 @@
 {
   "$schema": "ft.engine.docs-manifest/v1",
   "engine": "FTEngine",
-  "version": "0.23.0.0",
-  "updatedAt": "2026-12-31",
+  "version": "0.27.0.0",
+  "updatedAt": "2027-01-01",
   "defaultDocId": "docs-home",
   "assets": [
     {
@@ -20,11 +20,11 @@
     { "id": "editor_design", "order": 60, "label": "06 编辑器、工具链与设计体系", "description": "FTEditor 3.0 宋韵敦煌设计系统、展示台规范、发包与远端调试" }
   ],
   "documents": [
-    { "id": "docs-home", "title": "FTEngine 官方帮助文档总入口", "path": "README.md", "category": "plan", "status": "active", "order": 1, "summary": "FTEngine v0.23.x 官方文档库总导航与 6 大帮助文档栏目索引" },
+    { "id": "docs-home", "title": "FTEngine 官方帮助文档总入口", "path": "README.md", "category": "plan", "status": "active", "order": 1, "summary": "FTEngine v0.27.0.0 官方文档库总导航与 6 大帮助文档栏目索引" },
     { "id": "plan-readme", "title": "引擎计划中枢导航", "path": "plan/README.md", "category": "plan", "status": "active", "order": 10, "summary": "docs/plan/ 目录职责说明、版本同步更新与防漂移维护铁律" },
-    { "id": "plan-roadmap", "title": "14 大引擎域成熟度路线图", "path": "plan/ROADMAP.md", "category": "plan", "status": "active", "order": 20, "summary": "对齐 v0.23.0.0 代码真源的全特性 14 域成熟度全景与中长期战略节奏" },
-    { "id": "plan-next", "title": "当前在建与下阶段细节计划 (#175 及演进路线)", "path": "plan/NEXT_PLANS.md", "category": "plan", "status": "active", "order": 30, "summary": "决策 #171~#174 已全量封版归档至 v0.23.0.0；当前在建 #175 跨 Web 3D 框架抽象层与去 Three.js 解耦" },
-    { "id": "plan-completed", "title": "已完成重大里程碑归档 (v0.1~v0.23.0.0)", "path": "plan/COMPLETED_MILESTONES.md", "category": "plan", "status": "active", "order": 40, "summary": "按 6 大引擎支柱分类归档截至 v0.23.0.0（含 VSM/BlendTree/千人AI/CSP联机/WorldPartition/运行时UI）的重大里程碑" },
+    { "id": "plan-roadmap", "title": "14 大引擎域成熟度路线图", "path": "plan/ROADMAP.md", "category": "plan", "status": "active", "order": 20, "summary": "对齐 v0.26.0.0 → v0.27.0.0 代码真源的全特性 14 域成熟度全景与中长期战略节奏" },
+    { "id": "plan-next", "title": "当前在建与下阶段细节计划 (#178 及演进路线)", "path": "plan/NEXT_PLANS.md", "category": "plan", "status": "active", "order": 30, "summary": "决策 #171~#177 已全量封版归档至 v0.26.0.0；当前在建 #178 (v0.27.0.0) 同场景双后端基准与 v1170 14 域全栈单关示范台" },
+    { "id": "plan-completed", "title": "已完成重大里程碑归档 (v0.1~v0.26.0.0)", "path": "plan/COMPLETED_MILESTONES.md", "category": "plan", "status": "active", "order": 40, "summary": "按 6 大引擎支柱分类归档截至 v0.26.0.0（含 VSM/BlendTree/千人AI/CSP联机/WorldPartition/运行时UI/跨3D抽象层/GPU粒子贴花/嵌套Prefab/透明折射/Sequencer/真PIE）的重大里程碑" },
 
     { "id": "arch-domain-refactor", "title": "FTEngine 整体架构设计与 Domain 大重构总纲", "path": "architecture/FTEngine整体架构设计与Domain大重构总纲.md", "category": "architecture", "status": "active", "order": 10, "summary": "13+1 纯净 Domain 单向分层 DAG 与跨模块零耦合边界总纲" },
     { "id": "arch-zero-copy", "title": "三层零拷贝架构与 Unity 组件化演进总案", "path": "architecture/FTEngine三层零拷贝架构与Unity组件化及去妥协演进总案.md", "category": "architecture", "status": "active", "order": 20, "summary": "L0 零拷贝底座、SoA 内存布局与组件化工程演进方案" },

@@ -4,6 +4,7 @@
 //       3) 独立 FtSrpPerMaterialBuffer + FtSrpPerObjectBuffer 持久化池，静止双 0 B 上传，完整保留 'dynamic_offset' 回退与 4 轮 +0/+0。
 
 import { extractFrustumPlanesInto } from '@ft/common/ft-instance/index.js';
+import { resolveRenderingBackend, makeBackendGroup, makeBackendMat4, makeBackendMesh } from '../../backend-adapter/index.js';
 import { FT_PBR_VARIANT_CATALOG } from '../pbr/FtPbrVariantMatrix.js';
 import { FT_SRP_PER_OBJECT_PAYLOAD_BYTES, FT_SRP_PER_OBJECT_PAYLOAD_FLOATS, FT_SRP_DEFAULT_ALIGN_BYTES, WGSL_FT_SRP_SINGLE_OBJECT_SHADER, numOrDefault, computeSrpNormalMatrix3x4Into, packSrpPbrSignature, createFtSrpPerObjectBuffer } from './FtSrpPerObjectBuffer.js';
 import { FT_SRP_PER_MATERIAL_DEFAULT_BYTES, FT_SRP_PER_MATERIAL_MAX_BYTES, FT_SRP_FIELD_FLOATS, compileSrpMaterialSchema, createFtSrpPerMaterialBuffer } from './FtSrpPerMaterialBuffer.js';
@@ -25,11 +26,12 @@ export function resolveSrpShaderVariantKey(spec, fallbackVariantKey = FT_PBR_VAR
 /** 创建对标并超越 Unity SRP Batcher 的异构单物体渲染器（变体分桶 + Per-Object/Per-Material 双持久化池 + StorageBuffer firstInstance）。 */
 export function createFtSrpSingleObjectBatcher(opts = {}) {
   const {
-    THREE = null, scene = null, device = null, gl = null, onUploadRange = null, onMaterialUploadRange = null,
+    THREE = null, backendAdapter = null, scene = null, device = null, gl = null, onUploadRange = null, onMaterialUploadRange = null,
     perMaterialBuffer = null, materialSlotBytes = FT_SRP_PER_MATERIAL_DEFAULT_BYTES, initialMaterialCapacity = 64,
     defaultBindingMode = FT_SRP_BINDING_MODES.STORAGE_FIRST_INSTANCE, defaultGeometry = null, defaultMaterial = null,
     initialCapacity = 64, slotAlignmentBytes = FT_SRP_DEFAULT_ALIGN_BYTES, cullDistance = 420, baseRenderOrder = 0, groupName = 'FT_SingleObjectTrack',
   } = opts;
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
   const perObjBuf = createFtSrpPerObjectBuffer({ device, gl, onUploadRange, initialCapacity, slotAlignmentBytes });
   const ownsPerMatBuf = !perMaterialBuffer;
   const perMatBuf = perMaterialBuffer || createFtSrpPerMaterialBuffer({
@@ -42,9 +44,9 @@ export function createFtSrpSingleObjectBatcher(opts = {}) {
   const buckets = [], activeSortScratch = [], dynOffScratch = [0];
   let nextWeakSeq = 1, regSeq = 0, syncEpoch = 0, activeCount = 0, bucketsDirty = true, flushedInUpdate = false, disposed = false;
 
-  const group = (THREE && typeof THREE.Group === 'function') ? new THREE.Group() : null;
-  if (group) { group.name = groupName; scene?.add?.(group); }
-  const vpMatScratch = (THREE && typeof THREE.Matrix4 === 'function') ? new THREE.Matrix4() : null;
+  const group = makeBackendGroup(backendCtx, groupName);
+  if (group) scene?.add?.(group);
+  const vpMatScratch = backendCtx.hasBackend ? makeBackendMat4(backendCtx) : null;
   const frustumScratch = new Float32Array(24), mat16Scratch = new Float32Array(16);
   const frameStatsOut = {
     track: 'single_object', bindingMode: defaultBindingMode, totalActive: 0, visibleTotal: 0, culledCount: 0, drawCalls: 0,
@@ -98,9 +100,9 @@ export function createFtSrpSingleObjectBatcher(opts = {}) {
     const matBgKey = resolveObjKey(mat, 'mat', matIdMap, spec.materialBindGroupKey ?? spec.materialKey ?? spec.materialId);
     const geoKey = resolveObjKey(geo, 'geo', geoIdMap, spec.geometryKey);
     const materialSlot = resolveMaterialSlotForSpec(spec, 0);
-    let mesh = null;
-    if (group && typeof THREE?.Mesh === 'function') {
-      mesh = new THREE.Mesh(geo, mat); mesh.visible = spec.visible !== false;
+    const mesh = group ? makeBackendMesh(backendCtx, geo, mat) : null;
+    if (mesh) {
+      mesh.visible = spec.visible !== false;
       mesh.userData = { ftLodTier: 0, ftItemId: itemId, ftSrpSlot: slot, ftSrpMaterialSlot: materialSlot, ftShaderVariantKey: variantKey };
       group.add(mesh);
     }
@@ -270,7 +272,7 @@ export function createFtSrpSingleObjectBatcher(opts = {}) {
     perObjBuf.flushDirtyRanges(); perMatBuf.flushDirtyRanges(); flushedInUpdate = true;
     const boundsF32 = perObjBuf.getBoundsView();
     let hasFrustum = false;
-    if (opts.enableFrustum !== false && vpMatScratch && camera?.projectionMatrix && camera?.matrixWorldInverse) {
+    if (opts.enableFrustum !== false && typeof vpMatScratch?.multiplyMatrices === 'function' && camera?.projectionMatrix && camera?.matrixWorldInverse) {
       camera.updateMatrixWorld?.(); vpMatScratch.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       extractFrustumPlanesInto(vpMatScratch.elements, frustumScratch); hasFrustum = true;
     }

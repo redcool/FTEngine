@@ -7,6 +7,12 @@
 //   - normals  : 世界法线 RGB 视图
 //   - wireframe: 几何线框密度视图
 
+import {
+  resolveRenderingBackend,
+  makeBackendShaderMaterial,
+  makeBackendVec3,
+} from '../../backend-adapter/index.js';
+
 export const XRAY_VIEW_MODES = Object.freeze({
   LIT: 'lit',
   MESHLET: 'meshlet',
@@ -143,7 +149,8 @@ function inferEarlyZTint(origMat) {
 }
 
 /** 创建全局 X-Ray 透视控制器（无损记录/还原场景材质，4 轮 +0/+0，可直连 r.ViewMode 与 FTEditor）。 */
-export function createSceneXRayViewModeController({ THREE = null, scene = null, onModeChange = null } = {}) {
+export function createSceneXRayViewModeController({ THREE = null, backendAdapter = null, scene = null, onModeChange = null } = {}) {
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
   let activeMode = XRAY_VIEW_MODES.LIT;
   let boundScene = scene;
   const savedOriginals = new WeakMap();
@@ -152,23 +159,23 @@ export function createSceneXRayViewModeController({ THREE = null, scene = null, 
   let disposed = false;
 
   function makeDebugMat(isInstanced, hasClusterAttr, modeInt, tintRgb, objectId) {
-    if (!THREE || typeof THREE.ShaderMaterial !== 'function') {
-      return { isXRayDebugMat: true, isInstanced, hasClusterAttr, modeInt, tintRgb, objectId, dispose() {} };
-    }
     const vShader = isInstanced
       ? (hasClusterAttr ? THREE_GLSL3_XRAY_NANITE_VERT : THREE_GLSL3_XRAY_INSTANCED_VERT)
       : THREE_GLSL3_XRAY_DEBUG_VERT;
-    const mat = new THREE.ShaderMaterial({
-      glslVersion: THREE.GLSL3,
+    const mat = makeBackendShaderMaterial(backendCtx, {
+      glsl3: true,
       vertexShader: vShader,
       fragmentShader: THREE_GLSL3_XRAY_DEBUG_FRAG,
       uniforms: {
         uXRayMode: { value: modeInt },
         uXRayObjectId: { value: objectId },
-        uXRayTint: { value: THREE.Vector3 ? new THREE.Vector3(tintRgb[0], tintRgb[1], tintRgb[2]) : { x: tintRgb[0], y: tintRgb[1], z: tintRgb[2] } },
+        uXRayTint: { value: makeBackendVec3(backendCtx, tintRgb[0], tintRgb[1], tintRgb[2]) },
       },
-      side: THREE.DoubleSide ?? 2,
+      side: 'double',
     });
+    if (!mat) {
+      return { isXRayDebugMat: true, isInstanced, hasClusterAttr, modeInt, tintRgb, objectId, dispose() {} };
+    }
     mat.userData = { ftXRayDebugMaterial: true };
     createdDebugMats.push(mat);
     return mat;

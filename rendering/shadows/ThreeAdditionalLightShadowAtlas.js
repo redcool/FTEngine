@@ -4,6 +4,10 @@ import { FT_LOCAL_SHADOW_MODES, resolveLightSpotCosines } from '../../foundation
 import { DEFAULT_DUAL_SPOT_FOV_DEG, buildPerspectiveLightViewProj, computeDualSpotAxes } from '../../foundation/virtual-mesh/WebGpuAdditionalLightShadowPass.js';
 import { MAX_WEBGL2_LOCAL_SHADOW_SLICES, selectWebGl2LocalShadowLights } from '../../foundation/virtual-mesh/FtShadowTierPolicy.js';
 import { FT_PBR_MAX_ADDITIONAL_SHADOW_TILES, writeFtPbrLocalLightSlot } from '../pbr/FtPbrLocalLightsSnippet.js';
+import {
+  resolveRenderingBackend, makeBackendDepthMaterial, makeBackendMat4, makeBackendPerspectiveCamera,
+  makeBackendRenderTarget, makeBackendStandaloneDepthTexture, makeBackendVec4,
+} from '../../backend-adapter/index.js';
 
 export { MAX_WEBGL2_LOCAL_SHADOW_SLICES };
 const DEG_TO_RAD = Math.PI / 180;
@@ -11,24 +15,21 @@ const norm3 = (d, fb = [0, -1, 0]) => { const x = Number(d?.[0]) || 0, y = Numbe
 const poseKeyOf = (p, d, r, f) => { const q = (v) => Math.round((Number(v) || 0) * 1000); return `${q(p[0])},${q(p[1])},${q(p[2])}|${q(d[0])},${q(d[1])},${q(d[2])}|${q(r)}|${q(f)}`; };
 
 /** 创建 Three.js / WebGL2 统一 2048×2048 AdditionalLightsShadowmap 2D 图集管理器（严格 8 局部阴影切片上限）。 */
-export function createThreeAdditionalLightShadowAtlas({ THREE = null, maxAtlasResolution = 2048, activeResolution = 2048, gridSize = 4, dualSpotFovDeg = DEFAULT_DUAL_SPOT_FOV_DEG } = {}) {
+export function createThreeAdditionalLightShadowAtlas({ THREE = null, backendAdapter = null, maxAtlasResolution = 2048, activeResolution = 2048, gridSize = 4, dualSpotFovDeg = DEFAULT_DUAL_SPOT_FOV_DEG } = {}) {
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
   const maxRes = Math.max(512, Math.trunc(Number(maxAtlasResolution) || 2048));
   const slotAtlas = createSpotShadowAtlas({ maxAtlasResolution: maxRes, activeResolution, gridSize });
   const maxTiles = Math.min(MAX_WEBGL2_LOCAL_SHADOW_SLICES, FT_PBR_MAX_ADDITIONAL_SHADOW_TILES);
-  let depthTex = null, renderTarget = null, depthOverrideMat = null, shadowCam = null;
-  const tmpMat4 = THREE && typeof THREE.Matrix4 === 'function' ? new THREE.Matrix4() : null;
-  if (THREE) {
-    if (typeof THREE.DepthTexture === 'function') {
-      depthTex = new THREE.DepthTexture(maxRes, maxRes);
-      if (THREE.NearestFilter !== undefined) { depthTex.minFilter = THREE.NearestFilter; depthTex.magFilter = THREE.NearestFilter; }
-    }
-    if (typeof THREE.WebGLRenderTarget === 'function') {
-      renderTarget = new THREE.WebGLRenderTarget(maxRes, maxRes, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: true, stencilBuffer: false, depthTexture: depthTex || undefined });
-      if (depthTex && !renderTarget.depthTexture) renderTarget.depthTexture = depthTex;
-    }
-    if (typeof THREE.MeshDepthMaterial === 'function') depthOverrideMat = new THREE.MeshDepthMaterial();
-    if (typeof THREE.PerspectiveCamera === 'function') shadowCam = new THREE.PerspectiveCamera(60, 1, 0.2, 30);
-  }
+  const tmpMat4 = backendCtx.hasBackend ? makeBackendMat4(backendCtx) : null;
+  const renderTarget = backendCtx.hasBackend
+    ? makeBackendRenderTarget(backendCtx, {
+      width: maxRes, height: maxRes, minFilter: 'nearest', magFilter: 'nearest',
+      depthBuffer: true, stencilBuffer: false, depthTexture: true, depthFilter: 'nearest',
+    })
+    : null;
+  const depthTex = renderTarget?.depthTexture || (backendCtx.hasBackend ? makeBackendStandaloneDepthTexture(backendCtx, maxRes, maxRes, { nearest: true }) : null);
+  const depthOverrideMat = backendCtx.hasBackend ? makeBackendDepthMaterial(backendCtx) : null;
+  const shadowCam = backendCtx.hasBackend ? makeBackendPerspectiveCamera(backendCtx, { fov: 60, aspect: 1, near: 0.2, far: 30 }) : null;
   const fallbackAtlasTex = depthTex || renderTarget?.depthTexture || renderTarget?.texture || { isAdditionalShadowAtlasFallback: true, width: maxRes, height: maxRes };
 
   /** @type {Map<string, any>} */
@@ -185,9 +186,9 @@ export function createThreeAdditionalLightShadowAtlas({ THREE = null, maxAtlasRe
       const prevTarget = typeof renderer.getRenderTarget === 'function' ? renderer.getRenderTarget() : null;
       const prevOverride = scene.overrideMaterial;
       const prevAutoClear = renderer.autoClear;
-      const prevVp = THREE?.Vector4 ? new THREE.Vector4() : { x: 0, y: 0, z: 0, w: 0 };
+      const prevVp = makeBackendVec4(backendCtx, 0, 0, 0, 0);
       const hasPrevVp = typeof renderer.getViewport === 'function' && Boolean(renderer.getViewport(prevVp));
-      const prevSc = THREE?.Vector4 ? new THREE.Vector4() : { x: 0, y: 0, z: 0, w: 0 };
+      const prevSc = makeBackendVec4(backendCtx, 0, 0, 0, 0);
       const hasPrevSc = typeof renderer.getScissor === 'function' && Boolean(renderer.getScissor(prevSc));
       const prevScTest = typeof renderer.getScissorTest === 'function' ? Boolean(renderer.getScissorTest()) : false;
       renderer.setRenderTarget(renderTarget);
@@ -211,7 +212,7 @@ export function createThreeAdditionalLightShadowAtlas({ THREE = null, maxAtlasRe
           shadowCam.lookAt?.(task.pos[0] + task.dir[0], task.pos[1] + task.dir[1], task.pos[2] + task.dir[2]);
           shadowCam.updateProjectionMatrix?.();
           shadowCam.updateMatrixWorld?.(true);
-          if (shadowCam.projectionMatrix && shadowCam.matrixWorldInverse && tmpMat4) {
+          if (shadowCam.projectionMatrix && shadowCam.matrixWorldInverse && typeof tmpMat4?.multiplyMatrices === 'function') {
             tmpMat4.multiplyMatrices(shadowCam.projectionMatrix, shadowCam.matrixWorldInverse);
             tileMatrices[task.tileIndex].set(tmpMat4.elements);
           }
@@ -288,9 +289,14 @@ export function createThreeAdditionalLightShadowAtlas({ THREE = null, maxAtlasRe
     disposed = true;
     lights.clear();
     slotAtlas.dispose();
-    depthOverrideMat?.dispose?.();
-    renderTarget?.dispose?.();
-    depthTex?.dispose?.();
+    if (backendCtx.driver) {
+      backendCtx.driver.disposeResource(depthOverrideMat);
+      backendCtx.driver.disposeResource(renderTarget);
+    } else {
+      depthOverrideMat?.dispose?.();
+      renderTarget?.dispose?.();
+    }
+    if (depthTex && depthTex !== renderTarget?.depthTexture) depthTex.dispose?.();
   }
 
   return {

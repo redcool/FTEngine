@@ -1,24 +1,21 @@
 // FtPipRenderTargetPool.js — 低频离屏 PiP RenderTarget 池（30Hz/20Hz 降频后视镜/小地图/监控画中画，4 轮 +0/+0，L2 <=240L）。
 // 零 DOM 强依赖：原生支持 Three.js WebGLRenderTarget 与无头自定义工厂，支持 mirrorX 镜像翻转、resize 与完整 dispose。
 
+import { resolveRenderingBackend, makeBackendRenderTarget } from '../../backend-adapter/index.js';
+
 const clampInt = (v, lo, hi, fb) => {
   const n = Math.trunc(Number(v));
   return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : fb;
 };
 
-function defaultCreateTarget(THREE, width, height, { samples = 0, depthBuffer = true, linearFilter = true } = {}) {
-  if (THREE && typeof THREE.WebGLRenderTarget === 'function') {
-    const rt = new THREE.WebGLRenderTarget(width, height, {
-      depthBuffer: Boolean(depthBuffer),
-      stencilBuffer: false,
-      samples: Math.max(0, Math.trunc(Number(samples) || 0)),
-      minFilter: linearFilter ? THREE.LinearFilter : THREE.NearestFilter,
-      magFilter: linearFilter ? THREE.LinearFilter : THREE.NearestFilter,
-      generateMipmaps: false,
-    });
-    if (rt.texture) rt.texture.generateMipmaps = false;
-    return rt;
-  }
+function defaultCreateTarget(backendCtx, width, height, { samples = 0, depthBuffer = true, linearFilter = true } = {}) {
+  const filter = linearFilter ? 'linear' : 'nearest';
+  const rt = makeBackendRenderTarget(backendCtx, {
+    width, height, depthBuffer: Boolean(depthBuffer), stencilBuffer: false,
+    samples: Math.max(0, Math.trunc(Number(samples) || 0)),
+    minFilter: filter, magFilter: filter, generateMipmaps: false,
+  });
+  if (rt) return rt;
   return {
     width, height, isMockRenderTarget: true, disposed: false,
     texture: { isMockTexture: true, width, height, flipX: false },
@@ -30,8 +27,10 @@ function defaultCreateTarget(THREE, width, height, { samples = 0, depthBuffer = 
 /** 创建低频离屏 PiP RenderTarget 池（支持 30Hz/20Hz 降频节流、mirrorX、resize 与 4 轮重建 +0/+0 零显存泄漏）。 */
 export function createFtPipRenderTargetPool({
   THREE = null,
+  backendAdapter = null,
   renderTargetFactory = null,
 } = {}) {
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
   const targets = new Map();
   let totalCreated = 0;
   let totalDisposed = 0;
@@ -42,12 +41,17 @@ export function createFtPipRenderTargetPool({
   function makeRt(width, height, opts) {
     totalCreated += 1;
     if (typeof renderTargetFactory === 'function') return renderTargetFactory({ width, height, ...opts });
-    return defaultCreateTarget(THREE, width, height, opts);
+    return defaultCreateTarget(backendCtx, width, height, opts);
   }
 
   function disposeRt(rt) {
     if (!rt) return;
-    try { rt.dispose?.(); } catch (err) { console.debug?.('[FtPipRenderTargetPool] dispose rt:', err?.message || err); }
+    try {
+      if (backendCtx.driver && typeof renderTargetFactory !== 'function') backendCtx.driver.disposeResource(rt);
+      else rt.dispose?.();
+    } catch (err) {
+      console.debug?.('[FtPipRenderTargetPool] dispose rt:', err?.message || err);
+    }
     totalDisposed += 1;
   }
 

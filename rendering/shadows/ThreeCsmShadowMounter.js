@@ -14,6 +14,12 @@ import {
   installThreePowerShadowFilterPatch,
   restoreThreeShadowFilterPatch,
 } from './ThreePowerShadowFilterPatch.js';
+import {
+  resolveRenderingBackend,
+  makeBackendDirectionalLight,
+  makeBackendGroup,
+  makeBackendVec3,
+} from '../../backend-adapter/index.js';
 
 export { installThreePowerShadowFilterPatch, restoreThreeShadowFilterPatch };
 
@@ -39,9 +45,10 @@ function resolveCascadeWeights(count, customWeights) {
  * @param {object} options
  */
 export function mountCsmShadowsToThree(options = {}) {
-  const { THREE, scene } = options;
-  if (!THREE || !scene) {
-    throw new Error('mountCsmShadowsToThree 需要提供有效的 { THREE, scene }');
+  const { THREE = null, backendAdapter = null, scene } = options;
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
+  if (!backendCtx.hasBackend || !scene) {
+    throw new Error('mountCsmShadowsToThree 需要提供有效的 { THREE|backendAdapter, scene }');
   }
 
   const isMobile = Boolean(options.isMobile);
@@ -58,7 +65,7 @@ export function mountCsmShadowsToThree(options = {}) {
   const lightDistanceMultiplier = Math.max(1.2, sanitizeNum(options.lightDistanceMultiplier, 2.2));
   const shadowFilterMode = options.shadowFilterMode ?? 'power3';
   const shadowFilterPatch = shadowFilterMode !== 'none'
-    ? installThreePowerShadowFilterPatch(THREE, { mode: shadowFilterMode, softScale: options.shadowSoftScale ?? 1.0 })
+    ? installThreePowerShadowFilterPatch(backendCtx.driver || THREE, { mode: shadowFilterMode, softScale: options.shadowSoftScale ?? 1.0 })
     : { applied: false, mode: 'none' };
 
   let totalIntensity = Math.max(0, sanitizeNum(options.intensity, 2.6));
@@ -70,8 +77,7 @@ export function mountCsmShadowsToThree(options = {}) {
   const cascadeSplits = computePracticalCascadeSplits(nearMeters, maxShadowDistance, cascadeCount, splitLambda);
   const weights = resolveCascadeWeights(cascadeCount, options.cascadeIntensityWeights);
 
-  const rootGroup = new THREE.Group();
-  rootGroup.name = String(options.groupName || 'FT_CSM_ShadowRig');
+  const rootGroup = makeBackendGroup(backendCtx, String(options.groupName || 'FT_CSM_ShadowRig'));
   rootGroup.userData.ftEngineRole = 'csm_shadow_rig';
 
   /** @type {Array<object>} */
@@ -87,7 +93,7 @@ export function mountCsmShadowsToThree(options = {}) {
       ? Math.max(256, Math.floor(sanitizeNum(options.cascadeMapSizes[i], shadowMapSize)))
       : shadowMapSize;
 
-    const light = new THREE.DirectionalLight(options.color ?? 0xfff6e8, totalIntensity * weights[i]);
+    const light = makeBackendDirectionalLight(backendCtx, options.color ?? 0xfff6e8, totalIntensity * weights[i]);
     light.name = `FT_CSM_Cascade_${i}`;
     light.castShadow = enabled;
     light.shadow.mapSize.set(perCascadeSize, perCascadeSize);
@@ -130,7 +136,7 @@ export function mountCsmShadowsToThree(options = {}) {
   const _camPos = { x: 0, y: 0, z: 0 };
   const _camForward = { x: 0, y: 0, z: -1 };
   const _focusWorld = { x: 0, y: 0, z: 0 };
-  const _tmpForwardVec = typeof THREE.Vector3 === 'function' ? new THREE.Vector3(0, 0, -1) : null;
+  const _tmpForwardVec = makeBackendVec3(backendCtx, 0, 0, -1);
 
   function readCameraPose(camera) {
     if (!camera) return;

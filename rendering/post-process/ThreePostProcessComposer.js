@@ -6,6 +6,7 @@
 //   3. enabled: false 严格 0 RT / 0 VRAM / 0 DC；0 硬件 AdditiveBlending；继承 R3-DEF-03 外部 KTX2 LUT 防过渡期覆写与全屏均匀 uInteriorBlend。
 
 import { SAFE_BLEND_INTENTS } from '../common/GpuTextureAndBufferTools.js';
+import { resolveRenderingBackend, canBackendAllocatePostProcessGpu } from '../../backend-adapter/index.js';
 import { createFTGraphicsSync } from '../graphics/FtGraphicsContext.js';
 import { computeSimpleBloomPyramid } from './SimpleBloomPass.js';
 import { resolveColorGradingLutResource } from './ToneMapping.js';
@@ -28,17 +29,8 @@ export {
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const nowMs = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
 
-function canAllocateThreeGpu(THREE, renderer) {
-  return Boolean(
-    THREE && renderer && typeof renderer.render === 'function' && typeof renderer.setRenderTarget === 'function' &&
-    typeof THREE.WebGLRenderTarget === 'function' && typeof THREE.ShaderMaterial === 'function' &&
-    typeof THREE.Scene === 'function' && typeof THREE.OrthographicCamera === 'function' &&
-    typeof THREE.PlaneGeometry === 'function' && typeof THREE.Mesh === 'function'
-  );
-}
-
 export function createThreePostProcessComposer({
-  THREE = null, renderer = null, graphics = null, maxWidth = 1280, maxHeight = 800,
+  THREE = null, backendAdapter = null, renderer = null, graphics = null, maxWidth = 1280, maxHeight = 800,
   simpleBloomPass = null, gtaoLitePass = null, simpleDofPass = null, toneMapping = null,
   antiAliasing = null, drsScaler = null, pauseBoxBlurPass = null, enabled = true, deviceProfile = null,
   lutIntensity = 0.9, msaaSamples = null, pixelRatio = 1, aaEnabled = true, forcePostAaWithMsaa = false,
@@ -60,7 +52,8 @@ export function createThreePostProcessComposer({
   let manualPauseBlur = 0.0; let manualPauseVignette = 0.0; let pauseEditorExempt = false;
   let lastBaseW = -1; let lastBaseH = -1; let subrectFullClearCount = 0; let lastPostAaBypassedByMsaa = false;
 
-  const hasGpuRuntime = canAllocateThreeGpu(THREE, renderer);
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
+  const hasGpuRuntime = canBackendAllocatePostProcessGpu(backendCtx, renderer);
   let ownsGraphics = !graphics;
   let gfx = graphics || createFTGraphicsSync({
     THREE, renderer, canvas: renderer?.domElement || null, deviceProfile, maxWidth: allocMaxW, maxHeight: allocMaxH,

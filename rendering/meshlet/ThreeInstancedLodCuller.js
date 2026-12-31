@@ -6,6 +6,11 @@
 //   3. 支持 O(1) 可见槽反查原实例索引（无缝对接 FTEditor 单实例拾取）、LOD 切换滞回防抖、
 //      ±100m 原点漂移同步与 4 轮挂载/销毁 +0/+0 显存净增。
 
+import {
+  resolveRenderingBackend, makeBackendEuler, makeBackendFrustum,
+  makeBackendMat4, makeBackendQuat, makeBackendSphere, makeBackendVec3,
+} from '../../backend-adapter/index.js';
+
 function sanitizeNum(val, fallback = 0) {
   const n = Number(val);
   return Number.isFinite(n) ? n : fallback;
@@ -23,9 +28,10 @@ function writeIdentityMatrixAt(arr, offset) {
  * @param {object} options
  */
 export function createThreeInstancedLodCuller(options = {}) {
-  const { THREE } = options;
-  if (!THREE) {
-    throw new Error('createThreeInstancedLodCuller 需要提供有效的 { THREE }');
+  const { THREE = null, backendAdapter = null } = options;
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
+  if (!backendCtx.hasBackend) {
+    throw new Error('createThreeInstancedLodCuller 需要提供有效的 { THREE|backendAdapter }');
   }
 
   const rawTiers = Array.isArray(options.lodTiers) && options.lodTiers.length > 0
@@ -75,14 +81,14 @@ export function createThreeInstancedLodCuller(options = {}) {
   let lastTierIndex = new Int8Array(0);     // count (-1 = culled, 0..N-1 = tier)
 
   // 预分配热路径工作区（严格 0 GC）
-  const _projScreenMat = new THREE.Matrix4();
-  const _frustum = new THREE.Frustum();
-  const _sphere = new THREE.Sphere(new THREE.Vector3(), 1);
-  const _tmpMatrix = new THREE.Matrix4();
-  const _tmpPos = new THREE.Vector3();
-  const _tmpQuat = typeof THREE.Quaternion === 'function' ? new THREE.Quaternion() : null;
-  const _tmpEuler = typeof THREE.Euler === 'function' ? new THREE.Euler() : null;
-  const _tmpScale = new THREE.Vector3(1, 1, 1);
+  const _projScreenMat = makeBackendMat4(backendCtx);
+  const _frustum = makeBackendFrustum(backendCtx);
+  const _sphere = makeBackendSphere(backendCtx, 1);
+  const _tmpMatrix = makeBackendMat4(backendCtx);
+  const _tmpPos = makeBackendVec3(backendCtx, 0, 0, 0);
+  const _tmpQuat = makeBackendQuat(backendCtx);
+  const _tmpEuler = makeBackendEuler(backendCtx);
+  const _tmpScale = makeBackendVec3(backendCtx, 1, 1, 1);
 
   let visibleInstances = 0;
   let frustumCulled = 0;

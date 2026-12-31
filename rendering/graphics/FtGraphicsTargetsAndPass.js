@@ -5,6 +5,10 @@
 //   3. 支持 Pass 1 托管 NoToneMapping（主屏绑定自动恢复原 toneMapping）；热路径复用 out 槽严格 0 GC。
 
 import { computeDrsSubrectLayout } from '../common/DrsViewportAndUvMath.js';
+import {
+  resolveRenderingBackend, getBackendNoToneMappingConst,
+  makeBackendRenderTarget, makeBackendStandaloneDepthTexture,
+} from '../../backend-adapter/index.js';
 
 const NO_TONE_MAPPING_FALLBACK = 0;
 
@@ -19,11 +23,13 @@ function estimateRtBytes(width, height, formatBytesPerPixel = 8, withDepth = fal
  */
 export function createGraphicsTargetsAndPass({
   THREE = null,
+  backendAdapter = null,
   renderer = null,
   renderBackend = 'webgl2',
   maxWidth = 1280,
   maxHeight = 800,
 } = {}) {
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
   const targets = new Map();
   let rtAllocationCount = 0;
   let rtRebuildCount = 0;
@@ -36,50 +42,40 @@ export function createGraphicsTargetsAndPass({
     height: Math.max(1, Math.trunc(Number(maxHeight) || 800)),
   };
 
-  function resolveDepthAttachment(THREEObj, width, height, depthFlag) {
-    if (!depthFlag) return { depthTexture: null, hasDepthTexture: false, webgpuDepthFormat: null };
-    if (renderBackend === 'webgpu') {
-      return { depthTexture: null, hasDepthTexture: true, webgpuDepthFormat: 'depth24plus' };
-    }
-    if (THREEObj && typeof THREEObj.DepthTexture === 'function') {
-      try {
-        const dt = new THREEObj.DepthTexture(width, height);
-        if (THREEObj.UnsignedIntType !== undefined) dt.type = THREEObj.UnsignedIntType;
-        if (THREEObj.DepthFormat !== undefined) dt.format = THREEObj.DepthFormat;
-        if (THREEObj.NearestFilter !== undefined) {
-          dt.minFilter = THREEObj.NearestFilter;
-          dt.magFilter = THREEObj.NearestFilter;
-        }
-        return { depthTexture: dt, hasDepthTexture: true, webgpuDepthFormat: null };
-      } catch {
-        return { depthTexture: null, hasDepthTexture: false, webgpuDepthFormat: null };
-      }
-    }
-    return { depthTexture: null, hasDepthTexture: false, webgpuDepthFormat: null };
-  }
-
   function allocateHandleGpu(entry) {
     if (entry.suspended || !entry.enabled || entry.allocated) return;
     const { width, height, depth, halfFloat, samples } = entry.desc;
-    const depthInfo = resolveDepthAttachment(THREE, width, height, depth);
     let threeTarget = null;
-    if (THREE && typeof THREE.WebGLRenderTarget === 'function' && renderBackend !== 'headless') {
-      const opts = {
-        minFilter: THREE.LinearFilter ?? 1006,
-        magFilter: THREE.LinearFilter ?? 1006,
-        depthBuffer: Boolean(depth),
-        stencilBuffer: false,
+    let depthTexture = null;
+    let hasDepthTexture = false;
+    let webgpuDepthFormat = null;
+    if (depth && renderBackend === 'webgpu') {
+      hasDepthTexture = true;
+      webgpuDepthFormat = 'depth24plus';
+    }
+    if (backendCtx.hasBackend && renderBackend !== 'headless') {
+      threeTarget = makeBackendRenderTarget(backendCtx, {
+        width, height, minFilter: 'linear', magFilter: 'linear',
+        depthBuffer: Boolean(depth), stencilBuffer: false,
         samples: Math.max(0, Math.trunc(Number(samples) || 0)),
-      };
-      if (halfFloat && THREE.HalfFloatType !== undefined) opts.type = THREE.HalfFloatType;
-      if (depthInfo.depthTexture) opts.depthTexture = depthInfo.depthTexture;
-      threeTarget = new THREE.WebGLRenderTarget(width, height, opts);
-      threeTarget.texture.generateMipmaps = false;
+        type: halfFloat ? 'half_float' : 'unsigned_byte',
+        depthTexture: Boolean(depth && renderBackend !== 'webgpu'),
+        depthFilter: 'nearest', depthFormat: true, depthType: 'unsigned_int',
+        generateMipmaps: false,
+      });
+      if (threeTarget?.depthTexture) {
+        depthTexture = threeTarget.depthTexture;
+        hasDepthTexture = true;
+      }
+    }
+    if (depth && !depthTexture && renderBackend !== 'webgpu' && backendCtx.hasBackend) {
+      depthTexture = makeBackendStandaloneDepthTexture(backendCtx, width, height, { nearest: true });
+      hasDepthTexture = Boolean(depthTexture);
     }
     entry.threeTarget = threeTarget;
-    entry.depthTexture = depthInfo.depthTexture;
-    entry.hasDepthTexture = depthInfo.hasDepthTexture;
-    entry.webgpuDepthFormat = depthInfo.webgpuDepthFormat;
+    entry.depthTexture = depthTexture;
+    entry.hasDepthTexture = hasDepthTexture;
+    entry.webgpuDepthFormat = webgpuDepthFormat;
     entry.allocated = true;
     entry.vramBytes = estimateRtBytes(width, height, halfFloat ? 8 : 4, depth);
     rtAllocationCount += 1;
@@ -87,12 +83,13 @@ export function createGraphicsTargetsAndPass({
 
   function releaseHandleGpu(entry) {
     if (!entry.allocated) return;
-    if (entry.depthTexture && typeof entry.depthTexture.dispose === 'function') {
-      entry.depthTexture.dispose();
+    if (backendCtx.driver && entry.threeTarget) {
+      backendCtx.driver.disposeResource(entry.threeTarget);
+    } else {
+      if (entry.depthTexture && typeof entry.depthTexture.dispose === 'function') entry.depthTexture.dispose();
+      if (entry.threeTarget && typeof entry.threeTarget.dispose === 'function') entry.threeTarget.dispose();
     }
-    if (entry.threeTarget && typeof entry.threeTarget.dispose === 'function') {
-      entry.threeTarget.dispose();
-    }
+    if (entry.depthTexture && entry.depthTexture !== entry.threeTarget?.depthTexture) entry.depthTexture.dispose?.();
     entry.threeTarget = null;
     entry.depthTexture = null;
     entry.hasDepthTexture = false;
@@ -248,7 +245,7 @@ export function createGraphicsTargetsAndPass({
 
       if (options.disableToneMapping && r && 'toneMapping' in r && !toneMappingOverridden) {
         savedToneMapping = r.toneMapping;
-        r.toneMapping = THREE?.NoToneMapping ?? NO_TONE_MAPPING_FALLBACK;
+        r.toneMapping = getBackendNoToneMappingConst(backendCtx) ?? NO_TONE_MAPPING_FALLBACK;
         toneMappingOverridden = true;
       }
 

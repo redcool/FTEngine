@@ -5,6 +5,7 @@
 //   3. 100% 纯 Uniform 驱动（0 Three.js 宏、0 新增变体、0 discard/clip 严保移动端 TBDR 硬件 Early-Z）。
 
 import { clamp01, sanitizeFinite } from '../../core/NumericGuards.js';
+import { resolveRenderingBackend, makeBackendMat4, makeBackendVec4 } from '../../backend-adapter/index.js';
 import {
   DEFAULT_BOX_LIGHT_FALLOFF,
   POINT_LIGHT_OUTER_COS_SENTINEL,
@@ -83,25 +84,16 @@ float ftEvalAdditionalLightShadowGlsl(vec3 wp, vec3 nGeom, vec3 lDir, vec4 extSh
 }
 `;
 
-function makeVec4(THREE, x = 0, y = 0, z = 0, w = 0) {
-  return THREE?.Vector4 ? new THREE.Vector4(x, y, z, w) : { x, y, z, w, set(nx, ny, nz, nw) { this.x = nx; this.y = ny; this.z = nz; this.w = nw; return this; } };
-}
-
-function makeMat4(THREE) {
-  if (THREE?.Matrix4) return new THREE.Matrix4();
-  const elements = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-  return { elements, fromArray(arr, off = 0) { for (let i = 0; i < 16; i += 1) this.elements[i] = arr[off + i] || 0; return this; } };
-}
-
 /** 创建 FT_PBR 4 槽局部光 + 8 Tile 附加阴影图集零宏 Uniform 组。 */
-export function createFtPbrLocalLightUniforms({ THREE = null, slotCount = 4, fallbackWhiteTex = null } = {}) {
-  const posRadius = Array.from({ length: slotCount }, () => makeVec4(THREE, 0, 0, 0, 0));
-  const colorInt = Array.from({ length: slotCount }, () => makeVec4(THREE, 1, 0.8, 0.5, 0));
-  const spotDirOuter = Array.from({ length: slotCount }, () => makeVec4(THREE, 0, -1, 0, POINT_LIGHT_OUTER_COS_SENTINEL));
-  const extShadow = Array.from({ length: slotCount }, () => makeVec4(THREE, DEFAULT_BOX_LIGHT_FALLOFF, 0, -1, 0));
-  const shadowMatrices = Array.from({ length: FT_PBR_MAX_ADDITIONAL_SHADOW_TILES }, () => makeMat4(THREE));
-  const shadowRects = Array.from({ length: FT_PBR_MAX_ADDITIONAL_SHADOW_TILES }, () => makeVec4(THREE, 0, 0, 0, 0));
-  const shadowParams = Array.from({ length: FT_PBR_MAX_ADDITIONAL_SHADOW_TILES }, () => makeVec4(THREE, 1 / 2048, 0.01, 0.0006, 0.2));
+export function createFtPbrLocalLightUniforms({ THREE = null, backendAdapter = null, slotCount = 4, fallbackWhiteTex = null } = {}) {
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
+  const posRadius = Array.from({ length: slotCount }, () => makeBackendVec4(backendCtx, 0, 0, 0, 0));
+  const colorInt = Array.from({ length: slotCount }, () => makeBackendVec4(backendCtx, 1, 0.8, 0.5, 0));
+  const spotDirOuter = Array.from({ length: slotCount }, () => makeBackendVec4(backendCtx, 0, -1, 0, POINT_LIGHT_OUTER_COS_SENTINEL));
+  const extShadow = Array.from({ length: slotCount }, () => makeBackendVec4(backendCtx, DEFAULT_BOX_LIGHT_FALLOFF, 0, -1, 0));
+  const shadowMatrices = Array.from({ length: FT_PBR_MAX_ADDITIONAL_SHADOW_TILES }, () => makeBackendMat4(backendCtx));
+  const shadowRects = Array.from({ length: FT_PBR_MAX_ADDITIONAL_SHADOW_TILES }, () => makeBackendVec4(backendCtx, 0, 0, 0, 0));
+  const shadowParams = Array.from({ length: FT_PBR_MAX_ADDITIONAL_SHADOW_TILES }, () => makeBackendVec4(backendCtx, 1 / 2048, 0.01, 0.0006, 0.2));
 
   return {
     uFtLocalLightsPosRadius: { value: posRadius },

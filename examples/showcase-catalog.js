@@ -17,6 +17,15 @@ export const SHOWCASE_DOMAINS = Object.freeze([
     accent: '#38bdf8',
     features: [
       {
+        id: 'full-engine-capstone-v1170',
+        title: 'v1.1.7 · 14 域商业全栈单关示范台（WebGPU ↔ WebGL2 严格同场景对比 · PIE 无损沙箱 · 5 轨 Timeline · 火焰图）',
+        badge: 'v1.1.7·全栈示范',
+        href: './v1170-full-engine-showcase.html',
+        summary: '单关一站式串联 14 大引擎域：FtDualBackendParityScene 436 实体固定 3 机位 12 敦煌 PBR 材质 WebGPU ↔ WebGL2 同场景一键对比、KCC/BlendTree/AI 穿墙声学警戒、3D 血条与暴击飘字、真 PIE 沙箱试玩破坏→停止 100% 无损回滚、底部 5 轨 Timeline 与 Chrome Trace 火焰图一键导出！',
+        paramsHint: '一键切换 WebGPU/WebGL2 与 3 固定机位、点击试玩→停止回滚、展开底部 Timeline（与背包互斥 0 重叠）、一键导出火焰图与切换 3 套宋韵主题。',
+        metrics: ['14域全栈单关', '同场景双后端A/B', 'PIE回滚+火焰图'],
+      },
+      {
         id: 'unified-4track-webgpu-hybrid',
         title: 'v1.0.0 · 四轨统一 WebGPU 混合架构（FT-VM + 5万 GPU-Instance + 跨材质1-DC Batch + Single 共享单靶）',
         badge: 'v1.0.0·单靶4轨',

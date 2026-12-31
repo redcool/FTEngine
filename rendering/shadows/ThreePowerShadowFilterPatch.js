@@ -4,6 +4,7 @@
 //   - 若场景存在第二盏独立投影方向光（如月光、独立轮廓补光），请显式传 { exclusiveCsmBlend: false }，保留 Power 3/5-Tap 锐利滤波的同时回退 Three.js 标准逐灯独立阴影乘算！
 
 import { SHADOW_FILTER_MODES, normalizeShadowFilterMode } from './EventDrivenCsmShadowSystem.js';
+import { getBackendShaderChunkTable } from '../../backend-adapter/index.js';
 
 const THREE_POWER_SHADOW_CHUNK_MARKER = 'FT_POWER_SHADOW_FILTER_PATCH';
 
@@ -21,8 +22,8 @@ function sanitizeNum(val, fallback) {
  *   - exclusiveCsmBlend (默认 true): 为 true 时将多投影方向光按同一主光 CSM 级联做 Bounds-Based 独占选层；
  *     若场景存在多盏独立方向光（如太阳+月光），请显式传 exclusiveCsmBlend: false 回退标准逐灯阴影。
  */
-export function installThreePowerShadowFilterPatch(THREE, { mode = 'power3', softScale = 1.0, exclusiveCsmBlend = true } = {}) {
-  const chunk = THREE?.ShaderChunk;
+export function installThreePowerShadowFilterPatch(backendOrThree, { mode = 'power3', softScale = 1.0, exclusiveCsmBlend = true } = {}) {
+  const chunk = getBackendShaderChunkTable(backendOrThree);
   if (!chunk || typeof chunk.shadowmap_pars_fragment !== 'string') {
     return { applied: false, reason: 'no_three_shader_chunk', mode: String(mode) };
   }
@@ -137,9 +138,10 @@ export function installThreePowerShadowFilterPatch(THREE, { mode = 'power3', sof
   return { applied: true, restoredOriginal: false, mode: chunk.__ftActivePowerShadowMode, softScale: Number(scaleLit), exclusiveCsmBlend: useExclusiveCsm };
 }
 
-export function restoreThreeShadowFilterPatch(THREE) {
-  if (THREE?.ShaderChunk?.__ftOriginalLightsFragmentBegin) {
-    THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.__ftOriginalLightsFragmentBegin;
+export function restoreThreeShadowFilterPatch(backendOrThree) {
+  const chunk = getBackendShaderChunkTable(backendOrThree);
+  if (chunk?.__ftOriginalLightsFragmentBegin) {
+    chunk.lights_fragment_begin = chunk.__ftOriginalLightsFragmentBegin;
   }
-  return installThreePowerShadowFilterPatch(THREE, { mode: 'three_default' });
+  return installThreePowerShadowFilterPatch(backendOrThree, { mode: 'three_default' });
 }

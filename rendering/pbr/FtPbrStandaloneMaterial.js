@@ -5,6 +5,10 @@
 
 import { clamp01, clampScalar, sanitizeFinite } from '../../core/NumericGuards.js';
 import {
+  resolveRenderingBackend, makeBackendDataTexture, makeBackendShaderMaterial,
+  makeBackendVec2, makeBackendVec3, makeBackendVec4,
+} from '../../backend-adapter/index.js';
+import {
   buildFtPbrVariantSources,
   FT_PBR_VERTEX_DRIVERS,
 } from './FtPbrVariantMatrix.js';
@@ -15,46 +19,38 @@ import { createFtPbrLocalLightUniforms, writeFtPbrLocalLightSlot } from './FtPbr
 export const FT_PBR_FIXED_LOCAL_LIGHT_SLOTS = 4;
 const FALLBACK_TEX_CACHE = new WeakMap();
 
-function make1x1DataTexture(THREE, r, g, b, a) {
-  if (!THREE || typeof THREE.DataTexture !== 'function') return { isFallback1x1: true, rgba: [r, g, b, a], dispose() {} };
-  const tex = new THREE.DataTexture(new Uint8Array([r, g, b, a]), 1, 1);
-  tex.needsUpdate = true;
-  if (THREE.NoColorSpace !== undefined) tex.colorSpace = THREE.NoColorSpace;
-  return tex;
+function make1x1DataTexture(ctx, r, g, b, a) {
+  return makeBackendDataTexture(ctx, { data: new Uint8Array([r, g, b, a]), width: 1, height: 1, colorSpace: 'none' })
+    || { isFallback1x1: true, rgba: [r, g, b, a], dispose() {} };
 }
 
-function makeIdentityBoneTexture(THREE) {
-  if (!THREE || typeof THREE.DataTexture !== 'function') return { isFallbackIdentityBone: true, width: 2, height: 1, dispose() {} };
-  const data = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1]);
-  const tex = THREE.FloatType !== undefined
-    ? new THREE.DataTexture(data, 2, 1, THREE.RGBAFormat, THREE.FloatType)
-    : new THREE.DataTexture(new Uint8Array([0, 0, 0, 255, 0, 0, 0, 255]), 2, 1);
-  if (THREE.NearestFilter !== undefined) {
-    tex.minFilter = THREE.NearestFilter;
-    tex.magFilter = THREE.NearestFilter;
-  }
-  tex.generateMipmaps = false;
-  tex.needsUpdate = true;
-  return tex;
+function makeIdentityBoneTexture(ctx) {
+  return makeBackendDataTexture(ctx, {
+    data: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1]),
+    byteFallbackData: new Uint8Array([0, 0, 0, 255, 0, 0, 0, 255]),
+    width: 2, height: 1, format: 'rgba', type: 'float', minFilter: 'nearest', magFilter: 'nearest', generateMipmaps: false,
+  }) || { isFallbackIdentityBone: true, width: 2, height: 1, dispose() {} };
 }
 
-/** 获取与当前 THREE 命名空间绑定的 1×1 中性占位贴图与 2×1 单位骨骼贴图（消除 USE_MAP/USE_NORMALMAP 宏变体）。 */
-export function getSharedFallbackPbrTextures(THREE) {
-  const key = THREE || FALLBACK_TEX_CACHE;
+/** 获取与当前后端驱动或 THREE 命名空间绑定的 1×1 中性占位贴图与 2×1 单位骨骼贴图（消除 USE_MAP/USE_NORMALMAP 宏变体）。 */
+export function getSharedFallbackPbrTextures(backendOrThree) {
+  const ctx = resolveRenderingBackend(backendOrThree, backendOrThree);
+  const key = ctx.rawThree || ctx.driver || FALLBACK_TEX_CACHE;
   const cached = FALLBACK_TEX_CACHE.get(key);
   if (cached) return cached;
   const pack = {
-    whiteAlbedo: make1x1DataTexture(THREE, 255, 255, 255, 255),
-    defaultOrm: make1x1DataTexture(THREE, 255, 255, 255, 255),
-    flatNormal: make1x1DataTexture(THREE, 128, 128, 128, 128),
-    identityBoneTex: makeIdentityBoneTexture(THREE),
+    whiteAlbedo: make1x1DataTexture(ctx, 255, 255, 255, 255),
+    defaultOrm: make1x1DataTexture(ctx, 255, 255, 255, 255),
+    flatNormal: make1x1DataTexture(ctx, 128, 128, 128, 128),
+    identityBoneTex: makeIdentityBoneTexture(ctx),
   };
   FALLBACK_TEX_CACHE.set(key, pack);
   return pack;
 }
 
-export function disposeSharedFallbackPbrTextures(THREE) {
-  const key = THREE || FALLBACK_TEX_CACHE;
+export function disposeSharedFallbackPbrTextures(backendOrThree) {
+  const ctx = resolveRenderingBackend(backendOrThree, backendOrThree);
+  const key = ctx.rawThree || ctx.driver || FALLBACK_TEX_CACHE;
   const cached = FALLBACK_TEX_CACHE.get(key);
   if (!cached) return false;
   cached.whiteAlbedo?.dispose?.();
@@ -65,10 +61,6 @@ export function disposeSharedFallbackPbrTextures(THREE) {
   return true;
 }
 
-const makeVec2 = (THREE, x = 0, y = 0) => (THREE?.Vector2 ? new THREE.Vector2(x, y) : { x, y, set(nx, ny) { this.x = nx; this.y = ny; return this; } });
-const makeVec3 = (THREE, x = 0, y = 0, z = 0) => (THREE?.Vector3 ? new THREE.Vector3(x, y, z) : { x, y, z, set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; return this; } });
-const makeVec4 = (THREE, x = 0, y = 0, z = 0, w = 0) => (THREE?.Vector4 ? new THREE.Vector4(x, y, z, w) : { x, y, z, w, set(nx, ny, nz, nw) { this.x = nx; this.y = ny; this.z = nz; this.w = nw; return this; } });
-
 function parseColorRgb(colorVal, fallback = [0.8, 0.8, 0.8]) {
   if (Array.isArray(colorVal) && colorVal.length >= 3) return [Number(colorVal[0]) || 0, Number(colorVal[1]) || 0, Number(colorVal[2]) || 0];
   if (typeof colorVal === 'number' && Number.isFinite(colorVal)) return [((colorVal >> 16) & 255) / 255, ((colorVal >> 8) & 255) / 255, (colorVal & 255) / 255];
@@ -78,14 +70,15 @@ function parseColorRgb(colorVal, fallback = [0.8, 0.8, 0.8]) {
 
 /** 创建零 Three.js 宏独立 FT_PBR ShaderMaterial（支持 3 顶点驱动 × 2 深度契约共 6 确定性变体，全小开关纯 Uniform）。 */
 export function createStandaloneFtPbrMaterial(options = {}) {
-  const { THREE = null } = options;
+  const { THREE = null, backendAdapter = null } = options;
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
   const variant = buildFtPbrVariantSources({
     vertexDriver: options.vertexDriver ?? FT_PBR_VERTEX_DRIVERS.STATIC,
     alphaMode: options.alphaMode ?? (options.alphaCutout > 0 || options.ditherOpacity < 0.999 ? 'alpha_cutout_dither' : 'opaque'),
   });
-  const fallbacks = getSharedFallbackPbrTextures(THREE);
+  const fallbacks = getSharedFallbackPbrTextures(backendAdapter || THREE);
   const shU = options.sharedAmbientShUniforms || createSharedFtAmbientShUniforms({
-    THREE, enableAmbientSh: options.enableAmbientSh ?? true, shMode: options.shMode ?? '16',
+    THREE: backendCtx.rawThree, enableAmbientSh: options.enableAmbientSh ?? true, shMode: options.shMode ?? '16',
     shIntensity: options.shIntensity ?? 1.0, iblIntensity: options.iblIntensity ?? 1.0,
   });
 
@@ -97,25 +90,25 @@ export function createStandaloneFtPbrMaterial(options = {}) {
   const sunDir = Array.isArray(options.sunDirection) ? options.sunDirection : [0.45, 0.82, 0.35];
   const sunInt = options.sunIntensity ?? 2.2;
   const localLightU = createFtPbrLocalLightUniforms({
-    THREE, slotCount: FT_PBR_FIXED_LOCAL_LIGHT_SLOTS, fallbackWhiteTex: fallbacks.whiteAlbedo,
+    backendAdapter: backendCtx.driver, THREE: backendCtx.rawThree, slotCount: FT_PBR_FIXED_LOCAL_LIGHT_SLOTS, fallbackWhiteTex: fallbacks.whiteAlbedo,
   });
 
   const uniforms = {
     uAlbedoMap: { value: options.map || fallbacks.whiteAlbedo },
     uOrmMap: { value: options.ormMap || fallbacks.defaultOrm },
     uNormalMap: { value: options.normalMap || fallbacks.flatNormal },
-    uBaseColor: { value: makeVec3(THREE, baseRgb[0], baseRgb[1], baseRgb[2]) },
-    uVertexColorTint: { value: makeVec3(THREE, 1, 1, 1) },
+    uBaseColor: { value: makeBackendVec3(backendCtx, baseRgb[0], baseRgb[1], baseRgb[2]) },
+    uVertexColorTint: { value: makeBackendVec3(backendCtx, 1, 1, 1) },
     uUseVertexColors: { value: options.vertexColors ? 1.0 : 0.0 },
-    uSunDir: { value: makeVec3(THREE, sunDir[0], sunDir[1], sunDir[2]) },
-    uSunColor: { value: makeVec3(THREE, sunCol[0] * sunInt, sunCol[1] * sunInt, sunCol[2] * sunInt) },
-    uShAmbient: { value: makeVec3(THREE, 0.16, 0.18, 0.21) },
+    uSunDir: { value: makeBackendVec3(backendCtx, sunDir[0], sunDir[1], sunDir[2]) },
+    uSunColor: { value: makeBackendVec3(backendCtx, sunCol[0] * sunInt, sunCol[1] * sunInt, sunCol[2] * sunInt) },
+    uShAmbient: { value: makeBackendVec3(backendCtx, 0.16, 0.18, 0.21) },
     uFtShCoeffs: shU.uFtShCoeffs,
     uFtShEnabled: shU.uFtShEnabled,
     uFtShMode: shU.uFtShMode,
     uFtShIntensity: shU.uFtShIntensity,
     uFtIblIntensity: shU.uFtIblIntensity,
-    uCameraPos: { value: makeVec3(THREE, 0, 5, 10) },
+    uCameraPos: { value: makeBackendVec3(backendCtx, 0, 5, 10) },
     uBrdfTier: { value: options.brdfTier === 'ggx' ? 1.0 : 0.0 },
     uRoughnessFactor: { value: clampScalar(sanitizeFinite(options.roughness, 0.55), 0.045, 1.0) },
     uMetalnessFactor: { value: clamp01(sanitizeFinite(options.metalness, 0.1)) },
@@ -124,13 +117,13 @@ export function createStandaloneFtPbrMaterial(options = {}) {
     uDetailNormalStrength: { value: clampScalar(sanitizeFinite(options.detailNormalStrength, 0.0), 0, 1.5) },
     uDetailScale: { value: clampScalar(sanitizeFinite(options.detailScale, 6.0), 1, 64) },
     uSssStrength: { value: clamp01(sanitizeFinite(options.sssStrength, 0.0)) },
-    uSssTint: { value: makeVec3(THREE, sssCol[0], sssCol[1], sssCol[2]) },
+    uSssTint: { value: makeBackendVec3(backendCtx, sssCol[0], sssCol[1], sssCol[2]) },
     uSssWrap: { value: clampScalar(sanitizeFinite(options.sssWrap, 0.32), 0, 0.6) },
     uSssBackStrength: { value: clampScalar(sanitizeFinite(options.sssBackStrength, 0.55), 0, 2.0) },
     uPbrMode: { value: normalizeFtPbrMode(options.pbrMode ?? 'standard') },
-    uAnisoParams: { value: makeVec4(THREE, clampScalar(sanitizeFinite(options.anisoRough, 0.0), -0.45, 0.45), clampScalar(sanitizeFinite(options.anisoShift, 0.0), -1.0, 1.0), clampScalar(sanitizeFinite(options.sheenStrength, 1.0), 0, 3.0), clampScalar(sanitizeFinite(options.parallaxHeight, 0.0), 0, 0.2)) },
-    uSheenColor: { value: makeVec3(THREE, sheenCol[0], sheenCol[1], sheenCol[2]) },
-    uThinFilmParams: { value: makeVec4(THREE, clampScalar(sanitizeFinite(options.thinFilmScale, 1.4), 0.1, 8.0), sanitizeFinite(options.thinFilmOffset, 0.0), clamp01(sanitizeFinite(options.thinFilmSaturate, 0.85)), clamp01(sanitizeFinite(options.thinFilmBrightness, 0.95))) },
+    uAnisoParams: { value: makeBackendVec4(backendCtx, clampScalar(sanitizeFinite(options.anisoRough, 0.0), -0.45, 0.45), clampScalar(sanitizeFinite(options.anisoShift, 0.0), -1.0, 1.0), clampScalar(sanitizeFinite(options.sheenStrength, 1.0), 0, 3.0), clampScalar(sanitizeFinite(options.parallaxHeight, 0.0), 0, 0.2)) },
+    uSheenColor: { value: makeBackendVec3(backendCtx, sheenCol[0], sheenCol[1], sheenCol[2]) },
+    uThinFilmParams: { value: makeBackendVec4(backendCtx, clampScalar(sanitizeFinite(options.thinFilmScale, 1.4), 0.1, 8.0), sanitizeFinite(options.thinFilmOffset, 0.0), clamp01(sanitizeFinite(options.thinFilmSaturate, 0.85)), clamp01(sanitizeFinite(options.thinFilmBrightness, 0.95))) },
     uThinFilmStrength: { value: clamp01(sanitizeFinite(options.thinFilmStrength, 0.0)) },
     uInteriorFloor: { value: clampScalar(sanitizeFinite(options.interiorFloor, 0.0), 0, 0.5) },
     uDitherOpacity: { value: clamp01(sanitizeFinite(options.ditherOpacity, 1.0)) },
@@ -139,7 +132,7 @@ export function createStandaloneFtPbrMaterial(options = {}) {
     uBloomMask: { value: options.noBloom ? 0.0 : 1.0 },
     uDoubleSided: { value: options.doubleSided ? 1.0 : 0.0 },
     ...localLightU,
-    uFtFogColorDensity: { value: makeVec4(THREE, fogCol[0], fogCol[1], fogCol[2], clampScalar(sanitizeFinite(options.fogDensity, 0.0), 0, 0.2)) },
+    uFtFogColorDensity: { value: makeBackendVec4(backendCtx, fogCol[0], fogCol[1], fogCol[2], clampScalar(sanitizeFinite(options.fogDensity, 0.0), 0, 0.2)) },
   };
 
   if (variant.hasDiscard) {
@@ -151,29 +144,22 @@ export function createStandaloneFtPbrMaterial(options = {}) {
     const bTex = options.boneTexture || fallbacks.identityBoneTex;
     const bW = options.boneTexSize?.[0] || bTex?.image?.width || bTex?.width || 2;
     const bH = options.boneTexSize?.[1] || bTex?.image?.height || bTex?.height || 1;
-    blendSlotVecs = Array.from({ length: 10 }, (_, idx) => makeVec4(THREE, 0, 0, 0, idx === 0 ? 1.0 : 0.0));
+    blendSlotVecs = Array.from({ length: 10 }, (_, idx) => makeBackendVec4(backendCtx, 0, 0, 0, idx === 0 ? 1.0 : 0.0));
     uniforms.uBoneTexture = { value: bTex };
-    uniforms.uBoneTexSize = { value: makeVec2(THREE, bW, bH) };
+    uniforms.uBoneTexSize = { value: makeBackendVec2(backendCtx, bW, bH) };
     uniforms.uActiveBlendSlots = { value: clampScalar(Math.trunc(options.activeBlendSlots ?? 1), 1, 10) };
     uniforms.uBlendSlots = { value: blendSlotVecs };
   }
 
-  const sideVal = options.doubleSided ? (THREE?.DoubleSide ?? 2) : (THREE?.FrontSide ?? 0);
-  const material = (THREE && typeof THREE.ShaderMaterial === 'function')
-    ? new THREE.ShaderMaterial({
-      glslVersion: THREE.GLSL3,
-      vertexShader: variant.vertexShader,
-      fragmentShader: variant.fragmentShader,
-      uniforms,
-      side: sideVal,
-      transparent: false,
-      depthWrite: true,
-    })
-    : {
-      type: 'ShaderMaterial', isShaderMaterial: true, uniforms,
-      vertexShader: variant.vertexShader, fragmentShader: variant.fragmentShader,
-      side: sideVal, transparent: false, depthWrite: true, dispose() {},
-    };
+  const sideMode = options.doubleSided ? 'double' : 'front';
+  const material = makeBackendShaderMaterial(backendCtx, {
+    glsl3: true, vertexShader: variant.vertexShader, fragmentShader: variant.fragmentShader,
+    uniforms, side: sideMode, transparent: false, depthWrite: true,
+  }) || {
+    type: 'ShaderMaterial', isShaderMaterial: true, uniforms,
+    vertexShader: variant.vertexShader, fragmentShader: variant.fragmentShader,
+    side: options.doubleSided ? 2 : 0, transparent: false, depthWrite: true, dispose() {},
+  };
   material.customProgramCacheKey = () => variant.variantKey;
   material.userData = {
     ...(material.userData || {}),

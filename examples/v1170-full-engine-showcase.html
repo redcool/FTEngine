@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN" data-ft-theme="song_dunhuang">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>FTEngine v1.1.7 · 14 域商业全栈单关示范台（WebGPU ↔ WebGL2 同场景切换 · PIE 沙箱 · 火焰图）</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/three.module.js",
+        "@ft/common/": "/@ft-common/",
+        "@ft/engine/": "/@ft-engine/"
+      }
+    }
+  </script>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: var(--ft-bg-0, #111214); color: var(--ft-text-1, #DED9CE); font: 12px/1.45 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+    #v1170-stage { display: block; width: 100vw; height: 100vh; }
+  </style>
+</head>
+<body>
+  <canvas id="v1170-stage" aria-label="FTEngine v1.1.7 全栈示范台三维主视口"></canvas>
+  <script type="module">
+    import * as threeNamespace from 'three';
+    import { createFtShowcaseHost } from './common/FtShowcaseHost.js';
+    import { mountV1170ShowcaseStage } from './v1170-full-engine-showcase/V1170ShowcaseSceneStage.js';
+
+    const params = new URLSearchParams(window.location.search);
+    const requestedBackend = params.get('backend') === 'webgl2' ? 'webgl2' : 'webgpu';
+    const canvas = document.getElementById('v1170-stage');
+    let host = null;
+
+    const showcase = await mountV1170ShowcaseStage({
+      threeNamespace,
+      canvas,
+      container: document.body,
+      doc: document,
+      win: window,
+      initialBackend: requestedBackend,
+      managedLoop: true,
+      onCameraPresetApplied: (spec) => host?.camBinder?.setPreset?.(spec.position, spec.target),
+    });
+
+    host = createFtShowcaseHost({
+      canvas,
+      THREE: threeNamespace,
+      renderer: showcase.renderer,
+      scene: showcase.scene,
+      camera: showcase.camera,
+      autoResizeThree: false,
+      cameraOptions: { eye: [0, 14.5, 42.0], target: [0, 4.2, 0], moveSpeed: 22, minDistance: 3, maxDistance: 180 },
+      helpInfo: {
+        title: 'v1.1.7 · 14 域商业全栈单关示范台',
+        summary: 'WebGPU ↔ WebGL2 严格同场景对比、14 域玩法内核、PIE 无损沙箱、5 轨 Timeline 与火焰图导出。',
+        shortcuts: ['右键拖 + WASD/QE：FT-VM 飞行观察', '左键点选物体 / F 聚焦', '顶栏一键切换 WebGPU/WebGL2 与 3 固定机位'],
+      },
+      onResize: (info) => showcase.resize(info.width, info.height, info.dpr),
+      onFrame: (dt) => showcase.stepFrame(dt),
+    });
+
+    if (params.get('timeline') === '1') showcase.shell.toggleTimeline(true);
+    if (params.get('inventory') === '1') showcase.shell.toggleInventory(true);
+    window.addEventListener('beforeunload', () => { host?.dispose?.(); showcase.dispose(); });
+  </script>
+</body>
+</html>

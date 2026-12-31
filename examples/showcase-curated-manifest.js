@@ -45,9 +45,9 @@ export const SHOWCASE_CURATED_DOMAINS = Object.freeze([
     accent: 'var(--ft-accent,#5A8FA3)', tint: 'rgba(90,143,163,0.16)', meta: 'WebGPU + WebGL2',
     tagline: 'FT-VM 虚拟微网格、5万 GPU-Instance、跨材质 StaticBatch 与 SRP 逐物单靶基准',
     items: Object.freeze([
+      Object.freeze({ id: 'full-engine-capstone-v1170', shortTitle: 'v1.1.7 14 域全栈示范台 (A/B+PIE)', tag: '14域全栈', sub: '同场景 WebGPU↔WebGL2 + PIE 回滚 + Timeline + 火焰图', loadLabel: '320ms', heavy: false, editorCapability: 'full', autoCollapseSidebar: true }),
       Object.freeze({ id: 'unified-4track-webgpu-hybrid', shortTitle: 'v1.0.0 四轨统一 WebGPU 单靶', tag: '4轨单靶', sub: 'VM + 5万 Instance + 1-DC Batch + 3D Impostor', loadLabel: '3.5s', heavy: true, editorCapability: 'inspect', autoCollapseSidebar: false }),
       Object.freeze({ id: 'real-nanite-scans-lucy-valley', shortTitle: 'FT-VM 真扫描与光照总台', tag: 'FT-VM', sub: '8叉BVH 峡谷/Lucy/Jackie + Sky1/PCSS/三档GI', loadLabel: '3.6s', heavy: true, editorCapability: 'full', autoCollapseSidebar: false }),
-      Object.freeze({ id: 'ft-srp-batcher-statues', shortTitle: 'FT-SRPBatcher 雕像逐物台', tag: 'SRP≤6', sub: '2K 异构扫描雕像真逐物 A/B · 静止 0 B 上传', loadLabel: '3.6s', heavy: true, editorCapability: 'inspect', autoCollapseSidebar: false }),
     ]),
   }),
   Object.freeze({
@@ -102,6 +102,7 @@ export const SHOWCASE_PROJECT_ENTRIES = Object.freeze([
 ]);
 
 export const SHOWCASE_LEGACY_ARCHIVE = Object.freeze([
+  Object.freeze({ id: 'ft-srp-batcher-statues', ver: 'v1130', group: '渲染与规模', reason: '2K 异构扫描雕像 FT-SRPBatcher 专项压测台（域 01 旗舰位升级纳入 v1170 全栈示范台）' }),
   Object.freeze({ id: 'ft-instance-all-in-one', ver: 'v0960', group: '渲染与规模', reason: 'FT-Instance 全家族专项验证台（常规展示由 v1000 代表）' }),
   Object.freeze({ id: 'ft-staticbatch-singleobject', ver: 'v0970', group: '渲染与规模', reason: 'StaticBatch / SingleObject 合并归档（由 v1000/v1130 覆盖）' }),
   Object.freeze({ id: 'virtual-mesh-billion-csm-pbr', ver: 'v0840', group: '渲染与规模', reason: '38B~100B 废土烤机里程碑（主力升级至 v0920）' }),

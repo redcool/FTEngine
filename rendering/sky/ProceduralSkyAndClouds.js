@@ -6,6 +6,7 @@ import {
   GLSL300_PROCEDURAL_SKY_FRAG,
   WGSL_PROCEDURAL_SKY_SHADER,
 } from './ProceduralSkyShaders.js';
+import { resolveRenderingBackend, makeBackendMat4 } from '../../backend-adapter/index.js';
 import {
   SKY_SCATTER_TIERS,
   CLOUD_NOISE_TIERS,
@@ -344,12 +345,10 @@ export function createProceduralSkyAndClouds(options = {}) {
  * 将天空穹顶的 uViewProjNoTranslate 矩阵同步绑定到 Mesh.onBeforeRender（零每帧 GC），
  * 确保正常游玩与 FTEditor 暂停态移动相机时，天空矩阵与写入深度的 camera 100% 同帧一致，彻底根治暂停态天空冻结撕裂。
  */
-export function attachSkyDomeCameraSync(skyMesh, { uniformName = 'uViewProjNoTranslate', THREE = null } = {}) {
+export function attachSkyDomeCameraSync(skyMesh, { uniformName = 'uViewProjNoTranslate', THREE = null, backendAdapter = null } = {}) {
   if (!skyMesh || typeof skyMesh !== 'object') return () => {};
   const prevOnBeforeRender = typeof skyMesh.onBeforeRender === 'function' ? skyMesh.onBeforeRender : null;
-  const viewNoTranslate = THREE && typeof THREE.Matrix4 === 'function'
-    ? new THREE.Matrix4()
-    : { elements: new Float32Array(16), copy(m) { if (m?.elements) this.elements.set(m.elements); return this; } };
+  const viewNoTranslate = makeBackendMat4(resolveRenderingBackend(backendAdapter, THREE));
 
   skyMesh.onBeforeRender = function ftSkyDomeSyncOnBeforeRender(renderer, scene, camera, geometry, material, group) {
     if (prevOnBeforeRender) prevOnBeforeRender.call(this, renderer, scene, camera, geometry, material, group);

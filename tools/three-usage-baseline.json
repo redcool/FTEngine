@@ -13,9 +13,9 @@
     "tools/audit-three-usage.mjs"
   ],
   "summary": {
-    "totalFiles": 48,
+    "totalFiles": 33,
     "totalBareImports": 3,
-    "totalGlobalRefs": 969
+    "totalGlobalRefs": 847
   },
   "files": {
     "editor/AiDebugGizmosOverlay.js": {
@@ -90,14 +90,6 @@
       "bareImports": 0,
       "globalRefs": 14
     },
-    "rendering/camera-stack/FtPipRenderTargetPool.js": {
-      "bareImports": 0,
-      "globalRefs": 6
-    },
-    "rendering/common/SceneXRayViewModeController.js": {
-      "bareImports": 0,
-      "globalRefs": 6
-    },
     "rendering/foliage/ThreeFoliageWindMounter.js": {
       "bareImports": 0,
       "globalRefs": 22
@@ -106,73 +98,21 @@
       "bareImports": 0,
       "globalRefs": 24
     },
-    "rendering/graphics/FtGraphicsComputeAndBatch.js": {
-      "bareImports": 0,
-      "globalRefs": 3
-    },
     "rendering/graphics/FtGraphicsResources.js": {
       "bareImports": 0,
       "globalRefs": 24
-    },
-    "rendering/graphics/FtGraphicsTargetsAndPass.js": {
-      "bareImports": 0,
-      "globalRefs": 6
-    },
-    "rendering/meshlet/ThreeInstancedLodCuller.js": {
-      "bareImports": 0,
-      "globalRefs": 11
-    },
-    "rendering/pbr/FtPbrLocalLightsSnippet.js": {
-      "bareImports": 0,
-      "globalRefs": 2
-    },
-    "rendering/pbr/FtPbrStandaloneMaterial.js": {
-      "bareImports": 0,
-      "globalRefs": 19
-    },
-    "rendering/pipeline/FtSrpSingleObjectBatcher.js": {
-      "bareImports": 0,
-      "globalRefs": 5
-    },
-    "rendering/pipeline/PsoPrewarmRegistry.js": {
-      "bareImports": 0,
-      "globalRefs": 32
     },
     "rendering/post-process/PostProcessShaderSources.js": {
       "bareImports": 0,
       "globalRefs": 42
     },
-    "rendering/post-process/ThreePostProcessComposer.js": {
-      "bareImports": 0,
-      "globalRefs": 6
-    },
     "rendering/reflections/ThreeSsprMounter.js": {
       "bareImports": 0,
       "globalRefs": 17
     },
-    "rendering/shadows/ThreeAdditionalLightShadowAtlas.js": {
-      "bareImports": 0,
-      "globalRefs": 17
-    },
-    "rendering/shadows/ThreeCsmShadowMounter.js": {
-      "bareImports": 0,
-      "globalRefs": 4
-    },
-    "rendering/shadows/ThreePowerShadowFilterPatch.js": {
-      "bareImports": 0,
-      "globalRefs": 2
-    },
-    "rendering/sky/DaylightLightingPreset.js": {
-      "bareImports": 0,
-      "globalRefs": 1
-    },
     "rendering/sky/PmremReflectionProbeBaker.js": {
       "bareImports": 0,
       "globalRefs": 15
-    },
-    "rendering/sky/ProceduralSkyAndClouds.js": {
-      "bareImports": 0,
-      "globalRefs": 2
     },
     "rendering/sky/ThreeSkyAndProbeAdapter.js": {
       "bareImports": 0,

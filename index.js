@@ -199,7 +199,17 @@ export {
   createBackendRegistry, registerBackendDriver, unregisterBackendDriver, listRegisteredBackendDrivers,
   resolveBackendDriver, setActiveBackendDriver, getActiveBackendDriver, createBackendAdapter, resetBackendRegistry,
   createFtMockWeb3dDriver, createFtThreeBackendDriver, parseThreeRevision, createThreeCompatDiagnostics,
+  resolveRenderingBackend, makeBackendVec2, makeBackendVec3, makeBackendVec4, makeBackendMat4,
+  makeBackendColor, makeBackendQuat, makeBackendEuler, makeBackendFrustum, makeBackendSphere,
+  makeBackendGroup, makeBackendMesh, makeBackendInstancedMesh, makeBackendShaderMaterial, makeBackendPbrMaterial,
+  makeBackendPerspectiveCamera, makeBackendDataTexture, makeBackendRenderTarget, makeBackendStandaloneDepthTexture,
+  makeBackendBoxGeometry, attachBackendBufferAttribute, makeBackendDirectionalLight, makeBackendDepthMaterial,
+  getBackendShaderChunkTable, getBackendNoToneMappingConst, hasBackendHalfFloatSupport, canBackendAllocatePostProcessGpu,
 } from './backend-adapter/index.js';
+export {
+  FT_DUAL_BACKEND_PARITY_SCHEMA, FT_DUAL_BACKEND_STACK_CONTRACTS, computeCanonicalParityHash,
+  createFtDualBackendParitySceneDescriptor, validateParitySceneEquivalence, computeDualBackendParityReport,
+} from './rendering/parity/index.js';
 export {
   FT_SYSTEMS_BACKEND_CONTRACT_VERSION, isSystemsBackendDriver, wrapLegacyThreeNamespaceAsDriver, resolveSystemsBackendAdapter,
 } from './core/FtBackendAdapterBridge.js';

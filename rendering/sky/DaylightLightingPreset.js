@@ -1,6 +1,8 @@
 // DaylightLightingPreset.js — 默认明亮白天（11:00）同步光照预设（FTEngine v0.6.4.0 · 决策 #89 PM-SH16-04 · <= 95L）。
 // 统一协调天空亮度、太阳主光、Ambient Probe(SH16 默认)、Reflection Probe(PMREM IBL 1.20)、雾效与地表曝光，彻底消除阴影死黑与金属无反射！
 
+import { resolveRenderingBackend, makeBackendColor } from '../../backend-adapter/index.js';
+
 export const DAYLIGHT_DEFAULT = Object.freeze({
   presetId: 'daylight_default',
   name: '清朗白天默认（11:00）',
@@ -33,6 +35,7 @@ export const DAYLIGHT_DEFAULT = Object.freeze({
  */
 export function applyDaylightDefaultToThree({
   THREE = null,
+  backendAdapter = null,
   scene = null,
   sunLight = null,
   hemisphereLight = null,
@@ -40,6 +43,7 @@ export function applyDaylightDefaultToThree({
   skyAndProbes = null,
   preset = DAYLIGHT_DEFAULT,
 } = {}) {
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
   const cfg = preset || DAYLIGHT_DEFAULT;
   const elevRad = (cfg.sunElevationDeg * Math.PI) / 180;
   const azimRad = (cfg.sunAzimuthDeg * Math.PI) / 180;
@@ -59,7 +63,8 @@ export function applyDaylightDefaultToThree({
     hemisphereLight.intensity = skyAndProbes ? 0.0 : cfg.hemisphereIntensity;
   }
   if (scene) {
-    if (THREE?.Color) scene.background = new THREE.Color(cfg.backgroundColor);
+    const bgColor = makeBackendColor(backendCtx, cfg.backgroundColor);
+    if (bgColor) scene.background = bgColor;
     if (scene.fog?.color?.set) scene.fog.color.set(cfg.fogFarColor);
     if ('environmentIntensity' in scene && Number.isFinite(cfg.iblIntensity)) {
       scene.environmentIntensity = cfg.iblIntensity;

@@ -7,6 +7,10 @@
 import { upgradeMaterialToFtPbr } from '../pbr/FtPbrMaterialAdapter.js';
 import { createStandaloneFtPbrMaterial } from '../pbr/FtPbrStandaloneMaterial.js';
 import { FT_PBR_VARIANT_CATALOG } from '../pbr/FtPbrVariantMatrix.js';
+import {
+  resolveRenderingBackend, attachBackendBufferAttribute, hasBackendHalfFloatSupport, makeBackendBoxGeometry,
+  makeBackendGroup, makeBackendInstancedMesh, makeBackendMesh, makeBackendPbrMaterial, makeBackendRenderTarget,
+} from '../../backend-adapter/index.js';
 
 export const BUILTIN_PSO_ARCHETYPES = Object.freeze([
   'ft_pbr_standalone_zero_macro',
@@ -18,77 +22,58 @@ export const BUILTIN_PSO_ARCHETYPES = Object.freeze([
 
 export const STANDALONE_6_PSO_ARCHETYPES = Object.freeze(FT_PBR_VARIANT_CATALOG.map((v) => v.variantKey));
 
-function attachDummySkinAttrs(geo, THREE) {
+function attachDummySkinAttrs(geo, ctx) {
   const count = geo?.attributes?.position?.count || 0;
-  if (!count || typeof geo.setAttribute !== 'function' || typeof THREE?.BufferAttribute !== 'function') return;
+  if (!count || typeof geo.setAttribute !== 'function') return;
   const idx = new Float32Array(count * 4);
   const wgt = new Float32Array(count * 4);
   for (let i = 0; i < count; i += 1) wgt[i * 4] = 1.0;
-  geo.setAttribute('skinIndex', new THREE.BufferAttribute(idx, 4));
-  geo.setAttribute('skinWeight', new THREE.BufferAttribute(wgt, 4));
+  attachBackendBufferAttribute(ctx, geo, 'skinIndex', idx, 4);
+  attachBackendBufferAttribute(ctx, geo, 'skinWeight', wgt, 4);
 }
 
 function createStandalone6VariantFactories() {
   const map = new Map();
   for (const v of FT_PBR_VARIANT_CATALOG) {
-    map.set(v.variantKey, (THREE) => {
-      const geo = new THREE.BoxGeometry(0.05, 0.05, 0.05);
-      if (v.vertexDriver === 'gpu_anim_tex') attachDummySkinAttrs(geo, THREE);
+    map.set(v.variantKey, (backendOrThree) => {
+      const ctx = resolveRenderingBackend(backendOrThree, backendOrThree);
+      const geo = makeBackendBoxGeometry(ctx, 0.05, 0.05, 0.05);
+      if (v.vertexDriver === 'gpu_anim_tex') attachDummySkinAttrs(geo, ctx);
       const wrapped = createStandaloneFtPbrMaterial({
-        THREE, color: 0xcccccc, vertexDriver: v.vertexDriver, alphaMode: v.alphaMode,
-        alphaCutout: v.hasDiscard ? 0.5 : 0.0,
+        backendAdapter: ctx.driver, THREE: ctx.rawThree, color: 0xcccccc,
+        vertexDriver: v.vertexDriver, alphaMode: v.alphaMode, alphaCutout: v.hasDiscard ? 0.5 : 0.0,
       });
-      const mesh = v.vertexDriver === 'instanced' && typeof THREE.InstancedMesh === 'function'
-        ? new THREE.InstancedMesh(geo, wrapped.material, 1)
-        : new THREE.Mesh(geo, wrapped.material);
+      const mesh = (v.vertexDriver === 'instanced' && makeBackendInstancedMesh(ctx, geo, wrapped.material, 1))
+        || makeBackendMesh(ctx, geo, wrapped.material);
       return { mesh, geometries: [geo], materials: [wrapped.material] };
     });
   }
   return map;
 }
 
+function buildUpgradedArchetype(backendOrThree, { pbrOpts = {}, upgradeOpts = {}, instanced = false } = {}) {
+  const ctx = resolveRenderingBackend(backendOrThree, backendOrThree);
+  const geo = makeBackendBoxGeometry(ctx, 0.05, 0.05, 0.05);
+  const srcMat = makeBackendPbrMaterial(ctx, { color: 0xcccccc, ...pbrOpts });
+  const upgraded = upgradeMaterialToFtPbr(srcMat, { THREE: ctx.rawThree, ...upgradeOpts });
+  if (upgraded.material !== srcMat) srcMat?.dispose?.();
+  const mesh = (instanced && makeBackendInstancedMesh(ctx, geo, upgraded.material, 1))
+    || makeBackendMesh(ctx, geo, upgraded.material);
+  return { mesh, geometries: [geo], materials: [upgraded.material] };
+}
+
 function createDefaultArchetypeFactories() {
   const map = new Map();
-  map.set('ft_pbr_standalone_zero_macro', (THREE) => {
-    const geo = new THREE.BoxGeometry(0.05, 0.05, 0.05);
-    const wrapped = createStandaloneFtPbrMaterial({ THREE, color: 0xcccccc });
-    const mesh = new THREE.Mesh(geo, wrapped.material);
-    return { mesh, geometries: [geo], materials: [wrapped.material] };
+  map.set('ft_pbr_standalone_zero_macro', (backendOrThree) => {
+    const ctx = resolveRenderingBackend(backendOrThree, backendOrThree);
+    const geo = makeBackendBoxGeometry(ctx, 0.05, 0.05, 0.05);
+    const wrapped = createStandaloneFtPbrMaterial({ backendAdapter: ctx.driver, THREE: ctx.rawThree, color: 0xcccccc });
+    return { mesh: makeBackendMesh(ctx, geo, wrapped.material), geometries: [geo], materials: [wrapped.material] };
   });
-  map.set('ft_pbr_static', (THREE) => {
-    const geo = new THREE.BoxGeometry(0.05, 0.05, 0.05);
-    const srcMat = new THREE.MeshStandardMaterial({ color: 0xcccccc, roughness: 0.5, metalness: 0.2 });
-    const upgraded = upgradeMaterialToFtPbr(srcMat, { THREE });
-    if (upgraded.material !== srcMat) srcMat.dispose?.();
-    const mesh = new THREE.Mesh(geo, upgraded.material);
-    return { mesh, geometries: [geo], materials: [upgraded.material] };
-  });
-  map.set('ft_pbr_double_sided', (THREE) => {
-    const geo = new THREE.BoxGeometry(0.05, 0.05, 0.05);
-    const srcMat = new THREE.MeshStandardMaterial({ color: 0xcccccc, side: THREE.DoubleSide ?? 2 });
-    const upgraded = upgradeMaterialToFtPbr(srcMat, { THREE });
-    if (upgraded.material !== srcMat) srcMat.dispose?.();
-    const mesh = new THREE.Mesh(geo, upgraded.material);
-    return { mesh, geometries: [geo], materials: [upgraded.material] };
-  });
-  map.set('ft_pbr_instanced', (THREE) => {
-    const geo = new THREE.BoxGeometry(0.05, 0.05, 0.05);
-    const srcMat = new THREE.MeshStandardMaterial({ color: 0xcccccc });
-    const upgraded = upgradeMaterialToFtPbr(srcMat, { THREE });
-    if (upgraded.material !== srcMat) srcMat.dispose?.();
-    const mesh = typeof THREE.InstancedMesh === 'function'
-      ? new THREE.InstancedMesh(geo, upgraded.material, 1)
-      : new THREE.Mesh(geo, upgraded.material);
-    return { mesh, geometries: [geo], materials: [upgraded.material] };
-  });
-  map.set('ft_pbr_dither_opaque', (THREE) => {
-    const geo = new THREE.BoxGeometry(0.05, 0.05, 0.05);
-    const srcMat = new THREE.MeshStandardMaterial({ color: 0xcccccc });
-    const upgraded = upgradeMaterialToFtPbr(srcMat, { THREE, ditherOpacity: 0.5 });
-    if (upgraded.material !== srcMat) srcMat.dispose?.();
-    const mesh = new THREE.Mesh(geo, upgraded.material);
-    return { mesh, geometries: [geo], materials: [upgraded.material] };
-  });
+  map.set('ft_pbr_static', (b) => buildUpgradedArchetype(b, { pbrOpts: { roughness: 0.5, metalness: 0.2 } }));
+  map.set('ft_pbr_double_sided', (b) => buildUpgradedArchetype(b, { pbrOpts: { side: 'double' } }));
+  map.set('ft_pbr_instanced', (b) => buildUpgradedArchetype(b, { instanced: true }));
+  map.set('ft_pbr_dither_opaque', (b) => buildUpgradedArchetype(b, { upgradeOpts: { ditherOpacity: 0.5 } }));
   return map;
 }
 
@@ -118,25 +103,26 @@ export function createPsoPrewarmRegistry(options = {}) {
   }
 
   /** 将全部原型实例化为极小占位 Mesh 挂载到 scene（frustumCulled=false 强制编译与绘制），返回一键销毁句柄。 */
-  function mountWarmupProxies(scene, THREE, { archetypeIds = null, castShadow = true } = {}) {
-    if (disposed || !scene || !THREE) {
+  function mountWarmupProxies(scene, backendOrThree, { archetypeIds = null, castShadow = true } = {}) {
+    const ctx = resolveRenderingBackend(backendOrThree, backendOrThree);
+    if (disposed || !scene || !ctx.hasBackend) {
       return { mountedCount: 0, group: null, dispose() {} };
     }
     const keys = Array.isArray(archetypeIds) && archetypeIds.length > 0
       ? archetypeIds.filter((k) => factories.has(k))
       : Array.from(factories.keys());
 
-    const group = new THREE.Group();
-    group.name = 'FT_PSO_PrewarmProxies';
+    const group = makeBackendGroup(ctx, 'FT_PSO_PrewarmProxies');
     group.userData = { ...(group.userData || {}), ftEditorHelper: true, ftPsoWarmupGroup: true };
 
     const ownedGeos = [];
     const ownedMats = [];
+    const factoryArg = ctx.rawThree || ctx.driver;
     let mountedCount = 0;
 
     for (let i = 0; i < keys.length; i += 1) {
       const fn = factories.get(keys[i]);
-      const built = fn(THREE);
+      const built = fn(factoryArg);
       if (!built?.mesh) continue;
       built.mesh.name = `FT_PSO_Proxy_${keys[i]}`;
       built.mesh.frustumCulled = false;
@@ -152,17 +138,15 @@ export function createPsoPrewarmRegistry(options = {}) {
     scene.add(group);
     let handleDisposed = false;
     return {
-      mountedCount,
-      archetypeIds: keys,
-      group,
+      mountedCount, archetypeIds: keys, group,
       dispose() {
         if (handleDisposed) return;
         handleDisposed = true;
         scene.remove(group);
         for (let i = 0; i < ownedGeos.length; i += 1) ownedGeos[i]?.dispose?.();
         for (let i = 0; i < ownedMats.length; i += 1) ownedMats[i]?.dispose?.();
-        ownedGeos.length = 0;
-        ownedMats.length = 0;
+        for (let i = 0; i < group.children.length; i += 1) group.children[i]?.dispose?.();
+        ownedGeos.length = 0; ownedMats.length = 0;
       },
     };
   }
@@ -184,10 +168,11 @@ export function createPsoPrewarmRegistry(options = {}) {
 /**
  * 真实 32×32 HDR 离屏微绘制预热（强迫 ANGLE/D3D12/Vulkan 生成主通道 + 阴影通道硬件 PSO，完后立刻释放临时 RT）。
  */
-export function runPsoMicroDrawWarmup({ renderer, scene, camera, THREE = null, size = 32, includeShadowPass = true } = {}) {
+export function runPsoMicroDrawWarmup({ renderer, scene, camera, THREE = null, backendAdapter = null, size = 32, includeShadowPass = true } = {}) {
   if (!renderer || !scene || !camera || typeof renderer.render !== 'function') {
     return { executed: false, reason: 'missing_renderer_or_scene', elapsedMs: 0, usedHdrRt: false };
   }
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
   const nowFn = () => (typeof globalThis.performance?.now === 'function' ? globalThis.performance.now() : Date.now());
   const t0 = nowFn();
   const prevTarget = typeof renderer.getRenderTarget === 'function' ? renderer.getRenderTarget() : null;
@@ -196,22 +181,15 @@ export function runPsoMicroDrawWarmup({ renderer, scene, camera, THREE = null, s
   let microRt = null;
   let usedHdrRt = false;
   try {
-    if (THREE && typeof THREE.WebGLRenderTarget === 'function' && typeof renderer.setRenderTarget === 'function') {
-      const rtOpts = {
-        minFilter: THREE.LinearFilter,
-        magFilter: THREE.LinearFilter,
-        depthBuffer: true,
-        stencilBuffer: false,
-      };
-      if (THREE.HalfFloatType !== undefined) {
-        rtOpts.type = THREE.HalfFloatType;
-        usedHdrRt = true;
+    if (backendCtx.hasBackend && typeof renderer.setRenderTarget === 'function') {
+      microRt = makeBackendRenderTarget(backendCtx, {
+        width: size, height: size, minFilter: 'linear', magFilter: 'linear',
+        depthBuffer: true, stencilBuffer: false, type: 'half_float', depthTexture: true,
+      });
+      if (microRt) {
+        usedHdrRt = hasBackendHalfFloatSupport(backendCtx);
+        renderer.setRenderTarget(microRt);
       }
-      microRt = new THREE.WebGLRenderTarget(size, size, rtOpts);
-      if (typeof THREE.DepthTexture === 'function') {
-        microRt.depthTexture = new THREE.DepthTexture(size, size);
-      }
-      renderer.setRenderTarget(microRt);
     }
     if (includeShadowPass && renderer.shadowMap?.enabled) {
       renderer.shadowMap.needsUpdate = true;
@@ -225,8 +203,8 @@ export function runPsoMicroDrawWarmup({ renderer, scene, camera, THREE = null, s
       renderer.shadowMap.autoUpdate = prevAutoUpdate;
     }
     if (microRt) {
-      microRt.depthTexture?.dispose?.();
-      microRt.dispose?.();
+      if (backendCtx.driver) backendCtx.driver.disposeResource(microRt);
+      else { microRt.depthTexture?.dispose?.(); microRt.dispose?.(); }
       microRt = null;
     }
   }

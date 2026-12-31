@@ -9,6 +9,7 @@ import {
   createComputeKernelRegistry,
   dispatchComputeOrFallback,
 } from '../common/ComputeShaderTools.js';
+import { resolveRenderingBackend, makeBackendInstancedMesh } from '../../backend-adapter/index.js';
 
 export const COMPUTE_BACKENDS = Object.freeze({
   WEBGPU: 'webgpu',
@@ -30,12 +31,14 @@ function isUsableWebGpuDevice(dev) {
  */
 export function createGraphicsComputeAndBatch({
   THREE = null,
+  backendAdapter = null,
   renderBackend = 'webgl2',
   gpuDevice = null,
   hasWebgl2Rtt = false,
   workerDispatcher = null,
   labelPrefix = 'ft_gfx',
 } = {}) {
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
   const hasNativeWebGpu = isUsableWebGpuDevice(gpuDevice);
   const kernelRegistry = createComputeKernelRegistry(hasNativeWebGpu ? gpuDevice : null, {
     backend: hasNativeWebGpu ? 'webgpu' : 'webgl2',
@@ -179,10 +182,9 @@ export function createGraphicsComputeAndBatch({
     const isWebGpuIndirect = renderBackend === 'webgpu' && computeBackend === COMPUTE_BACKENDS.WEBGPU;
 
     let instancedMesh = null;
-    if (!isWebGpuIndirect && THREE && typeof THREE.InstancedMesh === 'function' && geometry && material && enabled) {
-      instancedMesh = new THREE.InstancedMesh(geometry, material, capacity);
-      instancedMesh.count = 0;
-      instancedMesh.instanceMatrix.setUsage?.(THREE.DynamicDrawUsage ?? 35048);
+    if (!isWebGpuIndirect && backendCtx.hasBackend && geometry && material && enabled) {
+      instancedMesh = makeBackendInstancedMesh(backendCtx, geometry, material, capacity, '', { dynamicDraw: true });
+      if (instancedMesh) instancedMesh.count = 0;
     }
 
     const entry = {
