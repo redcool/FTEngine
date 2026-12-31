@@ -159,20 +159,23 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   if (i32(gid.x) >= gx || i32(gid.y) >= gy) { return; }
 
   let uv = (vec2<f32>(f32(gid.x), f32(gid.y)) + vec2<f32>(0.5)) / vec2<f32>(f32(gx), f32(gy));
-  let clipFar = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
+  let clipFar = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.99, 1.0);
   let farH = uFog.invViewProj * clipFar;
   let rayDir = normalize(farH.xyz / max(abs(farH.w), 1e-5) - uFog.camPosAndDist.xyz);
 
   let sunDir = normalize(uFog.sunDirAndAniso.xyz);
   let g = clamp(uFog.sunDirAndAniso.w, -0.85, 0.92);
   let cosT = dot(rayDir, sunDir);
-  let phase = (1.0 - g * g) / max(0.0005, 12.5663706 * pow(1.0 + g * g - 2.0 * g * cosT, 1.5));
-  let sunHorizonVis = smoothstep(-0.04, 0.16, sunDir.y);
+  let phase = min(2.6, (1.0 - g * g) / max(0.0005, 12.5663706 * pow(1.0 + g * g - 2.0 * g * cosT, 1.5)));
+  let sunLum = max(uFog.sunColAndDens.x, max(uFog.sunColAndDens.y, uFog.sunColAndDens.z));
+  let sunActive = sunLum > 1e-4;
+  let sunHorizonVis = select(0.0, smoothstep(-0.06, 0.16, sunDir.y), sunActive);
 
   var accumLight = vec3<f32>(0.0);
   var transmittance : f32 = 1.0;
   let maxDist = max(20.0, uFog.camPosAndDist.w);
-  let hFalloff = max(0.005, uFog.dimsAndHeight.w);
+  let hFalloff = max(0.004, uFog.dimsAndHeight.w);
+  let baseExt = max(0.0, uFog.sunColAndDens.w) * 3.8;
   var prevT : f32 = 0.0;
 
   for (var z : i32 = 0; z < 32; z = z + 1) {
@@ -182,10 +185,14 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
     let dt = max(0.1, curT - prevT);
     let wp = uFog.camPosAndDist.xyz + rayDir * (prevT + dt * 0.5);
     let eddy = 0.78 + 0.44 * sin(wp.x * 0.045 + wp.z * 0.031) * cos(wp.z * 0.038 - wp.y * 0.06);
-    let hDens = uFog.sunColAndDens.w * exp(-max(0.0, wp.y) * hFalloff) * eddy;
+    let hProfile = 0.38 + 0.62 * exp(-max(0.0, wp.y - 6.0) * hFalloff);
+    let hDens = baseExt * hProfile * eddy;
     let sliceT = exp(-hDens * dt);
     let shaftVis = sunHorizonVis * (0.45 + 0.55 * smoothstep(-4.0, 26.0, wp.y + dot(wp.xz, sunDir.xz) * 0.08));
-    let inScatter = (vec3<f32>(0.08, 0.11, 0.16) + uFog.sunColAndDens.xyz * (0.22 + phase * 1.85 * shaftVis)) * (1.0 - sliceT);
+    let ambScale = select(0.07, 0.34 + 0.66 * sunHorizonVis, sunActive);
+    let ambScatter = vec3<f32>(0.24, 0.31, 0.40) * ambScale;
+    let sunScatter = uFog.sunColAndDens.xyz * (0.28 * sunHorizonVis + phase * 1.45 * shaftVis);
+    let inScatter = (ambScatter + sunScatter) * (1.0 - sliceT);
     accumLight += transmittance * inScatter;
     transmittance *= sliceT;
     textureStore(froxelOut, vec3<i32>(i32(gid.x), i32(gid.y), z), vec4<f32>(accumLight, transmittance));
@@ -306,7 +313,7 @@ export function createWebGpuAtmosphericSkyLutSystem({
         uFrox[16] = camPos3[0]; uFrox[17] = camPos3[1]; uFrox[18] = camPos3[2]; uFrox[19] = curMaxFogDist;
         uFrox[20] = cycle.sunDir[0]; uFrox[21] = cycle.sunDir[1]; uFrox[22] = cycle.sunDir[2]; uFrox[23] = curMieG;
         uFrox[24] = cycle.sunColor[0]; uFrox[25] = cycle.sunColor[1]; uFrox[26] = cycle.sunColor[2]; uFrox[27] = curDens;
-        uFrox[28] = fx; uFrox[29] = fy; uFrox[30] = fz; uFrox[31] = 0.035;
+        uFrox[28] = fx; uFrox[29] = fy; uFrox[30] = fz; uFrox[31] = 0.014;
         device.queue.writeBuffer(froxelUni, 0, uFrox);
         const fp = encoder.beginComputePass();
         fp.setPipeline(froxelPipe); fp.setBindGroup(0, froxelBg);

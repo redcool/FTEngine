@@ -245,22 +245,23 @@
         </div>
       </div>
 
-      <!-- 2. 光源区 -->
+      <!-- 2. 光源区（Unity/UE 统一平等光源工具条：平行光 / 点光 / 聚光平等管理） -->
       <div class="sec">
-        <div class="sec-title"><span>💡 光源区（BoxLight Lisyarus 衰减 + 聚光/双聚光实时阴影）</span><span class="sub" id="st-lights">0 盏</span></div>
+        <div class="sec-title"><span>💡 光源 (Lights · 平行光 / 点光 / 聚光平等管理)</span><span class="sub" id="st-lights">1 盏 (1平行)</span></div>
         <div class="btns" style="margin-top:0;">
-          <button id="btn-lights">动态光源: 关</button>
+          <button id="btn-add-dir" title="向场景添加一盏普通平行光 DirectionalLight（与点光/聚光平等进大纲与 Inspector）">+ 平行光</button>
+          <button id="btn-add-point">+ 点光</button>
+          <button id="btn-add-spot">+ 聚光</button>
           <button id="btn-light-gizmo" class="active">光源Gizmo: 开</button>
-          <button id="btn-preset-local-shadows" title="一键布置可拖 Gizmo 的高对比聚光灯(1层) + 双聚光点光源(2层)实时阴影演示">✨ 聚光+双聚光阴影预设</button>
+          <button id="btn-clear-lights" title="清空场景全部光源（含平行光/点光/聚光），立即进入诚实无光暗夜态">清空全部光源</button>
         </div>
         <div class="btns">
-          <button id="btn-add-point">+ 随机点光</button>
-          <button id="btn-add-spot">+ 随机聚光</button>
+          <button id="btn-lights">局部光启用: 关</button>
+          <button id="btn-preset-local-shadows" title="一键布置可拖 Gizmo 的高对比聚光灯(1层) + 双聚光点光源(2层)实时阴影演示">✨ 聚光+双聚光阴影预设</button>
           <button id="btn-spot-shadow" class="active">聚光阴影: 开</button>
           <button id="btn-point-dual-shadow" class="active">双聚光点光影: 开</button>
-          <button id="btn-clear-lights">清空光源</button>
         </div>
-        <div class="sec-hint">点选视口光源 Gizmo（含 MainSun 平行光）后，在右侧 Inspector 调节衰减 / 锥角 / 强度 / 色温。</div>
+        <div class="sec-hint">所有光源（平行光 / 点光 / 聚光）平等进大纲与视口 Gizmo，选中后统一在右侧 Inspector 调参。</div>
       </div>
 
       <!-- 3. GI 全局光区 -->
@@ -314,13 +315,6 @@
             <option value="high">3 · High（主机级高画质）</option>
             <option value="ultra">4 · Ultra（旗舰满血全开）</option>
           </select>
-        </div>
-        <div class="ctrl-row">
-          <button id="btn-main-sun" class="active" style="padding:3px 7px;">☀ 主平行光: 开</button>
-          <label for="rng-sun-el">高度=<span id="lbl-sun-el">26</span>°</label>
-          <input id="rng-sun-el" type="range" min="-6" max="80" step="1" value="26" style="max-width:74px;" />
-          <label for="rng-sun-az">方位=<span id="lbl-sun-az">35</span>°</label>
-          <input id="rng-sun-az" type="range" min="-180" max="180" step="2" value="35" style="max-width:74px;" />
         </div>
         <div class="ctrl-row">
           <label for="sel-sky-mode">天空分层</label>
@@ -490,6 +484,7 @@
     import { populateV0920CanonicalMenu, bindTopBarOverlapGuard } from './v0920-helper/V0920TopBarAndMenus.js';
     import { createV0920StatisticsPanel, syncSteadyThermalStatusBar } from './v0920-helper/V0920StatisticsPanel.js';
     import { getSceneDefaultSunGizmoPosition, buildV0920GizmoLightList, dispatchV0920GizmoLightPick } from './v0920-helper/V0920LightGizmoBridge.js';
+    import { FT_LIGHT_TYPES, createV0920UnifiedLightsStore, directionFromSunAngles, sunAnglesFromDirection } from './v0920-helper/V0920UnifiedLightsStore.js';
 
     const bootTracker = createV0920BootTracker({ windowObj: window });
     injectFtEditorTheme(document);
@@ -923,12 +918,10 @@
     let skyLutDetailStrength = Math.max(0, Math.min(1, Number(params.get('lutDetailStr') ?? 0.45)));
     let atmoOn = curSkyMode !== 'off' || curFogMode !== 'off', froxelFogOn = curFogMode === 'froxel_3d';
     let boxDecalsOn = false, softParticlesOn = false, hizSsrOn = false, simpleBloomOn = false, simpleDofOn = false, simpleDofDebugOn = false;
-    let curSunElevDeg = 21.1, curSunAzDeg = 35.4;
     let lastAtmoSunColor = [1.0, 0.88, 0.70];
     let skinAnimOn = params.get('skin') !== '0';
     let lightsOn = params.get('lights') === '1';
     let showLightGizmos = true;
-    let activeLights = [];
     let waterOn = params.get('water') === '1';
     let autoOrbit = params.get('orbit') !== '0';
     let curErrPx = Number(params.get('tau') || 1.0);
@@ -936,27 +929,32 @@
     let activeSkinnedMeshIdx = -1;
     let activeExplicitInsts = [];
     let skinAnimTime = 0, lastSkinFrameTick = -1;
-    const mainLightState = {
-      id: 'main_directional_light',
-      label: 'DirectionalLight (Main Sun)',
-      exists: true,
-      enabled: true,
-      position: getSceneDefaultSunGizmoPosition(curSceneKey),
-      elevationDeg: 21.1,
-      azimuthDeg: 35.4,
-      direction: [0.76, 0.36, 0.54],
-      color: [1.0, 0.86, 0.68],
-      temperatureK: 5400,
-      intensity: 3.5,
-      castShadow: true,
-      shadowSoftness: curPcssSoft,
-    };
-    const isMainLightActive = () => Boolean(mainLightState.exists && mainLightState.enabled);
-    const getEffectiveMainLight = () => ({
-      ...mainLightState,
-      enabled: isMainLightActive(),
-      intensity: isMainLightActive() ? mainLightState.intensity : 0,
+    function getSceneDefaultSunDir(sceneKey) {
+      if (sceneKey === 'ue5_canyon_original') return [0.76, 0.36, 0.54];
+      if (sceneKey === 'jackie_showcase') return [0.64, 0.52, 0.56];
+      return [0.56, 0.68, 0.42];
+    }
+    const lightStore = createV0920UnifiedLightsStore({
+      getDefaultSunDir: getSceneDefaultSunDir,
+      getDefaultSunPosition: getSceneDefaultSunGizmoPosition,
+      getDefaultSunStyle: (sceneKey) => ({
+        intensity: sceneKey === 'ue5_canyon_original' ? 3.5 : 3.1,
+        color: sceneKey === 'ue5_canyon_original' ? [1.0, 0.86, 0.68] : [1.0, 0.94, 0.84],
+        temperatureK: 5400,
+        shadowSoftness: curPcssSoft,
+      }),
     });
+    lightStore.resetForScene(curSceneKey);
+    let activeLights = lightStore.getLocalLights();
+    const syncLocalLightsView = () => { activeLights = lightStore.getLocalLights(); return activeLights; };
+    const getEffectiveMainLight = () => lightStore.resolveActiveSunLight();
+    const isMainLightActive = () => Boolean(lightStore.resolveActiveSunLight().enabled);
+    const getCurrentSunAngles = () => {
+      const sun = lightStore.getPrimaryDirectionalLight();
+      return sun
+        ? { elevationDeg: sun.elevationDeg, azimuthDeg: sun.azimuthDeg }
+        : sunAnglesFromDirection(getSceneDefaultSunDir(curSceneKey));
+    };
     let sceneAudioSources = [
       { id: 'audio_canyon_wind', label: 'Canyon_Wind_Ambience', clipName: 'canyon_wind_loop.ftaud', position: [-6, 11, -72], volume: 0.78, minDistance: 4.0, maxDistance: 65.0, loop: true, muted: false, spatial: true, previewCount: 0 },
       { id: 'audio_shrine_brazier', label: 'Shrine_Brazier_Fire', clipName: 'sfx_bonfire_loop.ftaud', position: [8, 3.2, -56], volume: 0.85, minDistance: 2.5, maxDistance: 36.0, loop: true, muted: false, spatial: true, previewCount: 0 },
@@ -1003,28 +1001,6 @@
     }
     let activeInstanceNames = [];
     let activeInstanceAssetIds = [];
-    function getSceneDefaultSunDir(sceneKey) {
-      if (sceneKey === 'ue5_canyon_original') return [0.76, 0.36, 0.54];
-      if (sceneKey === 'jackie_showcase') return [0.64, 0.52, 0.56];
-      return [0.56, 0.68, 0.42];
-    }
-    function directionFromSunAngles(elevDeg, azDeg) {
-      const el = (Number(elevDeg) || 0) * (Math.PI / 180), az = (Number(azDeg) || 0) * (Math.PI / 180), ce = Math.cos(el);
-      return [ce * Math.cos(az), Math.sin(el), ce * Math.sin(az)];
-    }
-    function syncSunAnglesFromDir(dir3) {
-      const len = Math.hypot(dir3[0], dir3[1], dir3[2]) || 1;
-      const nx = dir3[0] / len, ny = dir3[1] / len, nz = dir3[2] / len;
-      curSunElevDeg = Number((Math.asin(Math.max(-1, Math.min(1, ny))) * (180 / Math.PI)).toFixed(2));
-      curSunAzDeg = Number((Math.atan2(nz, nx) * (180 / Math.PI)).toFixed(2));
-      mainLightState.direction = [nx, ny, nz];
-      mainLightState.elevationDeg = curSunElevDeg;
-      mainLightState.azimuthDeg = curSunAzDeg;
-      if ($('rng-sun-el')) $('rng-sun-el').value = String(Math.round(curSunElevDeg));
-      if ($('lbl-sun-el')) $('lbl-sun-el').textContent = String(Math.round(curSunElevDeg));
-      if ($('rng-sun-az')) $('rng-sun-az').value = String(Math.round(curSunAzDeg));
-      if ($('lbl-sun-az')) $('lbl-sun-az').textContent = String(Math.round(curSunAzDeg));
-    }
     function getInstanceDisplayName(instanceId, fallbackMeshId = -1) {
       const named = activeInstanceNames[instanceId];
       if (named) return named;
@@ -1133,7 +1109,8 @@
           flyCam?.setPose?.({ position: snap.cameraState.position, yaw: snap.cameraState.yaw, pitch: snap.cameraState.pitch });
         }
         if (Array.isArray(snap.lights)) {
-          activeLights = snap.lights.map((l) => ({ ...l, color: [...(l.color || [1, 1, 1])], direction: l.direction ? [...l.direction] : undefined }));
+          lightStore.replaceLocalLights(snap.lights);
+          syncLocalLightsView();
           lightsOn = Boolean(snap.lightsOn);
           if (typeof pushLightsToGpu === 'function') pushLightsToGpu();
         }
@@ -1165,6 +1142,7 @@
         } else if (p.kind === 'light' && activeLights[p.id]) {
           const L = activeLights[p.id];
           L.x = p.position[0]; L.y = p.position[1]; L.z = p.position[2];
+          L.position = [L.x, L.y, L.z];
           if (p.direction) L.direction = [...p.direction];
           if (Number.isFinite(p.radius)) L.radius = p.radius;
           if (typeof pushLightsToGpu === 'function') pushLightsToGpu();
@@ -1176,7 +1154,8 @@
         else if (p.kind === 'light' && typeof selectLightByIndex === 'function') selectLightByIndex(p.id, false);
       },
       onRemoteLights: (lights) => {
-        activeLights = Array.isArray(lights) ? lights.map((l) => ({ ...l })) : [];
+        lightStore.replaceLocalLights(Array.isArray(lights) ? lights : []);
+        syncLocalLightsView();
         lightsOn = activeLights.length > 0;
         if (typeof pushLightsToGpu === 'function') pushLightsToGpu(false);
       },
@@ -1188,7 +1167,8 @@
       onApplyFullSnapshot: (snap) => {
         if (!snap) return;
         if (Array.isArray(snap.lights)) {
-          activeLights = snap.lights.map((l) => ({ ...l }));
+          lightStore.replaceLocalLights(snap.lights);
+          syncLocalLightsView();
           lightsOn = Boolean(snap.lightsOn);
           if (typeof pushLightsToGpu === 'function') pushLightsToGpu(false);
         }
@@ -1336,7 +1316,7 @@
         setShadowHalfRes: (v) => { ssShadowHalfUserTouched = true; ssShadowHalf = Boolean(v); vmRenderer?.setScreenSpaceShadowHalfRes(ssShadowHalf); if (typeof syncSsShadowUi === 'function') syncSsShadowUi(); },
         onConfigParamChanged: (domain, pathKey, val) => {
           if (domain === 'atmosphere-post' && pathKey === 'atmosphere.sunElevationDeg') {
-            curSunElevDeg = Number(val); $('rng-sun-el').value = String(Math.round(curSunElevDeg)); $('lbl-sun-el').textContent = String(Math.round(curSunElevDeg));
+            applyMainDirectionalLight({ elevationDeg: Number(val) });
             if (!atmoOn) setPostEffectEnabledState('atmosphere_sky', true);
           } else if (domain === 'lighting-gi' && pathKey === 'colorMipmap.gain') {
             $('rng-cm-gain').value = String(val); $('lbl-cm-gain').textContent = Number(val).toFixed(2);
@@ -1348,8 +1328,12 @@
       },
       listQuickTargets: () => {
         const list = [];
-        if (mainLightState.exists) list.push({ kind: 'directional_light', id: mainLightState.id, label: `☀ ${mainLightState.label}` });
-        else list.push({ kind: 'directional_light_missing', id: 'no_main_light', label: '⚪ 场景无主方向光 (点击可新建)' });
+        const dirLights = lightStore.listByType(FT_LIGHT_TYPES.DIRECTIONAL);
+        if (dirLights.length > 0) {
+          for (const d of dirLights) list.push({ kind: 'directional_light', id: d.id, label: `☀ ${d.label}` });
+        } else {
+          list.push({ kind: 'directional_light_missing', id: 'no_main_light', label: '⚪ 场景无平行光 (点击可添加)' });
+        }
         list.push({ kind: 'postprocess', id: 'postprocess_volume', label: '🎬 PostProcessVolume（后效与环境总表）' });
         for (const pid of ORDERED_POST_EFFECT_IDS) {
           list.push({ kind: 'postprocess', id: pid, label: POST_PROCESS_EFFECT_SPECS[pid].label });
@@ -1366,13 +1350,13 @@
         }
         for (let i = 0; i < activeLights.length; i += 1) {
           const L = activeLights[i];
-          list.push({ kind: 'light', id: i, label: `💡 ${L.type === 'spot' ? 'SpotLight' : 'PointLight'}_${String(i + 1).padStart(2, '0')}` });
+          list.push({ kind: 'light', id: i, lightId: L.id, label: `💡 ${L.label || `${L.type === 'spot' ? 'SpotLight' : 'PointLight'}_${String(i + 1).padStart(2, '0')}`}` });
         }
         return list;
       },
       onSelectQuickTarget: (t) => {
         if (t.kind === 'postprocess') inspectPostEffect(t.id);
-        else if (t.kind === 'directional_light') selectDirectionalLight();
+        else if (t.kind === 'directional_light') selectDirectionalLight(t.id);
         else if (t.kind === 'directional_light_missing') { inspectorPanel.setSelection(t); inspectorPanel.open(); }
         else if (t.kind === 'camera') selectCameraById(t.id);
         else if (t.kind === 'audio') selectAudioSourceById(t.id);
@@ -1403,10 +1387,12 @@
         const rot = patch.rotationDeg || sel.rotationDeg || [0, 0, 0];
         const sc = patch.scale || sel.scale || [1, 1, 1];
         if (sel.kind === 'directional_light') {
-          mainLightState.position = [...pos];
+          const dirPatch = { position: [...pos] };
           if (patch.rotationDeg) {
-            applyMainDirectionalLight({ elevationDeg: Math.max(-10, Math.min(85, -rot[0])), azimuthDeg: rot[1] });
+            dirPatch.elevationDeg = Math.max(-10, Math.min(85, -rot[0]));
+            dirPatch.azimuthDeg = rot[1];
           }
+          updateDirectionalLightById(sel.id, dirPatch);
         } else if (sel.kind === 'camera') {
           if (sel.id === 'scene_camera') {
             flyCam?.setPose?.({ position: pos, yaw: rot[1] * (Math.PI / 180), pitch: rot[0] * (Math.PI / 180) });
@@ -1423,17 +1409,17 @@
           if (g) { g.position = [...pos]; syncSceneGiVolumesToRenderer(); }
         } else if (sel.kind === 'light') {
           const L = activeLights[sel.id];
-          if (L) { L.x = pos[0]; L.y = pos[1]; L.z = pos[2]; if (L.type === 'spot') L.direction = eulerDegToDirection(rot); pushLightsToGpu(true); }
+          if (L) { L.x = pos[0]; L.y = pos[1]; L.z = pos[2]; L.position = [L.x, L.y, L.z]; if (L.type === 'spot') L.direction = eulerDegToDirection(rot); pushLightsToGpu(true); }
         } else if (sel.kind === 'mesh') {
           vmRenderer?.updateAnyInstanceTransform?.(sel.id, { position: pos, rotation: rot.map((d) => d * (Math.PI / 180)), scale: sc });
         }
         gizmoOverlay?.setSelection?.({ ...sel, position: [...pos], rotationDeg: [...rot], scale: [...sc] });
       },
-      onDirectionalLightChange: (_id, patch) => {
-        applyMainDirectionalLight(patch);
+      onDirectionalLightChange: (id, patch) => {
+        const updated = updateDirectionalLightById(id, patch);
         const curSel = gizmoOverlay?.getSelection?.();
-        if (curSel?.kind === 'directional_light') {
-          gizmoOverlay.setSelection({ ...curSel, ...mainLightState, rotationDeg: [-mainLightState.elevationDeg, mainLightState.azimuthDeg, 0] });
+        if (curSel?.kind === 'directional_light' && updated && curSel.id === updated.id) {
+          gizmoOverlay.setSelection({ ...curSel, ...updated, rotationDeg: [-updated.elevationDeg, updated.azimuthDeg, 0] });
         }
         outlinerPanel?.refresh?.();
       },
@@ -1479,7 +1465,7 @@
       },
       onFocusEntity: (entity) => focusEntityNode(entity, 0.26),
       onDeleteEntity: (entity) => deleteSceneEntity(entity),
-      onCreateDirectionalLight: () => createMainDirectionalLight(),
+      onCreateDirectionalLight: () => addDirectionalLightInScene(),
     });
     let editorContextMenu = null;
     outlinerPanel = createFtSceneOutlinerPanel({
@@ -1504,14 +1490,21 @@
           const slot = dynSpawnedSlots[k];
           objects.push({ id: slot, label: getInstanceDisplayName(slot), category: 'DynamicSpawn', materialName: '动态池' });
         }
-        const lights = activeLights.map((L, idx) => ({
-          id: idx, type: L.type || 'point', enabled: L.enabled !== false, castShadow: Boolean(L.castShadow),
-          label: `${L.type === 'spot' ? 'SpotLight' : 'PointLight'}_${String(idx + 1).padStart(2, '0')}`,
+        const allDirs = lightStore.listByType(FT_LIGHT_TYPES.DIRECTIONAL);
+        const primaryDir = allDirs[0] || null;
+        const extraDirs = allDirs.slice(1).map((d) => ({
+          id: d.id, lightId: d.id, type: 'directional', enabled: d.enabled !== false,
+          castShadow: d.castShadow !== false, label: d.label, position: [...d.position],
+        }));
+        const localLightItems = activeLights.map((L, idx) => ({
+          id: idx, lightId: L.id, type: L.type || 'point', enabled: L.enabled !== false, castShadow: Boolean(L.castShadow),
+          label: L.label || `${L.type === 'spot' ? 'SpotLight' : 'PointLight'}_${String(idx + 1).padStart(2, '0')}`,
           position: [L.x, L.y, L.z],
         }));
+        const lights = [...extraDirs, ...localLightItems];
         return {
           postEffects,
-          directionalLight: mainLightState.exists ? { ...mainLightState } : null,
+          directionalLight: primaryDir ? { ...primaryDir } : null,
           lightsEnabled: lightsOn,
           audioSources: sceneAudioSources.map((a) => ({ ...a, position: [...a.position] })),
           giVolumes: sceneGiVolumes.map((g) => ({ ...g, position: [...g.position], boundsSize: [...g.boundsSize] })),
@@ -1526,13 +1519,18 @@
       onSelectNode: (node) => {
         if (!node) return;
         if (node.kind === 'postprocess') { inspectPostEffect(node.id); return; }
-        if (node.kind === 'directional_light') selectDirectionalLight();
+        if (node.kind === 'directional_light') selectDirectionalLight(node.id);
         else if (node.kind === 'directional_light_missing') { gizmoOverlay?.setSelection?.(null); inspectorPanel.setSelection(node); }
         else if (node.kind === 'camera') selectCameraById(node.id);
         else if (node.kind === 'audio') selectAudioSourceById(node.id);
         else if (node.kind === 'gi_volume') selectGiVolumeById(node.id);
-        else if (node.kind === 'light') selectLightByIndex(Number(node.id), true);
-        else if (node.kind === 'mesh') selectInstanceById(Number(node.id), null, true);
+        else if (node.kind === 'light') {
+          if (node.type === 'directional' || lightStore.getById(node.id)?.type === FT_LIGHT_TYPES.DIRECTIONAL) {
+            selectDirectionalLight(node.id);
+          } else {
+            selectLightByIndex(Number(node.id), true);
+          }
+        } else if (node.kind === 'mesh') selectInstanceById(Number(node.id), null, true);
         if (!inspectorPanel.isOpen) inspectorPanel.open();
         syncRightColumnDock();
         syncTopQuickBar();
@@ -1546,8 +1544,12 @@
         if (inspectorPanel.isOpen) inspectorPanel.refresh();
       },
       onToggleNodeEnabled: (kind, id, nextOn) => {
-        if (kind === 'directional_light') applyMainDirectionalLight({ enabled: nextOn });
-        else if (kind === 'audio') {
+        if (kind === 'directional_light') updateDirectionalLightById(id, { enabled: nextOn });
+        else if (kind === 'light') {
+          const byId = lightStore.getById(id);
+          if (byId?.type === FT_LIGHT_TYPES.DIRECTIONAL) updateDirectionalLightById(byId.id, { enabled: nextOn });
+          else if (activeLights[Number(id)]) { activeLights[Number(id)].enabled = nextOn; pushLightsToGpu(true); }
+        } else if (kind === 'audio') {
           const a = sceneAudioSources.find((x) => x.id === id);
           if (a) { a.muted = !nextOn; if (inspectorPanel.getSelection()?.id === id) inspectorPanel.setSelection({ ...inspectorPanel.getSelection(), muted: a.muted }); }
         } else if (kind === 'gi_volume') {
@@ -1555,9 +1557,9 @@
           if (g) { g.enabled = nextOn; syncSceneGiVolumesToRenderer(); if (inspectorPanel.getSelection()?.id === id) inspectorPanel.setSelection({ ...inspectorPanel.getSelection(), enabled: g.enabled }); }
         }
       },
-      onAddLight: (type) => (type === 'directional_light' ? createMainDirectionalLight() : addRandomDynamicLight(type)),
+      onAddLight: (type) => (type === 'directional_light' ? addDirectionalLightInScene() : addRandomDynamicLight(type)),
       onAddEntity: (type) => {
-        if (type === 'directional_light') createMainDirectionalLight();
+        if (type === 'directional_light') addDirectionalLightInScene();
         else if (type === 'point' || type === 'spot') addRandomDynamicLight(type);
         else if (type === 'audio') addSceneAudioSource();
         else if (type === 'gi_volume') addSceneGiVolume();
@@ -1591,11 +1593,11 @@
     const atmoShScratch = new Float32Array(36);
     function syncMainLightToRenderer() {
       if (!vmRenderer) return;
-      const effSun = getEffectiveMainLight();
+      const effSun = lightStore.resolveActiveSunLight();
       vmRenderer.setSunLight(effSun);
-      vmRenderer.setCsmEnabled(Boolean(effSun.enabled && mainLightState.castShadow !== false));
-      if (Number.isFinite(Number(mainLightState.shadowSoftness))) {
-        curPcssSoft = Number(mainLightState.shadowSoftness);
+      vmRenderer.setCsmEnabled(Boolean(effSun.enabled && effSun.castShadow !== false));
+      if (effSun.enabled && Number.isFinite(Number(effSun.shadowSoftness))) {
+        curPcssSoft = Number(effSun.shadowSoftness);
         vmRenderer.setPcssSoftness(curPcssSoft);
         if ($('rng-pcss')) $('rng-pcss').value = String(curPcssSoft);
         if ($('lbl-pcss')) $('lbl-pcss').textContent = curPcssSoft.toFixed(1);
@@ -1611,50 +1613,110 @@
         vmRenderer.setShCoeffs9(env.sh9);
       }
       vmRenderer.setEnvironmentColors({ skyZenith: env.skyZenith, skyHorizon: env.horizon, fogColor: env.horizon, groundBounce: env.groundBounce });
-      vmRenderer.setFogDensity(curFogMode === 'off' ? (curSceneKey === 'ue5_canyon_original' ? 0.0011 : 0.00045) : 0.0);
+      // Decision #164: 雾效关闭时强制零距离雾，禁止在 curFogMode === 'off' 时反转开启 VM 线性雾！
+      vmRenderer.setFogDensity(0.0);
+    }
+    function updateDirectionalLightById(lightId, patch = {}) {
+      let target = lightId ? lightStore.getById(lightId) : null;
+      if (!target || target.type !== FT_LIGHT_TYPES.DIRECTIONAL) target = lightStore.getPrimaryDirectionalLight();
+      if (!target) {
+        if (patch?.exists === true) return addDirectionalLightInScene(patch);
+        return lightStore.resolveActiveSunLight();
+      }
+      if (patch?.exists === false) {
+        deleteDirectionalLightById(target.id);
+        return lightStore.resolveActiveSunLight();
+      }
+      const updated = lightStore.updateLight(target.id, patch) || target;
+      syncMainLightToRenderer();
+      if (typeof syncLightsHudCount === 'function') syncLightsHudCount();
+      syncSfcHudButtons();
+      return { ...updated, exists: true };
     }
     function applyMainDirectionalLight(patch = {}) {
-      if (!patch || typeof patch !== 'object') return { ...mainLightState, direction: [...mainLightState.direction], color: [...mainLightState.color] };
-      if (patch.exists !== undefined) mainLightState.exists = Boolean(patch.exists);
-      if (patch.enabled !== undefined) mainLightState.enabled = Boolean(patch.enabled);
-      if (patch.castShadow !== undefined) mainLightState.castShadow = Boolean(patch.castShadow);
-      if (patch.shadowSoftness !== undefined && Number.isFinite(Number(patch.shadowSoftness))) mainLightState.shadowSoftness = Number(patch.shadowSoftness);
-      if (patch.temperatureK !== undefined && Number.isFinite(Number(patch.temperatureK))) mainLightState.temperatureK = Number(patch.temperatureK);
-      if (patch.intensity !== undefined && Number.isFinite(Number(patch.intensity))) mainLightState.intensity = Math.max(0, Number(patch.intensity));
-      if (Array.isArray(patch.color) && patch.color.length >= 3) mainLightState.color = patch.color.slice(0, 3).map((v) => Math.max(0, Number(v) || 0));
-      if (Array.isArray(patch.position) && patch.position.length >= 3) mainLightState.position = patch.position.slice(0, 3).map((v) => Number(v) || 0);
-      if (Array.isArray(patch.direction) && patch.direction.length >= 3) {
-        syncSunAnglesFromDir(patch.direction);
-      } else if (patch.elevationDeg !== undefined || patch.azimuthDeg !== undefined) {
-        const el = patch.elevationDeg !== undefined ? Number(patch.elevationDeg) : curSunElevDeg;
-        const az = patch.azimuthDeg !== undefined ? Number(patch.azimuthDeg) : curSunAzDeg;
-        syncSunAnglesFromDir(directionFromSunAngles(el, az));
+      const target = lightStore.getPrimaryDirectionalLight();
+      if (!patch || typeof patch !== 'object') {
+        return target ? { ...target, exists: true } : lightStore.resolveActiveSunLight();
       }
-      syncMainLightToRenderer();
-      syncSfcHudButtons();
-      return { ...mainLightState, direction: [...mainLightState.direction], color: [...mainLightState.color] };
+      if (!target) {
+        if (patch.exists === false) return lightStore.resolveActiveSunLight();
+        return addDirectionalLightInScene(patch);
+      }
+      return updateDirectionalLightById(target.id, patch);
     }
-    function deleteMainDirectionalLight() {
-      mainLightState.exists = false;
-      mainLightState.enabled = false;
+    function deleteDirectionalLightById(lightId = null) {
+      const target = (lightId && lightStore.getById(lightId)?.type === FT_LIGHT_TYPES.DIRECTIONAL)
+        ? lightStore.getById(lightId)
+        : lightStore.getPrimaryDirectionalLight();
+      if (target) lightStore.removeLight(target.id);
       syncMainLightToRenderer();
+      if (typeof syncLightsHudCount === 'function') syncLightsHudCount();
       syncSfcHudButtons();
-      if (gizmoOverlay?.getSelection?.()?.kind === 'directional_light') gizmoOverlay.setSelection(null);
-      if (inspectorPanel?.getSelection?.()?.kind === 'directional_light') {
-        inspectorPanel.setSelection({ kind: 'directional_light_missing', id: 'no_main_light', label: '场景无主方向光' });
+      const nextSun = lightStore.resolveActiveSunLight();
+      const curGizmo = gizmoOverlay?.getSelection?.();
+      if (curGizmo?.kind === 'directional_light' && (!target || curGizmo.id === target.id)) gizmoOverlay.setSelection(null);
+      const curInsp = inspectorPanel?.getSelection?.();
+      if (curInsp?.kind === 'directional_light' && (!target || curInsp.id === target.id)) {
+        if (nextSun.exists) selectDirectionalLight(nextSun.id);
+        else inspectorPanel.setSelection({ kind: 'directional_light_missing', id: 'no_main_light', label: '场景无平行光' });
       }
       outlinerPanel?.refresh?.();
-      updatePickBanner('🌑 已移除场景主方向光（平行光强度归零 sunIntensity=0，右键或点 +主光 可重新放置）', false);
-      return getEffectiveMainLight();
+      updatePickBanner(nextSun.exists
+        ? `☀ 已删除平行光 ${target?.label || ''}，自动切换由 ${nextSun.label} 驱动天空与 CSM`
+        : '🌑 场景已无平行光（sunIntensity=0 诚实暗夜 · 点 +平行光 可随时重新添加）', false);
+      return nextSun;
+    }
+    function deleteMainDirectionalLight() { return deleteDirectionalLightById(null); }
+    function addDirectionalLightInScene(patch = {}) {
+      const existingDirs = lightStore.listByType(FT_LIGHT_TYPES.DIRECTIONAL);
+      const basePos = getSceneDefaultSunGizmoPosition(curSceneKey);
+      const offsetPos = Array.isArray(patch.position) ? patch.position : [basePos[0] + existingDirs.length * 6, basePos[1] + existingDirs.length * 1.5, basePos[2]];
+      const created = lightStore.addLight({
+        type: FT_LIGHT_TYPES.DIRECTIONAL,
+        enabled: true,
+        position: offsetPos,
+        ...patch,
+      });
+      syncMainLightToRenderer();
+      if (typeof syncLightsHudCount === 'function') syncLightsHudCount();
+      syncSfcHudButtons();
+      selectDirectionalLight(created.id);
+      if (!inspectorPanel.isOpen) { inspectorPanel.open(); syncRightColumnDock(); syncTopQuickBar(); }
+      outlinerPanel?.refresh?.();
+      return { ...created, exists: true };
     }
     function createMainDirectionalLight(patch = {}) {
-      mainLightState.exists = true;
-      mainLightState.enabled = true;
-      if (mainLightState.intensity <= 0) mainLightState.intensity = curSceneKey === 'ue5_canyon_original' ? 3.5 : 3.1;
-      applyMainDirectionalLight(patch);
-      selectDirectionalLight();
+      const existing = lightStore.getPrimaryDirectionalLight();
+      if (existing) {
+        const res = updateDirectionalLightById(existing.id, {
+          enabled: true,
+          intensity: existing.intensity > 0 ? existing.intensity : (curSceneKey === 'ue5_canyon_original' ? 3.5 : 3.1),
+          ...patch,
+        });
+        selectDirectionalLight(existing.id);
+        outlinerPanel?.refresh?.();
+        return lightStore.resolveActiveSunLight();
+      }
+      addDirectionalLightInScene(patch);
+      return lightStore.resolveActiveSunLight();
+    }
+    function clearAllSceneLights() {
+      const prevCounts = lightStore.getCounts();
+      lightStore.clearAllLights();
+      syncLocalLightsView();
+      lightsOn = false;
+      syncMainLightToRenderer();
+      pushLightsToGpu(true);
+      syncSfcHudButtons();
+      const curSel = gizmoOverlay?.getSelection?.();
+      if (curSel?.kind === 'light' || curSel?.kind === 'directional_light') {
+        gizmoOverlay.setSelection(null);
+        inspectorPanel.setSelection({ kind: 'directional_light_missing', id: 'no_main_light', label: '场景无光源 (暗夜)' });
+        outlinerPanel?.setSelection?.(null);
+      }
       outlinerPanel?.refresh?.();
-      return getEffectiveMainLight();
+      updatePickBanner(`🌑 已清空全部 ${prevCounts.total} 盏光源（平行光/点光/聚光均归零 · 诚实暗夜态）`, false);
+      return prevCounts.total;
     }
     function setSkyModeInV0920(mode) {
       curSkyMode = ['off', 'sky1', 'sky_lut'].includes(mode) ? mode : 'off';
@@ -1863,7 +1925,7 @@
         else if (sel?.kind === 'camera') { const p = getDefaultGameCameraPose(curSceneKey); cameraStack.updateCamera(sel.id, p); previewDirty = true; }
       },
       createObject: () => { spawnDynamicHeroAtFront(); },
-      createDirectionalLight: () => { createMainDirectionalLight(); },
+      createDirectionalLight: () => { addDirectionalLightInScene(); },
       createPointLight: () => { addRandomDynamicLight('point'); },
       createSpotLight: () => { addRandomDynamicLight('spot'); },
       toggleOutliner: () => { outlinerPanel.toggle(); syncRightColumnDock(); syncTopQuickBar(); },
@@ -1948,6 +2010,7 @@
             const L = activeLights[id];
             if (!L) return;
             L.x = snap.position[0]; L.y = snap.position[1]; L.z = snap.position[2];
+            L.position = [L.x, L.y, L.z];
             if (L.type === 'spot') L.direction = eulerDegToDirection(snap.rotationDeg);
             pushLightsToGpu(true);
             viewportSession.syncTransform({ kind: 'light', id, position: [L.x, L.y, L.z], direction: L.direction, radius: L.radius });
@@ -1965,7 +2028,7 @@
           }
         },
         selectTarget: (kind, id) => {
-          if (kind === 'directional_light') selectDirectionalLight();
+          if (kind === 'directional_light') selectDirectionalLight(id);
           else if (kind === 'light') selectLightByIndex(id, true);
           else if (kind === 'camera') selectCameraById(id);
           else if (kind === 'audio') selectAudioSourceById(id);
@@ -1997,7 +2060,8 @@
         },
         purgeInstance: (slot) => vmRenderer?.despawnInstance?.(slot),
         applyLights: (lights) => {
-          activeLights = lights;
+          lightStore.replaceLocalLights(Array.isArray(lights) ? lights : []);
+          syncLocalLightsView();
           lightsOn = activeLights.length > 0;
           pushLightsToGpu(true);
         },
@@ -2077,11 +2141,6 @@
     const cpuPassEwma = {};
 
     function syncSfcHudButtons() {
-      if ($('btn-main-sun')) {
-        const sunActive = isMainLightActive();
-        $('btn-main-sun').classList.toggle('active', sunActive);
-        $('btn-main-sun').textContent = !mainLightState.exists ? '☀ 主平行光: 无(已删)' : `☀ 主平行光: ${mainLightState.enabled ? '开' : '关(零主光)'}`;
-      }
       if ($('sel-sky-mode')) $('sel-sky-mode').value = curSkyMode;
       if ($('sel-fog-mode')) $('sel-fog-mode').value = curFogMode;
       if ($('btn-skylut-detail')) {
@@ -2423,16 +2482,6 @@
       syncSfcHudButtons();
       resetFpsWindow();
     });
-    $('btn-main-sun').addEventListener('click', () => {
-      if (!mainLightState.exists) createMainDirectionalLight();
-      else applyMainDirectionalLight({ enabled: !mainLightState.enabled });
-    });
-    $('rng-sun-el').addEventListener('input', () => {
-      applyMainDirectionalLight({ elevationDeg: Number($('rng-sun-el').value) });
-    });
-    $('rng-sun-az').addEventListener('input', () => {
-      applyMainDirectionalLight({ azimuthDeg: Number($('rng-sun-az').value) });
-    });
     $('sel-sky-mode').addEventListener('change', (e) => setSkyModeInV0920(e.target.value));
     $('btn-skylut-detail')?.addEventListener('click', () => {
       const next = !skyLutDetailOn;
@@ -2607,9 +2656,9 @@
         };
       });
       activeExplicitInsts = remappedInsts;
-      const defaultSunDir = getSceneDefaultSunDir(curSceneKey);
-      mainLightState.position = getSceneDefaultSunGizmoPosition(curSceneKey);
-      syncSunAnglesFromDir(defaultSunDir);
+      lightStore.resetForScene(curSceneKey);
+      syncLocalLightsView();
+      const initSun = lightStore.resolveActiveSunLight();
       const gPose = getDefaultGameCameraPose(curSceneKey);
       cameraStack.updateCamera('main_game_camera', {
         position: gPose.position,
@@ -2651,10 +2700,10 @@
         csmShadowMapSize: isJackieScene ? 2048 : 1024,
         maxSkinBones: 128,
         maxSkinFrames: Math.max(128, (jackieAnimClip?.frameCount || 60) + 4),
-        sunDirection: defaultSunDir,
-        sunIntensity: isOriginalCanyon ? 3.5 : 3.1,
-        sunColor: isOriginalCanyon ? [1.0, 0.86, 0.68] : [1.0, 0.94, 0.84],
-        fogDensity: isOriginalCanyon ? 0.0011 : 0.00045,
+        sunDirection: initSun.direction,
+        sunIntensity: initSun.intensity,
+        sunColor: initSun.color,
+        fogDensity: 0.0,
         impostorDist: impDistByScene,
         targetSourceTris: SCALE_MAP[curScaleKey] ?? 0,
         tsrMode: curTsr,
@@ -2676,15 +2725,14 @@
       giSwitcher = createWebGpuDynamicGiSwitcher({ device: vmRenderer.device, initialMode: curGiMode, configRegistry });
       giSwitcher.setColorMipmapGain(Number($('rng-cm-gain')?.value ?? 0.22));
       syncV0920CmAbBtn();
-      mainLightState.intensity = isOriginalCanyon ? 3.5 : 3.1;
-      mainLightState.color = isOriginalCanyon ? [1.0, 0.86, 0.68] : [1.0, 0.94, 0.84];
       await bootTracker.yieldNextFrame('subsys_gi');
 
       simpleBloomPass = createWebGpuSimpleBloomPass({ device: vmRenderer.device, configRegistry, enabled: simpleBloomOn });
       simpleDofPass = createWebGpuSimpleDofPass({ device: vmRenderer.device, configRegistry, enabled: simpleDofOn });
       await bootTracker.yieldNextFrame('subsys_post');
 
-      atmoSystem = createWebGpuAtmosphericSkyLutSystem({ device: vmRenderer.device, configRegistry, sunElevationDeg: curSunElevDeg, sunAzimuthDeg: curSunAzDeg, enableFroxelFog: froxelFogOn });
+      const initAngles = getCurrentSunAngles();
+      atmoSystem = createWebGpuAtmosphericSkyLutSystem({ device: vmRenderer.device, configRegistry, sunElevationDeg: initAngles.elevationDeg, sunAzimuthDeg: initAngles.azimuthDeg, enableFroxelFog: froxelFogOn });
       atmoCompositePass = createWebGpuAtmosphereCompositePass({ device: vmRenderer.device, configRegistry, enabled: atmoOn, skyMode: curSkyMode, fogMode: curFogMode, skyLutDetailEnabled: skyLutDetailOn, skyLutDetailStrength });
       syncMainLightToRenderer();
       await bootTracker.yieldNextFrame('subsys_atmo');
@@ -2722,7 +2770,10 @@
         flyCam.setFromOrbit([0, 8, -32], 42, 0.12, 0.16);
       }
       flyCam.setAutoOrbit(autoOrbit);
-      if (lightsOn && activeLights.length === 0) activeLights = buildSceneDynamicLights(curSceneKey, 0);
+      if (lightsOn && activeLights.length === 0) {
+        lightStore.replaceLocalLights(buildSceneDynamicLights(curSceneKey, 0));
+        syncLocalLightsView();
+      }
       vmRenderer.setDynamicLights(lightsOn ? activeLights : []);
       if (typeof syncLightsHudCount === 'function') syncLightsHudCount();
       if (typeof clearSelection === 'function') clearSelection();
@@ -2885,10 +2936,15 @@
     }
 
     function syncLightsHudCount() {
-      const shCnt = lightsOn ? activeLights.filter((l) => l?.castShadow).length : 0;
-      $('st-lights').textContent = `${lightsOn ? activeLights.length : 0} 盏${shCnt > 0 ? ` · ${shCnt}投影` : ''}`;
+      const c = lightStore.getCounts();
+      const activeLocalCount = lightsOn ? c.local : 0;
+      const activeTotal = c.directional + activeLocalCount;
+      const shCnt = (c.enabledDirectional > 0 ? c.enabledDirectional : 0) + (lightsOn ? activeLights.filter((l) => l?.enabled !== false && l?.castShadow).length : 0);
+      $('st-lights').textContent = activeTotal === 0
+        ? '0 盏 (暗夜)'
+        : `${activeTotal} 盏 (${c.directional}平行 · ${activeLocalCount}局部${shCnt > 0 ? ` · ${shCnt}投影` : ''})`;
       $('btn-lights').classList.toggle('active', lightsOn);
-      $('btn-lights').textContent = `动态光源: ${lightsOn ? '开' : '关'}`;
+      $('btn-lights').textContent = `局部光启用: ${lightsOn ? '开' : '关'}`;
       $('btn-light-gizmo').classList.toggle('active', showLightGizmos);
       $('btn-light-gizmo').textContent = `光源Gizmo: ${showLightGizmos ? '开' : '关'}`;
       $('btn-spot-shadow').classList.toggle('active', spotShadowEnabled);
@@ -2902,7 +2958,10 @@
       if (broadcast) viewportSession.syncLights(lightsOn ? activeLights : []);
     }
     const syncLightsUi = () => {
-      if (lightsOn && activeLights.length === 0) activeLights = buildSceneDynamicLights(curSceneKey, 0);
+      if (lightsOn && activeLights.length === 0) {
+        lightStore.replaceLocalLights(buildSceneDynamicLights(curSceneKey, 0));
+        syncLocalLightsView();
+      }
       pushLightsToGpu();
     };
     const syncWaterUi = () => {
@@ -2929,7 +2988,7 @@
     const DEG_TO_RAD = Math.PI / 180;
 
     const getV0920GizmoLights = () => buildV0920GizmoLightList({
-      mainLightState, activeLights, lightsOn, showLightGizmos, sceneKey: curSceneKey,
+      sceneLights: lightStore.listAllLights(), lightsOn, showLightGizmos, sceneKey: curSceneKey,
     });
     gizmoOverlay = createWebGpuGizmo2dOverlay({
       overlayElement: $('gizmo-overlay'),
@@ -2941,8 +3000,7 @@
       onModeChange: () => gizmoToolbar?.syncFromOverlay(),
       onSpaceChange: () => gizmoToolbar?.syncFromOverlay(),
       onSelectLight: (idx) => dispatchV0920GizmoLightPick(getV0920GizmoLights(), idx, {
-        onSelectDirectionalLight: () => selectDirectionalLight(),
-        onSelectLocalLight: (localIdx) => selectLightByIndex(localIdx),
+        onSelectSceneLight: (lightId) => selectSceneLightById(lightId),
         onOpenInspector: () => { if (!inspectorPanel.isOpen) inspectorPanel.open(); syncRightColumnDock(); syncTopQuickBar(); },
       }),
       onPickMesh: (u, v) => runPickAtNormalizedUv(u, v),
@@ -2955,10 +3013,13 @@
       onTransformChange: (sel, next) => {
         if (!sel) return;
         if (sel.kind === 'directional_light') {
-          mainLightState.position = [...next.position];
-          applyMainDirectionalLight({ elevationDeg: Math.max(-10, Math.min(85, -next.rotationDeg[0])), azimuthDeg: next.rotationDeg[1] });
-          updatePickBanner(`☀ ${sel.label} 高度=${mainLightState.elevationDeg.toFixed(1)}° 方位=${mainLightState.azimuthDeg.toFixed(1)}°`);
-          inspectorPanel?.setSelection?.({ ...sel, ...mainLightState, position: [...next.position], rotationDeg: [-mainLightState.elevationDeg, mainLightState.azimuthDeg, 0] });
+          const updated = updateDirectionalLightById(sel.id, {
+            position: [...next.position],
+            elevationDeg: Math.max(-10, Math.min(85, -next.rotationDeg[0])),
+            azimuthDeg: next.rotationDeg[1],
+          });
+          updatePickBanner(`☀ ${sel.label} 高度=${updated.elevationDeg.toFixed(1)}° 方位=${updated.azimuthDeg.toFixed(1)}°`);
+          inspectorPanel?.setSelection?.({ ...sel, ...updated, position: [...next.position], rotationDeg: [-updated.elevationDeg, updated.azimuthDeg, 0] });
         } else if (sel.kind === 'audio') {
           const a = sceneAudioSources.find((x) => x.id === sel.id);
           if (!a) return;
@@ -2976,6 +3037,7 @@
           const L = activeLights[sel.id];
           if (!L) return;
           L.x = next.position[0]; L.y = next.position[1]; L.z = next.position[2];
+          L.position = [L.x, L.y, L.z];
           if (L.type === 'spot') {
             L.direction = eulerDegToDirection(next.rotationDeg);
           }
@@ -3110,22 +3172,33 @@
       if (broadcast) viewportSession.syncSelection(null);
     }
 
-    function selectDirectionalLight() {
-      if (!mainLightState.exists) return false;
+    function selectDirectionalLight(lightId = null) {
+      const d = (lightId && lightStore.getById(lightId)?.type === FT_LIGHT_TYPES.DIRECTIONAL)
+        ? lightStore.getById(lightId)
+        : lightStore.getPrimaryDirectionalLight();
+      if (!d) return false;
       cameraPreviewPanel.setSelectedCamera(null);
       const selObj = {
-        ...mainLightState,
+        ...d,
         kind: 'directional_light',
-        position: [...(mainLightState.position || [0, 26, -70])],
-        rotationDeg: [-mainLightState.elevationDeg, mainLightState.azimuthDeg, 0],
+        position: [...(d.position || getSceneDefaultSunGizmoPosition(curSceneKey))],
+        rotationDeg: [-d.elevationDeg, d.azimuthDeg, 0],
         scale: [1, 1, 1],
         canScale: false,
       };
       gizmoOverlay.setSelection(selObj);
       inspectorPanel.setSelection(selObj);
-      outlinerPanel?.setSelection?.({ kind: 'directional_light', id: mainLightState.id });
-      updatePickBanner(`☀ 已选中 ${mainLightState.label}（旋转实时联动 Sky1/SkyLUT 与 CSM 阴影 · 禁用或删除即诚实零平行光）`);
+      outlinerPanel?.setSelection?.({ kind: 'directional_light', id: d.id });
+      updatePickBanner(`☀ 已选中 ${d.label}（普通平行光 · 首盏启用平行光自动驱动 Sky1/SkyLUT 与 CSM，删光即诚实暗夜）`);
       return true;
+    }
+
+    function selectSceneLightById(lightId, broadcast = true) {
+      const found = lightStore.getById(lightId);
+      if (!found) return false;
+      if (found.type === FT_LIGHT_TYPES.DIRECTIONAL) return selectDirectionalLight(found.id);
+      const idx = activeLights.findIndex((l) => String(l.id) === String(found.id));
+      return idx >= 0 ? selectLightByIndex(idx, broadcast) : false;
     }
 
     function selectCameraById(camId = 'main_game_camera') {
@@ -3258,7 +3331,7 @@
       const sel = entity || gizmoOverlay.getSelection() || inspectorPanel.getSelection();
       if (!sel) return false;
       if (sel.kind === 'directional_light') {
-        deleteMainDirectionalLight();
+        deleteDirectionalLightById(sel.id);
         return true;
       }
       if (sel.kind === 'audio') {
@@ -3286,7 +3359,7 @@
 
     function focusEntityNode(node, durationSec = 0.26) {
       if (!node) return false;
-      if (node.kind === 'directional_light') { selectDirectionalLight(); return focusSelectedTarget(durationSec); }
+      if (node.kind === 'directional_light') { selectDirectionalLight(node.id); return focusSelectedTarget(durationSec); }
       if (node.kind === 'camera') {
         if (node.id === 'scene_camera') {
           const st = flyCam.getState();
@@ -3299,7 +3372,14 @@
       }
       if (node.kind === 'audio') { selectAudioSourceById(node.id); return focusSelectedTarget(durationSec); }
       if (node.kind === 'gi_volume') { selectGiVolumeById(node.id); return focusSelectedTarget(durationSec); }
-      if (node.kind === 'light') { selectLightByIndex(Number(node.id), true); return focusSelectedTarget(durationSec); }
+      if (node.kind === 'light') {
+        if (node.type === 'directional' || lightStore.getById(node.id)?.type === FT_LIGHT_TYPES.DIRECTIONAL) {
+          selectDirectionalLight(node.id);
+        } else {
+          selectLightByIndex(Number(node.id), true);
+        }
+        return focusSelectedTarget(durationSec);
+      }
       if (node.kind === 'mesh') { selectInstanceById(Number(node.id), null, true); return focusSelectedTarget(durationSec); }
       return false;
     }
@@ -3309,11 +3389,13 @@
       if (!L) return false;
       cameraPreviewPanel.setSelectedCamera(null);
       const rotDeg = L.type === 'spot' ? directionToEulerDeg(L.direction || [0, -1, 0]) : [0, 0, 0];
-      const lightName = `${L.type === 'spot' ? 'SpotLight' : 'PointLight'}_${String(idx + 1).padStart(2, '0')}`;
+      const lightName = L.label || `${L.type === 'spot' ? 'SpotLight' : 'PointLight'}_${String(idx + 1).padStart(2, '0')}`;
       const selObj = {
-        kind: 'light', id: idx,
+        kind: 'light', id: idx, lightId: L.id,
         label: lightName,
         lightType: L.type || 'point',
+        enabled: L.enabled !== false,
+        color: Array.isArray(L.color) ? L.color.slice(0, 3) : [1, 0.85, 0.6],
         intensity: Number(L.intensity) || 8.5,
         falloff: Number.isFinite(Number(L.falloff)) ? Number(L.falloff) : 4.0,
         outerAngleDeg: Number(L.outerAngleDeg) || 60,
@@ -3516,14 +3598,10 @@
       pushLightsToGpu(true);
     });
 
+    $('btn-add-dir').addEventListener('click', () => addDirectionalLightInScene());
     $('btn-add-point').addEventListener('click', () => addRandomDynamicLight('point'));
     $('btn-add-spot').addEventListener('click', () => addRandomDynamicLight('spot'));
-    $('btn-clear-lights').addEventListener('click', () => {
-      if (activeLights.length === 0) return;
-      const beforeLights = activeLights.map((item) => ({ ...item, color: [...(item.color || [1, 1, 1])], direction: item.direction ? [...item.direction] : undefined }));
-      const beforeSelIdx = gizmoOverlay.getSelection()?.kind === 'light' ? Number(gizmoOverlay.getSelection().id) : -1;
-      sceneEditorController.executeLightsChange(`清空全部 ${beforeLights.length} 盏光源`, beforeLights, [], beforeSelIdx, -1);
-    });
+    $('btn-clear-lights').addEventListener('click', () => clearAllSceneLights());
 
     const spawnDynamicHeroAtFront = () => {
       if (!vmRenderer) return -1;
@@ -3583,8 +3661,10 @@
         }
       },
       onToggleEnabled: (ent) => {
-        if (ent.kind === 'directional_light') applyMainDirectionalLight({ enabled: !mainLightState.enabled });
-        else if (ent.kind === 'light' && activeLights[ent.id]) { activeLights[ent.id].enabled = activeLights[ent.id].enabled === false; pushLightsToGpu(true); }
+        if (ent.kind === 'directional_light') {
+          const cur = lightStore.getById(ent.id) || lightStore.getPrimaryDirectionalLight();
+          if (cur) updateDirectionalLightById(cur.id, { enabled: cur.enabled === false });
+        } else if (ent.kind === 'light' && activeLights[ent.id]) { activeLights[ent.id].enabled = activeLights[ent.id].enabled === false; pushLightsToGpu(true); }
         else if (ent.kind === 'gi_volume') {
           const g = sceneGiVolumes.find((x) => x.id === ent.id);
           if (g) { g.enabled = !g.enabled; syncSceneGiVolumesToRenderer(); }
@@ -3592,8 +3672,10 @@
         outlinerPanel?.refresh?.(); inspectorPanel?.refresh?.();
       },
       onToggleShadow: (ent) => {
-        if (ent.kind === 'directional_light') applyMainDirectionalLight({ castShadow: mainLightState.castShadow === false });
-        else if (ent.kind === 'light' && activeLights[ent.id]) { activeLights[ent.id].castShadow = !activeLights[ent.id].castShadow; pushLightsToGpu(true); }
+        if (ent.kind === 'directional_light') {
+          const cur = lightStore.getById(ent.id) || lightStore.getPrimaryDirectionalLight();
+          if (cur) updateDirectionalLightById(cur.id, { castShadow: cur.castShadow === false });
+        } else if (ent.kind === 'light' && activeLights[ent.id]) { activeLights[ent.id].castShadow = !activeLights[ent.id].castShadow; pushLightsToGpu(true); }
         inspectorPanel?.refresh?.();
       },
       onPreviewAudio: (ent) => {
@@ -3620,7 +3702,7 @@
         outlinerPanel?.refresh?.();
       },
       onDelete: (ent) => { if (!lockedEntityKeys.has(entityLockKey(ent))) deleteSceneEntity(ent); },
-      onCreateDirectionalLight: () => createMainDirectionalLight(),
+      onCreateDirectionalLight: () => addDirectionalLightInScene(),
       onCreatePointLight: () => addRandomDynamicLight('point'),
       onCreateSpotLight: () => addRandomDynamicLight('spot'),
       onCreateAudioSource: () => addSceneAudioSource(),
@@ -3686,7 +3768,7 @@
           for (let i = 0; i < gLights.length; i += 1) {
             const L = gLights[i];
             if (projDist([L.x, L.y, L.z]) <= 24) {
-              if (L.type === 'directional') selectDirectionalLight();
+              if (L.type === 'directional') selectDirectionalLight(L.lightId || L.id);
               else if (L.localLightIndex >= 0) selectLightByIndex(L.localLightIndex, true);
               const sel = gizmoOverlay.getSelection();
               return { title: `${L.type === 'directional' ? '☀' : '💡'} ${sel?.label || L.name}`, items: buildStandardEntityMenuItems(sel, buildV0920MenuActions()) };
@@ -4119,7 +4201,55 @@
       selectDirectionalLight,
       deleteMainDirectionalLight,
       createMainDirectionalLight,
-      getMainDirectionalLight: () => ({ ...mainLightState, enabled: isMainLightActive(), effectiveIntensity: getEffectiveMainLight().intensity, direction: [...mainLightState.direction], color: [...mainLightState.color], rendererSun: vmRenderer?.getSunLight?.() || null }),
+      getMainDirectionalLight: () => {
+        const eff = lightStore.resolveActiveSunLight();
+        const primary = lightStore.getPrimaryDirectionalLight();
+        const base = primary || eff;
+        return {
+          ...base,
+          exists: Boolean(primary),
+          enabled: eff.enabled,
+          effectiveIntensity: eff.intensity,
+          direction: [...(base.direction || [0, -1, 0])],
+          color: [...(base.color || [0, 0, 0])],
+          rendererSun: vmRenderer?.getSunLight?.() || null,
+        };
+      },
+      getSceneLights: () => lightStore.listAllLights(),
+      getSceneLightCounts: () => lightStore.getCounts(),
+      getPrimaryDirectionalLight: () => lightStore.getPrimaryDirectionalLight(),
+      addDirectionalLight: (patch = {}) => addDirectionalLightInScene(patch),
+      addSceneLight: (spec = {}) => {
+        if (spec?.type === FT_LIGHT_TYPES.DIRECTIONAL || spec?.type === 'directional_light') return addDirectionalLightInScene(spec);
+        lightsOn = true; showLightGizmos = true;
+        const added = lightStore.addLight(spec);
+        syncLocalLightsView();
+        pushLightsToGpu(true);
+        outlinerPanel?.refresh?.();
+        return added;
+      },
+      updateSceneLight: (lightId, patch = {}) => {
+        const cur = lightStore.getById(lightId);
+        if (!cur) return null;
+        if (cur.type === FT_LIGHT_TYPES.DIRECTIONAL) return updateDirectionalLightById(lightId, patch);
+        const upd = lightStore.updateLight(lightId, patch);
+        syncLocalLightsView();
+        pushLightsToGpu(true);
+        outlinerPanel?.refresh?.();
+        return upd;
+      },
+      deleteSceneLight: (lightId) => {
+        const cur = lightStore.getById(lightId);
+        if (!cur) return false;
+        if (cur.type === FT_LIGHT_TYPES.DIRECTIONAL) { deleteDirectionalLightById(lightId); return true; }
+        const ok = lightStore.removeLight(lightId);
+        syncLocalLightsView();
+        pushLightsToGpu(true);
+        outlinerPanel?.refresh?.();
+        return ok;
+      },
+      clearAllSceneLights,
+      selectSceneLight: selectSceneLightById,
       getAudioSources: () => sceneAudioSources.map((a) => ({ ...a, position: [...a.position] })),
       selectAudioSource: selectAudioSourceById,
       addAudioSource: addSceneAudioSource,
@@ -4190,7 +4320,7 @@
       getAdditionalShadowStats: () => vmRenderer?.getStats?.()?.additionalShadowStats || null,
       addRandomPointLight: () => addRandomDynamicLight('point'),
       addRandomSpotLight: () => addRandomDynamicLight('spot'),
-      clearLights: () => { activeLights = []; if (gizmoOverlay.getSelection()?.kind === 'light') clearSelection(); pushLightsToGpu(); },
+      clearLights: () => clearAllSceneLights(),
       selectLight: selectLightByIndex,
       selectInstance: selectInstanceById,
       setGizmoMode: (m) => gizmoOverlay.setMode(m),

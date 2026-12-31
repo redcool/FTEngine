@@ -104,63 +104,57 @@ export function evaluatePowerSky1Cpu(rayDir3, mainLight, params = {}, timeSec = 
   const kRayleigh = 0.0025 * Math.pow(Math.max(0, cfg.atmosphereThickness), 2.5);
   const kKrESun = kRayleigh * K_SUN_BRIGHT, kKr4PI = kRayleigh * 4.0 * 3.14159265;
   const camPos = [0, K_INNER_R + K_CAM_H, 0];
-  let cIn = [0, 0, 0], cOut = [0, 0, 0], sunTrans = [0.85, 0.80, 0.72];
-
-  if (eyeRay[1] >= 0) {
-    const far = Math.sqrt(K_OUTER_R2 + eyeRay[1] * eyeRay[1] - 1.0) - eyeRay[1];
-    const startDepth = Math.exp(K_SCALE_OVER_DEPTH * -K_CAM_H);
-    const startOffset = startDepth * chapmanScaleSky1Cpu(eyeRay[1] * camPos[1]);
-    const sampleLen = far * 0.5, scaledLen = sampleLen * K_SCALE;
-    let sp = [eyeRay[0] * sampleLen * 0.5, camPos[1] + eyeRay[1] * sampleLen * 0.5, eyeRay[2] * sampleLen * 0.5];
-    const front = [0, 0, 0];
-    for (let s = 0; s < 2; s += 1) {
-      const h = Math.hypot(sp[0], sp[1], sp[2]) || 1;
-      const depth = Math.exp(K_SCALE_OVER_DEPTH * (K_INNER_R - h));
-      const lAng = (ml.direction[0] * sp[0] + ml.direction[1] * sp[1] + ml.direction[2] * sp[2]) / h;
-      const cAng = (eyeRay[0] * sp[0] + eyeRay[1] * sp[1] + eyeRay[2] * sp[2]) / h;
-      const scatter = clamp(startOffset + depth * (chapmanScaleSky1Cpu(lAng) - chapmanScaleSky1Cpu(cAng)), 0, K_MAX_SCATTER);
-      sunTrans = [0, 1, 2].map((i) => Math.exp(-scatter * (invWl[i] * kKr4PI + K_KM_4PI)));
-      for (let i = 0; i < 3; i += 1) front[i] += sunTrans[i] * depth * scaledLen;
-      sp = [sp[0] + eyeRay[0] * sampleLen, sp[1] + eyeRay[1] * sampleLen, sp[2] + eyeRay[2] * sampleLen];
-    }
-    cIn = [0, 1, 2].map((i) => front[i] * invWl[i] * kKrESun);
-    cOut = [0, 1, 2].map((i) => front[i] * K_KM_ESUN);
-  } else {
-    const far = -K_CAM_H / Math.min(-0.001, eyeRay[1]);
-    const pos = [eyeRay[0] * far, camPos[1] + eyeRay[1] * far, eyeRay[2] * far];
-    const pLen = Math.hypot(pos[0], pos[1], pos[2]) || 1;
-    const depth0 = Math.exp(-K_CAM_H / K_SCALE_DEPTH);
-    const camScale = chapmanScaleSky1Cpu((-eyeRay[0] * pos[0] - eyeRay[1] * pos[1] - eyeRay[2] * pos[2]) / pLen);
-    const lightScale = chapmanScaleSky1Cpu((ml.direction[0] * pos[0] + ml.direction[1] * pos[1] + ml.direction[2] * pos[2]) / pLen);
-    const sampleLen = far * 0.5, scaledLen = sampleLen * K_SCALE;
-    let sp = [eyeRay[0] * sampleLen * 0.5, camPos[1] + eyeRay[1] * sampleLen * 0.5, eyeRay[2] * sampleLen * 0.5];
-    const front = [0, 0, 0];
-    let att = [0, 0, 0];
-    for (let s = 0; s < 2; s += 1) {
-      const h = Math.hypot(sp[0], sp[1], sp[2]) || 1;
-      const depth = Math.exp(K_SCALE_OVER_DEPTH * (K_INNER_R - h));
-      const scatter = clamp(depth * (lightScale + camScale) - depth0 * camScale, 0, K_MAX_SCATTER);
-      att = [0, 1, 2].map((i) => Math.exp(-scatter * (invWl[i] * kKr4PI + K_KM_4PI)));
-      for (let i = 0; i < 3; i += 1) front[i] += att[i] * depth * scaledLen;
-      sp = [sp[0] + eyeRay[0] * sampleLen, sp[1] + eyeRay[1] * sampleLen, sp[2] + eyeRay[2] * sampleLen];
-    }
-    cIn = [0, 1, 2].map((i) => front[i] * (invWl[i] * kKrESun + K_KM_ESUN));
-    cOut = [0, 1, 2].map((i) => clamp(att[i], 0, 1));
+  // 统一沿上半球地平线钳位方向积分，彻底消灭 ray.y < 0 处 far=-0.0001/ray.y 与 exp(160*(1-h)) 爆炸引发的 360° 地平线纯白激光线
+  const ryPos = Math.max(0, eyeRay[1]);
+  const il = Math.hypot(eyeRay[0], ryPos, eyeRay[2]) || 1;
+  const intRay = [eyeRay[0] / il, ryPos / il, eyeRay[2] / il];
+  const far = Math.sqrt(K_OUTER_R2 + intRay[1] * intRay[1] - 1.0) - intRay[1];
+  const startDepth = Math.exp(K_SCALE_OVER_DEPTH * -K_CAM_H);
+  const startOffset = startDepth * chapmanScaleSky1Cpu(intRay[1] * camPos[1]);
+  const sampleLen = far * 0.5, scaledLen = sampleLen * K_SCALE;
+  let sp = [intRay[0] * sampleLen * 0.5, camPos[1] + intRay[1] * sampleLen * 0.5, intRay[2] * sampleLen * 0.5];
+  const front = [0, 0, 0];
+  let sunTrans = [0.85, 0.80, 0.72];
+  for (let s = 0; s < 2; s += 1) {
+    const h = Math.max(K_INNER_R, Math.hypot(sp[0], sp[1], sp[2]));
+    const depth = clamp(Math.exp(K_SCALE_OVER_DEPTH * (K_INNER_R - h)), 0, 1);
+    const lAng = (ml.direction[0] * sp[0] + ml.direction[1] * sp[1] + ml.direction[2] * sp[2]) / h;
+    const cAng = (intRay[0] * sp[0] + intRay[1] * sp[1] + intRay[2] * sp[2]) / h;
+    const scatter = clamp(startOffset + depth * (chapmanScaleSky1Cpu(lAng) - chapmanScaleSky1Cpu(cAng)), 0, K_MAX_SCATTER);
+    sunTrans = [0, 1, 2].map((i) => Math.exp(-scatter * (invWl[i] * kKr4PI + K_KM_4PI)));
+    for (let i = 0; i < 3; i += 1) front[i] += sunTrans[i] * depth * scaledLen;
+    sp = [sp[0] + intRay[0] * sampleLen, sp[1] + intRay[1] * sampleLen, sp[2] + intRay[2] * sampleLen];
   }
+  const cIn = [0, 1, 2].map((i) => front[i] * invWl[i] * kKrESun);
+  const cOut = [0, 1, 2].map((i) => clamp(sunTrans[i], 0, 1));
 
   const lightScaleMul = clamp(ml.intensity / 3.1, 0.08, 2.2);
   const expEff = cfg.exposure * lightScaleMul;
-  const rPhase = getRayleighPhaseSky1Cpu(ml.direction, [-eyeRay[0], -eyeRay[1], -eyeRay[2]]);
-  const groundCol = [0, 1, 2].map((i) => expEff * (cIn[i] + cfg.groundColor[i] * cOut[i]));
-  const skyCol = [0, 1, 2].map((i) => expEff * cIn[i] * rPhase);
+  const rPhase = getRayleighPhaseSky1Cpu(ml.direction, [-intRay[0], -intRay[1], -intRay[2]]);
+  const horzBand = 1.0 - smoothstep(0.0, 0.08, Math.abs(eyeRay[1]));
+  const skyCol = [0, 1, 2].map((i) => {
+    const raw = Math.max(0, expEff * cIn[i] * rPhase);
+    return raw / (1.0 + raw * (0.28 * horzBand));
+  });
+  const dayVis = smoothstep(-0.12, 0.20, ml.direction[1]);
+  const groundFade = smoothstep(-0.18, 0.0, eyeRay[1]);
+  const groundCol = [0, 1, 2].map((i) => {
+    const gBase = expEff * (cfg.groundColor[i] * (0.14 + 0.42 * dayVis) * (0.45 + 0.55 * cOut[i]) + skyCol[i] * 0.24);
+    const lo = gBase * 0.65;
+    const hi = skyCol[i] * 0.78 + gBase * 0.22;
+    return lo + (hi - lo) * groundFade;
+  });
   const lcLen = clamp(Math.hypot(ml.color[0], ml.color[1], ml.color[2]), 0.25, 2.0);
-  const sunCol = [0, 1, 2].map((i) => 0.42 * clamp(sunTrans[i], 0, 1) * (ml.color[i] / lcLen) * lightScaleMul);
+  const sunCol = [0, 1, 2].map((i) => 0.42 * cOut[i] * (ml.color[i] / lcLen) * lightScaleMul);
 
-  const yBlend = clamp(eyeRay[1] / SKY_GROUND_THRESHOLD, 0, 1);
+  const yBlend = smoothstep(-0.03, 0.05, eyeRay[1]);
   const col = [0, 1, 2].map((i) => groundCol[i] + (skyCol[i] - groundCol[i]) * yBlend);
   if (eyeRay[1] > 0) {
-    const sAtt = calcSky1SunAttenCpu(ml.direction, eyeRay, cfg.sunSizeRange);
-    const mAtt = calcSky1SunAttenCpu(ml.direction, [-eyeRay[0], -eyeRay[1], -eyeRay[2]], cfg.moonSizeRange) * 0.048;
+    const aboveHorz = smoothstep(0.0, 0.022, eyeRay[1]);
+    const sunVis = smoothstep(-0.025, 0.025, ml.direction[1]) * aboveHorz;
+    const moonVis = smoothstep(0.025, 0.12, -ml.direction[1]) * aboveHorz;
+    const sAtt = calcSky1SunAttenCpu(ml.direction, eyeRay, cfg.sunSizeRange) * sunVis;
+    const mAtt = calcSky1SunAttenCpu(ml.direction, [-eyeRay[0], -eyeRay[1], -eyeRay[2]], cfg.moonSizeRange) * 0.048 * moonVis;
     for (let i = 0; i < 3; i += 1) col[i] += sunCol[i] * sAtt + mAtt * [0.75, 0.85, 1.0][i];
     if (cfg.cloudEnabled) {
       const litMax = [0, 1, 2].map((i) => cfg.cloudMaxColor[i] * (0.35 + 0.65 * clamp(ml.color[i], 0.2, 1.4)));
@@ -253,50 +247,40 @@ fn ftEvalPowerSky1(
   let kKrESun = kRayleigh * 20.0; let kKr4PI = kRayleigh * 12.5663706;
   let kKmESun = 0.02; let kKm4PI = 0.01256637;
   let camPos = vec3<f32>(0.0, 1.0001, 0.0);
-  var cIn = vec3<f32>(0.0); var cOut = vec3<f32>(0.0); var sunTrans = vec3<f32>(0.85, 0.80, 0.72);
-  if (ray.y >= 0.0) {
-    let far = sqrt(1.050625 + ray.y * ray.y - 1.0) - ray.y;
-    let startOffset = exp(-0.016) * sky1ChapmanScale(ray.y * camPos.y);
-    let sLen = far * 0.5; let scLen = sLen * 40.0;
-    var sp = camPos + ray * (sLen * 0.5); var front = vec3<f32>(0.0);
-    for (var s : i32 = 0; s < 2; s = s + 1) {
-      let h = max(1e-4, length(sp));
-      let depth = exp(160.0 * (1.0 - h));
-      let sc = clamp(startOffset + depth * (sky1ChapmanScale(dot(lightDir, sp) / h) - sky1ChapmanScale(dot(ray, sp) / h)), 0.0, 50.0);
-      sunTrans = exp(-sc * (invWl * kKr4PI + vec3<f32>(kKm4PI)));
-      front += sunTrans * depth * scLen;
-      sp += ray * sLen;
-    }
-    cIn = front * invWl * kKrESun; cOut = front * kKmESun;
-  } else {
-    let far = -0.0001 / min(-0.001, ray.y);
-    let pos = camPos + ray * far; let pLen = max(1e-4, length(pos));
-    let camSc = sky1ChapmanScale(dot(-ray, pos) / pLen);
-    let lSc = sky1ChapmanScale(dot(lightDir, pos) / pLen);
-    let sLen = far * 0.5; let scLen = sLen * 40.0;
-    var sp = camPos + ray * (sLen * 0.5); var front = vec3<f32>(0.0); var att = vec3<f32>(0.0);
-    for (var s : i32 = 0; s < 2; s = s + 1) {
-      let h = max(1e-4, length(sp));
-      let depth = exp(160.0 * (1.0 - h));
-      let sc = clamp(depth * (lSc + camSc) - exp(-0.0004) * camSc, 0.0, 50.0);
-      att = exp(-sc * (invWl * kKr4PI + vec3<f32>(kKm4PI)));
-      front += att * depth * scLen;
-      sp += ray * sLen;
-    }
-    cIn = front * (invWl * kKrESun + vec3<f32>(kKmESun)); cOut = clamp(att, vec3<f32>(0.0), vec3<f32>(1.0));
+  let intRay = normalize(vec3<f32>(ray.x, max(ray.y, 0.0), ray.z));
+  let far = sqrt(1.050625 + intRay.y * intRay.y - 1.0) - intRay.y;
+  let startOffset = exp(-0.016) * sky1ChapmanScale(intRay.y * camPos.y);
+  let sLen = far * 0.5; let scLen = sLen * 40.0;
+  var sp = camPos + intRay * (sLen * 0.5); var front = vec3<f32>(0.0); var sunTrans = vec3<f32>(0.85, 0.80, 0.72);
+  for (var s : i32 = 0; s < 2; s = s + 1) {
+    let h = max(1.0, length(sp));
+    let depth = clamp(exp(160.0 * (1.0 - h)), 0.0, 1.0);
+    let sc = clamp(startOffset + depth * (sky1ChapmanScale(dot(lightDir, sp) / h) - sky1ChapmanScale(dot(intRay, sp) / h)), 0.0, 50.0);
+    sunTrans = exp(-sc * (invWl * kKr4PI + vec3<f32>(kKm4PI)));
+    front += sunTrans * depth * scLen;
+    sp += intRay * sLen;
   }
+  let cIn = front * invWl * kKrESun;
+  let cOut = clamp(sunTrans, vec3<f32>(0.0), vec3<f32>(1.0));
   let lMul = clamp(lightDirAndInt.w / 3.1, 0.08, 2.2);
   let expEff = skyMainParams.y * lMul;
-  let eyeCos = dot(lightDir, -ray);
+  let eyeCos = dot(lightDir, -intRay);
   let rPhase = 0.75 + 0.75 * eyeCos * eyeCos;
-  let gCol = expEff * (cIn + groundColor * cOut);
-  let sCol = expEff * cIn * rPhase;
+  let horzBand = 1.0 - smoothstep(0.0, 0.08, abs(ray.y));
+  let rawSky = max(expEff * cIn * rPhase, vec3<f32>(0.0));
+  let sCol = rawSky / (vec3<f32>(1.0) + rawSky * (0.28 * horzBand));
+  let dayVis = smoothstep(-0.12, 0.20, lightDir.y);
+  let gBase = expEff * (groundColor * (0.14 + 0.42 * dayVis) * (vec3<f32>(0.45) + 0.55 * cOut) + sCol * 0.24);
+  let gCol = mix(gBase * 0.65, sCol * 0.78 + gBase * 0.22, smoothstep(-0.18, 0.0, ray.y));
   let lcLen = clamp(length(lightColAndActive.xyz), 0.25, 2.0);
-  let sunCol = 0.42 * clamp(sunTrans, vec3<f32>(0.0), vec3<f32>(1.0)) * (lightColAndActive.xyz / lcLen) * lMul;
-  var col = mix(gCol, sCol, clamp(ray.y / 0.02, 0.0, 1.0));
+  let sunCol = 0.42 * cOut * (lightColAndActive.xyz / lcLen) * lMul;
+  var col = mix(gCol, sCol, smoothstep(-0.03, 0.05, ray.y));
   if (ray.y > 0.0) {
-    col += sunCol * sky1CalcSunAtten(lightDir, ray, vec2<f32>(skyMainParams.z, 1.0))
-         + vec3<f32>(0.75, 0.85, 1.0) * (sky1CalcSunAtten(lightDir, -ray, vec2<f32>(skyMainParams.w, 1.0)) * 0.048);
+    let aboveHorz = smoothstep(0.0, 0.022, ray.y);
+    let sunVis = smoothstep(-0.025, 0.025, lightDir.y) * aboveHorz;
+    let moonVis = smoothstep(0.025, 0.12, -lightDir.y) * aboveHorz;
+    col += sunCol * (sky1CalcSunAtten(lightDir, ray, vec2<f32>(skyMainParams.z, 1.0)) * sunVis)
+         + vec3<f32>(0.75, 0.85, 1.0) * (sky1CalcSunAtten(lightDir, -ray, vec2<f32>(skyMainParams.w, 1.0)) * 0.048 * moonVis);
     if (cloudParamsA.x > 0.5) {
       let maxC = vec3<f32>(1.0, 0.98, 0.95) * (vec3<f32>(0.35) + vec3<f32>(0.65) * clamp(lightColAndActive.xyz, vec3<f32>(0.2), vec3<f32>(1.4)));
       let minC = vec3<f32>(0.08, 0.14, 0.36);

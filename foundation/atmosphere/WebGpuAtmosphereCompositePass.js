@@ -121,16 +121,15 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
     outCol = mix(baseCol, fogged, strength);
   } else if (fogMode == 2) {
     let maxFog = max(20.0, uAtmoComp.camPosAndMaxFog.w);
-    let sliceZ = clamp(pow(Saturate(distM / maxFog), 0.72), 0.01, 0.99);
+    let zNorm = sqrt(Saturate(distM / maxFog));
+    let sliceZ = clamp((zNorm * 32.0 - 0.5) / 32.0, 0.0, 1.0);
     let frox = textureSampleLevel(froxelTex, linearSamp, vec3<f32>(uv.x, uv.y, sliceZ), 0.0);
-    let tr = clamp(frox.a, 0.08, 1.0);
-    let fogged = baseCol * tr + frox.rgb * (1.0 - tr) * 2.2;
+    let nearRamp = smoothstep(0.0, 3.0, distM);
+    let tr = mix(1.0, clamp(frox.a, 0.06, 1.0), nearRamp);
+    let fogged = baseCol * tr + frox.rgb * nearRamp;
     outCol = mix(baseCol, fogged, strength);
-  } else if (skyMode != 0 && uAtmoComp.blendAndAerial.y > 0.01) {
-    let aerialCol = select(skyCol, mix(skyCol, lutCol, detailStr * 0.55), skyMode == 1 && detailStr > 0.001);
-    let aerial = Saturate(1.0 - exp(-distM * (0.0008 + detailStr * 0.0009) * uAtmoComp.blendAndAerial.y)) * (0.38 + detailStr * 0.22) * strength;
-    outCol = mix(baseCol, aerialCol, aerial);
   }
+  // fogMode == 0 (off): 严格保持 outCol = baseCol（零雾效、零强制空气透视雾，彻底根治 Off 反而有雾）
   textureStore(hdrDstOut, px, vec4<f32>(ClampHdr(outCol, 64.0), baseSample.a));
 }
 `;
