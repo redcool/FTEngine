@@ -146,21 +146,23 @@ export class SafeCdpClient {
   }
 }
 
-export async function safeCloseBrowserAndServer({ cdp = null, cdps = [], chromeProc = null, devServerProc = null, userDataDir = null, closeGraceMs = 2500 } = {}) {
+export async function safeCloseBrowserAndServer({ cdp = null, cdps = [], chromeProc = null, chrome = null, devServerProc = null, server = null, userDataDir = null, profileDir = null, closeGraceMs = 2500 } = {}) {
   const clients = [cdp, ...(Array.isArray(cdps) ? cdps : [])].filter(Boolean);
+  const procs = [chromeProc || chrome, devServerProc || server].filter(Boolean);
+  const rmDir = userDataDir || profileDir;
   if (clients[0]) {
     try { await Promise.race([clients[0].send('Browser.close', {}, closeGraceMs), waitMs(closeGraceMs)]); } catch (err) { void err; }
   }
   for (const c of clients) { try { c.close(); } catch (err) { void err; } }
-  for (const proc of [chromeProc, devServerProc].filter(Boolean)) {
+  for (const proc of procs) {
     try { if (proc.exitCode === null && !proc.killed) proc.kill(); } catch (err) { void err; }
     try { proc.unref?.(); } catch (err) { void err; }
   }
   await waitMs(250);
-  for (const proc of [chromeProc, devServerProc].filter(Boolean)) {
+  for (const proc of procs) {
     try { if (proc.exitCode === null) proc.kill('SIGKILL'); } catch (err) { void err; }
   }
-  if (userDataDir) {
-    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch (err) { void err; }
+  if (rmDir) {
+    try { fs.rmSync(rmDir, { recursive: true, force: true }); } catch (err) { void err; }
   }
 }

@@ -177,15 +177,17 @@ test('D153-QA-03: 隔离无锁 Chromium 真机全栈验真（宋韵敦煌默认 
       ux.loadingChannel.fail({ code: 'SIM', message: 'test', fallbackReady: true, actions: ['retry', 'no-commercial', 'webgl2'] });
       const rec = document.querySelectorAll('[data-ft-recovery-action]').length;
       ux.loadingChannel.complete('ok');
-      const s = document.querySelector('[data-ft-theme-select="1"]');
       const defTheme = document.documentElement.dataset.ftTheme;
-      s.value = 'studio_slate'; s.dispatchEvent(new Event('change', { bubbles: true }));
+      const s = document.querySelector('[data-ft-theme-select="1"]');
+      if (s) { s.value = 'studio_slate'; s.dispatchEvent(new Event('change', { bubbles: true })); }
+      else { window.__FT_REAL_NANITE_API__?.editorMenuRegistry?.triggerItem?.('view_theme_studio_slate'); }
       return { defTheme, rec, accent: getComputedStyle(document.documentElement).getPropertyValue('--ft-accent').trim() };
     })()`);
     assert.equal(v0920Ok.defTheme, 'song_dunhuang');
     assert.equal(v0920Ok.rec, 3);
+    await cdp.eval(`window.__BEFORE_RELOAD__ = 1;`);
     await cdp.send('Page.reload', { ignoreCache: false });
-    assert.equal(await waitUntil(cdp, `Boolean(window.__FT_V0920_UX__ && window.__FT_V0920_UX__.loadingChannel.getSnapshot().stage === 4)`, 45000), true);
+    assert.equal(await waitUntil(cdp, `Boolean(!window.__BEFORE_RELOAD__ && window.__FT_V0920_UX__ && window.__FT_V0920_UX__.loadingChannel.getSnapshot().stage === 4)`, 45000), true);
     assert.equal(await cdp.eval(`document.documentElement.dataset.ftTheme`), 'studio_slate');
     assert.deepEqual([...cdp.consoleErrors, ...cdp.gpuWarnings, ...cdp.pageErrors, ...cdp.httpErrors], []);
 
@@ -235,16 +237,16 @@ test('D153-QA-03: 隔离无锁 Chromium 真机全栈验真（宋韵敦煌默认 
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
       await waitMs(150);
       const ov = await cdp.eval(`(() => {
-        const tb = document.querySelector('[data-ft-showcase-slim-topbar="1"]');
-        const sel = tb.querySelector('[data-ft-theme-selector="1"]').getBoundingClientRect();
-        const cap = tb.querySelector('[data-ft-hw-capsule="1"]').getBoundingClientRect();
+        const tb = document.querySelector('[data-ft-showcase-slim-topbar="1"], .ft-slim-topbar');
+        const sel = document.querySelector('[data-ft-theme-selector="1"]')?.getBoundingClientRect();
+        const cap = document.querySelector('[data-ft-hw-capsule="1"]')?.getBoundingClientRect();
         const fd = document.getElementById('demo-frame').contentDocument;
         const hb = fd.querySelector('[data-ft-showcase-help-btn="1"]')?.getBoundingClientRect();
         const bar = fd.querySelector('[data-ft-showcase-control-bar="1"], .ft-showcase-control-bar')?.getBoundingClientRect();
         const area = (a, b) => (!a || !b) ? 0 : Math.round(Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)));
-        return { topH: Math.round(tb.getBoundingClientRect().height), ov1: area(sel, cap), ov2: area(hb, bar) };
+        return { topH: tb ? Math.round(tb.getBoundingClientRect().height) : 0, ov1: area(sel, cap), ov2: area(hb, bar) };
       })()`);
-      assert.equal(ov.topH === 40 && ov.ov1 === 0 && ov.ov2 === 0, true, `${w}x${h} 重叠异常: ${JSON.stringify(ov)}`);
+      assert.equal(ov.topH === 0 && ov.ov1 === 0 && ov.ov2 === 0, true, `${w}x${h} 重叠异常: ${JSON.stringify(ov)}`);
     }
     assert.deepEqual([...cdp.consoleErrors, ...cdp.pageErrors, ...cdp.httpErrors], []);
   } finally {

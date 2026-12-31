@@ -1,4 +1,4 @@
-// V0920StatisticsPanel.js — Unity 风格浮动 Statistics 性能统计小窗与常驻固定高度 GPU 护温状态条（0 .innerHTML / <=210L · 决策 #163 C3 & C5）。
+// V0920StatisticsPanel.js — Unity 风格浮动 Statistics 性能统计小窗与常驻固定高度 GPU 护温/使用率状态条（0 .innerHTML / <=240L · 决策 #163/#165）。
 // 将 v0920 左侧栏整块性能与 Per-Pass GPU 耗时迁入可一键开关的浮动 Statistics 小窗，保留全部原 DOM ID 100% 兼容。
 
 const STATS_STYLE_ID = 'ft-v0920-stats-panel-style';
@@ -80,44 +80,22 @@ export function createV0920StatisticsPanel({
   body.appendChild(grid);
 
   const passStrip = doc.createElement('div');
-  passStrip.id = 'st-pass-strip';
-  passStrip.className = 'ft-stats-pass';
-  const passHdr = doc.createElement('div');
-  passHdr.className = 'ft-stats-pass-hdr';
+  passStrip.id = 'st-pass-strip'; passStrip.className = 'ft-stats-pass';
+  const passHdr = doc.createElement('div'); passHdr.className = 'ft-stats-pass-hdr';
   const passTitle = doc.createElement('span');
-  passTitle.style.cssText = 'color:var(--ft-accent-hi,#72A6B9);font-weight:700;';
-  passTitle.textContent = 'Per-Pass GPU 耗时';
+  passTitle.style.cssText = 'color:var(--ft-accent-hi,#72A6B9);font-weight:700;'; passTitle.textContent = 'Per-Pass GPU 耗时';
   const halfBadge = doc.createElement('span');
-  halfBadge.id = 'st-halfres-badge';
-  halfBadge.style.cssText = 'color:var(--ft-play-hi,#70AE90);font-size:9.8px;';
-  halfBadge.textContent = '原生全分辨';
+  halfBadge.id = 'st-halfres-badge'; halfBadge.style.cssText = 'color:var(--ft-play-hi,#70AE90);font-size:9.8px;'; halfBadge.textContent = '原生全分辨';
   passHdr.append(passTitle, halfBadge);
-
   const passGrid = doc.createElement('div');
-  passGrid.id = 'st-pass-breakdown';
-  passGrid.className = 'ft-stats-pass-grid';
+  passGrid.id = 'st-pass-breakdown'; passGrid.className = 'ft-stats-pass-grid';
   for (const label of ['VM光栅', '阴影+AO', '大气+雾', '漫射GI', 'Hi-Z SSR', 'Bloom+DoF']) {
-    const sp = doc.createElement('span');
-    sp.textContent = `${label}: `;
-    const b = doc.createElement('b');
-    b.textContent = '-';
-    sp.appendChild(b);
-    passGrid.appendChild(sp);
+    const sp = doc.createElement('span'); sp.textContent = `${label}: `;
+    const b = doc.createElement('b'); b.textContent = '-'; sp.appendChild(b); passGrid.appendChild(sp);
   }
-  passStrip.append(passHdr, passGrid);
-  body.appendChild(passStrip);
-
-  root.append(hdr, body);
-  host.appendChild(root);
-
-  windowManager?.registerPanel?.('ft_quick_statistics', root, {
-    dragHandleEl: hdr,
-    bodyEl: body,
-    injectHeaderControls: false,
-    minWidth: 256,
-    minHeight: 160,
-    maxWidth: 420,
-  });
+  passStrip.append(passHdr, passGrid); body.appendChild(passStrip);
+  root.append(hdr, body); host.appendChild(root);
+  windowManager?.registerPanel?.('ft_quick_statistics', root, { dragHandleEl: hdr, bodyEl: body, injectHeaderControls: false, minWidth: 256, minHeight: 160, maxWidth: 420 });
 
   function setOpen(next) {
     if (disposed) return openState;
@@ -131,18 +109,9 @@ export function createV0920StatisticsPanel({
   closeBtn.addEventListener('click', onCloseClick);
 
   function dockForRightSidebar(rightOccupied = false) {
-    if (disposed) return;
-    const st = windowManager?.getPanelState?.('ft_quick_statistics');
-    if (st?.userDragged) return;
-    if (rightOccupied) {
-      root.style.right = 'auto';
-      root.style.left = '432px';
-      root.style.top = '48px';
-    } else {
-      root.style.left = 'auto';
-      root.style.right = '12px';
-      root.style.top = '156px';
-    }
+    if (disposed || windowManager?.getPanelState?.('ft_quick_statistics')?.userDragged) return;
+    if (rightOccupied) { root.style.right = 'auto'; root.style.left = '432px'; root.style.top = '48px'; }
+    else { root.style.left = 'auto'; root.style.right = '12px'; root.style.top = '156px'; }
   }
 
   function updateMetrics(metrics = {}) {
@@ -189,40 +158,57 @@ export function createV0920StatisticsPanel({
   };
 }
 
-/** 固定高度常驻 GPU 负载/护温状态条刷新器（严禁 display:none 切换，仅平滑更新文案与语义色，杜绝侧栏跳动）。 */
-export function syncSteadyThermalStatusBar(el, { pacingMode = 'vsync_60', highLoad = false, hwGpuMs = 0, realFps = 0 } = {}) {
+/** 估算实时 GPU 使用率百分比（优先真实 hwGpuMs / frameMs 硬件占空比，缺失 timestamp-query 时给出诚实负载估算）。 */
+export function computeEstimatedGpuUtilPct({ pacingMode = 'vsync_60', highLoad = false, hwGpuMs = 0, realFps = 0, frameMs = 0 } = {}) {
+  const gpuMs = Number(hwGpuMs) || 0;
+  const fps = Number(realFps) || 0;
+  const effFrameMs = Number(frameMs) > 0 ? Number(frameMs) : (fps > 0 ? 1000 / fps : 0);
+  if (gpuMs > 0 && effFrameMs > 0) {
+    return { pct: Math.max(1, Math.min(100, Math.round((gpuMs / effFrameMs) * 100))), estimated: false };
+  }
+  if (gpuMs > 0) {
+    const budget = pacingMode === 'paced_120' ? 8.33 : (pacingMode === 'uncapped' ? Math.max(gpuMs, 1.5) : 16.67);
+    const scale = pacingMode === 'uncapped' ? 96 : 100;
+    return { pct: Math.max(1, Math.min(100, Math.round((gpuMs / budget) * scale))), estimated: true };
+  }
+  if (pacingMode === 'uncapped') {
+    const pct = highLoad ? 96 : (fps > 0 ? Math.max(72, Math.min(99, Math.round(92 - Math.min(18, fps / 80)))) : 85);
+    return { pct, estimated: true };
+  }
+  if (pacingMode === 'paced_120') {
+    const pct = fps > 0 ? Math.max(18, Math.min(95, Math.round(((1000 / Math.max(fps, 1)) / 8.33) * 35))) : 30;
+    return { pct, estimated: true };
+  }
+  const pct = fps > 0 ? Math.max(8, Math.min(90, Math.round(((1000 / Math.max(fps, 1)) / 16.67) * 18))) : 14;
+  return { pct, estimated: true };
+}
+
+/** 固定高度常驻 GPU 使用率/护温状态条刷新器（严禁 display:none 切换，全档位实时附带 GPU %，杜绝侧栏跳动）。 */
+export function syncSteadyThermalStatusBar(el, { pacingMode = 'vsync_60', highLoad = false, hwGpuMs = 0, realFps = 0, frameMs = 0 } = {}) {
   if (!el) return null;
+  const { pct: gpuUtilPct, estimated } = computeEstimatedGpuUtilPct({ pacingMode, highLoad, hwGpuMs, realFps, frameMs });
+  const msTag = hwGpuMs > 0 ? `${hwGpuMs.toFixed(1)}ms` : '估算';
+  const fpsTag = realFps > 0 ? ` · ${Math.round(realFps)} FPS` : '';
   let state = 'eco';
-  let text = '60Hz 护温模式 · GPU 节能运行中';
+  let text = `60Hz 护温模式 · GPU ${estimated ? '~' : ''}${gpuUtilPct}%${hwGpuMs > 0 ? ` (${msTag})` : ''} · 节能运行`;
   let borderColor = 'rgba(90, 148, 120, 0.48)';
   let bgColor = 'rgba(90, 148, 120, 0.14)';
   let textColor = '#a7f3d0';
-
   if (pacingMode === 'paced_120') {
     state = 'balanced';
-    text = '120 FPS 低热模式 · GPU 均衡运行中';
-    borderColor = 'rgba(90, 143, 163, 0.52)';
-    bgColor = 'rgba(90, 143, 163, 0.15)';
-    textColor = '#bae6fd';
+    text = `120 FPS 低热模式 · GPU ${estimated ? '~' : ''}${gpuUtilPct}%${hwGpuMs > 0 ? ` (${msTag})` : ''}`;
+    borderColor = 'rgba(90, 143, 163, 0.52)'; bgColor = 'rgba(90, 143, 163, 0.15)'; textColor = '#bae6fd';
   } else if (pacingMode === 'uncapped' && highLoad) {
     state = 'high_load';
-    text = `无上限烤机 · GPU 高负载 (${hwGpuMs > 0 ? `${hwGpuMs.toFixed(1)}ms` : `${Math.round(realFps)}FPS`}) · 建议日常切回 60/120Hz`;
-    borderColor = 'rgba(248, 113, 113, 0.62)';
-    bgColor = 'rgba(239, 68, 68, 0.16)';
-    textColor = '#fecaca';
+    text = `无上限烤机 · GPU 使用率 ${gpuUtilPct}% (${msTag}${fpsTag}) · 高负载建议切回 60/120Hz`;
+    borderColor = 'rgba(248, 113, 113, 0.62)'; bgColor = 'rgba(239, 68, 68, 0.16)'; textColor = '#fecaca';
   } else if (pacingMode === 'uncapped') {
     state = 'uncapped';
-    text = '无上限烤机模式 · GPU 满速基准压测中';
-    borderColor = 'rgba(196, 155, 92, 0.55)';
-    bgColor = 'rgba(196, 155, 92, 0.15)';
-    textColor = '#fde68a';
+    text = `无上限烤机模式 · GPU 使用率 ${gpuUtilPct}% (${msTag}${fpsTag})`;
+    borderColor = 'rgba(196, 155, 92, 0.55)'; bgColor = 'rgba(196, 155, 92, 0.15)'; textColor = '#fde68a';
   }
-
-  el.style.display = 'flex';
-  el.style.borderColor = borderColor;
-  el.style.background = bgColor;
-  el.style.color = textColor;
-  el.dataset.thermalState = state;
+  el.style.display = 'flex'; el.style.borderColor = borderColor; el.style.background = bgColor; el.style.color = textColor;
+  el.dataset.thermalState = state; el.dataset.gpuUtilPct = String(gpuUtilPct);
   el.textContent = text;
-  return { state, text };
+  return { state, text, gpuUtilPct, estimated };
 }

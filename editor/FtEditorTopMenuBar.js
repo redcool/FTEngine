@@ -16,17 +16,17 @@ function ensureMenuBarStyles(documentObject) {
   const styleElement = documentObject.createElement('style');
   styleElement.id = STYLE_ELEMENT_ID;
   styleElement.textContent = `
-.ft-menu-shell{position:fixed;top:9px;left:10px;z-index:var(--z-popover,700);display:inline-flex;align-items:center;gap:4px;font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif;font-size:12px;color:var(--ft-text-1,#DED9CE);user-select:none;pointer-events:auto;}
-.ft-menu-shell.inline{position:relative;top:auto;left:auto;flex-shrink:0;}
+.ft-menu-shell{position:fixed;top:9px;left:10px;z-index:var(--z-top-menubar,21000);display:inline-flex;align-items:center;gap:4px;font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif;font-size:12px;color:var(--ft-text-1,#DED9CE);user-select:none;pointer-events:auto;}
+.ft-menu-shell.inline{position:relative;top:auto;left:auto;flex-shrink:0;z-index:var(--z-top-menubar,21000);}
 .ft-logo-button{cursor:pointer;height:28px;padding:0 11px;border-radius:7px;border:1px solid var(--ft-border-focus,rgba(90,143,163,0.62));background:var(--ft-accent-bg,rgba(90,143,163,0.28));color:var(--ft-text-1,#DED9CE);font-weight:800;letter-spacing:0.8px;font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,0.42);}
 .ft-logo-button:hover{filter:brightness(1.12);}
 .ft-logo-button.expanded{border-color:var(--ft-gold,#C49B5C);box-shadow:0 4px 16px rgba(0,0,0,0.48);}
-.ft-menu-strip{position:absolute;top:34px;left:0;display:flex;align-items:center;gap:2px;height:30px;padding:0 6px;border-radius:7px;background:var(--ft-surface-menu,rgba(24,27,31,0.97));border:1px solid var(--ft-border,rgba(222,217,206,0.18));backdrop-filter:blur(10px);box-shadow:0 10px 26px rgba(0,0,0,0.52);white-space:nowrap;z-index:var(--z-popover,700);}
+.ft-menu-strip{position:absolute;top:34px;left:0;display:flex;align-items:center;gap:2px;height:30px;padding:0 6px;border-radius:7px;background:var(--ft-surface-menu,rgba(24,27,31,0.97));border:1px solid var(--ft-border,rgba(222,217,206,0.18));backdrop-filter:blur(10px);box-shadow:0 10px 26px rgba(0,0,0,0.52);white-space:nowrap;z-index:var(--z-top-menubar,21000);}
 .ft-menu-shell.inline .ft-menu-strip{position:relative;top:auto;left:auto;height:28px;box-shadow:none;}
 .ft-menu-group{position:relative;}
 .ft-menu-trigger{cursor:pointer;height:22px;padding:0 10px;border-radius:5px;border:1px solid transparent;background:transparent;color:var(--ft-text-1,#DED9CE);font-size:11.6px;font-weight:500;white-space:nowrap;}
 .ft-menu-trigger:hover,.ft-menu-trigger.open{background:var(--ft-accent-bg,rgba(90,143,163,0.22));border-color:var(--ft-border-focus,rgba(90,143,163,0.55));}
-.ft-menu-dropdown{position:absolute;top:30px;left:0;min-width:228px;padding:5px;border-radius:8px;background:var(--ft-surface-menu,rgba(24,27,31,0.98));border:1px solid var(--ft-border,rgba(222,217,206,0.2));box-shadow:0 14px 32px rgba(0,0,0,0.62);display:flex;flex-direction:column;gap:2px;z-index:var(--z-context-menu,800);}
+.ft-menu-dropdown{position:absolute;top:30px;left:0;min-width:228px;padding:5px;border-radius:8px;background:var(--ft-surface-menu,rgba(24,27,31,0.98));border:1px solid var(--ft-border,rgba(222,217,206,0.2));box-shadow:0 14px 32px rgba(0,0,0,0.62);display:flex;flex-direction:column;gap:2px;z-index:var(--z-top-menubar-dropdown,21100);}
 .ft-menu-sep{height:1px;margin:3px 4px;background:var(--ft-border-subtle,rgba(222,217,206,0.1));}
 .ft-menu-item{cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:5px 8px;border-radius:5px;border:none;background:transparent;color:var(--ft-text-1,#DED9CE);font-size:11.5px;text-align:left;}
 .ft-menu-item:hover:not(:disabled){background:var(--ft-accent-bg,rgba(90,143,163,0.22));}
@@ -63,6 +63,7 @@ export function createFtEditorTopMenuBar({
   let shellElement = null;
   let logoButton = null;
   let menuStripElement = null;
+  const elevatedAncestors = [];
 
   function renderMenuBar() {
     if (!shellElement || !logoButton || !menuStripElement || disposed) return;
@@ -184,6 +185,20 @@ export function createFtEditorTopMenuBar({
 
     shellElement.append(logoButton, menuStripElement);
     container.appendChild(shellElement);
+    // Inline 模式下抬升宿主顶栏堆叠上下文至 --z-top-menubar (21000)，确保下拉菜单绝不被 Outliner/Inspector/侧栏截断
+    if (isInline) {
+      let anc = container;
+      for (let depth = 0; depth < 2 && anc && anc !== documentObject.body && anc !== documentObject.documentElement; depth += 1) {
+        if (anc.style) {
+          const prevZ = anc.style.zIndex || '';
+          const prevPos = anc.style.position || '';
+          elevatedAncestors.push({ el: anc, prevZ, prevPos });
+          anc.style.zIndex = 'var(--z-top-menubar, 21000)';
+          if (!prevPos && windowObject?.getComputedStyle?.(anc)?.position === 'static') anc.style.position = 'relative';
+        }
+        anc = anc.parentNode;
+      }
+    }
     renderMenuBar();
   }
 
@@ -192,7 +207,7 @@ export function createFtEditorTopMenuBar({
 
   return {
     expandMenuBar, collapseMenuBar, toggleMenuBar, openGroup, closeDropdown, refresh: renderMenuBar,
-    getState: () => ({ isExpanded, activeGroupId, isInline, menuCount: menuRegistry.listMenus().length }),
+    getState: () => ({ isExpanded, activeGroupId, isInline, menuCount: menuRegistry.listMenus().length, zIndex: 21000, dropdownZIndex: 21100 }),
     getElement: () => shellElement,
     dispose() {
       if (disposed) return;
@@ -200,6 +215,9 @@ export function createFtEditorTopMenuBar({
       unsubscribeRegistry();
       windowObject?.removeEventListener?.('click', handleWindowClick);
       windowObject?.removeEventListener?.('keydown', handleKeyDown);
+      for (const rec of elevatedAncestors.splice(0)) {
+        if (rec.el?.style) { rec.el.style.zIndex = rec.prevZ; rec.el.style.position = rec.prevPos; }
+      }
       shellElement?.remove?.();
       shellElement = null; logoButton = null; menuStripElement = null;
     },

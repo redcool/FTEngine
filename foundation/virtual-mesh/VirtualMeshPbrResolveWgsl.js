@@ -119,6 +119,17 @@ fn main(@builtin(vertex_index) vid : u32, @builtin(instance_index) drawIdx : u32
   let skP = vmSkinPosNorm(v.posAndU.xyz, v.normAndV.xyz, v.extraAttr, inst.scaleAndAnim.w, boneTex)[0];
   let pAnim = vmApplyWpoWind(skP, inst.posAndScale.xyz, inst.idsAndFlags.z, uCam.timeAndPad.x);
   let wp = inst.posAndScale.xyz + svRotQuat(pAnim * inst.scaleAndAnim.xyz, inst.quat);
+  if (uCam.timeAndPad.y > 0.5) {
+    let pL = (uCam.lightViewProj * vec4<f32>(wp, 1.0)).xyz;
+    let dist = max(length(pL), 1e-5);
+    let d = pL / dist;
+    let denom = max(0.35, 1.0 + d.z);
+    let nearP = max(uCam.timeAndPad.z, 0.05);
+    let farP = max(uCam.timeAndPad.w, nearP + 0.5);
+    let zLin = (dist - nearP) / (farP - nearP);
+    let clipZ = select(zLin, 1.2 + (-0.22 - d.z) * 2.0, d.z < -0.22);
+    return vec4<f32>((d.x / denom) * 0.88, (d.y / denom) * 0.88, clipZ, 1.0);
+  }
   var clip = uCam.lightViewProj * vec4<f32>(wp, 1.0);
   clip.z = clip.z * 0.5 + clip.w * 0.5;
   return clip;

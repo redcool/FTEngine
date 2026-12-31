@@ -1,25 +1,30 @@
-// V0920UnifiedLightsStore.js — Unity/UE 对齐的平等场景光源集合（directional / point / spot 完全平等，无特权主光 · 零 DOM · <=220L · 决策 #164）。
-// 铁律：天空与 CSM 仅按规则自动取集合中「第一盏 enabled === true 的 directional 光源」；若全部禁用或删除，则诚实返回无太阳暗夜态（intensity = 0）。
+// V0920UnifiedLightsStore.js — Unity/UE 平等光源集合（directional/point/spot 无特权、360° 自由旋转、多平行光同步 · 零 DOM · <=220L · 决策 #164/#165）。
+// 铁律：天空与 CSM 自动取首盏 enabled directional；第 2~4 盏启用 directional 由 resolveAdditionalDirectionalLights(3) 同步至渲染器；无启用则诚实暗夜。
 
 export const FT_LIGHT_TYPES = Object.freeze({ DIRECTIONAL: 'directional', POINT: 'point', SPOT: 'spot' });
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
+const clampNonNeg = (v, fb = 0) => (Number.isFinite(Number(v)) ? Math.max(0, Number(v)) : fb);
+const clampPos = (v, fb) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : fb);
 
 export function directionFromSunAngles(elevDeg = 21.1, azDeg = 35.4) {
-  const el = (Number(elevDeg) || 0) * DEG2RAD;
-  const az = (Number(azDeg) || 0) * DEG2RAD;
-  const ce = Math.cos(el);
-  return [ce * Math.cos(az), Math.sin(el), ce * Math.sin(az)];
+  const el = (Number(elevDeg) || 0) * DEG2RAD, az = (Number(azDeg) || 0) * DEG2RAD, ce = Math.cos(el);
+  const dx = ce * Math.cos(az), dy = Math.sin(el), dz = ce * Math.sin(az);
+  const len = Math.hypot(dx, dy, dz) || 1;
+  return [dx / len, dy / len, dz / len];
+}
+
+/** 无截断 360° 欧拉角 [pitchDeg, yawDeg, rollDeg] -> 单位太阳方向向量（支持任意角度自由旋转）。 */
+export function eulerDegToSunDirection(rotDeg = [-21.1, 35.4, 0]) {
+  return directionFromSunAngles(-(Number(rotDeg?.[0]) || 0), Number(rotDeg?.[1]) || 0);
 }
 
 export function sunAnglesFromDirection(dir3 = [0.76, 0.36, 0.54]) {
   const len = Math.hypot(dir3[0] || 0, dir3[1] || 0, dir3[2] || 0) || 1;
   const nx = (dir3[0] || 0) / len, ny = (dir3[1] || 0) / len, nz = (dir3[2] || 0) / len;
-  return {
-    direction: [nx, ny, nz],
-    elevationDeg: Number((Math.asin(Math.max(-1, Math.min(1, ny))) * RAD2DEG).toFixed(2)),
-    azimuthDeg: Number((Math.atan2(nz, nx) * RAD2DEG).toFixed(2)),
-  };
+  const elevationDeg = Number((Math.asin(Math.max(-1, Math.min(1, ny))) * RAD2DEG).toFixed(2));
+  const azimuthDeg = Number((Math.atan2(nz, nx) * RAD2DEG).toFixed(2));
+  return { direction: [nx, ny, nz], elevationDeg, azimuthDeg, rotationDeg: [-elevationDeg, azimuthDeg, 0] };
 }
 
 function cloneLight(L) {
@@ -29,10 +34,11 @@ function cloneLight(L) {
     position: Array.isArray(L.position) ? [...L.position] : [Number(L.x) || 0, Number(L.y) || 0, Number(L.z) || 0],
     color: Array.isArray(L.color) ? L.color.slice(0, 3) : [1, 1, 1],
     direction: Array.isArray(L.direction) ? L.direction.slice(0, 3) : undefined,
+    rotationDeg: Array.isArray(L.rotationDeg) ? L.rotationDeg.slice(0, 3) : undefined,
   };
 }
 
-/** 创建 v0920 统一平等光源集合（支持 directional / point / spot 增删改查、按首盏启用 directional 派生太阳与 CSM）。 */
+/** 创建 v0920 统一平等光源集合（支持 directional / point / spot 增删改查、无截断 360° 旋转、主太阳 + 附加多平行光派生）。 */
 export function createV0920UnifiedLightsStore({
   getDefaultSunDir = () => [0.76, 0.36, 0.54],
   getDefaultSunPosition = () => [9.5, 16.5, -78],
@@ -41,81 +47,74 @@ export function createV0920UnifiedLightsStore({
   let lights = [];
   let seq = 1;
   let currentSceneKey = 'ue5_canyon_original';
+  const findIndexById = (id) => lights.findIndex((l) => String(l.id) === String(id));
+
+  function resolveDirAngles(spec, fallbackDir) {
+    if (Array.isArray(spec.rotationDeg) && spec.rotationDeg.length >= 2) {
+      const pitch = Number(spec.rotationDeg[0]) || 0, yaw = Number(spec.rotationDeg[1]) || 0, roll = Number(spec.rotationDeg[2]) || 0;
+      const elevationDeg = Number((-pitch).toFixed(2)), azimuthDeg = Number(yaw.toFixed(2));
+      return { direction: directionFromSunAngles(elevationDeg, azimuthDeg), elevationDeg, azimuthDeg, rotationDeg: [pitch, yaw, roll] };
+    }
+    if (spec.elevationDeg !== undefined || spec.azimuthDeg !== undefined) {
+      const base = sunAnglesFromDirection(fallbackDir);
+      const elevationDeg = Number.isFinite(Number(spec.elevationDeg)) ? Number(spec.elevationDeg) : base.elevationDeg;
+      const azimuthDeg = Number.isFinite(Number(spec.azimuthDeg)) ? Number(spec.azimuthDeg) : base.azimuthDeg;
+      return { direction: directionFromSunAngles(elevationDeg, azimuthDeg), elevationDeg, azimuthDeg, rotationDeg: [-elevationDeg, azimuthDeg, 0] };
+    }
+    return sunAnglesFromDirection(Array.isArray(spec.direction) && spec.direction.length >= 3 ? spec.direction : fallbackDir);
+  }
 
   function normalizeLightSpec(spec = {}) {
     const rawType = String(spec.type || FT_LIGHT_TYPES.POINT).toLowerCase();
     const type = rawType === FT_LIGHT_TYPES.DIRECTIONAL || rawType === 'directional_light'
-      ? FT_LIGHT_TYPES.DIRECTIONAL
-      : (rawType === FT_LIGHT_TYPES.SPOT ? FT_LIGHT_TYPES.SPOT : FT_LIGHT_TYPES.POINT);
+      ? FT_LIGHT_TYPES.DIRECTIONAL : (rawType === FT_LIGHT_TYPES.SPOT ? FT_LIGHT_TYPES.SPOT : FT_LIGHT_TYPES.POINT);
     const ordinal = lights.filter((l) => l.type === type).length + 1;
     let id = String(spec.id || `${type}_light_${seq++}`);
     while (findIndexById(id) >= 0) id = `${type}_light_${seq++}`;
-    const defaultPos = type === FT_LIGHT_TYPES.DIRECTIONAL ? getDefaultSunPosition(currentSceneKey) : [0, 6, -60];
+    const dp = type === FT_LIGHT_TYPES.DIRECTIONAL ? getDefaultSunPosition(currentSceneKey) : [0, 6, -60];
     const pos = Array.isArray(spec.position) && spec.position.length >= 3
       ? [Number(spec.position[0]) || 0, Number(spec.position[1]) || 0, Number(spec.position[2]) || 0]
-      : [Number(spec.x ?? defaultPos[0]) || 0, Number(spec.y ?? defaultPos[1]) || 0, Number(spec.z ?? defaultPos[2]) || 0];
+      : [Number(spec.x ?? dp[0]) || 0, Number(spec.y ?? dp[1]) || 0, Number(spec.z ?? dp[2]) || 0];
 
     if (type === FT_LIGHT_TYPES.DIRECTIONAL) {
       const style = getDefaultSunStyle(currentSceneKey);
-      const baseDir = Array.isArray(spec.direction) && spec.direction.length >= 3
-        ? spec.direction
-        : (spec.elevationDeg !== undefined || spec.azimuthDeg !== undefined
-          ? directionFromSunAngles(spec.elevationDeg ?? 21.1, spec.azimuthDeg ?? 35.4)
-          : getDefaultSunDir(currentSceneKey));
-      const ang = sunAnglesFromDirection(baseDir);
-      const defaultLabel = ordinal === 1 ? 'Directional Light' : `Directional Light (${ordinal})`;
+      const ang = resolveDirAngles(spec, getDefaultSunDir(currentSceneKey));
+      const label = String(spec.label || spec.name || (ordinal === 1 ? 'Directional Light' : `Directional Light (${ordinal})`));
       return {
-        id, type,
-        name: String(spec.name || spec.label || defaultLabel),
-        label: String(spec.label || spec.name || defaultLabel),
-        enabled: spec.enabled !== false,
+        id, type, name: String(spec.name || label), label, enabled: spec.enabled !== false,
         position: pos, x: pos[0], y: pos[1], z: pos[2],
-        direction: ang.direction, elevationDeg: ang.elevationDeg, azimuthDeg: ang.azimuthDeg,
-        color: Array.isArray(spec.color) && spec.color.length >= 3 ? spec.color.slice(0, 3).map((v) => Math.max(0, Number(v) || 0)) : [...style.color],
+        direction: ang.direction, elevationDeg: ang.elevationDeg, azimuthDeg: ang.azimuthDeg, rotationDeg: ang.rotationDeg,
+        color: Array.isArray(spec.color) && spec.color.length >= 3 ? spec.color.slice(0, 3).map((v) => clampNonNeg(v, 0)) : [...style.color],
         temperatureK: Number.isFinite(Number(spec.temperatureK)) ? Number(spec.temperatureK) : (style.temperatureK ?? 5400),
-        intensity: Number.isFinite(Number(spec.intensity)) ? Math.max(0, Number(spec.intensity)) : (style.intensity ?? 3.5),
+        intensity: clampNonNeg(spec.intensity, style.intensity ?? 3.5),
         castShadow: spec.castShadow !== false,
-        shadowSoftness: Number.isFinite(Number(spec.shadowSoftness)) ? Number(spec.shadowSoftness) : (style.shadowSoftness ?? 1.2),
+        shadowSoftness: clampNonNeg(spec.shadowSoftness, style.shadowSoftness ?? 1.2),
       };
     }
 
-    const prefix = type === FT_LIGHT_TYPES.SPOT ? 'SpotLight' : 'PointLight';
-    const defaultLabel = `${prefix}_${String(ordinal).padStart(2, '0')}`;
-    const radius = Math.max(1.5, Number(spec.radius ?? spec.baseRadius ?? (type === FT_LIGHT_TYPES.SPOT ? 36 : 28)));
+    const isSpot = type === FT_LIGHT_TYPES.SPOT;
+    const label = String(spec.label || spec.name || `${isSpot ? 'SpotLight' : 'PointLight'}_${String(ordinal).padStart(2, '0')}`);
     return {
-      id, type,
-      name: String(spec.name || spec.label || defaultLabel),
-      label: String(spec.label || spec.name || defaultLabel),
-      enabled: spec.enabled !== false,
-      position: pos, x: pos[0], y: pos[1], z: pos[2], radius,
-      color: Array.isArray(spec.color) && spec.color.length >= 3 ? spec.color.slice(0, 3).map((v) => Math.max(0, Number(v) || 0)) : [1.0, 0.82, 0.52],
-      intensity: Number.isFinite(Number(spec.intensity)) ? Math.max(0, Number(spec.intensity)) : (type === FT_LIGHT_TYPES.SPOT ? 14.0 : 11.5),
-      falloff: Number.isFinite(Number(spec.falloff)) ? Math.max(0, Math.min(24, Number(spec.falloff))) : 6.0,
-      direction: type === FT_LIGHT_TYPES.SPOT ? (Array.isArray(spec.direction) && spec.direction.length >= 3 ? spec.direction.slice(0, 3) : [0, -1, 0]) : undefined,
-      outerAngleDeg: type === FT_LIGHT_TYPES.SPOT ? Number(spec.outerAngleDeg ?? 58) : undefined,
-      innerAngleDeg: type === FT_LIGHT_TYPES.SPOT ? Number(spec.innerAngleDeg ?? 34) : undefined,
+      id, type, name: String(spec.name || label), label, enabled: spec.enabled !== false,
+      position: pos, x: pos[0], y: pos[1], z: pos[2],
+      radius: clampPos(spec.radius ?? spec.baseRadius, isSpot ? 36 : 28),
+      color: Array.isArray(spec.color) && spec.color.length >= 3 ? spec.color.slice(0, 3).map((v) => clampNonNeg(v, 0)) : [1.0, 0.82, 0.52],
+      intensity: clampNonNeg(spec.intensity, isSpot ? 14.0 : 11.5),
+      falloff: clampNonNeg(spec.falloff, 6.0),
+      direction: isSpot ? (Array.isArray(spec.direction) && spec.direction.length >= 3 ? spec.direction.slice(0, 3) : [0, -1, 0]) : undefined,
+      outerAngleDeg: isSpot ? clampPos(spec.outerAngleDeg, 58) : undefined,
+      innerAngleDeg: isSpot ? clampNonNeg(spec.innerAngleDeg, 34) : undefined,
       coneAngle: spec.coneAngle, dualSpotFovDeg: spec.dualSpotFovDeg,
-      castShadow: Boolean(spec.castShadow),
-      shadowStrength: Number.isFinite(Number(spec.shadowStrength)) ? Number(spec.shadowStrength) : 1.0,
-      isStatic: Boolean(spec.isStatic),
+      castShadow: Boolean(spec.castShadow), shadowStrength: clampNonNeg(spec.shadowStrength, 1.0), isStatic: Boolean(spec.isStatic),
     };
   }
 
-  const findIndexById = (id) => lights.findIndex((l) => String(l.id) === String(id));
-
-  function addLight(spec = {}) {
-    const item = normalizeLightSpec(spec);
-    lights.push(item);
-    return cloneLight(item);
-  }
+  function addLight(spec = {}) { const item = normalizeLightSpec(spec); lights.push(item); return cloneLight(item); }
 
   function resetForScene(sceneKey = 'ue5_canyon_original', { includeDefaultDirectional = true } = {}) {
     currentSceneKey = String(sceneKey || 'ue5_canyon_original');
-    lights = [];
-    seq = 1;
-    if (includeDefaultDirectional) {
-      addLight({ type: FT_LIGHT_TYPES.DIRECTIONAL, label: 'Directional Light' });
-    }
+    lights = []; seq = 1;
+    if (includeDefaultDirectional) addLight({ type: FT_LIGHT_TYPES.DIRECTIONAL, label: 'Directional Light' });
     return listAllLights();
   }
 
@@ -128,7 +127,7 @@ export function createV0920UnifiedLightsStore({
     if (patch.enabled !== undefined) L.enabled = Boolean(patch.enabled);
     if (patch.castShadow !== undefined) L.castShadow = Boolean(patch.castShadow);
     if (patch.intensity !== undefined && Number.isFinite(Number(patch.intensity))) L.intensity = Math.max(0, Number(patch.intensity));
-    if (Array.isArray(patch.color) && patch.color.length >= 3) L.color = patch.color.slice(0, 3).map((v) => Math.max(0, Number(v) || 0));
+    if (Array.isArray(patch.color) && patch.color.length >= 3) L.color = patch.color.slice(0, 3).map((v) => clampNonNeg(v, 0));
     if (Array.isArray(patch.position) && patch.position.length >= 3) {
       L.position = [Number(patch.position[0]) || 0, Number(patch.position[1]) || 0, Number(patch.position[2]) || 0];
       L.x = L.position[0]; L.y = L.position[1]; L.z = L.position[2];
@@ -138,21 +137,29 @@ export function createV0920UnifiedLightsStore({
     }
     if (L.type === FT_LIGHT_TYPES.DIRECTIONAL) {
       if (patch.temperatureK !== undefined && Number.isFinite(Number(patch.temperatureK))) L.temperatureK = Number(patch.temperatureK);
-      if (patch.shadowSoftness !== undefined && Number.isFinite(Number(patch.shadowSoftness))) L.shadowSoftness = Number(patch.shadowSoftness);
-      if (Array.isArray(patch.direction) && patch.direction.length >= 3) {
-        Object.assign(L, sunAnglesFromDirection(patch.direction));
+      if (patch.shadowSoftness !== undefined && Number.isFinite(Number(patch.shadowSoftness))) L.shadowSoftness = Math.max(0, Number(patch.shadowSoftness));
+      if (Array.isArray(patch.rotationDeg) && patch.rotationDeg.length >= 2) {
+        const pitch = Number(patch.rotationDeg[0]) || 0, yaw = Number(patch.rotationDeg[1]) || 0, roll = Number(patch.rotationDeg[2]) || 0;
+        L.rotationDeg = [pitch, yaw, roll]; L.elevationDeg = Number((-pitch).toFixed(2)); L.azimuthDeg = Number(yaw.toFixed(2));
+        L.direction = directionFromSunAngles(L.elevationDeg, L.azimuthDeg);
       } else if (patch.elevationDeg !== undefined || patch.azimuthDeg !== undefined) {
-        const el = patch.elevationDeg !== undefined ? Number(patch.elevationDeg) : L.elevationDeg;
-        const az = patch.azimuthDeg !== undefined ? Number(patch.azimuthDeg) : L.azimuthDeg;
-        Object.assign(L, sunAnglesFromDirection(directionFromSunAngles(el, az)));
+        const el = Number.isFinite(Number(patch.elevationDeg)) ? Number(patch.elevationDeg) : L.elevationDeg;
+        const az = Number.isFinite(Number(patch.azimuthDeg)) ? Number(patch.azimuthDeg) : L.azimuthDeg;
+        L.elevationDeg = el; L.azimuthDeg = az; L.rotationDeg = [-el, az, Array.isArray(L.rotationDeg) ? (Number(L.rotationDeg[2]) || 0) : 0];
+        L.direction = directionFromSunAngles(el, az);
+      } else if (Array.isArray(patch.direction) && patch.direction.length >= 3) {
+        Object.assign(L, sunAnglesFromDirection(patch.direction));
       }
     } else {
-      if (patch.radius !== undefined || patch.baseRadius !== undefined) L.radius = Math.max(1.5, Number(patch.radius ?? patch.baseRadius) || L.radius);
-      if (patch.falloff !== undefined && Number.isFinite(Number(patch.falloff))) L.falloff = Math.max(0, Math.min(24, Number(patch.falloff)));
+      if (patch.radius !== undefined || patch.baseRadius !== undefined) {
+        const r = Number(patch.radius ?? patch.baseRadius);
+        if (Number.isFinite(r) && r > 0) L.radius = r;
+      }
+      if (patch.falloff !== undefined && Number.isFinite(Number(patch.falloff))) L.falloff = Math.max(0, Number(patch.falloff));
       if (L.type === FT_LIGHT_TYPES.SPOT) {
         if (Array.isArray(patch.direction) && patch.direction.length >= 3) L.direction = patch.direction.slice(0, 3);
-        if (patch.outerAngleDeg !== undefined && Number.isFinite(Number(patch.outerAngleDeg))) L.outerAngleDeg = Math.max(10, Math.min(160, Number(patch.outerAngleDeg)));
-        if (patch.innerAngleDeg !== undefined && Number.isFinite(Number(patch.innerAngleDeg))) L.innerAngleDeg = Math.max(2, Math.min(L.outerAngleDeg ?? 160, Number(patch.innerAngleDeg)));
+        if (patch.outerAngleDeg !== undefined && Number.isFinite(Number(patch.outerAngleDeg)) && Number(patch.outerAngleDeg) > 0) L.outerAngleDeg = Number(patch.outerAngleDeg);
+        if (patch.innerAngleDeg !== undefined && Number.isFinite(Number(patch.innerAngleDeg))) L.innerAngleDeg = Math.max(0, Number(patch.innerAngleDeg));
       }
     }
     return cloneLight(L);
@@ -179,35 +186,33 @@ export function createV0920UnifiedLightsStore({
       || lights.find((l) => l.type === FT_LIGHT_TYPES.DIRECTIONAL) || null;
     return d ? cloneLight(d) : null;
   };
-
-  /** 派生当前驱动天空盒与 CSM 的太阳光源：严格取首盏启用的 directional 光源，若无则诚实返回无太阳暗夜态。 */
   function resolveActiveSunLight() {
     const activeDir = lights.find((l) => l.type === FT_LIGHT_TYPES.DIRECTIONAL && l.enabled !== false);
     if (!activeDir) {
       return {
-        exists: false, enabled: false, id: null, label: 'None',
-        position: getDefaultSunPosition(currentSceneKey),
-        direction: [0, -1, 0], elevationDeg: -10, azimuthDeg: 0,
+        exists: false, enabled: false, id: null, label: 'None', position: getDefaultSunPosition(currentSceneKey),
+        direction: [0, -1, 0], elevationDeg: -10, azimuthDeg: 0, rotationDeg: [10, 0, 0],
         color: [0, 0, 0], temperatureK: 5400, intensity: 0, castShadow: false, shadowSoftness: 1.2,
       };
     }
     return { ...cloneLight(activeDir), exists: true, enabled: true };
   }
-
+  function resolveAdditionalDirectionalLights(maxExtra = 3) {
+    return lights.filter((l) => l.type === FT_LIGHT_TYPES.DIRECTIONAL && l.enabled !== false).slice(1, 1 + Math.max(0, Number(maxExtra) || 0)).map(cloneLight);
+  }
   function getCounts() {
-    let directional = 0; let enabledDirectional = 0; let point = 0; let spot = 0; let shadowCasters = 0;
+    let directional = 0, enabledDirectional = 0, point = 0, spot = 0, enabledLocal = 0, shadowCasters = 0;
     for (const l of lights) {
       if (l.type === FT_LIGHT_TYPES.DIRECTIONAL) { directional += 1; if (l.enabled !== false) enabledDirectional += 1; }
-      else if (l.type === FT_LIGHT_TYPES.SPOT) spot += 1;
-      else point += 1;
+      else { if (l.type === FT_LIGHT_TYPES.SPOT) spot += 1; else point += 1; if (l.enabled !== false) enabledLocal += 1; }
       if (l.enabled !== false && l.castShadow) shadowCasters += 1;
     }
-    return { total: lights.length, directional, enabledDirectional, point, spot, local: point + spot, shadowCasters };
+    return { total: lights.length, directional, enabledDirectional, point, spot, local: point + spot, enabledLocal, shadowCasters };
   }
 
   return {
     resetForScene, addLight, updateLight, removeLight, clearAllLights, replaceLocalLights,
     listAllLights, listByType, getLocalLights, getById, getRawById,
-    getPrimaryDirectionalLight, resolveActiveSunLight, getCounts,
+    getPrimaryDirectionalLight, resolveActiveSunLight, resolveAdditionalDirectionalLights, getCounts,
   };
 }

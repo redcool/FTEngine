@@ -31,7 +31,7 @@ export function createVmGpuBuffers({
     cullUniformGpu: device.createBuffer({ size: 304, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
     camUniformAGpu: device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
     camUniformBGpu: device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
-    resolveUniformGpu: device.createBuffer({ size: 1360, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
+    resolveUniformGpu: device.createBuffer({ size: 1456, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
   };
 }
 
@@ -195,7 +195,31 @@ export function writeVmCullUniforms({
   cullUniformU32[75] = 0;
 }
 
-/** 将本帧 Tile PBR Resolve 参数（VP、CSM 级联矩阵、PCSS 半影/偏移、光照与正交标志）写入 resolveUniform 并上传 GPU。 */
+export const MAX_VM_ADDITIONAL_DIR_LIGHTS = 3;
+
+/** 将最多 3 盏附加平行光（配合主光共 4 盏）打包为 24×f32（前 12=dir+intensity，后 12=rgb+active），自动跳过 enabled===false。 */
+export function packAdditionalDirLightsToFloat32(dirLights = [], out24 = new Float32Array(24)) {
+  out24.fill(0);
+  const list = Array.isArray(dirLights) ? dirLights : [];
+  let activeCount = 0;
+  for (let i = 0; i < list.length && activeCount < MAX_VM_ADDITIONAL_DIR_LIGHTS; i += 1) {
+    const L = list[i];
+    if (!L || L.enabled === false) continue;
+    const intensity = Math.max(0, Number(L.intensity ?? 1.0));
+    if (!Number.isFinite(intensity) || intensity <= 1e-5) continue;
+    let dx = Number(L.direction?.[0] ?? L.dx ?? 0.4), dy = Number(L.direction?.[1] ?? L.dy ?? 0.8), dz = Number(L.direction?.[2] ?? L.dz ?? 0.4);
+    const len = Math.hypot(dx, dy, dz) || 1;
+    dx /= len; dy /= len; dz /= len;
+    const r = Math.max(0, Number(L.color?.[0] ?? L.r ?? 1)), g = Math.max(0, Number(L.color?.[1] ?? L.g ?? 1)), b = Math.max(0, Number(L.color?.[2] ?? L.b ?? 1));
+    const o = activeCount * 4;
+    out24[o] = dx; out24[o + 1] = dy; out24[o + 2] = dz; out24[o + 3] = intensity;
+    out24[12 + o] = r; out24[13 + o] = g; out24[14 + o] = b; out24[15 + o] = 1.0;
+    activeCount += 1;
+  }
+  return { data: out24, activeCount };
+}
+
+/** 将本帧 Tile PBR Resolve 参数（VP、CSM 级联矩阵、PCSS 半影/偏移、多平行光与正交标志）写入 resolveUniform 并上传 GPU。 */
 export function writeVmResolveUniforms({
   device, resolveUniformGpu, resolveBuf, resolveF32, resolveU32,
   effVp, csmMats, csm, rtW, rtH, curViewMode, csmEnabled, curShadowFilter,
@@ -203,57 +227,26 @@ export function writeVmResolveUniforms({
   ssShadowEnabled, curPcssSoftness, curPcssMaxPen, camFwdScratch, orthoFlag,
   bentNormalStrength = 1.0, specularAaStrength = 1.0, specularAaMaxVar = 0.18,
   giVolumeSkyVis = 1.0, giVolumeIblInt = 1.0, giVolumeIblRoughBias = 0.0, giVolumeActive = false,
-  addShadowVPs = null, addShadowParams = null,
+  addShadowVPs = null, addShadowParams = null, addDirLights = null,
 }) {
   const penScales = computeCsmPenumbraScales(csm.lastHalfExtents, csm.shadowMapSize, curPcssSoftness, csm.lastZSpans);
   const biases = computeAdaptiveCsmBiases(csm.lastHalfExtents, csm.shadowMapSize, csm.lastZSpans);
   resolveF32.set(effVp, 0);
-  if (csmMats) {
-    resolveF32.set(csmMats[0], 16);
-    resolveF32.set(csmMats[1], 32);
-    resolveF32.set(csmMats[2], 48);
-  }
-  resolveU32[64] = rtW;
-  resolveU32[65] = rtH;
-  resolveU32[66] = curViewMode;
-  resolveU32[67] = csmEnabled ? curShadowFilter : 0;
-  resolveF32[68] = camPos3[0];
-  resolveF32[69] = camPos3[1];
-  resolveF32[70] = camPos3[2];
-  resolveF32[71] = curFog;
-  resolveF32[72] = curSunDir[0];
-  resolveF32[73] = curSunDir[1];
-  resolveF32[74] = curSunDir[2];
-  resolveF32[75] = curSunInt;
-  resolveF32[76] = sunColor[0];
-  resolveF32[77] = sunColor[1];
-  resolveF32[78] = sunColor[2];
-  resolveF32[79] = curPcfRad;
-  resolveF32[80] = csm.splits[0];
-  resolveF32[81] = csm.splits[1];
-  resolveF32[82] = csm.splits[2];
-  resolveF32[83] = csm.shadowMapSize;
-  resolveF32[87] = curTimeSec; // shCoeffs[0].w = 全局时间
-  resolveF32[91] = ssShadowEnabled ? 1.0 : 0.0; // shCoeffs[1].w = 屏幕阴影图快捷开关
-  resolveF32[95] = penScales[0];
-  resolveF32[99] = penScales[1];
-  resolveF32[103] = penScales[2]; // shCoeffs[2..4].w = PCSS 级联半影系数
-  resolveF32[107] = curPcssMaxPen; // shCoeffs[5].w = PCSS 最大半影纹素
-  resolveF32[111] = biases.normalBias[0];
-  resolveF32[115] = biases.zBias[0]; // shCoeffs[6..7].w = 近景级联自适应阴影偏移
-  resolveF32[123] = camFwdScratch[0];
-  resolveF32[127] = camFwdScratch[1];
-  resolveF32[131] = camFwdScratch[2];
-  resolveF32[135] = orthoFlag ? 1.0 : 0.0;
-  resolveF32[155] = bentNormalStrength;
-  resolveF32[159] = specularAaStrength;
-  resolveF32[163] = giVolumeSkyVis;
-  resolveF32[167] = giVolumeIblInt;
-  resolveF32[171] = giVolumeIblRoughBias;
-  resolveF32[175] = specularAaMaxVar;
-  resolveF32[179] = giVolumeActive ? 1.0 : 0.0;
+  if (csmMats) { resolveF32.set(csmMats[0], 16); resolveF32.set(csmMats[1], 32); resolveF32.set(csmMats[2], 48); }
+  resolveU32[64] = rtW; resolveU32[65] = rtH; resolveU32[66] = curViewMode; resolveU32[67] = csmEnabled ? curShadowFilter : 0;
+  resolveF32[68] = camPos3[0]; resolveF32[69] = camPos3[1]; resolveF32[70] = camPos3[2]; resolveF32[71] = curFog;
+  resolveF32[72] = curSunDir[0]; resolveF32[73] = curSunDir[1]; resolveF32[74] = curSunDir[2]; resolveF32[75] = curSunInt;
+  resolveF32[76] = sunColor[0]; resolveF32[77] = sunColor[1]; resolveF32[78] = sunColor[2]; resolveF32[79] = curPcfRad;
+  resolveF32[80] = csm.splits[0]; resolveF32[81] = csm.splits[1]; resolveF32[82] = csm.splits[2]; resolveF32[83] = csm.shadowMapSize;
+  resolveF32[87] = curTimeSec; resolveF32[91] = ssShadowEnabled ? 1.0 : 0.0;
+  resolveF32[95] = penScales[0]; resolveF32[99] = penScales[1]; resolveF32[103] = penScales[2]; resolveF32[107] = curPcssMaxPen;
+  resolveF32[111] = biases.normalBias[0]; resolveF32[115] = biases.zBias[0];
+  resolveF32[123] = camFwdScratch[0]; resolveF32[127] = camFwdScratch[1]; resolveF32[131] = camFwdScratch[2]; resolveF32[135] = orthoFlag ? 1.0 : 0.0;
+  resolveF32[155] = bentNormalStrength; resolveF32[159] = specularAaStrength; resolveF32[163] = giVolumeSkyVis; resolveF32[167] = giVolumeIblInt;
+  resolveF32[171] = giVolumeIblRoughBias; resolveF32[175] = specularAaMaxVar; resolveF32[179] = giVolumeActive ? 1.0 : 0.0;
   if (addShadowVPs && addShadowVPs.length >= 128) resolveF32.set(addShadowVPs.subarray(0, 128), 180); else resolveF32.fill(0, 180, 308);
   if (addShadowParams && addShadowParams.length >= 32) resolveF32.set(addShadowParams.subarray(0, 32), 308); else resolveF32.fill(0, 308, 340);
+  if (addDirLights && addDirLights.length >= 24) resolveF32.set(addDirLights.subarray(0, 24), 340); else resolveF32.fill(0, 340, 364);
   device.queue.writeBuffer(resolveUniformGpu, 0, resolveBuf);
 }
 

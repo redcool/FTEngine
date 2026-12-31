@@ -288,10 +288,10 @@ test('D148-QA-03: 隔离无锁 Chromium 真机全栈验真（v0920/v1000/v1100 �
     assert.equal(await waitUntil(cdp, `(() => { const f = document.getElementById('demo-frame'); try { return Boolean(f?.contentWindow?.__FT_REAL_NANITE_API__ && f.contentDocument?.getElementById('loading')?.style?.display === 'none'); } catch (e) { void e; return false; } })()`, 45000), true);
     await waitMs(500);
     const scRes = await cdp.eval(`(async () => {
-      const tb = document.querySelector('[data-ft-showcase-slim-topbar="1"]'), sb = document.querySelector('aside, .sidebar');
-      const topbarH = Math.round(tb.getBoundingClientRect().height);
+      const tb = document.querySelector('[data-ft-showcase-slim-topbar="1"], .ft-slim-topbar'), sb = document.querySelector('aside, .sidebar');
+      const topbarH = tb ? Math.round(tb.getBoundingClientRect().height) : 0;
       const hasFullBtn = Boolean(document.getElementById('btn-fullscreen') || Array.from(document.querySelectorAll('button')).some((b) => b.textContent.includes('全屏新窗口')));
-      document.getElementById('btn-sidebar-toggle').click(); await new Promise((r) => setTimeout(r, 350));
+      (document.querySelector('[data-ft-edge-toggle="1"]') || document.getElementById('btn-sidebar-toggle')).click(); await new Promise((r) => setTimeout(r, 350));
       const sbW = Math.round(sb.getBoundingClientRect().width);
       const frame = document.getElementById('demo-frame'), fdoc = frame.contentDocument, fr = frame.getBoundingClientRect();
       const helpBtn = fdoc.querySelector('[data-ft-showcase-help-btn="1"]'), bar = fdoc.querySelector('[data-ft-showcase-control-bar="1"], .ft-showcase-control-bar');
@@ -301,9 +301,9 @@ test('D148-QA-03: 隔离无锁 Chromium 真机全栈验真（v0920/v1000/v1100 �
       const m = fdoc.querySelector('[data-ft-showcase-help-modal="1"]'), openOk = Boolean(m && getComputedStyle(m).display !== 'none');
       frame.contentWindow.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape', bubbles: true }));
       await new Promise((r) => setTimeout(r, 150));
-      return { topbarH, hasFullBtn, sbW, frameW: Math.round(fr.width), overlapHelpBar, openOk, escClosed: Boolean(!m || getComputedStyle(m).display === 'none') };
+      return { topbarH, hasFullBtn, sbW, frameW: Math.round(fr.width), frameH: Math.round(fr.height), overlapHelpBar, openOk, escClosed: Boolean(!m || getComputedStyle(m).display === 'none') };
     })()`);
-    assert.ok(scRes.topbarH > 0 && scRes.topbarH <= 44 && !scRes.hasFullBtn && scRes.sbW === 0 && scRes.frameW === 1440 && scRes.overlapHelpBar === 0 && scRes.openOk && scRes.escClosed);
+    assert.ok(scRes.topbarH === 0 && !scRes.hasFullBtn && scRes.sbW === 0 && scRes.frameW === 1440 && scRes.frameH === 810 && scRes.overlapHelpBar === 0 && scRes.openOk && scRes.escClosed);
     assert.deepEqual([...cdp.consoleErrors, ...cdp.pageErrors, ...cdp.httpErrors], []);
   } finally {
     await safeCloseBrowserAndServer({ cdp, chromeProc: browserProc, devServerProc: devProc, userDataDir: profileDir });

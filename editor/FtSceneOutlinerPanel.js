@@ -170,9 +170,10 @@ export function createFtSceneOutlinerPanel({
       }
       for (const l of dynLights) {
         const lOn = l.enabled !== false && snap.lightsEnabled !== false;
+        const isDir = l.type === 'directional';
         appendTreeRow(list, {
-          ...l, kind: 'light', id: l.id, label: `💡 ${l.label}`,
-          pillText: l.type === 'spot' ? '聚光' : '点光', pillOn: lOn,
+          ...l, kind: 'light', id: l.id, label: `${isDir ? '☀' : '💡'} ${l.label}`,
+          pillText: isDir ? '平行光' : (l.type === 'spot' ? '聚光' : '点光'), pillOn: lOn,
         });
       }
       treeEl.appendChild(grp);

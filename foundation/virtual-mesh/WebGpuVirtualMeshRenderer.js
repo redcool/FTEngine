@@ -30,7 +30,7 @@ import { createFrameBudgetGovernor } from './FrameBudgetGovernor.js';
 import { createRenderTargetGenerationPool } from './RenderTargetGenerationPool.js';
 import { createMaterialArrayRegistry } from './MaterialArrayRegistry.js';
 import { createVirtualMeshRenderGraph, registerDefaultVirtualMeshPasses } from './VirtualMeshRenderGraph.js';
-import { initVmWebGpuDeviceAndContext, createVmGpuBuffers, createVmCorePipelines, createVmHiZCullBindGroups, computeVmCameraBasisAndFastMove, writeVmCullUniforms, writeVmResolveUniforms, encodeVmInterruptedPresent, createVmReadbackCounters, applyVmReadbackBuffer, buildVmRendererStats } from './WebGpuVirtualMeshRendererHelpers.js';
+import { initVmWebGpuDeviceAndContext, createVmGpuBuffers, createVmCorePipelines, createVmHiZCullBindGroups, computeVmCameraBasisAndFastMove, writeVmCullUniforms, writeVmResolveUniforms, packAdditionalDirLightsToFloat32, encodeVmInterruptedPresent, createVmReadbackCounters, applyVmReadbackBuffer, buildVmRendererStats } from './WebGpuVirtualMeshRendererHelpers.js';
 
 export { DEFAULT_FT_PBR_MATERIALS, packFtvmAssetsToGpuMegabuffer };
 
@@ -163,8 +163,9 @@ export async function createWebGpuVirtualMeshRenderer({
   const resetIndirectCpu = new Uint32Array([MAX_VERTS_PER_INDIRECT_CLUSTER, 0, 0, 0]);
   const resetCullFbHeadCpu = new Uint32Array([MAX_VERTS_PER_INDIRECT_CLUSTER, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
   const resetDispCpu = new Uint32Array([0, 1, 1, 0]);
-  const resolveBuf = new ArrayBuffer(1360);
-  const resolveF32 = new Float32Array(resolveBuf), resolveU32 = new Uint32Array(resolveBuf);
+  const resolveBuf = new ArrayBuffer(1456), resolveF32 = new Float32Array(resolveBuf), resolveU32 = new Uint32Array(resolveBuf);
+  const addDirLightsF32 = new Float32Array(24);
+  let addDirLightsSnap = [];
   resolveF32.set(DEFAULT_DAYLIGHT_SH9, 84);
   const curEnvColors = { ...DEFAULT_VM_ENV_COLORS, ...(environmentColors || {}) };
   writeVmEnvColorsToUniform(resolveF32, curEnvColors, 120);
@@ -272,7 +273,7 @@ export async function createWebGpuVirtualMeshRenderer({
         bentNormalStrength: gtaoPass.getEffectiveBentNormalStrength(),
         specularAaStrength: giAaBridge.state.specAaEnabled ? giAaBridge.state.specAaStr : 0.0, specularAaMaxVar: giAaBridge.state.specAaMaxVar,
         giVolumeSkyVis: giAaBridge.state.skyVis, giVolumeIblInt: giAaBridge.state.iblInt, giVolumeIblRoughBias: giAaBridge.state.iblRoughBias, giVolumeActive: giAaBridge.state.active,
-        addShadowVPs: additionalShadowPass.vpFloat32, addShadowParams: additionalShadowPass.paramsFloat32,
+        addShadowVPs: additionalShadowPass.vpFloat32, addShadowParams: additionalShadowPass.paramsFloat32, addDirLights: addDirLightsF32,
       }),
       impostorParams: { vp16: effVp, camPos3, camRight3: camRightScratch, sunDir3: curSunDir, sunColor3: curSunColor, sunIntensity: curSunInt, fogDensity: curFog, impostorDist: curImpDist, viewMode: curViewMode, swDepthBuf: swRaster.getSwDepthBuffer(), width: rtW },
       onFinalHdr: (finalHdrView, finalHdrTex, e2) => {
@@ -367,31 +368,25 @@ export async function createWebGpuVirtualMeshRenderer({
   const updateMaterial = (id, patch) => (!disposed && !deviceLost && materialRegistry.updateMaterial(id, patch) ? (device.queue.writeBuffer(materialGpu, 0, materialRegistry.packFloat32()), true) : false);
   const resetMaterial = (id) => (!disposed && !deviceLost && materialRegistry.resetMaterial(id) ? (device.queue.writeBuffer(materialGpu, 0, materialRegistry.packFloat32()), true) : false);
 
-  const pickAtPixel = (px, py) => picker.pickAtPixel({
-    px, py, width: rtPool.rtWidth, height: rtPool.rtHeight,
-    invVp16: invEffVpScratch, hwVisView: rtPool.visView, swVisBuf: swRaster.getSwVisBuffer(), mergedDepthView: rtPool.mergedDepthView,
-  });
+  const pickAtPixel = (px, py) => picker.pickAtPixel({ px, py, width: rtPool.rtWidth, height: rtPool.rtHeight, invVp16: invEffVpScratch, hwVisView: rtPool.visView, swVisBuf: swRaster.getSwVisBuffer(), mergedDepthView: rtPool.mergedDepthView });
   const pickAtNormalizedUv = (u, v) => pickAtPixel(Math.max(0, Math.min(1, Number(u) || 0)) * rtPool.rtWidth, Math.max(0, Math.min(1, Number(v) || 0)) * rtPool.rtHeight);
-  function setAutoDrsEnabled(flag) { autoDrsEnabled = Boolean(flag); if (!autoDrsEnabled) budgetGovernor.reset(); }
+  const setAutoDrsEnabled = (flag) => { autoDrsEnabled = Boolean(flag); if (!autoDrsEnabled) budgetGovernor.reset(); };
 
   const setGtaoEnabled = (f) => gtaoPass.setEnabled(Boolean(f)), setGtaoParams = (p) => gtaoPass.setParams(p), setScreenSpaceShadowEnabled = (f) => ssShadowPass.setEnabled(Boolean(f));
   const setBentNormalEnabled = (f) => gtaoPass.setBentNormalEnabled(Boolean(f)), setSpecularAaParams = giAaBridge.setSpecularAaParams;
   const setScreenSpaceShadowHalfRes = (f) => ssShadowPass.setHalfRes(Boolean(f)), setScreenSpaceShadowBilateral = (f) => ssShadowPass.setBilateralBlur(Boolean(f));
   const setPcssMinMipEnabled = (f) => csmMinMipPass.setEnabled(Boolean(f)), setCsmSplits = (s3) => csm.setSplits(s3);
   const setDynamicLights = (l) => tileLightCuller.setLights(l), setWaterConfig = (p) => waterPass.setConfig(p), setWaterEnabled = (f) => waterPass.setEnabled(Boolean(f));
-  function setPcssSoftness(v) { curPcssSoftness = Math.max(0.1, Math.min(4.0, Number(v) || 1.0)); }
-  function setPcssMaxPenumbraTexels(v) { curPcssMaxPen = Math.max(1.5, Math.min(12, Number(v) || 6.0)); ssShadowPass.setMaxPenumbraTexels(curPcssMaxPen); }
-  function setTsrMode(mode) { const m = FT_TSR_PRESETS[mode] ? mode : 'native'; if (m !== curTsrMode) { curTsrMode = m; tsrPass.resetHistory(); frameGenPass.reset(); } }
-  const setBlitAaMode = (m, s) => hdrGammaBlit.setAaMode(m, s);
-  function setFrameGenEnabled(flag) { curFrameGen = Boolean(flag); hasPendingInterp = false; frameGenPass.reset(); }
+  const setPcssSoftness = (v) => { curPcssSoftness = Math.max(0.1, Math.min(4.0, Number(v) || 1.0)); }, setBlitAaMode = (m, s) => hdrGammaBlit.setAaMode(m, s);
+  const setPcssMaxPenumbraTexels = (v) => { curPcssMaxPen = Math.max(1.5, Math.min(12, Number(v) || 6.0)); ssShadowPass.setMaxPenumbraTexels(curPcssMaxPen); };
+  const setTsrMode = (mode) => { const m = FT_TSR_PRESETS[mode] ? mode : 'native'; if (m !== curTsrMode) { curTsrMode = m; tsrPass.resetHistory(); frameGenPass.reset(); } };
+  const setFrameGenEnabled = (flag) => { curFrameGen = Boolean(flag); hasPendingInterp = false; frameGenPass.reset(); };
 
-  function setErrorThresholdPx(px) { curErrorPx = Math.max(0.25, Math.min(16, Number(px) || 1.0)); budgetGovernor.reset(); }
-  function setHiZEnabled(flag) { hiZEnabled = Boolean(flag && hiZ); }
-  function setCsmEnabled(flag) { csmEnabled = Boolean(flag); }
-  function setCsmTimeSlicing(flag) { csm.setTimeSlicingEnabled(Boolean(flag)); }
-  function setCsmStaticCache(flag) { csm.setStaticCacheEnabled(Boolean(flag)); }
-  function setShadowFilterMode(name) { curShadowFilter = typeof name === 'number' ? name : (SHADOW_FILTER_MAP[name] ?? 2); }
-  function setSunDirection(x, y, z) { const l = Math.hypot(x, y, z) || 1; curSunDir = [x / l, y / l, z / l]; }
+  const setErrorThresholdPx = (px) => { curErrorPx = Math.max(0.25, Math.min(16, Number(px) || 1.0)); budgetGovernor.reset(); };
+  const setHiZEnabled = (f) => { hiZEnabled = Boolean(f && hiZ); }, setCsmEnabled = (f) => { csmEnabled = Boolean(f); };
+  const setCsmTimeSlicing = (f) => csm.setTimeSlicingEnabled(Boolean(f)), setCsmStaticCache = (f) => csm.setStaticCacheEnabled(Boolean(f));
+  const setShadowFilterMode = (name) => { curShadowFilter = typeof name === 'number' ? name : (SHADOW_FILTER_MAP[name] ?? 2); };
+  const setSunDirection = (x, y, z) => { const l = Math.hypot(x, y, z) || 1; curSunDir = [x / l, y / l, z / l]; };
   function setSunLight(patch = {}) {
     if (!patch || typeof patch !== 'object') return getSunLight();
     if (Array.isArray(patch.direction) && patch.direction.length >= 3) setSunDirection(patch.direction[0], patch.direction[1], patch.direction[2]);
@@ -402,14 +397,16 @@ export async function createWebGpuVirtualMeshRenderer({
     return getSunLight();
   }
   const getSunLight = () => ({ enabled: mainSunEnabled && curSunInt > 1e-5, direction: [...curSunDir], color: [...curSunColor], intensity: curSunInt, baseIntensity: baseSunInt });
-  function setEnvironmentColors(patch = {}) { if (patch && typeof patch === 'object') { Object.assign(curEnvColors, patch); writeVmEnvColorsToUniform(resolveF32, curEnvColors, 120); } }
-  function setFogDensity(d) { curFog = Math.max(0, Math.min(0.05, Number(d) || 0)); }
-  function setImpostorDistance(m) { curImpDist = Math.max(140, Math.min(10000, Number(m) || 3000)); }
-  function setSwThresholdPx(px) { curSwPx = Math.max(4, Math.min(40, Number(px) || 18)); }
-  function setPcfRadius(px) { curPcfRad = Math.max(0.5, Math.min(6, Number(px) || 1.15)); }
-  const setShCoeffs9 = giAaBridge.setShCoeffs9, applyGiVolumeEval = giAaBridge.applyGiVolumeEval;
-  function resetHiZ() { if (!hiZ || disposed || deviceLost) return; const enc = device.createCommandEncoder(); hiZ.clearToFar(enc); device.queue.submit([enc.finish()]); }
-  function setViewMode(modeName) { const map = { lit: 0, meshlet: 1, lod: 2, normals: 3, csm: 4, uv: 5, hybrid: 6, material: 7, albedo: 8, normal_map: 9, metallic: 10, roughness: 11, occlusion: 12, vertex_color: 13, ss_shadow: 14, contact_shadow: 15 }; curViewMode = typeof modeName === 'number' ? modeName : (map[modeName] ?? 0); }
+  const setAdditionalDirectionalLights = (list = []) => {
+    const { activeCount } = packAdditionalDirLightsToFloat32(list, addDirLightsF32);
+    addDirLightsSnap = Array.isArray(list) ? list.filter((L) => L && L.enabled !== false && Number(L.intensity ?? 1) > 1e-5).slice(0, 3).map((L) => ({ ...L })) : [];
+    return activeCount;
+  };
+  const getAdditionalDirectionalLights = () => addDirLightsSnap.map((L) => ({ ...L })), setEnvironmentColors = (p = {}) => { if (p && typeof p === 'object') { Object.assign(curEnvColors, p); writeVmEnvColorsToUniform(resolveF32, curEnvColors, 120); } };
+  const setFogDensity = (d) => { curFog = Math.max(0, Math.min(0.05, Number(d) || 0)); }, setImpostorDistance = (m) => { curImpDist = Math.max(140, Math.min(10000, Number(m) || 3000)); };
+  const setSwThresholdPx = (px) => { curSwPx = Math.max(4, Math.min(40, Number(px) || 18)); }, setPcfRadius = (px) => { curPcfRad = Math.max(0.5, Math.min(6, Number(px) || 1.15)); };
+  const setShCoeffs9 = giAaBridge.setShCoeffs9, applyGiVolumeEval = giAaBridge.applyGiVolumeEval, resetHiZ = () => { if (!hiZ || disposed || deviceLost) return; const enc = device.createCommandEncoder(); hiZ.clearToFar(enc); device.queue.submit([enc.finish()]); };
+  const setViewMode = (modeName) => { const map = { lit: 0, meshlet: 1, lod: 2, normals: 3, csm: 4, uv: 5, hybrid: 6, material: 7, albedo: 8, normal_map: 9, metallic: 10, roughness: 11, occlusion: 12, vertex_color: 13, ss_shadow: 14, contact_shadow: 15 }; curViewMode = typeof modeName === 'number' ? modeName : (map[modeName] ?? 0); };
 
   const getStats = () => buildVmRendererStats({
     ...rb, avgInstLod0Tris, pbrTexArrays, gtaoPass, specularAaEnabled: giAaBridge.state.specAaEnabled, useAlphaTestVis, skinning, tileLightCuller, waterPass,
@@ -435,7 +432,7 @@ export async function createWebGpuVirtualMeshRenderer({
     setDynamicLights, setWaterConfig, setWaterEnabled, setAutoDrsEnabled, pickAtPixel, pickAtNormalizedUv,
     spawnInstance: dynamicPool.spawnInstance, despawnInstance: dynamicPool.despawnInstance, updateInstanceTransform: dynamicPool.updateInstanceTransform, updateInstanceAnimRow: dynamicPool.updateInstanceAnimRow, clearDynamicInstances: dynamicPool.clearAll, getDynamicPoolStats: dynamicPool.getStats,
     getInstanceTransform, updateAnyInstanceTransform, updateMaterial, resetMaterial, getMaterial: (id) => materialRegistry.getMaterialSnapshot(id),
-    setShadowFilterMode, setSunDirection, setSunLight, getSunLight, setEnvironmentColors, setFogDensity, setImpostorDistance, setSwThresholdPx, setPcfRadius, setShCoeffs9, resetHiZ, setViewMode,
+    setShadowFilterMode, setSunDirection, setSunLight, getSunLight, setAdditionalDirectionalLights, getAdditionalDirectionalLights, setEnvironmentColors, setFogDensity, setImpostorDistance, setSwThresholdPx, setPcfRadius, setShCoeffs9, resetHiZ, setViewMode,
     setTsrMode, setBlitAaMode, setFrameGenEnabled, uploadBoneFrameMatrices: skinning.uploadBoneFrameMatrices, uploadFromAnimTextureClip: skinning.uploadFromAnimTextureClip,
     getSceneBuffers: () => ({ hdrView: hdrGammaBlit.getHdrView(), scratchHdrView: hdrGammaBlit.getScratchHdrView(), mergedDepthView: rtPool.mergedDepthView, depthView: rtPool.depthView, ssShadowView: ssShadowPass.getOutputView(), ssShadowEnabled: ssShadowPass.isEnabled, csmMinMipView: csmMinMipPass.getOutputView() }),
     getLiveShaderTargets: () => [

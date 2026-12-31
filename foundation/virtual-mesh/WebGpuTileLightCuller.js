@@ -160,8 +160,11 @@ export function packDynamicLightsToFloat32(lights = [], outF32 = null, shadowAss
   const activeLights = [];
   for (let i = 0; i < count; i += 1) {
     const L = lights[i];
-    if (!L) { activeLights.push(null); continue; }
     const o = i * DYNAMIC_LIGHT_STRIDE_F32;
+    if (!L || L.enabled === false) {
+      buf[o + 11] = POINT_LIGHT_OUTER_COS_SENTINEL; buf[o + 14] = -1.0; buf[o + 15] = 0.0;
+      activeLights.push(null); continue;
+    }
     const px = Number(L.x ?? L.position?.[0]) || 0;
     const py = Number(L.y ?? L.position?.[1]) || 0;
     const pz = Number(L.z ?? L.position?.[2]) || 0;
@@ -213,32 +216,28 @@ export function createWebGpuTileLightCuller({ device } = {}) {
   const lightsTexView = lightsTex.createView();
   const lightsCpu = new Float32Array(MAX_VM_DYNAMIC_LIGHTS * DYNAMIC_LIGHT_STRIDE_F32);
 
-  let activeLightCount = 0;
-  let activeLightsList = [];
+  let activeLightCount = 0, activeLightsList = [], lastShadowAssign = null;
   let curTx = 0, curTy = 0, tileLightTex = null, tileLightView = null;
   let bg = null, lastHw = null, lastSw = null, lastMd = null, disposed = false;
 
   function uploadLightsRows(rowCount) {
     if (rowCount <= 0) return;
-    device.queue.writeTexture(
-      { texture: lightsTex, origin: [0, 0, 0] },
-      lightsCpu,
-      { bytesPerRow: 4 * 16, rowsPerImage: rowCount },
-      [4, rowCount, 1]
-    );
+    device.queue.writeTexture({ texture: lightsTex, origin: [0, 0, 0] }, lightsCpu, { bytesPerRow: 4 * 16, rowsPerImage: rowCount }, [4, rowCount, 1]);
   }
 
   function setLights(lights) {
     if (disposed) return 0;
-    const { count, activeLights } = packDynamicLightsToFloat32(lights, lightsCpu);
-    activeLightCount = count;
-    activeLightsList = activeLights;
+    const prev = lastShadowAssign && Array.isArray(lights)
+      ? lights.map((L, i) => (L && L.enabled !== false && L.castShadow ? lastShadowAssign[i] : null)) : null;
+    const { count, activeLights } = packDynamicLightsToFloat32(lights, lightsCpu, prev);
+    activeLightCount = count; activeLightsList = activeLights;
     uploadLightsRows(count);
     return count;
   }
 
   function applyShadowSliceAssignments(assignments = []) {
     if (disposed || activeLightCount <= 0) return false;
+    lastShadowAssign = assignments.map((a) => (a ? { layerIndex: a.layerIndex, packedModeStrength: a.packedModeStrength } : null));
     let changed = false;
     for (let i = 0; i < activeLightCount; i += 1) {
       const o = i * DYNAMIC_LIGHT_STRIDE_F32;

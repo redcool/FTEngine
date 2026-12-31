@@ -24,6 +24,7 @@ struct VmPbrResolveUniforms {
   envSkyZenith : vec4<f32>, envSkyHorizon : vec4<f32>, envGroundAlbedo : vec4<f32>, envReflGround : vec4<f32>,
   envReflSky : vec4<f32>, envHorizonGlow : vec4<f32>, envDustColor : vec4<f32>, envFogColor : vec4<f32>,
   sh16Band3 : array<vec4<f32>, 7>, addShadowVPs : array<mat4x4<f32>, 8>, addShadowParams : array<vec4<f32>, 8>,
+  addDirLightDirs : array<vec4<f32>, 3>, addDirLightCols : array<vec4<f32>, 3>,
 };
 struct VmClusterMeta {
   boundSphere : vec4<f32>, coneAndCutoff : vec4<f32>, lodErrors : vec4<f32>,
@@ -330,8 +331,14 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
   let extraStr = clamp(mat.extra.w, 0.0, 2.0);
   if (pbrMode == 3u) { F0 *= mix(vec3<f32>(1.0), ftHsvToRgb(vec3<f32>(fract((1.0 - ndv) * 1.8), 0.85, 1.0)), clamp(extraStr, 0.0, 1.0)); }
   let msGain = ftRoughMetalMultiScatterGain(F0, roughAa, ndv);
-  let sunLightCol = uRes.sunColorAndBias.rgb * uRes.sunDirAndIntensity.w * shadow;
-  var directLight = ftEvalPbr1DirectLight(n, surfT, surfB, V, sunDir, baseCol, F0, msGain, roughAa, a2, k, metal, pbrMode, extraStr, sunLightCol);
+  var directLight = vec3<f32>(0.0);
+  for (var di : u32 = 0u; di < 4u; di = di + 1u) {
+    let isMain = di == 0u; let aIdx = select(di - 1u, 0u, isMain);
+    let dInt = select(uRes.addDirLightDirs[aIdx].w, uRes.sunDirAndIntensity.w * shadow, isMain);
+    if (dInt > 1e-4) {
+      directLight += ftEvalPbr1DirectLight(n, surfT, surfB, V, normalize(select(uRes.addDirLightDirs[aIdx].xyz, sunDir, isMain)), baseCol, F0, msGain, roughAa, a2, k, metal, pbrMode, extraStr, select(uRes.addDirLightCols[aIdx].rgb, uRes.sunColorAndBias.rgb, isMain) * dInt);
+    }
+  }
 
   // 8×8 Tile 60 盏动态点光/聚光灯（统一复用 ftEvalPbr1DirectLight，全面支持 Aniso / CharlieD / 4S / 多散射！）
   let tileBaseX = i32((gid.x >> 3u) * 4u); let tileY = i32(gid.y >> 3u);

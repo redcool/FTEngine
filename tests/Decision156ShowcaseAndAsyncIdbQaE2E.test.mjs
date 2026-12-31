@@ -181,16 +181,16 @@ test('D156-QA-02: 隔离无锁 Chromium 实测新版 5 域 15 旗舰展示台 + 
     const p1 = path.join(VERIFY_DIR, '01_showcase_curated_15_flagships_live.png');
     fs.writeFileSync(p1, Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
 
-    // 1280×720 双视口零顶栏重叠复核
+    // 1280×720 双视口零顶栏验证（决策 #165 已彻底移除 40px 顶部黑条，总览直顶 0px）
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
     await sleep(120);
     const ov1280 = await cdp.eval(`(() => {
       const tb = document.querySelector('.ft-slim-topbar')?.getBoundingClientRect();
       const op = document.getElementById('overview-pane')?.getBoundingClientRect();
-      return { tbH: tb ? Math.round(tb.height) : 0, gap: tb && op ? Math.round(op.top - tb.bottom) : -1 };
+      return { tbH: tb ? Math.round(tb.height) : 0, opTop: op ? Math.round(op.top) : -1 };
     })()`);
-    assert.equal(ov1280.tbH, 40);
-    assert.ok(ov1280.gap >= 0, '1280×720 下总览区不得与顶栏重叠');
+    assert.equal(ov1280.tbH, 0);
+    assert.ok(ov1280.opTop >= 0 && ov1280.opTop <= 2, '1280×720 下极简无顶栏总览区应紧贴顶部 0px');
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 810, deviceScaleFactor: 1, mobile: false });
 
     // 搜索召回 22 个归档 + 归档抽屉展开
@@ -209,18 +209,20 @@ test('D156-QA-02: 隔离无锁 Chromium 实测新版 5 域 15 旗舰展示台 + 
     assert.equal(arcCheck.open, true);
     assert.equal(arcCheck.items, ovInfo.archiveCount);
 
-    // 深链 ?feature=ftwater-powerwater 兼容直达并带归档角标
+    // 深链 ?feature=ftwater-powerwater 兼容直达（决策 #165 移除顶栏后通过 activeFeatureId 与 iframe src 直验）
     await cdp.send('Page.navigate', { url: `http://127.0.0.1:${commPort}/examples/showcase.html?feature=ftwater-powerwater` });
     for (let i = 0; i < 60; i += 1) {
       if (await cdp.eval('Boolean(document.getElementById("demo-frame")?.contentDocument?.querySelector("canvas"))')) break;
       await sleep(100);
     }
     const legacyInfo = await cdp.eval(`({
-      pill: document.querySelector('.ft-slim-domain-pill')?.textContent || '',
+      activeId: window.__ftShowcase?.getActiveFeatureId?.() || '',
       src: document.getElementById('demo-frame')?.src || '',
+      reloadShown: document.getElementById('btn-reload')?.style?.display !== 'none',
     })`);
-    assert.ok(legacyInfo.pill.includes('归档'), `历史归档深链应显示归档角标，实得: ${legacyInfo.pill}`);
+    assert.equal(legacyInfo.activeId, 'ftwater-powerwater', `历史归档深链应激活 ftwater-powerwater，实得: ${legacyInfo.activeId}`);
     assert.ok(legacyInfo.src.includes('v0880-ftwater-powerwater-refraction-demo.html'));
+    assert.equal(legacyInfo.reloadShown, true, '加载归档页面后左侧栏底部重载按钮应可见');
 
     // 进入域 05 (v1100) 自动折叠左侧栏 + uncapped=1 透传至域 03 (v1150)
     await cdp.send('Page.navigate', { url: `http://127.0.0.1:${commPort}/examples/showcase.html?feature=gom-data-driven-editor` });
