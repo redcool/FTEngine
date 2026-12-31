@@ -1,90 +1,66 @@
-// ThreeAdditionalLightShadowAtlas.js — WebGL2/Three.js 统一 2048×2048 2D 附加局部光实时阴影图集渲染器（对齐 URP AdditionalLightsShadowmap · <=330L）。
-// 核心架构：
-//   1. 全场景全部局部阴影灯共享唯一 1 张 2048×2048 2D Depth Atlas（atlasTextureUnits === 1，rtRebuildCount === 0）；
-//   2. 聚光灯占 1 个 Tile；点光源采用「双聚光灯阴影模拟 (Dual-Spotlight Point Shadow)」，沿背靠背双宽角锥 (FOV=148°) 占 2 个连续 Tile；
-//   3. 静态灯脏标记缓存：光源位姿未变且 isStatic=true 时 0 重绘（staticDrawCalls === 0），仅对脏 Tile 执行局部 Scissor 深度清屏与光栅化；
-//   4. 一键零 GC 同步至 FT_PBR 6 变体零宏材质（syncToFtPbrMaterials），4 轮创建/销毁严格 +0/+0 零泄漏。
-
+// ThreeAdditionalLightShadowAtlas.js — WebGL2/Three.js 统一 2048×2048 2D 附加局部光实时阴影图集渲染器（严格 <=8 切片 · <=330L）。
 import { createSpotShadowAtlas } from './SpotShadowAtlas.js';
 import { FT_LOCAL_SHADOW_MODES, resolveLightSpotCosines } from '../../foundation/pbr-core/FtUnifiedLightMath.js';
-import {
-  DEFAULT_DUAL_SPOT_FOV_DEG,
-  buildPerspectiveLightViewProj,
-  computeDualSpotAxes,
-} from '../../foundation/virtual-mesh/WebGpuAdditionalLightShadowPass.js';
+import { DEFAULT_DUAL_SPOT_FOV_DEG, buildPerspectiveLightViewProj, computeDualSpotAxes } from '../../foundation/virtual-mesh/WebGpuAdditionalLightShadowPass.js';
+import { MAX_WEBGL2_LOCAL_SHADOW_SLICES, selectWebGl2LocalShadowLights } from '../../foundation/virtual-mesh/FtShadowTierPolicy.js';
 import { FT_PBR_MAX_ADDITIONAL_SHADOW_TILES, writeFtPbrLocalLightSlot } from '../pbr/FtPbrLocalLightsSnippet.js';
 
+export { MAX_WEBGL2_LOCAL_SHADOW_SLICES };
 const DEG_TO_RAD = Math.PI / 180;
+const norm3 = (d, fb = [0, -1, 0]) => { const x = Number(d?.[0]) || 0, y = Number(d?.[1]) || 0, z = Number(d?.[2]) || 0, l = Math.hypot(x, y, z); return l > 1e-6 ? [x / l, y / l, z / l] : [...fb]; };
+const poseKeyOf = (p, d, r, f) => { const q = (v) => Math.round((Number(v) || 0) * 1000); return `${q(p[0])},${q(p[1])},${q(p[2])}|${q(d[0])},${q(d[1])},${q(d[2])}|${q(r)}|${q(f)}`; };
 
-function norm3(d, fb = [0, -1, 0]) {
-  const x = Number(d?.[0]) || 0, y = Number(d?.[1]) || 0, z = Number(d?.[2]) || 0;
-  const l = Math.hypot(x, y, z);
-  return l > 1e-6 ? [x / l, y / l, z / l] : [...fb];
-}
-
-function poseKeyOf(pos, dir, radius, fovRad) {
-  const q = (v) => Math.round((Number(v) || 0) * 1000);
-  return `${q(pos[0])},${q(pos[1])},${q(pos[2])}|${q(dir[0])},${q(dir[1])},${q(dir[2])}|${q(radius)}|${q(fovRad)}`;
-}
-
-/** 创建 Three.js / WebGL2 统一 2048×2048 AdditionalLightsShadowmap 2D 图集管理器。 */
-export function createThreeAdditionalLightShadowAtlas({
-  THREE = null,
-  maxAtlasResolution = 2048,
-  activeResolution = 2048,
-  gridSize = 4,
-  dualSpotFovDeg = DEFAULT_DUAL_SPOT_FOV_DEG,
-} = {}) {
+/** 创建 Three.js / WebGL2 统一 2048×2048 AdditionalLightsShadowmap 2D 图集管理器（严格 8 局部阴影切片上限）。 */
+export function createThreeAdditionalLightShadowAtlas({ THREE = null, maxAtlasResolution = 2048, activeResolution = 2048, gridSize = 4, dualSpotFovDeg = DEFAULT_DUAL_SPOT_FOV_DEG } = {}) {
   const maxRes = Math.max(512, Math.trunc(Number(maxAtlasResolution) || 2048));
   const slotAtlas = createSpotShadowAtlas({ maxAtlasResolution: maxRes, activeResolution, gridSize });
-  const maxTiles = FT_PBR_MAX_ADDITIONAL_SHADOW_TILES;
-
-  let depthTex = null;
-  let renderTarget = null;
-  let depthOverrideMat = null;
-  let shadowCam = null;
+  const maxTiles = Math.min(MAX_WEBGL2_LOCAL_SHADOW_SLICES, FT_PBR_MAX_ADDITIONAL_SHADOW_TILES);
+  let depthTex = null, renderTarget = null, depthOverrideMat = null, shadowCam = null;
   const tmpMat4 = THREE && typeof THREE.Matrix4 === 'function' ? new THREE.Matrix4() : null;
-
   if (THREE) {
     if (typeof THREE.DepthTexture === 'function') {
       depthTex = new THREE.DepthTexture(maxRes, maxRes);
-      if (THREE.NearestFilter !== undefined) {
-        depthTex.minFilter = THREE.NearestFilter;
-        depthTex.magFilter = THREE.NearestFilter;
-      }
+      if (THREE.NearestFilter !== undefined) { depthTex.minFilter = THREE.NearestFilter; depthTex.magFilter = THREE.NearestFilter; }
     }
     if (typeof THREE.WebGLRenderTarget === 'function') {
-      renderTarget = new THREE.WebGLRenderTarget(maxRes, maxRes, {
-        minFilter: THREE.NearestFilter,
-        magFilter: THREE.NearestFilter,
-        depthBuffer: true,
-        stencilBuffer: false,
-        depthTexture: depthTex || undefined,
-      });
+      renderTarget = new THREE.WebGLRenderTarget(maxRes, maxRes, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: true, stencilBuffer: false, depthTexture: depthTex || undefined });
       if (depthTex && !renderTarget.depthTexture) renderTarget.depthTexture = depthTex;
     }
-    if (typeof THREE.MeshDepthMaterial === 'function') {
-      depthOverrideMat = new THREE.MeshDepthMaterial();
-    }
-    if (typeof THREE.PerspectiveCamera === 'function') {
-      shadowCam = new THREE.PerspectiveCamera(60, 1, 0.2, 30);
-    }
+    if (typeof THREE.MeshDepthMaterial === 'function') depthOverrideMat = new THREE.MeshDepthMaterial();
+    if (typeof THREE.PerspectiveCamera === 'function') shadowCam = new THREE.PerspectiveCamera(60, 1, 0.2, 30);
   }
-
-  const fallbackAtlasTex = depthTex || renderTarget?.depthTexture || renderTarget?.texture || {
-    isAdditionalShadowAtlasFallback: true, width: maxRes, height: maxRes,
-  };
+  const fallbackAtlasTex = depthTex || renderTarget?.depthTexture || renderTarget?.texture || { isAdditionalShadowAtlasFallback: true, width: maxRes, height: maxRes };
 
   /** @type {Map<string, any>} */
   const lights = new Map();
   const tileMatrices = Array.from({ length: maxTiles }, () => new Float32Array(16));
   const tileRects = Array.from({ length: maxTiles }, () => [0, 0, 0, 0]);
   const tileParams = Array.from({ length: maxTiles }, () => [1 / maxRes, 0.01, 0.0006, 0.2]);
-  let lastRenderedTiles = 0;
-  let totalTilePasses = 0;
-  let staticTileCacheSkips = 0;
-  let sceneDirty = false;
-  let disposed = false;
+  let lastRenderedTiles = 0, totalTilePasses = 0, staticTileCacheSkips = 0, lastUsedSlices = 0, droppedShadowLightCount = 0;
+  let sceneDirty = false, disposed = false;
+
+  /** 当请求局部阴影切片总计超过 WebGL2 上限 8 时，按优先级/相机距离/强度稳定重排切片归属（严格 <= 8 切片）。 */
+  function rebalancePrioritySlices(camPos3 = [0, 0, 0]) {
+    let totalWanted = 0;
+    for (const rec of lights.values()) {
+      if (rec.castShadow && rec.intensity > 0.001) totalWanted += rec.type === 'spot' ? 1 : 2;
+    }
+    if (totalWanted <= maxTiles) {
+      let used = 0;
+      for (const rec of lights.values()) { if (rec.castShadow && rec.baseTile >= 0) used += rec.tileCount; }
+      lastUsedSlices = used; droppedShadowLightCount = 0;
+      return { usedSlices: used, droppedCount: 0 };
+    }
+    const { selected, dropped, usedSlices } = selectWebGl2LocalShadowLights([...lights.values()], camPos3, maxTiles);
+    const chosen = new Map(selected.map((s) => [s.id, s]));
+    for (const rec of lights.values()) {
+      const pick = chosen.get(rec.id);
+      const nextBase = pick ? pick.baseSlice : -1, nextCnt = pick ? pick.slicesNeeded : 0;
+      if (rec.baseTile !== nextBase || rec.tileCount !== nextCnt) { rec.baseTile = nextBase; rec.tileCount = nextCnt; rec.dirty = true; }
+    }
+    lastUsedSlices = usedSlices; droppedShadowLightCount = dropped.length;
+    return { usedSlices, droppedCount: dropped.length };
+  }
 
   function computeTileRect(slotIdx) {
     const g = slotAtlas.getDiagnostics().gridSize;
@@ -174,12 +150,11 @@ export function createThreeAdditionalLightShadowAtlas({
     return true;
   }
 
-  /** 执行本帧局部阴影图集更新（静止静态灯 0 DrawCall；仅脏 Tile 执行局部 Scissor 渲染）。 */
-  function renderShadowAtlas({ renderer = null, scene = null, forceAll = false } = {}) {
-    if (disposed) return { renderedTiles: 0, skippedStaticTiles: 0 };
+  function renderShadowAtlas({ renderer = null, scene = null, camPos3 = [0, 0, 0], forceAll = false } = {}) {
+    if (disposed) return { renderedTiles: 0, skippedStaticTiles: 0, usedSlices: 0, droppedShadowLights: 0 };
+    const reb = rebalancePrioritySlices(camPos3);
     const invAtlas = 1 / maxRes;
-    let rendered = 0;
-    let skipped = 0;
+    let rendered = 0, skipped = 0;
     const dirtyTasks = [];
 
     for (const rec of lights.values()) {
@@ -210,6 +185,11 @@ export function createThreeAdditionalLightShadowAtlas({
       const prevTarget = typeof renderer.getRenderTarget === 'function' ? renderer.getRenderTarget() : null;
       const prevOverride = scene.overrideMaterial;
       const prevAutoClear = renderer.autoClear;
+      const prevVp = THREE?.Vector4 ? new THREE.Vector4() : { x: 0, y: 0, z: 0, w: 0 };
+      const hasPrevVp = typeof renderer.getViewport === 'function' && Boolean(renderer.getViewport(prevVp));
+      const prevSc = THREE?.Vector4 ? new THREE.Vector4() : { x: 0, y: 0, z: 0, w: 0 };
+      const hasPrevSc = typeof renderer.getScissor === 'function' && Boolean(renderer.getScissor(prevSc));
+      const prevScTest = typeof renderer.getScissorTest === 'function' ? Boolean(renderer.getScissorTest()) : false;
       renderer.setRenderTarget(renderTarget);
       renderer.autoClear = false;
       if (depthOverrideMat) scene.overrideMaterial = depthOverrideMat;
@@ -240,16 +220,18 @@ export function createThreeAdditionalLightShadowAtlas({
         rendered += 1;
       }
 
-      renderer.setScissorTest?.(false);
       scene.overrideMaterial = prevOverride;
       renderer.autoClear = prevAutoClear;
       renderer.setRenderTarget(prevTarget);
+      if (hasPrevVp) renderer.setViewport?.(prevVp.x, prevVp.y, prevVp.z, prevVp.w);
+      if (hasPrevSc) renderer.setScissor?.(prevSc.x, prevSc.y, prevSc.z, prevSc.w);
+      renderer.setScissorTest?.(prevScTest);
     } else {
       rendered = dirtyTasks.length;
     }
 
     lastRenderedTiles = rendered;
-    return { renderedTiles: rendered, skippedStaticTiles: skipped };
+    return { renderedTiles: rendered, skippedStaticTiles: skipped, usedSlices: reb.usedSlices, droppedShadowLights: reb.droppedCount };
   }
 
   /** 将唯一 1 槽 Shadow Atlas 与前 4 盏活跃局部光源零 GC 同步写入 FT_PBR 独立材质组。 */
@@ -294,7 +276,11 @@ export function createThreeAdditionalLightShadowAtlas({
 
   function getDiagnostics() {
     const base = slotAtlas.getDiagnostics();
-    return { ...base, atlasTextureUnits: 1, lightCount: lights.size, lastRenderedTiles, staticCacheHitRate: totalTilePasses > 0 ? Number((staticTileCacheSkips / totalTilePasses).toFixed(3)) : 0 };
+    return {
+      ...base, atlasTextureUnits: 1, maxShadowSlices: maxTiles, usedShadowSlices: lastUsedSlices,
+      droppedShadowLightCount, lightCount: lights.size, lastRenderedTiles,
+      staticCacheHitRate: totalTilePasses > 0 ? Number((staticTileCacheSkips / totalTilePasses).toFixed(3)) : 0,
+    };
   }
 
   function dispose() {

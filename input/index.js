@@ -2,3 +2,5 @@
 export * from './InputSourceAdapter.js';
 export * from './InputManager.js';
 export * from './PlayerInputComponent.js';
+export * from './FtGamepadAndHapticsAdapter.js';
+export * from './FtInputBufferAndRebindStore.js';

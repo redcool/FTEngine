@@ -1,6 +1,6 @@
 # FTEngine FT-Instance 工作原理与使用手册
 
-> **适用版本**：FTEngine `v0.9.7.0+`（L0 零依赖基础核归位 `FTEngine/foundation/ft-instance/*`）
+> **适用版本**：FTEngine `v0.9.7.0 ~ v0.20.x`（L0 零依赖基础核归位 `FTEngine/foundation/ft-instance/*`；全引擎演进见 [路线图](./plan/ROADMAP.md)）
 > **实机演示入口**：[v0960-ft-instance-all-in-one-demo.html](../examples/v0960-ft-instance-all-in-one-demo.html)（全能 5 合 1 实战台）、[v0910-webgl2-cdlod-terrain-vdm-demo.html](../examples/v0910-webgl2-cdlod-terrain-vdm-demo.html)（纯 WebGL2 2-DC 保底台）
 
 ---

@@ -1,6 +1,6 @@
 # FTEngine FT-StaticBatch 工作原理与使用手册
 
-> **适用版本**：FTEngine `v0.9.7.0+`（L0 零依赖静态合批核归位 `FTEngine/foundation/ft-instance/FtStaticBatchChunkMerger.js`）
+> **适用版本**：FTEngine `v0.9.7.0 ~ v0.20.x`（L0 零依赖静态合批核归位 `FTEngine/foundation/ft-instance/FtStaticBatchChunkMerger.js`；全引擎演进见 [路线图](./plan/ROADMAP.md)）
 > **实机演示入口**：[v0970-ft-staticbatch-singleobject-demo.html](../examples/v0970-ft-staticbatch-singleobject-demo.html)（348 建筑 64m 静默合批 + 单物 O(1) 开关显隐 + SingleObject 对照台）
 
 ---

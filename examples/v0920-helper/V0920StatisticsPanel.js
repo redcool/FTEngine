@@ -1,4 +1,4 @@
-// V0920StatisticsPanel.js — UE5 统一 32px 窗头 [▾][↺][×] Statistics 浮窗、3D Clustered 遥测与常驻 GPU 使用率条（0 .innerHTML / 0 Emoji / <=240L · 决策 #163/#165/#167）。
+// V0920StatisticsPanel.js — UE5 统一 32px 窗头 [▾][↺][×] Statistics 浮窗、3D Clustered/Shadow Atlas 动静分离遥测与常驻 GPU 使用率条（<=240L · 决策 #163-#171）。
 
 import { createFtIcon } from '../../editor/ui-core/FtIconRegistry.js';
 
@@ -49,9 +49,17 @@ export function formatClusteredLightTelemetry(clustered) {
   return `3D Clustered ${dims} (${kb} KB)`;
 }
 
-/** 格式化 Shadow Atlas 实时统计（可选读取 vmRenderer.getStats().shadowAtlasStats，零耦合）。 */
+/** 格式化 Shadow Atlas 实时统计（兼容 D169 基础统计与 D171 4K/2K 动静分离双缓存遥测，零耦合）。 */
 export function formatShadowAtlasTelemetry(atlas) {
   if (!atlas || typeof atlas !== 'object') return 'CSM 3级联';
+  if (atlas.effectiveResolution !== undefined || atlas.staticRedraws !== undefined || atlas.deviceMaxTex2D !== undefined) {
+    const eff = Number(atlas.effectiveResolution ?? atlas.atlasSize) || 4096;
+    const maxD = Number(atlas.deviceMaxTex2D) || eff;
+    const hits = Number(atlas.staticCacheHits) || 0, redraws = Number(atlas.staticRedraws) || 0, dyn = Number(atlas.dynamicOverlayDraws) || 0;
+    const rawRate = Number(atlas.staticCacheHitRate);
+    const pct = (hits + redraws) > 0 ? Math.round((hits / (hits + redraws)) * 100) : (Number.isFinite(rawRate) ? Math.round(rawRate <= 1 ? rawRate * 100 : rawRate) : 0);
+    return `Shadow Atlas ${eff}² (设备上限 ${maxD}) · 静态命中 ${pct}% · 静重绘 ${redraws} / 动叠加 ${dyn}`;
+  }
   const sz = Number(atlas.atlasSize) || 4096;
   const dir = Number(atlas.dirShadowCount ?? 1), loc = Number(atlas.localShadowCount ?? 0);
   const used = Number(atlas.usedTiles ?? 0), cap = Number(atlas.totalCapacity ?? 0);
@@ -118,9 +126,9 @@ export function createV0920StatisticsPanel({
   const clusterK = doc.createElement('span'); clusterK.className = 'k'; clusterK.textContent = '照明剔除';
   const clusterV = doc.createElement('span'); clusterV.className = 'v'; clusterV.id = 'st-clustered'; clusterV.textContent = '待检测';
   valueEls['st-clustered'] = clusterV; clusterRow.append(clusterK, clusterV);
-  const atlasRow = doc.createElement('div'); atlasRow.className = 'ft-stats-cluster';
+  const atlasRow = doc.createElement('div'); atlasRow.className = 'ft-stats-cluster'; atlasRow.style.cssText = 'flex-wrap:wrap;row-gap:2px;white-space:normal;';
   const atlasK = doc.createElement('span'); atlasK.className = 'k'; atlasK.textContent = '阴影图集';
-  const atlasV = doc.createElement('span'); atlasV.className = 'v'; atlasV.id = 'st-shadow-atlas'; atlasV.textContent = 'CSM 3级联';
+  const atlasV = doc.createElement('span'); atlasV.className = 'v'; atlasV.id = 'st-shadow-atlas'; atlasV.style.cssText = 'white-space:normal;word-break:keep-all;line-height:1.32;'; atlasV.textContent = 'CSM 3级联';
   valueEls['st-shadow-atlas'] = atlasV; atlasRow.append(atlasK, atlasV);
   body.append(grid, clusterRow, atlasRow);
 
@@ -166,7 +174,7 @@ export function createV0920StatisticsPanel({
   function updateMetrics(metrics = {}) {
     if (disposed) return;
     if (metrics.clusteredLightStats !== undefined) clusterV.textContent = formatClusteredLightTelemetry(metrics.clusteredLightStats);
-    if (metrics.shadowAtlasStats !== undefined) atlasV.textContent = formatShadowAtlasTelemetry(metrics.shadowAtlasStats);
+    if (metrics.shadowAtlasStats !== undefined) { const txt = formatShadowAtlasTelemetry(metrics.shadowAtlasStats); atlasV.textContent = txt; atlasV.title = txt; }
     if (externalPanel?.update) {
       const pt = metrics.passTimings || {};
       const perPass = [
@@ -174,24 +182,16 @@ export function createV0920StatisticsPanel({
         { name: '大气+雾', gpuMs: Number(pt.atmoFogMs) || 0 }, { name: '漫射GI', gpuMs: Number(pt.giMs) || 0 },
         { name: 'Hi-Z SSR', gpuMs: Number(pt.ssrMs) || 0 }, { name: 'Bloom+DoF', gpuMs: Number(pt.postMs) || 0 },
       ];
-      externalPanel.update({
-        fps: metrics.fps, frameMs: metrics.frameMs, gpuMs: metrics.gpuMs, width: metrics.width, height: metrics.height,
-        renderScale: metrics.renderScale, sourceTris: metrics.sourceTris, uniqueTris: metrics.uniqueTris,
-        hwTris: metrics.hwClusters, swTris: metrics.swClusters, impostorCount: metrics.impostors,
-        cullChunk: metrics.cullChunk, cullInst: metrics.cullInst, cullClu: metrics.cullClu,
-        pagePoolPages: metrics.pagePoolPages, pagePoolMb: metrics.pagePoolMb, clusteredLightStats: metrics.clusteredLightStats, perPass,
-      });
+      externalPanel.update({ fps: metrics.fps, frameMs: metrics.frameMs, gpuMs: metrics.gpuMs, width: metrics.width, height: metrics.height, renderScale: metrics.renderScale, sourceTris: metrics.sourceTris, uniqueTris: metrics.uniqueTris, hwTris: metrics.hwClusters, swTris: metrics.swClusters, impostorCount: metrics.impostors, cullChunk: metrics.cullChunk, cullInst: metrics.cullInst, cullClu: metrics.cullClu, pagePoolPages: metrics.pagePoolPages, pagePoolMb: metrics.pagePoolMb, clusteredLightStats: metrics.clusteredLightStats, perPass });
     }
   }
-
   return {
     get isOpen() { return openState; }, get isCollapsed() { return collapsed; },
     rootElement: root, valueEls, open: () => setOpen(true), close: () => setOpen(false), toggle: () => setOpen(!openState),
     setOpen, setCollapsed, resetLayout, dockForRightSidebar, updateMetrics,
     dispose() {
       if (disposed) return; disposed = true;
-      btnCol.removeEventListener('click', onColClick); btnRst.removeEventListener('click', onRstClick);
-      btnCls.removeEventListener('click', onClsClick); hdr.removeEventListener('dblclick', onHdrDbl);
+      btnCol.removeEventListener('click', onColClick); btnRst.removeEventListener('click', onRstClick); btnCls.removeEventListener('click', onClsClick); hdr.removeEventListener('dblclick', onHdrDbl);
       if (typeof unregWin === 'function') unregWin();
       externalPanel?.dispose?.(); externalPanel = null; root.remove?.();
     },

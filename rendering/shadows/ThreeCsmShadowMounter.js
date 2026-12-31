@@ -18,24 +18,20 @@ import {
 export { installThreePowerShadowFilterPatch, restoreThreeShadowFilterPatch };
 
 export const CSM_DEFAULT_INTENSITY_WEIGHTS = Object.freeze({
+  1: Object.freeze([1.0]),
   2: Object.freeze([0.65, 0.35]),
   3: Object.freeze([0.55, 0.30, 0.15]),
 });
 
-function sanitizeNum(val, fallback) {
-  const n = Number(val);
-  return Number.isFinite(n) ? n : fallback;
-}
+const sanitizeNum = (val, fallback) => { const n = Number(val); return Number.isFinite(n) ? n : fallback; };
 
 function resolveCascadeWeights(count, customWeights) {
   if (Array.isArray(customWeights) && customWeights.length === count) {
     let sum = 0;
     for (let i = 0; i < count; i += 1) sum += Math.max(0, sanitizeNum(customWeights[i], 0));
-    if (sum > 1e-6) {
-      return customWeights.map((w) => Math.max(0, sanitizeNum(w, 0)) / sum);
-    }
+    if (sum > 1e-6) return customWeights.map((w) => Math.max(0, sanitizeNum(w, 0)) / sum);
   }
-  return count === 2 ? [...CSM_DEFAULT_INTENSITY_WEIGHTS[2]] : [...CSM_DEFAULT_INTENSITY_WEIGHTS[3]];
+  return [...(CSM_DEFAULT_INTENSITY_WEIGHTS[count] || CSM_DEFAULT_INTENSITY_WEIGHTS[3])];
 }
 
 /**
@@ -66,13 +62,10 @@ export function mountCsmShadowsToThree(options = {}) {
     : { applied: false, mode: 'none' };
 
   let totalIntensity = Math.max(0, sanitizeNum(options.intensity, 2.6));
+  let activeCascadeCount = cascadeCount;
   let lightDir = normalizeDir3(options.lightDirection || { x: 0.48, y: 0.80, z: 0.36 });
-  let enabled = options.enabled !== false;
-  let disposed = false;
-  let updateCount = 0;
-  let originShiftX = 0;
-  let originShiftY = 0;
-  let originShiftZ = 0;
+  let enabled = options.enabled !== false, disposed = false, updateCount = 0;
+  let originShiftX = 0, originShiftY = 0, originShiftZ = 0;
 
   const cascadeSplits = computePracticalCascadeSplits(nearMeters, maxShadowDistance, cascadeCount, splitLambda);
   const weights = resolveCascadeWeights(cascadeCount, options.cascadeIntensityWeights);
@@ -158,85 +151,50 @@ export function mountCsmShadowsToThree(options = {}) {
     }
   }
 
-  /**
-   * 逐帧更新所有 CSM 级联阴影位置与世界纹素网格对齐（0 运行期对象分配）。
-   */
   function update(camera) {
     if (disposed || !enabled) return false;
     readCameraPose(camera);
-
-    for (let i = 0; i < cascades.length; i += 1) {
+    for (let i = 0; i < activeCascadeCount; i += 1) {
       const c = cascades[i];
       _focusWorld.x = _camPos.x + _camForward.x * c.forwardOffset;
       _focusWorld.y = _camPos.y + _camForward.y * c.forwardOffset * 0.25;
       _focusWorld.z = _camPos.z + _camForward.z * c.forwardOffset;
-
-      const snapped = computeSnappedCascadeLightMatrix(
-        _focusWorld,
-        c.radius,
-        lightDir,
-        c.shadowResolution
-      );
-
-      const cx = snapped.snappedWorldCenter.x;
-      const cy = snapped.snappedWorldCenter.y;
-      const cz = snapped.snappedWorldCenter.z;
+      const snapped = computeSnappedCascadeLightMatrix(_focusWorld, c.radius, lightDir, c.shadowResolution);
+      const cx = snapped.snappedWorldCenter.x, cy = snapped.snappedWorldCenter.y, cz = snapped.snappedWorldCenter.z;
       const dist = c.radius * lightDistanceMultiplier;
-
       c.light.target.position.set(cx, cy, cz);
-      c.light.position.set(
-        cx + lightDir.x * dist,
-        cy + lightDir.y * dist,
-        cz + lightDir.z * dist
-      );
-      c.light.target.updateMatrixWorld();
-      c.light.updateMatrixWorld();
-
-      c.lastSnappedCenter.x = cx;
-      c.lastSnappedCenter.y = cy;
-      c.lastSnappedCenter.z = cz;
+      c.light.position.set(cx + lightDir.x * dist, cy + lightDir.y * dist, cz + lightDir.z * dist);
+      c.light.target.updateMatrixWorld(); c.light.updateMatrixWorld();
+      c.lastSnappedCenter.x = cx; c.lastSnappedCenter.y = cy; c.lastSnappedCenter.z = cz;
       c.lastWorldUnitsPerTexel = snapped.worldUnitsPerTexel;
-      c.lastPhaseRemainderX = snapped.texelPhaseRemainderX;
-      c.lastPhaseRemainderY = snapped.texelPhaseRemainderY;
+      c.lastPhaseRemainderX = snapped.texelPhaseRemainderX; c.lastPhaseRemainderY = snapped.texelPhaseRemainderY;
     }
-
     updateCount += 1;
     return true;
   }
 
-  function setLightDirection(nextDir) {
-    if (disposed) return lightDir;
-    lightDir = normalizeDir3(nextDir);
-    return { ...lightDir };
-  }
-
-  function setIntensity(nextIntensity) {
-    if (disposed) return totalIntensity;
-    totalIntensity = Math.max(0, sanitizeNum(nextIntensity, totalIntensity));
+  function applyActiveCascadeWeights() {
+    const activeW = activeCascadeCount === cascadeCount ? weights : resolveCascadeWeights(activeCascadeCount);
     for (let i = 0; i < cascades.length; i += 1) {
-      cascades[i].light.intensity = totalIntensity * cascades[i].weight;
-    }
-    return totalIntensity;
-  }
-
-  function setColor(hexOrColor) {
-    if (disposed) return;
-    for (let i = 0; i < cascades.length; i += 1) {
-      if (cascades[i].light.color && typeof cascades[i].light.color.set === 'function') {
-        cascades[i].light.color.set(hexOrColor);
-      }
+      const active = i < activeCascadeCount;
+      cascades[i].weight = active ? activeW[i] : 0;
+      cascades[i].light.visible = enabled && active;
+      cascades[i].light.castShadow = enabled && active;
+      cascades[i].light.intensity = active ? totalIntensity * activeW[i] : 0;
     }
   }
 
-  function setEnabled(flag) {
-    if (disposed) return false;
-    enabled = Boolean(flag);
-    rootGroup.visible = enabled;
-    for (let i = 0; i < cascades.length; i += 1) {
-      cascades[i].light.castShadow = enabled;
-    }
-    return enabled;
+  function setCsmCascadeCount(nextCount) {
+    if (disposed) return activeCascadeCount;
+    activeCascadeCount = Math.max(1, Math.min(cascadeCount, Math.floor(sanitizeNum(nextCount, cascadeCount))));
+    applyActiveCascadeWeights();
+    return activeCascadeCount;
   }
+
+  function setLightDirection(nextDir) { if (disposed) return lightDir; lightDir = normalizeDir3(nextDir); return { ...lightDir }; }
+  function setIntensity(nextIntensity) { if (disposed) return totalIntensity; totalIntensity = Math.max(0, sanitizeNum(nextIntensity, totalIntensity)); applyActiveCascadeWeights(); return totalIntensity; }
+  function setColor(hexOrColor) { if (disposed) return; for (let i = 0; i < cascades.length; i += 1) cascades[i].light.color?.set?.(hexOrColor); }
+  function setEnabled(flag) { if (disposed) return false; enabled = Boolean(flag); rootGroup.visible = enabled; applyActiveCascadeWeights(); return enabled; }
 
   function applyOriginShift(dx = 0, dy = 0, dz = 0) {
     if (disposed) return;
@@ -277,26 +235,17 @@ export function mountCsmShadowsToThree(options = {}) {
   }
 
   function getStats() {
-    let activeIntensitySum = 0;
-    let totalShadowTexels = 0;
-    for (let i = 0; i < cascades.length; i += 1) {
+    let activeIntensitySum = 0, totalShadowTexels = 0;
+    for (let i = 0; i < activeCascadeCount; i += 1) {
       activeIntensitySum += cascades[i].light.intensity;
       totalShadowTexels += cascades[i].shadowResolution * cascades[i].shadowResolution;
     }
     return {
-      cascadeCount,
-      isMobile,
-      enabled,
-      shadowFilterMode: shadowFilterPatch.mode,
-      shadowFilterPatchApplied: shadowFilterPatch.applied,
-      maxShadowDistance,
-      cascadeSplits: [...cascadeSplits],
-      totalIntensity,
-      activeIntensitySum: Number(activeIntensitySum.toFixed(6)),
-      estimatedShadowVramBytes: totalShadowTexels * 4,
-      updateCount,
-      originShift: [originShiftX, originShiftY, originShiftZ],
-      disposed,
+      cascadeCount, activeCascadeCount, isDegradedToSingleCascade: activeCascadeCount === 1,
+      isMobile, enabled, shadowFilterMode: shadowFilterPatch.mode, shadowFilterPatchApplied: shadowFilterPatch.applied,
+      maxShadowDistance, cascadeSplits: [...cascadeSplits], totalIntensity,
+      activeIntensitySum: Number(activeIntensitySum.toFixed(6)), estimatedShadowVramBytes: totalShadowTexels * 4,
+      updateCount, originShift: [originShiftX, originShiftY, originShiftZ], disposed,
     };
   }
 
@@ -326,13 +275,7 @@ export function mountCsmShadowsToThree(options = {}) {
     cascadeSplits,
     lights: cascades.map((c) => c.light),
     update,
-    setLightDirection,
-    setIntensity,
-    setColor,
-    setEnabled,
-    applyOriginShift,
-    getCascadeInfo,
-    getStats,
-    dispose,
+    setLightDirection, setIntensity, setColor, setEnabled, setCsmCascadeCount,
+    applyOriginShift, getCascadeInfo, getStats, getCsmStats: getStats, dispose,
   };
 }

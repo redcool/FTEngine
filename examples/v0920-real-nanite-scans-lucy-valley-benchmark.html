@@ -258,6 +258,18 @@
           <button id="btn-ss-shadow" class="active">屏幕阴影图: 开</button>
           <button id="btn-ss-half">阴影半分辨: 关</button>
         </div>
+        <div class="ctrl-row" style="margin-top:4px;margin-bottom:3px;">
+          <span class="hud-inline-lbl">Shadow Atlas</span>
+          <div class="seg-group" style="margin:0;">
+            <button id="btn-shadow-atlas-auto" class="active" title="自动按设备上限选择最优 Shadow Atlas（桌面 4096² / 移动 2048²）">Auto(4K)</button>
+            <button id="btn-shadow-atlas-4k" title="4096² 高清 Shadow Atlas（受设备 maxTextureDimension2D 保护）">4096²</button>
+            <button id="btn-shadow-atlas-2k" title="2048² 轻量 Shadow Atlas（省显存/低端 GPU）">2048²</button>
+          </div>
+        </div>
+        <div class="btn-row-2">
+          <button id="btn-shadow-static-split" class="active" title="静态阴影缓存与动态投影体分离双缓存（动态体移动时静态重绘=0）">动静阴影分离: 开</button>
+          <button id="btn-shadow-dyn-caster" title="生成平滑巡游动态投影测试体，实时验证静重绘=0与动叠加递增">动态阴影测试体: 关</button>
+        </div>
       </div>
 
       <!-- 2. 光源区（Unity/UE 统一平等光源工具条：平行光 / 点光 / 聚光平等管理） -->
@@ -947,6 +959,11 @@
     let ssShadowOn = params.get('ssShadow') !== '0';
     let ssShadowHalf = params.get('ssHalf') === '1';
     let ssShadowHalfUserTouched = params.has('ssHalf');
+    let curShadowAtlasMode = params.get('shadowAtlas') === '2048' ? 2048 : (params.get('shadowAtlas') === '4096' ? 4096 : 'auto');
+    let shadowStaticSplitOn = params.get('shadowSplit') !== '0';
+    let shadowDynCasterDemoOn = false;
+    let shadowDynCasterSlot = -1;
+    let shadowDynPhase = 0;
     let curThermalPacing = (params.get('uncapped') === '1' || params.get('fps') === '0')
       ? FT_THERMAL_PACING_MODES.UNCAPPED
       : (params.get('fps') === '120' ? FT_THERMAL_PACING_MODES.PACED_120 : FT_THERMAL_PACING_MODES.VSYNC_60);
@@ -2930,6 +2947,7 @@
       dynSpawnedSlots.length = 0;
       dynHiddenSlots.clear();
       hierarchyHiddenMeshScales.clear();
+      shadowDynCasterSlot = -1;
       primitiveSpawner?.resetSession?.();
       hierarchyAdapter?.resetSession?.();
       const remap = new Map(built.assetIndices.map((origIdx, localIdx) => [origIdx, localIdx]));
@@ -3083,6 +3101,9 @@
       }
       vmRenderer.setDynamicLights(lightsOn ? activeLights.filter((L) => L && L.enabled !== false) : []);
       vmRenderer.setAdditionalDirectionalLights?.(lightStore.resolveAdditionalDirectionalLights(3));
+      vmRenderer.setShadowAtlasResolution?.(curShadowAtlasMode);
+      vmRenderer.setShadowStaticDynamicSplit?.(shadowStaticSplitOn);
+      if (shadowDynCasterDemoOn) updateDynamicShadowCasterPose(0);
       if (typeof syncLightsHudCount === 'function') syncLightsHudCount();
       if (typeof clearSelection === 'function') clearSelection();
       if (isInitialBoot) bootTracker.markBootComplete();
@@ -3203,6 +3224,90 @@
       syncSsShadowUi();
       resetFpsWindow();
     });
+    const syncShadowAtlasSplitUi = () => {
+      $('btn-shadow-atlas-auto')?.classList.toggle('active', curShadowAtlasMode === 'auto');
+      $('btn-shadow-atlas-4k')?.classList.toggle('active', curShadowAtlasMode === 4096);
+      $('btn-shadow-atlas-2k')?.classList.toggle('active', curShadowAtlasMode === 2048);
+      if ($('btn-shadow-static-split')) {
+        $('btn-shadow-static-split').classList.toggle('active', shadowStaticSplitOn);
+        $('btn-shadow-static-split').textContent = `动静阴影分离: ${shadowStaticSplitOn ? '开' : '关'}`;
+      }
+      if ($('btn-shadow-dyn-caster')) {
+        $('btn-shadow-dyn-caster').classList.toggle('active', shadowDynCasterDemoOn);
+        $('btn-shadow-dyn-caster').textContent = `动态阴影测试体: ${shadowDynCasterDemoOn ? '开' : '关'}`;
+      }
+    };
+    function computeDynamicShadowCasterPos(phase) {
+      const isJackie = curSceneKey === 'jackie_showcase';
+      const isCanyon = curSceneKey === 'ue5_canyon_original';
+      const center = isJackie ? [0.4, 2.0, -5.6] : (isCanyon ? [-4.0, 4.8, -82.0] : [0.0, 4.2, -26.0]);
+      const radius = isJackie ? 1.5 : (isCanyon ? 4.2 : 3.6);
+      return [center[0] + Math.cos(phase) * radius, center[1] + Math.sin(phase * 2.0) * 0.35, center[2] + Math.sin(phase) * radius];
+    }
+    function updateDynamicShadowCasterPose(dt = 0) {
+      if (!shadowDynCasterDemoOn || !vmRenderer || vmRenderer.isDisposed) return null;
+      shadowDynPhase += Math.max(0, Number(dt) || 0) * 1.15;
+      const pos = computeDynamicShadowCasterPos(shadowDynPhase);
+      const isJackie = curSceneKey === 'jackie_showcase';
+      const sc = isJackie ? [0.55, 0.55, 0.55] : [1.15, 1.15, 1.15];
+      if (shadowDynCasterSlot < 0 && Number.isInteger(primitiveAssetIndexMap.sphere)) {
+        shadowDynCasterSlot = vmRenderer.spawnInstance?.({
+          assetIndex: primitiveAssetIndexMap.sphere,
+          materialId: 2,
+          layer: FT_DEFAULT_LAYERS.DYNAMIC_PROPS,
+          x: pos[0], y: pos[1], z: pos[2],
+          rotation: [0, shadowDynPhase, 0],
+          scale: sc,
+          animRow: -1,
+          userId: 9801,
+        }) ?? -1;
+      } else if (shadowDynCasterSlot >= 0) {
+        vmRenderer.updateAnyInstanceTransform?.(shadowDynCasterSlot, { position: pos, rotation: [0, shadowDynPhase, 0], scale: sc });
+      }
+      vmRenderer.setDynamicShadowCasters?.([{ id: 'v0920_dyn_shadow_orb', position: pos, radius: isJackie ? 0.9 : 1.8, enabled: true }]);
+      return pos;
+    }
+    function setShadowAtlasResolutionInV0920(mode = 'auto') {
+      const norm = (mode === 'auto' || mode == null) ? 'auto' : (Number(mode) <= 2048 ? 2048 : 4096);
+      curShadowAtlasMode = norm;
+      const res = vmRenderer?.setShadowAtlasResolution?.(curShadowAtlasMode) || { requestedResolution: curShadowAtlasMode, effectiveResolution: curShadowAtlasMode === 2048 ? 2048 : 4096 };
+      syncShadowAtlasSplitUi();
+      const st = vmRenderer?.getStats?.();
+      if (st?.shadowAtlasStats) statisticsPanel?.updateMetrics?.({ shadowAtlasStats: st.shadowAtlasStats });
+      resetFpsWindow();
+      return res;
+    }
+    function setShadowStaticDynamicSplitInV0920(enabled) {
+      shadowStaticSplitOn = Boolean(enabled);
+      vmRenderer?.setShadowStaticDynamicSplit?.(shadowStaticSplitOn);
+      syncShadowAtlasSplitUi();
+      const st = vmRenderer?.getStats?.();
+      if (st?.shadowAtlasStats) statisticsPanel?.updateMetrics?.({ shadowAtlasStats: st.shadowAtlasStats });
+      return shadowStaticSplitOn;
+    }
+    function setShadowDynamicCasterDemoInV0920(enabled, { autoSeedLight = true } = {}) {
+      shadowDynCasterDemoOn = Boolean(enabled);
+      if (shadowDynCasterDemoOn) {
+        if (autoSeedLight && !lightsOn && activeLights.length === 0 && lightStore.getAdditionalDirectionalLights(3).length === 0) {
+          activateLocalShadowDemoPreset();
+        }
+        updateDynamicShadowCasterPose(0);
+      } else {
+        if (shadowDynCasterSlot >= 0) {
+          vmRenderer?.despawnInstance?.(shadowDynCasterSlot);
+          shadowDynCasterSlot = -1;
+        }
+        vmRenderer?.setDynamicShadowCasters?.([]);
+      }
+      syncShadowAtlasSplitUi();
+      return { enabled: shadowDynCasterDemoOn, slot: shadowDynCasterSlot };
+    }
+    syncShadowAtlasSplitUi();
+    $('btn-shadow-atlas-auto')?.addEventListener('click', () => setShadowAtlasResolutionInV0920('auto'));
+    $('btn-shadow-atlas-4k')?.addEventListener('click', () => setShadowAtlasResolutionInV0920(4096));
+    $('btn-shadow-atlas-2k')?.addEventListener('click', () => setShadowAtlasResolutionInV0920(2048));
+    $('btn-shadow-static-split')?.addEventListener('click', () => setShadowStaticDynamicSplitInV0920(!shadowStaticSplitOn));
+    $('btn-shadow-dyn-caster')?.addEventListener('click', () => setShadowDynamicCasterDemoInV0920(!shadowDynCasterDemoOn));
     $('btn-gtao').classList.toggle('active', gtaoOn);
     $('btn-gtao').textContent = `GTAO+接触影: ${gtaoOn ? '开' : '关'}`;
     $('btn-gtao').addEventListener('click', () => {
@@ -4283,6 +4388,7 @@
         }
       }
       applyCamera(dt);
+      if (shadowDynCasterDemoOn) updateDynamicShadowCasterPose(dt);
       const isPlayView = viewportSession.editPlayMode === EDIT_PLAY_MODES.PLAY && !viewportSession.isSceneViewWindow();
       const sceneCamDesc = cameraStack.getCamera('scene_camera');
       const mainGameCam = cameraStack.getCamera('main_game_camera');
@@ -4635,6 +4741,16 @@
       },
       getAdditionalDirectionalLights: () => lightStore.getAdditionalDirectionalLights(3),
       getShadowAtlasStats: () => vmRenderer?.getStats?.()?.shadowAtlasStats ?? null,
+      setShadowAtlasResolution: setShadowAtlasResolutionInV0920,
+      setShadowStaticDynamicSplit: setShadowStaticDynamicSplitInV0920,
+      setShadowDynamicCasterDemo: setShadowDynamicCasterDemoInV0920,
+      invalidateStaticShadows: () => vmRenderer?.invalidateStaticShadows?.(),
+      getShadowUiState: () => ({
+        atlasMode: curShadowAtlasMode,
+        staticDynamicSplit: shadowStaticSplitOn,
+        dynamicCasterDemo: shadowDynCasterDemoOn,
+        dynamicCasterSlot: shadowDynCasterSlot,
+      }),
       spawnPrimitive: spawnPrimitiveInScene,
       getEmptyNodes: () => primitiveSpawner?.listEmptyNodes?.() || [],
       selectEmptyNode: selectEmptyNodeById,

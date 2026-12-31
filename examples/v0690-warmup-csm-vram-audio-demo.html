@@ -75,6 +75,9 @@
     <div class="btns">
       <button id="btn-csm3" class="active">PC 3级 CSM</button>
       <button id="btn-csm2">Mobile 2级 CSM</button>
+      <button id="btn-csm1">1级退化 CSM</button>
+      <button id="btn-local-4pt">4点光(8切)</button>
+      <button id="btn-local-8sp">8聚光(8切)</button>
       <button id="btn-lru">加载 +4MB 触发 LRU 淘汰</button>
       <button id="btn-audio">发 10 声源压测抢占</button>
       <button id="btn-fade">切场景淡出/淡入</button>
@@ -84,6 +87,7 @@
     import * as THREE from 'three';
     import { createShaderWarmupManager } from '../rendering/pipeline/ShaderWarmupManager.js';
     import { mountCsmShadowsToThree } from '../rendering/shadows/ThreeCsmShadowMounter.js';
+    import { createThreeAdditionalLightShadowAtlas } from '../rendering/shadows/ThreeAdditionalLightShadowAtlas.js';
     import { createAssetManager } from '../core/AssetManager.js';
     import { createSpatialAudioEngine, AUDIO_BUS_IDS } from '../audio/index.js';
     import { convertSceneToFtPbr } from '../rendering/pbr/FtPbrMaterialAdapter.js';
@@ -267,14 +271,45 @@
     }
     burstAudioVoices();
 
-    document.getElementById('btn-csm3').addEventListener('click', () => rebuildCsm(false));
-    document.getElementById('btn-csm2').addEventListener('click', () => rebuildCsm(true));
+    const ftPbrMats = [];
+    scene.traverse((o) => { if (o.isMesh && o.material?.userData?.ftPbrUniforms) ftPbrMats.push(o.material); });
+    const localShadowAtlas = createThreeAdditionalLightShadowAtlas({ THREE, maxAtlasResolution: 2048 });
+    let localShadowPreset = 'none';
+    const localLightIds = [];
+    function applyWebGl2LocalShadowPreset(mode = '4point') {
+      while (localLightIds.length) localShadowAtlas.removeLight(localLightIds.pop());
+      localShadowPreset = mode;
+      const specs = mode === '8spot'
+        ? Array.from({ length: 8 }, (_, i) => ({ id: `wg_sp_${i}`, type: 'spot', x: -10.5 + i * 3.0, y: 7.5, z: 3 + (i % 2) * 5, direction: [0, -1, -0.25], radius: 22, intensity: 14, color: i % 2 ? [0.35, 0.78, 1.0] : [1.0, 0.74, 0.32], outerAngleDeg: 54, castShadow: true }))
+        : (mode === '10overflow'
+          ? Array.from({ length: 10 }, (_, i) => ({ id: `wg_ov_${i}`, type: 'spot', x: -12 + i * 2.6, y: 7.5, z: 4, direction: [0, -1, -0.2], radius: 20, intensity: 12 - i * 0.4, color: [1.0, 0.82, 0.45], outerAngleDeg: 52, castShadow: true }))
+          : Array.from({ length: 4 }, (_, i) => ({ id: `wg_pt_${i}`, type: 'point', x: -9 + i * 6, y: 5.2, z: 5, radius: 18, intensity: 15, color: i % 2 ? [0.28, 0.85, 1.0] : [1.0, 0.62, 0.28], castShadow: true })));
+      for (const s of specs) { localShadowAtlas.upsertLight(s); localLightIds.push(s.id); }
+      const res = localShadowAtlas.renderShadowAtlas({ renderer, scene, camPos3: [camera.position.x, camera.position.y, camera.position.z], forceAll: true });
+      localShadowAtlas.syncToFtPbrMaterials(ftPbrMats);
+      document.getElementById('btn-local-4pt')?.classList.toggle('active', mode === '4point');
+      document.getElementById('btn-local-8sp')?.classList.toggle('active', mode === '8spot');
+      updateHud();
+      return { mode, ...res, diag: localShadowAtlas.getDiagnostics() };
+    }
+
+    document.getElementById('btn-csm3').addEventListener('click', () => { if (csmRig.getStats().cascadeCount < 3) rebuildCsm(false); else { csmRig.setCsmCascadeCount(3); csmRig.update(camera); } syncCsmBtns(); updateHud(); });
+    document.getElementById('btn-csm2').addEventListener('click', () => { rebuildCsm(true); syncCsmBtns(); updateHud(); });
+    document.getElementById('btn-csm1').addEventListener('click', () => { csmRig.setCsmCascadeCount(1); csmRig.update(camera); syncCsmBtns(); updateHud(); });
+    document.getElementById('btn-local-4pt').addEventListener('click', () => applyWebGl2LocalShadowPreset('4point'));
+    document.getElementById('btn-local-8sp').addEventListener('click', () => applyWebGl2LocalShadowPreset('8spot'));
     document.getElementById('btn-lru').addEventListener('click', () => { spawnMockAsset(4, false); updateHud(); });
     document.getElementById('btn-audio').addEventListener('click', () => { burstAudioVoices(); updateHud(); });
     document.getElementById('btn-fade').addEventListener('click', () => {
       fadeOut = !fadeOut;
       audioEngine.crossfadeBus(AUDIO_BUS_IDS.MUSIC, fadeOut ? 0.15 : 1.0, 0.8);
     });
+    function syncCsmBtns() {
+      const a = csmRig.getStats().activeCascadeCount;
+      document.getElementById('btn-csm3')?.classList.toggle('active', a === 3);
+      document.getElementById('btn-csm2')?.classList.toggle('active', a === 2);
+      document.getElementById('btn-csm1')?.classList.toggle('active', a === 1);
+    }
 
     const elWarmup = document.getElementById('st-warmup');
     const elCsm = document.getElementById('st-csm');
@@ -290,12 +325,13 @@
       const aud = audioEngine.getDiagnostics();
       const fadeG = audioEngine.getBusFadeGain(AUDIO_BUS_IDS.MUSIC);
 
+      const loc = localShadowAtlas.getDiagnostics();
       elWarmup.textContent = `${warmupResult.mode === 'compile_async' ? 'Async' : 'Slice'} ${warmupResult.compiledCount}/${warmupResult.totalTargets} (${warmupResult.elapsedMs.toFixed(1)}ms)`;
-      elCsm.textContent = `${csmStats.cascadeCount}级 · Δtex=${c0 ? c0.texelPhaseRemainderX.toFixed(4) : '0.0000'}`;
+      elCsm.textContent = `${csmStats.activeCascadeCount}/${csmStats.cascadeCount}级${csmStats.isDegradedToSingleCascade ? ' (退化)' : ''} · Δtex=${c0 ? c0.texelPhaseRemainderX.toFixed(4) : '0.0000'}`;
       elVram.textContent = `${(vram.usedVramBytes / MB).toFixed(1)}/${(vram.maxVramBytes / MB).toFixed(0)}MB · 汰${vram.evictedCount}`;
       elAudio.textContent = `活${aud.activeVoices}/汰${aud.culledByTopK} · 淡${fadeG.toFixed(2)}`;
       elBar.style.width = `${Math.min(100, Math.round(vram.utilizationRatio * 100))}%`;
-      elDetail.textContent = `CSM总光强=${csmStats.activeIntensitySum.toFixed(2)} | 切分=[${csmStats.cascadeSplits.map((s) => s.toFixed(0)).join(',')}]m | Audio手势监听=${aud.unlock.listenersAttached ? '就绪' : '已解锁'}`;
+      elDetail.textContent = `CSM总光强=${csmStats.activeIntensitySum.toFixed(2)} | 局部阴影=${loc.usedShadowSlices}/${loc.maxShadowSlices}切片(${localShadowPreset},丢弃${loc.droppedShadowLightCount}) | 切分=[${csmStats.cascadeSplits.map((s) => s.toFixed(0)).join(',')}]m`;
     }
 
     let t = 0;
@@ -311,10 +347,13 @@
     window.__v0690Demo = {
       warmupResult,
       getCsmStats: () => csmRig.getStats(),
+      setCsmCascadeCount: (n) => { const c = csmRig.setCsmCascadeCount(n); csmRig.update(camera); syncCsmBtns(); updateHud(); return csmRig.getStats(); },
+      applyLocalShadowPreset: applyWebGl2LocalShadowPreset,
+      getLocalShadowStats: () => localShadowAtlas.getDiagnostics(),
       getVramStats: () => assetMgr.getVramBudgetStats(),
       getAudioStats: () => audioEngine.getDiagnostics(),
       triggerLruEvict: () => { spawnMockAsset(4, false); updateHud(); },
-      switchMobileCsm: (flag) => { rebuildCsm(flag); updateHud(); },
+      switchMobileCsm: (flag) => { rebuildCsm(flag); syncCsmBtns(); updateHud(); },
     };
 
     updateHud();
@@ -350,6 +389,10 @@
           dynamicProps[i].position.x = -5 + i * 5 + Math.sin(t * 1.4 + i) * 2.2;
         }
         csmRig.update(camera);
+        if (localLightIds.length > 0) {
+          localShadowAtlas.renderShadowAtlas({ renderer, scene, camPos3: [camera.position.x, camera.position.y, camera.position.z] });
+          localShadowAtlas.syncToFtPbrMaterials(ftPbrMats);
+        }
         audioEngine.setListenerPose({ x: camera.position.x, y: camera.position.y, z: camera.position.z });
         audioEngine.update(dt);
         renderer.render(scene, camera);

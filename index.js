@@ -173,7 +173,20 @@ export {
   FT_DEFAULT_VEHICLE_CONFIG,
   FtVehicleSuspensionSystem,
   createFtVehicleSuspensionSystem,
+  createKccSweepFromColliders,
+  createFtKinematicCharacterController,
+  createFtPhysicsJobStepper,
 } from './physics/index.js';
+export {
+  FT_GAMEPAD_PROFILES,
+  detectGamepadProfile,
+  applyRadialDeadzoneCurve,
+  createFtGamepadAndHapticsAdapter,
+  FT_INPUT_REBIND_STORAGE_KEY,
+  DEFAULT_FT_REBIND_MAP,
+  createFtInputBuffer,
+  createFtInputRebindStore,
+} from './input/index.js';
 export {
   FtGameObject,
   FtComponent,
@@ -247,6 +260,22 @@ export {
   WGSL_SHADOW_ATLAS_TILE_CLEAR_VERT,
   WGSL_SHADOW_ATLAS_SAMPLER_HELPER,
 } from './foundation/virtual-mesh/FtShadowAtlasAllocator.js';
+export {
+  WGSL_SHADOW_ATLAS_TILE_COPY_SHADER,
+} from './foundation/virtual-mesh/WebGpuAdditionalLightShadowPass.js';
+export {
+  FT_SHADOW_BACKENDS,
+  FT_SHADOW_RESOLUTION_MODES,
+  MAX_WEBGL2_LOCAL_SHADOW_SLICES,
+  FT_SHADOW_TIER_POLICY,
+  resolveAdaptiveShadowAtlasResolution,
+  getShadowTierSpec,
+  selectWebGl2LocalShadowLights,
+} from './foundation/virtual-mesh/FtShadowTierPolicy.js';
+export {
+  testCasterIntersectsShadowTile,
+  createFtShadowStaticDynamicCache,
+} from './foundation/virtual-mesh/FtShadowStaticDynamicCache.js';
 export {
   FT_PRIMITIVE_TYPES,
   buildCubeMesh,

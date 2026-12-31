@@ -1,5 +1,6 @@
 # FT VirtualMesh 使用必读手册（FTEngine 渲染架构与业务落地指南）
 
+> **同步版本**：`FTEngine v0.20.x`（已演进升级 `32×18×24` 3D Clustered WebGPU 光照、4 平行光全阴影 + `4096²` 自适应 Shadow Atlas、`FTWater 2.1`、独立异步流式加载 `async-loader/` 与 `FTEditor 3.0`；全引擎演进见 [路线图](./plan/ROADMAP.md)）  
 > **适用对象**：游戏业务程序、关卡策划、技术美术（TA）、AI Agent 自动化工具链开发  
 > **核心理念**：`架构 + 独立零件 + 接口串联成流` —— 让 3A 级百亿面虚拟几何、GPU 骨骼蒙皮、零射线拾取、动态刷怪与跨端降级成为项目组开箱即用的标准底座。
 

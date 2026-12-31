@@ -219,7 +219,7 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
         tileLightCuller: d.tileLightCuller, additionalDirLights: f.additionalDirLights, camPos3: f.camPos3, camForward3: f.camFwdScratch,
         instanceCount: d.explicitInstCount + (d.dynSlotCount > 0 ? 65536 : 0),
         cullingMask: f.cullingMask ?? 0xffffffff, timeSec: f.timeSec || 0,
-        hasDynamicMoving: Boolean(f.hasDynamicMoving), onAdditionalShadowRaster: f.onAdditionalShadowRaster,
+        hasDynamicMoving: Boolean(f.hasDynamicMoving), onAdditionalShadowRaster: f.onAdditionalShadowRaster, onDynamicShadowRaster: f.onDynamicShadowRaster,
       });
     },
   });

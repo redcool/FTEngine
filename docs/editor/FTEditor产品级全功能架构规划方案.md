@@ -1,11 +1,14 @@
-# `FTEditor` 产品级全功能架构规划方案（v2.0 人类审定终稿）
+# `FTEditor` 产品级全功能架构规划方案（v2.0 历史归档参考）
+
+> **归档状态**：`[HISTORICAL REFERENCE · 已被 FTEditor 3.0 现役总案取代]` — 现役编辑器设计体系与 `v0.20.x` 实装规范请直接查阅：  
+> [DESIGN-TA-FTEDITOR-UX-001.md](../design/DESIGN-TA-FTEDITOR-UX-001.md) ｜ [DESIGN-TA-PANEL-UNIFICATION-001.md](../design/DESIGN-TA-PANEL-UNIFICATION-001.md) ｜ [DESIGN-TA-HIERARCHY-INSPECTOR-GIZMOS-001.md](../design/DESIGN-TA-HIERARCHY-INSPECTOR-GIZMOS-001.md) ｜ [已完成里程碑](../plan/COMPLETED_MILESTONES.md)
 
 > **定稿日期**：2026-12-10（经人类 `gamebox1` 审阅确认全部 4 项关键决策与三阶段排期）  
 > **起草角色**：`FTEngineMaster`  
-> **状态**：`[APPROVED_FOR_PM_REVIEW · 待 PM 组织跨席评审与分期立项]`  
+> **状态**：`[HISTORICAL REFERENCE · 已收编并升级至 FTEditor 3.0]`  
 > **设计原则**：**产品级 KISS（Keep It Simple, Solid & Scriptable）**  
 > **核心定位**：**Agent-First（让 Agent 看得见、调得准、彻底告别盲猜）+ Human-Friendly（人类可顺手微调与审核，非重度手工主力）**  
-> **承接基线**：全面兼容并收编已落地的 [FTEditor通用场景与Prefab编辑器规划方案.md](./FTEditor通用场景与Prefab编辑器规划方案.md)（v1.0）、[FTEditor_Phase1技术设计案.md](./FTEditor_Phase1技术设计案.md)（`v0.0.1.13`）、[FTStoryRuntime与FTEditor_Story标签页技术设计案.md](../world/FTStoryRuntime与FTEditor_Story标签页技术设计案.md)（`v0.0.1.14`）及 [FT废土引擎渲染路线与地形水体交互雾技术设计案.md](../rendering/FT废土引擎渲染路线与地形水体交互雾技术设计案.md)（`v0.0.1.21~23`）。
+> **承接基线**：全面兼容并收编已落地的 [FTEditor_Phase1技术设计案.md](./FTEditor_Phase1技术设计案.md)（`v0.0.1.13`）、[FTStoryRuntime与FTEditor_Story标签页技术设计案.md](../world/FTStoryRuntime与FTEditor_Story标签页技术设计案.md)（`v0.0.1.14`）及 [FT废土引擎渲染路线与地形水体交互雾技术设计案.md](../rendering/FT废土引擎渲染路线与地形水体交互雾技术设计案.md)（`v0.0.1.21~23`）。
 
 ---
 
@@ -202,4 +205,4 @@
 3. **VFX 编辑器形态**：**已定案采用「5 段固定配方堆栈 JSON（无连线节点图）+ 实时 3D 预览舞台」**——兼顾 WebGPU Compute / WebGL2 池化双轨与 Agent 100% 确定性读写。
 4. **三阶段实施排期**：**已定案按 `Stage 1 → Stage 2 → Stage 3` 顺次推进**——优先打通双布局、UE 大纲/多场景与 `FTAnimation` 底座，直接为 Stage 2 昼夜/雷电与后续全线能力提供统一内核。
 
-> **下一步流转**：本方案已定稿并同步报送 `PM`（[inbox-PM.md](../Agent_Inbox/inbox-PM.md)），提请 `PM` 评估是否组织跨席轻量复核（`ToolsDev` 负责 `save` 白名单扩张与 0 KB 剥离审计，`AssetDev` 负责 `catalog.json` 资产分类对接，两游戏项目确认 `gameplayModifiers` 与 `*.scene.json` 口径），并由 `PM` 正式立项派单开工 **Stage 1**。
+> **归档注记**：本 v2.0 规划已完成历史使命，后续全部演进由 `FTEditor 3.0` 现役总案 [DESIGN-TA-FTEDITOR-UX-001.md](../design/DESIGN-TA-FTEDITOR-UX-001.md) 与 [docs/plan/ROADMAP.md](../plan/ROADMAP.md) 统一承接。

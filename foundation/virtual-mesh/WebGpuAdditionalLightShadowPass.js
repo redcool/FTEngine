@@ -1,35 +1,21 @@
-// WebGpuAdditionalLightShadowPass.js — 4096×4096 自适应 2D Shadow Atlas 阴影管线（最多 3 辅助平行光 + 32~64 聚光/双抛物面点光 · 0 Storage 增量 · <=360L）。
-// 核心架构：1. 共享单张 4096² depth32float 2D Atlas（降级自动 2048²）+ 6×64 元数据纹理；2. 四叉自适应 1024²/512²/256² 分配 + 子瓦片深度清空保静态缓存 0 重绘；3. 100% 向后兼容既有 API 与 D145/D165 单测。
+// WebGpuAdditionalLightShadowPass.js — 4096²/2048² 自适应 2D Shadow Atlas 阴影管线（4 平行光全阴影 + 64 局部灯 + 真正动静分离双缓存 · 0 Storage 增量 · <=360L）。
 
 import { extractFrustumPlanes6Into } from './VirtualMeshDagSelector.js';
 import { WGSL_VIRTUAL_MESH_SHADOW_VERT } from './VirtualMeshPbrResolveWgsl.js';
-import { FT_LOCAL_SHADOW_MODES, resolveLightSpotCosines } from '../pbr-core/FtUnifiedLightMath.js';
+import { FT_LOCAL_SHADOW_MODES } from '../pbr-core/FtUnifiedLightMath.js';
 import {
-  DEFAULT_SHADOW_ATLAS_SIZE,
-  FALLBACK_SHADOW_ATLAS_SIZE,
-  MAX_SHADOW_ATLAS_TILES,
-  SHADOW_ATLAS_META_STRIDE_F32,
-  SHADOW_TILE_MODES,
-  selectPrimaryAndAdditionalDirLights,
-  buildTexelSnappedDirOrthoMatrix,
-  verifyShadowAtlasNoOverlap,
-  allocateAdaptiveShadowAtlasTiles,
-  WGSL_SHADOW_ATLAS_TILE_CLEAR_VERT,
-  WGSL_SHADOW_ATLAS_SAMPLER_HELPER,
+  DEFAULT_SHADOW_ATLAS_SIZE, FALLBACK_SHADOW_ATLAS_SIZE, MAX_SHADOW_ATLAS_TILES, SHADOW_ATLAS_META_STRIDE_F32, SHADOW_TILE_MODES,
+  selectPrimaryAndAdditionalDirLights, buildTexelSnappedDirOrthoMatrix, verifyShadowAtlasNoOverlap, allocateAdaptiveShadowAtlasTiles,
+  WGSL_SHADOW_ATLAS_TILE_CLEAR_VERT, WGSL_SHADOW_ATLAS_SAMPLER_HELPER,
 } from './FtShadowAtlasAllocator.js';
+import { WGSL_ADDITIONAL_LIGHT_SHADOW_HELPER } from './FtShadowAtlasWgsl.js';
+import { resolveAdaptiveShadowAtlasResolution } from './FtShadowTierPolicy.js';
+import { createFtShadowStaticDynamicCache } from './FtShadowStaticDynamicCache.js';
 
 export {
-  DEFAULT_SHADOW_ATLAS_SIZE,
-  FALLBACK_SHADOW_ATLAS_SIZE,
-  MAX_SHADOW_ATLAS_TILES,
-  SHADOW_ATLAS_META_STRIDE_F32,
-  SHADOW_TILE_MODES,
-  selectPrimaryAndAdditionalDirLights,
-  buildTexelSnappedDirOrthoMatrix,
-  verifyShadowAtlasNoOverlap,
-  allocateAdaptiveShadowAtlasTiles,
-  WGSL_SHADOW_ATLAS_TILE_CLEAR_VERT,
-  WGSL_SHADOW_ATLAS_SAMPLER_HELPER,
+  DEFAULT_SHADOW_ATLAS_SIZE, FALLBACK_SHADOW_ATLAS_SIZE, MAX_SHADOW_ATLAS_TILES, SHADOW_ATLAS_META_STRIDE_F32, SHADOW_TILE_MODES,
+  selectPrimaryAndAdditionalDirLights, buildTexelSnappedDirOrthoMatrix, verifyShadowAtlasNoOverlap, allocateAdaptiveShadowAtlasTiles,
+  WGSL_SHADOW_ATLAS_TILE_CLEAR_VERT, WGSL_SHADOW_ATLAS_SAMPLER_HELPER, WGSL_ADDITIONAL_LIGHT_SHADOW_HELPER,
 };
 
 export const CSM_BASE_SHADOW_LAYERS = 3;
@@ -37,9 +23,21 @@ export const MAX_ADDITIONAL_SHADOW_SLICES = 8;
 export const DEFAULT_DUAL_SPOT_FOV_DEG = 148.0;
 export const DUAL_PARABOLOID_NDC_SCALE = 0.88;
 const MAX_VERTS_PER_INDIRECT_CLUSTER = 128 * 3;
-const DEG_TO_RAD = Math.PI / 180;
+const norm3 = (x, y, z, fb = [0, -1, 0]) => { const l = Math.hypot(x, y, z); return l > 1e-6 ? [x / l, y / l, z / l] : [...fb]; };
 
-function norm3(x, y, z, fb = [0, -1, 0]) { const l = Math.hypot(x, y, z); return l > 1e-6 ? [x / l, y / l, z / l] : [...fb]; }
+/** WebGPU 规范合规的单瓦片深度恢复着色器（textureLoad + @builtin(frag_depth) 配合 setScissorRect，规避 Dawn 禁止 depth32float 局部 copyTextureToTexture 报错）。 */
+export const WGSL_SHADOW_ATLAS_TILE_COPY_SHADER = /* wgsl */ `
+@group(0) @binding(0) var srcStaticDepthAtlas : texture_depth_2d;
+@vertex
+fn vs_main(@builtin(vertex_index) vid : u32) -> @builtin(position) vec4<f32> {
+  var p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
+  return vec4<f32>(p[vid], 1.0, 1.0);
+}
+@fragment
+fn fs_main(@builtin(position) fc : vec4<f32>) -> @builtin(frag_depth) f32 {
+  return textureLoad(srcStaticDepthAtlas, vec2<i32>(fc.xy), 0);
+}
+`;
 
 function buildLightBasis(dir3) {
   const [fx, fy, fz] = norm3(Number(dir3[0]) || 0, Number(dir3[1]) || 0, Number(dir3[2]) || 0, [0, -1, 0]);
@@ -50,7 +48,7 @@ function buildLightBasis(dir3) {
   return { fx, fy, fz, rx, ry, rz, ux: ry * fz - rz * fy, uy: rz * fx - rx * fz, uz: rx * fy - ry * fx };
 }
 
-/** 构建列主序 OpenGL NDC Z∈[-w,w] 透视 ViewProj 矩阵（聚光灯专用，与 WGSL_VIRTUAL_MESH_SHADOW_VERT 及 WebGL2 严格 1:1 同构）。 */
+/** 构建列主序 OpenGL NDC Z∈[-w,w] 透视 ViewProj 矩阵（聚光灯专用，与 WGSL 及 WebGL2 严格 1:1 同构）。 */
 export function buildPerspectiveLightViewProj(pos3, dir3, fovRad, nearPlane, farPlane, out16 = new Float32Array(16)) {
   const { fx, fy, fz, rx, ry, rz, ux, uy, uz } = buildLightBasis(dir3);
   const px = Number(pos3[0]) || 0, py = Number(pos3[1]) || 0, pz = Number(pos3[2]) || 0;
@@ -106,7 +104,7 @@ export function evalDualParaboloidCoverageCpu(worldPos3, lightPos3, dir0 = [0, -
   return { w0: h0.w, w1: h1.w, coverage: Math.min(1, h0.w + h1.w), u0: h0.u, v0: h0.v, u1: h1.u, v1: h1.v, inBounds0: h0.inBounds, inBounds1: h1.inBounds };
 }
 
-/** 兼容旧版 8 层局部光切片分配接口（底层统一委托给 4096² 自适应 Atlas 分配器，100% 兼容既有单测）。 */
+/** 兼容旧版 8 层局部光切片分配接口（底层统一委托给 4096²/2048² 自适应 Atlas 分配器）。 */
 export function allocateAdditionalLightShadowSlices(activeLights = [], camPos3 = [0, 0, 0], {
   maxSlices = MAX_ADDITIONAL_SHADOW_SLICES, baseLayer = CSM_BASE_SHADOW_LAYERS, shadowMapSize = 1024,
 } = {}) {
@@ -119,66 +117,15 @@ export function allocateAdditionalLightShadowSlices(activeLights = [], camPos3 =
   return { assignments: plan.localAssignments, slices: plan.tiles, usedSliceCount: plan.usedTiles };
 }
 
-/** 共享 WGSL 局部光 4-Tap RGSS PCF 采样库（兼容 csmTex 2DArray 四轨采样与 ftResolveLocalShadowFactor 缝合）。 */
-export const WGSL_ADDITIONAL_LIGHT_SHADOW_HELPER = /* wgsl */ `
-const FT_ADD_SHADOW_PCF4 : array<vec2<f32>, 4> = array<vec2<f32>, 4>(
-  vec2<f32>(-0.62, -0.24), vec2<f32>( 0.24, -0.62), vec2<f32>(-0.24,  0.62), vec2<f32>( 0.62,  0.24)
-);
-fn ftSampleShadow4TapRgss(csmTex : texture_depth_2d_array, cmpSampler : sampler_comparison, uvC : vec2<f32>, rUv : f32, layerIdx : i32, zSafe : f32) -> f32 {
-  let s0 = textureSampleCompareLevel(csmTex, cmpSampler, clamp(uvC + FT_ADD_SHADOW_PCF4[0] * rUv, vec2<f32>(0.002), vec2<f32>(0.998)), layerIdx, zSafe);
-  let s1 = textureSampleCompareLevel(csmTex, cmpSampler, clamp(uvC + FT_ADD_SHADOW_PCF4[1] * rUv, vec2<f32>(0.002), vec2<f32>(0.998)), layerIdx, zSafe);
-  let s2 = textureSampleCompareLevel(csmTex, cmpSampler, clamp(uvC + FT_ADD_SHADOW_PCF4[2] * rUv, vec2<f32>(0.002), vec2<f32>(0.998)), layerIdx, zSafe);
-  let s3 = textureSampleCompareLevel(csmTex, cmpSampler, clamp(uvC + FT_ADD_SHADOW_PCF4[3] * rUv, vec2<f32>(0.002), vec2<f32>(0.998)), layerIdx, zSafe);
-  return (s0 + s1 + s2 + s3) * 0.25;
-}
-fn ftSamplePerspectiveSlice4Tap(
-  csmTex : texture_depth_2d_array, cmpSampler : sampler_comparison,
-  wp : vec3<f32>, nGeom : vec3<f32>, lDir : vec3<f32>, layerIdx : i32, lvp : mat4x4<f32>, param : vec4<f32>
-) -> vec2<f32> {
-  let slope = clamp(1.0 - max(dot(nGeom, lDir), 0.0), 0.0, 1.0);
-  if (param.w < 0.0) {
-    let farP = -param.w; let nearP = clamp(farP * 0.02, 0.15, 1.0);
-    let rawDist = length((lvp * vec4<f32>(wp, 1.0)).xyz);
-    if (rawDist <= nearP || rawDist >= farP) { return vec2<f32>(1.0, 0.0); }
-    let pL = (lvp * vec4<f32>(wp + nGeom * (rawDist * param.y * (0.45 + 1.55 * slope)), 1.0)).xyz;
-    let dist = length(pL);
-    if (dist <= nearP || dist >= farP) { return vec2<f32>(1.0, 0.0); }
-    let d = pL / dist;
-    if (d.z < -0.10) { return vec2<f32>(1.0, 0.0); }
-    let u = (d.x / (1.0 + d.z)) * 0.44 + 0.5; let v = 0.5 - (d.y / (1.0 + d.z)) * 0.44;
-    if (u <= 0.002 || u >= 0.998 || v <= 0.002 || v >= 0.998) { return vec2<f32>(1.0, 0.0); }
-    let zSafe = clamp(clamp((dist - nearP) / max(farP - nearP, 0.1), 0.0, 1.0) - param.z * (1.0 + slope * 1.8), 0.0, 1.0);
-    return vec2<f32>(ftSampleShadow4TapRgss(csmTex, cmpSampler, vec2<f32>(u, v), param.x * 1.25, layerIdx, zSafe), smoothstep(-0.08, 0.06, d.z));
-  }
-  let rawClip = lvp * vec4<f32>(wp, 1.0); let nearP = max(param.w, 0.05);
-  if (rawClip.w <= nearP) { return vec2<f32>(1.0, 0.0); }
-  let clip = lvp * vec4<f32>(wp + nGeom * (rawClip.w * param.y * (0.45 + 1.55 * slope)), 1.0);
-  if (clip.w <= nearP) { return vec2<f32>(1.0, 0.0); }
-  let invW = 1.0 / clip.w;
-  let u = clip.x * invW * 0.5 + 0.5; let v = 0.5 - clip.y * invW * 0.5; let z = (clip.z * 0.5 + clip.w * 0.5) * invW;
-  if (u <= 0.002 || u >= 0.998 || v <= 0.002 || v >= 0.998 || z < 0.0 || z > 1.0) { return vec2<f32>(1.0, 0.0); }
-  let edgeWeight = smoothstep(0.003, 0.068, min(min(u, 1.0 - u), min(v, 1.0 - v)));
-  return vec2<f32>(ftSampleShadow4TapRgss(csmTex, cmpSampler, vec2<f32>(u, v), param.x * 1.15, layerIdx, clamp(z - param.z * (1.0 + slope * 1.6), 0.0, 1.0)), edgeWeight);
-}
-fn ftResolveLocalShadowFactor(s0 : vec2<f32>, s1 : vec2<f32>, isDualSpot : bool, strength : f32) -> f32 {
-  var rawLit : f32 = 1.0;
-  if (!isDualSpot) { rawLit = mix(1.0, s0.x, s0.y); }
-  else {
-    let wSum = s0.y + s1.y;
-    if (wSum > 1e-4) { rawLit = mix(1.0, (s0.x * s0.y + s1.x * s1.y) / wSum, clamp(wSum, 0.0, 1.0)); }
-  }
-  return mix(1.0, rawLit, clamp(strength, 0.0, 1.0));
-}
-`;
-
-/** 创建 4096×4096 自适应 2D Shadow Atlas 子管线（支持 3 辅助平行光 + 32~64 局部阴影灯 + 子瓦片静态缓存 + 稳态 0 BindGroup）。 */
+/** 创建 4096²/2048² 自适应 2D Shadow Atlas 子管线（3 辅助平行光 + 64 局部灯 + 真动静分离双缓存 + 稳态 0 BindGroup）。 */
 export function createWebGpuAdditionalLightShadowPass({
   device, csm, instanceCullPipeline, meshesGpu, instancesGpu, clustersGpu,
   verticesGpu, indicesGpu, pageTableGpu, boneTexView, dummyHiZView,
-  maxTaskTiles = 131072, maxShadowDraws = 262144, enableStaticCache = true, atlasSize = DEFAULT_SHADOW_ATLAS_SIZE,
+  maxTaskTiles = 131072, maxShadowDraws = 262144, enableStaticCache = true,
+  enableStaticDynamicSplit = true, atlasSize = 'auto',
 } = {}) {
-  const maxDim = Number(device.limits?.maxTextureDimension2D) || DEFAULT_SHADOW_ATLAS_SIZE;
-  const effAtlasSize = Math.min(maxDim >= 4096 ? DEFAULT_SHADOW_ATLAS_SIZE : FALLBACK_SHADOW_ATLAS_SIZE, atlasSize >= 4096 ? 4096 : 2048);
+  const deviceMaxTex2D = Math.max(1024, Math.trunc(Number(device.limits?.maxTextureDimension2D) || DEFAULT_SHADOW_ATLAS_SIZE));
+  let resState = resolveAdaptiveShadowAtlasResolution(atlasSize, deviceMaxTex2D);
   const tileCap = MAX_SHADOW_ATLAS_TILES;
   const safeTiles = Math.max(256, Math.trunc(maxTaskTiles)), safeDraws = Math.max(1024, Math.trunc(maxShadowDraws));
   const shadowTaskTilesGpu = device.createBuffer({ size: safeTiles * 16, usage: GPUBufferUsage.STORAGE });
@@ -186,15 +133,13 @@ export function createWebGpuAdditionalLightShadowPass({
   const dummyOcclGpu = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE });
   const dummyFbGpu = device.createBuffer({ size: 144, usage: GPUBufferUsage.STORAGE });
 
-  const shadowAtlasTex = device.createTexture({
-    size: [effAtlasSize, effAtlasSize, 1], format: 'depth32float',
-    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-  });
-  const atlasView = shadowAtlasTex.createView();
-  const shadowMetaTex = device.createTexture({
-    size: [6, tileCap, 1], format: 'rgba32float',
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-  });
+  const copyDstBit = GPUTextureUsage.COPY_DST || 2;
+  const atlasUsage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
+  let shadowAtlasTex = null, staticShadowAtlasTex = null, atlasView = null, staticAtlasView = null, staticCopyBg = null;
+  let atlasGeneration = 0, atlasInitialized = false, staticAtlasInitialized = false, staticTileRestorePasses = 0;
+
+  const sdCache = createFtShadowStaticDynamicCache({ tileCapacity: tileCap, enabled: enableStaticDynamicSplit });
+  const shadowMetaTex = device.createTexture({ size: [6, tileCap, 1], format: 'rgba32float', usage: GPUTextureUsage.TEXTURE_BINDING | copyDstBit });
   const metaView = shadowMetaTex.createView();
 
   const canCreatePipe = typeof device.createRenderPipeline === 'function';
@@ -208,6 +153,25 @@ export function createWebGpuAdditionalLightShadowPass({
     primitive: { topology: 'triangle-list', cullMode: 'none' },
     depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'always' },
   }) : null;
+  const copyMod = canCreatePipe ? device.createShaderModule({ code: WGSL_SHADOW_ATLAS_TILE_COPY_SHADER }) : null;
+  const atlasTileCopyPipeline = copyMod ? device.createRenderPipeline({
+    layout: 'auto', vertex: { module: copyMod, entryPoint: 'vs_main' }, fragment: { module: copyMod, entryPoint: 'fs_main', targets: [] },
+    primitive: { topology: 'triangle-list', cullMode: 'none' },
+    depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'always' },
+  }) : null;
+
+  function rebuildAtlasTextures(nextSize) {
+    shadowAtlasTex?.destroy(); staticShadowAtlasTex?.destroy();
+    shadowAtlasTex = device.createTexture({ size: [nextSize, nextSize, 1], format: 'depth32float', usage: atlasUsage });
+    staticShadowAtlasTex = device.createTexture({ size: [nextSize, nextSize, 1], format: 'depth32float', usage: atlasUsage });
+    atlasView = shadowAtlasTex.createView();
+    staticAtlasView = staticShadowAtlasTex.createView();
+    staticCopyBg = atlasTileCopyPipeline ? device.createBindGroup({ layout: atlasTileCopyPipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: staticAtlasView }] }) : null;
+    atlasGeneration += 1;
+    atlasInitialized = false; staticAtlasInitialized = false;
+    sdCache.resetAll();
+  }
+  rebuildAtlasTextures(resState.effectiveResolution);
 
   const instUniforms = [], cullUniforms = [], camUniforms = [], tileDispatches = [], shadowIndirects = [];
   const instBgs = [], cullBgs = [], renderBgs = [], dpRenderBgs = [];
@@ -236,14 +200,12 @@ export function createWebGpuAdditionalLightShadowPass({
   }
 
   const vpFloat32 = new Float32Array(MAX_ADDITIONAL_SHADOW_SLICES * 16), paramsFloat32 = new Float32Array(MAX_ADDITIONAL_SHADOW_SLICES * 4);
-  const dirTileIndices = new Int32Array([-1, -1, -1]);
-  const lastMetaF32 = new Float32Array(tileCap * SHADOW_ATLAS_META_STRIDE_F32);
+  const dirTileIndices = new Int32Array([-1, -1, -1]), lastMetaF32 = new Float32Array(tileCap * SHADOW_ATLAS_META_STRIDE_F32);
   const instBuf = new ArrayBuffer(304), instCpu = new Float32Array(instBuf), instU32 = new Uint32Array(instBuf);
   const cullCpu = new Float32Array(48), camCpu = new Float32Array(20), planesScratch = new Float32Array(24);
   const resetTileCpu = new Uint32Array([0, 1, 1, 0]), resetDrawCpu = new Uint32Array([MAX_VERTS_PER_INDIRECT_CLUSTER, 0, 0, 0]);
-  const cachedPoseKeys = new Array(tileCap).fill('');
-  let staticCacheOn = Boolean(enableStaticCache), dynamicDirty = false, atlasInitialized = false;
-  let lastActiveTiles = 0, lastRenderedTiles = 0, lastDirShadows = 0, lastLocalShadows = 0, totalTileEvals = 0, cachedTileSkips = 0, disposed = false;
+  let staticCacheOn = Boolean(enableStaticCache), dynamicDirty = false, disposed = false;
+  let lastActiveTiles = 0, lastRenderedTiles = 0, lastDirShadows = 0, lastLocalShadows = 0, totalTileEvals = 0, cachedTileSkips = 0;
 
   function syncMetaTexture(metaF32, force = false) {
     let diff = force;
@@ -253,13 +215,37 @@ export function createWebGpuAdditionalLightShadowPass({
     device.queue.writeTexture({ texture: shadowMetaTex, origin: [0, 0, 0] }, metaF32, { bytesPerRow: 6 * 16, rowsPerImage: tileCap }, [6, tileCap, 1]);
   }
 
-  function encode(encoder, { tileLightCuller, additionalDirLights = [], camPos3 = [0, 0, 0], camForward3 = [0, 0, -1], instanceCount = 0, cullingMask = 0xffffffff, timeSec = 0, hasDynamicMoving = false, forceAll = false, onAdditionalShadowRaster = null } = {}) {
+  function encodeTileCull(encoder, t, s, instanceCount, cullingMask, timeSec, instWg) {
+    if (t.isDualParaboloid) buildHemisphereBoundsPlanes6(t.pos3, t.dir3, t.radius, planesScratch);
+    else if (t.planes24) planesScratch.set(t.planes24);
+    else extractFrustumPlanes6Into(t.vp16, planesScratch);
+    const projScale = t.isDirectional || t.isDualParaboloid ? t.size * 0.5 : (t.size * 0.5) / Math.max(0.1, Math.tan((t.fovRad || 1.2) * 0.5));
+    const approxTpm = t.isDirectional ? t.size / Math.max(8, t.halfExt * 2) : t.size / Math.max(2.0, t.radius * 0.75);
+    instCpu.set(t.vp16, 0); instCpu.set(t.vp16, 16);
+    instCpu[32] = t.pos3[0]; instCpu[33] = t.pos3[1]; instCpu[34] = t.pos3[2]; instCpu[35] = projScale;
+    instCpu[36] = 1.6; instCpu[37] = t.near; instCpu[38] = instanceCount; instCpu[39] = safeDraws;
+    instCpu.set(planesScratch, 40);
+    instCpu[64] = 0; instCpu[65] = 0; instCpu[66] = 0; instCpu[67] = safeTiles;
+    instCpu[68] = 0; instCpu[69] = 0; instCpu[70] = t.isDirectional ? 1.0 : 0.0; instCpu[71] = 0;
+    instU32[72] = cullingMask >>> 0; instU32[73] = 0; instU32[74] = 0; instU32[75] = 0;
+    cullCpu.set(t.vp16, 0); cullCpu.set(planesScratch, 16);
+    cullCpu[40] = t.pos3[0]; cullCpu[41] = t.pos3[1]; cullCpu[42] = t.pos3[2]; cullCpu[43] = 1.6;
+    cullCpu[44] = approxTpm; cullCpu[45] = t.near; cullCpu[46] = safeDraws; cullCpu[47] = t.tileIndex;
+    camCpu.set(t.vp16, 0); camCpu[16] = timeSec; camCpu[17] = t.isDualParaboloid ? 1.0 : 0.0; camCpu[18] = t.near; camCpu[19] = t.far;
+    device.queue.writeBuffer(instUniforms[s], 0, instCpu); device.queue.writeBuffer(cullUniforms[s], 0, cullCpu);
+    device.queue.writeBuffer(camUniforms[s], 0, camCpu); device.queue.writeBuffer(tileDispatches[s], 0, resetTileCpu); device.queue.writeBuffer(shadowIndirects[s], 0, resetDrawCpu);
+    const pInst = encoder.beginComputePass(); pInst.setPipeline(instanceCullPipeline); pInst.setBindGroup(0, instBgs[s]); pInst.dispatchWorkgroups(instWg, 1, 1); pInst.end();
+    const pClu = encoder.beginComputePass(); pClu.setPipeline(csm.shadowCullPipeline); pClu.setBindGroup(0, cullBgs[s]); pClu.dispatchWorkgroupsIndirect(tileDispatches[s], 0); pClu.end();
+  }
+
+  function encode(encoder, { tileLightCuller, additionalDirLights = [], camPos3 = [0, 0, 0], camForward3 = [0, 0, -1], instanceCount = 0, cullingMask = 0xffffffff, timeSec = 0, hasDynamicMoving = false, dynamicCasters = null, forceAll = false, onAdditionalShadowRaster = null, onDynamicShadowRaster = null } = {}) {
     if (disposed) return { activeSlices: 0, renderedSlices: 0 };
+    if (Array.isArray(dynamicCasters)) sdCache.setDynamicCasters(dynamicCasters);
     const activeLights = tileLightCuller?.getActiveLights?.() || [];
     const hasDir = Array.isArray(additionalDirLights) && additionalDirLights.length > 0;
     if (!activeLights.length && !hasDir) {
       if (lastActiveTiles > 0) {
-        vpFloat32.fill(0); paramsFloat32.fill(0); dirTileIndices.fill(-1); cachedPoseKeys.fill('');
+        vpFloat32.fill(0); paramsFloat32.fill(0); dirTileIndices.fill(-1); sdCache.clearUnusedSlots(0);
         syncMetaTexture(new Float32Array(tileCap * SHADOW_ATLAS_META_STRIDE_F32), true);
         lastActiveTiles = 0; lastRenderedTiles = 0; lastDirShadows = 0; lastLocalShadows = 0;
       }
@@ -267,7 +253,7 @@ export function createWebGpuAdditionalLightShadowPass({
     }
     const plan = allocateAdaptiveShadowAtlasTiles({
       additionalDirLights, localLights: activeLights, camPos3, camForward3,
-      atlasSize: effAtlasSize, maxTiles: tileCap, baseLayer: CSM_BASE_SHADOW_LAYERS,
+      atlasSize: resState.effectiveResolution, maxTiles: tileCap, baseLayer: CSM_BASE_SHADOW_LAYERS,
       buildSpotVp: buildPerspectiveLightViewProj, buildDpMat: buildDualParaboloidLightMatrix, computeDualAxes: computeDualSpotAxes,
     });
     tileLightCuller?.applyShadowSliceAssignments?.(plan.localAssignments);
@@ -275,6 +261,7 @@ export function createWebGpuAdditionalLightShadowPass({
     syncMetaTexture(plan.metaFloat32, !atlasInitialized);
     vpFloat32.fill(0); paramsFloat32.fill(0);
     const anyDyn = Boolean(hasDynamicMoving || dynamicDirty), instWg = Math.max(1, Math.ceil(Math.max(1, instanceCount) / 64));
+    const drawVm = instanceCount > 0 && (cullingMask >>> 0) !== 0;
     dynamicDirty = false;
     let rendered = 0;
 
@@ -282,65 +269,77 @@ export function createWebGpuAdditionalLightShadowPass({
       const t = plan.tiles[i], s = t.tileIndex;
       if (s < MAX_ADDITIONAL_SHADOW_SLICES) { vpFloat32.set(t.vp16, s * 16); paramsFloat32.set(t.params4, s * 4); }
       totalTileEvals += 1;
-      if (staticCacheOn && t.isStatic && !forceAll && !anyDyn && atlasInitialized && cachedPoseKeys[s] === t.poseKey) { cachedTileSkips += 1; continue; }
-      cachedPoseKeys[s] = t.poseKey; rendered += 1;
+      const act = sdCache.evaluateTileAction(t, { forceAll: forceAll || !staticCacheOn || !atlasInitialized, externalDynamicDirty: anyDyn });
+      if (act.action === 'cache_hit') { cachedTileSkips += 1; continue; }
+      rendered += 1;
 
-      const drawVm = instanceCount > 0 && (cullingMask >>> 0) !== 0;
-      if (drawVm) {
-        if (t.isDualParaboloid) buildHemisphereBoundsPlanes6(t.pos3, t.dir3, t.radius, planesScratch);
-        else if (t.planes24) planesScratch.set(t.planes24);
-        else extractFrustumPlanes6Into(t.vp16, planesScratch);
-        const projScale = t.isDirectional || t.isDualParaboloid ? t.size * 0.5 : (t.size * 0.5) / Math.max(0.1, Math.tan((t.fovRad || 1.2) * 0.5));
-        const approxTpm = t.isDirectional ? t.size / Math.max(8, t.halfExt * 2) : t.size / Math.max(2.0, t.radius * 0.75);
-        instCpu.set(t.vp16, 0); instCpu.set(t.vp16, 16);
-        instCpu[32] = t.pos3[0]; instCpu[33] = t.pos3[1]; instCpu[34] = t.pos3[2]; instCpu[35] = projScale;
-        instCpu[36] = 1.6; instCpu[37] = t.near; instCpu[38] = instanceCount; instCpu[39] = safeDraws;
-        instCpu.set(planesScratch, 40);
-        instCpu[64] = 0; instCpu[65] = 0; instCpu[66] = 0; instCpu[67] = safeTiles;
-        instCpu[68] = 0; instCpu[69] = 0; instCpu[70] = t.isDirectional ? 1.0 : 0.0; instCpu[71] = 0;
-        instU32[72] = cullingMask >>> 0; instU32[73] = 0; instU32[74] = 0; instU32[75] = 0;
-        cullCpu.set(t.vp16, 0); cullCpu.set(planesScratch, 16);
-        cullCpu[40] = t.pos3[0]; cullCpu[41] = t.pos3[1]; cullCpu[42] = t.pos3[2]; cullCpu[43] = 1.6;
-        cullCpu[44] = approxTpm; cullCpu[45] = t.near; cullCpu[46] = safeDraws; cullCpu[47] = t.tileIndex;
-        camCpu.set(t.vp16, 0); camCpu[16] = timeSec; camCpu[17] = t.isDualParaboloid ? 1.0 : 0.0; camCpu[18] = t.near; camCpu[19] = t.far;
-        device.queue.writeBuffer(instUniforms[s], 0, instCpu); device.queue.writeBuffer(cullUniforms[s], 0, cullCpu);
-        device.queue.writeBuffer(camUniforms[s], 0, camCpu); device.queue.writeBuffer(tileDispatches[s], 0, resetTileCpu); device.queue.writeBuffer(shadowIndirects[s], 0, resetDrawCpu);
-        const pInst = encoder.beginComputePass(); pInst.setPipeline(instanceCullPipeline); pInst.setBindGroup(0, instBgs[s]); pInst.dispatchWorkgroups(instWg, 1, 1); pInst.end();
-        const pClu = encoder.beginComputePass(); pClu.setPipeline(csm.shadowCullPipeline); pClu.setBindGroup(0, cullBgs[s]); pClu.dispatchWorkgroupsIndirect(tileDispatches[s], 0); pClu.end();
+      if (act.needsStaticRender) {
+        if (drawVm) encodeTileCull(encoder, t, s, instanceCount, cullingMask, timeSec, instWg);
+        const targetView = sdCache.isEnabled ? staticAtlasView : atlasView;
+        const needFullClear = sdCache.isEnabled ? !staticAtlasInitialized : !atlasInitialized;
+        if (sdCache.isEnabled) staticAtlasInitialized = true;
+        atlasInitialized = true;
+        const pDepth = encoder.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: targetView, depthClearValue: 1.0, depthLoadOp: needFullClear ? 'clear' : 'load', depthStoreOp: 'store' } });
+        pDepth.setViewport?.(t.x, t.y, t.size, t.size, 0, 1); pDepth.setScissorRect?.(t.x, t.y, t.size, t.size);
+        if (!needFullClear && atlasTileClearPipeline) { pDepth.setPipeline(atlasTileClearPipeline); pDepth.draw?.(3, 1, 0, 0); }
+        if (drawVm) { pDepth.setPipeline(t.isDualParaboloid ? dpShadowRenderPipeline : csm.shadowRenderPipeline); pDepth.setBindGroup(0, t.isDualParaboloid ? dpRenderBgs[s] : renderBgs[s]); pDepth.drawIndirect(shadowIndirects[s], 0); }
+        if (typeof onAdditionalShadowRaster === 'function' && !t.isDualParaboloid && !t.isDirectional) onAdditionalShadowRaster(pDepth, t);
+        pDepth.end();
       }
-      const needFullClear = !atlasInitialized;
-      atlasInitialized = true;
-      const pDepth = encoder.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: atlasView, depthClearValue: 1.0, depthLoadOp: needFullClear ? 'clear' : 'load', depthStoreOp: 'store' } });
-      pDepth.setViewport?.(t.x, t.y, t.size, t.size, 0, 1);
-      pDepth.setScissorRect?.(t.x, t.y, t.size, t.size);
-      if (!needFullClear && atlasTileClearPipeline) { pDepth.setPipeline(atlasTileClearPipeline); pDepth.draw?.(3, 1, 0, 0); }
-      if (drawVm) { pDepth.setPipeline(t.isDualParaboloid ? dpShadowRenderPipeline : csm.shadowRenderPipeline); pDepth.setBindGroup(0, t.isDualParaboloid ? dpRenderBgs[s] : renderBgs[s]); pDepth.drawIndirect(shadowIndirects[s], 0); }
-      if (typeof onAdditionalShadowRaster === 'function' && !t.isDualParaboloid && !t.isDirectional) onAdditionalShadowRaster(pDepth, t);
-      pDepth.end();
+      const doRestore = Boolean(act.needsCopyFromStatic && sdCache.isEnabled && atlasTileCopyPipeline && staticCopyBg);
+      const doDyn = Boolean(act.needsDynamicOverlay && typeof onDynamicShadowRaster === 'function');
+      if (doRestore || doDyn) {
+        const pDyn = encoder.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: atlasView, depthClearValue: 1.0, depthLoadOp: 'load', depthStoreOp: 'store' } });
+        pDyn.setViewport?.(t.x, t.y, t.size, t.size, 0, 1); pDyn.setScissorRect?.(t.x, t.y, t.size, t.size);
+        if (doRestore) { pDyn.setPipeline(atlasTileCopyPipeline); pDyn.setBindGroup(0, staticCopyBg); pDyn.draw?.(3, 1, 0, 0); staticTileRestorePasses += 1; }
+        if (doDyn) onDynamicShadowRaster(pDyn, t, act.overlappingCasters);
+        pDyn.end();
+      }
     }
-    for (let s = plan.usedTiles; s < tileCap; s += 1) cachedPoseKeys[s] = '';
+    sdCache.clearUnusedSlots(plan.usedTiles);
     lastActiveTiles = plan.usedTiles; lastRenderedTiles = rendered; lastDirShadows = plan.dirShadowCount; lastLocalShadows = plan.localShadowCount;
     return { activeSlices: lastActiveTiles, renderedSlices: lastRenderedTiles };
   }
 
+  function setAtlasResolution(requested = 'auto') {
+    if (disposed) return resState;
+    const next = resolveAdaptiveShadowAtlasResolution(requested, deviceMaxTex2D);
+    const changed = next.effectiveResolution !== resState.effectiveResolution;
+    resState = next;
+    if (changed) rebuildAtlasTextures(resState.effectiveResolution);
+    return { ...resState, atlasGeneration, rebuilt: changed };
+  }
+
   const getAtlasStats = () => ({
-    atlasSize: effAtlasSize, usedTiles: lastActiveTiles, totalCapacity: tileCap,
+    atlasSize: resState.effectiveResolution, usedTiles: lastActiveTiles, totalCapacity: tileCap,
     dirShadowCount: lastDirShadows, localShadowCount: lastLocalShadows, renderedTilesThisFrame: lastRenderedTiles,
     staticCacheHitRate: totalTileEvals > 0 ? Number((cachedTileSkips / totalTileEvals).toFixed(3)) : 0,
   });
 
+  const getShadowAtlasStats = () => {
+    const base = getAtlasStats(), sd = sdCache.getStats();
+    return {
+      ...base, requestedResolution: resState.requestedResolution, effectiveResolution: resState.effectiveResolution,
+      deviceMaxTex2D, staticDynamicSplitEnabled: sd.staticDynamicSplitEnabled, staticCacheHits: sd.staticCacheHits,
+      staticRedraws: sd.staticRedraws, dynamicOverlayDraws: sd.dynamicOverlayDraws, staticTileRestorePasses, activeTileCount: lastActiveTiles,
+    };
+  };
+
   function dispose() {
     if (disposed) return;
     disposed = true;
-    shadowAtlasTex.destroy(); shadowMetaTex.destroy();
+    shadowAtlasTex?.destroy(); staticShadowAtlasTex?.destroy(); shadowMetaTex.destroy();
     [shadowTaskTilesGpu, shadowDrawsGpu, dummyOcclGpu, dummyFbGpu, ...instUniforms, ...cullUniforms, ...camUniforms, ...tileDispatches, ...shadowIndirects].forEach((b) => b?.destroy());
   }
 
   return {
-    encode, vpFloat32, paramsFloat32, dirTileIndices, atlasView, metaView, getAtlasStats,
-    markDynamicDirty() { dynamicDirty = true; }, invalidateAll() { cachedPoseKeys.fill(''); atlasInitialized = false; },
-    setStaticCacheEnabled(v) { staticCacheOn = Boolean(v); if (!staticCacheOn) cachedPoseKeys.fill(''); },
-    getStats: () => ({ maxSlices: tileCap, activeSlices: lastActiveTiles, renderedSlices: lastRenderedTiles, staticCacheEnabled: staticCacheOn, ...getAtlasStats() }),
+    encode, vpFloat32, paramsFloat32, dirTileIndices,
+    get atlasView() { return atlasView; }, get staticAtlasView() { return staticAtlasView; }, get metaView() { return metaView; }, get atlasGeneration() { return atlasGeneration; },
+    setAtlasResolution, setStaticDynamicSplit: (v) => sdCache.setEnabled(Boolean(v)), invalidateStaticShadows: () => sdCache.invalidateStatic(),
+    setDynamicShadowCasters: (c) => sdCache.setDynamicCasters(c), getAtlasStats, getShadowAtlasStats,
+    markDynamicDirty() { dynamicDirty = true; }, invalidateAll() { sdCache.resetAll(); atlasInitialized = false; staticAtlasInitialized = false; },
+    setStaticCacheEnabled(v) { staticCacheOn = Boolean(v); if (!staticCacheOn) sdCache.invalidateStatic(); },
+    getStats: () => ({ maxSlices: tileCap, activeSlices: lastActiveTiles, renderedSlices: lastRenderedTiles, staticCacheEnabled: staticCacheOn, ...getShadowAtlasStats() }),
     dispose,
   };
 }

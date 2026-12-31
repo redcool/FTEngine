@@ -1,5 +1,6 @@
-# FTEngine 整体渲染流程与排障定位手册（v1.0.0）
+# FTEngine 整体渲染流程与排障定位手册（v0.20.x）
 
+> **同步版本**：`FTEngine v0.20.x`（已升级 SFC 14 阶段 + `RenderQueue 1000~5000` + 默认 WBOIT、`32×18×24` 3D Clustered WebGPU 光照、4 平行光全阴影 + `4096²` 自适应 Shadow Atlas、`FTWater 2.1`、`FT-SRPBatcher` Bindless 材质池与 `FtRenderCameraStack`；完整路线见 [docs/plan/ROADMAP.md](./plan/ROADMAP.md)）  
 > **用途**：固化 FTEngine **WebGPU 四轨单靶合流管线** 与 **WebGL2 双轨保底管线** 的端到端数据流图谱、每阶段输入/输出靶点与 GPU 耗时基线，并提供**「画面异常 → 节点开关/视效模式 → 根因源码」** 10 秒快查定位表。
 
 ---

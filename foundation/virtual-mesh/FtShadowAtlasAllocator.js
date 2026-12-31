@@ -94,7 +94,7 @@ export function allocateAdaptiveShadowAtlasTiles({
   atlasSize = DEFAULT_SHADOW_ATLAS_SIZE, maxTiles = MAX_SHADOW_ATLAS_TILES, baseLayer = 3,
   dirOrthoHalfExtent = 72, buildSpotVp, buildDpMat, computeDualAxes,
 } = {}) {
-  const safeAtlas = atlasSize >= 4096 ? 4096 : 2048, invAtlas = 1 / safeAtlas;
+  const safeAtlas = atlasSize >= 4096 ? 4096 : 2048, invAtlas = 1 / safeAtlas, minTile = safeAtlas >= 4096 ? 256 : 128;
   const tileCap = Math.max(1, Math.min(MAX_SHADOW_ATLAS_TILES, Math.trunc(maxTiles)));
   const quad = createQuadtreeAtlas(safeAtlas);
   const tiles = [], dirTileIndices = new Int32Array([-1, -1, -1]);
@@ -115,7 +115,7 @@ export function allocateAdaptiveShadowAtlasTiles({
   for (let i = 0; i < activeDirs.length && tiles.length < tileCap; i += 1) {
     const L = activeDirs[i];
     if (L.castShadow === false) continue;
-    const rect = quad.allocate(prefDirSize, 256);
+    const rect = quad.allocate(prefDirSize, minTile);
     if (!rect) break;
     const dir3 = norm3(L.direction?.[0] ?? 0.4, L.direction?.[1] ?? 0.8, L.direction?.[2] ?? 0.4, [0.4, 0.8, 0.4]);
     const ortho = buildTexelSnappedDirOrthoMatrix(camPos3, camForward3, dir3, L.shadowHalfExtent || dirOrthoHalfExtent, rect.size);
@@ -153,23 +153,24 @@ export function allocateAdaptiveShadowAtlasTiles({
     if (tiles.length + (c.isSpot ? 1 : 2) > tileCap) break;
     const dist = Math.sqrt(c.distSq);
     let want = dist < (dense ? 18 : 28) || c.priority >= 2 ? (dense ? 512 : 1024) : (dist < (dense ? 48 : 75) ? 512 : 256);
-    if (safeAtlas < 4096) want = Math.max(256, want >> 1);
+    if (safeAtlas < 4096) want = Math.max(minTile, want >> 1);
     const near = Math.max(0.15, Math.min(1.0, c.radius * 0.02)), far = Math.max(near + 0.5, c.radius), isStatic = c.light.isStatic !== false;
     const nBiasScale = Number.isFinite(Number(c.light.shadowNormalBias)) ? Math.max(0.1, Number(c.light.shadowNormalBias)) : 1.35;
     const zBiasBase = Number.isFinite(Number(c.light.shadowBias)) ? Math.max(0.00005, Number(c.light.shadowBias)) : 0.00045;
     if (c.isSpot) {
-      const rect = quad.allocate(want, 256); if (!rect) continue;
+      const rect = quad.allocate(want, minTile); if (!rect) continue;
       const { outerCos } = resolveLightSpotCosines({ ...c.light, type: 'spot' });
       const fovRad = Math.max(0.16, Math.min(2.76, Math.acos(Math.max(-0.98, Math.min(0.9995, outerCos))) * 2.1));
       const dir3 = norm3(c.light.direction?.[0] ?? 0, c.light.direction?.[1] ?? -1, c.light.direction?.[2] ?? 0);
       const vp16 = buildSpotVp(c.pos3, dir3, fovRad, near, far), tIdx = tiles.length;
+      const planes24 = extractFrustumPlanes6Into(vp16, new Float32Array(24));
       const params4 = [invAtlas, ((2 * Math.tan(fovRad * 0.5)) / rect.size) * nBiasScale, zBiasBase, near];
       pushMeta(tIdx, vp16, rect, params4);
-      tiles.push({ tileIndex: tIdx, sliceIndex: tIdx, layerIndex: baseLayer + tIdx, lightIndex: c.lightIndex, kind: 'spot', mode: FT_LOCAL_SHADOW_MODES.SPOT_1LAYER, isDualParaboloid: false, isDirectional: false, x: rect.x, y: rect.y, size: rect.size, pos3: c.pos3, dir3, fovRad, near, far, radius: c.radius, isStatic, vp16, params4, poseKey: `sp:${c.lightKey}:${rect.x},${rect.y},${rect.size}|${q(c.pos3[0])},${q(c.pos3[1])},${q(c.pos3[2])}|${q(dir3[0])},${q(dir3[1])},${q(dir3[2])}|${q(fovRad)}|${q(far)}` });
+      tiles.push({ tileIndex: tIdx, sliceIndex: tIdx, layerIndex: baseLayer + tIdx, lightIndex: c.lightIndex, kind: 'spot', mode: FT_LOCAL_SHADOW_MODES.SPOT_1LAYER, isDualParaboloid: false, isDirectional: false, x: rect.x, y: rect.y, size: rect.size, pos3: c.pos3, dir3, fovRad, near, far, radius: c.radius, isStatic, vp16, planes24, params4, poseKey: `sp:${c.lightKey}:${rect.x},${rect.y},${rect.size}|${q(c.pos3[0])},${q(c.pos3[1])},${q(c.pos3[2])}|${q(dir3[0])},${q(dir3[1])},${q(dir3[2])}|${q(fovRad)}|${q(far)}` });
       localAssignments[c.lightIndex] = { layerIndex: baseLayer + tIdx, mode: FT_LOCAL_SHADOW_MODES.SPOT_1LAYER, packedModeStrength: Math.max(0.001, Math.min(1.0, c.str)) };
       localShadowCount += 1;
     } else {
-      const r0 = quad.allocate(want, 256), r1 = r0 ? quad.allocate(want, 256) : null; if (!r0 || !r1) continue;
+      const r0 = quad.allocate(want, minTile), r1 = r0 ? quad.allocate(want, minTile) : null; if (!r0 || !r1) continue;
       const { dir0, dir1 } = computeDualAxes(c.light.dualSpotAxis || c.light.direction || null);
       const baseT = tiles.length, cones = [dir0, dir1], rects = [r0, r1];
       for (let k = 0; k < 2; k += 1) {

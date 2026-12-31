@@ -79,11 +79,11 @@ export function angleBetweenDirsDeg(a, b) {
   return Math.acos(Math.max(-1, Math.min(1, a.x * b.x + a.y * b.y + a.z * b.z))) * RAD_TO_DEG;
 }
 
-/** Practical Split Scheme 混合对数/均匀级联分割（支持 2~3 级 CSM）。 */
+/** Practical Split Scheme 混合对数/均匀级联分割（支持 1~3 级 CSM，1 级为 WebGL2 低端实时退化模式）。 */
 export function computePracticalCascadeSplits(near = 0.5, far = 280, cascadeCount = 3, lambda = 0.65) {
   const n = Math.max(0.1, sanitizeFinite(near, 0.5));
   const f = Math.max(n + 5, sanitizeFinite(far, 280));
-  const count = Math.max(2, Math.min(3, Math.floor(sanitizeFinite(cascadeCount, 3))));
+  const count = Math.max(1, Math.min(3, Math.floor(sanitizeFinite(cascadeCount, 3))));
   const lam = Math.max(0, Math.min(1, sanitizeFinite(lambda, 0.65)));
   const splits = [n];
   for (let i = 1; i <= count; i += 1) {
@@ -266,7 +266,7 @@ fn evaluateSplitCsmShadow(
  * 创建 2~3 级静动分离事件驱动 CSM 平行光阴影系统。
  */
 export function createEventDrivenCsmShadowSystem(options = {}) {
-  const cascadeCount = Math.max(2, Math.min(3, Math.floor(sanitizeFinite(options.cascadeCount, 3))));
+  let cascadeCount = Math.max(1, Math.min(3, Math.floor(sanitizeFinite(options.cascadeCount, 3))));
   const nearMeters = Math.max(0.1, sanitizeFinite(options.nearMeters, 0.5));
   const farMeters = Math.max(40, sanitizeFinite(options.farMeters, 280));
   const splitLambda = Math.max(0, Math.min(1, sanitizeFinite(options.splitLambda, 0.65)));
@@ -274,10 +274,10 @@ export function createEventDrivenCsmShadowSystem(options = {}) {
   const dynamicResolution = Math.max(256, Math.floor(sanitizeFinite(options.dynamicResolution, 1024)));
   const dynamicRangeMeters = Math.max(10, sanitizeFinite(options.dynamicRangeMeters, 35));
   const sunAngleThresholdDeg = Math.max(0.1, sanitizeFinite(options.sunAngleThresholdDeg, 1.0));
-  const staticCascadesPerFrame = Math.max(1, Math.min(cascadeCount, Math.floor(sanitizeFinite(options.staticCascadesPerFrame, 1))));
+  const requestedPerFrame = Math.max(1, Math.floor(sanitizeFinite(options.staticCascadesPerFrame, 1)));
   let shadowFilterMode = normalizeShadowFilterMode(options.shadowFilterMode ?? SHADOW_FILTER_MODES.POWER_3TAP);
 
-  const cascadeSplits = computePracticalCascadeSplits(nearMeters, farMeters, cascadeCount, splitLambda);
+  let cascadeSplits = computePracticalCascadeSplits(nearMeters, farMeters, cascadeCount, splitLambda);
   const initialPhase = DAY_NIGHT_PHASES.MORNING;
 
   let activePhase = initialPhase;
@@ -351,7 +351,7 @@ export function createEventDrivenCsmShadowSystem(options = {}) {
     const refreshedStaticCascades = [];
     let staticShadowDrawCalls = 0;
 
-    const slicesThisFrame = Math.min(staticCascadesPerFrame, pendingStaticCascades.length);
+    const slicesThisFrame = Math.min(Math.min(cascadeCount, requestedPerFrame), pendingStaticCascades.length);
     for (let s = 0; s < slicesThisFrame; s += 1) {
       const cIdx = pendingStaticCascades.shift();
       const splitNear = cascadeSplits[cIdx], splitFar = cascadeSplits[cIdx + 1];
@@ -377,11 +377,24 @@ export function createEventDrivenCsmShadowSystem(options = {}) {
     };
   }
 
+  /** WebGL2 低端运行期实时退化/恢复 CSM 级联数（支持 3 | 2 | 1，零重建泄漏、零额外 Shader 变体）。 */
+  function setCsmCascadeCount(nextCount) {
+    const clamped = Math.max(1, Math.min(3, Math.floor(sanitizeFinite(nextCount, 3))));
+    if (clamped !== cascadeCount) {
+      cascadeCount = clamped;
+      cascadeSplits = computePracticalCascadeSplits(nearMeters, farMeters, cascadeCount, splitLambda);
+      cachedStaticCascades = new Array(cascadeCount).fill(null);
+      scheduleAllStaticCascades(SHADOW_UPDATE_REASONS.BUILDING_MUTATED);
+    }
+    return { activeCascadeCount: cascadeCount, isDegradedToSingleCascade: cascadeCount === 1, cascadeSplits: [...cascadeSplits] };
+  }
+
   function setShadowFilterMode(mode) { shadowFilterMode = normalizeShadowFilterMode(mode); return shadowFilterMode; }
 
   function getStats() {
     return {
-      cascadeCount, cascadeSplits: [...cascadeSplits], activePhase: activePhase.id,
+      cascadeCount, activeCascadeCount: cascadeCount, isDegradedToSingleCascade: cascadeCount === 1,
+      cascadeSplits: [...cascadeSplits], activePhase: activePhase.id,
       sunAngleThresholdDeg, dynamicRangeMeters, shadowFilterMode,
       pendingStaticCount: pendingStaticCascades.length, totalStaticRedrawEvents,
       totalStaticDrawCalls, totalDynamicDrawCalls, zeroStaticFrames, lastTriggerReason,
@@ -389,10 +402,10 @@ export function createEventDrivenCsmShadowSystem(options = {}) {
   }
 
   return {
-    cascadeCount, cascadeSplits, dynamicRangeMeters,
-    setDayNightPhase, setSunDirection, setShadowFilterMode,
+    get cascadeCount() { return cascadeCount; }, get cascadeSplits() { return cascadeSplits; }, dynamicRangeMeters,
+    setDayNightPhase, setSunDirection, setShadowFilterMode, setCsmCascadeCount,
     notifyChunkStreamingChanged, markStaticBuildingMutated, applyOriginShift,
-    updateFrame, combineStaticDynamicShadow, getStats,
+    updateFrame, combineStaticDynamicShadow, getStats, getCsmStats: getStats,
     shaders: { glsl300: GLSL300_CSM_STATIC_DYNAMIC_SNIPPET, wgsl: WGSL_CSM_STATIC_DYNAMIC_SNIPPET },
   };
 }

@@ -396,9 +396,10 @@ export function createWebGpuTileMaterialResolve({
   csmArrayView, shadowCmpSampler, pbrTexArrays, boneTexView, shadowAtlasView = null, shadowMetaView = null,
 }) {
   let pipe = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE }), entryPoint: 'main' } });
+  const getAtlasView = typeof shadowAtlasView === 'function' ? shadowAtlasView : null;
   const fbAtlasTex = shadowAtlasView ? null : device.createTexture({ size: [1, 1, 1], format: 'depth32float', usage: GPUTextureUsage.TEXTURE_BINDING | (GPUTextureUsage.RENDER_ATTACHMENT || 0) });
   const fbMetaTex = shadowMetaView ? null : device.createTexture({ size: [6, 1, 1], format: 'rgba32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-  const effAtlasView = shadowAtlasView || fbAtlasTex.createView();
+  const effAtlasView = getAtlasView ? null : (shadowAtlasView || fbAtlasTex.createView());
   const effMetaView = shadowMetaView || fbMetaTex.createView();
   const makeBg0 = (p) => device.createBindGroup({
     layout: p.getBindGroupLayout(0),
@@ -409,7 +410,7 @@ export function createWebGpuTileMaterialResolve({
       { binding: 6, resource: { buffer: pageTableGpu } }, { binding: 7, resource: { buffer: materialGpu } },
     ],
   });
-  let bg0 = makeBg0(pipe), bg1 = null, lastKey = null, lastHw = null, lastSw = null, lastAo = null, lastLt = null, lastTl = null, lastMm = null, lastSs = null, disposed = false;
+  let bg0 = makeBg0(pipe), bg1 = null, lastKey = null, lastHw = null, lastSw = null, lastAo = null, lastLt = null, lastTl = null, lastMm = null, lastSs = null, lastAt = null, disposed = false;
 
   async function recompileShader(code) {
     if (disposed) return { ok: false, compileMs: 0, diagnostics: [] };
@@ -424,8 +425,9 @@ export function createWebGpuTileMaterialResolve({
 
   function encode(encoder, width, height, { hwVisView, swVisBuf, hdrStorageView, ssAoContactView, lightsTexView, tileLightView, csmMinMipView, ssShadowView }, tsFrame = null) {
     if (disposed || !hwVisView || !swVisBuf || !hdrStorageView || !ssAoContactView || !lightsTexView || !tileLightView || !csmMinMipView || !ssShadowView) return;
-    if (lastKey !== hdrStorageView || lastHw !== hwVisView || lastSw !== swVisBuf || lastAo !== ssAoContactView || lastLt !== lightsTexView || lastTl !== tileLightView || lastMm !== csmMinMipView || lastSs !== ssShadowView || !bg1) {
-      lastKey = hdrStorageView; lastHw = hwVisView; lastSw = swVisBuf; lastAo = ssAoContactView; lastLt = lightsTexView; lastTl = tileLightView; lastMm = csmMinMipView; lastSs = ssShadowView;
+    const curAt = getAtlasView ? getAtlasView() : effAtlasView;
+    if (lastKey !== hdrStorageView || lastHw !== hwVisView || lastSw !== swVisBuf || lastAo !== ssAoContactView || lastLt !== lightsTexView || lastTl !== tileLightView || lastMm !== csmMinMipView || lastSs !== ssShadowView || lastAt !== curAt || !bg1) {
+      lastKey = hdrStorageView; lastHw = hwVisView; lastSw = swVisBuf; lastAo = ssAoContactView; lastLt = lightsTexView; lastTl = tileLightView; lastMm = csmMinMipView; lastSs = ssShadowView; lastAt = curAt;
       bg1 = device.createBindGroup({
         layout: pipe.getBindGroupLayout(1),
         entries: [
@@ -434,7 +436,7 @@ export function createWebGpuTileMaterialResolve({
           { binding: 6, resource: pbrTexArrays.normalArrayView }, { binding: 7, resource: pbrTexArrays.pbrSampler }, { binding: 8, resource: hdrStorageView },
           { binding: 9, resource: boneTexView }, { binding: 10, resource: ssAoContactView }, { binding: 11, resource: lightsTexView },
           { binding: 12, resource: tileLightView }, { binding: 13, resource: csmMinMipView }, { binding: 14, resource: ssShadowView },
-          { binding: 15, resource: effAtlasView }, { binding: 16, resource: effMetaView },
+          { binding: 15, resource: curAt }, { binding: 16, resource: effMetaView },
         ],
       });
     }

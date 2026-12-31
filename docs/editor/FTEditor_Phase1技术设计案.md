@@ -1,5 +1,8 @@
 # `FTEditor` Phase 1 技术设计案（`FTEngine v0.0.1.13`）
 
+> **归档状态**：`[HISTORICAL REFERENCE · 历史首版归档]` — 原 `FTEngine/ft-editor/` 已统一迁入 `FTEngine/editor/` 并升级为宋韵敦煌 `FTEditor 3.0`。现役编辑器架构、统一面板规范与层次大纲/检视器/Gizmos 契约请直接查阅：  
+> [DESIGN-TA-FTEDITOR-UX-001.md](../design/DESIGN-TA-FTEDITOR-UX-001.md) ｜ [DESIGN-TA-PANEL-UNIFICATION-001.md](../design/DESIGN-TA-PANEL-UNIFICATION-001.md) ｜ [DESIGN-TA-HIERARCHY-INSPECTOR-GIZMOS-001.md](../design/DESIGN-TA-HIERARCHY-INSPECTOR-GIZMOS-001.md)
+
 > **关联工单**：`T-20261209-007`（决策 #37 · P0）  
 > **主责角色**：`FTEngineMaster`（验收：`PM_Ops`；协同写回与发包门禁：`ToolsDev` `T-20261209-008`）  
 > **设计原则**：先文档、后代码；1:1 复刻 Unity 肌肉记忆；WebGL2 保底零外网 CDN；**开发态动态加载，正式发包 0 KB 物理剥离**。

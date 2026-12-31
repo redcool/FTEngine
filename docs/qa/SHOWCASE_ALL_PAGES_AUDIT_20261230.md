@@ -1,5 +1,6 @@
 # FTEngine 全量 37 个 Showcase 展示页真机防黑屏与耗时体检报告（2026-12-30）
 
+> **归档状态**：`[HISTORICAL REFERENCE · 决策 #154 Wave 1 真机体检基线]` — 展示台已按本报告数据完成 38→15 精炼落地，现役展示台规划请查阅 [DESIGN-TA-SHOWCASE-CURATION-001.md](../design/DESIGN-TA-SHOWCASE-CURATION-001.md) 与 [已完成里程碑](../plan/COMPLETED_MILESTONES.md)。  
 > **关联决策**：决策 #154 Wave 1（`T-20261230-018`）· **目标版本**：`FTEngine v0.13.1.0`  
 > **测试环境**：隔离无头 Chromium（`--disable-frame-rate-limit --disable-gpu-vsync --enable-webgl --enable-unsafe-webgpu --ignore-gpu-blocklist`，`1440×810`），经 `FtTestCdpHelper` 防挂死底座 + 新版 `examples/dev-server.mjs` 逐页实测。  
 > **总评结论**：**38/38 页（总览 + 37 个功能展示页）100% PASS —— 0 黑屏、0 Console 报错、0 页面异常、0 HTTP 404/500！**

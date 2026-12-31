@@ -1,5 +1,7 @@
 # FTEngine v0.6.2 + FTCommonTools v0.1.6 演进设计案：时间系统、双屏编辑器、极简不旋转相机与 Hybrid OOP/DOD 底座
 
+> **归档状态**：`[HISTORICAL REFERENCE · v0.6.2.0 已落地归档]` — 本阶段全部能力已汇入现役主线，最新全景与演进请直接查阅 [FTEngine 路线图](../plan/ROADMAP.md)、[已完成里程碑](../plan/COMPLETED_MILESTONES.md) 与 [FTEditor 3.0 总案](../design/DESIGN-TA-FTEDITOR-UX-001.md)。
+
 - **文档编号**：`DESIGN-ENG-ARCH-3.1`
 - **状态**：`[v1.0 IMPLEMENTED]`（决策 #86 Wave 1A `FTEngine v0.6.2.0` 已落地，成熟度 `[ENGINE_READY · 待 GW/RPG 实战磨练]`）
 - **适用模块**：`FTEngine/core/TimeManager.js`、`FTEngine/rendering/post-process/{PauseBoxBlurPass,PostProcessShaderSources,ThreePostProcessComposer}.js`、`FTEngine/world/camera/{CameraInputFeelComponent,CameraLockOnMath,CameraTargetPipelineComponent}.js`、`FTEngine/editor/{EditorSceneCamera,EditorContextMenu,DualWindowEditorBridge,ComponentInspectionHelper,ObjectInspectionModel,ObjectInspectorPanel,createUnityEditorWorkspace,mountFtDevToolsDefault}.js`

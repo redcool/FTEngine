@@ -20,3 +20,5 @@ export * from './SleepingBodyManager.js';
 export * from './PhysicsDebugDrawer.js';
 export * from './ThreePhysicsAdapter.js';
 export * from './FtVehicleSuspensionPhysics.js';
+export * from './FtKinematicCharacterController.js';
+export * from './FtPhysicsJobStepper.js';

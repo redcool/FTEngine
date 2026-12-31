@@ -95,6 +95,7 @@ export {
   verifyShadowAtlasNoOverlap,
   allocateAdaptiveShadowAtlasTiles,
   WGSL_SHADOW_ATLAS_TILE_CLEAR_VERT,
+  WGSL_SHADOW_ATLAS_TILE_COPY_SHADER,
   WGSL_SHADOW_ATLAS_SAMPLER_HELPER,
   CSM_BASE_SHADOW_LAYERS,
   MAX_ADDITIONAL_SHADOW_SLICES,
@@ -118,6 +119,21 @@ export {
   buildPlaneMesh,
   buildPrimitiveMesh,
 } from './FtPrimitiveMeshBuilder.js';
+
+export {
+  FT_SHADOW_BACKENDS,
+  FT_SHADOW_RESOLUTION_MODES,
+  MAX_WEBGL2_LOCAL_SHADOW_SLICES,
+  FT_SHADOW_TIER_POLICY,
+  resolveAdaptiveShadowAtlasResolution,
+  getShadowTierSpec,
+  selectWebGl2LocalShadowLights,
+} from './FtShadowTierPolicy.js';
+
+export {
+  testCasterIntersectsShadowTile,
+  createFtShadowStaticDynamicCache,
+} from './FtShadowStaticDynamicCache.js';
 
 export {
   WGSL_CSM_MIN_MIP_FROM_DEPTH_COMPUTE,

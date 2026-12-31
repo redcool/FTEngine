@@ -1,0 +1,77 @@
+{
+  "$schema": "ft.engine.docs-manifest/v1",
+  "engine": "FTEngine",
+  "version": "0.20.x",
+  "updatedAt": "2026-12-31",
+  "defaultDocId": "docs-home",
+  "assets": [
+    {
+      "path": "FT_VM_Demo.jpg",
+      "title": "FTEngine FT-VM 4K 原生实机渲染参考图",
+      "referencedBy": ["../README.md", "README.md"]
+    }
+  ],
+  "categories": [
+    { "id": "plan", "order": 10, "label": "01 引擎规划与路线图", "description": "人机共享的开发大纲、细节计划与已完成里程碑中枢" },
+    { "id": "architecture", "order": 20, "label": "02 核心架构与规范", "description": "13+1 Domain 分层架构、场景对象模型、编码规范与调试体系" },
+    { "id": "rendering", "order": 30, "label": "03 图形渲染与相机", "description": "四轨渲染、VirtualMesh、FT_PBR、光照阴影 GI 水体大气与锁怪相机" },
+    { "id": "gameplay", "order": 40, "label": "04 物理动画输入与 AI", "description": "XPBD 与权威物理、UE5/魂系动画手感、跨端输入与 AI 调试契约" },
+    { "id": "world_ui", "order": 50, "label": "05 大世界网络与运行时 UI", "description": "摄影机子域、Prefab 构件、剧情运行时与 3D SDF 文字体系" },
+    { "id": "editor_design", "order": 60, "label": "06 编辑器、工具链与设计体系", "description": "FTEditor 3.0 宋韵敦煌设计系统、展示台规范、发包与远端调试" }
+  ],
+  "documents": [
+    { "id": "docs-home", "title": "FTEngine 官方帮助文档总入口", "path": "README.md", "category": "plan", "status": "active", "order": 1, "summary": "FTEngine v0.20.x 官方文档库总导航与 6 大帮助文档栏目索引" },
+    { "id": "plan-readme", "title": "引擎计划中枢导航", "path": "plan/README.md", "category": "plan", "status": "active", "order": 10, "summary": "docs/plan/ 目录职责说明、版本同步更新与防漂移维护铁律" },
+    { "id": "plan-roadmap", "title": "14 大引擎域成熟度路线图", "path": "plan/ROADMAP.md", "category": "plan", "status": "active", "order": 20, "summary": "对齐 v0.20.0.0 代码真源的全特性 14 域成熟度全景与中长期战略节奏" },
+    { "id": "plan-next", "title": "当前在建与下阶段细节计划 (#171~#174)", "path": "plan/NEXT_PLANS.md", "category": "plan", "status": "active", "order": 30, "summary": "决策 #171 基础阴影封顶/KCC/多手柄、#172 VSM/动画树/帮助站点、#173 AI/联机、#174 大世界/运行时 UI" },
+    { "id": "plan-completed", "title": "已完成重大里程碑归档 (v0.1~v0.20)", "path": "plan/COMPLETED_MILESTONES.md", "category": "plan", "status": "active", "order": 40, "summary": "按 6 大引擎能力支柱分类整理的已完成重大能力、真机性能基线与现役手册索引" },
+
+    { "id": "arch-domain-refactor", "title": "FTEngine 整体架构设计与 Domain 大重构总纲", "path": "architecture/FTEngine整体架构设计与Domain大重构总纲.md", "category": "architecture", "status": "active", "order": 10, "summary": "13+1 纯净 Domain 单向分层 DAG 与跨模块零耦合边界总纲" },
+    { "id": "arch-zero-copy", "title": "三层零拷贝架构与 Unity 组件化演进总案", "path": "architecture/FTEngine三层零拷贝架构与Unity组件化及去妥协演进总案.md", "category": "architecture", "status": "active", "order": 20, "summary": "L0 零拷贝底座、SoA 内存布局与组件化工程演进方案" },
+    { "id": "arch-layer-map", "title": "FTEngine 渲染引擎完整分层架构图谱", "path": "architecture/FTEngine渲染引擎完整分层架构图谱.md", "category": "architecture", "status": "active", "order": 30, "summary": "L0 到 L4 全引擎渲染与工具链分层依赖图谱" },
+    { "id": "arch-gom-script", "title": "FtGameObject / Component / ScriptBehavior 数据驱动架构案", "path": "architecture/FtGameObject_Component_ScriptBehavior_数据驱动与Agent可控架构设计案.md", "category": "architecture", "status": "active", "order": 40, "summary": "数据驱动场景对象模型、JSON Schema 组件与 Agent 可控事务总线设计" },
+    { "id": "arch-kiss-spec", "title": "纯核心单元与流程调度器 KISS 编码规范", "path": "architecture/纯核心单元与流程调度器KISS编码规范.md", "category": "architecture", "status": "active", "order": 50, "summary": "SPEC-ENG-KISS-001 单文件行预算、零空 catch、0 GC 与零耦合编码纪律" },
+    { "id": "arch-pipeline-rules", "title": "渲染管线架构复盘与防耦合设计铁律", "path": "architecture/渲染管线架构复盘与防耦合设计铁律.md", "category": "architecture", "status": "active", "order": 60, "summary": "RenderGraph 数据流单向贯通与渲染模块防耦合复盘铁律" },
+    { "id": "core-world-spatial", "title": "大世界场景管理与渲染寻路架构总纲", "path": "core/大世界场景管理与渲染寻路架构总纲.md", "category": "architecture", "status": "active", "order": 70, "summary": "统一空间索引、±100m 原点漂移、大世界分区流式与多层寻路架构" },
+    { "id": "arch-debug-blueprint", "title": "图形与工程调试体系四大支柱蓝图", "path": "FTEngine_调试体系与远端真机调试蓝图.md", "category": "architecture", "status": "active", "order": 80, "summary": "动态录屏时序回归、帧调试器、Shader 热编译与远端真机调试体系" },
+    { "id": "arch-v062-ref", "title": "v0.6.2 时间系统、双屏编辑器与不旋转相机演进案 (历史参考)", "path": "architecture/FTEngine_v0.6.2_时间系统_双屏编辑器_不旋转相机与HybridSoA演进方案.md", "category": "architecture", "status": "reference", "order": 90, "supersededBy": "plan/ROADMAP.md", "summary": "历史归档参考：FtTime 多源暂停栈、双屏编辑同步与软视野走廊相机早期基线" },
+
+    { "id": "render-vm-handbook", "title": "FT VirtualMesh 使用必读手册", "path": "FT_VirtualMesh_使用必读手册.md", "category": "rendering", "status": "active", "order": 10, "summary": "FT-VM 百亿面虚拟几何、1 像素 GPU 拾取、动态刷怪池与四轨选型指南" },
+    { "id": "render-pipeline-guide", "title": "FTEngine 整体渲染流程与排障定位手册", "path": "FTEngine_整体渲染流程与排障定位手册.md", "category": "rendering", "status": "active", "order": 20, "summary": "WebGPU 四轨单靶合流与 WebGL2 双轨保底全链路流程图及 10 秒故障定位表" },
+    { "id": "render-instance-handbook", "title": "FT-Instance 工作原理与使用手册", "path": "FTEngine_FT-Instance_工作原理与使用手册.md", "category": "rendering", "status": "active", "order": 30, "summary": "0-GC SoA 三档 LOD 滞回裁剪、1-DC CDLOD 地形与 VDM 生态实战手册" },
+    { "id": "render-staticbatch-handbook", "title": "FT-StaticBatch 工作原理与使用手册", "path": "FTEngine_FT-StaticBatch_工作原理与使用手册.md", "category": "rendering", "status": "active", "order": 40, "summary": "64m 空间块多帧静默合批与独创 O(1) 索引段单体显隐遮罩手册" },
+    { "id": "render-ftpbr", "title": "FT_PBR 贴图压缩、视差与三层 4S 材质族设计案", "path": "rendering/FT_PBR贴图压缩滤波视差与三层极简4S材质族设计案.md", "category": "rendering", "status": "active", "order": 50, "summary": "6 变体零宏 FT_PBR 着色器、不透明 0-discard 与 KTX2 压缩材质规范" },
+    { "id": "render-gi-sh16", "title": "PBR 全局 SH16/SH9 球谐与双份 PMREM 反射探针设计案", "path": "rendering/PBR全局SH16与SH9球谐环境探针及双份PMREM反射探针真上屏设计案.md", "category": "rendering", "status": "active", "order": 60, "summary": "高/中/低三档漫射 GI 与双份昼夜 PMREM 环境反射探针真上屏架构" },
+    { "id": "render-ftgraphics", "title": "FTGraphics 跨 WebGL2 与 WebGPU 统一图形抽象层", "path": "rendering/FTGraphics跨WebGL2与WebGPU统一图形抽象层设计案.md", "category": "rendering", "status": "active", "order": 70, "summary": "跨 WebGL2/WebGPU 图形上下文、能力探测与 PSO 预热统一抽象设计" },
+    { "id": "render-worker-5lines", "title": "FTGraphics 与 WorkerJobs 五行业务直连手册", "path": "rendering/FTGraphics与WorkerJobs五行业务直连手册.md", "category": "rendering", "status": "active", "order": 80, "summary": "极简业务接入指南：五行代码对接图形双轨与零拷贝 Worker 任务池" },
+    { "id": "render-meshlet", "title": "WebGPU GPU-Driven Meshlet 渲染管线技术设计案", "path": "rendering/WebGPU_GPUDriven_Meshlet渲染管线技术设计案.md", "category": "rendering", "status": "active", "order": 90, "summary": "Cluster DAG、Hi-Z 两阶段遮挡剔除与 VisBuffer 延迟解析核心管线设计" },
+    { "id": "render-water-fur-post", "title": "水体、植被、短毛、Box 家族与后效反射增强设计案", "path": "rendering/水体植被短毛Box家族与后效反射增强设计案.md", "category": "rendering", "status": "active", "order": 100, "summary": "FTWater 水体折射、多层壳毛发、BoxLight/Decal 与屏幕后效反射设计" },
+    { "id": "render-phaseg-sky-fog", "title": "大世界渲染增强 Phase G：天空云、双算法雾与探针", "path": "rendering/大世界渲染增强PhaseG_天空云与双算法BoxFog及IBL_SH探针技术设计案.md", "category": "rendering", "status": "active", "order": 110, "summary": "Sky1 大气散射与柔云、Sphere/Froxel 体积雾及环境探针融合方案" },
+    { "id": "render-wasteland-route", "title": "废土引擎渲染路线与地形水体交互雾设计案", "path": "rendering/FT废土引擎渲染路线与地形水体交互雾技术设计案.md", "category": "rendering", "status": "active", "order": 120, "summary": "地形、水体、植被交互场与体积雾统一渲染技术路线" },
+    { "id": "camera-elden-lockon", "title": "艾尔登法环锁怪相机深度研究与改造设计案", "path": "camera/艾尔登法环锁怪相机深度研究与改造设计案.md", "category": "rendering", "status": "active", "order": 130, "summary": "双目标软视野安全走廊（±15° 零甩头）与防眩晕动作锁怪相机改造方案" },
+    { "id": "render-vm-38b-ref", "title": "VirtualMesh 38B~100B 极限审计与性能报告 (v0.8.9 参考)", "path": "rendering/VirtualMesh_38B_100B_极限审计与架构性能报告-v0.8.9.md", "category": "rendering", "status": "reference", "order": 140, "summary": "历史性能压测参考：380 亿至 1000 亿源面流式页池与 HW/SW 光栅真机实测" },
+
+    { "id": "physics-phaseh-xpbd", "title": "大世界物理与交互体系 Phase H (XPBD/弹簧臂/Dither)", "path": "physics/大世界物理与交互体系PhaseH_统一粒子XPBD物理底盘与弹簧臂Dither及Gizmo技术设计案.md", "category": "gameplay", "status": "active", "order": 10, "summary": "CPU 权威碰撞底盘、WebGPU XPBD 粒子布料、弹簧臂防穿面与屏门 Dither" },
+    { "id": "anim-ue5-feel", "title": "UE5 标杆第三人称相机与角色运动动画手感设计案", "path": "animation/UE5标杆第三人称相机与角色运动动画手感磨合技术设计案.md", "category": "gameplay", "status": "active", "order": 20, "summary": "PlayRate/Stop 距离匹配、弯道 Lean、Turn-In-Place 与 Two-Bone Foot IK 手感核" },
+    { "id": "anim-layered-bone-tex", "title": "魂系分层动作混合与 BoneTexture 压缩设计案", "path": "animation/魂系分层动作混合与BoneTexture压缩技术设计案.md", "category": "gameplay", "status": "active", "order": 30, "summary": "FTAT v2 GPU 骨骼纹理压缩与魂系 4 层动作混合无缝打断架构" },
+    { "id": "anim-souls-controller", "title": "魂系第三人称摄影机与角色控制器技术设计案", "path": "animation/魂系第三人称摄影机与角色控制器技术设计案.md", "category": "gameplay", "status": "active", "order": 40, "summary": "翻滚无滑步速度曲线、输入缓冲取消窗与梯子/落差状态机控制器" },
+    { "id": "input-unified-mapping", "title": "统一输入映射上下文与触发器系统设计案", "path": "input/统一输入映射上下文与触发器系统设计案.md", "category": "gameplay", "status": "active", "order": 50, "summary": "跨键鼠/手柄/触屏的输入上下文栈、组合触发器与防撞快捷键体系" },
+    { "id": "ai-debug-gizmos", "title": "AI 调试区域 Gizmos 与零 GC 快照契约设计案", "path": "ai/AI调试区域Gizmos与零GC快照契约设计案.md", "category": "gameplay", "status": "active", "order": 60, "summary": "AI 感知锥、巡逻区域与 2.5D 流场零 GC 可视化快照契约" },
+
+    { "id": "world-camera-rig", "title": "Camera 子域与 SoulsCameraRig 收敛设计案", "path": "world/Camera子域与SoulsCameraRig收敛设计案.md", "category": "world_ui", "status": "active", "order": 10, "summary": "world/camera 模块收敛与单段弹簧臂防穿面零回正规范" },
+    { "id": "world-camera-detail", "title": "魂系第三人称摄影机细节需求与分阶段演进案", "path": "world/魂系第三人称摄影机细节需求与分阶段演进设计案.md", "category": "world_ui", "status": "active", "order": 20, "summary": "防眩晕三态摄影机、近距 Dither 透视与战术环绕运镜细节规范" },
+    { "id": "world-prefab-spec", "title": "FT 通用 Prefab 预制体构件规范", "path": "world/FT通用Prefab预制体构件规范.md", "category": "world_ui", "status": "active", "order": 30, "summary": "跨游戏项目通用的声明式 Prefab JSON 结构与验证规范" },
+    { "id": "world-story-runtime", "title": "FTStoryRuntime 与 FTEditor Story 标签页设计案", "path": "world/FTStoryRuntime与FTEditor_Story标签页技术设计案.md", "category": "world_ui", "status": "active", "order": 40, "summary": "声明式剧情触发器运行时与编辑器可视化 Story 编排面板规范" },
+    { "id": "ui-sdf-text", "title": "2D DOM 与 3D 动态 SDF 恒定像素描边文字设计案", "path": "ui/2D_DOM与3D动态SDF恒定像素描边文字设计案.md", "category": "world_ui", "status": "active", "order": 50, "summary": "1-DC 按需图集 3D SDF 矢量字体与恒定屏幕像素描边渲染方案" },
+
+    { "id": "design-fteditor-ux", "title": "FTEditor 3.0 整体 UX、宋韵敦煌色盘与加载流总案", "path": "design/DESIGN-TA-FTEDITOR-UX-001.md", "category": "editor_design", "status": "active", "order": 10, "summary": "对标 Unity 6 × UE5 的编辑器重构总案、宋韵敦煌三主题令牌与 5 阶段加载流" },
+    { "id": "design-panel-unification", "title": "UE5 一致性全引擎面板设计系统 (FtPanelFrame)", "path": "design/DESIGN-TA-PANEL-UNIFICATION-001.md", "category": "editor_design", "status": "active", "order": 20, "summary": "全引擎统一 32px 窗头 [▾][↺][×]、5 大 UE 控件原语与 7 大核心面板职责边界" },
+    { "id": "design-hierarchy-gizmos", "title": "Unity/UE 层次大纲、纯净检视器与 Gizmos 设置总案", "path": "design/DESIGN-TA-HIERARCHY-INSPECTOR-GIZMOS-001.md", "category": "editor_design", "status": "active", "order": 30, "summary": "视角球收缩、Gizmos 设置面板、纯灰度多级父子大纲与 GameObject/Components 检视器契约" },
+    { "id": "design-showcase-curation", "title": "全景展示台 5 域 15 王牌旗舰台精炼方案", "path": "design/DESIGN-TA-SHOWCASE-CURATION-001.md", "category": "editor_design", "status": "active", "order": 40, "summary": "引擎统一展示台 38→15 精炼、垂直切片剥离与启动器 8→4 收编规划" },
+    { "id": "design-build-debugger", "title": "跨平台构建发布面板与远端真机 Debugger 总案", "path": "design/DESIGN-ENG-BUILD-DEPLOY-DEBUGGER-001.md", "category": "editor_design", "status": "active", "order": 50, "summary": "build-deploy 多平台打包配置（--release 0 B 剥离）与局域网远端真机双向调试总案" },
+    { "id": "design-showcase-host", "title": "全景展示台公共宿主壳与护温巡检设计案", "path": "design/DESIGN-ENG-SHOWCASE-HOST-001.md", "category": "editor_design", "status": "active", "order": 60, "summary": "FtShowcaseHost 统一宿主框架、60Hz 护温策略与 DemoHub 全量门禁规范" },
+    { "id": "editor-phase1-ref", "title": "FTEditor Phase 1 技术设计案 (历史参考)", "path": "editor/FTEditor_Phase1技术设计案.md", "category": "editor_design", "status": "reference", "order": 70, "supersededBy": "design/DESIGN-TA-FTEDITOR-UX-001.md", "summary": "历史归档参考：早期 ft-editor 三层内核架构，已演进为 FTEditor 3.0" },
+    { "id": "editor-v2-plan-ref", "title": "FTEditor v2.0 产品级全功能架构规划 (历史参考)", "path": "editor/FTEditor产品级全功能架构规划方案.md", "category": "editor_design", "status": "reference", "order": 80, "supersededBy": "design/DESIGN-TA-FTEDITOR-UX-001.md", "summary": "历史归档参考：v2.0 规划蓝图，现由 DESIGN-TA-FTEDITOR-UX-001 等现役总案承接" },
+    { "id": "qa-showcase-audit-ref", "title": "决策 #154 全量 38 页 Showcase 防黑屏体检报告 (历史基线)", "path": "qa/SHOWCASE_ALL_PAGES_AUDIT_20261230.md", "category": "editor_design", "status": "reference", "order": 90, "supersededBy": "design/DESIGN-TA-SHOWCASE-CURATION-001.md", "summary": "历史基线参考：v0.13.1.0 全量 38/38 页无头 WebGPU 真机防黑屏实测记录" }
+  ]
+}

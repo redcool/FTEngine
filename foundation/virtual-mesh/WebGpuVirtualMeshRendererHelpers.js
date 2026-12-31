@@ -343,7 +343,7 @@ export function buildVmRendererStats(s) {
     dynamicLightCount: s.tileLightCuller.activeLightCount,
     clusteredLightStats: s.tileLightCuller?.getClusteredStats?.() || null,
     additionalShadowStats: s.additionalShadowPass ? s.additionalShadowPass.getStats() : null,
-    shadowAtlasStats: s.additionalShadowPass ? s.additionalShadowPass.getAtlasStats() : null,
+    shadowAtlasStats: s.additionalShadowPass ? (s.additionalShadowPass.getShadowAtlasStats ? s.additionalShadowPass.getShadowAtlasStats() : s.additionalShadowPass.getAtlasStats()) : null,
     waterEnabled: s.waterPass.isEnabled,
     supportsSubgroups: s.supportsSubgroups,
     autoDrsEnabled: s.autoDrsEnabled,

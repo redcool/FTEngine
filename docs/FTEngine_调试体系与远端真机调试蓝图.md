@@ -1,5 +1,6 @@
-# FTEngine 图形与工程调试体系蓝图（四大支柱 + 远端真机调试备忘）
+# FTEngine 图形与工程调试体系蓝图（四大支柱与远端真机调试）
 
+> **同步版本**：`FTEngine v0.20.x`（四大调试支柱均已正式落地；远端调试器与多平台构建见 [DESIGN-ENG-BUILD-DEPLOY-DEBUGGER-001.md](./design/DESIGN-ENG-BUILD-DEPLOY-DEBUGGER-001.md)，场景对象体系见 [FtGameObject 架构设计案](./architecture/FtGameObject_Component_ScriptBehavior_数据驱动与Agent可控架构设计案.md)）  
 > 工程铁律：**软件工程的第一优先级是「可调试性」**。大型实时渲染引擎不能只靠人眼与单帧截图排障，必须沉淀可自动化、可复现、毫秒级反馈、且 Agent 与人类共用同一套数据接口的调试基础设施。
 
 ---
@@ -11,11 +12,11 @@
 | **1. 动态录屏 + 时序异常分析** | 取代易漏检的静态单帧截图，通过真实 Chrome WebGPU 运镜剧本录制 `.webm` 视频，并自动检测静态闪烁（Flicker）、平滑运镜突变/穿帮（Popping/切边）、相机跳变（Teleport）与持续帧率/P95 稳态 | `tools/VisualTemporalMetrics.mjs` + `tools/record-visual-regression.mjs` |
 | **2. 帧调试器 Frame Debugger** | 按统一 SFC Pass 列表单步设断点、即时预览当前 Pass 帧缓冲、检查材质 ID 映射与硬件 GPU 耗时、热开关单 Pass | `editor/FtFrameDebuggerPanel.js` + `editor/FtFrameDebuggerPreview.js` + `editor/FtPassProfilerOverlay.js` |
 | **3. Unity 级 Shader 即时热修改/编译** | 毫秒级（~10–30ms）在线修改任意注册的 WGSL/GLSL 着色器并热替换 GPU Pipeline；语法报错通过 WebGPU `getCompilationInfo()` / WebGL2 `getShaderInfoLog()` 精准定位行号并保活旧管线零崩溃；支持一键还原与导出临时修改 Diff | `foundation/ft-shader-compiler/FtLiveShaderRegistry.js` + `editor/FtShaderHotReloadPanel.js` |
-| **4. PC ↔ 移动/真机远端双向调试器（规划备忘）** | 真机运行画面与场景状态实时同步至 PC 端场景；PC 端修改参数/位置/Shader/质量配置后即时下发到真机生效（详见第二节） | 待进入真机阶段按第二节蓝图实施 |
+| **4. PC ↔ 移动/真机远端双向调试器（已落地 `v0.12.0.0+`）** | 真机运行画面与场景状态实时同步至 PC 端场景；PC 端修改参数/位置/Shader/质量配置后即时下发到真机生效（详见 [构建与远端调试总案](./design/DESIGN-ENG-BUILD-DEPLOY-DEBUGGER-001.md)） | `remote-debugger/*` + `build-deploy/*` + `editor/FtEditorPublishAndDebugLauncher.js` |
 
 ---
 
-## 二、远端真机 Debugger 架构蓝图（备忘 · 暂未到设备调试阶段）
+## 二、远端真机 Debugger 架构概览（已落地 `FTEngine/remote-debugger/`）
 
 参考 **Power 包 `MiniHttpServer`** 与 **UTJ `UnityChoseKun2`**（`https://github.com/redcool/UTJ-UnityChoseKun2.git`）的轻量局域网直连理念，设计零侵入、零编译依赖的 **PC ↔ 真机双向同步桥**：
 
@@ -46,9 +47,9 @@
 
 ---
 
-## 三、架构设计备忘：数据驱动 `GameObject / Component`（Agent 100% 可控 + 人类顶层 UI）
+## 三、已落地架构联动：数据驱动 `GameObject / Component`（`v0.11.0.0 ~ v0.20.0.0`）
 
-等所有渲染 Demo 通过动态录屏体检收口后，下一阶段落地统一场景对象体系：
+统一场景对象体系已正式沉淀于 `FTEngine/foundation/scene-graph/`（完整规范见 [FtGameObject 架构设计案](./architecture/FtGameObject_Component_ScriptBehavior_数据驱动与Agent可控架构设计案.md)）：
 - **极简组合容器 `FtGameObject`**：纯逻辑 ID + Name + Tag + 32-bit Layer + Active + 父子层级（取 Unity 之简洁，避免 UE 深继承树）。
 - **Schema 驱动的核心组件**：`Transform`、`MeshRenderer`（统一选轨）、`Camera`、`Light`、`Collider / Rigidbody`、`AudioSource`，所有字段 100% 纯 JSON Schema 定义。
 - **数据行为分离的 `ScriptBehavior`（类 MonoBehaviour）**：`schema` 存纯 JSON 参数（Agent 可 100% 读写操控、Edit↔Play 完美快照回滚），逻辑仅挂 5 个极简钩子（`onAwake / onStart / onUpdate / onFixedUpdate / onDestroy`）。

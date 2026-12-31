@@ -95,19 +95,14 @@ export function createSpotShadowAtlas({
    */
   function reserveRawTilePair(ownerId) {
     if (disposed) return null;
-    const front = allocateSlot(`${ownerId}:front`);
-    if (front < 0) return null;
-    const back = allocateSlot(`${ownerId}:back`);
-    if (back < 0) {
-      slotOwners[front] = null;
-      return null;
+    for (let i = 0; i < totalSlots - 1; i += 1) {
+      if (slotOwners[i] === null && slotOwners[i + 1] === null) {
+        slotOwners[i] = `${ownerId}:front`;
+        slotOwners[i + 1] = `${ownerId}:back`;
+        return { frontSlot: i, backSlot: i + 1, frontRect: computeSlotRect(i), backRect: computeSlotRect(i + 1) };
+      }
     }
-    return {
-      frontSlot: front,
-      backSlot: back,
-      frontRect: computeSlotRect(front),
-      backRect: computeSlotRect(back),
-    };
+    return null;
   }
 
   function releaseRawTilePair(ownerId) {
