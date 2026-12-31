@@ -13,9 +13,9 @@
     "tools/audit-three-usage.mjs"
   ],
   "summary": {
-    "totalFiles": 33,
+    "totalFiles": 25,
     "totalBareImports": 3,
-    "totalGlobalRefs": 847
+    "totalGlobalRefs": 725
   },
   "files": {
     "editor/AiDebugGizmosOverlay.js": {
@@ -86,10 +86,6 @@
       "bareImports": 0,
       "globalRefs": 10
     },
-    "rendering/box-render/ThreeBoxEffectMounters.js": {
-      "bareImports": 0,
-      "globalRefs": 14
-    },
     "rendering/foliage/ThreeFoliageWindMounter.js": {
       "bareImports": 0,
       "globalRefs": 22
@@ -98,21 +94,9 @@
       "bareImports": 0,
       "globalRefs": 24
     },
-    "rendering/graphics/FtGraphicsResources.js": {
-      "bareImports": 0,
-      "globalRefs": 24
-    },
     "rendering/post-process/PostProcessShaderSources.js": {
       "bareImports": 0,
       "globalRefs": 42
-    },
-    "rendering/reflections/ThreeSsprMounter.js": {
-      "bareImports": 0,
-      "globalRefs": 17
-    },
-    "rendering/sky/PmremReflectionProbeBaker.js": {
-      "bareImports": 0,
-      "globalRefs": 15
     },
     "rendering/sky/ThreeSkyAndProbeAdapter.js": {
       "bareImports": 0,
@@ -126,25 +110,9 @@
       "bareImports": 0,
       "globalRefs": 30
     },
-    "rendering/vfx/TrailPool.js": {
-      "bareImports": 0,
-      "globalRefs": 11
-    },
-    "rendering/vfx/TrailRenderer.js": {
-      "bareImports": 0,
-      "globalRefs": 17
-    },
-    "rendering/water/FtPowerTexturesLoader.js": {
-      "bareImports": 0,
-      "globalRefs": 14
-    },
     "rendering/water/FtWater2ThreeMounter.js": {
       "bareImports": 0,
       "globalRefs": 50
-    },
-    "rendering/water/FtWaterFlowMap.js": {
-      "bareImports": 0,
-      "globalRefs": 10
     },
     "rendering/water/ThreeOceanWaterMounter.js": {
       "bareImports": 0,

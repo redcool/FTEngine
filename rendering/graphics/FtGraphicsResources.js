@@ -19,22 +19,18 @@ import {
   guardKtx2TextureFormat,
 } from '../common/Ktx2HeaderAndFormatGuard.js';
 import { composeShaderSource } from '../common/ShaderLibTools.js';
+import {
+  resolveRenderingBackend, makeBackendManagedTexture, makeBackendShaderMaterialWithBlending,
+} from '../../backend-adapter/index.js';
 
 export const FT_GRAPHICS_MAX_TEXTURE_UNITS = 16;
 
-function resolveThreeFormatAndType(THREE, formatStr) {
-  if (!THREE) return { format: null, type: null, bytesPerPixel: 4 };
+function resolveContractFormatAndType(formatStr) {
   const f = String(formatStr || 'rgba8-unorm').toLowerCase();
-  if (f === 'r8' || f === 'red') {
-    return { format: THREE.RedFormat ?? 1028, type: THREE.UnsignedByteType ?? 1009, bytesPerPixel: 1 };
-  }
-  if (f === 'rg8' || f === 'rg') {
-    return { format: THREE.RGFormat ?? 1030, type: THREE.UnsignedByteType ?? 1009, bytesPerPixel: 2 };
-  }
-  if (f === 'rgba16f' || f === 'half_float') {
-    return { format: THREE.RGBAFormat ?? 1023, type: THREE.HalfFloatType ?? 1016, bytesPerPixel: 8 };
-  }
-  return { format: THREE.RGBAFormat ?? 1023, type: THREE.UnsignedByteType ?? 1009, bytesPerPixel: 4 };
+  if (f === 'r8' || f === 'red') return { format: 'red', type: 'unsigned_byte', bytesPerPixel: 1 };
+  if (f === 'rg8' || f === 'rg') return { format: 'rg', type: 'unsigned_byte', bytesPerPixel: 2 };
+  if (f === 'rgba16f' || f === 'half_float') return { format: 'rgba', type: 'half_float', bytesPerPixel: 8 };
+  return { format: 'rgba', type: 'unsigned_byte', bytesPerPixel: 4 };
 }
 
 /**
@@ -42,11 +38,13 @@ function resolveThreeFormatAndType(THREE, formatStr) {
  */
 export function createGraphicsResources({
   THREE = null,
+  backendAdapter = null,
   gl = null,
   renderBackend = 'webgl2',
   capabilities = null,
   deviceProfile = null,
 } = {}) {
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
   const resources = new Map();
   const texCaps = probeGpuTextureFormatCapabilities(capabilities || gl || null);
   let nextId = 1;
@@ -64,28 +62,13 @@ export function createGraphicsResources({
     if (entry.suspended || !entry.enabled || entry.allocated) return;
     const d = entry.desc;
     let threeTex = null;
-    if (THREE && renderBackend !== 'headless') {
-      const ft = resolveThreeFormatAndType(THREE, d.resolvedFormat);
-      if (d.kind === 'texture_2d_array' && typeof THREE.DataArrayTexture === 'function') {
-        threeTex = new THREE.DataArrayTexture(d.data || null, d.width, d.height, d.layers);
-      } else if (d.kind === 'texture_3d' && typeof THREE.Data3DTexture === 'function') {
-        threeTex = new THREE.Data3DTexture(d.data || null, d.width, d.height, d.depth);
-      } else if (typeof THREE.DataTexture === 'function') {
-        threeTex = new THREE.DataTexture(d.data || null, d.width, d.height, ft.format, ft.type);
-      }
-      if (threeTex) {
-        threeTex.unpackAlignment = d.unpackAlignment;
-        threeTex.generateMipmaps = Boolean(d.generateMipmaps);
-        if (d.linearFilter && THREE.LinearFilter !== undefined) {
-          threeTex.minFilter = THREE.LinearFilter;
-          threeTex.magFilter = THREE.LinearFilter;
-        }
-        if (d.clampToEdge && THREE.ClampToEdgeWrapping !== undefined) {
-          threeTex.wrapS = THREE.ClampToEdgeWrapping;
-          threeTex.wrapT = THREE.ClampToEdgeWrapping;
-        }
-        threeTex.needsUpdate = true;
-      }
+    if (backendCtx.hasBackend && renderBackend !== 'headless') {
+      const ft = resolveContractFormatAndType(d.resolvedFormat);
+      threeTex = makeBackendManagedTexture(backendCtx, {
+        kind: d.kind, data: d.data, width: d.width, height: d.height, layers: d.layers, depth: d.depth,
+        format: ft.format, type: ft.type, unpackAlignment: d.unpackAlignment,
+        generateMipmaps: d.generateMipmaps, linearFilter: d.linearFilter, clampToEdge: d.clampToEdge,
+      });
     }
     entry.gpuObject = threeTex;
     entry.allocated = true;
@@ -260,8 +243,9 @@ export function createGraphicsResources({
     const compiledWgsl = wgsl ? composeShaderSource({ target: 'wgsl', modules, body: wgsl }) : '';
 
     let threeMat = null;
-    if (THREE && typeof THREE.ShaderMaterial === 'function' && renderBackend !== 'headless' && compiledGlslVert && compiledGlslFrag) {
-      threeMat = new THREE.ShaderMaterial({
+    if (backendCtx.hasBackend && renderBackend !== 'headless' && compiledGlslVert && compiledGlslFrag) {
+      threeMat = makeBackendShaderMaterialWithBlending(backendCtx, {
+        glsl3: true,
         vertexShader: compiledGlslVert,
         fragmentShader: compiledGlslFrag,
         uniforms,
@@ -271,7 +255,6 @@ export function createGraphicsResources({
         depthTest: Boolean(depthTest),
         transparent: Boolean(transparent || !blendDecision.depthWrite),
       });
-      if (THREE.GLSL3 !== undefined) threeMat.glslVersion = THREE.GLSL3;
     }
 
     const entry = {

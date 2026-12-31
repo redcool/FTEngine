@@ -25,11 +25,12 @@ import {
 import {
   V1170_STATE_SCHEMA, buildV1170ReadOnlySnapshot, captureV1170PieState, restoreV1170PieState,
 } from './V1170SnapshotAndPieSerializer.js';
+import { createV1170GameplaySystemsConvergence } from './V1170GameplaySystemsConvergence.js';
 
 export { V1170_STATE_SCHEMA };
 
-/** 创建 v1170 全栈示范单关玩法内核：实战贯通 KCC/动画/材质声学/AI穿墙警戒/世界分区/零GC池/Sequencer/火焰图与 PIE 回滚。 */
-export function createV1170FullEngineGameplayKernel({ autoPlayIntro = true, cellSizeM = 24 } = {}) {
+/** 创建 v1170 全栈示范单关玩法内核：实战贯通 KCC/动画/材质声学/AI穿墙警戒/世界分区/零GC池/Sequencer/火焰图/GAS/存档/对话任务/三语与 PIE 回滚。 */
+export function createV1170FullEngineGameplayKernel({ autoPlayIntro = true, cellSizeM = 24, defaultLocale = 'zh-CN' } = {}) {
   const state = {
     simTimeSec: 0, frameIndex: 0, disposed: false,
     heroYawRad: Math.PI, heroHp: 100, heroMaxHp: 100, heroVelY: 0, attackCooldown: 0, attackTimer: 0,
@@ -101,13 +102,20 @@ export function createV1170FullEngineGameplayKernel({ autoPlayIntro = true, cell
   const sequencer = createFtSequencerPlayer(createV1170IntroSequence());
   if (autoPlayIntro) sequencer.play();
   const flameGraph = createFtCpuGpuFlameGraphExporter({ capacity: 1024 });
+  const gameplaySystems = createV1170GameplaySystemsConvergence({
+    defaultLocale, clockMs,
+    onAbilityFired: (abilityId) => {
+      kcc.getPositionInto(posTmp);
+      if (abilityId === 'scorch_burst') spawnFloatingText(posTmp[0], posTmp[1] + 2.0, posTmp[2], 48, true);
+    },
+  });
   const posTmp = [0, 0, 0], agentTmp = {};
 
   const ctx = {
     state, kcc, collisionMatrix, materialLibrary, blend1D, blend2D, upperBodyMask,
     spatialAudio, audioPool, aiPerception, surfaceAudioBridge, crowd, guards,
     worldPartition, activeProjectiles, projectilePool, activeFloatingTexts, floatingTextPool,
-    sequencer, flameGraph, posTmp,
+    sequencer, flameGraph, gameplaySystems, posTmp,
   };
 
   function spawnFloatingText(x, y, z, value, isCrit) {
@@ -141,8 +149,15 @@ export function createV1170FullEngineGameplayKernel({ autoPlayIntro = true, cell
     flameGraph.endCpuScope();
 
     flameGraph.beginCpuScope('Physics.KCC', 'physics', FT_FLAME_CPU_THREADS.PHYSICS);
+    if (input.applyStunSec > 0) gameplaySystems.applyStun(input.applyStunSec);
+    if (input.dash) gameplaySystems.activateAbility('dash_surge');
+    if (input.castScorch) gameplaySystems.activateAbility('scorch_burst');
+    if (typeof input.castAbility === 'string') gameplaySystems.activateAbility(input.castAbility);
+    gameplaySystems.step(dt);
+    state.heroHp = Math.round(gameplaySystems.gas.getAttributeValue('HP') ?? state.heroHp);
+    const gasMoveSpeed = gameplaySystems.gas.getAttributeValue('MoveSpeed') ?? 7.0;
     const mx = sanitizeFinite(input.moveX, 0), mz = sanitizeFinite(input.moveZ, 0), moveLen = Math.hypot(mx, mz);
-    const targetSpeed = moveLen > 1e-4 ? (input.sprint ? 7.0 : 4.2) : 0;
+    const targetSpeed = moveLen > 1e-4 ? (input.sprint ? gasMoveSpeed : Math.min(4.2, gasMoveSpeed)) : 0;
     const vx = moveLen > 1e-4 ? (mx / moveLen) * targetSpeed : 0;
     const vz = moveLen > 1e-4 ? (mz / moveLen) * targetSpeed : 0;
     if (moveLen > 1e-4) state.heroYawRad = Math.atan2(vx, vz);
@@ -193,6 +208,7 @@ export function createV1170FullEngineGameplayKernel({ autoPlayIntro = true, cell
             const isCrit = state.critCounter % 2 === 1;
             const dmg = isCrit ? Math.round(p.damage * 1.75) : p.damage;
             g.hp = Math.max(0, g.hp - dmg);
+            gameplaySystems.notifyCombatProgress();
             spawnFloatingText(st.x, 2.1, st.z, dmg, isCrit);
             if (surfaceAudioBridge.handleImpactEvent({ surfaceA: 'metal', surfaceB: 'flesh', impulse: 16.0, worldPos: [st.x, 1.1, st.z], sourceId: `hit_${g.id}_${state.frameIndex}` }).played) state.impactsPlayed += 1;
             hit = true; break;
@@ -212,6 +228,7 @@ export function createV1170FullEngineGameplayKernel({ autoPlayIntro = true, cell
       if (st) { g.x = st.x; g.z = st.z; aiPerception.updateListenerPosition(g.id, [st.x, g.y, st.z]); }
     }
     aiPerception.stepDecay(dt);
+    if (aiPerception.getAlertDistribution().Alerted > 0 || aiPerception.getAlertDistribution().Suspicious > 0) gameplaySystems.notifyCombatProgress();
     spatialAudio.update(dt);
     flameGraph.endCpuScope();
 
@@ -228,21 +245,39 @@ export function createV1170FullEngineGameplayKernel({ autoPlayIntro = true, cell
     while (activeFloatingTexts.length > 0) floatingTextPool.release(activeFloatingTexts.pop());
     projectilePool.dispose(); floatingTextPool.dispose(); worldPartition.dispose(); sequencer.dispose();
     crowd.dispose(); surfaceAudioBridge.dispose(); aiPerception.dispose(); audioPool.dispose();
-    soundCues.dispose(); spatialAudio.dispose(); flameGraph.dispose();
+    soundCues.dispose(); spatialAudio.dispose(); flameGraph.dispose(); gameplaySystems.dispose();
+  }
+
+  async function saveGameSlot(slotId = 'slot_1', meta = {}) {
+    const res = await gameplaySystems.saveSlots.saveSlot(slotId, { locale: gameplaySystems.localization.getLocale(), kernelState: captureV1170PieState(ctx) }, { chapter: meta.chapter || 'v1170 峡谷哨站', playTimeSec: state.simTimeSec, label: meta.label || '' });
+    gameplaySystems.setLastSaveResult(res);
+    return res;
+  }
+
+  async function loadGameSlot(slotId = 'slot_1') {
+    const res = await gameplaySystems.saveSlots.loadSlot(slotId);
+    if (res.ok && res.data?.kernelState) restoreV1170PieState(ctx, res.data.kernelState, { restoreStorage: false });
+    else if (res.ok && res.data?.locale) gameplaySystems.localization.setLocale(res.data.locale);
+    gameplaySystems.setLastLoadResult(res);
+    return res;
   }
 
   return {
-    step,
-    getSnapshot: () => buildV1170ReadOnlySnapshot(ctx),
-    captureStateSnapshot: () => captureV1170PieState(ctx),
-    restoreStateSnapshot: (snap) => restoreV1170PieState(ctx, snap),
-    dispose,
-    seekSequencer: (t) => sequencer.seek(t),
-    skipIntro: () => sequencer.jumpToSkipPoint('skip_intro'),
-    replayIntro: () => { sequencer.stop(); sequencer.play(); },
-    exportFlameGraphJson: (opts) => flameGraph.exportChromeTraceJson(opts),
-    getCollisionMatrix: () => collisionMatrix,
-    getMaterialLibrary: () => materialLibrary,
+    step, getSnapshot: () => buildV1170ReadOnlySnapshot(ctx),
+    captureStateSnapshot: () => captureV1170PieState(ctx), restoreStateSnapshot: (snap) => restoreV1170PieState(ctx, snap),
+    dispose, seekSequencer: (t) => sequencer.seek(t), skipIntro: () => sequencer.jumpToSkipPoint('skip_intro'),
+    replayIntro: () => { sequencer.stop(); sequencer.play(); }, exportFlameGraphJson: (opts) => flameGraph.exportChromeTraceJson(opts),
+    getCollisionMatrix: () => collisionMatrix, getMaterialLibrary: () => materialLibrary,
+    activateAbility: (id, extra) => gameplaySystems.activateAbility(id, extra), applyStun: (sec) => gameplaySystems.applyStun(sec),
+    startDialogue: (id = 'dlg_outpost_elder') => gameplaySystems.questDialogue.startDialogue(id),
+    selectDialogueChoice: (choiceId) => gameplaySystems.questDialogue.selectDialogueChoice(choiceId),
+    setLocale: (loc) => gameplaySystems.localization.setLocale(loc), getLocale: () => gameplaySystems.localization.getLocale(),
+    translate: (key, params, opts) => gameplaySystems.localization.t(key, params, opts),
+    saveGameSlot, loadGameSlot, corruptGameSlotForTest: (slotId, mode) => gameplaySystems.corruptSlotPrimary(slotId, mode),
+    injectLegacyV1Save: (slotId, payload) => gameplaySystems.injectLegacyV1Save(slotId, payload),
+    listSaveSlots: () => gameplaySystems.saveSlots.listSlotHeaders(),
+    getGasSystem: () => gameplaySystems.gas, getQuestDialogueGraph: () => gameplaySystems.questDialogue,
+    getLocalizationTable: () => gameplaySystems.localization, getSaveSlotManager: () => gameplaySystems.saveSlots,
     isDisposed: () => state.disposed,
   };
 }

@@ -40,6 +40,19 @@ export const CANONICAL_THEME_SUBMENU = Object.freeze([
   Object.freeze({ id: 'view_theme_celadon_mist', label: '主题：青岚素墨', shortcut: '', order: 30 }),
 ]);
 
+/** 工具 → 玩法与存档调试 ▸ 级联二级菜单（GAS/存档迁移 + 任务对话与多语言调试器，保顶层 37 项契约）。 */
+export const CANONICAL_GAMEPLAY_TOOLS_SUBMENU = Object.freeze([
+  Object.freeze({ id: 'tools_gas_save_inspector', label: 'GAS 技能与多槽存档调试器', shortcut: '', order: 10 }),
+  Object.freeze({ id: 'tools_quest_l10n_inspector', label: '任务对话与多语言 (i18n) 调试器', shortcut: '', order: 20 }),
+]);
+
+/** 视图 → 浮动窗口与双屏 ▸ 级联二级菜单（向后兼容全部浮动窗口与双屏触发 ID）。 */
+export const CANONICAL_WINDOW_SUBMENU = Object.freeze([
+  Object.freeze({ id: 'toggle_all_floating_windows', label: '显隐全部浮动窗口', shortcut: 'Tab', order: 10 }),
+  Object.freeze({ id: 'reset_all_panel_layouts', label: '还原全部面板默认位置与尺寸', shortcut: '', order: 20 }),
+  Object.freeze({ id: 'open_scene_view_window', label: '弹出独立 SceneView 窗口（双屏）', shortcut: '', order: 30 }),
+]);
+
 export const CANONICAL_FT_MENU_SPEC = Object.freeze([
   // 1. 文件 (file)
   Object.freeze({ groupId: 'file', id: 'file_new_scene', label: '新建场景', shortcut: 'Ctrl+N', order: 10 }),
@@ -74,16 +87,16 @@ export const CANONICAL_FT_MENU_SPEC = Object.freeze([
   Object.freeze({ groupId: 'tools', id: 'tools_content_drawer', label: '内容抽屉', shortcut: 'Ctrl+Space', order: 30 }),
   Object.freeze({ groupId: 'tools', id: 'tools_ai_anim_debugger', label: 'AI & 动画调试器', shortcut: '', order: 40, separatorBefore: true }),
   Object.freeze({ groupId: 'tools', id: 'tools_network_inspector', label: '网络同步诊断面板', shortcut: '', order: 50 }),
+  Object.freeze({ groupId: 'tools', id: 'tools_gameplay_debuggers', label: '玩法与存档调试', shortcut: '', order: 60, children: CANONICAL_GAMEPLAY_TOOLS_SUBMENU }),
   Object.freeze({ groupId: 'tools', id: 'tools_remote_debugger', label: '远程设备 Debugger...', shortcut: 'Ctrl+Shift+D', order: 90, separatorBefore: true }),
   // 6. 视图 (view)
   Object.freeze({ groupId: 'view', id: 'view_layout_menu', label: '工作区布局', shortcut: '', order: 10, children: CANONICAL_LAYOUT_SUBMENU }),
   Object.freeze({ groupId: 'view', id: 'view_theme_menu', label: '界面主题', shortcut: '', order: 40, separatorBefore: true, children: CANONICAL_THEME_SUBMENU }),
   Object.freeze({ groupId: 'view', id: 'view_gizmos_settings', label: 'Gizmos 设置...', shortcut: 'Shift+G', order: 50, separatorBefore: true }),
   Object.freeze({ groupId: 'view', id: 'view_orientation_gizmo_collapse', label: '收缩 / 展开相机视角球', shortcut: '', order: 55 }),
+  Object.freeze({ groupId: 'view', id: 'view_timeline_sequencer', label: 'Timeline 多轨序列面板', shortcut: '', order: 60, separatorBefore: true }),
   Object.freeze({ groupId: 'view', id: 'view_shortcut_help', label: '快捷键速查', shortcut: 'Ctrl+/', order: 70, separatorBefore: true }),
-  Object.freeze({ groupId: 'view', id: 'toggle_all_floating_windows', label: '显隐全部浮动窗口', shortcut: 'Tab', order: 80, separatorBefore: true }),
-  Object.freeze({ groupId: 'view', id: 'reset_all_panel_layouts', label: '还原全部面板默认位置与尺寸', shortcut: '', order: 85 }),
-  Object.freeze({ groupId: 'view', id: 'open_scene_view_window', label: '弹出独立 SceneView 窗口（双屏）', shortcut: '', order: 90 }),
+  Object.freeze({ groupId: 'view', id: 'view_windows_menu', label: '浮动窗口与双屏', shortcut: '', order: 80, separatorBefore: true, children: CANONICAL_WINDOW_SUBMENU }),
 ]);
 
 function resolveEntryFromMap(spec, map) {

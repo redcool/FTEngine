@@ -94,6 +94,7 @@ export * from './panels/FtWorkspaceLayoutPresets.js';
 export * from './panels/FtShortcutHelpModal.js';
 export * from './panels/FtQuickStatisticsPanel.js';
 export * from './panels/FtEditorPhase2Kit.js';
+export * from './panels/FtEditorV030WorkbenchKit.js';
 export { buildGizmoOverlaySvgMarkup, createWebGpuGizmo2dOverlay, directionToEulerDeg, eulerDegToDirection } from './WebGpuGizmo2dOverlay.js';
 export * from './FtEditorTheme.js';
 export * from './FtContextMenu.js';

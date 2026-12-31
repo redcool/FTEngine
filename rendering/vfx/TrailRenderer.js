@@ -25,6 +25,10 @@ import {
   shiftTrailRibbonOrigin,
   stepTrailRibbonAges,
 } from './TrailRibbonGeometry.js';
+import {
+  resolveRenderingBackend, makeBackendBufferGeometry, makeBackendBufferAttribute,
+  makeBackendShaderMaterialWithBlending, makeBackendMesh, makeBackendVec3,
+} from '../../backend-adapter/index.js';
 
 export const THREE_GLSL3_TRAIL_VERT = /* glsl */ `
 in float aAlpha;
@@ -331,51 +335,44 @@ export function createTrailRenderer(options = {}) {
  * @param {{ THREE: object, scene?: object | null, trailRenderer: object, blendIntent?: string, deviceProfile?: object | null, allowDesktopControlledAdditive?: boolean, renderOrder?: number }} params
  */
 export function mountTrailRendererToThree(params = {}) {
-  const { THREE, scene = null, trailRenderer } = params;
-  if (!THREE || !trailRenderer) {
-    throw new Error('mountTrailRendererToThree 需要 THREE 命名空间与 trailRenderer 实例');
+  const { THREE = null, backendAdapter = null, scene = null, trailRenderer } = params;
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
+  if (!backendCtx.hasBackend || !trailRenderer) {
+    throw new Error('mountTrailRendererToThree 需要 THREE|backendAdapter 与 trailRenderer 实例');
   }
 
   const buffers = trailRenderer.getMeshBuffers();
   const blendPolicy = trailRenderer.resolveBlendingForThree(
-    THREE,
+    backendCtx.rawThree || THREE,
     params.blendIntent ?? trailRenderer.getBlendPolicy().intent,
     { allowDesktopControlledAdditive: Boolean(params.allowDesktopControlledAdditive) }
   );
 
-  const geometry = new THREE.BufferGeometry();
-  const positionAttr = new THREE.BufferAttribute(buffers.positions, 3);
-  const uvAttr = new THREE.BufferAttribute(buffers.uvs, 2);
-  const alphaAttr = new THREE.BufferAttribute(buffers.alphas, 1);
-  if (typeof positionAttr.setUsage === 'function' && THREE.DynamicDrawUsage !== undefined) {
-    positionAttr.setUsage(THREE.DynamicDrawUsage);
-    uvAttr.setUsage(THREE.DynamicDrawUsage);
-    alphaAttr.setUsage(THREE.DynamicDrawUsage);
-  }
+  const geometry = makeBackendBufferGeometry(backendCtx);
+  const positionAttr = makeBackendBufferAttribute(backendCtx, buffers.positions, 3, { dynamicDraw: true });
+  const uvAttr = makeBackendBufferAttribute(backendCtx, buffers.uvs, 2, { dynamicDraw: true });
+  const alphaAttr = makeBackendBufferAttribute(backendCtx, buffers.alphas, 1, { dynamicDraw: true });
   geometry.setAttribute('position', positionAttr);
   geometry.setAttribute('uv', uvAttr);
   geometry.setAttribute('aAlpha', alphaAttr);
-  const indexAttr = new THREE.BufferAttribute(buffers.indices, 1);
-  if (typeof indexAttr.setUsage === 'function' && THREE.DynamicDrawUsage !== undefined) {
-    indexAttr.setUsage(THREE.DynamicDrawUsage);
-  }
+  const indexAttr = makeBackendBufferAttribute(backendCtx, buffers.indices, 1, { dynamicDraw: true });
   geometry.setIndex(indexAttr);
-  geometry.setDrawRange(0, 0);
+  geometry.setDrawRange?.(0, 0);
 
   const { coreColorRgb, edgeColorRgb, opacity, emissiveGain, hdrIntensityCap, trailMap } = trailRenderer.getColors();
   const effectiveCap = Math.min(hdrIntensityCap, blendPolicy.hardwareAdditiveForbidden ? Math.min(hdrIntensityCap, 2.6) : hdrIntensityCap);
-  const material = new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3,
+  const material = makeBackendShaderMaterialWithBlending(backendCtx, {
+    glsl3: true,
     vertexShader: THREE_GLSL3_TRAIL_VERT,
     fragmentShader: THREE_GLSL3_TRAIL_FRAG,
-    side: THREE.DoubleSide ?? 2,
+    side: 'double',
     transparent: true,
     depthWrite: blendPolicy.depthWrite,
     blending: blendPolicy.blending,
     premultipliedAlpha: blendPolicy.premultipliedAlpha,
     uniforms: {
-      uCoreColor: { value: new THREE.Vector3(coreColorRgb[0], coreColorRgb[1], coreColorRgb[2]) },
-      uEdgeColor: { value: new THREE.Vector3(edgeColorRgb[0], edgeColorRgb[1], edgeColorRgb[2]) },
+      uCoreColor: { value: makeBackendVec3(backendCtx, coreColorRgb[0], coreColorRgb[1], coreColorRgb[2]) },
+      uEdgeColor: { value: makeBackendVec3(backendCtx, edgeColorRgb[0], edgeColorRgb[1], edgeColorRgb[2]) },
       uOpacity: { value: opacity },
       uIntensityCap: { value: effectiveCap },
       uEmissiveGain: { value: emissiveGain },
@@ -385,7 +382,7 @@ export function mountTrailRendererToThree(params = {}) {
     },
   });
 
-  const mesh = new THREE.Mesh(geometry, material);
+  const mesh = makeBackendMesh(backendCtx, geometry, material);
   mesh.frustumCulled = false;
   mesh.visible = false;
   mesh.renderOrder = Number.isFinite(params.renderOrder) ? params.renderOrder : 12;

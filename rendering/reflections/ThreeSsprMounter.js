@@ -13,6 +13,10 @@ import {
   createSsprPlanarReflectionPass,
   normalizeReflectionPlane,
 } from './SsprPlanarReflectionPass.js';
+import {
+  resolveRenderingBackend, makeBackendMesh, makeBackendPlaneGeometry,
+  makeBackendQuat, makeBackendShaderMaterialWithBlending, makeBackendVec3,
+} from '../../backend-adapter/index.js';
 
 export const THREE_GLSL3_SSPR_PLANAR_VERT = /* glsl */ `
 out vec2 vUv;
@@ -97,19 +101,12 @@ void main() {
 }
 `;
 
-function makeVec3(THREE, x, y, z) {
-  if (THREE && typeof THREE.Vector3 === 'function') return new THREE.Vector3(x, y, z);
-  return {
-    x, y, z,
-    set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; return this; },
-  };
-}
-
 /**
- * 在真实 Three.js 场景中挂载任意平面 SSPR（WebGPU）或 Box-Projected IBL 平面反射（WebGL2 零报错安全降级）。
+ * 在真实 Three.js / 统一后端场景中挂载任意平面 SSPR（WebGPU）或 Box-Projected IBL 平面反射（WebGL2 零报错安全降级）。
  */
 export function mountSsprReflectionToThree({
   THREE = null,
+  backendAdapter = null,
   scene = null,
   graphics = null,
   enabled = true,
@@ -130,9 +127,10 @@ export function mountSsprReflectionToThree({
   skyHorizonColor = [0.68, 0.74, 0.80],
   groundBounceColor = [0.22, 0.19, 0.16],
 } = {}) {
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
   let isEnabled = Boolean(enabled);
   const ownsGraphics = !graphics;
-  const gfx = graphics || createFTGraphicsSync({ THREE, preferredBackend: backend, deviceProfile });
+  const gfx = graphics || createFTGraphicsSync({ THREE: backendCtx.rawThree || THREE, preferredBackend: backend, deviceProfile });
   const blendPolicy = gfx.resolveBlending(SAFE_BLEND_INTENTS.ALPHA, { deviceProfile });
   const resolvedBackend = graphics
     ? (gfx.computeBackend === 'webgpu' ? 'webgpu' : 'webgl2')
@@ -161,8 +159,9 @@ export function mountSsprReflectionToThree({
   function orientMeshToPlane() {
     if (!mesh) return;
     const [nx, ny, nz] = currentPlane;
-    if (THREE && typeof THREE.Quaternion === 'function' && typeof THREE.Vector3 === 'function' && mesh.quaternion?.setFromUnitVectors) {
-      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(nx, ny, nz).normalize());
+    const targetVec = makeBackendVec3(backendCtx, nx, ny, nz);
+    if (makeBackendQuat(backendCtx) && typeof targetVec?.normalize === 'function' && mesh.quaternion?.setFromUnitVectors) {
+      mesh.quaternion.setFromUnitVectors(makeBackendVec3(backendCtx, 0, 0, 1), targetVec.normalize());
     } else if (mesh.rotation) {
       mesh.rotation.x = Math.abs(ny) > 0.7 ? -Math.PI * 0.5 : 0;
       mesh.rotation.y = Math.abs(nx) > 0.7 ? Math.PI * 0.5 : 0;
@@ -170,25 +169,23 @@ export function mountSsprReflectionToThree({
   }
 
   function mountGpuIfNeeded() {
-    if (!isEnabled || disposed || mesh || !THREE || typeof THREE.PlaneGeometry !== 'function' || typeof THREE.ShaderMaterial !== 'function' || typeof THREE.Mesh !== 'function') {
-      return;
-    }
-    geometry = new THREE.PlaneGeometry(Math.max(0.5, Number(width) || 8), Math.max(0.5, Number(height) || 8), 4, 4);
-    material = new THREE.ShaderMaterial({
-      ...(THREE.GLSL3 ? { glslVersion: THREE.GLSL3 } : {}),
+    if (!isEnabled || disposed || mesh || !backendCtx.hasBackend) return;
+    geometry = makeBackendPlaneGeometry(backendCtx, Math.max(0.5, Number(width) || 8), Math.max(0.5, Number(height) || 8), 4, 4);
+    material = makeBackendShaderMaterialWithBlending(backendCtx, {
+      glsl3: true,
       transparent: true,
       depthWrite: false,
       blending: blendPolicy.blending,
       premultipliedAlpha: blendPolicy.premultipliedAlpha,
-      side: THREE.DoubleSide !== undefined ? THREE.DoubleSide : THREE.FrontSide,
+      side: 'double',
       uniforms: {
         uTime: { value: elapsed },
-        uSkyZenithColor: { value: makeVec3(THREE, skyZenithColor[0], skyZenithColor[1], skyZenithColor[2]) },
-        uSkyHorizonColor: { value: makeVec3(THREE, skyHorizonColor[0], skyHorizonColor[1], skyHorizonColor[2]) },
-        uGroundBounceColor: { value: makeVec3(THREE, groundBounceColor[0], groundBounceColor[1], groundBounceColor[2]) },
-        uSunDir: { value: makeVec3(THREE, 0.45, 0.82, 0.35) },
-        uBoxMin: { value: makeVec3(THREE, bMin[0] + originShiftTotal[0], bMin[1] + originShiftTotal[1], bMin[2] + originShiftTotal[2]) },
-        uBoxMax: { value: makeVec3(THREE, bMax[0] + originShiftTotal[0], bMax[1] + originShiftTotal[1], bMax[2] + originShiftTotal[2]) },
+        uSkyZenithColor: { value: makeBackendVec3(backendCtx, skyZenithColor[0], skyZenithColor[1], skyZenithColor[2]) },
+        uSkyHorizonColor: { value: makeBackendVec3(backendCtx, skyHorizonColor[0], skyHorizonColor[1], skyHorizonColor[2]) },
+        uGroundBounceColor: { value: makeBackendVec3(backendCtx, groundBounceColor[0], groundBounceColor[1], groundBounceColor[2]) },
+        uSunDir: { value: makeBackendVec3(backendCtx, 0.45, 0.82, 0.35) },
+        uBoxMin: { value: makeBackendVec3(backendCtx, bMin[0] + originShiftTotal[0], bMin[1] + originShiftTotal[1], bMin[2] + originShiftTotal[2]) },
+        uBoxMax: { value: makeBackendVec3(backendCtx, bMax[0] + originShiftTotal[0], bMax[1] + originShiftTotal[1], bMax[2] + originShiftTotal[2]) },
         uRoughness: { value: Math.max(0.02, Math.min(0.95, Number(roughness) || 0.14)) },
         uReflectivity: { value: Math.max(0.05, Math.min(1.0, Number(reflectivity) || 0.88)) },
         uRippleStrength: { value: Math.max(0.0, Math.min(0.25, Number(rippleStrength) || 0.035)) },
@@ -197,9 +194,9 @@ export function mountSsprReflectionToThree({
       vertexShader: THREE_GLSL3_SSPR_PLANAR_VERT,
       fragmentShader: THREE_GLSL3_SSPR_PLANAR_FRAG,
     });
-
-    mesh = new THREE.Mesh(geometry, material);
-    mesh.name = 'FtSsprPlanarReflectionSurface';
+    if (!geometry || !material) { geometry?.dispose?.(); material?.dispose?.(); geometry = null; material = null; return; }
+    mesh = makeBackendMesh(backendCtx, geometry, material, 'FtSsprPlanarReflectionSurface');
+    if (!mesh) { geometry.dispose?.(); material.dispose?.(); geometry = null; material = null; return; }
     const mx = pos[0] + originShiftTotal[0];
     const my = pos[1] + originShiftTotal[1];
     const mz = pos[2] + originShiftTotal[2];

@@ -2,6 +2,10 @@
 // 严守零商业 HDR 依赖（--no-commercial 100% 原生可用）、零 DOM、无 WebGL 上下文安全退让、接管 webglcontextrestored 与 4 轮重建/销毁 +0/+0 显存！
 
 import { clamp01, clampScalar, sanitizeFinite } from '../../core/NumericGuards.js';
+import {
+  resolveRenderingBackend, canBackendBakePmrem, makeBackendPmremGenerator,
+  makeBackendScene, makeBackendSphereGeometry, makeBackendShaderMaterial, makeBackendMesh, makeBackendVec3,
+} from '../../backend-adapter/index.js';
 
 export const PMREM_PROBE_DEFAULTS = Object.freeze({
   DAY_IBL_INTENSITY: 1.20,
@@ -47,10 +51,11 @@ function buildEnvSkyConfig(kind) {
 
 /** 创建双份昼夜常驻 PMREM 反射探针烘焙器（启动烘焙 Day 11:00 + Night 00:00，支持失上下文重建与 4 轮 +0/+0 回收）。 */
 export function createPmremReflectionProbeBaker({
-  THREE = null, renderer = null, scene = null,
+  THREE = null, backendAdapter = null, renderer = null, scene = null,
   resolution = PMREM_PROBE_DEFAULTS.PC_ENV_RESOLUTION,
   initialIblIntensity = PMREM_PROBE_DEFAULTS.DAY_IBL_INTENSITY,
 } = {}) {
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
   const safeRes = Number(resolution) <= PMREM_PROBE_DEFAULTS.MOBILE_ENV_RESOLUTION
     ? PMREM_PROBE_DEFAULTS.MOBILE_ENV_RESOLUTION : PMREM_PROBE_DEFAULTS.PC_ENV_RESOLUTION;
 
@@ -65,32 +70,28 @@ export function createPmremReflectionProbeBaker({
   let restoreListenerCanvas = null;
   let disposed = false;
 
-  const canBakeGpu = (r) => Boolean(
-    THREE && typeof THREE.PMREMGenerator === 'function' && typeof THREE.Scene === 'function' &&
-    typeof THREE.SphereGeometry === 'function' && typeof THREE.ShaderMaterial === 'function' &&
-    r && typeof r.render === 'function' && typeof r.getContext === 'function'
-  );
+  const canBakeGpu = (r) => canBackendBakePmrem(backendCtx, r);
 
   function bakeSingleSkyTarget(gen, kind) {
     const cfg = buildEnvSkyConfig(kind);
-    const envScene = new THREE.Scene();
-    const geo = new THREE.SphereGeometry(12, 24, 16);
-    const mat = new THREE.ShaderMaterial({
+    const envScene = makeBackendScene(backendCtx);
+    const geo = makeBackendSphereGeometry(backendCtx, 12, 24, 16);
+    const mat = makeBackendShaderMaterial(backendCtx, {
       vertexShader: PMREM_HDR_SKY_VERT, fragmentShader: PMREM_HDR_SKY_FRAG,
-      side: THREE.BackSide, depthWrite: false,
+      side: 'back', depthWrite: false,
       uniforms: {
-        uZenithColor: { value: new THREE.Vector3(...cfg.zenith) },
-        uHorizonColor: { value: new THREE.Vector3(...cfg.horizon) },
-        uGroundColor: { value: new THREE.Vector3(...cfg.ground) },
-        uSunDir: { value: new THREE.Vector3(...cfg.sunDir) },
-        uSunColor: { value: new THREE.Vector3(...cfg.sunColor) },
+        uZenithColor: { value: makeBackendVec3(backendCtx, ...cfg.zenith) },
+        uHorizonColor: { value: makeBackendVec3(backendCtx, ...cfg.horizon) },
+        uGroundColor: { value: makeBackendVec3(backendCtx, ...cfg.ground) },
+        uSunDir: { value: makeBackendVec3(backendCtx, ...cfg.sunDir) },
+        uSunColor: { value: makeBackendVec3(backendCtx, ...cfg.sunColor) },
         uSunIntensity: { value: cfg.sunIntensity },
       },
     });
-    const dome = new THREE.Mesh(geo, mat);
+    const dome = makeBackendMesh(backendCtx, geo, mat);
     envScene.add(dome);
     const rt = gen.fromScene(envScene, 0.02);
-    envScene.remove(dome); geo.dispose(); mat.dispose();
+    envScene.remove(dome); geo?.dispose?.(); mat?.dispose?.();
     return rt;
   }
 
@@ -124,7 +125,7 @@ export function createPmremReflectionProbeBaker({
       if (targetScene && 'environmentIntensity' in targetScene) targetScene.environmentIntensity = iblIntensity;
       return { baked: false, mode: 'headless_noop', activeSlot, iblIntensity };
     }
-    pmremGenerator = new THREE.PMREMGenerator(targetRenderer);
+    pmremGenerator = makeBackendPmremGenerator(backendCtx, targetRenderer);
     pmremGenerator.compileCubemapShader?.();
     dayRt = bakeSingleSkyTarget(pmremGenerator, 'day');
     nightRt = bakeSingleSkyTarget(pmremGenerator, 'night');

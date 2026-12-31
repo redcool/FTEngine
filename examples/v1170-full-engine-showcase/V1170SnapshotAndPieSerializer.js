@@ -66,6 +66,7 @@ export function buildV1170ReadOnlySnapshot(ctx) {
     },
     sequencer: ctx.sequencer.getSequencerDebugSnapshot(),
     flameGraph: { bufferedSamples: ctx.flameGraph.getBufferStats().bufferedCount, topHotspots: ctx.flameGraph.getHotspotSummary({ topN: 5 }) },
+    ...(ctx.gameplaySystems ? ctx.gameplaySystems.getSnapshotSection() : {}),
   };
 }
 
@@ -90,11 +91,12 @@ export function captureV1170PieState(ctx) {
     projectiles: ctx.activeProjectiles.map((p) => ({ x: p.x, y: p.y, z: p.z, vx: p.vx, vy: p.vy, vz: p.vz, ttl: p.ttl, damage: p.damage })),
     floatingTexts: ctx.activeFloatingTexts.map((f) => ({ text: f.text, value: f.value, isCrit: f.isCrit, x: f.x, y: f.y, z: f.z, ageSec: f.ageSec, ttlSec: f.ttlSec })),
     sequencer: { timeSec: ctx.sequencer.getCurrentTimeSec(), playState: ctx.sequencer.getPlayState() },
+    gameplaySystems: ctx.gameplaySystems ? ctx.gameplaySystems.captureState() : null,
   };
 }
 
 /** 从 PIE 原子快照 100% 逐字段无损恢复单关内核全部状态并回收临时运行期对象池实例。 */
-export function restoreV1170PieState(ctx, snap) {
+export function restoreV1170PieState(ctx, snap, options = {}) {
   if (!snap || typeof snap !== 'object' || ctx.state.disposed) return false;
   const s = ctx.state;
   s.frameIndex = Number(snap.frameIndex) || 0;
@@ -127,6 +129,7 @@ export function restoreV1170PieState(ctx, snap) {
   ctx.sequencer.seek(snap.sequencer.timeSec, { fireEvents: false });
   if (snap.sequencer.playState === FT_SEQUENCER_PLAY_STATES.PLAYING) ctx.sequencer.play();
   else ctx.sequencer.pause();
+  if (ctx.gameplaySystems && snap.gameplaySystems) ctx.gameplaySystems.restoreState(snap.gameplaySystems, options);
   ctx.worldPartition.update({ position: snap.hero.pos, velocity: [0, 0, 0] });
   return true;
 }

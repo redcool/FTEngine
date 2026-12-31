@@ -1,6 +1,8 @@
 // FtWaterFlowMap.js — FTWater 2.1 双相位交叉混合 FlowMap 水流场（静海 / 峡谷奔流绕石 / 漩涡回流，L2 rendering/water · <=220L）。
 // 编码契约：R=flowU*0.5+0.5, G=flowV*0.5+0.5, B=相位抖动噪声 [0..1]（消除半周期脉冲感）, A=流速遮罩。
 
+import { resolveRenderingBackend, makeBackendDataTexture } from '../../backend-adapter/index.js';
+
 export const FT_WATER_FLOW_PRESETS = Object.freeze({
   STILL_OCEAN: 'still_ocean',
   RIVER_CURRENT: 'river_current',
@@ -143,23 +145,20 @@ export function buildProceduralFlowMapBuffer({
   return { preset, size: N, bounds: [...bounds], data };
 }
 
-/** 创建或更新 Three.js DataTexture FlowMap（零 DOM，支持热切预设）。 */
-export function createFtWaterFlowMapTexture(THREE, {
+/** 创建或更新后端 DataTexture FlowMap（零 DOM，兼容 Three.js 与 IFtWeb3dBackendDriver，支持热切预设）。 */
+export function createFtWaterFlowMapTexture(backendOrThree, {
   preset = FT_WATER_FLOW_PRESETS.STILL_OCEAN,
   size = 128,
   bounds = FT_WATER_FLOW_DEFAULTS.bounds,
 } = {}) {
   const pack = buildProceduralFlowMapBuffer({ preset, size, bounds });
-  if (!THREE || typeof THREE.DataTexture !== 'function') return { texture: null, pack };
-  const tex = new THREE.DataTexture(pack.data, pack.size, pack.size);
-  tex.format = THREE.RGBAFormat;
-  tex.type = THREE.UnsignedByteType;
-  tex.wrapS = THREE.ClampToEdgeWrapping ?? THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping ?? THREE.RepeatWrapping;
-  tex.minFilter = THREE.LinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.generateMipmaps = false;
-  tex.needsUpdate = true;
+  const ctx = resolveRenderingBackend(backendOrThree, backendOrThree);
+  if (!ctx.hasBackend) return { texture: null, pack };
+  const tex = makeBackendDataTexture(ctx, {
+    data: pack.data, width: pack.size, height: pack.size,
+    format: 'rgba', type: 'unsigned_byte', wrapS: 'clamp', wrapT: 'clamp',
+    minFilter: 'linear', magFilter: 'linear', generateMipmaps: false,
+  });
   return { texture: tex, pack };
 }
 

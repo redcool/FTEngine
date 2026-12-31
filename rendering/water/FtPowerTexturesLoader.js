@@ -3,6 +3,11 @@
 //           2) 离线/无商业模式下即时合成同通道语义无缝周期纹理（noise4layers / noise3layers / fractalSimplex / flowSpeedNoise / windwakerFoam）；
 //           3) 全部噪声贴图保持线性原始数值（NoColorSpace）+ RepeatWrapping + Mipmap 各向异性过滤，4 轮 dispose 显存严格 +0/+0。
 
+import {
+  resolveRenderingBackend, makeBackendDataTexture, makeBackendImageTexture,
+  configureBackendTextureSampling, hasBackendImageTextureCtor,
+} from '../../backend-adapter/index.js';
+
 export const POWER_TEXTURE_KEYS = Object.freeze([
   'noise4layers',
   'noise3layers',
@@ -100,27 +105,22 @@ export function buildProceduralPowerTextureBuffers(size = 128) {
   return { size: N, noise4layers, noise3layers, fractalSimplex, flowSpeedNoise, windwakerFoam };
 }
 
-function configureNoiseTex(THREE, tex) {
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.minFilter = THREE.LinearMipmapLinearFilter ?? THREE.LinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.generateMipmaps = Boolean(THREE.LinearMipmapLinearFilter);
-  if ('flipY' in tex) tex.flipY = false;
-  if ('colorSpace' in tex && THREE.NoColorSpace !== undefined) tex.colorSpace = THREE.NoColorSpace;
-  if ('anisotropy' in tex) tex.anisotropy = 4;
-  tex.needsUpdate = true;
-  return tex;
-}
+const POWER_NOISE_SAMPLING = Object.freeze({
+  wrap: 'repeat', minFilter: 'linear_mipmap_linear', magFilter: 'linear',
+  generateMipmaps: true, flipY: false, noColorSpace: true, anisotropy: 4,
+});
 
 /** 零网络即时创建 5 联程序化周期噪声贴图包（用于首帧 <100ms 瞬开，后台再无缝热换真源 PNG）。 */
-export function createProceduralPowerTexturePack({ THREE, size = 64 } = {}) {
-  if (!THREE) throw new Error('createProceduralPowerTexturePack requires THREE namespace');
+export function createProceduralPowerTexturePack({ THREE = null, backendAdapter = null, size = 64 } = {}) {
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
+  if (!backendCtx.hasBackend) throw new Error('createProceduralPowerTexturePack requires THREE or backendAdapter');
   const proc = buildProceduralPowerTextureBuffers(size);
   const textures = {};
   for (const key of POWER_TEXTURE_KEYS) {
-    const dt = new THREE.DataTexture(proc[key], proc.size, proc.size, THREE.RGBAFormat, THREE.UnsignedByteType);
-    textures[key] = configureNoiseTex(THREE, dt);
+    const dt = makeBackendDataTexture(backendCtx, {
+      data: proc[key], width: proc.size, height: proc.size, format: 'rgba', type: 'unsigned_byte',
+    });
+    textures[key] = configureBackendTextureSampling(backendCtx, dt, POWER_NOISE_SAMPLING);
   }
   let disposed = false;
   return {
@@ -143,7 +143,8 @@ export function createProceduralPowerTexturePack({ THREE, size = 64 } = {}) {
 
 /** 创建并异步零拷贝升级 SharedAssets/powerTextures 五联噪声贴图包（--no-commercial 零 404 即时回退）。 */
 export async function loadFtPowerTextures({
-  THREE,
+  THREE = null,
+  backendAdapter = null,
   noCommercial = false,
   fallbackSize = 128,
   capabilitiesUrl = '/__demo-capabilities.json',
@@ -151,8 +152,9 @@ export async function loadFtPowerTextures({
   asyncLoader = null,
   useBudgetUpload = false,
 } = {}) {
-  if (!THREE) throw new Error('loadFtPowerTextures requires THREE namespace');
-  const basePack = createProceduralPowerTexturePack({ THREE, size: fallbackSize });
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
+  if (!backendCtx.hasBackend) throw new Error('loadFtPowerTextures requires THREE or backendAdapter');
+  const basePack = createProceduralPowerTexturePack({ backendAdapter: backendCtx.driver, THREE: backendCtx.rawThree, size: fallbackSize });
   const { textures, dispose } = basePack;
   let disposed = false;
   const wrappedDispose = () => { disposed = true; dispose(); };
@@ -173,6 +175,7 @@ export async function loadFtPowerTextures({
   }
 
   let sharedRequests = 0, loadedRealCount = 0;
+  const hasImgTex = hasBackendImageTextureCtor(backendCtx);
 
   await Promise.all(POWER_TEXTURE_KEYS.map(async (key) => {
     const url = cap.powerTextureUrls[key];
@@ -183,11 +186,11 @@ export async function loadFtPowerTextures({
         if (!bmp) return;
         if (disposed) { bmp.close?.(); return; }
         const prev = textures[key];
-        textures[key] = configureNoiseTex(THREE, new THREE.Texture(bmp));
+        textures[key] = makeBackendImageTexture(backendCtx, bmp, POWER_NOISE_SAMPLING);
         prev?.dispose?.();
         loadedRealCount += 1;
       };
-      if (asyncLoader && typeof asyncLoader.enqueue === 'function' && typeof THREE.Texture === 'function') {
+      if (asyncLoader && typeof asyncLoader.enqueue === 'function' && hasImgTex) {
         const dec = await asyncLoader.enqueue({
           id: `power_tex_${key}`, label: `水体贴图 ${key}`, url, decodeType: 'image_bitmap', priority: 1,
           bitmapOptions: { premultiplyAlpha: 'none', imageOrientation: 'none' }, tag: 'water_power_tex', bypassCache: true,
@@ -198,7 +201,7 @@ export async function loadFtPowerTextures({
       }
       const resp = await fetchImpl(url);
       if (!resp?.ok || disposed) return;
-      if (typeof createImageBitmap === 'function' && typeof THREE.Texture === 'function') {
+      if (typeof createImageBitmap === 'function' && hasImgTex) {
         mountBmp(await createImageBitmap(await resp.blob(), { premultiplyAlpha: 'none', imageOrientation: 'none' }));
       } else { await resp.arrayBuffer(); loadedRealCount += 1; }
     } catch (err) {

@@ -230,10 +230,14 @@ export {
   makeBackendPerspectiveCamera, makeBackendDataTexture, makeBackendRenderTarget, makeBackendStandaloneDepthTexture,
   makeBackendBoxGeometry, attachBackendBufferAttribute, makeBackendDirectionalLight, makeBackendDepthMaterial,
   getBackendShaderChunkTable, getBackendNoToneMappingConst, hasBackendHalfFloatSupport, canBackendAllocatePostProcessGpu,
+  makeBackendBufferGeometry, makeBackendBufferAttribute, makeBackendPlaneGeometry, makeBackendSphereGeometry,
+  makeBackendScene, makeBackendShaderMaterialWithBlending, configureBackendTextureSampling, makeBackendImageTexture,
+  hasBackendImageTextureCtor, makeBackendManagedTexture, canBackendBakePmrem, makeBackendPmremGenerator,
 } from './backend-adapter/index.js';
 export {
   FT_DUAL_BACKEND_PARITY_SCHEMA, FT_DUAL_BACKEND_STACK_CONTRACTS, computeCanonicalParityHash,
   createFtDualBackendParitySceneDescriptor, validateParitySceneEquivalence, computeDualBackendParityReport,
+  FT_ENV_FX_BRIDGE_SCHEMA, FT_ENV_FX_MAX_STORAGE_BUFFERS, createFtEnvironmentAndFxRenderBridge,
 } from './rendering/parity/index.js';
 export {
   FT_SYSTEMS_BACKEND_CONTRACT_VERSION, isSystemsBackendDriver, wrapLegacyThreeNamespaceAsDriver, resolveSystemsBackendAdapter,

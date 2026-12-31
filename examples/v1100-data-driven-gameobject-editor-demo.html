@@ -12,46 +12,34 @@
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: var(--ft-bg-0, #111214); color: var(--ft-text-1, #DED9CE); font: 12px/1.4 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif; }
     #app { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 46px minmax(0, 1fr); width: 100vw; height: 100vh; overflow: hidden; }
-    #topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 12px 0 60px; min-width: 0; overflow-x: auto; background: var(--ft-bg-1, #17191C); border-bottom: 1px solid var(--ft-border, rgba(222, 217, 206, 0.14)); }
-    .brand { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 12.5px; color: var(--ft-accent-hi, #72A6B9); white-space: nowrap; min-width: 0; overflow: hidden; }
-    .pill { padding: 2px 8px; border-radius: 999px; font: 11px ui-monospace, Consolas, monospace; background: var(--ft-play-bg, rgba(90, 148, 120, 0.18)); border: 1px solid rgba(90, 148, 120, 0.45); color: var(--ft-play-hi, #70AE90); }
+    #topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 10px 0 58px; min-width: 0; overflow-x: auto; background: var(--ft-bg-1, #17191C); border-bottom: 1px solid var(--ft-border, rgba(222, 217, 206, 0.14)); }
+    .brand { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 12px; color: var(--ft-accent-hi, #72A6B9); white-space: nowrap; min-width: 0; overflow: hidden; }
+    .pill { padding: 2px 7px; border-radius: 999px; font: 10.6px ui-monospace, Consolas, monospace; background: var(--ft-play-bg, rgba(90, 148, 120, 0.18)); border: 1px solid rgba(90, 148, 120, 0.45); color: var(--ft-play-hi, #70AE90); }
     .pill.info { background: var(--ft-accent-bg, rgba(90, 143, 163, 0.18)); border-color: var(--ft-border-focus, rgba(90, 143, 163, 0.5)); color: var(--ft-accent-hi, #72A6B9); }
-    .actions { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; flex-shrink: 0; }
-    .top-btn { padding: 5px 10px; border-radius: 6px; border: 1px solid var(--ft-border-focus, rgba(90, 143, 163, 0.5)); background: var(--ft-accent-bg, rgba(90, 143, 163, 0.18)); color: var(--ft-text-1, #DED9CE); font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-    .top-btn:hover { background: var(--ft-bg-4, #2D3238); }
-    .top-btn.play { border-color: rgba(90, 148, 120, 0.58); background: var(--ft-play-bg, rgba(90, 148, 120, 0.22)); color: var(--ft-text-1, #DED9CE); }
-    .top-btn.agent { border-color: rgba(196, 155, 92, 0.6); background: var(--ft-gold-bg, rgba(196, 155, 92, 0.18)); color: var(--ft-text-1, #DED9CE); }
-    .top-btn.soa { border-color: rgba(90, 148, 120, 0.58); background: var(--ft-play-bg, rgba(90, 148, 120, 0.18)); color: var(--ft-text-1, #DED9CE); }
-    .top-btn.soa.active { border-color: var(--ft-play, #5A9478); background: var(--ft-play, #5A9478); color: #111214; }
-    .top-btn.warn { border-color: rgba(198, 139, 78, 0.55); background: rgba(198, 139, 78, 0.18); color: var(--ft-text-1, #DED9CE); }
+    .actions { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; flex-shrink: 0; }
+    .top-btn { height: 24px; padding: 0 8px; border-radius: 5px; border: 1px solid var(--ft-border-focus, rgba(90, 143, 163, 0.5)); background: var(--ft-accent-bg, rgba(90, 143, 163, 0.18)); color: var(--ft-text-1, #DED9CE); font-size: 10.8px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    .top-btn:hover { background: var(--ft-bg-4, #2D3238); } .top-btn.agent { border-color: rgba(196, 155, 92, 0.6); background: var(--ft-gold-bg, rgba(196, 155, 92, 0.18)); } .top-btn.soa { border-color: rgba(90, 148, 120, 0.58); background: var(--ft-play-bg, rgba(90, 148, 120, 0.18)); } .top-btn.soa.active { border-color: var(--ft-play, #5A9478); background: var(--ft-play, #5A9478); color: #111214; } .top-btn.warn { border-color: rgba(198, 139, 78, 0.55); background: rgba(198, 139, 78, 0.18); }
     #workspace { display: grid; grid-template-columns: 292px minmax(0, 1fr) 342px; min-height: 0; } #left-pane { display: grid; grid-template-rows: minmax(0, 52%) minmax(0, 48%); min-height: 0; overflow: hidden; }
     #hier-slot, #palette-slot, #right-pane { min-height: 0; overflow: hidden; } #center-pane { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--ft-bg-0, #111214); }
     #viewport-wrap { position: relative; flex: 1; min-height: 0; overflow: hidden; } #stage { width: 100%; height: 100%; display: block; }
     #vp-overlay { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; pointer-events: none; }
     .vp-left, .gizmo-bar { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; } .gizmo-bar { pointer-events: auto; padding: 3px 6px; border-radius: 8px; background: var(--ft-surface, rgba(23, 25, 28, 0.92)); border: 1px solid var(--ft-border, rgba(222, 217, 206, 0.16)); backdrop-filter: blur(6px); }
-    .gz-btn { padding: 3px 8px; border-radius: 5px; border: 1px solid var(--ft-border, rgba(222, 217, 206, 0.16)); background: var(--ft-bg-2, #1D2024); color: var(--ft-text-2, #9A968D); font-size: 11px; font-weight: 600; cursor: pointer; }
-    .gz-btn.active { background: var(--ft-accent-bg, rgba(90, 143, 163, 0.24)); border-color: var(--ft-border-focus, rgba(90, 143, 163, 0.62)); color: var(--ft-text-1, #DED9CE); }
+    .gz-btn { padding: 3px 8px; border-radius: 5px; border: 1px solid var(--ft-border, rgba(222, 217, 206, 0.16)); background: var(--ft-bg-2, #1D2024); color: var(--ft-text-2, #9A968D); font-size: 11px; font-weight: 600; cursor: pointer; } .gz-btn.active { background: var(--ft-accent-bg, rgba(90, 143, 163, 0.24)); border-color: var(--ft-border-focus, rgba(90, 143, 163, 0.62)); color: var(--ft-text-1, #DED9CE); }
     #tx-log-pane { height: 122px; background: var(--ft-bg-1, #17191C); border-top: 1px solid var(--ft-border, rgba(222, 217, 206, 0.14)); display: flex; flex-direction: column; overflow: hidden; }
     #tx-log-hdr { display: flex; justify-content: space-between; align-items: center; padding: 4px 10px; background: var(--ft-bg-2, #1D2024); border-bottom: 1px solid var(--ft-border-subtle, rgba(222, 217, 206, 0.08)); font-size: 11px; font-weight: 700; color: var(--ft-accent-hi, #72A6B9); }
     #tx-log-body { flex: 1; overflow-y: auto; padding: 5px 10px; font: 11px/1.45 ui-monospace, Consolas, monospace; color: var(--ft-text-2, #9A968D); }
-    .tx-line { margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .tx-src-agent { color: #d8b4fe; font-weight: 700; } .tx-src-human { color: #7dd3fc; font-weight: 700; }
+    .tx-line { margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .tx-src-agent { color: var(--ft-gold, #C49B5C); font-weight: 700; } .tx-src-human { color: var(--ft-accent-hi, #72A6B9); font-weight: 700; }
   </style>
 </head>
 <body>
   <div id="app">
     <header id="topbar">
-      <div class="brand">
-        <span>⚙ FTEngine · FtGameObject × 8 大类 ECS SoA 关卡组装台</span>
-        <span id="st-stats" class="pill info">Objects: 0 · Undo: 0</span>
-        <span id="st-ecs" class="pill info">ECS SoA: TF=0 · Mesh=0 · Col=0 · Anim=0 · Ptc=0</span>
-        <span id="st-script" class="pill">Script: StandardSpinV1</span>
-      </div>
+      <div class="brand"><span>FTEditor 3.0 · 旗舰工作台</span></div>
       <div class="actions">
-        <button id="btn-soa-inspector" class="top-btn soa">🧬 GO ↔ SoA 内存透视</button>
-        <button id="btn-play-toggle" class="top-btn play">▶ Play 运行关卡</button>
-        <button id="btn-agent-demo" class="top-btn agent">🤖 模拟 AI Agent 发送 JSON 事务</button>
-        <button id="btn-agent-undo" class="top-btn warn">↶ 撤销 AI 操作 (Ctrl+Z)</button>
-        <button id="btn-agent-snap" class="top-btn">📋 Agent Snapshot</button>
+        <button id="btn-soa-inspector" class="top-btn soa">SoA 透视</button>
+        <button id="btn-agent-demo" class="top-btn agent">AI 事务</button>
+        <button id="btn-agent-undo" class="top-btn warn">撤销</button>
+        <button id="btn-agent-snap" class="top-btn">快照</button>
       </div>
     </header>
     <div id="workspace">
@@ -73,16 +61,21 @@
               <button type="button" class="gz-btn active" data-gz-mode="translate">W 平移</button>
               <button type="button" class="gz-btn" data-gz-mode="rotate">E 旋转</button>
               <button type="button" class="gz-btn" data-gz-mode="scale">R 缩放</button>
-              <button type="button" class="gz-btn" id="btn-gz-space">🌐 世界 (X)</button>
-              <button type="button" class="gz-btn" id="btn-gz-col">🟩 碰撞框</button>
-              <button type="button" class="gz-btn" id="btn-gz-focus">🎯 聚焦 (F)</button>
+              <button type="button" class="gz-btn" id="btn-gz-space">世界 (X)</button>
+              <button type="button" class="gz-btn" id="btn-gz-col">碰撞框</button>
+              <button type="button" class="gz-btn" id="btn-gz-focus">聚焦 (F)</button>
             </div>
           </div>
         </div>
         <section id="tx-log-pane">
           <div id="tx-log-hdr">
-            <span>📡 FtSceneTransactionBus 实时事务日志（人类 UI / AssetPalette 拖拽 ≡ AI Agent 同源 JSON 命令）</span>
-            <span id="st-tx-count">0 条事务</span>
+            <span>FtSceneTransactionBus 实时事务日志</span>
+            <div class="vp-left">
+              <span id="st-stats" class="pill info">Objects: 0 · Undo: 0</span>
+              <span id="st-ecs" class="pill info">ECS SoA: TF=0 · Mesh=0 · Col=0 · Anim=0 · Ptc=0</span>
+              <span id="st-script" class="pill">Script: StandardSpinV1</span>
+              <span id="st-tx-count">0 条事务</span>
+            </div>
           </div>
           <div id="tx-log-body"></div>
         </section>
@@ -99,7 +92,10 @@
       createFtPrefabLibrary, createFtSceneTransactionBus,
     } from '../foundation/scene-graph/index.js';
     import { createFtHierarchyTreePanel } from '../editor/FtHierarchyTreePanel.js';
-    import { injectFtEditorTheme, createFtThemeSelector, createFtContextMenu, buildStandardEntityMenuItems, mountFtEditorMenuWithPublishLauncher, createFtDetailsInspector, mountFtEditorPhase2Kit } from '../editor/index.js';
+    import {
+      injectFtEditorTheme, applyFtUiTheme, createFtThemeSelector, createFtContextMenu, buildStandardEntityMenuItems,
+      mountFtEditorMenuWithPublishLauncher, createFtDetailsInspector, mountFtEditorPhase2Kit, mountFtEditorV030WorkbenchKit,
+    } from '../editor/index.js';
     import { quatToEulerDeg } from '../editor/FtSchemaInspectorPanel.js';
     import { createFtAssetPalettePanel } from '../editor/FtAssetPalettePanel.js';
     import { createEditorPanelWindowManager } from '../editor/EditorPanelWindowManager.js';
@@ -111,8 +107,7 @@
 
     const urlParams = new URLSearchParams(location.search);
     injectFtEditorTheme(document);
-    const v1100ThemeSel = createFtThemeSelector({ doc: document, win: window, container: document.querySelector('#topbar .actions'), compact: true });
-    const ftEditorMenu = mountFtEditorMenuWithPublishLauncher({ container: document.body, windowObject: window, currentScenePath: 'examples/v1100-data-driven-gameobject-editor-demo.html' });
+    const actionsBar = document.querySelector('#topbar .actions');
     const forceNoCommercial = urlParams.get('mode') === 'no-commercial' || urlParams.get('noCommercial') === '1';
 
     // 1. 脚本定义：TurretSpinScript (runInEditMode=true 热替换演示) + SentinelPatrolScript (runInEditMode=false 仅 Play 态巡逻，Stop 无损回滚！)
@@ -156,75 +151,34 @@
 
     // 2. 初始化 L0 世界、8 大内置 SoA 组件注册表、Prefab 库、事务总线与 MCP 工具
     const world = createFtSceneGraphWorld({ worldName: 'WastelandOutpost_v1100', isEditMode: true });
-    const registry = createFtComponentRegistry();
-    registry.register(StandardSpinV1);
-    registry.register(SentinelPatrolScript);
+    const registry = createFtComponentRegistry(); registry.register(StandardSpinV1); registry.register(SentinelPatrolScript);
     const prefabLibrary = createFtPrefabLibrary({ registry });
-
     prefabLibrary.registerPrefab({
       prefabId: 'prefab_turret_mk1', label: 'Wasteland Turret Mk1',
       root: {
-        localId: 'base', name: 'Turret_Mk1', editorFolderPath: 'Outpost/Defenses',
-        tags: ['Unit.Defense.Turret', 'Interactable.Hackable'],
-        components: [
-          { type: 'FtMeshRenderer', props: { color: '#d97706', roughness: 0.42, metallic: 0.55 } },
-          { type: 'FtCollider', props: { shape: 'box', size: [1.3, 1.4, 1.3] } },
-          { type: 'TurretSpinScript', props: { spinSpeedDeg: 34, fireMode: 'sentry', targetRef: 'barrel', alertColor: '#38bdf8' } },
-        ],
-        children: [{
-          localId: 'barrel', name: 'Turret_Barrel', transform: { position: [0, 0.85, 0.72], scale: [0.36, 0.36, 1.55] },
-          components: [{ type: 'FtMeshRenderer', props: { color: '#475569', roughness: 0.35, metallic: 0.75 } }],
-        }],
+        localId: 'base', name: 'Turret_Mk1', editorFolderPath: 'Outpost/Defenses', tags: ['Unit.Defense.Turret', 'Interactable.Hackable'],
+        components: [{ type: 'FtMeshRenderer', props: { color: '#d97706', roughness: 0.42, metallic: 0.55 } }, { type: 'FtCollider', props: { shape: 'box', size: [1.3, 1.4, 1.3] } }, { type: 'TurretSpinScript', props: { spinSpeedDeg: 34, fireMode: 'sentry', targetRef: 'barrel', alertColor: '#5a8fa3' } }],
+        children: [{ localId: 'barrel', name: 'Turret_Barrel', transform: { position: [0, 0.85, 0.72], scale: [0.36, 0.36, 1.55] }, components: [{ type: 'FtMeshRenderer', props: { color: '#475569', roughness: 0.35, metallic: 0.75 } }] }],
       },
     });
     prefabLibrary.registerPrefab({
       prefabId: 'prefab_supply_crate', label: 'Supply Crate',
-      root: {
-        localId: 'crate', name: 'SupplyCrate', editorFolderPath: 'Outpost/Props', tags: ['Prop.Loot.Crate'],
-        transform: { scale: [1.25, 1.0, 1.25] },
-        components: [
-          { type: 'FtMeshRenderer', props: { color: '#b45309', roughness: 0.72, metallic: 0.15 } },
-          { type: 'FtCollider', props: { shape: 'box', size: [1, 1, 1] } },
-        ],
-      },
+      root: { localId: 'crate', name: 'SupplyCrate', editorFolderPath: 'Outpost/Props', tags: ['Prop.Loot.Crate'], transform: { scale: [1.25, 1.0, 1.25] }, components: [{ type: 'FtMeshRenderer', props: { color: '#b45309', roughness: 0.72, metallic: 0.15 } }, { type: 'FtCollider', props: { shape: 'box', size: [1, 1, 1] } }] },
     });
-
     const bus = createFtSceneTransactionBus({ world, registry, prefabLibrary });
     let activeScriptVariant = 'StandardSpinV1';
-    const agentExecutor = createFtSceneAgentToolExecutor({
-      world, registry, prefabLibrary, bus, scriptVariants: { StandardSpinV1, TurboSpinV2 },
-      onScriptHotSwapped: ({ variantId }) => {
-        activeScriptVariant = variantId;
-        document.getElementById('st-script').textContent = `Script: ${variantId}`;
-      },
-    });
+    const agentExecutor = createFtSceneAgentToolExecutor({ world, registry, prefabLibrary, bus, scriptVariants: { StandardSpinV1, TurboSpinV2 }, onScriptHotSwapped: ({ variantId }) => { activeScriptVariant = variantId; document.getElementById('st-script').textContent = `Script: ${variantId}`; } });
 
     // 初始示范关卡（覆盖全部 8 大内置 SoA 组件：Mesh / TrackBridge / Light / Camera / Audio / Collider / Animator / ParticleEmitter）
-    const initTurret = prefabLibrary.instantiatePrefab(world, 'prefab_turret_mk1', {
-      name: 'NorthGate_Turret', transform: { position: [-3.2, 0.7, 0.4] }, overrides: { 'TurretSpinScript.spinSpeedDeg': 42 },
-    });
+    const initTurret = prefabLibrary.instantiatePrefab(world, 'prefab_turret_mk1', { name: 'NorthGate_Turret', transform: { position: [-3.2, 0.7, 0.4] }, overrides: { 'TurretSpinScript.spinSpeedDeg': 42 } });
     prefabLibrary.instantiatePrefab(world, 'prefab_supply_crate', { name: 'AmmoCrate_A', transform: { position: [0.2, 0.5, 2.6] } });
     prefabLibrary.instantiatePrefab(world, 'prefab_supply_crate', { name: 'AmmoCrate_B', transform: { position: [2.2, 0.5, 2.4] } });
-
     const sentinelGo = world.createGameObject({ id: 'go_sentinel_01', name: 'Patrol_Sentinel', editorFolderPath: 'Actors/Sentinels', tags: ['Unit.Character.Sentinel'], position: [3.6, 0.95, 0], scale: [0.9, 1.8, 0.9] });
-    sentinelGo.addComponent(registry.instantiate('FtMeshRenderer', { color: '#eab308', roughness: 0.36, metallic: 0.7 }).component);
-    sentinelGo.addComponent(registry.instantiate('FtCollider', { shape: 'capsule', radius: 0.48, height: 1.8 }).component);
-    sentinelGo.addComponent(registry.instantiate('FtAnimator', { clipName: 'CombatPatrol', speed: 1.25, useGpuVat: true, playing: true }).component);
-    sentinelGo.addComponent(registry.instantiate('SentinelPatrolScript', { orbitRadius: 3.6, angularSpeed: 1.45, phaseRad: 0 }).component);
-
+    for (const [t, p] of [['FtMeshRenderer', { color: '#eab308', roughness: 0.36, metallic: 0.7 }], ['FtCollider', { shape: 'capsule', radius: 0.48, height: 1.8 }], ['FtAnimator', { clipName: 'CombatPatrol', speed: 1.25, useGpuVat: true, playing: true }], ['SentinelPatrolScript', { orbitRadius: 3.6, angularSpeed: 1.45, phaseRad: 0 }]]) sentinelGo.addComponent(registry.instantiate(t, p).component);
     const bonfireGo = world.createGameObject({ id: 'go_bonfire_01', name: 'Grace_Bonfire', editorFolderPath: 'Level/Bonfires', tags: ['Interactable.GraceBonfire'], position: [-0.6, 0.45, -1.2], scale: [0.9, 0.9, 0.9] });
-    bonfireGo.addComponent(registry.instantiate('FtMeshRenderer', { color: '#ea580c', roughness: 0.5, metallic: 0.3 }).component);
-    bonfireGo.addComponent(registry.instantiate('FtCollider', { shape: 'sphere', center: [0, 0.25, 0], radius: 1.2, isTrigger: true }).component);
-    bonfireGo.addComponent(registry.instantiate('FtLightComponent', { lightType: 'point', color: '#ff922b', intensity: 14, radius: 18 }).component);
-    bonfireGo.addComponent(registry.instantiate('FtParticleEmitter', { presetId: 'vfx_bonfire_embers', emitRate: 36, startSize: 0.22, startColor: '#ff922b', autoPlay: true }).component);
-    bonfireGo.addComponent(registry.instantiate('FtAudioSource', { clipRef: 'sfx_bonfire_loop.ftaud', volume: 0.75, loop: true }).component);
-
+    for (const [t, p] of [['FtMeshRenderer', { color: '#ea580c', roughness: 0.5, metallic: 0.3 }], ['FtCollider', { shape: 'sphere', center: [0, 0.25, 0], radius: 1.2, isTrigger: true }], ['FtLightComponent', { lightType: 'point', color: '#ff922b', intensity: 14, radius: 18 }], ['FtParticleEmitter', { presetId: 'vfx_bonfire_embers', emitRate: 36, startSize: 0.22, startColor: '#ff922b', autoPlay: true }], ['FtAudioSource', { clipRef: 'sfx_bonfire_loop.ftaud', volume: 0.75, loop: true }]]) bonfireGo.addComponent(registry.instantiate(t, p).component);
     const beaconGo = world.createGameObject({ id: 'go_beacon_01', name: 'Command_Beacon', editorFolderPath: 'Lighting', tags: ['Lighting.Beacon'], position: [0, 2.6, -3.4], scale: [0.85, 2.4, 0.85] });
-    beaconGo.addComponent(registry.instantiate('FtMeshRenderer', { color: '#0ea5e9', roughness: 0.25, metallic: 0.6 }).component);
-    beaconGo.addComponent(registry.instantiate('FtLightComponent', { lightType: 'point', color: '#38bdf8', intensity: 16, radius: 22 }).component);
-    beaconGo.addComponent(registry.instantiate('FtCameraComponent', { projection: 'perspective', fovDeg: 54 }).component);
-    beaconGo.addComponent(registry.instantiate('FtRenderTrackBridgeComponent', { track: 'ft_instance', instanceCount: 64 }).component);
-    beaconGo.addComponent(registry.instantiate('FtGiVolume', { priority: 10, boundsSize: [14, 7, 14], blendDistance: 2.5, skyVisibility: 0.24, sh16PresetId: 'indoor_vault', iblCubemapId: 'ibl_indoor_stone' }).component);
+    for (const [t, p] of [['FtMeshRenderer', { color: '#5a8fa3', roughness: 0.25, metallic: 0.6 }], ['FtLightComponent', { lightType: 'point', color: '#72a6b9', intensity: 16, radius: 22 }], ['FtCameraComponent', { projection: 'perspective', fovDeg: 54 }], ['FtRenderTrackBridgeComponent', { track: 'ft_instance', instanceCount: 64 }], ['FtGiVolume', { priority: 10, boundsSize: [14, 7, 14], blendDistance: 2.5, skyVisibility: 0.24, sh16PresetId: 'indoor_vault', iblCubemapId: 'ibl_indoor_stone' }]]) beaconGo.addComponent(registry.instantiate(t, p).component);
 
     // 3. 挂载 L4 零硬编码 UI 三件套：大纲树 + 轻量资产组装调色板 + Schema 检视器
     const txLogBody = document.getElementById('tx-log-body'), txCountEl = document.getElementById('st-tx-count');
@@ -238,8 +192,8 @@
       while (txLogBody.children.length > 40) txLogBody.lastChild.remove();
     }
 
-    const selBadgeEl = document.getElementById('st-sel'), topPlayBtn = document.getElementById('btn-play-toggle'), btnSoaEl = document.getElementById('btn-soa-inspector');
-    let hierarchy = null, inspector = null, soaMemoryInspector = null;
+    const selBadgeEl = document.getElementById('st-sel'), btnSoaEl = document.getElementById('btn-soa-inspector');
+    let hierarchy = null, inspector = null, soaMemoryInspector = null, v030Kit = null;
     function syncSelectionTargets(go, selectedGos = null) {
       const list = Array.isArray(selectedGos) && selectedGos.length ? selectedGos : (go ? [go] : []);
       inspector?.setSelection(list.length > 1 ? list : (list[0] || null));
@@ -248,23 +202,22 @@
       if (selBadgeEl) selBadgeEl.textContent = list.length > 1 ? `已多选 ${list.length} 个对象` : (list[0] ? `选中: ${list[0].name}` : '选中: (无)');
     }
 
+    const syncAfterPieChange = (mode) => {
+      document.getElementById('st-mode').textContent = mode === 'playing' ? 'Mode: Play (PIE 沙箱运行中)' : (mode === 'paused' ? 'Mode: Pause (PIE 暂停可单帧步进)' : 'Mode: Edit (已 100% 无损还原快照)');
+      hierarchy?.refresh();
+      const restored = (hierarchy?.getSelectedId() && world.findById(hierarchy.getSelectedId())) || world.rootObjects[0] || null;
+      if (restored) hierarchy?.selectObject(restored.id); else syncSelectionTargets(null);
+      document.getElementById('st-stats').textContent = `Objects: ${world.objectCount} · Undo: ${bus.getHistoryStats().undoDepth}`;
+    };
+
     inspector = createFtDetailsInspector({
       container: document.getElementById('right-pane'), world, registry, prefabLibrary, bus,
-      onPlayStateChange: (playing) => {
-        document.getElementById('st-mode').textContent = playing ? 'Mode: Play (运行时物理/Animator/粒子仿真中)' : 'Mode: Edit (已无损还原组装快照)';
-        topPlayBtn.textContent = playing ? '⏹ Stop 还原快照' : '▶ Play 运行关卡';
-        topPlayBtn.className = `top-btn ${playing ? 'warn' : 'play'}`;
-        hierarchy?.refresh();
-        const restored = (hierarchy?.getSelectedId() && world.findById(hierarchy.getSelectedId())) || world.rootObjects[0] || null;
-        if (restored) hierarchy?.selectObject(restored.id); else syncSelectionTargets(null);
-        document.getElementById('st-stats').textContent = `Objects: ${world.objectCount} · Undo: ${bus.getHistoryStats().undoDepth}`;
-        appendLog('human', playing ? '▶ 进入 Play 运行态（启动 SentinelPatrolScript 与 FtAnimator SoA 步进）' : '⏹ Stop 退出 Play 态（已 100% 无损还原 Edit 快照）');
-      },
+      onPlayStateChange: (playing) => syncAfterPieChange(playing ? 'playing' : 'editing'),
       onImportJson: () => {
         hierarchy?.refresh();
         const first = world.rootObjects[0] || null;
         if (first) hierarchy?.selectObject(first.id);
-        appendLog('human', `📥 已从 JSON 无损载入关卡（Objects=${world.objectCount}）`);
+        appendLog('human', `已从 JSON 无损载入关卡（Objects=${world.objectCount}）`);
       },
     });
 
@@ -287,7 +240,7 @@
       container: document.getElementById('hier-slot'), world, bus, prefabLibrary,
       onSelect: (go, gos) => syncSelectionTargets(go, gos),
       onFocus: () => vp?.camBinder?.focus?.(),
-      onNodeContextMenu: (go, ev) => contextMenu?.openWithItems(ev.clientX, ev.clientY, buildGoMenu(go), `🧊 ${go.name}`),
+      onNodeContextMenu: (go, ev) => contextMenu?.openWithItems(ev.clientX, ev.clientY, buildGoMenu(go), `${go.name}`),
       onBlankContextMenu: (ev) => contextMenu?.openWithItems(ev.clientX, ev.clientY, buildGoMenu(null), 'FTEditor 场景新建'),
     });
 
@@ -296,13 +249,13 @@
       doc: document, windowObj: window, parent: document.body, targetElement: canvas, dragThresholdPx: 5,
       resolveContextItems: () => {
         const curGo = hierarchy.getSelectedId() ? world.findById(hierarchy.getSelectedId()) : null;
-        return { title: curGo ? `🧊 ${curGo.name}` : 'FTEditor 场景菜单', items: buildGoMenu(curGo) };
+        return { title: curGo ? `${curGo.name}` : 'FTEditor 场景菜单', items: buildGoMenu(curGo) };
       },
     });
     const syncGizmoToolbarUi = () => {
       if (!vp) return;
       document.querySelectorAll('[data-gz-mode]').forEach((b) => b.classList.toggle('active', b.dataset.gzMode === vp.gizmoBridge.gizmo.mode));
-      document.getElementById('btn-gz-space').textContent = vp.gizmoBridge.gizmo.space === 'local' ? '📐 局部 (X)' : '🌐 世界 (X)';
+      document.getElementById('btn-gz-space').textContent = vp.gizmoBridge.gizmo.space === 'local' ? '局部 (X)' : '世界 (X)';
     };
     vp = createV1100ViewportRuntime({
       THREE, canvas, viewportWrap: document.getElementById('viewport-wrap'), world, bus, hierarchy,
@@ -313,7 +266,7 @@
     const palette = createFtAssetPalettePanel({
       container: document.getElementById('palette-slot'), world, bus, prefabLibrary, dropTarget: canvas,
       resolveDropPosition: (cx, cy, item) => vp.resolveDropPosition(cx, cy, item),
-      onSpawned: (go, item) => { if (go) { hierarchy.selectObject(go.id); appendLog('human', `🧰 组装台置入 "${item.label}" -> ${go.name}`); } },
+      onSpawned: (go, item) => { if (go) { hierarchy.selectObject(go.id); appendLog('human', `组装台置入 "${item.label}" -> ${go.name}`); } },
     });
     await palette.loadAssetVaultManifest({ noCommercial: forceNoCommercial });
 
@@ -343,8 +296,7 @@
     document.getElementById('st-stats').textContent = `Objects: ${world.objectCount} · Undo: 0`;
     appendLog('human', `关卡组装台就绪（8 大 SoA 组件齐套 · Palette=${palette.getItems().length} 项 · Vault=${palette.getVaultSource()}）。`);
 
-    // 4. 顶栏与工具栏交互绑定
-    topPlayBtn.addEventListener('click', () => inspector.setPlayMode(!inspector.isPlaying()));
+    // 4. 顶栏与工具栏交互绑定（接入 v0.30.0.0 PIE/Timeline/Prefab/GAS/任务多语言五大工作台套件与标准 6 组 FT 菜单）
     let agentWave = 0;
     function runSimulatedAgentCoEdit() {
       agentWave += 1;
@@ -388,24 +340,52 @@
       colGizmoOn = !colGizmoOn; vp.setColliderGizmosVisible(colGizmoOn); e.currentTarget.classList.toggle('active', colGizmoOn);
     });
 
+    v030Kit = mountFtEditorV030WorkbenchKit({
+      doc: document, windowObject: window, parent: document.body, topbarContainer: actionsBar, windowManager, playButtonId: 'btn-play-toggle',
+      world, registry, prefabLibrary, bus,
+      getSelection: () => (hierarchy.getSelectedId() ? [hierarchy.getSelectedId()] : []),
+      setSelection: (ids) => { const id = Array.isArray(ids) ? ids[0] : ids; if (id && world.findById(id)) hierarchy.selectObject(id); },
+      onPieTick: (dt) => { world.stepUpdate(dt); vp?.renderOnce?.(); },
+      onPieModeChange: (ev) => syncAfterPieChange(ev.mode),
+      onRefreshHierarchy: () => hierarchy?.refresh(), onLog: appendLog,
+    });
     const mcpHandlers = createFtEngineMcpHandlers({ THREE, scene: vp.scene, camera: vp.camera, renderer: vp.renderer, canvas, gomExecutor: agentExecutor, sceneName: 'WastelandOutpost_v1100', renderOnce: () => vp.renderOnce() });
     const phase2Kit = mountFtEditorPhase2Kit({
-      doc: document, windowObject: window, triggerContainer: document.querySelector('#topbar .actions'),
-      drawerItems: palette.getItems().map((it) => ({ id: it.id, category: it.kind === 'prefab' ? 'preset' : 'model', icon: it.kind === 'prefab' ? 'prefab' : 'cube', label: it.label, subtitle: it.subtitle })),
+      doc: document, windowObject: window, triggerContainer: actionsBar,
+      drawerItems: palette.getItems().map((it) => ({ id: it.id, category: it.kind === 'prefab' ? 'preset' : 'model', assetType: it.kind === 'prefab' ? 'prefab' : 'mesh', icon: it.kind === 'prefab' ? 'prefab' : 'cube', label: it.label, subtitle: it.subtitle, tags: [it.kind || 'prop', 'outpost'] })),
       onSelectDrawerItem: (it) => palette.spawnItem(it.id),
       layoutOptions: { workspaceEl: document.getElementById('workspace'), leftPaneEl: document.getElementById('left-pane'), rightPaneEl: document.getElementById('right-pane'), bottomPaneEl: document.getElementById('tx-log-pane'), onApply: (p) => (p.profilerOpen ? soaMemoryInspector.open() : soaMemoryInspector.close()) },
-      commandHandlers: { openPublish: () => ftEditorMenu.openPublishModal(), openDebugger: () => ftEditorMenu.openRemoteDebuggerModal(), focusSelection: () => vp.camBinder.focus(), setGizmoMode: (m) => vp.gizmoBridge.setMode(m), saveScene: () => inspector.exportSceneJson(), togglePlay: () => inspector.setPlayMode(!inspector.isPlaying()) },
+      commandHandlers: { openPublish: () => ftEditorMenu.openPublishModal(), openDebugger: () => ftEditorMenu.openRemoteDebuggerModal(), focusSelection: () => vp.camBinder.focus(), setGizmoMode: (m) => vp.gizmoBridge.setMode(m), saveScene: () => inspector.exportSceneJson(), togglePlay: () => v030Kit.pieSandbox.togglePlayPause() },
+      extraCommands: v030Kit.getCommandPaletteExtras(),
     });
+    const v1100ThemeSel = createFtThemeSelector({ doc: document, win: window, container: actionsBar, compact: true });
+    const spawnPrim = (name, color = '#5a8fa3') => { const r = bus.execute({ op: FT_TRANSACTION_OPS.SPAWN, name: `${name}_${world.objectCount + 1}`, transform: { position: [0, 0.8, 0] }, components: name === 'Empty' ? [] : [{ type: 'FtMeshRenderer', props: { color, roughness: 0.45, metallic: 0.35 } }] }, { source: 'human' }); if (r.ok) hierarchy.selectObject(r.result.id); };
+    const ftEditorMenu = mountFtEditorMenuWithPublishLauncher({
+      container: document.body, windowObject: window, currentScenePath: 'examples/v1100-data-driven-gameobject-editor-demo.html',
+      canonicalHandlers: {
+        file_save_json: () => inspector.exportSceneJson(), edit_undo: () => bus.undo(), edit_redo: () => bus.redo(),
+        edit_delete_selected: () => { const id = hierarchy.getSelectedId(); if (id) bus.execute({ op: FT_TRANSACTION_OPS.DESTROY, id }, { source: 'human' }); },
+        scene_spawn_empty: () => spawnPrim('Empty'), scene_spawn_cube: () => spawnPrim('Cube', '#5a8fa3'), scene_spawn_sphere: () => spawnPrim('Sphere', '#c49b5c'),
+        scene_spawn_capsule: () => spawnPrim('Capsule', '#5a9478'), scene_spawn_cylinder: () => spawnPrim('Cylinder', '#72a6b9'), scene_spawn_plane: () => spawnPrim('Plane', '#6d6a63'),
+        scene_spawn_point_light: () => { const r = bus.execute({ op: FT_TRANSACTION_OPS.SPAWN, name: `PointLight_${world.objectCount + 1}`, editorFolderPath: 'Lighting', transform: { position: [0, 2.4, 0] }, components: [{ type: 'FtLightComponent', props: { lightType: 'point', color: '#ff922b', intensity: 14, radius: 18 } }] }, { source: 'human' }); if (r.ok) hierarchy.selectObject(r.result.id); },
+        tools_command_palette: () => phase2Kit.palette.toggle(), tools_content_drawer: () => phase2Kit.drawer.toggle(),
+        view_layout_default: () => phase2Kit.layoutManager?.applyPreset('default'), view_layout_wide: () => phase2Kit.layoutManager?.applyPreset('wide_viewport'), view_layout_profiler: () => phase2Kit.layoutManager?.applyPreset('profiler_debug'),
+        view_theme_song_dunhuang: () => applyFtUiTheme('song_dunhuang', { doc: document, win: window }), view_theme_studio_slate: () => applyFtUiTheme('studio_slate', { doc: document, win: window }), view_theme_celadon_mist: () => applyFtUiTheme('celadon_mist', { doc: document, win: window }),
+        view_shortcut_help: () => phase2Kit.shortcutModal.toggle(), toggle_all_floating_windows: () => v030Kit.closeAllPanels(),
+        ...v030Kit.getCanonicalMenuHandlers(),
+      },
+    });
+    window.__FT_V1100_V030_KIT__ = v030Kit;
     window.__FT_V1100_API__ = {
-      world, registry, prefabLibrary, bus, agentExecutor, mcpHandlers, windowManager, ftEditorMenu, phase2Kit, drawer: phase2Kit.drawer, commandPalette: phase2Kit.palette, layoutManager: phase2Kit.layoutManager, shortcutModal: phase2Kit.shortcutModal,
+      world, registry, prefabLibrary, bus, agentExecutor, mcpHandlers, windowManager, ftEditorMenu, phase2Kit, v030Kit, v1100ThemeSel,
+      pieSandbox: v030Kit.pieSandbox, timelinePanel: v030Kit.timelinePanel, prefabStagePanel: v030Kit.prefabStagePanel, gasSavePanel: v030Kit.gasSavePanel, questL10nPanel: v030Kit.questL10nPanel,
+      drawer: phase2Kit.drawer, commandPalette: phase2Kit.palette, layoutManager: phase2Kit.layoutManager, shortcutModal: phase2Kit.shortcutModal,
       renderBridge: vp.renderBridge, hierarchy, inspector, palette, soaMemoryInspector, camBinder: vp.camBinder, gizmoBridge: vp.gizmoBridge,
-      openPublishModal: () => ftEditorMenu.openPublishModal(),
-      openRemoteDebuggerModal: () => ftEditorMenu.openRemoteDebuggerModal(),
-      closeLauncherModal: () => ftEditorMenu.closeModal(),
+      openPublishModal: () => ftEditorMenu.openPublishModal(), openRemoteDebuggerModal: () => ftEditorMenu.openRemoteDebuggerModal(), closeLauncherModal: () => ftEditorMenu.closeModal(),
       openSoaMemoryInspector: (poolType) => { if (poolType) soaMemoryInspector.setActivePool(poolType); soaMemoryInspector.open(); return soaMemoryInspector.getSnapshot(); },
       closeSoaMemoryInspector: () => soaMemoryInspector.close(), toggleSoaMemoryInspector: () => soaMemoryInspector.toggle(),
       runSimulatedAgentCoEdit, getActiveScriptVariant: () => activeScriptVariant,
-      setPlayMode: (flag) => inspector.setPlayMode(flag), isPlaying: () => inspector.isPlaying(),
+      setPlayMode: (flag) => (flag ? v030Kit.pieSandbox.play() : v030Kit.pieSandbox.stop()), isPlaying: () => v030Kit.pieSandbox.isInPie(),
       exportSceneJson: () => inspector.exportSceneJson(), importSceneJson: (doc) => inspector.importSceneJson(doc),
       raycastColliderFromCamera: (nx, ny) => vp.raycastColliderFromCamera(nx, ny),
     };

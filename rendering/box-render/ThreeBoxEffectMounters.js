@@ -7,6 +7,10 @@
 import { SAFE_BLEND_INTENTS } from '../common/GpuTextureAndBufferTools.js';
 import { createFTGraphicsSync } from '../graphics/FtGraphicsContext.js';
 import { BOX_SCAN_CONTRACT } from './BoxScanVolume.js';
+import {
+  resolveRenderingBackend, makeBackendColor, makeBackendMesh, makeBackendPlaneGeometry,
+  makeBackendShaderMaterialWithBlending, makeBackendVec2, makeBackendVec4,
+} from '../../backend-adapter/index.js';
 
 export const THREE_GLSL3_BOX_CLOUD_SHADOW_VERT = /* glsl */ `
 out vec3 vWorldPos;
@@ -113,19 +117,12 @@ void main() {
 }
 `;
 
-function makeVec2(THREE, x, y) {
-  return THREE?.Vector2 ? new THREE.Vector2(x, y) : { x, y, set(nx, ny) { this.x = nx; this.y = ny; return this; } };
-}
-function makeVec4(THREE, x, y, z, w) {
-  return THREE?.Vector4 ? new THREE.Vector4(x, y, z, w) : { x, y, z, w, set(nx, ny, nz, nw) { this.x = nx; this.y = ny; this.z = nz; this.w = nw; return this; } };
-}
-function makeColor(THREE, hex) { return THREE?.Color ? new THREE.Color(hex) : { hex }; }
-
 /**
  * 挂载室外流动云影投影 Mesh（isInterior=true 自动清零，enabled: false 0 VRAM，4 轮 +0/+0）。
  */
 export function mountBoxCloudShadowToThree({
-  THREE,
+  THREE = null,
+  backendAdapter = null,
   scene = null,
   graphics = null,
   cloudShadowPass = null,
@@ -138,7 +135,8 @@ export function mountBoxCloudShadowToThree({
   darkness = 0.42,
   windSpeed = [1.8, 1.1],
 } = {}) {
-  if (!THREE) throw new Error('mountBoxCloudShadowToThree 需要 THREE 命名空间');
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
+  if (!backendCtx.hasBackend) throw new Error('mountBoxCloudShadowToThree 需要 THREE|backendAdapter');
 
   let active = Boolean(enabled);
   let elapsedSeconds = 0;
@@ -151,7 +149,7 @@ export function mountBoxCloudShadowToThree({
   let material = null;
   let disposed = false;
   const ownsGraphics = !graphics;
-  const gfx = graphics || createFTGraphicsSync({ THREE, deviceProfile });
+  const gfx = graphics || createFTGraphicsSync({ THREE: backendCtx.rawThree || THREE, deviceProfile });
   const cloudBlend = gfx.resolveBlending(SAFE_BLEND_INTENTS.ALPHA, { deviceProfile });
 
   const wM = Math.max(4, Number(areaSize?.[0] ?? 64) || 64);
@@ -159,11 +157,10 @@ export function mountBoxCloudShadowToThree({
 
   function allocateGpu() {
     if (mesh || disposed || !active) return;
-    geometry = new THREE.PlaneGeometry(wM, dM, 1, 1);
-    if (typeof geometry.rotateX === 'function') geometry.rotateX(-Math.PI / 2);
-    const glslOpt = THREE.GLSL3 ? { glslVersion: THREE.GLSL3 } : {};
-    material = new THREE.ShaderMaterial({
-      ...glslOpt,
+    geometry = makeBackendPlaneGeometry(backendCtx, wM, dM, 1, 1);
+    if (typeof geometry?.rotateX === 'function') geometry.rotateX(-Math.PI / 2);
+    material = makeBackendShaderMaterialWithBlending(backendCtx, {
+      glsl3: true,
       transparent: true,
       depthWrite: false,
       polygonOffset: true,
@@ -171,8 +168,8 @@ export function mountBoxCloudShadowToThree({
       blending: cloudBlend.blending,
       premultipliedAlpha: cloudBlend.premultipliedAlpha,
       uniforms: {
-        uCloudOffset: { value: makeVec2(THREE, 0, 0) },
-        uOriginOffset: { value: makeVec2(THREE, originAccumX, originAccumZ) },
+        uCloudOffset: { value: makeBackendVec2(backendCtx, 0, 0) },
+        uOriginOffset: { value: makeBackendVec2(backendCtx, originAccumX, originAccumZ) },
         uCloudScale: { value: cloudScale },
         uCloudCoverage: { value: coverage },
         uCloudDarkness: { value: darkness },
@@ -181,7 +178,7 @@ export function mountBoxCloudShadowToThree({
       vertexShader: THREE_GLSL3_BOX_CLOUD_SHADOW_VERT,
       fragmentShader: THREE_GLSL3_BOX_CLOUD_SHADOW_FRAG,
     });
-    mesh = new THREE.Mesh(geometry, material);
+    mesh = makeBackendMesh(backendCtx, geometry, material);
     mesh.position.set((Number(position[0]) || 0) + originAccumX, (Number(position[1]) || 0.04) + originAccumY, (Number(position[2]) || 0) + originAccumZ);
     mesh.renderOrder = 3;
     if (scene && typeof scene.add === 'function') scene.add(mesh);
@@ -275,7 +272,8 @@ export function mountBoxCloudShadowToThree({
  * 挂载 3D 体积雷达扫描波前 Mesh（网格透明度 <= 0.28 + WarFog 门控 + 移动端禁硬件 AdditiveBlending + 4 轮 +0/+0）。
  */
 export function mountBoxScanToThree({
-  THREE,
+  THREE = null,
+  backendAdapter = null,
   scene = null,
   graphics = null,
   boxScanVolume = null,
@@ -289,7 +287,8 @@ export function mountBoxScanToThree({
   position = [0, 0.08, 0],
   opacity = 0.88,
 } = {}) {
-  if (!THREE) throw new Error('mountBoxScanToThree 需要 THREE 命名空间');
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
+  if (!backendCtx.hasBackend) throw new Error('mountBoxScanToThree 需要 THREE|backendAdapter');
 
   let active = Boolean(enabled);
   let originAccumX = 0;
@@ -300,7 +299,7 @@ export function mountBoxScanToThree({
   let warFogMask = 1.0;
   const clampedGridAlpha = Math.min(BOX_SCAN_CONTRACT.maxGridAlpha, Math.max(0, Number(gridAlpha) || 0.24));
   const ownsGraphics = !graphics;
-  const gfx = graphics || createFTGraphicsSync({ THREE, deviceProfile });
+  const gfx = graphics || createFTGraphicsSync({ THREE: backendCtx.rawThree || THREE, deviceProfile });
   const blendPolicy = gfx.resolveBlending(SAFE_BLEND_INTENTS.LOCAL_SPARK, { deviceProfile });
 
   let mesh = null;
@@ -310,28 +309,27 @@ export function mountBoxScanToThree({
 
   function allocateGpu() {
     if (mesh || disposed || !active) return;
-    geometry = new THREE.PlaneGeometry(maxRadius * 2, maxRadius * 2, 1, 1);
-    if (typeof geometry.rotateX === 'function') geometry.rotateX(-Math.PI / 2);
-    const glslOpt = THREE.GLSL3 ? { glslVersion: THREE.GLSL3 } : {};
-    material = new THREE.ShaderMaterial({
-      ...glslOpt,
+    geometry = makeBackendPlaneGeometry(backendCtx, maxRadius * 2, maxRadius * 2, 1, 1);
+    if (typeof geometry?.rotateX === 'function') geometry.rotateX(-Math.PI / 2);
+    material = makeBackendShaderMaterialWithBlending(backendCtx, {
+      glsl3: true,
       transparent: true,
       depthWrite: false,
-      side: THREE.DoubleSide ?? 2,
+      side: 'double',
       blending: blendPolicy.blending,
       premultipliedAlpha: blendPolicy.premultipliedAlpha,
       uniforms: {
-        uScanOriginRadius: { value: makeVec4(THREE, (Number(position[0]) || 0) + originAccumX, (Number(position[1]) || 0.08) + originAccumY, (Number(position[2]) || 0) + originAccumZ, 0) },
-        uScanParams: { value: makeVec4(THREE, ringWidth, gridSpacing, clampedGridAlpha, maxRadius) },
-        uRingColor: { value: makeColor(THREE, ringColorHex) },
+        uScanOriginRadius: { value: makeBackendVec4(backendCtx, (Number(position[0]) || 0) + originAccumX, (Number(position[1]) || 0.08) + originAccumY, (Number(position[2]) || 0) + originAccumZ, 0) },
+        uScanParams: { value: makeBackendVec4(backendCtx, ringWidth, gridSpacing, clampedGridAlpha, maxRadius) },
+        uRingColor: { value: makeBackendColor(backendCtx, ringColorHex) || { hex: ringColorHex } },
         uOpacity: { value: opacity },
         uWarFogMask: { value: warFogMask },
-        uOriginOffset: { value: makeVec2(THREE, originAccumX, originAccumZ) },
+        uOriginOffset: { value: makeBackendVec2(backendCtx, originAccumX, originAccumZ) },
       },
       vertexShader: THREE_GLSL3_BOX_SCAN_VERT,
       fragmentShader: THREE_GLSL3_BOX_SCAN_FRAG,
     });
-    mesh = new THREE.Mesh(geometry, material);
+    mesh = makeBackendMesh(backendCtx, geometry, material);
     mesh.position.set((Number(position[0]) || 0) + originAccumX, (Number(position[1]) || 0.08) + originAccumY, (Number(position[2]) || 0) + originAccumZ);
     mesh.renderOrder = 8;
     if (scene && typeof scene.add === 'function') scene.add(mesh);

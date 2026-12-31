@@ -105,8 +105,9 @@ function startDevServer(extraArgs = []) {
 
 test('D140-QA-01 [P0]: 靶点 B FtPowerTexturesLoader NoColorSpace/flipY、ComputeShaderTools layout 透传、卫生红线与 3 张高清留档核验', () => {
   const loaderSrc = fs.readFileSync(path.join(ENGINE_ROOT, 'rendering', 'water', 'FtPowerTexturesLoader.js'), 'utf8');
-  assert.ok(loaderSrc.includes('tex.flipY = false'), '必须显式设置 tex.flipY = false');
-  assert.ok(loaderSrc.includes('THREE.NoColorSpace'), '必须显式设置 THREE.NoColorSpace');
+  const helperSrc = fs.readFileSync(path.join(ENGINE_ROOT, 'backend-adapter', 'three-driver', 'FtThreeGeometryAndProbeHelpers.js'), 'utf8');
+  assert.ok(loaderSrc.includes('flipY: false') && helperSrc.includes('tex.flipY = Boolean(flipY)'), '必须通过后端适配器显式设置 flipY = false');
+  assert.ok(loaderSrc.includes('noColorSpace: true') && helperSrc.includes('ns.NoColorSpace'), '必须通过后端适配器显式设置 NoColorSpace');
   assert.ok(loaderSrc.includes("imageOrientation: 'none'"), 'createImageBitmap 须指定 imageOrientation: none');
 
   const opticsSrc = fs.readFileSync(path.join(ENGINE_ROOT, 'rendering', 'water', 'FtWater2OpticalShaders.js'), 'utf8');

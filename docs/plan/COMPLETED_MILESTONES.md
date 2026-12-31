@@ -1,6 +1,6 @@
-# `FTEngine` 已完成重大里程碑归档（`v0.1.0.0 → v0.28.0.0`）
+# `FTEngine` 已完成重大里程碑归档（`v0.1.0.0 → v0.29.0.0` · 迎向 `v0.30.0.0` 大收敛）
 
-> **归档范围**：截至 **`FTEngine v0.28.0.0`**（`d266b83`，2027-01-01 · 累计 37+ 连续零返工版本）已正式验收封版的全部核心能力。  
+> **归档范围**：截至 **`FTEngine v0.29.0.0`**（`bfd420f`，2027-01-01 · 累计 38+ 连续零返工版本）已正式验收封版的全部核心能力，并附 **`v0.21 ~ v0.30.0.0` 商业级能力全景矩阵**。  
 > **说明**：本文件按 **6 大引擎支柱** 提炼已落地的核心成果与实机验证基线，并浓缩留存原一次性临时验收/诊断表（`v0.8.1`、`v0.9.6`、`v1.0.0`、`决策#137` 等）的关键指标，避免文档库堆砌流水账。  
 > **关联文档**：[计划中枢导航](./README.md) ｜ [14 域全景路线图](./ROADMAP.md) ｜ [当前与下阶段计划](./NEXT_PLANS.md)
 
@@ -22,7 +22,8 @@
   - `v0.25.0.0`（决策 #176 · `c6d4249`）：新增 Niagara 风格 16K 并发 GPU 粒子系统（`FtGpuVfxGraph` + 原生 WGSL Compute / CPU 1:1 回退）与 256 枚 OBB 延迟贴花系统（`FtDeferredDecalSystem` LRU 淘汰 + 法线渐隐防拉丝）；
   - `v0.26.0.0`（决策 #177 · `39807cf`）：新增屏幕空间透明折射与 WBOIT 受光核（`FtTranslucencyRefractionWgsl`：IOR + RGB 色散 + 深度防前景穿帮 + 3D Clustered 光表融合，WGSL/GLSL 双栈编译全绿）与纹理流式 Mipmap 显存硬预算器（`FtTextureMipmapBudgeter`：64 张 4K 贴图在 128 MB 严苛预算下永不 OOM 且近景 Hero 恒保 Mip 0）；
   - `v0.27.0.0`（决策 #178 · `e2a5c12`）：完成 `rendering/` 15 文件去裸 `THREE.*` 收尾（`audit:three` 锁定新低 `files=33`），建立 `FtDualBackendParityScene` 唯一同场景双后端对比基准蓝图（400 柱阵 + 12 PBR 球 + 24 雕像底座 + 防作弊重哈希校验），并落地 `v1170` 14 域商业单关全栈示范台（双后端切换 + PIE + Timeline + Chrome Trace 火焰图）；
-  - `v0.28.0.0`（决策 #179 · `d266b83`）：新增高度场 4 通道 Splat + 陡坡 Triplanar CDLOD 地形运行期核（`FtTerrainClipmapAndSplatSystem`，WGSL/GLSL 双栈 100% 编译通过）与移动端 60Hz 热控动态分辨率阶梯调度器（`FtMobileThermalResolutionScaler`：`1.0 → 0.85 → 0.75 → 0.67` 滞回防震荡，严格 `rtRebuildCount === 0`）。
+  - `v0.28.0.0`（决策 #179 · `d266b83`）：新增高度场 4 通道 Splat + 陡坡 Triplanar CDLOD 地形运行期核（`FtTerrainClipmapAndSplatSystem`，WGSL/GLSL 双栈 100% 编译通过）与移动端 60Hz 热控动态分辨率阶梯调度器（`FtMobileThermalResolutionScaler`：`1.0 → 0.85 → 0.75 → 0.67` 滞回防震荡，严格 `rtRebuildCount === 0`）；
+  - `v0.29.0.0`（决策 #180 · `bfd420f`）：新增 100K+ 株 GPU 实例化植被风场与动态角色拨草系统（`FtInstancedFoliageAndWindSystem` + `FtFoliageWindShaders`，WGSL/GLSL 同源风场 `gustWave` + 8 球体压弯交互，4 轮 `+0/+0`）。
 
 ---
 
@@ -83,7 +84,8 @@
   - 落地 WebSocket / WebRTC DataChannel / Loopback 统一双模传输、客户端输入预测与权威回滚纠偏（CSP）及房间大厅断线重连协议。
 - **游戏内运行时轻量 UI 套件与商业玩法/多槽存档体系（`v0.23.0.0 / v0.28.0.0`）**：
   - `v0.23.0.0`（决策 #174 · `a4af08d`）：落地 `FtGamepadSpatialFocusNavigator`（手柄 2D 空间方向最近邻焦点导航）、`FtWorldSpaceHudCanvasBatcher`（单 Canvas 批绘 `500` 血条 + `256` 暴击飘字零 DOM 抖动）与 `FtRuntimeGameHudWidgets`（安全区小地图、网格背包与任务追踪数据组件，0 依赖 `editor/`、0 `.innerHTML`）；
-  - `v0.28.0.0`（决策 #179 · `d266b83`）：建立 `gameplay/` 顶级玩法域并落地 UE5 风格 `FtGameplayAbilityAndTagSystem`（引用计数层级 GameplayTag、基值+加区+乘区属性重算、技能消耗/冷却/打断与 4 叠层 Buff/DoT/HoT）及商业多槽存档迁移引擎 `FtSaveGameSlotManager`（FNV-1a+CRC32 双校验、写前 `.bak` 影子槽坏档自动回滚与 `v1→v2→v3` 声明式迁移）。
+  - `v0.28.0.0`（决策 #179 · `d266b83`）：建立 `gameplay/` 顶级玩法域并落地 UE5 风格 `FtGameplayAbilityAndTagSystem`（引用计数层级 GameplayTag、基值+加区+乘区属性重算、技能消耗/冷却/打断与 4 叠层 Buff/DoT/HoT）及商业多槽存档迁移引擎 `FtSaveGameSlotManager`（FNV-1a+CRC32 双校验、写前 `.bak` 影子槽坏档自动回滚与 `v1→v2→v3` 声明式迁移）；
+  - `v0.29.0.0`（决策 #180 · `bfd420f`）：落地条件分支对话与 DAG 任务流引擎（`FtQuestAndDialogueGraph`：前置任务/标签条件、防环 3 色 DFS、`captureState/restoreState` 存档往返）与零依赖多语言本地化表（`FtLocalizationTable`：`zh-CN/en-US/ja-JP` 一键热切、多级回退链与缺失键审计）。
 
 ---
 
@@ -99,7 +101,8 @@
   - `v0.22.0.0`（决策 #173 · `078af57`）：新增统一 `FtPanelFrame` 风格 `FtAiAndAnimDebugPanel`（消费 `ft.ai.debug-snapshot/v1` + BlendTree/Notify 监视）与 `FtNetworkInspectorPanel`（消费 `ft.net.debug-snapshot/v1` RTT/丢包/回滚与延迟仿真），并接入 `FT → 工具` 菜单；
   - `v0.25.0.0`（决策 #176 · `c6d4249`）：落地 Unity/UE 级 3 层嵌套 Prefab 隔离舞台编辑器（`FtPrefabOverrideDiffModel` 精准属性/增删组件 Diff 与原子可逆 Apply/Revert + `FtPrefabStageEditorPanel` 面包屑导航与宋韵天青 `2px` 垂直覆写导引条）并挂入 `FT → 场景` 菜单（守住 37 项固定契约）；
   - `v0.26.0.0`（决策 #177 · `39807cf`）：落地真 Play-In-Editor (PIE) 事务沙箱无损回滚控制器（`FtPlayInEditorSandbox`：`EDITING → PLAYING ↔ PAUSED → EDITING` + 100% 逐字段无损还原与临时事务截断）与宋韵敦煌底部多轨 `Timeline` 编辑器面板（`FtTimelineSequencerPanel`：传输栏 + 5 轨头 + 可拖拽朱砂播放头 Scrubbing + 直连 `FtSequencerPlayer`，4 轮 `+0/+0`）；
-  - `v0.28.0.0`（决策 #179 · `d266b83`）：新增 6 类资产宋韵 Canvas 2D 确定性缩略图烘焙 LRU 缓存（`FtAssetThumbnailBakeCache`）与 Content Drawer 缩略图/`type:/tag:` 结构化标签筛选，并落地统一 `FtPanelFrame` GAS/多槽存档迁移调试面板（`FtGasAndSaveInspectorPanel`）。
+  - `v0.28.0.0`（决策 #179 · `d266b83`）：新增 6 类资产宋韵 Canvas 2D 确定性缩略图烘焙 LRU 缓存（`FtAssetThumbnailBakeCache`）与 Content Drawer 缩略图/`type:/tag:` 结构化标签筛选，并落地统一 `FtPanelFrame` GAS/多槽存档迁移调试面板（`FtGasAndSaveInspectorPanel`）；
+  - `v0.29.0.0`（决策 #180 · `bfd420f`）：落地统一 `FtPanelFrame` DAG 任务对话与三语本地化调试面板（`FtQuestAndLocalizationPanel`：任务节点/子目标推进、分支对话演练与 `zh-CN/en-US/ja-JP` 缺失键筛选）。
 - **全景展示台 38→15 精炼与极简满屏化（`v0.13.1.0 ~ v0.18.2.0` · 决策 #154/#156/#165）**：
   - `dev-server` `/__ft_health` 健康自检 + 根目录 `.bat` 8→4 收编；5 大引擎域 15 王牌旗舰台 + 垂直切片剥离 + 22 历史归档零失联；去顶部 40px 黑带 100% 满屏呈现 → 详见 [展示台精炼规划案](../design/DESIGN-TA-SHOWCASE-CURATION-001.md)。
 
@@ -115,3 +118,20 @@
   - 毫秒级 `FtLiveShaderRegistry` + `FtFrameDebuggerPanel` + 15 工具 stdio MCP Server；
   - `v0.23.0.0`（`a4af08d`）：新增 Chrome Trace / Perfetto JSON 火焰图导出器（融合 CPU 与 WebGPU Timestamp Query）与 Web / Desktop / Android / iOS / 小游戏 5 平台发包体量与显存预算自动化体检器；
   - 固化分层 `npm run test:unit` / `test:e2e` / `test:foundation`、`audit:shaders`（GLSL + WGSL 真编译）、`audit:demos`（90/90 页 HTTP 200）、`audit:textures`、跨仓 `SourceCopyGuard` 与永久 **QA 双支 MP4 录屏终验铁律**。
+
+---
+
+## 七、2027 元旦里程碑总览：`v0.21 ~ v0.30.0.0` 商业级能力矩阵
+
+| 版本与决策 | 图形渲染核心 | 玩法 / 世界 / 系统内核 | `FTEditor 3.0` 与工程体系 |
+| :--- | :--- | :--- | :--- |
+| **`v0.21.0.0` (#172)** | `16K²` UE5 VSM 虚拟阴影图 + `Atlas↔VSM` 热切 | `1D/2D BlendTree` + `BoneMask` + `AnimNotify` + `RootMotion` | 零依赖离线帮助文档生成器 `tools/build-help-docs.mjs` |
+| **`v0.22.0.0` (#173)** | AI 感知与声学遮挡渲染调试联动 | 1,000+ AI 群集 Worker + WS/WebRTC/Loopback CSP 联机 | `FtAiAndAnimDebugPanel` + `FtNetworkInspectorPanel` |
+| **`v0.23.0.0` (#174)** | WebGPU Timestamp Query 火焰图融合 | `World Partition` 64 区块流式 + `FtZeroGcObjectPool` | 运行时轻量 UI 三件套 + 5 平台发包预算体检 |
+| **`v0.24.0.0` (#175)** | L1 跨 3D 抽象层 `backend-adapter` + `audit:three` | `core/physics/animation/world/ui` 首批去裸 Three 解耦 | `editor/` 去裸 Three 解耦 + 跨 3D 抽象层设计手册 |
+| **`v0.25.0.0` (#176)** | Niagara 16K GPU 粒子 + 256 OBB 延迟贴花 | 32×32 碰撞矩阵 + 8 类物理材质声学 + 局部布娃娃融合 | 3 层嵌套 Prefab 隔离舞台 (`FtPrefabStageEditorPanel`) |
+| **`v0.26.0.0` (#177)** | 透明折射 WBOIT + 纹理流式 Mipmap 硬预算 | 5 轨过场与技能编排引擎 (`world/sequencer/`) | 真 PIE 事务沙箱 (`FtPlayInEditorSandbox`) + `Timeline` 面板 |
+| **`v0.27.0.0` (#178)** | `rendering/` 去 Three 收尾 + `FtDualBackendParityScene` | `v1170` 14 域单关示范内核 (`V1170FullEngineGameplayKernel`) | `v1170` 宋韵外壳 (`V1170ShowcaseUiShell`) 双后端/PIE/火焰图 |
+| **`v0.28.0.0` (#179)** | 4-Splat/Triplanar 高度场地形 + 60Hz 热控 DRS | UE5 GAS 技能标签 + CRC32/.bak 影子多槽存档迁移 | Content Drawer 6 类缩略图 + `FtGasAndSaveInspectorPanel` |
+| **`v0.29.0.0` (#180)** | 100K+ GPU 实例化植被风场与动态角色拨草 | 分支对话 DAG 任务流 + 零依赖三语 `FtLocalizationTable` | `FtQuestAndLocalizationPanel` 任务对话/多语言调试器 |
+| **`v0.30.0.0` (#181 · 大收敛)** | 五域合流桥 (`FtEnvironmentAndFxRenderBridge`) + 裸 Three 清扫 | `v1170` 全 14 域 GAS/存档/对话/三语实战大合流 | `FtEditorV030WorkbenchKit` `v1100` 全域挂接 + Timeline 边缘修剪 |

@@ -25,6 +25,10 @@ import {
   stepTrailRibbonAges,
 } from './TrailRibbonGeometry.js';
 import { THREE_GLSL3_TRAIL_FRAG, THREE_GLSL3_TRAIL_VERT } from './TrailRenderer.js';
+import {
+  resolveRenderingBackend, makeBackendBufferGeometry, makeBackendBufferAttribute,
+  makeBackendShaderMaterialWithBlending, makeBackendMesh, makeBackendVec3,
+} from '../../backend-adapter/index.js';
 
 /**
  * 创建 1-DC 多槽刀光/弹道合批池（单大缓冲支持 16+ 条并发丝带，零每帧 GC）。
@@ -207,35 +211,36 @@ export function createTrailPool(options = {}) {
 }
 
 /**
- * 将 TrailPool 挂载至 Three.js 场景（严格 1 Mesh / 1 DrawCall，dispose 4 轮 +0/+0）。
+ * 将 TrailPool 挂载至 Three.js / 统一后端场景（严格 1 Mesh / 1 DrawCall，dispose 4 轮 +0/+0）。
  */
-export function mountTrailPoolToThree({ THREE, scene = null, trailPool, coreColor = [1.0, 0.92, 0.72], edgeColor = [0.95, 0.42, 0.14], emissiveGain = 1.4 } = {}) {
-  if (!THREE || !trailPool) throw new Error('mountTrailPoolToThree 需要 THREE 与 trailPool');
+export function mountTrailPoolToThree({ THREE = null, backendAdapter = null, scene = null, trailPool, coreColor = [1.0, 0.92, 0.72], edgeColor = [0.95, 0.42, 0.14], emissiveGain = 1.4 } = {}) {
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
+  if (!backendCtx.hasBackend || !trailPool) throw new Error('mountTrailPoolToThree 需要 THREE|backendAdapter 与 trailPool');
   const buf = trailPool.getMergedBuffers();
   const bp = trailPool.getBlendPolicy();
-  const geometry = new THREE.BufferGeometry();
-  const posAttr = new THREE.BufferAttribute(buf.positions, 3);
-  const uvAttr = new THREE.BufferAttribute(buf.uvs, 2);
-  const alphaAttr = new THREE.BufferAttribute(buf.alphas, 1);
-  const idxAttr = new THREE.BufferAttribute(buf.indices, 1);
+  const geometry = makeBackendBufferGeometry(backendCtx);
+  const posAttr = makeBackendBufferAttribute(backendCtx, buf.positions, 3);
+  const uvAttr = makeBackendBufferAttribute(backendCtx, buf.uvs, 2);
+  const alphaAttr = makeBackendBufferAttribute(backendCtx, buf.alphas, 1);
+  const idxAttr = makeBackendBufferAttribute(backendCtx, buf.indices, 1);
   geometry.setAttribute('position', posAttr);
   geometry.setAttribute('uv', uvAttr);
   geometry.setAttribute('aAlpha', alphaAttr);
   geometry.setIndex(idxAttr);
-  geometry.setDrawRange(0, 0);
+  geometry.setDrawRange?.(0, 0);
 
-  const material = new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3,
+  const material = makeBackendShaderMaterialWithBlending(backendCtx, {
+    glsl3: true,
     vertexShader: THREE_GLSL3_TRAIL_VERT,
     fragmentShader: THREE_GLSL3_TRAIL_FRAG,
-    side: THREE.DoubleSide ?? 2,
+    side: 'double',
     transparent: true,
     depthWrite: bp.depthWrite,
     blending: bp.blending,
     premultipliedAlpha: bp.premultipliedAlpha,
     uniforms: {
-      uCoreColor: { value: new THREE.Vector3(coreColor[0], coreColor[1], coreColor[2]) },
-      uEdgeColor: { value: new THREE.Vector3(edgeColor[0], edgeColor[1], edgeColor[2]) },
+      uCoreColor: { value: makeBackendVec3(backendCtx, coreColor[0], coreColor[1], coreColor[2]) },
+      uEdgeColor: { value: makeBackendVec3(backendCtx, edgeColor[0], edgeColor[1], edgeColor[2]) },
       uOpacity: { value: 0.92 },
       uIntensityCap: { value: 3.5 },
       uEmissiveGain: { value: emissiveGain },
@@ -244,7 +249,7 @@ export function mountTrailPoolToThree({ THREE, scene = null, trailPool, coreColo
       uTrailMap: { value: null },
     },
   });
-  const mesh = new THREE.Mesh(geometry, material);
+  const mesh = makeBackendMesh(backendCtx, geometry, material);
   mesh.frustumCulled = false;
   mesh.visible = false;
   if (scene?.add) scene.add(mesh);

@@ -7,3 +7,4 @@ export * from './FtMockWeb3dDriver.js';
 export * from './three-driver/FtThreeCompatShim.js';
 export * from './three-driver/FtThreeBackendDriver.js';
 export * from './three-driver/FtThreeRenderHelpers.js';
+export * from './three-driver/FtThreeGeometryAndProbeHelpers.js';

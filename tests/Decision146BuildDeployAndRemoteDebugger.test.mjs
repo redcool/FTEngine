@@ -118,10 +118,10 @@ test('D146-W2-01: FtBuildProfileModel 5 平台切换/场景排序/Dev联动/JSON
   model.updateBuildOptions({ developmentBuild: false });
   assert.equal(model.getState().buildOptions.autoconnectDebugger, false);
 
-  assert.equal(model.incrementVersion(), '0.29.0.1');
+  assert.equal(model.incrementVersion(), '0.30.0.1');
   const restored = createFtBuildProfileModel();
   restored.importJson(model.exportJson());
-  assert.equal(restored.getState().playerSettings.version, '0.29.0.1');
+  assert.equal(restored.getState().playerSettings.version, '0.30.0.1');
   assert.equal(restored.getState().activeProfileId, 'android_capacitor');
 
   const doc = createMockDocument();
