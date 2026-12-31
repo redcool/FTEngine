@@ -1,6 +1,6 @@
-# `FTEngine` 已完成重大里程碑归档（`v0.1.0.0 → v0.24.0.0`）
+# `FTEngine` 已完成重大里程碑归档（`v0.1.0.0 → v0.25.0.0`）
 
-> **归档范围**：截至 **`FTEngine v0.24.0.0`**（`9fb377f`，2026-12-31 · 累计 33+ 连续零返工版本）已正式验收封版的全部核心能力。  
+> **归档范围**：截至 **`FTEngine v0.25.0.0`**（`c6d4249`，2026-12-31 · 累计 34+ 连续零返工版本）已正式验收封版的全部核心能力。  
 > **说明**：本文件按 **6 大引擎支柱** 提炼已落地的核心成果与实机验证基线，并浓缩留存原一次性临时验收/诊断表（`v0.8.1`、`v0.9.6`、`v1.0.0`、`决策#137` 等）的关键指标，避免文档库堆砌流水账。  
 > **关联文档**：[计划中枢导航](./README.md) ｜ [14 域全景路线图](./ROADMAP.md) ｜ [当前与下阶段计划](./NEXT_PLANS.md)
 
@@ -18,7 +18,8 @@
 - **6 变体零宏 `FT_PBR`、SFC 14 阶段 + WBOIT 与 `FT-SRPBatcher`（`v0.7.x / v0.16.0.0 / v0.17.0.0`）**：
   - 单一着色器覆盖标准 PBR / 3 层 4S 皮肤 / GGX Aniso / CharlieD / ThinFilm / 视差，不透明 `0-discard` 保 Early-Z + Tokuyoshi 2×2 Quad Specular AA；
   - `v0.16.0.0`（决策 #160）：SFC 升级 14 标准阶段锚点 + `RenderQueue 1000~5000` + 默认 WBOIT 无排序透明；
-  - `v0.17.0.0`（决策 #162）：`FtSrpPerMaterialBuffer` Bindless Per-Material 持久化池 + 全引擎默认压缩贴图策略（UI 强制 `BC7/ASTC 4×4` 禁 `6×6/8×8`）+ `npm run audit:textures`（桌面显存 `-75%`）→ 详见 [FT_PBR 设计案](../rendering/FT_PBR贴图压缩滤波视差与三层极简4S材质族设计案.md)。
+  - `v0.17.0.0`（决策 #162）：`FtSrpPerMaterialBuffer` Bindless Per-Material 持久化池 + 全引擎默认压缩贴图策略（UI 强制 `BC7/ASTC 4×4` 禁 `6×6/8×8`）+ `npm run audit:textures`（桌面显存 `-75%`）→ 详见 [FT_PBR 设计案](../rendering/FT_PBR贴图压缩滤波视差与三层极简4S材质族设计案.md)；
+  - `v0.25.0.0`（决策 #176 · `c6d4249`）：新增 Niagara 风格 16K 并发 GPU 粒子系统（`FtGpuVfxGraph` + 原生 WGSL Compute / CPU 1:1 回退）与 256 枚 OBB 延迟贴花系统（`FtDeferredDecalSystem` LRU 淘汰 + 法线渐隐防拉丝）。
 
 ---
 
@@ -65,7 +66,8 @@
   - `SoulsCameraRig` 球体扫掠 0 穿面 + 屏门 Dither + 艾尔登法环软走廊锁怪（`±15°` 零甩头）+ 零自动旋转铁律 → 详见 [Camera 子域设计案](../world/Camera子域与SoulsCameraRig收敛设计案.md)、[锁怪相机研究案](../camera/艾尔登法环锁怪相机深度研究与改造设计案.md)。
 - **物理底盘、KCC 角色控制器、异步步进与载具悬架（`v0.5.x / v0.15.0.0 / v0.20.1.0`）**：
   - CPU 权威碰撞（32B BLAS BVH / SphereCast / CCD / 13 骨 Ragdoll）、WebGPU XPBD 粒子布料、可选 `Plugins/rapier3d`（默认 0 KB）、`FtVehicleSuspensionSystem` 4 轮射线悬架物理（`v0.15.0.0`）；
-  - `v0.20.1.0`（决策 #171）：新增商业级 `FtKinematicCharacterController`（斜坡限角攀爬、台阶迈步、移动平台随行、蹲伏胶囊防顶头）与 `FtPhysicsJobStepper`（`WorkerJobSystem` 异步物理批步进）→ 详见 [PhaseH 物理与交互案](../physics/大世界物理与交互体系PhaseH_统一粒子XPBD物理底盘与弹簧臂Dither及Gizmo技术设计案.md)。
+  - `v0.20.1.0`（决策 #171）：新增商业级 `FtKinematicCharacterController`（斜坡限角攀爬、台阶迈步、移动平台随行、蹲伏胶囊防顶头）与 `FtPhysicsJobStepper`（`WorkerJobSystem` 异步物理批步进）→ 详见 [PhaseH 物理与交互案](../physics/大世界物理与交互体系PhaseH_统一粒子XPBD物理底盘与弹簧臂Dither及Gizmo技术设计案.md)；
+  - `v0.25.0.0`（决策 #176 · `c6d4249`）：新增 32×32 对称零 GC 碰撞过滤矩阵 (`FtCollisionLayerMatrix`)、8 类物理材质库 (`FtPhysicsMaterialLibrary`)、撞击/脚步声学联动桥 (`FtImpactSurfaceAudioBridge`，直连 AI 听觉警戒) 与 `PhysicalAnimationBlender` 局部布娃娃平滑融合。
 - **跨端多手柄与动作输入缓冲（`v0.20.1.0` · 决策 #171）**：
   - 落地 `FtGamepadAndHapticsAdapter`（4 手柄 / SteamDeck 自动识别、摇杆死区响应曲线与双马达震动反馈）与 `FtInputBufferAndRebindStore`（防吞键动作输入缓冲队列 + 运行时改键持久化）→ 详见 [统一输入映射设计案](../input/统一输入映射上下文与触发器系统设计案.md)。
 - **角色动画手感、商业混合树与空间音频 3A（`v0.5.x / v0.15.0.0 / v0.21.0.0`）**：
@@ -89,7 +91,8 @@
   - 固定 6 大 FT 主菜单（`z: 21000~21200`）+ `场景 → 新建物体 ▸` 6 原语原生级联子菜单 + Unity 风格 `FtQuickStatisticsPanel` 浮窗；
   - 唯一面板外壳 `FtPanelFrame`（32px 窗头左 14px SVG 右唯一固定 `[▾][↺][×]`）+ `FtUiControls`（UE 无截断自由输入 + 金亮 `↺`），全站清零旧深蓝孤岛色（`LEGACY_BLUE_HITS === 0`）；
   - `v0.20.0.0`：落地 Unity/UE 多级父子纯灰度层次大纲（0 行尾状态文字）、纯净 `GameObject + Components` 检视器（0 快捷选择下拉 + `+ Add Component`）、视角球右上角一键收缩（`28×28` 胶囊持久化）与 `Gizmos` 设置面板（`Shift+G` + 8 类别显隐覆色 + 渲染器实时消费）→ 详见 [面板一致性总案](../design/DESIGN-TA-PANEL-UNIFICATION-001.md)、[大纲/检视器/Gizmos 案](../design/DESIGN-TA-HIERARCHY-INSPECTOR-GIZMOS-001.md)；
-  - `v0.22.0.0`（决策 #173 · `078af57`）：新增统一 `FtPanelFrame` 风格 `FtAiAndAnimDebugPanel`（消费 `ft.ai.debug-snapshot/v1` + BlendTree/Notify 监视）与 `FtNetworkInspectorPanel`（消费 `ft.net.debug-snapshot/v1` RTT/丢包/回滚与延迟仿真），并接入 `FT → 工具` 菜单。
+  - `v0.22.0.0`（决策 #173 · `078af57`）：新增统一 `FtPanelFrame` 风格 `FtAiAndAnimDebugPanel`（消费 `ft.ai.debug-snapshot/v1` + BlendTree/Notify 监视）与 `FtNetworkInspectorPanel`（消费 `ft.net.debug-snapshot/v1` RTT/丢包/回滚与延迟仿真），并接入 `FT → 工具` 菜单；
+  - `v0.25.0.0`（决策 #176 · `c6d4249`）：落地 Unity/UE 级 3 层嵌套 Prefab 隔离舞台编辑器（`FtPrefabOverrideDiffModel` 精准属性/增删组件 Diff 与原子可逆 Apply/Revert + `FtPrefabStageEditorPanel` 面包屑导航与宋韵天青 `2px` 垂直覆写导引条）并挂入 `FT → 场景` 菜单（守住 37 项固定契约）。
 - **全景展示台 38→15 精炼与极简满屏化（`v0.13.1.0 ~ v0.18.2.0` · 决策 #154/#156/#165）**：
   - `dev-server` `/__ft_health` 健康自检 + 根目录 `.bat` 8→4 收编；5 大引擎域 15 王牌旗舰台 + 垂直切片剥离 + 22 历史归档零失联；去顶部 40px 黑带 100% 满屏呈现 → 详见 [展示台精炼规划案](../design/DESIGN-TA-SHOWCASE-CURATION-001.md)。
 

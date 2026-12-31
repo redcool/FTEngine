@@ -4,6 +4,8 @@ export * as weatherDaytime from './weather-daytime/index.js';
 export * as prefabAssembly from './prefab-assembly/index.js';
 export * as proceduralAssets from './procedural-assets/index.js';
 export * as storyRuntime from './story-runtime/index.js';
+export * as sequencer from './sequencer/index.js';
+export * from './sequencer/index.js';
 export * from './save-system/index.js';
 export * from './TouchContextIntentResolver.js';
 export * from './EnvironmentMobilityAssist.js';

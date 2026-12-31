@@ -99,6 +99,15 @@ export {
   WGSL_DEPTH_ONLY_BOX_LIGHT_OVERLAY, GLSL300_DEPTH_ONLY_BOX_LIGHT_OVERLAY,
 } from './foundation/pbr-core/FtDepthOnlyBoxLightOverlay.js';
 export {
+  FT_REFRACTION_STORAGE_BUFFER_COUNT, FT_TRANSLUCENCY_PRESETS, computeSchlickFresnelFromIorCpu,
+  computeRefractionScreenUvCpu, computeWboitWeightCpu, evalTranslucencyWboitCpu,
+  WGSL_FT_TRANSLUCENCY_REFRACTION_WBOIT, GLSL300_FT_TRANSLUCENCY_REFRACTION_WBOIT,
+} from './foundation/pbr-core/FtTranslucencyRefractionWgsl.js';
+export {
+  FT_TEXTURE_PRIORITY, FT_VRAM_BUDGET_PRESETS_MB, computeMaxMipLevel,
+  computeTextureMipChainBytes, computeDesiredMipLevel, createFtTextureMipmapBudgeter,
+} from './foundation/streaming/index.js';
+export {
   CLUSTER_GRID_X, CLUSTER_GRID_Y, CLUSTER_GRID_Z, CLUSTER_TOTAL_COUNT, CLUSTER_VRAM_BYTES, MAX_LIGHTS_PER_CLUSTER,
   computeClusterSliceDepthRangeCpu, computeClusterSliceIndexCpu, computeClusterTexelBaseCpu,
   computeClusterWorldAabbCpu, testLightIntersectsClusterAabbCpu,
@@ -169,6 +178,10 @@ export {
 export {
   FT_PARTITION_CELL_STATES, createFtWorldPartitionStreamer, FT_POOL_OVERFLOW_POLICIES,
   createFtRuntimeObjectPool, createFtRuntimeObjectPoolRegistry, FtRuntimeObjectPoolRegistry,
+  FT_SEQUENCER_SCHEMA_VERSION, FT_SEQUENCER_SNAPSHOT_SCHEMA, FT_SEQUENCER_TRACK_TYPES, FT_SEQUENCER_INTERPOLATIONS,
+  FT_SEQUENCER_PLAY_STATES, validateFtSequenceAsset, normalizeFtSequenceAsset, createFtSequenceAsset,
+  serializeFtSequenceAsset, deserializeFtSequenceAsset, evaluateCatmullRomScalar, evaluateHermiteScalar,
+  evaluateKeyframeTrackAtTime, evaluateFtSequenceAtTime, createFtSequencerPlayer,
 } from './world/index.js';
 export {
   FT_FOCUS_DIRECTIONS, computeSpatialCandidateScore, createFtGamepadSpatialFocusNavigator,

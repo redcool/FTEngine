@@ -48,3 +48,14 @@ export {
   WGSL_DEPTH_ONLY_BOX_LIGHT_OVERLAY,
   GLSL300_DEPTH_ONLY_BOX_LIGHT_OVERLAY,
 } from './FtDepthOnlyBoxLightOverlay.js';
+
+export {
+  FT_REFRACTION_STORAGE_BUFFER_COUNT,
+  FT_TRANSLUCENCY_PRESETS,
+  computeSchlickFresnelFromIorCpu,
+  computeRefractionScreenUvCpu,
+  computeWboitWeightCpu,
+  evalTranslucencyWboitCpu,
+  WGSL_FT_TRANSLUCENCY_REFRACTION_WBOIT,
+  GLSL300_FT_TRANSLUCENCY_REFRACTION_WBOIT,
+} from './FtTranslucencyRefractionWgsl.js';

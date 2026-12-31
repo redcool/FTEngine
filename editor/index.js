@@ -26,6 +26,8 @@ export * from './EditorLayoutManager.js';
 export * from './FolderOutlinerState.js';
 export * from './MultiSceneWorldManager.js';
 export * from './PlayModeSessionManager.js';
+export * from './FtPlayInEditorSandbox.js';
+export * from './FtTimelineSequencerPanel.js';
 export * from './InspectorContextRegistry.js';
 export * from './AnimationTimelinePanel.js';
 export * from './DayTimeEditorPanel.js';
