@@ -4,6 +4,8 @@
 //   2. 计算严格不越界、像素整数对齐且零缝隙的 WebGL/Three.js 视口与 Scissor 矩形，并同步输出归一化 viewportBounds 兼容 OpticsSpotterRig。
 //   3. 一键同步多相机 aspect 与投影矩阵，以及直接驱动 Three.js WebGLRenderer.setViewport/setScissor 双视口渲染。
 
+import { resolveUiViewportRenderer } from '../FtUiBackendBridge.js';
+
 export const SPLIT_SCREEN_MODES = Object.freeze({
   SINGLE: 'single',
   HORIZONTAL: 'horizontal',
@@ -313,11 +315,12 @@ export function createSplitScreenViewportManager(initialOptions = {}) {
   }
 
   /**
-   * 驱动 Three.js WebGLRenderer 执行单/双视口安全 Scissor 渲染（支持同场景双相机或按槽位独立场景）。
+   * 驱动任意跨 3D 后端渲染器/驱动适配器执行单/双视口安全 Scissor 渲染（支持同场景双相机或按槽位独立场景）。
    */
-  function renderWithThreeRenderer(renderer, sceneOrBySlot, camerasBySlot, options = {}) {
-    if (!renderer || typeof renderer.setViewport !== 'function' || typeof renderer.setScissor !== 'function') {
-      throw new Error('renderWithThreeRenderer 需要提供兼容 Three.js WebGLRenderer 的渲染器实例');
+  function renderWithBackendRenderer(rendererOrAdapter, sceneOrBySlot, camerasBySlot, options = {}) {
+    const renderer = resolveUiViewportRenderer(rendererOrAdapter);
+    if (!renderer) {
+      throw new Error('renderWithBackendRenderer 需要提供具备 setViewport / setScissor 的后端渲染器或适配器');
     }
     const prevAutoClear = renderer.autoClear;
     if (options.clearBeforePass !== false && typeof renderer.clear === 'function') {
@@ -367,6 +370,11 @@ export function createSplitScreenViewportManager(initialOptions = {}) {
     };
   }
 
+  /** 向后兼容别名：驱动 Three.js WebGLRenderer 或跨 3D 驱动执行安全 Scissor 双视口渲染。 */
+  function renderWithThreeRenderer(renderer, sceneOrBySlot, camerasBySlot, options = {}) {
+    return renderWithBackendRenderer(renderer, sceneOrBySlot, camerasBySlot, options);
+  }
+
   function onLayoutChange(fn) {
     if (typeof fn !== 'function') return () => {};
     listeners.add(fn);
@@ -384,6 +392,7 @@ export function createSplitScreenViewportManager(initialOptions = {}) {
     getViewport,
     syncCameras,
     syncOpticsRigs,
+    renderWithBackendRenderer,
     renderWithThreeRenderer,
     onLayoutChange,
   };

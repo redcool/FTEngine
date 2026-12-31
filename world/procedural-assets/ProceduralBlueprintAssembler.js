@@ -4,6 +4,7 @@
 //   2. 同步产出世界空间 AABB 碰撞盒列表（直供 BuildingCollisionAndZoneSystem）并支持 applyOriginShift 100m 整格原点漂移。
 //   3. 内置 4 套 GameWorld 村外去单一化开箱即用废土 POI 蓝图 + Three.js 零泄漏挂载与 dispose() 全量显存回收。
 
+import { resolveSystemsBackendAdapter } from '../../core/FtBackendAdapterBridge.js';
 import {
   createManagedProceduralTextureCache,
 } from './ProceduralPbrTextureGenerator.js';
@@ -261,11 +262,12 @@ export function assembleProceduralBlueprint(blueprint, options = {}) {
 }
 
 /**
- * 将编译后的蓝图挂载至 Three.js 场景（复用共享程序化 PBR 纹理缓存），并保证 dispose() 100% 回收全部显存。
+ * 将编译后的蓝图通过跨框架后端驱动挂载至场景（兼容 backendAdapter 与传统 threeNamespace），并保证 dispose() 100% 回收全部显存。
  */
-export function mountAssembledBlueprintToThree(assembled, threeNamespace, options = {}) {
-  if (!threeNamespace || typeof threeNamespace.Group !== 'function') {
-    throw new Error('mountAssembledBlueprintToThree 需要注入有效的 threeNamespace');
+export function mountAssembledBlueprintToThree(assembled, backendAdapterOrThree, options = {}) {
+  const adapter = resolveSystemsBackendAdapter(backendAdapterOrThree);
+  if (!adapter || !adapter.capabilities?.().hasGroup) {
+    throw new Error('mountAssembledBlueprintToThree 需要注入支持 createGroup 的后端驱动或 threeNamespace');
   }
 
   const ownsCache = !options.textureCache;
@@ -276,8 +278,7 @@ export function mountAssembledBlueprintToThree(assembled, threeNamespace, option
       defaultSeed: assembled.seed,
     });
 
-  const group = new threeNamespace.Group();
-  group.name = `ProceduralBlueprint_${assembled.blueprintId}`;
+  const group = adapter.createGroup(`ProceduralBlueprint_${assembled.blueprintId}`);
 
   const createdGeometries = [];
   const createdMaterials = [];
@@ -285,17 +286,17 @@ export function mountAssembledBlueprintToThree(assembled, threeNamespace, option
   let disposed = false;
 
   for (const batch of assembled.drawCallBatches) {
-    const geometry = toThreeBufferGeometry(batch.geometry, threeNamespace);
+    const geometry = toThreeBufferGeometry(batch.geometry, adapter);
     createdGeometries.push(geometry);
 
     const texHandle = textureCache.acquire(batch.materialPresetId, {
       size: options.textureSize || 128,
       seed: assembled.seed,
-      threeNamespace,
+      backendAdapter: adapter,
     });
     acquiredTextureKeys.push(texHandle.key);
 
-    const material = new threeNamespace.MeshStandardMaterial({
+    const material = adapter.createPbrMaterial({
       map: texHandle.gpuTextures?.map || null,
       normalMap: texHandle.gpuTextures?.normalMap || null,
       roughnessMap: texHandle.gpuTextures?.ormMap || null,
@@ -306,10 +307,9 @@ export function mountAssembledBlueprintToThree(assembled, threeNamespace, option
     });
     createdMaterials.push(material);
 
-    if (batch.mode === 'instanced' && typeof threeNamespace.InstancedMesh === 'function') {
-      const instancedMesh = new threeNamespace.InstancedMesh(geometry, material, batch.instanceCount);
-      instancedMesh.name = batch.batchId;
-      const tempMat = new threeNamespace.Matrix4();
+    if (batch.mode === 'instanced' && adapter.capabilities?.().hasInstancedMesh) {
+      const instancedMesh = adapter.createInstancedMesh(geometry, material, batch.instanceCount, batch.batchId);
+      const tempMat = adapter.math.createMat4();
       for (let i = 0; i < batch.instanceCount; i += 1) {
         tempMat.fromArray(batch.instanceMatrices, i * 16);
         instancedMesh.setMatrixAt(i, tempMat);
@@ -319,8 +319,7 @@ export function mountAssembledBlueprintToThree(assembled, threeNamespace, option
       }
       group.add(instancedMesh);
     } else {
-      const mesh = new threeNamespace.Mesh(geometry, material);
-      mesh.name = batch.batchId;
+      const mesh = adapter.createMesh(geometry, material, batch.batchId);
       if (mesh.position && typeof mesh.position.set === 'function' && batch.worldOffset) {
         mesh.position.set(batch.worldOffset.x, batch.worldOffset.y, batch.worldOffset.z);
       }
@@ -340,10 +339,12 @@ export function mountAssembledBlueprintToThree(assembled, threeNamespace, option
     if (disposed) return;
     disposed = true;
     for (const geom of createdGeometries) {
-      if (typeof geom.dispose === 'function') geom.dispose();
+      if (adapter.disposeResource) adapter.disposeResource(geom);
+      else if (typeof geom.dispose === 'function') geom.dispose();
     }
     for (const mat of createdMaterials) {
-      if (typeof mat.dispose === 'function') mat.dispose();
+      if (adapter.disposeResource) adapter.disposeResource(mat);
+      else if (typeof mat.dispose === 'function') mat.dispose();
     }
     for (const key of acquiredTextureKeys) {
       textureCache.release(key);
@@ -364,6 +365,9 @@ export function mountAssembledBlueprintToThree(assembled, threeNamespace, option
     dispose,
   };
 }
+
+// 跨框架语义别名
+export const mountAssembledBlueprintToBackend = mountAssembledBlueprintToThree;
 
 // =============================================================================
 // 4 套开箱即用的废土村外大世界 POI 参数化蓝图（直供 GameWorld v0.2.x 去单一化与无资产回退）

@@ -55,16 +55,22 @@ export function uploadSubTextureSafe(gl, glTexture, params = {}) {
     };
   }
 
-  // Three.js DataTexture 兜底同步路径（无底层 gl 句柄时）
+  // 跨框架后端纹理兜底同步路径（无底层 gl 句柄时，兼容 backendTexture 与既有 threeTexture）
   if (!gl || !glTexture || typeof gl.texSubImage2D !== 'function') {
-    if (params.threeTexture) {
-      params.threeTexture.unpackAlignment = 1;
-      params.threeTexture.needsUpdate = true;
+    const fallbackTex = params.backendTexture || params.threeTexture || null;
+    if (fallbackTex) {
+      if (params.backendAdapter && typeof params.backendAdapter.markTextureDirty === 'function') {
+        params.backendAdapter.markTextureDirty(fallbackTex, { unpackAlignment: 1 });
+      } else {
+        fallbackTex.unpackAlignment = 1;
+        fallbackTex.needsUpdate = true;
+      }
       return {
         uploadedRects: rects.length,
         unpackAlignmentApplied: true,
         restoredAlignment: null,
         usedThreeFallback: true,
+        usedBackendFallback: true,
       };
     }
     return {
@@ -72,6 +78,7 @@ export function uploadSubTextureSafe(gl, glTexture, params = {}) {
       unpackAlignmentApplied: false,
       restoredAlignment: null,
       usedThreeFallback: false,
+      usedBackendFallback: false,
     };
   }
 
@@ -206,7 +213,10 @@ export function createManagedGpuResourceRegistry(eventBus = null) {
       if (entry.dispose) {
         try {
           entry.dispose();
-        } catch {}
+        } catch (disposeError) {
+          // 失上下文或已提前释放的底层句柄可能抛错，静默忽略以保障其余资源完成释放
+          void disposeError;
+        }
       }
     }
     resources.clear();

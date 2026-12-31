@@ -1,6 +1,7 @@
 // index.js — FTEngine/ft-editor 统一聚合导出入口（决策 #37/#38/#46 FTEditor Phase 1 + v2.0 Stage 1）。
 
 export * from './EditorCommandStack.js';
+export * from './FtEditorBackendBridge.js';
 export * from './EditorCameraMath.js';
 export * from './GizmoAxisPicker.js';
 export * from './UniversalGizmoMath.js';

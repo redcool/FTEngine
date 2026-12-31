@@ -2,42 +2,7 @@
 // 严格零 DOM，位于 FTEngine/editor/ 内，正式发包经 WebBundlePackager --release 物理剥离至 0 B；
 // 根治 Three.js InstancedMesh 远离原点建筑因缺失/过期 boundingSphere 被 Raycaster 漏选，且点中后仅高亮编辑单栋独立实例而非整村大盒！
 
-function makeVec3(THREE, x = 0, y = 0, z = 0) {
-  if (THREE?.Vector3) return new THREE.Vector3(x, y, z);
-  return { x, y, z, set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; return this; } };
-}
-
-function makeEuler(THREE, x = 0, y = 0, z = 0) {
-  if (THREE?.Euler) return new THREE.Euler(x, y, z, 'XYZ');
-  return { x, y, z, order: 'XYZ', set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; return this; } };
-}
-
-function makeMat4(THREE) {
-  if (THREE?.Matrix4) return new THREE.Matrix4();
-  const els = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-  return {
-    elements: els,
-    decompose(pos, quat, scl) {
-      pos.x = els[12]; pos.y = els[13]; pos.z = els[14];
-      scl.x = Math.hypot(els[0], els[1], els[2]) || 1;
-      scl.y = Math.hypot(els[4], els[5], els[6]) || 1;
-      scl.z = Math.hypot(els[8], els[9], els[10]) || 1;
-      if (quat) { quat.x = 0; quat.y = 0; quat.z = 0; quat.w = 1; }
-    },
-    compose(pos, _quat, scl) {
-      els.fill(0);
-      els[0] = scl.x; els[5] = scl.y; els[10] = scl.z; els[15] = 1;
-      els[12] = pos.x; els[13] = pos.y; els[14] = pos.z;
-      return this;
-    },
-    multiplyMatrices(a, b) {
-      const ae = a.elements, be = b.elements;
-      for (let i = 0; i < 16; i += 1) els[i] = be[i];
-      els[12] = ae[12] + be[12]; els[13] = ae[13] + be[13]; els[14] = ae[14] + be[14];
-      return this;
-    },
-  };
-}
+import { resolveEditorBackendAdapter } from './FtEditorBackendBridge.js';
 
 /**
  * 射线拾取前自动补全场景内全部可见 InstancedMesh 的 boundingBox / boundingSphere（消除远离原点合批建筑穿透漏选）。
@@ -77,15 +42,16 @@ export function prepareInstancedMeshesForRaycast(scene, isIgnoredFn = null) {
 /**
  * 计算单个 InstancedMesh 实例的世界空间精确 AABB（供 BoxHelper 仅高亮这一栋独立建筑，绝不框整村大盒！）。
  */
-export function computeSingleInstanceWorldAabb(instancedMesh, instanceId, { THREE = null } = {}) {
+export function computeSingleInstanceWorldAabb(instancedMesh, instanceId, { backendAdapter = null, THREE = null } = {}) {
+  const backend = resolveEditorBackendAdapter({ backendAdapter, THREE });
   const geo = instancedMesh?.geometry || null;
   if (geo && !geo.boundingBox && typeof geo.computeBoundingBox === 'function') geo.computeBoundingBox();
   const lMin = geo?.boundingBox?.min || { x: -0.5, y: -0.5, z: -0.5 };
   const lMax = geo?.boundingBox?.max || { x: 0.5, y: 0.5, z: 0.5 };
 
-  const localMat = makeMat4(THREE);
+  const localMat = backend.math.createMat4();
   if (typeof instancedMesh?.getMatrixAt === 'function') instancedMesh.getMatrixAt(instanceId, localMat);
-  const worldMat = makeMat4(THREE);
+  const worldMat = backend.math.createMat4();
   if (instancedMesh?.matrixWorld && typeof worldMat.multiplyMatrices === 'function') {
     if (typeof instancedMesh.updateMatrixWorld === 'function') instancedMesh.updateMatrixWorld(false);
     worldMat.multiplyMatrices(instancedMesh.matrixWorld, localMat);
@@ -118,25 +84,27 @@ export function computeSingleInstanceWorldAabb(instancedMesh, instanceId, { THRE
  * - Inspector 拖动修改 position / rotation / scale 时实时 compose → setMatrixAt → instanceMatrix.needsUpdate = true → computeBoundingSphere()；
  * - BoxHelper 通过 userData.ftInstanceWorldAabb 仅精确框选这一栋独立建筑！
  */
-export function createInstancedElementPickProxy(instancedMesh, instanceId, { THREE = null } = {}) {
-  const localMat = makeMat4(THREE);
+export function createInstancedElementPickProxy(instancedMesh, instanceId, { backendAdapter = null, THREE = null } = {}) {
+  const backendDeps = { backendAdapter, THREE };
+  const backend = resolveEditorBackendAdapter(backendDeps);
+  const localMat = backend.math.createMat4();
   if (typeof instancedMesh.getMatrixAt === 'function') instancedMesh.getMatrixAt(instanceId, localMat);
 
-  const pos = makeVec3(THREE, 0, 0, 0);
-  const quat = THREE?.Quaternion ? new THREE.Quaternion() : { x: 0, y: 0, z: 0, w: 1, setFromEuler() { return this; } };
-  const scl = makeVec3(THREE, 1, 1, 1);
+  const pos = backend.math.createVec3(0, 0, 0);
+  const quat = backend.math.createQuat(0, 0, 0, 1);
+  const scl = backend.math.createVec3(1, 1, 1);
   if (typeof localMat.decompose === 'function') localMat.decompose(pos, quat, scl);
 
-  const rot = makeEuler(THREE, 0, 0, 0);
-  if (typeof rot.setFromQuaternion === 'function' && THREE?.Quaternion) rot.setFromQuaternion(quat, 'XYZ');
+  const rot = backend.math.createEuler(0, 0, 0, 'XYZ');
+  if (typeof rot.setFromQuaternion === 'function' && backend.hasQuaternionSupport()) rot.setFromQuaternion(quat, 'XYZ');
 
   const ud = instancedMesh.userData || {};
   const meta = Array.isArray(ud.instanceMetadata) ? ud.instanceMetadata[instanceId] : null;
   const label = (Array.isArray(ud.instanceLabels) && ud.instanceLabels[instanceId]) ||
     meta?.name ||
     `${instancedMesh.name || 'InstancedBuilding'} #${instanceId}`;
-  const worldAabb = computeSingleInstanceWorldAabb(instancedMesh, instanceId, { THREE });
-  const composeMat = makeMat4(THREE);
+  const worldAabb = computeSingleInstanceWorldAabb(instancedMesh, instanceId, backendDeps);
+  const composeMat = backend.math.createMat4();
 
   if (!ud.__ftHiddenInstanceScales) ud.__ftHiddenInstanceScales = new Map();
   const hiddenScaleMap = ud.__ftHiddenInstanceScales;
@@ -145,7 +113,7 @@ export function createInstancedElementPickProxy(instancedMesh, instanceId, { THR
     const saved = hiddenScaleMap.get(instanceId);
     scl.x = saved[0]; scl.y = saved[1]; scl.z = saved[2];
   }
-  const zeroScale = THREE?.Vector3 ? new THREE.Vector3(0, 0, 0) : { x: 0, y: 0, z: 0 };
+  const zeroScale = backend.math.createVec3(0, 0, 0);
 
   const proxy = {
     uuid: `${instancedMesh.uuid || instancedMesh.name || 'inst'}_inst_${instanceId}`,
@@ -190,7 +158,7 @@ export function createInstancedElementPickProxy(instancedMesh, instanceId, { THR
       if (instancedMesh.instanceMatrix) instancedMesh.instanceMatrix.needsUpdate = true;
       if (typeof instancedMesh.computeBoundingBox === 'function') instancedMesh.computeBoundingBox();
       if (typeof instancedMesh.computeBoundingSphere === 'function') instancedMesh.computeBoundingSphere();
-      proxy.userData.ftInstanceWorldAabb = computeSingleInstanceWorldAabb(instancedMesh, instanceId, { THREE });
+      proxy.userData.ftInstanceWorldAabb = computeSingleInstanceWorldAabb(instancedMesh, instanceId, backendDeps);
       return proxy.userData.ftInstanceWorldAabb;
     },
     updateMatrixWorld() {

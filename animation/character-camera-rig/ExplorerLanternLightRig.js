@@ -4,6 +4,8 @@
 //   2. 进入室内/洞穴/地下掩体 Zone 后自动平滑点亮柔和暖色提灯/腰间战术补光，附带可选轻微呼吸微动，确保任何角落永不死黑；
 //   3. 原生支持 100m 整格大世界原点漂移 applyOriginShift(dx, dy, dz) 与显式 dispose() 零泄漏回收。
 
+import { resolveSystemsBackendAdapter } from '../../core/FtBackendAdapterBridge.js';
+
 export const LANTERN_ZONE_PRESETS = Object.freeze({
   outdoor: Object.freeze({
     targetIntensity: 0.0,
@@ -78,6 +80,8 @@ export function createExplorerLanternLightRig(options = {}) {
   let breathClockSec = 0;
   let disposed = false;
   let boundLight = null;
+  let ownedLightScene = null;
+  let ownedBackendAdapter = null;
 
   // 预分配零 GC 状态对象
   const worldPosition = { x: 0, y: offsetLocal.y, z: 0 };
@@ -264,6 +268,30 @@ export function createExplorerLanternLightRig(options = {}) {
     };
   }
 
+  /**
+   * 通过跨框架后端驱动创建并挂载点光源（兼容 backendAdapter 或传统 threeNamespace）。
+   */
+  function createAndAttachLight({ backendAdapter = null, threeNamespace = null, scene = null } = {}) {
+    if (disposed) return null;
+    const adapter = resolveSystemsBackendAdapter(backendAdapter || threeNamespace);
+    if (!adapter || typeof adapter.createPointLight !== 'function') return null;
+    const created = adapter.createPointLight(
+      reusableState.colorHex,
+      reusableState.intensity,
+      reusableState.rangeMeters,
+      decay
+    );
+    if (!created) return null;
+    created.name = 'FtExplorerLanternPointLight';
+    ownedBackendAdapter = adapter;
+    ownedLightScene = scene || null;
+    if (ownedLightScene && typeof ownedLightScene.add === 'function') {
+      ownedLightScene.add(created);
+    }
+    applyToThreePointLight(created);
+    return created;
+  }
+
   function dispose() {
     if (disposed) return;
     disposed = true;
@@ -275,7 +303,15 @@ export function createExplorerLanternLightRig(options = {}) {
     if (boundLight) {
       boundLight.visible = false;
       boundLight.intensity = 0;
+      if (ownedLightScene && typeof ownedLightScene.remove === 'function') {
+        ownedLightScene.remove(boundLight);
+      }
+      if (ownedBackendAdapter && typeof ownedBackendAdapter.disposeResource === 'function') {
+        ownedBackendAdapter.disposeResource(boundLight);
+      }
       boundLight = null;
+      ownedLightScene = null;
+      ownedBackendAdapter = null;
     }
   }
 
@@ -283,6 +319,8 @@ export function createExplorerLanternLightRig(options = {}) {
     setZoneContext,
     setEnabled,
     update,
+    createAndAttachLight,
+    applyToPointLight: applyToThreePointLight,
     applyToThreePointLight,
     applyOriginShift,
     getState,

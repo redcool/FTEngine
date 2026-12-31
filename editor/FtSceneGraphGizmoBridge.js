@@ -5,6 +5,7 @@ import { FT_TRANSACTION_OPS } from '../foundation/scene-graph/index.js';
 import { isEditableElement } from '../world/camera/FlyCameraPoseMath.js';
 import { GIZMO_MODES, GIZMO_SPACES, applyTargetTransformSnapshot, createThreeTransformGizmoOverlay } from './ThreeTransformGizmoOverlay.js';
 import { eulerDegToQuat, quatToEulerDeg } from './FtSchemaInspectorPanel.js';
+import { resolveEditorBackendAdapter } from './FtEditorBackendBridge.js';
 
 const RAD_TO_DEG = 180 / Math.PI;
 const EPS = 1e-5;
@@ -108,6 +109,7 @@ function arraysDiffer(a, b, eps = EPS) {
 }
 
 export function createFtSceneGraphGizmoBridge({
+  backendAdapter = null,
   THREE = null,
   world,
   bus,
@@ -129,10 +131,11 @@ export function createFtSceneGraphGizmoBridge({
   let liveDragStartLocal = null;
   let disposed = false;
 
-  const proxyTarget = THREE?.Object3D ? new THREE.Object3D() : { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } };
+  const backend = resolveEditorBackendAdapter({ backendAdapter, THREE });
+  const proxyTarget = backend.createObject3D();
   if (proxyTarget.rotation) proxyTarget.rotation.order = 'XYZ';
-  const raycaster = THREE?.Raycaster ? new THREE.Raycaster() : null;
-  const ndcVec = THREE?.Vector2 ? new THREE.Vector2() : { x: 0, y: 0 };
+  const raycaster = backend.createRaycaster();
+  const ndcVec = backend.math.createVec2();
 
   function readWorldSnapFromGo(go) {
     world.flushTransforms();

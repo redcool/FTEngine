@@ -5,6 +5,7 @@
 
 import { sanitizeFinite, clampScalar } from '../core/NumericGuards.js';
 import { computeCameraBasisFromYawPitch, computeFocusCameraState } from './EditorCameraMath.js';
+import { resolveEditorBackendAdapter } from './FtEditorBackendBridge.js';
 
 export const EDITOR_CAMERA_MODES = Object.freeze({ UNITY: 'unity', UE: 'ue' });
 
@@ -16,6 +17,7 @@ function isEditableTarget(target) {
 
 /** 创建单画布 FTEditor 暂停自由相机接管器（默认 Unity 操控模式，支持一键切 UE 模式）。 */
 export function createEditorSceneCamera({
+  backendAdapter = null,
   THREE = null,
   threeCamera = null,
   canvas = null,
@@ -30,6 +32,7 @@ export function createEditorSceneCamera({
   onRightClickShort = null,
   onControlModeChange = null,
 } = {}) {
+  const backend = resolveEditorBackendAdapter({ backendAdapter, THREE });
   const dragLimitSq = Math.max(4, Number(rightDragThresholdPx) * Number(rightDragThresholdPx));
   const keysDown = new Set();
 
@@ -65,8 +68,8 @@ export function createEditorSceneCamera({
     if (!cam?.position) return;
     const px = sanitizeFinite(cam.position.x, 0), py = sanitizeFinite(cam.position.y, 2), pz = sanitizeFinite(cam.position.z, 6);
     let fx = 0, fy = -0.25, fz = -1;
-    if (typeof cam.getWorldDirection === 'function' && THREE?.Vector3) {
-      const dir = cam.getWorldDirection(new THREE.Vector3());
+    if (typeof cam.getWorldDirection === 'function' && backend.hasBackend) {
+      const dir = cam.getWorldDirection(backend.math.createVec3());
       fx = sanitizeFinite(dir.x, 0); fy = sanitizeFinite(dir.y, -0.25); fz = sanitizeFinite(dir.z, -1);
     }
     const len = Math.hypot(fx, fy, fz) || 1;
@@ -195,9 +198,9 @@ export function createEditorSceneCamera({
     if (!obj) return false;
     const proxyAabb = obj.userData?.ftInstanceWorldAabb || obj.userData?.ftColliderAabb || null;
     if (proxyAabb) return applyFocusBounds(proxyAabb.min, proxyAabb.max);
-    if (THREE?.Box3 && THREE?.Vector3 && obj.position) {
-      const box = new THREE.Box3().setFromObject(obj);
-      if (!box.isEmpty()) return applyFocusBounds(box.min, box.max);
+    if (backend.hasBackend && obj.position) {
+      const box = backend.computeObjectWorldBox(obj);
+      if (box && !box.isEmpty?.()) return applyFocusBounds(box.min, box.max);
     }
     if (!obj.position) return false;
     target.x = sanitizeFinite(obj.position.x, 0);

@@ -8,6 +8,7 @@ export * from './localization/I18nFormatterAndCharset.js';
 export * from './LocalizationManager.js';
 export * from './TouchOverlayTheme.js';
 export * from './TouchSingleButtonOverlay.js';
+export * from './FtUiBackendBridge.js';
 export * from './FtUiCompressedTextureLoader.js';
 export * from './FtGamepadSpatialFocusNavigator.js';
 export * from './FtWorldSpaceHudCanvasBatcher.js';

@@ -72,8 +72,11 @@ export function createFtUiCompressedTextureLoader(options = {}) {
   const defaultNoCommercial = Boolean(options.noCommercial ?? options.noCommercialMode);
   const maxCacheEntries = Math.max(1, Math.floor(options.maxCacheEntries ?? 64));
   const maxCacheBytes = Math.max(65536, Math.floor(options.maxCacheBytes ?? 32 * 1024 * 1024));
-  const createGpuTexture = typeof options.createGpuTexture === 'function' ? options.createGpuTexture : null;
-  const disposeGpuTexture = typeof options.disposeGpuTexture === 'function' ? options.disposeGpuTexture : null;
+  const backendAdapter = options.backendAdapter || null;
+  const createGpuTexture = typeof options.createGpuTexture === 'function' ? options.createGpuTexture
+    : (typeof backendAdapter?.createCompressedTexture === 'function' ? (entry) => backendAdapter.createCompressedTexture(entry) : null);
+  const disposeGpuTexture = typeof options.disposeGpuTexture === 'function' ? options.disposeGpuTexture
+    : (typeof backendAdapter?.disposeResource === 'function' ? (tex) => backendAdapter.disposeResource(tex) : null);
 
   const cache = new Map();
   let cachedVramBytes = 0, compressedHits = 0, fallbackUncompressedHits = 0, cacheHits = 0, workerLoads = 0;

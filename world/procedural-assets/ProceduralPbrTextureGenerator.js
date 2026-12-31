@@ -4,6 +4,8 @@
 //   2. 严格对齐低饱和废土工业色板（禁用荧光霓虹），零 DOM/Canvas/外网依赖，可在 Node 下 100% 确定性单测。
 //   3. 内置引用计数纹理缓存与 disposeAll() 全量回收，杜绝大世界流式切换显存泄漏。
 
+import { resolveSystemsBackendAdapter } from '../../core/FtBackendAdapterBridge.js';
+
 export const WASTELAND_MATERIAL_PRESETS = Object.freeze({
   cracked_asphalt: Object.freeze({
     id: 'cracked_asphalt',
@@ -281,34 +283,26 @@ export function generateProceduralPbrTextureSet(presetId = 'weathered_concrete',
 }
 
 /**
- * 将纯数据纹理包转换为 Three.js DataTexture 三件套，并附带完整 dispose() 回收函数。
+ * 将纯数据纹理包转换为跨框架后端纹理三件套（兼容 backendAdapter 与传统 threeNamespace），并附带完整 dispose() 回收函数。
  */
-export function createThreePbrTexturesFromSet(textureSet, threeNamespace, options = {}) {
-  if (!threeNamespace || typeof threeNamespace.DataTexture !== 'function') {
-    throw new Error('createThreePbrTexturesFromSet 需要注入包含 DataTexture 的 threeNamespace');
+export function createThreePbrTexturesFromSet(textureSet, backendAdapterOrThree, options = {}) {
+  const adapter = resolveSystemsBackendAdapter(backendAdapterOrThree);
+  if (!adapter || !adapter.capabilities?.().hasDataTexture) {
+    throw new Error('createThreePbrTexturesFromSet 需要注入支持 createDataTexture 的后端驱动或 threeNamespace');
   }
   const repeatX = Number.isFinite(options.repeatX) ? options.repeatX : 1;
   const repeatY = Number.isFinite(options.repeatY) ? options.repeatY : 1;
 
   function wrapDataTexture(pixelData, isColor) {
-    const tex = new threeNamespace.DataTexture(
-      pixelData,
-      textureSet.size,
-      textureSet.size,
-      threeNamespace.RGBAFormat
-    );
-    if (threeNamespace.RepeatWrapping !== undefined) {
-      tex.wrapS = threeNamespace.RepeatWrapping;
-      tex.wrapT = threeNamespace.RepeatWrapping;
-    }
-    if (tex.repeat && typeof tex.repeat.set === 'function') {
-      tex.repeat.set(repeatX, repeatY);
-    }
-    if (isColor && threeNamespace.SRGBColorSpace !== undefined) {
-      tex.colorSpace = threeNamespace.SRGBColorSpace;
-    }
-    tex.needsUpdate = true;
-    return tex;
+    return adapter.createDataTexture({
+      data: pixelData,
+      width: textureSet.size,
+      height: textureSet.size,
+      colorSpace: isColor ? 'srgb' : 'linear',
+      repeatX,
+      repeatY,
+      wrapRepeat: true,
+    });
   }
 
   const map = wrapDataTexture(textureSet.albedoData, true);
@@ -325,12 +319,21 @@ export function createThreePbrTexturesFromSet(textureSet, threeNamespace, option
     dispose() {
       if (disposed) return;
       disposed = true;
-      if (typeof map.dispose === 'function') map.dispose();
-      if (typeof ormMap.dispose === 'function') ormMap.dispose();
-      if (typeof normalMap.dispose === 'function') normalMap.dispose();
+      if (adapter.disposeResource) {
+        adapter.disposeResource(map);
+        adapter.disposeResource(ormMap);
+        adapter.disposeResource(normalMap);
+      } else {
+        if (typeof map?.dispose === 'function') map.dispose();
+        if (typeof ormMap?.dispose === 'function') ormMap.dispose();
+        if (typeof normalMap?.dispose === 'function') normalMap.dispose();
+      }
     },
   };
 }
+
+// 跨框架语义别名
+export const createBackendPbrTexturesFromSet = createThreePbrTexturesFromSet;
 
 /**
  * 引用计数程序化纹理缓存器：避免重复烘焙同参数纹理，并在区块卸载时精确释放显存。
@@ -346,13 +349,14 @@ export function createManagedProceduralTextureCache(options = {}) {
     return `${presetId}:${size}:${seed}`;
   }
 
-  function acquire(presetId, { size = defaultSize, seed = defaultSeed, threeNamespace = null } = {}) {
+  function acquire(presetId, { size = defaultSize, seed = defaultSeed, backendAdapter = null, threeNamespace = null } = {}) {
     const key = makeKey(presetId, size, sanitizeSeed(seed));
     let entry = entries.get(key);
+    const resolvedBackend = backendAdapter || threeNamespace;
     if (!entry) {
       const textureSet = generateProceduralPbrTextureSet(presetId, { size, seed });
-      const gpuTextures = threeNamespace
-        ? createThreePbrTexturesFromSet(textureSet, threeNamespace)
+      const gpuTextures = resolvedBackend
+        ? createThreePbrTexturesFromSet(textureSet, resolvedBackend)
         : null;
       entry = {
         key,

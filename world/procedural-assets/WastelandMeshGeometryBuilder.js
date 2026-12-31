@@ -2,7 +2,9 @@
 // 职责：
 //   1. 生成废土道路段、混凝土 Jersey 路障、带立柱/缺口的围墙段、暴露钢筋的破损断柱、模块化观察台架 5 大核心几何体。
 //   2. 纯 Float32Array / Uint16Array 索引网格输出，自带精确法线、平铺 UV 与包围盒，支持静态合批为单次 DrawCall。
-//   3. 零外部依赖，可选无痛转为 Three.js BufferGeometry。
+//   3. 零外部依赖，可通过跨框架后端驱动无痛转为 BufferGeometry。
+
+import { resolveSystemsBackendAdapter } from '../../core/FtBackendAdapterBridge.js';
 
 function sanitizePositive(value, fallback, minValue = 0.05) {
   const num = Number(value);
@@ -410,19 +412,21 @@ export function mergeIndexedGeometries(items, materialPresetId = 'weathered_conc
 }
 
 /**
- * 将纯数组几何体转换为 Three.js BufferGeometry（零硬编码 import three）。
+ * 将纯数组几何体转换为跨框架后端 BufferGeometry（兼容 backendAdapter 与传统 threeNamespace，零硬编码 import three）。
  */
-export function toThreeBufferGeometry(rawGeometry, threeNamespace) {
-  if (!threeNamespace || typeof threeNamespace.BufferGeometry !== 'function') {
-    throw new Error('toThreeBufferGeometry 需要注入包含 BufferGeometry 的 threeNamespace');
+export function toThreeBufferGeometry(rawGeometry, backendAdapterOrThree) {
+  const adapter = resolveSystemsBackendAdapter(backendAdapterOrThree);
+  if (!adapter || !adapter.capabilities?.().hasBufferGeometry) {
+    throw new Error('toThreeBufferGeometry 需要注入支持 createBufferGeometry 的后端驱动或 threeNamespace');
   }
-  const geometry = new threeNamespace.BufferGeometry();
-  geometry.setAttribute('position', new threeNamespace.BufferAttribute(rawGeometry.positions, 3));
-  geometry.setAttribute('normal', new threeNamespace.BufferAttribute(rawGeometry.normals, 3));
-  geometry.setAttribute('uv', new threeNamespace.BufferAttribute(rawGeometry.uvs, 2));
-  geometry.setIndex(new threeNamespace.BufferAttribute(rawGeometry.indices, 1));
-  if (typeof geometry.computeBoundingSphere === 'function') {
-    geometry.computeBoundingSphere();
-  }
-  return geometry;
+  return adapter.createBufferGeometry({
+    positions: rawGeometry.positions,
+    normals: rawGeometry.normals,
+    uvs: rawGeometry.uvs,
+    indices: rawGeometry.indices,
+    computeBoundingSphere: true,
+  });
 }
+
+// 跨框架语义别名
+export const toBackendBufferGeometry = toThreeBufferGeometry;

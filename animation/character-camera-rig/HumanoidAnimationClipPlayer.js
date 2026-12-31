@@ -2,7 +2,9 @@
 // 职责：
 //   1. 原生对接 AssetDev 提取的 SharedAssets/animations/synty-locomotion/（idle / villagerIdle / walk / run / sprint / combatIdle 等）。
 //   2. 自动做骨名规范化重映射（剥离 mixamorig:/Armature| 前缀、兼容 Blender .001 / _1 别名），并强制剥离 Root/Hips 水平 X/Z 根位移（保留自然 Y 颠簸）防止原地动画漂移。
-//   3. 通过 THREE.AnimationMixer 实现 0.18~0.25s 丝滑 crossFadeTo 与按实际移动速度自适应 timeScale。
+//   3. 通过跨框架 AnimationMixer 适配接口实现 0.18~0.25s 丝滑 crossFadeTo 与按实际移动速度自适应 timeScale。
+
+import { resolveSystemsBackendAdapter } from '../../core/FtBackendAdapterBridge.js';
 //   4. 在 --no-commercial 或离线无动画包时无缝降级至 BipedalMechAnimator（v0.0.1.5 非 A 姿势自然摆臂），对外暴露完全一致的 update / dispose 契约。
 
 import { createBipedalMechAnimator } from './BipedalMechAnimator.js';
@@ -384,7 +386,7 @@ export function createHumanoidAnimationClipPlayer(rootObject, options = {}) {
     throw new Error('createHumanoidAnimationClipPlayer 需要传入有效的角色根节点');
   }
 
-  const threeNamespace = options.threeNamespace || null;
+  const backendAdapter = resolveSystemsBackendAdapter(options.backendAdapter || options.threeNamespace);
   const manifest = options.manifest || null;
   const crossFadeSeconds = clampScalar(sanitizeFinite(options.crossFadeSeconds, 0.2), 0.05, 0.6);
   const walkSpeedThreshold = Math.max(0.05, sanitizeFinite(options.walkSpeedThreshold, 0.15));
@@ -430,8 +432,7 @@ export function createHumanoidAnimationClipPlayer(rootObject, options = {}) {
 
   const canUseClipMixer =
     sanitizedClipsByState.size > 0 &&
-    threeNamespace &&
-    typeof threeNamespace.AnimationMixer === 'function';
+    Boolean(backendAdapter && backendAdapter.capabilities?.().hasAnimationMixer);
 
   let mixer = null;
   const actionsByState = new Map();
@@ -445,11 +446,11 @@ export function createHumanoidAnimationClipPlayer(rootObject, options = {}) {
   let combatStance = { stressed: false, guarding: false, downed: false };
   let disposed = false;
 
-  const LOOP_REPEAT_MODE = threeNamespace?.LoopRepeat ?? 2201;
-  const LOOP_ONCE_MODE = threeNamespace?.LoopOnce ?? 2200;
+  const LOOP_REPEAT_MODE = backendAdapter?.constants?.LoopRepeat ?? 2201;
+  const LOOP_ONCE_MODE = backendAdapter?.constants?.LoopOnce ?? 2200;
 
   if (canUseClipMixer) {
-    mixer = new threeNamespace.AnimationMixer(rootObject);
+    mixer = backendAdapter.createAnimationMixer(rootObject);
     for (const [stateKey, clip] of sanitizedClipsByState.entries()) {
       const action = mixer.clipAction(clip);
       if (typeof action.setLoop === 'function') {
@@ -503,7 +504,7 @@ export function createHumanoidAnimationClipPlayer(rootObject, options = {}) {
   function switchClipState(nextState, fadeSeconds = crossFadeSeconds, { isOneShot = false, clampWhenFinished = false } = {}) {
     if (!canUseClipMixer || !actionsByState.has(nextState)) return false;
     const nextAction = actionsByState.get(nextState);
-    // 根治循环卡顿铁律：同名循环动作持续激活时严禁重复 reset()/fadeIn()，保持原生 THREE.LoopRepeat 零顿挫连续播放！
+    // 根治循环卡顿铁律：同名循环动作持续激活时严禁重复 reset()/fadeIn()，保持原生 LoopRepeat 零顿挫连续播放！
     if (!isOneShot && activeAction === nextAction && currentState === nextState) {
       return false;
     }

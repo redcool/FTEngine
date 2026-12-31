@@ -56,7 +56,7 @@ export function resolveSemanticPickTarget(hitObj) {
 }
 
 /** 解析单条 Raycaster 命中结果（InstancedMesh 精准解析 instanceId 独立代理或自定义语义目标）。 */
-export function resolveInstancedOrSemanticPickTarget(hit, { THREE = null } = {}) {
+export function resolveInstancedOrSemanticPickTarget(hit, { backendAdapter = null, THREE = null } = {}) {
   const hitObj = hit?.object || null;
   if (!hitObj) return null;
   if (hitObj.isInstancedMesh && Number.isInteger(hit.instanceId)) {
@@ -65,7 +65,7 @@ export function resolveInstancedOrSemanticPickTarget(hit, { THREE = null } = {})
       const resolved = resolver(hit.instanceId, hit);
       if (resolved && typeof resolved === 'object') return resolved;
     }
-    return createInstancedElementPickProxy(hitObj, hit.instanceId, { THREE });
+    return createInstancedElementPickProxy(hitObj, hit.instanceId, { backendAdapter, THREE });
   }
   return resolveSemanticPickTarget(hitObj);
 }

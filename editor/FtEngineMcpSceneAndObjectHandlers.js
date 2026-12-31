@@ -16,6 +16,7 @@ import {
   focusCameraOnTargetObject,
 } from './WorkspaceUndoCommands.js';
 import { createInstancedElementPickProxy } from './InstancedPickProxyHelper.js';
+import { resolveEditorBackendAdapter } from './FtEditorBackendBridge.js';
 
 const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
@@ -34,7 +35,7 @@ export function readRotDeg(r) {
   return [round3((Number(r.x) || 0) * RAD_TO_DEG), round3((Number(r.y) || 0) * RAD_TO_DEG), round3((Number(r.z) || 0) * RAD_TO_DEG)];
 }
 
-function findSceneObject(scene, { uuid, name, instanceId }, THREE) {
+function findSceneObject(scene, { uuid, name, instanceId }, backendDeps) {
   if (!scene) return null;
   let base = uuid ? findSceneObjectByUuid(scene, uuid) : null;
   if (!base && name) {
@@ -45,7 +46,7 @@ function findSceneObject(scene, { uuid, name, instanceId }, THREE) {
   }
   if (!base) return null;
   if (base.isInstancedMesh && Number.isInteger(instanceId) && instanceId >= 0) {
-    return createInstancedElementPickProxy({ THREE, instancedMesh: base, instanceId });
+    return createInstancedElementPickProxy(base, instanceId, backendDeps);
   }
   return base;
 }
@@ -62,7 +63,9 @@ function applyTransformSnapshot(obj, snap) {
 }
 
 /** 创建场景树、对象检视/可撤销变换/显隐与相机位姿控制处理器集合。 */
-export function createMcpSceneAndObjectHandlers({ THREE, scene, camera, unityWorkspace, physicsWorld, sceneName, triggerRender }) {
+export function createMcpSceneAndObjectHandlers({ backendAdapter = null, THREE = null, scene, camera, unityWorkspace, physicsWorld, sceneName, triggerRender }) {
+  const backendDeps = { backendAdapter, THREE };
+  const backend = resolveEditorBackendAdapter(backendDeps);
   const getCommandStack = () => unityWorkspace?.commandStack || null;
 
   function handleSceneTree(args = {}) {
@@ -111,13 +114,13 @@ export function createMcpSceneAndObjectHandlers({ THREE, scene, camera, unityWor
   }
 
   function handleObjectInspect(args = {}) {
-    const obj = findSceneObject(scene, args, THREE);
+    const obj = findSceneObject(scene, args, backendDeps);
     if (!obj) throw new Error(`OBJECT_NOT_FOUND: ${args.name || args.uuid}`);
     const snap = extractObjectInspectionSnapshot(obj, physicsWorld || null);
     let bounds = null;
-    if (THREE?.Box3 && !obj.isInstancedElementProxy) {
-      const box = new THREE.Box3().setFromObject(obj);
-      if (!box.isEmpty()) bounds = { min: readVec3(box.min), max: readVec3(box.max) };
+    if (backend.hasBackend && !obj.isInstancedElementProxy) {
+      const box = backend.computeObjectWorldBox(obj);
+      if (box && !box.isEmpty?.()) bounds = { min: readVec3(box.min), max: readVec3(box.max) };
     } else if (obj.userData?.ftInstanceWorldAabb) {
       const a = obj.userData.ftInstanceWorldAabb;
       bounds = { min: readVec3(a.min), max: readVec3(a.max) };
@@ -139,7 +142,7 @@ export function createMcpSceneAndObjectHandlers({ THREE, scene, camera, unityWor
   }
 
   function handleObjectTransform(args = {}) {
-    const obj = findSceneObject(scene, args, THREE);
+    const obj = findSceneObject(scene, args, backendDeps);
     if (!obj) throw new Error(`OBJECT_NOT_FOUND: ${args.name || args.uuid}`);
     const before = { position: readVec3(obj.position), rotationDeg: readRotDeg(obj.rotation), scale: readVec3(obj.scale, [1, 1, 1]) };
     const after = {
@@ -174,7 +177,7 @@ export function createMcpSceneAndObjectHandlers({ THREE, scene, camera, unityWor
   }
 
   function handleObjectSetVisibility(args = {}) {
-    const obj = findSceneObject(scene, args, THREE);
+    const obj = findSceneObject(scene, args, backendDeps);
     if (!obj) throw new Error(`OBJECT_NOT_FOUND: ${args.name || args.uuid}`);
     const beforeValue = isOutlinerNodeVisible(obj);
     const afterValue = Boolean(args.visible);
@@ -201,8 +204,8 @@ export function createMcpSceneAndObjectHandlers({ THREE, scene, camera, unityWor
   function handleCameraGet() {
     if (!camera) throw new Error('NO_ACTIVE_CAMERA');
     let dir = [0, 0, -1];
-    if (typeof camera.getWorldDirection === 'function' && THREE?.Vector3) {
-      dir = readVec3(camera.getWorldDirection(new THREE.Vector3()));
+    if (typeof camera.getWorldDirection === 'function' && backend.hasBackend) {
+      dir = readVec3(camera.getWorldDirection(backend.math.createVec3()));
     }
     return {
       position: readVec3(camera.position),
@@ -231,9 +234,9 @@ export function createMcpSceneAndObjectHandlers({ THREE, scene, camera, unityWor
 
   function handleCameraFocusObject(args = {}) {
     if (!camera) throw new Error('NO_ACTIVE_CAMERA');
-    const obj = findSceneObject(scene, args, THREE);
+    const obj = findSceneObject(scene, args, backendDeps);
     if (!obj) throw new Error(`OBJECT_NOT_FOUND: ${args.name || args.uuid}`);
-    if (!focusCameraOnTargetObject(THREE, camera, obj) && obj.position) {
+    if (!focusCameraOnTargetObject(backendAdapter || THREE, camera, obj) && obj.position) {
       camera.lookAt?.(obj.position.x, obj.position.y, obj.position.z);
     }
     camera.updateMatrixWorld?.(true);

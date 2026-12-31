@@ -3,6 +3,8 @@
 // 导致克隆出的 71 骨机甲或 50 骨人形仍指向未挂载的原型骨架（永远卡死在原点、只动外挂武器）。
 // 本模块采用「确定性先序拓扑节点映射 + 独立 Skeleton 重绑 + 强制自检」永久杜绝该问题复发。
 
+import { resolveSystemsBackendAdapter } from '../../core/FtBackendAdapterBridge.js';
+
 /**
  * 按确定性先序遍历收集整棵节点子树（顺序在源树与 clone(true) 产物之间严格一一对应）。
  * @param {object} rootNode - 根节点。
@@ -135,7 +137,7 @@ export function cloneSkinnedHierarchy(sourceRoot, options = {}) {
 
   const cloneMaterials = Boolean(options.cloneMaterials ?? false);
   const strictVerify = options.strictVerify !== false;
-  const threeNamespace = options.threeNamespace || null;
+  const backendAdapter = resolveSystemsBackendAdapter(options.backendAdapter || options.threeNamespace);
 
   const sourceNodes = collectNodesPreOrder(sourceRoot);
   const clonedRoot = sourceRoot.clone(true);
@@ -203,12 +205,14 @@ export function cloneSkinnedHierarchy(sourceRoot, options = {}) {
         typeof inverseMatrix?.clone === 'function' ? inverseMatrix.clone() : inverseMatrix
       );
 
-      const SkeletonConstructor = threeNamespace?.Skeleton || sourceSkeleton.constructor;
-      if (typeof SkeletonConstructor !== 'function') {
-        throw new Error('无法解析 Skeleton 构造函数，请在 options.threeNamespace 中传入 THREE');
+      clonedSkeleton = backendAdapter
+        ? backendAdapter.createSkeleton(clonedBones, clonedInverses, sourceSkeleton.constructor)
+        : typeof sourceSkeleton.constructor === 'function'
+          ? new sourceSkeleton.constructor(clonedBones, clonedInverses)
+          : null;
+      if (!clonedSkeleton) {
+        throw new Error('无法解析 Skeleton 构造函数，请在 options.backendAdapter 或 options.threeNamespace 中传入有效驱动');
       }
-
-      clonedSkeleton = new SkeletonConstructor(clonedBones, clonedInverses);
       sourceSkeletonToClonedMap.set(sourceSkeleton, clonedSkeleton);
     }
 
@@ -243,19 +247,19 @@ export function cloneSkinnedHierarchy(sourceRoot, options = {}) {
 const doubleSidedMaterialCache = new WeakMap();
 
 /**
- * 为角色/模型子树统一替换共享图集材质时，自动检测并保留原网格的 doubleSided / THREE.DoubleSide 特性：
+ * 为角色/模型子树统一替换共享图集材质时，自动检测并保留原网格的 doubleSided / 双面渲染特性：
  *   - 原材质为 DoubleSide 的网格改用缓存派生双面材质（同一 baseMaterial 全局最多仅派生 1 份，零显存暴涨），
  *     彻底根治 Synty 衣服/衣领/披风薄片背面镂空破面；
  *   - 原材质为 FrontSide 的网格保持原单面共享材质不变，不额外增加光栅化开销。
  * @param {object} rootNode - 目标模型根节点。
  * @param {object} baseMaterial - 基础共享材质（需支持 clone() 或浅拷贝）。
- * @param {object} [threeNamespace] - 可选 Three.js 命名空间（用于读取 THREE.DoubleSide，默认 2）。
+ * @param {object} [backendAdapterOrThree] - 可选跨框架后端驱动或兼容命名空间（用于读取 DoubleSide 常量，默认 2）。
  * @returns {{ totalMeshCount: number, doubleSidedMeshCount: number, frontSidedMeshCount: number, doubleSidedMaterial: object | null }} 统计结果。
  */
 export function applySharedMaterialPreservingDoubleSide(
   rootNode,
   baseMaterial,
-  threeNamespace = null
+  backendAdapterOrThree = null
 ) {
   if (!rootNode || !baseMaterial) {
     return {
@@ -266,9 +270,10 @@ export function applySharedMaterialPreservingDoubleSide(
     };
   }
 
+  const backendAdapter = resolveSystemsBackendAdapter(backendAdapterOrThree);
   const doubleSideValue =
-    threeNamespace && typeof threeNamespace.DoubleSide === 'number'
-      ? threeNamespace.DoubleSide
+    backendAdapter && typeof backendAdapter.constants?.DoubleSide === 'number'
+      ? backendAdapter.constants.DoubleSide
       : 2;
 
   function getOrCreateDoubleSidedMaterial() {

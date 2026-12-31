@@ -1,6 +1,6 @@
 {
   "name": "ft-engine",
-  "version": "0.23.0.0",
+  "version": "0.24.0.0",
   "description": "宽基组件化 Three.js 轻 3A 引擎构件库（纯净 13+1 Domain 架构，WebGL2 保底 + WebGPU 增强双轨，运行期与开发期严格物理隔离）",
   "type": "module",
   "main": "./index.js",
@@ -15,6 +15,7 @@
     "audit:shaders": "node ./tools/audit-shaders.mjs",
     "audit:demos": "node ./tools/audit-demos.mjs",
     "audit:textures": "node ./tools/audit-textures.mjs",
+    "audit:three": "node ./tools/audit-three-usage.mjs",
     "docs:build": "node ./tools/build-help-docs.mjs",
     "docs:check": "node ./tools/build-help-docs.mjs --check"
   },
@@ -36,7 +37,10 @@
     "./foundation/scene-graph/gizmo-settings": "./foundation/scene-graph/FtGizmoSettingsSpec.js",
     "./foundation/water": "./foundation/water/index.js",
     "./foundation/*": "./foundation/*",
+    "./backend-adapter": "./backend-adapter/index.js",
+    "./backend-adapter/*": "./backend-adapter/*",
     "./core": "./core/index.js",
+    "./core/backend-bridge": "./core/FtBackendAdapterBridge.js",
     "./core/worker-jobs": "./core/worker-jobs/index.js",
     "./async-loader": "./async-loader/index.js",
     "./profiler": "./profiler/index.js",

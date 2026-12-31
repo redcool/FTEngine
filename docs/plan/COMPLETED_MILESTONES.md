@@ -1,6 +1,6 @@
-# `FTEngine` 已完成重大里程碑归档（`v0.1.0.0 → v0.20.1.0`）
+# `FTEngine` 已完成重大里程碑归档（`v0.1.0.0 → v0.23.0.0`）
 
-> **归档范围**：截至 **`FTEngine v0.20.1.0`**（`ef42681`，2026-12-31 · 累计 29+ 连续零返工版本）已正式验收封版的全部核心能力。  
+> **归档范围**：截至 **`FTEngine v0.23.0.0`**（`a4af08d`，2026-12-31 · 累计 32+ 连续零返工版本）已正式验收封版的全部核心能力。  
 > **说明**：本文件按 **6 大引擎支柱** 提炼已落地的核心成果与实机验证基线，并浓缩留存原一次性临时验收/诊断表（`v0.8.1`、`v0.9.6`、`v1.0.0`、`决策#137` 等）的关键指标，避免文档库堆砌流水账。  
 > **关联文档**：[计划中枢导航](./README.md) ｜ [14 域全景路线图](./ROADMAP.md) ｜ [当前与下阶段计划](./NEXT_PLANS.md)
 
@@ -34,6 +34,8 @@
 - **基础阴影方案全面封顶（`v0.20.1.0` · 决策 #171 · `ef42681`）**：
   - **WebGPU 阴影封顶**：落地 `FtShadowTierPolicy`（`4K / 2K` 可配置且 `2K` 硬件自动自适应分档）、`FtShadowStaticDynamicCache`（Scissored 真动静分离双缓存深度拆分，静止区域零重复绘制、动态物体增量叠加）与 4 平行光全阴影 + 主太阳指定（`v0920` 接入动静分离与 4K/2K 档位联动，稳态 `0 BindGroup/帧`）；
   - **WebGL2 阴影定型**：在 `EventDrivenCsmShadowSystem`、`ThreeCsmShadowMounter` 与 `ThreeAdditionalLightShadowAtlas` 固化 **1 平行光 CSM（支持实时退化 1 级联保低端满帧）+ 8 局部阴影切片上限（4 点光或 8 聚光）**。
+- **UE5 风格 `16K²` 虚拟阴影图 VSM 旗舰落地（`v0.21.0.0` · 决策 #172 · `f9bf6f1`）**：
+  - 实现 `16K × 16K` 虚拟页表 + 屏幕深度反馈按需标页 + `4K/2K` 自适应稀疏物理页池 LRU 复用 + 动静页级缓存（静止区高命中率复用），并支持运行期 **`Adaptive Shadow Atlas ↔ UE5 VSM`** 零重启热切换与 `v0920` 实机遥测监控。
 - **漫射 GI 与 `FTWater 2.1`（`v0.10.x / v0.16.0.0`）**：
   - 固化高/中/低 3 档漫射 GI（低档 SH16 / 中档 SH16+ColorMipmap / 高档 +1-Bounce/DDGI）与双份 PMREM 反射探针 → 详见 [GI/SH16/IBL 设计案](../rendering/PBR全局SH16与SH9球谐环境探针及双份PMREM反射探针真上屏设计案.md)；
   - `FTWater 2.1`：单 Mesh 共享顶点 Cube + 多级联 Crest FFT + 持久白沫 + FlowMap 双相流场 + KTX2 压缩分级，首帧异步秒开（`157ms` 0 同步阻断）→ 详见 [水体植被与后效设计案](../rendering/水体植被短毛Box家族与后效反射增强设计案.md)。
@@ -48,6 +50,8 @@
   - 6 大可组合加载策略（相机周围 / 视锥 / 速度+VM 簇预测 / 按需 / FIFO / `IndexedDB` 持久缓存）、Web Worker 零拷贝 Transferable、`AbortController` 转向即刻取消、HTTP `Range 206`、`1.5ms/帧` 上传预算闸门与 `FtLoadingFlowChannel` 5 阶段遥测。
 - **统一时间系统、空间索引与 `WorkerJobSystem`（`v0.5.x ~ v0.6.x`）**：
   - `FtTime` 多源暂停栈、`UnifiedSceneSpatialIndex`（Flat BVH + 4/16/64m 空间哈希 + Portal）、16B 对齐 Ping-Pong `WorkerJobSystem` 与 `±100m` 大世界原点漂移零误差体系 → 详见 [大世界管理总纲](../core/大世界场景管理与渲染寻路架构总纲.md)。
+- **开放大世界 `World Partition` 流式装卸与零 GC 对象池（`v0.23.0.0` · 决策 #174 · `a4af08d`）**：
+  - 落地 64 区块空间分区自动流式装卸器（直连 `async-loader` + `IndexedDB` 持久缓存 + `±100m` 原点漂移协同）与 `FtZeroGcObjectPool` 通用高频对象池，消除大世界切区卡顿与瞬时 GC 抖动。
 
 ---
 
@@ -61,9 +65,15 @@
   - `v0.20.1.0`（决策 #171）：新增商业级 `FtKinematicCharacterController`（斜坡限角攀爬、台阶迈步、移动平台随行、蹲伏胶囊防顶头）与 `FtPhysicsJobStepper`（`WorkerJobSystem` 异步物理批步进）→ 详见 [PhaseH 物理与交互案](../physics/大世界物理与交互体系PhaseH_统一粒子XPBD物理底盘与弹簧臂Dither及Gizmo技术设计案.md)。
 - **跨端多手柄与动作输入缓冲（`v0.20.1.0` · 决策 #171）**：
   - 落地 `FtGamepadAndHapticsAdapter`（4 手柄 / SteamDeck 自动识别、摇杆死区响应曲线与双马达震动反馈）与 `FtInputBufferAndRebindStore`（防吞键动作输入缓冲队列 + 运行时改键持久化）→ 详见 [统一输入映射设计案](../input/统一输入映射上下文与触发器系统设计案.md)。
-- **角色动画手感与空间音频 3A（`v0.5.x / v0.15.0.0`）**：
+- **角色动画手感、商业混合树与空间音频 3A（`v0.5.x / v0.15.0.0 / v0.21.0.0`）**：
   - FTAT v2 71 骨 GPU 蒙皮、魂系 4 层混合、UE5 运动手感核（距离匹配/Lean/Turn-In-Place/Foot IK）→ 详见 [UE5 手感设计案](../animation/UE5标杆第三人称相机与角色运动动画手感磨合技术设计案.md)；
+  - `v0.21.0.0`（决策 #172 · `f9bf6f1`）：新增商业级 **1D / 2D `BlendTree`**、上下半身分层 `BoneMask` 蒙版、精准 `AnimNotify` 事件帧与 `RootMotion` 根位移提取；
   - 3A 音频套件：`FtAudioOcclusionSolver` + `FtReverbZoneManager` + `FtAudioMixerSnapshots` + `FtSoundCueLibrary` + `FtAudioSourceSoaPool`（`v0.15.0.0`）。
+- **千人 AI 群集、听觉感知与 CSP 多人联机（`v0.22.0.0` · 决策 #173 · `078af57`）**：
+  - `1,000+` 智能体 ORCA 局部避障与 2.5D 流场接入 `WorkerJobSystem` 多线程批调度（主线程 `< 1.5ms`），并打通 `FtAudioOcclusionSolver` 声学遮挡曲线驱动 AI 听觉感知；
+  - 落地 WebSocket / WebRTC DataChannel / Loopback 统一双模传输、客户端输入预测与权威回滚纠偏（CSP）及房间大厅断线重连协议。
+- **游戏内运行时轻量 UI 套件（`v0.23.0.0` · 决策 #174 · `a4af08d`）**：
+  - 落地 `FtGamepadSpatialFocusNavigator`（手柄 2D 空间方向最近邻焦点导航）、`FtWorldSpaceHudCanvasBatcher`（单 Canvas 批绘 `500` 血条 + `256` 暴击飘字零 DOM 抖动）与 `FtRuntimeGameHudWidgets`（安全区小地图、网格背包与任务追踪数据组件，0 依赖 `editor/`、0 `.innerHTML`）。
 
 ---
 
@@ -75,7 +85,8 @@
 - **UE5 面板大一统、级联菜单与 Unity/UE 层次树/检视器/Gizmos（`v0.18.0.0 ~ v0.20.0.0` · 决策 #163/#165/#167/#169/#170）**：
   - 固定 6 大 FT 主菜单（`z: 21000~21200`）+ `场景 → 新建物体 ▸` 6 原语原生级联子菜单 + Unity 风格 `FtQuickStatisticsPanel` 浮窗；
   - 唯一面板外壳 `FtPanelFrame`（32px 窗头左 14px SVG 右唯一固定 `[▾][↺][×]`）+ `FtUiControls`（UE 无截断自由输入 + 金亮 `↺`），全站清零旧深蓝孤岛色（`LEGACY_BLUE_HITS === 0`）；
-  - `v0.20.0.0`：落地 Unity/UE 多级父子纯灰度层次大纲（0 行尾状态文字）、纯净 `GameObject + Components` 检视器（0 快捷选择下拉 + `+ Add Component`）、视角球右上角一键收缩（`28×28` 胶囊持久化）与 `Gizmos` 设置面板（`Shift+G` + 8 类别显隐覆色 + 渲染器实时消费）→ 详见 [面板一致性总案](../design/DESIGN-TA-PANEL-UNIFICATION-001.md)、[大纲/检视器/Gizmos 案](../design/DESIGN-TA-HIERARCHY-INSPECTOR-GIZMOS-001.md)。
+  - `v0.20.0.0`：落地 Unity/UE 多级父子纯灰度层次大纲（0 行尾状态文字）、纯净 `GameObject + Components` 检视器（0 快捷选择下拉 + `+ Add Component`）、视角球右上角一键收缩（`28×28` 胶囊持久化）与 `Gizmos` 设置面板（`Shift+G` + 8 类别显隐覆色 + 渲染器实时消费）→ 详见 [面板一致性总案](../design/DESIGN-TA-PANEL-UNIFICATION-001.md)、[大纲/检视器/Gizmos 案](../design/DESIGN-TA-HIERARCHY-INSPECTOR-GIZMOS-001.md)；
+  - `v0.22.0.0`（决策 #173 · `078af57`）：新增统一 `FtPanelFrame` 风格 `FtAiAndAnimDebugPanel`（消费 `ft.ai.debug-snapshot/v1` + BlendTree/Notify 监视）与 `FtNetworkInspectorPanel`（消费 `ft.net.debug-snapshot/v1` RTT/丢包/回滚与延迟仿真），并接入 `FT → 工具` 菜单。
 - **全景展示台 38→15 精炼与极简满屏化（`v0.13.1.0 ~ v0.18.2.0` · 决策 #154/#156/#165）**：
   - `dev-server` `/__ft_health` 健康自检 + 根目录 `.bat` 8→4 收编；5 大引擎域 15 王牌旗舰台 + 垂直切片剥离 + 22 历史归档零失联；去顶部 40px 黑带 100% 满屏呈现 → 详见 [展示台精炼规划案](../design/DESIGN-TA-SHOWCASE-CURATION-001.md)。
 
@@ -84,8 +95,10 @@
 ## 六、工程工具链、发包剥离、远端调试与 QA 门禁
 
 - **多平台发包与局域网远端真机 Debugger（`v0.12.0.0`）**：落地 `build-deploy/`（Web / Desktop / Android / iOS / 小游戏配置与 `--release 0 B` 剥离编辑态/文档）与 `remote-debugger/`（PC↔真机双向属性/Shader 热更同步）→ 详见 [发包与远端调试总案](../design/DESIGN-ENG-BUILD-DEPLOY-DEBUGGER-001.md)。
-- **引擎计划中枢与规范文档体系（`v0.20.1.0` · 决策 #171）**：
-  - 建立 `docs/plan/{README,ROADMAP,NEXT_PLANS,COMPLETED_MILESTONES}.md` 人机共享计划中枢与 `docs/docs-manifest.json`（48/48 文档 1:1 登记、0 孤儿、0 死链、0 盘符），全库历史 13 处断链清零，`--release 0 B` 物理剥离 `docs/`。
-- **Shader 热编、帧调试器、MCP 与 8 大自动化门禁（`v0.10.x ~ v0.20.1.0`）**：
+- **引擎计划中枢、离线帮助文档站点与全仓文档守门（`v0.20.1.0 ~ v0.21.0.0` · 决策 #171/#172）**：
+  - 建立 `docs/plan/{README,ROADMAP,NEXT_PLANS,COMPLETED_MILESTONES}.md` 人机共享计划中枢与 `docs/docs-manifest.json`（全量文档 1:1 登记、0 孤儿、0 死链、0 盘符），全库历史 13 处断链清零，`--release 0 B` 物理剥离 `docs/`；
+  - `v0.21.0.0`（`f9bf6f1`）：落地零外部依赖离线帮助文档站点生成器 `tools/build-help-docs.mjs`（宋韵敦煌三主题、`Ctrl+K` 全文搜索、右侧 TOC、相对链接重写与 `--check` 死链守门）。
+- **Chrome Trace 火焰图、5 平台发包预算体检与 8 大自动化门禁（`v0.10.x ~ v0.23.0.0`）**：
   - 毫秒级 `FtLiveShaderRegistry` + `FtFrameDebuggerPanel` + 15 工具 stdio MCP Server；
+  - `v0.23.0.0`（`a4af08d`）：新增 Chrome Trace / Perfetto JSON 火焰图导出器（融合 CPU 与 WebGPU Timestamp Query）与 Web / Desktop / Android / iOS / 小游戏 5 平台发包体量与显存预算自动化体检器；
   - 固化分层 `npm run test:unit` / `test:e2e` / `test:foundation`、`audit:shaders`（GLSL + WGSL 真编译）、`audit:demos`（90/90 页 HTTP 200）、`audit:textures`、跨仓 `SourceCopyGuard` 与永久 **QA 双支 MP4 录屏终验铁律**。

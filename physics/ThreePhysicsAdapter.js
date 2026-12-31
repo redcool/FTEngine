@@ -7,6 +7,7 @@
 //      + TriggerVolume + Joint + SleepingBody，统一走 ±100m 零误差漂移与 dispose() 归零。
 
 import { COLLISION_LAYERS } from '@ft/common/physics-core/PhysicsCoreContracts.js';
+import { resolveSystemsBackendAdapter } from '../core/FtBackendAdapterBridge.js';
 import { createPhysicsWorld } from './PhysicsWorld.js';
 import { createCameraSpringArm } from './CameraSpringArm.js';
 import { createCameraOcclusionDitherController } from './CameraOcclusionDitherController.js';
@@ -25,6 +26,7 @@ export const PHYSICS_ADAPTER_TEXTURE_UNITS = Object.freeze({
  * 创建开箱即用的 Three.js 物理适配层（5 行代码接入弹簧臂 0 穿面、屏门 Dither、力场、触发器、关节、休眠与 13 骨布娃娃）。
  */
 export function createThreePhysicsAdapter({
+  backendAdapter = null,
   spatialIndex = null,
   physicsWorld = null,
   springArmOptions = {},
@@ -34,6 +36,7 @@ export function createThreePhysicsAdapter({
   enableJoints = true,
   enableSleepers = true,
 } = {}) {
+  const resolvedBackend = resolveSystemsBackendAdapter(backendAdapter);
   const world = physicsWorld || createPhysicsWorld({ spatialIndex });
   const springArm = createCameraSpringArm({ physicsWorld: world, ...springArmOptions });
   const ditherController = createCameraOcclusionDitherController({ physicsWorld: world, ...ditherOptions });
@@ -121,7 +124,9 @@ export function createThreePhysicsAdapter({
       });
 
       const resolvedCam = lastSpringArmState?.cameraPosition || dc;
-      if (camera?.position) {
+      if (resolvedBackend && typeof resolvedBackend.syncNodePosition === 'function' && camera) {
+        resolvedBackend.syncNodePosition(camera, resolvedCam);
+      } else if (camera?.position) {
         camera.position.x = resolvedCam.x;
         camera.position.y = resolvedCam.y;
         camera.position.z = resolvedCam.z;
@@ -164,6 +169,7 @@ export function createThreePhysicsAdapter({
   function getDiagnostics() {
     return {
       adapterName: 'ThreePhysicsAdapter',
+      backendName: resolvedBackend?.backendName || 'duck-typed-runtime',
       textureUnitsUsed: PHYSICS_ADAPTER_TEXTURE_UNITS.TOTAL,
       world: world.getStats(),
       ragdolls: ragdollController ? ragdollController.getDiagnostics() : null,
@@ -208,3 +214,6 @@ export function createThreePhysicsAdapter({
     dispose,
   };
 }
+
+// 跨框架语义别名：供新业务代码通过框架无关名称接入物理运行期适配器
+export const createPhysicsBackendAdapter = createThreePhysicsAdapter;

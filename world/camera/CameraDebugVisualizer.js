@@ -1,8 +1,10 @@
 // CameraDebugVisualizer.js — 标准化摄影机实时调试可视化钩子（FTEngine v0.5.1.0 · Phase M2 · <= 240L）。
 // 职责：
 //   1. 原生承接 FT Statistics UE 风格调试指令契约：cam.DebugSphere 0|1、cam.LockOnDebug 0|1、cam.DitherDebug 0|1；
-//   2. 零硬耦合渲染：无 Three.js 环境返回纯只读调试快照（Node 单测可用）；传入 THREE + scene 即可实时绘制物理外球体、4.1 安全点 P_safe、3 号理想支点与 1-2 锁怪连线；
+//   2. 零硬耦合渲染：无后端环境返回纯只读调试快照（Node 单测可用）；传入 backendAdapter（或兼容 THREE）+ scene 即可实时绘制物理外球体、4.1 安全点 P_safe、3 号理想支点与 1-2 锁怪连线；
 //   3. 4 轮创建/销毁严格 dispose 全部几何体与材质（显存 +0/+0）。
+
+import { resolveSystemsBackendAdapter } from '../../core/FtBackendAdapterBridge.js';
 
 export const CAMERA_DEBUG_COMMANDS = Object.freeze({
   DEBUG_SPHERE: 'cam.DebugSphere',
@@ -10,7 +12,8 @@ export const CAMERA_DEBUG_COMMANDS = Object.freeze({
   DITHER_DEBUG: 'cam.DitherDebug',
 });
 
-export function createCameraDebugVisualizer({ THREE = null, scene = null } = {}) {
+export function createCameraDebugVisualizer({ backendAdapter = null, THREE = null, scene = null } = {}) {
+  const adapter = resolveSystemsBackendAdapter(backendAdapter || THREE);
   const flags = {
     debugSphere: false,
     lockOnDebug: false,
@@ -41,36 +44,34 @@ export function createCameraDebugVisualizer({ THREE = null, scene = null } = {})
     ditherHighlightedIds: [],
   };
 
-  function ensureThreeObjects() {
-    if (rootGroup || !THREE || !scene || disposed) return;
-    rootGroup = new THREE.Group();
-    rootGroup.name = 'FTCameraDebugVisualizer';
+  function ensureBackendObjects() {
+    if (rootGroup || !adapter || !scene || disposed) return;
+    rootGroup = adapter.createGroup('FTCameraDebugVisualizer');
+    if (!rootGroup) return;
 
-    const sphereGeo = new THREE.SphereGeometry(1, 16, 12);
-    const sphereMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true, transparent: true, opacity: 0.16, depthWrite: false });
-    sphereMesh = new THREE.Mesh(sphereGeo, sphereMat);
+    const sphereGeo = adapter.createSphereGeometry(1, 16, 12);
+    const sphereMat = adapter.createBasicMaterial({ color: 0x38bdf8, wireframe: true, transparent: true, opacity: 0.16, depthWrite: false });
+    sphereMesh = adapter.createMesh(sphereGeo, sphereMat);
     rootGroup.add(sphereMesh);
 
-    const safeGeo = new THREE.SphereGeometry(0.11, 10, 8);
-    const safeMat = new THREE.MeshBasicMaterial({ color: 0x34d399 });
-    safePointMesh = new THREE.Mesh(safeGeo, safeMat);
+    const safeGeo = adapter.createSphereGeometry(0.11, 10, 8);
+    const safeMat = adapter.createBasicMaterial({ color: 0x34d399 });
+    safePointMesh = adapter.createMesh(safeGeo, safeMat);
     rootGroup.add(safePointMesh);
 
-    const idealGeo = new THREE.SphereGeometry(0.11, 10, 8);
-    const idealMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, wireframe: true, transparent: true, opacity: 0.25, depthWrite: false });
-    idealPointMesh = new THREE.Mesh(idealGeo, idealMat);
+    const idealGeo = adapter.createSphereGeometry(0.11, 10, 8);
+    const idealMat = adapter.createBasicMaterial({ color: 0xf59e0b, wireframe: true, transparent: true, opacity: 0.25, depthWrite: false });
+    idealPointMesh = adapter.createMesh(idealGeo, idealMat);
     rootGroup.add(idealPointMesh);
 
-    const armGeo = new THREE.BufferGeometry();
-    armGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
-    const armMat = new THREE.LineBasicMaterial({ color: 0x38bdf8 });
-    armLine = new THREE.Line(armGeo, armMat);
+    const armGeo = adapter.createBufferGeometry({ positions: new Float32Array(6), computeBoundingSphere: false });
+    const armMat = adapter.createLineBasicMaterial({ color: 0x38bdf8 });
+    armLine = adapter.createLine(armGeo, armMat);
     rootGroup.add(armLine);
 
-    const lockGeo = new THREE.BufferGeometry();
-    lockGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
-    const lockMat = new THREE.LineBasicMaterial({ color: 0xf43f5e });
-    lockLine = new THREE.Line(lockGeo, lockMat);
+    const lockGeo = adapter.createBufferGeometry({ positions: new Float32Array(6), computeBoundingSphere: false });
+    const lockMat = adapter.createLineBasicMaterial({ color: 0xf43f5e });
+    lockLine = adapter.createLine(lockGeo, lockMat);
     rootGroup.add(lockLine);
 
     ownedGeos = [sphereGeo, safeGeo, idealGeo, armGeo, lockGeo];
@@ -110,7 +111,7 @@ export function createCameraDebugVisualizer({ THREE = null, scene = null } = {})
   function syncFromRigState(rigDebugState, ditherHighlightMaterialsById = null) {
     if (disposed || !rigDebugState) return lastSnapshot;
     const anyOn = flags.debugSphere || flags.lockOnDebug || flags.ditherDebug;
-    if (anyOn && THREE && scene) ensureThreeObjects();
+    if (anyOn && adapter && scene) ensureBackendObjects();
 
     const cam = rigDebugState.cameraPosition;
     const piv = rigDebugState.pivotPosition;
@@ -181,8 +182,8 @@ export function createCameraDebugVisualizer({ THREE = null, scene = null } = {})
     if (rootGroup && scene && typeof scene.remove === 'function') {
       scene.remove(rootGroup);
     }
-    for (let i = 0; i < ownedGeos.length; i += 1) ownedGeos[i].dispose();
-    for (let i = 0; i < ownedMats.length; i += 1) ownedMats[i].dispose();
+    for (let i = 0; i < ownedGeos.length; i += 1) adapter?.disposeResource ? adapter.disposeResource(ownedGeos[i]) : ownedGeos[i]?.dispose?.();
+    for (let i = 0; i < ownedMats.length; i += 1) adapter?.disposeResource ? adapter.disposeResource(ownedMats[i]) : ownedMats[i]?.dispose?.();
     ownedGeos = [];
     ownedMats = [];
     rootGroup = null;

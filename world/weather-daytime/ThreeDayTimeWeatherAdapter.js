@@ -2,6 +2,7 @@
 // 一键桥接 DayTimeSystem + WeatherSystem + EventDrivenCsmShadowSystem（太阳静止 0 DrawCall 守卫）
 // + Three.js DirectionalLight/HemisphereLight + FT_PBR 湿润/积雪/全局风绑定；零 DOM、零开发期编辑器依赖。
 
+import { resolveSystemsBackendAdapter } from '../../core/FtBackendAdapterBridge.js';
 import { createDayTimeSystem } from './DayTimeSystem.js';
 import { createWeatherSystem } from './WeatherSystem.js';
 import { createEventDrivenCsmShadowSystem } from '../../rendering/shadows/EventDrivenCsmShadowSystem.js';
@@ -15,6 +16,7 @@ export const DAYTIME_WEATHER_TEXTURE_UNITS = Object.freeze({
  * 创建昼夜天气与事件驱动 CSM 阴影的 Three.js 运行期适配器。
  */
 export function createThreeDayTimeWeatherAdapter({
+  backendAdapter = null,
   THREE = null,
   scene = null,
   dayTimeOptions = {},
@@ -24,6 +26,7 @@ export function createThreeDayTimeWeatherAdapter({
   sphereFog = null,
   forceFieldSystem = null,
 } = {}) {
+  const adapter = resolveSystemsBackendAdapter(backendAdapter || THREE);
   const dayTimeSystem = createDayTimeSystem({
     skyAndClouds,
     sphereFog,
@@ -42,19 +45,23 @@ export function createThreeDayTimeWeatherAdapter({
   let lastWeatherSnapshot = null;
   let lastCsmResult = null;
 
-  if (THREE && typeof THREE.DirectionalLight === 'function') {
-    sunLight = new THREE.DirectionalLight(0xfff1dc, 2.2);
-    sunLight.name = 'FtWorldSunLight';
-    sunLight.castShadow = true;
-    if (scene && typeof scene.add === 'function') {
-      scene.add(sunLight);
-      if (sunLight.target) scene.add(sunLight.target);
+  if (adapter && typeof adapter.createDirectionalLight === 'function') {
+    sunLight = adapter.createDirectionalLight(0xfff1dc, 2.2);
+    if (sunLight) {
+      sunLight.name = 'FtWorldSunLight';
+      sunLight.castShadow = true;
+      if (scene && typeof scene.add === 'function') {
+        scene.add(sunLight);
+        if (sunLight.target) scene.add(sunLight.target);
+      }
     }
   }
-  if (THREE && typeof THREE.HemisphereLight === 'function') {
-    hemiLight = new THREE.HemisphereLight(0x88b4e8, 0x3b352e, 0.65);
-    hemiLight.name = 'FtWorldHemiLight';
-    if (scene && typeof scene.add === 'function') scene.add(hemiLight);
+  if (adapter && typeof adapter.createHemisphereLight === 'function') {
+    hemiLight = adapter.createHemisphereLight(0x88b4e8, 0x3b352e, 0.65);
+    if (hemiLight) {
+      hemiLight.name = 'FtWorldHemiLight';
+      if (scene && typeof scene.add === 'function') scene.add(hemiLight);
+    }
   }
 
   function setTimeOfDay(hour24) {
@@ -188,6 +195,7 @@ export function createThreeDayTimeWeatherAdapter({
   function getDiagnostics() {
     return {
       adapterName: 'ThreeDayTimeWeatherAdapter',
+      backendName: adapter?.backendName || 'headless-no-light',
       textureUnitsUsed: DAYTIME_WEATHER_TEXTURE_UNITS.TOTAL,
       dayTime: typeof dayTimeSystem.getDiagnostics === 'function' ? dayTimeSystem.getDiagnostics() : null,
       weather: typeof weatherSystem.getDiagnostics === 'function' ? weatherSystem.getDiagnostics() : null,
@@ -203,6 +211,8 @@ export function createThreeDayTimeWeatherAdapter({
       if (sunLight.target) scene.remove(sunLight.target);
     }
     if (hemiLight && scene && typeof scene.remove === 'function') scene.remove(hemiLight);
+    if (sunLight) adapter?.disposeResource?.(sunLight);
+    if (hemiLight) adapter?.disposeResource?.(hemiLight);
     if (typeof csmShadowSystem.dispose === 'function') csmShadowSystem.dispose();
     sunLight = null;
     hemiLight = null;
@@ -225,3 +235,4 @@ export function createThreeDayTimeWeatherAdapter({
     dispose,
   };
 }
+export const createDayTimeWeatherBackendAdapter = createThreeDayTimeWeatherAdapter;

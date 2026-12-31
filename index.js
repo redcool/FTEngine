@@ -2,6 +2,7 @@
 
 // ─── 纯净 12 大运行期标准域 + L0 运行期基础库（13+1 Domain 架构；第 13 域 editor/ 与 Plugins/ 严禁静态导入） ───
 export * as foundation from './foundation/index.js';
+export * as backendAdapter from './backend-adapter/index.js';
 export * as core from './core/index.js';
 export * as asyncLoader from './async-loader/index.js';
 export * as profiler from './profiler/index.js';
@@ -377,3 +378,41 @@ export {
   FT_FLAME_GPU_THREADS,
   createFtCpuGpuFlameGraphExporter,
 } from './profiler/index.js';
+export {
+  FT_WEB3D_CONTRACT_VERSION,
+  FT_COLOR_SPACES,
+  FT_TONE_MAPPINGS,
+  FT_SHADOW_MAP_TYPES,
+  FT_TEXTURE_FILTERS,
+  FT_TEXTURE_WRAPS,
+  FT_TEXTURE_FORMATS,
+  FT_TEXTURE_TYPES,
+  FT_MATERIAL_SIDES,
+  FT_DRIVER_REQUIRED_METHODS,
+  FT_MATH_REQUIRED_METHODS,
+  normalizeColorSpace,
+  normalizeToneMapping,
+  normalizeShadowMapType,
+  validateWeb3dBackendDriver,
+  assertValidWeb3dBackendDriver,
+  isThreeNamespaceLike,
+  createBackendRegistry,
+  registerBackendDriver,
+  unregisterBackendDriver,
+  listRegisteredBackendDrivers,
+  resolveBackendDriver,
+  setActiveBackendDriver,
+  getActiveBackendDriver,
+  createBackendAdapter,
+  resetBackendRegistry,
+  createFtMockWeb3dDriver,
+  createFtThreeBackendDriver,
+  parseThreeRevision,
+  createThreeCompatDiagnostics,
+} from './backend-adapter/index.js';
+export {
+  FT_SYSTEMS_BACKEND_CONTRACT_VERSION,
+  isSystemsBackendDriver,
+  wrapLegacyThreeNamespaceAsDriver,
+  resolveSystemsBackendAdapter,
+} from './core/FtBackendAdapterBridge.js';

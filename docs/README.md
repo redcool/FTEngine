@@ -1,7 +1,7 @@
-# `FTEngine` 官方帮助文档总入口（`v0.20.1.0+` · 随码伴随单一真源）
+# `FTEngine` 官方帮助文档总入口（`v0.23.0.0+` · 随码伴随单一真源）
 
-> **当前引擎版本**：`FTEngine v0.20.1.0+`（13+1 纯净 Domain 架构，WebGPU 增强 + WebGL2 保底双轨）  
-> **机器可读清单**：[docs-manifest.json](./docs-manifest.json)（供零依赖离线帮助文档生成器与健康守门单测直接消费，全量 `48` 份文档零孤儿、零死链、零本机盘符）  
+> **当前引擎版本**：`FTEngine v0.23.0.0+`（13+1 纯净 Domain + L1 跨 Web 3D 框架抽象层，WebGPU 增强 + WebGL2 保底双轨）  
+> **机器可读清单**：[docs-manifest.json](./docs-manifest.json)（供零依赖离线帮助文档生成器与健康守门单测直接消费，全量 `49` 份文档零孤儿、零死链、零本机盘符）  
 > **离线帮助文档一键生成**：
 > - 严苛死链/孤儿/盘符守门：`node tools/build-help-docs.mjs --check`
 > - 生成宋韵敦煌三主题离线帮助站点：`node tools/build-help-docs.mjs`（默认输出至 gitignored `tmp/help-docs/`，支持 `file://` 直接双击 `index.html` 离线浏览、3 主题切换、`Ctrl+K` 全文搜索与右侧 TOC 联动）
@@ -16,8 +16,8 @@
 | :--- | :---: | :--- |
 | [plan/README.md](./plan/README.md) | `active` | 引擎计划中枢总导航与版本同步维护约定 |
 | [plan/ROADMAP.md](./plan/ROADMAP.md) | `active` | 14 大引擎域成熟度全景表与中长期战略节奏 |
-| [plan/NEXT_PLANS.md](./plan/NEXT_PLANS.md) | `active` | 决策 #171 ~ #174 当前在建与下一阶段细节计划及远期演进池 |
-| [plan/COMPLETED_MILESTONES.md](./plan/COMPLETED_MILESTONES.md) | `active` | `v0.1.0.0 → v0.20.0.0` 按 6 大引擎支柱分类归档的已完成里程碑 |
+| [plan/NEXT_PLANS.md](./plan/NEXT_PLANS.md) | `active` | 决策 #171 ~ #175 封版归档与跨 3D 框架抽象层当前在建及远期演进池 |
+| [plan/COMPLETED_MILESTONES.md](./plan/COMPLETED_MILESTONES.md) | `active` | `v0.1.0.0 → v0.23.0.0` 按 6 大引擎支柱分类归档的已完成里程碑 |
 
 ---
 
@@ -33,6 +33,7 @@
 | [渲染管线架构复盘与防耦合设计铁律.md](./architecture/渲染管线架构复盘与防耦合设计铁律.md) | `active` | 管线节点零耦合与 RenderGraph 数据流防回流铁律 |
 | [大世界场景管理与渲染寻路架构总纲.md](./core/大世界场景管理与渲染寻路架构总纲.md) | `active` | 统一空间索引、原点漂移、大世界流式管理与寻路架构 |
 | [FTEngine_调试体系与远端真机调试蓝图.md](./FTEngine_调试体系与远端真机调试蓝图.md) | `active` | 动态录屏回归、帧调试器、Shader 热编与远端真机调试四大支柱 |
+| [FtWeb3dBackendAdapter_跨Web3D框架抽象层设计手册.md](./architecture/FtWeb3dBackendAdapter_跨Web3D框架抽象层设计手册.md) | `active` | 跨 Web 3D 框架 `IFtWeb3dBackendDriver` 契约、双驱动、`audit:three` 守门与解耦路线 |
 | [FTEngine_v0.6.2_时间系统_双屏编辑器_不旋转相机与HybridSoA演进方案.md](./architecture/FTEngine_v0.6.2_时间系统_双屏编辑器_不旋转相机与HybridSoA演进方案.md) | `reference` | 历史归档参考：`FtTime` 多源暂停栈、双屏同步与软走廊相机基线 |
 
 ---

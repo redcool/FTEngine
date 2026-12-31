@@ -8,6 +8,7 @@
 //        - sockets 与 interactPoint（世界空间交互锚点）。
 //   3. 提供 attachToSurfaceResolver(instance, resolver) 1 行代码将全部实体碰撞体与可行走面注册进 WalkableSurfaceResolver。
 
+import { resolveSystemsBackendAdapter } from '../../core/FtBackendAdapterBridge.js';
 import {
   COLLIDER_TYPES,
   assertValidPrefabDefinition,
@@ -242,11 +243,10 @@ function transformColliderToWorld(collider, index, instanceId, transform) {
 }
 
 /**
- * 按 proceduralFallback 同步构建基础 Three.js 占位网格（确保零商业资产时物理尺寸与视觉完全一致）。
+ * 按 proceduralFallback 通过跨框架后端驱动同步构建占位网格（确保零商业资产时物理尺寸与视觉完全一致）。
  */
-function buildProceduralFallbackObject3D(fallbackSpec, threeNamespace, instanceId) {
-  const group = new threeNamespace.Group();
-  group.name = `${instanceId}_fallback`;
+function buildProceduralFallbackObject3D(fallbackSpec, backendAdapter, instanceId) {
+  const group = backendAdapter.createGroup(`${instanceId}_fallback`);
   const createdGeometries = [];
   const createdMaterials = [];
 
@@ -266,29 +266,26 @@ function buildProceduralFallbackObject3D(fallbackSpec, threeNamespace, instanceI
   for (let i = 0; i < parts.length; i += 1) {
     const part = parts[i];
     let geometry = null;
-    if (part.shape === 'cylinder' && typeof threeNamespace.CylinderGeometry === 'function') {
+    if (part.shape === 'cylinder' && typeof backendAdapter.createCylinderGeometry === 'function') {
       const r = sanitizeNumber(part.radius, 0.5);
       const h = sanitizeNumber(part.height, 1.2);
-      geometry = new threeNamespace.CylinderGeometry(r, r, h, 12);
-    } else if (typeof threeNamespace.BoxGeometry === 'function') {
+      geometry = backendAdapter.createCylinderGeometry(r, r, h, 12);
+    } else if (typeof backendAdapter.createBoxGeometry === 'function') {
       const s = Array.isArray(part.size) ? part.size : [1, 1, 1];
-      geometry = new threeNamespace.BoxGeometry(s[0], s[1], s[2]);
+      geometry = backendAdapter.createBoxGeometry(s[0], s[1], s[2]);
     }
     if (!geometry) continue;
     createdGeometries.push(geometry);
 
-    const material =
-      typeof threeNamespace.MeshStandardMaterial === 'function'
-        ? new threeNamespace.MeshStandardMaterial({
-            color: part.color ?? 0x6b7280,
-            roughness: sanitizeNumber(part.roughness, 0.85),
-            metalness: sanitizeNumber(part.metalness, 0.12),
-          })
-        : { color: part.color ?? 0x6b7280 };
+    const material = backendAdapter.createPbrMaterial({
+      color: part.color ?? 0x6b7280,
+      roughness: sanitizeNumber(part.roughness, 0.85),
+      metalness: sanitizeNumber(part.metalness, 0.12),
+    });
     createdMaterials.push(material);
 
-    const mesh = new threeNamespace.Mesh(geometry, material);
-    mesh.name = `${instanceId}_fallback_part_${i}`;
+    const mesh = backendAdapter.createMesh(geometry, material, `${instanceId}_fallback_part_${i}`);
+    if (!mesh) continue;
     const off = normalizeVec3(part.offset);
     if (mesh.position && typeof mesh.position.set === 'function') {
       mesh.position.set(off.x, off.y, off.z);
@@ -300,10 +297,12 @@ function buildProceduralFallbackObject3D(fallbackSpec, threeNamespace, instanceI
     group,
     dispose() {
       for (const g of createdGeometries) {
-        if (typeof g.dispose === 'function') g.dispose();
+        if (backendAdapter.disposeResource) backendAdapter.disposeResource(g);
+        else if (typeof g.dispose === 'function') g.dispose();
       }
       for (const m of createdMaterials) {
-        if (typeof m.dispose === 'function') m.dispose();
+        if (backendAdapter.disposeResource) backendAdapter.disposeResource(m);
+        else if (typeof m.dispose === 'function') m.dispose();
       }
     },
   };
@@ -312,11 +311,11 @@ function buildProceduralFallbackObject3D(fallbackSpec, threeNamespace, instanceI
 /**
  * 保留加载后 GLB 模型上所有材质的 DoubleSide 防破面属性（如提供共享材质则调用 doubleSide 保真派生逻辑）。
  */
-function ensureDoubleSidedPreserved(nodeRoot, threeNamespace, visualSpec, context) {
+function ensureDoubleSidedPreserved(nodeRoot, backendAdapter, visualSpec, context) {
   if (!nodeRoot || visualSpec.preserveDoubleSide === false) return;
   const doubleSideValue =
-    threeNamespace && typeof threeNamespace.DoubleSide === 'number'
-      ? threeNamespace.DoubleSide
+    backendAdapter && typeof backendAdapter.constants?.DoubleSide === 'number'
+      ? backendAdapter.constants.DoubleSide
       : 2;
 
   const stack = [nodeRoot];
@@ -461,10 +460,9 @@ export function createPrefabRegistry() {
     let upgradePromise = null;
     let disposed = false;
 
-    const threeNamespace = context.threeNamespace || null;
-    if (threeNamespace && typeof threeNamespace.Group === 'function') {
-      object3D = new threeNamespace.Group();
-      object3D.name = instanceId;
+    const backendAdapter = resolveSystemsBackendAdapter(context.backendAdapter || context.threeNamespace);
+    if (backendAdapter && backendAdapter.capabilities?.().hasGroup) {
+      object3D = backendAdapter.createGroup(instanceId);
       if (object3D.position && typeof object3D.position.set === 'function') {
         object3D.position.set(transform.position.x, transform.position.y, transform.position.z);
       }
@@ -477,7 +475,7 @@ export function createPrefabRegistry() {
 
       fallbackHandle = buildProceduralFallbackObject3D(
         def.visual.proceduralFallback,
-        threeNamespace,
+        backendAdapter,
         instanceId
       );
       object3D.add(fallbackHandle.group);
@@ -486,7 +484,7 @@ export function createPrefabRegistry() {
       if (def.visual.glbUrl && typeof context.meshResolver === 'function') {
         const applyResolvedModel = (resolvedModel) => {
           if (disposed || !resolvedModel || !object3D) return null;
-          ensureDoubleSidedPreserved(resolvedModel, threeNamespace, def.visual, context);
+          ensureDoubleSidedPreserved(resolvedModel, backendAdapter, def.visual, context);
           if (fallbackHandle && typeof object3D.remove === 'function') {
             object3D.remove(fallbackHandle.group);
             fallbackHandle.dispose();

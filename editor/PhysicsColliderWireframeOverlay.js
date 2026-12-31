@@ -3,6 +3,7 @@
 // 零每帧堆分配（预分配固定 Float32Array 线段缓冲），自动读取 PhysicsWorld 全部静态碰撞体（地面/墙体/门顶/斜坡/BLAS）与动态体（角色胶囊）。
 
 import { COLLISION_LAYERS } from '@ft/common/physics-core/PhysicsCoreContracts.js';
+import { resolveEditorBackendAdapter } from './FtEditorBackendBridge.js';
 
 const COLOR_STATIC_WALL = [0.22, 0.74, 0.97];   // 静态墙体/地面：电青
 const COLOR_DOOR_CEIL = [0.96, 0.62, 0.04];     // 门顶/顶梁/斜坡：琥珀橙
@@ -24,6 +25,7 @@ function pickColliderColor(record, isDynamic) {
  * 创建 3D 物理碰撞体线框叠加层（直连 PhysicsWorld，支持 AABB/OBB/Sphere/Capsule/BLAS）。
  */
 export function createPhysicsColliderWireframeOverlay({
+  backendAdapter = null,
   THREE = null,
   scene = null,
   physicsWorld = null,
@@ -31,6 +33,7 @@ export function createPhysicsColliderWireframeOverlay({
   maxSegments = 4096,
   initialEnabled = false,
 } = {}) {
+  const backend = resolveEditorBackendAdapter({ backendAdapter, THREE });
   const capSegments = Math.max(256, Math.trunc(maxSegments));
   const positions = new Float32Array(capSegments * 6);
   const colors = new Float32Array(capSegments * 6);
@@ -146,19 +149,13 @@ export function createPhysicsColliderWireframeOverlay({
   }
 
   function ensureMesh() {
-    if (lineSegments || !THREE || !scene || disposed) return;
-    geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geometry.setDrawRange(0, 0);
-    material = new THREE.LineBasicMaterial({
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.92,
-      depthWrite: false,
-    });
-    material.userData = { ftSkipPbrConvert: true, ftEditorHelper: true };
-    lineSegments = new THREE.LineSegments(geometry, material);
+    if (lineSegments || !backend.hasBackend || !scene || disposed) return;
+    const built = backend.createWireframeLineSegments(positions, colors, { opacity: 0.92 });
+    if (!built?.lineSegments) return;
+    geometry = built.geometry;
+    material = built.material;
+    lineSegments = built.lineSegments;
+    if (material) material.userData = { ftSkipPbrConvert: true, ftEditorHelper: true };
     lineSegments.name = '__FtEditorPhysicsColliderWireframe__';
     lineSegments.frustumCulled = false;
     lineSegments.renderOrder = 995;
@@ -185,7 +182,7 @@ export function createPhysicsColliderWireframeOverlay({
         for (let i = 0; i < extras.length; i += 1) emitRecord(extras[i], Boolean(extras[i]?.isDynamic));
       }
     }
-    if (THREE && scene) {
+    if (backend.hasBackend && scene) {
       if (enabled) ensureMesh();
       if (geometry && lineSegments) {
         geometry.attributes.position.needsUpdate = true;
@@ -213,6 +210,7 @@ export function createPhysicsColliderWireframeOverlay({
       segmentCount,
       vertexCount: segmentCount * 2,
       hasThreeMesh: Boolean(lineSegments),
+      hasBackendMesh: Boolean(lineSegments),
     };
   }
 
@@ -221,8 +219,8 @@ export function createPhysicsColliderWireframeOverlay({
     disposed = true;
     enabled = false;
     if (lineSegments && scene && typeof scene.remove === 'function') scene.remove(lineSegments);
-    if (geometry && typeof geometry.dispose === 'function') geometry.dispose();
-    if (material && typeof material.dispose === 'function') material.dispose();
+    backend.disposeResource(geometry);
+    backend.disposeResource(material);
     lineSegments = null; geometry = null; material = null;
     segmentCount = 0; colliderCount = 0;
   }

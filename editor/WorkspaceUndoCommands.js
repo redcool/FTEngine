@@ -9,6 +9,7 @@ import {
   toHexColor,
 } from './ObjectInspectionModel.js';
 import { isOutlinerNodeVisible, setOutlinerNodeVisible } from './OutlinerCategoryClassifier.js';
+import { resolveEditorBackendAdapter } from './FtEditorBackendBridge.js';
 
 const RAD_TO_DEG = 180 / Math.PI;
 
@@ -208,30 +209,28 @@ export function findSceneObjectByUuid(threeScene, uuid) {
   return found;
 }
 
-/** 将默认 Three.js 相机聚焦至目标物体（优先使用 InstancedElementProxy 或碰撞体世界 AABB）。 */
-export function focusCameraOnTargetObject(THREE, threeCamera, target) {
-  if (!THREE || !threeCamera || !target) return false;
+/** 将相机聚焦至目标物体（支持跨 3D 驱动或旧版 THREE，优先使用 InstancedElementProxy 或碰撞体世界 AABB）。 */
+export function focusCameraOnTargetObject(backendAdapterOrThree, threeCamera, target) {
+  const backend = resolveEditorBackendAdapter(backendAdapterOrThree);
+  if (!backend.hasBackend || !threeCamera || !target) return false;
   const proxyAabb = target.userData?.ftInstanceWorldAabb || target.userData?.ftColliderAabb || null;
-  if (proxyAabb && THREE.Vector3) {
-    const center = new THREE.Vector3((proxyAabb.min.x + proxyAabb.max.x) * 0.5, (proxyAabb.min.y + proxyAabb.max.y) * 0.5, (proxyAabb.min.z + proxyAabb.max.z) * 0.5);
-    const sizeLen = Math.hypot(proxyAabb.max.x - proxyAabb.min.x, proxyAabb.max.y - proxyAabb.min.y, proxyAabb.max.z - proxyAabb.min.z);
-    const offset = threeCamera.position.clone().sub(center);
-    if (offset.lengthSq() < 0.01) offset.set(1, 0.7, 1);
-    offset.normalize().multiplyScalar(Math.max(3.2, sizeLen * 1.35));
-    threeCamera.position.copy(center).add(offset);
-    threeCamera.lookAt(center);
-    return true;
+  let center = null;
+  let sizeLen = 0;
+  if (proxyAabb) {
+    center = backend.math.createVec3((proxyAabb.min.x + proxyAabb.max.x) * 0.5, (proxyAabb.min.y + proxyAabb.max.y) * 0.5, (proxyAabb.min.z + proxyAabb.max.z) * 0.5);
+    sizeLen = Math.hypot(proxyAabb.max.x - proxyAabb.min.x, proxyAabb.max.y - proxyAabb.min.y, proxyAabb.max.z - proxyAabb.min.z);
+  } else if (target.position) {
+    const box = backend.computeObjectWorldBox(target);
+    if (!box) return false;
+    center = box.isEmpty() ? target.position.clone() : box.getCenter(backend.math.createVec3());
+    const size = box.isEmpty() ? backend.math.createVec3(2, 2, 2) : box.getSize(backend.math.createVec3());
+    sizeLen = size.length();
   }
-  if (THREE.Box3 && target.position) {
-    const box = new THREE.Box3().setFromObject(target);
-    const center = box.isEmpty() ? target.position.clone() : box.getCenter(new THREE.Vector3());
-    const size = box.isEmpty() ? new THREE.Vector3(2, 2, 2) : box.getSize(new THREE.Vector3());
-    const offset = threeCamera.position.clone().sub(center);
-    if (offset.lengthSq() < 0.01) offset.set(1, 0.7, 1);
-    offset.normalize().multiplyScalar(Math.max(3.2, size.length() * 1.35));
-    threeCamera.position.copy(center).add(offset);
-    threeCamera.lookAt(center);
-    return true;
-  }
-  return false;
+  if (!center) return false;
+  const offset = backend.math.createVec3(threeCamera.position.x, threeCamera.position.y, threeCamera.position.z).sub(center);
+  if (offset.lengthSq() < 0.01) offset.set(1, 0.7, 1);
+  offset.normalize().multiplyScalar(Math.max(3.2, sizeLen * 1.35));
+  threeCamera.position.copy(center).add(offset);
+  threeCamera.lookAt(center);
+  return true;
 }

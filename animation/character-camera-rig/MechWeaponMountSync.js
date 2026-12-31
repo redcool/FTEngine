@@ -1,5 +1,6 @@
 // MechWeaponMountSync.js — 外挂武器挂点父局部四元数、静息倾角抵消与稳态零 GC 同步器（FTEngine v0.2.5.0 Phase L2B 拆解，100% 保持 v0.2.0.1 契约）。
 
+import { resolveSystemsBackendAdapter } from '../../core/FtBackendAdapterBridge.js';
 import {
   computeModelRestTransform,
   copyQuaternionFields,
@@ -13,18 +14,19 @@ import {
 } from './MechRigProfilesAndMath.js';
 
 export function createMechWeaponMountSync({ rootObject, boundSlots, getHasAnimatedSinceRest }) {
-  let weaponMountScratchNamespace = null;
+  let weaponMountScratchSource = null;
   let weaponMountScratch = null;
   const weaponMountRestInvCache = new Map();
 
-  function ensureWeaponMountScratch(threeNamespace) {
-    if (!weaponMountScratch || weaponMountScratchNamespace !== threeNamespace) {
-      weaponMountScratchNamespace = threeNamespace;
+  function ensureWeaponMountScratch(backendAdapterOrThree) {
+    if (!weaponMountScratch || weaponMountScratchSource !== backendAdapterOrThree) {
+      weaponMountScratchSource = backendAdapterOrThree;
+      const adapter = resolveSystemsBackendAdapter(backendAdapterOrThree);
       weaponMountScratch = {
-        worldPos: new threeNamespace.Vector3(),
-        worldQuat: new threeNamespace.Quaternion(),
-        parentWorldQuatInv: new threeNamespace.Quaternion(),
-        localQuat: new threeNamespace.Quaternion(),
+        worldPos: adapter.math.createVec3(),
+        worldQuat: adapter.math.createQuat(),
+        parentWorldQuatInv: adapter.math.createQuat(),
+        localQuat: adapter.math.createQuat(),
       };
     }
     return weaponMountScratch;
@@ -59,18 +61,19 @@ export function createMechWeaponMountSync({ rootObject, boundSlots, getHasAnimat
     return entry;
   }
 
-  function captureWeaponMountRestPose(slotKey, referenceParent = rootObject, threeNamespace = null) {
+  function captureWeaponMountRestPose(slotKey, referenceParent = rootObject, backendAdapterOrThree = null) {
     const binding = boundSlots[slotKey];
     if (!binding) return null;
 
     const refParent = referenceParent === undefined ? rootObject : referenceParent;
+    const adapter = resolveSystemsBackendAdapter(backendAdapterOrThree);
     let invX = 0;
     let invY = 0;
     let invZ = 0;
     let invW = 1;
 
-    if (threeNamespace && typeof binding.bone.getWorldQuaternion === 'function') {
-      const scratch = ensureWeaponMountScratch(threeNamespace);
+    if (adapter && typeof binding.bone.getWorldQuaternion === 'function') {
+      const scratch = ensureWeaponMountScratch(backendAdapterOrThree);
       binding.bone.getWorldQuaternion(scratch.worldQuat);
       if (refParent && typeof refParent.getWorldQuaternion === 'function') {
         refParent.getWorldQuaternion(scratch.parentWorldQuatInv);
@@ -96,8 +99,8 @@ export function createMechWeaponMountSync({ rootObject, boundSlots, getHasAnimat
 
     storeWeaponMountRestInv(slotKey, invX, invY, invZ, invW, refParent || null, 'parentLocal');
 
-    if (threeNamespace && typeof threeNamespace.Quaternion === 'function') {
-      const snapshot = new threeNamespace.Quaternion();
+    if (adapter) {
+      const snapshot = adapter.math.createQuat();
       if (typeof snapshot.set === 'function') {
         snapshot.set(invX, invY, invZ, invW);
       } else {
@@ -119,16 +122,17 @@ export function createMechWeaponMountSync({ rootObject, boundSlots, getHasAnimat
     }
   }
 
-  function syncExternalWeaponMount(slotKey, externalMountObject, threeNamespace, options = {}) {
+  function syncExternalWeaponMount(slotKey, externalMountObject, backendAdapterOrThree, options = {}) {
     const binding = boundSlots[slotKey];
-    if (!binding || !externalMountObject || !threeNamespace) return false;
+    const resolvedSource = options?.backendAdapter || backendAdapterOrThree;
+    if (!binding || !externalMountObject || !resolvedSource) return false;
     if (typeof binding.bone.getWorldPosition !== 'function') return false;
 
     const coordinateSpace = options?.coordinateSpace === 'world' ? 'world' : 'parentLocal';
     const compensateRestPose = Boolean(options?.compensateRestPose);
     const explicitRestInv = options?.restBoneLocalQuatInv || null;
 
-    const scratch = ensureWeaponMountScratch(threeNamespace);
+    const scratch = ensureWeaponMountScratch(resolvedSource);
     const parent = externalMountObject.parent || null;
 
     binding.bone.getWorldPosition(scratch.worldPos);

@@ -9,6 +9,7 @@ import {
   prepareInstancedMeshesForRaycast,
   pickPhysicsColliderAlongRay,
 } from './ViewportPickFilterAndColliderRay.js';
+import { resolveEditorBackendAdapter } from './FtEditorBackendBridge.js';
 
 export { isNonSelectableEnvironmentNode, resolveSemanticPickTarget, resolveInstancedOrSemanticPickTarget, prepareInstancedMeshesForRaycast, pickPhysicsColliderAlongRay };
 
@@ -16,6 +17,7 @@ export { isNonSelectableEnvironmentNode, resolveSemanticPickTarget, resolveInsta
  * 创建 3D 视口鼠标 Raycaster 物体拾取器与 3D 选中高亮框。
  */
 export function createViewportObjectPicker({
+  backendAdapter = null,
   THREE = null,
   scene = null,
   camera = null,
@@ -28,8 +30,10 @@ export function createViewportObjectPicker({
   dragThresholdPx = 5,
   onSelectObject = null,
 } = {}) {
-  const raycaster = THREE?.Raycaster ? new THREE.Raycaster() : null;
-  const ndcVec = THREE?.Vector2 ? new THREE.Vector2() : { x: 0, y: 0, set(x, y) { this.x = x; this.y = y; } };
+  const backendDeps = { backendAdapter, THREE };
+  const backend = resolveEditorBackendAdapter(backendDeps);
+  const raycaster = backend.createRaycaster();
+  const ndcVec = backend.math.createVec2();
   const dragLimitSq = Math.max(4, Number(dragThresholdPx) * Number(dragThresholdPx));
 
   let selectedObject = null;
@@ -42,31 +46,36 @@ export function createViewportObjectPicker({
   let trackingPointer = false;
 
   function ensureBoxHelper(target) {
-    if (!THREE?.BoxHelper || !scene || disposed) return;
+    if (!backend.hasBackend || !scene || disposed) return;
     if (!target) {
       if (boxHelper) boxHelper.visible = false;
       return;
     }
     let boxTarget = target;
     const proxyAabb = target.userData?.ftInstanceWorldAabb || target.userData?.ftColliderAabb || null;
-    if (proxyAabb && THREE.Mesh && THREE.BoxGeometry) {
+    if (proxyAabb) {
       const bb = proxyAabb;
       if (!colliderProxyBox) {
-        colliderProxyBox = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
-        colliderProxyBox.visible = false;
-        colliderProxyBox.userData = { ftEditorHelper: true, ftNonPickable: true, ftSkipPbrConvert: true };
+        colliderProxyBox = backend.createUnitBoxMesh();
+        if (colliderProxyBox) {
+          colliderProxyBox.visible = false;
+          colliderProxyBox.userData = { ftEditorHelper: true, ftNonPickable: true, ftSkipPbrConvert: true };
+        }
       }
-      colliderProxyBox.position.set((bb.min.x + bb.max.x) * 0.5, (bb.min.y + bb.max.y) * 0.5, (bb.min.z + bb.max.z) * 0.5);
-      colliderProxyBox.scale.set(
-        Math.max(0.06, bb.max.x - bb.min.x),
-        Math.max(0.06, bb.max.y - bb.min.y),
-        Math.max(0.06, bb.max.z - bb.min.z),
-      );
-      colliderProxyBox.updateMatrixWorld(true);
-      boxTarget = colliderProxyBox;
+      if (colliderProxyBox) {
+        colliderProxyBox.position.set((bb.min.x + bb.max.x) * 0.5, (bb.min.y + bb.max.y) * 0.5, (bb.min.z + bb.max.z) * 0.5);
+        colliderProxyBox.scale.set(
+          Math.max(0.06, bb.max.x - bb.min.x),
+          Math.max(0.06, bb.max.y - bb.min.y),
+          Math.max(0.06, bb.max.z - bb.min.z),
+        );
+        colliderProxyBox.updateMatrixWorld?.(true);
+        boxTarget = colliderProxyBox;
+      }
     }
     if (!boxHelper) {
-      boxHelper = new THREE.BoxHelper(boxTarget, highlightColor);
+      boxHelper = backend.createBoxHelper(boxTarget, highlightColor);
+      if (!boxHelper) return;
       boxHelper.name = '__FtEditorSelectionBoxHelper__';
       boxHelper.renderOrder = 998;
       boxHelper.userData = { ftEditorHelper: true, ftSkipPbrConvert: true };
@@ -120,7 +129,7 @@ export function createViewportObjectPicker({
       const hitObj = hits[i]?.object;
       if (!hitObj || isNonSelectableEnvironmentNode(hitObj)) continue;
       if (!hitObj.isMesh && !hitObj.isSkinnedMesh && !hitObj.isInstancedMesh && !hitObj.isSprite) continue;
-      const target = resolveInstancedOrSemanticPickTarget(hits[i], { THREE });
+      const target = resolveInstancedOrSemanticPickTarget(hits[i], backendDeps);
       meshPick = {
         object: target, hitObject: hitObj,
         instanceId: Number.isInteger(hits[i].instanceId) ? hits[i].instanceId : null,
@@ -196,9 +205,9 @@ export function createViewportObjectPicker({
     disposed = true;
     detach();
     if (boxHelper && scene && typeof scene.remove === 'function') scene.remove(boxHelper);
-    if (boxHelper?.geometry && typeof boxHelper.geometry.dispose === 'function') boxHelper.geometry.dispose();
-    if (boxHelper?.material && typeof boxHelper.material.dispose === 'function') boxHelper.material.dispose();
-    if (colliderProxyBox?.geometry && typeof colliderProxyBox.geometry.dispose === 'function') colliderProxyBox.geometry.dispose();
+    if (boxHelper?.geometry) backend.disposeResource(boxHelper.geometry);
+    if (boxHelper?.material) backend.disposeResource(boxHelper.material);
+    if (colliderProxyBox?.geometry) backend.disposeResource(colliderProxyBox.geometry);
     boxHelper = null;
     colliderProxyBox = null;
     selectedObject = null;

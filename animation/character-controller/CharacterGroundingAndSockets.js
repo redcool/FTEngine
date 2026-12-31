@@ -3,6 +3,8 @@
 //   1. groundObjectToFloorY(object3D, floorY, options)：精确按世界包围盒底面（或纯数据脚底偏移）贴合地面，幂等无漂移，根治 NPC/道具悬空与陷地。
 //   2. 提供对齐 BoxSouls 与 Synty 50/71 骨骨骼的左右手武器手心挂点查找与局部位置/旋转校准约定。
 
+import { resolveSystemsBackendAdapter } from '../../core/FtBackendAdapterBridge.js';
+
 export const HAND_SOCKET_BONE_CANDIDATES = Object.freeze({
   right: Object.freeze([
     'Hand_R',
@@ -89,16 +91,16 @@ function sanitizeFinite(value, fallback) {
  * 估算任意 Object3D（真实 Three.js 对象或纯数据 Mock 对象）的当前世界底面 minY。
  */
 function measureObjectWorldMinY(object3D, options = {}) {
-  const threeNamespace = options.threeNamespace || null;
+  const backendAdapter = resolveSystemsBackendAdapter(options.backendAdapter || options.threeNamespace);
 
   if (typeof object3D.updateMatrixWorld === 'function') {
     object3D.updateMatrixWorld(true);
   }
 
-  // 1. 优先使用 Three.js Box3 精确求世界包围盒
-  if (threeNamespace && typeof threeNamespace.Box3 === 'function') {
-    const box = new threeNamespace.Box3().setFromObject(object3D);
-    if (!box.isEmpty() && Number.isFinite(box.min?.y)) {
+  // 1. 优先通过跨框架后端驱动精确求世界包围盒
+  if (backendAdapter && typeof backendAdapter.computeObjectWorldBox === 'function') {
+    const box = backendAdapter.computeObjectWorldBox(object3D);
+    if (box && !box.isEmpty && Number.isFinite(box.min?.y)) {
       return box.min.y;
     }
   }

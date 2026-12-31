@@ -242,7 +242,12 @@ test('D156-QA-02: 隔离无锁 Chromium 实测新版 5 域 15 旗舰展示台 + 
     assert.deepEqual(diagShow.errs, [], `展示台报错: ${JSON.stringify(diagShow.errs)}`);
     assert.deepEqual(diagShow.httpBad, [], `展示台 HTTP 错误: ${JSON.stringify(diagShow.httpBad)}`);
 
-    // ─── Part 2: v1150 真 Web Worker + JobSystem 批处理 + 真浏览器 IndexedDB 真 Page.reload() 热命中 + 清空冷加载 + 高清图 #2 ───
+    // ─── Part 2: 卸载前序 showcase iframe 并清空同源 IndexedDB，根除并发竞争后实测 v1150 冷加载→reload 热命中 ───
+    await cdp.eval(`(async () => {
+      const fr = document.getElementById('demo-frame'); if (fr) fr.src = 'about:blank';
+      await new Promise((r) => setTimeout(r, 120));
+      await new Promise((res) => { const req = indexedDB.deleteDatabase('ftengine_v1150_stream_cache_v1'); req.onsuccess = req.onerror = req.onblocked = () => res(true); });
+    })()`);
     const evV1150 = events.length;
     await cdp.send('Page.navigate', { url: `http://127.0.0.1:${commPort}/examples/v1150-async-streaming-loader-demo.html` });
     let telCold = null;

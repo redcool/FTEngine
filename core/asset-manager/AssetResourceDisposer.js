@@ -74,15 +74,25 @@ export function resetDisposeStatsSlot(slot) {
   return slot;
 }
 
-function disposeSingleMaterial(mat, visited, stats) {
+function disposeWithOptionalBackend(target, backendAdapter) {
+  if (backendAdapter && typeof backendAdapter.disposeResource === 'function') {
+    return Boolean(backendAdapter.disposeResource(target));
+  }
+  if (target && typeof target.dispose === 'function') {
+    target.dispose();
+    return true;
+  }
+  return false;
+}
+
+function disposeSingleMaterial(mat, visited, stats, backendAdapter) {
   if (!mat || typeof mat !== 'object' || visited.has(mat)) return;
   visited.add(mat);
   for (let i = 0; i < MATERIAL_TEXTURE_SLOTS.length; i += 1) {
     const tex = mat[MATERIAL_TEXTURE_SLOTS[i]];
     if (tex && typeof tex === 'object' && !visited.has(tex)) {
       visited.add(tex);
-      if (typeof tex.dispose === 'function') {
-        tex.dispose();
+      if (disposeWithOptionalBackend(tex, backendAdapter)) {
         stats.texturesDisposed += 1;
         stats.disposedCount += 1;
       }
@@ -101,49 +111,48 @@ function disposeSingleMaterial(mat, visited, stats) {
           typeof item === 'object' &&
           !visited.has(item) &&
           (item.isTexture || item.isWebGLRenderTarget) &&
-          typeof item.dispose === 'function'
+          (typeof item.dispose === 'function' || typeof backendAdapter?.disposeResource === 'function')
         ) {
           visited.add(item);
-          item.dispose();
-          stats.texturesDisposed += 1;
-          stats.disposedCount += 1;
+          if (disposeWithOptionalBackend(item, backendAdapter)) {
+            stats.texturesDisposed += 1;
+            stats.disposedCount += 1;
+          }
         }
       }
     }
   }
-  if (typeof mat.dispose === 'function') {
-    mat.dispose();
+  if (disposeWithOptionalBackend(mat, backendAdapter)) {
     stats.materialsDisposed += 1;
     stats.disposedCount += 1;
   }
 }
 
-function walkAndDispose(node, visited, stats) {
+function walkAndDispose(node, visited, stats, backendAdapter) {
   if (!node || typeof node !== 'object' || visited.has(node)) return;
   visited.add(node);
 
   if (Array.isArray(node)) {
     for (let i = 0; i < node.length; i += 1) {
-      walkAndDispose(node[i], visited, stats);
+      walkAndDispose(node[i], visited, stats, backendAdapter);
     }
     return;
   }
 
   // Three.js / GLTF 常见外包装：{ scene, scenes, animations, textures, ... }
   if (node.scene && typeof node.scene === 'object') {
-    walkAndDispose(node.scene, visited, stats);
+    walkAndDispose(node.scene, visited, stats, backendAdapter);
   }
   if (Array.isArray(node.scenes)) {
     for (let i = 0; i < node.scenes.length; i += 1) {
-      walkAndDispose(node.scenes[i], visited, stats);
+      walkAndDispose(node.scenes[i], visited, stats, backendAdapter);
     }
   }
 
   // Geometry
   if (node.geometry && typeof node.geometry === 'object' && !visited.has(node.geometry)) {
     visited.add(node.geometry);
-    if (typeof node.geometry.dispose === 'function') {
-      node.geometry.dispose();
+    if (disposeWithOptionalBackend(node.geometry, backendAdapter)) {
       stats.geometriesDisposed += 1;
       stats.disposedCount += 1;
     }
@@ -153,34 +162,34 @@ function walkAndDispose(node, visited, stats) {
   if (node.material) {
     if (Array.isArray(node.material)) {
       for (let i = 0; i < node.material.length; i += 1) {
-        disposeSingleMaterial(node.material[i], visited, stats);
+        disposeSingleMaterial(node.material[i], visited, stats, backendAdapter);
       }
     } else {
-      disposeSingleMaterial(node.material, visited, stats);
+      disposeSingleMaterial(node.material, visited, stats, backendAdapter);
     }
   }
 
   // 独立纹理 / RenderTarget / SkinnedMesh 骨骼纹理
   if (node.texture && typeof node.texture === 'object' && !visited.has(node.texture)) {
     visited.add(node.texture);
-    if (typeof node.texture.dispose === 'function') {
-      node.texture.dispose();
+    if (disposeWithOptionalBackend(node.texture, backendAdapter)) {
       stats.texturesDisposed += 1;
       stats.disposedCount += 1;
     }
   }
   const boneTex = node.skeleton?.boneTexture;
-  if (boneTex && typeof boneTex === 'object' && !visited.has(boneTex) && typeof boneTex.dispose === 'function') {
+  if (boneTex && typeof boneTex === 'object' && !visited.has(boneTex)) {
     visited.add(boneTex);
-    boneTex.dispose();
-    stats.texturesDisposed += 1;
-    stats.disposedCount += 1;
+    if (disposeWithOptionalBackend(boneTex, backendAdapter)) {
+      stats.texturesDisposed += 1;
+      stats.disposedCount += 1;
+    }
   }
 
   // 子节点递归（兼容 children 数组）
   if (Array.isArray(node.children)) {
     for (let i = 0; i < node.children.length; i += 1) {
-      walkAndDispose(node.children[i], visited, stats);
+      walkAndDispose(node.children[i], visited, stats, backendAdapter);
     }
   }
 
@@ -191,9 +200,7 @@ function walkAndDispose(node, visited, stats) {
       typeof node.numberOfChannels === 'number' &&
       typeof node.getChannelData === 'function');
   if (isAudioLike) {
-    if (typeof node.dispose === 'function') {
-      node.dispose();
-    }
+    disposeWithOptionalBackend(node, backendAdapter);
     stats.audioDisposed += 1;
     stats.disposedCount += 1;
     return;
@@ -201,7 +208,7 @@ function walkAndDispose(node, visited, stats) {
 
   // 自身为 Texture / BufferGeometry / Material / RenderTarget / 自定义对象
   if (typeof node.dispose === 'function') {
-    node.dispose();
+    disposeWithOptionalBackend(node, backendAdapter);
     if (node.isBufferGeometry || node.isGeometry) {
       stats.geometriesDisposed += 1;
     } else if (node.isMaterial) {
@@ -221,20 +228,24 @@ function walkAndDispose(node, visited, stats) {
       node.close();
       stats.customDisposed += 1;
       stats.disposedCount += 1;
-    } catch {}
+    } catch (closeError) {
+      // 某些运行期已关闭的 ImageBitmap/AudioContext 重复 close 可能抛错，安全跳过
+      void closeError;
+    }
   }
 }
 
 /**
- * 安全递归销毁单个资产对象（防环、防二次释放、兼容 Three.js 对象图、纯 JS 模拟句柄与音频/位图资源）。
+ * 安全递归销毁单个资产对象（防环、防二次释放、兼容跨框架后端驱动、Three.js 对象图与纯 JS 模拟句柄）。
  * @param {any} resource
  * @param {object | null} [outStats]
+ * @param {object | null} [backendAdapter]
  */
-export function disposeAssetResource(resource, outStats = null) {
+export function disposeAssetResource(resource, outStats = null, backendAdapter = null) {
   const stats = outStats ? resetDisposeStatsSlot(outStats) : createDisposeStatsSlot();
   if (!resource || typeof resource !== 'object') return stats;
   const visited = new Set();
-  walkAndDispose(resource, visited, stats);
+  walkAndDispose(resource, visited, stats, backendAdapter);
   return stats;
 }
 

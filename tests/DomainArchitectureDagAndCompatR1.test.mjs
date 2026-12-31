@@ -15,7 +15,7 @@ const WORKSPACE_ROOT = path.resolve(ENGINE_ROOT, '..');
 const COMMON_TOOLS_ROOT = path.join(WORKSPACE_ROOT, 'FTCommonTools');
 
 const L0_DOMAINS = new Set(['foundation']);
-const L1_DOMAINS = new Set(['core', 'async-loader', 'profiler', 'quality']);
+const L1_DOMAINS = new Set(['core', 'async-loader', 'backend-adapter', 'profiler', 'quality']);
 const L2_DOMAINS = new Set(['rendering', 'physics', 'physics-gpu', 'animation', 'ai', 'audio', 'network', 'input', 'ui']);
 const L3_DOMAINS = new Set(['world']); // + 唯一渲染 L3 白名单 rendering/pipeline/*
 const L4_DOMAINS = new Set(['editor']);

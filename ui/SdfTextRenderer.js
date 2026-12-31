@@ -22,6 +22,7 @@ import {
   shouldHideSdfItemInFog,
   sortTextItemsForBackpressure,
 } from './SdfTextCore.js';
+import { resolveUiBackendAdapter } from './FtUiBackendBridge.js';
 
 export const SDF_RENDERER_SHADER_GUARDS = Object.freeze({
   pxWidthMin: 0.001,
@@ -294,6 +295,7 @@ export function evaluateSdfEdgeGuard({
  * 创建 3D 动态按需 SDF 文字 1-DC 实例化渲染器（兼容纯 Node 无头模式与真实 Three.js WebGL2 渲染器）。
  */
 export function createSdfTextRenderer({
+  backendAdapter = null,
   THREE = null,
   scene = null,
   eventBus = null,
@@ -310,6 +312,7 @@ export function createSdfTextRenderer({
   minVisibleDistanceMeters = 0,
   glyphMaskRasterizer = null,
 } = {}) {
+  const uiBackend = resolveUiBackendAdapter({ backendAdapter, THREE });
   let passEnabled = Boolean(enabled);
   const defaultMinVisibleDist = Math.max(0, Number(minVisibleDistanceMeters) || 0);
   const capacity = Math.max(32, Math.trunc(Number(maxGlyphInstances) || 1024));
@@ -361,72 +364,36 @@ export function createSdfTextRenderer({
     basisRightArr = new Float32Array(capacity * 3);
     basisUpArr = new Float32Array(capacity * 3);
 
-    if (THREE && typeof THREE.InstancedBufferGeometry === 'function' && typeof THREE.Mesh === 'function') {
-      const baseQuad = new THREE.PlaneGeometry(1, 1);
-      threeGeometry = new THREE.InstancedBufferGeometry();
-      threeGeometry.index = baseQuad.index;
-      threeGeometry.attributes.position = baseQuad.attributes.position;
-      threeGeometry.attributes.uv = baseQuad.attributes.uv;
-      baseQuad.dispose();
-
-      const addInstAttr = (name, arr, itemSize) => {
-        const attr = new THREE.InstancedBufferAttribute(arr, itemSize);
-        if (typeof attr.setUsage === 'function' && THREE.DynamicDrawUsage !== undefined) {
-          attr.setUsage(THREE.DynamicDrawUsage);
-        }
-        threeGeometry.setAttribute(name, attr);
-        threeAttrs[name] = attr;
-      };
-
-      addInstAttr('aOriginPos', originPosArr, 3);
-      addInstAttr('aLocalOffsetScale', localOffsetScaleArr, 4);
-      addInstAttr('aAtlasUvRect', atlasUvRectArr, 4);
-      addInstAttr('aColorAlpha', colorAlphaArr, 4);
-      addInstAttr('aStyleParams', styleParamsArr, 4);
-      addInstAttr('aBasisRight', basisRightArr, 3);
-      addInstAttr('aBasisUp', basisUpArr, 3);
-      threeGeometry.instanceCount = 0;
-
-      const format = THREE.RedFormat ?? THREE.LuminanceFormat;
-      threeAtlasTexture = new THREE.DataTexture(
+    if (uiBackend.supportsInstancedTextMesh()) {
+      const built = uiBackend.createSdfInstancedQuadGeometry([
+        { name: 'aOriginPos', array: originPosArr, itemSize: 3 },
+        { name: 'aLocalOffsetScale', array: localOffsetScaleArr, itemSize: 4 },
+        { name: 'aAtlasUvRect', array: atlasUvRectArr, itemSize: 4 },
+        { name: 'aColorAlpha', array: colorAlphaArr, itemSize: 4 },
+        { name: 'aStyleParams', array: styleParamsArr, itemSize: 4 },
+        { name: 'aBasisRight', array: basisRightArr, itemSize: 3 },
+        { name: 'aBasisUp', array: basisUpArr, itemSize: 3 },
+      ]);
+      threeGeometry = built?.geometry || null;
+      if (built?.attributes) Object.assign(threeAttrs, built.attributes);
+      threeAtlasTexture = uiBackend.createSdfAtlasTexture(
         atlasManager.atlasData,
         atlasManager.getDiagnostics().atlasWidth,
         atlasManager.getDiagnostics().atlasHeight,
-        format,
-        THREE.UnsignedByteType
       );
-      threeAtlasTexture.wrapS = THREE.ClampToEdgeWrapping;
-      threeAtlasTexture.wrapT = THREE.ClampToEdgeWrapping;
-      threeAtlasTexture.minFilter = THREE.LinearFilter;
-      threeAtlasTexture.magFilter = THREE.LinearFilter;
-      threeAtlasTexture.generateMipmaps = false;
-      threeAtlasTexture.unpackAlignment = 1;
-      threeAtlasTexture.anisotropy = 1;
-      threeAtlasTexture.needsUpdate = true;
-
-      threeMaterial = new THREE.ShaderMaterial({
-        ...(THREE.GLSL3 ? { glslVersion: THREE.GLSL3 } : {}),
-        transparent: true,
-        depthTest: true,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        uniforms: {
-          uSdfAtlas: { value: threeAtlasTexture },
-          uOutlineColor: {
-            value: new THREE.Vector3(outlineColor[0] ?? 0.05, outlineColor[1] ?? 0.07, outlineColor[2] ?? 0.1),
-          },
-          uCameraRight: { value: new THREE.Vector3(1, 0, 0) },
-          uCameraUp: { value: new THREE.Vector3(0, 1, 0) },
-        },
+      threeMaterial = uiBackend.createSdfShaderMaterial({
+        atlasTexture: threeAtlasTexture,
+        outlineColor,
         vertexShader: THREE_SDF_TEXT_VERT,
         fragmentShader: THREE_SDF_TEXT_FRAG,
       });
-
-      threeMesh = new THREE.Mesh(threeGeometry, threeMaterial);
-      threeMesh.name = 'FtSdfTextInstancedMesh';
-      threeMesh.frustumCulled = false;
-      if (scene && typeof scene.add === 'function') {
-        scene.add(threeMesh);
+      threeMesh = threeGeometry && threeMaterial ? uiBackend.createMesh(threeGeometry, threeMaterial) : null;
+      if (threeMesh) {
+        threeMesh.name = 'FtSdfTextInstancedMesh';
+        threeMesh.frustumCulled = false;
+        if (scene && typeof scene.add === 'function') {
+          scene.add(threeMesh);
+        }
       }
     }
   }
@@ -726,7 +693,9 @@ export function createSdfTextRenderer({
     managedGpuResources.disposeAll();
     items.clear();
     if (threeMesh?.parent?.remove) threeMesh.parent.remove(threeMesh);
-    threeGeometry?.dispose?.(); threeMaterial?.dispose?.(); threeAtlasTexture?.dispose?.();
+    uiBackend.disposeResource(threeGeometry);
+    uiBackend.disposeResource(threeMaterial);
+    uiBackend.disposeResource(threeAtlasTexture);
     threeMesh = null; threeGeometry = null; threeMaterial = null; threeAtlasTexture = null;
   }
 

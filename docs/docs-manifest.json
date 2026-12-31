@@ -1,7 +1,7 @@
 {
   "$schema": "ft.engine.docs-manifest/v1",
   "engine": "FTEngine",
-  "version": "0.20.1.0",
+  "version": "0.23.0.0",
   "updatedAt": "2026-12-31",
   "defaultDocId": "docs-home",
   "assets": [
@@ -20,11 +20,11 @@
     { "id": "editor_design", "order": 60, "label": "06 编辑器、工具链与设计体系", "description": "FTEditor 3.0 宋韵敦煌设计系统、展示台规范、发包与远端调试" }
   ],
   "documents": [
-    { "id": "docs-home", "title": "FTEngine 官方帮助文档总入口", "path": "README.md", "category": "plan", "status": "active", "order": 1, "summary": "FTEngine v0.20.x 官方文档库总导航与 6 大帮助文档栏目索引" },
+    { "id": "docs-home", "title": "FTEngine 官方帮助文档总入口", "path": "README.md", "category": "plan", "status": "active", "order": 1, "summary": "FTEngine v0.23.x 官方文档库总导航与 6 大帮助文档栏目索引" },
     { "id": "plan-readme", "title": "引擎计划中枢导航", "path": "plan/README.md", "category": "plan", "status": "active", "order": 10, "summary": "docs/plan/ 目录职责说明、版本同步更新与防漂移维护铁律" },
-    { "id": "plan-roadmap", "title": "14 大引擎域成熟度路线图", "path": "plan/ROADMAP.md", "category": "plan", "status": "active", "order": 20, "summary": "对齐 v0.20.1.0 代码真源的全特性 14 域成熟度全景与中长期战略节奏" },
-    { "id": "plan-next", "title": "当前在建与下阶段细节计划 (#172~#174)", "path": "plan/NEXT_PLANS.md", "category": "plan", "status": "active", "order": 30, "summary": "决策 #171 已封版归档；在建 #172 VSM/动画混合树/离线帮助站点；排队 #173 AI/联机与 #174 大世界/运行时 UI" },
-    { "id": "plan-completed", "title": "已完成重大里程碑归档 (v0.1~v0.20.1.0)", "path": "plan/COMPLETED_MILESTONES.md", "category": "plan", "status": "active", "order": 40, "summary": "按 6 大引擎支柱分类归档截至 v0.20.1.0（含基础阴影封顶、KCC/多手柄、文档中枢）的重大里程碑与现役手册索引" },
+    { "id": "plan-roadmap", "title": "14 大引擎域成熟度路线图", "path": "plan/ROADMAP.md", "category": "plan", "status": "active", "order": 20, "summary": "对齐 v0.23.0.0 代码真源的全特性 14 域成熟度全景与中长期战略节奏" },
+    { "id": "plan-next", "title": "当前在建与下阶段细节计划 (#175 及演进路线)", "path": "plan/NEXT_PLANS.md", "category": "plan", "status": "active", "order": 30, "summary": "决策 #171~#174 已全量封版归档至 v0.23.0.0；当前在建 #175 跨 Web 3D 框架抽象层与去 Three.js 解耦" },
+    { "id": "plan-completed", "title": "已完成重大里程碑归档 (v0.1~v0.23.0.0)", "path": "plan/COMPLETED_MILESTONES.md", "category": "plan", "status": "active", "order": 40, "summary": "按 6 大引擎支柱分类归档截至 v0.23.0.0（含 VSM/BlendTree/千人AI/CSP联机/WorldPartition/运行时UI）的重大里程碑" },
 
     { "id": "arch-domain-refactor", "title": "FTEngine 整体架构设计与 Domain 大重构总纲", "path": "architecture/FTEngine整体架构设计与Domain大重构总纲.md", "category": "architecture", "status": "active", "order": 10, "summary": "13+1 纯净 Domain 单向分层 DAG 与跨模块零耦合边界总纲" },
     { "id": "arch-zero-copy", "title": "三层零拷贝架构与 Unity 组件化演进总案", "path": "architecture/FTEngine三层零拷贝架构与Unity组件化及去妥协演进总案.md", "category": "architecture", "status": "active", "order": 20, "summary": "L0 零拷贝底座、SoA 内存布局与组件化工程演进方案" },
@@ -34,6 +34,7 @@
     { "id": "arch-pipeline-rules", "title": "渲染管线架构复盘与防耦合设计铁律", "path": "architecture/渲染管线架构复盘与防耦合设计铁律.md", "category": "architecture", "status": "active", "order": 60, "summary": "RenderGraph 数据流单向贯通与渲染模块防耦合复盘铁律" },
     { "id": "core-world-spatial", "title": "大世界场景管理与渲染寻路架构总纲", "path": "core/大世界场景管理与渲染寻路架构总纲.md", "category": "architecture", "status": "active", "order": 70, "summary": "统一空间索引、±100m 原点漂移、大世界分区流式与多层寻路架构" },
     { "id": "arch-debug-blueprint", "title": "图形与工程调试体系四大支柱蓝图", "path": "FTEngine_调试体系与远端真机调试蓝图.md", "category": "architecture", "status": "active", "order": 80, "summary": "动态录屏时序回归、帧调试器、Shader 热编译与远端真机调试体系" },
+    { "id": "arch-web3d-backend-adapter", "title": "FtWeb3dBackendAdapter 跨 Web 3D 框架抽象层设计与迁移手册", "path": "architecture/FtWeb3dBackendAdapter_跨Web3D框架抽象层设计手册.md", "category": "architecture", "status": "active", "order": 85, "summary": "IFtWeb3dBackendDriver 跨 3D 框架契约、Three/Mock 双驱动、audit:three 只减不增守门与解耦路线" },
     { "id": "arch-v062-ref", "title": "v0.6.2 时间系统、双屏编辑器与不旋转相机演进案 (历史参考)", "path": "architecture/FTEngine_v0.6.2_时间系统_双屏编辑器_不旋转相机与HybridSoA演进方案.md", "category": "architecture", "status": "reference", "order": 90, "supersededBy": "plan/ROADMAP.md", "summary": "历史归档参考：FtTime 多源暂停栈、双屏编辑同步与软视野走廊相机早期基线" },
 
     { "id": "render-vm-handbook", "title": "FT VirtualMesh 使用必读手册", "path": "FT_VirtualMesh_使用必读手册.md", "category": "rendering", "status": "active", "order": 10, "summary": "FT-VM 百亿面虚拟几何、1 像素 GPU 拾取、动态刷怪池与四轨选型指南" },
