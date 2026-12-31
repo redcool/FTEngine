@@ -1,7 +1,7 @@
 {
   "$schema": "ft.engine.docs-manifest/v1",
   "engine": "FTEngine",
-  "version": "0.20.x",
+  "version": "0.20.1.0",
   "updatedAt": "2026-12-31",
   "defaultDocId": "docs-home",
   "assets": [
@@ -22,9 +22,9 @@
   "documents": [
     { "id": "docs-home", "title": "FTEngine 官方帮助文档总入口", "path": "README.md", "category": "plan", "status": "active", "order": 1, "summary": "FTEngine v0.20.x 官方文档库总导航与 6 大帮助文档栏目索引" },
     { "id": "plan-readme", "title": "引擎计划中枢导航", "path": "plan/README.md", "category": "plan", "status": "active", "order": 10, "summary": "docs/plan/ 目录职责说明、版本同步更新与防漂移维护铁律" },
-    { "id": "plan-roadmap", "title": "14 大引擎域成熟度路线图", "path": "plan/ROADMAP.md", "category": "plan", "status": "active", "order": 20, "summary": "对齐 v0.20.0.0 代码真源的全特性 14 域成熟度全景与中长期战略节奏" },
-    { "id": "plan-next", "title": "当前在建与下阶段细节计划 (#171~#174)", "path": "plan/NEXT_PLANS.md", "category": "plan", "status": "active", "order": 30, "summary": "决策 #171 基础阴影封顶/KCC/多手柄、#172 VSM/动画树/帮助站点、#173 AI/联机、#174 大世界/运行时 UI" },
-    { "id": "plan-completed", "title": "已完成重大里程碑归档 (v0.1~v0.20)", "path": "plan/COMPLETED_MILESTONES.md", "category": "plan", "status": "active", "order": 40, "summary": "按 6 大引擎能力支柱分类整理的已完成重大能力、真机性能基线与现役手册索引" },
+    { "id": "plan-roadmap", "title": "14 大引擎域成熟度路线图", "path": "plan/ROADMAP.md", "category": "plan", "status": "active", "order": 20, "summary": "对齐 v0.20.1.0 代码真源的全特性 14 域成熟度全景与中长期战略节奏" },
+    { "id": "plan-next", "title": "当前在建与下阶段细节计划 (#172~#174)", "path": "plan/NEXT_PLANS.md", "category": "plan", "status": "active", "order": 30, "summary": "决策 #171 已封版归档；在建 #172 VSM/动画混合树/离线帮助站点；排队 #173 AI/联机与 #174 大世界/运行时 UI" },
+    { "id": "plan-completed", "title": "已完成重大里程碑归档 (v0.1~v0.20.1.0)", "path": "plan/COMPLETED_MILESTONES.md", "category": "plan", "status": "active", "order": 40, "summary": "按 6 大引擎支柱分类归档截至 v0.20.1.0（含基础阴影封顶、KCC/多手柄、文档中枢）的重大里程碑与现役手册索引" },
 
     { "id": "arch-domain-refactor", "title": "FTEngine 整体架构设计与 Domain 大重构总纲", "path": "architecture/FTEngine整体架构设计与Domain大重构总纲.md", "category": "architecture", "status": "active", "order": 10, "summary": "13+1 纯净 Domain 单向分层 DAG 与跨模块零耦合边界总纲" },
     { "id": "arch-zero-copy", "title": "三层零拷贝架构与 Unity 组件化演进总案", "path": "architecture/FTEngine三层零拷贝架构与Unity组件化及去妥协演进总案.md", "category": "architecture", "status": "active", "order": 20, "summary": "L0 零拷贝底座、SoA 内存布局与组件化工程演进方案" },

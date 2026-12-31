@@ -285,3 +285,39 @@ export {
   buildPlaneMesh,
   buildPrimitiveMesh,
 } from './foundation/virtual-mesh/FtPrimitiveMeshBuilder.js';
+export {
+  VSM_SHADOW_MODES,
+  VSM_VIRTUAL_RESOLUTION,
+  VSM_PAGE_SIZE,
+  VSM_VIRTUAL_PAGES_PER_SIDE,
+  VSM_CLIPMAP_LEVELS,
+  VSM_CLIPMAP_PAGES_TOTAL,
+  VSM_DEFAULT_CLIPMAP_HALF_EXTENTS,
+  VSM_MAX_EXTRA_VIRTUAL_MAPS,
+  VSM_PAGE_DEBUG_STATES,
+  normalizeVsmShadowMode,
+  buildVsmLightBasis,
+  buildVsmOrthoMatrix,
+  packVsmPageTableEntry,
+  unpackVsmPageTableEntry,
+  createFtVirtualShadowMapAllocator,
+} from './foundation/virtual-mesh/FtVirtualShadowMapAllocator.js';
+export {
+  WGSL_VSM_PAGE_REQUEST_COMPUTE,
+  WGSL_VSM_PAGE_CLEAR_VERT,
+  WGSL_VSM_PAGE_COPY_SHADER,
+  WGSL_VSM_SHADOW_SAMPLER_HELPER,
+} from './foundation/virtual-mesh/FtVirtualShadowMapWgsl.js';
+export {
+  createWebGpuVirtualShadowMapPass,
+} from './foundation/virtual-mesh/WebGpuVirtualShadowMapPass.js';
+export {
+  FT_BLEND_TREE_2D_MODES,
+  createFtBlendTreeOutSlot,
+  createFtBlendTree1D,
+  createFtBlendTree2D,
+  FT_LAYER_BLEND_MODES,
+  createFtAnimLayerMask,
+  createFtAnimNotifyTrack,
+  extractRootMotionDelta,
+} from './animation/index.js';

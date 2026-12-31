@@ -3,24 +3,11 @@
 
 import { FT_RT_KEYS, FT_RENDER_STAGES, createFtRenderPassRegistry, registerBuiltinSfcPasses, createFtRenderPipelineControl } from '../render-pipeline/index.js';
 
-export const VM_GRAPH_STAGES = Object.freeze({
-  L3_CULL: 30,
-  L4_RASTER: 40,
-  L4_SHADOW: 45,
-  L5_RESOLVE: 50,
-  L5_COMPOSITE: 55,
-  L6_POST: 60,
-  L6_PRESENT: 65,
-});
+export const VM_GRAPH_STAGES = Object.freeze({ L3_CULL: 30, L4_RASTER: 40, L4_SHADOW: 45, L5_RESOLVE: 50, L5_COMPOSITE: 55, L6_POST: 60, L6_PRESENT: 65 });
 
 const PRE_RESOLVE_INTERRUPT_VIEW_MODE = Object.freeze({
-  l3_chunk_bvh_dag_cull: 2,
-  l4_hw_sw_hiz_raster: 1,
-  l4_csm_shadow: 4,
-  l4_csm_min_mip: 14,
-  l5_tile_depth_lights: 3,
-  l5_ss_gtao_contact: 15,
-  l5_ss_shadow_mask: 14,
+  l3_chunk_bvh_dag_cull: 2, l4_hw_sw_hiz_raster: 1, l4_csm_shadow: 4, l4_csm_min_mip: 14,
+  l5_tile_depth_lights: 3, l5_vsm_shadow_pass: 4, l5_ss_gtao_contact: 15, l5_ss_shadow_mask: 14,
 });
 
 export function resolveInterruptedPassViewMode(interruptedAtId, currentViewMode) {
@@ -48,42 +35,25 @@ export function createVirtualMeshRenderGraph({ backend = 'webgpu', device = null
 
   function addPass(passSpec) {
     assertValidVirtualMeshPass(passSpec);
-    if (metaByName.has(passSpec.name)) {
-      throw new Error(`VirtualMeshRenderGraph: duplicate pass name "${passSpec.name}"`);
-    }
+    if (metaByName.has(passSpec.name)) throw new Error(`VirtualMeshRenderGraph: duplicate pass name "${passSpec.name}"`);
     const stage = Number.isFinite(passSpec.stage) ? passSpec.stage : VM_GRAPH_STAGES.L5_RESOLVE;
     const meta = {
-      name: passSpec.name,
-      stage,
-      order: insertOrder++,
-      runCount: 0,
+      name: passSpec.name, stage, order: insertOrder++, runCount: 0,
       dispose: typeof passSpec.dispose === 'function' ? passSpec.dispose : null,
       isActive: typeof passSpec.isActive === 'function' ? passSpec.isActive : null,
     };
     metaByName.set(passSpec.name, meta);
-
     sfcPipeline.registerCallback(passSpec.name, {
       canExecute: (ctx) => (!meta.isActive || Boolean(meta.isActive(ctx.vmFrame))),
-      onExecute: (ctx) => {
-        passSpec.encode(ctx.encoder, ctx.vmFrame);
-        meta.runCount += 1;
-      },
-      onDestroy: () => {
-        meta.dispose?.();
-      },
+      onExecute: (ctx) => { passSpec.encode(ctx.encoder, ctx.vmFrame); meta.runCount += 1; },
+      onDestroy: () => { meta.dispose?.(); },
     });
-
-    // 即时按 stage 找插入点（绝不延迟重排覆盖外部 insertFeatureBefore / moveFeature 顺序！）
     const curList = sfcPipeline.listFeatures();
     let insertIdx = curList.length;
     for (let i = 0; i < curList.length; i += 1) {
       const existingMeta = metaByName.get(curList[i].id);
-      if (existingMeta && existingMeta.stage > stage) {
-        insertIdx = i;
-        break;
-      }
+      if (existingMeta && existingMeta.stage > stage) { insertIdx = i; break; }
     }
-
     const sfcStage = stage === VM_GRAPH_STAGES.L3_CULL ? FT_RENDER_STAGES.BEFORE_OPAQUES
       : stage === VM_GRAPH_STAGES.L4_SHADOW ? FT_RENDER_STAGES.SHADOWS
       : stage === VM_GRAPH_STAGES.L5_COMPOSITE ? FT_RENDER_STAGES.AFTER_OPAQUES
@@ -97,61 +67,30 @@ export function createVirtualMeshRenderGraph({ backend = 'webgpu', device = null
     return meta;
   }
 
-  function setPassEnabled(name, flag) {
-    return sfcPipeline.setFeatureEnabled(String(name), Boolean(flag));
-  }
+  const setPassEnabled = (name, flag) => sfcPipeline.setFeatureEnabled(String(name), Boolean(flag));
+  const isPassEnabled = (name) => Boolean(sfcPipeline.getFeature(String(name))?.enabled);
 
-  function isPassEnabled(name) {
-    return Boolean(sfcPipeline.getFeature(String(name))?.enabled);
-  }
-
-  /** 由统一 SFC 调度器按序执行整帧所有激活 Pass，自动同步硬件 GPU 耗时与中断断点画面预览。 */
   function execute(encoder, frameCtx) {
     if (disposed) return 0;
     const res = sfcPipeline.executeFrame({
-      encoder,
-      backend,
-      width: frameCtx?.rtW || 0,
-      height: frameCtx?.rtH || 0,
-      frameData: { vmFrame: frameCtx },
-      gpuTimingsByPassId: frameCtx?.gpuTimingsByPassId || null,
+      encoder, backend, width: frameCtx?.rtW || 0, height: frameCtx?.rtH || 0,
+      frameData: { vmFrame: frameCtx }, gpuTimingsByPassId: frameCtx?.gpuTimingsByPassId || null,
     });
-    // 若开发者在 F9 对某个中间 Pass 打了单步断点（跳过 l6_tsr_framegen_blit），仍将当前 _CameraColorTexture 渲染到 Gamma 以便肉眼检视中间结果！
-    if (res.interruptedAtId && res.interruptedAtId !== 'l6_tsr_framegen_blit' && frameCtx?.onInterruptedPresent) {
-      frameCtx.onInterruptedPresent(encoder, res.interruptedAtId);
-    }
+    if (res.interruptedAtId && res.interruptedAtId !== 'l6_tsr_framegen_blit' && frameCtx?.onInterruptedPresent) frameCtx.onInterruptedPresent(encoder, res.interruptedAtId);
     return res.executedCount;
   }
 
-  function getPassSummary() {
-    return sfcPipeline.listFeatures().map((f) => {
-      const m = metaByName.get(f.id);
-      return {
-        name: f.id,
-        stage: m?.stage ?? f.params?.stage ?? VM_GRAPH_STAGES.L5_COMPOSITE,
-        enabled: f.enabled,
-        runCount: m?.runCount ?? 0,
-      };
-    });
-  }
+  const getPassSummary = () => sfcPipeline.listFeatures().map((f) => {
+    const m = metaByName.get(f.id);
+    return { name: f.id, stage: m?.stage ?? f.params?.stage ?? VM_GRAPH_STAGES.L5_COMPOSITE, enabled: f.enabled, runCount: m?.runCount ?? 0 };
+  });
 
-  function dispose() {
-    if (disposed) return;
-    disposed = true;
-    sfcPipeline.dispose();
-    metaByName.clear();
-  }
+  function dispose() { if (disposed) return; disposed = true; sfcPipeline.dispose(); metaByName.clear(); }
 
   return {
-    addPass,
-    setPassEnabled,
-    isPassEnabled,
-    execute,
-    getPassSummary,
-    getSfcPipelineControl: () => sfcPipeline,
-    get frameExecutions() { return sfcPipeline.frameCount; },
-    get passCount() { return sfcPipeline.listFeatures().length; },
-    dispose,
+    addPass, setPassEnabled, isPassEnabled, execute, getPassSummary,
+    getSfcPipelineControl: () => sfcPipeline, get frameExecutions() { return sfcPipeline.frameCount; },
+    get passCount() { return sfcPipeline.listFeatures().length; }, dispose,
   };
 }
 
@@ -204,7 +143,7 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
     },
   });
   renderGraph.addPass({
-    name: 'l4_csm_shadow', label: 'L4 · 3-Cascade 太阳 CSM 阴影', stage: VM_GRAPH_STAGES.L4_SHADOW, isBuiltinVmPass: true, isActive: (f) => Boolean(f?.csmEnabled),
+    name: 'l4_csm_shadow', label: 'L4 · 3-Cascade 太阳 CSM 阴影', stage: VM_GRAPH_STAGES.L4_SHADOW, isBuiltinVmPass: true, isActive: (f) => Boolean(f?.csmEnabled && !f?.vsmEnabled),
     encode(enc, f) {
       f.csmMats = d.csm.renderCascades(enc, { camPos3: f.csmFocusPos3 || f.camPos3, camForward3: f.camFwdScratch, sunDir3: f.curSunDir, projScale: f.effProjScale, nearPlane: f.nearPlane, instanceCount: d.explicitInstCount + (d.dynSlotCount > 0 ? 65536 : 0), timeSec: f.timeSec || 0 });
       f.csmActiveMask = d.csm.lastActiveMask;
@@ -224,7 +163,7 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
     },
   });
   renderGraph.addPass({
-    name: 'l4_csm_min_mip', label: 'L4 · PCSS Min-Mip 阻挡物金字塔', stage: VM_GRAPH_STAGES.L4_SHADOW + 0.5, isBuiltinVmPass: true, isActive: (f) => Boolean(f?.csmEnabled && f?.needPcssMinMip),
+    name: 'l4_csm_min_mip', label: 'L4 · PCSS Min-Mip 阻挡物金字塔', stage: VM_GRAPH_STAGES.L4_SHADOW + 0.5, isBuiltinVmPass: true, isActive: (f) => Boolean(f?.csmEnabled && !f?.vsmEnabled && f?.needPcssMinMip),
     encode(enc, f) {
       f.csmMinMipView = d.csmMinMipPass ? d.csmMinMipPass.encode(enc, f.csmActiveMask ?? 7, f.tsFrame) : null;
       bb.setExternalTarget(FT_RT_KEYS.MAIN_LIGHT_SHADOW_MIN_MIP_TEXTURE, f.csmMinMipView);
@@ -235,6 +174,20 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
     encode(enc, f) {
       d.hdrGammaBlit.resetPingPong();
       d.tileLightCuller?.encode(enc, { width: f.rtW, height: f.rtH, invVp16: f.invEffVp, hwDepthView: f.depthView, swDepthBuf: d.swRaster.getSwDepthBuffer(), mergedDepthView: f.mergedDepthView, camPos3: f.camPos3, camForward3: f.camFwdScratch, nearPlane: f.nearPlane }, f.tsFrame);
+    },
+  });
+  renderGraph.addPass({
+    name: 'l5_vsm_shadow_pass', label: 'L5 · UE5 VSM 16K² 虚拟阴影图（反馈+稀疏脏页光栅化）', stage: VM_GRAPH_STAGES.L4_SHADOW + 1.5, isBuiltinVmPass: true,
+    isActive: (f) => Boolean(f?.vsmEnabled && d.vsmPass),
+    encode(enc, f) {
+      const r = d.vsmPass.encode(enc, {
+        width: f.rtW, height: f.rtH, invVp16: f.invEffVp, mergedDepthView: f.mergedDepthView,
+        camPos3: f.csmFocusPos3 || f.camPos3, camForward3: f.camFwdScratch, sunDir3: f.curSunDir,
+        instanceCount: d.explicitInstCount + (d.dynSlotCount > 0 ? 65536 : 0),
+        cullingMask: f.cullingMask ?? 0xffffffff, timeSec: f.timeSec || 0,
+        hasDynamicMoving: Boolean(f.hasDynamicMoving), onDynamicShadowRaster: f.onDynamicShadowRaster,
+      });
+      f.didVsmFeedbackCopy = Boolean(r?.didFeedbackCopy);
     },
   });
   renderGraph.addPass({
@@ -249,7 +202,7 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
   });
   renderGraph.addPass({
     name: 'l5_ss_shadow_mask', label: 'L5 · 屏幕空间阴影图合成（PCSS+接触影）', stage: VM_GRAPH_STAGES.L4_SHADOW + 3, isBuiltinVmPass: true,
-    isActive: () => Boolean(d.ssShadowPass?.isEnabled),
+    isActive: (f) => Boolean(d.ssShadowPass?.isEnabled && !f?.vsmEnabled),
     encode(enc, f) {
       const minMipV = f.csmMinMipView || d.csmMinMipPass?.getOutputView();
       const aoV = f.ssAoContactView || d.gtaoPass?.getWhiteView();

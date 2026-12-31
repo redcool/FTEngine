@@ -1,6 +1,6 @@
 {
   "name": "ft-engine",
-  "version": "0.20.1.0",
+  "version": "0.21.0.0",
   "description": "宽基组件化 Three.js 轻 3A 引擎构件库（纯净 13+1 Domain 架构，WebGL2 保底 + WebGPU 增强双轨，运行期与开发期严格物理隔离）",
   "type": "module",
   "main": "./index.js",
@@ -14,7 +14,9 @@
     "test:foundation": "node --import ../FTCommonTools/static-dev-server/FtWorkspaceLoader.mjs --test foundation/*/*.test.mjs",
     "audit:shaders": "node ./tools/audit-shaders.mjs",
     "audit:demos": "node ./tools/audit-demos.mjs",
-    "audit:textures": "node ./tools/audit-textures.mjs"
+    "audit:textures": "node ./tools/audit-textures.mjs",
+    "docs:build": "node ./tools/build-help-docs.mjs",
+    "docs:check": "node ./tools/build-help-docs.mjs --check"
   },
   "exports": {
     ".": "./index.js",
@@ -24,6 +26,9 @@
     "./foundation/virtual-mesh/shadow-atlas": "./foundation/virtual-mesh/FtShadowAtlasAllocator.js",
     "./foundation/virtual-mesh/shadow-tier": "./foundation/virtual-mesh/FtShadowTierPolicy.js",
     "./foundation/virtual-mesh/shadow-cache": "./foundation/virtual-mesh/FtShadowStaticDynamicCache.js",
+    "./foundation/virtual-mesh/vsm-allocator": "./foundation/virtual-mesh/FtVirtualShadowMapAllocator.js",
+    "./foundation/virtual-mesh/vsm-wgsl": "./foundation/virtual-mesh/FtVirtualShadowMapWgsl.js",
+    "./foundation/virtual-mesh/vsm-pass": "./foundation/virtual-mesh/WebGpuVirtualShadowMapPass.js",
     "./foundation/virtual-mesh/primitives": "./foundation/virtual-mesh/FtPrimitiveMeshBuilder.js",
     "./foundation/render-pipeline": "./foundation/render-pipeline/index.js",
     "./foundation/scene-graph": "./foundation/scene-graph/index.js",
@@ -52,6 +57,8 @@
     "./physics/job-stepper": "./physics/FtPhysicsJobStepper.js",
     "./physics-gpu": "./physics-gpu/index.js",
     "./animation": "./animation/index.js",
+    "./animation/blend-tree": "./animation/state-machine/FtBlendTree.js",
+    "./animation/layer-mask": "./animation/state-machine/FtAnimLayerMaskAndNotifies.js",
     "./ai": "./ai/index.js",
     "./world": "./world/index.js",
     "./world/camera": "./world/camera/index.js",

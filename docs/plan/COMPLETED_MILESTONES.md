@@ -1,6 +1,6 @@
-# `FTEngine` 已完成重大里程碑归档（`v0.1.0.0 → v0.20.0.0`）
+# `FTEngine` 已完成重大里程碑归档（`v0.1.0.0 → v0.20.1.0`）
 
-> **归档范围**：截至 **`FTEngine v0.20.0.0`**（2026-12-31 · 累计 28+ 连续零返工版本）已正式验收封版的全部核心能力。  
+> **归档范围**：截至 **`FTEngine v0.20.1.0`**（`ef42681`，2026-12-31 · 累计 29+ 连续零返工版本）已正式验收封版的全部核心能力。  
 > **说明**：本文件按 **6 大引擎支柱** 提炼已落地的核心成果与实机验证基线，并浓缩留存原一次性临时验收/诊断表（`v0.8.1`、`v0.9.6`、`v1.0.0`、`决策#137` 等）的关键指标，避免文档库堆砌流水账。  
 > **关联文档**：[计划中枢导航](./README.md) ｜ [14 域全景路线图](./ROADMAP.md) ｜ [当前与下阶段计划](./NEXT_PLANS.md)
 
@@ -31,6 +31,9 @@
 - **`32×18×24` 3D Clustered 光照、4 平行光全阴影与 `4096²` Shadow Atlas（`v0.19.0.0 ~ v0.19.1.0` · 决策 #167/#169）**：
   - `v0.19.0.0`：WebGPU 光照升级 `32×18×24` 对数深度 3D Clustered（`128×432 rgba32uint` `884 KB`，0 Storage Buffer，供 Deferred / Forward+ 复用）+ `FtDepthOnlyBoxLightOverlay` 轻氛围光叠加；
   - `v0.19.1.0`：支持最多 **4 盏平行光全部投射实时阴影**（自动最亮主太阳 + Inspector `isPrimarySun` 手动指定太阳）+ `4096²` 自适应 Shadow Atlas（实测 16 投影灯 `1.83ms` 零闪烁）+ L0 `FtPrimitiveMeshBuilder` 标准 3D 原语几何单一真源。
+- **基础阴影方案全面封顶（`v0.20.1.0` · 决策 #171 · `ef42681`）**：
+  - **WebGPU 阴影封顶**：落地 `FtShadowTierPolicy`（`4K / 2K` 可配置且 `2K` 硬件自动自适应分档）、`FtShadowStaticDynamicCache`（Scissored 真动静分离双缓存深度拆分，静止区域零重复绘制、动态物体增量叠加）与 4 平行光全阴影 + 主太阳指定（`v0920` 接入动静分离与 4K/2K 档位联动，稳态 `0 BindGroup/帧`）；
+  - **WebGL2 阴影定型**：在 `EventDrivenCsmShadowSystem`、`ThreeCsmShadowMounter` 与 `ThreeAdditionalLightShadowAtlas` 固化 **1 平行光 CSM（支持实时退化 1 级联保低端满帧）+ 8 局部阴影切片上限（4 点光或 8 聚光）**。
 - **漫射 GI 与 `FTWater 2.1`（`v0.10.x / v0.16.0.0`）**：
   - 固化高/中/低 3 档漫射 GI（低档 SH16 / 中档 SH16+ColorMipmap / 高档 +1-Bounce/DDGI）与双份 PMREM 反射探针 → 详见 [GI/SH16/IBL 设计案](../rendering/PBR全局SH16与SH9球谐环境探针及双份PMREM反射探针真上屏设计案.md)；
   - `FTWater 2.1`：单 Mesh 共享顶点 Cube + 多级联 Crest FFT + 持久白沫 + FlowMap 双相流场 + KTX2 压缩分级，首帧异步秒开（`157ms` 0 同步阻断）→ 详见 [水体植被与后效设计案](../rendering/水体植被短毛Box家族与后效反射增强设计案.md)。
@@ -53,8 +56,11 @@
 - **多相机栈与防眩晕动作相机（`v0.6.x ~ v0.15.0.0`）**：
   - `FtRenderCameraStack` + `FtPipRenderTargetPool` + 32-bit Layer 剔除 + 分屏自适应 FOV（`v1160`）；
   - `SoulsCameraRig` 球体扫掠 0 穿面 + 屏门 Dither + 艾尔登法环软走廊锁怪（`±15°` 零甩头）+ 零自动旋转铁律 → 详见 [Camera 子域设计案](../world/Camera子域与SoulsCameraRig收敛设计案.md)、[锁怪相机研究案](../camera/艾尔登法环锁怪相机深度研究与改造设计案.md)。
-- **物理底盘、载具悬架与 GPU 粒子（`v0.5.x / v0.15.0.0`）**：
-  - CPU 权威碰撞（32B BLAS BVH / SphereCast / CCD / 13 骨 Ragdoll）、WebGPU XPBD 粒子布料、可选 `Plugins/rapier3d`（默认 0 KB）、`FtVehicleSuspensionSystem` 4 轮射线悬架物理（`v0.15.0.0`）→ 详见 [PhaseH 物理与交互案](../physics/大世界物理与交互体系PhaseH_统一粒子XPBD物理底盘与弹簧臂Dither及Gizmo技术设计案.md)。
+- **物理底盘、KCC 角色控制器、异步步进与载具悬架（`v0.5.x / v0.15.0.0 / v0.20.1.0`）**：
+  - CPU 权威碰撞（32B BLAS BVH / SphereCast / CCD / 13 骨 Ragdoll）、WebGPU XPBD 粒子布料、可选 `Plugins/rapier3d`（默认 0 KB）、`FtVehicleSuspensionSystem` 4 轮射线悬架物理（`v0.15.0.0`）；
+  - `v0.20.1.0`（决策 #171）：新增商业级 `FtKinematicCharacterController`（斜坡限角攀爬、台阶迈步、移动平台随行、蹲伏胶囊防顶头）与 `FtPhysicsJobStepper`（`WorkerJobSystem` 异步物理批步进）→ 详见 [PhaseH 物理与交互案](../physics/大世界物理与交互体系PhaseH_统一粒子XPBD物理底盘与弹簧臂Dither及Gizmo技术设计案.md)。
+- **跨端多手柄与动作输入缓冲（`v0.20.1.0` · 决策 #171）**：
+  - 落地 `FtGamepadAndHapticsAdapter`（4 手柄 / SteamDeck 自动识别、摇杆死区响应曲线与双马达震动反馈）与 `FtInputBufferAndRebindStore`（防吞键动作输入缓冲队列 + 运行时改键持久化）→ 详见 [统一输入映射设计案](../input/统一输入映射上下文与触发器系统设计案.md)。
 - **角色动画手感与空间音频 3A（`v0.5.x / v0.15.0.0`）**：
   - FTAT v2 71 骨 GPU 蒙皮、魂系 4 层混合、UE5 运动手感核（距离匹配/Lean/Turn-In-Place/Foot IK）→ 详见 [UE5 手感设计案](../animation/UE5标杆第三人称相机与角色运动动画手感磨合技术设计案.md)；
   - 3A 音频套件：`FtAudioOcclusionSolver` + `FtReverbZoneManager` + `FtAudioMixerSnapshots` + `FtSoundCueLibrary` + `FtAudioSourceSoaPool`（`v0.15.0.0`）。
@@ -78,6 +84,8 @@
 ## 六、工程工具链、发包剥离、远端调试与 QA 门禁
 
 - **多平台发包与局域网远端真机 Debugger（`v0.12.0.0`）**：落地 `build-deploy/`（Web / Desktop / Android / iOS / 小游戏配置与 `--release 0 B` 剥离编辑态/文档）与 `remote-debugger/`（PC↔真机双向属性/Shader 热更同步）→ 详见 [发包与远端调试总案](../design/DESIGN-ENG-BUILD-DEPLOY-DEBUGGER-001.md)。
-- **Shader 热编、帧调试器、MCP 与 8 大自动化门禁（`v0.10.x ~ v0.20.0.0`）**：
+- **引擎计划中枢与规范文档体系（`v0.20.1.0` · 决策 #171）**：
+  - 建立 `docs/plan/{README,ROADMAP,NEXT_PLANS,COMPLETED_MILESTONES}.md` 人机共享计划中枢与 `docs/docs-manifest.json`（48/48 文档 1:1 登记、0 孤儿、0 死链、0 盘符），全库历史 13 处断链清零，`--release 0 B` 物理剥离 `docs/`。
+- **Shader 热编、帧调试器、MCP 与 8 大自动化门禁（`v0.10.x ~ v0.20.1.0`）**：
   - 毫秒级 `FtLiveShaderRegistry` + `FtFrameDebuggerPanel` + 15 工具 stdio MCP Server；
   - 固化分层 `npm run test:unit` / `test:e2e` / `test:foundation`、`audit:shaders`（GLSL + WGSL 真编译）、`audit:demos`（90/90 页 HTTP 200）、`audit:textures`、跨仓 `SourceCopyGuard` 与永久 **QA 双支 MP4 录屏终验铁律**。

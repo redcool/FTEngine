@@ -169,30 +169,14 @@ export function writeVmCullUniforms({
   explicitInstCount, maxVisDraws, useHiZThisFrame, hiZDims,
   maxTaskTiles, curImpDist, effSwPx, orthoFlag, cullingMask,
 }) {
-  cullUniformCpu.set(effVp, 0);
-  cullUniformCpu.set(prevHiZVp, 16);
-  cullUniformCpu[32] = camPos3[0];
-  cullUniformCpu[33] = camPos3[1];
-  cullUniformCpu[34] = camPos3[2];
-  cullUniformCpu[35] = effProjScale;
-  cullUniformCpu[36] = effErrorPx;
-  cullUniformCpu[37] = safeNearPlane;
-  cullUniformCpu[38] = explicitInstCount;
-  cullUniformCpu[39] = maxVisDraws;
-  extractFrustumPlanes6Into(effVp, frustumScratch);
-  cullUniformCpu.set(frustumScratch, 40);
-  cullUniformCpu[64] = useHiZThisFrame ? hiZDims.width : 0;
-  cullUniformCpu[65] = useHiZThisFrame ? hiZDims.height : 0;
-  cullUniformCpu[66] = useHiZThisFrame ? Math.max(0, hiZDims.mipCount - 1) : 0;
-  cullUniformCpu[67] = maxTaskTiles;
-  cullUniformCpu[68] = curImpDist;
-  cullUniformCpu[69] = effSwPx;
-  cullUniformCpu[70] = 0;
-  cullUniformCpu[71] = orthoFlag ? 1.0 : 0.0;
-  cullUniformU32[72] = cullingMask >>> 0;
-  cullUniformU32[73] = 0;
-  cullUniformU32[74] = 0;
-  cullUniformU32[75] = 0;
+  cullUniformCpu.set(effVp, 0); cullUniformCpu.set(prevHiZVp, 16);
+  cullUniformCpu[32] = camPos3[0]; cullUniformCpu[33] = camPos3[1]; cullUniformCpu[34] = camPos3[2]; cullUniformCpu[35] = effProjScale;
+  cullUniformCpu[36] = effErrorPx; cullUniformCpu[37] = safeNearPlane; cullUniformCpu[38] = explicitInstCount; cullUniformCpu[39] = maxVisDraws;
+  extractFrustumPlanes6Into(effVp, frustumScratch); cullUniformCpu.set(frustumScratch, 40);
+  cullUniformCpu[64] = useHiZThisFrame ? hiZDims.width : 0; cullUniformCpu[65] = useHiZThisFrame ? hiZDims.height : 0;
+  cullUniformCpu[66] = useHiZThisFrame ? Math.max(0, hiZDims.mipCount - 1) : 0; cullUniformCpu[67] = maxTaskTiles;
+  cullUniformCpu[68] = curImpDist; cullUniformCpu[69] = effSwPx; cullUniformCpu[70] = 0; cullUniformCpu[71] = orthoFlag ? 1.0 : 0.0;
+  cullUniformU32[72] = cullingMask >>> 0; cullUniformU32[73] = 0; cullUniformU32[74] = 0; cullUniformU32[75] = 0;
 }
 
 export const MAX_VM_ADDITIONAL_DIR_LIGHTS = 3;
@@ -228,6 +212,7 @@ export function writeVmResolveUniforms({
   bentNormalStrength = 1.0, specularAaStrength = 1.0, specularAaMaxVar = 0.18,
   giVolumeSkyVis = 1.0, giVolumeIblInt = 1.0, giVolumeIblRoughBias = 0.0, giVolumeActive = false,
   addShadowVPs = null, addShadowParams = null, addDirLights = null, addDirShadowTiles = null, clusterZNear = 0.5, clusterZFar = 600.0,
+  vsmEnabled = false, vsmDebugOverlay = false, vsmPoolPagesPerSide = 32,
 }) {
   const penScales = computeCsmPenumbraScales(csm.lastHalfExtents, csm.shadowMapSize, curPcssSoftness, csm.lastZSpans);
   const biases = computeAdaptiveCsmBiases(csm.lastHalfExtents, csm.shadowMapSize, csm.lastZSpans);
@@ -245,6 +230,7 @@ export function writeVmResolveUniforms({
   resolveF32[119] = safeCluNear;
   resolveF32[123] = camFwdScratch[0]; resolveF32[127] = camFwdScratch[1]; resolveF32[131] = camFwdScratch[2]; resolveF32[135] = orthoFlag ? 1.0 : 0.0;
   resolveF32[139] = 1.0 / Math.log(safeCluFar / safeCluNear);
+  resolveF32[143] = vsmEnabled ? 1.0 : 0.0; resolveF32[147] = vsmDebugOverlay ? 1.0 : 0.0; resolveF32[151] = Number(vsmPoolPagesPerSide) || 32.0;
   resolveF32[155] = bentNormalStrength; resolveF32[159] = specularAaStrength; resolveF32[163] = giVolumeSkyVis; resolveF32[167] = giVolumeIblInt;
   resolveF32[171] = giVolumeIblRoughBias; resolveF32[175] = specularAaMaxVar; resolveF32[179] = giVolumeActive ? 1.0 : 0.0;
   if (addShadowVPs && addShadowVPs.length >= 128) resolveF32.set(addShadowVPs.subarray(0, 128), 180); else resolveF32.fill(0, 180, 308);
@@ -344,6 +330,8 @@ export function buildVmRendererStats(s) {
     clusteredLightStats: s.tileLightCuller?.getClusteredStats?.() || null,
     additionalShadowStats: s.additionalShadowPass ? s.additionalShadowPass.getStats() : null,
     shadowAtlasStats: s.additionalShadowPass ? (s.additionalShadowPass.getShadowAtlasStats ? s.additionalShadowPass.getShadowAtlasStats() : s.additionalShadowPass.getAtlasStats()) : null,
+    shadowMode: s.shadowMode || 'atlas_adaptive',
+    vsmStats: s.vsmPass ? s.vsmPass.getStats() : null,
     waterEnabled: s.waterPass.isEnabled,
     supportsSubgroups: s.supportsSubgroups,
     autoDrsEnabled: s.autoDrsEnabled,

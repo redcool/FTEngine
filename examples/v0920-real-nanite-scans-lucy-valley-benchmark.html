@@ -258,17 +258,24 @@
           <button id="btn-ss-shadow" class="active">屏幕阴影图: 开</button>
           <button id="btn-ss-half">阴影半分辨: 关</button>
         </div>
-        <div class="ctrl-row" style="margin-top:4px;margin-bottom:3px;">
-          <span class="hud-inline-lbl">Shadow Atlas</span>
+        <div class="seg-group" style="margin:4px 0 3px;">
+          <button id="btn-shadow-mode-atlas" class="active" title="阴影引擎：默认基础方案 4K/2K 自适应 Shadow Atlas + 动静分离双缓存">Adaptive Atlas (默认)</button>
+          <button id="btn-shadow-mode-vsm" title="阴影引擎：旗舰 UE5 风格 16K² 虚拟阴影图 VSM + 稀疏物理页池">UE5 VSM (16K²)</button>
+        </div>
+        <div class="ctrl-row" style="margin-top:3px;margin-bottom:3px;">
+          <span class="hud-inline-lbl">阴影池分辨</span>
           <div class="seg-group" style="margin:0;">
-            <button id="btn-shadow-atlas-auto" class="active" title="自动按设备上限选择最优 Shadow Atlas（桌面 4096² / 移动 2048²）">Auto(4K)</button>
-            <button id="btn-shadow-atlas-4k" title="4096² 高清 Shadow Atlas（受设备 maxTextureDimension2D 保护）">4096²</button>
-            <button id="btn-shadow-atlas-2k" title="2048² 轻量 Shadow Atlas（省显存/低端 GPU）">2048²</button>
+            <button id="btn-shadow-atlas-auto" class="active" title="自动按设备上限选择最优 Shadow Atlas / VSM 物理页池（桌面 4096² / 移动 2048²）">Auto(4K)</button>
+            <button id="btn-shadow-atlas-4k" title="4096² 高清 Shadow Atlas / VSM 物理页池（1024 页）">4096²</button>
+            <button id="btn-shadow-atlas-2k" title="2048² 轻量 Shadow Atlas / VSM 物理页池（256 页）">2048²</button>
           </div>
         </div>
         <div class="btn-row-2">
           <button id="btn-shadow-static-split" class="active" title="静态阴影缓存与动态投影体分离双缓存（动态体移动时静态重绘=0）">动静阴影分离: 开</button>
           <button id="btn-shadow-dyn-caster" title="生成平滑巡游动态投影测试体，实时验证静重绘=0与动叠加递增">动态阴影测试体: 关</button>
+        </div>
+        <div style="margin-top:3px;">
+          <button id="btn-vsm-debug-overlay" style="width:100%;" title="开启 UE5 VSM 物理页表网格叠显（绿=缓存命中 / 红=本帧重绘 / 蓝=动态脏页）">VSM 页表可视化: 关</button>
         </div>
       </div>
 
@@ -964,6 +971,8 @@
     let shadowDynCasterDemoOn = false;
     let shadowDynCasterSlot = -1;
     let shadowDynPhase = 0;
+    let curShadowMode = params.get('shadowMode') === 'vsm_virtual' ? 'vsm_virtual' : 'atlas_adaptive';
+    let vsmDebugOverlayOn = params.get('vsmDebug') === '1';
     let curThermalPacing = (params.get('uncapped') === '1' || params.get('fps') === '0')
       ? FT_THERMAL_PACING_MODES.UNCAPPED
       : (params.get('fps') === '120' ? FT_THERMAL_PACING_MODES.PACED_120 : FT_THERMAL_PACING_MODES.VSYNC_60);
@@ -3103,6 +3112,9 @@
       vmRenderer.setAdditionalDirectionalLights?.(lightStore.resolveAdditionalDirectionalLights(3));
       vmRenderer.setShadowAtlasResolution?.(curShadowAtlasMode);
       vmRenderer.setShadowStaticDynamicSplit?.(shadowStaticSplitOn);
+      vmRenderer.setVsmPhysicalPoolResolution?.(curShadowAtlasMode);
+      vmRenderer.setShadowMode?.(curShadowMode);
+      vmRenderer.setVsmDebugOverlay?.(vsmDebugOverlayOn);
       if (shadowDynCasterDemoOn) updateDynamicShadowCasterPose(0);
       if (typeof syncLightsHudCount === 'function') syncLightsHudCount();
       if (typeof clearSelection === 'function') clearSelection();
@@ -3225,6 +3237,8 @@
       resetFpsWindow();
     });
     const syncShadowAtlasSplitUi = () => {
+      $('btn-shadow-mode-atlas')?.classList.toggle('active', curShadowMode !== 'vsm_virtual');
+      $('btn-shadow-mode-vsm')?.classList.toggle('active', curShadowMode === 'vsm_virtual');
       $('btn-shadow-atlas-auto')?.classList.toggle('active', curShadowAtlasMode === 'auto');
       $('btn-shadow-atlas-4k')?.classList.toggle('active', curShadowAtlasMode === 4096);
       $('btn-shadow-atlas-2k')?.classList.toggle('active', curShadowAtlasMode === 2048);
@@ -3235,6 +3249,10 @@
       if ($('btn-shadow-dyn-caster')) {
         $('btn-shadow-dyn-caster').classList.toggle('active', shadowDynCasterDemoOn);
         $('btn-shadow-dyn-caster').textContent = `动态阴影测试体: ${shadowDynCasterDemoOn ? '开' : '关'}`;
+      }
+      if ($('btn-vsm-debug-overlay')) {
+        $('btn-vsm-debug-overlay').classList.toggle('active', vsmDebugOverlayOn);
+        $('btn-vsm-debug-overlay').textContent = `VSM 页表可视化: ${vsmDebugOverlayOn ? '开' : '关'}`;
       }
     };
     function computeDynamicShadowCasterPos(phase) {
@@ -3271,11 +3289,49 @@
       const norm = (mode === 'auto' || mode == null) ? 'auto' : (Number(mode) <= 2048 ? 2048 : 4096);
       curShadowAtlasMode = norm;
       const res = vmRenderer?.setShadowAtlasResolution?.(curShadowAtlasMode) || { requestedResolution: curShadowAtlasMode, effectiveResolution: curShadowAtlasMode === 2048 ? 2048 : 4096 };
+      vmRenderer?.setVsmPhysicalPoolResolution?.(curShadowAtlasMode);
       syncShadowAtlasSplitUi();
       const st = vmRenderer?.getStats?.();
-      if (st?.shadowAtlasStats) statisticsPanel?.updateMetrics?.({ shadowAtlasStats: st.shadowAtlasStats });
+      if (st?.shadowAtlasStats || st?.vsmStats) {
+        statisticsPanel?.updateMetrics?.({ shadowMode: curShadowMode, shadowAtlasStats: st.shadowAtlasStats ?? null, vsmStats: st.vsmStats ?? null });
+      }
       resetFpsWindow();
       return res;
+    }
+    function setShadowModeInV0920(mode = 'atlas_adaptive') {
+      curShadowMode = mode === 'vsm_virtual' ? 'vsm_virtual' : 'atlas_adaptive';
+      vmRenderer?.setVsmPhysicalPoolResolution?.(curShadowAtlasMode);
+      vmRenderer?.setShadowMode?.(curShadowMode);
+      vmRenderer?.setVsmDebugOverlay?.(curShadowMode === 'vsm_virtual' ? vsmDebugOverlayOn : false);
+      syncShadowAtlasSplitUi();
+      const st = vmRenderer?.getStats?.();
+      if (st) {
+        statisticsPanel?.updateMetrics?.({ shadowMode: curShadowMode, shadowAtlasStats: st.shadowAtlasStats ?? null, vsmStats: st.vsmStats ?? null });
+      }
+      resetFpsWindow();
+      return curShadowMode;
+    }
+    function setVsmPhysicalPoolResolutionInV0920(mode = 'auto') {
+      const norm = (mode === 'auto' || mode == null) ? 'auto' : (Number(mode) <= 2048 ? 2048 : 4096);
+      curShadowAtlasMode = norm;
+      const res = vmRenderer?.setVsmPhysicalPoolResolution?.(curShadowAtlasMode) || { requestedResolution: curShadowAtlasMode, effectiveResolution: curShadowAtlasMode === 2048 ? 2048 : 4096 };
+      vmRenderer?.setShadowAtlasResolution?.(curShadowAtlasMode);
+      syncShadowAtlasSplitUi();
+      const st = vmRenderer?.getStats?.();
+      if (st) statisticsPanel?.updateMetrics?.({ shadowMode: curShadowMode, shadowAtlasStats: st.shadowAtlasStats ?? null, vsmStats: st.vsmStats ?? null });
+      resetFpsWindow();
+      return res;
+    }
+    function setVsmDebugOverlayInV0920(enabled, { autoSwitchVsm = true } = {}) {
+      vsmDebugOverlayOn = Boolean(enabled);
+      if (vsmDebugOverlayOn && autoSwitchVsm && curShadowMode !== 'vsm_virtual') {
+        curShadowMode = 'vsm_virtual';
+        vmRenderer?.setVsmPhysicalPoolResolution?.(curShadowAtlasMode);
+        vmRenderer?.setShadowMode?.(curShadowMode);
+      }
+      vmRenderer?.setVsmDebugOverlay?.(vsmDebugOverlayOn);
+      syncShadowAtlasSplitUi();
+      return vsmDebugOverlayOn;
     }
     function setShadowStaticDynamicSplitInV0920(enabled) {
       shadowStaticSplitOn = Boolean(enabled);
@@ -3303,11 +3359,14 @@
       return { enabled: shadowDynCasterDemoOn, slot: shadowDynCasterSlot };
     }
     syncShadowAtlasSplitUi();
+    $('btn-shadow-mode-atlas')?.addEventListener('click', () => setShadowModeInV0920('atlas_adaptive'));
+    $('btn-shadow-mode-vsm')?.addEventListener('click', () => setShadowModeInV0920('vsm_virtual'));
     $('btn-shadow-atlas-auto')?.addEventListener('click', () => setShadowAtlasResolutionInV0920('auto'));
     $('btn-shadow-atlas-4k')?.addEventListener('click', () => setShadowAtlasResolutionInV0920(4096));
     $('btn-shadow-atlas-2k')?.addEventListener('click', () => setShadowAtlasResolutionInV0920(2048));
     $('btn-shadow-static-split')?.addEventListener('click', () => setShadowStaticDynamicSplitInV0920(!shadowStaticSplitOn));
     $('btn-shadow-dyn-caster')?.addEventListener('click', () => setShadowDynamicCasterDemoInV0920(!shadowDynCasterDemoOn));
+    $('btn-vsm-debug-overlay')?.addEventListener('click', () => setVsmDebugOverlayInV0920(!vsmDebugOverlayOn));
     $('btn-gtao').classList.toggle('active', gtaoOn);
     $('btn-gtao').textContent = `GTAO+接触影: ${gtaoOn ? '开' : '关'}`;
     $('btn-gtao').addEventListener('click', () => {
@@ -4629,7 +4688,9 @@
             cullChunk: st.visibleChunks, cullInst: st.instSurviving, cullClu: (st.hwVisibleClusters || 0) + (st.swRasterClusters || 0),
             pagePoolPages: st.streaming?.residentPages || 0, pagePoolMb: ((st.streaming?.residentPages || 0) * 64) / 1024,
             clusteredLightStats: st.clusteredLightStats ?? null,
+            shadowMode: vmRenderer?.getShadowMode?.() || curShadowMode,
             shadowAtlasStats: st.shadowAtlasStats ?? null,
+            vsmStats: st.vsmStats ?? null,
             passTimings: lastPerPassTimings,
           });
           if ($('st-thermal-warn')) {
@@ -4741,11 +4802,18 @@
       },
       getAdditionalDirectionalLights: () => lightStore.getAdditionalDirectionalLights(3),
       getShadowAtlasStats: () => vmRenderer?.getStats?.()?.shadowAtlasStats ?? null,
+      getVsmStats: () => vmRenderer?.getStats?.()?.vsmStats ?? null,
+      setShadowMode: setShadowModeInV0920,
+      getShadowMode: () => vmRenderer?.getShadowMode?.() || curShadowMode,
+      setVsmPhysicalPoolResolution: setVsmPhysicalPoolResolutionInV0920,
+      setVsmDebugOverlay: setVsmDebugOverlayInV0920,
       setShadowAtlasResolution: setShadowAtlasResolutionInV0920,
       setShadowStaticDynamicSplit: setShadowStaticDynamicSplitInV0920,
       setShadowDynamicCasterDemo: setShadowDynamicCasterDemoInV0920,
       invalidateStaticShadows: () => vmRenderer?.invalidateStaticShadows?.(),
       getShadowUiState: () => ({
+        shadowMode: curShadowMode,
+        vsmDebugOverlay: vsmDebugOverlayOn,
         atlasMode: curShadowAtlasMode,
         staticDynamicSplit: shadowStaticSplitOn,
         dynamicCasterDemo: shadowDynCasterDemoOn,

@@ -1,7 +1,10 @@
-# `FTEngine` 官方帮助文档总入口（`v0.20.x` · 随码伴随单一真源）
+# `FTEngine` 官方帮助文档总入口（`v0.20.1.0+` · 随码伴随单一真源）
 
-> **当前引擎版本**：`FTEngine v0.20.0.0+`（13+1 纯净 Domain 架构，WebGPU 增强 + WebGL2 保底双轨）  
-> **机器可读清单**：[docs-manifest.json](./docs-manifest.json)（供离线帮助文档站点生成器与健康守门单测直接消费，全量 `48` 份文档零孤儿、零死链、零本机盘符）  
+> **当前引擎版本**：`FTEngine v0.20.1.0+`（13+1 纯净 Domain 架构，WebGPU 增强 + WebGL2 保底双轨）  
+> **机器可读清单**：[docs-manifest.json](./docs-manifest.json)（供零依赖离线帮助文档生成器与健康守门单测直接消费，全量 `48` 份文档零孤儿、零死链、零本机盘符）  
+> **离线帮助文档一键生成**：
+> - 严苛死链/孤儿/盘符守门：`node tools/build-help-docs.mjs --check`
+> - 生成宋韵敦煌三主题离线帮助站点：`node tools/build-help-docs.mjs`（默认输出至 gitignored `tmp/help-docs/`，支持 `file://` 直接双击 `index.html` 离线浏览、3 主题切换、`Ctrl+K` 全文搜索与右侧 TOC 联动）
 > **发包隔离铁律**：正式发包时由 `FTCommonTools` `WebBundlePackager --release` 与 `ReleaseBundleAuditor` 强制执行 **`docs/` & `*.md` `0 B` 物理剥离**，绝不进入游戏发行包。  
 > **配套资源**：[4K 实机渲染参考图 (`FT_VM_Demo.jpg`)](./FT_VM_Demo.jpg)
 

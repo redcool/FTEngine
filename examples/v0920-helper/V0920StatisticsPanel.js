@@ -1,4 +1,4 @@
-// V0920StatisticsPanel.js — UE5 统一 32px 窗头 [▾][↺][×] Statistics 浮窗、3D Clustered/Shadow Atlas 动静分离遥测与常驻 GPU 使用率条（<=240L · 决策 #163-#171）。
+// V0920StatisticsPanel.js — UE5 统一 32px 窗头 [▾][↺][×] Statistics 浮窗、3D Clustered/Shadow Atlas/UE5 VSM 遥测与常驻 GPU 使用率条（<=240L · 决策 #163-#172）。
 
 import { createFtIcon } from '../../editor/ui-core/FtIconRegistry.js';
 
@@ -10,33 +10,22 @@ function ensureStatsStyles(doc) {
   st.id = STATS_STYLE_ID;
   st.textContent = `
 #ft-v0920-stats-panel{position:fixed;top:156px;right:12px;width:316px;max-width:calc(100vw - 24px);z-index:var(--z-dock-panel,400);border-radius:8px;background:var(--ft-surface,rgba(23,25,28,0.95));border:1px solid var(--ft-border,rgba(222,217,206,0.14));box-shadow:0 12px 30px rgba(0,0,0,0.48);color:var(--ft-text-1,#DED9CE);font:11.2px/1.38 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;pointer-events:auto;overflow:hidden;}
-#ft-v0920-stats-panel.hidden{display:none;}
-#ft-v0920-stats-panel.collapsed .ft-stats-body{display:none;}
+#ft-v0920-stats-panel.hidden,#ft-v0920-stats-panel.collapsed .ft-stats-body{display:none;}
 .ft-stats-hdr{height:32px;min-height:32px;max-height:32px;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 8px 0 10px;background:var(--ft-bg-2,#1D2024);border-bottom:1px solid var(--ft-border-subtle,rgba(222,217,206,0.08));cursor:grab;user-select:none;}
-.ft-stats-hdr:active{cursor:grabbing;}
-.ft-stats-hdr-l{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto;overflow:hidden;}
+.ft-stats-hdr:active{cursor:grabbing;}.ft-stats-hdr-l{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto;overflow:hidden;}
 .ft-stats-title{font-size:12px;font-weight:600;color:var(--ft-text-1,#DED9CE);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .ft-stats-kbd{font:600 9.6px/1 ui-monospace,Consolas,monospace;padding:2px 5px;border-radius:4px;background:var(--ft-bg-3,#24282D);border:1px solid var(--ft-border-subtle,rgba(222,217,206,0.1));color:var(--ft-text-2,#9A968D);flex-shrink:0;}
-.ft-stats-acts{display:flex;align-items:center;gap:3px;flex:0 0 auto;}
-.ft-stats-act{width:22px;height:22px;padding:0;display:inline-flex;align-items:center;justify-content:center;border-radius:4px;border:1px solid transparent;background:transparent;color:var(--ft-text-2,#9A968D);font:600 12px/1 system-ui,"Segoe UI",sans-serif;cursor:pointer;}
-.ft-stats-act:hover{background:var(--ft-bg-4,#2D3238);border-color:var(--ft-border,rgba(222,217,206,0.16));color:var(--ft-text-1,#DED9CE);}
-.ft-stats-act[data-ft-frame-close="1"]:hover{background:rgba(182,91,82,0.22);border-color:var(--ft-danger,#B65B52);color:var(--ft-danger,#B65B52);}
-.ft-stats-body{padding:8px 9px;overflow-x:hidden;}
-.ft-stats-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-bottom:6px;}
+.ft-stats-acts{display:flex;align-items:center;gap:3px;flex:0 0 auto;}.ft-stats-act{width:22px;height:22px;padding:0;display:inline-flex;align-items:center;justify-content:center;border-radius:4px;border:1px solid transparent;background:transparent;color:var(--ft-text-2,#9A968D);font:600 12px/1 system-ui,"Segoe UI",sans-serif;cursor:pointer;}
+.ft-stats-act:hover{background:var(--ft-bg-4,#2D3238);border-color:var(--ft-border,rgba(222,217,206,0.16));color:var(--ft-text-1,#DED9CE);}.ft-stats-act[data-ft-frame-close="1"]:hover{background:rgba(182,91,82,0.22);border-color:var(--ft-danger,#B65B52);color:var(--ft-danger,#B65B52);}
+.ft-stats-body{padding:8px 9px;overflow-x:hidden;}.ft-stats-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-bottom:6px;}
 .ft-stats-cell{background:var(--ft-bg-1,#17191C);border:1px solid var(--ft-border-subtle,rgba(222,217,206,0.09));border-radius:6px;padding:4px 7px;min-width:0;overflow:hidden;}
-.ft-stats-cell .k{font-size:9.8px;color:var(--ft-text-2,#9A968D);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.ft-stats-cell .v{font:600 10.6px/1.35 ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums;color:var(--ft-text-1,#DED9CE);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.ft-stats-cell .k{font-size:9.8px;color:var(--ft-text-2,#9A968D);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}.ft-stats-cell .v{font:600 10.6px/1.35 ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums;color:var(--ft-text-1,#DED9CE);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .ft-stats-cluster{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 7px;margin-bottom:6px;border-radius:6px;background:var(--ft-bg-1,#17191C);border:1px solid var(--ft-border-subtle,rgba(222,217,206,0.09));font:10px/1.3 ui-monospace,Consolas,monospace;white-space:nowrap;overflow:hidden;}
-.ft-stats-cluster .k{color:var(--ft-text-2,#9A968D);flex-shrink:0;}
-.ft-stats-cluster .v{color:var(--ft-accent-hi,#72A6B9);font-weight:600;overflow:hidden;text-overflow:ellipsis;}
+.ft-stats-cluster .k{color:var(--ft-text-2,#9A968D);flex-shrink:0;}.ft-stats-cluster .v{color:var(--ft-accent-hi,#72A6B9);font-weight:600;overflow:hidden;text-overflow:ellipsis;}
 .ft-stats-pass{padding:5px 7px;border-radius:6px;background:var(--ft-bg-1,#17191C);border:1px solid var(--ft-border-subtle,rgba(222,217,206,0.09));font:10px/1.35 ui-monospace,Consolas,monospace;color:var(--ft-text-2,#9A968D);}
-.ft-stats-pass-hdr{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;white-space:nowrap;}
-.ft-stats-pass-grid{display:flex;flex-direction:column;gap:3px;}
-.ft-pass-bar-row{display:grid;grid-template-columns:62px minmax(0,1fr) 56px;align-items:center;gap:6px;white-space:nowrap;}
-.ft-pass-bar-lbl{color:var(--ft-text-2,#9A968D);overflow:hidden;text-overflow:ellipsis;}
-.ft-pass-bar-trk{height:4px;border-radius:99px;background:var(--ft-bg-3,#24282D);overflow:hidden;}
-.ft-pass-bar-fill{height:100%;border-radius:99px;background:var(--ft-accent,#5A8FA3);min-width:0;}
-.ft-pass-bar-val{text-align:right;font-variant-numeric:tabular-nums;color:var(--ft-accent-hi,#72A6B9);font-weight:600;}
+.ft-stats-pass-hdr{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;white-space:nowrap;}.ft-stats-pass-grid{display:flex;flex-direction:column;gap:3px;}
+.ft-pass-bar-row{display:grid;grid-template-columns:62px minmax(0,1fr) 56px;align-items:center;gap:6px;white-space:nowrap;}.ft-pass-bar-lbl{color:var(--ft-text-2,#9A968D);overflow:hidden;text-overflow:ellipsis;}
+.ft-pass-bar-trk{height:4px;border-radius:99px;background:var(--ft-bg-3,#24282D);overflow:hidden;}.ft-pass-bar-fill{height:100%;border-radius:99px;background:var(--ft-accent,#5A8FA3);min-width:0;}.ft-pass-bar-val{text-align:right;font-variant-numeric:tabular-nums;color:var(--ft-accent-hi,#72A6B9);font-weight:600;}
 `;
   doc.head.appendChild(st);
 }
@@ -64,6 +53,18 @@ export function formatShadowAtlasTelemetry(atlas) {
   const dir = Number(atlas.dirShadowCount ?? 1), loc = Number(atlas.localShadowCount ?? 0);
   const used = Number(atlas.usedTiles ?? 0), cap = Number(atlas.totalCapacity ?? 0);
   return `${dir} 平行光 + ${loc} 局部光 Atlas ${sz}²${cap > 0 ? ` (${used}/${cap})` : ''}`;
+}
+
+/** 格式化 UE5 VSM 虚拟阴影图实时遥测（16K² 虚拟页表 / 物理页池 / 命中率 / 本帧绘页与动脏页，零耦合）。 */
+export function formatVsmTelemetry(vsm) {
+  if (!vsm || typeof vsm !== 'object') return 'UE5 VSM 待激活';
+  const virtualK = Math.max(1, Math.round((Number(vsm.virtualResolution) || 16384) / 1024));
+  const poolSize = Number(vsm.physicalPoolResolution) || 4096;
+  const hitPct = Number.isFinite(Number(vsm.cacheHitRatePct)) ? Number(vsm.cacheHitRatePct).toFixed(1) : '0.0';
+  const rendered = Math.max(0, Math.trunc(Number(vsm.renderedPagesThisFrame) || 0));
+  const totalPages = Math.max(1, Math.trunc(Number(vsm.totalPhysicalPages) || 1024));
+  const dirtyPages = Math.max(0, Math.trunc(Number(vsm.dynamicDirtyPages) || 0));
+  return `UE5 VSM ${virtualK}K² · 池 ${poolSize}² · 命中率 ${hitPct}% · 本帧绘 ${rendered}/${totalPages} 页 (动脏 ${dirtyPages})`;
 }
 
 /** 创建 UE5 统一 32px 窗头 Statistics 浮窗（固定 [▾][↺][×]，0 中文收起钮，防中文断字，4 轮 +0/+0）。 */
@@ -155,32 +156,32 @@ export function createV0920StatisticsPanel({
   function setOpen(next) { if (disposed) return openState; openState = Boolean(next); root.classList.toggle('hidden', !openState); onOpenChange?.(openState); return openState; }
   function dockForRightSidebar(rightOccupied = false) {
     if (disposed || windowManager?.getPanelState?.('ft_quick_statistics')?.userDragged) return;
-    if (rightOccupied) { root.style.right = 'auto'; root.style.left = '412px'; root.style.top = '46px'; }
-    else { root.style.left = 'auto'; root.style.right = '12px'; root.style.top = '156px'; }
+    Object.assign(root.style, rightOccupied ? { right: 'auto', left: '412px', top: '46px' } : { left: 'auto', right: '12px', top: '156px' });
   }
   function resetLayout() {
-    if (disposed) return;
-    windowManager?.resetPanelLayout?.('ft_quick_statistics');
-    root.style.left = 'auto'; root.style.right = '12px'; root.style.top = '156px'; root.style.width = '316px'; root.style.height = '';
-    setCollapsed(false);
+    if (disposed) return; windowManager?.resetPanelLayout?.('ft_quick_statistics');
+    Object.assign(root.style, { left: 'auto', right: '12px', top: '156px', width: '316px', height: '' }); setCollapsed(false);
   }
   const onColClick = (e) => { e?.stopPropagation?.(); setCollapsed(!collapsed); };
   const onRstClick = (e) => { e?.stopPropagation?.(); resetLayout(); };
   const onClsClick = (e) => { e?.stopPropagation?.(); setOpen(false); };
   const onHdrDbl = (e) => { if (!e?.target?.closest?.('button') && String(e?.target?.tagName || '').toUpperCase() !== 'BUTTON') setCollapsed(!collapsed); };
-  btnCol.addEventListener('click', onColClick); btnRst.addEventListener('click', onRstClick);
-  btnCls.addEventListener('click', onClsClick); hdr.addEventListener('dblclick', onHdrDbl);
+  btnCol.addEventListener('click', onColClick); btnRst.addEventListener('click', onRstClick); btnCls.addEventListener('click', onClsClick); hdr.addEventListener('dblclick', onHdrDbl);
 
   function updateMetrics(metrics = {}) {
     if (disposed) return;
     if (metrics.clusteredLightStats !== undefined) clusterV.textContent = formatClusteredLightTelemetry(metrics.clusteredLightStats);
-    if (metrics.shadowAtlasStats !== undefined) { const txt = formatShadowAtlasTelemetry(metrics.shadowAtlasStats); atlasV.textContent = txt; atlasV.title = txt; }
+    const useVsm = metrics.shadowMode === 'vsm_virtual' || Boolean(metrics.vsmStats?.enabled);
+    if (useVsm && metrics.vsmStats !== undefined) {
+      atlasK.textContent = '虚拟阴影'; const vsmTxt = formatVsmTelemetry(metrics.vsmStats); atlasV.textContent = vsmTxt; atlasV.title = vsmTxt;
+    } else if (metrics.shadowAtlasStats !== undefined) {
+      atlasK.textContent = '阴影图集'; const txt = formatShadowAtlasTelemetry(metrics.shadowAtlasStats); atlasV.textContent = txt; atlasV.title = txt;
+    }
     if (externalPanel?.update) {
       const pt = metrics.passTimings || {};
       const perPass = [
-        { name: 'VM光栅', gpuMs: Number(pt.vmCoreMs) || 0 }, { name: '阴影+AO', gpuMs: Number(pt.shadowAoMs) || 0 },
-        { name: '大气+雾', gpuMs: Number(pt.atmoFogMs) || 0 }, { name: '漫射GI', gpuMs: Number(pt.giMs) || 0 },
-        { name: 'Hi-Z SSR', gpuMs: Number(pt.ssrMs) || 0 }, { name: 'Bloom+DoF', gpuMs: Number(pt.postMs) || 0 },
+        { name: 'VM光栅', gpuMs: Number(pt.vmCoreMs) || 0 }, { name: '阴影+AO', gpuMs: Number(pt.shadowAoMs) || 0 }, { name: '大气+雾', gpuMs: Number(pt.atmoFogMs) || 0 },
+        { name: '漫射GI', gpuMs: Number(pt.giMs) || 0 }, { name: 'Hi-Z SSR', gpuMs: Number(pt.ssrMs) || 0 }, { name: 'Bloom+DoF', gpuMs: Number(pt.postMs) || 0 },
       ];
       externalPanel.update({ fps: metrics.fps, frameMs: metrics.frameMs, gpuMs: metrics.gpuMs, width: metrics.width, height: metrics.height, renderScale: metrics.renderScale, sourceTris: metrics.sourceTris, uniqueTris: metrics.uniqueTris, hwTris: metrics.hwClusters, swTris: metrics.swClusters, impostorCount: metrics.impostors, cullChunk: metrics.cullChunk, cullInst: metrics.cullInst, cullClu: metrics.cullClu, pagePoolPages: metrics.pagePoolPages, pagePoolMb: metrics.pagePoolMb, clusteredLightStats: metrics.clusteredLightStats, perPass });
     }

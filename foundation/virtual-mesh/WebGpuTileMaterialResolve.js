@@ -6,6 +6,7 @@ import { getVmTileCsmFallbackWgsl, WGSL_VM_TILE_PBR1_HELPERS } from './VirtualMe
 import { buildFtUnifiedLightWgsl } from '../pbr-core/FtUnifiedLightMath.js';
 import { WGSL_ADDITIONAL_LIGHT_SHADOW_HELPER, WGSL_SHADOW_ATLAS_SAMPLER_HELPER } from './WebGpuAdditionalLightShadowPass.js';
 import { WGSL_FT_CLUSTERED_LIGHT_LOOKUP } from './FtClusteredLightWgsl.js';
+import { WGSL_VSM_SHADOW_SAMPLER_HELPER } from './FtVirtualShadowMapWgsl.js';
 import { compileWebGpuModuleWithDiagnostics } from '../ft-shader-compiler/FtLiveShaderRegistry.js';
 
 export const VIRTUAL_MESH_MATERIAL_ID_COLORS = Object.freeze([
@@ -22,20 +23,12 @@ struct VmPbrResolveUniforms {
   sh16Band3 : array<vec4<f32>, 7>, addShadowVPs : array<mat4x4<f32>, 8>, addShadowParams : array<vec4<f32>, 8>,
   addDirLightDirs : array<vec4<f32>, 3>, addDirLightCols : array<vec4<f32>, 3>,
 };
-struct VmClusterMeta {
-  boundSphere : vec4<f32>, coneAndCutoff : vec4<f32>, lodErrors : vec4<f32>,
-  geomRange : vec4<u32>, selfLodSphere : vec4<f32>, parentLodSphere : vec4<f32>,
-};
+struct VmClusterMeta { boundSphere : vec4<f32>, coneAndCutoff : vec4<f32>, lodErrors : vec4<f32>, geomRange : vec4<u32>, selfLodSphere : vec4<f32>, parentLodSphere : vec4<f32>, };
 struct VmGpuPageEntry { slotBaseVertex : u32, slotFirstIndex : u32, activeMinLod : u32, missingChildPage : u32, };
 struct VmInstanceTrs { posAndScale : vec4<f32>, quat : vec4<f32>, scaleAndAnim : vec4<f32>, idsAndFlags : vec4<u32>, };
 struct VmPairItem { instanceId : u32, clusterId : u32, };
 struct VmPackedVertex { posAndU : vec4<f32>, normAndV : vec4<f32>, extraAttr : vec4<u32>, };
-struct VmMaterialEntry {
-  albedoAndRough : vec4<f32>,      // rgb=tint, a=roughness
-  metalAndPattern : vec4<f32>,     // x=metallic, y=aoStr, z=emissiveStr, w=pbr1Flags(0=Std,1=Aniso,2=Charlie,3=ThinFilm,4=4S)
-  emissiveAndDetail : vec4<f32>,   // rgb=emissive, w=uvTiling
-  extra : vec4<f32>,               // x=rim, y=dust, z=bumpStr, w=aniso/charlie/thinFilm/4sStr
-};
+struct VmMaterialEntry { albedoAndRough : vec4<f32>, metalAndPattern : vec4<f32>, emissiveAndDetail : vec4<f32>, extra : vec4<f32>, };
 
 // Group 0: 7 Storage Buffers + Group 1: 1 Storage Buffer = 严格 8/8 Storage Buffers (<= 8 WebGPU 底线!)
 @group(0) @binding(0) var<uniform> uRes : VmPbrResolveUniforms;
@@ -64,14 +57,14 @@ struct VmMaterialEntry {
 @group(1) @binding(14) var ssShadowTex : texture_2d<f32>;
 @group(1) @binding(15) var shadowAtlasTex : texture_depth_2d;
 @group(1) @binding(16) var shadowMetaTex : texture_2d<f32>;
+@group(1) @binding(17) var vsmPhysicalPoolTex : texture_depth_2d;
+@group(1) @binding(18) var vsmPageTableTex : texture_2d<u32>;
+@group(1) @binding(19) var vsmClipmapMetaTex : texture_2d<f32>;
 
 var<workgroup> wgTileMatMask : atomic<u32>;
 var<workgroup> wgTileNorm : array<vec3<f32>, 64>;
 
-fn rvRotQuat(v : vec3<f32>, q : vec4<f32>) -> vec3<f32> {
-  let t = 2.0 * cross(q.xyz, v);
-  return v + q.w * t + cross(q.xyz, t);
-}
+fn rvRotQuat(v : vec3<f32>, q : vec4<f32>) -> vec3<f32> { let t = 2.0 * cross(q.xyz, v); return v + q.w * t + cross(q.xyz, t); }
 ${WGSL_VM_SKINNING_HELPER}
 ${WGSL_VM_PCSS_SHADOW_HELPER}
 ${WGSL_VM_SAMPLE_SCREEN_SPACE_SHADOW_HELPER}
@@ -79,6 +72,7 @@ ${WGSL_VM_TILE_PBR1_HELPERS}
 ${buildFtUnifiedLightWgsl()}
 ${WGSL_ADDITIONAL_LIGHT_SHADOW_HELPER}${WGSL_SHADOW_ATLAS_SAMPLER_HELPER}
 ${WGSL_FT_CLUSTERED_LIGHT_LOOKUP}
+${WGSL_VSM_SHADOW_SAMPLER_HELPER}
 ${getVmTileCsmFallbackWgsl()}
 ${WGSL_VM_DEBUG_PALETTES}
 
@@ -248,7 +242,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
       let tGnd = -uRes.camPosAndFog.y / rayDir.y;
       let hitP = uRes.camPosAndFog.xyz + rayDir * tGnd;
       let ripple = 0.94 + 0.06 * sin(hitP.x * 0.32 + sin(hitP.z * 0.14) * 1.4);
-      let gndSh = evalFtPbrShadow(hitP, vec3<f32>(0.0, 1.0, 0.0), tGnd, fragXy).x;
+      let gndSh = select(evalFtPbrShadow(hitP, vec3<f32>(0.0, 1.0, 0.0), tGnd, fragXy).x, ftSampleVsmVirtualShadow(vsmPhysicalPoolTex, vsmPageTableTex, vsmClipmapMetaTex, shadowCmpSampler, hitP, vec3<f32>(0.0, 1.0, 0.0), sunDir, fragXy, uRes.sunColorAndBias.w).x, uRes.envHorizonGlow.w > 0.5);
       let gndLin = uRes.envGroundAlbedo.rgb * ripple * (0.34 + 0.66 * max(sunDir.y, 0.08) * gndSh);
       bgCol = mix(gndLin, horizonCol, clamp(1.0 - exp(-tGnd * uRes.camPosAndFog.w * 0.85), 0.0, 0.95));
     }
@@ -270,8 +264,12 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
   let aoDims = textureDimensions(ssAoContactTex);
   let aoCoord = vec2<i32>(min(i32(gid.x >> 1u), i32(max(1u, aoDims.x)) - 1), min(i32(gid.y >> 1u), i32(max(1u, aoDims.y)) - 1));
   let ssAoContact = textureLoad(ssAoContactTex, aoCoord, 0);
-  var shadow : f32 = 1.0; var cascadeVis : f32 = 0.0; var penumbraVis : f32 = 0.0;
-  if (uRes.shCoeffs[1].w > 0.5) {
+  var shadow : f32 = 1.0; var cascadeVis : f32 = 0.0; var penumbraVis : f32 = 0.0; var vsmDbg = vec4<f32>(1.0, 0.0, 0.0, 1.0);
+  if (uRes.envHorizonGlow.w > 0.5) {
+    vsmDbg = ftSampleVsmVirtualShadow(vsmPhysicalPoolTex, vsmPageTableTex, vsmClipmapMetaTex, shadowCmpSampler, wp, nGeom, sunDir, fragXy, uRes.sunColorAndBias.w);
+    let contactOcc = mix(1.0, clamp(0.38 + 0.62 * ssAoContact.a, 0.38, 1.0), 1.0 - clamp(ssAoContact.a, 0.0, 1.0));
+    shadow = min(vsmDbg.x, contactOcc); cascadeVis = vsmDbg.y;
+  } else if (uRes.shCoeffs[1].w > 0.5) {
     let ssS = vmSampleScreenSpaceShadow(ssShadowTex, gid.xy, vec2<u32>(wU, hU));
     shadow = ssS.r; cascadeVis = ssS.g * 2.0; penumbraVis = ssS.b;
   } else {
@@ -292,16 +290,9 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
   if (mode == 1u) { textureStore(hdrOutTex, coord, vec4<f32>(vmHashRgb((draw.clusterId * 2654435761u) ^ (bitcast<u32>(inst.posAndScale.x) * 73856093u) ^ (bitcast<u32>(inst.posAndScale.z) * 19349663u)) * (0.35 + 0.65 * ndl), 1.0)); return; }
   if (mode == 2u) { textureStore(hdrOutTex, coord, vec4<f32>(vmLodRgb(clu.geomRange.w & 0xffffu) * (0.35 + 0.65 * ndl), 1.0)); return; }
   if (mode == 3u) { textureStore(hdrOutTex, coord, vec4<f32>(n * 0.5 + vec3<f32>(0.5), 1.0)); return; }
-  if (mode == 4u) {
-    let cCol = select(select(vec3<f32>(0.2, 0.9, 0.4), vec3<f32>(0.95, 0.8, 0.15), cascadeVis > 0.5), vec3<f32>(0.95, 0.25, 0.3), cascadeVis > 1.5);
-    textureStore(hdrOutTex, coord, vec4<f32>(cCol * (0.3 + 0.7 * shadow) * (0.35 + 0.65 * ndl), 1.0)); return;
-  }
+  if (mode == 4u) { let cCol = select(select(vec3<f32>(0.2, 0.9, 0.4), vec3<f32>(0.95, 0.8, 0.15), cascadeVis > 0.5), vec3<f32>(0.95, 0.25, 0.3), cascadeVis > 1.5); textureStore(hdrOutTex, coord, vec4<f32>(cCol * (0.3 + 0.7 * shadow) * (0.35 + 0.65 * ndl), 1.0)); return; }
   if (mode == 5u) { textureStore(hdrOutTex, coord, vec4<f32>(uvCheckerCol * (0.45 + 0.55 * ndl), 1.0)); return; }
-  if (mode == 6u) {
-    let isPureTile = (tileMask & (tileMask - 1u)) == 0u;
-    let baseH = select(vec3<f32>(0.18, 0.86, 0.44), vec3<f32>(0.98, 0.16, 0.82), isSw);
-    textureStore(hdrOutTex, coord, vec4<f32>(select(mix(baseH, vec3<f32>(1.0, 0.86, 0.2), select(0.20, 0.0, isPureTile)), baseH, isSw) * (0.42 + 0.58 * ndl), 1.0)); return;
-  }
+  if (mode == 6u) { let isPureTile = (tileMask & (tileMask - 1u)) == 0u; let baseH = select(vec3<f32>(0.18, 0.86, 0.44), vec3<f32>(0.98, 0.16, 0.82), isSw); textureStore(hdrOutTex, coord, vec4<f32>(select(mix(baseH, vec3<f32>(1.0, 0.86, 0.2), select(0.20, 0.0, isPureTile)), baseH, isSw) * (0.42 + 0.58 * ndl), 1.0)); return; }
   if (mode == 7u) { textureStore(hdrOutTex, coord, vec4<f32>(vmMatIdRgb(matIdx) * (0.38 + 0.62 * ndl), 1.0)); return; }
   if (mode == 8u) { textureStore(hdrOutTex, coord, vec4<f32>(baseCol, 1.0)); return; }
   if (mode == 9u) { textureStore(hdrOutTex, coord, vec4<f32>(texNrmRaw * texNrmRaw, 1.0)); return; }
@@ -309,14 +300,8 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
   if (mode == 11u) { textureStore(hdrOutTex, coord, vec4<f32>(vec3<f32>(rough * rough), 1.0)); return; }
   if (mode == 12u) { textureStore(hdrOutTex, coord, vec4<f32>(vec3<f32>(ao * ao), 1.0)); return; }
   if (mode == 13u) { textureStore(hdrOutTex, coord, vec4<f32>(vColLin, 1.0)); return; }
-  if (mode == 14u) {
-    let penEdge = penumbraVis * (1.0 - abs(shadow * 2.0 - 1.0));
-    textureStore(hdrOutTex, coord, vec4<f32>(mix(vec3<f32>(shadow * shadow), vec3<f32>(0.10, 0.86, 0.96), clamp(penEdge * 0.75, 0.0, 0.75)), 1.0)); return;
-  }
-  if (mode == 15u) {
-    let cLit = clamp(ssAoContact.a, 0.0, 1.0);
-    textureStore(hdrOutTex, coord, vec4<f32>(mix(vec3<f32>(0.06, 0.08, 0.14), vec3<f32>(0.96, 0.95, 0.92), cLit * cLit), 1.0)); return;
-  }
+  if (mode == 14u) { let penEdge = penumbraVis * (1.0 - abs(shadow * 2.0 - 1.0)); textureStore(hdrOutTex, coord, vec4<f32>(mix(vec3<f32>(shadow * shadow), vec3<f32>(0.10, 0.86, 0.96), clamp(penEdge * 0.75, 0.0, 0.75)), 1.0)); return; }
+  if (mode == 15u) { let cLit = clamp(ssAoContact.a, 0.0, 1.0); textureStore(hdrOutTex, coord, vec4<f32>(mix(vec3<f32>(0.06, 0.08, 0.14), vec3<f32>(0.96, 0.95, 0.92), cLit * cLit), 1.0)); return; }
 
   // FT_PBR pbr1 五模型 + 可热配屏幕几何法线方差 Specular AA + 粗糙金属多散射补偿（太阳光与 60 盏 Tile 光共用 ftEvalPbr1DirectLight！）
   let dnDx = wn0 * dBaryDx.x + wn1 * dBaryDx.y + wn2 * dBaryDx.z;
@@ -386,31 +371,39 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
   let emissive = mat.emissiveAndDetail.rgb * mat.metalAndPattern.z * texOrm.a;
   var color = directLight + ambient + emissive;
   color = mix(color, uRes.envFogColor.rgb, clamp(1.0 - exp(-viewDist * uRes.camPosAndFog.w), 0.0, 0.88));
+  if (uRes.envHorizonGlow.w > 0.5 && uRes.envDustColor.w > 0.5) { color = ftApplyVsmDebugOverlay(color, vsmDbg); }
   textureStore(hdrOutTex, coord, vec4<f32>(color, rough));
 }
 `;
 
-/** 创建 8×8 Tile Compute 材质分拣延迟着色器（合流 HW+SW 混合 VisBuffer，直接写入 Linear HDR rgba16float 存储纹理）。 */
+/** 创建 8×8 Tile Compute 材质分拣延迟着色器（合流 HW+SW 混合 VisBuffer，支持 Adaptive Atlas 与 UE5 VSM 无缝切换）。 */
 export function createWebGpuTileMaterialResolve({
   device, resolveUniformGpu, clusterMetaGpu, instanceGpu, visibleDrawsGpu, vertexPoolGpu, indexPoolGpu, pageTableGpu, materialGpu,
   csmArrayView, shadowCmpSampler, pbrTexArrays, boneTexView, shadowAtlasView = null, shadowMetaView = null,
+  vsmPhysicalPoolView = null, vsmPageTableView = null, vsmClipmapMetaView = null,
 }) {
   let pipe = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE }), entryPoint: 'main' } });
-  const getAtlasView = typeof shadowAtlasView === 'function' ? shadowAtlasView : null;
-  const fbAtlasTex = shadowAtlasView ? null : device.createTexture({ size: [1, 1, 1], format: 'depth32float', usage: GPUTextureUsage.TEXTURE_BINDING | (GPUTextureUsage.RENDER_ATTACHMENT || 0) });
-  const fbMetaTex = shadowMetaView ? null : device.createTexture({ size: [6, 1, 1], format: 'rgba32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-  const effAtlasView = getAtlasView ? null : (shadowAtlasView || fbAtlasTex.createView());
-  const effMetaView = shadowMetaView || fbMetaTex.createView();
+  const copyDst = GPUTextureUsage.COPY_DST || 2, rtAtt = GPUTextureUsage.RENDER_ATTACHMENT || 0;
+  const resolveOptView = (v, fbSize, fmt, extraUsage) => {
+    if (typeof v === 'function') return { get: v, tex: null };
+    if (v) return { get: () => v, tex: null };
+    const t = device.createTexture({ size: fbSize, format: fmt, usage: GPUTextureUsage.TEXTURE_BINDING | extraUsage });
+    const tv = t.createView();
+    return { get: () => tv, tex: t };
+  };
+  const atV = resolveOptView(shadowAtlasView, [1, 1, 1], 'depth32float', rtAtt);
+  const mtV = resolveOptView(shadowMetaView, [6, 1, 1], 'rgba32float', copyDst);
+  const vpV = resolveOptView(vsmPhysicalPoolView, [1, 1, 1], 'depth32float', rtAtt);
+  const vtV = resolveOptView(vsmPageTableView, [1, 1, 1], 'r32uint', copyDst);
+  const vmV = resolveOptView(vsmClipmapMetaView, [6, 4, 1], 'rgba32float', copyDst);
   const makeBg0 = (p) => device.createBindGroup({
     layout: p.getBindGroupLayout(0),
     entries: [
-      { binding: 0, resource: { buffer: resolveUniformGpu } }, { binding: 1, resource: { buffer: clusterMetaGpu } },
-      { binding: 2, resource: { buffer: instanceGpu } }, { binding: 3, resource: { buffer: visibleDrawsGpu } },
-      { binding: 4, resource: { buffer: vertexPoolGpu } }, { binding: 5, resource: { buffer: indexPoolGpu } },
-      { binding: 6, resource: { buffer: pageTableGpu } }, { binding: 7, resource: { buffer: materialGpu } },
+      { binding: 0, resource: { buffer: resolveUniformGpu } }, { binding: 1, resource: { buffer: clusterMetaGpu } }, { binding: 2, resource: { buffer: instanceGpu } }, { binding: 3, resource: { buffer: visibleDrawsGpu } },
+      { binding: 4, resource: { buffer: vertexPoolGpu } }, { binding: 5, resource: { buffer: indexPoolGpu } }, { binding: 6, resource: { buffer: pageTableGpu } }, { binding: 7, resource: { buffer: materialGpu } },
     ],
   });
-  let bg0 = makeBg0(pipe), bg1 = null, lastKey = null, lastHw = null, lastSw = null, lastAo = null, lastLt = null, lastTl = null, lastMm = null, lastSs = null, lastAt = null, disposed = false;
+  let bg0 = makeBg0(pipe), bg1 = null, lastKey = null, lastHw = null, lastSw = null, lastAo = null, lastLt = null, lastTl = null, lastMm = null, lastSs = null, lastAt = null, lastVp = null, lastVt = null, lastVm = null, disposed = false;
 
   async function recompileShader(code) {
     if (disposed) return { ok: false, compileMs: 0, diagnostics: [] };
@@ -425,9 +418,9 @@ export function createWebGpuTileMaterialResolve({
 
   function encode(encoder, width, height, { hwVisView, swVisBuf, hdrStorageView, ssAoContactView, lightsTexView, tileLightView, csmMinMipView, ssShadowView }, tsFrame = null) {
     if (disposed || !hwVisView || !swVisBuf || !hdrStorageView || !ssAoContactView || !lightsTexView || !tileLightView || !csmMinMipView || !ssShadowView) return;
-    const curAt = getAtlasView ? getAtlasView() : effAtlasView;
-    if (lastKey !== hdrStorageView || lastHw !== hwVisView || lastSw !== swVisBuf || lastAo !== ssAoContactView || lastLt !== lightsTexView || lastTl !== tileLightView || lastMm !== csmMinMipView || lastSs !== ssShadowView || lastAt !== curAt || !bg1) {
-      lastKey = hdrStorageView; lastHw = hwVisView; lastSw = swVisBuf; lastAo = ssAoContactView; lastLt = lightsTexView; lastTl = tileLightView; lastMm = csmMinMipView; lastSs = ssShadowView; lastAt = curAt;
+    const curAt = atV.get(), curMt = mtV.get(), curVp = vpV.get(), curVt = vtV.get(), curVm = vmV.get();
+    if (lastKey !== hdrStorageView || lastHw !== hwVisView || lastSw !== swVisBuf || lastAo !== ssAoContactView || lastLt !== lightsTexView || lastTl !== tileLightView || lastMm !== csmMinMipView || lastSs !== ssShadowView || lastAt !== curAt || lastVp !== curVp || lastVt !== curVt || lastVm !== curVm || !bg1) {
+      lastKey = hdrStorageView; lastHw = hwVisView; lastSw = swVisBuf; lastAo = ssAoContactView; lastLt = lightsTexView; lastTl = tileLightView; lastMm = csmMinMipView; lastSs = ssShadowView; lastAt = curAt; lastVp = curVp; lastVt = curVt; lastVm = curVm;
       bg1 = device.createBindGroup({
         layout: pipe.getBindGroupLayout(1),
         entries: [
@@ -436,7 +429,8 @@ export function createWebGpuTileMaterialResolve({
           { binding: 6, resource: pbrTexArrays.normalArrayView }, { binding: 7, resource: pbrTexArrays.pbrSampler }, { binding: 8, resource: hdrStorageView },
           { binding: 9, resource: boneTexView }, { binding: 10, resource: ssAoContactView }, { binding: 11, resource: lightsTexView },
           { binding: 12, resource: tileLightView }, { binding: 13, resource: csmMinMipView }, { binding: 14, resource: ssShadowView },
-          { binding: 15, resource: curAt }, { binding: 16, resource: effMetaView },
+          { binding: 15, resource: curAt }, { binding: 16, resource: curMt },
+          { binding: 17, resource: curVp }, { binding: 18, resource: curVt }, { binding: 19, resource: curVm },
         ],
       });
     }
@@ -445,5 +439,5 @@ export function createWebGpuTileMaterialResolve({
     pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8), 1); pass.end();
   }
 
-  return { encode, recompileShader, getShaderSource: () => WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE, dispose: () => { disposed = true; fbAtlasTex?.destroy(); fbMetaTex?.destroy(); } };
+  return { encode, recompileShader, getShaderSource: () => WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE, dispose: () => { disposed = true; [atV.tex, mtV.tex, vpV.tex, vtV.tex, vmV.tex].forEach((t) => t?.destroy()); } };
 }
