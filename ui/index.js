@@ -8,3 +8,4 @@ export * from './localization/I18nFormatterAndCharset.js';
 export * from './LocalizationManager.js';
 export * from './TouchOverlayTheme.js';
 export * from './TouchSingleButtonOverlay.js';
+export * from './FtUiCompressedTextureLoader.js';

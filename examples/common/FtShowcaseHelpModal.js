@@ -76,7 +76,7 @@ export function createFtShowcaseHelpModal({
   const helpBtn = mk(
     doc,
     'button',
-    `position:${posMode};right:${Math.max(8, Number(rightPx) || 14)}px;bottom:${Math.max(6, Number(bottomPx) || 10)}px;z-index:1220;height:28px;padding:0 11px;border-radius:999px;border:1px solid var(--ft-border,rgba(222,217,206,0.22));background:var(--ft-surface,rgba(23,25,28,0.92));color:var(--ft-text-1,#DED9CE);font:600 11.5px/26px system-ui,"Segoe UI","Microsoft YaHei",sans-serif;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,0.46);backdrop-filter:blur(8px);white-space:nowrap;user-select:none;`,
+    `position:${posMode};right:${Math.max(8, Number(rightPx) || 14)}px;bottom:${Math.max(6, Number(bottomPx) || 10)}px;z-index:var(--z-viewport-hud,300);height:28px;padding:0 11px;border-radius:999px;border:1px solid var(--ft-border,rgba(222,217,206,0.22));background:var(--ft-surface,rgba(23,25,28,0.92));color:var(--ft-text-1,#DED9CE);font:600 11.5px/26px system-ui,"Segoe UI","Microsoft YaHei",sans-serif;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,0.46);backdrop-filter:blur(8px);white-space:nowrap;user-select:none;`,
     '？ 帮助',
   );
   helpBtn.type = 'button';
@@ -86,7 +86,7 @@ export function createFtShowcaseHelpModal({
   const backdrop = mk(
     doc,
     'div',
-    'position:fixed;inset:0;z-index:22000;display:none;align-items:center;justify-content:center;padding:20px;background:rgba(10,11,13,0.68);backdrop-filter:blur(6px);',
+    'position:fixed;inset:0;z-index:var(--z-modal-cmd,900);display:none;align-items:center;justify-content:center;padding:20px;background:rgba(10,11,13,0.68);backdrop-filter:blur(6px);',
   );
   backdrop.dataset.ftShowcaseHelpModal = '1';
 

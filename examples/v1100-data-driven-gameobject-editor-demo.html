@@ -24,23 +24,17 @@
     .top-btn.soa { border-color: rgba(90, 148, 120, 0.58); background: var(--ft-play-bg, rgba(90, 148, 120, 0.18)); color: var(--ft-text-1, #DED9CE); }
     .top-btn.soa.active { border-color: var(--ft-play, #5A9478); background: var(--ft-play, #5A9478); color: #111214; }
     .top-btn.warn { border-color: rgba(198, 139, 78, 0.55); background: rgba(198, 139, 78, 0.18); color: var(--ft-text-1, #DED9CE); }
-    #workspace { display: grid; grid-template-columns: 292px minmax(0, 1fr) 342px; min-height: 0; }
-    #left-pane { display: grid; grid-template-rows: minmax(0, 52%) minmax(0, 48%); min-height: 0; overflow: hidden; }
-    #hier-slot, #palette-slot, #right-pane { min-height: 0; overflow: hidden; }
-    #center-pane { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--ft-bg-0, #111214); }
-    #viewport-wrap { position: relative; flex: 1; min-height: 0; overflow: hidden; }
-    #stage { width: 100%; height: 100%; display: block; }
+    #workspace { display: grid; grid-template-columns: 292px minmax(0, 1fr) 342px; min-height: 0; } #left-pane { display: grid; grid-template-rows: minmax(0, 52%) minmax(0, 48%); min-height: 0; overflow: hidden; }
+    #hier-slot, #palette-slot, #right-pane { min-height: 0; overflow: hidden; } #center-pane { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--ft-bg-0, #111214); }
+    #viewport-wrap { position: relative; flex: 1; min-height: 0; overflow: hidden; } #stage { width: 100%; height: 100%; display: block; }
     #vp-overlay { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; pointer-events: none; }
-    .vp-left, .gizmo-bar { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-    .gizmo-bar { pointer-events: auto; padding: 3px 6px; border-radius: 8px; background: var(--ft-surface, rgba(23, 25, 28, 0.92)); border: 1px solid var(--ft-border, rgba(222, 217, 206, 0.16)); backdrop-filter: blur(6px); }
+    .vp-left, .gizmo-bar { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; } .gizmo-bar { pointer-events: auto; padding: 3px 6px; border-radius: 8px; background: var(--ft-surface, rgba(23, 25, 28, 0.92)); border: 1px solid var(--ft-border, rgba(222, 217, 206, 0.16)); backdrop-filter: blur(6px); }
     .gz-btn { padding: 3px 8px; border-radius: 5px; border: 1px solid var(--ft-border, rgba(222, 217, 206, 0.16)); background: var(--ft-bg-2, #1D2024); color: var(--ft-text-2, #9A968D); font-size: 11px; font-weight: 600; cursor: pointer; }
     .gz-btn.active { background: var(--ft-accent-bg, rgba(90, 143, 163, 0.24)); border-color: var(--ft-border-focus, rgba(90, 143, 163, 0.62)); color: var(--ft-text-1, #DED9CE); }
     #tx-log-pane { height: 122px; background: var(--ft-bg-1, #17191C); border-top: 1px solid var(--ft-border, rgba(222, 217, 206, 0.14)); display: flex; flex-direction: column; overflow: hidden; }
     #tx-log-hdr { display: flex; justify-content: space-between; align-items: center; padding: 4px 10px; background: var(--ft-bg-2, #1D2024); border-bottom: 1px solid var(--ft-border-subtle, rgba(222, 217, 206, 0.08)); font-size: 11px; font-weight: 700; color: var(--ft-accent-hi, #72A6B9); }
     #tx-log-body { flex: 1; overflow-y: auto; padding: 5px 10px; font: 11px/1.45 ui-monospace, Consolas, monospace; color: var(--ft-text-2, #9A968D); }
-    .tx-line { margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .tx-src-agent { color: #d8b4fe; font-weight: 700; }
-    .tx-src-human { color: #7dd3fc; font-weight: 700; }
+    .tx-line { margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .tx-src-agent { color: #d8b4fe; font-weight: 700; } .tx-src-human { color: #7dd3fc; font-weight: 700; }
   </style>
 </head>
 <body>
@@ -246,11 +240,12 @@
 
     const selBadgeEl = document.getElementById('st-sel'), topPlayBtn = document.getElementById('btn-play-toggle'), btnSoaEl = document.getElementById('btn-soa-inspector');
     let hierarchy = null, inspector = null, soaMemoryInspector = null;
-    function syncSelectionTargets(go) {
-      inspector?.setSelection(go);
-      vp?.gizmoBridge?.setSelectedObject(go, { notify: false });
-      soaMemoryInspector?.setSelectedObject(go, { notify: false });
-      if (selBadgeEl) selBadgeEl.textContent = go ? `选中: ${go.name}` : '选中: (无)';
+    function syncSelectionTargets(go, selectedGos = null) {
+      const list = Array.isArray(selectedGos) && selectedGos.length ? selectedGos : (go ? [go] : []);
+      inspector?.setSelection(list.length > 1 ? list : (list[0] || null));
+      vp?.gizmoBridge?.setSelectedObject(list[0] || null, { notify: false });
+      soaMemoryInspector?.setSelectedObject(list[0] || null, { notify: false });
+      if (selBadgeEl) selBadgeEl.textContent = list.length > 1 ? `已多选 ${list.length} 个对象` : (list[0] ? `选中: ${list[0].name}` : '选中: (无)');
     }
 
     inspector = createFtDetailsInspector({
@@ -290,7 +285,7 @@
     );
     hierarchy = createFtHierarchyTreePanel({
       container: document.getElementById('hier-slot'), world, bus, prefabLibrary,
-      onSelect: (go) => syncSelectionTargets(go),
+      onSelect: (go, gos) => syncSelectionTargets(go, gos),
       onFocus: () => vp?.camBinder?.focus?.(),
       onNodeContextMenu: (go, ev) => contextMenu?.openWithItems(ev.clientX, ev.clientY, buildGoMenu(go), `🧊 ${go.name}`),
       onBlankContextMenu: (ev) => contextMenu?.openWithItems(ev.clientX, ev.clientY, buildGoMenu(null), 'FTEditor 场景新建'),
@@ -398,10 +393,11 @@
       doc: document, windowObject: window, triggerContainer: document.querySelector('#topbar .actions'),
       drawerItems: palette.getItems().map((it) => ({ id: it.id, category: it.kind === 'prefab' ? 'preset' : 'model', icon: it.kind === 'prefab' ? 'prefab' : 'cube', label: it.label, subtitle: it.subtitle })),
       onSelectDrawerItem: (it) => palette.spawnItem(it.id),
+      layoutOptions: { workspaceEl: document.getElementById('workspace'), leftPaneEl: document.getElementById('left-pane'), rightPaneEl: document.getElementById('right-pane'), bottomPaneEl: document.getElementById('tx-log-pane'), onApply: (p) => (p.profilerOpen ? soaMemoryInspector.open() : soaMemoryInspector.close()) },
       commandHandlers: { openPublish: () => ftEditorMenu.openPublishModal(), openDebugger: () => ftEditorMenu.openRemoteDebuggerModal(), focusSelection: () => vp.camBinder.focus(), setGizmoMode: (m) => vp.gizmoBridge.setMode(m), saveScene: () => inspector.exportSceneJson(), togglePlay: () => inspector.setPlayMode(!inspector.isPlaying()) },
     });
     window.__FT_V1100_API__ = {
-      world, registry, prefabLibrary, bus, agentExecutor, mcpHandlers, windowManager, ftEditorMenu, phase2Kit, drawer: phase2Kit.drawer, commandPalette: phase2Kit.palette,
+      world, registry, prefabLibrary, bus, agentExecutor, mcpHandlers, windowManager, ftEditorMenu, phase2Kit, drawer: phase2Kit.drawer, commandPalette: phase2Kit.palette, layoutManager: phase2Kit.layoutManager, shortcutModal: phase2Kit.shortcutModal,
       renderBridge: vp.renderBridge, hierarchy, inspector, palette, soaMemoryInspector, camBinder: vp.camBinder, gizmoBridge: vp.gizmoBridge,
       openPublishModal: () => ftEditorMenu.openPublishModal(),
       openRemoteDebuggerModal: () => ftEditorMenu.openRemoteDebuggerModal(),

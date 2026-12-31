@@ -13,32 +13,20 @@ function injectHierarchyStyles() {
   if (document.getElementById(STYLE_ID)) return;
   const st = document.createElement('style');
   st.id = STYLE_ID;
-  st.textContent = `
-    .ft-hier-root{display:flex;flex-direction:column;height:100%;background:var(--ft-bg-1);color:var(--ft-text-1);
-      font:12px/1.4 system-ui,"Segoe UI","Microsoft YaHei",sans-serif;border-right:1px solid var(--ft-border);}
-    .ft-hier-hdr{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;
-      background:var(--ft-bg-2);border-bottom:1px solid var(--ft-border);font-weight:700;color:var(--ft-text-1);}
-    .ft-hier-bar{display:flex;flex-wrap:wrap;gap:5px;padding:7px 8px;border-bottom:1px solid var(--ft-border-subtle);}
-    .ft-hier-inp,.ft-hier-sel{flex:1 1 90px;min-width:0;padding:4px 6px;border-radius:5px;border:1px solid var(--ft-border);
-      background:var(--ft-bg-0);color:var(--ft-text-1);font-size:11.5px;box-sizing:border-box;}
-    .ft-hier-btn{padding:4px 7px;border-radius:5px;border:1px solid var(--ft-border-focus);background:var(--ft-accent-bg);
-      color:var(--ft-text-1);font-size:11px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:4px;}
-    .ft-hier-btn:hover{filter:brightness(1.12);}
-    .ft-hier-btn.danger{border-color:rgba(182,91,82,.55);background:rgba(182,91,82,.18);color:var(--ft-danger);}
-    .ft-hier-tree{flex:1;overflow-y:auto;padding:6px 6px 10px;}
-    .ft-hier-folder{display:flex;align-items:center;gap:5px;font-size:10.5px;font-weight:700;color:var(--ft-text-2);padding:5px 6px 2px;}
-    .ft-hier-row{display:flex;align-items:center;gap:5px;padding:4px 6px;border-radius:5px;cursor:pointer;user-select:none;}
-    .ft-hier-row:hover{background:var(--ft-bg-3);}
-    .ft-hier-row.selected{background:var(--ft-accent-bg);outline:1px solid var(--ft-border-focus);}
-    .ft-hier-row.inactive{opacity:.48;}
-    .ft-hier-eye,.ft-hier-lock{border:none;background:transparent;color:var(--ft-text-2);cursor:pointer;padding:2px;display:inline-flex;align-items:center;border-radius:3px;}
-    .ft-hier-eye:hover,.ft-hier-lock:hover{background:var(--ft-bg-4);color:var(--ft-text-1);}
-    .ft-hier-lock.locked{color:var(--ft-gold);}
-    .ft-hier-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;}
-    .ft-hier-badge{padding:1px 5px;border-radius:999px;font-size:10px;background:var(--ft-bg-2);border:1px solid var(--ft-border);color:var(--ft-text-2);white-space:nowrap;}
-    .ft-hier-badge.pf{background:var(--ft-gold-bg);border-color:rgba(196,155,92,.48);color:var(--ft-gold);}
-    .ft-hier-empty{padding:12px 8px;color:var(--ft-text-2);font-size:11.5px;text-align:center;}
-  `;
+  st.textContent = `.ft-hier-root{display:flex;flex-direction:column;height:100%;background:var(--ft-bg-1);color:var(--ft-text-1);font:12px/1.4 system-ui,"Segoe UI","Microsoft YaHei",sans-serif;border-right:1px solid var(--ft-border);}
+.ft-hier-hdr{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;background:var(--ft-bg-2);border-bottom:1px solid var(--ft-border);font-weight:700;color:var(--ft-text-1);}
+.ft-hier-bar{display:flex;flex-wrap:wrap;gap:5px;padding:7px 8px;border-bottom:1px solid var(--ft-border-subtle);}
+.ft-hier-inp,.ft-hier-sel{flex:1 1 90px;min-width:0;padding:4px 6px;border-radius:5px;border:1px solid var(--ft-border);background:var(--ft-bg-0);color:var(--ft-text-1);font-size:11.5px;box-sizing:border-box;}
+.ft-hier-btn{padding:4px 7px;border-radius:5px;border:1px solid var(--ft-border-focus);background:var(--ft-accent-bg);color:var(--ft-text-1);font-size:11px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:4px;}
+.ft-hier-btn:hover{filter:brightness(1.12);}.ft-hier-btn.danger{border-color:rgba(182,91,82,.55);background:rgba(182,91,82,.18);color:var(--ft-danger);}
+.ft-hier-tree{flex:1;overflow-y:auto;padding:6px 6px 10px;}.ft-hier-folder{display:flex;align-items:center;gap:5px;font-size:10.5px;font-weight:700;color:var(--ft-text-2);padding:5px 6px 2px;}
+.ft-hier-row{display:flex;align-items:center;gap:5px;padding:4px 6px;border-radius:5px;cursor:pointer;user-select:none;}.ft-hier-row:hover{background:var(--ft-bg-3);}
+.ft-hier-row.selected{background:var(--ft-accent-bg);outline:1px solid var(--ft-border-focus);}.ft-hier-row.inactive{opacity:.48;}
+.ft-hier-eye,.ft-hier-lock{border:none;background:transparent;color:var(--ft-text-2);cursor:pointer;padding:2px;display:inline-flex;align-items:center;border-radius:3px;}
+.ft-hier-eye:hover,.ft-hier-lock:hover{background:var(--ft-bg-4);color:var(--ft-text-1);}.ft-hier-lock.locked{color:var(--ft-gold);}
+.ft-hier-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;}
+.ft-hier-badge{padding:1px 5px;border-radius:999px;font-size:10px;background:var(--ft-bg-2);border:1px solid var(--ft-border);color:var(--ft-text-2);white-space:nowrap;}
+.ft-hier-badge.pf{background:var(--ft-gold-bg);border-color:rgba(196,155,92,.48);color:var(--ft-gold);}.ft-hier-empty{padding:12px 8px;color:var(--ft-text-2);font-size:11.5px;text-align:center;}`;
   document.head.appendChild(st);
 }
 
@@ -56,12 +44,14 @@ export function createFtHierarchyTreePanel({
   bus,
   prefabLibrary = null,
   onSelect = null,
+  onSelectionChange = null,
   onFocus = null,
   onNodeContextMenu = null,
   onBlankContextMenu = null,
 } = {}) {
   if (!world || !bus) throw new Error('createFtHierarchyTreePanel: 需要 world 与 bus');
-  let selectedId = null, searchQuery = '', tagFilter = '', disposed = false;
+  let selectedId = null, anchorId = null, searchQuery = '', tagFilter = '', disposed = false;
+  let selectedIds = [], visibleOrder = [];
   let root = null, countBadge = null, treeEl = null, prefabSel = null;
 
   function matchesFilter(go) {
@@ -81,10 +71,27 @@ export function createFtHierarchyTreePanel({
     return false;
   }
 
-  function selectObject(id, { silent = false } = {}) {
-    selectedId = id && world.findById(id) ? String(id) : null;
+  function selectObjects(ids, { silent = false } = {}) {
+    const valid = [...new Set((Array.isArray(ids) ? ids : [ids]).filter((x) => x && world.findById(x)).map(String))];
+    selectedIds = valid;
+    selectedId = valid[0] || null;
+    if (selectedId) anchorId = selectedId;
     refresh();
-    if (!silent) onSelect?.(selectedId ? world.findById(selectedId) : null);
+    if (!silent) {
+      const gos = valid.map((x) => world.findById(x)).filter(Boolean);
+      onSelect?.(gos[0] || null, gos);
+      onSelectionChange?.(gos);
+    }
+  }
+  function selectObject(id, opts) { selectObjects(id ? [id] : [], opts); }
+  function handleRowClick(goId, ev) {
+    if (ev?.shiftKey && anchorId && visibleOrder.includes(anchorId) && visibleOrder.includes(goId)) {
+      const a = visibleOrder.indexOf(anchorId), b = visibleOrder.indexOf(goId);
+      selectObjects(visibleOrder.slice(Math.min(a, b), Math.max(a, b) + 1));
+    } else if (ev?.ctrlKey || ev?.metaKey) {
+      const next = selectedIds.includes(goId) ? selectedIds.filter((x) => x !== goId) : [...selectedIds, goId];
+      selectObjects(next);
+    } else selectObject(goId);
   }
 
   function refreshPrefabOptions() {
@@ -101,7 +108,8 @@ export function createFtHierarchyTreePanel({
   }
 
   function appendNodeRow(go, depth) {
-    const row = mkEl('div', `ft-hier-row${go.id === selectedId ? ' selected' : ''}${go.activeInHierarchy ? '' : ' inactive'}`);
+    visibleOrder.push(go.id);
+    const row = mkEl('div', `ft-hier-row${selectedIds.includes(go.id) ? ' selected' : ''}${go.activeInHierarchy ? '' : ' inactive'}`);
     row.dataset.goId = go.id;
     row.dataset.goLocked = go.editorLocked ? '1' : '0';
     row.style.paddingLeft = `${6 + depth * 14}px`;
@@ -137,7 +145,7 @@ export function createFtHierarchyTreePanel({
     if (go.tags.length > 0) row.appendChild(mkEl('span', 'ft-hier-badge', go.tags[0].split('.').pop()));
     row.appendChild(lockBtn);
 
-    row.addEventListener('click', () => selectObject(go.id));
+    row.addEventListener('click', (ev) => handleRowClick(go.id, ev));
     row.addEventListener('dblclick', () => { selectObject(go.id); onFocus?.(go); });
     row.addEventListener('contextmenu', (ev) => {
       ev.preventDefault?.(); ev.stopPropagation?.();
@@ -149,8 +157,10 @@ export function createFtHierarchyTreePanel({
 
   function refresh() {
     if (disposed || !treeEl) return;
-    if (selectedId && !world.findById(selectedId)) { selectedId = null; onSelect?.(null); }
-    if (countBadge) countBadge.textContent = `${world.objectCount} 物体`;
+    selectedIds = selectedIds.filter((id) => Boolean(world.findById(id)));
+    if (selectedId && !world.findById(selectedId)) { selectedId = selectedIds[0] || null; onSelect?.(selectedId ? world.findById(selectedId) : null, selectedIds.map((x) => world.findById(x)).filter(Boolean)); }
+    visibleOrder = [];
+    if (countBadge) countBadge.textContent = selectedIds.length > 1 ? `多选 ${selectedIds.length}/${world.objectCount}` : `${world.objectCount} 物体`;
     refreshPrefabOptions();
     treeEl.replaceChildren();
     const roots = world.rootObjects.filter((go) => !go.isDestroyed && hasMatchingDescendant(go));
@@ -240,7 +250,7 @@ export function createFtHierarchyTreePanel({
   refresh();
 
   return {
-    refresh, selectObject, getSelectedId: () => selectedId,
+    refresh, selectObject, selectObjects, getSelectedId: () => selectedId, getSelectedIds: () => [...selectedIds],
     setSearchQuery(q) { searchQuery = String(q || '').trim(); refresh(); },
     setTagFilter(t) { tagFilter = String(t || '').trim(); refresh(); },
     dispose() {

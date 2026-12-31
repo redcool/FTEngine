@@ -23,7 +23,7 @@ function ensureOverlayStyles(doc) {
   const st = doc.createElement('style');
   st.id = OVERLAY_STYLE_ID;
   st.textContent = `
-.ft-lf-full{position:fixed;inset:0;z-index:24000;display:none;flex-direction:column;background:var(--ft-bg-0);color:var(--ft-text-1);font:12px/1.45 system-ui,"Segoe UI","Microsoft YaHei",sans-serif;transition:opacity .22s ease-out;}
+.ft-lf-full{position:fixed;inset:0;z-index:var(--z-loading-overlay,950);display:none;flex-direction:column;background:var(--ft-bg-0);color:var(--ft-text-1);font:12px/1.45 system-ui,"Segoe UI","Microsoft YaHei",sans-serif;transition:opacity .22s ease-out;}
 .ft-lf-full.visible{display:flex;}
 .ft-lf-toprail{height:2px;width:100%;background:var(--ft-bg-2);overflow:hidden;flex-shrink:0;}
 .ft-lf-topfill{height:100%;width:12%;background:linear-gradient(90deg,var(--ft-accent),var(--ft-accent-hi));transition:width .16s ease-out;}
@@ -50,7 +50,7 @@ function ensureOverlayStyles(doc) {
 .ft-lf-btn{height:28px;padding:0 11px;border-radius:5px;border:1px solid var(--ft-border);background:var(--ft-bg-3);color:var(--ft-text-1);font-size:11.4px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:5px;}
 .ft-lf-btn:hover{background:var(--ft-bg-4);border-color:var(--ft-border-focus);}
 .ft-lf-btn.primary{background:var(--ft-accent-bg);border-color:var(--ft-border-focus);}
-.ft-lf-pill{position:fixed;right:14px;bottom:46px;z-index:24000;display:none;align-items:center;gap:8px;height:28px;padding:0 11px;border-radius:999px;background:var(--ft-surface-menu);border:1px solid var(--ft-border-focus);box-shadow:0 8px 22px rgba(0,0,0,.5);color:var(--ft-text-1);font:11px ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums;pointer-events:auto;}
+.ft-lf-pill{position:fixed;right:14px;bottom:46px;z-index:var(--z-toast,1000);display:none;align-items:center;gap:8px;height:28px;padding:0 11px;border-radius:999px;background:var(--ft-surface-menu);border:1px solid var(--ft-border-focus);box-shadow:0 8px 22px rgba(0,0,0,.5);color:var(--ft-text-1);font:11px ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums;pointer-events:auto;}
 .ft-lf-pill.visible{display:inline-flex;}
 .ft-lf-dot{width:7px;height:7px;border-radius:50%;background:var(--ft-accent-hi);flex-shrink:0;}
 `.trim();

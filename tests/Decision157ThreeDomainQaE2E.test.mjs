@@ -329,9 +329,9 @@ test('D157-QA-02: 隔离无锁 Chromium 实测 v1160 多相机 4 模式 + 展示
     assert.equal(edCheck.themeRestored, 'song_dunhuang');
 
     await sleep(200);
-    const ovPx = await cdp.eval(`(() => { const a = document.querySelector('.ft-cmd-box')?.getBoundingClientRect(), b = document.querySelector('.ft-drawer-host')?.getBoundingClientRect(), zD = Number(getComputedStyle(document.querySelector('.ft-drawer-host')).zIndex) || 0, zC = Number(getComputedStyle(document.querySelector('.ft-cmd-backdrop')).zIndex) || 0; if (!a || !b) return { ov: -1, zD, zC }; return { ov: Math.round(Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top))), zD, zC }; })()`);
+    const ovPx = await cdp.eval(`(() => { const a = document.querySelector('.ft-cmd-box')?.getBoundingClientRect(), b = document.querySelector('.ft-drawer-host')?.getBoundingClientRect(), hud = document.querySelector('[data-ft-showcase-control-bar]'), zHud = hud ? (Number(getComputedStyle(hud).zIndex) || 0) : 300, zD = Number(getComputedStyle(document.querySelector('.ft-drawer-host')).zIndex) || 0, zC = Number(getComputedStyle(document.querySelector('.ft-cmd-backdrop')).zIndex) || 0; if (!a || !b) return { ov: -1, zHud, zD, zC }; return { ov: Math.round(Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top))), zHud, zD, zC }; })()`);
     assert.equal(ovPx.ov, 0, `Ctrl+K 命令面板与底部 Content Drawer 不得重叠，实测 ${ovPx.ov}px²`);
-    assert.ok(ovPx.zD > 1220 && ovPx.zC > ovPx.zD, `Drawer(${ovPx.zD})/CmdPalette(${ovPx.zC}) 须严格压过底部 HUD(1220)`);
+    assert.ok(ovPx.zD > ovPx.zHud && ovPx.zC > ovPx.zD, `Drawer(${ovPx.zD})/CmdPalette(${ovPx.zC}) 须严格压过底部 HUD(${ovPx.zHud})`);
     // 收起 Ctrl+K 模糊遮罩后拍下高清图 #3：清晰呈现右侧 FtDetailsInspector + 底部 Ctrl+Space Content Drawer + 顶栏 Ctrl+K 入口与 3D 视口
     await cdp.eval('window.__FT_V1100_API__.commandPalette.close()');
     await sleep(180);

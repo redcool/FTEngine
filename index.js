@@ -45,6 +45,34 @@ export {
   createFtSrpSingleObjectBatcher,
 } from './rendering/pipeline/FtSrpSingleObjectBatcher.js';
 export {
+  FT_SRP_PER_MATERIAL_DEFAULT_BYTES,
+  FT_SRP_PER_MATERIAL_MAX_BYTES,
+  FT_SRP_FIELD_FLOATS,
+  compileSrpMaterialSchema,
+  createFtSrpPerMaterialBuffer,
+} from './rendering/pipeline/FtSrpPerMaterialBuffer.js';
+export {
+  GPU_TEXTURE_FORMATS,
+  FT_TEXTURE_SEMANTIC_PROFILES,
+  UI_TEXTURE_ALLOWED_FORMATS,
+  UI_TEXTURE_FORBIDDEN_FORMATS,
+  DUAL_NORMAL_ALLOWED_FORMATS,
+  DUAL_NORMAL_FORBIDDEN_FORMATS,
+  probeGpuTextureFormatCapabilities,
+  resolveDefaultCompressedTexturePolicy,
+  resolveOptimalTextureFormat,
+  validateUiTextureFormat,
+  validateDualNormalFormat,
+} from './rendering/common/GpuTextureAndBufferTools.js';
+export {
+  FT_UI_TEXTURE_FORMATS,
+  FT_UI_FORBIDDEN_VK_FORMATS,
+  resolveUiCompressedTarget,
+  estimateUiTextureVramBytes,
+  deriveUiKtx2CandidateUrl,
+  createFtUiCompressedTextureLoader,
+} from './ui/FtUiCompressedTextureLoader.js';
+export {
   SCENE_RENDER_TRACKS,
   resolveAutoRenderTrack,
   createSceneRenderTrackDispatcher,

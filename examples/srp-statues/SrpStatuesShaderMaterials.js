@@ -64,6 +64,8 @@ uniform vec3 uFogColor;
 uniform vec3 uBucketHeatColor;
 uniform float uViewMode;
 uniform float uDitherOpacity;
+uniform float uCustomRimBoost;
+uniform float uCustomEmissiveBoost;
 
 in vec3 vWorldPos;
 in vec3 vLocalPos;
@@ -158,9 +160,10 @@ void main() {${cutoutSnippet}
   vec3 envSpec = mix(uGroundBounceColor * 0.75, uSkyTopColor * 1.35, smoothstep(-0.2, 0.75, reflDir.y));
   vec3 Fenv = F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(1.0 - NdotV, 5.0);
   vec3 ambient = (kD * albedo * shIrr + envSpec * Fenv * (1.0 - rough * 0.55)) * baseAo;
-  vec3 rimFill = vec3(0.36, 0.54, 0.78) * pow(1.0 - NdotV, 3.2) * (0.20 + 0.25 * (1.0 - rough)) * baseAo;
+  vec3 rimFill = vec3(0.36, 0.54, 0.78) * pow(1.0 - NdotV, 3.2) * (uCustomRimBoost + 0.25 * (1.0 - rough)) * baseAo;
+  vec3 customGlow = uBucketHeatColor * (uCustomEmissiveBoost * 0.65);
 
-  vec3 color = direct + ambient + rimFill + sssGlow;
+  vec3 color = direct + ambient + rimFill + sssGlow + customGlow;
   float dist = length(cameraPosition - vWorldPos);
   float fogF = 1.0 - exp(-max(0.0, dist - 22.0) * 0.0034);
   color = mix(color, uFogColor, clamp(fogF, 0.0, 0.62));
@@ -195,6 +198,8 @@ export function createSrpStatueVariantMaterials(THREE, sharedUniformOverrides = 
       uniforms: {
         ...shared,
         uBucketHeatColor: { value: new THREE.Color(bMeta.heatRgb[0], bMeta.heatRgb[1], bMeta.heatRgb[2]) },
+        uCustomRimBoost: { value: 0.22 },
+        uCustomEmissiveBoost: { value: 0.0 },
       },
     });
     mat.name = `FT_SRP_Variant_${bMeta.shortName}`;

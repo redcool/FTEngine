@@ -5,6 +5,7 @@
 
 import { DEFAULT_ENGINE_CONFIG_BASE_PATH } from '../foundation/config-system/index.js';
 import { createEditorSaveBridge } from './EditorSaveBridge.js';
+import { injectFtUiTokens } from './ui-core/FtUiTokens.js';
 
 const STYLE_ID = 'ft-pass-profiler-overlay-style';
 
@@ -21,11 +22,13 @@ function formatQueueBadge(queueRange) {
 }
 
 function ensureStyles(doc) {
-  if (!doc || doc.getElementById(STYLE_ID)) return;
+  if (!doc) return;
+  injectFtUiTokens(doc);
+  if (doc.getElementById(STYLE_ID)) return;
   const st = doc.createElement('style');
   st.id = STYLE_ID;
   st.textContent = `
-.ft-sfc-wrap{position:fixed;top:158px;right:12px;z-index:31;font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif;color:#e2e8f0;font-size:11px;pointer-events:auto;}
+.ft-sfc-wrap{position:fixed;top:158px;right:12px;z-index:var(--z-dock-panel,400);font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif;color:var(--ft-text-1,#e2e8f0);font-size:11px;pointer-events:auto;}
 .ft-sfc-toggle{cursor:pointer;padding:5px 10px;border-radius:8px;background:rgba(15,23,42,0.92);border:1px solid rgba(167,139,250,0.52);color:#c4b5fd;font-weight:600;box-shadow:0 6px 18px rgba(0,0,0,0.4);}
 .ft-sfc-toggle:hover{background:rgba(124,58,237,0.28);color:#fff;}
 .ft-sfc-panel{width:420px;max-height:calc(100vh - 206px);display:flex;flex-direction:column;background:rgba(9,14,26,0.94);backdrop-filter:blur(12px);border:1px solid rgba(167,139,250,0.48);border-radius:11px;box-shadow:0 14px 36px rgba(0,0,0,0.62);overflow:hidden;}

@@ -2,7 +2,16 @@
 // 圆桌 M-20261214-GRAPHICS-JOBS 条款 #2/#5：纯容器解析、ZLIB 解压与源 vkFormat 同构守门下沉至 rendering/common/Ktx2HeaderAndFormatGuard.js，本模块保留 100% 兼容重导出。
 
 import { decodeNormalXyUnorm8, reconstructNormalFromXy } from './FtPbrShaderCore.js';
-import { GPU_TEXTURE_FORMATS, probeGpuTextureFormatCapabilities, resolveOptimalTextureFormat } from '../common/GpuTextureAndBufferTools.js';
+import {
+  FT_TEXTURE_SEMANTIC_PROFILES,
+  GPU_TEXTURE_FORMATS,
+  UI_TEXTURE_ALLOWED_FORMATS,
+  UI_TEXTURE_FORBIDDEN_FORMATS,
+  probeGpuTextureFormatCapabilities,
+  resolveDefaultCompressedTexturePolicy,
+  resolveOptimalTextureFormat,
+  validateUiTextureFormat,
+} from '../common/GpuTextureAndBufferTools.js';
 import {
   FORMAT_BITS_PER_PIXEL, FORMAT_BLOCK_SPECS, KTX2_HEADER_BYTES, KTX2_MAGIC_BYTES, KTX2_VK_FORMATS,
   calculatePbrSetVramComparison, estimateTextureVramBytes, evaluateKtx2SourceFormatGuard,
@@ -10,7 +19,9 @@ import {
 } from '../common/Ktx2HeaderAndFormatGuard.js';
 
 export {
-  GPU_TEXTURE_FORMATS, KTX2_MAGIC_BYTES, KTX2_HEADER_BYTES, KTX2_VK_FORMATS,
+  GPU_TEXTURE_FORMATS, FT_TEXTURE_SEMANTIC_PROFILES, UI_TEXTURE_ALLOWED_FORMATS, UI_TEXTURE_FORBIDDEN_FORMATS,
+  resolveDefaultCompressedTexturePolicy, validateUiTextureFormat,
+  KTX2_MAGIC_BYTES, KTX2_HEADER_BYTES, KTX2_VK_FORMATS,
   FORMAT_BITS_PER_PIXEL, FORMAT_BLOCK_SPECS, resolveAstcBlockFromVkFormat,
   estimateTextureVramBytes, calculatePbrSetVramComparison, parseKtx2HeaderAndMetadata,
   evaluateKtx2SourceFormatGuard, guardKtx2TextureFormat,
@@ -214,7 +225,9 @@ export function createKtx2RuntimeTranscoder(options = {}) {
       try {
         unpacked = unpackKtx2LevelPayload(rawSlice, parsed, info.uncompressedByteLength || expectedRgba8);
         if (unpacked.decompressed) unpackedSupercompression = true;
-      } catch {}
+      } catch (err) {
+        unpacked = { ok: false, decompressed: false, bytes: rawSlice, error: err?.message || String(err) };
+      }
       const payloadBytes = unpacked.ok ? unpacked.bytes : rawSlice;
 
       let outData;

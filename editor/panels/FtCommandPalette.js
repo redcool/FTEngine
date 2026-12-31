@@ -12,7 +12,7 @@ function injectPaletteStyles(doc) {
   if (doc.getElementById?.(STYLE_ID)) return;
   const st = doc.createElement('style');
   st.id = STYLE_ID;
-  st.textContent = `.ft-cmd-backdrop{position:fixed;inset:0;z-index:1450;background:rgba(8,9,11,.56);backdrop-filter:blur(5px);display:none;align-items:flex-start;justify-content:center;padding-top:11vh;font:12px/1.4 system-ui,"Segoe UI","Microsoft YaHei",sans-serif;}
+  st.textContent = `.ft-cmd-backdrop{position:fixed;inset:0;z-index:var(--z-modal-cmd,900);background:rgba(8,9,11,.56);backdrop-filter:blur(5px);display:none;align-items:flex-start;justify-content:center;padding-top:11vh;font:12px/1.4 system-ui,"Segoe UI","Microsoft YaHei",sans-serif;}
 .ft-cmd-backdrop.open{display:flex;}
 .ft-cmd-box{width:min(560px,92vw);border-radius:10px;background:var(--ft-surface-menu,rgba(24,27,31,.98));border:1px solid var(--ft-border-focus,rgba(90,143,163,.62));box-shadow:0 22px 54px rgba(0,0,0,.68);overflow:hidden;color:var(--ft-text-1,#DED9CE);}
 .ft-cmd-top{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--ft-border,rgba(222,217,206,.13));background:var(--ft-bg-2,#1D2024);}
@@ -60,6 +60,10 @@ export function buildDefaultEditorCommands(handlers = {}) {
     handlers.applyTheme && { id: 'theme.studio_slate', category: '主题', icon: 'palette', title: '切换主题：雅致玄石 · 极夜蓝 (Studio Slate)', keywords: 'theme slate blue', run: () => handlers.applyTheme('studio_slate') },
     handlers.applyTheme && { id: 'theme.celadon_mist', category: '主题', icon: 'palette', title: '切换主题：青瓷日间 · 青岚素墨 (Celadon Mist)', keywords: 'theme celadon light mist', run: () => handlers.applyTheme('celadon_mist') },
     handlers.toggleDrawer && { id: 'view.content_drawer', category: '工作区', icon: 'folder', title: '打开 / 收起内容抽屉 (Content Drawer)', shortcut: 'Ctrl+Space', keywords: 'drawer assets content', run: () => handlers.toggleDrawer() },
+    handlers.applyLayoutPreset && { id: 'layout.default', category: '布局', icon: 'layout', title: '切换布局预设：标准均衡 (Default)', keywords: 'layout preset default 布局 标准 均衡', run: () => handlers.applyLayoutPreset('default') },
+    handlers.applyLayoutPreset && { id: 'layout.wide_viewport', category: '布局', icon: 'layout', title: '切换布局预设：宽屏专注 (90%+ 视口)', keywords: 'layout preset wide viewport focus 布局 宽屏 专注', run: () => handlers.applyLayoutPreset('wide_viewport') },
+    handlers.applyLayoutPreset && { id: 'layout.profiler_debug', category: '布局', icon: 'layout', title: '切换布局预设：性能剖析 (Profiler)', keywords: 'layout preset profiler debug sfc 布局 性能 剖析', run: () => handlers.applyLayoutPreset('profiler_debug') },
+    handlers.openShortcuts && { id: 'help.shortcuts', category: '帮助', icon: 'keyboard', title: '打开快捷键速查表 (Shortcuts)', shortcut: 'Ctrl+/', keywords: 'shortcut hotkey keymap help 快捷键 帮助', run: () => handlers.openShortcuts() },
     handlers.openPublish && { id: 'file.publish', category: '文件', icon: 'package', title: 'FT → 文件 → 打包与发布到设备...', shortcut: 'Ctrl+Shift+B', keywords: 'build publish export', run: () => handlers.openPublish() },
     handlers.openDebugger && { id: 'tools.remote_debugger', category: '工具', icon: 'bug', title: '打开远程设备 Debugger 调试台...', keywords: 'debug remote profiler', run: () => handlers.openDebugger() },
     handlers.focusSelection && { id: 'viewport.focus', category: '视口', icon: 'focus', title: '聚焦选中物体', shortcut: 'F', hotkey: 'f', keywords: 'camera frame focus', run: () => handlers.focusSelection() },

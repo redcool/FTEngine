@@ -1,6 +1,6 @@
 {
   "name": "ft-engine",
-  "version": "0.16.0.0",
+  "version": "0.17.0.0",
   "description": "宽基组件化 Three.js 轻 3A 引擎构件库（纯净 13+1 Domain 架构，WebGL2 保底 + WebGPU 增强双轨，运行期与开发期严格物理隔离）",
   "type": "module",
   "main": "./index.js",
@@ -13,7 +13,8 @@
     "test:e2e": "node ./tools/run-all-tests.mjs --mode=e2e",
     "test:foundation": "node --import ../FTCommonTools/static-dev-server/FtWorkspaceLoader.mjs --test foundation/*/*.test.mjs",
     "audit:shaders": "node ./tools/audit-shaders.mjs",
-    "audit:demos": "node ./tools/audit-demos.mjs"
+    "audit:demos": "node ./tools/audit-demos.mjs",
+    "audit:textures": "node ./tools/audit-textures.mjs"
   },
   "exports": {
     ".": "./index.js",
@@ -32,9 +33,11 @@
     "./camera-stack": "./rendering/camera-stack/index.js",
     "./rendering/device": "./rendering/device/index.js",
     "./rendering/graphics": "./rendering/graphics/index.js",
+    "./rendering/pbr": "./rendering/pbr/index.js",
     "./rendering/post-process": "./rendering/post-process/index.js",
     "./rendering/water": "./rendering/water/index.js",
     "./rendering/pipeline": "./rendering/pipeline/index.js",
+    "./rendering/pipeline/srp-per-material": "./rendering/pipeline/FtSrpPerMaterialBuffer.js",
     "./physics": "./physics/index.js",
     "./physics-gpu": "./physics-gpu/index.js",
     "./animation": "./animation/index.js",
@@ -45,6 +48,7 @@
     "./network": "./network/index.js",
     "./input": "./input/index.js",
     "./ui": "./ui/index.js",
+    "./ui/compressed-texture": "./ui/FtUiCompressedTextureLoader.js",
     "./editor": "./editor/index.js",
     "./build-deploy": "./build-deploy/index.js",
     "./remote-debugger": "./remote-debugger/index.js",

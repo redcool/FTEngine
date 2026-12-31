@@ -56,6 +56,9 @@ export const FT_ICON_SPECS = Object.freeze({
   cube: [['path', { d: 'M8 2l5.2 3v6L8 14 2.8 11V5L8 2z' }], ['path', { d: 'M2.8 5L8 8l5.2-3M8 8v6' }]],
   box: [['rect', { x: '2.5', y: '3.2', width: '11', height: '9.6', rx: '1.4' }], ['path', { d: 'M2.5 6.4h11' }]],
   code: [['path', { d: 'M5.8 4.8L2.6 8l3.2 3.2M10.2 4.8L13.4 8l-3.2 3.2M8.8 3.6l-1.6 8.8' }]],
+  layout: [['rect', { x: '2', y: '2.5', width: '12', height: '11', rx: '1.4' }], ['path', { d: 'M5.8 2.5v11M10.4 2.5v11' }]],
+  keyboard: [['rect', { x: '1.8', y: '4', width: '12.4', height: '8', rx: '1.4' }], ['path', { d: 'M4.2 6.8h1.2M6.8 6.8h1.2M9.4 6.8h1.2M4.8 9.4h6.4' }]],
+  sphere: [['circle', { cx: '8', cy: '8', r: '5.8' }], ['path', { d: 'M4.5 5.4a4.2 4.2 0 014.4-1.2' }]],
 });
 
 const ENTITY_KIND_TO_ICON = Object.freeze({

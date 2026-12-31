@@ -1,4 +1,4 @@
-// FtUiTokens.js — FTEditor 3.0 & Showcase 共享可套用多主题体系 + 7 层 Z-Index + 即插即用主题下拉选单（<=260L · 0 盘符 · --release 0 B 物理剥离）。
+// FtUiTokens.js — FTEditor 3.0 & Showcase 共享可套用多主题体系 + 8 层 Z-Index 令牌大一统 + 主题下拉选单（<=260L · 0 盘符 · --release 0 B）。
 // 默认主题为宋韵敦煌「玄墨天青」(song_dunhuang)，同时提供 studio_slate(极夜蓝) 与 celadon_mist(青岚素墨)，支持 localStorage 持久化与跨同源 iframe 实时同步。
 
 import { createFtIcon } from './FtIconRegistry.js';
@@ -8,9 +8,14 @@ export const FT_UI_THEME_STORAGE_KEY = 'ft.editor.theme';
 export const FT_UI_THEME_MSG_TYPE = 'ft_ui_theme_sync';
 export const FT_UI_DEFAULT_THEME_ID = 'song_dunhuang';
 
+export const FT_UI_Z_LAYERS = Object.freeze({
+  viewportHud: 300, dockPanel: 400, drawer: 600, popover: 700,
+  contextMenu: 800, modalCmd: 900, loadingOverlay: 950, toast: 1000,
+});
+
 export const FT_UI_Z_INDEX = Object.freeze({
-  canvas: 0, viewportHud: 100, dockPane: 200, drawer: 400,
-  floating: 600, menuCtx: 800, modalCmd: 900, loadingToast: 1000,
+  canvas: 0, ...FT_UI_Z_LAYERS,
+  dockPane: 400, floating: 700, menuCtx: 800, loadingToast: 1000,
 });
 
 export const FT_UI_THEMES = Object.freeze({
@@ -81,7 +86,7 @@ export function buildFtUiThemeCss() {
   const s = FT_UI_THEMES.studio_slate;
   return `
 :root, [data-ft-theme="song_dunhuang"] {
-  --z-canvas:${z.canvas};--z-viewport-hud:${z.viewportHud};--z-dock-pane:${z.dockPane};--z-drawer:${z.drawer};--z-floating:${z.floating};--z-menu-ctx:${z.menuCtx};--z-modal-cmd:${z.modalCmd};--z-loading-toast:${z.loadingToast};
+  --z-canvas:${z.canvas};--z-viewport-hud:${z.viewportHud};--z-dock-panel:${z.dockPanel};--z-dock-pane:${z.dockPanel};--z-drawer:${z.drawer};--z-popover:${z.popover};--z-floating:${z.popover};--z-context-menu:${z.contextMenu};--z-menu-ctx:${z.contextMenu};--z-modal-cmd:${z.modalCmd};--z-loading-overlay:${z.loadingOverlay};--z-toast:${z.toast};--z-loading-toast:${z.toast};
   ${renderThemeVars(FT_UI_THEMES.song_dunhuang)}
 }
 [data-ft-theme="studio_slate"] { ${renderThemeVars(s)} }
@@ -103,7 +108,7 @@ input[type="range"],input[type="checkbox"]{accent-color:var(--ft-accent);}
 .ft-outl-grp-h{background:var(--ft-bg-3)!important;color:var(--ft-text-1)!important;border-bottom:1px solid var(--ft-border-subtle)!important;}
 .ft-outl-item.selected,.ft-hier-row.selected{background:var(--ft-accent-bg)!important;border-color:var(--ft-border-focus)!important;outline-color:var(--ft-border-focus)!important;}
 .ft-sinsp-row.ft-gom-overridden{border-left-color:var(--ft-gold)!important;background:var(--ft-gold-bg)!important;}
-.ft-ctx-menu{position:fixed;z-index:23000;min-width:214px;max-width:288px;padding:5px;border-radius:8px;background:var(--ft-surface-menu);border:1px solid var(--ft-border);box-shadow:0 16px 38px rgba(0,0,0,0.62);backdrop-filter:blur(12px);color:var(--ft-text-1);font:12px/1.38 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;user-select:none;}
+.ft-ctx-menu{position:fixed;z-index:var(--z-context-menu,800);min-width:214px;max-width:288px;padding:5px;border-radius:8px;background:var(--ft-surface-menu);border:1px solid var(--ft-border);box-shadow:0 16px 38px rgba(0,0,0,0.62);backdrop-filter:blur(12px);color:var(--ft-text-1);font:12px/1.38 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;user-select:none;}
 .ft-ctx-hdr{padding:4px 8px 5px;margin-bottom:3px;border-bottom:1px solid var(--ft-border-subtle);font-size:10.8px;font-weight:700;color:var(--ft-accent-hi);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .ft-ctx-item{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:5px 8px;border:0;border-radius:5px;background:transparent;color:var(--ft-text-1);font:inherit;text-align:left;cursor:pointer;}
 .ft-ctx-item:hover:not(:disabled){background:var(--ft-accent-bg);color:var(--ft-text-1);}
