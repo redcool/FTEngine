@@ -1810,13 +1810,13 @@
     };
 
     const EXTENSION_SFC_FEATURES = [
-      { id: 'atmosphere_sky', type: 'custom_callback', label: 'L5.5 · 24h 物理大气 Sky LUT + Froxel 雾', enabled: false, backends: ['webgpu'], params: { callbackKey: 'atmosphere_sky' } },
-      { id: 'box_decals', type: 'custom_callback', label: 'L5.5 · Box-Volume 实例化贴花', enabled: false, backends: ['webgpu'], params: { callbackKey: 'box_decals' } },
-      { id: 'soft_particles', type: 'custom_callback', label: 'L5.5 · GPU 软粒子（峡谷风沙/火星）', enabled: false, backends: ['webgpu'], params: { callbackKey: 'soft_particles' } },
-      { id: 'dynamic_gi', type: 'custom_callback', label: 'L5.5 · 动态 GI 全局光', enabled: false, backends: ['webgpu'], params: { callbackKey: 'dynamic_gi' } },
-      { id: 'hiz_ssr', type: 'custom_callback', label: 'L5.5 · Hi-Z 多角度 SSR 反射', enabled: false, backends: ['webgpu'], params: { callbackKey: 'hiz_ssr' } },
-      { id: 'simple_bloom', type: 'custom_callback', label: 'L6.0 · PowerPost SimpleBloom', enabled: false, backends: ['webgpu'], params: { callbackKey: 'simple_bloom' } },
-      { id: 'simple_dof', type: 'custom_callback', label: 'L6.0 · PowerPost SimpleDoF', enabled: false, backends: ['webgpu'], params: { callbackKey: 'simple_dof' } },
+      { id: 'atmosphere_sky', type: 'custom_callback', stage: 'Skybox', label: 'L5.5 · 24h 物理大气 Sky LUT + Froxel 雾', enabled: false, backends: ['webgpu'], params: { callbackKey: 'atmosphere_sky', queueRange: [2500, 2500] } },
+      { id: 'box_decals', type: 'custom_callback', stage: 'AfterTransparents', label: 'L5.5 · Box-Volume 实例化贴花', enabled: false, backends: ['webgpu'], params: { callbackKey: 'box_decals', queueRange: [4000, 5000] } },
+      { id: 'soft_particles', type: 'custom_callback', stage: 'Transparents', label: 'L5.5 · GPU 软粒子（峡谷风沙/火星）', enabled: false, backends: ['webgpu'], params: { callbackKey: 'soft_particles', queueRange: [3000, 3999], transparentMode: 'wboit' } },
+      { id: 'dynamic_gi', type: 'custom_callback', stage: 'BeforePost', label: 'L5.5 · 动态 GI 全局光', enabled: false, backends: ['webgpu'], params: { callbackKey: 'dynamic_gi' } },
+      { id: 'hiz_ssr', type: 'custom_callback', stage: 'BeforePost', label: 'L5.5 · Hi-Z 多角度 SSR 反射', enabled: false, backends: ['webgpu'], params: { callbackKey: 'hiz_ssr' } },
+      { id: 'simple_bloom', type: 'custom_callback', stage: 'Post', label: 'L6.0 · PowerPost SimpleBloom', enabled: false, backends: ['webgpu'], params: { callbackKey: 'simple_bloom' } },
+      { id: 'simple_dof', type: 'custom_callback', stage: 'Post', label: 'L6.0 · PowerPost SimpleDoF', enabled: false, backends: ['webgpu'], params: { callbackKey: 'simple_dof' } },
     ];
 
     let sfcPipeline = createDefaultFtRenderPipeline({

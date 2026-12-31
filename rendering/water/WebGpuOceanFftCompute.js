@@ -15,6 +15,7 @@ import {
   stockhamFft1dCpu,
   evaluateOceanFftCascadeCpu,
 } from './OceanJonswapStockhamMath.js';
+export { WGSL_OCEAN_PERSISTENT_FOAM_COMPUTE } from './FtWaterCrestFftUpgrades.js';
 
 export {
   DEFAULT_OCEAN_FFT_CASCADES,
@@ -92,7 +93,9 @@ fn csEvolveSpectrum(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
   let h0 = h0Buf[flatIdx];
-  let w = sqrt(9.81 * kLen) * uFft.timeSec;
+  let depthH = uFft.cascadeLengths.w;
+  let dispTan = select(1.0, tanh(min(18.0, kLen * depthH)), depthH > 0.05);
+  let w = sqrt(9.81 * kLen * dispTan) * uFft.timeSec;
   let c = cos(w);
   let s = sin(w);
   let hRe = (h0.x * c - h0.y * s) + (h0.z * c + h0.w * s);
@@ -176,8 +179,13 @@ fn csAssembleOceanArrays(@builtin(global_invocation_id) gid: vec3<u32>) {
   let dym = readDisp(gid.z, gid.x, ym, N);
   let dyp = readDisp(gid.z, gid.x, yp, N);
 
-  let slopeX = (dxp.y - dxm.y) * inv2Step;
-  let slopeZ = (dyp.y - dym.y) * inv2Step;
+  let step2 = (2.0 * L) / f32(N);
+  let tx = vec3<f32>(step2 + dxp.x - dxm.x, dxp.y - dxm.y, dxp.z - dxm.z);
+  let tz = vec3<f32>(dyp.x - dym.x, dyp.y - dym.y, step2 + dyp.z - dym.z);
+  let nCross = cross(tz, tx);
+  let safeNy = max(0.22 * step2 * step2, abs(nCross.y));
+  let slopeX = -nCross.x / safeNy;
+  let slopeZ = -nCross.z / safeNy;
   let jxx = 1.0 + (dxp.x - dxm.x) * inv2Step;
   let jzz = 1.0 + (dyp.z - dym.z) * inv2Step;
   let jxz = (dyp.x - dym.x) * inv2Step;
@@ -199,6 +207,7 @@ export function createWebGpuOceanFftCompute(device, options = {}) {
   let choppiness = Number.isFinite(Number(options.choppiness)) ? Number(options.choppiness) : 1.15;
   let foamThreshold = Number.isFinite(Number(options.foamThreshold)) ? Number(options.foamThreshold) : 0.78;
   let foamIntensity = Number.isFinite(Number(options.foamIntensity)) ? Number(options.foamIntensity) : 1.65;
+  let waterDepthMeters = Number.isFinite(Number(options.waterDepthMeters)) ? Math.max(0, Number(options.waterDepthMeters)) : 0;
   let dispatchCount = 0;
   let disposed = false;
 
@@ -263,7 +272,7 @@ export function createWebGpuOceanFftCompute(device, options = {}) {
     const N = spec.resolution;
     uU32[0] = N; uU32[1] = N >> 1; uU32[2] = spec.log2Res; uU32[3] = 3;
     uF32[4] = Number(timeSeconds) || 0; uF32[5] = choppiness; uF32[6] = foamThreshold; uF32[7] = foamIntensity;
-    uF32[8] = spec.cascadeLengths[0]; uF32[9] = spec.cascadeLengths[1]; uF32[10] = spec.cascadeLengths[2]; uF32[11] = 0;
+    uF32[8] = spec.cascadeLengths[0]; uF32[9] = spec.cascadeLengths[1]; uF32[10] = spec.cascadeLengths[2]; uF32[11] = waterDepthMeters;
     device.queue.writeBuffer(uBuf, 0, uU32);
     computeReg.beginComputeBatch(commandEncoder, 'FTWater2_OceanFFT_3Cascade');
     dispatchComputeOrFallback(computeReg, { kernelId: 'fft_evolve', wgsl: WGSL_OCEAN_FFT_STOCKHAM_COMPUTE, entryPoint: 'csEvolveSpectrum', layout: plStock, bindGroup: resState.bgPingWrite, dispatchCount: [N, N, 3], workgroupSize: [16, 16, 1] }, scratchDispatch);
@@ -300,6 +309,7 @@ export function createWebGpuOceanFftCompute(device, options = {}) {
       if (Number.isFinite(Number(p.choppiness))) choppiness = Number(p.choppiness);
       if (Number.isFinite(Number(p.foamThreshold))) foamThreshold = Number(p.foamThreshold);
       if (Number.isFinite(Number(p.foamIntensity))) foamIntensity = Number(p.foamIntensity);
+      if (Number.isFinite(Number(p.waterDepthMeters))) waterDepthMeters = Math.max(0, Number(p.waterDepthMeters));
     },
     getTextures: () => (resState ? { dispFoamArrayTex: resState.dispTex, dispFoamArrayView: resState.dispView, normalSlopeArrayTex: resState.normTex, normalSlopeArrayView: resState.normView, sampler } : null),
     getSpectrumPack: () => spec,

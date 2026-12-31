@@ -6,6 +6,11 @@ import {
   evaluateSharedWaterSurfaceCpu,
   GLSL300_FTWATER_SHARED_WAVE_EVAL,
 } from './FtWaterWaveEvalCommon.js';
+export {
+  buildUnifiedWaterCubeGeometryData,
+  evaluateUnifiedCubeVertexCpu,
+  WGSL_FTWATER_UNIFIED_CUBE_SHADER,
+} from './FtWaterUnifiedCubeMesh.js';
 
 export const DEFAULT_SIDE_VOLUME_BOUNDS = Object.freeze({
   minX: -19.6,

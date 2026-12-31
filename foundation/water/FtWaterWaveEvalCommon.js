@@ -91,6 +91,8 @@ uniform float uShallowDampDepth;
 uniform sampler2DArray uWaveDispArrayTex;
 uniform vec4 uBakedParamsA;
 uniform vec4 uBakedParamsB;
+uniform vec4 uWaveTilingOffset;
+uniform float uWaveTilingAngle;
 uniform vec3 uBakedMinDisp;
 uniform vec3 uBakedMaxDisp;
 uniform vec3 uFftCascadeLengths;
@@ -142,14 +144,17 @@ void ftEvalSharedWaterSurface(vec2 localXZ, out vec3 worldPos, out vec3 trkN, ou
     trkN = normalize(vec3(-(0.27 * 0.285 * cos(sp1) - 0.16 * 0.465 * cos(sp2)), 1.0, -(0.27 * 0.175 * cos(sp1) + 0.16 * 0.245 * cos(sp2))));
     jacFoam = clamp(max(c1.a * 0.72, c2.a * 0.88), 0.0, 1.0);
   } else if (uTrackMode == 1) {
-    const float c37 = 0.79863551; const float s37 = 0.60181502;
+    float ang = uWaveTilingAngle > 1e-4 ? uWaveTilingAngle : 0.6457718;
+    float cR = cos(ang); float sR = sin(ang);
     float tileM = max(2.0, uBakedParamsA.w);
-    vec2 rotXZ = vec2(c37 * gxz.x - s37 * gxz.y, s37 * gxz.x + c37 * gxz.y);
-    vec4 s1 = ftSampleArrayLerp(gxz / tileM, uBakedParamsA.x, uBakedParamsA.y, uBakedParamsA.z);
-    vec4 s2 = ftSampleArrayLerp(rotXZ / (tileM * 0.37) + vec2(0.17, 0.43), uBakedParamsB.x, uBakedParamsB.y, uBakedParamsB.z);
+    float scA = uWaveTilingOffset.x > 0.05 ? uWaveTilingOffset.x : 1.0;
+    float scB = uWaveTilingOffset.y > 0.05 ? uWaveTilingOffset.y : 2.7027;
+    vec2 rotXZ = vec2(cR * gxz.x - sR * gxz.y, sR * gxz.x + cR * gxz.y);
+    vec4 s1 = ftSampleArrayLerp((gxz / tileM) * scA + uWaveTilingOffset.zw, uBakedParamsA.x, uBakedParamsA.y, uBakedParamsA.z);
+    vec4 s2 = ftSampleArrayLerp((rotXZ / tileM) * scB + uWaveTilingOffset.zw + vec2(0.17, 0.43), uBakedParamsB.x, uBakedParamsB.y, uBakedParamsB.z);
     vec3 d1 = mix(uBakedMinDisp, uBakedMaxDisp, s1.rgb);
     vec3 d2L = mix(uBakedMinDisp, uBakedMaxDisp, s2.rgb) * (0.37 * uBakedParamsB.w);
-    disp = vec3(d1.x + c37 * d2L.x + s37 * d2L.z, (d1.y + d2L.y) * 1.18, d1.z - s37 * d2L.x + c37 * d2L.z);
+    disp = vec3(d1.x + cR * d2L.x + sR * d2L.z, (d1.y + d2L.y) * 1.18, d1.z - sR * d2L.x + cR * d2L.z);
     jacFoam = clamp(max(s1.a, s2.a * 0.78), 0.0, 1.0);
   } else {
     ftEvalGerstner6(gxz, uTime, disp, trkN, jacFoam);

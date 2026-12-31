@@ -4,29 +4,48 @@
 //   - Pass    = 无耦合执行体（onEnable / onDisable / onDestroy / onSceneChanged / canExecute / onExecute）；
 //   - Registry = 按 type 字符串动态实例化 Pass（完全支持业务项目注册自定义游戏专属 Pass）。
 
+import {
+  normalizeRenderStage, getRenderStageName, inferFeatureRenderStage,
+  normalizeQueueRange, resolveTransparentMode,
+} from './FtRenderStageAndQueue.js';
+
 export const FT_PASS_BACKENDS = Object.freeze({
   WEBGPU: 'webgpu',
   WEBGL2: 'webgl2',
   BOTH: Object.freeze(['webgpu', 'webgl2']),
 });
 
-/** 归一化单个 SFC Feature JSON 节点，补全全部安全缺省字段。 */
+/** 归一化单个 SFC Feature JSON 节点，补全阶段锚点、RenderQueue、默认 WBOIT 与安全缺省字段（100% 兼容旧配方）。 */
 export function normalizeFtRenderFeature(raw = {}, fallbackIndex = 0) {
   const id = String(raw.id || `${raw.type || 'pass'}_${fallbackIndex}`).trim();
   const type = String(raw.type || '').trim();
   if (!type) throw new Error(`FtRenderFeature("${id}"): missing non-empty "type"`);
   const rawBackends = Array.isArray(raw.backends) && raw.backends.length > 0 ? raw.backends : FT_PASS_BACKENDS.BOTH;
+  const stage = normalizeRenderStage(raw.stage !== undefined ? raw.stage : inferFeatureRenderStage(raw));
+  const stageOrder = Number.isFinite(Number(raw.stageOrder)) ? Number(raw.stageOrder) : fallbackIndex;
+  const params = raw.params && typeof raw.params === 'object' ? { ...raw.params } : {};
+  if (raw.queueRange !== undefined && params.queueRange === undefined) params.queueRange = raw.queueRange;
+  if (params.queueRange !== undefined || (type === 'draw_objects' && params.queue !== undefined)) {
+    params.queueRange = normalizeQueueRange(params.queueRange ?? params.queue);
+  }
+  if (type === 'draw_objects' && params.queueRange) {
+    const resolvedTMode = resolveTransparentMode(params.transparentMode ?? raw.transparentMode, params.queueRange);
+    if (resolvedTMode) params.transparentMode = resolvedTMode;
+  }
   return {
     id,
     type,
     label: String(raw.label || id),
+    stage,
+    stageName: getRenderStageName(stage),
+    stageOrder,
     enabled: raw.enabled !== false,
     interrupt: Boolean(raw.interrupt),
     frameInterval: Math.max(0, Math.min(60, Math.trunc(Number(raw.frameInterval) || 0))),
     backends: rawBackends.map((b) => String(b).toLowerCase()),
     cameraTag: raw.cameraTag ? String(raw.cameraTag) : '',
     editorOnly: Boolean(raw.editorOnly),
-    params: raw.params && typeof raw.params === 'object' ? { ...raw.params } : {},
+    params,
   };
 }
 

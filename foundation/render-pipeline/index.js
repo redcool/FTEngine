@@ -8,6 +8,23 @@ import { createFtRenderPipelineControl } from './FtRenderPipelineControl.js';
 export const DEFAULT_SFC_PIPELINE_RECIPE = Object.freeze(defaultPipelineRecipeJson);
 
 export {
+  FT_RENDER_STAGES,
+  FT_RENDER_STAGE_NAMES,
+  FT_RENDER_STAGE_ORDER,
+  FT_RENDER_QUEUE,
+  FT_RENDER_QUEUE_RANGES,
+  FT_TRANSPARENT_MODES,
+  normalizeRenderStage,
+  getRenderStageName,
+  normalizeQueueRange,
+  matchesRenderQueue,
+  isTransparentQueueRange,
+  resolveTransparentMode,
+  inferFeatureRenderStage,
+  sortDrawItemsForQueue,
+} from './FtRenderStageAndQueue.js';
+
+export {
   FT_RT_KEYS,
   createFtRenderTargetBlackboard,
 } from './FtRenderTargetBlackboard.js';

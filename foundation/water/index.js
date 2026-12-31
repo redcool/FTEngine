@@ -13,4 +13,7 @@ export {
   THREE_GLSL3_FTWATER_SIDE_VERT,
   THREE_GLSL3_FTWATER_SIDE_FRAG,
   WGSL_FTWATER_SIDE_VOLUME_SHADER,
+  buildUnifiedWaterCubeGeometryData,
+  evaluateUnifiedCubeVertexCpu,
+  WGSL_FTWATER_UNIFIED_CUBE_SHADER,
 } from './FtWaterSideVolumeMesh.js';

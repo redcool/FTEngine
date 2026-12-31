@@ -18,6 +18,9 @@ export const FT_RT_KEYS = Object.freeze({
   SCREEN_SPACE_SHADOWMAP_TEXTURE: '_ScreenSpaceShadowmapTexture',
   ATMOSPHERE_SKY_VIEW_LUT_TEXTURE: '_AtmosphereSkyViewLutTexture',
   VOLUMETRIC_FOG_FROXEL_TEXTURE: '_VolumetricFogFroxelTexture',
+  CAMERA_OPAQUE_TEXTURE: '_CameraOpaqueTexture',
+  WBOIT_ACCUM_TEXTURE: '_WboitAccumTexture',
+  WBOIT_REVEALAGE_TEXTURE: '_WboitRevealageTexture',
   CAMERA_FINAL_COLOR_TEXTURE: '_CameraFinalColorTexture',
   BACK_BUFFER_TEXTURE: '_BackBufferTexture',
 });
@@ -190,6 +193,7 @@ export function createFtRenderTargetBlackboard({ device = null } = {}) {
     setResource: (k, v) => customResources.set(String(k), v),
     getResource: (k) => customResources.get(String(k)),
     hasTarget: (name) => Boolean(getTarget(name)),
+    getTargetDescriptor: (name) => { const d = descriptors.get(String(name || '')); return d ? { ...d } : null; },
     listTargetNames: () => [...new Set([...descriptors.keys(), ...externalHandles.keys()])],
     releaseTarget,
     get width() { return baseWidth; },

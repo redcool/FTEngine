@@ -1,12 +1,13 @@
 {
-  "$schemaVersion": "1.0.0",
+  "$schemaVersion": "1.1.0",
   "name": "FTEngine Default SFC Render Pipeline",
-  "description": "FTEngine 标准数据驱动 SFC 有序管线配方：按几何四轨 → 物理大气/体积雾 → 贴花与软粒子 → 动态 GI → 屏幕空间反射 → 轻量后效 → 终帧输出顺序单向流转；所有新增可选扩展默认 enabled:false，保证基线场景零开销回归。",
+  "description": "FTEngine 标准数据驱动 SFC 14 阶段有序管线配方：按 Opaques[2000..2449] → AlphaTest[2450..2499] → Skybox[2500] → BeforeTransparents → Transparents[3000..3999](默认WBOIT) → AfterTransparents/BoxRender[4000..5000] → BeforePost → Post → FinalPresent 单向流转；所有可选扩展默认 enabled:false，保证基线零开销回归。",
   "features": [
     {
       "id": "draw_vm_opaque",
       "type": "draw_objects",
       "label": "DrawObjects · FT-VM 虚拟几何不透明",
+      "stage": "Opaques",
       "enabled": true,
       "interrupt": false,
       "frameInterval": 0,
@@ -14,6 +15,7 @@
       "params": {
         "renderTrack": "ft_vm",
         "queue": "opaque",
+        "queueRange": [2000, 2449],
         "sortMode": "front_to_back",
         "depthWrite": true
       }
@@ -22,6 +24,7 @@
       "id": "draw_instance_opaque",
       "type": "draw_objects",
       "label": "DrawObjects · FT-Instance 实例化不透明",
+      "stage": "Opaques",
       "enabled": true,
       "interrupt": false,
       "frameInterval": 0,
@@ -29,6 +32,7 @@
       "params": {
         "renderTrack": "ft_instance",
         "queue": "opaque",
+        "queueRange": [2000, 2449],
         "sortMode": "front_to_back",
         "depthWrite": true
       }
@@ -37,6 +41,7 @@
       "id": "draw_static_batch_opaque",
       "type": "draw_objects",
       "label": "DrawObjects · FT-StaticBatch 静态合批",
+      "stage": "Opaques",
       "enabled": true,
       "interrupt": false,
       "frameInterval": 0,
@@ -44,6 +49,7 @@
       "params": {
         "renderTrack": "ft_static_batch",
         "queue": "opaque",
+        "queueRange": [2000, 2449],
         "sortMode": "none",
         "depthWrite": true
       }
@@ -52,6 +58,7 @@
       "id": "draw_single_opaque",
       "type": "draw_objects",
       "label": "DrawObjects · FT-SingleObject 单体绘制",
+      "stage": "Opaques",
       "enabled": true,
       "interrupt": false,
       "frameInterval": 0,
@@ -59,6 +66,24 @@
       "params": {
         "renderTrack": "ft_single_object",
         "queue": "opaque",
+        "queueRange": [2000, 2449],
+        "sortMode": "front_to_back",
+        "depthWrite": true
+      }
+    },
+    {
+      "id": "draw_alpha_test",
+      "type": "draw_objects",
+      "label": "DrawObjects · AlphaTest 镂空植被/栅栏",
+      "stage": "AlphaTest",
+      "enabled": false,
+      "interrupt": false,
+      "frameInterval": 0,
+      "backends": ["webgpu", "webgl2"],
+      "params": {
+        "renderTrack": "auto",
+        "queue": "alpha_test",
+        "queueRange": [2450, 2499],
         "sortMode": "front_to_back",
         "depthWrite": true
       }
@@ -66,46 +91,119 @@
     {
       "id": "atmosphere_sky",
       "type": "custom_callback",
-      "label": "24h 物理大气 LUT + Froxel 体积雾",
+      "label": "Sky1 + 24h 物理大气 LUT + Froxel 体积雾",
+      "stage": "Skybox",
       "enabled": false,
       "interrupt": false,
       "frameInterval": 0,
       "backends": ["webgpu"],
       "params": {
         "callbackKey": "atmosphere_sky",
-        "passType": "compute"
+        "passType": "compute",
+        "queueRange": [2500, 2500]
       }
     },
     {
-      "id": "box_decals",
-      "type": "custom_callback",
-      "label": "Box 体积实例化贴花（零 Z-Fight）",
+      "id": "copy_before_transparents",
+      "type": "blit_to_target",
+      "label": "BeforeTransparents · 复制不透明颜色/深度供折射",
+      "stage": "BeforeTransparents",
       "enabled": false,
       "interrupt": false,
       "frameInterval": 0,
       "backends": ["webgpu", "webgl2"],
       "params": {
-        "callbackKey": "box_decals",
-        "passType": "render"
+        "sourceName": "_CameraColorTexture",
+        "targetName": "_CameraOpaqueTexture",
+        "blitToNextPostTarget": false,
+        "callbackKey": "copy_before_transparents"
+      }
+    },
+    {
+      "id": "draw_transparent_wboit",
+      "type": "draw_objects",
+      "label": "DrawObjects · WBOIT 无排序透明通道",
+      "stage": "Transparents",
+      "enabled": false,
+      "interrupt": false,
+      "frameInterval": 0,
+      "backends": ["webgpu", "webgl2"],
+      "params": {
+        "renderTrack": "auto",
+        "queue": "transparent",
+        "queueRange": [3000, 3999],
+        "transparentMode": "wboit",
+        "sortMode": "none",
+        "depthWrite": false
+      }
+    },
+    {
+      "id": "wboit_composite",
+      "type": "custom_callback",
+      "label": "WBOIT 加权透明合成 Resolve",
+      "stage": "Transparents",
+      "enabled": false,
+      "interrupt": false,
+      "frameInterval": 0,
+      "backends": ["webgpu", "webgl2"],
+      "params": {
+        "callbackKey": "wboit_composite",
+        "passType": "render",
+        "queueRange": [3000, 3999]
       }
     },
     {
       "id": "soft_particles",
       "type": "custom_callback",
       "label": "WebGPU GPU 软粒子（峡谷风沙/火星）",
+      "stage": "Transparents",
       "enabled": false,
       "interrupt": false,
       "frameInterval": 0,
       "backends": ["webgpu"],
       "params": {
         "callbackKey": "soft_particles",
-        "passType": "render"
+        "passType": "render",
+        "queueRange": [3000, 3999]
+      }
+    },
+    {
+      "id": "box_decals",
+      "type": "custom_callback",
+      "label": "Box 体积实例化贴花（零 Z-Fight）",
+      "stage": "AfterTransparents",
+      "enabled": false,
+      "interrupt": false,
+      "frameInterval": 0,
+      "backends": ["webgpu", "webgl2"],
+      "params": {
+        "callbackKey": "box_decals",
+        "passType": "render",
+        "queueRange": [4000, 5000]
+      }
+    },
+    {
+      "id": "draw_box_render",
+      "type": "draw_objects",
+      "label": "DrawObjects · BoxRender 体积/叠加渲染",
+      "stage": "AfterTransparents",
+      "enabled": false,
+      "interrupt": false,
+      "frameInterval": 0,
+      "backends": ["webgpu", "webgl2"],
+      "params": {
+        "renderTrack": "auto",
+        "queue": "box_render",
+        "queueRange": [4000, 5000],
+        "sortMode": "none",
+        "depthWrite": false
       }
     },
     {
       "id": "dynamic_gi",
       "type": "custom_callback",
       "label": "动态 GI（SH / ColorMip / DDGI / SSGI / SSRC）",
+      "stage": "BeforePost",
       "enabled": false,
       "interrupt": false,
       "frameInterval": 0,
@@ -119,6 +217,7 @@
       "id": "hiz_ssr",
       "type": "custom_callback",
       "label": "Hi-Z 多角度屏幕空间反射（SSR）",
+      "stage": "BeforePost",
       "enabled": false,
       "interrupt": false,
       "frameInterval": 0,
@@ -132,6 +231,7 @@
       "id": "simple_bloom",
       "type": "custom_callback",
       "label": "PowerPost 轻量 SimpleBloom",
+      "stage": "Post",
       "enabled": false,
       "interrupt": false,
       "frameInterval": 0,
@@ -145,6 +245,7 @@
       "id": "simple_dof",
       "type": "custom_callback",
       "label": "PowerPost 轻量 SimpleDoF",
+      "stage": "Post",
       "enabled": false,
       "interrupt": false,
       "frameInterval": 0,
@@ -158,6 +259,7 @@
       "id": "final_gamma_blit",
       "type": "blit_to_target",
       "label": "HDR -> Gamma 终帧 Blit",
+      "stage": "FinalPresent",
       "enabled": true,
       "interrupt": false,
       "frameInterval": 0,

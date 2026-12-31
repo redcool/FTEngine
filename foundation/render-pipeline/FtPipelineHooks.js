@@ -1,4 +1,4 @@
-// FtPipelineHooks.js — SFC 渲染管线生命周期回调钩子与首帧诊断独立零件（遵循 KISS 单一职责，L0 foundation/render-pipeline · <=105L）。
+// FtPipelineHooks.js — SFC 渲染管线生命周期回调钩子与首帧诊断独立零件（遵循 KISS 单一职责，L0 foundation/render-pipeline · <=165L）。
 // 零 Three.js / 零 DOM 依赖，专职管理帧级回调、Pass 级定点前后钩子与启动诊断报告，避免主调度器职责膨胀。
 
 /** 创建 SFC 管线回调钩子注册中心（支持帧前后、全局 Pass 前后、定点 Pass 前后回调与自动退订）。 */
@@ -101,13 +101,19 @@ export function buildPipelineStartupReport({
 }) {
   const activePasses = [];
   const skippedPasses = [];
+  const passDetails = [];
   const normalizedBackend = String(backend || 'webgpu').toLowerCase();
   for (const entry of entries) {
     const feature = entry.feature;
+    const detail = {
+      id: feature.id, stage: feature.stage, stageName: feature.stageName,
+      queueRange: feature.params?.queueRange || null, transparentMode: feature.params?.transparentMode || null,
+    };
+    passDetails.push(detail);
     if (!feature.enabled) {
-      skippedPasses.push({ id: feature.id, reason: 'disabled' });
+      skippedPasses.push({ id: feature.id, reason: 'disabled', stage: feature.stage, stageName: feature.stageName });
     } else if (!feature.backends.includes(normalizedBackend)) {
-      skippedPasses.push({ id: feature.id, reason: `backend_${normalizedBackend}_unsupported` });
+      skippedPasses.push({ id: feature.id, reason: `backend_${normalizedBackend}_unsupported`, stage: feature.stage, stageName: feature.stageName });
     } else {
       activePasses.push(feature.id);
     }
@@ -119,6 +125,7 @@ export function buildPipelineStartupReport({
     totalPasses: entries.length,
     activePasses,
     skippedPasses,
+    passDetails,
     boundTargets: blackboard.listTargetNames(),
     hookCounts,
   };
@@ -133,6 +140,8 @@ export function serializePipelineRecipe(entries, pipelineEnabled) {
       id: feature.id,
       type: feature.type,
       label: feature.label,
+      stage: feature.stage,
+      stageOrder: feature.stageOrder,
       enabled: feature.enabled,
       interrupt: feature.interrupt,
       frameInterval: feature.frameInterval,

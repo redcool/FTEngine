@@ -1,9 +1,12 @@
-// FtBuiltinSfcPasses.js — SFC 标准内置 Pass 集合（对应 PowerUtilities CreateRenderTarget / SetRenderTarget / BlitToTarget + 现代引擎 DrawObjectsPass + 回调适配器，L0 foundation/render-pipeline · <=235L）。
+// FtBuiltinSfcPasses.js — SFC 标准内置 Pass 集合（对应 PowerUtilities CreateRenderTarget / SetRenderTarget / BlitToTarget + 现代引擎 DrawObjectsPass + 回调适配器，L0 foundation/render-pipeline · <=280L）。
 // 零 Three.js / 零 DOM 依赖、WebGPU & WebGL2 双端通用：
-//   - 对业务项目而言，整条渲染管线往往只需按序配置若干 `draw_objects`（选轨 ft_vm / ft_instance / ft_static_batch / ft_single_object）与后效/合成 Pass 即可驱动全场景；
+//   - 对业务项目而言，整条渲染管线往往只需按序配置若干 `draw_objects`（选轨 ft_vm / ft_instance / ft_static_batch / ft_single_object + queueRange + 默认 WBOIT）与后效/合成 Pass 即可驱动全场景；
 //   - 完整保留 PowerUtilities `BlitToTarget.isBlitOnce`（单次烘焙型 Blit，切场景自动重触发）与 `blitToNextPostTarget`（HDR A/B 自动乒乓）。
 
 import { FT_RT_KEYS } from './FtRenderTargetBlackboard.js';
+import {
+  normalizeQueueRange, resolveTransparentMode, sortDrawItemsForQueue, FT_TRANSPARENT_MODES,
+} from './FtRenderStageAndQueue.js';
 
 export const FT_DRAW_TRACKS = Object.freeze({
   AUTO: 'auto',
@@ -85,24 +88,51 @@ export function createSetRenderTargetPass(feature) {
 }
 
 /**
- * 创建 DrawObjectsPass：数据驱动多轨几何绘制 Pass（业务只需通过 JSON 参数 `renderTrack` 指定渲染路径：
- *   `'ft_vm' | 'ft_instance' | 'ft_static_batch' | 'ft_single_object' | 'auto'`，以及 `queue` / `layerMask` / `sortMode`）。
+ * 创建 DrawObjectsPass：数据驱动多轨几何绘制 Pass（业务只需通过 JSON 参数指定 `renderTrack`、`queueRange: [min, max]`、
+ *   `transparentMode: 'wboit' | 'sorted_alpha'`、`layerMask` 与 `sortMode`；透明区间 `[3000,3999]` 默认 WBOIT 并按需声明 WBOIT 目标）。
  */
 export function createDrawObjectsPass(feature, services) {
   let drawCount = 0;
 
+  function ensureWboitTargets(blackboard, ctx) {
+    if (!blackboard) return null;
+    const p = feature.params || {};
+    const queueRange = normalizeQueueRange(p.queueRange ?? p.queue ?? 'opaque');
+    const transparentMode = resolveTransparentMode(p.transparentMode, queueRange);
+    if (transparentMode !== FT_TRANSPARENT_MODES.WBOIT) return null;
+    if (!blackboard.getTargetDescriptor?.(FT_RT_KEYS.WBOIT_ACCUM_TEXTURE)) {
+      blackboard.declareTarget(FT_RT_KEYS.WBOIT_ACCUM_TEXTURE, { format: 'rgba16float', scale: 1.0 });
+    }
+    if (!blackboard.getTargetDescriptor?.(FT_RT_KEYS.WBOIT_REVEALAGE_TEXTURE)) {
+      blackboard.declareTarget(FT_RT_KEYS.WBOIT_REVEALAGE_TEXTURE, { format: 'r8unorm', scale: 1.0 });
+    }
+    if (ctx?.width > 0 && ctx?.height > 0) blackboard.ensureTargets(ctx.width, ctx.height);
+    return [FT_RT_KEYS.WBOIT_ACCUM_TEXTURE, FT_RT_KEYS.WBOIT_REVEALAGE_TEXTURE];
+  }
+
   return {
     passType: 'render',
+    onEnable(ctx) {
+      ensureWboitTargets(ctx?.blackboard, ctx);
+    },
     onExecute(ctx, cmd) {
       const p = feature.params || {};
       const renderTrack = String(p.renderTrack || FT_DRAW_TRACKS.AUTO);
       const queue = String(p.queue || 'opaque');
+      const queueRange = normalizeQueueRange(p.queueRange ?? queue);
+      const transparentMode = resolveTransparentMode(p.transparentMode, queueRange);
+      const wboitTargets = ensureWboitTargets(ctx?.blackboard, ctx);
       const layerMask = p.layerMask ?? 0xFFFFFFFF;
-      const sortMode = String(p.sortMode || (queue === 'transparent' ? 'back_to_front' : 'front_to_back'));
-      const depthWrite = p.depthWrite !== undefined ? Boolean(p.depthWrite) : queue !== 'transparent';
+      const defaultSort = transparentMode === FT_TRANSPARENT_MODES.WBOIT
+        ? 'none'
+        : ((transparentMode === FT_TRANSPARENT_MODES.SORTED_ALPHA || queue === 'transparent') ? 'back_to_front' : 'front_to_back');
+      const sortMode = String(p.sortMode || defaultSort);
+      const depthWrite = p.depthWrite !== undefined ? Boolean(p.depthWrite) : (transparentMode === null && queue !== 'transparent');
 
       if (p.colorTargetName || p.depthTargetName) {
         cmd.setRenderTarget(p.colorTargetName || FT_RT_KEYS.CAMERA_COLOR_TEXTURE, p.depthTargetName ?? null, p.clearOptions || null);
+      } else if (wboitTargets && p.bindWboitTargets !== false) {
+        cmd.setRenderTarget(wboitTargets, FT_RT_KEYS.CAMERA_DEPTH_ATTACHMENT, p.clearOptions || null);
       }
 
       const renderers = ctx?.trackRenderers || services?.trackRenderers || null;
@@ -114,9 +144,13 @@ export function createDrawObjectsPass(feature, services) {
           feature,
           renderTrack,
           queue,
+          queueRange,
+          transparentMode,
+          wboitTargets,
           layerMask,
           sortMode,
           depthWrite,
+          sortItems: (items, opts = null) => sortDrawItemsForQueue(items, { queueRange, transparentMode, sortMode, ...(opts || {}) }),
           params: p,
         });
         drawCount += 1;

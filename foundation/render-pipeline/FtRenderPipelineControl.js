@@ -1,11 +1,12 @@
-// FtRenderPipelineControl.js — FTEngine SFC 统一数据驱动渲染流程主控器（严格 KISS 单一职责 · <=340L）。
+// FtRenderPipelineControl.js — FTEngine SFC 统一数据驱动渲染流程主控器（严格 KISS 单一职责 · <=360L）。
 // 零 Three.js / 零 DOM 依赖、WebGPU & WebGL2 双端统一：
-//   - 专职有序 JSON Pass 列表调度、动态重排、热开关、单步断点调试（interrupt）与分帧执行；
+//   - 专职有序 JSON Pass 列表调度、14 阶段语义锚点注入、动态重排、热开关、单步断点调试（interrupt）与分帧执行；
 //   - 回调钩子与首帧诊断委托给独立零件 FtPipelineHooks.js，保持主循环极致清晰。
 
 import { createFtRenderTargetBlackboard } from './FtRenderTargetBlackboard.js';
 import { createFtCommandBuffer } from './FtCommandBuffer.js';
 import { normalizeFtRenderFeature } from './FtRenderPassRegistry.js';
+import { normalizeRenderStage, getRenderStageName, FT_RENDER_STAGE_ORDER } from './FtRenderStageAndQueue.js';
 import { createFtPipelineHooks, buildPipelineStartupReport, serializePipelineRecipe } from './FtPipelineHooks.js';
 
 /** 创建 SFC 数据驱动渲染流程主控器（同一套调度器接管整帧所有渲染与后效 Pass）。 */
@@ -77,10 +78,7 @@ export function createFtRenderPipelineControl({
 
   if (Array.isArray(features) && features.length > 0) loadPipelineRecipe(features);
 
-  function findIndexById(featureId) {
-    const key = String(featureId);
-    return entries.findIndex((entry) => entry.feature.id === key);
-  }
+  function findIndexById(featureId) { return entries.findIndex((e) => e.feature.id === String(featureId)); }
 
   function mutateFeature(featureId, reason, mutator) {
     const index = findIndexById(featureId);
@@ -93,28 +91,52 @@ export function createFtRenderPipelineControl({
   function addFeature(rawFeature, insertIndex = entries.length) {
     if (disposed) return null;
     const entry = instantiateEntry(rawFeature, entries.length);
-    const boundedIndex = Math.max(0, Math.min(entries.length, insertIndex | 0));
-    entries.splice(boundedIndex, 0, entry);
+    entries.splice(Math.max(0, Math.min(entries.length, insertIndex | 0)), 0, entry);
     emitRecipeChange('addFeature', entry.feature.id);
     return entry.feature;
   }
 
-  function insertFeatureBefore(anchorId, rawFeature) {
-    const index = findIndexById(anchorId);
-    return addFeature(rawFeature, index >= 0 ? index : entries.length);
+  const insertFeatureBefore = (anchorId, rawFeature) => { const i = findIndexById(anchorId); return addFeature(rawFeature, i >= 0 ? i : entries.length); };
+  const insertFeatureAfter = (anchorId, rawFeature) => { const i = findIndexById(anchorId); return addFeature(rawFeature, i >= 0 ? i + 1 : entries.length); };
+
+  /** 按 14 渲染阶段语义锚点有序注入 Pass（不破坏既有同阶段顺序，保持阶段单调递增）。 */
+  function insertFeatureAtStage(stage, rawFeature) {
+    if (disposed) return null;
+    const targetStage = normalizeRenderStage(stage);
+    const entry = instantiateEntry({ ...rawFeature, stage: targetStage }, entries.length);
+    const hasOrder = rawFeature?.stageOrder !== undefined && Number.isFinite(Number(rawFeature.stageOrder));
+    let idx = entries.findIndex((e) => e.feature.stage > targetStage
+      || (hasOrder && e.feature.stage === targetStage && e.feature.stageOrder > entry.feature.stageOrder));
+    if (idx < 0) idx = entries.length;
+    entries.splice(idx, 0, entry);
+    emitRecipeChange('insertFeatureAtStage', entry.feature.id);
+    return entry.feature;
   }
 
-  function insertFeatureAfter(anchorId, rawFeature) {
-    const index = findIndexById(anchorId);
-    return addFeature(rawFeature, index >= 0 ? index + 1 : entries.length);
+  /** 按 14 阶段枚举稳定重排当前全部 Pass（stage 升序 -> stageOrder 升序）。 */
+  function sortFeaturesByStage() {
+    entries.sort((a, b) => (a.feature.stage - b.feature.stage) || (a.feature.stageOrder - b.feature.stageOrder));
+    emitRecipeChange('sortFeaturesByStage');
+    return exportPipelineRecipe();
   }
 
-  function removeFeature(featureId) {
-    return mutateFeature(featureId, 'removeFeature', (entry, index) => {
-      entries.splice(index, 1);
-      entry.pass.onDestroy();
-    });
+  /** 按渲染阶段分组列出全部 Pass（可选包含空阶段以便编辑器/调试器展示全 14 锚点）。 */
+  function listFeaturesByStage({ includeEmpty = false } = {}) {
+    const buckets = new Map();
+    if (includeEmpty) for (const s of FT_RENDER_STAGE_ORDER) buckets.set(s, []);
+    for (const { feature } of entries) {
+      if (!buckets.has(feature.stage)) buckets.set(feature.stage, []);
+      buckets.get(feature.stage).push({ ...feature });
+    }
+    return [...buckets.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([stage, list]) => ({ stage, stageName: getRenderStageName(stage), features: list }));
   }
+
+  const removeFeature = (featureId) => mutateFeature(featureId, 'removeFeature', (entry, index) => {
+    entries.splice(index, 1);
+    entry.pass.onDestroy();
+  });
 
   /** 动态调整 Pass 顺序（改变数组下标即可即时重组整帧渲染管线）。 */
   function moveFeature(featureId, newIndex) {
@@ -128,50 +150,21 @@ export function createFtRenderPipelineControl({
     return true;
   }
 
-  const setFeatureEnabled = (featureId, isEnabled) => mutateFeature(featureId, 'setFeatureEnabled', (entry) => {
-    entry.feature.enabled = Boolean(isEnabled);
-    entry.pass.syncActiveState(null);
-  });
+  const setFeatureEnabled = (id, on) => mutateFeature(id, 'setFeatureEnabled', (e) => { e.feature.enabled = Boolean(on); e.pass.syncActiveState(null); });
+  const setFeatureInterrupt = (id, brk) => mutateFeature(id, 'setFeatureInterrupt', (e) => { e.feature.interrupt = Boolean(brk); });
+  const setFeatureFrameInterval = (id, iv) => mutateFeature(id, 'setFeatureFrameInterval', (e) => { e.feature.frameInterval = Math.max(0, Math.min(60, Math.trunc(Number(iv) || 0))); });
+  const updateFeatureParams = (id, patch = {}) => mutateFeature(id, 'updateFeatureParams', (e) => { Object.assign(e.feature.params, patch); });
 
-  const setFeatureInterrupt = (featureId, isInterrupted) => mutateFeature(featureId, 'setFeatureInterrupt', (entry) => {
-    entry.feature.interrupt = Boolean(isInterrupted);
-  });
-
-  const setFeatureFrameInterval = (featureId, interval) => mutateFeature(featureId, 'setFeatureFrameInterval', (entry) => {
-    entry.feature.frameInterval = Math.max(0, Math.min(60, Math.trunc(Number(interval) || 0)));
-  });
-
-  const updateFeatureParams = (featureId, patch = {}) => mutateFeature(featureId, 'updateFeatureParams', (entry) => {
-    Object.assign(entry.feature.params, patch);
-  });
-
-  /** 清除全部 Pass 上的单步断点标志（供 FrameDebugger 退出调试时一键恢复全速渲染）。 */
   function clearAllInterrupts() {
     let changed = false;
-    for (const entry of entries) {
-      if (entry.feature.interrupt) { entry.feature.interrupt = false; changed = true; }
-    }
+    for (const entry of entries) if (entry.feature.interrupt) { entry.feature.interrupt = false; changed = true; }
     if (changed) emitRecipeChange('clearAllInterrupts');
     return changed;
   }
 
-  function registerCallback(callbackKey, handler) {
-    const key = String(callbackKey || '').trim();
-    if (!key) return false;
-    runtimeServices.callbacks[key] = handler;
-    return true;
-  }
-
-  function unregisterCallback(callbackKey) {
-    return delete runtimeServices.callbacks[String(callbackKey || '').trim()];
-  }
-
-  function registerTrackRenderer(trackName, renderFn) {
-    const key = String(trackName || '').trim();
-    if (!key || typeof renderFn !== 'function') return false;
-    runtimeServices.trackRenderers[key] = renderFn;
-    return true;
-  }
+  const registerCallback = (k, h) => { const key = String(k || '').trim(); if (!key) return false; runtimeServices.callbacks[key] = h; return true; };
+  const unregisterCallback = (k) => delete runtimeServices.callbacks[String(k || '').trim()];
+  const registerTrackRenderer = (t, fn) => { const key = String(t || '').trim(); if (!key || typeof fn !== 'function') return false; runtimeServices.trackRenderers[key] = fn; return true; };
 
   /** 每帧主调度入口：严格按有序 Pass 列表单向执行并记录逐 Pass 耗时。 */
   function executeFrame({
@@ -227,9 +220,13 @@ export function createFtRenderPipelineControl({
       if (sceneChanged) pass.onSceneChanged(frameContext);
 
       const guardCheck = pass.canExecute(frameContext);
+      const stageMeta = {
+        stage: feature.stage, stageName: feature.stageName,
+        queueRange: feature.params?.queueRange || null, transparentMode: feature.params?.transparentMode || null,
+      };
       if (!guardCheck.ok) {
         timings.push({
-          id: feature.id, type: feature.type, label: feature.label,
+          id: feature.id, type: feature.type, label: feature.label, ...stageMeta,
           enabled: feature.enabled, interrupt: feature.interrupt,
           status: 'skipped', reason: guardCheck.reason, cpuMs: 0, gpuMs: 0,
         });
@@ -246,7 +243,7 @@ export function createFtRenderPipelineControl({
 
       pipelineHooks.emitAfterPass({ feature, ctx: frameContext, cmd: commandBuffer, cpuMs, gpuMs });
       timings.push({
-        id: feature.id, type: feature.type, label: feature.label,
+        id: feature.id, type: feature.type, label: feature.label, ...stageMeta,
         enabled: feature.enabled, interrupt: feature.interrupt,
         status: feature.interrupt ? 'interrupted' : 'executed',
         reason: '', cpuMs, gpuMs,
@@ -277,6 +274,9 @@ export function createFtRenderPipelineControl({
     addFeature,
     insertFeatureBefore,
     insertFeatureAfter,
+    insertFeatureAtStage,
+    listFeaturesByStage,
+    sortFeaturesByStage,
     removeFeature,
     moveFeature,
     setFeatureEnabled,

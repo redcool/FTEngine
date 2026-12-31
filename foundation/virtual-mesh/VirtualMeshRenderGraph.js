@@ -1,12 +1,7 @@
 // VirtualMeshRenderGraph.js — 由 SFC FtRenderPipelineControl 统一驱动的 VirtualMesh 渲染图门面（L0 foundation/virtual-mesh · <=350L）。
 // 彻底消灭旧版双调度器并存：底层 100% 委托给 FtRenderPipelineControl 执行，整帧所有内/外部 Pass 共享同一份有序 SFC 清单、同一张 Unity 规范 RT 黑板与 F9 单步断点！
 
-import {
-  FT_RT_KEYS,
-  createFtRenderPassRegistry,
-  registerBuiltinSfcPasses,
-  createFtRenderPipelineControl,
-} from '../render-pipeline/index.js';
+import { FT_RT_KEYS, FT_RENDER_STAGES, createFtRenderPassRegistry, registerBuiltinSfcPasses, createFtRenderPipelineControl } from '../render-pipeline/index.js';
 
 export const VM_GRAPH_STAGES = Object.freeze({
   L3_CULL: 30,
@@ -89,13 +84,15 @@ export function createVirtualMeshRenderGraph({ backend = 'webgpu', device = null
       }
     }
 
+    const sfcStage = stage === VM_GRAPH_STAGES.L3_CULL ? FT_RENDER_STAGES.BEFORE_OPAQUES
+      : stage === VM_GRAPH_STAGES.L4_SHADOW ? FT_RENDER_STAGES.SHADOWS
+      : stage === VM_GRAPH_STAGES.L5_COMPOSITE ? FT_RENDER_STAGES.AFTER_OPAQUES
+      : stage >= VM_GRAPH_STAGES.L6_POST ? FT_RENDER_STAGES.FINAL_PRESENT : FT_RENDER_STAGES.OPAQUES;
+    const queueRange = (stage === VM_GRAPH_STAGES.L4_RASTER || stage === VM_GRAPH_STAGES.L5_RESOLVE) ? [2000, 2449] : undefined;
     sfcPipeline.addFeature({
-      id: passSpec.name,
-      type: 'custom_callback',
-      label: passSpec.label || passSpec.name,
-      enabled: passSpec.enabled !== false,
-      backends: ['webgpu', 'webgl2'],
-      params: { callbackKey: passSpec.name, stage, ownsHandler: true, isBuiltinVmPass: Boolean(passSpec.isBuiltinVmPass) },
+      id: passSpec.name, type: 'custom_callback', label: passSpec.label || passSpec.name,
+      stage: sfcStage, enabled: passSpec.enabled !== false, backends: ['webgpu', 'webgl2'],
+      params: { callbackKey: passSpec.name, stage, queueRange, ownsHandler: true, isBuiltinVmPass: Boolean(passSpec.isBuiltinVmPass) },
     }, insertIdx);
     return meta;
   }
