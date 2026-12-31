@@ -9,3 +9,4 @@ export * from './FtConsoleCommandRouter.js';
 export * from './FtStatisticsOverlay.js';
 export * from './UncappedGpuBenchmark.js';
 export * from './FtProfiler.js';
+export * from './FtCpuGpuFlameGraphExporter.js';

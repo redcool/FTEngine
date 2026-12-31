@@ -7,3 +7,5 @@ export * as storyRuntime from './story-runtime/index.js';
 export * from './save-system/index.js';
 export * from './TouchContextIntentResolver.js';
 export * from './EnvironmentMobilityAssist.js';
+export * from './FtWorldPartitionStreamer.js';
+export * from './FtRuntimeObjectPool.js';

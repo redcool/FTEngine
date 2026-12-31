@@ -353,3 +353,27 @@ export {
   FT_LOBBY_MAX_PLAYERS_CAP,
   createFtLobbyMatchmaker,
 } from './network/index.js';
+export {
+  FT_PARTITION_CELL_STATES,
+  createFtWorldPartitionStreamer,
+  FT_POOL_OVERFLOW_POLICIES,
+  createFtRuntimeObjectPool,
+  createFtRuntimeObjectPoolRegistry,
+  FtRuntimeObjectPoolRegistry,
+} from './world/index.js';
+export {
+  FT_FOCUS_DIRECTIONS,
+  computeSpatialCandidateScore,
+  createFtGamepadSpatialFocusNavigator,
+  FT_HUD_BADGE_CODES,
+  createFtWorldSpaceHudCanvasBatcher,
+  createFtRuntimeMinimapWidget,
+  createFtRuntimeInventoryGridWidget,
+  createFtRuntimeQuestTrackerWidget,
+} from './ui/index.js';
+export {
+  FT_FLAME_PROCESS_IDS,
+  FT_FLAME_CPU_THREADS,
+  FT_FLAME_GPU_THREADS,
+  createFtCpuGpuFlameGraphExporter,
+} from './profiler/index.js';

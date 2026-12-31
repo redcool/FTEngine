@@ -124,27 +124,31 @@ export function createWorldOverheadHudOverlay({
   for (let i = 0; i < capacity; i += 1) {
     const root = document.createElement('div');
     root.className = 'ft-oh-slot';
-    root.innerHTML = `
-      <div class="ft-oh-quest"></div>
-      <div class="ft-oh-turn-arrow">▼</div>
-      <div class="ft-oh-name"></div>
-      <div class="ft-oh-bars">
-        <div class="ft-oh-bar-track"><div class="ft-oh-bar-fill" data-bar="hp"></div></div>
-        <div class="ft-oh-bar-track"><div class="ft-oh-bar-fill" data-bar="en"></div></div>
-        <div class="ft-oh-bar-track"><div class="ft-oh-bar-fill" data-bar="ht"></div></div>
-      </div>
-    `;
+    const questEl = document.createElement('div');
+    questEl.className = 'ft-oh-quest';
+    const arrowEl = document.createElement('div');
+    arrowEl.className = 'ft-oh-turn-arrow';
+    arrowEl.textContent = '▼';
+    const nameEl = document.createElement('div');
+    nameEl.className = 'ft-oh-name';
+    const barsEl = document.createElement('div');
+    barsEl.className = 'ft-oh-bars';
+    const makeBarFill = (barKey) => {
+      const track = document.createElement('div');
+      track.className = 'ft-oh-bar-track';
+      const fill = document.createElement('div');
+      fill.className = 'ft-oh-bar-fill';
+      fill.dataset.bar = barKey;
+      track.appendChild(fill);
+      barsEl.appendChild(track);
+      return fill;
+    };
+    const hpFill = makeBarFill('hp');
+    const enFill = makeBarFill('en');
+    const htFill = makeBarFill('ht');
+    root.append(questEl, arrowEl, nameEl, barsEl);
     layer.appendChild(root);
-    slots.push({
-      root,
-      questEl: root.querySelector('.ft-oh-quest'),
-      arrowEl: root.querySelector('.ft-oh-turn-arrow'),
-      nameEl: root.querySelector('.ft-oh-name'),
-      barsEl: root.querySelector('.ft-oh-bars'),
-      hpFill: root.querySelector('[data-bar="hp"]'),
-      enFill: root.querySelector('[data-bar="en"]'),
-      htFill: root.querySelector('[data-bar="ht"]'),
-    });
+    slots.push({ root, questEl, arrowEl, nameEl, barsEl, hpFill, enFill, htFill });
   }
 
   let activeCount = 0;

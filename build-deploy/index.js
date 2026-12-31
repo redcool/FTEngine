@@ -12,3 +12,10 @@ export {
 export {
   createFtBuildSettingsPanel,
 } from './FtBuildSettingsPanel.js';
+
+export {
+  FT_BUDGET_VERDICTS,
+  resolvePlatformBudgetProfile,
+  auditAssetCompressionAndBudget,
+  auditAcrossAllFivePlatforms,
+} from './FtAssetCompressionBudgetAdvisor.js';
