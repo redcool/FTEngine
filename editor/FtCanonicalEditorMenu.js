@@ -20,6 +20,12 @@ export const CANONICAL_SPAWN_OBJECT_SUBMENU = Object.freeze([
   Object.freeze({ id: 'scene_spawn_plane', label: '平面 (Plane)', shortcut: '', order: 60 }),
 ]);
 
+/** 编辑 → 操作历史 ▸ 级联二级菜单（向后兼容 edit_history_panel / edit_clear_history 触发 ID）。 */
+export const CANONICAL_HISTORY_SUBMENU = Object.freeze([
+  Object.freeze({ id: 'edit_history_panel', label: '操作历史面板', shortcut: 'Ctrl+H', order: 10 }),
+  Object.freeze({ id: 'edit_clear_history', label: '清空操作历史', shortcut: '', order: 20 }),
+]);
+
 /** 视图 → 工作区布局 ▸ 3 套预设级联二级菜单（向后兼容全部 view_layout_* 触发 ID）。 */
 export const CANONICAL_LAYOUT_SUBMENU = Object.freeze([
   Object.freeze({ id: 'view_layout_default', label: '标准布局', shortcut: '', order: 10 }),
@@ -46,8 +52,7 @@ export const CANONICAL_FT_MENU_SPEC = Object.freeze([
   Object.freeze({ groupId: 'edit', id: 'edit_select_all', label: '多选全选', shortcut: 'Ctrl+A', order: 30, separatorBefore: true }),
   Object.freeze({ groupId: 'edit', id: 'edit_reset_transform', label: '重置选中变换', shortcut: '', order: 40 }),
   Object.freeze({ groupId: 'edit', id: 'edit_delete_selected', label: '删除选中物体 / 光源', shortcut: 'Delete', order: 50, separatorBefore: true }),
-  Object.freeze({ groupId: 'edit', id: 'edit_history_panel', label: '操作历史面板', shortcut: 'Ctrl+H', order: 60, separatorBefore: true }),
-  Object.freeze({ groupId: 'edit', id: 'edit_clear_history', label: '清空操作历史', shortcut: '', order: 70 }),
+  Object.freeze({ groupId: 'edit', id: 'edit_history_menu', label: '操作历史', shortcut: '', order: 60, separatorBefore: true, children: CANONICAL_HISTORY_SUBMENU }),
   // 3. 场景 (scene)
   Object.freeze({ groupId: 'scene', id: 'scene_spawn_object', label: '新建物体', shortcut: '', order: 10, children: CANONICAL_SPAWN_OBJECT_SUBMENU }),
   Object.freeze({ groupId: 'scene', id: 'scene_spawn_dir_light', label: '新建平行光', shortcut: '', order: 20 }),
@@ -55,6 +60,7 @@ export const CANONICAL_FT_MENU_SPEC = Object.freeze([
   Object.freeze({ groupId: 'scene', id: 'scene_spawn_spot_light', label: '新建聚光', shortcut: '', order: 40 }),
   Object.freeze({ groupId: 'scene', id: 'scene_toggle_outliner', label: '大纲面板', shortcut: 'O', order: 50, separatorBefore: true }),
   Object.freeze({ groupId: 'scene', id: 'scene_toggle_inspector', label: '检视器', shortcut: 'I', order: 60 }),
+  Object.freeze({ groupId: 'scene', id: 'scene_prefab_stage', label: 'Prefab 隔离舞台编辑器', shortcut: '', order: 70, separatorBefore: true }),
   Object.freeze({ groupId: 'scene', id: 'toggle_edit_play', label: '切换编辑 / 运行态 (Edit / Play)', shortcut: '', order: 80, separatorBefore: true }),
   // 4. 渲染 (rendering)
   Object.freeze({ groupId: 'rendering', id: 'rendering_sfc_profiler', label: 'SFC 管线剖析', shortcut: 'F9', order: 10 }),

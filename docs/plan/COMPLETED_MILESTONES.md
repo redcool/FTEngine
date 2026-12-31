@@ -1,6 +1,6 @@
-# `FTEngine` 已完成重大里程碑归档（`v0.1.0.0 → v0.23.0.0`）
+# `FTEngine` 已完成重大里程碑归档（`v0.1.0.0 → v0.24.0.0`）
 
-> **归档范围**：截至 **`FTEngine v0.23.0.0`**（`a4af08d`，2026-12-31 · 累计 32+ 连续零返工版本）已正式验收封版的全部核心能力。  
+> **归档范围**：截至 **`FTEngine v0.24.0.0`**（`9fb377f`，2026-12-31 · 累计 33+ 连续零返工版本）已正式验收封版的全部核心能力。  
 > **说明**：本文件按 **6 大引擎支柱** 提炼已落地的核心成果与实机验证基线，并浓缩留存原一次性临时验收/诊断表（`v0.8.1`、`v0.9.6`、`v1.0.0`、`决策#137` 等）的关键指标，避免文档库堆砌流水账。  
 > **关联文档**：[计划中枢导航](./README.md) ｜ [14 域全景路线图](./ROADMAP.md) ｜ [当前与下阶段计划](./NEXT_PLANS.md)
 
@@ -52,6 +52,9 @@
   - `FtTime` 多源暂停栈、`UnifiedSceneSpatialIndex`（Flat BVH + 4/16/64m 空间哈希 + Portal）、16B 对齐 Ping-Pong `WorkerJobSystem` 与 `±100m` 大世界原点漂移零误差体系 → 详见 [大世界管理总纲](../core/大世界场景管理与渲染寻路架构总纲.md)。
 - **开放大世界 `World Partition` 流式装卸与零 GC 对象池（`v0.23.0.0` · 决策 #174 · `a4af08d`）**：
   - 落地 64 区块空间分区自动流式装卸器（直连 `async-loader` + `IndexedDB` 持久缓存 + `±100m` 原点漂移协同）与 `FtZeroGcObjectPool` 通用高频对象池，消除大世界切区卡顿与瞬时 GC 抖动。
+- **L1 跨 Web 3D 框架统一抽象层与 6 域首批解耦（`v0.24.0.0` · 决策 #175 · `9fb377f`）**：
+  - 建立 `FTEngine/backend-adapter/`（`IFtWeb3dBackendDriver` 21 方法 + 12 数学构造器、`FtThreeCompatShim` 吸收 `r155~r185+` 差异、`FtThreeBackendDriver` 与零依赖纯 JS `FtMockWeb3dDriver`），上线 `npm run audit:three` 只减不增防反弹守门；
+  - 完成 `core / physics / animation / world / ui / editor` 6 大域首批去裸 `THREE.*` 解耦（零破坏兼容旧 `deps.THREE`，`--release` 保留 `backend-adapter/` & `ui/` 且 `0 B` 剥离 `editor/` 与 `docs/`）并沉淀 [跨 Web 3D 框架抽象层设计手册](../architecture/FtWeb3dBackendAdapter_跨Web3D框架抽象层设计手册.md)。
 
 ---
 

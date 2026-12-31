@@ -22,3 +22,5 @@ export * from './ThreePhysicsAdapter.js';
 export * from './FtVehicleSuspensionPhysics.js';
 export * from './FtKinematicCharacterController.js';
 export * from './FtPhysicsJobStepper.js';
+export * from './FtCollisionLayerMatrix.js';
+export * from './FtPhysicsMaterialLibrary.js';

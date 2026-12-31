@@ -10,7 +10,7 @@ const STEP_TYPE_BADGE = Object.freeze({
   choice: { label: 'CHOICE', color: '#f472b6', bg: '#3f152c' },
   cue: { label: 'CUE', color: '#fbbf24', bg: '#3d2c0a' },
   state: { label: 'STATE', color: '#2dd4bf', bg: '#0d3632' },
-  wait: { label: 'WAIT', color: '#94a3b8', bg: '#1e293b' },
+  wait: { label: 'WAIT', color: '#94a3b8', bg: 'var(--ft-bg-3, #24282D)' },
   parallel: { label: 'PARALLEL', color: '#c084fc', bg: '#2e1645' },
 });
 

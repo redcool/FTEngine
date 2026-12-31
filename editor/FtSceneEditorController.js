@@ -269,20 +269,29 @@ export function createFtSceneEditorController({
       onAction: () => executeDeleteSelected(),
     });
     menuRegistry.registerItem('edit', {
-      id: 'edit_history_panel',
-      label: '操作历史面板',
-      shortcut: 'Ctrl+H',
+      id: 'edit_history_menu',
+      label: '操作历史',
       order: 60,
       separatorBefore: true,
-      getChecked: () => historyPanel.isOpen,
-      onAction: () => historyPanel.toggle(),
-    });
-    menuRegistry.registerItem('edit', {
-      id: 'edit_clear_history',
-      label: '清空操作历史',
-      order: 70,
-      getEnabled: () => !stack.isLocked && (stack.getHistorySummary().undoCount + stack.getHistorySummary().redoCount) > 0,
-      onAction: () => { stack.clear(); historyPanel.showToast('已清空操作历史'); },
+      enabled: true,
+      children: [
+        {
+          id: 'edit_history_panel',
+          label: '操作历史面板',
+          shortcut: 'Ctrl+H',
+          order: 10,
+          enabled: true,
+          getChecked: () => historyPanel.isOpen,
+          onAction: () => historyPanel.toggle(),
+        },
+        {
+          id: 'edit_clear_history',
+          label: '清空操作历史',
+          order: 20,
+          getEnabled: () => !stack.isLocked && (stack.getHistorySummary().undoCount + stack.getHistorySummary().redoCount) > 0,
+          onAction: () => { stack.clear(); historyPanel.showToast('已清空操作历史'); },
+        },
+      ],
     });
   }
 

@@ -8,3 +8,4 @@ export * from './DeclarativeVfxSixCore.js';
 export * from './TrailRibbonGeometry.js';
 export * from './TrailRenderer.js';
 export * from './TrailPool.js';
+export * from '../../foundation/vfx/index.js';

@@ -13,6 +13,8 @@ export * from './FtNetworkInspectorPanel.js';
 export * from './FtHierarchyTreeView.js';
 export * from './FtInspectorGameObjectHeader.js';
 export * from './PrefabStageState.js';
+export * from './FtPrefabOverrideDiffModel.js';
+export * from './FtPrefabStageEditorPanel.js';
 export * from './StoryStageState.js';
 export * from './EditorSaveBridge.js';
 export * from './mountFtEditorIfDev.js';

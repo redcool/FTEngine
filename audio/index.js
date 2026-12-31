@@ -7,3 +7,4 @@ export * from './FtAudioOcclusionAndReverb.js';
 export * from './FtAudioMixerSnapshots.js';
 export * from './FtSoundCueLibrary.js';
 export * from './FtAudioSourceSoaPool.js';
+export * from './FtImpactSurfaceAudioBridge.js';

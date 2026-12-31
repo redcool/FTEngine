@@ -1,7 +1,7 @@
 # `FTEngine` 引擎计划中枢（`docs/plan/`）
 
 > **定位**：人机共享的 `FTEngine` 引擎规划、细节排期与已完成里程碑单一真源（Single Source of Truth）。  
-> **当前基线版本**：`FTEngine v0.23.0.0`（`a4af08d`，13+1 纯净 Domain + L1 跨 Web 3D 抽象层，WebGPU 增强 + WebGL2 保底双轨，编辑态与文档发布包 `0 B` 物理剥离）。  
+> **当前基线版本**：`FTEngine v0.24.0.0`（`9fb377f`，13+1 纯净 Domain + L1 跨 Web 3D 框架抽象层，WebGPU 增强 + WebGL2 保底双轨，编辑态与文档发布包 `0 B` 物理剥离）。  
 > **返回总入口**：[FTEngine 文档总目录](../README.md) ｜ [帮助文档清单 (`docs-manifest.json`)](../docs-manifest.json)
 
 ---
@@ -11,8 +11,8 @@
 | 文档 | 核心职责 | 读者与典型用途 |
 | :--- | :--- | :--- |
 | **[ROADMAP.md](./ROADMAP.md)** | **14 大引擎域成熟度全景表 & 中长期演进总纲** | 快速核查任意模块（渲染/阴影/GI/水体/异步流式/物理/动画/AI/联机/UI/编辑器）的真实落地状态、代码入口、现役文档与下一阶段目标 |
-| **[NEXT_PLANS.md](./NEXT_PLANS.md)** | **在建与下一阶段细节计划（决策 #175 在建 + 远期池）** | 研发、TA、QA 与 AI Agent 查阅近期波次拆解、关键技术指标、验收门禁与并行域边界 |
-| **[COMPLETED_MILESTONES.md](./COMPLETED_MILESTONES.md)** | **已完成重大里程碑分类归档（`v0.1.0.0 → v0.23.0.0`）** | 按 6 大引擎能力支柱速查已封版能力、历史真机指标基线与对应现役专题手册 |
+| **[NEXT_PLANS.md](./NEXT_PLANS.md)** | **在建与下一阶段细节计划（决策 #176 在建 + #177~#179 排队）** | 研发、TA、QA 与 AI Agent 查阅近期波次拆解、关键技术指标、验收门禁与并行域边界 |
+| **[COMPLETED_MILESTONES.md](./COMPLETED_MILESTONES.md)** | **已完成重大里程碑分类归档（`v0.1.0.0 → v0.24.0.0`）** | 按 6 大引擎能力支柱速查已封版能力、历史真机指标基线与对应现役专题手册 |
 | **[README.md](./README.md)**（本文） | **计划中枢导航与维护约定** | 约束版本更新、文档防漂移与帮助文档同步纪律 |
 
 ---
