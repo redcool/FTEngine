@@ -2,3 +2,4 @@
 export * from './QualityContracts.js';
 export * from './QualityPresetMatrix.js';
 export * from './DynamicResolutionScaler.js';
+export * from './FtMobileThermalResolutionScaler.js';

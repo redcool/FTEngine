@@ -13,6 +13,7 @@ export * as physicsGpu from './physics-gpu/index.js';
 export * as animation from './animation/index.js';
 export * as ai from './ai/index.js';
 export * as world from './world/index.js';
+export * as gameplay from './gameplay/index.js';
 export * as audio from './audio/index.js';
 export * as network from './network/index.js';
 export * as input from './input/index.js';
@@ -108,6 +109,15 @@ export {
   computeTextureMipChainBytes, computeDesiredMipLevel, createFtTextureMipmapBudgeter,
 } from './foundation/streaming/index.js';
 export {
+  FT_TERRAIN_SCHEMA, FT_TERRAIN_SPLAT_CHANNELS, WGSL_FT_TERRAIN_SPLAT_TRIPLANAR, GLSL300_FT_TERRAIN_SPLAT_TRIPLANAR,
+  normalizeSplatWeights4, computeTriplanarBlendWeights, computeCliffTriplanarFactor,
+  buildProceduralHeightAndSplatField, createFtTerrainClipmapAndSplatSystem,
+} from './foundation/terrain/index.js';
+export {
+  FT_THERMAL_SCALER_SCHEMA, FT_THERMAL_STATES, FT_THERMAL_SCALE_LADDER,
+  resolveThermalRenderPolicy, createFtMobileThermalResolutionScaler,
+} from './quality/FtMobileThermalResolutionScaler.js';
+export {
   CLUSTER_GRID_X, CLUSTER_GRID_Y, CLUSTER_GRID_Z, CLUSTER_TOTAL_COUNT, CLUSTER_VRAM_BYTES, MAX_LIGHTS_PER_CLUSTER,
   computeClusterSliceDepthRangeCpu, computeClusterSliceIndexCpu, computeClusterTexelBaseCpu,
   computeClusterWorldAabbCpu, testLightIntersectsClusterAabbCpu,
@@ -182,7 +192,13 @@ export {
   FT_SEQUENCER_PLAY_STATES, validateFtSequenceAsset, normalizeFtSequenceAsset, createFtSequenceAsset,
   serializeFtSequenceAsset, deserializeFtSequenceAsset, evaluateCatmullRomScalar, evaluateHermiteScalar,
   evaluateKeyframeTrackAtTime, evaluateFtSequenceAtTime, createFtSequencerPlayer,
+  FT_SAVE_SLOT_ENVELOPE_MAGIC, FT_SAVE_SLOTS_SNAPSHOT_SCHEMA, computeCrc32Checksum,
+  createIndexedDbSaveAdapter, createFtSaveGameSlotManager,
 } from './world/index.js';
+export {
+  FT_GAS_SNAPSHOT_SCHEMA, FT_EFFECT_STACK_POLICIES, FT_DEFAULT_GAS_ATTRIBUTES,
+  createFtGameplayTagContainer, createFtGameplayAbilityAndTagSystem,
+} from './gameplay/index.js';
 export {
   FT_FOCUS_DIRECTIONS, computeSpatialCandidateScore, createFtGamepadSpatialFocusNavigator,
   FT_HUD_BADGE_CODES, createFtWorldSpaceHudCanvasBatcher, createFtRuntimeMinimapWidget,

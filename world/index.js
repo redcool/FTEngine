@@ -11,3 +11,4 @@ export * from './TouchContextIntentResolver.js';
 export * from './EnvironmentMobilityAssist.js';
 export * from './FtWorldPartitionStreamer.js';
 export * from './FtRuntimeObjectPool.js';
+export * from './FtSaveGameSlotManager.js';
