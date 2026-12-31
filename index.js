@@ -114,6 +114,11 @@ export {
   buildProceduralHeightAndSplatField, createFtTerrainClipmapAndSplatSystem,
 } from './foundation/terrain/index.js';
 export {
+  FT_FOLIAGE_SCHEMA, FT_FOLIAGE_MAX_INTERACTORS, FT_FOLIAGE_INSTANCE_STRIDE_FLOATS, FT_FOLIAGE_UNIFORM_FLOATS, FT_FOLIAGE_SPECIES,
+  WGSL_FT_FOLIAGE_WIND_VERTEX, GLSL300_FT_FOLIAGE_WIND_VERTEX, computeSmoothDensityKeepRatio,
+  evaluateFoliageVertexDisplacement, createFtInstancedFoliageAndWindSystem,
+} from './foundation/foliage/index.js';
+export {
   FT_THERMAL_SCALER_SCHEMA, FT_THERMAL_STATES, FT_THERMAL_SCALE_LADDER,
   resolveThermalRenderPolicy, createFtMobileThermalResolutionScaler,
 } from './quality/FtMobileThermalResolutionScaler.js';
@@ -198,7 +203,11 @@ export {
 export {
   FT_GAS_SNAPSHOT_SCHEMA, FT_EFFECT_STACK_POLICIES, FT_DEFAULT_GAS_ATTRIBUTES,
   createFtGameplayTagContainer, createFtGameplayAbilityAndTagSystem,
+  FT_QUEST_DIALOGUE_SNAPSHOT_SCHEMA, FT_QUEST_STATES, createFtQuestAndDialogueGraph,
 } from './gameplay/index.js';
+export {
+  FT_LOCALIZATION_SNAPSHOT_SCHEMA, interpolateLocalizedTemplate, createFtLocalizationTable,
+} from './core/FtLocalizationTable.js';
 export {
   FT_FOCUS_DIRECTIONS, computeSpatialCandidateScore, createFtGamepadSpatialFocusNavigator,
   FT_HUD_BADGE_CODES, createFtWorldSpaceHudCanvasBatcher, createFtRuntimeMinimapWidget,

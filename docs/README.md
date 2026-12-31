@@ -1,6 +1,6 @@
-# `FTEngine` 官方帮助文档总入口（`v0.27.0.0` · 随码伴随单一真源）
+# `FTEngine` 官方帮助文档总入口（`v0.29.0.0` · 随码伴随单一真源）
 
-> **当前引擎版本**：`FTEngine v0.26.0.0 → v0.27.0.0`（13+1 纯净 Domain + L1 跨 Web 3D 框架抽象层，WebGPU 增强 + WebGL2 保底双轨）  
+> **当前引擎版本**：`FTEngine v0.28.0.0 → v0.29.0.0`（13+1 纯净 Domain + L1 跨 Web 3D 框架抽象层 + L3 `gameplay/`，WebGPU 增强 + WebGL2 保底双轨）  
 > **机器可读清单**：[docs-manifest.json](./docs-manifest.json)（供零依赖离线帮助文档生成器与健康守门单测直接消费，全量 `49` 份文档零孤儿、零死链、零本机盘符）  
 > **离线帮助文档一键生成**：
 > - 严苛死链/孤儿/盘符守门：`node tools/build-help-docs.mjs --check`
@@ -16,8 +16,8 @@
 | :--- | :---: | :--- |
 | [plan/README.md](./plan/README.md) | `active` | 引擎计划中枢总导航与版本同步维护约定 |
 | [plan/ROADMAP.md](./plan/ROADMAP.md) | `active` | 14 大引擎域成熟度全景表与中长期战略节奏 |
-| [plan/NEXT_PLANS.md](./plan/NEXT_PLANS.md) | `active` | 决策 #171 ~ #177 封版归档与 #178 (`v0.27.0.0` `v1170` 全栈示范台) 当前在建及 #179~#180 演进池 |
-| [plan/COMPLETED_MILESTONES.md](./plan/COMPLETED_MILESTONES.md) | `active` | `v0.1.0.0 → v0.26.0.0` 按 6 大引擎支柱分类归档的已完成里程碑 |
+| [plan/NEXT_PLANS.md](./plan/NEXT_PLANS.md) | `active` | 决策 #171 ~ #179 封版归档与 #180 (`v0.29.0.0` 植被风场/任务对话/多语言) 当前在建及 #181 (`v0.30.0.0`) 收敛规划 |
+| [plan/COMPLETED_MILESTONES.md](./plan/COMPLETED_MILESTONES.md) | `active` | `v0.1.0.0 → v0.28.0.0` 按 6 大引擎支柱分类归档的已完成里程碑 |
 
 ---
 

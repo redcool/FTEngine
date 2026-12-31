@@ -1,6 +1,6 @@
-# `FTEngine` 已完成重大里程碑归档（`v0.1.0.0 → v0.26.0.0`）
+# `FTEngine` 已完成重大里程碑归档（`v0.1.0.0 → v0.28.0.0`）
 
-> **归档范围**：截至 **`FTEngine v0.26.0.0`**（`39807cf`，2027-01-01 · 累计 35+ 连续零返工版本）已正式验收封版的全部核心能力。  
+> **归档范围**：截至 **`FTEngine v0.28.0.0`**（`d266b83`，2027-01-01 · 累计 37+ 连续零返工版本）已正式验收封版的全部核心能力。  
 > **说明**：本文件按 **6 大引擎支柱** 提炼已落地的核心成果与实机验证基线，并浓缩留存原一次性临时验收/诊断表（`v0.8.1`、`v0.9.6`、`v1.0.0`、`决策#137` 等）的关键指标，避免文档库堆砌流水账。  
 > **关联文档**：[计划中枢导航](./README.md) ｜ [14 域全景路线图](./ROADMAP.md) ｜ [当前与下阶段计划](./NEXT_PLANS.md)
 
@@ -20,7 +20,9 @@
   - `v0.16.0.0`（决策 #160）：SFC 升级 14 标准阶段锚点 + `RenderQueue 1000~5000` + 默认 WBOIT 无排序透明；
   - `v0.17.0.0`（决策 #162）：`FtSrpPerMaterialBuffer` Bindless Per-Material 持久化池 + 全引擎默认压缩贴图策略（UI 强制 `BC7/ASTC 4×4` 禁 `6×6/8×8`）+ `npm run audit:textures`（桌面显存 `-75%`）→ 详见 [FT_PBR 设计案](../rendering/FT_PBR贴图压缩滤波视差与三层极简4S材质族设计案.md)；
   - `v0.25.0.0`（决策 #176 · `c6d4249`）：新增 Niagara 风格 16K 并发 GPU 粒子系统（`FtGpuVfxGraph` + 原生 WGSL Compute / CPU 1:1 回退）与 256 枚 OBB 延迟贴花系统（`FtDeferredDecalSystem` LRU 淘汰 + 法线渐隐防拉丝）；
-  - `v0.26.0.0`（决策 #177 · `39807cf`）：新增屏幕空间透明折射与 WBOIT 受光核（`FtTranslucencyRefractionWgsl`：IOR + RGB 色散 + 深度防前景穿帮 + 3D Clustered 光表融合，WGSL/GLSL 双栈编译全绿）与纹理流式 Mipmap 显存硬预算器（`FtTextureMipmapBudgeter`：64 张 4K 贴图在 128 MB 严苛预算下永不 OOM 且近景 Hero 恒保 Mip 0）。
+  - `v0.26.0.0`（决策 #177 · `39807cf`）：新增屏幕空间透明折射与 WBOIT 受光核（`FtTranslucencyRefractionWgsl`：IOR + RGB 色散 + 深度防前景穿帮 + 3D Clustered 光表融合，WGSL/GLSL 双栈编译全绿）与纹理流式 Mipmap 显存硬预算器（`FtTextureMipmapBudgeter`：64 张 4K 贴图在 128 MB 严苛预算下永不 OOM 且近景 Hero 恒保 Mip 0）；
+  - `v0.27.0.0`（决策 #178 · `e2a5c12`）：完成 `rendering/` 15 文件去裸 `THREE.*` 收尾（`audit:three` 锁定新低 `files=33`），建立 `FtDualBackendParityScene` 唯一同场景双后端对比基准蓝图（400 柱阵 + 12 PBR 球 + 24 雕像底座 + 防作弊重哈希校验），并落地 `v1170` 14 域商业单关全栈示范台（双后端切换 + PIE + Timeline + Chrome Trace 火焰图）；
+  - `v0.28.0.0`（决策 #179 · `d266b83`）：新增高度场 4 通道 Splat + 陡坡 Triplanar CDLOD 地形运行期核（`FtTerrainClipmapAndSplatSystem`，WGSL/GLSL 双栈 100% 编译通过）与移动端 60Hz 热控动态分辨率阶梯调度器（`FtMobileThermalResolutionScaler`：`1.0 → 0.85 → 0.75 → 0.67` 滞回防震荡，严格 `rtRebuildCount === 0`）。
 
 ---
 
@@ -79,8 +81,9 @@
 - **千人 AI 群集、听觉感知与 CSP 多人联机（`v0.22.0.0` · 决策 #173 · `078af57`）**：
   - `1,000+` 智能体 ORCA 局部避障与 2.5D 流场接入 `WorkerJobSystem` 多线程批调度（主线程 `< 1.5ms`），并打通 `FtAudioOcclusionSolver` 声学遮挡曲线驱动 AI 听觉感知；
   - 落地 WebSocket / WebRTC DataChannel / Loopback 统一双模传输、客户端输入预测与权威回滚纠偏（CSP）及房间大厅断线重连协议。
-- **游戏内运行时轻量 UI 套件（`v0.23.0.0` · 决策 #174 · `a4af08d`）**：
-  - 落地 `FtGamepadSpatialFocusNavigator`（手柄 2D 空间方向最近邻焦点导航）、`FtWorldSpaceHudCanvasBatcher`（单 Canvas 批绘 `500` 血条 + `256` 暴击飘字零 DOM 抖动）与 `FtRuntimeGameHudWidgets`（安全区小地图、网格背包与任务追踪数据组件，0 依赖 `editor/`、0 `.innerHTML`）。
+- **游戏内运行时轻量 UI 套件与商业玩法/多槽存档体系（`v0.23.0.0 / v0.28.0.0`）**：
+  - `v0.23.0.0`（决策 #174 · `a4af08d`）：落地 `FtGamepadSpatialFocusNavigator`（手柄 2D 空间方向最近邻焦点导航）、`FtWorldSpaceHudCanvasBatcher`（单 Canvas 批绘 `500` 血条 + `256` 暴击飘字零 DOM 抖动）与 `FtRuntimeGameHudWidgets`（安全区小地图、网格背包与任务追踪数据组件，0 依赖 `editor/`、0 `.innerHTML`）；
+  - `v0.28.0.0`（决策 #179 · `d266b83`）：建立 `gameplay/` 顶级玩法域并落地 UE5 风格 `FtGameplayAbilityAndTagSystem`（引用计数层级 GameplayTag、基值+加区+乘区属性重算、技能消耗/冷却/打断与 4 叠层 Buff/DoT/HoT）及商业多槽存档迁移引擎 `FtSaveGameSlotManager`（FNV-1a+CRC32 双校验、写前 `.bak` 影子槽坏档自动回滚与 `v1→v2→v3` 声明式迁移）。
 
 ---
 
@@ -95,7 +98,8 @@
   - `v0.20.0.0`：落地 Unity/UE 多级父子纯灰度层次大纲（0 行尾状态文字）、纯净 `GameObject + Components` 检视器（0 快捷选择下拉 + `+ Add Component`）、视角球右上角一键收缩（`28×28` 胶囊持久化）与 `Gizmos` 设置面板（`Shift+G` + 8 类别显隐覆色 + 渲染器实时消费）→ 详见 [面板一致性总案](../design/DESIGN-TA-PANEL-UNIFICATION-001.md)、[大纲/检视器/Gizmos 案](../design/DESIGN-TA-HIERARCHY-INSPECTOR-GIZMOS-001.md)；
   - `v0.22.0.0`（决策 #173 · `078af57`）：新增统一 `FtPanelFrame` 风格 `FtAiAndAnimDebugPanel`（消费 `ft.ai.debug-snapshot/v1` + BlendTree/Notify 监视）与 `FtNetworkInspectorPanel`（消费 `ft.net.debug-snapshot/v1` RTT/丢包/回滚与延迟仿真），并接入 `FT → 工具` 菜单；
   - `v0.25.0.0`（决策 #176 · `c6d4249`）：落地 Unity/UE 级 3 层嵌套 Prefab 隔离舞台编辑器（`FtPrefabOverrideDiffModel` 精准属性/增删组件 Diff 与原子可逆 Apply/Revert + `FtPrefabStageEditorPanel` 面包屑导航与宋韵天青 `2px` 垂直覆写导引条）并挂入 `FT → 场景` 菜单（守住 37 项固定契约）；
-  - `v0.26.0.0`（决策 #177 · `39807cf`）：落地真 Play-In-Editor (PIE) 事务沙箱无损回滚控制器（`FtPlayInEditorSandbox`：`EDITING → PLAYING ↔ PAUSED → EDITING` + 100% 逐字段无损还原与临时事务截断）与宋韵敦煌底部多轨 `Timeline` 编辑器面板（`FtTimelineSequencerPanel`：传输栏 + 5 轨头 + 可拖拽朱砂播放头 Scrubbing + 直连 `FtSequencerPlayer`，4 轮 `+0/+0`）。
+  - `v0.26.0.0`（决策 #177 · `39807cf`）：落地真 Play-In-Editor (PIE) 事务沙箱无损回滚控制器（`FtPlayInEditorSandbox`：`EDITING → PLAYING ↔ PAUSED → EDITING` + 100% 逐字段无损还原与临时事务截断）与宋韵敦煌底部多轨 `Timeline` 编辑器面板（`FtTimelineSequencerPanel`：传输栏 + 5 轨头 + 可拖拽朱砂播放头 Scrubbing + 直连 `FtSequencerPlayer`，4 轮 `+0/+0`）；
+  - `v0.28.0.0`（决策 #179 · `d266b83`）：新增 6 类资产宋韵 Canvas 2D 确定性缩略图烘焙 LRU 缓存（`FtAssetThumbnailBakeCache`）与 Content Drawer 缩略图/`type:/tag:` 结构化标签筛选，并落地统一 `FtPanelFrame` GAS/多槽存档迁移调试面板（`FtGasAndSaveInspectorPanel`）。
 - **全景展示台 38→15 精炼与极简满屏化（`v0.13.1.0 ~ v0.18.2.0` · 决策 #154/#156/#165）**：
   - `dev-server` `/__ft_health` 健康自检 + 根目录 `.bat` 8→4 收编；5 大引擎域 15 王牌旗舰台 + 垂直切片剥离 + 22 历史归档零失联；去顶部 40px 黑带 100% 满屏呈现 → 详见 [展示台精炼规划案](../design/DESIGN-TA-SHOWCASE-CURATION-001.md)。
 

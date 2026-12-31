@@ -2,6 +2,7 @@
 export * from './NumericGuards.js';
 export * from './TimeManager.js';
 export * from './DeviceDispatchTools.js';
+export * from './FtLocalizationTable.js';
 export * from './FtBackendAdapterBridge.js';
 export * from './FtHeadlessMockBackendDriver.js';
 export * from './GpuResourceLifecycleContract.js';

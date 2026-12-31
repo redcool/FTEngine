@@ -153,7 +153,7 @@ test('TC-D178-TA-02: v1170 外壳与入口 HTML 行预算/0 innerHTML/0 Emoji/0 
 
 test('TC-D178-TA-03: docs/plan 与 docs-manifest.json 同步至 v0.27.0.0 + docs:check 0 断链/0 孤儿 + --release 0 B', async () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'docs', 'docs-manifest.json'), 'utf8'));
-  assert.equal(manifest.version, '0.27.0.0');
+  assert.match(String(manifest.version || ''), /^0\.(?:2[7-9]|[3-9]\d)\.\d+\.\d+$/, 'docs-manifest 版本须 >= 0.27.0.0');
   const roadmap = fs.readFileSync(path.join(ENGINE_ROOT, 'docs', 'plan', 'ROADMAP.md'), 'utf8');
   const nextPlans = fs.readFileSync(path.join(ENGINE_ROOT, 'docs', 'plan', 'NEXT_PLANS.md'), 'utf8');
   const completed = fs.readFileSync(path.join(ENGINE_ROOT, 'docs', 'plan', 'COMPLETED_MILESTONES.md'), 'utf8');
