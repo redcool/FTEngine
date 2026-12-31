@@ -10,3 +10,6 @@ export * from './UtilitySelector.js';
 export * from './LocalAvoidanceRvoLite.js';
 export * from './SquadPatrolAndFlowCoordinator.js';
 export * from './AiLodScheduler.js';
+export * from './FtAiWorkerBatchScheduler.js';
+export * from './FtAudioPerceptionBridge.js';
+export * from './FtAiDebugSnapshot.js';

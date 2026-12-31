@@ -18,7 +18,7 @@ export function createDomEl(tag, attrs = null, ...children) {
     for (const [k, v] of Object.entries(attrs)) {
       if (k === '_doc' || v === undefined || v === null || v === false) continue;
       if (k === 'className' || k === 'class') el.className = String(v);
-      else if (k === 'style') { if (el.style) el.style.cssText = String(v); }
+      else if (k === 'style' && el.style) { if (typeof v === 'object') Object.assign(el.style, v); else el.style.cssText = String(v); }
       else if (k === 'dataset' && typeof v === 'object') {
         for (const [dk, dv] of Object.entries(v)) {
           if (el.dataset) el.dataset[dk] = String(dv);

@@ -52,7 +52,9 @@ export function createInspectorContextRegistry({ includeDefaultStage1Actions = t
             open: (context = {}) => (e.onOpen ? e.onOpen(entity, context) : { targetEditor: e.targetEditor, entityId: entity.id }),
           });
         }
-      } catch {}
+      } catch (matchError) {
+        console.debug?.('[InspectorContextRegistry] match failed:', e.id, matchError?.message || matchError);
+      }
     }
     return matched;
   }

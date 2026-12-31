@@ -20,6 +20,13 @@ export const CANONICAL_SPAWN_OBJECT_SUBMENU = Object.freeze([
   Object.freeze({ id: 'scene_spawn_plane', label: '平面 (Plane)', shortcut: '', order: 60 }),
 ]);
 
+/** 视图 → 工作区布局 ▸ 3 套预设级联二级菜单（向后兼容全部 view_layout_* 触发 ID）。 */
+export const CANONICAL_LAYOUT_SUBMENU = Object.freeze([
+  Object.freeze({ id: 'view_layout_default', label: '标准布局', shortcut: '', order: 10 }),
+  Object.freeze({ id: 'view_layout_wide', label: '宽屏编辑', shortcut: '', order: 20 }),
+  Object.freeze({ id: 'view_layout_profiler', label: '性能剖析布局', shortcut: '', order: 30 }),
+]);
+
 /** 视图 → 界面主题 ▸ 3 套护眼主题级联二级菜单（向后兼容全部 view_theme_* 触发 ID）。 */
 export const CANONICAL_THEME_SUBMENU = Object.freeze([
   Object.freeze({ id: 'view_theme_song_dunhuang', label: '主题：玄墨天青（默认）', shortcut: '', order: 10 }),
@@ -59,11 +66,11 @@ export const CANONICAL_FT_MENU_SPEC = Object.freeze([
   Object.freeze({ groupId: 'tools', id: 'tools_json_config', label: 'JSON 配置', shortcut: 'F8', order: 10 }),
   Object.freeze({ groupId: 'tools', id: 'tools_command_palette', label: '命令面板', shortcut: 'Ctrl+K', order: 20 }),
   Object.freeze({ groupId: 'tools', id: 'tools_content_drawer', label: '内容抽屉', shortcut: 'Ctrl+Space', order: 30 }),
+  Object.freeze({ groupId: 'tools', id: 'tools_ai_anim_debugger', label: 'AI & 动画调试器', shortcut: '', order: 40, separatorBefore: true }),
+  Object.freeze({ groupId: 'tools', id: 'tools_network_inspector', label: '网络同步诊断面板', shortcut: '', order: 50 }),
   Object.freeze({ groupId: 'tools', id: 'tools_remote_debugger', label: '远程设备 Debugger...', shortcut: 'Ctrl+Shift+D', order: 90, separatorBefore: true }),
   // 6. 视图 (view)
-  Object.freeze({ groupId: 'view', id: 'view_layout_default', label: '标准布局', shortcut: '', order: 10 }),
-  Object.freeze({ groupId: 'view', id: 'view_layout_wide', label: '宽屏编辑', shortcut: '', order: 20 }),
-  Object.freeze({ groupId: 'view', id: 'view_layout_profiler', label: '性能剖析布局', shortcut: '', order: 30 }),
+  Object.freeze({ groupId: 'view', id: 'view_layout_menu', label: '工作区布局', shortcut: '', order: 10, children: CANONICAL_LAYOUT_SUBMENU }),
   Object.freeze({ groupId: 'view', id: 'view_theme_menu', label: '界面主题', shortcut: '', order: 40, separatorBefore: true, children: CANONICAL_THEME_SUBMENU }),
   Object.freeze({ groupId: 'view', id: 'view_gizmos_settings', label: 'Gizmos 设置...', shortcut: 'Shift+G', order: 50, separatorBefore: true }),
   Object.freeze({ groupId: 'view', id: 'view_orientation_gizmo_collapse', label: '收缩 / 展开相机视角球', shortcut: '', order: 55 }),
