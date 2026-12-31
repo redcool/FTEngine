@@ -1,9 +1,10 @@
 // FtEditorPublishAndDebugLauncher.js — FTEditor 统一菜单「FT → 文件 → 发布... (Ctrl+Shift+B)」与「FT → 工具 → 远程设备 Debugger...」懒加载弹窗桥接（<=250L · 0 innerHTML）。
 // 严格位于 FTEngine/editor/ 内，--release 正式发包 0 B 物理剥离：首屏零加载 build-deploy / remote-debugger，点击或快捷键按需 dynamic import()。
 
-import { injectFtEditorTheme } from './FtEditorTheme.js';
+import { injectFtUiTokens } from './ui-core/FtUiTokens.js';
+import { createFtIcon } from './ui-core/FtIconRegistry.js';
 import { isTextEditableTarget } from './FtContextMenu.js';
-import { createFtEditorMenuRegistry } from './FtEditorMenuRegistry.js';
+import { createFtEditorMenuRegistry, populateCanonicalFtEditorMenu } from './FtEditorMenuRegistry.js';
 import { createFtEditorTopMenuBar } from './FtEditorTopMenuBar.js';
 
 export const FT_EDITOR_LAUNCHER_ITEM_IDS = Object.freeze({
@@ -15,23 +16,24 @@ const STYLE_ID = 'ft-editor-publish-launcher-style-v1';
 
 function ensureLauncherStyles(doc) {
   if (!doc || typeof doc.createElement !== 'function') return;
-  injectFtEditorTheme(doc);
+  injectFtUiTokens(doc);
   if (typeof doc.getElementById === 'function' && doc.getElementById(STYLE_ID)) return;
   const mount = doc.head || doc.documentElement || null;
   if (!mount || typeof mount.appendChild !== 'function') return;
   const st = doc.createElement('style');
   st.id = STYLE_ID;
   st.textContent = `
-.ft-launch-backdrop{position:fixed;inset:0;z-index:22500;display:none;align-items:center;justify-content:center;padding:18px;background:rgba(5,9,18,.76);backdrop-filter:blur(7px);}
+.ft-launch-backdrop{position:fixed;inset:0;z-index:22500;display:none;align-items:center;justify-content:center;padding:18px;background:rgba(8,9,11,.74);backdrop-filter:blur(7px);}
 .ft-launch-backdrop.open{display:flex;}
-.ft-launch-dialog{width:min(1160px,calc(100vw - 36px));height:min(84vh,760px);display:flex;flex-direction:column;border-radius:11px;background:#0c1322;border:1px solid rgba(75,119,245,.52);box-shadow:0 24px 64px rgba(0,0,0,.76);overflow:hidden;color:#e2e8f0;font:12px/1.4 system-ui,"Segoe UI","Microsoft YaHei",sans-serif;}
-.ft-launch-hdr{height:40px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 14px;background:#111829;border-bottom:1px solid rgba(148,163,184,.2);user-select:none;}
-.ft-launch-title{font-weight:700;font-size:13px;color:#f8fafc;display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.ft-launch-tag{padding:2px 8px;border-radius:999px;font:600 10.5px ui-monospace,Consolas,monospace;background:rgba(75,119,245,.18);border:1px solid rgba(75,119,245,.44);color:#93c5fd;}
-.ft-launch-close{padding:4px 10px;border-radius:6px;border:1px solid rgba(148,163,184,.3);background:#162033;color:#cbd5e1;font-size:11.5px;font-weight:600;cursor:pointer;}
-.ft-launch-close:hover{border-color:#4b77f5;color:#fff;}
-.ft-launch-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding:8px;background:#09101d;}
-.ft-launch-loading{padding:28px;text-align:center;color:#93c5fd;font-size:13px;}`;
+.ft-launch-dialog{width:min(1160px,calc(100vw - 36px));height:min(84vh,760px);display:flex;flex-direction:column;border-radius:11px;background:var(--ft-surface-menu,rgba(24,27,31,.98));border:1px solid var(--ft-border-focus,rgba(90,143,163,.62));box-shadow:0 24px 64px rgba(0,0,0,.76);overflow:hidden;color:var(--ft-text-1,#DED9CE);font:12px/1.4 system-ui,"Segoe UI","Microsoft YaHei",sans-serif;transition:box-shadow .16s ease,border-color .16s ease;}
+.ft-launch-dialog.nudge{border-color:var(--ft-gold,#C49B5C);box-shadow:0 0 0 2px rgba(196,155,92,.36),0 24px 64px rgba(0,0,0,.76);}
+.ft-launch-hdr{height:40px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 14px;background:var(--ft-bg-2,#1D2024);border-bottom:1px solid var(--ft-border,rgba(222,217,206,.16));user-select:none;}
+.ft-launch-title{font-weight:700;font-size:13px;color:var(--ft-text-1,#DED9CE);display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.ft-launch-tag{padding:2px 8px;border-radius:999px;font:600 10.5px ui-monospace,Consolas,monospace;background:var(--ft-accent-bg,rgba(90,143,163,.2));border:1px solid var(--ft-border-focus,rgba(90,143,163,.5));color:var(--ft-accent-hi,#72A6B9);}
+.ft-launch-close{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:6px;border:1px solid var(--ft-border,rgba(222,217,206,.22));background:var(--ft-bg-3,#24282D);color:var(--ft-text-1,#DED9CE);font-size:11.5px;font-weight:600;cursor:pointer;}
+.ft-launch-close:hover{border-color:var(--ft-border-focus,rgba(90,143,163,.62));background:var(--ft-bg-4,#2D3238);}
+.ft-launch-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding:8px;background:var(--ft-bg-0,#111214);}
+.ft-launch-loading{padding:28px;text-align:center;color:var(--ft-accent-hi,#72A6B9);font-size:13px;}`;
   mount.appendChild(st);
 }
 
@@ -66,13 +68,21 @@ export function createFtEditorPublishAndDebugLauncher({
     const hdr = mk(doc, 'div', 'ft-launch-hdr'), titleWrap = mk(doc, 'div', 'ft-launch-title');
     titleSpan = mk(doc, 'span', '', '打包与发布到设备'); tagSpan = mk(doc, 'span', 'ft-launch-tag', 'Build Profiles');
     titleWrap.append(titleSpan, tagSpan);
-    const closeBtn = mk(doc, 'button', 'ft-launch-close', '✕ 关闭 (Esc)');
+    const closeBtn = mk(doc, 'button', 'ft-launch-close');
     closeBtn.type = 'button'; closeBtn.dataset.ftLauncherClose = '1';
+    const closeIco = createFtIcon('close', { doc, size: 12 });
+    if (closeIco) closeBtn.appendChild(closeIco);
+    closeBtn.appendChild(mk(doc, 'span', '', '关闭 (Esc)'));
     closeBtn.addEventListener('click', () => closeModal());
     hdr.append(titleWrap, closeBtn);
     bodyEl = mk(doc, 'div', 'ft-launch-body');
     dialog.append(hdr, bodyEl); backdropEl.appendChild(dialog);
-    backdropEl.addEventListener('click', (ev) => { if (ev?.target === backdropEl) closeModal(); });
+    // 铁律：严禁点击外部背景/遮罩误关发包或调试器弹窗，仅作轻微边框提示（只认关闭钮与 Esc）
+    backdropEl.addEventListener('click', (ev) => {
+      if (ev?.target !== backdropEl) return;
+      dialog.classList?.add?.('nudge');
+      setTimeout(() => dialog.classList?.remove?.('nudge'), 220);
+    });
     container.appendChild(backdropEl);
     return backdropEl;
   }
@@ -137,8 +147,8 @@ export function createFtEditorPublishAndDebugLauncher({
     if (host) host.style.display = 'flex';
     return panel;
   }
-  const openPublishModal = () => openModalKind('publish', '🛠️ 打包与发布到设备 · Build Profiles', 'Ctrl+Shift+B · 5 平台', '正在按需懒加载 Unity 风格 5 平台打包发布组件 (FTEngine/build-deploy)…');
-  const openRemoteDebuggerModal = () => openModalKind('debugger', '📡 远程设备 Debugger · 5 标签联调台', 'Ctrl+Shift+D · Profiler/Console/Capture', '正在按需懒加载远程设备 Debugger 组件 (FTEngine/remote-debugger)…');
+  const openPublishModal = () => openModalKind('publish', '打包与发布到设备 · Build Profiles', 'Ctrl+Shift+B · 5 平台', '正在按需懒加载 Unity 风格 5 平台打包发布组件 (FTEngine/build-deploy)…');
+  const openRemoteDebuggerModal = () => openModalKind('debugger', '远程设备 Debugger · 5 标签联调台', 'Ctrl+Shift+D · Profiler/Console/Capture', '正在按需懒加载远程设备 Debugger 组件 (FTEngine/remote-debugger)…');
 
   menuRegistry.registerItem('file', {
     id: FT_EDITOR_LAUNCHER_ITEM_IDS.FILE_PUBLISH, label: '发布...', shortcut: 'Ctrl+Shift+B', order: 90, separatorBefore: true,
@@ -183,14 +193,16 @@ export function createFtEditorPublishAndDebugLauncher({
 export function mountFtEditorMenuWithPublishLauncher({
   container = typeof document !== 'undefined' ? document.body : null,
   windowObject = typeof window !== 'undefined' ? window : null,
-  brandLabel = 'FT', initiallyExpanded = false,
+  brandLabel = 'FT', initiallyExpanded = false, inline = null, useCanonicalMenu = true, canonicalHandlers = {},
   currentScenePath = 'examples/v1000-unified-4track-webgpu-hybrid-demo.html',
   targetScenePath = null, extraMenuItems = [], ...launcherOpts
 } = {}) {
   const menuRegistry = createFtEditorMenuRegistry();
+  if (useCanonicalMenu) populateCanonicalFtEditorMenu(menuRegistry, canonicalHandlers);
   for (const spec of (extraMenuItems || [])) { if (spec?.groupId && spec?.id) menuRegistry.registerItem(spec.groupId, spec); }
-  const launcher = createFtEditorPublishAndDebugLauncher({ menuRegistry, container, windowObject, currentScenePath, targetScenePath, ...launcherOpts });
-  const topMenuBar = createFtEditorTopMenuBar({ menuRegistry, container, windowObject, initiallyExpanded, brandLabel });
+  const modalContainer = container?.ownerDocument?.body || container;
+  const launcher = createFtEditorPublishAndDebugLauncher({ menuRegistry, container: modalContainer, windowObject, currentScenePath, targetScenePath, ...launcherOpts });
+  const topMenuBar = createFtEditorTopMenuBar({ menuRegistry, container, windowObject, initiallyExpanded, brandLabel, inline });
   return {
     menuRegistry, topMenuBar, launcher,
     openPublishModal: launcher.openPublishModal, openRemoteDebuggerModal: launcher.openRemoteDebuggerModal, closeModal: launcher.closeModal,

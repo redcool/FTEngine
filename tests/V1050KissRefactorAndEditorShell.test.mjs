@@ -65,8 +65,8 @@ describe('V1050 · KISS 管线钩子拆分 + FT 顶层菜单栏 + SFC FrameDebug
     assert.ok(controlLines <= 330, `FtRenderPipelineControl.js should stay lean after KISS split (got ${controlLines}L)`);
   });
 
-  it('TC-V1050-02: FtEditorMenuRegistry 预置 5 大简洁菜单分组并支持零耦合注册、勾选同步与禁用保护', () => {
-    assert.deepEqual(DEFAULT_EDITOR_MENU_GROUPS.map((g) => g.id), ['file', 'scene', 'rendering', 'tools', 'view']);
+  it('TC-V1050-02: FtEditorMenuRegistry 预置固定 6 大标准菜单分组并支持零耦合注册、勾选同步与禁用保护', () => {
+    assert.deepEqual(DEFAULT_EDITOR_MENU_GROUPS.map((g) => g.id), ['file', 'edit', 'scene', 'rendering', 'tools', 'view']);
     const registry = createFtEditorMenuRegistry();
     let triggeredCount = 0;
     let isPanelOpen = false;

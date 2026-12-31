@@ -21,7 +21,7 @@
       font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
     }
     canvas#stage-webgpu { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
-    svg#gizmo-overlay { position: fixed; inset: 0; width: 100vw; height: 100vh; display: none; pointer-events: none; z-index: 10; overflow: visible; }
+    svg#gizmo-overlay { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; pointer-events: none; z-index: 10; overflow: visible; }
     .sec {
       margin-top: 7px; padding: 7px 8px; border-radius: 7px;
       background: var(--ft-bg-2, #1D2024); border: 1px solid var(--ft-border-subtle, rgba(222, 217, 206, 0.1));
@@ -32,8 +32,8 @@
     }
     .sec-title span.sub { font-weight: 400; color: var(--ft-text-2, #9A968D); font-family: ui-monospace, Consolas, monospace; font-size: 10px; }
     #hud {
-      position: fixed; top: 46px; left: 12px; width: 455px; max-width: calc(100vw - 24px);
-      max-height: calc(100vh - 58px); overflow-y: auto; padding: 12px 14px; border-radius: 10px;
+      position: fixed; top: 46px; left: 12px; width: 416px; max-width: calc(100vw - 24px);
+      max-height: calc(100vh - 58px); overflow-y: auto; padding: 11px 13px; border-radius: 10px;
       background: var(--ft-surface, rgba(23, 25, 28, 0.94)); border: 1px solid var(--ft-border, rgba(222, 217, 206, 0.16));
       font-size: 12px; line-height: 1.45; z-index: 20;
     }
@@ -70,12 +70,41 @@
       margin-top: 7px; padding: 6px 8px; border-radius: 6px; font-size: 10.6px;
       background: var(--ft-gold-bg, rgba(196, 155, 92, 0.15)); border: 1px solid rgba(196, 155, 92, 0.38); color: var(--ft-text-1, #DED9CE);
     }
+    .thermal-steady-bar {
+      display: flex; align-items: center; min-height: 28px; margin: 2px 0 6px; padding: 4px 8px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600;
+      transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+    }
+    .sec-hint { margin-top: 5px; font-size: 10.2px; color: var(--ft-text-2, #9A968D); }
+    #ft-v0920-topbar {
+      position: fixed; top: 8px; left: 10px; z-index: var(--z-top-menubar, 500);
+      display: flex; align-items: center; gap: 6px; flex-wrap: nowrap;
+      max-width: calc(100vw - 120px); pointer-events: none;
+    }
+    #ft-menu-mount {
+      display: flex; align-items: center; flex: 0 0 auto; pointer-events: auto;
+    }
+    #ft-menu-mount .ft-menu-shell {
+      position: relative !important; top: auto !important; left: auto !important; z-index: auto !important;
+    }
     #ft-top-quickbar {
-      position: fixed; top: 8px; left: 96px; z-index: var(--z-dock-panel, 400); display: flex; align-items: center; gap: 6px;
+      position: relative; top: auto; left: auto; z-index: auto;
+      display: flex; align-items: center; gap: 3px; flex: 0 1 auto;
       pointer-events: auto;
     }
+    #ft-top-quickbar select {
+      width: auto !important; max-width: 74px; height: 24px; padding: 0 4px !important; font-size: 10.2px !important;
+    }
+    #ft-top-quickbar > [data-ft-trigger-drawer],
+    #ft-top-quickbar > [data-ft-trigger-cmd],
+    #ft-top-quickbar > [data-ft-trigger-shortcuts] {
+      padding: 0 5px !important; font-size: 10.2px !important; gap: 2px !important;
+    }
+    #ft-v0920-topbar.ft-menu-expanded #ft-top-quickbar > :not(#btn-top-outliner):not(#btn-top-inspector):not(#btn-top-stats):not(#btn-top-jsoncfg) {
+      display: none !important;
+    }
     #ft-top-quickbar button {
-      padding: 4px 10px; border-radius: 7px; font-size: 11.3px; font-weight: 600;
+      padding: 3px 5px; border-radius: 6px; font-size: 10.4px; font-weight: 600; white-space: nowrap;
       background: var(--ft-surface, rgba(23, 25, 28, 0.94)); border: 1px solid var(--ft-border, rgba(222, 217, 206, 0.18)); color: var(--ft-text-1, #DED9CE);
       box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
     }
@@ -100,10 +129,14 @@
 <body>
   <canvas id="stage-webgpu"></canvas>
   <svg id="gizmo-overlay" xmlns="http://www.w3.org/2000/svg"></svg>
-  <div id="ft-top-quickbar">
-    <button id="btn-top-outliner" type="button" title="打开/收起 Hierarchy 场景大纲树 (快捷键 O)">📋 大纲 (O)</button>
-    <button id="btn-top-inspector" type="button" title="打开/收起 Inspector 属性与后效检视器 (快捷键 I)">🎛 检视器 (I)</button>
-    <button id="btn-top-jsoncfg" type="button" title="打开/收起 6 大域引擎 JSON 配置编辑器 (快捷键 F8)">⚙ JSON配置 (F8)</button>
+  <div id="ft-v0920-topbar">
+    <div id="ft-menu-mount"></div>
+    <div id="ft-top-quickbar">
+      <button id="btn-top-outliner" type="button" title="打开/收起 Hierarchy 场景大纲树 (快捷键 O)">大纲(O)</button>
+      <button id="btn-top-inspector" type="button" title="打开/收起 Inspector 属性与后效检视器 (快捷键 I)">检视(I)</button>
+      <button id="btn-top-stats" type="button" class="active" title="打开/收起 Unity 风格 Statistics 性能统计浮窗">Stats</button>
+      <button id="btn-top-jsoncfg" type="button" title="打开/收起 6 大域引擎 JSON 配置编辑器 (快捷键 F8)">JSON(F8)</button>
+    </div>
   </div>
   <div id="loading">正在初始化 FT-VM 骨架与扫描资产…</div>
   <script>
@@ -174,35 +207,13 @@
         <input id="rng-err" type="range" min="0.4" max="3.0" step="0.1" value="1.0" />
       </div>
 
-      <div class="grid">
-        <div class="stat"><span class="k">1s 真实 FPS / 帧生成输出</span><span class="v" id="st-fps">测量中…</span></div>
-        <div class="stat"><span class="k">GPU 硅片耗时 / 分辨率</span><span class="v" id="st-gpu">-</span></div>
-        <div class="stat"><span class="k">源面总规模 / 独有扫描面</span><span class="v" id="st-src">-</span></div>
-        <div class="stat"><span class="k">HW / SW / Impostor 调度</span><span class="v" id="st-sched">-</span></div>
-        <div class="stat"><span class="k">三级 GPU 剔除（Chunk/Inst/Clu）</span><span class="v" id="st-cull">-</span></div>
-        <div class="stat"><span class="k">页池常驻 / 流式状态</span><span class="v" id="st-pool">-</span></div>
-      </div>
-
       <div class="btns" style="margin:2px 0 5px;align-items:center;">
-        <span style="font-size:10.8px;color:#94a3b8;font-weight:600;">🌡 帧率护温档:</span>
+        <span style="font-size:10.8px;color:#94a3b8;font-weight:600;">帧率护温档:</span>
         <button id="btn-pace-60" class="active" title="锁定显示器 60Hz VSync 单拍渲染，0 丢弃帧，4K 日常编辑静音省电">VSync 60 (静音省电)</button>
         <button id="btn-pace-120" title="限帧 120 FPS 顺滑漫游，大幅降低无意义空烧功耗">120 FPS (顺滑低热)</button>
         <button id="btn-pace-uncap" title="解除一切帧锁极限压测 GPU 理论吞吐上限">无上限 (极限烤机)</button>
       </div>
-      <div id="st-thermal-warn" class="note" style="display:none;margin:2px 0 5px;padding:4px 8px;border-color:rgba(248,113,113,0.55);background:rgba(239,68,68,0.14);color:#fecaca;">
-        🔥 GPU 持续高负载 (&gt;85%) 且处于无上限烤机档 · 日常调参建议切回 <b>VSync 60 / 120 FPS</b> 护温省电！
-      </div>
-
-      <div class="pass-strip" id="st-pass-strip">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <span style="color:#93c5fd;font-weight:700;">⏱ Per-Pass GPU 耗时拆解</span>
-          <span id="st-halfres-badge" style="color:#34d399;font-size:10px;">1080p 原生</span>
-        </div>
-        <div class="pass-strip-grid" id="st-pass-breakdown">
-          <span>VM光栅: <b>-</b></span><span>阴影+AO: <b>-</b></span><span>大气+雾: <b>-</b></span>
-          <span>漫射GI: <b>-</b></span><span>Hi-Z SSR: <b>-</b></span><span>Bloom+DoF: <b>-</b></span>
-        </div>
-      </div>
+      <div id="st-thermal-warn" class="note thermal-steady-bar" data-thermal-state="eco">60Hz 护温模式 · GPU 节能运行中</div>
 
       <!-- 1. 阴影区 -->
       <div class="sec">
@@ -249,18 +260,7 @@
           <button id="btn-point-dual-shadow" class="active">双聚光点光影: 开</button>
           <button id="btn-clear-lights">清空光源</button>
         </div>
-        <div class="ctrl-row" style="margin-top:5px;">
-          <label for="rng-light-falloff">Lisyarus Falloff <b id="lbl-light-falloff">6.0</b></label>
-          <input id="rng-light-falloff" type="range" min="0" max="24" step="0.5" value="6.0" />
-        </div>
-        <div class="ctrl-row">
-          <label for="rng-spot-outer">Spot Outer° <b id="lbl-spot-outer">58°</b></label>
-          <input id="rng-spot-outer" type="range" min="15" max="150" step="1" value="58" />
-        </div>
-        <div class="ctrl-row">
-          <label for="rng-spot-inner">Spot Inner° <b id="lbl-spot-inner">34°</b></label>
-          <input id="rng-spot-inner" type="range" min="5" max="145" step="1" value="34" />
-        </div>
+        <div class="sec-hint">点选视口光源 Gizmo（含 MainSun 平行光）后，在右侧 Inspector 调节衰减 / 锥角 / 强度 / 色温。</div>
       </div>
 
       <!-- 3. GI 全局光区 -->
@@ -464,7 +464,8 @@
     import { createFtGizmoToolbarWidget } from '../editor/FtGizmoToolbarWidget.js';
     import { createFtConfigEditorPanel } from '../editor/FtConfigEditorPanel.js';
     import { createFtPassProfilerOverlay } from '../editor/FtPassProfilerOverlay.js';
-    import { createFtEditorMenuRegistry } from '../editor/FtEditorMenuRegistry.js';
+    import * as ftMenuRegistryMod from '../editor/FtEditorMenuRegistry.js';
+    const { createFtEditorMenuRegistry } = ftMenuRegistryMod;
     import { createFtEditorTopMenuBar } from '../editor/FtEditorTopMenuBar.js';
     import { createFtFrameDebuggerPanel } from '../editor/FtFrameDebuggerPanel.js';
     import { createFtSceneOrientationGizmo } from '../editor/FtSceneOrientationGizmo.js';
@@ -479,12 +480,18 @@
     import { createFtInspectorPanel } from '../editor/FtInspectorPanel.js';
     import { POST_PROCESS_EFFECT_SPECS, ORDERED_POST_EFFECT_IDS } from '../editor/FtPostProcessInspectorView.js';
     import { createFtSceneOutlinerPanel } from '../editor/FtSceneOutlinerPanel.js';
-    import { injectFtEditorTheme, createFtThemeSelector, createFtLoadingFlowOverlay, createFtContextMenu, buildStandardEntityMenuItems, createFtEditorPublishAndDebugLauncher, mountFtEditorPhase2Kit } from '../editor/index.js';
+    import * as ftEditorMod from '../editor/index.js';
+    const { injectFtEditorTheme, createFtThemeSelector, createFtLoadingFlowOverlay, createFtContextMenu, buildStandardEntityMenuItems, createFtEditorPublishAndDebugLauncher, mountFtEditorPhase2Kit } = ftEditorMod;
     import { createFtLoadingFlowChannel, FT_LOADING_MODES, FT_LOADING_STAGES } from '../foundation/loading/index.js';
     import { createFtAsyncAssetLoader, FT_ASYNC_PRIORITIES } from '../async-loader/index.js';
     import { createFtShowcaseHelpModal } from './common/FtShowcaseHelpModal.js';
     import { createFtLiveShaderRegistry } from '../foundation/ft-shader-compiler/index.js';
+    import { createV0920BootTracker, prewarmV0920AsyncPipelines, getSceneRequiredAssetIndices, buildSculptedStatuePbrLayerAsync } from './v0920-helper/V0920NonBlockingBoot.js';
+    import { populateV0920CanonicalMenu, bindTopBarOverlapGuard } from './v0920-helper/V0920TopBarAndMenus.js';
+    import { createV0920StatisticsPanel, syncSteadyThermalStatusBar } from './v0920-helper/V0920StatisticsPanel.js';
+    import { getSceneDefaultSunGizmoPosition, buildV0920GizmoLightList, dispatchV0920GizmoLightPick } from './v0920-helper/V0920LightGizmoBridge.js';
 
+    const bootTracker = createV0920BootTracker({ windowObj: window });
     injectFtEditorTheme(document);
     const v0920ThemeSelector = createFtThemeSelector({ doc: document, win: window, container: document.getElementById('ft-top-quickbar'), compact: true });
     const loadingChannel = createFtLoadingFlowChannel({ flowId: 'v0920_boot', mode: FT_LOADING_MODES.COLD_BOOT, initialMessage: 'Stage 0 · 正在初始化 FT-VM 骨架与 WebGPU 能力探测…' });
@@ -531,84 +538,6 @@
       { name: 'Jackie原厂图集', albedo: [0.86, 0.86, 0.86], roughness: 0.72, metallic: 0.00, ao: 0.95, emissive: [0, 0, 0], emissiveStr: 0, pattern: 0, detailScale: 1.00, dust: 0.00 }, // 10
     ];
 
-    // 无缝周期噪声辅助：为 Layer 0（卡拉拉白大理石）与 Layer 3（铸造古青铜）生成真 PBR 4 通道贴图，替换原白漆锈点铁皮与灰墙泥批荡！
-    function buildSculptedStatuePbrLayer(kind, size) {
-      const nPx = size * size;
-      const albedoRgba = new Uint8Array(nPx * 4), ormRgba = new Uint8Array(nPx * 4), normalRgba = new Uint8Array(nPx * 4);
-      const height = new Float32Array(nPx);
-      const pHash = (ix, iy, p, seed) => {
-        const x = ((ix % p) + p) % p, y = ((iy % p) + p) % p;
-        let h = (x * 374761393 + y * 668265263 + seed * 1442695041) | 0;
-        h = Math.imul(h ^ (h >>> 13), 1274126177);
-        return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
-      };
-      const pNoise = (u, v, freq, seed) => {
-        const x = u * freq, y = v * freq, ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
-        const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
-        const a = pHash(ix, iy, freq, seed), b = pHash(ix + 1, iy, freq, seed), c = pHash(ix, iy + 1, freq, seed), d = pHash(ix + 1, iy + 1, freq, seed);
-        return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
-      };
-      const fbm = (u, v, f, s) => pNoise(u, v, f, s) * 0.52 + pNoise(u, v, f * 2, s + 11) * 0.28 + pNoise(u, v, f * 4, s + 23) * 0.14 + pNoise(u, v, f * 8, s + 37) * 0.06;
-      const cl01 = (v) => (v < 0 ? 0 : (v > 1 ? 1 : v));
-      for (let y = 0; y < size; y += 1) {
-        const v = y / size;
-        for (let x = 0; x < size; x += 1) {
-          const u = x / size, idx = y * size + x, o = idx * 4;
-          const n1 = fbm(u, v, 4, kind === 'marble' ? 17 : 71);
-          const n2 = fbm(u, v, 16, kind === 'marble' ? 43 : 109);
-          const micro = pNoise(u, v, 64, kind === 'marble' ? 89 : 149);
-          let r, g, b, ao, rough, metal, h;
-          if (kind === 'marble') {
-            // 雕塑级卡拉拉大理石：象牙白结晶底色 + 自然柔和青灰石脉 + 半抛光光泽变化
-            const warp = fbm(u + n1 * 0.22, v - n1 * 0.18, 4, 29);
-            const veinRaw = Math.abs(Math.sin((u * 2.0 + v * 1.0 + warp * 2.4) * Math.PI * 2));
-            const vein = Math.pow(1.0 - cl01(veinRaw), 5.5);
-            const fineVein = Math.pow(1.0 - cl01(Math.abs(Math.sin((u * 4.0 - v * 3.0 + n2 * 1.8) * Math.PI * 2))), 8.0) * 0.45;
-            const vMix = cl01(vein * 0.72 + fineVein);
-            const warm = 0.91 + (n1 - 0.5) * 0.08 + (micro - 0.5) * 0.03;
-            r = cl01(warm * (1 - vMix * 0.34) + vMix * 0.46 * 0.34);
-            g = cl01(warm * 0.98 * (1 - vMix * 0.32) + vMix * 0.49 * 0.32);
-            b = cl01(warm * 0.94 * (1 - vMix * 0.26) + vMix * 0.54 * 0.26);
-            ao = cl01(0.96 - vMix * 0.16 - (1 - n2) * 0.08);
-            rough = cl01(0.22 + vMix * 0.26 + n2 * 0.14 + micro * 0.06);
-            metal = 0.0;
-            h = 0.65 - vMix * 0.18 + n2 * 0.14 + micro * 0.08;
-          } else {
-            // 铸造古青铜雕塑：深暖古铜金属基 + 细锤纹与缝隙铜绿包浆（高金属度 0.92 与低金属包浆自然对比）
-            const patina = cl01((n1 - 0.58) * 3.0 + (n2 - 0.60) * 0.8);
-            const hammer = n2 * 0.65 + micro * 0.35;
-            const brR = 0.68 + hammer * 0.20, brG = 0.48 + hammer * 0.16, brB = 0.24 + hammer * 0.08;
-            const ptR = 0.24 + n2 * 0.10, ptG = 0.46 + n2 * 0.14, ptB = 0.38 + n2 * 0.10;
-            r = cl01(brR * (1 - patina) + ptR * patina);
-            g = cl01(brG * (1 - patina) + ptG * patina);
-            b = cl01(brB * (1 - patina) + ptB * patina);
-            ao = cl01(0.94 - patina * 0.26 - (1 - hammer) * 0.14);
-            rough = cl01(0.20 + hammer * 0.16 + patina * 0.52);
-            metal = cl01(0.94 * (1 - patina * 0.78));
-            h = 0.62 + hammer * 0.28 - patina * 0.22;
-          }
-          albedoRgba[o] = Math.round(r * 255); albedoRgba[o + 1] = Math.round(g * 255); albedoRgba[o + 2] = Math.round(b * 255); albedoRgba[o + 3] = 255;
-          ormRgba[o] = Math.round(ao * 255); ormRgba[o + 1] = Math.round(rough * 255); ormRgba[o + 2] = Math.round(metal * 255); ormRgba[o + 3] = 0;
-          height[idx] = h;
-        }
-      }
-      const mask = size - 1, str = kind === 'marble' ? 1.8 : 3.2;
-      for (let y = 0; y < size; y += 1) {
-        const ym = (y - 1) & mask, yp = (y + 1) & mask;
-        for (let x = 0; x < size; x += 1) {
-          const xm = (x - 1) & mask, xp = (x + 1) & mask, o = (y * size + x) * 4;
-          const dx = (height[y * size + xp] - height[y * size + xm]) * str;
-          const dy = (height[yp * size + x] - height[ym * size + x]) * str;
-          const inv = 1 / Math.hypot(-dx, -dy, 1.0);
-          normalRgba[o] = Math.round((-dx * inv * 0.5 + 0.5) * 255);
-          normalRgba[o + 1] = Math.round((-dy * inv * 0.5 + 0.5) * 255);
-          normalRgba[o + 2] = Math.round((inv * 0.5 + 0.5) * 255);
-          normalRgba[o + 3] = 255;
-        }
-      }
-      return { albedoRgba, ormRgba, normalRgba };
-    }
-
     async function loadRealPolyHavenPbrTextures(size = 512) {
       try {
         const base = '/tmp/external-nanite-benchmarks/pbr-textures/';
@@ -625,6 +554,7 @@
           });
           let bmp = dec?.imageBitmap || null;
           if (!bmp && dec?.buffer) bmp = await createImageBitmap(new Blob([dec.buffer]));
+          await bootTracker.yieldNextFrame('pbr_decode_map');
           ctx2d.clearRect(0, 0, size, size);
           if (bmp) { ctx2d.drawImage(bmp, 0, 0, size, size); bmp.close?.(); }
           const data = new Uint8Array(ctx2d.getImageData(0, 0, size, size).data);
@@ -632,15 +562,21 @@
           return data;
         };
         const layers = [];
-        for (const m of manifest) {
-          if (m.layer === 0) { layers.push(buildSculptedStatuePbrLayer('marble', size)); continue; }
-          if (m.layer === 3) { layers.push(buildSculptedStatuePbrLayer('bronze', size)); continue; }
-          const [albedoRgba, ormRgba, normalRgba] = await Promise.all([
-            decodeToRgba(base + m.diff, false),
-            decodeToRgba(base + m.arm, true),
-            decodeToRgba(base + m.nor, false),
-          ]);
+        for (let mIdx = 0; mIdx < manifest.length; mIdx += 1) {
+          const m = manifest[mIdx];
+          if (m.layer === 0) {
+            layers.push(await buildSculptedStatuePbrLayerAsync('marble', size, { tracker: bootTracker, rowsPerSlice: 48 }));
+            continue;
+          }
+          if (m.layer === 3) {
+            layers.push(await buildSculptedStatuePbrLayerAsync('bronze', size, { tracker: bootTracker, rowsPerSlice: 48 }));
+            continue;
+          }
+          const albedoRgba = await decodeToRgba(base + m.diff, false);
+          const ormRgba = await decodeToRgba(base + m.arm, true);
+          const normalRgba = await decodeToRgba(base + m.nor, false);
           layers.push({ albedoRgba, ormRgba, normalRgba });
+          await bootTracker.yieldNextFrame(`pbr_layer_${m.layer}`);
         }
         // Layer 8: Poly Haven gothic_statue | Layer 9: coast_rocks_01 | Layer 10: Mixamo Jackie 原厂 1:1 UV 图集
         const extraAtlases = [
@@ -648,13 +584,13 @@
           { diff: 'layer6_coast_rocks_01_diff.jpg', arm: 'layer6_coast_rocks_01_arm.jpg', nor: 'layer6_coast_rocks_01_nor.jpg' },
           { diff: 'layer10_mixamo_jackie_diff.png', arm: 'layer10_mixamo_jackie_orm.png', nor: 'layer10_mixamo_jackie_nor.png' },
         ];
-        for (const ex of extraAtlases) {
-          const [albedoRgba, ormRgba, normalRgba] = await Promise.all([
-            decodeToRgba(base + ex.diff, false),
-            decodeToRgba(base + ex.arm, true),
-            decodeToRgba(base + ex.nor, false),
-          ]);
+        for (let eIdx = 0; eIdx < extraAtlases.length; eIdx += 1) {
+          const ex = extraAtlases[eIdx];
+          const albedoRgba = await decodeToRgba(base + ex.diff, false);
+          const ormRgba = await decodeToRgba(base + ex.arm, true);
+          const normalRgba = await decodeToRgba(base + ex.nor, false);
           layers.push({ albedoRgba, ormRgba, normalRgba });
+          await bootTracker.yieldNextFrame(`pbr_extra_${eIdx}`);
         }
         return { size, layers };
       } catch (err) {
@@ -862,32 +798,69 @@
     ];
     vmAsyncLoader.updateCameraState({ eye: [-4, 16, -46], forward: [0, -0.15, -0.98], velocity: [0, 0, 0], fovDeg: 56 });
     const ftvmCache = new Array(ASSET_CATALOG.length);
+    const ftvmInflight = new Map();
     let realPbrTextures = null;
     let jackieAnimClip = null;
+    const initialBootSceneKey = params.get('scene') || 'ue5_canyon_original';
+
+    async function ensureFtvmAssetLoaded(idx, priority = FT_ASYNC_PRIORITIES.HIGH) {
+      if (ftvmCache[idx]) return ftvmCache[idx];
+      if (ftvmInflight.has(idx)) return ftvmInflight.get(idx);
+      const item = ASSET_CATALOG[idx];
+      if (!item) return null;
+      const anchor = VM_SCAN_ANCHORS[idx] || [0, 8, -80];
+      const p = vmAsyncLoader.enqueue({
+        id: `vm_scan_${item.id}`, label: item.name, url: item.url,
+        decodeType: 'ftvm_cluster', priority,
+        boundsCenter: anchor, boundsRadius: 12, isVmCluster: true, lodLevel: 0, tag: 'vm_scan_ftvm',
+      }).then((dec) => {
+        ftvmCache[idx] = new Uint8Array(dec.buffer);
+        ftvmInflight.delete(idx);
+        return ftvmCache[idx];
+      }).catch((err) => {
+        ftvmInflight.delete(idx);
+        throw err;
+      });
+      ftvmInflight.set(idx, p);
+      return p;
+    }
+
+    async function ensureSceneAssetsLoaded(sceneKey) {
+      const reqIds = getSceneRequiredAssetIndices(sceneKey);
+      const missing = reqIds.filter((idx) => !ftvmCache[idx]);
+      if (missing.length > 0) {
+        await Promise.all(missing.map((idx, pos) => ensureFtvmAssetLoaded(idx, pos < 4 ? FT_ASYNC_PRIORITIES.HIGH : FT_ASYNC_PRIORITIES.NORMAL)));
+        await bootTracker.yieldNextFrame(`scene_assets_${sceneKey}`);
+      }
+    }
+
+    function scheduleBackgroundFtvmPrefetch() {
+      for (let idx = 0; idx < ASSET_CATALOG.length; idx += 1) {
+        if (!ftvmCache[idx] && !ftvmInflight.has(idx)) {
+          ensureFtvmAssetLoaded(idx, FT_ASYNC_PRIORITIES.PREFETCH).catch((err) => {
+            console.debug?.('[v0920] bg prefetch skipped:', ASSET_CATALOG[idx]?.id, err?.message || err);
+          });
+        }
+      }
+    }
+
+    await bootTracker.yieldNextFrame('boot_overlay_first_paint');
     try {
       await Promise.all([
-        ...ASSET_CATALOG.map(async (item, idx) => {
-          const anchor = VM_SCAN_ANCHORS[idx] || [0, 8, -80];
-          const dec = await vmAsyncLoader.enqueue({
-            id: `vm_scan_${item.id}`, label: item.name, url: item.url,
-            decodeType: 'ftvm_cluster', priority: idx < 4 ? FT_ASYNC_PRIORITIES.HIGH : FT_ASYNC_PRIORITIES.NORMAL,
-            boundsCenter: anchor, boundsRadius: 12, isVmCluster: true, lodLevel: 0, tag: 'vm_scan_ftvm',
-          });
-          ftvmCache[idx] = new Uint8Array(dec.buffer);
-        }),
+        ensureSceneAssetsLoaded(initialBootSceneKey),
         vmAsyncLoader.enqueue({
           id: 'vm_jackie_anim', label: 'Jackie 骨骼动画', url: '/tmp/external-nanite-benchmarks/ftvm/mixamo_jackie.ftan',
           decodeType: 'arraybuffer', priority: FT_ASYNC_PRIORITIES.PREFETCH, tag: 'vm_anim_clip',
         }).then((dec) => { jackieAnimClip = dec?.buffer ? parseFtvmAnimClipBuffer(new Uint8Array(dec.buffer)) : null; })
-          .catch(() => { jackieAnimClip = null; }),
-        loadRealPolyHavenPbrTextures(1024).then((tex) => { realPbrTextures = tex; }),
+          .catch((err) => { console.debug?.('[v0920] anim clip optional:', err?.message || err); jackieAnimClip = null; }),
+        loadRealPolyHavenPbrTextures(512).then((tex) => { realPbrTextures = tex; }),
       ]);
     } catch (loadErr) {
       loadingChannel.fail({ code: 'ERR_ASSET_404', message: loadErr?.message || '外部扫描资产加载失败', target: '/tmp/external-nanite-benchmarks/ftvm/', fallbackReady: true, actions: ['retry', 'no-commercial', 'webgl2'] });
       throw loadErr;
     }
-    loadingChannel.setStage(FT_LOADING_STAGES.STREAMING_VISIBLE, { message: '扫描资产到位 · 正在构建 WebGPU VM 渲染管线', progress: 0.85 });
-    loadingEl.style.display = 'none';
+    loadingChannel.setStage(FT_LOADING_STAGES.STREAMING_VISIBLE, { message: '扫描资产到位 · 正在异步预热 WebGPU 管线', progress: 0.72 });
+    await bootTracker.yieldNextFrame('assets_ready_pre_renderer');
 
     const perspCamera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.1, 12000);
     const orthoCamera = new THREE.OrthographicCamera(-20, 20, 12, -12, -800, 2400);
@@ -952,12 +925,23 @@
     let boxDecalsOn = false, softParticlesOn = false, hizSsrOn = false, simpleBloomOn = false, simpleDofOn = false, simpleDofDebugOn = false;
     let curSunElevDeg = 21.1, curSunAzDeg = 35.4;
     let lastAtmoSunColor = [1.0, 0.88, 0.70];
+    let skinAnimOn = params.get('skin') !== '0';
+    let lightsOn = params.get('lights') === '1';
+    let showLightGizmos = true;
+    let activeLights = [];
+    let waterOn = params.get('water') === '1';
+    let autoOrbit = params.get('orbit') !== '0';
+    let curErrPx = Number(params.get('tau') || 1.0);
+    let activeUniqueTris = 0;
+    let activeSkinnedMeshIdx = -1;
+    let activeExplicitInsts = [];
+    let skinAnimTime = 0, lastSkinFrameTick = -1;
     const mainLightState = {
       id: 'main_directional_light',
       label: 'DirectionalLight (Main Sun)',
       exists: true,
       enabled: true,
-      position: [0, 26, -70],
+      position: getSceneDefaultSunGizmoPosition(curSceneKey),
       elevationDeg: 21.1,
       azimuthDeg: 35.4,
       direction: [0.76, 0.36, 0.54],
@@ -1265,12 +1249,16 @@
       showFloatingToggle: false,
     });
     let outlinerPanel = null;
+    let statisticsPanel = null;
     const syncTopQuickBar = () => {
       $('btn-top-outliner')?.classList.toggle('active', Boolean(outlinerPanel?.isOpen));
       $('btn-top-inspector')?.classList.toggle('active', Boolean(inspectorPanel?.isOpen));
+      $('btn-top-stats')?.classList.toggle('active', Boolean(statisticsPanel?.isOpen));
       $('btn-top-jsoncfg')?.classList.toggle('active', Boolean(configEditorPanel?.isOpen?.()));
     };
     const syncRightColumnDock = () => {
+      const rightBusy = Boolean(outlinerPanel?.isOpen || inspectorPanel?.isOpen || passProfilerOverlay?.isOpen);
+      statisticsPanel?.dockForRightSidebar?.(rightBusy);
       const inspEl = inspectorPanel?.rootElement;
       if (!inspEl) return;
       const st = panelWindowManager.getPanelState('ft_inspector');
@@ -1280,6 +1268,14 @@
       inspEl.style.top = `${topPx}px`;
       if (!st?.userResized && !st?.collapsed) inspEl.style.maxHeight = `calc(100vh - ${topPx + 14}px)`;
     };
+    statisticsPanel = createV0920StatisticsPanel({
+      doc: document,
+      parent: document.body,
+      windowManager: panelWindowManager,
+      initiallyOpen: false,
+      externalFactory: ftEditorMod.createFtQuickStatisticsPanel || null,
+      onOpenChange: () => syncTopQuickBar(),
+    });
     const getPostEffectEnabledState = (effectId) => {
       if (effectId === 'simple_bloom') return simpleBloomOn;
       if (effectId === 'simple_dof') return simpleDofOn;
@@ -1572,6 +1568,7 @@
 
     $('btn-top-outliner').addEventListener('click', () => { outlinerPanel.toggle(); syncTopQuickBar(); });
     $('btn-top-inspector').addEventListener('click', () => { inspectorPanel.toggle(); syncTopQuickBar(); });
+    $('btn-top-stats').addEventListener('click', () => { statisticsPanel.toggle(); syncTopQuickBar(); });
     $('btn-top-jsoncfg').addEventListener('click', () => { configEditorPanel.setOpen(!configEditorPanel.isOpen()); syncTopQuickBar(); });
     for (const gearBtn of document.querySelectorAll('[data-inspect-post]')) {
       gearBtn.addEventListener('click', (ev) => {
@@ -1844,156 +1841,97 @@
     });
 
     const editorMenuRegistry = createFtEditorMenuRegistry();
-    editorMenuRegistry.registerItem('file', {
-      id: 'save_engine_configs', label: '保存引擎 JSON 配置（6份）', shortcut: '',
-      onAction: () => { configEditorPanel.saveAllDomains(); },
-    });
-    editorMenuRegistry.registerItem('file', {
-      id: 'save_pipeline_recipe', label: '保存 SFC 渲染管线配方', shortcut: '',
-      onAction: () => { passProfilerOverlay.savePipelineRecipe(); },
-    });
-    editorMenuRegistry.registerItem('scene', {
-      id: 'toggle_edit_play', label: '切换编辑 / 运行态 (Edit ↔ Play)',
-      getChecked: () => viewportSession.editPlayMode === EDIT_PLAY_MODES.PLAY,
-      onAction: () => { viewportSession.toggleEditPlayMode({ restoreSnapshotOnEdit: true }); },
-    });
-    editorMenuRegistry.registerItem('scene', {
-      id: 'select_main_camera', label: '选中 MainCamera（打开右下角预览）',
-      getChecked: () => gizmoOverlay?.getSelection?.()?.kind === 'camera',
-      onAction: () => { if (typeof selectGameCamera === 'function') selectGameCamera('main_game_camera'); },
-    });
-    editorMenuRegistry.registerItem('scene', {
-      id: 'focus_selected', label: '聚焦选中物体', shortcut: 'F', separatorBefore: true,
-      onAction: () => { if (typeof focusSelectedTarget === 'function') focusSelectedTarget(0.28); },
-    });
-    editorMenuRegistry.registerItem('scene', {
-      id: 'cam_preset_eye', label: '眼平漫游视角', separatorBefore: true,
-      onAction: () => { if (typeof setCamPreset === 'function') setCamPreset('eye'); },
-    });
-    editorMenuRegistry.registerItem('scene', {
-      id: 'cam_preset_close', label: '微距细节视角',
-      onAction: () => { if (typeof setCamPreset === 'function') setCamPreset('close'); },
-    });
-    editorMenuRegistry.registerItem('scene', {
-      id: 'cam_preset_high', label: '450m 高空俯瞰',
-      onAction: () => { if (typeof setCamPreset === 'function') setCamPreset('high'); },
-    });
-    editorMenuRegistry.registerItem('rendering', {
-      id: 'toggle_frame_debugger', label: '帧调试器 Frame Debugger', shortcut: 'F10',
-      getChecked: () => frameDebuggerPanel.isOpen,
-      onAction: () => { frameDebuggerPanel.toggle(); },
-    });
-    editorMenuRegistry.registerItem('rendering', {
-      id: 'toggle_sfc_profiler', label: 'SFC 全帧管线剖面', shortcut: 'F9',
-      getChecked: () => passProfilerOverlay.isOpen,
-      onAction: () => { passProfilerOverlay.toggle(); },
-    });
-    editorMenuRegistry.registerItem('rendering', {
-      id: 'toggle_shader_hotreload', label: 'Shader 即时热编译调试', shortcut: 'F7',
-      getChecked: () => shaderHotReloadPanel.isOpen,
-      onAction: () => { shaderHotReloadPanel.toggle(); },
-    });
-    editorMenuRegistry.registerItem('rendering', {
-      id: 'view_mode_lit', label: 'Lit 写实材质', separatorBefore: true,
-      getChecked: () => curMode === 'lit',
-      onAction: () => { frameDebuggerPanel.setChannelMode('lit'); },
-    });
-    editorMenuRegistry.registerItem('rendering', {
-      id: 'view_mode_shadow', label: '屏幕阴影图',
-      getChecked: () => curMode === 'ss_shadow',
-      onAction: () => { frameDebuggerPanel.setChannelMode('ss_shadow'); },
-    });
-    editorMenuRegistry.registerItem('tools', {
-      id: 'toggle_config_editor', label: 'JSON 配置编辑器', shortcut: 'F8',
-      getChecked: () => configEditorPanel.isOpen(),
-      onAction: () => { configEditorPanel.setOpen(!configEditorPanel.isOpen()); },
-    });
-    editorMenuRegistry.registerItem('tools', {
-      id: 'toggle_scene_hud', label: '展开 / 收起左侧场景面板',
-      getChecked: () => !panelWindowManager.getPanelState('ft_scene_hud')?.collapsed,
-      onAction: () => { panelWindowManager.togglePanelCollapsed('ft_scene_hud'); },
-    });
     let sceneEditorController = null;
-    editorMenuRegistry.registerItem('view', {
-      id: 'view_toggle_outliner', label: '场景大纲树 (Hierarchy)', shortcut: 'O', order: 5,
-      getChecked: () => Boolean(outlinerPanel?.isOpen),
-      onAction: () => { outlinerPanel.toggle(); syncTopQuickBar(); },
-    });
-    editorMenuRegistry.registerItem('view', {
-      id: 'view_toggle_inspector', label: '属性检视器 (Inspector)', shortcut: 'I', order: 10,
-      getChecked: () => inspectorPanel.isOpen,
-      onAction: () => { inspectorPanel.toggle(); syncTopQuickBar(); },
-    });
-    editorMenuRegistry.registerItem('view', {
-      id: 'view_toggle_scene_hud', label: '场景控制面板 (Scene HUD)', order: 15,
-      getChecked: () => {
-        const st = panelWindowManager.getPanelState('ft_scene_hud');
-        return Boolean(st && !st.hidden && !st.collapsed);
+    let publishLauncher = null;
+    let v0920Phase2Kit = null;
+    const setV0920Theme = (themeId) => {
+      const sel = document.querySelector('[data-ft-theme-select="1"]');
+      if (sel) { sel.value = themeId; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+    };
+    const canonicalMenuHandlers = {
+      newScene: () => { curSceneKey = 'ue5_canyon_original'; $('sel-scene').value = curSceneKey; rebuildRenderer(); },
+      saveJson: () => { configEditorPanel.saveAllDomains(); },
+      loadJson: () => { configEditorPanel.setOpen(true); syncTopQuickBar(); },
+      savePipelineRecipe: () => { passProfilerOverlay.savePipelineRecipe(); },
+      openPublish: () => { publishLauncher?.openPublishModal?.(); },
+      undo: () => { sceneEditorController?.undo?.(); },
+      redo: () => { sceneEditorController?.redo?.(); },
+      selectAll: () => { selectInstanceById(0, null, true); },
+      resetTransform: () => {
+        const sel = gizmoOverlay?.getSelection?.();
+        if (sel?.kind === 'directional_light') applyMainDirectionalLight({ elevationDeg: 21.1, azimuthDeg: 35.4 });
+        else if (sel?.kind === 'camera') { const p = getDefaultGameCameraPose(curSceneKey); cameraStack.updateCamera(sel.id, p); previewDirty = true; }
       },
-      onAction: () => {
-        panelWindowManager.togglePanelCollapsed('ft_scene_hud');
+      createObject: () => { spawnDynamicHeroAtFront(); },
+      createDirectionalLight: () => { createMainDirectionalLight(); },
+      createPointLight: () => { addRandomDynamicLight('point'); },
+      createSpotLight: () => { addRandomDynamicLight('spot'); },
+      toggleOutliner: () => { outlinerPanel.toggle(); syncRightColumnDock(); syncTopQuickBar(); },
+      isOutlinerOpen: () => Boolean(outlinerPanel?.isOpen),
+      toggleInspector: () => { inspectorPanel.toggle(); syncRightColumnDock(); syncTopQuickBar(); },
+      isInspectorOpen: () => Boolean(inspectorPanel?.isOpen),
+      toggleEditPlay: () => { viewportSession.toggleEditPlayMode({ restoreSnapshotOnEdit: true }); },
+      isPlayMode: () => viewportSession.editPlayMode === EDIT_PLAY_MODES.PLAY,
+      selectMainCamera: () => { if (typeof selectGameCamera === 'function') selectGameCamera('main_game_camera'); },
+      isMainCameraSelected: () => gizmoOverlay?.getSelection?.()?.kind === 'camera',
+      focusSelected: () => { if (typeof focusSelectedTarget === 'function') focusSelectedTarget(0.28); },
+      toggleSfcProfiler: () => { passProfilerOverlay.toggle(); syncRightColumnDock(); },
+      isSfcProfilerOpen: () => Boolean(passProfilerOverlay?.isOpen),
+      toggleStatistics: () => { statisticsPanel.toggle(); syncTopQuickBar(); },
+      isStatisticsOpen: () => Boolean(statisticsPanel?.isOpen),
+      toggleLightGizmo: () => { showLightGizmos = !showLightGizmos; syncLightsHudCount(); },
+      isLightGizmoOn: () => Boolean(showLightGizmos),
+      toggleThermal60Hz: () => { setThermalPacing(curThermalPacing === FT_THERMAL_PACING_MODES.VSYNC_60 ? FT_THERMAL_PACING_MODES.UNCAPPED : FT_THERMAL_PACING_MODES.VSYNC_60); },
+      isThermal60Hz: () => curThermalPacing === FT_THERMAL_PACING_MODES.VSYNC_60,
+      toggleFrameDebugger: () => { frameDebuggerPanel.toggle(); },
+      isFrameDebuggerOpen: () => Boolean(frameDebuggerPanel?.isOpen),
+      toggleShaderHotReload: () => { shaderHotReloadPanel.toggle(); },
+      isShaderHotReloadOpen: () => Boolean(shaderHotReloadPanel?.isOpen),
+      isLitMode: () => curMode === 'lit',
+      setLitMode: () => { frameDebuggerPanel.setChannelMode('lit'); },
+      isShadowMode: () => curMode === 'ss_shadow',
+      setShadowMode: () => { frameDebuggerPanel.setChannelMode('ss_shadow'); },
+      toggleConfigEditor: () => { configEditorPanel.setOpen(!configEditorPanel.isOpen()); syncTopQuickBar(); },
+      isConfigEditorOpen: () => Boolean(configEditorPanel?.isOpen?.()),
+      openCommandPalette: () => { v0920Phase2Kit?.palette?.toggle?.(); },
+      toggleContentDrawer: () => { v0920Phase2Kit?.drawer?.toggle?.(); },
+      openRemoteDebugger: () => { publishLauncher?.openRemoteDebuggerModal?.(); },
+      toggleSceneHud: () => { panelWindowManager.togglePanelCollapsed('ft_scene_hud'); },
+      isSceneHudExpanded: () => { const st = panelWindowManager.getPanelState('ft_scene_hud'); return Boolean(st && !st.hidden && !st.collapsed); },
+      applyLayoutStandard: () => { v0920Phase2Kit?.layoutManager?.applyPreset?.('standard', { persist: true }); },
+      applyLayoutWide: () => { v0920Phase2Kit?.layoutManager?.applyPreset?.('wide_viewport', { persist: true }); },
+      applyLayoutProfiler: () => { v0920Phase2Kit?.layoutManager?.applyPreset?.('profiler_debug', { persist: true }); },
+      toggleUndoHistory: () => { sceneEditorController?.historyPanel?.toggle?.(); },
+      isUndoHistoryOpen: () => Boolean(sceneEditorController?.historyPanel?.isOpen),
+      toggleCameraPreview: () => { if (cameraPreviewPanel?.isVisible?.()) clearSelection(true); else selectGameCamera('main_game_camera'); },
+      isCameraPreviewVisible: () => Boolean(cameraPreviewPanel?.isVisible?.()),
+      setThemeSong: () => setV0920Theme('song_dunhuang'),
+      setThemeSlate: () => setV0920Theme('studio_slate'),
+      setThemeCeladon: () => setV0920Theme('celadon_mist'),
+      openShortcutHelp: () => { v0920Phase2Kit?.shortcutModal?.open?.(); },
+      areFloatingWindowsVisible: () => !panelWindowManager.allPanelsHidden,
+      toggleAllFloatingWindows: () => { floatingWindowsToggle.toggleAllWindows(); },
+      resetPanelLayouts: () => { panelWindowManager.resetLayout(); },
+      canOpenSceneView: !viewportSession.isSceneViewWindow(),
+      openSceneViewWindow: () => { viewportSession.openSceneViewWindow(); },
+      closeAllOverlays: () => {
+        outlinerPanel?.close?.(); inspectorPanel.close(); frameDebuggerPanel.close();
+        passProfilerOverlay.close(); shaderHotReloadPanel.close(); configEditorPanel.setOpen(false);
+        sceneEditorController?.historyPanel?.close?.(); syncRightColumnDock(); syncTopQuickBar();
       },
-    });
-    editorMenuRegistry.registerItem('view', {
-      id: 'view_toggle_frame_debugger', label: '帧调试器 (Frame Debugger)', shortcut: 'F10', order: 20,
-      getChecked: () => frameDebuggerPanel.isOpen,
-      onAction: () => { frameDebuggerPanel.toggle(); },
-    });
-    editorMenuRegistry.registerItem('view', {
-      id: 'view_toggle_sfc_profiler', label: 'SFC 性能剖面 (Profiler)', shortcut: 'F9', order: 25,
-      getChecked: () => passProfilerOverlay.isOpen,
-      onAction: () => { passProfilerOverlay.toggle(); },
-    });
-    editorMenuRegistry.registerItem('view', {
-      id: 'view_toggle_config_editor', label: 'JSON 配置编辑器 (Config)', shortcut: 'F8', order: 30,
-      getChecked: () => configEditorPanel.isOpen(),
-      onAction: () => { configEditorPanel.setOpen(!configEditorPanel.isOpen()); },
-    });
-    editorMenuRegistry.registerItem('view', {
-      id: 'view_toggle_shader_hotreload', label: 'Shader 即时热编译 (Hot-Reload)', shortcut: 'F7', order: 35,
-      getChecked: () => shaderHotReloadPanel.isOpen,
-      onAction: () => { shaderHotReloadPanel.toggle(); },
-    });
-    editorMenuRegistry.registerItem('view', {
-      id: 'view_toggle_undo_history', label: '操作历史记录 (Undo History)', shortcut: 'Ctrl+H', order: 40,
-      getChecked: () => Boolean(sceneEditorController?.historyPanel?.isOpen),
-      onAction: () => { sceneEditorController?.historyPanel?.toggle?.(); },
-    });
-    editorMenuRegistry.registerItem('view', {
-      id: 'view_toggle_camera_preview', label: 'MainCamera 实时预览窗口', order: 45,
-      getChecked: () => Boolean(cameraPreviewPanel?.isVisible?.()),
-      onAction: () => {
-        if (cameraPreviewPanel?.isVisible?.()) clearSelection(true);
-        else selectGameCamera('main_game_camera');
+    };
+    populateV0920CanonicalMenu(
+      editorMenuRegistry,
+      {
+        ...canonicalMenuHandlers,
+        toggle_edit_play: canonicalMenuHandlers.toggleEditPlay,
+        toggle_frame_debugger: canonicalMenuHandlers.toggleFrameDebugger,
+        toggle_all_floating_windows: canonicalMenuHandlers.toggleAllFloatingWindows,
+        reset_all_panel_layouts: canonicalMenuHandlers.resetPanelLayouts,
+        open_scene_view_window: canonicalMenuHandlers.openSceneViewWindow,
       },
-    });
-    editorMenuRegistry.registerItem('view', {
-      id: 'toggle_all_floating_windows', label: '显隐全部浮动窗口', shortcut: 'Tab', order: 60, separatorBefore: true,
-      getChecked: () => !panelWindowManager.allPanelsHidden,
-      onAction: () => { floatingWindowsToggle.toggleAllWindows(); },
-    });
-    editorMenuRegistry.registerItem('view', {
-      id: 'reset_all_panel_layouts', label: '还原全部面板默认位置与尺寸', order: 65,
-      onAction: () => { panelWindowManager.resetLayout(); },
-    });
-    editorMenuRegistry.registerItem('view', {
-      id: 'open_scene_view_window', label: '弹出独立 SceneView 窗口（双屏）', order: 70, separatorBefore: true,
-      enabled: !viewportSession.isSceneViewWindow(),
-      onAction: () => { viewportSession.openSceneViewWindow(); },
-    });
-    editorMenuRegistry.registerItem('view', {
-      id: 'close_all_overlays', label: '收起全部调试浮层', order: 75, separatorBefore: true,
-      onAction: () => {
-        outlinerPanel?.close?.();
-        inspectorPanel.close();
-        frameDebuggerPanel.close();
-        passProfilerOverlay.close();
-        shaderHotReloadPanel.close();
-        configEditorPanel.setOpen(false);
-        sceneEditorController?.historyPanel?.close?.();
-        syncTopQuickBar();
-      },
-    });
+      ftMenuRegistryMod.populateCanonicalFtEditorMenu
+    );
     sceneEditorController = createFtSceneEditorController({
       windowObject: window,
       container: document.body,
@@ -2070,7 +2008,7 @@
         onSaveShortcut: () => configEditorPanel.saveAllDomains(),
       },
     });
-    const publishLauncher = createFtEditorPublishAndDebugLauncher({
+    publishLauncher = createFtEditorPublishAndDebugLauncher({
       menuRegistry: editorMenuRegistry,
       container: document.body,
       windowObject: window,
@@ -2078,8 +2016,15 @@
     });
     const topMenuBar = createFtEditorTopMenuBar({
       menuRegistry: editorMenuRegistry,
+      container: document.getElementById('ft-menu-mount') || document.body,
       initiallyExpanded: false,
+      inline: true,
       brandLabel: viewportSession.isSceneViewWindow() ? 'FT · Scene' : 'FT',
+    });
+    const topBarOverlapGuard = bindTopBarOverlapGuard({
+      topBarEl: document.getElementById('ft-v0920-topbar'),
+      topMenuBar,
+      windowObj: window,
     });
 
     function bindUnifiedFullFrameSfc(vmSfc) {
@@ -2292,17 +2237,6 @@
       }
       syncSfcHudButtons();
     });
-    let skinAnimOn = params.get('skin') !== '0';
-    let lightsOn = params.get('lights') === '1';
-    let showLightGizmos = true;
-    let activeLights = [];
-    let waterOn = params.get('water') === '1';
-    let autoOrbit = params.get('orbit') !== '0';
-    let curErrPx = Number(params.get('tau') || 1.0);
-    let activeUniqueTris = 0;
-    let activeSkinnedMeshIdx = -1;
-    let activeExplicitInsts = [];
-    let skinAnimTime = 0, lastSkinFrameTick = -1;
 
     function buildSceneDynamicLights(sceneKey, t = 0) {
       const f1 = 0.88 + 0.12 * Math.sin(t * 7.3);
@@ -2581,9 +2515,7 @@
       $('btn-pace-60')?.classList.toggle('active', curThermalPacing === FT_THERMAL_PACING_MODES.VSYNC_60);
       $('btn-pace-120')?.classList.toggle('active', curThermalPacing === FT_THERMAL_PACING_MODES.PACED_120);
       $('btn-pace-uncap')?.classList.toggle('active', curThermalPacing === FT_THERMAL_PACING_MODES.UNCAPPED);
-      if (curThermalPacing !== FT_THERMAL_PACING_MODES.UNCAPPED && $('st-thermal-warn')) {
-        $('st-thermal-warn').style.display = 'none';
-      }
+      syncSteadyThermalStatusBar($('st-thermal-warn'), { pacingMode: curThermalPacing, highLoad: false });
     }
     function setThermalPacing(mode) {
       const m = Object.values(FT_THERMAL_PACING_MODES).includes(mode) ? mode : FT_THERMAL_PACING_MODES.VSYNC_60;
@@ -2622,7 +2554,11 @@
     syncCanvasSize();
 
     async function rebuildRenderer() {
-      loadingChannel.setStage(FT_LOADING_STAGES.PSO_WARMUP, { mode: FT_LOADING_MODES.SCENE_SWITCH, message: `正在挂载真实扫描场景 [${curSceneKey}] · 目标规模 ${curScaleKey.toUpperCase()} …`, progress: 0.6 });
+      const isInitialBoot = !vmRenderer && bootTracker.getMetrics().completed === false;
+      if (!isInitialBoot) bootTracker.beginSceneSwitch();
+      loadingChannel.setStage(FT_LOADING_STAGES.PSO_WARMUP, { mode: isInitialBoot ? FT_LOADING_MODES.COLD_BOOT : FT_LOADING_MODES.SCENE_SWITCH, message: `正在挂载真实扫描场景 [${curSceneKey}] · 目标规模 ${curScaleKey.toUpperCase()} …`, progress: 0.76 });
+      await bootTracker.yieldNextFrame(`rebuild_start_${curSceneKey}`);
+      await ensureSceneAssetsLoaded(curSceneKey);
       giSwitcher?.dispose(); giSwitcher = null;
       simpleBloomPass?.dispose(); simpleBloomPass = null;
       simpleDofPass?.dispose(); simpleDofPass = null;
@@ -2635,6 +2571,7 @@
       vmRenderer?.dispose();
       vmRenderer = null;
       activeLights = [];
+      await bootTracker.yieldNextFrame('dispose_prev_scene');
 
       const built = buildSceneInstances(curSceneKey);
       activeUniqueTris = built.uniqueTris;
@@ -2671,6 +2608,7 @@
       });
       activeExplicitInsts = remappedInsts;
       const defaultSunDir = getSceneDefaultSunDir(curSceneKey);
+      mainLightState.position = getSceneDefaultSunGizmoPosition(curSceneKey);
       syncSunAnglesFromDir(defaultSunDir);
       const gPose = getDefaultGameCameraPose(curSceneKey);
       cameraStack.updateCamera('main_game_camera', {
@@ -2680,6 +2618,7 @@
         aspect: Math.max(0.2, gpuCanvas.width / Math.max(1, gpuCanvas.height)),
       });
       previewDirty = true;
+      await bootTracker.yieldNextFrame('scene_instances_ready');
 
       const isOriginalCanyon = curSceneKey === 'ue5_canyon_original';
       const isJackieScene = curSceneKey === 'jackie_showcase';
@@ -2728,20 +2667,34 @@
         return;
       }
       vmRenderer = res;
+      bootTracker.resetSliceClock();
+      loadingChannel.setStage(FT_LOADING_STAGES.PSO_WARMUP, { message: '异步预热 WebGPU 渲染与计算管线…', progress: 0.84 });
+      await prewarmV0920AsyncPipelines(vmRenderer.device, { colorFormat: vmRenderer.hdrFormat, tracker: bootTracker });
+      bootTracker.resetSliceClock();
+      await bootTracker.yieldNextFrame('vm_renderer_async_prewarm');
+
       giSwitcher = createWebGpuDynamicGiSwitcher({ device: vmRenderer.device, initialMode: curGiMode, configRegistry });
       giSwitcher.setColorMipmapGain(Number($('rng-cm-gain')?.value ?? 0.22));
       syncV0920CmAbBtn();
       mainLightState.intensity = isOriginalCanyon ? 3.5 : 3.1;
       mainLightState.color = isOriginalCanyon ? [1.0, 0.86, 0.68] : [1.0, 0.94, 0.84];
+      await bootTracker.yieldNextFrame('subsys_gi');
+
       simpleBloomPass = createWebGpuSimpleBloomPass({ device: vmRenderer.device, configRegistry, enabled: simpleBloomOn });
       simpleDofPass = createWebGpuSimpleDofPass({ device: vmRenderer.device, configRegistry, enabled: simpleDofOn });
+      await bootTracker.yieldNextFrame('subsys_post');
+
       atmoSystem = createWebGpuAtmosphericSkyLutSystem({ device: vmRenderer.device, configRegistry, sunElevationDeg: curSunElevDeg, sunAzimuthDeg: curSunAzDeg, enableFroxelFog: froxelFogOn });
       atmoCompositePass = createWebGpuAtmosphereCompositePass({ device: vmRenderer.device, configRegistry, enabled: atmoOn, skyMode: curSkyMode, fogMode: curFogMode, skyLutDetailEnabled: skyLutDetailOn, skyLutDetailStrength });
       syncMainLightToRenderer();
+      await bootTracker.yieldNextFrame('subsys_atmo');
+
       boxDecalSys = createUnifiedBoxDecalSystem({ backend: 'webgpu', device: vmRenderer.device, hdrFormat: vmRenderer.hdrFormat, configRegistry });
       if (boxDecalsOn) seedInitialCanyonDecals();
       softParticlesPass = createWebGpuSoftParticlesPass({ device: vmRenderer.device, configRegistry, hdrFormat: vmRenderer.hdrFormat, enabled: softParticlesOn });
       hizSsrPass = createWebGpuHiZSsrPass({ device: vmRenderer.device, configRegistry, enabled: hizSsrOn });
+      await bootTracker.yieldNextFrame('subsys_ssr_decals');
+
       // 全帧单一 SFC 调度器接管：把所有扩展特效插入 vmRenderer 内部统一 SFC 管线的 L6 Blit 之前，F9 实时查看全部 18 个 Pass 与真 GPU 耗时！
       bindUnifiedFullFrameSfc(vmRenderer.getSfcPipelineControl());
       for (const t of (vmRenderer.getLiveShaderTargets?.() || [])) liveShaderRegistry.registerShader(t);
@@ -2773,6 +2726,9 @@
       vmRenderer.setDynamicLights(lightsOn ? activeLights : []);
       if (typeof syncLightsHudCount === 'function') syncLightsHudCount();
       if (typeof clearSelection === 'function') clearSelection();
+      if (isInitialBoot) bootTracker.markBootComplete();
+      else bootTracker.recordCurrentSlice(`scene_switch_done_${curSceneKey}`);
+      scheduleBackgroundFtvmPrefetch();
       loadingChannel.complete('场景渲染就绪');
       loadingEl.style.display = 'none';
     }
@@ -2918,24 +2874,13 @@
     let curSpotOuterDeg = 58;
     let curSpotInnerDeg = 34;
 
+    // Decision #163 C4: legacy left-HUD light sliders (rng-light-falloff / rng-spot-outer / rng-spot-inner) moved into right-side Inspector.
     function syncLocalLightControlsFromLight(L) {
       if (!L) return;
-      if (Number.isFinite(Number(L.falloff))) {
-        curLightFalloff = Number(L.falloff);
-        $('rng-light-falloff').value = String(curLightFalloff);
-        $('lbl-light-falloff').textContent = curLightFalloff.toFixed(1);
-      }
+      if (Number.isFinite(Number(L.falloff))) curLightFalloff = Number(L.falloff);
       if (L.type === 'spot') {
-        if (Number.isFinite(Number(L.outerAngleDeg))) {
-          curSpotOuterDeg = Number(L.outerAngleDeg);
-          $('rng-spot-outer').value = String(curSpotOuterDeg);
-          $('lbl-spot-outer').textContent = `${Math.round(curSpotOuterDeg)}°`;
-        }
-        if (Number.isFinite(Number(L.innerAngleDeg))) {
-          curSpotInnerDeg = Number(L.innerAngleDeg);
-          $('rng-spot-inner').value = String(curSpotInnerDeg);
-          $('lbl-spot-inner').textContent = `${Math.round(curSpotInnerDeg)}°`;
-        }
+        if (Number.isFinite(Number(L.outerAngleDeg))) curSpotOuterDeg = Number(L.outerAngleDeg);
+        if (Number.isFinite(Number(L.innerAngleDeg))) curSpotInnerDeg = Number(L.innerAngleDeg);
       }
     }
 
@@ -2983,16 +2928,23 @@
     const RAD_TO_DEG = 180 / Math.PI;
     const DEG_TO_RAD = Math.PI / 180;
 
+    const getV0920GizmoLights = () => buildV0920GizmoLightList({
+      mainLightState, activeLights, lightsOn, showLightGizmos, sceneKey: curSceneKey,
+    });
     gizmoOverlay = createWebGpuGizmo2dOverlay({
       overlayElement: $('gizmo-overlay'),
       eventTarget: gpuCanvas,
       camera,
       initialMode: GIZMO_MODES.UNIVERSAL,
-      getLights: () => (lightsOn ? activeLights : []),
-      getShowLightGizmos: () => lightsOn && showLightGizmos,
+      getLights: getV0920GizmoLights,
+      getShowLightGizmos: () => showLightGizmos,
       onModeChange: () => gizmoToolbar?.syncFromOverlay(),
       onSpaceChange: () => gizmoToolbar?.syncFromOverlay(),
-      onSelectLight: (idx) => selectLightByIndex(idx),
+      onSelectLight: (idx) => dispatchV0920GizmoLightPick(getV0920GizmoLights(), idx, {
+        onSelectDirectionalLight: () => selectDirectionalLight(),
+        onSelectLocalLight: (localIdx) => selectLightByIndex(localIdx),
+        onOpenInspector: () => { if (!inspectorPanel.isOpen) inspectorPanel.open(); syncRightColumnDock(); syncTopQuickBar(); },
+      }),
       onPickMesh: (u, v) => runPickAtNormalizedUv(u, v),
       onDragEnd: (sel, startTransform, endTransform, dragMode) => {
         sceneEditorController.commitGizmoDrag(sel, startTransform, endTransform, dragMode);
@@ -3531,21 +3483,9 @@
     }
 
     function applyLocalLightParamPatch(patch = {}) {
-      if (patch.falloff !== undefined) {
-        curLightFalloff = Math.max(0, Math.min(24, Number(patch.falloff) || 0));
-        $('rng-light-falloff').value = String(curLightFalloff);
-        $('lbl-light-falloff').textContent = curLightFalloff.toFixed(1);
-      }
-      if (patch.outerAngleDeg !== undefined) {
-        curSpotOuterDeg = Math.max(10, Math.min(160, Number(patch.outerAngleDeg) || 58));
-        $('rng-spot-outer').value = String(curSpotOuterDeg);
-        $('lbl-spot-outer').textContent = `${Math.round(curSpotOuterDeg)}°`;
-      }
-      if (patch.innerAngleDeg !== undefined) {
-        curSpotInnerDeg = Math.max(0, Math.min(curSpotOuterDeg, Number(patch.innerAngleDeg) || 34));
-        $('rng-spot-inner').value = String(curSpotInnerDeg);
-        $('lbl-spot-inner').textContent = `${Math.round(curSpotInnerDeg)}°`;
-      }
+      if (patch.falloff !== undefined) curLightFalloff = Math.max(0, Math.min(24, Number(patch.falloff) || 0));
+      if (patch.outerAngleDeg !== undefined) curSpotOuterDeg = Math.max(10, Math.min(160, Number(patch.outerAngleDeg) || 58));
+      if (patch.innerAngleDeg !== undefined) curSpotInnerDeg = Math.max(0, Math.min(curSpotOuterDeg, Number(patch.innerAngleDeg) || 34));
       const sel = gizmoOverlay.getSelection();
       const targets = (sel?.kind === 'light' && activeLights[sel.id]) ? [activeLights[sel.id]] : activeLights;
       for (const L of targets) {
@@ -3575,9 +3515,6 @@
       if (sel?.kind === 'light' && activeLights[sel.id]) selectLightByIndex(sel.id, false);
       pushLightsToGpu(true);
     });
-    $('rng-light-falloff').addEventListener('input', (e) => applyLocalLightParamPatch({ falloff: Number(e.target.value) }));
-    $('rng-spot-outer').addEventListener('input', (e) => applyLocalLightParamPatch({ outerAngleDeg: Number(e.target.value), innerAngleDeg: Math.min(curSpotInnerDeg, Number(e.target.value)) }));
-    $('rng-spot-inner').addEventListener('input', (e) => applyLocalLightParamPatch({ innerAngleDeg: Math.min(curSpotOuterDeg, Number(e.target.value)) }));
 
     $('btn-add-point').addEventListener('click', () => addRandomDynamicLight('point'));
     $('btn-add-spot').addEventListener('click', () => addRandomDynamicLight('spot'));
@@ -3700,24 +3637,29 @@
       const title = ent.kind && ent.kind !== 'blank' ? (ent.label || `${ent.kind}:${ent.id}`) : 'FTEditor 场景上下文菜单';
       return editorContextMenu.openWithItems(clientX, clientY, buildStandardEntityMenuItems(ent, buildV0920MenuActions()), title);
     }
-    const v0920Phase2Kit = mountFtEditorPhase2Kit({
+    v0920Phase2Kit = mountFtEditorPhase2Kit({
       doc: document, windowObject: window, triggerContainer: document.getElementById('ft-top-quickbar'),
       layoutOptions: {
         onApply: (preset) => {
           if (preset.id === 'wide_viewport') { outlinerPanel?.close?.(); inspectorPanel?.close?.(); passProfilerOverlay?.close?.(); configEditorPanel?.setOpen?.(false); }
           else if (preset.id === 'profiler_debug') { outlinerPanel?.close?.(); inspectorPanel?.open?.(); passProfilerOverlay?.open?.(); }
           else { passProfilerOverlay?.close?.(); }
-          syncTopQuickBar?.();
+          syncRightColumnDock?.(); syncTopQuickBar?.();
         },
       },
       commandHandlers: {
-        openPublish: () => publishAndDebugLauncher?.openPublishModal?.(),
-        openDebugger: () => publishAndDebugLauncher?.openRemoteDebuggerModal?.(),
+        openPublish: () => publishLauncher?.openPublishModal?.(),
+        openDebugger: () => publishLauncher?.openRemoteDebuggerModal?.(),
         focusSelection: () => setCamPreset('eye'),
         setGizmoMode: (m) => gizmoOverlay?.setMode?.(m),
       },
     });
-    window.__FT_V0920_UX__ = { loadingChannel, loadingOverlay, themeSelector: v0920ThemeSelector, lockedEntityKeys, phase2Kit: v0920Phase2Kit, drawer: v0920Phase2Kit.drawer, commandPalette: v0920Phase2Kit.palette, layoutManager: v0920Phase2Kit.layoutManager, shortcutModal: v0920Phase2Kit.shortcutModal };
+    window.__FT_V0920_UX__ = {
+      loadingChannel, loadingOverlay, themeSelector: v0920ThemeSelector, lockedEntityKeys,
+      phase2Kit: v0920Phase2Kit, drawer: v0920Phase2Kit.drawer, commandPalette: v0920Phase2Kit.palette,
+      layoutManager: v0920Phase2Kit.layoutManager, shortcutModal: v0920Phase2Kit.shortcutModal,
+      statisticsPanel, topMenuBar, bootTracker,
+    };
 
     editorContextMenu = createFtContextMenu({
       doc: document,
@@ -3739,13 +3681,15 @@
           if (v.z < -1 || v.z > 1) return Infinity;
           return Math.hypot((v.x * 0.5 + 0.5) * vw - clientX, (0.5 - v.y * 0.5) * vh - clientY);
         };
-        if (lightsOn && showLightGizmos) {
-          for (let i = 0; i < activeLights.length; i += 1) {
-            const L = activeLights[i];
+        if (showLightGizmos) {
+          const gLights = getV0920GizmoLights();
+          for (let i = 0; i < gLights.length; i += 1) {
+            const L = gLights[i];
             if (projDist([L.x, L.y, L.z]) <= 24) {
-              selectLightByIndex(i, true);
+              if (L.type === 'directional') selectDirectionalLight();
+              else if (L.localLightIndex >= 0) selectLightByIndex(L.localLightIndex, true);
               const sel = gizmoOverlay.getSelection();
-              return { title: `💡 ${sel.label}`, items: buildStandardEntityMenuItems(sel, buildV0920MenuActions()) };
+              return { title: `${L.type === 'directional' ? '☀' : '💡'} ${sel?.label || L.name}`, items: buildStandardEntityMenuItems(sel, buildV0920MenuActions()) };
             }
           }
         }
@@ -4083,10 +4027,20 @@
           $('st-cull').textContent = `Chk:${st.visibleChunks || 0}/${st.chunkCount || 0} Inst:${(st.instSurviving || 0).toLocaleString()}`;
           $('st-pool').textContent = `页:${st.streaming?.residentPages || 0}/${st.streaming?.totalPages || 0} 溢:${st.overflowFlags || 0} τ×${(st.autoTauMul || 1).toFixed(2)}`;
           updatePerPassTimingStrip(st);
+          statisticsPanel?.updateMetrics?.({
+            fps: realFps, frameMs, gpuMs: hwGpuMs,
+            width: st.outputWidth || gpuCanvas.width, height: st.outputHeight || gpuCanvas.height,
+            renderScale: (st.renderWidth || gpuCanvas.width) / Math.max(1, st.outputWidth || gpuCanvas.width),
+            sourceTris: st.sourceSceneLod0Tris, uniqueTris: activeUniqueTris,
+            hwClusters: st.hwVisibleClusters, swClusters: st.swRasterClusters, impostors: st.impostorCount,
+            cullChunk: st.visibleChunks, cullInst: st.instSurviving, cullClu: (st.hwVisibleClusters || 0) + (st.swRasterClusters || 0),
+            pagePoolPages: st.streaming?.residentPages || 0, pagePoolMb: ((st.streaming?.residentPages || 0) * 64) / 1024,
+            passTimings: lastPerPassTimings,
+          });
           if ($('st-thermal-warn')) {
             const gpuUtil = hwGpuMs > 0 && realFps > 0 ? (hwGpuMs * realFps) / 1000 : 0;
             const highLoad = curThermalPacing === FT_THERMAL_PACING_MODES.UNCAPPED && (gpuUtil > 0.85 || hwGpuMs >= 5.2 || gpuCanvas.width >= 2560);
-            $('st-thermal-warn').style.display = highLoad ? 'block' : 'none';
+            syncSteadyThermalStatusBar($('st-thermal-warn'), { pacingMode: curThermalPacing, highLoad, hwGpuMs, realFps });
           }
           winStart = now;
           winStartGpuDone = st.completedGpuFrames || 0;
@@ -4322,14 +4276,20 @@
       getInstanceDisplayName,
       updateMaterial: (id, patch) => { const ok = vmRenderer?.updateMaterial?.(id, patch); inspectorPanel?.refresh?.(); return ok; },
       getViewMenuItems: () => editorMenuRegistry.listMenus().find((m) => m.id === 'view')?.items || [],
+      getCanonicalMenuSnapshot: () => editorMenuRegistry.listMenus().map((g) => ({
+        id: g.id, label: g.label, items: g.items.map((it) => ({ id: it.id, label: it.label, enabled: it.enabled })),
+      })),
       listLiveShaders: () => liveShaderRegistry.listShaders(),
       recompileLiveShader: (id, code) => liveShaderRegistry.recompileShader(id, code),
       revertLiveShader: (id) => liveShaderRegistry.revertShader(id),
       getAsyncLoaderTelemetry: () => vmAsyncLoader.getTelemetry(),
       asyncLoader: vmAsyncLoader,
+      statisticsPanel,
+      getBootMetrics: () => bootTracker.getMetrics(),
+      getGizmoLights: getV0920GizmoLights,
       getSnapshot: () => latestSnap,
     };
-    window.addEventListener('pagehide', () => vmAsyncLoader.dispose());
+    window.addEventListener('pagehide', () => { topBarOverlapGuard.dispose(); statisticsPanel.dispose(); vmAsyncLoader.dispose(); });
   </script>
 </body>
 </html>

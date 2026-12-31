@@ -1,0 +1,99 @@
+// FtCanonicalEditorMenu.js — FTEditor 跨页 100% 一致的固定 6 大主菜单规格与标准填充器（零 DOM / 零 Three / <=160L / --release 0 B）。
+// 铁律：绝不做按页面删减的自适应菜单！无回调项按原位保留并置灰（enabled: false），确保 v0920/v1000/v1100 菜单结构 100% 一致。
+
+export const CANONICAL_FT_MENU_GROUPS = Object.freeze([
+  Object.freeze({ id: 'file', label: '文件', order: 10 }),
+  Object.freeze({ id: 'edit', label: '编辑', order: 20 }),
+  Object.freeze({ id: 'scene', label: '场景', order: 30 }),
+  Object.freeze({ id: 'rendering', label: '渲染', order: 40 }),
+  Object.freeze({ id: 'tools', label: '工具', order: 50 }),
+  Object.freeze({ id: 'view', label: '视图', order: 60 }),
+]);
+
+export const CANONICAL_FT_MENU_SPEC = Object.freeze([
+  // 1. 文件 (file)
+  Object.freeze({ groupId: 'file', id: 'file_new_scene', label: '新建场景', shortcut: 'Ctrl+N', order: 10 }),
+  Object.freeze({ groupId: 'file', id: 'file_save_json', label: '保存场景 JSON', shortcut: 'Ctrl+S', order: 20 }),
+  Object.freeze({ groupId: 'file', id: 'file_load_json', label: '载入场景 JSON...', shortcut: 'Ctrl+O', order: 30 }),
+  Object.freeze({ groupId: 'file', id: 'file_publish_build_profiles', label: '发布...', shortcut: 'Ctrl+Shift+B', order: 90, separatorBefore: true }),
+  // 2. 编辑 (edit)
+  Object.freeze({ groupId: 'edit', id: 'edit_undo', label: '撤销', shortcut: 'Ctrl+Z', order: 10 }),
+  Object.freeze({ groupId: 'edit', id: 'edit_redo', label: '重做', shortcut: 'Ctrl+Y', order: 20 }),
+  Object.freeze({ groupId: 'edit', id: 'edit_select_all', label: '多选全选', shortcut: 'Ctrl+A', order: 30, separatorBefore: true }),
+  Object.freeze({ groupId: 'edit', id: 'edit_reset_transform', label: '重置选中变换', shortcut: '', order: 40 }),
+  Object.freeze({ groupId: 'edit', id: 'edit_delete_selected', label: '删除选中物体 / 光源', shortcut: 'Delete', order: 50, separatorBefore: true }),
+  Object.freeze({ groupId: 'edit', id: 'edit_history_panel', label: '操作历史面板', shortcut: 'Ctrl+H', order: 60, separatorBefore: true }),
+  Object.freeze({ groupId: 'edit', id: 'edit_clear_history', label: '清空操作历史', shortcut: '', order: 70 }),
+  // 3. 场景 (scene)
+  Object.freeze({ groupId: 'scene', id: 'scene_spawn_object', label: '新建物体', shortcut: '', order: 10 }),
+  Object.freeze({ groupId: 'scene', id: 'scene_spawn_dir_light', label: '新建平行光', shortcut: '', order: 20 }),
+  Object.freeze({ groupId: 'scene', id: 'scene_spawn_point_light', label: '新建点光', shortcut: '', order: 30 }),
+  Object.freeze({ groupId: 'scene', id: 'scene_spawn_spot_light', label: '新建聚光', shortcut: '', order: 40 }),
+  Object.freeze({ groupId: 'scene', id: 'scene_toggle_outliner', label: '大纲面板', shortcut: 'O', order: 50, separatorBefore: true }),
+  Object.freeze({ groupId: 'scene', id: 'scene_toggle_inspector', label: '检视器', shortcut: 'I', order: 60 }),
+  Object.freeze({ groupId: 'scene', id: 'toggle_edit_play', label: '切换编辑 / 运行态 (Edit / Play)', shortcut: '', order: 80, separatorBefore: true }),
+  // 4. 渲染 (rendering)
+  Object.freeze({ groupId: 'rendering', id: 'rendering_sfc_profiler', label: 'SFC 管线剖析', shortcut: 'F9', order: 10 }),
+  Object.freeze({ groupId: 'rendering', id: 'rendering_quick_statistics', label: '性能统计 (Statistics)', shortcut: 'F11', order: 20 }),
+  Object.freeze({ groupId: 'rendering', id: 'rendering_light_gizmos', label: '光源 Gizmo 开关', shortcut: '', order: 30 }),
+  Object.freeze({ groupId: 'rendering', id: 'rendering_thermal_60hz', label: '护温 60Hz 切换', shortcut: '', order: 40, separatorBefore: true }),
+  Object.freeze({ groupId: 'rendering', id: 'toggle_frame_debugger', label: '帧调试器 Frame Debugger', shortcut: 'F10', order: 80, separatorBefore: true }),
+  // 5. 工具 (tools)
+  Object.freeze({ groupId: 'tools', id: 'tools_json_config', label: 'JSON 配置', shortcut: 'F8', order: 10 }),
+  Object.freeze({ groupId: 'tools', id: 'tools_command_palette', label: '命令面板', shortcut: 'Ctrl+K', order: 20 }),
+  Object.freeze({ groupId: 'tools', id: 'tools_content_drawer', label: '内容抽屉', shortcut: 'Ctrl+Space', order: 30 }),
+  Object.freeze({ groupId: 'tools', id: 'tools_remote_debugger', label: '远程设备 Debugger...', shortcut: 'Ctrl+Shift+D', order: 90, separatorBefore: true }),
+  // 6. 视图 (view)
+  Object.freeze({ groupId: 'view', id: 'view_layout_default', label: '标准布局', shortcut: '', order: 10 }),
+  Object.freeze({ groupId: 'view', id: 'view_layout_wide', label: '宽屏编辑', shortcut: '', order: 20 }),
+  Object.freeze({ groupId: 'view', id: 'view_layout_profiler', label: '性能剖析布局', shortcut: '', order: 30 }),
+  Object.freeze({ groupId: 'view', id: 'view_theme_song_dunhuang', label: '主题：玄墨天青（默认）', shortcut: '', order: 40, separatorBefore: true }),
+  Object.freeze({ groupId: 'view', id: 'view_theme_studio_slate', label: '主题：极夜蓝', shortcut: '', order: 50 }),
+  Object.freeze({ groupId: 'view', id: 'view_theme_celadon_mist', label: '主题：青岚素墨', shortcut: '', order: 60 }),
+  Object.freeze({ groupId: 'view', id: 'view_shortcut_help', label: '快捷键速查', shortcut: 'Ctrl+/', order: 70, separatorBefore: true }),
+  Object.freeze({ groupId: 'view', id: 'toggle_all_floating_windows', label: '显隐全部浮动窗口', shortcut: 'Tab', order: 80, separatorBefore: true }),
+  Object.freeze({ groupId: 'view', id: 'reset_all_panel_layouts', label: '还原全部面板默认位置与尺寸', shortcut: '', order: 85 }),
+  Object.freeze({ groupId: 'view', id: 'open_scene_view_window', label: '弹出独立 SceneView 窗口（双屏）', shortcut: '', order: 90 }),
+]);
+
+/** 按固定 6 大主菜单规格完整填充 menuRegistry：未提供 handler 的条目原位保留并置灰（enabled: false），绝不删减。 */
+export function populateCanonicalFtEditorMenu(menuRegistry, handlers = {}) {
+  if (!menuRegistry || typeof menuRegistry.registerItem !== 'function') {
+    throw new TypeError('populateCanonicalFtEditorMenu: missing valid menuRegistry');
+  }
+  const map = handlers && typeof handlers === 'object' ? handlers : {};
+  for (const grp of CANONICAL_FT_MENU_GROUPS) {
+    menuRegistry.registerGroup?.(grp);
+  }
+  let enabledCount = 0;
+  let disabledCount = 0;
+  for (const spec of CANONICAL_FT_MENU_SPEC) {
+    const raw = map[spec.id];
+    const isFn = typeof raw === 'function';
+    const isDesc = raw && typeof raw === 'object';
+    const onAction = isFn ? raw : (isDesc && typeof raw.onAction === 'function' ? raw.onAction : null);
+    const hasCustomEnabled = isDesc && (typeof raw.enabled === 'boolean' || typeof raw.getEnabled === 'function');
+    const enabled = hasCustomEnabled ? (raw.enabled ?? true) : Boolean(onAction);
+    if (enabled) enabledCount += 1;
+    else disabledCount += 1;
+    menuRegistry.registerItem(spec.groupId, {
+      id: spec.id,
+      label: (isDesc && raw.label) || spec.label,
+      shortcut: (isDesc && raw.shortcut !== undefined) ? raw.shortcut : spec.shortcut,
+      order: spec.order,
+      separatorBefore: Boolean(spec.separatorBefore),
+      checked: isDesc && typeof raw.checked === 'boolean' ? raw.checked : null,
+      enabled,
+      onAction,
+      getChecked: isDesc && typeof raw.getChecked === 'function' ? raw.getChecked : null,
+      getLabel: isDesc && typeof raw.getLabel === 'function' ? raw.getLabel : null,
+      getEnabled: isDesc && typeof raw.getEnabled === 'function' ? raw.getEnabled : null,
+    });
+  }
+  return {
+    groupCount: CANONICAL_FT_MENU_GROUPS.length,
+    itemCount: CANONICAL_FT_MENU_SPEC.length,
+    enabledCount,
+    disabledCount,
+  };
+}

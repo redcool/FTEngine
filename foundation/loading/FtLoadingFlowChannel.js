@@ -98,7 +98,7 @@ export function createFtLoadingFlowChannel({
     if (status && VALID_TASK_STATUS.has(status)) entry.status = status;
     else if (entry.total > 0 && entry.done >= entry.total) entry.status = 'done';
     else if (entry.done > 0 || entry.total > 0) entry.status = 'running';
-    if (stage !== undefined) { const s = Math.max(0, Math.min(4, Math.trunc(Number(stage) || 0))); state.stage = s; state.presentation = defaultPresentationFor(s, false); }
+    if (stage !== undefined && state.stage < FT_LOADING_STAGES.READY) { const s = Math.max(0, Math.min(4, Math.trunc(Number(stage) || 0))); state.stage = s; state.presentation = defaultPresentationFor(s, false); }
     if (message !== undefined) state.message = String(message);
     state.error = null; recomputeProgressFromTasks(); emit(); return getSnapshot();
   }

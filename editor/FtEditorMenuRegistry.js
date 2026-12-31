@@ -1,13 +1,10 @@
-// FtEditorMenuRegistry.js — FTEditor 顶层菜单栏数据注册中心（零 DOM / 零 Three.js / KISS 单一职责 · <=145L）。
-// 统一管理 5 大简洁顶级菜单（文件 / 场景 / 渲染 / 工具 / 视图），任意编辑器面板或项目工具只需 1 行注册即可零耦合接入顶部 FT 菜单栏。
+// FtEditorMenuRegistry.js — FTEditor 顶层菜单栏数据注册中心（零 DOM / 零 Three.js / KISS 单一职责 · <=180L）。
+// 统一管理固定 6 大主菜单（文件 / 编辑 / 场景 / 渲染 / 工具 / 视图），并重导出 CANONICAL_FT_MENU_SPEC 与 populateCanonicalFtEditorMenu。
 
-export const DEFAULT_EDITOR_MENU_GROUPS = Object.freeze([
-  Object.freeze({ id: 'file', label: '文件', order: 10 }),
-  Object.freeze({ id: 'scene', label: '场景', order: 20 }),
-  Object.freeze({ id: 'rendering', label: '渲染', order: 30 }),
-  Object.freeze({ id: 'tools', label: '工具', order: 40 }),
-  Object.freeze({ id: 'view', label: '视图', order: 50 }),
-]);
+import { CANONICAL_FT_MENU_GROUPS, CANONICAL_FT_MENU_SPEC, populateCanonicalFtEditorMenu } from './FtCanonicalEditorMenu.js';
+
+export { CANONICAL_FT_MENU_GROUPS, CANONICAL_FT_MENU_SPEC, populateCanonicalFtEditorMenu };
+export const DEFAULT_EDITOR_MENU_GROUPS = CANONICAL_FT_MENU_GROUPS;
 
 /** 创建 FTEditor 菜单项注册表（支持动态增删、勾选态同步、禁用态与变更订阅）。 */
 export function createFtEditorMenuRegistry({ initialGroups = DEFAULT_EDITOR_MENU_GROUPS } = {}) {

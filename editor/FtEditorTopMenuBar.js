@@ -1,36 +1,44 @@
-// FtEditorTopMenuBar.js — FTEditor 左上角「FT」展开式顶层菜单栏（零 Three.js / 纯消费 FtEditorMenuRegistry · <=215L）。
-// 极简交互设计：
-//   - 默认仅在屏幕左上角显示一枚紧凑「FT」徽标按钮，不遮挡 3D 视口；
-//   - 点击「FT」（或 Alt+M）横向展开 5 大简洁菜单（文件 / 场景 / 渲染 / 工具 / 视图），再点一键收起；
-//   - 完全数据驱动渲染，不耦合任何具体编辑器面板，兼容 Node 无头单测。
+// FtEditorTopMenuBar.js — FTEditor 左上角「FT」展开式固定 6 大菜单栏（零 Three / 零重叠 0 px² / CSS 令牌 / 0 .innerHTML · <=250L）。
+// 布局纪律：
+//   - inline 模式（内嵌 Flex 顶栏）：自然参与 Flex 流式排布，与同级按钮严格 0 px² 重叠；
+//   - floating 模式（挂于 body）：点击「FT」后菜单条锚定于按钮正下方（top: 34px; left: 0），绝不遮挡同行顶栏快捷钮与标题。
+
+import { injectFtUiTokens } from './ui-core/FtUiTokens.js';
+import { createFtIcon } from './ui-core/FtIconRegistry.js';
+import { clearDomChildren } from './ui-core/FtSafeDom.js';
 
 const STYLE_ELEMENT_ID = 'ft-editor-top-menu-bar-style';
 
 function ensureMenuBarStyles(documentObject) {
-  if (!documentObject || documentObject.getElementById(STYLE_ELEMENT_ID)) return;
+  if (!documentObject || typeof documentObject.createElement !== 'function') return;
+  injectFtUiTokens(documentObject);
+  if (documentObject.getElementById?.(STYLE_ELEMENT_ID)) return;
   const styleElement = documentObject.createElement('style');
   styleElement.id = STYLE_ELEMENT_ID;
   styleElement.textContent = `
-.ft-menu-shell{position:fixed;top:10px;left:10px;z-index:20000;display:flex;align-items:center;gap:4px;font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif;font-size:12px;color:var(--ft-text-1,#DED9CE);user-select:none;pointer-events:auto;}
+.ft-menu-shell{position:fixed;top:9px;left:10px;z-index:var(--z-popover,700);display:inline-flex;align-items:center;gap:4px;font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif;font-size:12px;color:var(--ft-text-1,#DED9CE);user-select:none;pointer-events:auto;}
+.ft-menu-shell.inline{position:relative;top:auto;left:auto;flex-shrink:0;}
 .ft-logo-button{cursor:pointer;height:28px;padding:0 11px;border-radius:7px;border:1px solid var(--ft-border-focus,rgba(90,143,163,0.62));background:var(--ft-accent-bg,rgba(90,143,163,0.28));color:var(--ft-text-1,#DED9CE);font-weight:800;letter-spacing:0.8px;font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,0.42);}
 .ft-logo-button:hover{filter:brightness(1.12);}
 .ft-logo-button.expanded{border-color:var(--ft-gold,#C49B5C);box-shadow:0 4px 16px rgba(0,0,0,0.48);}
-.ft-menu-strip{display:flex;align-items:center;gap:2px;height:28px;padding:0 6px;border-radius:7px;background:var(--ft-surface-menu,rgba(24,27,31,0.97));border:1px solid var(--ft-border,rgba(222,217,206,0.16));backdrop-filter:blur(10px);box-shadow:0 8px 24px rgba(0,0,0,0.48);}
+.ft-menu-strip{position:absolute;top:34px;left:0;display:flex;align-items:center;gap:2px;height:30px;padding:0 6px;border-radius:7px;background:var(--ft-surface-menu,rgba(24,27,31,0.97));border:1px solid var(--ft-border,rgba(222,217,206,0.18));backdrop-filter:blur(10px);box-shadow:0 10px 26px rgba(0,0,0,0.52);white-space:nowrap;z-index:var(--z-popover,700);}
+.ft-menu-shell.inline .ft-menu-strip{position:relative;top:auto;left:auto;height:28px;box-shadow:none;}
 .ft-menu-group{position:relative;}
-.ft-menu-trigger{cursor:pointer;height:22px;padding:0 10px;border-radius:5px;border:1px solid transparent;background:transparent;color:var(--ft-text-1,#DED9CE);font-size:11.6px;font-weight:500;}
+.ft-menu-trigger{cursor:pointer;height:22px;padding:0 10px;border-radius:5px;border:1px solid transparent;background:transparent;color:var(--ft-text-1,#DED9CE);font-size:11.6px;font-weight:500;white-space:nowrap;}
 .ft-menu-trigger:hover,.ft-menu-trigger.open{background:var(--ft-accent-bg,rgba(90,143,163,0.22));border-color:var(--ft-border-focus,rgba(90,143,163,0.55));}
-.ft-menu-dropdown{position:absolute;top:28px;left:0;min-width:218px;padding:5px;border-radius:8px;background:var(--ft-surface-menu,rgba(24,27,31,0.97));border:1px solid var(--ft-border,rgba(222,217,206,0.18));box-shadow:0 14px 32px rgba(0,0,0,0.62);display:flex;flex-direction:column;gap:2px;z-index:20010;}
+.ft-menu-dropdown{position:absolute;top:30px;left:0;min-width:228px;padding:5px;border-radius:8px;background:var(--ft-surface-menu,rgba(24,27,31,0.98));border:1px solid var(--ft-border,rgba(222,217,206,0.2));box-shadow:0 14px 32px rgba(0,0,0,0.62);display:flex;flex-direction:column;gap:2px;z-index:var(--z-context-menu,800);}
 .ft-menu-sep{height:1px;margin:3px 4px;background:var(--ft-border-subtle,rgba(222,217,206,0.1));}
 .ft-menu-item{cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:5px 8px;border-radius:5px;border:none;background:transparent;color:var(--ft-text-1,#DED9CE);font-size:11.5px;text-align:left;}
 .ft-menu-item:hover:not(:disabled){background:var(--ft-accent-bg,rgba(90,143,163,0.22));}
-.ft-menu-item:disabled{opacity:0.42;cursor:not-allowed;}
-.ft-menu-check{display:inline-block;width:14px;color:var(--ft-play-hi,#70AE90);font-weight:700;}
-.ft-menu-shortcut{font-family:ui-monospace,Consolas,monospace;font-size:10.3px;color:var(--ft-text-2,#9A968D);}
+.ft-menu-item:disabled{opacity:0.4;cursor:not-allowed;color:var(--ft-text-3,#6D6A63);}
+.ft-menu-left{display:inline-flex;align-items:center;gap:6px;min-width:0;}
+.ft-menu-check{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;color:var(--ft-play-hi,#70AE90);flex-shrink:0;}
+.ft-menu-shortcut{font-family:ui-monospace,Consolas,monospace;font-size:10.3px;color:var(--ft-text-2,#9A968D);white-space:nowrap;flex-shrink:0;}
 `;
-  documentObject.head.appendChild(styleElement);
+  (documentObject.head || documentObject.documentElement)?.appendChild?.(styleElement);
 }
 
-/** 创建左上角「FT」按钮与可展开顶部菜单栏组件。 */
+/** 创建左上角「FT」按钮与可展开固定 6 大主菜单栏（支持 inline / floating 零重叠布局）。 */
 export function createFtEditorTopMenuBar({
   menuRegistry,
   container = typeof document !== 'undefined' ? document.body : null,
@@ -38,6 +46,7 @@ export function createFtEditorTopMenuBar({
   initiallyExpanded = false,
   enableAltMHotkey = true,
   brandLabel = 'FT',
+  inline = null,
 } = {}) {
   if (!menuRegistry || typeof menuRegistry.listMenus !== 'function') {
     throw new TypeError('FtEditorTopMenuBar: missing valid menuRegistry');
@@ -48,6 +57,9 @@ export function createFtEditorTopMenuBar({
   let disposed = false;
 
   const documentObject = container?.ownerDocument || (typeof document !== 'undefined' ? document : null);
+  const isInline = inline !== null
+    ? Boolean(inline)
+    : Boolean(container && documentObject && container !== documentObject.body && container !== documentObject.documentElement);
   let shellElement = null;
   let logoButton = null;
   let menuStripElement = null;
@@ -59,16 +71,18 @@ export function createFtEditorTopMenuBar({
     if (!isExpanded) return;
 
     const menus = menuRegistry.listMenus();
-    menuStripElement.textContent = '';
+    clearDomChildren(menuStripElement);
 
     for (const group of menus) {
       if (group.items.length === 0) continue;
       const groupWrapper = documentObject.createElement('div');
       groupWrapper.className = 'ft-menu-group';
+      groupWrapper.dataset.ftMenuGroup = group.id;
 
       const triggerButton = documentObject.createElement('button');
       triggerButton.type = 'button';
       triggerButton.className = `ft-menu-trigger${activeGroupId === group.id ? ' open' : ''}`;
+      triggerButton.dataset.ftMenuTrigger = group.id;
       triggerButton.textContent = group.label;
       triggerButton.addEventListener('click', (event) => {
         event.stopPropagation();
@@ -86,6 +100,7 @@ export function createFtEditorTopMenuBar({
       if (activeGroupId === group.id) {
         const dropdownElement = documentObject.createElement('div');
         dropdownElement.className = 'ft-menu-dropdown';
+        dropdownElement.dataset.ftMenuDropdown = group.id;
         for (const item of group.items) {
           if (item.separatorBefore) {
             const separator = documentObject.createElement('div');
@@ -95,13 +110,20 @@ export function createFtEditorTopMenuBar({
           const itemButton = documentObject.createElement('button');
           itemButton.type = 'button';
           itemButton.className = 'ft-menu-item';
+          itemButton.dataset.ftMenuItem = item.id;
           itemButton.disabled = !item.enabled;
 
           const leftPart = documentObject.createElement('span');
+          leftPart.className = 'ft-menu-left';
           const checkSpan = documentObject.createElement('span');
           checkSpan.className = 'ft-menu-check';
-          checkSpan.textContent = item.checked === true ? '✓' : '';
-          leftPart.append(checkSpan, documentObject.createTextNode(item.label));
+          if (item.checked === true) {
+            const chkIco = createFtIcon('check', { doc: documentObject, size: 12 });
+            if (chkIco) checkSpan.appendChild(chkIco);
+          }
+          const lblSpan = documentObject.createElement('span');
+          lblSpan.textContent = item.label;
+          leftPart.append(checkSpan, lblSpan);
 
           const shortcutSpan = documentObject.createElement('span');
           shortcutSpan.className = 'ft-menu-shortcut';
@@ -110,6 +132,7 @@ export function createFtEditorTopMenuBar({
           itemButton.append(leftPart, shortcutSpan);
           itemButton.addEventListener('click', (event) => {
             event.stopPropagation();
+            if (!item.enabled) return;
             activeGroupId = null;
             menuRegistry.triggerItem(item.id);
             renderMenuBar();
@@ -123,47 +146,18 @@ export function createFtEditorTopMenuBar({
     }
   }
 
-  function expandMenuBar() {
-    isExpanded = true;
-    renderMenuBar();
-  }
+  function expandMenuBar() { isExpanded = true; renderMenuBar(); }
+  function collapseMenuBar() { isExpanded = false; activeGroupId = null; renderMenuBar(); }
+  function toggleMenuBar() { if (isExpanded) collapseMenuBar(); else expandMenuBar(); }
+  function openGroup(groupId) { isExpanded = true; activeGroupId = String(groupId || '') || null; renderMenuBar(); }
+  function closeDropdown() { if (!activeGroupId) return; activeGroupId = null; renderMenuBar(); }
 
-  function collapseMenuBar() {
-    isExpanded = false;
-    activeGroupId = null;
-    renderMenuBar();
-  }
-
-  function toggleMenuBar() {
-    if (isExpanded) collapseMenuBar();
-    else expandMenuBar();
-  }
-
-  function openGroup(groupId) {
-    isExpanded = true;
-    activeGroupId = String(groupId || '') || null;
-    renderMenuBar();
-  }
-
-  function closeDropdown() {
-    if (!activeGroupId) return;
-    activeGroupId = null;
-    renderMenuBar();
-  }
-
-  const unsubscribeRegistry = menuRegistry.onChange(() => {
-    if (!disposed) renderMenuBar();
-  });
-
-  function handleWindowClick() {
-    closeDropdown();
-  }
-
+  const unsubscribeRegistry = menuRegistry.onChange(() => { if (!disposed) renderMenuBar(); });
+  function handleWindowClick() { closeDropdown(); }
   function handleKeyDown(event) {
     if (disposed) return;
     if (enableAltMHotkey && event?.altKey && String(event.key || '').toLowerCase() === 'm') {
-      event.preventDefault?.();
-      toggleMenuBar();
+      event.preventDefault?.(); toggleMenuBar();
     } else if (event?.key === 'Escape' && activeGroupId) {
       closeDropdown();
     }
@@ -172,53 +166,42 @@ export function createFtEditorTopMenuBar({
   if (documentObject && container) {
     ensureMenuBarStyles(documentObject);
     shellElement = documentObject.createElement('div');
-    shellElement.className = 'ft-menu-shell';
+    shellElement.className = isInline ? 'ft-menu-shell inline' : 'ft-menu-shell';
     shellElement.id = 'ft-editor-top-menu-bar';
+    shellElement.dataset.ftMenuLayout = isInline ? 'inline' : 'floating';
 
     logoButton = documentObject.createElement('button');
     logoButton.type = 'button';
     logoButton.className = 'ft-logo-button';
     logoButton.id = 'btn-ft-menu-logo';
-    logoButton.title = '展开 / 收起 FT 编辑器菜单栏 (Alt+M)';
+    logoButton.title = '展开 / 收起 FT 固定 6 大菜单栏 (Alt+M)';
     logoButton.textContent = brandLabel;
-    logoButton.addEventListener('click', (event) => {
-      event.stopPropagation();
-      toggleMenuBar();
-    });
+    logoButton.addEventListener('click', (event) => { event.stopPropagation(); toggleMenuBar(); });
 
     menuStripElement = documentObject.createElement('div');
     menuStripElement.className = 'ft-menu-strip';
+    menuStripElement.dataset.ftMenuStrip = '1';
 
     shellElement.append(logoButton, menuStripElement);
     container.appendChild(shellElement);
     renderMenuBar();
   }
 
-  if (windowObject && typeof windowObject.addEventListener === 'function') {
-    windowObject.addEventListener('click', handleWindowClick);
-    windowObject.addEventListener('keydown', handleKeyDown);
-  }
+  windowObject?.addEventListener?.('click', handleWindowClick);
+  windowObject?.addEventListener?.('keydown', handleKeyDown);
 
   return {
-    expandMenuBar,
-    collapseMenuBar,
-    toggleMenuBar,
-    openGroup,
-    closeDropdown,
-    refresh: renderMenuBar,
-    getState: () => ({ isExpanded, activeGroupId, menuCount: menuRegistry.listMenus().length }),
+    expandMenuBar, collapseMenuBar, toggleMenuBar, openGroup, closeDropdown, refresh: renderMenuBar,
+    getState: () => ({ isExpanded, activeGroupId, isInline, menuCount: menuRegistry.listMenus().length }),
+    getElement: () => shellElement,
     dispose() {
       if (disposed) return;
       disposed = true;
       unsubscribeRegistry();
-      if (windowObject && typeof windowObject.removeEventListener === 'function') {
-        windowObject.removeEventListener('click', handleWindowClick);
-        windowObject.removeEventListener('keydown', handleKeyDown);
-      }
+      windowObject?.removeEventListener?.('click', handleWindowClick);
+      windowObject?.removeEventListener?.('keydown', handleKeyDown);
       shellElement?.remove?.();
-      shellElement = null;
-      logoButton = null;
-      menuStripElement = null;
+      shellElement = null; logoButton = null; menuStripElement = null;
     },
   };
 }

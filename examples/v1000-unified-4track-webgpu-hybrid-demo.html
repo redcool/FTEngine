@@ -101,8 +101,8 @@
     <div class="sec">
       <div class="sec-title">3. FT-StaticBatch 动态隐藏 + 惰性压缩 &amp; Impostor 距离</div>
       <div class="btn-row">
-        <button id="btn-destroy" class="danger">💥 随机炸毁 18 栋静态建筑</button>
-        <button id="btn-restore">↺ 恢复全部建筑</button>
+        <button id="btn-destroy" class="danger">随机炸毁 18 栋静态建筑</button>
+        <button id="btn-restore">恢复全部建筑</button>
       </div>
       <div class="slider-row">
         <span>Impostor 切换距离: <b id="lbl-imp">180m</b></span>
@@ -111,7 +111,7 @@
     </div>
 
     <div class="sec">
-      <div class="sec-title">4. 🌐 漫射 GI 四档 &amp; GIVolume / BentNormal / Soft-Reinhard（决策 #141）</div>
+      <div class="sec-title">4. 漫射 GI 四档 &amp; GIVolume / BentNormal / Soft-Reinhard（决策 #141）</div>
       <div class="btn-row" style="margin-bottom:5px;">
         <button id="btn-gi-tier-low" class="active">低 · 纯SH16</button>
         <button id="btn-gi-tier-med">中 · +ColorMapMip</button>
@@ -134,7 +134,7 @@
         <button id="btn-cm-1bounce-ab" style="width:100%;text-align:center;">ColorMipmap 1-Bounce GI：OFF (纯SH16)</button>
       </div>
       <div class="btn-row">
-        <button id="btn-cam-darkroom">🏛 进入 GIVolume 室内暗房+火盆渗色</button>
+        <button id="btn-cam-darkroom">进入 GIVolume 室内暗房+火盆渗色</button>
         <span id="st-givol" style="font-size:10.5px;color:#34d399;align-self:center;">室外天光 100%</span>
       </div>
       <div>
@@ -153,11 +153,11 @@
     </div>
 
     <div class="sec">
-      <div class="sec-title">4B. 💡 BoxLight 局部光 + 聚光/双聚光实时阴影（四轨同源受光 · 决策 #145）</div>
+      <div class="sec-title">4B. BoxLight 局部光 + 聚光/双聚光实时阴影（四轨同源受光 · 决策 #145）</div>
       <div class="btn-row">
-        <button id="btn-local-shadow-preset">✨ 开启聚光+双聚光阴影预设</button>
+        <button id="btn-local-shadow-preset">开启聚光+双聚光阴影预设</button>
         <button id="btn-clear-local-lights">关闭局部灯</button>
-        <button id="btn-pause-heroes">⏸ 静止英雄(验静态0重绘)</button>
+        <button id="btn-pause-heroes">静止英雄(验静态0重绘)</button>
       </div>
       <div>
         <label class="chk"><input type="checkbox" id="chk-spot-shadow" checked /> 聚光实时阴影 (1层)</label>
@@ -182,9 +182,9 @@
     </div>
 
     <div class="sec">
-      <div class="sec-title">4C. 🌅 天空分层 (Sky1基础+SkyLUT细节叠加) &amp; SphereFog/Froxel &amp; SimpleDOF</div>
+      <div class="sec-title">4C. 天空分层 (Sky1基础+SkyLUT细节叠加) &amp; SphereFog/Froxel &amp; SimpleDOF</div>
       <div class="btn-row" style="margin-bottom:4px;">
-        <button id="btn-main-sun" class="active">☀ 主平行光: 开</button>
+        <button id="btn-main-sun" class="active">主平行光: 开</button>
         <select id="sel-sky-mode" style="flex:1;border-radius:6px;padding:3px 5px;font-size:11px;border:1px solid rgba(148,163,184,0.35);background:#0f172a;color:#f8fafc;">
           <option value="sky1" selected>Sky1 基础天空盒 (太阳/月亮+流动云层 · 全设备)</option>
           <option value="sky_lut">Pure SkyLUT (纯物理散射表 · 调试对照)</option>
@@ -225,7 +225,7 @@
     </div>
 
     <div class="sec">
-      <div class="sec-title">5. 🌡 护温限帧调度（默认 VSync 60 静音护温 · ?uncapped=1 可压测）</div>
+      <div class="sec-title">5. 护温限帧调度（默认 VSync 60 静音护温 · ?uncapped=1 可压测）</div>
       <div class="btn-row" id="grp-pace">
         <button id="btn-pace-60" data-pace="vsync_60" class="active">VSync 60 (护温)</button>
         <button id="btn-pace-120" data-pace="paced_120">120 FPS</button>
@@ -242,6 +242,8 @@
       createWebGpuUnifiedHybridPass,
       encodeClusterVerticesSoa,
     } from '../foundation/virtual-mesh/index.js';
+    import { buildPbrTextureArrayAsync } from '../foundation/virtual-mesh/VirtualMeshPbrTextureArrayBuilder.js';
+    import { createFtAsyncAssetLoader } from '../async-loader/index.js';
     import {
       createFtStaticBatchChunkMerger,
       packGpuInstancesFloat32,
@@ -260,16 +262,28 @@
     import { createWebGpuSimpleBloomPass, createWebGpuSimpleDofPass } from '../foundation/post-process/index.js';
     import { createWebGpuAtmosphericSkyLutSystem, createWebGpuAtmosphereCompositePass, deriveSky1EnvironmentFromMainLight } from '../foundation/atmosphere/index.js';
     import { createFtShowcaseHost, FT_LOOP_MODES, FT_THERMAL_PACING_MODES } from './common/FtShowcaseHost.js';
-    import { injectFtEditorTheme, createFtThemeSelector, createFtLoadingFlowOverlay, createFtContextMenu, buildStandardEntityMenuItems, mountFtEditorMenuWithPublishLauncher } from '../editor/index.js';
+    import * as EditorMod from '../editor/index.js';
     import { createFtLoadingFlowChannel, FT_LOADING_MODES, FT_LOADING_STAGES } from '../foundation/loading/index.js';
     import { createFtGizmoToolbarWidget } from '../editor/FtGizmoToolbarWidget.js';
     import { createFtConfigEditorPanel } from '../editor/FtConfigEditorPanel.js';
+    import {
+      yieldFrame, createBootMetricsTracker, initPrewarmedV1000WebGpu,
+      buildSlicedInstancesAsync, buildSlicedStaticBatchAsync,
+    } from './v1000-helper/V1000AsyncBootToolkit.js';
+    import {
+      mountV1000CanonicalFtMenu, createV1000PersistentGpuStatusAndStats,
+    } from './v1000-helper/V1000CanonicalMenuAndHud.js';
 
+    const { injectFtEditorTheme, createFtThemeSelector, createFtLoadingFlowOverlay, createFtContextMenu, buildStandardEntityMenuItems, mountFtEditorMenuWithPublishLauncher } = EditorMod;
     injectFtEditorTheme(document);
-    const v1000ThemeMount = document.createElement('div');
-    v1000ThemeMount.style.cssText = 'position:fixed;top:10px;right:12px;z-index:10005;';
-    document.body.appendChild(v1000ThemeMount);
-    const v1000ThemeSel = createFtThemeSelector({ doc: document, win: window, container: v1000ThemeMount, compact: true });
+    let cycleThermalPacingAction = null;
+    const statsHud = createV1000PersistentGpuStatusAndStats({
+      editorMod: EditorMod, doc: document, win: window, container: document.body,
+      onCyclePacing: () => cycleThermalPacingAction?.(),
+    });
+    const v1000ThemeSel = createFtThemeSelector({
+      doc: document, win: window, container: statsHud.getThemeMountElement() || document.body, compact: true,
+    });
     const loadingChannel = createFtLoadingFlowChannel({ flowId: 'v1000_boot', mode: FT_LOADING_MODES.COLD_BOOT, initialMessage: 'Stage 0 · 正在初始化四轨统一 WebGPU 骨架…' });
     const loadingOverlay = createFtLoadingFlowOverlay({
       channel: loadingChannel, container: document.body, doc: document, windowObj: window,
@@ -431,18 +445,47 @@
     }
 
     async function main() {
+      const bootTracker = createBootMetricsTracker({ yieldFn: yieldFrame });
       loadingChannel.setCapability({ backend: navigator.gpu ? 'webgpu' : 'webgl2', degraded: !navigator.gpu, reason: navigator.gpu ? '' : '未检测到 WebGPU 适配器' });
       if (!navigator.gpu) { showErr('当前浏览器不支持 WebGPU，请使用 Chrome/Edge 113+ 并启用硬件加速。'); return; }
-      loadingChannel.setStage(FT_LOADING_STAGES.PSO_WARMUP, { progress: 0.28, message: 'Stage 2 · 正在构建 FT-VM DAG 与四轨统一 WebGPU 管线…' });
+      // 首帧立刻让出主线程，保证 FtLoadingFlowOverlay 以 60fps 先渲染出来，绝不黑屏冻死！
+      await bootTracker.yieldSlice('overlay_first_paint');
+      loadingChannel.setStage(FT_LOADING_STAGES.PSO_WARMUP, { progress: 0.08, message: 'Stage 2 · 正在异步预编译 WebGPU 四轨核心着色器管线…' });
 
-      // ─── A. 烘焙 FT-VM 资产 + 实测 SoA 压缩比 ───
+      // ─── A0. 异步管线预热（createComputePipelineAsync / createRenderPipelineAsync，分波次让帧） ───
+      const prewarmed = await initPrewarmedV1000WebGpu({
+        canvas, navigatorObj: navigator, hdrFormat: 'rgba16float', tracker: bootTracker,
+        onProgress: ({ done, total, progress, label }) => {
+          loadingChannel.setStage(FT_LOADING_STAGES.PSO_WARMUP, {
+            progress: 0.08 + progress * 0.34,
+            message: `Stage 2 · 异步编译 WebGPU 管线 (${done}/${total}) · ${label}`,
+          });
+        },
+      });
+      if (!prewarmed.ok) { showErr(`WebGPU 初始化失败: ${prewarmed.reason}`); return; }
+
+      // ─── A1. 分帧构建 8 层 256x256 PBR 纹理数组（每层主动让帧，彻底根治 ~400ms CPU 同步冻屏） ───
+      const asyncPbrTextures = await buildPbrTextureArrayAsync(prewarmed.device, {
+        size: 256, layerCount: 8, yieldEveryLayers: 1,
+        yieldFn: () => bootTracker.yieldSlice('pbr_tex_layer'),
+        onProgress: ({ stage, completed, total, progress }) => {
+          loadingChannel.setStage(FT_LOADING_STAGES.ASSET_STREAM, {
+            progress: 0.42 + progress * 0.16,
+            message: `Stage 3 · 分帧构建 PBR 纹理数组 (${stage} ${completed}/${total})`,
+          });
+        },
+      });
+
+      // ─── A2. 分帧烘焙 FT-VM 资产 + 实测 SoA 压缩比 ───
       const towerGeo = buildTowerGeoForVm(22, 7);
-      const groundGeo = buildGroundPlaneForVm(920, 32);
       const soaBench = encodeClusterVerticesSoa({ positions: towerGeo.positions, normals: towerGeo.normals, uvs: towerGeo.uvs });
       document.getElementById('st-soa').textContent = `12B/顶 (${soaBench.compressionRatio}× 省存)`;
-
       const towerFtvm = buildVirtualMeshDagToFtvm(towerGeo, { maxTrisPerCluster: 128 }).buffer;
+      await bootTracker.yieldSlice('vm_tower_dag');
+
+      const groundGeo = buildGroundPlaneForVm(920, 32);
       const groundFtvm = buildVirtualMeshDagToFtvm(groundGeo, { maxTrisPerCluster: 128 }).buffer;
+      await bootTracker.yieldSlice('vm_ground_dag');
 
       // 布置 FT-VM 连续地貌地面(assetIndex=1) + 环绕巨型要塞塔(assetIndex=0，含 180m~480m 远环验证 8×8 八面体 3D Impostor)
       const vmInstances = [{ assetIndex: 1, materialId: 5, x: 0, y: 0, z: 0, scale: 1 }];
@@ -451,13 +494,8 @@
         const angle = (i * 2.39996) % (Math.PI * 2);
         const scale = i < 48 ? (1.1 + (i % 3) * 0.35) : (1.5 + (i % 4) * 0.45);
         vmInstances.push({
-          assetIndex: 0,
-          materialId: i % 8,
-          x: Math.cos(angle) * ring,
-          y: -0.5,
-          z: Math.sin(angle) * ring,
-          scale,
-          rotY: angle,
+          assetIndex: 0, materialId: i % 8,
+          x: Math.cos(angle) * ring, y: -0.5, z: Math.sin(angle) * ring, scale, rotY: angle,
         });
       }
 
@@ -467,6 +505,8 @@
         canvas,
         ftvmBuffers: [towerFtvm, groundFtvm],
         instances: vmInstances,
+        customPbrTextures: asyncPbrTextures,
+        navigatorObj: prewarmed.passthroughNavigator,
         createHiZPyramid: createWebGpuHiZPyramid,
         enableHiZ: true,
         enableCsm: true,
@@ -479,21 +519,20 @@
         waterConfig: { enabled: true, waterLevel: -1.2, waveAmp: 0.22, boundsXZ: [-420, 420, -420, 420] },
         onGpuFrameDone: () => frameLoop?.notifyGpuFrameDone?.(),
       });
-      if (!vmRenderer.supported) { showErr(`WebGPU 初始化失败: ${vmRenderer.reason}`); return; }
-      loadingChannel.setStage(FT_LOADING_STAGES.PSO_WARMUP, { progress: 0.72, message: 'Stage 2 · 正在装配 50K Instance / StaticBatch 与 GI/后效管线…' });
+      if (!vmRenderer.supported) { prewarmed.restoreDevice(); showErr(`WebGPU 初始化失败: ${vmRenderer.reason}`); return; }
+      await bootTracker.yieldSlice('vm_renderer_init');
+      loadingChannel.setStage(FT_LOADING_STAGES.ASSET_STREAM, { progress: 0.64, message: 'Stage 3 · 正在分帧装配 50K Instance / StaticBatch 与 GI/后效管线…' });
 
       const { device, hdrFormat } = vmRenderer;
       const giSwitcher = createWebGpuDynamicGiSwitcher({ device, initialMode: 'sh16', configRegistry });
       giSwitcher.setColorMipmapGain(0.22);
       const simpleBloom = createWebGpuSimpleBloomPass({ device, configRegistry });
       const simpleDof = createWebGpuSimpleDofPass({ device, configRegistry });
+      await bootTracker.yieldSlice('gi_and_post_init');
       const atmoSystem = createWebGpuAtmosphericSkyLutSystem({ device, configRegistry, enableFroxelFog: false });
       let curSkyMode = 'sky1', curFogMode = 'off', skyLutDetailOn = false, skyLutDetailStrength = 0.45;
       const atmoComposite = createWebGpuAtmosphereCompositePass({ device, configRegistry, enabled: true, skyMode: curSkyMode, fogMode: curFogMode, skyLutDetailEnabled: skyLutDetailOn, skyLutDetailStrength });
-      const ftEditorMenu = mountFtEditorMenuWithPublishLauncher({
-        container: document.body, windowObject: window, currentScenePath: 'examples/v1000-unified-4track-webgpu-hybrid-demo.html',
-        extraMenuItems: [{ groupId: 'scene', id: 'v1000_overview', label: '重置枢纽全景视角', onAction: () => document.getElementById('cam-overview')?.click() }],
-      });
+      let configPanel = null;
       const mainLightState = { exists: true, enabled: true, elevationDeg: 42, azimuthDeg: 33, direction: [0.62, 0.67, 0.41], color: [1.0, 0.93, 0.82], intensity: 3.1 };
       const syncHybridMainLight = (patch = {}) => {
         if (patch.exists !== undefined) mainLightState.exists = Boolean(patch.exists);
@@ -518,7 +557,7 @@
         vmRenderer.setEnvironmentColors({ skyZenith: env.skyZenith, skyHorizon: env.horizon, fogColor: env.horizon, groundBounce: env.groundBounce });
         vmRenderer.setFogDensity(curFogMode === 'off' ? 0.0012 : 0.0);
         const btnSun = document.getElementById('btn-main-sun');
-        if (btnSun) { btnSun.classList.toggle('active', effSun.enabled); btnSun.textContent = `☀ 主平行光: ${!mainLightState.exists ? '已删(零主光)' : (mainLightState.enabled ? '开' : '关(零主光)')}`; }
+        if (btnSun) { btnSun.classList.toggle('active', effSun.enabled); btnSun.textContent = `主平行光: ${!mainLightState.exists ? '已删(零主光)' : (mainLightState.enabled ? '开' : '关(零主光)')}`; }
         if (document.getElementById('rng-sun-el')) document.getElementById('rng-sun-el').value = String(Math.round(mainLightState.elevationDeg));
         if (document.getElementById('rng-sun-az')) document.getElementById('rng-sun-az').value = String(Math.round(mainLightState.azimuthDeg));
         if (document.getElementById('lbl-sun-angles')) document.getElementById('lbl-sun-angles').textContent = `${Math.round(mainLightState.elevationDeg)}° / ${Math.round(mainLightState.azimuthDeg)}°`;
@@ -676,66 +715,49 @@
           vmRenderer.setImpostorDistance(values.rendering.impostorDist);
         }
       });
-      createFtConfigEditorPanel({ configRegistry, initialDomain: 'atmosphere-post', initiallyOpen: false });
+      configPanel = createFtConfigEditorPanel({ configRegistry, initialDomain: 'atmosphere-post', initiallyOpen: false });
+      const asyncLoader = createFtAsyncAssetLoader({
+        loadingChannel, loadingTaskId: 'v1000_four_tracks', loadingLabel: '四轨资源分帧上传',
+        uploadBudgetMs: 4.0, enableIndexedDbCache: false, enableJobBatchBridge: false, forceWorkerFallback: true,
+      });
 
-      // ─── B. FT-Instance GPU-Driven Culler（50,000 实例零 CPU 上传） ───
+      // ─── B. FT-Instance GPU-Driven Culler（50,000 实例分帧切片打包 + 零主线程长卡顿） ───
       const INSTANCE_COUNT = 50000;
-      const instItems = [];
-      let seed = 1337;
-      const rand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
-      for (let i = 0; i < INSTANCE_COUNT; i += 1) {
-        const a = rand() * Math.PI * 2;
-        const r = 24 + Math.pow(rand(), 0.72) * 410;
-        const sx = 0.55 + rand() * 1.45, sy = 0.7 + rand() * 2.6, sz = 0.55 + rand() * 1.45;
-        let ix = Math.cos(a) * r, iz = Math.sin(a) * r;
-        if (Math.abs(ix) < 11.5 && iz > -35.0 && iz < -13.0) iz -= 26.0;
-        instItems.push({
-          x: ix, y: -0.2, z: iz,
-          radius: Math.max(sx, sy, sz) * 1.5,
-          yaw: rand() * Math.PI * 2, sx, sy, sz,
-          r: 0.72 + rand() * 0.28, g: 0.68 + rand() * 0.28, b: 0.60 + rand() * 0.35,
-          materialId: i % 6, lod0Dist: 65, lod1Dist: 175, visible: true,
-        });
-      }
+      const { instItems, instancesFloat32 } = await buildSlicedInstancesAsync(INSTANCE_COUNT, {
+        sliceSize: 5000, packFn: packGpuInstancesFloat32, tracker: bootTracker,
+        onProgress: ({ done, total, progress }) => {
+          loadingChannel.setStage(FT_LOADING_STAGES.ASSET_STREAM, {
+            progress: 0.64 + progress * 0.14,
+            message: `Stage 3 · 分帧生成 FT-Instance (${done.toLocaleString()}/${total.toLocaleString()})`,
+          });
+        },
+      });
       const lodMeshes = [buildSpireMesh(10, 0.72, 2.8), buildSpireMesh(6, 0.72, 2.8), buildSpireMesh(4, 0.72, 2.8)];
       const instCuller = createWebGpuInstanceCuller({
         device,
-        instancesFloat32: packGpuInstancesFloat32(instItems),
+        instancesFloat32,
         instanceCount: INSTANCE_COUNT,
         lodIndexCounts: lodMeshes.map((m) => m.indicesUint32.length),
         maxDrawDist: 520,
       });
+      await bootTracker.yieldSlice('inst_culler_init');
 
-      // ─── C. FT-StaticBatch 跨材质 1-DC 分块合批（320 栋异构哨站建筑 + 动态隐藏 + 惰性压缩） ───
+      // ─── C. FT-StaticBatch 跨材质 1-DC 分块合批（320 栋分帧构建 + 动态隐藏 + 惰性压缩） ───
       const batchMerger = createFtStaticBatchChunkMerger({
         chunkSize: 64,
         crossMaterialMerge: true,
         autoCompact: true,
         compactThreshold: 0.30,
       });
-      const staticItemIds = [];
-      const staticPickSpecs = [];
-      for (let i = 0; i < 320; i += 1) {
-        const ring = 22 + (i % 6) * 14;
-        const a = (i / 320) * Math.PI * 2 * 5 + (i % 6) * 0.3;
-        const bx = Math.cos(a) * ring, bz = Math.sin(a) * ring;
-        if (Math.abs(bx) < 12.5 && bz > -36.0 && bz < -12.0) continue; // 留出北侧 GIVolume 室内石殿暗房净空
-        const bw = 2.6 + (i % 3) * 1.1, bh = 3.2 + (i % 5) * 1.9, bd = 2.6 + ((i + 1) % 3) * 1.1;
-        const box = buildBoxMesh(bw, bh, bd, 0, bh * 0.5 - 0.2, 0);
-        const id = `outpost_${i}`;
-        staticItemIds.push(id);
-        staticPickSpecs.push({ id, name: `哨站合批建筑 #${i}`, x: bx, y: bh * 0.5 - 0.2, z: bz, hw: bw * 0.5, hh: bh * 0.5, hd: bd * 0.5, matId: i % 6 });
-        batchMerger.addStaticMesh({
-          itemId: id,
-          x: bx, y: 0, z: bz,
-          materialKey: `mat_${i % 6}`,
-          materialId: i % 6,
-          positions: box.positions,
-          normals: box.normals,
-          uvs: box.uvs,
-          indices: box.indices,
-        });
-      }
+      const { staticItemIds, staticPickSpecs } = await buildSlicedStaticBatchAsync(batchMerger, buildBoxMesh, {
+        totalBuildings: 320, sliceSize: 64, tracker: bootTracker,
+        onProgress: ({ done, total, progress }) => {
+          loadingChannel.setStage(FT_LOADING_STAGES.ASSET_STREAM, {
+            progress: 0.78 + progress * 0.10,
+            message: `Stage 3 · 分帧构建 FT-StaticBatch 建筑 (${done}/${total})`,
+          });
+        },
+      });
       // 附加 GIVolume 室内石殿暗房顶盖、三面围墙与高饱和 Soft-Reinhard 熔岩发光火盆 (materialId=11)
       const roomParts = [
         { id: 'darkroom_roof', label: 'GIVolume 石殿顶盖', w: 18, h: 1.0, d: 18, x: 0, y: 8.6, z: -24, box: buildBoxMesh(18, 1.0, 18), mat: 2 },
@@ -753,19 +775,39 @@
         });
       }
       batchMerger.flushAll();
+      await bootTracker.yieldSlice('static_batch_flush');
 
-      // ─── D. 组装四轨统一 WebGPU 混合渲染 Pass（共享同一 Reversed-Z / 屏幕阴影 / HDR） ───
+      // ─── D. 组装四轨统一 WebGPU 混合渲染 Pass（经 FtAsyncAssetLoader 分帧上传闸门提交 Chunk） ───
       const hybridPass = createWebGpuUnifiedHybridPass({ device, hdrFormat, instanceCuller: instCuller });
-      hybridPass.setInstanceLodMeshes(lodMeshes);
+      const uploadQueue = asyncLoader.getUploadQueue();
+      const uploadJobs = [
+        uploadQueue.enqueue({ id: 'inst_lod_meshes', priority: 0, byteLength: 65536, estimatedMs: 0.8, uploadFn: () => hybridPass.setInstanceLodMeshes(lodMeshes) }),
+      ];
       for (const ch of batchMerger.getMergedChunks()) {
-        hybridPass.uploadStaticChunk(ch.key, {
-          positions: ch.positions,
-          normals: ch.normals,
-          materialIds: ch.materialIds,
-          indices: ch.indices instanceof Uint32Array ? ch.indices : new Uint32Array(ch.indices),
-          activeIndexCount: ch.activeIndexCount,
-        });
+        const indicesU32 = ch.indices instanceof Uint32Array ? ch.indices : new Uint32Array(ch.indices);
+        const bytes = ch.positions.byteLength + ch.normals.byteLength + indicesU32.byteLength;
+        uploadJobs.push(uploadQueue.enqueue({
+          id: `static_chunk_${ch.key}`, priority: 1, byteLength: bytes, estimatedMs: 1.0,
+          uploadFn: () => hybridPass.uploadStaticChunk(ch.key, {
+            positions: ch.positions, normals: ch.normals, materialIds: ch.materialIds,
+            indices: indicesU32, activeIndexCount: ch.activeIndexCount,
+          }),
+        }));
       }
+      let pumpGuard = 0;
+      while (uploadQueue.getStats().pendingCount > 0 && pumpGuard < 64) {
+        uploadQueue.pump(4.0);
+        pumpGuard += 1;
+        loadingChannel.setStage(FT_LOADING_STAGES.ASSET_STREAM, {
+          progress: 0.88 + Math.min(0.10, (pumpGuard / Math.max(1, uploadJobs.length)) * 0.10),
+          message: `Stage 3 · 分帧上传四轨 GPU 几何块 (${uploadQueue.getStats().totalUploadedCount}/${uploadJobs.length})`,
+        });
+        await bootTracker.yieldSlice(`gpu_upload_pump_${pumpGuard}`);
+      }
+      while (uploadQueue.getStats().pendingCount > 0) uploadQueue.pump(16.0);
+      await Promise.all(uploadJobs);
+      // 关键：冷启装配完毕即刻还原 GPUDevice 原生方法，保证运行期 0 代理、0 额外 BindGroup！
+      const prewarmCacheStats = prewarmed.restoreDevice();
 
       // ─── E. FT-SingleObject（广场中央 6 座动态旋转能源核心，每帧实时动画） ───
       const heroBaseBox = buildBoxMesh(2.2, 6.4, 2.2, 0, 3.2, 0);
@@ -984,7 +1026,7 @@
                 },
               },
             );
-            hybridContextMenu.openWithItems(clientX, clientY, items, `🎯 ${hit.track} · ${hit.name}`);
+            hybridContextMenu.openWithItems(clientX, clientY, items, `${hit.track} · ${hit.name}`);
           } else {
             const items = buildStandardEntityMenuItems({ kind: 'blank' }, {
               onCreateDirectionalLight: () => syncHybridMainLight({ exists: true, enabled: true }),
@@ -992,13 +1034,13 @@
               onResetCamera: () => cam?.lookAt?.([0, 34, 86], [0, 4, 0]),
             });
             if (mainLightState.exists) {
-              items.push({ separator: true }, { id: 'del_dir_light', label: '🗑️ 移除主方向光 (诚实零平行光)', danger: true, onClick: () => syncHybridMainLight({ exists: false, enabled: false }) });
+              items.push({ separator: true }, { id: 'del_dir_light', label: '移除主方向光 (诚实零平行光)', danger: true, onClick: () => syncHybridMainLight({ exists: false, enabled: false }) });
             }
             hybridContextMenu.openWithItems(clientX, clientY, items, 'FTEditor 四轨场景菜单');
           }
         },
         onSelectionChange: (sel) => {
-          gizmoBar.setStatus(sel ? `🎯 ${sel.track} · ${sel.name}` : '左键点选四轨物体 · F 聚焦', Boolean(sel));
+          gizmoBar.setStatus(sel ? `${sel.track} · ${sel.name}` : '左键点选四轨物体 · F 聚焦', Boolean(sel));
         },
         onResize: ({ width, height, dpr }) => {
           const w = Math.max(64, Math.floor(width * dpr)), h = Math.max(64, Math.floor(height * dpr));
@@ -1077,11 +1119,10 @@
         },
         onStats1s: (rep) => {
           const st = vmRenderer.getStats();
-          const gpuMs = st.gpuTiming?.supported && st.gpuTiming.totalGpuMs > 0
-            ? `硬件GPU ${st.gpuTiming.totalGpuMs.toFixed(2)}ms`
-            : `帧均 ${rep.frameMs.toFixed(2)}ms`;
+          const gpuMs = st.gpuTiming?.supported && st.gpuTiming.totalGpuMs > 0 ? st.gpuTiming.totalGpuMs : 0;
+          const gpuText = gpuMs > 0 ? `硬件GPU ${gpuMs.toFixed(2)}ms` : `帧均 ${rep.frameMs.toFixed(2)}ms`;
           const paceTag = rep.thermalPacing === FT_THERMAL_PACING_MODES.VSYNC_60 ? '护温60' : (rep.thermalPacing === FT_THERMAL_PACING_MODES.PACED_120 ? '120Hz' : '无锁');
-          document.getElementById('st-fps').textContent = `${rep.fps.toFixed(1)} FPS · ${gpuMs} (${paceTag})`;
+          document.getElementById('st-fps').textContent = `${rep.fps.toFixed(1)} FPS · ${gpuText} (${paceTag})`;
           document.getElementById('st-csm').textContent = `${Math.round((st.csmStaticCacheHitRate || 0) * 100)}% 缓存跳过`;
           document.getElementById('st-imp').textContent = `${st.impostorOctGrid}×${st.impostorOctGrid} = 64视角 · ${st.impostorCount} 激活`;
           const stGiEl = document.getElementById('st-givol');
@@ -1090,6 +1131,21 @@
               ? `暗房体积 ${Math.round(giVolEvalScratch.dominantVolumeWeight * 100)}% · 天光 ${Math.round(giVolEvalScratch.skyVisibility * 100)}%`
               : '室外天光 100%';
           }
+          const hybSt = hybridPass.getStats();
+          statsHud.update({
+            fps: rep.fps, frameMs: rep.frameMs, cpuMs: rep.cpuMs || 0, gpuMs, thermalPacing: rep.thermalPacing,
+            width: canvas.width, height: canvas.height, dpr: Math.min(window.devicePixelRatio || 1, 1.5),
+            renderScale: st.renderScale || 1,
+            drawCalls: (st.drawCalls || 0) + (hybSt.staticChunkDrawCalls || 0) + 4,
+            sourceTris: st.sourceSceneLod0Tris || 0, uniqueTris: st.renderedTotalTris || 0,
+            hwTris: st.renderedHwTris || 0, swTris: st.renderedSwTris || 0,
+            vmDrawCalls: st.drawCalls, staticDrawCalls: hybSt.staticChunkDrawCalls,
+            csmHitRate: st.csmStaticCacheHitRate || 0, impostorCount: st.impostorCount, impostorGrid: st.impostorOctGrid,
+            cullChunk: st.visibleChunks || 0, cullInst: st.instSurviving || 0, cullClu: st.gpuVisibleClusters || 0,
+            pagePoolPages: st.streaming?.residentPages || 0, pagePoolMb: (st.streaming?.usedBytes || 0) / (1024 * 1024),
+            perPass: st.gpuTiming?.byBucket || {},
+            bootMetrics: window.__v1000BootMetrics || null,
+          });
         },
       });
       frameLoop = host.loop;
@@ -1174,7 +1230,7 @@
         const pBtn = document.getElementById('btn-pause-heroes');
         if (pBtn) {
           pBtn.classList.toggle('active', !heroesAnimating);
-          pBtn.textContent = heroesAnimating ? '⏸ 静止英雄(验静态0重绘)' : '▶ 恢复英雄旋转';
+          pBtn.textContent = heroesAnimating ? '静止英雄(验静态0重绘)' : '恢复英雄旋转';
         }
         document.getElementById('chk-spot-shadow').checked = localLightState.spotShadow;
         document.getElementById('chk-dual-point-shadow').checked = localLightState.pointDualShadow;
@@ -1221,18 +1277,110 @@
         rebuildHybridLocalLights(); syncLocalLightUi();
       };
 
-      const setThermalPacing = (mode) => { host.setThermalPacing(mode); syncPaceUi(host.getThermalPacing()); return host.getThermalPacing(); };
+      const setThermalPacing = (mode) => {
+        host.setThermalPacing(mode);
+        const curPace = host.getThermalPacing();
+        syncPaceUi(curPace);
+        statsHud.update({ thermalPacing: curPace, width: canvas.width, height: canvas.height, dpr: Math.min(window.devicePixelRatio || 1, 1.5), bootMetrics: window.__v1000BootMetrics || null });
+        return curPace;
+      };
+      cycleThermalPacingAction = () => {
+        const cur = host.getThermalPacing();
+        const next = cur === FT_THERMAL_PACING_MODES.VSYNC_60
+          ? FT_THERMAL_PACING_MODES.PACED_120
+          : (cur === FT_THERMAL_PACING_MODES.PACED_120 ? FT_THERMAL_PACING_MODES.UNCAPPED : FT_THERMAL_PACING_MODES.VSYNC_60);
+        return setThermalPacing(next);
+      };
       document.getElementById('grp-pace')?.addEventListener('click', (e) => {
         const p = e.target.closest('button')?.dataset?.pace;
         if (p) setThermalPacing(p);
       });
       syncPaceUi(host.getThermalPacing());
+
+      // ─── G. 接入跨页 100% 一致固定 6 大 FT 主菜单（未支持项原位灰置 enabled: false，绝不缺项） ───
+      const hudEl = document.getElementById('hud');
+      const applyThemeChoice = (themeId) => {
+        EditorMod.applyFtEditorTheme?.(themeId, document, window);
+        v1000ThemeSel?.setTheme?.(themeId);
+      };
+      const exportV1000SnapshotJson = () => {
+        const payload = {
+          scene: 'v1000-unified-4track-webgpu-hybrid',
+          camera: cam?.getState?.() || null,
+          mainLight: { ...mainLightState },
+          skyMode: curSkyMode, fogMode: curFogMode, giMode: giSwitcher.getMode(),
+          thermalPacing: host.getThermalPacing(),
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = 'v1000-scene-config.json'; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      };
+      const ftEditorMenu = mountV1000CanonicalFtMenu({
+        editorMod: { ...EditorMod, mountFtEditorMenuWithPublishLauncher },
+        container: document.body,
+        windowObject: window,
+        currentScenePath: 'examples/v1000-unified-4track-webgpu-hybrid-demo.html',
+        canonicalHandlers: {
+          file_new_scene: () => { document.getElementById('btn-restore')?.click(); document.getElementById('cam-overview')?.click(); setModeBtn('mode-lit', 0); },
+          file_save_json: exportV1000SnapshotJson,
+          scene_spawn_dir_light: () => syncHybridMainLight({ exists: true, enabled: true }),
+          scene_spawn_point_light: () => document.getElementById('btn-local-shadow-preset')?.click(),
+          scene_spawn_spot_light: () => document.getElementById('btn-local-shadow-preset')?.click(),
+          rendering_quick_statistics: { getChecked: () => statsHud.isOpen(), onAction: () => statsHud.toggle() },
+          rendering_thermal_60hz: {
+            getChecked: () => host.getThermalPacing() === FT_THERMAL_PACING_MODES.VSYNC_60,
+            onAction: () => setThermalPacing(host.getThermalPacing() === FT_THERMAL_PACING_MODES.VSYNC_60 ? FT_THERMAL_PACING_MODES.PACED_120 : FT_THERMAL_PACING_MODES.VSYNC_60),
+          },
+          tools_json_config: () => configPanel?.toggle?.(),
+          view_layout_default: () => { if (hudEl) hudEl.style.display = ''; statsHud.close(); },
+          view_layout_wide: () => { if (hudEl) hudEl.style.display = 'none'; },
+          view_layout_profiler: () => { if (hudEl) hudEl.style.display = ''; statsHud.open(); },
+          view_theme_song_dunhuang: () => applyThemeChoice('song-dunhuang'),
+          view_theme_studio_slate: () => applyThemeChoice('studio-slate'),
+          view_theme_celadon_mist: () => applyThemeChoice('celadon-mist'),
+        },
+      });
+
+      const rawBootMetrics = bootTracker.finalize('v1000_boot_ready');
+      window.__v1000BootMetrics = {
+        ...rawBootMetrics,
+        prewarmHits: prewarmCacheStats.hitCount,
+        prewarmMisses: prewarmCacheStats.missCount,
+        asyncUploadedChunks: asyncLoader.getTelemetry().uploadQueue.totalUploadedCount,
+      };
+      statsHud.update({
+        thermalPacing: host.getThermalPacing(), width: canvas.width, height: canvas.height,
+        dpr: Math.min(window.devicePixelRatio || 1, 1.5),
+        bootMetrics: window.__v1000BootMetrics,
+      });
+
       host.start();
       loadingChannel.complete('四轨统一 WebGPU 单靶管线就绪');
       window.__FT_V1000_LOADING__ = { loadingChannel, loadingOverlay };
+      window.addEventListener('pagehide', () => {
+        host.dispose?.();
+        asyncLoader.dispose();
+        statsHud.dispose();
+        vmRenderer?.dispose?.();
+        asyncPbrTextures?.dispose?.();
+      }, { once: true });
 
       window.__FT_HYBRID_BENCH__ = {
-        getStats: () => ({ vm: vmRenderer.getStats(), batch: batchMerger.getStats(), hybrid: hybridPass.getStats(), soaRatio: soaBench.compressionRatio, thermalPacing: frameLoop.getThermalPacing(), loopStats: frameLoop.getStats() }),
+        getStats: () => ({ vm: vmRenderer.getStats(), batch: batchMerger.getStats(), hybrid: hybridPass.getStats(), soaRatio: soaBench.compressionRatio, thermalPacing: frameLoop.getThermalPacing(), loopStats: frameLoop.getStats(), bootMetrics: window.__v1000BootMetrics, asyncLoader: asyncLoader.getTelemetry() }),
+        getBootMetrics: () => ({ ...window.__v1000BootMetrics }),
+        toggleStatistics: () => statsHud.toggle(),
+        getStatisticsOpen: () => statsHud.isOpen(),
+        getCanonicalMenuGroups: () => ftEditorMenu.menuRegistry.listMenus().map((g) => ({
+          id: g.id, label: g.label, itemCount: g.items.length, enabledCount: g.items.filter((it) => it.enabled).length,
+        })),
+        getCanonicalMenuSnapshot: () => ftEditorMenu.menuRegistry.listMenus().map((g) => ({
+          id: g.id, label: g.label, items: g.items.map((it) => ({ id: it.id, label: it.label, enabled: it.enabled })),
+        })),
+        ftEditorMenu,
+        statsHud,
+        asyncLoader,
         setThermalPacing,
         getThermalPacing: () => frameLoop.getThermalPacing(),
         setZenith: () => { cam.setPose({ position: [0, 290, 6], yaw: 0, pitch: -1.53 }); },

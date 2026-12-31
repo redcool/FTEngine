@@ -232,13 +232,14 @@ export function createFtSceneEditorController({
     historyPanel.showToast('💾 已标记当前为保存点');
   }
 
-  // 3. 零耦合向顶部 FT 菜单栏注册「编辑」分组（动态显示撤销/重做具体步骤名与可用态）
+  // 3. 零耦合向顶部 FT 菜单栏注册「编辑」分组（严格沿用规范 order 保证跨页菜单顺序 100% 一致）
   if (menuRegistry) {
-    menuRegistry.registerGroup({ id: 'edit', label: '编辑', order: 15 });
+    menuRegistry.registerGroup({ id: 'edit', label: '编辑', order: 20 });
     menuRegistry.registerItem('edit', {
       id: 'edit_undo',
       label: '撤销',
       shortcut: 'Ctrl+Z',
+      order: 10,
       getLabel: () => {
         const s = stack.getHistorySummary();
         return s.lastUndoLabel ? `撤销 · ${s.lastUndoLabel}` : '撤销（无记录）';
@@ -250,6 +251,7 @@ export function createFtSceneEditorController({
       id: 'edit_redo',
       label: '重做',
       shortcut: 'Ctrl+Y',
+      order: 20,
       getLabel: () => {
         const s = stack.getHistorySummary();
         return s.lastRedoLabel ? `重做 · ${s.lastRedoLabel}` : '重做（无记录）';
@@ -261,6 +263,7 @@ export function createFtSceneEditorController({
       id: 'edit_delete_selected',
       label: '删除选中物体 / 光源',
       shortcut: 'Delete',
+      order: 50,
       separatorBefore: true,
       getEnabled: () => !stack.isLocked && Boolean(sceneAdapter.getSelection?.()),
       onAction: () => executeDeleteSelected(),
@@ -269,6 +272,7 @@ export function createFtSceneEditorController({
       id: 'edit_history_panel',
       label: '操作历史面板',
       shortcut: 'Ctrl+H',
+      order: 60,
       separatorBefore: true,
       getChecked: () => historyPanel.isOpen,
       onAction: () => historyPanel.toggle(),
@@ -276,6 +280,7 @@ export function createFtSceneEditorController({
     menuRegistry.registerItem('edit', {
       id: 'edit_clear_history',
       label: '清空操作历史',
+      order: 70,
       getEnabled: () => !stack.isLocked && (stack.getHistorySummary().undoCount + stack.getHistorySummary().redoCount) > 0,
       onAction: () => { stack.clear(); historyPanel.showToast('已清空操作历史'); },
     });

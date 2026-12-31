@@ -157,15 +157,24 @@ export function createWebGpuGizmo2dOverlay({
   function pickLightGizmoAt(px, py, camPose, w, h) {
     if (!getShowLightGizmos()) return -1;
     const lights = getLights() || [];
-    let bestIdx = -1, bestDist = 18;
+    let bestIdx = -1, bestDist = 20;
     for (let i = 0; i < lights.length; i += 1) {
       const L = lights[i];
+      if (!L) continue;
       const sp = projectWorldToScreenPx({ x: L.x, y: L.y, z: L.z }, camPose, w, h);
       if (!sp || !sp.visible) continue;
+      const hitRad = L.type === 'directional' ? 22 : 18;
       const d = Math.hypot(px - sp.x, py - sp.y);
-      if (d < bestDist) { bestDist = d; bestIdx = i; }
+      if (d < Math.min(bestDist, hitRad)) { bestDist = d; bestIdx = i; }
     }
     return bestIdx;
+  }
+
+  function pickLightAt(px, py) {
+    const camPose = extractCameraPose(activeCamera);
+    if (!camPose) return -1;
+    const { w, h } = getRect();
+    return pickLightGizmoAt(px, py, camPose, w, h);
   }
 
   function beginDrag(ev, hit, camPose, px, py, w, h) {
@@ -237,7 +246,8 @@ export function createWebGpuGizmo2dOverlay({
     if (lightHit >= 0) {
       ev.preventDefault();
       ev.stopImmediatePropagation();
-      onSelectLight?.(lightHit);
+      const lights = getLights() || [];
+      onSelectLight?.(lightHit, lights[lightHit] || null);
       return;
     }
 
@@ -364,7 +374,9 @@ export function createWebGpuGizmo2dOverlay({
     let lKey = '';
     for (let i = 0; i < lights.length; i += 1) {
       const L = lights[i];
-      lKey += `${f2(L.x)},${f2(L.y)},${f2(L.z)},${f1(L.radius || 0)},${L.type === 'spot' ? (L.direction || []).map(f2).join(',') : ''};`;
+      if (!L) continue;
+      const dirKey = (L.type === 'spot' || L.type === 'directional') ? (L.direction || []).map(f2).join(',') : '';
+      lKey += `${L.type || 'point'}:${f2(L.x)},${f2(L.y)},${f2(L.z)},${f1(L.radius || 0)},${f2(L.coneAngle || 0)},${f2(L.innerConeAngle || 0)},${dirKey};`;
     }
     const sKey = selection
       ? `${selection.kind}:${selection.id}:${selection.position.map(f2).join(',')}:${selection.rotationDeg.map(f1).join(',')}:${selection.scale.map(f2).join(',')}:${mode}:${space}:${activeH}:${activeHoverId}:${dragState?.liveDeltaText || ''}`
@@ -383,6 +395,7 @@ export function createWebGpuGizmo2dOverlay({
 
   return {
     render,
+    pickLightAt,
     cancelActiveDrag,
     get isDragging() { return Boolean(dragState); },
     setCamera(nextCamera) { if (nextCamera) { activeCamera = nextCamera; lastRenderKey = ''; } },
