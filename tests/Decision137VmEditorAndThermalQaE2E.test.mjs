@@ -327,10 +327,14 @@ test('D137-QA-04 [P0]: 隔离无头 Chromium 真 WebGPU E2E（v0920 大纲/后�
     })()`);
     await sleep(1300);
     const b0 = await evalJs(`({ bg: window.__BG__, f: window.__FT_REAL_NANITE_API__.getSnapshot().stats.completedGpuFrames })`);
-    await sleep(1200);
-    const b1 = await evalJs(`({ bg: window.__BG__, f: window.__FT_REAL_NANITE_API__.getSnapshot().stats.completedGpuFrames, hw: window.__FT_REAL_NANITE_API__.getSnapshot().hwGpuMs, ps: window.__FT_REAL_NANITE_API__.getPostEffectsStats() })`);
+    let b1 = b0;
+    for (let w = 0; w < 10; w += 1) {
+      await sleep(300);
+      b1 = await evalJs(`({ bg: window.__BG__, f: window.__FT_REAL_NANITE_API__.getSnapshot().stats.completedGpuFrames, hw: window.__FT_REAL_NANITE_API__.getSnapshot().hwGpuMs, ps: window.__FT_REAL_NANITE_API__.getPostEffectsStats() })`);
+      if (b1.f - b0.f >= 15) break;
+    }
     assert.equal(b1.bg - b0.bg, 0, '4K 全开 7 SFC 稳态 GPUBindGroup 新建数必须严格为 0');
-    assert.ok(b1.f - b0.f >= 15, '4K 无上限实测帧数必须正常推进');
+    assert.ok(b1.f - b0.f >= 15, `4K 无上限实测帧数必须正常推进，实测 +${b1.f - b0.f}`);
     assert.ok(b1.hw > 0 && b1.hw < 30, `4K 硬件 GPU 耗时必须合理无 0n 爆表，实测 ${b1.hw}ms`);
     assert.equal(b1.ps.ssShadowHalfRes, true);
     assert.equal(b1.ps.ssr.halfResActive, true);

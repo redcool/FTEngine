@@ -3,7 +3,7 @@
 
 import { buildFtPbrCoreWgsl } from '../pbr-core/FtPbrCoreMath.js';
 import { buildFtUnifiedLightWgsl } from '../pbr-core/FtUnifiedLightMath.js';
-import { WGSL_ADDITIONAL_LIGHT_SHADOW_HELPER } from './WebGpuAdditionalLightShadowPass.js';
+import { WGSL_ADDITIONAL_LIGHT_SHADOW_HELPER, WGSL_SHADOW_ATLAS_SAMPLER_HELPER } from './WebGpuAdditionalLightShadowPass.js';
 import { WGSL_FT_CLUSTERED_LIGHT_LOOKUP } from './FtClusteredLightWgsl.js';
 
 const PBR_CORE_WGSL = buildFtPbrCoreWgsl();
@@ -42,12 +42,13 @@ struct HybridVsOut {
 @group(0) @binding(5) var mergedDepthTex : texture_2d<f32>;
 @group(0) @binding(6) var lightsTex : texture_2d<f32>;
 @group(0) @binding(7) var tileLightTex : texture_2d<u32>;
-@group(0) @binding(8) var csmTex : texture_depth_2d_array;
+@group(0) @binding(8) var shadowAtlasTex : texture_depth_2d;
 @group(0) @binding(9) var shadowCmpSampler : sampler_comparison;
+@group(0) @binding(10) var shadowMetaTex : texture_2d<f32>;
 
 ${PBR_CORE_WGSL}
 ${UNIFIED_LIGHT_WGSL}
-${WGSL_ADDITIONAL_LIGHT_SHADOW_HELPER}
+${WGSL_ADDITIONAL_LIGHT_SHADOW_HELPER}${WGSL_SHADOW_ATLAS_SAMPLER_HELPER}
 ${WGSL_FT_CLUSTERED_LIGHT_LOOKUP}
 
 fn resolveMaterialStyle(matId : u32, tint : vec3<f32>) -> vec3<f32> {
@@ -158,10 +159,10 @@ fn fsShade(in : HybridVsOut) -> @location(0) vec4<f32> {
         let lDir = toL * inverseSqrt(distSq);
         var locVis : f32 = 1.0;
         if (l3.w > 0.001 && l3.z >= 3.0) {
-          let lay0 = i32(round(l3.z)); let sl0 = clamp(lay0 - 3, 0, 7); let dual = l3.w > 1.5;
-          let s0 = ftSamplePerspectiveSlice4Tap(csmTex, shadowCmpSampler, in.worldPos, n, lDir, lay0, uHyb.addShadowVPs[sl0], uHyb.addShadowParams[sl0]);
+          let tile0 = i32(round(l3.z)) - 3; let dual = l3.w > 1.5;
+          let s0 = ftSampleAtlasShadowTile4Tap(shadowAtlasTex, shadowMetaTex, shadowCmpSampler, in.worldPos, n, lDir, tile0);
           var s1 = vec2<f32>(1.0, 0.0);
-          if (dual && sl0 < 7) { s1 = ftSamplePerspectiveSlice4Tap(csmTex, shadowCmpSampler, in.worldPos, n, lDir, lay0 + 1, uHyb.addShadowVPs[sl0 + 1], uHyb.addShadowParams[sl0 + 1]); }
+          if (dual && tile0 < 63) { s1 = ftSampleAtlasShadowTile4Tap(shadowAtlasTex, shadowMetaTex, shadowCmpSampler, in.worldPos, n, lDir, tile0 + 1); }
           locVis = ftResolveLocalShadowFactor(s0, s1, dual, select(l3.w, l3.w - 2.0, dual));
         }
         if (locVis > 0.001) {

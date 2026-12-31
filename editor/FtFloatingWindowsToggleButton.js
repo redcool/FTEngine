@@ -1,20 +1,23 @@
-// FtFloatingWindowsToggleButton.js — 屏幕最右上角「🪟 窗口」浮动面板显隐总控按钮（与最左上角「FT」按钮对称 · <=115L）。
-// 零 Three.js 依赖、兼容 Node 无头单测：
-//   - 点击或按 Tab 一键隐藏 / 恢复全部已注册的浮动窗口（记忆隐藏前哪些窗口处于打开态，再次点击原样恢复）；
-//   - 右键支持快速触发「还原全部面板默认位置与尺寸」。
+// FtFloatingWindowsToggleButton.js — 屏幕最右上角「窗口」浮动面板显隐总控按钮（100% FtUiTokens + SVG 0 Emoji · <=115L）。
+// 点击或按 Tab 一键隐藏 / 恢复全部已注册浮动窗口；右键支持快速触发「还原全部面板默认位置与尺寸」。
 
-const STYLE_ELEMENT_ID = 'ft-floating-windows-toggle-style';
+import { injectFtUiTokens } from './ui-core/FtUiTokens.js';
+import { createFtIcon } from './ui-core/FtIconRegistry.js';
+
+const STYLE_ELEMENT_ID = 'ft-floating-windows-toggle-style-v2';
 
 function ensureButtonStyles(documentObject) {
-  if (!documentObject || documentObject.getElementById(STYLE_ELEMENT_ID)) return;
+  if (!documentObject || typeof documentObject.createElement !== 'function') return;
+  injectFtUiTokens(documentObject);
+  if (documentObject.getElementById?.(STYLE_ELEMENT_ID)) return;
   const styleElement = documentObject.createElement('style');
   styleElement.id = STYLE_ELEMENT_ID;
-  styleElement.textContent = `
-.ft-win-toggle{position:fixed;top:10px;right:10px;z-index:19500;height:28px;padding:0 11px;border-radius:7px;cursor:pointer;border:1px solid rgba(56,189,248,0.55);background:rgba(15,23,42,0.92);color:#7dd3fc;font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif;font-size:11.6px;font-weight:700;box-shadow:0 4px 14px rgba(0,0,0,0.42);backdrop-filter:blur(10px);user-select:none;pointer-events:auto;}
-.ft-win-toggle:hover{background:rgba(14,165,233,0.26);color:#fff;}
-.ft-win-toggle.hidden-all{border-color:rgba(148,163,184,0.4);color:#94a3b8;background:rgba(15,23,42,0.72);}
-`;
-  documentObject.head.appendChild(styleElement);
+  styleElement.textContent = [
+    '.ft-win-toggle{position:fixed;top:10px;right:10px;z-index:19500;height:28px;padding:0 10px;border-radius:7px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;border:1px solid var(--ft-border-focus,rgba(90,143,163,.55));background:var(--ft-surface,rgba(23,25,28,.95));color:var(--ft-accent-hi,#72A6B9);font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif;font-size:11.6px;font-weight:700;box-shadow:0 4px 14px rgba(0,0,0,.42);backdrop-filter:blur(10px);user-select:none;pointer-events:auto;}',
+    '.ft-win-toggle:hover{background:var(--ft-accent-bg,rgba(90,143,163,.24));color:var(--ft-text-1,#DED9CE);}',
+    '.ft-win-toggle.hidden-all{border-color:var(--ft-border,rgba(222,217,206,.18));color:var(--ft-text-2,#9A968D);background:var(--ft-bg-1,#17191C);}',
+  ].join('\n');
+  (documentObject.head || documentObject.documentElement)?.appendChild?.(styleElement);
 }
 
 function isEditableElement(target) {
@@ -23,7 +26,7 @@ function isEditableElement(target) {
   return tagName === 'INPUT' || tagName === 'TEXTAREA' || tagName === 'SELECT' || Boolean(target.isContentEditable);
 }
 
-/** 创建屏幕最右上角「🪟 窗口」一键显隐全部浮动面板按钮。 */
+/** 创建屏幕最右上角「窗口」一键显隐全部浮动面板按钮（零 Emoji，支持 3 主题同步）。 */
 export function createFtFloatingWindowsToggleButton({
   windowManager,
   container = typeof document !== 'undefined' ? document.body : null,
@@ -37,12 +40,13 @@ export function createFtFloatingWindowsToggleButton({
 
   let disposed = false;
   const documentObject = container?.ownerDocument || (typeof document !== 'undefined' ? document : null);
-  let buttonElement = null;
+  let buttonElement = null, labelSpan = null;
 
   function syncButtonState(allHidden = windowManager.allPanelsHidden) {
     if (!buttonElement) return;
-    buttonElement.classList.toggle('hidden-all', Boolean(allHidden));
-    buttonElement.textContent = allHidden ? '🪟 窗口:隐' : '🪟 窗口';
+    buttonElement.classList?.toggle?.('hidden-all', Boolean(allHidden));
+    if (labelSpan) labelSpan.textContent = allHidden ? '窗口:隐' : '窗口';
+    else buttonElement.textContent = allHidden ? '窗口:隐' : '窗口';
     buttonElement.title = allHidden
       ? '已隐藏全部浮动窗口，点击或按 Tab 原样恢复（右键还原默认布局）'
       : '点击或按 Tab 一键隐藏全部浮动窗口（右键还原默认布局）';
@@ -55,10 +59,7 @@ export function createFtFloatingWindowsToggleButton({
     return nextHidden;
   }
 
-  const unsubscribeHidden = windowManager.onAllPanelsHiddenChange?.((hidden) => {
-    syncButtonState(hidden);
-  });
-
+  const unsubscribeHidden = windowManager.onAllPanelsHiddenChange?.((hidden) => syncButtonState(hidden));
   function handleKeyDown(event) {
     if (disposed || !enableTabHotkey || isEditableElement(event?.target)) return;
     if (event?.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey) {
@@ -70,40 +71,30 @@ export function createFtFloatingWindowsToggleButton({
   if (documentObject && container) {
     ensureButtonStyles(documentObject);
     buttonElement = documentObject.createElement('button');
-    buttonElement.type = 'button';
-    buttonElement.id = 'btn-ft-windows-toggle';
-    buttonElement.className = 'ft-win-toggle';
+    buttonElement.type = 'button'; buttonElement.id = 'btn-ft-windows-toggle'; buttonElement.className = 'ft-win-toggle';
+    const ico = createFtIcon('layout', { doc: documentObject, size: 13 });
+    if (ico) buttonElement.appendChild(ico);
+    labelSpan = documentObject.createElement('span');
+    buttonElement.appendChild(labelSpan);
     buttonElement.addEventListener('click', () => toggleAllWindows());
-    buttonElement.addEventListener('contextmenu', (event) => {
-      event.preventDefault();
-      windowManager.resetLayout();
-    });
+    buttonElement.addEventListener('contextmenu', (event) => { event.preventDefault(); windowManager.resetLayout(); });
     container.appendChild(buttonElement);
     syncButtonState();
   }
 
-  if (windowObject && typeof windowObject.addEventListener === 'function') {
-    windowObject.addEventListener('keydown', handleKeyDown);
-  }
+  windowObject?.addEventListener?.('keydown', handleKeyDown);
 
   return {
     toggleAllWindows,
-    setHidden: (flag) => {
-      const result = windowManager.setAllPanelsHidden(Boolean(flag));
-      syncButtonState(result);
-      return result;
-    },
+    setHidden: (flag) => { const r = windowManager.setAllPanelsHidden(Boolean(flag)); syncButtonState(r); return r; },
     get isAllHidden() { return Boolean(windowManager.allPanelsHidden); },
     get element() { return buttonElement; },
     dispose() {
       if (disposed) return;
-      disposed = true;
-      unsubscribeHidden?.();
-      if (windowObject && typeof windowObject.removeEventListener === 'function') {
-        windowObject.removeEventListener('keydown', handleKeyDown);
-      }
+      disposed = true; unsubscribeHidden?.();
+      windowObject?.removeEventListener?.('keydown', handleKeyDown);
       buttonElement?.remove?.();
-      buttonElement = null;
+      buttonElement = null; labelSpan = null;
     },
   };
 }

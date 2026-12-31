@@ -70,6 +70,7 @@ export function createFtPanelFrame({
     if (txt !== null && txt !== undefined) n.textContent = String(txt);
     return n;
   };
+  const add = (p, ...ns) => { for (const n of ns) if (n) p.appendChild(n); };
 
   let collapsed = false, disposed = false, ctxMenuEl = null, unregWin = null, defaultRect = null;
   const cleanups = [];
@@ -83,7 +84,7 @@ export function createFtPanelFrame({
   const icoNode = createFtIcon(icon, { doc, size: 14 });
   if (icoNode) icoWrap.appendChild(icoNode);
   const titleEl = mk('span', 'ft-pframe-title', title);
-  left.append(icoWrap, titleEl);
+  add(left, icoWrap, titleEl);
   if (shortcut) left.appendChild(mk('span', 'ft-pframe-kbd', shortcut));
   let badgeEl = badge ? mk('span', 'ft-pframe-badge', badge) : null;
   if (badgeEl) left.appendChild(badgeEl);
@@ -102,15 +103,16 @@ export function createFtPanelFrame({
   if (collapseBtn) ctrls.appendChild(collapseBtn);
   if (resetBtn) ctrls.appendChild(resetBtn);
   if (closeBtn) ctrls.appendChild(closeBtn);
-  header.append(left, ctrls);
+  add(header, left, ctrls);
 
   const body = mk('div', 'ft-pframe-body');
   if (body.dataset) body.dataset.ftPanelBody = '1';
   root._bodyEl = body;
-  root.append(header, body);
+  add(root, header, body);
   container?.appendChild?.(root);
 
-  const closeCtxMenu = () => { if (ctxMenuEl) { ctxMenuEl.remove?.(); ctxMenuEl = null; } };
+  const detach = (el) => { if (!el) return; if (typeof el.remove === 'function') el.remove(); else el.parentNode?.removeChild?.(el); };
+  const closeCtxMenu = () => { if (ctxMenuEl) { detach(ctxMenuEl); ctxMenuEl = null; } };
   const setFocused = (flag) => { toggleCls(root, 'ft-pframe-focused', Boolean(flag)); if (flag) onFocus?.(panelId); };
   const setCollapsed = (flag) => {
     if (!collapsible) return false;
@@ -223,7 +225,7 @@ export function createFtPanelFrame({
         ev?.preventDefault?.(); ev?.stopPropagation?.();
       };
       grip.addEventListener?.('pointerdown', onGripDown); root.appendChild(grip);
-      cleanups.push(() => { grip.removeEventListener?.('pointerdown', onGripDown); grip.remove?.(); });
+      cleanups.push(() => { grip.removeEventListener?.('pointerdown', onGripDown); detach(grip); });
     }
     cleanups.push(() => {
       root.removeEventListener?.('pointerdown', onRootDown);
@@ -249,7 +251,7 @@ export function createFtPanelFrame({
       resetBtn?.removeEventListener?.('click', onResetClick);
       closeBtn?.removeEventListener?.('click', onCloseClick);
       for (const fn of cleanups.splice(0)) fn();
-      unregWin?.(); windowManager?.unregisterPanel?.(panelId); root.remove?.();
+      unregWin?.(); windowManager?.unregisterPanel?.(panelId); detach(root);
     },
   };
 }

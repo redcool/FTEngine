@@ -4,7 +4,7 @@
 //   2. encodeAdditionalShadowCasters 向主光复借 csmTex Layer 3..10 投射实时聚光/双聚光阴影（惰性缓存 localShadowBgs，稳态 0 分配）；
 //   3. Opaque Shade Pass 与 FT-VM 共享同一 Linear HDR、屏幕阴影图、8×8 Tile BoxLight 与 11 层局部光实时阴影（独立缓存 shadeSlotBgs）！
 
-import { MAX_ADDITIONAL_SHADOW_SLICES } from './WebGpuAdditionalLightShadowPass.js';
+import { MAX_SHADOW_ATLAS_TILES } from './WebGpuAdditionalLightShadowPass.js';
 import {
   WGSL_UNIFIED_HYBRID_SHADER,
   WGSL_UNIFIED_HYBRID_LOCAL_SHADOW_SHADER,
@@ -29,8 +29,9 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
       { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
       { binding: 6, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
       { binding: 7, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'uint' } },
-      { binding: 8, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth', viewDimension: '2d-array' } },
+      { binding: 8, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth', viewDimension: '2d' } },
       { binding: 9, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'comparison' } },
+      { binding: 10, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
     ],
   });
   const pipeLayout = device.createPipelineLayout({ bindGroupLayouts: [bgl] });
@@ -84,8 +85,10 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
   const dummyLightsView = dummyLightsTex.createView();
   const dummyTileTex = device.createTexture({ size: [4, 1, 1], format: 'rgba32uint', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   const dummyTileView = dummyTileTex.createView();
-  const dummyCsmTex = device.createTexture({ size: [1, 1, 11], format: 'depth32float', usage: GPUTextureUsage.TEXTURE_BINDING | (GPUTextureUsage.RENDER_ATTACHMENT || 0) });
-  const dummyCsmView = dummyCsmTex.createView({ dimension: '2d-array', baseArrayLayer: 0, arrayLayerCount: 11 });
+  const dummyAtlasTex = device.createTexture({ size: [1, 1, 1], format: 'depth32float', usage: GPUTextureUsage.TEXTURE_BINDING | (GPUTextureUsage.RENDER_ATTACHMENT || 0) });
+  const dummyAtlasView = dummyAtlasTex.createView();
+  const dummyMetaTex = device.createTexture({ size: [6, 1, 1], format: 'rgba32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  const dummyMetaView = dummyMetaTex.createView();
   const dummyCmpSampler = typeof device.createSampler === 'function'
     ? device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' })
     : { isFallbackCmpSampler: true };
@@ -105,7 +108,7 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
   let singleMesh = null;
   let enableInstance = true, enableStatic = true, enableSingle = true;
   let lastShadowView = null, lastAoView = null, lastMergedDepthView = null;
-  let lastLightsView = null, lastTileView = null, lastCsmView = null, lastCmpSampler = null;
+  let lastLightsView = null, lastTileView = null, lastAtlasView = null, lastMetaView = null, lastCmpSampler = null;
   let depthSlotBgs = [], shadeSlotBgs = [];
   let disposed = false;
 
@@ -172,48 +175,36 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
     }
   }
 
-  function makeBindGroupSet(sv, av, mdv, lv, tv, cv, cs) {
+  function makeBindGroupSet(sv, av, mdv, lv, tv, atv, mv, cs) {
     const instBuf = instanceCuller?.instanceGpu || dummyStorage;
     const visBuf = instanceCuller?.visibleIdsGpu || dummyStorage;
     return uniformSlots.map((ub) => device.createBindGroup({
       layout: bgl,
       entries: [
-        { binding: 0, resource: { buffer: ub } },
-        { binding: 1, resource: { buffer: instBuf } },
-        { binding: 2, resource: { buffer: visBuf } },
-        { binding: 3, resource: sv },
-        { binding: 4, resource: av },
-        { binding: 5, resource: mdv },
-        { binding: 6, resource: lv },
-        { binding: 7, resource: tv },
-        { binding: 8, resource: cv },
-        { binding: 9, resource: cs },
+        { binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: instBuf } },
+        { binding: 2, resource: { buffer: visBuf } }, { binding: 3, resource: sv },
+        { binding: 4, resource: av }, { binding: 5, resource: mdv },
+        { binding: 6, resource: lv }, { binding: 7, resource: tv },
+        { binding: 8, resource: atv }, { binding: 9, resource: cs }, { binding: 10, resource: mv },
       ],
     }));
   }
 
   function ensureDepthBindGroups() {
     if (depthSlotBgs.length === 5) return depthSlotBgs;
-    depthSlotBgs = makeBindGroupSet(dummyWhiteView, dummyWhiteView, dummyDepthView, dummyLightsView, dummyTileView, dummyCsmView, dummyCmpSampler);
+    depthSlotBgs = makeBindGroupSet(dummyWhiteView, dummyWhiteView, dummyDepthView, dummyLightsView, dummyTileView, dummyAtlasView, dummyMetaView, dummyCmpSampler);
     return depthSlotBgs;
   }
 
-  function ensureShadeBindGroups(ssShadowView, ssAoView, mergedDepthView, lightsView, tileView, csmView, cmpSamp) {
-    const sv = ssShadowView || dummyWhiteView;
-    const av = ssAoView || dummyWhiteView;
-    const mdv = mergedDepthView || dummyDepthView;
-    const lv = lightsView || dummyLightsView;
-    const tv = tileView || dummyTileView;
-    const cv = csmView || dummyCsmView;
-    const cs = cmpSamp || dummyCmpSampler;
-    if (lastShadowView === sv && lastAoView === av && lastMergedDepthView === mdv
-        && lastLightsView === lv && lastTileView === tv && lastCsmView === cv && lastCmpSampler === cs
-        && shadeSlotBgs.length === 5) {
+  function ensureShadeBindGroups(ssShadowView, ssAoView, mergedDepthView, lightsView, tileView, atlasView, metaView, cmpSamp) {
+    const sv = ssShadowView || dummyWhiteView, av = ssAoView || dummyWhiteView, mdv = mergedDepthView || dummyDepthView;
+    const lv = lightsView || dummyLightsView, tv = tileView || dummyTileView;
+    const atv = atlasView || dummyAtlasView, mv = metaView || dummyMetaView, cs = cmpSamp || dummyCmpSampler;
+    if (lastShadowView === sv && lastAoView === av && lastMergedDepthView === mdv && lastLightsView === lv && lastTileView === tv && lastAtlasView === atv && lastMetaView === mv && lastCmpSampler === cs && shadeSlotBgs.length === 5) {
       return shadeSlotBgs;
     }
-    lastShadowView = sv; lastAoView = av; lastMergedDepthView = mdv;
-    lastLightsView = lv; lastTileView = tv; lastCsmView = cv; lastCmpSampler = cs;
-    shadeSlotBgs = makeBindGroupSet(sv, av, mdv, lv, tv, cv, cs);
+    lastShadowView = sv; lastAoView = av; lastMergedDepthView = mdv; lastLightsView = lv; lastTileView = tv; lastAtlasView = atv; lastMetaView = mv; lastCmpSampler = cs;
+    shadeSlotBgs = makeBindGroupSet(sv, av, mdv, lv, tv, atv, mv, cs);
     return shadeSlotBgs;
   }
 
@@ -295,7 +286,7 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
 
   function encodeAdditionalShadowCasters(depthPass, sliceInfo) {
     if (disposed || !depthPass || !sliceInfo) return 0;
-    const s = Math.max(0, Math.min(MAX_ADDITIONAL_SHADOW_SLICES - 1, sliceInfo.sliceIndex | 0));
+    const s = Math.max(0, Math.min(MAX_SHADOW_ATLAS_TILES - 1, (sliceInfo.tileIndex ?? sliceInfo.sliceIndex) | 0));
     let dc = 0;
     if (enableInstance && instanceCuller && instLodMeshes.length > 0) {
       depthPass.setPipeline(instLocalShadowPipe);
@@ -333,7 +324,7 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
 
   function encodeOpaqueShade(encoder, f) {
     if (disposed || !f.hdrView || !f.depthView) return 0;
-    const bgs = ensureShadeBindGroups(f.ssShadowView, f.ssAoContactView, f.mergedDepthView, f.lightsTexView, f.tileLightView, f.csmArrayView, f.shadowCmpSampler);
+    const bgs = ensureShadeBindGroups(f.ssShadowView, f.ssAoContactView, f.mergedDepthView, f.lightsTexView, f.tileLightView, f.shadowAtlasView, f.shadowMetaView, f.shadowCmpSampler);
     for (let t = 0; t < 3; t += 1) writeSlotUniform(t, f, 0.0, t);
     writeSlotUniform(3, f, 1.0, 0);
     writeSlotUniform(4, f, 2.0, 0);
@@ -355,7 +346,7 @@ export function createWebGpuUnifiedHybridPass({ device, hdrFormat = 'rgba16float
     singleMesh?.vb?.destroy(); singleMesh?.ib?.destroy();
     uniformSlots.forEach((b) => b.destroy());
     lsUniforms.forEach((b) => b?.destroy());
-    [dummyStorage, dummyWhiteTex, dummyDepthTex, dummyLightsTex, dummyTileTex, dummyCsmTex].forEach((r) => r.destroy());
+    [dummyStorage, dummyWhiteTex, dummyDepthTex, dummyLightsTex, dummyTileTex, dummyAtlasTex, dummyMetaTex].forEach((r) => r.destroy());
   }
 
   return {

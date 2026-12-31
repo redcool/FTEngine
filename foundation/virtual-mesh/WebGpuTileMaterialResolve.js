@@ -1,15 +1,10 @@
-// WebGpuTileMaterialResolve.js — 8×8 Tile Compute Shader 材质分拣延迟着色管线（合流 HW+SW 混合 VisBuffer + 全能 FT_PBR pbr1 五模型 + 粗糙金属多散射 + Uniform 可配环境色，L0 foundation/virtual-mesh · <=450L）。
-// 核心突破：
-//   1. @workgroup_size(8,8,1) 8×8 Tile 调度，片上 workgroup 共享 tileMatMask + wgTileNorm 2×2 Quad 解析高光抗锯齿；
-//   2. 抽离 CSM 回退与 PBR1 着色至 VirtualMeshTileResolveHelpersWgsl.js，严格对齐 WebGL2 PBR1（Standard / GGX Aniso / CharlieD 含 60 盏 Tile 光 / ThinFilm / 3-Layer 4S + Fdez-Agüera 粗糙金属多散射）；
-//   3. 全面解除沙漠硬编码色：天空/地平线/地面/反射/落灰/雾色均由 Uniform 驱动，默认初值保持现有 4K 峡谷暖沙视觉零退化！
-
+// WebGpuTileMaterialResolve.js — 8×8 Tile Compute 材质分拣延迟着色管线（HW+SW VisBuffer + FT_PBR pbr1 + 4096² Shadow Atlas + 4平行光阴影，L0 · <=450L）。
 import { WGSL_VM_DEBUG_PALETTES, WGSL_VM_SKINNING_HELPER } from './VmWgslCommon.js';
 import { WGSL_VM_PCSS_SHADOW_HELPER } from './WebGpuCsmMinMipPass.js';
 import { WGSL_VM_SAMPLE_SCREEN_SPACE_SHADOW_HELPER } from './WebGpuScreenSpaceShadowPass.js';
 import { getVmTileCsmFallbackWgsl, WGSL_VM_TILE_PBR1_HELPERS } from './VirtualMeshTileResolveHelpersWgsl.js';
 import { buildFtUnifiedLightWgsl } from '../pbr-core/FtUnifiedLightMath.js';
-import { WGSL_ADDITIONAL_LIGHT_SHADOW_HELPER } from './WebGpuAdditionalLightShadowPass.js';
+import { WGSL_ADDITIONAL_LIGHT_SHADOW_HELPER, WGSL_SHADOW_ATLAS_SAMPLER_HELPER } from './WebGpuAdditionalLightShadowPass.js';
 import { WGSL_FT_CLUSTERED_LIGHT_LOOKUP } from './FtClusteredLightWgsl.js';
 import { compileWebGpuModuleWithDiagnostics } from '../ft-shader-compiler/FtLiveShaderRegistry.js';
 
@@ -67,6 +62,8 @@ struct VmMaterialEntry {
 @group(1) @binding(12) var tileLightTex : texture_2d<u32>;
 @group(1) @binding(13) var csmMinMipTex : texture_2d_array<f32>;
 @group(1) @binding(14) var ssShadowTex : texture_2d<f32>;
+@group(1) @binding(15) var shadowAtlasTex : texture_depth_2d;
+@group(1) @binding(16) var shadowMetaTex : texture_2d<f32>;
 
 var<workgroup> wgTileMatMask : atomic<u32>;
 var<workgroup> wgTileNorm : array<vec3<f32>, 64>;
@@ -80,7 +77,7 @@ ${WGSL_VM_PCSS_SHADOW_HELPER}
 ${WGSL_VM_SAMPLE_SCREEN_SPACE_SHADOW_HELPER}
 ${WGSL_VM_TILE_PBR1_HELPERS}
 ${buildFtUnifiedLightWgsl()}
-${WGSL_ADDITIONAL_LIGHT_SHADOW_HELPER}
+${WGSL_ADDITIONAL_LIGHT_SHADOW_HELPER}${WGSL_SHADOW_ATLAS_SAMPLER_HELPER}
 ${WGSL_FT_CLUSTERED_LIGHT_LOOKUP}
 ${getVmTileCsmFallbackWgsl()}
 ${WGSL_VM_DEBUG_PALETTES}
@@ -338,11 +335,15 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
     let isMain = di == 0u; let aIdx = select(di - 1u, 0u, isMain);
     let dInt = select(uRes.addDirLightDirs[aIdx].w, uRes.sunDirAndIntensity.w * shadow, isMain);
     if (dInt > 1e-4) {
-      directLight += ftEvalPbr1DirectLight(n, surfT, surfB, V, normalize(select(uRes.addDirLightDirs[aIdx].xyz, sunDir, isMain)), baseCol, F0, msGain, roughAa, a2, k, metal, pbrMode, extraStr, select(uRes.addDirLightCols[aIdx].rgb, uRes.sunColorAndBias.rgb, isMain) * dInt);
+      let dDir = normalize(select(uRes.addDirLightDirs[aIdx].xyz, sunDir, isMain));
+      var dVis : f32 = 1.0;
+      if (!isMain && uRes.addDirLightCols[aIdx].w >= 0.5) {
+        let dSh = ftSampleAtlasShadowTile4Tap(shadowAtlasTex, shadowMetaTex, shadowCmpSampler, wp, nGeom, dDir, i32(round(uRes.addDirLightCols[aIdx].w)) - 1);
+        dVis = mix(1.0, dSh.x, dSh.y);
+      }
+      if (dVis > 0.001) { directLight += ftEvalPbr1DirectLight(n, surfT, surfB, V, dDir, baseCol, F0, msGain, roughAa, a2, k, metal, pbrMode, extraStr, select(uRes.addDirLightCols[aIdx].rgb, uRes.sunColorAndBias.rgb, isMain) * (dInt * dVis)); }
     }
   }
-
-  // 32×18×24 对数深度 3D Clustered 60 盏动态点光/聚光灯（统一复用 ftEvalPbr1DirectLight 与共享查表，零深度断层假阳性！）
   let cluZNear = select(FT_CLUSTER_DEFAULT_Z_NEAR, uRes.shCoeffs[8].w, uRes.shCoeffs[8].w > 1e-4);
   let cluInvLog = select(FT_CLUSTER_DEFAULT_INV_LOG_RATIO, uRes.envReflSky.w, uRes.envReflSky.w > 1e-5);
   let cluBase = ftComputeClusterTexelBase(screenUv, max(cluZNear, dot(wp - uRes.camPosAndFog.xyz, camFwdW)), vec3<u32>(32u, 18u, 24u), cluZNear, cluInvLog);
@@ -358,10 +359,10 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
       let L = toL * inverseSqrt(distSq);
       var locVis : f32 = 1.0;
       if (lExt.w > 0.001 && lExt.z >= 3.0) {
-        let lay0 = i32(round(lExt.z)); let sl0 = clamp(lay0 - 3, 0, 7); let dual = lExt.w > 1.5;
-        let s0 = ftSamplePerspectiveSlice4Tap(csmTex, shadowCmpSampler, wp, nGeom, L, lay0, uRes.addShadowVPs[sl0], uRes.addShadowParams[sl0]);
+        let tile0 = i32(round(lExt.z)) - 3; let dual = lExt.w > 1.5;
+        let s0 = ftSampleAtlasShadowTile4Tap(shadowAtlasTex, shadowMetaTex, shadowCmpSampler, wp, nGeom, L, tile0);
         var s1 = vec2<f32>(1.0, 0.0);
-        if (dual && sl0 < 7) { s1 = ftSamplePerspectiveSlice4Tap(csmTex, shadowCmpSampler, wp, nGeom, L, lay0 + 1, uRes.addShadowVPs[sl0 + 1], uRes.addShadowParams[sl0 + 1]); }
+        if (dual && tile0 < 63) { s1 = ftSampleAtlasShadowTile4Tap(shadowAtlasTex, shadowMetaTex, shadowCmpSampler, wp, nGeom, L, tile0 + 1); }
         locVis = ftResolveLocalShadowFactor(s0, s1, dual, select(lExt.w, lExt.w - 2.0, dual));
       }
       if (locVis > 0.001) { directLight += ftEvalPbr1DirectLight(n, surfT, surfB, V, L, baseCol, F0, msGain, roughAa, a2, k, metal, pbrMode, extraStr, lColI.rgb * (atten * locVis)); }
@@ -392,12 +393,13 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
 /** 创建 8×8 Tile Compute 材质分拣延迟着色器（合流 HW+SW 混合 VisBuffer，直接写入 Linear HDR rgba16float 存储纹理）。 */
 export function createWebGpuTileMaterialResolve({
   device, resolveUniformGpu, clusterMetaGpu, instanceGpu, visibleDrawsGpu, vertexPoolGpu, indexPoolGpu, pageTableGpu, materialGpu,
-  csmArrayView, shadowCmpSampler, pbrTexArrays, boneTexView,
+  csmArrayView, shadowCmpSampler, pbrTexArrays, boneTexView, shadowAtlasView = null, shadowMetaView = null,
 }) {
-  let pipe = device.createComputePipeline({
-    layout: 'auto',
-    compute: { module: device.createShaderModule({ code: WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE }), entryPoint: 'main' },
-  });
+  let pipe = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE }), entryPoint: 'main' } });
+  const fbAtlasTex = shadowAtlasView ? null : device.createTexture({ size: [1, 1, 1], format: 'depth32float', usage: GPUTextureUsage.TEXTURE_BINDING | (GPUTextureUsage.RENDER_ATTACHMENT || 0) });
+  const fbMetaTex = shadowMetaView ? null : device.createTexture({ size: [6, 1, 1], format: 'rgba32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  const effAtlasView = shadowAtlasView || fbAtlasTex.createView();
+  const effMetaView = shadowMetaView || fbMetaTex.createView();
   const makeBg0 = (p) => device.createBindGroup({
     layout: p.getBindGroupLayout(0),
     entries: [
@@ -407,8 +409,7 @@ export function createWebGpuTileMaterialResolve({
       { binding: 6, resource: { buffer: pageTableGpu } }, { binding: 7, resource: { buffer: materialGpu } },
     ],
   });
-  let bg0 = makeBg0(pipe);
-  let bg1 = null, lastKey = null, lastHw = null, lastSw = null, lastAo = null, lastLt = null, lastTl = null, lastMm = null, lastSs = null, disposed = false;
+  let bg0 = makeBg0(pipe), bg1 = null, lastKey = null, lastHw = null, lastSw = null, lastAo = null, lastLt = null, lastTl = null, lastMm = null, lastSs = null, disposed = false;
 
   async function recompileShader(code) {
     if (disposed) return { ok: false, compileMs: 0, diagnostics: [] };
@@ -428,14 +429,12 @@ export function createWebGpuTileMaterialResolve({
       bg1 = device.createBindGroup({
         layout: pipe.getBindGroupLayout(1),
         entries: [
-          { binding: 0, resource: hwVisView }, { binding: 1, resource: { buffer: swVisBuf } },
-          { binding: 2, resource: csmArrayView }, { binding: 3, resource: shadowCmpSampler },
-          { binding: 4, resource: pbrTexArrays.albedoArrayView }, { binding: 5, resource: pbrTexArrays.ormArrayView },
-          { binding: 6, resource: pbrTexArrays.normalArrayView }, { binding: 7, resource: pbrTexArrays.pbrSampler },
-          { binding: 8, resource: hdrStorageView }, { binding: 9, resource: boneTexView },
-          { binding: 10, resource: ssAoContactView }, { binding: 11, resource: lightsTexView },
-          { binding: 12, resource: tileLightView }, { binding: 13, resource: csmMinMipView },
-          { binding: 14, resource: ssShadowView },
+          { binding: 0, resource: hwVisView }, { binding: 1, resource: { buffer: swVisBuf } }, { binding: 2, resource: csmArrayView },
+          { binding: 3, resource: shadowCmpSampler }, { binding: 4, resource: pbrTexArrays.albedoArrayView }, { binding: 5, resource: pbrTexArrays.ormArrayView },
+          { binding: 6, resource: pbrTexArrays.normalArrayView }, { binding: 7, resource: pbrTexArrays.pbrSampler }, { binding: 8, resource: hdrStorageView },
+          { binding: 9, resource: boneTexView }, { binding: 10, resource: ssAoContactView }, { binding: 11, resource: lightsTexView },
+          { binding: 12, resource: tileLightView }, { binding: 13, resource: csmMinMipView }, { binding: 14, resource: ssShadowView },
+          { binding: 15, resource: effAtlasView }, { binding: 16, resource: effMetaView },
         ],
       });
     }
@@ -444,5 +443,5 @@ export function createWebGpuTileMaterialResolve({
     pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8), 1); pass.end();
   }
 
-  return { encode, recompileShader, getShaderSource: () => WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE, dispose: () => { disposed = true; } };
+  return { encode, recompileShader, getShaderSource: () => WGSL_VIRTUAL_MESH_TILE_MATERIAL_COMPUTE, dispose: () => { disposed = true; fbAtlasTex?.destroy(); fbMetaTex?.destroy(); } };
 }

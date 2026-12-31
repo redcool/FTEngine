@@ -134,14 +134,16 @@ test('D165-QA-01: Outliner 第2+平行光药丸 + Helper 别名 + 0 innerHTML + 
   assert.equal(totalInnerHtml, 0, 'editor/ 必须严格 0 处 .innerHTML');
 
   globalThis.GPUBufferUsage ||= { STORAGE: 128, UNIFORM: 64, COPY_DST: 8, INDIRECT: 256 };
+  globalThis.GPUTextureUsage ||= { RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, COPY_DST: 2 };
   let aliveGpu = 0;
   const mockPipe = { getBindGroupLayout: () => ({}) };
   const mockDev = {
+    limits: { maxTextureDimension2D: 8192 },
     createTexture: () => { aliveGpu += 1; return { createView: () => ({}), destroy: () => { aliveGpu -= 1; } }; },
     createBuffer: () => { aliveGpu += 1; return { destroy: () => { aliveGpu -= 1; } }; },
     createSampler: () => ({}), createShaderModule: () => ({}), createBindGroupLayout: () => ({}),
     createPipelineLayout: () => ({}), createRenderPipeline: () => mockPipe,
-    createBindGroup: () => ({}), queue: { writeBuffer: () => {} },
+    createBindGroup: () => ({}), queue: { writeBuffer: () => {}, writeTexture: () => {} },
   };
   for (let r = 0; r < 4; r += 1) {
     const d = makeFakeDoc(), appEl = d.createElement('div'), footEl = d.createElement('div');

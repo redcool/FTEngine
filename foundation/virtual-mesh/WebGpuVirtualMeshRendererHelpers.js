@@ -213,7 +213,7 @@ export function packAdditionalDirLightsToFloat32(dirLights = [], out24 = new Flo
     const r = Math.max(0, Number(L.color?.[0] ?? L.r ?? 1)), g = Math.max(0, Number(L.color?.[1] ?? L.g ?? 1)), b = Math.max(0, Number(L.color?.[2] ?? L.b ?? 1));
     const o = activeCount * 4;
     out24[o] = dx; out24[o + 1] = dy; out24[o + 2] = dz; out24[o + 3] = intensity;
-    out24[12 + o] = r; out24[13 + o] = g; out24[14 + o] = b; out24[15 + o] = 1.0;
+    out24[12 + o] = r; out24[13 + o] = g; out24[14 + o] = b; out24[15 + o] = 0.0;
     activeCount += 1;
   }
   return { data: out24, activeCount };
@@ -227,7 +227,7 @@ export function writeVmResolveUniforms({
   ssShadowEnabled, curPcssSoftness, curPcssMaxPen, camFwdScratch, orthoFlag,
   bentNormalStrength = 1.0, specularAaStrength = 1.0, specularAaMaxVar = 0.18,
   giVolumeSkyVis = 1.0, giVolumeIblInt = 1.0, giVolumeIblRoughBias = 0.0, giVolumeActive = false,
-  addShadowVPs = null, addShadowParams = null, addDirLights = null, clusterZNear = 0.5, clusterZFar = 600.0,
+  addShadowVPs = null, addShadowParams = null, addDirLights = null, addDirShadowTiles = null, clusterZNear = 0.5, clusterZFar = 600.0,
 }) {
   const penScales = computeCsmPenumbraScales(csm.lastHalfExtents, csm.shadowMapSize, curPcssSoftness, csm.lastZSpans);
   const biases = computeAdaptiveCsmBiases(csm.lastHalfExtents, csm.shadowMapSize, csm.lastZSpans);
@@ -249,7 +249,10 @@ export function writeVmResolveUniforms({
   resolveF32[171] = giVolumeIblRoughBias; resolveF32[175] = specularAaMaxVar; resolveF32[179] = giVolumeActive ? 1.0 : 0.0;
   if (addShadowVPs && addShadowVPs.length >= 128) resolveF32.set(addShadowVPs.subarray(0, 128), 180); else resolveF32.fill(0, 180, 308);
   if (addShadowParams && addShadowParams.length >= 32) resolveF32.set(addShadowParams.subarray(0, 32), 308); else resolveF32.fill(0, 308, 340);
-  if (addDirLights && addDirLights.length >= 24) resolveF32.set(addDirLights.subarray(0, 24), 340); else resolveF32.fill(0, 340, 364);
+  if (addDirLights && addDirLights.length >= 24) {
+    resolveF32.set(addDirLights.subarray(0, 24), 340);
+    for (let i = 0; i < 3; i += 1) { const ti = addDirShadowTiles ? addDirShadowTiles[i] : -1; resolveF32[355 + i * 4] = ti >= 0 ? ti + 1.0 : 0.0; }
+  } else resolveF32.fill(0, 340, 364);
   device.queue.writeBuffer(resolveUniformGpu, 0, resolveBuf);
 }
 
@@ -340,6 +343,7 @@ export function buildVmRendererStats(s) {
     dynamicLightCount: s.tileLightCuller.activeLightCount,
     clusteredLightStats: s.tileLightCuller?.getClusteredStats?.() || null,
     additionalShadowStats: s.additionalShadowPass ? s.additionalShadowPass.getStats() : null,
+    shadowAtlasStats: s.additionalShadowPass ? s.additionalShadowPass.getAtlasStats() : null,
     waterEnabled: s.waterPass.isEnabled,
     supportsSubgroups: s.supportsSubgroups,
     autoDrsEnabled: s.autoDrsEnabled,

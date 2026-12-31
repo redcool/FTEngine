@@ -102,21 +102,21 @@ export function createFtSceneEditorController({
 
   function undo() {
     if (stack.isLocked) {
-      historyPanel.showToast('🔒 Play 运行态已锁定编辑撤销');
+      historyPanel.showToast('Play 运行态已锁定编辑撤销');
       return null;
     }
     const label = stack.undo();
-    if (label) historyPanel.showToast(`↶ 已撤销：${label}`);
+    if (label) historyPanel.showToast(`已撤销：${label}`);
     return label;
   }
 
   function redo() {
     if (stack.isLocked) {
-      historyPanel.showToast('🔒 Play 运行态已锁定编辑重做');
+      historyPanel.showToast('Play 运行态已锁定编辑重做');
       return null;
     }
     const label = stack.redo();
-    if (label) historyPanel.showToast(`↷ 已重做：${label}`);
+    if (label) historyPanel.showToast(`已重做：${label}`);
     return label;
   }
 

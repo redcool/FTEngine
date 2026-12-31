@@ -157,7 +157,7 @@ export function createFtSceneOrientationGizmo({
       { class: 'ft-orient-axis', 'data-face': '__toggle_proj__' },
       svg('rect', {
         x: 31, y: 31, width: 14, height: 14, rx: 3,
-        fill: isOrthographic ? '#f59e0b' : '#38bdf8', stroke: '#0f172a', 'stroke-width': 1.3,
+        fill: isOrthographic ? '#f59e0b' : '#5A8FA3', stroke: '#111214', 'stroke-width': 1.3,
       }),
     ));
     for (const n of nodes) { if (n) svgElement.appendChild(n); }

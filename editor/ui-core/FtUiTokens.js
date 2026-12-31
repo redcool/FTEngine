@@ -26,7 +26,7 @@ export const FT_UI_Z_LAYERS = Object.freeze({
 export const FT_UI_Z_INDEX = Object.freeze({
   canvas: 0, ...FT_UI_Z_LAYERS,
   dockPane: 400, floating: 700, menuCtx: 800, loadingToast: 1000,
-  topMenubar: 21000, topMenubarDropdown: 21100,
+  topMenubar: 21000, topMenubarDropdown: 21100, topMenubarSubmenu: 21200,
 });
 
 export const FT_UI_THEMES = Object.freeze({
@@ -97,7 +97,7 @@ export function buildFtUiThemeCss() {
   const s = FT_UI_THEMES.studio_slate;
   return `
 :root, [data-ft-theme="song_dunhuang"] {
-  --z-canvas:${z.canvas};--z-viewport-hud:${z.viewportHud};--z-dock-panel:${z.dockPanel};--z-dock-pane:${z.dockPanel};--z-drawer:${z.drawer};--z-popover:${z.popover};--z-floating:${z.popover};--z-context-menu:${z.contextMenu};--z-menu-ctx:${z.contextMenu};--z-modal-cmd:${z.modalCmd};--z-loading-overlay:${z.loadingOverlay};--z-toast:${z.toast};--z-loading-toast:${z.toast};--z-top-menubar:${z.topMenubar};--z-top-menubar-dropdown:${z.topMenubarDropdown};
+  --z-canvas:${z.canvas};--z-viewport-hud:${z.viewportHud};--z-dock-panel:${z.dockPanel};--z-dock-pane:${z.dockPanel};--z-drawer:${z.drawer};--z-popover:${z.popover};--z-floating:${z.popover};--z-context-menu:${z.contextMenu};--z-menu-ctx:${z.contextMenu};--z-modal-cmd:${z.modalCmd};--z-loading-overlay:${z.loadingOverlay};--z-toast:${z.toast};--z-loading-toast:${z.toast};--z-top-menubar:${z.topMenubar};--z-top-menubar-dropdown:${z.topMenubarDropdown};--z-top-menubar-submenu:${z.topMenubarSubmenu};
   ${renderThemeVars(FT_UI_THEMES.song_dunhuang)}
 }
 [data-ft-theme="studio_slate"] { ${renderThemeVars(s)} }

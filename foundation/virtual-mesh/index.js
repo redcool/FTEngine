@@ -85,15 +85,39 @@ export {
 } from './WebGpuVirtualMeshCsm.js';
 
 export {
+  DEFAULT_SHADOW_ATLAS_SIZE,
+  FALLBACK_SHADOW_ATLAS_SIZE,
+  MAX_SHADOW_ATLAS_TILES,
+  SHADOW_ATLAS_META_STRIDE_F32,
+  SHADOW_TILE_MODES,
+  selectPrimaryAndAdditionalDirLights,
+  buildTexelSnappedDirOrthoMatrix,
+  verifyShadowAtlasNoOverlap,
+  allocateAdaptiveShadowAtlasTiles,
+  WGSL_SHADOW_ATLAS_TILE_CLEAR_VERT,
+  WGSL_SHADOW_ATLAS_SAMPLER_HELPER,
   CSM_BASE_SHADOW_LAYERS,
   MAX_ADDITIONAL_SHADOW_SLICES,
   DEFAULT_DUAL_SPOT_FOV_DEG,
   buildPerspectiveLightViewProj,
+  buildDualParaboloidLightMatrix,
+  buildHemisphereBoundsPlanes6,
   computeDualSpotAxes,
+  evalDualParaboloidCoverageCpu,
   allocateAdditionalLightShadowSlices,
   WGSL_ADDITIONAL_LIGHT_SHADOW_HELPER,
   createWebGpuAdditionalLightShadowPass,
 } from './WebGpuAdditionalLightShadowPass.js';
+
+export {
+  FT_PRIMITIVE_TYPES,
+  buildCubeMesh,
+  buildSphereMesh,
+  buildCapsuleMesh,
+  buildCylinderMesh,
+  buildPlaneMesh,
+  buildPrimitiveMesh,
+} from './FtPrimitiveMeshBuilder.js';
 
 export {
   WGSL_CSM_MIN_MIP_FROM_DEPTH_COMPUTE,

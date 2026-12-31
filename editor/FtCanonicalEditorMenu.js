@@ -1,4 +1,4 @@
-// FtCanonicalEditorMenu.js — FTEditor 跨页 100% 一致的固定 6 大主菜单规格与标准填充器（零 DOM / 零 Three / <=160L / --release 0 B）。
+// FtCanonicalEditorMenu.js — FTEditor 跨页 100% 一致的固定 6 大主菜单与级联子菜单规格（零 DOM / 零 Three / <=160L / --release 0 B）。
 // 铁律：绝不做按页面删减的自适应菜单！无回调项按原位保留并置灰（enabled: false），确保 v0920/v1000/v1100 菜单结构 100% 一致。
 
 export const CANONICAL_FT_MENU_GROUPS = Object.freeze([
@@ -8,6 +8,16 @@ export const CANONICAL_FT_MENU_GROUPS = Object.freeze([
   Object.freeze({ id: 'rendering', label: '渲染', order: 40 }),
   Object.freeze({ id: 'tools', label: '工具', order: 50 }),
   Object.freeze({ id: 'view', label: '视图', order: 60 }),
+]);
+
+/** Unity / UE 对齐的标准「场景 → 新建物体 ▸」6 项级联二级菜单规格。 */
+export const CANONICAL_SPAWN_OBJECT_SUBMENU = Object.freeze([
+  Object.freeze({ id: 'scene_spawn_empty', label: '空物体 (Empty)', shortcut: '', order: 10 }),
+  Object.freeze({ id: 'scene_spawn_cube', label: '立方体 (Cube)', shortcut: '', order: 20 }),
+  Object.freeze({ id: 'scene_spawn_sphere', label: '球体 (Sphere)', shortcut: '', order: 30 }),
+  Object.freeze({ id: 'scene_spawn_capsule', label: '胶囊体 (Capsule)', shortcut: '', order: 40 }),
+  Object.freeze({ id: 'scene_spawn_cylinder', label: '圆柱体 (Cylinder)', shortcut: '', order: 50 }),
+  Object.freeze({ id: 'scene_spawn_plane', label: '平面 (Plane)', shortcut: '', order: 60 }),
 ]);
 
 export const CANONICAL_FT_MENU_SPEC = Object.freeze([
@@ -25,7 +35,7 @@ export const CANONICAL_FT_MENU_SPEC = Object.freeze([
   Object.freeze({ groupId: 'edit', id: 'edit_history_panel', label: '操作历史面板', shortcut: 'Ctrl+H', order: 60, separatorBefore: true }),
   Object.freeze({ groupId: 'edit', id: 'edit_clear_history', label: '清空操作历史', shortcut: '', order: 70 }),
   // 3. 场景 (scene)
-  Object.freeze({ groupId: 'scene', id: 'scene_spawn_object', label: '新建物体', shortcut: '', order: 10 }),
+  Object.freeze({ groupId: 'scene', id: 'scene_spawn_object', label: '新建物体', shortcut: '', order: 10, children: CANONICAL_SPAWN_OBJECT_SUBMENU }),
   Object.freeze({ groupId: 'scene', id: 'scene_spawn_dir_light', label: '新建平行光', shortcut: '', order: 20 }),
   Object.freeze({ groupId: 'scene', id: 'scene_spawn_point_light', label: '新建点光', shortcut: '', order: 30 }),
   Object.freeze({ groupId: 'scene', id: 'scene_spawn_spot_light', label: '新建聚光', shortcut: '', order: 40 }),
@@ -56,44 +66,47 @@ export const CANONICAL_FT_MENU_SPEC = Object.freeze([
   Object.freeze({ groupId: 'view', id: 'open_scene_view_window', label: '弹出独立 SceneView 窗口（双屏）', shortcut: '', order: 90 }),
 ]);
 
-/** 按固定 6 大主菜单规格完整填充 menuRegistry：未提供 handler 的条目原位保留并置灰（enabled: false），绝不删减。 */
+function resolveEntryFromMap(spec, map) {
+  const raw = map[spec.id];
+  const isFn = typeof raw === 'function';
+  const isDesc = raw && typeof raw === 'object';
+  const onAction = isFn ? raw : (isDesc && typeof raw.onAction === 'function' ? raw.onAction : null);
+  const children = Array.isArray(spec.children) && spec.children.length > 0
+    ? spec.children.map((ch) => resolveEntryFromMap(ch, map))
+    : null;
+  const anyChildEnabled = Boolean(children && children.some((c) => c.enabled));
+  const hasCustomEnabled = isDesc && (typeof raw.enabled === 'boolean' || typeof raw.getEnabled === 'function');
+  const enabled = hasCustomEnabled ? (raw.enabled ?? true) : Boolean(onAction || anyChildEnabled);
+  return {
+    id: spec.id,
+    label: (isDesc && raw.label) || spec.label,
+    shortcut: (isDesc && raw.shortcut !== undefined) ? raw.shortcut : (spec.shortcut || ''),
+    order: spec.order ?? 100,
+    separatorBefore: Boolean(spec.separatorBefore),
+    checked: isDesc && typeof raw.checked === 'boolean' ? raw.checked : null,
+    enabled,
+    onAction,
+    getChecked: isDesc && typeof raw.getChecked === 'function' ? raw.getChecked : null,
+    getLabel: isDesc && typeof raw.getLabel === 'function' ? raw.getLabel : null,
+    getEnabled: isDesc && typeof raw.getEnabled === 'function' ? raw.getEnabled : null,
+    children,
+  };
+}
+
+/** 按固定 6 大主菜单规格完整填充 menuRegistry（含级联子菜单）：未提供 handler 的条目原位保留并置灰，绝不删减。 */
 export function populateCanonicalFtEditorMenu(menuRegistry, handlers = {}) {
   if (!menuRegistry || typeof menuRegistry.registerItem !== 'function') {
     throw new TypeError('populateCanonicalFtEditorMenu: missing valid menuRegistry');
   }
   const map = handlers && typeof handlers === 'object' ? handlers : {};
-  for (const grp of CANONICAL_FT_MENU_GROUPS) {
-    menuRegistry.registerGroup?.(grp);
-  }
+  for (const grp of CANONICAL_FT_MENU_GROUPS) menuRegistry.registerGroup?.(grp);
   let enabledCount = 0;
   let disabledCount = 0;
   for (const spec of CANONICAL_FT_MENU_SPEC) {
-    const raw = map[spec.id];
-    const isFn = typeof raw === 'function';
-    const isDesc = raw && typeof raw === 'object';
-    const onAction = isFn ? raw : (isDesc && typeof raw.onAction === 'function' ? raw.onAction : null);
-    const hasCustomEnabled = isDesc && (typeof raw.enabled === 'boolean' || typeof raw.getEnabled === 'function');
-    const enabled = hasCustomEnabled ? (raw.enabled ?? true) : Boolean(onAction);
-    if (enabled) enabledCount += 1;
+    const entry = resolveEntryFromMap(spec, map);
+    if (entry.enabled) enabledCount += 1;
     else disabledCount += 1;
-    menuRegistry.registerItem(spec.groupId, {
-      id: spec.id,
-      label: (isDesc && raw.label) || spec.label,
-      shortcut: (isDesc && raw.shortcut !== undefined) ? raw.shortcut : spec.shortcut,
-      order: spec.order,
-      separatorBefore: Boolean(spec.separatorBefore),
-      checked: isDesc && typeof raw.checked === 'boolean' ? raw.checked : null,
-      enabled,
-      onAction,
-      getChecked: isDesc && typeof raw.getChecked === 'function' ? raw.getChecked : null,
-      getLabel: isDesc && typeof raw.getLabel === 'function' ? raw.getLabel : null,
-      getEnabled: isDesc && typeof raw.getEnabled === 'function' ? raw.getEnabled : null,
-    });
+    menuRegistry.registerItem(spec.groupId, entry);
   }
-  return {
-    groupCount: CANONICAL_FT_MENU_GROUPS.length,
-    itemCount: CANONICAL_FT_MENU_SPEC.length,
-    enabledCount,
-    disabledCount,
-  };
+  return { groupCount: CANONICAL_FT_MENU_GROUPS.length, itemCount: CANONICAL_FT_MENU_SPEC.length, enabledCount, disabledCount };
 }

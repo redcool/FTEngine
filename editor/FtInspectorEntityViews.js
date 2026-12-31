@@ -105,13 +105,16 @@ export function renderInspectorEntitySections({
     return;
   }
 
-  // 1. DirectionalLight（解除 Elevation [-10, 85] 死锁：允许任意角度自由输入 + ↺ 复原默认）
+  // 1. DirectionalLight（解除 Elevation [-10, 85] 死锁：允许任意角度自由输入 + ↺ 复原默认 + 手动「设为太阳」开关）
   if (selection.kind === 'directional_light') {
     const dSec = el('div', 'ft-insp-sec');
     const isOn = selection.enabled !== false;
-    dSec.appendChild(createSecHeader('DirectionalLight · 主方向光', isOn ? '自由旋转+CSM' : '已禁用(零平行光)'));
+    const isSun = Boolean(selection.isPrimarySun);
+    dSec.appendChild(createSecHeader('DirectionalLight · 主方向光', isOn ? (isSun ? '主太阳·自由旋转+CSM' : '自由旋转+CSM') : '已禁用(零平行光)'));
     const emitDir = (patch) => { const next = updateSelection(patch); onDirectionalLightChange?.(next.id, patch, next); };
     appendCheckRow(el, dSec, 'Enabled 启用主平行光 (关则归零)', isOn, 'dirLight.enabled', (v) => { emitDir({ enabled: v }); refresh(); });
+    const sunLabel = isSun ? '设为太阳 (驱动天空+CSM · 手动指定)' : '设为太阳 (驱动天空+CSM · 自动最亮)';
+    appendCheckRow(el, dSec, sunLabel, isSun, 'dirLight.isPrimarySun', (v) => { emitDir({ isPrimarySun: v }); refresh(); });
     appendSlider(dSec, 'Elevation 高度°', selection.elevationDeg ?? 26, -180, 180, 1, (v) => emitDir({ elevationDeg: v }), 'dirLight.elevationDeg', selection.defaultElevationDeg ?? 26);
     appendSlider(dSec, 'Azimuth 方位°', selection.azimuthDeg ?? 35, -180, 180, 1, (v) => emitDir({ azimuthDeg: v }), 'dirLight.azimuthDeg', selection.defaultAzimuthDeg ?? 35);
     const colCtl = appendColorRow(el, dSec, 'Color 主光颜色', selection.color || [1, 0.93, 0.82], 'dirLight.color', (rgb) => emitDir({ color: rgb }), [1, 0.93, 0.82]);

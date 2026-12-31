@@ -176,8 +176,8 @@ test('D142-QA-02 [P0]: 靶点B — setLiveRefresh UI同步 + 小容量16B对齐�
     const panel = createFtEcsSoaMemoryInspectorPanel({ world, bus, registry, windowManager: wm, documentObject: dom.doc, defaultOpen: true, liveRefreshIntervalMs: 500 });
     const liveBtn = dom.walk(panel.rootElement).find((n) => n.tagName === 'BUTTON' && n.textContent.includes('实时采样'));
     assert.ok(liveBtn);
-    panel.setLiveRefresh(false); assert.equal(liveBtn.textContent, '⏸ 实时采样: OFF'); assert.equal(liveBtn.classList.contains('active'), false);
-    panel.setLiveRefresh(true); assert.equal(liveBtn.textContent, '🔄 实时采样: ON'); assert.equal(liveBtn.classList.contains('active'), true);
+    panel.setLiveRefresh(false); assert.equal(liveBtn.textContent, '实时采样: OFF'); assert.equal(liveBtn.classList.contains('active'), false);
+    panel.setLiveRefresh(true); assert.equal(liveBtn.textContent, '实时采样: ON'); assert.equal(liveBtn.classList.contains('active'), true);
     for (const tab of SOA_MEMORY_POOL_TABS) { panel.setActivePool(tab.type); assert.equal(panel.getSnapshot().pool.all16ByteAligned, true); }
     panel.setActivePool('FtMeshRenderer');
     const ev = panel.triggerSwapRemoveDemo();
@@ -313,9 +313,9 @@ test('D142-QA-03 [P0]: 隔离无头 Chromium 实机 Dawn WebGPU — v0920 Simple
       p.open(); p.setActivePool('FtMeshRenderer');
       p.setLiveRefresh(false);
       const lb = [...p.rootElement.querySelectorAll('button')].find((b) => b.textContent.includes('实时采样'));
-      const offOk = lb?.textContent === '⏸ 实时采样: OFF' && !lb.classList.contains('active');
+      const offOk = lb?.textContent === '实时采样: OFF' && !lb.classList.contains('active');
       p.setLiveRefresh(true);
-      const onOk = lb?.textContent === '🔄 实时采样: ON' && lb.classList.contains('active');
+      const onOk = lb?.textContent === '实时采样: ON' && lb.classList.contains('active');
       const before = p.getSnapshot().pool.count;
       const ev = p.triggerSwapRemoveDemo();
       const after = p.getSnapshot().pool.count;

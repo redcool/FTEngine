@@ -221,3 +221,25 @@ export {
   WGSL_VM_DEPTH_MERGE_COMPUTE,
   WGSL_VM_CLUSTER_LIGHT_CULL_COMPUTE,
 } from './foundation/virtual-mesh/FtClusteredLightWgsl.js';
+export {
+  DEFAULT_SHADOW_ATLAS_SIZE,
+  FALLBACK_SHADOW_ATLAS_SIZE,
+  MAX_SHADOW_ATLAS_TILES,
+  SHADOW_ATLAS_META_STRIDE_F32,
+  SHADOW_TILE_MODES,
+  selectPrimaryAndAdditionalDirLights,
+  buildTexelSnappedDirOrthoMatrix,
+  verifyShadowAtlasNoOverlap,
+  allocateAdaptiveShadowAtlasTiles,
+  WGSL_SHADOW_ATLAS_TILE_CLEAR_VERT,
+  WGSL_SHADOW_ATLAS_SAMPLER_HELPER,
+} from './foundation/virtual-mesh/FtShadowAtlasAllocator.js';
+export {
+  FT_PRIMITIVE_TYPES,
+  buildCubeMesh,
+  buildSphereMesh,
+  buildCapsuleMesh,
+  buildCylinderMesh,
+  buildPlaneMesh,
+  buildPrimitiveMesh,
+} from './foundation/virtual-mesh/FtPrimitiveMeshBuilder.js';

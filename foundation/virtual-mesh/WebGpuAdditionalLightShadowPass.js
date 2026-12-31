@@ -1,9 +1,36 @@
-// WebGpuAdditionalLightShadowPass.js — 复借主光 csmTex 2DArray (Layer 3..10, 0 新增纹理槽) 的聚光灯(1层透视)与点光 360°×360° 无盲区双抛物面(2层)实时 GPU 阴影管线（L0 · <=360L）。
-// 核心架构：1. 零新增纹理绑定复借 csmTex Layer 3..10；2. 聚光 1 层透视 + 点光 2 层双抛物面(0.88 缩放 + 赤道 ±6° 重叠消除 ±16° 水平盲带)；3. 严滤 enabled===false、禁 extraParams.z=1 误杀大地形与 0.5mm 稳定 poseKey 静态零重绘。
+// WebGpuAdditionalLightShadowPass.js — 4096×4096 自适应 2D Shadow Atlas 阴影管线（最多 3 辅助平行光 + 32~64 聚光/双抛物面点光 · 0 Storage 增量 · <=360L）。
+// 核心架构：1. 共享单张 4096² depth32float 2D Atlas（降级自动 2048²）+ 6×64 元数据纹理；2. 四叉自适应 1024²/512²/256² 分配 + 子瓦片深度清空保静态缓存 0 重绘；3. 100% 向后兼容既有 API 与 D145/D165 单测。
 
 import { extractFrustumPlanes6Into } from './VirtualMeshDagSelector.js';
 import { WGSL_VIRTUAL_MESH_SHADOW_VERT } from './VirtualMeshPbrResolveWgsl.js';
 import { FT_LOCAL_SHADOW_MODES, resolveLightSpotCosines } from '../pbr-core/FtUnifiedLightMath.js';
+import {
+  DEFAULT_SHADOW_ATLAS_SIZE,
+  FALLBACK_SHADOW_ATLAS_SIZE,
+  MAX_SHADOW_ATLAS_TILES,
+  SHADOW_ATLAS_META_STRIDE_F32,
+  SHADOW_TILE_MODES,
+  selectPrimaryAndAdditionalDirLights,
+  buildTexelSnappedDirOrthoMatrix,
+  verifyShadowAtlasNoOverlap,
+  allocateAdaptiveShadowAtlasTiles,
+  WGSL_SHADOW_ATLAS_TILE_CLEAR_VERT,
+  WGSL_SHADOW_ATLAS_SAMPLER_HELPER,
+} from './FtShadowAtlasAllocator.js';
+
+export {
+  DEFAULT_SHADOW_ATLAS_SIZE,
+  FALLBACK_SHADOW_ATLAS_SIZE,
+  MAX_SHADOW_ATLAS_TILES,
+  SHADOW_ATLAS_META_STRIDE_F32,
+  SHADOW_TILE_MODES,
+  selectPrimaryAndAdditionalDirLights,
+  buildTexelSnappedDirOrthoMatrix,
+  verifyShadowAtlasNoOverlap,
+  allocateAdaptiveShadowAtlasTiles,
+  WGSL_SHADOW_ATLAS_TILE_CLEAR_VERT,
+  WGSL_SHADOW_ATLAS_SAMPLER_HELPER,
+};
 
 export const CSM_BASE_SHADOW_LAYERS = 3;
 export const MAX_ADDITIONAL_SHADOW_SLICES = 8;
@@ -12,10 +39,7 @@ export const DUAL_PARABOLOID_NDC_SCALE = 0.88;
 const MAX_VERTS_PER_INDIRECT_CLUSTER = 128 * 3;
 const DEG_TO_RAD = Math.PI / 180;
 
-function norm3(x, y, z, fb = [0, -1, 0]) {
-  const l = Math.hypot(x, y, z);
-  return l > 1e-6 ? [x / l, y / l, z / l] : [...fb];
-}
+function norm3(x, y, z, fb = [0, -1, 0]) { const l = Math.hypot(x, y, z); return l > 1e-6 ? [x / l, y / l, z / l] : [...fb]; }
 
 function buildLightBasis(dir3) {
   const [fx, fy, fz] = norm3(Number(dir3[0]) || 0, Number(dir3[1]) || 0, Number(dir3[2]) || 0, [0, -1, 0]);
@@ -34,14 +58,11 @@ export function buildPerspectiveLightViewProj(pos3, dir3, fovRad, nearPlane, far
   const safeFov = Math.max(0.12, Math.min(2.84, Number(fovRad) || 1.2));
   const near = Math.max(0.08, Number(nearPlane) || 0.2), far = Math.max(near + 0.5, Number(farPlane) || 20.0);
   const f = 1.0 / Math.tan(safeFov * 0.5), nf = 1.0 / (near - far), p10 = (far + near) * nf, p14 = (2.0 * far * near) * nf;
-  out16[0] = f * rx;  out16[1] = f * ux;  out16[2] = p10 * (-fx); out16[3] = fx;
-  out16[4] = f * ry;  out16[5] = f * uy;  out16[6] = p10 * (-fy); out16[7] = fy;
-  out16[8] = f * rz;  out16[9] = f * uz;  out16[10] = p10 * (-fz); out16[11] = fz;
-  out16[12] = f * tx; out16[13] = f * ty; out16[14] = p10 * tz + p14; out16[15] = -tz;
+  out16.set([f * rx, f * ux, p10 * (-fx), fx, f * ry, f * uy, p10 * (-fy), fy, f * rz, f * uz, p10 * (-fz), fz, f * tx, f * ty, p10 * tz + p14, -tz]);
   return out16;
 }
 
-/** 构建点光双抛物面(Dual-Paraboloid)刚体光源空间矩阵：世界坐标映射为 (dot(R,p-P), dot(U,p-P), dot(F,p-P))，正前半球 z>=0。 */
+/** 构建点光双抛物面刚体光源空间矩阵：世界坐标映射为 (dot(R,p-P), dot(U,p-P), dot(F,p-P))，正前半球 z>=0。 */
 export function buildDualParaboloidLightMatrix(pos3, dir3, out16 = new Float32Array(16)) {
   const { fx, fy, fz, rx, ry, rz, ux, uy, uz } = buildLightBasis(dir3);
   const px = Number(pos3[0]) || 0, py = Number(pos3[1]) || 0, pz = Number(pos3[2]) || 0;
@@ -49,7 +70,7 @@ export function buildDualParaboloidLightMatrix(pos3, dir3, out16 = new Float32Ar
   return out16;
 }
 
-/** 构建点光双抛物面半球 6 个向内世界空间包围平面（赤道背后留 0.28×R 重叠裕量，确保跨赤道物体零漏剔）。 */
+/** 构建点光双抛物面半球 6 个向内世界空间包围平面（赤道背后留 0.28×R 重叠裕量）。 */
 export function buildHemisphereBoundsPlanes6(pos3, dir3, radius, out24 = new Float32Array(24)) {
   const { fx, fy, fz, rx, ry, rz, ux, uy, uz } = buildLightBasis(dir3);
   const px = Number(pos3[0]) || 0, py = Number(pos3[1]) || 0, pz = Number(pos3[2]) || 0, r = Math.max(0.5, Number(radius) || 16);
@@ -65,7 +86,7 @@ export function computeDualSpotAxes(axisHint3 = null) {
   return { dir0: [b[0] || 0, b[1] || 0, b[2] || 0], dir1: [-b[0] || 0, -b[1] || 0, -b[2] || 0] };
 }
 
-/** CPU 同源评估双抛物面 360°×360° 采样覆盖权重（与 WGSL_ADDITIONAL_LIGHT_SHADOW_HELPER 1:1 对齐，用于单测严验零赤道盲区）。 */
+/** CPU 同源评估双抛物面 360°×360° 采样覆盖权重（与 WGSL 1:1 对齐）。 */
 export function evalDualParaboloidCoverageCpu(worldPos3, lightPos3, dir0 = [0, -1, 0], dir1 = [0, 1, 0], nearP = 0.2, farP = 25.0) {
   const ss = (e0, e1, x) => { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
   const evalOne = (dir) => {
@@ -85,83 +106,20 @@ export function evalDualParaboloidCoverageCpu(worldPos3, lightPos3, dir0 = [0, -
   return { w0: h0.w, w1: h1.w, coverage: Math.min(1, h0.w + h1.w), u0: h0.u, v0: h0.v, u1: h1.u, v1: h1.v, inBounds0: h0.inBounds, inBounds1: h1.inBounds };
 }
 
-function buildSlicePoseKey(lightKey, mode, coneIdx, pos3, dir3, fovOrScale, near, far) {
-  const q = (v) => Math.round((Number(v) || 0) * 2000);
-  return `${lightKey}:${mode}:${coneIdx}|${q(pos3[0])},${q(pos3[1])},${q(pos3[2])}|${q(dir3[0])},${q(dir3[1])},${q(dir3[2])}|${q(fovOrScale)}|${q(near)}|${q(far)}`;
-}
-
-/** 纯 CPU 确定性局部光阴影切片分配与矩阵构建（严格跳过 enabled===false；Spot 占 1 层，Point 双抛物面占 2 连续层，上限 8 层）。 */
+/** 兼容旧版 8 层局部光切片分配接口（底层统一委托给 4096² 自适应 Atlas 分配器，100% 兼容既有单测）。 */
 export function allocateAdditionalLightShadowSlices(activeLights = [], camPos3 = [0, 0, 0], {
-  maxSlices = MAX_ADDITIONAL_SHADOW_SLICES, baseLayer = CSM_BASE_SHADOW_LAYERS, dualSpotFovDeg = DEFAULT_DUAL_SPOT_FOV_DEG, shadowMapSize = 1024,
+  maxSlices = MAX_ADDITIONAL_SHADOW_SLICES, baseLayer = CSM_BASE_SHADOW_LAYERS, shadowMapSize = 1024,
 } = {}) {
-  const cap = Math.max(0, Math.min(MAX_ADDITIONAL_SHADOW_SLICES, Math.trunc(maxSlices)));
-  const invMapSize = 1.0 / Math.max(128, Number(shadowMapSize) || 1024);
-  const assignments = activeLights.map(() => ({ layerIndex: -1.0, mode: FT_LOCAL_SHADOW_MODES.NONE, packedModeStrength: 0.0 }));
-  const candidates = [];
-
-  for (let i = 0; i < activeLights.length; i += 1) {
-    const L = activeLights[i];
-    if (!L || L.enabled === false || !L.castShadow) continue;
-    const strength = Number.isFinite(Number(L.shadowStrength)) ? Math.max(0, Math.min(1, Number(L.shadowStrength))) : 1.0;
-    const rawRadius = Number(L.radius ?? L.range ?? 16), intensity = Math.max(0, Number(L.intensity ?? 1));
-    if (strength <= 0.001 || intensity <= 0.001 || !Number.isFinite(rawRadius) || rawRadius <= 0.001) continue;
-    const radius = Math.max(0.5, rawRadius);
-    const px = Number(L.x ?? L.position?.[0] ?? 0), py = Number(L.y ?? L.position?.[1] ?? 2), pz = Number(L.z ?? L.position?.[2] ?? 0);
-    const dx = px - (Number(camPos3?.[0]) || 0), dy = py - (Number(camPos3?.[1]) || 0), dz = pz - (Number(camPos3?.[2]) || 0);
-    const isSpot = L.type === 'spot' || L.lightType === 'spot' || Number(L.outerCos) > -1;
-    candidates.push({
-      lightIndex: i, lightKey: L.id != null ? String(L.id) : String(i), light: L, isSpot,
-      pos3: [px, py, pz], radius, strength, priority: Number(L.shadowPriority) || 0, distSq: dx * dx + dy * dy + dz * dz,
-    });
-  }
-  candidates.sort((a, b) => (b.priority - a.priority) || (a.distSq - b.distSq) || (a.lightIndex - b.lightIndex));
-
-  const slices = [];
-  let cursor = 0;
-  for (const c of candidates) {
-    if (cursor >= cap) break;
-    const near = Math.max(0.15, Math.min(1.0, c.radius * 0.02)), far = Math.max(near + 0.5, c.radius);
-    const isStatic = c.light.isStatic !== false;
-    const normalBiasScale = Number.isFinite(Number(c.light.shadowNormalBias)) ? Math.max(0.1, Number(c.light.shadowNormalBias)) : 1.35;
-    const zBiasBase = Number.isFinite(Number(c.light.shadowBias)) ? Math.max(0.00005, Number(c.light.shadowBias)) : 0.00045;
-
-    if (c.isSpot) {
-      const { outerCos } = resolveLightSpotCosines({ ...c.light, type: 'spot' });
-      const fovRad = Math.max(0.16, Math.min(2.76, Math.acos(Math.max(-0.98, Math.min(0.9995, outerCos))) * 2.1));
-      const dir3 = norm3(c.light.direction?.[0] ?? 0, c.light.direction?.[1] ?? -1, c.light.direction?.[2] ?? 0);
-      const sliceIdx = cursor++, layerIdx = baseLayer + sliceIdx, texelPerMeter = (2.0 * Math.tan(fovRad * 0.5)) * invMapSize;
-      slices.push({
-        sliceIndex: sliceIdx, layerIndex: layerIdx, lightIndex: c.lightIndex, mode: FT_LOCAL_SHADOW_MODES.SPOT_1LAYER,
-        isDualParaboloid: false, pos3: c.pos3, dir3, fovRad, near, far, radius: c.radius, isStatic,
-        vp16: buildPerspectiveLightViewProj(c.pos3, dir3, fovRad, near, far),
-        params4: [invMapSize, texelPerMeter * normalBiasScale, zBiasBase, near],
-        poseKey: buildSlicePoseKey(c.lightKey, 1, 0, c.pos3, dir3, fovRad, near, far),
-      });
-      assignments[c.lightIndex] = { layerIndex: layerIdx, mode: FT_LOCAL_SHADOW_MODES.SPOT_1LAYER, packedModeStrength: Math.max(0.001, Math.min(1.0, c.strength)) };
-    } else if (cursor + 2 <= cap) {
-      const fovRad = Math.max(132, Math.min(162, Number(c.light.dualSpotFovDeg) || dualSpotFovDeg)) * DEG_TO_RAD;
-      const { dir0, dir1 } = computeDualSpotAxes(c.light.dualSpotAxis || c.light.direction || null);
-      const baseSlice = cursor, cones = [dir0, dir1]; cursor += 2;
-      for (let k = 0; k < 2; k += 1) {
-        const sIdx = baseSlice + k;
-        slices.push({
-          sliceIndex: sIdx, layerIndex: baseLayer + sIdx, lightIndex: c.lightIndex, mode: FT_LOCAL_SHADOW_MODES.POINT_DUAL_SPOT_2LAYER,
-          isDualParaboloid: true, pos3: c.pos3, dir3: cones[k], fovRad, near, far, radius: c.radius, isStatic,
-          vp16: buildDualParaboloidLightMatrix(c.pos3, cones[k]),
-          params4: [invMapSize, normalBiasScale * 2.2 * invMapSize, zBiasBase * 1.4, -far],
-          poseKey: buildSlicePoseKey(c.lightKey, 2, k, c.pos3, cones[k], DUAL_PARABOLOID_NDC_SCALE, near, far),
-        });
-      }
-      assignments[c.lightIndex] = {
-        layerIndex: baseLayer + baseSlice, mode: FT_LOCAL_SHADOW_MODES.POINT_DUAL_SPOT_2LAYER,
-        packedModeStrength: 2.0 + Math.max(0.001, Math.min(1.0, c.strength)),
-      };
-    }
-  }
-  return { assignments, slices, usedSliceCount: cursor };
+  const plan = allocateAdaptiveShadowAtlasTiles({
+    additionalDirLights: [], localLights: activeLights, camPos3,
+    atlasSize: shadowMapSize >= 1024 ? DEFAULT_SHADOW_ATLAS_SIZE : FALLBACK_SHADOW_ATLAS_SIZE,
+    maxTiles: Math.max(0, Math.min(MAX_SHADOW_ATLAS_TILES, Math.trunc(maxSlices))),
+    baseLayer, buildSpotVp: buildPerspectiveLightViewProj, buildDpMat: buildDualParaboloidLightMatrix, computeDualAxes: computeDualSpotAxes,
+  });
+  return { assignments: plan.localAssignments, slices: plan.tiles, usedSliceCount: plan.usedTiles };
 }
 
-/** 共享 WGSL 局部光 4-Tap RGSS PCF 采样库：param.w<0 走 360° 无盲区双抛物面，param.w>=0 走透视聚光（兼容 @compute 与 @fragment）。 */
+/** 共享 WGSL 局部光 4-Tap RGSS PCF 采样库（兼容 csmTex 2DArray 四轨采样与 ftResolveLocalShadowFactor 缝合）。 */
 export const WGSL_ADDITIONAL_LIGHT_SHADOW_HELPER = /* wgsl */ `
 const FT_ADD_SHADOW_PCF4 : array<vec2<f32>, 4> = array<vec2<f32>, 4>(
   vec2<f32>(-0.62, -0.24), vec2<f32>( 0.24, -0.62), vec2<f32>(-0.24,  0.62), vec2<f32>( 0.62,  0.24)
@@ -200,8 +158,7 @@ fn ftSamplePerspectiveSlice4Tap(
   let u = clip.x * invW * 0.5 + 0.5; let v = 0.5 - clip.y * invW * 0.5; let z = (clip.z * 0.5 + clip.w * 0.5) * invW;
   if (u <= 0.002 || u >= 0.998 || v <= 0.002 || v >= 0.998 || z < 0.0 || z > 1.0) { return vec2<f32>(1.0, 0.0); }
   let edgeWeight = smoothstep(0.003, 0.068, min(min(u, 1.0 - u), min(v, 1.0 - v)));
-  let zSafe = clamp(z - param.z * (1.0 + slope * 1.6), 0.0, 1.0);
-  return vec2<f32>(ftSampleShadow4TapRgss(csmTex, cmpSampler, vec2<f32>(u, v), param.x * 1.15, layerIdx, zSafe), edgeWeight);
+  return vec2<f32>(ftSampleShadow4TapRgss(csmTex, cmpSampler, vec2<f32>(u, v), param.x * 1.15, layerIdx, clamp(z - param.z * (1.0 + slope * 1.6), 0.0, 1.0)), edgeWeight);
 }
 fn ftResolveLocalShadowFactor(s0 : vec2<f32>, s1 : vec2<f32>, isDualSpot : bool, strength : f32) -> f32 {
   var rawLit : f32 = 1.0;
@@ -214,27 +171,47 @@ fn ftResolveLocalShadowFactor(s0 : vec2<f32>, s1 : vec2<f32>, isDualSpot : bool,
 }
 `;
 
-/** 创建 WebGPU 附加局部光阴影子管线（复借主光 csmTex Layer 3..10 + 静态脏缓存 0 重绘 + 预建 8 槽 BindGroup 稳态 0 分配）。 */
+/** 创建 4096×4096 自适应 2D Shadow Atlas 子管线（支持 3 辅助平行光 + 32~64 局部阴影灯 + 子瓦片静态缓存 + 稳态 0 BindGroup）。 */
 export function createWebGpuAdditionalLightShadowPass({
   device, csm, instanceCullPipeline, meshesGpu, instancesGpu, clustersGpu,
   verticesGpu, indicesGpu, pageTableGpu, boneTexView, dummyHiZView,
-  maxTaskTiles = 131072, maxShadowDraws = 262144, enableStaticCache = true,
+  maxTaskTiles = 131072, maxShadowDraws = 262144, enableStaticCache = true, atlasSize = DEFAULT_SHADOW_ATLAS_SIZE,
 } = {}) {
-  const layerViews = csm?.additionalLayerViews || [], sliceCap = Math.min(MAX_ADDITIONAL_SHADOW_SLICES, layerViews.length);
+  const maxDim = Number(device.limits?.maxTextureDimension2D) || DEFAULT_SHADOW_ATLAS_SIZE;
+  const effAtlasSize = Math.min(maxDim >= 4096 ? DEFAULT_SHADOW_ATLAS_SIZE : FALLBACK_SHADOW_ATLAS_SIZE, atlasSize >= 4096 ? 4096 : 2048);
+  const tileCap = MAX_SHADOW_ATLAS_TILES;
   const safeTiles = Math.max(256, Math.trunc(maxTaskTiles)), safeDraws = Math.max(1024, Math.trunc(maxShadowDraws));
   const shadowTaskTilesGpu = device.createBuffer({ size: safeTiles * 16, usage: GPUBufferUsage.STORAGE });
   const shadowDrawsGpu = device.createBuffer({ size: safeDraws * 8, usage: GPUBufferUsage.STORAGE });
   const dummyOcclGpu = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE });
   const dummyFbGpu = device.createBuffer({ size: 144, usage: GPUBufferUsage.STORAGE });
-  const dpShadowRenderPipeline = typeof device.createRenderPipeline === 'function' ? device.createRenderPipeline({
+
+  const shadowAtlasTex = device.createTexture({
+    size: [effAtlasSize, effAtlasSize, 1], format: 'depth32float',
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+  });
+  const atlasView = shadowAtlasTex.createView();
+  const shadowMetaTex = device.createTexture({
+    size: [6, tileCap, 1], format: 'rgba32float',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  const metaView = shadowMetaTex.createView();
+
+  const canCreatePipe = typeof device.createRenderPipeline === 'function';
+  const dpShadowRenderPipeline = canCreatePipe ? device.createRenderPipeline({
     layout: 'auto', vertex: { module: device.createShaderModule({ code: WGSL_VIRTUAL_MESH_SHADOW_VERT }), entryPoint: 'main' },
     primitive: { topology: 'triangle-list', cullMode: 'none' },
     depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 2, depthBiasSlopeScale: 1.85 },
   }) : csm.shadowRenderPipeline;
+  const atlasTileClearPipeline = canCreatePipe ? device.createRenderPipeline({
+    layout: 'auto', vertex: { module: device.createShaderModule({ code: WGSL_SHADOW_ATLAS_TILE_CLEAR_VERT }), entryPoint: 'main' },
+    primitive: { topology: 'triangle-list', cullMode: 'none' },
+    depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'always' },
+  }) : null;
 
   const instUniforms = [], cullUniforms = [], camUniforms = [], tileDispatches = [], shadowIndirects = [];
   const instBgs = [], cullBgs = [], renderBgs = [], dpRenderBgs = [];
-  for (let s = 0; s < sliceCap; s += 1) {
+  for (let s = 0; s < tileCap; s += 1) {
     const iu = device.createBuffer({ size: 304, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     const cu = device.createBuffer({ size: 192, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     const vu = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -259,76 +236,111 @@ export function createWebGpuAdditionalLightShadowPass({
   }
 
   const vpFloat32 = new Float32Array(MAX_ADDITIONAL_SHADOW_SLICES * 16), paramsFloat32 = new Float32Array(MAX_ADDITIONAL_SHADOW_SLICES * 4);
+  const dirTileIndices = new Int32Array([-1, -1, -1]);
+  const lastMetaF32 = new Float32Array(tileCap * SHADOW_ATLAS_META_STRIDE_F32);
   const instBuf = new ArrayBuffer(304), instCpu = new Float32Array(instBuf), instU32 = new Uint32Array(instBuf);
   const cullCpu = new Float32Array(48), camCpu = new Float32Array(20), planesScratch = new Float32Array(24);
   const resetTileCpu = new Uint32Array([0, 1, 1, 0]), resetDrawCpu = new Uint32Array([MAX_VERTS_PER_INDIRECT_CLUSTER, 0, 0, 0]);
-  const cachedPoseKeys = new Array(MAX_ADDITIONAL_SHADOW_SLICES).fill('');
-  let staticCacheOn = Boolean(enableStaticCache), dynamicDirty = false;
-  let lastActiveSlices = 0, lastRenderedSlices = 0, totalSliceEvals = 0, cachedSliceSkips = 0, disposed = false;
+  const cachedPoseKeys = new Array(tileCap).fill('');
+  let staticCacheOn = Boolean(enableStaticCache), dynamicDirty = false, atlasInitialized = false;
+  let lastActiveTiles = 0, lastRenderedTiles = 0, lastDirShadows = 0, lastLocalShadows = 0, totalTileEvals = 0, cachedTileSkips = 0, disposed = false;
 
-  function encode(encoder, { tileLightCuller, camPos3 = [0, 0, 0], instanceCount = 0, cullingMask = 0xffffffff, timeSec = 0, hasDynamicMoving = false, forceAll = false, onAdditionalShadowRaster = null } = {}) {
-    if (disposed || !tileLightCuller || sliceCap <= 0) return { activeSlices: 0, renderedSlices: 0 };
-    const activeLights = tileLightCuller.getActiveLights();
-    if (!activeLights.length) {
-      if (lastActiveSlices > 0) { vpFloat32.fill(0); paramsFloat32.fill(0); cachedPoseKeys.fill(''); lastActiveSlices = 0; lastRenderedSlices = 0; }
+  function syncMetaTexture(metaF32, force = false) {
+    let diff = force;
+    if (!diff) { for (let i = 0; i < metaF32.length; i += 1) { if (Math.abs(metaF32[i] - lastMetaF32[i]) > 1e-6) { diff = true; break; } } }
+    if (!diff) return;
+    lastMetaF32.set(metaF32);
+    device.queue.writeTexture({ texture: shadowMetaTex, origin: [0, 0, 0] }, metaF32, { bytesPerRow: 6 * 16, rowsPerImage: tileCap }, [6, tileCap, 1]);
+  }
+
+  function encode(encoder, { tileLightCuller, additionalDirLights = [], camPos3 = [0, 0, 0], camForward3 = [0, 0, -1], instanceCount = 0, cullingMask = 0xffffffff, timeSec = 0, hasDynamicMoving = false, forceAll = false, onAdditionalShadowRaster = null } = {}) {
+    if (disposed) return { activeSlices: 0, renderedSlices: 0 };
+    const activeLights = tileLightCuller?.getActiveLights?.() || [];
+    const hasDir = Array.isArray(additionalDirLights) && additionalDirLights.length > 0;
+    if (!activeLights.length && !hasDir) {
+      if (lastActiveTiles > 0) {
+        vpFloat32.fill(0); paramsFloat32.fill(0); dirTileIndices.fill(-1); cachedPoseKeys.fill('');
+        syncMetaTexture(new Float32Array(tileCap * SHADOW_ATLAS_META_STRIDE_F32), true);
+        lastActiveTiles = 0; lastRenderedTiles = 0; lastDirShadows = 0; lastLocalShadows = 0;
+      }
       return { activeSlices: 0, renderedSlices: 0 };
     }
-    const plan = allocateAdditionalLightShadowSlices(activeLights, camPos3, { maxSlices: sliceCap, baseLayer: CSM_BASE_SHADOW_LAYERS, shadowMapSize: csm.shadowMapSize });
-    tileLightCuller.applyShadowSliceAssignments(plan.assignments);
+    const plan = allocateAdaptiveShadowAtlasTiles({
+      additionalDirLights, localLights: activeLights, camPos3, camForward3,
+      atlasSize: effAtlasSize, maxTiles: tileCap, baseLayer: CSM_BASE_SHADOW_LAYERS,
+      buildSpotVp: buildPerspectiveLightViewProj, buildDpMat: buildDualParaboloidLightMatrix, computeDualAxes: computeDualSpotAxes,
+    });
+    tileLightCuller?.applyShadowSliceAssignments?.(plan.localAssignments);
+    dirTileIndices.set(plan.dirTileIndices);
+    syncMetaTexture(plan.metaFloat32, !atlasInitialized);
     vpFloat32.fill(0); paramsFloat32.fill(0);
     const anyDyn = Boolean(hasDynamicMoving || dynamicDirty), instWg = Math.max(1, Math.ceil(Math.max(1, instanceCount) / 64));
     dynamicDirty = false;
     let rendered = 0;
 
-    for (let i = 0; i < plan.slices.length; i += 1) {
-      const sl = plan.slices[i], s = sl.sliceIndex;
-      vpFloat32.set(sl.vp16, s * 16); paramsFloat32.set(sl.params4, s * 4);
-      totalSliceEvals += 1;
-      if (staticCacheOn && sl.isStatic && !forceAll && !anyDyn && cachedPoseKeys[s] === sl.poseKey) { cachedSliceSkips += 1; continue; }
-      cachedPoseKeys[s] = sl.poseKey; rendered += 1;
+    for (let i = 0; i < plan.tiles.length; i += 1) {
+      const t = plan.tiles[i], s = t.tileIndex;
+      if (s < MAX_ADDITIONAL_SHADOW_SLICES) { vpFloat32.set(t.vp16, s * 16); paramsFloat32.set(t.params4, s * 4); }
+      totalTileEvals += 1;
+      if (staticCacheOn && t.isStatic && !forceAll && !anyDyn && atlasInitialized && cachedPoseKeys[s] === t.poseKey) { cachedTileSkips += 1; continue; }
+      cachedPoseKeys[s] = t.poseKey; rendered += 1;
 
       const drawVm = instanceCount > 0 && (cullingMask >>> 0) !== 0;
       if (drawVm) {
-        if (sl.isDualParaboloid) buildHemisphereBoundsPlanes6(sl.pos3, sl.dir3, sl.radius, planesScratch);
-        else extractFrustumPlanes6Into(sl.vp16, planesScratch);
-        const projScale = sl.isDualParaboloid ? csm.shadowMapSize * 0.5 : (csm.shadowMapSize * 0.5) / Math.max(0.1, Math.tan(sl.fovRad * 0.5));
-        const approxTpm = csm.shadowMapSize / Math.max(2.0, sl.radius * 0.75);
-        instCpu.set(sl.vp16, 0); instCpu.set(sl.vp16, 16);
-        instCpu[32] = sl.pos3[0]; instCpu[33] = sl.pos3[1]; instCpu[34] = sl.pos3[2]; instCpu[35] = projScale;
-        instCpu[36] = 1.6; instCpu[37] = sl.near; instCpu[38] = instanceCount; instCpu[39] = safeDraws;
+        if (t.isDualParaboloid) buildHemisphereBoundsPlanes6(t.pos3, t.dir3, t.radius, planesScratch);
+        else if (t.planes24) planesScratch.set(t.planes24);
+        else extractFrustumPlanes6Into(t.vp16, planesScratch);
+        const projScale = t.isDirectional || t.isDualParaboloid ? t.size * 0.5 : (t.size * 0.5) / Math.max(0.1, Math.tan((t.fovRad || 1.2) * 0.5));
+        const approxTpm = t.isDirectional ? t.size / Math.max(8, t.halfExt * 2) : t.size / Math.max(2.0, t.radius * 0.75);
+        instCpu.set(t.vp16, 0); instCpu.set(t.vp16, 16);
+        instCpu[32] = t.pos3[0]; instCpu[33] = t.pos3[1]; instCpu[34] = t.pos3[2]; instCpu[35] = projScale;
+        instCpu[36] = 1.6; instCpu[37] = t.near; instCpu[38] = instanceCount; instCpu[39] = safeDraws;
         instCpu.set(planesScratch, 40);
         instCpu[64] = 0; instCpu[65] = 0; instCpu[66] = 0; instCpu[67] = safeTiles;
-        instCpu[68] = 0; instCpu[69] = 0; instCpu[70] = 0.0; instCpu[71] = 0;
+        instCpu[68] = 0; instCpu[69] = 0; instCpu[70] = t.isDirectional ? 1.0 : 0.0; instCpu[71] = 0;
         instU32[72] = cullingMask >>> 0; instU32[73] = 0; instU32[74] = 0; instU32[75] = 0;
-        cullCpu.set(sl.vp16, 0); cullCpu.set(planesScratch, 16);
-        cullCpu[40] = sl.pos3[0]; cullCpu[41] = sl.pos3[1]; cullCpu[42] = sl.pos3[2]; cullCpu[43] = 1.6;
-        cullCpu[44] = approxTpm; cullCpu[45] = sl.near; cullCpu[46] = safeDraws; cullCpu[47] = sl.layerIndex;
-        camCpu.set(sl.vp16, 0); camCpu[16] = timeSec; camCpu[17] = sl.isDualParaboloid ? 1.0 : 0.0; camCpu[18] = sl.near; camCpu[19] = sl.far;
+        cullCpu.set(t.vp16, 0); cullCpu.set(planesScratch, 16);
+        cullCpu[40] = t.pos3[0]; cullCpu[41] = t.pos3[1]; cullCpu[42] = t.pos3[2]; cullCpu[43] = 1.6;
+        cullCpu[44] = approxTpm; cullCpu[45] = t.near; cullCpu[46] = safeDraws; cullCpu[47] = t.tileIndex;
+        camCpu.set(t.vp16, 0); camCpu[16] = timeSec; camCpu[17] = t.isDualParaboloid ? 1.0 : 0.0; camCpu[18] = t.near; camCpu[19] = t.far;
         device.queue.writeBuffer(instUniforms[s], 0, instCpu); device.queue.writeBuffer(cullUniforms[s], 0, cullCpu);
         device.queue.writeBuffer(camUniforms[s], 0, camCpu); device.queue.writeBuffer(tileDispatches[s], 0, resetTileCpu); device.queue.writeBuffer(shadowIndirects[s], 0, resetDrawCpu);
         const pInst = encoder.beginComputePass(); pInst.setPipeline(instanceCullPipeline); pInst.setBindGroup(0, instBgs[s]); pInst.dispatchWorkgroups(instWg, 1, 1); pInst.end();
         const pClu = encoder.beginComputePass(); pClu.setPipeline(csm.shadowCullPipeline); pClu.setBindGroup(0, cullBgs[s]); pClu.dispatchWorkgroupsIndirect(tileDispatches[s], 0); pClu.end();
       }
-      const pDepth = encoder.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: layerViews[s], depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' } });
-      if (drawVm) { pDepth.setPipeline(sl.isDualParaboloid ? dpShadowRenderPipeline : csm.shadowRenderPipeline); pDepth.setBindGroup(0, sl.isDualParaboloid ? dpRenderBgs[s] : renderBgs[s]); pDepth.drawIndirect(shadowIndirects[s], 0); }
-      if (typeof onAdditionalShadowRaster === 'function' && !sl.isDualParaboloid) onAdditionalShadowRaster(pDepth, sl);
+      const needFullClear = !atlasInitialized;
+      atlasInitialized = true;
+      const pDepth = encoder.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: atlasView, depthClearValue: 1.0, depthLoadOp: needFullClear ? 'clear' : 'load', depthStoreOp: 'store' } });
+      pDepth.setViewport?.(t.x, t.y, t.size, t.size, 0, 1);
+      pDepth.setScissorRect?.(t.x, t.y, t.size, t.size);
+      if (!needFullClear && atlasTileClearPipeline) { pDepth.setPipeline(atlasTileClearPipeline); pDepth.draw?.(3, 1, 0, 0); }
+      if (drawVm) { pDepth.setPipeline(t.isDualParaboloid ? dpShadowRenderPipeline : csm.shadowRenderPipeline); pDepth.setBindGroup(0, t.isDualParaboloid ? dpRenderBgs[s] : renderBgs[s]); pDepth.drawIndirect(shadowIndirects[s], 0); }
+      if (typeof onAdditionalShadowRaster === 'function' && !t.isDualParaboloid && !t.isDirectional) onAdditionalShadowRaster(pDepth, t);
       pDepth.end();
     }
-    for (let s = plan.usedSliceCount; s < sliceCap; s += 1) cachedPoseKeys[s] = '';
-    lastActiveSlices = plan.usedSliceCount; lastRenderedSlices = rendered;
-    return { activeSlices: lastActiveSlices, renderedSlices: lastRenderedSlices };
+    for (let s = plan.usedTiles; s < tileCap; s += 1) cachedPoseKeys[s] = '';
+    lastActiveTiles = plan.usedTiles; lastRenderedTiles = rendered; lastDirShadows = plan.dirShadowCount; lastLocalShadows = plan.localShadowCount;
+    return { activeSlices: lastActiveTiles, renderedSlices: lastRenderedTiles };
   }
+
+  const getAtlasStats = () => ({
+    atlasSize: effAtlasSize, usedTiles: lastActiveTiles, totalCapacity: tileCap,
+    dirShadowCount: lastDirShadows, localShadowCount: lastLocalShadows, renderedTilesThisFrame: lastRenderedTiles,
+    staticCacheHitRate: totalTileEvals > 0 ? Number((cachedTileSkips / totalTileEvals).toFixed(3)) : 0,
+  });
 
   function dispose() {
     if (disposed) return;
     disposed = true;
+    shadowAtlasTex.destroy(); shadowMetaTex.destroy();
     [shadowTaskTilesGpu, shadowDrawsGpu, dummyOcclGpu, dummyFbGpu, ...instUniforms, ...cullUniforms, ...camUniforms, ...tileDispatches, ...shadowIndirects].forEach((b) => b?.destroy());
   }
 
   return {
-    encode, vpFloat32, paramsFloat32, markDynamicDirty() { dynamicDirty = true; }, invalidateAll() { cachedPoseKeys.fill(''); },
+    encode, vpFloat32, paramsFloat32, dirTileIndices, atlasView, metaView, getAtlasStats,
+    markDynamicDirty() { dynamicDirty = true; }, invalidateAll() { cachedPoseKeys.fill(''); atlasInitialized = false; },
     setStaticCacheEnabled(v) { staticCacheOn = Boolean(v); if (!staticCacheOn) cachedPoseKeys.fill(''); },
-    getStats: () => ({ maxSlices: sliceCap, activeSlices: lastActiveSlices, renderedSlices: lastRenderedSlices, staticCacheEnabled: staticCacheOn, staticCacheHitRate: totalSliceEvals > 0 ? Number((cachedSliceSkips / totalSliceEvals).toFixed(3)) : 0 }),
+    getStats: () => ({ maxSlices: tileCap, activeSlices: lastActiveTiles, renderedSlices: lastRenderedTiles, staticCacheEnabled: staticCacheOn, ...getAtlasStats() }),
     dispose,
   };
 }

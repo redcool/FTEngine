@@ -1,11 +1,14 @@
-// EditorConsolePanel.js — FTEditor 2.0 Unity/UE 风格底部可折叠 Console & Log 过滤与指令台（FTEngine v0.6.8.0 · <= 320L）。
-// 严格位于 FTEngine/editor/ 内，正式发包 0 B 物理剥离；支持 Info/Warn/Error 计数过滤、Collapse 合并重复日志、UE 指令历史(↑/↓)与 Tab 补全、4 轮挂卸 +0/+0。
+// EditorConsolePanel.js — FTEditor 统一 FtPanelFrame 底部可折叠 Console & Log 指令台（<=320L · 0 旧深蓝 · 0 Emoji · --release 0 B）。
 
+import { injectFtUiTokens } from './ui-core/FtUiTokens.js';
+import { createFtPanelFrame } from './ui-core/FtPanelFrame.js';
+
+const STYLE_ID = 'ft-editor-console-panel-v2-style';
 const LEVEL_STYLES = Object.freeze({
-  info: { color: '#93c5fd', badge: 'INFO' },
-  warn: { color: '#fbbf24', badge: 'WARN' },
-  error: { color: '#f87171', badge: 'ERR' },
-  cmd: { color: '#34d399', badge: 'CMD' },
+  info: { color: 'var(--ft-accent-hi,#72A6B9)', badge: 'INFO' },
+  warn: { color: 'var(--ft-gold,#C49B5C)', badge: 'WARN' },
+  error: { color: 'var(--ft-danger,#B65B52)', badge: 'ERR' },
+  cmd: { color: 'var(--ft-play-hi,#70AE90)', badge: 'CMD' },
 });
 
 function formatTimeStamp() {
@@ -14,11 +17,28 @@ function formatTimeStamp() {
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
-/**
- * 创建 Unity/UE 风格底部 Console & Log 过滤与指令面板（接入 EditorPanelWindowManager 拖拽/缩放/折叠）。
- */
+function ensureConsoleStyles(doc) {
+  if (!doc || typeof doc.createElement !== 'function') return;
+  injectFtUiTokens(doc);
+  if (doc.getElementById?.(STYLE_ID)) return;
+  const st = doc.createElement('style');
+  st.id = STYLE_ID;
+  st.textContent = [
+    '.ft-pframe.ft-console-win{left:10px;bottom:10px;width:620px;height:218px;z-index:9988;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;}',
+    '.ft-con-bar{display:flex;align-items:center;gap:4px;padding:4px 7px;border-bottom:1px solid var(--ft-border-subtle,rgba(222,217,206,.1));background:var(--ft-bg-1,#17191C);flex-wrap:wrap;flex-shrink:0;}',
+    '.ft-con-list{flex:1;min-height:0;overflow-y:auto;padding:3px 4px;}',
+    '.ft-con-cmd{display:flex;align-items:center;gap:5px;padding:4px 18px 5px 7px;border-top:1px solid var(--ft-border,rgba(222,217,206,.14));background:var(--ft-bg-2,#1D2024);flex-shrink:0;}',
+    '.ft-con-inp{flex:1;padding:3px 6px;border-radius:4px;border:1px solid var(--ft-border,rgba(222,217,206,.16));background:var(--ft-bg-0,#111214);color:var(--ft-text-1,#DED9CE);font-size:10.5px;font-family:inherit;outline:none;}',
+    '.ft-con-inp:focus{border-color:var(--ft-accent-hi,#72A6B9);}',
+  ].join('\n');
+  (doc.head || doc.documentElement)?.appendChild?.(st);
+}
+
+/** 创建统一 FtPanelFrame 底部 Console & Log 过滤与指令面板（4 轮 +0/+0）。 */
 export function createEditorConsolePanel({
   documentObj = typeof globalThis.document !== 'undefined' ? globalThis.document : null,
+  windowManager = null,
+  panelId = 'ft_editor_console',
   consoleRouter = null,
   onExecCommand = null,
   onClose = null,
@@ -28,25 +48,16 @@ export function createEditorConsolePanel({
   const cap = Math.max(20, Math.trunc(Number(maxEntries) || 300));
   const entries = [];
   const cmdHistory = [];
-  let historyCursor = -1;
-  let activeLevelFilter = 'all';
-  let collapseDuplicates = true;
-  let searchFilter = '';
-  let visible = Boolean(initialVisible);
-  let mounted = false;
-  let disposed = false;
-
-  let rootEl = null, headerEl = null, bodyEl = null, listEl = null, cmdInputEl = null, searchInputEl = null;
-  let btnAll = null, btnInfo = null, btnWarn = null, btnErr = null, btnCollapse = null;
-  let interceptRestore = null;
+  let historyCursor = -1, activeLevelFilter = 'all', collapseDuplicates = true, searchFilter = '';
+  let visible = Boolean(initialVisible), mounted = false, disposed = false;
+  let frame = null, rootEl = null, headerEl = null, bodyEl = null, listEl = null, cmdInputEl = null, searchInputEl = null;
+  let btnAll = null, btnInfo = null, btnWarn = null, btnErr = null, btnCollapse = null, interceptRestore = null;
 
   function countByLevel() {
     let info = 0, warn = 0, error = 0;
     for (let i = 0; i < entries.length; i += 1) {
       const lv = entries[i].level;
-      if (lv === 'warn') warn += 1;
-      else if (lv === 'error') error += 1;
-      else info += 1;
+      if (lv === 'warn') warn += 1; else if (lv === 'error') error += 1; else info += 1;
     }
     return { total: entries.length, info, warn, error };
   }
@@ -63,41 +74,32 @@ export function createEditorConsolePanel({
       matched.push(e);
     }
     if (!collapseDuplicates) return matched.map((e) => ({ ...e, count: 1 }));
-    const grouped = [];
-    const byKey = new Map();
+    const grouped = [], byKey = new Map();
     for (let i = 0; i < matched.length; i += 1) {
-      const e = matched[i];
-      const key = `${e.level}|${e.message}`;
-      if (byKey.has(key)) {
-        const rec = byKey.get(key);
-        rec.count += 1;
-        rec.time = e.time;
-      } else {
-        const rec = { ...e, count: 1 };
-        byKey.set(key, rec);
-        grouped.push(rec);
-      }
+      const e = matched[i], key = `${e.level}|${e.message}`;
+      if (byKey.has(key)) { const rec = byKey.get(key); rec.count += 1; rec.time = e.time; }
+      else { const rec = { ...e, count: 1 }; byKey.set(key, rec); grouped.push(rec); }
     }
     return grouped;
   }
 
   function styleChip(btn, active, color) {
-    if (!btn) return;
+    if (!btn?.style) return;
     Object.assign(btn.style, {
       padding: '2px 6px', borderRadius: '4px', cursor: 'pointer', fontSize: '10px', fontFamily: 'inherit',
-      border: `1px solid ${active ? color : 'rgba(148,163,184,0.28)'}`,
-      background: active ? 'rgba(30,58,95,0.92)' : 'rgba(15,23,42,0.85)',
-      color: active ? color : '#94a3b8', fontWeight: active ? '700' : '500',
+      border: `1px solid ${active ? color : 'var(--ft-border,rgba(222,217,206,.16))'}`,
+      background: active ? 'var(--ft-accent-bg,rgba(90,143,163,.22))' : 'var(--ft-bg-2,#1D2024)',
+      color: active ? color : 'var(--ft-text-2,#9A968D)', fontWeight: active ? '700' : '500',
     });
   }
 
   function refresh() {
     const counts = countByLevel();
-    if (btnAll) { btnAll.textContent = `All(${counts.total})`; styleChip(btnAll, activeLevelFilter === 'all', '#38bdf8'); }
-    if (btnInfo) { btnInfo.textContent = `Info(${counts.info})`; styleChip(btnInfo, activeLevelFilter === 'info', '#93c5fd'); }
-    if (btnWarn) { btnWarn.textContent = `Warn(${counts.warn})`; styleChip(btnWarn, activeLevelFilter === 'warn', '#fbbf24'); }
-    if (btnErr) { btnErr.textContent = `Err(${counts.error})`; styleChip(btnErr, activeLevelFilter === 'error', '#f87171'); }
-    if (btnCollapse) styleChip(btnCollapse, collapseDuplicates, '#34d399');
+    if (btnAll) { btnAll.textContent = `All(${counts.total})`; styleChip(btnAll, activeLevelFilter === 'all', 'var(--ft-accent-hi,#72A6B9)'); }
+    if (btnInfo) { btnInfo.textContent = `Info(${counts.info})`; styleChip(btnInfo, activeLevelFilter === 'info', 'var(--ft-accent-hi,#72A6B9)'); }
+    if (btnWarn) { btnWarn.textContent = `Warn(${counts.warn})`; styleChip(btnWarn, activeLevelFilter === 'warn', 'var(--ft-gold,#C49B5C)'); }
+    if (btnErr) { btnErr.textContent = `Err(${counts.error})`; styleChip(btnErr, activeLevelFilter === 'error', 'var(--ft-danger,#B65B52)'); }
+    if (btnCollapse) styleChip(btnCollapse, collapseDuplicates, 'var(--ft-play-hi,#70AE90)');
 
     const rows = getFilteredEntries();
     if (!listEl || !documentObj) return rows;
@@ -105,29 +107,25 @@ export function createEditorConsolePanel({
     if (rows.length === 0) {
       const empty = documentObj.createElement('div');
       empty.textContent = '（暂无日志，可在下方输入 UE 控制台指令如 stat rhi / r.ShMode 16，按 Tab 补全）';
-      Object.assign(empty.style, { color: '#64748b', padding: '8px 6px', fontSize: '10.4px' });
+      Object.assign(empty.style, { color: 'var(--ft-text-3,#6D6A63)', padding: '8px 6px', fontSize: '10.4px' });
       listEl.appendChild(empty);
       return rows;
     }
     for (let i = 0; i < rows.length; i += 1) {
-      const r = rows[i];
-      const meta = LEVEL_STYLES[r.level] || LEVEL_STYLES.info;
+      const r = rows[i], meta = LEVEL_STYLES[r.level] || LEVEL_STYLES.info;
       const line = documentObj.createElement('div');
       line.setAttribute('data-ft-console-row', r.level);
-      Object.assign(line.style, {
-        display: 'flex', alignItems: 'baseline', gap: '6px', padding: '2px 6px',
-        borderBottom: '1px solid rgba(148,163,184,0.1)', fontSize: '10.4px', lineHeight: '1.4',
-      });
-      const ts = documentObj.createElement('span'); ts.textContent = r.time; ts.style.color = '#64748b'; ts.style.flexShrink = '0';
+      Object.assign(line.style, { display: 'flex', alignItems: 'baseline', gap: '6px', padding: '2px 6px', borderBottom: '1px solid var(--ft-border-subtle,rgba(222,217,206,.08))', fontSize: '10.4px', lineHeight: '1.4' });
+      const ts = documentObj.createElement('span'); ts.textContent = r.time; ts.style.color = 'var(--ft-text-3,#6D6A63)'; ts.style.flexShrink = '0';
       const tag = documentObj.createElement('span'); tag.textContent = meta.badge;
       Object.assign(tag.style, { color: meta.color, fontWeight: '700', fontSize: '9.4px', minWidth: '30px', flexShrink: '0' });
       const msg = documentObj.createElement('span'); msg.textContent = r.source ? `[${r.source}] ${r.message}` : r.message;
-      Object.assign(msg.style, { color: r.level === 'error' ? '#fecaca' : (r.level === 'warn' ? '#fde68a' : '#e2e8f0'), flex: '1', wordBreak: 'break-word' });
+      Object.assign(msg.style, { color: r.level === 'error' ? 'var(--ft-danger,#B65B52)' : (r.level === 'warn' ? 'var(--ft-gold,#C49B5C)' : 'var(--ft-text-1,#DED9CE)'), flex: '1', wordBreak: 'break-word' });
       line.appendChild(ts); line.appendChild(tag); line.appendChild(msg);
       if (r.count > 1) {
         const cnt = documentObj.createElement('span'); cnt.textContent = `×${r.count}`;
         cnt.setAttribute('data-ft-console-collapse-count', String(r.count));
-        Object.assign(cnt.style, { padding: '0 5px', borderRadius: '999px', background: 'rgba(56,189,248,0.2)', color: '#7dd3fc', fontSize: '9.5px', flexShrink: '0' });
+        Object.assign(cnt.style, { padding: '0 5px', borderRadius: '999px', background: 'var(--ft-accent-bg,rgba(90,143,163,.2))', color: 'var(--ft-accent-hi,#72A6B9)', fontSize: '9.5px', flexShrink: '0' });
         line.appendChild(cnt);
       }
       listEl.appendChild(line);
@@ -165,8 +163,7 @@ export function createEditorConsolePanel({
   function autocompleteCommand(prefix) {
     const p = String(prefix || '').trim().toLowerCase();
     if (!p || !consoleRouter || typeof consoleRouter.listCommands !== 'function') return null;
-    const list = consoleRouter.listCommands() || [];
-    const hit = list.find((item) => String(item?.name || item || '').toLowerCase().startsWith(p));
+    const hit = (consoleRouter.listCommands() || []).find((item) => String(item?.name || item || '').toLowerCase().startsWith(p));
     return hit ? String(hit.name || hit) : null;
   }
 
@@ -177,10 +174,7 @@ export function createEditorConsolePanel({
     consoleObj.log = (...args) => { pushLog('info', fmt(args)); return origLog.apply(consoleObj, args); };
     consoleObj.warn = (...args) => { pushLog('warn', fmt(args)); return origWarn.apply(consoleObj, args); };
     consoleObj.error = (...args) => { pushLog('error', fmt(args)); return origErr.apply(consoleObj, args); };
-    interceptRestore = () => {
-      consoleObj.log = origLog; consoleObj.warn = origWarn; consoleObj.error = origErr;
-      interceptRestore = null;
-    };
+    interceptRestore = () => { consoleObj.log = origLog; consoleObj.warn = origWarn; consoleObj.error = origErr; interceptRestore = null; };
     return interceptRestore;
   }
 
@@ -195,36 +189,17 @@ export function createEditorConsolePanel({
     if (mounted || disposed || !documentObj) return false;
     const host = container || documentObj.body;
     if (!host) return false;
-
-    rootEl = documentObj.createElement('aside');
+    ensureConsoleStyles(documentObj);
+    frame = createFtPanelFrame({
+      container: host, doc: documentObj, panelId, title: 'Console & Log', icon: 'terminal',
+      className: 'ft-console-win', windowManager, minWidth: 360, minHeight: 160,
+      onClose: () => { setVisible(false); onClose?.(); },
+    });
+    rootEl = frame.root; headerEl = frame.header; bodyEl = frame.body;
     rootEl.setAttribute('data-ft-editor-console', '1');
-    Object.assign(rootEl.style, {
-      position: 'fixed', left: '10px', bottom: '10px', zIndex: '9988',
-      width: '620px', height: '210px', display: visible ? 'flex' : 'none', flexDirection: 'column',
-      borderRadius: '8px', background: 'rgba(11, 17, 29, 0.95)', border: '1px solid rgba(56, 189, 248, 0.45)',
-      color: '#e2e8f0', fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace',
-      boxShadow: '0 10px 28px rgba(0,0,0,0.55)', overflow: 'hidden',
-    });
+    rootEl.style.display = visible ? 'flex' : 'none';
 
-    headerEl = documentObj.createElement('div');
-    headerEl.title = '按住标题栏拖拽移动 · 双击折叠/展开（点击置顶）';
-    Object.assign(headerEl.style, {
-      display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px',
-      padding: '5px 8px', background: 'rgba(15, 23, 42, 0.96)', borderBottom: '1px solid rgba(148,163,184,0.22)',
-      fontSize: '11px', fontWeight: '700', color: '#38bdf8',
-    });
-    const titleSp = documentObj.createElement('span'); titleSp.textContent = '>_ Console & Log';
-    const closeBtn = documentObj.createElement('button'); closeBtn.type = 'button'; closeBtn.textContent = '✕'; closeBtn.title = '隐藏控制台面板';
-    Object.assign(closeBtn.style, { border: '1px solid rgba(148,163,184,0.28)', background: 'rgba(30,41,59,0.85)', color: '#cbd5e1', borderRadius: '4px', cursor: 'pointer', fontSize: '10px', padding: '1px 5px' });
-    closeBtn.addEventListener('click', () => { setVisible(false); onClose?.(); });
-    headerEl.appendChild(titleSp); headerEl.appendChild(closeBtn);
-    rootEl.appendChild(headerEl);
-
-    bodyEl = documentObj.createElement('div');
-    Object.assign(bodyEl.style, { flex: '1', minHeight: '0', display: 'flex', flexDirection: 'column', overflow: 'hidden' });
-
-    const bar = documentObj.createElement('div');
-    Object.assign(bar.style, { display: 'flex', alignItems: 'center', gap: '4px', padding: '4px 7px', borderBottom: '1px solid rgba(148,163,184,0.16)', flexWrap: 'wrap' });
+    const bar = documentObj.createElement('div'); bar.className = 'ft-con-bar';
     const mkBtn = (txt, tip, attr, fn) => {
       const b = documentObj.createElement('button'); b.type = 'button'; b.textContent = txt; b.title = tip;
       if (attr) b.setAttribute('data-ft-console-btn', attr);
@@ -236,25 +211,22 @@ export function createEditorConsolePanel({
     btnErr = mkBtn('Err(0)', '仅显示错误日志', 'error', () => { activeLevelFilter = 'error'; refresh(); });
     btnCollapse = mkBtn('Collapse', '合并相同重复日志（Unity Collapse）', 'collapse', () => { collapseDuplicates = !collapseDuplicates; refresh(); });
     const btnClear = mkBtn('Clear', '清空日志流', 'clear', () => clear());
-    styleChip(btnClear, false, '#cbd5e1');
+    styleChip(btnClear, false, 'var(--ft-text-1,#DED9CE)');
+
     searchInputEl = documentObj.createElement('input');
-    searchInputEl.type = 'search'; searchInputEl.placeholder = '过滤日志...';
-    Object.assign(searchInputEl.style, { flex: '1', minWidth: '100px', padding: '2px 6px', borderRadius: '4px', border: '1px solid rgba(148,163,184,0.28)', background: 'rgba(15,23,42,0.9)', color: '#f8fafc', fontSize: '10.2px', fontFamily: 'inherit' });
+    searchInputEl.type = 'search'; searchInputEl.placeholder = '过滤日志...'; searchInputEl.className = 'ft-con-inp';
+    searchInputEl.style.minWidth = '100px';
     searchInputEl.addEventListener('input', () => { searchFilter = searchInputEl.value; refresh(); });
     bar.appendChild(searchInputEl);
-    bodyEl.appendChild(bar);
 
-    listEl = documentObj.createElement('div');
-    Object.assign(listEl.style, { flex: '1', minHeight: '0', overflowY: 'auto', padding: '3px 4px' });
-    bodyEl.appendChild(listEl);
+    listEl = documentObj.createElement('div'); listEl.className = 'ft-con-list';
 
-    const cmdRow = documentObj.createElement('div');
-    Object.assign(cmdRow.style, { display: 'flex', alignItems: 'center', gap: '5px', padding: '4px 18px 5px 7px', borderTop: '1px solid rgba(148,163,184,0.2)', background: 'rgba(15,23,42,0.92)' });
-    const promptSp = documentObj.createElement('span'); promptSp.textContent = '>'; promptSp.style.color = '#34d399'; promptSp.style.fontWeight = '700';
+    const cmdRow = documentObj.createElement('div'); cmdRow.className = 'ft-con-cmd';
+    const promptSp = documentObj.createElement('span'); promptSp.textContent = '>'; promptSp.style.color = 'var(--ft-play-hi,#70AE90)'; promptSp.style.fontWeight = '700';
     cmdInputEl = documentObj.createElement('input');
-    cmdInputEl.type = 'text'; cmdInputEl.placeholder = '输入 UE 指令（如 stat rhi / r.ShMode 16），Enter 执行，↑/↓ 历史，Tab 补全';
+    cmdInputEl.type = 'text'; cmdInputEl.className = 'ft-con-inp';
+    cmdInputEl.placeholder = '输入 UE 指令（如 stat rhi / r.ShMode 16），Enter 执行，↑/↓ 历史，Tab 补全';
     cmdInputEl.setAttribute('data-ft-console-cmd-input', '1');
-    Object.assign(cmdInputEl.style, { flex: '1', padding: '3px 6px', borderRadius: '4px', border: '1px solid rgba(52,211,153,0.35)', background: 'rgba(2,6,23,0.9)', color: '#f8fafc', fontSize: '10.5px', fontFamily: 'inherit' });
     cmdInputEl.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter') { ev.preventDefault?.(); const line = cmdInputEl.value; cmdInputEl.value = ''; executeCommand(line); }
       else if (ev.key === 'ArrowUp' && cmdHistory.length > 0) { ev.preventDefault?.(); historyCursor = Math.max(0, historyCursor - 1); cmdInputEl.value = cmdHistory[historyCursor] || ''; }
@@ -262,10 +234,7 @@ export function createEditorConsolePanel({
       else if (ev.key === 'Tab') { const hit = autocompleteCommand(cmdInputEl.value); if (hit) { ev.preventDefault?.(); cmdInputEl.value = `${hit} `; } }
     });
     cmdRow.appendChild(promptSp); cmdRow.appendChild(cmdInputEl);
-    bodyEl.appendChild(cmdRow);
-
-    rootEl.appendChild(bodyEl);
-    host.appendChild(rootEl);
+    bodyEl.appendChild(bar); bodyEl.appendChild(listEl); bodyEl.appendChild(cmdRow);
     mounted = true;
     refresh();
     return true;
@@ -273,8 +242,8 @@ export function createEditorConsolePanel({
 
   function unmount() {
     if (!mounted) return;
-    if (rootEl?.parentNode) rootEl.parentNode.removeChild(rootEl);
-    rootEl = null; headerEl = null; bodyEl = null; listEl = null; cmdInputEl = null; searchInputEl = null;
+    frame?.dispose?.();
+    frame = null; rootEl = null; headerEl = null; bodyEl = null; listEl = null; cmdInputEl = null; searchInputEl = null;
     btnAll = null; btnInfo = null; btnWarn = null; btnErr = null; btnCollapse = null;
     mounted = false;
   }
@@ -290,8 +259,7 @@ export function createEditorConsolePanel({
   return {
     get mounted() { return mounted; }, get visible() { return visible; },
     get rootEl() { return rootEl; }, get headerEl() { return headerEl; }, get bodyEl() { return bodyEl; },
-    get entryCount() { return entries.length; },
-    get activeLevelFilter() { return activeLevelFilter; },
+    get entryCount() { return entries.length; }, get activeLevelFilter() { return activeLevelFilter; },
     get collapseDuplicates() { return collapseDuplicates; },
     setFilterLevel: (lv) => { activeLevelFilter = ['all', 'info', 'warn', 'error'].includes(lv) ? lv : 'all'; return refresh(); },
     setCollapseDuplicates: (flag) => { collapseDuplicates = Boolean(flag); return refresh(); },

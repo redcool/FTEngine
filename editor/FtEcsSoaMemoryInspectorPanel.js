@@ -3,7 +3,8 @@
 //           3) 接入 EditorPanelWindowManager 浮动拖拽缩放，随 editor/ 在 --release 构建中严格 0 B 物理剥离。
 
 import { FT_TRANSACTION_OPS } from '../foundation/scene-graph/index.js';
-import { injectFtEditorTheme } from './FtEditorTheme.js';
+import { injectFtUiTokens } from './ui-core/FtUiTokens.js';
+import { createFtPanelFrame } from './ui-core/FtPanelFrame.js';
 import {
   SOA_MEMORY_POOL_TABS,
   formatEntityMask64,
@@ -39,7 +40,7 @@ export function createFtEcsSoaMemoryInspectorPanel({
 } = {}) {
   if (!world) throw new Error('createFtEcsSoaMemoryInspectorPanel: 需要 world');
   const doc = documentObject;
-  if (doc) injectFtEditorTheme(doc);
+  if (doc) injectFtUiTokens(doc);
   let activePool = String(defaultPoolType || 'Transform');
   let selectedId = world.rootObjects[0]?.id || null;
   let isOpen = Boolean(defaultOpen);
@@ -48,7 +49,7 @@ export function createFtEcsSoaMemoryInspectorPanel({
   let timerId = null;
   let disposed = false;
 
-  let rootEl = null, goListEl = null, goCountEl = null, tabsEl = null;
+  let frame = null, rootEl = null, goListEl = null, goCountEl = null, tabsEl = null;
   let memLine1 = null, memLine2 = null, bannerEl = null, tblWrapEl = null, btnLive = null;
   const cleanupFns = [];
 
@@ -130,8 +131,8 @@ export function createFtEcsSoaMemoryInspectorPanel({
 
   function syncLiveBtn() {
     if (!btnLive) return;
-    btnLive.textContent = liveRefresh ? '🔄 实时采样: ON' : '⏸ 实时采样: OFF';
-    btnLive.classList.toggle('active', liveRefresh);
+    btnLive.textContent = liveRefresh ? '实时采样: ON' : '实时采样: OFF';
+    btnLive.classList?.toggle?.('active', liveRefresh);
   }
 
   function syncTimer() {
@@ -202,7 +203,7 @@ export function createFtEcsSoaMemoryInspectorPanel({
       tailNewDense: newDenseOfTail,
       countBefore,
       countAfter: store.count,
-      summary: `⚡ O(1) swap-remove 实证 [${activePool}]：释放中间槽 dense[${midDense}] (eid#${removedEntityId} "${removedGo.name}") ← 原尾槽 dense[${tailDense}] (eid#${movedTailEntityId} "${movedGo?.name || ''}") 原位搬移至 dense[${newDenseOfTail}]，count ${countBefore}→${store.count} 连续零空洞（可 Ctrl+Z 撤销）`,
+      summary: `O(1) swap-remove 实证 [${activePool}]：释放中间槽 dense[${midDense}] (eid#${removedEntityId} "${removedGo.name}") ← 原尾槽 dense[${tailDense}] (eid#${movedTailEntityId} "${movedGo?.name || ''}") 原位搬移至 dense[${newDenseOfTail}]，count ${countBefore}→${store.count} 连续零空洞（可 Ctrl+Z 撤销）`,
     };
     if (movedGo) setSelectedObject(movedGo, { notify: true });
     else renderDom();
@@ -211,38 +212,32 @@ export function createFtEcsSoaMemoryInspectorPanel({
 
   if (doc) {
     injectSoaInspectorStyles(doc);
-    rootEl = mkEl(doc, 'section', container ? 'ft-soa-win ft-soa-docked' : 'ft-soa-win');
-    rootEl.dataset.panelId = panelId;
+    frame = createFtPanelFrame({
+      container: container || doc.body, doc, panelId,
+      title: '顶层 FtGameObject ↔ 底层 ECS SoA 内存透视', icon: 'layers',
+      className: container ? 'ft-soa-win ft-soa-docked' : 'ft-soa-win',
+      windowManager: container ? null : windowManager,
+      draggable: !container, resizable: !container, minWidth: 560, minHeight: 240,
+      onClose: () => setOpen(false),
+    });
+    rootEl = frame.root;
+    if (rootEl.dataset) rootEl.dataset.panelId = panelId;
     rootEl.style.display = isOpen ? 'flex' : 'none';
 
-    const hdr = mkEl(doc, 'header', 'ft-soa-hdr');
-    const titleEl = mkEl(doc, 'div', 'ft-soa-title', '🧬 顶层 FtGameObject 薄门面 ↔ 底层 ECS SoA 扁平连续 TypedArray 透视');
     const acts = mkEl(doc, 'div', 'ft-soa-acts');
-    const btnSwap = mkEl(doc, 'button', 'ft-soa-btn warn', '⚡ 演示中间删除 swap-remove');
+    const btnSwap = mkEl(doc, 'button', 'ft-soa-btn warn', '演示中间删除 swap-remove');
     btnSwap.type = 'button';
-    btnSwap.dataset.action = 'demo-swap-remove';
+    if (btnSwap.dataset) btnSwap.dataset.action = 'demo-swap-remove';
     const onSwapClick = () => triggerSwapRemoveDemo();
     btnSwap.addEventListener('click', onSwapClick);
     cleanupFns.push(() => btnSwap.removeEventListener('click', onSwapClick));
 
-    btnLive = mkEl(doc, 'button', 'ft-soa-btn active', '🔄 实时采样: ON');
+    btnLive = mkEl(doc, 'button', 'ft-soa-btn active', '实时采样: ON');
     btnLive.type = 'button';
-    const onLiveClick = () => {
-      liveRefresh = !liveRefresh;
-      syncLiveBtn();
-      syncTimer();
-    };
+    const onLiveClick = () => { liveRefresh = !liveRefresh; syncLiveBtn(); syncTimer(); };
     btnLive.addEventListener('click', onLiveClick);
     cleanupFns.push(() => btnLive.removeEventListener('click', onLiveClick));
-
-    const btnClose = mkEl(doc, 'button', 'ft-soa-btn', '✕ 关闭');
-    btnClose.type = 'button';
-    const onCloseClick = () => setOpen(false);
-    btnClose.addEventListener('click', onCloseClick);
-    cleanupFns.push(() => btnClose.removeEventListener('click', onCloseClick));
-
-    acts.append(btnSwap, btnLive, btnClose);
-    hdr.append(titleEl, acts);
+    acts.append(btnSwap, btnLive);
 
     const body = mkEl(doc, 'div', 'ft-soa-body');
     const left = mkEl(doc, 'div', 'ft-soa-left');
@@ -264,15 +259,7 @@ export function createFtEcsSoaMemoryInspectorPanel({
     right.append(tabsEl, memBar, bannerEl, tblWrapEl);
 
     body.append(left, right);
-    rootEl.append(hdr, body);
-    (container || doc.body)?.appendChild(rootEl);
-
-    if (windowManager && typeof windowManager.registerPanel === 'function' && !container) {
-      const unreg = windowManager.registerPanel(panelId, rootEl, {
-        title: 'GO ↔ ECS SoA 内存透视', dragHandleEl: hdr, minWidth: 560, minHeight: 240, allowCollapse: true,
-      });
-      cleanupFns.push(() => { if (typeof unreg === 'function') unreg(); else windowManager.unregisterPanel?.(panelId); });
-    }
+    frame.body.append(acts, body);
   }
 
   if (bus && typeof bus.onTransaction === 'function') {
@@ -309,7 +296,8 @@ export function createFtEcsSoaMemoryInspectorPanel({
       isOpen = false;
       syncTimer();
       while (cleanupFns.length > 0) cleanupFns.pop()?.();
-      rootEl?.remove?.();
+      frame?.dispose?.();
+      frame = null;
       rootEl = null;
     },
   };

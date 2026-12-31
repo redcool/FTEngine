@@ -4,7 +4,7 @@
 import { DEFAULT_FT_PBR_MATERIALS, DEFAULT_DAYLIGHT_SH9, packFtvmAssetsToGpuMegabuffer } from './VirtualMeshMegabufferPacker.js';
 import { buildPagedAssetMetadata, createWebGpuVirtualMeshPagePool } from './WebGpuVirtualMeshPagePool.js';
 import { createWebGpuVirtualMeshCsm } from './WebGpuVirtualMeshCsm.js';
-import { createWebGpuAdditionalLightShadowPass } from './WebGpuAdditionalLightShadowPass.js';
+import { createWebGpuAdditionalLightShadowPass, selectPrimaryAndAdditionalDirLights } from './WebGpuAdditionalLightShadowPass.js';
 import { computeCsmPenumbraScales, computeAdaptiveCsmBiases, createWebGpuCsmMinMipPass } from './WebGpuCsmMinMipPass.js';
 import { SHADOW_FILTER_MODE_IDS, createWebGpuScreenSpaceShadowPass } from './WebGpuScreenSpaceShadowPass.js';
 import { createWebGpuVirtualMeshPbrTextureArrays } from './VirtualMeshPbrTextureArrayBuilder.js';
@@ -121,7 +121,7 @@ export async function createWebGpuVirtualMeshRenderer({
   await yieldSlice();
   const swRaster = createWebGpuVirtualMeshSwRaster({ device, clusterMetaGpu, instanceGpu, visibleDrawsGpu, cullFeedbackGpu: pagePool.cullFeedbackGpu, boneTexView: skinning.boneTexView, swDrawOffset: maxVisDraws * 2, vertexPoolGpu: pagePool.vertexPoolGpu, indexPoolGpu: pagePool.indexPoolGpu, pageTableGpu: pagePool.pageTableGpu, maxSwDraws }); await yieldSlice();
   const impostorPass = createWebGpuVirtualMeshImpostorPass({ device, hdrFormat: hdrGammaBlit.hdrFormat, meshMetaGpu, instanceGpu, occludedCandGpu, materialGpu, impPairOffset: maxVisDraws, archetypeCount: pagedMeta.meshRanges.length, materials: materials || DEFAULT_FT_PBR_MATERIALS, maxImpostors }); await yieldSlice();
-  const tileResolve = createWebGpuTileMaterialResolve({ device, resolveUniformGpu, clusterMetaGpu, instanceGpu, visibleDrawsGpu, vertexPoolGpu: pagePool.vertexPoolGpu, indexPoolGpu: pagePool.indexPoolGpu, pageTableGpu: pagePool.pageTableGpu, materialGpu, csmArrayView: csm.csmArrayView, shadowCmpSampler: csm.shadowCmpSampler, pbrTexArrays, boneTexView: skinning.boneTexView });
+  const tileResolve = createWebGpuTileMaterialResolve({ device, resolveUniformGpu, clusterMetaGpu, instanceGpu, visibleDrawsGpu, vertexPoolGpu: pagePool.vertexPoolGpu, indexPoolGpu: pagePool.indexPoolGpu, pageTableGpu: pagePool.pageTableGpu, materialGpu, csmArrayView: csm.csmArrayView, shadowCmpSampler: csm.shadowCmpSampler, pbrTexArrays, boneTexView: skinning.boneTexView, shadowAtlasView: additionalShadowPass.atlasView, shadowMetaView: additionalShadowPass.metaView });
   await yieldSlice();
 
   const tsrPass = createWebGpuFtTsrPass({ device });
@@ -262,7 +262,7 @@ export async function createWebGpuVirtualMeshRenderer({
       camMovedFast, hiZEnabled: preserveHistory && hiZEnabled, useHiZThisFrame, csmEnabled: effCsmOn, needPcssMinMip: (curShadowFilter === 5 || curShadowFilter === 6) && csmMinMipPass.isEnabled,
       penumbraScales3: computeCsmPenumbraScales(csm.lastHalfExtents, csm.shadowMapSize, curPcssSoftness, csm.lastZSpans), csmBiases,
       tsrOn, jitterPx, currToPrevScratch, tsFrame,
-      frameCounter, doReadback, presentToBackbuffer, hasDynamicMoving, onAdditionalShadowRaster, onHybridDepthPrepass, onHybridOpaqueShade, onTransparentOverlay, onGammaOverlay,
+      frameCounter, doReadback, presentToBackbuffer, hasDynamicMoving, additionalDirLights: addDirLightsSnap, onAdditionalShadowRaster, onHybridDepthPrepass, onHybridOpaqueShade, onTransparentOverlay, onGammaOverlay,
       boundHiZView: boundHiZView || dummyHiZView, cullBindGroup, phase2BindGroup,
       csmMats: null, csmActiveMask: 7, csmHalfExtents: csm.lastHalfExtents, csmMinMipView: null, ssShadowView: null, didFeedbackCopy: false,
       uploadResolveUniforms: (csmMats) => writeVmResolveUniforms({
@@ -273,7 +273,7 @@ export async function createWebGpuVirtualMeshRenderer({
         bentNormalStrength: gtaoPass.getEffectiveBentNormalStrength(),
         specularAaStrength: giAaBridge.state.specAaEnabled ? giAaBridge.state.specAaStr : 0.0, specularAaMaxVar: giAaBridge.state.specAaMaxVar,
         giVolumeSkyVis: giAaBridge.state.skyVis, giVolumeIblInt: giAaBridge.state.iblInt, giVolumeIblRoughBias: giAaBridge.state.iblRoughBias, giVolumeActive: giAaBridge.state.active,
-        addShadowVPs: additionalShadowPass.vpFloat32, addShadowParams: additionalShadowPass.paramsFloat32, addDirLights: addDirLightsF32, clusterZNear: tileLightCuller.zNear, clusterZFar: tileLightCuller.zFar,
+        addShadowVPs: additionalShadowPass.vpFloat32, addShadowParams: additionalShadowPass.paramsFloat32, addDirLights: addDirLightsF32, addDirShadowTiles: additionalShadowPass.dirTileIndices, clusterZNear: tileLightCuller.zNear, clusterZFar: tileLightCuller.zFar,
       }),
       impostorParams: { vp16: effVp, camPos3, camRight3: camRightScratch, sunDir3: curSunDir, sunColor3: curSunColor, sunIntensity: curSunInt, fogDensity: curFog, impostorDist: curImpDist, viewMode: curViewMode, swDepthBuf: swRaster.getSwDepthBuffer(), width: rtW },
       onFinalHdr: (finalHdrView, finalHdrTex, e2) => {
@@ -402,6 +402,7 @@ export async function createWebGpuVirtualMeshRenderer({
     addDirLightsSnap = Array.isArray(list) ? list.filter((L) => L && L.enabled !== false && Number(L.intensity ?? 1) > 1e-5).slice(0, 3).map((L) => ({ ...L })) : [];
     return activeCount;
   };
+  const setDirectionalLights = (dirLights = [], opts = {}) => { const { primary, additional } = selectPrimaryAndAdditionalDirLights(dirLights, opts); setSunLight(primary ? { enabled: true, direction: primary.direction, color: primary.color, intensity: primary.intensity } : { enabled: false, intensity: 0 }); return { primary, additionalCount: setAdditionalDirectionalLights(additional) }; };
   const getAdditionalDirectionalLights = () => addDirLightsSnap.map((L) => ({ ...L })), setEnvironmentColors = (p = {}) => { if (p && typeof p === 'object') { Object.assign(curEnvColors, p); writeVmEnvColorsToUniform(resolveF32, curEnvColors, 120); } };
   const setFogDensity = (d) => { curFog = Math.max(0, Math.min(0.05, Number(d) || 0)); }, setImpostorDistance = (m) => { curImpDist = Math.max(140, Math.min(10000, Number(m) || 3000)); };
   const setSwThresholdPx = (px) => { curSwPx = Math.max(4, Math.min(40, Number(px) || 18)); }, setPcfRadius = (px) => { curPcfRad = Math.max(0.5, Math.min(6, Number(px) || 1.15)); };
@@ -432,7 +433,7 @@ export async function createWebGpuVirtualMeshRenderer({
     setDynamicLights, setWaterConfig, setWaterEnabled, setAutoDrsEnabled, pickAtPixel, pickAtNormalizedUv,
     spawnInstance: dynamicPool.spawnInstance, despawnInstance: dynamicPool.despawnInstance, updateInstanceTransform: dynamicPool.updateInstanceTransform, updateInstanceAnimRow: dynamicPool.updateInstanceAnimRow, clearDynamicInstances: dynamicPool.clearAll, getDynamicPoolStats: dynamicPool.getStats,
     getInstanceTransform, updateAnyInstanceTransform, updateMaterial, resetMaterial, getMaterial: (id) => materialRegistry.getMaterialSnapshot(id),
-    setShadowFilterMode, setSunDirection, setSunLight, getSunLight, setAdditionalDirectionalLights, getAdditionalDirectionalLights, setEnvironmentColors, setFogDensity, setImpostorDistance, setSwThresholdPx, setPcfRadius, setShCoeffs9, resetHiZ, setViewMode,
+    setShadowFilterMode, setSunDirection, setSunLight, getSunLight, setDirectionalLights, setAdditionalDirectionalLights, getAdditionalDirectionalLights, setEnvironmentColors, setFogDensity, setImpostorDistance, setSwThresholdPx, setPcfRadius, setShCoeffs9, resetHiZ, setViewMode,
     setTsrMode, setBlitAaMode, setFrameGenEnabled, uploadBoneFrameMatrices: skinning.uploadBoneFrameMatrices, uploadFromAnimTextureClip: skinning.uploadFromAnimTextureClip,
     getSceneBuffers: () => ({ hdrView: hdrGammaBlit.getHdrView(), scratchHdrView: hdrGammaBlit.getScratchHdrView(), mergedDepthView: rtPool.mergedDepthView, depthView: rtPool.depthView, ssShadowView: ssShadowPass.getOutputView(), ssShadowEnabled: ssShadowPass.isEnabled, csmMinMipView: csmMinMipPass.getOutputView() }),
     getLiveShaderTargets: () => [

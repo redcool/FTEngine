@@ -212,11 +212,11 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
     },
   });
   renderGraph.addPass({
-    name: 'l4_additional_light_shadows', label: 'L4 · 局部光透视/双聚光阴影 (csmTex L3..10)', stage: VM_GRAPH_STAGES.L4_SHADOW + 0.25, isBuiltinVmPass: true,
-    isActive: (f) => Boolean(d.additionalShadowPass && (d.tileLightCuller?.activeLightCount > 0 || f?.forceAdditionalShadowUpdate)),
+    name: 'l4_additional_light_shadows', label: 'L4 · 4096² 自适应 Shadow Atlas (3辅助平行+64局部影)', stage: VM_GRAPH_STAGES.L4_SHADOW + 0.25, isBuiltinVmPass: true,
+    isActive: (f) => Boolean(d.additionalShadowPass && (d.tileLightCuller?.activeLightCount > 0 || f?.additionalDirLights?.length > 0 || f?.forceAdditionalShadowUpdate)),
     encode(enc, f) {
       d.additionalShadowPass.encode(enc, {
-        tileLightCuller: d.tileLightCuller, camPos3: f.camPos3,
+        tileLightCuller: d.tileLightCuller, additionalDirLights: f.additionalDirLights, camPos3: f.camPos3, camForward3: f.camFwdScratch,
         instanceCount: d.explicitInstCount + (d.dynSlotCount > 0 ? 65536 : 0),
         cullingMask: f.cullingMask ?? 0xffffffff, timeSec: f.timeSec || 0,
         hasDynamicMoving: Boolean(f.hasDynamicMoving), onAdditionalShadowRaster: f.onAdditionalShadowRaster,
@@ -297,6 +297,7 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
           ssAoContactView: f.ssAoContactView || d.gtaoPass?.getWhiteView(),
           lightsTexView: d.tileLightCuller?.lightsTexView, tileLightView: d.tileLightCuller?.tileLightView,
           csmArrayView: d.csm?.csmArrayView, shadowCmpSampler: d.csm?.shadowCmpSampler,
+          shadowAtlasView: d.additionalShadowPass?.atlasView, shadowMetaView: d.additionalShadowPass?.metaView,
           addShadowVPs: d.additionalShadowPass?.vpFloat32, addShadowParams: d.additionalShadowPass?.paramsFloat32,
           vp16: f.effVp, camPos3: f.camPos3, width: f.rtW, height: f.rtH, timeSec: f.timeSec || 0,
           sunDir3: f.curSunDir, sunColor3: f.sunColor3, sunIntensity: f.curSunInt, fogDensity: f.curFog, viewMode: f.curViewMode || 0,

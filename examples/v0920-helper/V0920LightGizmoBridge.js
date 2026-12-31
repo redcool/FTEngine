@@ -9,30 +9,22 @@ export function getSceneDefaultSunGizmoPosition(sceneKey = 'ue5_canyon_original'
   return [9.5, 16.5, -78];
 }
 
-function buildDirectionalGizmoEntry(L, dirOrdinal, sceneKey) {
+function buildDirectionalGizmoEntry(L, dirOrdinal, sceneKey, primarySunId = null) {
   const pos = Array.isArray(L.position) && L.position.length >= 3
     ? L.position
     : [Number(L.x ?? getSceneDefaultSunGizmoPosition(sceneKey)[0]), Number(L.y ?? getSceneDefaultSunGizmoPosition(sceneKey)[1]), Number(L.z ?? getSceneDefaultSunGizmoPosition(sceneKey)[2])];
   const sunToSky = Array.isArray(L.direction) && L.direction.length >= 3 ? L.direction : [0.76, 0.36, 0.54];
   const len = Math.hypot(sunToSky[0], sunToSky[1], sunToSky[2]) || 1;
+  const isSun = primarySunId ? String(L.id) === String(primarySunId) : dirOrdinal === 0;
   return {
-    type: 'directional',
-    isMainSun: dirOrdinal === 0,
-    lightId: L.id || `directional_light_${dirOrdinal + 1}`,
-    localLightIndex: -1,
+    type: 'directional', isMainSun: isSun, lightId: L.id || `directional_light_${dirOrdinal + 1}`, localLightIndex: -1,
     id: L.id || `directional_light_${dirOrdinal + 1}`,
-    name: L.name || L.label || (dirOrdinal === 0 ? 'Directional Light' : `Directional Light (${dirOrdinal + 1})`),
-    shortLabel: dirOrdinal === 0 ? 'Sun' : `D${dirOrdinal + 1}`,
-    label: L.label || L.name || 'Directional Light',
-    x: Number(pos[0]) || 0,
-    y: Number(pos[1]) || 16,
-    z: Number(pos[2]) || -70,
+    name: L.name || L.label || (isSun ? 'Directional Light' : `Directional Light (${dirOrdinal + 1})`),
+    shortLabel: isSun ? 'Sun' : `D${dirOrdinal + 1}`, label: L.label || L.name || 'Directional Light',
+    x: Number(pos[0]) || 0, y: Number(pos[1]) || 16, z: Number(pos[2]) || -70,
     direction: [-sunToSky[0] / len, -sunToSky[1] / len, -sunToSky[2] / len],
     color: Array.isArray(L.color) ? L.color.slice(0, 3) : [1.0, 0.88, 0.70],
-    intensity: Number(L.intensity ?? 3.5),
-    elevationDeg: Number(L.elevationDeg ?? 21.1),
-    azimuthDeg: Number(L.azimuthDeg ?? 35.4),
-    radius: 14,
+    intensity: Number(L.intensity ?? 3.5), elevationDeg: Number(L.elevationDeg ?? 21.1), azimuthDeg: Number(L.azimuthDeg ?? 35.4), radius: 14,
   };
 }
 
@@ -66,6 +58,7 @@ export function buildV0920GizmoLightList({
   lightsOn = true,
   showLightGizmos = true,
   sceneKey = 'ue5_canyon_original',
+  primarySunId = null,
 } = {}) {
   if (!showLightGizmos) return [];
   const out = [];
@@ -77,7 +70,7 @@ export function buildV0920GizmoLightList({
       const L = sceneLights[i];
       if (!L || L.enabled === false) continue;
       if (L.type === 'directional') {
-        out.push(buildDirectionalGizmoEntry(L, dirOrd, sceneKey));
+        out.push(buildDirectionalGizmoEntry(L, dirOrd, sceneKey, primarySunId));
         dirOrd += 1;
       } else {
         if (lightsOn) out.push(buildLocalGizmoEntry(L, localIdx));

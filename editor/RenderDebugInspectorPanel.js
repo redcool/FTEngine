@@ -307,7 +307,7 @@ export function createRenderDebugInspectorPanel({
     Object.assign(shRow.style, { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' });
     const shLab = doc.createElement('span'); shLab.textContent = 'Ambient SH'; shLab.style.minWidth = '96px';
     const shSel = doc.createElement('select');
-    Object.assign(shSel.style, { flex: '1', background: '#0f172a', color: '#e2e8f0', border: '1px solid rgba(56,189,248,0.4)', borderRadius: '4px', fontSize: '10.6px', padding: '2px 4px' });
+    Object.assign(shSel.style, { flex: '1', background: 'var(--ft-bg-0, #111214)', color: 'var(--ft-text-1, #DED9CE)', border: '1px solid var(--ft-border-focus, rgba(90,143,163,0.45))', borderRadius: '4px', fontSize: '10.6px', padding: '2px 4px' });
     for (const [valOpt, txt] of [['SH16_Radiance', 'SH16 (默认)'], ['SH9_Irradiance', 'SH9 (兼容)'], ['off', 'Off (对比)']]) {
       const o = doc.createElement('option'); o.value = valOpt; o.textContent = txt; shSel.appendChild(o);
     }

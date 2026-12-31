@@ -49,6 +49,15 @@ export function formatClusteredLightTelemetry(clustered) {
   return `3D Clustered ${dims} (${kb} KB)`;
 }
 
+/** 格式化 Shadow Atlas 实时统计（可选读取 vmRenderer.getStats().shadowAtlasStats，零耦合）。 */
+export function formatShadowAtlasTelemetry(atlas) {
+  if (!atlas || typeof atlas !== 'object') return 'CSM 3级联';
+  const sz = Number(atlas.atlasSize) || 4096;
+  const dir = Number(atlas.dirShadowCount ?? 1), loc = Number(atlas.localShadowCount ?? 0);
+  const used = Number(atlas.usedTiles ?? 0), cap = Number(atlas.totalCapacity ?? 0);
+  return `${dir} 平行光 + ${loc} 局部光 Atlas ${sz}²${cap > 0 ? ` (${used}/${cap})` : ''}`;
+}
+
 /** 创建 UE5 统一 32px 窗头 Statistics 浮窗（固定 [▾][↺][×]，0 中文收起钮，防中文断字，4 轮 +0/+0）。 */
 export function createV0920StatisticsPanel({
   doc = typeof document !== 'undefined' ? document : null,
@@ -67,12 +76,9 @@ export function createV0920StatisticsPanel({
   if (typeof externalFactory === 'function') {
     try { externalPanel = externalFactory({ doc, container: host, initiallyOpen: false }); } catch (err) { console.debug?.('[v0920-stats] external fallback:', err?.message || err); }
   }
-
   const root = doc.createElement('div');
-  root.id = 'ft-v0920-stats-panel';
-  root.dataset.ftPanelId = 'ft_quick_statistics';
-  root.dataset.ftPanelFrame = '1';
-  root.dataset.ftStatisticsPanel = '1';
+  root.id = 'ft-v0920-stats-panel'; root.dataset.ftPanelId = 'ft_quick_statistics';
+  root.dataset.ftPanelFrame = '1'; root.dataset.ftStatisticsPanel = '1';
   if (!openState) root.classList.add('hidden');
 
   const hdr = doc.createElement('div'); hdr.className = 'ft-stats-hdr'; hdr.dataset.ftFrameHeader = '1';
@@ -112,7 +118,11 @@ export function createV0920StatisticsPanel({
   const clusterK = doc.createElement('span'); clusterK.className = 'k'; clusterK.textContent = '照明剔除';
   const clusterV = doc.createElement('span'); clusterV.className = 'v'; clusterV.id = 'st-clustered'; clusterV.textContent = '待检测';
   valueEls['st-clustered'] = clusterV; clusterRow.append(clusterK, clusterV);
-  body.append(grid, clusterRow);
+  const atlasRow = doc.createElement('div'); atlasRow.className = 'ft-stats-cluster';
+  const atlasK = doc.createElement('span'); atlasK.className = 'k'; atlasK.textContent = '阴影图集';
+  const atlasV = doc.createElement('span'); atlasV.className = 'v'; atlasV.id = 'st-shadow-atlas'; atlasV.textContent = 'CSM 3级联';
+  valueEls['st-shadow-atlas'] = atlasV; atlasRow.append(atlasK, atlasV);
+  body.append(grid, clusterRow, atlasRow);
 
   const passStrip = doc.createElement('div'); passStrip.id = 'st-pass-strip'; passStrip.className = 'ft-stats-pass';
   const passHdr = doc.createElement('div'); passHdr.className = 'ft-stats-pass-hdr';
@@ -155,9 +165,8 @@ export function createV0920StatisticsPanel({
 
   function updateMetrics(metrics = {}) {
     if (disposed) return;
-    if (metrics.clusteredLightStats !== undefined) {
-      clusterV.textContent = formatClusteredLightTelemetry(metrics.clusteredLightStats);
-    }
+    if (metrics.clusteredLightStats !== undefined) clusterV.textContent = formatClusteredLightTelemetry(metrics.clusteredLightStats);
+    if (metrics.shadowAtlasStats !== undefined) atlasV.textContent = formatShadowAtlasTelemetry(metrics.shadowAtlasStats);
     if (externalPanel?.update) {
       const pt = metrics.passTimings || {};
       const perPass = [
@@ -180,8 +189,7 @@ export function createV0920StatisticsPanel({
     rootElement: root, valueEls, open: () => setOpen(true), close: () => setOpen(false), toggle: () => setOpen(!openState),
     setOpen, setCollapsed, resetLayout, dockForRightSidebar, updateMetrics,
     dispose() {
-      if (disposed) return;
-      disposed = true;
+      if (disposed) return; disposed = true;
       btnCol.removeEventListener('click', onColClick); btnRst.removeEventListener('click', onRstClick);
       btnCls.removeEventListener('click', onClsClick); hdr.removeEventListener('dblclick', onHdrDbl);
       if (typeof unregWin === 'function') unregWin();

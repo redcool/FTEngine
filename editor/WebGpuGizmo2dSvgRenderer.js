@@ -206,13 +206,13 @@ function renderUniversalGizmo(out, { cW, c2, gs, axes, selection, activeHoverId,
       const isSActive = activeHoverId === `scale_${k}`, sCol = isSActive ? AXIS_HEX.hover : AXIS_HEX[k];
       if (tip2 && cube2) pushLine(out, tip2, cube2, sCol, 1.3);
       if (cube2) {
-        out.push(`<rect x="${f1(cube2.x - 4.8)}" y="${f1(cube2.y - 4.8)}" width="9.6" height="9.6" rx="1.5" fill="${sCol}" stroke="#0f172a" stroke-width="1.1"/>`);
+        out.push(`<rect x="${f1(cube2.x - 4.8)}" y="${f1(cube2.y - 4.8)}" width="9.6" height="9.6" rx="1.5" fill="${sCol}" stroke="#111214" stroke-width="1.1"/>`);
         out.push(`<text x="${f1(cube2.x + 8)}" y="${f1(cube2.y + 4)}" fill="${sCol}" font-size="10.5" font-weight="700" font-family="ui-monospace,Consolas,monospace">${k.toUpperCase()}</text>`);
       }
     }
   }
   if (selection.canScale !== false) {
-    out.push(`<rect x="${f1(c2.x - 5.5)}" y="${f1(c2.y - 5.5)}" width="11" height="11" rx="2" fill="${activeHoverId === 'scale_uniform' ? AXIS_HEX.hover : AXIS_HEX.uniform}" stroke="#0f172a" stroke-width="1.3"/>`);
+    out.push(`<rect x="${f1(c2.x - 5.5)}" y="${f1(c2.y - 5.5)}" width="11" height="11" rx="2" fill="${activeHoverId === 'scale_uniform' ? AXIS_HEX.hover : AXIS_HEX.uniform}" stroke="#111214" stroke-width="1.3"/>`);
   }
 }
 

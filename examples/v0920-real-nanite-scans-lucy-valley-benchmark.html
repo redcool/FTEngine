@@ -449,7 +449,7 @@
 
   <script type="module">
     import * as THREE from 'three';
-    import { createWebGpuVirtualMeshRenderer, computeDistanceLodAnimRow, parseFtvmAnimClipBuffer, DEFAULT_FT_PBR_MATERIALS } from '@ft/common/virtual-mesh/index.js';
+    import { createWebGpuVirtualMeshRenderer, computeDistanceLodAnimRow, parseFtvmAnimClipBuffer, encodeMultiLodMeshesToFtvm, DEFAULT_FT_PBR_MATERIALS } from '@ft/common/virtual-mesh/index.js';
     import { createWebGpuHiZPyramid } from '@ft/common/gpu-hiz/index.js';
     import {
       createWebGpuDynamicGiSwitcher,
@@ -508,6 +508,12 @@
     import { mountV0920HudControlFrame } from './v0920-helper/V0920HudControlFrame.js';
     import { getSceneDefaultSunGizmoPosition, buildV0920GizmoLightList, dispatchV0920GizmoLightPick } from './v0920-helper/V0920LightGizmoBridge.js';
     import { FT_LIGHT_TYPES, createV0920UnifiedLightsStore, directionFromSunAngles, sunAnglesFromDirection } from './v0920-helper/V0920UnifiedLightsStore.js';
+    import { buildPrimitiveFtvmBank, createV0920PrimitiveSpawner } from './v0920-helper/V0920PrimitiveSpawner.js';
+
+    const primitiveFtvmBank = buildPrimitiveFtvmBank(encodeMultiLodMeshesToFtvm);
+    let primitiveAssetIndexMap = {};
+    let primitiveSpawner = null;
+    const dynHiddenSlots = new Set();
 
     const bootTracker = createV0920BootTracker({ windowObj: window });
     injectFtEditorTheme(document);
@@ -1374,6 +1380,7 @@
         if (sceneCam) list.push({ kind: 'camera', id: sceneCam.id, label: `📷 ${sceneCam.name || 'SceneCamera'}` });
         for (const a of sceneAudioSources) list.push({ kind: 'audio', id: a.id, label: `🔊 ${a.label}` });
         for (const g of sceneGiVolumes) list.push({ kind: 'gi_volume', id: g.id, label: `📦 ${g.label}` });
+        for (const e of (primitiveSpawner?.listEmptyNodes?.() || [])) list.push({ kind: 'empty', id: e.id, label: `[Empty] ${e.label}` });
         const maxQuick = Math.min(activeExplicitInsts.length, 48);
         for (let i = 0; i < maxQuick; i += 1) {
           list.push({ kind: 'mesh', id: i, label: `🧊 ${getInstanceDisplayName(i)}` });
@@ -1391,6 +1398,7 @@
         else if (t.kind === 'camera') selectCameraById(t.id);
         else if (t.kind === 'audio') selectAudioSourceById(t.id);
         else if (t.kind === 'gi_volume') selectGiVolumeById(t.id);
+        else if (t.kind === 'empty') selectEmptyNodeById(t.id);
         else if (t.kind === 'light') selectLightByIndex(t.id, true);
         else selectInstanceById(t.id, null, true);
       },
@@ -1434,6 +1442,8 @@
         } else if (sel.kind === 'gi_volume') {
           const g = sceneGiVolumes.find((x) => x.id === sel.id);
           if (g) { g.position = [...pos]; syncSceneGiVolumesToRenderer(); }
+        } else if (sel.kind === 'empty') {
+          primitiveSpawner?.updateEmptyNode?.(sel.id, { position: pos, rotationDeg: rot, scale: sc });
         } else if (sel.kind === 'light') {
           const L = activeLights[sel.id];
           if (L) { L.x = pos[0]; L.y = pos[1]; L.z = pos[2]; L.position = [L.x, L.y, L.z]; if (L.type === 'spot') L.direction = eulerDegToDirection(rot); pushLightsToGpu(true); }
@@ -1520,11 +1530,22 @@
         }
         for (let k = 0; k < dynSpawnedSlots.length; k += 1) {
           const slot = dynSpawnedSlots[k];
-          objects.push({ id: slot, label: getInstanceDisplayName(slot), category: 'DynamicSpawn', materialName: '动态池' });
+          if (dynHiddenSlots.has(slot)) continue;
+          const aId = activeInstanceAssetIds[slot] || '';
+          const trMat = vmRenderer?.getInstanceTransform?.(slot)?.materialId;
+          objects.push({
+            id: slot, label: getInstanceDisplayName(slot),
+            category: aId.startsWith('primitive_') ? 'Primitive' : 'DynamicSpawn',
+            materialName: SCAN_MATERIALS[trMat]?.name || '动态池',
+          });
+        }
+        for (const e of (primitiveSpawner?.listEmptyNodes?.() || [])) {
+          objects.push({ id: e.id, label: e.label, category: 'Empty', materialName: 'Transform' });
         }
         const allDirs = lightStore.listByType(FT_LIGHT_TYPES.DIRECTIONAL);
-        const primaryDir = allDirs[0] || null;
-        const extraDirs = allDirs.slice(1).map((d) => ({
+        const effSun = lightStore.resolveActiveSunLight();
+        const primaryDir = (effSun.exists ? allDirs.find((d) => String(d.id) === String(effSun.id)) : null) || allDirs[0] || null;
+        const extraDirs = allDirs.filter((d) => !primaryDir || String(d.id) !== String(primaryDir.id)).map((d) => ({
           id: d.id, lightId: d.id, type: 'directional', enabled: d.enabled !== false,
           castShadow: d.castShadow !== false, label: d.label, position: [...d.position],
         }));
@@ -1562,6 +1583,8 @@
           } else {
             selectLightByIndex(Number(node.id), true);
           }
+        } else if (node.kind === 'empty' || (node.kind === 'mesh' && primitiveSpawner?.getEmptyNode?.(node.id))) {
+          selectEmptyNodeById(node.id);
         } else if (node.kind === 'mesh') selectInstanceById(Number(node.id), null, true);
         if (!inspectorPanel.isOpen) inspectorPanel.open();
         syncRightColumnDock();
@@ -1968,7 +1991,14 @@
         if (sel?.kind === 'directional_light') applyMainDirectionalLight({ elevationDeg: 21.1, azimuthDeg: 35.4 });
         else if (sel?.kind === 'camera') { const p = getDefaultGameCameraPose(curSceneKey); cameraStack.updateCamera(sel.id, p); previewDirty = true; }
       },
-      createObject: () => { spawnDynamicHeroAtFront(); },
+      createObject: () => { spawnPrimitiveInScene('cube'); },
+      createEmpty: () => { spawnPrimitiveInScene('empty'); },
+      createCube: () => { spawnPrimitiveInScene('cube'); },
+      createSphere: () => { spawnPrimitiveInScene('sphere'); },
+      createCapsule: () => { spawnPrimitiveInScene('capsule'); },
+      createCylinder: () => { spawnPrimitiveInScene('cylinder'); },
+      createPlane: () => { spawnPrimitiveInScene('plane'); },
+      spawnPrimitive: (type, opts) => spawnPrimitiveInScene(type, opts),
       createDirectionalLight: () => { addDirectionalLightInScene(); },
       createPointLight: () => { addRandomDynamicLight('point'); },
       createSpotLight: () => { addRandomDynamicLight('spot'); },
@@ -2062,6 +2092,8 @@
             cameraStack.updateCamera(id, { position: snap.position, rotationDeg: snap.rotationDeg });
             previewDirty = true;
             cameraPreviewPanel?.refreshMeta?.();
+          } else if (kind === 'empty') {
+            primitiveSpawner?.updateEmptyNode?.(id, { position: snap.position, rotationDeg: snap.rotationDeg, scale: snap.scale });
           } else if (kind === 'mesh') {
             vmRenderer?.updateAnyInstanceTransform?.(id, {
               position: snap.position,
@@ -2077,30 +2109,40 @@
           else if (kind === 'camera') selectCameraById(id);
           else if (kind === 'audio') selectAudioSourceById(id);
           else if (kind === 'gi_volume') selectGiVolumeById(id);
+          else if (kind === 'empty') selectEmptyNodeById(id);
           else if (kind === 'mesh') selectInstanceById(id, null, true);
         },
         deleteCustomEntity: (sel) => deleteSceneEntity(sel),
         clearSelectionIfMatch: (kind, id) => {
           const cur = gizmoOverlay?.getSelection?.();
           if (!cur) return;
-          if (cur.kind === kind && (id < 0 || Number(cur.id) === Number(id))) clearSelection(true);
+          if (cur.kind === kind && (id < 0 || String(cur.id) === String(id))) clearSelection(true);
         },
         spawnDynamicInstance: (spec) => {
           const slot = vmRenderer?.spawnInstance?.(spec) ?? -1;
-          if (slot >= 0 && !dynSpawnedSlots.includes(slot)) dynSpawnedSlots.push(slot);
+          if (slot >= 0) {
+            dynHiddenSlots.delete(slot);
+            if (!dynSpawnedSlots.includes(slot)) dynSpawnedSlots.push(slot);
+            if (spec?.name) activeInstanceNames[slot] = String(spec.name);
+            if (spec?.assetId) activeInstanceAssetIds[slot] = String(spec.assetId);
+            outlinerPanel?.refresh?.();
+          }
           return slot;
         },
         setInstanceVisible: (slot, visible, transform) => {
           if (!vmRenderer) return;
           if (visible) {
+            dynHiddenSlots.delete(slot);
             vmRenderer.updateAnyInstanceTransform(slot, {
               position: transform.position,
               rotation: transform.rotationDeg.map((d) => d * (Math.PI / 180)),
               scale: transform.scale,
             });
           } else {
+            dynHiddenSlots.add(slot);
             vmRenderer.updateAnyInstanceTransform(slot, { scale: [0, 0, 0] });
           }
+          outlinerPanel?.refresh?.();
         },
         purgeInstance: (slot) => vmRenderer?.despawnInstance?.(slot),
         applyLights: (lights) => {
@@ -2116,6 +2158,25 @@
         onSaveShortcut: () => configEditorPanel.saveAllDomains(),
       },
     });
+    primitiveSpawner = createV0920PrimitiveSpawner({
+      getCameraPose: () => ({ position: [camPosArr[0], camPosArr[1], camPosArr[2]], forward: [camFwdArr[0], camFwdArr[1], camFwdArr[2]], sceneKey: curSceneKey }),
+      getPrimitiveAssetIndex: (k) => (Number.isInteger(primitiveAssetIndexMap[k]) ? primitiveAssetIndexMap[k] : -1),
+      getDefaultLayer: () => FT_DEFAULT_LAYERS.DYNAMIC_PROPS,
+      spawnDynamicInstanceWithUndo: (spec, label) => { previewDirty = true; return sceneEditorController.executeSpawnDynamicInstance(spec, label); },
+      commandStack: sceneEditorController.commandStack,
+      onSelectEmpty: (id) => selectEmptyNodeById(id),
+      onClearEmptySelection: (id) => {
+        const cur = gizmoOverlay?.getSelection?.();
+        if (cur?.kind === 'empty' && (!id || String(cur.id) === String(id))) clearSelection(false);
+      },
+      onRefreshUi: () => { outlinerPanel?.refresh?.(); inspectorPanel?.refresh?.(); },
+      onBanner: (msg) => updatePickBanner(msg, true),
+    });
+    function spawnPrimitiveInScene(type = 'cube', opts = {}) {
+      const res = primitiveSpawner?.spawn(type, opts) || null;
+      if (res && !inspectorPanel.isOpen) { inspectorPanel.open(); syncRightColumnDock(); syncTopQuickBar(); }
+      return res;
+    }
     publishLauncher = createFtEditorPublishAndDebugLauncher({
       menuRegistry: editorMenuRegistry,
       container: document.body,
@@ -2669,6 +2730,13 @@
       const built = buildSceneInstances(curSceneKey);
       activeUniqueTris = built.uniqueTris;
       const ftvmSubset = built.assetIndices.map((idx) => ftvmCache[idx]);
+      const primBaseIdx = ftvmSubset.length;
+      ftvmSubset.push(...primitiveFtvmBank.buffers);
+      primitiveAssetIndexMap = {};
+      primitiveFtvmBank.keys.forEach((k, i) => { primitiveAssetIndexMap[k] = primBaseIdx + i; });
+      dynSpawnedSlots.length = 0;
+      dynHiddenSlots.clear();
+      primitiveSpawner?.resetSession?.();
       const remap = new Map(built.assetIndices.map((origIdx, localIdx) => [origIdx, localIdx]));
       activeSkinnedMeshIdx = remap.has(11) ? remap.get(11) : -1;
       lastSkinFrameTick = -1;
@@ -3000,7 +3068,7 @@
     function pushLightsToGpu(broadcast = true) {
       const enabledLocals = lightsOn ? activeLights.filter((L) => L && L.enabled !== false) : [];
       vmRenderer?.setDynamicLights(enabledLocals);
-      vmRenderer?.setAdditionalDirectionalLights?.(lightStore.resolveAdditionalDirectionalLights(3));
+      vmRenderer?.setAdditionalDirectionalLights?.(lightStore.getAdditionalDirectionalLights(3));
       syncLightsHudCount();
       if (broadcast) viewportSession.syncLights(enabledLocals);
     }
@@ -3036,6 +3104,7 @@
 
     const getV0920GizmoLights = () => buildV0920GizmoLightList({
       sceneLights: lightStore.listAllLights(), lightsOn, showLightGizmos, sceneKey: curSceneKey,
+      primarySunId: lightStore.resolveActiveSunLight().id,
     });
     gizmoOverlay = createWebGpuGizmo2dOverlay({
       overlayElement: $('gizmo-overlay'),
@@ -3080,6 +3149,11 @@
           syncSceneGiVolumesToRenderer();
           updatePickBanner(`📦 ${sel.label} (${next.position.map((v) => v.toFixed(1)).join(',')}) SkyVis=${(g.skyVisibility * 100).toFixed(0)}%`);
           inspectorPanel?.setSelection?.({ ...sel, ...g, position: [...next.position] });
+        } else if (sel.kind === 'empty') {
+          const node = primitiveSpawner?.updateEmptyNode?.(sel.id, { position: next.position, rotationDeg: next.rotationDeg, scale: next.scale });
+          if (!node) return;
+          updatePickBanner(`${node.label} (${next.position.map((v) => v.toFixed(1)).join(',')})`);
+          inspectorPanel?.setSelection?.({ ...sel, position: [...node.position], rotationDeg: [...node.rotationDeg], scale: [...node.scale] });
         } else if (sel.kind === 'light') {
           const L = activeLights[sel.id];
           if (!L) return;
@@ -3227,9 +3301,13 @@
         : lightStore.getPrimaryDirectionalLight();
       if (!d) return false;
       cameraPreviewPanel.setSelectedCamera(null);
+      const effSun = lightStore.resolveActiveSunLight();
       const selObj = {
         ...d,
         kind: 'directional_light',
+        isPrimarySun: Boolean(d.isPrimarySun),
+        isEffectivePrimarySun: String(d.id) === String(effSun.id),
+        sunSelectionMode: effSun.sunSelectionMode || 'auto_brightest',
         position: [...(d.position || getSceneDefaultSunGizmoPosition(curSceneKey))],
         rotationDeg: Array.isArray(d.rotationDeg) ? [...d.rotationDeg] : [-d.elevationDeg, d.azimuthDeg, 0],
         scale: [1, 1, 1],
@@ -3238,7 +3316,23 @@
       gizmoOverlay.setSelection(selObj);
       inspectorPanel.setSelection(selObj);
       outlinerPanel?.setSelection?.({ kind: 'directional_light', id: d.id });
-      updatePickBanner(`☀ 已选中 ${d.label}（普通平行光 · 首盏启用平行光自动驱动 Sky1/SkyLUT 与 CSM，删光即诚实暗夜）`);
+      const sunTag = selObj.isEffectivePrimarySun ? (selObj.isPrimarySun ? '手动主太阳' : '最亮自动主太阳') : '附加投影平行光';
+      updatePickBanner(`已选中 ${d.label}（${sunTag} · 4 平行光全投影联动）`);
+      return true;
+    }
+
+    function selectEmptyNodeById(emptyId) {
+      const node = primitiveSpawner?.getEmptyNode?.(emptyId);
+      if (!node) return false;
+      cameraPreviewPanel.setSelectedCamera(null);
+      const selObj = {
+        ...node, kind: 'empty',
+        position: [...node.position], rotationDeg: [...node.rotationDeg], scale: [...node.scale], canScale: true,
+      };
+      gizmoOverlay.setSelection(selObj);
+      inspectorPanel.setSelection(selObj);
+      outlinerPanel?.setSelection?.({ kind: 'mesh', id: node.id });
+      updatePickBanner(`已选中空物体 ${node.label} (${node.position.map((v) => v.toFixed(1)).join(',')}) · 支持 Gizmo / Ctrl+Z`);
       return true;
     }
 
@@ -3400,6 +3494,9 @@
         outlinerPanel?.refresh?.();
         return true;
       }
+      if (sel.kind === 'empty') {
+        return Boolean(primitiveSpawner?.deleteEmptyNode?.(sel.id));
+      }
       if (sel.kind === 'light' || sel.kind === 'mesh') {
         return sceneEditorController.executeDeleteSelected();
       }
@@ -3427,6 +3524,10 @@
         } else {
           selectLightByIndex(Number(node.id), true);
         }
+        return focusSelectedTarget(durationSec);
+      }
+      if (node.kind === 'empty' || (node.kind === 'mesh' && primitiveSpawner?.getEmptyNode?.(node.id))) {
+        selectEmptyNodeById(node.id);
         return focusSelectedTarget(durationSec);
       }
       if (node.kind === 'mesh') { selectInstanceById(Number(node.id), null, true); return focusSelectedTarget(durationSec); }
@@ -3487,6 +3588,11 @@
       if (sel.kind === 'gi_volume') {
         flyCam.focusTarget(sel.position, 24, { durationSec });
         updatePickBanner(`📦 已聚焦 ${sel.label}（距离 24.0m）`);
+        return true;
+      }
+      if (sel.kind === 'empty') {
+        flyCam.focusTarget(sel.position, 10, { durationSec });
+        updatePickBanner(`已聚焦空物体 ${sel.label}（距离 10.0m）`);
         return true;
       }
       if (sel.kind === 'camera') {
@@ -4175,6 +4281,7 @@
             cullChunk: st.visibleChunks, cullInst: st.instSurviving, cullClu: (st.hwVisibleClusters || 0) + (st.swRasterClusters || 0),
             pagePoolPages: st.streaming?.residentPages || 0, pagePoolMb: ((st.streaming?.residentPages || 0) * 64) / 1024,
             clusteredLightStats: st.clusteredLightStats ?? null,
+            shadowAtlasStats: st.shadowAtlasStats ?? null,
             passTimings: lastPerPassTimings,
           });
           if ($('st-thermal-warn')) {
@@ -4276,7 +4383,19 @@
       getSceneLights: () => lightStore.listAllLights(),
       getSceneLightCounts: () => lightStore.getCounts(),
       getPrimaryDirectionalLight: () => lightStore.getPrimaryDirectionalLight(),
-      getAdditionalDirectionalLights: () => lightStore.resolveAdditionalDirectionalLights(3),
+      getPrimarySunLight: () => lightStore.resolveActiveSunLight(),
+      setPrimarySunLight: (id) => {
+        lightStore.setPrimarySunLight(id);
+        syncMainLightToRenderer();
+        outlinerPanel?.refresh?.();
+        inspectorPanel?.refresh?.();
+        return lightStore.resolveActiveSunLight();
+      },
+      getAdditionalDirectionalLights: () => lightStore.getAdditionalDirectionalLights(3),
+      getShadowAtlasStats: () => vmRenderer?.getStats?.()?.shadowAtlasStats ?? null,
+      spawnPrimitive: spawnPrimitiveInScene,
+      getEmptyNodes: () => primitiveSpawner?.listEmptyNodes?.() || [],
+      selectEmptyNode: selectEmptyNodeById,
       addDirectionalLight: (patch = {}) => addDirectionalLightInScene(patch),
       addSceneLight: (spec = {}) => {
         if (spec?.type === FT_LIGHT_TYPES.DIRECTIONAL || spec?.type === 'directional_light') return addDirectionalLightInScene(spec);

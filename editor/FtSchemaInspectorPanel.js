@@ -24,7 +24,7 @@ function injectSchemaInspectorStyles() {
 .ft-sinsp-row.ft-gom-overridden{border-left:3px solid #38bdf8;background:rgba(56,189,248,.10);padding-left:6px;}
 .ft-sinsp-row label{font-size:11px;color:#cbd5e1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .ft-sinsp-ctrl{display:flex;align-items:center;gap:3px;min-width:0;overflow:hidden;}
-.ft-sinsp-inp,.ft-sinsp-sel{width:100%;min-width:0;padding:3px 4px;border-radius:4px;border:1px solid rgba(148,163,184,.32);background:#0f172a;color:#f8fafc;font:11px ui-monospace,Consolas,monospace;box-sizing:border-box;}
+.ft-sinsp-inp,.ft-sinsp-sel{width:100%;min-width:0;padding:3px 4px;border-radius:4px;border:1px solid var(--ft-border,rgba(222,217,206,.18));background:var(--ft-bg-0,#111214);color:var(--ft-text-1,#DED9CE);font:11px ui-monospace,Consolas,monospace;box-sizing:border-box;}
 .ft-sinsp-vec{display:grid;gap:3px;width:100%;}
 .ft-sinsp-btn{padding:2px 5px;border-radius:4px;border:1px solid rgba(56,189,248,.45);background:rgba(14,165,233,.16);color:#e0f2fe;font-size:10.5px;cursor:pointer;white-space:nowrap;flex-shrink:0;}
 .ft-sinsp-btn:hover{background:rgba(14,165,233,.32);}
