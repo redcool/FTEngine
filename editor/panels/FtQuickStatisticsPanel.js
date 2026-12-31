@@ -1,10 +1,10 @@
-// FtQuickStatisticsPanel.js — Unity Game 视图风格轻量级性能统计浮动小窗（<=260L · 0 .innerHTML · 0 Emoji · 4轮 +0/+0 · --release 0 B）。
+// FtQuickStatisticsPanel.js — Unity/UE 风格统一实时性能统计浮窗（FtPanelFrame 32px [▾][↺][×] + 3D Clustered 遥测 + 防窄列断字 · <=260L · 4轮 +0/+0）。
 
 import { injectFtUiTokens } from '../ui-core/FtUiTokens.js';
-import { createFtIcon } from '../ui-core/FtIconRegistry.js';
+import { createFtPanelFrame } from '../ui-core/FtPanelFrame.js';
 import { clearDomChildren, createDomEl } from '../ui-core/FtSafeDom.js';
 
-const STYLE_ID = 'ft-quick-statistics-panel-v3-style';
+const STYLE_ID = 'ft-quick-statistics-panel-v4-style';
 
 function formatCount(n) {
   const v = Number(n);
@@ -20,11 +20,29 @@ function formatMs(n) {
   return Number.isFinite(v) && v >= 0 ? `${v.toFixed(2)} ms` : '--';
 }
 
+function normalizeClusteredStats(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const dims = Array.isArray(raw.gridDims) && raw.gridDims.length === 3
+    ? raw.gridDims.map((x) => Math.max(0, Math.round(Number(x) || 0)))
+    : [Math.round(Number(raw.tilesX) || 0), Math.round(Number(raw.tilesY) || 0), Math.round(Number(raw.slicesZ) || 0)];
+  const totalClusters = Math.max(0, Math.round(Number(raw.totalClusters) || (dims[0] * dims[1] * dims[2]) || 0));
+  return {
+    mode: String(raw.mode || 'clustered_3d'),
+    gridLabel: dims[0] > 0 && dims[1] > 0 && dims[2] > 0 ? `${dims[0]}×${dims[1]}×${dims[2]}` : (totalClusters > 0 ? `${totalClusters} 簇` : '--'),
+    activeClusters: Math.max(0, Math.round(Number(raw.activeClusters) || 0)),
+    totalClusters,
+    maxLightsPerCluster: Math.max(0, Math.round(Number(raw.maxLightsPerCluster) || 0)),
+    totalLightRefs: Math.max(0, Math.round(Number(raw.totalLightRefs) || 0)),
+    lightCount: Math.max(0, Math.round(Number(raw.lightCount) || 0)),
+  };
+}
+
 function normalizeStats(raw = {}) {
   const fps = Math.max(0, Number(raw.fps) || 0);
   const frameMs = Number.isFinite(Number(raw.frameMs)) ? Number(raw.frameMs) : (fps > 0 ? 1000 / fps : 0);
   const cpuMs = Number.isFinite(Number(raw.cpuMs)) ? Number(raw.cpuMs) : 0;
   const gpuMs = Number.isFinite(Number(raw.gpuMs)) ? Number(raw.gpuMs) : 0;
+  const gpuUtilPct = Number.isFinite(Number(raw.gpuUtilPct)) ? Math.max(0, Math.min(100, Math.round(Number(raw.gpuUtilPct)))) : null;
   const width = Math.max(0, Math.round(Number(raw.width) || 0));
   const height = Math.max(0, Math.round(Number(raw.height) || 0));
   const renderScale = Number.isFinite(Number(raw.renderScale)) ? Number(raw.renderScale) : 1;
@@ -45,10 +63,11 @@ function normalizeStats(raw = {}) {
   } else if (raw.perPass && typeof raw.perPass === 'object') {
     passes = Object.entries(raw.perPass).map(([name, ms]) => ({ name, gpuMs: Math.max(0, Number(ms) || 0) }));
   }
+  const clusteredLightStats = normalizeClusteredStats(raw.clusteredLightStats);
   return {
     fps: Number(fps.toFixed(1)), frameMs: Number(frameMs.toFixed(2)), cpuMs: Number(cpuMs.toFixed(2)), gpuMs: Number(gpuMs.toFixed(2)),
-    width, height, renderScale: Number(renderScale.toFixed(2)), drawCalls, sourceTris, uniqueTris, hwTris, swTris, impostorCount,
-    cullChunk, cullInst, cullClu, pagePoolPages, pagePoolMb: Number(pagePoolMb.toFixed(1)), perPass: passes,
+    gpuUtilPct, width, height, renderScale: Number(renderScale.toFixed(2)), drawCalls, sourceTris, uniqueTris, hwTris, swTris, impostorCount,
+    cullChunk, cullInst, cullClu, pagePoolPages, pagePoolMb: Number(pagePoolMb.toFixed(1)), perPass: passes, clusteredLightStats,
   };
 }
 
@@ -58,40 +77,37 @@ function injectStatsStyles(doc) {
   if (doc.getElementById?.(STYLE_ID)) return;
   const st = doc.createElement('style');
   st.id = STYLE_ID;
-  st.textContent = `.ft-stat-panel{position:fixed;top:52px;right:12px;width:292px;z-index:var(--z-dock-panel,400);display:none;flex-direction:column;border-radius:8px;background:var(--ft-surface,rgba(23,25,28,.95));border:1px solid var(--ft-border-focus,rgba(90,143,163,.55));box-shadow:0 12px 32px rgba(0,0,0,.52);backdrop-filter:blur(10px);color:var(--ft-text-1,#DED9CE);font:11.2px/1.38 system-ui,"Segoe UI","Microsoft YaHei",sans-serif;user-select:none;overflow:hidden;}
-.ft-stat-panel.open{display:flex;}
-.ft-stat-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;background:var(--ft-bg-2,#1D2024);border-bottom:1px solid var(--ft-border,rgba(222,217,206,.13));}
-.ft-stat-title{display:inline-flex;align-items:center;gap:6px;font-weight:700;font-size:11.8px;color:var(--ft-accent-hi,#72A6B9);}
-.ft-stat-close{width:22px;height:22px;border-radius:5px;border:1px solid var(--ft-border,rgba(222,217,206,.16));background:var(--ft-bg-3,#24282D);color:var(--ft-text-1,#DED9CE);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;}
-.ft-stat-close:hover{border-color:var(--ft-border-focus,rgba(90,143,163,.62));background:var(--ft-bg-4,#2D3238);}
-.ft-stat-body{padding:8px 10px;display:flex;flex-direction:column;gap:6px;max-height:calc(100vh - 130px);overflow-y:auto;}
+  st.textContent = `.ft-pframe.ft-stat-panel{top:52px;right:12px;width:306px;max-height:calc(100vh - 110px);z-index:var(--z-dock-panel,400);display:none;user-select:none;}
+.ft-pframe.ft-stat-panel.open{display:flex;}
+.ft-stat-body{padding:8px 9px;display:flex;flex-direction:column;gap:6px;overflow-y:auto;overflow-x:hidden;}
 .ft-stat-sec{padding:6px 8px;border-radius:6px;background:var(--ft-bg-1,#17191C);border:1px solid var(--ft-border-subtle,rgba(222,217,206,.09));display:flex;flex-direction:column;gap:3px;}
-.ft-stat-st{font-size:10.2px;font-weight:700;color:var(--ft-gold,#C49B5C);text-transform:uppercase;letter-spacing:.3px;margin-bottom:2px;}
-.ft-stat-row{display:flex;align-items:center;justify-content:space-between;gap:8px;}
-.ft-stat-k{color:var(--ft-text-2,#9A968D);font-size:10.8px;}
-.ft-stat-v{font:600 10.8px ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums;color:var(--ft-text-1,#DED9CE);text-align:right;}
-.ft-stat-v.hi{color:var(--ft-play-hi,#70AE90);font-size:12px;}
+.ft-stat-st{font-size:10px;font-weight:700;color:var(--ft-gold,#C49B5C);text-transform:uppercase;letter-spacing:.3px;margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.ft-stat-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;}
+.ft-stat-k{color:var(--ft-text-2,#9A968D);font-size:10.6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:0;}
+.ft-stat-v{font:600 10.6px ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums;color:var(--ft-text-1,#DED9CE);text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.ft-stat-v.hi{color:var(--ft-play-hi,#70AE90);font-size:11.8px;}
 .ft-stat-pass{display:flex;flex-direction:column;gap:2px;margin-top:2px;}
 .ft-stat-bar-bg{height:4px;border-radius:99px;background:var(--ft-bg-0,#111214);overflow:hidden;}
 .ft-stat-bar-fill{height:100%;border-radius:99px;background:linear-gradient(90deg,var(--ft-accent,#5A8FA3),var(--ft-play-hi,#70AE90));}`;
   (doc.head || doc.documentElement)?.appendChild?.(st);
 }
 
-/** 创建 Unity 风格快速性能统计浮动小窗（4 轮 mount/dispose 严格 +0/+0，0 .innerHTML，0 Emoji）。 */
+/** 创建统一 FtPanelFrame 实时性能统计浮动小窗（支持 3D Clustered 遥测、防中文断字、4 轮 +0/+0，0 Emoji）。 */
 export function createFtQuickStatisticsPanel({
   container = typeof document !== 'undefined' ? document.body : null,
   doc = container?.ownerDocument || (typeof document !== 'undefined' ? document : null),
   windowObject = typeof window !== 'undefined' ? window : null,
+  windowManager = null,
+  panelId = 'ft_quick_statistics',
   initiallyOpen = false,
   enableHotkeyF11 = false,
-  title = 'Statistics',
+  title = '实时性能统计 · Statistics',
   onOpenChange = null,
 } = {}) {
   let openState = Boolean(initiallyOpen), disposed = false;
   let snapshot = normalizeStats({});
-  let rootEl = null, bodyEl = null;
+  let frame = null, rootEl = null, bodyEl = null;
   const el = (tag, attrs, ...ch) => createDomEl(tag, { _doc: doc, ...(attrs || {}) }, ...ch);
-  const ico = (name, size = 13) => createFtIcon(name, { doc, size });
 
   function mkRow(label, value, hi = false, keyAttr = '') {
     return el('div', { className: 'ft-stat-row', dataset: keyAttr ? { statField: keyAttr } : {} },
@@ -105,12 +121,13 @@ export function createFtQuickStatisticsPanel({
     clearDomChildren(bodyEl);
     const s = snapshot;
     const resStr = s.width > 0 && s.height > 0 ? `${s.width}×${s.height} · ${Math.round(s.renderScale * 100)}%` : `${Math.round(s.renderScale * 100)}%`;
+    const gpuStr = s.gpuUtilPct !== null ? `${formatMs(s.gpuMs)} (${s.gpuUtilPct}%)` : formatMs(s.gpuMs);
 
     bodyEl.append(
       el('div', { className: 'ft-stat-sec', dataset: { statSection: 'timing' } },
         el('div', { className: 'ft-stat-st' }, 'Frame & Timing'),
-        mkRow('FPS / Frame', `${s.fps.toFixed(1)} FPS (${s.frameMs.toFixed(2)} ms)`, true, 'fps'),
-        mkRow('CPU / GPU', `${formatMs(s.cpuMs)}  |  ${formatMs(s.gpuMs)}`, false, 'cpu_gpu'),
+        mkRow('FPS / 帧耗', `${s.fps.toFixed(1)} FPS (${s.frameMs.toFixed(2)} ms)`, true, 'fps'),
+        mkRow('CPU / GPU', `${formatMs(s.cpuMs)} | ${gpuStr}`, false, 'cpu_gpu'),
         mkRow('分辨率与缩放', resStr, false, 'resolution'),
       ),
       el('div', { className: 'ft-stat-sec', dataset: { statSection: 'geometry' } },
@@ -126,8 +143,17 @@ export function createFtQuickStatisticsPanel({
       ),
     );
 
+    if (s.clusteredLightStats) {
+      const cl = s.clusteredLightStats;
+      bodyEl.appendChild(el('div', { className: 'ft-stat-sec', dataset: { statSection: 'clustered' } },
+        el('div', { className: 'ft-stat-st' }, '3D Clustered 光照剔除'),
+        mkRow('网格 / 活跃簇', `${cl.gridLabel} · ${cl.activeClusters}/${cl.totalClusters}`, false, 'clustered_grid'),
+        mkRow('峰值光/簇 · 引用', `Max ${cl.maxLightsPerCluster} · Refs ${formatCount(cl.totalLightRefs)}`, false, 'clustered_refs'),
+      ));
+    }
+
     const passSec = el('div', { className: 'ft-stat-sec', dataset: { statSection: 'perpass' } },
-      el('div', { className: 'ft-stat-st' }, 'Per-Pass GPU 细分'),
+      el('div', { className: 'ft-stat-st' }, 'Per-Pass GPU 耗时'),
     );
     if (!s.perPass.length) {
       passSec.appendChild(mkRow('状态', '等待首帧采样...', false, 'perpass_empty'));
@@ -162,16 +188,18 @@ export function createFtQuickStatisticsPanel({
 
   if (container && doc && typeof doc.createElement === 'function') {
     injectStatsStyles(doc);
+    frame = createFtPanelFrame({
+      container, doc, windowObj: windowObject, panelId, title, icon: 'sliders', shortcut: 'F11',
+      className: `ft-stat-panel${openState ? ' open' : ''}`, windowManager, minWidth: 268, minHeight: 170, maxWidth: 440,
+      onClose: () => setOpen(false),
+    });
+    rootEl = frame.root;
+    if (rootEl?.dataset) rootEl.dataset.ftQuickStatistics = '1';
+    rootEl?.setAttribute?.('role', 'region');
+    rootEl?.setAttribute?.('aria-label', title);
+    if (frame.closeBtn?.dataset) frame.closeBtn.dataset.ftStatClose = '1';
     bodyEl = el('div', { className: 'ft-stat-body' });
-    rootEl = el('aside', {
-      className: `ft-stat-panel${openState ? ' open' : ''}`, dataset: { ftQuickStatistics: '1' }, role: 'region', 'aria-label': title,
-    },
-    el('header', { className: 'ft-stat-hdr' },
-      el('span', { className: 'ft-stat-title' }, ico('sliders', 13), title),
-      el('button', { type: 'button', className: 'ft-stat-close', title: '关闭 Statistics', 'aria-label': '关闭 Statistics', dataset: { ftStatClose: '1' }, onClick: () => setOpen(false) }, ico('close', 12)),
-    ),
-    bodyEl);
-    container.appendChild(rootEl);
+    frame.body.appendChild(bodyEl);
     renderBody();
   }
 
@@ -188,14 +216,18 @@ export function createFtQuickStatisticsPanel({
       if (openState) renderBody();
       return snapshot;
     },
-    getSnapshot: () => ({ ...snapshot, perPass: snapshot.perPass.map((p) => ({ ...p })) }),
+    getSnapshot: () => ({
+      ...snapshot,
+      perPass: snapshot.perPass.map((p) => ({ ...p })),
+      clusteredLightStats: snapshot.clusteredLightStats ? { ...snapshot.clusteredLightStats } : null,
+    }),
     getElement: () => rootEl,
     dispose() {
       if (disposed) return;
       disposed = true; openState = false;
       windowObject?.removeEventListener?.('keydown', onKeyDown);
-      if (rootEl) { if (typeof rootEl.remove === 'function') rootEl.remove(); else rootEl.parentNode?.removeChild?.(rootEl); }
-      rootEl = null; bodyEl = null;
+      frame?.dispose?.();
+      frame = null; rootEl = null; bodyEl = null;
     },
   };
 }

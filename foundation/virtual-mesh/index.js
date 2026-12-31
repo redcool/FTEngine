@@ -287,6 +287,29 @@ export {
 } from './WebGpuTileLightCuller.js';
 
 export {
+  CLUSTER_GRID_X,
+  CLUSTER_GRID_Y,
+  CLUSTER_GRID_Z,
+  CLUSTER_TOTAL_COUNT,
+  CLUSTER_TEXELS_PER_CELL,
+  CLUSTER_TEX_WIDTH,
+  CLUSTER_TEX_HEIGHT,
+  CLUSTER_BYTES_PER_CELL,
+  CLUSTER_VRAM_BYTES,
+  MAX_LIGHTS_PER_CLUSTER,
+  DEFAULT_CLUSTER_Z_NEAR,
+  DEFAULT_CLUSTER_Z_FAR,
+  computeClusterSliceDepthRangeCpu,
+  computeClusterSliceIndexCpu,
+  computeClusterTexelBaseCpu,
+  computeClusterWorldAabbCpu,
+  testLightIntersectsClusterAabbCpu,
+  WGSL_FT_CLUSTERED_LIGHT_LOOKUP,
+  WGSL_VM_DEPTH_MERGE_COMPUTE,
+  WGSL_VM_CLUSTER_LIGHT_CULL_COMPUTE,
+} from './FtClusteredLightWgsl.js';
+
+export {
   WGSL_VM_WATER_PINGPONG_COMPUTE,
   createWebGpuVirtualMeshWaterPass,
 } from './WebGpuVirtualMeshWaterPass.js';

@@ -195,3 +195,29 @@ export {
   deserializeWorld,
   hotSwapScriptClass,
 } from './foundation/scene-graph/index.js';
+export {
+  DEPTH_ONLY_BOX_LIGHT_SHAPES,
+  DEPTH_ONLY_BOX_LIGHT_STRIDE_F32,
+  DEPTH_ONLY_BOX_LIGHT_STRIDE_BYTES,
+  createDepthOnlyBoxLightSpec,
+  packDepthOnlyBoxLightFloat32,
+  evalDepthOnlyBoxLightCpu,
+  WGSL_DEPTH_ONLY_BOX_LIGHT_OVERLAY,
+  GLSL300_DEPTH_ONLY_BOX_LIGHT_OVERLAY,
+} from './foundation/pbr-core/FtDepthOnlyBoxLightOverlay.js';
+export {
+  CLUSTER_GRID_X,
+  CLUSTER_GRID_Y,
+  CLUSTER_GRID_Z,
+  CLUSTER_TOTAL_COUNT,
+  CLUSTER_VRAM_BYTES,
+  MAX_LIGHTS_PER_CLUSTER,
+  computeClusterSliceDepthRangeCpu,
+  computeClusterSliceIndexCpu,
+  computeClusterTexelBaseCpu,
+  computeClusterWorldAabbCpu,
+  testLightIntersectsClusterAabbCpu,
+  WGSL_FT_CLUSTERED_LIGHT_LOOKUP,
+  WGSL_VM_DEPTH_MERGE_COMPUTE,
+  WGSL_VM_CLUSTER_LIGHT_CULL_COMPUTE,
+} from './foundation/virtual-mesh/FtClusteredLightWgsl.js';

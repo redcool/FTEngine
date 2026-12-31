@@ -231,10 +231,10 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
     },
   });
   renderGraph.addPass({
-    name: 'l5_tile_depth_lights', label: 'L5 · 合流深度与 8×8 Tile 动态光剔除', stage: VM_GRAPH_STAGES.L4_SHADOW + 1, isBuiltinVmPass: true,
+    name: 'l5_tile_depth_lights', label: 'L5 · 合流深度与 32×18×24 3D Clustered 动态光剔除', stage: VM_GRAPH_STAGES.L4_SHADOW + 1, isBuiltinVmPass: true,
     encode(enc, f) {
       d.hdrGammaBlit.resetPingPong();
-      d.tileLightCuller?.encode(enc, { width: f.rtW, height: f.rtH, invVp16: f.invEffVp, hwDepthView: f.depthView, swDepthBuf: d.swRaster.getSwDepthBuffer(), mergedDepthView: f.mergedDepthView }, f.tsFrame);
+      d.tileLightCuller?.encode(enc, { width: f.rtW, height: f.rtH, invVp16: f.invEffVp, hwDepthView: f.depthView, swDepthBuf: d.swRaster.getSwDepthBuffer(), mergedDepthView: f.mergedDepthView, camPos3: f.camPos3, camForward3: f.camFwdScratch, nearPlane: f.nearPlane }, f.tsFrame);
     },
   });
   renderGraph.addPass({

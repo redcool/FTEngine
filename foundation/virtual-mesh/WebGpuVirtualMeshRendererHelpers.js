@@ -227,7 +227,7 @@ export function writeVmResolveUniforms({
   ssShadowEnabled, curPcssSoftness, curPcssMaxPen, camFwdScratch, orthoFlag,
   bentNormalStrength = 1.0, specularAaStrength = 1.0, specularAaMaxVar = 0.18,
   giVolumeSkyVis = 1.0, giVolumeIblInt = 1.0, giVolumeIblRoughBias = 0.0, giVolumeActive = false,
-  addShadowVPs = null, addShadowParams = null, addDirLights = null,
+  addShadowVPs = null, addShadowParams = null, addDirLights = null, clusterZNear = 0.5, clusterZFar = 600.0,
 }) {
   const penScales = computeCsmPenumbraScales(csm.lastHalfExtents, csm.shadowMapSize, curPcssSoftness, csm.lastZSpans);
   const biases = computeAdaptiveCsmBiases(csm.lastHalfExtents, csm.shadowMapSize, csm.lastZSpans);
@@ -241,7 +241,10 @@ export function writeVmResolveUniforms({
   resolveF32[87] = curTimeSec; resolveF32[91] = ssShadowEnabled ? 1.0 : 0.0;
   resolveF32[95] = penScales[0]; resolveF32[99] = penScales[1]; resolveF32[103] = penScales[2]; resolveF32[107] = curPcssMaxPen;
   resolveF32[111] = biases.normalBias[0]; resolveF32[115] = biases.zBias[0];
+  const safeCluNear = Math.max(0.1, Number(clusterZNear) || 0.5), safeCluFar = Math.max(safeCluNear + 10.0, Number(clusterZFar) || 600.0);
+  resolveF32[119] = safeCluNear;
   resolveF32[123] = camFwdScratch[0]; resolveF32[127] = camFwdScratch[1]; resolveF32[131] = camFwdScratch[2]; resolveF32[135] = orthoFlag ? 1.0 : 0.0;
+  resolveF32[139] = 1.0 / Math.log(safeCluFar / safeCluNear);
   resolveF32[155] = bentNormalStrength; resolveF32[159] = specularAaStrength; resolveF32[163] = giVolumeSkyVis; resolveF32[167] = giVolumeIblInt;
   resolveF32[171] = giVolumeIblRoughBias; resolveF32[175] = specularAaMaxVar; resolveF32[179] = giVolumeActive ? 1.0 : 0.0;
   if (addShadowVPs && addShadowVPs.length >= 128) resolveF32.set(addShadowVPs.subarray(0, 128), 180); else resolveF32.fill(0, 180, 308);
@@ -335,6 +338,7 @@ export function buildVmRendererStats(s) {
     alphaTestEnabled: s.useAlphaTestVis,
     skinClipFrames: s.skinning.clipFrameCount,
     dynamicLightCount: s.tileLightCuller.activeLightCount,
+    clusteredLightStats: s.tileLightCuller?.getClusteredStats?.() || null,
     additionalShadowStats: s.additionalShadowPass ? s.additionalShadowPass.getStats() : null,
     waterEnabled: s.waterPass.isEnabled,
     supportsSubgroups: s.supportsSubgroups,

@@ -87,7 +87,7 @@ export function createEditorTransportBar({
       btnGizmo.title = `3D 变换 Gizmo（当前 ${mLbl} · ${gizmoSpace === 'local' ? 'Local' : 'World'}）：点击轮切 Q/W/E/R，快捷键 Q/W/E/R 与 X 切坐标，按住 Ctrl 吸附`;
     }
     styleBtn(btnOutliner, outlinerOpen, '#38bdf8');
-    styleBtn(btnInspector, inspectorOpen, '#a78bfa');
+    styleBtn(btnInspector, inspectorOpen, '#72A6B9');
     styleBtn(btnRenderDebug, renderDebugOpen, '#34d399');
     styleBtn(btnConsole, consoleOpen, '#fbbf24');
     styleBtn(btnResetLayout, false, '#94a3b8');

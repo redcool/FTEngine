@@ -84,6 +84,9 @@ export function attachPanelHeaderControls(record, { windowObj = null, onToggleCo
   const documentObject = rootEl?.ownerDocument || windowObj?.document || null;
   if (!dragHandleEl || !documentObject || typeof documentObject.createElement !== 'function') return null;
 
+  // 若面板已由 FtPanelFrame 渲染原生 [▾][↺][×]，直接复用绝不重复拼装第二套按钮
+  if (rootEl?.dataset?.ftPanelFrame === '1') return () => {};
+
   const controlsGroup = documentObject.createElement('span');
   controlsGroup.style.cssText = 'display:inline-flex;align-items:center;gap:3px;margin-left:auto;';
   const createMiniButton = (label, title, onClick) => {
@@ -91,7 +94,7 @@ export function attachPanelHeaderControls(record, { windowObj = null, onToggleCo
     button.type = 'button';
     button.textContent = label;
     button.title = title;
-    button.style.cssText = 'cursor:pointer;padding:1px 5px;border-radius:4px;border:1px solid rgba(148,163,184,0.35);background:rgba(30,41,59,0.88);color:#cbd5e1;font-size:10px;line-height:1.25;';
+    button.style.cssText = 'cursor:pointer;width:22px;height:22px;padding:0;border-radius:4px;border:1px solid var(--ft-border,rgba(222,217,206,0.16));background:var(--ft-bg-3,#24282D);color:var(--ft-text-1,#DED9CE);font-size:11px;line-height:1;';
     button.addEventListener('click', (event) => { event.stopPropagation(); onClick(button); });
     return button;
   };

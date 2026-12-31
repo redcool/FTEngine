@@ -8,6 +8,16 @@ export const FT_UI_THEME_STORAGE_KEY = 'ft.editor.theme';
 export const FT_UI_THEME_MSG_TYPE = 'ft_ui_theme_sync';
 export const FT_UI_DEFAULT_THEME_ID = 'song_dunhuang';
 
+/** 保持既有 WebAG 滚动条基准常量导出（对应 studio_slate 对照主题，单一真源集中于 FtUiTokens.js）。 */
+export const FT_WEBAG_SCROLLBAR_TOKENS = Object.freeze({
+  widthPx: 10,
+  heightPx: 10,
+  trackBg: '#0f1219',
+  thumbBg: '#2a3754',
+  thumbHoverBg: '#3e5380',
+  thumbActiveBg: '#4b77f5',
+});
+
 export const FT_UI_Z_LAYERS = Object.freeze({
   viewportHud: 300, dockPanel: 400, drawer: 600, popover: 700,
   contextMenu: 800, modalCmd: 900, loadingOverlay: 950, toast: 1000,

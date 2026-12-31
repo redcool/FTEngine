@@ -342,7 +342,7 @@ export function createObjectInspectorPanel({
       position: 'fixed', top: `${topOffsetPx}px`, right: '10px', zIndex: '9990',
       width: '318px', maxHeight: `calc(100vh - ${topOffsetPx + 14}px)`,
       display: visible ? 'flex' : 'none', flexDirection: 'column', borderRadius: '8px',
-      background: 'rgba(11, 17, 29, 0.94)', border: '1px solid rgba(167, 139, 250, 0.48)',
+      background: 'rgba(11, 17, 29, 0.94)', border: '1px solid var(--ft-border-focus, rgba(90, 143, 163, 0.55))',
       color: '#e2e8f0', fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace',
       boxShadow: '0 10px 28px rgba(0, 0, 0, 0.54)', overflow: 'hidden',
     });
@@ -353,7 +353,7 @@ export function createObjectInspectorPanel({
     Object.assign(header.style, {
       display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px',
       padding: '6px 9px', background: 'rgba(15, 23, 42, 0.96)',
-      borderBottom: '1px solid rgba(148,163,184,0.22)', fontSize: '11.2px', fontWeight: '700', color: '#a78bfa',
+      borderBottom: '1px solid rgba(148,163,184,0.22)', fontSize: '11.2px', fontWeight: '700', color: 'var(--ft-accent-hi, #72A6B9)',
     });
     titleEl = documentObj.createElement('span');
     titleEl.textContent = 'Inspector · 未选中对象';

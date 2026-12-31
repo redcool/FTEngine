@@ -37,3 +37,14 @@ export {
   WGSL_FT_UNIFIED_LIGHT_SNIPPET,
   GLSL300_FT_UNIFIED_LIGHT_SNIPPET,
 } from './FtUnifiedLightMath.js';
+
+export {
+  DEPTH_ONLY_BOX_LIGHT_SHAPES,
+  DEPTH_ONLY_BOX_LIGHT_STRIDE_F32,
+  DEPTH_ONLY_BOX_LIGHT_STRIDE_BYTES,
+  createDepthOnlyBoxLightSpec,
+  packDepthOnlyBoxLightFloat32,
+  evalDepthOnlyBoxLightCpu,
+  WGSL_DEPTH_ONLY_BOX_LIGHT_OVERLAY,
+  GLSL300_DEPTH_ONLY_BOX_LIGHT_OVERLAY,
+} from './FtDepthOnlyBoxLightOverlay.js';

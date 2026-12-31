@@ -6,6 +6,7 @@ import {
   FT_UI_THEME_STORAGE_KEY,
   FT_UI_THEME_MSG_TYPE,
   FT_UI_DEFAULT_THEME_ID,
+  FT_WEBAG_SCROLLBAR_TOKENS,
   FT_UI_Z_INDEX,
   FT_UI_THEMES,
   listFtUiThemes,
@@ -21,21 +22,12 @@ import {
 
 export const FT_EDITOR_THEME_STYLE_ID = FT_UI_THEME_STYLE_ID;
 
-/** 保持既有 WebAG 滚动条基准常量导出（对应 studio_slate 对照主题，确保历史单测 100% 兼容）。 */
-export const FT_WEBAG_SCROLLBAR_TOKENS = Object.freeze({
-  widthPx: 10,
-  heightPx: 10,
-  trackBg: '#0f1219',
-  thumbBg: '#2a3754',
-  thumbHoverBg: '#3e5380',
-  thumbActiveBg: '#4b77f5',
-});
-
 export {
   FT_UI_THEME_STYLE_ID,
   FT_UI_THEME_STORAGE_KEY,
   FT_UI_THEME_MSG_TYPE,
   FT_UI_DEFAULT_THEME_ID,
+  FT_WEBAG_SCROLLBAR_TOKENS,
   FT_UI_Z_INDEX,
   FT_UI_THEMES,
   listFtUiThemes,

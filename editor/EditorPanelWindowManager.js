@@ -25,6 +25,9 @@ export function createEditorPanelWindowManager({
     const rec = panels.get(String(id));
     if (!rec || disposed) return topZ;
     topZ += 1; rec.zIndex = topZ; topPanelId = rec.id;
+    for (const p of panels.values()) {
+      if (p.rootEl?.classList?.toggle) p.rootEl.classList.toggle('ft-pframe-focused', p.id === rec.id);
+    }
     if (rec.rootEl?.style) rec.rootEl.style.zIndex = String(topZ);
     if (typeof rec.onFocus === 'function') rec.onFocus(rec.id, topZ);
     return topZ;
@@ -95,7 +98,7 @@ export function createEditorPanelWindowManager({
     });
     if (cleanGrip) rec.cleanupFns.push(cleanGrip);
 
-    if (injectHeaderControls) {
+    if (injectHeaderControls && rootEl?.dataset?.ftPanelFrame !== '1') {
       const cleanControls = attachPanelHeaderControls(rec, {
         windowObj,
         onToggleCollapse: () => setPanelCollapsed(key, !rec.collapsed),

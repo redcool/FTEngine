@@ -4,7 +4,7 @@
 export const OUTLINER_CATEGORIES = Object.freeze([
   Object.freeze({ key: 'characters', label: '角色与生物', color: '#f472b6', icon: '👤' }),
   Object.freeze({ key: 'buildings_terrain', label: '场景建筑与地形', color: '#38bdf8', icon: '🏛' }),
-  Object.freeze({ key: 'props', label: '场景道具与交互物', color: '#a78bfa', icon: '📦' }),
+  Object.freeze({ key: 'props', label: '场景道具与交互物', color: '#72A6B9', icon: '📦' }),
   Object.freeze({ key: 'lighting', label: '光照与氛围', color: '#fbbf24', icon: '☀' }),
   Object.freeze({ key: 'cameras', label: '相机与视口', color: '#34d399', icon: '🎥' }),
   Object.freeze({ key: 'vfx', label: '特效与粒子', color: '#fb923c', icon: '✦' }),

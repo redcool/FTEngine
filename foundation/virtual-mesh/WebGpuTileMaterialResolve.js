@@ -10,6 +10,7 @@ import { WGSL_VM_SAMPLE_SCREEN_SPACE_SHADOW_HELPER } from './WebGpuScreenSpaceSh
 import { getVmTileCsmFallbackWgsl, WGSL_VM_TILE_PBR1_HELPERS } from './VirtualMeshTileResolveHelpersWgsl.js';
 import { buildFtUnifiedLightWgsl } from '../pbr-core/FtUnifiedLightMath.js';
 import { WGSL_ADDITIONAL_LIGHT_SHADOW_HELPER } from './WebGpuAdditionalLightShadowPass.js';
+import { WGSL_FT_CLUSTERED_LIGHT_LOOKUP } from './FtClusteredLightWgsl.js';
 import { compileWebGpuModuleWithDiagnostics } from '../ft-shader-compiler/FtLiveShaderRegistry.js';
 
 export const VIRTUAL_MESH_MATERIAL_ID_COLORS = Object.freeze([
@@ -80,6 +81,7 @@ ${WGSL_VM_SAMPLE_SCREEN_SPACE_SHADOW_HELPER}
 ${WGSL_VM_TILE_PBR1_HELPERS}
 ${buildFtUnifiedLightWgsl()}
 ${WGSL_ADDITIONAL_LIGHT_SHADOW_HELPER}
+${WGSL_FT_CLUSTERED_LIGHT_LOOKUP}
 ${getVmTileCsmFallbackWgsl()}
 ${WGSL_VM_DEBUG_PALETTES}
 
@@ -340,17 +342,14 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
     }
   }
 
-  // 8×8 Tile 60 盏动态点光/聚光灯（统一复用 ftEvalPbr1DirectLight，全面支持 Aniso / CharlieD / 4S / 多散射！）
-  let tileBaseX = i32((gid.x >> 3u) * 4u); let tileY = i32(gid.y >> 3u);
-  let tl0 = textureLoad(tileLightTex, vec2<i32>(tileBaseX, tileY), 0);
-  let tileLCnt = min(tl0.x, 60u);
-  if (tileLCnt > 0u) {
-    let tl1 = textureLoad(tileLightTex, vec2<i32>(tileBaseX + 1, tileY), 0);
-    let tl2 = textureLoad(tileLightTex, vec2<i32>(tileBaseX + 2, tileY), 0);
-    let tl3 = textureLoad(tileLightTex, vec2<i32>(tileBaseX + 3, tileY), 0);
-    var pk = array<u32, 15>(tl0.y, tl0.z, tl0.w, tl1.x, tl1.y, tl1.z, tl1.w, tl2.x, tl2.y, tl2.z, tl2.w, tl3.x, tl3.y, tl3.z, tl3.w);
-    for (var li : u32 = 0u; li < tileLCnt; li = li + 1u) {
-      let lRow = i32((pk[li >> 2u] >> ((li & 3u) * 8u)) & 255u);
+  // 32×18×24 对数深度 3D Clustered 60 盏动态点光/聚光灯（统一复用 ftEvalPbr1DirectLight 与共享查表，零深度断层假阳性！）
+  let cluZNear = select(FT_CLUSTER_DEFAULT_Z_NEAR, uRes.shCoeffs[8].w, uRes.shCoeffs[8].w > 1e-4);
+  let cluInvLog = select(FT_CLUSTER_DEFAULT_INV_LOG_RATIO, uRes.envReflSky.w, uRes.envReflSky.w > 1e-5);
+  let cluBase = ftComputeClusterTexelBase(screenUv, max(cluZNear, dot(wp - uRes.camPosAndFog.xyz, camFwdW)), vec3<u32>(32u, 18u, 24u), cluZNear, cluInvLog);
+  let cluPkt = ftLoadClusterLightPacket(tileLightTex, cluBase);
+  if (cluPkt.count > 0u) {
+    for (var li : u32 = 0u; li < cluPkt.count; li = li + 1u) {
+      let lRow = ftUnpackClusterLightId(cluPkt, li);
       let lPosR = textureLoad(lightsTex, vec2<i32>(0, lRow), 0); let lColI = textureLoad(lightsTex, vec2<i32>(1, lRow), 0);
       let lDirC = textureLoad(lightsTex, vec2<i32>(2, lRow), 0); let lExt = textureLoad(lightsTex, vec2<i32>(3, lRow), 0);
       let toL = lPosR.xyz - wp; let distSq = dot(toL, toL);

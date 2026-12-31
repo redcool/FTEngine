@@ -26,6 +26,7 @@ export function kelvinToRgb01(kelvin = 5800) {
 function appendCheckRow(el, sec, labelText, checked, datasetKey, onChange) {
   const row = el('div', '');
   row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;font-size:11px;color:var(--ft-text-1,#DED9CE);';
+  if (row.dataset) { row.dataset.ftCtrlRow = 'check'; row.dataset.ftSearchText = String(labelText || datasetKey).toLowerCase(); row.dataset.ftModified = '1'; }
   const chk = Object.assign(el('input'), { type: 'checkbox', checked: Boolean(checked) });
   if (datasetKey) chk.dataset.ftInspField = datasetKey;
   chk.addEventListener('change', () => onChange?.(Boolean(chk.checked)));
@@ -36,6 +37,7 @@ function appendCheckRow(el, sec, labelText, checked, datasetKey, onChange) {
 
 function appendColorRow(el, sec, labelText, rgb3, datasetKey, onChange, defaultRgb3 = [1, 1, 1]) {
   const row = el('div', 'ft-insp-row');
+  if (row.dataset) { row.dataset.ftCtrlRow = 'color'; row.dataset.ftSearchText = String(labelText || datasetKey).toLowerCase(); }
   const hex = rgb01ToHex(rgb3 || [1, 1, 1]);
   const defHex = rgb01ToHex(defaultRgb3 || [1, 1, 1]);
   const inp = Object.assign(el('input'), { type: 'color', value: hex });
@@ -46,6 +48,7 @@ function appendColorRow(el, sec, labelText, rgb3, datasetKey, onChange, defaultR
   if (datasetKey) resetBtn.dataset.ftInspReset = datasetKey;
   const syncReset = () => {
     const mod = String(inp.value).toLowerCase() !== defHex.toLowerCase();
+    if (row.dataset) row.dataset.ftModified = mod ? '1' : '0';
     if (resetBtn?.classList?.toggle) resetBtn.classList.toggle('is-modified', mod);
     else if (resetBtn?.classList) { if (mod) resetBtn.classList.add?.('is-modified'); else resetBtn.classList.remove?.('is-modified'); }
   };

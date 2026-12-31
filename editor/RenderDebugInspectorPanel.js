@@ -358,7 +358,7 @@ export function createRenderDebugInspectorPanel({
     pbrSec.appendChild(abRow);
 
     // 4) 选中物体材质摘要（默认折叠）
-    const selSec = createSection('selected', '选中物体摘要', '#a78bfa');
+    const selSec = createSection('selected', '选中物体摘要', '#72A6B9');
     objStatsEl = doc.createElement('div');
     Object.assign(objStatsEl.style, { fontSize: '10.2px', color: '#94a3b8' });
     objStatsEl.textContent = '未选中对象';

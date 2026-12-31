@@ -4,6 +4,7 @@
 import { buildFtPbrCoreWgsl } from '../pbr-core/FtPbrCoreMath.js';
 import { buildFtUnifiedLightWgsl } from '../pbr-core/FtUnifiedLightMath.js';
 import { WGSL_ADDITIONAL_LIGHT_SHADOW_HELPER } from './WebGpuAdditionalLightShadowPass.js';
+import { WGSL_FT_CLUSTERED_LIGHT_LOOKUP } from './FtClusteredLightWgsl.js';
 
 const PBR_CORE_WGSL = buildFtPbrCoreWgsl();
 const UNIFIED_LIGHT_WGSL = buildFtUnifiedLightWgsl();
@@ -47,6 +48,7 @@ struct HybridVsOut {
 ${PBR_CORE_WGSL}
 ${UNIFIED_LIGHT_WGSL}
 ${WGSL_ADDITIONAL_LIGHT_SHADOW_HELPER}
+${WGSL_FT_CLUSTERED_LIGHT_LOOKUP}
 
 fn resolveMaterialStyle(matId : u32, tint : vec3<f32>) -> vec3<f32> {
   if (matId == 11u) { return tint * vec3<f32>(0.98, 0.42, 0.12); }
@@ -139,20 +141,15 @@ fn fsShade(in : HybridVsOut) -> @location(0) vec4<f32> {
   let shDir = select(n, normalize(mix(n, rawBn * inverseSqrt(max(bnLenSq, 1e-4)), f32(uHyb.tierAndStride.w == 0u))), bnLenSq >= 0.05);
   let direct = ftPbrEvalDirect(n, v, l, linAlb, rough, metal, 0u, 0.0) * (uHyb.sunColorAndTime.rgb * uHyb.sunDirAndInt.w);
 
-  // 8×8 Tile 60 盏动态点光/聚光灯统一 BoxLight Lisyarus + 双锥聚光 + 4-Tap PCF 实时局部阴影（四轨 100% 同源受光！）
+  // 32×18×24 3D Clustered 60 盏动态点光/聚光灯统一 BoxLight Lisyarus + 双锥聚光 + 4-Tap PCF 实时局部阴影（四轨 Forward+ 与 Deferred 共享光表！）
   var dynDirect = vec3<f32>(0.0);
-  let td = textureDimensions(tileLightTex);
-  let tileBaseX = clamp((px.x >> 3) * 4, 0, max(i32(td.x) - 4, 0));
-  let tileY = clamp(px.y >> 3, 0, max(i32(td.y) - 1, 0));
-  let tl0 = textureLoad(tileLightTex, vec2<i32>(tileBaseX, tileY), 0);
-  let dynCnt = min(tl0.x, 60u);
-  if (dynCnt > 0u) {
-    let tl1 = textureLoad(tileLightTex, vec2<i32>(tileBaseX + 1, tileY), 0);
-    let tl2 = textureLoad(tileLightTex, vec2<i32>(tileBaseX + 2, tileY), 0);
-    let tl3 = textureLoad(tileLightTex, vec2<i32>(tileBaseX + 3, tileY), 0);
-    var pk = array<u32, 15>(tl0.y, tl0.z, tl0.w, tl1.x, tl1.y, tl1.z, tl1.w, tl2.x, tl2.y, tl2.z, tl2.w, tl3.x, tl3.y, tl3.z, tl3.w);
-    for (var li : u32 = 0u; li < dynCnt; li = li + 1u) {
-      let lId = i32((pk[li >> 2u] >> ((li & 3u) * 8u)) & 255u);
+  let cluUv = in.clipPos.xy / max(uHyb.screenAndFlags.xy, vec2<f32>(1.0));
+  let isOrthoHyb = abs(uHyb.viewProj[0].w) + abs(uHyb.viewProj[1].w) + abs(uHyb.viewProj[2].w) < 1e-5;
+  let cluViewZ = max(FT_CLUSTER_DEFAULT_Z_NEAR, select(1.0 / max(in.clipPos.w, 1e-5), length(in.worldPos - uHyb.camPosAndFog.xyz), isOrthoHyb));
+  let cluPkt = ftLoadClusterLightPacket(tileLightTex, ftComputeClusterTexelBase(cluUv, cluViewZ, vec3<u32>(32u, 18u, 24u), FT_CLUSTER_DEFAULT_Z_NEAR, FT_CLUSTER_DEFAULT_INV_LOG_RATIO));
+  if (cluPkt.count > 0u) {
+    for (var li : u32 = 0u; li < cluPkt.count; li = li + 1u) {
+      let lId = ftUnpackClusterLightId(cluPkt, li);
       let l0 = textureLoad(lightsTex, vec2<i32>(0, lId), 0); let l1 = textureLoad(lightsTex, vec2<i32>(1, lId), 0);
       let l2 = textureLoad(lightsTex, vec2<i32>(2, lId), 0); let l3 = textureLoad(lightsTex, vec2<i32>(3, lId), 0);
       let toL = l0.xyz - in.worldPos; let distSq = dot(toL, toL);
