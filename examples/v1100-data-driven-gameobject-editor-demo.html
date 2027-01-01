@@ -271,7 +271,7 @@
     });
     await palette.loadAssetVaultManifest({ noCommercial: forceNoCommercial });
 
-    const windowManager = createEditorPanelWindowManager({ persistLayout: false });
+    const windowManager = createEditorPanelWindowManager({ persistLayout: false, baseZIndex: 410 });
     soaMemoryInspector = createFtEcsSoaMemoryInspectorPanel({
       world, bus, registry, windowManager, defaultOpen: false,
       onSelectGameObject: (go) => { if (go) hierarchy.selectObject(go.id); },

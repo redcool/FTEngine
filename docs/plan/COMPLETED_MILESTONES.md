@@ -1,6 +1,6 @@
-# `FTEngine` 已完成重大里程碑归档（`v0.1.0.0 → v0.33.0.0` · 冲刺 `v0.34.0.0`）
+# `FTEngine` 已完成重大里程碑归档（`v0.1.0.0 → v0.34.0.0` · 冲刺 `v0.35.0.0`）
 
-> **归档范围**：截至 **`FTEngine v0.33.0.0`**（`2df24c3`，2027-01-01 · 累计 42+ 连续零返工版本）已正式验收封版的全部核心能力，并附 **`v0.21 ~ v0.34.0.0` 商业级能力全景矩阵**（含 `#185` `v0.34.0.0` 深度审计优化波条目）。  
+> **归档范围**：截至 **`FTEngine v0.34.0.0`**（`b69ee69`，2027-01-01 · 累计 43+ 连续零返工版本）已正式验收封版的全部核心能力，并附 **`v0.21 ~ v0.35.0.0` 商业级能力全景矩阵**（含 `#186` `v0.35.0.0` 深度审计收官波条目）。  
 > **说明**：本文件按 **6 大引擎支柱** 提炼已落地的核心成果与实机验证基线，并浓缩留存原一次性临时验收/诊断表（`v0.8.1`、`v0.9.6`、`v1.0.0`、`决策#137` 等）的关键指标，避免文档库堆砌流水账。  
 > **关联文档**：[计划中枢导航](./README.md) ｜ [14 域全景路线图](./ROADMAP.md) ｜ [当前与下阶段计划](./NEXT_PLANS.md)
 
@@ -26,7 +26,7 @@
   - `v0.29.0.0`（决策 #180 · `bfd420f`）：新增 100K+ 株 GPU 实例化植被风场与动态角色拨草系统（`FtInstancedFoliageAndWindSystem` + `FtFoliageWindShaders`，WGSL/GLSL 同源风场 `gustWave` + 8 球体压弯交互，4 轮 `+0/+0`）；
   - `v0.30.0.0`（决策 #181 · `8a41e04`）：落地渲染与环境 FX 五域合流桥（`FtEnvironmentAndFxRenderBridge`），持续压低 `rendering/` 裸 `THREE.*`（`audit:three files=25`），`v1170` 达成 14 域 GAS/存档/对话/三语大合流；
   - `v0.31.0.0`（决策 #182 · `ef50d33`）：全仓清零外部粒子商标词正名 **`FT-GPU-Particle` (`ft-gpu-particle`)**，并将 `FTWater 2.1` 升级为 **`FTWater 2.2`**（`FtWaterInteractionAndPhysics` 交互开关 + 多浮筒浮力/阻尼/波浪推力水体物理开关，接入 `v1120`）；
-  - `v0.33.0.0`（决策 #184 · `2df24c3`）：完成 `rendering/` 与 `foundation/` 裸 `THREE.*` 全面清零（`audit:three 25→14`），升级 7 域渲染合流桥纳管 `FTWater 2.2` 与双端粒子物理步进器。
+  - `v0.33.0.0 ~ v0.35.0.0`（决策 #184~#186）：完成 `rendering/` 与 `foundation/` 裸 `THREE.*` 全面清零（`audit:three 25→14→12`）与 7 域渲染桥；完成 `ThreeTerrainAndWaterAdapter` / `ToneMapping` / `LocalInteractiveField2D` 胖文件瘦身、万级粒子双端 Compute 压测、**`GFX-06` Gamma 2.2 精确解码**与像素级 SSIM 对比工具（`FtParityImageDiff`）。
 
 ---
 
@@ -60,9 +60,9 @@
   - `FtTime` 多源暂停栈、`UnifiedSceneSpatialIndex`（Flat BVH + 4/16/64m 空间哈希 + Portal）、16B 对齐 Ping-Pong `WorkerJobSystem` 与 `±100m` 大世界原点漂移零误差体系 → 详见 [大世界管理总纲](../core/大世界场景管理与渲染寻路架构总纲.md)。
 - **开放大世界 `World Partition` 流式装卸与零 GC 对象池（`v0.23.0.0` · 决策 #174 · `a4af08d`）**：
   - 落地 64 区块空间分区自动流式装卸器（直连 `async-loader` + `IndexedDB` 持久缓存 + `±100m` 原点漂移协同）与 `FtZeroGcObjectPool` 通用高频对象池，消除大世界切区卡顿与瞬时 GC 抖动。
-- **L1 跨 Web 3D 框架统一抽象层与 6 域首批解耦（`v0.24.0.0` · 决策 #175 · `9fb377f`）**：
+- **L1 跨 Web 3D 框架统一抽象层与全核心+编辑器零裸 Three（`v0.24.0.0 ~ v0.34.0.0` · 决策 #175/#184/#185）**：
   - 建立 `FTEngine/backend-adapter/`（`IFtWeb3dBackendDriver` 21 方法 + 12 数学构造器、`FtThreeCompatShim` 吸收 `r155~r185+` 差异、`FtThreeBackendDriver` 与零依赖纯 JS `FtMockWeb3dDriver`），上线 `npm run audit:three` 只减不增防反弹守门；
-  - 完成 `core / physics / animation / world / ui / editor` 6 大域首批去裸 `THREE.*` 解耦（零破坏兼容旧 `deps.THREE`，`--release` 保留 `backend-adapter/` & `ui/` 且 `0 B` 剥离 `editor/` 与 `docs/`）并沉淀 [跨 Web 3D 框架抽象层设计手册](../architecture/FtWeb3dBackendAdapter_跨Web3D框架抽象层设计手册.md)。
+  - 截至 `v0.34.0.0` (`b69ee69`)，全引擎核心域（`foundation/rendering/core/physics/animation/world/ui`）与全 `editor/` 已达成 `0` 裸 `THREE.*`（`audit:three` 锁定 `12 files`，仅剩示例适配脚本）→ 详见 [跨 Web 3D 框架抽象层设计手册](../architecture/FtWeb3dBackendAdapter_跨Web3D框架抽象层设计手册.md)。
 
 ---
 
@@ -72,13 +72,14 @@
   - `FtRenderCameraStack` + `FtPipRenderTargetPool` + 32-bit Layer 剔除 + 分屏自适应 FOV（`v1160`）；
   - `SoulsCameraRig` 球体扫掠 0 穿面 + 屏门 Dither + 艾尔登法环软走廊锁怪（`±15°` 零甩头）+ 零自动旋转铁律 → 详见 [Camera 子域设计案](../world/Camera子域与SoulsCameraRig收敛设计案.md)、[锁怪相机研究案](../camera/艾尔登法环锁怪相机深度研究与改造设计案.md)；
   - `v0.26.0.0`（决策 #177 · `39807cf`）：新增 Unity Timeline / UE Sequencer 级 5 轨过场与技能编排引擎（`world/sequencer/` · `FtSequencerSchema` + `FtSequencerTrackEvaluators` + `FtSequencerPlayer`），支持任意正反拖 Scrubbing 严格幂等求值、跨多圈事件 0 漏发与 `ft.sequencer.debug-snapshot/v1` 只读快照。
-- **物理底盘、KCC 角色控制器、异步步进与载具悬架（`v0.5.x / v0.15.0.0 / v0.20.1.0`）**：
+- **物理底盘、KCC、粒子双端步进、制导导弹与进阶物理（`v0.5.x ~ v0.35.0.0`）**：
   - CPU 权威碰撞（32B BLAS BVH / SphereCast / CCD / 13 骨 Ragdoll）、WebGPU XPBD 粒子布料、可选 `Plugins/rapier3d`（默认 0 KB）、`FtVehicleSuspensionSystem` 4 轮射线悬架物理（`v0.15.0.0`）；
-  - `v0.20.1.0`（决策 #171）：新增商业级 `FtKinematicCharacterController`（斜坡限角攀爬、台阶迈步、移动平台随行、蹲伏胶囊防顶头）与 `FtPhysicsJobStepper`（`WorkerJobSystem` 异步物理批步进）→ 详见 [PhaseH 物理与交互案](../physics/大世界物理与交互体系PhaseH_统一粒子XPBD物理底盘与弹簧臂Dither及Gizmo技术设计案.md)；
-  - `v0.25.0.0`（决策 #176 · `c6d4249`）：新增 32×32 对称零 GC 碰撞过滤矩阵 (`FtCollisionLayerMatrix`)、8 类物理材质库 (`FtPhysicsMaterialLibrary`)、撞击/脚步声学联动桥 (`FtImpactSurfaceAudioBridge`，直连 AI 听觉警戒) 与 `PhysicalAnimationBlender` 局部布娃娃平滑融合；
-  - `v0.31.0.0 ~ v0.32.0.0`（决策 #182/#183 · `ef50d33` / `2c04bfd`）：落地独立可插拔双端粒子物理步进器（`FtParticlePhysicsStepper` + `FtParticlePhysicsComputeWgsl`：`WebGPU Compute` 默认 ↔ `CPU WorkerJobSystem` 热切，偏差 `<1e-4`、`<= 8` StorageBuffers），并模块化拆解 `XpbdParticleSolver`（`1002L → 303L`）补齐 Shape-Matching 粒子刚体、体积保持柔体、布料弯曲防穿模与水体浮力/阻力耦合全核。
+  - `v0.20.1.0`（决策 #171）：新增商业级 `FtKinematicCharacterController` 与 `FtPhysicsJobStepper` → 详见 [PhaseH 物理与交互案](../physics/大世界物理与交互体系PhaseH_统一粒子XPBD物理底盘与弹簧臂Dither及Gizmo技术设计案.md)；
+  - `v0.25.0.0`（决策 #176 · `c6d4249`）：新增 32×32 对称零 GC 碰撞过滤矩阵 (`FtCollisionLayerMatrix`)、8 类物理材质库 (`FtPhysicsMaterialLibrary`)、撞击/脚步声学联动桥 (`FtImpactSurfaceAudioBridge`) 与 `PhysicalAnimationBlender`；
+  - `v0.31.0.0 ~ v0.32.0.0`（决策 #182/#183）：落地独立可插拔双端粒子物理步进器（`FtParticlePhysicsStepper` + `FtParticlePhysicsComputeWgsl`：`WebGPU Compute` 默认 ↔ `CPU WorkerJobSystem` 热切，偏差 `<1e-4`、`<= 8` StorageBuffers），拆解 `XpbdParticleSolver`（`1002L → 303L`）补齐粒子刚体/柔体/布料/水体耦合；
+  - `v0.34.0.0 ~ v0.35.0.0`（决策 #185/#186）：瘦身 `PhysicsWorld`/`InputManager`/`InputSourceAdapter`/`SpatialAudioEngine` 并达成 7 大非图形域 `EMPTY_CATCH === 0`；落地引擎级 **`FtBallisticsAndMissilePhysics`**（3D 比例导引制导导弹 + 200m/s CCD 防穿隧 + 关节-粒子桥）、**`FtRopeAndCableSystem`**（XPBD 绳索/拖车索/绞盘）与 **`FtDestructibleFracturePhysics`**（结构预破碎 → 粒子刚体簇 → 休眠烘焙）。
 - **跨端多手柄、动作输入缓冲与 AI Agent 试玩输入（`v0.20.1.0 / v0.32.0.0`）**：
-  - `v0.20.1.0`（决策 #171）：落地 `FtGamepadAndHapticsAdapter`（4 手柄 / SteamDeck 自动识别、摇杆死区响应曲线与双马达震动反馈）与 `FtInputBufferAndRebindStore`（防吞键动作输入缓冲队列 + 运行时改键持久化）→ 详见 [统一输入映射设计案](../input/统一输入映射上下文与触发器系统设计案.md)；
+  - `v0.20.1.0`（决策 #171）：落地 `FtGamepadAndHapticsAdapter`（4 手柄 / SteamDeck 自动识别与双马达震动反馈）与 `FtInputBufferAndRebindStore`（动作输入缓冲与运行时改键持久化）→ 详见 [统一输入映射设计案](../input/统一输入映射上下文与触发器系统设计案.md)；
   - `v0.32.0.0`（决策 #183 · `2c04bfd`）：新增 `FtAgentPlaytestInputProvider`（语义操控/声明式脚本队列/确定性录制回放/人类按键即刻接管）、`250ms` 键鼠手柄防抖、无障碍灵敏度档与 `mcp/` 试玩工具桥。
 - **角色动画手感、商业混合树与空间音频 3A（`v0.5.x / v0.15.0.0 / v0.21.0.0`）**：
   - FTAT v2 71 骨 GPU 蒙皮、魂系 4 层混合、UE5 运动手感核（距离匹配/Lean/Turn-In-Place/Foot IK）→ 详见 [UE5 手感设计案](../animation/UE5标杆第三人称相机与角色运动动画手感磨合技术设计案.md)；
@@ -86,11 +87,11 @@
   - 3A 音频套件：`FtAudioOcclusionSolver` + `FtReverbZoneManager` + `FtAudioMixerSnapshots` + `FtSoundCueLibrary` + `FtAudioSourceSoaPool`（`v0.15.0.0`）。
 - **千人 AI 群集、听觉感知与 UE 风格房间服权威联机（`v0.22.0.0 / v0.33.0.0`）**：
   - `v0.22.0.0`（决策 #173 · `078af57`）：`1,000+` 智能体 ORCA 局部避障与 2.5D 流场接入 `WorkerJobSystem` 多线程批调度（主线程 `< 1.5ms`），打通声学遮挡 AI 听觉感知；落地 WebSocket / WebRTC / Loopback 双模传输与 CSP 预测回滚；
-  - `v0.33.0.0`（决策 #184 · `2df24c3`）：落地 UE 风格房间服务器与权威状态同步全套核心——`FtNetReplicationGraph`（4 档 `NetRole` + 字段级脏位 Delta 省流 `>=60%` + `NetCullDistance` 空间剔除与带宽预算）、`FtNetRpcRouter`（`Server/Client/NetMulticast` 鉴权限流）与 `FtAuthoritativeRoomServer`（零依赖 Node RFC 6455 WebSocket / Loopback 双模权威房、中途加入全量快照与断线宽限令牌 1 帧恢复）。
-- **游戏内运行时轻量 UI 套件与商业玩法/多槽存档体系（`v0.23.0.0 / v0.28.0.0`）**：
-  - `v0.23.0.0`（决策 #174 · `a4af08d`）：落地 `FtGamepadSpatialFocusNavigator`（手柄 2D 空间方向最近邻焦点导航）、`FtWorldSpaceHudCanvasBatcher`（单 Canvas 批绘 `500` 血条 + `256` 暴击飘字零 DOM 抖动）与 `FtRuntimeGameHudWidgets`（安全区小地图、网格背包与任务追踪数据组件，0 依赖 `editor/`、0 `.innerHTML`）；
-  - `v0.28.0.0`（决策 #179 · `d266b83`）：建立 `gameplay/` 顶级玩法域并落地 UE5 风格 `FtGameplayAbilityAndTagSystem`（引用计数层级 GameplayTag、基值+加区+乘区属性重算、技能消耗/冷却/打断与 4 叠层 Buff/DoT/HoT）及商业多槽存档迁移引擎 `FtSaveGameSlotManager`（FNV-1a+CRC32 双校验、写前 `.bak` 影子槽坏档自动回滚与 `v1→v2→v3` 声明式迁移）；
-  - `v0.29.0.0`（决策 #180 · `bfd420f`）：落地条件分支对话与 DAG 任务流引擎（`FtQuestAndDialogueGraph`：前置任务/标签条件、防环 3 色 DFS、`captureState/restoreState` 存档往返）与零依赖多语言本地化表（`FtLocalizationTable`：`zh-CN/en-US/ja-JP` 一键热切、多级回退链与缺失键审计）。
+  - `v0.33.0.0`（决策 #184 · `2df24c3`）：落地 UE 风格房间服务器与权威状态同步全套核心——`FtNetReplicationGraph`（4 档 `NetRole` + 字段级脏位 Delta 省流 `>=60%` + `NetCullDistance` 空间剔除与带宽预算）、`FtNetRpcRouter`（`Server/Client/NetMulticast` 鉴权限流）与 `FtAuthoritativeRoomServer`。
+- **游戏内运行时轻量 UI 套件与商业玩法/多槽存档体系（`v0.23.0.0 / v0.28.0.0 / v0.29.0.0`）**：
+  - `v0.23.0.0`（决策 #174 · `a4af08d`）：落地 `FtGamepadSpatialFocusNavigator`、`FtWorldSpaceHudCanvasBatcher`（单 Canvas 批绘 `500` 血条 + `256` 暴击飘字）与 `FtRuntimeGameHudWidgets`；
+  - `v0.28.0.0`（决策 #179 · `d266b83`）：建立 `gameplay/` 顶级玩法域并落地 UE5 风格 `FtGameplayAbilityAndTagSystem` 及商业多槽存档迁移引擎 `FtSaveGameSlotManager`；
+  - `v0.29.0.0`（决策 #180 · `bfd420f`）：落地条件分支对话与 DAG 任务流引擎（`FtQuestAndDialogueGraph`）与零依赖多语言本地化表（`FtLocalizationTable`）。
 
 ---
 
@@ -99,16 +100,12 @@
 - **`FTEditor 3.0` Phase 1 ~ 3（`v0.13.0.0 ~ v0.17.0.0` · 决策 #153/#157/#162）**：
   - 确立「玄墨天青 · 宋韵敦煌」默认护眼暗色体系（3 套主题一键切换 + `localStorage` 持久化 + 跨 iframe 同步）、8 层 Z-Index 大一统、16px 线性 SVG 符号表（0 Emoji）、全库 `editor/` **`TOTAL_EDITOR_INNERHTML === 0`**；
   - 落地 5 阶段 `FtLoadingFlowOverlay`、`FtEditorDockShell`、`FtContentDrawer (Ctrl+Space)`、`FtCommandPalette (Ctrl+K)`、`FtWorkspaceLayoutPresets`、`FtShortcutHelpModal (Ctrl+/)` 与 LookDev 材质色球预览 → 详见 [FTEditor UX 总案](../design/DESIGN-TA-FTEDITOR-UX-001.md)。
-- **UE5 面板大一统、级联菜单与 Unity/UE 层次树/检视器/Gizmos（`v0.18.0.0 ~ v0.20.0.0` · 决策 #163/#165/#167/#169/#170）**：
+- **UE5 面板大一统、级联菜单与 Unity/UE 层次树/检视器/Gizmos（`v0.18.0.0 ~ v0.35.0.0` · 决策 #163~#186）**：
   - 固定 6 大 FT 主菜单（`z: 21000~21200`）+ `场景 → 新建物体 ▸` 6 原语原生级联子菜单 + Unity 风格 `FtQuickStatisticsPanel` 浮窗；
   - 唯一面板外壳 `FtPanelFrame`（32px 窗头左 14px SVG 右唯一固定 `[▾][↺][×]`）+ `FtUiControls`（UE 无截断自由输入 + 金亮 `↺`），全站清零旧深蓝孤岛色（`LEGACY_BLUE_HITS === 0`）；
-  - `v0.20.0.0`：落地 Unity/UE 多级父子纯灰度层次大纲（0 行尾状态文字）、纯净 `GameObject + Components` 检视器（0 快捷选择下拉 + `+ Add Component`）、视角球右上角一键收缩（`28×28` 胶囊持久化）与 `Gizmos` 设置面板（`Shift+G` + 8 类别显隐覆色 + 渲染器实时消费）→ 详见 [面板一致性总案](../design/DESIGN-TA-PANEL-UNIFICATION-001.md)、[大纲/检视器/Gizmos 案](../design/DESIGN-TA-HIERARCHY-INSPECTOR-GIZMOS-001.md)；
-  - `v0.22.0.0`（决策 #173 · `078af57`）：新增统一 `FtPanelFrame` 风格 `FtAiAndAnimDebugPanel`（消费 `ft.ai.debug-snapshot/v1` + BlendTree/Notify 监视）与 `FtNetworkInspectorPanel`（消费 `ft.net.debug-snapshot/v1` RTT/丢包/回滚与延迟仿真），并接入 `FT → 工具` 菜单；
-  - `v0.25.0.0`（决策 #176 · `c6d4249`）：落地 Unity/UE 级 3 层嵌套 Prefab 隔离舞台编辑器（`FtPrefabOverrideDiffModel` 精准属性/增删组件 Diff 与原子可逆 Apply/Revert + `FtPrefabStageEditorPanel` 面包屑导航与宋韵天青 `2px` 垂直覆写导引条）并挂入 `FT → 场景` 菜单（守住 37 项固定契约）；
-  - `v0.26.0.0`（决策 #177 · `39807cf`）：落地真 Play-In-Editor (PIE) 事务沙箱无损回滚控制器（`FtPlayInEditorSandbox`：`EDITING → PLAYING ↔ PAUSED → EDITING` + 100% 逐字段无损还原与临时事务截断）与宋韵敦煌底部多轨 `Timeline` 编辑器面板（`FtTimelineSequencerPanel`：传输栏 + 5 轨头 + 可拖拽朱砂播放头 Scrubbing + 直连 `FtSequencerPlayer`，4 轮 `+0/+0`）；
-  - `v0.28.0.0`（决策 #179 · `d266b83`）：新增 6 类资产宋韵 Canvas 2D 确定性缩略图烘焙 LRU 缓存（`FtAssetThumbnailBakeCache`）与 Content Drawer 缩略图/`type:/tag:` 结构化标签筛选，并落地统一 `FtPanelFrame` GAS/多槽存档迁移调试面板（`FtGasAndSaveInspectorPanel`）；
-  - `v0.29.0.0`（决策 #180 · `bfd420f`）：落地统一 `FtPanelFrame` DAG 任务对话与三语本地化调试面板（`FtQuestAndLocalizationPanel`：任务节点/子目标推进、分支对话演练与 `zh-CN/en-US/ja-JP` 缺失键筛选）；
-  - `v0.30.0.0 ~ v0.34.0.0`（决策 #181~#185）：`FtEditorV030WorkbenchKit` 全域挂接 `v1100`；新增水体物理/粒子 4 态/四端输入 Agent 试玩面板并升级 `FtNetworkInspectorPanel`（`ft.net.room-server-snapshot/v1`）；`v0.34.0.0` (#185) 迁清 `editor/` 最后 2 份裸 `THREE.*`（全引擎核心 + 全 `editor/` 达 `0` 裸 `THREE.*`，`audit:three 14→12`）并经 `FtEditorV034SystemsDockKit` 将 4 大新面板整齐收编进 `v1100`。
+  - `v0.20.0.0`：落地 Unity/UE 多级父子纯灰度层次大纲（0 行尾状态文字）、纯净 `GameObject + Components` 检视器、视角球右上角一键收缩与 `Gizmos` 设置面板 → 详见 [面板一致性总案](../design/DESIGN-TA-PANEL-UNIFICATION-001.md)、[大纲/检视器/Gizmos 案](../design/DESIGN-TA-HIERARCHY-INSPECTOR-GIZMOS-001.md)；
+  - `v0.22.0.0 ~ v0.29.0.0`：先后落地 `FtAiAndAnimDebugPanel`、`FtNetworkInspectorPanel`、3 层嵌套 Prefab 隔离舞台（`FtPrefabStageEditorPanel`）、真 PIE 事务沙箱（`FtPlayInEditorSandbox`）+ `FtTimelineSequencerPanel`、Content Drawer 6 类缩略图 + `FtGasAndSaveInspectorPanel` 与 `FtQuestAndLocalizationPanel`；
+  - `v0.30.0.0 ~ v0.35.0.0`（决策 #181~#186）：`FtEditorV030WorkbenchKit` 全域挂接 `v1100`；新增水体物理/粒子 4 态/四端输入 Agent 试玩面板并升级 `FtNetworkInspectorPanel`；`v0.34.0.0` (`b69ee69`) 迁清 `editor/` 最后 2 份裸 `THREE.*`（全核心 + 全 `editor/` 达 `0` 裸 `THREE.*`，`audit:three 14→12`）并经 `FtEditorV034SystemsDockKit` 收编 4 面板入 `v1100`；`v0.35.0.0` (#186) 落地 `FtFloatingWindowStaggerLayout` 实现 `1440×810` 四浮窗安全区四列 `0 px²` 防遮挡错位与点击置顶聚焦。
 - **全景展示台 38→15 精炼与极简满屏化（`v0.13.1.0 ~ v0.18.2.0` · 决策 #154/#156/#165）**：
   - `dev-server` `/__ft_health` 健康自检 + 根目录 `.bat` 8→4 收编；5 大引擎域 15 王牌旗舰台 + 垂直切片剥离 + 22 历史归档零失联；去顶部 40px 黑带 100% 满屏呈现 → 详见 [展示台精炼规划案](../design/DESIGN-TA-SHOWCASE-CURATION-001.md)。
 
@@ -120,14 +117,14 @@
 - **引擎计划中枢、离线帮助文档站点与全仓文档守门（`v0.20.1.0 ~ v0.21.0.0` · 决策 #171/#172）**：
   - 建立 `docs/plan/{README,ROADMAP,NEXT_PLANS,COMPLETED_MILESTONES}.md` 人机共享计划中枢与 `docs/docs-manifest.json`（全量文档 1:1 登记、0 孤儿、0 死链、0 盘符），全库历史 13 处断链清零，`--release 0 B` 物理剥离 `docs/`；
   - `v0.21.0.0`（`f9bf6f1`）：落地零外部依赖离线帮助文档站点生成器 `tools/build-help-docs.mjs`（宋韵敦煌三主题、`Ctrl+K` 全文搜索、右侧 TOC、相对链接重写与 `--check` 死链守门）。
-- **Chrome Trace 火焰图、5 平台发包预算体检与 8 大自动化门禁（`v0.10.x ~ v0.23.0.0`）**：
+- **Chrome Trace 火焰图、5 平台发包预算体检与 10 大自动化门禁（`v0.10.x ~ v0.35.0.0`）**：
   - 毫秒级 `FtLiveShaderRegistry` + `FtFrameDebuggerPanel` + 15 工具 stdio MCP Server；
-  - `v0.23.0.0`（`a4af08d`）：新增 Chrome Trace / Perfetto JSON 火焰图导出器（融合 CPU 与 WebGPU Timestamp Query）与 Web / Desktop / Android / iOS / 小游戏 5 平台发包体量与显存预算自动化体检器；
-  - 固化分层 `npm run test:unit` / `test:e2e` / `test:foundation`、`audit:shaders`（GLSL + WGSL 真编译）、`audit:demos`（90/90 页 HTTP 200）、`audit:textures`、跨仓 `SourceCopyGuard` 与永久 **QA 双支 MP4 录屏终验铁律**。
+  - `v0.23.0.0`（`a4af08d`）：新增 Chrome Trace / Perfetto JSON 火焰图导出器（融合 CPU 与 WebGPU Timestamp Query）与 5 平台发包体量与显存预算体检器；
+  - 固化分层 `npm run test:unit` / `test:e2e` / `test:foundation`、`audit:shaders`（GLSL + WGSL 真编译）、`audit:demos`（全量页 HTTP 200）、`audit:textures`、`audit:three`、`docs:check`、跨仓 `SourceCopyGuard` 与永久 **QA 双支 MP4 录屏终验铁律**。
 
 ---
 
-## 七、2027 元旦里程碑总览：`v0.21 ~ v0.34.0.0` 商业级能力矩阵
+## 七、2027 元旦里程碑总览：`v0.21 ~ v0.35.0.0` 商业级能力矩阵
 
 | 版本与决策 | 图形渲染核心 | 玩法 / 世界 / 系统内核 | `FTEditor 3.0` 与工程体系 |
 | :--- | :--- | :--- | :--- |
@@ -144,4 +141,5 @@
 | **`v0.31.0.0` (#182 · `ef50d33`)** | `FT-GPU-Particle` 商标全清 + `FTWater 2.2` 交互与物理双开关 | 独立双端粒子物理步进器 (`FtParticlePhysicsStepper` GPU↔CPU) | `FtWaterAndPhysicsStepperPanel` + 全文档商标正名 |
 | **`v0.32.0.0` (#183 · `2c04bfd`)** | 刚体/柔体/布料/水体耦合双端 Compute (`XpbdParticleSolver` 303L) | `FtAgentPlaytestInputProvider` AI 试玩/录制回放/人类接管/MCP 桥 | `FtInputAndAgentPlaytestPanel` + `FtParticlePhysicsInspectorPanel` |
 | **`v0.33.0.0` (#184 · `2df24c3`)** | `rendering/` & `foundation/` `0` 裸 Three (`audit:three 25→14`) + 7 域渲染桥 | UE 房间服权威状态同步 (`FtNetReplicationGraph` / `FtNetRpcRouter` / `FtAuthoritativeRoomServer`) | `FtNetworkInspectorPanel` UE 复制监控 + `docs/plan/` 全量同步 |
-| **`v0.34.0.0` (#185 · 审计优化)** | 图形域深度审计 + `ThreeTerrainAndWaterAdapter` 瘦身 + 双后端画质校准 + 万级粒子基准 | 七大系统审计 + `PhysicsWorld`/`InputManager` 瘦身 + 弹道制导导弹 (`FtBallisticsAndMissilePhysics`) + 关节-粒子桥 | 全 `editor/` `0` 裸 Three (`14→12`) + `FtEditorV034SystemsDockKit` `v1100` 4 面板收编 |
+| **`v0.34.0.0` (#185 · `b69ee69`)** | 图形域深度审计 + `ThreeTerrainAndWaterAdapter` 瘦身 + 双后端画质校准 + 万级粒子基准 | 七大系统审计 + `PhysicsWorld`/`InputManager` 瘦身 + 弹道制导导弹 (`FtBallisticsAndMissilePhysics`) + 关节-粒子桥 | 全 `editor/` `0` 裸 Three (`14→12`) + `FtEditorV034SystemsDockKit` `v1100` 4 面板收编 |
+| **`v0.35.0.0` (#186 · 审计收官)** | `ToneMapping`/`LocalInteractiveField2D` 瘦身 + `GFX-06` Gamma 2.2 精确解码 + 像素级 SSIM (`FtParityImageDiff`) | 7 域 `EMPTY_CATCH === 0` + `InputSourceAdapter`/`SpatialAudioEngine` 瘦身 + XPBD 绳索绞盘 (`FtRopeAndCableSystem`) + 结构预破碎 (`FtDestructibleFracturePhysics`) | `FtFloatingWindowStaggerLayout` `v1100` 四浮窗 `0 px²` 防遮挡错位 + 明日验机清单全量同步 |

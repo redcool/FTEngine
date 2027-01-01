@@ -25,3 +25,5 @@ export * from './FtPhysicsJobStepper.js';
 export * from './FtCollisionLayerMatrix.js';
 export * from './FtPhysicsMaterialLibrary.js';
 export * from './FtBallisticsAndMissilePhysics.js';
+export * from './FtRopeAndCableSystem.js';
+export * from './FtDestructibleFracturePhysics.js';

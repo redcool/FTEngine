@@ -232,13 +232,24 @@ export function createLocalStorageAdapter({ storageObj = null } = {}) {
     return memoryFallback;
   }
 
+  let fallbackCount = 0;
+  let lastFallbackOp = null;
+  let lastFallbackReason = null;
+
+  function recordStorageFallback(opName, err) {
+    fallbackCount += 1;
+    lastFallbackOp = opName;
+    lastFallbackReason = String(err?.message || err || 'storage_access_error');
+  }
+
   return {
     name: 'localStorage',
     async getItem(key) {
       try {
         const val = target.getItem(String(key));
         return val !== null && val !== undefined ? val : await memoryFallback.getItem(key);
-      } catch {
+      } catch (err) {
+        recordStorageFallback('getItem', err);
         return memoryFallback.getItem(key);
       }
     },
@@ -247,6 +258,7 @@ export function createLocalStorageAdapter({ storageObj = null } = {}) {
         target.setItem(String(key), String(value));
         return { ok: true, quotaExceeded: false };
       } catch (err) {
+        recordStorageFallback('setItem', err);
         const isQuota =
           err?.name === 'QuotaExceededError' ||
           err?.code === 22 ||
@@ -258,7 +270,9 @@ export function createLocalStorageAdapter({ storageObj = null } = {}) {
     async removeItem(key) {
       try {
         target.removeItem(String(key));
-      } catch {}
+      } catch (err) {
+        recordStorageFallback('removeItem', err);
+      }
       await memoryFallback.removeItem(key);
       return true;
     },
@@ -271,11 +285,19 @@ export function createLocalStorageAdapter({ storageObj = null } = {}) {
           const k = target.key(i);
           if (k && (!p || k.startsWith(p))) set.add(k);
         }
-      } catch {}
+      } catch (err) {
+        recordStorageFallback('listKeys', err);
+      }
       const memKeys = await memoryFallback.listKeys(p);
       for (let i = 0; i < memKeys.length; i += 1) set.add(memKeys[i]);
       return Array.from(set).sort();
     },
+    getDiagnostics: () => ({
+      name: 'localStorage',
+      fallbackCount,
+      lastFallbackOp,
+      lastFallbackReason,
+    }),
   };
 }
 

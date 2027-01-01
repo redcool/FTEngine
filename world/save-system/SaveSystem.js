@@ -65,6 +65,8 @@ export function createSaveSystem(options = {}) {
   let saveCount = 0;
   let loadCount = 0;
   let quarantineCount = 0;
+  let quarantineWriteFailureCount = 0;
+  let lastQuarantineWriteError = null;
   let migrationCount = 0;
   let backupRecoveryCount = 0;
   let disposed = false;
@@ -140,19 +142,18 @@ export function createSaveSystem(options = {}) {
   }
 
   async function quarantineRawSlot(slotId, rawText, reason) {
-    const ts = Math.trunc(nowFn());
-    const qKey = makeQuarantineKey(slotId, ts);
+    const ts = Math.trunc(nowFn()), qKey = makeQuarantineKey(slotId, ts);
     quarantineCount += 1;
+    let quarantineWriteError = null;
     try {
-      await storageAdapter.setItem(
-        qKey,
-        JSON.stringify({ slotId, quarantinedAtMs: ts, reason, raw: String(rawText ?? '') })
-      );
+      await storageAdapter.setItem(qKey, JSON.stringify({ slotId, quarantinedAtMs: ts, reason, raw: String(rawText ?? '') }));
       await pruneQuarantineKeys(maxQuarantineEntries);
-    } catch {}
-    if (eventBus && typeof eventBus.emit === 'function') {
-      eventBus.emit('save:slot_quarantined', { slotId, quarantineKey: qKey, reason });
+    } catch (err) {
+      quarantineWriteFailureCount += 1;
+      quarantineWriteError = String(err?.message || err || 'quarantine_write_failed');
+      lastQuarantineWriteError = quarantineWriteError;
     }
+    eventBus?.emit?.('save:slot_quarantined', { slotId, quarantineKey: qKey, reason, quarantineWriteError });
     return qKey;
   }
 
@@ -430,7 +431,8 @@ export function createSaveSystem(options = {}) {
   function getDiagnostics() {
     return {
       namespace, maxManualSlots, latestVersion, storageName: storageAdapter.name || 'custom',
-      saveCount, loadCount, quarantineCount, migrationCount, backupRecoveryCount, disposed,
+      saveCount, loadCount, quarantineCount, quarantineWriteFailureCount, lastQuarantineWriteError,
+      migrationCount, backupRecoveryCount, disposed,
     };
   }
 

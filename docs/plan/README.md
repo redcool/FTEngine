@@ -1,7 +1,7 @@
 # `FTEngine` 引擎计划中枢（`docs/plan/`）
 
 > **定位**：人机共享的 `FTEngine` 引擎规划、细节排期与已完成里程碑单一真源（Single Source of Truth）。  
-> **当前基线版本**：`FTEngine v0.33.0.0 → v0.34.0.0`（`v0.33.0.0` `2df24c3` 已封版：UE 权威房间服 + `rendering/` & `foundation/` `0` 裸 `THREE.*` + 7 域渲染桥 + UE 网络面板；**当前在建决策 #185 `v0.34.0.0`**：全 `editor/` `0` 裸 `THREE.*` [`audit:three 14→12`] + `v1100` 收编 `v0.31~v0.33` 4 大新面板 + 图形/非图形系统深度白盒审计瘦身 + 引擎级弹道制导导弹物理与关节-粒子桥）。  
+> **当前基线版本**：`FTEngine v0.34.0.0 → v0.35.0.0`（`v0.33.0.0` `2df24c3` 与 `v0.34.0.0` `b69ee69` 均已封版：全引擎核心 + 全 `editor/` 达 `0` 裸 `THREE.*` [`audit:three = 12`]、双份深度审计瘦身、引擎级弹道制导导弹与 `v1100` 四大系统面板收编；**当前在建决策 #186 `v0.35.0.0`**：图形瘦身 + `GFX-06` Gamma 2.2 精确校准 + 像素级 SSIM 对比 `FtParityImageDiff` ∥ 非图形 `EMPTY_CATCH === 0` + XPBD 绳索绞盘 `FtRopeAndCableSystem` + 结构预破碎 `FtDestructibleFracturePhysics` ∥ `v1100` 四浮窗安全区 `0 px²` 防遮挡错位与明日验机清单全量同步）。  
 > **返回总入口**：[FTEngine 文档总目录](../README.md) ｜ [帮助文档清单 (`docs-manifest.json`)](../docs-manifest.json)
 
 ---
@@ -11,22 +11,22 @@
 | 文档 | 核心职责 | 读者与典型用途 |
 | :--- | :--- | :--- |
 | **[ROADMAP.md](./ROADMAP.md)** | **14 大引擎域成熟度全景表 & 中长期演进总纲** | 快速核查任意模块的真实落地状态、代码入口、现役文档与下一阶段目标 |
-| **[NEXT_PLANS.md](./NEXT_PLANS.md)** | **在建与下一阶段细节计划（决策 #185 `v0.34.0.0` & `v0.35+`）** | 研发、TA、QA 与 AI Agent 查阅当前深度审计优化波并行拆解、关键指标与下一阶段规划 |
-| **[COMPLETED_MILESTONES.md](./COMPLETED_MILESTONES.md)** | **已完成重大里程碑分类归档（`v0.1.0.0 → v0.34.0.0`）** | 按 6 大引擎能力支柱速查已封版能力、历史真机指标基线与专题手册 |
-| **[TOMORROW_HUMAN_TEST_CHECKLIST.md](./TOMORROW_HUMAN_TEST_CHECKLIST.md)** | **人类主理人明日（2027-01-02）公司实机测试核对清单** | 明日到公司集中烤机与逐项体验核对表（入口、动作与预期表现一目了然） |
+| **[NEXT_PLANS.md](./NEXT_PLANS.md)** | **在建与下一阶段细节计划（决策 #186 `v0.35.0.0` & `v0.36+`）** | 研发、TA、QA 与 AI Agent 查阅当前深度收官波并行拆解、关键指标与下一阶段规划 |
+| **[COMPLETED_MILESTONES.md](./COMPLETED_MILESTONES.md)** | **已完成重大里程碑分类归档（`v0.1.0.0 → v0.35.0.0`）** | 按 6 大引擎能力支柱速查已封版能力、历史真机指标基线与专题手册 |
+| **[TOMORROW_HUMAN_TEST_CHECKLIST.md](./TOMORROW_HUMAN_TEST_CHECKLIST.md)** | **人类主理人明日（2027-01-02）公司实机测试核对清单（`v0.30→v0.35`）** | 明日到公司集中烤机与逐项体验核对表（覆盖 `v0.34~v0.35` 新能力与入口） |
 | **[WATER_INTERACTION_AND_PHYSICS_PLAN.md](./WATER_INTERACTION_AND_PHYSICS_PLAN.md)** | **`FTWater 2.2` 水面交互与水体物理整合计划（#182 · `v0.31.0.0`）** | 涟漪/飞溅/湿润交互开关 + 浮力/阻力/水流推力物理开关与游戏友好 API |
-| **[PHYSICS_PARTICLE_ENGINE_PLAN.md](./PHYSICS_PARTICLE_ENGINE_PLAN.md)** | **统一粒子物理引擎与可插拔双端步进计划（#182~#184 · `v0.31→v0.33`）** | 独立步进器（WebGPU Compute 默认 ↔ CPU `WorkerJobSystem`）+ 粒子刚体/柔体/布料/水体耦合 |
+| **[PHYSICS_PARTICLE_ENGINE_PLAN.md](./PHYSICS_PARTICLE_ENGINE_PLAN.md)** | **统一粒子物理引擎与可插拔双端步进计划（#182~#186 · `v0.31→v0.35`）** | 独立双端步进器 + 粒子刚体/柔体/布料/水体耦合 + 弹道导弹/绳索绞盘/预破碎全谱系 |
 | **[INPUT_AND_AGENT_PLAYTEST_PLAN.md](./INPUT_AND_AGENT_PLAYTEST_PLAN.md)** | **跨端输入体系梳理与 AI Agent 试玩输入计划（#183 · `v0.32.0.0`）** | 键鼠/手柄/触屏体检补齐 + `FtAgentPlaytestInputProvider` 语义操控、录制回放与人类让权 |
 | **[NETWORK_UE_STATE_SYNC_PLAN.md](./NETWORK_UE_STATE_SYNC_PLAN.md)** | **UE 风格房间服务器与权威状态同步计划（#184 · `v0.33.0.0`）** | `NetRole` + 字段级脏位 Delta 复制图 + `Server/Client/Multicast RPC` + 独立房间服务器运行时 |
-| **[AUDIT_2027_GRAPHICS_OPTIMIZATION.md](./AUDIT_2027_GRAPHICS_OPTIMIZATION.md)** | **2027 图形与渲染域深度白盒审计优化报告（#185 · `v0.34.0.0`）** | 图形域 P0/P1/P2 问题清单、`ThreeTerrainAndWaterAdapter` 瘦身、双后端校准与万级粒子 Compute 压测 |
-| **[AUDIT_2027_SYSTEMS_OPTIMIZATION.md](./AUDIT_2027_SYSTEMS_OPTIMIZATION.md)** | **2027 非图形系统全盘审计与物理优化报告（#185 · `v0.34.0.0`）** | 七大非图形域审计、`PhysicsWorld`/`InputManager` 瘦身、引擎级弹道制导导弹物理与关节-粒子双向桥 |
+| **[AUDIT_2027_GRAPHICS_OPTIMIZATION.md](./AUDIT_2027_GRAPHICS_OPTIMIZATION.md)** | **2027 图形与渲染域深度白盒审计优化报告（#185~#186 · `v0.34→v0.35`）** | 图形域 P0/P1/P2 清单、胖文件瘦身、Gamma 2.2 校准、像素级 SSIM 对比与万级粒子压测 |
+| **[AUDIT_2027_SYSTEMS_OPTIMIZATION.md](./AUDIT_2027_SYSTEMS_OPTIMIZATION.md)** | **2027 非图形系统全盘审计与物理优化报告（#185~#186 · `v0.34→v0.35`）** | 七大非图形域 `EMPTY_CATCH===0`、瘦身、弹道导弹、XPBD 绳索绞盘与结构预破碎实测 |
 | **[README.md](./README.md)**（本文） | **计划中枢导航与维护约定** | 约束版本更新、文档防漂移与帮助文档同步纪律 |
 
 ---
 
 ## 二、版本推进与文档维护铁律
 
-1. **随版本封版同步更新**：每完成一次决策封版（如 `v0.20.1.0` / `v0.21.0.0`），必须在收尾阶段同步执行三件事：
+1. **随版本封版同步更新**：每完成一次决策封版（如 `v0.20.1.0` / `v0.34.0.0` / `v0.35.0.0`），必须在收尾阶段同步执行三件事：
    - 将当期已验收能力从 [NEXT_PLANS.md](./NEXT_PLANS.md) 迁入 [COMPLETED_MILESTONES.md](./COMPLETED_MILESTONES.md)；
    - 刷新 [ROADMAP.md](./ROADMAP.md) 中对应域的成熟度标签与实装模块清单；
    - 核对并同步更新 [docs/README.md](../README.md) 与 [docs/docs-manifest.json](../docs-manifest.json)。

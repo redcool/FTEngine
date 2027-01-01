@@ -35,6 +35,7 @@ export * from './FtQuestAndLocalizationPanel.js';
 export * from './FtWaterAndPhysicsStepperPanel.js';
 export * from './FtInputAndAgentPlaytestPanel.js';
 export * from './FtParticlePhysicsInspectorPanel.js';
+export * from './FtFloatingWindowStaggerLayout.js';
 export * from './FtEditorV034SystemsDockKit.js';
 export * from './InspectorContextRegistry.js';
 export * from './AnimationTimelinePanel.js';

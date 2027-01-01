@@ -179,6 +179,8 @@ export {
   FT_STANDARD_PHYSICS_MATERIALS, combinePhysicsScalar, FtPhysicsMaterialLibrary, createFtPhysicsMaterialLibrary,
   PARTIAL_RAGDOLL_PHASES, PARTIAL_RAGDOLL_CURVES, evaluateGetUpBlendCurve,
   FT_BALLISTICS_STATS_SCHEMA, FT_BALLISTICS_MODES, createFtBallisticsAndMissileSystem,
+  FT_ROPE_STATS_SCHEMA, createFtRopeAndCableSystem,
+  FT_FRACTURE_STATS_SCHEMA, FT_FRACTURE_STATES, createFtDestructibleFractureSystem,
 } from './physics/index.js';
 export {
   FT_OCCLUSION_CURVE, FT_REVERB_ZONE_PROFILES, FT_MIXER_BUS_IDS, FT_AUDIO_MIXER_SNAPSHOTS,
@@ -274,6 +276,7 @@ export {
   createFtWaterAndParticleBridgeExt, FT_PARITY_COLOR_CALIBRATION_SCHEMA, FT_PARITY_COLOR_CALIBRATION_DEFAULTS,
   FT_LEGACY_UNALIGNED_BACKEND_PRESETS, normalizeParityColorCalibration, evaluateAcesFilmicChannel,
   evaluateGtToneChannel, evaluateParityColorPipelineCpu, measureDualBackendColorDrift,
+  FT_PARITY_IMAGE_DIFF_SCHEMA, FT_PARITY_IMAGE_DIFF_DEFAULTS, computeParitySsimAndDelta,
 } from './rendering/parity/index.js';
 export {
   FT_SYSTEMS_BACKEND_CONTRACT_VERSION, isSystemsBackendDriver, wrapLegacyThreeNamespaceAsDriver, resolveSystemsBackendAdapter,

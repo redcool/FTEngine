@@ -389,7 +389,8 @@ fn main(@builtin(position) fragCoord : vec4<f32>) -> @location(0) vec4<f32> {
   }
 
   // 4. 完整纹理化 FT_PBR (Cook-Torrance GGX + SH9 GI + 天地镜面 IBL + Power 3-Tap CSM + 荒漠大气雾 + ACES)
-  let texAlbLin = texAlbSrgb * texAlbSrgb;
+  // GFX-06 校准：使用精确 Gamma 2.2 解码替代近似平方，避免暗部反照率偏亮
+  let texAlbLin = pow(max(texAlbSrgb, vec3<f32>(0.0)), vec3<f32>(2.2));
   let dustAmt = smoothstep(0.50, 0.92, n.y) * mat.extra.y;
   let tintedAlb = texAlbLin * mix(vec3<f32>(1.0), mat.albedoAndRough.rgb * 1.65, 0.45);
   let baseCol = mix(tintedAlb, vec3<f32>(0.48, 0.36, 0.25), dustAmt);

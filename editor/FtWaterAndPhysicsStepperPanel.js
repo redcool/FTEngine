@@ -106,8 +106,8 @@ export function createFtWaterAndPhysicsStepperPanel({
   const el = (tag, attrs, ...children) => createDomEl(tag, { _doc: doc, ...(attrs || {}) }, ...children);
 
   function syncFrameBadge() {
-    const bk = stepperSnap.backend === FT_PHYSICS_STEPPER_BACKENDS.WEBGPU_COMPUTE ? 'WebGPU' : 'CPU Worker';
-    frame?.setBadge?.(`${bk} · ${waterState.enableWaterPhysics ? '水物理开' : '水物理关'}`);
+    const bk = stepperSnap.backend === FT_PHYSICS_STEPPER_BACKENDS.WEBGPU_COMPUTE ? 'GPU' : 'CPU';
+    frame?.setBadge?.(`${bk}·${waterState.enableWaterPhysics ? '水开' : '水关'}`);
   }
 
   function renderWaterTelemetry() {
