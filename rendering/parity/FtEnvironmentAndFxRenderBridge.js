@@ -68,10 +68,14 @@ export function createFtEnvironmentAndFxRenderBridge(options = {}) {
     ...(options.decalOptions || {}),
   });
 
-  // 5. 屏幕空间透明折射 + WBOIT 参数状态（0 StorageBuffer）
+  // 5. 屏幕空间透明折射 + WBOIT 参数状态与零 GC 复用槽（0 StorageBuffer）
   let refractionPresetName = String(options.refractionPreset || 'glass').toLowerCase();
   if (!FT_TRANSLUCENCY_PRESETS[refractionPresetName]) refractionPresetName = 'glass';
-  let lastRefractionSample = null;
+  const scratchScreenUv = [0.5, 0.5], scratchViewNormal = [0.18, 0.12, 0.97], scratchWorldPos = [0, 0, 0];
+  const scratchViewDir = [0, 0, 1], scratchRefrRgb = [0.42, 0.54, 0.68];
+  const scratchRefrReq = { screenUv: scratchScreenUv, viewNormal: scratchViewNormal, surfaceLinearDepth: 8.5, backgroundLinearDepth: 14.0, ior: 1.5, refractionStrength: 0.04, dispersion: 0.01 };
+  const scratchWboitReq = { worldPos: scratchWorldPos, normal: scratchViewNormal, viewDir: scratchViewDir, refractionRgb: scratchRefrRgb, tintRgb: [1, 1, 1], ior: 1.5, roughness: 0.1, opacity: 0.5, linearDepth: 8.5, wboitDepthScale: 1.0 };
+  let lastRefractionSample = { wboitWeight: 0, fresnel: 0, foregroundBlocked: false, refractedOffset: [0, 0] };
 
   // 6. 移动端 60Hz 热控动态分辨率调度器（联动半分辨后效、SkyLUT 开关、阴影图集与植被密度预算）
   const thermalScaler = createFtMobileThermalResolutionScaler({
@@ -180,18 +184,21 @@ export function createFtEnvironmentAndFxRenderBridge(options = {}) {
     const vfxStep = vfx.step(dt, { origin: vfxOrigin, windOverride: windVector3, commandEncoder });
     const decalStep = decals.update(dt);
 
-    // Stage 5: 屏幕空间透明折射 + WBOIT
+    // Stage 5: 屏幕空间透明折射 + WBOIT（复用预分配 scratch 请求对象，热路径 0 临时数组分配）
     const preset = FT_TRANSLUCENCY_PRESETS[refractionPresetName];
-    const refrUv = computeRefractionScreenUvCpu({
-      screenUv: [0.5, 0.5], viewNormal: [0.18, 0.12, 0.97], surfaceLinearDepth: 8.5, backgroundLinearDepth: 14.0,
-      ior: preset.ior, refractionStrength: preset.refractionStrength * (policy.halfResPostProcess ? 0.85 : 1.0), dispersion: preset.dispersion,
-    });
-    const wboitRes = evalTranslucencyWboitCpu({
-      worldPos: [cam[0], cam[1] - 1.5, cam[2] - 4], normal: [0.18, 0.12, 0.97], viewDir: [0, 0, 1],
-      refractionRgb: [0.42, 0.54, 0.68], tintRgb: preset.tintRgb, ior: preset.ior, roughness: preset.roughness,
-      opacity: preset.opacity, linearDepth: 8.5, wboitDepthScale: preset.wboitDepthScale,
-    });
-    lastRefractionSample = { ...wboitRes, foregroundBlocked: refrUv.foregroundBlocked, refractedOffset: refrUv.refractedOffset };
+    scratchRefrReq.ior = preset.ior;
+    scratchRefrReq.refractionStrength = preset.refractionStrength * (policy.halfResPostProcess ? 0.85 : 1.0);
+    scratchRefrReq.dispersion = preset.dispersion;
+    const refrUv = computeRefractionScreenUvCpu(scratchRefrReq);
+    scratchWorldPos[0] = cam[0]; scratchWorldPos[1] = cam[1] - 1.5; scratchWorldPos[2] = cam[2] - 4;
+    scratchWboitReq.tintRgb = preset.tintRgb; scratchWboitReq.ior = preset.ior;
+    scratchWboitReq.roughness = preset.roughness; scratchWboitReq.opacity = preset.opacity;
+    scratchWboitReq.wboitDepthScale = preset.wboitDepthScale;
+    const wboitRes = evalTranslucencyWboitCpu(scratchWboitReq);
+    lastRefractionSample.wboitWeight = wboitRes.wboitWeight;
+    lastRefractionSample.fresnel = wboitRes.fresnel;
+    lastRefractionSample.foregroundBlocked = refrUv.foregroundBlocked;
+    lastRefractionSample.refractedOffset = refrUv.refractedOffset;
     return { dt, cam, commandEncoder, foliageBgDelta, foliageSel, vfxStep, decalStep };
   }
 
@@ -251,6 +258,7 @@ export function createFtEnvironmentAndFxRenderBridge(options = {}) {
     return {
       schema: FT_ENV_FX_BRIDGE_SCHEMA, frameIndex, backend: activeBackend,
       renderStack: FT_DUAL_BACKEND_STACK_CONTRACTS[activeBackend],
+      colorCalibration: parityDescriptor.colorCalibration,
       sceneParityHash: parityDescriptor.parityHashes.sceneParityHash,
       storageBuffers: {
         vfx: vfxStats.storageBufferCount, decal: decalStats.storageBufferCount,

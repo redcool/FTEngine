@@ -32,6 +32,9 @@ export function createFtWaterAndParticleBridgeExt(options = {}) {
     ...waterOpts,
   });
 
+  const waterSurfaceOut = { height: 0, normal: { x: 0, y: 1, z: 0 } };
+  const waterSamplerOut = { height: 0, flowX: 0, flowZ: 0 };
+
   function sampleWaterSurface(x, z, t = elapsedSec) {
     const sx = finite(x, 0), sz = finite(z, 0);
     const wave = Math.sin(sx * waveFreq + t * 1.4) * Math.cos(sz * waveFreq * 0.85 - t * 1.1) * waveAmp;
@@ -39,9 +42,12 @@ export function createFtWaterAndParticleBridgeExt(options = {}) {
     const height = waterLevelY + wave + (ripple?.height || 0) * 0.16;
     const gradX = Math.cos(sx * waveFreq + t * 1.4) * waveFreq * Math.cos(sz * waveFreq * 0.85 - t * 1.1) * waveAmp + (ripple?.gradX || 0) * 0.16;
     const gradZ = -Math.sin(sx * waveFreq + t * 1.4) * Math.sin(sz * waveFreq * 0.85 - t * 1.1) * (waveFreq * 0.85) * waveAmp + (ripple?.gradZ || 0) * 0.16;
-    const invLen = 1 / Math.hypot(-gradX, 1, -gradZ);
-    return { height, normal: { x: -gradX * invLen, y: invLen, z: -gradZ * invLen } };
+    const invLen = 1 / Math.max(1e-6, Math.hypot(-gradX, 1, -gradZ));
+    waterSurfaceOut.height = height;
+    waterSurfaceOut.normal.x = -gradX * invLen; waterSurfaceOut.normal.y = invLen; waterSurfaceOut.normal.z = -gradZ * invLen;
+    return waterSurfaceOut;
   }
+  const boundSampleWaterSurface = (x, z) => sampleWaterSurface(x, z, elapsedSec);
 
   const particlePhysics = createFtParticlePhysicsStepper({
     capacity: Math.trunc(finite(ppOpts.capacity, 512)),
@@ -62,7 +68,8 @@ export function createFtWaterAndParticleBridgeExt(options = {}) {
       sampler: (x, z, t) => {
         const surf = sampleWaterSurface(x, z, t);
         const flow = water22.sampleFlowAtWorld(x, z);
-        return { height: surf.height, flowX: flow.vx, flowZ: flow.vz };
+        waterSamplerOut.height = surf.height; waterSamplerOut.flowX = flow.vx; waterSamplerOut.flowZ = flow.vz;
+        return waterSamplerOut;
       },
       ...(ppOpts.water || {}),
     },
@@ -81,34 +88,26 @@ export function createFtWaterAndParticleBridgeExt(options = {}) {
     };
   }
 
+  const stepFocusOpts = { focusX: null, focusZ: null };
+
   function step(dtSec, { cameraPos = null, commandEncoder = null } = {}) {
     if (disposed) return { bindGroupCreatesThisFrame: 0 };
     elapsedSec += dtSec;
-    const waterStep = water22.step(dtSec, (x, z) => sampleWaterSurface(x, z, elapsedSec), null, {
-      focusX: cameraPos ? cameraPos[0] : null,
-      focusZ: cameraPos ? cameraPos[2] : null,
-    });
+    stepFocusOpts.focusX = cameraPos ? cameraPos[0] : null;
+    stepFocusOpts.focusZ = cameraPos ? cameraPos[2] : null;
+    const waterStep = water22.step(dtSec, boundSampleWaterSurface, null, stepFocusOpts);
     const particleStats = particlePhysics.step(dtSec, { commandEncoder });
-    return {
-      waterStep,
-      particleStats,
-      bindGroupCreatesThisFrame: particleStats.bindGroupCreatesThisFrame || 0,
-    };
+    return { waterStep, particleStats, bindGroupCreatesThisFrame: particleStats.bindGroupCreatesThisFrame || 0 };
   }
 
   async function stepAsync(dtSec, { cameraPos = null, commandEncoder = null } = {}) {
     if (disposed) return { bindGroupCreatesThisFrame: 0 };
     elapsedSec += dtSec;
-    const waterStep = water22.step(dtSec, (x, z) => sampleWaterSurface(x, z, elapsedSec), null, {
-      focusX: cameraPos ? cameraPos[0] : null,
-      focusZ: cameraPos ? cameraPos[2] : null,
-    });
+    stepFocusOpts.focusX = cameraPos ? cameraPos[0] : null;
+    stepFocusOpts.focusZ = cameraPos ? cameraPos[2] : null;
+    const waterStep = water22.step(dtSec, boundSampleWaterSurface, null, stepFocusOpts);
     const particleStats = await particlePhysics.stepAsync(dtSec, { commandEncoder });
-    return {
-      waterStep,
-      particleStats,
-      bindGroupCreatesThisFrame: particleStats.bindGroupCreatesThisFrame || 0,
-    };
+    return { waterStep, particleStats, bindGroupCreatesThisFrame: particleStats.bindGroupCreatesThisFrame || 0 };
   }
 
   function applyOriginShift(dx = 0, dy = 0, dz = 0) {

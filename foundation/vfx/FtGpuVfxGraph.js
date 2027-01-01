@@ -47,6 +47,7 @@ export function createFtGpuVfxGraph({
   const colorRgba = new Float32Array(particleCapacity * 4);
   const uniformFloat32 = new Float32Array(FT_VFX_UNIFORM_FLOATS);
   const scratchCurl = new Float32Array(3);
+  const scratchOrigin = [0, 0, 0];
   const gpuDispatcher = gpuDevice ? createWebGpuVfxDispatcher(gpuDevice, particleCapacity) : null;
 
   let prngState = (Math.trunc(finite(seed, 1337)) >>> 0) || 1;
@@ -112,11 +113,12 @@ export function createFtGpuVfxGraph({
     elapsedTime += dt;
     let spawnedThisFrame = 0;
     const ox = finite(origin[0], 0), oy = finite(origin[1], 0), oz = finite(origin[2], 0);
+    scratchOrigin[0] = ox; scratchOrigin[1] = oy; scratchOrigin[2] = oz;
 
     for (let b = 0; b < compiled.bursts.length; b += 1) {
       if (!burstTriggered[b] && elapsedTime >= compiled.bursts[b].time && prevTime <= compiled.bursts[b].time + dt) {
         burstTriggered[b] = true;
-        spawnedThisFrame += emitBurst(compiled.bursts[b].count, [ox, oy, oz]);
+        spawnedThisFrame += emitBurst(compiled.bursts[b].count, scratchOrigin);
       }
     }
     if (compiled.spawnRate > 0 && dt > 0) {

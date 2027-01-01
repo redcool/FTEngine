@@ -13,3 +13,4 @@ export * from './FtParticlePhysicsComputeWgsl.js';
 export * from './FtParticlePhysicsCpuKernels.js';
 export * from './FtParticlePhysicsBodyKernels.js';
 export * from './FtParticlePhysicsStepper.js';
+export * from './FtParticlePhysicsBenchmark.js';

@@ -142,8 +142,9 @@ export function createFtTerrainClipmapAndSplatSystem(options = {}) {
 
   function readHeightTexel(ix, iz) {
     const cx = clamp(ix, 0, gridWidth - 1), cz = clamp(iz, 0, gridHeight - 1);
-    const raw = heightField[cz * gridWidth + cx] || 0;
-    return (isUint16Height ? raw / 65535 : raw) * heightScale + heightOffset;
+    const raw = Number(heightField[cz * gridWidth + cx]);
+    const safeRaw = Number.isFinite(raw) ? raw : 0;
+    return (isUint16Height ? safeRaw / 65535 : safeRaw) * heightScale + heightOffset;
   }
 
   /** 双线性采样任意世界坐标 (x, z) 的高度（边界平滑钳位，NaN 安全）。 */

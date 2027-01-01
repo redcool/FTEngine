@@ -10,8 +10,8 @@ export const WGSL_HDR_TO_GAMMA_PASS = /* wgsl */ `
 struct BlitAaParams {
   aaMode : u32,       // 0=关闭(1-tap直出), 1=边缘自适应 Half-Pixel 线性AA(默认), 2=纯4-Tap Half-Pixel 线性盒滤AA
   aaStrength : f32,   // 0..1 抗锯齿混合强度（默认 0.88）
-  _pad0 : f32,
-  _pad1 : f32,
+  exposure : f32,     // 线性曝光乘子（默认 1.0，零新增 Uniform 字节与 WebGL2 同场景对齐）
+  invGamma : f32,     // 1/gamma 伽马编码幂（默认 1/2.2 ≈ 0.454545）
 };
 @group(0) @binding(0) var hdrTex : texture_2d<f32>;
 @group(0) @binding(1) var<uniform> uBlit : BlitAaParams;
@@ -37,14 +37,16 @@ fn fsMain(in : VsOut) -> @location(0) vec4<f32> {
   let dims = vec2<i32>(textureDimensions(hdrTex));
   let maxP = max(dims - vec2<i32>(1), vec2<i32>(0));
   let px = clamp(vec2<i32>(floor(in.uv * vec2<f32>(dims))), vec2<i32>(0), maxP);
-  let cRaw = max(textureLoad(hdrTex, px, 0).rgb, vec3<f32>(0.0));
+  let expVal = max(0.05, uBlit.exposure);
+  let invG = clamp(uBlit.invGamma, 0.35, 0.65);
+  let cRaw = max(textureLoad(hdrTex, px, 0).rgb, vec3<f32>(0.0)) * expVal;
   var tmRgb = acesToneMap(cRaw);
   if (uBlit.aaMode != 0u) {
     // 严格先逐纹素 textureLoad + ACES ToneMap + Karis 反亮斑加权再融合（绝不走 pre-tonemap 硬件双线性，根治高光亮斑扩成 2×2/3×3 闪烁大块！）
-    let pL = acesToneMap(max(textureLoad(hdrTex, clamp(px + vec2<i32>(-1,  0), vec2<i32>(0), maxP), 0).rgb, vec3<f32>(0.0)));
-    let pR = acesToneMap(max(textureLoad(hdrTex, clamp(px + vec2<i32>( 1,  0), vec2<i32>(0), maxP), 0).rgb, vec3<f32>(0.0)));
-    let pU = acesToneMap(max(textureLoad(hdrTex, clamp(px + vec2<i32>( 0, -1), vec2<i32>(0), maxP), 0).rgb, vec3<f32>(0.0)));
-    let pD = acesToneMap(max(textureLoad(hdrTex, clamp(px + vec2<i32>( 0,  1), vec2<i32>(0), maxP), 0).rgb, vec3<f32>(0.0)));
+    let pL = acesToneMap(max(textureLoad(hdrTex, clamp(px + vec2<i32>(-1,  0), vec2<i32>(0), maxP), 0).rgb, vec3<f32>(0.0)) * expVal);
+    let pR = acesToneMap(max(textureLoad(hdrTex, clamp(px + vec2<i32>( 1,  0), vec2<i32>(0), maxP), 0).rgb, vec3<f32>(0.0)) * expVal);
+    let pU = acesToneMap(max(textureLoad(hdrTex, clamp(px + vec2<i32>( 0, -1), vec2<i32>(0), maxP), 0).rgb, vec3<f32>(0.0)) * expVal);
+    let pD = acesToneMap(max(textureLoad(hdrTex, clamp(px + vec2<i32>( 0,  1), vec2<i32>(0), maxP), 0).rgb, vec3<f32>(0.0)) * expVal);
     let lC = dot(tmRgb, vec3<f32>(0.2126, 0.7152, 0.0722));
     let lL = dot(pL, vec3<f32>(0.2126, 0.7152, 0.0722));
     let lR = dot(pR, vec3<f32>(0.2126, 0.7152, 0.0722));
@@ -66,7 +68,7 @@ fn fsMain(in : VsOut) -> @location(0) vec4<f32> {
       tmRgb = mix(tmRgb, aaTm, edgeW);
     }
   }
-  let gammaRgb = pow(tmRgb, vec3<f32>(1.0 / 2.2));
+  let gammaRgb = pow(tmRgb, vec3<f32>(invG));
   return vec4<f32>(gammaRgb, 1.0);
 }
 `;
@@ -91,7 +93,7 @@ fn fsMain(in : VsOut) -> @location(0) vec4<f32> {
 `;
 
 /** 创建离屏 Linear HDR (rgba16float) → Half-Pixel AA + Gamma/UI (rgba8unorm) → Backbuffer 三段式 Blit 管理器。 */
-export function createWebGpuHdrGammaBlitPass(device, backbufferFormat, { aaMode = 'half_pixel', aaStrength = 0.88 } = {}) {
+export function createWebGpuHdrGammaBlitPass(device, backbufferFormat, { aaMode = 'half_pixel', aaStrength = 0.88, exposure = 1.0, gamma = 2.2 } = {}) {
   const hdrFormat = 'rgba16float';
   const gammaFormat = 'rgba8unorm';
   const linSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
@@ -99,7 +101,9 @@ export function createWebGpuHdrGammaBlitPass(device, backbufferFormat, { aaMode 
   const paramBuf = new ArrayBuffer(16), paramU32 = new Uint32Array(paramBuf), paramF32 = new Float32Array(paramBuf);
   let curAaMode = typeof aaMode === 'number' ? aaMode : (BLIT_AA_MODES[aaMode] ?? 1);
   let curAaStrength = Math.max(0, Math.min(1, Number(aaStrength) || 0.88));
-  let lastUploadedMode = -1, lastUploadedStr = -1;
+  let curExposure = Math.max(0.1, Math.min(4.0, Number.isFinite(Number(exposure)) ? Number(exposure) : 1.0));
+  let curGamma = Math.max(1.8, Math.min(2.6, Number.isFinite(Number(gamma)) ? Number(gamma) : 2.2));
+  let lastUploadedMode = -1, lastUploadedStr = -1, lastUploadedExp = -1, lastUploadedGamma = -1;
 
   const hdrToGammaMod = device.createShaderModule({ code: WGSL_HDR_TO_GAMMA_PASS });
   const hdrToGammaPipe = device.createRenderPipeline({
@@ -138,10 +142,16 @@ export function createWebGpuHdrGammaBlitPass(device, backbufferFormat, { aaMode 
 
   function syncParams(modeOverride = undefined) {
     const effMode = modeOverride !== undefined ? modeOverride : curAaMode;
-    if (effMode === lastUploadedMode && curAaStrength === lastUploadedStr) return;
-    lastUploadedMode = effMode; lastUploadedStr = curAaStrength;
-    paramU32[0] = effMode; paramF32[1] = curAaStrength; paramF32[2] = 0; paramF32[3] = 0;
+    if (effMode === lastUploadedMode && curAaStrength === lastUploadedStr && curExposure === lastUploadedExp && curGamma === lastUploadedGamma) return;
+    lastUploadedMode = effMode; lastUploadedStr = curAaStrength; lastUploadedExp = curExposure; lastUploadedGamma = curGamma;
+    paramU32[0] = effMode; paramF32[1] = curAaStrength; paramF32[2] = curExposure; paramF32[3] = 1.0 / curGamma;
     device.queue.writeBuffer(blitParamGpu, 0, paramBuf);
+  }
+
+  function setColorCalibration({ exposure: nextExp, gamma: nextGamma } = {}) {
+    if (Number.isFinite(Number(nextExp))) curExposure = Math.max(0.1, Math.min(4.0, Number(nextExp)));
+    if (Number.isFinite(Number(nextGamma))) curGamma = Math.max(1.8, Math.min(2.6, Number(nextGamma)));
+    return { toneMapping: 'aces_film', exposure: curExposure, gamma: curGamma };
   }
 
   function setAaMode(mode, strength = curAaStrength) {
@@ -218,7 +228,8 @@ export function createWebGpuHdrGammaBlitPass(device, backbufferFormat, { aaMode 
 
   return {
     hdrFormat, gammaFormat,
-    ensureSize, setAaMode,
+    ensureSize, setAaMode, setColorCalibration,
+    getColorCalibration: () => ({ toneMapping: 'aces_film', exposure: curExposure, gamma: curGamma }),
     getAaMode: () => curAaMode,
     /** 每帧开头重置 A/B Ping-Pong 指针至 A 槽，确保不透明 Pass 固定写入 A 槽。 */
     resetPingPong() { hdrPingPongIdx = 0; },

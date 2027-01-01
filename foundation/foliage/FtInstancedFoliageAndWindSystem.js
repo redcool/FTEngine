@@ -2,15 +2,13 @@
 // 职责：扁平 SoA 实例缓冲与 32m AABB 分块、视锥+距离平滑密度渐变剔除（防 pop-in）、阵风波阵面与 8 交互球回弹、WGSL/GLSL 同源 CPU 求值与稳态 0-BindGroup。
 
 import {
-  FT_FOLIAGE_SCHEMA, FT_FOLIAGE_MAX_INTERACTORS, FT_FOLIAGE_INSTANCE_STRIDE_FLOATS,
-  FT_FOLIAGE_UNIFORM_FLOATS, FT_FOLIAGE_SPECIES,
-  WGSL_FT_FOLIAGE_WIND_VERTEX, GLSL300_FT_FOLIAGE_WIND_VERTEX,
+  FT_FOLIAGE_SCHEMA, FT_FOLIAGE_MAX_INTERACTORS, FT_FOLIAGE_INSTANCE_STRIDE_FLOATS, FT_FOLIAGE_UNIFORM_FLOATS,
+  FT_FOLIAGE_SPECIES, WGSL_FT_FOLIAGE_WIND_VERTEX, GLSL300_FT_FOLIAGE_WIND_VERTEX,
 } from './FtFoliageWindShaders.js';
 
 export {
-  FT_FOLIAGE_SCHEMA, FT_FOLIAGE_MAX_INTERACTORS, FT_FOLIAGE_INSTANCE_STRIDE_FLOATS,
-  FT_FOLIAGE_UNIFORM_FLOATS, FT_FOLIAGE_SPECIES,
-  WGSL_FT_FOLIAGE_WIND_VERTEX, GLSL300_FT_FOLIAGE_WIND_VERTEX,
+  FT_FOLIAGE_SCHEMA, FT_FOLIAGE_MAX_INTERACTORS, FT_FOLIAGE_INSTANCE_STRIDE_FLOATS, FT_FOLIAGE_UNIFORM_FLOATS,
+  FT_FOLIAGE_SPECIES, WGSL_FT_FOLIAGE_WIND_VERTEX, GLSL300_FT_FOLIAGE_WIND_VERTEX,
 };
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -52,7 +50,9 @@ function evalSphereBendCpu(rx, ry, rz, sphere, windDirX, windDirZ, outBend) {
   outBend[2] += pdz * pushMag * sphere.radius * 0.45;
 }
 
-/** 与 WGSL / GLSL 300 es 1:1 精确同源的 CPU 顶点风吹 + 阵风波阵面 + 8 交互球回弹位移求值（误差 < 1e-6）。 */
+const SCRATCH_EVAL_BEND = new Float32Array(3);
+
+/** 与 WGSL / GLSL 300 es 1:1 精确同源的 CPU 顶点风吹 + 阵风波阵面 + 8 交互球回弹位移求值（误差 < 1e-6，热路径零数组分配）。 */
 export function evaluateFoliageVertexDisplacement(bladeSpec, state, out = null) {
   const dst = out || [0, 0, 0];
   const rx = safeNum(bladeSpec.x, 0), ry = safeNum(bladeSpec.y, 0), rz = safeNum(bladeSpec.z, 0);
@@ -65,15 +65,15 @@ export function evaluateFoliageVertexDisplacement(bladeSpec, state, out = null) 
   const primarySway = spd * 0.08 + state.gustStrength * gustWave * 0.28;
   const flutterAmp = 0.04 * Math.min(spd + state.gustStrength, 1.0) * (0.3 + spd * 0.15);
   const flutter = Math.sin(tSec * state.flutterFreq + rx * 1.37 + rz * 1.91) * flutterAmp;
-  const bend = [0, 0, 0];
+  SCRATCH_EVAL_BEND[0] = 0; SCRATCH_EVAL_BEND[1] = 0; SCRATCH_EVAL_BEND[2] = 0;
   for (let i = 0; i < FT_FOLIAGE_MAX_INTERACTORS; i += 1) {
-    evalSphereBendCpu(rx, ry, rz, state.interactors[i], wx, wz, bend);
-    evalSphereBendCpu(rx, ry, rz, state.wakeSpheres[i], wx, wz, bend);
+    evalSphereBendCpu(rx, ry, rz, state.interactors[i], wx, wz, SCRATCH_EVAL_BEND);
+    evalSphereBendCpu(rx, ry, rz, state.wakeSpheres[i], wx, wz, SCRATCH_EVAL_BEND);
   }
-  const totalX = (wx * primarySway - wz * flutter + bend[0]) * bendWeight;
-  const totalZ = (wz * primarySway + wx * flutter + bend[2]) * bendWeight;
+  const totalX = (wx * primarySway - wz * flutter + SCRATCH_EVAL_BEND[0]) * bendWeight;
+  const totalZ = (wz * primarySway + wx * flutter + SCRATCH_EVAL_BEND[2]) * bendWeight;
   dst[0] = totalX;
-  dst[1] = (bend[1] * bendWeight) - Math.min((totalX * totalX + totalZ * totalZ) * 0.25, 0.45 * h);
+  dst[1] = (SCRATCH_EVAL_BEND[1] * bendWeight) - Math.min((totalX * totalX + totalZ * totalZ) * 0.25, 0.45 * h);
   dst[2] = totalZ;
   return dst;
 }

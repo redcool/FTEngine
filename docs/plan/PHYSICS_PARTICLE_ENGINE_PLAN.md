@@ -64,3 +64,17 @@ flowchart LR
 1. **Phase P1（决策 #182 · `FTEngine v0.31.0.0`）**：落地独立模块 `FtParticlePhysicsStepper`（WebGPU Compute 默认 + CPU `WorkerJobSystem` 一键切换）与基础 XPBD Compute Shader 核（`audit:shaders` 原生通过，CPU/GPU 偏差 `< 1e-4`），编辑器新增步进后端切换控件。
 2. **Phase P2（决策 #183 · `FTEngine v0.32.0.0`）**：拆解瘦身 `XpbdParticleSolver.js`，在双端步进器中补全 **Shape-Matching 粒子刚体、体积保持柔体、布料弯曲防穿模与水体浮力耦合**，并交付统一 `FtParticlePhysicsInspectorPanel` 与双端实拍 MP4。
 3. **Phase P3（决策 #184 · `FTEngine v0.33.0.0`）**：将双端粒子物理与 `FTWater 2.2` 合流进 `FtEnvironmentAndFxRenderBridge`，并在开放场景完成千粒子压测与低端机自动降级 CPU Worker 基线锁定。
+
+---
+
+## 六、物理引擎缺失分系统补全与中长期排期（决策 #185 审计增补）
+
+结合 2027 全盘非图形系统审计（详见 [2027 非图形系统审计与优化计划](./AUDIT_2027_SYSTEMS_OPTIMIZATION.md)），在统一粒子物理双端步进器基础上，明确补录 5 大实战物理分系统细纲与落地排期：
+
+| 序号 | 物理分系统 | 核心机制与引擎耦合契约 | 状态 / 排期 |
+| :---: | :--- | :--- | :---: |
+| **1** | **通用弹道与制导导弹（`physics/FtBallisticsAndMissilePhysics.js`）** | 扁平 SoA 固定对象池（`>= 128` 并发、0 GC、`±100m` 原点漂移）；覆盖无制导抛射体（重力/二次风阻/风场偏流/CCD 跳弹）与制导导弹（3D 比例导引 PN `N=3~5`、最大过载与角速率限幅、推进剂燃料衰减、连续线段近炸引信）；复用 `sweepProjectileRayCcd` 防高速穿隧，引爆自动联动 `ForceFieldVolume` 爆炸冲量、`FTWater 2.2` 水面飞溅、焦痕贴花与声学事件，输出 `ft.physics.ballistics-stats/v1` | **`v0.34.0.0` (#185 已落地)** |
+| **2** | **关节-粒子簇双向耦合桥（`physics/JointConstraints.js::bindParticleStepper`）** | 在不破坏既有 `bodies` API 前提下，新增 `bindParticleStepper(stepper, bodyToParticleIndexMap)`，使 `FixedJoint / SpringJoint` 每步自动读取/写回 `FtParticlePhysicsStepper` 16B SoA 位置与速度缓冲，打通解析刚体/悬架与粒子物理双向受力 | **`v0.34.0.0` (#185 已打通)** |
+| **3** | **结构破碎与碎片粒子化（Pre-Fractured Destruction）** | 静态预裂 Voronoi/Convex 构件受爆炸力场或高速撞击冲量超断裂阈值时即时裂解，自动转为 `FtParticlePhysicsStepper` 粒子刚体簇（Shape-Matching）参与碰撞、翻滚、休眠与撞击声学/烟尘 VFX | **`v0.35.0.0` 排期** |
+| **4** | **绳索 / 缆线 / 拖车索与绞盘（XPBD Cable & Towing）** | 复用统一粒子距离+等距抗弯链条，结合 `JointConstraints` 端点锚定与双向张力反馈，支持废土载具 `FtVehicleSuspensionPhysics` 拖车索、起重机吊缆与断裂保护 | **`v0.35.0.0` 排期** |
+| **5** | **刚体精确堆叠与 `Plugins/rapier3d` 实战桥接** | 面向重度多刚体稳定堆叠、复杂凸包摩擦与高速连环撞击场景，完善 `PhysicsWorld.attachRapierPlugin()` 零静态导入热插拔、与 `SleepingBodyManager` 休眠态协同及无 WASM 环境无缝回退纯 JS 双轨验证 | **`v0.36.0.0` 排期** |

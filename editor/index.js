@@ -2,6 +2,7 @@
 
 export * from './EditorCommandStack.js';
 export * from './FtEditorBackendBridge.js';
+export * from './FtEditorGizmoGeometryFactory.js';
 export * from './EditorCameraMath.js';
 export * from './GizmoAxisPicker.js';
 export * from './UniversalGizmoMath.js';
@@ -34,6 +35,7 @@ export * from './FtQuestAndLocalizationPanel.js';
 export * from './FtWaterAndPhysicsStepperPanel.js';
 export * from './FtInputAndAgentPlaytestPanel.js';
 export * from './FtParticlePhysicsInspectorPanel.js';
+export * from './FtEditorV034SystemsDockKit.js';
 export * from './InspectorContextRegistry.js';
 export * from './AnimationTimelinePanel.js';
 export * from './DayTimeEditorPanel.js';

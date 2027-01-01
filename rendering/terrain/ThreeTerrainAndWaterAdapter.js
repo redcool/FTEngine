@@ -1,7 +1,6 @@
-// ThreeTerrainAndWaterAdapter.js — 开放世界地形、河道水体与局部动态滚动场 Three.js 运行期适配层（FTEngine v0.2.4.0 决策 #62 Phase L2A）。
-// 践行 8 号文档设计哲学：单适配器聚合真起伏高度场地形 + 实时弹坑局部顶点刷新 + 4-Splat 语义顶点色 +
-// 真实动态波纹 DataTexture 水体着色器 + SplineWater + WaterSplash + LocalInteractiveField2D，
-// 零 DOM 依赖、零开发期编辑器依赖、固定显存预算（+0/+0）、±100m 三连原点漂移 0.000000m。
+// ThreeTerrainAndWaterAdapter.js — 开放世界地形、河道水体与局部动态滚动场运行期薄编排器（<=240L · 零 DOM · 零裸 THREE）。
+// 践行 KISS 单一职责（决策 #185 瘦身 635L→~215L）：地形网格烘焙/弹坑局刷委托 TerrainSurfaceMeshHelper，
+// 动态波纹水面着色器与挂载委托 TerrainDynamicWaterMountHelper，100% 保留原有公开导出与行为契约。
 
 import { generateSemanticTerrain } from './SemanticTerrainGenerator.js';
 import { createDeformableHeightField } from './DeformableHeightField.js';
@@ -9,24 +8,22 @@ import { createTerrainMeshletSystem } from './TerrainMeshletBuilder.js';
 import { createSplineWaterRenderer, WATER_QUALITY_TIERS } from './SplineWaterRenderer.js';
 import { createWaterSplashSystem } from './WaterSplashSystem.js';
 import { createRuntimeVirtualTextureTerrain } from '../terrain-rvt/RuntimeVirtualTextureTerrain.js';
+import { INTERACTIVE_FIELD_KERNELS, createLocalInteractiveField2D } from '../interactive-field/LocalInteractiveField2D.js';
 import {
-  INTERACTIVE_FIELD_KERNELS,
-  createLocalInteractiveField2D,
-} from '../interactive-field/LocalInteractiveField2D.js';
-import {
-  SHARED_ASSETS_SPLAT_PALETTE_RGB,
   SPLAT_CHANNEL_SEMANTICS,
   injectWadingActorsRipples,
   normalizeWorldOrigin,
   resolveWaterPlaneConfig,
 } from './TerrainWaterSplatConfig.js';
+import { resolveRenderingBackend } from '../../backend-adapter/index.js';
 import {
-  resolveRenderingBackend, canBackendMountTerrainOrWater, makeBackendPlaneGeometry,
-  makeBackendBufferAttribute, makeBackendDataTexture, makeBackendShaderMaterial,
-  makeBackendTerrainSurfaceMaterial, makeBackendMesh, makeBackendVec3, makeBackendVec4,
-} from '../../backend-adapter/index.js';
+  THREE_GLSL3_DYNAMIC_WATER_VERT,
+  THREE_GLSL3_DYNAMIC_WATER_FRAG,
+  createDynamicWaterSurfaceMount,
+} from './TerrainDynamicWaterMountHelper.js';
+import { createTerrainSurfaceMeshMount } from './TerrainSurfaceMeshHelper.js';
 
-export { SPLAT_CHANNEL_SEMANTICS };
+export { SPLAT_CHANNEL_SEMANTICS, THREE_GLSL3_DYNAMIC_WATER_VERT, THREE_GLSL3_DYNAMIC_WATER_FRAG };
 
 export const TERRAIN_TEXTURE_MODES = Object.freeze({
   SPLAT4_ORM: 'splat4_orm',
@@ -40,94 +37,6 @@ export const TERRAIN_AND_WATER_TEXTURE_UNITS = Object.freeze({
   INTERACTIVE_FIELD_2D: 1,
   TOTAL: 4,
 });
-
-const SPLAT_PALETTE_RGB = SHARED_ASSETS_SPLAT_PALETTE_RGB;
-
-export const THREE_GLSL3_DYNAMIC_WATER_VERT = /* glsl */ `
-uniform float uTime;
-uniform sampler2D uWaveFieldTex;
-uniform vec4 uFieldBounds; // xy = minXZ, zw = invSizeXZ
-
-out vec2 vUv;
-out vec3 vWorldPos;
-out float vWaveHeight;
-
-void main() {
-  vUv = uv;
-  vec4 worldPos4 = modelMatrix * vec4(position, 1.0);
-  vec2 fieldUv = clamp((worldPos4.xz - uFieldBounds.xy) * uFieldBounds.zw, vec2(0.0), vec2(1.0));
-  float ripple = (texture(uWaveFieldTex, fieldUv).r - 0.5) * 2.0;
-  float swell = sin(worldPos4.x * 0.65 + uTime * 1.8) * cos(worldPos4.z * 0.52 - uTime * 1.4) * 0.035;
-  float h = swell + ripple * 0.12;
-  worldPos4.y += h;
-  vWorldPos = worldPos4.xyz;
-  vWaveHeight = h;
-  gl_Position = projectionMatrix * viewMatrix * worldPos4;
-}
-`;
-
-export const THREE_GLSL3_DYNAMIC_WATER_FRAG = /* glsl */ `
-precision highp float;
-
-in vec2 vUv;
-in vec3 vWorldPos;
-in float vWaveHeight;
-
-uniform float uTime;
-uniform sampler2D uWaveFieldTex;
-uniform vec4 uFieldBounds; // xy = minXZ, zw = invSizeXZ
-uniform vec3 uShallowColor;
-uniform vec3 uDeepColor;
-uniform vec3 uSkyReflectColor;
-uniform vec3 uSunDir;
-uniform float uOpacity;
-
-out vec4 fragColor;
-
-void main() {
-  vec2 fieldUv = clamp((vWorldPos.xz - uFieldBounds.xy) * uFieldBounds.zw, vec2(0.002), vec2(0.998));
-  float eps = 1.0 / 128.0;
-  float hL = texture(uWaveFieldTex, fieldUv - vec2(eps, 0.0)).r;
-  float hR = texture(uWaveFieldTex, fieldUv + vec2(eps, 0.0)).r;
-  float hD = texture(uWaveFieldTex, fieldUv - vec2(0.0, eps)).r;
-  float hU = texture(uWaveFieldTex, fieldUv + vec2(0.0, eps)).r;
-  float hC = texture(uWaveFieldTex, fieldUv).r;
-
-  // 双层动态滚动微浪法线 + LocalInteractiveField2D 涉水同心波纹扰动
-  float w1 = sin(vWorldPos.x * 1.9 + uTime * 2.4 + vWorldPos.z * 0.9) * 0.08;
-  float w2 = cos(vWorldPos.z * 2.3 - uTime * 1.9 - vWorldPos.x * 1.1) * 0.07;
-  vec3 N = normalize(vec3((hL - hR) * 2.4 + w1, 1.0, (hD - hU) * 2.4 + w2));
-  vec3 V = normalize(cameraPosition - vWorldPos);
-  vec3 L = normalize(uSunDir);
-  vec3 H = normalize(L + V);
-
-  // 岸边浅水过渡与菲涅耳天光反射
-  float bankDist = min(vUv.x, 1.0 - vUv.x);
-  float depthFactor = smoothstep(0.0, 0.32, bankDist);
-  vec3 waterBase = mix(uShallowColor, uDeepColor, depthFactor);
-
-  float ndotv = clamp(dot(N, V), 0.0, 1.0);
-  float fresnel = pow(1.0 - ndotv, 4.0);
-  vec3 col = mix(waterBase, uSkyReflectColor, clamp(fresnel * 0.72 + 0.12, 0.0, 0.88));
-
-  float spec = pow(max(dot(N, H), 0.0), 64.0);
-  col += vec3(1.0, 0.95, 0.85) * spec * 0.65;
-
-  // 岸边浅水白沫 + 涉水波峰微白沫
-  float rippleCrest = clamp(abs(hC - 0.5) * 3.2, 0.0, 1.0);
-  float shoreWave = 0.5 + 0.5 * sin(vWorldPos.z * 2.8 + uTime * 3.0);
-  float shoreFoam = (1.0 - smoothstep(0.02, 0.14 + shoreWave * 0.04, bankDist)) * 0.55;
-  float foam = clamp(shoreFoam + rippleCrest * 0.48 + max(0.0, vWaveHeight) * 1.2, 0.0, 0.85);
-  col = mix(col, vec3(0.86, 0.93, 0.96), foam);
-
-  float alpha = clamp(uOpacity * (0.72 + depthFactor * 0.28 + foam * 0.2), 0.35, 0.96);
-  fragColor = vec4(col, alpha);
-}
-`;
-
-function clamp(v, lo, hi) {
-  return v < lo ? lo : v > hi ? hi : v;
-}
 
 /**
  * 一键创建语义地形 + 可变弹坑高度场 + 河道深度水体 + 3 层水花 + 局部滚动场的运行期适配器（支持 backendAdapter 与旧版 THREE）。
@@ -154,18 +63,14 @@ export function createThreeTerrainAndWaterAdapter({
   const autoMountWater = waterEnabled;
 
   const terrainData = generateSemanticTerrain({
-    worldWidthMeters: reqSize,
-    worldDepthMeters: reqSize,
-    gridWidth: reqGrid,
-    gridHeight: reqGrid,
-    seed: terrainRecipe.seed || 20261211,
+    worldWidthMeters: reqSize, worldDepthMeters: reqSize,
+    gridWidth: reqGrid, gridHeight: reqGrid, seed: terrainRecipe.seed || 20261211,
     ...terrainRecipe,
   });
   const heightField = createDeformableHeightField(terrainData);
   const meshletSystem = createTerrainMeshletSystem(terrainData, heightField);
   const waterRenderer = createSplineWaterRenderer({
-    qualityTier: waterOptions.qualityTier || WATER_QUALITY_TIERS.FULL_NORMAL,
-    ...waterOptions,
+    qualityTier: waterOptions.qualityTier || WATER_QUALITY_TIERS.FULL_NORMAL, ...waterOptions,
   });
   const splashSystem = createWaterSplashSystem();
   const interactiveField = createLocalInteractiveField2D({
@@ -174,15 +79,8 @@ export function createThreeTerrainAndWaterAdapter({
     worldSizeMeters: interactiveFieldOptions.worldSizeMeters || interactiveFieldOptions.coverageMeters || 32,
   });
 
-  const resolvedWorldSize = Math.max(
-    16,
-    Number(terrainData.worldWidthMeters || terrainData.worldSizeMeters || reqSize) || 128
-  );
-  const resolvedGridRes = Math.max(
-    2,
-    Math.trunc(Number(terrainData.gridWidth || terrainData.gridResolution || reqGrid) || 65)
-  );
-
+  const resolvedWorldSize = Math.max(16, Number(terrainData.worldWidthMeters || terrainData.worldSizeMeters || reqSize) || 128);
+  const resolvedGridRes = Math.max(2, Math.trunc(Number(terrainData.gridWidth || terrainData.gridResolution || reqGrid) || 65));
   // 预创建固定预算轻量 RVT 实例（运行期 splat4_orm <-> rvt 切档严禁反复创建/销毁，保证 4 轮切档显存 +0/+0）
   const rvtTerrain = createRuntimeVirtualTextureTerrain({
     worldSizeMeters: resolvedWorldSize,
@@ -191,218 +89,48 @@ export function createThreeTerrainAndWaterAdapter({
     tileResolution: rvtOptions.tileResolution || 64,
     ...rvtOptions,
   });
-  let activeTerrainTextureMode =
-    terrainTextureMode === TERRAIN_TEXTURE_MODES.RVT
-      ? TERRAIN_TEXTURE_MODES.RVT
-      : TERRAIN_TEXTURE_MODES.SPLAT4_ORM;
 
-  let terrainMesh = null;
-  let waterMesh = null;
-  let terrainGeometry = null;
-  let terrainMaterial = null;
-  let waterGeometry = null;
-  let waterMaterial = null;
-  let waterWaveDataTexture = null;
-  let waterWaveTextureBytes = 0;
-  let terrainCraterRefreshCount = 0;
+  let activeTerrainTextureMode = terrainTextureMode === TERRAIN_TEXTURE_MODES.RVT
+    ? TERRAIN_TEXTURE_MODES.RVT : TERRAIN_TEXTURE_MODES.SPLAT4_ORM;
   let elapsedWaterTime = 0;
   let disposed = false;
-  let originShiftTotal = [0, 0, 0];
+  let totalWadingActorsInjected = 0;
+  const originShiftTotal = [0, 0, 0];
+  const waterCfg = resolveWaterPlaneConfig(waterOptions, resolvedWorldSize, originVec);
+  const injectedSplatTextures = ktx2SplatTextures && typeof ktx2SplatTextures === 'object' ? ktx2SplatTextures : null;
+  const injectedOceanKtx2 = oceanKtx2Array || null;
 
   function sampleTerrainHeight(worldX, worldZ) {
     if (typeof heightField.sampleTerrainSurface === 'function') {
       const s = heightField.sampleTerrainSurface(worldX, worldZ);
       if (s && Number.isFinite(s.groundY)) return s.groundY;
     }
-    if (typeof heightField.sampleHeightAtWorld === 'function') {
-      return heightField.sampleHeightAtWorld(worldX, worldZ);
-    }
+    if (typeof heightField.sampleHeightAtWorld === 'function') return heightField.sampleHeightAtWorld(worldX, worldZ);
     return 0;
   }
 
-  function sampleSplatRgbAtWorld(worldX, worldZ, groundY = 0, craterDarken = 0) {
-    const gw = terrainData.gridWidth || resolvedGridRes;
-    const gh = terrainData.gridHeight || resolvedGridRes;
-    const orig = typeof terrainData.getOrigin === 'function' ? terrainData.getOrigin() : { x: -resolvedWorldSize * 0.5, z: -resolvedWorldSize * 0.5 };
-    const u = clamp((worldX - orig.x) / Math.max(1e-4, terrainData.worldWidthMeters || resolvedWorldSize), 0, 1);
-    const v = clamp((worldZ - orig.z) / Math.max(1e-4, terrainData.worldDepthMeters || resolvedWorldSize), 0, 1);
-    const ix = clamp(Math.round(u * (gw - 1)), 0, gw - 1);
-    const iz = clamp(Math.round(v * (gh - 1)), 0, gh - 1);
-    const base = (iz * gw + ix) * 4;
-    const sw = terrainData.splatWeights;
+  const terrainMount = createTerrainSurfaceMeshMount({
+    backendCtx, scene, terrainData, resolvedWorldSize, resolvedGridRes,
+    originVec, injectedSplatTextures, sampleTerrainHeight,
+  });
+  const waterMount = createDynamicWaterSurfaceMount({
+    backendCtx, scene, interactiveField, waterConfig: waterCfg, originShiftTotal,
+  });
 
-    let r = 0.42;
-    let g = 0.44;
-    let b = 0.34;
-    if (sw && base + 3 < sw.length) {
-      const w0 = sw[base] / 255;
-      const w1 = sw[base + 1] / 255;
-      const w2 = sw[base + 2] / 255;
-      const w3 = sw[base + 3] / 255;
-      const sum = Math.max(1e-4, w0 + w1 + w2 + w3);
-      r =
-        (w0 * SPLAT_PALETTE_RGB[0][0] +
-          w1 * SPLAT_PALETTE_RGB[1][0] +
-          w2 * SPLAT_PALETTE_RGB[2][0] +
-          w3 * SPLAT_PALETTE_RGB[3][0]) /
-        sum;
-      g =
-        (w0 * SPLAT_PALETTE_RGB[0][1] +
-          w1 * SPLAT_PALETTE_RGB[1][1] +
-          w2 * SPLAT_PALETTE_RGB[2][1] +
-          w3 * SPLAT_PALETTE_RGB[3][1]) /
-        sum;
-      b =
-        (w0 * SPLAT_PALETTE_RGB[0][2] +
-          w1 * SPLAT_PALETTE_RGB[1][2] +
-          w2 * SPLAT_PALETTE_RGB[2][2] +
-          w3 * SPLAT_PALETTE_RGB[3][2]) /
-        sum;
-    }
-
-    // 高度梯度微调（高坡偏岩石浅褐、低谷偏深湿土）+ 弹坑焦黑染色
-    const heightTint = clamp(0.92 + groundY * 0.08, 0.78, 1.18);
-    const scorch = clamp(1.0 - craterDarken * 0.55, 0.38, 1.0);
-    return [
-      clamp(r * heightTint * scorch, 0.05, 1.0),
-      clamp(g * heightTint * scorch, 0.05, 1.0),
-      clamp(b * heightTint * scorch, 0.05, 1.0),
-    ];
-  }
-
-  function buildInitialTerrainVertices(geo) {
-    const posAttr = geo?.attributes?.position;
-    if (!posAttr || typeof posAttr.count !== 'number') return false;
-    const count = posAttr.count;
-    const hasBufferAttr = Boolean(
-      backendCtx.hasBackend && (!backendCtx.rawThree || typeof backendCtx.rawThree.BufferAttribute === 'function') && typeof geo.setAttribute === 'function'
-    );
-    const colors = hasBufferAttr ? new Float32Array(count * 3) : null;
-
-    for (let i = 0; i < count; i += 1) {
-      const vx = typeof posAttr.getX === 'function' ? posAttr.getX(i) : posAttr.array[i * 3];
-      const vz = typeof posAttr.getZ === 'function' ? posAttr.getZ(i) : posAttr.array[i * 3 + 2];
-      const y = sampleTerrainHeight(vx, vz);
-      if (typeof posAttr.setY === 'function') posAttr.setY(i, y);
-      else if (posAttr.array) posAttr.array[i * 3 + 1] = y;
-
-      if (colors) {
-        const [r, g, b] = sampleSplatRgbAtWorld(vx, vz, y, 0);
-        colors[i * 3] = r;
-        colors[i * 3 + 1] = g;
-        colors[i * 3 + 2] = b;
-      }
-    }
-    posAttr.needsUpdate = true;
-    if (colors) {
-      geo.setAttribute('color', makeBackendBufferAttribute(backendCtx, colors, 3));
-    }
-    if (typeof geo.computeVertexNormals === 'function') geo.computeVertexNormals();
-    return Boolean(colors);
-  }
-
-  const waterCfg = resolveWaterPlaneConfig(waterOptions, resolvedWorldSize, originVec);
-  const injectedSplatTextures = ktx2SplatTextures && typeof ktx2SplatTextures === 'object' ? ktx2SplatTextures : null;
-  const injectedOceanKtx2 = oceanKtx2Array || null;
-  let totalWadingActorsInjected = 0;
-
-  function disposeWaterGpuResources() {
-    if (waterMesh && scene && typeof scene.remove === 'function') scene.remove(waterMesh);
-    waterGeometry?.dispose?.(); waterMaterial?.dispose?.(); waterWaveDataTexture?.dispose?.();
-    waterMesh = null; waterGeometry = null; waterMaterial = null; waterWaveDataTexture = null; waterWaveTextureBytes = 0;
-  }
-
-  function mountWaterMeshIfNeeded() {
-    if (!waterEnabled || waterMesh || !canBackendMountTerrainOrWater(backendCtx)) return;
-    waterGeometry = makeBackendPlaneGeometry(backendCtx, waterCfg.width, waterCfg.depth, 16, 48);
-    if (typeof waterGeometry?.rotateX === 'function') waterGeometry.rotateX(-Math.PI * 0.5);
-    const waveRes = interactiveField.resolution || 128;
-    interactiveField.syncRgba8UploadBuffer?.();
-    if (interactiveField.rgba8UploadBuffer) {
-      waterWaveDataTexture = makeBackendDataTexture(backendCtx, {
-        data: interactiveField.rgba8UploadBuffer, width: waveRes, height: waveRes,
-        format: 'rgba', type: 'unsigned_byte', wrapS: 'clamp', wrapT: 'clamp',
-        minFilter: 'linear', magFilter: 'linear', generateMipmaps: false,
-      });
-      if (waterWaveDataTexture) {
-        if ('anisotropy' in waterWaveDataTexture) waterWaveDataTexture.anisotropy = 1;
-        waterWaveTextureBytes = interactiveField.rgba8UploadBuffer.byteLength;
-      }
-    }
-    const b = typeof interactiveField.getWorldBounds === 'function' ? interactiveField.getWorldBounds() : { minX: -16, maxX: 16, minZ: -16, maxZ: 16 };
-    const invW = 1 / Math.max(1e-3, b.maxX - b.minX);
-    const invD = 1 / Math.max(1e-3, b.maxZ - b.minZ);
-    if (waterWaveDataTexture) {
-      waterMaterial = makeBackendShaderMaterial(backendCtx, {
-        glsl3: true, transparent: true, depthWrite: false,
-        uniforms: {
-          uTime: { value: elapsedWaterTime },
-          uWaveFieldTex: { value: waterWaveDataTexture },
-          uFieldBounds: { value: makeBackendVec4(backendCtx, b.minX, b.minZ, invW, invD) },
-          uShallowColor: { value: makeBackendVec3(backendCtx, ...waterCfg.shallowColor) },
-          uDeepColor: { value: makeBackendVec3(backendCtx, ...waterCfg.deepColor) },
-          uSkyReflectColor: { value: makeBackendVec3(backendCtx, ...waterCfg.skyReflectColor) },
-          uSunDir: { value: makeBackendVec3(backendCtx, 0.45, 0.82, 0.35) },
-          uOpacity: { value: waterCfg.opacity },
-        },
-        vertexShader: THREE_GLSL3_DYNAMIC_WATER_VERT,
-        fragmentShader: THREE_GLSL3_DYNAMIC_WATER_FRAG,
-      });
-    }
-    if (!waterMaterial) {
-      waterMaterial = makeBackendTerrainSurfaceMaterial(backendCtx, { color: 0x1d6c88, roughness: 0.22, metalness: 0.12, transparent: true, opacity: waterCfg.opacity });
-    }
-    if (waterMaterial) {
-      waterMesh = makeBackendMesh(backendCtx, waterGeometry, waterMaterial, 'FtSplineWaterSurface');
-      const mountX = waterCfg.centerX + originShiftTotal[0];
-      const mountY = waterCfg.waterY + originShiftTotal[1];
-      const mountZ = waterCfg.centerZ + originShiftTotal[2];
-      waterMesh.position.set?.(mountX, mountY, mountZ);
-      if (!waterMesh.position.set) { waterMesh.position.x = mountX; waterMesh.position.y = mountY; waterMesh.position.z = mountZ; }
-      if (waterMesh.rotation) waterMesh.rotation.y = waterCfg.rotationY;
-      if (scene && typeof scene.add === 'function') scene.add(waterMesh);
-    }
-  }
+  if (autoMountTerrain) terrainMount.mountIfNeeded();
+  if (waterEnabled) waterMount.mountIfNeeded(elapsedWaterTime);
 
   function setWaterEnabled(flag) {
     if (disposed) return false;
     const next = Boolean(flag);
     if (next === waterEnabled) return waterEnabled;
     waterEnabled = next;
-    if (!waterEnabled) disposeWaterGpuResources();
-    else mountWaterMeshIfNeeded();
+    if (!waterEnabled) waterMount.disposeGpu();
+    else waterMount.mountIfNeeded(elapsedWaterTime);
     return waterEnabled;
   }
 
-  // 可选自动装配真实高度场起伏地形网格与动态水波着色器网格
-  if (canBackendMountTerrainOrWater(backendCtx)) {
-    const size = resolvedWorldSize;
-    const segs = Math.max(1, Math.min(64, resolvedGridRes - 1));
-    if (autoMountTerrain) {
-      terrainGeometry = makeBackendPlaneGeometry(backendCtx, size, size, segs, segs);
-      if (typeof terrainGeometry?.rotateX === 'function') terrainGeometry.rotateX(-Math.PI * 0.5);
-      const hasVertexColors = buildInitialTerrainVertices(terrainGeometry);
-      terrainMaterial = makeBackendTerrainSurfaceMaterial(backendCtx, {
-        color: hasVertexColors ? 0xffffff : 0x5c6654,
-        vertexColors: hasVertexColors,
-        map: injectedSplatTextures?.baseMap || null,
-        roughness: 0.9,
-        metalness: 0.05,
-      });
-      if (terrainMaterial) {
-        terrainMesh = makeBackendMesh(backendCtx, terrainGeometry, terrainMaterial, 'FtTerrainMeshletSurface');
-        terrainMesh.position.set?.(originVec[0], originVec[1], originVec[2]);
-        if (!terrainMesh.position.set) { terrainMesh.position.x = originVec[0]; terrainMesh.position.y = originVec[1]; terrainMesh.position.z = originVec[2]; }
-        terrainMesh.receiveShadow = true;
-        if (scene && typeof scene.add === 'function') scene.add(terrainMesh);
-      }
-    }
-    if (waterEnabled) mountWaterMeshIfNeeded();
-  }
-
-  /**
-   * 实时弹坑压印：同步更新 CPU DeformableHeightField 与 Three.js 局部顶点 Y/法线/焦黑顶点色（0 网格重建、显存 +0/+0）。
-   */
+  /** 实时弹坑压印：同步更新 CPU DeformableHeightField 与局部地形顶点（0 网格重建、显存 +0/+0）。 */
   function stampCrater(params = {}) {
     if (disposed) return null;
     const cx = Number(params.x ?? params.worldX) || 0;
@@ -410,129 +138,36 @@ export function createThreeTerrainAndWaterAdapter({
     const rawDepth = params.depth ?? params.depthMeters;
     const absDepth = Math.abs(rawDepth !== undefined && rawDepth !== null ? Number(rawDepth) : 0.45);
     const radius = Math.max(0.25, Number(params.radius ?? params.radiusMeters) || 2.0);
-    const stampRes =
-      typeof heightField.applyDeformStamp === 'function'
-        ? heightField.applyDeformStamp({
-            x: cx,
-            z: cz,
-            radius,
-            depth: absDepth,
-            ...(params.rimHeight !== undefined ? { rimHeight: params.rimHeight } : {}),
-            ...(params.profile !== undefined ? { profile: params.profile } : {}),
-          })
-        : null;
-
-    // 局部刷新受影响顶点高度、焦黑顶点色与法线（严禁整网格重建）
-    let updatedVertices = 0;
-    const posAttr = terrainGeometry?.attributes?.position;
-    if (posAttr && typeof posAttr.count === 'number') {
-      const colorAttr = terrainGeometry.attributes?.color || null;
-      const meshOffX = terrainMesh?.position?.x || 0;
-      const meshOffZ = terrainMesh?.position?.z || 0;
-      const cellMargin = (resolvedWorldSize / Math.max(1, resolvedGridRes - 1)) * 1.5;
-      const searchR = radius + cellMargin;
-      const searchR2 = searchR * searchR;
-
-      for (let i = 0; i < posAttr.count; i += 1) {
-        const lx = typeof posAttr.getX === 'function' ? posAttr.getX(i) : posAttr.array[i * 3];
-        const lz = typeof posAttr.getZ === 'function' ? posAttr.getZ(i) : posAttr.array[i * 3 + 2];
-        const wx = lx + meshOffX;
-        const wz = lz + meshOffZ;
-        const dx = wx - cx;
-        const dz = wz - cz;
-        const distSq = dx * dx + dz * dz;
-        if (distSq > searchR2) continue;
-
-        const nextY = sampleTerrainHeight(wx, wz);
-        if (typeof posAttr.setY === 'function') posAttr.setY(i, nextY);
-        else if (posAttr.array) posAttr.array[i * 3 + 1] = nextY;
-
-        if (colorAttr) {
-          const dist = Math.sqrt(distSq);
-          const craterDarken = clamp(1.0 - dist / Math.max(0.01, radius), 0, 1);
-          const [r, g, b] = sampleSplatRgbAtWorld(wx, wz, nextY, craterDarken);
-          if (typeof colorAttr.setXYZ === 'function') colorAttr.setXYZ(i, r, g, b);
-          else if (colorAttr.array) {
-            colorAttr.array[i * 3] = r;
-            colorAttr.array[i * 3 + 1] = g;
-            colorAttr.array[i * 3 + 2] = b;
-          }
-        }
-        updatedVertices += 1;
-      }
-
-      if (updatedVertices > 0) {
-        posAttr.needsUpdate = true;
-        if (colorAttr) colorAttr.needsUpdate = true;
-        if (typeof terrainGeometry.computeVertexNormals === 'function') {
-          terrainGeometry.computeVertexNormals();
-        }
-        terrainCraterRefreshCount += 1;
-      }
-    }
-
+    const stampRes = typeof heightField.applyDeformStamp === 'function'
+      ? heightField.applyDeformStamp({
+          x: cx, z: cz, radius, depth: absDepth,
+          ...(params.rimHeight !== undefined ? { rimHeight: params.rimHeight } : {}),
+          ...(params.profile !== undefined ? { profile: params.profile } : {}),
+        })
+      : null;
+    const updatedVertices = terrainMount.refreshCraterVertices(cx, cz, radius);
     return stampRes ? { ...stampRes, updatedVertices } : { applied: false, updatedVertices };
   }
 
   function update(deltaSeconds = 1 / 60, {
-    playerPosition = [0, 0, 0],
-    playerSpeedMetersPerSec = 0,
-    isWading = false,
-    wadingActors = null,
-    sunDirection = null,
+    playerPosition = [0, 0, 0], playerSpeedMetersPerSec = 0, isWading = false, wadingActors = null, sunDirection = null,
   } = {}) {
     if (disposed) return null;
-
     const dt = Math.max(0, Number(deltaSeconds) || 0);
     elapsedWaterTime += dt;
-    const px = Number(playerPosition[0]) || 0;
-    const pz = Number(playerPosition[2]) || 0;
-
     if (waterEnabled) {
-      if (typeof interactiveField.recenter === 'function') interactiveField.recenter(px, pz);
-      totalWadingActorsInjected += injectWadingActorsRipples(interactiveField, {
-        wadingActors,
-        playerPosition,
-        playerSpeedMetersPerSec,
-        isWading,
-      });
-      if (typeof interactiveField.step === 'function') interactiveField.step(dt);
-      if (typeof interactiveField.syncRgba8UploadBuffer === 'function') interactiveField.syncRgba8UploadBuffer();
+      interactiveField.recenter?.(Number(playerPosition[0]) || 0, Number(playerPosition[2]) || 0);
+      totalWadingActorsInjected += injectWadingActorsRipples(interactiveField, { wadingActors, playerPosition, playerSpeedMetersPerSec, isWading });
+      interactiveField.step?.(dt);
+      interactiveField.syncRgba8UploadBuffer?.();
     }
-
-    // 原地刷新水面动态波纹纹理与 shader uniform（0 每帧对象分配）
-    if (waterWaveDataTexture) {
-      waterWaveDataTexture.needsUpdate = true;
-    }
-    if (waterMaterial?.uniforms) {
-      if (waterMaterial.uniforms.uTime) waterMaterial.uniforms.uTime.value = elapsedWaterTime;
-      if (waterMaterial.uniforms.uFieldBounds && typeof interactiveField.getWorldBounds === 'function') {
-        const b = interactiveField.getWorldBounds();
-        waterMaterial.uniforms.uFieldBounds.value.set(
-          b.minX,
-          b.minZ,
-          1 / Math.max(1e-3, b.maxX - b.minX),
-          1 / Math.max(1e-3, b.maxZ - b.minZ)
-        );
-      }
-      if (Array.isArray(sunDirection) && waterMaterial.uniforms.uSunDir?.value) {
-        const sv = waterMaterial.uniforms.uSunDir.value;
-        if (typeof sv.set === 'function') sv.set(sunDirection[0] || 0.45, sunDirection[1] || 0.82, sunDirection[2] || 0.35);
-      }
-    }
-
+    waterMount.syncUniforms(elapsedWaterTime, sunDirection);
     const splashState = typeof splashSystem.updateActor === 'function'
-      ? splashSystem.updateActor({
-        actorId: 'player',
-        speedMetersPerSec: playerSpeedMetersPerSec,
-        waterDepthMeters: isWading ? 0.35 : 0,
-        deltaSeconds: dt,
-      })
+      ? splashSystem.updateActor({ actorId: 'player', speedMetersPerSec: playerSpeedMetersPerSec, waterDepthMeters: isWading ? 0.35 : 0, deltaSeconds: dt })
       : null;
-
     return {
-      terrainDrawCalls: terrainMesh ? 1 : 0,
-      waterDrawCalls: waterMesh ? 1 : 0,
+      terrainDrawCalls: terrainMount.mesh ? 1 : 0,
+      waterDrawCalls: waterMount.mesh ? 1 : 0,
       splashState,
       textureUnitsUsed: TERRAIN_AND_WATER_TEXTURE_UNITS.TOTAL,
     };
@@ -540,39 +175,24 @@ export function createThreeTerrainAndWaterAdapter({
 
   function setTerrainTextureMode(nextMode) {
     if (disposed) return activeTerrainTextureMode;
-    activeTerrainTextureMode =
-      nextMode === TERRAIN_TEXTURE_MODES.RVT
-        ? TERRAIN_TEXTURE_MODES.RVT
-        : TERRAIN_TEXTURE_MODES.SPLAT4_ORM;
+    activeTerrainTextureMode = nextMode === TERRAIN_TEXTURE_MODES.RVT ? TERRAIN_TEXTURE_MODES.RVT : TERRAIN_TEXTURE_MODES.SPLAT4_ORM;
     return activeTerrainTextureMode;
   }
 
   function onContextRestored() {
     if (disposed) return { geometriesDelta: 0, texturesDelta: 0 };
-    if (waterWaveDataTexture) {
-      if (typeof interactiveField.syncRgba8UploadBuffer === 'function') {
-        interactiveField.syncRgba8UploadBuffer();
-      }
-      waterWaveDataTexture.needsUpdate = true;
-    }
-    return { geometriesDelta: 0, texturesDelta: 0, waterWaveRestored: Boolean(waterWaveDataTexture) };
+    return { geometriesDelta: 0, texturesDelta: 0, waterWaveRestored: waterMount.onContextRestored() };
   }
 
   function applyOriginShift(dx, dy, dz) {
     if (disposed) return;
-    originShiftTotal[0] += dx;
-    originShiftTotal[1] += dy;
-    originShiftTotal[2] += dz;
-    if (typeof heightField.applyOriginShift === 'function') heightField.applyOriginShift(dx, dy, dz);
-    if (typeof interactiveField.applyOriginShift === 'function') interactiveField.applyOriginShift(dx, dy, dz);
-    if (typeof waterRenderer.applyOriginShift === 'function') waterRenderer.applyOriginShift(dx, dy, dz);
-    if (typeof rvtTerrain.applyOriginShift === 'function') rvtTerrain.applyOriginShift(dx, dy, dz);
-    if (terrainMesh?.position) {
-      terrainMesh.position.x += dx; terrainMesh.position.y += dy; terrainMesh.position.z += dz;
-    }
-    if (waterMesh?.position) {
-      waterMesh.position.x += dx; waterMesh.position.y += dy; waterMesh.position.z += dz;
-    }
+    originShiftTotal[0] += dx; originShiftTotal[1] += dy; originShiftTotal[2] += dz;
+    heightField.applyOriginShift?.(dx, dy, dz);
+    interactiveField.applyOriginShift?.(dx, dy, dz);
+    waterRenderer.applyOriginShift?.(dx, dy, dz);
+    rvtTerrain.applyOriginShift?.(dx, dy, dz);
+    terrainMount.applyOriginShift(dx, dy, dz);
+    waterMount.applyOriginShift(dx, dy, dz);
   }
 
   function getMemoryBytes() {
@@ -581,54 +201,37 @@ export function createThreeTerrainAndWaterAdapter({
     const sBytes = terrainData.splatWeights?.byteLength || 0;
     const fDiag = waterEnabled && typeof interactiveField.getDiagnostics === 'function' ? interactiveField.getDiagnostics() : null;
     const fBytes = fDiag?.interactiveFieldMemBytes || fDiag?.vramBytes || fDiag?.memoryBytes || 0;
-    return hBytes + sBytes + fBytes + (waterEnabled ? waterWaveTextureBytes : 0);
+    return hBytes + sBytes + fBytes + (waterEnabled ? waterMount.textureBytes : 0);
   }
 
   function getDiagnostics() {
     const mDiag = typeof meshletSystem.getDiagnostics === 'function' ? meshletSystem.getDiagnostics() : null;
     return {
-      adapterName: 'ThreeTerrainAndWaterAdapter',
-      worldSizeMeters: resolvedWorldSize,
-      worldOrigin: [...originVec],
-      splatSemantics: SPLAT_CHANNEL_SEMANTICS,
-      hasInjectedKtx2Splat: Boolean(injectedSplatTextures),
-      hasInjectedOceanKtx2: Boolean(injectedOceanKtx2),
-      meshletCount: mDiag?.meshletCount || 16,
-      autoMountTerrain,
-      autoMountWater,
-      waterEnabled,
-      waterConfig: { ...waterCfg },
-      totalWadingActorsInjected,
-      hasTerrainMesh: Boolean(terrainMesh),
-      hasWaterMesh: Boolean(waterMesh),
-      hasWaterWaveDataTexture: Boolean(waterWaveDataTexture),
-      terrainCraterRefreshCount,
-      terrainTextureMode: activeTerrainTextureMode,
-      textureUnitsUsed: waterEnabled ? TERRAIN_AND_WATER_TEXTURE_UNITS.TOTAL : 3,
-      originShiftTotal: [...originShiftTotal],
-      memoryBytes: getMemoryBytes(),
-      disposed,
+      adapterName: 'ThreeTerrainAndWaterAdapter', worldSizeMeters: resolvedWorldSize, worldOrigin: [...originVec],
+      splatSemantics: SPLAT_CHANNEL_SEMANTICS, hasInjectedKtx2Splat: Boolean(injectedSplatTextures), hasInjectedOceanKtx2: Boolean(injectedOceanKtx2),
+      meshletCount: mDiag?.meshletCount || 16, autoMountTerrain, autoMountWater, waterEnabled, waterConfig: { ...waterCfg },
+      totalWadingActorsInjected, hasTerrainMesh: Boolean(terrainMount.mesh), hasWaterMesh: Boolean(waterMount.mesh),
+      hasWaterWaveDataTexture: Boolean(waterMount.waveDataTexture), terrainCraterRefreshCount: terrainMount.craterRefreshCount,
+      terrainTextureMode: activeTerrainTextureMode, textureUnitsUsed: waterEnabled ? TERRAIN_AND_WATER_TEXTURE_UNITS.TOTAL : 3,
+      originShiftTotal: [...originShiftTotal], memoryBytes: getMemoryBytes(), disposed,
     };
   }
 
   function dispose() {
     if (disposed) return;
-    if (terrainMesh && scene && typeof scene.remove === 'function') scene.remove(terrainMesh);
-    disposeWaterGpuResources();
-    terrainGeometry?.dispose?.(); terrainMaterial?.dispose?.();
+    terrainMount.disposeGpu();
+    waterMount.disposeGpu();
     meshletSystem?.dispose?.(); interactiveField?.dispose?.(); waterRenderer?.dispose?.(); splashSystem?.dispose?.(); rvtTerrain?.dispose?.();
-    terrainMesh = null; terrainGeometry = null; terrainMaterial = null;
     disposed = true;
   }
 
   return {
     terrainData, heightField, meshletSystem, waterRenderer, splashSystem, interactiveField, rvtTerrain,
-    get terrainMesh() { return terrainMesh; },
-    get waterMesh() { return waterMesh; },
-    get waterWaveDataTexture() { return waterWaveDataTexture; },
+    get terrainMesh() { return terrainMount.mesh; },
+    get waterMesh() { return waterMount.mesh; },
+    get waterWaveDataTexture() { return waterMount.waveDataTexture; },
     getTerrainTextureMode: () => activeTerrainTextureMode,
-    setTerrainTextureMode,
-    setWaterEnabled,
+    setTerrainTextureMode, setWaterEnabled,
     getTextureUnitCount: () => (waterEnabled ? TERRAIN_AND_WATER_TEXTURE_UNITS.TOTAL : 3),
     sampleTerrainHeight, stampCrater, update, onContextRestored, applyOriginShift, getMemoryBytes, getDiagnostics, dispose,
   };

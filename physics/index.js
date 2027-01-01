@@ -24,3 +24,4 @@ export * from './FtKinematicCharacterController.js';
 export * from './FtPhysicsJobStepper.js';
 export * from './FtCollisionLayerMatrix.js';
 export * from './FtPhysicsMaterialLibrary.js';
+export * from './FtBallisticsAndMissilePhysics.js';

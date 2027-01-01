@@ -2,6 +2,12 @@
 // 固化 2026-12-31 21:00 永久规范：WebGPU 与 WebGL2 对比必须运行 100% 同一场景（相机/光源/材质/实体逐项一致），
 // 仅按后端能力显式分轨：WebGPU 旗舰轨 (FT-VM+FT-Instance+FT-SRPBatcher) vs WebGL2 基准轨 (FT-Instance+FT-SRPBatcher)。
 
+import {
+  FT_PARITY_COLOR_CALIBRATION_DEFAULTS,
+  normalizeParityColorCalibration,
+  measureDualBackendColorDrift,
+} from './FtParityColorCalibration.js';
+
 export const FT_DUAL_BACKEND_PARITY_SCHEMA = 'ft.parity.dual-backend-scene/v1';
 
 export const FT_DUAL_BACKEND_STACK_CONTRACTS = Object.freeze({
@@ -132,12 +138,13 @@ function computeDescriptorHashes(desc) {
   const lightsHash = computeCanonicalParityHash(desc.lights);
   const materialsHash = computeCanonicalParityHash(desc.materials);
   const entitiesHash = computeCanonicalParityHash(desc.entities);
-  return { camerasHash, lightsHash, materialsHash, entitiesHash, sceneParityHash: computeCanonicalParityHash({ camerasHash, lightsHash, materialsHash, entitiesHash }) };
+  const colorCalibrationHash = computeCanonicalParityHash(desc.colorCalibration || FT_PARITY_COLOR_CALIBRATION_DEFAULTS);
+  return { camerasHash, lightsHash, materialsHash, entitiesHash, colorCalibrationHash, sceneParityHash: computeCanonicalParityHash({ camerasHash, lightsHash, materialsHash, entitiesHash, colorCalibrationHash }) };
 }
 
-/** 创建确定性、框架无关的 WebGPU / WebGL2 唯一同场景基准蓝图描述器（>=400 实例化柱阵 + 12 PBR 材质球 + 雕像基座）。 */
+/** 创建确定性、框架无关的 WebGPU / WebGL2 唯一同场景基准蓝图描述器（含统一曝光/Gamma/ToneMap 校准契约）。 */
 export function createFtDualBackendParitySceneDescriptor({
-  backend = 'webgpu', pillarRows = 20, pillarCols = 20, statueCount = 24, seed = 17801,
+  backend = 'webgpu', pillarRows = 20, pillarCols = 20, statueCount = 24, seed = 17801, colorCalibration = null,
 } = {}) {
   const normBackend = String(backend || 'webgpu').toLowerCase() === 'webgl2' ? 'webgl2' : 'webgpu';
   const safeRows = Math.max(20, Math.trunc(Number(pillarRows) || 20));
@@ -151,9 +158,11 @@ export function createFtDualBackendParitySceneDescriptor({
   }));
   const materials = CANONICAL_MATERIALS.map((m) => ({ ...m, albedo: [...m.albedo] }));
   const entities = buildCanonicalEntities(safeRows, safeCols, safeStatues, seed);
+  const normCalibration = normalizeParityColorCalibration(colorCalibration);
   const descriptor = {
     schema: FT_DUAL_BACKEND_PARITY_SCHEMA, backend: normBackend, seed: Math.trunc(Number(seed) || 17801),
     renderStack: FT_DUAL_BACKEND_STACK_CONTRACTS[normBackend],
+    colorCalibration: normCalibration,
     cameras, lights, materials, entities,
     entitiesSummary: {
       totalEntities: entities.materialSpheres.length + entities.pillars.length + entities.statuePedestals.length,
@@ -191,6 +200,8 @@ export function validateParitySceneEquivalence(webgpuDesc, webgl2Desc) {
   if (liveGpu.lightsHash !== liveGl.lightsHash) violations.push('lights_mismatch');
   if (liveGpu.materialsHash !== liveGl.materialsHash) violations.push('materials_mismatch');
   if (liveGpu.entitiesHash !== liveGl.entitiesHash) violations.push('entities_mismatch');
+  const colorDrift = measureDualBackendColorDrift(webgpuDesc.colorCalibration, webgl2Desc.colorCalibration);
+  if (liveGpu.colorCalibrationHash !== liveGl.colorCalibrationHash || !colorDrift.withinTolerance) violations.push('color_calibration_mismatch');
 
   const gpuPillars = webgpuDesc.entities?.pillars?.length || 0;
   const glPillars = webgl2Desc.entities?.pillars?.length || 0;
@@ -203,8 +214,8 @@ export function validateParitySceneEquivalence(webgpuDesc, webgl2Desc) {
     equivalent: violations.length === 0, violations,
     summary: {
       webgpuSceneHash: liveGpu.sceneParityHash, webgl2SceneHash: liveGl.sceneParityHash,
-      entityCountWebGpu: gpuTotal, entityCountWebGl2: glTotal,
-      checkedDimensions: ['schema', 'backends', 'renderStacks', 'cameras', 'lights', 'materials', 'entities'],
+      entityCountWebGpu: gpuTotal, entityCountWebGl2: glTotal, colorDrift,
+      checkedDimensions: ['schema', 'backends', 'renderStacks', 'colorCalibration', 'cameras', 'lights', 'materials', 'entities'],
     },
   };
 }

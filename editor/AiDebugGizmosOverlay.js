@@ -5,6 +5,7 @@
 //   - 4 层色盲友好独立开关（默认 L1+L2 <= 2 层、高度与虚实线双编码、严禁使用黄色或问号 ? 形状，绝不与 NPC 头顶黄色 ? 撞形）。
 
 import { AI_DEBUG_CHANNEL_STRIDES } from '../core/AiDebugSnapshotContract.js';
+import { createEditorGizmoGeometryFactory } from './FtEditorGizmoGeometryFactory.js';
 
 export const AI_GIZMO_LAYER_IDS = Object.freeze({
   L1_PERCEPTION_AND_SAFEZONE: 'L1_PERCEPTION_AND_SAFEZONE',
@@ -310,26 +311,23 @@ export function createAiDebugGizmosOverlay({
   }
 
   /**
-   * 可选 Three.js 场景叠加绘制助手（零 DOM，便于在 FTEditor 与基准页直接渲染 3D 调试线框）。
+   * 跨 Web 3D 后端场景叠加绘制助手（零 DOM / 0 裸 THREE.*，同时兼容 IFtWeb3dBackendDriver 与旧版 THREE 命名空间）。
    */
-  function syncToThreeGroup(THREE, targetGroup, snapshotView) {
-    if (!THREE || !targetGroup) return 0;
+  function syncToThreeGroup(backendOrThree, targetGroup, snapshotView) {
+    if (!backendOrThree || !targetGroup) return 0;
+    const factory = createEditorGizmoGeometryFactory(backendOrThree);
+    if (!factory.hasBackend) return 0;
     while (targetGroup.children.length > 0) {
       const child = targetGroup.children.pop();
-      if (child.geometry && typeof child.geometry.dispose === 'function') child.geometry.dispose();
-      if (child.material && typeof child.material.dispose === 'function') child.material.dispose();
+      factory.disposeResource(child?.geometry);
+      factory.disposeResource(child?.material);
     }
     const primitives = buildDrawPrimitives(snapshotView);
     if (primitives.length === 0) return 0;
 
     const addLineLoop = (pts, colorHex, dashed = false) => {
-      const geo = new THREE.BufferGeometry().setFromPoints(pts);
-      const mat = dashed
-        ? new THREE.LineDashedMaterial({ color: colorHex, dashSize: 0.35, gapSize: 0.2 })
-        : new THREE.LineBasicMaterial({ color: colorHex });
-      const line = new THREE.Line(geo, mat);
-      if (dashed && typeof line.computeLineDistances === 'function') line.computeLineDistances();
-      targetGroup.add(line);
+      const line = factory.createDebugLine(pts, { color: colorHex, dashed });
+      if (line) targetGroup.add(line);
     };
 
     for (let i = 0; i < primitives.length; i += 1) {
@@ -338,12 +336,12 @@ export function createAiDebugGizmosOverlay({
         const halfAngle = Math.acos(Math.max(-1, Math.min(1, p.fovCosHalf)));
         const baseYaw = Math.atan2(p.facingX, p.facingZ);
         const segs = 12;
-        const pts = [new THREE.Vector3(p.x, p.y, p.z)];
+        const pts = [[p.x, p.y, p.z]];
         for (let s = 0; s <= segs; s += 1) {
           const a = baseYaw - halfAngle + (2 * halfAngle * s) / segs;
-          pts.push(new THREE.Vector3(p.x + Math.sin(a) * p.range, p.y, p.z + Math.cos(a) * p.range));
+          pts.push([p.x + Math.sin(a) * p.range, p.y, p.z + Math.cos(a) * p.range]);
         }
-        pts.push(new THREE.Vector3(p.x, p.y, p.z));
+        pts.push([p.x, p.y, p.z]);
         addLineLoop(pts, p.color, p.dashed);
       } else if (p.kind === 'sound_ring' || p.kind === 'safe_zone_ring' || p.kind === 'lod_bucket_ring') {
         const r = p.kind === 'lod_bucket_ring' ? 0.65 + p.bucket * 0.25 : p.radius;
@@ -351,39 +349,39 @@ export function createAiDebugGizmosOverlay({
         const pts = [];
         for (let s = 0; s <= segs; s += 1) {
           const a = (s / segs) * Math.PI * 2;
-          pts.push(new THREE.Vector3(p.x + Math.cos(a) * r, p.y, p.z + Math.sin(a) * r));
+          pts.push([p.x + Math.cos(a) * r, p.y, p.z + Math.sin(a) * r]);
         }
         addLineLoop(pts, p.color, p.dashed);
       } else if (p.kind === 'lkp_diamond') {
         const d = 0.42;
         addLineLoop([
-          new THREE.Vector3(p.x, p.y, p.z - d),
-          new THREE.Vector3(p.x + d, p.y, p.z),
-          new THREE.Vector3(p.x, p.y, p.z + d),
-          new THREE.Vector3(p.x - d, p.y, p.z),
-          new THREE.Vector3(p.x, p.y, p.z - d),
+          [p.x, p.y, p.z - d],
+          [p.x + d, p.y, p.z],
+          [p.x, p.y, p.z + d],
+          [p.x - d, p.y, p.z],
+          [p.x, p.y, p.z - d],
         ], p.color, true);
       } else if (p.kind === 'combat_slot_marker') {
         const r = p.roleCode === 0 ? 0.45 : 0.35;
         const pts = [];
         for (let s = 0; s <= 12; s += 1) {
           const a = (s / 12) * Math.PI * 2;
-          pts.push(new THREE.Vector3(p.x + Math.cos(a) * r, p.y, p.z + Math.sin(a) * r));
+          pts.push([p.x + Math.cos(a) * r, p.y, p.z + Math.sin(a) * r]);
         }
         addLineLoop(pts, p.color, p.dashed);
       } else if (p.kind === 'attack_token_beam') {
         addLineLoop([
-          new THREE.Vector3(p.x0, p.y0, p.z0),
-          new THREE.Vector3(p.x1, p.y1, p.z1),
+          [p.x0, p.y0, p.z0],
+          [p.x1, p.y1, p.z1],
         ], p.color, false);
       } else if (p.kind === 'rvo_velocity_arrow') {
         addLineLoop([
-          new THREE.Vector3(p.x, p.y, p.z),
-          new THREE.Vector3(p.x + p.actualVx * 0.55, p.y, p.z + p.actualVz * 0.55),
+          [p.x, p.y, p.z],
+          [p.x + p.actualVx * 0.55, p.y, p.z + p.actualVz * 0.55],
         ], p.color, false);
         addLineLoop([
-          new THREE.Vector3(p.x, p.y + 0.03, p.z),
-          new THREE.Vector3(p.x + p.prefVx * 0.55, p.y + 0.03, p.z + p.prefVz * 0.55),
+          [p.x, p.y + 0.03, p.z],
+          [p.x + p.prefVx * 0.55, p.y + 0.03, p.z + p.prefVz * 0.55],
         ], p.prefColor, true);
       }
     }
@@ -408,6 +406,7 @@ export function createAiDebugGizmosOverlay({
     setVisible,
     buildDrawPrimitives,
     syncToThreeGroup,
+    syncToBackendGroup: syncToThreeGroup,
     getState,
   };
 }

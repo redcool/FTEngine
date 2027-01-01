@@ -13,19 +13,11 @@
     "tools/audit-three-usage.mjs"
   ],
   "summary": {
-    "totalFiles": 14,
+    "totalFiles": 12,
     "totalBareImports": 3,
-    "totalGlobalRefs": 394
+    "totalGlobalRefs": 357
   },
   "files": {
-    "editor/AiDebugGizmosOverlay.js": {
-      "bareImports": 0,
-      "globalRefs": 20
-    },
-    "editor/ThreeTransformGizmoOverlay.js": {
-      "bareImports": 0,
-      "globalRefs": 17
-    },
     "examples/async-streaming/V1150StreamingDemoRuntime.js": {
       "bareImports": 1,
       "globalRefs": 44

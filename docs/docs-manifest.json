@@ -1,7 +1,7 @@
 {
   "$schema": "ft.engine.docs-manifest/v1",
   "engine": "FTEngine",
-  "version": "0.33.0.0",
+  "version": "0.34.0.0",
   "updatedAt": "2027-01-01",
   "defaultDocId": "docs-home",
   "assets": [
@@ -20,16 +20,18 @@
     { "id": "editor_design", "order": 60, "label": "06 编辑器、工具链与设计体系", "description": "FTEditor 3.0 宋韵敦煌设计系统、展示台规范、发包与远端调试" }
   ],
   "documents": [
-    { "id": "docs-home", "title": "FTEngine 官方帮助文档总入口", "path": "README.md", "category": "plan", "status": "active", "order": 1, "summary": "FTEngine v0.33.0.0 官方文档库总导航与 6 大帮助文档栏目索引" },
-    { "id": "plan-readme", "title": "引擎计划中枢导航", "path": "plan/README.md", "category": "plan", "status": "active", "order": 10, "summary": "docs/plan/ 目录职责说明、v0.33.0.0 版本同步更新与防漂移维护铁律" },
-    { "id": "plan-roadmap", "title": "14 大引擎域成熟度路线图", "path": "plan/ROADMAP.md", "category": "plan", "status": "active", "order": 20, "summary": "对齐 v0.31.0.0 → v0.33.0.0 代码真源的全特性 14 域成熟度全景与中长期战略节奏" },
-    { "id": "plan-next", "title": "当前在建与下阶段细节计划 (#184 v0.33.0.0 & v0.34+)", "path": "plan/NEXT_PLANS.md", "category": "plan", "status": "active", "order": 30, "summary": "决策 #182/#183 已封版归档、决策 #184 (v0.33.0.0) UE 房间服/rendering 解耦/网络面板收官及 v0.34+ 规划" },
-    { "id": "plan-completed", "title": "已完成重大里程碑归档 (v0.1~v0.33.0.0)", "path": "plan/COMPLETED_MILESTONES.md", "category": "plan", "status": "active", "order": 40, "summary": "按 6 大引擎支柱分类归档截至 v0.33.0.0（含 FT-GPU-Particle / FTWater 2.2 / 双端粒子物理 / AI Agent 试玩 / UE 房间服）的全部能力与基线" },
+    { "id": "docs-home", "title": "FTEngine 官方帮助文档总入口", "path": "README.md", "category": "plan", "status": "active", "order": 1, "summary": "FTEngine v0.34.0.0 官方文档库总导航与 6 大帮助文档栏目索引" },
+    { "id": "plan-readme", "title": "引擎计划中枢导航", "path": "plan/README.md", "category": "plan", "status": "active", "order": 10, "summary": "docs/plan/ 目录职责说明、v0.34.0.0 版本同步更新与防漂移维护铁律" },
+    { "id": "plan-roadmap", "title": "14 大引擎域成熟度路线图", "path": "plan/ROADMAP.md", "category": "plan", "status": "active", "order": 20, "summary": "对齐 v0.33.0.0 → v0.34.0.0 代码真源的全特性 14 域成熟度全景与中长期战略节奏" },
+    { "id": "plan-next", "title": "当前在建与下阶段细节计划 (#185 v0.34.0.0 & v0.35+)", "path": "plan/NEXT_PLANS.md", "category": "plan", "status": "active", "order": 30, "summary": "决策 #184 已封版归档、决策 #185 (v0.34.0.0) 全域白盒审计瘦身/制导导弹物理/editor 0 裸 Three 与 v1100 全面板收编及 v0.35+ 规划" },
+    { "id": "plan-completed", "title": "已完成重大里程碑归档 (v0.1~v0.34.0.0)", "path": "plan/COMPLETED_MILESTONES.md", "category": "plan", "status": "active", "order": 40, "summary": "按 6 大引擎支柱分类归档截至 v0.34.0.0（含 UE 房间服 / 全 editor 0 裸 THREE / 弹道制导导弹 / 图形系统深度审计）的全部能力与基线" },
     { "id": "plan-human-test-checklist", "title": "明日公司实机测试核对清单 (v0.30→v0.33)", "path": "plan/TOMORROW_HUMAN_TEST_CHECKLIST.md", "category": "plan", "status": "active", "order": 45, "summary": "人类主理人明日到公司集中烤机与逐项体验核对表（入口、重点动作与预期表现）" },
     { "id": "plan-water-physics", "title": "FTWater 2.2 水面交互与水体物理整合计划", "path": "plan/WATER_INTERACTION_AND_PHYSICS_PLAN.md", "category": "plan", "status": "active", "order": 50, "summary": "水面涟漪/飞溅/湿润交互开关 + 多浮筒浮力/阻力/水流推力物理开关整合设计" },
     { "id": "plan-particle-physics", "title": "统一粒子物理引擎与可插拔双端步进计划", "path": "plan/PHYSICS_PARTICLE_ENGINE_PLAN.md", "category": "plan", "status": "active", "order": 55, "summary": "独立步进器（WebGPU Compute 默认 ↔ CPU WorkerJobSystem）+ 粒子刚体/柔体/布料/水体耦合规划" },
     { "id": "plan-input-agent", "title": "跨端输入体系梳理与 AI Agent 试玩输入计划", "path": "plan/INPUT_AND_AGENT_PLAYTEST_PLAN.md", "category": "plan", "status": "active", "order": 60, "summary": "键鼠/手柄/触屏体检补齐 + FtAgentPlaytestInputProvider 语义操控、录制回放、人类让权与 MCP 桥" },
     { "id": "plan-network-ue", "title": "UE 风格房间服务器与权威状态同步计划", "path": "plan/NETWORK_UE_STATE_SYNC_PLAN.md", "category": "plan", "status": "active", "order": 65, "summary": "房间服务器运行时 + UE 风格 NetRole / 字段级脏位 Delta 复制图 / Server·Client·Multicast RPC 计划" },
+    { "id": "plan-audit-graphics-2027", "title": "2027 图形与渲染域深度白盒审计优化报告", "path": "plan/AUDIT_2027_GRAPHICS_OPTIMIZATION.md", "category": "plan", "status": "active", "order": 70, "summary": "决策 #185 图形与渲染域 P0/P1/P2 白盒审计、ThreeTerrainAndWaterAdapter 瘦身、WebGPU/WebGL2 画质校准与粒子物理双端 Compute 基准" },
+    { "id": "plan-audit-systems-2027", "title": "2027 非图形系统全盘审计与物理优化报告", "path": "plan/AUDIT_2027_SYSTEMS_OPTIMIZATION.md", "category": "plan", "status": "active", "order": 75, "summary": "决策 #185 七大非图形子系统审计、PhysicsWorld/InputManager 瘦身、引擎级弹道制导导弹物理与关节-粒子双向耦合桥实测" },
 
     { "id": "arch-domain-refactor", "title": "FTEngine 整体架构设计与 Domain 大重构总纲", "path": "architecture/FTEngine整体架构设计与Domain大重构总纲.md", "category": "architecture", "status": "active", "order": 10, "summary": "13+1 纯净 Domain 单向分层 DAG 与跨模块零耦合边界总纲" },
     { "id": "arch-zero-copy", "title": "三层零拷贝架构与 Unity 组件化演进总案", "path": "architecture/FTEngine三层零拷贝架构与Unity组件化及去妥协演进总案.md", "category": "architecture", "status": "active", "order": 20, "summary": "L0 零拷贝底座、SoA 内存布局与组件化工程演进方案" },

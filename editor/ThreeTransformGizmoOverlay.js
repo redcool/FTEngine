@@ -2,6 +2,7 @@
 // 严格位于 FTEngine/editor/ 内，正式发包 0 B 物理剥离；零重复数学实现，100% 复用 GizmoAxisPicker.js 纯核，4 轮挂卸 +0/+0/+0。
 
 import { GIZMO_MODES, GIZMO_SPACES } from './EditorCameraMath.js';
+import { createEditorGizmoGeometryFactory } from './FtEditorGizmoGeometryFactory.js';
 import {
   GIZMO_HANDLES,
   computeGizmoScreenScale,
@@ -80,6 +81,7 @@ function tagHelper(node) {
  * 创建视口 3D Transform Gizmo（支持 Translate/Rotate/Scale、World/Local、悬停高亮、1:1 拖拽与单步原子 Undo 提交）。
  */
 export function createThreeTransformGizmoOverlay({
+  backendAdapter = null,
   THREE = null,
   scene = null,
   camera = null,
@@ -93,6 +95,7 @@ export function createThreeTransformGizmoOverlay({
   onDragLive = null,
   onDragCommit = null,
 } = {}) {
+  const gizmoFactory = createEditorGizmoGeometryFactory({ backendAdapter, THREE });
   let mode = Object.values(GIZMO_MODES).includes(initialMode) ? initialMode : GIZMO_MODES.TRANSLATE;
   let space = initialSpace === GIZMO_SPACES.LOCAL ? GIZMO_SPACES.LOCAL : GIZMO_SPACES.WORLD;
   let target = null;
@@ -110,7 +113,7 @@ export function createThreeTransformGizmoOverlay({
   const ownedMaterials = [];
 
   function makeMat(hex, opacity = 0.94) {
-    const m = new THREE.MeshBasicMaterial({ color: hex, depthTest: false, depthWrite: false, transparent: true, opacity, fog: false, side: THREE.DoubleSide ?? 2 });
+    const m = gizmoFactory.createBasicMaterial({ color: hex, depthTest: false, depthWrite: false, transparent: true, opacity, fog: false, doubleSide: true });
     m.userData = { ftEditorHelper: true, ftSkipPbrConvert: true, baseHex: hex };
     ownedMaterials.push(m);
     return m;
@@ -122,16 +125,15 @@ export function createThreeTransformGizmoOverlay({
   }
 
   function buildVisuals() {
-    if (!THREE?.Group || !THREE?.Mesh || !THREE?.MeshBasicMaterial || !scene || rootGroup) return;
-    rootGroup = tagHelper(new THREE.Group());
-    rootGroup.name = '__FtEditorTransformGizmo__';
+    if (!gizmoFactory.canBuildTransformGizmo() || !scene || rootGroup) return;
+    rootGroup = tagHelper(gizmoFactory.createGroup('__FtEditorTransformGizmo__'));
     rootGroup.visible = false;
 
     const addShaft = (parent, axis, mat, endGeo, endDist) => {
-      const shaftGeo = new THREE.CylinderGeometry(0.028, 0.028, 0.88, 10);
+      const shaftGeo = gizmoFactory.createPrimitiveGeometry('cylinder', [0.028, 0.028, 0.88, 10]);
       ownedGeometries.push(shaftGeo);
-      const shaft = tagHelper(new THREE.Mesh(shaftGeo, mat));
-      const tip = tagHelper(new THREE.Mesh(endGeo, mat));
+      const shaft = tagHelper(gizmoFactory.createMesh(shaftGeo, mat));
+      const tip = tagHelper(gizmoFactory.createMesh(endGeo, mat));
       if (axis === 'x') { shaft.rotation.z = -Math.PI / 2; shaft.position.x = 0.44; tip.rotation.z = -Math.PI / 2; tip.position.x = endDist; }
       else if (axis === 'y') { shaft.position.y = 0.44; tip.position.y = endDist; }
       else { shaft.rotation.x = Math.PI / 2; shaft.position.z = 0.44; tip.rotation.x = Math.PI / 2; tip.position.z = endDist; }
@@ -139,15 +141,15 @@ export function createThreeTransformGizmoOverlay({
     };
 
     // 1) Translate (W)：三轴箭头 + 3 块双轴平面片
-    translateGroup = tagHelper(new THREE.Group());
-    const coneGeo = new THREE.ConeGeometry(0.085, 0.24, 12);
+    translateGroup = tagHelper(gizmoFactory.createGroup());
+    const coneGeo = gizmoFactory.createPrimitiveGeometry('cone', [0.085, 0.24, 12]);
     ownedGeometries.push(coneGeo);
     for (const ax of ['x', 'y', 'z']) {
       const mat = makeMat(AXIS_COLORS[ax]);
       regMat(ax, mat);
       addShaft(translateGroup, ax, mat, coneGeo, 1.0);
     }
-    const planeGeo = new THREE.PlaneGeometry(0.28, 0.28);
+    const planeGeo = gizmoFactory.createPrimitiveGeometry('plane', [0.28, 0.28]);
     ownedGeometries.push(planeGeo);
     const planes = [
       { k: 'xy', hex: 0x60a5fa, pos: [0.34, 0.34, 0], rot: [0, 0, 0] },
@@ -156,16 +158,16 @@ export function createThreeTransformGizmoOverlay({
     ];
     for (const p of planes) {
       const pm = makeMat(p.hex, 0.32); regMat(p.k, pm);
-      const quad = tagHelper(new THREE.Mesh(planeGeo, pm));
+      const quad = tagHelper(gizmoFactory.createMesh(planeGeo, pm));
       quad.position.set(p.pos[0], p.pos[1], p.pos[2]); quad.rotation.set(p.rot[0], p.rot[1], p.rot[2]);
       translateGroup.add(quad);
     }
     rootGroup.add(translateGroup);
 
-    // 2) Rotate (E)：三轴 32 段圆环
-    rotateGroup = tagHelper(new THREE.Group());
-    if (THREE.TorusGeometry) {
-      const torusGeo = new THREE.TorusGeometry(0.95, 0.026, 8, 36);
+    // 2) Rotate (E)：三轴 36 段圆环
+    rotateGroup = tagHelper(gizmoFactory.createGroup());
+    const torusGeo = gizmoFactory.createPrimitiveGeometry('torus', [0.95, 0.026, 8, 36]);
+    if (torusGeo) {
       ownedGeometries.push(torusGeo);
       const rings = [
         { k: 'x', hex: AXIS_COLORS.x, rot: [0, Math.PI / 2, 0] },
@@ -174,7 +176,7 @@ export function createThreeTransformGizmoOverlay({
       ];
       for (const r of rings) {
         const rm = makeMat(r.hex); regMat(r.k, rm);
-        const mesh = tagHelper(new THREE.Mesh(torusGeo, rm));
+        const mesh = tagHelper(gizmoFactory.createMesh(torusGeo, rm));
         mesh.rotation.set(r.rot[0], r.rot[1], r.rot[2]);
         rotateGroup.add(mesh);
       }
@@ -182,15 +184,15 @@ export function createThreeTransformGizmoOverlay({
     rootGroup.add(rotateGroup);
 
     // 3) Scale (R)：三轴末端方块 + 中心等比白块
-    scaleGroup = tagHelper(new THREE.Group());
-    const boxGeo = new THREE.BoxGeometry(0.14, 0.14, 0.14);
+    scaleGroup = tagHelper(gizmoFactory.createGroup());
+    const boxGeo = gizmoFactory.createPrimitiveGeometry('box', [0.14, 0.14, 0.14]);
     ownedGeometries.push(boxGeo);
     for (const ax of ['x', 'y', 'z']) {
       const mat = makeMat(AXIS_COLORS[ax]); regMat(ax, mat);
       addShaft(scaleGroup, ax, mat, boxGeo, 0.96);
     }
     const uniMat = makeMat(AXIS_COLORS.uniform, 0.9); regMat('uniform', uniMat);
-    scaleGroup.add(tagHelper(new THREE.Mesh(boxGeo, uniMat)));
+    scaleGroup.add(tagHelper(gizmoFactory.createMesh(boxGeo, uniMat)));
     rootGroup.add(scaleGroup);
 
     scene.add(rootGroup);

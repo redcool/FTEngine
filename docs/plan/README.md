@@ -1,7 +1,7 @@
 # `FTEngine` 引擎计划中枢（`docs/plan/`）
 
 > **定位**：人机共享的 `FTEngine` 引擎规划、细节排期与已完成里程碑单一真源（Single Source of Truth）。  
-> **当前基线版本**：`FTEngine v0.32.0.0 → v0.33.0.0`（`v0.30.0.0` `8a41e04` 元旦大收敛 + `v0.31.0.0` `ef50d33` `FT-GPU-Particle` 商标合规/`FTWater 2.2` 交互物理开关/粒子物理双端步进器 + `v0.32.0.0` `2c04bfd` 统一粒子刚体柔体布料水体 Compute/AI Agent 试玩输入/宋韵双面板均已封版；**决策 #184 `v0.33.0.0`** 收官落地 UE 风格房间服权威状态同步 + `rendering/` 去裸 Three 压低至 `<=15` + 网络面板 UE 复制监控）。  
+> **当前基线版本**：`FTEngine v0.33.0.0 → v0.34.0.0`（`v0.33.0.0` `2df24c3` 已封版：UE 权威房间服 + `rendering/` & `foundation/` `0` 裸 `THREE.*` + 7 域渲染桥 + UE 网络面板；**当前在建决策 #185 `v0.34.0.0`**：全 `editor/` `0` 裸 `THREE.*` [`audit:three 14→12`] + `v1100` 收编 `v0.31~v0.33` 4 大新面板 + 图形/非图形系统深度白盒审计瘦身 + 引擎级弹道制导导弹物理与关节-粒子桥）。  
 > **返回总入口**：[FTEngine 文档总目录](../README.md) ｜ [帮助文档清单 (`docs-manifest.json`)](../docs-manifest.json)
 
 ---
@@ -11,13 +11,15 @@
 | 文档 | 核心职责 | 读者与典型用途 |
 | :--- | :--- | :--- |
 | **[ROADMAP.md](./ROADMAP.md)** | **14 大引擎域成熟度全景表 & 中长期演进总纲** | 快速核查任意模块的真实落地状态、代码入口、现役文档与下一阶段目标 |
-| **[NEXT_PLANS.md](./NEXT_PLANS.md)** | **在建与下一阶段细节计划（决策 #184 `v0.33.0.0` 收官 & `v0.34+`）** | 研发、TA、QA 与 AI Agent 查阅当前收官波并行拆解、关键指标与下一阶段规划 |
-| **[COMPLETED_MILESTONES.md](./COMPLETED_MILESTONES.md)** | **已完成重大里程碑分类归档（`v0.1.0.0 → v0.33.0.0`）** | 按 6 大引擎能力支柱速查已封版能力、历史真机指标基线与专题手册 |
+| **[NEXT_PLANS.md](./NEXT_PLANS.md)** | **在建与下一阶段细节计划（决策 #185 `v0.34.0.0` & `v0.35+`）** | 研发、TA、QA 与 AI Agent 查阅当前深度审计优化波并行拆解、关键指标与下一阶段规划 |
+| **[COMPLETED_MILESTONES.md](./COMPLETED_MILESTONES.md)** | **已完成重大里程碑分类归档（`v0.1.0.0 → v0.34.0.0`）** | 按 6 大引擎能力支柱速查已封版能力、历史真机指标基线与专题手册 |
 | **[TOMORROW_HUMAN_TEST_CHECKLIST.md](./TOMORROW_HUMAN_TEST_CHECKLIST.md)** | **人类主理人明日（2027-01-02）公司实机测试核对清单** | 明日到公司集中烤机与逐项体验核对表（入口、动作与预期表现一目了然） |
 | **[WATER_INTERACTION_AND_PHYSICS_PLAN.md](./WATER_INTERACTION_AND_PHYSICS_PLAN.md)** | **`FTWater 2.2` 水面交互与水体物理整合计划（#182 · `v0.31.0.0`）** | 涟漪/飞溅/湿润交互开关 + 浮力/阻力/水流推力物理开关与游戏友好 API |
 | **[PHYSICS_PARTICLE_ENGINE_PLAN.md](./PHYSICS_PARTICLE_ENGINE_PLAN.md)** | **统一粒子物理引擎与可插拔双端步进计划（#182~#184 · `v0.31→v0.33`）** | 独立步进器（WebGPU Compute 默认 ↔ CPU `WorkerJobSystem`）+ 粒子刚体/柔体/布料/水体耦合 |
 | **[INPUT_AND_AGENT_PLAYTEST_PLAN.md](./INPUT_AND_AGENT_PLAYTEST_PLAN.md)** | **跨端输入体系梳理与 AI Agent 试玩输入计划（#183 · `v0.32.0.0`）** | 键鼠/手柄/触屏体检补齐 + `FtAgentPlaytestInputProvider` 语义操控、录制回放与人类让权 |
 | **[NETWORK_UE_STATE_SYNC_PLAN.md](./NETWORK_UE_STATE_SYNC_PLAN.md)** | **UE 风格房间服务器与权威状态同步计划（#184 · `v0.33.0.0`）** | `NetRole` + 字段级脏位 Delta 复制图 + `Server/Client/Multicast RPC` + 独立房间服务器运行时 |
+| **[AUDIT_2027_GRAPHICS_OPTIMIZATION.md](./AUDIT_2027_GRAPHICS_OPTIMIZATION.md)** | **2027 图形与渲染域深度白盒审计优化报告（#185 · `v0.34.0.0`）** | 图形域 P0/P1/P2 问题清单、`ThreeTerrainAndWaterAdapter` 瘦身、双后端校准与万级粒子 Compute 压测 |
+| **[AUDIT_2027_SYSTEMS_OPTIMIZATION.md](./AUDIT_2027_SYSTEMS_OPTIMIZATION.md)** | **2027 非图形系统全盘审计与物理优化报告（#185 · `v0.34.0.0`）** | 七大非图形域审计、`PhysicsWorld`/`InputManager` 瘦身、引擎级弹道制导导弹物理与关节-粒子双向桥 |
 | **[README.md](./README.md)**（本文） | **计划中枢导航与维护约定** | 约束版本更新、文档防漂移与帮助文档同步纪律 |
 
 ---

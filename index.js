@@ -98,7 +98,8 @@ export {
   extractRotation3x3, solveDistancePairPos64, solveShapeClustersPos64,
   XPBD_HASH_TABLE_SIZE, hashXpbdCellCoords, rebuildXpbdSpatialHash, solvePbfFluidDensityKernel, solveXpbdCollisionsAndCapsules,
   FT_PARTICLE_STEPPER_STATS_SCHEMA, FT_PARTICLE_PHYSICS_JOB_TYPE, FT_PARTICLE_STEPPER_BACKENDS,
-  createFtParticlePhysicsStepper,
+  createFtParticlePhysicsStepper, FT_PARTICLE_PHYSICS_BENCHMARK_SCHEMA, createDeterministicWebGpuComputeProbeDevice,
+  populateStandardMixedParticleScene, measureMaxSoaPositionDrift, runFtParticlePhysicsDualBenchmark,
 } from './foundation/physics-core/index.js';
 export {
   FtGameObject, FtComponent, FtScriptBehavior, FtSceneGraphWorld, FtEcsComponentPool, FtEcsStorage,
@@ -177,6 +178,7 @@ export {
   FtCollisionLayerMatrix, createFtCollisionLayerMatrix, FT_PHYSICS_MATERIAL_SCHEMA, FT_MATERIAL_COMBINE_MODES,
   FT_STANDARD_PHYSICS_MATERIALS, combinePhysicsScalar, FtPhysicsMaterialLibrary, createFtPhysicsMaterialLibrary,
   PARTIAL_RAGDOLL_PHASES, PARTIAL_RAGDOLL_CURVES, evaluateGetUpBlendCurve,
+  FT_BALLISTICS_STATS_SCHEMA, FT_BALLISTICS_MODES, createFtBallisticsAndMissileSystem,
 } from './physics/index.js';
 export {
   FT_OCCLUSION_CURVE, FT_REVERB_ZONE_PROFILES, FT_MIXER_BUS_IDS, FT_AUDIO_MIXER_SNAPSHOTS,
@@ -269,7 +271,9 @@ export {
   FT_DUAL_BACKEND_PARITY_SCHEMA, FT_DUAL_BACKEND_STACK_CONTRACTS, computeCanonicalParityHash,
   createFtDualBackendParitySceneDescriptor, validateParitySceneEquivalence, computeDualBackendParityReport,
   FT_ENV_FX_BRIDGE_SCHEMA, FT_ENV_FX_MAX_STORAGE_BUFFERS, createFtEnvironmentAndFxRenderBridge,
-  createFtWaterAndParticleBridgeExt,
+  createFtWaterAndParticleBridgeExt, FT_PARITY_COLOR_CALIBRATION_SCHEMA, FT_PARITY_COLOR_CALIBRATION_DEFAULTS,
+  FT_LEGACY_UNALIGNED_BACKEND_PRESETS, normalizeParityColorCalibration, evaluateAcesFilmicChannel,
+  evaluateGtToneChannel, evaluateParityColorPipelineCpu, measureDualBackendColorDrift,
 } from './rendering/parity/index.js';
 export {
   FT_SYSTEMS_BACKEND_CONTRACT_VERSION, isSystemsBackendDriver, wrapLegacyThreeNamespaceAsDriver, resolveSystemsBackendAdapter,

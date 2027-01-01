@@ -7,6 +7,8 @@ export * from './TerrainMeshletBuilder.js';
 export * from './SplineWaterRenderer.js';
 export * from './WaterSplashSystem.js';
 export * from './TerrainWaterSplatConfig.js';
+export * from './TerrainSurfaceMeshHelper.js';
+export * from './TerrainDynamicWaterMountHelper.js';
 export * from './ThreeTerrainAndWaterAdapter.js';
 export * from '../water/OceanSequenceWaterSystem.js';
 export * from './WebGl2CdlodTerrainAndVdmShaders.js';

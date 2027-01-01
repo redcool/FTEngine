@@ -131,7 +131,7 @@ test('TC-D184-TA-01: FtNetworkInspectorPanel 兼容旧 debug-snapshot/v1 + 直�
 
 test('TC-D184-TA-02: docs/plan 与 docs-manifest.json 同步至 v0.33.0.0 + docs:check 0 断链/0 孤儿/0 盘符 + 0 商标词残留', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'docs/docs-manifest.json'), 'utf8'));
-  assert.match(String(manifest.version || ''), /^0\.33\.\d+\.\d+$/, 'docs-manifest.json 须同步至 v0.33.x');
+  assert.match(String(manifest.version || ''), /^0\.(?:3[3-9]|[4-9]\d)\.\d+\.\d+$/, 'docs-manifest.json 须同步至 >= v0.33.0.0');
   const roadmap = fs.readFileSync(path.join(ENGINE_ROOT, 'docs/plan/ROADMAP.md'), 'utf8');
   const nextPlans = fs.readFileSync(path.join(ENGINE_ROOT, 'docs/plan/NEXT_PLANS.md'), 'utf8');
   const completed = fs.readFileSync(path.join(ENGINE_ROOT, 'docs/plan/COMPLETED_MILESTONES.md'), 'utf8');

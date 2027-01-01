@@ -12,12 +12,12 @@
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: var(--ft-bg-0, #111214); color: var(--ft-text-1, #DED9CE); font: 12px/1.4 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif; }
     #app { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 46px minmax(0, 1fr); width: 100vw; height: 100vh; overflow: hidden; }
-    #topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 10px 0 58px; min-width: 0; overflow-x: auto; background: var(--ft-bg-1, #17191C); border-bottom: 1px solid var(--ft-border, rgba(222, 217, 206, 0.14)); }
-    .brand { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 12px; color: var(--ft-accent-hi, #72A6B9); white-space: nowrap; min-width: 0; overflow: hidden; }
+    #topbar { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 8px 0 56px; min-width: 0; overflow-x: auto; background: var(--ft-bg-1, #17191C); border-bottom: 1px solid var(--ft-border, rgba(222, 217, 206, 0.14)); }
+    .brand { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 11.5px; color: var(--ft-accent-hi, #72A6B9); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     .pill { padding: 2px 7px; border-radius: 999px; font: 10.6px ui-monospace, Consolas, monospace; background: var(--ft-play-bg, rgba(90, 148, 120, 0.18)); border: 1px solid rgba(90, 148, 120, 0.45); color: var(--ft-play-hi, #70AE90); }
     .pill.info { background: var(--ft-accent-bg, rgba(90, 143, 163, 0.18)); border-color: var(--ft-border-focus, rgba(90, 143, 163, 0.5)); color: var(--ft-accent-hi, #72A6B9); }
-    .actions { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; flex-shrink: 0; }
-    .top-btn { height: 24px; padding: 0 8px; border-radius: 5px; border: 1px solid var(--ft-border-focus, rgba(90, 143, 163, 0.5)); background: var(--ft-accent-bg, rgba(90, 143, 163, 0.18)); color: var(--ft-text-1, #DED9CE); font-size: 10.8px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    .actions { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; flex-shrink: 0; }
+    .top-btn { height: 24px; padding: 0 6px; border-radius: 5px; border: 1px solid var(--ft-border-focus, rgba(90, 143, 163, 0.5)); background: var(--ft-accent-bg, rgba(90, 143, 163, 0.18)); color: var(--ft-text-1, #DED9CE); font-size: 10.6px; font-weight: 600; cursor: pointer; white-space: nowrap; }
     .top-btn:hover { background: var(--ft-bg-4, #2D3238); } .top-btn.agent { border-color: rgba(196, 155, 92, 0.6); background: var(--ft-gold-bg, rgba(196, 155, 92, 0.18)); } .top-btn.soa { border-color: rgba(90, 148, 120, 0.58); background: var(--ft-play-bg, rgba(90, 148, 120, 0.18)); } .top-btn.soa.active { border-color: var(--ft-play, #5A9478); background: var(--ft-play, #5A9478); color: #111214; } .top-btn.warn { border-color: rgba(198, 139, 78, 0.55); background: rgba(198, 139, 78, 0.18); }
     #workspace { display: grid; grid-template-columns: 292px minmax(0, 1fr) 342px; min-height: 0; } #left-pane { display: grid; grid-template-rows: minmax(0, 52%) minmax(0, 48%); min-height: 0; overflow: hidden; }
     #hier-slot, #palette-slot, #right-pane { min-height: 0; overflow: hidden; } #center-pane { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--ft-bg-0, #111214); }
@@ -69,7 +69,7 @@
         </div>
         <section id="tx-log-pane">
           <div id="tx-log-hdr">
-            <span>FtSceneTransactionBus 实时事务日志</span>
+            <span style="white-space:nowrap;">FtSceneTransactionBus 事务日志</span>
             <div class="vp-left">
               <span id="st-stats" class="pill info">Objects: 0 · Undo: 0</span>
               <span id="st-ecs" class="pill info">ECS SoA: TF=0 · Mesh=0 · Col=0 · Anim=0 · Ptc=0</span>
@@ -94,7 +94,8 @@
     import { createFtHierarchyTreePanel } from '../editor/FtHierarchyTreePanel.js';
     import {
       injectFtEditorTheme, applyFtUiTheme, createFtThemeSelector, createFtContextMenu, buildStandardEntityMenuItems,
-      mountFtEditorMenuWithPublishLauncher, createFtDetailsInspector, mountFtEditorPhase2Kit, mountFtEditorV030WorkbenchKit,
+      mountFtEditorMenuWithPublishLauncher, createFtDetailsInspector, mountFtEditorPhase2Kit,
+      mountFtEditorV030WorkbenchKit, mountFtEditorV034SystemsDockKit,
     } from '../editor/index.js';
     import { quatToEulerDeg } from '../editor/FtSchemaInspectorPanel.js';
     import { createFtAssetPalettePanel } from '../editor/FtAssetPalettePanel.js';
@@ -349,6 +350,9 @@
       onPieModeChange: (ev) => syncAfterPieChange(ev.mode),
       onRefreshHierarchy: () => hierarchy?.refresh(), onLog: appendLog,
     });
+    const v034Kit = mountFtEditorV034SystemsDockKit({
+      doc: document, windowObject: window, parent: document.body, topbarContainer: actionsBar, windowManager, onLog: appendLog,
+    });
     const mcpHandlers = createFtEngineMcpHandlers({ THREE, scene: vp.scene, camera: vp.camera, renderer: vp.renderer, canvas, gomExecutor: agentExecutor, sceneName: 'WastelandOutpost_v1100', renderOnce: () => vp.renderOnce() });
     const phase2Kit = mountFtEditorPhase2Kit({
       doc: document, windowObject: window, triggerContainer: actionsBar,
@@ -356,7 +360,7 @@
       onSelectDrawerItem: (it) => palette.spawnItem(it.id),
       layoutOptions: { workspaceEl: document.getElementById('workspace'), leftPaneEl: document.getElementById('left-pane'), rightPaneEl: document.getElementById('right-pane'), bottomPaneEl: document.getElementById('tx-log-pane'), onApply: (p) => (p.profilerOpen ? soaMemoryInspector.open() : soaMemoryInspector.close()) },
       commandHandlers: { openPublish: () => ftEditorMenu.openPublishModal(), openDebugger: () => ftEditorMenu.openRemoteDebuggerModal(), focusSelection: () => vp.camBinder.focus(), setGizmoMode: (m) => vp.gizmoBridge.setMode(m), saveScene: () => inspector.exportSceneJson(), togglePlay: () => v030Kit.pieSandbox.togglePlayPause() },
-      extraCommands: v030Kit.getCommandPaletteExtras(),
+      extraCommands: [...v030Kit.getCommandPaletteExtras(), ...v034Kit.getCommandPaletteExtras()],
     });
     const v1100ThemeSel = createFtThemeSelector({ doc: document, win: window, container: actionsBar, compact: true });
     const spawnPrim = (name, color = '#5a8fa3') => { const r = bus.execute({ op: FT_TRANSACTION_OPS.SPAWN, name: `${name}_${world.objectCount + 1}`, transform: { position: [0, 0.8, 0] }, components: name === 'Empty' ? [] : [{ type: 'FtMeshRenderer', props: { color, roughness: 0.45, metallic: 0.35 } }] }, { source: 'human' }); if (r.ok) hierarchy.selectObject(r.result.id); };
@@ -371,14 +375,17 @@
         tools_command_palette: () => phase2Kit.palette.toggle(), tools_content_drawer: () => phase2Kit.drawer.toggle(),
         view_layout_default: () => phase2Kit.layoutManager?.applyPreset('default'), view_layout_wide: () => phase2Kit.layoutManager?.applyPreset('wide_viewport'), view_layout_profiler: () => phase2Kit.layoutManager?.applyPreset('profiler_debug'),
         view_theme_song_dunhuang: () => applyFtUiTheme('song_dunhuang', { doc: document, win: window }), view_theme_studio_slate: () => applyFtUiTheme('studio_slate', { doc: document, win: window }), view_theme_celadon_mist: () => applyFtUiTheme('celadon_mist', { doc: document, win: window }),
-        view_shortcut_help: () => phase2Kit.shortcutModal.toggle(), toggle_all_floating_windows: () => v030Kit.closeAllPanels(),
+        view_shortcut_help: () => phase2Kit.shortcutModal.toggle(), toggle_all_floating_windows: () => { v030Kit.closeAllPanels(); v034Kit.closeAllPanels(); },
         ...v030Kit.getCanonicalMenuHandlers(),
+        ...v034Kit.getCanonicalMenuHandlers(),
       },
     });
     window.__FT_V1100_V030_KIT__ = v030Kit;
+    window.__FT_V1100_V034_KIT__ = v034Kit;
     window.__FT_V1100_API__ = {
-      world, registry, prefabLibrary, bus, agentExecutor, mcpHandlers, windowManager, ftEditorMenu, phase2Kit, v030Kit, v1100ThemeSel,
+      world, registry, prefabLibrary, bus, agentExecutor, mcpHandlers, windowManager, ftEditorMenu, phase2Kit, v030Kit, v034Kit, v1100ThemeSel,
       pieSandbox: v030Kit.pieSandbox, timelinePanel: v030Kit.timelinePanel, prefabStagePanel: v030Kit.prefabStagePanel, gasSavePanel: v030Kit.gasSavePanel, questL10nPanel: v030Kit.questL10nPanel,
+      waterStepperPanel: v034Kit.waterStepperPanel, particlePhysicsPanel: v034Kit.particlePhysicsPanel, inputPlaytestPanel: v034Kit.inputPlaytestPanel, networkInspectorPanel: v034Kit.networkInspectorPanel,
       drawer: phase2Kit.drawer, commandPalette: phase2Kit.palette, layoutManager: phase2Kit.layoutManager, shortcutModal: phase2Kit.shortcutModal,
       renderBridge: vp.renderBridge, hierarchy, inspector, palette, soaMemoryInspector, camBinder: vp.camBinder, gizmoBridge: vp.gizmoBridge,
       openPublishModal: () => ftEditorMenu.openPublishModal(), openRemoteDebuggerModal: () => ftEditorMenu.openRemoteDebuggerModal(), closeLauncherModal: () => ftEditorMenu.closeModal(),
