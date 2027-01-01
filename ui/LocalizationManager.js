@@ -147,7 +147,7 @@ export function createLocalizationManager(options = {}) {
     if (onMissingKey) {
       try {
         onMissingKey({ key, locale: targetLocale, chain: hit.chain, namespace: hit.namespace });
-      } catch {}
+      } catch (err) { void err; }
     }
     if (opts && typeof opts.defaultValue === 'string') {
       return formatLocalizedTemplate(opts.defaultValue, params);
@@ -196,7 +196,7 @@ export function createLocalizationManager(options = {}) {
     const budgetExceeded = maxGlyphs > 0 && allChars.length > maxGlyphs;
     const glyphs = budgetExceeded ? allChars.slice(0, maxGlyphs).join('') : fullGlyphs;
     if (budgetExceeded && typeof opts.onBudgetExceeded === 'function') {
-      try { opts.onBudgetExceeded({ locale: targetLocale, glyphCount: allChars.length, maxGlyphs }); } catch {}
+      try { opts.onBudgetExceeded({ locale: targetLocale, glyphCount: allChars.length, maxGlyphs }); } catch (err) { void err; }
     }
 
     let warmedCount = 0;
@@ -246,7 +246,7 @@ export function createLocalizationManager(options = {}) {
       for (const fn of listeners) {
         try {
           fn(payload);
-        } catch {}
+        } catch (err) { void err; }
       }
       if (eventBus && typeof eventBus.emit === 'function') {
         eventBus.emit('ui:locale_changed', payload);

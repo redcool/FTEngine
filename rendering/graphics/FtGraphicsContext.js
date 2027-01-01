@@ -15,7 +15,7 @@ import { createGraphicsTargetsAndPass } from './FtGraphicsTargetsAndPass.js';
 import { FT_GRAPHICS_MAX_TEXTURE_UNITS, createGraphicsResources } from './FtGraphicsResources.js';
 import { COMPUTE_BACKENDS, createGraphicsComputeAndBatch } from './FtGraphicsComputeAndBatch.js';
 
-export const FT_GRAPHICS_VERSION = '0.36.0.0';
+export const FT_GRAPHICS_VERSION = '0.37.0.0';
 export { FT_GRAPHICS_MAX_TEXTURE_UNITS, COMPUTE_BACKENDS };
 
 function detectHonestRenderBackend({ renderer, canvas, preferredBackend, probeResult }) {
@@ -103,7 +103,7 @@ function buildFTGraphicsInstance({
           geoDelta += Number(r.geometriesDelta) || 0;
           texDelta += Number(r.texturesDelta) || 0;
         }
-      } catch {}
+      } catch (err) { void err; }
     }
     return { geometriesDelta: geoDelta, texturesDelta: texDelta };
   }

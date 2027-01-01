@@ -4,14 +4,23 @@
 //   2. 针对 localStorage 截断 JSON / 损坏字符 / 类型畸变 / 缺失必需字段提供 0 未捕获异常的安全降级恢复，
 //      同时保留受损原文备份键（`*.corrupt_backup`）便于排查，直接护航 RPG `ft_rpg_save_v1` 等持久化存档。
 
+let structuredCloneFallbackCount = 0;
+
 function deepCloneSafe(value) {
   if (value === null || value === undefined || typeof value !== 'object') return value;
   if (typeof structuredClone === 'function') {
     try {
       return structuredClone(value);
-    } catch {}
+    } catch (err) {
+      structuredCloneFallbackCount += 1;
+      void err;
+    }
   }
   return JSON.parse(JSON.stringify(value));
+}
+
+export function getSchemaMigrationCloneFallbacks() {
+  return structuredCloneFallbackCount;
 }
 
 /**
@@ -301,7 +310,9 @@ export function loadAndRecoverFromStorage(storage, storageKey, options = {}) {
   if (result.corrupted && rawText && storage && typeof storage.setItem === 'function') {
     try {
       storage.setItem(`${storageKey}.corrupt_backup`, String(rawText).slice(0, 65536));
-    } catch {}
+    } catch (err) {
+      result.issues.push(`corrupt_backup_write_failed:${String(err?.message || err)}`);
+    }
   }
   return result;
 }

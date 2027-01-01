@@ -1,44 +1,37 @@
-// SoulsSceneAssembler.js — 决策 #132 Wave 2 宁姆格福黄金构图 + ECS/SoA × FtSceneGraphRenderBridge × FT-Instance 场景组装器（<=420L）。
+// SoulsSceneAssembler.js — 决策 #132 Wave 2 宁姆格福黄金构图 + ECS/SoA × FtSceneGraphRenderBridge × FT-Instance 场景组装器（<=420L · 0 裸 THREE.*）。
 // 零拷贝挂载 SharedAssets/glb/souls-dark-slice/ 全部 15 件资产，--no-commercial 模式下 0 404 程序化降级。
 
 import {
-  createFtComponentRegistry,
-  createFtSceneGraphWorld,
-} from '../../foundation/scene-graph/index.js';
+  FT_MATERIAL_SIDES, makeBackendBoxGeometry, makeBackendColor, makeBackendDirectionalLight,
+  makeBackendMat4, makeBackendPbrMaterial, makeBackendVec3, resolveRenderingBackend,
+} from '../../backend-adapter/index.js';
+import { createFtComponentRegistry, createFtSceneGraphWorld } from '../../foundation/scene-graph/index.js';
 import { createFtSceneGraphRenderBridge } from '../../rendering/pipeline/FtSceneGraphRenderBridge.js';
-import {
-  SCENE_RENDER_TRACKS,
-  createSceneRenderTrackDispatcher,
-} from '../../rendering/pipeline/SceneRenderTrackDispatcher.js';
+import { SCENE_RENDER_TRACKS, createSceneRenderTrackDispatcher } from '../../rendering/pipeline/SceneRenderTrackDispatcher.js';
 import { computeSunDirectionFromTheme } from './SoulsThemeConfigs.js';
 import { createSoulsHeightfieldSampler } from './SoulsHeightfieldCollision.js';
 import { registerSoulsGameplaySchemas } from './SoulsCombatAndBossScripts.js';
-import {
-  buildProceduralLandmarkFallbacks,
-  buildProceduralTerrainMesh,
-  createAtmosphericSkyDome,
-  enhanceSoulsMaterial,
-} from './SoulsAtmosphereAndShaders.js';
-import {
-  buildAnimatedSoulsFighter,
-  loadSoulsSharedClipBank,
-} from './SoulsRigAndWeaponBinder.js';
+import { buildProceduralLandmarkFallbacks, buildProceduralTerrainMesh, createAtmosphericSkyDome, enhanceSoulsMaterial } from './SoulsAtmosphereAndShaders.js';
+import { buildAnimatedSoulsFighter, loadSoulsSharedClipBank } from './SoulsRigAndWeaponBinder.js';
 
 const SLICE_GLB_BASE = '/shared-assets/glb/souls-dark-slice';
-
-function seeded01(seed) {
-  const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
-  return x - Math.floor(x);
-}
+const seeded01 = (seed) => { const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); };
 
 export async function assembleSoulsDarkSliceScene({
-  THREE,
-  scene,
-  gltfLoader = null,
-  themeController,
-  forceNoCommercial = false,
-  onCombatEvent = null,
+  THREE = null, backendAdapter = null, scene, gltfLoader = null,
+  themeController, forceNoCommercial = false, onCombatEvent = null,
 } = {}) {
+  const ctx = resolveRenderingBackend(backendAdapter, THREE);
+  const ns = ctx.rawThree;
+  const optNew = (name, args, fb = null) => (typeof ns?.[name] === 'function' ? new ns[name](...args) : (fb ? fb() : null));
+  const makePtLight = (col, int, dist, dec) => optNew('PointLight', [col, int, dist, dec], () => makeBackendDirectionalLight(ctx, col, int));
+  const protoGeo = (name, args, ty = 0, scl = null) => () => {
+    const g = optNew(name, args, () => makeBackendBoxGeometry(ctx, 1, 1, 1));
+    if (scl) g.scale?.(...scl);
+    if (ty) g.translate?.(0, ty, 0);
+    return g;
+  };
+
   let commercialAvailable = !forceNoCommercial && Boolean(gltfLoader);
   if (commercialAvailable && typeof fetch === 'function') {
     try {
@@ -65,35 +58,30 @@ export async function assembleSoulsDarkSliceScene({
   const anchors = heightfield.anchors;
   const initTheme = themeController.getTheme();
 
+  const sunDirInit = makeBackendVec3(ctx, ...computeSunDirectionFromTheme(initTheme));
+  sunDirInit.normalize?.();
   const sharedFogUniforms = {
     uTime: { value: 0 },
-    uFogNear: { value: new THREE.Color(initTheme.fog.nearColor) },
-    uFogMid: { value: new THREE.Color(initTheme.fog.midColor) },
-    uFogHorizon: { value: new THREE.Color(initTheme.fog.farHorizonColor) },
-    uSunDir: { value: new THREE.Vector3(...computeSunDirectionFromTheme(initTheme)).normalize() },
+    uFogNear: { value: makeBackendColor(ctx, initTheme.fog.nearColor) },
+    uFogMid: { value: makeBackendColor(ctx, initTheme.fog.midColor) },
+    uFogHorizon: { value: makeBackendColor(ctx, initTheme.fog.farHorizonColor) },
+    uSunDir: { value: sunDirInit },
     uFogDensity: { value: initTheme.fog.density },
     uFogHeightBase: { value: initTheme.fog.heightBase },
     uFogHeightFalloff: { value: initTheme.fog.heightFalloff },
     uFogMax: { value: initTheme.fog.maxFogFactor },
-    uSpireEmissive: { value: new THREE.Color(initTheme.accents.spireWindowEmissive) },
+    uSpireEmissive: { value: makeBackendColor(ctx, initTheme.accents.spireWindowEmissive) },
     uSpireEmissiveInt: { value: initTheme.accents.spireEmissiveIntensity },
   };
 
-  const skyDome = createAtmosphericSkyDome(THREE, initTheme);
+  const skyDome = createAtmosphericSkyDome(ctx.driver, initTheme);
   scene.add(skyDome.mesh);
-  const hemiLight = new THREE.HemisphereLight(initTheme.sun.ambientSkyColor, initTheme.sun.ambientGroundColor, initTheme.sun.ambientIntensity);
-  const sunLight = new THREE.DirectionalLight(initTheme.sun.color, initTheme.sun.intensity);
-  sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(2048, 2048);
-  sunLight.shadow.camera.near = 4;
-  sunLight.shadow.camera.far = 210;
-  sunLight.shadow.camera.left = -58;
-  sunLight.shadow.camera.right = 58;
-  sunLight.shadow.camera.top = 58;
-  sunLight.shadow.camera.bottom = -58;
-  sunLight.shadow.bias = -0.00045;
-  sunLight.shadow.normalBias = 0.035;
-  scene.add(hemiLight, sunLight, sunLight.target);
+  const hemiLight = optNew('HemisphereLight', [initTheme.sun.ambientSkyColor, initTheme.sun.ambientGroundColor, initTheme.sun.ambientIntensity], () => makeBackendDirectionalLight(ctx, initTheme.sun.ambientSkyColor, initTheme.sun.ambientIntensity));
+  const sunLight = makeBackendDirectionalLight(ctx, initTheme.sun.color, initTheme.sun.intensity);
+  sunLight.castShadow = true; sunLight.shadow.mapSize.set(2048, 2048);
+  Object.assign(sunLight.shadow.camera, { near: 4, far: 210, left: -58, right: 58, top: 58, bottom: -58 });
+  sunLight.shadow.bias = -0.00045; sunLight.shadow.normalBias = 0.035;
+  scene.add(hemiLight); scene.add(sunLight); if (sunLight.target) scene.add(sunLight.target);
 
   const registry = createFtComponentRegistry({ registerBuiltins: true });
   registerSoulsGameplaySchemas(registry);
@@ -124,8 +112,8 @@ export async function assembleSoulsDarkSliceScene({
           if (c.isMesh) {
             c.castShadow = !enhanceOpts.noCastShadow;
             c.receiveShadow = true;
-            if (Array.isArray(c.material)) c.material.forEach((m) => enhanceSoulsMaterial(THREE, m, sharedFogUniforms, enhanceOpts));
-            else enhanceSoulsMaterial(THREE, c.material, sharedFogUniforms, enhanceOpts);
+            if (Array.isArray(c.material)) c.material.forEach((m) => enhanceSoulsMaterial(ctx.driver, m, sharedFogUniforms, enhanceOpts));
+            else enhanceSoulsMaterial(ctx.driver, c.material, sharedFogUniforms, enhanceOpts);
           }
         });
         return { root: gltf.scene, gltf, isCommercial: true };
@@ -137,10 +125,10 @@ export async function assembleSoulsDarkSliceScene({
   }
 
   // 1. 地形 + 76.5m 暗金王城巨塔 + 高台哥特残拱 + 赐福篝火
-  const lmFallbacks = buildProceduralLandmarkFallbacks(THREE, sharedFogUniforms);
+  const lmFallbacks = buildProceduralLandmarkFallbacks(ctx.driver, sharedFogUniforms);
   const terrainLoaded = await loadGlbOrFallback(
     `${SLICE_GLB_BASE}/souls_overlook_terrain.glb`,
-    () => buildProceduralTerrainMesh(THREE, heightfield, sharedFogUniforms),
+    () => buildProceduralTerrainMesh(ctx.driver, heightfield, sharedFogUniforms),
     { noCastShadow: true }
   );
   scene.add(terrainLoaded.root);
@@ -171,7 +159,7 @@ export async function assembleSoulsDarkSliceScene({
   bonfireGo.transform.setLocalPosition(...bonfirePosExact);
   attachSoaComp(bonfireGo, 'FtMeshRenderer', { materialId: 4, roughness: 0.75 });
   attachSoaComp(bonfireGo, 'FtLightComponent', { lightType: 'point', color: initTheme.accents.bonfireLightColor, intensity: 11.5, radius: 18.0 });
-  const bonfireLight = new THREE.PointLight(initTheme.accents.bonfireLightColor, 11.5, 18.0, 1.6);
+  const bonfireLight = makePtLight(initTheme.accents.bonfireLightColor, 11.5, 18.0, 1.6);
   scene.add(bonfireLight);
   entityVisualMap.set(bonfireGo.entityId, bonfireLoaded.root);
   entityLightMap.set(bonfireGo.entityId, { light: bonfireLight, yOffset: 1.15 });
@@ -184,7 +172,7 @@ export async function assembleSoulsDarkSliceScene({
     const bGo = world.createGameObject({ name: `Path_Iron_Brazier_${i + 1}`, tag: 'Lighting' });
     bGo.transform.setLocalPosition(bp[0], bp[1], bp[2]);
     attachSoaComp(bGo, 'FtLightComponent', { lightType: 'point', color: initTheme.accents.brazierLightColor, intensity: 6.2, radius: 13.0 });
-    const pt = new THREE.PointLight(initTheme.accents.brazierLightColor, 6.2, 13.0, 1.7);
+    const pt = makePtLight(initTheme.accents.brazierLightColor, 6.2, 13.0, 1.7);
     scene.add(pt);
     entityLightMap.set(bGo.entityId, { light: pt, yOffset: 1.75 });
     obstacles.push({ x: bp[0], z: bp[2], radius: 0.75 });
@@ -201,7 +189,7 @@ export async function assembleSoulsDarkSliceScene({
           const geo = found.geometry.clone();
           geo.applyMatrix4(found.matrixWorld);
           const mat = found.material.clone();
-          enhanceSoulsMaterial(THREE, mat, sharedFogUniforms, enhanceOpts);
+          enhanceSoulsMaterial(ctx.driver, mat, sharedFogUniforms, enhanceOpts);
           ownedResources.geos.push(geo); ownedResources.mats.push(mat);
           return { geo, mat };
         }
@@ -210,14 +198,14 @@ export async function assembleSoulsDarkSliceScene({
       }
     }
     const geo = fallbackGeoFn();
-    const mat = enhanceSoulsMaterial(THREE, new THREE.MeshStandardMaterial({ color: fallbackColor, roughness: 0.88, side: THREE.DoubleSide }), sharedFogUniforms, enhanceOpts);
+    const mat = enhanceSoulsMaterial(ctx.driver, makeBackendPbrMaterial(ctx, { color: fallbackColor, roughness: 0.88, side: FT_MATERIAL_SIDES.DOUBLE }), sharedFogUniforms, enhanceOpts);
     ownedResources.geos.push(geo); ownedResources.mats.push(mat);
     return { geo, mat };
   }
 
   function registerInstancedTrackEntity(name, proto, instances, cullDist = 175) {
     const disp = createSceneRenderTrackDispatcher({
-      THREE, scene, geometries: [proto.geo], materials: [proto.mat],
+      THREE: ns || ctx.driver, backendAdapter: ctx.driver, scene, geometries: [proto.geo], materials: [proto.mat],
       maxInstances: instances.length + 4, lod0Distance: cullDist, lod1Distance: cullDist, cullDistance: cullDist,
       preferredTrack: SCENE_RENDER_TRACKS.FT_INSTANCE,
     });
@@ -228,7 +216,7 @@ export async function assembleSoulsDarkSliceScene({
     dispatcherByEntityId.set(batchGo.entityId, disp);
   }
 
-  const grassProto = await extractFirstMeshProto('souls_grass_tuft.glb', () => { const g = new THREE.ConeGeometry(0.38, 0.85, 5); g.translate(0, 0.42, 0); return g; }, 0x3a4a28, { isGrass: true, noCastShadow: true });
+  const grassProto = await extractFirstMeshProto('souls_grass_tuft.glb', protoGeo('ConeGeometry', [0.38, 0.85, 5], 0.42), 0x3a4a28, { isGrass: true, noCastShadow: true });
   const grassList = [];
   for (let i = 0; i < 860 && grassList.length < 740; i += 1) {
     const gx = (seeded01(i * 3.1 + 1) * 2 - 1) * 44;
@@ -240,7 +228,7 @@ export async function assembleSoulsDarkSliceScene({
   }
   registerInstancedTrackEntity('Batch_Limgrave_GrassSea_740', grassProto, grassList, 145);
 
-  const pillarProto = await extractFirstMeshProto('souls_broken_pillar.glb', () => { const g = new THREE.CylinderGeometry(0.55, 0.65, 3.4, 8); g.translate(0, 1.7, 0); return g; }, 0x3d3a36);
+  const pillarProto = await extractFirstMeshProto('souls_broken_pillar.glb', protoGeo('CylinderGeometry', [0.55, 0.65, 3.4, 8], 1.7), 0x3d3a36);
   const pillarList = [];
   for (let i = 0; i < 24; i += 1) {
     const ang = (i / 24) * Math.PI * 2;
@@ -253,7 +241,7 @@ export async function assembleSoulsDarkSliceScene({
   }
   registerInstancedTrackEntity('Batch_Arena_BrokenPillars', pillarProto, pillarList, 195);
 
-  const wallProto = await extractFirstMeshProto('souls_ruin_wall_seg.glb', () => { const g = new THREE.BoxGeometry(2.2, 3.6, 0.45); g.translate(0, 1.8, 0); return g; }, 0x363430);
+  const wallProto = await extractFirstMeshProto('souls_ruin_wall_seg.glb', protoGeo('BoxGeometry', [2.2, 3.6, 0.45], 1.8), 0x363430);
   const wallList = [];
   for (let i = 0; i < 18; i += 1) {
     const ang = (i / 18) * Math.PI * 2 + 0.18;
@@ -264,7 +252,7 @@ export async function assembleSoulsDarkSliceScene({
   }
   registerInstancedTrackEntity('Batch_Arena_RuinWalls', wallProto, wallList, 195);
 
-  const rubbleProto = await extractFirstMeshProto('souls_ruin_rubble.glb', () => { const g = new THREE.DodecahedronGeometry(1.1, 0); g.scale(1.4, 0.45, 1.2); g.translate(0, 0.3, 0); return g; }, 0x34312d);
+  const rubbleProto = await extractFirstMeshProto('souls_ruin_rubble.glb', protoGeo('DodecahedronGeometry', [1.1, 0], 0.3, [1.4, 0.45, 1.2]), 0x34312d);
   const rubbleList = [];
   for (let i = 0; i < 32; i += 1) {
     const rx = (seeded01(i * 9.2 + 4) * 2 - 1) * 34;
@@ -274,14 +262,14 @@ export async function assembleSoulsDarkSliceScene({
   }
   registerInstancedTrackEntity('Batch_Valley_Rubble', rubbleProto, rubbleList, 185);
 
-  const treeProto = await extractFirstMeshProto('souls_gnarled_tree.glb', () => { const g = new THREE.ConeGeometry(1.4, 6.2, 6); g.translate(0, 3.1, 0); return g; }, 0x2b241d);
+  const treeProto = await extractFirstMeshProto('souls_gnarled_tree.glb', protoGeo('ConeGeometry', [1.4, 6.2, 6], 3.1), 0x2b241d);
   const treeCoords = [[-2.6, 23.8], [10.8, 24.8], [-11.5, 34.0], [13.4, 30.5], [-17.5, 22.0], [16.8, 19.5], [-24.5, 8.0], [24.2, 6.5], [-27.0, -8.0], [26.5, -10.5], [-23.5, -24.0], [23.8, -25.0], [-16.0, 47.0], [15.5, 46.5]];
   registerInstancedTrackEntity('Batch_Limgrave_GnarledTrees', treeProto, treeCoords.map(([tx, tz], idx) => {
     obstacles.push({ x: tx, z: tz, radius: 0.85 });
     return { x: tx, y: heightfield.sampleHeight(tx, tz) - 0.1, z: tz, scale: 0.92 + (idx % 3) * 0.18, rotY: idx * 1.15, radius: 4.5 };
   }), 220);
 
-  const boulderProto = await extractFirstMeshProto('souls_cliff_boulder.glb', () => { const g = new THREE.DodecahedronGeometry(1.9, 0); g.translate(0, 1.4, 0); return g; }, 0x2a2c30);
+  const boulderProto = await extractFirstMeshProto('souls_cliff_boulder.glb', protoGeo('DodecahedronGeometry', [1.9, 0], 1.4), 0x2a2c30);
   const boulderList = Array.from({ length: 24 }, (_, i) => {
     const bz = -42 + (i / 24) * 94;
     const minSide = bz > 18 ? 25.5 : 22;
@@ -290,7 +278,7 @@ export async function assembleSoulsDarkSliceScene({
   });
   registerInstancedTrackEntity('Batch_Valley_CliffBoulders', boulderProto, boulderList, 230);
 
-  const brazierProto = await extractFirstMeshProto('souls_iron_brazier.glb', () => { const g = new THREE.CylinderGeometry(0.45, 0.32, 1.45, 8); g.translate(0, 0.72, 0); return g; }, 0x262422);
+  const brazierProto = await extractFirstMeshProto('souls_iron_brazier.glb', protoGeo('CylinderGeometry', [0.45, 0.32, 1.45, 8], 0.72), 0x262422);
   registerInstancedTrackEntity('Batch_Path_IronBraziers', brazierProto, brazierPositions.map((p) => ({ x: p[0], y: p[1], z: p[2], scale: 0.56, rotY: 0, radius: 1.4 })), 180);
 
   // 4. 49 骨角色与武器装配（主角出生在高台哥特残拱前俯瞰全谷，Boss 2.3× 实高 4.19m）
@@ -300,7 +288,7 @@ export async function assembleSoulsDarkSliceScene({
   attachSoaComp(heroGo, 'FtMeshRenderer', { materialId: 10, roughness: 0.42, metallic: 0.72 });
   const heroScript = attachSoaComp(heroGo, 'SoulsHeroControllerScript', {});
   const heroRig = await buildAnimatedSoulsFighter({
-    THREE, scene, commercialAvailable, gltfLoader, loadGlbOrFallback, rawClipBank, sharedFogUniforms,
+    THREE: ns, backendAdapter: ctx.driver, scene, commercialAvailable, gltfLoader, loadGlbOrFallback, rawClipBank, sharedFogUniforms,
     mixersOut: ownedResources.mixers, sliceGlbBase: SLICE_GLB_BASE,
     charGlb: 'souls_hero_knight.glb', weaponGlb: 'souls_hero_greatsword.glb', gripOffsetY: 0.22, isBoss: false,
   });
@@ -312,7 +300,7 @@ export async function assembleSoulsDarkSliceScene({
   attachSoaComp(bossGo, 'FtMeshRenderer', { materialId: 11, roughness: 0.40, metallic: 0.75 });
   const bossScript = attachSoaComp(bossGo, 'SoulsBossAiScript', { scaleFactor: 2.3, collisionRadius: 1.38, halberdReach: 4.55 });
   const bossRig = await buildAnimatedSoulsFighter({
-    THREE, scene, commercialAvailable, gltfLoader, loadGlbOrFallback, rawClipBank, sharedFogUniforms,
+    THREE: ns, backendAdapter: ctx.driver, scene, commercialAvailable, gltfLoader, loadGlbOrFallback, rawClipBank, sharedFogUniforms,
     mixersOut: ownedResources.mixers, sliceGlbBase: SLICE_GLB_BASE,
     charGlb: 'souls_boss_sentinel.glb', weaponGlb: 'souls_boss_halberd.glb', gripOffsetY: 0.72, isBoss: true,
   });
@@ -330,14 +318,14 @@ export async function assembleSoulsDarkSliceScene({
 
   // 5. L3 FtSceneGraphRenderBridge 直读 SoA 连续数组驱动全场景渲染与四轨裁剪
   let activeCameraRef = null;
-  const mat4Scratch = new THREE.Matrix4();
+  const mat4Scratch = makeBackendMat4(ctx);
   const renderBridge = createFtSceneGraphRenderBridge({
     world,
     onMeshEntry: (slot, entityId) => {
       const obj3d = entityVisualMap.get(entityId);
       if (!obj3d) return;
-      mat4Scratch.fromArray(slot.matrix16);
-      mat4Scratch.decompose(obj3d.position, obj3d.quaternion, obj3d.scale);
+      mat4Scratch.fromArray?.(slot.matrix16);
+      mat4Scratch.decompose?.(obj3d.position, obj3d.quaternion, obj3d.scale);
     },
     onLightEntry: (lSlot, entityId) => {
       const entry = entityLightMap.get(entityId);
@@ -351,34 +339,34 @@ export async function assembleSoulsDarkSliceScene({
 
   function applyTheme(theme) {
     const sunDir = computeSunDirectionFromTheme(theme);
-    skyDome.uniforms.uZenith.value.set(theme.sky.zenithColor);
-    skyDome.uniforms.uMidSky.value.set(theme.sky.midSkyColor);
-    skyDome.uniforms.uHorizon.value.set(theme.sky.horizonColor);
-    skyDome.uniforms.uSunGlow.value.set(theme.sky.sunGlowColor);
-    skyDome.uniforms.uSunDir.value.set(sunDir[0], sunDir[1], sunDir[2]).normalize();
+    skyDome.uniforms.uZenith.value?.set?.(theme.sky.zenithColor);
+    skyDome.uniforms.uMidSky.value?.set?.(theme.sky.midSkyColor);
+    skyDome.uniforms.uHorizon.value?.set?.(theme.sky.horizonColor);
+    skyDome.uniforms.uSunGlow.value?.set?.(theme.sky.sunGlowColor);
+    skyDome.uniforms.uSunDir.value?.set?.(sunDir[0], sunDir[1], sunDir[2])?.normalize?.();
     skyDome.uniforms.uSunSize.value = theme.sky.sunDiscSize;
     skyDome.uniforms.uHazeExp.value = theme.sky.hazeExponent;
 
-    hemiLight.color.set(theme.sun.ambientSkyColor);
-    hemiLight.groundColor.set(theme.sun.ambientGroundColor);
+    hemiLight.color?.set?.(theme.sun.ambientSkyColor);
+    hemiLight.groundColor?.set?.(theme.sun.ambientGroundColor);
     hemiLight.intensity = theme.sun.ambientIntensity;
-    sunLight.color.set(theme.sun.color);
+    sunLight.color?.set?.(theme.sun.color);
     sunLight.intensity = theme.sun.intensity;
 
-    sharedFogUniforms.uFogNear.value.set(theme.fog.nearColor);
-    sharedFogUniforms.uFogMid.value.set(theme.fog.midColor);
-    sharedFogUniforms.uFogHorizon.value.set(theme.fog.farHorizonColor);
-    sharedFogUniforms.uSunDir.value.set(sunDir[0], sunDir[1], sunDir[2]).normalize();
+    sharedFogUniforms.uFogNear.value?.set?.(theme.fog.nearColor);
+    sharedFogUniforms.uFogMid.value?.set?.(theme.fog.midColor);
+    sharedFogUniforms.uFogHorizon.value?.set?.(theme.fog.farHorizonColor);
+    sharedFogUniforms.uSunDir.value?.set?.(sunDir[0], sunDir[1], sunDir[2])?.normalize?.();
     sharedFogUniforms.uFogDensity.value = theme.fog.density;
     sharedFogUniforms.uFogHeightBase.value = theme.fog.heightBase;
     sharedFogUniforms.uFogHeightFalloff.value = theme.fog.heightFalloff;
     sharedFogUniforms.uFogMax.value = theme.fog.maxFogFactor;
-    sharedFogUniforms.uSpireEmissive.value.set(theme.accents.spireWindowEmissive);
+    sharedFogUniforms.uSpireEmissive.value?.set?.(theme.accents.spireWindowEmissive);
     sharedFogUniforms.uSpireEmissiveInt.value = theme.accents.spireEmissiveIntensity;
 
-    bonfireLight.color.set(theme.accents.bonfireLightColor);
+    bonfireLight.color?.set?.(theme.accents.bonfireLightColor);
     for (const [eid, entry] of entityLightMap.entries()) {
-      if (eid !== bonfireGo.entityId) entry.light.color.set(theme.accents.brazierLightColor);
+      if (eid !== bonfireGo.entityId) entry.light.color?.set?.(theme.accents.brazierLightColor);
     }
   }
   applyTheme(initTheme);
@@ -391,7 +379,7 @@ export async function assembleSoulsDarkSliceScene({
 
     const hp = heroGo.transform.localPosition;
     const sunDir = computeSunDirectionFromTheme(themeController.getTheme());
-    sunLight.target.position.set(hp[0], hp[1], hp[2] - 12);
+    sunLight.target?.position?.set?.(hp[0], hp[1], hp[2] - 12);
     sunLight.position.set(hp[0] + sunDir[0] * 85, hp[1] + sunDir[1] * 85, hp[2] - 12 + sunDir[2] * 85);
     skyDome.mesh.position.copy(camera.position);
 
@@ -402,13 +390,13 @@ export async function assembleSoulsDarkSliceScene({
   }
 
   function dispose() {
-    ownedResources.mixers.forEach((m) => m.stopAllAction());
-    ownedResources.dispatchers.forEach((d) => d.dispose());
+    ownedResources.mixers.forEach((m) => m.stopAllAction?.());
+    ownedResources.dispatchers.forEach((d) => d.dispose?.());
     renderBridge.dispose();
     world.dispose();
-    ownedResources.geos.forEach((g) => g.dispose());
-    ownedResources.mats.forEach((m) => m.dispose());
-    scene.clear();
+    ownedResources.geos.forEach((g) => g.dispose?.());
+    ownedResources.mats.forEach((m) => m.dispose?.());
+    scene.clear?.();
   }
 
   return {

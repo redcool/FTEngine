@@ -1,4 +1,6 @@
-// FtRigidContactManifold.js — 刚体 OBB 旋转/SAT/4点流形裁剪去重与面均-角点同步冲量/Shock-Propagation 核（<=315L，零 DOM/Three）。
+// FtRigidContactManifold.js — 刚体 OBB 旋转/完整 15 轴 SAT/4点流形裁剪去重与同步冲量/Shock-Propagation 核（<=315L，零 DOM/Three）。
+import { getBoxAxis, projectBoxRadius, evaluateObbEdgeEdgeSat } from './FtRigidEdgeSatHelper.js';
+export { evaluateObbEdgeEdgeSat } from './FtRigidEdgeSatHelper.js';
 
 const FACE_CLIP_EPS = 1e-4;
 
@@ -34,11 +36,7 @@ export function applyPointImpulse(body, rx, ry, rz, px, py, pz) {
   const dw = mulMat3Vec3(body.invIWorld, ry * pz - rz * py, rz * px - rx * pz, rx * py - ry * px);
   body.angVel[0] += dw[0]; body.angVel[1] += dw[1]; body.angVel[2] += dw[2];
 }
-function getAxis(R, k) { return [R[k], R[3 + k], R[6 + k]]; }
 function quantizeSlot(v) { return `${Math.round(v[0] * 8)},${Math.round(v[1] * 8)},${Math.round(v[2] * 8)}`; }
-function projectBoxRadius(R, h, ax, ay, az) {
-  return Math.abs(R[0] * ax + R[3] * ay + R[6] * az) * h[0] + Math.abs(R[1] * ax + R[4] * ay + R[7] * az) * h[1] + Math.abs(R[2] * ax + R[5] * ay + R[8] * az) * h[2];
-}
 
 function clipPolygonAgainstPlane(poly, nx, ny, nz, offset) {
   if (poly.length === 0) return poly;
@@ -89,19 +87,22 @@ export function generateGroundBoxManifold(body, floorY, margin = 0.002) {
   return contacts;
 }
 
-/** 生成双 OBB 刚体盒的 SAT + Sutherland-Hodgman 去重最多 4 点接触流形（法线从 A 指向 B）。 */
+/** 生成双 OBB 刚体盒的完整 15 轴 SAT（6 面 + 9 边-边叉积）与 4 点面裁剪/最近棱接触流形（法线从 A 指向 B）。 */
 export function generateBoxBoxManifold(bodyA, bodyB, margin = 0.002) {
   const dx = bodyB.pos[0] - bodyA.pos[0], dy = bodyB.pos[1] - bodyA.pos[1], dz = bodyB.pos[2] - bodyA.pos[2];
   let minOverlap = Infinity, bestAxis = null, bestIsB = false, bestAxisIdx = 0;
   for (let pass = 0; pass < 2; pass += 1) {
     const src = pass === 0 ? bodyA : bodyB;
     for (let k = 0; k < 3; k += 1) {
-      const a = getAxis(src.R, k), dist = Math.abs(dx * a[0] + dy * a[1] + dz * a[2]);
+      const a = getBoxAxis(src.R, k), dist = Math.abs(dx * a[0] + dy * a[1] + dz * a[2]);
       const overlap = projectBoxRadius(bodyA.R, bodyA.halfExtents, a[0], a[1], a[2]) + projectBoxRadius(bodyB.R, bodyB.halfExtents, a[0], a[1], a[2]) - dist;
       if (overlap < -margin) return null;
       if (overlap < minOverlap) { minOverlap = overlap; bestAxis = a; bestIsB = pass === 1; bestAxisIdx = k; }
     }
   }
+  const edgeRes = evaluateObbEdgeEdgeSat(bodyA, bodyB, dx, dy, dz, minOverlap, margin);
+  if (edgeRes.separated) return null;
+  if (edgeRes.useEdgeContact) return edgeRes.manifold;
 
   let nx = bestAxis[0], ny = bestAxis[1], nz = bestAxis[2];
   if (dx * nx + dy * ny + dz * nz < 0) { nx = -nx; ny = -ny; nz = -nz; }
@@ -111,7 +112,7 @@ export function generateBoxBoxManifold(bodyA, bodyB, margin = 0.002) {
 
   let incAxisIdx = 0, incSign = 1, minDot = Infinity;
   for (let k = 0; k < 3; k += 1) {
-    const ax = getAxis(incBody.R, k), d = ax[0] * rnx + ax[1] * rny + ax[2] * rnz;
+    const ax = getBoxAxis(incBody.R, k), d = ax[0] * rnx + ax[1] * rny + ax[2] * rnz;
     if (d < minDot) { minDot = d; incAxisIdx = k; incSign = 1; }
     if (-d < minDot) { minDot = -d; incAxisIdx = k; incSign = -1; }
   }
@@ -119,7 +120,7 @@ export function generateBoxBoxManifold(bodyA, bodyB, margin = 0.002) {
   let poly = buildFaceQuad(incBody, incAxisIdx, incSign);
   const sideAxes = [(bestAxisIdx + 1) % 3, (bestAxisIdx + 2) % 3];
   for (let s = 0; s < 2; s += 1) {
-    const sIdx = sideAxes[s], sa = getAxis(refBody.R, sIdx);
+    const sIdx = sideAxes[s], sa = getBoxAxis(refBody.R, sIdx);
     const cProj = refBody.pos[0] * sa[0] + refBody.pos[1] * sa[1] + refBody.pos[2] * sa[2], ext = refBody.halfExtents[sIdx];
     poly = clipPolygonAgainstPlane(poly, sa[0], sa[1], sa[2], cProj + ext);
     poly = clipPolygonAgainstPlane(poly, -sa[0], -sa[1], -sa[2], -cProj + ext);
@@ -146,7 +147,7 @@ export function generateBoxBoxManifold(bodyA, bodyB, margin = 0.002) {
   const contacts = Array.from(bySlot.values());
   if (contacts.length === 0) return null;
   if (contacts.length > 4) { contacts.sort((a, b) => b.depth - a.depth); contacts.length = 4; }
-  return { normal: [nx, ny, nz], contacts };
+  return { normal: [nx, ny, nz], contactType: 'face_face', satAxisIndex: (bestIsB ? 3 : 0) + bestAxisIdx, contacts };
 }
 
 function computeTangentBasis(n) {

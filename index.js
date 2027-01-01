@@ -183,6 +183,7 @@ export {
   FT_FRACTURE_STATS_SCHEMA, FT_FRACTURE_STATES, createFtDestructibleFractureSystem,
   FT_RIGID_STACK_STATS_SCHEMA, createFtRigidBodyStackingSolver,
 } from './physics/index.js';
+export { evaluateObbEdgeEdgeSat, closestPointsOnTwoSegments } from './physics/FtRigidEdgeSatHelper.js';
 export {
   FT_OCCLUSION_CURVE, FT_REVERB_ZONE_PROFILES, FT_MIXER_BUS_IDS, FT_AUDIO_MIXER_SNAPSHOTS,
   FT_DEFAULT_DUCKING_RULES, FT_AUDIO_SOURCE_FLAGS, FtAudioOcclusionSolver, createFtAudioOcclusionSolver,

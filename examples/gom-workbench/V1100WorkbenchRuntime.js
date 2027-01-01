@@ -1,6 +1,12 @@
 // V1100WorkbenchRuntime.js — 决策 #139 v1100 轻量级关卡组装台 3D 视口、8 大 SoA 组件可视化（Collider线框/GPU粒子/Animator巡逻）与拖拽落点求交运行时（<=380L）。
-// 严守：严格零 innerHTML、0 空 catch、0 盘符，每帧经 world.ecs.query 零 OOP 散射直读 16B 对齐 SoA 缓冲。
+// 严守：严格零 innerHTML、0 裸 THREE.*、0 空 catch、0 盘符，每帧经 world.ecs.query 零 OOP 散射直读 16B 对齐 SoA 缓冲。
 
+import {
+  FT_TONE_MAPPINGS, makeBackendBoxGeometry, makeBackendColor, makeBackendDirectionalLight,
+  makeBackendInstancedMesh, makeBackendMat4, makeBackendMesh, makeBackendObject3D,
+  makeBackendPbrMaterial, makeBackendPerspectiveCamera, makeBackendPlaneGeometry,
+  makeBackendScene, makeBackendSphereGeometry, makeBackendVec3, resolveRenderingBackend,
+} from '../../backend-adapter/index.js';
 import { stepFtAnimatorsSoa, raycastFtCollidersSoa } from '../../foundation/scene-graph/index.js';
 import { createFtSceneGraphRenderBridge } from '../../rendering/pipeline/FtSceneGraphRenderBridge.js';
 import { quatToEulerDeg } from '../../editor/FtSchemaInspectorPanel.js';
@@ -10,66 +16,54 @@ import { createFtShowcaseHost } from '../common/FtShowcaseHost.js';
 const MAX_VFX_INSTANCES = 192;
 
 export function createV1100ViewportRuntime({
-  THREE,
-  canvas,
-  viewportWrap,
-  world,
-  bus,
-  hierarchy,
-  createHostFn = createFtShowcaseHost,
-  ecsBadgeEl,
-  fpsBadgeEl,
-  onSyncToolbar,
+  THREE = null, backendAdapter = null, canvas, viewportWrap, world, bus, hierarchy,
+  createHostFn = createFtShowcaseHost, ecsBadgeEl, fpsBadgeEl, onSyncToolbar,
 }) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-  renderer.shadowMap.enabled = true;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.15;
+  const ctx = resolveRenderingBackend(backendAdapter, THREE);
+  const ns = ctx.rawThree;
+  const makeOpt = (name, args, fb = null) => (typeof ns?.[name] === 'function' ? new ns[name](...args) : (fb ? fb() : null));
+  const makeBasicMat = (opts) => makeOpt('MeshBasicMaterial', [opts], () => makeBackendPbrMaterial(ctx, opts));
+  const winObj = typeof window !== 'undefined' ? window : null;
 
-  const scene = new THREE.Scene();
-  scene.background = new THREE.Color('#0f1a2c');
-  scene.fog = new THREE.Fog('#0f1a2c', 20, 54);
+  const renderer = ctx.driver.createRenderer({
+    canvas, antialias: true, powerPreference: 'high-performance',
+    pixelRatio: Math.min(winObj?.devicePixelRatio || 1, 1.5),
+    toneMapping: FT_TONE_MAPPINGS.ACES_FILMIC, toneMappingExposure: 1.15, shadowMap: { enabled: true },
+  });
 
-  const camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.1, 140);
-  camera.position.set(0.8, 8.6, 14.4);
-  camera.lookAt(0.4, 1.1, 0);
+  const scene = makeBackendScene(ctx);
+  scene.background = makeBackendColor(ctx, '#0f1a2c');
+  scene.fog = makeOpt('Fog', ['#0f1a2c', 20, 54]);
+  const camera = makeBackendPerspectiveCamera(ctx, { fov: 48, aspect: 16 / 9, near: 0.1, far: 140 });
+  camera.position.set(0.8, 8.6, 14.4); camera.lookAt?.(0.4, 1.1, 0);
 
-  scene.add(new THREE.HemisphereLight('#93c5fd', '#451a03', 0.96));
-  const sun = new THREE.DirectionalLight('#fff2d6', 2.45);
-  sun.position.set(10, 16, 8);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
+  const hemi = makeOpt('HemisphereLight', ['#93c5fd', '#451a03', 0.96]);
+  if (hemi) scene.add(hemi);
+  const sun = makeBackendDirectionalLight(ctx, '#fff2d6', 2.45);
+  sun.position.set(10, 16, 8); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024);
   scene.add(sun);
 
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(64, 64),
-    new THREE.MeshStandardMaterial({ color: '#28221c', roughness: 0.88, metalness: 0.05 })
-  );
-  ground.rotation.x = -Math.PI / 2;
-  ground.receiveShadow = true;
-  scene.add(ground);
-  const grid = new THREE.GridHelper(34, 34, '#38bdf8', '#1e293b');
-  grid.position.y = 0.01;
-  scene.add(grid);
+  const ground = makeBackendMesh(ctx, makeBackendPlaneGeometry(ctx, 64, 64), makeBackendPbrMaterial(ctx, { color: '#28221c', roughness: 0.88, metalness: 0.05 }));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+  const grid = makeOpt('GridHelper', [34, 34, '#38bdf8', '#1e293b']);
+  if (grid) { grid.position.y = 0.01; scene.add(grid); }
 
-  const boxGeo = new THREE.BoxGeometry(1.0, 1.0, 1.0);
-  const cylGeo = new THREE.CylinderGeometry(0.48, 0.62, 1.38, 18);
-  const capGeo = typeof THREE.CapsuleGeometry === 'function' ? new THREE.CapsuleGeometry(0.42, 0.95, 6, 14) : cylGeo;
-  const ringGeo = new THREE.TorusGeometry(0.95, 0.055, 10, 32);
+  const boxGeo = makeBackendBoxGeometry(ctx, 1.0, 1.0, 1.0);
+  const cylGeo = makeOpt('CylinderGeometry', [0.48, 0.62, 1.38, 18], () => boxGeo);
+  const capGeo = makeOpt('CapsuleGeometry', [0.42, 0.95, 6, 14], () => cylGeo);
+  const ringGeo = makeOpt('TorusGeometry', [0.95, 0.055, 10, 32], () => boxGeo);
 
-  const wireBoxEdges = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1));
-  const wireSphereGeo = new THREE.SphereGeometry(1, 14, 10);
-  const wireSolidMat = new THREE.LineBasicMaterial({ color: '#34d399', transparent: true, opacity: 0.82 });
-  const wireTriggerMat = new THREE.LineBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.78 });
-  const wireSphereSolidMat = new THREE.MeshBasicMaterial({ color: '#34d399', wireframe: true, transparent: true, opacity: 0.45 });
-  const wireSphereTrigMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', wireframe: true, transparent: true, opacity: 0.45 });
+  const wireBoxEdges = makeOpt('EdgesGeometry', [makeBackendBoxGeometry(ctx, 1, 1, 1)], () => boxGeo);
+  const wireSphereGeo = makeBackendSphereGeometry(ctx, 1, 14, 10);
+  const wireSolidMat = makeOpt('LineBasicMaterial', [{ color: '#34d399', transparent: true, opacity: 0.82 }], () => makeBasicMat({ color: '#34d399', transparent: true, opacity: 0.82 }));
+  const wireTriggerMat = makeOpt('LineBasicMaterial', [{ color: '#38bdf8', transparent: true, opacity: 0.78 }], () => makeBasicMat({ color: '#38bdf8', transparent: true, opacity: 0.78 }));
+  const wireSphereSolidMat = makeBasicMat({ color: '#34d399', wireframe: true, transparent: true, opacity: 0.45 });
+  const wireSphereTrigMat = makeBasicMat({ color: '#38bdf8', wireframe: true, transparent: true, opacity: 0.45 });
 
   // 零分配单 DrawCall GPU/Instanced 粒子池（直连 FtParticleEmitter SoA 列池）
-  const ptcGeo = new THREE.OctahedronGeometry(0.5, 0);
-  const ptcMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.9 });
-  const ptcInstMesh = new THREE.InstancedMesh(ptcGeo, ptcMat, MAX_VFX_INSTANCES);
-  ptcInstMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  const ptcGeo = makeOpt('OctahedronGeometry', [0.5, 0], () => boxGeo);
+  const ptcMat = makeBasicMat({ color: '#ffffff', transparent: true, opacity: 0.9 });
+  const ptcInstMesh = makeBackendInstancedMesh(ctx, ptcGeo, ptcMat, MAX_VFX_INSTANCES, '', { dynamicDraw: true });
   ptcInstMesh.count = 0;
   ptcInstMesh.frustumCulled = false;
   ptcInstMesh.userData = { ftEditorHelper: true, ftNonPickable: true };
@@ -81,9 +75,9 @@ export function createV1100ViewportRuntime({
   const aliveEntities = new Set();
   const aliveLights = new Set();
   const aliveColliders = new Set();
-  const mat4Scratch = new THREE.Matrix4();
-  const ptcDummy = new THREE.Object3D();
-  const ptcColorScratch = new THREE.Color();
+  const mat4Scratch = makeBackendMat4(ctx);
+  const ptcDummy = makeBackendObject3D(ctx);
+  const ptcColorScratch = makeBackendColor(ctx);
   let vfxClock = 0;
   let showColliderGizmos = true;
 
@@ -97,12 +91,12 @@ export function createV1100ViewportRuntime({
       if (!rec) {
         const isTurret = Boolean(go?.hasTag?.('Unit.Defense.Turret'));
         const isChar = Boolean(go?.hasTag?.('Unit.Character') || world.ecs.hasBit(eid, 'FtAnimator'));
-        const mat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.5, metalness: 0.25 });
-        const mesh = new THREE.Mesh(isTurret ? cylGeo : (isChar ? capGeo : boxGeo), mat);
+        const mat = makeBackendPbrMaterial(ctx, { color: '#94a3b8', roughness: 0.5, metalness: 0.25 });
+        const mesh = makeBackendMesh(ctx, isTurret ? cylGeo : (isChar ? capGeo : boxGeo), mat);
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         mesh.userData.ftEntityId = eid;
-        const selRing = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: '#fde047' }));
+        const selRing = makeBackendMesh(ctx, ringGeo, makeBasicMat({ color: '#fde047' }));
         selRing.userData = { ftEditorHelper: true, ftNonPickable: true };
         selRing.rotation.x = Math.PI / 2;
         selRing.position.y = -0.52;
@@ -114,8 +108,8 @@ export function createV1100ViewportRuntime({
       }
       rec.mesh.userData.ftEntityId = eid;
       rec.mesh.visible = entry.active;
-      mat4Scratch.fromArray(entry.matrix16);
-      mat4Scratch.decompose(rec.mesh.position, rec.mesh.quaternion, rec.mesh.scale);
+      mat4Scratch.fromArray?.(entry.matrix16);
+      mat4Scratch.decompose?.(rec.mesh.position, rec.mesh.quaternion, rec.mesh.scale);
 
       // FtAnimator SoA 驱动视觉呼吸/战斗摆动预览
       const animPool = world.ecs.getPool('FtAnimator');
@@ -125,11 +119,11 @@ export function createV1100ViewportRuntime({
         rec.mesh.position.y += Math.abs(Math.sin(normT * Math.PI * 2)) * 0.18;
       }
 
-      rec.mat.color.setRGB(entry.r, entry.g, entry.b);
+      rec.mat.color?.setRGB?.(entry.r, entry.g, entry.b);
       rec.mat.roughness = entry.roughness;
       rec.mat.metalness = entry.metallic;
       const spin = go?.getComponent?.('TurretSpinScript');
-      rec.mat.emissive.set(spin ? (spin.props.alertColor || '#000000') : '#000000');
+      rec.mat.emissive?.set?.(spin ? (spin.props.alertColor || '#000000') : '#000000');
       rec.mat.emissiveIntensity = spin ? 0.22 : 0.0;
       rec.selRing.visible = Boolean(go && go.id === hierarchy.getSelectedId());
     },
@@ -138,18 +132,18 @@ export function createV1100ViewportRuntime({
       aliveLights.add(eid);
       let light = lightByEntity.get(eid);
       if (!light) {
-        light = new THREE.PointLight('#38bdf8', 0, 20);
+        light = makeOpt('PointLight', ['#38bdf8', 0, 20], () => makeBackendDirectionalLight(ctx, '#38bdf8', 0));
         scene.add(light);
         lightByEntity.set(eid, light);
       }
       light.position.set(lightEntry.x, lightEntry.y, lightEntry.z);
-      light.color.setRGB(lightEntry.r, lightEntry.g, lightEntry.b);
+      light.color?.setRGB?.(lightEntry.r, lightEntry.g, lightEntry.b);
       light.intensity = lightEntry.intensity;
       light.distance = lightEntry.radius;
     },
     onFrameEnd() {
       for (const [eid, rec] of visualByEntity.entries()) {
-        if (!aliveEntities.has(eid)) { scene.remove(rec.mesh); rec.mat.dispose(); visualByEntity.delete(eid); }
+        if (!aliveEntities.has(eid)) { scene.remove(rec.mesh); rec.mat.dispose?.(); visualByEntity.delete(eid); }
       }
       for (const [eid, light] of lightByEntity.entries()) {
         if (!aliveLights.has(eid)) { scene.remove(light); lightByEntity.delete(eid); }
@@ -190,8 +184,8 @@ export function createV1100ViewportRuntime({
         if (!rec || rec.isSphere !== isSphere) {
           if (rec) scene.remove(rec.obj);
           const obj = isSphere
-            ? new THREE.Mesh(wireSphereGeo, isTrig ? wireSphereTrigMat : wireSphereSolidMat)
-            : new THREE.LineSegments(wireBoxEdges, isTrig ? wireTriggerMat : wireSolidMat);
+            ? makeBackendMesh(ctx, wireSphereGeo, isTrig ? wireSphereTrigMat : wireSphereSolidMat)
+            : makeOpt('LineSegments', [wireBoxEdges, isTrig ? wireTriggerMat : wireSolidMat], () => makeBackendMesh(ctx, wireBoxEdges, isTrig ? wireTriggerMat : wireSolidMat));
           obj.userData = { ftEditorHelper: true, ftNonPickable: true };
           scene.add(obj);
           rec = { obj, isSphere };
@@ -240,7 +234,7 @@ export function createV1100ViewportRuntime({
         const count = Math.min(28, Math.max(4, Math.round(rateArr[pd] * 0.55)));
         const life = Math.max(0.25, lifeArr[pd]);
         const pSize = Math.max(0.05, sizeArr[pd]);
-        ptcColorScratch.setRGB(colArr[pd * 3], colArr[pd * 3 + 1], colArr[pd * 3 + 2]);
+        ptcColorScratch.setRGB?.(colArr[pd * 3], colArr[pd * 3 + 1], colArr[pd * 3 + 2]);
 
         for (let k = 0; k < count && written < MAX_VFX_INSTANCES; k += 1) {
           const seed = eid * 13.7 + k * 7.31;
@@ -255,14 +249,14 @@ export function createV1100ViewportRuntime({
           ptcDummy.scale.set(s, s, s);
           ptcDummy.rotation.set(phase * 3.1, seed, phase * 2.4);
           ptcDummy.updateMatrix();
-          ptcInstMesh.setMatrixAt(written, ptcDummy.matrix);
-          ptcInstMesh.setColorAt(written, ptcColorScratch);
+          ptcInstMesh.setMatrixAt?.(written, ptcDummy.matrix);
+          ptcInstMesh.setColorAt?.(written, ptcColorScratch);
           written += 1;
         }
       });
     }
     ptcInstMesh.count = written;
-    ptcInstMesh.instanceMatrix.needsUpdate = true;
+    if (ptcInstMesh.instanceMatrix) ptcInstMesh.instanceMatrix.needsUpdate = true;
     if (ptcInstMesh.instanceColor) ptcInstMesh.instanceColor.needsUpdate = true;
   }
 
@@ -281,20 +275,20 @@ export function createV1100ViewportRuntime({
   function resize() {
     const rect = canvas.parentElement.getBoundingClientRect();
     const w = Math.max(1, Math.floor(rect.width)), h = Math.max(1, Math.floor(rect.height));
-    renderer.setPixelRatio(host ? host.getDpr() : Math.min(window.devicePixelRatio || 1, 1.5));
-    renderer.setSize(w, h, false);
+    renderer.setPixelRatio?.(host ? host.getDpr() : Math.min(winObj?.devicePixelRatio || 1, 1.5));
+    renderer.setSize?.(w, h, false);
     camera.aspect = w / h;
-    camera.updateProjectionMatrix();
+    camera.updateProjectionMatrix?.();
   }
 
   function renderOnce() {
     renderBridge.sync();
     gizmoBridge?.update();
-    renderer.render(scene, camera);
+    renderer.render?.(scene, camera);
   }
 
   host = createHostFn({
-    canvas, container: viewportWrap, THREE, renderer, scene, camera,
+    canvas, container: viewportWrap, THREE: ns, backendAdapter: ctx.driver, renderer, scene, camera,
     maxDpr: 1.5, autoResizeThree: false, pickingMode: 'disabled', showSelectionHud: false, controlBarBottomPx: 130,
     cameraOptions: {
       target: [0.4, 1.1, 0], fovDeg: 48, moveSpeed: 16,
@@ -319,7 +313,7 @@ export function createV1100ViewportRuntime({
   const camBinder = host.camBinder;
 
   gizmoBridge = createFtSceneGraphGizmoBridge({
-    THREE, world, bus, scene, camera, canvas, windowObj: window,
+    THREE: ns, backendAdapter: ctx.driver, world, bus, scene, camera, canvas, windowObj: winObj,
     getPickableMeshes: () => Array.from(visualByEntity.values(), (r) => r.mesh),
     isCameraFlying: () => camBinder.flyCam.isRightMouseFlying(),
     onSelectObject: (go) => { if (go) hierarchy.selectObject(go.id); },
@@ -334,19 +328,21 @@ export function createV1100ViewportRuntime({
     },
   });
 
-  const raycaster = new THREE.Raycaster();
-  const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-  const hitVec = new THREE.Vector3();
+  const raycaster = makeOpt('Raycaster', []);
+  const groundPlane = makeOpt('Plane', [makeBackendVec3(ctx, 0, 1, 0), 0]);
+  const hitVec = makeBackendVec3(ctx);
 
   function resolveDropPosition(clientX, clientY, item) {
     const rect = canvas.getBoundingClientRect();
     const ndcX = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
     const ndcY = -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
-    raycaster.setFromCamera({ x: ndcX, y: ndcY }, camera);
     const baseY = Number(item?.baseY ?? 0.65);
-    if (raycaster.ray.intersectPlane(groundPlane, hitVec)) {
-      const clampC = (v) => Math.max(-18, Math.min(18, Number(v.toFixed(2))));
-      return [clampC(hitVec.x), baseY, clampC(hitVec.z)];
+    if (raycaster && groundPlane) {
+      raycaster.setFromCamera({ x: ndcX, y: ndcY }, camera);
+      if (raycaster.ray.intersectPlane(groundPlane, hitVec)) {
+        const clampC = (v) => Math.max(-18, Math.min(18, Number(v.toFixed(2))));
+        return [clampC(hitVec.x), baseY, clampC(hitVec.z)];
+      }
     }
     return [0, baseY, 0];
   }
@@ -355,6 +351,7 @@ export function createV1100ViewportRuntime({
     renderer, scene, camera, renderBridge, camBinder, gizmoBridge, host,
     resolveDropPosition, renderOnce,
     raycastColliderFromCamera(ndcX = 0, ndcY = 0) {
+      if (!raycaster) return null;
       raycaster.setFromCamera({ x: ndcX, y: ndcY }, camera);
       const o = raycaster.ray.origin, d = raycaster.ray.direction;
       return raycastFtCollidersSoa(world, [o.x, o.y, o.z], [d.x, d.y, d.z]);

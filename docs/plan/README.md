@@ -1,7 +1,7 @@
 # `FTEngine` 引擎计划中枢（`docs/plan/`）
 
 > **定位**：人机共享的 `FTEngine` 引擎规划、细节排期与已完成里程碑单一真源（Single Source of Truth）。  
-> **当前基线版本**：`FTEngine v0.35.0.0 → v0.36.0.0`（`v0.33.0.0` `2df24c3`、`v0.34.0.0` `b69ee69` 与 `v0.35.0.0` 均已封版：核心 + 全 `editor/` `0` 裸 `THREE.*`、7 域 `EMPTY_CATCH === 0`、Gamma 2.2 + 像素级 SSIM、XPBD 绳索与预破碎、`v1100` 四浮窗 `0 px²` 零遮挡；**当前在建决策 #187 `v0.36.0.0`**：全仓最大双巨石 `CollisionShapes`/`TriangleFlatBvh` + `EnvironmentProbeSystem` 瘦身 ∥ 刚体精确堆叠与 Rapier 桥 `FtRigidBodyStackingSolver`（物理 5/5 全齐）+ RFC 6455 WS 多帧分片重组 + `Ragdoll`/`Blender`/`AStar` 瘦身 ∥ 6 份旗舰示例迁 `backend-adapter`（`audit:three 12→6` 腰斩）+ 浮窗动态拉宽重排 `reflowStaggeredWindows` + 全量文档同步）。  
+> **当前基线版本**：`FTEngine v0.36.0.0 → v0.37.0.0`（`v0.33.0.0` `2df24c3`、`v0.34.0.0` `b69ee69`、`v0.35.0.0` `c0f6ca7` 与 `v0.36.0.0` 均已封版：物理 5/5 全齐、双巨石瘦身、RFC 6455 WS 多帧分片与四浮窗动态拉宽重排；**当前在建决策 #188 `v0.37.0.0`**：全仓 Batch C 7 份胖文件瘦身收官 [`SocketRegistry`/`SemanticTerrainGenerator`/`SsprPlanarReflectionPass`/`DeclarativeGpuVfxSystem` + `PrefabRegistry`/`StoryRunner`/`NetSnapshotInterpolator` 全 `<=340L`] ∥ 15 轴刚体完整 SAT [`FtRigidContactManifold` 6 面 + 9 棱边] + 全仓 `0` 空 `catch` ∥ **历史性达成全仓 `audit:three === 0 files / 0 bareImports / 0 globalRefs`**（最后 6 份示例迁 `backend-adapter` 达成 100% 跨框架解耦）+ `FtEditorV034SystemsDockKit <= 230L` + 全量文档同步）。  
 > **返回总入口**：[FTEngine 文档总目录](../README.md) ｜ [帮助文档清单 (`docs-manifest.json`)](../docs-manifest.json)
 
 ---
@@ -11,9 +11,9 @@
 | 文档 | 核心职责 | 读者与典型用途 |
 | :--- | :--- | :--- |
 | **[ROADMAP.md](./ROADMAP.md)** | **14 大引擎域成熟度全景表 & 中长期演进总纲** | 快速核查任意模块的真实落地状态、代码入口、现役文档与下一阶段目标 |
-| **[NEXT_PLANS.md](./NEXT_PLANS.md)** | **在建与下一阶段细节计划（决策 #187 `v0.36.0.0` & `v0.37+`）** | 研发、TA、QA 与 AI Agent 查阅当前巨石瘦身与物理 5/5 收官波拆解、指标与后续规划 |
-| **[COMPLETED_MILESTONES.md](./COMPLETED_MILESTONES.md)** | **已完成重大里程碑分类归档（`v0.1.0.0 → v0.36.0.0`）** | 按 6 大引擎能力支柱速查已封版能力、历史真机指标基线与专题手册 |
-| **[TOMORROW_HUMAN_TEST_CHECKLIST.md](./TOMORROW_HUMAN_TEST_CHECKLIST.md)** | **人类主理人明日（2027-01-02）公司实机测试核对清单（`v0.30→v0.36`）** | 明日到公司集中烤机与逐项体验核对表（覆盖 `v0.34~v0.36` 新能力与入口） |
+| **[NEXT_PLANS.md](./NEXT_PLANS.md)** | **在建与下一阶段细节计划（决策 #188 `v0.37.0.0` & `v0.38+`）** | 研发、TA、QA 与 AI Agent 查阅全仓 `audit:three=0/0`、15 轴 SAT、全仓 0 空 catch 与 Batch C 收官拆解及后续规划 |
+| **[COMPLETED_MILESTONES.md](./COMPLETED_MILESTONES.md)** | **已完成重大里程碑分类归档（`v0.1.0.0 → v0.37.0.0`）** | 按 6 大引擎能力支柱速查已封版能力、历史真机指标基线与专题手册 |
+| **[TOMORROW_HUMAN_TEST_CHECKLIST.md](./TOMORROW_HUMAN_TEST_CHECKLIST.md)** | **人类主理人明日（2027-01-02）公司实机测试核对清单（`v0.30→v0.37`）** | 明日到公司集中烤机与逐项体验核对表（覆盖 `v0.34~v0.37` 全新能力、0/0 裸 Three 与入口） |
 | **[WATER_INTERACTION_AND_PHYSICS_PLAN.md](./WATER_INTERACTION_AND_PHYSICS_PLAN.md)** | **`FTWater 2.2` 水面交互与水体物理整合计划（#182 · `v0.31.0.0`）** | 涟漪/飞溅/湿润交互开关 + 浮力/阻力/水流推力物理开关与游戏友好 API |
 | **[PHYSICS_PARTICLE_ENGINE_PLAN.md](./PHYSICS_PARTICLE_ENGINE_PLAN.md)** | **统一粒子物理引擎与可插拔双端步进计划（#182~#187 · 5/5 全齐）** | 独立双端步进器 + 粒子刚体/柔体/布料/水体耦合 + 导弹/绳索/预破碎/10 层刚体堆叠与 Rapier 桥 |
 | **[INPUT_AND_AGENT_PLAYTEST_PLAN.md](./INPUT_AND_AGENT_PLAYTEST_PLAN.md)** | **跨端输入体系梳理与 AI Agent 试玩输入计划（#183 · `v0.32.0.0`）** | 键鼠/手柄/触屏体检补齐 + `FtAgentPlaytestInputProvider` 语义操控、录制回放与人类让权 |

@@ -1,21 +1,33 @@
-// SoulsAtmosphereAndShaders.js — 决策 #132 Wave 2 宁姆格福大气散射天空球、三层高度雾着色注入与 --no-commercial 程序化替身（<=220L）。
+// SoulsAtmosphereAndShaders.js — 决策 #132 Wave 2 宁姆格福大气散射天空球、三层高度雾着色注入与 --no-commercial 程序化替身（<=220L · 0 裸 THREE.*）。
 // 支持随风微摆 Instanced 草浪、76.5m 王城巨塔暗金窗脉自发光，以及局部暗红受击边缘脉冲（严禁整人纯白闪光）。
 
+import {
+  FT_MATERIAL_SIDES, attachBackendBufferAttribute, makeBackendBoxGeometry, makeBackendColor,
+  makeBackendGroup, makeBackendMesh, makeBackendPbrMaterial, makeBackendPlaneGeometry,
+  makeBackendShaderMaterial, makeBackendSphereGeometry, makeBackendTerrainSurfaceMaterial,
+  makeBackendVec3, resolveRenderingBackend,
+} from '../../backend-adapter/index.js';
 import { computeSunDirectionFromTheme } from './SoulsThemeConfigs.js';
 
-export function createAtmosphericSkyDome(THREE, theme) {
-  const geo = new THREE.SphereGeometry(420, 32, 20);
+const asCtx = (backendOrThree) => resolveRenderingBackend(backendOrThree, backendOrThree);
+const optGeo = (ctx, name, args, fb) => (typeof ctx.rawThree?.[name] === 'function' ? new ctx.rawThree[name](...args) : fb());
+
+export function createAtmosphericSkyDome(backendOrThree, theme) {
+  const ctx = asCtx(backendOrThree);
+  const geo = makeBackendSphereGeometry(ctx, 420, 32, 20);
+  const sunDirVec = makeBackendVec3(ctx, ...computeSunDirectionFromTheme(theme));
+  sunDirVec.normalize?.();
   const uniforms = {
-    uZenith: { value: new THREE.Color(theme.sky.zenithColor) },
-    uMidSky: { value: new THREE.Color(theme.sky.midSkyColor) },
-    uHorizon: { value: new THREE.Color(theme.sky.horizonColor) },
-    uSunGlow: { value: new THREE.Color(theme.sky.sunGlowColor) },
-    uSunDir: { value: new THREE.Vector3(...computeSunDirectionFromTheme(theme)).normalize() },
+    uZenith: { value: makeBackendColor(ctx, theme.sky.zenithColor) },
+    uMidSky: { value: makeBackendColor(ctx, theme.sky.midSkyColor) },
+    uHorizon: { value: makeBackendColor(ctx, theme.sky.horizonColor) },
+    uSunGlow: { value: makeBackendColor(ctx, theme.sky.sunGlowColor) },
+    uSunDir: { value: sunDirVec },
     uSunSize: { value: theme.sky.sunDiscSize },
     uHazeExp: { value: theme.sky.hazeExponent },
   };
-  const mat = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
+  const mat = makeBackendShaderMaterial(ctx, {
+    side: FT_MATERIAL_SIDES.BACK,
     depthWrite: false,
     uniforms,
     vertexShader: `
@@ -43,18 +55,16 @@ export function createAtmosphericSkyDome(THREE, theme) {
       }
     `,
   });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.name = 'LimgraveSkyDome';
+  const mesh = makeBackendMesh(ctx, geo, mat, 'LimgraveSkyDome');
   mesh.frustumCulled = false;
   return { mesh, geo, mat, uniforms };
 }
 
-export function enhanceSoulsMaterial(THREE, mat, sharedFogUniforms, opts = {}) {
+export function enhanceSoulsMaterial(_backendOrThree, mat, sharedFogUniforms, opts = {}) {
   if (!mat || mat.userData?.ftSoulsEnhanced) return mat;
   mat.userData = { ...(mat.userData || {}), ftSoulsEnhanced: true };
   const localUniforms = {
-    uHitRimPulse: { value: 0 },
-    uTelegraphGlow: { value: 0 },
+    uHitRimPulse: { value: 0 }, uTelegraphGlow: { value: 0 },
     uWeaponGlowMul: { value: opts.isWeapon ? 1.0 : 0.0 },
     uSpireGlowMul: { value: opts.isSpire ? 1.0 : 0.0 },
     uGrassWindMul: { value: opts.isGrass ? 1.0 : 0.0 },
@@ -126,91 +136,80 @@ export function enhanceSoulsMaterial(THREE, mat, sharedFogUniforms, opts = {}) {
   return mat;
 }
 
-export function buildProceduralTerrainMesh(THREE, heightfield, sharedFogUniforms) {
+export function buildProceduralTerrainMesh(backendOrThree, heightfield, sharedFogUniforms) {
+  const ctx = asCtx(backendOrThree);
   const n = heightfield.gridSize;
-  const geo = new THREE.PlaneGeometry(160, 160, n - 1, n - 1);
-  geo.rotateX(-Math.PI * 0.5);
-  const pos = geo.attributes.position;
-  const colors = new Float32Array(pos.count * 3);
-  for (let i = 0; i < pos.count; i += 1) {
-    const x = pos.getX(i);
-    const z = pos.getZ(i);
-    const y = heightfield.sampleHeight(x, z);
-    pos.setY(i, y);
-    const slope = heightfield.sampleSlopeDeg(x, z);
-    const inArena = Math.hypot(x, z + 6) < 20.5;
-    let r = 0.16; let g = 0.21; let b = 0.14;
-    if (inArena) { r = 0.22; g = 0.21; b = 0.19; }
-    else if (slope > 28) { r = 0.18; g = 0.18; b = 0.20; }
-    else if (y > 7.5) { r = 0.21; g = 0.23; b = 0.16; }
-    colors[i * 3] = r; colors[i * 3 + 1] = g; colors[i * 3 + 2] = b;
+  const geo = makeBackendPlaneGeometry(ctx, 160, 160, n - 1, n - 1);
+  geo.rotateX?.(-Math.PI * 0.5);
+  const pos = geo.attributes?.position;
+  const count = pos?.count || 4;
+  const colors = new Float32Array(count * 3);
+  if (pos?.getX) {
+    for (let i = 0; i < count; i += 1) {
+      const x = pos.getX(i), z = pos.getZ(i), y = heightfield.sampleHeight(x, z);
+      pos.setY(i, y);
+      const slope = heightfield.sampleSlopeDeg(x, z);
+      const inArena = Math.hypot(x, z + 6) < 20.5;
+      let r = 0.16, g = 0.21, b = 0.14;
+      if (inArena) { r = 0.22; g = 0.21; b = 0.19; }
+      else if (slope > 28) { r = 0.18; g = 0.18; b = 0.20; }
+      else if (y > 7.5) { r = 0.21; g = 0.23; b = 0.16; }
+      colors[i * 3] = r; colors[i * 3 + 1] = g; colors[i * 3 + 2] = b;
+    }
   }
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geo.computeVertexNormals();
-  const mat = enhanceSoulsMaterial(
-    THREE,
-    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.05 }),
-    sharedFogUniforms
-  );
-  const mesh = new THREE.Mesh(geo, mat);
+  attachBackendBufferAttribute(ctx, geo, 'color', colors, 3);
+  geo.computeVertexNormals?.();
+  const mat = enhanceSoulsMaterial(ctx.driver, makeBackendTerrainSurfaceMaterial(ctx, { vertexColors: true, roughness: 0.9, metalness: 0.05 }), sharedFogUniforms);
+  const mesh = makeBackendMesh(ctx, geo, mat);
   mesh.receiveShadow = true;
   return mesh;
 }
 
-export function buildProceduralCharacterRig(THREE, isBoss, sharedFogUniforms) {
-  const group = new THREE.Group();
-  const armorMat = enhanceSoulsMaterial(
-    THREE,
-    new THREE.MeshStandardMaterial({ color: isBoss ? 0x2c2723 : 0x28303a, roughness: 0.42, metalness: 0.72 }),
-    sharedFogUniforms,
-    { isChar: true }
-  );
-  const capeMat = enhanceSoulsMaterial(
-    THREE,
-    new THREE.MeshStandardMaterial({ color: isBoss ? 0x5c1916 : 0x1e293b, roughness: 0.82, metalness: 0.1 }),
-    sharedFogUniforms,
-    { isChar: true }
-  );
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.20, 0.72, 10), armorMat);
+export function buildProceduralCharacterRig(backendOrThree, isBoss, sharedFogUniforms) {
+  const ctx = asCtx(backendOrThree);
+  const group = makeBackendGroup(ctx);
+  const armorMat = enhanceSoulsMaterial(ctx.driver, makeBackendPbrMaterial(ctx, { color: isBoss ? 0x2c2723 : 0x28303a, roughness: 0.42, metalness: 0.72 }), sharedFogUniforms, { isChar: true });
+  const capeMat = enhanceSoulsMaterial(ctx.driver, makeBackendPbrMaterial(ctx, { color: isBoss ? 0x5c1916 : 0x1e293b, roughness: 0.82, metalness: 0.1 }), sharedFogUniforms, { isChar: true });
+  const torso = makeBackendMesh(ctx, optGeo(ctx, 'CylinderGeometry', [0.24, 0.20, 0.72, 10], () => makeBackendBoxGeometry(ctx, 0.44, 0.72, 0.44)), armorMat);
   torso.position.y = 1.05; torso.castShadow = true;
-  const head = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.32, 8), armorMat);
+  const head = makeBackendMesh(ctx, optGeo(ctx, 'ConeGeometry', [0.16, 0.32, 8], () => makeBackendBoxGeometry(ctx, 0.32, 0.32, 0.32)), armorMat);
   head.position.y = 1.60; head.castShadow = true;
-  const cape = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.95, 0.06), capeMat);
+  const cape = makeBackendMesh(ctx, makeBackendBoxGeometry(ctx, 0.46, 0.95, 0.06), capeMat);
   cape.position.set(0, 0.92, -0.18); cape.castShadow = true;
-  const armPivot = new THREE.Group();
+  const armPivot = makeBackendGroup(ctx);
   armPivot.position.set(-0.34, 1.24, 0.12);
-  const weaponBlade = new THREE.Mesh(new THREE.BoxGeometry(0.08, isBoss ? 2.15 : 1.58, 0.14), armorMat);
+  const weaponBlade = makeBackendMesh(ctx, makeBackendBoxGeometry(ctx, 0.08, isBoss ? 2.15 : 1.58, 0.14), armorMat);
   weaponBlade.position.set(0, isBoss ? 0.75 : 0.62, 0.35);
-  weaponBlade.rotation.x = Math.PI * 0.36;
-  weaponBlade.castShadow = true;
+  weaponBlade.rotation.x = Math.PI * 0.36; weaponBlade.castShadow = true;
   armPivot.add(weaponBlade);
-  group.add(torso, head, cape, armPivot);
+  [torso, head, cape, armPivot].forEach((n) => group.add(n));
   return { root: group, armPivot, materials: [armorMat, capeMat], weaponNode: weaponBlade };
 }
 
-export function buildProceduralLandmarkFallbacks(THREE, sharedFogUniforms) {
+export function buildProceduralLandmarkFallbacks(backendOrThree, sharedFogUniforms) {
+  const ctx = asCtx(backendOrThree);
   return {
     spire: () => {
-      const g = new THREE.Group();
-      const m = enhanceSoulsMaterial(THREE, new THREE.MeshStandardMaterial({ color: 0x262320, roughness: 0.75, metalness: 0.25 }), sharedFogUniforms, { isSpire: true });
-      const tower = new THREE.Mesh(new THREE.ConeGeometry(14, 76.5, 8), m);
+      const g = makeBackendGroup(ctx);
+      const m = enhanceSoulsMaterial(ctx.driver, makeBackendPbrMaterial(ctx, { color: 0x262320, roughness: 0.75, metalness: 0.25 }), sharedFogUniforms, { isSpire: true });
+      const tower = makeBackendMesh(ctx, optGeo(ctx, 'ConeGeometry', [14, 76.5, 8], () => makeBackendBoxGeometry(ctx, 18, 76.5, 18)), m);
       tower.position.y = 38.25; g.add(tower); return g;
     },
     arch: () => {
-      const g = new THREE.Group();
-      const m = enhanceSoulsMaterial(THREE, new THREE.MeshStandardMaterial({ color: 0x353330, roughness: 0.85 }), sharedFogUniforms);
-      const pL = new THREE.Mesh(new THREE.BoxGeometry(1.6, 6.8, 1.3), m); pL.position.set(-3.6, 3.4, 0);
-      const pR = new THREE.Mesh(new THREE.BoxGeometry(1.6, 6.8, 1.3), m); pR.position.set(3.6, 3.4, 0);
-      const top = new THREE.Mesh(new THREE.BoxGeometry(9.2, 1.3, 1.3), m); top.position.set(0, 6.6, 0);
+      const g = makeBackendGroup(ctx);
+      const m = enhanceSoulsMaterial(ctx.driver, makeBackendPbrMaterial(ctx, { color: 0x353330, roughness: 0.85 }), sharedFogUniforms);
+      const pL = makeBackendMesh(ctx, makeBackendBoxGeometry(ctx, 1.6, 6.8, 1.3), m); pL.position.set(-3.6, 3.4, 0);
+      const pR = makeBackendMesh(ctx, makeBackendBoxGeometry(ctx, 1.6, 6.8, 1.3), m); pR.position.set(3.6, 3.4, 0);
+      const top = makeBackendMesh(ctx, makeBackendBoxGeometry(ctx, 9.2, 1.3, 1.3), m); top.position.set(0, 6.6, 0);
       pL.castShadow = true; pR.castShadow = true; top.castShadow = true;
-      g.add(pL, pR, top); return g;
+      [pL, pR, top].forEach((n) => g.add(n)); return g;
     },
     bonfire: () => {
-      const g = new THREE.Group();
-      const m = enhanceSoulsMaterial(THREE, new THREE.MeshStandardMaterial({ color: 0x453a30, roughness: 0.8 }), sharedFogUniforms);
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.8, 0.35, 8), m); base.position.y = 0.18;
-      const sword = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.45, 0.14), m); sword.position.y = 0.85; sword.rotation.z = 0.14;
-      g.add(base, sword); return g;
+      const g = makeBackendGroup(ctx);
+      const m = enhanceSoulsMaterial(ctx.driver, makeBackendPbrMaterial(ctx, { color: 0x453a30, roughness: 0.8 }), sharedFogUniforms);
+      const base = makeBackendMesh(ctx, optGeo(ctx, 'CylinderGeometry', [0.65, 0.8, 0.35, 8], () => makeBackendBoxGeometry(ctx, 1.4, 0.35, 1.4)), m); base.position.y = 0.18;
+      const sword = makeBackendMesh(ctx, makeBackendBoxGeometry(ctx, 0.08, 1.45, 0.14), m); sword.position.y = 0.85; sword.rotation.z = 0.14;
+      g.add(base); g.add(sword); return g;
     },
   };
 }

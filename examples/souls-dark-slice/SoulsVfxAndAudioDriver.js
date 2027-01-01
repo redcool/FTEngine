@@ -1,6 +1,11 @@
-// SoulsVfxAndAudioDriver.js — 决策 #132 Wave 2 商业刀光/余烬/砸地冲击波/赐福火光/顿帧微震驱动（<=390L）。
+// SoulsVfxAndAudioDriver.js — 决策 #132 Wave 2 商业刀光/余烬/砸地冲击波/赐福火光/顿帧微震驱动（<=390L · 0 裸 THREE.*）。
 // 组合 SoulsAudioEngine，支持 0.06s 命中顿帧、二阶阻尼镜头微震，以及 --no-commercial 0 404 程序化特效回退。
 
+import {
+  FT_COLOR_SPACES, FT_TEXTURE_FORMATS, attachBackendBufferAttribute, makeBackendBufferGeometry,
+  makeBackendDataTexture, makeBackendGroup, makeBackendMesh, makeBackendPbrMaterial,
+  makeBackendPlaneGeometry, resolveRenderingBackend,
+} from '../../backend-adapter/index.js';
 import { createSoulsAudioEngine } from './SoulsAudioEngine.js';
 
 const VFX_TEX_URLS = Object.freeze({
@@ -15,7 +20,7 @@ const VFX_TEX_URLS = Object.freeze({
 
 const ROCK_SHARD_URL = '/shared-assets/fx/synty-particle-fx/meshes/fx_shard_rock_01.glb';
 
-function createRadialGlowDataTexture(THREE, innerRgba = [255, 232, 168, 255], ringMode = false) {
+function createRadialGlowDataTexture(ctx, innerRgba = [255, 232, 168, 255], ringMode = false) {
   const size = 64;
   const data = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y += 1) {
@@ -30,13 +35,14 @@ function createRadialGlowDataTexture(THREE, innerRgba = [255, 232, 168, 255], ri
       data[o + 3] = Math.round(innerRgba[3] * a);
     }
   }
-  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
-  tex.needsUpdate = true;
+  const tex = makeBackendDataTexture(ctx, { data, width: size, height: size, format: FT_TEXTURE_FORMATS.RGBA });
+  if (tex) tex.needsUpdate = true;
   return tex;
 }
 
 export function createSoulsVfxAndAudioDriver({
-  THREE,
+  THREE = null,
+  backendAdapter = null,
   scene,
   gltfLoader = null,
   textureLoader = null,
@@ -44,39 +50,34 @@ export function createSoulsVfxAndAudioDriver({
   bonfirePos = [4.6, 5.977, 29.0],
   brazierPositions = [],
 } = {}) {
+  const ctx = resolveRenderingBackend(backendAdapter, THREE);
+  const ns = ctx.rawThree;
+  const optNew = (name, args, fb = null) => (typeof ns?.[name] === 'function' ? new ns[name](...args) : (fb ? fb() : null));
+  const ADDITIVE = ns?.AdditiveBlending ?? 2;
+  const NORMAL_BLEND = ns?.NormalBlending ?? 1;
+  const DOUBLE_SIDE = ns?.DoubleSide ?? 2;
+  const makeBasicMat = (opts) => optNew('MeshBasicMaterial', [opts], () => makeBackendPbrMaterial(ctx, opts));
+
   const audio = createSoulsAudioEngine({ commercialAvailable });
-  const vfxRoot = new THREE.Group();
-  vfxRoot.name = 'SoulsVfxRoot';
+  const vfxRoot = makeBackendGroup(ctx, 'SoulsVfxRoot');
   scene.add(vfxRoot);
 
-  const ownedGeos = [];
-  const ownedMats = [];
-  const ownedTexs = [];
-  const activeFx = [];
-  const flameNodes = [];
-  let hitstopRemaining = 0;
-  let shakeTrauma = 0;
-  let shakeTime = 0;
+  const ownedGeos = [], ownedMats = [], ownedTexs = [], activeFx = [], flameNodes = [];
+  let hitstopRemaining = 0, shakeTrauma = 0, shakeTime = 0, disposed = false;
   const shakeOffset = [0, 0, 0];
-  let disposed = false;
 
-  const fallbackGlowTex = createRadialGlowDataTexture(THREE, [255, 224, 150, 255], false);
-  const fallbackRingTex = createRadialGlowDataTexture(THREE, [255, 198, 102, 255], true);
+  const fallbackGlowTex = createRadialGlowDataTexture(ctx, [255, 224, 150, 255], false);
+  const fallbackRingTex = createRadialGlowDataTexture(ctx, [255, 198, 102, 255], true);
   ownedTexs.push(fallbackGlowTex, fallbackRingTex);
   const texMap = {
-    slashArc: fallbackRingTex,
-    heavyCircle: fallbackRingTex,
-    hitBurst: fallbackGlowTex,
-    shockRing: fallbackRingTex,
-    graceGlow: fallbackRingTex,
-    dustCloud: fallbackGlowTex,
-    sparkle: fallbackGlowTex,
+    slashArc: fallbackRingTex, heavyCircle: fallbackRingTex, hitBurst: fallbackGlowTex,
+    shockRing: fallbackRingTex, graceGlow: fallbackRingTex, dustCloud: fallbackGlowTex, sparkle: fallbackGlowTex,
   };
   let rockShardProto = null;
 
   // 1. 全谷飘浮金色余烬粒子（220 颗）
   const emberCount = 220;
-  const emberGeo = new THREE.BufferGeometry();
+  const emberGeo = makeBackendBufferGeometry(ctx);
   const emberPos = new Float32Array(emberCount * 3);
   const emberSeed = new Float32Array(emberCount);
   for (let i = 0; i < emberCount; i += 1) {
@@ -87,41 +88,41 @@ export function createSoulsVfxAndAudioDriver({
     emberPos[i * 3 + 2] = ((s2 - Math.floor(s2)) * 2 - 1) * 62 - 6;
     emberSeed[i] = (i * 0.6180339) % 1;
   }
-  emberGeo.setAttribute('position', new THREE.BufferAttribute(emberPos, 3));
+  attachBackendBufferAttribute(ctx, emberGeo, 'position', emberPos, 3);
   ownedGeos.push(emberGeo);
-  const emberMat = new THREE.PointsMaterial({
+  const emberMat = optNew('PointsMaterial', [{
     color: 0xffd478, size: 0.42, map: fallbackGlowTex,
-    transparent: true, opacity: 0.82, depthWrite: false, blending: THREE.AdditiveBlending,
-  });
+    transparent: true, opacity: 0.82, depthWrite: false, blending: ADDITIVE,
+  }], () => makeBasicMat({ color: 0xffd478, map: fallbackGlowTex, transparent: true, opacity: 0.82 }));
   ownedMats.push(emberMat);
-  const emberPoints = new THREE.Points(emberGeo, emberMat);
+  const emberPoints = optNew('Points', [emberGeo, emberMat], () => makeBackendMesh(ctx, emberGeo, emberMat, 'SoulsEmbers'));
   emberPoints.frustumCulled = false;
   vfxRoot.add(emberPoints);
 
   // 2. 赐福篝火与火盆火焰 + 地面赐福金环
-  const coneGeo = new THREE.ConeGeometry(0.32, 1.05, 7, 1, true);
-  const ringPlaneGeo = new THREE.PlaneGeometry(2.6, 2.6);
-  const slashGeo = new THREE.RingGeometry(1.15, 2.35, 24, 1, -Math.PI * 0.58, Math.PI * 1.16);
-  const shardFallbackGeo = new THREE.DodecahedronGeometry(0.16, 0);
+  const ringPlaneGeo = makeBackendPlaneGeometry(ctx, 2.6, 2.6);
+  const coneGeo = optNew('ConeGeometry', [0.32, 1.05, 7, 1, true], () => makeBackendPlaneGeometry(ctx, 0.64, 1.05));
+  const slashGeo = optNew('RingGeometry', [1.15, 2.35, 24, 1, -Math.PI * 0.58, Math.PI * 1.16], () => makeBackendPlaneGeometry(ctx, 2.4, 2.4));
+  const shardFallbackGeo = optNew('DodecahedronGeometry', [0.16, 0], () => makeBackendPlaneGeometry(ctx, 0.32, 0.32));
   ownedGeos.push(coneGeo, ringPlaneGeo, slashGeo, shardFallbackGeo);
 
-  const graceRingMat = new THREE.MeshBasicMaterial({
+  const graceRingMat = makeBasicMat({
     color: 0xffb84d, map: fallbackRingTex, transparent: true, opacity: 0.72,
-    depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    depthWrite: false, side: DOUBLE_SIDE, blending: ADDITIVE,
   });
   ownedMats.push(graceRingMat);
-  const graceRingMesh = new THREE.Mesh(ringPlaneGeo, graceRingMat);
+  const graceRingMesh = makeBackendMesh(ctx, ringPlaneGeo, graceRingMat);
   graceRingMesh.rotation.x = -Math.PI * 0.5;
   graceRingMesh.position.set(bonfirePos[0], bonfirePos[1] + 0.06, bonfirePos[2]);
   vfxRoot.add(graceRingMesh);
 
   function addFireFlame(px, py, pz, scale = 1.0) {
-    const mat = new THREE.MeshBasicMaterial({
+    const mat = makeBasicMat({
       color: 0xffa438, map: fallbackGlowTex, transparent: true, opacity: 0.92,
-      depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+      depthWrite: false, side: DOUBLE_SIDE, blending: ADDITIVE,
     });
     ownedMats.push(mat);
-    const mesh = new THREE.Mesh(ringPlaneGeo, mat);
+    const mesh = makeBackendMesh(ctx, ringPlaneGeo, mat);
     mesh.position.set(px, py + 0.55 * scale, pz);
     mesh.scale.set(0.62 * scale, 1.05 * scale, 0.62 * scale);
     vfxRoot.add(mesh);
@@ -138,8 +139,8 @@ export function createSoulsVfxAndAudioDriver({
     await Promise.all(Object.entries(VFX_TEX_URLS).map(async ([key, url]) => {
       try {
         const tex = await textureLoader.loadAsync(url);
-        if (disposed) { tex.dispose(); return; }
-        tex.colorSpace = THREE.SRGBColorSpace;
+        if (disposed) { tex.dispose?.(); return; }
+        ctx.driver.setTextureColorSpace(tex, FT_COLOR_SPACES.SRGB);
         ownedTexs.push(tex);
         texMap[key] = tex;
       } catch (err) {
@@ -159,8 +160,8 @@ export function createSoulsVfxAndAudioDriver({
   }
 
   function spawnTransientMesh(geo, matOpts, life, updateFn) {
-    const mat = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, ...matOpts });
-    const mesh = new THREE.Mesh(geo, mat);
+    const mat = makeBasicMat({ transparent: true, depthWrite: false, side: DOUBLE_SIDE, ...matOpts });
+    const mesh = makeBackendMesh(ctx, geo, mat);
     vfxRoot.add(mesh);
     activeFx.push({ mesh, mat, age: 0, life, updateFn });
     return mesh;
@@ -169,26 +170,28 @@ export function createSoulsVfxAndAudioDriver({
   function spawnSlashArc({ pos, yaw = 0, radiusScale = 1.0, colorHex = 0xffe0a3, heavy = false, tilt = 0.22 }) {
     const m = spawnTransientMesh(
       slashGeo,
-      { color: colorHex, map: heavy ? texMap.heavyCircle : texMap.slashArc, opacity: 0.92, blending: THREE.AdditiveBlending },
+      { color: colorHex, map: heavy ? texMap.heavyCircle : texMap.slashArc, opacity: 0.92, blending: ADDITIVE },
       heavy ? 0.32 : 0.22,
       (fx, t) => {
-        fx.mesh.scale.setScalar(radiusScale * (0.82 + t * 0.42));
+        const s = radiusScale * (0.82 + t * 0.42);
+        fx.mesh.scale.set(s, s, s);
         fx.mesh.rotation.z += 0.16;
         fx.mat.opacity = 0.92 * (1 - t * t);
       }
     );
     m.position.set(pos[0], pos[1], pos[2]);
-    m.rotation.set(-Math.PI * 0.5 + tilt, yaw, 0);
+    m.rotation.x = -Math.PI * 0.5 + tilt; m.rotation.y = yaw; m.rotation.z = 0;
   }
 
   function spawnHitSparks({ pos, heavy = false, crimson = false }) {
     const burstColor = crimson ? 0xdc2626 : (heavy ? 0xffb748 : 0xffe29a);
     const m = spawnTransientMesh(
       ringPlaneGeo,
-      { color: burstColor, map: texMap.hitBurst, opacity: 0.95, blending: THREE.AdditiveBlending },
+      { color: burstColor, map: texMap.hitBurst, opacity: 0.95, blending: ADDITIVE },
       heavy ? 0.28 : 0.20,
       (fx, t) => {
-        fx.mesh.scale.setScalar((heavy ? 1.15 : 0.72) * (0.45 + t * 1.15));
+        const s = (heavy ? 1.15 : 0.72) * (0.45 + t * 1.15);
+        fx.mesh.scale.set(s, s, s);
         fx.mat.opacity = (1 - t) * 0.95;
       }
     );
@@ -198,7 +201,7 @@ export function createSoulsVfxAndAudioDriver({
   function spawnShockwave({ pos, maxScale = 4.6, colorHex = 0xffb84d }) {
     const ring = spawnTransientMesh(
       ringPlaneGeo,
-      { color: colorHex, map: texMap.shockRing, opacity: 0.78, blending: THREE.AdditiveBlending },
+      { color: colorHex, map: texMap.shockRing, opacity: 0.78, blending: ADDITIVE },
       0.52,
       (fx, t) => {
         const s = 0.5 + t * maxScale;
@@ -217,7 +220,7 @@ export function createSoulsVfxAndAudioDriver({
       let vy = 4.2 + (i % 2) * 1.4;
       const shard = spawnTransientMesh(
         shardGeo,
-        { color: 0x4b463f, opacity: 1.0, blending: THREE.NormalBlending },
+        { color: 0x4b463f, opacity: 1.0, blending: NORMAL_BLEND },
         0.62,
         (fx, _t, dt) => {
           vy -= 14.5 * dt;
@@ -229,17 +232,19 @@ export function createSoulsVfxAndAudioDriver({
         }
       );
       shard.position.set(pos[0] + Math.cos(ang) * 0.6, pos[1] + 0.25, pos[2] + Math.sin(ang) * 0.6);
-      shard.scale.setScalar(rockShardProto ? 0.42 : 1.0);
+      const sc = rockShardProto ? 0.42 : 1.0;
+      shard.scale.set(sc, sc, sc);
     }
   }
 
   function spawnDustPuff(pos) {
     const m = spawnTransientMesh(
       ringPlaneGeo,
-      { color: 0x9b8f7a, map: texMap.dustCloud, opacity: 0.46, blending: THREE.NormalBlending },
+      { color: 0x9b8f7a, map: texMap.dustCloud, opacity: 0.46, blending: NORMAL_BLEND },
       0.38,
       (fx, t) => {
-        fx.mesh.scale.setScalar(0.48 + t * 0.95);
+        const s = 0.48 + t * 0.95;
+        fx.mesh.scale.set(s, s, s);
         fx.mesh.position.y += 0.012;
         fx.mat.opacity = 0.46 * (1 - t);
       }
@@ -294,8 +299,8 @@ export function createSoulsVfxAndAudioDriver({
   }
 
   function applyTheme(theme) {
-    emberMat.color.set(theme.accents.emberColor);
-    graceRingMat.color.set(theme.accents.bonfireLightColor);
+    emberMat.color?.set?.(theme.accents.emberColor);
+    graceRingMat.color?.set?.(theme.accents.bonfireLightColor);
   }
 
   function step(rawDt, camera = null) {
@@ -315,16 +320,18 @@ export function createSoulsVfxAndAudioDriver({
       shakeOffset[0] = 0; shakeOffset[1] = 0; shakeOffset[2] = 0;
     }
 
-    const posAttr = emberGeo.attributes.position;
-    const arr = posAttr.array;
+    const posAttr = emberGeo.attributes?.position;
+    const arr = posAttr?.array;
     const now = performance.now() * 0.001;
-    for (let i = 0; i < emberCount; i += 1) {
-      const o = i * 3;
-      arr[o] += Math.sin(now * 0.9 + emberSeed[i] * 6.28) * rawDt * 0.35;
-      arr[o + 1] += (0.55 + emberSeed[i] * 0.65) * rawDt;
-      if (arr[o + 1] > 27.0) arr[o + 1] = 0.5;
+    if (arr) {
+      for (let i = 0; i < emberCount; i += 1) {
+        const o = i * 3;
+        arr[o] += Math.sin(now * 0.9 + emberSeed[i] * 6.28) * rawDt * 0.35;
+        arr[o + 1] += (0.55 + emberSeed[i] * 0.65) * rawDt;
+        if (arr[o + 1] > 27.0) arr[o + 1] = 0.5;
+      }
+      posAttr.needsUpdate = true;
     }
-    posAttr.needsUpdate = true;
 
     graceRingMesh.rotation.z += rawDt * 0.35;
     for (let i = 0; i < flameNodes.length; i += 1) {
@@ -339,7 +346,7 @@ export function createSoulsVfxAndAudioDriver({
       fx.age += rawDt;
       if (fx.age >= fx.life) {
         vfxRoot.remove(fx.mesh);
-        fx.mat.dispose();
+        fx.mat.dispose?.();
         activeFx.splice(i, 1);
       } else {
         fx.updateFn(fx, fx.age / fx.life, rawDt);
@@ -352,23 +359,17 @@ export function createSoulsVfxAndAudioDriver({
     if (disposed) return;
     disposed = true;
     audio.dispose();
-    for (let i = 0; i < activeFx.length; i += 1) activeFx[i].mat.dispose();
+    for (let i = 0; i < activeFx.length; i += 1) activeFx[i].mat.dispose?.();
     activeFx.length = 0;
-    ownedGeos.forEach((g) => g.dispose());
-    ownedMats.forEach((m) => m.dispose());
-    ownedTexs.forEach((t) => t.dispose());
+    ownedGeos.forEach((g) => g.dispose?.());
+    ownedMats.forEach((m) => m.dispose?.());
+    ownedTexs.forEach((t) => t.dispose?.());
     scene.remove(vfxRoot);
   }
 
   return {
-    loadCommercialVfx,
-    ensureAudioUnlocked: audio.ensureAudioUnlocked,
-    handleCombatEvent,
-    spawnSlashArc,
-    applyTheme,
-    triggerHitstop,
-    step,
-    getBgmState: audio.getState,
-    dispose,
+    loadCommercialVfx, ensureAudioUnlocked: audio.ensureAudioUnlocked,
+    handleCombatEvent, spawnSlashArc, applyTheme, triggerHitstop, step,
+    getBgmState: audio.getState, dispose,
   };
 }

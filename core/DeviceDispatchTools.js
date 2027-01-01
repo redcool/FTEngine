@@ -20,12 +20,16 @@ export const REDUCED_MOTION_DEFAULTS = Object.freeze({
   normalUiTransitionMs: 180,
 });
 
+let lastMatchMediaFallbackReason = null;
+
 function detectReducedMotionFromWindow(win) {
   try {
     if (win && typeof win.matchMedia === 'function') {
       return Boolean(win.matchMedia('(prefers-reduced-motion: reduce)').matches);
     }
-  } catch {}
+  } catch (err) {
+    lastMatchMediaFallbackReason = String(err?.message || err);
+  }
   return false;
 }
 
@@ -128,6 +132,8 @@ export function detectRuntimeDeviceProfile(envOverrides = {}) {
  */
 export function createReducedMotionPolicy(deviceProfile = null, eventBus = null) {
   let enabled = Boolean(deviceProfile?.prefersReducedMotion);
+  let listenerErrorCount = 0;
+  let lastListenerError = null;
   const listeners = new Set();
 
   // 零 GC 只读复写快照
@@ -159,7 +165,10 @@ export function createReducedMotionPolicy(deviceProfile = null, eventBus = null)
     for (const fn of listeners) {
       try {
         fn(state);
-      } catch {}
+      } catch (err) {
+        listenerErrorCount += 1;
+        lastListenerError = String(err?.message || err);
+      }
     }
     if (eventBus && typeof eventBus.emit === 'function') {
       eventBus.emit('device:reduced_motion_changed', { ...state });
@@ -186,6 +195,11 @@ export function createReducedMotionPolicy(deviceProfile = null, eventBus = null)
       return Math.max(1, Math.round(count * state.vfxSpawnScale));
     },
     onChange,
+    getDiagnostics: () => ({
+      listenerErrorCount,
+      lastListenerError,
+      lastMatchMediaFallbackReason,
+    }),
     dispose: () => {
       listeners.clear();
     },

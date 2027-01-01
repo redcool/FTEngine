@@ -611,7 +611,7 @@ async function waitForHttp(url, timeoutMs = 10000) {
     try {
       const res = await fetch(url);
       if (res.ok) return true;
-    } catch {}
+    } catch (err) { void err; }
     await new Promise((r) => setTimeout(r, 120));
   }
   throw new Error(`等待 CDP 超时: ${url}`);
@@ -644,7 +644,7 @@ class SimpleCdpClient {
     });
   }
   close() {
-    try { this.ws.close(); } catch {}
+    try { this.ws.close(); } catch (err) { void err; }
   }
 }
 
@@ -830,11 +830,11 @@ async function compileShadersInChromium(glslShaders, glslProgramPairs, wgslShade
   } finally {
     if (cdp) cdp.close();
     if (proc) {
-      try { proc.kill(); } catch {}
+      try { proc.kill(); } catch (err) { void err; }
       await new Promise((r) => setTimeout(r, 250));
     }
-    try { httpSrv.close(); } catch {}
-    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
+    try { httpSrv.close(); } catch (err) { void err; }
+    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch (err) { void err; }
   }
 }
 

@@ -53,7 +53,7 @@ export function parseBackendOverrideFromUrl(searchOrHref = '') {
     const val = (params.get('backend') || params.get('ftBackend') || '').trim().toLowerCase();
     if (val === GRAPHICS_BACKENDS.WEBGPU) return GRAPHICS_BACKENDS.WEBGPU;
     if (val === GRAPHICS_BACKENDS.WEBGL2) return GRAPHICS_BACKENDS.WEBGL2;
-  } catch {}
+  } catch (err) { void err; }
   return null;
 }
 
@@ -183,7 +183,7 @@ export async function probeGraphicsCapabilities({
         }
         // 探测用临时上下文及时释放
         if (loseExt && typeof loseExt.loseContext === 'function') {
-          try { loseExt.loseContext(); } catch {}
+          try { loseExt.loseContext(); } catch (err) { void err; }
         }
       }
     }

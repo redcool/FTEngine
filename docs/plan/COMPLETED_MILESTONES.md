@@ -1,6 +1,6 @@
-# `FTEngine` 已完成重大里程碑归档（`v0.1.0.0 → v0.35.0.0` · 冲刺 `v0.36.0.0`）
+# `FTEngine` 已完成重大里程碑归档（`v0.1.0.0 → v0.36.0.0` · 冲刺 `v0.37.0.0`）
 
-> **归档范围**：截至 **`FTEngine v0.35.0.0`**（2027-01-01 · 累计 44+ 连续零返工版本）已正式验收封版的全部核心能力，并附 **`v0.21 ~ v0.36.0.0` 商业级能力全景矩阵**（含 `#187` `v0.36.0.0` 物理 5/5 全齐、双巨石瘦身与示例裸 Three 腰斩条目）。  
+> **归档范围**：截至 **`FTEngine v0.36.0.0`**（2027-01-01 · 累计 45+ 连续零返工版本）已正式验收封版的全部核心能力，并附 **`v0.21 ~ v0.37.0.0` 商业级能力全景矩阵**（含 `#188` `v0.37.0.0` 历史性达成全仓 `audit:three === 0/0`、全仓 `0` 空 `catch`、15 轴刚体 SAT 与 Batch C 瘦身收官条目）。  
 > **说明**：本文件按 **6 大引擎支柱** 提炼已落地的核心成果与实机验证基线，并浓缩留存原一次性临时验收/诊断表（`v0.8.1`、`v0.9.6`、`v1.0.0`、`决策#137` 等）的关键指标，避免文档库堆砌流水账。  
 > **关联文档**：[计划中枢导航](./README.md) ｜ [14 域全景路线图](./ROADMAP.md) ｜ [当前与下阶段计划](./NEXT_PLANS.md)
 
@@ -60,9 +60,9 @@
   - `FtTime` 多源暂停栈、`UnifiedSceneSpatialIndex`（Flat BVH + 4/16/64m 空间哈希 + Portal）、16B 对齐 Ping-Pong `WorkerJobSystem` 与 `±100m` 大世界原点漂移零误差体系 → 详见 [大世界管理总纲](../core/大世界场景管理与渲染寻路架构总纲.md)。
 - **开放大世界 `World Partition` 流式装卸与零 GC 对象池（`v0.23.0.0` · 决策 #174 · `a4af08d`）**：
   - 落地 64 区块空间分区自动流式装卸器（直连 `async-loader` + `IndexedDB` 持久缓存 + `±100m` 原点漂移协同）与 `FtZeroGcObjectPool` 通用高频对象池，消除大世界切区卡顿与瞬时 GC 抖动。
-- **L1 跨 Web 3D 框架统一抽象层与全核心+编辑器零裸 Three（`v0.24.0.0 ~ v0.34.0.0` · 决策 #175/#184/#185）**：
+- **L1 跨 Web 3D 框架统一抽象层与全仓 `0` 裸 Three 收官（`v0.24.0.0 ~ v0.37.0.0` · 决策 #175/#184/#185/#187/#188）**：
   - 建立 `FTEngine/backend-adapter/`（`IFtWeb3dBackendDriver` 21 方法 + 12 数学构造器、`FtThreeCompatShim` 吸收 `r155~r185+` 差异、`FtThreeBackendDriver` 与零依赖纯 JS `FtMockWeb3dDriver`），上线 `npm run audit:three` 只减不增防反弹守门；
-  - 截至 `v0.34.0.0` (`b69ee69`)，全引擎核心域（`foundation/rendering/core/physics/animation/world/ui`）与全 `editor/` 已达成 `0` 裸 `THREE.*`（`audit:three` 锁定 `12 files`，仅剩示例适配脚本）→ 详见 [跨 Web 3D 框架抽象层设计手册](../architecture/FtWeb3dBackendAdapter_跨Web3D框架抽象层设计手册.md)。
+  - 历经 `#184` (`rendering/` + `foundation/` 清零) → `#185` (全 `editor/` 清零至 `12 files`) → `#187` (6 份旗舰示例腰斩至 `6 files`) → **`#188` (`v0.37.0.0`) 清零最后 6 份示例，历史性达成全仓 `audit:three === 0 files / 0 bareImports / 0 globalRefs`** → 详见 [跨 Web 3D 框架抽象层设计手册](../architecture/FtWeb3dBackendAdapter_跨Web3D框架抽象层设计手册.md)。
 
 ---
 
@@ -124,7 +124,7 @@
 
 ---
 
-## 七、2027 元旦里程碑总览：`v0.21 ~ v0.36.0.0` 商业级能力矩阵
+## 七、2027 元旦里程碑总览：`v0.21 ~ v0.37.0.0` 商业级能力矩阵
 
 | 版本与决策 | 图形渲染核心 | 玩法 / 世界 / 系统内核 | `FTEditor 3.0` 与工程体系 |
 | :--- | :--- | :--- | :--- |
@@ -143,4 +143,5 @@
 | **`v0.33.0.0` (#184 · `2df24c3`)** | `rendering/` & `foundation/` `0` 裸 Three (`audit:three 25→14`) + 7 域渲染桥 | UE 房间服权威状态同步 (`FtNetReplicationGraph` / `FtNetRpcRouter` / `FtAuthoritativeRoomServer`) | `FtNetworkInspectorPanel` UE 复制监控 + `docs/plan/` 全量同步 |
 | **`v0.34.0.0` (#185 · `b69ee69`)** | 图形域深度审计 + `ThreeTerrainAndWaterAdapter` 瘦身 + 双后端画质校准 + 万级粒子基准 | 七大系统审计 + `PhysicsWorld`/`InputManager` 瘦身 + 弹道制导导弹 (`FtBallisticsAndMissilePhysics`) + 关节-粒子桥 | 全 `editor/` `0` 裸 Three (`14→12`) + `FtEditorV034SystemsDockKit` `v1100` 4 面板收编 |
 | **`v0.35.0.0` (#186 · 已封版)** | `ToneMapping`/`LocalInteractiveField2D` 瘦身 + `GFX-06` Gamma 2.2 精确解码 + 像素级 SSIM (`FtParityImageDiff`) | 7 域 `EMPTY_CATCH === 0` + `InputSourceAdapter`/`SpatialAudioEngine` 瘦身 + XPBD 绳索绞盘 (`FtRopeAndCableSystem`) + 结构预破碎 (`FtDestructibleFracturePhysics`) | `FtFloatingWindowStaggerLayout` `v1100` 四浮窗 `0 px²` 防遮挡错位 + 明日验机清单全量同步 |
-| **`v0.36.0.0` (#187 · 物理 5/5 全齐)** | 全仓双巨石 `CollisionShapes`/`TriangleFlatBvh` + `EnvironmentProbeSystem` 模块化瘦身（L0 零退化） | 10 层刚体精确堆叠与 Rapier 桥 (`FtRigidBodyStackingSolver`，物理 5/5 全齐) + RFC 6455 WS 多帧分片重组 + `Ragdoll`/`Blender`/`AStar` 瘦身 | 6 份旗舰示例全迁 `backend-adapter` (`audit:three 12→<=6` 腰斩) + `reflowStaggeredWindows` 动态拉宽重排 |
+| **`v0.36.0.0` (#187 · 已封版)** | 全仓双巨石 `CollisionShapes`/`TriangleFlatBvh` + `EnvironmentProbeSystem` 模块化瘦身（L0 零退化） | 10 层刚体精确堆叠与 Rapier 桥 (`FtRigidBodyStackingSolver`，物理 5/5 全齐) + RFC 6455 WS 多帧分片重组 + `Ragdoll`/`Blender`/`AStar` 瘦身 | 6 份旗舰示例全迁 `backend-adapter` (`audit:three 12→6` 腰斩) + `reflowStaggeredWindows` 动态拉宽重排 |
+| **`v0.37.0.0` (#188 · 全仓 `0/0` 大收官)** | Batch C 最后 4 份图形/L0 胖文件瘦身收官 (`SocketRegistry`/`SemanticTerrainGenerator`/`SsprPlanarReflectionPass`/`DeclarativeGpuVfxSystem` 全 `<=340L`) | 15 轴刚体完整 SAT (`FtRigidContactManifold` 6 面 + 9 棱边) + 清零 `core/` 空 `catch` 达成**全仓 `0` 空 `catch`** + `PrefabRegistry`/`StoryRunner`/`NetSnapshotInterpolator` 瘦身 | **历史性达成全仓 `audit:three === 0 files / 0 bareImports / 0 globalRefs`**（最后 6 示例全迁）+ `FtEditorV034SystemsDockKit <= 230L` |

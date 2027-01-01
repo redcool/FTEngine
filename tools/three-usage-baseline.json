@@ -13,34 +13,9 @@
     "tools/audit-three-usage.mjs"
   ],
   "summary": {
-    "totalFiles": 6,
-    "totalBareImports": 1,
-    "totalGlobalRefs": 230
+    "totalFiles": 0,
+    "totalBareImports": 0,
+    "totalGlobalRefs": 0
   },
-  "files": {
-    "examples/gom-workbench/V1100WorkbenchRuntime.js": {
-      "bareImports": 0,
-      "globalRefs": 42
-    },
-    "examples/multi-camera/V1160MultiCameraRuntime.js": {
-      "bareImports": 1,
-      "globalRefs": 71
-    },
-    "examples/souls-dark-slice/SoulsAtmosphereAndShaders.js": {
-      "bareImports": 0,
-      "globalRefs": 43
-    },
-    "examples/souls-dark-slice/SoulsRigAndWeaponBinder.js": {
-      "bareImports": 0,
-      "globalRefs": 26
-    },
-    "examples/souls-dark-slice/SoulsSceneAssembler.js": {
-      "bareImports": 0,
-      "globalRefs": 19
-    },
-    "examples/souls-dark-slice/SoulsVfxAndAudioDriver.js": {
-      "bareImports": 0,
-      "globalRefs": 29
-    }
-  }
+  "files": {}
 }

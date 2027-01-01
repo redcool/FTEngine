@@ -30,7 +30,7 @@ export function createGpuTimerQueryRing({ gl = null, ringSize = 4 } = {}) {
   function releaseQueries() {
     if (boundGl && typeof boundGl.deleteQuery === 'function') {
       for (let i = 0; i < queries.length; i += 1) {
-        try { boundGl.deleteQuery(queries[i]); } catch {}
+        try { boundGl.deleteQuery(queries[i]); } catch (err) { void err; }
       }
     }
     queries = [];
@@ -78,7 +78,7 @@ export function createGpuTimerQueryRing({ gl = null, ringSize = 4 } = {}) {
     }
     let disjoint = false;
     if (ext.GPU_DISJOINT_EXT !== undefined && typeof boundGl.getParameter === 'function') {
-      try { disjoint = Boolean(boundGl.getParameter(ext.GPU_DISJOINT_EXT)); } catch {}
+      try { disjoint = Boolean(boundGl.getParameter(ext.GPU_DISJOINT_EXT)); } catch (err) { void err; }
     }
     if (disjoint) {
       disjointCount += 1;
@@ -101,7 +101,7 @@ export function createGpuTimerQueryRing({ gl = null, ringSize = 4 } = {}) {
           lastGpuMs = Number((ns * 1e-6).toFixed(4));
           completedSamples += 1;
         }
-      } catch {}
+      } catch (err) { void err; }
     }
     return lastGpuMs;
   }

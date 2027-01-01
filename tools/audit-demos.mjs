@@ -198,7 +198,7 @@ async function startTemporaryDevServer(noCommercial) {
     await sleep(100);
   }
   if (!ready) {
-    try { child.kill(); } catch {}
+    try { child.kill(); } catch (err) { void err; }
     throw new Error(`临时 dev-server 启动失败（port=${port}）：${stderrBuf || stdoutBuf}`);
   }
 
@@ -207,7 +207,7 @@ async function startTemporaryDevServer(noCommercial) {
     baseUrl,
     async close() {
       if (!exitedEarly) {
-        try { child.kill(); } catch {}
+        try { child.kill(); } catch (err) { void err; }
         const stopDeadline = Date.now() + 2000;
         while (!exitedEarly && Date.now() < stopDeadline) {
           await sleep(50);
@@ -247,7 +247,7 @@ class SimpleCdpClient {
           const list = this.eventListeners.get(msg.method);
           if (list) {
             for (const fn of list) {
-              try { fn(msg.params || {}); } catch {}
+              try { fn(msg.params || {}); } catch (err) { void err; }
             }
           }
         }
@@ -284,7 +284,7 @@ class SimpleCdpClient {
   }
 
   close() {
-    try { this.ws?.close(); } catch {}
+    try { this.ws?.close(); } catch (err) { void err; }
   }
 }
 
@@ -332,7 +332,7 @@ async function launchHeadlessBrowser(explicitChromeBin) {
     await sleep(150);
   }
   if (!pageTarget) {
-    try { proc.kill(); } catch {}
+    try { proc.kill(); } catch (err) { void err; }
     await rm(profileDir, { recursive: true, force: true }).catch(() => {});
     throw new Error('无头 Chromium CDP 未在超时内就绪');
   }
@@ -356,7 +356,7 @@ async function launchHeadlessBrowser(explicitChromeBin) {
     async close() {
       cdp.close();
       if (!exited) {
-        try { proc.kill(); } catch {}
+        try { proc.kill(); } catch (err) { void err; }
         const stopDeadline = Date.now() + 3000;
         while (!exited && Date.now() < stopDeadline) {
           await sleep(80);

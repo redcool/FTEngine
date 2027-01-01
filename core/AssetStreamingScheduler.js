@@ -56,6 +56,8 @@ export function createAssetStreamingScheduler({
   let networkFetchCount = 0;
   let evictedCount = 0;
   let lruProtectedSkips = 0;
+  let disposeErrorCount = 0;
+  let lastDisposeError = null;
   let lastMainThreadUploadMs = 0;
   let activeChunks = 0;
   let disposed = false;
@@ -108,7 +110,12 @@ export function createAssetStreamingScheduler({
         continue;
       }
       if (entry.data && typeof entry.data.dispose === 'function') {
-        try { entry.data.dispose(); } catch {}
+        try {
+          entry.data.dispose();
+        } catch (err) {
+          disposeErrorCount += 1;
+          lastDisposeError = String(err?.message || err);
+        }
       }
       cache.delete(entry.assetId);
       totalCacheBytes = Math.max(0, totalCacheBytes - entry.byteLength);
@@ -391,6 +398,8 @@ export function createAssetStreamingScheduler({
       completedLoads,
       evictedCount,
       lruProtectedSkips,
+      disposeErrorCount,
+      lastDisposeError,
       disposed,
     };
   }
@@ -405,7 +414,12 @@ export function createAssetStreamingScheduler({
     }
     for (const entry of cache.values()) {
       if (entry.data && typeof entry.data.dispose === 'function') {
-        try { entry.data.dispose(); } catch {}
+        try {
+          entry.data.dispose();
+        } catch (err) {
+          disposeErrorCount += 1;
+          lastDisposeError = String(err?.message || err);
+        }
       }
     }
     cache.clear();
