@@ -89,8 +89,14 @@ export {
 export {
   FT_PARTICLE_PHYSICS_WORKGROUP_SIZE, FT_PARTICLE_PHYSICS_STORAGE_BUFFER_COUNT, FT_PARTICLE_PHYSICS_MAX_CAPSULES,
   FT_PARTICLE_PHYSICS_UNIFORM_FLOATS, WGSL_FT_PARTICLE_PHYSICS_XPBD_COMPUTE, packParticlePhysicsUniforms,
-  createWebGpuParticlePhysicsDispatcher, FT_PARTICLE_FLAG_ACTIVE, FT_PARTICLE_FLAG_PINNED,
+  createWebGpuParticlePhysicsDispatcher, FT_PARTICLE_BODY_TYPES, FT_PARTICLE_MAX_BODIES, FT_PARTICLE_BODY_STRIDE_FLOATS,
+  FT_PARTICLE_EXTENDED_STORAGE_BUFFER_COUNT, WGSL_FT_PARTICLE_BODY_SOLVE_COMPUTE,
+  FT_PARTICLE_FLAG_ACTIVE, FT_PARTICLE_FLAG_PINNED, FT_PARTICLE_FLAG_RIGID, FT_PARTICLE_FLAG_SOFT, FT_PARTICLE_FLAG_CLOTH, FT_PARTICLE_FLAG_BUOYANT,
   projectBoundsAndCapsulesCpu, compileDistanceAdjacencyLinks, stepParticlePhysicsSubstepCpu,
+  runRigidAndSoftBodiesSlice, evaluateBreakableAdhesionBonds, writeParticleBodyStateSlot,
+  buildRigidBoxIntoStepper, buildSoftBodyIntoStepper, buildClothGridIntoStepper,
+  extractRotation3x3, solveDistancePairPos64, solveShapeClustersPos64,
+  XPBD_HASH_TABLE_SIZE, hashXpbdCellCoords, rebuildXpbdSpatialHash, solvePbfFluidDensityKernel, solveXpbdCollisionsAndCapsules,
   FT_PARTICLE_STEPPER_STATS_SCHEMA, FT_PARTICLE_PHYSICS_JOB_TYPE, FT_PARTICLE_STEPPER_BACKENDS,
   createFtParticlePhysicsStepper,
 } from './foundation/physics-core/index.js';
@@ -182,6 +188,9 @@ export {
 export {
   FT_GAMEPAD_PROFILES, detectGamepadProfile, applyRadialDeadzoneCurve, createFtGamepadAndHapticsAdapter,
   FT_INPUT_REBIND_STORAGE_KEY, DEFAULT_FT_REBIND_MAP, createFtInputBuffer, createFtInputRebindStore,
+  DEFAULT_MIXED_DEVICE_DEBOUNCE_MS, DEFAULT_INPUT_ACCESSIBILITY_PROFILE, createMixedDevicePromptDebouncer, createInputAccessibilityProfile,
+  FT_AGENT_PLAYTEST_RECORDING_SCHEMA, FT_AGENT_PLAYTEST_STATE_SCHEMA, FT_AGENT_ACTION_MAP,
+  resolveAgentActionBit, createFtAgentPlaytestInputProvider,
 } from './input/index.js';
 export {
   FT_BLEND_TREE_2D_MODES, createFtBlendTreeOutSlot, createFtBlendTree1D, createFtBlendTree2D,

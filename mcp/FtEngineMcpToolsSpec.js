@@ -1,31 +1,17 @@
-// FtEngineMcpToolsSpec.js — FTEngine MCP 20 项核心工具（原 15 项 + 5 项 GOM 事务工具）JSON Schema 定义、前缀归一化与严格入参校验（<=310L）。
-
-import {
-  FT_GOM_MCP_TOOL_NAMES,
-  FT_GOM_MCP_TOOLS,
-  FT_GOM_MCP_TOOL_NAME_SET,
-  validateGomMcpToolArgs,
-} from './FtSceneAgentTools.js';
+// FtEngineMcpToolsSpec.js — FTEngine MCP 23 项核心工具（15 基础 + 5 GOM + 3 Agent 试玩桥）JSON Schema 定义、前缀归一化与严格入参校验（<=300L）。
+import { FT_GOM_MCP_TOOL_NAMES, FT_GOM_MCP_TOOLS, FT_GOM_MCP_TOOL_NAME_SET, validateGomMcpToolArgs } from './FtSceneAgentTools.js';
+import { FT_AGENT_PLAYTEST_MCP_TOOL_NAMES, FT_AGENT_PLAYTEST_MCP_ALIASES, FT_AGENT_PLAYTEST_MCP_TOOLS, FT_AGENT_PLAYTEST_MCP_TOOL_NAME_SET, validateAgentPlaytestMcpArgs } from './FtAgentPlaytestMcpTools.js';
 
 export const FTENGINE_MCP_PREFIX = 'ftengine.';
 
 export const FTENGINE_MCP_TOOL_NAMES = Object.freeze({
-  HEALTH: 'ftengine.health',
-  CONSOLE_LOGS: 'ftengine.console.logs',
-  CONSOLE_EXEC: 'ftengine.console.exec',
-  SCENE_TREE: 'ftengine.scene.tree',
-  OBJECT_INSPECT: 'ftengine.object.inspect',
-  OBJECT_TRANSFORM: 'ftengine.object.transform',
-  OBJECT_SET_VISIBILITY: 'ftengine.object.set_visibility',
-  CAMERA_GET: 'ftengine.camera.get',
-  CAMERA_SET_POSE: 'ftengine.camera.set_pose',
-  CAMERA_FOCUS_OBJECT: 'ftengine.camera.focus_object',
-  LIGHTING_GET: 'ftengine.lighting.get',
-  LIGHTING_SET_ENV: 'ftengine.lighting.set_env',
-  PERF_SNAPSHOT: 'ftengine.perf.snapshot',
-  SCREENSHOT_CAPTURE: 'ftengine.screenshot.capture',
-  PLAYMODE_TOGGLE: 'ftengine.playmode.toggle',
+  HEALTH: 'ftengine.health', CONSOLE_LOGS: 'ftengine.console.logs', CONSOLE_EXEC: 'ftengine.console.exec',
+  SCENE_TREE: 'ftengine.scene.tree', OBJECT_INSPECT: 'ftengine.object.inspect', OBJECT_TRANSFORM: 'ftengine.object.transform',
+  OBJECT_SET_VISIBILITY: 'ftengine.object.set_visibility', CAMERA_GET: 'ftengine.camera.get', CAMERA_SET_POSE: 'ftengine.camera.set_pose',
+  CAMERA_FOCUS_OBJECT: 'ftengine.camera.focus_object', LIGHTING_GET: 'ftengine.lighting.get', LIGHTING_SET_ENV: 'ftengine.lighting.set_env',
+  PERF_SNAPSHOT: 'ftengine.perf.snapshot', SCREENSHOT_CAPTURE: 'ftengine.screenshot.capture', PLAYMODE_TOGGLE: 'ftengine.playmode.toggle',
   ...FT_GOM_MCP_TOOL_NAMES,
+  ...FT_AGENT_PLAYTEST_MCP_TOOL_NAMES,
 });
 
 const VEC3_SCHEMA = Object.freeze({
@@ -212,14 +198,16 @@ export const FTENGINE_MCP_TOOLS = Object.freeze([
     },
   },
   ...FT_GOM_MCP_TOOLS,
+  ...FT_AGENT_PLAYTEST_MCP_TOOLS,
 ]);
 
 const CANONICAL_NAME_SET = new Set(Object.values(FTENGINE_MCP_TOOL_NAMES));
 
-/** 归一化工具名：兼容 SimpleMcpServer toolsPrefix 叠加（ftengine.ftengine.xxx）或去前缀调用。 */
+/** 归一化工具名：兼容 SimpleMcpServer toolsPrefix 叠加（ftengine.ftengine.xxx）、去前缀或试玩下划线别名。 */
 export function normalizeMcpToolName(rawName) {
   let s = String(rawName || '').trim();
   while (s.startsWith('ftengine.ftengine.')) s = s.slice(FTENGINE_MCP_PREFIX.length);
+  if (FT_AGENT_PLAYTEST_MCP_ALIASES[s]) return FT_AGENT_PLAYTEST_MCP_ALIASES[s];
   if (CANONICAL_NAME_SET.has(s)) return s;
   const prefixed = `${FTENGINE_MCP_PREFIX}${s}`;
   if (CANONICAL_NAME_SET.has(prefixed)) return prefixed;
@@ -284,9 +272,8 @@ export function validateMcpToolArgs(canonicalName, args = {}) {
       return null;
     }
     default:
-      if (FT_GOM_MCP_TOOL_NAME_SET.has(canonicalName)) {
-        return validateGomMcpToolArgs(canonicalName, a);
-      }
+      if (FT_GOM_MCP_TOOL_NAME_SET.has(canonicalName)) return validateGomMcpToolArgs(canonicalName, a);
+      if (FT_AGENT_PLAYTEST_MCP_TOOL_NAME_SET.has(canonicalName)) return validateAgentPlaytestMcpArgs(canonicalName, a);
       return null;
   }
 }

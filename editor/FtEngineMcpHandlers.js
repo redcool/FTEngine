@@ -9,13 +9,8 @@ import {
 
 const DEG_TO_RAD = Math.PI / 180;
 const ALLOWED_CONSOLE_CMD_RE = /^(?:r\.[a-z0-9_]+|stat(?:\s+[a-z0-9_]+)?|cam\.[a-z0-9_]+|feel\.[a-z0-9_]+|input\.[a-z0-9_]+|anim\.[a-z0-9_]+|phys\.[a-z0-9_]+|help|clear)(?:\s+[^\r\n;`$]+)?$/i;
-const GOM_TOOL_SET = new Set([
-  'ftengine.gom.snapshot',
-  'ftengine.gom.schema_list',
-  'ftengine.gom.transact',
-  'ftengine.gom.prefab_instantiate',
-  'ftengine.gom.script_hotswap',
-]);
+const GOM_TOOL_SET = new Set(['ftengine.gom.snapshot', 'ftengine.gom.schema_list', 'ftengine.gom.transact', 'ftengine.gom.prefab_instantiate', 'ftengine.gom.script_hotswap']);
+const PLAYTEST_TOOL_SET = new Set(['ftengine.agent_playtest.enqueue_script', 'ftengine.agent_playtest.get_state', 'ftengine.agent_playtest.toggle_record']);
 
 function readHexColor(c, fallback = '#ffffff') {
   if (!c) return fallback;
@@ -26,27 +21,12 @@ function readHexColor(c, fallback = '#ffffff') {
 /** 创建浏览器端 15 项 MCP 工具统一执行器。 */
 export function createFtEngineMcpHandlers(ctx = {}) {
   const {
-    THREE = null,
-    scene = null,
-    camera = null,
-    renderer = null,
-    canvas = null,
-    unityWorkspace = null,
-    renderInspector = null,
-    consoleRouter = null,
-    statisticsOverlay = null,
-    timeManager = null,
-    sunLight = null,
-    hemiLight = null,
-    ambientLight = null,
-    skyAndProbes = null,
-    pipeline = null,
-    physicsWorld = null,
-    engineVersion = '0.7.1.0',
-    sceneName = null,
-    renderOnce = null,
-    gomExecutor = null,
-    logBuffer = [],
+    THREE = null, scene = null, camera = null, renderer = null, canvas = null,
+    unityWorkspace = null, renderInspector = null, consoleRouter = null, statisticsOverlay = null,
+    timeManager = null, sunLight = null, hemiLight = null, ambientLight = null,
+    skyAndProbes = null, pipeline = null, physicsWorld = null,
+    engineVersion = '0.7.1.0', sceneName = null, renderOnce = null,
+    gomExecutor = null, agentPlaytestExecutor = null, agentPlaytestProvider = null, inputManager = null, logBuffer = [],
   } = ctx;
 
   function triggerRender() {
@@ -205,21 +185,10 @@ export function createFtEngineMcpHandlers(ctx = {}) {
 
   const handlerMap = {
     ...sceneObjHandlers,
-    'ftengine.health': () => ({
-      engineVersion,
-      sceneName: String(sceneName || scene?.name || 'ActiveScene'),
-      paused: Boolean(unityWorkspace?.isPaused?.()),
-      hasRenderer: Boolean(renderer),
-      hasCamera: Boolean(camera),
-      hasWorkspace: Boolean(unityWorkspace),
-    }),
-    'ftengine.console.logs': handleConsoleLogs,
-    'ftengine.console.exec': handleConsoleExec,
-    'ftengine.lighting.get': handleLightingGet,
-    'ftengine.lighting.set_env': handleLightingSetEnv,
-    'ftengine.perf.snapshot': handlePerfSnapshot,
-    'ftengine.screenshot.capture': handleScreenshotCapture,
-    'ftengine.playmode.toggle': handlePlaymodeToggle,
+    'ftengine.health': () => ({ engineVersion, sceneName: String(sceneName || scene?.name || 'ActiveScene'), paused: Boolean(unityWorkspace?.isPaused?.()), hasRenderer: Boolean(renderer), hasCamera: Boolean(camera), hasWorkspace: Boolean(unityWorkspace) }),
+    'ftengine.console.logs': handleConsoleLogs, 'ftengine.console.exec': handleConsoleExec,
+    'ftengine.lighting.get': handleLightingGet, 'ftengine.lighting.set_env': handleLightingSetEnv,
+    'ftengine.perf.snapshot': handlePerfSnapshot, 'ftengine.screenshot.capture': handleScreenshotCapture, 'ftengine.playmode.toggle': handlePlaymodeToggle,
   };
 
   return {
@@ -234,6 +203,25 @@ export function createFtEngineMcpHandlers(ctx = {}) {
         const res = exec.executeGomTool(toolName, args);
         if (res?.ok && toolName !== 'ftengine.gom.snapshot' && toolName !== 'ftengine.gom.schema_list') triggerRender();
         return res;
+      }
+      if (PLAYTEST_TOOL_SET.has(toolName)) {
+        const exec = agentPlaytestExecutor || unityWorkspace?.agentPlaytestExecutor || null;
+        if (exec && typeof exec.executePlaytestTool === 'function') return exec.executePlaytestTool(toolName, args);
+        const prov = agentPlaytestProvider || unityWorkspace?.agentPlaytestProvider || null;
+        if (!prov) throw new Error(`NO_PLAYTEST_EXECUTOR: "${toolName}" requires agentPlaytestExecutor or agentPlaytestProvider`);
+        if (toolName === 'ftengine.agent_playtest.enqueue_script') {
+          if (!Array.isArray(args.steps) || !args.steps.length) return { ok: false, code: 'INVALID_ARGS', error: 'steps required' };
+          return { ok: true, enqueuedCount: prov.enqueueScript(args.steps, { replace: Boolean(args.replace), autoResume: Boolean(args.autoResume) }), state: prov.getStateSnapshot() };
+        }
+        if (toolName === 'ftengine.agent_playtest.get_state') return { ok: true, state: prov.getStateSnapshot(), inputManager: (inputManager || unityWorkspace?.inputManager)?.getDiagnostics?.() || null, ...(args.includeRecordingJson ? { recordingJson: prov.exportRecordingJson() } : {}) };
+        const act = args.action ?? 'toggle';
+        if (act === 'start' || (act === 'toggle' && !prov.getStateSnapshot().recording)) { prov.startRecording(args.meta || {}); return { ok: true, action: 'start', recording: true, state: prov.getStateSnapshot() }; }
+        if (act === 'stop' || act === 'toggle') { const r = prov.stopRecording(); return { ok: true, action: 'stop', recording: false, frameCount: r.frameCount, state: prov.getStateSnapshot() }; }
+        if (act === 'export') return { ok: true, action: 'export', recordingJson: prov.exportRecordingJson(), state: prov.getStateSnapshot() };
+        if (act === 'start_replay') return { ok: Boolean(prov.startReplay(args.recordingJson || args.recording, { loop: Boolean(args.loop) })), action: 'start_replay', state: prov.getStateSnapshot() };
+        if (act === 'stop_replay') { prov.stopReplay(); return { ok: true, action: 'stop_replay', state: prov.getStateSnapshot() }; }
+        if (act === 'resume_agent') { prov.resumeFromHumanYield(); return { ok: true, action: 'resume_agent', state: prov.getStateSnapshot() }; }
+        return { ok: false, code: 'INVALID_ARGS', error: `unsupported action: ${act}` };
       }
       throw new Error(`UNSUPPORTED_TOOL: ${toolName}`);
     },

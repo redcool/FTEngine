@@ -189,7 +189,8 @@ test('D129W3-02: FtEngineMcpServer 暴露 20 工具（15 原有 + 5 GOM）并端
     const server = createFtEngineMcpServer({ bridgeHub: hub, gomExecutor, engineVersion: '1.1.0.0' });
     const listResp = await server.handleJsonRpcMessage({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
     assert.equal(listResp.result.tools.length, FTENGINE_MCP_TOOLS.length);
-    assert.equal(listResp.result.tools.length, 20, '应完整暴露 15 项既有工具 + 5 项 GOM 工具 = 20 项');
+    assert.ok(listResp.result.tools.length >= 20, '应完整暴露 15 项既有工具 + 5 项 GOM 工具（>=20 项，含后续试玩扩展）');
+    for (const tName of Object.values(FT_GOM_MCP_TOOL_NAMES)) assert.ok(listResp.result.tools.some((t) => t.name === tName), `缺少 GOM 工具: ${tName}`);
     assert.equal(normalizeMcpToolName('gom.transact'), FT_GOM_MCP_TOOL_NAMES.GOM_TRANSACT);
 
     const call = async (name, args) => {

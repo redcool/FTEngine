@@ -6,6 +6,7 @@ export const INPUT_SOURCE_TYPES = Object.freeze({
   MANUAL_GAMEPAD: 'manual_gamepad',
   SQUAD_AI: 'squad_ai',
   NETWORK_REMOTE: 'network_remote',
+  AGENT_PLAYTEST: 'agent_playtest',
 });
 
 export const ACTION_BITS = Object.freeze({

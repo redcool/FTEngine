@@ -13,6 +13,11 @@ import {
   createInputCommand,
 } from '../core/InputActionContract.js';
 import { detectRuntimeDeviceProfile } from '../core/DeviceDispatchTools.js';
+import {
+  DEFAULT_MIXED_DEVICE_DEBOUNCE_MS,
+  createInputAccessibilityProfile,
+  createMixedDevicePromptDebouncer,
+} from './InputAccessibilityAndDebounce.js';
 
 export const INPUT_DEVICE_TYPES = Object.freeze({
   KEYBOARD: 'keyboard',
@@ -149,11 +154,18 @@ export function createInputManager({
   opticsDeadzone = 0.18,
   opticsCurvePower = 1.8,
   opticsSensitivity = 1.0,
+  deviceSwitchDebounceMs = DEFAULT_MIXED_DEVICE_DEBOUNCE_MS,
+  nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()),
+  accessibilityProfile = null,
+  agentPlaytestProvider = null,
 } = {}) {
   const keyBindings = new Map(Object.entries(DEFAULT_ACTION_KEY_BINDINGS));
   const gamepadBindings = new Map(
     Object.entries(DEFAULT_GAMEPAD_BUTTON_BINDINGS).map(([k, v]) => [Number(k), v])
   );
+  const deviceDebouncer = createMixedDevicePromptDebouncer({ debounceMs: deviceSwitchDebounceMs, nowMs });
+  const accessibility = createInputAccessibilityProfile(accessibilityProfile);
+  let agentProvider = agentPlaytestProvider || null;
 
   const pressedKeys = new Set();
   const connectedGamepads = new Map();
@@ -185,7 +197,7 @@ export function createInputManager({
     return DEFAULT_DEVICE_PROMPTS[device] || DEFAULT_DEVICE_PROMPTS[INPUT_DEVICE_TYPES.KEYBOARD];
   }
 
-  function setActiveDevice(nextDevice, reason = 'input') {
+  function setActiveDevice(nextDevice, reason = 'input', { force = false } = {}) {
     if (
       nextDevice !== INPUT_DEVICE_TYPES.KEYBOARD &&
       nextDevice !== INPUT_DEVICE_TYPES.GAMEPAD &&
@@ -193,10 +205,11 @@ export function createInputManager({
     ) {
       return false;
     }
-    if (activeDevice === nextDevice) return false;
+    if (!deviceDebouncer.canSwitchDevice(activeDevice, nextDevice, { force })) return false;
     const previousDevice = activeDevice;
     activeDevice = nextDevice;
     deviceSwitchCount += 1;
+    deviceDebouncer.recordSwitchAccepted();
 
     const payload = {
       previousDevice,
@@ -225,6 +238,8 @@ export function createInputManager({
     touchState.lookY = 0;
     touchState.actionBits = 0;
     touchState.activePointers.clear();
+    accessibility.resetToggleLatches();
+    agentProvider?.clearAllInputs?.();
     lastOpticsLook = { x: 0, y: 0, magnitude: 0, inDeadzone: true };
     if (reason === 'blur' || reason === 'visibilitychange' || reason === 'pointercancel') {
       blurResetCount += 1;
@@ -237,6 +252,7 @@ export function createInputManager({
   function handleKeyDown(code) {
     if (disposed || !code) return;
     pressedKeys.add(String(code));
+    agentProvider?.notifyHumanInput?.('keydown');
     setActiveDevice(INPUT_DEVICE_TYPES.KEYBOARD, 'keydown');
   }
 
@@ -253,10 +269,12 @@ export function createInputManager({
     if (pointerType === 'touch') {
       touchState.lookX = clamp(ndx, -1, 1);
       touchState.lookY = clamp(ndy, -1, 1);
+      agentProvider?.notifyHumanInput?.('touch_look');
       setActiveDevice(INPUT_DEVICE_TYPES.TOUCH, 'touch_look');
     } else {
       mouseDeltaX += ndx;
       mouseDeltaY += ndy;
+      agentProvider?.notifyHumanInput?.('mousemove');
       setActiveDevice(INPUT_DEVICE_TYPES.KEYBOARD, 'mousemove');
     }
   }
@@ -267,6 +285,7 @@ export function createInputManager({
     if (!bit) return;
     if (isDown) {
       mouseButtonsMask |= bit;
+      agentProvider?.notifyHumanInput?.('mousedown');
       setActiveDevice(INPUT_DEVICE_TYPES.KEYBOARD, 'mousedown');
     } else {
       mouseButtonsMask &= ~bit;
@@ -281,6 +300,7 @@ export function createInputManager({
     touchState.moveZ = mz;
     if (Math.hypot(mx, mz) > 0.05) {
       touchState.activePointers.add(String(pointerId));
+      agentProvider?.notifyHumanInput?.('touch_stick');
       setActiveDevice(INPUT_DEVICE_TYPES.TOUCH, 'touch_stick');
     } else {
       touchState.activePointers.delete(String(pointerId));
@@ -292,6 +312,7 @@ export function createInputManager({
     const bit = Math.trunc(sanitizeFinite(actionBit, 0)) & 0xffff;
     if (isDown) {
       touchState.actionBits |= bit;
+      agentProvider?.notifyHumanInput?.('touch_button');
       setActiveDevice(INPUT_DEVICE_TYPES.TOUCH, 'touch_button');
     } else {
       touchState.actionBits &= ~bit;
@@ -324,7 +345,7 @@ export function createInputManager({
   /**
    * 轮询多手柄（支持 SteamDeck 内置 + 外接手柄热切），返回标准化控制指令与望远镜死区输出。
    */
-  function poll(tick = 0, { gamepadsOverride = null, opticsMode = false } = {}) {
+  function poll(tick = 0, { gamepadsOverride = null, opticsMode = false, dtSec = 1 / 60, observation = null } = {}) {
     if (disposed) return createInputCommand({ seq, tick, slotId });
     seq += 1;
 
@@ -376,6 +397,7 @@ export function createInputManager({
       const hasActivity = !leftStick.inDeadzone || rightMag > opticsDeadzone || padButtons !== 0;
       if (hasActivity) {
         activeGamepadIndex = pad.index;
+        agentProvider?.notifyHumanInput?.('gamepad_poll');
         setActiveDevice(INPUT_DEVICE_TYPES.GAMEPAD, 'gamepad_poll');
         gpMoveX = leftStick.x;
         gpMoveZ = leftStick.y;
@@ -398,21 +420,30 @@ export function createInputManager({
         ? touchState.lookY
         : mouseDeltaY * 0.01;
 
-    lastOpticsLook = applyRadialDeadzone(lookSrcX, lookSrcY, {
+    const rawOptics = applyRadialDeadzone(lookSrcX, lookSrcY, {
       deadzone: activeDevice === INPUT_DEVICE_TYPES.GAMEPAD ? opticsDeadzone : 0.02,
       curvePower: opticsMode ? opticsCurvePower : 1.35,
-      sensitivity: opticsMode ? opticsSensitivity * 0.65 : opticsSensitivity,
+      sensitivity: opticsSensitivity,
     });
+    const adjLook = accessibility.applyLookAdjustments(rawOptics.x, rawOptics.y, { isAiming: Boolean(opticsMode) });
+    lastOpticsLook = { x: adjLook.x, y: adjLook.y, magnitude: Number(Math.hypot(adjLook.x, adjLook.y).toFixed(4)), inDeadzone: rawOptics.inDeadzone };
 
     aimYawRadians += lastOpticsLook.x * 0.12;
     aimPitchRadians = clamp(aimPitchRadians + lastOpticsLook.y * 0.1, -1.45, 1.45);
     mouseDeltaX = 0;
     mouseDeltaY = 0;
 
-    // 4) 按 last-input-wins 选择最终移动轴与动作位
+    // 4) 若已挂载 AI Agent 试玩驱动且未被人类接管，经完全相同语义通道输出标准 InputCommand
+    const hasHumanActivity = pressedKeys.size > 0 || mouseButtonsMask !== 0 || touchState.activePointers.size > 0 || touchState.actionBits !== 0 || gpBits !== 0 || Math.hypot(gpMoveX, gpMoveZ) > 0.01;
+    if (agentProvider && !hasHumanActivity && agentProvider.hasActiveOutput?.()) {
+      const agentCmd = agentProvider.sample({ tick, dtSec, observation });
+      return createInputCommand({ ...agentCmd, seq, tick, slotId, sourceType: INPUT_SOURCE_TYPES.AGENT_PLAYTEST });
+    }
+
+    // 5) 按 last-input-wins 选择最终移动轴与动作位（应用 Hold vs Toggle 锁存语义）
     let finalMoveX = kbMoveX;
     let finalMoveZ = kbMoveZ;
-    let finalBits = kbBits | gpBits | touchState.actionBits;
+    let finalBits = accessibility.applyActionToggleModes(kbBits | gpBits | touchState.actionBits);
     let sourceType = INPUT_SOURCE_TYPES.MANUAL_KEYBOARD_MOUSE;
 
     if (activeDevice === INPUT_DEVICE_TYPES.GAMEPAD) {
@@ -425,7 +456,7 @@ export function createInputManager({
       sourceType = INPUT_SOURCE_TYPES.MANUAL_KEYBOARD_MOUSE;
     }
 
-    return createInputCommand({
+    const cmd = createInputCommand({
       seq,
       tick,
       moveX: finalMoveX,
@@ -436,6 +467,8 @@ export function createInputManager({
       sourceType,
       slotId,
     });
+    agentProvider?.recordExternalCommand?.(cmd, dtSec);
+    return cmd;
   }
 
   function rebindKeyAction(keyCode, actionBit) {
@@ -474,12 +507,26 @@ export function createInputManager({
     targetDocument.addEventListener('visibilitychange', onDomVisibility);
   }
 
+  function attachAgentPlaytestProvider(provider) {
+    agentProvider = provider || null;
+    return Boolean(agentProvider);
+  }
+
+  function detachAgentPlaytestProvider() {
+    const prev = agentProvider;
+    agentProvider = null;
+    return prev;
+  }
+
   function getDiagnostics() {
     return {
       activeDevice,
       prompts: getActivePrompts(activeDevice),
       deviceSwitchCount,
       blurResetCount,
+      debounce: deviceDebouncer.getStats(),
+      accessibilityProfile: accessibility.getProfile(),
+      agentPlaytest: agentProvider?.getStateSnapshot?.() || null,
       connectedGamepads: Array.from(connectedGamepads.values()),
       activeGamepadIndex,
       pressedKeyCount: pressedKeys.size,
@@ -520,12 +567,20 @@ export function createInputManager({
     resetAllInputs,
     rebindKeyAction,
     rebindGamepadAction,
+    attachAgentPlaytestProvider,
+    detachAgentPlaytestProvider,
+    getAgentPlaytestProvider: () => agentProvider,
+    setAccessibilityProfile: (patch) => accessibility.update(patch),
+    updateAccessibility: (patch) => accessibility.update(patch),
+    getAccessibilityProfile: () => accessibility.getProfile(),
+    setDeviceSwitchDebounceMs: (ms) => deviceDebouncer.setDebounceMs(ms),
     getActionMap: () => ({
       keys: Object.fromEntries(keyBindings.entries()),
       gamepadButtons: Object.fromEntries(gamepadBindings.entries()),
     }),
     poll,
     getDiagnostics,
+    getDebugSnapshot: getDiagnostics,
     dispose,
   };
 }

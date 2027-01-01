@@ -8,6 +8,7 @@ import {
   validateMcpToolArgs,
 } from './FtEngineMcpToolsSpec.js';
 import { FT_GOM_MCP_TOOL_NAME_SET } from './FtSceneAgentTools.js';
+import { FT_AGENT_PLAYTEST_MCP_TOOL_NAME_SET } from './FtAgentPlaytestMcpTools.js';
 
 const PROTOCOL_VERSION = '2024-11-05';
 
@@ -28,6 +29,7 @@ export function createFtEngineMcpServer(options = {}) {
   const engineVersion = String(options.engineVersion || '0.7.1.0');
   const stripPrefix = Boolean(options.stripPrefix);
   const gomExecutor = options.gomExecutor || null;
+  const playtestExecutor = options.playtestExecutor || null;
   const tools = buildExposedMcpTools({ stripPrefix });
   const input = options.input || null;
   const output = options.output || null;
@@ -74,9 +76,13 @@ export function createFtEngineMcpServer(options = {}) {
       return buildToolTextResult(base);
     }
 
-    // 5 项 GOM 场景事务工具：若已挂载本地 gomExecutor 则直连执行，否则转发给已连浏览器会话
+    // 5 项 GOM 场景事务工具 & 3 项 Agent 试玩工具：若已挂载本地执行器则直连执行，否则转发给已连浏览器会话
     if (FT_GOM_MCP_TOOL_NAME_SET.has(canonicalName) && gomExecutor && typeof gomExecutor.executeGomTool === 'function') {
       const localRes = gomExecutor.executeGomTool(canonicalName, args);
+      return buildToolTextResult(localRes, !localRes?.ok);
+    }
+    if (FT_AGENT_PLAYTEST_MCP_TOOL_NAME_SET.has(canonicalName) && playtestExecutor && typeof playtestExecutor.executePlaytestTool === 'function') {
+      const localRes = playtestExecutor.executePlaytestTool(canonicalName, args);
       return buildToolTextResult(localRes, !localRes?.ok);
     }
 

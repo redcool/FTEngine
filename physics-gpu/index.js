@@ -3,3 +3,8 @@
 
 export * from './BoneTextureCapsuleBridge.js';
 export * from './GpuParticlePhysicsWorld.js';
+export {
+  FT_PARTICLE_STEPPER_BACKENDS,
+  FT_PARTICLE_STEPPER_STATS_SCHEMA,
+  createFtParticlePhysicsStepper,
+} from '../foundation/physics-core/index.js';

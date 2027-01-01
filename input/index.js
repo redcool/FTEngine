@@ -4,3 +4,5 @@ export * from './InputManager.js';
 export * from './PlayerInputComponent.js';
 export * from './FtGamepadAndHapticsAdapter.js';
 export * from './FtInputBufferAndRebindStore.js';
+export * from './InputAccessibilityAndDebounce.js';
+export * from './FtAgentPlaytestInputProvider.js';

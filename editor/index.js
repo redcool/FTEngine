@@ -31,6 +31,8 @@ export * from './FtTimelineSequencerPanel.js';
 export * from './FtGasAndSaveInspectorPanel.js';
 export * from './FtQuestAndLocalizationPanel.js';
 export * from './FtWaterAndPhysicsStepperPanel.js';
+export * from './FtInputAndAgentPlaytestPanel.js';
+export * from './FtParticlePhysicsInspectorPanel.js';
 export * from './InspectorContextRegistry.js';
 export * from './AnimationTimelinePanel.js';
 export * from './DayTimeEditorPanel.js';
