@@ -67,6 +67,7 @@ export {
   createFtWaterFlowMapTexture, FT_WATER_KTX2_TIERS, resolveWaterKtx2CompressionProfile,
   computeWaterBakedVramComparison, tryLoadWaterKtx2FromManifest, FT_WATER2_TRACKS, FT_WATER2_BAKED_TIERS,
   createFtWater2DualTrackController, mountFtWater2ToThree,
+  FT_WATER_BODY_PRESETS, evaluateWetnessPbrOverride, createFtWaterInteractionAndPhysics,
 } from './rendering/water/index.js';
 export { FT_ASYNC_PRIORITIES, FT_ASYNC_STRATEGY_IDS, createFtAsyncAssetLoader } from './async-loader/index.js';
 export {
@@ -79,12 +80,20 @@ export {
 export {
   FT_VFX_WORKGROUP_SIZE, FT_VFX_CURVE_STOPS, FT_VFX_STORAGE_BUFFER_COUNT, FT_VFX_UNIFORM_FLOATS,
   WGSL_FT_GPU_VFX_SIM_COMPUTE, WGSL_FT_GPU_VFX_BILLBOARD_RENDER, packVfxSimUniformsToFloat32, createWebGpuVfxDispatcher,
-  FT_VFX_MODULE_TYPES, FT_VFX_PRESET_GRAPHS, FT_VFX_DEFAULT_CAPACITY, compileVfxGraphSpec,
-  resampleScalarCurve8, resampleColorCurve8, sampleCurlNoise3DCpu, createFtGpuVfxGraph,
+  FT_VFX_MODULE_TYPES, FT_VFX_PRESET_GRAPHS, FT_VFX_DEFAULT_CAPACITY, FT_GPU_PARTICLE_ENGINE_NAME, compileVfxGraphSpec,
+  resampleScalarCurve8, resampleColorCurve8, sampleCurlNoise3DCpu, createFtGpuVfxGraph, createFtGpuParticleGraph,
   FT_DECAL_DEFAULT_CAPACITY, FT_DECAL_GPU_STRIDE_F32, FT_DECAL_STORAGE_BUFFER_COUNT, FT_DECAL_KINDS,
   buildObbBasisFromQuaternion, buildQuaternionFromSurfaceNormal, computeObbDecalProjectionCpu,
   WGSL_FT_DEFERRED_DECAL_OBB_EVAL, GLSL_FT_DEFERRED_DECAL_OBB_EVAL, createFtDeferredDecalSystem,
 } from './foundation/vfx/index.js';
+export {
+  FT_PARTICLE_PHYSICS_WORKGROUP_SIZE, FT_PARTICLE_PHYSICS_STORAGE_BUFFER_COUNT, FT_PARTICLE_PHYSICS_MAX_CAPSULES,
+  FT_PARTICLE_PHYSICS_UNIFORM_FLOATS, WGSL_FT_PARTICLE_PHYSICS_XPBD_COMPUTE, packParticlePhysicsUniforms,
+  createWebGpuParticlePhysicsDispatcher, FT_PARTICLE_FLAG_ACTIVE, FT_PARTICLE_FLAG_PINNED,
+  projectBoundsAndCapsulesCpu, compileDistanceAdjacencyLinks, stepParticlePhysicsSubstepCpu,
+  FT_PARTICLE_STEPPER_STATS_SCHEMA, FT_PARTICLE_PHYSICS_JOB_TYPE, FT_PARTICLE_STEPPER_BACKENDS,
+  createFtParticlePhysicsStepper,
+} from './foundation/physics-core/index.js';
 export {
   FtGameObject, FtComponent, FtScriptBehavior, FtSceneGraphWorld, FtEcsComponentPool, FtEcsStorage,
   FT_FIELD_TYPES, FT_TRANSACTION_OPS, FT_SCENE_DOCUMENT_VERSION, createFtEcsComponentPool, createFtEcsStorage,

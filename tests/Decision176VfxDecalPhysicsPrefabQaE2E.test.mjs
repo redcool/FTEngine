@@ -218,7 +218,7 @@ test('D176-QA-02: 隔离无锁 Chromium 实录双支 1440×810 H.264 MP4 + 3 张
         ctx.fillRect(1024, 56, 400, 738); ctx.strokeRect(1024, 56, 400, 738);
         const fSt = fire.getStats(), sSt = smoke.getStats(), dSt = decals.getStats(), aSt = audioBridge.getStats();
         [
-          ['[1] 16K GPU VFX (Niagara SoA)', '#72A6B9'], ['Fire Alive: ' + fSt.aliveCount + ' | Smoke Alive: ' + sSt.aliveCount, '#DED9CE'],
+          ['[1] 16K FT-GPU-Particle (SoA)', '#72A6B9'], ['Fire Alive: ' + fSt.aliveCount + ' | Smoke Alive: ' + sSt.aliveCount, '#DED9CE'],
           ['Wind X: ' + windX.toFixed(2) + ' m/s | StorageBuf: ' + fSt.storageBufferCount + '/8 | BG/f: 0', '#9A968D'],
           ['[2] 256 OBB Deferred Decals (Zero Streak)', '#72A6B9'], ['Pool: ' + dSt.activeCount + '/' + dSt.capacity + ' | LRU Evicted: ' + dSt.lruEvictedCount + ' | Spawned: ' + dSt.totalSpawned, '#DED9CE'],
           ['Wall Normal Alpha: ' + wallEval.alpha.toFixed(3) + ' | 90deg Side Alpha: ' + side90Eval.alpha.toFixed(3), '#5A9478'],

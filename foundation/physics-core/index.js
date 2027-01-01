@@ -6,3 +6,6 @@ export * from './TriangleFlatBvh.js';
 export * from './ContinuousCollisionSweeper.js';
 export * from './ForceFieldMath.js';
 export * from './XpbdParticleSolver.js';
+export * from './FtParticlePhysicsComputeWgsl.js';
+export * from './FtParticlePhysicsCpuKernels.js';
+export * from './FtParticlePhysicsStepper.js';

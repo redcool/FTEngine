@@ -25,7 +25,7 @@ export const FT_ENV_FX_MAX_STORAGE_BUFFERS = 8;
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const safeNum = (v, fb = 0) => { const n = Number(v); return Number.isFinite(n) ? n : fb; };
 
-/** 创建五域环境与特效双后端合流调度桥（地形→植被风场→Niagara粒子→OBB贴花→折射WBOIT + 60Hz热控DRS）。 */
+/** 创建五域环境与特效双后端合流调度桥（地形→植被风场→FT-GPU-Particle粒子→OBB贴花→折射WBOIT + 60Hz热控DRS）。 */
 export function createFtEnvironmentAndFxRenderBridge(options = {}) {
   let activeBackend = String(options.backend || 'webgpu').toLowerCase() === 'webgl2' ? 'webgl2' : 'webgpu';
   const sceneSeed = Math.trunc(safeNum(options.seed, 17801));
@@ -54,7 +54,7 @@ export function createFtEnvironmentAndFxRenderBridge(options = {}) {
     sampleHeightFn: (x, z) => terrain.sampleHeight(x, z),
   });
 
-  // 3. Niagara 风格 GPU 粒子内核（4 StorageBuffers）
+  // 3. FT-GPU-Particle (ft-gpu-particle) GPU 粒子内核（4 StorageBuffers）
   const vfx = createFtGpuVfxGraph({
     capacity: Math.trunc(safeNum(options.vfxOptions?.capacity, 4096)),
     gpuDevice: options.gpuDevice || null,
@@ -111,7 +111,7 @@ export function createFtEnvironmentAndFxRenderBridge(options = {}) {
     return foliage.upsertInteractor(slotIndex, { ...spec, x, y, z, position: null });
   }
 
-  /** 统一落点联动：同帧在地形命中点生成 OBB 延迟贴花并激发 Niagara 粒子爆发。 */
+  /** 统一落点联动：同帧在地形命中点生成 OBB 延迟贴花并激发 FT-GPU-Particle 粒子爆发。 */
   function spawnImpactEffect({ x = 0, y = undefined, z = 0, normal = null, kind = 1, burstCount = 48, decalSize = [1.4, 0.5, 1.4] } = {}) {
     if (disposed) return { decalHandle: 0, spawnedParticles: 0 };
     const sample = terrain.sampleHeightAndNormal(x, z);
@@ -185,7 +185,7 @@ export function createFtEnvironmentAndFxRenderBridge(options = {}) {
       prevFoliageBindGroups = curCreates;
     }
 
-    // Stage 3: Niagara GPU 粒子同风场步进
+    // Stage 3: FT-GPU-Particle GPU 粒子同风场步进
     const vfxStep = vfx.step(dt, { origin: vfxOrigin, windOverride: windVector3, commandEncoder });
 
     // Stage 4: OBB 延迟贴花生命周期与 LRU 打包

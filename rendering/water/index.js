@@ -12,5 +12,6 @@ export * from './FtWater2DualTrackController.js';
 export * from './FtWater2OpticsMath.js';
 export * from './FtWater2OpticalShaders.js';
 export * from './FtWater2ThreeMounter.js';
+export * from './FtWaterInteractionAndPhysics.js';
 export * from './FtPowerTexturesLoader.js';
 export * from '../../foundation/water/index.js';

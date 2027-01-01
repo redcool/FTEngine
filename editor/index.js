@@ -30,6 +30,7 @@ export * from './FtPlayInEditorSandbox.js';
 export * from './FtTimelineSequencerPanel.js';
 export * from './FtGasAndSaveInspectorPanel.js';
 export * from './FtQuestAndLocalizationPanel.js';
+export * from './FtWaterAndPhysicsStepperPanel.js';
 export * from './InspectorContextRegistry.js';
 export * from './AnimationTimelinePanel.js';
 export * from './DayTimeEditorPanel.js';

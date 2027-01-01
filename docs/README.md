@@ -1,7 +1,7 @@
 # `FTEngine` 官方帮助文档总入口（`v0.30.0.0` · 随码伴随单一真源）
 
 > **当前引擎版本**：`FTEngine v0.29.0.0 → v0.30.0.0`（2027 元旦大收敛 · 13+1 纯净 Domain + L1 跨 Web 3D 框架抽象层 + L3 `gameplay/`，WebGPU 增强 + WebGL2 保底双轨）  
-> **机器可读清单**：[docs-manifest.json](./docs-manifest.json)（供零依赖离线帮助文档生成器与健康守门单测直接消费，全量 `49` 份文档零孤儿、零死链、零本机盘符）  
+> **机器可读清单**：[docs-manifest.json](./docs-manifest.json)（供零依赖离线帮助文档生成器与健康守门单测直接消费，全量 `54` 份文档零孤儿、零死链、零本机盘符）  
 > **离线帮助文档一键生成**：
 > - 严苛死链/孤儿/盘符守门：`node tools/build-help-docs.mjs --check`
 > - 生成宋韵敦煌三主题离线帮助站点：`node tools/build-help-docs.mjs`（默认输出至 gitignored `tmp/help-docs/`，支持 `file://` 直接双击 `index.html` 离线浏览、3 主题切换、`Ctrl+K` 全文搜索与右侧 TOC 联动）
@@ -16,8 +16,13 @@
 | :--- | :---: | :--- |
 | [plan/README.md](./plan/README.md) | `active` | 引擎计划中枢总导航与版本同步维护约定 |
 | [plan/ROADMAP.md](./plan/ROADMAP.md) | `active` | 14 大引擎域成熟度全景表与中长期战略节奏 |
-| [plan/NEXT_PLANS.md](./plan/NEXT_PLANS.md) | `active` | 决策 #171 ~ #180 封版归档与 #181 (`v0.30.0.0` 2027 元旦全域大收敛) 当前在建及 2027 商业化演进展望 |
-| [plan/COMPLETED_MILESTONES.md](./plan/COMPLETED_MILESTONES.md) | `active` | `v0.1.0.0 → v0.29.0.0` 按 6 大引擎支柱分类归档与 `v0.21~v0.30.0.0` 商业级能力全景矩阵 |
+| [plan/NEXT_PLANS.md](./plan/NEXT_PLANS.md) | `active` | 决策 #182 ~ #184 (`v0.31 → v0.33.0.0`) 三路并行细节排期与门禁标准 |
+| [plan/COMPLETED_MILESTONES.md](./plan/COMPLETED_MILESTONES.md) | `active` | `v0.1.0.0 → v0.30.0.0` 按 6 大引擎支柱分类归档与能力全景矩阵 |
+| [plan/TOMORROW_HUMAN_TEST_CHECKLIST.md](./plan/TOMORROW_HUMAN_TEST_CHECKLIST.md) | `active` | 人类主理人明日（2027-01-02）公司实机测试核对清单 |
+| [plan/WATER_INTERACTION_AND_PHYSICS_PLAN.md](./plan/WATER_INTERACTION_AND_PHYSICS_PLAN.md) | `active` | `FTWater 2.2` 水面交互（涟漪/飞溅/湿润）与水体物理（浮力/阻力/推力）开关整合计划 |
+| [plan/PHYSICS_PARTICLE_ENGINE_PLAN.md](./plan/PHYSICS_PARTICLE_ENGINE_PLAN.md) | `active` | 统一粒子物理（XPBD 刚体/柔体/布料）与独立双端步进器（WebGPU Compute ↔ CPU WorkerJob）计划 |
+| [plan/INPUT_AND_AGENT_PLAYTEST_PLAN.md](./plan/INPUT_AND_AGENT_PLAYTEST_PLAN.md) | `active` | 跨端输入体系梳理与 AI Agent 语义试玩输入驱动（录制回放 + 人类让权 + MCP 桥）计划 |
+| [plan/NETWORK_UE_STATE_SYNC_PLAN.md](./plan/NETWORK_UE_STATE_SYNC_PLAN.md) | `active` | UE 风格房间服务器与权威状态同步（NetRole / Delta 复制图 / 类型化 RPC）计划 |
 
 ---
 

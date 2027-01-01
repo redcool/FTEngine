@@ -19,7 +19,7 @@
   - 单一着色器覆盖标准 PBR / 3 层 4S 皮肤 / GGX Aniso / CharlieD / ThinFilm / 视差，不透明 `0-discard` 保 Early-Z + Tokuyoshi 2×2 Quad Specular AA；
   - `v0.16.0.0`（决策 #160）：SFC 升级 14 标准阶段锚点 + `RenderQueue 1000~5000` + 默认 WBOIT 无排序透明；
   - `v0.17.0.0`（决策 #162）：`FtSrpPerMaterialBuffer` Bindless Per-Material 持久化池 + 全引擎默认压缩贴图策略（UI 强制 `BC7/ASTC 4×4` 禁 `6×6/8×8`）+ `npm run audit:textures`（桌面显存 `-75%`）→ 详见 [FT_PBR 设计案](../rendering/FT_PBR贴图压缩滤波视差与三层极简4S材质族设计案.md)；
-  - `v0.25.0.0`（决策 #176 · `c6d4249`）：新增 Niagara 风格 16K 并发 GPU 粒子系统（`FtGpuVfxGraph` + 原生 WGSL Compute / CPU 1:1 回退）与 256 枚 OBB 延迟贴花系统（`FtDeferredDecalSystem` LRU 淘汰 + 法线渐隐防拉丝）；
+  - `v0.25.0.0`（决策 #176 · `c6d4249`）：新增 `FT-GPU-Particle`（`ft-gpu-particle`）16K 并发 GPU 粒子系统（`FtGpuVfxGraph` + 原生 WGSL Compute / CPU 1:1 回退）与 256 枚 OBB 延迟贴花系统（`FtDeferredDecalSystem` LRU 淘汰 + 法线渐隐防拉丝）；
   - `v0.26.0.0`（决策 #177 · `39807cf`）：新增屏幕空间透明折射与 WBOIT 受光核（`FtTranslucencyRefractionWgsl`：IOR + RGB 色散 + 深度防前景穿帮 + 3D Clustered 光表融合，WGSL/GLSL 双栈编译全绿）与纹理流式 Mipmap 显存硬预算器（`FtTextureMipmapBudgeter`：64 张 4K 贴图在 128 MB 严苛预算下永不 OOM 且近景 Hero 恒保 Mip 0）；
   - `v0.27.0.0`（决策 #178 · `e2a5c12`）：完成 `rendering/` 15 文件去裸 `THREE.*` 收尾（`audit:three` 锁定新低 `files=33`），建立 `FtDualBackendParityScene` 唯一同场景双后端对比基准蓝图（400 柱阵 + 12 PBR 球 + 24 雕像底座 + 防作弊重哈希校验），并落地 `v1170` 14 域商业单关全栈示范台（双后端切换 + PIE + Timeline + Chrome Trace 火焰图）；
   - `v0.28.0.0`（决策 #179 · `d266b83`）：新增高度场 4 通道 Splat + 陡坡 Triplanar CDLOD 地形运行期核（`FtTerrainClipmapAndSplatSystem`，WGSL/GLSL 双栈 100% 编译通过）与移动端 60Hz 热控动态分辨率阶梯调度器（`FtMobileThermalResolutionScaler`：`1.0 → 0.85 → 0.75 → 0.67` 滞回防震荡，严格 `rtRebuildCount === 0`）；
@@ -129,7 +129,7 @@
 | **`v0.22.0.0` (#173)** | AI 感知与声学遮挡渲染调试联动 | 1,000+ AI 群集 Worker + WS/WebRTC/Loopback CSP 联机 | `FtAiAndAnimDebugPanel` + `FtNetworkInspectorPanel` |
 | **`v0.23.0.0` (#174)** | WebGPU Timestamp Query 火焰图融合 | `World Partition` 64 区块流式 + `FtZeroGcObjectPool` | 运行时轻量 UI 三件套 + 5 平台发包预算体检 |
 | **`v0.24.0.0` (#175)** | L1 跨 3D 抽象层 `backend-adapter` + `audit:three` | `core/physics/animation/world/ui` 首批去裸 Three 解耦 | `editor/` 去裸 Three 解耦 + 跨 3D 抽象层设计手册 |
-| **`v0.25.0.0` (#176)** | Niagara 16K GPU 粒子 + 256 OBB 延迟贴花 | 32×32 碰撞矩阵 + 8 类物理材质声学 + 局部布娃娃融合 | 3 层嵌套 Prefab 隔离舞台 (`FtPrefabStageEditorPanel`) |
+| **`v0.25.0.0` (#176)** | `FT-GPU-Particle` 16K GPU 粒子 + 256 OBB 延迟贴花 | 32×32 碰撞矩阵 + 8 类物理材质声学 + 局部布娃娃融合 | 3 层嵌套 Prefab 隔离舞台 (`FtPrefabStageEditorPanel`) |
 | **`v0.26.0.0` (#177)** | 透明折射 WBOIT + 纹理流式 Mipmap 硬预算 | 5 轨过场与技能编排引擎 (`world/sequencer/`) | 真 PIE 事务沙箱 (`FtPlayInEditorSandbox`) + `Timeline` 面板 |
 | **`v0.27.0.0` (#178)** | `rendering/` 去 Three 收尾 + `FtDualBackendParityScene` | `v1170` 14 域单关示范内核 (`V1170FullEngineGameplayKernel`) | `v1170` 宋韵外壳 (`V1170ShowcaseUiShell`) 双后端/PIE/火焰图 |
 | **`v0.28.0.0` (#179)** | 4-Splat/Triplanar 高度场地形 + 60Hz 热控 DRS | UE5 GAS 技能标签 + CRC32/.bak 影子多槽存档迁移 | Content Drawer 6 类缩略图 + `FtGasAndSaveInspectorPanel` |

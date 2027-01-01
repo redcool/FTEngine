@@ -1,4 +1,4 @@
-// FtGpuVfxWgsl.js — L0 Niagara 风格 GPU 粒子原生 WGSL Compute/Billboard 着色器与稳态 0-BindGroup 调度器（<=240L · 4 StorageBuffer <=8）。
+// FtGpuVfxWgsl.js — L0 FT-GPU-Particle (ft-gpu-particle) 原生 WGSL Compute/Billboard 着色器与稳态 0-BindGroup 调度器（<=240L · 4 StorageBuffer <=8）。
 
 export const FT_VFX_WORKGROUP_SIZE = 64;
 export const FT_VFX_CURVE_STOPS = 8;
@@ -151,7 +151,7 @@ fn fsGpuVfxBillboard(inData : VfxVsOut) -> @location(0) vec4<f32> {
 }
 `;
 
-/** 将编译后的 Niagara 图模拟参数写入预分配 64×f32（256 B）Uniform 缓冲（零 GC）。 */
+/** 将编译后的 FT-GPU-Particle 图模拟参数写入预分配 64×f32（256 B）Uniform 缓冲（零 GC）。 */
 export function packVfxSimUniformsToFloat32(compiledSpec, deltaTime, elapsedTime, capacity, outFloat32) {
   const buf = outFloat32 || new Float32Array(FT_VFX_UNIFORM_FLOATS);
   buf[0] = deltaTime; buf[1] = elapsedTime; buf[2] = capacity; buf[3] = compiledSpec.floorEnabled ? 1 : 0;

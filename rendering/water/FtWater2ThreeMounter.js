@@ -56,7 +56,7 @@ export function mountFtWater2ToThree({
     verticalRows: finNum(cutawayBox?.verticalRows, 8),
   };
 
-  const ownsController = !controller, ctrl = controller || createFtWater2DualTrackController({ enabled: active, ...controllerOptions });
+  const ownsController = !controller, ctrl = controller || createFtWater2DualTrackController({ enabled: active, flowPreset: curFlowPreset, flowStrength: curFlowStrength, ...controllerOptions });
   const ownsGraphics = !graphics, gfx = graphics || createFTGraphicsSync({ THREE, deviceProfile });
   const blendPolicy = gfx.resolveBlending(SAFE_BLEND_INTENTS.ALPHA, { deviceProfile });
 
@@ -276,6 +276,7 @@ export function mountFtWater2ToThree({
     if (Number.isFinite(Number(speed))) curFlowSpeed = Math.max(0.01, Number(speed));
     if (active && !disposed) allocateFlowTexture(curFlowPreset);
     if (material) material.uniforms.uFlowParams.value.set(curFlowStrength, curFlowSpeed, curFlowPreset === FT_WATER_FLOW_PRESETS.STILL_OCEAN ? 0.25 : 1.0, 0.0);
+    ctrl.setFlowPreset?.(curFlowPreset, { strength: curFlowStrength });
     return curFlowPreset;
   }
 
@@ -358,6 +359,7 @@ export function mountFtWater2ToThree({
       if (Number.isFinite(Number(p.flowStrength))) curFlowStrength = Math.max(0, Number(p.flowStrength));
       if (Number.isFinite(Number(p.flowSpeed))) curFlowSpeed = Math.max(0.01, Number(p.flowSpeed));
       if (material) material.uniforms.uFlowParams.value.set(curFlowStrength, curFlowSpeed, curFlowPreset === FT_WATER_FLOW_PRESETS.STILL_OCEAN ? 0.25 : 1.0, 0.0);
+      ctrl.setFlowPreset?.(curFlowPreset, { strength: curFlowStrength });
     }
     if (p.waveTilingOffset !== undefined || p.waveTilingAngle !== undefined) setWaveTilingOffset(p.waveTilingOffset || curTiling, p.waveTilingAngle);
     if (!material) return;

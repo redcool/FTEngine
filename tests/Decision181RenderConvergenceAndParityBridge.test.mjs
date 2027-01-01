@@ -52,7 +52,7 @@ function createMockWebGpuDevice() {
   };
 }
 
-test('D181-01: 五域环境与特效合流桥同帧步进（地形+植被风场+Niagara粒子+OBB贴花+折射WBOIT）与原点漂移', () => {
+test('D181-01: 五域环境与特效合流桥同帧步进（地形+植被风场+FT-GPU-Particle粒子+OBB贴花+折射WBOIT）与原点漂移', () => {
   const bridge = createFtEnvironmentAndFxRenderBridge({
     backend: 'webgpu', deviceTier: 'high', seed: 18101,
     foliageOptions: { initialCount: 2048 }, vfxOptions: { capacity: 1024 },
@@ -62,7 +62,7 @@ test('D181-01: 五域环境与特效合流桥同帧步进（地形+植被风场+
 
   const impact = bridge.spawnImpactEffect({ x: 3, z: -2, burstCount: 64, kind: 2 });
   assert.ok(impact.decalHandle > 0, '地形命中点应生成 OBB 延迟贴花');
-  assert.equal(impact.spawnedParticles, 64, '地形命中点应同步激发 Niagara 粒子爆发');
+  assert.equal(impact.spawnedParticles, 64, '地形命中点应同步激发 FT-GPU-Particle 粒子爆发');
   assert.ok(Number.isFinite(impact.surfaceHeight));
   assert.equal(bridge.setRefractionPreset('ice'), 'ice');
 
@@ -71,7 +71,7 @@ test('D181-01: 五域环境与特效合流桥同帧步进（地形+植被风场+
   assert.equal(snap.frameIndex, 1);
   assert.ok(snap.domains.terrain.patchCount > 0, '地形 CDLOD 区块应激活');
   assert.ok(snap.domains.foliage.visibleInstances > 0, '植被风场实例应通过距离/视锥剔除');
-  assert.ok(snap.domains.vfx.aliveCount >= 64, 'Niagara 粒子池应保持存活粒子');
+  assert.ok(snap.domains.vfx.aliveCount >= 64, 'FT-GPU-Particle 粒子池应保持存活粒子');
   assert.ok(snap.domains.decals.activeCount >= 1, 'OBB 延迟贴花应处于激活态');
   assert.ok(snap.domains.refraction.lastWboitWeight > 0, '折射 WBOIT 采样权重应 > 0');
   assert.equal(snap.domains.refraction.preset, 'ice');

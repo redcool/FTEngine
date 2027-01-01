@@ -1,4 +1,4 @@
-// FtVfxGraphSchema.js — L0 Niagara 风格粒子模块栈声明式 Schema、曲线重采样与火焰/浓烟预设配方（零 DOM/Three · <=140L）。
+// FtVfxGraphSchema.js — L0 FT-GPU-Particle (ft-gpu-particle) 粒子模块栈声明式 Schema、曲线重采样与火焰/浓烟预设配方（零 DOM/Three · <=140L）。
 
 import { FT_VFX_CURVE_STOPS } from './FtGpuVfxWgsl.js';
 
@@ -14,10 +14,10 @@ export const FT_VFX_MODULE_TYPES = Object.freeze({
   COLOR_OVER_LIFE: 'ColorOverLife',
 });
 
-/** 商业级 Niagara 预设配方（火焰、浓烟），供实机演示与单测直接复用。 */
+/** 商业级 FT-GPU-Particle 预设配方（火焰、浓烟），供实机演示与单测直接复用。 */
 export const FT_VFX_PRESET_GRAPHS = Object.freeze({
   fire: Object.freeze({
-    name: 'Niagara_FirePlume',
+    name: 'FT_GpuParticle_FirePlume',
     lifetimeMin: 0.7, lifetimeMax: 1.4, baseSizeMin: 0.25, baseSizeMax: 0.55,
     modules: [
       { type: FT_VFX_MODULE_TYPES.SPAWN_RATE, rate: 1800 },
@@ -35,7 +35,7 @@ export const FT_VFX_PRESET_GRAPHS = Object.freeze({
     ],
   }),
   smoke: Object.freeze({
-    name: 'Niagara_SmokeColumn',
+    name: 'FT_GpuParticle_SmokeColumn',
     lifetimeMin: 1.8, lifetimeMax: 3.2, baseSizeMin: 0.5, baseSizeMax: 1.1,
     modules: [
       { type: FT_VFX_MODULE_TYPES.SPAWN_RATE, rate: 900 },
@@ -83,7 +83,7 @@ export function resampleColorCurve8(stops) {
   return table;
 }
 
-/** 编译声明式 Niagara 模块栈为扁平确定性执行参数（零运行期分支遍历）。 */
+/** 编译声明式 FT-GPU-Particle 模块栈为扁平确定性执行参数（零运行期分支遍历）。 */
 export function compileVfxGraphSpec(graphSpec = FT_VFX_PRESET_GRAPHS.fire) {
   const spec = graphSpec && typeof graphSpec === 'object' ? graphSpec : FT_VFX_PRESET_GRAPHS.fire;
   const compiled = {

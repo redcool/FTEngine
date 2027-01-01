@@ -1,10 +1,12 @@
-// FtWater2DualTrackController.js — FTWater 2.1 高配 Crest 级联 FFT(持久白沫/128²) ∥ 零发热烘焙/KTX2 ∥ Gerstner 统一调度器（<=360L）。
+// FtWater2DualTrackController.js — FTWater 2.2 高配 Crest 级联 FFT ∥ 零发热烘焙/KTX2 ∥ Gerstner + 水面交互与浮力物理双开关统一调度器（<=360L）。
 
 import { createFtCrestClipmapGrid } from './FtCrestClipmapGrid.js';
 import { buildJonswapInitialSpectrumCpu, evaluateOceanFftCascadeCpu } from './OceanJonswapStockhamMath.js';
 import { createPersistentFoamState, stepPersistentFoamCascadeCpu } from './FtWaterCrestFftUpgrades.js';
 import { createWebGpuOceanFftCompute } from './WebGpuOceanFftCompute.js';
 import { computeOceanSequenceFrameBlend, createOceanSequenceWaterSystem, evaluateAnalyticalGerstner4Cpu } from './OceanSequenceWaterSystem.js';
+import { FT_WATER_FLOW_PRESETS } from './FtWaterFlowMap.js';
+import { createFtWaterInteractionAndPhysics } from './FtWaterInteractionAndPhysics.js';
 
 export const FT_WATER2_TRACKS = Object.freeze({ FFT_WEBGPU: 'fft_webgpu', BLENDER_BAKED: 'blender_baked', GERSTNER_FALLBACK: 'gerstner_fallback' });
 export const FT_WATER2_BAKED_TIERS = Object.freeze({ CALM_COASTAL: 'calm_coastal', OPEN_OCEAN: 'open_ocean' });
@@ -74,6 +76,9 @@ export function createFtWater2DualTrackController({
   webgpuDevice = null, fftResolution = 128, liveCpuFftBridgeResolution = 64, clipmapConfig = {},
   windSpeed = 12.0, windDir = [0.82, 0.57], waveAmplitude = 1.0, choppiness = 1.18, foamThreshold = 0.78,
   foamFadeRate = 0.85, waterDepthMeters = 0, directionalSpread = 0.28, capabilities = null,
+  enableInteraction = true, enableWaterPhysics = true, flowPreset = FT_WATER_FLOW_PRESETS.STILL_OCEAN,
+  flowStrength = 0.45, flowSpeedMps = 3.2, flowBounds = null, interactionFieldResolution = 128,
+  interactionFieldWorldSize = 48, sharedVfxPool = null,
   fetchImpl = globalThis.fetch,
 } = {}) {
   let isEnabled = Boolean(enabled), commercialDisabled = Boolean(noCommercial), bakedServerAvailable = !commercialDisabled;
@@ -93,6 +98,11 @@ export function createFtWater2DualTrackController({
 
   const clipmap = createFtCrestClipmapGrid(clipmapConfig);
   const oceanSeq = createOceanSequenceWaterSystem({ enabled: isEnabled, noCommercial: commercialDisabled, capabilities });
+  const interactionPhysics = createFtWaterInteractionAndPhysics({
+    enableInteraction: isEnabled && enableInteraction, enableWaterPhysics: isEnabled && enableWaterPhysics,
+    flowPreset, flowStrength, flowSpeedMps, flowBounds,
+    fieldResolution: interactionFieldResolution, fieldWorldSize: interactionFieldWorldSize, sharedVfxPool,
+  });
   let webgpuFft = webgpuDevice && isEnabled
     ? createWebGpuOceanFftCompute(webgpuDevice, { resolution: fftResolution, windSpeed: curWindSpeed, windDir, choppiness: curChoppiness, foamThreshold: curFoamThreshold, waterDepthMeters: curWaterDepth })
     : null;
@@ -205,7 +215,12 @@ export function createFtWater2DualTrackController({
       lastGpuDispatchMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
     }
     const packs = oceanSeq.getFtw2Packs(), period = packs.dispPack?.loopPeriodSec || 8.0, layers = packs.dispPack?.layerCount || 64;
-    return { activeTrack, elapsedSeconds, frameA: computeOceanSequenceFrameBlend(elapsedSeconds, period, layers), frameB: computeOceanSequenceFrameBlend(elapsedSeconds + period * 0.37, period, layers), drawCalls: 1 };
+    const ipStep = interactionPhysics.step(dt, sampleSurfaceCpu, null, { focusX: cameraLocalX, focusZ: cameraLocalZ });
+    return {
+      activeTrack, elapsedSeconds, drawCalls: 1, interactionAndPhysics: ipStep,
+      frameA: computeOceanSequenceFrameBlend(elapsedSeconds, period, layers),
+      frameB: computeOceanSequenceFrameBlend(elapsedSeconds + period * 0.37, period, layers),
+    };
   }
 
   function sampleSurfaceCpu(localX, localZ) {
@@ -241,12 +256,13 @@ export function createFtWater2DualTrackController({
   function setEnabled(flag) {
     if (disposed) return false;
     isEnabled = Boolean(flag); oceanSeq.setEnabled(isEnabled);
+    if (!isEnabled) { interactionPhysics.setInteractionEnabled(false); interactionPhysics.setWaterPhysicsEnabled(false); }
     if (!isEnabled && webgpuFft) { webgpuFft.dispose(); webgpuFft = null; }
     return isEnabled;
   }
 
   return {
-    clipmap, oceanSeq,
+    clipmap, oceanSeq, waterInteractionPhysics: interactionPhysics,
     get activeTrack() { return isEnabled ? activeTrack : 'disabled'; },
     get activeBakedTier() { return activeBakedTier; },
     getLiveFftBridgeBuffers: () => ({ resolution: bridgeN, cascadeLengths: liveSpec.cascadeLengths, dispRgba: liveFftDispRgba, normRgba: liveFftNormRgba, maxRange: liveFftMaxRange, persistentFoam: persistentFoam.current }),
@@ -255,16 +271,39 @@ export function createFtWater2DualTrackController({
     setBakedTier: async (tier) => probeCapabilitiesAndLoadBaked(tier),
     setCompressionTier: (tier) => oceanSeq.setCompressionTier(tier),
     setWaveParams, setEnabled, update, sampleSurfaceCpu,
-    applyOriginShift(dx = 0, dy = 0, dz = 0) { clipmap.applyOriginShift(dx, dy, dz); oceanSeq.applyOriginShift(dx, dy, dz); },
+    sampleSurfaceHeightAndNormal: (x, z) => {
+      const base = sampleSurfaceCpu(x, z);
+      const rip = interactionPhysics.sampleRippleAt(x, z);
+      return { ...base, height: base.height + rip.height * 0.25, rippleHeight: rip.height, rippleFoam: rip.foamMask };
+    },
+    setInteractionEnabled: (flag) => interactionPhysics.setInteractionEnabled(isEnabled && flag),
+    isInteractionEnabled: () => interactionPhysics.isInteractionEnabled(),
+    setWaterPhysicsEnabled: (flag) => interactionPhysics.setWaterPhysicsEnabled(isEnabled && flag),
+    isWaterPhysicsEnabled: () => interactionPhysics.isWaterPhysicsEnabled(),
+    setWaterPhysicsParams: (p) => interactionPhysics.setWaterPhysicsParams(p),
+    setFlowPreset: (preset, opts = {}) => interactionPhysics.setFlowParams({ preset, ...opts }),
+    registerFloatingBody: (spec) => interactionPhysics.registerFloatingBody(spec),
+    unregisterFloatingBody: (id) => interactionPhysics.unregisterFloatingBody(id),
+    listFloatingBodies: () => interactionPhysics.listFloatingBodies(),
+    injectWaterImpulse: (x, z, strength, radius, opts) => interactionPhysics.injectWaterImpulse(x, z, strength, radius, opts),
+    updateWadingActor: (spec, dt) => interactionPhysics.updateWadingActor(spec, dt, sampleSurfaceCpu),
+    stepWaterPhysics: (dt = 1 / 60) => interactionPhysics.step(dt, sampleSurfaceCpu),
+    consumeSplashEvents: () => interactionPhysics.consumeSplashEvents(),
+    getActiveRippleRings: () => interactionPhysics.getActiveRippleRings(),
+    getWaterInteractionAndPhysicsStats: () => interactionPhysics.getStats(),
+    getWaterPhysicsStats: () => interactionPhysics.getStats(),
+    applyOriginShift(dx = 0, dy = 0, dz = 0) { clipmap.applyOriginShift(dx, dy, dz); oceanSeq.applyOriginShift(dx, dy, dz); interactionPhysics.applyOriginShift(dx, dy, dz); },
     getMemoryBytes: () => (!isEnabled ? 0 : oceanSeq.getMemoryBytes() + (webgpuFft ? webgpuFft.getDiagnostics().vramBytes : 0)),
     getDiagnostics: () => ({
       enabled: isEnabled, activeTrack: isEnabled ? activeTrack : 'disabled', activeBakedTier, noCommercial: commercialDisabled,
       bakedServerAvailable, trackSwitchCount, windSpeed: curWindSpeed, waveAmplitude: curWaveAmp, choppiness: curChoppiness,
       waterDepthMeters: curWaterDepth, liveFftBridgeResolution: bridgeN, persistentFoamEnabled: true,
+      interactionEnabled: interactionPhysics.isInteractionEnabled(), waterPhysicsEnabled: interactionPhysics.isWaterPhysicsEnabled(),
+      interactionAndPhysics: interactionPhysics.getStats(),
       lastComputeMs: Number(lastGpuDispatchMs.toFixed(3)), clipmap: clipmap.getDiagnostics(), oceanSeq: oceanSeq.getDiagnostics(),
       webgpuFft: webgpuFft ? webgpuFft.getDiagnostics() : null,
       memoryBytes: !isEnabled ? 0 : oceanSeq.getMemoryBytes() + (webgpuFft ? webgpuFft.getDiagnostics().vramBytes : 0), disposed,
     }),
-    dispose() { if (!disposed) { disposed = true; setEnabled(false); clipmap.dispose(); oceanSeq.dispose(); webgpuFft?.dispose(); webgpuFft = null; } },
+    dispose() { if (!disposed) { disposed = true; setEnabled(false); interactionPhysics.dispose(); clipmap.dispose(); oceanSeq.dispose(); webgpuFft?.dispose(); webgpuFft = null; } },
   };
 }

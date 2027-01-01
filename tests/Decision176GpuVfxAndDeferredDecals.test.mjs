@@ -1,4 +1,4 @@
-// Decision176GpuVfxAndDeferredDecals.test.mjs — 决策 #176 Wave 1A Niagara 16K GPU 粒子 + 256 OBB 延迟贴花单测（<=240L）。
+// Decision176GpuVfxAndDeferredDecals.test.mjs — 决策 #176 Wave 1A FT-GPU-Particle 16K GPU 粒子 + 256 OBB 延迟贴花单测（<=240L）。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -49,13 +49,13 @@ function createMockGpuDeviceTracker() {
   };
 }
 
-test('D176-01: 16K Niagara 粒子 60 帧步进 0 NaN、发射消亡回收、稳态 0-BindGroup 与 4 轮 +0/+0', () => {
+test('D176-01: 16K FT-GPU-Particle 粒子 60 帧步进 0 NaN、发射消亡回收、稳态 0-BindGroup 与 4 轮 +0/+0', () => {
   assert.equal(FT_VFX_DEFAULT_CAPACITY, 16384);
   assert.ok(FT_VFX_STORAGE_BUFFER_COUNT <= 8, 'VFX StorageBuffer 必须 <= 8');
 
   const tracker = createMockGpuDeviceTracker();
   const customSpec = {
-    name: 'Test_16K_Niagara',
+    name: 'Test_16K_FtGpuParticle',
     lifetimeMin: 0.25, lifetimeMax: 0.65, baseSizeMin: 0.2, baseSizeMax: 0.5,
     floorEnabled: true, floorY: 0, bounceRestitution: 0.4,
     modules: [

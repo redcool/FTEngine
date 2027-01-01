@@ -1,4 +1,4 @@
-// FtGpuVfxGraph.js — L0 Niagara 风格模块化 GPU 粒子内核（16K 并发 SoA 环形池 + CPU/WGSL 1:1 同源步进 · 零 DOM/Three · <=300L）。
+// FtGpuVfxGraph.js — L0 FT-GPU-Particle (ft-gpu-particle) 模块化 GPU 粒子内核（16K 并发 SoA 环形池 + CPU/WGSL 1:1 同源步进 · 零 DOM/Three · <=300L）。
 
 import {
   FT_VFX_STORAGE_BUFFER_COUNT,
@@ -15,6 +15,7 @@ import {
 } from './FtVfxGraphSchema.js';
 
 export { FT_VFX_MODULE_TYPES, FT_VFX_PRESET_GRAPHS, compileVfxGraphSpec, resampleScalarCurve8, resampleColorCurve8 };
+export const FT_GPU_PARTICLE_ENGINE_NAME = 'ft-gpu-particle';
 export const FT_VFX_DEFAULT_CAPACITY = 16384;
 
 function finite(value, fallback = 0) { const n = Number(value); return Number.isFinite(n) ? n : fallback; }
@@ -31,7 +32,7 @@ export function sampleCurlNoise3DCpu(x, y, z, frequency, time, outVec3) {
   return outVec3;
 }
 
-/** 创建 16K 并发 SoA 零 GC Niagara 粒子图实例（原生 WebGPU Compute + 1:1 CPU 确定性回退）。 */
+/** 创建 16K 并发 SoA 零 GC FT-GPU-Particle 粒子图实例（原生 WebGPU Compute + 1:1 CPU 确定性回退）。 */
 export function createFtGpuVfxGraph({
   capacity = FT_VFX_DEFAULT_CAPACITY,
   graphSpec = FT_VFX_PRESET_GRAPHS.fire,
@@ -188,6 +189,7 @@ export function createFtGpuVfxGraph({
     getCompiledSpec: () => compiled,
     getSoaBuffers: () => ({ posSize, velScale, lifeState, colorRgba, uniformFloat32, capacity: particleCapacity }),
     getStats: () => ({
+      engineName: FT_GPU_PARTICLE_ENGINE_NAME,
       capacity: particleCapacity, aliveCount, totalSpawned, totalExpired,
       elapsedTime: Number(elapsedTime.toFixed(4)),
       storageBufferCount: FT_VFX_STORAGE_BUFFER_COUNT,
@@ -197,3 +199,6 @@ export function createFtGpuVfxGraph({
     }),
   });
 }
+
+/** 商标合规正名语义别名（与 createFtGpuVfxGraph 100% 同一函数引用，保持向后兼容）。 */
+export const createFtGpuParticleGraph = createFtGpuVfxGraph;

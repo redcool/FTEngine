@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
   <link rel="icon" href="data:," />
-  <title>FTEngine v1.1.5 · FTWater 2.1 单Mesh密网格Cube + Crest FFT + FlowMap + KTX2压缩分级演示台</title>
+  <title>FTEngine v1.1.5 · FTWater 2.2 单Mesh Cube + Crest FFT + FlowMap + 水面交互与浮力物理演示台</title>
   <script type="importmap">
     { "imports": { "three": "../vendor/three/three.module.js", "@ft/common/": "/@ft-common/" } }
   </script>
@@ -38,57 +38,21 @@
   <canvas id="stage"></canvas>
   <div id="hud">
     <div class="hud-head" id="hud-toggle" title="点击折叠/展开控制面板">
-      <span class="hud-title">FTWater 2.1 · 单Mesh Cube / Crest FFT / FlowMap</span>
-      <span class="pill" id="pill-track">v2.1 · FFT</span>
+      <span class="hud-title">FTWater 2.2 · 单Mesh Cube / FlowMap / 交互与物理</span>
+      <span class="pill" id="pill-track">v2.2 · FFT</span>
     </div>
     <div class="hud-body">
       <div class="sec-lbl"><span>机位视角与水体几何模式</span><span id="st-tex-src">探测贴图…</span></div>
-      <div class="btns" id="grp-bench-cam">
-        <button type="button" data-cam="sky1_clouds" class="alt">1. Sky1 云幕</button>
-        <button type="button" data-cam="powerwater_top" class="active">2. 顶视碎波孔雀青</button>
-        <button type="button" data-cam="powerwater_side" class="alt">3. 侧面水体断面</button>
-      </div>
-      <div class="btns" id="grp-extra-cam">
-        <button type="button" data-cam="vista" class="alt">无限海全景</button>
-        <button type="button" data-cam="baked_cove" class="alt">烘焙海湾</button>
-        <button type="button" data-cam="shoreline_closeup" class="alt">近岸防穿帮</button>
-        <button type="button" id="btn-cutaway" class="active">切块模式：单Mesh Cube (1 DC)</button>
-        <button type="button" id="btn-wire" class="alt">线框</button>
-      </div>
+      <div class="btns" id="grp-bench-cam"><button type="button" data-cam="sky1_clouds" class="alt">1. Sky1 云幕</button><button type="button" data-cam="powerwater_top" class="active">2. 顶视碎波孔雀青</button><button type="button" data-cam="powerwater_side" class="alt">3. 侧面水体断面</button></div>
+      <div class="btns" id="grp-extra-cam"><button type="button" data-cam="vista" class="alt">无限海全景</button><button type="button" data-cam="baked_cove" class="alt">烘焙海湾</button><button type="button" data-cam="shoreline_closeup" class="alt">近岸防穿帮</button><button type="button" id="btn-cutaway" class="active">切块模式：单Mesh Cube (1 DC)</button><button type="button" id="btn-wire" class="alt">线框</button></div>
+      <div class="sec-lbl"><span>FTWater 2.2 水面交互与浮力物理（双开关可控）</span></div>
+      <div class="btns" id="grp-water22"><button type="button" id="btn-water-interaction" class="active">水面交互：开</button><button type="button" id="btn-water-physics" class="active">水面物理：开</button><button type="button" id="btn-water-drop">抛物落水</button></div>
 
       <div class="sec-lbl"><span>波浪计算轨 / FlowMap 水流 / KTX2 压缩分级</span></div>
-      <div class="row wide">
-        <label for="sel-track">计算轨道</label>
-        <select id="sel-track">
-          <option value="fft_webgpu">高配轨 · Crest 3级联 FFT (128² + 持久白沫)</option>
-          <option value="blender_baked">零发热烘焙 · 64帧顶点+法线 (.ftwater.bin / KTX2)</option>
-          <option value="gerstner_fallback">纯解析保底 · 6波 Gerstner (0-404)</option>
-        </select>
-      </div>
-      <div class="row wide">
-        <label for="sel-tier">烘焙海况档</label>
-        <select id="sel-tier">
-          <option value="calm_coastal">Calm Coastal (128²×64 · 移动优先)</option>
-          <option value="open_ocean">Open Ocean (256²×64 · 深海重浪)</option>
-        </select>
-      </div>
-      <div class="row wide">
-        <label for="sel-flow">FlowMap 水流</label>
-        <select id="sel-flow">
-          <option value="still_ocean">静海微流 (still_ocean)</option>
-          <option value="river_current">峡谷奔流绕石 (river_current)</option>
-          <option value="whirlpool_eddy">漩涡回流 (whirlpool_eddy)</option>
-        </select>
-      </div>
-      <div class="row wide">
-        <label for="sel-ktx2">KTX2 压缩档</label>
-        <select id="sel-ktx2">
-          <option value="auto">自动硬件探测 (Auto BC7/BC5/ASTC)</option>
-          <option value="desktop_bc7_bc5">桌面压缩 (BC7位移 + BC5法线 · -75%)</option>
-          <option value="mobile_astc_6x6">移动压缩 (ASTC 6×6 · -88%)</option>
-          <option value="uncompressed_rgba8">未压缩对照 (RGBA8 · 基准100%)</option>
-        </select>
-      </div>
+      <div class="row wide"><label for="sel-track">计算轨道</label><select id="sel-track"><option value="fft_webgpu">高配轨 · Crest 3级联 FFT (128² + 持久白沫)</option><option value="blender_baked">零发热烘焙 · 64帧顶点+法线 (.ftwater.bin / KTX2)</option><option value="gerstner_fallback">纯解析保底 · 6波 Gerstner (0-404)</option></select></div>
+      <div class="row wide"><label for="sel-tier">烘焙海况档</label><select id="sel-tier"><option value="calm_coastal">Calm Coastal (128²×64 · 移动优先)</option><option value="open_ocean">Open Ocean (256²×64 · 深海重浪)</option></select></div>
+      <div class="row wide"><label for="sel-flow">FlowMap 水流</label><select id="sel-flow"><option value="still_ocean">静海微流 (still_ocean)</option><option value="river_current">峡谷奔流绕石 (river_current)</option><option value="whirlpool_eddy">漩涡回流 (whirlpool_eddy)</option></select></div>
+      <div class="row wide"><label for="sel-ktx2">KTX2 压缩档</label><select id="sel-ktx2"><option value="auto">自动硬件探测 (Auto BC7/BC5/ASTC)</option><option value="desktop_bc7_bc5">桌面压缩 (BC7位移 + BC5法线 · -75%)</option><option value="mobile_astc_6x6">移动压缩 (ASTC 6×6 · -88%)</option><option value="uncompressed_rgba8">未压缩对照 (RGBA8 · 基准100%)</option></select></div>
       <div class="badge-ktx" id="st-ktx2">KTX2 显存对比加载中...</div>
 
       <div class="sec-lbl"><span>FTWater 2.1 光学 / 流场 / 密铺实时参数</span></div>
@@ -115,6 +79,7 @@
     } from '../rendering/water/index.js';
     import { createFtShowcaseHost, FT_LOOP_MODES } from './common/FtShowcaseHost.js';
     import { BENCHMARK_CUTAWAY_BOX, WATER2_CAMERA_PRESETS, buildWater2BenchmarkEnvironment } from './water2-benchmark/Water2BenchmarkScene.js';
+    import { createWater2FloatingBodiesDemo } from './water2-benchmark/Water2FloatingBodiesDemo.js';
 
     const bootT0 = performance.now();
     window.__ftManagesOwnUncappedLoop = true;
@@ -174,6 +139,7 @@
       },
     });
     const waterCtrl = waterMounter.controller;
+    const floatingDemo = createWater2FloatingBodiesDemo(THREE, scene, waterCtrl);
 
     let activeCameraPreset = urlParams.get('cam') || 'powerwater_top';
     let cutawayEnabled = true, liveFps = 60, manualPaused = false, wireOn = false;
@@ -233,11 +199,17 @@
       const tag = lastKtx2Runtime.loaded ? `实载${lastKtx2Runtime.dispFormat}` : (forceNoCommercial ? '0-404降级' : '就绪');
       stKtx2.textContent = `KTX2[${tag}] ${c.width}²×${c.layerCount}: RGBA8 ${c.rgba8Mb}MB | BC7+BC5 ${c.desktopBc7Bc5Mb}MB(-${c.desktopSavingPercent}%) | ASTC6x6 ${c.mobileAstc6x6Mb}MB(-${c.mobileSavingPercent}%)`;
     }
+    function syncWater22Btns() {
+      const iOn = waterCtrl.isInteractionEnabled(), pOn = waterCtrl.isWaterPhysicsEnabled();
+      const bI = document.getElementById('btn-water-interaction'), bP = document.getElementById('btn-water-physics');
+      bI.className = iOn ? 'active' : 'alt'; bI.textContent = iOn ? '水面交互：开' : '水面交互：关';
+      bP.className = pOn ? 'active' : 'alt'; bP.textContent = pOn ? '水面物理：开' : '水面物理：关';
+    }
     function syncBadge() {
       const trk = waterCtrl.activeTrack;
-      pillTrack.textContent = `v2.1 · ${trk === 'fft_webgpu' ? 'Crest-FFT' : trk === 'blender_baked' ? `Baked·${waterCtrl.activeBakedTier === 'open_ocean' ? '256²' : '128²'}` : 'Gerstner'}`;
+      pillTrack.textContent = `v2.2 · ${trk === 'fft_webgpu' ? 'Crest-FFT' : trk === 'blender_baked' ? `Baked·${waterCtrl.activeBakedTier === 'open_ocean' ? '256²' : '128²'}` : 'Gerstner'}`;
       selTrack.value = trk; selTier.value = waterCtrl.activeBakedTier; selFlow.value = waterMounter.getDiagnostics().flowPreset;
-      syncKtx2Badge();
+      syncKtx2Badge(); syncWater22Btns();
     }
     syncBadge();
 
@@ -304,6 +276,9 @@
       if (waterMounter.sideMaterial) waterMounter.sideMaterial.wireframe = wireOn;
       e.currentTarget.className = wireOn ? 'active' : 'alt';
     });
+    document.getElementById('btn-water-interaction').addEventListener('click', () => { waterCtrl.setInteractionEnabled(!waterCtrl.isInteractionEnabled()); syncWater22Btns(); updateStatusHud(); });
+    document.getElementById('btn-water-physics').addEventListener('click', () => { waterCtrl.setWaterPhysicsEnabled(!waterCtrl.isWaterPhysicsEnabled()); syncWater22Btns(); updateStatusHud(); });
+    document.getElementById('btn-water-drop').addEventListener('click', () => { floatingDemo.dropTestObject(); updateStatusHud(); });
 
     function bindSlider(id, valId, suffix, onVal) {
       const el = document.getElementById(id), vEl = document.getElementById(valId);
@@ -323,6 +298,7 @@
       sky1Dome.update(dt, camera.position);
       const gpuEnc = webgpuDevice && waterCtrl.activeTrack === FT_WATER2_TRACKS.FFT_WEBGPU ? webgpuDevice.createCommandEncoder() : null;
       waterMounter.update(dt, camera, gpuEnc);
+      floatingDemo.update(dt);
       if (gpuEnc) webgpuDevice.queue.submit([gpuEnc.finish()]);
       waterMounter.renderWithRefraction(renderer, scene, camera);
     }
@@ -333,7 +309,7 @@
       const d = waterMounter.getDiagnostics(), cd = d.controller;
       const mb = (cd.memoryBytes / (1024 * 1024)).toFixed(2);
       const geoTag = d.unifiedCubeActive ? `单Cube(${d.totalWaterDrawCalls}-DC)` : 'Clipmap(1-DC)';
-      stWater.textContent = `轨:${cd.activeTrack} | ${geoTag} | 流:${d.flowPreset} | 密铺:${d.waveTilingOffset[0].toFixed(1)}× | 首帧:${firstFrameMs}ms | 显存:${mb}MB | ${liveFps} FPS`;
+      stWater.textContent = `轨:${cd.activeTrack} | ${geoTag} | 流:${d.flowPreset} | 交互:${cd.interactionEnabled ? '开' : '关'} 物理:${cd.waterPhysicsEnabled ? '开' : '关'} | 显存:${mb}MB | ${liveFps} FPS`;
     }
     updateStatusHud();
 
@@ -365,6 +341,13 @@
       },
       stepDeterministic: (dt = 1 / 30, steps = 1) => { manualPaused = true; for (let i = 0; i < Math.max(1, steps); i += 1) renderSingleStep(dt); updateStatusHud(); return window.__FT_WATER2_API__.getStats(); },
       resumeLive: () => { manualPaused = false; },
+      setInteractionEnabled: (flag) => { const r = waterCtrl.setInteractionEnabled(flag); syncWater22Btns(); updateStatusHud(); return r; },
+      isInteractionEnabled: () => waterCtrl.isInteractionEnabled(),
+      setWaterPhysicsEnabled: (flag) => { const r = waterCtrl.setWaterPhysicsEnabled(flag); syncWater22Btns(); updateStatusHud(); return r; },
+      isWaterPhysicsEnabled: () => waterCtrl.isWaterPhysicsEnabled(),
+      dropTestObject: () => { const r = floatingDemo.dropTestObject(); updateStatusHud(); return r; },
+      injectWaterImpulse: (x, z, str, rad, opts) => waterCtrl.injectWaterImpulse(x, z, str, rad, opts),
+      getWaterInteractionAndPhysicsStats: () => waterCtrl.getWaterInteractionAndPhysicsStats(),
       setThermalPacing: (m) => host.setThermalPacing(m), getThermalPacing: () => host.getThermalPacing(),
       getAsyncLoaderTelemetry: () => waterAsyncLoader.getTelemetry(),
       getStats: () => {
@@ -377,6 +360,8 @@
           sideVolumeEnabled: d.sideVolumeEnabled, sideVolumeDrawCalls: d.sideVolumeDrawCalls,
           unifiedCubeActive: d.unifiedCubeActive, totalWaterDrawCalls: d.totalWaterDrawCalls, drawCalls: d.drawCalls,
           flowPreset: d.flowPreset, flowStrength: d.flowStrength, waveTilingOffset: d.waveTilingOffset,
+          interactionEnabled: d.controller.interactionEnabled, waterPhysicsEnabled: d.controller.waterPhysicsEnabled,
+          waterInteractionPhysics: d.controller.interactionAndPhysics, dropCount: floatingDemo.getDropCount(),
           ktx2Comparison: d.controller.oceanSeq.ktx2Comparison, ktx2Runtime: { ...lastKtx2Runtime }, liveFftBridgeResolution: d.controller.liveFftBridgeResolution,
           hasWebGpuDevice: Boolean(webgpuDevice), webgpuFftDispatches: d.controller.webgpuFft ? d.controller.webgpuFft.dispatchCount : 0,
           clipmapRings: d.controller.clipmap.ringCount, clipmapMaxExtentMeters: d.controller.clipmap.maxExtentMeters,
@@ -410,7 +395,7 @@
         renderSingleStep(0.0); syncBadge(); updateStatusHud(); apiReady = true; loadingChannel.complete('就绪'); readyResolve?.(true);
       }).catch((err) => { console.warn('[FTWater2] async asset upgrade fallback:', err?.message || err); apiReady = true; loadingChannel.complete('程序化保底就绪'); readyResolve?.(true); });
     }
-    window.addEventListener('pagehide', () => { waterAsyncLoader.dispose(); loadingOverlay.dispose(); loadingChannel.dispose(); });
+    window.addEventListener('pagehide', () => { floatingDemo.dispose(); waterAsyncLoader.dispose(); loadingOverlay.dispose(); loadingChannel.dispose(); });
   </script>
 </body>
 </html>

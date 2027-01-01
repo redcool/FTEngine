@@ -105,7 +105,7 @@
 ### 模块 6：GPU 特效编辑器（`VFX` 配方堆栈 + 实时舞台）
 
 - **关键问题解答 5-Q1 — 特效以 GPU 粒子为主，编辑器怎么设计才简单有效？**
-  - **明确拒绝全自由连线节点图（Node Graph）**：UE Niagara Graph / Unity VFX Graph 虽然强大，但连线拓扑 JSON 极其冗长晦涩，Agent 极易连错类型或制造孤岛节点，维护成本极高，违背产品级 KISS。
+  - **明确拒绝全自由连线节点图（Node Graph）**：传统重型自由连线 VFX 节点图虽然强大，但连线拓扑 JSON 极其冗长晦涩，Agent 极易连错类型或制造孤岛节点，维护成本极高，违背产品级 KISS；`FT-GPU-Particle`（`ft-gpu-particle`）坚持 5 段固定模块化配方堆栈。
   - **推荐最优解：「5 段固定模块化配方堆栈（Modular Stack JSON）+ 独立实时预览舞台」**：
     - **双轨运行期内核**：WebGPU 环境下走 **Compute Shader 纯 GPU 粒子**（万级粒子 0 CPU 回写）；WebGL2 环境下走 **GPU 顶点运动积分 + 复用既有的 `SharedVfxPool` 固定实例化池（显存 `+0/+0`）**，保证 SteamDeck 与 WebGL2 基线无缝一致。
     - **5 段清晰声明式 JSON 配方**（人类像调表单一样直观，Agent 读写 100% 确定无语法雷区）：

@@ -1,18 +1,23 @@
 # `FTEngine` 引擎计划中枢（`docs/plan/`）
 
 > **定位**：人机共享的 `FTEngine` 引擎规划、细节排期与已完成里程碑单一真源（Single Source of Truth）。  
-> **当前基线版本**：`FTEngine v0.29.0.0`（`bfd420f`，向 **2027 元旦里程碑 `v0.30.0.0` 全域大收敛** 演进 · 13+1 纯净 Domain + L1 跨 Web 3D 框架抽象层 + L3 `gameplay/` 玩法域，WebGPU 增强 + WebGL2 保底双轨，编辑态与文档发布包 `0 B` 物理剥离）。  
+> **当前基线版本**：`FTEngine v0.30.0.0`（`8a41e04`，2027 元旦大收敛已封版；今日推进 **决策 #182~#184 `v0.31 → v0.33.0.0`** · `FT-GPU-Particle` 商标合规 + `FTWater 2.2` 交互与物理开关 + 统一粒子物理双端步进器 + AI Agent 试玩输入 + UE 风格房间服状态同步）。  
 > **返回总入口**：[FTEngine 文档总目录](../README.md) ｜ [帮助文档清单 (`docs-manifest.json`)](../docs-manifest.json)
 
 ---
 
-## 一、计划中枢 4 大核心文档
+## 一、计划中枢核心文档
 
 | 文档 | 核心职责 | 读者与典型用途 |
 | :--- | :--- | :--- |
-| **[ROADMAP.md](./ROADMAP.md)** | **14 大引擎域成熟度全景表 & 中长期演进总纲** | 快速核查任意模块（渲染/阴影/GI/水体/异步流式/物理/动画/AI/联机/UI/编辑器）的真实落地状态、代码入口、现役文档与下一阶段目标 |
-| **[NEXT_PLANS.md](./NEXT_PLANS.md)** | **在建与下一阶段细节计划（决策 #181 `v0.30.0.0` 2027 元旦大收敛在建 + 2027 商业化演进路线）** | 研发、TA、QA 与 AI Agent 查阅近期波次拆解、关键技术指标、验收门禁与并行域边界 |
-| **[COMPLETED_MILESTONES.md](./COMPLETED_MILESTONES.md)** | **已完成重大里程碑分类归档（`v0.1.0.0 → v0.29.0.0` + `v0.21~v0.30.0.0` 商业级能力全景矩阵）** | 按 6 大引擎能力支柱速查已封版能力、历史真机指标基线与对应现役专题手册 |
+| **[ROADMAP.md](./ROADMAP.md)** | **14 大引擎域成熟度全景表 & 中长期演进总纲** | 快速核查任意模块的真实落地状态、代码入口、现役文档与下一阶段目标 |
+| **[NEXT_PLANS.md](./NEXT_PLANS.md)** | **在建与下一阶段细节计划（决策 #182 ~ #184 `v0.31 → v0.33.0.0`）** | 研发、TA、QA 与 AI Agent 查阅近期三波并行拆解、关键指标与验收门禁 |
+| **[COMPLETED_MILESTONES.md](./COMPLETED_MILESTONES.md)** | **已完成重大里程碑分类归档（`v0.1.0.0 → v0.30.0.0`）** | 按 6 大引擎能力支柱速查已封版能力、历史真机指标基线与专题手册 |
+| **[TOMORROW_HUMAN_TEST_CHECKLIST.md](./TOMORROW_HUMAN_TEST_CHECKLIST.md)** | **人类主理人明日（2027-01-02）公司实机测试核对清单** | 明日到公司集中烤机与逐项体验核对表（入口、动作与预期表现一目了然） |
+| **[WATER_INTERACTION_AND_PHYSICS_PLAN.md](./WATER_INTERACTION_AND_PHYSICS_PLAN.md)** | **`FTWater 2.2` 水面交互与水体物理整合计划（#182 · `v0.31.0.0`）** | 涟漪/飞溅/湿润交互开关 + 浮力/阻力/水流推力物理开关与游戏友好 API |
+| **[PHYSICS_PARTICLE_ENGINE_PLAN.md](./PHYSICS_PARTICLE_ENGINE_PLAN.md)** | **统一粒子物理引擎与可插拔双端步进计划（#182~#184 · `v0.31→v0.33`）** | 独立步进器（WebGPU Compute 默认 ↔ CPU `WorkerJobSystem`）+ 粒子刚体/柔体/布料/水体耦合 |
+| **[INPUT_AND_AGENT_PLAYTEST_PLAN.md](./INPUT_AND_AGENT_PLAYTEST_PLAN.md)** | **跨端输入体系梳理与 AI Agent 试玩输入计划（#183 · `v0.32.0.0`）** | 键鼠/手柄/触屏体检补齐 + `FtAgentPlaytestInputProvider` 语义操控、录制回放与人类让权 |
+| **[NETWORK_UE_STATE_SYNC_PLAN.md](./NETWORK_UE_STATE_SYNC_PLAN.md)** | **UE 风格房间服务器与权威状态同步计划（#184 · `v0.33.0.0`）** | `NetRole` + 字段级脏位 Delta 复制图 + `Server/Client/Multicast RPC` + 独立房间服务器运行时 |
 | **[README.md](./README.md)**（本文） | **计划中枢导航与维护约定** | 约束版本更新、文档防漂移与帮助文档同步纪律 |
 
 ---
