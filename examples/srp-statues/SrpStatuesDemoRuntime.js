@@ -1,6 +1,10 @@
-// SrpStatuesDemoRuntime.js — FT-SRPBatcher 雕像逐物渲染演示台运行期控制器（三态提交对照 + Per-Material 持久化池 · <=310L）。
+// SrpStatuesDemoRuntime.js — FT-SRPBatcher 雕像逐物渲染演示台运行期控制器（backend-adapter · 三态提交对照 + Per-Material 持久化池 · <=310L）。
 // 绝不伪装成 Instancing 或 StaticBatch：全部 240/1,000/2,000 尊雕像均走 FtSrpSingleObjectBatcher 独立单物体 DrawCall。
 
+import {
+  makeBackendBoxGeometry, makeBackendDirectionalLight, makeBackendInstancedMesh, makeBackendObject3D,
+  makeBackendPbrMaterial, makeBackendPerspectiveCamera, makeBackendScene, resolveRenderingBackend,
+} from '../../backend-adapter/index.js';
 import { FT_LOOP_MODES, FT_THERMAL_PACING_MODES } from '../../foundation/render-pipeline/FtUncappedFrameLoop.js';
 import { createFtShowcaseHost as defaultCreateShowcaseHost } from '../common/FtShowcaseHost.js';
 import { createFtSrpSingleObjectBatcher, FT_SRP_PER_OBJECT_PAYLOAD_BYTES, FT_SRP_PER_OBJECT_PAYLOAD_FLOATS } from '../../rendering/pipeline/FtSrpSingleObjectBatcher.js';
@@ -15,24 +19,24 @@ const CAM_PRESETS = Object.freeze({
 });
 const formatBytes = (b) => (b <= 0 ? '0 B' : (b < 1024 ? `${b} B` : `${(b / 1024).toFixed(1)} KB`));
 
-export async function bootSrpStatuesDemo({ THREE, createFtShowcaseHost = defaultCreateShowcaseHost, win = window, doc = document }) {
+export async function bootSrpStatuesDemo({ THREE = null, backendAdapter = null, createFtShowcaseHost = defaultCreateShowcaseHost, win = window, doc = document }) {
   win.__ftManagesOwnUncappedLoop = true;
+  const ctx = resolveRenderingBackend(backendAdapter, THREE);
+  const driver = ctx.driver, rawNs = ctx.rawThree;
   const urlParams = new URLSearchParams(win.location.search);
   const forceNoCommercial = urlParams.get('mode') === 'no-commercial' || urlParams.get('noCommercial') === '1';
   const initialUncapped = urlParams.get('uncapped') === '1';
 
   const canvas = doc.getElementById('stage');
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(win.devicePixelRatio || 1, 1.5));
-  renderer.setSize(win.innerWidth, win.innerHeight);
-  const gl = renderer.getContext(), scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(52, win.innerWidth / Math.max(1, win.innerHeight), 0.25, 720);
+  const renderer = driver.createRenderer({ canvas, antialias: true, powerPreference: 'high-performance', pixelRatio: Math.min(win.devicePixelRatio || 1, 1.5), width: win.innerWidth, height: win.innerHeight });
+  const gl = renderer.getContext(), scene = makeBackendScene(ctx);
+  const camera = makeBackendPerspectiveCamera(ctx, { fov: 52, aspect: win.innerWidth / Math.max(1, win.innerHeight), near: 0.25, far: 720 });
   let host = null, camBinder = null;
 
-  const env = createSrpPlazaEnvironment(THREE, scene), variantMaterials = createSrpStatueVariantMaterials(THREE);
+  const env = createSrpPlazaEnvironment(driver, scene), variantMaterials = createSrpStatueVariantMaterials(driver);
   const boundPrograms = new Set(), webGpuProbe = createWebGpuSubmitProbe();
   const uboAlign = Math.max(256, Number(gl.getParameter(gl.UNIFORM_BUFFER_OFFSET_ALIGNMENT)) || 256);
-  const batcher = createFtSrpSingleObjectBatcher({ THREE, scene, gl, slotAlignmentBytes: uboAlign, initialCapacity: 2048, cullDistance: 520, baseRenderOrder: 10 });
+  const batcher = createFtSrpSingleObjectBatcher({ THREE: rawNs, backendAdapter: driver, scene, gl, slotAlignmentBytes: uboAlign, initialCapacity: 2048, cullDistance: 520, baseRenderOrder: 10 });
   registerStatuePerMaterials(batcher, SRP_VARIANT_BUCKET_META);
   const slotStrideBytes = batcher.slotStrideBytes, slotStrideFloats = slotStrideBytes >>> 2;
 
@@ -40,10 +44,12 @@ export async function bootSrpStatuesDemo({ THREE, createFtShowcaseHost = default
   gl.bindBuffer(gl.UNIFORM_BUFFER, naiveScratchUbo);
   gl.bufferData(gl.UNIFORM_BUFFER, slotStrideBytes, gl.DYNAMIC_DRAW);
 
-  const plinthGeo = new THREE.CylinderGeometry(1.42, 1.58, 1.0, 16, 1); plinthGeo.translate(0, 0.5, 0);
-  const plinthMat = new THREE.MeshLambertMaterial({ color: 0x3b4454 });
-  const dirLight = new THREE.DirectionalLight(0xfff1d6, 2.1); dirLight.position.set(28, 42, 24);
-  scene.add(dirLight, new THREE.HemisphereLight(0x8bb6f2, 0x2c2520, 0.85));
+  const plinthGeo = typeof rawNs?.CylinderGeometry === 'function' ? new rawNs.CylinderGeometry(1.42, 1.58, 1.0, 16, 1) : makeBackendBoxGeometry(ctx, 2.8, 1.0, 2.8);
+  plinthGeo.translate?.(0, 0.5, 0);
+  const plinthMat = typeof rawNs?.MeshLambertMaterial === 'function' ? new rawNs.MeshLambertMaterial({ color: 0x3b4454 }) : makeBackendPbrMaterial(ctx, { color: 0x3b4454, roughness: 0.85 });
+  const dirLight = makeBackendDirectionalLight(ctx, 0xfff1d6, 2.1); dirLight.position.set(28, 42, 24);
+  const hemiLight = typeof rawNs?.HemisphereLight === 'function' ? new rawNs.HemisphereLight(0x8bb6f2, 0x2c2520, 0.85) : driver.createGroup('HemiLight');
+  scene.add(dirLight, hemiLight);
 
   const legendEl = doc.getElementById('bucket-legend');
   const legendCountSpans = SRP_VARIANT_BUCKET_META.map((b) => {
@@ -61,7 +67,7 @@ export async function bootSrpStatuesDemo({ THREE, createFtShowcaseHost = default
   let measuredPipeSwitches = 0, measuredUploadBytes = 0, measuredUploadRanges = 0, measuredMatUploadBytes = 0, naiveVisibleSwitches = 0;
   let probeStats = { setPipelineCalls: 0, bucketBindGroup0Calls: 0, perObjectBindGroupCalls: 0, drawCalls: 0, firstInstanceActive: false };
   let latestLoopStats = { fps: 60, frameMs: 16.67 };
-  const visibleScratch = new Uint8Array(4096), dummyObj = new THREE.Object3D();
+  const visibleScratch = new Uint8Array(4096), dummyObj = makeBackendObject3D(ctx);
 
   function applyDrawOrderMode() {
     const grp = batcher.group; if (!grp) return;
@@ -75,7 +81,7 @@ export async function bootSrpStatuesDemo({ THREE, createFtShowcaseHost = default
     statueCount = Math.max(1, Math.min(4096, Math.trunc(nextCount) || 1000));
     descriptors = buildSrpStatuePlazaDescriptors(statueCount, { pedestalTopY: 0.48 }); dynamicIndices = [];
     if (plinthInstancedMesh) { scene.remove(plinthInstancedMesh); plinthInstancedMesh.dispose(); }
-    plinthInstancedMesh = new THREE.InstancedMesh(plinthGeo, plinthMat, statueCount); plinthInstancedMesh.renderOrder = 2;
+    plinthInstancedMesh = makeBackendInstancedMesh(ctx, plinthGeo, plinthMat, statueCount); plinthInstancedMesh.renderOrder = 2;
 
     const specs = new Array(statueCount);
     for (let i = 0; i < statueCount; i += 1) {
@@ -178,7 +184,7 @@ export async function bootSrpStatuesDemo({ THREE, createFtShowcaseHost = default
 
   const syncBtn = (id, attr, val) => { const el = doc.getElementById(id); if (el) for (const b of el.querySelectorAll('button')) b.classList.toggle('active', b.getAttribute(attr) === String(val)); };
   host = createFtShowcaseHost({
-    THREE, renderer, scene, camera, windowObj: win, docObj: doc, loopMode: FT_LOOP_MODES.CHANNEL_UNCAPPED,
+    THREE: rawNs, renderer, scene, camera, windowObj: win, docObj: doc, loopMode: FT_LOOP_MODES.CHANNEL_UNCAPPED,
     thermalPacing: initialUncapped ? FT_THERMAL_PACING_MODES.UNCAPPED : FT_THERMAL_PACING_MODES.VSYNC_60, maxDpr: 1.5, autoStart: false,
     cameraOptions: { eye: CAM_PRESETS.plaza_overview.eye, target: CAM_PRESETS.plaza_overview.target, moveSpeed: 28, maxSpeed: 320 },
     ignorePredicate: () => true, pickProvider: pickStatueByRay,
@@ -189,9 +195,11 @@ export async function bootSrpStatuesDemo({ THREE, createFtShowcaseHost = default
 
   archetypeLoadResult = await loadSrpStatueArchetypeMeshes({ noCommercial: forceNoCommercial, targetMaxTris: 6500 });
   statueGeometries = archetypeLoadResult.archetypes.map((m) => {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(m.positions, 3)); g.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3));
-    g.setAttribute('uv', new THREE.BufferAttribute(m.uvs, 2)); g.setIndex(new THREE.BufferAttribute(m.indices, 1)); g.computeBoundingSphere(); return g;
+    const g = driver.createBufferGeometry({
+      attributes: { position: { array: m.positions, itemSize: 3 }, normal: { array: m.normals, itemSize: 3 }, uv: { array: m.uvs, itemSize: 2 } },
+      index: m.indices,
+    });
+    g.computeBoundingSphere?.(); return g;
   });
   doc.getElementById('top-asset-pill').textContent = archetypeLoadResult.source === 'ftvm_real_scans'
     ? `真源已就绪：${SRP_STATUE_ARCHETYPES.map((a) => a.shortLabel).join(' / ')}` : '无商业资产降级：5 类程序化精雕雕像 (0 404)';

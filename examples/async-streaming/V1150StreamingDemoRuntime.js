@@ -1,5 +1,11 @@
-// V1150StreamingDemoRuntime.js — v1150 异步流式加载多策略可视化压测台 3D 场景与调度核心（<=340L · 0 innerHTML · 0 空 catch · 0 盘符）。
-import * as THREE from 'three';
+// V1150StreamingDemoRuntime.js — v1150 异步流式加载多策略可视化压测台 3D 场景与调度核心（backend-adapter · <=340L · 0 innerHTML · 0 空 catch · 0 盘符）。
+import * as threeModule from '../../vendor/three/three.module.js';
+import {
+  FT_MATERIAL_SIDES, FT_TONE_MAPPINGS,
+  makeBackendBoxGeometry, makeBackendBufferGeometry, makeBackendDirectionalLight, makeBackendGroup,
+  makeBackendMesh, makeBackendPbrMaterial, makeBackendPerspectiveCamera, makeBackendPlaneGeometry,
+  makeBackendScene, makeBackendSphereGeometry, makeBackendVec3, resolveRenderingBackend,
+} from '../../backend-adapter/index.js';
 import {
   createFtAsyncAssetLoader, FT_ASYNC_PRIORITIES, FT_ASYNC_STRATEGY_IDS, createDefaultCameraStreamingStrategies,
 } from '../../async-loader/index.js';
@@ -15,6 +21,8 @@ export const V1150_STATE_COLORS = Object.freeze({
 
 const GRID_N = 8, CELL_STEP = 18, CHUNK_BYTES = 64 * 1024;
 const FULL_CACHE_BYTES = 5.4 * 1024 * 1024, EVICT_CACHE_BYTES = 1.8 * 1024 * 1024;
+const clampVal = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const makeOpt = (ctx, name, args, fallbackFn) => (typeof ctx.rawThree?.[name] === 'function' ? new ctx.rawThree[name](...args) : fallbackFn());
 
 function buildSyntheticFtvmBlobUrl(index, triCount) {
   const buf = new ArrayBuffer(CHUNK_BYTES);
@@ -27,73 +35,66 @@ function buildSyntheticFtvmBlobUrl(index, triCount) {
 }
 
 function runCalibratedUploadWork(buf, targetMs) {
-  const t0 = performance.now();
-  const u8 = buf ? new Uint8Array(buf) : null;
+  const t0 = performance.now(), u8 = buf ? new Uint8Array(buf) : null;
   let cs = 0;
   if (u8) { for (let i = 0; i < u8.length; i += 64) cs = (cs + u8[i]) & 0xffff; }
   while (performance.now() - t0 < targetMs) cs = (cs * 33 + 17) & 0xffff;
   return cs;
 }
 
-export function createV1150StreamingDemoRuntime({ canvas, loadingChannel = null, noCommercialMode = false, onTelemetry = null } = {}) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setClearColor(0x111214, 1);
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+export function createV1150StreamingDemoRuntime({ canvas, backendAdapter = null, loadingChannel = null, noCommercialMode = false, onTelemetry = null } = {}) {
+  const ctx = resolveRenderingBackend(backendAdapter, threeModule);
+  const driver = ctx.driver, rawNs = ctx.rawThree;
+  const renderer = driver.createRenderer({ canvas, antialias: true, powerPreference: 'high-performance', toneMapping: FT_TONE_MAPPINGS.ACES_FILMIC, toneMappingExposure: 1.08 });
+  renderer.setClearColor?.(0x111214, 1);
 
-  const scene = new THREE.Scene();
-  scene.fog = new THREE.FogExp2(0x111214, 0.0046);
-  const camera = new THREE.PerspectiveCamera(54, 16 / 9, 0.4, 700);
+  const scene = makeBackendScene(ctx);
+  if (typeof rawNs?.FogExp2 === 'function') scene.fog = new rawNs.FogExp2(0x111214, 0.0046);
+  const camera = makeBackendPerspectiveCamera(ctx, { fov: 54, aspect: 16 / 9, near: 0.4, far: 700 });
   camera.position.set(0, 44, 86);
-  camera.lookAt(0, 3, -6);
+  camera.lookAt?.(0, 3, -6);
 
-  scene.add(new THREE.HemisphereLight(0xaec6d0, 0x26231e, 0.92));
-  const sun = new THREE.DirectionalLight(0xf3e7d3, 1.55); sun.position.set(55, 88, 42); scene.add(sun);
-  const rim = new THREE.DirectionalLight(0x5a8fa3, 0.65); rim.position.set(-60, 36, -55); scene.add(rim);
+  scene.add(makeOpt(ctx, 'HemisphereLight', [0xaec6d0, 0x26231e, 0.92], () => driver.createGroup('HemiLight')));
+  const sun = makeBackendDirectionalLight(ctx, 0xf3e7d3, 1.55); sun.position.set(55, 88, 42); scene.add(sun);
+  const rim = makeBackendDirectionalLight(ctx, 0x5a8fa3, 0.65); rim.position.set(-60, 36, -55); scene.add(rim);
 
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(340, 340),
-    new THREE.MeshStandardMaterial({ color: 0x15181c, roughness: 0.92, metalness: 0.06 }),
-  );
-  ground.rotation.x = -Math.PI / 2; ground.name = 'Streaming_Ground_Plane'; scene.add(ground);
-  const gridHelper = new THREE.GridHelper(168, 24, 0x3b4852, 0x23282e);
+  const ground = makeBackendMesh(ctx, makeBackendPlaneGeometry(ctx, 340, 340), makeBackendPbrMaterial(ctx, { color: 0x15181c, roughness: 0.92, metalness: 0.06 }), 'Streaming_Ground_Plane');
+  ground.rotation.x = -Math.PI / 2; scene.add(ground);
+  const gridHelper = makeOpt(ctx, 'GridHelper', [168, 24, 0x3b4852, 0x23282e], () => driver.createGroup('GridHelper'));
   gridHelper.position.y = 0.06; scene.add(gridHelper);
 
   // 相机周围加载圈 + 视锥前方加权扇区 + 1.5s 速度预测靶点
-  const guideGroup = new THREE.Group();
-  const proxRing = new THREE.Mesh(
-    new THREE.RingGeometry(25.5, 26.8, 64),
-    new THREE.MeshBasicMaterial({ color: 0x5a8fa3, side: THREE.DoubleSide, transparent: true, opacity: 0.72 }),
-  );
+  const guideGroup = makeBackendGroup(ctx);
+  const mkBasicMat = (opts) => (typeof rawNs?.MeshBasicMaterial === 'function'
+    ? new rawNs.MeshBasicMaterial({ ...opts, side: rawNs.DoubleSide ?? opts.side })
+    : makeBackendPbrMaterial(ctx, { ...opts, side: FT_MATERIAL_SIDES.DOUBLE }));
+  const proxRing = makeBackendMesh(ctx, makeOpt(ctx, 'RingGeometry', [25.5, 26.8, 64], () => makeBackendPlaneGeometry(ctx, 53, 53)), mkBasicMat({ color: 0x5a8fa3, transparent: true, opacity: 0.72 }));
   proxRing.rotation.x = -Math.PI / 2; proxRing.position.y = 0.28; guideGroup.add(proxRing);
 
-  const frustumShape = new THREE.Shape();
-  frustumShape.moveTo(0, 0);
-  for (let i = 0; i <= 18; i += 1) {
-    const a = -0.56 + (1.12 * i) / 18;
-    frustumShape.lineTo(Math.sin(a) * 66, -Math.cos(a) * 66);
+  let frustumGeo = makeBackendPlaneGeometry(ctx, 66, 66);
+  if (typeof rawNs?.Shape === 'function' && typeof rawNs?.ShapeGeometry === 'function') {
+    const frustumShape = new rawNs.Shape();
+    frustumShape.moveTo(0, 0);
+    for (let i = 0; i <= 18; i += 1) { const a = -0.56 + (1.12 * i) / 18; frustumShape.lineTo(Math.sin(a) * 66, -Math.cos(a) * 66); }
+    frustumShape.closePath();
+    frustumGeo = new rawNs.ShapeGeometry(frustumShape);
   }
-  frustumShape.closePath();
-  const frustumMesh = new THREE.Mesh(
-    new THREE.ShapeGeometry(frustumShape),
-    new THREE.MeshBasicMaterial({ color: 0x72a6b9, side: THREE.DoubleSide, transparent: true, opacity: 0.14, depthWrite: false }),
-  );
+  const frustumMesh = makeBackendMesh(ctx, frustumGeo, mkBasicMat({ color: 0x72a6b9, transparent: true, opacity: 0.14, depthWrite: false }));
   frustumMesh.rotation.x = -Math.PI / 2; frustumMesh.position.y = 0.22; guideGroup.add(frustumMesh);
 
-  const predMarker = new THREE.Mesh(
-    new THREE.OctahedronGeometry(2.1, 0),
-    new THREE.MeshStandardMaterial({ color: 0xc49b5c, emissive: 0xc49b5c, emissiveIntensity: 0.65, roughness: 0.35 }),
-  );
+  const predMarker = makeBackendMesh(ctx, makeOpt(ctx, 'OctahedronGeometry', [2.1, 0], () => makeBackendSphereGeometry(ctx, 2.1, 8, 6)), makeBackendPbrMaterial(ctx, { color: 0xc49b5c, emissive: 0xc49b5c, emissiveIntensity: 0.65, roughness: 0.35 }));
   predMarker.position.y = 4.2; guideGroup.add(predMarker);
-  const velLineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]);
-  const velLine = new THREE.Line(velLineGeo, new THREE.LineBasicMaterial({ color: 0xc49b5c, transparent: true, opacity: 0.85 }));
+  const velLineGeo = makeBackendBufferGeometry(ctx);
+  velLineGeo.setFromPoints?.([makeBackendVec3(ctx, 0, 0, 0), makeBackendVec3(ctx, 0, 0, -1)]);
+  const velLineMat = makeOpt(ctx, 'LineBasicMaterial', [{ color: 0xc49b5c, transparent: true, opacity: 0.85 }], () => makeBackendPbrMaterial(ctx, { color: 0xc49b5c }));
+  const velLine = makeOpt(ctx, 'Line', [velLineGeo, velLineMat], () => makeBackendMesh(ctx, velLineGeo, velLineMat));
   scene.add(guideGroup, velLine);
 
   // 构建 8×8 = 64 个空间 VM 簇区块
   const chunks = [], chunkMap = new Map(), pickTargets = [], blobUrls = [];
-  const plinthGeo = new THREE.BoxGeometry(14.4, 1.0, 14.4);
-  const spireGeo = new THREE.BoxGeometry(7.2, 1.0, 7.2);
-  const capGeo = new THREE.OctahedronGeometry(2.4, 0);
+  const plinthGeo = makeBackendBoxGeometry(ctx, 14.4, 1.0, 14.4);
+  const spireGeo = makeBackendBoxGeometry(ctx, 7.2, 1.0, 7.2);
+  const capGeo = makeOpt(ctx, 'OctahedronGeometry', [2.4, 0], () => makeBackendSphereGeometry(ctx, 2.4, 8, 6));
 
   for (let r = 0; r < GRID_N; r += 1) {
     for (let c = 0; c < GRID_N; c += 1) {
@@ -104,20 +105,18 @@ export function createV1150StreamingDemoRuntime({ canvas, loadingChannel = null,
       const url = buildSyntheticFtvmBlobUrl(idx, triCount);
       blobUrls.push(url);
 
-      const mat = new THREE.MeshStandardMaterial({ color: V1150_STATE_COLORS.unloaded, roughness: 0.68, metalness: 0.16 });
-      const plinth = new THREE.Mesh(plinthGeo, mat);
-      plinth.position.set(x, 0.5, z); plinth.name = `VM_Chunk_R${r}C${c}`;
-      plinth.userData = { ftChunkId: id, gridRow: r, gridCol: c, triCount };
+      const mat = makeBackendPbrMaterial(ctx, { color: V1150_STATE_COLORS.unloaded, roughness: 0.68, metalness: 0.16 });
+      const plinth = makeBackendMesh(ctx, plinthGeo, mat, `VM_Chunk_R${r}C${c}`);
+      plinth.position.set(x, 0.5, z); plinth.userData = { ftChunkId: id, gridRow: r, gridCol: c, triCount };
 
-      const spire = new THREE.Mesh(spireGeo, mat);
+      const spire = makeBackendMesh(ctx, spireGeo, mat, `VM_Tower_R${r}C${c}`);
       spire.position.set(x, 1.0 + targetH * 0.08, z); spire.scale.y = Math.max(0.16, targetH * 0.16);
-      spire.name = `VM_Tower_R${r}C${c}`; spire.userData = { ftChunkId: id };
+      spire.userData = { ftChunkId: id };
 
-      const cap = new THREE.Mesh(capGeo, new THREE.MeshStandardMaterial({ color: 0xc49b5c, roughness: 0.35, metalness: 0.5 }));
+      const cap = makeBackendMesh(ctx, capGeo, makeBackendPbrMaterial(ctx, { color: 0xc49b5c, roughness: 0.35, metalness: 0.5 }));
       cap.position.set(x, 1.5 + targetH * 0.16, z); cap.visible = false;
 
-      scene.add(plinth, spire, cap);
-      pickTargets.push(plinth, spire);
+      scene.add(plinth, spire, cap); pickTargets.push(plinth, spire);
       const chunk = {
         id, idx, row: r, col: c, url, triCount, center: [x, 2.0, z], radius: 10.5,
         targetH, curScale: 0.12, targetScale: 0.12, state: 'unloaded', lodLevel: (r + c) % 3,
@@ -130,25 +129,26 @@ export function createV1150StreamingDemoRuntime({ canvas, loadingChannel = null,
   let strategyMode = 'default', uploadBudgetMs = 1.5, maxFrameMs = 0, lastFrameMs = 0, lastUploadMs = 0;
   let readyOrderSeq = 0, disposed = false, flyDemoTimer = 0, flyDemoPhase = 0, frameCount = 0;
   let coldStartActive = false, coldStartBeginMs = 0, lastColdStartMs = 0;
-  const prevEye = new THREE.Vector3().copy(camera.position), tmpFwd = new THREE.Vector3(), curVel = [0, 0, 0];
+  const prevEye = makeBackendVec3(ctx, camera.position.x, camera.position.y, camera.position.z);
+  const tmpFwd = makeBackendVec3(ctx, 0, 0, -1), curVel = [0, 0, 0];
 
   function applyChunkState(chunk, nextState) {
     if (!chunk) return;
     chunk.state = nextState;
     const hex = V1150_STATE_COLORS[nextState] ?? V1150_STATE_COLORS.unloaded;
-    chunk.mat.color.setHex(hex);
+    chunk.mat.color?.setHex?.(hex);
     if (nextState === 'decoding' || nextState === 'uploading') {
-      chunk.mat.emissive.setHex(hex); chunk.mat.emissiveIntensity = nextState === 'decoding' ? 0.55 : 0.38;
+      chunk.mat.emissive?.setHex?.(hex); chunk.mat.emissiveIntensity = nextState === 'decoding' ? 0.55 : 0.38;
       chunk.targetScale = nextState === 'decoding' ? 0.42 : 0.68; chunk.cap.visible = false;
     } else if (nextState === 'ready') {
-      chunk.mat.emissive.setHex(0x213d48); chunk.mat.emissiveIntensity = 0.28;
+      chunk.mat.emissive?.setHex?.(0x213d48); chunk.mat.emissiveIntensity = 0.28;
       chunk.targetScale = 1.0; chunk.cap.visible = true;
       if (chunk.readyOrder < 0) chunk.readyOrder = ++readyOrderSeq;
     } else if (nextState === 'evicted') {
-      chunk.mat.emissive.setHex(0x3a1816); chunk.mat.emissiveIntensity = 0.24;
+      chunk.mat.emissive?.setHex?.(0x3a1816); chunk.mat.emissiveIntensity = 0.24;
       chunk.targetScale = 0.28; chunk.cap.visible = false;
     } else {
-      chunk.mat.emissive.setHex(0x000000); chunk.mat.emissiveIntensity = 0;
+      chunk.mat.emissive?.setHex?.(0x000000); chunk.mat.emissiveIntensity = 0;
       chunk.targetScale = nextState === 'queued' ? 0.2 : 0.12; chunk.cap.visible = false;
     }
   }
@@ -163,24 +163,22 @@ export function createV1150StreamingDemoRuntime({ canvas, loadingChannel = null,
   });
 
   function syncCameraToLoader(dtSec, overrideVel = null) {
-    camera.getWorldDirection(tmpFwd);
+    camera.getWorldDirection?.(tmpFwd);
     const invDt = dtSec > 1e-4 ? 1 / dtSec : 0;
     if (overrideVel) { curVel[0] = overrideVel[0]; curVel[1] = overrideVel[1]; curVel[2] = overrideVel[2]; }
     else { curVel[0] = (camera.position.x - prevEye.x) * invDt; curVel[1] = (camera.position.y - prevEye.y) * invDt; curVel[2] = (camera.position.z - prevEye.z) * invDt; }
-    prevEye.copy(camera.position);
+    prevEye.set(camera.position.x, camera.position.y, camera.position.z);
     const eye = [camera.position.x, camera.position.y, camera.position.z];
     const forward = [tmpFwd.x, tmpFwd.y, tmpFwd.z];
     loader.updateCameraState({ eye, forward, velocity: curVel, fovDeg: camera.fov });
 
-    const gx = THREE.MathUtils.clamp(eye[0] + forward[0] * 30, -68, 68);
-    const gz = THREE.MathUtils.clamp(eye[2] + forward[2] * 30, -68, 68);
+    const gx = clampVal(eye[0] + forward[0] * 30, -68, 68), gz = clampVal(eye[2] + forward[2] * 30, -68, 68);
     guideGroup.position.set(gx, 0, gz);
     frustumMesh.rotation.z = Math.atan2(forward[0], -forward[2]);
-    const px = THREE.MathUtils.clamp(gx + curVel[0] * 1.5, -72, 72);
-    const pz = THREE.MathUtils.clamp(gz + curVel[2] * 1.5, -72, 72);
+    const px = clampVal(gx + curVel[0] * 1.5, -72, 72), pz = clampVal(gz + curVel[2] * 1.5, -72, 72);
     predMarker.position.set(px - gx, 4.2, pz - gz);
-    const posAttr = velLineGeo.attributes.position;
-    posAttr.setXYZ(0, gx, 1.4, gz); posAttr.setXYZ(1, px, 4.2, pz); posAttr.needsUpdate = true;
+    const posAttr = velLineGeo.attributes?.position;
+    if (posAttr?.setXYZ) { posAttr.setXYZ(0, gx, 1.4, gz); posAttr.setXYZ(1, px, 4.2, pz); posAttr.needsUpdate = true; }
   }
 
   function enqueueAllChunks({ priority = FT_ASYNC_PRIORITIES.NORMAL, keepCache = false } = {}) {
@@ -226,11 +224,9 @@ export function createV1150StreamingDemoRuntime({ canvas, loadingChannel = null,
   function runFlyTurnDemo() {
     loader.cancel('v1150_fly_prefetch');
     if (strategyMode !== 'default') setStrategy('default');
-    loader.clearCache();
-    syncCameraToLoader(0.016, [0, 0, -28]);
+    loader.clearCache(); syncCameraToLoader(0.016, [0, 0, -28]);
     for (let i = 0; i < 24; i += 1) {
-      const ch = chunks[i];
-      applyChunkState(ch, 'unloaded');
+      const ch = chunks[i]; applyChunkState(ch, 'unloaded');
       loader.enqueue({
         id: ch.id, url: ch.url, cacheKey: `${ch.id}_fly_${Date.now()}`, decodeType: 'ftvm_cluster', bypassIndexedDb: true,
         priority: FT_ASYNC_PRIORITIES.PREFETCH, boundsCenter: ch.center, boundsRadius: ch.radius,
@@ -241,10 +237,7 @@ export function createV1150StreamingDemoRuntime({ canvas, loadingChannel = null,
     flyDemoPhase = 1; flyDemoTimer = 0.22;
   }
 
-  function triggerLruEvict() {
-    const evicted = loader.getCache().setMaxBytes(EVICT_CACHE_BYTES);
-    return evicted + loader.getCache().evictUntilWithinBudget(EVICT_CACHE_BYTES);
-  }
+  const triggerLruEvict = () => loader.getCache().setMaxBytes(EVICT_CACHE_BYTES) + loader.getCache().evictUntilWithinBudget(EVICT_CACHE_BYTES);
 
   function getStateCounts() {
     const counts = { unloaded: 0, queued: 0, decoding: 0, uploading: 0, ready: 0, evicted: 0, canceled: 0 };
@@ -304,32 +297,24 @@ export function createV1150StreamingDemoRuntime({ canvas, loadingChannel = null,
 
   function resize(width, height, dpr) {
     const w = Math.max(1, Math.floor(width)), h = Math.max(1, Math.floor(height));
-    renderer.setPixelRatio(Math.min(1.5, Math.max(1, dpr || 1)));
-    renderer.setSize(w, h, false);
-    camera.aspect = w / h; camera.updateProjectionMatrix();
+    renderer.setPixelRatio?.(Math.min(1.5, Math.max(1, dpr || 1)));
+    renderer.setSize?.(w, h, false);
+    camera.aspect = w / h; camera.updateProjectionMatrix?.();
   }
 
   function dispose() {
     if (disposed) return;
-    disposed = true;
-    loader.dispose();
+    disposed = true; loader.dispose();
     for (const u of blobUrls) URL.revokeObjectURL(u);
     blobUrls.length = 0;
-    for (let i = 0; i < chunks.length; i += 1) {
-      chunks[i].mat.dispose();
-      chunks[i].cap.material.dispose();
-    }
+    for (let i = 0; i < chunks.length; i += 1) { chunks[i].mat.dispose(); chunks[i].cap.material.dispose(); }
     const disposeMat = (m) => { if (Array.isArray(m)) m.forEach((x) => x?.dispose?.()); else m?.dispose?.(); };
-    for (const obj of [ground, gridHelper, proxRing, frustumMesh, predMarker, velLine]) {
-      obj.geometry?.dispose?.();
-      disposeMat(obj.material);
-    }
-    plinthGeo.dispose(); spireGeo.dispose(); capGeo.dispose();
-    renderer.dispose();
+    for (const obj of [ground, gridHelper, proxRing, frustumMesh, predMarker, velLine]) { obj.geometry?.dispose?.(); disposeMat(obj.material); }
+    plinthGeo.dispose?.(); spireGeo.dispose?.(); capGeo.dispose?.(); driver.disposeRenderer(renderer);
   }
 
   return {
-    renderer, scene, camera, pickTargets, chunks, loader,
+    backendAdapter: driver, renderer, scene, camera, pickTargets, chunks, loader,
     setStrategy, setUploadBudgetMs, resetAndReplay, runFlyTurnDemo, triggerLruEvict,
     simulateColdStartFromIdb, clearIndexedDbCache, setIndexedDbEnabled, getTelemetry, getStateCounts,
     getChunkReadyOrder: () => chunks.map((c) => ({ id: c.id, row: c.row, col: c.col, center: c.center, state: c.state, readyOrder: c.readyOrder })),

@@ -1,14 +1,15 @@
-// Water2BenchmarkScene.js — 决策 #140 PowerWater 顶/侧双面水体与 Sky1 云幕标杆对照试验场景构建器（<=260L）。
+// Water2BenchmarkScene.js — 决策 #140 PowerWater 顶/侧双面水体与 Sky1 云幕标杆对照试验场景构建器（backend-adapter · <=260L）。
 // 复刻标杆实图 2 & 3 的水下地形光学层次：左下陡峭海岸断崖 -> 左侧深海蓝宝石碎波海槽 -> 右中斜向浅海孔雀青透底岩脊 -> 右上深海回归 + 前断面水下透视灰岩脊。
 
+import {
+  FT_COLOR_SPACES, FT_TEXTURE_FILTERS, FT_TEXTURE_WRAPS,
+  attachBackendBufferAttribute, makeBackendBoxGeometry, makeBackendDataTexture, makeBackendDirectionalLight,
+  makeBackendGroup, makeBackendMesh, makeBackendPlaneGeometry, makeBackendSphereGeometry,
+  makeBackendTerrainSurfaceMaterial, resolveRenderingBackend,
+} from '../../backend-adapter/index.js';
+
 export const BENCHMARK_CUTAWAY_BOX = Object.freeze({
-  enabled: true,
-  minX: -24.5,
-  maxX: 56.0,
-  minZ: -68.6,
-  maxZ: 11.2,
-  bottomY: -6.6,
-  stepMeters: 0.35,
+  enabled: true, minX: -24.5, maxX: 56.0, minZ: -68.6, maxZ: 11.2, bottomY: -6.6, stepMeters: 0.35,
 });
 
 export const WATER2_CAMERA_PRESETS = Object.freeze({
@@ -44,8 +45,6 @@ function pNoise(u, v, freq, seed) {
 export function evalBenchmarkBathymetry(x, z) {
   const cliffDiag = -0.80 * x + 0.32 * z;
   const cliffRise = smoothstep(8.0, 14.2, cliffDiag) * 8.35;
-
-  // 右半宽幅浅海孔雀青礁滩：从中央向右平滑抬升至 -1.15m ~ -2.5m（严格低于泡沫阈值且绝不冒出干灰尖包），右上远端自然过渡回深海
   const frontDeepTrench = smoothstep(4.8, 9.6, z) * smoothstep(-4.8, 2.4, x);
   const diagCoord = x + z * 0.30;
   const reefShelf = smoothstep(-0.8, 7.5, diagCoord) * (1.0 - 0.58 * smoothstep(16.0, 32.0, diagCoord)) * (1.0 - frontDeepTrench);
@@ -58,7 +57,7 @@ export function evalBenchmarkBathymetry(x, z) {
 }
 
 /** 各向同性多频花岗岩细节贴图（高对比自然冷灰岩斑纹）。 */
-function buildIsotropicGraniteTexture(THREE, size = 256) {
+function buildIsotropicGraniteTexture(ctx, size = 256) {
   const data = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y += 1) {
     const v = y / size;
@@ -75,17 +74,17 @@ function buildIsotropicGraniteTexture(THREE, size = 256) {
       data[o + 3] = 255;
     }
   }
-  const tex = new THREE.DataTexture(data, size, size);
-  tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.generateMipmaps = true;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.needsUpdate = true;
-  return tex;
+  return makeBackendDataTexture(ctx, {
+    data, width: size, height: size,
+    wrapS: FT_TEXTURE_WRAPS.REPEAT, wrapT: FT_TEXTURE_WRAPS.REPEAT,
+    colorSpace: FT_COLOR_SPACES.SRGB, generateMipmaps: true,
+    minFilter: FT_TEXTURE_FILTERS.LINEAR_MIPMAP_LINEAR,
+  });
 }
 
 /** 注入世界坐标三平面无缝岩石纹理与断面盒外海床裁剪（彻底根除陡崖 UV 竖条纹与远景裸露海床边）。 */
 function attachWorldTriplanarRockShader(material, { scale = 0.26, clipUniform = null } = {}) {
+  if (!material) return material;
   material.onBeforeCompile = (shader) => {
     if (clipUniform) {
       shader.uniforms.uCutawayClipOn = clipUniform;
@@ -120,89 +119,100 @@ function attachWorldTriplanarRockShader(material, { scale = 0.26, clipUniform = 
   return material;
 }
 
-export function buildWater2BenchmarkEnvironment(THREE, scene, sunDir) {
-  const dirLight = new THREE.DirectionalLight(0xfff6ea, 2.75);
-  dirLight.position.set(sunDir[0] * 120, sunDir[1] * 120, sunDir[2] * 120);
-  const fillLight = new THREE.DirectionalLight(0xdbeafe, 1.12);
-  fillLight.position.set(-36, 48, 84);
-  const hemi = new THREE.HemisphereLight(0xa8cbf8, 0x6b7280, 1.10);
-  scene.add(dirLight, fillLight, hemi);
+function makeHemisphereLight(ctx, skyColor, groundColor, intensity) {
+  if (typeof ctx?.rawThree?.HemisphereLight === 'function') return new ctx.rawThree.HemisphereLight(skyColor, groundColor, intensity);
+  const g = makeBackendGroup(ctx, 'HemisphereLight');
+  if (g) { g.intensity = intensity; g.skyColor = skyColor; g.groundColor = groundColor; }
+  return g;
+}
 
-  const stoneTex = buildIsotropicGraniteTexture(THREE, 256);
+function makeIcosahedronGeometry(ctx, radius, detail) {
+  if (typeof ctx?.rawThree?.IcosahedronGeometry === 'function') return new ctx.rawThree.IcosahedronGeometry(radius, detail);
+  return makeBackendSphereGeometry(ctx, radius, 12, 8);
+}
+
+export function buildWater2BenchmarkEnvironment(backendOrThree, scene, sunDir) {
+  const ctx = resolveRenderingBackend(backendOrThree, backendOrThree);
+  const dirLight = makeBackendDirectionalLight(ctx, 0xfff6ea, 2.75);
+  dirLight.position.set(sunDir[0] * 120, sunDir[1] * 120, sunDir[2] * 120);
+  const fillLight = makeBackendDirectionalLight(ctx, 0xdbeafe, 1.12);
+  fillLight.position.set(-36, 48, 84);
+  const hemi = makeHemisphereLight(ctx, 0xa8cbf8, 0x6b7280, 1.10);
+  scene.add(dirLight); scene.add(fillLight); scene.add(hemi);
+
+  const stoneTex = buildIsotropicGraniteTexture(ctx, 256);
   const cutawayClipUniform = { value: 1.0 };
 
-  const bedGeo = new THREE.PlaneGeometry(320, 300, 220, 210);
-  bedGeo.rotateX(-Math.PI / 2);
-  bedGeo.translate(0, 0, -55);
-  const pos = bedGeo.attributes.position;
-  const vCols = new Float32Array(pos.count * 3);
-  for (let i = 0; i < pos.count; i += 1) {
-    const x = pos.getX(i), z = pos.getZ(i);
-    const y = evalBenchmarkBathymetry(x, z);
-    pos.setY(i, y);
-    const bright = y > 0.05 ? 0.94 : (0.76 + smoothstep(-5.2, -0.7, y) * 0.34);
-    vCols[i * 3] = bright * 0.97; vCols[i * 3 + 1] = bright * 0.99; vCols[i * 3 + 2] = bright * 1.02;
+  const bedGeo = makeBackendPlaneGeometry(ctx, 320, 300, 220, 210);
+  bedGeo.rotateX?.(-Math.PI / 2);
+  bedGeo.translate?.(0, 0, -55);
+  const pos = bedGeo.attributes?.position;
+  if (pos && typeof pos.getX === 'function') {
+    const vCols = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i += 1) {
+      const x = pos.getX(i), z = pos.getZ(i);
+      const y = evalBenchmarkBathymetry(x, z);
+      pos.setY(i, y);
+      const bright = y > 0.05 ? 0.94 : (0.76 + smoothstep(-5.2, -0.7, y) * 0.34);
+      vCols[i * 3] = bright * 0.97; vCols[i * 3 + 1] = bright * 0.99; vCols[i * 3 + 2] = bright * 1.02;
+    }
+    attachBackendBufferAttribute(ctx, bedGeo, 'color', vCols, 3);
+    bedGeo.computeVertexNormals?.();
   }
-  bedGeo.setAttribute('color', new THREE.BufferAttribute(vCols, 3));
-  bedGeo.computeVertexNormals();
   const seabedMat = attachWorldTriplanarRockShader(
-    new THREE.MeshStandardMaterial({ map: stoneTex, vertexColors: true, roughness: 0.85, metalness: 0.03 }),
-    { scale: 0.20, clipUniform: cutawayClipUniform }
+    makeBackendTerrainSurfaceMaterial(ctx, { map: stoneTex, vertexColors: true, roughness: 0.85, metalness: 0.03 }),
+    { scale: 0.20, clipUniform: cutawayClipUniform },
   );
-  const seabedMesh = new THREE.Mesh(bedGeo, seabedMat);
-  seabedMesh.name = '孔雀青浅海床与斜坡岩壁';
+  const seabedMesh = makeBackendMesh(ctx, bedGeo, seabedMat, '孔雀青浅海床与斜坡岩壁');
   seabedMesh.userData.ftShowcaseMeta = { name: '孔雀青浅海床与斜坡岩壁', track: 'FTWater 2.0', kind: '三平面海床地形', material: 'Triplanar Granite' };
   scene.add(seabedMesh);
 
   const rockMat = attachWorldTriplanarRockShader(
-    new THREE.MeshStandardMaterial({ map: stoneTex, color: 0xbfc5cd, roughness: 0.78, metalness: 0.04 }),
-    { scale: 0.36 }
+    makeBackendTerrainSurfaceMaterial(ctx, { map: stoneTex, color: 0xbfc5cd, roughness: 0.78, metalness: 0.04 }),
+    { scale: 0.36 },
   );
   const slabMat = attachWorldTriplanarRockShader(
-    new THREE.MeshStandardMaterial({ map: stoneTex, color: 0xa6adb7, roughness: 0.76, metalness: 0.05 }),
-    { scale: 0.32 }
+    makeBackendTerrainSurfaceMaterial(ctx, { map: stoneTex, color: 0xa6adb7, roughness: 0.76, metalness: 0.05 }),
+    { scale: 0.32 },
   );
 
   function addSculptedRock(x, y, z, sx, sy, sz, seed, mat = rockMat) {
-    const g = new THREE.IcosahedronGeometry(1.0, 4);
-    const p = g.attributes.position;
-    for (let i = 0; i < p.count; i += 1) {
-      const vx = p.getX(i), vy = p.getY(i), vz = p.getZ(i);
-      const d = 1.0
-        + 0.14 * Math.sin(vx * 3.2 + seed) * Math.cos(vz * 2.9 - seed)
-        + 0.08 * Math.cos(vy * 4.4 + seed * 1.3)
-        + 0.05 * Math.sin((vx + vy - vz) * 6.1 + seed);
-      p.setXYZ(i, vx * sx * d, vy * sy * d, vz * sz * d);
+    const g = makeIcosahedronGeometry(ctx, 1.0, 4);
+    const p = g.attributes?.position;
+    if (p && typeof p.getX === 'function') {
+      for (let i = 0; i < p.count; i += 1) {
+        const vx = p.getX(i), vy = p.getY(i), vz = p.getZ(i);
+        const d = 1.0
+          + 0.14 * Math.sin(vx * 3.2 + seed) * Math.cos(vz * 2.9 - seed)
+          + 0.08 * Math.cos(vy * 4.4 + seed * 1.3)
+          + 0.05 * Math.sin((vx + vy - vz) * 6.1 + seed);
+        p.setXYZ(i, vx * sx * d, vy * sy * d, vz * sz * d);
+      }
+      g.computeVertexNormals?.();
     }
-    g.computeVertexNormals();
-    const m = new THREE.Mesh(g, mat);
+    const m = makeBackendMesh(ctx, g, mat);
     m.position.set(x, y, z);
     scene.add(m);
     return m;
   }
 
-  // 紧贴前断面 (z = +11.2m) 内侧约 1.15m 的水下斜向灰岩脊（完全位于水下断面内，1:1 对标标杆图 3 清晰水下透视灰岩脊）
-  const cutawayRockGroup = new THREE.Group();
+  // 紧贴前断面 (z = +11.2m) 内侧约 1.15m 的水下斜向灰岩脊（1:1 对标标杆图 3 清晰水下透视灰岩脊）
+  const cutawayRockGroup = makeBackendGroup(ctx);
   for (const [rx, ry, rz, sx, sy, sz, sd] of [
-    [-8.2, -1.95, 9.85, 2.40, 1.24, 0.86, 1.2],
-    [-5.3, -2.26, 9.90, 2.35, 1.18, 0.84, 2.5],
-    [-2.4, -2.58, 9.95, 2.28, 1.12, 0.82, 3.9],
-    [0.4, -2.92, 10.00, 2.15, 1.04, 0.80, 5.3],
+    [-8.2, -1.95, 9.85, 2.40, 1.24, 0.86, 1.2], [-5.3, -2.26, 9.90, 2.35, 1.18, 0.84, 2.5],
+    [-2.4, -2.58, 9.95, 2.28, 1.12, 0.82, 3.9], [0.4, -2.92, 10.00, 2.15, 1.04, 0.80, 5.3],
     [2.8, -3.22, 10.05, 1.85, 0.90, 0.76, 6.7],
   ]) {
     cutawayRockGroup.add(addSculptedRock(rx, ry, rz, sx, sy, sz, sd, rockMat));
   }
   scene.add(cutawayRockGroup);
 
-  // 左中景浅浸水椭圆礁石丘（顶面浸于水面下 ~20cm，透出深灰礁体纹理并激起 Windwaker 蕾丝水沫，1:1 对标标杆图 2 & 3！）
   const shoalRock = addSculptedRock(-4.8, -0.66, 3.6, 2.35, 0.45, 1.82, 7.4, rockMat);
   shoalRock.name = '浅浸水蕾丝水沫暗礁丘';
   shoalRock.userData.ftShowcaseMeta = { name: '浅浸水蕾丝水沫暗礁丘', track: 'FTWater 2.0', kind: '波沫交互礁石', material: 'Triplanar Granite' };
 
-  // 中央半浸水卵石围栏方台（底板浸于水面下 ~20cm，蕾丝水沫自然漫入台心）
-  const islandGroup = new THREE.Group();
-  const baseSlab = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.85, 6.8), slabMat);
-  baseSlab.name = '水下石堰方台底板';
+  const islandGroup = makeBackendGroup(ctx);
+  const baseSlab = makeBackendMesh(ctx, makeBackendBoxGeometry(ctx, 6.8, 0.85, 6.8), slabMat, '水下石堰方台底板');
   baseSlab.userData.ftShowcaseMeta = { name: '水下石堰方台底板', track: 'FTWater 2.0', kind: '半浸水石台基座', material: 'Triplanar Slate' };
   baseSlab.position.set(0, -0.64, 0);
   islandGroup.add(baseSlab);
@@ -210,8 +220,7 @@ export function buildWater2BenchmarkEnvironment(THREE, scene, sunDir) {
   for (const t of [-2.55, -1.28, 0.0, 1.28, 2.55]) {
     for (const [bx, bz] of [[t, -2.65], [t, 2.65], [-2.65, t], [2.65, t]]) {
       rockIdx += 1;
-      const b = new THREE.Mesh(new THREE.IcosahedronGeometry(0.66, 3), rockMat);
-      b.name = `半浸水卵石围堰 #${rockIdx}`;
+      const b = makeBackendMesh(ctx, makeIcosahedronGeometry(ctx, 0.66, 3), rockMat, `半浸水卵石围堰 #${rockIdx}`);
       b.userData.ftShowcaseMeta = { name: `半浸水卵石围堰 #${rockIdx}`, track: 'FTWater 2.0', kind: '岸线波沫卵石', material: 'Triplanar Granite' };
       b.scale.set(1.06, 0.76, 1.06);
       b.position.set(bx, 0.16, bz);
@@ -222,19 +231,15 @@ export function buildWater2BenchmarkEnvironment(THREE, scene, sunDir) {
   islandGroup.rotation.y = 0.26;
   scene.add(islandGroup);
 
-  // 远景礁岩置于非断面模式两侧海天远景，绝不侵入 Sky1 仰视视野
   const farLeftRock = addSculptedRock(-135.0, 1.8, -72.0, 5.8, 3.8, 4.5, 11.2, rockMat);
   const farRightRock = addSculptedRock(135.0, 2.1, -72.0, 6.2, 4.2, 4.8, 13.8, rockMat);
 
   return {
-    seabedMesh,
-    cutawayRockGroup,
-    islandGroup,
+    seabedMesh, cutawayRockGroup, islandGroup,
     setCutawayClipEnabled(flag) {
       const on = Boolean(flag);
       cutawayClipUniform.value = on ? 1.0 : 0.0;
-      farLeftRock.visible = !on;
-      farRightRock.visible = !on;
+      farLeftRock.visible = !on; farRightRock.visible = !on;
     },
   };
 }

@@ -1,7 +1,11 @@
-// SrpStatuesShaderMaterials.js — FT-SRPBatcher 雕像演示台 6 变体硬件 UBO 着色器与剧场环境构建器（<=270L）。
+// SrpStatuesShaderMaterials.js — FT-SRPBatcher 雕像演示台 6 变体硬件 UBO 着色器与剧场环境构建器（backend-adapter · <=270L）。
 // 核心机制：6 套独立 GLSL 300 es Program 对应 FT_PBR_VARIANT_CATALOG[0..5]（Opaque 变体 0/2/4 严格 0 discard 保 Early-Z），
 //           顶点与片元直接从 WebGL2 FtSrpPerObjectBlock UBO (144B/256B 对齐) 读取逐物矩阵、逆转置法线与独立 PBR 参数。
 
+import {
+  FT_MATERIAL_SIDES, makeBackendColorLinear, makeBackendMesh, makeBackendPlaneGeometry,
+  makeBackendShaderMaterial, makeBackendSphereGeometry, makeBackendVec3, resolveRenderingBackend,
+} from '../../backend-adapter/index.js';
 import { auditOpaqueVariantEarlyZ } from '../../rendering/pbr/FtPbrVariantMatrix.js';
 import { SRP_VARIANT_BUCKET_META } from './SrpStatuesSceneBuilder.js';
 
@@ -174,13 +178,16 @@ void main() {${cutoutSnippet}
 }
 
 /** 创建 6 个对应 FT_PBR_VARIANT_CATALOG[0..5] 的独立 GLSL3 ShaderMaterial，并静态校验 Opaque 0-discard。 */
-export function createSrpStatueVariantMaterials(THREE, sharedUniformOverrides = {}) {
+export function createSrpStatueVariantMaterials(backendOrThree, sharedUniformOverrides = {}) {
+  const ctx = resolveRenderingBackend(backendOrThree, backendOrThree);
+  const sunVec = makeBackendVec3(ctx, 0.54, 0.72, 0.43);
+  if (typeof sunVec.normalize === 'function') sunVec.normalize();
   const shared = {
-    uSunDir: { value: new THREE.Vector3(0.54, 0.72, 0.43).normalize() },
-    uSunColor: { value: new THREE.Color(2.75, 2.42, 1.98) },
-    uSkyTopColor: { value: new THREE.Color(0.36, 0.48, 0.68) },
-    uGroundBounceColor: { value: new THREE.Color(0.24, 0.20, 0.16) },
-    uFogColor: { value: new THREE.Color(0.11, 0.16, 0.24) },
+    uSunDir: { value: sunVec },
+    uSunColor: { value: makeBackendColorLinear(ctx, 2.75, 2.42, 1.98) },
+    uSkyTopColor: { value: makeBackendColorLinear(ctx, 0.36, 0.48, 0.68) },
+    uGroundBounceColor: { value: makeBackendColorLinear(ctx, 0.24, 0.20, 0.16) },
+    uFogColor: { value: makeBackendColorLinear(ctx, 0.11, 0.16, 0.24) },
     uViewMode: { value: 0.0 },
     uDitherOpacity: { value: 1.0 },
     ...sharedUniformOverrides,
@@ -191,13 +198,11 @@ export function createSrpStatueVariantMaterials(THREE, sharedUniformOverrides = 
     if (!isCutout && !auditOpaqueVariantEarlyZ(fragmentShader).passed) {
       throw new Error(`Opaque SRP variant bucket ${idx} violated Early-Z 0-discard rule`);
     }
-    const mat = new THREE.ShaderMaterial({
-      glslVersion: THREE.GLSL3,
-      vertexShader: buildSrpStatueVariantVertexGlsl(idx),
-      fragmentShader,
+    const mat = makeBackendShaderMaterial(ctx, {
+      glsl3: true, vertexShader: buildSrpStatueVariantVertexGlsl(idx), fragmentShader,
       uniforms: {
         ...shared,
-        uBucketHeatColor: { value: new THREE.Color(bMeta.heatRgb[0], bMeta.heatRgb[1], bMeta.heatRgb[2]) },
+        uBucketHeatColor: { value: makeBackendColorLinear(ctx, bMeta.heatRgb[0], bMeta.heatRgb[1], bMeta.heatRgb[2]) },
         uCustomRimBoost: { value: 0.22 },
         uCustomEmissiveBoost: { value: 0.0 },
       },
@@ -228,19 +233,20 @@ export function bindSrpUboOnCompiledPrograms(gl, renderer, boundSet, bindingInde
 }
 
 /** 创建雕塑剧场天空穹顶与放射石材广场地面（仅 2 个静态环境 DrawCall）。 */
-export function createSrpPlazaEnvironment(THREE, scene) {
-  const skyGeo = new THREE.SphereGeometry(520, 28, 16);
-  const skyMat = new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false,
+export function createSrpPlazaEnvironment(backendOrThree, scene) {
+  const ctx = resolveRenderingBackend(backendOrThree, backendOrThree);
+  const skyGeo = makeBackendSphereGeometry(ctx, 520, 28, 16);
+  const skyMat = makeBackendShaderMaterial(ctx, {
+    side: FT_MATERIAL_SIDES.BACK, depthWrite: false,
     vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
     fragmentShader: 'varying vec3 vDir; void main(){ float h = clamp(vDir.y * 0.5 + 0.5, 0.0, 1.0); vec3 c = mix(vec3(0.11,0.16,0.24), vec3(0.04,0.08,0.16), pow(h, 0.72)); float sun = pow(max(dot(normalize(vDir), normalize(vec3(0.54,0.72,0.43))), 0.0), 48.0); c += vec3(0.45,0.34,0.20) * sun; gl_FragColor = vec4(c, 1.0); }',
   });
-  const skyMesh = new THREE.Mesh(skyGeo, skyMat);
+  const skyMesh = makeBackendMesh(ctx, skyGeo, skyMat);
   skyMesh.renderOrder = -10;
 
-  const floorGeo = new THREE.CircleGeometry(360, 72);
-  floorGeo.rotateX(-Math.PI / 2);
-  const floorMat = new THREE.ShaderMaterial({
+  const floorGeo = typeof ctx.rawThree?.CircleGeometry === 'function' ? new ctx.rawThree.CircleGeometry(360, 72) : makeBackendPlaneGeometry(ctx, 720, 720);
+  floorGeo.rotateX?.(-Math.PI / 2);
+  const floorMat = makeBackendShaderMaterial(ctx, {
     vertexShader: 'varying vec3 vWp; void main(){ vec4 wp = modelMatrix * vec4(position,1.0); vWp = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }',
     fragmentShader: `varying vec3 vWp;
       void main() {
@@ -256,9 +262,8 @@ export function createSrpPlazaEnvironment(THREE, scene) {
         gl_FragColor = vec4(col, 1.0);
       }`,
   });
-  const floorMesh = new THREE.Mesh(floorGeo, floorMat);
-  floorMesh.position.y = 0;
-  floorMesh.renderOrder = -5;
-  scene.add(skyMesh, floorMesh);
-  return { skyMesh, floorMesh, dispose() { skyGeo.dispose(); skyMat.dispose(); floorGeo.dispose(); floorMat.dispose(); } };
+  const floorMesh = makeBackendMesh(ctx, floorGeo, floorMat);
+  floorMesh.position.y = 0; floorMesh.renderOrder = -5;
+  scene.add(skyMesh); scene.add(floorMesh);
+  return { skyMesh, floorMesh, dispose() { skyGeo.dispose?.(); skyMat.dispose?.(); floorGeo.dispose?.(); floorMat.dispose?.(); } };
 }

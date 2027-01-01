@@ -181,6 +181,7 @@ export {
   FT_BALLISTICS_STATS_SCHEMA, FT_BALLISTICS_MODES, createFtBallisticsAndMissileSystem,
   FT_ROPE_STATS_SCHEMA, createFtRopeAndCableSystem,
   FT_FRACTURE_STATS_SCHEMA, FT_FRACTURE_STATES, createFtDestructibleFractureSystem,
+  FT_RIGID_STACK_STATS_SCHEMA, createFtRigidBodyStackingSolver,
 } from './physics/index.js';
 export {
   FT_OCCLUSION_CURVE, FT_REVERB_ZONE_PROFILES, FT_MIXER_BUS_IDS, FT_AUDIO_MIXER_SNAPSHOTS,
@@ -220,6 +221,10 @@ export {
   encodeReplicationDeltaBinary, decodeReplicationDeltaBinary,
 } from './network/FtNetDeltaCodec.js';
 export { createFtNodeWebSocketServer } from './network/FtNodeWebSocketServer.js';
+export {
+  WS_GUID, DEFAULT_MAX_MESSAGE_BYTES, encodeWsTextBytes, encodeWsCloseCode,
+  encodeWsServerFrame, createWsConnectionParser,
+} from './network/FtWsFrameCodec.js';
 export {
   FT_PARTITION_CELL_STATES, createFtWorldPartitionStreamer, FT_POOL_OVERFLOW_POLICIES,
   createFtRuntimeObjectPool, createFtRuntimeObjectPoolRegistry, FtRuntimeObjectPoolRegistry,

@@ -1,5 +1,7 @@
-// FtShowcaseObjectPicker.js — 全景展示台双栈通用物体拾取与零侵入 3D 投影包围盒高亮器（Three.js + WebGPU · <=320L）。
-// 同时支持 Three.js (普通 Mesh / InstancedMesh 精确单实例) 与 WebGPU/自定义管线 (pickProvider / getPickables 射线-球/AABB 求解)。
+// FtShowcaseObjectPicker.js — 全景展示台双栈通用物体拾取与零侵入 3D 投影包围盒高亮器（backend-adapter + WebGPU · <=320L）。
+// 同时支持 Three.js 驱动 (普通 Mesh / InstancedMesh 精确单实例) 与 WebGPU/自定义管线 (pickProvider / getPickables 射线-球/AABB 求解)。
+
+import { makeBackendMat4, makeBackendVec2, resolveRenderingBackend } from '../../backend-adapter/index.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const BOX_EDGES = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
@@ -44,44 +46,40 @@ function resolveThreeMeta(obj) {
   }
   return { meta: null, namedObj: obj, fallbackName };
 }
-/** 创建 Three.js + WebGPU 双栈通用物体拾取与 SVG 3D 线框包围盒高亮器。 */
+/** 创建跨 Web 3D 后端 + WebGPU 双栈通用物体拾取与 SVG 3D 线框包围盒高亮器。 */
 export function createFtShowcaseObjectPicker({
   canvas = null, doc = typeof document !== 'undefined' ? document : null, overlayParent = null, mountOverlay = true,
-  THREE = null, scene = null, camera = null, getScene = null, getCamera = null, pickTargets = null,
+  THREE = null, backendAdapter = null, scene = null, camera = null, getScene = null, getCamera = null, pickTargets = null,
   ignorePredicate = null, enableThreeBoxHelper = false, getCameraBasis = null, getViewportRect = null,
   fovDeg = 55, pickProvider = null, getPickables = null, onSelectionChange = null,
 } = {}) {
   let selected = null, disposed = false, boxHelper = null, svgRoot = null, lastPickX = 0, lastPickY = 0;
-  const raycaster = THREE?.Raycaster ? new THREE.Raycaster() : null;
-  const tmpNdc = THREE?.Vector2 ? new THREE.Vector2() : { x: 0, y: 0 };
-  const tmpInstMat = THREE?.Matrix4 ? new THREE.Matrix4() : null;
-  const tmpWorldMat = THREE?.Matrix4 ? new THREE.Matrix4() : null;
-  const tmpBox = THREE?.Box3 ? new THREE.Box3() : null;
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
+  const rawNs = backendCtx.rawThree;
+  const raycaster = typeof rawNs?.Raycaster === 'function' ? new rawNs.Raycaster() : null;
+  const tmpNdc = backendCtx.hasBackend ? makeBackendVec2(backendCtx, 0, 0) : { x: 0, y: 0 };
+  const hasMat4 = Boolean(backendCtx.driver && (!rawNs || typeof rawNs.Matrix4 === 'function'));
+  const hasBox3 = Boolean(backendCtx.driver?.math?.createBox3 && (!rawNs || typeof rawNs.Box3 === 'function'));
+  const tmpInstMat = hasMat4 ? makeBackendMat4(backendCtx) : null;
+  const tmpWorldMat = hasMat4 ? makeBackendMat4(backendCtx) : null;
+  const tmpBox = hasBox3 ? backendCtx.driver.math.createBox3() : null;
   const edgeLines = [], cornerPaths = [];
   const projCorners = Array.from({ length: 8 }, () => [0, 0, false]);
 
   const hostEl = overlayParent || doc?.body || null;
   if (mountOverlay && doc && typeof doc.createElementNS === 'function' && hostEl) {
     svgRoot = doc.createElementNS(SVG_NS, 'svg');
-    svgRoot.dataset.ftShowcasePickOverlay = '1';
-    svgRoot.setAttribute('aria-hidden', 'true');
+    svgRoot.dataset.ftShowcasePickOverlay = '1'; svgRoot.setAttribute('aria-hidden', 'true');
     svgRoot.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:1180;display:none;overflow:hidden;';
     for (let i = 0; i < 12; i += 1) {
       const ln = doc.createElementNS(SVG_NS, 'line');
-      ln.setAttribute('stroke', i < 4 ? '#fbbf24' : '#38bdf8');
-      ln.setAttribute('stroke-width', '1.6');
-      ln.setAttribute('stroke-opacity', '0.88');
-      svgRoot.appendChild(ln);
-      edgeLines.push(ln);
+      ln.setAttribute('stroke', i < 4 ? '#fbbf24' : '#38bdf8'); ln.setAttribute('stroke-width', '1.6'); ln.setAttribute('stroke-opacity', '0.88');
+      svgRoot.appendChild(ln); edgeLines.push(ln);
     }
     for (let i = 0; i < 4; i += 1) {
       const p = doc.createElementNS(SVG_NS, 'path');
-      p.setAttribute('fill', 'none');
-      p.setAttribute('stroke', '#fde047');
-      p.setAttribute('stroke-width', '2.2');
-      p.setAttribute('stroke-linecap', 'round');
-      svgRoot.appendChild(p);
-      cornerPaths.push(p);
+      p.setAttribute('fill', 'none'); p.setAttribute('stroke', '#fde047'); p.setAttribute('stroke-width', '2.2'); p.setAttribute('stroke-linecap', 'round');
+      svgRoot.appendChild(p); cornerPaths.push(p);
     }
     hostEl.appendChild(svgRoot);
   }
@@ -226,10 +224,10 @@ export function createFtShowcaseObjectPicker({
 
   function syncThreeHelper(item) {
     const scn = typeof getScene === 'function' ? getScene() : scene;
-    if (!enableThreeBoxHelper || !THREE?.Box3Helper || !tmpBox || !scn) return;
+    if (!enableThreeBoxHelper || typeof rawNs?.Box3Helper !== 'function' || !tmpBox || !scn) return;
     if (!item) { if (boxHelper) boxHelper.visible = false; return; }
     if (!boxHelper) {
-      boxHelper = new THREE.Box3Helper(new THREE.Box3(), 0x38bdf8);
+      boxHelper = new rawNs.Box3Helper(backendCtx.driver.math.createBox3(), 0x38bdf8);
       boxHelper.userData.ftEditorHelper = true; boxHelper.userData.ftNonPickable = true;
       scn.add(boxHelper);
     }

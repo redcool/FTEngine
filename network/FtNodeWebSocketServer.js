@@ -1,58 +1,43 @@
-// FtNodeWebSocketServer.js — 零第三方依赖 RFC 6455 Node.js WebSocket 服务端（仅在 start() 动态加载 node:http/node:crypto，浏览器 ESM 导入 0 报错 · <=175L）。
+// FtNodeWebSocketServer.js — 零第三方依赖 RFC 6455 Node.js WebSocket 服务端（支持多帧分片重组 + 穿插 Ping/Pong + 载荷防 OOM · <=165L）。
 
-const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const TEXT_ENCODER = new TextEncoder();
-const TEXT_DECODER = new TextDecoder();
+import {
+  WS_GUID,
+  DEFAULT_MAX_MESSAGE_BYTES,
+  encodeWsTextBytes,
+  encodeWsCloseCode,
+  encodeWsServerFrame,
+  createWsConnectionParser,
+} from './FtWsFrameCodec.js';
 
-function encodeWsServerFrame(payloadBytes, opcode = 0x01) {
-  const body = payloadBytes instanceof Uint8Array ? payloadBytes : new Uint8Array(payloadBytes || 0);
-  const len = body.byteLength;
-  let header;
-  if (len < 126) {
-    header = new Uint8Array([0x80 | (opcode & 0x0f), len]);
-  } else if (len < 65536) {
-    header = new Uint8Array([0x80 | (opcode & 0x0f), 126, (len >> 8) & 0xff, len & 0xff]);
-  } else {
-    header = new Uint8Array([0x80 | (opcode & 0x0f), 127, 0, 0, 0, 0, (len >>> 24) & 0xff, (len >>> 16) & 0xff, (len >>> 8) & 0xff, len & 0xff]);
-  }
-  const out = new Uint8Array(header.byteLength + len);
-  out.set(header, 0);
-  out.set(body, header.byteLength);
-  return out;
-}
-
-function concatBytes(left, right) {
-  if (!left || left.byteLength === 0) return right instanceof Uint8Array ? new Uint8Array(right) : new Uint8Array(right || 0);
-  const r = right instanceof Uint8Array ? right : new Uint8Array(right || 0);
-  const merged = new Uint8Array(left.byteLength + r.byteLength);
-  merged.set(left, 0);
-  merged.set(r, left.byteLength);
-  return merged;
-}
-
-/** 创建轻量纯 Node.js RFC 6455 WebSocket 服务端（支持文本/二进制帧、客户端掩码解包、Ping/Pong 与零泄漏停服）。 */
+/** 创建轻量纯 Node.js RFC 6455 WebSocket 服务端（仅在 start() 动态加载 node:http/node:crypto，浏览器 ESM 导入 0 报错）。 */
 export function createFtNodeWebSocketServer({
   host = '127.0.0.1',
   port = 0,
+  maxMessageBytes = DEFAULT_MAX_MESSAGE_BYTES,
   onConnection = null,
   onMessage = null,
   onClose = null,
+  onProtocolError = null,
 } = {}) {
+  const payloadLimit = Math.max(64, Math.floor(Number.isFinite(Number(maxMessageBytes)) ? Number(maxMessageBytes) : DEFAULT_MAX_MESSAGE_BYTES));
   let httpServer = null;
   let boundPort = 0;
   let nextConnId = 1;
+  let reassembledFragmentedMessages = 0;
+  let oversizeRejectedCount = 0;
+  let protocolErrorCount = 0;
   const connections = new Map();
 
   function attachSocket(socket) {
     const connId = `ws_${nextConnId++}`;
-    let pending = new Uint8Array(0);
     let closed = false;
+    let parser = null;
 
     const conn = {
       id: connId,
       sendText(text) {
         if (closed || socket.destroyed) return false;
-        socket.write(encodeWsServerFrame(TEXT_ENCODER.encode(String(text)), 0x01));
+        socket.write(encodeWsServerFrame(encodeWsTextBytes(text), 0x01));
         return true;
       },
       sendBinary(bytes) {
@@ -60,61 +45,38 @@ export function createFtNodeWebSocketServer({
         socket.write(encodeWsServerFrame(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), 0x02));
         return true;
       },
-      close() {
+      close(closeCode = 1000) {
         if (closed) return;
         closed = true;
+        parser?.close();
         connections.delete(connId);
         if (!socket.destroyed) {
-          try { socket.write(encodeWsServerFrame(new Uint8Array(0), 0x08)); } catch (err) { void err; }
+          try { socket.write(encodeWsServerFrame(encodeWsCloseCode(closeCode), 0x08)); } catch (err) { void err; }
           socket.destroy();
         }
-        onClose?.(conn);
+        onClose?.(conn, closeCode);
       },
     };
-    connections.set(connId, conn);
-    socket.setNoDelay?.(true);
 
-    socket.on('data', (chunk) => {
-      pending = concatBytes(pending, chunk);
-      while (pending.byteLength >= 2) {
-        const opcode = pending[0] & 0x0f;
-        const masked = (pending[1] & 0x80) !== 0;
-        let payloadLen = pending[1] & 0x7f;
-        let offset = 2;
-        if (payloadLen === 126) {
-          if (pending.byteLength < 4) break;
-          payloadLen = (pending[2] << 8) | pending[3];
-          offset = 4;
-        } else if (payloadLen === 127) {
-          if (pending.byteLength < 10) break;
-          const hi = ((pending[2] << 24) | (pending[3] << 16) | (pending[4] << 8) | pending[5]) >>> 0;
-          const lo = ((pending[6] << 24) | (pending[7] << 16) | (pending[8] << 8) | pending[9]) >>> 0;
-          payloadLen = hi * 4294967296 + lo;
-          offset = 10;
-        }
-        const maskOffset = offset;
-        const bodyOffset = masked ? offset + 4 : offset;
-        const frameEnd = bodyOffset + payloadLen;
-        if (pending.byteLength < frameEnd) break;
-
-        const payload = new Uint8Array(payloadLen);
-        if (masked) {
-          for (let i = 0; i < payloadLen; i += 1) payload[i] = pending[bodyOffset + i] ^ pending[maskOffset + (i & 3)];
-        } else {
-          payload.set(pending.subarray(bodyOffset, frameEnd));
-        }
-        pending = pending.subarray(frameEnd);
-
-        if (opcode === 0x08) { conn.close(); return; }
-        if (opcode === 0x09) { if (!socket.destroyed) socket.write(encodeWsServerFrame(payload, 0x0a)); continue; }
-        if (opcode === 0x0a) continue;
-        if (opcode === 0x01) onMessage?.(conn, TEXT_DECODER.decode(payload), false);
-        else if (opcode === 0x02) onMessage?.(conn, payload, true);
-      }
+    parser = createWsConnectionParser({
+      maxMessageBytes: payloadLimit,
+      onMessage: (payload, isBinary) => onMessage?.(conn, payload, isBinary),
+      onPing: (payload) => { if (!closed && !socket.destroyed) socket.write(encodeWsServerFrame(payload, 0x0a)); },
+      onCloseFrame: () => conn.close(1000),
+      onFragmentReassembled: () => { reassembledFragmentedMessages += 1; },
+      onProtocolError: (code, reason, detail = {}) => {
+        if (code === 1009) oversizeRejectedCount += 1;
+        else protocolErrorCount += 1;
+        onProtocolError?.(conn, { code, reason, ...detail });
+        conn.close(code);
+      },
     });
 
-    socket.on('close', () => conn.close());
-    socket.on('error', () => conn.close());
+    connections.set(connId, conn);
+    socket.setNoDelay?.(true);
+    socket.on('data', (chunk) => parser.push(chunk));
+    socket.on('close', () => conn.close(1000));
+    socket.on('error', () => conn.close(1006));
     onConnection?.(conn);
   }
 
@@ -157,7 +119,7 @@ export function createFtNodeWebSocketServer({
   }
 
   async function stop() {
-    for (const conn of Array.from(connections.values())) conn.close();
+    for (const conn of Array.from(connections.values())) conn.close(1001);
     connections.clear();
     if (!httpServer) return;
     const srv = httpServer;
@@ -170,5 +132,13 @@ export function createFtNodeWebSocketServer({
     start, stop,
     getPort: () => boundPort,
     getConnectionCount: () => connections.size,
+    getStats: () => ({
+      port: boundPort,
+      connectionCount: connections.size,
+      maxMessageBytes: payloadLimit,
+      reassembledFragmentedMessages,
+      oversizeRejectedCount,
+      protocolErrorCount,
+    }),
   };
 }

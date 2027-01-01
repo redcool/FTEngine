@@ -1,6 +1,6 @@
-# `FTEngine` 统一粒子物理引擎与可插拔双端步进计划（`v0.31 → v0.35`）
+# `FTEngine` 统一粒子物理引擎与可插拔双端步进计划（`v0.31 → v0.36`）
 
-> **更新时间**：2027-01-01 ｜ **基线版本**：`FTEngine v0.34.0.0 → v0.35.0.0` ｜ **状态**：`[ACTIVE · 核心与物理全家桶持续落地]`  
+> **更新时间**：2027-01-01 ｜ **基线版本**：`FTEngine v0.35.0.0 → v0.36.0.0` ｜ **状态**：`[COMPLETED · 5/5 物理分系统全量闭环落地]`  
 > **关联现役基础设计**：[Phase H 统一粒子 XPBD 物理底盘设计案](../physics/大世界物理与交互体系PhaseH_统一粒子XPBD物理底盘与弹簧臂Dither及Gizmo技术设计案.md) ｜ [计划中枢](./README.md) ｜ [下阶段细节计划](./NEXT_PLANS.md)
 
 ---
@@ -75,6 +75,6 @@ flowchart LR
 | :---: | :--- | :--- | :---: |
 | **1** | **通用弹道与制导导弹（`physics/FtBallisticsAndMissilePhysics.js`）** | 扁平 SoA 固定对象池（`>= 128` 并发、0 GC、`±100m` 原点漂移）；覆盖无制导抛射体（重力/二次风阻/风场偏流/CCD 跳弹）与制导导弹（3D 比例导引 PN `N=3~5`、最大过载与角速率限幅、推进剂燃料衰减、连续线段近炸引信）；复用 `sweepProjectileRayCcd` 防高速穿隧，引爆自动联动 `ForceFieldVolume` 爆炸冲量、`FTWater 2.2` 水面飞溅、焦痕贴花与声学事件，输出 `ft.physics.ballistics-stats/v1` | **`v0.34.0.0` (#185 已落地)** |
 | **2** | **关节-粒子簇双向耦合桥（`physics/JointConstraints.js::bindParticleStepper`）** | 在不破坏既有 `bodies` API 前提下，新增 `bindParticleStepper(stepper, bodyToParticleIndexMap)`，使 `FixedJoint / SpringJoint` 每步自动读取/写回 `FtParticlePhysicsStepper` 16B SoA 位置与速度缓冲，打通解析刚体/悬架与粒子物理双向受力 | **`v0.34.0.0` (#185 已打通)** |
-| **3** | **结构破碎与碎片粒子化（`physics/FtDestructibleFracturePhysics.js`）** | 静态预裂 Voronoi/Convex 构件受爆炸力场或高速撞击冲量超断裂阈值时即时裂解，自动转为 `FtParticlePhysicsStepper` 粒子刚体簇（Shape-Matching）参与碰撞、翻滚、休眠烘焙（`SLEEPING_BAKED`）与撞击声学/烟尘 VFX，输出 `ft.physics.fracture-stats/v1` | **`v0.35.0.0` (#186 落地)** |
-| **4** | **绳索 / 缆线 / 拖车索与绞盘（`physics/FtRopeAndCableSystem.js`）** | 复用统一粒子距离+等距抗弯 XPBD 链条，结合端点锚定、双向张力反馈、绞盘收放（`setWinchLength`）与超张力断裂保护（`breakTension`），支持废土载具 `FtVehicleSuspensionPhysics` 拖车索与吊缆，输出 `ft.physics.rope-stats/v1` | **`v0.35.0.0` (#186 落地)** |
-| **5** | **刚体精确堆叠与 `Plugins/rapier3d` 实战桥接** | 面向重度多刚体稳定堆叠、复杂凸包摩擦与高速连环撞击场景，完善 `PhysicsWorld.attachRapierPlugin()` 零静态导入热插拔、与 `SleepingBodyManager` 休眠态协同及无 WASM 环境无缝回退纯 JS 双轨验证 | **`v0.36.0.0` 排期** |
+| **3** | **结构破碎与碎片粒子化（`physics/FtDestructibleFracturePhysics.js`）** | 静态预裂 Voronoi/Convex 构件受爆炸力场或高速撞击冲量超断裂阈值时即时裂解，自动转为 `FtParticlePhysicsStepper` 粒子刚体簇（Shape-Matching）参与碰撞、翻滚、休眠烘焙（`SLEEPING_BAKED`）与撞击声学/烟尘 VFX，输出 `ft.physics.fracture-stats/v1` | **`v0.35.0.0` (#186 已落地)** |
+| **4** | **绳索 / 缆线 / 拖车索与绞盘（`physics/FtRopeAndCableSystem.js`）** | 复用统一粒子距离+等距抗弯 XPBD 链条，结合端点锚定、双向张力反馈、绞盘收放（`setWinchLength`）与超张力断裂保护（`breakTension`），支持废土载具 `FtVehicleSuspensionPhysics` 拖车索与吊缆，输出 `ft.physics.rope-stats/v1` | **`v0.35.0.0` (#186 已落地)** |
+| **5** | **刚体精确堆叠与 `Plugins/rapier3d` 实战桥接（`physics/FtRigidBodyStackingSolver.js`）** | 面向重度多刚体稳定堆叠、复杂凸包摩擦与高速连环撞击场景：落地顺序冲量接触流形求解器（10 层高塔 180 帧稳叠休眠 + 撞击坍塌）与零静态侵入 `attachRapierBackend()` 热插拔实战桥，无 WASM 环境无缝回退纯 JS 双轨验证（**物理 5/5 分系统全部闭环落地！**） | **`v0.36.0.0` (#187 落地 · 5/5 全齐)** |

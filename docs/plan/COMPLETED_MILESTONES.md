@@ -1,6 +1,6 @@
-# `FTEngine` 已完成重大里程碑归档（`v0.1.0.0 → v0.34.0.0` · 冲刺 `v0.35.0.0`）
+# `FTEngine` 已完成重大里程碑归档（`v0.1.0.0 → v0.35.0.0` · 冲刺 `v0.36.0.0`）
 
-> **归档范围**：截至 **`FTEngine v0.34.0.0`**（`b69ee69`，2027-01-01 · 累计 43+ 连续零返工版本）已正式验收封版的全部核心能力，并附 **`v0.21 ~ v0.35.0.0` 商业级能力全景矩阵**（含 `#186` `v0.35.0.0` 深度审计收官波条目）。  
+> **归档范围**：截至 **`FTEngine v0.35.0.0`**（2027-01-01 · 累计 44+ 连续零返工版本）已正式验收封版的全部核心能力，并附 **`v0.21 ~ v0.36.0.0` 商业级能力全景矩阵**（含 `#187` `v0.36.0.0` 物理 5/5 全齐、双巨石瘦身与示例裸 Three 腰斩条目）。  
 > **说明**：本文件按 **6 大引擎支柱** 提炼已落地的核心成果与实机验证基线，并浓缩留存原一次性临时验收/诊断表（`v0.8.1`、`v0.9.6`、`v1.0.0`、`决策#137` 等）的关键指标，避免文档库堆砌流水账。  
 > **关联文档**：[计划中枢导航](./README.md) ｜ [14 域全景路线图](./ROADMAP.md) ｜ [当前与下阶段计划](./NEXT_PLANS.md)
 
@@ -124,7 +124,7 @@
 
 ---
 
-## 七、2027 元旦里程碑总览：`v0.21 ~ v0.35.0.0` 商业级能力矩阵
+## 七、2027 元旦里程碑总览：`v0.21 ~ v0.36.0.0` 商业级能力矩阵
 
 | 版本与决策 | 图形渲染核心 | 玩法 / 世界 / 系统内核 | `FTEditor 3.0` 与工程体系 |
 | :--- | :--- | :--- | :--- |
@@ -142,4 +142,5 @@
 | **`v0.32.0.0` (#183 · `2c04bfd`)** | 刚体/柔体/布料/水体耦合双端 Compute (`XpbdParticleSolver` 303L) | `FtAgentPlaytestInputProvider` AI 试玩/录制回放/人类接管/MCP 桥 | `FtInputAndAgentPlaytestPanel` + `FtParticlePhysicsInspectorPanel` |
 | **`v0.33.0.0` (#184 · `2df24c3`)** | `rendering/` & `foundation/` `0` 裸 Three (`audit:three 25→14`) + 7 域渲染桥 | UE 房间服权威状态同步 (`FtNetReplicationGraph` / `FtNetRpcRouter` / `FtAuthoritativeRoomServer`) | `FtNetworkInspectorPanel` UE 复制监控 + `docs/plan/` 全量同步 |
 | **`v0.34.0.0` (#185 · `b69ee69`)** | 图形域深度审计 + `ThreeTerrainAndWaterAdapter` 瘦身 + 双后端画质校准 + 万级粒子基准 | 七大系统审计 + `PhysicsWorld`/`InputManager` 瘦身 + 弹道制导导弹 (`FtBallisticsAndMissilePhysics`) + 关节-粒子桥 | 全 `editor/` `0` 裸 Three (`14→12`) + `FtEditorV034SystemsDockKit` `v1100` 4 面板收编 |
-| **`v0.35.0.0` (#186 · 审计收官)** | `ToneMapping`/`LocalInteractiveField2D` 瘦身 + `GFX-06` Gamma 2.2 精确解码 + 像素级 SSIM (`FtParityImageDiff`) | 7 域 `EMPTY_CATCH === 0` + `InputSourceAdapter`/`SpatialAudioEngine` 瘦身 + XPBD 绳索绞盘 (`FtRopeAndCableSystem`) + 结构预破碎 (`FtDestructibleFracturePhysics`) | `FtFloatingWindowStaggerLayout` `v1100` 四浮窗 `0 px²` 防遮挡错位 + 明日验机清单全量同步 |
+| **`v0.35.0.0` (#186 · 已封版)** | `ToneMapping`/`LocalInteractiveField2D` 瘦身 + `GFX-06` Gamma 2.2 精确解码 + 像素级 SSIM (`FtParityImageDiff`) | 7 域 `EMPTY_CATCH === 0` + `InputSourceAdapter`/`SpatialAudioEngine` 瘦身 + XPBD 绳索绞盘 (`FtRopeAndCableSystem`) + 结构预破碎 (`FtDestructibleFracturePhysics`) | `FtFloatingWindowStaggerLayout` `v1100` 四浮窗 `0 px²` 防遮挡错位 + 明日验机清单全量同步 |
+| **`v0.36.0.0` (#187 · 物理 5/5 全齐)** | 全仓双巨石 `CollisionShapes`/`TriangleFlatBvh` + `EnvironmentProbeSystem` 模块化瘦身（L0 零退化） | 10 层刚体精确堆叠与 Rapier 桥 (`FtRigidBodyStackingSolver`，物理 5/5 全齐) + RFC 6455 WS 多帧分片重组 + `Ragdoll`/`Blender`/`AStar` 瘦身 | 6 份旗舰示例全迁 `backend-adapter` (`audit:three 12→<=6` 腰斩) + `reflowStaggeredWindows` 动态拉宽重排 |

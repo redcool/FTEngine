@@ -2,7 +2,7 @@
 import { injectFtUiTokens, subscribeFtUiTheme } from './ui-core/FtUiTokens.js';
 import { createFtIcon } from './ui-core/FtIconRegistry.js';
 import { clearDomChildren, createDomEl } from './ui-core/FtSafeDom.js';
-import { applyStaggeredPanelRect, computeSafeViewportZones, computeStaggeredPanelRects, createPanelFocusStack } from './FtFloatingWindowStaggerLayout.js';
+import { applyStaggeredPanelRect, computeSafeViewportZones, computeStaggeredPanelRects, createPanelFocusStack, reflowStaggeredWindows } from './FtFloatingWindowStaggerLayout.js';
 import { createFtWaterAndPhysicsStepperPanel } from './FtWaterAndPhysicsStepperPanel.js';
 import { createFtParticlePhysicsInspectorPanel } from './FtParticlePhysicsInspectorPanel.js';
 import { createFtInputAndAgentPlaytestPanel } from './FtInputAndAgentPlaytestPanel.js';
@@ -118,7 +118,7 @@ export function mountFtEditorV034SystemsDockKit({
   const panelsByKey = { water_stepper: waterStepperPanel, particle_physics: particlePhysicsPanel, input_playtest: inputPlaytestPanel, network_inspector: networkInspectorPanel };
   const focusStack = createPanelFocusStack({ baseZIndex: 402, maxZIndex: 460 });
   const focusListeners = [];
-  let triggerBtn = null, countBadge = null, popoverEl = null, listHost = null, unsubTheme = null;
+  let triggerBtn = null, countBadge = null, popoverEl = null, listHost = null, unsubTheme = null, resizeObserver = null, isReflowing = false;
   const el = (tag, attrs, ...children) => createDomEl(tag, { _doc: doc, ...(attrs || {}) }, ...children);
 
   function relayoutPanels(onlyKey = null) {
@@ -128,6 +128,18 @@ export function mountFtEditorV034SystemsDockKit({
       if ((!onlyKey || key === onlyKey) && panel?.root) applyStaggeredPanelRect(panel.root, rects[key]);
     }
     return rects;
+  }
+
+  function reflowOpenPanels(overrideWidths = null) {
+    if (disposed || isReflowing) return [];
+    const order = ['input_playtest', 'network_inspector', 'water_stepper', 'particle_physics'];
+    const openWins = order.filter((k) => panelsByKey[k]?.isOpen?.() && panelsByKey[k]?.root).map((k) => {
+      const root = panelsByKey[k].root;
+      return { key: k, root, width: Number(overrideWidths?.[k]) || parseFloat(root.style?.width) || root.getBoundingClientRect?.()?.width || 336 };
+    });
+    if (openWins.length === 0) return [];
+    isReflowing = true;
+    try { const placed = reflowStaggeredWindows(openWins, computeSafeViewportZones({ doc, windowObject }), { apply: true }); placed.forEach((r) => { lastPanelRects[r.key] = r; }); return placed; } finally { isReflowing = false; }
   }
 
   function bringPanelToFront(key) {
@@ -152,6 +164,17 @@ export function mountFtEditorV034SystemsDockKit({
     }
   }
 
+  const ResizeObsCtor = windowObject?.ResizeObserver || (typeof ResizeObserver === 'function' ? ResizeObserver : null);
+  if (ResizeObsCtor) {
+    const lastW = new WeakMap();
+    resizeObserver = new ResizeObsCtor((entries) => {
+      if (disposed || isReflowing) return;
+      let changed = false;
+      for (const ent of entries) { const w = Math.round(ent.contentRect?.width || 0); if (w > 0 && lastW.get(ent.target) !== undefined && Math.abs(lastW.get(ent.target) - w) >= 6) changed = true; if (w > 0) lastW.set(ent.target, w); }
+      if (changed) reflowOpenPanels();
+    });
+    Object.values(panelsByKey).forEach((p) => { if (p?.root) resizeObserver.observe(p.root); });
+  }
   const countOpenPanels = () => Object.values(panelsByKey).filter((p) => p.isOpen()).length;
   function renderDrawerItems() {
     if (disposed || !listHost || !doc) return;
@@ -211,7 +234,7 @@ export function mountFtEditorV034SystemsDockKit({
   return {
     waterStepperPanel, particlePhysicsPanel, inputPlaytestPanel, networkInspectorPanel,
     physicsStepper: stepper, waterController: water, playtestProvider: playtest, roomServer: room,
-    openPanel, closePanel, togglePanel, closeAllPanels, relayoutPanels, bringPanelToFront,
+    openPanel, closePanel, togglePanel, closeAllPanels, relayoutPanels, reflowOpenPanels, bringPanelToFront,
     getPanelRects: () => ({ ...lastPanelRects }), getActivePanelKey: () => focusStack.getActiveKey(),
     openDrawer: () => setDrawerOpen(true), closeDrawer: () => setDrawerOpen(false), toggleDrawer: () => setDrawerOpen(!drawerOpen),
     getCanonicalMenuHandlers: () => ({ tools_network_inspector: { getChecked: () => networkInspectorPanel.isOpen(), onAction: () => togglePanel('network_inspector') } }),
@@ -223,7 +246,7 @@ export function mountFtEditorV034SystemsDockKit({
       windowObject?.removeEventListener?.('keydown', onKeyDown); windowObject?.removeEventListener?.('resize', onWinResize);
       doc?.removeEventListener?.('click', onDocClick);
       for (const off of focusListeners.splice(0)) off();
-      unsubTheme?.(); unsubTheme = null; focusStack.reset();
+      unsubTheme?.(); unsubTheme = null; resizeObserver?.disconnect?.(); resizeObserver = null; focusStack.reset();
       waterStepperPanel.dispose(); particlePhysicsPanel.dispose(); inputPlaytestPanel.dispose(); networkInspectorPanel.dispose();
       if (owns.stepper) stepper.dispose?.();
       if (owns.playtest) playtest.dispose?.();

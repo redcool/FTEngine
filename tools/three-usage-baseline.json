@@ -13,23 +13,11 @@
     "tools/audit-three-usage.mjs"
   ],
   "summary": {
-    "totalFiles": 12,
-    "totalBareImports": 3,
-    "totalGlobalRefs": 357
+    "totalFiles": 6,
+    "totalBareImports": 1,
+    "totalGlobalRefs": 230
   },
   "files": {
-    "examples/async-streaming/V1150StreamingDemoRuntime.js": {
-      "bareImports": 1,
-      "globalRefs": 44
-    },
-    "examples/build-debug-workbench/V1140SceneAndProbe.js": {
-      "bareImports": 1,
-      "globalRefs": 25
-    },
-    "examples/common/FtShowcaseObjectPicker.js": {
-      "bareImports": 0,
-      "globalRefs": 7
-    },
     "examples/gom-workbench/V1100WorkbenchRuntime.js": {
       "bareImports": 0,
       "globalRefs": 42
@@ -53,18 +41,6 @@
     "examples/souls-dark-slice/SoulsVfxAndAudioDriver.js": {
       "bareImports": 0,
       "globalRefs": 29
-    },
-    "examples/srp-statues/SrpStatuesDemoRuntime.js": {
-      "bareImports": 0,
-      "globalRefs": 14
-    },
-    "examples/srp-statues/SrpStatuesShaderMaterials.js": {
-      "bareImports": 0,
-      "globalRefs": 15
-    },
-    "examples/water2-benchmark/Water2BenchmarkScene.js": {
-      "bareImports": 0,
-      "globalRefs": 22
     }
   }
 }
