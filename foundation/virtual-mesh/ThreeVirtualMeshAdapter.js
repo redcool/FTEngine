@@ -7,9 +7,29 @@ import { parseFtvgHeaderAndTables } from './FtvmBinaryFormat.js';
 import { createFtNaniteDagSelector } from './VirtualMeshDagSelector.js';
 import { createFtNanitePageArena } from './VirtualMeshPageArena.js';
 
-/** 创建 VirtualMesh Three.js 渲染适配器（支持 WebGL2 真逐簇 DAG 与 100K 滞回批选）。 */
+function resolveVmBackend(backendAdapter, rendererNs) {
+  const isDrv = (c) => Boolean(c && typeof c === 'object' && typeof c.capabilities === 'function' && c.math && typeof c.createInstancedMesh === 'function');
+  const drv = isDrv(backendAdapter) ? backendAdapter : (isDrv(rendererNs) ? rendererNs : null);
+  const ns = drv ? (typeof drv.getRawNamespace === 'function' ? drv.getRawNamespace() : null) : (rendererNs && typeof rendererNs === 'object' ? rendererNs : null);
+  return {
+    ok: Boolean(drv || ns),
+    hasBufferAttr: Boolean(drv || typeof ns?.BufferAttribute === 'function'),
+    makeGroup: (name) => { const g = ns?.Group ? new ns.Group() : drv.createGroup(name); g.name = name; return g; },
+    makeInstanced: (geo, mat, cap, name) => {
+      const m = ns?.InstancedMesh ? new ns.InstancedMesh(geo, mat, cap) : drv.createInstancedMesh(geo, mat, cap, name);
+      if (!m.instanceMatrix) m.instanceMatrix = { array: new Float32Array(cap * 16), needsUpdate: false };
+      return m;
+    },
+    makeMat4: () => (ns?.Matrix4 ? new ns.Matrix4() : drv.math.createMat4()),
+    makeGeo: () => (ns?.BufferGeometry ? new ns.BufferGeometry() : drv.createBufferGeometry()),
+    makeAttr: (arr, itemSize) => (ns?.BufferAttribute ? new ns.BufferAttribute(arr, itemSize) : { array: arr, itemSize, count: Math.floor(arr.length / itemSize), needsUpdate: false }),
+  };
+}
+
+/** 创建 VirtualMesh 渲染适配器（支持 IFtWeb3dBackendDriver 与旧版 THREE、WebGL2 真逐簇 DAG 与 100K 滞回批选）。 */
 export function createThreeFtNaniteRenderer({
-  THREE,
+  THREE: rendererNs = null,
+  backendAdapter = null,
   scene,
   ftvmBuffer = null,
   ftvgBuffer = null,
@@ -25,16 +45,16 @@ export function createThreeFtNaniteRenderer({
   fetchImpl = null,
   name = 'FT_VirtualMesh',
 } = {}) {
+  const bk = resolveVmBackend(backendAdapter, rendererNs);
   const rawBuffer = ftvmBuffer || ftvgBuffer;
-  if (!THREE || !scene || !rawBuffer || !material) {
-    throw new Error('createThreeVirtualMeshRenderer requires THREE, scene, ftvmBuffer, material');
+  if (!bk.ok || !scene || !rawBuffer || !material) {
+    throw new Error('createThreeVirtualMeshRenderer requires backendAdapter/THREE, scene, ftvmBuffer, material');
   }
 
   const parsed = parseFtvgHeaderAndTables(rawBuffer);
   const { header, pageTable, clusterMetaF32, clusterMetaU32 } = parsed;
 
-  const group = new THREE.Group();
-  group.name = name;
+  const group = bk.makeGroup(name);
   scene.add(group);
 
   const selector = createFtNaniteDagSelector({
@@ -54,7 +74,7 @@ export function createThreeFtNaniteRenderer({
 
   const lodGpuPool = new Map();     // lod -> { geo, mesh, capacity, clusterCount }
   const clusterGpuPool = new Map(); // cid -> { geo, mesh, capacity, lod }
-  const vpScratch = new THREE.Matrix4();
+  const vpScratch = bk.makeMat4();
   let currentErrorThresholdPx = Math.max(0.25, Number(errorThresholdPx) || 1.0);
   let currentSelectionMode = selectionMode;
   let maxInstanceScale = 1;
@@ -85,11 +105,11 @@ export function createThreeFtNaniteRenderer({
       for (let t = 0; t < dec.indices.length; t += 1) idx[iOff + t] = dec.indices[t] + vOff;
       vOff += vCnt; iOff += dec.indices.length;
     }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
-    geo.setAttribute('aClusterId', new THREE.BufferAttribute(cluIdAttr, 1));
-    if (typeof THREE.BufferAttribute === 'function') geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    const geo = bk.makeGeo();
+    geo.setAttribute('position', bk.makeAttr(pos, 3));
+    geo.setAttribute('normal', bk.makeAttr(nrm, 3));
+    geo.setAttribute('aClusterId', bk.makeAttr(cluIdAttr, 1));
+    if (bk.hasBufferAttr) geo.setIndex(bk.makeAttr(idx, 1));
     return geo;
   }
 
@@ -100,7 +120,7 @@ export function createThreeFtNaniteRenderer({
       group.remove(entry.mesh);
       entry.mesh.dispose?.();
       const nextCap = Math.min(selector.capacity, Math.max(needed, entry.capacity * 2, minCap));
-      const nextMesh = new THREE.InstancedMesh(entry.geo, activeMaterial, nextCap);
+      const nextMesh = bk.makeInstanced(entry.geo, activeMaterial, nextCap, `${name}_${tag}`);
       nextMesh.name = `${name}_${tag}`;
       nextMesh.frustumCulled = false;
       nextMesh.count = 0;
@@ -113,7 +133,7 @@ export function createThreeFtNaniteRenderer({
     const geo = buildGeoFromClusters(cids);
     if (!geo) return null;
     const initCap = Math.min(selector.capacity, Math.max(needed, minCap));
-    const mesh = new THREE.InstancedMesh(geo, activeMaterial, initCap);
+    const mesh = bk.makeInstanced(geo, activeMaterial, initCap, `${name}_${tag}`);
     mesh.name = `${name}_${tag}`;
     mesh.frustumCulled = false;
     mesh.count = 0;
@@ -157,7 +177,7 @@ export function createThreeFtNaniteRenderer({
     syncActiveMaterial();
     camera.updateMatrixWorld?.();
     let vp16 = null;
-    if (camera.projectionMatrix && camera.matrixWorldInverse) {
+    if (typeof vpScratch?.multiplyMatrices === 'function' && camera.projectionMatrix && camera.matrixWorldInverse) {
       vpScratch.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       vp16 = vpScratch.elements;
     }

@@ -9,6 +9,7 @@ export * from './FtSceneOrientationGizmo.js';
 export * from './FtGizmoSettingsStore.js';
 export * from './FtGizmoSettingsPanel.js';
 export * from './FtAiAndAnimDebugPanel.js';
+export * from './FtNetRoomReplicationView.js';
 export * from './FtNetworkInspectorPanel.js';
 export * from './FtHierarchyTreeView.js';
 export * from './FtInspectorGameObjectHeader.js';

@@ -8,6 +8,12 @@ import { QUALITY_TIERS } from '../../quality/QualityContracts.js';
 import { SAFE_BLEND_INTENTS } from '../common/GpuTextureAndBufferTools.js';
 import { createFTGraphicsSync } from '../graphics/FtGraphicsContext.js';
 import { resolveShellFurLayerConfig, FUR_ALPHA_MODES, FUR_EDGE_MODES } from './ShellFurRenderer.js';
+import {
+  resolveRenderingBackend, canBackendMountShellFur, hasBackendInstancedMeshCtor,
+  makeBackendSphereGeometry, makeBackendPlaneGeometry, makeBackendVec2, makeBackendVec3,
+  makeBackendMat4, makeBackendShaderMaterialWithBlending, makeBackendMesh,
+  makeBackendInstancedMesh, makeBackendGroup,
+} from '../../backend-adapter/index.js';
 
 export const THREE_GLSL3_SHELL_FUR_MOUNT_VERT = /* glsl */ `
 uniform float uTime;
@@ -132,19 +138,12 @@ void main() {
 }
 `;
 
-function makeVec3(THREE, x, y, z) {
-  if (THREE && typeof THREE.Vector3 === 'function') return new THREE.Vector3(x, y, z);
-  return {
-    x, y, z,
-    set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; return this; },
-  };
-}
-
 /**
- * 在真实 Three.js 场景中挂载多层实例化壳体短毛（默认 High 4 层 1 DC；Low 自动 0 壳体 CharlieD 回退）。
+ * 在场景中挂载多层实例化壳体短毛（支持 backendAdapter 与旧版 THREE；默认 High 4 层 1 DC；Low 自动 0 壳体 CharlieD 回退）。
  */
 export function mountShellFurToThree({
   THREE = null,
+  backendAdapter = null,
   scene = null,
   graphics = null,
   enabled = true,
@@ -168,6 +167,7 @@ export function mountShellFurToThree({
   tipColor = [0.68, 0.58, 0.44],
   windVec = [0.018, 0, 0.012],
 } = {}) {
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
   let isEnabled = Boolean(enabled);
   let currentTier = String(qualityTier || QUALITY_TIERS.HIGH).toLowerCase();
   let currentAlphaMode = alphaMode === FUR_ALPHA_MODES.ALPHA_BLEND_WBOIT ? FUR_ALPHA_MODES.ALPHA_BLEND_WBOIT : FUR_ALPHA_MODES.ALPHA_TEST;
@@ -189,19 +189,14 @@ export function mountShellFurToThree({
   let originShiftTotal = [0, 0, 0];
   let disposed = false;
   const ownsGraphics = !graphics;
-  const gfx = graphics || createFTGraphicsSync({ THREE, deviceProfile });
+  const gfx = graphics || createFTGraphicsSync({ THREE, backendAdapter, deviceProfile });
   const blendPolicy = gfx.resolveBlending(SAFE_BLEND_INTENTS.COLD_IRON_OPAQUE, { deviceProfile });
   const alphaBlendPolicy = gfx.resolveBlending(SAFE_BLEND_INTENTS.ALPHA, { deviceProfile });
 
   const maxCapLayers = Math.max(4, Math.min(16, requestedLayers));
 
-  function canMountThree() {
-    return Boolean(
-      THREE &&
-        typeof THREE.ShaderMaterial === 'function' &&
-        typeof THREE.Mesh === 'function' &&
-        (typeof THREE.SphereGeometry === 'function' || typeof THREE.PlaneGeometry === 'function')
-    );
+  function canMountBackend() {
+    return canBackendMountShellFur(backendCtx);
   }
 
   function applyLayerConfigToGpu() {
@@ -231,39 +226,39 @@ export function mountShellFurToThree({
   }
 
   function mountGpuIfNeeded() {
-    if (!isEnabled || disposed || group || !canMountThree()) return;
+    if (!isEnabled || disposed || group || !canMountBackend()) return;
 
+    const preferSphere = !backendCtx.rawThree || typeof backendCtx.rawThree.SphereGeometry === 'function';
     geometry = customGeometry || (
-      typeof THREE.SphereGeometry === 'function'
-        ? new THREE.SphereGeometry(safeRadius, 28, 20)
-        : new THREE.PlaneGeometry(safeRadius * 2, safeRadius * 2, 8, 8)
+      preferSphere
+        ? makeBackendSphereGeometry(backendCtx, safeRadius, 28, 20)
+        : makeBackendPlaneGeometry(backendCtx, safeRadius * 2, safeRadius * 2, 8, 8)
     );
-    const makeVec2 = (x, y) => (THREE?.Vector2 ? new THREE.Vector2(x, y) : { x, y, set(nx, ny) { this.x = nx; this.y = ny; return this; } });
 
     const makeUniforms = (isShell) => ({
       uTime: { value: elapsed },
       uShellCount: { value: Math.max(1, layerCfg.activeLayerCount) },
       uShellLength: { value: Number(shellLength) || 0.055 },
       uGravityDroop: { value: Number(gravityDroop) || 0.016 },
-      uWindVec: { value: makeVec3(THREE, windVec[0] || 0, windVec[1] || 0, windVec[2] || 0) },
+      uWindVec: { value: makeBackendVec3(backendCtx, windVec[0] || 0, windVec[1] || 0, windVec[2] || 0) },
       uIsShellPass: { value: isShell ? 1.0 : 0.0 },
       uCharlieFallback: { value: layerCfg.usesCharlieFallback ? 1.0 : 0.0 },
       uAlphaMode: { value: currentAlphaMode === FUR_ALPHA_MODES.ALPHA_BLEND_WBOIT ? 1.0 : 0.0 },
       uFurEdgeMode: { value: currentEdgeMode },
-      uThicknessRange: { value: makeVec2(Number(thicknessRange?.[0] ?? 0.14), Number(thicknessRange?.[1] ?? 0.86)) },
+      uThicknessRange: { value: makeBackendVec2(backendCtx, Number(thicknessRange?.[0] ?? 0.14), Number(thicknessRange?.[1] ?? 0.86)) },
       uAlphaCutoff: { value: Math.max(0.05, Math.min(0.95, Number(alphaCutoff) || 0.28)) },
       uRimIntensity: { value: Math.max(0, Math.min(2.5, Number(rimIntensity) || 0.42)) },
-      uFlowDir: { value: makeVec2(Number(flowDir?.[0]) || 0, Number(flowDir?.[1]) || 0) },
-      uBaseColor: { value: makeVec3(THREE, baseColor[0] ?? 0.32, baseColor[1] ?? 0.27, baseColor[2] ?? 0.21) },
-      uTipColor: { value: makeVec3(THREE, tipColor[0] ?? 0.68, tipColor[1] ?? 0.58, tipColor[2] ?? 0.44) },
-      uSunDir: { value: makeVec3(THREE, 0.45, 0.82, 0.35) },
+      uFlowDir: { value: makeBackendVec2(backendCtx, Number(flowDir?.[0]) || 0, Number(flowDir?.[1]) || 0) },
+      uBaseColor: { value: makeBackendVec3(backendCtx, baseColor[0] ?? 0.32, baseColor[1] ?? 0.27, baseColor[2] ?? 0.21) },
+      uTipColor: { value: makeBackendVec3(backendCtx, tipColor[0] ?? 0.68, tipColor[1] ?? 0.58, tipColor[2] ?? 0.44) },
+      uSunDir: { value: makeBackendVec3(backendCtx, 0.45, 0.82, 0.35) },
       uRootAo: { value: Math.max(0.1, Math.min(0.95, Number(rootAo) || 0.36)) },
       uStrandTiling: { value: Math.max(12.0, Number(strandTiling) || 56.0) },
     });
 
     const shaderOpts = (isShell) => ({
-      ...(THREE.GLSL3 ? { glslVersion: THREE.GLSL3 } : {}),
-      side: isShell && THREE.DoubleSide !== undefined ? THREE.DoubleSide : THREE.FrontSide,
+      glsl3: true,
+      side: isShell ? 'double' : 'front',
       blending: blendPolicy.blending,
       depthWrite: blendPolicy.depthWrite,
       uniforms: makeUniforms(isShell),
@@ -271,22 +266,20 @@ export function mountShellFurToThree({
       fragmentShader: THREE_GLSL3_SHELL_FUR_MOUNT_FRAG,
     });
 
-    baseMaterial = new THREE.ShaderMaterial(shaderOpts(false));
-    shellMaterial = new THREE.ShaderMaterial(shaderOpts(true));
-    baseMesh = new THREE.Mesh(geometry, baseMaterial);
-    baseMesh.name = 'FtShellFurBaseMesh';
+    baseMaterial = makeBackendShaderMaterialWithBlending(backendCtx, shaderOpts(false));
+    shellMaterial = makeBackendShaderMaterialWithBlending(backendCtx, shaderOpts(true));
+    baseMesh = makeBackendMesh(backendCtx, geometry, baseMaterial, 'FtShellFurBaseMesh');
 
-    if (typeof THREE.InstancedMesh === 'function') {
-      shellInstancedMesh = new THREE.InstancedMesh(geometry, shellMaterial, maxCapLayers);
-      shellInstancedMesh.name = 'FtShellFurInstancedShells';
-      const idMat = typeof THREE.Matrix4 === 'function' ? new THREE.Matrix4() : null;
+    if (hasBackendInstancedMeshCtor(backendCtx)) {
+      shellInstancedMesh = makeBackendInstancedMesh(backendCtx, geometry, shellMaterial, maxCapLayers, 'FtShellFurInstancedShells');
+      const idMat = makeBackendMat4(backendCtx);
       if (idMat && typeof shellInstancedMesh.setMatrixAt === 'function') {
         for (let i = 0; i < maxCapLayers; i += 1) shellInstancedMesh.setMatrixAt(i, idMat);
         if (shellInstancedMesh.instanceMatrix) shellInstancedMesh.instanceMatrix.needsUpdate = true;
       }
     }
 
-    group = typeof THREE.Group === 'function' ? new THREE.Group() : { name: 'FtShellFurGroup', position: { x: 0, y: 0, z: 0 }, add() {} };
+    group = makeBackendGroup(backendCtx, 'FtShellFurGroup') || { name: 'FtShellFurGroup', position: { x: 0, y: 0, z: 0 }, add() {} };
     group.name = 'FtShellFurGroup';
     const gx = pos[0] + originShiftTotal[0];
     const gy = pos[1] + originShiftTotal[1];

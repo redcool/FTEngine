@@ -212,36 +212,56 @@ fn fsSky1Main(in : SkyVsOut) -> @location(0) vec4<f32> {
 }
 `;
 
-/** 依赖注入式挂载 Three.js Sky1 云幕穹顶（零全局 THREE 耦合，4 轮 dispose +0/+0）。 */
-export function createFtSky1CloudDome({ THREE, scene = null, fractalSimplexTex = null, noise4LayersTex = null, params = {} } = {}) {
-  if (!THREE) throw new Error('createFtSky1CloudDome requires THREE namespace');
+function resolveSky1Backend(backendAdapter, rendererNs) {
+  const isDrv = (c) => Boolean(c && typeof c === 'object' && typeof c.capabilities === 'function' && c.math && typeof c.createShaderMaterial === 'function');
+  const drv = isDrv(backendAdapter) ? backendAdapter : (isDrv(rendererNs) ? rendererNs : null);
+  const ns = drv ? (typeof drv.getRawNamespace === 'function' ? drv.getRawNamespace() : null) : (rendererNs && typeof rendererNs === 'object' ? rendererNs : null);
+  return { drv, ns, ok: Boolean(drv || ns) };
+}
+
+/** 依赖注入式挂载 Sky1 云幕穹顶（支持 IFtWeb3dBackendDriver 与旧版 THREE，零全局耦合，4 轮 dispose +0/+0）。 */
+export function createFtSky1CloudDome({ THREE: rendererNs = null, backendAdapter = null, scene = null, fractalSimplexTex = null, noise4LayersTex = null, params = {} } = {}) {
+  const { drv, ns, ok } = resolveSky1Backend(backendAdapter, rendererNs);
+  if (!ok) throw new Error('createFtSky1CloudDome requires backendAdapter or THREE namespace');
   const cfg = { ...FT_SKY1_DEFAULTS, ...params };
   let ownedFallbackTex = null;
   if (!fractalSimplexTex || !noise4LayersTex) {
-    ownedFallbackTex = new THREE.DataTexture(new Uint8Array([168, 172, 180, 200]), 1, 1);
-    ownedFallbackTex.wrapS = THREE.RepeatWrapping; ownedFallbackTex.wrapT = THREE.RepeatWrapping; ownedFallbackTex.needsUpdate = true;
+    const px = new Uint8Array([168, 172, 180, 200]);
+    if (ns && typeof ns.DataTexture === 'function') {
+      ownedFallbackTex = new ns.DataTexture(px, 1, 1);
+      ownedFallbackTex.wrapS = ns.RepeatWrapping; ownedFallbackTex.wrapT = ns.RepeatWrapping; ownedFallbackTex.needsUpdate = true;
+    } else if (drv) {
+      ownedFallbackTex = drv.createDataTexture({ data: px, width: 1, height: 1, wrapS: 'repeat', wrapT: 'repeat' });
+    }
   }
-  const geometry = new THREE.SphereGeometry(cfg.domeRadius, 44, 28);
+  const geometry = ns && typeof ns.SphereGeometry === 'function'
+    ? new ns.SphereGeometry(cfg.domeRadius, 44, 28)
+    : drv.createBufferGeometry({ attributes: { position: { array: new Float32Array(72), itemSize: 3 } } });
+  const makeVec3 = (x, y, z) => (ns?.Vector3 ? new ns.Vector3(x, y, z) : drv.math.createVec3(x, y, z));
+  const makeVec4 = (x, y, z, w) => (ns?.Vector4 ? new ns.Vector4(x, y, z, w) : drv.math.createVec4(x, y, z, w));
+  const makeCol = (r, g, b) => (ns?.Color ? new ns.Color(r, g, b) : { r, g, b });
   const sl0 = Math.hypot(cfg.sunDirection[0], cfg.sunDirection[1], cfg.sunDirection[2]) || 1;
   const uniforms = {
     uFractalSimplexTex: { value: fractalSimplexTex || ownedFallbackTex },
     uNoise4LayersTex: { value: noise4LayersTex || ownedFallbackTex },
-    uSunDir: { value: new THREE.Vector3(cfg.sunDirection[0] / sl0, cfg.sunDirection[1] / sl0, cfg.sunDirection[2] / sl0) },
-    uZenithColor: { value: new THREE.Color(cfg.zenithColor[0], cfg.zenithColor[1], cfg.zenithColor[2]) },
-    uMidSkyColor: { value: new THREE.Color(cfg.midSkyColor[0], cfg.midSkyColor[1], cfg.midSkyColor[2]) },
-    uHorizonColor: { value: new THREE.Color(cfg.horizonColor[0], cfg.horizonColor[1], cfg.horizonColor[2]) },
-    uGroundColor: { value: new THREE.Color(cfg.groundColor[0], cfg.groundColor[1], cfg.groundColor[2]) },
-    uCloudLitColor: { value: new THREE.Color(cfg.cloudLitColor[0], cfg.cloudLitColor[1], cfg.cloudLitColor[2]) },
-    uCloudShadowColor: { value: new THREE.Color(cfg.cloudShadowColor[0], cfg.cloudShadowColor[1], cfg.cloudShadowColor[2]) },
-    uCloudParams: { value: new THREE.Vector4(cfg.cloudAltitude, cfg.cloudTiling, cfg.cloudCoverage, cfg.cloudDensity) },
-    uWindAndTime: { value: new THREE.Vector4(cfg.windDirection[0] * cfg.windSpeed, cfg.windDirection[1] * cfg.windSpeed, 0, cfg.cirrusAmount) },
+    uSunDir: { value: makeVec3(cfg.sunDirection[0] / sl0, cfg.sunDirection[1] / sl0, cfg.sunDirection[2] / sl0) },
+    uZenithColor: { value: makeCol(cfg.zenithColor[0], cfg.zenithColor[1], cfg.zenithColor[2]) },
+    uMidSkyColor: { value: makeCol(cfg.midSkyColor[0], cfg.midSkyColor[1], cfg.midSkyColor[2]) },
+    uHorizonColor: { value: makeCol(cfg.horizonColor[0], cfg.horizonColor[1], cfg.horizonColor[2]) },
+    uGroundColor: { value: makeCol(cfg.groundColor[0], cfg.groundColor[1], cfg.groundColor[2]) },
+    uCloudLitColor: { value: makeCol(cfg.cloudLitColor[0], cfg.cloudLitColor[1], cfg.cloudLitColor[2]) },
+    uCloudShadowColor: { value: makeCol(cfg.cloudShadowColor[0], cfg.cloudShadowColor[1], cfg.cloudShadowColor[2]) },
+    uCloudParams: { value: makeVec4(cfg.cloudAltitude, cfg.cloudTiling, cfg.cloudCoverage, cfg.cloudDensity) },
+    uWindAndTime: { value: makeVec4(cfg.windDirection[0] * cfg.windSpeed, cfg.windDirection[1] * cfg.windSpeed, 0, cfg.cirrusAmount) },
   };
-  const material = new THREE.ShaderMaterial({
-    ...(THREE.GLSL3 ? { glslVersion: THREE.GLSL3 } : {}),
-    side: THREE.BackSide, depthWrite: false, uniforms,
-    vertexShader: THREE_GLSL3_FT_SKY1_VERT, fragmentShader: THREE_GLSL3_FT_SKY1_FRAG,
-  });
-  const mesh = new THREE.Mesh(geometry, material);
+  const material = ns && typeof ns.ShaderMaterial === 'function'
+    ? new ns.ShaderMaterial({
+        ...(ns.GLSL3 ? { glslVersion: ns.GLSL3 } : {}),
+        side: ns.BackSide, depthWrite: false, uniforms,
+        vertexShader: THREE_GLSL3_FT_SKY1_VERT, fragmentShader: THREE_GLSL3_FT_SKY1_FRAG,
+      })
+    : drv.createShaderMaterial({ glsl3: true, side: 'back', depthWrite: false, uniforms, vertexShader: THREE_GLSL3_FT_SKY1_VERT, fragmentShader: THREE_GLSL3_FT_SKY1_FRAG });
+  const mesh = ns && typeof ns.Mesh === 'function' ? new ns.Mesh(geometry, material) : drv.createMesh(geometry, material, 'FtSky1CloudDome');
   mesh.frustumCulled = false; mesh.renderOrder = -20;
   scene?.add?.(mesh);
   let disposed = false;

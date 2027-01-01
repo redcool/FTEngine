@@ -20,6 +20,11 @@ import {
   normalizeWorldOrigin,
   resolveWaterPlaneConfig,
 } from './TerrainWaterSplatConfig.js';
+import {
+  resolveRenderingBackend, canBackendMountTerrainOrWater, makeBackendPlaneGeometry,
+  makeBackendBufferAttribute, makeBackendDataTexture, makeBackendShaderMaterial,
+  makeBackendTerrainSurfaceMaterial, makeBackendMesh, makeBackendVec3, makeBackendVec4,
+} from '../../backend-adapter/index.js';
 
 export { SPLAT_CHANNEL_SEMANTICS };
 
@@ -125,10 +130,11 @@ function clamp(v, lo, hi) {
 }
 
 /**
- * 一键创建语义地形 + 可变弹坑高度场 + 河道深度水体 + 3 层水花 + 局部滚动场的 Three.js 运行期适配器。
+ * 一键创建语义地形 + 可变弹坑高度场 + 河道深度水体 + 3 层水花 + 局部滚动场的运行期适配器（支持 backendAdapter 与旧版 THREE）。
  */
 export function createThreeTerrainAndWaterAdapter({
   THREE = null,
+  backendAdapter = null,
   scene = null,
   worldOrigin = [0, 0, 0],
   terrainRecipe = {},
@@ -139,6 +145,7 @@ export function createThreeTerrainAndWaterAdapter({
   oceanKtx2Array = null,
   rvtOptions = {},
 } = {}) {
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
   const originVec = normalizeWorldOrigin(worldOrigin ?? terrainRecipe.worldOrigin);
   const reqSize = Math.max(16, Number(terrainRecipe.worldSizeMeters || terrainRecipe.worldWidthMeters) || 128);
   const reqGrid = Math.max(4, Math.trunc(Number(terrainRecipe.gridResolution || terrainRecipe.gridWidth) || 65));
@@ -267,7 +274,9 @@ export function createThreeTerrainAndWaterAdapter({
     const posAttr = geo?.attributes?.position;
     if (!posAttr || typeof posAttr.count !== 'number') return false;
     const count = posAttr.count;
-    const hasBufferAttr = Boolean(THREE && typeof THREE.BufferAttribute === 'function' && typeof geo.setAttribute === 'function');
+    const hasBufferAttr = Boolean(
+      backendCtx.hasBackend && (!backendCtx.rawThree || typeof backendCtx.rawThree.BufferAttribute === 'function') && typeof geo.setAttribute === 'function'
+    );
     const colors = hasBufferAttr ? new Float32Array(count * 3) : null;
 
     for (let i = 0; i < count; i += 1) {
@@ -286,32 +295,10 @@ export function createThreeTerrainAndWaterAdapter({
     }
     posAttr.needsUpdate = true;
     if (colors) {
-      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      geo.setAttribute('color', makeBackendBufferAttribute(backendCtx, colors, 3));
     }
     if (typeof geo.computeVertexNormals === 'function') geo.computeVertexNormals();
     return Boolean(colors);
-  }
-
-  function makeVec3(x, y, z) {
-    if (THREE && typeof THREE.Vector3 === 'function') return new THREE.Vector3(x, y, z);
-    return { x, y, z };
-  }
-
-  function makeVec4(x, y, z, w) {
-    if (THREE && typeof THREE.Vector4 === 'function') return new THREE.Vector4(x, y, z, w);
-    return {
-      x,
-      y,
-      z,
-      w,
-      set(nx, ny, nz, nw) {
-        this.x = nx;
-        this.y = ny;
-        this.z = nz;
-        this.w = nw;
-        return this;
-      },
-    };
   }
 
   const waterCfg = resolveWaterPlaneConfig(waterOptions, resolvedWorldSize, originVec);
@@ -326,49 +313,47 @@ export function createThreeTerrainAndWaterAdapter({
   }
 
   function mountWaterMeshIfNeeded() {
-    if (!waterEnabled || waterMesh || !THREE || typeof THREE.PlaneGeometry !== 'function' || typeof THREE.Mesh !== 'function') return;
-    const MatCtor = THREE.MeshStandardMaterial || THREE.MeshBasicMaterial;
-    waterGeometry = new THREE.PlaneGeometry(waterCfg.width, waterCfg.depth, 16, 48);
-    if (typeof waterGeometry.rotateX === 'function') waterGeometry.rotateX(-Math.PI * 0.5);
+    if (!waterEnabled || waterMesh || !canBackendMountTerrainOrWater(backendCtx)) return;
+    waterGeometry = makeBackendPlaneGeometry(backendCtx, waterCfg.width, waterCfg.depth, 16, 48);
+    if (typeof waterGeometry?.rotateX === 'function') waterGeometry.rotateX(-Math.PI * 0.5);
     const waveRes = interactiveField.resolution || 128;
     interactiveField.syncRgba8UploadBuffer?.();
-    if (typeof THREE.DataTexture === 'function' && interactiveField.rgba8UploadBuffer) {
-      waterWaveDataTexture = new THREE.DataTexture(interactiveField.rgba8UploadBuffer, waveRes, waveRes, THREE.RGBAFormat, THREE.UnsignedByteType);
-      waterWaveDataTexture.wrapS = THREE.ClampToEdgeWrapping;
-      waterWaveDataTexture.wrapT = THREE.ClampToEdgeWrapping;
-      waterWaveDataTexture.minFilter = THREE.LinearFilter;
-      waterWaveDataTexture.magFilter = THREE.LinearFilter;
-      waterWaveDataTexture.generateMipmaps = false;
-      waterWaveDataTexture.anisotropy = 1;
-      waterWaveDataTexture.needsUpdate = true;
-      waterWaveTextureBytes = interactiveField.rgba8UploadBuffer.byteLength;
+    if (interactiveField.rgba8UploadBuffer) {
+      waterWaveDataTexture = makeBackendDataTexture(backendCtx, {
+        data: interactiveField.rgba8UploadBuffer, width: waveRes, height: waveRes,
+        format: 'rgba', type: 'unsigned_byte', wrapS: 'clamp', wrapT: 'clamp',
+        minFilter: 'linear', magFilter: 'linear', generateMipmaps: false,
+      });
+      if (waterWaveDataTexture) {
+        if ('anisotropy' in waterWaveDataTexture) waterWaveDataTexture.anisotropy = 1;
+        waterWaveTextureBytes = interactiveField.rgba8UploadBuffer.byteLength;
+      }
     }
     const b = typeof interactiveField.getWorldBounds === 'function' ? interactiveField.getWorldBounds() : { minX: -16, maxX: 16, minZ: -16, maxZ: 16 };
     const invW = 1 / Math.max(1e-3, b.maxX - b.minX);
     const invD = 1 / Math.max(1e-3, b.maxZ - b.minZ);
-    if (typeof THREE.ShaderMaterial === 'function' && waterWaveDataTexture) {
-      waterMaterial = new THREE.ShaderMaterial({
-        ...(THREE.GLSL3 ? { glslVersion: THREE.GLSL3 } : {}),
-        transparent: true, depthWrite: false,
+    if (waterWaveDataTexture) {
+      waterMaterial = makeBackendShaderMaterial(backendCtx, {
+        glsl3: true, transparent: true, depthWrite: false,
         uniforms: {
           uTime: { value: elapsedWaterTime },
           uWaveFieldTex: { value: waterWaveDataTexture },
-          uFieldBounds: { value: makeVec4(b.minX, b.minZ, invW, invD) },
-          uShallowColor: { value: makeVec3(...waterCfg.shallowColor) },
-          uDeepColor: { value: makeVec3(...waterCfg.deepColor) },
-          uSkyReflectColor: { value: makeVec3(...waterCfg.skyReflectColor) },
-          uSunDir: { value: makeVec3(0.45, 0.82, 0.35) },
+          uFieldBounds: { value: makeBackendVec4(backendCtx, b.minX, b.minZ, invW, invD) },
+          uShallowColor: { value: makeBackendVec3(backendCtx, ...waterCfg.shallowColor) },
+          uDeepColor: { value: makeBackendVec3(backendCtx, ...waterCfg.deepColor) },
+          uSkyReflectColor: { value: makeBackendVec3(backendCtx, ...waterCfg.skyReflectColor) },
+          uSunDir: { value: makeBackendVec3(backendCtx, 0.45, 0.82, 0.35) },
           uOpacity: { value: waterCfg.opacity },
         },
         vertexShader: THREE_GLSL3_DYNAMIC_WATER_VERT,
         fragmentShader: THREE_GLSL3_DYNAMIC_WATER_FRAG,
       });
-    } else if (MatCtor) {
-      waterMaterial = new MatCtor({ color: 0x1d6c88, roughness: 0.22, metalness: 0.12, transparent: true, opacity: waterCfg.opacity });
+    }
+    if (!waterMaterial) {
+      waterMaterial = makeBackendTerrainSurfaceMaterial(backendCtx, { color: 0x1d6c88, roughness: 0.22, metalness: 0.12, transparent: true, opacity: waterCfg.opacity });
     }
     if (waterMaterial) {
-      waterMesh = new THREE.Mesh(waterGeometry, waterMaterial);
-      waterMesh.name = 'FtSplineWaterSurface';
+      waterMesh = makeBackendMesh(backendCtx, waterGeometry, waterMaterial, 'FtSplineWaterSurface');
       const mountX = waterCfg.centerX + originShiftTotal[0];
       const mountY = waterCfg.waterY + originShiftTotal[1];
       const mountZ = waterCfg.centerZ + originShiftTotal[2];
@@ -390,26 +375,22 @@ export function createThreeTerrainAndWaterAdapter({
   }
 
   // 可选自动装配真实高度场起伏地形网格与动态水波着色器网格
-  if (THREE && typeof THREE.PlaneGeometry === 'function' && typeof THREE.Mesh === 'function') {
+  if (canBackendMountTerrainOrWater(backendCtx)) {
     const size = resolvedWorldSize;
     const segs = Math.max(1, Math.min(64, resolvedGridRes - 1));
-    const MatCtor = THREE.MeshStandardMaterial || THREE.MeshBasicMaterial;
     if (autoMountTerrain) {
-      terrainGeometry = new THREE.PlaneGeometry(size, size, segs, segs);
-      if (typeof terrainGeometry.rotateX === 'function') terrainGeometry.rotateX(-Math.PI * 0.5);
+      terrainGeometry = makeBackendPlaneGeometry(backendCtx, size, size, segs, segs);
+      if (typeof terrainGeometry?.rotateX === 'function') terrainGeometry.rotateX(-Math.PI * 0.5);
       const hasVertexColors = buildInitialTerrainVertices(terrainGeometry);
-      terrainMaterial = MatCtor
-        ? new MatCtor({
-            color: hasVertexColors ? 0xffffff : 0x5c6654,
-            vertexColors: hasVertexColors,
-            map: injectedSplatTextures?.baseMap || null,
-            roughness: 0.9,
-            metalness: 0.05,
-          })
-        : null;
+      terrainMaterial = makeBackendTerrainSurfaceMaterial(backendCtx, {
+        color: hasVertexColors ? 0xffffff : 0x5c6654,
+        vertexColors: hasVertexColors,
+        map: injectedSplatTextures?.baseMap || null,
+        roughness: 0.9,
+        metalness: 0.05,
+      });
       if (terrainMaterial) {
-        terrainMesh = new THREE.Mesh(terrainGeometry, terrainMaterial);
-        terrainMesh.name = 'FtTerrainMeshletSurface';
+        terrainMesh = makeBackendMesh(backendCtx, terrainGeometry, terrainMaterial, 'FtTerrainMeshletSurface');
         terrainMesh.position.set?.(originVec[0], originVec[1], originVec[2]);
         if (!terrainMesh.position.set) { terrainMesh.position.x = originVec[0]; terrainMesh.position.y = originVec[1]; terrainMesh.position.z = originVec[2]; }
         terrainMesh.receiveShadow = true;

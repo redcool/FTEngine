@@ -13,26 +13,18 @@ import { FT_WATER2_TRACKS, createFtWater2DualTrackController } from './FtWater2D
 import { THREE_GLSL3_FTWATER2_VERT, THREE_GLSL3_FTWATER2_FRAG } from './FtWater2OpticalShaders.js';
 import { FT_WATER_FLOW_PRESETS, FT_WATER_FLOW_DEFAULTS, createFtWaterFlowMapTexture } from './FtWaterFlowMap.js';
 import { FT_WATER_DEFAULT_TILING_OFFSET } from './FtWaterKtx2TierLoader.js';
+import {
+  resolveRenderingBackend, makeBackendVec2, makeBackendVec3, makeBackendVec4, makeBackendMat4,
+  makeBackendColorLinear, makeBackendBufferGeometry, makeBackendBufferAttribute,
+  makeBackendDataTexture, makeBackendRgbaArrayTexture, makeBackendShaderMaterialWithBlending,
+  makeBackendMesh, hasBackendDepthRtCtors, makeBackendDepthCaptureTarget,
+} from '../../backend-adapter/index.js';
 
-const makeVec2 = (T, x, y) => (typeof T.Vector2 === 'function' ? new T.Vector2(x, y) : { x, y, set(nx, ny) { this.x = nx; this.y = ny; return this; } });
-const makeVec3 = (T, x, y, z) => (typeof T.Vector3 === 'function' ? new T.Vector3(x, y, z) : { x, y, z, set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; return this; } });
-const makeVec4 = (T, x, y, z, w) => (typeof T.Vector4 === 'function' ? new T.Vector4(x, y, z, w) : { x, y, z, w, set(nx, ny, nz, nw) { this.x = nx; this.y = ny; this.z = nz; this.w = nw; return this; } });
-const makeMat4 = (T) => (typeof T.Matrix4 === 'function' ? new T.Matrix4() : { elements: new Float32Array(16), multiplyMatrices() { return this; } });
-const makeColorLinear = (T, r, g, b) => (typeof T.Color === 'function' ? new T.Color(r, g, b) : { r, g, b });
 const finNum = (v, fb) => (Number.isFinite(Number(v)) ? Number(v) : fb);
 
-function createRgbaArrayTex(THREE, bytes, width, height, layers) {
-  const tex = typeof THREE.DataArrayTexture === 'function' ? new THREE.DataArrayTexture(bytes, width, height, layers) : new THREE.DataTexture(bytes, width, height);
-  tex.format = THREE.RGBAFormat; tex.type = THREE.UnsignedByteType;
-  tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;
-  tex.minFilter = THREE.LinearFilter; tex.magFilter = THREE.LinearFilter;
-  tex.unpackAlignment = 1; tex.generateMipmaps = false; tex.needsUpdate = true;
-  return tex;
-}
-
-/** 将 FTWater 2.1 双轨水体（单 Mesh 密网格 Cube / Clipmap + FlowMap + TilingOffset + PowerWater 5 联贴图）挂载至 Three.js。 */
+/** 将 FTWater 2.1 双轨水体（单 Mesh 密网格 Cube / Clipmap + FlowMap + TilingOffset + PowerWater 5 联贴图）挂载至后端（兼容 backendAdapter 与旧版 THREE）。 */
 export function mountFtWater2ToThree({
-  THREE, scene = null, graphics = null, controller = null, controllerOptions = {},
+  THREE = null, backendAdapter = null, scene = null, graphics = null, controller = null, controllerOptions = {},
   enabled = true, deviceProfile = null, powerTextures = null, cutawayBox = null,
   flowPreset = FT_WATER_FLOW_PRESETS.STILL_OCEAN, flowStrength = FT_WATER_FLOW_DEFAULTS.flowStrength, flowSpeed = FT_WATER_FLOW_DEFAULTS.flowSpeed,
   waveTilingOffset = [FT_WATER_DEFAULT_TILING_OFFSET.tileScaleA, FT_WATER_DEFAULT_TILING_OFFSET.tileScaleB, 0, 0],
@@ -42,7 +34,8 @@ export function mountFtWater2ToThree({
   shoreFadeDepth = 0.18, foamDepth = 0.92, shallowDampDepth = 2.3,
   sparkleIntensity = 1.35, microNormalStrength = 1.0, seabedShape = [4.0, 0.14, 1.4, 0.0],
 } = {}) {
-  if (!THREE) throw new Error('mountFtWater2ToThree 需要 THREE 命名空间');
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
+  if (!backendCtx.hasBackend) throw new Error('mountFtWater2ToThree 需要 backendAdapter 或 THREE 命名空间');
   let active = Boolean(enabled), disposed = false, extPowerTex = powerTextures;
   let curFlowPreset = flowPreset, curFlowStrength = finNum(flowStrength, 0.45), curFlowSpeed = finNum(flowSpeed, 0.28);
   let curTiling = [finNum(waveTilingOffset[0], 2.4), finNum(waveTilingOffset[1], 0.89), finNum(waveTilingOffset[2], 0), finNum(waveTilingOffset[3], 0)];
@@ -57,7 +50,7 @@ export function mountFtWater2ToThree({
   };
 
   const ownsController = !controller, ctrl = controller || createFtWater2DualTrackController({ enabled: active, flowPreset: curFlowPreset, flowStrength: curFlowStrength, ...controllerOptions });
-  const ownsGraphics = !graphics, gfx = graphics || createFTGraphicsSync({ THREE, deviceProfile });
+  const ownsGraphics = !graphics, gfx = graphics || createFTGraphicsSync({ THREE, backendAdapter, deviceProfile });
   const blendPolicy = gfx.resolveBlending(SAFE_BLEND_INTENTS.ALPHA, { deviceProfile });
 
   let mesh = null, clipmapGeometry = null, unifiedCubeGeometry = null, material = null;
@@ -80,12 +73,12 @@ export function mountFtWater2ToThree({
       minX: boxCfg.minX, maxX: boxCfg.maxX, minZ: boxCfg.minZ, maxZ: boxCfg.maxZ,
       bottomY: boxCfg.bottomY, stepMeters: Math.max(0.35, boxCfg.stepMeters), verticalRows: boxCfg.verticalRows,
     });
-    unifiedCubeGeometry = new THREE.BufferGeometry();
-    unifiedCubeGeometry.setAttribute('position', new THREE.BufferAttribute(cd.positions, 3));
-    unifiedCubeGeometry.setAttribute('normal', new THREE.BufferAttribute(cd.normals, 3));
-    unifiedCubeGeometry.setAttribute('uv', new THREE.BufferAttribute(cd.uvs, 2));
-    unifiedCubeGeometry.setAttribute('aWaterMeta', new THREE.BufferAttribute(cd.waterMeta, 2));
-    unifiedCubeGeometry.setIndex(new THREE.BufferAttribute(cd.indices, 1));
+    unifiedCubeGeometry = makeBackendBufferGeometry(backendCtx);
+    unifiedCubeGeometry.setAttribute('position', makeBackendBufferAttribute(backendCtx, cd.positions, 3));
+    unifiedCubeGeometry.setAttribute('normal', makeBackendBufferAttribute(backendCtx, cd.normals, 3));
+    unifiedCubeGeometry.setAttribute('uv', makeBackendBufferAttribute(backendCtx, cd.uvs, 2));
+    unifiedCubeGeometry.setAttribute('aWaterMeta', makeBackendBufferAttribute(backendCtx, cd.waterMeta, 2));
+    unifiedCubeGeometry.setIndex(makeBackendBufferAttribute(backendCtx, cd.indices, 1));
     unifiedCubeStats = { vertCount: cd.vertCount, triCount: cd.triCount, sharedPerimeterCount: cd.sharedPerimeterCount };
   }
 
@@ -105,15 +98,14 @@ export function mountFtWater2ToThree({
     material.uniforms.uUnifiedCubeMode.value = 0.0;
     if (!boxCfg.enabled) return;
     const sd = buildWaterSideVolumeGeometryData(boxCfg);
-    sideGeometry = new THREE.BufferGeometry();
-    sideGeometry.setAttribute('position', new THREE.BufferAttribute(sd.positions, 3));
-    sideGeometry.setAttribute('normal', new THREE.BufferAttribute(sd.normals, 3));
-    sideGeometry.setAttribute('uv', new THREE.BufferAttribute(sd.uvs, 2));
-    sideGeometry.setIndex(new THREE.BufferAttribute(sd.indices, 1));
+    sideGeometry = makeBackendBufferGeometry(backendCtx);
+    sideGeometry.setAttribute('position', makeBackendBufferAttribute(backendCtx, sd.positions, 3));
+    sideGeometry.setAttribute('normal', makeBackendBufferAttribute(backendCtx, sd.normals, 3));
+    sideGeometry.setAttribute('uv', makeBackendBufferAttribute(backendCtx, sd.uvs, 2));
+    sideGeometry.setIndex(makeBackendBufferAttribute(backendCtx, sd.indices, 1));
     const tu = material.uniforms;
-    sideMaterial = new THREE.ShaderMaterial({
-      ...(THREE.GLSL3 ? { glslVersion: THREE.GLSL3 } : {}),
-      transparent: true, depthWrite: false, side: THREE.DoubleSide ?? 2,
+    sideMaterial = makeBackendShaderMaterialWithBlending(backendCtx, {
+      glsl3: true, transparent: true, depthWrite: false, side: 'double',
       blending: blendPolicy.blending, premultipliedAlpha: blendPolicy.premultipliedAlpha,
       uniforms: {
         uOriginOffset: tu.uOriginOffset, uWaterLevelY: tu.uWaterLevelY, uTime: tu.uTime, uTrackMode: tu.uTrackMode,
@@ -132,7 +124,7 @@ export function mountFtWater2ToThree({
       },
       vertexShader: THREE_GLSL3_FTWATER_SIDE_VERT, fragmentShader: THREE_GLSL3_FTWATER_SIDE_FRAG,
     });
-    sideMesh = new THREE.Mesh(sideGeometry, sideMaterial);
+    sideMesh = makeBackendMesh(backendCtx, sideGeometry, sideMaterial);
     sideMesh.frustumCulled = false; sideMesh.renderOrder = 11;
     scene?.add?.(sideMesh);
   }
@@ -145,8 +137,8 @@ export function mountFtWater2ToThree({
     if (key === bakedTexKey && bakedDispTex) return;
     bakedDispTex?.dispose?.(); bakedNormTex?.dispose?.();
     const d = packs.dispPack, n = packs.normPack || packs.dispPack;
-    bakedDispTex = createRgbaArrayTex(THREE, d.pixels, d.width, d.height, d.layerCount);
-    bakedNormTex = createRgbaArrayTex(THREE, n.pixels, n.width, n.height, n.layerCount);
+    bakedDispTex = makeBackendRgbaArrayTexture(backendCtx, d.pixels, d.width, d.height, d.layerCount);
+    bakedNormTex = makeBackendRgbaArrayTexture(backendCtx, n.pixels, n.width, n.height, n.layerCount);
     bakedTexKey = key;
     material.uniforms.uBakedMinDisp.value.set(d.minDisp[0], d.minDisp[1], d.minDisp[2]);
     material.uniforms.uBakedMaxDisp.value.set(d.maxDisp[0], d.maxDisp[1], d.maxDisp[2]);
@@ -155,7 +147,7 @@ export function mountFtWater2ToThree({
 
   function allocateFlowTexture(preset) {
     if (ownsFlowTex) flowMapTex?.dispose?.();
-    const created = createFtWaterFlowMapTexture(THREE, { preset, size: 128, bounds: [boxCfg.minX, boxCfg.minZ, boxCfg.maxX, boxCfg.maxZ] });
+    const created = createFtWaterFlowMapTexture(backendAdapter || THREE, { preset, size: 128, bounds: [boxCfg.minX, boxCfg.minZ, boxCfg.maxX, boxCfg.maxZ] });
     flowMapTex = created.texture || fallback1x1Tex;
     ownsFlowTex = Boolean(created.texture);
     if (material) material.uniforms.uFlowMapTex.value = flowMapTex;
@@ -164,58 +156,56 @@ export function mountFtWater2ToThree({
   function allocateGpu() {
     if (mesh || disposed || !active) return;
     const gd = ctrl.clipmap.geometryData;
-    clipmapGeometry = new THREE.BufferGeometry();
-    clipmapGeometry.setAttribute('position', new THREE.BufferAttribute(gd.positions, 3));
-    clipmapGeometry.setAttribute('uv', new THREE.BufferAttribute(gd.uvs, 2));
-    clipmapGeometry.setIndex(new THREE.BufferAttribute(gd.indices, 1));
+    clipmapGeometry = makeBackendBufferGeometry(backendCtx);
+    clipmapGeometry.setAttribute('position', makeBackendBufferAttribute(backendCtx, gd.positions, 3));
+    clipmapGeometry.setAttribute('uv', makeBackendBufferAttribute(backendCtx, gd.uvs, 2));
+    clipmapGeometry.setIndex(makeBackendBufferAttribute(backendCtx, gd.indices, 1));
 
-    dummyArrayTex = createRgbaArrayTex(THREE, new Uint8Array([128, 128, 128, 0, 128, 128, 128, 0, 128, 128, 128, 0]), 1, 1, 3);
+    dummyArrayTex = makeBackendRgbaArrayTexture(backendCtx, new Uint8Array([128, 128, 128, 0, 128, 128, 128, 0, 128, 128, 128, 0]), 1, 1, 3);
     const liveFft = ctrl.getLiveFftBridgeBuffers();
-    fftDispTex = createRgbaArrayTex(THREE, liveFft.dispRgba, liveFft.resolution, liveFft.resolution, 3);
-    fftNormTex = createRgbaArrayTex(THREE, liveFft.normRgba, liveFft.resolution, liveFft.resolution, 3);
-    if (typeof THREE.DataTexture === 'function') {
-      fallback1x1Tex = new THREE.DataTexture(new Uint8Array([90, 120, 150, 255]), 1, 1); fallback1x1Tex.needsUpdate = true;
-      fallbackNoiseTex = new THREE.DataTexture(new Uint8Array([118, 138, 124, 150, 146, 112, 162, 108, 152, 120, 104, 136, 110, 148, 134, 160]), 2, 2);
-      fallbackNoiseTex.wrapS = THREE.RepeatWrapping; fallbackNoiseTex.wrapT = THREE.RepeatWrapping;
-      fallbackNoiseTex.minFilter = THREE.LinearFilter; fallbackNoiseTex.magFilter = THREE.LinearFilter; fallbackNoiseTex.needsUpdate = true;
-    }
+    fftDispTex = makeBackendRgbaArrayTexture(backendCtx, liveFft.dispRgba, liveFft.resolution, liveFft.resolution, 3);
+    fftNormTex = makeBackendRgbaArrayTexture(backendCtx, liveFft.normRgba, liveFft.resolution, liveFft.resolution, 3);
+    fallback1x1Tex = makeBackendDataTexture(backendCtx, { data: new Uint8Array([90, 120, 150, 255]), width: 1, height: 1, format: 'rgba', type: 'unsigned_byte' });
+    fallbackNoiseTex = makeBackendDataTexture(backendCtx, {
+      data: new Uint8Array([118, 138, 124, 150, 146, 112, 162, 108, 152, 120, 104, 136, 110, 148, 134, 160]),
+      width: 2, height: 2, format: 'rgba', type: 'unsigned_byte', wrapS: 'repeat', wrapT: 'repeat', minFilter: 'linear', magFilter: 'linear',
+    });
     allocateFlowTexture(curFlowPreset);
-    const ringCenters = Array.from({ length: 10 }, () => makeVec4(THREE, 0, 0, 0, 0));
-    material = new THREE.ShaderMaterial({
-      ...(THREE.GLSL3 ? { glslVersion: THREE.GLSL3 } : {}),
-      transparent: true, depthWrite: true, side: THREE.FrontSide ?? 0,
+    const ringCenters = Array.from({ length: 10 }, () => makeBackendVec4(backendCtx, 0, 0, 0, 0));
+    material = makeBackendShaderMaterialWithBlending(backendCtx, {
+      glsl3: true, transparent: true, depthWrite: true, side: 'front',
       blending: blendPolicy.blending, premultipliedAlpha: blendPolicy.premultipliedAlpha,
       uniforms: {
         uRingCenters: { value: ringCenters },
-        uClipmapParams: { value: makeVec4(THREE, gd.baseStepMeters, gd.halfCells, gd.ringCount, shallowDampDepth) },
-        uShallowDampDepth: { value: shallowDampDepth }, uCameraLocalXZ: { value: makeVec2(THREE, 0, 0) },
-        uCutawayBoxBounds: { value: makeVec4(THREE, boxCfg.minX, boxCfg.minZ, boxCfg.maxX, boxCfg.maxZ) },
+        uClipmapParams: { value: makeBackendVec4(backendCtx, gd.baseStepMeters, gd.halfCells, gd.ringCount, shallowDampDepth) },
+        uShallowDampDepth: { value: shallowDampDepth }, uCameraLocalXZ: { value: makeBackendVec2(backendCtx, 0, 0) },
+        uCutawayBoxBounds: { value: makeBackendVec4(backendCtx, boxCfg.minX, boxCfg.minZ, boxCfg.maxX, boxCfg.maxZ) },
         uCutawayBoxEnabled: { value: boxCfg.enabled ? 1.0 : 0.0 }, uUnifiedCubeMode: { value: boxCfg.enabled && boxCfg.unifiedCube ? 1.0 : 0.0 },
-        uSideBottomY: { value: boxCfg.bottomY }, uOriginOffset: { value: makeVec2(THREE, 0, 0) },
+        uSideBottomY: { value: boxCfg.bottomY }, uOriginOffset: { value: makeBackendVec2(backendCtx, 0, 0) },
         uWaterLevelY: { value: waterLevelY }, uTime: { value: 0 }, uTrackMode: { value: 2 },
         uWaveAmp: { value: waveAmp }, uChoppiness: { value: choppiness },
         uWaveDispArrayTex: { value: fftDispTex }, uWaveNormArrayTex: { value: fftNormTex },
         uNoise4LayersTex: { value: resolvePowerTex('noise4layers') }, uNoise3LayersTex: { value: resolvePowerTex('noise3layers') },
         uFlowSpeedNoiseTex: { value: resolvePowerTex('flowSpeedNoise') }, uWindwakerFoamTex: { value: resolvePowerTex('windwakerFoam') },
         uFractalSimplexTex: { value: resolvePowerTex('fractalSimplex') }, uFlowMapTex: { value: flowMapTex },
-        uFlowMapBounds: { value: makeVec4(THREE, boxCfg.minX, boxCfg.minZ, boxCfg.maxX, boxCfg.maxZ) },
-        uFlowParams: { value: makeVec4(THREE, curFlowStrength, curFlowSpeed, curFlowPreset === FT_WATER_FLOW_PRESETS.STILL_OCEAN ? 0.25 : 1.0, 0.0) },
-        uBakedParamsA: { value: makeVec4(THREE, 0, 1, 0, 32.0) }, uBakedParamsB: { value: makeVec4(THREE, 0, 1, 0, 0.85) },
-        uWaveTilingOffset: { value: makeVec4(THREE, curTiling[0], curTiling[1], curTiling[2], curTiling[3]) },
+        uFlowMapBounds: { value: makeBackendVec4(backendCtx, boxCfg.minX, boxCfg.minZ, boxCfg.maxX, boxCfg.maxZ) },
+        uFlowParams: { value: makeBackendVec4(backendCtx, curFlowStrength, curFlowSpeed, curFlowPreset === FT_WATER_FLOW_PRESETS.STILL_OCEAN ? 0.25 : 1.0, 0.0) },
+        uBakedParamsA: { value: makeBackendVec4(backendCtx, 0, 1, 0, 32.0) }, uBakedParamsB: { value: makeBackendVec4(backendCtx, 0, 1, 0, 0.85) },
+        uWaveTilingOffset: { value: makeBackendVec4(backendCtx, curTiling[0], curTiling[1], curTiling[2], curTiling[3]) },
         uWaveTilingAngle: { value: curTilingAngle },
-        uBakedMinDisp: { value: makeVec3(THREE, -0.67, -0.78, -0.31) }, uBakedMaxDisp: { value: makeVec3(THREE, 0.65, 0.80, 0.31) },
-        uFftCascadeLengths: { value: makeVec3(THREE, liveFft.cascadeLengths[0], liveFft.cascadeLengths[1], liveFft.cascadeLengths[2]) },
-        uFftMaxRanges: { value: makeVec3(THREE, liveFft.maxRange[0], liveFft.maxRange[1], liveFft.maxRange[2]) },
-        uSeabedShape: { value: makeVec4(THREE, seabedShape[0], seabedShape[1], seabedShape[2], seabedShape[3]) },
+        uBakedMinDisp: { value: makeBackendVec3(backendCtx, -0.67, -0.78, -0.31) }, uBakedMaxDisp: { value: makeBackendVec3(backendCtx, 0.65, 0.80, 0.31) },
+        uFftCascadeLengths: { value: makeBackendVec3(backendCtx, liveFft.cascadeLengths[0], liveFft.cascadeLengths[1], liveFft.cascadeLengths[2]) },
+        uFftMaxRanges: { value: makeBackendVec3(backendCtx, liveFft.maxRange[0], liveFft.maxRange[1], liveFft.maxRange[2]) },
+        uSeabedShape: { value: makeBackendVec4(backendCtx, seabedShape[0], seabedShape[1], seabedShape[2], seabedShape[3]) },
         uSceneColorTex: { value: fallback1x1Tex }, uSceneDepthTex: { value: fallback1x1Tex },
-        uHasSceneCapture: { value: 0.0 }, uInvViewProj: { value: makeMat4(THREE) }, uViewProj: { value: makeMat4(THREE) },
-        uViewportSize: { value: makeVec2(THREE, 1280, 720) }, uSunDir: { value: makeVec3(THREE, sunDirection[0], sunDirection[1], sunDirection[2]) },
-        uShallowColor: { value: makeColorLinear(THREE, 0.006, 0.42, 0.38) }, uDeepColor: { value: makeColorLinear(THREE, 0.005, 0.038, 0.125) },
-        uSssColor: { value: makeColorLinear(THREE, 0.016, 0.48, 0.42) }, uSkyZenithColor: { value: makeColorLinear(THREE, 0.018, 0.048, 0.135) },
-        uSkyHorizonColor: { value: makeColorLinear(THREE, 0.285, 0.405, 0.525) }, uFoamColor: { value: makeColorLinear(THREE, 0.92, 0.96, 1.00) },
-        uAbsorptionSigma: { value: makeVec3(THREE, 1.42, 0.36, 0.29) },
-        uSideTopVolumeColor: { value: makeColorLinear(THREE, 0.007, 0.078, 0.104) }, uSideDeepVolumeColor: { value: makeColorLinear(THREE, 0.003, 0.028, 0.048) },
-        uSideAbsorptionSigma: { value: makeVec3(THREE, 0.58, 0.25, 0.27) },
+        uHasSceneCapture: { value: 0.0 }, uInvViewProj: { value: makeBackendMat4(backendCtx) }, uViewProj: { value: makeBackendMat4(backendCtx) },
+        uViewportSize: { value: makeBackendVec2(backendCtx, 1280, 720) }, uSunDir: { value: makeBackendVec3(backendCtx, sunDirection[0], sunDirection[1], sunDirection[2]) },
+        uShallowColor: { value: makeBackendColorLinear(backendCtx, 0.006, 0.42, 0.38) }, uDeepColor: { value: makeBackendColorLinear(backendCtx, 0.005, 0.038, 0.125) },
+        uSssColor: { value: makeBackendColorLinear(backendCtx, 0.016, 0.48, 0.42) }, uSkyZenithColor: { value: makeBackendColorLinear(backendCtx, 0.018, 0.048, 0.135) },
+        uSkyHorizonColor: { value: makeBackendColorLinear(backendCtx, 0.285, 0.405, 0.525) }, uFoamColor: { value: makeBackendColorLinear(backendCtx, 0.92, 0.96, 1.00) },
+        uAbsorptionSigma: { value: makeBackendVec3(backendCtx, 1.42, 0.36, 0.29) },
+        uSideTopVolumeColor: { value: makeBackendColorLinear(backendCtx, 0.007, 0.078, 0.104) }, uSideDeepVolumeColor: { value: makeBackendColorLinear(backendCtx, 0.003, 0.028, 0.048) },
+        uSideAbsorptionSigma: { value: makeBackendVec3(backendCtx, 0.58, 0.25, 0.27) },
         uSssIntensity: { value: sssIntensity }, uRefractionStrength: { value: refractionStrength },
         uCausticsIntensity: { value: causticsIntensity }, uCausticsDepth: { value: causticsDepth },
         uShoreFadeDepth: { value: shoreFadeDepth }, uFoamDepth: { value: foamDepth },
@@ -223,7 +213,7 @@ export function mountFtWater2ToThree({
       },
       vertexShader: THREE_GLSL3_FTWATER2_VERT, fragmentShader: THREE_GLSL3_FTWATER2_FRAG,
     });
-    mesh = new THREE.Mesh(clipmapGeometry, material);
+    mesh = makeBackendMesh(backendCtx, clipmapGeometry, material);
     mesh.frustumCulled = false; mesh.renderOrder = 10;
     scene?.add?.(mesh);
     syncCutawayMeshTopology();
@@ -330,13 +320,13 @@ export function mountFtWater2ToThree({
 
   function renderWithRefraction(renderer, targetScene, camera) {
     if (disposed || !active || !mesh || !renderer || !targetScene || !camera) return false;
-    if (typeof THREE.WebGLRenderTarget !== 'function' || typeof THREE.DepthTexture !== 'function') { renderer.render(targetScene, camera); return false; }
-    const sz = renderer.getDrawingBufferSize ? renderer.getDrawingBufferSize(makeVec2(THREE, 1280, 720)) : { x: 1280, y: 720 };
+    if (!hasBackendDepthRtCtors(backendCtx)) { renderer.render(targetScene, camera); return false; }
+    const sz = renderer.getDrawingBufferSize ? renderer.getDrawingBufferSize(makeBackendVec2(backendCtx, 1280, 720)) : { x: 1280, y: 720 };
     const w = Math.max(1, Math.trunc(sz.x || 1280)), h = Math.max(1, Math.trunc(sz.y || 720));
     if (!captureTarget || captureW !== w || captureH !== h) {
       captureTarget?.dispose?.(); captureDepthTex?.dispose?.();
-      captureDepthTex = new THREE.DepthTexture(w, h); captureDepthTex.type = THREE.UnsignedIntType;
-      captureTarget = new THREE.WebGLRenderTarget(w, h, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, type: THREE.HalfFloatType ?? THREE.UnsignedByteType, depthBuffer: true, depthTexture: captureDepthTex });
+      const cap = makeBackendDepthCaptureTarget(backendCtx, w, h, { isWebGl2: true, withDepth: true, attachDepthTex: true, useHalfFloat: true, nearestDepth: false });
+      captureTarget = cap.rt; captureDepthTex = cap.depthTexture;
       captureW = w; captureH = h;
     }
     const prevTarget = renderer.getRenderTarget?.() ?? null;

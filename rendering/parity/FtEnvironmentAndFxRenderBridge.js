@@ -18,6 +18,7 @@ import {
   validateParitySceneEquivalence,
   computeDualBackendParityReport,
 } from './FtDualBackendParityScene.js';
+import { createFtWaterAndParticleBridgeExt } from './FtWaterAndParticleBridgeExt.js';
 
 export const FT_ENV_FX_BRIDGE_SCHEMA = 'ft.rendering.env-fx-convergence-bridge/v1';
 export const FT_ENV_FX_MAX_STORAGE_BUFFERS = 8;
@@ -80,6 +81,15 @@ export function createFtEnvironmentAndFxRenderBridge(options = {}) {
     ...(options.thermalOptions || {}),
   });
 
+  // 7. FTWater 2.2 水面交互/流体物理 + 独立双端粒子物理步进器（独立 Compute Pass <=8 StorageBuffers）
+  const waterAndParticle = createFtWaterAndParticleBridgeExt({
+    waterOptions: options.waterOptions,
+    particlePhysicsOptions: options.particlePhysicsOptions,
+    particlePhysicsBackend: options.particlePhysicsBackend,
+    gpuDevice: options.gpuDevice || null,
+    workerJobSystem: options.workerJobSystem || null,
+  });
+
   const defaultGpuDevice = options.gpuDevice || null;
   const windVector3 = [3.6, 0, 2.7];
   let frameIndex = 0;
@@ -100,6 +110,7 @@ export function createFtEnvironmentAndFxRenderBridge(options = {}) {
     windVector3[0] = ws.windDirX * ws.windSpeed * 0.35;
     windVector3[1] = 0;
     windVector3[2] = ws.windDirZ * ws.windSpeed * 0.35;
+    waterAndParticle.setWind(windVector3);
   }
 
   function setActorInteractor(slotIndex, spec = {}) {
@@ -143,127 +154,112 @@ export function createFtEnvironmentAndFxRenderBridge(options = {}) {
     return validateParitySceneEquivalence(webgpuDesc, webgl2Desc);
   }
 
-  /** 单帧五域合流步进：热控采样 → 地形 CDLOD → 植被风场剔除打包 → 粒子步进 → 贴花更新 → 折射 WBOIT。 */
-  function stepFrame({
-    dtSec = 1 / 60,
-    frameMs = null,
-    gpuMs = null,
-    estimatedGpuLoad = null,
-    thermalState = null,
-    cameraPos = null,
-    frustumPlanes = null,
-    vfxOrigin = [0, 1, 0],
-    gpuDevice = null,
-    foliageBindGroupLayout = null,
-    commandEncoder = null,
+  function runCoreRenderStages({
+    dtSec = 1 / 60, frameMs = null, gpuMs = null, estimatedGpuLoad = null, thermalState = null,
+    cameraPos = null, frustumPlanes = null, vfxOrigin = [0, 1, 0],
+    gpuDevice = null, foliageBindGroupLayout = null, commandEncoder = null,
   } = {}) {
-    if (disposed) return getBridgeSnapshot();
     const dt = clamp(safeNum(dtSec, 1 / 60), 0.0001, 0.1);
     const effFrameMs = frameMs !== null && frameMs !== undefined ? safeNum(frameMs, dt * 1000) : dt * 1000;
     lastFrameMs = effFrameMs;
-
-    // Stage 0: 60Hz 热控动态分辨率评估（决定植被预算、半分辨后效、SkyLUT 细节与阴影图集档位）
-    const thermalSnap = thermalScaler.recordFrame({ frameMs: effFrameMs, gpuMs, estimatedGpuLoad, thermalState });
-    const policy = thermalSnap.policy;
+    const policy = thermalScaler.recordFrame({ frameMs: effFrameMs, gpuMs, estimatedGpuLoad, thermalState }).policy;
     const cam = cameraPos || parityDescriptor.cameras[0].position;
 
-    // Stage 1: 地形 CDLOD Clipmap 区块选择
-    const terrainSel = terrain.selectClipmapPatches(cam);
-    lastTerrainPatches = terrainSel.patchCount;
-
-    // Stage 2: 植被风场步进 + 热控感知距离密度打包 + 稳态 0-BindGroup 同步
+    // Stage 1~4: 地形 CDLOD → 植被风场 → FT-GPU-Particle → OBB 延迟贴花
+    lastTerrainPatches = terrain.selectClipmapPatches(cam).patchCount;
     foliage.step(dt);
-    const foliageBudget = Math.max(256, Math.round(foliageCount * policy.renderScale));
-    const foliageSel = foliage.cullAndPackVisibleInstances(cam, { frustumPlanes, maxInstances: foliageBudget });
+    const foliageSel = foliage.cullAndPackVisibleInstances(cam, { frustumPlanes, maxInstances: Math.max(256, Math.round(foliageCount * policy.renderScale)) });
     lastVisibleFoliage = foliageSel.visibleCount;
     let foliageBgDelta = 0;
     const effGpuDevice = gpuDevice || defaultGpuDevice;
     if (effGpuDevice) {
-      const syncRes = foliage.syncWebGpuBuffers(effGpuDevice, foliageBindGroupLayout, foliageSel.visibleCount);
-      const curCreates = syncRes?.bindGroupCreates || 0;
+      const curCreates = foliage.syncWebGpuBuffers(effGpuDevice, foliageBindGroupLayout, foliageSel.visibleCount)?.bindGroupCreates || 0;
       foliageBgDelta = Math.max(0, curCreates - prevFoliageBindGroups);
       prevFoliageBindGroups = curCreates;
     }
-
-    // Stage 3: FT-GPU-Particle GPU 粒子同风场步进
     const vfxStep = vfx.step(dt, { origin: vfxOrigin, windOverride: windVector3, commandEncoder });
-
-    // Stage 4: OBB 延迟贴花生命周期与 LRU 打包
     const decalStep = decals.update(dt);
 
-    // Stage 5: 屏幕空间透明折射 + WBOIT 采样评估（遵守半分辨后效与前景深度防穿帮）
+    // Stage 5: 屏幕空间透明折射 + WBOIT
     const preset = FT_TRANSLUCENCY_PRESETS[refractionPresetName];
     const refrUv = computeRefractionScreenUvCpu({
-      screenUv: [0.5, 0.5], viewNormal: [0.18, 0.12, 0.97],
-      surfaceLinearDepth: 8.5, backgroundLinearDepth: 14.0,
-      ior: preset.ior, refractionStrength: preset.refractionStrength * (policy.halfResPostProcess ? 0.85 : 1.0),
-      dispersion: preset.dispersion,
+      screenUv: [0.5, 0.5], viewNormal: [0.18, 0.12, 0.97], surfaceLinearDepth: 8.5, backgroundLinearDepth: 14.0,
+      ior: preset.ior, refractionStrength: preset.refractionStrength * (policy.halfResPostProcess ? 0.85 : 1.0), dispersion: preset.dispersion,
     });
     const wboitRes = evalTranslucencyWboitCpu({
       worldPos: [cam[0], cam[1] - 1.5, cam[2] - 4], normal: [0.18, 0.12, 0.97], viewDir: [0, 0, 1],
-      refractionRgb: [0.42, 0.54, 0.68], tintRgb: preset.tintRgb,
-      ior: preset.ior, roughness: preset.roughness, opacity: preset.opacity,
-      linearDepth: 8.5, wboitDepthScale: preset.wboitDepthScale,
+      refractionRgb: [0.42, 0.54, 0.68], tintRgb: preset.tintRgb, ior: preset.ior, roughness: preset.roughness,
+      opacity: preset.opacity, linearDepth: 8.5, wboitDepthScale: preset.wboitDepthScale,
     });
     lastRefractionSample = { ...wboitRes, foregroundBlocked: refrUv.foregroundBlocked, refractedOffset: refrUv.refractedOffset };
+    return { dt, cam, commandEncoder, foliageBgDelta, foliageSel, vfxStep, decalStep };
+  }
 
+  function finalizeStep(ctx, wpBgDelta) {
     const vfxBgDelta = vfx.getStats().bindGroupCreatesThisFrame || 0;
-    lastBindGroupCreatesThisFrame = foliageBgDelta + vfxBgDelta;
+    lastBindGroupCreatesThisFrame = ctx.foliageBgDelta + vfxBgDelta + (wpBgDelta || 0);
     totalBindGroupCreates += lastBindGroupCreatesThisFrame;
-
-    // 按双轨栈契约估算同口径 DrawCalls / Triangles（WebGPU FT-VM 合批优势 vs WebGL2 Instance+SRP 基准）
     const terrainDc = activeBackend === 'webgpu' ? Math.max(1, Math.ceil(lastTerrainPatches / 16)) : Math.max(4, Math.ceil(lastTerrainPatches / 4));
-    const foliageDc = activeBackend === 'webgpu' ? 1 : Math.max(1, foliageSel.visibleChunks);
-    const fxDc = (vfxStep.aliveCount > 0 ? 1 : 0) + (decalStep.activeCount > 0 ? 1 : 0) + 1;
+    const foliageDc = activeBackend === 'webgpu' ? 1 : Math.max(1, ctx.foliageSel.visibleChunks);
+    const fxDc = (ctx.vfxStep.aliveCount > 0 ? 1 : 0) + (ctx.decalStep.activeCount > 0 ? 1 : 0) + 1;
     lastDrawCalls = terrainDc + foliageDc + fxDc + (activeBackend === 'webgpu' ? 3 : 14);
-    lastTriangles = lastTerrainPatches * 512 + lastVisibleFoliage * 6 + vfxStep.aliveCount * 2 + decalStep.activeCount * 12;
+    lastTriangles = lastTerrainPatches * 512 + lastVisibleFoliage * 6 + ctx.vfxStep.aliveCount * 2 + ctx.decalStep.activeCount * 12;
     frameIndex += 1;
-
     return getBridgeSnapshot();
+  }
+
+  /** 单帧七域合流同步步进（地形/植被/粒子/贴花/折射 + FTWater 2.2 + 双端粒子物理）。 */
+  function stepFrame(opts = {}) {
+    if (disposed) return getBridgeSnapshot();
+    const ctx = runCoreRenderStages(opts);
+    const wpRes = waterAndParticle.step(ctx.dt, { cameraPos: ctx.cam, commandEncoder: ctx.commandEncoder });
+    return finalizeStep(ctx, wpRes.bindGroupCreatesThisFrame);
+  }
+
+  /** 单帧七域合流异步步进（在 cpu_worker_job 模式下通过 WorkerJobSystem 分块并行执行粒子物理）。 */
+  async function stepFrameAsync(opts = {}) {
+    if (disposed) return getBridgeSnapshot();
+    const ctx = runCoreRenderStages(opts);
+    const wpRes = await waterAndParticle.stepAsync(ctx.dt, { cameraPos: ctx.cam, commandEncoder: ctx.commandEncoder });
+    return finalizeStep(ctx, wpRes.bindGroupCreatesThisFrame);
   }
 
   function applyOriginShift(dx = 0, dy = 0, dz = 0) {
     if (disposed) return;
     terrain.applyOriginShift(dx, dy, dz);
     foliage.applyOriginShift(dx, dy, dz);
+    waterAndParticle.applyOriginShift(dx, dy, dz);
   }
 
   function buildParityMetricsSample({ fps = null, frameMs = null, vramMb = 0 } = {}) {
     const effFrameMs = frameMs !== null && frameMs !== undefined ? safeNum(frameMs, lastFrameMs) : lastFrameMs;
     const effFps = fps !== null && fps !== undefined ? safeNum(fps, 0) : (effFrameMs > 0 ? 1000 / effFrameMs : 0);
     return {
-      backend: activeBackend,
-      fps: Number(effFps.toFixed(2)),
-      frameMs: Number(effFrameMs.toFixed(3)),
-      drawCalls: lastDrawCalls,
-      triangles: lastTriangles,
-      vramMb,
+      backend: activeBackend, fps: Number(effFps.toFixed(2)), frameMs: Number(effFrameMs.toFixed(3)),
+      drawCalls: lastDrawCalls, triangles: lastTriangles, vramMb,
       sceneParityHash: parityDescriptor.parityHashes.sceneParityHash,
     };
   }
 
   function getBridgeSnapshot() {
-    const vfxStats = vfx.getStats();
-    const decalStats = decals.getStats();
-    const terrainDiag = terrain.getTerrainDiagnostics();
-    const foliageDiag = foliage.getDiagnostics();
-    const thermalSnap = thermalScaler.getTelemetrySnapshot();
+    const vfxStats = vfx.getStats(), decalStats = decals.getStats();
+    const terrainDiag = terrain.getTerrainDiagnostics(), foliageDiag = foliage.getDiagnostics();
+    const thermalSnap = thermalScaler.getTelemetrySnapshot(), wpDom = waterAndParticle.getDomainSnapshot();
     const storageTotal = (vfxStats.storageBufferCount || 0) + (decalStats.storageBufferCount || 0)
       + FT_REFRACTION_STORAGE_BUFFER_COUNT + (foliageDiag.storageBufferCount || 0);
+    const maxPassTotal = Math.max(storageTotal, wpDom.particlePhysics.storageBufferCount || 0);
     return {
-      schema: FT_ENV_FX_BRIDGE_SCHEMA,
-      frameIndex,
-      backend: activeBackend,
+      schema: FT_ENV_FX_BRIDGE_SCHEMA, frameIndex, backend: activeBackend,
       renderStack: FT_DUAL_BACKEND_STACK_CONTRACTS[activeBackend],
       sceneParityHash: parityDescriptor.parityHashes.sceneParityHash,
       storageBuffers: {
         vfx: vfxStats.storageBufferCount, decal: decalStats.storageBufferCount,
         refraction: FT_REFRACTION_STORAGE_BUFFER_COUNT, terrain: 0, foliage: foliageDiag.storageBufferCount,
-        total: storageTotal, maxAllowed: FT_ENV_FX_MAX_STORAGE_BUFFERS,
-        withinBudget: storageTotal <= FT_ENV_FX_MAX_STORAGE_BUFFERS,
+        particlePhysicsPass: wpDom.particlePhysics.storageBufferCount,
+        total: storageTotal, maxPassTotal, maxAllowed: FT_ENV_FX_MAX_STORAGE_BUFFERS,
+        withinBudget: maxPassTotal <= FT_ENV_FX_MAX_STORAGE_BUFFERS,
       },
-      bindGroupCreatesThisFrame: lastBindGroupCreatesThisFrame,
-      bindGroupCreatesTotal: totalBindGroupCreates,
+      bindGroupCreatesThisFrame: lastBindGroupCreatesThisFrame, bindGroupCreatesTotal: totalBindGroupCreates,
       thermal: thermalSnap,
       domains: {
         terrain: { patchCount: lastTerrainPatches, vramBytes: terrainDiag.vramBytes, disposed: terrainDiag.disposed },
@@ -271,6 +267,8 @@ export function createFtEnvironmentAndFxRenderBridge(options = {}) {
         vfx: { aliveCount: vfxStats.aliveCount, capacity: vfxStats.capacity, disposed: vfxStats.disposed },
         decals: { activeCount: decalStats.activeCount, lruEvictedCount: decalStats.lruEvictedCount },
         refraction: { preset: refractionPresetName, lastWboitWeight: lastRefractionSample?.wboitWeight ?? 0, fresnel: lastRefractionSample?.fresnel ?? 0, foregroundBlocked: Boolean(lastRefractionSample?.foregroundBlocked) },
+        water22: wpDom.water22,
+        particlePhysics: wpDom.particlePhysics,
       },
       metrics: buildParityMetricsSample(),
       disposed,
@@ -280,22 +278,22 @@ export function createFtEnvironmentAndFxRenderBridge(options = {}) {
   function dispose() {
     if (disposed) return;
     disposed = true;
-    terrain.dispose();
-    foliage.dispose();
-    vfx.dispose();
-    decals.dispose();
-    thermalScaler.dispose();
+    terrain.dispose(); foliage.dispose(); vfx.dispose(); decals.dispose(); thermalScaler.dispose();
+    waterAndParticle.dispose();
     lastRefractionSample = null;
   }
 
   return {
     setWind, setActorInteractor, spawnImpactEffect, setRefractionPreset,
+    setWaterSwitches: waterAndParticle.setWaterSwitches, setWaterFlowParams: waterAndParticle.setWaterFlowParams,
+    injectWaterImpulse: waterAndParticle.injectWaterImpulse, registerFloatingBody: waterAndParticle.registerFloatingBody,
+    setParticlePhysicsBackend: waterAndParticle.setParticlePhysicsBackend,
     setThermalState: (s) => thermalScaler.setThermalState(s),
     switchBackend, verifyDualBackendParityEquivalence,
-    stepFrame, applyOriginShift, buildParityMetricsSample,
+    stepFrame, stepFrameAsync, applyOriginShift, buildParityMetricsSample,
     computeParityReport: (webgpuMetrics, webgl2Metrics, opts) => computeDualBackendParityReport(webgpuMetrics, webgl2Metrics, opts),
     getParityDescriptor: () => parityDescriptor,
-    getSubsystems: () => ({ terrain, foliage, vfx, decals, thermalScaler }),
+    getSubsystems: () => ({ terrain, foliage, vfx, decals, thermalScaler, water22: waterAndParticle.water22, particlePhysics: waterAndParticle.particlePhysics }),
     getBridgeSnapshot, dispose,
   };
 }

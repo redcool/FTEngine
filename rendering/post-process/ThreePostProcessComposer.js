@@ -101,7 +101,7 @@ export function createThreePostProcessComposer({
   function ensureAllocatedOnce() {
     if (allocated || disposed || !passEnabled || !hasGpuRuntime) return;
     gpu = allocatePostProcessGpuResources({
-      THREE, renderer, allocMaxW, allocMaxH, toneMapping, blendDecision,
+      THREE, backendAdapter, renderer, allocMaxW, allocMaxH, toneMapping, blendDecision,
       interiorBlend, interiorPreviewRect, lutIntensity: currentLutIntensity,
       msaaSamples: requestedMsaa, aaEnabled: edgeLumaAaEnabled,
     });

@@ -9,6 +9,12 @@ import {
   GLSL300_COMMON_LUMA_SMOOTHSTEP_SNIPPET,
 } from '../common/ShaderLibTools.js';
 import { computeSimpleBloomPyramid } from './SimpleBloomPass.js';
+import {
+  resolveRenderingBackend, makeBackendDepthCaptureTarget, makeBackendDataTexture,
+  resolveBackendNoBlending, makeBackendShaderMaterialWithBlending, makeBackendVec2,
+  makeBackendVec3, makeBackendScene, makeBackendOrthoCamera, makeBackendPlaneGeometry,
+  makeBackendMesh,
+} from '../../backend-adapter/index.js';
 
 export const THREE_GLSL3_POST_QUAD_VERT = /* glsl */ `
 out vec2 vUv;
@@ -289,21 +295,12 @@ void main() {
 }
 `;
 
-function makeVec2(THREE, x, y) {
-  if (THREE && typeof THREE.Vector2 === 'function') return new THREE.Vector2(x, y);
-  return { x, y, set(nx, ny) { this.x = nx; this.y = ny; return this; } };
-}
-
-function makeVec3(THREE, x, y, z) {
-  if (THREE && typeof THREE.Vector3 === 'function') return new THREE.Vector3(x, y, z);
-  return { x, y, z, set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; return this; } };
-}
-
 /**
- * 一次性预分配后效全套 GPU 资源（sceneRt + 4 级 Dual-Kawase RT + 256×16 LUT + 3 套 GLSL3 ShaderMaterial）。
+ * 一次性预分配后效全套 GPU 资源（sceneRt + 4 级 Dual-Kawase RT + 256×16 LUT + 3 套 GLSL3 ShaderMaterial，经 backend-adapter 屏蔽 Three.js 版本差异）。
  */
 export function allocatePostProcessGpuResources({
-  THREE,
+  THREE = null,
+  backendAdapter = null,
   renderer,
   allocMaxW,
   allocMaxH,
@@ -315,12 +312,12 @@ export function allocatePostProcessGpuResources({
   msaaSamples = 0,
   aaEnabled = true,
 }) {
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
   const isWebGl2 = renderer.capabilities?.isWebGL2 !== false;
   const maxHwSamples = Number.isFinite(Number(renderer.capabilities?.maxSamples))
     ? Math.max(0, Math.trunc(Number(renderer.capabilities.maxSamples)))
     : (isWebGl2 ? 4 : 0);
   const resolvedMsaaSamples = isWebGl2 ? Math.min(maxHwSamples, Math.max(0, Math.trunc(Number(msaaSamples) || 0))) : 0;
-  const rtType = isWebGl2 && THREE.HalfFloatType !== undefined ? THREE.HalfFloatType : THREE.UnsignedByteType;
   const bytesPerPixel = isWebGl2 ? 8 : 4;
   let rtAllocationCount = 0;
   let memoryBytes = 0;
@@ -328,26 +325,9 @@ export function allocatePostProcessGpuResources({
   const makeRt = (w, h, withDepth = false, attachDepthTex = false, samples = 0) => {
     const rw = Math.max(1, Math.trunc(w));
     const rh = Math.max(1, Math.trunc(h));
-    let depthTexture = null;
-    if (withDepth && attachDepthTex && isWebGl2 && typeof THREE.DepthTexture === 'function') {
-      depthTexture = new THREE.DepthTexture(rw, rh, THREE.UnsignedIntType ?? THREE.UnsignedShortType);
-      if (THREE.DepthFormat !== undefined) depthTexture.format = THREE.DepthFormat;
-      depthTexture.minFilter = THREE.NearestFilter ?? THREE.LinearFilter;
-      depthTexture.magFilter = THREE.NearestFilter ?? THREE.LinearFilter;
-      depthTexture.generateMipmaps = false;
-    }
-    const rtOpts = {
-      minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, format: THREE.RGBAFormat, type: rtType,
-      depthBuffer: withDepth, depthTexture: depthTexture || undefined, stencilBuffer: false,
-      resolveDepthBuffer: Boolean(withDepth && attachDepthTex), resolveStencilBuffer: false, generateMipmaps: false,
-    };
-    if (samples > 0) rtOpts.samples = samples;
-    const rt = new THREE.WebGLRenderTarget(rw, rh, rtOpts);
-    if (withDepth && attachDepthTex) { rt.resolveDepthBuffer = true; rt.resolveStencilBuffer = false; }
-    if (depthTexture && !rt.depthTexture) rt.depthTexture = depthTexture;
-    if (rt.texture) {
-      rt.texture.wrapS = THREE.ClampToEdgeWrapping; rt.texture.wrapT = THREE.ClampToEdgeWrapping; rt.texture.anisotropy = 1;
-    }
+    const { rt } = makeBackendDepthCaptureTarget(backendCtx, rw, rh, {
+      isWebGl2, withDepth, attachDepthTex, samples, useHalfFloat: true, nearestDepth: true,
+    });
     rtAllocationCount += 1;
     const sampleMul = samples > 1 ? samples : 1;
     memoryBytes += rw * rh * (bytesPerPixel * sampleMul + (withDepth ? 4 * sampleMul : 0));
@@ -355,7 +335,7 @@ export function allocatePostProcessGpuResources({
   };
 
   const sceneRt = makeRt(allocMaxW, allocMaxH, true, true, resolvedMsaaSamples);
-  const hasDepthTexture = Boolean(sceneRt.depthTexture);
+  const hasDepthTexture = Boolean(sceneRt?.depthTexture);
   const maxPyramid = computeSimpleBloomPyramid({
     maxWidth: allocMaxW, maxHeight: allocMaxH, baseWidth: allocMaxW, baseHeight: allocMaxH, drsScale: 1.0, activeLevels: 4,
   });
@@ -363,62 +343,61 @@ export function allocatePostProcessGpuResources({
   const bloomUpRts = maxPyramid.levels.map((lv) => makeRt(lv.allocWidth, lv.allocHeight, false));
 
   const lutDataObj = toneMapping?.getActiveLutData ? toneMapping.getActiveLutData() : { data: new Uint8Array(256 * 16 * 4) };
-  let lutTex = null;
-  if (typeof THREE.DataTexture === 'function') {
-    lutTex = new THREE.DataTexture(new Uint8Array(lutDataObj.data), 256, 16, THREE.RGBAFormat, THREE.UnsignedByteType);
-    lutTex.wrapS = THREE.ClampToEdgeWrapping; lutTex.wrapT = THREE.ClampToEdgeWrapping;
-    lutTex.minFilter = THREE.LinearFilter; lutTex.magFilter = THREE.LinearFilter;
-    lutTex.generateMipmaps = false; lutTex.anisotropy = 1; lutTex.needsUpdate = true;
+  const lutTex = makeBackendDataTexture(backendCtx, {
+    data: new Uint8Array(lutDataObj.data), width: 256, height: 16, format: 'rgba', type: 'unsigned_byte',
+    wrapS: 'clamp', wrapT: 'clamp', minFilter: 'linear', magFilter: 'linear', generateMipmaps: false,
+  });
+  if (lutTex) {
+    if ('anisotropy' in lutTex) lutTex.anisotropy = 1;
     memoryBytes += 256 * 16 * 4;
   }
 
-  const glslVersionOpt = THREE.GLSL3 ? { glslVersion: THREE.GLSL3 } : {};
-  const safePostBlending = THREE.NoBlending !== undefined ? THREE.NoBlending : blendDecision.blending;
-  const baseMatOpts = { ...glslVersionOpt, blending: safePostBlending, depthTest: false, depthWrite: false, vertexShader: THREE_GLSL3_POST_QUAD_VERT };
+  const safePostBlending = resolveBackendNoBlending(backendCtx, blendDecision.blending);
+  const baseMatOpts = { glsl3: true, blending: safePostBlending, depthTest: false, depthWrite: false, vertexShader: THREE_GLSL3_POST_QUAD_VERT };
 
-  const bloomDownMat = new THREE.ShaderMaterial({
+  const bloomDownMat = makeBackendShaderMaterialWithBlending(backendCtx, {
     ...baseMatOpts, fragmentShader: THREE_GLSL3_BLOOM_DOWNSAMPLE_FRAG,
     uniforms: {
-      uSourceTex: { value: null }, uSrcHalfTexel: { value: makeVec2(THREE, 0.5 / allocMaxW, 0.5 / allocMaxH) },
-      uSrcDrsUvMax: { value: makeVec2(THREE, 1, 1) }, uIsPrefilter: { value: 1 },
+      uSourceTex: { value: null }, uSrcHalfTexel: { value: makeBackendVec2(backendCtx, 0.5 / allocMaxW, 0.5 / allocMaxH) },
+      uSrcDrsUvMax: { value: makeBackendVec2(backendCtx, 1, 1) }, uIsPrefilter: { value: 1 },
       uThreshold: { value: 1.19 }, uSoftKnee: { value: 0.35 }, uBloomClamp: { value: 3.5 },
     },
   });
 
-  const bloomUpMat = new THREE.ShaderMaterial({
+  const bloomUpMat = makeBackendShaderMaterialWithBlending(backendCtx, {
     ...baseMatOpts, fragmentShader: THREE_GLSL3_BLOOM_UPSAMPLE_FRAG,
     uniforms: {
       uLowMipTex: { value: null }, uHighMipTex: { value: null },
-      uLowHalfTexel: { value: makeVec2(THREE, 0.01, 0.01) }, uLowDrsUvMax: { value: makeVec2(THREE, 1, 1) },
-      uHighHalfTexel: { value: makeVec2(THREE, 0.01, 0.01) }, uHighDrsUvMax: { value: makeVec2(THREE, 1, 1) },
+      uLowHalfTexel: { value: makeBackendVec2(backendCtx, 0.01, 0.01) }, uLowDrsUvMax: { value: makeBackendVec2(backendCtx, 1, 1) },
+      uHighHalfTexel: { value: makeBackendVec2(backendCtx, 0.01, 0.01) }, uHighDrsUvMax: { value: makeBackendVec2(backendCtx, 1, 1) },
       uBloomClamp: { value: 3.5 },
     },
   });
 
-  const finalCompositeMat = new THREE.ShaderMaterial({
+  const finalCompositeMat = makeBackendShaderMaterialWithBlending(backendCtx, {
     ...baseMatOpts, fragmentShader: THREE_GLSL3_POST_COMPOSITE_FRAG,
     uniforms: {
       uSceneTex: { value: sceneRt.texture }, uSceneDepthTex: { value: sceneRt.depthTexture || sceneRt.texture },
       uBloomTex: { value: bloomUpRts[0]?.texture || sceneRt.texture }, uLutTex: { value: lutTex },
-      uSceneHalfTexel: { value: makeVec2(THREE, 0.5 / allocMaxW, 0.5 / allocMaxH) }, uSceneDrsUvMax: { value: makeVec2(THREE, 1, 1) },
-      uBloomHalfTexel: { value: makeVec2(THREE, 0.5 / (maxPyramid.levels[0]?.allocWidth || 1), 0.5 / (maxPyramid.levels[0]?.allocHeight || 1)) },
-      uBloomDrsUvMax: { value: makeVec2(THREE, 1, 1) }, uBloomIntensity: { value: 0.26 }, uBloomClamp: { value: 3.5 },
+      uSceneHalfTexel: { value: makeBackendVec2(backendCtx, 0.5 / allocMaxW, 0.5 / allocMaxH) }, uSceneDrsUvMax: { value: makeBackendVec2(backendCtx, 1, 1) },
+      uBloomHalfTexel: { value: makeBackendVec2(backendCtx, 0.5 / (maxPyramid.levels[0]?.allocWidth || 1), 0.5 / (maxPyramid.levels[0]?.allocHeight || 1)) },
+      uBloomDrsUvMax: { value: makeBackendVec2(backendCtx, 1, 1) }, uBloomIntensity: { value: 0.26 }, uBloomClamp: { value: 3.5 },
       uGtaoActive: { value: 1.0 }, uHasDepthTex: { value: hasDepthTexture ? 1.0 : 0.0 },
-      uCameraNearFar: { value: makeVec2(THREE, 0.1, 200.0) }, uGtaoIntensity: { value: 0.72 },
+      uCameraNearFar: { value: makeBackendVec2(backendCtx, 0.1, 200.0) }, uGtaoIntensity: { value: 0.72 },
       uDofBlurStrength: { value: 0.0 }, uExposure: { value: 1.06 },
-      uWarmthTint: { value: makeVec3(THREE, 1.03, 1.0, 0.96) }, uInteriorFloor: { value: 0.26 },
+      uWarmthTint: { value: makeBackendVec3(backendCtx, 1.03, 1.0, 0.96) }, uInteriorFloor: { value: 0.26 },
       uInteriorBlend: { value: interiorBlend }, uInteriorPreviewRect: { value: interiorPreviewRect ? 1.0 : 0.0 },
       uLutIntensity: { value: lutIntensity }, uAaEnabled: { value: aaEnabled ? 1.0 : 0.0 },
       uPauseBlurSize: { value: 0.0 }, uPauseVignetteIntensity: { value: 0.0 },
-      uPauseVignetteRange: { value: makeVec2(THREE, 0.30, 0.94) },
+      uPauseVignetteRange: { value: makeBackendVec2(backendCtx, 0.30, 0.94) },
     },
   });
 
-  const postScene = new THREE.Scene();
-  const postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  const postQuadGeo = new THREE.PlaneGeometry(2, 2);
-  const postQuad = new THREE.Mesh(postQuadGeo, finalCompositeMat);
-  postScene.add(postQuad);
+  const postScene = makeBackendScene(backendCtx);
+  const postCamera = makeBackendOrthoCamera(backendCtx, -1, 1, 1, -1, 0, 1);
+  const postQuadGeo = makeBackendPlaneGeometry(backendCtx, 2, 2);
+  const postQuad = makeBackendMesh(backendCtx, postQuadGeo, finalCompositeMat);
+  postScene?.add?.(postQuad);
 
   return {
     sceneRt, hasDepthTexture, msaaSamples: resolvedMsaaSamples, bloomDownRts, bloomUpRts, maxPyramid, lutTex,

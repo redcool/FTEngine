@@ -17,34 +17,31 @@ import {
   GLSL_VDM_INSTANCED_VERT,
   GLSL_VDM_INSTANCED_FRAG,
 } from './WebGl2CdlodTerrainAndVdmShaders.js';
+import {
+  resolveRenderingBackend, makeBackendDataTexture, makeBackendRgbaArrayTexture,
+  makeBackendInstancedBufferGeometry, makeBackendInstancedBufferAttribute,
+  makeBackendBufferAttribute, makeBackendVec2, makeBackendVec3, makeBackendMat4,
+  makeBackendShaderMaterial, makeBackendMesh,
+} from '../../backend-adapter/index.js';
 
-function createRgbaDataTexture(THREE, data, w, h, linear = true) {
-  const tex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.UnsignedByteType);
-  tex.minFilter = linear ? THREE.LinearFilter : THREE.NearestFilter;
-  tex.magFilter = linear ? THREE.LinearFilter : THREE.NearestFilter;
-  tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.generateMipmaps = false;
-  tex.needsUpdate = true;
-  return tex;
+function createRgbaDataTexture(backendCtx, data, w, h, linear = true) {
+  const filter = linear ? 'linear' : 'nearest';
+  return makeBackendDataTexture(backendCtx, {
+    data, width: w, height: h, format: 'rgba', type: 'unsigned_byte',
+    wrapS: 'clamp', wrapT: 'clamp', minFilter: filter, magFilter: filter, generateMipmaps: false,
+  });
 }
 
-function createRgbaArrayTexture(THREE, data, size, layers) {
-  const tex = new THREE.DataArrayTexture(data, size, size, layers);
-  tex.format = THREE.RGBAFormat;
-  tex.type = THREE.UnsignedByteType;
-  tex.minFilter = THREE.LinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.generateMipmaps = false;
-  tex.needsUpdate = true;
-  return tex;
+function createRgbaArrayTexture(backendCtx, data, size, layers) {
+  return makeBackendRgbaArrayTexture(backendCtx, data, size, size, layers, {
+    wrapS: 'repeat', wrapT: 'clamp', linear: true, unpackAlignment: 1,
+  });
 }
 
-/** 创建纯 WebGL2 1-DC CDLOD 块实例化大世界地形系统。 */
+/** 创建纯 WebGL2 1-DC CDLOD 块实例化大世界地形系统（支持 backendAdapter 与旧版 THREE）。 */
 export function createWebGl2CdlodTerrain({
-  THREE,
+  THREE = null,
+  backendAdapter = null,
   worldSize = 2048,
   heightSize = 512,
   heightScale = 135,
@@ -57,28 +54,30 @@ export function createWebGl2CdlodTerrain({
   morphStartRatio = 0.62,
   maxPatches = 4096,
 } = {}) {
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
   const hField = heightF32 || generateWastelandHeightfield(heightSize, seed);
   const hSize = Math.round(Math.sqrt(hField.length));
   const baked = encodeHeightfieldToRg8AndNormalRgba(hField, hSize, heightScale, worldSize);
   // 高度图强制 NearestFilter + VS 4-Tap texelFetch 手动双线性解码，零 RG8 回绕毛刺
-  const heightTex = createRgbaDataTexture(THREE, baked.heightRgba8, hSize, hSize, false);
-  const normalAoTex = createRgbaDataTexture(THREE, baked.normalAoRgba8, hSize, hSize, true);
+  const heightTex = createRgbaDataTexture(backendCtx, baked.heightRgba8, hSize, hSize, false);
+  const normalAoTex = createRgbaDataTexture(backendCtx, baked.normalAoRgba8, hSize, hSize, true);
 
   const selector = createCdlodTerrainSelector({
     worldSize, minPatchSize, maxLodLevels, heightF32: hField, heightSize: hSize,
     heightScale, lodRangeMultiplier, morphStartRatio, maxPatches,
   });
   const topPatchSize = minPatchSize * (1 << (selector.levels - 1));
-  const patchAttr = new THREE.InstancedBufferAttribute(selector.patchData, 4);
-  patchAttr.setUsage(THREE.DynamicDrawUsage);
+  const patchAttr = makeBackendInstancedBufferAttribute(backendCtx, selector.patchData, 4, { dynamicDraw: true });
 
   let patchGeoMeta = buildCdlodPatchGeometryData(patchGridN);
-  const geo = new THREE.InstancedBufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(patchGeoMeta.positions, 3));
-  geo.setIndex(new THREE.BufferAttribute(patchGeoMeta.indices, 1));
+  const geo = makeBackendInstancedBufferGeometry(backendCtx);
+  geo.setAttribute('position', makeBackendBufferAttribute(backendCtx, patchGeoMeta.positions, 3));
+  geo.setIndex(makeBackendBufferAttribute(backendCtx, patchGeoMeta.indices, 1));
   geo.setAttribute('aPatch', patchAttr);
   geo.instanceCount = 0;
 
+  const sunDirVec = makeBackendVec3(backendCtx, 0.55, 0.62, 0.42);
+  sunDirVec.normalize?.();
   const uniforms = {
     uHeightMap: { value: heightTex },
     uNormalAoMap: { value: normalAoTex },
@@ -89,33 +88,34 @@ export function createWebGl2CdlodTerrain({
     uLodRangeMult: { value: lodRangeMultiplier },
     uMorphStartRatio: { value: morphStartRatio },
     uTopPatchSize: { value: topPatchSize },
-    uOriginShift: { value: new THREE.Vector2(0, 0) },
-    uSunDir: { value: new THREE.Vector3(0.55, 0.62, 0.42).normalize() },
-    uSunColor: { value: new THREE.Vector3(1.18, 1.04, 0.86) },
-    uSkyColor: { value: new THREE.Vector3(0.46, 0.62, 0.88) },
-    uGroundColor: { value: new THREE.Vector3(0.30, 0.24, 0.18) },
-    uFogColor: { value: new THREE.Vector3(0.76, 0.68, 0.58) },
+    uOriginShift: { value: makeBackendVec2(backendCtx, 0, 0) },
+    uSunDir: { value: sunDirVec },
+    uSunColor: { value: makeBackendVec3(backendCtx, 1.18, 1.04, 0.86) },
+    uSkyColor: { value: makeBackendVec3(backendCtx, 0.46, 0.62, 0.88) },
+    uGroundColor: { value: makeBackendVec3(backendCtx, 0.30, 0.24, 0.18) },
+    uFogColor: { value: makeBackendVec3(backendCtx, 0.76, 0.68, 0.58) },
     uFogDensity: { value: 0.00052 },
     uViewMode: { value: 0 },
   };
 
-  const mat = new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3,
+  const mat = makeBackendShaderMaterial(backendCtx, {
+    glsl3: true,
     vertexShader: GLSL_CDLOD_TERRAIN_VERT,
     fragmentShader: GLSL_CDLOD_TERRAIN_FRAG,
     uniforms,
-    side: THREE.FrontSide,
+    side: 'front',
   });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.name = 'FT_WebGL2_CDLOD_Terrain';
-  mesh.frustumCulled = false;
+  const mesh = makeBackendMesh(backendCtx, geo, mat, 'FT_WebGL2_CDLOD_Terrain');
+  if (mesh) mesh.frustumCulled = false;
 
-  const vpMat = new THREE.Matrix4();
+  const vpMat = makeBackendMat4(backendCtx);
   let lastStats = { patchCount: 0, culledNodes: 0, triCount: 0, gridN: patchGeoMeta.gridN, lodCounts: selector.levels };
 
   function update(camera) {
-    camera.updateMatrixWorld();
-    vpMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    camera.updateMatrixWorld?.();
+    if (typeof vpMat.multiplyMatrices === 'function' && camera.projectionMatrix && camera.matrixWorldInverse) {
+      vpMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    }
     const res = selector.selectPatches(vpMat.elements, camera.position.x, camera.position.y, camera.position.z);
     geo.instanceCount = res.patchCount;
     patchAttr.needsUpdate = true;
@@ -132,8 +132,8 @@ export function createWebGl2CdlodTerrain({
 
   function setPatchGridN(nextN) {
     patchGeoMeta = buildCdlodPatchGeometryData(nextN);
-    geo.setAttribute('position', new THREE.BufferAttribute(patchGeoMeta.positions, 3));
-    geo.setIndex(new THREE.BufferAttribute(patchGeoMeta.indices, 1));
+    geo.setAttribute('position', makeBackendBufferAttribute(backendCtx, patchGeoMeta.positions, 3));
+    geo.setIndex(makeBackendBufferAttribute(backendCtx, patchGeoMeta.indices, 1));
     uniforms.uGridN.value = patchGeoMeta.gridN;
   }
 
@@ -150,7 +150,7 @@ export function createWebGl2CdlodTerrain({
     );
   }
 
-  function dispose() { geo.dispose(); mat.dispose(); heightTex.dispose(); normalAoTex.dispose(); }
+  function dispose() { geo?.dispose?.(); mat?.dispose?.(); heightTex?.dispose?.(); normalAoTex?.dispose?.(); }
 
   return {
     mesh, uniforms, heightF32: hField, heightSize: hSize, worldSize, heightScale,
@@ -161,9 +161,10 @@ export function createWebGl2CdlodTerrain({
   };
 }
 
-/** 创建纯 WebGL2 1-DC 单基础球 + VS 矢量置换(VDM) 8 类造型自然物实例化渲染器。 */
+/** 创建纯 WebGL2 1-DC 单基础球 + VS 矢量置换(VDM) 8 类造型自然物实例化渲染器（支持 backendAdapter 与旧版 THREE）。 */
 export function createWebGl2VdmNatureInstancer({
-  THREE,
+  THREE = null,
+  backendAdapter = null,
   maxInstances = 50000,
   instances = [],
   vdmData = null,
@@ -171,59 +172,60 @@ export function createWebGl2VdmNatureInstancer({
   rings = 8,
   maxDrawDistance = 1350,
 } = {}) {
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
   const baked = vdmData || bakeProceduralVdmArray({ layers: 8, size: 64 });
-  const vdmTex = createRgbaArrayTexture(THREE, baked.vdmRgba8, baked.size, baked.layers);
-  const normalRoughTex = createRgbaArrayTexture(THREE, baked.normalRoughRgba8, baked.size, baked.layers);
+  const vdmTex = createRgbaArrayTexture(backendCtx, baked.vdmRgba8, baked.size, baked.layers);
+  const normalRoughTex = createRgbaArrayTexture(backendCtx, baked.normalRoughRgba8, baked.size, baked.layers);
 
   const sphere = buildBaseDisplacementSphere(segs, rings);
   const culler = createVdmInstanceCuller({ maxInstances, maxDrawDistance });
   if (instances.length > 0) culler.setInstances(instances);
 
-  const posRotAttr = new THREE.InstancedBufferAttribute(culler.outPosRot, 4);
-  const scaleDispAttr = new THREE.InstancedBufferAttribute(culler.outScaleDisp, 4);
-  const metaTintAttr = new THREE.InstancedBufferAttribute(culler.outMetaTint, 4);
-  posRotAttr.setUsage(THREE.DynamicDrawUsage);
-  scaleDispAttr.setUsage(THREE.DynamicDrawUsage);
-  metaTintAttr.setUsage(THREE.DynamicDrawUsage);
+  const posRotAttr = makeBackendInstancedBufferAttribute(backendCtx, culler.outPosRot, 4, { dynamicDraw: true });
+  const scaleDispAttr = makeBackendInstancedBufferAttribute(backendCtx, culler.outScaleDisp, 4, { dynamicDraw: true });
+  const metaTintAttr = makeBackendInstancedBufferAttribute(backendCtx, culler.outMetaTint, 4, { dynamicDraw: true });
 
-  const geo = new THREE.InstancedBufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(sphere.positions, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(sphere.uvs, 2));
-  geo.setIndex(new THREE.BufferAttribute(sphere.indices, 1));
+  const geo = makeBackendInstancedBufferGeometry(backendCtx);
+  geo.setAttribute('position', makeBackendBufferAttribute(backendCtx, sphere.positions, 3));
+  geo.setAttribute('uv', makeBackendBufferAttribute(backendCtx, sphere.uvs, 2));
+  geo.setIndex(makeBackendBufferAttribute(backendCtx, sphere.indices, 1));
   geo.setAttribute('aInstPosRot', posRotAttr);
   geo.setAttribute('aInstScaleDisp', scaleDispAttr);
   geo.setAttribute('aInstMetaTint', metaTintAttr);
   geo.instanceCount = 0;
 
+  const sunDirVec = makeBackendVec3(backendCtx, 0.55, 0.62, 0.42);
+  sunDirVec.normalize?.();
   const uniforms = {
     uVdmArray: { value: vdmTex },
     uNormalRoughArray: { value: normalRoughTex },
-    uSunDir: { value: new THREE.Vector3(0.55, 0.62, 0.42).normalize() },
-    uSunColor: { value: new THREE.Vector3(1.18, 1.04, 0.86) },
-    uSkyColor: { value: new THREE.Vector3(0.46, 0.62, 0.88) },
-    uGroundColor: { value: new THREE.Vector3(0.30, 0.24, 0.18) },
-    uFogColor: { value: new THREE.Vector3(0.76, 0.68, 0.58) },
+    uSunDir: { value: sunDirVec },
+    uSunColor: { value: makeBackendVec3(backendCtx, 1.18, 1.04, 0.86) },
+    uSkyColor: { value: makeBackendVec3(backendCtx, 0.46, 0.62, 0.88) },
+    uGroundColor: { value: makeBackendVec3(backendCtx, 0.30, 0.24, 0.18) },
+    uFogColor: { value: makeBackendVec3(backendCtx, 0.76, 0.68, 0.58) },
     uFogDensity: { value: 0.00052 },
     uViewMode: { value: 0 },
   };
 
-  const mat = new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3,
+  const mat = makeBackendShaderMaterial(backendCtx, {
+    glsl3: true,
     vertexShader: GLSL_VDM_INSTANCED_VERT,
     fragmentShader: GLSL_VDM_INSTANCED_FRAG,
     uniforms,
-    side: THREE.FrontSide,
+    side: 'front',
   });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.name = 'FT_WebGL2_VDM_Nature_Instancer';
-  mesh.frustumCulled = false;
+  const mesh = makeBackendMesh(backendCtx, geo, mat, 'FT_WebGL2_VDM_Nature_Instancer');
+  if (mesh) mesh.frustumCulled = false;
 
-  const vpMat = new THREE.Matrix4();
+  const vpMat = makeBackendMat4(backendCtx);
   let lastStats = { visibleCount: 0, totalCount: culler.count, triCount: 0, trisPerBaseMesh: sphere.triCount };
 
   function update(camera, maxDist = maxDrawDistance) {
-    camera.updateMatrixWorld();
-    vpMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    camera.updateMatrixWorld?.();
+    if (typeof vpMat.multiplyMatrices === 'function' && camera.projectionMatrix && camera.matrixWorldInverse) {
+      vpMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    }
     const res = culler.cull(vpMat.elements, camera.position.x, camera.position.y, camera.position.z, maxDist);
     geo.instanceCount = res.visibleCount;
     posRotAttr.needsUpdate = true;
@@ -238,7 +240,7 @@ export function createWebGl2VdmNatureInstancer({
     return lastStats;
   }
 
-  function dispose() { geo.dispose(); mat.dispose(); vdmTex.dispose(); normalRoughTex.dispose(); }
+  function dispose() { geo?.dispose?.(); mat?.dispose?.(); vdmTex?.dispose?.(); normalRoughTex?.dispose?.(); }
 
   return {
     mesh, uniforms, bakedVdm: baked,

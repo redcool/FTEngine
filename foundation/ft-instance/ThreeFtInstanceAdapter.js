@@ -14,35 +14,45 @@ function packVisibleMatrices(srcMatrices, visibleIndices, visibleCount, dstArray
   }
 }
 
-/**
- * 挂载 FT-Instance 到 Three.js 场景（支持 100K+ 实例 GPU 实例化 + 视锥/3 档 LOD 实时批裁剪）。
- */
+function resolveInstanceBackend(backendAdapter, rendererNs) {
+  const isDrv = (c) => Boolean(c && typeof c === 'object' && typeof c.capabilities === 'function' && c.math && typeof c.createInstancedMesh === 'function');
+  const drv = isDrv(backendAdapter) ? backendAdapter : (isDrv(rendererNs) ? rendererNs : null);
+  const ns = drv ? (typeof drv.getRawNamespace === 'function' ? drv.getRawNamespace() : null) : (rendererNs && typeof rendererNs === 'object' ? rendererNs : null);
+  return {
+    ok: Boolean(drv || ns),
+    makeGroup: (name) => { const g = ns?.Group ? new ns.Group() : drv.createGroup(name); g.name = name; return g; },
+    makeInstanced: (geo, mat, cap, name) => {
+      const m = ns?.InstancedMesh ? new ns.InstancedMesh(geo, mat, cap) : drv.createInstancedMesh(geo, mat, cap, name);
+      if (!m.instanceMatrix) m.instanceMatrix = { array: new Float32Array(cap * 16), needsUpdate: false };
+      return m;
+    },
+    makeMat4: () => (ns?.Matrix4 ? new ns.Matrix4() : (drv?.math?.createMat4 ? drv.math.createMat4() : null)),
+    makeGeo: () => (ns?.BufferGeometry ? new ns.BufferGeometry() : drv.createBufferGeometry()),
+    makeAttr: (arr, itemSize) => (ns?.BufferAttribute ? new ns.BufferAttribute(arr, itemSize) : { array: arr, itemSize, count: Math.floor(arr.length / itemSize), needsUpdate: false }),
+    makeMesh: (geo, mat, name) => (ns?.Mesh ? new ns.Mesh(geo, mat) : drv.createMesh(geo, mat, name)),
+  };
+}
+
+/** 挂载 FT-Instance 到场景（支持 IFtWeb3dBackendDriver 与旧版 THREE，100K+ 实例 GPU 实例化 + 视锥/3 档 LOD 实时批裁剪）。 */
 export function createThreeFtInstanceRenderer({
-  THREE,
-  scene = null,
-  geometries = [],
-  materials = [],
-  maxInstances = 100000,
-  lod0Distance = 45,
-  lod1Distance = 120,
-  cullDistance = 420,
-  name = 'FT_InstanceGroup',
+  THREE: rendererNs = null, backendAdapter = null, scene = null, geometries = [], materials = [],
+  maxInstances = 100000, lod0Distance = 45, lod1Distance = 120, cullDistance = 420, name = 'FT_InstanceGroup',
 } = {}) {
-  if (!THREE || !Array.isArray(geometries) || geometries.length === 0 || !Array.isArray(materials) || materials.length === 0) {
-    throw new Error('createThreeFtInstanceRenderer requires THREE, geometries[], and materials[]');
+  const bk = resolveInstanceBackend(backendAdapter, rendererNs);
+  if (!bk.ok || !Array.isArray(geometries) || geometries.length === 0 || !Array.isArray(materials) || materials.length === 0) {
+    throw new Error('createThreeFtInstanceRenderer requires backendAdapter/THREE, geometries[], and materials[]');
   }
 
   const kernel = createFtInstanceBatchKernel({ maxInstances, lod0Distance, lod1Distance, cullDistance });
   const lodCount = Math.min(3, geometries.length);
   const singleBucket = lodCount === 1;
-  const group = new THREE.Group();
-  group.name = name;
+  const group = bk.makeGroup(name);
 
   const meshes = [];
   for (let l = 0; l < lodCount; l += 1) {
     const geo = geometries[l];
     const mat = materials[Math.min(l, materials.length - 1)];
-    const mesh = new THREE.InstancedMesh(geo, mat, kernel.capacity);
+    const mesh = bk.makeInstanced(geo, mat, kernel.capacity, `${name}_LOD${l}`);
     mesh.name = `${name}_LOD${l}`;
     mesh.frustumCulled = false;
     mesh.count = 0;
@@ -52,14 +62,14 @@ export function createThreeFtInstanceRenderer({
   }
   if (scene) scene.add(group);
 
-  const vpMatScratch = typeof THREE.Matrix4 === 'function' ? new THREE.Matrix4() : null;
+  const vpMatScratch = bk.makeMat4();
   let lastCull = null;
   let disposed = false;
 
   function update(camera, { enableFrustum = true } = {}) {
     if (disposed || !camera) return lastCull;
     let vp16 = null;
-    if (enableFrustum && vpMatScratch && camera.projectionMatrix && camera.matrixWorldInverse) {
+    if (enableFrustum && typeof vpMatScratch?.multiplyMatrices === 'function' && camera.projectionMatrix && camera.matrixWorldInverse) {
       camera.updateMatrixWorld?.();
       vpMatScratch.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       vp16 = vpMatScratch.elements;
@@ -129,20 +139,11 @@ export function createThreeFtInstanceRenderer({
  *   - 4 轮创建/销毁严格 +0/+0，不销毁外部传入材质。
  */
 export function createThreeStaticBatchRenderer({
-  THREE,
-  scene = null,
-  geometry = null,
-  material = null,
-  materialsMap = null,
-  chunkSize = 64,
-  cullDistance = 420,
-  crossMaterialMerge = false,
-  autoCompact = undefined,
-  compactThreshold = undefined,
-  name = 'FT_StaticBatchTrack',
+  THREE: rendererNs = null, backendAdapter = null, scene = null, geometry = null, material = null, materialsMap = null,
+  chunkSize = 64, cullDistance = 420, crossMaterialMerge = false, autoCompact = undefined, compactThreshold = undefined, name = 'FT_StaticBatchTrack',
 } = {}) {
-  const group = new THREE.Group();
-  group.name = name;
+  const bk = resolveInstanceBackend(backendAdapter, rendererNs);
+  const group = bk.makeGroup(name);
   const merger = createFtStaticBatchChunkMerger({ chunkSize, cullDistance, crossMaterialMerge, autoCompact, compactThreshold });
   const chunkMeshes = new Map();
   const materialLookup = new Map();
@@ -152,7 +153,7 @@ export function createThreeStaticBatchRenderer({
     for (const [k, mat] of Object.entries(materialsMap)) materialLookup.set(String(k), mat);
   }
   if (material && !materialLookup.has('0')) materialLookup.set('0', material);
-  const vpMat = typeof THREE.Matrix4 === 'function' ? new THREE.Matrix4() : null;
+  const vpMat = bk.makeMat4();
   if (scene) scene.add(group);
   let disposed = false;
 
@@ -236,21 +237,21 @@ export function createThreeStaticBatchRenderer({
     const built = merger.stepMergeBudget({ maxChunksPerFrame: opts.maxChunksPerFrame ?? 4, maxBudgetMs: opts.maxMergeBudgetMs ?? 2.5 });
     for (let i = 0; i < built.length; i += 1) {
       const ch = built[i];
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.BufferAttribute(ch.positions, 3));
-      g.setAttribute('normal', new THREE.BufferAttribute(ch.normals, 3));
-      g.setAttribute('uv', new THREE.BufferAttribute(ch.uvs, 2));
-      g.setIndex(new THREE.BufferAttribute(ch.indices, 1));
+      const g = bk.makeGeo();
+      g.setAttribute('position', bk.makeAttr(ch.positions, 3));
+      g.setAttribute('normal', bk.makeAttr(ch.normals, 3));
+      g.setAttribute('uv', bk.makeAttr(ch.uvs, 2));
+      g.setIndex(bk.makeAttr(ch.indices, 1));
       g.setDrawRange?.(0, ch.activeIndexCount);
       const chunkMat = materialLookup.get(ch.materialKey) || material || materialLookup.values().next().value || null;
-      const mesh = new THREE.Mesh(g, chunkMat);
+      const mesh = bk.makeMesh(g, chunkMat, `${name}_${ch.key}`);
       mesh.name = `${name}_${ch.key}`; mesh.frustumCulled = false;
       mesh.userData = { ...(mesh.userData || {}), ftStaticChunkKey: ch.key, materialKey: ch.materialKey };
       group.add(mesh); chunkMeshes.set(ch.key, mesh);
       ch.indicesDirty = false;
     }
     let vp16 = null;
-    if (vpMat && camera?.projectionMatrix && camera?.matrixWorldInverse) {
+    if (typeof vpMat?.multiplyMatrices === 'function' && camera?.projectionMatrix && camera?.matrixWorldInverse) {
       camera.updateMatrixWorld?.(); vpMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); vp16 = vpMat.elements;
     }
     const cStat = merger.cullMergedChunks(vp16, camera?.position?.x || 0, camera?.position?.y || 0, camera?.position?.z || 0);

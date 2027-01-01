@@ -5,6 +5,12 @@
 
 import { SAFE_BLEND_INTENTS } from '../common/GpuTextureAndBufferTools.js';
 import { createFTGraphicsSync } from '../graphics/FtGraphicsContext.js';
+import {
+  resolveRenderingBackend, makeBackendBufferGeometry, makeBackendBufferAttribute,
+  makeBackendVec2, makeBackendVec3, makeBackendColor, makeBackendMat4,
+  makeBackendShaderMaterialWithBlending, makeBackendInstancedMesh, makeBackendMesh,
+  makeBackendObject3D, hasBackendInstancedMeshCtor,
+} from '../../backend-adapter/index.js';
 
 export const THREE_GLSL3_FOLIAGE_GRASS_VERT = /* glsl */ `
 uniform float uTime;
@@ -91,7 +97,7 @@ function createDeterministicPrng(seed = 20261213) {
   };
 }
 
-function buildCrossedGrassBladeGeometry(THREE, bladeWidth = 0.18, bladeHeight = 0.68) {
+function buildCrossedGrassBladeGeometry(backendCtx, bladeWidth = 0.18, bladeHeight = 0.68) {
   const hw = bladeWidth * 0.5;
   const hh = bladeHeight;
   // 双十字交叉草片（2 组 4 顶点共 8 顶点、4 三角形），保证全视角丰满不纸片
@@ -104,34 +110,19 @@ function buildCrossedGrassBladeGeometry(THREE, bladeWidth = 0.18, bladeHeight = 
     0, 0, 1, 0, 1, 1, 0, 1,
   ]);
   const indices = new Uint16Array([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geo.setIndex(new THREE.BufferAttribute(indices, 1));
+  const geo = makeBackendBufferGeometry(backendCtx);
+  geo.setAttribute('position', makeBackendBufferAttribute(backendCtx, positions, 3));
+  geo.setAttribute('uv', makeBackendBufferAttribute(backendCtx, uvs, 2));
+  geo.setIndex(makeBackendBufferAttribute(backendCtx, indices, 1));
   return geo;
 }
 
-function makeVec2(THREE, x, y) {
-  return THREE && typeof THREE.Vector2 === 'function'
-    ? new THREE.Vector2(x, y)
-    : { x, y, set(nx, ny) { this.x = nx; this.y = ny; return this; } };
-}
-
-function makeVec3(THREE, x, y, z) {
-  return THREE && typeof THREE.Vector3 === 'function'
-    ? new THREE.Vector3(x, y, z)
-    : { x, y, z, set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; return this; } };
-}
-
-function makeColor(THREE, hex) {
-  return THREE && typeof THREE.Color === 'function' ? new THREE.Color(hex) : { hex };
-}
-
 /**
- * 将风摆草浪与踩草回弹挂载为真实 1-DC Three.js InstancedMesh（enabled: false 0 VRAM，4 轮挂卸 +0/+0）。
+ * 将风摆草浪与踩草回弹挂载为真实 1-DC InstancedMesh（支持 backendAdapter 与旧版 THREE，enabled: false 0 VRAM，4 轮挂卸 +0/+0）。
  */
 export function mountFoliageWindToThree({
-  THREE,
+  THREE = null,
+  backendAdapter = null,
   scene = null,
   graphics = null,
   foliageSystem = null,
@@ -149,7 +140,8 @@ export function mountFoliageWindToThree({
   seed = 20261213,
   heightSampler = null,
 } = {}) {
-  if (!THREE) throw new Error('mountFoliageWindToThree 需要 THREE 命名空间');
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
+  if (!backendCtx.hasBackend) throw new Error('mountFoliageWindToThree 需要 backendAdapter 或 THREE 命名空间');
 
   const count = Math.max(1, Math.min(20000, Math.trunc(Number(instanceCount) || 900)));
   const areaW = Math.max(2, Number(areaSize?.[0] ?? 24) || 24);
@@ -165,39 +157,38 @@ export function mountFoliageWindToThree({
   let material = null;
   let disposed = false;
   const ownsGraphics = !graphics;
-  const gfx = graphics || createFTGraphicsSync({ THREE, deviceProfile });
+  const gfx = graphics || createFTGraphicsSync({ THREE, backendAdapter, deviceProfile });
   const blendPolicy = gfx.resolveBlending(SAFE_BLEND_INTENTS.COLD_IRON_OPAQUE, { deviceProfile });
 
   function allocateGpu() {
     if (mesh || disposed || !active) return;
-    geometry = buildCrossedGrassBladeGeometry(THREE, bladeWidth, bladeHeight);
-    const glslOpt = THREE.GLSL3 ? { glslVersion: THREE.GLSL3 } : {};
-    material = new THREE.ShaderMaterial({
-      ...glslOpt,
-      side: THREE.DoubleSide ?? 2,
+    geometry = buildCrossedGrassBladeGeometry(backendCtx, bladeWidth, bladeHeight);
+    material = makeBackendShaderMaterialWithBlending(backendCtx, {
+      glsl3: true,
+      side: 'double',
       transparent: false,
       depthWrite: blendPolicy.depthWrite,
       blending: blendPolicy.blending,
       uniforms: {
         uTime: { value: 0 },
-        uWindDir: { value: makeVec2(THREE, windDir[0] ?? 0.85, windDir[1] ?? 0.52) },
+        uWindDir: { value: makeBackendVec2(backendCtx, windDir[0] ?? 0.85, windDir[1] ?? 0.52) },
         uWindStrength: { value: windStrength },
-        uOriginOffset: { value: makeVec2(THREE, originAccumX, originAccumZ) },
-        uTramplePos: { value: makeVec3(THREE, 9999, 0, 9999) },
+        uOriginOffset: { value: makeBackendVec2(backendCtx, originAccumX, originAccumZ) },
+        uTramplePos: { value: makeBackendVec3(backendCtx, 9999, 0, 9999) },
         uTrampleRadius: { value: 1.6 },
         uTrampleStrength: { value: 0.0 },
-        uBaseColor: { value: makeColor(THREE, baseColor) },
-        uTipColor: { value: makeColor(THREE, tipColor) },
+        uBaseColor: { value: makeBackendColor(backendCtx, baseColor) || { hex: baseColor } },
+        uTipColor: { value: makeBackendColor(backendCtx, tipColor) || { hex: tipColor } },
       },
       vertexShader: THREE_GLSL3_FOLIAGE_GRASS_VERT,
       fragmentShader: THREE_GLSL3_FOLIAGE_GRASS_FRAG,
     });
 
-    if (typeof THREE.InstancedMesh === 'function') {
-      mesh = new THREE.InstancedMesh(geometry, material, count);
+    if (hasBackendInstancedMeshCtor(backendCtx)) {
+      mesh = makeBackendInstancedMesh(backendCtx, geometry, material, count);
       const rng = createDeterministicPrng(seed);
-      const dummy = typeof THREE.Object3D === 'function' ? new THREE.Object3D() : null;
-      const mat4 = typeof THREE.Matrix4 === 'function' ? new THREE.Matrix4() : null;
+      const dummy = makeBackendObject3D(backendCtx);
+      const mat4 = makeBackendMat4(backendCtx);
       for (let i = 0; i < count; i += 1) {
         const lx = (rng() - 0.5) * areaW;
         const lz = (rng() - 0.5) * areaD;
@@ -215,7 +206,7 @@ export function mountFoliageWindToThree({
       }
       if (mesh.instanceMatrix) mesh.instanceMatrix.needsUpdate = true;
     } else {
-      mesh = new THREE.Mesh(geometry, material);
+      mesh = makeBackendMesh(backendCtx, geometry, material);
     }
 
     mesh.position.set((Number(position[0]) || 0) + originAccumX, (Number(position[1]) || 0) + originAccumY, (Number(position[2]) || 0) + originAccumZ);
@@ -312,7 +303,7 @@ export function mountFoliageWindToThree({
       renderBackend: gfx.renderBackend,
       enabled: active,
       instanceCount: active ? count : 0,
-      usesInstancedMesh: Boolean(mesh && typeof THREE.InstancedMesh === 'function'),
+      usesInstancedMesh: Boolean(mesh && hasBackendInstancedMeshCtor(backendCtx)),
       drawCalls: active && mesh ? 1 : 0,
       memoryBytes: active && mesh ? instanceBytes : 0,
       disposed,

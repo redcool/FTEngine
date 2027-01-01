@@ -89,7 +89,10 @@ export function createFtMockWeb3dDriver({
   function createRenderTarget(options = {}) {
     const colorTexture = trackResource('rt_texture', { width: options.width || 1, height: options.height || 1, colorSpace: normalizeColorSpace(options.colorSpace, FT_COLOR_SPACES.LINEAR) });
     const depthTexture = options.depthTexture ? trackResource('depth_texture', { width: options.width || 1, height: options.height || 1 }) : null;
-    return trackResource('render_target', { width: options.width || 1, height: options.height || 1, samples: options.samples || 0, count: options.count || 1, texture: colorTexture, depthTexture });
+    const rt = trackResource('render_target', { width: options.width || 1, height: options.height || 1, samples: options.samples || 0, count: options.count || 1, texture: colorTexture, depthTexture });
+    const baseDispose = rt.dispose;
+    rt.dispose = () => { const ok = baseDispose(); colorTexture.dispose(); return ok; };
+    return rt;
   }
 
   function setTextureColorSpace(texture, colorSpace = FT_COLOR_SPACES.NONE) {

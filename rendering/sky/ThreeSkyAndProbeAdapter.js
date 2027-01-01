@@ -16,6 +16,10 @@ import { SH_MODES } from './SphericalHarmonicsCore.js';
 import { createEnvironmentProbeSystem } from './EnvironmentProbeSystem.js';
 import { convertFtSh9ToThreeSphericalHarmonics3, createDiurnalAndInteriorShController } from './ShThreeBridgeAndPresets.js';
 import { PMREM_PROBE_DEFAULTS, createPmremReflectionProbeBaker } from './PmremReflectionProbeBaker.js';
+import {
+  resolveRenderingBackend, makeBackendData3DTexture, makeBackendSphereGeometry,
+  makeBackendRawOrShaderMaterial, makeBackendMesh, makeBackendLightProbe,
+} from '../../backend-adapter/index.js';
 
 export const SKY_AND_PROBE_TEXTURE_UNITS = Object.freeze({
   CLOUD_NOISE_3D: 1,
@@ -37,9 +41,10 @@ export const THREE_GLSL3_PROCEDURAL_SKY_VERT = GLSL300_PROCEDURAL_SKY_VERT
 export const THREE_GLSL3_PROCEDURAL_SKY_FRAG = GLSL300_PROCEDURAL_SKY_FRAG
   .replace(/^\s*#version\s+300\s+es\s*\n?/m, '');
 
-/** 一键创建天空散射、1-Tap 3D 云与真上屏 Ambient SH16/SH9 + 双份 PMREM IBL 反射探针适配器。 */
+/** 一键创建天空散射、1-Tap 3D 云与真上屏 Ambient SH16/SH9 + 双份 PMREM IBL 反射探针适配器（支持 backendAdapter 与旧版 THREE）。 */
 export function createThreeSkyAndProbeAdapter({
   THREE = null,
+  backendAdapter = null,
   scene = null,
   renderer = null,
   pbrAdapter = null,
@@ -56,11 +61,12 @@ export function createThreeSkyAndProbeAdapter({
   enableThreeLightProbe = false,
   hemisphereResidualScale = 0.0,
 } = {}) {
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
   const skySystem = createProceduralSkyAndClouds(skyOptions);
   const probeSystem = createEnvironmentProbeSystem({ ...probeOptions, shMode: initialShMode });
   const diurnalSh = createDiurnalAndInteriorShController(probeOptions);
   const pmremBaker = createPmremReflectionProbeBaker({
-    THREE, renderer, scene,
+    THREE, backendAdapter, renderer, scene,
     resolution: probeOptions.pmremFaceSize || PMREM_PROBE_DEFAULTS.PC_ENV_RESOLUTION,
     initialIblIntensity,
   });
@@ -93,43 +99,33 @@ export function createThreeSkyAndProbeAdapter({
 
   const initUniforms = typeof skySystem.getShaderUniforms === 'function' ? skySystem.getShaderUniforms() : null;
 
-  if (THREE && typeof THREE.SphereGeometry === 'function') {
-    if (typeof THREE.Data3DTexture === 'function') {
-      const res = cloudNoiseVolume.resolution;
-      cloudTexture3D = new THREE.Data3DTexture(cloudNoiseVolume.data, res, res, res);
-      cloudTexture3D.format = THREE.RGBAFormat; cloudTexture3D.type = THREE.UnsignedByteType;
-      cloudTexture3D.minFilter = THREE.LinearFilter; cloudTexture3D.magFilter = THREE.LinearFilter;
-      cloudTexture3D.wrapS = THREE.RepeatWrapping; cloudTexture3D.wrapT = THREE.RepeatWrapping; cloudTexture3D.wrapR = THREE.RepeatWrapping;
-      cloudTexture3D.needsUpdate = true;
-    }
-    skyGeometry = new THREE.SphereGeometry(skyRadiusMeters, 32, 16);
-    if (typeof THREE.ShaderMaterial === 'function' || typeof THREE.RawShaderMaterial === 'function') {
-      const MatCtor = THREE.ShaderMaterial || THREE.RawShaderMaterial;
-      const matOpts = {
-        vertexShader: THREE_GLSL3_PROCEDURAL_SKY_VERT, fragmentShader: THREE_GLSL3_PROCEDURAL_SKY_FRAG,
-        side: THREE.BackSide, depthWrite: false,
-        uniforms: {
-          uCloudNoise3D: { value: cloudTexture3D },
-          uSunDir: { value: initUniforms?.uSunDir ? [...initUniforms.uSunDir] : [0.35, 0.75, 0.55] },
-          uSunColor: { value: initUniforms?.uSunColor ? [...initUniforms.uSunColor] : [1.0, 0.96, 0.88] },
-          uSkyTint: { value: initUniforms?.uSkyTint ? [...initUniforms.uSkyTint] : [0.5, 0.5, 0.5] },
-          uGroundColor: { value: initUniforms?.uGroundColor ? [...initUniforms.uGroundColor] : [0.369, 0.349, 0.341] },
-          uSkyAtmoParams: { value: initUniforms?.uSkyAtmoParams ? [...initUniforms.uSkyAtmoParams] : [1.0, 1.3, 0.0, 0.0] },
-          uCelestialRanges: { value: initUniforms?.uCelestialRanges ? [...initUniforms.uCelestialRanges] : [0.9, 1.0, 0.996, 1.0] },
-          uCloudDomeScale: { value: initUniforms?.uCloudDomeScale ? [...initUniforms.uCloudDomeScale] : [DEFAULT_CLOUD_DOME_PROJECTION[0], DEFAULT_CLOUD_DOME_PROJECTION[1], 0.42, 1.0] },
-          uCloudDistHeight: { value: initUniforms?.uCloudDistHeight ? [...initUniforms.uCloudDistHeight] : [0.28, 0.62, 0.015, 0.38] },
-          uCloudScroll: { value: initUniforms?.uCloudScroll ? [...initUniforms.uCloudScroll] : [0, 0, 0, 1.0] },
-          uCloudMaxColor: { value: initUniforms?.uCloudMaxColor ? [...initUniforms.uCloudMaxColor] : [1.0, 0.98, 0.94] },
-          uCloudMinColor: { value: initUniforms?.uCloudMinColor ? [...initUniforms.uCloudMinColor] : [0.36, 0.44, 0.56] },
-        },
-      };
-      if (THREE.GLSL3) matOpts.glslVersion = THREE.GLSL3;
-      skyMaterial = new MatCtor(matOpts);
-    }
-    if (typeof THREE.Mesh === 'function' && skyMaterial) {
-      skyMesh = new THREE.Mesh(skyGeometry, skyMaterial);
-      skyMesh.name = 'FtProceduralSkyDome'; skyMesh.frustumCulled = false; skyMesh.renderOrder = -1000;
-      if (boundScene?.add) boundScene.add(skyMesh);
+  if (backendCtx.hasBackend && (!backendCtx.rawThree || typeof backendCtx.rawThree.SphereGeometry === 'function')) {
+    cloudTexture3D = makeBackendData3DTexture(backendCtx, cloudNoiseVolume.data, cloudNoiseVolume.resolution);
+    skyGeometry = makeBackendSphereGeometry(backendCtx, skyRadiusMeters, 32, 16);
+    skyMaterial = makeBackendRawOrShaderMaterial(backendCtx, {
+      vertexShader: THREE_GLSL3_PROCEDURAL_SKY_VERT, fragmentShader: THREE_GLSL3_PROCEDURAL_SKY_FRAG,
+      side: 'back', depthWrite: false, glsl3: true,
+      uniforms: {
+        uCloudNoise3D: { value: cloudTexture3D },
+        uSunDir: { value: initUniforms?.uSunDir ? [...initUniforms.uSunDir] : [0.35, 0.75, 0.55] },
+        uSunColor: { value: initUniforms?.uSunColor ? [...initUniforms.uSunColor] : [1.0, 0.96, 0.88] },
+        uSkyTint: { value: initUniforms?.uSkyTint ? [...initUniforms.uSkyTint] : [0.5, 0.5, 0.5] },
+        uGroundColor: { value: initUniforms?.uGroundColor ? [...initUniforms.uGroundColor] : [0.369, 0.349, 0.341] },
+        uSkyAtmoParams: { value: initUniforms?.uSkyAtmoParams ? [...initUniforms.uSkyAtmoParams] : [1.0, 1.3, 0.0, 0.0] },
+        uCelestialRanges: { value: initUniforms?.uCelestialRanges ? [...initUniforms.uCelestialRanges] : [0.9, 1.0, 0.996, 1.0] },
+        uCloudDomeScale: { value: initUniforms?.uCloudDomeScale ? [...initUniforms.uCloudDomeScale] : [DEFAULT_CLOUD_DOME_PROJECTION[0], DEFAULT_CLOUD_DOME_PROJECTION[1], 0.42, 1.0] },
+        uCloudDistHeight: { value: initUniforms?.uCloudDistHeight ? [...initUniforms.uCloudDistHeight] : [0.28, 0.62, 0.015, 0.38] },
+        uCloudScroll: { value: initUniforms?.uCloudScroll ? [...initUniforms.uCloudScroll] : [0, 0, 0, 1.0] },
+        uCloudMaxColor: { value: initUniforms?.uCloudMaxColor ? [...initUniforms.uCloudMaxColor] : [1.0, 0.98, 0.94] },
+        uCloudMinColor: { value: initUniforms?.uCloudMinColor ? [...initUniforms.uCloudMinColor] : [0.36, 0.44, 0.56] },
+      },
+    });
+    if (skyMaterial) {
+      skyMesh = makeBackendMesh(backendCtx, skyGeometry, skyMaterial, 'FtProceduralSkyDome');
+      if (skyMesh) {
+        skyMesh.frustumCulled = false; skyMesh.renderOrder = -1000;
+        if (boundScene?.add) boundScene.add(skyMesh);
+      }
     }
   }
 
@@ -193,11 +189,12 @@ export function createThreeSkyAndProbeAdapter({
     if (threeLightProbe) {
       boundThreeLightProbe = threeLightProbe;
       ownsThreeLightProbe = false;
-    } else if (useLightProbe && THREE?.LightProbe && boundScene && !boundThreeLightProbe) {
-      boundThreeLightProbe = new THREE.LightProbe();
-      boundThreeLightProbe.name = 'FtAmbientLightProbeFallback';
-      boundScene.add?.(boundThreeLightProbe);
-      ownsThreeLightProbe = true;
+    } else if (useLightProbe && boundScene && !boundThreeLightProbe) {
+      boundThreeLightProbe = makeBackendLightProbe(backendCtx, 'FtAmbientLightProbeFallback');
+      if (boundThreeLightProbe) {
+        boundScene.add?.(boundThreeLightProbe);
+        ownsThreeLightProbe = true;
+      }
     }
 
     const bakeResult = pmremBaker.bakeDualProbes(boundRenderer, boundScene);
@@ -311,14 +308,10 @@ export function createThreeSkyAndProbeAdapter({
     const target = Number(nextRes) >= 64 ? CLOUD_NOISE_TIERS.PC_64 : CLOUD_NOISE_TIERS.MOBILE_32;
     if (target === cloudNoiseVolume.resolution) return target;
     cloudNoiseVolume = buildProceduralCloudNoise3D(target, { useCache: true });
-    if (THREE && typeof THREE.Data3DTexture === 'function') {
+    const nextTex = makeBackendData3DTexture(backendCtx, cloudNoiseVolume.data, cloudNoiseVolume.resolution);
+    if (nextTex) {
       const prevTex = cloudTexture3D;
-      const res = cloudNoiseVolume.resolution;
-      cloudTexture3D = new THREE.Data3DTexture(cloudNoiseVolume.data, res, res, res);
-      cloudTexture3D.format = THREE.RGBAFormat; cloudTexture3D.type = THREE.UnsignedByteType;
-      cloudTexture3D.minFilter = THREE.LinearFilter; cloudTexture3D.magFilter = THREE.LinearFilter;
-      cloudTexture3D.wrapS = THREE.RepeatWrapping; cloudTexture3D.wrapT = THREE.RepeatWrapping; cloudTexture3D.wrapR = THREE.RepeatWrapping;
-      cloudTexture3D.needsUpdate = true;
+      cloudTexture3D = nextTex;
       if (skyMaterial?.uniforms?.uCloudNoise3D) skyMaterial.uniforms.uCloudNoise3D.value = cloudTexture3D;
       prevTex?.dispose?.();
     }

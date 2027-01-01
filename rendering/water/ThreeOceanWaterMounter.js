@@ -11,6 +11,12 @@ import {
   THREE_GLSL3_POWER_WATER_VERT,
   THREE_GLSL3_POWER_WATER_FRAG,
 } from './PowerWaterRefractionShaders.js';
+import {
+  resolveRenderingBackend, makeBackendRgbaArrayTexture, hasBackendDataArrayTextureCtor,
+  makeBackendPlaneGeometry, makeBackendDataTexture, makeBackendShaderMaterialWithBlending,
+  makeBackendMesh, makeBackendVec2, makeBackendVec3, makeBackendMat4, makeBackendColor,
+  hasBackendDepthRtCtors, makeBackendDepthCaptureTarget,
+} from '../../backend-adapter/index.js';
 
 export const THREE_GLSL3_OCEAN_ARRAY_VERT = THREE_GLSL3_POWER_WATER_VERT;
 export const THREE_GLSL3_OCEAN_ARRAY_FRAG = THREE_GLSL3_POWER_WATER_FRAG;
@@ -62,21 +68,12 @@ export function buildProceduralOceanArraySlices(resolution = 48, layerCount = 64
   return { data, resolution: res, layerCount: layers, byteLength: data.byteLength };
 }
 
-function makeVec2(THREE, x, y) {
-  return THREE && typeof THREE.Vector2 === 'function'
-    ? new THREE.Vector2(x, y)
-    : { x, y, set(nx, ny) { this.x = nx; this.y = ny; return this; } };
-}
-
-function makeColor(THREE, hex) {
-  return THREE && typeof THREE.Color === 'function' ? new THREE.Color(hex) : { hex };
-}
-
 /**
- * 将 64 帧海面水体挂载至真实 Three.js WebGL2 场景（enabled: false 严格 0 VRAM / 0 DC，4 轮挂卸 +0/+0）。
+ * 将 64 帧海面水体挂载至场景（支持 backendAdapter 与旧版 THREE，enabled: false 严格 0 VRAM / 0 DC，4 轮挂卸 +0/+0）。
  */
 export function mountOceanWaterToThree({
-  THREE,
+  THREE = null,
+  backendAdapter = null,
   scene = null,
   graphics = null,
   oceanSystem = null,
@@ -107,7 +104,8 @@ export function mountOceanWaterToThree({
   ktx2ArrayData = null,
   commercialMode = 'no-commercial',
 } = {}) {
-  if (!THREE) throw new Error('mountOceanWaterToThree 需要 THREE 命名空间');
+  const backendCtx = resolveRenderingBackend(backendAdapter, THREE);
+  if (!backendCtx.hasBackend) throw new Error('mountOceanWaterToThree 需要 backendAdapter 或 THREE 命名空间');
 
   let active = Boolean(enabled);
   let elapsedSeconds = 0;
@@ -127,7 +125,7 @@ export function mountOceanWaterToThree({
   let dataSource = 'disabled';
   let disposed = false;
   const ownsGraphics = !graphics;
-  const gfx = graphics || createFTGraphicsSync({ THREE, deviceProfile });
+  const gfx = graphics || createFTGraphicsSync({ THREE, backendAdapter, deviceProfile });
   const blendPolicy = gfx.resolveBlending(SAFE_BLEND_INTENTS.ALPHA, { deviceProfile });
 
   const widthM = Math.max(2, Number(planeSize?.[0] ?? 48) || 48);
@@ -153,38 +151,22 @@ export function mountOceanWaterToThree({
     dataSource = useInjected ? 'ktx2_injected' : 'procedural_64f_jonswap';
     textureBytes = payload.data.byteLength;
 
-    if (typeof THREE.DataArrayTexture === 'function') {
-      arrayTexture = new THREE.DataArrayTexture(payload.data, payload.resolution, payload.resolution, payload.layerCount);
-    } else if (typeof THREE.DataTexture === 'function') {
-      arrayTexture = new THREE.DataTexture(payload.data, payload.resolution, payload.resolution, THREE.RGBAFormat, THREE.UnsignedByteType);
-    }
-    if (arrayTexture) {
-      arrayTexture.format = THREE.RGBAFormat;
-      arrayTexture.type = THREE.UnsignedByteType;
-      arrayTexture.wrapS = THREE.RepeatWrapping;
-      arrayTexture.wrapT = THREE.RepeatWrapping;
-      arrayTexture.minFilter = THREE.LinearFilter;
-      arrayTexture.magFilter = THREE.LinearFilter;
-      arrayTexture.unpackAlignment = 1;
-      arrayTexture.generateMipmaps = false;
-      arrayTexture.needsUpdate = true;
-    }
+    arrayTexture = makeBackendRgbaArrayTexture(backendCtx, payload.data, payload.resolution, payload.resolution, payload.layerCount, {
+      wrapS: 'repeat', wrapT: 'repeat', linear: true, unpackAlignment: 1,
+    });
 
-    geometry = new THREE.PlaneGeometry(widthM, depthM, segX, segZ);
-    if (typeof geometry.rotateX === 'function') geometry.rotateX(-Math.PI / 2);
+    geometry = makeBackendPlaneGeometry(backendCtx, widthM, depthM, segX, segZ);
+    if (typeof geometry?.rotateX === 'function') geometry.rotateX(-Math.PI / 2);
 
-    if (typeof THREE.DataTexture === 'function') {
-      fallback1x1Tex = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
-      fallback1x1Tex.needsUpdate = true;
-    }
+    fallback1x1Tex = makeBackendDataTexture(backendCtx, {
+      data: new Uint8Array([128, 128, 128, 255]), width: 1, height: 1, format: 'rgba', type: 'unsigned_byte',
+    });
 
-    const glslOpt = THREE.GLSL3 ? { glslVersion: THREE.GLSL3 } : {};
-    const makeMat4 = () => (THREE && typeof THREE.Matrix4 === 'function' ? new THREE.Matrix4() : { elements: new Float32Array(16) });
-    material = new THREE.ShaderMaterial({
-      ...glslOpt,
+    material = makeBackendShaderMaterialWithBlending(backendCtx, {
+      glsl3: true,
       transparent: true,
       depthWrite: false,
-      side: THREE.FrontSide ?? 0,
+      side: 'front',
       blending: blendPolicy.blending,
       premultipliedAlpha: blendPolicy.premultipliedAlpha,
       uniforms: {
@@ -194,25 +176,21 @@ export function mountOceanWaterToThree({
         uSceneColorTex: { value: fallback1x1Tex },
         uSceneDepthTex: { value: fallback1x1Tex },
         uHasSceneCapture: { value: 0.0 },
-        uInvViewProj: { value: makeMat4() },
-        uCameraNearFar: { value: makeVec2(THREE, 0.5, 500.0) },
-        uViewportSize: { value: makeVec2(THREE, 1280, 720) },
+        uInvViewProj: { value: makeBackendMat4(backendCtx) },
+        uCameraNearFar: { value: makeBackendVec2(backendCtx, 0.5, 500.0) },
+        uViewportSize: { value: makeBackendVec2(backendCtx, 1280, 720) },
         uLayer0: { value: 0 },
         uLayer1: { value: 1 },
         uLayerBlend: { value: 0 },
-        uOriginOffset: { value: makeVec2(THREE, originAccumX, originAccumZ) },
-        uFlowDir: { value: makeVec2(THREE, Number(flowDir?.[0]) || 0, Number(flowDir?.[1]) || 0) },
+        uOriginOffset: { value: makeBackendVec2(backendCtx, originAccumX, originAccumZ) },
+        uFlowDir: { value: makeBackendVec2(backendCtx, Number(flowDir?.[0]) || 0, Number(flowDir?.[1]) || 0) },
         uUvScale: { value: uvScale },
-        uShallowColor: { value: makeColor(THREE, shallowColor) },
-        uDeepColor: { value: makeColor(THREE, deepColor) },
-        uSkyReflectColor: { value: makeColor(THREE, skyReflectColor) },
-        uFoamColor: { value: makeColor(THREE, foamColor) },
-        uCausticsColor: { value: makeColor(THREE, causticsColor) },
-        uSunDir: {
-          value: typeof THREE.Vector3 === 'function'
-            ? new THREE.Vector3(sunDirection[0], sunDirection[1], sunDirection[2])
-            : { x: sunDirection[0], y: sunDirection[1], z: sunDirection[2] },
-        },
+        uShallowColor: { value: makeBackendColor(backendCtx, shallowColor) || { hex: shallowColor } },
+        uDeepColor: { value: makeBackendColor(backendCtx, deepColor) || { hex: deepColor } },
+        uSkyReflectColor: { value: makeBackendColor(backendCtx, skyReflectColor) || { hex: skyReflectColor } },
+        uFoamColor: { value: makeBackendColor(backendCtx, foamColor) || { hex: foamColor } },
+        uCausticsColor: { value: makeBackendColor(backendCtx, causticsColor) || { hex: causticsColor } },
+        uSunDir: { value: makeBackendVec3(backendCtx, sunDirection[0], sunDirection[1], sunDirection[2]) },
         uRefractionStrength: { value: refractionStrength },
         uDepthMax: { value: depthMax },
         uShoreFadeDepth: { value: shoreFadeDepth },
@@ -225,7 +203,7 @@ export function mountOceanWaterToThree({
       fragmentShader: THREE_GLSL3_OCEAN_ARRAY_FRAG,
     });
 
-    mesh = new THREE.Mesh(geometry, material);
+    mesh = makeBackendMesh(backendCtx, geometry, material);
     mesh.position.set((Number(position[0]) || 0) + originAccumX, (Number(position[1]) || 0) + originAccumY, (Number(position[2]) || 0) + originAccumZ);
     if (scene && typeof scene.add === 'function') scene.add(mesh);
   }
@@ -269,22 +247,20 @@ export function mountOceanWaterToThree({
   /** 独立 Water Pass 真屏幕折射渲染：先抓不透明水底/礁石 Color+Depth，再渲染带折射/焦散/岸边柔边的水面。 */
   function renderWithRefraction(renderer, targetScene, camera) {
     if (disposed || !active || !mesh || !renderer || !targetScene || !camera) return false;
-    if (typeof THREE.WebGLRenderTarget !== 'function' || typeof THREE.DepthTexture !== 'function') {
+    if (!hasBackendDepthRtCtors(backendCtx)) {
       renderer.render(targetScene, camera);
       return false;
     }
-    const sz = renderer.getDrawingBufferSize ? renderer.getDrawingBufferSize(makeVec2(THREE, 1280, 720)) : { x: 1280, y: 720 };
+    const sz = renderer.getDrawingBufferSize ? renderer.getDrawingBufferSize(makeBackendVec2(backendCtx, 1280, 720)) : { x: 1280, y: 720 };
     const w = Math.max(1, Math.trunc(sz.x || 1280)), h = Math.max(1, Math.trunc(sz.y || 720));
     if (!sceneCaptureTarget || captureW !== w || captureH !== h) {
       sceneCaptureTarget?.dispose?.();
       sceneCaptureDepthTex?.dispose?.();
-      sceneCaptureDepthTex = new THREE.DepthTexture(w, h);
-      sceneCaptureDepthTex.type = THREE.UnsignedIntType;
-      sceneCaptureTarget = new THREE.WebGLRenderTarget(w, h, {
-        minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
-        type: THREE.HalfFloatType ?? THREE.UnsignedByteType,
-        depthBuffer: true, depthTexture: sceneCaptureDepthTex,
+      const cap = makeBackendDepthCaptureTarget(backendCtx, w, h, {
+        isWebGl2: true, withDepth: true, attachDepthTex: true, useHalfFloat: true, nearestDepth: false,
       });
+      sceneCaptureTarget = cap.rt;
+      sceneCaptureDepthTex = cap.depthTexture;
       captureW = w; captureH = h;
     }
     const prevTarget = renderer.getRenderTarget?.() ?? null;
@@ -370,7 +346,7 @@ export function mountOceanWaterToThree({
       renderBackend: gfx.renderBackend,
       enabled: active,
       dataSource,
-      usesDataArrayTexture: Boolean(arrayTexture && typeof THREE.DataArrayTexture === 'function'),
+      usesDataArrayTexture: Boolean(arrayTexture && hasBackendDataArrayTextureCtor(backendCtx)),
       layerCount: active ? layerCount : 0,
       memoryBytes: active ? textureBytes : 0,
       drawCalls: active && mesh ? 1 : 0,

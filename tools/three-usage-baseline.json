@@ -13,9 +13,9 @@
     "tools/audit-three-usage.mjs"
   ],
   "summary": {
-    "totalFiles": 25,
+    "totalFiles": 14,
     "totalBareImports": 3,
-    "totalGlobalRefs": 725
+    "totalGlobalRefs": 394
   },
   "files": {
     "editor/AiDebugGizmosOverlay.js": {
@@ -73,50 +73,6 @@
     "examples/water2-benchmark/Water2BenchmarkScene.js": {
       "bareImports": 0,
       "globalRefs": 22
-    },
-    "foundation/atmosphere/FtSky1CloudDome.js": {
-      "bareImports": 0,
-      "globalRefs": 18
-    },
-    "foundation/ft-instance/ThreeFtInstanceAdapter.js": {
-      "bareImports": 0,
-      "globalRefs": 13
-    },
-    "foundation/virtual-mesh/ThreeVirtualMeshAdapter.js": {
-      "bareImports": 0,
-      "globalRefs": 10
-    },
-    "rendering/foliage/ThreeFoliageWindMounter.js": {
-      "bareImports": 0,
-      "globalRefs": 22
-    },
-    "rendering/foliage/ThreeShellFurMounter.js": {
-      "bareImports": 0,
-      "globalRefs": 24
-    },
-    "rendering/post-process/PostProcessShaderSources.js": {
-      "bareImports": 0,
-      "globalRefs": 42
-    },
-    "rendering/sky/ThreeSkyAndProbeAdapter.js": {
-      "bareImports": 0,
-      "globalRefs": 30
-    },
-    "rendering/terrain/ThreeCdlodTerrainAndVdmRenderer.js": {
-      "bareImports": 0,
-      "globalRefs": 54
-    },
-    "rendering/terrain/ThreeTerrainAndWaterAdapter.js": {
-      "bareImports": 0,
-      "globalRefs": 30
-    },
-    "rendering/water/FtWater2ThreeMounter.js": {
-      "bareImports": 0,
-      "globalRefs": 50
-    },
-    "rendering/water/ThreeOceanWaterMounter.js": {
-      "bareImports": 0,
-      "globalRefs": 38
     }
   }
 }

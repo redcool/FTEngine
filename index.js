@@ -207,7 +207,15 @@ export {
   createFtNetTransportChannel, createFtLoopbackNetPair, FtLoopbackNetPair, defaultFtPredictionStep,
   createFtClientPredictionReconciler, createFtLagCompensationHistory, FT_LOBBY_STATES,
   FT_LOBBY_MIN_PLAYERS_CAP, FT_LOBBY_MAX_PLAYERS_CAP, createFtLobbyMatchmaker,
+  FT_NET_REPLICATION_MAGIC, FT_NET_REPLICATION_VERSION, FT_NET_ROLES, DEFAULT_REPLICATED_CHARACTER_PROPS,
+  resolveClientNetRole, createFtNetReplicationGraph, FT_NET_RPC_TYPES, FT_NET_RPC_RELIABILITY, createFtNetRpcRouter,
+  encodeInputCommand16B, decodeInputCommand16B, FT_NET_ROOM_SERVER_SNAPSHOT_SCHEMA, FT_ROOM_WIRE_KINDS, createFtAuthoritativeRoomServer,
 } from './network/index.js';
+export {
+  PACKET_HEADER_BYTES, ACTOR_ENTRY_HEADER_BYTES, ROLE_TO_CODE, CODE_TO_ROLE,
+  encodeReplicationDeltaBinary, decodeReplicationDeltaBinary,
+} from './network/FtNetDeltaCodec.js';
+export { createFtNodeWebSocketServer } from './network/FtNodeWebSocketServer.js';
 export {
   FT_PARTITION_CELL_STATES, createFtWorldPartitionStreamer, FT_POOL_OVERFLOW_POLICIES,
   createFtRuntimeObjectPool, createFtRuntimeObjectPoolRegistry, FtRuntimeObjectPoolRegistry,
@@ -251,11 +259,17 @@ export {
   makeBackendBufferGeometry, makeBackendBufferAttribute, makeBackendPlaneGeometry, makeBackendSphereGeometry,
   makeBackendScene, makeBackendShaderMaterialWithBlending, configureBackendTextureSampling, makeBackendImageTexture,
   hasBackendImageTextureCtor, makeBackendManagedTexture, canBackendBakePmrem, makeBackendPmremGenerator,
+  hasBackendInstancedMeshCtor, hasBackendDataArrayTextureCtor, hasBackendDepthRtCtors,
+  canBackendMountTerrainOrWater, canBackendMountShellFur, resolveBackendNoBlending,
+  makeBackendColorLinear, makeBackendObject3D, makeBackendOrthoCamera, makeBackendLightProbe,
+  makeBackendInstancedBufferGeometry, makeBackendInstancedBufferAttribute, makeBackendData3DTexture,
+  makeBackendRgbaArrayTexture, makeBackendDepthCaptureTarget, makeBackendTerrainSurfaceMaterial, makeBackendRawOrShaderMaterial,
 } from './backend-adapter/index.js';
 export {
   FT_DUAL_BACKEND_PARITY_SCHEMA, FT_DUAL_BACKEND_STACK_CONTRACTS, computeCanonicalParityHash,
   createFtDualBackendParitySceneDescriptor, validateParitySceneEquivalence, computeDualBackendParityReport,
   FT_ENV_FX_BRIDGE_SCHEMA, FT_ENV_FX_MAX_STORAGE_BUFFERS, createFtEnvironmentAndFxRenderBridge,
+  createFtWaterAndParticleBridgeExt,
 } from './rendering/parity/index.js';
 export {
   FT_SYSTEMS_BACKEND_CONTRACT_VERSION, isSystemsBackendDriver, wrapLegacyThreeNamespaceAsDriver, resolveSystemsBackendAdapter,
