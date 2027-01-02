@@ -190,7 +190,7 @@ test('D160-QA-02: 隔离无锁 Chromium 实测 v1120 FTWater 2.1 (Cube/Crest FFT
       return { errs, httpBad, urls };
     };
 
-    // ─── Part 1: v1120 FTWater 2.1 (单Mesh Cube + Crest 128² FFT + 持久白沫 + FlowMap + 真实KTX2) ───
+    // ─── Part 1: v1120 FTWater 2.1 (单Mesh Cube + Crest FFT + 持久白沫 + FlowMap + 真实KTX2; D193 默认 64² 异步 Worker 高帧) ───
     const evV1120 = events.length;
     await cdp.send('Page.navigate', { url: `http://127.0.0.1:${commPort}/examples/v1120-ftwater2-crest-fft-and-baked-demo.html` });
     for (let i = 0; i < 80; i += 1) {
@@ -202,7 +202,7 @@ test('D160-QA-02: 隔离无锁 Chromium 实测 v1120 FTWater 2.1 (Cube/Crest FFT
     assert.equal(initStats.totalWaterDrawCalls, 1, '单 Mesh Cube 须严格 1 DC');
     assert.equal(initStats.sideVolumeDrawCalls, 0);
     assert.equal(initStats.activeTrack, 'fft_webgpu');
-    assert.equal(initStats.liveFftBridgeResolution, 128);
+    assert.equal(initStats.liveFftBridgeResolution, 64, 'D193 高帧默认实时 FFT 网格应为 64²（异步 Worker 零主线程卡顿）');
     assert.equal(initStats.powerTexturesLoadedCount, 5);
     assert.equal(sliceDiag(evV1120).urls.filter((u) => /\.(?:ftwater\.bin|ktx2)$/i.test(u)).length, 0, 'fft_webgpu 首屏严禁提前拉取烘焙或 KTX2 文件');
 

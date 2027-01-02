@@ -11,6 +11,7 @@ import {
 } from '../../foundation/water/FtWaterSideVolumeMesh.js';
 import { FT_WATER2_TRACKS, createFtWater2DualTrackController } from './FtWater2DualTrackController.js';
 import { THREE_GLSL3_FTWATER2_VERT, THREE_GLSL3_FTWATER2_FRAG } from './FtWater2OpticalShaders.js';
+import { FT_WATER2_FRESNEL_COLOR_DEFAULTS, FT_WATER2_WIND_DEFAULTS, clampWaterWindSpeed, resolveWaterFlowWeight, parseWaterColorRgb3, applyFtWater2OpticalUniformPatch } from './FtWater2OpticsMath.js';
 import { FT_WATER_FLOW_PRESETS, FT_WATER_FLOW_DEFAULTS, createFtWaterFlowMapTexture } from './FtWaterFlowMap.js';
 import { FT_WATER_DEFAULT_TILING_OFFSET } from './FtWaterKtx2TierLoader.js';
 import {
@@ -29,7 +30,9 @@ export function mountFtWater2ToThree({
   flowPreset = FT_WATER_FLOW_PRESETS.STILL_OCEAN, flowStrength = FT_WATER_FLOW_DEFAULTS.flowStrength, flowSpeed = FT_WATER_FLOW_DEFAULTS.flowSpeed,
   waveTilingOffset = [FT_WATER_DEFAULT_TILING_OFFSET.tileScaleA, FT_WATER_DEFAULT_TILING_OFFSET.tileScaleB, 0, 0],
   waveTilingAngle = FT_WATER_DEFAULT_TILING_OFFSET.rotAngleRad,
-  waterLevelY = 0.0, waveAmp = 0.58, choppiness = 1.18, sunDirection = [0.38, 0.42, -0.825],
+  waterLevelY = 0.0, waveAmp = 0.58, choppiness = 1.18, windSpeed = controllerOptions.windSpeed ?? FT_WATER2_WIND_DEFAULTS.defaultWindSpeed,
+  nearWaterColor = FT_WATER2_FRESNEL_COLOR_DEFAULTS.nearWaterColor, farWaterColor = FT_WATER2_FRESNEL_COLOR_DEFAULTS.farWaterColor,
+  fresnelColorPower = FT_WATER2_FRESNEL_COLOR_DEFAULTS.fresnelColorPower, sunDirection = [0.38, 0.42, -0.825],
   sssIntensity = 1.15, refractionStrength = 0.038, causticsIntensity = 1.15, causticsDepth = 5.5,
   shoreFadeDepth = 0.18, foamDepth = 0.92, shallowDampDepth = 2.3,
   sparkleIntensity = 1.35, microNormalStrength = 1.0, seabedShape = [4.0, 0.14, 1.4, 0.0],
@@ -38,6 +41,9 @@ export function mountFtWater2ToThree({
   if (!backendCtx.hasBackend) throw new Error('mountFtWater2ToThree 需要 backendAdapter 或 THREE 命名空间');
   let active = Boolean(enabled), disposed = false, extPowerTex = powerTextures;
   let curFlowPreset = flowPreset, curFlowStrength = finNum(flowStrength, 0.45), curFlowSpeed = finNum(flowSpeed, 0.28);
+  let curWindSpeed = clampWaterWindSpeed(windSpeed), curFresnelPow = Math.max(0.5, finNum(fresnelColorPower, FT_WATER2_FRESNEL_COLOR_DEFAULTS.fresnelColorPower));
+  let curNearCol = parseWaterColorRgb3(nearWaterColor, FT_WATER2_FRESNEL_COLOR_DEFAULTS.nearWaterColor);
+  let curFarCol = parseWaterColorRgb3(farWaterColor, FT_WATER2_FRESNEL_COLOR_DEFAULTS.farWaterColor);
   let curTiling = [finNum(waveTilingOffset[0], 2.4), finNum(waveTilingOffset[1], 0.89), finNum(waveTilingOffset[2], 0), finNum(waveTilingOffset[3], 0)];
   let curTilingAngle = finNum(waveTilingAngle, FT_WATER_DEFAULT_TILING_OFFSET.rotAngleRad);
   let boxCfg = {
@@ -49,7 +55,7 @@ export function mountFtWater2ToThree({
     verticalRows: finNum(cutawayBox?.verticalRows, 8),
   };
 
-  const ownsController = !controller, ctrl = controller || createFtWater2DualTrackController({ enabled: active, flowPreset: curFlowPreset, flowStrength: curFlowStrength, ...controllerOptions });
+  const ownsController = !controller, ctrl = controller || createFtWater2DualTrackController({ enabled: active, flowPreset: curFlowPreset, flowStrength: curFlowStrength, windSpeed: curWindSpeed, ...controllerOptions });
   const ownsGraphics = !graphics, gfx = graphics || createFTGraphicsSync({ THREE, backendAdapter, deviceProfile });
   const blendPolicy = gfx.resolveBlending(SAFE_BLEND_INTENTS.ALPHA, { deviceProfile });
 
@@ -183,13 +189,13 @@ export function mountFtWater2ToThree({
         uCutawayBoxEnabled: { value: boxCfg.enabled ? 1.0 : 0.0 }, uUnifiedCubeMode: { value: boxCfg.enabled && boxCfg.unifiedCube ? 1.0 : 0.0 },
         uSideBottomY: { value: boxCfg.bottomY }, uOriginOffset: { value: makeBackendVec2(backendCtx, 0, 0) },
         uWaterLevelY: { value: waterLevelY }, uTime: { value: 0 }, uTrackMode: { value: 2 },
-        uWaveAmp: { value: waveAmp }, uChoppiness: { value: choppiness },
+        uWaveAmp: { value: waveAmp }, uChoppiness: { value: choppiness }, uWindSpeed: { value: curWindSpeed },
         uWaveDispArrayTex: { value: fftDispTex }, uWaveNormArrayTex: { value: fftNormTex },
         uNoise4LayersTex: { value: resolvePowerTex('noise4layers') }, uNoise3LayersTex: { value: resolvePowerTex('noise3layers') },
         uFlowSpeedNoiseTex: { value: resolvePowerTex('flowSpeedNoise') }, uWindwakerFoamTex: { value: resolvePowerTex('windwakerFoam') },
         uFractalSimplexTex: { value: resolvePowerTex('fractalSimplex') }, uFlowMapTex: { value: flowMapTex },
         uFlowMapBounds: { value: makeBackendVec4(backendCtx, boxCfg.minX, boxCfg.minZ, boxCfg.maxX, boxCfg.maxZ) },
-        uFlowParams: { value: makeBackendVec4(backendCtx, curFlowStrength, curFlowSpeed, curFlowPreset === FT_WATER_FLOW_PRESETS.STILL_OCEAN ? 0.25 : 1.0, 0.0) },
+        uFlowParams: { value: makeBackendVec4(backendCtx, curFlowStrength, curFlowSpeed, resolveWaterFlowWeight(curFlowPreset), 0.0) },
         uBakedParamsA: { value: makeBackendVec4(backendCtx, 0, 1, 0, 32.0) }, uBakedParamsB: { value: makeBackendVec4(backendCtx, 0, 1, 0, 0.85) },
         uWaveTilingOffset: { value: makeBackendVec4(backendCtx, curTiling[0], curTiling[1], curTiling[2], curTiling[3]) },
         uWaveTilingAngle: { value: curTilingAngle },
@@ -201,6 +207,8 @@ export function mountFtWater2ToThree({
         uHasSceneCapture: { value: 0.0 }, uInvViewProj: { value: makeBackendMat4(backendCtx) }, uViewProj: { value: makeBackendMat4(backendCtx) },
         uViewportSize: { value: makeBackendVec2(backendCtx, 1280, 720) }, uSunDir: { value: makeBackendVec3(backendCtx, sunDirection[0], sunDirection[1], sunDirection[2]) },
         uShallowColor: { value: makeBackendColorLinear(backendCtx, 0.006, 0.42, 0.38) }, uDeepColor: { value: makeBackendColorLinear(backendCtx, 0.005, 0.038, 0.125) },
+        uNearWaterColor: { value: makeBackendColorLinear(backendCtx, curNearCol[0], curNearCol[1], curNearCol[2]) },
+        uFarWaterColor: { value: makeBackendColorLinear(backendCtx, curFarCol[0], curFarCol[1], curFarCol[2]) }, uFresnelColorPower: { value: curFresnelPow },
         uSssColor: { value: makeBackendColorLinear(backendCtx, 0.016, 0.48, 0.42) }, uSkyZenithColor: { value: makeBackendColorLinear(backendCtx, 0.018, 0.048, 0.135) },
         uSkyHorizonColor: { value: makeBackendColorLinear(backendCtx, 0.285, 0.405, 0.525) }, uFoamColor: { value: makeBackendColorLinear(backendCtx, 0.92, 0.96, 1.00) },
         uAbsorptionSigma: { value: makeBackendVec3(backendCtx, 1.42, 0.36, 0.29) },
@@ -265,7 +273,7 @@ export function mountFtWater2ToThree({
     if (Number.isFinite(Number(strength))) curFlowStrength = Math.max(0, Number(strength));
     if (Number.isFinite(Number(speed))) curFlowSpeed = Math.max(0.01, Number(speed));
     if (active && !disposed) allocateFlowTexture(curFlowPreset);
-    if (material) material.uniforms.uFlowParams.value.set(curFlowStrength, curFlowSpeed, curFlowPreset === FT_WATER_FLOW_PRESETS.STILL_OCEAN ? 0.25 : 1.0, 0.0);
+    if (material) material.uniforms.uFlowParams.value.set(curFlowStrength, curFlowSpeed, resolveWaterFlowWeight(curFlowPreset), 0.0);
     ctrl.setFlowPreset?.(curFlowPreset, { strength: curFlowStrength });
     return curFlowPreset;
   }
@@ -304,7 +312,8 @@ export function mountFtWater2ToThree({
     if (trk === FT_WATER2_TRACKS.FFT_WEBGPU) {
       const liveFft = ctrl.getLiveFftBridgeBuffers();
       u.uTrackMode.value = 2; u.uFftMaxRanges.value.set(liveFft.maxRange[0], liveFft.maxRange[1], liveFft.maxRange[2]);
-      fftDispTex.needsUpdate = true; fftNormTex.needsUpdate = true;
+      const fftDirty = typeof ctrl.consumeLiveFftDirtyFlag === 'function' ? ctrl.consumeLiveFftDirtyFlag() : true;
+      if (fftDirty) { fftDispTex.needsUpdate = true; fftNormTex.needsUpdate = true; }
       u.uWaveDispArrayTex.value = fftDispTex; u.uWaveNormArrayTex.value = fftNormTex;
     } else if (trk === FT_WATER2_TRACKS.BLENDER_BAKED) {
       syncBakedGpuTexturesIfNeeded();
@@ -343,27 +352,26 @@ export function mountFtWater2ToThree({
   }
 
   function setOpticalParams(p = {}) {
+    if (p.windSpeed !== undefined) curWindSpeed = clampWaterWindSpeed(p.windSpeed, curWindSpeed);
+    if (p.nearWaterColor !== undefined) curNearCol = parseWaterColorRgb3(p.nearWaterColor, curNearCol);
+    if (p.farWaterColor !== undefined) curFarCol = parseWaterColorRgb3(p.farWaterColor, curFarCol);
+    if (Number.isFinite(Number(p.fresnelColorPower))) curFresnelPow = Math.max(0.5, Math.min(12, Number(p.fresnelColorPower)));
     ctrl.setWaveParams(p);
     if (p.flowPreset !== undefined) setFlowMapPreset(p.flowPreset, { strength: p.flowStrength, speed: p.flowSpeed });
     else if (p.flowStrength !== undefined || p.flowSpeed !== undefined) {
       if (Number.isFinite(Number(p.flowStrength))) curFlowStrength = Math.max(0, Number(p.flowStrength));
       if (Number.isFinite(Number(p.flowSpeed))) curFlowSpeed = Math.max(0.01, Number(p.flowSpeed));
-      if (material) material.uniforms.uFlowParams.value.set(curFlowStrength, curFlowSpeed, curFlowPreset === FT_WATER_FLOW_PRESETS.STILL_OCEAN ? 0.25 : 1.0, 0.0);
+      if (material) material.uniforms.uFlowParams.value.set(curFlowStrength, curFlowSpeed, resolveWaterFlowWeight(curFlowPreset), 0.0);
       ctrl.setFlowPreset?.(curFlowPreset, { strength: curFlowStrength });
     }
     if (p.waveTilingOffset !== undefined || p.waveTilingAngle !== undefined) setWaveTilingOffset(p.waveTilingOffset || curTiling, p.waveTilingAngle);
     if (!material) return;
     const u = material.uniforms;
-    if (Number.isFinite(Number(p.waveAmplitude))) u.uWaveAmp.value = Number(p.waveAmplitude);
-    if (Number.isFinite(Number(p.choppiness))) u.uChoppiness.value = Number(p.choppiness);
-    if (Number.isFinite(Number(p.sssIntensity))) u.uSssIntensity.value = Number(p.sssIntensity);
-    if (Number.isFinite(Number(p.refractionStrength))) u.uRefractionStrength.value = Number(p.refractionStrength);
-    if (Number.isFinite(Number(p.causticsIntensity))) u.uCausticsIntensity.value = Number(p.causticsIntensity);
-    if (Number.isFinite(Number(p.causticsDepth))) u.uCausticsDepth.value = Number(p.causticsDepth);
-    if (Number.isFinite(Number(p.sparkleIntensity))) u.uSparkleIntensity.value = Number(p.sparkleIntensity);
-    if (Number.isFinite(Number(p.microNormalStrength))) u.uMicroNormalStrength.value = Number(p.microNormalStrength);
-    if (Number.isFinite(Number(p.absorptionScale))) { const s = Math.max(0.15, Number(p.absorptionScale)); u.uAbsorptionSigma.value.set(1.42 * s, 0.36 * s, 0.29 * s); }
-    if (Array.isArray(p.sunDirection) && p.sunDirection.length >= 3) u.uSunDir.value.set(p.sunDirection[0], p.sunDirection[1], p.sunDirection[2]);
+    applyFtWater2OpticalUniformPatch(u, p, { windSpeed: curWindSpeed, nearWaterColor: curNearCol, farWaterColor: curFarCol, fresnelColorPower: curFresnelPow });
+    if (p.windSpeed !== undefined && ctrl.activeTrack === FT_WATER2_TRACKS.FFT_WEBGPU) {
+      const mr = ctrl.getLiveFftBridgeBuffers().maxRange;
+      u.uFftMaxRanges.value.set(mr[0], mr[1], mr[2]);
+    }
   }
 
   return {
@@ -378,7 +386,8 @@ export function mountFtWater2ToThree({
       mounterName: 'FtWater2ThreeMounter', enabled: active, drawCalls: active && mesh ? 1 : 0,
       sideVolumeEnabled: Boolean(active && (sideMesh || unifiedCubeGeometry)), sideVolumeDrawCalls: active && sideMesh ? 1 : 0,
       totalWaterDrawCalls: active && mesh ? (1 + (sideMesh ? 1 : 0)) : 0, unifiedCubeActive: Boolean(active && unifiedCubeGeometry),
-      unifiedCubeStats, flowPreset: curFlowPreset, flowStrength: curFlowStrength, flowSpeed: curFlowSpeed,
+      unifiedCubeStats, flowPreset: curFlowPreset, flowStrength: curFlowStrength, flowSpeed: curFlowSpeed, flowWeight: resolveWaterFlowWeight(curFlowPreset),
+      windSpeed: curWindSpeed, nearWaterColor: [...curNearCol], farWaterColor: [...curFarCol], fresnelColorPower: curFresnelPow,
       waveTilingOffset: [...curTiling], waveTilingAngle: curTilingAngle,
       hasPowerTextures: Boolean(extPowerTex), hasBakedGpuTextures: Boolean(bakedDispTex && bakedNormTex),
       captureSize: [captureW, captureH], controller: ctrl.getDiagnostics(), disposed,

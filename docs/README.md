@@ -1,6 +1,6 @@
-# `FTEngine` 官方帮助文档总入口（`v0.41.0.0` · 随码伴随单一真源）
+# `FTEngine` 官方帮助文档总入口（`v0.42.0.0` · 随码伴随单一真源）
 
-> **当前引擎版本**：`FTEngine v0.40.0.0 → v0.41.0.0`（2027-01-02 决策 #192 · 第 50 连里程碑：全光源统一 `Shadow Color` + 双模镂空/透光阴影 + `FTEngineSystems` 接管统一 Undo/Redo 事务网关 + Inspector 极简瘦身与 `v0920` 全 7 类实体删除撤销闭环；永久死守全仓 `audit:three === 0/0/0` 与全仓 0 空 catch）  
+> **当前引擎版本**：`FTEngine v0.41.0.0 → v0.42.0.0`（2027-01-02 决策 #193 · 第 51 连里程碑：全引擎 UI 双向防穿透与 3D 选框永久降底 `z:20` + 彻底修活 `v1170` 背包真消耗/Timeline 播完自动归零与 3D 联动/可视化内嵌火焰图面板 + `v1120` 64² 异步 Worker FFT 高帧与近远双色 Fresnel + 正交天空盒零闪烁与 `Sky1` 写实层云；永久死守全仓 `audit:three === 0/0/0` 与全仓 0 空 catch）  
 > **机器可读清单**：[docs-manifest.json](./docs-manifest.json)（供零依赖离线帮助文档生成器与健康守门单测直接消费，全量 `60` 份文档零孤儿、零死链、零本机盘符）  
 > **离线帮助文档一键生成**：
 > - 严苛死链/孤儿/盘符守门：`node tools/build-help-docs.mjs --check`
@@ -16,9 +16,9 @@
 | :--- | :---: | :--- |
 | [plan/README.md](./plan/README.md) | `active` | 引擎计划中枢总导航与版本同步维护约定 |
 | [plan/ROADMAP.md](./plan/ROADMAP.md) | `active` | 14 大引擎域成熟度全景表与中长期战略节奏 |
-| [plan/NEXT_PLANS.md](./plan/NEXT_PLANS.md) | `active` | 决策 #191 (`v0.40.0.0`) 已封版、决策 #192 (`v0.41.0.0` 第 50 连) 全光源 `Shadow Color`/双模透光镂空阴影/统一 Undo 事务网关与 Inspector 瘦身拆解 |
-| [plan/COMPLETED_MILESTONES.md](./plan/COMPLETED_MILESTONES.md) | `active` | `v0.1.0.0 → v0.41.0.0` 按 6 大引擎支柱分类归档与能力全景矩阵 |
-| [plan/TOMORROW_HUMAN_TEST_CHECKLIST.md](./plan/TOMORROW_HUMAN_TEST_CHECKLIST.md) | `active` | 人类主理人公司实机测试核对清单（`v0.30→v0.41`） |
+| [plan/NEXT_PLANS.md](./plan/NEXT_PLANS.md) | `active` | 决策 #192 (`v0.41.0.0`) 已封版、决策 #193 (`v0.42.0.0` 第 51 连) 全引擎 UI 防穿透与 3D 选框降底、`v1170` 背包/Timeline/可视火焰图与 `v1120` 异步高帧双色水体及天空盒云层升级 |
+| [plan/COMPLETED_MILESTONES.md](./plan/COMPLETED_MILESTONES.md) | `active` | `v0.1.0.0 → v0.42.0.0` 按 6 大引擎支柱分类归档与能力全景矩阵 |
+| [plan/TOMORROW_HUMAN_TEST_CHECKLIST.md](./plan/TOMORROW_HUMAN_TEST_CHECKLIST.md) | `active` | 人类主理人公司实机测试核对清单（`v0.30→v0.42`） |
 | [plan/AUDIT_2027_UNDO_REDO_SYSTEM.md](./plan/AUDIT_2027_UNDO_REDO_SYSTEM.md) | `active` | 2027 引擎撤销与重做（Undo/Redo）系统白盒审计报告与 `FtTransactionService` 统一事务网关蓝图 |
 | [plan/HIGH_FPS_LOW_THERMAL_CONSTITUTION.md](./plan/HIGH_FPS_LOW_THERMAL_CONSTITUTION.md) | `active` | 高帧频（120–240Hz 含分屏）+ 低中发热第一性能宪法、5 档画质预算矩阵与 QA 一票否决红线 |
 | [plan/PHYSICAL_LENS_CAMERA_PLAN.md](./plan/PHYSICAL_LENS_CAMERA_PLAN.md) | `active` | `FTPhysicalLensCamera` 物理透镜相机架构计划（保留小孔 `FTCamera` + 原生曲面投影/光圈抖动累积/电影光学/局部透镜） |

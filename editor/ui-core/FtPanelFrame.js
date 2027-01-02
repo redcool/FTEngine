@@ -23,7 +23,7 @@ export function injectFtPanelFrameStyles(doc = typeof document !== 'undefined' ?
   const st = doc.createElement('style');
   st.id = FT_PANEL_FRAME_STYLE_ID;
   st.textContent = [
-    '.ft-pframe{position:fixed;display:flex;flex-direction:column;border-radius:8px;background:var(--ft-surface,rgba(23,25,28,.96));color:var(--ft-text-1,#DED9CE);border:1px solid var(--ft-border,rgba(222,217,206,.14));box-shadow:0 14px 36px rgba(0,0,0,.58);backdrop-filter:blur(12px);font:12px/1.4 system-ui,"Segoe UI","Microsoft YaHei",sans-serif;overflow:hidden;transition:border-color .15s ease;}',
+    '.ft-pframe{position:fixed;display:flex;flex-direction:column;pointer-events:auto;border-radius:8px;background:var(--ft-surface,rgba(23,25,28,.96));color:var(--ft-text-1,#DED9CE);border:1px solid var(--ft-border,rgba(222,217,206,.14));box-shadow:0 14px 36px rgba(0,0,0,.58);backdrop-filter:blur(12px);font:12px/1.4 system-ui,"Segoe UI","Microsoft YaHei",sans-serif;overflow:hidden;transition:border-color .15s ease;}',
     '.ft-pframe.ft-pframe-focused{border-color:var(--ft-border-focus,rgba(90,143,163,.66));box-shadow:0 16px 40px rgba(0,0,0,.64),0 0 0 1px rgba(90,143,163,.22);}',
     '.ft-pframe.ft-pframe-collapsed{height:auto!important;}.ft-pframe.ft-pframe-collapsed .ft-pframe-body{display:none!important;}',
     '.ft-pframe-hdr{height:32px;min-height:32px;max-height:32px;padding:0 8px 0 10px;background:var(--ft-bg-2,#1D2024);border-bottom:1px solid var(--ft-border,rgba(222,217,206,.14));display:flex;align-items:center;justify-content:space-between;gap:6px;user-select:none;flex-shrink:0;cursor:grab;}',
@@ -75,7 +75,12 @@ export function createFtPanelFrame({
   let collapsed = false, disposed = false, ctxMenuEl = null, unregWin = null, defaultRect = null;
   const cleanups = [];
   const root = mk('div', className ? `ft-pframe ${className}` : 'ft-pframe');
-  if (root.dataset) { root.dataset.ftPanelFrame = '1'; root.dataset.ftPanelId = String(panelId); }
+  if (root.dataset) { root.dataset.ftPanelFrame = '1'; root.dataset.ftPanelId = String(panelId); root.dataset.ftUiBlock = '1'; }
+  if (root.style) root.style.pointerEvents = 'auto';
+  const uiBlockEvs = ['pointerdown', 'pointerup', 'mousedown', 'wheel', 'contextmenu'];
+  const stopUiLeak = (ev) => { ev?.stopPropagation?.(); };
+  for (const evName of uiBlockEvs) root.addEventListener?.(evName, stopUiLeak);
+  cleanups.push(() => { for (const evName of uiBlockEvs) root.removeEventListener?.(evName, stopUiLeak); });
 
   const header = mk('div', 'ft-pframe-hdr');
   if (header.dataset) header.dataset.ftPanelHeader = '1';
@@ -100,9 +105,7 @@ export function createFtPanelFrame({
   const collapseBtn = collapsible ? mkCtrl('▾', '折叠 / 展开面板', 'ftFrameCollapse') : null;
   const resetBtn = resettable ? mkCtrl('↺', '重置面板默认位置与尺寸', 'ftFrameReset') : null;
   const closeBtn = closable ? mkCtrl('×', '关闭面板', 'ftFrameClose', 'close') : null;
-  if (collapseBtn) ctrls.appendChild(collapseBtn);
-  if (resetBtn) ctrls.appendChild(resetBtn);
-  if (closeBtn) ctrls.appendChild(closeBtn);
+  add(ctrls, collapseBtn, resetBtn, closeBtn);
   add(header, left, ctrls);
 
   const body = mk('div', 'ft-pframe-body');
@@ -228,11 +231,8 @@ export function createFtPanelFrame({
       cleanups.push(() => { grip.removeEventListener?.('pointerdown', onGripDown); detach(grip); });
     }
     cleanups.push(() => {
-      root.removeEventListener?.('pointerdown', onRootDown);
-      header.removeEventListener?.('pointerdown', onHdrDown);
-      header.removeEventListener?.('dblclick', onHdrDbl);
-      windowObj?.removeEventListener?.('pointermove', onMove);
-      windowObj?.removeEventListener?.('pointerup', onUp);
+      root.removeEventListener?.('pointerdown', onRootDown); header.removeEventListener?.('pointerdown', onHdrDown);
+      header.removeEventListener?.('dblclick', onHdrDbl); windowObj?.removeEventListener?.('pointermove', onMove); windowObj?.removeEventListener?.('pointerup', onUp);
     });
   }
 
@@ -247,11 +247,8 @@ export function createFtPanelFrame({
     dispose() {
       if (disposed) return;
       disposed = true; closeCtxMenu();
-      collapseBtn?.removeEventListener?.('click', onCollapseClick);
-      resetBtn?.removeEventListener?.('click', onResetClick);
-      closeBtn?.removeEventListener?.('click', onCloseClick);
-      for (const fn of cleanups.splice(0)) fn();
-      unregWin?.(); windowManager?.unregisterPanel?.(panelId); detach(root);
+      collapseBtn?.removeEventListener?.('click', onCollapseClick); resetBtn?.removeEventListener?.('click', onResetClick); closeBtn?.removeEventListener?.('click', onCloseClick);
+      for (const fn of cleanups.splice(0)) fn(); unregWin?.(); windowManager?.unregisterPanel?.(panelId); detach(root);
     },
   };
 }

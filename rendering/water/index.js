@@ -8,6 +8,7 @@ export * from './FtWaterCrestFftUpgrades.js';
 export * from './FtWaterFlowMap.js';
 export * from './FtWaterKtx2TierLoader.js';
 export * from './WebGpuOceanFftCompute.js';
+export * from './FtWaterFftWorkerClient.js';
 export * from './FtWater2DualTrackController.js';
 export * from './FtWater2OpticsMath.js';
 export * from './FtWater2OpticalShaders.js';

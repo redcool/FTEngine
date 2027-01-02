@@ -12,7 +12,7 @@
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #091829; color: #e2e8f0; font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; }
     #stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
-    #hud { position: fixed; top: 12px; left: 12px; width: 410px; max-width: calc(100vw - 24px); max-height: calc(100vh - 54px); overflow-y: auto; border-radius: 11px; z-index: 20; background: rgba(7, 16, 30, 0.88); border: 1px solid rgba(56, 189, 248, 0.42); backdrop-filter: blur(9px); font-size: 12px; line-height: 1.42; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); }
+    #hud { position: fixed; top: 12px; left: 12px; width: 410px; max-width: calc(100vw - 24px); max-height: calc(100vh - 54px); overflow-y: auto; border-radius: 11px; z-index: 1050; pointer-events: auto; background: rgba(7, 16, 30, 0.88); border: 1px solid rgba(56, 189, 248, 0.42); backdrop-filter: blur(9px); font-size: 12px; line-height: 1.42; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); }
     .hud-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; user-select: none; border-bottom: 1px solid rgba(56, 189, 248, 0.22); }
     #hud.collapsed .hud-body { display: none; }
     #hud.collapsed .hud-head { border-bottom-color: transparent; }
@@ -30,13 +30,15 @@
     button { cursor: pointer; border-radius: 6px; padding: 4px 7px; font-size: 10.8px; border: 1px solid rgba(56, 189, 248, 0.48); background: #0e4f73; color: #fff; font-weight: 600; }
     button.alt { background: #17253a; border-color: rgba(148, 163, 184, 0.36); color: #cbd5e1; }
     button.active { background: #0891b2; border-color: #67e8f9; color: #fff; }
+    .clr-pair { display: flex; gap: 6px; align-items: center; }
+    .clr-pair input[type="color"] { width: 100%; height: 22px; padding: 0; border: 1px solid rgba(56, 189, 248, 0.45); border-radius: 4px; background: #0f1f36; cursor: pointer; }
     .stat { margin-top: 5px; padding: 5px 8px; border-radius: 6px; background: rgba(11, 22, 39, 0.9); border: 1px solid rgba(148, 163, 184, 0.22); font-family: ui-monospace, Consolas, monospace; font-size: 10.2px; color: #bae6fd; }
     .badge-ktx { margin-top: 4px; padding: 4px 7px; border-radius: 6px; background: rgba(14, 116, 144, 0.2); border: 1px solid rgba(34, 211, 238, 0.36); font-family: ui-monospace, Consolas, monospace; font-size: 10.1px; color: #67e8f9; }
   </style>
 </head>
 <body>
   <canvas id="stage"></canvas>
-  <div id="hud">
+  <div id="hud" data-ft-ui-block="1">
     <div class="hud-head" id="hud-toggle" title="点击折叠/展开控制面板">
       <span class="hud-title">FTWater 2.2 · 单Mesh Cube / FlowMap / 交互与物理</span>
       <span class="pill" id="pill-track">v2.2 · FFT</span>
@@ -49,13 +51,15 @@
       <div class="btns" id="grp-water22"><button type="button" id="btn-water-interaction" class="active">水面交互：开</button><button type="button" id="btn-water-physics" class="active">水面物理：开</button><button type="button" id="btn-water-drop">抛物落水</button></div>
 
       <div class="sec-lbl"><span>波浪计算轨 / FlowMap 水流 / KTX2 压缩分级</span></div>
-      <div class="row wide"><label for="sel-track">计算轨道</label><select id="sel-track"><option value="fft_webgpu">高配轨 · Crest 3级联 FFT (128² + 持久白沫)</option><option value="blender_baked">零发热烘焙 · 64帧顶点+法线 (.ftwater.bin / KTX2)</option><option value="gerstner_fallback">纯解析保底 · 6波 Gerstner (0-404)</option></select></div>
+      <div class="row wide"><label for="sel-track">计算轨道</label><select id="sel-track"><option value="fft_webgpu">高配轨 · Crest 3级联 FFT (64² 异步Worker + 持久白沫)</option><option value="blender_baked">零发热烘焙 · 64帧顶点+法线 (.ftwater.bin / KTX2)</option><option value="gerstner_fallback">纯解析保底 · 6波 Gerstner (0-404)</option></select></div>
       <div class="row wide"><label for="sel-tier">烘焙海况档</label><select id="sel-tier"><option value="calm_coastal">Calm Coastal (128²×64 · 移动优先)</option><option value="open_ocean">Open Ocean (256²×64 · 深海重浪)</option></select></div>
       <div class="row wide"><label for="sel-flow">FlowMap 水流</label><select id="sel-flow"><option value="still_ocean">静海微流 (still_ocean)</option><option value="river_current">峡谷奔流绕石 (river_current)</option><option value="whirlpool_eddy">漩涡回流 (whirlpool_eddy)</option></select></div>
       <div class="row wide"><label for="sel-ktx2">KTX2 压缩档</label><select id="sel-ktx2"><option value="auto">自动硬件探测 (Auto BC7/BC5/ASTC)</option><option value="desktop_bc7_bc5">桌面压缩 (BC7位移 + BC5法线 · -75%)</option><option value="mobile_astc_6x6">移动压缩 (ASTC 6×6 · -88%)</option><option value="uncompressed_rgba8">未压缩对照 (RGBA8 · 基准100%)</option></select></div>
       <div class="badge-ktx" id="st-ktx2">KTX2 显存对比加载中...</div>
 
-      <div class="sec-lbl"><span>FTWater 2.1 光学 / 流场 / 密铺实时参数</span></div>
+      <div class="sec-lbl"><span>FTWater 2.2 光学 / 双色 Fresnel / 流场 / 密铺实时参数</span></div>
+      <div class="row"><label>近处 / 远处水色</label><div class="clr-pair"><input id="clr-near" type="color" value="#08706b" title="近处水色 (nearWaterColor)" /><input id="clr-far" type="color" value="#020e2d" title="远处水色 (farWaterColor)" /></div><span id="v-clr">双色</span></div>
+      <div class="row"><label>Fresnel 过渡</label><input id="rng-fresnel" type="range" min="1.00" max="6.00" step="0.10" value="3.20" /><span id="v-fresnel">3.20</span></div>
       <div class="row"><label>FlowMap 流速</label><input id="rng-flow" type="range" min="0.00" max="1.60" step="0.05" value="0.55" /><span id="v-flow">0.55</span></div>
       <div class="row"><label>烘焙密铺倍率</label><input id="rng-tile" type="range" min="0.80" max="4.00" step="0.10" value="2.40" /><span id="v-tile">2.40×</span></div>
       <div class="row"><label>海面风速 U10</label><input id="rng-wind" type="range" min="3.0" max="22.0" step="0.5" value="12.5" /><span id="v-wind">12.5m/s</span></div>
@@ -107,7 +111,7 @@
     const benchEnv = buildWater2BenchmarkEnvironment(THREE, scene, sunDir);
 
     let powerTexPack = createProceduralPowerTexturePack({ THREE, size: 64 });
-    let texturesUpgraded = forceNoCommercial, webgpuDevice = null;
+    let texturesUpgraded = forceNoCommercial;
     document.getElementById('st-tex-src').textContent = forceNoCommercial ? '程序化无缝贴图 (0 404)' : '程序化瞬开 · 真源热加载中…';
 
     const sky1Dome = createFtSky1CloudDome({
@@ -133,9 +137,9 @@
       sparkleIntensity: 1.55, microNormalStrength: 1.05, seabedShape: [6.2, 0.165, 1.55, 0.0],
       controllerOptions: {
         preferredTrack: defaultTrack, bakedTier: urlParams.get('tier') || FT_WATER2_BAKED_TIERS.CALM_COASTAL,
-        noCommercial: forceNoCommercial, webgpuDevice: null, fftResolution: 128, liveCpuFftBridgeResolution: 128,
-        windSpeed: 13.5, choppiness: 1.24, capabilities: renderer.getContext(),
-        clipmapConfig: { ringCount: 7, halfCells: 96, baseStepMeters: 0.35 },
+        noCommercial: forceNoCommercial, webgpuDevice: null, webgpuConsumeFft: false, fftResolution: 128,
+        liveCpuFftBridgeResolution: 64, useWorkerFft: true, windSpeed: 12.5, choppiness: 1.24,
+        capabilities: renderer.getContext(), clipmapConfig: { ringCount: 7, halfCells: 96, baseStepMeters: 0.35 },
       },
     });
     const waterCtrl = waterMounter.controller;
@@ -261,7 +265,9 @@
       return res;
     }
 
-    document.getElementById('hud-toggle').addEventListener('click', () => document.getElementById('hud').classList.toggle('collapsed'));
+    const hudEl = document.getElementById('hud');
+    for (const ev of ['pointerdown', 'pointerup', 'mousedown', 'wheel', 'contextmenu']) hudEl.addEventListener(ev, (e) => e.stopPropagation());
+    document.getElementById('hud-toggle').addEventListener('click', () => hudEl.classList.toggle('collapsed'));
     selTrack.addEventListener('change', () => { void switchTrackWithFeedback(selTrack.value); });
     selTier.addEventListener('change', () => { void switchBakedTierWithFeedback(selTier.value); });
     selFlow.addEventListener('change', () => { waterMounter.setFlowMapPreset(selFlow.value); renderSingleStep(0.016); updateStatusHud(); });
@@ -280,10 +286,14 @@
     document.getElementById('btn-water-physics').addEventListener('click', () => { waterCtrl.setWaterPhysicsEnabled(!waterCtrl.isWaterPhysicsEnabled()); syncWater22Btns(); updateStatusHud(); });
     document.getElementById('btn-water-drop').addEventListener('click', () => { floatingDemo.dropTestObject(); updateStatusHud(); });
 
+    const hexToRgb01 = (hex) => { const n = parseInt(String(hex || '#08706b').replace('#', ''), 16) || 0; return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; };
     function bindSlider(id, valId, suffix, onVal) {
       const el = document.getElementById(id), vEl = document.getElementById(valId);
       el.addEventListener('input', () => { const v = Number(el.value); vEl.textContent = `${v.toFixed(2)}${suffix}`; onVal(v); });
     }
+    document.getElementById('clr-near').addEventListener('input', (e) => waterMounter.setOpticalParams({ nearWaterColor: hexToRgb01(e.target.value) }));
+    document.getElementById('clr-far').addEventListener('input', (e) => waterMounter.setOpticalParams({ farWaterColor: hexToRgb01(e.target.value) }));
+    bindSlider('rng-fresnel', 'v-fresnel', '', (v) => waterMounter.setOpticalParams({ fresnelColorPower: v }));
     bindSlider('rng-flow', 'v-flow', '', (v) => waterMounter.setOpticalParams({ flowStrength: v }));
     bindSlider('rng-tile', 'v-tile', '×', (v) => waterMounter.setWaveTilingOffset([v, Number((v * 0.37).toFixed(3)), 0, 0]));
     bindSlider('rng-wind', 'v-wind', 'm/s', (v) => waterMounter.setOpticalParams({ windSpeed: v }));
@@ -296,10 +306,8 @@
       if (!manualPaused && dt > 0) camBinder.update(dt);
       waterAsyncLoader.pumpMainThreadUploads(1.5);
       sky1Dome.update(dt, camera.position);
-      const gpuEnc = webgpuDevice && waterCtrl.activeTrack === FT_WATER2_TRACKS.FFT_WEBGPU ? webgpuDevice.createCommandEncoder() : null;
-      waterMounter.update(dt, camera, gpuEnc);
+      waterMounter.update(dt, camera, null);
       floatingDemo.update(dt);
-      if (gpuEnc) webgpuDevice.queue.submit([gpuEnc.finish()]);
       waterMounter.renderWithRefraction(renderer, scene, camera);
     }
     renderSingleStep(0.016);
@@ -363,7 +371,9 @@
           interactionEnabled: d.controller.interactionEnabled, waterPhysicsEnabled: d.controller.waterPhysicsEnabled,
           waterInteractionPhysics: d.controller.interactionAndPhysics, dropCount: floatingDemo.getDropCount(),
           ktx2Comparison: d.controller.oceanSeq.ktx2Comparison, ktx2Runtime: { ...lastKtx2Runtime }, liveFftBridgeResolution: d.controller.liveFftBridgeResolution,
-          hasWebGpuDevice: Boolean(webgpuDevice), webgpuFftDispatches: d.controller.webgpuFft ? d.controller.webgpuFft.dispatchCount : 0,
+          useWorkerFft: Boolean(d.controller.workerFftActive ?? d.controller.useWorkerFft), workerFftActive: Boolean(d.controller.workerFftActive ?? d.controller.useWorkerFft),
+          mainThreadFftMs: Number(d.controller.mainThreadFftMs ?? 0), nearWaterColor: d.nearWaterColor, farWaterColor: d.farWaterColor, fresnelColorPower: d.fresnelColorPower,
+          hasWebGpuDevice: false, webgpuFftDispatches: d.controller.webgpuFft ? d.controller.webgpuFft.dispatchCount : 0, webgpuFftDispatchedFrames: Number(d.controller.webgpuFftDispatchedFrames ?? 0),
           clipmapRings: d.controller.clipmap.ringCount, clipmapMaxExtentMeters: d.controller.clipmap.maxExtentMeters,
           clipmapTriangles: d.controller.clipmap.triangleCount, memoryBytes: d.controller.memoryBytes,
           fetch404Count: d.controller.oceanSeq.fetch404Count, cameraPreset: activeCameraPreset, thermalPacing: host.getThermalPacing(), fps: liveFps,
@@ -375,16 +385,8 @@
       loadingChannel.complete('程序化首帧就绪');
     } else {
       loadingChannel.setStage(FT_LOADING_STAGES.STREAMING_VISIBLE, { message: '后台异步热加载 5 联水体贴图...', progress: 0.35 });
-      Promise.all([
-        loadFtPowerTextures({ THREE, noCommercial: false, asyncLoader: waterAsyncLoader, useBudgetUpload: true }),
-        (async () => {
-          if (!navigator.gpu) return null;
-          try { const a = await navigator.gpu.requestAdapter(); return a ? await a.requestDevice() : null; }
-          catch (err) { console.debug?.('[FTWater2] WebGPU adapter fallback:', err?.message || err); return null; }
-        })(),
-      ]).then(async ([nextPack, gpuDev]) => {
+      loadFtPowerTextures({ THREE, noCommercial: false, asyncLoader: waterAsyncLoader, useBudgetUpload: true }).then(async (nextPack) => {
         waterCtrl.applyServerCapabilities(nextPack?.capabilities);
-        if (gpuDev) { webgpuDevice = gpuDev; waterCtrl.attachWebGpuDevice(gpuDev); }
         if (nextPack && nextPack.loadedRealCount > 0) {
           const prevPack = powerTexPack; powerTexPack = nextPack;
           waterMounter.setPowerTextures(powerTexPack.textures); sky1Dome.setTextures(powerTexPack.textures); prevPack.dispose();

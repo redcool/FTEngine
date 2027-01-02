@@ -72,6 +72,8 @@ export {
   FT_CLOUD_SHADOW_DEFAULTS, evaluateFtCloudShadowCpu, packFtCloudShadowUniforms,
   WGSL_FT_CLOUD_SHADOW_PROJECTION_SNIPPET, GLSL300_FT_CLOUD_SHADOW_PROJECTION_SNIPPET,
   createFtCloudShadowController,
+  computeAtmosphereSkyRayCpu, buildAtmosphereSkyRayWgsl,
+  evaluateSky1DualLayerCloudsCpu, buildSky1DualLayerCloudsWgsl,
 } from './foundation/atmosphere/index.js';
 export {
   DEFAULT_SHADOW_COLOR, normalizeShadowColor, hasEffectiveShadowColor, deriveLegacyShadowStrength,
@@ -342,6 +344,9 @@ export {
   makeBackendInstancedBufferGeometry, makeBackendInstancedBufferAttribute, makeBackendData3DTexture,
   makeBackendRgbaArrayTexture, makeBackendDepthCaptureTarget, makeBackendTerrainSurfaceMaterial, makeBackendRawOrShaderMaterial,
 } from './backend-adapter/index.js';
+export {
+  FT_WATER_FFT_WORKER_SCHEMA, buildWaterFftWorkerSource, createFtWaterFftWorkerClient,
+} from './rendering/water/index.js';
 export {
   FT_DUAL_BACKEND_PARITY_SCHEMA, FT_DUAL_BACKEND_STACK_CONTRACTS, computeCanonicalParityHash,
   createFtDualBackendParitySceneDescriptor, validateParitySceneEquivalence, computeDualBackendParityReport,

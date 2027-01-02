@@ -11,6 +11,25 @@ import { isEditableElement } from '../../world/camera/FlyCameraPoseMath.js';
 
 export { FT_LOOP_MODES, FT_THERMAL_PACING_MODES };
 
+export const FT_UI_BLOCK_SELECTOR = '[data-ft-ui-block="1"], [data-ft-panel], [data-ft-panel-frame="1"], .ft-panel, .ft-pframe, .ft-v1170-topbar, .ft-v1170-hotspots, .ft-v1170-flame-modal, [data-ft-runtime-hud-panel="1"], [data-ft-timeline-panel="1"], #hud';
+
+/** 判断指针/滚轮事件是否命中任意 FT UI / HUD / 编辑器面板（支持 target.closest + document.elementsFromPoint 双重防漏）。 */
+export function isEventInsideFtUi(event, doc = null) {
+  if (!event) return false;
+  const tgt = event.target;
+  if (tgt && typeof tgt.closest === 'function' && tgt.closest(FT_UI_BLOCK_SELECTOR)) return true;
+  const d = doc || tgt?.ownerDocument || (typeof document !== 'undefined' ? document : null);
+  if (d && typeof d.elementsFromPoint === 'function' && typeof event.clientX === 'number' && Number.isFinite(event.clientX) && typeof event.clientY === 'number' && Number.isFinite(event.clientY)) {
+    const stack = d.elementsFromPoint(event.clientX, event.clientY);
+    if (Array.isArray(stack)) {
+      for (const el of stack) {
+        if (el && typeof el.closest === 'function' && el.closest(FT_UI_BLOCK_SELECTOR)) return true;
+      }
+    }
+  }
+  return false;
+}
+
 function resolveInitialPacing(win, explicitPacing) {
   const search = String(win?.location?.search || '');
   if (search) {
@@ -64,6 +83,15 @@ export function createFtShowcaseHost({
     onResize?.(info);
     picker?.updateOverlay?.();
     return info;
+  }
+
+  const onCanvasUiShield = (e) => {
+    if (!disposed && isEventInsideFtUi(e, doc)) e?.stopImmediatePropagation?.();
+  };
+  if (resolvedCanvas && typeof resolvedCanvas.addEventListener === 'function') {
+    resolvedCanvas.addEventListener('pointerdown', onCanvasUiShield, true);
+    resolvedCanvas.addEventListener('mousedown', onCanvasUiShield, true);
+    resolvedCanvas.addEventListener('wheel', onCanvasUiShield, true);
   }
 
   const userGetFocusTarget = cameraOptions?.getFocusTarget || null;
@@ -124,10 +152,10 @@ export function createFtShowcaseHost({
 
   let ptrDown = null, rmbDown = null;
   const onNativeContextMenu = (e) => {
-    if (!disposed && blockNativeContextMenu && e && !isEditableElement(e.target)) e.preventDefault?.();
+    if (!disposed && blockNativeContextMenu && e && !isEditableElement(e.target) && !isEventInsideFtUi(e, doc)) e.preventDefault?.();
   };
   const onRmbDown = (e) => {
-    if (disposed || !onContextShortPress || e?.button !== 2 || isEditableElement(e.target)) { rmbDown = null; return; }
+    if (disposed || !onContextShortPress || e?.button !== 2 || isEditableElement(e.target) || isEventInsideFtUi(e, doc)) { rmbDown = null; return; }
     rmbDown = { x: Number(e.clientX) || 0, y: Number(e.clientY) || 0, moved: false };
   };
   const onRmbMove = (e) => {
@@ -136,12 +164,12 @@ export function createFtShowcaseHost({
   const onRmbUp = (e) => {
     if (!rmbDown || e?.button !== 2) return;
     const snap = rmbDown; rmbDown = null;
-    if (!disposed && !snap.moved && typeof onContextShortPress === 'function' && Math.hypot((Number(e.clientX) || 0) - snap.x, (Number(e.clientY) || 0) - snap.y) <= dragThresholdPx) {
+    if (!disposed && !snap.moved && !isEventInsideFtUi(e, doc) && typeof onContextShortPress === 'function' && Math.hypot((Number(e.clientX) || 0) - snap.x, (Number(e.clientY) || 0) - snap.y) <= dragThresholdPx) {
       onContextShortPress({ clientX: Number(e.clientX) || 0, clientY: Number(e.clientY) || 0, event: e, selected: picker?.getSelected?.() || null });
     }
   };
   const onPointerDown = (e) => {
-    if (disposed || !picker) return;
+    if (disposed || !picker || isEventInsideFtUi(e, doc)) { ptrDown = null; return; }
     if (typeof canPick === 'function' && !canPick(e)) { ptrDown = null; return; }
     if (ptrDown && ptrDown.id !== e.pointerId) { ptrDown.valid = false; return; }
     const isBareLeft = (e.button ?? 0) === 0 && !e.altKey && !e.ctrlKey && !e.metaKey;
@@ -153,7 +181,7 @@ export function createFtShowcaseHost({
   const onPointerUp = (e) => {
     if (!ptrDown) return;
     const snap = ptrDown; ptrDown = null;
-    if (disposed || !picker || !snap.valid || (e.button ?? 0) !== 0 || e.altKey) return;
+    if (disposed || !picker || !snap.valid || (e.button ?? 0) !== 0 || e.altKey || isEventInsideFtUi(e, doc)) return;
     if (typeof canPick === 'function' && !canPick(e)) return;
     if (Math.hypot((Number(e.clientX) || 0) - snap.x, (Number(e.clientY) || 0) - snap.y) <= dragThresholdPx) {
       picker.pickAtClientPoint(Number(e.clientX) || 0, Number(e.clientY) || 0);
@@ -226,6 +254,9 @@ export function createFtShowcaseHost({
       disposed = true;
       if (resizeRafId && typeof windowObj?.cancelAnimationFrame === 'function') windowObj.cancelAnimationFrame(resizeRafId);
       if (resolvedCanvas && typeof resolvedCanvas.removeEventListener === 'function') {
+        resolvedCanvas.removeEventListener('pointerdown', onCanvasUiShield, true);
+        resolvedCanvas.removeEventListener('mousedown', onCanvasUiShield, true);
+        resolvedCanvas.removeEventListener('wheel', onCanvasUiShield, true);
         resolvedCanvas.removeEventListener('pointerdown', onPointerDown);
         resolvedCanvas.removeEventListener('pointermove', onPointerMove);
         resolvedCanvas.removeEventListener('pointerup', onPointerUp);

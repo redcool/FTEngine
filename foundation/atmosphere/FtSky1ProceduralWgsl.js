@@ -1,8 +1,10 @@
-// FtSky1ProceduralWgsl.js — 搬运自 PowerLit/Sky1.shader + PowerShaderLib/Lib/SkyLib.hlsl 的主光联动物理云天内核（L0 · <=320L）。
+// FtSky1ProceduralWgsl.js — 搬运自 PowerLit/Sky1.shader + PowerShaderLib/Lib/SkyLib.hlsl 并对齐 FtSky1CloudDome 双层积云/卷云的主光联动天空核（L0 · <=320L）。
 // 核心契约：
-//   1. 完整复刻 CalcSkyInOut / CalcGroundInOut 光学厚度积分 + Rayleigh 相位 + HenyeyGreenstein(g, cosTheta) 太阳/月亮圆盘与光晕；
-//   2. 完整复刻 SkyLib CalcCloud / CalcCloud2 地平线透视加密流动云层（scaleRay = (0.032, 0.06) + 3D 连续噪声，零外部纹理 0-404）；
+//   1. 完整复刻 CalcSkyInOut 光学厚度积分 + Rayleigh 相位 + HenyeyGreenstein(g, cosTheta) 太阳/月亮圆盘，叠加深钴蓝日间渐变；
+//   2. 复用 FtSky1DualCloudHelper 球壳透视双层积云(Cumulus)+高空卷云(Cirrus)+太阳单步自阴影银边，零外部纹理 0-404；
 //   3. 严格服从场景主方向光（MainDirectionalLight）唯一权威：无主光或主光禁用时，主平行光强度严格归零（sunIntensity === 0），天空自动转入无太阳暗夜态！
+
+import { evaluateSky1DualLayerCloudsCpu, buildSky1DualLayerCloudsWgsl } from './FtSky1DualCloudHelper.js';
 
 export const FT_SKY_MODES = Object.freeze({ OFF: 'off', SKY1: 'sky1', SKY_LUT: 'sky_lut' });
 
@@ -47,38 +49,6 @@ export function calcSky1SunAttenCpu(lightDir3, rayDir3, range2) {
   const rawDot = clamp(lightDir3[0] * rayDir3[0] + lightDir3[1] * rayDir3[1] + lightDir3[2] * rayDir3[2], 0, 1);
   const lr = smoothstep(range2[0], Math.max(range2[0] + 1e-4, range2[1]), rawDot);
   return lr <= 1e-5 ? 0.0 : henyeyGreensteinSky1Cpu(0.996, lr) * smoothstep(0.0, 0.05, lr);
-}
-
-const hash31Sky1 = (ix, iy, iz) => fract(Math.sin(ix * 127.1 + iy * 311.7 + iz * 74.7) * 43758.5453123);
-function valueNoise3DSky1(px, py, pz) {
-  const ix = Math.floor(px), iy = Math.floor(py), iz = Math.floor(pz);
-  const fx = px - ix, fy = py - iy, fz = pz - iz;
-  const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy), uz = fz * fz * (3 - 2 * fz);
-  const n000 = hash31Sky1(ix, iy, iz), n100 = hash31Sky1(ix + 1, iy, iz), n010 = hash31Sky1(ix, iy + 1, iz), n110 = hash31Sky1(ix + 1, iy + 1, iz);
-  const n001 = hash31Sky1(ix, iy, iz + 1), n101 = hash31Sky1(ix + 1, iy, iz + 1), n011 = hash31Sky1(ix, iy + 1, iz + 1), n111 = hash31Sky1(ix + 1, iy + 1, iz + 1);
-  const nxy0 = (n000 + (n100 - n000) * ux) * (1 - uy) + (n010 + (n110 - n010) * ux) * uy;
-  const nxy1 = (n001 + (n101 - n001) * ux) * (1 - uy) + (n011 + (n111 - n011) * ux) * uy;
-  return nxy0 + (nxy1 - nxy0) * uz;
-}
-function sampleSky1Noise3DCpu(ux, uy, uz) {
-  const n0 = valueNoise3DSky1(ux * 3.2, uy * 3.2, uz * 3.2);
-  const n1 = valueNoise3DSky1(ux * 6.7 + 11.3, uy * 6.7 + 5.1, uz * 6.7 + 8.9);
-  const n2 = valueNoise3DSky1(ux * 13.5 + 3.7, uy * 13.5 + 19.2, uz * 13.5 + 2.4);
-  return [n0 * 0.58 + n1 * 0.28 + n2 * 0.14, n1, n2];
-}
-
-function calcSingleCloudLayerCpu(rayDir3, lightDir3, cfg, timeSec, scaleMul, sr0, sr1) {
-  if (rayDir3[1] <= 0.0) return [0, 0, 0];
-  const denom = sr0 + sr1 > 0 ? Math.max(rayDir3[1], sr0) + sr1 : 1.0;
-  const lx = rayDir3[0] / denom, ly = rayDir3[1] / denom, lz = rayDir3[2] / denom;
-  const sc = cfg.cloudScale * scaleMul, t = (Number(timeSec) || 0) * cfg.cloudSpeed;
-  const nz = sampleSky1Noise3DCpu(lx * sc + cfg.cloudDir[0] * t, ly * sc + cfg.cloudDir[1] * t, lz * sc + cfg.cloudDir[2] * t);
-  const upAtten = Math.max(0.06, lightDir3[1]);
-  const noiseAtten = (1.0 - nz[1]) * 0.5 + (1.0 - nz[2]) * 1.0;
-  let cloud = smoothstep(cfg.cloudDistribution[0], Math.max(cfg.cloudDistribution[0] + 0.02, cfg.cloudDistribution[1]), 1.0 - nz[0]) * cfg.cloudIntensity;
-  cloud *= smoothstep(0.0, 0.22, rayDir3[1] - cfg.cloudDisappearHeight);
-  cloud = clamp(cloud * noiseAtten * upAtten * cfg.exposure, 0, 1);
-  return [0, 1, 2].map((i) => (cfg.cloudMinColor[i] + (cfg.cloudMaxColor[i] - cfg.cloudMinColor[i]) * cloud) * cloud);
 }
 
 /** Sky1.shader + SkyLib.hlsl CPU 同源逐视线求值器（主光禁用时无太阳盘且天空进入暗夜态）。 */
@@ -132,9 +102,15 @@ export function evaluatePowerSky1Cpu(rayDir3, mainLight, params = {}, timeSec = 
   const expEff = cfg.exposure * lightScaleMul;
   const rPhase = getRayleighPhaseSky1Cpu(ml.direction, [-intRay[0], -intRay[1], -intRay[2]]);
   const horzBand = 1.0 - smoothstep(0.0, 0.08, Math.abs(eyeRay[1]));
+  const dayFactor = smoothstep(0.04, 0.36, ml.direction[1]);
+  const up = clamp(eyeRay[1], 0, 1), midMix = smoothstep(0.0, 0.26, up), zenMix = Math.pow(smoothstep(0.14, 0.92, up), 0.72);
+  const cobaltHor = [0.36, 0.50, 0.64], cobaltMid = [0.08, 0.19, 0.39], cobaltZen = [0.028, 0.072, 0.215];
   const skyCol = [0, 1, 2].map((i) => {
     const raw = Math.max(0, expEff * cIn[i] * rPhase);
-    return raw / (1.0 + raw * (0.28 * horzBand));
+    const rayl = raw / (1.0 + raw * (0.28 * horzBand));
+    const mC = cobaltHor[i] + (cobaltMid[i] - cobaltHor[i]) * midMix;
+    const cob = (mC + (cobaltZen[i] - mC) * zenMix) * expEff;
+    return rayl + (cob - rayl) * (dayFactor * 0.56);
   });
   const dayVis = smoothstep(-0.12, 0.20, ml.direction[1]);
   const groundFade = smoothstep(-0.18, 0.0, eyeRay[1]);
@@ -153,16 +129,17 @@ export function evaluatePowerSky1Cpu(rayDir3, mainLight, params = {}, timeSec = 
     const aboveHorz = smoothstep(0.0, 0.022, eyeRay[1]);
     const sunVis = smoothstep(-0.025, 0.025, ml.direction[1]) * aboveHorz;
     const moonVis = smoothstep(0.025, 0.12, -ml.direction[1]) * aboveHorz;
+    if (cfg.cloudEnabled) {
+      const dc = evaluateSky1DualLayerCloudsCpu(eyeRay, ml.direction, ml.color, cfg, timeSec);
+      const horTint = smoothstep(0.008, 0.18, up);
+      for (let i = 0; i < 3; i += 1) {
+        const cBlended = skyCol[i] * (1 - horTint) + (dc.cloudRgb[i] * lightScaleMul) * horTint;
+        col[i] = col[i] * (1 - dc.alpha) + cBlended * dc.alpha;
+      }
+    }
     const sAtt = calcSky1SunAttenCpu(ml.direction, eyeRay, cfg.sunSizeRange) * sunVis;
     const mAtt = calcSky1SunAttenCpu(ml.direction, [-eyeRay[0], -eyeRay[1], -eyeRay[2]], cfg.moonSizeRange) * 0.048 * moonVis;
     for (let i = 0; i < 3; i += 1) col[i] += sunCol[i] * sAtt + mAtt * [0.75, 0.85, 1.0][i];
-    if (cfg.cloudEnabled) {
-      const litMax = [0, 1, 2].map((i) => cfg.cloudMaxColor[i] * (0.35 + 0.65 * clamp(ml.color[i], 0.2, 1.4)));
-      const cCfg = { ...cfg, cloudMaxColor: litMax };
-      const c1 = calcSingleCloudLayerCpu(eyeRay, ml.direction, cCfg, timeSec, 2.0, 0.0, 0.0);
-      const c2 = calcSingleCloudLayerCpu(eyeRay, ml.direction, cCfg, timeSec, 1.0, 0.032, 0.06);
-      for (let i = 0; i < 3; i += 1) col[i] += (c1[i] + c2[i]) * 0.5 * lightScaleMul;
-    }
   }
   return [clamp(col[0], 0, 64), clamp(col[1], 0, 64), clamp(col[2], 0, 64)];
 }
@@ -185,9 +162,10 @@ export function deriveSky1EnvironmentFromMainLight(mainLight, params = {}) {
   return { mainLightEnabled: ml.active, sunDir: ml.direction, sunColor: ml.color, sunIntensity: ml.intensity, skyZenith, horizon, groundBounce, dayFactor, sh9 };
 }
 
-/** 生成 WGSL 版 PowerLit Sky1 + SkyLib CalcCloud2 函数库（零外部纹理依赖，0 Storage Buffer）。 */
+/** 生成 WGSL 版 PowerLit Sky1 + 双层球壳积云/卷云自阴影函数库（零外部纹理依赖，0 Storage Buffer）。 */
 export function buildFtSky1ProceduralWgsl() {
   return /* wgsl */ `
+${buildSky1DualLayerCloudsWgsl()}
 fn sky1ChapmanScale(inCos : f32) -> f32 { let x = 1.0 - inCos; return 0.25 * exp(-0.00287 + x * (0.459 + x * (3.83 + x * (-6.80 + x * 5.25)))); }
 fn sky1HenyeyGreenstein(g : f32, cosT : f32) -> f32 { let g2 = g * g; return (1.0 - g2) / pow(max(1e-4, 1.0 + g2 - 2.0 * g * cosT), 1.5); }
 fn sky1CalcSunAtten(lightDir : vec3<f32>, ray : vec3<f32>, range : vec2<f32>) -> f32 {
@@ -195,35 +173,6 @@ fn sky1CalcSunAtten(lightDir : vec3<f32>, ray : vec3<f32>, range : vec2<f32>) ->
   let lr = smoothstep(range.x, max(range.x + 1e-4, range.y), rawDot);
   if (lr <= 1e-5) { return 0.0; }
   return sky1HenyeyGreenstein(0.996, lr) * smoothstep(0.0, 0.05, lr);
-}
-fn sky1Hash31(p : vec3<f32>) -> f32 { return fract(sin(dot(p, vec3<f32>(127.1, 311.7, 74.7))) * 43758.5453); }
-fn sky1ValNoise3(p : vec3<f32>) -> f32 {
-  let i = floor(p); let f = p - i; let u = f * f * (3.0 - 2.0 * f);
-  let n000 = sky1Hash31(i); let n100 = sky1Hash31(i + vec3<f32>(1.0, 0.0, 0.0));
-  let n010 = sky1Hash31(i + vec3<f32>(0.0, 1.0, 0.0)); let n110 = sky1Hash31(i + vec3<f32>(1.0, 1.0, 0.0));
-  let n001 = sky1Hash31(i + vec3<f32>(0.0, 0.0, 1.0)); let n101 = sky1Hash31(i + vec3<f32>(1.0, 0.0, 1.0));
-  let n011 = sky1Hash31(i + vec3<f32>(0.0, 1.0, 1.0)); let n111 = sky1Hash31(i + vec3<f32>(1.0, 1.0, 1.0));
-  return mix(mix(mix(n000, n100, u.x), mix(n010, n110, u.x), u.y), mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y), u.z);
-}
-fn sky1SampleNoise3(p : vec3<f32>) -> vec3<f32> {
-  let n0 = sky1ValNoise3(p * 3.2);
-  let n1 = sky1ValNoise3(p * 6.7 + vec3<f32>(11.3, 5.1, 8.9));
-  let n2 = sky1ValNoise3(p * 13.5 + vec3<f32>(3.7, 19.2, 2.4));
-  return vec3<f32>(n0 * 0.58 + n1 * 0.28 + n2 * 0.14, n1, n2);
-}
-fn sky1CalcCloudLayer(
-  ray : vec3<f32>, lightDir : vec3<f32>, scale : f32, speed : f32, distRange : vec2<f32>,
-  cloudInt : f32, disappearH : f32, maxCol : vec3<f32>, minCol : vec3<f32>, exposure : f32, timeSec : f32, scaleRay : vec2<f32>
-) -> vec3<f32> {
-  if (ray.y <= 0.0) { return vec3<f32>(0.0); }
-  let denom = select(1.0, max(ray.y, scaleRay.x) + scaleRay.y, (scaleRay.x + scaleRay.y) > 0.0);
-  let lp = ray / denom;
-  let nz = sky1SampleNoise3(lp * scale + vec3<f32>(1.0, 0.35, 0.85) * (timeSec * speed));
-  let upAtten = max(0.06, lightDir.y);
-  let noiseAtten = dot(vec3<f32>(1.0) - nz, vec3<f32>(0.0, 0.5, 1.0));
-  var c = smoothstep(distRange.x, max(distRange.x + 0.02, distRange.y), 1.0 - nz.x) * cloudInt;
-  c = clamp(c * smoothstep(0.0, 0.22, ray.y - disappearH) * noiseAtten * upAtten * exposure, 0.0, 1.0);
-  return mix(minCol, maxCol, c) * c;
 }
 fn ftEvalPowerSky1(
   rayDir : vec3<f32>, lightDirAndInt : vec4<f32>, lightColAndActive : vec4<f32>,
@@ -268,7 +217,12 @@ fn ftEvalPowerSky1(
   let rPhase = 0.75 + 0.75 * eyeCos * eyeCos;
   let horzBand = 1.0 - smoothstep(0.0, 0.08, abs(ray.y));
   let rawSky = max(expEff * cIn * rPhase, vec3<f32>(0.0));
-  let sCol = rawSky / (vec3<f32>(1.0) + rawSky * (0.28 * horzBand));
+  let raylCol = rawSky / (vec3<f32>(1.0) + rawSky * (0.28 * horzBand));
+  let up = clamp(ray.y, 0.0, 1.0);
+  let dayFactor = smoothstep(0.04, 0.36, lightDir.y);
+  var cobCol = mix(vec3<f32>(0.36, 0.50, 0.64), vec3<f32>(0.08, 0.19, 0.39), smoothstep(0.0, 0.26, up));
+  cobCol = mix(cobCol, vec3<f32>(0.028, 0.072, 0.215), pow(smoothstep(0.14, 0.92, up), 0.72)) * expEff;
+  let sCol = mix(raylCol, cobCol, dayFactor * 0.56);
   let dayVis = smoothstep(-0.12, 0.20, lightDir.y);
   let gBase = expEff * (groundColor * (0.14 + 0.42 * dayVis) * (vec3<f32>(0.45) + 0.55 * cOut) + sCol * 0.24);
   let gCol = mix(gBase * 0.65, sCol * 0.78 + gBase * 0.22, smoothstep(-0.18, 0.0, ray.y));
@@ -279,16 +233,13 @@ fn ftEvalPowerSky1(
     let aboveHorz = smoothstep(0.0, 0.022, ray.y);
     let sunVis = smoothstep(-0.025, 0.025, lightDir.y) * aboveHorz;
     let moonVis = smoothstep(0.025, 0.12, -lightDir.y) * aboveHorz;
+    if (cloudParamsA.x > 0.5) {
+      let dc = ftEvalSky1DualClouds(ray, lightDir, lightColAndActive.xyz, cloudParamsA.y, cloudParamsA.z, vec2<f32>(cloudParamsB.x, cloudParamsB.y), cloudParamsA.w, cloudParamsB.z, skyMainParams.y, cloudParamsB.w);
+      let cBlend = mix(sCol, dc.rgb * lMul, smoothstep(0.008, 0.18, up));
+      col = mix(col, cBlend, dc.alpha);
+    }
     col += sunCol * (sky1CalcSunAtten(lightDir, ray, vec2<f32>(skyMainParams.z, 1.0)) * sunVis)
          + vec3<f32>(0.75, 0.85, 1.0) * (sky1CalcSunAtten(lightDir, -ray, vec2<f32>(skyMainParams.w, 1.0)) * 0.048 * moonVis);
-    if (cloudParamsA.x > 0.5) {
-      let maxC = vec3<f32>(1.0, 0.98, 0.95) * (vec3<f32>(0.35) + vec3<f32>(0.65) * clamp(lightColAndActive.xyz, vec3<f32>(0.2), vec3<f32>(1.4)));
-      let minC = vec3<f32>(0.08, 0.14, 0.36);
-      let dR = vec2<f32>(cloudParamsB.x, cloudParamsB.y);
-      let c1 = sky1CalcCloudLayer(ray, lightDir, cloudParamsA.y * 2.0, cloudParamsA.z, dR, cloudParamsA.w, cloudParamsB.z, maxC, minC, skyMainParams.y, cloudParamsB.w, vec2<f32>(0.0));
-      let c2 = sky1CalcCloudLayer(ray, lightDir, cloudParamsA.y, cloudParamsA.z, dR, cloudParamsA.w, cloudParamsB.z, maxC, minC, skyMainParams.y, cloudParamsB.w, vec2<f32>(0.032, 0.06));
-      col += (c1 + c2) * (0.5 * lMul);
-    }
   }
   return clamp(col, vec3<f32>(0.0), vec3<f32>(64.0));
 }

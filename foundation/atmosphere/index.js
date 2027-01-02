@@ -43,6 +43,13 @@ export {
 } from './FtSky1ProceduralWgsl.js';
 
 export {
+  computeAtmosphereSkyRayCpu,
+  buildAtmosphereSkyRayWgsl,
+  evaluateSky1DualLayerCloudsCpu,
+  buildSky1DualLayerCloudsWgsl,
+} from './FtSky1DualCloudHelper.js';
+
+export {
   FT_SKY_LUT_DETAIL_DEFAULTS,
   blendSky1WithLutDetailCpu,
   buildFtSkyLutDetailBlendWgsl,

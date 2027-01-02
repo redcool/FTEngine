@@ -1,6 +1,6 @@
-# `FTEngine` 已完成重大里程碑归档（`v0.1.0.0 → v0.40.0.0` · 冲刺 `v0.41.0.0` 第 50 连）
+# `FTEngine` 已完成重大里程碑归档（`v0.1.0.0 → v0.41.0.0` · 冲刺 `v0.42.0.0` 第 51 连）
 
-> **归档范围**：截至 **`FTEngine v0.40.0.0`**（2027-01-02 · 累计 49 连零返工版本，冲刺第 50 连 **`v0.41.0.0`**）已正式验收封版的全部核心能力，并附 **`v0.21 ~ v0.41.0.0` 商业级能力全景矩阵**（含 `#192` `v0.41.0.0` 全光源 `Shadow Color`、双模透光/镂空阴影、统一 `FtTransactionService` Undo/Redo 网关与 Inspector 瘦身条目）。  
+> **归档范围**：截至 **`FTEngine v0.41.0.0`**（2027-01-02 · 累计 50 连零返工版本，冲刺第 51 连 **`v0.42.0.0`**）已正式验收封版的全部核心能力，并附 **`v0.21 ~ v0.42.0.0` 商业级能力全景矩阵**（含 `#193` `v0.42.0.0` 全引擎 UI 防穿透与 3D 选框降底、`v1170` 真背包/Timeline/可视火焰图、`v1120` 64² 异步双色 Fresnel 水体与正交天空盒/写实云层升级条目）。  
 > **说明**：本文件按 **6 大引擎支柱** 提炼已落地的核心成果与实机验证基线，并浓缩留存原一次性临时验收/诊断表（`v0.8.1`、`v0.9.6`、`v1.0.0`、`决策#137` 等）的关键指标，避免文档库堆砌流水账。  
 > **关联文档**：[计划中枢导航](./README.md) ｜ [14 域全景路线图](./ROADMAP.md) ｜ [当前与下阶段计划](./NEXT_PLANS.md)
 
@@ -124,7 +124,7 @@
 
 ---
 
-## 七、2027 元旦里程碑总览：`v0.21 ~ v0.41.0.0` 商业级能力矩阵
+## 七、2027 元旦里程碑总览：`v0.21 ~ v0.42.0.0` 商业级能力矩阵
 
 | 版本与决策 | 图形渲染核心 | 玩法 / 世界 / 系统内核 | `FTEditor 3.0` 与工程体系 |
 | :--- | :--- | :--- | :--- |
@@ -148,4 +148,5 @@
 | **`v0.38.0.0` (#189 · 已封版)** | 修复 `VirtualMeshDynamicInstancePool` 拖轴不动 P0 + 落地 L0 `FtPhysicalLensMath/Camera`（6 预设/Panini/Fisheye/Halton 光圈抖动）+ L2 双端 WGSL/GLSL `WebGpuPhysicalLensPass` | 保留小孔 `CameraComponent` + 新建 `FtLensTemporalAccumController`（4~16 帧累积）与 `FtPhysicalLensCameraComponent`（Rack Focus/局部透镜） | 根治大纲重复节点与搜索态无法折叠 + 新建物体默认直挂 `Environment` + 新增 `FtPhysicalLensInspectorView` 与 `PHYSICAL_LENS_CAMERA_PLAN.md` |
 | **`v0.39.0.0` (#190 · 已封版)** | 主太阳 CSM 真动静双层缓存 + `VM_INSTANCE_FLAG_DYNAMIC=8` + `shadowMobilityFilter` + 休眠 0 Shadow DC + `docs/Power包的引用说明.md` | `physics/FtShadowMobilityTracker` 场景动静阴影归属与休眠协调器（`±100m` 0 误触发）+ `FtPhysicalLensCameraComponent <= 230L` 瘦身 | `v0920` 主渲染链接入 `WebGpuPhysicalLensPass` 实机可玩 + `Static` 勾选框实时联动 CSM + 修复大纲计数徽章 `0` + 登记 `Power包的引用说明.md` |
 | **`v0.40.0.0` (#191 · 已封版)** | `FtHighFpsQualityPresets` 5 档低热画质真源 + Power `FtBoxPostEffectsPass`（Depth-Only 单 Pass 局部多合一后效）+ `FtCloudShadowProjection`（零光源流动云影） | `FtHighFpsThermalBudgetGovernor`（120/240Hz 4 级迟滞热控减负）+ `FtSplitScreenBudgetPolicy`（2P/4P 分屏共享单份 CSM 省 3 次） | `FtQuickStatisticsPanel` & `V0920StatisticsPanel` 120/240Hz 红绿灯热余量 + `v0920`/`v1160` 默认低热校准 + `HIGH_FPS_LOW_THERMAL_CONSTITUTION.md` |
-| **`v0.41.0.0` (#192 · 第 50 连)** | 全光源统一 `Shadow Color` (`mix(shadowColor, vec3(1.0), rawShadow)`) + `FtShadowTransmittanceAndCutoff` 双模阴影（默认开 `1024² r8unorm` 0-discard 透光图 + 默认关 `shadowCasterCutoff` 后置 AlphaTest） | `FTEngineSystems` 全面接管 Undo/Redo 体系：`AUDIT_2027_UNDO_REDO_SYSTEM.md` + `world/transaction/` (`FtTransactionService` / `FtSceneMutationGateway` / `FtTransactionAuditGuard`) | Inspector 极简瘦身（去冗余聚焦/删除钮）+ 全 3 类光源 `Shadow Color` 与材质双模阴影控件 + `V0920DeleteUndoBridge` 全 7 类实体删除/新建 100% 进撤销栈 |
+| **`v0.41.0.0` (#192 · 已封版 · 第 50 连)** | 全光源统一 `Shadow Color` (`mix(shadowColor, vec3(1.0), rawShadow)`) + `FtShadowTransmittanceAndCutoff` 双模阴影（默认开 `1024² r8unorm` 0-discard 透光图 + 默认关 `shadowCasterCutoff` 后置 AlphaTest） | `FTEngineSystems` 全面接管 Undo/Redo 体系：`AUDIT_2027_UNDO_REDO_SYSTEM.md` + `world/transaction/` (`FtTransactionService` / `FtSceneMutationGateway` / `FtTransactionAuditGuard`) | Inspector 极简瘦身（去冗余聚焦/删除钮）+ 全 3 类光源 `Shadow Color` 与材质双模阴影控件 + `V0920DeleteUndoBridge` 全 7 类实体删除/新建 100% 进撤销栈 |
+| **`v0.42.0.0` (#193 · 第 51 连)** | `WebGpuAtmosphereCompositePass` 正交零闪烁 + `Sky1` 多层写实云幕 + `FTWater 2.2` 近远双色 Fresnel (`nearWaterColor/farWaterColor/fresnelColorPower`) 与风速水流真效 | `FtWaterFftWorkerClient` 将 Crest 3 级联 FFT 迁入异步 Web Worker（默认 `64²` 高帧低热 + 根治 WebGL2 空跑 `webgpuFft.dispatch`） | 全引擎双向 UI 防穿透屏障 (`FtShowcaseHost.isEventInsideFtUi` + `data-ft-ui-block="1"`) 与 3D 选框降底 `z:20` + 彻底修活 `v1170` 背包真消耗/Timeline 播完自动归零 3D 联动/可视火焰图面板 + `v1120` 高帧双色控件 |

@@ -10,11 +10,13 @@ import {
   buildFtSky1ProceduralWgsl, FT_SKY1_PROCEDURAL_DEFAULTS, FT_SKY_MODES, normalizeMainDirectionalLight,
 } from './FtSky1ProceduralWgsl.js';
 import { buildFtSkyLutDetailBlendWgsl, FT_SKY_LUT_DETAIL_DEFAULTS } from './FtSkyLayerBlendMath.js';
+import { buildAtmosphereSkyRayWgsl } from './FtSky1DualCloudHelper.js';
 
-/** 独立可编译 WGSL Compute：Sky1 基础天空盒 (+可选 SkyLUT 细节叠加) + Off/SphereFog/Froxel 3D 三模雾效合成（0 Storage Buffer）。 */
+/** 独立可编译 WGSL Compute：Sky1 基础天空盒 (+可选 SkyLUT 细节叠加) + Off/SphereFog/Froxel 3D 三模雾效合成（0 Storage Buffer，透视+正交防闪烁）。 */
 export const WGSL_WEBGPU_ATMOSPHERE_COMPOSITE_COMPUTE = /* wgsl */ `
 ${buildCoreShaderWgsl()}
 ${buildSpaceDepthShaderWgsl()}
+${buildAtmosphereSkyRayWgsl()}
 ${buildFtSky1ProceduralWgsl()}
 ${buildFtSkyLutDetailBlendWgsl()}
 ${buildFtSphereFogWgsl()}
@@ -81,11 +83,10 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
 
   let camPos = uAtmoComp.camPosAndMaxFog.xyz;
   let isSky = IsSkyDepth(rawD);
-  let probeDepth = select(rawD, 0.001, isSky);
-  let worldPos = ComputeWorldSpacePosition(uv, probeDepth, uAtmoComp.invViewProj);
-  let toPoint = worldPos - camPos;
-  let distM = length(toPoint);
-  let viewDir = SafeNormalize(toPoint);
+  let skyRay = ftComputeAtmosphereSkyRay(uv, dims, uAtmoComp.invViewProj);
+  let viewDir = skyRay.viewDir;
+  let worldPos = select(ComputeWorldSpacePosition(uv, rawD, uAtmoComp.invViewProj), skyRay.pNear + viewDir * 1000.0, isSky);
+  let distM = select(length(worldPos - camPos), max(0.0, dot(worldPos - skyRay.pNear, skyRay.camFwd)), skyRay.isOrtho > 0.5);
 
   let detailStr = Saturate(uAtmoComp.blendAndAerial.w);
   var skyCol = baseCol;

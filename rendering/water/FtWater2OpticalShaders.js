@@ -16,6 +16,7 @@ uniform vec4 uCutawayBoxBounds;
 uniform float uCutawayBoxEnabled;
 uniform float uUnifiedCubeMode;
 uniform float uSideBottomY;
+uniform float uWindSpeed;
 
 out vec3 vWorldPos;
 out vec3 vTrackNormal;
@@ -52,6 +53,13 @@ void main() {
   vec3 surfPos, trkN;
   float crestH, jacFoam, shallowScale;
   ftEvalSharedWaterSurface(localXZ, surfPos, trkN, crestH, jacFoam, shallowScale);
+  // 全 3 轨海面风速 U10 (3..22 m/s) 物理振幅与浪花联动，杜绝 FFT 归一化或 Baked/Gerstner 吃掉风速变化
+  float windNorm = clamp((uWindSpeed - 3.0) / 19.0, 0.0, 1.0);
+  float windAmpMul = (uTrackMode == 2) ? mix(0.45, 1.65, windNorm) : mix(0.30, 1.95, windNorm);
+  vec3 wDelta = vec3(surfPos.x - localXZ.x, surfPos.y - uWaterLevelY, surfPos.z - localXZ.y) * windAmpMul;
+  surfPos = vec3(localXZ.x + wDelta.x, uWaterLevelY + wDelta.y, localXZ.y + wDelta.z);
+  crestH *= windAmpMul;
+  jacFoam = clamp(jacFoam * mix(0.25, 1.75, windNorm), 0.0, 1.0);
   vec2 horizDisp = (surfPos.xz - localXZ) * wallV;
   vec3 worldPos = uUnifiedCubeMode > 0.5
     ? vec3(localXZ.x + horizDisp.x, mix(uSideBottomY, surfPos.y, wallV), localXZ.y + horizDisp.y)
@@ -110,6 +118,10 @@ uniform vec3 uFftCascadeLengths;
 uniform vec3 uSunDir;
 uniform vec3 uShallowColor;
 uniform vec3 uDeepColor;
+uniform vec3 uNearWaterColor;
+uniform vec3 uFarWaterColor;
+uniform float uFresnelColorPower;
+uniform float uWindSpeed;
 uniform vec3 uSssColor;
 uniform vec3 uSkyZenithColor;
 uniform vec3 uSkyHorizonColor;
@@ -225,39 +237,45 @@ void main() {
     trackSlope = vTrackNormal.xz * 0.58;
   }
 
-  // 双相位 FlowMap 水流场采样（驱动 4 频微浪法线与白沫沿河流/漩涡自然漂移，0 脉冲跳变）
+  // 双相位 FlowMap 水流场采样（连续权重 clamp(uFlowParams.z, 0..2) 彻底根治静海归零 Bug，并驱动全 3 轨风速微浪）
+  float windNorm = clamp((uWindSpeed - 3.0) / 19.0, 0.0, 1.0);
+  float windSpeedMul = mix(0.45, 2.05, windNorm), windSlopeMul = mix(0.38, 1.75, windNorm), windFoamMul = mix(0.15, 1.95, windNorm);
+  trackSlope *= mix(0.42, 1.65, windNorm);
   vec2 flowMapUv = clamp((vRawLocalXZ - uFlowMapBounds.xy) / max(vec2(1.0), uFlowMapBounds.zw - uFlowMapBounds.xy), vec2(0.002), vec2(0.998));
   vec4 fmSample = texture(uFlowMapTex, flowMapUv);
-  vec2 flowDir = (fmSample.rg * 2.0 - 1.0) * fmSample.a * step(0.5, uFlowParams.z);
+  vec2 flowDir = (fmSample.rg * 2.0 - 1.0) * fmSample.a * clamp(uFlowParams.z, 0.0, 2.0);
+  float flowMag = length(flowDir) * max(0.0, uFlowParams.x);
   vec2 fOff0, fOff1; float fW;
   ftEvalFlowDualPhase(flowDir, fmSample.b, uTime, uFlowParams.y, uFlowParams.x, fOff0, fOff1, fW);
 
-  vec4 flowS = texture(uFlowSpeedNoiseTex, gxz * 0.045 + vec2(uTime * 0.012, -uTime * 0.009));
-  vec2 flowOff = (flowS.rg - 0.5) * 0.36; float spd = 0.84 + flowS.b * 0.36;
+  vec4 flowS = texture(uFlowSpeedNoiseTex, gxz * 0.045 + vec2(uTime * 0.012, -uTime * 0.009) * windSpeedMul);
+  vec2 flowOff = (flowS.rg - 0.5) * 0.36; float spd = (0.84 + flowS.b * 0.36) * windSpeedMul;
   vec2 waveAniso = vec2(gxz.x * 0.86, gxz.y * 1.18);
   vec2 rotGxz = vec2(waveAniso.x * 0.82 - waveAniso.y * 0.57, waveAniso.x * 0.57 + waveAniso.y * 0.82);
   vec2 b1Uv = waveAniso * 0.14 + flowOff * 0.50 + vec2(uTime * 0.038, uTime * 0.026) * spd;
   vec2 b2Uv = rotGxz * 0.34 - flowOff * 0.42 + vec2(-uTime * 0.052, uTime * 0.041) * spd;
-  vec3 n3Band1 = mix(texture(uNoise3LayersTex, b1Uv + fOff0).rgb, texture(uNoise3LayersTex, b1Uv + fOff1).rgb, fW) - 0.5;
-  vec3 n3Band2 = mix(texture(uNoise3LayersTex, b2Uv + fOff0 * 1.35).rgb, texture(uNoise3LayersTex, b2Uv + fOff1 * 1.35).rgb, fW) - 0.5;
+  vec3 n3Band1 = mix(texture(uNoise3LayersTex, b1Uv + fOff0 * 1.45).rgb, texture(uNoise3LayersTex, b1Uv + fOff1 * 1.45).rgb, fW) - 0.5;
+  vec3 n3Band2 = mix(texture(uNoise3LayersTex, b2Uv + fOff0 * 1.90).rgb, texture(uNoise3LayersTex, b2Uv + fOff1 * 1.90).rgb, fW) - 0.5;
   vec2 b3Uv = waveAniso * 0.78 + flowOff * 0.28 + vec2(uTime * 0.082, -uTime * 0.064) * spd;
-  vec4 n4Band3 = mix(texture(uNoise4LayersTex, b3Uv + fOff0 * 1.8).rgba, texture(uNoise4LayersTex, b3Uv + fOff1 * 1.8).rgba, fW) - 0.5;
-  vec4 n4Band4 = texture(uNoise4LayersTex, rotGxz * 1.62 - flowOff * 0.20 + vec2(-uTime * 0.105, -uTime * 0.086) * spd + mix(fOff0, fOff1, fW)) - 0.5;
+  vec4 n4Band3 = mix(texture(uNoise4LayersTex, b3Uv + fOff0 * 2.40).rgba, texture(uNoise4LayersTex, b3Uv + fOff1 * 2.40).rgba, fW) - 0.5;
+  vec4 n4Band4 = texture(uNoise4LayersTex, rotGxz * 1.62 - flowOff * 0.20 + vec2(-uTime * 0.105, -uTime * 0.086) * spd + mix(fOff0, fOff1, fW) * 1.6) - 0.5;
 
   float fineAtten = exp(-viewDist * 0.012);
   vec2 micro4Freq = (
     vec2(n3Band1.r - n3Band1.b * 0.45, n3Band1.g - n3Band1.b * 0.45) * 0.34 +
     vec2(n3Band2.g, n3Band2.b - n3Band2.r * 0.35) * 0.46 +
     (n4Band3.rg + n4Band3.ba * 0.60) * (0.52 * fineAtten) + (n4Band4.gb - n4Band4.ra * 0.50) * (0.34 * fineAtten)
-  ) * uMicroNormalStrength;
+  ) * (uMicroNormalStrength * windSlopeMul);
 
   vec2 nXZ = geomN.xz * 0.85 + trackSlope * (0.32 + 0.42 * vShallowScale) + micro4Freq;
   vec3 N = normalize(vec3(nXZ.x, 1.0, nXZ.y));
   vec3 Nsparkle = normalize(vec3(geomN.xz * 0.55 + trackSlope * 0.24 + micro4Freq * 1.65, 1.0).xzy);
   float ndv = clamp(dot(N, V), 0.001, 1.0), fresnel = clamp(0.022 + 0.76 * pow(1.0 - ndv, 4.8), 0.022, 0.80);
+  float fresnelColorT = pow(1.0 - clamp(ndv, 0.0, 1.0), max(0.5, uFresnelColorPower));
+  vec3 fresnelWaterColor = mix(uNearWaterColor, uFarWaterColor, fresnelColorT);
 
   vec3 H = normalize(L + V), glintH = normalize(vec3(L.x * 0.62, max(0.60, L.y), L.z * 0.68) + V);
-  vec3 sunSparkles = vec3(0.98, 0.995, 1.0) * ((min(ftGgxD(max(dot(Nsparkle, H), 0.0), 0.11), 95.0) * 0.068 + min(ftGgxD(max(dot(Nsparkle, glintH), 0.0), 0.12), 70.0) * 0.042 + min(ftGgxD(max(dot(N, H), 0.0), 0.28), 2.0) * 0.009) * uSparkleIntensity);
+  vec3 sunSparkles = vec3(0.98, 0.995, 1.0) * ((min(ftGgxD(max(dot(Nsparkle, H), 0.0), 0.11), 95.0) * 0.068 + min(ftGgxD(max(dot(Nsparkle, glintH), 0.0), 0.12), 70.0) * 0.042 + min(ftGgxD(max(dot(N, H), 0.0), 0.28), 2.0) * 0.009) * uSparkleIntensity * mix(0.55, 1.45, windNorm));
   float backLit = pow(clamp(dot(V, normalize(-L + N * 0.52)), 0.0, 1.0), 3.0);
   vec3 rawSss = uSssColor * (smoothstep(0.06, 0.52, vCrestHeight) * (backLit * 0.82 + 0.22) * uSssIntensity * vShallowScale);
   vec3 sssDirect = rawSss / (vec3(1.0) + rawSss);
@@ -284,27 +302,30 @@ void main() {
     vec3 causticsRgb = vec3(0.14, 0.68, 0.66) * (softDapple * uCausticsIntensity * 0.52 * cMask);
 
     vec3 transmit = exp(-uAbsorptionSigma * (effDepth / max(0.45, abs(V.y) * 0.74 + 0.26)));
-    vec3 bodyScatter = mix(uDeepColor, uShallowColor, exp(-effDepth * 0.62));
+    vec3 bodyScatter = mix(mix(uDeepColor, uShallowColor, exp(-effDepth * 0.62)), fresnelWaterColor, 0.72);
     vec3 turquoiseTint = mix(vec3(0.96, 1.0, 1.0), vec3(0.14, 0.95, 0.88), clamp(effDepth * 0.68, 0.0, 0.94));
     vec3 underwater = (refractedLinear * turquoiseTint + causticsRgb) * transmit + bodyScatter * (vec3(1.0) - transmit) + sssDirect * 0.28;
     vec3 lit = mix(underwater, envReflect * 0.88, fresnel * mix(0.38, 1.0, clamp(effDepth * 0.32, 0.0, 1.0)) * (0.30 + 0.70 * shallowSoft)) + sunSparkles * shallowSoft;
 
-    vec2 fmUv1 = gxz * 0.26 + flowOff * 0.65 + N.xz * 0.16 + vec2(uTime * 0.032, -uTime * 0.024);
-    vec2 fmUv2 = rotGxz * 0.42 - flowOff * 0.52 - N.xz * 0.12 + vec2(-uTime * 0.026, uTime * 0.034);
-    float fmA = mix(texture(uWindwakerFoamTex, fmUv1 + fOff0 * 1.4).r, texture(uWindwakerFoamTex, fmUv1 + fOff1 * 1.4).r, fW);
-    float fmB = mix(texture(uWindwakerFoamTex, fmUv2 + fOff0 * 1.1).r, texture(uWindwakerFoamTex, fmUv2 + fOff1 * 1.1).r, fW);
+    vec2 fmUv1 = gxz * 0.26 + flowOff * 0.65 + N.xz * 0.16 + vec2(uTime * 0.032, -uTime * 0.024) * windSpeedMul;
+    vec2 fmUv2 = rotGxz * 0.42 - flowOff * 0.52 - N.xz * 0.12 + vec2(-uTime * 0.026, uTime * 0.034) * windSpeedMul;
+    float fmA = mix(texture(uWindwakerFoamTex, fmUv1 + fOff0 * 1.85).r, texture(uWindwakerFoamTex, fmUv1 + fOff1 * 1.85).r, fW);
+    float fmB = mix(texture(uWindwakerFoamTex, fmUv2 + fOff0 * 1.45).r, texture(uWindwakerFoamTex, fmUv2 + fOff1 * 1.45).r, fW);
     float windwakerLace = fmA * 0.58 + fmB * 0.54;
     float shoreProx = (1.0 - smoothstep(0.02, max(0.24, uFoamDepth), effDepth)) * smoothstep(0.004, 0.04, effDepth);
     float shoreCut = mix(0.92, 0.48, shoreProx * (0.62 + 0.38 * (0.5 + 0.5 * sin(effDepth * 10.5 - uTime * 2.3 + flowS.a * 4.2))));
     float shoreFoam = smoothstep(shoreCut, shoreCut + 0.16, windwakerLace) * shoreProx * 0.78;
-    float crestFactor = smoothstep(0.45, 0.90, texFoam) * smoothstep(0.18, 0.56, vCrestHeight);
-    float crestFoam = smoothstep(0.62, 0.88, windwakerLace * (0.55 + 0.68 * crestFactor)) * crestFactor * shallowSoft * 0.42;
-    float totalFoam = clamp(shoreFoam + crestFoam, 0.0, 0.84);
+    float crestFactor = smoothstep(0.42, 0.88, texFoam) * smoothstep(0.14, 0.54, vCrestHeight);
+    float crestFoam = smoothstep(0.58, 0.86, windwakerLace * (0.55 + 0.68 * crestFactor)) * crestFactor * shallowSoft * 0.42 * windFoamMul;
+    float windWhitecap = smoothstep(0.48, 0.86, windwakerLace * mix(0.65, 1.25, windNorm)) * smoothstep(0.32, 0.96, windNorm) * smoothstep(-0.04, 0.42, vCrestHeight) * shallowSoft * 0.46;
+    float flowStreak = smoothstep(0.54, 0.88, windwakerLace) * clamp(flowMag * 0.68, 0.0, 0.55) * shallowSoft * 0.42;
+    float totalFoam = clamp(shoreFoam + crestFoam + windWhitecap + flowStreak, 0.0, 0.88);
     lit = mix(lit, uFoamColor * (0.82 + 0.18 * max(dot(N, L), 0.25)), totalFoam);
     lit = mix(uSkyHorizonColor * 0.90, lit, clamp(exp(-viewDist * 0.0016), 0.20, 1.0));
     fragColor = vec4(pow(ftAcesTonemap(lit), vec3(1.0 / 2.2)), clamp(shoreFade + totalFoam * 0.6, 0.0, 1.0));
     return;
   }
-  fragColor = vec4(pow(ftAcesTonemap(mix(mix(uDeepColor, uShallowColor, 0.35) + sssDirect * 0.4, envReflect, fresnel) + sunSparkles), vec3(1.0 / 2.2)), 0.94);
+  vec3 fallbackBody = mix(mix(uDeepColor, uShallowColor, 0.35), fresnelWaterColor, 0.78);
+  fragColor = vec4(pow(ftAcesTonemap(mix(fallbackBody + sssDirect * 0.4, envReflect, fresnel) + sunSparkles), vec3(1.0 / 2.2)), 0.94);
 }
 `;

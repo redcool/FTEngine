@@ -113,9 +113,9 @@ export function evaluateFlowFieldAtWorld(preset, wx, wz, bounds = FT_WATER_FLOW_
     const v = (tz * 0.86 + iz * 0.32) * radialEnv;
     return { u: Math.max(-1, Math.min(1, u)), v: Math.max(-1, Math.min(1, v)), speedMask: clamp01(radialEnv) };
   }
-  // still_ocean: 轻柔大洋微风漂移，保持高静态通透感
+  // still_ocean: 轻柔大洋微风漂移，保持通透观感并确保拖动流速滑块清晰可见
   const drift = Math.sin((wx - cx) * 0.05) * 0.05;
-  return { u: 0.12 + drift, v: 0.08 - drift * 0.5, speedMask: 0.18 };
+  return { u: 0.17 + drift, v: 0.11 - drift * 0.5, speedMask: 0.68 };
 }
 
 /** 生成程序化 RGBA8 FlowMap 纹理缓冲（RG=流向, B=相位抖动噪声, A=流速遮罩）。 */

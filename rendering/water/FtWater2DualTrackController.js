@@ -1,4 +1,4 @@
-// FtWater2DualTrackController.js — FTWater 2.2 高配 Crest 级联 FFT ∥ 零发热烘焙/KTX2 ∥ Gerstner + 水面交互与浮力物理双开关统一调度器（<=360L）。
+// FtWater2DualTrackController.js — FTWater 2.2 高配异步 Worker Crest FFT ∥ 零发热烘焙/KTX2 ∥ Gerstner + 交互物理统一调度器（<=340L）。
 
 import { createFtCrestClipmapGrid } from './FtCrestClipmapGrid.js';
 import { buildJonswapInitialSpectrumCpu, evaluateOceanFftCascadeCpu } from './OceanJonswapStockhamMath.js';
@@ -7,10 +7,12 @@ import { createWebGpuOceanFftCompute } from './WebGpuOceanFftCompute.js';
 import { computeOceanSequenceFrameBlend, createOceanSequenceWaterSystem, evaluateAnalyticalGerstner4Cpu } from './OceanSequenceWaterSystem.js';
 import { FT_WATER_FLOW_PRESETS } from './FtWaterFlowMap.js';
 import { createFtWaterInteractionAndPhysics } from './FtWaterInteractionAndPhysics.js';
+import { createFtWaterFftWorkerClient } from './FtWaterFftWorkerClient.js';
 
 export const FT_WATER2_TRACKS = Object.freeze({ FFT_WEBGPU: 'fft_webgpu', BLENDER_BAKED: 'blender_baked', GERSTNER_FALLBACK: 'gerstner_fallback' });
 export const FT_WATER2_BAKED_TIERS = Object.freeze({ CALM_COASTAL: 'calm_coastal', OPEN_OCEAN: 'open_ocean' });
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+const nowMs = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
 
 function sampleRgbaArrayBilinear(bytes, N, layer, u, v, out4) {
   const fx = (u - Math.floor(u)) * N - 0.5, fy = (v - Math.floor(v)) * N - 0.5;
@@ -73,7 +75,8 @@ export function packLiveStockhamFftToRgba8Into(
 export function createFtWater2DualTrackController({
   enabled = true, preferredTrack = null, bakedTier = null, isMobileOrIntegrated = false, noCommercial = false,
   bakedManifestUrl = '/shared-assets/water/blender-ocean-baked/manifest.json', capabilitiesUrl = '/__demo-capabilities.json',
-  webgpuDevice = null, fftResolution = 128, liveCpuFftBridgeResolution = 64, clipmapConfig = {},
+  webgpuDevice = null, webgpuConsumeFft = false, fftResolution = 128, liveCpuFftBridgeResolution = 64,
+  useWorkerFft = true, workerFactory = null, clipmapConfig = {},
   windSpeed = 12.0, windDir = [0.82, 0.57], waveAmplitude = 1.0, choppiness = 1.18, foamThreshold = 0.78,
   foamFadeRate = 0.85, waterDepthMeters = 0, directionalSpread = 0.28, capabilities = null,
   enableInteraction = true, enableWaterPhysics = true, flowPreset = FT_WATER_FLOW_PRESETS.STILL_OCEAN,
@@ -82,19 +85,18 @@ export function createFtWater2DualTrackController({
   fetchImpl = globalThis.fetch,
 } = {}) {
   let isEnabled = Boolean(enabled), commercialDisabled = Boolean(noCommercial), bakedServerAvailable = !commercialDisabled;
+  let webgpuFftConsumeEnabled = Boolean(webgpuConsumeFft);
   const defaultBakedTier = isMobileOrIntegrated ? FT_WATER2_BAKED_TIERS.CALM_COASTAL : FT_WATER2_BAKED_TIERS.OPEN_OCEAN;
   let activeBakedTier = (bakedTier === FT_WATER2_BAKED_TIERS.CALM_COASTAL || bakedTier === FT_WATER2_BAKED_TIERS.OPEN_OCEAN) ? bakedTier : defaultBakedTier;
   let activeTrack = preferredTrack || resolveRecommendedWater2Track({
     hasWebGpuCompute: Boolean(webgpuDevice), isMobileOrIntegrated, noCommercial: commercialDisabled, bakedAvailable: bakedServerAvailable,
   });
 
-  let curWindSpeed = Math.max(1.5, Number(windSpeed) || 12.0);
-  let curWaveAmp = Math.max(0.0, Number(waveAmplitude) || 1.0);
-  let curChoppiness = Math.max(0.0, Number(choppiness) || 1.18);
-  let curFoamThreshold = Number.isFinite(Number(foamThreshold)) ? Number(foamThreshold) : 0.78;
-  let curFoamFadeRate = Math.max(0.05, Number(foamFadeRate) || 0.85);
-  let curWaterDepth = Math.max(0, Number(waterDepthMeters) || 0);
+  let curWindSpeed = Math.max(1.5, Number(windSpeed) || 12.0), curWaveAmp = Math.max(0.0, Number(waveAmplitude) || 1.0);
+  let curChoppiness = Math.max(0.0, Number(choppiness) || 1.18), curFoamThreshold = Number.isFinite(Number(foamThreshold)) ? Number(foamThreshold) : 0.78;
+  let curFoamFadeRate = Math.max(0.05, Number(foamFadeRate) || 0.85), curWaterDepth = Math.max(0, Number(waterDepthMeters) || 0);
   let elapsedSeconds = 0, trackSwitchCount = 0, lastGpuDispatchMs = 0, bridgeFrameIdx = 0, disposed = false;
+  let webgpuFftDispatchedFrames = 0, webgpuFftSkippedIdleDispatches = 0;
 
   const clipmap = createFtCrestClipmapGrid(clipmapConfig);
   const oceanSeq = createOceanSequenceWaterSystem({ enabled: isEnabled, noCommercial: commercialDisabled, capabilities });
@@ -114,7 +116,24 @@ export function createFtWater2DualTrackController({
   const liveFftNormRgba = new Uint8Array(bridgeN * bridgeN * 3 * 4);
   const liveFftMaxRange = new Float32Array([0.35, 0.85, 1.85]);
   const sampleScratchD = new Float32Array(4), sampleScratchN = new Float32Array(4);
-  let liveFftDirty = true;
+  let liveFftDirty = true, liveFftUploadDirty = false, hasInitialLiveFftFrame = false, syncSpecDirty = false;
+  const makeFftWorker = () => createFtWaterFftWorkerClient({
+    resolution: bridgeN, windSpeed: curWindSpeed, windDir, choppiness: curChoppiness, foamThreshold: curFoamThreshold,
+    foamFadeRate: curFoamFadeRate, waterDepthMeters: curWaterDepth, directionalSpread,
+    useWorker: Boolean(useWorkerFft), workerFactory, onFrameReady: () => { liveFftUploadDirty = true; },
+  });
+  let fftWorker = isEnabled ? makeFftWorker() : null;
+
+  function runSyncLiveFftStep(dtVal, mask = 7) {
+    if (syncSpecDirty) {
+      liveSpec = buildJonswapInitialSpectrumCpu({ resolution: bridgeN, windSpeed: curWindSpeed, windDir, waterDepthMeters: curWaterDepth, directionalSpread });
+      syncSpecDirty = false;
+    }
+    packLiveStockhamFftToRgba8Into(liveSpec, elapsedSeconds, curChoppiness, curFoamThreshold, liveFftDispRgba, liveFftNormRgba, liveFftMaxRange, {
+      persistentFoamState: persistentFoam, dtSeconds: Math.max(dtVal, 1 / 60), foamFadeRate: curFoamFadeRate, cascadeMask: mask, waterDepthMeters: curWaterDepth,
+    });
+    hasInitialLiveFftFrame = true; liveFftDirty = false; liveFftUploadDirty = true; bridgeFrameIdx += 1;
+  }
 
   function applyServerCapabilities(cap) {
     if (!cap || disposed) return false;
@@ -127,8 +146,10 @@ export function createFtWater2DualTrackController({
     return bakedServerAvailable;
   }
 
-  function attachWebGpuDevice(dev) {
-    if (disposed || !isEnabled || !dev || webgpuFft) return Boolean(webgpuFft);
+  function attachWebGpuDevice(dev, opts = {}) {
+    if (disposed || !isEnabled || !dev) return Boolean(webgpuFft);
+    if (typeof opts?.consumeFft === 'boolean') webgpuFftConsumeEnabled = opts.consumeFft;
+    if (webgpuFft) return true;
     webgpuFft = createWebGpuOceanFftCompute(dev, { resolution: fftResolution, windSpeed: curWindSpeed, windDir, choppiness: curChoppiness, foamThreshold: curFoamThreshold, waterDepthMeters: curWaterDepth });
     return true;
   }
@@ -188,10 +209,11 @@ export function createFtWater2DualTrackController({
     if (Number.isFinite(Number(params.foamThreshold))) curFoamThreshold = Number(params.foamThreshold);
     if (Number.isFinite(Number(params.foamFadeRate))) curFoamFadeRate = Math.max(0.05, Number(params.foamFadeRate));
     if (rebuild) {
-      liveSpec = buildJonswapInitialSpectrumCpu({ resolution: bridgeN, windSpeed: curWindSpeed, windDir, waterDepthMeters: curWaterDepth, directionalSpread });
+      syncSpecDirty = true;
       webgpuFft?.rebuildSpectrum({ windSpeed: curWindSpeed, windDir, waterDepthMeters: curWaterDepth });
     }
     webgpuFft?.setParams({ choppiness: curChoppiness, foamThreshold: curFoamThreshold, waterDepthMeters: curWaterDepth });
+    fftWorker?.setParams({ windSpeed: curWindSpeed, waterDepthMeters: curWaterDepth, choppiness: curChoppiness, foamThreshold: curFoamThreshold, foamFadeRate: curFoamFadeRate, rebuildSpectrum: rebuild });
     liveFftDirty = true;
   }
 
@@ -202,17 +224,21 @@ export function createFtWater2DualTrackController({
     clipmap.updateCamera(cameraLocalX, cameraLocalZ);
     oceanSeq.update(dt);
     if (activeTrack === FT_WATER2_TRACKS.FFT_WEBGPU) {
-      const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      if (webgpuFft && webgpuCommandEncoder) webgpuFft.dispatch(webgpuCommandEncoder, elapsedSeconds);
-      if (dt > 0 || liveFftDirty) {
-        // 128² 高分辨率桥接按帧轮转细/中+远级联以保 60FPS 流畅，首帧或标脏全刷 3 级联
-        const mask = liveFftDirty || bridgeN <= 64 ? 7 : ((bridgeFrameIdx & 1) === 0 ? 3 : 5);
-        packLiveStockhamFftToRgba8Into(liveSpec, elapsedSeconds, curChoppiness, curFoamThreshold, liveFftDispRgba, liveFftNormRgba, liveFftMaxRange, {
-          persistentFoamState: persistentFoam, dtSeconds: Math.max(dt, 1 / 60), foamFadeRate: curFoamFadeRate, cascadeMask: mask, waterDepthMeters: curWaterDepth,
-        });
-        bridgeFrameIdx += 1; liveFftDirty = false;
+      const t0 = nowMs();
+      if (webgpuFft && webgpuCommandEncoder) {
+        if (webgpuFftConsumeEnabled) { webgpuFft.dispatch(webgpuCommandEncoder, elapsedSeconds); webgpuFftDispatchedFrames += 1; }
+        else { webgpuFftSkippedIdleDispatches += 1; }
       }
-      lastGpuDispatchMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
+      if (!hasInitialLiveFftFrame) { runSyncLiveFftStep(dt, 7); }
+      else if (dt > 0 || liveFftDirty) {
+        if (fftWorker?.isWorkerActive()) {
+          fftWorker.requestStep(elapsedSeconds, Math.max(dt, 1 / 60), liveFftDispRgba, liveFftNormRgba, liveFftMaxRange);
+          liveFftDirty = false;
+        } else {
+          runSyncLiveFftStep(dt, liveFftDirty || bridgeN <= 64 ? 7 : ((bridgeFrameIdx & 1) === 0 ? 3 : 5));
+        }
+      }
+      lastGpuDispatchMs = nowMs() - t0;
     }
     const packs = oceanSeq.getFtw2Packs(), period = packs.dispPack?.loopPeriodSec || 8.0, layers = packs.dispPack?.layerCount || 64;
     const ipStep = interactionPhysics.step(dt, sampleSurfaceCpu, null, { focusX: cameraLocalX, focusZ: cameraLocalZ });
@@ -232,10 +258,7 @@ export function createFtWater2DualTrackController({
       return { height: (s.height - oy) * curWaveAmp + oy, displacement: { x: s.displacement.x * curWaveAmp, y: s.displacement.y * curWaveAmp, z: s.displacement.z * curWaveAmp }, normal: s.normal, foam: s.foam };
     }
     if (activeTrack === FT_WATER2_TRACKS.FFT_WEBGPU) {
-      if (liveFftDirty) {
-        packLiveStockhamFftToRgba8Into(liveSpec, elapsedSeconds, curChoppiness, curFoamThreshold, liveFftDispRgba, liveFftNormRgba, liveFftMaxRange, { persistentFoamState: persistentFoam, dtSeconds: 1 / 60, foamFadeRate: curFoamFadeRate, waterDepthMeters: curWaterDepth });
-        liveFftDirty = false;
-      }
+      if (!hasInitialLiveFftFrame || (liveFftDirty && !fftWorker?.isWorkerActive())) runSyncLiveFftStep(1 / 60, 7);
       let dx = 0, dy = 0, dz = 0, nx = 0, nz = 0, foam = 0;
       for (let c = 0; c < 3; c += 1) {
         const L = Math.max(1.0, liveSpec.cascadeLengths[c]);
@@ -256,8 +279,11 @@ export function createFtWater2DualTrackController({
   function setEnabled(flag) {
     if (disposed) return false;
     isEnabled = Boolean(flag); oceanSeq.setEnabled(isEnabled);
-    if (!isEnabled) { interactionPhysics.setInteractionEnabled(false); interactionPhysics.setWaterPhysicsEnabled(false); }
-    if (!isEnabled && webgpuFft) { webgpuFft.dispose(); webgpuFft = null; }
+    if (!isEnabled) {
+      interactionPhysics.setInteractionEnabled(false); interactionPhysics.setWaterPhysicsEnabled(false);
+      if (webgpuFft) { webgpuFft.dispose(); webgpuFft = null; }
+      if (fftWorker) { fftWorker.dispose(); fftWorker = null; }
+    } else if (!fftWorker) { fftWorker = makeFftWorker(); }
     return isEnabled;
   }
 
@@ -266,44 +292,38 @@ export function createFtWater2DualTrackController({
     get activeTrack() { return isEnabled ? activeTrack : 'disabled'; },
     get activeBakedTier() { return activeBakedTier; },
     getLiveFftBridgeBuffers: () => ({ resolution: bridgeN, cascadeLengths: liveSpec.cascadeLengths, dispRgba: liveFftDispRgba, normRgba: liveFftNormRgba, maxRange: liveFftMaxRange, persistentFoam: persistentFoam.current }),
+    consumeLiveFftDirtyFlag: () => { const wDirty = Boolean(fftWorker?.consumeDirtyFlag()); const d = liveFftUploadDirty || wDirty; liveFftUploadDirty = false; return d; },
+    setWebGpuFftConsumeEnabled: (flag) => { webgpuFftConsumeEnabled = Boolean(flag); return webgpuFftConsumeEnabled; },
     getWebGpuFft: () => webgpuFft,
+    getFftWorkerClient: () => fftWorker,
     applyServerCapabilities, attachWebGpuDevice, probeCapabilitiesAndLoadBaked, loadBakedBuffersDirect, setTrack,
     setBakedTier: async (tier) => probeCapabilitiesAndLoadBaked(tier),
     setCompressionTier: (tier) => oceanSeq.setCompressionTier(tier),
     setWaveParams, setEnabled, update, sampleSurfaceCpu,
-    sampleSurfaceHeightAndNormal: (x, z) => {
-      const base = sampleSurfaceCpu(x, z);
-      const rip = interactionPhysics.sampleRippleAt(x, z);
-      return { ...base, height: base.height + rip.height * 0.25, rippleHeight: rip.height, rippleFoam: rip.foamMask };
-    },
-    setInteractionEnabled: (flag) => interactionPhysics.setInteractionEnabled(isEnabled && flag),
-    isInteractionEnabled: () => interactionPhysics.isInteractionEnabled(),
-    setWaterPhysicsEnabled: (flag) => interactionPhysics.setWaterPhysicsEnabled(isEnabled && flag),
-    isWaterPhysicsEnabled: () => interactionPhysics.isWaterPhysicsEnabled(),
-    setWaterPhysicsParams: (p) => interactionPhysics.setWaterPhysicsParams(p),
-    setFlowPreset: (preset, opts = {}) => interactionPhysics.setFlowParams({ preset, ...opts }),
-    registerFloatingBody: (spec) => interactionPhysics.registerFloatingBody(spec),
-    unregisterFloatingBody: (id) => interactionPhysics.unregisterFloatingBody(id),
-    listFloatingBodies: () => interactionPhysics.listFloatingBodies(),
-    injectWaterImpulse: (x, z, strength, radius, opts) => interactionPhysics.injectWaterImpulse(x, z, strength, radius, opts),
-    updateWadingActor: (spec, dt) => interactionPhysics.updateWadingActor(spec, dt, sampleSurfaceCpu),
-    stepWaterPhysics: (dt = 1 / 60) => interactionPhysics.step(dt, sampleSurfaceCpu),
-    consumeSplashEvents: () => interactionPhysics.consumeSplashEvents(),
-    getActiveRippleRings: () => interactionPhysics.getActiveRippleRings(),
-    getWaterInteractionAndPhysicsStats: () => interactionPhysics.getStats(),
-    getWaterPhysicsStats: () => interactionPhysics.getStats(),
+    sampleSurfaceHeightAndNormal: (x, z) => { const base = sampleSurfaceCpu(x, z), rip = interactionPhysics.sampleRippleAt(x, z); return { ...base, height: base.height + rip.height * 0.25, rippleHeight: rip.height, rippleFoam: rip.foamMask }; },
+    setInteractionEnabled: (flag) => interactionPhysics.setInteractionEnabled(isEnabled && flag), isInteractionEnabled: () => interactionPhysics.isInteractionEnabled(),
+    setWaterPhysicsEnabled: (flag) => interactionPhysics.setWaterPhysicsEnabled(isEnabled && flag), isWaterPhysicsEnabled: () => interactionPhysics.isWaterPhysicsEnabled(),
+    setWaterPhysicsParams: (p) => interactionPhysics.setWaterPhysicsParams(p), setFlowPreset: (preset, opts = {}) => interactionPhysics.setFlowParams({ preset, ...opts }),
+    registerFloatingBody: (spec) => interactionPhysics.registerFloatingBody(spec), unregisterFloatingBody: (id) => interactionPhysics.unregisterFloatingBody(id),
+    listFloatingBodies: () => interactionPhysics.listFloatingBodies(), injectWaterImpulse: (x, z, strength, radius, opts) => interactionPhysics.injectWaterImpulse(x, z, strength, radius, opts),
+    updateWadingActor: (spec, dt) => interactionPhysics.updateWadingActor(spec, dt, sampleSurfaceCpu), stepWaterPhysics: (dt = 1 / 60) => interactionPhysics.step(dt, sampleSurfaceCpu),
+    consumeSplashEvents: () => interactionPhysics.consumeSplashEvents(), getActiveRippleRings: () => interactionPhysics.getActiveRippleRings(),
+    getWaterInteractionAndPhysicsStats: () => interactionPhysics.getStats(), getWaterPhysicsStats: () => interactionPhysics.getStats(),
     applyOriginShift(dx = 0, dy = 0, dz = 0) { clipmap.applyOriginShift(dx, dy, dz); oceanSeq.applyOriginShift(dx, dy, dz); interactionPhysics.applyOriginShift(dx, dy, dz); },
     getMemoryBytes: () => (!isEnabled ? 0 : oceanSeq.getMemoryBytes() + (webgpuFft ? webgpuFft.getDiagnostics().vramBytes : 0)),
     getDiagnostics: () => ({
       enabled: isEnabled, activeTrack: isEnabled ? activeTrack : 'disabled', activeBakedTier, noCommercial: commercialDisabled,
       bakedServerAvailable, trackSwitchCount, windSpeed: curWindSpeed, waveAmplitude: curWaveAmp, choppiness: curChoppiness,
       waterDepthMeters: curWaterDepth, liveFftBridgeResolution: bridgeN, persistentFoamEnabled: true,
+      workerFftActive: Boolean(fftWorker?.isWorkerActive()), mainThreadFftMs: Number(lastGpuDispatchMs.toFixed(3)),
+      workerFftStats: fftWorker ? fftWorker.getStats() : null,
+      webgpuFftConsumeEnabled, webgpuFftDispatchedFrames, webgpuFftSkippedIdleDispatches,
       interactionEnabled: interactionPhysics.isInteractionEnabled(), waterPhysicsEnabled: interactionPhysics.isWaterPhysicsEnabled(),
       interactionAndPhysics: interactionPhysics.getStats(),
       lastComputeMs: Number(lastGpuDispatchMs.toFixed(3)), clipmap: clipmap.getDiagnostics(), oceanSeq: oceanSeq.getDiagnostics(),
       webgpuFft: webgpuFft ? webgpuFft.getDiagnostics() : null,
       memoryBytes: !isEnabled ? 0 : oceanSeq.getMemoryBytes() + (webgpuFft ? webgpuFft.getDiagnostics().vramBytes : 0), disposed,
     }),
-    dispose() { if (!disposed) { disposed = true; setEnabled(false); interactionPhysics.dispose(); clipmap.dispose(); oceanSeq.dispose(); webgpuFft?.dispose(); webgpuFft = null; } },
+    dispose() { if (!disposed) { disposed = true; setEnabled(false); interactionPhysics.dispose(); clipmap.dispose(); oceanSeq.dispose(); fftWorker?.dispose(); fftWorker = null; webgpuFft?.dispose(); webgpuFft = null; } },
   };
 }

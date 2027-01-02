@@ -91,12 +91,14 @@ function buildParitySceneVisuals(lib, scene, parityDesc) {
     { type: 'point', position: [9.5, 5.2, 6.0], color: [0.38, 0.72, 1], intensity: 13.5, radius: 24 },
     { type: 'spot', position: [0, 12, 13.5], color: [1, 0.92, 0.74], intensity: 20, radius: 34 },
   ];
+  let sunLight = null;
   for (const l of lights) {
     const col = rgbArrayToHex(l.color, 0xffe6bd);
     if (l.type === 'directional') {
       const d = new lib.DirectionalLight(col, l.intensity || 2.3);
       const dir = l.direction || [0.46, 0.78, 0.42];
       d.position.set(dir[0] * 32, dir[1] * 32, dir[2] * 32); d.castShadow = true; d.shadow.mapSize.set(1024, 1024); scene.add(d);
+      if (!sunLight) sunLight = d;
     } else if (l.type === 'point') {
       const p = new lib.PointLight(col, Math.min(8, (l.intensity || 12) * 0.4), l.radius || 24);
       const pos = l.position || [0, 5, 0]; p.position.set(pos[0], pos[1], pos[2]); scene.add(p);
@@ -153,7 +155,7 @@ function buildParitySceneVisuals(lib, scene, parityDesc) {
   const bossMat = new lib.MeshStandardMaterial({ color: 0xc49b5c, metalness: 0.55, roughness: 0.32 });
   const guardMeshes = [0, 1, 2, 3].map((i) => { const m = new lib.Mesh(guardGeo, i === 2 ? bossMat : guardMat); m.castShadow = true; scene.add(m); return m; });
   disposables.push(guardGeo, guardMat, bossMat);
-  return { heroMesh, guardMeshes, instanceCount: colCount, dispose() { for (const d of disposables) d?.dispose?.(); } };
+  return { heroMesh, guardMeshes, sunLight, instanceCount: colCount, dispose() { for (const d of disposables) d?.dispose?.(); } };
 }
 
 /** 挂载 v1170 全栈示范台完整真机舞台（同场景 WebGPU/WebGL2 切换 + 14 域玩法内核 + 宋韵外壳）。 */
@@ -201,11 +203,28 @@ export async function mountV1170ShowcaseStage({
   }
   applyCameraPreset(activePresetId);
 
+  const initSeqSnap = kernel.getSnapshot?.()?.sequencer || {};
+  let seqOwned = false, seqPlaying = false, seqScrubDirty = false, seqDuration = Math.max(0.5, Number(initSeqSnap.durationSec) || 3.0);
+  let seqTimeSec = Math.max(0, Math.min(seqDuration, Number(initSeqSnap.currentTimeSec) || 0)), seqRate = Math.max(0.25, Math.min(4, Number(initSeqSnap.playbackRate) || 1));
+  const sequencerAdapter = {
+    play() { seqOwned = true; if (seqTimeSec >= seqDuration - 0.01) seqTimeSec = 0; seqPlaying = true; kernel.seekSequencer?.(seqTimeSec); },
+    pause() { seqOwned = true; seqPlaying = false; },
+    stop() { seqOwned = true; seqPlaying = false; seqTimeSec = 0; seqScrubDirty = true; kernel.seekSequencer?.(0); },
+    seek(t) { seqOwned = true; seqTimeSec = Math.max(0, Math.min(seqDuration, Number(t) || 0)); seqScrubDirty = true; kernel.seekSequencer?.(seqTimeSec); },
+    setPlaybackRate(r) { seqRate = Math.max(0.25, Math.min(4, Number(r) || 1)); },
+    isPlaying: () => seqPlaying,
+    step(dt) { if (!seqPlaying) return; seqTimeSec += Math.max(0, Number(dt) || 0) * seqRate; if (seqTimeSec >= seqDuration) { seqTimeSec = seqDuration; seqPlaying = false; } kernel.seekSequencer?.(seqTimeSec); },
+    getSequencerDebugSnapshot() {
+      const base = kernel.getSnapshot?.()?.sequencer || initSeqSnap;
+      return seqOwned ? { ...base, durationSec: seqDuration, currentTimeSec: seqTimeSec, playState: seqPlaying ? 'playing' : 'paused', playing: seqPlaying, playbackRate: seqRate } : base;
+    },
+  };
+
   const shell = createV1170ShowcaseUiShell({
-    container, doc, windowObject: win, initialBackend: activeBackend, gameplayKernel: kernel,
+    container, doc, windowObject: win, initialBackend: activeBackend, gameplayKernel: kernel, sequencerPlayer: sequencerAdapter,
     onBackendChange: (next) => { activeBackend = next; },
     onCameraPresetChange: (preset) => applyCameraPreset(preset.id),
-    onSequencerSeek: (sec) => { kernel.seekSequencer?.(sec); },
+    onSequencerSeek: (sec) => { sequencerAdapter.seek(sec); },
   });
 
   function resize(width, height, dpr = Math.min(2, win.devicePixelRatio || 1)) {
@@ -224,9 +243,20 @@ export async function mountV1170ShowcaseStage({
     const snap = shell.pieSandbox.getMode() === 'paused'
       ? kernel.getSnapshot()
       : kernel.step(dt, { moveX: Math.cos(angle), moveZ: Math.sin(angle), sprint: (frameCounter % 120) < 40, attack: frameCounter % 60 === 10 });
-    const hPos = snap?.hero?.position || [0, 0, 4];
-    const guards = snap?.ai?.guards || [];
+    if (seqOwned) sequencerAdapter.step(dt);
+    else if (snap?.sequencer) {
+      if (Number.isFinite(Number(snap.sequencer.durationSec)) && snap.sequencer.durationSec > 0) seqDuration = Number(snap.sequencer.durationSec);
+      if (Number.isFinite(Number(snap.sequencer.currentTimeSec))) seqTimeSec = Number(snap.sequencer.currentTimeSec);
+    }
+    const hPos = snap?.hero?.position || [0, 0, 4], guards = snap?.ai?.guards || [];
     visualWorld.heroMesh.position.set(hPos[0] || 0, (hPos[1] || 0) + 1.05, hPos[2] || 0);
+    if (seqPlaying || seqScrubDirty) {
+      seqScrubDirty = false;
+      const u = seqTimeSec / Math.max(0.1, seqDuration), az = -0.46 + u * 1.12, rad = 39.0 - Math.sin(u * Math.PI) * 14.5, cy = 14.5 - Math.sin(u * Math.PI) * 4.8;
+      camera.position.set(Math.sin(az) * rad, cy, Math.cos(az) * rad); camera.lookAt(0, 3.2, 0);
+      if (visualWorld.sunLight) { visualWorld.sunLight.intensity = 1.65 + 1.25 * Math.sin(u * Math.PI); visualWorld.sunLight.position.set(Math.cos(az) * 32, 22 + 8 * Math.sin(u * Math.PI), Math.sin(az) * 32); }
+      visualWorld.heroMesh.rotation.y = u * Math.PI * 2;
+    }
     for (let i = 0; i < visualWorld.guardMeshes.length; i += 1) {
       const g = guards[i];
       if (g?.position) { visualWorld.guardMeshes[i].visible = true; visualWorld.guardMeshes[i].position.set(g.position[0], (g.position[1] || 0) + 1.0, g.position[2]); }
@@ -245,7 +275,7 @@ export async function mountV1170ShowcaseStage({
       metrics: { fps: Math.min(144, Math.max(30, 1 / dt)), drawCalls, gpuMs: isGpu ? 1.42 : 2.46, parityEquivalent: Boolean(parityCheck.equivalent) },
       frameBreakdown: { frameIndex: frameCounter, cpuPhases: [{ name: 'KCC + BlendTree + AI', durationMs: 0.44 }, { name: 'WorldPartition + Pool', durationMs: 0.22 }], gpuPasses: [{ name: isGpu ? 'FT-VM + SRPBatcher' : 'FT-Instance + SRP', durationMs: isGpu ? 0.86 : 1.56 }, { name: isGpu ? 'Shadow Atlas 4K' : 'WebGL2 CSM 1-Casc', durationMs: isGpu ? 0.56 : 0.90 }] },
       minimap: { playerX: hPos[0] || 0, playerZ: hPos[2] || 0, playerYawRad: snap?.hero?.yawRad || 0, markers: [...guards.map((g) => ({ x: g.position[0], z: g.position[2], kind: 'enemy' })), { x: 0, z: -8, kind: 'quest' }] },
-      sequencer: snap?.sequencer || null,
+      sequencer: sequencerAdapter.getSequencerDebugSnapshot(),
       hudBars: (snap?.hud3d?.healthBars || []).map((b, idx) => ({ x: b.worldPos[0], y: b.worldPos[1] - 1.2, z: b.worldPos[2], headHeight: 2.25, hpRatio: b.ratio ?? 0.8, shieldRatio: 0.25, isEnemy: true, isBoss: idx === 2, badgeCode: b.alertLevel === 'Alerted' ? 5 : 0 })),
       hudRender: { viewProjMatrix: viewProjMatrix.elements, cameraPos: camera.position, viewportWidth: win.innerWidth, viewportHeight: win.innerHeight, dpr: Math.min(2, win.devicePixelRatio || 1), dt },
     });

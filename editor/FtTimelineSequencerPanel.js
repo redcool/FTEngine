@@ -48,7 +48,7 @@ function injectTimelineStyles(doc) {
   if (doc.getElementById?.(STYLE_ID)) return;
   const st = doc.createElement('style');
   st.id = STYLE_ID;
-  st.textContent = `.ft-pframe.ft-tl-win{left:12px;right:12px;bottom:12px;top:auto;height:266px;z-index:var(--z-dock-panel,400);display:none;user-select:none;}.ft-pframe.ft-tl-win.open{display:flex;}
+  st.textContent = `.ft-pframe.ft-tl-win{left:12px;right:12px;bottom:12px;top:auto;height:266px;z-index:1060;display:none;user-select:none;pointer-events:auto;}.ft-pframe.ft-tl-win.open{display:flex;}
 .ft-tl-wrap{display:flex;flex-direction:column;flex:1;min-height:0;background:var(--ft-bg-0,#111214);}.ft-tl-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 9px;background:var(--ft-bg-1,#17191C);border-bottom:1px solid var(--ft-border-subtle,rgba(222,217,206,.1));flex-shrink:0;}
 .ft-tl-grp,.ft-tl-ha{display:inline-flex;align-items:center;gap:4px;}.ft-tl-btn{height:24px;padding:0 8px;border-radius:4px;border:1px solid var(--ft-border,rgba(222,217,206,.16));background:var(--ft-bg-2,#1D2024);color:var(--ft-text-1,#DED9CE);font-size:11px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;}
 .ft-tl-btn:hover{background:var(--ft-bg-3,#24282D);border-color:var(--ft-accent-hi,#72A6B9);}.ft-tl-btn.playing{background:var(--ft-play-bg,rgba(90,148,120,.24));border-color:var(--ft-play,#5A9478);}
@@ -83,7 +83,7 @@ export function createFtTimelineSequencerPanel({
   onStepFrame = null, onTrackToggle = null, onSelectClip = null, onTrimClip = null,
 } = {}) {
   const initSnap = sequencerPlayer?.getSequencerDebugSnapshot?.() || null;
-  let openState = Boolean(initiallyOpen), playing = initSnap?.playState === 'playing', disposed = false, draggingPlayhead = false, activeTrim = null;
+  let openState = Boolean(initiallyOpen), playing = initSnap?.playState === 'playing', disposed = false, draggingPlayhead = false, activeTrim = null, lastRenderSig = '';
   let duration = Math.max(0.5, Number(initSnap?.durationSec ?? durationSec) || 12);
   let currentTime = Math.max(0, Math.min(duration, Number(initSnap?.currentTimeSec ?? initialTimeSec) || 0));
   let playbackRate = FT_TIMELINE_PLAYBACK_RATES.includes(Number(initSnap?.playbackRate ?? initialRate)) ? Number(initSnap?.playbackRate ?? initialRate) : 1;
@@ -139,7 +139,14 @@ export function createFtTimelineSequencerPanel({
 
   function setPlaying(nextFlag, reason = 'toggle') {
     playing = Boolean(nextFlag);
-    if (playing) sequencerPlayer?.play?.(); else sequencerPlayer?.pause?.();
+    if (playing) {
+      if (currentTime >= duration - 0.01) {
+        currentTime = 0; syncPlayheadVisual();
+        sequencerPlayer?.seek?.(0);
+        onSeek?.(0, { scrubbing: false, normalized: 0, duration, autoRewind: true });
+      }
+      sequencerPlayer?.play?.();
+    } else sequencerPlayer?.pause?.();
     renderAll(); onPlayStateChange?.({ playing, reason, currentTime, playbackRate }); return playing;
   }
   function stopPlayback() {
@@ -164,8 +171,13 @@ export function createFtTimelineSequencerPanel({
     renderAll(); onTrackToggle?.({ trackId, sourceTrackId: target.sourceTrackId, prop, value: target[prop] }); return target[prop];
   }
 
+  function computeRenderSig() {
+    return `${playing ? 1 : 0}|${playbackRate}|${duration.toFixed(3)}|${trackList.map((t) => `${t.id}:${t.muted ? 1 : 0}:${t.locked ? 1 : 0}:${t.clips.map((c) => `${c.id}@${c.startTime}-${c.endTime}`).join(',')}:${t.keyframes.length}`).join(';')}`;
+  }
+
   function renderAll() {
     if (disposed || !doc || !barHost) return;
+    lastRenderSig = computeRenderSig();
     frame?.setBadge?.(`${playbackRate}× · ${playing ? 'PLAY' : 'PAUSE'}`);
     clearDomChildren(barHost);
     timecodeEl = el('span', { className: 'ft-tl-tc', dataset: { ftTlTimecode: '1' } }, `${formatTimelineTimecode(currentTime)} / ${formatTimelineTimecode(duration)}`);
@@ -223,7 +235,7 @@ export function createFtTimelineSequencerPanel({
   if (doc && container) {
     injectTimelineStyles(doc);
     frame = createFtPanelFrame({ container, doc, windowObj: windowObject, windowManager, panelId, title, icon: 'sliders', badge: '1× · PAUSE', className: 'ft-tl-win', minWidth: 520, minHeight: 220, onReset: () => { stopPlayback(); setPlaybackRate(1); }, onClose: () => { openState = false; syncOpenClass(); onOpenChange?.(false); } });
-    if (frame.root?.dataset) frame.root.dataset.ftTimelineSequencerPanel = '1';
+    if (frame.root?.dataset) { frame.root.dataset.ftTimelineSequencerPanel = '1'; frame.root.dataset.ftTimelinePanel = '1'; frame.root.dataset.ftUiBlock = '1'; }
     const wrap = el('div', { className: 'ft-tl-wrap' });
     barHost = el('div', { className: 'ft-tl-bar', dataset: { ftTimelineTransport: '1' } });
     leftHost = el('div', { className: 'ft-tl-left' }); rulerHost = el('div', { className: 'ft-tl-ruler', dataset: { ftTlRuler: '1' } }); lanesHost = el('div', { className: 'ft-tl-lanes' });
@@ -259,7 +271,7 @@ export function createFtTimelineSequencerPanel({
       if (typeof snap.playing === 'boolean') playing = snap.playing; else if (typeof snap.playState === 'string') playing = snap.playState === 'playing';
       if (Number.isFinite(Number(snap.playbackRate))) playbackRate = Number(snap.playbackRate);
       const nextT = Number(snap.currentTimeSec ?? snap.currentTime ?? snap.timeSec); if (Number.isFinite(nextT)) currentTime = Math.max(0, Math.min(duration, nextT));
-      renderAll();
+      if (computeRenderSig() !== lastRenderSig) renderAll(); else syncPlayheadVisual();
     },
     getState: () => ({ open: openState, playing, currentTime, duration, playbackRate, tracks: trackList.map((t) => ({ id: t.id, sourceTrackId: t.sourceTrackId, muted: t.muted, locked: t.locked, clipCount: t.clips.length, keyframeCount: t.keyframes.length, clips: t.clips.map((c) => ({ id: c.id, startSec: c.startTime, endSec: c.endTime, durationSec: Number((c.endTime - c.startTime).toFixed(4)) })) })) }),
     dispose() {

@@ -1,6 +1,6 @@
 {
   "name": "ft-engine",
-  "version": "0.41.0.0",
+  "version": "0.42.0.0",
   "description": "宽基组件化 Three.js 轻 3A 引擎构件库（纯净 13+1 Domain 架构，WebGL2 保底 + WebGPU 增强双轨，运行期与开发期严格物理隔离）",
   "type": "module",
   "main": "./index.js",
@@ -38,6 +38,7 @@
     "./foundation/render-pipeline/physical-lens-camera": "./foundation/render-pipeline/FtPhysicalLensCamera.js",
     "./foundation/render-pipeline/high-fps-presets": "./foundation/render-pipeline/FtHighFpsQualityPresets.js",
     "./foundation/atmosphere/cloud-shadow-projection": "./foundation/atmosphere/FtCloudShadowProjection.js",
+    "./foundation/atmosphere/sky1-dual-cloud-helper": "./foundation/atmosphere/FtSky1DualCloudHelper.js",
     "./foundation/scene-graph": "./foundation/scene-graph/index.js",
     "./foundation/scene-graph/hierarchy": "./foundation/scene-graph/FtHierarchyNodeSnapshot.js",
     "./foundation/scene-graph/gizmo-settings": "./foundation/scene-graph/FtGizmoSettingsSpec.js",
@@ -99,6 +100,7 @@
     "./rendering/interactive-field/shaders-contracts": "./rendering/interactive-field/InteractiveFieldShadersAndContracts.js",
     "./rendering/interactive-field/cpu-kernels": "./rendering/interactive-field/InteractiveFieldCpuKernels.js",
     "./rendering/water": "./rendering/water/index.js",
+    "./rendering/water/fft-worker-client": "./rendering/water/FtWaterFftWorkerClient.js",
     "./rendering/water/interaction-physics": "./rendering/water/FtWaterInteractionAndPhysics.js",
     "./rendering/parity": "./rendering/parity/index.js",
     "./rendering/parity/env-fx-bridge": "./rendering/parity/FtEnvironmentAndFxRenderBridge.js",

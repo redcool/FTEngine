@@ -70,7 +70,7 @@ export function createFtShowcaseObjectPicker({
   if (mountOverlay && doc && typeof doc.createElementNS === 'function' && hostEl) {
     svgRoot = doc.createElementNS(SVG_NS, 'svg');
     svgRoot.dataset.ftShowcasePickOverlay = '1'; svgRoot.setAttribute('aria-hidden', 'true');
-    svgRoot.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:1180;display:none;overflow:hidden;';
+    svgRoot.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:20;display:none;overflow:hidden;';
     for (let i = 0; i < 12; i += 1) {
       const ln = doc.createElementNS(SVG_NS, 'line');
       ln.setAttribute('stroke', i < 4 ? '#fbbf24' : '#38bdf8'); ln.setAttribute('stroke-width', '1.6'); ln.setAttribute('stroke-opacity', '0.88');
