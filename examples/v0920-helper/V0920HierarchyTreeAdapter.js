@@ -80,11 +80,15 @@ export function createV0920HierarchyTreeAdapter({ sceneName = 'Canyon_Valley_Mai
     let terrainNamed = false;
     for (const m of meshes) {
       if (!m) continue;
-      const isEnv = !m.isDynamic && !String(m.assetId || '').startsWith('primitive_') && (ENV_ASSET_RE.test(m.assetId || '') || ENV_ASSET_RE.test(m.label || ''));
+      const isSpawnedPrimitive = Boolean(m.isDynamic || String(m.assetId || '').startsWith('primitive_'));
+      const isEnv = !isSpawnedPrimitive && (ENV_ASSET_RE.test(m.assetId || '') || ENV_ASSET_RE.test(m.label || ''));
       const defLabel = (isEnv && !terrainNamed && /terrain/i.test(m.label || m.assetId || '')) ? ((terrainNamed = true), 'Canyon_Terrain_VM') : (m.label || `Mesh_${m.id}`);
-      allNodes.push(makeNode(m.nodeId || `mesh_${m.id}`, defLabel, isEnv ? fEnv.id : gStatues.id, 'mesh', { tag: isEnv ? 'Environment' : 'HeroAsset', layer: isEnv ? 0 : 2, isStatic: isEnv, activeSelf: m.activeSelf !== false, refId: m.id, refKind: 'mesh', ref: m }));
+      const defaultParentId = (isEnv || isSpawnedPrimitive) ? fEnv.id : gStatues.id;
+      const defaultTag = isEnv ? 'Environment' : (isSpawnedPrimitive ? 'Untagged' : 'HeroAsset');
+      const defaultLayer = (isEnv || isSpawnedPrimitive) ? 0 : 2;
+      allNodes.push(makeNode(m.nodeId || `mesh_${m.id}`, defLabel, defaultParentId, 'mesh', { tag: defaultTag, layer: defaultLayer, isStatic: isEnv, activeSelf: m.activeSelf !== false, refId: m.id, refKind: 'mesh', ref: m }));
     }
-    for (const e of emptyNodes) if (e) allNodes.push(makeNode(e.id, e.label || e.id, gStatues.id, 'empty', { tag: 'Untagged', layer: 2, activeSelf: e.visible !== false, refId: e.id, refKind: 'empty', ref: e }));
+    for (const e of emptyNodes) if (e) allNodes.push(makeNode(e.id, e.label || e.id, fEnv.id, 'empty', { tag: 'Untagged', layer: 0, activeSelf: e.visible !== false, refId: e.id, refKind: 'empty', ref: e }));
     for (const c of cameras) if (c) allNodes.push(makeNode(c.id, c.label || c.name || c.id, fCamAud.id, 'camera', { tag: 'MainCamera', layer: 0, activeSelf: true, refId: c.id, refKind: 'camera', ref: c }));
     for (const a of audioSources) if (a) allNodes.push(makeNode(a.id, a.label || a.clipName || a.id, fCamAud.id, 'audio', { tag: 'AudioZone', layer: 0, activeSelf: !a.muted, refId: a.id, refKind: 'audio', ref: a }));
     for (const g of giVolumes) if (g) allNodes.push(makeNode(g.id, g.label || g.id, fVols.id, 'gi_volume', { tag: 'Volume', layer: 3, activeSelf: g.enabled !== false, refId: g.id, refKind: 'gi_volume', ref: g }));

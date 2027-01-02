@@ -1,5 +1,5 @@
-// FtHierarchyTreeView.js — Unity/UE 风格多级父子层次树构建与渲染器（纯灰度禁用连带 · 0 行尾状态文字胶囊 · 14px SVG · <=270L）。
-// 同时原生解析嵌套 children[] / parentId / hierarchy.roots 真树，并无缝兼容旧平铺 SceneSnapshot。
+// FtHierarchyTreeView.js — Unity/UE 风格多级父子层次树构建与渲染器（纯灰度禁用连带 · 0 重复节点 · 搜索态自由折叠 · 0 行尾状态文字胶囊 · 14px SVG · <=280L）。
+// 优先直读 hierarchyTree / rootNode 真树绝不二次建树；平铺数组强制清空旧 children 并按 id 去重；搜索态使用独立 searchCollapsedKeys。
 
 import { createFtIcon, resolveEntityIconName } from './ui-core/FtIconRegistry.js';
 import { POST_PROCESS_EFFECT_SPECS, ORDERED_POST_EFFECT_IDS } from './FtPostProcessInspectorView.js';
@@ -53,18 +53,24 @@ function resolveNodeIcon(kind, raw = null) {
   return resolveEntityIconName(kind, { isPrefab: Boolean(raw?.isPrefab || raw?.prefabLink?.prefabId) });
 }
 
-function normalizeExplicitNode(raw, parentActive) {
+function normalizeExplicitNode(raw, parentActive, seenKeys = new Set()) {
+  if (!raw || typeof raw !== 'object') return null;
   const kind = String(raw.kind || raw.nodeKind || (raw.isFolder ? 'folder' : 'mesh'));
   const id = raw.refId !== undefined ? raw.refId : (raw.id ?? raw.name ?? raw.label ?? 'node');
   const nodeId = String(raw.id ?? id);
+  const outlinerKey = raw.outlinerKey || `${kind}:${id}`;
+  if (seenKeys.has(outlinerKey)) return null;
+  seenKeys.add(outlinerKey);
   const activeSelf = raw.activeSelf !== undefined ? Boolean(raw.activeSelf)
     : (raw.enabled !== undefined ? Boolean(raw.enabled)
       : (raw.visible !== undefined ? Boolean(raw.visible) : !raw.muted));
   const activeInHierarchy = Boolean(parentActive && activeSelf);
-  const children = Array.isArray(raw.children) ? raw.children.map((ch) => normalizeExplicitNode(ch, activeInHierarchy)) : [];
+  const children = Array.isArray(raw.children)
+    ? raw.children.map((ch) => normalizeExplicitNode(ch, activeInHierarchy, seenKeys)).filter(Boolean)
+    : [];
   const isFolder = kind === 'folder' || kind === 'scene' || Boolean(raw.isFolder);
   return {
-    id, nodeId, kind, outlinerKey: raw.outlinerKey || `${kind}:${id}`,
+    id, nodeId, kind, outlinerKey,
     label: String(raw.label ?? raw.name ?? id), iconName: resolveNodeIcon(kind, raw),
     activeSelf, activeInHierarchy, locked: Boolean(raw.locked || raw.editorLocked), isFolder,
     tags: Array.isArray(raw.tags) ? raw.tags : (raw.tag ? [raw.tag] : []),
@@ -75,14 +81,26 @@ function normalizeExplicitNode(raw, parentActive) {
 
 function buildForestFromFlatNodes(list) {
   const byId = new Map();
-  const cloned = list.map((n, idx) => ({ ...n, id: n.id ?? `node_${idx}`, children: Array.isArray(n.children) ? [...n.children] : [] }));
-  for (const n of cloned) byId.set(String(n.id), n);
+  const deduped = [];
+  for (let idx = 0; idx < list.length; idx += 1) {
+    const n = list[idx];
+    if (!n || typeof n !== 'object') continue;
+    const sid = String(n.id ?? `node_${idx}`);
+    if (byId.has(sid)) continue;
+    // 强制清空旧 children，彻底杜绝平铺快照携旧 children 被二次 .push 导致指数级重复
+    const clone = { ...n, id: n.id ?? sid, children: [] };
+    byId.set(sid, clone);
+    deduped.push(clone);
+  }
   const roots = [];
-  for (const n of cloned) {
-    if (n.parentId != null && byId.has(String(n.parentId)) && String(n.parentId) !== String(n.id)) byId.get(String(n.parentId)).children.push(n);
+  for (const n of deduped) {
+    const sid = String(n.id);
+    const pid = n.parentId != null ? String(n.parentId) : null;
+    if (pid !== null && pid !== sid && byId.has(pid)) byId.get(pid).children.push(n);
     else roots.push(n);
   }
-  return roots.map((r) => normalizeExplicitNode(r, true));
+  const seenKeys = new Set();
+  return roots.map((r) => normalizeExplicitNode(r, true, seenKeys)).filter(Boolean);
 }
 
 const mkFolder = (id, key, label, children) => ({
@@ -91,16 +109,25 @@ const mkFolder = (id, key, label, children) => ({
   raw: { kind: 'folder', id, nodeId: id, label }, children,
 });
 
-/** 将新式多级树快照或旧平铺 SceneSnapshot 统一规整为多级父子 Hierarchy 森林（带 activeInHierarchy 连带计算）。 */
+/** 将新式多级树快照或旧平铺 SceneSnapshot 统一规整为多级父子 Hierarchy 森林（带去重与 activeInHierarchy 连带计算）。 */
 export function buildHierarchyForest(snap = {}) {
   if (!snap || typeof snap !== 'object') return [];
-  const explicit = Array.isArray(snap.hierarchy) ? snap.hierarchy
-    : (Array.isArray(snap.hierarchy?.roots) ? snap.hierarchy.roots
-      : (snap.hierarchy?.root ? [snap.hierarchy.root] : (Array.isArray(snap.nodes) ? snap.nodes : null)));
+  // 1) 优先直读显式真树字段（hierarchyTree / rootNode / hierarchy.roots / hierarchy.root），严禁落入平铺二次建树
+  const directTree = (Array.isArray(snap.hierarchyTree) && snap.hierarchyTree.length > 0) ? snap.hierarchyTree
+    : (snap.rootNode && typeof snap.rootNode === 'object' ? [snap.rootNode]
+      : ((Array.isArray(snap.hierarchy?.roots) && snap.hierarchy.roots.length > 0) ? snap.hierarchy.roots
+        : (snap.hierarchy?.root && typeof snap.hierarchy.root === 'object' ? [snap.hierarchy.root] : null)));
+  if (directTree) {
+    const seenKeys = new Set();
+    return directTree.map((n) => normalizeExplicitNode(n, true, seenKeys)).filter(Boolean);
+  }
+
+  // 2) 兼容显式数组（snap.hierarchy / snap.nodes）：含 parentId 走去重重建，否则直接递归归一化
+  const explicit = Array.isArray(snap.hierarchy) ? snap.hierarchy : (Array.isArray(snap.nodes) ? snap.nodes : null);
   if (explicit && explicit.length > 0) {
-    return explicit.some((n) => n && n.parentId != null)
-      ? buildForestFromFlatNodes(explicit)
-      : explicit.map((n) => normalizeExplicitNode(n, true));
+    if (explicit.some((n) => n && n.parentId != null)) return buildForestFromFlatNodes(explicit);
+    const seenKeys = new Set();
+    return explicit.map((n) => normalizeExplicitNode(n, true, seenKeys)).filter(Boolean);
   }
 
   const roots = [];
@@ -115,16 +142,16 @@ export function buildHierarchyForest(snap = {}) {
   for (const l of (snap.lights || [])) {
     lightKids.push(normalizeExplicitNode({ ...l, kind: 'light', id: l.id, label: l.label || `Light_${l.id}`, activeSelf: l.enabled !== false && lightsGlobalOn }, true));
   }
-  if (lightKids.length > 0) roots.push(mkFolder('folder_lighting', 'folder:lighting', 'Environment_Lighting', lightKids));
+  if (lightKids.length > 0) roots.push(mkFolder('folder_lighting', 'folder:lighting', 'Environment_Lighting', lightKids.filter(Boolean)));
 
   const audios = snap.audioSources || [];
   if (audios.length > 0) {
-    roots.push(mkFolder('folder_audio', 'folder:audio', 'Audio', audios.map((a) => normalizeExplicitNode({ ...a, kind: 'audio', id: a.id, label: a.label || a.clipName || String(a.id), activeSelf: !a.muted }, true))));
+    roots.push(mkFolder('folder_audio', 'folder:audio', 'Audio', audios.map((a) => normalizeExplicitNode({ ...a, kind: 'audio', id: a.id, label: a.label || a.clipName || String(a.id), activeSelf: !a.muted }, true)).filter(Boolean)));
   }
 
   const giVols = snap.giVolumes || [], hasPost = snap.postEffects && typeof snap.postEffects === 'object';
   if (giVols.length > 0 || hasPost) {
-    const volKids = giVols.map((g) => normalizeExplicitNode({ ...g, kind: 'gi_volume', id: g.id, label: g.label || String(g.id), activeSelf: g.enabled !== false }, true));
+    const volKids = giVols.map((g) => normalizeExplicitNode({ ...g, kind: 'gi_volume', id: g.id, label: g.label || String(g.id), activeSelf: g.enabled !== false }, true)).filter(Boolean);
     if (hasPost) {
       const ppSpec = POST_PROCESS_EFFECT_SPECS.postprocess_volume;
       const ppChildren = ORDERED_POST_EFFECT_IDS.map((id) => {
@@ -142,20 +169,20 @@ export function buildHierarchyForest(snap = {}) {
 
   const cams = snap.cameras || [];
   if (cams.length > 0) {
-    roots.push(mkFolder('folder_cameras', 'folder:cameras', 'Cameras', cams.map((c) => normalizeExplicitNode({ ...c, kind: 'camera', id: c.id, label: c.label || c.name || String(c.id), activeSelf: c.enabled !== false }, true))));
+    roots.push(mkFolder('folder_cameras', 'folder:cameras', 'Cameras', cams.map((c) => normalizeExplicitNode({ ...c, kind: 'camera', id: c.id, label: c.label || c.name || String(c.id), activeSelf: c.enabled !== false }, true)).filter(Boolean)));
   }
 
   const objs = snap.objects || [];
   if (objs.length > 0) {
     const objKids = objs.some((o) => o && o.parentId != null)
       ? buildForestFromFlatNodes(objs.map((o) => ({ ...o, kind: o.kind || 'mesh' })))
-      : objs.map((o) => normalizeExplicitNode({ ...o, kind: o.kind || 'mesh', id: o.id, label: o.label || o.name || String(o.id), activeSelf: o.activeSelf !== undefined ? o.activeSelf : (o.visible !== false && o.enabled !== false) }, true));
+      : objs.map((o) => normalizeExplicitNode({ ...o, kind: o.kind || 'mesh', id: o.id, label: o.label || o.name || String(o.id), activeSelf: o.activeSelf !== undefined ? o.activeSelf : (o.visible !== false && o.enabled !== false) }, true)).filter(Boolean);
     roots.push(mkFolder('folder_objects', 'folder:objects', 'Scene_Objects', objKids));
   }
   return roots;
 }
 
-/** 递归搜索过滤森林，命中子节点时自动保留并展开完整祖先路径。 */
+/** 递归搜索过滤森林，命中子节点时保留完整祖先路径（默认展开但允许用户经 searchCollapsedKeys 自由折叠）。 */
 export function filterHierarchyForest(roots, keyword = '') {
   const q = String(keyword || '').trim().toLowerCase();
   if (!q) return roots;
@@ -165,21 +192,23 @@ export function filterHierarchyForest(roots, keyword = '') {
       || String(n.kind || '').toLowerCase().includes(q)
       || (Array.isArray(n.tags) && n.tags.some((t) => String(t).toLowerCase().includes(q)));
     const kids = (n.children || []).map(filterNode).filter(Boolean);
-    return (selfHit || kids.length > 0) ? { ...n, children: kids, _forceExpand: kids.length > 0 } : null;
+    return (selfHit || kids.length > 0) ? { ...n, children: kids, _searchMatched: true, _forceExpand: kids.length > 0 } : null;
   };
   return roots.map(filterNode).filter(Boolean);
 }
 
-/** 递归将 Hierarchy 森林渲染进容器（14px/级缩进 + 竖向引导线 + 纯灰度禁用 + 0 行尾状态文字 + 悬停幽灵眼/锁图标）。 */
+/** 递归将 Hierarchy 森林渲染进容器（14px/级缩进 + 竖向引导线 + 纯灰度禁用 + 搜索态可折叠 + 0 行尾状态文字 + 悬停幽灵眼/锁图标）。 */
 export function renderHierarchyTreeNodes({
-  doc, container, roots, collapsedKeys, selectedKeys,
+  doc, container, roots, collapsedKeys, searchCollapsedKeys = null, searchActive = false, selectedKeys,
   onToggleExpand, onSelect, onFocus, onToggleActive, onToggleLocked, onContextMenu,
 } = {}) {
   const flatOrder = [];
+  const inSearch = Boolean(searchActive || searchCollapsedKeys);
   const visit = (node, depth) => {
     flatOrder.push(node);
     const hasKids = Array.isArray(node.children) && node.children.length > 0;
-    const isCol = hasKids && !node._forceExpand && collapsedKeys.has(node.outlinerKey);
+    // 搜索态下默认展开，但完全尊重用户在搜索态内写入 searchCollapsedKeys 的折叠指令；常态下沿用 collapsedKeys
+    const isCol = hasKids && (inSearch ? Boolean(searchCollapsedKeys?.has(node.outlinerKey)) : Boolean(collapsedKeys?.has(node.outlinerKey)));
     const isDisabledGray = !node.activeInHierarchy;
     const cls = ['ft-htree-row', selectedKeys.has(node.outlinerKey) ? 'selected' : '', isDisabledGray ? 'is-disabled-gray' : '', node.isFolder ? 'is-folder' : '', node.kind === 'directional_light' ? 'is-sun' : '', node.locked ? 'has-lock' : ''].filter(Boolean).join(' ');
 
@@ -189,6 +218,7 @@ export function renderHierarchyTreeNodes({
       row.dataset.outlinerKey = node.outlinerKey;
       row.dataset.nodeId = String(node.nodeId || node.id);
       row.dataset.nodeDepth = String(depth);
+      row.dataset.collapsed = isCol ? '1' : '0';
       row.dataset.disabledGray = isDisabledGray ? '1' : '0';
       row.dataset.activeSelf = node.activeSelf ? '1' : '0';
       row.dataset.activeInHierarchy = node.activeInHierarchy ? '1' : '0';

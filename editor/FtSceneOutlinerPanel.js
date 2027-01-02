@@ -64,6 +64,7 @@ export function createFtSceneOutlinerPanel({
   let isOpen = Boolean(initiallyOpen), filterKeyword = '', curSelection = null, lastFlatOrder = [];
   let frame = null, root = null, searchInp = null, addSunBtn = null, treeEl = null, disposed = false;
   const collapsedKeys = new Set();
+  const searchCollapsedKeys = new Set();
   const selectedKeys = new Set();
 
   function selectItem(nodeSpec, { focus = false, multiEvent = null } = {}) {
@@ -136,10 +137,15 @@ export function createFtSceneOutlinerPanel({
       lastFlatOrder = [];
       return;
     }
+    const hasSearch = Boolean(filterKeyword);
     lastFlatOrder = renderHierarchyTreeNodes({
-      doc, container: treeEl, roots: filtered, collapsedKeys, selectedKeys,
+      doc, container: treeEl, roots: filtered, collapsedKeys,
+      searchCollapsedKeys: hasSearch ? searchCollapsedKeys : null,
+      searchActive: hasSearch,
+      selectedKeys,
       onToggleExpand: (key) => {
-        if (collapsedKeys.has(key)) collapsedKeys.delete(key); else collapsedKeys.add(key);
+        const targetSet = filterKeyword ? searchCollapsedKeys : collapsedKeys;
+        if (targetSet.has(key)) targetSet.delete(key); else targetSet.add(key);
         renderTree();
       },
       onSelect: (node, ev) => selectItem(node, { multiEvent: ev }),
@@ -185,7 +191,11 @@ export function createFtSceneOutlinerPanel({
     root = frame.root;
     const bar = mk(doc, 'div', 'ft-outl-bar');
     searchInp = Object.assign(mk(doc, 'input', 'ft-outl-search'), { type: 'search', placeholder: '搜索层次节点...' });
-    searchInp.addEventListener?.('input', () => { filterKeyword = String(searchInp.value || '').trim(); renderTree(); });
+    searchInp.addEventListener?.('input', () => {
+      const nextQ = String(searchInp.value || '').trim();
+      if (nextQ !== filterKeyword) { filterKeyword = nextQ; searchCollapsedKeys.clear(); }
+      renderTree();
+    });
     bar.appendChild(searchInp);
 
     if (onAddEntity || onAddLight) {
@@ -225,7 +235,12 @@ export function createFtSceneOutlinerPanel({
   return {
     open, close, toggle,
     refresh: () => { if (isOpen) renderTree(); },
-    setFilter: (q) => { filterKeyword = String(q || '').trim(); if (searchInp) searchInp.value = filterKeyword; if (isOpen) renderTree(); },
+    setFilter: (q) => {
+      const nextQ = String(q || '').trim();
+      if (nextQ !== filterKeyword) { filterKeyword = nextQ; searchCollapsedKeys.clear(); }
+      if (searchInp) searchInp.value = filterKeyword;
+      if (isOpen) renderTree();
+    },
     setSelection: (sel, { silent = true } = {}) => {
       curSelection = sel ? { kind: sel.kind, id: sel.id } : null;
       selectedKeys.clear();
@@ -236,8 +251,12 @@ export function createFtSceneOutlinerPanel({
     selectNode: (kind, id, { focus = false } = {}) => selectItem({ kind, id, label: POST_PROCESS_EFFECT_SPECS[id]?.label || String(id) }, { focus }),
     getSelection: () => (curSelection ? { ...curSelection } : null),
     getSelectedKeys: () => [...selectedKeys],
-    collapseNode: (key, flag = true) => { if (flag) collapsedKeys.add(key); else collapsedKeys.delete(key); if (isOpen) renderTree(); },
-    expandAll: () => { collapsedKeys.clear(); if (isOpen) renderTree(); },
+    collapseNode: (key, flag = true) => {
+      if (flag) (filterKeyword ? searchCollapsedKeys : collapsedKeys).add(key);
+      else { collapsedKeys.delete(key); searchCollapsedKeys.delete(key); }
+      if (isOpen) renderTree();
+    },
+    expandAll: () => { collapsedKeys.clear(); searchCollapsedKeys.clear(); if (isOpen) renderTree(); },
     get isOpen() { return isOpen; },
     get rootElement() { return root; },
     dispose() {

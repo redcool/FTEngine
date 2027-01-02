@@ -47,7 +47,7 @@ test('D170-C1: V0920HierarchyTreeAdapter 4 级父子层次树 + Lighting 父级�
     giVolumes: [{ id: 'givol_canyon_alcove', label: 'Canyon_Alcove_GiVolume', enabled: true }],
   });
 
-  // 校验 >=3 层真实父子嵌套：Canyon_Valley_Main -> Environment -> Statues_Group -> Lucy_Statue / Cube_01 / Empty_01
+  // 校验 >=3 层真实父子嵌套：Canyon_Valley_Main -> Environment -> Statues_Group -> Lucy_Statue；新建动态原语 Cube_01 与 Empty_01 直挂 Environment 一级目录（决策 #189）
   assert.equal(tree.$schema, FT_HIERARCHY_SCHEMA);
   assert.equal(tree.root.name, 'Canyon_Valley_Main');
   const envNode = adapter.getNodeById(FT_HIERARCHY_IDS.ENVIRONMENT);
@@ -56,8 +56,8 @@ test('D170-C1: V0920HierarchyTreeAdapter 4 级父子层次树 + Lighting 父级�
   assert.equal(statuesNode.parentId, FT_HIERARCHY_IDS.ENVIRONMENT);
   assert.ok(envNode.children.some((c) => c.name === 'Canyon_Terrain_VM'), 'Environment 应挂载 Canyon_Terrain_VM');
   assert.ok(statuesNode.children.some((c) => c.id === 'mesh_1' && c.parentId === FT_HIERARCHY_IDS.STATUES));
-  assert.ok(statuesNode.children.some((c) => c.id === 'mesh_50' && c.name === 'Cube_01'));
-  assert.ok(statuesNode.children.some((c) => c.id === 'empty_01' && c.nodeKind === 'empty'));
+  assert.ok(envNode.children.some((c) => c.id === 'mesh_50' && c.name === 'Cube_01' && c.parentId === FT_HIERARCHY_IDS.ENVIRONMENT));
+  assert.ok(envNode.children.some((c) => c.id === 'empty_01' && c.nodeKind === 'empty' && c.parentId === FT_HIERARCHY_IDS.ENVIRONMENT));
 
   // 禁用 Lighting 父组 -> 全部子光 activeInHierarchy===false 且 resolveActiveLights 返回 0 光源
   assert.equal(adapter.resolveActiveLights(lights).length, 2);
@@ -72,11 +72,15 @@ test('D170-C1: V0920HierarchyTreeAdapter 4 级父子层次树 + Lighting 父级�
   assert.equal(adapter.getNodeById('spot_light_3').activeInHierarchy, false);
   assert.deepEqual(adapter.resolveActiveLights(lights).map((l) => l.id), ['directional_light_1', 'point_light_2']);
 
-  // 禁用 Statues_Group -> 子雕塑与原语全部连带 activeInHierarchy===false，地形保持 true
+  // 禁用 Statues_Group -> 子雕塑连带 activeInHierarchy===false，直挂 Environment 的地形与新建原语保持 true；禁用 Environment 全部连带 false
   adapter.setNodeActive(FT_HIERARCHY_IDS.STATUES, false);
   assert.equal(adapter.isNodeActiveInHierarchy('mesh_1'), false);
-  assert.equal(adapter.isNodeActiveInHierarchy('mesh_50'), false);
+  assert.equal(adapter.isNodeActiveInHierarchy('mesh_50'), true);
   assert.equal(adapter.isNodeActiveInHierarchy('mesh_0'), true);
+  adapter.setNodeActive(FT_HIERARCHY_IDS.ENVIRONMENT, false);
+  assert.equal(adapter.isNodeActiveInHierarchy('mesh_50'), false);
+  assert.equal(adapter.isNodeActiveInHierarchy('empty_01'), false);
+  assert.equal(adapter.isNodeActiveInHierarchy('mesh_0'), false);
 });
 
 test('D170-C1: GameObject 元数据（重命名 / Tag / Layer / Static）与 + Add Component 撤销重做闭环', () => {

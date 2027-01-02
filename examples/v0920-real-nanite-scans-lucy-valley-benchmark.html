@@ -1513,6 +1513,10 @@
         outlinerPanel?.refresh?.();
       },
       onCameraChange: (camId, patch) => {
+        if (patch.cameraType !== undefined || patch.physicalLens !== undefined) {
+          const prev = cameraLensStateMap.get(camId) || {};
+          cameraLensStateMap.set(camId, { ...prev, ...(patch.physicalLens || {}), cameraType: patch.cameraType ?? prev.cameraType ?? 'pinhole' });
+        }
         if (camId === 'scene_camera') {
           if (patch.projection !== undefined) setOrthographicMode(patch.projection === 'orthographic');
           if (patch.fovDeg !== undefined) { perspCamera.fov = Number(patch.fovDeg) || 56; syncProjectionMatrices(); }
@@ -2344,11 +2348,13 @@
       syncHierarchyStateToRuntime();
       return res;
     }
+    const cameraLensStateMap = new Map();
     function updateHierarchyNodeMeta(nodeId, patch = {}, opts = {}) {
       if (!hierarchyAdapter || nodeId == null) return null;
       const k = String(nodeId);
       if (patch.name && lightStore.getById(k)) lightStore.updateLight(k, { label: patch.name });
       if (patch.name && k.startsWith('mesh_')) { const slot = Number(k.slice(5)); if (Number.isInteger(slot)) activeInstanceNames[slot] = String(patch.name).trim(); }
+      if (patch.name && primitiveSpawner?.getEmptyNode?.(k)) primitiveSpawner.updateEmptyNode(k, { label: String(patch.name).trim() });
       if (patch.activeSelf !== undefined) setHierarchyNodeActive(k, patch.activeSelf, opts);
       const node = hierarchyAdapter.updateNodeMetadata(k, patch, opts);
       syncHierarchyStateToRuntime();
@@ -2393,7 +2399,14 @@
     });
     function spawnPrimitiveInScene(type = 'cube', opts = {}) {
       const res = primitiveSpawner?.spawn(type, opts) || null;
-      if (res && !inspectorPanel.isOpen) { inspectorPanel.open(); syncRightColumnDock(); syncTopQuickBar(); }
+      if (res) {
+        outlinerPanel?.collapseNode?.(`scene:${FT_HIERARCHY_IDS.ROOT}`, false);
+        outlinerPanel?.collapseNode?.(`folder:${FT_HIERARCHY_IDS.ENVIRONMENT}`, false);
+        if (res.kind === 'empty' && res.id) outlinerPanel?.setSelection?.({ kind: 'empty', id: res.id });
+        else if (res.id != null) outlinerPanel?.setSelection?.({ kind: 'mesh', id: res.id });
+        outlinerPanel?.refresh?.();
+        if (!inspectorPanel.isOpen) { inspectorPanel.open(); syncRightColumnDock(); syncTopQuickBar(); }
+      }
       return res;
     }
     publishLauncher = createFtEditorPublishAndDebugLauncher({
@@ -3734,7 +3747,7 @@
       };
       gizmoOverlay.setSelection(selObj);
       inspectorPanel.setSelection(enrichSelectionForInspector(selObj));
-      outlinerPanel?.setSelection?.({ kind: 'mesh', id: node.id });
+      outlinerPanel?.setSelection?.({ kind: 'empty', id: node.id });
       updatePickBanner(`已选中空物体 ${node.label} (${node.position.map((v) => v.toFixed(1)).join(',')}) · 支持 Gizmo / Ctrl+Z`);
       return true;
     }
@@ -3762,6 +3775,8 @@
           near: perspCamera.near,
           far: perspCamera.far,
           projection: isOrthographic ? 'orthographic' : 'perspective',
+          cameraType: cameraLensStateMap.get('scene_camera')?.cameraType || 'pinhole',
+          physicalLens: cameraLensStateMap.get('scene_camera') || null,
           previewActive: false,
           canScale: false,
           deletable: false,
@@ -3789,6 +3804,8 @@
         near: cam.near,
         far: cam.far,
         projection: cam.projection,
+        cameraType: cameraLensStateMap.get(cam.id)?.cameraType || 'pinhole',
+        physicalLens: cameraLensStateMap.get(cam.id) || null,
         previewActive: true,
         canScale: false,
         deletable: false,
@@ -5021,6 +5038,7 @@
         boxDecals: boxDecalSys?.getDiagnostics?.() || null,
       }),
       selectInstanceById,
+      getInstanceTransform: (id) => vmRenderer?.getInstanceTransform?.(id) ?? null,
       getInstanceDisplayName,
       updateMaterial: (id, patch) => { const ok = vmRenderer?.updateMaterial?.(id, patch); inspectorPanel?.refresh?.(); return ok; },
       getViewMenuItems: () => editorMenuRegistry.listMenus().find((m) => m.id === 'view')?.items || [],

@@ -1,6 +1,6 @@
-# `FTEngine` 已完成重大里程碑归档（`v0.1.0.0 → v0.36.0.0` · 冲刺 `v0.37.0.0`）
+# `FTEngine` 已完成重大里程碑归档（`v0.1.0.0 → v0.37.0.0` · 冲刺 `v0.38.0.0`）
 
-> **归档范围**：截至 **`FTEngine v0.36.0.0`**（2027-01-01 · 累计 45+ 连续零返工版本）已正式验收封版的全部核心能力，并附 **`v0.21 ~ v0.37.0.0` 商业级能力全景矩阵**（含 `#188` `v0.37.0.0` 历史性达成全仓 `audit:three === 0/0`、全仓 `0` 空 `catch`、15 轴刚体 SAT 与 Batch C 瘦身收官条目）。  
+> **归档范围**：截至 **`FTEngine v0.37.0.0`**（2027-01-02 · 累计 46+ 连续零返工版本）已正式验收封版的全部核心能力，并附 **`v0.21 ~ v0.38.0.0` 商业级能力全景矩阵**（含 `#189` `v0.38.0.0` 实机 4 项大纲/拖轴缺陷根治与 `FTPhysicalLensCamera` 物理透镜相机全栈条目）。  
 > **说明**：本文件按 **6 大引擎支柱** 提炼已落地的核心成果与实机验证基线，并浓缩留存原一次性临时验收/诊断表（`v0.8.1`、`v0.9.6`、`v1.0.0`、`决策#137` 等）的关键指标，避免文档库堆砌流水账。  
 > **关联文档**：[计划中枢导航](./README.md) ｜ [14 域全景路线图](./ROADMAP.md) ｜ [当前与下阶段计划](./NEXT_PLANS.md)
 
@@ -124,7 +124,7 @@
 
 ---
 
-## 七、2027 元旦里程碑总览：`v0.21 ~ v0.37.0.0` 商业级能力矩阵
+## 七、2027 元旦里程碑总览：`v0.21 ~ v0.38.0.0` 商业级能力矩阵
 
 | 版本与决策 | 图形渲染核心 | 玩法 / 世界 / 系统内核 | `FTEditor 3.0` 与工程体系 |
 | :--- | :--- | :--- | :--- |
@@ -144,4 +144,5 @@
 | **`v0.34.0.0` (#185 · `b69ee69`)** | 图形域深度审计 + `ThreeTerrainAndWaterAdapter` 瘦身 + 双后端画质校准 + 万级粒子基准 | 七大系统审计 + `PhysicsWorld`/`InputManager` 瘦身 + 弹道制导导弹 (`FtBallisticsAndMissilePhysics`) + 关节-粒子桥 | 全 `editor/` `0` 裸 Three (`14→12`) + `FtEditorV034SystemsDockKit` `v1100` 4 面板收编 |
 | **`v0.35.0.0` (#186 · 已封版)** | `ToneMapping`/`LocalInteractiveField2D` 瘦身 + `GFX-06` Gamma 2.2 精确解码 + 像素级 SSIM (`FtParityImageDiff`) | 7 域 `EMPTY_CATCH === 0` + `InputSourceAdapter`/`SpatialAudioEngine` 瘦身 + XPBD 绳索绞盘 (`FtRopeAndCableSystem`) + 结构预破碎 (`FtDestructibleFracturePhysics`) | `FtFloatingWindowStaggerLayout` `v1100` 四浮窗 `0 px²` 防遮挡错位 + 明日验机清单全量同步 |
 | **`v0.36.0.0` (#187 · 已封版)** | 全仓双巨石 `CollisionShapes`/`TriangleFlatBvh` + `EnvironmentProbeSystem` 模块化瘦身（L0 零退化） | 10 层刚体精确堆叠与 Rapier 桥 (`FtRigidBodyStackingSolver`，物理 5/5 全齐) + RFC 6455 WS 多帧分片重组 + `Ragdoll`/`Blender`/`AStar` 瘦身 | 6 份旗舰示例全迁 `backend-adapter` (`audit:three 12→6` 腰斩) + `reflowStaggeredWindows` 动态拉宽重排 |
-| **`v0.37.0.0` (#188 · 全仓 `0/0` 大收官)** | Batch C 最后 4 份图形/L0 胖文件瘦身收官 (`SocketRegistry`/`SemanticTerrainGenerator`/`SsprPlanarReflectionPass`/`DeclarativeGpuVfxSystem` 全 `<=340L`) | 15 轴刚体完整 SAT (`FtRigidContactManifold` 6 面 + 9 棱边) + 清零 `core/` 空 `catch` 达成**全仓 `0` 空 `catch`** + `PrefabRegistry`/`StoryRunner`/`NetSnapshotInterpolator` 瘦身 | **历史性达成全仓 `audit:three === 0 files / 0 bareImports / 0 globalRefs`**（最后 6 示例全迁）+ `FtEditorV034SystemsDockKit <= 230L` |
+| **`v0.37.0.0` (#188 · 已封版)** | Batch C 最后 4 份图形/L0 胖文件瘦身收官 (`SocketRegistry`/`SemanticTerrainGenerator`/`SsprPlanarReflectionPass`/`DeclarativeGpuVfxSystem` 全 `<=340L`) | 15 轴刚体完整 SAT (`FtRigidContactManifold` 6 面 + 9 棱边) + 清零 `core/` 空 `catch` 达成**全仓 `0` 空 `catch`** + `PrefabRegistry`/`StoryRunner`/`NetSnapshotInterpolator` 瘦身 | **历史性达成全仓 `audit:three === 0 files / 0 bareImports / 0 globalRefs`**（最后 6 示例全迁）+ `FtEditorV034SystemsDockKit <= 230L` |
+| **`v0.38.0.0` (#189 · 物理透镜+大纲/拖轴根治)** | 修复 `VirtualMeshDynamicInstancePool` 拖轴不动 P0 + 落地 L0 `FtPhysicalLensMath/Camera`（6 预设/Panini/Fisheye/Halton 光圈抖动）+ L2 双端 WGSL/GLSL `WebGpuPhysicalLensPass` | 保留小孔 `CameraComponent` + 新建 `FtLensTemporalAccumController`（4~16 帧累积）与 `FtPhysicalLensCameraComponent`（Rack Focus/局部透镜） | 根治大纲重复节点与搜索态无法折叠 + 新建物体默认直挂 `Environment` + 新增 `FtPhysicalLensInspectorView` 与 `PHYSICAL_LENS_CAMERA_PLAN.md` |

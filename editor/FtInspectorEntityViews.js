@@ -2,6 +2,7 @@
 // 工程铁律：0 动态 HTML 拼接、0 Emoji、0 旧深蓝硬编码、0 空 catch、0 盘符，随 editor/ 在 --release 中严格 0 B 物理剥离。
 
 import { createFtComponentCard } from './FtInspectorGameObjectHeader.js';
+import { renderPhysicalLensInspectorSection } from './FtPhysicalLensInspectorView.js';
 
 export function rgb01ToHex(rgb) {
   const c = (v) => Math.max(0, Math.min(255, Math.round((Number(v) || 0) * 255))).toString(16).padStart(2, '0');
@@ -184,6 +185,7 @@ export function renderInspectorEntitySections({
     appendCheckRow(el, cSec, 'PiP 右下角画中画预览', selection.previewActive !== false, 'camera.previewActive', (v) => emitC({ previewActive: v }));
     appendEntityActionFoot(el, cSec, { ...selection, deletable: false }, { onFocusEntity });
     bodyEl.appendChild(comp.card);
+    renderPhysicalLensInspectorSection({ doc: d, bodyEl, selection, updateSelection, appendSlider, onCameraChange, refresh });
   }
 
   // 4. AudioSource Component

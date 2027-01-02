@@ -357,6 +357,12 @@ export async function createWebGpuVirtualMeshRenderer({
     device.queue.writeBuffer(instanceGpu, 0, new Uint8Array(instData, 0, explicitInstCount * VM_INSTANCE_STRIDE_BYTES));
   }
 
+  const updateInstanceTransform = (slot, patch) => {
+    if (disposed || deviceLost) return false;
+    const ok = dynamicPool.updateInstanceTransform(slot, patch);
+    if (ok) { additionalShadowPass.markDynamicDirty(); vsmPass.markDynamicDirty(); dynamicPool.flushToGpu(device, instanceGpu); }
+    return ok;
+  };
   const getInstanceTransform = (id) => dynamicPool.getAnyInstanceTransform(id, explicitInstCount);
   const updateAnyInstanceTransform = (id, patch) => (!disposed && !deviceLost ? (additionalShadowPass.markDynamicDirty(), vsmPass.markDynamicDirty(), dynamicPool.updateAnyInstanceTransform(device, instanceGpu, id, patch, explicitInstCount)) : false);
   const updateMaterial = (id, patch) => (!disposed && !deviceLost && materialRegistry.updateMaterial(id, patch) ? (device.queue.writeBuffer(materialGpu, 0, materialRegistry.packFloat32()), true) : false);
@@ -424,7 +430,7 @@ export async function createWebGpuVirtualMeshRenderer({
     supported: true, device, hdrFormat: hdrGammaBlit.hdrFormat, renderFrame, presentLastFrameToBackbuffer, applyOriginShift, updateExplicitAnimRows, setErrorThresholdPx, setHiZEnabled, setCsmEnabled, setCsmTimeSlicing, setCsmStaticCache, setCsmSplits, setGtaoEnabled, setGtaoParams, setBentNormalEnabled, setSpecularAaParams, applyGiVolumeEval,
     setScreenSpaceShadowEnabled, setScreenSpaceShadowHalfRes, setScreenSpaceShadowBilateral, setPcssMinMipEnabled, setPcssSoftness, setPcssMaxPenumbraTexels,
     setDynamicLights, setWaterConfig, setWaterEnabled, setAutoDrsEnabled, pickAtPixel, pickAtNormalizedUv,
-    spawnInstance: dynamicPool.spawnInstance, despawnInstance: dynamicPool.despawnInstance, updateInstanceTransform: dynamicPool.updateInstanceTransform, updateInstanceAnimRow: dynamicPool.updateInstanceAnimRow, clearDynamicInstances: dynamicPool.clearAll, getDynamicPoolStats: dynamicPool.getStats,
+    spawnInstance: dynamicPool.spawnInstance, despawnInstance: dynamicPool.despawnInstance, updateInstanceTransform, updateInstanceAnimRow: dynamicPool.updateInstanceAnimRow, clearDynamicInstances: dynamicPool.clearAll, getDynamicPoolStats: dynamicPool.getStats,
     getInstanceTransform, updateAnyInstanceTransform, updateMaterial, resetMaterial, getMaterial: (id) => materialRegistry.getMaterialSnapshot(id),
     setShadowMode, getShadowMode, setVsmPhysicalPoolResolution, setVsmDebugOverlay, setShadowFilterMode, setShadowAtlasResolution, setShadowStaticDynamicSplit, invalidateStaticShadows, setDynamicShadowCasters, setSunDirection, setSunLight, getSunLight, setDirectionalLights, setAdditionalDirectionalLights, getAdditionalDirectionalLights, setEnvironmentColors, setFogDensity, setImpostorDistance, setSwThresholdPx, setPcfRadius, setShCoeffs9, resetHiZ, setViewMode,
     setTsrMode, setBlitAaMode, setFrameGenEnabled, uploadBoneFrameMatrices: skinning.uploadBoneFrameMatrices, uploadFromAnimTextureClip: skinning.uploadFromAnimTextureClip,

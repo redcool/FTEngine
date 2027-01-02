@@ -1,4 +1,4 @@
-// VirtualMeshDynamicInstancePool.js — 运行时 O(1) Sparse Free-List 动态实例池 + 脏区间局部 GPU 上传（零重建、零 GC，<=145L）。
+// VirtualMeshDynamicInstancePool.js — 运行时 O(1) Sparse Free-List 动态实例池 + 脏区间局部 GPU 上传（零重建、零 GC，<=260L）。
 // 职责：
 //   - 管理 [baseSlot .. baseSlot + capacity) 区间内的 64B VmInstanceTrs 实例槽；
 //   - spawnInstance / despawnInstance 均为 O(1)，销毁仅将 posAndScale.w 置 0 即被 GPU Cull 1 周期跳过；
@@ -87,6 +87,28 @@ export function createVirtualMeshDynamicInstancePool({
     if (localSlot < 0 || localSlot >= safeCap || activeFlags[localSlot] === 0) return false;
     const prev = specs[localSlot] || {};
     const next = { ...prev, ...patch };
+    // 位置双表示同步：防止旧 prev.x/y/z 覆盖新 patch.position（或反向覆盖）导致 Gizmo 拖轴不动
+    if ((Array.isArray(patch.position) || ArrayBuffer.isView(patch.position)) && patch.position.length >= 3) {
+      const px = Number(patch.position[0]) || 0;
+      const py = Number(patch.position[1]) || 0;
+      const pz = Number(patch.position[2]) || 0;
+      next.x = px; next.y = py; next.z = pz;
+      next.position = [px, py, pz];
+    } else if (patch.x !== undefined || patch.y !== undefined || patch.z !== undefined) {
+      const px = Number(patch.x ?? prev.x ?? prev.position?.[0]) || 0;
+      const py = Number(patch.y ?? prev.y ?? prev.position?.[1]) || 0;
+      const pz = Number(patch.z ?? prev.z ?? prev.position?.[2]) || 0;
+      next.x = px; next.y = py; next.z = pz;
+      next.position = [px, py, pz];
+    }
+    // 旋转互斥表示清理：防止旧 quaternion 屏蔽新 rotation（或旧 rotation/rotY 残留）
+    if ((Array.isArray(patch.quaternion) || ArrayBuffer.isView(patch.quaternion)) && patch.quaternion.length >= 4) {
+      delete next.rotation; delete next.rotY; delete next.rotationY;
+    } else if ((Array.isArray(patch.rotation) || ArrayBuffer.isView(patch.rotation)) && patch.rotation.length >= 3) {
+      delete next.quaternion; delete next.rotY; delete next.rotationY;
+    } else if (patch.rotY !== undefined || patch.rotationY !== undefined) {
+      delete next.quaternion; delete next.rotation;
+    }
     const meshId = ((Math.trunc(Number(next.assetIndex ?? next.meshId) || 0) % safeMeshes) + safeMeshes) % safeMeshes;
     next.assetIndex = meshId;
     specs[localSlot] = next;
@@ -176,7 +198,11 @@ export function createVirtualMeshDynamicInstancePool({
   function updateAnyInstanceTransform(device, instanceGpu, instanceId, patch = {}, explicitInstCount = baseSlot + safeCap) {
     const idx = Math.trunc(Number(instanceId));
     if (!Number.isFinite(idx) || idx < 0 || idx >= explicitInstCount) return false;
-    if (idx >= baseSlot && idx < baseSlot + safeCap) return updateInstanceTransform(idx, patch);
+    if (idx >= baseSlot && idx < baseSlot + safeCap) {
+      const updated = updateInstanceTransform(idx, patch);
+      if (updated && device && instanceGpu) flushToGpu(device, instanceGpu);
+      return updated;
+    }
     const cur = getAnyInstanceTransform(idx, explicitInstCount);
     if (!cur) return false;
     packVmInstanceTrsInto({

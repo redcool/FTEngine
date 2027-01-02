@@ -90,6 +90,28 @@ export {
 } from './FtCameraStack.js';
 
 export {
+  FT_SENSOR_FORMATS,
+  FT_LENS_PROJECTION_MODELS,
+  clampLensScalar,
+  resolveSensorDimensions,
+  computePhysicalFovDegrees,
+  computeThinLensCoCDiameter,
+  projectPointWithLensModel,
+  haltonSequence,
+  mapUnitSquareToApertureDisk,
+  computeApertureJitteredPose,
+} from './FtPhysicalLensMath.js';
+
+export {
+  FT_PHYSICAL_LENS_SCHEMA,
+  FT_LOCAL_LENS_MODES,
+  FT_PHYSICAL_LENS_PRESETS,
+  packPhysicalLensUniforms,
+  createFtPhysicalLensCamera,
+  FTPhysicalLensCamera,
+} from './FtPhysicalLensCamera.js';
+
+export {
   FT_LOOP_MODES,
   FT_THERMAL_PACING_MODES,
   createFtUncappedFrameLoop,

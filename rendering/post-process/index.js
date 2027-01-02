@@ -7,3 +7,5 @@ export * from './SimpleDofPass.js';
 export * from './PauseBoxBlurPass.js';
 export * from './PostProcessShaderSources.js';
 export * from './ThreePostProcessComposer.js';
+export * from './PhysicalLensWgslAndGlsl.js';
+export * from './WebGpuPhysicalLensPass.js';

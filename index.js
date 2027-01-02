@@ -59,7 +59,17 @@ export {
   normalizeRenderStage, getRenderStageName, normalizeQueueRange, matchesRenderQueue, isTransparentQueueRange,
   resolveTransparentMode, inferFeatureRenderStage, sortDrawItemsForQueue,
   createDefaultFtRenderPipeline, createFtGraphicsBootstrap, createFtUncappedFrameLoop, installFtUncappedRafBridge,
+  FT_SENSOR_FORMATS, FT_LENS_PROJECTION_MODELS, clampLensScalar, resolveSensorDimensions,
+  computePhysicalFovDegrees, computeThinLensCoCDiameter, projectPointWithLensModel,
+  haltonSequence, mapUnitSquareToApertureDisk, computeApertureJitteredPose,
+  FT_PHYSICAL_LENS_SCHEMA, FT_LOCAL_LENS_MODES, FT_PHYSICAL_LENS_PRESETS,
+  packPhysicalLensUniforms, createFtPhysicalLensCamera, FTPhysicalLensCamera,
 } from './foundation/render-pipeline/index.js';
+export {
+  WGSL_PHYSICAL_LENS_OPTICAL_COMPUTE, GLSL300_PHYSICAL_LENS_VERT, GLSL300_PHYSICAL_LENS_FRAG,
+  evaluatePhysicalLensPixelCpu, PHYSICAL_LENS_UNIFORM_BYTES, PHYSICAL_LENS_STORAGE_BUFFER_COUNT,
+  createWebGpuPhysicalLensPass,
+} from './rendering/post-process/index.js';
 export {
   buildUnifiedWaterCubeGeometryData, evaluateUnifiedCubeVertexCpu, WGSL_FTWATER_UNIFIED_CUBE_SHADER,
   CREST_OCEAN_FFT_CASCADES, computeShallowWaterDispersion, computeFiniteDiffSharpNormalsCpu,
@@ -236,6 +246,16 @@ export {
   FT_SAVE_SLOT_ENVELOPE_MAGIC, FT_SAVE_SLOTS_SNAPSHOT_SCHEMA, computeCrc32Checksum,
   createIndexedDbSaveAdapter, createFtSaveGameSlotManager,
 } from './world/index.js';
+export {
+  FT_LENS_ACCUM_MODES, FT_LENS_ACCUM_TRIGGERS, mapUnitSquareToConcentricDisk, sampleHaltonApertureDisk,
+  createFtLensTemporalAccumController, FT_PHYSICAL_LENS_STATE_SCHEMA,
+  FT_CAMERA_TYPES as FT_PHYSICAL_LENS_CAMERA_TYPES, FT_PHYSICAL_LENS_SENSOR_PRESETS,
+  FT_PHYSICAL_LENS_PRESETS as FT_WORLD_PHYSICAL_LENS_PRESETS,
+  FtPhysicalLensCameraComponent, createFtPhysicalLensCameraComponent,
+} from './world/camera/index.js';
+export {
+  buildDefaultLocalLensParams, computeDerivedLensOptics, evaluateThinLensCoC,
+} from './world/camera/FtPhysicalLensPresets.js';
 export {
   FT_GAS_SNAPSHOT_SCHEMA, FT_EFFECT_STACK_POLICIES, FT_DEFAULT_GAS_ATTRIBUTES,
   createFtGameplayTagContainer, createFtGameplayAbilityAndTagSystem,

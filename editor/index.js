@@ -89,6 +89,7 @@ export * from './FtSceneCameraFrustumOverlay.js';
 export * from './FtGameCameraPreviewPanel.js';
 export * from './FtShaderHotReloadPanel.js';
 export * from './FtPostProcessInspectorView.js';
+export * from './FtPhysicalLensInspectorView.js';
 export * from './ui-core/index.js';
 export * from './shell/FtEditorDockShell.js';
 export * from './panels/FtUnifiedHierarchyPanel.js';
