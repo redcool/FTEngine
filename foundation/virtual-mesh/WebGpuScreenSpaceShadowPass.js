@@ -2,6 +2,7 @@
 // 单趟从合流深度反推坐标采样 CSM 并与 GTAO 接触阴影 min() 合流，输出 rgba8unorm 屏幕阴影图，独立 ss_shadow 计时桶，下游按屏幕坐标 1 次读取。
 
 import { WGSL_VM_PCSS_SHADOW_HELPER } from './WebGpuCsmMinMipPass.js';
+import { WGSL_FT_SHADOW_TRANSMITTANCE_SAMPLER_HELPER } from '../shadows/FtShadowTransmittanceAndCutoff.js';
 
 export const SHADOW_FILTER_MODE_IDS = Object.freeze({
   off: 0, hard: 1, power3: 2, power5: 3, pcf9: 4, pcss: 5, pcss_fast3: 6,
@@ -30,7 +31,7 @@ struct SsShadowUniforms {
   normalBiases : vec4<f32>,     // x=nb0, y=nb1, z=nb2, w=0
   zBiases : vec4<f32>,          // x=zb0, y=zb1, z=zb2, w=0
   dimsAndMode : vec4<u32>,      // x=outW, y=outH, z=fullW, w=fullH
-  flags : vec4<u32>,            // x=filterMode(0..6), y=fuseContact(0/1), z=stepPx(1/2), w=0
+  flags : vec4<u32>,            // x=filterMode(0..6), y=fuseContact(0/1), z=stepPx(1/2), w=transmittanceEnabled(0/1)
 };
 
 @group(0) @binding(0) var<uniform> uS : SsShadowUniforms;
@@ -40,6 +41,8 @@ struct SsShadowUniforms {
 @group(0) @binding(4) var csmMinMipTex : texture_2d_array<f32>;
 @group(0) @binding(5) var ssAoContactTex : texture_2d<f32>;
 @group(0) @binding(6) var rawShadowOutTex : texture_storage_2d<rgba8unorm, write>;
+@group(0) @binding(7) var shadowTransTex : texture_2d<f32>;
+@group(0) @binding(8) var shadowTransSampler : sampler;
 
 const SS_POISSON9 : array<vec2<f32>, 9> = array<vec2<f32>, 9>(
   vec2<f32>(0.0, 0.0), vec2<f32>(0.94, 0.14), vec2<f32>(-0.88, -0.22),
@@ -48,6 +51,7 @@ const SS_POISSON9 : array<vec2<f32>, 9> = array<vec2<f32>, 9>(
 );
 
 ${WGSL_VM_PCSS_SHADOW_HELPER}
+${WGSL_FT_SHADOW_TRANSMITTANCE_SAMPLER_HELPER}
 
 fn ssLoadDepth(fc : vec2<i32>) -> f32 {
   let c = clamp(fc, vec2<i32>(0), vec2<i32>(i32(uS.dimsAndMode.z) - 1, i32(uS.dimsAndMode.w) - 1));
@@ -227,6 +231,9 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
     }
   }
 
+  if (uS.flags.w != 0u && uS.penumbraScales.w > 0.5) {
+    shLit = shLit * ftSampleShadowTransmittance(shadowTransTex, shadowTransSampler, wp, uS.lightVP0, 1.0);
+  }
   textureStore(rawShadowOutTex, vec2<i32>(i32(gid.x), i32(gid.y)), vec4<f32>(clamp(shLit, 0.0, 1.0), cascNorm, clamp(penNorm, 0.0, 1.0), clamp(dC, 0.0, 1.0)));
 }
 `;
@@ -293,9 +300,13 @@ export function createWebGpuScreenSpaceShadowPass({
   const whiteTex = device.createTexture({ size: [1, 1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   device.queue.writeTexture({ texture: whiteTex }, new Uint8Array([255, 0, 0, 0]), { bytesPerRow: 4 }, [1, 1, 1]);
   const whiteView = whiteTex.createView();
+  const transFbTex = device.createTexture({ size: [1, 1, 1], format: 'r8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  device.queue.writeTexture({ texture: transFbTex }, new Uint8Array([255]), { bytesPerRow: 1 }, [1, 1, 1]);
+  const transFbView = transFbTex.createView();
+  const transLinSampler = typeof device.createSampler === 'function' ? device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' }) : shadowCmpSampler;
 
   let curW = 0, curH = 0, rawTex = null, rawView = null, tmpTex = null, tmpView = null, outTex = null, outView = null;
-  let rawBg = null, blurBgH = null, blurBgV = null, lastDepth = null, lastMinMip = null, lastAo = null;
+  let rawBg = null, blurBgH = null, blurBgV = null, lastDepth = null, lastMinMip = null, lastAo = null, lastTrans = null;
   let isEnabled = Boolean(enabled), useHalfRes = Boolean(halfRes), useBilateral = Boolean(bilateralBlur);
   let maxPen = Math.max(1.5, Math.min(12, Number(maxPenumbraTexels) || 6.0));
   let lastView = whiteView, disposed = false;
@@ -309,9 +320,10 @@ export function createWebGpuScreenSpaceShadowPass({
     }
   }
 
-  function ensureSize(fullW, fullH, mergedDepthView, csmMinMipView, ssAoContactView) {
+  function ensureSize(fullW, fullH, mergedDepthView, csmMinMipView, ssAoContactView, shadowTransView = null) {
     const tw = useHalfRes ? Math.max(1, fullW >> 1) : Math.max(1, fullW);
     const th = useHalfRes ? Math.max(1, fullH >> 1) : Math.max(1, fullH);
+    const effTrans = shadowTransView || transFbView;
     if (tw !== curW || th !== curH || !rawTex) {
       retireTextures(rawTex, tmpTex, outTex);
       curW = tw; curH = th; lastDepth = null;
@@ -322,27 +334,18 @@ export function createWebGpuScreenSpaceShadowPass({
       rawView = rawTex.createView(); tmpView = tmpTex.createView(); outView = outTex.createView();
       device.queue.writeBuffer(blurUniH, 0, new Int32Array([tw, th, 1, 0]));
       device.queue.writeBuffer(blurUniV, 0, new Int32Array([tw, th, 0, 1]));
-      blurBgH = device.createBindGroup({
-        layout: blurPipe.getBindGroupLayout(0),
-        entries: [{ binding: 0, resource: { buffer: blurUniH } }, { binding: 1, resource: rawView }, { binding: 2, resource: tmpView }],
-      });
-      blurBgV = device.createBindGroup({
-        layout: blurPipe.getBindGroupLayout(0),
-        entries: [{ binding: 0, resource: { buffer: blurUniV } }, { binding: 1, resource: tmpView }, { binding: 2, resource: outView }],
-      });
+      blurBgH = device.createBindGroup({ layout: blurPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: blurUniH } }, { binding: 1, resource: rawView }, { binding: 2, resource: tmpView }] });
+      blurBgV = device.createBindGroup({ layout: blurPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: blurUniV } }, { binding: 1, resource: tmpView }, { binding: 2, resource: outView }] });
     }
-    if (lastDepth !== mergedDepthView || lastMinMip !== csmMinMipView || lastAo !== ssAoContactView || !rawBg) {
-      lastDepth = mergedDepthView; lastMinMip = csmMinMipView; lastAo = ssAoContactView;
+    if (lastDepth !== mergedDepthView || lastMinMip !== csmMinMipView || lastAo !== ssAoContactView || lastTrans !== effTrans || !rawBg) {
+      lastDepth = mergedDepthView; lastMinMip = csmMinMipView; lastAo = ssAoContactView; lastTrans = effTrans;
       rawBg = device.createBindGroup({
         layout: rawPipe.getBindGroupLayout(0),
         entries: [
-          { binding: 0, resource: { buffer: uniGpu } },
-          { binding: 1, resource: mergedDepthView },
-          { binding: 2, resource: csmArrayView },
-          { binding: 3, resource: shadowCmpSampler },
-          { binding: 4, resource: csmMinMipView },
-          { binding: 5, resource: ssAoContactView },
-          { binding: 6, resource: rawView },
+          { binding: 0, resource: { buffer: uniGpu } }, { binding: 1, resource: mergedDepthView },
+          { binding: 2, resource: csmArrayView }, { binding: 3, resource: shadowCmpSampler },
+          { binding: 4, resource: csmMinMipView }, { binding: 5, resource: ssAoContactView },
+          { binding: 6, resource: rawView }, { binding: 7, resource: effTrans }, { binding: 8, resource: transLinSampler },
         ],
       });
     }
@@ -352,14 +355,11 @@ export function createWebGpuScreenSpaceShadowPass({
     fullW, fullH, invVp16, csmMats, camPos3, sunDir3, splits3, shadowMapSize,
     pcfRadiusTexels = 1.15, penumbraScales3 = [250, 180, 120],
     normalBias3 = [0.06, 0.24, 0.55], zBias3 = [0.0006, 0.0012, 0.0020],
-    csmEnabled = true, filterMode = 6, fuseContact = true,
-    mergedDepthView, csmMinMipView, ssAoContactView,
+    csmEnabled = true, filterMode = 6, fuseContact = true, transmittanceEnabled = false,
+    mergedDepthView, csmMinMipView, ssAoContactView, shadowTransView = null,
   }, tsFrame = null) {
-    if (disposed || !isEnabled || !mergedDepthView || !csmMinMipView || !ssAoContactView) {
-      lastView = whiteView;
-      return whiteView;
-    }
-    ensureSize(fullW, fullH, mergedDepthView, csmMinMipView, ssAoContactView);
+    if (disposed || !isEnabled || !mergedDepthView || !csmMinMipView || !ssAoContactView) { lastView = whiteView; return whiteView; }
+    ensureSize(fullW, fullH, mergedDepthView, csmMinMipView, ssAoContactView, shadowTransView);
 
     uF32.set(invVp16, 0);
     if (csmMats) { uF32.set(csmMats[0], 16); uF32.set(csmMats[1], 32); uF32.set(csmMats[2], 48); }
@@ -370,7 +370,7 @@ export function createWebGpuScreenSpaceShadowPass({
     uF32[80] = normalBias3[0]; uF32[81] = normalBias3[1]; uF32[82] = normalBias3[2]; uF32[83] = 0;
     uF32[84] = zBias3[0]; uF32[85] = zBias3[1]; uF32[86] = zBias3[2]; uF32[87] = 0;
     uU32[88] = curW; uU32[89] = curH; uU32[90] = fullW; uU32[91] = fullH;
-    uU32[92] = filterMode; uU32[93] = fuseContact ? 1 : 0; uU32[94] = useHalfRes ? 2 : 1; uU32[95] = 0;
+    uU32[92] = filterMode; uU32[93] = fuseContact ? 1 : 0; uU32[94] = useHalfRes ? 2 : 1; uU32[95] = transmittanceEnabled && shadowTransView ? 1 : 0;
     device.queue.writeBuffer(uniGpu, 0, uniBuf);
 
     const tsW = tsFrame?.passWrites?.('ss_shadow');
@@ -400,7 +400,7 @@ export function createWebGpuScreenSpaceShadowPass({
   function dispose() {
     if (disposed) return;
     disposed = true;
-    rawTex?.destroy(); tmpTex?.destroy(); outTex?.destroy(); whiteTex.destroy(); uniGpu.destroy(); blurUniH.destroy(); blurUniV.destroy();
+    rawTex?.destroy(); tmpTex?.destroy(); outTex?.destroy(); whiteTex.destroy(); transFbTex.destroy(); uniGpu.destroy(); blurUniH.destroy(); blurUniV.destroy();
   }
 
   return {

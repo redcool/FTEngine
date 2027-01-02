@@ -12,6 +12,7 @@ import {
   resolveLightSpotCosines,
   buildFtUnifiedLightGlsl300,
 } from '../../foundation/pbr-core/FtUnifiedLightMath.js';
+import { normalizeShadowColor, deriveLegacyShadowStrength } from '../../foundation/shadows/FtShadowColorMath.js';
 
 export const FT_PBR_MAX_ADDITIONAL_SHADOW_TILES = 8;
 
@@ -23,6 +24,7 @@ uniform vec4 uFtLocalLightsPosRadius[4];     // xyz=worldPos, w=radius
 uniform vec4 uFtLocalLightsColorInt[4];      // rgb=color, a=intensity
 uniform vec4 uFtLocalLightsSpotDirOuter[4];  // xyz=spotDir(unit), w=outerCos (-2.0 = point light)
 uniform vec4 uFtLocalLightsExtShadow[4];     // x=falloff, y=innerCos, z=shadowTileIdx(-1=off, 0..7), w=modeStrength(0=off, (0,1]=spot, (2,3]=dualSpot)
+uniform vec4 uFtLocalLightsShadowColor[4];   // rgb=shadowColor [0..1]^3 (默认 0,0,0), a=1
 uniform sampler2D uFtAddLightsShadowAtlas;
 uniform mat4 uFtAddLightShadowMatrices[8];
 uniform vec4 uFtAddLightShadowRects[8];      // xy=u0,v0, zw=uScale,vScale
@@ -62,25 +64,32 @@ vec2 ftSampleAddShadowTile4TapGlsl(
   return vec2((s0 + s1 + s2 + s3) * 0.25, edgeWeight);
 }
 
-float ftEvalAdditionalLightShadowGlsl(vec3 wp, vec3 nGeom, vec3 lDir, vec4 extShadow) {
+float ftEvalAdditionalLightShadowRawGlsl(vec3 wp, vec3 nGeom, vec3 lDir, vec4 extShadow) {
   if (extShadow.w <= 0.001 || extShadow.z < -0.5) return 1.0;
   int t0 = clamp(int(floor(extShadow.z + 0.5)), 0, 7);
   bool isDual = extShadow.w > 1.5;
-  float strength = clamp(isDual ? (extShadow.w - 2.0) : extShadow.w, 0.0, 1.0);
   vec2 s0 = ftSampleAddShadowTile4TapGlsl(wp, nGeom, lDir, uFtAddLightShadowMatrices[t0], uFtAddLightShadowRects[t0], uFtAddLightShadowParams[t0]);
-  float rawLit = 1.0;
-  if (!isDual) {
-    rawLit = mix(1.0, s0.x, s0.y);
-  } else {
-    vec2 s1 = vec2(1.0, 0.0);
-    if (t0 < 7) {
-      int t1 = t0 + 1;
-      s1 = ftSampleAddShadowTile4TapGlsl(wp, nGeom, lDir, uFtAddLightShadowMatrices[t1], uFtAddLightShadowRects[t1], uFtAddLightShadowParams[t1]);
-    }
-    float wSum = s0.y + s1.y;
-    if (wSum > 1e-4) rawLit = mix(1.0, (s0.x * s0.y + s1.x * s1.y) / wSum, clamp(wSum, 0.0, 1.0));
+  if (!isDual) return mix(1.0, s0.x, s0.y);
+  vec2 s1 = vec2(1.0, 0.0);
+  if (t0 < 7) {
+    int t1 = t0 + 1;
+    s1 = ftSampleAddShadowTile4TapGlsl(wp, nGeom, lDir, uFtAddLightShadowMatrices[t1], uFtAddLightShadowRects[t1], uFtAddLightShadowParams[t1]);
   }
-  return mix(1.0, rawLit, strength);
+  float wSum = s0.y + s1.y;
+  return wSum > 1e-4 ? mix(1.0, (s0.x * s0.y + s1.x * s1.y) / wSum, clamp(wSum, 0.0, 1.0)) : 1.0;
+}
+
+float ftEvalAdditionalLightShadowGlsl(vec3 wp, vec3 nGeom, vec3 lDir, vec4 extShadow) {
+  if (extShadow.w <= 0.001 || extShadow.z < -0.5) return 1.0;
+  bool isDual = extShadow.w > 1.5;
+  float strength = clamp(isDual ? (extShadow.w - 2.0) : extShadow.w, 0.0, 1.0);
+  return mix(1.0, ftEvalAdditionalLightShadowRawGlsl(wp, nGeom, lDir, extShadow), strength);
+}
+
+vec3 ftEvalAdditionalLightShadowColorGlsl(vec3 wp, vec3 nGeom, vec3 lDir, vec4 extShadow, vec3 shadowColor) {
+  if (extShadow.w <= 0.001 || extShadow.z < -0.5) return vec3(1.0);
+  float rawLit = ftEvalAdditionalLightShadowRawGlsl(wp, nGeom, lDir, extShadow);
+  return mix(clamp(shadowColor, vec3(0.0), vec3(1.0)), vec3(1.0), clamp(rawLit, 0.0, 1.0));
 }
 `;
 
@@ -91,6 +100,7 @@ export function createFtPbrLocalLightUniforms({ THREE = null, backendAdapter = n
   const colorInt = Array.from({ length: slotCount }, () => makeBackendVec4(backendCtx, 1, 0.8, 0.5, 0));
   const spotDirOuter = Array.from({ length: slotCount }, () => makeBackendVec4(backendCtx, 0, -1, 0, POINT_LIGHT_OUTER_COS_SENTINEL));
   const extShadow = Array.from({ length: slotCount }, () => makeBackendVec4(backendCtx, DEFAULT_BOX_LIGHT_FALLOFF, 0, -1, 0));
+  const shadowColorArr = Array.from({ length: slotCount }, () => makeBackendVec4(backendCtx, 0, 0, 0, 1));
   const shadowMatrices = Array.from({ length: FT_PBR_MAX_ADDITIONAL_SHADOW_TILES }, () => makeBackendMat4(backendCtx));
   const shadowRects = Array.from({ length: FT_PBR_MAX_ADDITIONAL_SHADOW_TILES }, () => makeBackendVec4(backendCtx, 0, 0, 0, 0));
   const shadowParams = Array.from({ length: FT_PBR_MAX_ADDITIONAL_SHADOW_TILES }, () => makeBackendVec4(backendCtx, 1 / 2048, 0.01, 0.0006, 0.2));
@@ -100,6 +110,7 @@ export function createFtPbrLocalLightUniforms({ THREE = null, backendAdapter = n
     uFtLocalLightsColorInt: { value: colorInt },
     uFtLocalLightsSpotDirOuter: { value: spotDirOuter },
     uFtLocalLightsExtShadow: { value: extShadow },
+    uFtLocalLightsShadowColor: { value: shadowColorArr },
     uFtAddLightsShadowAtlas: { value: fallbackWhiteTex },
     uFtAddLightShadowMatrices: { value: shadowMatrices },
     uFtAddLightShadowRects: { value: shadowRects },
@@ -127,11 +138,13 @@ export function writeFtPbrLocalLightSlot(uniforms, slotIndex, spec = {}, parseCo
 
   const falloff = Number.isFinite(Number(spec.falloff)) ? Math.max(0, Math.min(64, Number(spec.falloff))) : DEFAULT_BOX_LIGHT_FALLOFF;
   const tileIdx = Number.isFinite(Number(spec.shadowTileIndex)) ? Number(spec.shadowTileIndex) : -1.0;
-  const shStr = clamp01(sanitizeFinite(spec.shadowStrength, 1.0));
+  const shRgb = normalizeShadowColor(spec.shadowColor, spec.shadowStrength);
+  const shStr = clamp01(deriveLegacyShadowStrength(spec.shadowColor, spec.shadowStrength));
   let packedModeStr = 0.0;
   if (tileIdx >= 0 && shStr > 0.001) {
     packedModeStr = (spec.shadowMode === 2 || (!isSpot && spec.castShadow)) ? (2.0 + shStr) : shStr;
   }
   uniforms.uFtLocalLightsExtShadow.value[idx].set(falloff, innerCos, tileIdx, packedModeStr);
+  uniforms.uFtLocalLightsShadowColor?.value?.[idx]?.set?.(shRgb[0], shRgb[1], shRgb[2], 1.0);
   return true;
 }

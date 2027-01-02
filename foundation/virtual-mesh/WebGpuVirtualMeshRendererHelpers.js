@@ -6,6 +6,7 @@ import { WGSL_VIRTUAL_MESH_INSTANCE_CULL_COMPUTE, WGSL_VIRTUAL_MESH_DAG_CULL_COM
 import { computeCsmPenumbraScales, computeAdaptiveCsmBiases } from './WebGpuCsmMinMipPass.js';
 import { FT_TSR_PRESETS } from './WebGpuFtTsrPass.js';
 import { resolveInterruptedPassViewMode } from './VirtualMeshRenderGraph.js';
+import { normalizeShadowColor } from '../shadows/FtShadowColorMath.js';
 
 /** 分配 VirtualMesh 渲染管线所需的全部静态/动态 GPU Storage、Indirect 与 Uniform 缓冲。 */
 export function createVmGpuBuffers({
@@ -181,9 +182,12 @@ export function writeVmCullUniforms({
 
 export const MAX_VM_ADDITIONAL_DIR_LIGHTS = 3;
 
-/** 将最多 3 盏附加平行光（配合主光共 4 盏）打包为 24×f32（前 12=dir+intensity，后 12=rgb+active），自动跳过 enabled===false。 */
-export function packAdditionalDirLightsToFloat32(dirLights = [], out24 = new Float32Array(24)) {
+/** 将最多 3 盏附加平行光（配合主光共 4 盏）打包为 24×f32（并同步打包 12×f32 统一 shadowColor），自动跳过 enabled===false。 */
+export function packAdditionalDirLightsToFloat32(dirLights = [], out24 = new Float32Array(24), outShadowColors12 = null) {
   out24.fill(0);
+  if (outShadowColors12) {
+    for (let k = 0; k < 3; k += 1) { outShadowColors12[k * 4] = 0; outShadowColors12[k * 4 + 1] = 0; outShadowColors12[k * 4 + 2] = 0; outShadowColors12[k * 4 + 3] = 1; }
+  }
   const list = Array.isArray(dirLights) ? dirLights : [];
   let activeCount = 0;
   for (let i = 0; i < list.length && activeCount < MAX_VM_ADDITIONAL_DIR_LIGHTS; i += 1) {
@@ -198,12 +202,16 @@ export function packAdditionalDirLightsToFloat32(dirLights = [], out24 = new Flo
     const o = activeCount * 4;
     out24[o] = dx; out24[o + 1] = dy; out24[o + 2] = dz; out24[o + 3] = intensity;
     out24[12 + o] = r; out24[13 + o] = g; out24[14 + o] = b; out24[15 + o] = 0.0;
+    if (outShadowColors12) {
+      const sc = normalizeShadowColor(L.shadowColor, L.shadowStrength);
+      outShadowColors12[o] = sc[0]; outShadowColors12[o + 1] = sc[1]; outShadowColors12[o + 2] = sc[2]; outShadowColors12[o + 3] = 1.0;
+    }
     activeCount += 1;
   }
-  return { data: out24, activeCount };
+  return { data: out24, shadowColors: outShadowColors12, activeCount };
 }
 
-/** 将本帧 Tile PBR Resolve 参数（VP、CSM 级联矩阵、PCSS 半影/偏移、多平行光与正交标志）写入 resolveUniform 并上传 GPU。 */
+/** 将本帧 Tile PBR Resolve 参数（VP、CSM 级联矩阵、PCSS、多平行光、全光源统一 Shadow Color）写入 resolveUniform 并上传 GPU。 */
 export function writeVmResolveUniforms({
   device, resolveUniformGpu, resolveBuf, resolveF32, resolveU32,
   effVp, csmMats, csm, rtW, rtH, curViewMode, csmEnabled, curShadowFilter,
@@ -211,8 +219,9 @@ export function writeVmResolveUniforms({
   ssShadowEnabled, curPcssSoftness, curPcssMaxPen, camFwdScratch, orthoFlag,
   bentNormalStrength = 1.0, specularAaStrength = 1.0, specularAaMaxVar = 0.18,
   giVolumeSkyVis = 1.0, giVolumeIblInt = 1.0, giVolumeIblRoughBias = 0.0, giVolumeActive = false,
-  addShadowVPs = null, addShadowParams = null, addDirLights = null, addDirShadowTiles = null, clusterZNear = 0.5, clusterZFar = 600.0,
-  vsmEnabled = false, vsmDebugOverlay = false, vsmPoolPagesPerSide = 32,
+  addShadowVPs = null, addShadowParams = null, addDirLights = null, addDirShadowTiles = null,
+  sunShadowColor = [0, 0, 0], shadowTransmittanceEnabled = true, addDirShadowColors = null,
+  clusterZNear = 0.5, clusterZFar = 600.0, vsmEnabled = false, vsmDebugOverlay = false, vsmPoolPagesPerSide = 32,
 }) {
   const penScales = computeCsmPenumbraScales(csm.lastHalfExtents, csm.shadowMapSize, curPcssSoftness, csm.lastZSpans);
   const biases = computeAdaptiveCsmBiases(csm.lastHalfExtents, csm.shadowMapSize, csm.lastZSpans);
@@ -233,7 +242,11 @@ export function writeVmResolveUniforms({
   resolveF32[143] = vsmEnabled ? 1.0 : 0.0; resolveF32[147] = vsmDebugOverlay ? 1.0 : 0.0; resolveF32[151] = Number(vsmPoolPagesPerSide) || 32.0;
   resolveF32[155] = bentNormalStrength; resolveF32[159] = specularAaStrength; resolveF32[163] = giVolumeSkyVis; resolveF32[167] = giVolumeIblInt;
   resolveF32[171] = giVolumeIblRoughBias; resolveF32[175] = specularAaMaxVar; resolveF32[179] = giVolumeActive ? 1.0 : 0.0;
-  if (addShadowVPs && addShadowVPs.length >= 128) resolveF32.set(addShadowVPs.subarray(0, 128), 180); else resolveF32.fill(0, 180, 308);
+  if (addShadowVPs && addShadowVPs.length >= 112) resolveF32.set(addShadowVPs.subarray(0, 112), 180); else resolveF32.fill(0, 180, 292);
+  const sunSh = normalizeShadowColor(sunShadowColor);
+  resolveF32[292] = sunSh[0]; resolveF32[293] = sunSh[1]; resolveF32[294] = sunSh[2]; resolveF32[295] = shadowTransmittanceEnabled ? 1.0 : 0.0;
+  if (addDirShadowColors && addDirShadowColors.length >= 12) resolveF32.set(addDirShadowColors.subarray(0, 12), 296);
+  else { resolveF32.fill(0, 296, 308); resolveF32[299] = 1; resolveF32[303] = 1; resolveF32[307] = 1; }
   if (addShadowParams && addShadowParams.length >= 32) resolveF32.set(addShadowParams.subarray(0, 32), 308); else resolveF32.fill(0, 308, 340);
   if (addDirLights && addDirLights.length >= 24) {
     resolveF32.set(addDirLights.subarray(0, 24), 340);
@@ -332,6 +345,8 @@ export function buildVmRendererStats(s) {
     shadowAtlasStats: s.additionalShadowPass ? (s.additionalShadowPass.getShadowAtlasStats ? s.additionalShadowPass.getShadowAtlasStats() : s.additionalShadowPass.getAtlasStats()) : null,
     shadowMode: s.shadowMode || 'atlas_adaptive',
     vsmStats: s.vsmPass ? s.vsmPass.getStats() : null,
+    sunShadowColor: s.sunShadowColor ? [...s.sunShadowColor] : [0, 0, 0],
+    shadowTransmittanceStats: s.shadowTransmittancePass ? s.shadowTransmittancePass.getStats() : null,
     waterEnabled: s.waterPass.isEnabled,
     supportsSubgroups: s.supportsSubgroups,
     autoDrsEnabled: s.autoDrsEnabled,

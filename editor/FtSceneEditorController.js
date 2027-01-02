@@ -156,18 +156,21 @@ export function createFtSceneEditorController({
     return command.slot;
   }
 
-  /** 执行软删除当前选中物体或光源（支持 Ctrl+Z 一键复活）。 */
-  function executeDeleteSelected() {
+  /** 执行软删除选中或显式传入的物体/光源/自定义实体（100% 进撤销栈，支持 Ctrl+Z 一键复活）。 */
+  function executeDeleteSelected(explicitEntity = null) {
     if (stack.isLocked) {
-      historyPanel.showToast('🔒 Play 运行态已锁定编辑删除');
+      historyPanel.showToast('Play 运行态已锁定编辑删除');
       return false;
     }
-    const selection = sceneAdapter.getSelection?.();
+    const selection = explicitEntity || sceneAdapter.getSelection?.();
     if (!selection) return false;
     if (selection.kind === 'light') {
       const beforeLights = sceneAdapter.getLights?.() || [];
-      const index = Number(selection.id);
-      if (index < 0 || index >= beforeLights.length) return false;
+      let index = Number(selection.id);
+      if ((!Number.isInteger(index) || index < 0 || index >= beforeLights.length) && selection.lightId != null) {
+        index = beforeLights.findIndex((l) => String(l?.id) === String(selection.lightId));
+      }
+      if (!Number.isInteger(index) || index < 0 || index >= beforeLights.length) return false;
       const afterLights = beforeLights.filter((_, i) => i !== index);
       executeLightsChange(`删除光源 #${index + 1}`, beforeLights, afterLights, index, -1);
       historyPanel.showToast(`已删除 光源 #${index + 1}（Ctrl+Z 可恢复）`);
@@ -176,14 +179,12 @@ export function createFtSceneEditorController({
     if (selection.kind === 'mesh') {
       const slotId = Number(selection.id);
       const beforeTransform = {
-        position: [...selection.position],
-        rotationDeg: [...selection.rotationDeg],
-        scale: [...selection.scale],
+        position: Array.isArray(selection.position) && selection.position.length >= 3 ? [...selection.position] : [0, 0, 0],
+        rotationDeg: Array.isArray(selection.rotationDeg) && selection.rotationDeg.length >= 3 ? [...selection.rotationDeg] : [0, 0, 0],
+        scale: Array.isArray(selection.scale) && selection.scale.length >= 3 ? [...selection.scale] : [1, 1, 1],
       };
       stack.execute(createInstanceDeleteUndoCommand({
-        slotId,
-        label: `删除 ${selection.label || `物体 #${slotId}`}`,
-        beforeTransform,
+        slotId, label: `删除 ${selection.label || `物体 #${slotId}`}`, beforeTransform,
         setInstanceVisible: (slot, visible, transform) => sceneAdapter.setInstanceVisible?.(slot, visible, transform),
         purgeInstance: (slot) => sceneAdapter.purgeInstance?.(slot),
         onSelectSlot: (slot) => sceneAdapter.selectTarget?.('mesh', slot),
@@ -192,9 +193,7 @@ export function createFtSceneEditorController({
       historyPanel.showToast(`已删除 ${selection.label || `物体 #${slotId}`}（Ctrl+Z 可恢复）`);
       return true;
     }
-    if (typeof sceneAdapter.deleteCustomEntity === 'function') {
-      return Boolean(sceneAdapter.deleteCustomEntity(selection));
-    }
+    if (typeof sceneAdapter.deleteCustomEntity === 'function') return Boolean(sceneAdapter.deleteCustomEntity(selection));
     return false;
   }
 
@@ -227,10 +226,7 @@ export function createFtSceneEditorController({
     return true;
   }
 
-  function markSaved() {
-    stack.markSaved();
-    historyPanel.showToast('💾 已标记当前为保存点');
-  }
+  function markSaved() { stack.markSaved(); historyPanel.showToast('已标记当前为保存点'); }
 
   // 3. 零耦合向顶部 FT 菜单栏注册「编辑」分组（严格沿用规范 order 保证跨页菜单顺序 100% 一致）
   if (menuRegistry) {

@@ -74,6 +74,18 @@ export {
   createFtCloudShadowController,
 } from './foundation/atmosphere/index.js';
 export {
+  DEFAULT_SHADOW_COLOR, normalizeShadowColor, hasEffectiveShadowColor, deriveLegacyShadowStrength,
+  evaluateShadowColorFactorCpu, packShadowColorRgb24Float, unpackShadowColorRgb24Float,
+  combineOpaqueAndTransmittanceShadow, WGSL_FT_SHADOW_COLOR_HELPER, GLSL300_FT_SHADOW_COLOR_HELPER,
+  FT_SHADOW_TRANSMITTANCE_RESOLUTION, FT_SHADOW_TRANSMITTANCE_FORMAT, FT_SHADOW_TRANSMITTANCE_VRAM_BYTES,
+  FT_SHADOW_TRANSMITTANCE_DEFAULTS, FT_SHADOW_CUTOFF_QUEUE_RANGE, FT_SHADOW_CUTOFF_DEFAULTS,
+  buildShadowTransmittancePipelineConfig, evaluateTransmittanceStackCpu, shouldRunShadowCasterCutoff,
+  WGSL_FT_SHADOW_TRANSMITTANCE_PASS, WGSL_FT_SHADOW_TRANSMITTANCE_SAMPLER_HELPER,
+  GLSL300_FT_SHADOW_TRANSMITTANCE_VERT, GLSL300_FT_SHADOW_TRANSMITTANCE_FRAG,
+  WGSL_FT_SHADOW_CASTER_CUTOFF_PASS, GLSL300_FT_SHADOW_CASTER_CUTOFF_VERT, GLSL300_FT_SHADOW_CASTER_CUTOFF_FRAG,
+  createFtShadowTransmittanceAndCutoffPass,
+} from './foundation/shadows/index.js';
+export {
   FT_BOX_POST_EFFECT_PRESETS, WGSL_FT_BOX_POST_EFFECTS_COMPUTE, GLSL300_FT_BOX_POST_EFFECTS_VERT,
   GLSL300_FT_BOX_POST_EFFECTS_FRAG, evaluateBoxPostEffectPixelCpu, FT_BOX_POST_UNIFORM_BYTES,
   FT_BOX_POST_STORAGE_BUFFER_COUNT, createFtBoxPostEffectsPass,
@@ -284,6 +296,13 @@ export {
   FT_SPLIT_SCREEN_POLICY_SCHEMA, FT_SPLIT_SCREEN_LAYOUTS, computeSplitScreenBudgetPolicy,
   createFtSplitScreenBudgetPolicy,
 } from './world/performance/index.js';
+export {
+  FT_TRANSACTION_SERVICE_SCHEMA, createFtTransactionService,
+  FT_SCENE_ENTITY_KINDS, FT_SCENE_MUTATION_GATEWAY_SCHEMA, normalizeSceneEntityKind,
+  createFtInMemorySceneStore, createFtSceneMutationGateway,
+  FT_TRANSACTION_AUDIT_SCHEMA, assertGatewayCoversAllEntityKinds,
+  createGuardedMutationHandlers, auditSourceForUntrackedDeletes,
+} from './world/transaction/index.js';
 export {
   FT_GAS_SNAPSHOT_SCHEMA, FT_EFFECT_STACK_POLICIES, FT_DEFAULT_GAS_ATTRIBUTES,
   createFtGameplayTagContainer, createFtGameplayAbilityAndTagSystem,

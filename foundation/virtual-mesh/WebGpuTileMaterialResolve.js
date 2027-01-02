@@ -20,7 +20,7 @@ struct VmPbrResolveUniforms {
   sunColorAndBias : vec4<f32>, cascadeSplits : vec4<f32>, shCoeffs : array<vec4<f32>, 9>,
   envSkyZenith : vec4<f32>, envSkyHorizon : vec4<f32>, envGroundAlbedo : vec4<f32>, envReflGround : vec4<f32>,
   envReflSky : vec4<f32>, envHorizonGlow : vec4<f32>, envDustColor : vec4<f32>, envFogColor : vec4<f32>,
-  sh16Band3 : array<vec4<f32>, 7>, addShadowVPs : array<mat4x4<f32>, 8>, addShadowParams : array<vec4<f32>, 8>,
+  sh16Band3 : array<vec4<f32>, 7>, addShadowVPs : array<mat4x4<f32>, 7>, sunShadowColorAndMode : vec4<f32>, addDirShadowColors : array<vec4<f32>, 3>, addShadowParams : array<vec4<f32>, 8>,
   addDirLightDirs : array<vec4<f32>, 3>, addDirLightCols : array<vec4<f32>, 3>,
 };
 struct VmClusterMeta { boundSphere : vec4<f32>, coneAndCutoff : vec4<f32>, lodErrors : vec4<f32>, geomRange : vec4<u32>, selfLodSphere : vec4<f32>, parentLodSphere : vec4<f32>, };
@@ -316,17 +316,19 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
   if (pbrMode == 3u) { F0 *= mix(vec3<f32>(1.0), ftHsvToRgb(vec3<f32>(fract((1.0 - ndv) * 1.8), 0.85, 1.0)), clamp(extraStr, 0.0, 1.0)); }
   let msGain = ftRoughMetalMultiScatterGain(F0, roughAa, ndv);
   var directLight = vec3<f32>(0.0);
+  let sunShCol = clamp(uRes.sunShadowColorAndMode.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
   for (var di : u32 = 0u; di < 4u; di = di + 1u) {
     let isMain = di == 0u; let aIdx = select(di - 1u, 0u, isMain);
-    let dInt = select(uRes.addDirLightDirs[aIdx].w, uRes.sunDirAndIntensity.w * shadow, isMain);
+    let dInt = select(uRes.addDirLightDirs[aIdx].w, uRes.sunDirAndIntensity.w, isMain);
     if (dInt > 1e-4) {
       let dDir = normalize(select(uRes.addDirLightDirs[aIdx].xyz, sunDir, isMain));
-      var dVis : f32 = 1.0;
+      var dVis : f32 = select(1.0, shadow, isMain);
       if (!isMain && uRes.addDirLightCols[aIdx].w >= 0.5) {
         let dSh = ftSampleAtlasShadowTile4Tap(shadowAtlasTex, shadowMetaTex, shadowCmpSampler, wp, nGeom, dDir, i32(round(uRes.addDirLightCols[aIdx].w)) - 1);
         dVis = mix(1.0, dSh.x, dSh.y);
       }
-      if (dVis > 0.001) { directLight += ftEvalPbr1DirectLight(n, surfT, surfB, V, dDir, baseCol, F0, msGain, roughAa, a2, k, metal, pbrMode, extraStr, select(uRes.addDirLightCols[aIdx].rgb, uRes.sunColorAndBias.rgb, isMain) * (dInt * dVis)); }
+      let dShFac = ftApplyShadowColor(dVis, select(clamp(uRes.addDirShadowColors[aIdx].rgb, vec3<f32>(0.0), vec3<f32>(1.0)), sunShCol, isMain));
+      if (max(dShFac.x, max(dShFac.y, dShFac.z)) > 0.001) { directLight += ftEvalPbr1DirectLight(n, surfT, surfB, V, dDir, baseCol, F0, msGain, roughAa, a2, k, metal, pbrMode, extraStr, select(uRes.addDirLightCols[aIdx].rgb, uRes.sunColorAndBias.rgb, isMain) * dInt * dShFac); }
     }
   }
   let cluZNear = select(FT_CLUSTER_DEFAULT_Z_NEAR, uRes.shCoeffs[8].w, uRes.shCoeffs[8].w > 1e-4);
@@ -342,15 +344,16 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(local_invocatio
       let atten = ftEvalUnifiedLocalLightAtten(toL, lPosR.w, lColI.w, lExt.x, lDirC.xyz, lDirC.w, lExt.y);
       if (atten <= 0.0005 || distSq <= 1e-6) { continue; }
       let L = toL * inverseSqrt(distSq);
-      var locVis : f32 = 1.0;
+      var locShFac = vec3<f32>(1.0);
       if (lExt.w > 0.001 && lExt.z >= 3.0) {
         let tile0 = i32(round(lExt.z)) - 3; let dual = lExt.w > 1.5;
         let s0 = ftSampleAtlasShadowTile4Tap(shadowAtlasTex, shadowMetaTex, shadowCmpSampler, wp, nGeom, L, tile0);
         var s1 = vec2<f32>(1.0, 0.0);
         if (dual && tile0 < 63) { s1 = ftSampleAtlasShadowTile4Tap(shadowAtlasTex, shadowMetaTex, shadowCmpSampler, wp, nGeom, L, tile0 + 1); }
-        locVis = ftResolveLocalShadowFactor(s0, s1, dual, select(lExt.w, lExt.w - 2.0, dual));
+        let mCol = ftLoadAtlasTileShadowColor(shadowMetaTex, tile0);
+        locShFac = ftResolveLocalShadowColorFactor(s0, s1, dual, mCol.rgb, mCol.w, select(lExt.w, lExt.w - 2.0, dual));
       }
-      if (locVis > 0.001) { directLight += ftEvalPbr1DirectLight(n, surfT, surfB, V, L, baseCol, F0, msGain, roughAa, a2, k, metal, pbrMode, extraStr, lColI.rgb * (atten * locVis)); }
+      if (max(locShFac.x, max(locShFac.y, locShFac.z)) > 0.001) { directLight += ftEvalPbr1DirectLight(n, surfT, surfB, V, L, baseCol, F0, msGain, roughAa, a2, k, metal, pbrMode, extraStr, lColI.rgb * atten * locShFac); }
     }
   }
 

@@ -1,8 +1,9 @@
-// FtShadowAtlasAllocator.js — L0 4096×4096 自适应四叉树 2D Shadow Atlas 分配器 + 最多 4 盏平行光阴影调度（0 DOM / 0 Three · <=200L）。
-// 架构优势：单张 depth32float 2D Atlas（4096² / 自动降级 2048²）+ 6×64 rgba32float 元数据纹理，0 新增 Storage Buffer，支持 3 辅助平行光 + 32~64 局部阴影灯！
+// FtShadowAtlasAllocator.js — L0 4096×4096 自适应四叉树 2D Shadow Atlas 分配器 + 4 平行光/64 局部光统一 Shadow Color（0 DOM / 0 Three · <=200L）。
+// 架构优势：单张 depth32float 2D Atlas + 6×64 rgba32float 元数据（rect.w 精确无损打包 RGB888 shadowColor，0 显存增量），0 新增 Storage Buffer！
 
 import { extractFrustumPlanes6Into } from './VirtualMeshDagSelector.js';
 import { FT_LOCAL_SHADOW_MODES, resolveLightSpotCosines } from '../pbr-core/FtUnifiedLightMath.js';
+import { normalizeShadowColor, deriveLegacyShadowStrength, packShadowColorRgb24Float } from '../shadows/FtShadowColorMath.js';
 export { WGSL_SHADOW_ATLAS_TILE_CLEAR_VERT, WGSL_SHADOW_ATLAS_SAMPLER_HELPER } from './FtShadowAtlasWgsl.js';
 
 export const DEFAULT_SHADOW_ATLAS_SIZE = 4096, FALLBACK_SHADOW_ATLAS_SIZE = 2048, MAX_SHADOW_ATLAS_TILES = 64, SHADOW_ATLAS_META_STRIDE_F32 = 24, SHADOW_ATLAS_DP_SCALE = 0.88;
@@ -101,11 +102,11 @@ export function allocateAdaptiveShadowAtlasTiles({
   const metaFloat32 = new Float32Array(MAX_SHADOW_ATLAS_TILES * SHADOW_ATLAS_META_STRIDE_F32);
   const localAssignments = localLights.map(() => ({ layerIndex: -1.0, mode: FT_LOCAL_SHADOW_MODES.NONE, packedModeStrength: 0.0 }));
   const q = (v) => Math.round((Number(v) || 0) * 2000);
-  const pushMeta = (tIdx, vp16, rect, params4) => {
+  const pushMeta = (tIdx, vp16, rect, params4, shColor3 = [0, 0, 0]) => {
     const o = tIdx * SHADOW_ATLAS_META_STRIDE_F32;
     metaFloat32.set(vp16, o);
     metaFloat32[o + 16] = rect.x * invAtlas; metaFloat32[o + 17] = rect.y * invAtlas;
-    metaFloat32[o + 18] = rect.size * invAtlas; metaFloat32[o + 19] = rect.size * invAtlas;
+    metaFloat32[o + 18] = rect.size * invAtlas; metaFloat32[o + 19] = packShadowColorRgb24Float(shColor3);
     metaFloat32[o + 20] = params4[0]; metaFloat32[o + 21] = params4[1]; metaFloat32[o + 22] = params4[2]; metaFloat32[o + 23] = params4[3];
   };
 
@@ -120,14 +121,15 @@ export function allocateAdaptiveShadowAtlasTiles({
     const dir3 = norm3(L.direction?.[0] ?? 0.4, L.direction?.[1] ?? 0.8, L.direction?.[2] ?? 0.4, [0.4, 0.8, 0.4]);
     const ortho = buildTexelSnappedDirOrthoMatrix(camPos3, camForward3, dir3, L.shadowHalfExtent || dirOrthoHalfExtent, rect.size);
     const tIdx = tiles.length;
+    const shColor = normalizeShadowColor(L.shadowColor, L.shadowStrength);
     const params4 = [invAtlas, Math.max(0.06, ortho.texelWorld * 1.45), Math.max(0.0004, (ortho.texelWorld / ortho.zSpan) * 2.2), 0.0];
-    pushMeta(tIdx, ortho.vp16, rect, params4);
+    pushMeta(tIdx, ortho.vp16, rect, params4, shColor);
     tiles.push({
       tileIndex: tIdx, sliceIndex: tIdx, layerIndex: baseLayer + tIdx, lightIndex: i, kind: 'directional',
       mode: SHADOW_TILE_MODES.DIR_ORTHO, isDualParaboloid: false, isDirectional: true,
       x: rect.x, y: rect.y, size: rect.size, pos3: [camPos3[0] || 0, camPos3[1] || 0, camPos3[2] || 0],
       dir3, near: 1.0, far: ortho.zSpan, radius: ortho.halfExt, halfExt: ortho.halfExt, isStatic: L.isStatic !== false,
-      vp16: ortho.vp16, planes24: ortho.planes24, params4,
+      vp16: ortho.vp16, planes24: ortho.planes24, params4, shadowColor: shColor,
       poseKey: `dir:${L.id ?? i}:${rect.x},${rect.y},${rect.size}|${q(dir3[0])},${q(dir3[1])},${q(dir3[2])}|${q(ortho.snappedOrigin[0])},${q(ortho.snappedOrigin[1])},${q(ortho.snappedOrigin[2])}`,
     });
     dirTileIndices[i] = tIdx; dirShadowCount += 1;
@@ -137,13 +139,14 @@ export function allocateAdaptiveShadowAtlasTiles({
   for (let i = 0; i < localLights.length; i += 1) {
     const L = localLights[i];
     if (!L || L.enabled === false || !L.castShadow) continue;
-    const str = Number.isFinite(Number(L.shadowStrength)) ? Math.max(0, Math.min(1, Number(L.shadowStrength))) : 1.0;
+    const shColor = normalizeShadowColor(L.shadowColor, L.shadowStrength);
+    const str = deriveLegacyShadowStrength(L.shadowColor, L.shadowStrength);
     const rawR = Number(L.radius ?? L.range ?? 16), inten = Math.max(0, Number(L.intensity ?? 1));
     if (str <= 0.001 || inten <= 0.001 || !Number.isFinite(rawR) || rawR <= 0.001) continue;
     const px = Number(L.x ?? L.position?.[0] ?? 0), py = Number(L.y ?? L.position?.[1] ?? 2), pz = Number(L.z ?? L.position?.[2] ?? 0);
     const dx = px - (Number(camPos3?.[0]) || 0), dy = py - (Number(camPos3?.[1]) || 0), dz = pz - (Number(camPos3?.[2]) || 0);
     const isSpot = L.type === 'spot' || L.lightType === 'spot' || Number(L.outerCos) > -1;
-    cands.push({ lightIndex: i, lightKey: L.id != null ? String(L.id) : String(i), light: L, isSpot, pos3: [px, py, pz], radius: Math.max(0.5, rawR), str, priority: Number(L.shadowPriority) || 0, distSq: dx * dx + dy * dy + dz * dz });
+    cands.push({ lightIndex: i, lightKey: L.id != null ? String(L.id) : String(i), light: L, isSpot, pos3: [px, py, pz], radius: Math.max(0.5, rawR), str, shadowColor: shColor, priority: Number(L.shadowPriority) || 0, distSq: dx * dx + dy * dy + dz * dz });
   }
   cands.sort((a, b) => (b.priority - a.priority) || (a.distSq - b.distSq) || (a.lightIndex - b.lightIndex));
   const dense = cands.length > 14;
@@ -165,9 +168,9 @@ export function allocateAdaptiveShadowAtlasTiles({
       const vp16 = buildSpotVp(c.pos3, dir3, fovRad, near, far), tIdx = tiles.length;
       const planes24 = extractFrustumPlanes6Into(vp16, new Float32Array(24));
       const params4 = [invAtlas, ((2 * Math.tan(fovRad * 0.5)) / rect.size) * nBiasScale, zBiasBase, near];
-      pushMeta(tIdx, vp16, rect, params4);
-      tiles.push({ tileIndex: tIdx, sliceIndex: tIdx, layerIndex: baseLayer + tIdx, lightIndex: c.lightIndex, kind: 'spot', mode: FT_LOCAL_SHADOW_MODES.SPOT_1LAYER, isDualParaboloid: false, isDirectional: false, x: rect.x, y: rect.y, size: rect.size, pos3: c.pos3, dir3, fovRad, near, far, radius: c.radius, isStatic, vp16, planes24, params4, poseKey: `sp:${c.lightKey}:${rect.x},${rect.y},${rect.size}|${q(c.pos3[0])},${q(c.pos3[1])},${q(c.pos3[2])}|${q(dir3[0])},${q(dir3[1])},${q(dir3[2])}|${q(fovRad)}|${q(far)}` });
-      localAssignments[c.lightIndex] = { layerIndex: baseLayer + tIdx, mode: FT_LOCAL_SHADOW_MODES.SPOT_1LAYER, packedModeStrength: Math.max(0.001, Math.min(1.0, c.str)) };
+      pushMeta(tIdx, vp16, rect, params4, c.shadowColor);
+      tiles.push({ tileIndex: tIdx, sliceIndex: tIdx, layerIndex: baseLayer + tIdx, lightIndex: c.lightIndex, kind: 'spot', mode: FT_LOCAL_SHADOW_MODES.SPOT_1LAYER, isDualParaboloid: false, isDirectional: false, x: rect.x, y: rect.y, size: rect.size, pos3: c.pos3, dir3, fovRad, near, far, radius: c.radius, isStatic, vp16, planes24, params4, shadowColor: c.shadowColor, poseKey: `sp:${c.lightKey}:${rect.x},${rect.y},${rect.size}|${q(c.pos3[0])},${q(c.pos3[1])},${q(c.pos3[2])}|${q(dir3[0])},${q(dir3[1])},${q(dir3[2])}|${q(fovRad)}|${q(far)}` });
+      localAssignments[c.lightIndex] = { layerIndex: baseLayer + tIdx, mode: FT_LOCAL_SHADOW_MODES.SPOT_1LAYER, packedModeStrength: Math.max(0.001, Math.min(1.0, c.str)), shadowColor: c.shadowColor };
       localShadowCount += 1;
     } else {
       const r0 = quad.allocate(want, minTile), r1 = r0 ? quad.allocate(want, minTile) : null; if (!r0 || !r1) continue;
@@ -175,10 +178,10 @@ export function allocateAdaptiveShadowAtlasTiles({
       const baseT = tiles.length, cones = [dir0, dir1], rects = [r0, r1];
       for (let k = 0; k < 2; k += 1) {
         const tIdx = baseT + k, rect = rects[k], vp16 = buildDpMat(c.pos3, cones[k]), params4 = [invAtlas, (nBiasScale * 2.2) / rect.size, zBiasBase * 1.4, -far];
-        pushMeta(tIdx, vp16, rect, params4);
-        tiles.push({ tileIndex: tIdx, sliceIndex: tIdx, layerIndex: baseLayer + tIdx, lightIndex: c.lightIndex, kind: 'point_dp', mode: FT_LOCAL_SHADOW_MODES.POINT_DUAL_SPOT_2LAYER, isDualParaboloid: true, isDirectional: false, x: rect.x, y: rect.y, size: rect.size, pos3: c.pos3, dir3: cones[k], fovRad: 148 * DEG_TO_RAD, near, far, radius: c.radius, isStatic, vp16, params4, poseKey: `pt:${c.lightKey}:${k}:${rect.x},${rect.y},${rect.size}|${q(c.pos3[0])},${q(c.pos3[1])},${q(c.pos3[2])}|${q(cones[k][0])},${q(cones[k][1])},${q(cones[k][2])}|${q(far)}` });
+        pushMeta(tIdx, vp16, rect, params4, c.shadowColor);
+        tiles.push({ tileIndex: tIdx, sliceIndex: tIdx, layerIndex: baseLayer + tIdx, lightIndex: c.lightIndex, kind: 'point_dp', mode: FT_LOCAL_SHADOW_MODES.POINT_DUAL_SPOT_2LAYER, isDualParaboloid: true, isDirectional: false, x: rect.x, y: rect.y, size: rect.size, pos3: c.pos3, dir3: cones[k], fovRad: 148 * DEG_TO_RAD, near, far, radius: c.radius, isStatic, vp16, params4, shadowColor: c.shadowColor, poseKey: `pt:${c.lightKey}:${k}:${rect.x},${rect.y},${rect.size}|${q(c.pos3[0])},${q(c.pos3[1])},${q(c.pos3[2])}|${q(cones[k][0])},${q(cones[k][1])},${q(cones[k][2])}|${q(far)}` });
       }
-      localAssignments[c.lightIndex] = { layerIndex: baseLayer + baseT, mode: FT_LOCAL_SHADOW_MODES.POINT_DUAL_SPOT_2LAYER, packedModeStrength: 2.0 + Math.max(0.001, Math.min(1.0, c.str)) };
+      localAssignments[c.lightIndex] = { layerIndex: baseLayer + baseT, mode: FT_LOCAL_SHADOW_MODES.POINT_DUAL_SPOT_2LAYER, packedModeStrength: 2.0 + Math.max(0.001, Math.min(1.0, c.str)), shadowColor: c.shadowColor };
       localShadowCount += 1;
     }
   }

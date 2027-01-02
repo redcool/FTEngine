@@ -233,9 +233,12 @@ test('TC-D148-02 [P0]: 大纲全对象双击精确定位 + Inspector 全 7 类�
   findField('mesh.roughness').value = '0.12'; findField('mesh.roughness').trigger('input');
   assert.equal(mat0.roughness, 0.12);
 
-  // 删除 DirectionalLight -> 零默认主平行光，大纲出现 +主光 按钮可一键恢复
+  // 决策 #192：Inspector 已移除冗余聚焦/删除钮（保留快捷键与大纲右键删除）；删除 DirectionalLight -> 零默认主平行光，大纲出现 +主光 按钮可一键恢复
   findRow('directional_light:main_sun').trigger('click');
-  env.walk(inspector.rootElement).find((n) => n.dataset?.ftInspAction === 'delete').trigger('click');
+  assert.equal(env.walk(inspector.rootElement).find((n) => n.dataset?.ftInspAction === 'delete'), undefined);
+  assert.equal(env.walk(inspector.rootElement).find((n) => n.dataset?.ftInspAction === 'focus'), undefined);
+  state.directionalLight = null;
+  inspector.setSelection({ kind: 'directional_light_missing', id: 'no_main_light', label: '无主方向光' });
   outliner.refresh();
   assert.equal(state.directionalLight, null);
   const darkEnv = deriveSky1EnvironmentFromMainLight({ enabled: false, intensity: 0 });

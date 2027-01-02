@@ -1,7 +1,7 @@
 # `FTEngine` 引擎计划中枢（`docs/plan/`）
 
 > **定位**：人机共享的 `FTEngine` 引擎规划、细节排期与已完成里程碑单一真源（Single Source of Truth）。  
-> **当前基线版本**：`FTEngine v0.39.0.0 → v0.40.0.0`（`v0.39.0.0` 已封版：主太阳 CSM 真动静双层缓存 + `FtShadowMobilityTracker` + `v0920` 物理透镜主链实机渲染/`Static` 阴影联动/大纲计数修复 + [Power 包的引用说明](../Power包的引用说明.md)；**当前在建决策 #191 `v0.40.0.0`**：全面落实 **[高帧频 120–240Hz 含分屏 + 低中发热第一性能宪法](./HIGH_FPS_LOW_THERMAL_CONSTITUTION.md)**，落地 `FtHighFpsQualityPresets` 5 档画质真源 + Power `Box_PostEffects` / `BoxCloudShadow` + `FtHighFpsThermalBudgetGovernor` / `FtSplitScreenBudgetPolicy` + `FT Statistics` 120/240Hz 红绿灯与 `v0920`/`v1160` 默认低热校准）。  
+> **当前基线版本**：`FTEngine v0.40.0.0 → v0.41.0.0`（`v0.39.0.0` #190 CSM 动静双层缓存与物理透镜实机渲染 / `v0.40.0.0` #191 高帧频 120–240Hz 低热第一性能宪法已封版；**当前在建决策 #192 `v0.41.0.0` 第 50 连里程碑**：全光源统一 `Shadow Color` + 双模透光/镂空阴影 `FtShadowTransmittanceAndCutoff` + `FTEngineSystems` 接管全引擎 Undo/Redo 统一事务网关 `FtTransactionService / FtSceneMutationGateway` + Inspector 极简瘦身与 `v0920` 全 7 类实体删除撤销闭环）。  
 > **返回总入口**：[FTEngine 文档总目录](../README.md) ｜ [帮助文档清单 (`docs-manifest.json`)](../docs-manifest.json)
 
 ---
@@ -11,9 +11,10 @@
 | 文档 | 核心职责 | 读者与典型用途 |
 | :--- | :--- | :--- |
 | **[ROADMAP.md](./ROADMAP.md)** | **14 大引擎域成熟度全景表 & 中长期演进总纲** | 快速核查任意模块的真实落地状态、代码入口、现役文档与下一阶段目标 |
-| **[NEXT_PLANS.md](./NEXT_PLANS.md)** | **在建与下一阶段细节计划（决策 #191 `v0.40.0.0` & `v0.41+`）** | 研发、TA、QA 与 AI Agent 查阅 120–240Hz 低热宪法、Power `Box_PostEffects`/云影、热控分屏治理器与 `Statistics` 红绿灯拆解 |
-| **[COMPLETED_MILESTONES.md](./COMPLETED_MILESTONES.md)** | **已完成重大里程碑分类归档（`v0.1.0.0 → v0.40.0.0`）** | 按 6 大引擎能力支柱速查已封版能力、历史真机指标基线与专题手册 |
-| **[TOMORROW_HUMAN_TEST_CHECKLIST.md](./TOMORROW_HUMAN_TEST_CHECKLIST.md)** | **人类主理人公司实机测试核对清单（`v0.30→v0.40`）** | 集中烤机与逐项体验核对表（覆盖 `v0.34~v0.40` 高帧低热红绿灯、CSM 动静分离、物理透镜实机画面与 4P 分屏共享） |
+| **[NEXT_PLANS.md](./NEXT_PLANS.md)** | **在建与下一阶段细节计划（决策 #192 `v0.41.0.0` 第 50 连 & `v0.42+`）** | 研发、TA、QA 与 AI Agent 查阅全光源 `Shadow Color`、双模透光/镂空阴影、`FtTransactionService` 统一撤销网关与 Inspector 瘦身拆解 |
+| **[COMPLETED_MILESTONES.md](./COMPLETED_MILESTONES.md)** | **已完成重大里程碑分类归档（`v0.1.0.0 → v0.41.0.0`）** | 按 6 大引擎能力支柱速查已封版能力、历史真机指标基线与专题手册 |
+| **[TOMORROW_HUMAN_TEST_CHECKLIST.md](./TOMORROW_HUMAN_TEST_CHECKLIST.md)** | **人类主理人公司实机测试核对清单（`v0.30→v0.41`）** | 集中烤机与逐项体验核对表（覆盖 `v0.34~v0.41` 全光源 `Shadow Color`、双模透光/镂空阴影、全 7 类删除撤销与 120/240Hz 红绿灯） |
+| **[AUDIT_2027_UNDO_REDO_SYSTEM.md](./AUDIT_2027_UNDO_REDO_SYSTEM.md)** | **2027 引擎 Undo/Redo 撤销重做系统白盒审计与事务网关蓝图（#192 · `v0.41.0.0`）** | 现有撤销/删除路径漏洞清查与 `world/transaction/` 单一事务网关演进蓝图 |
 | **[HIGH_FPS_LOW_THERMAL_CONSTITUTION.md](./HIGH_FPS_LOW_THERMAL_CONSTITUTION.md)** | **高帧频（120–240Hz 含分屏）+ 低中发热第一性能宪法（#191 · `v0.40.0.0`）** | 5 档画质预算矩阵、零厚重 G-Buffer / Depth-Only Box / 动静阴影 / 4P 共享 CSM 准则与 QA 一票否决红线 |
 | **[PHYSICAL_LENS_CAMERA_PLAN.md](./PHYSICAL_LENS_CAMERA_PLAN.md)** | **`FTPhysicalLensCamera` 物理透镜相机架构计划（#189 · `v0.38.0.0`）** | 保留小孔 `FTCamera` + 原生曲面投影、Halton 4~16 帧光圈累积、电影光学质感与局部透镜规划 |
 | **[WATER_INTERACTION_AND_PHYSICS_PLAN.md](./WATER_INTERACTION_AND_PHYSICS_PLAN.md)** | **`FTWater 2.2` 水面交互与水体物理整合计划（#182 · `v0.31.0.0`）** | 涟漪/飞溅/湿润交互开关 + 浮力/阻力/水流推力物理开关与游戏友好 API |

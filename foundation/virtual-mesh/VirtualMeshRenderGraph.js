@@ -148,6 +148,9 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
       f.csmMats = d.csm.renderCascades(enc, { camPos3: f.csmFocusPos3 || f.camPos3, camForward3: f.camFwdScratch, sunDir3: f.curSunDir, projScale: f.effProjScale, nearPlane: f.nearPlane, instanceCount: d.explicitInstCount + (d.dynSlotCount > 0 ? 65536 : 0), timeSec: f.timeSec || 0 });
       f.csmActiveMask = d.csm.lastActiveMask;
       f.csmHalfExtents = d.csm.lastHalfExtents;
+      if (d.shadowTransmittancePass) {
+        f.shadowTransView = d.shadowTransmittancePass.encodeTransmittancePass(enc, { lightVP: f.csmMats?.[0], depthView: d.csm.csmLayerViews?.[0], casters: f.transmittanceCasters, onDrawCaster: f.onTransmittanceRaster }).view;
+      }
     },
   });
   renderGraph.addPass({
@@ -213,7 +216,8 @@ export function registerDefaultVirtualMeshPasses(renderGraph, d) {
           pcfRadiusTexels: f.curPcfRad, penumbraScales3: f.penumbraScales3,
           normalBias3: f.csmBiases?.normalBias, zBias3: f.csmBiases?.zBias,
           csmEnabled: f.csmEnabled, filterMode: f.curShadowFilter, fuseContact: true,
-          mergedDepthView: f.mergedDepthView, csmMinMipView: minMipV, ssAoContactView: aoV,
+          transmittanceEnabled: Boolean(d.shadowTransmittancePass?.isTransmittanceEnabled?.() && f.shadowTransView && f.shadowTransView !== d.shadowTransmittancePass.getWhiteView?.()),
+          mergedDepthView: f.mergedDepthView, csmMinMipView: minMipV, ssAoContactView: aoV, shadowTransView: f.shadowTransView || null,
         }, f.tsFrame)
         : null;
       bb.setExternalTarget(FT_RT_KEYS.SCREEN_SPACE_SHADOWMAP_TEXTURE, f.ssShadowView || d.ssShadowPass?.getWhiteView());

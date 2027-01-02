@@ -63,25 +63,13 @@ function appendColorRow(el, sec, labelText, rgb3, datasetKey, onChange, defaultR
   return { inp, valLbl, resetBtn, syncReset };
 }
 
-function appendEntityActionFoot(el, sec, entity, { onFocusEntity, onDeleteEntity, extraButtons = [] }) {
+function appendEntityActionFoot(el, sec, { extraButtons = [] } = {}) {
   const row = el('div', 'ft-insp-btns');
   for (const b of extraButtons) if (b) row.appendChild(b);
-  if (onFocusEntity) {
-    const btnF = el('button', 'ft-insp-btn', '聚焦定位 (F)');
-    if (btnF.dataset) btnF.dataset.ftInspAction = 'focus';
-    btnF.addEventListener?.('click', () => onFocusEntity(entity));
-    row.appendChild(btnF);
-  }
-  if (onDeleteEntity && entity.deletable !== false) {
-    const btnDel = el('button', 'ft-insp-btn warn', '删除');
-    if (btnDel.dataset) btnDel.dataset.ftInspAction = 'delete';
-    btnDel.addEventListener?.('click', () => onDeleteEntity(entity));
-    row.appendChild(btnDel);
-  }
   if (row.children.length > 0) sec.appendChild(row);
 }
 
-/** 渲染 6 大非后效实体挂载的 Components 组件折叠栈（保留全部字段、UE 自由输入、↺ 与平行光 isPrimarySun）。 */
+/** 渲染 6 大非后效实体挂载的 Components 组件折叠栈（去冗余聚焦/删除钮 + 全光源 Shadow Color + 材质双模透光/镂空阴影）。 */
 export function renderInspectorEntitySections({
   doc = null, el, bodyEl, selection, updateSelection, appendSlider, appendVec3Row, refresh,
   callbacks = {},
@@ -90,7 +78,7 @@ export function renderInspectorEntitySections({
   const {
     getMaterial, onMaterialChange, onResetMaterial, onEnableSsr,
     onDirectionalLightChange, onLightChange, onCameraChange, onAudioChange, onGiVolumeChange,
-    onFocusEntity, onDeleteEntity, onCreateDirectionalLight, onRemoveComponent,
+    onCreateDirectionalLight, onRemoveComponent,
   } = callbacks;
 
   if (selection.kind === 'directional_light_missing') {
@@ -118,7 +106,7 @@ export function renderInspectorEntitySections({
       componentType: 'FtDirectionalLight', enableable: true, enabled: isOn,
       onToggleEnabled: (v) => { emitDir({ enabled: v }); refresh(); },
       onReset: () => {
-        emitDir({ elevationDeg: selection.defaultElevationDeg ?? 26, azimuthDeg: selection.defaultAzimuthDeg ?? 35, intensity: selection.defaultIntensity ?? 3.1, temperatureK: selection.defaultTemperatureK ?? 5600, shadowSoftness: selection.defaultShadowSoftness ?? 1.2, color: [1, 0.93, 0.82] });
+        emitDir({ elevationDeg: selection.defaultElevationDeg ?? 26, azimuthDeg: selection.defaultAzimuthDeg ?? 35, intensity: selection.defaultIntensity ?? 3.1, temperatureK: selection.defaultTemperatureK ?? 5600, shadowSoftness: selection.defaultShadowSoftness ?? 1.2, color: [1, 0.93, 0.82], shadowColor: [0, 0, 0] });
         refresh();
       },
     });
@@ -136,12 +124,12 @@ export function renderInspectorEntitySections({
     }, 'dirLight.temperatureK', selection.defaultTemperatureK ?? 5600);
     appendSlider(dSec, 'Intensity 强度', selection.intensity ?? 3.1, 0.0, 10.0, 0.05, (v) => emitDir({ intensity: v }), 'dirLight.intensity', selection.defaultIntensity ?? 3.1);
     appendCheckRow(el, dSec, 'Cast Shadow 主光 CSM 阴影', selection.castShadow !== false, 'dirLight.castShadow', (v) => emitDir({ castShadow: v }));
+    appendColorRow(el, dSec, 'Shadow 阴影色', selection.shadowColor || [0, 0, 0], 'dirLight.shadowColor', (rgb) => emitDir({ shadowColor: rgb }), [0, 0, 0]);
     appendSlider(dSec, 'Shadow Soft 柔度', selection.shadowSoftness ?? 1.2, 0.1, 4.0, 0.1, (v) => emitDir({ shadowSoftness: v }), 'dirLight.shadowSoftness', selection.defaultShadowSoftness ?? 1.2);
-    appendEntityActionFoot(el, dSec, selection, { onFocusEntity, onDeleteEntity });
     bodyEl.appendChild(comp.card);
   }
 
-  // 2. PointLight / SpotLight Component
+  // 2. PointLight / SpotLight Component（含全光源统一 Shadow Color 阴影色）
   if (selection.kind === 'light') {
     const isSpot = selection.lightType === 'spot' || selection.type === 'spot';
     const emitL = (patch) => { const next = updateSelection(patch); onLightChange?.(next.id, patch, next); };
@@ -149,6 +137,10 @@ export function renderInspectorEntitySections({
       doc: d, title: isSpot ? 'SpotLight' : 'PointLight', icon: isSpot ? 'spot' : 'point', badge: 'BoxLight',
       componentType: 'FtLightComponent', enableable: true, enabled: selection.enabled !== false,
       onToggleEnabled: (v) => { emitL({ enabled: v }); refresh(); },
+      onReset: () => {
+        emitL({ color: [1, 0.85, 0.6], intensity: selection.defaultIntensity ?? 8.5, baseRadius: selection.defaultRadius ?? 20, radius: selection.defaultRadius ?? 20, falloff: selection.defaultFalloff ?? 4.0, shadowColor: [0, 0, 0] });
+        refresh();
+      },
     });
     const lSec = comp.body;
     appendCheckRow(el, lSec, 'Enabled 启用光源', selection.enabled !== false, 'light.enabled', (v) => emitL({ enabled: v }));
@@ -161,7 +153,7 @@ export function renderInspectorEntitySections({
       appendSlider(lSec, 'Inner 内锥°', selection.innerAngleDeg ?? 38, 2, 150, 1, (v) => emitL({ innerAngleDeg: v }), 'light.innerAngleDeg', selection.defaultInnerAngleDeg ?? 38);
     }
     appendCheckRow(el, lSec, isSpot ? 'Cast Shadow 聚光实时阴影' : 'Cast Shadow 点光双聚光阴影', Boolean(selection.castShadow), 'light.castShadow', (v) => emitL({ castShadow: v }));
-    appendEntityActionFoot(el, lSec, selection, { onFocusEntity, onDeleteEntity });
+    appendColorRow(el, lSec, 'Shadow 阴影色', selection.shadowColor || [0, 0, 0], 'light.shadowColor', (rgb) => emitL({ shadowColor: rgb }), [0, 0, 0]);
     bodyEl.appendChild(comp.card);
   }
 
@@ -183,7 +175,6 @@ export function renderInspectorEntitySections({
     appendSlider(cSec, 'Near 近裁面m', selection.near ?? 0.25, 0.05, 10.0, 0.05, (v) => emitC({ near: v }), 'camera.near', selection.defaultNear ?? 0.25);
     appendSlider(cSec, 'Far 远裁面m', selection.far ?? 6000, 100, 16000, 100, (v) => emitC({ far: v }), 'camera.far', selection.defaultFar ?? 6000);
     appendCheckRow(el, cSec, 'PiP 右下角画中画预览', selection.previewActive !== false, 'camera.previewActive', (v) => emitC({ previewActive: v }));
-    appendEntityActionFoot(el, cSec, { ...selection, deletable: false }, { onFocusEntity });
     bodyEl.appendChild(comp.card);
     renderPhysicalLensInspectorSection({ doc: d, bodyEl, selection, updateSelection, appendSlider, onCameraChange, refresh });
   }
@@ -207,7 +198,7 @@ export function renderInspectorEntitySections({
     const btnPlay = el('button', 'ft-insp-btn', '试听 3D 声源');
     if (btnPlay.dataset) btnPlay.dataset.ftInspAction = 'preview_audio';
     btnPlay.addEventListener?.('click', () => onAudioChange?.(selection.id, { triggerPreview: true }, selection));
-    appendEntityActionFoot(el, aSec, selection, { onFocusEntity, onDeleteEntity, extraButtons: [btnPlay] });
+    appendEntityActionFoot(el, aSec, { extraButtons: [btnPlay] });
     bodyEl.appendChild(comp.card);
   }
 
@@ -223,11 +214,10 @@ export function renderInspectorEntitySections({
     appendSlider(gSec, 'SkyVis 天光率', selection.skyVisibility ?? 0.2, 0.0, 1.0, 0.02, (v) => emitG({ skyVisibility: v }), 'giVolume.skyVisibility', selection.defaultSkyVisibility ?? 0.2);
     appendSlider(gSec, 'SH16 漫射强度', selection.sh16Intensity ?? 1.0, 0.0, 3.0, 0.05, (v) => emitG({ sh16Intensity: v }), 'giVolume.sh16Intensity', selection.defaultSh16Intensity ?? 1.0);
     appendSlider(gSec, 'IBL 镜面强度', selection.iblIntensity ?? 0.65, 0.0, 3.0, 0.05, (v) => emitG({ iblIntensity: v }), 'giVolume.iblIntensity', selection.defaultIblIntensity ?? 0.65);
-    appendEntityActionFoot(el, gSec, selection, { onFocusEntity, onDeleteEntity });
     bodyEl.appendChild(comp.card);
   }
 
-  // 6. MeshRenderer + Material · FT_PBR Components
+  // 6. MeshRenderer + Material · FT_PBR Components（含 r8 透光软影默认开 + Shadow Cutoff 镂空阴影默认关）
   if (selection.kind === 'mesh') {
     const meshComp = createFtComponentCard({ doc: d, title: 'MeshRenderer', icon: 'mesh', badge: selection.meshName || `ID:${selection.id}`, componentType: 'FtMeshRenderer' });
     const meta = el('div', 'ft-insp-meta');
@@ -247,9 +237,18 @@ export function renderInspectorEntitySections({
         const dustCtl = appendSlider(mSec, 'Dust 顶部落灰', mat.dust ?? 0.0, 0.0, 0.6, 0.01, (v) => onMaterialChange?.(mat.id, { dust: v }), 'mesh.dust', mat.defaultDust ?? 0.0);
         appendSlider(mSec, 'Emissive 发光', mat.emissiveStr ?? 0.0, 0.0, 4.0, 0.05, (v) => onMaterialChange?.(mat.id, { emissiveStr: v, emissive: mat.emissiveStr > 0 ? mat.emissive : [1.0, 0.72, 0.35] }), 'mesh.emissiveStr', mat.defaultEmissiveStr ?? 0.0);
         appendColorRow(el, mSec, 'BaseColor 底色', mat.albedo, 'mesh.albedo', (rgb) => onMaterialChange?.(mat.id, { albedo: rgb }), mat.defaultAlbedo || [0.85, 0.85, 0.85]);
+        appendCheckRow(el, mSec, 'r8 透光软影 (0-discard 默认开)', mat.shadowTransmittanceEnabled !== false, 'mesh.shadowTransmittanceEnabled', (v) => onMaterialChange?.(mat.id, { shadowTransmittanceEnabled: v }));
+        const curCutoff = Math.max(0, Math.min(0.95, Number(mat.shadowCasterCutoff) || 0));
+        let cutoffCtl = null;
+        appendCheckRow(el, mSec, 'Shadow Cutoff 镂空阴影 (仅少数需严格自遮挡栅栏开启)', curCutoff > 0, 'mesh.shadowCasterCutoffEnabled', (on) => {
+          const next = on ? (curCutoff > 0 ? curCutoff : 0.5) : 0;
+          cutoffCtl?.setValue?.(next);
+          onMaterialChange?.(mat.id, { shadowCasterCutoff: next });
+        });
+        cutoffCtl = appendSlider(mSec, 'Cutoff 阈值', curCutoff, 0.0, 0.95, 0.05, (v) => onMaterialChange?.(mat.id, { shadowCasterCutoff: Math.max(0, Math.min(0.95, Number(v) || 0)) }), 'mesh.shadowCasterCutoff', 0.0);
         const btnMirror = el('button', 'ft-insp-btn', '湿滑镜面 (R=0.06 · 开SSR)');
         btnMirror.addEventListener?.('click', () => { onMaterialChange?.(mat.id, { roughness: 0.06, metallic: 0.12, dust: 0.0 }); onEnableSsr?.(); roughCtl.setValue(0.06); metalCtl.setValue(0.12); dustCtl.setValue(0.0); });
-        appendEntityActionFoot(el, mSec, selection, { onFocusEntity, onDeleteEntity, extraButtons: [btnMirror] });
+        appendEntityActionFoot(el, mSec, { extraButtons: [btnMirror] });
         bodyEl.appendChild(matComp.card);
       }
     }

@@ -540,10 +540,14 @@
     import { buildPrimitiveFtvmBank, createV0920PrimitiveSpawner } from './v0920-helper/V0920PrimitiveSpawner.js';
     import { FT_HIERARCHY_IDS, FT_STANDARD_TAGS, FT_ADDABLE_COMPONENTS, createV0920HierarchyTreeAdapter } from './v0920-helper/V0920HierarchyTreeAdapter.js';
     import { createV0920GizmoSettingsStore, mountV0920GizmoSettingsPanel } from './v0920-helper/V0920GizmoSettingsBridge.js';
+    import { createV0920DeleteUndoBridge } from './v0920-helper/V0920DeleteUndoBridge.js';
+    import { createFtTransactionService } from '../world/transaction/FtTransactionService.js';
 
     const primitiveFtvmBank = buildPrimitiveFtvmBank(encodeMultiLodMeshesToFtvm);
     let primitiveAssetIndexMap = {};
     let primitiveSpawner = null;
+    let deleteUndoBridge = null;
+    const materialShadowPropsMap = new Map();
     let hierarchyAdapter = null;
     let gizmoSettingsPanel = null;
     let sceneOrientationGizmo = null;
@@ -1462,13 +1466,36 @@
         else if (t.kind === 'light') selectLightByIndex(t.id, true);
         else selectInstanceById(t.id, null, true);
       },
-      getMaterial: (matId) => vmRenderer?.getMaterial?.(matId) || null,
+      getMaterial: (matId) => {
+        const base = vmRenderer?.getMaterial?.(matId) || null;
+        if (!base) return null;
+        const extra = materialShadowPropsMap.get(Number(matId));
+        return extra ? { ...base, ...extra } : { shadowTransmittanceEnabled: true, shadowCasterCutoff: 0, ...base };
+      },
       onMaterialChange: (matId, patch) => {
         vmRenderer?.updateMaterial?.(matId, patch);
+        if (patch && (patch.shadowTransmittanceEnabled !== undefined || patch.shadowCasterCutoff !== undefined)) {
+          const prev = materialShadowPropsMap.get(Number(matId)) || { shadowTransmittanceEnabled: true, shadowCasterCutoff: 0 };
+          const next = { ...prev };
+          if (patch.shadowTransmittanceEnabled !== undefined) {
+            next.shadowTransmittanceEnabled = Boolean(patch.shadowTransmittanceEnabled);
+            vmRenderer?.setShadowTransmittanceEnabled?.(next.shadowTransmittanceEnabled);
+          }
+          if (patch.shadowCasterCutoff !== undefined) {
+            next.shadowCasterCutoff = Math.max(0, Math.min(0.95, Number(patch.shadowCasterCutoff) || 0));
+            const curSel = inspectorPanel?.getSelection?.();
+            if (curSel?.kind === 'mesh') vmRenderer?.setInstanceShadowCasterCutoff?.(curSel.id, next.shadowCasterCutoff);
+          }
+          materialShadowPropsMap.set(Number(matId), next);
+        }
         previewDirty = true;
       },
       onResetMaterial: (matId) => {
+        materialShadowPropsMap.delete(Number(matId));
         vmRenderer?.resetMaterial?.(matId);
+        vmRenderer?.setShadowTransmittanceEnabled?.(true);
+        const curSel = inspectorPanel?.getSelection?.();
+        if (curSel?.kind === 'mesh') vmRenderer?.setInstanceShadowCasterCutoff?.(curSel.id, 0);
         previewDirty = true;
       },
       onEnableSsr: () => {
@@ -1550,7 +1577,7 @@
         lightStore.updateLight(L.id, patch);
         const curSel = gizmoOverlay?.getSelection?.();
         if (curSel?.kind === 'light' && Number(curSel.id) === Number(lightIdx)) {
-          gizmoOverlay.setSelection({ ...curSel, enabled: L.enabled !== false, color: [...(L.color || [1, 1, 1])], intensity: L.intensity, baseRadius: L.radius, radius: L.radius, falloff: L.falloff, outerAngleDeg: L.outerAngleDeg, innerAngleDeg: L.innerAngleDeg, castShadow: Boolean(L.castShadow) });
+          gizmoOverlay.setSelection({ ...curSel, enabled: L.enabled !== false, color: [...(L.color || [1, 1, 1])], shadowColor: [...(L.shadowColor || [0, 0, 0])], intensity: L.intensity, baseRadius: L.radius, radius: L.radius, falloff: L.falloff, outerAngleDeg: L.outerAngleDeg, innerAngleDeg: L.innerAngleDeg, castShadow: Boolean(L.castShadow) });
         }
         if (typeof syncLocalLightControlsFromLight === 'function') syncLocalLightControlsFromLight(L);
         pushLightsToGpu(true);
@@ -1767,6 +1794,7 @@
       const rawSun = lightStore.resolveActiveSunLight();
       const effSun = lightingActive ? rawSun : { ...rawSun, enabled: false, intensity: 0, castShadow: false };
       vmRenderer.setSunLight(effSun);
+      vmRenderer.setSunShadowColor?.(Array.isArray(effSun.shadowColor) ? effSun.shadowColor : [0, 0, 0]);
       if (lightingActive) vmRenderer.setAdditionalDirectionalLights?.(lightStore.resolveAdditionalDirectionalLights(3));
       else vmRenderer.setAdditionalDirectionalLights?.([]);
       vmRenderer.setCsmEnabled(Boolean(effSun.enabled && effSun.castShadow !== false));
@@ -1818,7 +1846,23 @@
       }
       return updateDirectionalLightById(target.id, patch);
     }
+    function handleDirectionalRemovedSelection(target, nextSun) {
+      const curGizmo = gizmoOverlay?.getSelection?.();
+      if (curGizmo?.kind === 'directional_light' && (!target || curGizmo.id === target.id)) gizmoOverlay.setSelection(null);
+      const curInsp = inspectorPanel?.getSelection?.();
+      if (curInsp?.kind === 'directional_light' && (!target || curInsp.id === target.id)) {
+        if (nextSun.exists) selectDirectionalLight(nextSun.id);
+        else inspectorPanel.setSelection({ kind: 'directional_light_missing', id: 'no_main_light', label: '场景无平行光' });
+      }
+      updatePickBanner(nextSun.exists
+        ? `已删除平行光 ${target?.label || ''}，自动切换由 ${nextSun.label} 驱动天空与 CSM`
+        : '场景已无平行光（sunIntensity=0 诚实暗夜 · 点 +平行光 或 Ctrl+Z 可恢复）', false);
+    }
     function deleteDirectionalLightById(lightId = null) {
+      if (deleteUndoBridge) {
+        deleteUndoBridge.deleteDirectionalLightWithUndo(lightId);
+        return lightStore.resolveActiveSunLight();
+      }
       const target = (lightId && lightStore.getById(lightId)?.type === FT_LIGHT_TYPES.DIRECTIONAL)
         ? lightStore.getById(lightId)
         : lightStore.getPrimaryDirectionalLight();
@@ -1827,37 +1871,31 @@
       if (typeof syncLightsHudCount === 'function') syncLightsHudCount();
       syncSfcHudButtons();
       const nextSun = lightStore.resolveActiveSunLight();
-      const curGizmo = gizmoOverlay?.getSelection?.();
-      if (curGizmo?.kind === 'directional_light' && (!target || curGizmo.id === target.id)) gizmoOverlay.setSelection(null);
-      const curInsp = inspectorPanel?.getSelection?.();
-      if (curInsp?.kind === 'directional_light' && (!target || curInsp.id === target.id)) {
-        if (nextSun.exists) selectDirectionalLight(nextSun.id);
-        else inspectorPanel.setSelection({ kind: 'directional_light_missing', id: 'no_main_light', label: '场景无平行光' });
-      }
+      handleDirectionalRemovedSelection(target, nextSun);
       outlinerPanel?.refresh?.();
-      updatePickBanner(nextSun.exists
-        ? `☀ 已删除平行光 ${target?.label || ''}，自动切换由 ${nextSun.label} 驱动天空与 CSM`
-        : '🌑 场景已无平行光（sunIntensity=0 诚实暗夜 · 点 +平行光 可随时重新添加）', false);
       return nextSun;
     }
     function deleteMainDirectionalLight() { return deleteDirectionalLightById(null); }
     function addDirectionalLightInScene(patch = {}) {
-      const existingDirs = lightStore.listByType(FT_LIGHT_TYPES.DIRECTIONAL);
-      const basePos = getSceneDefaultSunGizmoPosition(curSceneKey);
-      const offsetPos = Array.isArray(patch.position) ? patch.position : [basePos[0] + existingDirs.length * 6, basePos[1] + existingDirs.length * 1.5, basePos[2]];
-      const created = lightStore.addLight({
-        type: FT_LIGHT_TYPES.DIRECTIONAL,
-        enabled: true,
-        position: offsetPos,
-        ...patch,
-      });
-      syncMainLightToRenderer();
-      if (typeof syncLightsHudCount === 'function') syncLightsHudCount();
-      syncSfcHudButtons();
-      selectDirectionalLight(created.id);
-      if (!inspectorPanel.isOpen) { inspectorPanel.open(); syncRightColumnDock(); syncTopQuickBar(); }
-      outlinerPanel?.refresh?.();
-      return { ...created, exists: true };
+      const buildSpec = (p = {}) => {
+        const existingDirs = lightStore.listByType(FT_LIGHT_TYPES.DIRECTIONAL);
+        const basePos = getSceneDefaultSunGizmoPosition(curSceneKey);
+        const offsetPos = Array.isArray(p.position) ? p.position : [basePos[0] + existingDirs.length * 6, basePos[1] + existingDirs.length * 1.5, basePos[2]];
+        return { type: FT_LIGHT_TYPES.DIRECTIONAL, enabled: true, position: offsetPos, ...p };
+      };
+      const created = deleteUndoBridge
+        ? deleteUndoBridge.addDirectionalLightWithUndo(patch, buildSpec)
+        : (() => {
+            const added = lightStore.addLight(buildSpec(patch));
+            syncMainLightToRenderer();
+            if (typeof syncLightsHudCount === 'function') syncLightsHudCount();
+            syncSfcHudButtons();
+            selectDirectionalLight(added.id);
+            outlinerPanel?.refresh?.();
+            return { ...added, exists: true };
+          })();
+      if (created && !inspectorPanel.isOpen) { inspectorPanel.open(); syncRightColumnDock(); syncTopQuickBar(); }
+      return created || lightStore.resolveActiveSunLight();
     }
     function createMainDirectionalLight(patch = {}) {
       const existing = lightStore.getPrimaryDirectionalLight();
@@ -2504,6 +2542,27 @@
       },
       onRefreshUi: () => { outlinerPanel?.refresh?.(); inspectorPanel?.refresh?.(); },
       onBanner: (msg) => updatePickBanner(msg, true),
+    });
+    const v0920TransactionService = createFtTransactionService({ maxDepth: 120 });
+    const detachV0920TxBridge = v0920TransactionService.attachToCommandStack(sceneEditorController.commandStack);
+    deleteUndoBridge = createV0920DeleteUndoBridge({
+      commandStack: sceneEditorController.commandStack,
+      transactionService: v0920TransactionService,
+      sceneEditorController,
+      lightStore,
+      getAudioSources: () => sceneAudioSources,
+      getGiVolumes: () => sceneGiVolumes,
+      getPrimitiveSpawner: () => primitiveSpawner,
+      getSelection: () => gizmoOverlay.getSelection() || inspectorPanel.getSelection(),
+      clearSelection: (broadcast) => clearSelection(broadcast),
+      selectDirectionalLight: (id) => selectDirectionalLight(id),
+      selectAudioSourceById: (id) => selectAudioSourceById(id),
+      selectGiVolumeById: (id) => selectGiVolumeById(id),
+      syncMainLight: () => { syncMainLightToRenderer(); if (typeof syncLightsHudCount === 'function') syncLightsHudCount(); syncSfcHudButtons(); },
+      syncGiVolumes: () => syncSceneGiVolumesToRenderer(),
+      refreshOutliner: () => outlinerPanel?.refresh?.(),
+      showToast: (msg) => sceneEditorController?.showToast?.(msg),
+      onDirectionalRemovedSelection: handleDirectionalRemovedSelection,
     });
     function spawnPrimitiveInScene(type = 'cube', opts = {}) {
       const res = primitiveSpawner?.spawn(type, opts) || null;
@@ -4002,6 +4061,7 @@
         spatial: true,
         previewCount: 0,
       };
+      if (deleteUndoBridge) return deleteUndoBridge.addAudioSourceWithUndo(item) || item;
       sceneAudioSources.push(item);
       outlinerPanel?.refresh?.();
       selectAudioSourceById(item.id);
@@ -4038,6 +4098,7 @@
         iblCubemapId: 'ibl_indoor_dark_room',
         iblIntensity: custom.iblIntensity ?? 0.65,
       };
+      if (deleteUndoBridge) return deleteUndoBridge.addGiVolumeWithUndo(item) || item;
       sceneGiVolumes.push(item);
       syncSceneGiVolumesToRenderer();
       outlinerPanel?.refresh?.();
@@ -4046,35 +4107,10 @@
     }
 
     function deleteSceneEntity(entity) {
+      if (deleteUndoBridge) return deleteUndoBridge.deleteSceneEntityWithUndo(entity);
       const sel = entity || gizmoOverlay.getSelection() || inspectorPanel.getSelection();
       if (!sel) return false;
-      if (sel.kind === 'directional_light') {
-        deleteDirectionalLightById(sel.id);
-        return true;
-      }
-      if (sel.kind === 'audio') {
-        const idx = sceneAudioSources.findIndex((x) => x.id === sel.id);
-        if (idx < 0) return false;
-        sceneAudioSources.splice(idx, 1);
-        clearSelection(false);
-        outlinerPanel?.refresh?.();
-        return true;
-      }
-      if (sel.kind === 'gi_volume') {
-        const idx = sceneGiVolumes.findIndex((x) => x.id === sel.id);
-        if (idx < 0) return false;
-        sceneGiVolumes.splice(idx, 1);
-        syncSceneGiVolumesToRenderer();
-        clearSelection(false);
-        outlinerPanel?.refresh?.();
-        return true;
-      }
-      if (sel.kind === 'empty') {
-        return Boolean(primitiveSpawner?.deleteEmptyNode?.(sel.id));
-      }
-      if (sel.kind === 'light' || sel.kind === 'mesh') {
-        return sceneEditorController.executeDeleteSelected();
-      }
+      if (sel.kind === 'light' || sel.kind === 'mesh') return sceneEditorController.executeDeleteSelected(sel);
       return false;
     }
 
@@ -4121,6 +4157,7 @@
         lightType: L.type || 'point',
         enabled: L.enabled !== false,
         color: Array.isArray(L.color) ? L.color.slice(0, 3) : [1, 0.85, 0.6],
+        shadowColor: Array.isArray(L.shadowColor) ? L.shadowColor.slice(0, 3) : [0, 0, 0],
         intensity: Number(L.intensity) || 8.5,
         falloff: Number.isFinite(Number(L.falloff)) ? Number(L.falloff) : 4.0,
         outerAngleDeg: Number(L.outerAngleDeg) || 60,
@@ -5052,6 +5089,12 @@
       selectCameraById,
       focusEntityNode,
       deleteSceneEntity,
+      deleteSceneEntityWithUndo: (entity) => (deleteUndoBridge ? deleteUndoBridge.deleteSceneEntityWithUndo(entity) : deleteSceneEntity(entity)),
+      getUndoHistorySummary: () => sceneEditorController?.commandStack?.getHistorySummary?.() || null,
+      undo: () => sceneEditorController?.undo?.() || null,
+      redo: () => sceneEditorController?.redo?.() || null,
+      transactionService: v0920TransactionService,
+      attachTransactionService: (svc) => deleteUndoBridge?.attachTransactionService?.(svc),
       openContextMenuAt: (x, y) => editorContextMenu.openAt(x, y),
       openEntityContextMenuAt,
       closeContextMenu: () => editorContextMenu.close(),
@@ -5241,7 +5284,7 @@
       getGizmoLights: getV0920GizmoLights,
       getSnapshot: () => latestSnap,
     };
-    window.addEventListener('pagehide', () => { v0920ThermalGovernor.dispose(); physicalLensPass?.dispose?.(); unsubGizmoSettings?.(); gizmoSettingsPanel?.dispose?.(); topBarOverlapGuard.dispose(); hudControlFrame.dispose(); statisticsPanel.dispose(); vmAsyncLoader.dispose(); unbindV0920ThemeSync?.(); });
+    window.addEventListener('pagehide', () => { detachV0920TxBridge?.(); v0920TransactionService?.dispose?.(); v0920ThermalGovernor.dispose(); physicalLensPass?.dispose?.(); unsubGizmoSettings?.(); gizmoSettingsPanel?.dispose?.(); topBarOverlapGuard.dispose(); hudControlFrame.dispose(); statisticsPanel.dispose(); vmAsyncLoader.dispose(); unbindV0920ThemeSync?.(); });
   </script>
 </body>
 </html>

@@ -5,6 +5,10 @@ export const FT_LIGHT_TYPES = Object.freeze({ DIRECTIONAL: 'directional', POINT:
 const DEG2RAD = Math.PI / 180, RAD2DEG = 180 / Math.PI;
 const clampNonNeg = (v, fb = 0) => (Number.isFinite(Number(v)) ? Math.max(0, Number(v)) : fb);
 const clampPos = (v, fb) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : fb);
+const clampRgb01 = (rgb, fb = [0, 0, 0]) => (Array.isArray(rgb) && rgb.length >= 3 ? [0, 1, 2].map((i) => Math.max(0, Math.min(1, Number.isFinite(Number(rgb[i])) ? Number(rgb[i]) : fb[i]))) : [...fb]);
+const resolveShadowColor = (spec = {}) => (Array.isArray(spec.shadowColor) && spec.shadowColor.length >= 3
+  ? clampRgb01(spec.shadowColor, [0, 0, 0])
+  : (spec.shadowStrength !== undefined && Number.isFinite(Number(spec.shadowStrength)) ? (() => { const c = Math.max(0, Math.min(1, 1 - Number(spec.shadowStrength))); return [c, c, c]; })() : [0, 0, 0]));
 
 export function directionFromSunAngles(elevDeg = 21.1, azDeg = 35.4) {
   const el = (Number(elevDeg) || 0) * DEG2RAD, az = (Number(azDeg) || 0) * DEG2RAD, ce = Math.cos(el);
@@ -27,13 +31,7 @@ export function sunAnglesFromDirection(dir3 = [0.76, 0.36, 0.54]) {
 
 function cloneLight(L) {
   if (!L) return null;
-  return {
-    ...L,
-    position: Array.isArray(L.position) ? [...L.position] : [Number(L.x) || 0, Number(L.y) || 0, Number(L.z) || 0],
-    color: Array.isArray(L.color) ? L.color.slice(0, 3) : [1, 1, 1],
-    direction: Array.isArray(L.direction) ? L.direction.slice(0, 3) : undefined,
-    rotationDeg: Array.isArray(L.rotationDeg) ? L.rotationDeg.slice(0, 3) : undefined,
-  };
+  return { ...L, position: Array.isArray(L.position) ? [...L.position] : [Number(L.x) || 0, Number(L.y) || 0, Number(L.z) || 0], color: Array.isArray(L.color) ? L.color.slice(0, 3) : [1, 1, 1], shadowColor: clampRgb01(L.shadowColor, [0, 0, 0]), direction: Array.isArray(L.direction) ? L.direction.slice(0, 3) : undefined, rotationDeg: Array.isArray(L.rotationDeg) ? L.rotationDeg.slice(0, 3) : undefined };
 }
 
 /** 创建 v0920 统一平等光源集合（支持手动互斥 isPrimarySun / 最亮自动主太阳 + 其余 3 盏启用平行光全量投影）。 */
@@ -87,6 +85,7 @@ export function createV0920UnifiedLightsStore({
         temperatureK: Number.isFinite(Number(spec.temperatureK)) ? Number(spec.temperatureK) : (style.temperatureK ?? 5400),
         intensity: clampNonNeg(spec.intensity, style.intensity ?? 3.5),
         castShadow: spec.castShadow !== false, shadowSoftness: clampNonNeg(spec.shadowSoftness, style.shadowSoftness ?? 1.2),
+        shadowColor: resolveShadowColor(spec),
       };
     }
 
@@ -100,15 +99,11 @@ export function createV0920UnifiedLightsStore({
       direction: isSpot ? (Array.isArray(spec.direction) && spec.direction.length >= 3 ? spec.direction.slice(0, 3) : [0, -1, 0]) : undefined,
       outerAngleDeg: isSpot ? clampPos(spec.outerAngleDeg, 58) : undefined, innerAngleDeg: isSpot ? clampNonNeg(spec.innerAngleDeg, 34) : undefined,
       coneAngle: spec.coneAngle, dualSpotFovDeg: spec.dualSpotFovDeg,
-      castShadow: Boolean(spec.castShadow), shadowStrength: clampNonNeg(spec.shadowStrength, 1.0), isStatic: Boolean(spec.isStatic),
+      castShadow: Boolean(spec.castShadow), shadowStrength: clampNonNeg(spec.shadowStrength, 1.0), shadowColor: resolveShadowColor(spec), isStatic: Boolean(spec.isStatic),
     };
   }
 
-  function addLight(spec = {}) {
-    const item = normalizeLightSpec(spec);
-    if (item.type === FT_LIGHT_TYPES.DIRECTIONAL && item.isPrimarySun) clearOtherPrimarySun(item.id);
-    lights.push(item); return cloneLight(item);
-  }
+  function addLight(spec = {}) { const item = normalizeLightSpec(spec); if (item.type === FT_LIGHT_TYPES.DIRECTIONAL && item.isPrimarySun) clearOtherPrimarySun(item.id); lights.push(item); return cloneLight(item); }
   function resetForScene(sceneKey = 'ue5_canyon_original', { includeDefaultDirectional = true } = {}) {
     currentSceneKey = String(sceneKey || 'ue5_canyon_original'); lights = []; seq = 1;
     if (includeDefaultDirectional) addLight({ type: FT_LIGHT_TYPES.DIRECTIONAL, label: 'Directional Light' });
@@ -123,6 +118,8 @@ export function createV0920UnifiedLightsStore({
     if (patch.name !== undefined) { L.name = String(patch.name); if (patch.label === undefined) L.label = L.name; }
     if (patch.enabled !== undefined) L.enabled = Boolean(patch.enabled);
     if (patch.castShadow !== undefined) L.castShadow = Boolean(patch.castShadow);
+    if (Array.isArray(patch.shadowColor) && patch.shadowColor.length >= 3) L.shadowColor = clampRgb01(patch.shadowColor, [0, 0, 0]);
+    else if (patch.shadowStrength !== undefined && Number.isFinite(Number(patch.shadowStrength))) { const s = Math.max(0, Math.min(1, Number(patch.shadowStrength))); L.shadowStrength = s; L.shadowColor = [1 - s, 1 - s, 1 - s]; }
     if (patch.intensity !== undefined && Number.isFinite(Number(patch.intensity))) L.intensity = Math.max(0, Number(patch.intensity));
     if (Array.isArray(patch.color) && patch.color.length >= 3) L.color = patch.color.slice(0, 3).map((v) => clampNonNeg(v, 0));
     if (Array.isArray(patch.position) && patch.position.length >= 3) {
@@ -187,7 +184,7 @@ export function createV0920UnifiedLightsStore({
   const getPrimaryDirectionalLight = () => cloneLight(pickActiveSunRaw().light || lights.find((l) => l.type === FT_LIGHT_TYPES.DIRECTIONAL) || null);
   function resolveActiveSunLight() {
     const { light: activeDir, mode } = pickActiveSunRaw();
-    if (!activeDir) return { exists: false, enabled: false, id: null, label: 'None', isPrimarySun: false, sunSelectionMode: 'none', position: getDefaultSunPosition(currentSceneKey), direction: [0, -1, 0], elevationDeg: -10, azimuthDeg: 0, rotationDeg: [10, 0, 0], color: [0, 0, 0], temperatureK: 5400, intensity: 0, castShadow: false, shadowSoftness: 1.2 };
+    if (!activeDir) return { exists: false, enabled: false, id: null, label: 'None', isPrimarySun: false, sunSelectionMode: 'none', position: getDefaultSunPosition(currentSceneKey), direction: [0, -1, 0], elevationDeg: -10, azimuthDeg: 0, rotationDeg: [10, 0, 0], color: [0, 0, 0], shadowColor: [0, 0, 0], temperatureK: 5400, intensity: 0, castShadow: false, shadowSoftness: 1.2 };
     return { ...cloneLight(activeDir), exists: true, enabled: true, sunSelectionMode: mode };
   }
   function getAdditionalDirectionalLights(maxExtra = 3) {
@@ -208,6 +205,6 @@ export function createV0920UnifiedLightsStore({
     resetForScene, addLight, updateLight, removeLight, clearAllLights, replaceLocalLights,
     listAllLights, listByType, getLocalLights, getById, getRawById, setPrimarySunLight,
     getPrimaryDirectionalLight, resolveActiveSunLight, getAdditionalDirectionalLights,
-    resolveAdditionalDirectionalLights: getAdditionalDirectionalLights, getCounts,
+    resolveAdditionalDirectionalLights: getAdditionalDirectionalLights, listAuxiliaryDirectionalLights: getAdditionalDirectionalLights, getCounts,
   };
 }

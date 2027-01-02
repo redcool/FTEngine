@@ -1,6 +1,7 @@
 // ThreeAdditionalLightShadowAtlas.js — WebGL2/Three.js 统一 2048×2048 2D 附加局部光实时阴影图集渲染器（严格 <=8 切片 · <=330L）。
 import { createSpotShadowAtlas } from './SpotShadowAtlas.js';
 import { FT_LOCAL_SHADOW_MODES, resolveLightSpotCosines } from '../../foundation/pbr-core/FtUnifiedLightMath.js';
+import { normalizeShadowColor, deriveLegacyShadowStrength } from '../../foundation/shadows/FtShadowColorMath.js';
 import { DEFAULT_DUAL_SPOT_FOV_DEG, buildPerspectiveLightViewProj, computeDualSpotAxes } from '../../foundation/virtual-mesh/WebGpuAdditionalLightShadowPass.js';
 import { MAX_WEBGL2_LOCAL_SHADOW_SLICES, selectWebGl2LocalShadowLights } from '../../foundation/virtual-mesh/FtShadowTierPolicy.js';
 import { FT_PBR_MAX_ADDITIONAL_SHADOW_TILES, writeFtPbrLocalLightSlot } from '../pbr/FtPbrLocalLightsSnippet.js';
@@ -119,7 +120,8 @@ export function createThreeAdditionalLightShadowAtlas({ THREE = null, backendAda
     rec.innerAngleDeg = spec.innerAngleDeg;
     rec.coneAngle = spec.coneAngle;
     rec.dualSpotFovDeg = Number(spec.dualSpotFovDeg) || dualSpotFovDeg;
-    rec.shadowStrength = Number.isFinite(Number(spec.shadowStrength)) ? Math.max(0, Math.min(1, Number(spec.shadowStrength))) : 1.0;
+    rec.shadowColor = normalizeShadowColor(spec.shadowColor, spec.shadowStrength);
+    rec.shadowStrength = deriveLegacyShadowStrength(spec.shadowColor, spec.shadowStrength);
     rec.isStatic = spec.isStatic !== false;
 
     const { outerCos } = type === 'spot' ? resolveLightSpotCosines({ ...rec, type: 'spot' }) : { outerCos: -2 };
