@@ -24,9 +24,9 @@
     .top-right { display: flex; align-items: center; gap: 8px; }
     #workspace { display: grid; grid-template-columns: 310px minmax(0, 1fr); min-height: 0; overflow: hidden; }
     #workspace.collapsed { grid-template-columns: 0 minmax(0, 1fr); }
-    #panel { display: flex; flex-direction: column; gap: 9px; padding: 10px 11px 56px; overflow-y: auto; background: var(--ft-bg-1); border-right: 1px solid var(--ft-border); }
+    #panel { display: flex; flex-direction: column; gap: 7px; padding: 8px 10px 44px; overflow-y: auto; background: var(--ft-bg-1); border-right: 1px solid var(--ft-border); }
     #workspace.collapsed #panel { display: none; }
-    .sec { display: flex; flex-direction: column; gap: 6px; padding: 9px 10px; border-radius: 7px; background: var(--ft-bg-2); border: 1px solid var(--ft-border-subtle); }
+    .sec { display: flex; flex-direction: column; gap: 5px; padding: 7px 9px; border-radius: 7px; background: var(--ft-bg-2); border: 1px solid var(--ft-border-subtle); }
     .sec-title { font-size: 11.2px; font-weight: 700; color: var(--ft-gold); display: flex; align-items: center; justify-content: space-between; }
     .btn-col { display: flex; flex-direction: column; gap: 5px; }
     .btn-row { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -38,10 +38,10 @@
     .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-variant-numeric: tabular-nums; }
     .mask-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 8px; }
     .mask-chk { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 4px; background: var(--ft-bg-1); border: 1px solid var(--ft-border-subtle); font-size: 11px; cursor: pointer; user-select: none; }
-    .stat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-    .stat-card { padding: 6px 8px; border-radius: 5px; background: var(--ft-bg-1); border: 1px solid var(--ft-border-subtle); display: flex; flex-direction: column; gap: 2px; }
-    .stat-k { font-size: 10.2px; color: var(--ft-text-2); }
-    .stat-v { font: 700 12px ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; color: var(--ft-text-1); }
+    .stat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+    .stat-card { padding: 5px 7px; border-radius: 5px; background: var(--ft-bg-1); border: 1px solid var(--ft-border-subtle); display: flex; flex-direction: column; gap: 2px; }
+    .stat-k { font-size: 10px; color: var(--ft-text-2); }
+    .stat-v { font: 700 11.2px ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; color: var(--ft-text-1); }
     .stat-v.hi { color: var(--ft-accent-hi); }
     .stat-v.gold { color: var(--ft-gold); }
     .stat-v.ok { color: var(--ft-play-hi); }
@@ -110,6 +110,8 @@
             <div class="stat-card"><span class="stat-k">本帧渲染 Base / Overlay</span><span class="stat-v hi" id="st-cams">1 / 1</span></div>
             <div class="stat-card"><span class="stat-k">PiP 渲染 / 降频跳过</span><span class="stat-v gold" id="st-pip">0 / 0</span></div>
             <div class="stat-card"><span class="stat-k">PiP 节省耗时 / 活跃 RT</span><span class="stat-v ok" id="st-save">0.0ms / 2</span></div>
+            <div class="stat-card"><span class="stat-k">高帧预算灯 (120/240Hz)</span><span class="stat-v ok" id="st-budget-lamp" data-stat-budget-lamp="GREEN_120">120Hz · COOL</span></div>
+            <div class="stat-card"><span class="stat-k">热余量 / P95 / 分屏降阶</span><span class="stat-v hi" id="st-thermal-headroom" data-stat-thermal-state="COOL">余量 35% · 1.0×</span></div>
           </div>
         </section>
         <div id="vp-hud">
@@ -146,6 +148,8 @@
     const elStCams = document.getElementById('st-cams');
     const elStPip = document.getElementById('st-pip');
     const elStSave = document.getElementById('st-save');
+    const elBudgetLamp = document.getElementById('st-budget-lamp');
+    const elThermalHeadroom = document.getElementById('st-thermal-headroom');
     const elHudTitle = document.getElementById('hud-title');
     const elHudSub = document.getElementById('hud-sub');
 
@@ -202,6 +206,16 @@
       const p = t.pip || {};
       elStPip.textContent = `${p.totalRendered || 0} / 跳 ${p.totalSkipped || 0}`;
       elStSave.textContent = `${(p.estimatedSavedMs || 0).toFixed(1)}ms / ${p.activeRenderTargets || 0} RT`;
+      const tb = t.highFpsBudget || runtime.getState().highFpsBudget;
+      if (tb && elBudgetLamp && elThermalHeadroom) {
+        const lampLbl = tb.budgetStatus === 'GREEN_240' ? '240Hz' : (tb.budgetStatus === 'GREEN_120' ? '120Hz' : (tb.budgetStatus === 'AMBER_60' ? '60Hz' : 'OVER'));
+        elBudgetLamp.textContent = `${lampLbl} · ${tb.thermalState}`;
+        elBudgetLamp.dataset.statBudgetLamp = tb.budgetStatus;
+        elBudgetLamp.className = `stat-v ${tb.thermalState === 'HOT' ? 'gold' : 'ok'}`;
+        const splitTxt = tb.savedCsmPasses > 0 ? `省CSM ${tb.savedCsmPasses}次` : `后效 ${tb.secondaryPostScale}×`;
+        elThermalHeadroom.textContent = `余量 ${tb.headroomPct}% · P95 ${tb.p95FrameMs.toFixed(1)}ms · ${splitTxt}`;
+        elThermalHeadroom.dataset.statThermalState = tb.thermalState;
+      }
       renderSlotBadges(t.mode, t.layout);
     }
 
@@ -289,6 +303,7 @@
       setLayerBit: (mask, on) => runtime.setLayerBit(mask, on),
       setPipHz: (a, b) => runtime.setPipHz(a, b),
       getState: () => runtime.getState(),
+      getHighFpsBudget: () => runtime.getState().highFpsBudget,
       getTheme: () => themeSelector.getThemeId(),
       setTheme: (id) => themeSelector.setThemeId(id),
     };

@@ -58,3 +58,12 @@ export {
   WGSL_FT_SKY1_CLOUD_DOME_SHADER,
   createFtSky1CloudDome,
 } from './FtSky1CloudDome.js';
+
+export {
+  FT_CLOUD_SHADOW_DEFAULTS,
+  evaluateFtCloudShadowCpu,
+  packFtCloudShadowUniforms,
+  WGSL_FT_CLOUD_SHADOW_PROJECTION_SNIPPET,
+  GLSL300_FT_CLOUD_SHADOW_PROJECTION_SNIPPET,
+  createFtCloudShadowController,
+} from './FtCloudShadowProjection.js';

@@ -112,6 +112,17 @@ export {
 } from './FtPhysicalLensCamera.js';
 
 export {
+  FT_HIGH_FPS_QUALITY_SCHEMA,
+  DEFAULT_HIGH_FPS_QUALITY_PRESET_ID,
+  FT_HEAVY_EFFECT_FLAGS,
+  FT_HIGH_FPS_PRESET_ORDER,
+  FT_HIGH_FPS_QUALITY_PRESETS,
+  resolveHighFpsQualityPreset,
+  assertLowThermalDefaults,
+  listHighFpsQualityPresets,
+} from './FtHighFpsQualityPresets.js';
+
+export {
   FT_LOOP_MODES,
   FT_THERMAL_PACING_MODES,
   createFtUncappedFrameLoop,

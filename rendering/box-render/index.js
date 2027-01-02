@@ -9,3 +9,5 @@ export * from './BoxDecal.js';
 export * from './BoxScanVolume.js';
 export * from './BoxCloudShadowPass.js';
 export * from './ThreeBoxEffectMounters.js';
+export * from './FtBoxPostEffectsShaders.js';
+export * from './FtBoxPostEffectsPass.js';

@@ -64,7 +64,20 @@ export {
   haltonSequence, mapUnitSquareToApertureDisk, computeApertureJitteredPose,
   FT_PHYSICAL_LENS_SCHEMA, FT_LOCAL_LENS_MODES, FT_PHYSICAL_LENS_PRESETS,
   packPhysicalLensUniforms, createFtPhysicalLensCamera, FTPhysicalLensCamera,
+  FT_HIGH_FPS_QUALITY_SCHEMA, DEFAULT_HIGH_FPS_QUALITY_PRESET_ID, FT_HEAVY_EFFECT_FLAGS,
+  FT_HIGH_FPS_PRESET_ORDER, FT_HIGH_FPS_QUALITY_PRESETS, resolveHighFpsQualityPreset,
+  assertLowThermalDefaults, listHighFpsQualityPresets,
 } from './foundation/render-pipeline/index.js';
+export {
+  FT_CLOUD_SHADOW_DEFAULTS, evaluateFtCloudShadowCpu, packFtCloudShadowUniforms,
+  WGSL_FT_CLOUD_SHADOW_PROJECTION_SNIPPET, GLSL300_FT_CLOUD_SHADOW_PROJECTION_SNIPPET,
+  createFtCloudShadowController,
+} from './foundation/atmosphere/index.js';
+export {
+  FT_BOX_POST_EFFECT_PRESETS, WGSL_FT_BOX_POST_EFFECTS_COMPUTE, GLSL300_FT_BOX_POST_EFFECTS_VERT,
+  GLSL300_FT_BOX_POST_EFFECTS_FRAG, evaluateBoxPostEffectPixelCpu, FT_BOX_POST_UNIFORM_BYTES,
+  FT_BOX_POST_STORAGE_BUFFER_COUNT, createFtBoxPostEffectsPass,
+} from './rendering/box-render/index.js';
 export {
   WGSL_PHYSICAL_LENS_OPTICAL_COMPUTE, GLSL300_PHYSICAL_LENS_VERT, GLSL300_PHYSICAL_LENS_FRAG,
   linearizePhysicalLensDepthCpu, evaluatePhysicalLensPixelCpu, PHYSICAL_LENS_UNIFORM_BYTES,
@@ -265,6 +278,12 @@ export {
 export {
   readPoint3Into, applyPhysicalLensParamsPatch, syncPhysicalLensExternalBindings, buildPhysicalLensStateSnapshot,
 } from './world/camera/FtPhysicalLensBindingHelper.js';
+export {
+  FT_HIGH_FPS_THERMAL_BUDGET_SCHEMA, FT_THERMAL_STATES as FT_HIGH_FPS_THERMAL_STATES,
+  FT_THERMAL_BANDS, FT_BUDGET_STATUS, FT_THERMAL_LADDER_SPECS, createFtHighFpsThermalBudgetGovernor,
+  FT_SPLIT_SCREEN_POLICY_SCHEMA, FT_SPLIT_SCREEN_LAYOUTS, computeSplitScreenBudgetPolicy,
+  createFtSplitScreenBudgetPolicy,
+} from './world/performance/index.js';
 export {
   FT_GAS_SNAPSHOT_SCHEMA, FT_EFFECT_STACK_POLICIES, FT_DEFAULT_GAS_ATTRIBUTES,
   createFtGameplayTagContainer, createFtGameplayAbilityAndTagSystem,

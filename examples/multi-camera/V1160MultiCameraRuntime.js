@@ -11,6 +11,7 @@ import {
   FT_CAMERA_TYPES, applyCullingMaskToObject, createFtRenderCameraStack,
   createFtPipRenderTargetPool, FT_SPLIT_PRESETS, computeSplitScreenLayout,
 } from '../../rendering/camera-stack/index.js';
+import { createFtHighFpsThermalBudgetGovernor, createFtSplitScreenBudgetPolicy } from '../../world/performance/index.js';
 
 export const V1160_MODES = Object.freeze({
   OVERLAY_VIEWMODEL: 'overlay_viewmodel',
@@ -55,14 +56,9 @@ function createPipCompositeQuad(ctx, { mirrorX = false, borderColor = 0xc49b5c }
   const mat = makeBasicMat(ctx, { color: 0xffffff, depthTest: false, depthWrite: false, toneMapped: false });
   const quad = makeBackendMesh(ctx, geo, mat);
   quad.position.z = 0; quad.renderOrder = 2;
-  const border = makeBackendMesh(
-    ctx,
-    makeBackendPlaneGeometry(ctx, 1.03, 1.05),
-    makeBasicMat(ctx, { color: borderColor, depthTest: false, depthWrite: false, toneMapped: false }),
-  );
+  const border = makeBackendMesh(ctx, makeBackendPlaneGeometry(ctx, 1.03, 1.05), makeBasicMat(ctx, { color: borderColor, depthTest: false, depthWrite: false, toneMapped: false }));
   border.position.z = -0.2; border.renderOrder = 1;
-  const grp = makeBackendGroup(ctx);
-  grp.add(border); grp.add(quad);
+  const grp = makeBackendGroup(ctx); grp.add(border); grp.add(quad);
   return { group: grp, quad, mat, border };
 }
 
@@ -144,11 +140,7 @@ export function createV1160MultiCameraRuntime({ canvas, backendAdapter = null, o
   playerIcon.rotation.x = -Math.PI / 2; playerIcon.position.set(0, 14.8, 13.5);
 
   // LAYER_WATER：中央环池水体
-  const waterPool = trackMesh(
-    mkGeo('RingGeometry', [7.7, 13.6, 48], [26, 0.2, 26]),
-    makeBackendPbrMaterial(ctx, { color: 0x2c6e80, roughness: 0.16, metalness: 0.35, transparent: true, opacity: 0.86, side: FT_MATERIAL_SIDES.DOUBLE }),
-    'Courtyard_Water_Pool', LAYER_WATER, false, true,
-  );
+  const waterPool = trackMesh(mkGeo('RingGeometry', [7.7, 13.6, 48], [26, 0.2, 26]), makeBackendPbrMaterial(ctx, { color: 0x2c6e80, roughness: 0.16, metalness: 0.35, transparent: true, opacity: 0.86, side: FT_MATERIAL_SIDES.DOUBLE }), 'Courtyard_Water_Pool', LAYER_WATER, false, true);
   waterPool.rotation.x = -Math.PI / 2; waterPool.position.y = 0.18;
 
   // LAYER_VFX：浮空敦煌金环与粒子晶簇
@@ -180,12 +172,7 @@ export function createV1160MultiCameraRuntime({ canvas, backendAdapter = null, o
   const minimapCam = makeBackendOrthoCamera(ctx, -26, 26, 26, -26, 0.5, 120);
   minimapCam.position.set(0, 48, 0); minimapCam.lookAt?.(0, 0, 0);
 
-  const splitCams = [
-    mainCam,
-    makeBackendPerspectiveCamera(ctx, { fov: 58, aspect: 16 / 9, near: 0.2, far: 320 }),
-    makeBackendPerspectiveCamera(ctx, { fov: 58, aspect: 16 / 9, near: 0.2, far: 320 }),
-    makeBackendPerspectiveCamera(ctx, { fov: 58, aspect: 16 / 9, near: 0.2, far: 320 }),
-  ];
+  const splitCams = [mainCam, makeBackendPerspectiveCamera(ctx, { fov: 58, aspect: 16 / 9, near: 0.2, far: 320 }), makeBackendPerspectiveCamera(ctx, { fov: 58, aspect: 16 / 9, near: 0.2, far: 320 }), makeBackendPerspectiveCamera(ctx, { fov: 58, aspect: 16 / 9, near: 0.2, far: 320 })];
 
   // GPU 零回读 PiP 叠加层
   const pipScene = makeBackendScene(ctx);
@@ -210,6 +197,19 @@ export function createV1160MultiCameraRuntime({ canvas, backendAdapter = null, o
   let viewW = 1280, viewH = 720, simTime = 0, disposed = false;
   let currentLayout = computeSplitScreenLayout({ preset: FT_SPLIT_PRESETS.P1, canvasWidth: viewW, canvasHeight: viewH });
   const tmpDir = makeBackendVec3(ctx);
+  const thermalGovernor = createFtHighFpsThermalBudgetGovernor({ targetHz: 120 });
+  const splitPolicy = createFtSplitScreenBudgetPolicy({ playerCount: 1, targetHz: 120, surfaceWidth: viewW, surfaceHeight: viewH, governor: thermalGovernor });
+  let lastHighFpsBudget = { schema: 'ft.perf.high-fps-thermal-budget/v1', targetHz: 120, frameBudgetMs: 8.33, p95FrameMs: 4.0, headroomPct: 52, thermalState: 'COOL', budgetStatus: 'GREEN_240', mitigationTier: 0, activeViewports: 1, sharedPrimaryCsm: true, savedCsmPasses: 0, secondaryPostScale: 1.0 };
+
+  function sampleHighFpsBudget(tel, dtSec) {
+    const ms = Math.max(0.2, (Number(dtSec) || 0.008) * 1000);
+    const activeVp = Math.max(1, Number(tel?.baseCamerasRendered) || (mode === V1160_MODES.SPLIT_4P ? 4 : (mode === V1160_MODES.SPLIT_2P ? (currentLayout?.slots?.length || 2) : 1)));
+    splitPolicy.setPlayerCount(activeVp); splitPolicy.setSurfaceSize(viewW, viewH);
+    const escort = splitPolicy.evaluateEscortReport({ frameMs: ms, gpuMs: ms * 0.85, activeViewports: activeVp });
+    const th = escort.thermal || thermalGovernor.getSnapshot(), pol = escort.policy;
+    const savedCsm = Math.max(0, Number(tel?.savedShadowPassesThisFrame) ?? pol.savedCsmPasses);
+    return (lastHighFpsBudget = { schema: 'ft.perf.high-fps-thermal-budget/v1', targetHz: pol.targetHz, frameBudgetMs: Number(pol.totalFrameBudgetMs.toFixed(2)), p95FrameMs: Number(th.p95FrameMs.toFixed(2)), headroomPct: Math.round(th.headroomPct), thermalState: th.thermalState === 'HOT_THROTTLE' ? 'HOT' : th.thermalState, budgetStatus: th.budgetStatus, mitigationTier: th.tier, activeViewports: activeVp, sharedPrimaryCsm: true, savedCsmPasses: savedCsm, secondaryPostScale: activeVp > 1 ? 0.5 : 1.0, effectiveRenderScale: pol.effectiveRenderScale });
+  }
 
   function rebuildCameraStack() {
     for (const c of cameraStack.listCameras()) cameraStack.removeCamera(c.id);
@@ -307,7 +307,8 @@ export function createV1160MultiCameraRuntime({ canvas, backendAdapter = null, o
     splitCams[3].position.set(0, 36, 0.1); splitCams[3].lookAt?.(0, 0, 0);
 
     const tel = cameraStack.renderFrame({ renderer, scene, canvasWidth: viewW, canvasHeight: viewH, dtSec: dt, nowMs: performance.now(), pipPool });
-    onTelemetry?.({ ...tel, mode, overlayClearDepthEnabled, splitPreset, baseCullingMask, layout: currentLayout, pip: pipPool.getStats() });
+    const highFpsBudget = sampleHighFpsBudget(tel, dt);
+    onTelemetry?.({ ...tel, mode, overlayClearDepthEnabled, splitPreset, baseCullingMask, layout: currentLayout, pip: pipPool.getStats(), highFpsBudget });
   }
 
   function resize(width, height, dpr = 1) {
@@ -324,6 +325,7 @@ export function createV1160MultiCameraRuntime({ canvas, backendAdapter = null, o
   function dispose() {
     if (disposed) return;
     disposed = true;
+    splitPolicy.dispose(); thermalGovernor.dispose();
     cameraStack.dispose(); pipPool.dispose();
     for (const g of disposableGeos) g.dispose?.();
     for (const m of disposableMats) m.dispose?.();
@@ -340,7 +342,7 @@ export function createV1160MultiCameraRuntime({ canvas, backendAdapter = null, o
   return {
     renderer, scene, camera: mainCam, pickTargets, cameraStack, pipPool,
     setMode, setOverlayClearDepth, setSplitPreset, setLayerBit, setPipHz,
-    getState: () => ({ mode, overlayClearDepthEnabled, splitPreset, baseCullingMask, layout: currentLayout, stack: cameraStack.getTelemetry(), pip: pipPool.getStats() }),
+    getState: () => ({ mode, overlayClearDepthEnabled, splitPreset, baseCullingMask, layout: currentLayout, stack: cameraStack.getTelemetry(), pip: pipPool.getStats(), highFpsBudget: { ...lastHighFpsBudget } }),
     update, resize, dispose,
   };
 }

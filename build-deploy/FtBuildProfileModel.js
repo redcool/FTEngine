@@ -40,7 +40,7 @@ export function createFtBuildProfileModel(initial = {}) {
     ],
     playerSettings: {
       appName: 'FTEngine Showcase App', companyName: 'FeiTu Studio', bundleId: 'com.feitu.showcase',
-      version: '0.39.0.0', buildNumber: 1, qualityTier: 'high', commercialMode: 'procedural-only', compression: 'gzip',
+      version: '0.40.0.0', buildNumber: 1, qualityTier: 'high', commercialMode: 'procedural-only', compression: 'gzip',
     },
     buildOptions: { developmentBuild: false, autoconnectDebugger: false, deepProfiling: false, offlineZero404Check: true },
     deployTarget: { mode: 'lan_qr', selectedAdbSerial: '', debugHostUrl: '', debugToken: '' },

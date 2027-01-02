@@ -346,7 +346,12 @@
         <div class="ctrl-row">
           <label for="sel-quality">画质档位</label>
           <select id="sel-quality">
-            <option value="custom" selected>自定义基线（不覆盖当前开关）</option>
+            <option value="custom" selected>自定义基线（高帧低热默认 · 重特效按需开）</option>
+            <option value="high_fps_cool">[默认低热] High FPS Cool（120–240Hz 低热推荐）</option>
+            <option value="esports_240hz">[极速低热] Esports 240Hz（4.16ms 极速）</option>
+            <option value="split_screen_120hz">[分屏低热] Split-Screen 120Hz（2P/4P 共享CSM）</option>
+            <option value="balanced_quality">[均衡] Balanced Quality（60–120 均衡）</option>
+            <option value="photo_ultra">[过场拍照] Photo Ultra（满血特效按需）</option>
             <option value="mobile_eco">0 · Mobile Eco（移动省电零重后效）</option>
             <option value="low">1 · Low（入门级）</option>
             <option value="medium">2 · Medium（中端均衡）</option>
@@ -493,7 +498,9 @@
       createFtLayerRegistry,
       createFtCameraStack,
       createDefaultFtRenderPipeline,
+      resolveHighFpsQualityPreset,
     } from '../foundation/render-pipeline/index.js';
+    import { createFtHighFpsThermalBudgetGovernor } from '../world/performance/index.js';
     import { createFlyCameraController } from '../world/camera/FlyCameraController.js';
     import { createOneSecondFpsMeter } from '../profiler/OneSecondFpsMeter.js';
     import { createWebGpuGizmo2dOverlay, GIZMO_MODES, GIZMO_SPACES, directionToEulerDeg, eulerDegToDirection } from '../editor/WebGpuGizmo2dOverlay.js';
@@ -2866,9 +2873,49 @@
       toggleColorMip1Bounce: () => window.__FT_GI_DEBUG__.setColorMip1Bounce(curGiMode !== 'color_mipmap'),
       getStats: () => giSwitcher?.getStats?.() || null,
     };
+    const V0920_HIGH_FPS_PRESETS = Object.freeze({
+      esports_240hz:      { id: 'esports_240hz', targetHz: 240, frameBudgetMs: 4.16, gi: 'sh16', fog: 'off', sky: 'off', ssr: false, bloom: false, dof: false, softParticles: false, shadowMode: 'atlas_adaptive', shadowSplit: true, pacing: FT_THERMAL_PACING_MODES.UNCAPPED },
+      high_fps_cool:      { id: 'high_fps_cool', targetHz: 120, frameBudgetMs: 8.33, gi: 'sh16', fog: 'sphere_fog', sky: 'sky1', ssr: false, bloom: true, dof: false, softParticles: false, shadowMode: 'atlas_adaptive', shadowSplit: true, pacing: FT_THERMAL_PACING_MODES.PACED_120 },
+      split_screen_120hz: { id: 'split_screen_120hz', targetHz: 120, frameBudgetMs: 8.33, gi: 'sh16', fog: 'sphere_fog', sky: 'off', ssr: false, bloom: false, dof: false, softParticles: false, shadowMode: 'atlas_adaptive', shadowSplit: true, pacing: FT_THERMAL_PACING_MODES.PACED_120 },
+      balanced_quality:   { id: 'balanced_quality', targetHz: 120, frameBudgetMs: 8.33, gi: 'color_mipmap', fog: 'sphere_fog', sky: 'sky1', ssr: false, bloom: true, dof: true, softParticles: false, shadowMode: 'atlas_adaptive', shadowSplit: true, pacing: FT_THERMAL_PACING_MODES.PACED_120 },
+      photo_ultra:        { id: 'photo_ultra', targetHz: 60, frameBudgetMs: 16.67, gi: 'ddgi_1bounce', fog: 'froxel_3d', sky: 'sky1', ssr: true, bloom: true, dof: true, softParticles: true, shadowMode: 'vsm_virtual', shadowSplit: true, pacing: FT_THERMAL_PACING_MODES.VSYNC_60 },
+    });
+    let activeHighFpsPresetId = 'high_fps_cool';
+    const v0920ThermalGovernor = createFtHighFpsThermalBudgetGovernor({ targetHz: 120 });
+    let lastV0920ThermalBudget = { schema: 'ft.perf.high-fps-thermal-budget/v1', targetHz: 120, frameBudgetMs: 8.33, p95FrameMs: 4.0, headroomPct: 52, thermalState: 'COOL', budgetStatus: 'GREEN_240', mitigationTier: 0, activeViewports: 1, savedCsmPasses: 0 };
+    function computeV0920ThermalBudget(realFps, frameMs, hwGpuMs) {
+      const canonicalPreset = resolveHighFpsQualityPreset(activeHighFpsPresetId);
+      const targetHz = curThermalPacing === FT_THERMAL_PACING_MODES.UNCAPPED ? 240 : canonicalPreset.targetFps;
+      const sampleMs = hwGpuMs > 0 ? hwGpuMs : (frameMs > 0 ? frameMs : 4.0);
+      const snap = v0920ThermalGovernor.step({ frameMs: sampleMs, gpuMs: hwGpuMs > 0 ? hwGpuMs : sampleMs * 0.85, targetHz, activeViewports: 1 });
+      lastV0920ThermalBudget = {
+        schema: snap.schema, presetId: activeHighFpsPresetId, targetHz: snap.targetHz,
+        frameBudgetMs: Number(snap.targetFrameMs.toFixed(2)), p95FrameMs: Number(snap.p95FrameMs.toFixed(2)),
+        headroomPct: Math.round(snap.headroomPct), thermalState: snap.thermalState === 'HOT_THROTTLE' ? 'HOT' : snap.thermalState,
+        budgetStatus: snap.budgetStatus, mitigationTier: snap.tier, activeViewports: snap.activeViewports, savedCsmPasses: snap.savedCsmPasses,
+      };
+      return lastV0920ThermalBudget;
+    }
+    function applyHighFpsQualityPresetInV0920(presetId) {
+      const p = V0920_HIGH_FPS_PRESETS[presetId];
+      if (!p) return null;
+      activeHighFpsPresetId = p.id;
+      if ($('sel-quality')) $('sel-quality').value = p.id;
+      applyGiTierInV0920?.(p.gi === 'ddgi_1bounce' ? 'high' : (p.gi === 'color_mipmap' ? 'medium' : 'low'));
+      setSkyModeInV0920(p.sky); setFogModeInV0920(p.fog);
+      hizSsrOn = p.ssr; hizSsrPass?.setEnabled(hizSsrOn); sfcPipeline.setFeatureEnabled('hiz_ssr', hizSsrOn);
+      simpleBloomOn = p.bloom; simpleBloomPass?.setEnabled(simpleBloomOn); sfcPipeline.setFeatureEnabled('simple_bloom', simpleBloomOn);
+      simpleDofOn = p.dof; simpleDofPass?.setEnabled(simpleDofOn); sfcPipeline.setFeatureEnabled('simple_dof', simpleDofOn);
+      softParticlesOn = p.softParticles; softParticlesPass?.setEnabled(softParticlesOn); sfcPipeline.setFeatureEnabled('soft_particles', softParticlesOn);
+      setShadowModeInV0920?.(p.shadowMode); setShadowStaticDynamicSplitInV0920?.(p.shadowSplit);
+      if (p.id !== 'photo_ultra') { physicalLensOn = false; physicalLensPass?.setEnabled(false); sfcPipeline.setFeatureEnabled('physical_lens', false); }
+      setThermalPacing(p.pacing); syncSfcHudButtons(); resetFpsWindow();
+      return { ...p };
+    }
     $('sel-quality').addEventListener('change', () => {
       const lvl = $('sel-quality').value;
       if (lvl === 'custom') return;
+      if (V0920_HIGH_FPS_PRESETS[lvl]) { applyHighFpsQualityPresetInV0920(lvl); return; }
       const snap = qualitySettings.setQualityLevel(lvl);
       qualitySettings.applyToWebGpuPipeline({
         vmRenderer,
@@ -4804,6 +4851,7 @@
           $('st-cull').textContent = `C:${st.visibleChunks || 0}/${st.chunkCount || 0} I:${(st.instSurviving || 0).toLocaleString()}`;
           $('st-pool').textContent = `页:${st.streaming?.residentPages || 0}/${st.streaming?.totalPages || 0} 溢:${st.overflowFlags || 0} τ×${(st.autoTauMul || 1).toFixed(2)}`;
           updatePerPassTimingStrip(st);
+          const thermalBudget = computeV0920ThermalBudget(realFps, frameMs, hwGpuMs);
           statisticsPanel?.updateMetrics?.({
             fps: realFps, frameMs, gpuMs: hwGpuMs,
             width: st.outputWidth || gpuCanvas.width, height: st.outputHeight || gpuCanvas.height,
@@ -4816,6 +4864,7 @@
             shadowMode: vmRenderer?.getShadowMode?.() || curShadowMode,
             shadowAtlasStats: st.shadowAtlasStats ?? null,
             vsmStats: st.vsmStats ?? null,
+            thermalBudget,
             passTimings: lastPerPassTimings,
           });
           if ($('st-thermal-warn')) {
@@ -5133,6 +5182,12 @@
       inspectPostEffect,
       setThermalPacing,
       getThermalPacing: () => curThermalPacing,
+      setHighFpsQualityPreset: applyHighFpsQualityPresetInV0920,
+      getHighFpsThermalTelemetry: () => ({ ...lastV0920ThermalBudget }),
+      getDefaultLowThermalSwitches: () => ({
+        froxel3d: froxelFogOn, skyLut: curSkyMode === 'sky_lut' || skyLutDetailOn, ssr: hizSsrOn,
+        vsm16k: curShadowMode === 'vsm_virtual', physicalLens: physicalLensOn, staticDynamicShadowSplit: shadowStaticSplitOn, giMode: curGiMode,
+      }),
       setGiQualityTier: applyGiTierInV0920,
       getGiQualityTier: () => giSwitcher?.getQualityTier?.() || 'low',
       getPerPassGpuTimings: () => ({ ...lastPerPassTimings }),
@@ -5186,7 +5241,7 @@
       getGizmoLights: getV0920GizmoLights,
       getSnapshot: () => latestSnap,
     };
-    window.addEventListener('pagehide', () => { physicalLensPass?.dispose?.(); unsubGizmoSettings?.(); gizmoSettingsPanel?.dispose?.(); topBarOverlapGuard.dispose(); hudControlFrame.dispose(); statisticsPanel.dispose(); vmAsyncLoader.dispose(); unbindV0920ThemeSync?.(); });
+    window.addEventListener('pagehide', () => { v0920ThermalGovernor.dispose(); physicalLensPass?.dispose?.(); unsubGizmoSettings?.(); gizmoSettingsPanel?.dispose?.(); topBarOverlapGuard.dispose(); hudControlFrame.dispose(); statisticsPanel.dispose(); vmAsyncLoader.dispose(); unbindV0920ThemeSync?.(); });
   </script>
 </body>
 </html>

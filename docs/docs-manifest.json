@@ -1,7 +1,7 @@
 {
   "$schema": "ft.engine.docs-manifest/v1",
   "engine": "FTEngine",
-  "version": "0.39.0.0",
+  "version": "0.40.0.0",
   "updatedAt": "2027-01-02",
   "defaultDocId": "docs-home",
   "assets": [
@@ -20,12 +20,13 @@
     { "id": "editor_design", "order": 60, "label": "06 编辑器、工具链与设计体系", "description": "FTEditor 3.0 宋韵敦煌设计系统、展示台规范、发包与远端调试" }
   ],
   "documents": [
-    { "id": "docs-home", "title": "FTEngine 官方帮助文档总入口", "path": "README.md", "category": "plan", "status": "active", "order": 1, "summary": "FTEngine v0.39.0.0 官方文档库总导航与 6 大帮助文档栏目索引" },
-    { "id": "plan-readme", "title": "引擎计划中枢导航", "path": "plan/README.md", "category": "plan", "status": "active", "order": 10, "summary": "docs/plan/ 目录职责说明、v0.39.0.0 版本同步更新与防漂移维护铁律" },
-    { "id": "plan-roadmap", "title": "14 大引擎域成熟度路线图", "path": "plan/ROADMAP.md", "category": "plan", "status": "active", "order": 20, "summary": "对齐 v0.38.0.0 → v0.39.0.0 代码真源的全特性 14 域成熟度全景与中长期战略节奏" },
-    { "id": "plan-next", "title": "当前在建与下阶段细节计划 (#190 v0.39.0.0 & v0.40+)", "path": "plan/NEXT_PLANS.md", "category": "plan", "status": "active", "order": 30, "summary": "决策 #189 已封版归档、决策 #190 (v0.39.0.0) 主太阳 CSM 真动静双层缓存 + v0920 物理透镜实机渲染/Static 阴影联动/大纲计数修复与 Power 包说明" },
-    { "id": "plan-completed", "title": "已完成重大里程碑归档 (v0.1~v0.39.0.0)", "path": "plan/COMPLETED_MILESTONES.md", "category": "plan", "status": "active", "order": 40, "summary": "按 6 大引擎支柱分类归档截至 v0.39.0.0（含全仓 audit:three=0/0、FTPhysicalLensCamera 实机渲染与主太阳 CSM 真动静双层缓存）的全部能力与基线" },
-    { "id": "plan-human-test-checklist", "title": "公司实机测试核对清单 (v0.30→v0.39)", "path": "plan/TOMORROW_HUMAN_TEST_CHECKLIST.md", "category": "plan", "status": "active", "order": 45, "summary": "人类主理人公司实机集中烤机与逐项体验核对表（覆盖 v0.34~v0.39 主太阳 CSM 动静分离、Static 阴影联动、物理透镜实机画面与大纲计数修复）" },
+    { "id": "docs-home", "title": "FTEngine 官方帮助文档总入口", "path": "README.md", "category": "plan", "status": "active", "order": 1, "summary": "FTEngine v0.40.0.0 官方文档库总导航与 6 大帮助文档栏目索引" },
+    { "id": "plan-readme", "title": "引擎计划中枢导航", "path": "plan/README.md", "category": "plan", "status": "active", "order": 10, "summary": "docs/plan/ 目录职责说明、v0.40.0.0 版本同步更新与防漂移维护铁律" },
+    { "id": "plan-roadmap", "title": "14 大引擎域成熟度路线图", "path": "plan/ROADMAP.md", "category": "plan", "status": "active", "order": 20, "summary": "对齐 v0.39.0.0 → v0.40.0.0 代码真源的全特性 14 域成熟度全景与中长期战略节奏" },
+    { "id": "plan-next", "title": "当前在建与下阶段细节计划 (#191 v0.40.0.0 & v0.41+)", "path": "plan/NEXT_PLANS.md", "category": "plan", "status": "active", "order": 30, "summary": "决策 #190 已封版归档、决策 #191 (v0.40.0.0) 高帧频 120–240Hz 低热第一性能宪法、Power BoxPostEffects/云影、热控分屏治理器与 Statistics 红绿灯" },
+    { "id": "plan-completed", "title": "已完成重大里程碑归档 (v0.1~v0.40.0.0)", "path": "plan/COMPLETED_MILESTONES.md", "category": "plan", "status": "active", "order": 40, "summary": "按 6 大引擎支柱分类归档截至 v0.40.0.0（含高帧低热性能宪法、Power 低带宽盒后效与 120/240Hz 分屏热控治理）的全部能力与基线" },
+    { "id": "plan-human-test-checklist", "title": "公司实机测试核对清单 (v0.30→v0.40)", "path": "plan/TOMORROW_HUMAN_TEST_CHECKLIST.md", "category": "plan", "status": "active", "order": 45, "summary": "人类主理人公司实机集中烤机与逐项体验核对表（覆盖 v0.34~v0.40 高帧低热性能宪法、Statistics 120/240Hz 红绿灯、CSM 动静分离与物理透镜实机渲染）" },
+    { "id": "plan-high-fps-constitution", "title": "高帧频 (120–240Hz 含分屏) + 低中发热第一性能宪法", "path": "plan/HIGH_FPS_LOW_THERMAL_CONSTITUTION.md", "category": "plan", "status": "active", "order": 46, "summary": "FTEngine 永久性能宪法：120–240Hz 与 25–35% GPU 热余量优先、5 档画质预算矩阵、零厚重 G-Buffer / Box 局部后效 / 动静阴影 / 4P 共享 CSM 与 QA 一票否决红线" },
     { "id": "plan-physical-lens-camera", "title": "FTPhysicalLensCamera 物理透镜相机架构计划", "path": "plan/PHYSICAL_LENS_CAMERA_PLAN.md", "category": "plan", "status": "active", "order": 48, "summary": "保留经典小孔 FTCamera + 并行物理透镜相机四大方向（原生曲面投影/Halton 光圈抖动累积/电影光学质感/局部光学透镜）架构规划" },
     { "id": "plan-water-physics", "title": "FTWater 2.2 水面交互与水体物理整合计划", "path": "plan/WATER_INTERACTION_AND_PHYSICS_PLAN.md", "category": "plan", "status": "active", "order": 50, "summary": "水面涟漪/飞溅/湿润交互开关 + 多浮筒浮力/阻力/水流推力物理开关整合设计" },
     { "id": "plan-particle-physics", "title": "统一粒子物理引擎与可插拔双端步进计划", "path": "plan/PHYSICS_PARTICLE_ENGINE_PLAN.md", "category": "plan", "status": "active", "order": 55, "summary": "独立步进器（WebGPU Compute 默认 ↔ CPU WorkerJobSystem）+ 粒子刚体/柔体/布料/水体耦合规划" },

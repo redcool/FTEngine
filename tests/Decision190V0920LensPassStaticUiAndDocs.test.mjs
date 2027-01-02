@@ -142,7 +142,7 @@ test('TC-D190-TA-02: V0920 Static 默认/切换 + v0920 setInstanceStaticFlag �
 test('TC-D190-TA-03: Power包的引用说明.md 登记至 docs/README.md 与 docs-manifest.json + docs/plan 同步至 v0.39.0.0', () => {
   const readme = fs.readFileSync(path.join(ENGINE_ROOT, 'docs/README.md'), 'utf8');
   const manifest = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'docs/docs-manifest.json'), 'utf8'));
-  assert.equal(manifest.version, '0.39.0.0');
+  assert.match(String(manifest.version || ''), /^0\.(?:39|[4-9]\d)\.\d+\.\d+$/, 'docs-manifest.json 须同步至 >= 0.39.0.0');
   assert.ok(readme.includes('Power包的引用说明.md'), 'docs/README.md 必须登记 Power包的引用说明.md');
   assert.ok(manifest.documents.some((d) => d.path === 'Power包的引用说明.md'), 'docs-manifest.json 必须登记 Power包的引用说明.md');
   for (const rel of ['docs/plan/README.md', 'docs/plan/ROADMAP.md', 'docs/plan/NEXT_PLANS.md', 'docs/plan/COMPLETED_MILESTONES.md', 'docs/plan/TOMORROW_HUMAN_TEST_CHECKLIST.md']) {

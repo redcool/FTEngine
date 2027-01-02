@@ -138,7 +138,7 @@ test('TC-D181-TA-03: 跨页固定 6 组 37 项 FT 菜单 100% 一致无重复 + 
   const v1100 = fs.readFileSync(path.join(ENGINE_ROOT, 'examples/v1100-data-driven-gameobject-editor-demo.html'), 'utf8');
   assert.ok(v1100.includes('mountFtEditorV030WorkbenchKit') && v1100.includes('__FT_V1100_V030_KIT__') && v1100.includes('getCanonicalMenuHandlers'));
   const manifest = JSON.parse(fs.readFileSync(path.join(ENGINE_ROOT, 'docs/docs-manifest.json'), 'utf8'));
-  assert.match(String(manifest.version || ''), /^0\.3\d\.\d+\.\d+$/, 'docs-manifest.json 须同步至 >= 0.30.0.0');
+  assert.match(String(manifest.version || ''), /^0\.[3-9]\d\.\d+\.\d+$/, 'docs-manifest.json 须同步至 >= 0.30.0.0');
   const roadmap = fs.readFileSync(path.join(ENGINE_ROOT, 'docs/plan/ROADMAP.md'), 'utf8');
   assert.ok(roadmap.includes('v0.30.0.0') && roadmap.includes('FtEditorV030WorkbenchKit'));
   assert.ok(fs.readFileSync(path.join(ENGINE_ROOT, 'docs/plan/NEXT_PLANS.md'), 'utf8').includes('#181') && fs.readFileSync(path.join(ENGINE_ROOT, 'docs/plan/COMPLETED_MILESTONES.md'), 'utf8').includes('v0.29.0.0'));
