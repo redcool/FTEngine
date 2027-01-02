@@ -14,8 +14,14 @@ struct PhysicalLensUniforms {
 const FT_PI : f32 = 3.14159265;
 const FT_GOLDEN_ANGLE : f32 = 2.39996323;
 fn ftLensLinearDepth(rawDepth : f32, zNear : f32, zFar : f32) -> f32 {
+  let fAbs = abs(zFar);
+  if (zFar < 0.0) {
+    if (rawDepth <= 0.00001) { return fAbs; }
+    let d = clamp(rawDepth, 0.00001, 0.99999);
+    return (zNear * fAbs) / max(0.0001, zNear + d * (fAbs - zNear));
+  }
   let d = clamp(rawDepth, 0.0001, 0.9999);
-  return (zNear * zFar) / max(0.0001, zFar - d * (zFar - zNear));
+  return (zNear * fAbs) / max(0.0001, fAbs - d * (fAbs - zNear));
 }
 fn ftLensComputeCoC(depthM : f32, optics : vec4<f32>) -> f32 {
   let focalM = optics.x * 0.001; let fStop = max(1.2, optics.y);
@@ -110,8 +116,14 @@ out vec4 fragColor;
 const float FT_PI = 3.14159265;
 const float FT_GOLDEN_ANGLE = 2.39996323;
 float ftLensLinearDepth(float rawDepth, float zNear, float zFar) {
+  float fAbs = abs(zFar);
+  if (zFar < 0.0) {
+    if (rawDepth <= 0.00001) { return fAbs; }
+    float d = clamp(rawDepth, 0.00001, 0.99999);
+    return (zNear * fAbs) / max(0.0001, zNear + d * (fAbs - zNear));
+  }
   float d = clamp(rawDepth, 0.0001, 0.9999);
-  return (zNear * zFar) / max(0.0001, zFar - d * (zFar - zNear));
+  return (zNear * fAbs) / max(0.0001, fAbs - d * (fAbs - zNear));
 }
 float ftLensComputeCoC(float depthM, vec4 optics) {
   float focalM = optics.x * 0.001; float fStop = max(1.2, optics.y);
@@ -173,6 +185,20 @@ void main() {
   fragColor = vec4((accum / max(totalW, 0.0001)) * vig * lensMask, 1.0);
 }
 `;
+
+/** 纯 CPU 深度线性化参考函数（与 WGSL/GLSL ftLensLinearDepth 1:1 同源，支持正 Z 与 Reversed-Z）。 */
+export function linearizePhysicalLensDepthCpu(rawDepth, zNear = 0.1, zFar = 1000.0, reversedZ = false) {
+  const n = Math.max(0.01, Number(zNear) || 0.1);
+  const f = Math.max(n + 1.0, Math.abs(Number(zFar) || 1000.0));
+  const useRev = Boolean(reversedZ) || Number(zFar) < 0;
+  if (useRev) {
+    if (rawDepth <= 0.00001) return f;
+    const d = Math.max(0.00001, Math.min(0.99999, Number(rawDepth) || 0));
+    return (n * f) / Math.max(0.0001, n + d * (f - n));
+  }
+  const d = Math.max(0.0001, Math.min(0.9999, Number(rawDepth) || 0));
+  return (n * f) / Math.max(0.0001, f - d * (f - n));
+}
 
 /** 纯 CPU 参考光学评估器（供 Node 单元测试校验口径蚀、色散偏移、Eyebox 暗角与畸变重映射 1:1 一致性）。 */
 export function evaluatePhysicalLensPixelCpu({

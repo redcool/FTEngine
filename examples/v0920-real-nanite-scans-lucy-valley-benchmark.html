@@ -479,6 +479,7 @@
     } from '../foundation/dynamic-gi/index.js';
     import { createFtConfigRegistry } from '../foundation/config-system/index.js';
     import { createWebGpuSimpleBloomPass, createWebGpuSimpleDofPass, createWebGpuSoftParticlesPass } from '../foundation/post-process/index.js';
+    import { createWebGpuPhysicalLensPass } from '../rendering/post-process/WebGpuPhysicalLensPass.js';
     import { createWebGpuAtmosphericSkyLutSystem, createWebGpuAtmosphereCompositePass, deriveSky1EnvironmentFromMainLight } from '../foundation/atmosphere/index.js';
     import { createUnifiedBoxDecalSystem, BOX_DECAL_KINDS } from '../foundation/decals/index.js';
     import { createWebGpuHiZSsrPass } from '../foundation/reflections/index.js';
@@ -979,7 +980,7 @@
     let lastPacedSubmitTs = 0, paceTimerId = 0;
     let curPcssSoft = Number(params.get('softness') || 1.2);
     let curGiMode = params.get('gi') || 'sh16';
-    let giSwitcher = null, simpleBloomPass = null, simpleDofPass = null;
+    let giSwitcher = null, simpleBloomPass = null, simpleDofPass = null, physicalLensPass = null;
     let atmoSystem = null, atmoCompositePass = null, boxDecalSys = null, softParticlesPass = null, hizSsrPass = null;
     let curSkyMode = ['off', 'sky1', 'sky_lut'].includes(params.get('sky')) ? params.get('sky') : 'off';
     let curFogMode = ['off', 'sphere_fog', 'froxel_3d'].includes(params.get('fog')) ? params.get('fog') : 'off';
@@ -987,6 +988,7 @@
     let skyLutDetailStrength = Math.max(0, Math.min(1, Number(params.get('lutDetailStr') ?? 0.45)));
     let atmoOn = curSkyMode !== 'off' || curFogMode !== 'off', froxelFogOn = curFogMode === 'froxel_3d';
     let boxDecalsOn = false, softParticlesOn = false, hizSsrOn = false, simpleBloomOn = false, simpleDofOn = false, simpleDofDebugOn = false;
+    let physicalLensOn = false, activePhysicalLensCamId = null;
     let lastAtmoSunColor = [1.0, 0.88, 0.70];
     let skinAnimOn = params.get('skin') !== '0';
     let lightsOn = params.get('lights') === '1';
@@ -1516,6 +1518,7 @@
         if (patch.cameraType !== undefined || patch.physicalLens !== undefined) {
           const prev = cameraLensStateMap.get(camId) || {};
           cameraLensStateMap.set(camId, { ...prev, ...(patch.physicalLens || {}), cameraType: patch.cameraType ?? prev.cameraType ?? 'pinhole' });
+          syncPhysicalLensPassFromState(camId);
         }
         if (camId === 'scene_camera') {
           if (patch.projection !== undefined) setOrthographicMode(patch.projection === 'orthographic');
@@ -2030,6 +2033,18 @@
           tsFrame: f.tsFrame,
         })) ctx.blackboard.swapHdr();
       },
+      physical_lens: (ctx) => {
+        if (!physicalLensPass || !physicalLensOn) return;
+        const f = ctx.vmFrame;
+        const res = physicalLensPass.execute({
+          commandEncoder: ctx.encoder,
+          hdrSrcView: ctx.blackboard.getCameraColorTextureView(),
+          depthView: ctx.blackboard.getTargetView(FT_RT_KEYS.CAMERA_DEPTH_TEXTURE),
+          hdrOutView: ctx.blackboard.getCameraColorNextAttachmentView(),
+          width: f.rtW, height: f.rtH,
+        });
+        if (res?.executed && (res.mode === 'webgpu' || res.mode === 'webgpu_compute')) ctx.blackboard.swapHdr();
+      },
     };
 
     const EXTENSION_SFC_FEATURES = [
@@ -2040,6 +2055,7 @@
       { id: 'hiz_ssr', type: 'custom_callback', stage: 'BeforePost', label: 'L5.5 · Hi-Z 多角度 SSR 反射', enabled: false, backends: ['webgpu'], params: { callbackKey: 'hiz_ssr' } },
       { id: 'simple_bloom', type: 'custom_callback', stage: 'Post', label: 'L6.0 · PowerPost SimpleBloom', enabled: false, backends: ['webgpu'], params: { callbackKey: 'simple_bloom' } },
       { id: 'simple_dof', type: 'custom_callback', stage: 'Post', label: 'L6.0 · PowerPost SimpleDoF', enabled: false, backends: ['webgpu'], params: { callbackKey: 'simple_dof' } },
+      { id: 'physical_lens', type: 'custom_callback', stage: 'Post', label: 'L6.0 · FTPhysicalLens 物理透镜光学后效', enabled: false, backends: ['webgpu'], params: { callbackKey: 'physical_lens' } },
     ];
 
     let sfcPipeline = createDefaultFtRenderPipeline({
@@ -2349,12 +2365,97 @@
       return res;
     }
     const cameraLensStateMap = new Map();
+    function syncPhysicalLensPassFromState(preferredCamId = null) {
+      let chosenId = null, chosenCfg = null;
+      const tryCam = (cid) => {
+        if (!cid) return false;
+        const st = cameraLensStateMap.get(cid);
+        if (st?.cameraType === 'physical_lens') { chosenId = cid; chosenCfg = st; return true; }
+        return false;
+      };
+      if (!tryCam(preferredCamId)) {
+        if (!tryCam(activePhysicalLensCamId)) {
+          if (!tryCam('scene_camera')) tryCam('main_game_camera');
+        }
+      }
+      activePhysicalLensCamId = chosenId;
+      physicalLensOn = Boolean(chosenCfg);
+      if (physicalLensPass) {
+        if (chosenCfg) {
+          const presetBase = chosenCfg.presetId ? physicalLensPass.presets?.[chosenCfg.presetId] : null;
+          if (presetBase) physicalLensPass.setPreset(presetBase.id);
+          const model = chosenCfg.lensModel || presetBase?.projectionModel || 'pinhole';
+          const localMode = chosenCfg.localLensMode === 'crystal_orb'
+            ? 'convex_mirror'
+            : (chosenCfg.localLensMode || presetBase?.localLensMode || 'none');
+          const paniniComp = model === 'panini'
+            ? (chosenCfg.paniniCompression ?? (presetBase?.paniniCompression > 0 ? presetBase.paniniCompression : 0.78))
+            : 0.0;
+          const distK1 = chosenCfg.distortionK1 !== undefined
+            ? chosenCfg.distortionK1
+            : (model === 'fisheye' ? -0.35 : (model === 'cylindrical' ? -0.32 : (presetBase?.distortionK1 ?? 0.0)));
+          physicalLensPass.setParams({
+            sensorFormat: chosenCfg.sensorId || presetBase?.sensorFormat || 'full_frame',
+            projectionModel: model,
+            focalLengthMm: chosenCfg.focalLengthMm ?? presetBase?.focalLengthMm ?? 50,
+            apertureFStop: chosenCfg.fStop ?? presetBase?.apertureFStop ?? 2.8,
+            focusDistanceMeters: chosenCfg.focusDistanceM ?? presetBase?.focusDistanceMeters ?? 12.0,
+            anamorphicRatio: chosenCfg.anamorphicRatio ?? presetBase?.anamorphicRatio ?? 1.0,
+            bladeCount: chosenCfg.apertureBlades ?? presetBase?.bladeCount ?? 7,
+            catsEyeVignette: chosenCfg.catsEyeVignette ?? presetBase?.catsEyeVignette ?? 0.25,
+            chromaticAberration: chosenCfg.chromaticAberration ?? presetBase?.chromaticAberration ?? 0.12,
+            paniniCompression: paniniComp,
+            distortionK1: distK1,
+            temporalEnabled: Number(chosenCfg.apertureJitterFrames ?? presetBase?.temporalSamples ?? 1) > 1,
+            temporalSamples: chosenCfg.apertureJitterFrames ?? presetBase?.temporalSamples ?? 1,
+            localLensMode: localMode,
+            localLensRadius: chosenCfg.localLensRadius ?? presetBase?.localLensRadius ?? 0.38,
+            scopeMagnification: chosenCfg.scopeMagnification ?? presetBase?.scopeMagnification ?? (localMode === 'sniper_scope' ? 4.0 : 1.0),
+            eyeboxParallax: Array.isArray(chosenCfg.eyeboxParallax)
+              ? chosenCfg.eyeboxParallax
+              : (localMode === 'sniper_scope' ? [0.05, -0.03] : [0.0, 0.0]),
+          });
+          physicalLensPass.lensCamera?.setPose?.({
+            aspect: (gpuCanvas?.width || 1280) / Math.max(1, gpuCanvas?.height || 720),
+            near: perspCamera.near,
+            far: perspCamera.far,
+          });
+        }
+        physicalLensPass.setEnabled(physicalLensOn);
+      }
+      sfcPipeline?.setFeatureEnabled?.('physical_lens', physicalLensOn);
+      previewDirty = true;
+      return { enabled: physicalLensOn, activeCamId: activePhysicalLensCamId };
+    }
+    function applyInstanceStaticFlagInV0920(slot, isStaticFlag) {
+      if (!Number.isInteger(slot) || slot < 0) return false;
+      const nextStatic = Boolean(isStaticFlag);
+      if (typeof vmRenderer?.setInstanceStaticFlag === 'function') {
+        vmRenderer.setInstanceStaticFlag(slot, nextStatic);
+      } else {
+        vmRenderer?.invalidateStaticShadows?.();
+      }
+      return true;
+    }
+    function syncAllHierarchyStaticFlagsToRenderer() {
+      if (!hierarchyAdapter || !vmRenderer) return;
+      const snap = buildSceneHierarchySnapshot();
+      for (const n of (snap?.flatNodes || [])) {
+        if (n.nodeKind !== 'mesh') continue;
+        const slot = Number(n.refId);
+        if (Number.isInteger(slot) && slot >= 0) applyInstanceStaticFlagInV0920(slot, Boolean(n.isStatic));
+      }
+    }
     function updateHierarchyNodeMeta(nodeId, patch = {}, opts = {}) {
       if (!hierarchyAdapter || nodeId == null) return null;
       const k = String(nodeId);
       if (patch.name && lightStore.getById(k)) lightStore.updateLight(k, { label: patch.name });
       if (patch.name && k.startsWith('mesh_')) { const slot = Number(k.slice(5)); if (Number.isInteger(slot)) activeInstanceNames[slot] = String(patch.name).trim(); }
       if (patch.name && primitiveSpawner?.getEmptyNode?.(k)) primitiveSpawner.updateEmptyNode(k, { label: String(patch.name).trim() });
+      if (patch.isStatic !== undefined && k.startsWith('mesh_')) {
+        const slot = Number(k.slice(5));
+        if (Number.isInteger(slot)) applyInstanceStaticFlagInV0920(slot, Boolean(patch.isStatic));
+      }
       if (patch.activeSelf !== undefined) setHierarchyNodeActive(k, patch.activeSelf, opts);
       const node = hierarchyAdapter.updateNodeMetadata(k, patch, opts);
       syncHierarchyStateToRuntime();
@@ -2400,6 +2501,7 @@
     function spawnPrimitiveInScene(type = 'cube', opts = {}) {
       const res = primitiveSpawner?.spawn(type, opts) || null;
       if (res) {
+        if (res.kind !== 'empty' && Number.isInteger(res.id)) applyInstanceStaticFlagInV0920(res.id, false);
         outlinerPanel?.collapseNode?.(`scene:${FT_HIERARCHY_IDS.ROOT}`, false);
         outlinerPanel?.collapseNode?.(`folder:${FT_HIERARCHY_IDS.ENVIRONMENT}`, false);
         if (res.kind === 'empty' && res.id) outlinerPanel?.setSelection?.({ kind: 'empty', id: res.id });
@@ -2439,7 +2541,8 @@
           || (feat.id === 'dynamic_gi' && curGiMode !== 'sh16')
           || (feat.id === 'hiz_ssr' && hizSsrOn)
           || (feat.id === 'simple_bloom' && simpleBloomOn)
-          || (feat.id === 'simple_dof' && simpleDofOn);
+          || (feat.id === 'simple_dof' && simpleDofOn)
+          || (feat.id === 'physical_lens' && physicalLensOn);
         sfcPipeline.insertFeatureBefore('l6_tsr_framegen_blit', { ...feat, enabled: initEnabled });
       }
       unsubSfcChange = sfcPipeline.onChange(({ featureId }) => {
@@ -2461,6 +2564,7 @@
         else if (featureId === 'hiz_ssr') { hizSsrOn = f.enabled; hizSsrPass?.setEnabled(f.enabled); syncCfgBool('reflections', 'hizSsr.enabled', f.enabled); }
         else if (featureId === 'simple_bloom') { simpleBloomOn = f.enabled; simpleBloomPass?.setEnabled(f.enabled); syncCfgBool('atmosphere-post', 'simpleBloom.enabled', f.enabled); }
         else if (featureId === 'simple_dof') { simpleDofOn = f.enabled; simpleDofPass?.setEnabled(f.enabled); syncCfgBool('atmosphere-post', 'simpleDof.enabled', f.enabled); }
+        else if (featureId === 'physical_lens') { physicalLensOn = f.enabled; physicalLensPass?.setEnabled(f.enabled); }
         else if (featureId === 'dynamic_gi') {
           if (!f.enabled) { curGiMode = 'sh16'; $('sel-gi').value = 'sh16'; giSwitcher?.setMode('sh16'); }
           else if (curGiMode === 'sh16') { curGiMode = 'color_mipmap'; $('sel-gi').value = 'color_mipmap'; giSwitcher?.setMode('color_mipmap'); }
@@ -3076,6 +3180,9 @@
 
       simpleBloomPass = createWebGpuSimpleBloomPass({ device: vmRenderer.device, configRegistry, enabled: simpleBloomOn });
       simpleDofPass = createWebGpuSimpleDofPass({ device: vmRenderer.device, configRegistry, enabled: simpleDofOn });
+      physicalLensPass?.dispose?.();
+      physicalLensPass = createWebGpuPhysicalLensPass({ backend: 'webgpu', gpuDevice: vmRenderer.device, enabled: physicalLensOn, preset: '24mm_wide_panini', reversedZ: true });
+      syncPhysicalLensPassFromState(activePhysicalLensCamId);
       await bootTracker.yieldNextFrame('subsys_post');
 
       const initAngles = getCurrentSunAngles();
@@ -3125,6 +3232,7 @@
       vmRenderer.setAdditionalDirectionalLights?.(lightStore.resolveAdditionalDirectionalLights(3));
       vmRenderer.setShadowAtlasResolution?.(curShadowAtlasMode);
       vmRenderer.setShadowStaticDynamicSplit?.(shadowStaticSplitOn);
+      syncAllHierarchyStaticFlagsToRenderer();
       vmRenderer.setVsmPhysicalPoolResolution?.(curShadowAtlasMode);
       vmRenderer.setShadowMode?.(curShadowMode);
       vmRenderer.setVsmDebugOverlay?.(vsmDebugOverlayOn);
@@ -3570,7 +3678,7 @@
           });
           viewportSession.syncTransform({ kind: 'mesh', id: sel.id, position: next.position, rotationDeg: next.rotationDeg, scale: next.scale });
           updatePickBanner(`🎯 ${sel.label} (${next.position.map((v) => v.toFixed(1)).join(',')}) 缩(${next.scale.map((v) => v.toFixed(2)).join(',')})`);
-          inspectorPanel?.setSelection?.({ ...sel, position: [...next.position], rotationDeg: [...next.rotationDeg], scale: [...next.scale] });
+          inspectorPanel?.setSelection?.(enrichSelectionForInspector({ ...sel, position: [...next.position], rotationDeg: [...next.rotationDeg], scale: [...next.scale] }));
         }
       },
     });
@@ -4819,6 +4927,7 @@
       },
       getAdditionalDirectionalLights: () => lightStore.getAdditionalDirectionalLights(3),
       getShadowAtlasStats: () => vmRenderer?.getStats?.()?.shadowAtlasStats ?? null,
+      getCsmStats: () => vmRenderer?.getCsmStats?.() ?? null,
       getVsmStats: () => vmRenderer?.getStats?.()?.vsmStats ?? null,
       setShadowMode: setShadowModeInV0920,
       getShadowMode: () => vmRenderer?.getShadowMode?.() || curShadowMode,
@@ -5032,11 +5141,30 @@
         ssr: hizSsrPass?.getStats?.() || null,
         bloom: simpleBloomPass?.getStats?.() || null,
         dof: simpleDofPass?.getStats?.() || null,
+        physicalLens: physicalLensPass?.getDiagnostics?.() || null,
         gi: giSwitcher?.getStats?.() || null,
         atmoComposite: atmoCompositePass?.getStats?.() || null,
         softParticles: softParticlesPass?.getStats?.() || null,
         boxDecals: boxDecalSys?.getDiagnostics?.() || null,
       }),
+      setPhysicalLensState: (camId = 'main_game_camera', patch = {}) => {
+        const cid = String(camId || 'main_game_camera');
+        const prev = cameraLensStateMap.get(cid) || {};
+        const next = { ...prev, ...(patch.physicalLens || patch || {}), cameraType: patch.cameraType ?? prev.cameraType ?? 'physical_lens' };
+        cameraLensStateMap.set(cid, next);
+        return syncPhysicalLensPassFromState(cid);
+      },
+      getPhysicalLensState: (camId = 'main_game_camera') => cameraLensStateMap.get(String(camId || 'main_game_camera')) || { cameraType: 'pinhole' },
+      getPhysicalLensPassDiagnostics: () => ({
+        enabled: physicalLensOn,
+        activeCamId: activePhysicalLensCamId,
+        pass: physicalLensPass?.getDiagnostics?.() || null,
+      }),
+      setInstanceStaticFlag: (slot, isStaticFlag) => {
+        const s = Number(slot);
+        if (!Number.isInteger(s) || s < 0) return null;
+        return updateHierarchyNodeMeta(`mesh_${s}`, { isStatic: Boolean(isStaticFlag) });
+      },
       selectInstanceById,
       getInstanceTransform: (id) => vmRenderer?.getInstanceTransform?.(id) ?? null,
       getInstanceDisplayName,
@@ -5058,7 +5186,7 @@
       getGizmoLights: getV0920GizmoLights,
       getSnapshot: () => latestSnap,
     };
-    window.addEventListener('pagehide', () => { unsubGizmoSettings?.(); gizmoSettingsPanel?.dispose?.(); topBarOverlapGuard.dispose(); hudControlFrame.dispose(); statisticsPanel.dispose(); vmAsyncLoader.dispose(); unbindV0920ThemeSync?.(); });
+    window.addEventListener('pagehide', () => { physicalLensPass?.dispose?.(); unsubGizmoSettings?.(); gizmoSettingsPanel?.dispose?.(); topBarOverlapGuard.dispose(); hudControlFrame.dispose(); statisticsPanel.dispose(); vmAsyncLoader.dispose(); unbindV0920ThemeSync?.(); });
   </script>
 </body>
 </html>

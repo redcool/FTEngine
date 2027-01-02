@@ -37,6 +37,18 @@ const mk = (doc, tag, cls = '', txt = null) => {
   return el;
 };
 const clearChildren = (el) => { while (el && el.firstChild) el.removeChild(el.firstChild); };
+const countForestNodes = (roots) => {
+  let total = 0;
+  const walk = (list) => {
+    if (!Array.isArray(list)) return;
+    for (let i = 0; i < list.length; i += 1) {
+      total += 1;
+      if (Array.isArray(list[i]?.children) && list[i].children.length > 0) walk(list[i].children);
+    }
+  };
+  walk(roots);
+  return total;
+};
 
 /** 创建 FTEditor Unity/UE 多级父子层次大纲浮动面板（纯灰度禁用连带、0 行尾状态文字、悬停幽灵眼/锁图标、多选与双击聚焦）。 */
 export function createFtSceneOutlinerPanel({
@@ -62,6 +74,7 @@ export function createFtSceneOutlinerPanel({
 } = {}) {
   const doc = container?.ownerDocument || (typeof document !== 'undefined' ? document : null);
   let isOpen = Boolean(initiallyOpen), filterKeyword = '', curSelection = null, lastFlatOrder = [];
+  let lastTotalCount = 0, lastVisibleCount = 0;
   let frame = null, root = null, searchInp = null, addSunBtn = null, treeEl = null, disposed = false;
   const collapsedKeys = new Set();
   const searchCollapsedKeys = new Set();
@@ -122,6 +135,27 @@ export function createFtSceneOutlinerPanel({
     renderTree();
   }
 
+  function updateCountBadge(totalCount, visibleCount) {
+    lastTotalCount = Math.max(0, Math.trunc(Number(totalCount) || 0));
+    lastVisibleCount = Math.max(0, Math.trunc(Number(visibleCount) || 0));
+    const text = filterKeyword ? `${lastVisibleCount}/${lastTotalCount}` : String(lastTotalCount);
+    frame?.setBadge?.(text);
+    const badgeEl = frame?.badgeEl || root?.querySelector?.('.ft-pframe-badge') || null;
+    if (badgeEl) {
+      badgeEl.title = filterKeyword
+        ? `匹配 ${lastVisibleCount} / 场景总计 ${lastTotalCount} 个节点（快捷键 O 开关大纲）`
+        : `当前场景节点总数：${lastTotalCount}（快捷键 O 开关大纲）`;
+      if (badgeEl.dataset) {
+        badgeEl.dataset.outlinerNodeCount = String(lastTotalCount);
+        badgeEl.dataset.outlinerVisibleCount = String(lastVisibleCount);
+      }
+    }
+    if (root?.dataset) {
+      root.dataset.outlinerNodeCount = String(lastTotalCount);
+      root.dataset.outlinerVisibleCount = String(lastVisibleCount);
+    }
+  }
+
   function renderTree() {
     if (!treeEl || !doc || disposed) return;
     clearChildren(treeEl);
@@ -131,7 +165,10 @@ export function createFtSceneOutlinerPanel({
       addSunBtn.style.display = hasMainSun ? 'none' : 'inline-flex';
     }
     const forest = buildHierarchyForest(snap);
+    const totalCount = countForestNodes(forest);
     const filtered = filterHierarchyForest(forest, filterKeyword);
+    const matchedCount = countForestNodes(filtered);
+    updateCountBadge(totalCount, matchedCount);
     if (filtered.length === 0) {
       treeEl.appendChild(mk(doc, 'div', 'ft-htree-empty', filterKeyword ? '无匹配场景节点' : '当前场景为空'));
       lastFlatOrder = [];
@@ -184,7 +221,7 @@ export function createFtSceneOutlinerPanel({
   if (doc && container) {
     injectOutlinerStyles(doc);
     frame = createFtPanelFrame({
-      container, doc, windowObj, panelId, title: '层次大纲 · Hierarchy', icon: 'folder', shortcut: 'O',
+      container, doc, windowObj, panelId, title: '层次大纲 · Hierarchy', icon: 'folder', badge: '0',
       className: `ft-outl-win${isOpen ? ' open' : ''}`, windowManager, minWidth: 240, minHeight: 190, maxWidth: 480,
       onClose: () => close(),
     });
@@ -257,6 +294,7 @@ export function createFtSceneOutlinerPanel({
       if (isOpen) renderTree();
     },
     expandAll: () => { collapsedKeys.clear(); searchCollapsedKeys.clear(); if (isOpen) renderTree(); },
+    getNodeCounts: () => ({ total: lastTotalCount, visible: lastVisibleCount }),
     get isOpen() { return isOpen; },
     get rootElement() { return root; },
     dispose() {

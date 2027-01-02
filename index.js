@@ -67,8 +67,8 @@ export {
 } from './foundation/render-pipeline/index.js';
 export {
   WGSL_PHYSICAL_LENS_OPTICAL_COMPUTE, GLSL300_PHYSICAL_LENS_VERT, GLSL300_PHYSICAL_LENS_FRAG,
-  evaluatePhysicalLensPixelCpu, PHYSICAL_LENS_UNIFORM_BYTES, PHYSICAL_LENS_STORAGE_BUFFER_COUNT,
-  createWebGpuPhysicalLensPass,
+  linearizePhysicalLensDepthCpu, evaluatePhysicalLensPixelCpu, PHYSICAL_LENS_UNIFORM_BYTES,
+  PHYSICAL_LENS_STORAGE_BUFFER_COUNT, createWebGpuPhysicalLensPass,
 } from './rendering/post-process/index.js';
 export {
   buildUnifiedWaterCubeGeometryData, evaluateUnifiedCubeVertexCpu, WGSL_FTWATER_UNIFIED_CUBE_SHADER,
@@ -178,6 +178,11 @@ export {
   WGSL_VSM_PAGE_REQUEST_COMPUTE, WGSL_VSM_PAGE_CLEAR_VERT, WGSL_VSM_PAGE_COPY_SHADER, WGSL_VSM_SHADOW_SAMPLER_HELPER,
 } from './foundation/virtual-mesh/FtVirtualShadowMapWgsl.js';
 export { createWebGpuVirtualShadowMapPass } from './foundation/virtual-mesh/WebGpuVirtualShadowMapPass.js';
+export { VM_INSTANCE_FLAG_DYNAMIC, VM_SHADOW_MOBILITY_FILTER } from './foundation/virtual-mesh/VmWgslCommon.js';
+export {
+  WGSL_CSM_STATIC_DEPTH_COPY_SHADER, CSM_CASCADE_ACTIONS, planCsmCascadeActions,
+  createCsmStaticLayerResources, createCsmStaticLayerResources as createWebGpuVirtualMeshCsmStaticLayer,
+} from './foundation/virtual-mesh/WebGpuVirtualMeshCsmStaticLayer.js';
 
 // ─── L2 物理、音频、输入、动画、AI、联机、大世界、运行时 UI、剖析器与跨框架抽象层 ───
 export {
@@ -192,6 +197,7 @@ export {
   FT_ROPE_STATS_SCHEMA, createFtRopeAndCableSystem,
   FT_FRACTURE_STATS_SCHEMA, FT_FRACTURE_STATES, createFtDestructibleFractureSystem,
   FT_RIGID_STACK_STATS_SCHEMA, createFtRigidBodyStackingSolver,
+  FT_SHADOW_MOBILITY_SCHEMA, FT_SHADOW_MOBILITY, FtShadowMobilityTracker, createFtShadowMobilityTracker,
 } from './physics/index.js';
 export { evaluateObbEdgeEdgeSat, closestPointsOnTwoSegments } from './physics/FtRigidEdgeSatHelper.js';
 export {
@@ -256,6 +262,9 @@ export {
 export {
   buildDefaultLocalLensParams, computeDerivedLensOptics, evaluateThinLensCoC,
 } from './world/camera/FtPhysicalLensPresets.js';
+export {
+  readPoint3Into, applyPhysicalLensParamsPatch, syncPhysicalLensExternalBindings, buildPhysicalLensStateSnapshot,
+} from './world/camera/FtPhysicalLensBindingHelper.js';
 export {
   FT_GAS_SNAPSHOT_SCHEMA, FT_EFFECT_STACK_POLICIES, FT_DEFAULT_GAS_ATTRIBUTES,
   createFtGameplayTagContainer, createFtGameplayAbilityAndTagSystem,

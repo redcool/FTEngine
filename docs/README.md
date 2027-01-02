@@ -1,7 +1,7 @@
-# `FTEngine` 官方帮助文档总入口（`v0.38.0.0` · 随码伴随单一真源）
+# `FTEngine` 官方帮助文档总入口（`v0.39.0.0` · 随码伴随单一真源）
 
-> **当前引擎版本**：`FTEngine v0.37.0.0 → v0.38.0.0`（2027-01-02 决策 #189 · 根治实机 4 项大纲/拖轴缺陷 + 保留小孔 `FTCamera` 并全新落地 **`FTPhysicalLensCamera`** 物理透镜相机全栈，持续死守全仓 `audit:three === 0/0/0` 与全仓 0 空 catch）  
-> **机器可读清单**：[docs-manifest.json](./docs-manifest.json)（供零依赖离线帮助文档生成器与健康守门单测直接消费，全量 `57` 份文档零孤儿、零死链、零本机盘符）  
+> **当前引擎版本**：`FTEngine v0.38.0.0 → v0.39.0.0`（2027-01-02 决策 #190 · 主太阳 CSM 真动静双层缓存与 `Static/Dynamic` GPU 分流 + 场景动静休眠追踪器 `FtShadowMobilityTracker` + `v0920` 主渲染链接入 `WebGpuPhysicalLensPass` 实机可玩、`Static` 阴影联动与大纲计数修复 + 全员共享 [Power 包的引用说明](./Power包的引用说明.md)，持续死守全仓 `audit:three === 0/0/0` 与全仓 0 空 catch）  
+> **机器可读清单**：[docs-manifest.json](./docs-manifest.json)（供零依赖离线帮助文档生成器与健康守门单测直接消费，全量 `58` 份文档零孤儿、零死链、零本机盘符）  
 > **离线帮助文档一键生成**：
 > - 严苛死链/孤儿/盘符守门：`node tools/build-help-docs.mjs --check`
 > - 生成宋韵敦煌三主题离线帮助站点：`node tools/build-help-docs.mjs`（默认输出至 gitignored `tmp/help-docs/`，支持 `file://` 直接双击 `index.html` 离线浏览、3 主题切换、`Ctrl+K` 全文搜索与右侧 TOC 联动）
@@ -16,9 +16,9 @@
 | :--- | :---: | :--- |
 | [plan/README.md](./plan/README.md) | `active` | 引擎计划中枢总导航与版本同步维护约定 |
 | [plan/ROADMAP.md](./plan/ROADMAP.md) | `active` | 14 大引擎域成熟度全景表与中长期战略节奏 |
-| [plan/NEXT_PLANS.md](./plan/NEXT_PLANS.md) | `active` | 决策 #188 已封版、决策 #189 (`v0.38.0.0`) 实机 4 项大纲/拖轴缺陷根治 + `FTPhysicalLensCamera` 物理透镜相机全栈与 `v0.39+` 规划 |
-| [plan/COMPLETED_MILESTONES.md](./plan/COMPLETED_MILESTONES.md) | `active` | `v0.1.0.0 → v0.38.0.0` 按 6 大引擎支柱分类归档与能力全景矩阵 |
-| [plan/TOMORROW_HUMAN_TEST_CHECKLIST.md](./plan/TOMORROW_HUMAN_TEST_CHECKLIST.md) | `active` | 人类主理人公司实机测试核对清单（`v0.30→v0.38`） |
+| [plan/NEXT_PLANS.md](./plan/NEXT_PLANS.md) | `active` | 决策 #189 已封版、决策 #190 (`v0.39.0.0`) 主太阳 CSM 真动静双层缓存 + `v0920` 物理透镜实机渲染/`Static` 阴影联动/大纲计数修复与 `v0.40+` 规划 |
+| [plan/COMPLETED_MILESTONES.md](./plan/COMPLETED_MILESTONES.md) | `active` | `v0.1.0.0 → v0.39.0.0` 按 6 大引擎支柱分类归档与能力全景矩阵 |
+| [plan/TOMORROW_HUMAN_TEST_CHECKLIST.md](./plan/TOMORROW_HUMAN_TEST_CHECKLIST.md) | `active` | 人类主理人公司实机测试核对清单（`v0.30→v0.39`） |
 | [plan/PHYSICAL_LENS_CAMERA_PLAN.md](./plan/PHYSICAL_LENS_CAMERA_PLAN.md) | `active` | `FTPhysicalLensCamera` 物理透镜相机架构计划（保留小孔 `FTCamera` + 原生曲面投影/光圈抖动累积/电影光学/局部透镜） |
 | [plan/WATER_INTERACTION_AND_PHYSICS_PLAN.md](./plan/WATER_INTERACTION_AND_PHYSICS_PLAN.md) | `active` | `FTWater 2.2` 水面交互（涟漪/飞溅/湿润）与水体物理（浮力/阻力/推力）开关整合计划 |
 | [plan/PHYSICS_PARTICLE_ENGINE_PLAN.md](./plan/PHYSICS_PARTICLE_ENGINE_PLAN.md) | `active` | 统一粒子物理（XPBD 刚体/柔体/布料）与独立双端步进器（WebGPU Compute ↔ CPU WorkerJob）计划 |
@@ -54,6 +54,7 @@
 | [FTEngine_整体渲染流程与排障定位手册.md](./FTEngine_整体渲染流程与排障定位手册.md) | `active` | WebGPU 四轨单靶合流与 WebGL2 双轨保底全流程及 10 秒排障手册 |
 | [FTEngine_FT-Instance_工作原理与使用手册.md](./FTEngine_FT-Instance_工作原理与使用手册.md) | `active` | `FT-Instance` 0-GC 3 档 LOD 实例化、1-DC CDLOD 地形与 VDM 生态手册 |
 | [FTEngine_FT-StaticBatch_工作原理与使用手册.md](./FTEngine_FT-StaticBatch_工作原理与使用手册.md) | `active` | `FT-StaticBatch` 64m 时间切片静默合批与 O(1) 索引段遮罩手册 |
+| [Power包的引用说明.md](./Power包的引用说明.md) | `active` | `refs/PowerXXX`（含 `Box` 家族）低带宽渲染参考地图、已吸纳对照与合规借鉴守则 |
 | [FT_PBR贴图压缩滤波视差与三层极简4S材质族设计案.md](./rendering/FT_PBR贴图压缩滤波视差与三层极简4S材质族设计案.md) | `active` | 6 变体零宏 `FT_PBR`、不透明 0-discard 与 KTX2 压缩材质规范 |
 | [PBR全局SH16与SH9球谐环境探针及双份PMREM反射探针真上屏设计案.md](./rendering/PBR全局SH16与SH9球谐环境探针及双份PMREM反射探针真上屏设计案.md) | `active` | 三档漫射 GI（SH16/ColorMipmap/DDGI）与双份 PMREM IBL 设计案 |
 | [FTGraphics跨WebGL2与WebGPU统一图形抽象层设计案.md](./rendering/FTGraphics跨WebGL2与WebGPU统一图形抽象层设计案.md) | `active` | `FTGraphics` WebGL2/WebGPU 统一图形抽象与设备能力探测 |

@@ -20,10 +20,12 @@ export function createWebGpuPhysicalLensPass({
   enabled = true,
   lensCamera = null,
   preset = '24mm_wide_panini',
+  reversedZ = false,
 } = {}) {
   let activeBackend = backend === 'webgl2' ? 'webgl2' : 'webgpu';
   let device = gpuDevice || null;
   let passEnabled = Boolean(enabled);
+  let useReversedZ = Boolean(reversedZ);
   let disposed = false;
 
   let ownsCamera = !lensCamera;
@@ -104,7 +106,9 @@ export function createWebGpuPhysicalLensPass({
 
   function packUniforms(width = 1280, height = 720) {
     cachedSnapshot = camera.getSnapshot();
-    return packPhysicalLensUniforms(cachedSnapshot, width, height, uniformF32);
+    const packed = packPhysicalLensUniforms(cachedSnapshot, width, height, uniformF32);
+    packed[15] = useReversedZ ? -Math.abs(packed[15]) : Math.abs(packed[15]);
+    return packed;
   }
 
   /** 返回 WebGL2 GLSL 300 es 1:1 对应的 Uniform 值包（零 Three.js 硬依赖）。 */
@@ -183,7 +187,7 @@ export function createWebGpuPhysicalLensPass({
   function getDiagnostics() {
     const regStats = registry.getStats();
     return {
-      backend: activeBackend, enabled: passEnabled, presetId: cachedSnapshot.presetId,
+      backend: activeBackend, enabled: passEnabled, reversedZ: useReversedZ, presetId: cachedSnapshot.presetId,
       storageBufferCount: PHYSICAL_LENS_STORAGE_BUFFER_COUNT, uniformBufferBytes: PHYSICAL_LENS_UNIFORM_BYTES,
       allocatedGpuResources, bindGroupCreations, steadyStateBindGroupCreations,
       cachedBindGroupCount: regStats.cachedBindGroupCount, dispatchCount: regStats.dispatchCount,
@@ -205,6 +209,7 @@ export function createWebGpuPhysicalLensPass({
     get lensCamera() { return camera; },
     attachLensCamera,
     setEnabled: (flag) => { passEnabled = Boolean(flag); return getDiagnostics(); },
+    setReversedZ: (flag) => { useReversedZ = Boolean(flag); return getDiagnostics(); },
     setPreset: (presetId) => (disposed ? cachedSnapshot : (cachedSnapshot = camera.setPreset(presetId))),
     setParams: (patch) => (disposed ? cachedSnapshot : (cachedSnapshot = camera.updateParams(patch))),
     setBackend, packUniforms, getWebGl2Uniforms, execute, getDiagnostics, dispose,

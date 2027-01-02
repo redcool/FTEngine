@@ -20,4 +20,5 @@ export * from './SoulsCameraRig.js';
 export * from './ThirdPersonFollowCamera.js';
 export * from './FlyCameraController.js';
 export * from './FtLensTemporalAccumController.js';
+export * from './FtPhysicalLensBindingHelper.js';
 export * from './FtPhysicalLensCameraComponent.js';

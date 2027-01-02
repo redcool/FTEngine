@@ -5,6 +5,11 @@
 export const CHUNK_META_STRIDE_BYTES = 32; // boundSphere(4*f32) + instStart(u32) + instCount(u32) + seed(u32) + flags(u32)
 export const VM_INSTANCE_STRIDE_BYTES = 64; // 4 × vec4: posAndScale + quat + scaleAndAnim + idsAndFlags
 export const VM_INSTANCE_STRIDE_F32 = 16;
+export const VM_INSTANCE_FLAG_SKINNED = 1;
+export const VM_INSTANCE_FLAG_ALPHA_TEST = 2;
+export const VM_INSTANCE_FLAG_WIND_SWAY = 4;
+export const VM_INSTANCE_FLAG_DYNAMIC = 8; // bit 3：动态实体标志（CSM 真动静双层阴影过滤分流）
+export const VM_SHADOW_MOBILITY_FILTER = Object.freeze({ ALL: 0, STATIC_ONLY: 1, DYNAMIC_ONLY: 2 });
 export const VM_FB_OFFSET = Object.freeze({
   PHASE1_DRAW: 0,
   PHASE2_DISPATCH: 16,
@@ -52,7 +57,9 @@ export function packVmInstanceTrsInto(it, meshId, defaultMatId, outF32, outU32, 
   const animRow = typeof it.animRow === 'number' && Number.isFinite(it.animRow) ? it.animRow : -1.0;
   const matId = it.materialId != null ? Math.max(0, Math.trunc(Number(it.materialId))) : defaultMatId;
   const rawFlags = Number(it.flags) || 0;
-  const baseFlags = (animRow >= 0 ? 1 : 0) | (it.alphaTest ? 2 : 0) | (it.windSway ? 4 : 0) | (rawFlags & ~7);
+  const wantsDynamic = it.isDynamic === true || it.isStatic === false || (rawFlags & VM_INSTANCE_FLAG_DYNAMIC) !== 0;
+  const dynamicFlag = it.isStatic === true && it.isDynamic !== true ? 0 : (wantsDynamic ? VM_INSTANCE_FLAG_DYNAMIC : 0);
+  const baseFlags = (animRow >= 0 ? VM_INSTANCE_FLAG_SKINNED : 0) | (it.alphaTest ? VM_INSTANCE_FLAG_ALPHA_TEST : 0) | (it.windSway ? VM_INSTANCE_FLAG_WIND_SWAY : 0) | dynamicFlag | (rawFlags & ~15);
   const flags = it.layer != null
     ? ((baseFlags & ~(31 << 8)) | ((Math.max(0, Math.min(31, Math.trunc(Number(it.layer) || 0))) & 31) << 8))
     : baseFlags;

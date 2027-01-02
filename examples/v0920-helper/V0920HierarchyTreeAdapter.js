@@ -86,7 +86,8 @@ export function createV0920HierarchyTreeAdapter({ sceneName = 'Canyon_Valley_Mai
       const defaultParentId = (isEnv || isSpawnedPrimitive) ? fEnv.id : gStatues.id;
       const defaultTag = isEnv ? 'Environment' : (isSpawnedPrimitive ? 'Untagged' : 'HeroAsset');
       const defaultLayer = (isEnv || isSpawnedPrimitive) ? 0 : 2;
-      allNodes.push(makeNode(m.nodeId || `mesh_${m.id}`, defLabel, defaultParentId, 'mesh', { tag: defaultTag, layer: defaultLayer, isStatic: isEnv, activeSelf: m.activeSelf !== false, refId: m.id, refKind: 'mesh', ref: m }));
+      const defaultStatic = m.isStatic !== undefined ? Boolean(m.isStatic) : isEnv;
+      allNodes.push(makeNode(m.nodeId || `mesh_${m.id}`, defLabel, defaultParentId, 'mesh', { tag: defaultTag, layer: defaultLayer, isStatic: defaultStatic, activeSelf: m.activeSelf !== false, refId: m.id, refKind: 'mesh', ref: m }));
     }
     for (const e of emptyNodes) if (e) allNodes.push(makeNode(e.id, e.label || e.id, fEnv.id, 'empty', { tag: 'Untagged', layer: 0, activeSelf: e.visible !== false, refId: e.id, refKind: 'empty', ref: e }));
     for (const c of cameras) if (c) allNodes.push(makeNode(c.id, c.label || c.name || c.id, fCamAud.id, 'camera', { tag: 'MainCamera', layer: 0, activeSelf: true, refId: c.id, refKind: 'camera', ref: c }));

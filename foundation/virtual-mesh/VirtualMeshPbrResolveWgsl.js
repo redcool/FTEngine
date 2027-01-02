@@ -9,7 +9,7 @@ struct VmShadowCullUniforms {
   lightViewProj : mat4x4<f32>,
   frustumPlanes : array<vec4<f32>, 6>,
   camPosAndShadowTau : vec4<f32>, // xyz = mainCamPos, w = shadowErrorTexels
-  projAndCounts : vec4<f32>,      // x = orthoTexelsPerMeter, y = nearP, z = maxDraws, w = cascadeIdx
+  projAndCounts : vec4<f32>,      // x = orthoTexelsPerMeter, y = nearP, z = maxDraws, w = cascadeIdx + shadowMobilityFilter * 16 (0=ALL,1=STATIC,2=DYNAMIC)
 };
 struct VmClusterMeta {
   boundSphere : vec4<f32>, coneAndCutoff : vec4<f32>, lodErrors : vec4<f32>,
@@ -47,11 +47,14 @@ fn main(@builtin(workgroup_id) wgId : vec3<u32>, @builtin(num_workgroups) numWg 
   let tau = uSc.camPosAndShadowTau.w;
   let tpm = uSc.projAndCounts.x;
   let maxD = u32(uSc.projAndCounts.z);
+  let shadowMobilityFilter = (u32(max(0.0, uSc.projAndCounts.w)) >> 4u) & 3u;
   let pCnt = arrayLength(&pageTable);
 
   for (var tileIdx : u32 = wgId.x; tileIdx < totalTiles; tileIdx = tileIdx + max(1u, numWg.x)) {
     let tile = taskTiles[tileIdx];
     let inst = instances[tile.instanceId];
+    let isDynamicInst = (inst.idsAndFlags.z & 8u) != 0u || inst.scaleAndAnim.w >= 0.0;
+    if ((shadowMobilityFilter == 1u && isDynamicInst) || (shadowMobilityFilter == 2u && !isDynamicInst)) { continue; }
     let s = max(inst.posAndScale.w, 0.0001);
     for (var k : u32 = 0u; k < 4u; k = k + 1u) {
       let localIdx = lid.x + k * 64u;

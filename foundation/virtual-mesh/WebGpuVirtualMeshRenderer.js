@@ -1,4 +1,4 @@
-// WebGpuVirtualMeshRenderer.js — 真原生 WebGPU 两级 GPU-Driven VirtualMesh 渲染管线（纯 4B/px r32uint VisBuffer + 解析 ddx/ddy + 3×Texture2DArray FT_PBR + Demand-Paged GPU 页池 + Power 3/5/9-Tap CSM + 整栋 Hi-Z，<=450L）。
+// WebGpuVirtualMeshRenderer.js — 真原生 WebGPU 两级 GPU-Driven VirtualMesh 渲染管线（4B/px VisBuffer + FT_PBR + GPU 页池 + 真动静双层 CSM + Hi-Z，<=440L）。
 // 零 Three.js/DOM 静态依赖、零跨模块 import；同时兼容内存 .ftvm[] 与 HTTP/2 Range 206 流式资产清单！
 
 import { DEFAULT_FT_PBR_MATERIALS, DEFAULT_DAYLIGHT_SH9, packFtvmAssetsToGpuMegabuffer } from './VirtualMeshMegabufferPacker.js';
@@ -34,9 +34,7 @@ import { createVirtualMeshRenderGraph, registerDefaultVirtualMeshPasses } from '
 import { initVmWebGpuDeviceAndContext, createVmGpuBuffers, createVmCorePipelines, createVmHiZCullBindGroups, computeVmCameraBasisAndFastMove, writeVmCullUniforms, writeVmResolveUniforms, packAdditionalDirLightsToFloat32, encodeVmInterruptedPresent, createVmReadbackCounters, applyVmReadbackBuffer, buildVmRendererStats } from './WebGpuVirtualMeshRendererHelpers.js';
 
 export { DEFAULT_FT_PBR_MATERIALS, packFtvmAssetsToGpuMegabuffer };
-
 const MAX_VERTS_PER_INDIRECT_CLUSTER = 128 * 3;
-const SHADOW_FILTER_MAP = SHADOW_FILTER_MODE_IDS;
 
 /** 创建真原生 WebGPU 三级 GPU-Driven VirtualMesh 渲染器（含 4K 瘦身 Hi-Z + FT-TSR 时域超分 + FT-FrameGen ×2 帧生成）。 */
 export async function createWebGpuVirtualMeshRenderer({
@@ -174,7 +172,7 @@ export async function createWebGpuVirtualMeshRenderer({
   const budgetGovernor = createFrameBudgetGovernor({ triggerPressure: 0.78, relaxPressure: 0.54, rampUpFactor: 1.18, relaxDownFactor: 0.96, maxMultiplier: 6.0 });
   const rb = createVmReadbackCounters();
   let curViewMode = 0, hiZEnabled = Boolean(enableHiZ && hiZ), csmEnabled = Boolean(enableCsm);
-  let curShadowFilter = SHADOW_FILTER_MAP[shadowFilterMode] ?? 2; // 默认 Power 3-Tap
+  let curShadowFilter = SHADOW_FILTER_MODE_IDS[shadowFilterMode] ?? 2; // 默认 Power 3-Tap
   let curSunDir = [sunDirection[0], sunDirection[1], sunDirection[2]];
   let curSunColor = [sunColor[0], sunColor[1], sunColor[2]];
   let baseSunInt = Number.isFinite(Number(sunIntensity)) ? Math.max(0, Number(sunIntensity)) : 3.1;
@@ -300,6 +298,7 @@ export async function createWebGpuVirtualMeshRenderer({
         });
       },
     };
+    if (hasDynamicMoving) csm.markDynamicDirty();
     renderGraph.execute(enc, frameCtx);
     const didFeedbackCopy = frameCtx.didFeedbackCopy;
     const didTsResolve = tsFrame ? tsFrame.resolve(enc) : false;
@@ -307,22 +306,11 @@ export async function createWebGpuVirtualMeshRenderer({
     tsFrame?.pollAfterSubmit(didTsResolve);
     inFlightFrames += 1;
     const submitTs = typeof performance !== 'undefined' ? performance.now() : 0;
-    device.queue.onSubmittedWorkDone?.().then(() => {
-      inFlightFrames = Math.max(0, inFlightFrames - 1); completedGpuFrames += 1;
-      if (submitTs > 0) lastGpuLatencyMs = Math.max(0, performance.now() - submitTs);
-      onGpuFrameDone?.();
-    }, () => { inFlightFrames = Math.max(0, inFlightFrames - 1); onGpuFrameDone?.(); });
-    pagePool.pollFeedbackAfterSubmit(didFeedbackCopy);
-    vsmPass.pollFeedbackAfterSubmit(frameCtx.didVsmFeedbackCopy);
+    device.queue.onSubmittedWorkDone?.().then(() => { inFlightFrames = Math.max(0, inFlightFrames - 1); completedGpuFrames += 1; if (submitTs > 0) lastGpuLatencyMs = Math.max(0, performance.now() - submitTs); onGpuFrameDone?.(); }, () => { inFlightFrames = Math.max(0, inFlightFrames - 1); onGpuFrameDone?.(); });
+    pagePool.pollFeedbackAfterSubmit(didFeedbackCopy); vsmPass.pollFeedbackAfterSubmit(frameCtx.didVsmFeedbackCopy);
     if (doReadback) {
       readbackInFlight = true;
-      readbackGpu.mapAsync(GPUMapMode.READ).then(() => {
-        if (!disposed) {
-          applyVmReadbackBuffer(rb, new Uint32Array(readbackGpu.getMappedRange()), { maxSwDraws, maxImpostors, maxTaskTiles, maxVisDraws, budgetGovernor });
-          readbackGpu.unmap();
-        }
-        readbackInFlight = false;
-      }).catch(() => { readbackInFlight = false; });
+      readbackGpu.mapAsync(GPUMapMode.READ).then(() => { if (!disposed) { applyVmReadbackBuffer(rb, new Uint32Array(readbackGpu.getMappedRange()), { maxSwDraws, maxImpostors, maxTaskTiles, maxVisDraws, budgetGovernor }); readbackGpu.unmap(); } readbackInFlight = false; }).catch(() => { readbackInFlight = false; });
     }
     return { submitted: true, inFlightFrames, completedGpuFrames };
   }
@@ -342,7 +330,7 @@ export async function createWebGpuVirtualMeshRenderer({
     for (let i = 0; i < staticExplicitCount; i += 1) { const o = i * VM_INSTANCE_STRIDE_F32; instF32[o] += sx; instF32[o + 1] += sy; instF32[o + 2] += sz; }
     device.queue.writeBuffer(instanceGpu, 0, new Uint8Array(instData, 0, staticExplicitCount * VM_INSTANCE_STRIDE_BYTES));
     dynamicPool.applyOriginShift(sx, sy, sz); dynamicPool.flushToGpu(device, instanceGpu); chunkCull.applyOriginShift(sx, sy, sz);
-    hasPrevVp = false; tsrPass.resetHistory(); frameGenPass.reset();
+    csm.invalidateStaticShadows(); hasPrevVp = false; tsrPass.resetHistory(); frameGenPass.reset();
   }
 
   function updateExplicitAnimRows(rowOrFn) {
@@ -355,16 +343,27 @@ export async function createWebGpuVirtualMeshRenderer({
       instF32[o + 11] = Number.isFinite(r) ? r : -1.0;
     }
     device.queue.writeBuffer(instanceGpu, 0, new Uint8Array(instData, 0, explicitInstCount * VM_INSTANCE_STRIDE_BYTES));
+    csm.markDynamicDirty();
   }
 
-  const updateInstanceTransform = (slot, patch) => {
-    if (disposed || deviceLost) return false;
-    const ok = dynamicPool.updateInstanceTransform(slot, patch);
-    if (ok) { additionalShadowPass.markDynamicDirty(); vsmPass.markDynamicDirty(); dynamicPool.flushToGpu(device, instanceGpu); }
-    return ok;
-  };
+  const markAllDynamicShadowsDirty = () => { csm.markDynamicDirty(); additionalShadowPass.markDynamicDirty(); vsmPass.markDynamicDirty(); };
+  const invalidateStaticShadows = () => { csm.invalidateStaticShadows(); additionalShadowPass.invalidateStaticShadows(); vsmPass.invalidateStaticPages(); };
+  const spawnInstance = (spec) => { const s = dynamicPool.spawnInstance(spec); if (s >= 0) markAllDynamicShadowsDirty(); return s; };
+  const despawnInstance = (slot) => { const ok = dynamicPool.despawnInstance(slot); if (ok) markAllDynamicShadowsDirty(); return ok; };
+  const clearDynamicInstances = () => { const n = dynamicPool.clearAll(); if (n > 0) markAllDynamicShadowsDirty(); return n; };
+  const updateInstanceAnimRow = (slot, row) => { const ok = dynamicPool.updateInstanceAnimRow(slot, row); if (ok) csm.markDynamicDirty(); return ok; };
+  const updateInstanceTransform = (slot, patch) => { if (disposed || deviceLost) return false; const ok = dynamicPool.updateInstanceTransform(slot, patch); if (ok) { markAllDynamicShadowsDirty(); dynamicPool.flushToGpu(device, instanceGpu); } return ok; };
   const getInstanceTransform = (id) => dynamicPool.getAnyInstanceTransform(id, explicitInstCount);
-  const updateAnyInstanceTransform = (id, patch) => (!disposed && !deviceLost ? (additionalShadowPass.markDynamicDirty(), vsmPass.markDynamicDirty(), dynamicPool.updateAnyInstanceTransform(device, instanceGpu, id, patch, explicitInstCount)) : false);
+  const setInstanceStaticFlag = (id, isStatic) => { if (disposed || deviceLost) return false; const ok = dynamicPool.setInstanceStaticFlag(id, isStatic, device, instanceGpu, explicitInstCount); if (ok) invalidateStaticShadows(); return ok; };
+  const updateAnyInstanceTransform = (id, patch) => {
+    if (disposed || deviceLost) return false;
+    const prev = dynamicPool.getAnyInstanceTransform(id, explicitInstCount);
+    const ok = dynamicPool.updateAnyInstanceTransform(device, instanceGpu, id, patch, explicitInstCount);
+    if (!ok) return false;
+    if (prev?.isStatic || patch?.isStatic !== undefined || patch?.isDynamic !== undefined) invalidateStaticShadows();
+    else markAllDynamicShadowsDirty();
+    return true;
+  };
   const updateMaterial = (id, patch) => (!disposed && !deviceLost && materialRegistry.updateMaterial(id, patch) ? (device.queue.writeBuffer(materialGpu, 0, materialRegistry.packFloat32()), true) : false);
   const resetMaterial = (id) => (!disposed && !deviceLost && materialRegistry.resetMaterial(id) ? (device.queue.writeBuffer(materialGpu, 0, materialRegistry.packFloat32()), true) : false);
   const pickAtPixel = (px, py) => picker.pickAtPixel({ px, py, width: rtPool.rtWidth, height: rtPool.rtHeight, invVp16: invEffVpScratch, hwVisView: rtPool.visView, swVisBuf: swRaster.getSwVisBuffer(), mergedDepthView: rtPool.mergedDepthView });
@@ -385,43 +384,30 @@ export async function createWebGpuVirtualMeshRenderer({
   const setShadowMode = (m) => { curShadowMode = normalizeVsmShadowMode(m); vsmPass.setEnabled(curShadowMode === VSM_SHADOW_MODES.VSM_VIRTUAL); return curShadowMode; };
   const getShadowMode = () => curShadowMode, setVsmPhysicalPoolResolution = (r) => vsmPass.setPhysicalPoolResolution(r), setVsmDebugOverlay = (f) => vsmPass.setDebugOverlay(Boolean(f));
   const setShadowAtlasResolution = (r) => { vsmPass.setPhysicalPoolResolution(r); return additionalShadowPass.setAtlasResolution(r); };
-  const setShadowStaticDynamicSplit = (f) => { additionalShadowPass.setStaticDynamicSplit(Boolean(f)); vsmPass.setStaticDynamicSplit(Boolean(f)); };
-  const invalidateStaticShadows = () => { additionalShadowPass.invalidateStaticShadows(); vsmPass.invalidateStaticPages(); };
+  const setShadowStaticDynamicSplit = (f) => { const on = Boolean(f); csm.setStaticDynamicSplit(on); additionalShadowPass.setStaticDynamicSplit(on); vsmPass.setStaticDynamicSplit(on); };
   const setDynamicShadowCasters = (c) => { additionalShadowPass.setDynamicShadowCasters(c); vsmPass.setDynamicCasters(c); };
-  const setShadowFilterMode = (name) => { curShadowFilter = typeof name === 'number' ? name : (SHADOW_FILTER_MAP[name] ?? 2); };
+  const setShadowFilterMode = (name) => { curShadowFilter = typeof name === 'number' ? name : (SHADOW_FILTER_MODE_IDS[name] ?? 2); };
   const setSunDirection = (x, y, z) => { const l = Math.hypot(x, y, z) || 1; curSunDir = [x / l, y / l, z / l]; };
-  function setSunLight(patch = {}) {
-    if (!patch || typeof patch !== 'object') return getSunLight();
-    if (Array.isArray(patch.direction) && patch.direction.length >= 3) setSunDirection(patch.direction[0], patch.direction[1], patch.direction[2]);
-    if (Array.isArray(patch.color) && patch.color.length >= 3) curSunColor = [0, 1, 2].map((i) => Math.max(0, Number(patch.color[i]) || 0));
-    if (patch.intensity !== undefined && Number.isFinite(Number(patch.intensity))) baseSunInt = Math.max(0, Number(patch.intensity));
-    if (patch.enabled !== undefined) mainSunEnabled = Boolean(patch.enabled);
+  function setSunLight(p = {}) {
+    if (!p || typeof p !== 'object') return getSunLight();
+    if (Array.isArray(p.direction) && p.direction.length >= 3) setSunDirection(p.direction[0], p.direction[1], p.direction[2]);
+    if (Array.isArray(p.color) && p.color.length >= 3) curSunColor = [0, 1, 2].map((i) => Math.max(0, Number(p.color[i]) || 0));
+    if (p.intensity !== undefined && Number.isFinite(Number(p.intensity))) baseSunInt = Math.max(0, Number(p.intensity));
+    if (p.enabled !== undefined) mainSunEnabled = Boolean(p.enabled);
     curSunInt = mainSunEnabled ? baseSunInt : 0; return getSunLight();
   }
   const getSunLight = () => ({ enabled: mainSunEnabled && curSunInt > 1e-5, direction: [...curSunDir], color: [...curSunColor], intensity: curSunInt, baseIntensity: baseSunInt });
-  const setAdditionalDirectionalLights = (list = []) => {
-    const { activeCount } = packAdditionalDirLightsToFloat32(list, addDirLightsF32);
-    addDirLightsSnap = Array.isArray(list) ? list.filter((L) => L && L.enabled !== false && Number(L.intensity ?? 1) > 1e-5).slice(0, 3).map((L) => ({ ...L })) : [];
-    return activeCount;
-  };
+  const setAdditionalDirectionalLights = (list = []) => { const { activeCount } = packAdditionalDirLightsToFloat32(list, addDirLightsF32); addDirLightsSnap = Array.isArray(list) ? list.filter((L) => L && L.enabled !== false && Number(L.intensity ?? 1) > 1e-5).slice(0, 3).map((L) => ({ ...L })) : []; return activeCount; };
   const setDirectionalLights = (dirLights = [], opts = {}) => { const { primary, additional } = selectPrimaryAndAdditionalDirLights(dirLights, opts); setSunLight(primary ? { enabled: true, direction: primary.direction, color: primary.color, intensity: primary.intensity } : { enabled: false, intensity: 0 }); return { primary, additionalCount: setAdditionalDirectionalLights(additional) }; };
   const getAdditionalDirectionalLights = () => addDirLightsSnap.map((L) => ({ ...L })), setEnvironmentColors = (p = {}) => { if (p && typeof p === 'object') { Object.assign(curEnvColors, p); writeVmEnvColorsToUniform(resolveF32, curEnvColors, 120); } };
   const setFogDensity = (d) => { curFog = Math.max(0, Math.min(0.05, Number(d) || 0)); }, setImpostorDistance = (m) => { curImpDist = Math.max(140, Math.min(10000, Number(m) || 3000)); };
   const setSwThresholdPx = (px) => { curSwPx = Math.max(4, Math.min(40, Number(px) || 18)); }, setPcfRadius = (px) => { curPcfRad = Math.max(0.5, Math.min(6, Number(px) || 1.15)); };
   const setShCoeffs9 = giAaBridge.setShCoeffs9, applyGiVolumeEval = giAaBridge.applyGiVolumeEval, resetHiZ = () => { if (!hiZ || disposed || deviceLost) return; const enc = device.createCommandEncoder(); hiZ.clearToFar(enc); device.queue.submit([enc.finish()]); };
   const setViewMode = (modeName) => { const map = { lit: 0, meshlet: 1, lod: 2, normals: 3, csm: 4, uv: 5, hybrid: 6, material: 7, albedo: 8, normal_map: 9, metallic: 10, roughness: 11, occlusion: 12, vertex_color: 13, ss_shadow: 14, contact_shadow: 15 }; curViewMode = typeof modeName === 'number' ? modeName : (map[modeName] ?? 0); };
-
-  const getStats = () => buildVmRendererStats({
-    ...rb, avgInstLod0Tris, pbrTexArrays, gtaoPass, specularAaEnabled: giAaBridge.state.specAaEnabled, useAlphaTestVis, skinning, tileLightCuller, waterPass,
-    supportsSubgroups, autoDrsEnabled, budgetGovernor, dynamicPool, pagedMeta, chunkData, totalPairs,
-    hiZEnabled, hiZ, csmEnabled, csm, additionalShadowPass, shadowMode: curShadowMode, vsmPass, impostorPass, csmMinMipPass, ssShadowPass, curPcssSoftness, curShadowFilter,
-    sourceSceneLod0Tris, curErrorPx, inFlightFrames, maxInFlight, completedGpuFrames, generatedGpuFrames,
-    curTsrMode, curFrameGen, rtPool, lastGpuLatencyMs, backpressureSkips, tsProf, pagePool, deviceLost,
-  });
-
+  const getStats = () => buildVmRendererStats({ ...rb, avgInstLod0Tris, pbrTexArrays, gtaoPass, specularAaEnabled: giAaBridge.state.specAaEnabled, useAlphaTestVis, skinning, tileLightCuller, waterPass, supportsSubgroups, autoDrsEnabled, budgetGovernor, dynamicPool, pagedMeta, chunkData, totalPairs, hiZEnabled, hiZ, csmEnabled, csm, additionalShadowPass, shadowMode: curShadowMode, vsmPass, impostorPass, csmMinMipPass, ssShadowPass, curPcssSoftness, curShadowFilter, sourceSceneLod0Tris, curErrorPx, inFlightFrames, maxInFlight, completedGpuFrames, generatedGpuFrames, curTsrMode, curFrameGen, rtPool, lastGpuLatencyMs, backpressureSkips, tsProf, pagePool, deviceLost });
   function dispose() {
     if (disposed) return; disposed = true; giAaBridge.dispose(); renderGraph.dispose();
-    hiZ?.dispose(); csm?.dispose(); additionalShadowPass?.dispose(); vsmPass?.dispose(); csmMinMipPass?.dispose(); ssShadowPass?.dispose(); skinning?.dispose(); tileLightCuller?.dispose(); gtaoPass?.dispose(); waterPass?.dispose(); picker?.dispose(); pagePool?.dispose(); pbrTexArrays?.dispose(); tsProf?.dispose(); hdrGammaBlit?.dispose(); chunkCull?.dispose(); clusterBvh?.dispose(); swRaster?.dispose(); impostorPass?.dispose(); tileResolve?.dispose(); tsrPass?.dispose(); frameGenPass?.dispose(); rtPool?.dispose();
+    [hiZ, csm, additionalShadowPass, vsmPass, csmMinMipPass, ssShadowPass, skinning, tileLightCuller, gtaoPass, waterPass, picker, pagePool, pbrTexArrays, tsProf, hdrGammaBlit, chunkCull, clusterBvh, swRaster, impostorPass, tileResolve, tsrPass, frameGenPass, rtPool].forEach((s) => s?.dispose());
     dummyHiZTex?.destroy();
     [meshMetaGpu, clusterMetaGpu, materialGpu, instanceGpu, taskTilesGpu, tileDispatchGpu, visibleDrawsGpu, occludedCandGpu, indirectArgsBGpu, readbackGpu, cullUniformGpu, camUniformAGpu, camUniformBGpu, resolveUniformGpu].forEach((b) => b?.destroy());
     device?.destroy?.();
@@ -430,9 +416,9 @@ export async function createWebGpuVirtualMeshRenderer({
     supported: true, device, hdrFormat: hdrGammaBlit.hdrFormat, renderFrame, presentLastFrameToBackbuffer, applyOriginShift, updateExplicitAnimRows, setErrorThresholdPx, setHiZEnabled, setCsmEnabled, setCsmTimeSlicing, setCsmStaticCache, setCsmSplits, setGtaoEnabled, setGtaoParams, setBentNormalEnabled, setSpecularAaParams, applyGiVolumeEval,
     setScreenSpaceShadowEnabled, setScreenSpaceShadowHalfRes, setScreenSpaceShadowBilateral, setPcssMinMipEnabled, setPcssSoftness, setPcssMaxPenumbraTexels,
     setDynamicLights, setWaterConfig, setWaterEnabled, setAutoDrsEnabled, pickAtPixel, pickAtNormalizedUv,
-    spawnInstance: dynamicPool.spawnInstance, despawnInstance: dynamicPool.despawnInstance, updateInstanceTransform, updateInstanceAnimRow: dynamicPool.updateInstanceAnimRow, clearDynamicInstances: dynamicPool.clearAll, getDynamicPoolStats: dynamicPool.getStats,
-    getInstanceTransform, updateAnyInstanceTransform, updateMaterial, resetMaterial, getMaterial: (id) => materialRegistry.getMaterialSnapshot(id),
-    setShadowMode, getShadowMode, setVsmPhysicalPoolResolution, setVsmDebugOverlay, setShadowFilterMode, setShadowAtlasResolution, setShadowStaticDynamicSplit, invalidateStaticShadows, setDynamicShadowCasters, setSunDirection, setSunLight, getSunLight, setDirectionalLights, setAdditionalDirectionalLights, getAdditionalDirectionalLights, setEnvironmentColors, setFogDensity, setImpostorDistance, setSwThresholdPx, setPcfRadius, setShCoeffs9, resetHiZ, setViewMode,
+    spawnInstance, despawnInstance, updateInstanceTransform, updateInstanceAnimRow, clearDynamicInstances, getDynamicPoolStats: dynamicPool.getStats,
+    getInstanceTransform, updateAnyInstanceTransform, setInstanceStaticFlag, updateMaterial, resetMaterial, getMaterial: (id) => materialRegistry.getMaterialSnapshot(id),
+    setShadowMode, getShadowMode, setVsmPhysicalPoolResolution, setVsmDebugOverlay, setShadowFilterMode, setShadowAtlasResolution, setShadowStaticDynamicSplit, invalidateStaticShadows, markCsmDynamicDirty: () => csm.markDynamicDirty(), getCsmStats: () => csm.getStats(), setDynamicShadowCasters, setSunDirection, setSunLight, getSunLight, setDirectionalLights, setAdditionalDirectionalLights, getAdditionalDirectionalLights, setEnvironmentColors, setFogDensity, setImpostorDistance, setSwThresholdPx, setPcfRadius, setShCoeffs9, resetHiZ, setViewMode,
     setTsrMode, setBlitAaMode, setFrameGenEnabled, uploadBoneFrameMatrices: skinning.uploadBoneFrameMatrices, uploadFromAnimTextureClip: skinning.uploadFromAnimTextureClip,
     getSceneBuffers: () => ({ hdrView: hdrGammaBlit.getHdrView(), scratchHdrView: hdrGammaBlit.getScratchHdrView(), mergedDepthView: rtPool.mergedDepthView, depthView: rtPool.depthView, ssShadowView: ssShadowPass.getOutputView(), ssShadowEnabled: ssShadowPass.isEnabled, csmMinMipView: csmMinMipPass.getOutputView() }),
     getLiveShaderTargets: () => [

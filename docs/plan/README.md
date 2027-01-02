@@ -1,7 +1,7 @@
 # `FTEngine` 引擎计划中枢（`docs/plan/`）
 
 > **定位**：人机共享的 `FTEngine` 引擎规划、细节排期与已完成里程碑单一真源（Single Source of Truth）。  
-> **当前基线版本**：`FTEngine v0.37.0.0 → v0.38.0.0`（`v0.37.0.0` 已封版：历史性达成全仓 `audit:three === 0/0/0`、Batch A/B/C 胖文件收官、15 轴刚体 SAT 与 `FtEditorV034SystemsDockKit <= 230L`；**当前在建决策 #189 `v0.38.0.0`**：根治人类实机 4 项编辑器与动态池 Bug [新建 `Cube_01` 拖轴不动 / 大纲重复 2 套目录与 4 个 `Empty_01__` / 搜索态无法折叠 / 新建物体默认直挂 `Environment` 一级目录] + 100% 保留经典小孔 `FTCamera` 并全新落地 **`FTPhysicalLensCamera`** 物理透镜相机全栈 [L0 数学与 6 预设 / L2 WGSL+GLSL 双端光学后效 / L3 追焦与 4~16 帧光圈抖动累积组件 / L4 宋韵检视视图与规划文档]）。  
+> **当前基线版本**：`FTEngine v0.38.0.0 → v0.39.0.0`（`v0.38.0.0` 已封版：根治人类实机 4 项编辑器与动态池 Bug + 保留小孔 `FTCamera` 并全新落地 `FTPhysicalLensCamera` 全栈；**当前在建决策 #190 `v0.39.0.0`**：主太阳 CSM 真动静双层分离缓存与 `Static/Dynamic` GPU 位掩码 + 场景动静休眠追踪器 `FtShadowMobilityTracker` + `v0920` 主渲染链接入 `WebGpuPhysicalLensPass` 实机可玩、`Static` 勾选框动静阴影联动、修复大纲标题栏计数徽章 `0` 与落盘全员共享 [Power 包的引用说明](../Power包的引用说明.md)）。  
 > **返回总入口**：[FTEngine 文档总目录](../README.md) ｜ [帮助文档清单 (`docs-manifest.json`)](../docs-manifest.json)
 
 ---
@@ -11,9 +11,9 @@
 | 文档 | 核心职责 | 读者与典型用途 |
 | :--- | :--- | :--- |
 | **[ROADMAP.md](./ROADMAP.md)** | **14 大引擎域成熟度全景表 & 中长期演进总纲** | 快速核查任意模块的真实落地状态、代码入口、现役文档与下一阶段目标 |
-| **[NEXT_PLANS.md](./NEXT_PLANS.md)** | **在建与下一阶段细节计划（决策 #189 `v0.38.0.0` & `v0.39+`）** | 研发、TA、QA 与 AI Agent 查阅 4 项人类实测 Bug 根治、`FTPhysicalLensCamera` 全栈落地拆解及后续规划 |
-| **[COMPLETED_MILESTONES.md](./COMPLETED_MILESTONES.md)** | **已完成重大里程碑分类归档（`v0.1.0.0 → v0.38.0.0`）** | 按 6 大引擎能力支柱速查已封版能力、历史真机指标基线与专题手册 |
-| **[TOMORROW_HUMAN_TEST_CHECKLIST.md](./TOMORROW_HUMAN_TEST_CHECKLIST.md)** | **人类主理人公司实机测试核对清单（`v0.30→v0.38`）** | 集中烤机与逐项体验核对表（覆盖 `v0.34~v0.38` 大纲/拖轴修复、`FTPhysicalLensCamera` 与 0/0 裸 Three） |
+| **[NEXT_PLANS.md](./NEXT_PLANS.md)** | **在建与下一阶段细节计划（决策 #190 `v0.39.0.0` & `v0.40+`）** | 研发、TA、QA 与 AI Agent 查阅主太阳 CSM 真动静双层缓存、`v0920` 物理透镜实机渲染、`Static` 阴影联动与大纲计数修复拆解 |
+| **[COMPLETED_MILESTONES.md](./COMPLETED_MILESTONES.md)** | **已完成重大里程碑分类归档（`v0.1.0.0 → v0.39.0.0`）** | 按 6 大引擎能力支柱速查已封版能力、历史真机指标基线与专题手册 |
+| **[TOMORROW_HUMAN_TEST_CHECKLIST.md](./TOMORROW_HUMAN_TEST_CHECKLIST.md)** | **人类主理人公司实机测试核对清单（`v0.30→v0.39`）** | 集中烤机与逐项体验核对表（覆盖 `v0.34~v0.39` CSM 动静双层缓存、`Static` 联动、物理透镜实机画面与大纲修复） |
 | **[PHYSICAL_LENS_CAMERA_PLAN.md](./PHYSICAL_LENS_CAMERA_PLAN.md)** | **`FTPhysicalLensCamera` 物理透镜相机架构计划（#189 · `v0.38.0.0`）** | 保留小孔 `FTCamera` + 原生曲面投影、Halton 4~16 帧光圈累积、电影光学质感与局部透镜规划 |
 | **[WATER_INTERACTION_AND_PHYSICS_PLAN.md](./WATER_INTERACTION_AND_PHYSICS_PLAN.md)** | **`FTWater 2.2` 水面交互与水体物理整合计划（#182 · `v0.31.0.0`）** | 涟漪/飞溅/湿润交互开关 + 浮力/阻力/水流推力物理开关与游戏友好 API |
 | **[PHYSICS_PARTICLE_ENGINE_PLAN.md](./PHYSICS_PARTICLE_ENGINE_PLAN.md)** | **统一粒子物理引擎与可插拔双端步进计划（#182~#187 · 5/5 全齐）** | 独立双端步进器 + 粒子刚体/柔体/布料/水体耦合 + 导弹/绳索/预破碎/10 层刚体堆叠与 Rapier 桥 |

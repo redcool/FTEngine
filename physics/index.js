@@ -28,3 +28,4 @@ export * from './FtBallisticsAndMissilePhysics.js';
 export * from './FtRopeAndCableSystem.js';
 export * from './FtDestructibleFracturePhysics.js';
 export * from './FtRigidBodyStackingSolver.js';
+export * from './FtShadowMobilityTracker.js';
